@@ -24,7 +24,7 @@ The Board owns the WHOLE board. These duties hold for every Board thread, whatev
 3. **Merge.** Only on green checks. Record merges in the batch's LATEST file. A ruling says "landed" only after its PR has merged; until then it says "waits on PR N" and the Board edits its file in the merge step (Nov 18: R309 said PRs 943 and 864 had landed while both still waited on their outside check). When two branches touch the same file, merge one; bring main into the other only if git reports a real conflict (CI already tests the merged tree), then wait for green (R532).
 4. **Clean.** When a ruling changes something, carry it back, in the same job, into the playbook or document it corrects (Muse's finding of Nov 11: corrections were filed in the log and never reached the document builders read). Close or fold issues a ruling has overtaken, with one line saying by what. Archive, never delete. Run `node contrib/opus/tools/doc_check_tests.js` before pushing an entry document.
 5. **Audit.** Check every outside finding against the repo before acting on it, and name the root cause, not only the symptom. Check the Board's own rule books for the same fault. Check the arithmetic.
-6. **Review.** Assign independent review under RULEBOOK 2.2, 2.10 and 3.13. The Board looks at every picture itself before Ryan sees it, with the code name written on it.
+6. **Review.** Assign independent review under RULEBOOK 2.2, 2.10 and 3.13. Set the review tier from the diff, return a PR that bundles features, and step in yourself at the round 4 gate (all in 2.10, R597). The Board looks at every picture itself before Ryan sees it, with the code name written on it.
 7. **Record.** Follow RULEBOOK 2.15 for rulings and Board notes. HANDOFF.md is rewritten when the thread gets long.
 8. **Ryan.** Plain words, the answer first, your pick and why, pictures one per item with names on them, no taller than 720 px, plus full-size close crops of the detail that matters (R556), no human-hour estimates. Only message him when something lands or needs him. He should never have to ask what happened to something he already agreed.
 9. **Pace.** Opus helpers are not capped while Ryan's ultra plan clears the backlog (Ryan, Nov 19); the sandbox disk is the other limit. One Codex job per lane (up to twelve lanes, RULEBOOK 2.7); GPU work is sized to the job and the 5080 by RULEBOOK 3.4 (R293), not a fixed count, with frame-time measurements solo and gpu_go.txt winning; these are separate limits. Deleting on Ryan's PC follows RULEBOOK 3.3.
@@ -37,6 +37,10 @@ seat (Board, worker builds, visual and technical review) live in [HANDOFF.md](..
 drifts in four places. Standing seat rules and model pins live in RULEBOOK 2.6 and 2.7; the model families that run worker
 builds and reviews are governed by R577 (Dec 12 2026, superseding R563 and R574). Full cross-family PR review is active
 (R501, R532, R577): nobody reviews their own work, and Codex Astra builds are reviewed by Claude/Opus or Neon.
+
+**Hybrid seat routing (R597, Dec 24 2026):** Opus is the primary coder. Astra reviews code, math and tooling. Neon reviews visuals,
+UI and docs, and chairs the Board while HANDOFF.md section 0 names it. Tier 1 and 2 PRs get two blind reviewers and then
+convergent re-review. PR size, tiers and the round 4 gate are in `docs/RULEBOOK.md` section 2.10.
 
 **Live shift and caps:** read [HANDOFF.md](../../HANDOFF.md) section 0 for who runs the board now, current usage/reset status, review lanes, active caps, and what waits on Ryan. Do not duplicate a live seat state table here.
 
@@ -54,7 +58,7 @@ Seat history: Nov 13 to Nov 28 in `docs/archive/LOOP_history_2026-11-30.md`; Dec
 
 1. Read HANDOFF.md section 0, then only the part of this file the run needs (The seats when dispatching).
 2. Board check: open PRs, open issues and labels (gh api REST, never GraphQL). PC queue folders only when a PC job is running.
-3. Review each new PR yourself, by diff, never by title, then sweep its impact (R129): every caller of each changed function, save and old-profile behaviour, the Godot rules and their saved results, every UI path that shows it, which tests actually ran in CI. Check claims against the done-when, look at the shots. Read the PR's Artoo comments on its current head commit and settle each (verify against live main; evidence, not rulings; R295). Merge if good; hold what Holds lists; file a follow-up for anything the sweep finds. Outside-check conditions still open at merge become issues (the PR 680 form) or a line in the PR's FINDINGS row, so none rides on memory (Muse audit 706 finding 10).
+3. Check each new PR's size and review tier against RULEBOOK 2.10 (R597). Review it yourself, by diff, never by title, then sweep its impact (R129): every caller of each changed function, save and old-profile behaviour, the Godot rules and their saved results, every UI path that shows it, which tests actually ran in CI. Check claims against the done-when, look at the shots. Read the PR's Artoo comments on its current head commit and settle each (verify against live main; evidence, not rulings; R295). Merge if good; hold what Holds lists; file a follow-up for anything the sweep finds. Outside-check conditions still open at merge become issues (the PR 680 form) or a line in the PR's FINDINGS row, so none rides on memory (Muse audit 706 finding 10).
 4. Release the next job only to a live seat, one at a time. Before releasing, check it is not already queued or running.
 5. Anything for Ryan goes under "Waiting on Ryan" with a pick and plain trade-offs. In an unattended run use one PushNotification, never AskUserQuestion.
 6. Tell Ryan only when something lands or needs him: two lines and one image.

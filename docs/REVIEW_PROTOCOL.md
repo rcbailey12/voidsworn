@@ -6,9 +6,9 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 - The Board runs `node tools/ci/pr_preflight.js --pr N` and sends reviewers only when every row passes: head commit, clean
   merge, PR body, "Deliver to" scope and checks. Reviewers judge the code. They do not spend a round on what a machine can see.
 - After a rebase onto the current main commit the Board runs `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main`.
-  `EQUIVALENT` carries both `CODE PASS` verdicts to the new head once All checks is green (section 5). It needs the reviewed
+  `EQUIVALENT` carries a pair of `CODE PASS` verdicts to the new head once All checks is green (section 5). It needs the reviewed
   files unchanged and main to have touched none of them, except for new rows in `godot_checks.txt`. If main and the PR both
-  changed a file, anywhere in it, the answer is `CHANGED`. `CHANGED` or `ERROR` means two new blind reviews, except that a
+  changed a file, anywhere in it, the answer is `CHANGED`. `CHANGED` or `ERROR` means new blind reviews under RULEBOOK 2.10, except that a
   head behind main is rebased and compared again. The `changes` list shows the exact lines to read first.
 
 ## 1. Prove you read it
@@ -51,9 +51,9 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
   - Technical cross-review from any assigned non-author reviewer (Board (Opus) for Codex and DeepSeek code, Codex
     Astra for Board-built code; Neon on code-only PRs that have no visual scope, R577): deliver `CODE PASS` for
     correctness and spec, or `FIX FIRST` to hold. `CODE PASS` is comment-only on the same terms as `PASS`.
-  - Merge authorization: only the Board posts `MERGE` or `APPROVE`, after it has verified for itself that the two
-    model reviews are in on the current head (two independent non-author `CODE PASS` verdicts, or the same two carried
-    forward from the reviewed commit, plus a visual `PASS` when visual work is in scope). The helper then posts a GitHub approval and requests squash auto-merge under
+  - Merge authorization: only the Board posts `MERGE` or `APPROVE`, after it has verified for itself that the
+    reviews RULEBOOK 2.10 asks for at the PR's review tier are in on the current head, or carried forward from the reviewed
+    commit, plus a visual `PASS` when visual work is in scope. The helper then posts a GitHub approval and requests squash auto-merge under
     RULEBOOK 2.2, the sole PC GraphQL exception to REST. GitHub still requires green `All checks`, `hold-for-ryan`
     keeps the verdict a comment, and the Board can veto.
   - Carry-forward (R594): only the Board posts `CARRY FORWARD`, a comment, after a pure rebase. Save the
@@ -63,7 +63,7 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     When the branch name does not say which family built it (`work/`), add `--author-family <family>`, once for each family that
     wrote code on it.
   - What the helper reads for a carry-forward (R594). It reads fixed forms, never the meaning of a sentence. When in doubt it
-    refuses, and the PR gets two new blind reviews.
+    refuses, and the PR gets new blind reviews.
     - A pass opens with `<Reviewer> blind review R<n>: CODE PASS at <full SHA>`, signed with the model's own name (`Neon`, `Opus`,
       `Astra`, `DeepSeek`), never `Board`. After it only a base, `delta from R1` and `Refs` may follow. The SHA may stand under
       it instead, when the next line with text starts with `Head: <full SHA>` or `Reviewed commit: <full SHA>`, no other
@@ -97,11 +97,22 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     `--repair-main` only for the PR that repairs main, with notes that name the repair.
 - `APPROVE WITH CHANGES`, `REQUEST CHANGES`, `BLOCKING` and other verdicts are comment-only. So are drafts, forks,
   other bases, a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
-- Two model reviews are required per PR (`tools/pc/facts.json` `review.defaultCount: 2`, RULEBOOK 2.10 and 3.13).
-  GitHub's required approval count stays at 1 (`merge.requiredApprovals: 1`). The two-review prerequisite is a Board
-  policy and the Board owns the check before authorising `MERGE` or `APPROVE`; `tools/pc/review_verdict.js` enforces
-  Ryan holds and Board vetoes on every verdict but counts prior `CODE PASS` comments only on a carry-forward, because T3
-  blind reviews often report back to the Board directly instead of posting on the PR.
+- Reviewer counts, convergent re-review, the round 4 gate and the `vs-verdict` marker (always the last line of the comment) are in
+  RULEBOOK 2.10 (R597). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
+  `tools/pc/review_verdict.js` counts passes only on a carry-forward, because many reviews reach the Board through T3.
+
+## 6. Single-owner PC threat model (R597)
+The game and its tools run on one Windows PC with one owner, Ryan. Ask what could go wrong there by accident.
+- [ ] **`FIX FIRST`:** the change can lose or overwrite work, saves or settings.
+- [ ] **`FIX FIRST`:** it can crash, hang, or leave a half-written or stale file that a later run trusts.
+- [ ] **`FIX FIRST`:** it can delete outside its own folder in normal use. That includes the junctions and hard links our own tools make.
+- [ ] **`FIX FIRST`:** two of our own jobs running at once can damage each other's files.
+- [ ] **Never `FIX FIRST`:** it needs an attacker who is already on the PC, such as another account planting a symlink or junction,
+  swapping a file between check and use, or feeding in a crafted glTF.
+- [ ] **Never `FIX FIRST`:** it needs someone to smuggle HTML or a look-alike verdict into a GitHub comment.
+- [ ] For each blocker, name the ordinary steps that cause it. If the only steps are an attack, leave it out.
+
+Credential protection (RULEBOOK 0.11) and the AGENTS.md rule on outside accounts' links, files and comments still apply in full.
 
 ## Tips for whoever starts the review
 - One system per run (battle rules, then AI, then menus...), not "the whole game".

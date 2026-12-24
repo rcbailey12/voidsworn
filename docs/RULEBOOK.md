@@ -148,15 +148,14 @@ Only finished features go into the exe. Look changes still need Ryan's pick befo
 pass its pilot before rollout (R484, see the dated ruling for the Nov 30 build window).
 
 2.2 **Nobody grades their own work.** Workers never merge their own pull requests. An Opus-built, game-facing change gets an
-independent outside check by another seat before or straight after merge (see 2.10 and 3.13).
-A tools-only pull request that other jobs wait on may merge on the Board's diff review while no
-outside seat is free, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
-Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first.
+independent outside check by another seat before merge (see 2.10 and 3.13).
+How many reviewers a pull request needs is set by the tiers in 2.10 and nowhere else (R597), tools-only work included.
+Set: Ryan (R119, R132, R133, R167). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452) and the 2.10 review is in; visual and gameplay changes still go to Ryan's pictures or an outside review first.
 
 **The Board's merge-authorization verdict starts auto-merge (R533, narrowed by R537; R586 narrowed by issue 4227
 Shift-Left SL-6).** Only the Board posts `MERGE` or `APPROVE`, and only after it has verified for itself that the
-two-model cross-review of 2.10 is complete on the current head (both independent non-author `CODE PASS` verdicts
-present or carried forward under R594, plus a visual `PASS` when visual work is in scope) and that no Ryan hold or Board veto applies. The verdict
+review that 2.10 asks for at the PR's review tier is complete on the current head (every non-author `CODE PASS` it needs
+present, or carried forward under R594, plus a visual `PASS` when visual work is in scope) and that no Ryan hold or Board veto applies. The verdict
 is posted through `tools/pc/review_verdict.js`, which reads "All checks" at the reviewed commit, posts a real GitHub
 APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The helper
 enforces Ryan holds (via `hold-for-ryan`) and Board vetoes (an active `CHANGES_REQUESTED` review from `rcbailey12`
@@ -345,28 +344,58 @@ sound, effect and screen the same cause reaches (backlog ships and effects inclu
 builder's thread for round 2 when practical. Before the first PR push and every fix push, the builder runs the
 affected area's checks or self-test locally. Catch syntax errors before CI.
 
-**Two reviewers per pull request, two rounds at most (R532, R577 live routing, R586 narrowed; issue 4227 Shift-Left
-SL-6 doc reconciliation; aligns with `HANDOFF.md` section 0).** Every PR gets a blind cross-review from two distinct
-non-author models pinned to the verified live head: both deliver `CODE PASS` (technical correctness and spec) or
-`FIX FIRST`. When visual work is in scope the visual reviewer also delivers `PASS` or `FIX FIRST`.
-Active Board seat for Codex and DeepSeek code, Neon for visuals, audio and effects, non-author family for Board-built code.
-Merge authorization (`MERGE` or `APPROVE`) is a separate verdict kind that only the Board posts, after it has
-verified for itself that both `CODE PASS` verdicts (plus visual `PASS` when in scope) are in on the current head;
-reviews delivered through T3 or chat count toward that prerequisite without needing to be reposted as GitHub
-comments. Only `MERGE` or `APPROVE` posts a GitHub approval and requests squash auto-merge (RULEBOOK 2.2). `PASS`
-and `CODE PASS` are head-pinned verdict comments only. `tools/pc/review_verdict.js` enforces Ryan holds and Board
-vetoes on any verdict. It counts prior `CODE PASS` comments only on a carry-forward (R594, below), because T3 blind reviews
-often report back to the Board directly. `tools/pc/facts.json` holds both counts: `review.defaultCount: 2` for model reviews,
-`merge.requiredApprovals: 1` for GitHub's own gate. Artoo's notes come on their own and are evidence. A second
-technical reviewer is required for rules or save-format changes. After round 2 only blockers hold the
-merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR,
-no second opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has
-one owner. Muse gives big finished work only optional feedback, above all for design, never on PR reviews (R541).
-Ryan holds and Board vetoes still override any reviewer `PASS` or `CODE PASS` (see `hold-for-ryan` in
-`tools/pc/review_verdict.js` and RULEBOOK 2.2). Use the independent-audit checks for the work listed in 3.13.
+**Small pull requests (R597).** One feature or subsystem per PR, with about 300 added source lines as a soft cap. Never bundle
+several UI or input features. Tests, saved results and generated files do not count. A PR that must be larger says why in its body.
 
-With `enforce_max_rounds`, `tools/pc/waiter_loop.ps1` stops for the Board (`escalate_max_rounds`) when distinct full `FIX FIRST` heads
-exceed `review.maxRounds` in `tools/pc/facts.json`. The same red `All checks` run raises `escalate_red_stale`
+**Review tiers (R597).** This is the one rule for how many reviewers a PR needs. Reviewers are blind, are never from the
+author's model family, and pin the verified live head. The highest tier that fits any part of the diff wins.
+
+| Review tier | What is in it | What it needs |
+|---|---|---|
+| 0 | Under 150 changed lines of config, recipe, docs, a small test or a single-constant tweak | One reviewer: Astra or Opus for code, math and tooling, Neon for visuals, UI and docs |
+| 1 | Everything else | Two reviewers from two model families in round 1, then convergent re-review |
+| 2 | Rules, saves, battle input or state machines, deletions (removing a system, or code that deletes files) | Tier 1, plus a differential or property test in the PR before round 1 |
+
+- **Convergent re-review.** After round 1 only the reviewer who said `FIX FIRST` checks the fixes in between. The reviewer who
+  passed looks once more, at the final head. Both `CODE PASS` verdicts must be on that head before the merge.
+- **The differential or property test** runs many random or generated sequences of actions, not one frozen example. It compares
+  the new code with the old code or a simple reference, or checks a rule that must always hold (a save loads back the same, queued
+  input ends as live input does).
+- The review tier is separate from the `Tier:` line in the issue, which only sets local checks (below). Visual work also needs
+  the visual reviewer's `PASS`. In `tools/pc/facts.json`, `review.defaultCount` is the count for tiers 1 and 2, and
+  `merge.requiredApprovals` is GitHub's own gate.
+
+**Who reviews and who merges (R577, R586, issue 4227).** Reviewers deliver `CODE PASS` (correctness and spec), `PASS` (visuals and
+sound) or `FIX FIRST`.
+Active Board seat for Codex and DeepSeek code, Neon for visuals, audio and effects, non-author family for Board-built code.
+Only the Board posts `MERGE` or `APPROVE`, under 2.2, after it has checked for itself that every verdict the tier needs is in on
+the current head. Verdicts given in T3 or chat count. `tools/pc/review_verdict.js` enforces Ryan holds and Board vetoes, which
+override any pass. It counts `CODE PASS` comments only on a carry-forward (R594, below). Artoo's notes are evidence. Muse gives
+big finished work only optional feedback, never on PR reviews (R541). No extra review jobs: an outside audit becomes one fix
+job with its list, and each research topic has one owner. Use the independent-audit checks for the work listed in 3.13.
+
+**Rounds and the round 4 gate (R597).** After round 2 only blockers hold the merge, and everything else goes to a follow-up
+issue. A PR that still fails at round 4 stops. Round 5 starts only after the Board Chair has done one of two things: named the one root
+cause as an invariant, with a differential or property fuzzer that proves it, or split the PR.
+
+**One owner, one PC (R597).** Reviews protect Ryan's own Windows PC from accidents, crashes, stale files and lost work. An attacker
+who already has an account on it is not a threat here. Hostile symlinks or junctions, crafted glTF files and HTML hidden in GitHub
+comments are never a `FIX FIRST`. The checklist is in docs/REVIEW_PROTOCOL.md section 6.
+
+**Structured verdict line (R597).** The plain first line stays, and it is what the helper reads. Reviewers should also end the comment
+with `<!-- vs-verdict reviewer=<name> round=<n> verdict=<CODE_PASS|PASS|FIX_FIRST> at=<full SHA> -->` as its last line. No tool reads
+it yet. Keep it off the top and never write `head=` in it: the current helper then drops the pass or treats it as a hold.
+
+**Run each check once (R597).** The builder runs the focused checks its change touches, GitHub runs the full suite once, and
+reviewers read those results. A reviewer reruns a check only to reproduce a bug. Fix a flaky check at its cause instead of
+rerunning it, and replace brittle snapshots and magic seed numbers with the rule they stand for. Planned under issue 4366 and
+not built yet: main checks that skip an identical fast-forward merge, with a nightly full sweep; most Windows `pwsh` tests on the PC
+only, with a fast smoke test on `tools/pc/` PRs; and one shared `slots/shared_godot`.
+Why: PR 2508 alone took 23 fix rounds, and Ryan had already named "work duplicates and blockers that are unnecessarily
+slowing us down" (R532). Set: Ryan, Dec 24 2026 (DESK-4 and DESK-5-LOCK, "1a 2a 3a 4a 5a").
+
+The waiter is an earlier alarm than the round 4 gate. With `enforce_max_rounds`, `tools/pc/waiter_loop.ps1` stops for the
+Board (`escalate_max_rounds`) when distinct full `FIX FIRST` heads exceed `review.maxRounds` in `tools/pc/facts.json`. The same red `All checks` run raises `escalate_red_stale`
 after 15 minutes by default. `repin_fast_forward` is off by default. It requires proven strict ancestry, fresh
 green checks and, for live adoption, the full new pin in the expected executable job call.
 
@@ -378,14 +407,14 @@ the end it reads the PR and the hosted checks again. It fails if the head or bas
 checks went red. A failed row goes back to the builder.
 It never uses up a review round. Passing the gate is not a review.
 
-**Pure rebases keep their reviews (R594).** Every code change still needs two blind `CODE PASS` verdicts from two
-non-author model families. The one case that needs no new review is a rebase that changed nothing but its base.
+**Pure rebases keep their reviews (R594).** The one new head that needs no new review is a rebase that changed nothing but its base.
 `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main` decides, never a person's reading.
 Only its answer `EQUIVALENT` counts. It compares whole files and never reads code. The new head must sit on the current main
 commit. The PR must change the same files as before, and each must be exactly the reviewed one. Main must not have touched
 any of them since the old base. If main changed even one line of a file the PR also changes, the answer is `CHANGED`. The one
 exception is the flat check list `godot_checks.txt`: main may add rows for other scripts, and the PR must still add and
-remove the reviewed rows. `CHANGED` gets two new blind reviews. All checks on the new head covers how the files work together.
+remove the reviewed rows. `CHANGED` gets new blind reviews under its review tier. The helper carries only a pair of passes,
+so a tier 0 PR gets one new review instead. All checks on the new head covers how the files work together.
 Always compare with the commit the reviewers read, not with an earlier rebase. Once All checks is green on the new head, the
 Board posts `CARRY FORWARD` (or `MERGE`) through `tools/pc/review_verdict.js` with `--carry-forward <receipt>`. The helper
 runs the comparison again and needs a receipt made against the current main commit. It needs both `CODE PASS` comments on the
@@ -416,14 +445,12 @@ files and runner paths as heavy, other .gd, .tscn and .gdshader changes as at le
 light. See `docs/playbooks/pc.md` for the runner's local brief and `effective_tier.txt`.
 
 **Current CI.** Checks follow the changed areas. Until the runner and CI both use tier routing (issues 2731, 2755,
-2756), every job runs the normal review path. A runner-only diff can be heavy locally. The second-review exception
-still covers only rules or save-format changes.
+2756), every job runs the normal checks. A runner-only diff can be heavy locally. No `Tier:` value changes the review tiers.
 
 **Proposed routing (R535).** Light work (portraits, sounds, docs, research, mockups) would get an agent smoke check,
-quick GitHub file checks and auto-merge on green without a code review job, with Neon's look or listen before Ryan
-(Dec 2 01:51 UTC). Normal work (game code, effects, UI) keeps area checks, one reviewer, two rounds at most and
-auto-merge. Heavy work would get the full suite and a second reviewer. Resolve the runner-only review count before
-enabling that route.
+quick GitHub file checks and auto-merge on green, with Neon's look or listen before Ryan (Dec 2 01:51 UTC). Normal work
+(game code, effects, UI) keeps area checks and auto-merge. Heavy work would get the full suite. This covers checks only: its
+old reviewer counts are gone, and the review tiers above apply (R597).
 
 **Red main comes first (locked by R594).** The Board reverts or fixes a failed main check before other merges.
 `tools/pc/review_verdict.js` refuses `MERGE` and `APPROVE` unless the newest run of `main_checks.yml` on main is green and
