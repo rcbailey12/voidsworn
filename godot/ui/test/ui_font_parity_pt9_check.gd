@@ -82,6 +82,12 @@ func _clearing() -> void:
 		owner.clear_static()
 		_check(GS._fonts.is_empty() and held.all(func(w): return w.get_ref() == null),
 			"%s clear_static() lets every made face go" % owner.resource_path.get_file())
+	# clear_all() at quit is the only caller, but a clear while a screen is up must not blank it
+	var worn := Brand.caps()
+	var width := worn.get_string_size("EMBER").x
+	Brand.clear_static()
+	_check(width > 0.0 and worn.get_string_size("EMBER").x == width and _weight(worn) == 800,
+		"a face a screen already wears draws the same after a clear")
 	_check(Brand.body() is Font and _weight(Brand.caps()) == 800, "the faces load again after a clear")
 
 
