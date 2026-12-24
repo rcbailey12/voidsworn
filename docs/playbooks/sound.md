@@ -73,7 +73,8 @@ What that means for every sound:
   - The base clips of those four cues are steel clangs, so a bite plays only when the cue has its own variant for that
     material (`deathless`, `ithar`, `chorus`). `impact_bite` returns nothing without one: a missing variant is quiet, never
     steel. Mark each variant `"replace": true`, or the steel plays under it. Metal hulls keep their one cue.
-  - The bite starts before the material, so when the voices run out the material has the last claim on one.
+  - The material starts first, and the bite plays only when the material did. Its priority (`BITE_PRI`) is below every cue's:
+    when the voices run out a bite gives its voice to any of them, and takes one only from another bite.
   - A new bite clip needs an ear or a spectrum check for steel. Trimming the front is not always enough: a plate's ring can
     last the whole clip and stand out more once the blow is gone. The recipes for today's clips are in
     `godot/audio/SFX_CREDITS.md`.

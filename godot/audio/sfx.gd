@@ -822,8 +822,13 @@ func _follow_camera(now: float, elapsed: float) -> void:
 				p.volume_db = linear_to_db(maxf(float(v.base[i]) * dk, 1e-5))
 
 
+# Issue 4399: whether the last play() call started its voice at once. A refused, late or still waiting sound leaves it false.
+var _last_play_admitted := false
+
+
 # o: {pos: Vector3, gain, rate, delay, pri}
 func play(name: String, o := {}) -> void:
+	_last_play_admitted = false
 	# The score follows the event, even when Effects are off or a voice cannot start.
 	if name == "dmg_breach_vent":
 		battle_accent.emit("breach")
@@ -905,6 +910,7 @@ func _start(name: String, o: Dictionary, lay: Array, slot := {}) -> void:
 		_start_depth += 1
 		started = _start_voice(name, o, lay)
 		_start_depth -= 1
+	_last_play_admitted = started
 	_settle_slot(name, slot, started)
 
 
@@ -1529,7 +1535,7 @@ const BITE_BY_WEAPON := {
 	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion",
 }
 const BITE_GAIN := 0.5   # 6 dB under the material, like the Acid Thorn bite
-const BITE_PRI := 0   # below every hit and gun: they may take a voice from a bite, and a bite never takes one from them
+const BITE_PRI := -1   # below every cue: any of them may take a voice from a bite, and a bite takes one only from another bite
 const CRIT_BEAT := 0.12   # fx_weapons.gd CRIT_BEAT, the same beat (issue 1518: not preloaded, so the title loads no effects script; prefetch_wait_check holds the two equal)
 
 
@@ -1585,16 +1591,16 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 	# Acid Thorns replace the generic acid hit. On shields, other materials and criticals, keep that response
 	# and tuck the thorn bite underneath it.
 	var is_kill := tier == Weight.Severity.KILL
-	# Issue 4399: the gun's bite starts first and at the lowest priority, so when the voices run out the material takes its
-	# voice, even beside a nearer sound the material may not touch.
-	var gun_bite := "" if shield_only else impact_bite(fam, target_fac)
-	if not gun_bite.is_empty():
-		play(gun_bite, {"pos": pos, "variant": target_fac, "gain": BITE_GAIN, "pri": BITE_PRI, "weight": force, "body_fac": target_fac,
-			"impact_volley": _impact_volley(gun_bite, pos), "impact_kill": is_kill})
+	_last_play_admitted = true   # play() clears it; a check that replaces play() still sees the bite
 	if shield_only:
 		shield(pos, false, target_fac, force)
 	elif name != "hit_acid" or bite.is_empty():
 		play(name, {"pos": pos, "weight": force, "body_fac": target_fac, "impact_volley": _impact_volley(name, pos), "impact_kill": is_kill})
+	# Issue 4399: the gun's bite sits under the material, so it plays only when the material did.
+	var gun_bite := impact_bite(fam, target_fac) if _last_play_admitted and not shield_only else ""
+	if not gun_bite.is_empty():
+		play(gun_bite, {"pos": pos, "variant": target_fac, "gain": BITE_GAIN, "pri": BITE_PRI, "weight": force, "body_fac": target_fac,
+			"impact_volley": _impact_volley(gun_bite, pos), "impact_kill": is_kill})
 	if not bite.is_empty():
 		play("hit_acid", {"pos": pos, "variant": bite, "gain": 1.0 if name == "hit_acid" else 0.5, "weight": force, "body_fac": target_fac,
 			"impact_volley": _impact_volley("hit_acid", pos), "impact_kill": is_kill})

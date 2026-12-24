@@ -285,7 +285,7 @@ func _weapon_bites_4399(s: Sfx) -> void:
 		for fam in bite_of:
 			_ok(s.impact_bite(fam, target) == bite_of[fam], "%s on %s bites with %s" % [fam, target, bite_of[fam] if bite_of[fam] != "" else "nothing"])
 			for tier in [Weight.Severity.SOLID, Weight.Severity.HEAVY, Weight.Severity.KILL]:
-				var want: Array = ([bite_of[fam]] if bite_of[fam] != "" else []) + [material]
+				var want: Array = [material] + ([bite_of[fam]] if bite_of[fam] != "" else [])
 				if tier != Weight.Severity.SOLID:
 					want.append("hit_heavy")
 				if tier == Weight.Severity.HEAVY:
@@ -293,7 +293,7 @@ func _weapon_bites_4399(s: Sfx) -> void:
 				var got: Array = strike.call(fam, target, tier)
 				_ok(got == want, "%s on %s at tier %d plays %s (%s)" % [fam, target, tier, str(want), str(got)])
 				if bite_of[fam] != "" and played.size() > 1:
-					_ok(is_equal_approx(float(played[0][1].get("gain", 1.0)), Sfx.BITE_GAIN) and not played[1][1].has("gain"),
+					_ok(is_equal_approx(float(played[1][1].get("gain", 1.0)), Sfx.BITE_GAIN) and not played[0][1].has("gain"),
 						"%s on %s keeps the bite 6 dB under a full-level material" % [fam, target])
 				var leaks := []
 				for v in s.active:
@@ -337,13 +337,17 @@ func _weapon_bites_4399(s: Sfx) -> void:
 	s.max_voices = cap
 
 	# Review R1 on PR 4400: the struck hull is farther from the camera than a quiet graze, so the hit may not take the graze's
-	# voice. The material must take the bite's voice, not give up, at a tiny cap and at the real one.
+	# voice. The material must get the last one it may have, and its bite must not start at all, at a tiny cap and the real one.
 	var cam_was := s.cam
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	cam.global_position = Vector3(0.0, 120.0, 0.0)
 	s.cam = cam
 	var far := Vector3(90.0, 0.0, 0.0)
+	var prism := func(pos: Vector3, target := "eclipse") -> void:
+		played.clear()
+		s.impact("lance", target, pos, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
+	var bitten := func() -> bool: return played.any(func(row): return row[0] == "hit_las")
 	var at := func(cue: String, pos: Vector3) -> int: return s.by_cue.get(cue, []).filter(func(v): return v.pos == pos).size()
 	# An explosion, a graze and near gunfire hold the pool, all but `room` voices.
 	var crowd := func(voices: int, room: int) -> void:
@@ -362,16 +366,54 @@ func _weapon_bites_4399(s: Sfx) -> void:
 			if last != "free":
 				s.play(last, {"pos": Vector3.ZERO})
 			_ok(s.active.size() == (voices - 1 if last == "free" else voices), "cap %d, last voice %s: the pool is set up (%d)" % [voices, last, s.active.size()])
-			s.impact("lance", "eclipse", far, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
-			_ok(at.call("hit_obsidian", far) == 1 and at.call("hit_las", far) == 0 and s.active.size() == voices,
-				"cap %d, last voice %s: a far hit keeps its material and gives up its bite" % [voices, last])
+			prism.call(far)
+			_ok(at.call("hit_obsidian", far) == 1 and not bitten.call() and s.active.size() == voices,
+				"cap %d, last voice %s: a far hit plays its material and starts no bite" % [voices, last])
 			_ok(at.call("patter_hull", Vector3.ZERO) == 1, "cap %d, last voice %s: the nearer graze stays audible" % [voices, last])
-	# With room for three, two hits play two materials and one bite: a bite also makes way for the next hit.
-	crowd.call(cap, 3)
-	for i in 2:
-		s.impact("lance", "eclipse", far, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
-		_ok(at.call("hit_obsidian", far) == i + 1 and at.call("hit_las", far) == 1, "hit %d of two far hits has its material, over one bite" % (i + 1))
-	_ok(at.call("patter_hull", Vector3.ZERO) == 1 and s.active.size() == cap, "two far hits leave the nearer graze audible")
+	# Two far hits always play two materials: the first one's bite makes way when there is no third voice.
+	for room in [3, 2]:
+		crowd.call(cap, room)
+		for i in 2:
+			prism.call(far)
+			_ok(at.call("hit_obsidian", far) == i + 1 and at.call("hit_las", far) == (1 if i == 0 else room - 2),
+				"room for %d: far hit %d has its material" % [room, i + 1])
+		_ok(at.call("patter_hull", Vector3.ZERO) == 1 and s.active.size() == cap, "room for %d: two far hits leave the nearer graze audible" % room)
+
+	# Review R2: cooling debris and the other priority 0 cues already give way to every hit. A bite ranks below them too.
+	_ok(s.cues.values().all(func(c): return int(c["pri"]) > Sfx.BITE_PRI), "every cue outranks a bite")
+	var distant := Vector3(400.0, 0.0, 0.0)
+	var aside := Vector3(180.0, 0.0, 0.0)
+	for quiet in s.cues.keys().filter(func(c): return int(s.cues[c]["pri"]) == 0):
+		crowd.call(cap, 2)
+		s.play(quiet, {"pos": Vector3.ZERO})
+		_ok(s.active.size() == cap - 1, "%s leaves one voice free" % quiet)
+		prism.call(distant)
+		_ok(at.call("hit_obsidian", distant) == 1 and at.call(quiet, Vector3.ZERO) == 1 and not bitten.call(),
+			"a distant hit takes the free voice for its material and leaves the nearer %s" % quiet)
+		crowd.call(cap, 2)
+		for cue in [quiet, "chunk_cool" if quiet != "chunk_cool" else "shot_pass_by"]:
+			s.play(cue, {"pos": aside})
+		_ok(s.active.size() == cap, "%s and one more priority 0 cue fill the pool" % quiet)
+		prism.call(far)
+		_ok(at.call("hit_obsidian", far) == 1 and not bitten.call() and s.active.filter(func(v): return int(v.pri) == 0).size() == 1,
+			"in a full pool with %s a hit takes one voice, for its material, and none for its bite" % quiet)
+
+	# Review R2: nearer shell hits hold every voice the material may have, so a farther hit is not heard. Its bite may not play
+	# alone, with voices to spare or in a full pool.
+	for target in Sfx.HIT_BY_TARGET:
+		var material: String = Sfx.HIT_BY_TARGET[target]
+		var held := range(int(s.cues[material]["max"])).map(func(i): return Vector3(0.0, 0.0, i * 20.0))
+		for full in [false, true]:
+			crowd.call(cap, held.size() + (1 if full else 8))
+			for spot in held:
+				s.impact("shell", target, spot, Weight.Severity.SOLID, at_once, "meridian", "lance")
+			if full:
+				s.play("chunk_cool", {"pos": aside})
+			var voices := s.active.size()
+			_ok((voices == cap) == full, "%s hits are set up, pool full: %s (%d)" % [target, full, voices])
+			prism.call(far, target)
+			_ok(played.is_empty() and s.active.size() == voices and held.all(func(spot): return at.call(material, spot) == 1)
+				and at.call("chunk_cool", aside) == int(full), "a farther %s hit past the %s cap plays no bite alone, pool full: %s" % [target, material, full])
 	s.max_voices = cap
 
 	# Bites share the cap of the metal hits they are named after, and never cost one its only sound.
