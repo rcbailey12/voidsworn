@@ -127,10 +127,13 @@ func _snd(s, name: String) -> int:
 	return n
 
 
+# Live damage emitters by name. The wound meshes fx_breach draws (fx_damage_inside, fx_damage_marks) share the prefix and
+# stay after a repair as its patches and scars, so the ones the ship owns do not count (issue 4402: this used to pass only
+# because Godot renamed them when two rebuilds ran in one frame). A mesh fx_breach lost track of still counts as a leak.
 func _nodes(s, prefix: String) -> int:
 	var n := 0
 	for c in s._dmg_root.get_children():
-		if String(c.name).begins_with(prefix) and not c.is_queued_for_deletion():
+		if String(c.name).begins_with(prefix) and not c.is_queued_for_deletion() and not c in s._hole_nodes:
 			n += 1
 	return n
 
