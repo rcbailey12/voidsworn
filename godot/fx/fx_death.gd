@@ -1575,7 +1575,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 				breaks[-1]["hw"] = maxf(maxf(absf(pp[0].y - h.c.z), absf(pp[pp.size() - 1].y - h.c.z)), W * 0.1)
 				breaks[-1]["k"] = 0.0
 				breaks[-1]["at"] = Vector3(PLAN._break_x(breaks[-1], h.c.z), h.c.y, h.c.z)
-			if not added and (i == lance_b or not collar.is_empty()):
+			if not added and (lance_on or not collar.is_empty()):   # a lance can open two authored joints
 				_trim_teeth(h, breaks[-1], L)
 	for b in authored:
 		if not b.has("span"): continue
