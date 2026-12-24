@@ -263,7 +263,11 @@ function Get-JanitorBackoff($path, $now, $free, $deep, $low) {
 function Set-JanitorBackoff($path, $now, $freed, $free, $deep) {
   if (-not (Test-PlainResumeFile $path)) { Log "sweep rest not recorded: $path is not a plain file"; return }
   if ($freed -ge 100MB) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }; return }
-  [IO.File]::WriteAllText($path, "$($now.Ticks) $freed $free $(if ($deep) { 'deep' } else { 'light' })")
+  Assert-PlainDirectory ([IO.FileInfo]::new($path).Directory)
+  # A new file takes the record's name. Writing into the old one would also change whatever else is linked to it.
+  $record = "$($now.Ticks) $freed $free $(if ($deep) { 'deep' } else { 'light' })"
+  Write-JanitorResume $path @($record)
+  if ([IO.File]::ReadAllText($path).Trim() -cne $record) { throw "$path still has its old content" }
   Log ('sweep rest: this full sweep freed {0:N1} MB; hourly sweeps rest for 6 hours unless space drops' -f ($freed / 1MB))
 }
 function Test-JanitorGpuClaim([switch]$SoloOnly) {

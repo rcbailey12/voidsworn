@@ -540,6 +540,38 @@ foreach ($made in $cold, $mixed) {
   Assert-Undone $made 'not published' 'a donor that cannot be renamed' { Publish-SharedExportDonor $pc $made.Project $engine }
   [IO.File]::Delete($taken)
 }
+# Another program that wants to read the receipt, from the first permission change until the save is over. Its open file used
+# to keep the receipt from being taken back, and the next clear then deleted what it still named: this checkout's own outputs.
+$coldLinks = Join-Path $cold.Project '.godot/shared_import_links.txt'
+$taken = Join-Path $pool "import-$($cold.Pin)-$((ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $cold.Project '.godot/shared_import_identity.json')))).compat)"
+$script:reader = $null; $script:turnedAway = 0
+function Set-PayloadReadOnly($file) {
+  if (-not $script:reader) { try { $script:reader = [IO.File]::OpenRead($coldLinks) } catch { $script:turnedAway++ } }
+  & $realReadOnly $file
+}
+Assert-Undone $cold 'not published' 'a reader of the receipt and a donor that cannot be renamed, and then a clear' {
+  Write-Text $taken 'in the way'
+  try { Publish-SharedExportDonor $pc $cold.Project $engine } finally { if ($script:reader) { $script:reader.Dispose() }; [IO.File]::Delete($taken) }
+  Clear-SharedImportLinks $cold.Project
+}
+Assert-That ($script:turnedAway -eq 4 -and -not [IO.File]::Exists($coldLinks)) "the receipt is closed to others for the whole change: $($script:turnedAway) of 4"
+foreach ($name in 'hit.png', 'made.png') { foreach ($file in (Get-Outputs $name) + "$(Get-SlotImportBasename "godot/$name").md5") {
+  Assert-That ([IO.File]::Exists((Join-Path $cold.Project ".godot/imported/$file"))) "$file outlives the failed save and the clear"
+} }
+# One that has it open already: neither a save nor a clear changes anything.
+$realOpen = (Get-Command Open-SharedLinkReceipt).ScriptBlock
+function Open-SharedLinkReceipt($file) { & $realOpen $file 0 }
+$was = Get-SaveState $mixed
+$script:reader = [IO.File]::OpenRead((Join-Path $mixed.Project '.godot/shared_import_links.txt'))
+try {
+  Assert-Lines (Publish-SharedExportDonor $pc $mixed.Project $engine) 'failed' 'not published' 'a receipt that is being read'
+  $why = ''
+  try { Clear-SharedImportLinks $mixed.Project } catch { $why = $_.Exception.Message }
+} finally { $script:reader.Dispose() }
+Assert-That ([bool]$why -and $was -ceq (Get-SaveState $mixed)) "a clear stops before its first delete: $why"
+Set-Item function:Open-SharedLinkReceipt $realOpen
+function Set-PayloadReadOnly($file) { $script:calls++; & $realReadOnly $file; if ($script:calls -eq $failAt) { throw 'fixture disk error' } }
+
 # When one output's permissions cannot be put back either, the others still are, and the receipt adds only that output, so
 # the next clear leaves the rest alone.
 $realRestore = (Get-Command Restore-SharedAccess).ScriptBlock
@@ -662,6 +694,91 @@ Assert-That (-not [IO.File]::Exists((Join-Path $borrower.Project ".godot/importe
 Clear-SharedImportLinks $borrower.Project
 Assert-That (-not [IO.File]::Exists((Join-Path $borrower.Project '.godot/shared_import_links.txt')) -and [IO.File]::Exists((Join-Path $borrower.Project ".godot/imported/$output"))) 'the checkout can be cleared, and keeps its own import'
 Assert-That ((Test-ReadOnlyFlag $lent) -and $lenderText -ceq (Get-TreeText $lender)) 'the donor and the attribute are as they were'
+Set-ReadOnlyFlag $lent $false
+
+# The attribute can come at any moment. On save: on the second output while the first link is read back, and on an asset that
+# was staged already. Either way only that asset is left out.
+$realHash = (Get-Command Get-SharedFileHash).ScriptBlock
+function Get-SharedFileHash($file) {
+  $hash = & $realHash $file
+  if ($flagAfter -and [IO.Path]::GetFileName($file) -ceq $flagAfter -and $file.Contains($flagIn)) { Set-ReadOnlyFlag $flagFile $true }
+  return $hash
+}
+# No link is ever made to a file that has the attribute at that moment.
+$script:flaggedLinks = 0; $flagLink = $false
+function New-Item([string]$ItemType, [string]$Path, [string]$Target, $ErrorAction) {
+  if (Test-ReadOnlyFlag $Target) { $script:flaggedLinks++ }
+  Microsoft.PowerShell.Management\New-Item -ItemType $ItemType -Path $Path -Target $Target -ErrorAction Stop
+  if ($flagLink -and $Target -ceq $lent) { Set-ReadOnlyFlag $lent $true }
+}
+$flagIn = 'stage-'
+$setting = 11
+foreach ($flagAfter in (Get-Outputs 'hit.png')) {
+  $late = New-ColdCheckout "out_20261223_1341$($setting)_1" $setting
+  $setting++
+  $flagFile = $late.Output
+  Assert-Lines (Publish-SharedExportDonor $pc $late.Project $engine) 'published' 'with 1 assets, 1 left out because a file has the read-only attribute\z' "the attribute comes after $flagAfter was read back"
+  Assert-That ((Test-ReadOnlyFlag $flagFile) -and (Get-AccessText $flagFile) -ceq $late.Access) 'the file has the attribute and its old permissions'
+  Assert-That (-not [IO.File]::ReadAllText((Join-Path $late.Project '.godot/shared_import_links.txt')).Contains('hit.png-')) 'and nothing of it is listed as shared'
+  $donor = Get-DonorOf $late
+  $inDonor = @([IO.Directory]::GetFiles((Join-Path $donor 'imported')) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ','
+  Assert-That ($inDonor -ceq ((Get-Outputs 'made.png' | Sort-Object) -join ',') -and (Get-SharedDonorProblem $donor) -ceq '') "the donor has the other asset only and verifies: $inDonor"
+  Set-ReadOnlyFlag $flagFile $false
+}
+$flagAfter = ''
+# While the outputs are being marked: the donor would be refused at once, so the save is undone.
+$late = New-ColdCheckout 'out_20261223_134200_1' $setting
+function Set-PayloadReadOnly($file) { & $realReadOnly $file; Set-ReadOnlyFlag $late.Output $true }
+Assert-Undone $late 'not published \(an output got the read-only attribute during the save\)' 'the attribute comes while outputs are marked' { Publish-SharedExportDonor $pc $late.Project $engine }
+Assert-That (Test-ReadOnlyFlag $late.Output) 'and the file has it'
+Set-Item function:Set-PayloadReadOnly $realReadOnly
+Set-ReadOnlyFlag $late.Output $false
+
+# On seed: right after the donor's file was read, right after its link was made, and once the checkout has it.
+$borrower = New-Checkout $pc 'opus3055exe' 'out_20261223_134200_2' $config.Replace('x/y=1', 'x/y=10')
+$links = Join-Path $borrower.Project '.godot/shared_import_links.txt'
+$imported = Join-Path $borrower.Project '.godot/imported'
+$realRemove = (Get-Command Remove-SharedLink).ScriptBlock
+$flagFile = $lent
+foreach ($case in @(
+    @('after it was read', $output, $false, $false, 2),
+    @('after it was linked', '', $true, $false, 2),
+    @('after it was linked, and the link cannot be removed', '', $true, $true, 3))) {
+  $flagIn = $lender; $flagAfter = $case[1]; $flagLink = $case[2]
+  if ($case[3]) { function Remove-SharedLink($file) { if ([IO.Path]::GetFileName($file) -ceq $output) { throw 'fixture delete error' }; & $realRemove $file } }
+  $result = Invoke-SharedExportImportSeed $pc $borrower.Project $engine
+  Set-Item function:Remove-SharedLink $realRemove
+  $flagAfter = ''; $flagLink = $false
+  Assert-Lines $result 'seeded' 'invalidDonor=0.*readOnlyOutput=1' "the attribute comes $($case[0])"
+  Assert-Lines $result 'seeded' 'warm reuse .* 1 assets' 'the other asset is borrowed'
+  $named = [IO.File]::ReadAllLines($links)
+  Assert-That ($named.Count -eq $case[4] -and [IO.Directory]::GetFiles($imported).Count -eq $case[4] + 1) "the receipt names what is there, $($case[0]): $named"
+  Assert-That ([IO.File]::Exists((Join-Path $imported $output)) -eq $case[3]) 'the link is gone, unless it could not be removed'
+  Clear-SharedImportLinks $borrower.Project
+  Assert-That ((Test-ReadOnlyFlag $lent) -and $lenderText -ceq (Get-TreeText $lender) -and -not [IO.Directory]::GetFiles($imported).Count) 'a clear removes the rest and leaves the donor and the attribute'
+  Set-ReadOnlyFlag $lent $false
+}
+Assert-That ($script:flaggedLinks -eq 0) "links made to a file with the attribute: $($script:flaggedLinks)"
+Remove-Item function:New-Item
+# A donor file that is another one by the time it would be linked. $owner's own link to the old file puts it back.
+function Get-SharedFileHash($file) {
+  $hash = & $realHash $file
+  if ($file -ceq $lent) { [IO.File]::Delete($lent); [IO.File]::WriteAllText($lent, 'another file') }
+  return $hash
+}
+$result = Invoke-SharedExportImportSeed $pc $borrower.Project $engine
+Set-Item function:Get-SharedFileHash $realHash
+Assert-Lines $result 'seeded' 'invalidDonor=1.*readOnlyOutput=0' 'the donor file was replaced after it was read'
+Assert-Lines $result 'seeded' 'warm reuse .* 1 assets' 'and only the other asset is borrowed'
+Clear-SharedImportLinks $borrower.Project
+[IO.File]::Delete($lent)
+$null = New-Item -ItemType HardLink -Path $lent -Target $owner.Output
+Assert-That ($lenderText -ceq (Get-TreeText $lender)) 'the donor is as it was'
+Assert-Lines (Invoke-SharedExportImportSeed $pc $borrower.Project $engine) 'seeded' 'warm reuse .* 2 assets' 'without the attribute it borrows both'
+$stamp = Join-Path $imported "$(Get-SlotImportBasename 'godot/hit.png').md5"
+foreach ($file in $lent, $stamp) { Set-ReadOnlyFlag $file $true }
+Clear-SharedImportLinks $borrower.Project
+Assert-That ((Test-ReadOnlyFlag $lent) -and $lenderText -ceq (Get-TreeText $lender) -and -not [IO.Directory]::GetFiles($imported).Count) 'an attribute that comes last does not stop a clear either'
 Set-ReadOnlyFlag $lent $false
 
 # Keeping and seeding agree on what a source digest is. Two newer donors that spell theirs in small letters take both
