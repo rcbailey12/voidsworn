@@ -390,9 +390,10 @@ Board posts `CARRY FORWARD` (or `MERGE`) through `tools/pc/review_verdict.js` wi
 runs the comparison again and needs a receipt made against the current main commit. It needs both `CODE PASS` comments on the
 PR with the full reviewed SHA in their header, and refuses if any reviewer still holds. It reads fixed forms only
 (docs/REVIEW_PROTOCOL.md section 5). A pass that names another commit in its top lines does not carry. A hold is on the whole
-PR unless its first line is exactly `<Reviewer> blind review R<n>: FIX FIRST at <SHA>`. It checks main and the PR head again
-just before it posts. A verdict signed `Board` can hold but never counts as a family, because the seat is not a model. On a
-`work/` branch, name who built it with `--author-family`. Rules for pictures and sound are unchanged.
+PR unless its first line is exactly `<Reviewer> blind review R<n>: FIX FIRST at <SHA>`. Only a first line that is exactly
+`Board (review): CODE PASS at <SHA>` lifts a Board hold. It checks main and the PR head again just before it posts. A verdict
+signed `Board` can hold but never counts as a family, because the seat is not a model. On a `work/` branch, name who built it
+with `--author-family`. Rules for pictures and sound are unchanged.
 
 **Cross-family review (R501, R532).** Nobody reviews their own work; Codex Astra builds are reviewed by Claude (Opus) or Neon, never by Astra alone.
 The Dec 11 to 12 Opus-pause exception (R574) was superseded by R577 at the Dec 12 2026 6:00 PM CT reset.
