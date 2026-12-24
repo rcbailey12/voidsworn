@@ -122,10 +122,11 @@ def accessor(g, blob, i, index=False):
     if 'sparse' in a or 'bufferView' not in a:
         raise PadError(f'accessor {i} is sparse or compressed, which this tool does not read')
     view, start, length = view_span(g, blob, a['bufferView'])
+    kind, allowed = whole(a['componentType']), INDEX if index else UVS
     if a['type'] != ('SCALAR' if index else 'VEC2') or index and 'byteStride' in view or (
-            a.get('normalized', False) is not (INDEX if index else UVS).get(a['componentType'])):
+            kind not in allowed or a.get('normalized', False) is not allowed[kind]):
         raise PadError(f'accessor {i} does not hold plain {"vertex numbers" if index else "UVs"}')
-    dtype, n = np.dtype(COMPONENT[a['componentType']]), 1 if index else 2
+    dtype, n = np.dtype(COMPONENT[kind]), 1 if index else 2
     offset, count, size = whole(a.get('byteOffset', 0)), whole(a['count']), dtype.itemsize * n
     stride = whole(view.get('byteStride', size))
     unit = dtype.itemsize if index else 4       # glTF: every vertex starts on a multiple of 4 bytes, with a stride or not
@@ -155,26 +156,35 @@ def corners(g, blob, prim, count):
     return np.stack([first, index[1:-1], index[2:]], axis=1)
 
 
+def table(owner, key):
+    """an optional JSON object; false or [] in its place is no way to leave it out"""
+    value = owner.get(key, {})
+    if not isinstance(value, dict):
+        raise ValueError(f'"{key}" is not an object')
+    return value
+
+
 def slots(material):
     """(role, texture reference) for every map this tool knows"""
-    pbr = material.get('pbrMetallicRoughness') or {}
-    for role, ref in (('base', pbr.get('baseColorTexture')), ('orm', pbr.get('metallicRoughnessTexture')),
-                      ('orm', material.get('occlusionTexture')), ('normal', material.get('normalTexture')),
-                      ('emission', material.get('emissiveTexture'))):
-        if ref:
-            yield role, ref
+    pbr = table(material, 'pbrMetallicRoughness')
+    for role, owner, key in (('base', pbr, 'baseColorTexture'), ('orm', pbr, 'metallicRoughnessTexture'),
+                             ('orm', material, 'occlusionTexture'), ('normal', material, 'normalTexture'),
+                             ('emission', material, 'emissiveTexture')):
+        if key in owner:
+            yield role, table(owner, key)
 
 
 def placement(g, texture, ref):
     """(UV set, KHR_texture_transform, wrap modes) of a texture reference; equal bindings share one coverage"""
-    move = (ref.get('extensions') or {}).get('KHR_texture_transform') or {}
+    move = table(table(ref, 'extensions'), 'KHR_texture_transform')
     sampler = item(g, 'samplers', texture['sampler']) if 'sampler' in texture else {}
-    wrap = (sampler.get('wrapS', REPEAT), sampler.get('wrapT', REPEAT))
+    wrap = whole(sampler.get('wrapS', REPEAT)), whole(sampler.get('wrapT', REPEAT))
     if not {*wrap} <= {CLAMP, MIRROR, REPEAT}:
         raise PadError(f'texture {ref["index"]} has an unknown wrap mode {wrap}')
     uv_set = whole(ref.get('texCoord', 0))      # before anything is grouped by it: false equals 0, but names no UV set
     offset, turn, scale = tuple(move.get('offset', (0, 0))), move.get('rotation', 0), tuple(move.get('scale', (1, 1)))
-    if len(offset) != 2 or len(scale) != 2 or not all(type(x) in (int, float) for x in (*offset, turn, *scale)):
+    if len(offset) != 2 or len(scale) != 2 or not all(
+            type(x) in (int, float) and np.isfinite(float(x)) for x in (*offset, turn, *scale)):
         raise PadError(f'texture {ref["index"]} has a broken KHR_texture_transform')
     return whole(move.get('texCoord', uv_set)), offset, turn, scale, wrap
 
@@ -243,7 +253,8 @@ def read_ship(folder):
                         path_or_name = f'{path.name} image {i}'
                     row = found.setdefault(path_or_name, dict(roles=set(), uses=set(), source=(n, i)))
                     row['roles'].add(role)
-                    row['uses'].update((*where, placement(g, texture, ref)) for where in prims.get(k, []))
+                    place = placement(g, texture, ref)      # checked even when no primitive uses the material
+                    row['uses'].update((*where, place) for where in prims.get(k, []))
             for i, image in enumerate(g.get('images', [])):     # maps for other slots: copied with the ship, never padded
                 uri = image.get('uri')
                 if uri and not uri.startswith('data:') and uri not in links:
@@ -587,7 +598,7 @@ def stray(pixels, fmt, far, repeats):
 def deeper(pixels, fmt, holes, far, seed, island, reach, loop):
     """the (texels, sources) of an earlier run with a larger pad, or None: island paint in every texel out to one distance
     from the islands, and flat beyond it. holes: black texels to be filled, which are no evidence of a pad. The pad ends at
-    the first ring of texels with more black and flat texels than paint, or a few specks would pass for a wide pad"""
+    the first ring that holds more of anything else than paint, or a few specks would pass for a wide pad"""
     lossy = fmt == 'JPEG'
     limit, spare = (JPEG_BLACK, UNPADDED_MAX / 100 * far.sum()) if lossy else (0, 0)
     texels = colour(pixels).reshape(-1, 3)
@@ -601,10 +612,12 @@ def deeper(pixels, fmt, holes, far, seed, island, reach, loop):
         want[peak(want) <= JPEG_BLACK] = flat
         from_paint, from_flat = peak(np.abs(here - want)), peak(np.abs(here - flat))
         paint = (from_paint <= limit) & (from_flat > limit) & ~hole
-        gap = (hole | (from_flat <= np.maximum(from_paint - 1, limit))) & (peak(np.abs(want - flat)) > limit)
+        gap = ~paint & ((peak(np.abs(want - flat)) > limit) | (from_flat > limit))       # flat where flat belongs is neither
         ring = np.ceil(np.sqrt(distance)).astype(np.int64)
         gaps, paints = (np.bincount(ring[some], minlength=1 + ring.max(initial=0)) for some in (gap, paint))
         lost = gaps > paints
+        if lossy:       # paint too faint to tell from flat proves nothing: a ring without any other paint ends the pad too
+            lost |= (paints == 0) & (np.arange(len(paints)) > reach)
         if lost.any():
             paint &= ring < lost.argmax()
         if not paint.any():

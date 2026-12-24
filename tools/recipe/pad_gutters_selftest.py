@@ -1011,6 +1011,7 @@ def atlas_cases(root):
     check('specks on a flat JPEG background are no larger pad', code == 1 and 'was not flat' in text and done == 0
           and np.array_equal((b != P.FLAT).any(axis=2), far <= 16) and run(root / 'specks_jpg_out')[0] == 0, text)
 
+    y, x = np.mgrid[:N, :N]
     # A background 7 of 255 off flat, which JPEG noise allows, and paint only 5 from it: it is still no paint.
     paint_, back = (140, 128, 255), (135, 128, 255)
     folder = root / 'faint_jpg'
@@ -1027,11 +1028,51 @@ def atlas_cases(root):
         b = read(out / 'T_normal.png')
         check(f'a faint background is no paint, {name}', code == 0 and np.array_equal((b != P.FLAT).any(axis=2), far <= 16)
               and run(out)[0] == run(out, '--pad', 16)[0] == 0, f'{(b != P.FLAT).any(axis=2).sum()} {text}')
+    # A JPEG background that is not a larger pad must go flat past 16 whatever it holds: a far patch where the island is
+    # too faint to tell from flat, a tilted background nearer to paint than to flat, or a band of that tilt.
+    steep, tilt = (200, 60, 240), (180, 80, 240)
+    grid = (y - 4) % 13 < 3
+    grid &= ((x - 4) % 13 < 3) & (far > 17)
+    faint = np.full((N, N, 3), P.FLAT, np.uint8)
+    faint[far <= 17] = paint_
+    faint[square] = back
+    patched = faint.copy()
+    patched[100:108, 100:108] = paint_
+    tilted, band = np.full((N, N, 3), tilt, np.uint8), np.full((N, N, 3), P.FLAT, np.uint8)
+    tilted[(far <= 17) | grid] = steep
+    spoke = tilted.copy()       # some true paint in every ring, out to the far corner
+    spoke[(np.abs(y - x) < 3) & (far > 17)] = steep
+    band[far <= 34] = steep
+    band[(far > 17) & (far <= 32)] = tilt
+    for name, a in (('faint', faint), ('patched', patched), ('tilted', tilted), ('spoke', spoke), ('band', band)):
+        folder, out = root / f'far_{name}', root / f'far_{name}_out'
+        folder.mkdir()
+        Image.fromarray(a).save(folder / 'T_normal.jpg', quality=100, subsampling=0)
+        glb(folder / 'T.glb', np.array(quad(16, 16, 32, 32), float) / N, dict(normal='T_normal.jpg'), wrap=(P.CLAMP, P.CLAMP))
+        found, more = run(folder)
+        code, text = run(folder, '--out-dir', out, '--pad', 16)
+        b = read(out / 'T_normal.png')
+        count = (b != P.FLAT).any(axis=2).sum()
+        check(f'a far background, {name}: flat past the pad', code == 0 and count == 2012 and np.array_equal(
+            (b != P.FLAT).any(axis=2), far <= 16) and run(out)[0] == run(out, '--pad', 16)[0] == 0 and (
+                name == 'faint' or found == 1 and 'was not flat' in more), f'{found} {count} {text}')
+    # A PNG is exact, so a ring where flat is the right paint says nothing against the pad. Here one slanted ray of paint
+    # skips rings 38 and 41.
+    a = np.full((N, N, 3), P.FLAT, np.uint8)
+    tri = [[(42, 44), (58, 69), (17, 24)]]
+    a[40, 32] = value
+    folder, path = one('ray', tri, a, wrap=(P.CLAMP, P.CLAMP))
+    code, text = run(folder, '--in-place', '--pad', 48)
+    b = read(path)
+    away = distance(P.coverage({(P.CLAMP, P.CLAMP): np.array(tri, float) / N}, (N, N))[0])
+    rings = set(np.ceil(away[(b != P.FLAT).any(axis=2)]).astype(int))
+    check('a larger pad whose paint skips a ring is kept', code == 0 and max(rings) == 43 and not {38, 41} & rings
+          and run(folder)[0] == run(folder, '--pad', 16)[0] == 0, f'{max(rings)} {text}')
+
     # Paint over the whole map, with a quarter of it flat in 4 x 4 patches: well inside a pad, flat is not JPEG noise.
     folder = root / 'patches_jpg'
     folder.mkdir()
     a = np.full((N, N, 3), value, np.uint8)
-    y, x = np.mgrid[:N, :N]
     a[(y % 8 < 4) & (x % 8 < 4) & (far > 16)] = P.FLAT
     Image.fromarray(a).save(folder / 'T_normal.jpg', quality=95, subsampling=0)
     glb(folder / 'T.glb', np.array(quad(16, 16, 32, 32), float) / N, dict(normal='T_normal.jpg'), wrap=(P.CLAMP, P.CLAMP))
@@ -1330,6 +1371,35 @@ def broken_cases(root):
                            dict(bufferView=1, componentType=5123, count=len(uv), type='SCALAR')]))
         return build
 
+    # null is not false, and each side has a type that only the other may use.
+    def indexed(component, kind, **more):       # noqa: E306
+        def build(folder):
+            ship(folder)
+            uv, numbers = triangles().astype('<f4'), (np.arange(21) + (.7 if kind == '<f4' else 0)).astype(kind)
+            data = (uv.tobytes() + numbers.tobytes()).ljust(-(-(size + numbers.nbytes) // 8) * 8, b'\0')
+            glb(folder / 'T.glb', np.frombuffer(data, '<f4'), FILES, index=np.arange(2, dtype='<u2'), extra=dict(
+                bufferViews=[dict(buffer=0, byteOffset=0, byteLength=size), dict(buffer=0, byteOffset=size, byteLength=numbers.nbytes)],
+                accessors=[dict(bufferView=0, componentType=5126, count=21, type='VEC2'),
+                           dict(bufferView=1, componentType=component, count=21, type='SCALAR', **more)]))
+        return build
+
+    for name, build in (('float vertex numbers', indexed(5126, '<f4')), ('float vertex numbers, normalized null', indexed(
+            5126, '<f4', normalized=None)), ('vertex numbers, normalized null', indexed(5123, '<u2', normalized=None)),
+                        ('float UVs, normalized null', typed('<f4', 5126, None)),
+                        ('a component type that is no whole number', indexed(5123., '<u2'))):
+        case(name, build, flags=('--in-place',))
+    # Small whole UVs, so that nothing but their type is wrong.
+    def whole_uvs(folder, **more):      # noqa: E306
+        ship(folder)
+        data = np.array([0, 0, 1, 0, 0, 1], '<u4').tobytes()
+        glb(folder / 'T.glb', np.frombuffer(data, '<f4'), FILES, index=np.arange(3, dtype='<u2'), extra=dict(accessors=[
+            dict(bufferView=0, componentType=5125, count=3, type='VEC2', **more),
+            dict(bufferView=1, componentType=5123, count=3, type='SCALAR')]))
+
+    for name, more in (('', {}), (', normalized null', dict(normalized=None)), (', normalized', dict(normalized=True))):
+        case(f'whole 32 bit UVs{name}', functools.partial(whole_uvs, **more), flags=('--in-place',))
+    indexed(5125, '<u4', normalized=False)(root / 'long_numbers')
+    check('32 bit vertex numbers are read', run(root / 'long_numbers', '--in-place')[0] == run(root / 'long_numbers')[0] == 0)
     for name, build in (('packed byte UVs', typed('<u1', 5121, True)), ('short UVs that start on byte 2', typed('<u2', 5123, True, start=2)),
                         ('32 bit UVs', typed('<u4', 5125, True)), ('32 bit UVs as they are', typed('<u4', 5125, False)),
                         ('signed byte UVs', typed('<i1', 5120, True, 2)), ('signed short UVs', typed('<i2', 5122, True)),
@@ -1378,6 +1448,19 @@ def broken_cases(root):
     for name, move in (('three offsets', dict(offset=[0, 0, 0])), ('a scale that is true', dict(scale=[True, 1])),
                        ('a rotation in words', dict(rotation='0'))):
         case(name, bound(dict(extensions=dict(KHR_texture_transform=move))), flags=('--in-place',))
+    for value in (False, [], 0, None):
+        name = f'{type(value).__name__} {value}'
+        case(f'extensions {name}', bound(dict(extensions=value)), flags=('--in-place',))
+        case(f'transform {name}', bound(dict(extensions=dict(KHR_texture_transform=value))), flags=('--in-place',))
+        for key in ('pbrMetallicRoughness', 'normalTexture'):
+            case(f'{key} {name}', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, materials=[
+                dict(dict(pbrMetallicRoughness=dict(baseColorTexture=dict(index=0))), **{key: value})])), flags=('--in-place',))
+    for value in (float('nan'), float('inf')):
+        case(f'an offset that is {value}', bound(dict(extensions=dict(KHR_texture_transform=dict(offset=[value, 0])))), flags=('--in-place',))
+    case('a wrap mode that is no whole number', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, wrap=(10497.0, 10497))),
+         flags=('--in-place',))
+    case('a broken material that nothing uses', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, extra=dict(materials=[
+        P.read_glb(f / 'T.glb')[0]['materials'][0], dict(normalTexture=dict(index=2, texCoord=False))]))), flags=('--in-place',))
     bound(dict(texCoord=5, extensions=dict(KHR_texture_transform=dict(texCoord=0))), dict(mode=4))(root / 'moved_set')
     check('the UV set of the transform wins', run(root / 'moved_set', '--in-place')[0] == run(root / 'moved_set')[0] == 0
           and read(root / 'moved_set' / 'T_base.png')[30, 42].any())
