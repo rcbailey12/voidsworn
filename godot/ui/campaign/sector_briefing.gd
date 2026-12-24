@@ -1,9 +1,10 @@
 extends RefCounted
 ## Sector Briefing: the "intro" and "sector" dialog body (issue 3649, moved out of campaign_ui.gd by issue 4259).
 ## Issue 4269 (Ryan's pick U3A, Playtest 7 note 001 "2 lore paragraphs bury mission intel"): orders first, inside the
-## dialog's one Tier 3 frame. The objective leads, then the aligned intel rows (what the jump gave you, who holds the gate,
-## the sector's conditions, the route's main hazard), then your admiral on this enemy. The lore and the route teaching wait
-## in the Enemy dossier, which takes the orders' place inside the same frame (issue 4299): the dialog keeps its size, so
+## dialog's one Tier 3 frame. Issue 4439 (Playtest 9 note 011) reads them in two tiers, each row led by its mark: the
+## objective and the gate fleet large, then under a rule one short line each for what the jump gave you, the sector's
+## conditions, the route's main hazard and the Hunter, whose diamond and red are nobody else's. Then your admiral on this
+## enemy. Full rules are on the hover (or focus); the lore and the route teaching wait in the Enemy dossier, which takes the orders' place inside the same frame (issue 4299): the dialog keeps its size, so
 ## its top edge and the button under the cursor never move. The sector detail vars stay on the host, which adds the
 ## finishing action.
 
@@ -18,6 +19,7 @@ const Crest = preload("res://ui/campaign/crest.gd")
 const FleetCardStrip = preload("res://ui/campaign/fleet_card_strip.gd")
 const YardPortrait = preload("res://ui/campaign/shipyard_portrait.gd")
 const SYTheme = preload("res://ui/theme/shipyard_theme.gd")
+const RewardCard = preload("res://ui/campaign/reward_card.gd")
 
 const WIDTH := 680.0   # design px: the dialog's reading column
 const SECTORS := 3
@@ -26,6 +28,14 @@ const HAZARDS := {
 	"storm": ["Ion storms", "storm"], "belt": ["Asteroid belts", "rock"], "graveyard": ["Wreck fields", "hulk"],
 	"station": ["Stations", "station"], "planet": ["Planets", "planet"],
 }
+# How the gate fleet fights, in one short line. No figures: the rule itself (FAC_RULES) is on the hover.
+const GATE_SAYS := {
+	"sunward": "Flank guns hit harder after a move.", "meridian": "Ships near their command ship focus fire.",
+	"hullbreakers": "Heavy rams and rocket salvos. No lances.", "chorus": "Ships regrow every round. No shields.",
+	"glasswrights": "Shields refill on ships left unstruck.", "eclipse": "Fallen ships reassemble. No shields.",
+}
+const CONDITION_MARKS := {"Scarcity": "salvage", "Ion season": "surge", "Dark sector": "arc", "Wreck belt": "hull", "War zone": "battery"}
+const MARK := 26.0   # design px: the mark column that leads every row
 const STAKES := {
 	"sunward": "Three contested sectors lie between the freezing worlds of the Vesper Reach and the Hollow Sun. Every week the Eclipse drains our stars, another outer colony goes dark.",
 	"meridian": "Three contested sectors stand between Meridian space and the Hollow Sun. Order 41 is active, and the Directorate expects every remaining Lattice core secured.",
@@ -63,10 +73,10 @@ static func build(ui, v: VBoxContainer, md: Dictionary, screen: String) -> HBoxC
 	top.add_child(head)
 	v.add_child(top)
 	_gate_flagship(ui, top, fac)
-	var goal: Array = Dialog.row("Objective", T3.colour(&"act"), screen, ui.k)
+	var goal := _row("Objective", T3.colour(&"act"), screen, ui.k, RewardCard.mark("focus", ui.k, T3.colour(&"act")), 1)
 	goal[0].set_meta("keep", true)
 	goal[0].set_meta("briefing_objective", true)
-	Dialog.words(goal[1], objective(C, fac, sector), screen, "briefing", ui.k, UiF2.TEXT_BRIGHT, GS.sheet_medium())
+	Dialog.words(goal[1], objective(C, fac, sector), screen, "briefing", ui.k, UiF2.TEXT_BRIGHT, GS.sheet_medium(), "field")
 	v.add_child(goal[0])
 	var orders := Dialog.column(10, ui.k)
 	orders.name = "BriefingOrders"
@@ -74,7 +84,7 @@ static func build(ui, v: VBoxContainer, md: Dictionary, screen: String) -> HBoxC
 	v.add_child(orders)
 	var lesson := View.hunter_lesson(C, d) if md["kind"] == "sector" else []
 	var adapt_quote := str(d.get("adaptLine", "")).strip_edges() if not lesson.is_empty() else ""
-	# Zone 1: Tactical Summary Grid (Objective above aligned intel rows, including compact Hunter adaptation when present).
+	# Zone 1: the gate fleet under the objective, then the one-line conditions, hazard and Hunter rows.
 	orders.add_child(conditions_strip(ui, fac, F, d.get("cond"), intro, is_ch_run, region, lesson))
 	orders.add_child(T3.tick_divider(ui.k))
 
@@ -134,18 +144,10 @@ static func objective(C, fac: String, sector: int) -> String:
 	return "Destroy %s to open the jump gate." % flagship
 
 
-# The enemy's rule in at most two short sentences: the rule's own first sentence, and the shields it lacks. The rest of a
-# faction's rule is about flying it, not meeting it.
+# The enemy's whole rule, by name, for the hover.
 static func gate_rule(C, fac: String) -> String:
 	var rule: Dictionary = C.TB.get("FAC_RULES", {}).get(fac, {})
-	var text := str(rule.get("d", ""))
-	if text == "":
-		return ""
-	var cut := text.find(". ")
-	var lead := text if cut < 0 else text.left(cut + 1)
-	if not lead.contains("no shields") and text.contains("no shields"):
-		lead += " No shields."
-	return "%s: %s" % [str(rule.get("n", "")), lead]
+	return "%s: %s\n" % [rule.get("n", ""), rule["d"]] if rule.has("d") else ""
 
 
 # The battlefield most of this region's route is fought in: [what, how it plays], or [] with no route.
@@ -179,10 +181,31 @@ static func transit_repair_rate(C, cond) -> float:
 	return 0.4 * (heat_mult * cond_mult)
 
 
-# The intel rows: the jump's gains (Sector II on), the gate fleet, the conditions, the route's hazard, and any compact
-# Hunter adaptation row, on one label column.
+# One row on the dialog's grid behind its mark. tier 1 is what you fight for and against, tier 2 what the sector adds.
+static func _row(label: String, col: Color, screen: String, k: float, mark: Control, tier := 2) -> Array:
+	var row: Array = Dialog.row(label, col, screen, k)
+	mark.custom_minimum_size = Vector2.ONE * T3.px(MARK, k)
+	mark.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	row[0].add_child(mark)
+	row[0].move_child(mark, 0)
+	row[0].add_theme_constant_override("separation", T3.px(12, k))
+	row[0].set_meta("briefing_tier", tier)
+	return row
+
+
+# The Hunter's own sign, as the map draws it: a solid diamond in his red.
+static func _hunter_mark(k: float) -> Control:
+	var c := Control.new()
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.draw.connect(func(): T3.draw_diamond(c, c.size * 0.5, T3.px(9, k), T3.colour(&"hunter"), k))
+	return c
+
+
+# The gate fleet (tier 1), then a rule, then one line each (tier 2): the jump's gains (Sector II on), the conditions, the
+# route's hazard and any Hunter adaptation, all on one label column.
 static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: bool, is_ch: bool, region := "", lesson: Array = []) -> PanelContainer:
 	var C = ui.C
+	var k: float = ui.k
 	var screen := "Sector intro"
 	var p := PanelContainer.new()
 	p.set_meta("keep", true)
@@ -190,37 +213,36 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	var rows := Dialog.column(10, ui.k)
+	var rows := Dialog.column(8, k)
 	p.add_child(rows)
+	var gate := _row("Gate fleet", T3.colour(&"text"), screen, k, GS.stop_key("boss", k), 1)
+	gate[1].add_child(_explained(ui, str(F.get("n", "")), screen, UiF2.TEXT_BRIGHT,
+		gate_rule(C, enemy_fac) + "The gate fight is against this fleet. Stops on the way can hold other fleets.", "field"))
+	if GATE_SAYS.has(enemy_fac):
+		Dialog.words(gate[1], GATE_SAYS[enemy_fac], screen, "detail", k, T3.colour(&"text"))
+	rows.add_child(gate[0])
+	rows.add_child(T3.tick_divider(k, T3.UTILITY, true))
 	if not intro:
-		var gains: Array = Dialog.row("Jump gains", T3.colour(&"progress"), screen, ui.k)
+		var gains := _row("Jump gains", T3.colour(&"text_dim"), screen, k, RewardCard.mark("move", k, T3.colour(&"progress")))
 		var words := "Command points +3 · %s +%s" % ["Regrowth" if is_ch else "Transit repairs", C.pct(transit_repair_rate(C, cond))]
 		gains[1].add_child(_explained(ui, words, screen, T3.colour(&"progress"),
 			"Your fleet can field more ships, and surviving ships recover damage on the jump between sectors."))
 		rows.add_child(gains[0])
-	var gate: Array = Dialog.row("Gate fleet", T3.colour(&"text_dim"), screen, ui.k)
-	gate[1].add_child(_explained(ui, str(F.get("n", "")), screen, UiF2.TEXT_BRIGHT,
-		"The gate fight is against this fleet. Stops on the way can hold other fleets."))
-	var rule := gate_rule(C, enemy_fac)
-	if rule != "":
-		Dialog.words(gate[1], rule, screen, "detail", ui.k, T3.colour(&"text_quiet"), null, "hint")
-	rows.add_child(gate[0])
 	var effects := cond_effects(cond, is_ch)
-	var state: Array = Dialog.row(str(cond["n"]) if cond is Dictionary else "Conditions", T3.colour(&"text_dim"), screen, ui.k)
+	var called := str(cond["n"]) if cond is Dictionary else "Conditions"
+	var state := _row(called, T3.colour(&"text_dim"), screen, k, RewardCard.mark(CONDITION_MARKS.get(called, "next"), k, T3.colour(&"text_quiet")))
 	if effects.is_empty():
-		Dialog.words(state[1], "Clear lanes", screen, "briefing", ui.k, UiF2.TEXT_BRIGHT, GS.sheet_medium())
+		Dialog.words(state[1], "Clear lanes", screen, "briefing", k, T3.colour(&"text"))
 	else:
-		state[1].add_child(_explained(ui, " · ".join(effects), screen, UiF2.TEXT_BRIGHT, View.condition_detail(C, cond)))
+		state[1].add_child(_explained(ui, " · ".join(effects), screen, T3.colour(&"text"), View.condition_detail(C, cond)))
 	rows.add_child(state[0])
 	var hazard := route_hazard(C, region)
 	if not hazard.is_empty():
-		var route: Array = Dialog.row("Route hazard", T3.colour(&"text_dim"), screen, ui.k)
-		Dialog.words(route[1], hazard[0], screen, "briefing", ui.k, UiF2.TEXT_BRIGHT, GS.sheet_medium())
-		if hazard[1] != "":
-			Dialog.words(route[1], hazard[1], screen, "detail", ui.k, T3.colour(&"text_quiet"), null, "hint")
+		var route := _row("Route hazard", T3.colour(&"text_dim"), screen, k, T3.glyph(k, &"warn"))
+		route[1].add_child(_explained(ui, hazard[0], screen, T3.colour(&"text"), hazard[1]))
 		rows.add_child(route[0])
 	if not lesson.is_empty():
-		var adapted: Array = Dialog.row("Adapted to you", T3.colour(&"hunter"), screen, ui.k)
+		var adapted := _row("Hunter", T3.colour(&"hunter"), screen, k, _hunter_mark(k))
 		adapted[0].set_meta("hunter_strip", true)
 		adapted[1].add_child(_explained(ui, str(lesson[0]), screen, T3.colour(&"hunter"), str(lesson[1])))
 		rows.add_child(adapted[0])
@@ -228,8 +250,8 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 
 
 # Words with their full rule on hover or focus.
-static func _explained(ui, text: String, screen: String, col: Color, detail: String) -> Control:
-	var l := Kit.role_label(text, screen, "briefing", ui.k, col, GS.sheet_medium(), "body")
+static func _explained(ui, text: String, screen: String, col: Color, detail: String, style := "body") -> Control:
+	var l := Kit.role_label(text, screen, "briefing", ui.k, col, GS.sheet_medium(), style)
 	var chip: Control = ui._condition_chip(l, detail)
 	chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return chip

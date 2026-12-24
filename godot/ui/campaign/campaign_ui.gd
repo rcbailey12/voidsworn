@@ -4152,9 +4152,8 @@ func _modal(md: Dictionary) -> void:
 						fleet_line = "Affects %d of %d ships: %s" % [gaining.size(), total, names]
 				elif not fleet_line.begins_with("Affects "):
 					tag += "  ·  0 eligible ships"
-				var glyphs := str(P["glyph"]) if not C.jt(duo) else "".join(PackedStringArray(duo.map(func(q): return str(C.PATRONS[q]["glyph"]))))
 				add(v, reward_card("takeBoon", i, acts, {"name": b["n"], "effect": detail, "who": fleet_line, "tag": tag,
-					"tag_col": BONE if C.jt(duo) else Color(R0["col"]), "mark": RewardCard.badge("core", k, pc, glyphs)}))
+					"tag_col": BONE if C.jt(duo) else Color(R0["col"]), "mark": RewardCard.badge(RewardCard.kind_of(detail), k, pc)}))   # the core's letter stands once, in the head
 			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts)]))   # issue 4049 Package 2A: no Decline
 		"eatCore":
 			h2.call("The bio-fleet hungers.")
@@ -4170,8 +4169,8 @@ func _modal(md: Dictionary) -> void:
 		"relic":
 			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), quiet)
 			for r in d["opts"]:
-				add(v, reward_card("takeRelic", r, acts, {"name": C.relicName(r), "effect": C.relicText(r),
-					"mark": RewardCard.badge("salvage", k, HULL)}))
+				add(v, reward_card("takeRelic", r, acts, {"name": C.relicName(r), "effect": C.relicDesc(r), "tip": str(C.or_(C.RELICS[r].get("fl"), "")),
+					"mark": RewardCard.badge(RewardCard.kind_of(C.relicDesc(r)), k, HULL)}))
 			v.add_child(foot([]))
 		"promote":
 			var s = d["ship"]; h2.call("Promotion")
@@ -4256,7 +4255,7 @@ func _offer_commit(box: Control, v: VBoxContainer) -> void:
 
 func _perk_card(ship: Dictionary, perk: String, acts: Array) -> Control:
 	return reward_card("takePerk", str(ship["uid"]) + ":" + perk, acts, {"name": C.PERKS[perk]["n"], "effect": C.PERKS[perk]["d"],
-		"who": "%s on %s." % [ship["cap"]["full_name"], C.ship_with_article(str(ship["name"]))], "mark": RewardCard.badge("perk", k, VERD)})
+		"who": "%s on %s." % [ship["cap"]["full_name"], C.ship_with_article(str(ship["name"]))], "mark": RewardCard.badge(RewardCard.kind_of(C.PERKS[perk]["d"]), k, VERD)})
 
 func _report_killmail(record: Dictionary) -> void:
 	Killmail.open(modal_box, record, k, C.clsName, true)

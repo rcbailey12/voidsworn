@@ -61,6 +61,8 @@ const WEAPON_NAMES := {"damage": "Damage", "shots": "Shots", "range": "Range", "
 const SHOWN_ELSEWHERE := ["hull", "max_hull", "shield_pool", "volley", "speed", "armor", "turns", "command_points", "mark",
 	"refit_count", "reach"]
 const TILES := ["ARMOR", "TURNS", "COMMAND"]   # issue 4030 R2: SPEED reads once, on its compare track
+const GUN_CELLS := [74.0, 62.0, 60.0, 72.0]   # design px: damage, range, hit and a tag, one column each down the gun list
+const GUN_LINE_W := 304.0   # those four, the gaps between them and a little for rounding
 
 var ui
 var C
@@ -1141,6 +1143,8 @@ func _sync_inspector_density() -> void:
 		_inspector.add_theme_constant_override("separation", px(4 if wide_compare else 6))
 	if is_instance_valid(_insp_body_host):
 		_insp_body_host.add_theme_constant_override("separation", px(4 if wide_compare else 6))
+		# Issue 4439: the bench keeps its height and the guns take the rest of the console, so no gun is cut over empty room.
+		_insp_body_host.size_flags_vertical = SIZE_EXPAND_FILL if wide_compare else SIZE_FILL
 	if is_instance_valid(_head_v) and is_instance_valid(_head_h) and is_instance_valid(_ship_name_lbl) and is_instance_valid(_ship_sub_lbl):
 		var name_w: float = Kit.head_font().get_string_size(_ship_name_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _ship_name_lbl.get_theme_font_size("font_size")).x
 		var one_row_head: bool = wide_tiles and name_w <= float(px(330))
@@ -1215,8 +1219,7 @@ func _sync_inspector_density() -> void:
 		var arc: TextureRect = r["arc"]
 		var text_col: VBoxContainer = r["text_col"]
 		var title: Label = r["title"]
-		var detail: HBoxContainer = r["detail"]
-		var stat: Label = r["stat"]
+		var detail: HFlowContainer = r["detail"]
 		var edge: Control = r["edge"]
 		if not is_instance_valid(wrap) or not is_instance_valid(hrow):
 			continue
@@ -1228,24 +1231,23 @@ func _sync_inspector_density() -> void:
 			title.size_flags_vertical = SIZE_SHRINK_CENTER
 			detail.size_flags_horizontal = SIZE_SHRINK_END
 			detail.size_flags_vertical = SIZE_SHRINK_CENTER
-			stat.autowrap_mode = TextServer.AUTOWRAP_OFF
-			stat.custom_minimum_size.x = 0.0
-			stat.size_flags_horizontal = SIZE_SHRINK_END
-			stat.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			detail.custom_minimum_size.x = px(GUN_LINE_W)   # one line, on the same columns for every gun
 			_reparent(detail, hrow)
 			hrow.move_child(edge, hrow.get_child_count() - 1)
 		else:
 			wrap.add_theme_constant_override("separation", px(4))
 			hrow.add_theme_constant_override("separation", px(10))
-			arc.custom_minimum_size = Vector2.ONE * px(32)
+			arc.custom_minimum_size = Vector2.ONE * px(24 if _tight() else 32)
 			text_col.size_flags_vertical = SIZE_FILL
 			title.size_flags_vertical = SIZE_FILL
 			detail.size_flags_horizontal = SIZE_EXPAND_FILL
 			detail.size_flags_vertical = SIZE_FILL
-			stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			stat.size_flags_horizontal = SIZE_EXPAND_FILL
-			stat.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			detail.custom_minimum_size.x = 0.0
 			_reparent(detail, text_col)
+		_seat_gun_stats(detail)
+		# A tight console leaves the arc's word to its icon and hover, and one-line guns the rules to their columns.
+		r["arc_word"].visible = not _tight()
+		if r["rule"] != null: r["rule"].visible = not (single_line_guns and _tight())
 	if is_instance_valid(inspector_scroll):
 		inspector_scroll.custom_minimum_size.y = px(92 if wide_compare else 272)
 
@@ -1576,54 +1578,60 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		arc_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		arc_rect.mouse_filter = MOUSE_FILTER_IGNORE
 		hrow.add_child(arc_rect)
+		var role := TextureRect.new()   # what the gun is for: volley, shield or armour pierce, reload, point defence
+		role.name = "GunRole"
+		role.texture = sy_theme.badge_icon(info["badge_kind"])
+		role.custom_minimum_size = Vector2.ONE * px(20)
+		role.size_flags_vertical = SIZE_SHRINK_CENTER
+		role.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		role.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		role.mouse_filter = MOUSE_FILTER_IGNORE
+		hrow.add_child(role)
 
 		var text_col := _column(2)
 		text_col.size_flags_horizontal = SIZE_EXPAND_FILL
 		text_col.mouse_filter = MOUSE_FILTER_IGNORE
 		hrow.add_child(text_col)
 
-		var title_lbl := Kit.label("%s · %s" % [info["name"], info["arc_label"]], 17, k, SYTheme.TEXT, Kit.medium_font(), true, 146.0)
+		var title_lbl := Kit.label(str(info["name"]), 17, k, SYTheme.TEXT, Kit.medium_font(), true, 100.0)
 		title_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
-		text_col.add_child(title_lbl)
+		var name_row := _row(8)
+		name_row.mouse_filter = MOUSE_FILTER_IGNORE
+		name_row.add_child(title_lbl)
+		var arc_word := _line(str(info["arc_label"]), SYTheme.TEXT2)
+		arc_word.name = "GunArc"
+		name_row.add_child(arc_word)
+		text_col.add_child(name_row)
 
-		var detail_row := _row(6)
-		detail_row.mouse_filter = MOUSE_FILTER_IGNORE
-		text_col.add_child(detail_row)
-		var btex := sy_theme.badge_icon(info["badge_kind"])
-		if btex != null:
-			var bicon := TextureRect.new()
-			bicon.texture = btex
-			bicon.custom_minimum_size = Vector2.ONE * px(17)
-			bicon.size_flags_vertical = SIZE_SHRINK_CENTER
-			bicon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			bicon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			bicon.mouse_filter = MOUSE_FILTER_IGNORE
-			detail_row.add_child(bicon)
 		var line := _row_line(info)
 		row_wrap.set_meta("row_line", line)
-		var stat_lbl := Kit.label(line, 17, k, SYTheme.TEXT2, Kit.body_font(), true, 140.0)
-		stat_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
-		detail_row.add_child(stat_lbl)
-		_row_stat_labels[i] = {"label": stat_lbl, "rest": line, "info": info}
+		var stats := HFlowContainer.new()
+		stats.name = "GunStats"
+		stats.mouse_filter = MOUSE_FILTER_IGNORE
+		stats.add_theme_constant_override("h_separation", px(10))
+		text_col.add_child(stats)
+		_fill_gun_stats(stats, line)
+		_row_stat_labels[i] = {"stats": stats, "rest": line}
 		# Issue 4030: the lit row's corner bracket keeps clear of the row's last figure.
 		var edge := Control.new()
 		edge.custom_minimum_size.x = px(14)
 		edge.mouse_filter = MOUSE_FILTER_IGNORE
 		hrow.add_child(edge)
+		var rule: Control = _divider() if i < weapons.size() - 1 else null
 		_row_layouts.append({
 			"wrap": row_wrap, "hrow": hrow, "arc": arc_rect, "text_col": text_col,
-			"title": title_lbl, "detail": detail_row, "stat": stat_lbl, "edge": edge,
+			"title": title_lbl, "detail": stats, "edge": edge, "rule": rule, "arc_word": arc_word,
 		})
 
 		parent.add_child(row_wrap)
-		if i < weapons.size() - 1:
-			parent.add_child(_divider())
+		if rule != null: parent.add_child(rule)
 
 
 # Issue 4030: an armament row reads three figures ("35 dmg · Range 5 · 72% hit"), then a plain tag only for what sets
 # the gun apart. The nominal range, falloff and exact pierce figures stay in the row's hover (weapon_summary tooltip).
 # Issue 4030 R3 (Option 2B): no "Pierces shields" or "Pierces armor" words; the row's pierce icon shows it and its hover
 # names it (weapon_summary: "Shield pierce", "Armor pierce", "Ion").
+# Issue 4439: the row shows each figure in its own column (_fill_gun_stats), so guns compare down the list.
 func _row_line(info: Dictionary) -> String:
 	var parts := PackedStringArray(["%s dmg" % C.numstr(snappedf(float(info["volley"]), 0.1)), "Range %d" % int(info["max_range"]),
 		"%d%% hit" % int(info["best_hit"])])
@@ -1632,6 +1640,42 @@ func _row_line(info: Dictionary) -> String:
 	if int(info["reload"]) > 0:
 		parts.append("Reload %d" % int(info["reload"]))
 	return " · ".join(parts)
+
+
+# One cell per part of a row line. Against another line, only the figures that moved are tinted: gain, loss, or a new tag.
+func _fill_gun_stats(host: Container, line: String, was := "") -> void:
+	_clear(host)
+	var old := was.split(" · ", false)
+	var parts := line.split(" · ")
+	for i in parts.size():
+		var ink := SYTheme.TEXT if i < 3 else SYTheme.TEXT2
+		if was != "" and not parts[i] in old:
+			var step := _first_number(parts[i]) - (_first_number(old[i]) if i < old.size() else _first_number(parts[i]))
+			if parts[i].begins_with("Reload"): step = -step
+			ink = SYTheme.TEXT if is_zero_approx(step) else (GS.VERD if step > 0.0 else SYTheme.HULL_LOW_BENCH)
+		var cell := _line(parts[i], ink)
+		host.add_child(cell)
+	_seat_gun_stats(host)
+
+
+# The figures' columns. On one line they line up on their right; under a name the first starts where the name does, and a
+# console with no room for columns (Larger, _tight) lets each figure keep its own width.
+func _seat_gun_stats(host: Container) -> void:
+	var one_line := host.custom_minimum_size.x > 0.0
+	for i in host.get_child_count():
+		var cell: Label = host.get_child(i)
+		cell.custom_minimum_size.x = px(GUN_CELLS[mini(i, 3)]) if one_line or not _tight() else 0.0
+		cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if i < 3 and (one_line or i > 0) else HORIZONTAL_ALIGNMENT_LEFT
+
+
+func _tight() -> bool:
+	return _available < 1600.0
+
+
+static func _first_number(words: String) -> float:
+	for word in words.split(" "):
+		if word.to_float() > 0.0: return word.to_float()
+	return 0.0
 
 
 func _populate_full_specs(specs: VBoxContainer, t: Dictionary) -> void:
@@ -2119,13 +2163,10 @@ func _reset_meters() -> void:
 func _reset_armament_preview() -> void:
 	for idx in _row_stat_labels:
 		var entry: Dictionary = _row_stat_labels[idx]
-		var lbl: Label = entry["label"]
-		if is_instance_valid(lbl):
-			lbl.text = str(entry["rest"])
-			lbl.add_theme_color_override("font_color", SYTheme.TEXT2)
 		var row_wrap: Control = _row_by_weapon.get(idx)
 		if is_instance_valid(row_wrap) and row_wrap.has_meta("row_line_preview"):
 			row_wrap.remove_meta("row_line_preview")
+			_fill_gun_stats(entry["stats"], str(entry["rest"]))
 	if _arm_auto_scrolled and is_instance_valid(inspector_scroll):
 		inspector_scroll.scroll_vertical = _arm_scroll_before
 	_arm_auto_scrolled = false
@@ -2139,24 +2180,12 @@ func _project_armament_preview(after_d: Dictionary) -> void:
 		if wi < 0 or wi >= weapons.size():
 			continue
 		var entry: Dictionary = _row_stat_labels[idx]
-		var lbl: Label = entry["label"]
-		if not is_instance_valid(lbl):
+		if not is_instance_valid(entry["stats"]):
 			continue
-		var before_info: Dictionary = entry["info"]
-		var after_info := SYTheme.weapon_summary(C, after_d, weapons[wi], sy_theme.rules())
-		var after_line := _row_line(after_info)
+		var after_line := _row_line(SYTheme.weapon_summary(C, after_d, weapons[wi], sy_theme.rules()))
 		if after_line == str(entry["rest"]):
 			continue
-		lbl.text = after_line
-		var better: bool = float(after_info["volley"]) > float(before_info["volley"]) + 0.01 \
-			or int(after_info["max_range"]) > int(before_info["max_range"]) \
-			or int(after_info["best_hit"]) > int(before_info["best_hit"]) \
-			or int(after_info["reload"]) < int(before_info["reload"])
-		var worse: bool = float(after_info["volley"]) < float(before_info["volley"]) - 0.01 \
-			or int(after_info["max_range"]) < int(before_info["max_range"]) \
-			or int(after_info["best_hit"]) < int(before_info["best_hit"]) \
-			or int(after_info["reload"]) > int(before_info["reload"])
-		lbl.add_theme_color_override("font_color", GS.VERD if better and not worse else (SYTheme.HULL_LOW_BENCH if worse and not better else SYTheme.TEXT))
+		_fill_gun_stats(entry["stats"], after_line, str(entry["rest"]))
 		var row_wrap: Control = _row_by_weapon.get(idx)
 		if is_instance_valid(row_wrap):
 			row_wrap.set_meta("row_line_preview", after_line)
