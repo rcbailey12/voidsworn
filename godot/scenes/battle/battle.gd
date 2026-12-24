@@ -183,6 +183,10 @@ var hover_pick := {}       # "q,r" -> chosen facing index into reach_alt
 var threat_on := false
 var danger_on := true         # #271: the reach hatching on the board in your turn (how many enemies can reach each hex)
 var arcs_on := true
+# Issue 4407: the saved overlay switches and the Floating Combat Text choice (campaign_tips.gd OVERLAY_DEFAULTS), and
+# Cinematic view, which hides the lot for a look at the battle and is never saved.
+var _ov: Dictionary = Teaching.overlay_opts({})
+var _cinematic_mode := false
 var floats: Array = []
 var ended := false
 var fired_in_act := {}     # unit id -> weapons fired this activation (volley pace)
@@ -224,6 +228,7 @@ const ROUTINE_CAMERA_NAMES := {"lance": "Lance cut-ins", "torp": "Torpedo cut-in
 var _skipped_camera_kinds := {}
 var _routine_shot_cut := ""
 var _routine_follow := false
+var _acting := ""   # the enemy ship whose activation plays now
 var _follow_ship := ""
 var _chain_next_fire := false
 var _fixed_objective := Vector3.INF
@@ -368,6 +373,8 @@ func _ready() -> void:
 	t_p = Time.get_ticks_usec()
 	hud = HUD.new()
 	add_child(hud)
+	board.grid_layer_changed.connect(_set_overlay.bind("ov_grid"))   # Z brought a hidden grid back
+	_apply_overlays()
 	rp["hud"] = Time.get_ticks_usec() - t_p
 	hud.action.connect(_on_action)
 	hud.weapon_hover.connect(_on_weapon_hover)   # issue 3999: a look, never an action (no click sound, nothing changes)
@@ -931,20 +938,24 @@ func _begin(a) -> void:
 	board.stage_hulk_stock = keep_hull_stock
 	_gen += 1   # issue 1433: work still awaiting from the last battle on this node is stale now
 	_clear_comms()
-	_threat_inputs.clear()
+	if _cinematic_mode:   # issue 4407: a battle begun straight over this one starts with its HUD up
+		_cinematic_mode = false
+		hud.set_cinematic_mode(false)
+		_apply_overlays()
+	_clear_queued_inputs()
 	_api_join()
 	_join_think()
 	retiring = false
 	opening = false
 	relay_glided = false
 	_skipped_camera_kinds.clear()
+	_acting = ""
 	_shot_cut_timer = null
 	cam_director.reset()
 	_reset_batch_callouts()
 	_cine_release()
 	_end_enemy_follow()
 	_clear_target_silhouette()
-	_click_q = {}
 	_threat_version = -1
 	_arrival_ver = -1
 	_pursuit.clear()
@@ -2953,6 +2964,7 @@ func _runner() -> void:
 		await _play_batch(bt)
 		if _stale(g):
 			return
+		_acting = ""
 		if _clock_opening: LoadClock.mark("opening_sync")
 		var live_us := _live_cpu_start()
 		_sync(bt["view"])
@@ -3177,13 +3189,13 @@ static func _z0(x) -> Variant:
 #   worker runs, the reads answer from the last published result or "pending", and _ptr_stale asks the publish to refresh
 #   the pointer (tip, panel, target) once the result lands.
 # - _refresh_ui waits for the publish instead of reading the live API (its reads all lock the rules).
-# - A click while the worker runs is queued once and revalidated before it is played (_click_replay).
+# - A click while the worker runs waits in the line and is revalidated before it is played (_press_stands, _click_replay).
 # - _gen and retiring: a battle that has emitted finished (or been begun again) rejects its stale post-await work.
 # Commands, keys and the HUD still call the blocking _api_join, which finishes the worker first (its result is kept).
 var _ptr_depth := 0
 var _ptr_stale := false
 var _ptr_pos := Vector2(-1.0, -1.0)
-var _click_q := {}
+var _click_q := {}   # the newest click still waiting. Each one in the line keeps its own (_click_replay).
 var _gen := 0
 var _audio_gen := 0
 var _threat_gen := -1
@@ -3284,8 +3296,7 @@ func _retire() -> void:
 		cam.set_close_dof(false)
 	_deployment_api = null
 	_gen += 1
-	_click_q = {}
-	_threat_inputs.clear()
+	_clear_queued_inputs()
 
 
 func _finish(r: Dictionary) -> void:
@@ -3447,8 +3458,7 @@ func _show_recovery(message: String, reason: String) -> void:
 	_gen += 1  # invalidate any playback and rules reads still awaiting a frame
 	_build_gen += 1
 	_end_ssil_warm()
-	_click_q.clear()
-	_threat_inputs.clear()
+	_clear_queued_inputs()
 	if is_in_group("battle_loading"): remove_from_group("battle_loading")
 	_clear_comms()
 	_error(reason)
@@ -4148,6 +4158,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				sfx.turn("enemy")
 				_enemy_phase("")
 		"activation":
+			_acting = str(e["unit"]) if e["side"] == "enemy" else ""
 			fired_in_act.erase(e["unit"])
 			cam_director.begin_activation(str(e["unit"]), str(e.get("side", "")))
 			if e["side"] == "enemy":
@@ -4156,7 +4167,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if views.has(e["unit"]):
 					for sv in views.values():
 						sv.set_selected(false)
-					views[e["unit"]].set_selected(true, Board.LS.col("select_enemy"))
+					views[e["unit"]].set_selected(not _cinematic_mode, Board.LS.col("select_enemy"))
 					_sync_target_silhouette()
 					_follow_enemy_activation(e["unit"])
 				await wait(float(PACE["aiGap"]))
@@ -4434,7 +4445,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			_log("%s: %s." % [_name(e["unit"]), str(O.get("n", e["order"]))], _who(e["unit"]))
 			if e["order"] == "brace":
 				sfx.play("brace_lock", {"pos": _pos(e["unit"])})
-				_float(e["unit"], "Braced", Color("#9fd4ff"), -24)
+				_rules_float(e["unit"], "Braced", "#9fd4ff", -24)
 			await wait(200.0)
 		"ram":
 			await _play_move(e["unit"], e["path"], true, str(e["target"]))
@@ -5439,7 +5450,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		parts.append("%d shot down by point defense" % int(e["pd"]))
 	if hits.is_empty():
 		parts.append("all shots miss")
-		_float(t_id, "Near miss" if e.get("burst", false) else "Miss", Color("#9a9384"))   # issue 3111: a torpedo burst follows
+		_rules_float(t_id, "Near miss" if e.get("burst", false) else "Miss", "#9a9384", 0.0)   # issue 3111: a torpedo burst follows
 	else:
 		if sh_sum > 0:
 			parts.append("%d to %s shields" % [int(sh_sum), QUAD_NAME[int(e["quad"])]])
@@ -5635,7 +5646,11 @@ func _land_hit(t_id, h: Dictionary, k: int, land: Dictionary) -> void:
 # quiet (issue 4032, Ryan's pick 2B): a plain running total settles just above the ship and holds still (full contrast,
 # RULEBOOK 9.4); a turning point (Shields down, Critical) still rises.
 func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
-	if f is Dictionary and is_instance_valid((f as Dictionary)["lbl"]) and not ((f as Dictionary)["lbl"] as Node).is_queued_for_deletion():
+	var live: bool = f is Dictionary and is_instance_valid((f as Dictionary)["lbl"]) and not ((f as Dictionary)["lbl"] as Node).is_queued_for_deletion()
+	text = float_words(_ov.float_text_mode, text)
+	if text == "":
+		return f if live else null
+	if live:
 		var lbl: Label = f["lbl"]
 		hud.style_float(lbl, text, col, _side(id) == "player")
 		f["end"] = maxf(float(f.get("end", 1.6)), float(f["t"]) + 1.2)
@@ -5734,7 +5749,7 @@ func _aim_off(land: Dictionary) -> void:
 	var t_id = aim["t"]
 	aim = {}
 	if views.has(t_id):
-		views[t_id].set_selected(str(t_id) == sel and api != null and api.phase == "player", EMBER_3D)
+		views[t_id].set_selected(str(t_id) == sel and not _cinematic_mode and api != null and api.phase == "player", EMBER_3D)
 	_sync_target_silhouette()
 
 
@@ -6870,14 +6885,21 @@ func _continue_label(outcome: String) -> String:
 
 func _end_flow() -> void:
 	ended = true
+	_set_cinematic(false, false)   # issue 4407: the result needs its card, and lights nothing on the board
 	_clear_comms()
 	inspect = ""
 	hud.set_panel({})
 	hud.set_target({})
 	_pinned_uid = ""
+	# Issue 4407: nothing the fight lit stays lit behind the result: the last volley's rings, yours or the enemy's, and the
+	# hex and the ship under a pointer that rests there.
+	var volley := not _fire_aim.is_empty() or not aim.is_empty()
 	_fire_aim = {}
+	aim = {}
 	_hud_unpin_target()
-	_hud_clear_hover_ship()
+	_clear_board_hover()
+	if volley and is_instance_valid(board) and board.fills != null and board.rings != null:
+		_overlay()   # the hover's own redraw runs only when the pointer was on the board
 	if board != null:
 		board.set_process_unhandled_input(false)
 		# Neon 6.9a sweep (Dec 8 2026): the fall lives on the G4 fx (fx.gd station_fall), never on the fx_stub, which has none.
@@ -7042,10 +7064,20 @@ func select(id: String, how := "pick") -> void:
 	_plan_clear()
 	_sync_input_state()
 	hover_pick.clear()
+	_clear_queued_inputs("hand-over" if how == "auto" else "switch")
 	_update_reach()
 	sfx.play("ui_select")
 	_refresh_ui()
 	_frame_planning()
+
+
+# A ship picked while the threat worker ran has no hexes yet: they come as soon as the worker is done, before the next click
+# or key can look for them. True when they are filled in now.
+func _fill_reach() -> bool:
+	if sel == "" or not reach_map.is_empty() or not _can_act() or not _usable(_sel_unit()):
+		return false
+	_update_reach()
+	return true
 
 
 func _update_reach() -> void:
@@ -7403,6 +7435,11 @@ func _clear_overlay() -> void:
 func _overlay() -> void:
 	if quitting or board == null or not is_instance_valid(board):
 		return
+	if _cinematic_mode:
+		_clear_overlay()
+		board.set_reach({})
+		if board.has_method("set_danger"): board.set_danger({})
+		return
 	if _threat_wanted() and _threat_idle() and not _threat_busy:
 		# Start after this UI pass, so its own rule reads do not immediately join the worker.
 		_threat_request.call_deferred()
@@ -7571,7 +7608,7 @@ func _overlay() -> void:
 
 
 func _active_target_silhouette_id() -> String:
-	if quitting or retiring or ended or warming or api == null or views.is_empty():
+	if quitting or retiring or ended or warming or _cinematic_mode or api == null or views.is_empty():
 		return ""
 	var candidates: Array[String] = []
 	if not _fire_aim.is_empty():
@@ -7988,8 +8025,13 @@ static func ghost_exposure(ghost_keys: Array, own_keys: Array, attackers: Dictio
 	return {"now": ids.size(), "was": was.size(), "ids": ids.keys(), "raw": raw}
 
 
+# Issue 4407: in plain words, how many enemies could fire on the ship there next turn.
 static func exposure_text(now: int, was: int) -> String:
-	return "%d → %d BEAR" % [was, now] if was != now else "%d BEAR" % now
+	if now == 0:
+		return "Safe"
+	if was != now:
+		return "%d → %d enemies can fire" % [was, now]
+	return "1 enemy can fire" if now == 1 else "%d enemies can fire" % now
 
 
 # One enemy's worst volley next turn: every gun the threat map counts (not flak, offline and reload at most 1), every shot,
@@ -8053,7 +8095,7 @@ static func movement_chips(rules, ru, st, exposure: Dictionary) -> PackedStringA
 	var well = rules.B.get("well")
 	if well != null and not rules.jt(ru.get("isSq")) and rules.hdist(projected, well) <= rules.WELL_RIM:
 		chips.append("DEAD STAR -%d" % rules.WELL_DMG)
-	if exposure.lethal: chips.append("%d BEAR" % exposure.now)
+	if exposure.lethal: chips.append(exposure_text(exposure.now, exposure.now))
 	var limit := 3 if exposure.lethal else 2
 	for w in projected.weapons:
 		var rake := roundi(100.0 * rules.rakeBonus(projected, w))
@@ -8065,7 +8107,9 @@ static func movement_chips(rules, ru, st, exposure: Dictionary) -> PackedStringA
 	var evade := roundi(rules.motionHit(projected))
 	if evade < 0 and chips.size() < limit: chips.append("EVASIVE %d%%" % evade)
 	if not exposure.lethal and chips.size() < limit and (exposure.now > 0 or exposure.was > 0):
-		chips.append(exposure_text(exposure.now, exposure.was))
+		# "Safe" is about enemy guns, so a spot on the dead star's rim never says it beside the pull's own damage.
+		var rim := not chips.is_empty() and chips[0].begins_with("DEAD STAR")
+		chips.append("No enemy can fire" if rim and exposure.now == 0 else exposure_text(exposure.now, exposure.was))
 	return chips
 
 
@@ -8073,17 +8117,103 @@ var _threat_busy := false
 var _threat_next := {}
 var _threat_out: Array = []
 var _threat_inputs: Array[Callable] = []
+var _replaying_inputs := false   # the waiting line is playing: what it calls acts at once
+var _pressed: Array[Dictionary] = []   # what each waiting order, click, Q and E was pressed on (_press_stands)
+
+
+# Orders given earlier have not played yet. A new one goes behind them, as if the worker were still running: the line plays a
+# moment after the worker is collected, and a click or a key in between must not overtake it (Astra on PR 4412). Esc, the
+# right button and picking a ship never wait: they drop the line and act on what is on the screen now.
+func _inputs_waiting() -> bool:
+	return not _threat_inputs.is_empty() and not _replaying_inputs
+
+
+# Every way to take orders back comes here: Esc, the right button, Cancel, a closed target card or pin, another ship, and a
+# battle that begins or ends. What has not played yet goes, with all that was kept about it, so nothing given before can act
+# after (Chair Gate on PR 4412). Cinematic view does not come here: it holds the line as it is.
+# "reset" leaves nothing. The others leave a ship's automatic end, which is not the player's order. "cancel" also leaves a
+# Q or E that turns the preview under the pointer ahead of any order: with no wait Esc does not turn it back either.
+func _clear_queued_inputs(why := "reset") -> void:
+	if _replaying_inputs and why in ["cancel", "switch"]:
+		return   # a click in the line that cancels, or picks a ship: what was given after it still counts
+	var kept: Array[Callable] = []
+	var kept_pressed: Array[Dictionary] = []
+	var previews := why == "cancel"
+	for input in _threat_inputs:
+		if _is_auto_end(input):
+			if why != "reset":
+				kept.append(input)
+			continue
+		var order: Dictionary = input.get_bound_arguments().back()
+		var turn: Dictionary = order.get("turn", {})
+		previews = previews and _press_stands(order) and str(turn.get("kind", "")) == "hover" and _press_stands(turn)
+		if previews:
+			turn["cut"] = _turn_cut + 1
+			kept.append(input)
+			kept_pressed.append_array([order, turn])
+	_threat_inputs = kept
+	_pressed = kept_pressed
+	_click_q = {}
+	_turn_cut += 1
+
+
+# The orders Esc never takes back once they are given. All others put something up that it can: a plan, an aim, an armed ram.
+const SENT_ORDERS: Array[String] = ["_end_ship", "_confirm", "_undo", "vs_end_ship", "vs_confirm", "vs_undo", "vs_brace", "brace", "role", "stance"]
+
+
+# Something waits that Esc would take back had it played. A press that is void already does not count, so it never keeps Esc
+# from the menu (Neon on PR 4412).
+func _cancellable_waits() -> bool:
+	if not _inputs_waiting():
+		return false
+	for input in _threat_inputs:
+		if _is_auto_end(input):
+			continue
+		var order: Dictionary = input.get_bound_arguments().back()
+		var turn: Dictionary = order.get("turn", {})
+		if _press_stands(order) and (turn.is_empty() or _press_stands(turn)) and _puts_something_up(order, turn):
+			return true
+	return false
+
+
+# Would this order put up a plan, an aim, a card or an armed ram? Asked with the screen clear and in the order they were
+# given, so one that changes nothing leaves it clear for the next. The rules are the worker's now: only what is known already
+# is read, and what is not known counts as a yes.
+func _puts_something_up(order: Dictionary, turn: Dictionary) -> bool:
+	if order.has("hex"):
+		var at: Vector2i = order["hex"]
+		var u := _unit_at(at.x, at.y)
+		if not u.is_empty():
+			return str(u["id"]) != sel
+		return at.x != 99999 and (reach_map.has(board.key(at.x, at.y)) or (reach_map.is_empty() and _threat_busy))
+	if not turn.is_empty():
+		return str(turn["kind"]) != "hover"
+	var known = _ui_cache.get("%s|%d" % [sel, api.version])
+	match str(order["does"]):
+		"vs_ram", "ram": return known == null or known.get("ram") is Dictionary
+		"vs_ability", "ability": return known == null or _ability_lit(known)
+		"toggle_weapon", "called": return false   # both change an aim, and there is none
+	return str(order["does"]) not in SENT_ORDERS
 
 
 # Keep player intents in arrival order without blocking on the rules worker. Use the cached view to remember
 # the ship and round, so a queued order can survive playback but cannot carry over to another activation.
-func _queue_threat_input(action: Callable, ship_order := true) -> bool:
+func _queue_threat_input(action: Callable, ship_order := true, turn := {}) -> bool:
 	if ending and ship_order:
 		return true  # the toast has already handed the ship off, even if a worker is still finishing
-	if not _threat_busy or busy or thinking or warming or ended or retiring or quitting or api == null or api.phase != "player":
+	if not (_threat_busy or _inputs_waiting()) or busy or thinking or warming or ended or retiring or quitting or api == null or api.phase != "player":
 		return false
-	var intent := _replay_threat_order.bind(action, _threat_order_ship(), int(V.get("round", 0))) if ship_order else action
-	_threat_inputs.append(intent)
+	if not ship_order:
+		_threat_inputs.append(action)
+		return true
+	var does := str(action.get_method())
+	if does in ["_on_action", "_on_battle_action"]:
+		does = str(action.get_bound_arguments()[0])
+	var order := {"ship": _threat_order_ship(), "round": int(V.get("round", 0)), "turn": turn, "does": does}
+	_pressed.append(order)
+	if not turn.is_empty():
+		_pressed.append(turn)
+	_threat_inputs.append(_replay_threat_order.bind(action, order))
 	return true
 
 
@@ -8092,10 +8222,8 @@ func _threat_order_ship() -> String:
 	return sel if active == "" else active
 
 
-func _replay_threat_order(action: Callable, id: String, order_round: int) -> void:
-	if ending or int(V.get("round", 0)) != order_round or _threat_order_ship() != id:
-		return
-	if id != "" and not _usable(VU.get(id, {})):
+func _replay_threat_order(action: Callable, order: Dictionary) -> void:
+	if ending or order.is_empty() or (order["ship"] != "" and not _usable(VU.get(order["ship"], {}))):
 		return
 	action.call()
 
@@ -8111,8 +8239,58 @@ func _battle_modal_open() -> bool:
 func _replay_threat_inputs(g: int) -> void:
 	# A replayed order can start playback or open a prompt. Check again before removing the next intent.
 	while not _threat_inputs.is_empty() and not _stale(g) and not quitting and _ready_for_input() and not _battle_modal_open():
-		var action: Callable = _threat_inputs.pop_front()
+		if _cinematic_mode and not _threat_inputs.any(_is_auto_end):
+			# Issue 4407: every order and click waits for the deck to come back (_set_cinematic), however it was given. A
+			# ship with nothing left to do still ends by itself, as it does when the worker is idle.
+			return
+		_void_stale_presses()
+		if _threat_inputs.is_empty():
+			break
+		var action: Callable = _threat_inputs.pop_at(_threat_inputs.find_custom(_is_auto_end) if _cinematic_mode else 0)
+		_replaying_inputs = true
 		action.call()
+		_replaying_inputs = false
+		if quitting or api == null or _stale(g):
+			return
+		if busy:
+			continue   # a command plays out now: a press made on the board before it is judged by that board
+		_read_pressed_again()
+	if _threat_inputs.is_empty():
+		_pressed.clear()
+
+
+# For good: an older order that brings the same state back does not bring the press back. A void click takes all that was given
+# after it along: E and Enter were for the hex it would have planned, not for whatever stands there now.
+func _void_stale_presses() -> void:
+	var lost := _threat_inputs.find_custom(func(input: Callable) -> bool:
+		return input.get_method() == &"_click_replay" and not _press_stands(input.get_bound_arguments().back()))
+	for i in range(_threat_inputs.size() - 1, lost - 1 if lost >= 0 else _threat_inputs.size() - 1, -1):
+		if not _is_auto_end(_threat_inputs[i]):
+			_threat_inputs.pop_at(i).get_bound_arguments().back().clear()
+	for p in _pressed:
+		if not _press_stands(p):
+			p.clear()
+	_pressed = _pressed.filter(func(p: Dictionary) -> bool: return not p.is_empty())
+
+
+# Only for presses that stood a moment ago (_void_stale_presses). An empty one has just played.
+func _read_pressed_again() -> void:
+	for p in _pressed:
+		if not p.is_empty():
+			p.merge(_turn_on(p["under"]) if p.has("under") else {"ship": _threat_order_ship()} if p.has("ship") else _click_on(), true)
+
+
+# A waiting order keeps the ship and the round it was given to. A click, Q or E also keeps the plan, the aims, the pin and an
+# armed ram or ability. What an older order changes as the line plays is read again for those behind it, as if it had been so
+# at the press. When anything else changed it (a new pin, the next round), what was pressed on it is void (Astra on PR 4412).
+func _press_stands(p: Dictionary) -> bool:
+	if p.has("ship"):
+		return p["ship"] == _threat_order_ship() and p["round"] == int(V.get("round", 0))
+	return _turn_stands(p) if p.has("under") else _click_fits(p)
+
+
+static func _is_auto_end(action: Callable) -> bool:
+	return action.get_method() == &"_auto_end_finish"
 
 
 # polls completion each frame; whoever sees it finished first reaps it once (_threat_reap)
@@ -8132,6 +8310,9 @@ func _threat_done() -> void:
 	_threat_under_cover = false
 	if under_cover: LoadClock.note("opening_threat_prefetched", true)
 	_threat_busy = false
+	if _fill_reach():
+		_void_stale_presses()
+		_read_pressed_again()   # a Q or E over what is a blue hex now was pressed on that hex
 	if not _threat_inputs.is_empty():
 		_replay_threat_inputs.call_deferred(_gen)
 	var idle := _threat_idle()
@@ -8178,25 +8359,31 @@ func _ptr_refresh() -> void:
 	_ptr_depth -= 1
 
 
+# what a click acts on, as it stands now
+func _click_on() -> Dictionary:
+	return {"v": int(api.version), "sel": sel, "plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect, "aim_count": aims.size(), "mode": mode, "wing": wing_sel}
+
+
+func _click_fits(q: Dictionary) -> bool:
+	if q.is_empty() or _stale(int(q["gen"])):
+		return false
+	var now := _click_on()
+	return now.keys().all(func(k: String) -> bool: return q[k] == now[k])
+
+
 # issue 1433: a click made while the threat worker ran, played once now if nothing it depended on has changed
-func _click_replay() -> void:
-	var q := _click_q
-	_click_q = {}
-	if q.is_empty() or quitting or _stale(int(q["gen"])) or api == null or int(q["v"]) != int(api.version):
+func _click_replay(q: Dictionary) -> void:
+	var fits := not quitting and api != null and _click_fits(q) and _can_act()
+	var at: Vector2i = q.get("hex", hover)
+	q.clear()
+	if not fits:
 		return
-	if str(q["sel"]) != sel or str(q["mode"]) != mode or str(q["plan_k"]) != plan_k or str(q["target"]) != target:
-		return
-	if str(q.get("pinned", "")) != _pinned_uid or str(q.get("inspect", "")) != inspect or str(q.get("wing", "")) != wing_sel:
-		return
-	if int(q["aim_count"]) != aims.size() or not _can_act():
-		return
-	var at: Vector2i = q["hex"]
 	if at != hover:
 		hover = at
 		board.set_hover(at.x, at.y)
 	_on_click()
 	# the pointer may have moved on since the click: put the hover back where it stands now
-	if is_inside_tree() and not retiring and _ray_hex(_ptr_pos) != hover:
+	if is_inside_tree() and not retiring and (_ray_hex(_ptr_pos) != hover or hud.over_ui(_ptr_pos)):
 		_on_hover(_ptr_pos)
 
 
@@ -8444,8 +8631,12 @@ func _has_open_plan() -> bool:
 	return _sync_input_state() in [InputState.MOVE_PLANNED, InputState.AIM_CONFIRMED]
 
 
+func _aim_holds_hover() -> bool:
+	return _sync_input_state() == InputState.AIM_CONFIRMED or target != "" or not aims.is_empty() or _pinned_uid != ""
+
+
 func _move_hover_locked(p := Vector2(-1.0, -1.0)) -> bool:
-	if _sync_input_state() == InputState.AIM_CONFIRMED or target != "" or not aims.is_empty() or _pinned_uid != "":
+	if _aim_holds_hover():
 		return true
 	var pt := p if p.x >= 0.0 and p.y >= 0.0 else _ptr_pos
 	if pt.x >= 0.0 and pt.y >= 0.0 and is_instance_valid(hud) and hud.over_ui(pt):
@@ -8470,7 +8661,12 @@ func _exit_targeting_mode() -> void:
 
 
 func _can_rmb_cancel() -> bool:
-	return _sync_input_state() != InputState.IDLE or _pinned_uid != "" or _hud_is_target_pinned() \
+	return not _cinematic_mode and _can_cancel()
+
+
+# There is something to take back, on the screen or still waiting.
+func _can_cancel() -> bool:
+	return _cancellable_waits() or _sync_input_state() != InputState.IDLE or _pinned_uid != "" or _hud_is_target_pinned() \
 		or armed >= 0 or inspect != "" or cmd_armed_t > -8.0
 
 
@@ -8488,7 +8684,7 @@ func _clear_board_hover() -> void:
 			views[_hover_uid].set_hot(false)
 		_hover_uid = ""
 	_hud_clear_hover_ship()
-	if is_instance_valid(hud):
+	if is_instance_valid(hud) and hud.has_method("show_tip"):
 		hud.show_tip("", Vector2.ZERO)
 	if had_hover and api != null and is_instance_valid(board):
 		_overlay()
@@ -8496,6 +8692,8 @@ func _clear_board_hover() -> void:
 
 
 func _input(e: InputEvent) -> void:
+	if e is InputEventMouse:
+		_ptr_pos = e.position   # before the HUD can take the event, so a pointer at rest on a panel is known to be there
 	if _deployment_api != null:
 		# Keep keys away from focused controls and board shortcuts before Godot dispatches them.
 		var skip_key: bool = e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_ESCAPE, KEY_1, KEY_KP_1]
@@ -8624,6 +8822,10 @@ func _on_key_event(e: InputEventKey) -> void:
 		return
 	if hud.get("endcard") != null:
 		return
+	if k == KEY_ESCAPE and _cinematic_mode:
+		sfx.play("ui_cancel")
+		_set_cinematic(false)
+		return
 	if k == KEY_ESCAPE:
 		if hud.get("log_open") == true and hud.get("_log_follow_folded") != true:
 			sfx.play("ui_cancel")
@@ -8672,10 +8874,13 @@ func _on_key_event(e: InputEventKey) -> void:
 func _on_smart_space() -> void:
 	if KeyBindings.is_typing(self):
 		return
+	if _cinematic_mode and not busy and api.phase == "player":
+		_cinematic_note()   # as for any order key, whatever is armed or being aimed (issue 4407)
+		return
 	var state := _sync_input_state()
-	if state == InputState.MODE_TARGETING and mode != "ram" and not busy and api.phase == "player":
+	if state == InputState.MODE_TARGETING and mode != "ram" and not busy and api.phase == "player" and not _inputs_waiting():
 		_blocked_by_open_plan()   # a blast, a jump or a wing order still needs its hex or ship: say so
-	elif busy or api.phase == "enemy" or state != InputState.IDLE or armed >= 0 or _command_armed() or not _threat_inputs.is_empty():
+	elif busy or api.phase == "enemy" or state != InputState.IDLE or armed >= 0 or _command_armed() or not _threat_inputs.all(_only_turns_preview):
 		_on_battle_action(&"vs_confirm")
 	elif _command_lapsed():
 		# Issue 4328: this Space was meant for the Command, a moment too late. It says so and gives no order. The hand-over
@@ -8686,6 +8891,11 @@ func _on_smart_space() -> void:
 		_refresh_ui()
 	else:
 		_on_battle_action(&"vs_end_ship")
+
+
+# A waiting Q or E over a blue hex plans nothing, so it leaves Space nothing to confirm.
+static func _only_turns_preview(input: Callable) -> bool:
+	return not _is_auto_end(input) and str(input.get_bound_arguments().back().get("turn", {}).get("kind", "")) == "hover"
 
 
 func _command_armed() -> bool:
@@ -8716,7 +8926,12 @@ static func ask_option_index(e: InputEventKey) -> int:
 
 
 # Esc, quick right-click and Cancel cleanly drop targeting modes or open plans (no invisible armed fire left behind).
+# When there is anything to take back, on the screen or still waiting, the whole waiting line goes first, so that nothing in it
+# can act on what the player does next. When there is nothing, Esc opens the menu and the line waits behind it.
 func _cancel_step(why: String) -> void:
+	var waits := why != "click" and _cancellable_waits()
+	if why != "click" and _can_cancel():
+		_clear_queued_inputs("cancel")
 	cmd_armed_t = -9.0
 	if mode != "":
 		mode = ""
@@ -8734,6 +8949,8 @@ func _cancel_step(why: String) -> void:
 		armed = -1
 	elif inspect != "" and why in ["esc", "rmb"]:
 		inspect = ""
+	elif waits:
+		pass   # the line was all there was to take back
 	elif why == "esc":
 		_open_menu()
 		return
@@ -8746,10 +8963,14 @@ func _cancel_step(why: String) -> void:
 	_refresh_ui()
 
 
-func _on_battle_action(action: StringName) -> void:
+# turn is only for a Q or E that waited: what it was pressed on (_turn_press).
+func _on_battle_action(action: StringName, turn = null) -> void:
 	if _rules_halt_shown or ended or hud == null or not is_instance_valid(hud):
 		return
 	if is_instance_valid(hud.get("menu")) or is_instance_valid(hud.get("key_bindings_drawer")) or hud.get("endcard") != null or is_instance_valid(hud.get("ask_panel")):
+		return
+	if action == &"vs_cinematic_mode":
+		_set_cinematic(not _cinematic_mode)
 		return
 	if action in [&"vs_confirm", &"vs_end_ship"] and (busy or api.phase == "enemy"):
 		# B2: Confirm or End ship hurries the rest of the enemy's turn (presentation only)
@@ -8759,21 +8980,28 @@ func _on_battle_action(action: StringName) -> void:
 		if gfx != null and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
 		return
-	if action == &"vs_confirm" and (wing_sel != "" or mode not in ["", "ram"]):
-		return   # a targeting prompt cannot queue the underlying plan
+	if _cinematic_mode and not str(action).begins_with("vs_cam_"):
+		_cinematic_note()   # no order is given with the board's marks and the deck out of sight
+		return
+	if action == &"vs_confirm" and (wing_sel != "" or mode not in ["", "ram"]) and not _inputs_waiting():
+		return   # a targeting prompt cannot queue the underlying plan. Behind older orders this is asked at its turn.
 	if action in [&"vs_end_ship", &"vs_confirm", &"vs_turn_left", &"vs_turn_right", &"vs_undo", &"vs_brace", &"vs_ram", &"vs_ability"]:
 		if action != &"vs_end_ship" and _command_lapsed():
 			cmd_armed_t = -9.0   # issue 4328: another order since, so the next Space is about this ship again
 		# Keep the handover guard and open-plan guard at keypress time, so an early or blocked End ship never queues or replays.
 		if action == &"vs_end_ship":
-			if Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
+			if not _replaying_inputs and Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
 				return
 			if _blocked_by_open_plan():
 				return
 		elif action == &"vs_confirm" and (_sync_input_state() != InputState.IDLE or _command_armed() or not _threat_inputs.is_empty()):
 			handed_t = Time.get_ticks_msec() / 1000.0   # issue 4320: a double tap on the confirm never ends the next ship
-		if _queue_threat_input(_on_battle_action.bind(action)):
+		if turn == null and action in [&"vs_turn_left", &"vs_turn_right"]:
+			turn = _turn_press()
+		if _queue_threat_input(_on_battle_action.bind(action, turn), true, {} if turn == null else turn):
 			return
+	elif _inputs_waiting() and (action == &"vs_command" or action in KeyBindings.WEAPON_ACTIONS) and _queue_threat_input(_on_battle_action.bind(action)):
+		return
 	match action:
 		&"vs_cam_skip":
 			_skip_current_camera_kind()
@@ -8821,9 +9049,9 @@ func _on_battle_action(action: StringName) -> void:
 		&"vs_undo":
 			_undo("backspace")   # issue 1450: take the last move or turn back, until the ship fires
 		&"vs_turn_left":
-			_rotate(-1)
+			_rotate(-1, turn)
 		&"vs_turn_right":
-			_rotate(1)
+			_rotate(1, turn)
 		&"vs_brace":
 			_order("brace")
 		&"vs_ability":
@@ -8847,14 +9075,14 @@ func _on_battle_action(action: StringName) -> void:
 # Issue 4054 B4: the ship's own ability (Focus fire and the others) answers H, so it never shares F with the camera focus.
 # It takes the same path as its order button and only when that button is lit.
 func _ability_key() -> void:
+	if _can_act() and _usable(_sel_unit()) and _ability_lit(_ui(sel)):
+		_on_action("ability", null)
+
+
+func _ability_lit(ui: Dictionary) -> bool:
 	var u := _sel_unit()
-	if u.is_empty() or u.get("ab") == null or str(u["ab"]) == "launch" or not _can_act() or not _usable(u):
-		return
-	if int(_z0(u.get("abCd"))) > 0 or not bool(_ui(sel).get("ability", {}).get("useful", false)):
-		return
-	_on_action("ability", null)
-
-
+	return not u.is_empty() and u.get("ab") != null and str(u["ab"]) != "launch" and int(_z0(u.get("abCd"))) <= 0 \
+		and bool(ui.get("ability", {}).get("useful", false))
 
 
 func _arm(i: int, from_hotkey := false) -> void:
@@ -8921,7 +9149,50 @@ func _toggle_aim_weapon(wi: int) -> bool:
 	return true
 
 
-func _rotate(d: int) -> void:
+# What Q or E turns, read at the press: the planned move, the preview on the blue hex under the pointer, or the ship in place.
+# While a press waits for the threat worker the pointer can move on, Cinematic view can put the hex out and Esc can take the
+# plan away, so the press keeps this and _turn_stands checks it when it plays (Astra on PR 4412).
+func _turn_press() -> Dictionary:
+	var over_panel: bool = _ptr_pos.x >= 0.0 and _ptr_pos.y >= 0.0 and is_instance_valid(hud) and hud.over_ui(_ptr_pos)
+	var turn := _turn_on(Vector2i(99999, 99999) if over_panel else hover)
+	turn["cut"] = _turn_cut
+	return turn
+
+
+# under: the hex the pointer was on at the press
+func _turn_on(under: Vector2i) -> Dictionary:
+	var turn := {"under": under, "kind": "self", "at": "", "mode": mode, "wing": wing_sel}
+	if plan != null and not plan.has("rot"):
+		turn.merge({"kind": "plan", "at": plan_k}, true)
+	elif plan == null and mode == "" and wing_sel == "" and not _aim_holds_hover() and _blue_hex(under) != "":
+		turn.merge({"kind": "hover", "at": _blue_hex(under)}, true)
+	return turn
+
+
+func _own_hex() -> String:
+	var u := _sel_unit()
+	return "" if u.is_empty() else board.key(u["q"], u["r"])
+
+
+# A hex the ship that is up can move to, as a key. "" for any other, its own among them.
+func _blue_hex(at: Vector2i) -> String:
+	var k: String = board.key(at.x, at.y)
+	return k if reach_alt.has(k) and k != _own_hex() else ""
+
+
+var _turn_cut := 0   # goes up with every cancel and ship switch (_clear_queued_inputs): a Q or E pressed before one is void
+
+
+func _turn_stands(turn: Dictionary) -> bool:
+	if turn.is_empty() or int(turn["cut"]) != _turn_cut or str(turn["mode"]) != mode or str(turn["wing"]) != wing_sel:
+		return false
+	match str(turn["kind"]):
+		"plan": return plan != null and plan_k == str(turn["at"])
+		"hover": return plan == null and not _aim_holds_hover() and reach_map.has(turn["at"]) and _own_hex() != str(turn["at"])
+	return plan == null or plan.has("rot")   # the ship's own turn goes on from an earlier one, never from a move
+
+
+func _rotate(d: int, turn = null) -> void:
 	if _in_targeting_mode():
 		return
 	var u := _sel_unit()
@@ -8932,10 +9203,12 @@ func _rotate(d: int) -> void:
 	# Issue 1589: a turn in place is planned too. The ghost turns on the ship's own hex; nothing reaches the rules until the
 	# commit, which turns the ship with the rules' own rotate (as Q/E always did: a skill's free turn and a free pivot are
 	# spent there, not here), then fires.
-	var own: String = board.key(u["q"], u["r"])
-	var hover_locked := _move_hover_locked()
-	var hk0: String = "" if hover_locked else board.key(hover.x, hover.y)
-	if _usable(u) and atk == null and ((plan != null and plan.has("rot")) or (plan == null and not (reach_alt.has(hk0) and hk0 != own))):
+	var own := _own_hex()
+	if turn == null:
+		turn = _turn_press()
+	if not _turn_stands(turn):
+		return   # what it was pressed on is gone: drop it, and turn nothing else instead
+	if turn["kind"] == "self" and atk == null:
 		var rot: int = (int(plan["rot"]) if plan != null else 0) + d
 		if rot > 3: rot -= 6
 		if rot < -3: rot += 6
@@ -8950,7 +9223,7 @@ func _rotate(d: int) -> void:
 		sfx.play("ui_click")
 		_refresh_ui()
 		return
-	if plan != null and reach_alt.has(plan_k):
+	if turn["kind"] == "plan" and reach_alt.has(plan_k):
 		# F1: turning a planned move: the next facing the planned hex can be reached in (nothing is sent to the rules)
 		var alts: Array = reach_alt[plan_k]
 		var i := maxi(0, alts.find(plan))
@@ -8959,9 +9232,9 @@ func _rotate(d: int) -> void:
 		_aims_check()
 		_refresh_ui()
 		return
-	var hk: String = "" if hover_locked else board.key(hover.x, hover.y)
-	if not hover_locked and reach_alt.has(hk) and hk != board.key(u["q"], u["r"]):
+	if turn["kind"] == "hover":
 		# turning the preview on a hovered hex: pick the next facing that hex can be reached in
+		var hk: String = turn["at"]
 		hover_pick[hk] = int(hover_pick.get(hk, _alt_index(hk))) + (1 if d > 0 else -1 + reach_alt[hk].size())
 		_overlay()
 		return
@@ -9240,9 +9513,12 @@ func _hull_half_axis(sv: ShipView) -> Vector3:
 
 func _on_hover(p: Vector2) -> void:
 	if _rules_halt_shown: return
+	_ptr_pos = p   # kept in Cinematic view too: a click held through it puts the hover back where the pointer is now
+	if ended or _cinematic_mode:   # issue 4407: nothing on the board answers the pointer over a result or in Cinematic view
+		_clear_board_hover()
+		return
 	# issue 1433: a pointer handler never waits on a worker (see the rules client above)
 	_ptr_depth += 1
-	_ptr_pos = p
 	var over_ui_now: bool = is_instance_valid(hud) and hud.over_ui(p)
 	if over_ui_now:
 		_clear_board_hover()
@@ -9286,7 +9562,7 @@ func _on_hover(p: Vector2) -> void:
 # Pointer motion, a keyboard change of order and a worker publication all use the same readout.
 # Ram and board keep their damage / odds forecasts alongside the short order verb.
 func _sync_ship_hover(uid: String, point: Vector2, over_card := false, refresh := true) -> void:
-	if over_card:
+	if over_card or ended or _cinematic_mode:
 		_hud_clear_hover_ship()
 		hud.show_tip("", Vector2.ZERO)
 		return
@@ -9304,20 +9580,24 @@ func _sync_ship_hover(uid: String, point: Vector2, over_card := false, refresh :
 
 func _on_click() -> void:
 	if _rules_halt_shown: return
+	if _cinematic_mode:
+		_cinematic_note()
+		return
 	if hud.ask_panel != null and is_instance_valid(hud.ask_panel):
 		return   # issue 529: a tree prompt is open; answer it first
-	if _threat_busy and not busy and not warming and not ended and not retiring and api != null and api.phase == "player" \
-			and _worker_owns_rules():
-		# Keep one click, including an off-board cancel when something is open, until the threat map lands (issues 1433, 3934).
+	if (_threat_busy or _inputs_waiting()) and not busy and not warming and not ended and not ending and not retiring and api != null and api.phase == "player" \
+			and (_worker_owns_rules() or _inputs_waiting()):
+		# Keep the click, an off-board cancel too when something is open or an older order may open it, until the threat map lands
+		# (issues 1433, 3934). A double click on one hex counts once.
 		var has_cancel := plan != null or target != "" or not aims.is_empty() \
 			or _pinned_uid != "" or _hud_is_target_pinned() or inspect != "" or mode != "" or wing_sel != ""
-		if _click_q.is_empty() and (hover.x != 99999 or has_cancel):
-			_click_q = {
-				"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode,
-				"plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect,
-				"aim_count": aims.size(), "wing": wing_sel,
-			}
-			_threat_inputs.append(_click_replay)
+		var twice: bool = _click_fits(_click_q) and _click_q["hex"] == hover and not _threat_inputs.is_empty() \
+			and _threat_inputs.back().get_method() == &"_click_replay"
+		if not twice and (hover.x != 99999 or has_cancel or _inputs_waiting()):
+			_click_q = {"hex": hover, "gen": _gen}
+			_click_q.merge(_click_on())
+			_pressed.append(_click_q)
+			_threat_inputs.append(_click_replay.bind(_click_q))
 		return
 	if not _can_act() or not _api_join():
 		return
@@ -9472,6 +9752,7 @@ func _on_click() -> void:
 func _close_pin_only() -> bool:
 	if _pinned_uid == "" and not _hud_is_target_pinned():
 		return false
+	_clear_queued_inputs("cancel")
 	var was := _pinned_uid if _pinned_uid != "" else _hud_pinned_target_id()
 	_pinned_uid = ""
 	if inspect == was:
@@ -9686,6 +9967,8 @@ func _update_target_plan(tid: String, allow_stationary: bool) -> void:
 func _cancel(why: String) -> void:
 	if plan != null or target != "" or not aims.is_empty():
 		plog.note("cancels")
+	if why != "click":
+		_clear_queued_inputs("cancel")   # a click that cancels has its own place in the line, so what was given after it still counts
 	if mode == "ram":
 		mode = ""
 	cmd_armed_t = -9.0
@@ -9700,7 +9983,7 @@ func _cancel(why: String) -> void:
 # F1: commit what is planned, once: the move, the attack-move, or the fire on the target
 func _confirm(card_id = null) -> void:
 	# A card press belongs to that pin, even if a threat calculation delayed the input.
-	if wing_sel != "" or mode not in ["", "ram"]:
+	if (wing_sel != "" or mode not in ["", "ram"]) and not _inputs_waiting():
 		return
 	if _queue_threat_input(_confirm.bind(card_id)):
 		return
@@ -10152,6 +10435,9 @@ func _tip() -> String:
 		var rl := _relay_line(hover.x, hover.y)
 		if rl != "":
 			t += "\n" + rl
+		var entry := _entry_tip(hk)
+		if entry != "":
+			t += "\n" + entry
 		# Issue 3999 (R177): the keys as verbs, the click's real effect first (a first click plans, the second commits).
 		var turn_pair := "%s/%s" % [KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")]
 		t += "\n[color=#7c8674]%s[/color]" % ("%s: Confirm · %s: Face · Esc: Clear" % [KeyBindings.confirm_keys(), turn_pair] if hk == plan_k else "Click: Move · %s: Face" % turn_pair)
@@ -10163,8 +10449,12 @@ func _tip() -> String:
 	return rest
 
 
-# a hex off the move range: its objective zone, its terrain, or why the selected ship cannot enter it
+# a hex off the move range: who enters there, then its objective zone, its terrain, or why the selected ship cannot enter it
 func _hex_tip(hk: String, s: Dictionary) -> String:
+	return "\n".join([_entry_tip(hk), _ground_tip(hk, s)]).strip_edges()
+
+
+func _ground_tip(hk: String, s: Dictionary) -> String:
 	if board.zone_of.has(hk):
 		var zi := {"exit": ["Exit", "A ship that ends its move here jumps clear of the battle."], "texit": ["Transport exit", "An enemy transport that reaches this edge gets through."],
 			"guard": ["Station perimeter", "Every enemy ship this close to the station at the start of a round knocks out 1 integrity."]}.get(board.zone_of[hk], ["", ""])
@@ -10233,6 +10523,8 @@ func _legend() -> void:
 			rows.append(zi)
 	if _relay_hex() != null:
 		rows.append(["Relay (gold hex)", RELAY_COL, RELAY_RULE])   # Council item 23 (issue 1403)
+	for edge: Array in _entry_edges():
+		rows.append([edge[1], Color(edge[2], 1.0).to_html(false), edge[3]])
 	var blockers := {}
 	for k in TI.keys():
 		if not present.has(k):
@@ -10428,6 +10720,11 @@ func _note_report_seed(a) -> void:
 	_report_seed = a.world_info().get("seed")
 
 
+# The deck's orders that act at once. End ship, Undo, Confirm and the turns go through the same line as their keys.
+const HUD_ORDERS: Array[String] = ["arm", "toggle_weapon", "called", "brace", "ability", "ram", "command", "role", "stance"]
+const HUD_NEEDS_RULES: Array[String] = ["brace", "ability", "ram", "toggle_weapon", "called"]   # lost while the threat worker runs, so they wait as B, H and X do
+
+
 func _on_action(name: String, arg) -> void:
 	if _rules_halt_shown and name not in ["halt_exit", "report"]:
 		return
@@ -10439,6 +10736,11 @@ func _on_action(name: String, arg) -> void:
 		return
 	if name == "end":
 		_end_ship("button")
+		return
+	# With a ship under way, a pick in the fleet list only opens the other ship's sheet. It keeps its place, or the click
+	# before it would be void.
+	var looks: bool = name == "pick" and _active_id() not in ["", str(arg)]
+	if (name in (HUD_ORDERS if _inputs_waiting() else HUD_NEEDS_RULES) or (looks and _inputs_waiting())) and _queue_threat_input(_on_action.bind(name, arg)):
 		return
 	# The pause menu plays its own opening cue. A click here would be cut off by the pause and finish on Resume.
 	if sfx != null and not (name == "menu" and pause_cb.is_valid()):
@@ -10475,6 +10777,7 @@ func _on_action(name: String, arg) -> void:
 		"called":
 			_call_section(str(arg))
 		"close_target":
+			_clear_queued_inputs("cancel")
 			var cid := str(arg)
 			if cid != "" and ((atk != null and target == cid) or _aimed(cid)):
 				# Issue 4128: closing an aimed target card drops its aim instead of leaving an invisible armed shot behind.
@@ -10516,10 +10819,11 @@ func _on_action(name: String, arg) -> void:
 					_cmd(func(): return api.ability(id))
 		"ram":
 			_ram_press()
-		"rotl":
-			_rotate(-1)
-		"rotr":
-			_rotate(1)
+		"rotl", "rotr":
+			var turn := _turn_press()
+			var d := -1 if name == "rotl" else 1
+			if not _queue_threat_input(_rotate.bind(d, turn), true, turn):
+				_rotate(d, turn)
 		"threat":
 			threat_on = not threat_on
 			_refresh_ui()
@@ -10721,6 +11025,7 @@ func _finish_skill_pick(skipped: bool) -> void:
 func _sync_ask() -> void:
 	var a = V.get("ask")
 	if a is Dictionary and not ended:
+		_set_cinematic(false)   # issue 4407: a question to answer brings the deck back
 		hud.show_ask(a)
 	elif hud.ask_panel != null:
 		hud.hide_ask()
@@ -10785,14 +11090,18 @@ func _check_round_write(wait := false) -> void:
 # has, its own view aids, the settings it cannot change mid-fight and the battle's key list.
 func pause_context() -> Dictionary:
 	var view: Array = [
-		["switch", "Threat map", "battle_threat", func() -> bool: return threat_on, _apply_opt.bind("threat")],
-		["switch", "Reach hatching", "battle_danger", func() -> bool: return danger_on, _apply_opt.bind("danger")],
-		["switch", "Firing arcs", "battle_arcs", func() -> bool: return arcs_on, _apply_opt.bind("arcs")],
-		["switch", "Top-down view", "battle_top", func() -> bool: return cam != null and "topdown" in cam and bool(cam.topdown), func() -> void: cam.toggle_top()],
+		["switch", "Threat Map", "battle_threat", func() -> bool: return threat_on, _apply_opt.bind("threat")],
+		["switch", "Reach Hatching", "battle_danger", func() -> bool: return danger_on, _apply_opt.bind("danger")],
+		["switch", "Firing Arcs", "battle_arcs", func() -> bool: return arcs_on, _apply_opt.bind("arcs")],
 	]
-	if board != null and BL.current() == "cine":
-		view.append(["switch", "Tactical grid", "battle_grid", func() -> bool: return BL.tactical, func() -> void: board.toggle_tactical_grid()])
-	view.append(["switch", "Floating battle log", "battle_log", func() -> bool: return hud.log_enabled, _flip_log])
+	# Issue 4407: what the battle may draw over the board, one saved switch each.
+	for row in [["Ship Rings", "ov_ship_rings"], ["Zone Outlines", "ov_zones"], ["Terrain Borders", "ov_terrain"], ["Tactical Grid", "ov_grid"], ["Ship Plates", "ov_plates"]]:
+		var key: String = row[1]
+		view.append(["switch", row[0], key, func() -> bool: return _ov[key], func() -> void: _set_overlay(not _ov[key], key)])
+	view.append(["cycle", "Floating Combat Text", "float_text_mode", [["compact", "Compact"], ["numbers", "Numbers"], ["off", "Off"]],
+		func() -> String: return _ov.float_text_mode, _set_overlay.bind("float_text_mode")])
+	view.append(["switch", "Top-Down View", "battle_top", func() -> bool: return cam != null and "topdown" in cam and bool(cam.topdown), func() -> void: cam.toggle_top()])
+	view.append(["switch", "Floating Battle Log", "battle_log", func() -> bool: return hud.log_enabled, _flip_log])
 	return {
 		"pause": true,
 		"exits": _pause_exits(),
@@ -10987,14 +11296,33 @@ func _apply_opt(k: String) -> void:
 # they land; asked again whenever the rules move on (the arrival hex follows that side's fleet, as the rules pick it)
 var _arrival_ver := -1
 var _pursuit := {}
+# Issue 4407: the same edges by hex key, for the Terrain key's rows and the hover tip's words
+var _arrival_keys := {}
+var _arrival_side := "enemy"
+var _arrival_round := 0
+var _pursuit_keys := {}
+var _pursuit_round := 0
+
+
+func _entry_state() -> Array:
+	return [_arrival_keys.is_empty(), _arrival_side, _arrival_round, _pursuit_keys.is_empty(), _pursuit_round]
 
 
 func _sync_arrival() -> void:
+	var was := _entry_state()
+	_read_arrival()
+	if was != _entry_state() and V.has("terrain") and hud.has_method("set_legend"):
+		_legend()   # the edge came, went or changed its round: the key says so at once
+
+
+func _read_arrival() -> void:
 	if board == null or not board.has_method("set_arrival"):
 		return
 	if ended or showcase or not api.has_method("arrival_strip"):
 		board.set_arrival({})
 		_pursuit.clear()
+		_arrival_keys = {}
+		_pursuit_keys = {}
 		if board.has_method("set_pursuit"): board.set_pursuit({})
 		return
 	if _arrival_ver == int(api.version):
@@ -11004,12 +11332,37 @@ func _sync_arrival() -> void:
 	var keys := {}
 	for h in a.get("hexes", []):
 		keys[board.key(int(h["q"]), int(h["r"]))] = true
-	board.set_arrival(keys, str(a.get("side", "enemy")))
+	_arrival_keys = keys
+	_arrival_side = str(a.get("side", "enemy"))
+	_arrival_round = int(a.get("round", 0))
+	board.set_arrival(keys, _arrival_side)
 	_pursuit = a.get("pursuit", {})
 	var rear := {}
 	for h in _pursuit.get("hexes", []):
 		rear[board.key(int(h.q), int(h.r))] = true
+	_pursuit_keys = rear
+	_pursuit_round = int(_pursuit.get("round", 0))
 	if board.has_method("set_pursuit"): board.set_pursuit(rear)
+
+
+# The entry edges on this board: [hex keys, name, swatch, what happens there].
+func _entry_edges() -> Array:
+	var out: Array = []
+	if not _arrival_keys.is_empty():
+		var foe := _arrival_side == "enemy"
+		out.append([_arrival_keys, "Enemy reinforcements" if foe else "Allied reinforcements",
+			Board.LS.ROLE["edge_arrive_enemy" if foe else "edge_arrive_ally"], "%s ships enter at this edge in round %d." % ["Enemy" if foe else "Allied", _arrival_round]])
+	if not _pursuit_keys.is_empty():
+		out.append([_pursuit_keys, "Pursuit entry", Board.LS.ROLE["edge_arrive_enemy"], "Enemy pursuers enter at this edge in round %d." % _pursuit_round])
+	return out
+
+
+func _entry_tip(hk: String) -> String:
+	var lines := PackedStringArray()
+	for edge: Array in _entry_edges():
+		if edge[0].has(hk):
+			lines.append("[b]%s[/b]\n%s" % [edge[1], edge[3]])
+	return "\n".join(lines)
 
 
 func _refresh_ui() -> void:
@@ -11022,8 +11375,7 @@ func _refresh_ui() -> void:
 	_sync_ask()
 	if sel != "" and (not VU.has(sel) or VU[sel]["dead"]):
 		sel = ""
-	if sel != "" and reach_map.is_empty() and _can_act() and _usable(_sel_unit()):
-		_update_reach()
+	_fill_reach()
 	if not _can_act():
 		reach_map.clear()
 	var pend := _player_pending()
@@ -11081,8 +11433,12 @@ func _refresh_ui() -> void:
 	for id in views:
 		var sv = views[id]
 		# the ship that is up: the Hollow Sun's ember (issue 271, R191 retires lime). An enemy volley's target is marked
-		# by its hex highlight and brackets, never a ring (issue 3370 run 4; issue 1211 kept only the record).
-		sv.set_selected(id == sel, EMBER_3D)
+		# by its hex highlight and brackets, never a ring (issue 3370 run 4; issue 1211 kept only the record). While an enemy
+		# ship acts the ring is its own, also when Cinematic view is over (Astra on PR 4412).
+		if _acting != "":
+			sv.set_selected(id == _acting and not _cinematic_mode, Board.LS.col("select_enemy"))
+		else:
+			sv.set_selected(id == sel and not _cinematic_mode, EMBER_3D)
 	_sync_target_silhouette()
 	_sync_input_state()
 	if _move_hover_locked() and hover.x != 99999 and _unit_at(hover.x, hover.y).is_empty() and is_instance_valid(board):
@@ -11307,33 +11663,35 @@ func _card_info() -> Dictionary:
 	elif bool(u.get("undo", false)):
 		btns.append({"text": "Undo move (%s)" % k_undo, "act": "undo", "on": true,
 			"tip": "Take back the last move or turn. Allowed until the ship fires, rams or uses an ability."})
-	# Issue 3999: the consequence cue beside Confirm, only when the plan fires (an aim, or Burn and fire).
-	var cue := ""
+	# Issues 3999 and 4407: what firing costs, on Confirm's hover, only when the plan fires (an aim, or Burn and fire).
+	var consequence := ""
 	if mode == "" and wing_sel == "" and not nothing and not ending and not braced and ((target != "" and atk != null) or not aims.is_empty()):
-		cue = _plan_cue(ru, float(atk["st"].cost) if atk != null else (float(plan.get("cost", 0)) if plan != null else 0.0))
+		consequence = _fire_consequence(ru, float(atk["st"].cost) if atk != null else (float(plan.get("cost", 0)) if plan != null else 0.0))
 	var armed_info := {}
 	if armed >= 0 and armed < u["weapons"].size() and id == sel and mode == "" and wing_sel == "" and not (braced or nothing or ending):
 		armed_info = {"name": str(u["weapons"][armed]["name"]), "i": armed}
 	return {"name": str(u["name"]), "cls": _class_label(u["cls"]), "flag": u["flagship"], "tag": "ACTING" if u["active"] else "UP",
 		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "planned": planned, "buttons": btns, "aim": target != "" and plan == null,
-		"cue": cue, "armed": armed_info}
+		"consequence": consequence, "armed": armed_info}
 
 
-# Issue 3999: the cue beside Confirm when a plan fires. A shot cannot be taken back (RULEBOOK 9.17), and it ends a ship's
+# Issue 3999: what a plan that fires costs. A shot cannot be taken back (RULEBOOK 9.17), and it ends a ship's
 # movement for the activation, turns in place included, except a Glasswright's, which keeps half the movement it has left
 # (all of it under Vell's surge) when that is at least 1 (R396; rules postMp).
-func _plan_cue(ru, cost: float) -> String:
+func _fire_consequence(ru, cost: float) -> String:
 	if ru == null:
 		return ""
 	var keeps := false
 	if _R().canFade(ru) and not bool(_z0(ru.get("isSq"))):
 		var left := maxf(0.0, float(_z0(ru.get("mp"))) - cost)
 		keeps = (left if _R().treeFullFade(ru) else floorf(left * 0.5)) >= 1.0
-	return plan_cue(keeps)
+	return "Firing can't be undone." if keeps else "Firing ends this ship's movement and can't be undone."
 
 
-static func plan_cue(keeps_move: bool) -> String:
-	return "Can't undo fire" if keeps_move else "Ends movement · Can't undo fire"
+# Issue 4407: the deck prints no cue beside Confirm any more; Confirm's hover says it (_fire_consequence). The name stays
+# for the checks that lay a deck out with it.
+static func plan_cue(_keeps_move: bool) -> String:
+	return ""
 
 
 # F1: the play log goes three places: the battle result (campaign_host hands results to the campaign), the campaign's
@@ -12217,7 +12575,7 @@ func _step_battle_framing() -> void:
 		_guide_new = false
 	_mark_camera(_plate_cam_vs)
 	if not showcase and is_instance_valid(board.relay_label):
-		var seat := [board.relay_label, _plate_cam_gen, _guide_rev]
+		var seat := [board.relay_label, _plate_cam_gen, _guide_rev, board.show_zones]
 		if seat != _relay_seat:
 			_relay_seat = seat
 			board.place_relay_label(cam, visible.covers)
@@ -12280,6 +12638,11 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 	_mark_camera(vs)
 	var cutting := not cine_saved.is_empty()
 	var kill_cut := cutting and not _cut_plate_target.is_empty()
+	# Issue 4407: no plate and no bracket over a fight that is over (the last kill's own cut-in keeps its two), nor in
+	# Cinematic view.
+	if _cinematic_mode or (ended and not kill_cut):
+		hud.plates_root.visible = false
+		return
 	var screen := Rect2(Vector2.ZERO, vs)
 	var screen_pad := screen.grow(50.0)
 	var hover_id := ""
@@ -12488,9 +12851,9 @@ func _on_weapon_hover(wi: int) -> void:
 # corner brackets. Nothing shows in a cut-in, a bot run or after the battle.
 func _wave_marks(vs: Vector2) -> void:
 	var m := {}
-	if not cine_saved.is_empty() or ended or bot:
+	if not cine_saved.is_empty() or ended or bot or _cinematic_mode:
 		if is_instance_valid(_sync_line): _sync_line.hide()
-	if cine_saved.is_empty() and not bot and not ended and api != null and cam != null:
+	if cine_saved.is_empty() and not bot and not ended and not _cinematic_mode and api != null and cam != null:
 		var focus = V.get("focus")
 		if focus != null and is_instance_valid(views.get(focus)) and views[focus].visible and not views[focus].dead and VU.get(focus, {}).get("side") == "player":
 			var focused := _ship_hull_box(views[focus], vs)
@@ -12718,8 +13081,9 @@ func _board_marks(show_up: bool) -> void:
 			if not mark.blocked:
 				shown.append(mark)
 	# Reapply even on a cache hit: zero alpha hides both meshes, and selection can reset the ring.
+	var rings_on: bool = _ov.ov_ship_rings and not _cinematic_mode   # issue 4407
 	for mark in _mark_inputs:
-		mark.view.set_mark_visibility(mark.footprint and not mark.blocked, mark.highlight and not mark.blocked)
+		mark.view.set_mark_visibility(rings_on and mark.footprint and not mark.blocked, rings_on and mark.highlight and not mark.blocked)
 
 
 func _marks_overlap(cells: PackedVector2Array, radius: float, other: BoardMark) -> bool:
@@ -12808,8 +13172,29 @@ func _float_step(dt: float) -> void:
 		_quit_report()
 
 
+# Issue 4407: what a callout still says under the player's Floating Combat Text choice, "" for nothing. "compact" keeps the
+# words it is given, "numbers" only the change itself ("Critical −31 hull" is "−31 hull") and "off" draws none. The battle
+# log keeps its own full line for every one of them.
+static func float_words(choice: String, text: String) -> String:
+	if choice == "off":
+		return ""
+	if choice != "numbers":
+		return text
+	for line in text.split("\n"):
+		for i in line.length() - 1:
+			if line[i] in ["−", "-", "+"] and line[i + 1].is_valid_int():
+				var change := line.substr(i)
+				return "" if change.contains("%") else change   # an odds or damage bonus is no change to a ship
+	return ""
+
+
+# Callouts that repeat what the player just saw or ordered. The shot flies wide and the log names the miss and the brace.
+const FLOAT_CLUTTER: Array[String] = ["Miss", "Near miss", "Braced"]
+
+
 func _float(id, text: String, col: Color, dy := 0.0) -> void:
-	if not views.has(id):
+	text = float_words(_ov.float_text_mode, text)
+	if text == "" or not views.has(id):
 		return
 	_float_at(_pos(id), text, col, dy)
 	floats[-1]["id"] = str(id)
@@ -12831,7 +13216,7 @@ static func _is_zero_damage_float(text: String) -> bool:
 # own plate and never rises toward a neighbour, and an enemy's loss takes the foe ring colour (FOE_RING, R575: red is the
 # Hunter's), so it never reads as a hit on one of your ships. Not HUD.FOE: the float's col_of maps that name tint to ivory.
 func _rules_float(unit, text: String, col_s: String, dy: float) -> void:
-	if _is_zero_damage_float(text):
+	if text in FLOAT_CLUTTER or _is_zero_damage_float(text) or float_words(_ov.float_text_mode, text) == "":
 		return
 	var id := str(unit) if unit != null else ""
 	var cat := _legacy_float_category(text)
@@ -13264,6 +13649,59 @@ func _load_opts() -> void:
 	user_speed = float(sp) if (sp is int or sp is float) and is_finite(float(sp)) and float(sp) > 0.0 else 1.0
 	Teaching.save_opts({})
 	_sync_teaching_switch()
+	_ov = Teaching.load_overlays()
+	_apply_overlays()
+
+
+# ---------------------------------------------------------------- issue 4407: overlay switches and Cinematic view
+
+# One switch or choice from battle Settings: kept for the next battle, and drawn at once.
+func _set_overlay(value, key: String) -> void:
+	_ov[key] = value
+	Teaching.save_opts({key: value})
+	_apply_overlays()
+
+
+# The board, the plates and the ship marks as the saved switches ask, or all of them off in Cinematic view. Ship marks and
+# callouts read the switches where they are drawn (_board_marks, float_words).
+func _apply_overlays() -> void:
+	var on := not _cinematic_mode
+	_relay_seat.clear()   # the RELAY name goes and comes back with its layer, so it finds its place again next frame
+	if is_instance_valid(board) and board.has_method("set_overlay_layers"):
+		board.set_overlay_layers(on and _ov.ov_zones, on and _ov.ov_terrain, on and _ov.ov_grid, on)
+	if is_instance_valid(hud) and hud.has_method("show_ship_plates"):
+		hud.show_ship_plates(_ov.ov_plates)
+
+
+# U: the battle with nothing drawn over it, and back. The switches, the plan and the aims are untouched: leaving draws them
+# again from where they stand, then plays any order that was waiting for the threat worker (its ship and round checked again).
+# A pointer at rest on the board lights its hex or ship again, unless the result is coming (relight off).
+func _set_cinematic(on: bool, relight := true) -> void:
+	if on == _cinematic_mode or not is_instance_valid(hud):
+		return
+	_cinematic_mode = on
+	_clear_board_hover()
+	hud.set_cinematic_mode(on)
+	_apply_overlays()
+	if on:
+		for sv in views.values():
+			if is_instance_valid(sv):
+				sv.set_selected(false)
+				sv.set_hot(false)
+		_overlay()
+		_sync_target_silhouette()
+		_cinematic_note()
+	else:
+		hud.toast("")
+		_refresh_ui()
+		if relight and _ptr_pos.x >= 0.0 and _ptr_pos.y >= 0.0 and not hud.over_ui(_ptr_pos):
+			_on_hover(_ptr_pos)
+		if not _threat_inputs.is_empty():
+			_replay_threat_inputs.call_deferred(_gen)   # deferred: a prompt or the result that ends the view comes first
+
+
+func _cinematic_note() -> void:
+	hud.toast("Cinematic view on (%s to restore)" % KeyBindings.key_label(&"vs_cinematic_mode"))
 
 
 func _sync_teaching_switch() -> void:

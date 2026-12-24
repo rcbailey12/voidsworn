@@ -8,8 +8,8 @@ extends RefCounted
 const ACTION_PREFIX := "vs_"
 
 # [group_title, column_index, [[action_id, label, default_key], ...]]
-# Column 0: Planning & orders (11) + Weapons (6) = 17 rows.
-# Column 1: Camera (12) + Tactical overlays (4) = 16 rows.
+# Column 0: Planning & orders (10) + Weapons (6) = 16 rows.
+# Column 1: Camera (12) + Tactical overlays (5) = 17 rows.
 const GROUPS := [
 	["Planning and orders", 0, [
 		[&"vs_confirm", "Confirm plan / fire", KEY_ENTER],
@@ -50,6 +50,7 @@ const GROUPS := [
 		[&"vs_firing_arcs", "Firing arcs", KEY_V],
 		[&"vs_tactical_grid", "Tactical grid", KEY_Z],
 		[&"vs_battle_log", "Battle log", KEY_L],
+		[&"vs_cinematic_mode", "Cinematic view", KEY_U],
 	]],
 ]
 
@@ -98,6 +99,7 @@ const BATTLE_ORDER_ACTIONS := [
 	&"vs_firing_arcs",
 	&"vs_tactical_grid",
 	&"vs_battle_log",
+	&"vs_cinematic_mode",
 ]
 
 const SMART_KEY := KEY_SPACE

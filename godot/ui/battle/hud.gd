@@ -102,6 +102,15 @@ class PlatePack extends PlateLayer:
 	var _pack_area := Rect2()
 	var _pack_gap := -1.0
 	var _ranked_band := -1.0
+	# Issue 4407: the player's Ship Plates switch. Off hides the plates and nothing else: the target's brackets are drawn by
+	# this same layer and hovering a hull reads its box, so the layer itself stays up.
+	var plates_off := false:
+		set(off):
+			if off == plates_off:
+				return
+			plates_off = off
+			_pack_area = Rect2()   # back on: every plate looks for its seat again
+			_layout_dirty = true
 
 	# A parked stage waits a whole map visit for its next battle, so it lets go of this one's plates now.
 	func reset_encounter() -> void:
@@ -126,6 +135,18 @@ class PlatePack extends PlateLayer:
 				return
 		layout_passes += 1
 		_layout_dirty = false
+		if plates_off:
+			for p: Plate in plates.values():
+				p.hide()
+			hidden_count = 0
+			_last_vs = viewport_size
+			_last_k = k
+			_last_target_box = target_box
+			_copy_blockers(blockers)
+			_last_blockers_rev = blockers_rev
+			_last_blockers_ref = blockers if blockers_rev >= 0 else null
+			_show_target(target_box, target_firing)
+			return
 		var gap := maxf(3.0, 5.0 * k)
 		var area := Rect2(Vector2.ONE * gap, viewport_size - Vector2.ONE * gap * 2.0)
 		var afresh := area != _pack_area or gap != _pack_gap
@@ -368,6 +389,7 @@ var target_card: TargetCard         # the H6-B hover readout and pinned target c
 const CommsBanner := preload("res://ui/battle/comms_banner.gd")
 var comms: CommsBanner
 var comms_still := false
+var cinematic := false              # issue 4407: Cinematic view is on (set_cinematic_mode); never saved
 var _edge_layer: Control
 var _edge_guides: Array[Dictionary] = []
 var _log_lines: Array = []          # the log as plain lines, for the sheet's last three
@@ -413,6 +435,8 @@ func reset_encounter() -> void:
 	hide_tipcard()
 	hide_ask()
 	loading(false)
+	if cinematic:
+		set_cinematic_mode(false)
 	if bool(_last.get("letterbox", false)):
 		letterbox(false)
 	_last.clear()
@@ -633,6 +657,9 @@ func _rebuild() -> void:
 		show_ask(sa[0])
 	if bool(_last.get("letterbox", false)):
 		letterbox(true)
+	elif cinematic:
+		_sync_panels()
+	_sync_board_layers()
 	if bool(_last.get("loading", false)):
 		loading(true)
 	banner_lbl.text = keep["banner"]
@@ -931,6 +958,7 @@ func keys_text(classic_mode: Variant = null) -> String:
 	var k_arcs := KeyBindings.key_label(&"vs_firing_arcs")
 	var k_grid := KeyBindings.key_label(&"vs_tactical_grid")
 	var k_log := KeyBindings.key_label(&"vs_battle_log")
+	var k_cine := KeyBindings.key_label(&"vs_cinematic_mode")
 	return "\n".join([
 		"[b][color=#ff8a3a]Planning[/color][/b]",
 		"Click a blue hex to move the ghost. Click an enemy to aim.",
@@ -943,7 +971,7 @@ func keys_text(classic_mode: Variant = null) -> String:
 		"",
 		"[b][color=#ff8a3a]Camera[/color][/b]",
 		"[b]%s[/b] or left-drag pan    Right-drag orbit    Wheel zoom" % KeyBindings.pan_keys_summary(),
-		"[b]%s[/b] top-down    [b]%s[/b] focus    [b]%s[/b] reset view" % [k_top, k_focus, k_reset],
+		"[b]%s[/b] top-down    [b]%s[/b] focus    [b]%s[/b] reset view    [b]%s[/b] Cinematic view" % [k_top, k_focus, k_reset, k_cine],
 		"[b]%s[/b] skip similar cut-ins or enemy follow for this battle." % k_skip,
 		"",
 		"[b][color=#ff8a3a]Utility[/color][/b]",
@@ -976,9 +1004,9 @@ func _sync_target_card_dock() -> void:
 	ledger.ensure_layout()
 	var shown: bool = ledger.is_visible_in_tree() and ledger.modulate.a > 0.5 and not ledger.playing
 	target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised)
-	# The deck makes room for the card: the fleet rail ends above one on the raised seat, the Log clears its top, the seams
-	# beside it are backed, and the wide form's own gun rows replace the deck's (issue 4302). The seat never depends on
-	# the card's height or form, so one more layout settles it.
+	# The deck makes room for the card: the fleet rail ends above one on the raised seat, the Log clears its top, the Ship
+	# Card beside it takes its height (issue 4407), and the wide form's own gun rows replace the deck's (issue 4302). The
+	# seat never depends on the card's height or form, so one more layout settles it.
 	if target_card.is_pinned() and (target_card.pinned_card.size.y != ledger.dock_card_h or target_card.wide != ledger.target_wide):
 		ledger.dock_card_h = target_card.pinned_card.size.y
 		ledger.target_wide = target_card.wide
@@ -991,7 +1019,7 @@ func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> v
 	if target_card == null:
 		return
 	var hid := str(info.get("id", ""))
-	if info.is_empty() or bool(_last.get("letterbox", false)) or ledger.playing or _menu_up() \
+	if info.is_empty() or bool(_last.get("letterbox", false)) or cinematic or is_instance_valid(endcard) or ledger.playing or _menu_up() \
 			or (hid != "" and hid == target_card.pinned_id and info.get("verb") not in TargetCard.ORDER_VERBS) \
 			or target_card.is_pointer_over_card():
 		target_card.clear_hover()
@@ -1243,7 +1271,7 @@ func set_deck_collapsed(collapsed: bool) -> void:
 
 
 func _full_log_visible() -> bool:
-	return log_open and not _log_follow_folded and not bool(_last.get("letterbox", false))
+	return log_open and not _log_follow_folded and not cinematic and not is_instance_valid(endcard) and not bool(_last.get("letterbox", false))
 
 
 # Follow changes what is on screen, not the player's Log settings or open full history.
@@ -1384,7 +1412,7 @@ func _build_tip() -> void:
 
 # Keep detail tips off the controls and off any pinned H6-B target card. Shelf tips open upward; corner tips face the board.
 func _ledger_tip(t: String, at: Vector2) -> void:
-	if t == "" or bool(_last.get("letterbox", false)):
+	if t == "" or bool(_last.get("letterbox", false)) or cinematic:
 		dtip.visible = false
 		return
 	var vs := root.get_viewport_rect().size
@@ -1486,7 +1514,7 @@ static func clear_tip_position(preferred: Vector2, size: Vector2, bounds: Rect2,
 
 
 func show_tip(bb: String, at: Vector2) -> void:
-	if bb == "" or bool(_last.get("letterbox", false)):
+	if bb == "" or bool(_last.get("letterbox", false)) or cinematic or is_instance_valid(endcard):
 		tip.visible = false
 		return
 	var vs := root.get_viewport_rect().size
@@ -1715,7 +1743,7 @@ func _build_chip() -> void:
 func set_chip(txt: String) -> void:
 	_last["set_chip"] = [txt]
 	aichip.text = txt
-	aichip.visible = txt != ""
+	aichip.visible = txt != "" and not cinematic
 
 
 # ---------------------------------------------------------------- terrain legend (ui3d.js refreshLegend)
@@ -1763,7 +1791,8 @@ func _draw_legend() -> void:
 	if rows.is_empty() and title == "":
 		legend.visible = false
 		return
-	legend.visible = true
+	# issue 4407: the Terrain key also steps aside for a won battle's compact card, which a narrow window seats beside it
+	legend.visible = not cinematic and not (is_instance_valid(endcard) and endcard.has_meta("brief"))
 	if not legend_open:
 		legend.add_theme_stylebox_override("panel", _tipbox(10, 6))
 		var key := VBoxContainer.new()
@@ -2087,6 +2116,8 @@ func _draw_edge_guides() -> void:
 var _wave_layer: Control
 var _wave := {}
 var wave_tag_rect := Rect2()   # where the tag sits (place_wave_tag; tests read it)
+const TAG_MAX_W := 480.0        # design px: the widest a tag may be, so "2 → 4 enemies can fire" fits beside a rear warning
+const TAG_MAX_SHARE := 0.45     # and never more than this share of the window (s(360), its old limit, in the narrowest)
 const TAG_GAPS := [8.0, 30.0, 64.0, 110.0, 170.0]   # design px: how far from the spot each round of tag spots stands
 const TAG_DIRS := [Vector2.UP, Vector2.DOWN, Vector2.RIGHT, Vector2.LEFT, Vector2(1, -1), Vector2(-1, -1), Vector2(1, 1), Vector2(-1, 1)]
 
@@ -2188,7 +2219,7 @@ func wave_tag_box(at: Vector2, text: String, warn: bool, avoid: Array = [], soft
 	var screen := Rect2(Vector2.ONE * float(s(M)), vs - Vector2.ONE * float(s(M)) * 2.0)
 	var keep := spot if spot.has_area() else Rect2(at, Vector2.ZERO).grow(float(s(22)))
 	var room := float(s(4))
-	if sz.x > s(360): return Rect2()
+	if sz.x > minf(float(s(TAG_MAX_W)), maxf(vs.x * TAG_MAX_SHARE, s(360))): return Rect2()
 	for gap: float in TAG_GAPS:
 		for d: Vector2 in TAG_DIRS:
 			var c := keep.get_center() + Vector2(d.x * (keep.size.x + sz.x), d.y * (keep.size.y + sz.y)) * 0.5 + d * float(s(gap))
@@ -2254,7 +2285,9 @@ func plate_names_under_panels() -> int:
 # Glacier, hull knocked off an enemy is gold, hull you lost is the kit's danger orange, a gain is green (Eclipse keeps its
 # own violet: no green on Eclipse, issue 1641) and every other word is plain ivory. An enemy's section loss keeps the foe
 # ring violet it was given (issue 4054 A7).
-const FLOAT_SIZE: Array[int] = [19, 24, 30]   # light, solid, heavy
+# Issue 4407: the three sizes sit close together, so a volley reads as a tally and not as a shout. A callout with a number
+# is set in the HUD's figures, a plain word in its text face.
+const FLOAT_SIZE: Array[int] = [17, 19, 22]   # light, solid, heavy
 const FLOAT_SOLID := 10   # damage from which a callout is solid
 const FLOAT_HEAVY := 25   # and heavy
 const FLOAT_DEALT := Color("#ffd27a")
@@ -2327,6 +2360,7 @@ func make_float(text: String, col: Color, ours := false) -> Label:
 func style_float(l: Label, text: String, col: Color, ours: bool) -> void:
 	var role := float_role(text, col, ours)
 	l.text = text
+	l.add_theme_font_override("font", font_num if float_amount(text) > 0 else font_semi)
 	l.add_theme_font_size_override("font_size", s(FLOAT_SIZE[float_tier(text, role)]))
 	l.add_theme_color_override("font_color", float_colour(role, col))
 	l.reset_size()
@@ -2422,22 +2456,61 @@ func _modal(pad_x: float, pad_y: float) -> Array:
 	return [p, p]
 
 
-# Issue 4302 (A6): a won campaign battle's result is a slim strip over the upper board, words left and the way on at the
-# right, because its prize screen follows at once. Every other result keeps the centred card.
+# Issues 4302 (A6) and 4407: a won campaign battle's result is a compact card near the top of the board, because its prize
+# screen follows at once. Every other result keeps the centred card.
 var end_brief := false
-const END_BRIEF_W := 560.0   # design px of the strip's words
-const END_BRIEF_Y := 0.24    # the strip's centre, as a share of the window height
+const BRIEF_W := 540.0       # design px: the card's width...
+const BRIEF_MIN_W := 440.0   # ...the least it narrows to...
+const BRIEF_SHARE := 0.56    # ...and the most of the window it may take
+const BRIEF_Y := 76.0        # design px: its top
+const BRIEF_PAD := 28.0
+const BRIEF_CTA := Vector2(280, 50)
 
 
-# The width a centred strip has between the turn and fleet blocks on the left and the enemy's block on the right.
-func _brief_room() -> float:
+# The compact card's place. A window with less room for it between the turn block and the enemy's block narrows it; one
+# without even its least width there (1280 wide at 1.3) seats it whole under those blocks instead.
+func _seat_brief() -> void:
+	if not is_instance_valid(endcard) or not endcard.has_meta("brief"):
+		return
+	ledger.ensure_layout()
 	var vs := get_viewport().get_visible_rect().size
 	var half := vs.x * 0.5
-	if ledger != null:
-		half = minf(half, vs.x * 0.5 - maxf(ledger.turn_r.end.x, ledger.rail_r.end.x))
-		if ledger.foe_r.has_area():
-			half = minf(half, ledger.foe_r.position.x - vs.x * 0.5)
-	return maxf(half - float(s(10)), 0.0) * 2.0
+	var gap := float(s(10))
+	var corners: Array[Rect2] = []
+	for r: Rect2 in [ledger.turn_r, ledger.rail_r, ledger.menu_r, ledger.foe_r]:
+		if r.has_area():
+			corners.append(r)
+	var room := vs.x
+	for r in corners:
+		room = minf(room, maxf(r.position.x - half, half - r.end.x) * 2.0 - gap * 2.0)
+	var least := float(s(BRIEF_MIN_W))
+	var want := clampf(float(s(BRIEF_W)), least, maxf(vs.x * BRIEF_SHARE, least))
+	if room >= least:
+		want = minf(want, room)
+	var words: Control = endcard.get_meta("brief", null)
+	words.custom_minimum_size.x = roundf(want - (endcard.get_theme_stylebox("panel").get_minimum_size().x))
+	var card := Rect2(half - want * 0.5, float(s(BRIEF_Y)), want, endcard.get_combined_minimum_size().y)
+	for r in corners:   # each side's lower block comes after the one above it
+		if card.intersects(r):
+			card.position.y = r.end.y + gap
+	endcard.offset_top = card.position.y
+	endcard.offset_bottom = card.position.y
+
+
+# The result in the brief card's order: why it was won, the count, then the admiral's word.
+func _brief_words(body: String) -> Array[Label]:
+	var out: Array[Label] = []
+	var parts := body.split("\n\n", false, 1)
+	if parts.is_empty():
+		return out
+	for line in parts[0].split("\n", false):
+		out.append(_label(line, 18, S_TEXT))
+	if parts.size() > 1:
+		out.append(_label(parts[1], 17, S_TEXT2))
+	for l in out:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return out
 
 
 func show_end(title: String, body: String, win: bool, external := false, continue_label := "Continue") -> void:
@@ -2446,53 +2519,80 @@ func show_end(title: String, body: String, win: bool, external := false, continu
 	end_block = ModalFocus.blocker(root)
 	end_block.mouse_force_pass_scroll_events = false
 	var brief := end_brief and win and external
-	var mw := _modal(26, 16) if brief else _modal(40, 30)
+	var mw := _modal(BRIEF_PAD, 18) if brief else _modal(40, 30)
 	endcard = mw[0]
-	if brief:
-		endcard.anchor_top = END_BRIEF_Y
-		endcard.anchor_bottom = END_BRIEF_Y
 	for c in [menu_block, menu]:
 		if is_instance_valid(c) and root.is_ancestor_of(c):
 			c.move_to_front()
+	# Issue 4407: the fight is over, so nothing it left hovering or pinned may sit over the board behind the result.
+	tip.visible = false
+	dtip.visible = false
+	if target_card != null:
+		target_card.clear_hover()
+		target_card.unpin()
+	_sync_board_layers()
 	_sync_tipcard()
-	var v: BoxContainer = HBoxContainer.new() if brief else VBoxContainer.new()
-	v.add_theme_constant_override("separation", s(28 if brief else 14))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", s(8 if brief else 14))
 	(mw[1] as Control).add_child(v)
-	var words := v
+	var t := _label(title.to_upper(), 36 if brief else 56, S_EMBER if win else S_TEXT, font_name)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
 	if brief:
-		words = VBoxContainer.new()
-		words.add_theme_constant_override("separation", s(4))
-		v.add_child(words)
-	var t := _label(title.to_upper(), 30 if brief else 56, S_EMBER if win else S_TEXT, font_name)
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if brief else HORIZONTAL_ALIGNMENT_CENTER
-	words.add_child(t)
-	var b := _label(body.replace("\n\n", "\n") if brief else body, 18 if brief else 19, S_TEXT2)
-	b.horizontal_alignment = t.horizontal_alignment
-	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	b.custom_minimum_size = Vector2(s(END_BRIEF_W if brief else 520.0), 0)
-	words.add_child(b)
+		for l in _brief_words(body):
+			v.add_child(l)
+	else:
+		var b := _label(body, 19, S_TEXT2)
+		b.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.custom_minimum_size = Vector2(s(520), 0)
+		v.add_child(b)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", s(14))
 	if external:
 		var next := _button(continue_label, "continue", null, true, true)
 		next.name = &"BattleResultContinue"
+		if brief:
+			Kit.go(next, k)
+			_show_title_case(next)
 		row.add_child(next)
 	else:
 		row.add_child(_button("Fight again", "restart", null, true, true))
 		row.add_child(_button("Quit", "quit", null, false, true))
 	for c in row.get_children():
-		(c as Button).custom_minimum_size = Vector2(s(180), s(56))
+		(c as Button).custom_minimum_size = Vector2(s(BRIEF_CTA.x), s(BRIEF_CTA.y)) if brief else Vector2(s(180), s(56))
+	if brief:
+		var air := Control.new()   # the button stands off the words by more than one of their lines does
+		air.custom_minimum_size.y = s(2)
+		v.add_child(air)
 	v.add_child(row)
 	if brief:
-		row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		b.custom_minimum_size.x = maxf(b.custom_minimum_size.x - maxf(endcard.get_combined_minimum_size().x - _brief_room(), 0.0), float(s(300)))
+		endcard.set_meta("brief", v)
+		endcard.anchor_top = 0.0
+		endcard.anchor_bottom = 0.0
+		endcard.grow_vertical = Control.GROW_DIRECTION_END
+		_draw_legend()
+		_seat_brief()
 	# keyboard focus on the first button, after a beat: a Space still held down to hurry the last enemy turn must not
 	# press Continue the moment the card appears (the battle's own 0.5 s guard on Space, battle.gd _on_key)
 	var first := row.get_child(0) as Button
 	_end_first = first
 	H5.panel_arrive(endcard, k, comms_still, false)
 	get_tree().create_timer(0.75).timeout.connect(_grab_end_focus.bind(weakref(first)), CONNECT_ONE_SHOT)
+
+
+# Shows a button's words in Title Case, as the kit's own buttons read, and leaves its text as the battle wrote it (the
+# result checks and the playtest tools find the button by that text).
+func _show_title_case(b: Button) -> void:
+	var domain := TranslationServer.get_or_add_domain(&"battle_title_case")
+	domain.clear()
+	domain.set_locale_override("en")
+	var words := Translation.new()
+	words.locale = "en"
+	words.add_message(b.text, Kit.title_case(b.text))
+	domain.add_translation(words)
+	b.set_translation_domain(&"battle_title_case")
 
 
 # the in-battle menu (Esc with nothing to cancel, or Menu on the sheet): items are [text, action, arg]. body, when given,
@@ -2548,8 +2648,7 @@ func _on_kb_closed() -> void:
 	_kb_on_changed = Callable()
 	if cb.is_valid():
 		cb.call()
-	if plates_root != null and is_instance_valid(plates_root) and not is_instance_valid(menu) and not is_key_bindings_open():
-		plates_root.visible = true
+	_sync_board_layers()
 
 
 func show_menu(title: String, items: Array, row := -1, body := "", tag := "") -> void:
@@ -2648,8 +2747,6 @@ var bars: Array = []
 
 func letterbox(on: bool) -> void:
 	_last["letterbox"] = on
-	banner_lbl.visible = not on
-	toast_lbl.visible = not on
 	if bars.is_empty():
 		for top_bar in [true, false]:
 			var b := ColorRect.new()
@@ -2664,7 +2761,45 @@ func letterbox(on: bool) -> void:
 			bars.append(b)
 	for b in bars:
 		(b as ColorRect).visible = on
-	_edge_layer.visible = not on
+	_sync_board_layers()
+	_sync_panels()
+
+
+# The marks the HUD draws over the board: ship plates, the planned spot's arcs and tag, off-screen markers, callouts. One
+# place decides each, so closing a menu can never bring the plates back over a result or into Cinematic view (issue 4407).
+func _sync_board_layers() -> void:
+	if plates_root == null or not is_instance_valid(plates_root):
+		return
+	var clear := cinematic or is_instance_valid(endcard)
+	plates_root.visible = not clear and not _menu_up() and not is_key_bindings_open()
+	_wave_layer.visible = not clear
+	_edge_layer.visible = not clear and not bool(_last.get("letterbox", false))
+	floats_root.visible = not cinematic
+	# the open full log's own Close and scroll bar would still take clicks under a transparent parent: it steps out of a
+	# cut-in, Cinematic view and a result card whole, and comes back open (Artoo on PR 1601)
+	if log_panel != null:
+		log_panel.visible = _full_log_visible()
+
+
+func show_ship_plates(on: bool) -> void:
+	(plates_root as PlatePack).plates_off = not on
+
+
+# Issue 4407: Cinematic view. Everything the HUD owns steps aside, as for a cut-in but without the bars; the toast lane
+# stays, since it names the key that brings the HUD back. Menus, a result card and the loading cover still open over it.
+func set_cinematic_mode(on: bool) -> void:
+	if on == cinematic:
+		return
+	cinematic = on
+	_sync_board_layers()
+	_sync_panels()
+
+
+func _sync_panels() -> void:
+	var cut := bool(_last.get("letterbox", false))
+	var on := cut or cinematic
+	banner_lbl.visible = not on
+	toast_lbl.visible = not cut
 	# issue 1559 item 12: the faded sheet, log and legend let the mouse through to the cut-in (a click skips it, no hover
 	# tips pop over it, a hidden fleet slot cannot pick a ship); item 19: the teaching tip card steps out of the cut-in too
 	for c in [ledger, log_panel, legend]:
@@ -2672,15 +2807,14 @@ func letterbox(on: bool) -> void:
 			c.modulate.a = 0.0 if on else 1.0
 			c.mouse_filter = Control.MOUSE_FILTER_IGNORE if on else Control.MOUSE_FILTER_STOP
 	if target_card != null:
+		target_card.visible = not cinematic
 		target_card.modulate.a = 0.0 if on else 1.0
 		if target_card.pinned_card != null:
 			target_card.pinned_card.mouse_filter = Control.MOUSE_FILTER_IGNORE if on else Control.MOUSE_FILTER_STOP
 		if on:
 			target_card.clear_hover()
-	# the open full log's own Close and scroll bar would still take clicks under a transparent parent: it steps out of the
-	# cut-in whole and comes back open (Artoo on PR 1601)
-	if log_panel != null:
-		log_panel.visible = _full_log_visible()
+	aichip.visible = aichip.text != "" and not cinematic
+	_draw_legend()
 	if on and tip != null:
 		tip.visible = false
 		dtip.visible = false
@@ -2689,10 +2823,11 @@ func letterbox(on: bool) -> void:
 		_layout()
 
 
-# issue 1559 item 19: the teaching tip card is hidden (kept, not dismissed) under the end card and during a cut-in
+# issue 1559 item 19: the teaching tip card is hidden (kept, not dismissed) under the end card, during a cut-in and in
+# Cinematic view
 func _sync_tipcard() -> void:
 	if tipcard != null and is_instance_valid(tipcard):
-		tipcard.visible = not bool(_last.get("letterbox", false)) and (endcard == null or not is_instance_valid(endcard))
+		tipcard.visible = not cinematic and not bool(_last.get("letterbox", false)) and (endcard == null or not is_instance_valid(endcard))
 
 
 # the loading cover while the battle warms up its shaders
@@ -2809,8 +2944,7 @@ func hide_menu() -> void:
 	if menu_block != null and is_instance_valid(menu_block):
 		menu_block.queue_free()
 	menu_block = null
-	if plates_root != null and is_instance_valid(plates_root):
-		plates_root.visible = true   # issue 4054 B4: the plates come back with the board
+	_sync_board_layers()   # issue 4054 B4: the plates come back with the board
 	if endcard != null and is_instance_valid(endcard) and _end_first != null and is_instance_valid(_end_first):
 		_grab_end_focus.call_deferred(weakref(_end_first))
 
@@ -2824,6 +2958,8 @@ func hide_end() -> void:
 	if is_instance_valid(end_block):
 		end_block.queue_free()
 	end_block = null
+	_draw_legend()
+	_sync_board_layers()
 	_sync_tipcard()
 
 
@@ -2886,7 +3022,7 @@ func _layout() -> void:
 	_layout_log()
 	if not comms.current.is_empty() or not comms.pending.is_empty():
 		ledger.ensure_layout()
-		comms.place(ledger.comms_slot, k, comms_still, ledger.visible and not log_open
+		comms.place(ledger.comms_slot, k, comms_still, ledger.visible and not log_open and not cinematic
 			and not is_instance_valid(menu) and not is_instance_valid(endcard) and not is_key_bindings_open()
 			and not bool(_last.get("loading", false)) and ledger.ask.is_empty())
 	# top right, under the enemy faction card: the terrain key, right aligned at the sheet's right margin
@@ -2920,6 +3056,7 @@ func _layout() -> void:
 		banner_lbl.position = Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), banner_y).round()
 	if toast_lbl.visible and toast_lbl.modulate.a > 0.0:
 		_place_toast(vs, col, banner_up)
+	_seat_brief()
 	# the menu and the end card: centred in the clear part
 	for m in [menu, endcard]:
 		if m != null and is_instance_valid(m):

@@ -111,7 +111,7 @@ const DOLL_MIN_FACTS := 280.0 # design px: the name, pills and section buttons n
 const FACTS_W := 318.0        # design px: the facts beside the frame in the wide form
 const IDENT_H := 144.0        # design px: the least height of the ship block (frame and facts)
 const COL_GAP := 12.0         # design px: the frame to the facts
-const BLOCK_GAP := 26.0       # design px: the ship block to the guns, a thin rule in the middle
+const BLOCK_GAP := 22.0       # design px: the ship block to the guns, a thin rule in the middle
 const CLOSE_SZ := 32.0
 const NAME_H := 40.0          # design px: the name's row
 const TAG_ROW_H := 32.0       # design px: issue 4302, the regen tag's own row, when the name needs the whole head row
@@ -1016,6 +1016,9 @@ func _layout_pinned_card() -> void:
 		rules.append(Rect2(roundf(gx - px(BLOCK_GAP) * 0.5), pad, maxf(1.0, px(1)), block_h))
 		bottom = pad + block_h
 	else:
+		# issue 4407: a card with no outcomes under it (your own ship's) is never shorter than the Ship Card beside it
+		if not is_enemy and dock_slot.has_area() and not dock_raised:
+			ident_h = maxf(ident_h, dock_slot.size.y - pad * 2.0)
 		_layout_ident(Rect2(pad, pad, inner_w, ident_h), close_rect.position.x - px(10))
 		bottom = pad + ident_h
 		if is_enemy:

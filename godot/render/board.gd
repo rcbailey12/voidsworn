@@ -747,7 +747,7 @@ func _zones() -> void:
 # Move hexes (style_over 1/2) draw one crisp rim in FILL_SHADER, never a second REACH_RING or plain grid seam;
 # hovering an in-range enemy keeps its red TARGET_RING instead of overwriting with ember HOVER_RING.
 func ring_state(k: String, base_ring := Color(-1, 0, 0, 0)) -> Dictionary:
-	var br: Color = base_ring if base_ring.r >= 0.0 else LOOK_RING.get(str(BL.spec()["grid"]), BASE_RING)
+	var br: Color = base_ring if base_ring.r >= 0.0 else _plain_ring(BL.spec())
 	var is_move := float(style_over.get(k, 0)) > 0.5
 	var has_over := ring_over.has(k) and not (is_move and (ring_over[k] as Color).is_equal_approx(REACH_RING))
 	var rc: Color = ring_over[k] if has_over else (Color(0, 0, 0, 0) if is_move else br)
@@ -804,13 +804,13 @@ func refresh() -> void:
 	var fm := fills.multimesh
 	var rm := rings.multimesh
 	var sp := BL.spec()
-	var base_ring: Color = LOOK_RING.get(str(sp["grid"]), BASE_RING)
+	var base_ring := _plain_ring(sp)
 	for i in cells.size():
 		var k := key(cells[i].q, cells[i].r)
 		var c: Color
 		if overlay.has(k):
 			c = overlay[k]
-		elif sp["fills"]:
+		elif sp["fills"] and _fill_layer_on(k):
 			c = base_fill.get(k, BASE_FILL if sp["plate"] else Color(0, 0, 0, 0))
 		else:
 			c = Color(0, 0, 0, 0)
@@ -820,6 +820,75 @@ func refresh() -> void:
 		var rs := ring_state(k, base_ring)
 		rm.set_instance_color(i, rs["color"])
 		rm.set_instance_custom_data(i, Color(rs["style"], rs["shape"], 0, 0))
+
+
+# ---------------------------------------------------------------- issue 4407: what the player lets the board draw
+# Four layers, each its own saved switch in battle Settings (the arrival edge has none: Cinematic view alone hides it).
+# Orders are not layers: the move hexes, the target rings and the hovered hex always draw when the battle asks for them.
+signal grid_layer_changed(on: bool)   # Z brought a hidden grid back, so its switch is on again
+var show_zones := true      # exits, guard, hold, the dead star's rim and pull, the RELAY name and their tints
+var show_terrain := true    # nebula, storm, debris and solid outlines, the hovered patch, the solid hatching and tints
+var show_grid := true       # the plain hex grid, faint or full
+var show_arrival := true    # the reinforcement and pursuit edges
+var _held_tactical := false # the full grid was up when its layer was hidden: it comes back with the layer
+
+
+func set_overlay_layers(zones: bool, terrain: bool, grid: bool, arrival: bool) -> void:
+	var tinted := zones != show_zones or terrain != show_terrain
+	var gridded := grid != show_grid
+	show_zones = zones
+	show_terrain = terrain
+	show_grid = grid
+	show_arrival = arrival
+	var look := false
+	if gridded:
+		look = BL.tactical if not grid else _held_tactical
+		_held_tactical = look and not grid
+		if look: BL.tactical = grid
+	if fills == null:
+		return
+	if look:
+		apply_look(false)
+	elif tinted or gridded:
+		refresh()
+	_sync_layers()
+
+
+# The full grid is part of the grid layer: with the layer hidden, the plain hexes draw nothing at all.
+func _plain_ring(sp: Dictionary) -> Color:
+	return LOOK_RING.get(str(sp["grid"]), BASE_RING) if show_grid else Color(0, 0, 0, 0)
+
+
+# The full grid's resting tint of one hex belongs to the zone or the terrain that gave it.
+func _fill_layer_on(k: String) -> bool:
+	if not base_fill.has(k):
+		return true
+	var o = VW.get("obj")
+	var hold: bool = o is Dictionary and str(o.get("type", "")) == "hold" and o.get("hex") is Dictionary and key(int(o["hex"]["q"]), int(o["hex"]["r"])) == k
+	return show_zones if hold or zone_of.has(k) else show_terrain
+
+
+# Every edge's visibility in one place: the title's showcase hides the fills and all of this goes with them.
+func _sync_layers() -> void:
+	var up := fills != null and fills.visible
+	var ground := up and show_terrain
+	_show_layer(edges, up and show_zones and _edge_gain > 0.0)
+	_show_layer(gas_edges, ground and _gas_edge_gain > 0.0)
+	_show_layer(hazard_edges, ground and _hazard_edge_gain > 0.0)
+	_show_layer(solid_edges, ground and _solid_edge_gain > 0.0)
+	_show_layer(cover_edges, ground and _cover_edge_gain > 0.0)
+	_show_layer(solid_hatch, ground)
+	_show_layer(solid_hatch_rim, ground)
+	_show_layer(_hover_shown, ground)
+	_show_layer(arrival_edge, show_arrival)
+	_show_layer(pursuit_edge, show_arrival)
+	if is_instance_valid(relay_label) and not show_zones:
+		relay_label.visible = false   # place_relay_label brings it back on the battle's next frame
+
+
+func _show_layer(mi, on: bool) -> void:   # untyped: a freed mesh is a valid thing to pass, and does nothing
+	if is_instance_valid(mi):
+		mi.visible = on
 
 
 # fills and rings per hex ("q,r" -> Color); styles "q,r" -> 1 (a move hex) or 2 (the hovered or planned move hex)
@@ -1176,7 +1245,7 @@ func _show_hover_edge(raw: String) -> void:
 	if mi != null:
 		(mi.material_override as ShaderMaterial).set_shader_parameter("gain", float(_hover_gain.get(str(mi.get_meta("edge_kind")), 0.0)))
 		(mi.material_override as ShaderMaterial).set_shader_parameter("cut_overlay_alpha", cut_overlay_alpha)
-		mi.visible = fills == null or fills.visible
+		mi.visible = show_terrain and (fills == null or fills.visible)
 
 
 # inward: also mark each hex with chevrons pointing that way over the board (issue 4137; ZERO for none)
@@ -1282,23 +1351,23 @@ func _edge_gains(sp: Dictionary) -> void:
 	if edges != null:
 		_edge_gain = float(sp["terrain_edge"])
 		(edges.material_override as ShaderMaterial).set_shader_parameter("gain", _edge_gain)
-		edges.visible = _edge_gain > 0.0
+		edges.visible = show_zones and _edge_gain > 0.0
 	if gas_edges != null:
 		_gas_edge_gain = float(sp.get("gas_edge", sp["terrain_edge"]))
 		(gas_edges.material_override as ShaderMaterial).set_shader_parameter("gain", _gas_edge_gain)
-		gas_edges.visible = _gas_edge_gain > 0.0
+		gas_edges.visible = show_terrain and _gas_edge_gain > 0.0
 	if hazard_edges != null:
 		_hazard_edge_gain = float(sp.get("hazard_edge", 0.0))
 		(hazard_edges.material_override as ShaderMaterial).set_shader_parameter("gain", _hazard_edge_gain)
-		hazard_edges.visible = _hazard_edge_gain > 0.0
+		hazard_edges.visible = show_terrain and _hazard_edge_gain > 0.0
 	if solid_edges != null:
 		_solid_edge_gain = float(sp.get("solid_edge", sp.get("gas_edge", sp["terrain_edge"])))
 		(solid_edges.material_override as ShaderMaterial).set_shader_parameter("gain", _solid_edge_gain)
-		solid_edges.visible = _solid_edge_gain > 0.0
+		solid_edges.visible = show_terrain and _solid_edge_gain > 0.0
 	if cover_edges != null:
 		_cover_edge_gain = float(sp.get("cover_edge", sp.get("gas_edge", sp["terrain_edge"])))
 		(cover_edges.material_override as ShaderMaterial).set_shader_parameter("gain", _cover_edge_gain)
-		cover_edges.visible = _cover_edge_gain > 0.0
+		cover_edges.visible = show_terrain and _cover_edge_gain > 0.0
 	if fills != null and fills.material_override is ShaderMaterial:
 		(fills.material_override as ShaderMaterial).set_shader_parameter("hatch_hidden", 1.0 if bool(sp.get("hatch_hidden", false)) else 0.0)
 	_edge_hover = bool(sp.get("edge_hover", false))
@@ -1329,8 +1398,7 @@ func _look_ui(toast: bool) -> void:
 		_look_btn.offset_bottom = 160.0
 		_look_btn.toggled.connect(func(on: bool) -> void:
 			if BL.tactical != on:
-				BL.tactical = on
-				apply_look(false))
+				toggle_tactical_grid())
 		_look_layer.add_child(_look_btn)
 		_toast = Label.new()
 		_toast.add_theme_font_size_override("font_size", 26)
@@ -1359,30 +1427,22 @@ func _process(dt: float) -> void:
 			_toast.visible = false
 	# the title screen's showcase hides the grid: the edges and the button go with it
 	if fills != null:
-		if edges != null:
-			edges.visible = fills.visible and _edge_gain > 0.0
-		if gas_edges != null:
-			gas_edges.visible = fills.visible and _gas_edge_gain > 0.0
-		if hazard_edges != null:
-			hazard_edges.visible = fills.visible and _hazard_edge_gain > 0.0
-		if solid_edges != null:
-			solid_edges.visible = fills.visible and _solid_edge_gain > 0.0
-		if cover_edges != null:
-			cover_edges.visible = fills.visible and _cover_edge_gain > 0.0
-		if is_instance_valid(solid_hatch):
-			solid_hatch.visible = fills.visible
-			solid_hatch_rim.visible = fills.visible
-		if is_instance_valid(_hover_shown):
-			_hover_shown.visible = fills.visible
+		_sync_layers()
 		if _look_layer != null:
 			_look_layer.visible = fills.visible
 	_tick_relay(dt)
 
 
+# The full grid and back. Z with the grid layer hidden shows the full grid and turns the layer's switch on again, so the
+# key always answers and the switch never says Off over a grid the player can see (issue 4407).
 func toggle_tactical_grid() -> void:
 	if BL.current() == "cine":
-		BL.tactical = not BL.tactical
+		var hidden := not show_grid
+		show_grid = true
+		_held_tactical = false
+		BL.tactical = hidden or not BL.tactical
 		apply_look(false)
+		if hidden: grid_layer_changed.emit(true)
 
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -2343,6 +2403,9 @@ func _seat_relay_label(far: bool) -> void:
 func place_relay_label(cam: Camera3D, covers: Array[Rect2]) -> void:
 	if not is_instance_valid(relay_label):
 		return
+	if not show_zones:
+		relay_label.visible = false
+		return
 	for far in [true, false]:
 		_seat_relay_label(far)
 		var box := relay_label_rect(cam)
@@ -2537,6 +2600,7 @@ func set_pursuit(keys: Dictionary) -> void:
 	if not keys.is_empty():
 		pursuit_edge = _edge_mesh(self, "ArrivalEdgeRear", LS.material(true), keys,
 			LS.ROLE["edge_arrive_enemy"], _inward_of(keys))
+		pursuit_edge.visible = show_arrival
 
 
 func set_arrival(keys: Dictionary, side := "enemy") -> void:
@@ -2553,6 +2617,7 @@ func set_arrival(keys: Dictionary, side := "enemy") -> void:
 		return
 	arrival_edge = _edge_mesh(self, "ArrivalEdge", LS.material(true), keys,
 		LS.ROLE["edge_arrive_enemy" if side == "enemy" else "edge_arrive_ally"], _inward_of(keys))
+	arrival_edge.visible = show_arrival
 
 
 # issue 1446: the outline of every hex an inspected enemy can reach next turn (one edge around the area, never a fill,
