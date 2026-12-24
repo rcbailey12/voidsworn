@@ -2,6 +2,7 @@ extends RefCounted
 ## Cool drydock-lit 3/4 fleet card portraits and orthographic top-down diagram renders
 ## from installed ship GLBs (ShipView), with crisp silhouette fallback when no GLB is installed.
 ## Viewports live as children of the shipyard node and are freed automatically when it closes.
+## fleet_portrait.gd extends this script, so both share one snapshot cache and one list of pending captures (issue 4503).
 
 const Ship := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
@@ -9,7 +10,7 @@ const Look := preload("res://render/look.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const ShipyardDiagram := preload("res://ui/theme/shipyard_diagram.gd")
 
-const MAX_CACHE := 64
+const MAX_CACHE := 128                       # 64 shipyard and 64 fleet pictures, in one cache
 static var _snapshot_cache := {}             # cache key -> ImageTexture (cleared in clear_static)
 static var _snapshot_lru: Array = []         # not GPU: oldest -> newest cache keys
 static var _pending_snapshots: Array = []    # not GPU: pending 1-frame capture jobs
@@ -210,6 +211,7 @@ static func _resolve_installed(C, ship: Dictionary) -> Dictionary:
 	var installed: bool = cls == "Squadron"
 	for kind in ["ships", "hi", "hulls"]:
 		if manifest.get(kind, {}).has(code) and ResourceLoader.exists(manifest[kind][code]["res"]):
+			# Existence alone is not enough: missing texture dependencies can make a scene unloadable.
 			installed = load(manifest[kind][code]["res"]) != null
 			if installed:
 				break
