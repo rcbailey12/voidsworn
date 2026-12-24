@@ -18,7 +18,8 @@ permissions:
   contents: read
   pull-requests: read
 concurrency:
-  group: main-checks
+  # The nightly sweep has its own group, so a merge push can never evict it while it waits (issue 4427).
+  group: main-checks-${{ github.event_name == 'schedule' && 'nightly' || 'push' }}
   cancel-in-progress: false   # R536: every main run finishes; GitHub keeps only the newest waiting
 jobs:
   checks:

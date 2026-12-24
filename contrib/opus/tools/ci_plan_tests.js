@@ -419,6 +419,8 @@ function mainPushes({ pin, pushes, mainA16, mainEnv, runChanges, land }) {
   const workflow = prepareTexts().get('main_checks.yml');
   assert.match(workflow, /^  schedule:\n    - cron: '0 9 \* \* \*'/m);
   assert.match(workflow, /^  workflow_dispatch:/m);
+  assert.match(workflow, /^  group: main-checks-\$\{\{ github\.event_name == 'schedule' && 'nightly' \|\| 'push' \}\}\n  cancel-in-progress: false/m,
+    'a merge push must not evict a waiting nightly sweep');
   console.log('PASS main pushes: docs, tool and one-area diffs stay slim; CI edits, nightly, manual, empty and unproved diffs run everything');
 }
 
