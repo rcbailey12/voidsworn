@@ -106,9 +106,9 @@ func _with_meta(top: Node, key: String) -> Array:
 	return top.find_children("*", "", true, false).filter(func(n): return n.has_meta(key) and n.is_visible_in_tree() and not n.is_queued_for_deletion())
 
 
-# Every value within a pixel of the first.
+# Every value within a pixel of the first. Nothing to compare is a failure, not a pass.
 func _same(values: Array) -> bool:
-	return values.all(func(v): return absf(float(v) - float(values[0])) <= 1.0)
+	return not values.is_empty() and values.all(func(v): return absf(float(v) - float(values[0])) <= 1.0)
 
 
 func _right(c: Control) -> float:

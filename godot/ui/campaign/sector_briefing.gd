@@ -147,7 +147,7 @@ static func objective(C, fac: String, sector: int) -> String:
 # The enemy's whole rule, by name, for the hover.
 static func gate_rule(C, fac: String) -> String:
 	var rule: Dictionary = C.TB.get("FAC_RULES", {}).get(fac, {})
-	return "%s: %s\n" % [rule["n"], rule["d"]] if rule.has("d") else ""
+	return "%s: %s\n" % [rule.get("n", ""), rule["d"]] if rule.has("d") else ""
 
 
 # The battlefield most of this region's route is fought in: [what, how it plays], or [] with no route.
