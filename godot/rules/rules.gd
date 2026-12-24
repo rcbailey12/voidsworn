@@ -3693,6 +3693,9 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	var hull_before := maxf(0.0, float(t["hp"]))
 	t["hp"] = t["hp"] - hull; att["dealt"] = att["dealt"] + hull
 	if t["hp"] <= 0 and jt(t.get("treePrivate")) and t["side"] == "player" and not jt(t.get("m3Held")) and capM3("privateWing"): t["hp"] = 1; t["m3Held"] = 1; m3Fx(t, "privateWing", "the private wing holds together"); flt(t, "Held together", "#f0b35a", -24)   # issue 1650 Welded Together Again
+	# "hull" is the raw blow the callouts, log and kill read. This is the part the target still had to lose. Plating and grown
+	# hull are already out of both, so a bite never feeds on them.
+	var applied := minf(hull, hull_before - maxf(0.0, float(t["hp"])))
 	var combat_hit := {}
 	if B != null and not jt(t.get("dead")):
 		var hull_applied := maxf(0.0, hull_before - maxf(0.0, float(t["hp"]))) + grown_before - float(z0(t.get("tempHp")))
@@ -3735,8 +3738,7 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	var part = g(t.get("sec"), section)
 	if part is Dictionary:
 		hit_event["sectionFraction"] = clampf(float(part["hp"]) / maxf(1.0, float(part["max"])), 0.0, 1.0)
-	# "hull" is the raw blow the callouts, log and kill read. "applied" is the part the target still had to lose.
-	return {"shield": JSM.jsround(absorbed * ion), "hull": hull, "applied": minf(hull, hull_before), "crit": crit, "combat_event": combat_hit}
+	return {"shield": JSM.jsround(absorbed * ion), "hull": hull, "applied": applied, "crit": crit, "combat_event": combat_hit}
 # issue 1651: Anuket rider (a ship that landed a rear-arc hit this round) and Mott rider (the Command's extra wings) add crit chance
 func riderCrit(att) -> float:
 	if att == null or B == null or att.get("side") != "player": return 0.0

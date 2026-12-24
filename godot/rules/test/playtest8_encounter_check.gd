@@ -158,19 +158,24 @@ func _no_lone_ship() -> void:
 	print("Sector 1 fleets rolled: ", fleets)
 
 
-# One hit for `amount` from a wounded bio-ship beside its target. Returns the raw damage, the hull it took and the hull the hit
-# regrew. A kill also feeds the ship a share of its own hull, so the regrowth is read from the two callouts a hit makes.
-func _bite(target_hull: float, amount: float, frenzy: bool) -> Dictionary:
+# A volley from a wounded bio-ship beside its target, `amount` a shot. `state` is laid over the target and `short` is the bio-ship's
+# electrical short. Returns the raw damage, the hull it took and the hull the volley regrew. A kill also feeds the ship a share of
+# its own hull, so the regrowth is read from the two callouts a volley makes.
+func _bite(target_hull: float, amount: float, frenzy: bool, shots := 1, state := {}, short := 0) -> Dictionary:
 	var R := _battle({"fac": "meridian", "obj": "rout", "enemies": [{"tpl": "h_dominion"}, {"tpl": "h_picket"}, {"tpl": "h_picket"}]}, ["b_brood", "b_razor", "b_drone"], 2)
 	var ship: Dictionary = R.caps("player")[0]
 	var foe: Dictionary = R.caps("enemy")[0]
 	ship["q"] = foe["q"] - 2; ship["r"] = foe["r"]
 	ship["hp"] = 20.0; ship["frenzy"] = frenzy
 	foe["hp"] = target_hull; foe["shp"] = 0; foe["armor"] = 0
+	foe.merge(state, true)
 	R.syncShields(foe)
+	if short > 0: ship["fx"]["arcShort"] = short
+	var landing := []
+	landing.resize(shots); landing.fill(true)
 	var gun: Dictionary = ship["weapons"][0].duplicate()
 	gun.merge({"pierce": 0.0, "ion": false, "crit": -1000, "acid": false, "ignite": false, "shred": 0}, true)
-	R.landVolley(ship, gun, foe, {"shots": [true], "quad": 0, "called": null, "torp": false, "shBefore": 0,
+	R.landVolley(ship, gun, foe, {"shots": landing, "quad": 0, "called": null, "torp": false, "shBefore": foe["shp"],
 		"res": {"hull": 0, "shield": 0, "hits": 0, "misses": 0, "crits": 0, "sys": null}, "per": func(_rear, _bonus): return amount})
 	R.flush_deferred()
 	var regrew := 0.0
@@ -197,6 +202,19 @@ func _overkill() -> void:
 		check(kill["regrew"] == grown.call(47.0) and kill["regrew"] < grown.call(kill["raw"]), "%s regrows from the 47 hull that was there %s" % [label, kill])
 		var plain := _bite(180.0, 60.0, frenzy)
 		check(not plain["dead"] and plain["taken"] == plain["raw"] and plain["regrew"] == grown.call(plain["raw"]), "%s without overkill regrows as before %s" % [label, plain])
+		var volley := _bite(47.0, 30.0, frenzy, 4)
+		check(volley["dead"] and volley["raw"] > 80.0 and volley["taken"] == 47.0 and volley["logged"] and volley["regrew"] == grown.call(47.0), "%s of four shots counts each shot's real hull once %s" % [label, volley])
+		# The short lands after the volley, on what the volley left.
+		var short := _bite(47.0, 30.0, frenzy, 1, {"shp": 5.0}, 40)
+		check(short["dead"] and short["raw"] > 47.0 and short["taken"] == 47.0 and short["logged"] and short["regrew"] == grown.call(47.0), "%s and a finishing short share the 47 hull %s" % [label, short])
+		var spent := _bite(47.0, 104.0, frenzy, 1, {"shp": 5.0}, 40)
+		check(spent["dead"] and spent["raw"] > 120.0 and spent["taken"] == 47.0 and spent["regrew"] == grown.call(47.0), "%s gains nothing from a short on a spent hull %s" % [label, spent])
+		# Plating and grown hull are on the hit record, but a bite has never fed on them.
+		for extra in ["overfeedHp", "tempHp"]:
+			var plated := _bite(47.0, 104.0, frenzy, 1, {extra: 20.0})
+			check(plated["dead"] and plated["taken"] == 67.0 and plated["regrew"] == grown.call(47.0), "%s through 20 %s feeds on the hull alone %s" % [label, extra, plated])
+			var stopped := _bite(47.0, 10.0, frenzy, 1, {extra: 40.0})
+			check(not stopped["dead"] and stopped["taken"] > 0.0 and stopped["regrew"] == 0.0, "%s stopped by %s feeds on nothing %s" % [label, extra, stopped])
 	var R: Rules = api.R
 	var foe: Dictionary = R.caps("enemy")[0]
 	foe["hp"] = 12.0; foe["shp"] = 0; R.syncShields(foe)
@@ -204,3 +222,11 @@ func _overkill() -> void:
 	var first: Dictionary = R.applyHit(R.caps("player")[0], gun, foe, 50.0, 0)
 	var second: Dictionary = R.applyHit(R.caps("player")[0], gun, foe, 50.0, 0)
 	check(first["hull"] > 12.0 and first["applied"] == 12.0 and second["hull"] > 12.0 and second["applied"] == 0.0, "a hit on a spent hull applies nothing")
+	# A Mastery III private wing survives at 1 hull, so the last point is neither lost nor fed on.
+	R = _battle({"fac": "chorus", "obj": "rout", "enemies": [{"tpl": "b_razor"}, {"tpl": "b_drone"}]}, ["penitent", "reliquary"])
+	var wing: Dictionary = R.B["units"].filter(func(u): return R.jt(u.get("isSq")) and u["side"] == "player")[0]
+	R.RUN["lineage"] = {"id": "mott", "picks": [], "capstone": 1, "mastery": 3}
+	R.B["tree"] = [{"k": "privateWing", "key": "mott:cap:1", "n": 0.0}]
+	wing["treePrivate"] = 1; wing["hp"] = 6.0
+	var held: Dictionary = R.applyHit(R.caps("enemy")[0], gun, wing, 50.0, 0)
+	check(wing["hp"] == 1 and held["applied"] == 5.0 and held["combat_event"]["hull_applied"] == 5.0, "a wing held at 1 hull applies only what it lost (%s)" % held)
