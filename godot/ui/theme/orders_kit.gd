@@ -69,6 +69,15 @@ static func mono_font() -> Font:
 	return GS.num()
 
 
+static func mono_bold_font() -> Font:
+	return GS.num_bold()
+
+
+# the game's name only (R436 C28)
+static func wordmark_font() -> Font:
+	return GS.wordmark()
+
+
 static func credits_fonts() -> String:
 	var names: Array = FONT_FACES.keys()
 	return ", ".join(PackedStringArray(names.slice(0, names.size() - 1))) + " and " + str(names[-1])

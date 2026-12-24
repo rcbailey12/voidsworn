@@ -22,15 +22,6 @@ var k := 1.0
 var _layout_size := Vector2.ZERO
 
 
-static func _font(p: String) -> Font:
-	if ResourceLoader.exists(p):
-		return load(p)
-	var f := FontFile.new()
-	if FileAccess.file_exists(p):
-		f.load_dynamic_font(p)
-	return f
-
-
 func px(v: float) -> int:
 	return int(round(v * k))
 
@@ -94,9 +85,9 @@ func _build(name_text: String) -> void:
 	theme = UiF2.build_theme(k)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	var regular := _font("res://ui/theme/fonts/Barlow-Regular.ttf")
-	var semi := _font("res://ui/theme/fonts/Barlow-Medium.ttf")
-	var goth: Font = load("res://ui/battle/brand.gd").display()  # Big Shoulders Display (R436 C28)
+	var regular := Kit.body_font()
+	var semi := Kit.medium_font()
+	var goth := Kit.head_font()  # Big Shoulders Display (R436 C28)
 	var dimr := ColorRect.new()
 	dimr.color = UiF2.BACKDROP_SHADE
 	dimr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

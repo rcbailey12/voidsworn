@@ -173,6 +173,7 @@ static func ledger_theme(k: float) -> Theme:
 # ---------------------------------------------------------------- type (OFL, godot/ui/theme/fonts)
 # Big Shoulders Display and Barlow for every word, Azeret Mono for numbers that decide something (odds, damage, hull, keys).
 const FONT_DIR := "res://ui/theme/fonts/"
+const WORDMARK_PATH := "res://ui/campaign/fonts/Michroma-Regular.ttf"
 static var _fonts := {}
 
 
@@ -187,9 +188,13 @@ static func px(v: float, k: float) -> int:
 
 # ---------------------------------------------------------------- fonts
 
-# the imported font when the project has been imported or exported, else the raw file (a copy without .godot/)
 static func _font_file(name: String) -> Font:
-	var p := FONT_DIR + name
+	return load_font(FONT_DIR + name)
+
+
+# The one font loader (issue 4446; tools/ci/ui_font_lint.js fails on another FontFile.new() in the UI): the imported font
+# when the project has been imported or exported, else the raw file (a copy without .godot/), else Barlow Medium.
+static func load_font(p: String) -> Font:
 	if _fonts.has(p):
 		return _fonts[p]
 	var f: Font = null
@@ -198,10 +203,13 @@ static func _font_file(name: String) -> Font:
 		if r is Font:
 			f = r
 	if f == null:
-		var ff := FontFile.new()
-		if FileAccess.file_exists(p):
-			ff.data = FileAccess.get_file_as_bytes(p)
-		f = ff
+		if not FileAccess.file_exists(p) and p != FONT_DIR + "Barlow-Medium.ttf":
+			f = medium()
+		else:
+			var ff := FontFile.new()
+			if FileAccess.file_exists(p):
+				ff.data = FileAccess.get_file_as_bytes(p)
+			f = ff
 	_fonts[p] = f
 	return f
 
@@ -234,6 +242,11 @@ static func _variant(key: String, base: Font, spacing_px: int, wght := 0) -> Fon
 # R436 C28 (Ryan, Nov 23 2026): four faces, one job each. Big Shoulders Display heads, Barlow body text, Azeret Mono
 # numbers, Michroma for the wordmark only (docs/playbooks/screens.md, "Council picks"). The old angular display faces of
 # this shell now resolve to that set, so every screen still built on them follows.
+# the game's name on the title screen, and nothing else: Michroma
+static func wordmark() -> Font:
+	return load_font(WORDMARK_PATH)
+
+
 # body text: Barlow Regular
 static func body() -> Font:
 	return _font_file("Barlow-Regular.ttf")
@@ -262,8 +275,12 @@ static func _heavy(key: String, spacing_px: int) -> Font:
 
 # section heads and tags ("1 MOVE", "FLEET", "UP", "HUNTER"): Big Shoulders Display in caps, tracked 0.18 em at 13
 static func caps(k: float) -> Font:
-	var sp := maxi(1, int(round(13.0 * 0.18 * k)))
-	return _heavy("caps%d" % sp, sp)
+	return caps_spaced(maxi(1, int(round(13.0 * 0.18 * k))))
+
+
+# the same face for a caller that sets its letter spacing in pixels (brand.gd)
+static func caps_spaced(spacing_px: int) -> Font:
+	return _heavy("caps%d" % spacing_px, spacing_px)
 
 
 # display (the round title, the banner, the end card, menu titles): Big Shoulders Display in caps, tracked 0.14 em at 19
