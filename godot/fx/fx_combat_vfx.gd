@@ -872,6 +872,8 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 		if batched:
 			var cb = _combat_batch(fx, asset_id)
 			if cb != null:
+				if blend_mode == "add":   # the batch is not lit smoke either, so fx._smoke_batches passes it by
+					cb.node.material_override.set_shader_parameter("smoke_sun_dir", fx.smoke_sun_dir)
 				cb.emit(p, at, life, size * fx.unit, px, power, dir_n, velocity, col, opacity, spin,
 					1.0 if fx.reduce_flashing else 0.0)
 				return

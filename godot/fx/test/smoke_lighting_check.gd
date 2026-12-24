@@ -6,7 +6,7 @@ extends SceneTree
 #              weapon flipbook and both MultiMesh batch shaders carry it, none keeps the fixed sun, and every one compiles
 #              (Forward+ and Compatibility) with no shader error
 #   sun        fx.set_sun_light reaches live death, combat and core cards, and a card that joins later; a shield break's
-#              additive glint takes it too, on a pooled card as well (issue 4466)
+#              additive glint takes it too, on a pooled card and on Ion Pulse's batched ripple as well (issue 4466)
 #   lights     live combat and transit lights fill smoke_lpos / smoke_lcol through top_combat_lights and one kept buffer;
 #              steady steps make no new scratch Array; lights out, the cards are cleared once
 #   tiers      Low and the Compatibility renderer set smoke_dyn_gain 0 and upload nothing; Reduce Flashing halves it
@@ -260,7 +260,7 @@ func _shaders() -> void:
 	var glints_ok := true
 	for k in glints:
 		for defines in ["", "#define COMPAT\n"]:
-			glints_ok = _compiles(glints[k], defines, k, errors, ["smoke_sun_dir", "use_normal_map"]) and glints_ok
+			glints_ok = _compiles(glints[k], defines, "%s %s" % [k, "compat" if defines else "forward+"], errors, ["smoke_sun_dir", "use_normal_map"]) and glints_ok
 	all_ok = _compiles(sources["DEATH_FLIPBOOK"], "#define ROUTE_BAKED\n", "DEATH_FLIPBOOK routed", errors) and all_ok
 	_check(SH.DEATH_PARTICLES.contains("blend_add") and SH.DEATH_PARTICLES.contains("texture(atlas")
 		and _compiles(SH.DEATH_PARTICLES, "", "baked death particles", errors), "banked death particles use the authored flipbook")
@@ -313,6 +313,13 @@ func _sun() -> void:
 	var again := _glint(fx)
 	_check(again != null and again == glint and _v3(_p(again, "smoke_sun_dir")).is_equal_approx(next.normalized()),
 		"and the same card from the pool takes the next board's")
+	var ripple := _batched_ripple(fx)
+	_check(ripple != null and _v3(ripple.get_shader_parameter("smoke_sun_dir")).is_equal_approx(next.normalized()),
+		"Ion Pulse's batched shield ripple takes the board's sun")
+	fx.set_sun_light(dir, col, amb)
+	var kept := _batched_ripple(fx)
+	_check(kept != null and kept == ripple and _v3(kept.get_shader_parameter("smoke_sun_dir")).is_equal_approx(dir.normalized()),
+		"and the kept batch takes the next board's")
 	_drop(fx)
 
 
@@ -324,6 +331,20 @@ func _glint(fx: FX) -> MeshInstance3D:
 		if mi.visible and str(mi.get_meta("combat_vfx_asset", "")) == "shield_break_shatter":
 			return mi
 	return null
+
+
+# The batch material of an Ion Pulse's shield ripple fired amid a volley, or null when no ripple was batched.
+func _batched_ripple(fx: FX) -> ShaderMaterial:
+	const KEY := "combat_vfx|shield_impact_ripple"
+	var before: int = fx.flip_batches[KEY].emitted if fx.flip_batches.has(KEY) else 0
+	for k in 4:
+		fx.director.note_volley(fx.now, "A", "B")
+	WEAP.aoe_blast(fx, Vector3.ZERO, [Vector3(14, 0, 0)], "ion_pulse", "meridian")
+	for i in 20:
+		fx.step(DT)
+	if not fx.flip_batches.has(KEY) or int(fx.flip_batches[KEY].emitted) != before + 1:
+		return null
+	return fx.flip_batches[KEY].node.material_override as ShaderMaterial
 
 
 # ---------------------------------------------------------------- lights
