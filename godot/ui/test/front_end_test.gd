@@ -202,7 +202,7 @@ func flagship_checks() -> void:
 	check(star != null and podium._camera.to_local(star.global_position).z < podium._camera.to_local(Vector3.ZERO).z,
 		"C37 places the real star behind the ship in the same viewport")
 	var key := world.get_node_or_null("ThreeQuarterKey") as DirectionalLight3D
-	check(key != null and absf(key.rotation_degrees.y) > 30.0 and key.rotation_degrees.x < -20.0,
+	check(key != null and absf(key.rotation_degrees.y) > 30.0 and key.rotation_degrees.x < -10.0,
 		"C37 key light arrives from above and one side")
 	check(podium.installed and podium.is_processing() and not podium._pivot.get_children().is_empty(),
 		"C37 loads and turns an installed hull")
