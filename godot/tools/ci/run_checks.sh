@@ -6,7 +6,7 @@
 # check with a recorded time has gone without a removed| row.
 # Then GODOT_SHARD_JOBS (default 3) headless checks run at a time, each with its own user dir, log and time limit. A check fails on a non-zero
 # exit, on the time limit, or on any SCRIPT ERROR line in its log. A reported skip also fails on refs/heads/main.
-# Prints results in list order and exits 1 on any failure.
+# Starts the longest recorded checks first (issue 4463), prints results in list order and exits 1 on any failure.
 # Passing and plan-only shards remove their own scratch. Failed shards keep full logs and profiles alongside the excerpts.
 # The list (or the shard's part of it) also has a time budget (GODOT_CHECKS_BUDGET, 1080 s; GitHub sets 600 s per
 # shard. One job took 921 s for 155 checks on Nov 22 2026, up from about 200 s; the budget went from 780 s to 1080 s when
@@ -240,7 +240,7 @@ fi
 grep '^headless|' "$LIST" | TIMES="$TIMES" awk -F'|' '
   BEGIN { tf = ENVIRON["TIMES"]; while ((getline l < tf) > 0) { if (l ~ /^#/ || l == "") continue; split(l, a, " "); t[a[1]] = a[2] + 0 } }
   { nm = $2; sub(/.*\//, "", nm); sub(/\.gd$/, "", nm); w = ($3 ~ /^step:/) ? 0 : ((nm in t) ? t[nm] : 10)
-    printf "%d|%07d|%s|%s\n", w, NR, nm, $0 }' | sort -t'|' -k1,1nr -k3,3 -k2,2n | awk -F'|' -v n="$sn" '
+    printf "%d|%07d|%s|%s\n", w, NR, nm, $0 }' | sort -t'|' -k1,1nr -k3,3 -k2,2n | tee "$T/ranked.txt" | awk -F'|' -v n="$sn" '
   BEGIN { if (n > 1) pack[1] = 40 }
   { best = 1; for (k = 2; k <= n; k++) if (pack[k] < pack[best]) best = k
     if ($6 ~ /^step:/) best = 1
@@ -293,11 +293,15 @@ while IFS='|' read -r cls script setup args reason; do
   if [ $# -gt 0 ]; then case " $* " in *" $name "*) ;; *) continue ;; esac; fi
   printf '%s|%s|%s|%s\n' "$name" "$script" "$setup" "$args" || exit 1
 done < "$T/headless.txt" > "$T/selected.txt" || exit 1
+# Start the longest checks first, so none is left running alone at the end of the shard. ranked.txt is the plan's own
+# longest-first order. The report below still reads selected.txt, so a check lost here is a FAIL there.
+awk -F'|' 'NR == FNR { rank[$3] = FNR; next } { print rank[$1] "|" $0 }' "$T/ranked.txt" "$T/selected.txt" |
+  sort -t'|' -k1,1n | cut -d'|' -f2- > "$T/run_order.txt" || exit 1
 export P ROOT G T BUDGET deadline
 while IFS='|' read -r name script setup args; do
   case "$setup" in step:*) continue ;; esac
   printf '%s\000' "$name" "$script" "$setup" "$args"
-done < "$T/selected.txt" | xargs -0 -r -n 4 -P "$JOBS" sh "$P/tools/ci/run_checks.sh" --worker
+done < "$T/run_order.txt" | xargs -0 -r -n 4 -P "$JOBS" sh "$P/tools/ci/run_checks.sh" --worker
 if [ "$?" -ne 0 ]; then echo "  workers: FAIL (could not dispatch or record every check)"; F=$((F+1)); fi
 
 while IFS='|' read -r name script setup args; do

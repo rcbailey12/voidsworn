@@ -1,5 +1,5 @@
 extends SceneTree
-# Issue 2363: one rules-backed battle per comfort setting. Only the hull art is a fixture.
+# Issue 2363: rules-backed battles across the comfort settings. Only the hull art is a fixture.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const API := preload("res://rules/battle_api.gd")
 const SV := preload("res://render/ship_view.gd")
@@ -357,8 +357,12 @@ func _play(calm: bool, soft: bool) -> void:
 
 func _run() -> void:
 	Engine.max_fps = 120
-	# The fifth run presses no key (Artoo on PR 2372): the group hold must release by itself and the batch go on.
-	for opts in [[false, false, true], [true, false, true], [false, true, true], [true, true, true], [false, false, false]]:
+	# Three battles reach every assertion (issue 4465). Each row is [reduce motion, reduce flashing, press K].
+	for opts in [
+		[false, false, false],  # Defaults, no key (Artoo on PR 2372): the group hold releases by itself, flashes stay capped.
+		[true, true, true],  # Both comfort settings: the calm camera and moves, and no counted flash.
+		[false, true, true],  # Flashing alone: K has a live slow beat to end, and motion cannot stand in for flashing.
+	]:
 		mode = "motion=%s flashing=%s%s" % ["reduced" if opts[0] else "normal", "reduced" if opts[1] else "normal",
 			"" if opts[2] else " no-skip"]
 		press_skip = opts[2]

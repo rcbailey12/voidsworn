@@ -98,8 +98,8 @@ func _hunter(c: Campaign, ui: UI) -> void:
 		outgoing["seen"] = {"ion": 10}
 		c._advance_sector()
 		ui._modal(c.modal_d)
-		var text := _text(ui.modal_box)
-		_check(("ADAPTED TO YOU" in text) == fixture[2] and outgoing["adapt"].has("shields"),
+		var strips := ui.modal_box.find_children("*", "", true, false).filter(func(node): return node.has_meta("hunter_strip"))
+		_check(strips.size() == int(fixture[2]) and strips.all(func(row): return "HUNTER" in _text(row)) and outgoing["adapt"].has("shields"),
 			"Hunter " + fixture[3] + ": banner follows the remaining assignments; adaptation still happens")
 		for child in ui.modal_box.get_children(): child.free()
 	_new_run(c, "sunward")

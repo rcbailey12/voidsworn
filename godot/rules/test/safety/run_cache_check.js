@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { generate } = require('../node/sweep_gen.js');
+const { manifest, sha } = require('../saved/records.js');
 
 function options(args) {
   const o = { godot: process.env.GODOT || 'godot', project: path.resolve(__dirname, '../../..'),
@@ -13,6 +14,7 @@ function options(args) {
     const key = args[i];
     if (key === '--cache-only') o.numbers = false;
     else if (key === '--numbers-only') o.cache = false;
+    else if (key === '--both-arms') o.bothArms = true;
     else if (key === '--sweep') {
       const count = Number(args[++i]), seed = Number(args[++i]);
       if (!Number.isSafeInteger(count) || count < 1 || !Number.isInteger(seed) || seed < 1 || seed > 0xffffffff)
@@ -29,6 +31,10 @@ function options(args) {
   }
   if (!o.cache && !o.numbers) throw Error('choose at least one check');
   if (o.sweep && (!o.cache || o.scenarios)) throw Error('--sweep requires the cache check and replaces --scenarios');
+  if (o.bothArms && !o.cache) throw Error('--both-arms requires the cache check');
+  // The Godot rules job already proves cache on against the saved results, so the standard battles need only cache off here.
+  // Sweeps and custom scenarios have no saved results. They compare both arms with each other.
+  o.arms = o.sweep || o.scenarios || o.bothArms ? ['on', 'off'] : ['off'];
   o.project = path.resolve(o.project);
   fs.mkdirSync(path.resolve(o.out), { recursive: true });
   // Always a fresh directory. Old records can never make a crashed run pass.
@@ -112,6 +118,13 @@ async function cacheCheck(o) {
   const names = Object.keys(scenarios);
   if (!names.length) throw Error('no battles in ' + o.scenarios);
   for (const name of names) if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw Error('unsafe battle name ' + name);
+  const saved = o.arms.includes('on') ? null : manifest(path.join(o.project, 'rules/test/saved')).battles;
+  if (saved) {
+    const unsaved = names.filter(name => !Object.hasOwn(saved, name));
+    const unrun = Object.keys(saved).filter(name => !Object.hasOwn(scenarios, name));
+    if (unsaved.length || unrun.length) throw Error('battle lists differ; no saved result: ' + (unsaved.join(', ') || 'none') +
+      '; saved but not in scenarios: ' + (unrun.join(', ') || 'none'));
+  }
   const parts = Array.from({ length: Math.min(o.workers, names.length) }, () => Object.create(null));
   names.forEach((name, i) => { parts[i % parts.length][name] = scenarios[name]; });
   const files = parts.map((part, i) => {
@@ -120,8 +133,9 @@ async function cacheCheck(o) {
     return file;
   });
   const arms = {};
-  console.log('Cache check: ' + names.length + ' battles, ' + parts.length + ' workers per arm');
-  for (const arm of ['on', 'off']) {
+  console.log('Cache check: ' + names.length + ' battles, ' + parts.length + ' workers per arm, ' +
+    (saved ? 'cache off against saved results.json' : 'cache on against cache off'));
+  for (const arm of o.arms) {
     const start = Date.now();
     arms[arm] = await Promise.all(parts.map((part, i) => {
       const label = arm + '/worker-' + i;
@@ -148,19 +162,24 @@ async function cacheCheck(o) {
     for (const name of Object.keys(part)) {
       const reasons = [];
       const records = {};
-      for (const arm of ['on', 'off']) {
+      for (const arm of o.arms) {
         const worker = arms[arm][i];
         if (!worker.ok) reasons.push('cache ' + arm + ': ' + worker.reason + '; log ' + worker.log);
         try { records[arm] = readRecord(path.join(o.out, arm, 'worker-' + i, 'records', name + '.jsonl')); }
         catch (e) { reasons.push('cache ' + arm + ': ' + e.message); }
       }
       if (records.on && records.off && !records.on.equals(records.off)) reasons.push('cache on/off records differ');
+      if (saved && records.off) {
+        const hash = sha(records.off), want = saved[name];
+        if (hash !== want.sha256 || records.off.length !== want.bytes) reasons.push('cache off record differs from saved results.json: sha256 ' +
+          hash + ', ' + records.off.length + ' bytes; saved ' + want.sha256 + ', ' + want.bytes + ' bytes');
+      }
       if (reasons.length) { failures++; console.error('FAIL: battle ' + name + ': ' + reasons.join('; ')); }
-      else console.log('PASS: battle ' + name + ': byte-identical');
+      else console.log('PASS: battle ' + name + (saved ? ': matches saved results' : ': byte-identical'));
     }
   });
   console.log('Cache check: ' + names.length + ' battles, ' + failures + ' failures');
-  return { battles: names.length, failures, workers: arms };
+  return { battles: names.length, failures, reference: saved ? 'saved results.json' : 'cache on', workers: arms };
 }
 
 async function main() {

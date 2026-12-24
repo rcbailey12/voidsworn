@@ -274,8 +274,8 @@ func _check_card(h) -> void:
 		and is_equal_approx(Rect2(sh_m[0].pill).position.x, Rect2(hl_m[0].pill).position.x)
 		and Rect2(sh_m[0].pill).end.y <= Rect2(hl_m[0].pill).position.y and tc._well_rect.encloses(tc._doll_rect)
 		and curve.size() > 2 and Array(curve).all(func(p): return tc._well_rect.has_point(p) and p.y <= tc._doll_rect.get_center().y)
-		and not tc.meters.any(func(m): return m.has("bar")),
-		"card: the shield curve rides over the silhouette in its frame, the SH pill stacks on the HULL pill beside it, no bars")
+		and tc.meters.all(func(m): return Rect2(m.pill).encloses(m.bar) and Rect2(m.bar).encloses(m.loss) and Rect2(m.loss).has_area()),
+		"card: the shield curve rides over the silhouette in its frame, SH stacks on HULL beside it, each with its bar and the volley's part of it")
 	check("EXPECTED" in words and "0" in words and "12" in words, "card: post-volley figures (shield 0, hull 12) and the honest word EXPECTED")
 	check(not ("BREAKS" in words) and not ("DESTROYED" in words), "card: no certain word while any gun can miss")
 	check(tc.items.any(func(it): return str(it.t) == "12" and str(it.face) == "AzeretMono"), "card: the post-volley figure is set in Azeret Mono")
@@ -303,8 +303,9 @@ func _check_card(h) -> void:
 		h.ledger.ensure_layout()
 	check(not log_hit.is_empty() and h.ledger.pin_log_open and not h.log_collapsed and h.ledger.log_r.size.y > 31.0 * h.k + 1.0,
 		"card: a click opens the folded Log for this pin without touching the Log setting")
-	check("RETURNS FIRE" in words and tc.warns.size() == 1 and joined.contains("Flank battery") and joined.contains("52%") and joined.contains("−18"),
-		"card: RETURNS FIRE shows the warning shape, its gun, hit chance and damage")
+	check("RETURNS FIRE" in words and tc.warns.size() == 1 and not joined.contains("Flank battery") and joined.contains("52%") and joined.contains("−18")
+		and tc.hits.any(func(x): return str(x.tip).begins_with("Returns fire:") and str(x.tip).contains("Flank battery")),
+		"card: RETURNS FIRE shows the warning shape, hit chance and damage; its tip names the gun (issue 4457)")
 	check("EXPECTED VOLLEY" in words and "23" in words and not joined.contains("all to hull") and not joined.contains("(F)"),
 		"card: the footer says the total only; the arc letter and the split live in the tips")
 	# Issue 4030 R2: every decision figure (post-volley SH and HULL, hit chances, the volley) ends in one right-hand column,
@@ -430,8 +431,8 @@ func _check_card(h) -> void:
 	var hung: bool = badge.position.y >= mid_br.end.y and stem.size() >= 2 and mid_br.grow(1.0).has_point(stem[0]) \
 		and badge.grow(1.0).has_point(stem[stem.size() - 1])
 	var badge_words: Array = tc.items.filter(func(it): return str(it.role) == "called_mod")
-	check(badge.has_area() and tc._well_rect.encloses(badge) and hung and badge_words.size() == 1 and str(badge_words[0].t) == "+15% crit"
-		and badge.encloses(Rect2(float(badge_words[0].x), float(badge_words[0].y), float(badge_words[0].w), float(badge_words[0].h))),
+	check(badge.has_area() and tc._well_rect.encloses(badge) and hung and " ".join(badge_words.map(func(it): return str(it.t))) == "+15% crit"
+		and _text_rects(badge_words).all(func(r): return badge.encloses(r)),
 		"card R3: the crit badge hangs from the called section's bracket by its stem, inside the frame (%s vs %s, stem %s)" % [str(badge), str(mid_br), str(stem)])
 	check(_overlaps(_text_rects(tc.items)) == 0 and tc.hits.any(func(x): return str(x.get("tip", "")).contains("MID 30/54: hull hits aim here, +15% crit")),
 		"card R3: zero word overlaps in the frame and the full aim and crit detail on the badge's tip")
