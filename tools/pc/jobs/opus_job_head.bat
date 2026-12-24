@@ -30,7 +30,9 @@ rem                                   snapshot, never from the live build folder
 rem                                   by checkout. Off-slot, copies built hulls from LB_SHIPS (the snapshot when
 rem                                   frozen, else build\godot) into OJ_REPO: gen whole with /E (gen\manifest.json must
 rem                                   arrive), assets\ships with /E /XC /XN /XO /XF manifest.json README.md a4_props.gd
-rem                                   *.uid /XD test previews; robocopy 8 or more fails, then fails if any tracked file
+rem                                   *.uid /XD test previews detail (issue 4458: assets\ships\detail is tracked art, so
+rem                                   the pin's own maps stay and nothing from the source is added beside them);
+rem                                   robocopy 8 or more fails, then fails if any tracked file, detail maps included,
 rem                                   in OJ_REPO differs from the pin, if any copied ship's glb stamp differs from its
 rem                                   gen cache, or if a frozen side differs from ships_snapshot_hashes.txt or
 rem                                   ships_snapshot_identity.txt, or any later checkout differs from the first
@@ -245,7 +247,7 @@ rem manifest.json is the tracked checksum list (RUN1262C dropped gen\manifest.js
 robocopy "%LB_SHIPS%\gen" "%OJ_REPO%\godot\gen" /E /NFL /NDL /NJH /NJS /R:1 /W:1 > "%OJ_SIDE%_ships_gen.txt" 2>&1
 if errorlevel 8 (call "%JW%" fail "ships copy gen, see %OJ_SIDE%_ships_gen.txt" & exit /b 1)
 if not exist "%OJ_REPO%\godot\gen\manifest.json" (call "%JW%" fail "no gen\manifest.json after the ships copy; every hull would draw as a placeholder" & exit /b 1)
-if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%OJ_REPO%\godot\assets\ships" /E /XC /XN /XO /XF manifest.json README.md a4_props.gd *.uid /XD test previews /NFL /NDL /NJH /NJS /R:1 /W:1 > "%OJ_SIDE%_ships_assets.txt" 2>&1
+if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%OJ_REPO%\godot\assets\ships" /E /XC /XN /XO /XF manifest.json README.md a4_props.gd *.uid /XD test previews detail /NFL /NDL /NJH /NJS /R:1 /W:1 > "%OJ_SIDE%_ships_assets.txt" 2>&1
 if errorlevel 8 (call "%JW%" fail "ships copy assets, see %OJ_SIDE%_ships_assets.txt" & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" tracked "%OJ_REPO%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "tracked files changed by the ships copy in %OJ_REPO%" & exit /b 1)

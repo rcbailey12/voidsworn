@@ -29,6 +29,20 @@ put(path.join(root, 'godot_path.txt'), 'unused fake Godot.exe\r\n');
 put(path.join(build, 'godot/gen/v3.txt'), 'no asset build');
 put(path.join(build, 'godot/gen/manifest.json'), JSON.stringify({ version: 3, complete: true, ships: { V14_23: { v: 3 } } }));
 fs.mkdirSync(path.dirname(log));
+const gitExec = (dir, args) => {
+  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
+  return r.stdout.trim();
+};
+// Issue 4458: every export compares its ship detail maps with the ones its own commit holds, so each project commits some.
+const detailMaps = ['voidsworn_n.png', 'mm_trial/voidsworn_grain.png'];
+const commitDetail = repo => {
+  gitExec(repo, ['init', '-q', '-b', 'main']);
+  for (const f of detailMaps) put(path.join(repo, 'godot/assets/ships/detail', f), 'committed map ' + f);
+  gitExec(repo, ['add', 'godot/assets/ships/detail']);
+  gitExec(repo, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'detail maps']);
+};
+commitDetail(build);
 for (const f of files) put(path.join(build, 'export', f), 'last good\r\n');
 put(path.join(build, 'tools/pc/tmo.bat'), [
   '@echo off',
@@ -184,6 +198,39 @@ assert.match(headlessText, /fixture export driver=headless gpu_mode=\r?\n/,
   `G2_EXPORT_HEADLESS=1 must pass --headless with no GPU mode: ${headlessText}`);
 assertLiveUntouched('G2_EXPORT_HEADLESS=1');
 console.log('PASS: g2_export defaults to Vulkan shader-baker export (shared GPU mode cleared afterward) and supports G2_EXPORT_HEADLESS=1');
+
+// Issue 4458: a detail map one byte off the committed one, or a missing one, stops the export before its asset build and
+// import, even with the ships manifest that makes every real export rebuild gen. The clean run above passed the same check. A project outside git is held to the repo beside the job, here this very checkout.
+assert.match(headlessText, /^ship detail maps in sync: 2 png file\(s\) match /m, headlessText);
+const detailFile = f => path.join(build, 'godot/assets/ships/detail', f);
+const noGit = path.join(root, 'no git/godot');
+put(path.join(noGit, 'gen/v3.txt'), 'no asset build');
+fs.copyFileSync(path.join(build, 'godot/gen/manifest.json'), path.join(noGit, 'gen/manifest.json'));
+const rebuildMarks = [path.join(build, 'godot'), noGit].map(p => path.join(p, 'assets/ships/manifest.json'));
+for (const p of rebuildMarks) put(p, '{"ships":{"V14_23":{}}}');
+for (const [label, breakIt, project, mismatch] of [
+  ['stale', () => put(detailFile(detailMaps[1]), 'Committed map ' + detailMaps[1]), '',
+    /^detail mismatch: assets\/ships\/detail\/mm_trial\/voidsworn_grain\.png stale \(repo=[0-9a-f]{64} export=[0-9a-f]{64}\)/m],
+  ['missing', () => fs.rmSync(detailFile(detailMaps[0])), '', /^detail mismatch: assets\/ships\/detail\/voidsworn_n\.png missing/m],
+  ['no git', () => {}, ` "${noGit}"`, /^detail mismatch: assets\/ships\/detail\/[\w/]+\.png missing/m],
+]) {
+  breakIt();
+  const detailLog = path.join(root, `shots/g2_export_detail_${label}.txt`);
+  const r = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"${project}`], {
+    cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+    env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: detailLog }),
+  });
+  const text = read(detailLog);
+  assert.equal(r.status, 1, `${label} detail map must fail the export: ${text}\n${r.stderr}`);
+  assert.match(text, mismatch, text);
+  assert.match(text, /^FAIL: ship detail maps are stale, missing or could not be checked/m, text);
+  assert.doesNotMatch(text, /^importing|^exporting|fixture (?:asset build|import|export)/m, `${label}: nothing may bake, import or export: ${text}`);
+  assert.doesNotMatch(r.stdout, /G2_CANDIDATE=/, label);
+  assertLiveUntouched(`${label} detail map`);
+  for (const f of detailMaps) put(detailFile(f), 'committed map ' + f);
+}
+for (const p of rebuildMarks) fs.rmSync(p);
+console.log('PASS: a stale or missing ship detail map stops the export before the asset build and import; matching maps pass');
 
 // Existing G2_EXPORT_TO destination must fail closed without touching the existing target or live build\export.
 const existingMarker = path.join(namedDest, 'existing.txt');
@@ -454,11 +501,6 @@ const backdateTree = (dir, when) => {
   walk(dir);
   for (let i = dirs.length - 1; i >= 0; i--) fs.utimesSync(dirs[i], when, when);
 };
-const gitExec = (dir, args) => {
-  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true });
-  assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
-  return r.stdout.trim();
-};
 const makePlaytestAttempt = (pcRoot, attemptName, projectCfgText) => {
   const attempt = path.join(pcRoot, 'playtest_export', attemptName);
   const repo = path.join(attempt, 'new');
@@ -469,7 +511,7 @@ const makePlaytestAttempt = (pcRoot, attemptName, projectCfgText) => {
   put(path.join(proj, 'hit.png.import'), 'settings');
   put(path.join(proj, 'gen/v3.txt'), 'no asset build');
   put(path.join(proj, 'gen/manifest.json'), JSON.stringify({ version: 3, complete: true, ships: { V14_23: { v: 3 } } }));
-  gitExec(repo, ['init', '-q', '-b', 'main']);
+  commitDetail(repo);
   gitExec(repo, ['add', 'godot/project.godot', 'godot/hit.png', 'godot/hit.png.import']);
   gitExec(repo, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'init']);
   const pin = gitExec(repo, ['rev-parse', 'HEAD']);
