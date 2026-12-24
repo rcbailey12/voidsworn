@@ -742,7 +742,9 @@ console.log('PASS synthetic fixtures: outline, defs, callers (preload aliases + 
   };
   try {
     const many = Array.from({ length: 37 }, (_, i) => `core/test/many_${String(i).padStart(2, '0')}_check.gd`);
-    const checks = ['core/test/a_check.gd', 'core/test/b_check.gd', 'core/test/slow_check.gd', ...many];
+    // The selector ties these two to look.gd, and to certain words once there is a diff.
+    const shadow = ['render/test/phase5e_shadow_load_check.gd', 'render/test/phase5eb_perf_check.gd'];
+    const checks = ['core/test/a_check.gd', 'core/test/b_check.gd', 'core/test/slow_check.gd', 'core/test/orbit_test.gd', ...shadow, ...many];
     writeFixtureFiles(setRoot, {
       'godot/core/a.gd': 'extends Node\nfunc a_op() -> int:\n\treturn 1\n',
       'godot/core/b.gd': 'extends Node\nfunc b_op() -> int:\n\treturn 1\n',
@@ -750,7 +752,11 @@ console.log('PASS synthetic fixtures: outline, defs, callers (preload aliases + 
       'godot/core/test/a_check.gd': 'extends SceneTree\nconst A := preload("res://core/a.gd")\n',
       'godot/core/test/b_check.gd': 'extends SceneTree\nconst B := preload("res://core/b.gd")\n',
       'godot/core/test/slow_check.gd': 'extends SceneTree\n',
-      ...Object.fromEntries(many.map(name => ['godot/' + name, 'extends SceneTree\n'])),
+      'godot/core/alpha.gd': 'extends Node\n',
+      'godot/core/gamma.gd': 'extends Node\n',
+      'godot/core/test/orbit_test.gd': 'extends SceneTree\nfunc _init() -> void:\n\tget_root().get_child(0).alpha_magic_orbit()\n',
+      'godot/render/look.gd': 'extends Node\n',
+      ...Object.fromEntries([...shadow, ...many].map(name => ['godot/' + name, 'extends SceneTree\n'])),
       'godot/tools/ci/godot_checks.txt': checks.map(name => `headless|${name}|-|-|fixture`).join('\n') + '\n',
       'godot/tools/ci/godot_check_times.txt': checks.map(name => path.posix.basename(name, '.gd') + (name.includes('slow') ? ' 95' : ' 1')).join('\n') + '\n',
       'docs/note.md': 'one\n',
@@ -812,6 +818,47 @@ console.log('PASS synthetic fixtures: outline, defs, callers (preload aliases + 
       { encoding: 'utf8', windowsHide: true });
     assert.equal(child.status, 0, child.stderr);
     assert(!child.stdout.includes('slow_check') && child.stderr.includes('slow_check'), 'stdout holds only checks to run');
+
+    // Changed and unchanged files in one call: the diff still ranks the changed ones, the others go by name.
+    const orbit = 'res://core/test/orbit_test.gd';
+    const shadowPaths = shadow.map(name => 'res://' + name);
+    const mixed = (...args) => call(...args, '--base', 'HEAD', '--checks').lines.sort();
+    fs.appendFileSync(path.join(setRoot, 'godot/core/alpha.gd'), 'func alpha_magic_orbit() -> int:\n\treturn 1\n');
+    writeFixtureFiles(setRoot, { 'godot/core/untracked.gd': 'extends Node\n' });
+    assert.deepEqual(mixed('core/alpha.gd'), [orbit]);
+    assert.deepEqual(mixed('core/gamma.gd'), [], 'a change in a file that was not named adds nothing');
+    assert.deepEqual(mixed('core/alpha.gd', 'core/gamma.gd'), [orbit]);
+    assert.deepEqual(mixed('core/gamma.gd', 'core/alpha.gd'), [orbit]);
+    assert.deepEqual(mixed('core/alpha.gd', 'core/untracked.gd'), [orbit]);
+    assert.deepEqual(mixed('render/look.gd'), shadowPaths);
+    assert.deepEqual(mixed('core/alpha.gd', 'render/look.gd'), [orbit, ...shadowPaths], 'an unchanged file keeps its anchors');
+    assert.deepEqual(mixed('core/alpha.gd', 'core/a.gd', 'core/gamma.gd'), ['res://core/test/a_check.gd', orbit]);
+
+    // The caps count the merged list once, and give what the selector gives for the same files.
+    const few = ['godot/core/alpha.gd', 'godot/core/gamma.gd', 'godot/core/test/slow_check.gd'];
+    const wide = [...few, ...all];
+    for (const [set, reasons] of [[few, ['budget']], [wide, ['max-checks', 'max-checks', 'max-checks']]]) {
+      const merged = JSON.parse(call(...set, '--base', 'HEAD', '--json').out);
+      const plain = selectChecks.selectLocalChecks({ files: set, godotDir: path.join(setRoot, 'godot'),
+        diffText: selectChecks.getGitChanges({ base: 'HEAD', cwd: setRoot }).diffText });
+      assert.deepEqual(merged.godotChecks.selected.map(c => [c.name, c.score, c.reasons]), plain.selected.map(c => [c.name, c.score, c.reasons]));
+      assert.deepEqual(merged.omittedRequired.map(c => [c.name, c.reason]), plain.deferredRequired.map(c => [c.name, c.reason]));
+      assert.deepEqual(merged.omittedRequired.map(c => c.reason), reasons);
+      for (const key of ['totalRegistered', 'matchedCandidates', 'estimatedWallSec', 'skippedCandidates']) {
+        assert.equal(merged.godotChecks[key], plain[key], key);
+      }
+    }
+    const wideLook = JSON.parse(call(...wide, 'godot/render/look.gd', '--base', 'HEAD', '--json').out);
+    assert.equal(wideLook.godotChecks.selected.length, 35);
+    assert.deepEqual(wideLook.omittedRequired.map(c => c.path).filter(p => p.includes('/render/')), shadow.map(name => 'godot/' + name));
+
+    // Once look.gd has changes of its own, their words decide.
+    fs.appendFileSync(path.join(setRoot, 'godot/render/look.gd'), 'func other_words() -> int:\n\treturn 1\n');
+    assert.deepEqual(mixed('core/alpha.gd', 'core/gamma.gd', 'render/look.gd'), [orbit]);
+    fs.appendFileSync(path.join(setRoot, 'godot/render/look.gd'), 'func shadow_reach() -> int:\n\treturn 1\n');
+    assert.deepEqual(mixed('core/alpha.gd', 'core/gamma.gd', 'render/look.gd'), [orbit, ...shadowPaths]);
+    git('checkout', '-q', '--', '.');
+    fs.rmSync(path.join(setRoot, 'godot/core/untracked.gd'));
 
     // --base alone: committed, uncommitted, new and deleted files, ranked like select_local_checks.
     fs.appendFileSync(path.join(setRoot, 'godot/core/a.gd'), 'func a_new() -> int:\n\treturn 2\n');

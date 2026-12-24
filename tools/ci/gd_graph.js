@@ -1964,9 +1964,52 @@ function inspectBuildAssetsShaders(root, targetRepoPath) {
   };
 }
 
+// One selection for files with a diff and files without. In a call that has a diff, the selector drops a word-matched anchor
+// of every file the diff does not show. So rank those files by name as well, merge both lists uncapped, and cap them once.
+function selectMixedChecks(files, byName, diffText, godotDir, index) {
+  const uncapped = { godotDir, index, maxChecks: Infinity, budgetSec: 0 };
+  const withDiff = selectChecks.selectLocalChecks({ ...uncapped, files, diffText });
+  const rows = new Map(withDiff.selected.map(c => [c.path, c]));
+  for (const c of selectChecks.selectLocalChecks({ ...uncapped, files: byName }).selected) {
+    const row = rows.get(c.path);
+    const seen = new Set((row ? row.reasons : []).map(r => r.split('(')[0]));
+    const anchors = c.reasons.filter(r => r.startsWith('anchor:') && !seen.has(r.split('(')[0]));
+    if (!row) rows.set(c.path, c);
+    else if (anchors.length) rows.set(c.path, { ...row, score: Math.max(row.score, c.score), reasons: [...row.reasons, ...anchors] });
+  }
+  const ranked = [...rows.values()].sort((a, b) => b.direct - a.direct || b.score - a.score || a.seconds - b.seconds ||
+    (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+  // The selector's own default limits: edited tests and anchors may run longer than the budget, up to the required cap.
+  const { DEFAULT_MAX_CHECKS: most, DEFAULT_BUDGET_SEC: budget, DEFAULT_REQUIRED_SINGLE_CAP_SEC: requiredCap, DEFAULT_JOBS: jobs } = selectChecks;
+  const selected = [];
+  const deferredRequired = [];
+  let cpuSec = 0;
+  for (const c of ranked) {
+    const required = c.direct || c.reasons.some(r => r.startsWith('anchor:'));
+    let reason = '';
+    if (selected.length >= most) reason = 'max-checks';
+    else if (c.seconds > (required ? Math.max(budget, requiredCap) : budget) || cpuSec + c.seconds > budget * jobs) reason = 'budget';
+    if (!reason) {
+      selected.push(c);
+      cpuSec += c.seconds;
+    } else if (required) deferredRequired.push({ ...c, reason });
+  }
+  return {
+    selected,
+    deferredRequired,
+    totalRegistered: withDiff.totalRegistered,
+    matchedCandidates: ranked.length,
+    skippedCandidates: ranked.length - selected.length,
+    estimatedWallSec: Math.ceil(Math.max(0, cpuSec / jobs, ...selected.map(c => c.seconds))),
+  };
+}
+
 // Reuse tools/ci/select_local_checks.js for relevant headless Godot checks
-function selectImpactChecks(files, diffText, godotDir, index) {
-  const sel = selectChecks.selectLocalChecks({ files, diffText, godotDir, index });
+function selectImpactChecks(files, byName, diffText, godotDir, index) {
+  const sel = diffText && byName.length
+    ? selectMixedChecks(files, byName, diffText, godotDir, index)
+    : selectChecks.selectLocalChecks({ files, diffText, godotDir, index });
   return {
     godotChecks: {
       available: true,
@@ -2016,6 +2059,7 @@ function runImpact(fileArgs, { root = DEFAULT_ROOT, base = '', selectIndex = nul
 
   let files = named;
   let selectFiles = named;
+  let byName = named;
   let diffText = '';
   if (base) {
     const changes = selectChecks.getGitChanges({ base, cwd: root });
@@ -2023,8 +2067,10 @@ function runImpact(fileArgs, { root = DEFAULT_ROOT, base = '', selectIndex = nul
       selectFiles = changes.files;
       files = changes.files.filter(f => GRAPH_FILE_RE.test(f) && fs.existsSync(path.join(root, f)));
     }
-    // The selector drops an anchor whose file is not in the diff, so a named file without changes is ranked by name.
-    if (selectFiles.every(f => changes.files.includes(f))) diffText = changes.diffText;
+    // Unchanged and untracked files have no part in the diff.
+    const shown = new Set([...changes.diffText.matchAll(/^diff --git a\/.+? b\/(.+?)\r?$/gm)].map(m => m[1]));
+    byName = selectFiles.filter(f => !shown.has(f));
+    if (byName.length < selectFiles.length) diffText = changes.diffText;
   }
 
   const graph = loadGraph(godotDir);
@@ -2038,7 +2084,7 @@ function runImpact(fileArgs, { root = DEFAULT_ROOT, base = '', selectIndex = nul
     const index = selectIndex || (diffText
       ? selectChecks.buildIndex(godotDir)
       : buildFileOnlyCheckIndex(godotDir, graph.sources, graph.sceneToScripts, graph.classToFile));
-    checks = selectImpactChecks(selectFiles, diffText, godotDir, index);
+    checks = selectImpactChecks(selectFiles, byName, diffText, godotDir, index);
   }
 
   const impacts = files.map(file => ({
