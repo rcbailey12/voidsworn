@@ -259,11 +259,17 @@ func shot_cut(kind: String, source: Vector3, target: Vector3, source_len: float,
 
 
 const IMPACT_BETA := 1.12
+# Issue 4444 (Playtest 9 notes 014, 015): the share of the frame's height a hull's length spans in an impact or kill cut.
+# Just under half leaves the blast room and keeps its cards near their baked size; battleships used to fill it edge to edge.
+const IMPACT_FILL := 0.44
+const IMPACT_FILL_CAPITAL := 0.48
+const IMPACT_MIN_R := 34.0
 
 
 func impact_cut(target: Vector3, length: float, capital: bool, blockers: Array, calm: bool, yaw := 0.0) -> Dictionary:
 	var span := 2.0 * tan(deg_to_rad(fov) * 0.5)
-	var radius := clampf(maxf(length, 6.0) / ((1.0 if capital else 0.85) * span), min_r, 200.0)
+	var fill := IMPACT_FILL_CAPITAL if capital else IMPACT_FILL
+	var radius := clampf(maxf(length, 6.0) / (fill * span), maxf(min_r, IMPACT_MIN_R), 200.0)
 	var best := _ca
 	var beta := _cb if calm else IMPACT_BETA
 	var score := INF
