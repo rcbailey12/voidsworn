@@ -44,7 +44,10 @@ and `improve-codebase-architecture` as unused for this repo's loop.
   (RULEBOOK 3.13). Quick look_bench captures may run on green at that head. Heavy captures also require a passed
   review at that head. Repeat after a push (3.12).
 - **godot-verify** is the habit behind the CI rule that a Godot check greps for `SCRIPT ERROR` instead of trusting exit
-  code 0. Run Godot as `godot --headless --path godot ...` from the repo root.
+  code 0. On the PC run `tools/ci/run_local_godot_check.ps1 -Worktree . -Checks res://<path>`, which keeps Ryan's own
+  profile out of it. Elsewhere run `godot --headless --path godot ...` from the repo root.
+- **godot-control-layout** suggests `OVERRUN_TRIM_ELLIPSIS` and `clip_text` for tight labels. Words a player reads wrap
+  across the container or step down a size instead (voidsworn-ui-craft, "Edges line up at every scale").
 - No em dashes in anything written for this repo (the vendored skill files are copied unchanged).
 
 ## Vetting (Nov 22 2026)

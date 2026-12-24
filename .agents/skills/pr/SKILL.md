@@ -12,6 +12,16 @@ metadata:
 > **Voidsworn override (issue 4227, Shift-Left SL-6, Dec 20 2026).**
 > Line 1 of every PR body in this repo MUST be the literal marker `<!-- kept on refresh: notes and evidence below -->` (R281).
 > When saved results move, add a `Rules change:` line below it. Commits and PR bodies cite `Refs #N` only, never GitHub closing words (RULEBOOK 2.5).
+>
+> **Before the push, find and run the checks this change can break:**
+> 1. `git grep -niF "<old text or value>" -- godot contrib/opus/tools tools` for each label, name or constant you changed.
+> 2. `node tools/ci/gd_graph.js impact <files> --base origin/main --checks`, including the checks it reports as omitted.
+> 3. The `Check:` lines in the playbook section for that area.
+> 4. Your new check with the fix reverted. It must go red.
+>
+> Ask for scope before the push when a check outside "Deliver to" must change. Under Evidence, list each check with its
+> result and state the review tier (RULEBOOK 2.10). Tier 2 names its differential or property test file.
+> Finish with `node tools/ci/pre_push_lint.js --check-pr-body <file>`.
 
 Use this template for writing the PR body:
 
