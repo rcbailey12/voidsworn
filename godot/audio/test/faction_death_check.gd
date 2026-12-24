@@ -12,6 +12,7 @@ const DeathAudio := preload("res://audio/death_audio.gd")
 const STEEL := ["scrape", "hullHitBig", "crackSettle", "wreckSettle", "heavyPlate", "debris", "boomBig", "ionCharge", "boom_medium_metal", "boom_pop_metal"]
 const SUNWARD_DEATH := {"death_powerdown": "death_powerdown_sunward_waveh", "death_vent": "death_vent_sunward_waveh",
 	"death_crack": "death_crack_sunward_waveh", "boom_l": "boom_l_sunward_waveh", "death_tail": "death_tail_sunward_waveh"}
+const SUNWARD_WRECK := ["wreck_metal_waveh", "chunk_cool_sunward_waveh"]   # issue 4445: its own settle, over the shared steel
 var fails: Array = []
 var trace: PackedStringArray = []
 var s: Node
@@ -163,7 +164,7 @@ func _one(fac: String, cls: String, size: float, want_split: float) -> void:
 		_ok(shatter, label + " breaks with a glass shatter")
 	if fac == "voidsworn":
 		for e in started:
-			var want: Array = [SUNWARD_DEATH[e.cue]] if SUNWARD_DEATH.has(e.cue) else _clips(e.cue, "")
+			var want: Array = SUNWARD_WRECK if e.cue == "wreck" else [SUNWARD_DEATH[e.cue]] if SUNWARD_DEATH.has(e.cue) else _clips(e.cue, "")
 			_ok(_clips(e.cue, e.variant) == want, label + " " + e.cue + " plays its approved steel or unchanged fallback")
 	s.stop_all()
 	d.free()

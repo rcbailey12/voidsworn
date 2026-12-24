@@ -919,7 +919,8 @@
     ],
     "synth": [],
     "duration": 0.32
-   }
+   },
+   "voidsworn.lance": { "replace": true, "layers": [{ "s": "ionCharge", "g": 0.816, "r": 1.4, "d": 0, "pj": null }, { "s": "arc", "g": 0.204, "r": 1.2, "d": 0.06, "pj": null }], "synth": [], "duration": 0.32 }
   }
  },
  "lance_ion": {
@@ -1138,10 +1139,20 @@
    }
   ],
   "synth": [],
+  "variants": {
+   "hegemony.torp": { "replace": true, "layers": [{ "s": "wep_sunward_torp_launch", "g": 0.55, "r": 1.14, "d": 0, "pj": null }, { "s": "lance_charge_directorate_waveh", "g": 0.3, "r": 1, "d": 0, "pj": null }], "synth": [] },
+   "deathless.torp": { "replace": true, "layers": [{ "s": "wep_eclipse_nlance", "g": 0.6, "r": 0.72, "d": 0, "pj": null }, { "s": "torpLaunch", "g": 0.35, "r": 0.8, "d": 0, "pj": null }], "synth": [] }
+  },
   "take_gain_db": {
    "": {
     "4": { "boom_small_metal": [7.3, 8.3, 7.65, 8.11], "weapon_body_organic_waveh": [8.96, 8.82, 8.6, 8.71], "weapon_body_crystal_waveh": [8.3, 8.39, 9.06, 8.21], "weapon_body_obsidian_waveh": [8.96, 7.54, 8.14, 7.81] },
     "5": { "boom_small_metal": [10.18, 11.59, 10.6, 11.43], "weapon_body_organic_waveh": [12.03, 11.87, 11.68, 11.77], "weapon_body_crystal_waveh": [11.27, 11.31, 12.28, 11.12], "weapon_body_obsidian_waveh": [12.23, 10.25, 11.27, 10.55] }
+   },
+   "hegemony.torp": {
+    "5": { "boom_small_metal": [10.96, 10.7, 10.79, 10.65] }
+   },
+   "deathless.torp": {
+    "5": { "weapon_body_obsidian_waveh": [11.43, 9.44, 11.38, 9.38] }
    }
   }
  },
@@ -1431,7 +1442,10 @@
     ],
     "synth": [],
     "duration": 0.36
-   }
+   },
+   "hegemony.torp": { "replace": true, "layers": [{ "s": "lance_charge_directorate_waveh", "g": 0.509, "r": 0.92, "d": 0, "pj": null }], "synth": [], "duration": 0.36 },
+   "deathless.torp": { "replace": true, "layers": [{ "s": "lance_charge_deathless_nlance_j1", "g": 0.776, "r": 0.92, "d": 0, "pj": null }], "synth": [], "duration": 0.36 },
+   "chorus.torp": { "replace": true, "layers": [{ "s": "hulk_vent_chorus_j1", "g": 0.532, "r": 1.3, "d": 0, "pj": null }], "synth": [], "duration": 0.36 }
   }
  },
  "hit": {
@@ -2263,7 +2277,11 @@
      }
     ],
     "synth": []
-   }
+   },
+   "voidsworn": { "replace": true, "layers": [{ "s": "boom_s_sunward_waveh", "g": 0.694, "r": 1.3, "d": 0, "pj": null }], "synth": [] },
+   "hegemony": { "replace": true, "layers": [{ "s": "boom_s_directorate_waveh", "g": 0.871, "r": 1.3, "d": 0, "pj": null }], "synth": [] },
+   "corsair": { "replace": true, "layers": [{ "s": "boom_s_hullbreaker_waveh", "g": 0.773, "r": 1.3, "d": 0, "pj": null }], "synth": [] },
+   "deathless": { "replace": true, "layers": [{ "s": "boom_s_eclipse_waveh", "g": 0.773, "r": 1.3, "d": 0, "pj": null }], "synth": [] }
   }
  },
  "boom_s": {
@@ -2417,7 +2435,11 @@
      }
     ],
     "synth": []
-   }
+   },
+   "voidsworn": { "replace": true, "layers": [{ "s": "boom_l_sunward_waveh", "g": 1.18, "r": 1.25, "d": 0, "pj": null }], "synth": [] },
+   "hegemony": { "replace": true, "layers": [{ "s": "boom_l_directorate_waveh", "g": 1.408, "r": 1.25, "d": 0, "pj": null }], "synth": [] },
+   "corsair": { "replace": true, "layers": [{ "s": "boom_l_hullbreaker_waveh", "g": 1.382, "r": 1.25, "d": 0, "pj": null }], "synth": [] },
+   "deathless": { "replace": true, "layers": [{ "s": "boom_l_eclipse_waveh", "g": 1.263, "r": 1.25, "d": 0, "pj": null }], "synth": [] }
   }
  },
  "boom_l": {
@@ -3229,7 +3251,10 @@
      }
     ],
     "synth": []
-   }
+   },
+   "voidsworn": { "replace": true, "layers": [{ "s": "wreck_metal_waveh", "g": 1.671, "r": 0.92, "d": 0, "pj": null }, { "s": "chunk_cool_sunward_waveh", "g": 0.752, "r": 0.92, "d": 0.2, "pj": null }], "synth": [] },
+   "hegemony": { "replace": true, "layers": [{ "s": "wreck_metal_waveh", "g": 1.689, "r": 1.06, "d": 0, "pj": null }, { "s": "chunk_cool_directorate_waveh", "g": 0.76, "r": 1.06, "d": 0.2, "pj": null }], "synth": [] },
+   "corsair": { "replace": true, "layers": [{ "s": "wreck_metal_waveh", "g": 1.673, "r": 0.99, "d": 0, "pj": null }, { "s": "chunk_cool_hullbreaker_waveh", "g": 0.753, "r": 0.99, "d": 0.2, "pj": null }], "synth": [] }
   }
  },
  "ui_select": {
