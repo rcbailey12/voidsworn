@@ -276,7 +276,7 @@ if ($why) { throw $why }
     const before = [donor, copyCache, buildCache].map(treeState);
     const out = run(mode, 'linked', 'PASS', extra, donorCache);
     for (const asset of shared) {
-      assert.match(out, new RegExp('OUTPUT ' + asset.split('.')[0] + ' ' + (linked ? 'linked denied' : 'copied open')), label + '\n' + out);
+      assert.match(out, new RegExp('OUTPUT ' + asset.split('.')[0] + ' ' + (linked ? 'linked denied' : rest + ' open')), label + '\n' + out);
     }
     for (const asset of ['crest', 'fresh']) assert.match(out, new RegExp('OUTPUT ' + asset + ' ' + rest + ' open'), label + '\n' + out);
     assert.equal(out.match(/^OPTIONS \S+ True/gm)?.length, 5, label + '\n' + out);
@@ -286,6 +286,12 @@ if ($why) { throw $why }
     assert.deepEqual([donor, copyCache, buildCache].map(treeState), before, label + ' leaves every cache as it was');
   };
   const copying = /Copying the import cache instead of linking it: /;
+  // The worktree sits outside the PC folder and has no cache of its own, so the full copy has only the PC build to use.
+  const onlyBuild = (label, says) => {
+    const saved = opts.env.VS_DONOR_CACHE;
+    opts.env.VS_DONOR_CACHE = '';
+    try { check(label, { linked: false, rest: 'build', says }); } finally { opts.env.VS_DONOR_CACHE = saved; }
+  };
 
   check('matching donor', { linked: true, says: [/^Hard-linked 3 assets/m, /^Copied 2 assets/m, /^LOCK free/m] });
   check('matching donor, hashed', { linked: true, extra: ['-VerifyDonor'] });
@@ -298,6 +304,7 @@ if ($why) { throw $why }
   const unprotect = asset => execFileSync('icacls', [output(asset), '/remove:d', '*S-1-1-0'], opts);
   unprotect('pinned.png');
   check('unprotected output', { linked: false, says: [/not write-protected/, copying] });
+  onlyBuild('unprotected output, only the PC build is warm', [/not write-protected/, copying]);
   // A changed byte behind a valid deny rule is what -VerifyDonor is for.
   const good = fs.statSync(output('pinned.png'));
   fs.writeFileSync(output('pinned.png'), 'linkes');
@@ -314,6 +321,10 @@ if ($why) { throw $why }
 
   put(path.join(work, 'godot/project.godot'), crlf(config).replace('x/y=1', 'x/y=2'));
   check('another compatibility key', { linked: false, says: [/no donor for key/, copying] });
+  onlyBuild('another compatibility key, only the PC build is warm', [/no donor for key/, copying]);
+  // A named cache stays the only one, even with the PC build warm.
+  const named = run(mode, 'linked', 'Missing or stale warm donor cache', [], path.join(tmp, 'stale/.godot'));
+  assert(!named.includes(buildCache), named);
   put(path.join(work, 'godot/project.godot'), crlf(config));
 
   put(path.join(work, 'godot/named.gd'), 'extends Node\n@tool class_name Named\n');

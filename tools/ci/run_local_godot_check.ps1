@@ -408,6 +408,8 @@ if ($DonorCache) {
         Join-Path $checkout '../build/godot/.godot'
         Join-Path $checkout 'build/godot/.godot'
         Join-Path $projectRoot '.godot'
+        # The game build on this PC comes last. A worktree elsewhere has no other warm cache by default.
+        Join-Path $PcRoot 'build/godot/.godot'
     )
 }
 
@@ -444,8 +446,7 @@ try {
             $imported = Join-Path $cache 'imported'
             $left = Import-PoolDonor $imported
             if ($left.Count) {
-                # Only these few outputs may also come from the game build on this PC, under the same source check.
-                $DonorCache = Find-WarmCache (@($candidates) + (Join-Path $PcRoot 'build/godot/.godot')) $left
+                $DonorCache = Find-WarmCache $candidates $left
                 if (!$DonorCache) { throw "no warm cache has the $($left.Count) assets that no donor covers" }
                 Copy-WarmAssets $left $imported
             }
