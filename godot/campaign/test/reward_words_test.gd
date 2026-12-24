@@ -217,8 +217,8 @@ func _direct_kills() -> void:
 			var slow := _kill(id, how)
 			check(slow["dead"] and slow["blast"] == 0.0 and slow["wings"] == 0, "%s: a ship that dies to %s gives nothing (%s)" % [c.BOONS[id]["n"], how, str(slow)])
 		check(_says(c.BOON_D[id][0], "Ships that die to fire or acid do not"), "%s: the text says so" % c.BOONS[id]["n"])
-	check(_kill("h_brood", "direct", 1)["wings"] == 1 and _kill("h_brood", "direct", 2)["wings"] == 0 and _says(c.BOON_D["h_brood"][0], "a free hex within 2 hexes"),
-		"Cradle Harvest: the wing needs a free hex within 2 hexes of the carrier, not only beside it")
+	check(_kill("h_brood", "direct", 1)["wings"] == 1 and _kill("h_brood", "direct", 2)["wings"] == 0 and _says(c.BOON_D["h_brood"][0], "your nearest carrier with room to launch"),
+		"Cradle Harvest: room to launch is a free hex within 2 hexes of the carrier, not only beside it")
 
 
 # The first lance hit of a round on a wing. hull: how much of it the wing has, so it lives or dies.
