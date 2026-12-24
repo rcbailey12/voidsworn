@@ -79,7 +79,7 @@ try {
     const { sha = head, state = 'open', source = REPO, ref = branch, body = marker + '\nRefs #42\n', scope = 'Deliver to: tools/',
       checks = { status: 'completed', conclusion: 'success' }, jobName = 'All checks', jobs = [], lint = () => assert.fail('the lint is not needed'),
       // What the PR says when it is read a second time.
-      later = {} } = options;
+      later = {}, comments = [], reviews = [] } = options;
     let pulls = 0;
     const asked = [];
     const gh = argv => {
@@ -88,6 +88,8 @@ try {
       const route = argv[3];
       asked.push(route);
       if (route === `repos/${REPO}/pulls/7`) return JSON.stringify({ state, body, base: { ref: 'main' }, head: { ref, sha, repo: { full_name: source } }, ...pulls++ ? later : {} });
+      const posts = { [`repos/${REPO}/issues/7/comments?per_page=100`]: comments, [`repos/${REPO}/pulls/7/reviews?per_page=100`]: reviews }[route];
+      if (posts) return JSON.stringify([posts.slice(0, 2), posts.slice(2)]);
       if (/\/issues\/\d+$/.test(route)) return JSON.stringify({ body: scope });
       if (route.includes('/workflows/checks.yml/runs?head_sha=' + head)) {
         return JSON.stringify({ workflow_runs: checks ? [{ id: 5, run_attempt: 2, head_sha: head, ...checks }] : [] });
@@ -103,7 +105,7 @@ try {
 
   const good = run();
   assert.deepEqual([good.ok, good.failed, good.sha, good.base], [true, [], head, main], good.text);
-  assert.equal(good.rows.length, 7);
+  assert.equal(good.rows.length, 8);
   assert.equal(good.rows.at(-1).name, 'still current');
   assert.ok(run({}, { sha: head }).ok);
 
@@ -129,6 +131,20 @@ try {
     assert.deepEqual(result.failed.filter(row => !failed.includes(row) && !['merges cleanly', 'scope', 'checks'].includes(row)), [], name);
     for (const row of failed) assert.ok(result.failed.includes(row), name + ' fails ' + row + '\n' + result.text);
     assert.match(result.text.replace(/\n/g, ' '), message, name);
+  }
+  // Issue 4426 (R597): a PR that still fails at round 4 waits for the Board Chair.
+  const post = (body, at, date = 'created_at') => ({ user: { login: 'rcbailey12' }, body, [date]: `2026-12-24T${at}:00:00Z` });
+  const fix = (round, date) => post(`Astra blind review R${round}: FIX FIRST at ${String(round).repeat(40)}`, '0' + round, date), rounds = [fix(1), fix(2), fix(3)];
+  for (let n = 0; n < 4; n++) assert.ok(run({ comments: rounds.slice(0, n) }).ok, 'round ' + n);
+  for (const options of [{ comments: [...rounds, fix(4)] }, { comments: rounds, reviews: [fix(4, 'submitted_at')] }, { comments: [post('Chair Gate: cleared, split', '03'), fix(4)] }]) {
+    const gated = run(options);
+    assert.deepEqual([gated.ok, gated.failed], [false, ['review rounds']], gated.text);
+    assert.match(gated.text, /ROUND 4 CHAIR GATE \(R597\): PR has reached round 4 with FIX FIRST; Board Chair must enforce one root-cause invariant \+ fuzzer or split the PR before continuing/);
+    assert.ok(run({ ...options, comments: [...options.comments, post('Board Chair: ruling, one invariant with a fuzzer', '05')] }).ok, 'cleared');
+  }
+  {
+    const comments = [...rounds], result = run({ comments, checks: { status: 'queued' }, lint: () => { comments.push(fix(4)); return ''; } });
+    assert.deepEqual([result.ok, result.failed], [false, ['still current']], 'round 4 fails during the check\n' + result.text);
   }
   // While hosted checks run, a green local lint at the exact head is enough. A different checkout proves nothing.
   const seen = [];
@@ -201,7 +217,8 @@ try {
   const usage = spawnSync(process.execPath, [CLI, '--json'], { encoding: 'utf8', windowsHide: true });
   assert.equal(usage.status, 1);
   assert.equal(JSON.parse(usage.stdout).ok, false);
-  console.log('PASS pr_preflight_tests: head, merge, body, scope and checks rows each fail closed, and nothing is written');
+  assert.equal(usage.stderr, '');
+  console.log('PASS pr_preflight_tests: head, merge, body, scope, review rounds and checks rows each fail closed, and nothing is written');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
 }

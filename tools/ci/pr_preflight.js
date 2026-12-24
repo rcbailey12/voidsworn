@@ -147,6 +147,16 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     need(!outside.length, `Outside issue ${number} "Deliver to": ${outside.join(', ')}`);
     return `${files.length} file(s) inside issue ${number} "Deliver to"`;
   });
+  const chairGate = () => {
+    // Loaded here because review_verdict.js loads this file.
+    const { round4ChairGate } = require('../pc/review_verdict');
+    const all = route => api(`repos/${REPO}/${route}?per_page=100`, ['--paginate', '--slurp']).flat();
+    const { round, blocked } = round4ChairGate(all(`issues/${pr}/comments`), all(`pulls/${pr}/reviews`));
+    need(!blocked, `ROUND 4 CHAIR GATE (R597): PR has reached round ${round} with FIX FIRST; Board Chair must enforce one root-cause invariant + fuzzer or split the PR before continuing. ` +
+      'To clear it, the Chair posts a new PR comment that starts "Chair Gate: cleared" and names the invariant and fuzzer, or the split');
+    return round < 4 ? `${round} round(s) ended in FIX FIRST` : `round ${round} ended in FIX FIRST, and the Board Chair has ruled since`;
+  };
+  row('review rounds', chairGate);
   row('checks', () => {
     need(head, 'No verified head');
     const state = hostedChecks(api, head, info.head.ref);
@@ -165,6 +175,7 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     need(now.head?.sha === head && now.head.ref === info.head.ref && headNow === head, `The head moved from ${head} to ${headNow === head ? now.head?.sha : headNow || 'nothing'} during this check. Run it again`);
     need(now.base?.ref === info.base.ref && baseNow === base, `The base moved from ${info.base.ref} at ${base} to ${now.base?.ref} at ${baseNow || 'nothing'} during this check. Run it again`);
     checkBody(now.body);
+    chairGate();
     // Hosted checks can fail while the local lint runs, or a green run can be started again.
     const state = hostedChecks(api, head, info.head.ref);
     need(state !== 'red', 'All checks failed or was cancelled at the head during this check');
@@ -191,5 +202,6 @@ function main(argv) {
   if (!result.ok) process.exitCode = 1;
 }
 
-if (require.main === module) main(process.argv.slice(2));
+// Exports come first: the review rounds row loads review_verdict.js, which loads this file again.
 module.exports = { REPO, cleanEnv, deliverTo, hostedChecks, inScope, preflight };
+if (require.main === module) main(process.argv.slice(2));

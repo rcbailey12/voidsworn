@@ -8,7 +8,7 @@ const path = require('path');
 const fs = require('fs'), os = require('os');
 const { spawnSync } = require('child_process');
 const { VERSION } = require('../../../tools/ci/rebase_equiv.js');
-const { postVerdict, verdictsAt, pinnedSha, MAIN_IGNORES } = require('../../../tools/pc/review_verdict.js');
+const { postVerdict, verdictsAt, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES } = require('../../../tools/pc/review_verdict.js');
 
 const SHA = 'a'.repeat(40);
 const REPO = 'rcbailey12/voidsworn';
@@ -176,7 +176,23 @@ function expectRefusal(name, args, options, message, compare) {
     else console.log('PASS ' + name);
   }
 }
-function expectPost(name, args, options, { merge, text }, compare) {
+// Issue 4426 (R597): the last-line tag. Every fixture that must post runs again with the tag under each CODE PASS in it.
+const tagLine = (reviewer, round, verdict, at) => `<!-- vs-verdict reviewer=${reviewer} round=${round} verdict=${verdict} at=${at} -->`;
+let taggedPasses = 0;
+function withTags(comments = []) {
+  return comments.map(comment => {
+    const lines = comment.body.split(/\r?\n/), pin = pinnedSha(lines);
+    if (!pin || splitTag(lines).tag) return comment;
+    taggedPasses++;
+    return { ...comment, body: `${comment.body}\n${tagLine(/[a-z]+/i.exec(lines[0].replace(/<[^>]*>/g, ''))[0], 2, 'CODE_PASS', pin)}` };
+  });
+}
+function expectPost(name, args, options, want, compare) {
+  expectOnePost(name, args, options, want, compare);
+  const comments = withTags(options.comments);
+  if (comments.some((comment, i) => comment !== options.comments[i])) expectOnePost('tagged: ' + name, args, { ...options, comments }, want, compare);
+}
+function expectOnePost(name, args, options, { merge, text }, compare) {
   const shim = makeShim(options);
   let problem = '';
   try { postVerdict(args, shim, compare); } catch (error) { problem = 'threw: ' + error.message; }
@@ -833,6 +849,76 @@ expectRefusal('a receipt does not unlock a red main', { ...merge, receipt }, { c
   const want = JSON.stringify([['neon', 'CODE PASS'], ['codex', 'CODE PASS']]);
   if (JSON.stringify(got) !== want) { console.log('FAIL a picture PASS replaced a CODE PASS: ' + JSON.stringify(got)); failed++; }
   else console.log('PASS a picture PASS or merge verdict leaves the CODE PASS in place');
+}
+
+// Issue 4426 (R597): the tag on its own, beside a plain line, and the round 4 Chair gate.
+{
+  const check = (name, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want)) { console.log(`FAIL ${name}: ${JSON.stringify(got)} is not ${JSON.stringify(want)}`); failed++; } else console.log('PASS ' + name);
+  };
+  check('hundreds of passing fixtures ran again with the tag', taggedPasses > 500, true);
+  const at = (...texts) => [...verdictsAt(texts.map(text => said(text)), OLD)];
+  for (const [reviewer, signer] of [['Astra', 'codex'], ['codex', 'codex'], ['NEON', 'neon'], ['opus', 'claude'], ['Claude', 'claude'], ['deepseek', 'deepseek'], ['board', 'board']]) {
+    const line = tagLine(reviewer, 3, 'CODE_PASS', OLD);
+    check('the tag of ' + reviewer, splitTag(['x', line, '']), { rest: ['x'], tag: { signer, round: 3, verdict: 'CODE PASS', sha: OLD, line } });
+    check('a lone CODE_PASS tag of ' + reviewer, [pinnedSha([line]), at(line)], [OLD, [[signer, 'CODE PASS']]]);
+    check('a lone FIX_FIRST tag of ' + reviewer, at(line, tagLine(reviewer, 4, 'FIX_FIRST', OLD)), [[signer, 'FIX FIRST']]);
+    check('a lone PASS tag of ' + reviewer, at(tagLine(reviewer, 3, 'PASS', OLD)), []);
+  }
+  const good = tagLine('astra', 2, 'CODE_PASS', OLD), header = 'Astra blind review R2: CODE PASS';
+  for (const bad of [good.replace('astra', 'muse'), good.replace(OLD, OLD.slice(1)), good.replace(OLD, OLD.toUpperCase()), good.replace('=2', '=0'), good.replace('CODE_PASS', 'CODE PASS'), good.replace('CODE_PASS', 'code_pass'),
+    '> ' + good, '`' + good + '`', good + ' x', '    ' + good]) check('no tag: ' + bad.slice(0, 90), [splitTag([bad]).tag, at(bad).some(([, verdict]) => verdict === 'CODE PASS')], [null, false]);
+  check('a tag that is not the last line', splitTag([good, 'More.']).tag, null);
+  check('the tag under notes with no verdict', at('Notes of the review.\n\n' + good), [['codex', 'CODE PASS']]);
+  for (const end of ['', '\r\n', '\n\n  \n']) check('the tag names the commit, before ' + JSON.stringify(end), at(header + '\n\nNo blockers.\n' + good + end), [['codex', 'CODE PASS']]);
+  // The plain line and the tag must say the same, and a hold in either place wins.
+  const neon = `Neon blind review R2: CODE PASS at ${OLD}`;
+  for (const [name, text, want] of [
+    ['another commit', `${header} at ${OLD}\n${tagLine('astra', 2, 'CODE_PASS', SHA)}`, []],
+    ['another reviewer', `${neon}\n${good}`, []],
+    ['a visual PASS', `${header} at ${OLD}\n${tagLine('astra', 2, 'PASS', OLD)}`, []],
+    ['CODE_PASS under a visual PASS', `Neon (review): PASS at ${OLD}\n${tagLine('neon', 2, 'CODE_PASS', OLD)}`, []],
+    ['FIX_FIRST under a pass', `${header} at ${OLD}\n${tagLine('astra', 2, 'FIX_FIRST', OLD)}`, [['codex', 'FIX FIRST']]],
+    ['CODE_PASS under a hold', `Astra blind review R2: FIX FIRST at ${OLD}\n${good}`, [['codex', 'FIX FIRST']]],
+    ['CODE_PASS under a Board veto', `Board: VETO at ${OLD}\n${tagLine('board', 2, 'CODE_PASS', OLD)}`, [['board', 'VETO']]],
+    ['CODE_PASS over a second commit in the text', `${header}\n\nHead: ${OLD} or 5308\n${good}`, []],
+  ]) check('a tag that says ' + name, at(text), want);
+  expectRefusal('a FIX_FIRST tag stops a carry-forward', carry, { comments: [...passes, said(tagLine('neon', 3, 'FIX_FIRST', OLD))] }, /still holds this PR: neon FIX FIRST/, same);
+  expectPost('two lone tags carry', carry, { comments: [said(good), said(tagLine('Neon', 2, 'CODE_PASS', OLD))] }, { merge: false, text: [proof] }, same);
+
+  const sha = n => String(n).repeat(40), fix = (n, who = 'Astra') => said(`${who} blind review R${n}: FIX FIRST at ${sha(n)}`);
+  const gate = (...posts) => { const { round, blocked } = round4ChairGate(posts); return [round, blocked]; };
+  const three = [fix(1), fix(1, 'Neon'), fix(2), fix(3), fix(3, 'Neon')], four = [...three, fix(4)];
+  check('no reviews', gate(), [0, false]);
+  check('three rounds with five verdicts', gate(...three), [3, false]);
+  check('a round 4 pass that speaks of a FIX FIRST', gate(...three, said(`Neon blind review R4: CODE PASS at ${sha(4)}\n\nAstra's R3 FIX FIRST is settled.`)), [3, false]);
+  check('round 4', gate(...four), [4, true]);
+  check('round 4 with the rounds before it missing', gate(fix(4)), [4, true]);
+  check('a pass after round 4 is no ruling', gate(...four, said('Neon blind review R5: CODE PASS at ' + sha(5))), [4, true]);
+  check('an outside account does not count', gate(...three, said('Astra blind review R4: FIX FIRST', 'someone')), [3, false]);
+  // Wordings from real PRs.
+  for (const text of ['**Opus 5.6 blind review R4: FIX FIRST** at `HEAD40`', 'FIX FIRST | Astra 6.3 blind review R4 | HEAD40', '**Astra 6.3 blind review R4 | FIX FIRST | HEAD40**', 'Astra 6.3 (cross-family R4 review): FIX FIRST at HEAD40', 'Neon look r4 (delta): **FIX FIRST** (head `HEAD40`)',
+    '\ufeffNeon blind review R4: FIX FIRST', 'Notes.\n' + tagLine('neon', 4, 'FIX_FIRST', OLD), 'Neon (review): FIX FIRST at HEAD40\n' + tagLine('neon', 4, 'FIX_FIRST', OLD)]) check('round 4 as ' + JSON.stringify(text.slice(0, 60)), gate(said(text.replace('HEAD40', OLD))), [4, true]);
+  for (const text of ['Artoo\u2019s review: R4 still FIX FIRST', '> Astra blind review R4: FIX FIRST\n\nFixed.', "Status: Neon's R4 FIX FIRST is fixed."]) check('no verdict: ' + JSON.stringify(text), gate(said(text)), [0, false]);
+  // The helper posts no round number. Then each commit is a round, once.
+  const bare = n => said(`Neon (review): FIX FIRST at ${sha(n)}`);
+  check('three commits without round numbers', gate(bare(1), bare(1), bare(2), bare(3)), [3, false]);
+  check('four commits without round numbers', gate(bare(1), bare(2), bare(3), bare(4)), [4, true]);
+  check('the same commits with and without', gate(...three, bare(1), bare(2), bare(3)), [3, false]);
+  // Only a ruling newer than the last FIX FIRST lifts the gate.
+  for (const text of ['Board Chair: R4 ruling. One invariant, proved by a fuzzer.', 'Chair Gate: cleared after the R4 FIX FIRST, the PR is split', '**Board Chair (T3 Neon):** proceed to R5', 'chair_override=true', 'R4 is settled.\n\n<!-- chair_override=true -->']) {
+    check('cleared by ' + JSON.stringify(text), gate(...four, said(text)), [4, false]);
+    check('not by an earlier ' + JSON.stringify(text), gate(...three, said(text), fix(4)), [4, true]);
+    check('not by an outside ' + JSON.stringify(text), gate(...four, said(text, 'someone')), [4, true]);
+  }
+  for (const text of ['Board Chair: looking at this now', 'Chair Gate: NOT cleared, split it', 'Chair Gate: HOLD until it is split', 'Board Chair: FIX FIRST, split this PR', 'Board Chair scope update: split the docs out', 'Use chair_override=true to clear this', 'Neon blind review R4: FIX FIRST\nchair_override=true']) check('not cleared by ' + JSON.stringify(text), gate(...four, said(text))[1], true);
+  // GitHub lists comments and reviews apart, so the dates decide.
+  const dated = (post, key, day) => ({ ...post, [key]: `2026-12-${day}T00:00:00Z` }), ruled = said('Chair Gate: cleared, split');
+  check('a review after the ruling', round4ChairGate([dated(ruled, 'created_at', 20)], [dated(fix(4), 'submitted_at', 21)]), { round: 4, blocked: true });
+  check('a review before the ruling', round4ChairGate([dated(ruled, 'created_at', 22)], [dated(fix(4), 'submitted_at', 21)]), { round: 4, blocked: false });
+  // The ruling is not a Board hold on a later carry-forward. A real hold in it still is.
+  expectPost('a ruling does not stop a carry-forward', carry, { comments: [...passes, said('Board Chair: R4 ruling, the PR is split')] }, { merge: false, text: [proof] }, same);
+  expectRefusal('a Chair veto still stops one', carry, { comments: [...passes, said('Board Chair: VETO, split this PR')] }, /still holds this PR: board VETO/, same);
 }
 
 if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }

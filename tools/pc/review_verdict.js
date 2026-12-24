@@ -67,6 +67,14 @@ const spaced = (line, code = false) => (code || /^(?: {4}|\t)/.test(line) ? asCo
   .replace(MARKS, ' ').replace(/\s+/g, ' ').trim();
 const shown = line => line.replace(UNSEEN, '').replace(/<!--.*?-->|<\/?[a-z][^>]*>/gi, '').replace(MARKS, '').replace(/\s+/g, ' ').trim();
 
+// R597: the exact verdict a reviewer may add as the last line of a comment. Any other spelling is only an HTML comment.
+const VERDICT_TAG = /^<!-- vs-verdict reviewer=(\w+) round=([1-9]\d*) verdict=(CODE_PASS|PASS|FIX_FIRST) at=([a-f0-9]{40}) -->\s*$/;
+// The lines without the tag, and what the tag says (null without one).
+function splitTag(lines) {
+  const last = lines.findLastIndex(line => line.trim()), m = VERDICT_TAG.exec(lines[last] ?? ''), signer = SIGNERS.get(m?.[1].toLowerCase());
+  return signer ? { rest: lines.slice(0, last), tag: { signer, round: Number(m[2]), verdict: m[3].replace('_', ' '), sha: m[4], line: m[0] } } : { rest: lines, tag: null };
+}
+
 // How a pass names commits. It pins one, and its top lines may name no other. Every word there made of 4 to 40 hex digits counts
 // as a commit, wherever it stands and whatever stands around it, so line ends, ranges, "or" and slashes need no rules. Only the
 // exact shapes below do not count. That refuses some honest passes, and those PRs then get a new blind review.
@@ -152,13 +160,16 @@ function textOf(rows, look, sha) {
 // The one full SHA a pass pins: on its first line, or at the start of the first line with text under it, as "Head: SHA" or
 // "Reviewed commit: SHA". That line is read raw, so an indent, a quote, a list item or an opening code fence there pins nothing.
 // Null when the first line is no exact pass, or the top lines name another commit that is not the start of this one.
+// A tag alone pins its own commit. Beside a plain pass it must agree, and it names the commit when the plain lines name none.
 const HEAD_LINE = /^[*_]*(?:head|reviewed commit)[*_]*:[*_]* ?[*_`]*([a-f0-9]{40})(?![a-z0-9])/i;
 const FIRST_PIN = /(?:^ ?CODE PASS(?: for PR#\d+)? |[(,])(?:(?:at|on) )?(?:(?:head|commit) )?([a-f0-9]{40})(?=[,).(]|$)/i;
-function pinnedSha(body) {
-  const verdict = clauses(HEADER.exec(plain(body[0]).trimEnd())?.[4] ?? '');
+function pinnedSha(all) {
+  const { rest: body, tag } = splitTag(all);
+  if (tag && !body.some(line => line.trim())) return tag.verdict === 'CODE PASS' ? tag.sha : null;
+  const header = HEADER.exec(plain(body[0]).trimEnd()), verdict = clauses(header?.[4] ?? '');
   if (!PASS.test(verdict)) return null;
-  const sha = (FIRST_PIN.exec(verdict) ?? HEAD_LINE.exec(body.slice(1).find(line => line.trim()) ?? ''))?.[1].toLowerCase();
-  if (!sha) return null;
+  const sha = (FIRST_PIN.exec(verdict) ?? HEAD_LINE.exec(body.slice(1).find(line => line.trim()) ?? ''))?.[1].toLowerCase() ?? tag?.sha;
+  if (!sha || (tag && (tag.sha !== sha || tag.verdict !== 'CODE PASS' || tag.signer !== SIGNERS.get(header[2].toLowerCase())))) return null;
   const lines = linesOf(body);
   if (lines.some(({ raw, top, label }, i) => [spaced(raw), shown(raw)].some(line => (top && headMoved(line)) || ((!i || label) && MOVES.test(line))))) return null;
   const first = verdict.replace(/\b(base (?:(?:origin\/)?main )?|delta from (?:R\d+ )?)([a-f0-9]{7,40})(?:\.\.([a-f0-9]{7,40}))?(?=[,).]|$)/gi,
@@ -255,21 +266,60 @@ function visible(lines) {
 // Nobody writes a line this long near the top. Reading one could take minutes, so a pass with one pins nothing and a hold with one
 // is on the whole PR.
 const tooLong = lines => lines.filter(line => line.trim()).slice(0, 20).some(line => line.length > 5000);
+// A comment's plain lines, its tag, and the number of the first plain line that shows words.
+function opening(body) {
+  // Keep the spaces before the first word: four of them make it code.
+  const { rest: lines, tag } = splitTag(String(body || '').replace(/^(?:[^\S\n]*\n)+/, '').split(/\r?\n/));
+  return { lines, tag, first: Math.max(0, visible(lines).findIndex((line, i) => !FENCE.test(lines[i]) && /[a-z0-9]/i.test(line))) };
+}
+
+// R597: a PR that still fails at round 4 stops until the Board Chair rules. The ruling is the first line of a comment, "Board Chair: ..."
+// or "Chair Gate: ...", with the decision on it, or a line that starts with chair_override=true.
+const CHAIR = /^\W*(?:Board Chair|(?:Board )?Chair Gate)(?: \([^)]*\))? ?:(.*)$/i, OVERRIDE = /^(?:<!-- )?chair_override=true\b/m;
+const RULED = /\b(?:clear(?:s|ed)?|overrid(?:e|es|den)|rul(?:e[sd]?|ing)|lift(?:s|ed)?|approve[sd]?|proceed|continue|invariant|fuzz\w*|split)\b/i;
+const NOT_RULED = /\b(?:not|never|cannot|(?:can|don|won).?t)\b(?: \w+){0,2} (?:clear|overrid|rul|lift|approv|proceed|continu|split)|\b(?:until|unless|pending|awaiting)\b/i;
+function chairRules(line) {
+  const said = CHAIR.exec(line)?.[1] ?? '';
+  // A ruling may speak about earlier FIX FIRST rounds. It is one itself only when it opens with those words.
+  return RULED.test(said) && !NOT_RULED.test(said) && !/^\W*FIX[ -]?FIRST/i.test(said) && !HOLD.test(said.replace(/\bFIX[ -]?FIRST\b/gi, ' '));
+}
+// A quoted verdict ("> Astra ...") is an answer to one.
+const FAILED = new RegExp(`^[^\\w>]*(?:(?:${[...SIGNERS.keys()].join('|')})\\b(?!['\\u2019])[^:|]*[:|]\\W*FIX(?:ES)?[ -]?FIRST\\b|FIX[ -]?FIRST ?\\| ?(?:${[...SIGNERS.keys()].join('|')})\\b[^|]*)`, 'i');
+// How many rounds ended in FIX FIRST, and whether the newest of them still waits for a ruling. A verdict with no round number, as this
+// helper posts it, counts as a round of its own on each new commit.
+function round4ChairGate(comments, reviews = []) {
+  const at = post => post.created_at ?? post.submitted_at ?? '', rounds = new Set(), numbered = new Set(), heads = new Set();
+  let open = false;
+  for (const { body } of [...comments, ...reviews].filter(post => post.user?.login === 'rcbailey12').sort((a, b) => at(a) < at(b) ? -1 : Number(at(a) > at(b)))) {
+    const { lines, tag, first } = opening(body);
+    const said = lines.slice(0, first + 1).map(line => FAILED.exec(plain(line))?.[0]).find(Boolean);
+    if (said || tag?.verdict === 'FIX FIRST') {
+      const round = Number(/\bR(\d+)\b/i.exec(said)?.[1] ?? tag?.round ?? 0), head = tag?.sha ?? /\b[a-f0-9]{40}\b/i.exec(body)?.[0].toLowerCase() ?? '';
+      if (round) { rounds.add(round); numbered.add(head); } else heads.add(head);
+      open = true;
+    } else if (OVERRIDE.test(body) || chairRules(plain(lines[first] ?? ''))) open = false;
+  }
+  const round = Math.max(0, ...rounds, rounds.size + [...heads].filter(head => !numbered.has(head)).length);
+  return { round, blocked: open && round >= 4 };
+}
+
 // The newest verdict from each signer, out of the passes and holds that count. Comments come oldest first.
 function newest(comments, passCounts, holdCounts) {
   const latest = new Map();
   for (const { user, body } of comments) {
     if (user?.login !== 'rcbailey12') continue;
-    // Keep the spaces before the first word: four of them make it code.
-    const lines = String(body || '').replace(/^(?:[^\S\n]*\n)+/, '').split(/\r?\n/);
     // Under lines that show no words, such as a code fence with its language, a tag or a comment, a hold still holds and a pass is an
     // example. A hold in such a line holds too.
-    const page = visible(lines), long = tooLong(lines);
-    const first = Math.max(0, page.findIndex((line, i) => !FENCE.test(lines[i]) && /[a-z0-9]/i.test(line)));
-    for (const [signer, said] of lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first))) {
+    const { lines, tag, first } = opening(body), long = tooLong(lines), top = plain(lines[first] ?? '');
+    // A Chair ruling on the round 4 gate is no Board hold, unless it also says a hold word.
+    const verdicts = !first && chairRules(top) && !HOLD.test(top) ? [] : lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first));
+    for (const [signer, said] of verdicts) {
       const verdict = first && said === 'CODE PASS' ? 'UNCLEAR CODE PASS' : said;
-      if (verdict === 'CODE PASS' ? passCounts(long ? null : pinnedSha(lines)) : holdCounts(long ? { ids: [], loose: true } : heldAt(lines, first))) latest.set(signer, verdict);
+      if (verdict === 'CODE PASS' ? passCounts(long ? null : pinnedSha(tag ? [...lines, tag.line] : lines)) : holdCounts(long ? { ids: [], loose: true } : heldAt(lines, first))) latest.set(signer, verdict);
     }
+    // The tag speaks for a comment with no plain verdict. Beside one, a FIX FIRST in either place holds.
+    if (tag?.verdict === 'FIX FIRST' ? holdCounts({ ids: [tag.sha], loose: false }) :
+      tag?.verdict === 'CODE PASS' && !verdicts.length && !HEADER.test(top) && passCounts(tag.sha)) latest.set(tag.signer, tag.verdict);
   }
   return latest;
 }
@@ -528,4 +578,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { postVerdict, verdictsAt, pinnedSha, MAIN_IGNORES };
+module.exports = { postVerdict, verdictsAt, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES };
