@@ -90,8 +90,8 @@ if (bashIssueRule) {
 }
 
 // checks.yml runs with a read-only token.
-assert.match(checks, /^permissions:\n  contents: read\n(?:  pull-requests: read\n)?(?!  \S)/m,
-  'checks.yml needs a read-only token, with PR read allowed for exact-head lookup');
+assert.match(checks, /^permissions:\n  actions: read\n  contents: read\n  pull-requests: read\n(?!  \S)/m,
+  'checks.yml needs a read-only token, with PR read for exact-head lookup and Actions read for the last green main run');
 // auto_pr.yml has a short job timeout and uses REST only (RULEBOOK 2.5).
 assert.match(autoPr, /^    timeout-minutes: 5$/m, 'auto_pr.yml needs timeout-minutes: 5 on its job');
 for (const name of workflows.keys()) {

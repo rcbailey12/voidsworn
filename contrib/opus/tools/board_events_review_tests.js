@@ -10,10 +10,72 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { removeTestDir } = require('./test_teardown');
 const { lintPowerShellStatic } = require('./job_bat_lint');
+const { postVerdict } = require('../../../tools/pc/review_verdict');
 
 const repoRoot = path.resolve(__dirname, '../../..');
 const boardEventsPs1 = path.join(repoRoot, 'tools', 'pc', 'board_events.ps1');
 const reviewLanePs1 = path.join(repoRoot, 'tools', 'pc', 'neon_review_lane.ps1');
+
+// Issue 4462: review_verdict.js also needs a green nightly. This needs no shell, so it runs before the PowerShell fixtures.
+function nightlyGate() {
+  const sha = 'a'.repeat(40), tip = 'd'.repeat(40), full_name = 'rcbailey12/voidsworn';
+  let id = 0;
+  const run = (event, conclusion, extra = {}) => ({ id: ++id, event, conclusion, head_branch: 'main', head_sha: tip, status: conclusion ? 'completed' : 'in_progress', run_attempt: 1, ...extra });
+  const merge = (workflow_runs, options) => {
+    let merged = false, posted = '', asked = '';
+    const gh = (args, input) => {
+      const route = args.find(a => a.startsWith('repos/')) || '';
+      if (args[0] === 'pr') { merged = true; return ''; }
+      if (args.includes('POST')) { posted = JSON.parse(input).body; return JSON.stringify({ id: 5, state: 'APPROVED', commit_id: sha }); }
+      if (route.includes('main_checks.yml')) { asked = route; return JSON.stringify({ workflow_runs }); }
+      if (route.endsWith('/commits/main')) return JSON.stringify({ sha: tip });
+      if (route.endsWith('/reviews')) return '[[]]';
+      if (/\/pulls\/1$/.test(route)) return JSON.stringify({ state: 'open', draft: false, merged: false, base: { ref: 'main' }, head: { sha, ref: 'opus/issue-4462', repo: { full_name } } });
+      return JSON.stringify({ workflow_runs: [] });
+    };
+    try {
+      postVerdict({ pr: '1', sha, reviewer: 'board', verdict: 'MERGE', signoff: 'no-ryan-signoff', notes: 'Repairs the nightly.', ...options }, gh);
+      assert(merged && posted, 'a merge that returns must be posted');
+      return { posted, asked };
+    } catch (error) {
+      assert(!merged && !posted, 'a refused merge must post nothing: ' + error.message);
+      return { refused: error.message };
+    }
+  };
+  const push = run('push', 'success'), running = extra => run('schedule', null, extra);
+  const nightly = conclusion => run('schedule', conclusion), manual = conclusion => run('workflow_dispatch', conclusion);
+  for (const [label, runs] of [
+    ['a green push over a green nightly', [push, nightly('success')]],
+    ['no nightly has run yet', [push]],
+    ['a manual sweep repaired the nightly', [push, manual('success'), nightly('failure')]],
+    ['the next nightly repaired the last one', [push, nightly('success'), nightly('failure')]],
+    ['a green nightly is newer than a red push', [nightly('success'), run('push', 'failure')]],
+    ['tonight\'s nightly still runs over a green one', [running(), push, nightly('success')]],
+    ['a waiting manual sweep was evicted after a green nightly', [push, manual('cancelled'), nightly('success')]],
+    ['a red nightly on another branch', [push, run('schedule', 'failure', { head_branch: 'x' })]],
+  ]) assert(merge(runs).posted, label);
+  assert.match(merge([push]).asked, /per_page=100$/, 'a day of merges must not push the nightly off the page');
+  for (const [label, runs, message] of [
+    ['a red nightly under green pushes', [push, run('push', 'success'), nightly('failure')], /red in its newest full sweep \(schedule, failure at d{40}, run \d+\)/],
+    ['a red nightly on top of a green push', [nightly('failure'), push], /schedule, failure/],
+    ['a nightly that timed out', [push, nightly('timed_out')], /schedule, timed_out/],
+    ['a cancelled nightly', [push, nightly('cancelled'), nightly('success')], /schedule, cancelled/],
+    ['a red nightly while the next one runs', [running(), push, nightly('failure')], /schedule, failure/],
+    ['a rerun of the nightly has not ended', [push, running({ run_attempt: 2 }), nightly('success')], /schedule, in_progress/],
+    ['a cancelled manual sweep clears nothing', [push, manual('cancelled'), nightly('failure')], /schedule, failure/],
+    ['a red manual sweep', [push, manual('failure'), nightly('success')], /workflow_dispatch, failure/],
+    ['an older manual sweep clears nothing', [push, nightly('failure'), manual('success')], /schedule, failure/],
+    ['a red push still comes first', [run('push', 'failure'), nightly('success')], /main is red \(failure/],
+    ['a running push still comes first', [run('push', null), nightly('success')], /has not finished/],
+    ['a running nightly over a red push', [running(), run('push', 'failure')], /main is red \(failure/],
+    ['only a running nightly', [running()], /no main checks run/],
+  ]) assert.match(merge(runs).refused || 'merged', message, label);
+  const red = [push, nightly('failure')];
+  assert.match(merge(red, { repairMain: true }).posted, /Red-main exception \(R594, --repair-main\): main is red in its newest full sweep/);
+  assert.match(merge(red, { repairMain: true, notes: '' }).refused, /needs notes/);
+  console.log('PASS review_verdict.js: a red nightly blocks merges until a newer full sweep is green; --repair-main still lands the repair');
+}
+nightlyGate();
 
 const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
 if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0'], { windowsHide: true }).status !== 0) {

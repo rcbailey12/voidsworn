@@ -339,7 +339,14 @@ tier.
 **Red main comes first (locked by R594).** The Board reverts or fixes a failed main check before other merges.
 `tools/pc/review_verdict.js` refuses `MERGE` and `APPROVE` unless the newest `main_checks.yml` run on main is green and covers
 the current main commit (only Board log commits may sit on top). A running, waiting or cancelled run is not green, so wait for
-it or rerun it. The one exception is the PR that repairs main: pass `--repair-main` with notes that name the repair.
+it or rerun it. The newest finished nightly must be green too. After a red one, only a newer green full sweep (nightly or
+manual) clears it. The one exception is the PR that repairs main: pass `--repair-main` with notes that name the repair.
+
+**Up to 3 PRs per main run (R598, amends R594).** The Board may merge a batch of up to 3 ready PRs per `main_checks.yml` run
+when main is green, last nightly included, and no file is changed by two of them. Each needs green `All checks`, the `CODE
+PASS` verdicts its tier asks for, none from its author, and a passing `pr_preflight.js`. The next main run tests the whole
+batch together (12.3). The helper has no batch mode yet: it still refuses the second PR until the first one's main run is
+green. Do not work around it.
 
 **Game work first (R535).** Lanes go to roadmap game work. Runner and tooling jobs run only when something is actually broken.
 
@@ -702,8 +709,9 @@ and the code wins over any copy here:
 - `tools/ci/docs_only.js` lets a docs and pictures push skip the Godot shards and rules jobs. `tools/ci/select_checks.js`
   picks the rest from the changed paths. A change to the check machinery, or an unreadable diff, runs every check (issues
   1487, 2383).
-- **Main (issue 4427):** `main_checks.yml` runs the checks each merge's own diff needs. The nightly run (09:00 UTC) and any
-  manual run have no diff, so they run everything.
+- **Main (issues 4427 and 4462):** `main_checks.yml` runs the checks needed by everything changed since its newest green push
+  run, so a failed or dropped run hides nothing. With no proved green commit it runs everything, as do the nightly (09:00
+  UTC) and any manual run.
 - **Windows PC harness (issue 4430):** hosted Linux runs a fast PC smoke set and skips the long suites that
   `contrib/opus/tools/run_all_checks.js` names. They run in full on Windows.
 - **"Take main first" (R552):** a branch whose `checks.yml` or `auto_pr.yml` is older than main's fails. A PR whose `Runner

@@ -84,7 +84,13 @@ try {
     const file = 'contrib/opus/tools/' + name + '.js';
     fs.copyFileSync(path.join(root, file), at('repo/' + file));
   }
-  assert.match(texts.get('main_checks.yml'), /^permissions:\n  contents: read\n  pull-requests: read$/m);
+  // Issue 4462: the planner looks up main's newest green run. Both files hold these three reads, once, and nothing else.
+  for (const name of ['main_checks.yml', 'checks.yml']) {
+    const text = texts.get(name);
+    assert.match(text, /^permissions:\n  actions: read\n  contents: read\n  pull-requests: read\n(?! )/m, name);
+    assert.equal(text.match(/^ *permissions:/gm).length, 1, name + ' must not set permissions for one job');
+    assert.doesNotMatch(text, /^ *[\w-]+: *write\b|write-all/m, name + ' must stay read-only');
+  }
   assert.match(texts.get('main_checks.yml'), /^    paths-ignore:\n(?:      - .*\n)*      - 'HANDOFF\.md'$/m);
   const cache = texts.get('cache_warm.yml').split('    paths:\n')[1].split('\n  schedule:')[0];
   for (const ext of ['wav', 'ogg', 'mp3']) assert.ok(cache.includes("      - 'godot/**/*." + ext + "'"), 'missing cache trigger for ' + ext);

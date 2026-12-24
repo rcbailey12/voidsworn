@@ -25,7 +25,9 @@ on:
         type: boolean
         default: false
 # Read-only token: no step here writes to the repo, issues or pull requests (issue 1488, audit GH-06).
+# plan.js reads main's newest green run with actions: read (issue 4462).
 permissions:
+  actions: read
   contents: read
   pull-requests: read
 concurrency:
