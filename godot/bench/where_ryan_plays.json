@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "issue": 4387,
+  "about": "Where Ryan Plays: the shots taken before a visual change goes to Ryan, at the cameras the player uses. One group is one isolated step of tools/pc/jobs/where_ryan_plays.bat. godot/bench/README.md says how to run it.",
+  "sheet": {"width": 1280, "max_height": 720},
+  "resolution": [1920, 1080],
+  "clip_fps": 30,
+  "groups": [
+    {
+      "id": "ships",
+      "title": "Ships at the three play cameras",
+      "driver": "look_bench",
+      "sky": "world",
+      "cams": [26, 60, 170],
+      "codes": ["V18_51", "V16_37", "I8_37", "D20_23", "D22_23", "H8_23", "C14s_23", "B22_11"]
+    },
+    {
+      "id": "sun_stills",
+      "title": "Hollow Sun, four disc clocks",
+      "driver": "where_ryan_plays",
+      "code": "HOLLOW_SUN",
+      "cam": 170,
+      "clocks_s": [0, 600, 3600, 7200]
+    },
+    {
+      "id": "sun_clip",
+      "title": "Hollow Sun, 20 seconds",
+      "driver": "where_ryan_plays",
+      "code": "HOLLOW_SUN",
+      "cam": 170,
+      "seconds": 20,
+      "frames": 600
+    },
+    {
+      "id": "flagships",
+      "title": "Refit flagships",
+      "driver": "where_ryan_plays",
+      "size": [1240, 1040],
+      "ships": [
+        {"code": "V17_37", "tpl": "cathedral"},
+        {"code": "H10_23", "tpl": "h_dominion"},
+        {"code": "C16s_23", "tpl": "c_hulk"},
+        {"code": "I16_11", "tpl": "i_carrier"},
+        {"code": "D22_23", "tpl": "d_boss"},
+        {"code": "B22_11", "tpl": "b_brood"}
+      ]
+    },
+    {
+      "id": "craft_trails",
+      "title": "Craft trails, all six factions",
+      "driver": "where_ryan_plays",
+      "cams": [26, 170],
+      "note": "Eclipse has no strike craft: FACTIONS.eclipse.sq is null and no wing model exists. Its row flies its smallest warship here, so its drive trail is judged beside the five wings. The driver stops if the rules ever give Eclipse a wing, so this row cannot go stale unseen.",
+      "rows": [
+        {"fac": "sunward", "kind": "bomber"},
+        {"fac": "meridian", "kind": "fighter"},
+        {"fac": "hullbreakers", "kind": "bomber"},
+        {"fac": "chorus", "kind": "spore"},
+        {"fac": "glasswrights", "kind": "fighter"},
+        {"fac": "eclipse", "kind": "", "code": "D20_23", "tpl": "d_jackal"}
+      ]
+    },
+    {
+      "id": "stopped_wake",
+      "title": "Eclipse wake after the ship stops",
+      "driver": "where_ryan_plays",
+      "playtest": "note_020",
+      "code": "D22_23",
+      "tpl": "d_boss",
+      "cams": [26, 60, 170],
+      "hexes": 3,
+      "hold_s": 6
+    },
+    {
+      "id": "one_shot_kill",
+      "title": "One-shot kill",
+      "driver": "where_ryan_plays",
+      "note": "The second dreadnought keeps the enemy fighting. With only a destroyer left, the fleet breaks off when its dreadnought dies and the battle ends.",
+      "min_size": 0.6,
+      "tail_s": 3,
+      "scenario": {"seed": 4387, "sector": 1, "admiral": "vex", "fac_player": "sunward", "fleet": ["cathedral", "harrow"], "fac": "meridian", "enemies": ["h_dominion", "h_dominion", "h_interdictor"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle"},
+      "shooter": "cathedral",
+      "target": "h_dominion",
+      "code": "H10_23",
+      "ends_battle": false
+    },
+    {
+      "id": "battle_end_kill",
+      "title": "Battle-ending kill",
+      "driver": "where_ryan_plays",
+      "playtest": "note_037",
+      "min_size": 0.6,
+      "tail_s": 3,
+      "scenario": {"seed": 4387, "sector": 1, "admiral": "kassar", "fac_player": "meridian", "fleet": ["h_dominion", "h_interdictor"], "fac": "sunward", "enemies": ["cathedral"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle"},
+      "shooter": "h_dominion",
+      "target": "cathedral",
+      "code": "V17_37",
+      "ends_battle": true
+    }
+  ]
+}
