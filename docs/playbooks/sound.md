@@ -64,6 +64,26 @@ What that means for every sound:
   deaths and menus. Sounds still waiting on a new game hook are listed under `next_hooks` in the wiring file.
   Check: audio_check.gd (every wired variant sits on the cue its weapon really plays).
 
+- Weapon bites on stone, glass and flesh (issue 4399, playtest 8 note_028; RULEBOOK 8.3): a hit on Eclipse, Glasswright or
+  Chorus hull plays two cues. The material cue (`hit_obsidian`, `hit_glass`, `hit_wet`) leads at full level, and the gun's
+  bite sits 6 dB under it (`sfx.gd` `BITE_BY_WEAPON`, `BITE_GAIN`).
+  - Las, needle and lance bite with `hit_las`, plasma with `hit_plasma`, rail and gauss with `hit_rail`, ion with `hit_ion`.
+    Shells, tracers, flak, craft guns and torpedoes have no bite: the material cues already sound like a heavy shell. Acid
+    Thorns keep their own bite.
+  - The base clips of those four cues are steel clangs, so a bite plays only when the cue has its own variant for that
+    material (`deathless`, `ithar`, `chorus`). `impact_bite` returns nothing without one: a missing variant is quiet, never
+    steel. Mark each variant `"replace": true`, or the steel plays under it. Metal hulls keep their one cue.
+  - The bite starts before the material, so when the voices run out the material has the last claim on one.
+  - A new bite clip needs an ear or a spectrum check for steel. Trimming the front is not always enough: a plate's ring can
+    last the whole clip and stand out more once the blow is gone. The recipes for today's clips are in
+    `godot/audio/SFX_CREDITS.md`.
+- One long layer in a short sound (issue 4399): give that layer a `"span"` in seconds. It fades out over its last 0.08 s and
+  the other layers keep their full length. `sfx.gd` and `weapon_loudness.js` both honour it. The Prism lance uses it to end
+  its crystal chord with the 0.45 s beam. Use a cue's `duration` only to cut every layer together. After changing either
+  one, or any gun or hit clip, rebuild the trims with `node godot/audio/test/weapon_loudness.js --write-mix`. That starts
+  Godot, so point `APPDATA` at a scratch folder first.
+- Checks: audio_check.gd (every gun against every material) and wave_hi_mix_check.gd (the Prism lance and its charge).
+
 - Acid Thorns (issues 1877 and 2327, Nov 29 2026): wave T take 3 for all three beats. `chorus.tendril` fires on
   `gun_spine` at Bioplasma's level, bites on `hit_acid`, and plays `hit_thorn_crumble` 1.15 effect seconds after contact.
 

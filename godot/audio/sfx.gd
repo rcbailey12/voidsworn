@@ -656,6 +656,8 @@ func _layers(name: String, cue: Dictionary, variant := "", take := -1) -> Array:
 				layer["st"] = _pick(a, L["s"])
 			if L.has("end_rate"):
 				layer["end_rate"] = L["end_rate"]
+			if L.has("span"):   # issue 4399: this layer alone fades out after this many seconds, the others keep their length
+				layer["span"] = float(L["span"])
 			out.append(layer)
 	out.append_array(vl)
 	return out
@@ -1519,10 +1521,17 @@ func hit(pos = null, heavy := false) -> void:
 # The struck material takes priority over the weapon family. Glass and tissue
 # retain their contact cue on a critical, with a quieter heavy tail under it.
 const HIT_BY_WEAPON := {
-	"las": "hit_las", "lance": "hit_las", "plasma": "hit_plasma",
+	"las": "hit_las", "needle": "hit_las", "lance": "hit_las", "plasma": "hit_plasma",
 	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion",
 }
 const HIT_BY_TARGET := {"chorus": "hit_wet", "glasswrights": "hit_glass", "eclipse": "hit_obsidian"}
+# Issue 4399 (RULEBOOK 8.3): on stone, glass and flesh the gun is still heard, tucked under the material. Shells, tracers,
+# flak and craft guns have no bite (the material cues already sound like a heavy shell), and neither do the Chorus guns.
+const BITE_BY_WEAPON := {
+	"las": "hit_las", "needle": "hit_las", "lance": "hit_las", "plasma": "hit_plasma",
+	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion",
+}
+const BITE_GAIN := 0.5   # 6 dB under the material, like the Acid Thorn bite
 const CRIT_BEAT := 0.12   # fx_weapons.gd CRIT_BEAT, the same beat (issue 1518: not preloaded, so the title loads no effects script; prefetch_wait_check holds the two equal)
 
 
@@ -1536,6 +1545,15 @@ func impact_cue(fam: String, target_fac: String, tier := Weight.Severity.SOLID, 
 	if shooter == "chorus" and cues.has("hit_acid"):
 		return "hit_acid"
 	return str(HIT_BY_WEAPON.get(fam, "hit"))
+
+
+# Issue 4399: the weapon's own bite on a non-metal hull, or "" for none. The base family cues are steel clangs, so a cue
+# without its own sound for this material stays silent instead of falling back to steel.
+func impact_bite(fam: String, target_fac: String) -> String:
+	if not HIT_BY_TARGET.has(FactionIds.canon(target_fac)):
+		return ""
+	var cue := str(BITE_BY_WEAPON.get(fam, ""))
+	return cue if cues.get(cue, {}).get("variants", {}).has(FactionIds.stem(target_fac)) else ""
 
 
 func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter := "", wid := "") -> void:
@@ -1569,6 +1587,11 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 	# Acid Thorns replace the generic acid hit. On shields, other materials and criticals, keep that response
 	# and tuck the thorn bite underneath it.
 	var is_kill := tier == Weight.Severity.KILL
+	# Issue 4399: the gun's bite starts first, so when the voices run out the material has the last claim on one.
+	var gun_bite := "" if shield_only else impact_bite(fam, target_fac)
+	if not gun_bite.is_empty():
+		play(gun_bite, {"pos": pos, "variant": target_fac, "gain": BITE_GAIN, "weight": force, "body_fac": target_fac,
+			"impact_volley": _impact_volley(gun_bite, pos), "impact_kill": is_kill})
 	if shield_only:
 		shield(pos, false, target_fac, force)
 	elif name != "hit_acid" or bite.is_empty():

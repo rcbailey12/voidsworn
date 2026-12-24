@@ -346,6 +346,22 @@
 "imp_ion_disrupt_0.ogg",
 "imp_ion_disrupt_1.ogg"
 ],
+"bite_las": [
+"bite_las_0.ogg",
+"bite_las_1.ogg"
+],
+"bite_plasma": [
+"bite_plasma_0.ogg",
+"bite_plasma_1.ogg"
+],
+"bite_rail": [
+"bite_rail_0.ogg",
+"bite_rail_1.ogg"
+],
+"bite_ion": [
+"bite_ion_0.ogg",
+"bite_ion_1.ogg"
+],
 "imp_patter_hull": [
 "imp_patter_hull_0.ogg",
 "imp_patter_hull_w4b_t1.ogg"
@@ -540,7 +556,10 @@
 "lance_charge_directorate_waveh_reroll3_t4.ogg"
 ],
 "lance_charge_glasswright_waveh": [
-"lance_charge_glasswright_waveh_t1.ogg"
+"lance_charge_glasswright_waveh_t1.ogg",
+"lance_charge_glasswright_waveh_t2.ogg",
+"lance_charge_glasswright_waveh_t3.ogg",
+"lance_charge_glasswright_waveh_t4.ogg"
 ],
 "torp_charge_rocket_waveh": [
 "torp_charge_rocket_waveh_reroll3_t4.ogg"
