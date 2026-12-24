@@ -10,6 +10,10 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const API := preload("res://rules/battle_api.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
+const FX := preload("res://fx/fx.gd")
+const SHIP_VIEW := preload("res://render/ship_view.gd")
+const WORLD_BAKE := preload("res://world/world_bake.gd")
+const STATIC_CACHES := preload("res://render/static_caches.gd")
 
 const SLOW_MS := 4000
 
@@ -31,6 +35,30 @@ func _check(ok: bool, message: String) -> void:
 
 static func _slow() -> void:
 	OS.delay_msec(SLOW_MS)
+
+
+# Issue 4420: leave as the game does (main.gd quit_clean). Four hosted runs aborted (134) after the PASS line, silent, in
+# the engine exit. _ready starts a default battle that the second _begin above abandons, so hull and shield jobs can still
+# be waiting to be joined here, and quitting one frame after the free left them, the bake threads and every static cache
+# to that exit. A worker task or lambda that outlives the GDScript language there is a known cause of this abort (3107).
+func _close(b: Node) -> void:
+	WORLD_BAKE.begin_shutdown(self)
+	b.stop_build()
+	b.quitting = true
+	b._retire()
+	b.queue_free()   # its _exit_tree joins the threat map and hands on a rules step still running
+	await process_frame
+	await process_frame
+	BATTLE.reap_thinks(true)
+	STATIC_CACHES.clear_all()   # joins the retired effect, hull and bake work, then drops the shared resources
+	for sig in ["frame_pre_draw", "frame_post_draw"]:
+		for c: Dictionary in RenderingServer.get_signal_connection_list(sig):
+			if (c["callable"] as Callable).is_custom():
+				RenderingServer.disconnect(sig, c["callable"])   # a headless run never draws, so these never fire
+	await process_frame
+	await process_frame
+	var left := BATTLE.reap_thinks() + FX.retired_count() + SHIP_VIEW.retired_build_count()
+	_check(not is_instance_valid(b) and left == 0, "the battle is gone and no worker job is left at the quit (%d left)" % left)
 
 
 func _run() -> void:
@@ -71,7 +99,6 @@ func _run() -> void:
 	_check(still > 0, "the slow jobs were still running when the turn came back (%d of %d), so the lanes really were full" % [still, slow.size()])
 	for tid in slow:
 		WorkerThreadPool.wait_for_task_completion(tid)
-	b.queue_free()
-	await process_frame
+	await _close(b)
 	print("think_priority_3197_check: %s (turn %d ms)" % ["PASS" if failures == 0 else "FAIL", took])
 	quit(0 if failures == 0 else 1)

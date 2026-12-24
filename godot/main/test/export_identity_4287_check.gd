@@ -489,7 +489,9 @@ func _check_session_mark() -> void:
 		check(said.contains("at an unknown time, process 0.") and said.contains(NO_LOG), "a damaged mark (%s) is still reported, and the game starts" % (damaged if damaged != "" else "empty"))
 
 	main = _start()
-	var other := JSON.stringify({"pid": 4242, "started": "2026-12-20T21:15:00"})
+	# Issue 4420: never our own pid. This was 4242, and a hosted runner's pids are low enough that the check was sometimes
+	# process 4242 itself: the close then rightly took the mark away as its own, and every row below failed after it.
+	var other := JSON.stringify({"pid": OS.get_process_id() + 1, "started": "2026-12-20T21:15:00"})
 	_leave_mark(other)
 	main.free()
 	check(_mark() == other, "closing one copy of the game leaves another copy's mark alone")
