@@ -39,6 +39,7 @@ LIMITS = {
     'deck_p95_deg': ('<=', 2), 'deck_rms_deg': ('<=', 2),
     'raw_split_pct': ('<=', 5), 'base_format': ('==', 'PNG'),
 }
+STRIP_SLOT, STRIP_CELL = 4, 48  # kits/shared/atlas_v2.py: the fasteners' COLOR_0 slot and cell, px
 for band in ('1_2', '3_16'):
     for channel in ('albedo', 'rough', 'ao'):
         LIMITS[f'gutter_{band}_{channel}_pct'] = ('<=', 0)
@@ -97,7 +98,29 @@ def edge_pairs(vertices):
     return order[:-1][paired], order[1:][paired], order[boundary], a > b
 
 
-def islands(pos, uv, area):
+def strip_faces(g, blob, attr, f):
+    """Faces whose corners all carry the fastener slot in COLOR_0 (kits/shared/atlas_v2.py write_micro_id)."""
+    if 'COLOR_0' not in attr:
+        return np.zeros(len(f), bool)
+    colour = accessor(g, blob, attr['COLOR_0'])
+    if colour.shape[1] < 4:
+        return np.zeros(len(f), bool)
+    top = np.iinfo(colour.dtype).max if colour.dtype.kind == 'u' else 1
+    slot = np.rint(colour[:, 3] / top * 255).astype(int) // 32
+    return (slot[f] == STRIP_SLOT).all(axis=1)
+
+
+def unique_cells(centre, order):
+    """For each strip island, whether it is the first in order to lie on its cell. The rest share that island's texels."""
+    first, cells = np.zeros(len(centre), bool), []
+    for k in order:
+        if not any(abs(centre[k] - c).max() < STRIP_CELL / 2 for c in cells):
+            cells.append(centre[k])
+            first[k] = True
+    return first
+
+
+def islands(pos, uv, area, strip=None):
     # A shared point is not a seam join. Both 3D endpoints and UVs must match.
     a, b, boundary, _ = edge_pairs(np.concatenate((pos, uv), axis=2))
     parent = np.arange(len(area))
@@ -112,10 +135,22 @@ def islands(pos, uv, area):
     lengths = np.linalg.norm(uv - np.roll(uv, -1, axis=1), axis=2).ravel()
     perim = np.bincount(parent[boundary // 3], lengths[boundary], minlength=len(area))
     sizes = np.bincount(parent, area, minlength=len(area))
+    copies, total = {}, area.sum()
+    if strip is not None and strip.any():
+        # Hundreds of studs share one cell. Counted each time, their area would swamp the real
+        # slivers' share, so every cell counts once, as its largest stud, and by the same rules.
+        shared = np.unique(parent[strip])
+        shared = shared[(sizes[shared] > 0) & (np.bincount(parent, ~strip, minlength=len(area))[shared] == 0)]
+        low, high = np.full((len(area), 2), np.inf), np.full((len(area), 2), -np.inf)
+        np.minimum.at(low, parent, uv.min(axis=1))
+        np.maximum.at(high, parent, uv.max(axis=1))
+        first = unique_cells((low[shared] + high[shared]) / 2, np.argsort(-sizes[shared], kind='stable'))
+        sizes[shared[~first]] = 0
+        copies, total = dict(strip_copies=int((~first).sum())), sizes.sum()
     thin = (sizes > 0) & (2 * sizes < 4 * perim)
     return dict(islands=int((sizes > 0).sum()), slivers=int(thin.sum()),
-                sliver_area_pct=100 * float(sizes[thin].sum()) / max(float(area.sum()), 1e-20),
-                tiny_islands=int(((sizes > 0) & (sizes < 16)).sum()))
+                sliver_area_pct=100 * float(sizes[thin].sum()) / max(float(total), 1e-20),
+                tiny_islands=int(((sizes > 0) & (sizes < 16)).sum()), **copies)
 
 
 def edge_stats(pos, normal, face):
@@ -140,13 +175,17 @@ def edge_stats(pos, normal, face):
                 faceted_edges=facets, faceted_pct=100 * facets / max(1, len(a)))
 
 
-def coverage(uv, up, owners, groups, shape):
+def coverage(uv, up, owners, groups, shape, strip):
     """Count only shared pixels owned exclusively by one declared group of distinct nodes."""
     delta = np.zeros(shape, np.int32)
-    raster(delta, uv[up])
+    raster(delta, uv[up & ~strip])
     deck = delta.cumsum(axis=1, dtype=np.int32) > 0
-    raster(delta, uv[~up])
+    raster(delta, uv[~up & ~strip])
     counts = delta.cumsum(axis=1, dtype=np.int32)
+    if strip.any():  # studs share their cell on purpose; anything else on a cell is still an overlap
+        delta.fill(0)
+        raster(delta, uv[strip])
+        counts += delta.cumsum(axis=1, dtype=np.int32) > 0
     occupied, overlap = counts > 0, counts > 1
     bad = overlap.copy()
     seen = set()
@@ -159,7 +198,7 @@ def coverage(uv, up, owners, groups, shape):
         hits = np.zeros(shape, np.int32)
         for name in group:
             delta.fill(0)
-            raster(delta, uv[owners[name]])
+            raster(delta, uv[owners[name] & ~strip])
             hits += delta.cumsum(axis=1, dtype=np.int32) > 0
         bad &= counts != hits
     den = max(1, int(occupied.sum()))
@@ -264,7 +303,7 @@ def geometry(g, blob, code):
             uv = accessor(g, blob, attr['TEXCOORD_0']).astype(np.float64)
             n = accessor(g, blob, attr['NORMAL']) @ np.linalg.inv(matrix[:3, :3])
             n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
-            parts.setdefault(atlas, (m, []))[1].append((owner, xyz[f], uv[f], n[f]))
+            parts.setdefault(atlas, (m, []))[1].append((owner, xyz[f], uv[f], n[f], strip_faces(g, blob, attr, f)))
     if not parts or (standard and 'hull' not in parts):
         raise ValueError('no textured hull')
     return parts, float(fit or hi - lo)
@@ -273,9 +312,9 @@ def geometry(g, blob, code):
 def score(atlas, pieces, images, scale, groups, normal_scale):
     base, orm, normal, fmt = images
     h, w = base.shape[:2]
-    owner, pos, uv, normals = zip(*pieces)
+    owner, pos, uv, normals, strip = zip(*pieces)
     ids = np.repeat(np.arange(len(owner)), [len(t) for t in pos])
-    pos, uv, normals = map(np.concatenate, (pos, uv, normals))
+    pos, uv, normals, strip = map(np.concatenate, (pos, uv, normals, strip))
     cross = np.cross(pos[:, 1] - pos[:, 0], pos[:, 2] - pos[:, 0])
     length = np.linalg.norm(cross, axis=1)
     live = length > 0
@@ -298,12 +337,13 @@ def score(atlas, pieces, images, scale, groups, normal_scale):
     row.update(edge_stats(pos, normals, face))
     keep = ~collapsed
     tex = uv[keep] * [w, h]
-    row.update(islands(pos[keep], tex, pixels[keep]) if keep.any() else
+    strip = strip[live][keep]
+    row.update(islands(pos[keep], tex, pixels[keep], strip) if keep.any() else
                dict(islands=0, slivers=0, tiny_islands=0, sliver_area_pct=0))
     up = (face[keep, 1] >= .70710678) & (atlas != 'parts')
     owners = {name: np.isin(ids[keep], [i for i, n in enumerate(owner) if n == name])
               for name in row['owners']} if groups else {}
-    mask, deck, stats = coverage(tex, up, owners, groups, (h, w))
+    mask, deck, stats = coverage(tex, up, owners, groups, (h, w), strip)
     row.update(stats)
     row.update(paint(mask, deck, base, orm, normal, normal_scale))
     return row

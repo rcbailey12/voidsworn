@@ -67,6 +67,15 @@ GLOW = {
     'maw_amber_wet': ((.64, .25, .038), .51),
 }
 GLOW_HULL = ('bile', 'bilewet', 'veilroot')
+# Issue 4404: the micro material slot of every zone, as micro_libs.json maps it (tools/recipe/make_micro_libs.py). None is a
+# light. Only an "atlas": 2 ship reads this.
+MICRO_BY_ZONE = {zone: slot for slot, zones in {
+    0: 'chitin carapace carapace_joint hide',  # chitin ridges
+    1: 'bone cartilage sinew',  # matte bone
+    2: 'membrane tissue flesh flesh2 maw',  # wet membrane
+    3: 'scar pit pore vein amber bio_seam',  # scar tissue
+    None: 'bile bilewet veilroot maw_amber maw_amber_wet',  # lights
+}.items() for zone in zones.split()}
 # Approved, installed B21_11 (chorus_C11) and B22_11 (chorus_C14) pin their accepted zone split and palette (issue 3451).
 LOCKED_ZONES = {k: v for k, v in ZONES.items() if k != 'membrane'}
 LOCKED_GLOW = dict(GLOW, membrane=((.16, .06, .02), .12))

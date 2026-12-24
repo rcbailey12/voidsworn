@@ -75,6 +75,46 @@ REVIEWED_DEFAULT_EDITS = {
                   "7df4dfbf6bd488591f26be81a988a67bb02681fee2d80580f125971e21d1a388"):
         {"hegemony_HB1": "pictures", "hegemony_HF1D": "pictures"},
 }
+# Issue 4404: exact SHA-256 transitions (path, before, after) of files that change nothing for a ship whose json has no
+# "atlas": 2, because every new line there sits behind that switch or is a table only it reads. look.gd only gains lines
+# for VS_KEY_ELEV, and the lifts and lights the kits read out of it stand as they were. An opted ship is baked again, and
+# so is every ship once a file differs from its reviewed text by one byte.
+REVIEWED_KIT_EDITS = {
+    ("tools/blender/kits/shared/paint_stack.py",
+     "d757e6fa10ab03b1ea4ca46bbf1d5cdde5b8fa17f2efa6868170c4357301f80a",
+     "1241190a9809c65aa1aeabdf7cb1708dff517c5fd0889ad187dfdd743cd11a2b"),
+    ("tools/blender/r209/bake_sheet.py",
+     "1e8a35027abc3c63fe2d2e86e52752aacd2799b9802548e7de0b9018665452db",
+     "31aa81e3fca43968c43d00e22402c94e6123d179effb22c79e04739e631376f3"),
+    ("tools/recipe/export7.py",
+     "5cc55641acd571ed37bcb01839fc8ee441299b18473090698ffa27979730eeea",
+     "01454e7857bc45610101faf2c24644adff42015dd80c6be9a5da2d2c07bc2d6c"),
+    ("tools/recipe/surface_gate.py",
+     "00f241a7ed622bab41413666ac9f23793c9eeaf17c607f28fbbbad57a21b0872",
+     "3e80100b09b4d72932612b70e5b50f17a22c365fc8756303f0fb406ebdc71b8f"),
+    ("tools/blender/kits/chorus/stack.py",
+     "fcdc7c261ed168e822caf9816639c8a596a2f5d8b3d78cff5fe7e4df90279c4c",
+     "46d0de166fd2fb438094e868111dd5de576659cd2e0185a4539d48ff02556cec"),
+    ("tools/blender/kits/eclipse/stack.py",
+     "04a5d4abce145d860e6402a96a2039abe5ff0ba03aa218b52fdba1126873ee80",
+     "ad2247332ef56826040aca7fc5e4fc9bf6f9a628ad0e45fb966822bea5f13e44"),
+    ("tools/blender/kits/hegemony/stack.py",
+     "3fad422fd3e75b1a7ef7b0865b654982909c45d30017f8206458ec9a7593e611",
+     "3232167c0022b896c83478ca75d0c5a8572e8d4a180459d1876686249a0e0eb8"),
+    ("tools/blender/kits/hullbreakers/stack.py",
+     "fd80cab038b8adbfb6ac3d2300e010e756f08994c8ac4335fd93816634e68b55",
+     "8f14292cdf5db8757e32fbfbb9ae9b15010e352a9fee7f4ff854c671474125ed"),
+    ("tools/blender/kits/ithar/stack.py",
+     "71425cc6b27b7e0e05742b7351b7b79a107ed86de60110713e9fad9e7b398ed1",
+     "95bfc98b7e5aea3227ef6d8346d532cfaf311d179bc3661df0cf38a93c31dde8"),
+    ("tools/blender/kits/voidsworn/stack.py",
+     "b467533ddce0a31d742ba36685607a52d4c04c56d2bb6c4f7ca8091f9c58ce50",
+     "ab2b671fad93ded271e2e65b4f0a7b0369dd0e142870ac5633f36cb4579a9a5d"),
+    ("godot/render/look.gd",
+     "2c4a5798ef477fc7b327aca04a5541de807f0017fc00b5840888841a12932b84",
+     "c6268d1b3274c5cfb925289f971d416a428d521cee54705e51567a7576c87da1"),
+}
+ATLAS_LAYOUT = SHARED + "/atlas_v2.py"
 RANK = ("CURRENT", "CHECKS", "PICTURES", "REBAKE")
 
 
@@ -182,6 +222,36 @@ def interior_glass_calls(top):
         if len(defs) == 1 and not defs[0].decorator_list and uses and uses <= {call.func for call in guarded}:
             guarded.update(n for stmt in defs[0].body for n in ast.walk(stmt) if isinstance(n, ast.Call))
     return guarded
+
+
+def atlas_opted(name, rev):
+    """Does this ship's json at rev ask for atlas layout v2 (issue 4404)?"""
+    return json.loads(show(rev, f"tools/recipe/ships/{name}.json") or "{}").get("atlas") == 2
+
+
+def reviewed_kit_edit(name, pin, target, path):
+    """True when the change of path between the pins is a reviewed one and this ship does not opt into what it adds."""
+    old, new = show(pin, path), show(target, path)
+    if old is None or new is None or atlas_opted(name, target):
+        return False
+    return (path, *(hashlib.sha256(t.encode()).hexdigest() for t in (old, new))) in REVIEWED_KIT_EDITS
+
+
+@lru_cache(maxsize=None)
+def layout_guarded(rev, path):
+    """Does path load atlas_v2 only behind the ship json's own switch (issue 4404)? Then it feeds opted ships alone.
+    Any other import, spelling or meaning of the switch makes it count for every ship."""
+    top = ast.parse(show(rev, path))
+    switch = [n for n in ast.walk(top) if isinstance(n, ast.Name) and n.id == "atlas2" and not isinstance(n.ctx, ast.Load)]
+    says = [ast.unparse(n) for n in ast.walk(top) if isinstance(n, ast.Assign) and n.targets == switch]
+    if says != ["atlas2 = INFO.get('atlas') == 2"] or any("atlas_v2" in f for f in scan(rev, path)[1]):
+        return False
+
+    def loads(nodes):
+        return {n for node in nodes for n in ast.walk(node) if isinstance(n, (ast.Import, ast.ImportFrom))
+                and "atlas_v2" in {getattr(n, "module", None), *(a.name for a in n.names)}}
+    inside = [child for n in ast.walk(top) if isinstance(n, ast.If) and ast.unparse(n.test) == "atlas2" for child in n.body]
+    return loads([top]) == loads(inside)
 
 
 @lru_cache(maxsize=None)
@@ -397,6 +467,7 @@ def feeds(name, rev, explain=None):
     helper that only a selftest uses cannot pull in that selftest's checks.
     """
     start, kits = seeds(name, rev)
+    opted = atlas_opted(name, rev)
     have = tree(rev)
     folder = {p for p in have for kit in kits | {"shared"} if p.startswith(f"{KITS}/{kit}/")}
     todo = {"model": {p for p, k in start.items() if k == "model"} |
@@ -413,7 +484,10 @@ def feeds(name, rev, explain=None):
             path = queue.pop(0)
             kind.setdefault(path, tag)
             if path.endswith(".py") and not excluded(path):
-                for ref in sorted(references(rev, path, kits) - seen):
+                refs = references(rev, path, kits)
+                if ATLAS_LAYOUT in refs and not opted and layout_guarded(rev, path):
+                    refs.discard(ATLAS_LAYOUT)
+                for ref in sorted(refs - seen):
                     seen.add(ref)
                     via.setdefault(ref, path)
                     queue.append(ref)
@@ -473,6 +547,8 @@ def judge(name, pin, target):
         if not kinds or path == RUNNER:
             continue
         if path.startswith("godot/") and not constants_touched(name, pin, target, path, fed):
+            continue
+        if reviewed_kit_edit(name, pin, target, path):
             continue
         hits[next(k for k in ("model", "pictures", "check") if k in kinds)].append(path)
     # The runner: each pin's own step list, then the functions behind it (run_steps env, contact sheet, VERSION).

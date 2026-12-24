@@ -444,6 +444,14 @@ BORE_PEAK = .66        # the gun bores, turret lenses and turret radiator fins (
 # the surface carries strength 1.0, so the map's brightest pixel is the light's brightest channel.
 GLOW = ('glow', 'ember', 'embar', 'frost', 'sun_window', 'sun_tip')
 GLOW_HULL = ('sun_window',)
+# Issue 4404: the micro material slot of every zone, as micro_libs.json maps it (tools/recipe/make_micro_libs.py). None is a
+# light. Only an "atlas": 2 ship reads this.
+MICRO_BY_ZONE = {zone: slot for slot, zones in {
+    0: 'siron siron2 siron_legacy dark siron_gun siron_engine siron_radiator siron2_gun siron2_engine siron2_radiator',  # forged iron
+    2: 'sbronze sun_bronze sun_gold',  # brushed brass
+    3: 'sworn sworn_gun sworn_engine sworn_radiator',  # heat dark steel
+    None: 'glow ember embar frost sun_window sun_tip',  # lights
+}.items() for zone in zones.split()}
 
 
 def faction_look():

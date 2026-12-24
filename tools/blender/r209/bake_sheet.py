@@ -4,6 +4,8 @@
 #   1. builds the sheet through the same hull module stage 4 audited (sheet_hull: the sheet and its build contract), so the
 #      painted ship is the audited ship, no second copy of its design;
 #   1b. (issue 2411) when the ship json says "diet": 1, deletes the buried outside faces (kits/shared/diet.py);
+#   1c. (issue 4404) when it says "atlas": 2, the paint lays the atlases out with kits/shared/atlas_v2.py, which runs the diet
+#      itself unless the json has its own "diet";
 #   2. paints it with the faction stack (tools/blender/kits/shared/paint_stack.py: masks baked from the ship's own geometry,
 #      procedural layers, the faction's trim sheet and decals; colours sampled from the concept, never the concept projected);
 #   3. measures the paint's detail density beside the mesh's, per part type against the hull (R224; tools/recipe/density.py);
@@ -50,6 +52,8 @@ def main():
         diet = DIET.run(cell=CELL, save=False)
     t_geo = time.time() - t0
     import paint_stack as PS, density, common as C
+    if ship.get('atlas'):
+        PS.INFO.update(atlas=ship['atlas'], atlas_diet='diet' not in ship)
     info = PS.run(S, OUT, CELL, RES, PRES, SAMPLES, textures_dir=os.path.join(OUT, 'textures'))
     dens = density.measure(bpy.context.scene, os.path.join(OUT, f'{CELL}_hull_albedo.png'), os.path.join(OUT, f'{CELL}_parts_albedo.png'))
     json.dump(dens, open(os.path.join(OUT, 'density.json'), 'w'), indent=1)

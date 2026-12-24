@@ -12,6 +12,7 @@
  "hull": "sheet_hull",
  "tune": "",
  "bake": "stack",
+ "atlas": 2,
  "destruct_v2": true,
  "cell": "H8",
  "outline_gate": 0.9,

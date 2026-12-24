@@ -4353,7 +4353,9 @@ func hull_damage_template(source: Material, length: float, organic: bool, power 
 		source = source.get_meta("fx_hull_source")
 	# The deferred nebula policy can set disable_fog after this material was first seen.
 	# Issue 4355: a template holds the living hull's numbers or main's, so VS_VISUAL_PILOT_B off and on never share one.
-	var key := [source, maxf(length * 0.05, 0.001), organic, source is BaseMaterial3D and source.disable_fog, HULL.SURFACE.enabled()]
+	# Issue 4404: a hull coated again, opted into the micro-materials or bound to other arrays gets a new one, never its old look.
+	var stamp: int = HULL.SURFACE._stamp(source) if HULL.SURFACE.qualifies(source) else 0
+	var key := [source, maxf(length * 0.05, 0.001), organic, source is BaseMaterial3D and source.disable_fog, HULL.SURFACE.enabled(), stamp]
 	# Move a reused template to the back so parking trims least recently used paint first.
 	if _damage_templates.has(key):
 		var warmed_template: ShaderMaterial = _damage_templates[key]
