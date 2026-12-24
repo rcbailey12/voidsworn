@@ -54,6 +54,8 @@ func _init() -> void:
 	_player_names_legacy()
 	_player_names_current()
 	_player_names_career()
+	_hash_names()
+	_hash_name_records()
 	_text_keys_round3()
 	_wreck_credits_current()
 	_wreck_credits_legacy()
@@ -522,6 +524,120 @@ func _player_names_current() -> void:
 	_ship(back, flag_uid)["name"] = first_name
 	(back["fallen"] as Array).pop_back()
 	check(_j(back) == _j(loads["plain"].SAVED_RUN), "names current: apart from the name, the run reloads exactly as before the rename")
+
+
+# Issue 4477: the save writes a fraction as "#d:" and 16 digits. A name the player types that looks the same stays text.
+func _hash_names() -> void:
+	var c := _campaign()
+	c.newRun("vex", "sunward")
+	var st = Story.new()
+	st.C = c
+	c.save_path = scratch.path_join("hash_names.json")
+	for typed in ["#d:Dawn", "#d:", "#d:3ff0000000000000", "#d:zz", "#1 Dawn", "a#d:b", "#text Dawn"]:
+		var used: String = st.rename_flagship(typed)
+		_put(c.save_path, c.save_text())
+		var cl := _campaign()
+		cl.save_path = c.save_path
+		cl.persist_load()
+		cl.act("continueRun")
+		var got = cl.flagshipOf()["name"]
+		check(got is String and got == used and used == typed, "hash names: %s reloads as %s" % [typed, str(got)])
+	# An older save wrote the same names bare. All but a full 16 digit number still read as text.
+	for bare in ["#d:Dawn", "#d:", "#d:zz", "#1 Dawn", "#d:Grey Wolf of Dawn"]:
+		check(typeof(Campaign._dec(bare)) == TYPE_STRING and Campaign._dec(bare) == bare, "hash names: an older save's %s stays text" % bare)
+	check(Campaign._dec("#d:3ff8000000000000") == 1.5, "hash names: an older save's fraction still reads as a number")
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4477
+	var bad := []
+	var typed_names := []
+	for i in 1000:   # one save holds them all, as names of lost ships. The last one is the flagship's too.
+		var used := Story.clean_name(_hash_text(rng, 4))
+		if used == "": continue
+		typed_names.append(used)
+		c.RUN["fallen"].append({"cap": {"full_name": "Ilse Varro", "rank": 1}, "ship": used, "sector": 1})
+	st.rename_flagship(typed_names.back())
+	st.free()
+	var back := _campaign()
+	back.load_save_text(c.save_text())
+	var got_names: Array = back.SAVED_RUN["fallen"].map(func(f): return f["ship"]) + [_ship(back.SAVED_RUN, c.RUN["flagUid"]).get("name")]
+	typed_names.append(typed_names.back())
+	for i in typed_names.size():
+		if not _is_text(got_names[i], typed_names[i]): bad.append([typed_names[i], got_names[i]])
+	check(bad.is_empty() and got_names.size() == typed_names.size() and typed_names.size() > 900,
+		"hash names: 1000 typed names reload as typed (%d wrong, first %s)" % [bad.size(), str(bad.slice(0, 1))])
+	bad.clear()
+	for i in 1000:
+		var tree := {"root": _hash_tree(rng, 4)}
+		if not _same_leaves(tree, Campaign._dec(JSON.parse_string(JSON.stringify(c._enc(tree))))): bad.append(tree)
+	check(bad.is_empty(), "hash names: 1000 trees keep every text and fraction (%d wrong, first %s)" % [bad.size(), str(bad.slice(0, 1)).left(200)])
+
+
+static func _hash_text(rng: RandomNumberGenerator, one_in: int) -> String:
+	const CHARS := "abcdefXYZ0123456789 #:d.-'"
+	var out := "#d:" if rng.randi_range(1, one_in) == 1 else ""
+	for i in rng.randi_range(1, 28 - out.length()): out += CHARS[rng.randi_range(0, CHARS.length() - 1)]
+	return out
+
+
+static func _hash_tree(rng: RandomNumberGenerator, depth: int) -> Variant:
+	match rng.randi_range(0 if depth > 0 else 2, 6):
+		0: return range(rng.randi_range(0, 4)).map(func(_i): return _hash_tree(rng, depth - 1))
+		1:
+			var d := {}
+			for i in rng.randi_range(0, 4): d["k%d" % i] = _hash_tree(rng, depth - 1)
+			return d
+		2: return rng.randi_range(-100000, 100000)
+		3: return rng.randf_range(-1000.0, 1000.0)
+		4: return rng.randi_range(0, 1) == 1
+		5: return "#[text]" + _hash_text(rng, 8)   # the save's own mark, as text
+	return _hash_text(rng, 8)
+
+
+static func _same_leaves(a, b) -> bool:
+	if a is Dictionary: return b is Dictionary and a.size() == b.size() and a.keys().all(func(k): return b.has(k) and _same_leaves(a[k], b[k]))
+	if a is Array: return b is Array and a.size() == b.size() and range(a.size()).all(func(i): return _same_leaves(a[i], b[i]))
+	if a is int: return b is float and float(a) == b   # JSON reads every number as a float
+	return typeof(a) == typeof(b) and var_to_bytes(a) == var_to_bytes(b)
+
+
+# Issue 4477: the lost ship's name is copied into records no repair touches (the run's fallen list, then the profile's).
+func _hash_name_records() -> void:
+	const TYPED := "#d:Dawn"
+	for battle_seed in range(1, 21):
+		var c := _campaign()
+		c.newRun("vex", "sunward")
+		var st = Story.new()
+		st.C = c
+		st.rename_flagship(TYPED)
+		st.free()
+		c.mapScreen()
+		c.act("enterNode", c.RUN["map"]["cols"][0][0]["id"])
+		for u in c.B["units"]:
+			if u["side"] == "enemy" or (u.get("ship") is Dictionary and u["ship"].get("uid") == c.RUN["flagUid"]): u["dead"] = true
+		c.B["round"] = 3
+		c.B["usage"] = {"kind": {}, "ion": 0, "ram": 0, "fire": {}}
+		c.B["over"] = "win"
+		c.rng.rnd_seed(battle_seed)   # six captains in ten escape and leave no fallen record
+		c.ACT_c3continue()
+		if c.RUN["fallen"].is_empty(): continue
+		c.saveRun()
+		var run_back := _campaign()
+		run_back.load_save_text(c.save_text())
+		var summary: Dictionary = run_back.SAVED_RUN["reward"]["victory"]["summary"]
+		check(_is_text(run_back.SAVED_RUN["fallen"].back()["ship"], TYPED) and _is_text(summary["lost"][0]["ship"], TYPED),
+			"hash records: the run's fallen and lost rows keep the name (%s, %s)" % [run_back.SAVED_RUN["fallen"].back()["ship"], summary["lost"][0]["ship"]])
+		run_back.RUN = run_back.clone(run_back.SAVED_RUN)
+		run_back.endRun(false)
+		var profile := _campaign()
+		profile.load_save_text(run_back.save_text())
+		check(_is_text(profile.META["fallen"].back()["ship"], TYPED), "hash records: the profile's fallen row keeps the name (%s)" % str(profile.META["fallen"].back()["ship"]))
+		return
+	check(false, "hash records: a stub battle lost the renamed flagship with its captain")
+
+
+static func _is_text(v, text: String) -> bool:
+	return v is String and v == text
 
 
 # PR 4080 round 2: career v2 profiles. History rows (flagship, first_lost), the admiral flagship lists and the chronicle and

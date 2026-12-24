@@ -15,6 +15,7 @@ const Voice = preload("res://story/battle_voice.gd")
 const StoryScript = preload("res://story/story.gd")
 const CampaignScript = preload("res://campaign/campaign.gd")
 const API = preload("res://rules/battle_api.gd")
+const SaveTest = preload("res://campaign/test/save_test.gd")
 const FactionIds = preload("res://rules/faction_ids.gd")   # R590: voices.json keeps the old stems
 
 var fails := 0
@@ -39,6 +40,7 @@ func _initialize() -> void:
 	t_allies()
 	t_voice()
 	t_campaign(runs)
+	t_finale_new_run()
 	t_arc()
 	await t_ui()
 	print("story_test: %s (%d failed)" % ["PASS" if fails == 0 else "FAIL", fails])
@@ -515,6 +517,25 @@ func t_voice_live() -> void:
 
 
 # ---------------------------------------------------------------- 7. arc plumbing (tokens, conditions, variants)
+
+# Issue 4477: New run on a won finale records a victory in the career, never an abandoned run.
+func t_finale_new_run() -> void:
+	var C = CampaignScript.new()
+	C.load_tables()
+	C.fixed_clock = true
+	var S = StoryScript.new()
+	S.prompt_rename = false
+	S.attach(C, false)
+	C.load_save_text(SaveTest.finale_checkpoint())
+	C.titleScreen()
+	C.act("newRunScreen")
+	if C.modal_d != null and C.modal_d.get("kind") == "abandon": C.act("abandonRun")
+	else: C.act("rewardNext", C.VICTORY_REWARD_ID)
+	var history: Array = S.career.P["history"]
+	ok(history.size() == 1 and history[0]["victory"] and not history[0]["abandoned"] and S.career.P["medals"].has("victor"),
+		"career: New run on a won finale records the victory and the victor medal %s" % str(history))
+	S.free()
+
 
 func t_arc() -> void:
 	var T = load("res://story/tokens.gd")

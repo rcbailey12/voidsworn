@@ -146,8 +146,24 @@ func load_tables(path: String = TABLES_PATH, rules_path: String = TablesLoader.R
 	CINDER_PRIZES = TB.CINDER_PRIZES; CINDER_FIRST_RUN = TB.CINDER_FIRST_RUN   # R78 Q9: captured Hegemony and Eclipse hulls at the Crusade yards from run 3
 	META = defaultMeta(); META["backfilled"] = 1; META["wonFix41"] = 1   # a fresh Godot profile has no browser history to back-fill
 	return ""
+# Issue 4477: the player may type a name that looks like an encoded number ("#d:Dawn"), so the save writes any text that starts
+# with "#" behind this mark. The name dialog strips square brackets, so no typed name in an older save can start with it.
+const TEXT_MARK := "#[text]"
+# Reads a save. Sealed tables keep their own decoder (TablesLoader.decode).
 static func _dec(v):
-	return TablesLoader.decode(v)
+	if v is Dictionary:
+		var o := {}
+		for k in v: o[k] = _dec(v[k])
+		return o
+	if v is Array:
+		var a := []
+		for x in v: a.append(_dec(x))
+		return a
+	if v is String and v.begins_with("#"):
+		if v.begins_with(TEXT_MARK): return v.substr(TEXT_MARK.length())
+		# Older saves wrote such text bare. Only "#d:" and all 16 digits is a number there.
+		if v.begins_with("#d:") and v.length() == 19 and v.substr(3).is_valid_hex_number(): return TablesLoader.decode(v)
+	return v
 
 # ======================= JS helpers =======================
 static func jt(x) -> bool: # JS truthiness
@@ -695,6 +711,7 @@ func _enc(v):
 		for x in v: a.append(_enc(x))
 		return a
 	if v is float and (v != floor(v) or absf(v) >= 9007199254740992.0): return "#d:" + JSM.hex64(v)
+	if v is String and v.begins_with("#"): return TEXT_MARK + v
 	return v
 func save_text(round_data = null) -> String:
 	if round_data == null: round_data = saved_battle
@@ -912,7 +929,7 @@ static func _read_save(path: String, recovery: Dictionary = {}) -> Dictionary:
 
 static func has_saved_run(path: String = SAVE_PATH) -> bool:
 	var data := _read_save(path)
-	return _has_run(data.get("run")) or jt(data.get("brokenRun"))
+	return (_has_run(data.get("run")) and not _finale_paid(data.get("run"), data.get("meta"))) or jt(data.get("brokenRun"))
 
 func _apply_save(o: Dictionary) -> void:
 	last_load_renamed = []
@@ -924,7 +941,7 @@ func _apply_save(o: Dictionary) -> void:
 	var r = o.get("run")
 	SAVED_RUN = migrateRun(r, last_load_renamed) if _has_run(r) else null
 	# Recovery can pair an intact checkpoint with the backup's already-paid profile.
-	if _is_finale(SAVED_RUN) and META.get("lastVictoryReward") == _run_identity(SAVED_RUN):
+	if _finale_paid(SAVED_RUN, META):
 		SAVED_RUN = null
 	_broken_run = jt(o.get("brokenRun")) or _unplayable_run(SAVED_RUN)
 	_aspect_setup = o["aspectSetup"] if _aspect_pending(SAVED_RUN) and o.get("aspectSetup") is Dictionary else {}
@@ -2540,6 +2557,7 @@ func act(name: String, arg = "") -> void:
 		"abandonRun":
 			if modal_d == null or modal_d.get("kind") != "abandon": return
 			if _needs_run_recovery(): _show_run_recovery()
+			elif _is_finale(SAVED_RUN): ACT_continueRun()   # issue 4477: a won run is claimed, never abandoned
 			elif SAVED_RUN != null:
 				RUN = clone(SAVED_RUN); endRun(false, true)
 		"discardBrokenRun": ACT_discardBrokenRun()
@@ -2722,6 +2740,7 @@ func ACT_continueRun() -> void:
 		if page.get("kind") != "battle": saveRun()
 func ACT_newRunScreen() -> void:
 	if _needs_run_recovery(): _show_run_recovery(); return
+	if _is_finale(SAVED_RUN): ACT_continueRun(); return   # issue 4477: open the waiting victory payoff first
 	if SAVED_RUN != null:
 		var acts = []; A(acts, "abandonRun"); A(acts, "closeModal")
 		show_modal("abandon", {}, acts); return
@@ -3001,7 +3020,7 @@ func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 	if RUN == null or jt(RUN.get("over")): return
 	if victory and _is_finale(RUN) and prize.is_empty(): return
 	if prize != "" and (not victory or abandoned or not VICTORY_REWARDS.has(prize) or not _is_finale(RUN)
-			or META.get("lastVictoryReward") == _run_identity(RUN)): return
+			or _finale_paid(RUN, META)): return
 	# Clear the old checkpoint before staging its earnings. Commit both changes together or leave the run as it was.
 	var old = []
 	if abandoned:
@@ -5438,6 +5457,10 @@ const VICTORY_REWARDS := {
 static func _is_finale(run) -> bool:
 	return run is Dictionary and run.get("sector") == 3 and run.get("reward") is Dictionary \
 		and run.reward.get("kind") == "boss" and run.reward.get("stage") == "finale"
+
+# The loader drops a finale its profile was already paid for, so the title must not offer to continue it (issue 4477).
+static func _finale_paid(run, meta) -> bool:
+	return _is_finale(run) and meta is Dictionary and meta.get("lastVictoryReward") == _run_identity(run)
 
 func _victory_reward() -> void:
 	# Keep the victory and rewardNext contract for simulators that take the first choice.
