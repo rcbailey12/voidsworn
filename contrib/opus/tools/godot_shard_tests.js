@@ -173,6 +173,21 @@ if (!dynamic) {
 }
 // No recorded times at all (a fresh check, or the file gone): still every check exactly once.
 cover(wfCount, { GODOT_CHECKS_TIMES: shellPath(path.join(tmp, 'missing_times.txt')) });
+// Issue 4408 (Astra on PR 4411): a relative times path means the same file to the shard plan and to the list proof.
+// Naming no real check runs the whole script without an engine.
+{
+  const doubled = path.join(tmp, 'doubled_times.txt'), name = path.posix.basename(scriptOf(headless.find(l => l.split('|')[2] === '-')), '.gd');
+  fs.writeFileSync(doubled, (name + ' 23\n').repeat(2));
+  const proof = times => shell([SCRIPT, 'no_such_check'], planEnv('1/1', { GODOT_CHECKS_PLAN: '', GODOT_CHECKS_TIMES: shellPath(times) }));
+  const absolute = proof(doubled), relative = proof(path.relative(path.join(ROOT, 'godot'), doubled));
+  for (const r of [absolute, relative]) {
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, new RegExp('list: FAIL, [^\\n]*names a check twice[^\\n]*:\\r?\\n    ' + name + '\\r?\\n'));
+    assert.match(r.out, /^Ran 0 headless/m);
+  }
+  const seconds = r => /about (\d+) s by the recorded times/.exec(r.out)[1];
+  assert.equal(seconds(relative), seconds(absolute), 'the plan reads the same file both ways');
+}
 
 // Balance at the workflow's count by the recorded times: no shard more than 25% over the even share,
 // and Shard 1 carries the +40 s virtual base weight for list-proof, bot_battle.gd and campaign reads (issue 4360).

@@ -79,7 +79,7 @@ function refusals() {
   refused([row(ok), row(ok).replace('why', 'again')], [ok], null, /listed twice/, /^    fx\/test\/good_check\.gd$/m);
   refused([], ['fx/test/same_check.gd', 'ui/test/same_check.gd'], null, /headless checks that share a file name/, /^    same_check$/m);
   for (const bad of [`headless|${ok}|-|-`, `headless|${ok}|-|-|why|more`, `later|${ok}|-|-|why`, `headless|${ok}||-|why`,
-    `removed|fx/test/gone_check.gd|-|-|-`]) {
+    `removed|fx/test/gone_check.gd|-|-|-`, 'removed', 'headless']) {
     refused([bad], [ok], null, /lines that are not class\|script\|setup\|args\|reason/);
   }
   refused([], [ok], ['good_check 4', 'good_check 5'], /names a check twice/);
@@ -102,9 +102,32 @@ function deletions() {
   assert.equal(cli(project([gone], [ok], times.slice(0, 1))).status, 0, 'the row may outlive the next times refresh');
   refused([gone], [ok, 'fx/test/gone_check.gd'], times, /marked removed but still there/);
   assert.equal(cli(project([], ['ui/test/gone_check.gd', ok], times)).status, 0, 'a moved check keeps its name and its time');
+  // Astra on PR 4411: only a real test script path may excuse a deletion. Each bad row is reported and excuses nothing.
+  for (const script of ['gone_check', 'gone_check.gd', '../gone_check.gd', '../fx/test/gone_check.gd', 'fx/test/../gone_check.gd',
+    'fx/test/../../fx/test/gone_check.gd', './fx/test/gone_check.gd', 'fx//test/gone_check.gd', '/fx/test/gone_check.gd', 'C:/fx/test/gone_check.gd',
+    'fx\\test\\gone_check.gd', ' fx/test/gone_check.gd', 'fx/gone_check.gd', 'fx/test/gone_check', 'fx/test/gone_check.gd.uid']) {
+    const r = cli(project([`removed|${script}|-|-|replaced`], [ok], times));
+    assert.equal(r.status, 1, script + '\n' + r.stderr);
+    assert.ok(r.stderr.includes(`    removed|${script}|-|-|replaced\n`), r.stderr);
+    assert.match(r.stderr, /names a check that no longer exists[^\n]*:\n    gone_check\n/, script + ' must not excuse the deletion');
+    assert.equal(r.stdout, auto(ok) + '\n', 'a malformed removed row is never run');
+  }
+  const bare = cli(project(['removed'], [ok], times));
+  assert.equal(bare.status, 1, 'a bare removed line is a malformed row, not a crash:\n' + bare.stderr);
+  assert.match(bare.stderr, /lines that are not class[^\n]*:\n    removed\n/);
+  assert.equal(bare.stdout, auto(ok) + '\n');
+  assert.equal(cli(project(['removed|test/gone_check.gd|-|-|replaced'], [ok], times)).status, 0, 'a test folder at the top is a real path');
   const other = path.join(tmp, 'other_times.txt');
   fs.writeFileSync(other, 'gone_check 7\n');
   assert.equal(cli(project([], [ok]), undefined, { GODOT_CHECKS_TIMES: other }).status, 1, 'GODOT_CHECKS_TIMES is checked like the default file');
+  // A relative path starts at the godot folder, wherever the command runs.
+  const moved = project([], [ok]);
+  fs.writeFileSync(path.join(moved, 'godot/tools/ci/other_times.txt'), 'gone_check 7\n');
+  for (const [cwd, dir] of [[moved, 'godot'], [path.join(moved, 'godot'), '.']]) {
+    const r = cli(cwd, ['--list', dir], { GODOT_CHECKS_TIMES: 'tools/ci/other_times.txt' });
+    assert.equal(r.status, 1, 'a relative GODOT_CHECKS_TIMES skipped the deletion guard from ' + dir);
+    assert.match(r.stderr, /^    gone_check$/m);
+  }
   console.log('PASS deletion guard: a timed check cannot vanish without a removed row');
 }
 
@@ -136,6 +159,16 @@ function runner() {
   assert.match(broken.out, /^  list: FAIL, godot_check_times\.txt names a check that no longer exists[^\n]*:\n    gone_check$/m);
   assert.match(broken.out, /^  good_check: PASS/m, 'a list problem still lets the checks report');
   assert.match(broken.out, /^FAIL: 1 Godot check\(s\) failed\.$/m);
+  // Astra on PR 4411: the list proof and the shard plan must read the same times file when its path is relative.
+  for (const [lines, want] of [[['good_check 23', 'gone_check 7'], /names a check that no longer exists[^\n]*:\n    gone_check$/m],
+    [['good_check 23', 'good_check 23'], /names a check twice[^\n]*:\n    good_check$/m]]) {
+    const dir = project([row(good[0])], [good[0]], ['good_check 4']);
+    fs.writeFileSync(path.join(dir, 'godot/tools/ci/other_times.txt'), lines.join('\n') + '\n');
+    const r = run(dir, [], { GODOT_CHECKS_TIMES: 'tools/ci/other_times.txt' });
+    assert.match(r.out, /1 checks, about 23 s by the recorded times/, 'the plan read the relative file');
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, want);
+  }
   const odd = run(project([], [...good, 'fx/test/probe.gd']), [], { SHARD: '2/2' });
   assert.equal(odd.status, 0, 'only shard 1 reports the list, as before:\n' + odd.out);
   for (const stub of ['process.exit(0);', 'throw new Error("fixture crash");']) {
