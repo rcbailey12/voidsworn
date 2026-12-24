@@ -882,6 +882,13 @@ expectRefusal('a receipt does not unlock a red main', { ...merge, receipt }, { c
     ['CODE_PASS under a hold', `Astra blind review R2: FIX FIRST at ${OLD}\n${good}`, [['codex', 'FIX FIRST']]],
     ['CODE_PASS under a Board veto', `Board: VETO at ${OLD}\n${tagLine('board', 2, 'CODE_PASS', OLD)}`, [['board', 'VETO']]],
     ['CODE_PASS over a second commit in the text', `${header}\n\nHead: ${OLD} or 5308\n${good}`, []],
+    // R1 on PR 4428: a tag under notes skipped the checks a plain pass gets.
+    ...['Neon look R2: PASS at ' + OLD, 'Neon look R2 (delta): **PASS**', '## Visual review\n\nNeon look R2: PASS at ' + OLD, 'Neon look R2 | PASS | ' + OLD, 'Visual PASS at ' + OLD, 'Neon visual review R2: looks right', 'Head: ' + SHA, 'Notes.\n\nHead: ' + SHA,
+      'Head: 5308', 'Verified against cafe.', 'The head moved after this.', 'Notes.\n' + 'x '.repeat(4000)].map(text => ['CODE_PASS under ' + JSON.stringify(text.slice(0, 40)), text + '\n' + tagLine('neon', 2, 'CODE_PASS', OLD), []]),
+    ['PASS under a code pass by its look header', `Neon look R2: CODE PASS at ${OLD}\n${tagLine('neon', 2, 'PASS', OLD)}`, [['neon', 'UNCLEAR CODE PASS']]],
+    ['CODE_PASS under a header that names another head', `${header}\n\nHead: ${SHA}\n${good}`, []],
+    ['CODE_PASS under a pass with a very long line', `${header} at ${OLD}\n${'x '.repeat(4000)}\n${good}`, []],
+    ['CODE_PASS under notes on the same head', `Notes.\n\nHead: ${OLD}\nBase: ${BASE}\n${good}`, [['codex', 'CODE PASS']]],
   ]) check('a tag that says ' + name, at(text), want);
   expectRefusal('a FIX_FIRST tag stops a carry-forward', carry, { comments: [...passes, said(tagLine('neon', 3, 'FIX_FIRST', OLD))] }, /still holds this PR: neon FIX FIRST/, same);
   expectPost('two lone tags carry', carry, { comments: [said(good), said(tagLine('Neon', 2, 'CODE_PASS', OLD))] }, { merge: false, text: [proof] }, same);
@@ -899,18 +906,68 @@ expectRefusal('a receipt does not unlock a red main', { ...merge, receipt }, { c
   // Wordings from real PRs.
   for (const text of ['**Opus 5.6 blind review R4: FIX FIRST** at `HEAD40`', 'FIX FIRST | Astra 6.3 blind review R4 | HEAD40', '**Astra 6.3 blind review R4 | FIX FIRST | HEAD40**', 'Astra 6.3 (cross-family R4 review): FIX FIRST at HEAD40', 'Neon look r4 (delta): **FIX FIRST** (head `HEAD40`)',
     '\ufeffNeon blind review R4: FIX FIRST', 'Notes.\n' + tagLine('neon', 4, 'FIX_FIRST', OLD), 'Neon (review): FIX FIRST at HEAD40\n' + tagLine('neon', 4, 'FIX_FIRST', OLD)]) check('round 4 as ' + JSON.stringify(text.slice(0, 60)), gate(said(text.replace('HEAD40', OLD))), [4, true]);
+  // R1 on PR 4428: the round spelled out, and the other forms this file already reads as holds.
+  for (const text of ['Astra blind review Round 4: FIX FIRST at HEAD40', 'astra blind review round 4: fix first', '**Neon blind review (Round 4): FIX FIRST**', '**FIX FIRST** at HEAD40 (Astra 6.3 blind review R4, delta from R3)', 'Astra blind review R4 FIX FIRST', 'Astra: R4 FIX FIRST',
+    'Astra: Round 4 FIX FIRST at HEAD40', 'Astra (Codex, high) R4: FIX FIRST', 'R4 from Astra: fix-first', 'Astra 6.3 blind review (delta from R3) R4: FIX FIRST', '`Astra` blind review R4: FIX FIRST at HEAD40', '***Astra** blind review R4:* **FIX** FIRST at HEAD40']) {
+    check('round 4 as ' + JSON.stringify(text.slice(0, 60)), gate(...three, said(text.replace('HEAD40', sha(3)))), [4, true]);
+  }
+  check('a ruling number is no round', gate(said('Neon (R597 tier 0) review R2: FIX FIRST at ' + OLD)), [2, false]);
+  for (const text of ['Astra R4 FIX FIRST is fixed at ' + OLD, 'Opus status: done, the Board FIX FIRST of R4 is applied', 'Astra blind review R4: CODE PASS after the R3 FIX FIRST', 'Merged after Astra FIX FIRST was fixed at ' + OLD]) check('no verdict: ' + JSON.stringify(text), gate(said(text)), [0, false]);
   for (const text of ['Artoo\u2019s review: R4 still FIX FIRST', '> Astra blind review R4: FIX FIRST\n\nFixed.', "Status: Neon's R4 FIX FIRST is fixed."]) check('no verdict: ' + JSON.stringify(text), gate(said(text)), [0, false]);
   // The helper posts no round number. Then each commit is a round, once.
   const bare = n => said(`Neon (review): FIX FIRST at ${sha(n)}`);
   check('three commits without round numbers', gate(bare(1), bare(1), bare(2), bare(3)), [3, false]);
   check('four commits without round numbers', gate(bare(1), bare(2), bare(3), bare(4)), [4, true]);
   check('the same commits with and without', gate(...three, bare(1), bare(2), bare(3)), [3, false]);
+  // R1 on PR 4428: rounds without a number after rounds with one, and rounds before them that passed or stayed in T3.
+  check('R2, R3 and a bare round 4', gate(fix(2), fix(3), bare(4)), [4, true]);
+  check('a lone R3 and a bare round 4', gate(fix(3), bare(4)), [4, true]);
+  check('R3 and two bare rounds', gate(fix(3), bare(4), bare(5)), [5, true]);
+  check('a passed R3 and a bare round 4', gate(said('Neon blind review R3: CODE PASS at ' + sha(3)), bare(4)), [4, true]);
+  check('a bare round 1 and R2, R3', gate(bare(1), fix(2), fix(3)), [3, false]);
+  check('both reviewers on one commit', gate(fix(3), bare(3), bare(3), fix(3, 'Neon')), [3, false]);
+  // Whole reviews at random: each round has a new commit and one or two reviewers, who pass or fail with or without a round number and
+  // sometimes repeat themselves. The gate must know the last failed round, and whether a ruling came after it.
+  {
+    let seed = 4426, wrong = '';
+    const roll = n => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >>> 16) % n, reached = new Set();
+    for (let run = 0; run < 3000 && !wrong; run++) {
+      const posts = [];
+      let failedAt = 0, ruledSince = true;
+      for (let n = 1, last = 1 + roll(8); n <= last; n++) {
+        const head = `${n}`.repeat(40), names = roll(2) ? ['Astra', 'Neon'] : ['Neon'], fails = names.map(() => roll(2));
+        for (const [i, who] of names.entries()) for (let again = 0; again <= Number(!roll(5)); again++) {
+          // A pass that stands alone has its number, or nobody could know that the round took place.
+          const word = fails[i] ? 'FIX FIRST' : 'CODE PASS', tag = roll(3) ? '' : '\n' + tagLine(who, n, word.replace(' ', '_'), head);
+          posts.push(said([`${who} blind review R${n}: ${word} at ${head}`, `${who} blind review Round ${n}: ${word} at ${head}`, `**${who} 6.3 blind review R${n} | ${word} | ${head}**`, `${who} (review): ${word} at ${head}`][roll(fails[i] ? 4 : 3)] + tag));
+        }
+        if (fails.some(Boolean)) { failedAt = n; ruledSince = false; }
+        if (!roll(4)) { posts.push(said(['Chair Gate: cleared after the FIX FIRST, the PR is split', 'Board Chair: ruling, one invariant and a fuzzer', 'chair_override=true'][roll(3)])); ruledSince = true; }
+        else if (!roll(3)) posts.push(said(['> Chair Gate: cleared, split', '~~Chair Gate: cleared~~', 'Board Chair: waiting on the invariant', 'Artoo\u2019s review: R9 still FIX FIRST'][roll(4)]));
+      }
+      reached.add(failedAt);
+      const got = gate(...posts), want = [failedAt, !ruledSince && failedAt >= 4];
+      if (JSON.stringify(got) !== JSON.stringify(want)) wrong = `${JSON.stringify(got)} is not ${JSON.stringify(want)} after ${JSON.stringify(posts.map(post => post.body))}`;
+    }
+    check('3000 random reviews', wrong, '');
+    check('the random reviews fail at every round from none to 8', [...reached].sort().join(''), '012345678');
+  }
   // Only a ruling newer than the last FIX FIRST lifts the gate.
   for (const text of ['Board Chair: R4 ruling. One invariant, proved by a fuzzer.', 'Chair Gate: cleared after the R4 FIX FIRST, the PR is split', '**Board Chair (T3 Neon):** proceed to R5', 'chair_override=true', 'R4 is settled.\n\n<!-- chair_override=true -->']) {
     check('cleared by ' + JSON.stringify(text), gate(...four, said(text)), [4, false]);
     check('not by an earlier ' + JSON.stringify(text), gate(...three, said(text), fix(4)), [4, true]);
     check('not by an outside ' + JSON.stringify(text), gate(...four, said(text, 'someone')), [4, true]);
   }
+  // R1 on PR 4428: a quoted or struck ruling, and a Chair line that stops, waits or denies, clears nothing. Each one still holds a carry.
+  for (const text of ['> Board Chair: R4 ruling. One invariant, proved by a fuzzer.', '~~Board Chair: cleared, split~~', '~~Chair Gate: cleared~~', 'Board Chair: ~~cleared~~', '`Chair Gate: cleared`', '```\nChair Gate: cleared\n```', 'Board Chair: waiting on invariant and fuzzer', 'Board Chair: WAIT for the ruling',
+    'Board Chair: no invariant or fuzzer yet', 'Chair Gate: NO INVARIANT, not cleared', 'Board Chair: STOP, split this PR before R5', 'Chair Gate: STOP, the ruling was wrong', 'Board Chair: paused, ruling to follow', 'Chair Gate: VETO', 'Chair Gate: HOLD, not cleared', 'Board Chair (HOLD): cleared', 'Chair Gate: BLOCK, cleared nothing',
+    'Chair Gate: NOT CLEARED', 'Chair Gate: hasn\u2019t cleared', 'Board Chair: DO NOT MERGE, ruling below', 'Board Chair: is this cleared?', 'Board Chair: will be cleared when the fuzzer lands', 'Board Chair: ruling: FIX FIRST, split', 'Chair Gate: STOP\nchair_override=true']) {
+    check('not cleared by ' + JSON.stringify(text), gate(...four, said(text)), [4, true]);
+    for (const args of [carry, { ...merge, receipt }]) expectRefusal(`${JSON.stringify(text)} on ${args.verdict}`, args, { comments: [...passes, said(text)] }, /still holds this PR: board /, same);
+  }
+  for (const text of ['> chair_override=true', '```\nchair_override=true\n```', '> Chair Gate: cleared, split']) check('not cleared by ' + JSON.stringify(text), gate(...four, said(text)), [4, true]);
+  check('a ruling the Chair takes back', gate(...four, said('Chair Gate: cleared, split'), said('Chair Gate: ruling withdrawn')), [4, true]);
+  check('a Chair note after the ruling', gate(...four, said('Chair Gate: cleared, split'), said('Board Chair: waiting on Astra R5')), [4, false]);
   for (const text of ['Board Chair: looking at this now', 'Chair Gate: NOT cleared, split it', 'Chair Gate: HOLD until it is split', 'Board Chair: FIX FIRST, split this PR', 'Board Chair scope update: split the docs out', 'Use chair_override=true to clear this', 'Neon blind review R4: FIX FIRST\nchair_override=true']) check('not cleared by ' + JSON.stringify(text), gate(...four, said(text))[1], true);
   // GitHub lists comments and reviews apart, so the dates decide.
   const dated = (post, key, day) => ({ ...post, [key]: `2026-12-${day}T00:00:00Z` }), ruled = said('Chair Gate: cleared, split');
@@ -918,6 +975,11 @@ expectRefusal('a receipt does not unlock a red main', { ...merge, receipt }, { c
   check('a review before the ruling', round4ChairGate([dated(ruled, 'created_at', 22)], [dated(fix(4), 'submitted_at', 21)]), { round: 4, blocked: false });
   // The ruling is not a Board hold on a later carry-forward. A real hold in it still is.
   expectPost('a ruling does not stop a carry-forward', carry, { comments: [...passes, said('Board Chair: R4 ruling, the PR is split')] }, { merge: false, text: [proof] }, same);
+  // R1 on PR 4428: a ruling that speaks of the FIX FIRST it settles became a Board FIX FIRST.
+  for (const text of ['Chair Gate: cleared after the R4 FIX FIRST, the PR is split', 'Board Chair: cleared after the R4 FIX FIRST, one invariant + fuzzer', '**Board Chair (T3 Neon):** the R4 FIX FIRST is overruled, override', 'Chair Gate: cleared, the queue invariant holds over 1e6 fuzz steps']) {
+    check('cleared by ' + JSON.stringify(text), gate(...four, said(text)), [4, false]);
+    for (const args of [carry, { ...merge, receipt }]) expectPost(`${JSON.stringify(text)} on ${args.verdict}`, args, { comments: [...passes, said(text)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  }
   expectRefusal('a Chair veto still stops one', carry, { comments: [...passes, said('Board Chair: VETO, split this PR')] }, /still holds this PR: board VETO/, same);
 }
 

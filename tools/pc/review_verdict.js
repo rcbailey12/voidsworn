@@ -160,13 +160,15 @@ function textOf(rows, look, sha) {
 // The one full SHA a pass pins: on its first line, or at the start of the first line with text under it, as "Head: SHA" or
 // "Reviewed commit: SHA". That line is read raw, so an indent, a quote, a list item or an opening code fence there pins nothing.
 // Null when the first line is no exact pass, or the top lines name another commit that is not the start of this one.
-// A tag alone pins its own commit. Beside a plain pass it must agree, and it names the commit when the plain lines name none.
+// A tag must agree with a plain pass, and it names the commit when the plain lines name none. Over a tag with no plain verdict, the
+// verdict line it stands for is put first, so the notes above it get the same checks.
+const SPEAKS = new RegExp(`^\\W*(?:${[...SIGNERS.keys()].join('|')})\\b[^:|]*[:|]|\\bFIX(?:ES)?[ -]?FIRST\\b`, 'i'), VISUAL = /(?<!\bCODE )\bPASS\b/;
 const HEAD_LINE = /^[*_]*(?:head|reviewed commit)[*_]*:[*_]* ?[*_`]*([a-f0-9]{40})(?![a-z0-9])/i;
 const FIRST_PIN = /(?:^ ?CODE PASS(?: for PR#\d+)? |[(,])(?:(?:at|on) )?(?:(?:head|commit) )?([a-f0-9]{40})(?=[,).(]|$)/i;
 function pinnedSha(all) {
-  const { rest: body, tag } = splitTag(all);
-  if (tag && !body.some(line => line.trim())) return tag.verdict === 'CODE PASS' ? tag.sha : null;
-  const header = HEADER.exec(plain(body[0]).trimEnd()), verdict = clauses(header?.[4] ?? '');
+  const { rest, tag } = splitTag(all), silent = tag?.verdict === 'CODE PASS' && !rest.map(plain).some(line => SPEAKS.test(line) || VISUAL.test(line));
+  const body = silent ? [`${tag.signer} (review): CODE PASS at ${tag.sha}`, '', ...rest] : rest;
+  const header = HEADER.exec(plain(body[0] ?? '').trimEnd()), verdict = clauses(header?.[4] ?? '');
   if (!PASS.test(verdict)) return null;
   const sha = (FIRST_PIN.exec(verdict) ?? HEAD_LINE.exec(body.slice(1).find(line => line.trim()) ?? ''))?.[1].toLowerCase() ?? tag?.sha;
   if (!sha || (tag && (tag.sha !== sha || tag.verdict !== 'CODE PASS' || tag.signer !== SIGNERS.get(header[2].toLowerCase())))) return null;
@@ -274,32 +276,54 @@ function opening(body) {
 }
 
 // R597: a PR that still fails at round 4 stops until the Board Chair rules. The ruling is the first line of a comment, "Board Chair: ..."
-// or "Chair Gate: ...", with the decision on it, or a line that starts with chair_override=true.
-const CHAIR = /^\W*(?:Board Chair|(?:Board )?Chair Gate)(?: \([^)]*\))? ?:(.*)$/i, OVERRIDE = /^(?:<!-- )?chair_override=true\b/m;
-const RULED = /\b(?:clear(?:s|ed)?|overrid(?:e|es|den)|rul(?:e[sd]?|ing)|lift(?:s|ed)?|approve[sd]?|proceed|continue|invariant|fuzz\w*|split)\b/i;
-const NOT_RULED = /\b(?:not|never|cannot|(?:can|don|won).?t)\b(?: \w+){0,2} (?:clear|overrid|rul|lift|approv|proceed|continu|split)|\b(?:until|unless|pending|awaiting)\b/i;
-function chairRules(line) {
-  const said = CHAIR.exec(line)?.[1] ?? '';
-  // A ruling may speak about earlier FIX FIRST rounds. It is one itself only when it opens with those words.
-  return RULED.test(said) && !NOT_RULED.test(said) && !/^\W*FIX[ -]?FIRST/i.test(said) && !HOLD.test(said.replace(/\bFIX[ -]?FIRST\b/gi, ' '));
+// or "Chair Gate: ...", with a word that decides (cleared, ruling, override, proceed to R5), or a line that starts with
+// chair_override=true. A quote, struck out text, and any word that stops, waits, asks or denies is no ruling.
+const CHAIR = /^[^\w>]*(?:Board Chair|(?:Board )?Chair Gate)(?: ?\([^)]*\))? ?:(.*)$/i, CHAIR_OPENS = /^\ufeff?(?:#{1,6} )?[*_]*(?:<b>)?(?:Board|Chair)\b/i;
+const OVERRIDE = /^(?:<!-- )?chair_override=true\b/;
+const RULED = /\b(?:clear(?:s|ed)|clear(?= ?(?:$|[.,;!(]))|overrid(?:e|es|den)|rul(?:ing|ed)|lift(?:s|ed)|approve[sd]?|(?:proceed|continue)s? (?:to|with) (?:R ?\d+|round))\b/i;
+const NOT_RULED = new RegExp(['\\?', '\\b(?:stop|wait|paus|await|request|draft|requir)\\w*', '\\b(?:pending|until|unless|if|once|later|soon|tomorrow|to follow|still|yet|needs?|needed|missing|lacks?|lacking)\\b',
+  "\\b(?:no|not|never|without|cannot|cant|dont|wont|\\w+n['\\u2019]t)\\W+(?:\\w+\\W+){0,2}(?:clear|overrid|rul(?:ing|ed)|lift|approv|proceed|continu|invariant|fuzz|split)",
+  '\\b(?:will|would|might|to be|before)\\W+(?:\\w+\\W+){0,3}(?:clear|rul(?:ing|ed)|lift|approv|proceed|continu)'].join('|'), 'i');
+// A ruling may speak about earlier FIX FIRST rounds, and an invariant that holds is no hold.
+const calm = line => line.replace(/\bFIX(?:ES)?[ -]?FIRST\b/gi, ' ').replace(/\b[Ii]nvariants?\b[^.,;]*? holds?\b/g, ' invariant ');
+function chairRules(lines, first) {
+  const raw = lines[first] ?? '', top = plain(raw), said = CHAIR.exec(top)?.[1] ?? '', over = lines.findIndex(line => OVERRIDE.test(line));
+  if (STRUCK.test(raw) || HOLD.test(calm(top)) || NOT_RULED.test(calm(top)) || /(?:^|:)\W*FIX[ -]?FIRST/i.test(said)) return false;
+  return (over >= 0 && !lines.slice(0, over).some(line => FENCE.test(line))) || (!first && CHAIR_OPENS.test(raw) && RULED.test(said));
 }
-// A quoted verdict ("> Astra ...") is an answer to one.
-const FAILED = new RegExp(`^[^\\w>]*(?:(?:${[...SIGNERS.keys()].join('|')})\\b(?!['\\u2019])[^:|]*[:|]\\W*FIX(?:ES)?[ -]?FIRST\\b|FIX[ -]?FIRST ?\\| ?(?:${[...SIGNERS.keys()].join('|')})\\b[^|]*)`, 'i');
-// How many rounds ended in FIX FIRST, and whether the newest of them still waits for a ruling. A verdict with no round number, as this
-// helper posts it, counts as a round of its own on each new commit.
+// A line that gives a reviewer's own verdict, in the forms used on PRs: "Astra blind review R4: FIX FIRST", "Astra | FIX FIRST | ...",
+// "Astra: R4 FIX FIRST", "Astra blind review R4 FIX FIRST at ..." and "FIX FIRST at SHA (Astra blind review R4)". A quoted one
+// ("> Astra ...") is an answer to it, and "Astra R4 FIX FIRST is fixed" is a sentence.
+// Three digits are a ruling (R597), not a round.
+const ROUND = 'R(?:ound)?[ -]?\\d{1,2}\\b';
+const verdictLine = word => {
+  const who = `(?:${[...SIGNERS.keys()].join('|')})\\b(?!['\\u2019])`, aside = '(?: ?\\([^)]*\\))?', ends = '(?= ?(?:$|[(|,.;:]| (?:at|on|for)\\b| [a-f0-9]{7,40}\\b))';
+  return new RegExp(`^[^\\w>]*(?:(?:${ROUND} (?:from|by) )?${who}[^:|]*[:|]\\W*(?:${word}\\b|${ROUND}\\W*${word}\\b${ends})|` +
+    `${who}(?: [\\d.]+)?${aside}(?: (?:cross-family|blind|visual|review|look))*(?: ${ROUND})?${aside} ${word}\\b${ends}|` +
+    `(?:${ROUND}\\W*)?${word}(?: (?:at|on))?(?: [a-f0-9]{7,40})? ?[|(,] ?(?:by |from )?${who}[^|]*)`, 'i');
+};
+const FAILED = verdictLine('FIX(?:ES)?[ -]?FIRST'), PASSED = verdictLine('(?:CODE )?PASS');
+const roundIn = text => Math.max(0, ...[...text.matchAll(new RegExp(`\\b${ROUND}`, 'gi'))].map(([round]) => Number(/\d+/.exec(round))));
+// The highest round that ended in FIX FIRST, and whether the newest FIX FIRST still waits for a ruling. Oldest first, a verdict with a
+// number sets the round. A FIX FIRST without one, as this helper posts it, is the next round, or the same one on a commit already seen.
 function round4ChairGate(comments, reviews = []) {
-  const at = post => post.created_at ?? post.submitted_at ?? '', rounds = new Set(), numbered = new Set(), heads = new Set();
-  let open = false;
+  const at = post => post.created_at ?? post.submitted_at ?? '', seen = new Map();
+  let open = false, now = 0, round = 0;
   for (const { body } of [...comments, ...reviews].filter(post => post.user?.login === 'rcbailey12').sort((a, b) => at(a) < at(b) ? -1 : Number(at(a) > at(b)))) {
-    const { lines, tag, first } = opening(body);
-    const said = lines.slice(0, first + 1).map(line => FAILED.exec(plain(line))?.[0]).find(Boolean);
-    if (said || tag?.verdict === 'FIX FIRST') {
-      const round = Number(/\bR(\d+)\b/i.exec(said)?.[1] ?? tag?.round ?? 0), head = tag?.sha ?? /\b[a-f0-9]{40}\b/i.exec(body)?.[0].toLowerCase() ?? '';
-      if (round) { rounds.add(round); numbered.add(head); } else heads.add(head);
-      open = true;
-    } else if (OVERRIDE.test(body) || chairRules(plain(lines[first] ?? ''))) open = false;
+    const { lines, tag, first } = opening(body), top = plain(lines[first] ?? ''), chair = CHAIR.test(top);
+    const find = verdict => chair ? undefined : lines.slice(0, first + 1).map(line => verdict.exec(plain(line))?.[0]).find(Boolean);
+    const failed = find(FAILED), fails = failed || tag?.verdict === 'FIX FIRST', said = failed ?? find(PASSED);
+    const numbered = Math.max(roundIn(said ?? ''), tag?.round ?? 0), head = tag?.sha ?? /\b[a-f0-9]{40}\b/i.exec(body)?.[0].toLowerCase();
+    if (fails || numbered) {
+      const its = numbered || (seen.get(head) ?? now + 1);
+      if (head) seen.set(head, Math.max(its, seen.get(head) ?? 0));
+      now = Math.max(now, its);
+      if (fails) round = Math.max(round, its);
+    }
+    // A ruling the Chair takes back, or a Chair hold after it, closes the gate again.
+    if (fails || (chair && HOLD.test(calm(top)))) open = true;
+    else if (chairRules(lines, first)) open = false;
   }
-  const round = Math.max(0, ...rounds, rounds.size + [...heads].filter(head => !numbered.has(head)).length);
   return { round, blocked: open && round >= 4 };
 }
 
@@ -311,15 +335,17 @@ function newest(comments, passCounts, holdCounts) {
     // Under lines that show no words, such as a code fence with its language, a tag or a comment, a hold still holds and a pass is an
     // example. A hold in such a line holds too.
     const { lines, tag, first } = opening(body), long = tooLong(lines), top = plain(lines[first] ?? '');
-    // A Chair ruling on the round 4 gate is no Board hold, unless it also says a hold word.
-    const verdicts = !first && chairRules(top) && !HOLD.test(top) ? [] : lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first));
+    // A Chair ruling on the round 4 gate is no Board hold. Anything else the Chair says there is one.
+    const chair = CHAIR.test(top), ruled = chair && chairRules(lines, first);
+    const verdicts = ruled ? [] : lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first));
+    if (chair && !ruled && !verdicts.length) verdicts.push(['board', 'UNCLEAR VERDICT']);
     for (const [signer, said] of verdicts) {
       const verdict = first && said === 'CODE PASS' ? 'UNCLEAR CODE PASS' : said;
       if (verdict === 'CODE PASS' ? passCounts(long ? null : pinnedSha(tag ? [...lines, tag.line] : lines)) : holdCounts(long ? { ids: [], loose: true } : heldAt(lines, first))) latest.set(signer, verdict);
     }
     // The tag speaks for a comment with no plain verdict. Beside one, a FIX FIRST in either place holds.
     if (tag?.verdict === 'FIX FIRST' ? holdCounts({ ids: [tag.sha], loose: false }) :
-      tag?.verdict === 'CODE PASS' && !verdicts.length && !HEADER.test(top) && passCounts(tag.sha)) latest.set(tag.signer, tag.verdict);
+      tag?.verdict === 'CODE PASS' && !verdicts.length && !long && passCounts(pinnedSha([...lines, tag.line]))) latest.set(tag.signer, tag.verdict);
   }
   return latest;
 }

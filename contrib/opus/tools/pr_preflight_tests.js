@@ -136,11 +136,14 @@ try {
   const post = (body, at, date = 'created_at') => ({ user: { login: 'rcbailey12' }, body, [date]: `2026-12-24T${at}:00:00Z` });
   const fix = (round, date) => post(`Astra blind review R${round}: FIX FIRST at ${String(round).repeat(40)}`, '0' + round, date), rounds = [fix(1), fix(2), fix(3)];
   for (let n = 0; n < 4; n++) assert.ok(run({ comments: rounds.slice(0, n) }).ok, 'round ' + n);
-  for (const options of [{ comments: [...rounds, fix(4)] }, { comments: rounds, reviews: [fix(4, 'submitted_at')] }, { comments: [post('Chair Gate: cleared, split', '03'), fix(4)] }]) {
+  for (const options of [{ comments: [...rounds, fix(4)] }, { comments: rounds, reviews: [fix(4, 'submitted_at')] }, { comments: [post('Chair Gate: cleared, split', '03'), fix(4)] },
+    // R1 on PR 4428: rounds the gate missed, and comments that cleared it but were no ruling.
+    { comments: [fix(2), fix(3), post('Neon (review): FIX FIRST at ' + '4'.repeat(40), '04')] }, { comments: [post('Astra blind review Round 4: FIX FIRST', '04')] },
+    ...['> Board Chair: R3 ruling, split', '~~Board Chair: cleared, split~~', 'Board Chair: waiting on invariant and fuzzer', 'Chair Gate: STOP, split this PR'].map(text => ({ comments: [fix(4), post(text, '04')] }))]) {
     const gated = run(options);
     assert.deepEqual([gated.ok, gated.failed], [false, ['review rounds']], gated.text);
     assert.match(gated.text, /ROUND 4 CHAIR GATE \(R597\): PR has reached round 4 with FIX FIRST; Board Chair must enforce one root-cause invariant \+ fuzzer or split the PR before continuing/);
-    assert.ok(run({ ...options, comments: [...options.comments, post('Board Chair: ruling, one invariant with a fuzzer', '05')] }).ok, 'cleared');
+    assert.ok(run({ ...options, comments: [...options.comments, post('Chair Gate: cleared after the R4 FIX FIRST, one invariant with a fuzzer', '05')] }).ok, 'cleared');
   }
   {
     const comments = [...rounds], result = run({ comments, checks: { status: 'queued' }, lint: () => { comments.push(fix(4)); return ''; } });
