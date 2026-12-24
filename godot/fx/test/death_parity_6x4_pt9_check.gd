@@ -200,7 +200,7 @@ func _twin(world: Node3D) -> void:
 	for origin: Array in fx.surface_origins:
 		if origin[1] == "death debris" and absf(origin[2].z - s.hull.c.z) > l * 0.02: seats[int(origin[2].z > s.hull.c.z)] += 1
 	_check(mini(seats[0], seats[1]) > 0, "each spray starts on plating of its own hull (%d and %d)" % seats)
-	var tl: DEATH.DeathTimeline = s.get_meta("death_timeline")
+	var tl: DEATH.DeathTimeline = s.get_meta("death_timeline", null)
 	var seen := {}
 	var core := [0, 0]
 	var late := [0, 0]

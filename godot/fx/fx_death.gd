@@ -8415,7 +8415,7 @@ static func _glass_break_scrap(fx, s, nodes: Array, pane_order: Array[int], inhe
 	var seats := _twin_seats(s, nodes, lip, hit["p"])   # issue 4441: a twin hull sheds its glass from both hulls
 	if seats.size() < 2: seats.push_front([lip, hit["p"], hit["n"]])
 	for seat: Array in seats:   # into the world, each on its own section
-		var at: Transform3D = seat[0].global_transform * Transform3D(Basis.IDENTITY, -(seat[0].get_meta("piece_cen") as Vector3))
+		var at: Transform3D = seat[0].global_transform * Transform3D(Basis.IDENTITY, -(seat[0].get_meta("piece_cen", Vector3.ZERO) as Vector3))
 		seat.assign([at, at * (seat[1] as Vector3), at.basis * (seat[2] as Vector3)])
 	frame = seats[0][0]
 	var p: Vector3 = seats[0][1]
@@ -9479,7 +9479,7 @@ static func _sink_clear(fx, w: Dictionary) -> bool:
 			laid = false
 			continue
 		if not nd.has_meta(&"sink_from"): nd.set_meta(&"sink_from", Vector2(nd.global_position.y, fx.now))
-		var from: Vector2 = nd.get_meta(&"sink_from")
+		var from: Vector2 = nd.get_meta(&"sink_from", Vector2.ZERO)
 		var share := smoothstep(0.0, BREAKUP.CLEAR_SINK_S, float(fx.now) - from.y)
 		nd.global_position.y = from.x - float(w.get("sink", BREAKUP.CLEAR_SINK.x)) * share
 		laid = laid and share >= 1.0
