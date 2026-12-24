@@ -444,6 +444,7 @@ func _check_hovers(orders: Array, before: Array, held: Button, said: String) -> 
 
 
 # A captured hull beside a stock one, a mind-stamp, a short purse and the paid work on a hurt ship.
+# Issue 4383: Dry Dock ship orders (repair, upgradeMk) live on drydock and hide on broker; both tabs are verified here.
 func _check_paid_hovers(tag: String) -> void:
 	for purse: int in [999, 0]:
 		_new_run()
@@ -452,27 +453,34 @@ func _check_paid_hovers(tag: String) -> void:
 		C.RUN["cores"] = ["harrow"]
 		C.RUN["fleet"][0]["hp"] = float(C.derive(C.RUN["fleet"][0])["maxHp"]) - 4.0
 		var yard: Yard = await _yard({"id": "SY-H%d" % purse, "type": "shipyard", "stock": {"hulls": ["harrow"], "cap": ["penitent"], "mods": [], "sold": []}})
-		yard._set_tab("broker")
-		await _frames(6)
-		var paid := _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in Yard.PAID_ORDERS)
-		var acts := paid.map(func(b): return b.get_meta("press_act", ""))
-		acts.sort()
-		check(acts == ["buyHull", "buyHull", "repair", "repairAll", "restoreCore", "upgradeMk"], "%s, purse %d: every paid order is in sight (%s)" % [tag, purse, str(acts)])
-		root.gui_release_focus()
-		await _frames(3)
-		var tips := paid.map(func(b): return b.tooltip_text)
-		for b: Button in paid:
-			var said := "%s, purse %d, \"%s\"" % [tag, purse, b.text.replace("\n", " ")]
-			check(b.disabled == (purse == 0), said + ": it can be bought only with money")
-			var other: Button = paid[(paid.find(b) + 1) % paid.size()]
-			b.grab_focus()
-			await _point(other.get_global_rect().get_center())   # the pointer on its neighbour changes nothing
-			_check_hovers(paid, tips, null if b.disabled else b, said)
-		var captured: Array = paid.filter(func(b): return b.tooltip_text.contains(Yard.CAPTURED_WORDS))
-		check(captured.size() == 1 and captured[0].get_meta("press_arg", "") == "penitent", "%s, purse %d: the captured hull's hover keeps its line" % [tag, purse])
-		root.gui_release_focus()
-		await _frames(3)
-		check(paid.map(func(b): return b.tooltip_text) == tips, "%s, purse %d: with nothing picked no hover names a key" % [tag, purse])
+		for tab_spec: Array in [
+			["drydock", ["repair", "repairAll", "upgradeMk"]],
+			["broker", ["buyHull", "buyHull", "repairAll", "restoreCore"]],
+		]:
+			var tab_id: String = tab_spec[0]
+			var expected_acts: Array = tab_spec[1]
+			yard._set_tab(tab_id)
+			await _frames(6)
+			var paid := _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in Yard.PAID_ORDERS)
+			var acts := paid.map(func(b): return b.get_meta("press_act", ""))
+			acts.sort()
+			check(acts == expected_acts, "%s, purse %d, %s: expected paid orders in sight (%s)" % [tag, purse, tab_id, str(acts)])
+			root.gui_release_focus()
+			await _frames(3)
+			var tips := paid.map(func(b): return b.tooltip_text)
+			for b: Button in paid:
+				var said := "%s, purse %d, %s, \"%s\"" % [tag, purse, tab_id, b.text.replace("\n", " ")]
+				check(b.disabled == (purse == 0), said + ": it can be bought only with money")
+				var other: Button = paid[(paid.find(b) + 1) % paid.size()]
+				b.grab_focus()
+				await _point(other.get_global_rect().get_center())   # the pointer on its neighbour changes nothing
+				_check_hovers(paid, tips, null if b.disabled else b, said)
+			if tab_id == "broker":
+				var captured: Array = paid.filter(func(b): return b.tooltip_text.contains(Yard.CAPTURED_WORDS))
+				check(captured.size() == 1 and captured[0].get_meta("press_arg", "") == "penitent", "%s, purse %d: the captured hull's hover keeps its line" % [tag, purse])
+			root.gui_release_focus()
+			await _frames(3)
+			check(paid.map(func(b): return b.tooltip_text) == tips, "%s, purse %d, %s: with nothing picked no hover names a key" % [tag, purse, tab_id])
 	await _point(Vector2(2, 2))
 
 
@@ -523,6 +531,9 @@ func _check_enter_target(tag: String) -> void:
 			stops.append(others[0])   # a hull is bought with the pointer on its neighbour, the rest with it off every order
 		for at: Button in stops:
 			var where := "%s, the pointer %s" % [said, "off every order" if at == null else "on \"%s\"" % at.text]
+			if at != null and yard.market_scroll.is_ancestor_of(at):
+				yard.market_scroll.ensure_control_visible(at)
+				await _frames(2)
 			await _point(at.get_global_rect().get_center() if at != null else Vector2(2, 2))
 			check(at == null or at.is_hovered(), where + ": it is there")
 			var lit: Button = at if at != null and at.has_meta("yard_preview_args") else (held if at == null and act == "buyHull" else null)   # a picked hull goes back on the bench

@@ -28,15 +28,23 @@ const T3 := preload("res://ui/theme/t3_kit.gd")
 # design px
 const CARD_W := 252.0
 const CARD_W_MIN := 160.0        # four ships fit beside the open broker drawer at 1.0x (issue 4269)
+const CARD_W_DOCK := 392.0       # horizontal compact cards when docked full-width under Broker / Market
+const CARD_W_DOCK_MIN := 348.0   # four compact cards fit at 1080p 1.3x with Carapace bar and class names intact
 const CARD_H := 184.0            # the least a card stands; the row grows to its tallest card
+const CARD_H_DOCK := 74.0        # sleek horizontal floor when docked full-width under Broker / Market
 const TAG_H := 22.0
 const SIDE_PAD := 12.0           # clear of the kit command art's 12 px sides
 const GAP := 12.0
 const FOOT := 4.0                # clear of the sideways scroll bar
+const FOOT_DOCK := 2.0           # compact bottom breathing room when docked under Broker / Market
 const PEEK := 0.2                # the share of the next card that shows when the fleet is wider than the strip
 const ART_SHAPE := 80.0 / 280.0  # the card portrait's height for its width; a taller well would only add empty bars
-const ART_H := Vector2(44, 64)   # the least and the most a card's picture well stands
+const ART_H := Vector2(44, 64)   # the least and the most a standalone / Recovered Refits card's picture well stands
+const ART_H_BAY := Vector2(42, 48)   # slightly trimmer ceiling over the 3D bay so Dry Dock keeps > 60% bay at 1.3x
+const ART_W_DOCK := 54.0
+const ART_H_DOCK := Vector2(34, 38)
 const NAME_SIZES := [22.0, 20.0, 18.0, 17.0]
+const NAME_SIZES_DOCK := [18.0, 17.0]
 
 var C
 var k := 1.0
@@ -55,10 +63,31 @@ var _facts := {}                 # uid -> [full line, line without the ability's
 var _names: Array[Label] = []
 var _wells: Array[Control] = []
 var _classes: Array[Label] = []
+var _tag_slots: Array[Control] = []
+var _tags: Array[Control] = []
+var _card_layouts: Array[Dictionary] = []
 var _whole := 0                  # how many whole cards the strip shows at once
 var _count: Label
 var _selected := ""
 var _shown := ""
+var _dock_compact := false
+
+
+func set_dock_compact(on: bool) -> void:
+	if _dock_compact == on:
+		return
+	_dock_compact = on
+	_sync_card_layouts()
+	_fit_width()
+	_fit_summary()
+
+
+## Computes the summary line's required minimum height for `avail_w` (viewport px) without reading stale hidden widths.
+func summary_min_height(avail_w: float = -1.0) -> float:
+	_fit_summary(avail_w)
+	if _words == null:
+		return 0.0
+	return _words.custom_minimum_size.y
 
 
 func setup(campaign, scale_k: float, yard_theme: SYTheme = null, art := Callable()) -> void:
@@ -71,7 +100,7 @@ func setup(campaign, scale_k: float, yard_theme: SYTheme = null, art := Callable
 	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	mouse_filter = MOUSE_FILTER_PASS
 	grow_vertical = GROW_DIRECTION_BEGIN   # a name on two lines makes the row taller: up from a bottom edge, never off it
-	custom_minimum_size.y = Kit.px(TAG_H + 2.0 + CARD_H + FOOT, k)
+	custom_minimum_size.y = _tag_height() + Kit.px(2.0 + CARD_H + FOOT, k)
 	row = HBoxContainer.new()
 	row.name = "FleetCards"
 	row.add_theme_constant_override("separation", Kit.px(GAP, k))
@@ -136,6 +165,9 @@ func show_fleet(fleet: Array, selected_uid: String, flag_uid: String) -> void:
 	_names.clear()
 	_wells.clear()
 	_classes.clear()
+	_tag_slots.clear()
+	_tags.clear()
+	_card_layouts.clear()
 	_selected = selected_uid
 	_shown = selected_uid
 	for ship: Dictionary in fleet:
@@ -170,11 +202,11 @@ func _reveal_card() -> void:
 # Every ship gets a card, side by side: the whole fleet when it fits, else as many whole cards as do and the edge of the
 # next one.
 func _fit_width() -> void:
-	var card_w := float(Kit.px(CARD_W, k))
+	var card_w := float(Kit.px(CARD_W_DOCK if _dock_compact else CARD_W, k))
 	_whole = _cards.size()
 	if size.x > 0.0 and not _cards.is_empty():
 		var gap := float(Kit.px(GAP, k))
-		var least := float(Kit.px(CARD_W_MIN, k))
+		var least := float(Kit.px(CARD_W_DOCK_MIN if _dock_compact else CARD_W_MIN, k))
 		if least * _whole + gap * (_whole - 1) <= size.x + 0.5:
 			card_w = clampf(floorf((size.x - gap * (_whole - 1)) / _whole), least, card_w)
 		else:
@@ -184,27 +216,36 @@ func _fit_width() -> void:
 		card.custom_minimum_size.x = card_w
 	var room := card_w - Kit.px(SIDE_PAD, k) * 2.0
 	_fit_names(room)
-	for well in _wells:
-		well.custom_minimum_size.y = clampf(ceilf(room * ART_SHAPE) + Kit.px(4, k), Kit.px(ART_H.x, k), Kit.px(ART_H.y, k))
+	if _dock_compact:
+		for well in _wells:
+			well.custom_minimum_size = Vector2(Kit.px(ART_W_DOCK, k), Kit.px(ART_H_DOCK.y, k))
+	else:
+		var art_h := _art_bounds()
+		for well in _wells:
+			well.custom_minimum_size = Vector2(0.0, clampf(ceilf(room * ART_SHAPE) + Kit.px(4, k), Kit.px(art_h.x, k), Kit.px(art_h.y, k)))
 	_fit_height()
 	_tell_pager()
+	if _dock_compact:
+		_fit_summary()
 
 
-# One header height for every card, two lines at least, so the class, the picture and the bars line up across the row
-# whatever the ships are called (issue 4299). A long name takes the largest size that fits those two lines.
+# One header height for every card so the class, picture and bars line up across the row (issue 4299). Dry Dock keeps
+# two lines at least; full-width docked cards on Broker / Market stay on one line unless a name truly wraps.
 func _fit_names(room: float) -> void:
 	if _names.is_empty(): return
 	var face := Kit.head_font()
-	var tall := face.get_height(Kit.px(NAME_SIZES[0], k)) * 2.0
+	var sizes: Array = NAME_SIZES_DOCK if _dock_compact else NAME_SIZES
+	var max_lines := 1.0 if _dock_compact else 2.0
+	var tall := face.get_height(Kit.px(sizes[0], k)) * max_lines
 	for l in _names:
-		var fs := Kit.px(NAME_SIZES[-1], k)
-		for design in NAME_SIZES:
+		var fs := Kit.px(sizes[-1], k)
+		for design in sizes:
 			var try_px := Kit.px(design, k)
 			var widest := 0.0
 			for word in l.text.split(" ", false):
 				widest = maxf(widest, face.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, try_px).x)
 			var high := face.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, room, try_px).y
-			if widest <= room and high <= face.get_height(try_px) * 2.0 + 0.5:
+			if widest <= room and high <= face.get_height(try_px) * max_lines + 0.5:
 				fs = try_px
 				break
 		l.add_theme_font_size_override("font_size", fs)
@@ -213,21 +254,39 @@ func _fit_names(room: float) -> void:
 		l.custom_minimum_size = Vector2(0, ceilf(tall))
 	var body := Kit.body_font()   # a long class ("Super-dreadnought") takes two lines: then every card keeps two
 	var fs := Kit.px(17, k)
+	var class_room := room
+	if _dock_compact:
+		class_room = maxf(float(Kit.px(110, k)), (room - float(Kit.px(ART_W_DOCK + 12.0, k))) * 0.52)
 	var two := body.get_height(fs)
 	for l in _classes:
-		two = maxf(two, body.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, room, fs).y)
+		two = maxf(two, body.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, class_room, fs).y)
 	for l in _classes:
 		l.custom_minimum_size.y = ceilf(two)
 
 
+# Exact measured height of the active / flagship tag row above each card so zero pixels protrude at any scale (1280x1024+).
+func _tag_height() -> float:
+	var h := maxf(float(Kit.px(TAG_H, k)), ceilf(Kit.head_font().get_height(Kit.px(17, k))) + 3.0)
+	for tag: Control in _tags:
+		if is_instance_valid(tag):
+			h = maxf(h, ceilf(maxf(tag.get_combined_minimum_size().y, tag.size.y)))
+	return h
+
+
 # One height for the row: its tallest card. The bars at a card's foot are never cut and the cards line up.
 func _fit_height() -> void:
-	var tall := float(Kit.px(CARD_H, k))
+	var tag_h := _tag_height()
+	for ts: Control in _tag_slots:
+		if is_instance_valid(ts):
+			ts.custom_minimum_size.y = tag_h
+	var tall := float(Kit.px(CARD_H_DOCK if _dock_compact else CARD_H, k))
 	for card: Button in _cards.values():
 		tall = maxf(tall, ceilf((card.get_child(0) as Control).get_combined_minimum_size().y))
 	for card: Button in _cards.values():
 		card.custom_minimum_size.y = tall
-	custom_minimum_size.y = tall + Kit.px(TAG_H, k) + Kit.px(2, k) * 2 + Kit.px(FOOT, k)
+	var slot_sep := Kit.px(1 if _dock_compact else 2, k)
+	var foot_h := Kit.px(FOOT_DOCK if _dock_compact else FOOT, k)
+	custom_minimum_size.y = tall + tag_h + slot_sep * 2 + foot_h
 
 
 ## Shows a ship on the summary line; "" goes back to the selected ship.
@@ -238,13 +297,24 @@ func tell(uid: String) -> void:
 
 # The same height whichever ship is shown, so nothing under the strip moves as the pointer crosses the cards: one line
 # with the ability's rule where every ship's facts fit, else the ability's name alone, wrapped if it must.
-func _fit_summary() -> void:
+func _fit_summary(avail_w: float = -1.0) -> void:
 	if _words == null: return
 	summary.visible = not _facts.is_empty() and (not hover_only or _shown != _selected)
 	if _facts.is_empty(): return
 	var face := _words.get_theme_font("font")
 	var font_px := _words.get_theme_font_size("font_size")
-	var room := _words.size.x if _words.size.x > 1.0 else 100000.0
+	var chrome := float(Kit.px(44.0, k))   # scrim margins + AccentRule + separation + safety margin
+	if pager != null and pager.visible:
+		chrome += maxf(pager.size.x, pager.get_combined_minimum_size().x) + float(Kit.px(24.0, k))
+	var room := 100000.0
+	if avail_w > 1.0:
+		room = maxf(float(Kit.px(120.0, k)), avail_w - chrome)
+	elif _dock_compact and size.x > 1.0:
+		room = maxf(float(Kit.px(120.0, k)), size.x - chrome)
+	elif summary.visible and _words.size.x > 1.0:
+		room = _words.size.x
+	elif size.x > 1.0:
+		room = maxf(float(Kit.px(120.0, k)), size.x - chrome)
 	var one := face.get_height(font_px)
 	var form := 0 if _facts.values().all(func(lines): return face.get_string_size(lines[0], HORIZONTAL_ALIGNMENT_LEFT, -1, font_px).x <= room - 2.0) else 1
 	var tall := one
@@ -266,8 +336,9 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	slot.size_flags_horizontal = SIZE_SHRINK_BEGIN
 	slot.size_flags_vertical = SIZE_SHRINK_END
 	var tag_slot := Control.new()
-	tag_slot.custom_minimum_size.y = Kit.px(TAG_H, k)
+	tag_slot.custom_minimum_size.y = _tag_height()
 	tag_slot.mouse_filter = MOUSE_FILTER_IGNORE
+	_tag_slots.append(tag_slot)
 	slot.add_child(tag_slot)
 	var tags := PackedStringArray()
 	if active: tags.append("ACTIVE")
@@ -283,7 +354,11 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 			tag.grow_vertical = GROW_DIRECTION_BEGIN
 		else:
 			tag.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_tags.append(tag)
+		tag.minimum_size_changed.connect(_fit_height)
+		tag.resized.connect(_fit_height)
 		tag_slot.add_child(tag)
+		tag_slot.custom_minimum_size.y = _tag_height()
 
 	var b := Button.new()
 	sy_theme.style_fleet_card(b, k, active)
@@ -321,24 +396,122 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	ship_name.size_flags_horizontal = SIZE_EXPAND_FILL
 	_names.append(_header(ship_name))
 	col.add_child(ship_name)
+
+	var v_body := VBoxContainer.new()
+	v_body.add_theme_constant_override("separation", Kit.px(2, k))
+	v_body.size_flags_horizontal = SIZE_EXPAND_FILL
+	v_body.size_flags_vertical = SIZE_EXPAND_FILL
+	col.add_child(v_body)
+
+	var h_body := HBoxContainer.new()
+	h_body.add_theme_constant_override("separation", Kit.px(6, k))
+	h_body.size_flags_horizontal = SIZE_EXPAND_FILL
+	h_body.size_flags_vertical = SIZE_EXPAND_FILL
+	h_body.visible = false
+	col.add_child(h_body)
+
+	var mid_col := VBoxContainer.new()
+	mid_col.add_theme_constant_override("separation", Kit.px(2, k))
+	mid_col.size_flags_horizontal = SIZE_EXPAND_FILL
+	mid_col.size_flags_stretch_ratio = 1.12
+	mid_col.size_flags_vertical = SIZE_SHRINK_CENTER
+	h_body.add_child(mid_col)
+
+	var bar_col := VBoxContainer.new()
+	bar_col.add_theme_constant_override("separation", Kit.px(2, k))
+	bar_col.size_flags_horizontal = SIZE_EXPAND_FILL
+	bar_col.size_flags_stretch_ratio = 1.0
+	bar_col.size_flags_vertical = SIZE_SHRINK_CENTER
+	h_body.add_child(bar_col)
+
 	var class_line := Kit.label("%s · Mk %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], 17, k, SYTheme.TEXT2, null, true, 58)
 	class_line.name = "ShipClass"
 	_classes.append(_header(class_line))
-	col.add_child(class_line)
 	var well := art_well(C, ship, _portrait(ship), sy_theme, k)
-	well.custom_minimum_size.y = Kit.px(ART_H.x, k)
+	well.custom_minimum_size.y = Kit.px(_art_bounds().x, k)
 	well.size_flags_vertical = SIZE_EXPAND_FILL
 	_wells.append(well)
-	col.add_child(well)
-	col.add_child(_bar(hull_word, float(ship["hp"]) / maxf(full, 1.0), GS.hull_tint(float(ship["hp"]), full, SYTheme.HULL_BONE)))
-	col.add_child(_bar("Shield", 1.0 if float(d["shMax"]) > 0.0 else 0.0, SYTheme.GLACIER))
-	col.add_child(slot_row(C, ship, k, SYTheme.TEXT2))
+	var hull_bar := _bar(hull_word, float(ship["hp"]) / maxf(full, 1.0), GS.hull_tint(float(ship["hp"]), full, SYTheme.HULL_BONE))
+	var shield_bar := _bar("Shield", 1.0 if float(d["shMax"]) > 0.0 else 0.0, SYTheme.GLACIER)
+	var slots_row := slot_row(C, ship, k, SYTheme.TEXT2)
+
+	var layout_entry := {
+		"slot": slot, "foot": foot, "inset": inset, "col": col, "v_body": v_body, "h_body": h_body, "mid_col": mid_col, "bar_col": bar_col,
+		"class_line": class_line, "well": well, "hull_bar": hull_bar, "shield_bar": shield_bar, "slots_row": slots_row,
+	}
+	_card_layouts.append(layout_entry)
+	_apply_card_layout(layout_entry)
 
 	_ignore_input(inset)
 	# A long name wraps to two lines (issue 3005: wrap, never truncate); the row grows to keep every line inside its card.
 	inset.minimum_size_changed.connect(_fit_height)
 	inset.resized.connect(_fit_height)
 	return slot
+
+
+func _art_bounds() -> Vector2:
+	if _dock_compact:
+		return ART_H_DOCK
+	return ART_H_BAY if over_scene else ART_H
+
+
+func _sync_card_layouts() -> void:
+	for entry: Dictionary in _card_layouts:
+		_apply_card_layout(entry)
+
+
+func _apply_card_layout(entry: Dictionary) -> void:
+	var slot: VBoxContainer = entry["slot"]
+	var foot: Control = entry["foot"]
+	var inset: MarginContainer = entry["inset"]
+	var col: VBoxContainer = entry["col"]
+	var v_body: VBoxContainer = entry["v_body"]
+	var h_body: HBoxContainer = entry["h_body"]
+	var mid_col: VBoxContainer = entry["mid_col"]
+	var bar_col: VBoxContainer = entry["bar_col"]
+	var class_line: Control = entry["class_line"]
+	var well: Control = entry["well"]
+	var hull_bar: Control = entry["hull_bar"]
+	var shield_bar: Control = entry["shield_bar"]
+	var slots_row: Control = entry["slots_row"]
+	if not is_instance_valid(inset) or not is_instance_valid(v_body) or not is_instance_valid(h_body):
+		return
+	var sep_px := Kit.px(1 if _dock_compact else 2, k)
+	slot.add_theme_constant_override("separation", sep_px)
+	foot.custom_minimum_size.y = Kit.px(FOOT_DOCK if _dock_compact else FOOT, k)
+	col.add_theme_constant_override("separation", sep_px)
+	mid_col.add_theme_constant_override("separation", sep_px)
+	bar_col.add_theme_constant_override("separation", sep_px)
+	inset.add_theme_constant_override("margin_top", Kit.px(3 if _dock_compact else 6, k))
+	inset.add_theme_constant_override("margin_bottom", Kit.px(6 if _dock_compact else 10, k))
+	if _dock_compact:
+		v_body.visible = false
+		h_body.visible = true
+		_move_child(well, h_body)
+		h_body.move_child(well, 0)
+		_move_child(class_line, mid_col)
+		_move_child(slots_row, mid_col)
+		_move_child(hull_bar, bar_col)
+		_move_child(shield_bar, bar_col)
+		well.size_flags_horizontal = SIZE_SHRINK_BEGIN
+		well.size_flags_vertical = SIZE_SHRINK_CENTER
+		well.custom_minimum_size = Vector2(Kit.px(ART_W_DOCK, k), Kit.px(ART_H_DOCK.y, k))
+	else:
+		h_body.visible = false
+		v_body.visible = true
+		for child: Control in [class_line, well, hull_bar, shield_bar, slots_row]:
+			_move_child(child, v_body)
+		well.size_flags_horizontal = SIZE_EXPAND_FILL
+		well.size_flags_vertical = SIZE_EXPAND_FILL
+		well.custom_minimum_size.x = 0.0
+
+
+static func _move_child(child: Node, target: Node) -> void:
+	if child.get_parent() == target:
+		return
+	if child.get_parent() != null:
+		child.get_parent().remove_child(child)
+	target.add_child(child)
 
 
 # A header line whose height is the one _fit_names measured for the whole row. clip_text leaves its own wrapping out of the

@@ -22,6 +22,8 @@ const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Tips := preload("res://ui/campaign/campaign_tips.gd")
 const Yard := preload("res://ui/campaign/shipyard.gd")
 const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
+const PreviewOp := preload("res://campaign/preview_op.gd")
+const Manifest := preload("res://ui/campaign/fleet_manifest.gd")
 const BattleAPI := preload("res://rules/battle_api.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
@@ -71,6 +73,7 @@ func _run() -> void:
 	C.RUN["aspect"] = null
 
 	_check_weapon_words()
+	_check_standing_weapon_damage()
 	_check_swivel_words()
 	_check_hit_cap()
 	_check_stat_words()
@@ -125,6 +128,162 @@ func _check_weapon_words() -> void:
 				pd_checked += 1
 	# the protected case: a farther nominal example with lower odds than 1 hex, so "best" would be wrong
 	check(nominal_below_1hex > 0, "at least one weapon hits less at its nominal range than at 1 hex (got %d)" % nominal_below_1hex)
+
+
+# ---------------------------------------------------------------- standing weapon damage parity with rules.gd (issue 4383)
+func _check_standing_weapon_damage() -> void:
+	var note := "Includes admiral, refit and protocol bonuses; battle flank, rear and crit bonuses apply in combat."
+	# 1. broadPct (Admiral Vex: +15% on Port/Starboard flank weapons only)
+	var saved_run: Dictionary = C.RUN.duplicate(true)
+	C.newRun("vex", "sunward")
+	var cat: Dictionary = C.newShip("cathedral")
+	cat["mods"] = []
+	cat["cap"]["perks"] = []
+	C.RUN["fleet"] = [cat]
+	C.RUN["flagUid"] = cat["uid"]
+	C.RUN["aspect"] = null
+	var d_vex: Dictionary = C.derive(cat)
+	var saw_flank := false
+	var saw_fore := false
+	for w: Dictionary in d_vex["weapons"]:
+		var info := SYTheme.weapon_summary(C, d_vex, w, rules)
+		var base_dmg := float(w["dmg"])
+		if str(w["arc"]) in ["P", "S"]:
+			saw_flank = true
+			check(is_equal_approx(SYTheme.weapon_dmg_mult(d_vex, w), 1.15), "Vex broadPct gives 1.15x on flank gun %s" % w["id"])
+			check(is_equal_approx(float(info["per_shot"]), base_dmg * 1.15), "Vex flank weapon_summary per_shot reflects broadPct")
+			check(str(info["tooltip"]).contains(note), "Vex flank tooltip notes standing bonuses")
+		else:
+			saw_fore = true
+			check(is_equal_approx(SYTheme.weapon_dmg_mult(d_vex, w), 1.0), "Vex broadPct leaves non-flank gun %s at 1.0x" % w["id"])
+			check(not str(info["tooltip"]).contains(note), "Unboosted non-flank gun omits standing bonus note")
+	check(saw_flank and saw_fore, "cathedral has both flank and non-flank guns for broadPct check")
+
+	# 2. lancePct (Admiral Sekhmar/Vessane + Starlight Lances protocol + crystal refit on Eclipse lance ship)
+	C.META["admirals"]["sekhmar"] = true
+	C.newRun("sekhmar", "eclipse")
+	C.RUN["credits"] = 900
+	C.RUN["boons"] = [{"id": "a_lance", "r": 0}]
+	var zen: Dictionary = C.newShip("d_harvester")
+	zen["mods"] = []
+	zen["cap"]["perks"] = []
+	C.RUN["fleet"] = [zen]
+	C.RUN["flagUid"] = zen["uid"]
+	C.RUN["aspect"] = null
+	var d_lance: Dictionary = C.derive(zen)
+	var lance_w: Dictionary = {}
+	for w: Dictionary in d_lance["weapons"]:
+		if str(w["k"]) == "lance":
+			lance_w = w
+			break
+	check(not lance_w.is_empty(), "Eclipse zenith carries a lance for lancePct check")
+	if not lance_w.is_empty():
+		# Sekhmar: dmgPct +0.10, lancePct +0.20; Starlight Lances (r0): lancePct +0.35 -> 1.10 + 0.20 + 0.35 = 1.65x
+		var expected_m := float(d_lance["dmg"]) + float(C.z0(d_lance["fx"].get("lancePct")))
+		check(is_equal_approx(SYTheme.weapon_dmg_mult(d_lance, lance_w), expected_m) and expected_m > 1.60,
+			"Sekhmar + Starlight Lances standing lance mult is %.2f (not bare %.2f)" % [expected_m, float(d_lance["dmg"])])
+		var linfo := SYTheme.weapon_summary(C, d_lance, lance_w, rules)
+		check(is_equal_approx(float(linfo["per_shot"]), float(lance_w["dmg"]) * expected_m),
+			"weapon_summary prints full standing lance damage (%.1f vs %.1f)" % [float(linfo["per_shot"]), float(lance_w["dmg"]) * expected_m])
+		check(str(linfo["tooltip"]).contains(note), "Sekhmar + Starlight Lances tooltip carries standing bonus note")
+		# Fleet Manifest spec_lines matches SYTheme.weapon_summary 1:1
+		var manifest_guns: Array = Manifest.spec_lines(C, zen).filter(func(l): return l["k"] == "gun")
+		var want_cell := "%s × %s" % [C.numstr(lance_w["shots"]), C.numstr(snappedf(float(linfo["per_shot"]), 0.1))]
+		check(manifest_guns.any(func(g): return g["cells"][1] == want_cell),
+			"Fleet Manifest spec_lines matches Shipyard standing lance damage (%s in %s)" % [want_cell, str(manifest_guns.map(func(g): return g["cells"][1]))])
+		# Hovering Lance focusing crystal (+25% lancePct) shows positive volley delta in PreviewOp
+		var yard_stop := {"id": "SY-LANCE", "type": "shipyard", "stock": {"hulls": [], "cap": [], "mods": ["crystal"], "sold": []}}
+		C.shipyardScreen(yard_stop)
+		var fit_plan := PreviewOp.plan(C, "buyFitMod", zen["uid"], 0)
+		var changes := PreviewOp.fit_changes(C, fit_plan)
+		var volley_rows := changes.filter(func(r): return r["stat_key"] == "volley")
+		check(volley_rows.size() == 1 and float(volley_rows[0]["delta"]) > 0.0 and volley_rows[0]["is_better"],
+			"hovering crystal shows positive Volley delta in PreviewOp.fit_changes (%s)" % str(volley_rows))
+		check(PreviewOp.volley(C.derive(fit_plan["ship"])) > PreviewOp.volley(d_lance),
+			"PreviewOp.volley increases when crystal refit is fitted")
+
+	# 3. torpPct (Torpedo magazine refit + e_war protocol on Harrow torpedo destroyer)
+	C.newRun("vex", "sunward")
+	C.RUN["credits"] = 900
+	C.RUN["boons"] = [{"id": "e_war", "r": 0}]
+	var har: Dictionary = C.newShip("harrow")
+	har["mods"] = []
+	har["cap"]["perks"] = []
+	C.RUN["fleet"] = [har]
+	C.RUN["flagUid"] = har["uid"]
+	C.RUN["aspect"] = null
+	var d_torp: Dictionary = C.derive(har)
+	var torp_w: Dictionary = {}
+	for w: Dictionary in d_torp["weapons"]:
+		if str(w["k"]) == "torp":
+			torp_w = w
+			break
+	check(not torp_w.is_empty(), "Harrow carries a torpedo for torpPct check")
+	if not torp_w.is_empty():
+		var expected_tm := float(d_torp["dmg"]) + float(C.z0(d_torp["fx"].get("torpPct")))
+		check(is_equal_approx(SYTheme.weapon_dmg_mult(d_torp, torp_w), expected_tm) and expected_tm > 1.20,
+			"e_war standing torpedo mult is %.2f" % expected_tm)
+		C.shipyardScreen({"id": "SY-TORP", "type": "shipyard", "stock": {"hulls": [], "cap": [], "mods": ["magazine"], "sold": []}})
+		var mag_plan := PreviewOp.plan(C, "buyFitMod", har["uid"], 0)
+		var mag_volley := PreviewOp.fit_changes(C, mag_plan).filter(func(r): return r["stat_key"] == "volley")
+		check(mag_volley.size() == 1 and float(mag_volley[0]["delta"]) > 0.0,
+			"hovering Torpedo magazine shows positive Volley delta (%s)" % str(mag_volley))
+
+	# 4. prowPct (Spearhead Refit / lancer flagship Aspect: +50% on Fore guns of flagship only)
+	C.newRun("vex", "sunward")
+	var flag_cat: Dictionary = C.newShip("cathedral")
+	flag_cat["mods"] = []
+	flag_cat["cap"]["perks"] = []
+	C.RUN["fleet"] = [flag_cat]
+	C.RUN["flagUid"] = flag_cat["uid"]
+	C.RUN["aspect"] = "lancer"
+	var d_prow: Dictionary = C.derive(flag_cat)
+	var saw_prow := false
+	for w: Dictionary in d_prow["weapons"]:
+		if str(w["arc"]) == "F":
+			saw_prow = true
+			check(is_equal_approx(SYTheme.weapon_dmg_mult(d_prow, w), 1.5),
+				"lancer Aspect prowPct applies +50%% to Fore gun %s (got %.2f)" % [w["id"], SYTheme.weapon_dmg_mult(d_prow, w)])
+	check(saw_prow, "cathedral has a Fore gun for prowPct check")
+
+	# 5. Bare Mk II and Mk III hulls with empty fx must NOT print the admiral/refit/protocol bonus note (R2 Opus #2)
+	var bare_adm := ""
+	for aid: String in C.ADMIRALS.keys():
+		var afx: Variant = C.ADMIRALS[aid].get("fx")
+		if not (afx is Dictionary):
+			bare_adm = aid
+			break
+		if float(C.z0(afx.get("dmgPct"))) == 0.0 and float(C.z0(afx.get("broadPct"))) == 0.0 \
+				and float(C.z0(afx.get("lancePct"))) == 0.0 and float(C.z0(afx.get("torpPct"))) == 0.0 \
+				and float(C.z0(afx.get("prowPct"))) == 0.0:
+			bare_adm = aid
+			break
+	check(not bare_adm.is_empty(), "found an admiral without standing weapon damage bonuses for bare Mk check")
+	if not bare_adm.is_empty():
+		C.META["admirals"][bare_adm] = true
+		C.newRun(bare_adm, str(C.ADMIRALS[bare_adm].get("fac", "sunward")))
+		C.RUN["boons"] = []
+		C.RUN["relics"] = []
+		C.RUN["aspect"] = null
+		for mk_lvl: int in [2, 3]:
+			var bare_mk: Dictionary = C.newShip("cathedral")
+			bare_mk["mk"] = mk_lvl
+			bare_mk["mods"] = []
+			bare_mk["cap"]["perks"] = []
+			C.RUN["fleet"] = [bare_mk]
+			C.RUN["flagUid"] = bare_mk["uid"]
+			var d_mk: Dictionary = C.derive(bare_mk)
+			var want_mk_mult := 1.0 + 0.2 * float(mk_lvl - 1)
+			check(d_mk["fx"] is Dictionary and float(C.z0(d_mk["fx"].get("dmgPct"))) == 0.0,
+				"bare Mk %d cathedral has empty dmgPct in fx" % mk_lvl)
+			for w: Dictionary in d_mk["weapons"]:
+				var mk_info := SYTheme.weapon_summary(C, d_mk, w, rules)
+				check(is_equal_approx(SYTheme.weapon_dmg_mult(d_mk, w), want_mk_mult),
+					"bare Mk %d cathedral %s multiplier is %.2f (got %.2f)" % [mk_lvl, w["id"], want_mk_mult, SYTheme.weapon_dmg_mult(d_mk, w)])
+				check(not str(mk_info["tooltip"]).contains(note),
+					"bare Mk %d cathedral %s with empty fx stays silent on admiral/refit/protocol bonus note: %s" % [mk_lvl, w["id"], _one_line(str(mk_info["tooltip"]))])
+
+	C.RUN = saved_run
 
 
 func _check_swivel_words() -> void:
