@@ -281,7 +281,9 @@ function gameChecks(mode, shard, count, dir) {
     throw new Error('Invalid Godot area selection.');
   }
   const seconds = new Map();
-  for (const line of fs.readFileSync(path.join(dir, 'tools/ci/godot_check_times.txt'), 'utf8').split(/\r?\n/)) {
+  // No times file means no known times, as in run_checks.sh and godot_registry.js.
+  const times = path.join(dir, 'tools/ci/godot_check_times.txt');
+  for (const line of fs.existsSync(times) ? fs.readFileSync(times, 'utf8').split(/\r?\n/) : []) {
     const row = /^(\S+) (\d+)$/.exec(line);
     if (row) seconds.set(row[1], Number(row[2]));
   }

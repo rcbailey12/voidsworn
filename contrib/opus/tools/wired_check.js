@@ -8,7 +8,6 @@
 // the rest is a report.
 'use strict';
 const fs = require('fs'), path = require('path'), cp = require('child_process');
-const registry = require('../../../tools/ci/godot_registry');
 const args = process.argv.slice(2);
 const ROOT = path.resolve(args.find(a => !a.startsWith('--') && !/^\d+$/.test(a)) || '.');
 const STRICT = args.includes('--strict');
@@ -72,7 +71,11 @@ const reach = roots => {
 const proj = read('project.godot');
 const game = reach([...proj.matchAll(/res:\/\/([^"]+)/g)].map(m => m[1]).filter(p => uni.has(p)));
 const testFiles = gfiles.filter(f => isTest(f) && f.endsWith('.gd'));
-const ciList = registry.build({ text: read('tools/ci/godot_checks.txt'), files: testFiles });
+// A copy of this script without the registry beside it (small test repos) falls back to the stricter rule: every test needs a row.
+const listText = read('tools/ci/godot_checks.txt'), registryFile = path.join(__dirname, '../../../tools/ci/godot_registry.js');
+const rawRows = listText.split(/\r?\n/).filter(l => l && !l.startsWith('#'));
+const ciList = fs.existsSync(registryFile) ? require(registryFile).build({ text: listText, files: testFiles })
+  : { lines: rawRows, missing: testFiles.filter(f => !rawRows.some(l => l.split('|')[1] === f)) };
 const ciRows = ciList.lines.map(l => l.split('|'));
 const extNamed = new Map();
 for (const f of all.filter(f => /\.(bat|ps1|cmd|sh|js|py|yml|yaml|json|txt)$/i.test(f) && !/^docs\/(archive|shots)\//.test(f))) {
