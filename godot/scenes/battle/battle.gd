@@ -941,7 +941,7 @@ func _begin(a) -> void:
 		_cinematic_mode = false
 		hud.set_cinematic_mode(false)
 		_apply_overlays()
-	_threat_inputs.clear()
+	_clear_queued_inputs()
 	_api_join()
 	_join_think()
 	retiring = false
@@ -954,7 +954,6 @@ func _begin(a) -> void:
 	_cine_release()
 	_end_enemy_follow()
 	_clear_target_silhouette()
-	_click_q = {}
 	_threat_version = -1
 	_arrival_ver = -1
 	_pursuit.clear()
@@ -3294,8 +3293,7 @@ func _retire() -> void:
 		cam.set_close_dof(false)
 	_deployment_api = null
 	_gen += 1
-	_click_q = {}
-	_threat_inputs.clear()
+	_clear_queued_inputs()
 
 
 func _finish(r: Dictionary) -> void:
@@ -3457,8 +3455,7 @@ func _show_recovery(message: String, reason: String) -> void:
 	_gen += 1  # invalidate any playback and rules reads still awaiting a frame
 	_build_gen += 1
 	_end_ssil_warm()
-	_click_q.clear()
-	_threat_inputs.clear()
+	_clear_queued_inputs()
 	if is_in_group("battle_loading"): remove_from_group("battle_loading")
 	_clear_comms()
 	_error(reason)
@@ -7063,11 +7060,20 @@ func select(id: String, how := "pick") -> void:
 	_plan_clear()
 	_sync_input_state()
 	hover_pick.clear()
-	_turn_cut += 1
+	_clear_queued_inputs("switch")
 	_update_reach()
 	sfx.play("ui_select")
 	_refresh_ui()
 	_frame_planning()
+
+
+# A ship picked while the threat worker ran has no hexes yet: they come as soon as the worker is done, before the next click
+# or key can look for them. True when they are filled in now.
+func _fill_reach() -> bool:
+	if sel == "" or not reach_map.is_empty() or not _can_act() or not _usable(_sel_unit()):
+		return false
+	_update_reach()
+	return true
 
 
 func _update_reach() -> void:
@@ -8108,25 +8114,82 @@ var _threat_next := {}
 var _threat_out: Array = []
 var _threat_inputs: Array[Callable] = []
 var _replaying_inputs := false   # the waiting line is playing: what it calls acts at once
-var _pressed: Array[Dictionary] = []   # what each waiting click, Q and E was pressed on (_press_stands)
+var _pressed: Array[Dictionary] = []   # what each waiting order, click, Q and E was pressed on (_press_stands)
 
 
 # Orders given earlier have not played yet. A new one goes behind them, as if the worker were still running: the line plays a
 # moment after the worker is collected, and a click or a key in between must not overtake it (Astra on PR 4412). Esc, the
-# right button and picking a ship never wait: they act on what is on the screen now.
+# right button and picking a ship never wait: they drop the line and act on what is on the screen now.
 func _inputs_waiting() -> bool:
 	return not _threat_inputs.is_empty() and not _replaying_inputs
 
 
+# Every way to take orders back comes here: Esc, the right button, Cancel, a closed pin, another ship, and a battle that
+# begins or ends. What has not played yet goes, with all that was kept about it, so nothing given before can act after
+# (Astra and Neon on PR 4412). Cinematic view does not come here: it holds the line as it is.
+# "reset" leaves nothing. "switch" and "cancel" leave a ship's automatic end, which is not the player's order. "cancel" also
+# leaves a Q or E that turns the preview under the pointer ahead of any order: with no wait Esc does not turn it back either.
+func _clear_queued_inputs(why := "reset") -> void:
+	if _replaying_inputs and why != "reset":
+		return   # a click in the line that cancels, or picks a ship: what was given after it still counts
+	var kept: Array[Callable] = []
+	var kept_pressed: Array[Dictionary] = []
+	var previews := why == "cancel"
+	for input in _threat_inputs:
+		if _is_auto_end(input):
+			if why != "reset":
+				kept.append(input)
+			continue
+		var order: Dictionary = input.get_bound_arguments().back()
+		var turn: Dictionary = order.get("turn", {})
+		previews = previews and _press_stands(order) and str(turn.get("kind", "")) == "hover" and _press_stands(turn)
+		if previews:
+			turn["cut"] = _turn_cut + 1
+			kept.append(input)
+			kept_pressed.append_array([order, turn])
+	_threat_inputs = kept
+	_pressed = kept_pressed
+	_click_q = {}
+	_turn_cut += 1
+
+
+# The orders Esc never takes back once they are given. All others put something up that it can: a plan, an aim, an armed ram.
+const SENT_ORDERS: Array[String] = ["vs_end_ship", "vs_confirm", "vs_undo", "vs_brace", "brace", "role", "stance"]
+
+
+# Something waits that Esc would take back had it played: a click, an armed ram or ability, a turn that is not only a preview.
+func _cancellable_waits() -> bool:
+	if not _inputs_waiting():
+		return false
+	for input in _threat_inputs:
+		if _is_auto_end(input):
+			continue
+		var order: Dictionary = input.get_bound_arguments().back()
+		if not _press_stands(order):
+			continue
+		var turn: Dictionary = order.get("turn", {})
+		if not order.has("ship") or (str(turn.get("kind", "")) != "hover" if not turn.is_empty() else not order["sends"]):
+			return true
+	return false
+
+
 # Keep player intents in arrival order without blocking on the rules worker. Use the cached view to remember
 # the ship and round, so a queued order can survive playback but cannot carry over to another activation.
-func _queue_threat_input(action: Callable, ship_order := true) -> bool:
+func _queue_threat_input(action: Callable, ship_order := true, turn := {}) -> bool:
 	if ending and ship_order:
 		return true  # the toast has already handed the ship off, even if a worker is still finishing
 	if not (_threat_busy or _inputs_waiting()) or busy or thinking or warming or ended or retiring or quitting or api == null or api.phase != "player":
 		return false
-	var intent := _replay_threat_order.bind(action, _threat_order_ship(), int(V.get("round", 0))) if ship_order else action
-	_threat_inputs.append(intent)
+	if not ship_order:
+		_threat_inputs.append(action)
+		return true
+	var given: Array = action.get_bound_arguments()
+	var sends := action.get_method() in [&"_end_ship", &"_confirm", &"_undo"] or (not given.is_empty() and str(given[0]) in SENT_ORDERS)
+	var order := {"ship": _threat_order_ship(), "round": int(V.get("round", 0)), "turn": turn, "sends": sends}
+	_pressed.append(order)
+	if not turn.is_empty():
+		_pressed.append(turn)
+	_threat_inputs.append(_replay_threat_order.bind(action, order))
 	return true
 
 
@@ -8135,10 +8198,8 @@ func _threat_order_ship() -> String:
 	return sel if active == "" else active
 
 
-func _replay_threat_order(action: Callable, id: String, order_round: int) -> void:
-	if ending or int(V.get("round", 0)) != order_round or _threat_order_ship() != id:
-		return
-	if id != "" and not _usable(VU.get(id, {})):
+func _replay_threat_order(action: Callable, order: Dictionary) -> void:
+	if ending or order.is_empty() or (order["ship"] != "" and not _usable(VU.get(order["ship"], {}))):
 		return
 	action.call()
 
@@ -8162,10 +8223,7 @@ func _replay_threat_inputs(g: int) -> void:
 			if next < 0:
 				return
 		var action: Callable = _threat_inputs.pop_at(next)
-		for p in _pressed:
-			if not _press_stands(p):
-				p.clear()   # for good: an older order that brings the same state back does not bring the press back
-		_pressed = _pressed.filter(func(p: Dictionary) -> bool: return not p.is_empty())
+		_void_stale_presses()
 		_replaying_inputs = true
 		action.call()
 		_replaying_inputs = false
@@ -8173,17 +8231,32 @@ func _replay_threat_inputs(g: int) -> void:
 			return
 		if busy:
 			continue   # a command plays out now: a press made on the board before it is judged by that board
-		for p in _pressed:
-			if not p.is_empty():
-				p.merge(_turn_on(p["under"]) if p.has("under") else _click_on(), true)
+		_read_pressed_again()
 	if _threat_inputs.is_empty():
 		_pressed.clear()
 
 
-# A waiting click, Q or E keeps what it was pressed on: the plan, the aims, the pin, an armed ram or ability. What an older order
-# changes as the line plays is read again for those behind it, as if it had been so at the press. When anything else changed
-# it (Esc, the right button, another ship, a new pin), what was pressed on it is void (Astra on PR 4412).
+# For good: an older order that brings the same state back does not bring the press back.
+func _void_stale_presses() -> void:
+	for p in _pressed:
+		if not _press_stands(p):
+			p.clear()
+	_pressed = _pressed.filter(func(p: Dictionary) -> bool: return not p.is_empty())
+
+
+# Only for presses that stood a moment ago (_void_stale_presses). An empty one has just played.
+func _read_pressed_again() -> void:
+	for p in _pressed:
+		if not p.is_empty():
+			p.merge(_turn_on(p["under"]) if p.has("under") else {"ship": _threat_order_ship()} if p.has("ship") else _click_on(), true)
+
+
+# A waiting order keeps the ship and the round it was given to. A click, Q or E also keeps the plan, the aims, the pin and an
+# armed ram or ability. What an older order changes as the line plays is read again for those behind it, as if it had been so
+# at the press. When anything else changed it (a new pin, the next round), what was pressed on it is void (Astra on PR 4412).
 func _press_stands(p: Dictionary) -> bool:
+	if p.has("ship"):
+		return p["ship"] == _threat_order_ship() and p["round"] == int(V.get("round", 0))
 	return _turn_stands(p) if p.has("under") else _click_fits(p)
 
 
@@ -8208,6 +8281,9 @@ func _threat_done() -> void:
 	_threat_under_cover = false
 	if under_cover: LoadClock.note("opening_threat_prefetched", true)
 	_threat_busy = false
+	if _fill_reach():
+		_void_stale_presses()
+		_read_pressed_again()   # a Q or E over what is a blue hex now was pressed on that hex
 	if not _threat_inputs.is_empty():
 		_replay_threat_inputs.call_deferred(_gen)
 	var idle := _threat_idle()
@@ -8256,11 +8332,11 @@ func _ptr_refresh() -> void:
 
 # what a click acts on, as it stands now
 func _click_on() -> Dictionary:
-	return {"v": int(api.version), "plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect, "aim_count": aims.size(), "mode": mode, "wing": wing_sel}
+	return {"v": int(api.version), "sel": sel, "plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect, "aim_count": aims.size(), "mode": mode, "wing": wing_sel}
 
 
 func _click_fits(q: Dictionary) -> bool:
-	if q.is_empty() or _stale(int(q["gen"])) or str(q["sel"]) != sel:
+	if q.is_empty() or _stale(int(q["gen"])):
 		return false
 	var now := _click_on()
 	return now.keys().all(func(k: String) -> bool: return q[k] == now[k])
@@ -8556,8 +8632,13 @@ func _exit_targeting_mode() -> void:
 
 
 func _can_rmb_cancel() -> bool:
-	return not _cinematic_mode and (_sync_input_state() != InputState.IDLE or _pinned_uid != "" or _hud_is_target_pinned() \
-		or armed >= 0 or inspect != "" or cmd_armed_t > -8.0)
+	return not _cinematic_mode and _can_cancel()
+
+
+# There is something to take back, on the screen or still waiting.
+func _can_cancel() -> bool:
+	return _cancellable_waits() or _sync_input_state() != InputState.IDLE or _pinned_uid != "" or _hud_is_target_pinned() \
+		or armed >= 0 or inspect != "" or cmd_armed_t > -8.0
 
 
 func _clear_board_hover() -> void:
@@ -8768,7 +8849,7 @@ func _on_smart_space() -> void:
 		_cinematic_note()   # as for any order key, whatever is armed or being aimed (issue 4407)
 		return
 	var state := _sync_input_state()
-	if state == InputState.MODE_TARGETING and mode != "ram" and not busy and api.phase == "player":
+	if state == InputState.MODE_TARGETING and mode != "ram" and not busy and api.phase == "player" and not _inputs_waiting():
 		_blocked_by_open_plan()   # a blast, a jump or a wing order still needs its hex or ship: say so
 	elif busy or api.phase == "enemy" or state != InputState.IDLE or armed >= 0 or _command_armed() or not _threat_inputs.is_empty():
 		_on_battle_action(&"vs_confirm")
@@ -8811,7 +8892,12 @@ static func ask_option_index(e: InputEventKey) -> int:
 
 
 # Esc, quick right-click and Cancel cleanly drop targeting modes or open plans (no invisible armed fire left behind).
+# When there is anything to take back, on the screen or still waiting, the whole waiting line goes first, so that nothing in it
+# can act on what the player does next. When there is nothing, Esc opens the menu and the line waits behind it.
 func _cancel_step(why: String) -> void:
+	var waits := why != "click" and _cancellable_waits()
+	if why != "click" and _can_cancel():
+		_clear_queued_inputs("cancel")
 	cmd_armed_t = -9.0
 	if mode != "":
 		mode = ""
@@ -8829,6 +8915,8 @@ func _cancel_step(why: String) -> void:
 		armed = -1
 	elif inspect != "" and why in ["esc", "rmb"]:
 		inspect = ""
+	elif waits:
+		pass   # the line was all there was to take back
 	elif why == "esc":
 		_open_menu()
 		return
@@ -8876,9 +8964,7 @@ func _on_battle_action(action: StringName, turn = null) -> void:
 			handed_t = Time.get_ticks_msec() / 1000.0   # issue 4320: a double tap on the confirm never ends the next ship
 		if turn == null and action in [&"vs_turn_left", &"vs_turn_right"]:
 			turn = _turn_press()
-		if _queue_threat_input(_on_battle_action.bind(action, turn)):
-			if turn != null:
-				_pressed.append(turn)
+		if _queue_threat_input(_on_battle_action.bind(action, turn), true, {} if turn == null else turn):
 			return
 	elif _inputs_waiting() and (action == &"vs_command" or action in KeyBindings.WEAPON_ACTIONS) and _queue_threat_input(_on_battle_action.bind(action)):
 		return
@@ -9060,7 +9146,7 @@ func _blue_hex(at: Vector2i) -> String:
 	return k if reach_alt.has(k) and k != _own_hex() else ""
 
 
-var _turn_cut := 0   # goes up when the player cancels the plan or picks a ship: a Q or E still waiting from before is void
+var _turn_cut := 0   # goes up with every cancel and ship switch (_clear_queued_inputs): a Q or E pressed before one is void
 
 
 func _turn_stands(turn: Dictionary) -> bool:
@@ -9471,10 +9557,10 @@ func _on_click() -> void:
 		# (issues 1433, 3934). A double click on one hex counts once.
 		var has_cancel := plan != null or target != "" or not aims.is_empty() \
 			or _pinned_uid != "" or _hud_is_target_pinned() or inspect != "" or mode != "" or wing_sel != ""
-		var twice: bool = not _click_q.is_empty() and _click_q["hex"] == hover and not _threat_inputs.is_empty() \
+		var twice: bool = _click_fits(_click_q) and _click_q["hex"] == hover and not _threat_inputs.is_empty() \
 			and _threat_inputs.back().get_method() == &"_click_replay"
 		if not twice and (hover.x != 99999 or has_cancel or _inputs_waiting()):
-			_click_q = {"hex": hover, "gen": _gen, "sel": sel}
+			_click_q = {"hex": hover, "gen": _gen}
 			_click_q.merge(_click_on())
 			_pressed.append(_click_q)
 			_threat_inputs.append(_click_replay.bind(_click_q))
@@ -9632,6 +9718,7 @@ func _on_click() -> void:
 func _close_pin_only() -> bool:
 	if _pinned_uid == "" and not _hud_is_target_pinned():
 		return false
+	_clear_queued_inputs("cancel")
 	var was := _pinned_uid if _pinned_uid != "" else _hud_pinned_target_id()
 	_pinned_uid = ""
 	if inspect == was:
@@ -9847,7 +9934,7 @@ func _cancel(why: String) -> void:
 	if plan != null or target != "" or not aims.is_empty():
 		plog.note("cancels")
 	if why != "click":
-		_turn_cut += 1   # a click that cancels waits its turn in the line, so a Q or E pressed after it still counts
+		_clear_queued_inputs("cancel")   # a click that cancels has its own place in the line, so what was given after it still counts
 	if mode == "ram":
 		mode = ""
 	cmd_armed_t = -9.0
@@ -10698,9 +10785,7 @@ func _on_action(name: String, arg) -> void:
 		"rotl", "rotr":
 			var turn := _turn_press()
 			var d := -1 if name == "rotl" else 1
-			if _queue_threat_input(_rotate.bind(d, turn)):
-				_pressed.append(turn)
-			else:
+			if not _queue_threat_input(_rotate.bind(d, turn), true, turn):
 				_rotate(d, turn)
 		"threat":
 			threat_on = not threat_on
@@ -11253,8 +11338,7 @@ func _refresh_ui() -> void:
 	_sync_ask()
 	if sel != "" and (not VU.has(sel) or VU[sel]["dead"]):
 		sel = ""
-	if sel != "" and reach_map.is_empty() and _can_act() and _usable(_sel_unit()):
-		_update_reach()
+	_fill_reach()
 	if not _can_act():
 		reach_map.clear()
 	var pend := _player_pending()

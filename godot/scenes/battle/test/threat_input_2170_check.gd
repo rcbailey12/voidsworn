@@ -16,6 +16,13 @@ class TestBattle extends Battle:
 	var hovers := 0
 	var turned_before := false   # a waiting turn had played by the time the last command went out
 	var real_ui := false
+	var sent_by := ""   # the ship the last command went out for
+	var menus := 0
+	var blast := Vector2i.ZERO   # a blue hex the ability reaches
+
+	func _open_menu(row := -1) -> void:
+		menus += 1
+		super._open_menu(row)
 
 	func _ready() -> void:
 		set_process(false)
@@ -39,6 +46,7 @@ class TestBattle extends Battle:
 
 	func _cmd(f: Callable) -> bool:
 		commands += 1
+		sent_by = sel
 		turned_before = not hover_pick.is_empty()
 		if run_rules:
 			return super._cmd(f)
@@ -230,6 +238,13 @@ func _run() -> void:
 	await _check_double_click()
 	for line: Array in SAME_LINES:
 		await _check_same_as_no_wait(line[0], line[1], line[2], line[3])
+	for line: Array in CANCEL_LINES:
+		await _check_same_as_no_wait(line[0], line[1], line[2], line[3], line[4])
+	await _check_cancel_drops_a_ship_pick()
+	await _check_ship_picked_behind_worker()
+	for cancel: String in ["Esc", "another ship"]:
+		await _check_auto_end_after_cancel(cancel)
+	_check_retire_empties_the_line()
 	if failures == 0:
 		print("PASS: threat inputs wait for playback, modals and Cinematic view, stop at handoff, and respect rules halt")
 	quit(1 if failures else 0)
@@ -334,12 +349,14 @@ func _check_rules_halt() -> void:
 		return
 	b._threat_busy = true
 	b._on_key(KEY_B)
+	b._on_key(KEY_E)
 	b._threat_busy = false
 	b.api.phase = "halted"
 	b.api.halted = "threat check halt"
 	b._process(0.0)
 	_check(b._rules_halt_shown and is_instance_valid(b.hud.menu) and b.commands == 0,
 		"the frame loop shows a rules halt before replaying any orders")
+	_check(b._threat_inputs.is_empty() and b._pressed.is_empty(), "a rules halt leaves nothing waiting (%d, %d)" % [b._threat_inputs.size(), b._pressed.size()])
 	_free_battle(b)
 
 
@@ -642,7 +659,7 @@ func _check_cancelled_turn(key: int, planned: String) -> void:
 		if wait == "Cinematic view":
 			b._on_key(KEY_U)
 		if gate != null:
-			_check(b._threat_inputs.size() == 1 and b.plan == null, "%s, %s: the plan is gone while the press waits" % [name, wait])
+			_check(b._threat_inputs.is_empty() and b.plan == null, "%s, %s: the plan and the press that waited are gone at once" % [name, wait])
 			await _release_threat_worker(b, gate)
 		if wait == "Cinematic view":
 			b._on_key(KEY_U)
@@ -1010,8 +1027,7 @@ func _check_click_after_ram(route: String, on_target: bool, turn_first: bool) ->
 		_free_battle(b)
 
 
-# Esc lets the armed ram go, and the click waiting on it goes too. The X that waited arms the ram again, but that does not
-# bring the click back.
+# Esc lets the armed ram go, and the X and the click that waited go with it. None of them plays after it.
 func _check_click_void_for_good() -> void:
 	var b := _ram_battle()
 	if b == null:
@@ -1025,7 +1041,7 @@ func _check_click_void_for_good() -> void:
 	b._on_key(KEY_ESCAPE)
 	await _release_threat_worker(b, gate)
 	await _settle(b)
-	_check(b.commands == 0 and b.mode == "ram" and b._click_q.is_empty() and b._threat_inputs.is_empty(), "Esc on an armed ram: the click that waited on it is void (%d commands)" % b.commands)
+	_check(b.commands == 0 and b.mode == "" and b._click_q.is_empty() and b._threat_inputs.is_empty(), "Esc on an armed ram: what waited goes with it (%d commands, mode '%s')" % [b.commands, b.mode])
 	_free_battle(b)
 
 
@@ -1061,22 +1077,69 @@ const SAME_LINES := [
 ]
 
 
-func _check_same_as_no_wait(name: String, before: Array, line: Array, end: Array) -> void:
+# Esc, the right button, the Cancel button or another ship while orders wait: none of them may act on what comes after (Astra
+# and Neon on PR 4412). "|" is where the worker finishes, with its line not played yet. The end has the pinned enemy too. The
+# battle is the one with a blue hex in front ("hex"), the one with real skills ("blast"), or the one with a ram ("ram").
+const CANCEL_LINES := [
+	["a move planned, X, Esc, a click on the enemy", ["click ahead"], ["X", "Esc", "|", "click enemy"], [[3, 6, 0], "", 0, "x07"], "ram"],
+	["a move planned, the Ram button, Esc, a click on the enemy", ["click ahead"], ["ram", "Esc", "|", "click enemy"], [[3, 6, 0], "", 0, "x07"], "ram"],
+	["an enemy pinned, X, Esc, a click on it", ["click enemy"], ["X", "Esc", "|", "click enemy"], [[3, 6, 0], "", 0, "x07"], "ram"],
+	["an enemy pinned, the Ram button, the right button, a click on it", ["click enemy"], ["ram", "right", "|", "click enemy"], [[3, 6, 0], "", 0, "x07"], "ram"],
+	["X, Esc with nothing else open, a click on the enemy", [], ["X", "Esc", "|", "click enemy"], [[3, 6, 0], "", 0, "x07"], "ram"],
+	["X, another ship and back, a click on the enemy", [], ["X", "pick x05", "pick x04", "|", "click enemy"], [[3, 6, 0], "", 0, "x07"], "ram"],
+	["a move planned, the ability, Esc, a click on a hex it reaches", ["click hex"], ["ability", "Esc", "|", "click blast"], [[5, 11, 0], "blast", 0, ""], "blast"],
+	["the ability, another ship and back, a click on a hex it reaches", [], ["ability", "pick x05", "pick x04", "|", "click blast"], [[5, 11, 0], "blast", 0, ""], "blast"],
+	["a click, Esc, the same click", ["click other"], ["click hex", "Esc", "|", "click hex"], [[5, 11, 0], "6,11", 0, ""], "hex"],
+	["a click, the right button, the same click", ["click other"], ["click hex", "right", "|", "click hex"], [[5, 11, 0], "6,11", 0, ""], "hex"],
+	["a click, Cancel, the same click", ["click other"], ["click hex", "cancel", "|", "click hex"], [[5, 11, 0], "6,11", 0, ""], "hex"],
+	["a click, another ship and back, the same click", ["click other"], ["click hex", "pick x05", "pick x04", "|", "click hex"], [[5, 11, 0], "6,11", 0, ""], "hex"],
+	["a click, Esc, U twice, the same click", ["click other"], ["click hex", "Esc", "|", "U twice", "click hex"], [[5, 11, 0], "6,11", 0, ""], "hex"],
+	["a click, Esc, the same click, E off the hexes, Enter", ["click other"], ["click hex", "Esc", "|", "click hex", "point off", "E", "Enter"], [[6, 11, 1], "", 1, ""], "hex"],
+	["a click, the right button, Enter", [], ["click hex", "right", "|", "Enter"], [[5, 11, 0], "", 0, ""], "hex"],
+	["the ability let go, a click, Space", ["ability"], ["click enemy", "|", "click hex", "Space"], [[6, 11, 0], "", 1, ""], "hex"],
+	["the ability let go, a click, Enter", ["ability"], ["click enemy", "|", "click hex", "Enter"], [[6, 11, 0], "", 1, ""], "hex"],
+	["an enemy pinned but not aimed at, E, Esc, Enter", ["click far"], ["E", "Esc", "|", "Enter"], [[5, 11, 0], "", 0, ""], "hex"],
+	["an enemy pinned but not aimed at, the turn button, the right button, Enter", ["click far"], ["turn button", "right", "|", "Enter"], [[5, 11, 0], "", 0, ""], "hex"],
+	["a turn in place, then Cancel in Cinematic view, Enter once the deck is back", ["point off"], ["E", "view", "cancel", "view", "|", "Enter"], [[5, 11, 0], "", 0, ""], "hex"],
+]
+
+
+func _check_same_as_no_wait(name: String, before: Array, line: Array, end: Array, battle := "") -> void:
 	var want := {}
 	for wait: String in ["no wait", "a busy worker", "a finished worker", "U twice"]:
-		var b := _preview_battle()
+		var b := _ram_battle() if battle == "ram" else _preview_battle()
 		if b == null:
 			return
-		b._sel_unit()["ab"] = "nova"
-		b.VU["x05"]["squadron"] = true
+		b.real_select = battle != ""
+		if battle == "blast":
+			b.real_ui = true
+			b.api.unit("x04")["ab"] = "nova"
+			b.api.unit("x04")["abCd"] = 0
+			b._sync(b.api.view())
+			for h in b._ui("x04").get("ability", {}).get("hexes", []):
+				b.blast = Vector2i(int(h["q"]), int(h["r"]))
+				if b.blast != TURN_HEX and b.reach_map.has(b.board.key(b.blast.x, b.blast.y)):
+					break
+			_check(b.reach_map.has(b.board.key(b.blast.x, b.blast.y)), "blast fixture: the ability reaches a blue hex (%s)" % b.blast)
+		elif battle != "ram":
+			b._sel_unit()["ab"] = "nova"
+			b.VU["x05"]["squadron"] = battle == ""
+			if battle == "hex":
+				b.VU["x08"]["q"] = 17   # no gun reaches it and no burn does: a click there pins it and aims at nothing
+				b.VU["x08"]["r"] = 5
+				b.api.unit("x08")["q"] = 17
+				b.api.unit("x08")["r"] = 5
 		for step: String in before:
 			_give(b, step)
+		_check("click far" not in before or (b._pinned_uid == "x08" and b.target == "" and b.aims.is_empty()), "%s: the fixture pins x08 and aims at nothing (%s, '%s')" % [name, b._pinned_uid, b.target])
+		var hull := int(b.api.unit("x07")["hp"])
 		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		var done := line.find("|") if "|" in line else 1   # how much is given before the worker finishes
 		for i in line.size():
-			_give(b, line[i])
-			if i == 0 and wait == "a finished worker":
+			if i == done and wait == "a finished worker":
 				_finish_threat_worker(b, gate)
 				b._worker_owns_rules()
+			_give(b, line[i])
 		if wait == "U twice":
 			b._on_key(KEY_U)
 			b._on_key(KEY_U)
@@ -1084,20 +1147,120 @@ func _check_same_as_no_wait(name: String, before: Array, line: Array, end: Array
 			await _release_threat_worker(b, gate)
 		await _settle(b)
 		var got := _turn_result(b)
-		got.merge({"target": b.target, "aims": b.aims, "mode": b.mode, "wing": b.wing_sel, "pinned": b._pinned_uid, "steps": b.plan_steps.size()})
+		got.merge({"target": b.target, "aims": b.aims, "mode": b.mode, "wing": b.wing_sel, "pinned": b._pinned_uid, "steps": b.plan_steps.size(), "up": b.sel, "menus": b.menus})
 		if gate == null:
 			want = got
-			_check([got["ship"], got["plan"], got["commands"]] == end, "%s, no wait: %s, not %s" % [name, [got["ship"], got["plan"], got["commands"]], end])
+			var is_end := [got["ship"], got["plan"], got["commands"], got["pinned"]].slice(0, end.size())
+			_check(is_end == end.map(func(v): return b.board.key(b.blast.x, b.blast.y) if v is String and v == "blast" else v), "%s, no wait: %s, not %s" % [name, is_end, end])
+		_check(end.size() < 4 or int(b.api.unit("x07")["hp"]) == hull and b.menus == 0, "%s, %s: nobody is hit and no menu opens" % [name, wait])
 		_check(got == want and b._threat_inputs.is_empty() and b._click_q.is_empty(), "%s, %s: ends as it does with no wait (%s, not %s)" % [name, wait, got, want])
 		_free_battle(b)
+
+
+# A click on another of your ships that still waits when Esc comes is taken back like any other: the ship on the screen stays
+# up, and the order after it is that ship's.
+func _check_cancel_drops_a_ship_pick() -> void:
+	for wait: String in ["a busy worker", "a finished worker"]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		b.real_select = true
+		var gate := _hold_threat_worker(b)
+		_give(b, "click wing")
+		_check(b.sel == "x04" and b._threat_inputs.size() == 1, "a ship clicked, then Esc: the click waits")
+		b._on_key(KEY_ESCAPE)
+		_check(b._threat_inputs.is_empty() and b._pressed.is_empty() and b._click_q.is_empty() and b.menus == 0, "a ship clicked, then Esc: the click is gone, and no menu opens")
+		if wait == "a finished worker":
+			_finish_threat_worker(b, gate)
+			b._worker_owns_rules()
+		b._on_key(KEY_B)
+		if wait == "a busy worker":
+			await _release_threat_worker(b, gate)
+		_check(b.commands == 1 and b.sent_by == "x04", "a ship clicked, then Esc, then B, %s: the ship on the screen braces (%d commands, %s)" % [wait, b.commands, b.sent_by])
+		_free_battle(b)
+
+
+# A ship picked while the worker runs has its hexes as soon as the worker is done, so E and a click on one of them do what they
+# do with no wait.
+func _check_ship_picked_behind_worker() -> void:
+	var want := []
+	for wait: String in ["no wait", "a busy worker", "a finished worker"]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		b.real_select = true
+		b.select("x05")
+		var to := Vector2i.ZERO
+		for at: String in b.reach_map:
+			if at != b._own_hex() and (b.reach_alt[at] as Array).size() > 2:
+				to = Vector2i(int(b.reach_map[at]["q"]), int(b.reach_map[at]["r"]))
+				break
+		b.select("x04")
+		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		b._on_action("pick", "x05")
+		if wait == "a finished worker":
+			_finish_threat_worker(b, gate)
+			b._worker_owns_rules()
+		b.hover = to
+		b._on_key(KEY_E)
+		b._on_click()
+		if wait == "a busy worker":
+			await _release_threat_worker(b, gate)
+		await _settle(b)
+		var got := [b.sel, b.plan_k, -1 if b.plan == null else int(b.plan["f"]), b.plan != null and b.plan.has("rot")]
+		if gate == null:
+			want = got
+		_check(got == want and got[0] == "x05" and got[1] == b.board.key(to.x, to.y) and not got[3], "another ship picked, then E and a click on its hex, %s: %s, not %s" % [wait, got, want])
+		_free_battle(b)
+
+
+# A ship that ends by itself does so through a cancel: that was no order of the player's, and dropping it would hold the ship.
+func _check_auto_end_after_cancel(cancel: String) -> void:
+	var b := _battle()
+	if b == null:
+		return
+	b._rotate(1)
+	var gate := _hold_threat_worker(b)
+	b._on_key(KEY_B)
+	b.exhausted = true
+	b.VU[b.sel]["active"] = true
+	b._auto_end(b.sel)
+	await create_timer(0.9).timeout
+	_check(b._threat_inputs.size() == 2 and b.ending, "%s before an automatic end: a brace and the end wait" % cancel)
+	if cancel == "Esc":
+		b._on_key(KEY_ESCAPE)
+	else:
+		b.real_select = true
+		b.select(str(b.api.R.alive("player")[0]["id"]))
+	_check(b._threat_inputs.size() == 1 and b._pressed.is_empty() and b.ending and b.plan == null, "%s before an automatic end: only the end still waits (%d)" % [cancel, b._threat_inputs.size()])
+	await _release_threat_worker(b, gate)
+	_check(not b.ending and b.commands == 1 and b._threat_inputs.is_empty(), "%s before an automatic end: the ship still ends, once (%d commands)" % [cancel, b.commands])
+	_free_battle(b)
+
+
+func _check_retire_empties_the_line() -> void:
+	var b := _battle()
+	if b == null:
+		return
+	b._threat_busy = true
+	b._on_key(KEY_E)
+	b.hover = TURN_HEX
+	b._threat_busy = false
+	b._on_click()
+	_check(b._threat_inputs.size() == 2 and not b._pressed.is_empty(), "leaving the battle: a turn and a click wait")
+	b._retire()
+	_check(b._threat_inputs.is_empty() and b._pressed.is_empty() and b._click_q.is_empty(), "leaving the battle leaves nothing waiting (%d, %d)" % [b._threat_inputs.size(), b._pressed.size()])
+	_free_battle(b)
 
 
 func _give(b: TestBattle, step: String) -> void:
 	var to := TURN_HEX
 	match step.get_slice(" ", 1):
 		"off": to = Vector2i(99999, 99999)
-		"enemy", "wing":
-			var u: Dictionary = b.VU["x07" if step.ends_with("enemy") else "x05"]
+		"ahead": to = RAM_OFF
+		"blast": to = b.blast
+		"enemy", "wing", "far":
+			var u: Dictionary = b.VU[{"enemy": "x07", "wing": "x05", "far": "x08"}[step.get_slice(" ", 1)]]
 			to = Vector2i(int(u["q"]), int(u["r"]))
 		"other":
 			for at: String in b.reach_map:
@@ -1110,7 +1273,19 @@ func _give(b: TestBattle, step: String) -> void:
 			b._on_click()
 		"point": b.hover = to
 		"turn": b._on_action("rotr", null)
-		"ability": b._on_action("ability", null)
+		"ability", "ram", "cancel": b._on_action(step, null)
+		"pick": b._on_action("pick", step.get_slice(" ", 1))
+		"right":
+			for pressed: bool in [true, false]:
+				var e := InputEventMouseButton.new()
+				e.button_index = MOUSE_BUTTON_RIGHT
+				e.pressed = pressed
+				b._input(e)
+		"view": b._on_key(KEY_U)
+		"U":
+			b._on_key(KEY_U)
+			b._on_key(KEY_U)
+		"Space": b._on_key(KEY_SPACE)
 		"X": b._on_key(KEY_X)
 		"E": b._on_key(KEY_E)
 		"Enter": b._on_key(KEY_ENTER)
