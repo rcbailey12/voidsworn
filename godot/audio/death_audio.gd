@@ -7,6 +7,8 @@ extends Node
 # cues.json plays that faction's own sound (Chorus wet and breathing, Glasswright glass and tone) instead of steel.
 # A Chorus hull's skin tears just before it ruptures, not at a fixed .4 s. Issue 1385: the bed and the sub-drop carry
 # the faction too (no variants yet; a later faction sound lands in cues.json alone).
+# Issue 4489: the bed carries the death's tag and outlasts its picture, so a finished big death stays in `deaths` with a
+# null ship (battle.gd then sees nothing pending) until its hull rises, which stops the bed, or is retired for good.
 var sfx: Node
 var fx: Node
 var deaths: Array = []
@@ -51,7 +53,7 @@ func watch(id: String, pos: Vector3) -> void:
 		if span <= 0.0:
 			span = 3.0 if str(ship.faction) == "chorus" else (16.0 if capital else 10.0)
 		d.capital = capital
-		sfx.death_bed(span, pos, fac)
+		sfx.death_bed(span, pos, fac, d.tag)
 	else:
 		sfx.play("death_run", {"pos": pos, "tag": d.tag, "variant": fac})
 	deaths.append(d)
@@ -72,6 +74,13 @@ func _process(_delta: float) -> void:
 	sfx.death_beat(float(fx.get("_death_slow_left")) > 0.0)
 	for d in deaths.duplicate():
 		var ship = d.ship
+		if ship == null:
+			var hull = fx.ships.get(d.hull.id)
+			if hull != d.hull:
+				if hull != null:
+					sfx.stop_tag(d.tag)
+				deaths.erase(d)
+			continue
 		if fx.ships.get(ship.id) != ship or not is_instance_valid(ship.root):
 			sfx.stop_tag(d.tag)
 			deaths.erase(d)
@@ -89,7 +98,8 @@ func _process(_delta: float) -> void:
 			d.core = d.split + float(d.core_delay)
 			d.quiet_at = d.core + 0.9
 			d.cleanup = d.split + 2.6
-			sfx.stop_tag(d.tag)
+			if not ship.death_big:
+				sfx.stop_tag(d.tag)   # the run ends at the burst; a big hull's bed plays on through it
 			var burst := "boom_m" if ship.get("death_tier") in ["destroyer", "cruiser"] else "boom_s"
 			sfx.play("boom_l" if ship.death_big else burst, {"pos": d.pos, "death": true, "variant": d.fac})
 			if not ship.death_big:
@@ -117,7 +127,9 @@ func _process(_delta: float) -> void:
 				d.quiet = true
 				sfx.quiet(QUIET_DB, QUIET_S)
 			if d.wreck and fx.now >= d.cleanup:
-				deaths.erase(d)
+				d.hull = ship
+				d.ship = null
+				d.bass = true   # the result sound never waits on a finished death
 
 
 func _exit_tree() -> void:
