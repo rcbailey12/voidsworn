@@ -1682,6 +1682,9 @@ func _paint_lanes() -> void:
 		L["mat"].set_shader_parameter("col", col); L["mat"].set_shader_parameter("px", w * kk)
 
 func _prefetch_fleet_scenes(C) -> void:
+	# Issue 4485: the headless renderer has no lock, so a worker's mesh load would race the map build (as in load_screen.gd).
+	if DisplayServer.get_name() == "headless":
+		return
 	if C == null or not (C.RUN is Dictionary) or not (C.RUN.get("fleet") is Array):
 		return
 	if not ResourceLoader.exists(SHIP_VIEW):

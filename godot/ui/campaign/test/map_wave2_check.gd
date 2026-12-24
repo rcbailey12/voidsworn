@@ -14,6 +14,7 @@ extends SceneTree
 # I  RULEBOOK 9.9: pointing at, focusing and leaving every stop and row changes no save byte, random number, uid or the
 #    unresolved Hunter;
 # S  17 px floor, 4.5:1 and no overlaps at 90, 100, 110, 120 and 130 percent UI scale at 1080p.
+# G  issue 4485: arriving at a stop headless starts no threaded hull load, even with the fleet's hull installed.
 #   godot --headless --path godot --script res://ui/campaign/test/map_wave2_check.gd
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const Campaign = preload("res://campaign/campaign.gd")
@@ -28,6 +29,8 @@ const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
 const SCALES := [0.9, 1.0, 1.1, 1.2, 1.3]
 const SCRATCH := "user://map_wave2_check.json"   # never the player's own map prefs
+const SV = preload("res://render/ship_view.gd")
+const STUB := "user://map_wave2_hull.tscn"
 
 var fails := 0
 var c
@@ -84,6 +87,7 @@ func _run() -> void:
 	await _r177()
 	await _scales()
 	await _hurt()
+	_headless_prefetch()
 	_finish()
 
 
@@ -747,6 +751,27 @@ func _scale_pass(scale: float, state: String) -> void:
 		_check(_overlaps(rows) == 0, tag + ": the route rows do not overlap")
 		if b != null: b.mouse_exited.emit()
 		await _frames(2)
+
+
+# ---------------------------------------------------------------- G: no threaded hull loads headless (issue 4485)
+func _headless_prefetch() -> void:
+	var node := Node3D.new()
+	var scene := PackedScene.new()
+	scene.pack(node)
+	node.free()
+	var saved := ResourceSaver.save(scene, STUB)
+	var tpl := str(c.RUN["fleet"][0]["tpl"])
+	var manifest = SV._manifest
+	SV._manifest = {"ships": {tpl: {"res": STUB}}}
+	_check(DisplayServer.get_name() == "headless" and saved == OK and SV.hull_path({"tpl": tpl}) == STUB, "G headless, with a stub hull installed for %s" % tpl)
+	ui.map3d._arrive(false)
+	_check(ui.map3d._prefetched_fleet_scenes.is_empty() and SV._prefetched_loads.is_empty(),
+		"G arriving headless starts no threaded hull load (%s, %s)" % [ui.map3d._prefetched_fleet_scenes, SV._prefetched_loads.keys()])
+	ui.map3d._settle_arrival()
+	ui.map3d._retire_fleet_prefetches()
+	SV.drain_build()
+	SV._manifest = manifest
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(STUB))
 
 
 func _write_pref() -> void:
