@@ -12,6 +12,7 @@ const path = require('path');
 const PS1 = path.join(__dirname, 'exe3055_ships_snapshot.ps1');
 const EXE_BAT = path.join(__dirname, 'OPUS3055_EXE.bat');
 const G2_BAT = path.join(__dirname, 'g2_export.bat');
+const ROOT = path.resolve(__dirname, '..', '..', '..');
 const PS = process.platform === 'win32'
   ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   : 'pwsh';
@@ -372,7 +373,48 @@ try {
   assert.strictEqual(rClean.status, 0, `cleanup failed: ${rClean.stdout}\n${rClean.stderr}`);
   assert(!fs.existsSync(snap), 'marked snapshot folder should be removed');
 
-  console.log('PASS: exe3055_ships_snapshot_selftest (8 cases)');
+  // 9. Issue 4440: detail passes only when an export project holds every tracked assets/ships/detail/*.png byte for byte.
+  const detail = (to, ...more) => {
+    const r = runPs(['-Action', 'detail', '-Destination', to, ...more]);
+    assert.ifError(r.error);
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  const trackedMaps = path.join(ROOT, 'godot', 'assets', 'ships', 'detail');
+  const project = path.join(work, 'export project', 'godot');
+  const copiedMaps = path.join(project, 'assets', 'ships', 'detail');
+  const copyMaps = () => fs.cpSync(trackedMaps, copiedMaps, { recursive: true });
+  copyMaps();
+  const maps = fs.readdirSync(trackedMaps, { recursive: true }).filter((f) => f.endsWith('.png'));
+  assert(maps.includes('chorus_grain.png') && maps.includes('voidsworn_n.png'), 'the tracked maps are where the game reads them');
+  const rSync = detail(project);
+  assert.strictEqual(rSync.status, 0, `matching maps must pass: ${rSync.out}`);
+  assert(rSync.out.includes(`in sync: ${maps.length} png`), `every map must be counted: ${rSync.out}`);
+
+  // Same size, one byte changed: only a content hash can see it.
+  const staleMap = path.join(copiedMaps, 'corsair_grain.png');
+  const mapBytes = fs.readFileSync(staleMap);
+  mapBytes[mapBytes.length >> 1] ^= 1;
+  fs.writeFileSync(staleMap, mapBytes);
+  const rStale = detail(project);
+  assert.notStrictEqual(rStale.status, 0, 'a stale map must fail');
+  assert(/corsair_grain\.png stale/.test(rStale.out), `the stale map must be named: ${rStale.out}`);
+  assert(!/chorus_grain\.png/.test(rStale.out), 'a matching map must not be named');
+
+  // Restored, then lost.
+  copyMaps();
+  assert.strictEqual(detail(project).status, 0, 'the restored map must pass');
+  fs.rmSync(path.join(copiedMaps, 'ithar_n.png'));
+  const rLost = detail(project);
+  assert(rLost.status !== 0 && /ithar_n\.png missing/.test(rLost.out), `a missing map must fail by name: ${rLost.out}`);
+
+  // Nothing to compare is a failure, never a pass.
+  const noMaps = path.join(work, 'no_maps');
+  fs.mkdirSync(noMaps);
+  assert.notStrictEqual(detail(project, '-RepoDetail', noMaps).status, 0, 'an empty repo folder must fail');
+  assert.notStrictEqual(detail(path.join(ROOT, 'godot')).status, 0, 'the checkout must not be compared with itself');
+  assert.notStrictEqual(detail(path.join(work, 'nowhere')).status, 0, 'a project without the folder must fail');
+
+  console.log('PASS: exe3055_ships_snapshot_selftest (9 cases)');
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }
