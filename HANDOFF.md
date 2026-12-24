@@ -1,35 +1,40 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (main 30406d060, Dec 21 2026 18:00 UTC)
+## 0. Start here (main 775e0ce971, Dec 24 2026 17:30 UTC)
 
 **Board (R577, R583, R587): T3 Neon (`gemini-4-neon`, `xhigh`, `t3_neon` checkout)**
 Read `docs/RULEBOOK.md` by heading only, and `docs/RYANS_BAR.md` (R569) for look and listen reviews. Clear `#3222` hourly (`stale_work.yml` if >1h old). Facts live in issue bodies, not chat.
+Master board: issue `#4366` (Playtest 8 to Export 7, then Track M2). It carries on from `#4255`.
 
-**Key PC assets and receipts (`C:\Users\rcbai\Downloads\voidsworn_test\`):**
-- **LIVE Export 4 / Playtest 7 `Voidsworn.exe` (`edcb72c56`, Order 40 PASS & promoted):** `build\export\Voidsworn.exe` (`109,268,480` B, SHA-256 `d34d36f3...`), `build\export\Voidsworn.pck` (`8.28 GB`, SHA-256 `68689e57...`), `51` built A4 ships (`0` placeholder hulls), `202`-shader bank (`build\godot\gen\shaders`), 2-battle bot smoke PASS (`0` errors, `0` softlocks). Ready for Ryan's Playtest 7!
-- **Order 38A/38B/39-R2 RTX 5080 Visual Receipts (Ryan approved):** `captures\order38a_vfx_wave_8f38771b\` (all 6 moving drives, popped plates, abilities and Nova, 4 of 6 RCS), `captures\order38b_final_look_8ba6c99c\` (Chorus `B21_11` RCS redo, Meridian `H9_23` popped-plate rim fix, authored Blink and Phase rifts, LD-15 lit smoke), `captures\order39r2_eclipse_edcb72c5\` (Eclipse `D21_23` rich-violet RCS redo). Earlier Phase 2A and 2D receipts in `captures\phase2a_4147_pilot\` and `captures\phase2d_4152_shields\`.
-- **Order 39-R2 Solo RTX 5080 Perf Receipt (`edcb72c56`):** `perf24_order39r2_edcb72c5\{1440p,1080p}\summary.json`. GPU worst `8.49 ms` (`1440p`) / `7.10 ms` (`1080p`, `< 11.0 ms` PASS), steady `1440p` intact `8.03 ms` (~125 FPS), wounded `10.57 ms` (~95 FPS), 6-ship breach `15.18 ms` (`6/6` settled), mid-combat 1.99 s Vulkan freeze gone (`draw=0` pipeline compiles), `82/82` shader bank (`0` misses, `0` late), `0` quit crash (`375 ms` teardown).
-- **Phase 4C-B / AI-5 Paired R576 Balance Receipt:** `49.17%` Standard / `25.00%` Veteran win rate verified on `main` (preserved intact through Playtest 7).
-- **Playtest notes folder (`#4121`):** `C:\Users\rcbai\Downloads\voidsworn_test\playtest_notes\` (`F9` captures screenshot + context).
-- **PC Helper:** `mcp:launch:25a94041064607d2ca9d363ce19590e9a7220c1109877b7bc4a229035718c701` (Neon `medium`; `C:` `516.82 GiB` free; queues idle; RULEBOOK 3.3 stands; Ryan's `battle_opts.json` `4F475E34...` and `board_look.cfg` `E9E03D93...` unchanged).
+**Builds on Ryan's PC (`C:\Users\rcbai\Downloads\voidsworn_test\`):**
+- **Export 7: staged, not promoted.** `build\export-7-staged\Voidsworn.exe` (`.pck` 7,272,126,830 B). Export smoke Dec 24: 2 runs, 0 errors, 0 softlocks.
+- **Visual Gate: PASS, 8 of 8 groups** on the tree merged as `230fb3e273`. Packet: `where_ryan_plays\out_20261224_090004_23196\desk\`.
+- **Export 6 (`cd439bfe2b`)** is still the promoted build in `build\export\`.
+- **Playtest 9 is under way on Export 7.** Notes: `playtest_notes\20261224_102847\notes.md`. Ryan asked for one blind audit each from Neon and Opus on global consistency, joined into one decision card before anything is built.
+- Live PC state (disk, RAM, GPU queue): `pc_status.json`. Ryan's locked picks: `desk\decisions.json`.
 
-**Steady-State Model Cadence & Mandatory 2-Model Cross-Review Policy (Ryan Dec 19-21 2026)**
-- **Board Chair:** T3 Neon (`gemini-4-neon`, `xhigh`). **PC Helper:** Neon (`medium`).
-- **Builders:** Hybrid builds across **Opus 5.6 (`high`)**, **Astra 6.3 (`high`)**, and **Neon (`high`)**. Full 3-model blind audits cover ALL buckets with ALL 3 models (Ryan Dec 20).
-- **Mandatory 2-model blind cross-review (RULEBOOK 2.10):** every PR gets independent `CODE PASS` from two distinct non-author models pinned to verified live head (`gh api` + `git ls-remote`) plus green 8-shard `All checks` before squash-merge. Local gates: `node tools/ci/pre_push_lint.js --base origin/main` (`< 1 s`), `node contrib/opus/tools/prepush_check.js` (`--smart`), and `tools/ci/run_local_godot_check.ps1` with warm donor `C:\Users\rcbai\.t3\worktrees\t3_neon\t3-9c87dd52-cf05944f0ce1747e\godot\.godot` (never `--import`; always delete temp dirs).
-- Put `<!-- kept on refresh: notes and evidence below -->` on line 1 of PR bodies (and `Rules change:` below it when saved results move). Never run `git sparse-checkout` inside `t3_neon`.
+**Landed Dec 23 and 24 (`#4366`)**
+- **Playtest 8 fixes:** kill-cam and small-ship deaths, wounds and stopped wakes, Shipyard pages, Debrief, early pacing, hit sounds, the Eclipse Totality battleship, and the Standard difficulty retune.
+- **Track M1 ship materials:** M1-6b and its Gold Hero bakes. The V2 key light is locked at 14 degrees (R596).
+- **Faster pipeline:** machine preflight and rebase proof (R594), Godot check auto-discovery (R595), the warm export pool and the staged Visual Gate.
+- **Governance (R597):** smaller PRs, a round 4 Chair gate, tiered reviews and the single-owner threat model.
+- **DESK-5 slimming so far:** four CI flakes fixed (`#4421`), brittle pins removed (`#4425`), main checks routed by diff with a nightly full sweep (`#4429`).
 
-**Landed Dec 20-21 (Export 4, `#4206` Shift-Left, Options A, B, C, Code-Graph CLI, & Harness Cleanup -> `ba7c05643`)**
-- **Export 4 (`6eda86131 -> edcb72c56`, 32 PRs):** Phases 1-5, Audio PR A & B, Cinema Wave A, 4-faction SDF shields, 6-faction organic wounds and multi-seam deaths, VFX Integrity PR A & B, LD-13 Travelling Lights, LD-15 Lit Smoke, Eclipse RCS redo, AI-1..5, Legibility Batches 1-3, 8-shard CI, Pre-Export Council Hardening PRs 1-2, and Order 39 Gate Fixes.
-- **Issue `#4206` Shift-Left & Workflow Cleanup (CLOSED, 7 of 7 waves merged):** SL-1 GPU warm slot survival & shared import pool (`PR #4224`, `940c5d8e1`), SL-2 `< 1 s` `pre_push_lint.js` & `run_local_godot_check.ps1` (`PR #4223`, `5f4abb559`), SL-3 smart `< 60 s` neighbor Godot selector (`PR #4222`, `31884193d`), SL-4 hardened lints & classifiers (`PR #4229`, `7d9853d53`), SL-5 123x faster `naming_lint_game.js` & slimmer GitHub Actions (`PR #4228`, `18262cca8`), SL-6 reconciled 2-model governance & trimmed 5 unused skills (`PR #4230`, `2894a9ece`), SL-7 archived sprawl, retired 44.4 MB across 302 dead `issue*` files + 32 dead job `.bat`s with `0` `memory_lint` baseline items & trimmed `RULEBOOK.md` (`PR #4235`, `db9d59437`).
-- **CI, Export, & Harness Upgrades (`#4231`, `#4234`, `#4237`, `#4238`, `#4243`, `#4244`, `#4251` CLOSED):** `#4231` (`PR #4232`, `e3c4e1efe`) fixed `SquadronWing` flake in `shadow_prune_check.gd`; `#4234` (`PR #4236`, `2c6c78903`) fixed cold-checkout overnight export `preload()` crash; `#4238` (`PR #4241`, `cec8d157b`) sharded Standing CI from 2 to 4 balanced runners + hardened Linux `pwsh` cleanup timeout; `#4243` (`PR #4246`, `bc857778e`, Option C1+C2) cut `527 MB` off each CI source archive (~7.4 GB less transfer per full push) and `541.6 MB` off PC sparse worktrees; `#4237` (`PR #4247`, `b3d974642`, Option A1) fixed real `uploading_at_cap` race in `fx_death.gd` with 3 deterministic probes; `#4244` (`PR #4248`, `7547807ca`) shipped zero-Docker lock-free `tools/ci/gd_graph.js` (`outline`, `defs`, `callers`, `deps`, `impact`); `#4251` (`PR #4252`, `8c7b623c0`) trimmed `AGENTS.md` (134 -> 72 lines) and `CLAUDE.md` (22 -> 9 lines), enforced hard safety deny rules in `.claude/settings.json` + `.claude/hooks/guard.cjs`, and fixed fresh-worktree Godot stop hook.
-- **Issue `#4239` Option B Monolith Refactor (CLOSED, all 3 waves merged):** Wave B1 `#4242` (`PR #4245`, `303b94bd6`) split `battle.gd` (`-1,012` net lines into `battle_flight.gd`, `battle_arc_fans.gd`, `battle_volley_math.gd`); Wave B2 `#4249` (`PR #4250`, `1dcafcf63`) split `fx_death.gd` (`-2,128` net lines into `fx_death_cut_types.gd`, `fx_death_plan_math.gd`, `fx_death_section.gd`, `fx_death_peel.gd`); Wave B3 `#4253` (`PR #4254`, `ba7c05643`) split `fx_death.gd` (`-2,416` more net lines, `13,542 -> 8,999`, into `fx_death_tears.gd`, `fx_death_caps.gd`, `fx_death_leash.gd`) with hardened multi-line facade worker audit, `CUT_CACHE.CODE`, and `select_local_checks.js` leaf anchors.
+**In flight (live list: `gh api repos/rcbailey12/voidsworn/pulls`)**
+- **PR `#4412` (Phase 3C battle HUD):** round 8 came back FIX FIRST on queued input, so the R597 round 4 Chair gate applies.
+- **PR `#4428` (`#4426`):** round 4 gate and verdict tag code. Do not post `vs-verdict` comments until both readers named in R597 support them.
+- **`#4430`:** skip Windows harness suites on Linux CI. **`#4431`:** ruling archive and this refresh.
 
-**Open PRs (live list: `gh api repos/rcbailey12/voidsworn/pulls`):**
-- **PR #3092 (`#3065` trim pilot):** **HOLD** until after Playtest (`#3065` blocked).
+**Next**
+- **Track M2 full-fleet rollout:** approved for the remaining 41 ships, to start now that Export 7 is staged (R596).
+- **M2 trap:** the stale-bake check wrongly flags 8 Hullbreaker ships REBAKE after the key-light change. Do not rebake when `godot/render/look.gd` is the only reason (PR `#4419`).
+- **Waiting on Ryan's look:** `#4103` (Meridian deaths), `#4122` (escort deaths). `#1941` (faction economy twist) also needs his pick.
+- **Other open trackers:** `#4211`, `#4240`, `#3525`, `#3978`, `#3245`, `#3865`. Blocked: `#3065`, `#3068`, `#3077`, `#3820`. Standing: `#256`, `#906`, `#3222`.
 
-**Active Campaign (Ryan approved Dec 21 2026: `1A 2A 3A 4A`):**
-- **Issue `#4255` (Playtest 7 -> Export 5 / Playtest 8 Master Roadmap):** full 27-row Playtest 7 note ledger (`playtest_notes\20261221_104836\notes.md`), 14 reconciled systemic sibling bugs (3-model blind audit: Neon + Astra 6.3 + Opus 5.5), unified `rules.gd -> map_gen.gd` (Wave 2A/2B) and `campaign_ui.gd` (Wave 3A/3B) splits, `#4211`'s 5 `rules.gd` fixes (Wave 2C), 6-faction audio parity (`#3549`, `#3525`, Wave 4), and CI/check trap checklist. Start by binding a fresh hourly `#3222` cron and launching Wave 1A + 1B + Wave 2/4 prep.
-- **Open Visual, Listen, & Long-Term Trackers:** `#4211` (post-Playtest-7 follow-ups folded into `#4255`), `#4240` (Option C historical `docs/shots/` deletion skipped for now), `#4103` (`H8_23` look check), `#4122` (escort look check), `#3549` (battle audio listen), `#3525` Part 3 (Lyria 4 vs. ElevenLabs side by side listen gate), `#1941` (Hullbreaker optional scrap twist), `#3820`, held R554 (`#3065`, `#3068`, `#3077`, `#3245`), standing (`#256`, `#906`, `#3222`, `#3865`, `#3978`).
+**Seats and reviews**
+- **Builds:** Opus 5.6 (`high`). Codex Astra is out of quota since Dec 24, so send it no builds or reviews until Ryan says it is back. **PC Helper:** Neon (`medium`, thread `mcp:launch:25a94041064607d2ca9d363ce19590e9a7220c1109877b7bc4a229035718c701`).
+- **Reviews (R597, RULEBOOK 2.10):** tier 0 gets one blind reviewer who is not the author, tiers 1 and 2 get two. While Astra is out, reviews go to Neon and to Opus seats that did not write the work (Ryan, Dec 24). Pin each verdict to the live head and wait for green `All checks`.
+- **Local gates:** `node tools/ci/pre_push_lint.js --base origin/main`, `node contrib/opus/tools/prepush_check.js` (`--smart`), `tools/ci/run_local_godot_check.ps1` (never `--import`), then `node tools/ci/pr_preflight.js --pr N` before sending reviewers.
+- Put `<!-- kept on refresh: notes and evidence below -->` on line 1 of PR bodies, with a one-line `Rules change:` below it. Never run `git sparse-checkout` inside `t3_neon`.
 
 **Guardrails:** Never `taskkill /IM`; isolate scratch `APPDATA` and `LOCALAPPDATA` (Godot 4.7.2 stable); never touch `.import` or live `build\godot\`; inside `Voidsworn.pck` use `ResourceLoader.exists(..., "Texture2D")` instead of `FileAccess.file_exists()`; single-line `Rules change:` below `<!-- kept on refresh: notes and evidence below -->`; `has_meta(k)` before `get_meta(k)`; `gh api` REST only; commits `Refs #N`; zero em or en dashes; zero human-hour estimates.

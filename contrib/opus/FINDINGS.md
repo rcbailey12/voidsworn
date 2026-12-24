@@ -7,6 +7,10 @@ Owner: Opus. Started Oct 24 2026 at main d5d0227 (game code unchanged since Oct 
 Look up a ruling by filename in [findings/](findings/), for example [R214.md](findings/R214.md).
 For the full table, run `node contrib/opus/tools/board_logs.js FINDINGS.md` from the repo root.
 
+**Archived rulings (issue 4431, Dec 24 2026):** 174 old rulings that no live entry document, rule file or playbook cites
+moved word for word to [findings_archive/](findings_archive/). Look there for an id missing from `findings/`; some tool comments and ship notes still name them. The table view leaves them out.
+They are history: `docs/RULEBOOK.md` holds the rules in force. To cite one in a live document again, move its file back first.
+
 Historical verification statuses at the recorded commit
 - Every new claim from Rey (Muse), DeepSeek, Qwen or Gemini enters as UNVERIFIED and is checked before anything is built on it.
 - A fix updates its row in the same commit.
@@ -24,7 +28,7 @@ Historical verification statuses at the recorded commit
 - DECIDED: a ruling or technical call settles it.
 - INFO: a fact to keep in mind.
 
-**Archive (issue 1661, Nov 30 2026):** R001 to R400 rows no open job, plan or live doc cites were moved word for word to `docs/archive/findings_r001_r400.md`; a ruling id missing here is there.
+**Archive (issue 1661, Nov 30 2026):** R001 to R400 rows no open job, plan or live doc cites were moved word for word to `docs/archive/findings_r001_r400.md`. Eight more moved to `docs/archive/findings/` on Dec 21 2026 (issue 4233). Look there for an id that is in neither folder above.
 
 ## Decisions taken Oct 24 (Ryan)
 
