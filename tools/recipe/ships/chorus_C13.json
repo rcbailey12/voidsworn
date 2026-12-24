@@ -12,6 +12,7 @@
  "hull": "sheet_hull",
  "tune": "",
  "bake": "stack",
+ "atlas": 2,
  "chorus_look": "grown",
  "surface_detail": true,
  "cell": "C13",

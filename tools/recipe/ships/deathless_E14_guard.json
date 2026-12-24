@@ -10,6 +10,7 @@
  "concept_camera": "docs/ship_pipeline/build_sheets/deathless_E14/concept_camera.json",
  "hull": "sheet_hull",
  "bake": "stack",
+ "atlas": 2,
  "cell": "E14_guard",
  "parts": [],
  "notes": "Variant parts, seams, points and length come from the E14 sheet through variants.build. Separate export folder: d_jackal_h. The base D20_23 is unchanged."
