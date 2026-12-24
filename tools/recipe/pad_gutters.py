@@ -29,6 +29,7 @@
 # a .json file outside the ship folders and the output folder.
 # exit 0: clean, or written; 1: gutters need padding, or a ship in the fleet could not be read; 2: bad input or arguments.
 import argparse
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import io
 import json
@@ -69,8 +70,11 @@ FAR = 1 << 15           # further than any two texels of a map are apart; its sq
 COMPONENT = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 INDEX = {5121: False, 5123: False, 5125: False}     # the component types glTF allows for vertex numbers, and for UVs,
 UVS = {5121: True, 5123: True, 5126: False}         # and whether each is normalized
+BYTES = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
+SHAPES = dict(SCALAR=(1, 1), VEC2=(1, 2), VEC3=(1, 3), VEC4=(1, 4), MAT2=(2, 2), MAT3=(3, 3), MAT4=(4, 4))     # columns, rows
+UV_MAX = float(np.finfo(np.float32).max)        # a UV beyond this is infinite on every graphics card
 BAD_DATA = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, OverflowError, RecursionError,
-            Image.DecompressionBombError)
+            SyntaxError, Image.DecompressionBombError)      # SyntaxError: Pillow on a PNG chunk with a wrong checksum
 
 WRITING = threading.Lock()      # one ship at a time, so none relies on a shared map or a folder that another takes back
 
@@ -121,8 +125,31 @@ def view_span(g, blob, i):
     return view, start, length
 
 
+def check_accessor(g, blob, i):
+    """an accessor holds something, and all of it lies inside its bufferView, whatever it is for"""
+    a = item(g, 'accessors', i)
+    unit, (columns, rows), count = BYTES[whole(a['componentType'])], SHAPES[a['type']], whole(a['count'])
+    if not count:
+        raise PadError(f'accessor {i} is empty')
+    size = unit * rows if columns == 1 else columns * -(-unit * rows // 4) * 4      # a matrix column fills whole 4 bytes
+    parts = [(a, unit, size, count)] if 'bufferView' in a else []       # without one it is all zeros
+    if 'sparse' in a:
+        some, where = whole(table(a, 'sparse')['count']), table(a['sparse'], 'indices')
+        if not 1 <= some <= count or where['componentType'] not in INDEX:
+            raise PadError(f'accessor {i} has a broken sparse part')
+        wide = BYTES[whole(where['componentType'])]
+        parts += [(where, wide, wide, some), (table(a['sparse'], 'values'), unit, size, some)]
+    for part, unit, size, count in parts:
+        view, start, length = view_span(g, blob, part['bufferView'])
+        offset, stride = whole(part.get('byteOffset', 0)), whole(view.get('byteStride', size))
+        if stride < size or offset + stride * (count - 1) + size > length:
+            raise PadError(f'accessor {i} runs past the end of its bufferView')
+        if offset % unit or (start + offset) % unit:
+            raise PadError(f'accessor {i} does not start on a multiple of {unit} bytes')
+
+
 def accessor(g, blob, i, index=False):
-    """the numbers of an accessor: vertex numbers (index) or UVs"""
+    """the numbers of an accessor that check_accessor has passed: vertex numbers (index) or UVs"""
     a = item(g, 'accessors', i)
     if 'sparse' in a or 'bufferView' not in a:
         raise PadError(f'accessor {i} is sparse or compressed, which this tool does not read')
@@ -135,12 +162,10 @@ def accessor(g, blob, i, index=False):
     offset, count, size = whole(a.get('byteOffset', 0)), whole(a['count']), dtype.itemsize * n
     stride = whole(view.get('byteStride', size))
     unit = dtype.itemsize if index else 4       # glTF: every vertex starts on a multiple of 4 bytes, with a stride or not
-    if stride % unit or stride < size or 'byteStride' in view and stride > min(252, length):
+    if stride % unit or 'byteStride' in view and stride > min(252, length):
         raise PadError(f'accessor {i} has a stride of {stride} bytes, which glTF does not allow')
     if offset % unit or (start + offset) % unit:
         raise PadError(f'accessor {i} does not start on a multiple of {unit} bytes')
-    if offset + stride * (count - 1) + size > length:
-        raise PadError(f'accessor {i} runs past the end of its bufferView')
     out = np.ndarray((count, n), dtype, blob, start + offset, (stride, dtype.itemsize))
     if a.get('normalized'):
         return out / np.iinfo(dtype).max
@@ -165,13 +190,32 @@ def corners(g, blob, prim, count):
 
 def check_geometry(g, blob, m, prim):
     """every primitive must be sound, also one that no map is padded for: a glb with a broken part is never written to"""
-    counts = {whole(item(g, 'accessors', i)['count']) for i in prim['attributes'].values()}
-    if len(counts) != 1:
+    targets = prim.get('targets', [])
+    check_lists(dict(targets=targets), 'targets')
+    counts = {item(g, 'accessors', i)['count'] for owner in (prim['attributes'], *targets) for i in owner.values()}
+    if len(counts) != 1 or not prim['attributes']:
         raise PadError(f'a primitive of mesh {m} has no attributes, or attributes of different lengths')
     corners(g, blob, prim, *counts)
     for name, i in prim['attributes'].items():
         if name.startswith('TEXCOORD_') and not np.isfinite(accessor(g, blob, i)).all():
             raise PadError(f'{name} of mesh {m} has UVs that are not finite numbers')
+
+
+def placed(g, blob, m, prim, place):
+    """the UVs of a primitive as a texture reads them, or None if it has no such set"""
+    uv_set, offset, turn, scale, _ = place
+    name = f'TEXCOORD_{uv_set}'
+    if name not in prim['attributes']:
+        return None
+    uv = accessor(g, blob, prim['attributes'][name]).astype(np.float64)
+    c, s = np.cos(turn), np.sin(turn)
+    # As the extension's GLSL sample and paint_lint.py rgb_at. Its worked example turns the other way.
+    with np.errstate(invalid='ignore', over='ignore'):      # judged just below
+        u, v = uv[:, 0] * scale[0], uv[:, 1] * scale[1]
+        uv = np.stack([c * u - s * v + offset[0], s * u + c * v + offset[1]], axis=1)
+        if not (np.abs(uv) <= UV_MAX).all():        # what they cover is not known, so nothing can be said to lie outside
+            raise PadError(f'KHR_texture_transform turns {name} of mesh {m} into UVs that are not finite numbers')
+    return uv
 
 
 def table(owner, key):
@@ -183,13 +227,15 @@ def table(owner, key):
 
 
 def slots(material):
-    """(role, texture reference) for every map this tool knows"""
+    """(role, texture reference) for every map this tool knows, and (None, reference) for those of material extensions"""
     pbr = table(material, 'pbrMetallicRoughness')
     for role, owner, key in (('base', pbr, 'baseColorTexture'), ('orm', pbr, 'metallicRoughnessTexture'),
                              ('orm', material, 'occlusionTexture'), ('normal', material, 'normalTexture'),
                              ('emission', material, 'emissiveTexture')):
         if key in owner:
             yield role, table(owner, key)
+    for name, more in table(material, 'extensions').items():
+        yield from ((None, table(more, key)) for key in table({name: more}, name) if key.endswith('Texture'))
 
 
 def placement(g, texture, ref):
@@ -251,14 +297,15 @@ def read_ship(folder):
             check_buffer(path, g, blob)
             docs.append((path, g, blob))
             prims = {}
-            for i, row in enumerate(g.get('accessors', [])):
-                if not whole(row['count']):
-                    raise PadError(f'accessor {i} is empty')
+            for i in range(len(g.get('accessors', []))):
+                check_accessor(g, blob, i)
             for image in g.get('images', []):
                 if 'uri' in image and not (isinstance(image['uri'], str) and image['uri']):
                     raise ValueError('an image has a "uri" that is no text')
             for m, mesh in enumerate(g.get('meshes', [])):
                 check_lists(mesh, 'primitives')
+                if not mesh['primitives']:
+                    raise PadError(f'mesh {m} has no primitives')
                 for p, prim in enumerate(mesh['primitives']):
                     if not isinstance(prim['attributes'], dict):
                         raise ValueError(f'the attributes of mesh {m} are not an object')
@@ -269,8 +316,15 @@ def read_ship(folder):
                     check_geometry(g, blob, m, prim)
                     prims.setdefault(prim.get('material'), []).append((n, m, p))
             for k, material in enumerate(g.get('materials', [])):
+                checked = set()
                 for role, ref in slots(material):
                     texture = item(g, 'textures', ref['index'])
+                    place = placement(g, texture, ref)
+                    for _, m, p in prims.get(k, []) if place not in checked else []:      # whatever the map is, padded or not
+                        placed(g, blob, m, g['meshes'][m]['primitives'][p], place)
+                    checked.add(place)
+                    if role is None and 'source' not in texture:
+                        continue        # another image format, for a reader that knows it
                     if 'source' not in texture:
                         raise PadError(f'texture {ref["index"]} has no plain PNG or JPEG source')
                     i = texture['source']
@@ -280,8 +334,7 @@ def read_ship(folder):
                     else:
                         path_or_name = f'{path.name} image {i}'
                     row = found.setdefault(path_or_name, dict(roles=set(), uses=set(), source=(n, i)))
-                    row['roles'].add(role)
-                    place = placement(g, texture, ref)      # checked even when no primitive uses the material
+                    row['roles'] |= {role} - {None}
                     row['uses'].update((*where, place) for where in prims.get(k, []))
             for i, image in enumerate(g.get('images', [])):     # maps for other slots: copied with the ship, never padded
                 uri = image.get('uri')
@@ -327,21 +380,12 @@ def map_users(folders):
 def uv_triangles(docs, uses):
     """{wrap modes: every UV triangle that uses a map that way}"""
     out = {}
-    for n, m, p, (uv_set, offset, turn, scale, wrap) in sorted(uses):
+    for n, m, p, place in sorted(uses):
         _, g, blob = docs[n]
         prim = g['meshes'][m]['primitives'][p]
-        name = f'TEXCOORD_{uv_set}'
-        if name not in prim['attributes']:
-            continue
-        uv = accessor(g, blob, prim['attributes'][name]).astype(np.float64)
-        c, s = np.cos(turn), np.sin(turn)
-        # As the extension's GLSL sample and paint_lint.py rgb_at. Its worked example turns the other way.
-        with np.errstate(invalid='ignore', over='ignore'):      # judged just below
-            u, v = uv[:, 0] * scale[0], uv[:, 1] * scale[1]
-            uv = np.stack([c * u - s * v + offset[0], s * u + c * v + offset[1]], axis=1)
-        if not np.isfinite(uv).all():       # what they cover is not known, so nothing can be said to lie outside the islands
-            raise PadError(f'KHR_texture_transform turns {name} of mesh {m} into UVs that are not finite numbers')
-        out.setdefault(wrap, []).append(uv[corners(g, blob, prim, len(uv))])
+        uv = placed(g, blob, m, prim, place)
+        if uv is not None:
+            out.setdefault(place[-1], []).append(uv[corners(g, blob, prim, len(uv))])
     return {wrap: np.concatenate(parts) for wrap, parts in out.items()}
 
 
@@ -495,12 +539,9 @@ def split(parts, shape):
     clamping: that turns whatever lies past the edge of the map into a strip one texel wide"""
     solid, slivers = {}, {}
     for wrap, tri in parts.items():
-        with np.errstate(invalid='ignore', over='ignore'):      # judged just below
-            edges = (tri - np.roll(tri, 1, axis=1)) * shape[::-1]
-            area = np.abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0])
-            thick = area / np.maximum(np.hypot(edges[..., 0], edges[..., 1]).max(axis=1), 1e-9)      # texels
-        if not np.isfinite(thick).all():
-            raise PadError('its UVs reach too far to measure')
+        edges = (tri - np.roll(tri, 1, axis=1)) * shape[::-1]
+        area = np.abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0])
+        thick = area / np.maximum(np.hypot(edges[..., 0], edges[..., 1]).max(axis=1), 1e-9)      # texels
         solid[wrap], slivers[wrap] = tri[thick >= SLIVER], tri[(thick < SLIVER) & (thick > 1e-6)]
     return solid, slivers
 
@@ -742,6 +783,38 @@ def far_pct(wrong, far):
     return 100 * int(wrong.sum()) / max(1, int(far.sum()))
 
 
+def picture(name, data):
+    """the decoded PNG or JPEG"""
+    with Image.open(io.BytesIO(data)) as im:
+        if im.format not in ('PNG', 'JPEG'):
+            raise PadError(f'{name} is a {im.format} image, and a glb may only use PNG and JPEG')
+        im.verify()     # the checksums of a PNG, which load() does not look at; it leaves the image unusable
+    im = Image.open(io.BytesIO(data))
+    im.load()
+    return im
+
+
+def check_map(key, row, docs):
+    """a map that is copied or left as it is must still be a picture: a ship with a broken one does not load"""
+    name = key if isinstance(key, str) else key.name
+    if not row['roles'] and not isinstance(key, str) and key.suffix.lower() not in ('.png', '.jpg', '.jpeg'):
+        return      # for an extension that has its own image format
+    try:
+        if isinstance(key, str):
+            n, i = row['source']
+            _, g, blob = docs[n]
+            if 'bufferView' not in g['images'][i]:
+                data = base64.b64decode(g['images'][i]['uri'].partition(';base64,')[2], validate=True)
+            else:
+                _, start, length = view_span(g, blob, g['images'][i]['bufferView'])
+                data = blob[start:start + length]
+        else:
+            data = key.read_bytes()
+        picture(name, data)
+    except BAD_DATA as e:
+        raise PadError(f'{name} cannot be read: {type(e).__name__}: {e}') from e
+
+
 def load_map(key, row, docs):
     """pixels (height, width, channels) and format of a map file or an image inside the glb"""
     name = key if isinstance(key, str) else key.name
@@ -758,7 +831,7 @@ def load_map(key, row, docs):
             data = key.read_bytes()
         if data[:8] == b'\x89PNG\r\n\x1a\n' and data[24] > 8:       # PIL reads 16 bit RGB as 8 bit without a word
             raise PadError(f'{name} is a {data[24]} bit PNG; only 8 bit maps are read, so that no detail is lost')
-        with Image.open(io.BytesIO(data)) as im:
+        with picture(name, data) as im:
             if 'transparency' in im.info:
                 raise PadError(f'{name} marks one colour as see-through, which would be lost')
             if im.mode not in ('L', 'LA', 'RGB', 'RGBA'):
@@ -1035,8 +1108,8 @@ def pad_ship(folder, opt, users, out=None):
                     raise PadError(f'{name} is also used by {sorted(others)[0].name}, which is not in the fleet folder; '
                                    'run --fleet on the folder that holds both; nothing written')
             for uri, key in links.items():
-                if key in outside and (os.path.normpath(Path(out).resolve() / local(uri)).casefold()
-                                       != str(opt.out_dir.resolve() / key.relative_to(root)).casefold()):
+                if key in outside and (os.path.normpath(out / local(uri)).casefold()
+                                       != str(opt.out_dir / key.relative_to(root)).casefold()):
                     raise PadError(f'{uri} is reached through a link, so the copy would not load; nothing written')
             ship['shared'] = [k.relative_to(root).as_posix() for k in outside]
         atlases = {}
@@ -1049,6 +1122,7 @@ def pad_ship(folder, opt, users, out=None):
                     'no UV triangle uses it' if not row['uses'] else None)
             role = next((r for r in ('normal', 'base', 'orm') if r in roles), 'emission' if roles else 'other')
             if skip:
+                check_map(key, row, docs)
                 ship['maps'].append(dict(map=name, role=role, skipped=skip))
                 continue
             if 'normal' in roles and len(roles) > 1:
@@ -1084,8 +1158,8 @@ def pad_ship(folder, opt, users, out=None):
             if m['before'].get('black_texels'):
                 ship['notes'].append(f'{m["map"]}: {m["before"]["black_texels"]} black texels outside its islands')
         if out is not None:
-            ship['written'], notes = save_ship(folder, Path(out).resolve(), found, docs, links, files, {
-                key: opt.out_dir.resolve() / name for key, name in zip(outside, ship.get('shared', []))})
+            ship['written'], notes = save_ship(folder, folder if opt.in_place else out, found, docs, links, files, {
+                key: opt.out_dir / name for key, name in zip(outside, ship.get('shared', []))})
             ship['notes'] += notes
             if all(m['clean'] or m['map'] not in inside for m in measured):
                 ship['status'] = 'written' if files else 'clean'
@@ -1186,6 +1260,7 @@ def arguments(argv):
             Path(os.path.abspath(ship)), ship.resolve())} for p in ship_folders(near)})
         sources = [source.resolve(), *opt.staged]
         if opt.out_dir:
+            # Once, before any ship runs: Windows gives a strange path for a folder that another ship is just taking back.
             there = opt.out_dir.resolve()
             if any(there.is_relative_to(here) or here.is_relative_to(there) for here in sources):
                 parser.error('--out-dir must be outside the source folder')
@@ -1200,6 +1275,7 @@ def arguments(argv):
                 parser.error(f'--out-dir {opt.out_dir} cannot be made: {e}')
             finally:
                 remove([], made)
+            opt.out_dir = there
         if opt.json:        # a map or a glb must never be replaced by the report
             opt.json = report = opt.json.resolve()
             if report.suffix.lower() != '.json' or report.is_dir():

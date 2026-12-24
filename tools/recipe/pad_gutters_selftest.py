@@ -2,6 +2,7 @@
 # installed ship. The ship is a 128 x 128 atlas with two flat islands ten texels apart, a rotated triangle and a small
 # island far from the rest. Every check reads the files the tool wrote, and the planted failures must be caught.
 # usage: python pad_gutters_selftest.py       (exit 0 when every case behaves; SKIP and exit 0 without numpy or PIL)
+import base64
 import contextlib
 import functools
 import io
@@ -1478,6 +1479,21 @@ def write_cases(root):
             check(f'a shared map that cannot be {name} stops only the ships that need it, --jobs {jobs}', code == 1 and there == ['C']
                   and 'error' in lines['A'] and 'error' in lines['B'] and 'written' in lines['C'] and snapshot(yard) == before
                   and run('--fleet', out)[0] == 0, f'{there} {text}')
+    # A shared map that is no picture: never padded, but a ship that needs it does not load.
+    (yard / 'shared_inside' / 'S_orm.png').write_bytes(b'not an image')
+    spoilt = snapshot(yard)
+    for jobs in (1, 3):
+        out = root / f'harbour_junk_{jobs}'
+        code, text = run('--fleet', yard, '--out-dir', out, '--jobs', jobs)
+        lines = {line.split()[0]: line for line in text.splitlines() if line.strip()}
+        check(f'a broken shared map stops only the ships that need it, --jobs {jobs}', code == 1 and [p.name for p in out.iterdir()] == ['C']
+              and all('error' in lines[k] and 'S_orm.png' in lines[k] for k in 'AB') and 'written' in lines['C']
+              and snapshot(yard) == spoilt and run('--fleet', out)[0] == 0, text)
+    code, text = run('--fleet', yard)
+    lines = {line.split()[0]: line for line in text.splitlines() if line.strip()}
+    check('and the check alone finds it', code == 1 and 'error' in lines['A'] and 'error' in lines['B'] and 'needs padding' in lines['C'], text)
+    check('nor is one of them padded in place', run(yard / 'A', '--in-place')[0] == 2 and snapshot(yard) == spoilt)
+    (yard / 'shared_inside' / 'S_orm.png').write_bytes(before['shared_inside/S_orm.png'])
     # Ships are measured side by side but written one at a time, or one could rely on a map that another then takes back.
     write, busy, most = P.write_all, [], []
 
@@ -1494,6 +1510,27 @@ def write_cases(root):
     finally:
         P.write_all = write
     check('ships are written one at a time', code == 0 and most == [1, 1, 1], f'{most} {text}')
+    # While a failing ship takes its folders back, Windows names them by their place among the deleted files.
+    resolve, whole_fleet = Path.resolve, P.fleet
+
+    def moving(path, strict=False):
+        if 'harbour_moving' in path.parts:
+            raise PermissionError(13, 'being deleted', str(path))
+        return resolve(path, strict)
+
+    def during(*args):
+        Path.resolve = moving
+        try:
+            return whole_fleet(*args)
+        finally:
+            Path.resolve = resolve
+
+    P.fleet = during
+    try:
+        code, text = run('--fleet', yard, '--out-dir', root / 'harbour_moving')
+    finally:
+        P.fleet = whole_fleet
+    check('no ship looks up an output folder that another may be taking back', code == 0 and 'error' not in text, text)
     # One failure is one ship: the next one brings the map itself.
     out = root / 'harbour_once'
     with failing('replace', lambda i, args: i == 1):
@@ -1779,7 +1816,7 @@ def broken_cases(root):
                        ('attributes in a word', dict(primitives=[one, dict(one, attributes='POSITION')])),
                        ('no attributes', dict(primitives=[one, dict(indices=1, material=0)])), ('primitives in an object', dict(primitives={})),
                        ('primitives in a word', dict(primitives='')), ('primitives that are null', dict(primitives=None)),
-                       ('no primitives', {}), ('a primitive that is a number', dict(primitives=[one, 1]))):
+                       ('no primitives', {}), ('an empty list of primitives', dict(primitives=[])), ('a primitive that is a number', dict(primitives=[one, 1]))):
         case(name, spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, extra=dict(meshes=[dict(primitives=[one]), more]))), flags=('--in-place',))
     # Beside a sound primitive, broken ones that no map is padded for: each must still stop the ship. The first three are the
     # cases of the R10 review.
@@ -1793,7 +1830,7 @@ def broken_cases(root):
                 uv[spoilt[0], 0] = spoilt[1]
             doc = P.read_glb(folder / 'T.glb')[0]
             doc['materials'].append(dict(emissiveTexture=dict(index=3)))
-            doc['accessors'] += rows
+            doc['accessors'] += [{k: v for k, v in row.items() if v is not None} for row in rows]
             doc['accessors'][1]['count'] = count
             if first:
                 doc['accessors'][0]['count'] = 18
@@ -1804,6 +1841,8 @@ def broken_cases(root):
     numbers = dict(bufferView=1, componentType=5123, type='SCALAR')
     uvs = dict(bufferView=0, componentType=5126, type='VEC2')
     part = dict(attributes=dict(TEXCOORD_0=0), indices=2)
+    at = dict(bufferView=0, componentType=5126, type='VEC3', count=21)
+    sparse = dict(count=2, indices=dict(bufferView=1, componentType=5123), values=dict(bufferView=0, byteOffset=8))
     for name, build in (
             ('20 corners on an emission map', beside([dict(part, material=1)], [dict(numbers, count=20)])),
             ('no corners at all', beside([dict(part, material=0)], [dict(numbers, count=0)])),
@@ -1822,11 +1861,31 @@ def broken_cases(root):
                 dict(uvs, count=18)])),
             ('signed UVs in a second set', beside([dict(attributes=dict(TEXCOORD_0=0, TEXCOORD_1=2), material=1)], [
                 dict(uvs, componentType=5122, count=21)])),
+            ('positions in a view that is not there', beside([dict(attributes=dict(POSITION=2), material=1)], [
+                dict(at, bufferView=99)])),
+            ('positions past the end', beside([dict(attributes=dict(POSITION=2), material=1)], [at])),
+            ('a colour past the end that nothing uses', beside(rows=[dict(at, type='VEC4')])),
+            ('an unknown accessor type', beside(rows=[dict(uvs, type='VEC5', count=1)])),
+            ('matrices past the end', beside(rows=[dict(bufferView=0, componentType=5121, type='MAT3', count=15)])),
+            ('floats that start on byte 2', beside(rows=[dict(uvs, byteOffset=2, count=1)])),
+            ('a morph target of another length', beside([dict(part, material=1, indices=1, targets=[dict(POSITION=2)])], [dict(uvs, count=20)])),
+            ('a morph target that is not there', beside([dict(part, material=1, indices=1, targets=[dict(POSITION=9)])])),
+            ('morph targets in an object', beside([dict(part, material=1, indices=1, targets={})])),
+            ('a sparse part past the end', beside(rows=[dict(uvs, count=21, sparse=dict(sparse, count=21))])),
+            ('sparse numbers past the end', beside(rows=[dict(uvs, count=40, bufferView=None, sparse=dict(sparse, count=22))])),
+            ('more sparse values than places', beside(rows=[dict(uvs, count=2, sparse=dict(sparse, count=3))])),
+            ('a sparse part without values', beside(rows=[dict(uvs, count=21, sparse=dict(count=1, indices=sparse['indices']))])),
             ('21 corners of lines', beside([dict(part, mode=1)], [dict(numbers, count=21)])),
             ('one corner of a line strip', beside([dict(part, mode=3)], [dict(numbers, count=1)]))):
         case(name, build, flags=('--in-place',))
     for name, build in (('points', beside([dict(part, mode=0)], [dict(numbers, count=1)])), ('lines', beside([
             dict(part, mode=1)], [dict(numbers, count=20)])), ('a line strip', beside([dict(part, mode=3)], [dict(numbers, count=2)])),
+                        ('positions that are all zero', beside([
+                            dict(attributes=dict(POSITION=2), material=1)], [dict(at, bufferView=None)])),
+                        ('sparse positions', beside([dict(attributes=dict(POSITION=2), material=1)], [
+                            dict(at, bufferView=None, sparse=dict(sparse, values=dict(bufferView=0)))])),
+                        ('a morph target', beside([dict(part, material=1, indices=1, targets=[dict(POSITION=0)])])),
+                        ('matrices', beside(rows=[dict(bufferView=0, componentType=5121, type='MAT3', count=14)])),
                         ('a second UV set', beside([dict(attributes=dict(TEXCOORD_0=0, TEXCOORD_1=2), material=1)], [dict(uvs, count=21)]))):
         build(root / f'sound_{name}')
         check(f'{name} beside the triangles are fine', run(root / f'sound_{name}', '--in-place')[0] == run(root / f'sound_{name}')[0] == 0)
@@ -1835,6 +1894,74 @@ def broken_cases(root):
         for turn in (0, 1):
             case(f'a scale of {scale} turned by {turn}', bound(dict(extensions=dict(KHR_texture_transform=dict(
                 scale=[scale, scale], rotation=turn, offset=[scale, 0])))), flags=('--in-place',))
+    # The same in every slot, whatever this tool does with the map, and with a scale the arithmetic itself could still hold.
+    def slotted(role, move):     # noqa: E306
+        def build(folder):
+            ship(folder)
+            doc = P.read_glb(folder / 'T.glb')[0]
+            one, ref = doc['materials'][0], dict(index=3, extensions=dict(KHR_texture_transform=move))
+            if role == 'clearcoat':
+                one['extensions'] = dict(KHR_materials_clearcoat=dict(clearcoatTexture=ref))
+            else:
+                owner = one if role in one else one['pbrMetallicRoughness']
+                owner[role] = dict(ref, index=owner[role]['index'])
+            glb(folder / 'T.glb', triangles(), FILES, extra=dict(materials=doc['materials']))
+        return build
+
+    for role in ('emissiveTexture', 'clearcoat', 'occlusionTexture', 'normalTexture', 'metallicRoughnessTexture', 'baseColorTexture'):
+        for scale, more in ((1e308, 1.7e308), (1e160, 0), (1e39, 0)):
+            case(f'{role} scaled by {scale}', slotted(role, dict(scale=[scale, scale], offset=[more, 0])), flags=('--in-place',))
+        slotted(role, dict(offset=[1, 0]))(root / f'slot_{role}')
+        check(f'{role} moved by one map is fine', run(root / f'slot_{role}', '--in-place')[0] == run(root / f'slot_{role}')[0] == 0)
+    case('an extension that is no object', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, materials=[
+        dict(pbrMetallicRoughness=dict(baseColorTexture=dict(index=0)), extensions=dict(KHR_materials_clearcoat=[]))])), flags=('--in-place',))
+    # A base map that an extension reads with other UVs keeps the texels it reads there.
+    for name, more in (('twice', dict(offset=[.5, 0])), ('once', {})):
+        folder = root / f'coat_{name}'
+        ship(folder)
+        whole_map = np.full((N, N, 3), (10, 200, 90), np.uint8)
+        Image.fromarray(whole_map).save(folder / FILES['base'])
+        Image.fromarray(whole_map).save(folder / FILES['orm'])
+        doc = P.read_glb(folder / 'T.glb')[0]
+        doc['materials'][0]['extensions'] = dict(KHR_materials_clearcoat=dict(clearcoatTexture=dict(
+            index=0, extensions=dict(KHR_texture_transform=more))))
+        glb(folder / 'T.glb', triangles(), FILES, extra=dict(materials=doc['materials']))
+        code, text = run(folder, '--json', root / 'coat.json')
+        share = {m['role']: m.get('island_pct') for m in json.loads((root / 'coat.json').read_text())['ships'][0]['maps']}
+        check(f'a base map read {name} by a clearcoat', 1.9 < share['base'] / share['orm'] < 2.1 if name == 'twice' else share['base'] == share['orm'], f'{share} {text}')
+
+    # Every picture a ship names must open, also one that is only copied or left alone.
+    good = io.BytesIO()
+    Image.fromarray(paint()['emission']).save(good, 'PNG')
+    good = good.getvalue()
+    mark = good.index(b'IDAT')
+    other = io.BytesIO()
+    Image.fromarray(paint()['emission']).save(other, 'BMP')
+    size_ = struct.unpack('>I', good[mark - 4:mark])[0]
+    bent = good[:mark + 4 + size_] + bytes(4) + good[mark + 8 + size_:]
+    for role in ('emission', 'base'):
+        for name, data in (('no picture', b'not an image'), ('cut off', good[:len(good) // 2]), ('of a wrong checksum', bent),
+                           ('of another format', other.getvalue()), ('empty', b'')):
+            for flags in (('--in-place',), ('--check-only',)):
+                case(f'{role} map {name} {flags[0]}', spoil(lambda f: (f / FILES[role]).write_bytes(data)), flags=flags)
+    for name, file, data, want in (('png', 'spare.png', b'not an image', 2), ('ktx2', 'spare.ktx2', b'not an image', 0), ('good', 'spare.png', good, 0)):
+        def spare(folder):
+            ship(folder)
+            (folder / file).write_bytes(data)
+            glb(folder / 'T.glb', triangles(), FILES, extra=dict(images=[*(dict(uri=u) for u in FILES.values()), dict(uri=file)]))
+        spare(root / f'spare_{name}')
+        before = snapshot(root / f'spare_{name}')
+        code, text = run(root / f'spare_{name}', '--in-place')
+        check(f'a spare map, {name}: exit {want}', code == want and (not want or snapshot(root / f'spare_{name}') == before), text)
+    for name, uri, want in (('good', 'data:image/png;base64,' + base64.b64encode(good).decode(), 0), ('broken', 'data:image/png;base64,bm90', 2),
+                            ('no base64', 'data:image/png;base64,***', 2)):
+        folder = root / f'data_{name}'
+        ship(folder)
+        glb(folder / 'T.glb', triangles(), FILES, extra=dict(images=[*(dict(uri=FILES[k]) for k in ('base', 'orm', 'normal')), dict(uri=uri)]))
+        before = snapshot(folder)
+        code, text = run(folder, '--in-place')
+        check(f'an emission map in a data uri, {name}: exit {want}', code == want and (not want or snapshot(folder) == before), text)
+
     far = root / 'far_out'
     bound(dict(extensions=dict(KHR_texture_transform=dict(scale=[1e308, 1e308], offset=[1.7e308, 0]))))(far)
     code, text = run(far)
