@@ -60,14 +60,24 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     `rebase_equiv.js` output and add `--carry-forward <file>` to the helper. `MERGE` and `APPROVE` accept the same flag.
     The helper proves the rebase again and needs `CODE PASS` from two non-author families on the PR at the reviewed commit,
     so a verdict given only in T3 or chat must first be posted. If main moved since the receipt, make a new one. Any reviewer's open `FIX FIRST` stops it.
-    To count, a verdict opens with the model's own name (`Neon`, `Opus`, `Astra`, `DeepSeek`), never `Board`, and gives the
-    full 40-character head SHA on that line or on a `Head:` line just under it. No other SHA, full or short, may stand there
-    but the base, and no other SHA may follow a word like "head" in the top six lines. Call an earlier commit "R2", not by its
-    SHA. When the branch name does not say which family built it (`work/`), add `--author-family <family>`, once for each
-    family that wrote code on it. A first line that names a reviewer and `FIX FIRST`, a hold, a block, a veto,
-    "do not merge" or a withdrawn pass holds the PR for that reviewer, in any wording. Only a pass with the exact header,
-    `Astra blind review R2: CODE PASS at <SHA>`, lifts it. After the SHA it may give a base, `delta from R1` and `Refs`, nothing else.
-    `CODE PASS` in any other shape after a reviewer's name holds too, so post it again in this shape.
+    When the branch name does not say which family built it (`work/`), add `--author-family <family>`, once for each family that
+    wrote code on it.
+  - What the helper reads for a carry-forward (R594). It reads fixed forms, never the meaning of a sentence. When in doubt it
+    refuses, and the PR gets two new blind reviews.
+    - A pass opens with `<Reviewer> blind review R<n>: CODE PASS at <full SHA>`, signed with the model's own name (`Neon`, `Opus`,
+      `Astra`, `DeepSeek`), never `Board`. The SHA may stand on a `Head:` line just under it instead. After it only a base,
+      `delta from R1` and `Refs` may follow. A quoted line (`> ...`), a list item or a line of code is not a verdict.
+    - The first six lines (or the first four with text, if longer) name no other commit, full or short. Only `base <SHA>`,
+      `based on <SHA>`, `merge base <SHA>` and `delta from <SHA>` are fine there. Write "R2" or "main" for any other commit, or put
+      its SHA further down. One line such as "clean merge against 9fab80a49" near the top means the pass does not carry.
+    - A hold counts for one commit only when its first line is exactly `<Reviewer> blind review R<n>: FIX FIRST at <full SHA>` (or
+      `<Reviewer> (review): ...`, as the helper writes it) with nothing after it. Every other hold is on the whole PR, whatever
+      commits it names: other wording, a base or an older head on that line, `BLOCKING`, a veto, or any hold signed `Board`. Only
+      that reviewer's pass at the reviewed commit or at the new head lifts it.
+    - A first line with `FIX FIRST`, a hold, a block, a veto, "do not merge", "do not carry forward" or a withdrawn pass always
+      holds. If no reviewer signed it, it is the Board's, and only `Board (review): CODE PASS at <SHA>` lifts it. That includes
+      Artoo's comments and lines about a reviewer ("Astra's review: veto").
+    - `CODE PASS` in any other shape after a reviewer's name holds too, so post it again in this shape.
   - Red main (R594): the helper refuses `MERGE` and `APPROVE` unless the newest main checks run is green and covers the
     current main commit. Running, waiting and cancelled runs block too. Board log commits on top are fine. Add
     `--repair-main` only for the PR that repairs main, with notes that name the repair.

@@ -148,15 +148,17 @@ try {
     ['a new main', () => send(head, 'main'), new RegExp(`base moved from main at ${main} to main at ${head}`)],
     ['a retarget', () => {}, /base moved from main at .* to other/, { later: { base: { ref: 'other' } } }],
     ['a close', () => {}, /is now closed/, { later: { state: 'closed' } }],
+    ['a cleared PR body', () => {}, /line 1/, { later: { body: '' } }],
+    ['a PR body with no text', () => {}, /line 1/, { later: { body: null } }],
+    ['a closing word added to the PR body', () => {}, /line 2/, { later: { body: marker + '\nFixes #42' } }],
     ['an unreadable PR', () => {}, /./, { later: { head: null } }],
   ]) {
     const result = run({ checks: { status: 'queued' }, lint: () => { change(); return ''; }, ...options });
     assert.deepEqual([result.ok, result.failed], [false, ['still current']], name + '\n' + result.text);
     assert.match(result.rows.at(-1).detail, message, name);
-    send(main, 'main');
-    send(head, branch);
+    if (/=> (?:send|git)/.test(change)) { send(main, 'main'); send(head, branch); }
   }
-  assert.ok(run({ checks: { status: 'queued' }, lint: () => '' }).ok);
+  assert.ok(run({ checks: { status: 'queued' }, lint: () => '', later: { body: marker + '\nRefs #42\n\nMore notes.' } }).ok);
 
   // A branch with no issue number needs --issue.
   send(head, 'claude/project-thread-x');

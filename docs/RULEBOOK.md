@@ -373,8 +373,9 @@ green checks and, for live adoption, the full new pin in the expected executable
 **Machine gate before reviewers (R594).** Before the Board sends blind reviewers to a PR, or to a new head of one, it runs
 `node tools/ci/pr_preflight.js --pr N`. The gate checks the head against the remote branch, a clean merge, the PR body
 (marker on line 1, no em or en dashes, no closing words), the diff against the issue's "Deliver to", and green checks at the
-head. While hosted checks still run, a green `tools/ci/pre_push_lint.js` at the same head is enough. A failed row goes back
-to the builder. It never uses up a review round. Passing the gate is not a review.
+head. While hosted checks still run, a green `tools/ci/pre_push_lint.js` at the same head is enough. At the end it reads the
+PR again and fails if the head or base moved or the body no longer passes. A failed row goes back to the builder.
+It never uses up a review round. Passing the gate is not a review.
 
 **Pure rebases keep their reviews (R594).** Every code change still needs two blind `CODE PASS` verdicts from two
 non-author model families. The one case that needs no new review is a rebase that changed nothing but its base.
@@ -387,7 +388,9 @@ remove the reviewed rows. `CHANGED` gets two new blind reviews. All checks on th
 Always compare with the commit the reviewers read, not with an earlier rebase. Once All checks is green on the new head, the
 Board posts `CARRY FORWARD` (or `MERGE`) through `tools/pc/review_verdict.js` with `--carry-forward <receipt>`. The helper
 runs the comparison again and needs a receipt made against the current main commit. It needs both `CODE PASS` comments on the
-PR with the full reviewed SHA in their header, and refuses if any reviewer still holds. It checks main and the PR head again
+PR with the full reviewed SHA in their header, and refuses if any reviewer still holds. It reads fixed forms only
+(docs/REVIEW_PROTOCOL.md section 5). A pass that names another commit in its top lines does not carry. A hold is on the whole
+PR unless its first line is exactly `<Reviewer> blind review R<n>: FIX FIRST at <SHA>`. It checks main and the PR head again
 just before it posts. A verdict signed `Board` can hold but never counts as a family, because the seat is not a model. On a
 `work/` branch, name who built it with `--author-family`. Rules for pictures and sound are unchanged.
 

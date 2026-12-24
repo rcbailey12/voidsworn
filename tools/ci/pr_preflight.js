@@ -126,9 +126,12 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     need(code === 0, 'Conflicts with ' + info.base.ref + ' in ' + text.trim().split('\n').slice(1).join(', '));
     return `onto ${info.base.ref} at ${base}`;
   });
-  row('PR body', () => {
-    const problems = bodyProblems(info.body);
+  const checkBody = body => {
+    const problems = bodyProblems(body);
     need(!problems.length, problems.map(p => `line ${p.line}: ${p.message}`).join('; '));
+  };
+  row('PR body', () => {
+    checkBody(info.body);
     return 'marker on line 1, no em or en dashes, no closing words';
   });
   row('scope', () => {
@@ -159,7 +162,8 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     need(now.state === 'open', `PR ${pr} is now ${now.state}. Run it again`);
     need(now.head?.sha === head && now.head.ref === info.head.ref && headNow === head, `The head moved from ${head} to ${headNow === head ? now.head?.sha : headNow || 'nothing'} during this check. Run it again`);
     need(now.base?.ref === info.base.ref && baseNow === base, `The base moved from ${info.base.ref} at ${base} to ${now.base?.ref} at ${baseNow || 'nothing'} during this check. Run it again`);
-    return 'head and base are the ones checked above';
+    checkBody(now.body);
+    return 'head and base are the ones checked above, and the PR body still passes';
   });
   return result();
 }
