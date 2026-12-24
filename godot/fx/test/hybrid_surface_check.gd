@@ -16,7 +16,7 @@ extends SceneTree
 #   12 no bad number  a blend so sharp that no plane counts, a collapsed normal and a mesh without tangents still give a colour
 #   13 pilot off      VS_VISUAL_PILOT_B=0: a hybrid hull is drawn by the hull shader from ShipView.setup() on, with the pilot out
 #   14 damage template  fx.gd hull_damage_template(): plain, hybrid and coated-again paint never share one, and the same paint does
-#   15 key elevation  VS_KEY_ELEV unset, blank or no number leaves the V2 key as it was; 14 tips it to 14 degrees on its own bearing
+#   15 key elevation  VS_KEY_ELEV unset, blank or no number leaves the V2 key at its locked 14 degrees (R596); 7.5 tips it back to 7.5 on its own bearing
 #   refit             a hull fitted to another size keeps its wrapper, unless anything else about it changed too
 #   baker             build_assets.gd bake_micro_arrays() and LOOK.micro_arrays() for all six factions, on 128 pixel cuts of the real
 #                     tiles: layer order, linear and Toksvig mips, incremental, sliced, pruned, a missing tile, missing arrays,
@@ -695,9 +695,12 @@ func _check_key_elevation() -> void:
 	var was := OS.get_environment(KEY_ELEV) if OS.has_environment(KEY_ELEV) else ""
 	var v2_was: int = LOOK.v2_force
 	LOOK.v2_force = 1
-	var sun := -Vector3(-0.70, -0.13, -0.70).normalized()
+	var sun := -Vector3(-0.70, -0.246822, -0.70).normalized()
 	OS.unset_environment(KEY_ELEV)
-	_check(LOOK.sun_direction() == sun and LOOK.graze_up() == absf(sun.y), "15 key elevation: unset, the V2 key and its grazing angle are main's to the last bit")
+	_check(LOOK.V2_KEY_DIR == Vector3(-0.70, -0.246822, -0.70), "15 key elevation: the locked key is R596's to the last bit")
+	_check(absf(rad_to_deg(asin(LOOK.sun_direction().y)) - 14.0) < 1e-3, "15 key elevation: unset, the V2 key stands 14 degrees up (R596)")
+	_check(Vector2(LOOK.V2_KEY_DIR.x, LOOK.V2_KEY_DIR.z) == Vector2(-0.70, -0.70), "15 key elevation: and it keeps R545's bearing exactly")
+	_check(LOOK.sun_direction() == sun and LOOK.graze_up() == absf(sun.y), "15 key elevation: unset, the V2 key and its grazing angle are the locked key's to the last bit")
 	for raw in ["", "  ", "steep", "nan", "inf", "14deg"]:
 		OS.set_environment(KEY_ELEV, raw)
 		_check(LOOK.sun_direction() == sun and LOOK.graze_up() == absf(sun.y), "15 key elevation: '%s' is no angle and changes nothing" % raw)
@@ -711,7 +714,6 @@ func _check_key_elevation() -> void:
 	OS.set_environment(KEY_ELEV, "14")
 	var landmark := Vector3(0.2, 0.9, -0.1)
 	_check(LOOK.sun_direction(landmark) == landmark.normalized(), "15 key elevation: a battle with its own Hollow Sun keeps that sun's ray")
-	_check(LOOK.V2_KEY_DIR == Vector3(-0.70, -0.13, -0.70), "15 key elevation: the calibrated key itself is untouched")
 	LOOK.v2_force = v2_was
 	OS.unset_environment(KEY_ELEV)
 	if not was.is_empty(): OS.set_environment(KEY_ELEV, was)

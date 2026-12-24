@@ -24,7 +24,7 @@ extends RefCounted
 #     Issue 362 left the legacy key and glow threshold alone. R545 moves only the V2 key and keeps the glow threshold.
 
 const KEY_DIR := Vector3(-0.45, -0.70, -0.55)
-const V2_KEY_DIR := Vector3(-0.70, -0.13, -0.70)
+const V2_KEY_DIR := Vector3(-0.70, -0.246822, -0.70)
 const KEY_COL := Color(1.0, 0.96, 0.90)
 const FILL_DIR := Vector3(0.6, -0.2, 0.75)
 const FILL_COL := Color(0.55, 0.65, 0.85)
@@ -47,7 +47,8 @@ static func _rig_sun() -> Vector3:
 
 
 # Issue 4404: VS_KEY_ELEV, in degrees above the board plane, tips V2's key for a comparison shot and keeps its bearing.
-# In radians here; NAN when it is unset, blank or no number, and then the key stays where it is, 7.48 degrees up.
+# In radians here; NAN when it is unset, blank or no number, and then the key stays where it is, 14 degrees up
+# (R596, superseding 7.48 degrees).
 static func key_elevation() -> float:
 	var raw := OS.get_environment("VS_KEY_ELEV").strip_edges()
 	if not raw.is_valid_float() or not is_finite(raw.to_float()):
@@ -521,7 +522,7 @@ static func key_toward(landmark := Vector3.ZERO) -> Vector3:
 
 
 # Toward a light that grazes the board from just above it: the bearing of `flat` on the board plane, tipped up to V2's
-# grazing elevation (about 7.5 degrees), so the light falls on the decks (Neon r1 blocker 2: the dead-star disc and the
+# grazing elevation (14 degrees, R596), so the light falls on the decks (Neon r1 blocker 2: the dead-star disc and the
 # sky's Hollow Sun both sit under the plane, and aimed from there they lit hulls from below).
 static func graze_up() -> float:
 	var up := key_elevation()   # issue 4404: a trial elevation lifts the low suns with the key
