@@ -345,20 +345,27 @@ func _test_sliced_async_warmup(world: Node3D, cam: Camera3D) -> void:
 	fx_async.release(false)
 	fx_async.free()
 	h_async.free()
-	# Also verify collect_queue_slice yields mid-queue when budget is tight (1 usec).
+	# Also verify collect_queue_slice yields mid-queue when the budget is tight, from 1 usec. Issue 4420: a slice first
+	# spends the budget on settling threaded loads, and returns with nothing loaded if that alone used it up. On a slow
+	# hosted CPU that took 1 usec every time, so ten tries all came back empty. A slice that loads nothing now doubles the
+	# budget, which stays far below one load (over 1000 usec), so only the split between loads ends a slice.
 	STATIC_CACHES.clear_all()
 	var tight_q: Array = [
 		["res://fx/atlases/death/small/flash_color.png", "common"],
 		["res://fx/atlases/death/small/vent_color.png", "common"],
 		["res://fx/atlases/death/small/cool_color.png", "common"],
 	]
-	var slices := 0
-	while not tight_q.is_empty() and slices < 10:
-		slices += 1
-		if ATLAS_STOCK.collect_queue_slice(tight_q, 1, false):
-			break
+	var slices := 0   # only the ones that loaded something
+	var budget_usec := 1
+	while not tight_q.is_empty() and budget_usec < 1000000:
+		var before := tight_q.size()
+		ATLAS_STOCK.collect_queue_slice(tight_q, budget_usec, false)
+		if tight_q.size() < before:
+			slices += 1
+		else:
+			budget_usec *= 2
 	_check(tight_q.is_empty() and slices >= 2 and ATLAS_STOCK.cached_count() == 3,
-		"collect_queue_slice splits loads across slices under a tight budget (slices=%d)" % slices)
+		"collect_queue_slice splits loads across slices under a tight budget (slices=%d, budget %d usec)" % [slices, budget_usec])
 	_check(FX.WARMUP_THREADED_TIMEOUT_MS >= 10000,
 		"sliced threaded warmup uses a generous overall safety timeout (%d ms)" % FX.WARMUP_THREADED_TIMEOUT_MS)
 
