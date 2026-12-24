@@ -3556,7 +3556,8 @@ func _await_fx(at: float, settled := Callable()) -> bool:
 
 
 # The round budget (presentation only, outcomes unchanged): past 5 s of a round's enemy time the rest of its turn speeds
-# up smoothly, to 0.3 of the pace by 9 s. Stream B (806233f): the sector 3 excess is the enemy phase of 12 to 14 ships,
+# up smoothly, to 0.3 of the pace by 9 s, and never below ACTION_FLOOR (_action_speed).
+# Stream B (806233f): the sector 3 excess is the enemy phase of 12 to 14 ships,
 # so the 20-ship sector 3 fight's worst round comes down toward 12 s (was 8 s to 0.35 by 13 s: 14.3 s worst).
 const BUDGET_FROM := 5.0
 const BUDGET_FULL := 9.0
@@ -3567,6 +3568,28 @@ static func _round_budget_k(used: float) -> float:
 	if used <= BUDGET_FROM:
 		return 1.0
 	return lerpf(1.0, BUDGET_FLOOR, clampf((used - BUDGET_FROM) / (BUDGET_FULL - BUDGET_FROM), 0.0, 1.0))
+
+
+# Playtest 9 note 017 (issue 4456): crowd, tail, round budget and volley steps used to stack, to 0.043 on a late multi-gun
+# volley. One resolver now owns them. Unless you hurry the enemy, nothing plays below ACTION_FLOOR (2.5 times speed).
+const ACTION_FLOOR := 0.40
+const ACTOR_EVENTS := ["activation", "fire", "move", "ram", "ability", "blink", "command"]   # these name who is acting
+
+
+# How fast one action plays (a duration multiplier). base_speed carries the crowd, tail and budget steps. followup is a
+# later volley of the same activation. A move and a nova always take your own Speed setting, and so does everything a
+# boss, a Hunter, a flagship or a two-hex capital does. Your own ships keep their quicker later volleys.
+func _action_speed(u: Dictionary, kind: String, base_speed: float, skipping: bool, followup := false) -> float:
+	if skipping:
+		return minf(user_speed, float(PACE["skip"]))
+	if kind in ["move", "nova"] or (_carries_weight(u) and not (followup and str(u.get("side", "")) == "player")):
+		return user_speed
+	return clampf(base_speed * (float(PACE["volley"]) if followup else 1.0), minf(ACTION_FLOOR, user_speed), user_speed)
+
+
+# The view's flagship mark covers bosses and your own flagship too.
+static func _carries_weight(u: Dictionary) -> bool:
+	return bool(u.get("flagship", false)) or bool(u.get("boss", false)) or bool(u.get("hunter", false)) or bool(u.get("two_hex", false))
 
 
 func _enemy_pace_k() -> float:
@@ -3648,9 +3671,10 @@ func _play_batch(bt: Dictionary) -> void:
 		# F1: every one of your ships has acted and the enemy plays out the rest of the round: say so once, big
 		tail_round = int(V.get("round", 0))
 		hud.banner("Enemy turn", Color("#c4a4ff"), 0.8)
+	var base_speed := user_speed
 	if enemy:
-		speed = minf(speed, float(PACE["skip"]) if skip else (float(PACE["enemy"]) if _player_pending() > 0 else float(PACE["tail"])) * _enemy_pace_k())
-	var base_speed := speed
+		base_speed = (float(PACE["enemy"]) if _player_pending() > 0 else float(PACE["tail"])) * _enemy_pace_k()
+	var actor := {}   # issue 4456: whoever acted last sets the pace, so a boss's kill plays at the boss's weight
 	var i := 0
 	var pre := {}   # F1: event indexes already played (your wings' moves, flown together)
 	var echo_skip := {}   # issue 3775: event indexes of rules summary floats a volley already drew (volley_echoes)
@@ -3670,6 +3694,14 @@ func _play_batch(bt: Dictionary) -> void:
 			_voice_event(e)
 			i += 1
 			continue
+		if enemy:
+			if e["t"] in ["round", "side"]:
+				actor = {}
+			elif e["t"] in ACTOR_EVENTS:
+				actor = VU.get(str(e.get("unit")), actor)
+			var rnd := int(V.get("round", 0))
+			var used := float(pace_enemy.get(rnd, 0.0)) + game_t - t_batch - float(move_s_round.get(rnd, 0.0))
+			speed = _action_speed(actor, "turn", base_speed * _round_budget_k(used), skip)
 		if e["t"] in ["fire", "hit", "death", "fled"]:
 			_show_wing(str(e.get("unit", "")))
 			_show_wing(str(e.get("target", "")))
@@ -3706,9 +3738,6 @@ func _play_batch(bt: Dictionary) -> void:
 			_tip_completed(e)
 			if enemy:
 				pace_kind["fire"] = float(pace_kind.get("fire", 0.0)) + game_t - tf
-				speed = base_speed * _round_budget_k(float(pace_enemy.get(int(V.get("round", 0)), 0.0)) + game_t - t_batch - float(move_s_round.get(int(V.get("round", 0)), 0.0)))
-				if skip:
-					speed = minf(speed, float(PACE["skip"]))
 			i = j
 			continue
 		var te := game_t
@@ -3750,9 +3779,6 @@ func _play_batch(bt: Dictionary) -> void:
 			arrivals = []
 		if enemy:
 			pace_kind[str(e["t"])] = float(pace_kind.get(str(e["t"]), 0.0)) + game_t - te
-			speed = base_speed * _round_budget_k(float(pace_enemy.get(int(V.get("round", 0)), 0.0)) + game_t - t_batch - float(move_s_round.get(int(V.get("round", 0)), 0.0)))
-		if skip and enemy:
-			speed = minf(speed, float(PACE["skip"]))
 		i += 1
 	if not arrivals.is_empty():
 		await _arrive(arrivals)
@@ -4408,6 +4434,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if sfx != null:
 					sfx.play("charge", {"pos": _pos(id)})
 				var p: Vector3 = _nova_point(int(e["hex"]["q"]), int(e["hex"]["r"]))
+				speed = _action_speed(VU.get(id, {}), "nova", speed, skip)
 				var at: float = gfx.nova(id, p, speed) if gfx != null else -1.0
 				if at >= 0.0:
 					if not await _await_fx(at):
@@ -4762,7 +4789,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 	var jets_only := bool(gopts["thrusters"])
 	var per: float = plan_data["pace"]
 	var dur := 0.0
-	var mv_speed := minf(user_speed, float(PACE["skip"])) if skip else user_speed
+	var mv_speed := _action_speed(u, "move", speed, skip)
 	sv.speed_k = 1.0
 	if segments:
 		per = (430.0 if size > 0.8 else 350.0 if size > 0.6 else 280.0) * float(MOVE_PER.get(str(u.get("fac", "")), 1.0))
@@ -5233,12 +5260,10 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		str(e.get("hc", "?")), "".join(shots.map(func(x): return "H" if x else "m")), str(e.get("blocked", []))])
 	var from := _pos(a_id) + Vector3(0, 1.6, 0)
 	var to := _pos(t_id) + Vector3(0, 1.2, 0)
-	var vk := 1.0
 	var nf := int(fired_in_act.get(a_id, 0))
-	if nf > 0:
-		vk = float(PACE["volley"])
 	fired_in_act[a_id] = nf + 1
-	var sp := speed * vk
+	# the batch has already set the pace of a first volley, so only a later one takes another step
+	var sp := _action_speed(u, "volley", speed, skip, true) if nf > 0 else speed
 	var col: Color = FLOOK.weapon(fac)
 	var tsv = views.get(t_id)
 	var L: float = tsv.L if tsv != null else 10.0
@@ -8976,7 +9001,7 @@ func _on_battle_action(action: StringName, turn = null) -> void:
 		# B2: Confirm or End ship hurries the rest of the enemy's turn (presentation only)
 		skip = true
 		handed_t = Time.get_ticks_msec() / 1000.0
-		speed = minf(speed, float(PACE["skip"]))
+		speed = _action_speed({}, "hurry", speed, true)
 		if gfx != null and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
 		return
