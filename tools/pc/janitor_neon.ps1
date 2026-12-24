@@ -4,8 +4,13 @@
 # Unpushed or changed work is saved as patches in board\saved_neon_patches first and goes after a day idle (a Neon quota
 # wait can last 5 hours). A stale "T3 thread is active" record with no live process holding the folder and no write in
 # 3 hours counts as idle for clean, pushed worktrees.
+# Issue 4359: worktrees on opus/*, t3/*, work/* and any other neon/* branch go as well, on stricter terms: clean, HEAD and
+# every commit in its reflog on GitHub, idle, and no live process at all. Files that match origin/main are no proof there.
+# Nothing of theirs is saved and forced away, no process of theirs is stopped, and an active T3 record always keeps them.
 $neonIdleHours = 3
 $neonWorkHours = 24
+$neonOwnBranch = '\Aneon/(?:issue-[1-9][0-9]*(?:-[\w-]+)?|review-[\w-]+)\z'
+$t3AgentBranch = '\A(?:neon|opus|t3|work)/\w[\w./-]*\z'
 function Assert-NeonT3Closed($processes = (Get-CommandLines)) {
   if ($null -eq $processes) { throw 'T3 processes could not be checked' }
   if (@($processes | Where-Object { $_.Name -match '^(T3 Code\b|t3(?:\.exe|\.cmd|$))' -or
@@ -363,7 +368,7 @@ function Test-NeonPublished($workspace, $commit, $originState, $branch = '') {
     $branchQuery = [Collections.Generic.List[string]]::new()
     $branchQuery.Add($branch)
     if ($originState.Refs.ContainsKey("refs/heads/$branch")) { $candidates.Add("refs/heads/$branch") }
-    if ($branch -cmatch '\A(neon/issue-([1-9][0-9]*))(?:-|\z)') {
+    if ($branch -cmatch '\A((?:neon|opus|t3|work)/issue-([1-9][0-9]*))(?:-|\z)') {
       $baseBranch = $Matches[1]
       $issueNum = $Matches[2]
       if ($baseBranch -cne $branch) {
@@ -1194,14 +1199,18 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
         if ($dir) {
           Assert-PlainDirectory $dir
           $git = $registered[$full]
-          if (-not $git -or $git.Branch -cne $thread.branch) { throw 'not the registered Neon branch or worktree is locked' }
+          # Git says what is checked out here. T3 keeps the name a thread began on after its agent switches branch.
+          if (-not $git -or $git.Branch -cnotmatch $t3AgentBranch) { throw 'not the registered Neon branch or worktree is locked' }
+          $ownBranch = $git.Branch -ceq $thread.branch -and $git.Branch -cmatch $neonOwnBranch
           if ($staleActive) {
+            if (-not $ownBranch) { throw 'T3 thread is active' }
             if ($null -eq $thread.lastMs -or
                 [DateTimeOffset]::FromUnixTimeMilliseconds([long]$thread.lastMs).UtcDateTime -ge $now.AddHours(-$neonIdleHours)) {
               throw 'T3 thread is active'
             }
           }
           $agents = Confirm-NeonProcessClear $dir $homeDir (Get-CommandLines) $thread
+          if ($agents -and -not $ownBranch) { throw 'a live agent process still uses this worktree' }
           $stats = Measure-CleanupDirectory $dir -Checkout
           if ($stats.WorktreeLatest -ge $now.AddHours(-$neonIdleHours)) {
             if ($staleActive) { throw "T3 thread is active (worktree files changed in the last $neonIdleHours hours)" }
@@ -1210,10 +1219,10 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
           $originState = Get-NeonOriginState $workspace
           $main = $originState.Main
           $headPublished = $false
-          $proof = if ($originState.Refs["refs/heads/$($thread.branch)"] -ceq $git.Head) { $headPublished = $true; 'GitHub branch tip matches HEAD' }
+          $proof = if ($originState.Refs["refs/heads/$($git.Branch)"] -ceq $git.Head) { $headPublished = $true; 'GitHub branch tip matches HEAD' }
             elseif ($originState.TipSet.Contains($git.Head)) { $headPublished = $true; 'GitHub ref matches HEAD' }
-            elseif (Test-NeonPublished $workspace $git.Head $originState $thread.branch) { $headPublished = $true; 'HEAD is reachable from GitHub' }
-            elseif (Test-NeonMainContent $workspace $git.Head $main) { 'changed files match origin/main byte for byte' }
+            elseif (Test-NeonPublished $workspace $git.Head $originState $git.Branch) { $headPublished = $true; 'HEAD is reachable from GitHub' }
+            elseif ($ownBranch -and (Test-NeonMainContent $workspace $git.Head $main)) { 'changed files match origin/main byte for byte' }
           $reflog = @(Read-CleanupGit @('-C',$full,'reflog','show','--format=%H','HEAD'))
           if ($gitExit -ne 0 -or @($reflog | Where-Object { $_ -notmatch '\A[0-9a-f]{40}\z' }).Count) { throw 'worktree history could not be read' }
           $unpushed = @(foreach ($commit in @($git.Head; $reflog) | Select-Object -Unique) {
@@ -1223,7 +1232,7 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
             }
             # Matching HEAD by content supersedes its on-branch history, not discarded commits in the reflog.
             if ($proof -eq 'changed files match origin/main byte for byte' -and (Test-NeonAncestor $workspace $commit $git.Head)) { continue }
-            if (-not (Test-NeonPublished $workspace $commit $originState $thread.branch)) { $commit }
+            if (-not (Test-NeonPublished $workspace $commit $originState $git.Branch)) { $commit }
           })
           $mergeCheck = @($unpushed)
           if ($proof -eq 'changed files match origin/main byte for byte') { $mergeCheck += $git.Head }
@@ -1242,9 +1251,12 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
           if ($staleActive -and ($unpushed.Count -or $status.Count -or -not $proof)) {
             throw 'T3 thread is active with unpushed or uncommitted work'
           }
+          if (-not $ownBranch -and ($unpushed.Count -or $status.Count -or -not $proof)) {
+            throw "unpushed or uncommitted work on $($git.Branch); it goes only when clean and published"
+          }
           $saved = ''; $save = $null
           if ($unpushed.Count -or $status.Count) {
-            $save = Save-NeonWork $dir $thread.branch $git.Head $originState.LocalTips $unpushed $status $dryRun
+            $save = Save-NeonWork $dir $git.Branch $git.Head $originState.LocalTips $unpushed $status $dryRun
             $saved = $save.Path
           }
           if ($saved -or -not $proof) {
@@ -1274,6 +1286,7 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
             if (Cleanup-Paused) { throw 'PC pause is active' }
             $fresh = Assert-NeonStillIdle $thread $workspace $db $now -AllowStaleActive:$staleActive
             $stopped = Confirm-NeonProcessClear $dir $homeDir (Get-CommandLines) $fresh -Stop:($agents -gt 0) -Fresh
+            if ($stopped -and -not $ownBranch) { throw 'a live agent process still uses this worktree' }
             if ($stopped) {
               $null = Assert-NeonStillIdle $thread $workspace $db $now -AllowStaleActive:$staleActive
               $current = (Get-NeonWorktrees $workspace)[$full]
@@ -1298,11 +1311,12 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
           }
           Add-WouldFree $stats
           $note = if ($saved) { "work saved in $saved" } elseif ($proof) { $proof } else { 'history reachable from GitHub' }
+          if (-not $ownBranch) { $note += "; branch $($git.Branch)" }
           if ($staleActive) { $note += '; stale active T3 record idle 3+ h with no live process' }
           if ($dryRun -and $agents) { $note += "; would stop $agents completed-thread processes" }
           Log "Neon worktree $(if ($dryRun) { 'would remove' } else { 'removed' }): $full ($(Format-CleanupSize $stats); $note)"
         }
-        if (-not $staleActive) { Clear-IdleNeonThreadData $thread $data $workspace $db $now $dryRun }
+        if (-not $staleActive -and $thread.branch -cmatch $neonOwnBranch) { Clear-IdleNeonThreadData $thread $data $workspace $db $now $dryRun }
       } catch { Log "Neon kept: $($thread.path) ($($_.Exception.Message))" }
     }
   } catch { Log "Neon pass kept: $($_.Exception.Message)" }

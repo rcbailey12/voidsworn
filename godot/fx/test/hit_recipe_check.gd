@@ -727,7 +727,7 @@ func _mean_up(log: Array) -> float:
 	return sum / maxf(1.0, float(n))
 
 
-# 7. a lance kill cuts clean on the beam's line
+# 7. a lance kill tears on the beam's line (issue 4382: torn teeth and a small kink, never razor flat)
 func _lance_kill() -> void:
 	var wf: Array = _world(false)
 	var world: Node3D = wf[0]
@@ -748,9 +748,15 @@ func _lance_kill() -> void:
 	_check(not plan.is_empty() and s.has_meta("lance_line"), "a lance kill re-plans its cut on the beam's line")
 	if not plan.is_empty():
 		var b: Dictionary = plan["breaks"][0]
-		_check(absf(float(b["k"])) < 1e-6, "the lance cut has no kink")
+		for other: Dictionary in plan["breaks"]:   # a big hull can carry a second joint as well (issue 4382)
+			if absf((other["at"] as Vector3).x - lp.x) < absf((b["at"] as Vector3).x - lp.x): b = other
+		var teeth := float(b["waves"][0][2]) if not (b["waves"] as Array).is_empty() else 0.0
+		_check(absf(float(b["k"])) <= 0.22 and absf(teeth / s.hull.L - 0.020) < 0.001, "the lance cut has torn teeth and only a small kink (k=%.3f teeth=%.3f of the length)" % [float(b["k"]), teeth / s.hull.L])
+		_check(not (plan["bite"] as Dictionary).is_empty() and int(plan["n_frag"]) >= 4, "the lance kill keeps the bite and its fragments (n_frag=%d)" % int(plan["n_frag"]))
 		_check(absf((b["at"] as Vector3).x - lp.x) < s.hull.L * 0.06, "the lance cut lies on the beam's point (%.2f from it)" % absf((b["at"] as Vector3).x - lp.x))
-		_check(absf((b["n"] as Vector3).y) < 1e-3, "the lance cut is not pitched")
+		# the beam runs straight across, so the cut is square to the hull and its kink lies along the beam
+		_check((b["n"] as Vector3).is_equal_approx(Vector3.RIGHT) and absf((b["n"] as Vector3).dot(b["side"])) < 1e-4,
+			"the lance cut lies along the beam and is not pitched (%s)" % str(b["n"]))
 	await _advance(fx, 5.0)
 	_check(fx.dstate.has("wrecks") and not (fx.dstate["wrecks"] as Array).is_empty(), "the lance kill breaks up")
 	fx.release()

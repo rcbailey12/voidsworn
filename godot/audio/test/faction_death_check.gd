@@ -46,7 +46,7 @@ func _run() -> void:
 	s.cue_started.connect(func(n, o): started.append({"cue": n, "variant": str(o.get("variant", "")), "t": fx.now if fx != null else -1.0}))
 	var specs := [["chorus", "Cruiser", 0.9, 1.38], ["chorus", "Bio-titan", 1.25, 2.0], ["chorus", "Frigate", 0.55, 0.35],
 		["ithar", "Cruiser", 0.9, 1.38], ["voidsworn", "Cruiser", 0.9, 1.38],
-		["hegemony", "Destroyer", 0.75, 0.72], ["hegemony", "Squadron", 0.2, 0.0],
+		["hegemony", "Destroyer", 0.75, 1.12], ["hegemony", "Squadron", 0.2, 0.0],
 		["chorus", "Destroyer", 0.75, 0.35], ["ithar", "Squadron", 0.2, 0.0]]
 	for spec in specs:
 		await _one(spec[0], spec[1], float(spec[2]), float(spec[3]))

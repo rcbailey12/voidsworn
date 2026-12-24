@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { removeTestDir } = require('./test_teardown');
 const win = process.platform === 'win32';
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'j3964-'));
@@ -54,6 +54,134 @@ function scratch(id, extra, prefix = encoded) {
   stamp(folder);
   return folder;
 }
+// Issue 4359: finished opus/*, t3/* and work/* worktrees go too, but only clean, published, idle and with nothing running in
+// them. Git's branch decides, because T3 keeps the name a thread began on. The real janitor runs against its own profile.
+function agentWorktrees() {
+  const sqlite = ['--no-warnings', '--experimental-sqlite'];
+  if (spawnSync(process.execPath, [...sqlite, '-e', "require('node:sqlite')"], { windowsHide: true }).status !== 0) {
+    console.log('SKIP #4359 agent worktrees: Node SQLite is unavailable');
+    return;
+  }
+  const home = path.join(fixture, 'agents');
+  const pc = path.join(home, 'Downloads', 'voidsworn_test');
+  const workspace = path.join(pc, 't3_neon');
+  const trees = path.join(home, '.t3', 'worktrees', 't3_neon');
+  const published = path.join(fixture, 'agents-origin.git');
+  const github = require(path.join(path.dirname(janitor), 'janitor_neon_tests.js')).fixtureGitHub(path.join(fixture, 'agents-gh'), put);
+  const at = '2026-12-14T12:00:00Z', idle = '2026-12-13T12:00:00Z', fresh = '2026-12-14T11:00:00Z';
+  git('init', '-q', '--bare', published);
+  git('init', '-q', '-b', 'main', workspace);
+  git('-C', workspace, 'config', 'core.autocrlf', 'false');
+  put(path.join(workspace, 'tracked.txt'), 'tracked\n');
+  git('-C', workspace, 'add', '.');
+  git('-C', workspace, 'commit', '-qm', 'base');
+  git('-C', workspace, 'remote', 'add', 'origin', published);
+  git('-C', workspace, 'push', '-q', 'origin', 'main');
+  const threads = [];
+  const removed = [], kept = [];
+  const commit = (dir, file) => { put(path.join(dir, file), file + '\n'); git('-C', dir, 'add', '.'); git('-C', dir, 'commit', '-qm', file); };
+  // t3: the branch T3 recorded. git: the branch checked out. after: what happened in the folder. why: the reason it stays.
+  function tree({ t3: named, git: branch = named, push = true, state = 'completed', finished = idle, after, why }) {
+    const n = threads.length + 1;
+    const dir = path.join(trees, 't3-' + String(n).padStart(8, '0') + '-0123456789abcdef');
+    git('-C', workspace, 'worktree', 'add', '-qb', branch, dir, 'main');
+    commit(dir, 'work ' + n + '.txt');
+    if (push) git('-C', dir, 'push', '-q', 'origin', branch);
+    if (after) after(dir);
+    threads.push({ id: '4359abcd-1234-4567-89ab-' + String(n).padStart(12, '0'), local: dir, branch: named, state, finished });
+    (why ? kept : removed).push({ dir, branch, why });
+    return dir;
+  }
+  tree({ t3: 'opus/issue-1' });
+  tree({ t3: 't3/fix-the-map' });
+  tree({ t3: 'work/issue-2-r3' });
+  tree({ t3: 'neon/t3-look' });
+  tree({ t3: 't3/5d32d7ce', git: 'opus/issue-3' });                       // the agent switched branch after T3 made the folder
+  const elsewhere = tree({ t3: 'opus/issue-4', push: false });             // published under another name
+  git('-C', elsewhere, 'push', '-q', 'origin', 'HEAD:refs/heads/opus/issue-4-final');
+  const unpublished = 'unpushed or uncommitted work on ';
+  tree({ t3: 'opus/issue-5', push: false, why: unpublished + 'opus/issue-5' });
+  tree({ t3: 't3/new-file', after: dir => put(path.join(dir, 'notes.md'), 'only here\n'), why: unpublished + 't3/new-file' });
+  tree({ t3: 'work/issue-6', after: dir => put(path.join(dir, 'tracked.txt'), 'edited\n'), why: unpublished + 'work/issue-6' });
+  tree({ t3: 'neon/issue-7', git: 'opus/issue-7', after: dir => put(path.join(dir, 'tracked.txt'), 'edited\n'), why: unpublished + 'opus/issue-7' });
+  tree({ t3: 'opus/issue-8', why: unpublished + 'opus/issue-8', after: dir => { // a commit that only the reflog still knows
+    commit(dir, 'thrown away.txt'); git('-C', dir, 'reset', '-q', '--hard', 'HEAD~1');
+  } });
+  // Files that match main say nothing about the commits behind them. Only GitHub having those commits does.
+  const revert = dir => git('-C', dir, 'revert', '--no-edit', 'HEAD');
+  tree({ t3: 'opus/issue-16', push: false, after: revert, why: unpublished + 'opus/issue-16' });
+  tree({ t3: 't3/tried-it', push: false, after: revert, why: unpublished + 't3/tried-it' });
+  tree({ t3: 'work/issue-17', after: revert, why: unpublished + 'work/issue-17' });   // the work is pushed, its revert is not
+  tree({ t3: 'neon/t3-tried', push: false, after: revert, why: unpublished + 'neon/t3-tried' });
+  tree({ t3: 'opus/issue-18', after: dir => { revert(dir); git('-C', dir, 'push', '-q', 'origin', 'opus/issue-18'); } });
+  tree({ t3: 'opus/issue-19', push: false, why: unpublished + 'opus/issue-19', after: dir => { // main has the same file from another commit
+    const file = fs.readdirSync(dir).find(name => name.startsWith('work '));
+    put(path.join(workspace, file), file + '\n');
+    git('-C', workspace, 'add', '.'); git('-C', workspace, 'commit', '-qm', 'the same change'); git('-C', workspace, 'push', '-q', 'origin', 'main');
+  } });
+  tree({ t3: 'opus/issue-9', state: 'running', why: 'T3 thread is active' });
+  tree({ t3: 't3/just-done', finished: fresh, why: 'T3 thread has not reached the idle cutoff' });
+  tree({ t3: 'opus/issue-10', git: 'feature/other', why: 'not the registered Neon branch or worktree is locked' });
+  tree({ t3: 'work/issue-11', after: dir => git('-C', workspace, 'worktree', 'lock', dir), why: 'not the registered Neon branch or worktree is locked' });
+  const inUse = tree({ t3: 'opus/issue-12', why: 'a running process names this folder' });
+  const foreign = [tree({ t3: 'claude/project-thread-13', why: '-' }), tree({ t3: 'codex/issue-14', why: '-' })];
+  for (const { dir } of [...removed, ...kept]) {
+    for (const name of fs.readdirSync(dir)) stamp(path.join(dir, name));
+    stamp(dir);
+  }
+  const touched = tree({ t3: 'opus/issue-15', why: 'worktree files changed' });
+  for (const name of fs.readdirSync(touched)) stamp(path.join(touched, name));
+  stamp(path.join(touched, 'tracked.txt'), recent);
+  // A shell left open in the folder names it in no command line. Only Windows can show the janitor its folder.
+  const openShell = win && tree({ t3: 't3/open-shell', why: 'a running process holds this folder' });
+  if (openShell) for (const name of ['.', ...fs.readdirSync(openShell)]) stamp(path.join(openShell, name));
+  const db = path.join(home, '.t3', 'userdata', 'statev2.sqlite');
+  fs.mkdirSync(path.dirname(db), { recursive: true });
+  const seeded = spawnSync(process.execPath, [...sqlite, '-e', String.raw`
+    const d = new (require('node:sqlite').DatabaseSync)(process.argv[1]);
+    const f = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+    d.exec("CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT);" +
+      "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, payload_json TEXT, archived_at TEXT, deleted_at TEXT, updated_at TEXT);" +
+      "CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, status TEXT, completed_at TEXT);" +
+      "CREATE TABLE orchestration_v2_projection_provider_turns (thread_id TEXT, status TEXT, completed_at TEXT);" +
+      "CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, status TEXT);" +
+      "CREATE TABLE orchestration_v2_thread_launch_workflows (thread_id TEXT, status TEXT);" +
+      "CREATE TABLE projection_thread_sessions (thread_id TEXT, status TEXT, active_turn_id TEXT);");
+    d.prepare("INSERT INTO projection_projects VALUES ('ours', ?)").run(f.workspace);
+    for (const t of f.threads) {
+      d.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,'ours',?,NULL,NULL,?)").run(t.id, JSON.stringify({ worktreePath: t.local, branch: t.branch }), t.finished);
+      d.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,?)").run(t.id, t.state, t.state === 'running' ? null : t.finished);
+    }
+    d.close();`, db], { input: JSON.stringify({ workspace, threads }), encoding: 'utf8', windowsHide: true });
+  assert.equal(seeded.status, 0, seeded.stderr);
+  const branches = () => git('-C', workspace, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads');
+  const before = kept.map(({ dir }) => snapshot(dir)), refs = branches();
+  const shell = openShell && spawn(process.execPath, ['-e', 'setTimeout(() => {}, 100000)'], { cwd: openShell, stdio: 'ignore', windowsHide: true });
+  const extra = { USERPROFILE: home, PC_TEST_MIRROR: '', PC_TEST_SOURCE: published, PC_TEST_GH: github.exe, PC_TEST_NOW: at,
+    PC_TEST_COMMAND_LINES: 'node "' + inUse + '"' };
+  const lines = (log, dir) => log.split(/\r?\n/).filter(line => line.startsWith('Neon') && line.includes(dir)).join('\n');
+  let preview, live;
+  try {
+    preview = clean('--dry-run', extra);
+    for (const { dir } of [...removed, ...kept]) assert(fs.existsSync(dir), 'a dry run removes nothing: ' + dir);
+    live = clean('--live', extra);
+  } finally { if (shell) shell.kill(); }
+  for (const { dir, branch } of removed) {
+    assert(lines(preview, dir).startsWith('Neon worktree would remove: ' + dir), branch + '\n' + preview);
+    assert(lines(live, dir).startsWith('Neon worktree removed: ' + dir) && lines(live, dir).includes('; branch ' + branch + ')'), branch + '\n' + live);
+    assert(!fs.existsSync(dir), branch + ' is finished, clean and published\n' + live);
+  }
+  kept.forEach(({ dir, branch, why }, i) => {
+    assert(fs.existsSync(dir), branch + ' must stay\n' + live);
+    assert.deepEqual(snapshot(dir), before[i], branch + ' must stay exactly as it was');
+    if (why === '-') assert.equal(lines(live, dir), '', branch + ' belongs to no T3 agent family, so it is never judged');
+    else assert(lines(live, dir).startsWith('Neon kept: ' + dir + ' (' + why) || lines(live, dir).includes(why), branch + ': ' + lines(live, dir) + '\n' + live);
+  });
+  assert(foreign.every(dir => fs.existsSync(dir)));
+  assert.equal(branches(), refs, 'local branches outlive their folders');
+  assert(!fs.existsSync(path.join(pc, 'board', 'saved_neon_patches')), 'nothing of these agents is saved and forced away\n' + live);
+  console.log('PASS #4359 agent worktrees: ' + removed.length + ' finished opus, t3, work and neon worktrees removed; ' + kept.length + ' unpushed, changed, active, recent, locked, in-use or foreign ones untouched');
+}
 function snapshot(dir) {
   return fs.readdirSync(dir, { recursive: true }).sort().map(name => {
     const file = path.join(dir, name);
@@ -63,6 +191,9 @@ function snapshot(dir) {
 }
 try {
   fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(temp, { recursive: true });
+  agentWorktrees();
+  if (process.argv.includes('--issue-4359')) return;
   const dead = scratch('a001');
   for (const ext of ['meta', 'exit', 'log']) put(path.join(dead, session, 'tasks', 'render.' + ext));
   const arbitrary = path.join(claude, 'run-old');

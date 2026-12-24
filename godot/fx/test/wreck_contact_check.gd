@@ -473,7 +473,7 @@ func _riser(world: Node3D) -> void:
 			check(words.text == "Rises next round" and words.modulate.b > words.modulate.g and words.modulate.r > words.modulate.g,
 				"the marker says it in violet (%s)" % str(words.modulate))
 			check(Vector2(mark.global_position.x - at.x, mark.global_position.z - at.z).length() < 0.5, "it sits where the hull died")
-			await _steps(fx, 180)
+			await _steps(fx, ceili((BREAKUP.CLEAR_LIFE_S + 0.25) * 60.0) - 40)
 			check(_wreck(fx, "r").is_empty() and is_instance_valid(mark) and _marks(fx).size() == 1, "it outlives the wreck, still one")
 			fx.clear_wreck("r")
 			fx.remove_ship("r")

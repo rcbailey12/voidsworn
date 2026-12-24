@@ -1152,6 +1152,11 @@ function checkJanitorSchedule() {
     PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   });
   for (const repo of legacyRepos) assert(inventory.includes(`legacy job repo (inventory only): ${repo}`), inventory);
+  // Issue 4359: the sweep before freed only a few bytes, so the next hourly one rests. The GPU, allowance and lock rules
+  // below need sweeps that run, so those start without that record. janitor_r505_tests.js covers the rest rule itself.
+  const restRecord = path.join(nightVt, 'janitor_backoff.txt');
+  assert.match(afterJob(3602), /janitor skipped: the last full sweep freed 0\.0 MB, so the next hourly one is due/);
+  fs.rmSync(restRecord);
   const sharedRun = afterJob(3602);
   assert.match(sharedRun, /time: job folders done/, 'shared GPU work does not defer the job-folder pass');
   assert.doesNotMatch(sharedRun, /deferred after-job|GPU solo claim active/);
@@ -1160,6 +1165,7 @@ function checkJanitorSchedule() {
   assert.match(scanJanitor('--low-space', lockPath, {
     PC_TEST_JANITOR_NOW: afterTime(3602 + 2400), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   }), /janitor skipped: hourly allowance already used/, 'the low-space trigger shares the hour');
+  fs.rmSync(restRecord);
   assert.match(afterJob(7204), /time: job folders done/, 'the next admitted run checks job folders');
   const heldLock = path.join(nightVt, 'janitor.lock');
   assert.match(scanJanitor('--after-job', heldLock, {

@@ -60,7 +60,9 @@ try {
   for (const group of groups.values()) {
     if (!group.some(row => canonical(row.workspace) === canonical(workspace))) continue;
     const branches = [...new Set(group.map(row => row.branch).filter(Boolean))];
-    if (branches.length !== 1 || !/^neon\/(?:issue-[1-9]\d*(?:-[\w-]+)?|review-[\w-]+)$/.test(branches[0])) continue;
+    // Issue 4359: agent branches only. T3 records the branch a thread began on, so janitor_neon.ps1 asks Git which branch
+    // is checked out now and decides how strict to be.
+    if (branches.length !== 1 || !/^(?:neon|opus|t3|work)\/[\w][\w./-]*$/.test(branches[0])) continue;
     const ids = group.map(row => row.id).filter(id => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
     const lastMs = Math.max(...group.map(lastActivity));
     const keep = group.map(keepReason).find(Boolean) || '';

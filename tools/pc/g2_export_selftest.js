@@ -40,8 +40,13 @@ put(path.join(build, 'tools/pc/tmo.bat'), [
   'if "%~6"=="--import" goto import_step',
   'exit /b 99',
   ':import_step',
-  'echo fixture import project="%~5"',
+  'echo fixture import project="%~5" limit=%~1',
+  // Issue 4359: a cold import has taken over 51 minutes. The real watchdog ends one that needs longer than its limit.
+  'if not exist "%~5\\.godot\\imported\\*.ctex" if %~1 LEQ 3060 (echo fixture import stopped at its limit of %~1 seconds & exit /b 124)',
   'if exist "%~5\\.godot\\imported\\*.ctex" (echo fixture import saw seeded ctex) else (echo fixture import cold)',
+  // Issue 4359: the pool as the seed step left it, and a stand-in for Godot's import, for the cases that ask.
+  'if defined FIXTURE_POOL "%FIXTURE_NODE%" "%FIXTURE_TREE%" "%FIXTURE_POOL%" "%FIXTURE_POOL_OUT%"',
+  'if defined FIXTURE_IMPORT "%FIXTURE_NODE%" "%FIXTURE_IMPORT%" "%~5"',
   'exit /b 0',
   ':assets',
   'echo fixture asset build',
@@ -122,7 +127,7 @@ fs.utimesSync(staleReport, new Date('2026-11-19T00:00:00Z'), new Date('2026-11-1
 
 const cleanEnv = (extra = {}) => {
   const env = { ...process.env, APPDATA: app, FIXTURE_FAILURE: '', FIXTURE_STALE: staleReport, ...extra };
-  for (const key of ['G2_EXPORT_TO', 'G2_NO_PROMOTE', 'G2_LOG', 'G2_PROMOTE_ONLY_IDLE', 'G2_PROMOTE_CHECK',
+  for (const key of ['G2_EXPORT_TO', 'G2_NO_PROMOTE', 'G2_LOG', 'G2_PROMOTE_ONLY_IDLE', 'G2_PROMOTE_CHECK', 'G2_SEEDED_PROJECT',
       'G2_EXPORT_HEADLESS', 'G2_SHARED_IMPORT', 'G2_SHARED_ROOT', 'PC_GPU_MODE', 'PC_GPU_SHARED_WHY']) {
     if (!(key in extra)) delete env[key];
   }
@@ -402,8 +407,12 @@ console.log('PASS: Play launches the promoted export in a path with spaces');
 
 // Issue 3398 / 4101: g2_export.bat warm shared Godot import seed reuse, stale/corrupt fallback, and zero seed mutation.
 const crypto = require('crypto');
-const sha256File = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex').toUpperCase();
 const sha256Text = s => crypto.createHash('sha256').update(s, 'utf8').digest('hex').toLowerCase();
+// Its own script, so the fixture's import step can take the same snapshot between the seed and the donor save.
+const treeScript = path.join(root, 'tree snapshot.js');
+put(treeScript, String.raw`
+const crypto = require('crypto'), fs = require('fs'), path = require('path');
+const sha256File = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex').toUpperCase();
 const snapshotTree = dir => {
   const out = {};
   const rootSt = fs.lstatSync(dir, { bigint: true });
@@ -424,6 +433,14 @@ const snapshotTree = dir => {
   walk(dir);
   return out;
 };
+module.exports = { sha256File, snapshotTree };
+if (require.main === module) fs.writeFileSync(process.argv[3], JSON.stringify(snapshotTree(process.argv[2])));
+`);
+const { sha256File, snapshotTree } = require(treeScript);
+const seedSnap = path.join(root, 'pool after seeding.json');
+const seedEnv = poolPath => ({ FIXTURE_NODE: process.execPath, FIXTURE_TREE: treeScript, FIXTURE_POOL: poolPath, FIXTURE_POOL_OUT: seedSnap });
+// A passed export may refresh its own donor's age and stage beside it. No file in the pool may change or go.
+const poolFiles = tree => Object.fromEntries(Object.entries(tree).filter(([name]) => name !== '.lock' && !name.endsWith('/')));
 const backdateTree = (dir, when) => {
   const dirs = [];
   const walk = cur => {
@@ -507,7 +524,7 @@ const warmLog = path.join(root, 'shots/g2_export_warm_seed.txt');
 put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
 const rWarm = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}" "${ptWarm.proj}"`], {
   cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
-  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: warmLog, G2_SHARED_ROOT: pcWarm }),
+  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: warmLog, G2_SHARED_ROOT: pcWarm, ...seedEnv(poolDir) }),
 });
 const warmText = read(warmLog);
 assert.equal(rWarm.status, 0, `warm shared seed export failed:\n${warmText}\n${rWarm.stdout}\n${rWarm.stderr}`);
@@ -515,21 +532,30 @@ assert.match(warmText, /shared Godot seed: warm reuse .*1 assets, 17 linked byte
 assert.match(warmText, /fixture import saw seeded ctex/, warmText);
 assert.ok(fs.existsSync(path.join(ptWarm.proj, '.godot/imported', `${hitStem}.ctex`)), 'seeded ctex must exist in checkout');
 assert.ok(fs.existsSync(path.join(ptWarm.proj, '.godot/imported', `${hitStem}.md5`)), 'private md5 stamp must exist in checkout');
-assert.deepEqual(snapshotTree(poolDir), poolBeforeWarm, 'warm seed reuse must never mutate slots/shared_godot');
+assert.deepEqual(JSON.parse(read(seedSnap)), poolBeforeWarm, 'warm seed reuse must never mutate slots/shared_godot');
+assert.deepEqual(poolFiles(snapshotTree(poolDir)), poolFiles(poolBeforeWarm), 'a passed warm export keeps every pool file as it was');
+assert.match(warmText, /shared Godot donor: import-[0-9a-f]{40}-[0-9a-f]{64} is already in the pool and verified/, warmText);
 
 // Case 2: stale seed (changed project.godot) falls back cleanly to cold --import with zero seed mutation.
-const ptStale = makePlaytestAttempt(pcWarm, 'out_20261218_120001_2', 'config_version=5\n[application]\nconfig/name="Changed"\n');
+backdateTree(poolDir, oldTime);
+const ptStale = makePlaytestAttempt(pcWarm, 'out_20261218_120001_2', 'config_version=5\n[rendering]\ntextures/vram_compression/import_etc2_astc=true\n');
 const staleSeedLog = path.join(root, 'shots/g2_export_stale_seed.txt');
 put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
 const rStale = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}" "${ptStale.proj}"`], {
   cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
-  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: staleSeedLog, G2_SHARED_ROOT: pcWarm }),
+  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: staleSeedLog, G2_SHARED_ROOT: pcWarm, ...seedEnv(poolDir) }),
 });
 const staleSeedText = read(staleSeedLog);
 assert.equal(rStale.status, 0, `stale seed fallback export failed:\n${staleSeedText}\n${rStale.stdout}\n${rStale.stderr}`);
 assert.match(staleSeedText, /shared Godot seed: fallback to cold --import .*incompatible=1/, staleSeedText);
 assert.match(staleSeedText, /fixture import cold/, staleSeedText);
-assert.deepEqual(snapshotTree(poolDir), poolBeforeWarm, 'stale seed fallback must never mutate slots/shared_godot');
+// An overnight export comes here without an import of its own, so the cold one gets the time playtest_export gives it.
+const coldLimit = (fs.readFileSync(path.join(__dirname, 'jobs/playtest_export.bat'), 'utf8').match(/run (\d+) "%JW_GODOT%" --headless --path "%OJ_REPO%\\godot" --import/) || [])[1];
+assert.equal(coldLimit, '5400', 'the cold import limit of playtest_export');
+assert.ok(staleSeedText.includes('fixture import project="' + ptStale.proj + '" limit=' + coldLimit), 'the cold import limit of g2_export: ' + staleSeedText);
+assert.deepEqual(JSON.parse(read(seedSnap)), poolBeforeWarm, 'stale seed fallback must never mutate slots/shared_godot');
+assert.deepEqual(poolFiles(snapshotTree(poolDir)), poolFiles(poolBeforeWarm), 'an import with no provable output is never saved');
+assert.match(staleSeedText, /shared Godot donor: not published \(no asset passed verification\)/, staleSeedText);
 
 // Case 3: corrupt seeds (bad JSON, missing ctex, traversal path ../hit.png.import, truncated 3-byte ctex, and
 // same-size in-place byte-corrupted ctex) all fall back cleanly to cold --import with exit 0 and zero seed mutation.
@@ -596,7 +622,7 @@ const corruptLog = path.join(root, 'shots/g2_export_corrupt_seed.txt');
 put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
 const rCorrupt = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}" "${ptCorrupt.proj}"`], {
   cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
-  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: corruptLog, G2_SHARED_ROOT: pcCorrupt }),
+  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: corruptLog, G2_SHARED_ROOT: pcCorrupt, ...seedEnv(corruptPool) }),
 });
 const corruptText = read(corruptLog);
 assert.equal(rCorrupt.status, 0, `corrupt seed fallback export failed:\n${corruptText}\n${rCorrupt.stdout}\n${rCorrupt.stderr}`);
@@ -604,7 +630,8 @@ assert.match(corruptText, /shared Godot seed: fallback to cold --import .*invali
 assert.match(corruptText, /fixture import cold/, corruptText);
 assert.equal(fs.existsSync(path.join(ptCorrupt.proj, '.godot/imported', `${hitStem}.ctex`)), false, 'corrupt seed must not leave ctex in checkout');
 assert.equal(fs.existsSync(path.join(ptCorrupt.proj, '.godot/imported', `${hitStem}.md5`)), false, 'corrupt seed must not leave md5 stamp in checkout');
-assert.deepEqual(snapshotTree(corruptPool), corruptBefore, 'corrupt seed fallback must never mutate slots/shared_godot');
+assert.deepEqual(JSON.parse(read(seedSnap)), corruptBefore, 'corrupt seed fallback must never mutate slots/shared_godot');
+assert.deepEqual(poolFiles(snapshotTree(corruptPool)), poolFiles(corruptBefore), 'a donor is replaced only by a verified one');
 
 // Case 4: already-warm checkout with truncated 3-byte ctex OR same-size byte-corrupted ctex must be rejected
 // (NOT reported as already_warm / warm reuse), unlinked cleanly, and fall back to cold --import with zero donor edits.
@@ -614,11 +641,13 @@ for (const [label, payload] of [['warm_trunc', 'bad'], ['warm_same_size_flip', '
   put(path.join(ptDamaged.proj, '.godot/imported', `${hitStem}.ctex`), payload);
   put(path.join(ptDamaged.proj, '.godot/imported', `${hitStem}.md5`), 'source_md5="0123456789abcdef0123456789abcdef"\n');
   put(path.join(ptDamaged.proj, '.godot/shared_import_links.txt'), `${hitStem}.ctex\t${goodCtexHash}\r\n`);
+  backdateTree(corruptPool, oldTime);
+  const dmgBefore = snapshotTree(corruptPool);
   const dmgLog = path.join(root, `shots/g2_export_${label}.txt`);
   put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
   const rDmg = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}" "${ptDamaged.proj}"`], {
     cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
-    env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: dmgLog, G2_SHARED_ROOT: pcCorrupt }),
+    env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: dmgLog, G2_SHARED_ROOT: pcCorrupt, ...seedEnv(corruptPool) }),
   });
   const dmgText = read(dmgLog);
   assert.equal(rDmg.status, 0, `${label} fallback export failed:\n${dmgText}\n${rDmg.stdout}\n${rDmg.stderr}`);
@@ -627,9 +656,134 @@ for (const [label, payload] of [['warm_trunc', 'bad'], ['warm_same_size_flip', '
   assert.match(dmgText, /fixture import cold/, `${label} must unlink damaged ctex before --import:\n${dmgText}`);
   assert.equal(fs.existsSync(path.join(ptDamaged.proj, '.godot/imported', `${hitStem}.ctex`)), false, `${label}: damaged ctex must be unlinked`);
   assert.equal(fs.existsSync(path.join(ptDamaged.proj, '.godot/imported', `${hitStem}.md5`)), false, `${label}: damaged md5 must be unlinked`);
-  assert.deepEqual(snapshotTree(corruptPool), corruptBefore, `${label}: fallback must never mutate slots/shared_godot`);
+  assert.deepEqual(JSON.parse(read(seedSnap)), dmgBefore, `${label}: fallback must never mutate slots/shared_godot`);
+  assert.match(dmgText, /shared Godot donor: this checkout will not be published \(it was imported before its project\.godot was recorded\)/, dmgText);
 }
 console.log('PASS: g2_export warm shared import seed reuse, malformed/digest/corrupt cold fallback, and zero seed mutation');
+
+// Issue 4359: every export used to start cold because nothing saved a finished import. The import stand-in writes real
+// Godot stamps and rewrites project.godot, as Godot can, so the donor has to carry the key recorded before it ran.
+const importScript = path.join(root, 'fake import.js');
+put(importScript, String.raw`
+const crypto = require('crypto'), fs = require('fs'), path = require('path');
+const project = process.argv[2], md5 = b => crypto.createHash('md5').update(b).digest('hex');
+const out = path.join(project, '.godot/imported');
+fs.mkdirSync(out, { recursive: true });
+let count = 0;
+for (const name of fs.readdirSync(project).filter(n => n.endsWith('.png'))) {
+  const stem = name + '-' + md5('res://' + name), stamp = path.join(out, stem + '.md5'), source = md5(fs.readFileSync(path.join(project, name)));
+  if (fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8').includes('source_md5="' + source + '"')) continue;
+  const data = Buffer.from('imported ' + name + ' ' + source);
+  fs.writeFileSync(path.join(out, stem + '.ctex'), data);
+  fs.writeFileSync(stamp, 'source_md5="' + source + '"\ndest_md5="' + md5(data) + '"\n\n');
+  count++;
+}
+fs.writeFileSync(path.join(project, '.godot/global_script_class_cache.cfg'), 'list=[]\n');
+fs.appendFileSync(path.join(project, 'project.godot'), '\n[added_by_import]\nx=1\n');
+console.log('fixture reimported=' + count);
+`);
+const fakeBin = path.join(root, 'fake bin');
+put(path.join(fakeBin, 'tasklist.bat'), '@echo off\r\nif defined FIXTURE_PLAYING echo "Voidsworn.exe","1"\r\nexit /b 0\r\n');
+const gateHeld = path.join(root, 'gate held.ps1');
+put(gateHeld, 'param($Check)\nWrite-Output "skipped: fixture"\nexit 3\n');
+const pcDonor = path.join(root, 'pc_donor');
+fs.mkdirSync(pcDonor);
+const donorPool = path.join(pcDonor, 'slots/shared_godot');
+const stemOf = name => name + '-' + crypto.createHash('md5').update('res://' + name).digest('hex');
+const makeImportable = (jobFolder, name, config) => {
+  const made = makePlaytestAttempt(path.join(root, 'staging'), name, config);
+  const attempt = path.join(pcDonor, jobFolder, name);
+  fs.mkdirSync(path.dirname(attempt), { recursive: true });
+  fs.renameSync(made.attempt, attempt);
+  const repo = path.join(attempt, 'new'), proj = path.join(repo, 'godot');
+  for (const file of ['hit.png', 'more.png']) {
+    put(path.join(proj, file), 'pixels of ' + file);
+    put(path.join(proj, file + '.import'), '[remap]\nimporter="texture"\npath="res://.godot/imported/' + stemOf(file) + '.ctex"\n\n[deps]\nsource_file="res://' + file + '"\ndest_files=["res://.godot/imported/' + stemOf(file) + '.ctex"]\n');
+  }
+  gitExec(repo, ['add', 'godot/hit.png', 'godot/hit.png.import', 'godot/more.png', 'godot/more.png.import']);
+  gitExec(repo, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'pictures']);
+  const pin = gitExec(repo, ['rev-parse', 'HEAD']);
+  put(path.join(attempt, 'checkouts.txt'), 'new ' + pin + '\r\n');
+  return { proj, pin };
+};
+const donorExport = (label, proj, extra) => {
+  const donorLog = path.join(root, 'shots/g2_export_' + label + '.txt');
+  put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
+  const r = spawnSync('cmd.exe', ['/d', '/s', '/c', 'call "' + job + '" "' + proj + '"'], {
+    cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 60000, encoding: 'utf8',
+    env: cleanEnv({ G2_LOG: donorLog, G2_SHARED_ROOT: pcDonor, FIXTURE_NODE: process.execPath, FIXTURE_IMPORT: importScript,
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^path$/i.test(k)).map(([k, v]) => [k, fakeBin + ';' + v])), ...extra }),
+  });
+  const text = read(donorLog);
+  return { status: r.status, out: r.stdout.split(/\r?\n/), text, said: label + '\n' + text + '\n' + r.stdout + '\n' + r.stderr };
+};
+// The clean promotion above left one backup of the old export, so only its count can be compared here.
+const backups = () => fs.readdirSync(build).filter(n => n.startsWith('export-previous-'));
+const oldBackups = backups();
+const assertNothingPromoted = label => {
+  for (const file of files) assert.equal(read(path.join(build, 'export', file)), 'last good', label + ': live ' + file);
+  assert.deepEqual(backups(), oldBackups, label + ': no backup, because nothing was promoted');
+};
+const donors = () => fs.existsSync(donorPool) ? fs.readdirSync(donorPool).filter(n => n !== '.lock').sort() : [];
+const configA = 'config_version=5\n\n[application]\n\nconfig/name="Embers"\nconfig/icon="res://old.png"\n\n[rendering]\n\nx/quality=2\n';
+// What the canonical hash keeps of it, written out by hand.
+const keptA = 'config_version=5\n\n[application]\n\n\n[rendering]\n\nx/quality=2\n';
+const donorKey = sha256Text(sha256File(fakeGodot) + sha256Text(keptA).toUpperCase() + '--headless --import');
+
+// The overnight job's checkout: a cold import, a promotion the night gates hold back, and still a saved donor.
+const nightJob = makeImportable('opus1663night', 'out_20261223_020000_1', configA);
+let d = donorExport('donor_cold', nightJob.proj, { G2_PROMOTE_ONLY_IDLE: '1', G2_PROMOTE_CHECK: gateHeld });
+assert.equal(d.status, 3, 'a held promotion is not a failure and not a pass: ' + d.said);
+assert.ok(d.out.includes('G2_HELD=the overnight gates no longer hold') && d.out.some(l => /^G2_CANDIDATE=.*export-candidate-/.test(l)), d.said);
+assert.match(d.text, /^CANDIDATE: the overnight gates no longer hold, so the live export was not replaced; the candidate stays in /m, d.said);
+assert.doesNotMatch(d.text, /^(?:OK|FAIL)\b/m, d.said);
+assertCandidateFolder(d.out.find(l => l.startsWith('G2_CANDIDATE=')).slice('G2_CANDIDATE='.length), 'held candidate');
+assertNothingPromoted('held candidate');
+assert.match(d.text, /shared Godot seed: fallback to cold --import \(shared pool missing\)/, d.said);
+assert.match(d.text, /fixture reimported=2/, d.said);
+const nightDonor = 'import-' + nightJob.pin + '-' + donorKey;
+assert.ok(d.text.includes('shared Godot donor: published ' + nightDonor + ' with 2 assets'), d.said);
+assert.deepEqual(donors(), [nightDonor], 'one finished donor under the key recorded before the import rewrote project.godot');
+
+// The next export has a new icon and version and starts warm. Ryan is playing, so it also ends as a candidate.
+const nextJob = makeImportable('playtest_export', 'out_20261223_120000_2', configA.replace('old.png', 'new.png').replace('config/icon', 'config/version="2"\nconfig/icon'));
+assert.notEqual(nextJob.pin, nightJob.pin);
+const nightFiles = snapshotTree(path.join(donorPool, nightDonor, 'imported'));
+d = donorExport('donor_warm', nextJob.proj, { G2_PROMOTE_ONLY_IDLE: '1', FIXTURE_PLAYING: '1' });
+assert.equal(d.status, 3, d.said);
+assert.ok(d.out.includes('G2_HELD=Voidsworn is running'), d.said);
+assertNothingPromoted('Ryan is playing');
+assert.match(d.text, /shared Godot seed: warm reuse [0-9a-f]{40}: 2 assets, [1-9][0-9]* linked bytes \(read-only seed\)/, d.said);
+assert.match(d.text, /fixture reimported=0/, 'nothing is imported twice: ' + d.said);
+const nextDonor = 'import-' + nextJob.pin + '-' + donorKey;
+assert.ok(d.text.includes('shared Godot donor: published ' + nextDonor + ' with 2 assets'), d.said);
+assert.deepEqual(donors(), [nightDonor, nextDonor].sort(), 'both pins, one key, no unfinished stage');
+assert.deepEqual(snapshotTree(path.join(donorPool, nightDonor, 'imported')), nightFiles, 'saving borrowed outputs again leaves the first donor as it was');
+for (const file of ['hit.png', 'more.png']) {
+  for (const ext of ['.ctex', '.md5']) assert.ok(fs.existsSync(path.join(nextJob.proj, '.godot/imported', stemOf(file) + ext)), 'the checkout keeps ' + file + ext);
+  assert.equal(fs.statSync(path.join(nextJob.proj, '.godot/imported', stemOf(file) + '.ctex'), { bigint: true }).ino, fs.statSync(path.join(donorPool, nightDonor, 'imported', stemOf(file) + '.ctex'), { bigint: true }).ino, 'one copy on disk: ' + file);
+}
+
+// A failed export saves nothing. G2_SEEDED_PROJECT skips the second look at the pool for exactly this project.
+const failedJob = makeImportable('playtest_export', 'out_20261223_120001_3', configA);
+d = donorExport('donor_failed', failedJob.proj, { FIXTURE_FAILURE: 'package', G2_SEEDED_PROJECT: failedJob.proj });
+assert.equal(d.status, 1, d.said);
+assert.match(d.text, /shared Godot seed: skipped, the caller already seeded and imported this checkout/, d.said);
+assert.doesNotMatch(d.text, /shared Godot (?:seed: (?:warm|fallback)|donor:)/, d.said);
+assert.deepEqual(donors(), [nightDonor, nextDonor].sort(), 'a failed export publishes no donor');
+
+// A donor that cannot be saved is one log line. The export still passes and is promoted.
+fs.rmSync(donorPool, { recursive: true, force: true });
+put(donorPool, 'not a folder');
+const blockedJob = makeImportable('playtest_export', 'out_20261223_120002_4', configA);
+d = donorExport('donor_blocked', blockedJob.proj, { G2_SEEDED_PROJECT: nextJob.proj });
+assert.equal(d.status, 0, d.said);
+assert.match(d.text, /shared Godot seed: fallback to cold --import/, 'another project does not skip the seed: ' + d.said);
+assert.match(d.text, /shared Godot donor: not published \(.+\); the export is not affected/, d.said);
+assert.match(d.text, /^OK: /m, d.said);
+assert.equal(read(path.join(build, 'export/Voidsworn.exe')), 'candidate', 'the export was promoted');
+assert.equal(fs.readFileSync(donorPool, 'utf8'), 'not a folder');
+console.log('PASS: g2_export saves a verified donor after a pass or a held promotion, the next export starts warm through an icon change, and a failed export or a failed save changes nothing else');
 } finally {
   try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
 }

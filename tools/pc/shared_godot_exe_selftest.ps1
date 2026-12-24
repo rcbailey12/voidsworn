@@ -217,7 +217,7 @@ try {
     throw 'shared inode became writable after exe3 unlink'
   } catch [UnauthorizedAccessException] {}
 
-  # 6. Fail-closed boundary checks: live build, third job type, slot markers, bad pin, junction, watchdog refusal.
+  # 6. Fail-closed boundary checks: live build, any other job type, slot markers, bad pin, junction, watchdog refusal.
   $buildProj = Join-Path $fixture 'build\godot'
   $null = [IO.Directory]::CreateDirectory($buildProj)
   [IO.File]::Copy((Join-Path $lb.Project 'project.godot'), (Join-Path $buildProj 'project.godot'))
@@ -225,8 +225,10 @@ try {
   $buildRun = Invoke-WatchdogImport $buildProj $plainTemp (Join-Path $fixture 'build_fail.log') $true '' $false
   if ($buildRun.Log -notmatch 'OPUS3055_EXE') { throw "expected clear refusal in watchdog log:`n$($buildRun.Log)" }
 
-  $thirdJob = New-ExeCheckoutJob $lb.Repo 'out_20261208_120003_4' 'new' 'opus1663night'
-  Assert-Throws { Assert-SharedImportScratch $thirdJob.Project $plainTemp $fixture } 'third job type (opus1663night) must be refused'
+  $nightJob = New-ExeCheckoutJob $lb.Repo 'out_20261208_120003_4' 'new' 'opus1663night'
+  Assert-SharedImportScratch $nightJob.Project $plainTemp $fixture
+  $otherJob = New-ExeCheckoutJob $lb.Repo 'out_20261208_120003_5' 'new' 'opus4287'
+  Assert-Throws { Assert-SharedImportScratch $otherJob.Project $plainTemp $fixture } 'any other job type must be refused'
 
   $badSlot = New-ExeCheckoutJob $lb.Repo 'out_20261208_120004_5' 'new'
   [IO.File]::WriteAllText((Join-Path $badSlot.Attempt 'slot.txt'), "slot_gpu_1`r`n")
@@ -260,8 +262,7 @@ try {
     for ($i = $dirs.Count - 1; $i -ge 0; $i--) { [IO.Directory]::SetLastWriteTimeUtc($dirs[$i], $utc) }
   }
   function Invoke-TextureLoadProbe($projectDir, $profileDir) {
-    $probePath = Join-Path $projectDir 'probe_load_4101.gd'
-    [IO.File]::WriteAllLines($probePath, [string[]]@(
+    $null = Invoke-GodotProbe $projectDir $profileDir 'PROBE_OK 16x16' @(
       'extends SceneTree',
       'func _init() -> void:',
       '	var tex := ResourceLoader.load("res://first.svg") as Texture2D',
@@ -271,7 +272,11 @@ try {
       '		return',
       '	print("PROBE_OK %dx%d" % [tex.get_width(), tex.get_height()])',
       '	quit(0)'
-    ))
+    )
+  }
+  function Invoke-GodotProbe($projectDir, $profileDir, $expected, [string[]]$script) {
+    $probePath = Join-Path $projectDir 'probe_load_4101.gd'
+    [IO.File]::WriteAllLines($probePath, $script)
     $oldApp = $env:APPDATA; $oldLocal = $env:LOCALAPPDATA
     try {
       $null = [IO.Directory]::CreateDirectory($profileDir)
@@ -282,9 +287,10 @@ try {
         $out = (& $Godot --headless --path $projectDir --script res://probe_load_4101.gd 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
         $rc = $LASTEXITCODE
       } finally { $ErrorActionPreference = $ea }
-      if ($rc -ne 0 -or $out -notmatch 'PROBE_OK 16x16' -or $out -match 'Bad header|corrupt|ERROR:') {
-        throw "texture load probe failed (exit $rc):`n$out"
+      if ($rc -ne 0 -or $out -notmatch $expected -or $out -match 'Bad header|corrupt|ERROR:') {
+        throw "Godot probe failed (exit $rc):`n$out"
       }
+      return $out
     } finally {
       $env:APPDATA = $oldApp; $env:LOCALAPPDATA = $oldLocal
       if ([IO.File]::Exists($probePath)) { [IO.File]::Delete($probePath) }
@@ -423,7 +429,67 @@ try {
     throw 'malformed traversal manifest fallback mutated shared pool'
   }
 
-  Write-Output "PASS: OPUS3055_EXE and playtest_export share immutable Godot import seeds, read-only export hits keep donor timestamps tick-for-tick unchanged, corrupt/truncated payloads are rejected and cold-imported cleanly with verified Godot texture loads, and unapproved paths are refused."
+  # 9. Issue 4359: an overnight export that imported cold saves its own donor after it passes. The next export has a new
+  #    version, icon and splash colour and still imports nothing. Real Godot, real stamps, no GPU.
+  $nightRoot = Join-Path $fixture 'night-pc'
+  $nightPool = Join-Path $nightRoot 'slots\shared_godot'
+  function New-NightCheckout($jobFolder, $attemptName, $icon) {
+    $made = New-ExeCheckoutJob $lb.Repo $attemptName 'new' $jobFolder
+    $attempt = Join-Path (Join-Path $nightRoot $jobFolder) $attemptName
+    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $attempt))
+    [IO.Directory]::Move($made.Attempt, $attempt)
+    $repo = Join-Path $attempt 'new'
+    [IO.File]::WriteAllLines((Join-Path $repo 'godot/project.godot'), [string[]]@('config_version=5', '', '[application]', '',
+      'config/name="Shared import exe fixture"', "config/version=`"$icon`"", "boot_splash/bg_color=Color($(if ($icon -ceq 'first') { 0.1 } else { 0.2 }), 0, 0, 1)", "config/icon=`"res://$icon.svg`""))
+    $null = Invoke-TestGit $repo @('add', '.')
+    $null = Invoke-TestGit $repo @('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', $attemptName)
+    $pin = (Invoke-TestGit $repo @('rev-parse', 'HEAD')) | Select-Object -Last 1
+    [IO.File]::WriteAllText((Join-Path $attempt 'checkouts.txt'), "new $pin`r`n")
+    return @{ Attempt = $attempt; Repo = $repo; Project = (Join-Path $repo 'godot'); Pin = $pin; Log = Join-Path $attempt 'import.log' }
+  }
+  $coldNight = New-NightCheckout 'opus1663night' 'out_20261223_020000_1' 'first'
+  $coldSeed = Invoke-SharedExportImportSeed $nightRoot $coldNight.Project $Godot
+  if ($coldSeed.Status -cne 'fallback' -or [IO.Directory]::Exists($nightPool)) { throw ("the first night must start cold: " + ($coldSeed.Lines -join ' / ')) }
+  $null = Invoke-WatchdogImport $coldNight.Project $plainTemp $coldNight.Log $false '' $true
+  $saved = Publish-SharedExportDonor $nightRoot $coldNight.Project $Godot
+  if ($saved.Status -cne 'published' -or $saved.Assets -ne 2) { throw ("the finished import was not saved: " + ($saved.Lines -join ' / ')) }
+  $nightDonor = @(Get-ChildItem -LiteralPath $nightPool -Directory)
+  if ($nightDonor.Count -ne 1 -or $nightDonor[0].Name -cnotmatch ('\Aimport-' + $coldNight.Pin + '-[0-9a-f]{64}\z') -or (Get-SharedDonorProblem $nightDonor[0].FullName)) {
+    throw "expected one verified donor, got: $($nightDonor.Name -join ', ')"
+  }
+  $warmDay = New-NightCheckout 'playtest_export' 'out_20261223_120000_2' 'second'
+  $daySeed = Invoke-SharedExportImportSeed $nightRoot $warmDay.Project $Godot
+  if ($daySeed.Status -cne 'seeded' -or $daySeed.Assets -ne 2) { throw ("a new icon must not cost a cold import: " + ($daySeed.Lines -join ' / ')) }
+  $dayRun = Invoke-WatchdogImport $warmDay.Project $plainTemp $warmDay.Log $false '' $true
+  if (($dayRun.Log -replace '\x1b\[[0-9;]*m', '') -match 'reimport\s+\|\s+(?:first|second)\.svg') { throw "the warm export imported again:`n$($dayRun.Log)" }
+  Invoke-TextureLoadProbe $warmDay.Project $probeProfile
+  $savedAgain = Publish-SharedExportDonor $nightRoot $warmDay.Project $Godot
+  if ($savedAgain.Status -cne 'published' -or $savedAgain.Assets -ne 2) { throw ("the warm import was not saved: " + ($savedAgain.Lines -join ' / ')) }
+  $coldFile = Join-Path $coldNight.Project ".godot\imported\$stem.ctex"
+  $warmFile = Join-Path $warmDay.Project ".godot\imported\$stem.ctex"
+  if ((Get-FileIdentity $coldFile).Id -ne (Get-FileIdentity $warmFile).Id -or (Get-FileIdentity $coldFile).Links -ne 4) { throw 'two checkouts and two donors must share one file on disk' }
+  if (-not (Test-SharedImportCheckoutWarm $warmDay.Project)) { throw 'saving the donor changed the checkout it came from' }
+  foreach ($dir in (Get-ChildItem -LiteralPath $nightPool -Directory)) { if ($dir.Name -like 'stage-*' -or (Get-SharedDonorProblem $dir.FullName)) { throw "bad donor left in the pool: $($dir.Name)" } }
+
+  # 10. Issue 4359: every debug setting the warm key leaves out is one this engine really has, so none of the names on that
+  #     list is a guess. A name only a later engine knows stays in the key until someone adds it.
+  $listed = Invoke-GodotProbe $warmDay.Project $probeProfile 'LIST_END' @(
+    'extends SceneTree',
+    'func _init() -> void:',
+    '	for p in ProjectSettings.get_property_list():',
+    '		if String(p.name).begins_with("debug/"):',
+    '			print("KEY %s" % p.name)',
+    '	print("LIST_END")',
+    '	quit(0)'
+  )
+  $known = @([regex]::Matches($listed, '(?m)^KEY (\S+)\r?$') | ForEach-Object { $_.Groups[1].Value })
+  $left = @($sharedProjectMetadata.Keys | Where-Object { $_ -clike 'debug/*' })
+  $guessed = @($left | Where-Object { $known -cnotcontains $_ })
+  if (@($left | Where-Object { $_ -clike 'debug/gdscript/warnings/*' }).Count -lt 40 -or $guessed.Count) {
+    throw "the warm key leaves out debug settings this engine does not have: $($guessed -join ', ')"
+  }
+
+  Write-Output "PASS: OPUS3055_EXE, playtest_export and opus1663night share immutable Godot import seeds, a passed export saves its import for the next one through an icon change, read-only export hits keep donor timestamps tick-for-tick unchanged, corrupt/truncated payloads are rejected and cold-imported cleanly with verified Godot texture loads, and unapproved paths are refused."
 } finally {
   foreach ($name in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnv[$name]) }
   Remove-FixtureTree $fixture

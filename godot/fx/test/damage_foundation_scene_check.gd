@@ -277,13 +277,14 @@ func _verify_strict_live_wreck_guards(scene: Node) -> void:
 
 func _verify_late_pilot_cut_upload(scene: Node) -> void:
 	for spec in [
-		["late_sunward_1f", "sunward", -0.016],
-		["late_sunward_3f", "sunward", -0.05],
-		["late_glass_1f", "glasswrights", -0.016],
+		["late_sunward_1f", "sunward", -0.016, [[2, 3], [0, 1]]],
+		["late_sunward_3f", "sunward", -0.05, [[2, 3], [0, 1]]],
+		["late_glass_1f", "glasswrights", -0.016, [[3], [2], [0, 1]]],   # issue 4382: its seed rolls a three-way break
 	]:
 		var label: String = spec[0]
 		var fac: String = spec[1]
 		var offset: float = spec[2]
+		var want: Array = spec[3]
 		var world := Node3D.new()
 		world.name = "Battle_" + label
 		scene.battle_stage.add_child(world)
@@ -336,6 +337,6 @@ func _verify_late_pilot_cut_upload(scene: Node) -> void:
 		_check(s.has_meta("death_hidden"), "%s: late pilot cut finished breakup" % label)
 		_check(route == "labels", "%s: late pilot cut kept v2 labels route (got '%s', cut_ready_at=%.4f, paint_cap=%.4f, fb='%s')" % [
 			label, route, float(job.get("cut_ready_at", -1.0)), paint_cap, String(s.get_meta("death_cut_fallback_stage", ""))])
-		_check(got_groups == [[2, 3], [0, 1]], "%s: late pilot cut preserved exact segment groups (got %s)" % [label, str(got_groups)])
-		_check(fx.wreck_pieces(s.id) == 2, "%s: late pilot cut spawned 2 live wreck pieces (got %d)" % [label, fx.wreck_pieces(s.id)])
+		_check(got_groups == want, "%s: late pilot cut preserved exact segment groups (got %s)" % [label, str(got_groups)])
+		_check(fx.wreck_pieces(s.id) == want.size(), "%s: late pilot cut spawned %d live wreck pieces (got %d)" % [label, want.size(), fx.wreck_pieces(s.id)])
 		await scene._teardown_battle({"world": world, "fx": fx}, [s.id])

@@ -51,6 +51,8 @@ if not "%ERRORLEVEL%"=="0" goto failed
 rem Issue 3398 / 4101: seed eligible cold export checkouts read-only from slots\shared_godot before --import,
 rem falling back cleanly to cold --import if the shared seed is missing, stale or corrupt.
 if "%G2_SHARED_IMPORT%"=="0" goto skip_shared_seed
+rem Issue 4359: playtest_export has already seeded and imported this exact project folder, so do not check it all again.
+if defined G2_SEEDED_PROJECT if /i "%G2_SEEDED_PROJECT%"=="%PROJ%" (echo shared Godot seed: skipped, the caller already seeded and imported this checkout >> "%LOG%" & goto skip_shared_seed)
 set "G2_SHARED_HELPER=%~dp0..\shared_godot_import.ps1"
 if not exist "%G2_SHARED_HELPER%" goto skip_shared_seed
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
@@ -61,7 +63,8 @@ powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
 :skip_shared_seed
 echo importing >> "%LOG%"
 set "TMO_SHARED_IMPORT="
-call "%TMO%" 1800 "%G%" --headless --path "%PROJ%" --import >> "%LOG%" 2>&1
+rem Issue 4359: without a donor this is the whole cold import, which took over 51 minutes. The same limit as playtest_export.
+call "%TMO%" 5400 "%G%" --headless --path "%PROJ%" --import >> "%LOG%" 2>&1
 if not "%ERRORLEVEL%"=="0" goto failed
 set "BUILD_ID="
 for /f %%I in ('powershell -NoProfile -Command "[guid]::NewGuid().ToString()"') do set "BUILD_ID=%%I"
@@ -159,19 +162,20 @@ move "%CANDIDATE_EXPORT%" "%G2_EXPORT_TO%" >> "%LOG%" 2>&1
 if not "%ERRORLEVEL%"=="0" goto failed
 echo OK, not promoted: %G2_EXPORT_TO%\Voidsworn.exe >> "%LOG%"
 echo G2_CANDIDATE=%G2_EXPORT_TO%
+call :publish_donor
 exit /b 0
 :g2_to_done
 if "%G2_NO_PROMOTE%"=="1" goto keep_candidate
 rem Issue 1663: the overnight export never replaces the live folder while the game runs (Ryan playing it).
 if not "%G2_PROMOTE_ONLY_IDLE%"=="1" goto promote
 tasklist /fo csv /nh 2>nul | findstr /i /c:"\"Voidsworn.exe\"" /c:"\"Voidsworn.console.exe\"" >nul
-if not errorlevel 1 (echo FAIL: Voidsworn is running, so the live export was not replaced; the candidate stays in %CANDIDATE_EXPORT% >> "%LOG%" & exit /b 1)
-rem Issue 1663 (Artoo on PR 1733): the overnight job's gates again, just before the live folder is replaced. Exit 3 means
-rem they no longer hold: the job ends as skipped and the live export stays as it was.
+if not errorlevel 1 (set "G2_HELD=Voidsworn is running" & goto held_candidate)
+rem Issue 1663 (Artoo on PR 1733): the overnight job's gates again, just before the live folder is replaced. If they no
+rem longer hold, the checked build stays a candidate and the live export stays as it was.
 if not defined G2_PROMOTE_CHECK goto promote
 powershell -NoProfile -ExecutionPolicy Bypass -File "%G2_PROMOTE_CHECK%" -Check promote >> "%LOG%" 2>&1
 set "PROMOTE_RC=%ERRORLEVEL%"
-if "%PROMOTE_RC%"=="3" (echo SKIPPED: the overnight gates no longer hold, so the live export was not replaced; the candidate stays in %CANDIDATE_EXPORT% >> "%LOG%" & exit /b 3)
+if "%PROMOTE_RC%"=="3" (set "G2_HELD=the overnight gates no longer hold" & goto held_candidate)
 if not "%PROMOTE_RC%"=="0" (echo FAIL: the overnight gate check did not run >> "%LOG%" & exit /b 1)
 :promote
 rem Keep the old folder intact. Roll it back if the second same-volume move fails.
@@ -186,6 +190,7 @@ echo OK: %LIVE_EXPORT%\Voidsworn.exe >> "%LOG%"
 rem Issue 3076: old export-candidate-* folders and all but the newest export-previous-* go now (KEEP_*.txt naming an open
 rem issue keeps a folder); the janitor logs each removal with its size. Its result never changes this job's.
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0..\janitor.ps1" --after-export "%ROOT%." "export-candidate-%BUILD_ID%" >> "%LOG%" 2>&1
+call :publish_donor
 exit /b 0
 
 :export_to_exists
@@ -195,6 +200,28 @@ exit /b 1
 :keep_candidate
 echo OK: candidate checked and kept in %CANDIDATE_EXPORT%; the live export was not replaced >> "%LOG%"
 echo G2_CANDIDATE=%CANDIDATE_EXPORT%
+call :publish_donor
+exit /b 0
+
+rem Issue 4359: the build passed every check and only its promotion is held back. Exit 3 tells that apart from a failure.
+:held_candidate
+echo CANDIDATE: %G2_HELD%, so the live export was not replaced; the candidate stays in %CANDIDATE_EXPORT% >> "%LOG%"
+echo G2_HELD=%G2_HELD%
+echo G2_CANDIDATE=%CANDIDATE_EXPORT%
+call :publish_donor
+exit /b 3
+
+rem Issue 4359: every end that passed saves this checkout's finished import to slots\shared_godot, so the next export of
+rem matching files starts warm. It runs after the export is in place, at low priority, and its result is only logged.
+:publish_donor
+if "%G2_SHARED_IMPORT%"=="0" exit /b 0
+set "G2_SHARED_HELPER=%~dp0..\shared_godot_import.ps1"
+if not exist "%G2_SHARED_HELPER%" exit /b 0
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
+  "$ErrorActionPreference='Stop'; try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch { Write-Output 'shared Godot donor: running at normal priority' };" ^
+  ". $env:G2_SHARED_HELPER; $rootDir = if ($env:ROOT) { $env:ROOT.TrimEnd('\','/') } else { '' };" ^
+  "$pcRoot = if ($env:G2_SHARED_ROOT) { $env:G2_SHARED_ROOT } elseif ($rootDir) { [IO.Path]::GetDirectoryName($rootDir) } else { '' };" ^
+  "if ($pcRoot -and (Test-Path -LiteralPath $pcRoot -PathType Container)) { $r = Publish-SharedExportDonor $pcRoot $env:PROJ $env:G '--headless --import'; foreach ($l in @($r.Lines)) { Write-Output $l } }" >> "%LOG%" 2>&1
 exit /b 0
 
 :failed

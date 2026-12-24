@@ -18,6 +18,26 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #  10. A late cut's pieces and snap shreds leave at the held pose's slowed drift, not the full pre-death velocity. An
 #      on-time break keeps the full drift, for its shreds and for a core that fires after it.
 #  11. Loose plates tumble by size: a big slab turns slower than a small shard.
+# Issue 4382 (Playtest 8 notes 009, 018, 037 and 038):
+#  12. A volley the rules know will kill starts the wreck's cut as it is fired. The death then uses that cut, and a target
+#      still alive 4 s later has given everything back.
+#  13. The kill camera skips a big hull with no cut at all, and an ended battle does not break off a kill hold.
+#  14. The victory banner waits for the last capital or flagship to split, flash and part for a beat. A click skips the wait.
+#  15. A hull with an older finished cut breaks at the end of its tell, not at the cold-cut wall seconds later.
+#  16. The foreseen lance cut lies on the killing shot's own line, from its muzzle to its hit, and opens on the side it hits.
+#  17. A half uploaded refresh does not push out the finished cut behind it, even while the hull's rebuild is stuck.
+#  18. A foreseen kill that never comes takes its half uploaded cut out of the upload queue.
+#  19. When the killing shot's own wounds spoil the foreseen cut, the new one keeps its line, whatever shook the hull since.
+#  20. A foreseen kill that hurries a refresh keeps the finished cut, even when the next refresh is already due. If the kill
+#      never comes, the ship gets that finished cut back, and the next kill breaks on it.
+#  21. A lance's break on an added joint lies along the beam, as far as the nearest machine allows, with its own teeth and
+#      kink. No added joint's tear enters a machine's box, the beam's or the other one, whatever the seed.
+#  22. A foreseen blast that never comes gives up its worker and its place in the upload queue, so a dying ship goes first.
+#  23. A ship breaks along the beam that kills it, not one foreseen before it, and a blast never breaks it along a beam.
+#  24. A big hull keeps its ordinary finished cut behind two foreseen lances, and breaks on it when the last one's comes late.
+#  25. When a lance's shield short is what kills, the ship breaks where the short landed, not where the shot did.
+#  26. A lance that breaks a big hull in three misses a gun beside the far authored joint too, not only beside its own,
+#      whether that joint has an authored path or only a point and a normal.
 #   godot --headless --path godot --script res://fx/test/death_weight_4256_check.gd
 const FX := preload("res://fx/fx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
@@ -28,12 +48,24 @@ const SV := preload("res://render/ship_view.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
 const KEYS := preload("res://ui/theme/key_bindings.gd")
 const BV := preload("res://world/blocker_visuals.gd")
+const BREACH := preload("res://fx/fx_breach.gd")
+const API := preload("res://rules/battle_api.gd")
+const KILL := preload("res://scenes/battle/test/death_kill_check.gd")   # its battle and effects fixtures
 var failures := 0
 
 
 class BattleFixture extends "res://scenes/battle/battle.gd":
 	func _ready() -> void:
 		set_process(false)
+
+
+# Keeps the last volley's own muzzles and hit points.
+class VolleyFx extends "res://fx/fx.gd":
+	var last_volley := {}
+
+	func volley(attacker_id: String, kind: String, target_id: String, opts := {}) -> Dictionary:
+		last_volley = super(attacker_id, kind, target_id, opts)
+		return last_volley
 
 
 class TestHud extends CanvasLayer:
@@ -104,6 +136,24 @@ func _run() -> void:
 	await _snap_shreds(true)
 	await _snap_shreds(false)
 	await _plate_spin()
+	await _prestart_volley()
+	await _cold_kill_camera()
+	await _final_death_hold()
+	await _stale_due()
+	await _stuck_rebuild(true)
+	await _stuck_rebuild(false)
+	await _expired_upload()
+	await _line_kept()
+	await _due_refresh(true)
+	await _due_refresh(false)
+	_lance_plane()
+	await _expired_blast()
+	await _other_beam_kills()
+	await _other_kind_kills()
+	await _spare_behind_beams()
+	await _short_kills()
+	await _far_joint()
+	await _far_plain_joint()
 	print("%s death_weight_4256_check (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures else 0)
 
@@ -138,6 +188,11 @@ func _pose_clock() -> void:
 	_check(DEATH.death_pose_age(none, 3.0) == 3.0, "a death with no planned split keeps its raw age")
 
 
+# Headless Godot sleeps 6.9 ms in every frame. A loop that waits only for its own steps, never for a worker, skips that.
+func _nap(on: bool) -> void:
+	OS.low_processor_usage_mode_sleep_usec = 6900 if on else 0
+
+
 # 1b. A live frigate whose cut is blocked: it stays near where it died and stops turning.
 func _late_small(arch: int, label: String) -> void:
 	var keep_wall := DEATH.cold_cut_wall
@@ -161,6 +216,7 @@ func _late_small(arch: int, label: String) -> void:
 	var held := false
 	var hold_basis := Basis.IDENTITY
 	var turn_after := 0.0
+	_nap(false)
 	while fx.now < split + 6.0 and not s.has_meta("death_hidden"):
 		fx.step(1.0 / 60.0)
 		var m: Transform3D = s.get_meta("death_motion", Transform3D.IDENTITY)
@@ -171,6 +227,7 @@ func _late_small(arch: int, label: String) -> void:
 				hold_basis = m.basis
 			turn_after = maxf(turn_after, (hold_basis.inverse() * m.basis).get_rotation_quaternion().get_angle())
 		await process_frame
+	_nap(true)
 	var still_waiting: bool = not s.has_meta("death_hidden")
 	print("  %s: far %.3f L, turn after hold %.5f rad, still waiting %s" % [label, far, turn_after, str(still_waiting)])
 	_check(int(s.get_meta("death_arch", -1)) == arch and still_waiting, "%s: the cut is still blocked six seconds past the split" % label)
@@ -503,7 +560,7 @@ func _hulk_builds() -> void:
 	BV.hulk_stock.clear()
 
 
-func _battle_fixture() -> Node:
+func _battle_fixture(fx: Node = null) -> Node:
 	var battle := BattleFixture.new()
 	root.add_child(battle)
 	battle.cam = battle.CamRig.new()
@@ -512,7 +569,8 @@ func _battle_fixture() -> Node:
 	battle.add_child(battle.hud)
 	battle.death_audio = TestDeathAudio.new()
 	battle.add_child(battle.death_audio)
-	var fx = FX.new()
+	if fx == null:
+		fx = FX.new()
 	battle.gfx = fx
 	battle.add_child(fx)
 	fx.manual = true
@@ -747,5 +805,967 @@ func _plate_spin() -> void:
 	big /= maxf(pool.size() - mid, 1)
 	_check(mid == 24 and pool.size() == 48 and big < small * 0.6,
 		"a slab's mean tumble (%.2f rad/s) is well under a shard's (%.2f rad/s)" % [big, small])
+	world.queue_free()
+	await process_frame
+
+
+# Issue 4382. The battle's end needs a screen, a rules answer and a mixer; these only record or answer.
+class EndHud extends TestHud:
+	var banners: Array[String] = []
+
+	func set_panel(_info: Dictionary) -> void:
+		pass
+
+	func set_target(_info: Dictionary) -> void:
+		pass
+
+	func banner(text: String, _col := Color.WHITE, _dur := 0.9) -> void:
+		banners.append(text)
+
+
+class EndApi:
+	var phase := "over"
+
+	func battle_result() -> String:
+		return "win"
+
+
+class QuietSound extends Node:
+	func explosion_pending() -> bool:
+		return false
+
+	func sting(_win: bool, _host: Node = null) -> void:
+		pass
+
+	func lance(_ion: bool, _fac: String, _pos: Vector3, _delay: float, _sched: Callable, _times: Array, _weapon: String) -> void:
+		pass
+
+	func play(_cue: String, _opts := {}) -> void:
+		pass
+
+
+const LETHAL_METAS := ["lethal_precut", "lethal_precut_at", "lethal_lance_prestarted", "lance_line", "cut_stale_fallback", "cut_if_spared"]
+
+
+# A hosted runner has 4 cores, so one low-priority lane makes every cut. A probe that holds that lane must ask for its other
+# cuts first. One that forgets says so here after a minute, long before the check's own limit.
+func _cut_lands(fx, s) -> void:
+	var limit := Time.get_ticks_msec() + 60000
+	while not DEATH.finish_precompute(fx, s):
+		if Time.get_ticks_msec() > limit:
+			_check(false, "the cut of %s comes back from its worker" % str(s.id))
+			return
+		await process_frame
+
+
+func _built_cut(fx, s) -> Dictionary:
+	DEATH.precompute(fx, s)
+	await _cut_lands(fx, s)
+	var job: Dictionary = s.get_meta("cut_job", {})
+	fx.finish_death_pieces_now(s, job)
+	return job
+
+
+# 12 and 16. A killing volley starts the wreck's cut while its shots fly, along the shot that kills. A target that lives on is
+# an ordinary ship again after 4 s.
+func _prestart_volley() -> void:
+	var battle := _battle_fixture(VolleyFx.new())
+	battle.cine = "off"
+	battle.PACE = {"volley": 1.0}
+	battle.sfx = QuietSound.new()
+	battle.add_child(battle.sfx)
+	var fx = battle.gfx
+	_battle_ship(battle, "gun", "meridian", "Cruiser", false)
+	battle.VU["gun"]["side"] = "player"
+	battle.views["gun"].position = Vector3(0.0, 0.0, 30.0)
+	var s = _battle_ship(battle, "mark", "hullbreakers", "Cruiser", false)
+	var first: Dictionary = await _built_cut(fx, s)
+	var fire := {"unit": "gun", "target": "mark", "kind": "lance", "weapon_id": "lance", "weapon": null, "shots": [true], "quad": 0, "name": "Lance"}
+	var hit := {"t": "hit", "unit": "gun", "target": "mark", "shield": 0.0, "hull": 40.0, "section": "mid", "crit": false, "killed": false}
+	battle.dying["mark"] = true
+	battle._batch_death_causes["mark"] = "cut"
+	battle._play_fire(fire, [hit])
+	_check(not s.has_meta("lethal_precut") and not s.has_meta("cut_task"), "a volley that hurts a doomed ship without killing it starts nothing")
+	# Three beams: the first wounds, the second misses, the third kills.
+	fire["shots"] = [true, false, true]
+	var fatal: Dictionary = hit.merged({"killed": true}, true)
+	var fired_at: float = fx.now
+	battle._play_fire(fire, [hit, fatal])
+	var job: Dictionary = s.get_meta("cut_job", {})
+	var line: Array = s.get_meta("lance_line", [])
+	_check(s.get_meta("lethal_precut", "") == "cut" and s.get_meta("lethal_precut_at", -1.0) == fired_at and s.has_meta("cut_task")
+		and not is_same(job, first) and job.get("lance_cut", false) and job.get("death_priority", false) and not s.dead,
+		"the killing lance volley starts its own urgent cut while the target still lives")
+	_check(is_same(s.get_meta("cut_stale_fallback", {}), first), "it keeps the finished cut as the last resort")
+	# The killer is the last beam, then the first: the cut follows that one, whatever the others did.
+	var hull_inverse: Transform3D = s.xf().affine_inverse()
+	var centres: Vector3 = (hull_inverse.basis * (battle._pos("mark") + Vector3(0, 1.2, 0) - battle._pos("gun") - Vector3(0, 1.6, 0))).normalized()
+	var off_centre := 0.0
+	for killer: int in [2, 0]:
+		if killer == 0:
+			battle._play_fire(fire, [fatal, hit])
+			line = s.get_meta("lance_line", [])
+		var beams: Array[Vector3] = []
+		for i in 3:
+			beams.append((hull_inverse.basis * ((fx.last_volley["points"][i] as Vector3) - (fx.last_volley["muzzles"][i]["p"] as Vector3))).normalized())
+		off_centre = maxf(off_centre, rad_to_deg(beams[killer].angle_to(centres)))
+		_check((line[1] as Vector3).is_equal_approx(beams[killer]) and not beams[killer].is_equal_approx(beams[2 - killer])
+			and (line[0] as Vector3).is_equal_approx(hull_inverse * (fx.last_volley["points"][killer] as Vector3)),
+			"beam %d kills, and the cut runs from its muzzle to its hit (%.2f degrees off)" % [killer + 1, rad_to_deg((line[1] as Vector3).angle_to(beams[killer]))])
+	_check(off_centre > 3.0, "one of them leaves its gun well off the line between the ships (%.1f degrees)" % off_centre)
+	battle._view_cause = {"mark": "ram_prow"}
+	_check(battle.view_cause_peek("big", "mark") == "ram" and battle._view_cause.has("mark") and battle.view_cause_peek("blast", "mark") == "blast",
+		"looking a death's cause up ahead of time leaves its mark for the death")
+	battle._gen += 1   # the two volleys' own waits end here
+	_nap(false)
+	while fx.now < fired_at + DEATH.LETHAL_PRECUT_S - 0.1:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	_check(s.has_meta("lethal_precut") and s.has_meta("lance_line"), "the mark holds for the length of a volley")
+	while fx.now < fired_at + DEATH.LETHAL_PRECUT_S + 0.1:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	_nap(true)
+	var left := LETHAL_METAS.filter(func(key: String) -> bool: return s.has_meta(key))
+	_check(left.is_empty() and not fx.dstate.has("lethal_precuts") and not s.dead, "a target alive after %.0f s keeps none of it (%s left)" % [DEATH.LETHAL_PRECUT_S, str(left)])
+	_check(is_same(s.get_meta("cut_job", {}), first) and not first.has("death_priority"), "and it has its ordinary finished cut back")
+	# An earlier hit on the far flank does not move the bite: it opens where the killing lance goes in, on either side.
+	var opened: Array[float] = []
+	for side: float in [-1.0, 1.0]:
+		fx.discard_ship_cut(s)
+		s.set_meta("last_hit", [s.hull.c - Vector3(0.0, 0.0, side * 2.0), Vector3(0.0, 0.0, side), fx.now])
+		fx.prestart_lethal_cut("mark", "cut", s.hull.c + Vector3(1.0, 0.0, side * 2.0), Vector3(0.0, 0.0, -side))
+		var torn: Dictionary = s.get_meta("cut_job", {})
+		opened.append(signf((torn["plan"]["bite"]["out"] as Vector3).z))
+	_check(opened == [-1.0, 1.0], "the bite opens on the side the lance hits, not where an older shot landed (%s)" % str(opened))
+	# The foreseen kill comes true: the death uses the cut the shot started, and makes no second one.
+	var ahead: Dictionary = s.get_meta("cut_job", {})
+	while not DEATH.finish_precompute(fx, s):
+		await process_frame
+	fx.death("mark", "cut")
+	_check(is_same(s.get_meta("cut_job", {}), ahead) and ahead.get("lance_cut", false) and s.has_meta("lance_line") and not s.has_meta("lethal_precut")
+		and not s.has_meta("lethal_lance_prestarted"), "the death takes the prestarted lance cut as it is")
+	# A blast kill on a ship whose cut is ready only marks it.
+	var ready = _battle_ship(battle, "ready", "sunward", "Cruiser", false)
+	var ready_job: Dictionary = await _built_cut(fx, ready)
+	fx.prestart_lethal_cut("ready", "blast")
+	_check(is_same(ready.get_meta("cut_job", {}), ready_job) and not ready.has_meta("cut_task") and not ready.has_meta("lance_line"),
+		"a blast kill takes the finished cut and starts nothing new")
+	battle.free()
+	await process_frame
+
+
+# 13. No kill camera on a hull with nothing cut yet.
+func _cold_kill_camera() -> void:
+	var battle := _battle_fixture()
+	var fx = battle.gfx
+	var s = _battle_ship(battle, "cold", "sunward", "Cruiser", false)
+	_check(not s.has_meta("cut_job") and not s.has_meta("cut_task") and not fx.kill_cut_ready("cold"), "a cruiser with no cut started is not ready for a kill camera")
+	_check(not battle._open_kill_cut({"unit": "cold"}) and battle.kill_cut_skipped_cold == 1 and battle.cine_saved.is_empty() and battle.kill_hold_until < 0.0,
+		"its kill camera is skipped and counted (%d)" % battle.kill_cut_skipped_cold)
+	DEATH.precompute(fx, s)
+	_check(fx.kill_cut_ready("cold"), "a cut on its worker is enough")
+	var task: int = s._dmg_task
+	s._dmg_task = 0   # a hull rebuild still running
+	_check(not fx.kill_cut_ready("cold"), "not while the hull is being rebuilt with nothing finished to fall back on")
+	s._dmg_task = task
+	while not DEATH.finish_precompute(fx, s):
+		await process_frame
+	fx.finish_death_pieces_now(s, s.get_meta("cut_job", {}))
+	s._dmg_task = 0
+	_check(fx.kill_cut_ready("cold"), "a finished cut is a fallback, rebuild or not")
+	s._dmg_task = task
+	_battle_ship(battle, "spore", "chorus", "Cruiser", false)
+	_battle_ship(battle, "small", "sunward", "Frigate", false)
+	_check(fx.kill_cut_ready("spore") and fx.kill_cut_ready("small") and fx.kill_cut_ready("nobody"), "a Chorus hull, a small hull and an unknown ship never hold the camera back")
+	_check(battle._open_kill_cut({"unit": "cold"}) and battle.kill_cut_skipped_cold == 1 and not battle.cine_saved.is_empty(), "with its cut ready the same cruiser gets its kill camera")
+	battle.ended = true
+	battle.kill_hold_until = battle.game_t + 1.0
+	_check(battle._kill_cut_holding(), "the battle ending does not cut a kill hold short")
+	battle.quitting = true
+	_check(not battle._kill_cut_holding(), "leaving the battle does")
+	battle.free()
+	await process_frame
+
+
+func _end_fixture() -> Node:
+	var battle := _battle_fixture()
+	battle.hud.free()
+	battle.hud = EndHud.new()
+	battle.add_child(battle.hud)
+	battle.sfx = QuietSound.new()
+	battle.add_child(battle.sfx)
+	battle.api = EndApi.new()
+	battle.V = {"round": 3, "units": []}
+	return battle
+
+
+# Let the battle's own end run out as a left battle, so no timer wakes in a freed one.
+func _leave(battles: Array[Node]) -> void:
+	await create_timer(1.3).timeout
+	for battle in battles:
+		battle.free()
+	await process_frame
+
+
+func _click() -> InputEventMouseButton:
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	return click
+
+
+# 14. The victory banner waits for the last flagship to break up. A click brings it at once, and a hull that never breaks
+# cannot hold it past the cap. No effects, no wait.
+func _final_death_hold() -> void:
+	var left: Array[Node] = []
+	for mode: String in ["break", "click", "stuck"]:
+		var battle := _end_fixture()
+		var fx = battle.gfx
+		var s = _battle_ship(battle, "last", "hullbreakers", "Cruiser", true)
+		await _built_cut(fx, s)
+		battle._start_death({"unit": "last"}, {}, true)
+		var core_at: float = fx.death_core_at("last")
+		while fx.now < float(s.get_meta("death_split", 0.0)) - 0.1:
+			fx.step(1.0 / 60.0)
+		battle._end_flow()
+		var limit := Time.get_ticks_msec() + 20000
+		while not battle._final_visual_hold and battle.hud.banners.is_empty() and Time.get_ticks_msec() < limit:
+			await process_frame
+		var held_from := Time.get_ticks_msec()
+		for i in 5:
+			await process_frame
+		_check(battle._final_visual_hold and battle.hud.banners.is_empty() and s.death_core_pending and battle._final_death_visual_pending(),
+			"the flagship is still whole, so the victory banner waits")
+		if mode == "click":
+			battle._unhandled_input(_click())
+			for i in 3:
+				await process_frame
+			_check(battle.hud.banners == ["Victory"] and s.death_core_pending, "a click brings the banner at once (%s)" % str(battle.hud.banners))
+		elif mode == "stuck":
+			while battle.hud.banners.is_empty() and Time.get_ticks_msec() < limit:
+				await process_frame
+			var held_ms := Time.get_ticks_msec() - held_from
+			_check(battle.hud.banners == ["Victory"] and s.death_core_pending and held_ms >= BATTLE.FINAL_DEATH_VISUAL_WAIT_MS - 100,
+				"a hull that never breaks holds the banner for %d ms and no longer (cap %d)" % [held_ms, BATTLE.FINAL_DEATH_VISUAL_WAIT_MS])
+		else:
+			paused = true   # the cap counts real time only while the game runs, so a busy PC cannot end this hold early
+			while battle.hud.banners.is_empty() and Time.get_ticks_msec() < limit:
+				fx.step(1.0 / 30.0)
+				await process_frame
+			paused = false
+			core_at = fx.death_core_at("last")
+			_check(battle.hud.banners == ["Victory"] and s.has_meta("death_hidden") and not s.death_core_pending
+				and fx.now - core_at >= BATTLE.FINAL_CAPITAL_SETTLE_S and fx.now - core_at < BATTLE.FINAL_CAPITAL_SETTLE_S + 0.2,
+				"the banner comes %.2f s after the flagship's core (wanted %.2f)" % [fx.now - core_at, BATTLE.FINAL_CAPITAL_SETTLE_S])
+		battle._gen += 1
+		left.append(battle)
+	var bare := _end_fixture()
+	bare.gfx.free()
+	bare.gfx = null
+	bare._end_flow()
+	var held := false
+	var until := Time.get_ticks_msec() + 5000
+	while bare.hud.banners.is_empty() and Time.get_ticks_msec() < until:
+		held = held or bare._final_visual_hold
+		await process_frame
+	_check(bare.hud.banners == ["Victory"] and not held, "with no effects the banner does not wait at all")
+	bare._final_visual_hold = true
+	bare._unhandled_input(_click())
+	_check(not bare._final_visual_hold, "and a click there only ends a wait")
+	bare._gen += 1
+	left.append(bare)
+	await _leave(left)
+
+
+# 15. With an older finished cut in hand, the hull breaks when its tell ends. It used to hold for the cold-cut wall.
+func _stale_due() -> void:
+	var keep_wall := DEATH.cold_cut_wall
+	DEATH.cold_cut_wall = 60.0
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	_ship(world, fx, "D", "hullbreakers", "Cruiser", 0.76)
+	var s = fx.ship("D")
+	var older: Dictionary = await _built_cut(fx, s)
+	# the killing hit changed the hull, and the cut of the new shape never comes back from its worker
+	s.damage_revision += 1
+	s.set_meta("cut_prev", older)
+	s.set_meta("cut_job", {"damage_revision": s.damage_revision, "built": false, "cause": "cut", "out": null, "plan": older["plan"], "seeds": older["seeds"]})
+	var gate := Semaphore.new()
+	var tid: int = fx.submit_death_cut(func() -> void: gate.wait())
+	s.set_meta("cut_task", tid)
+	s.remove_meta("cut_work")
+	var killed_at: float = fx.now
+	var deadline: float = killed_at + fx.death("D", "blast")   # fx.death returns the planned length of the tell
+	var early := false
+	while not s.has_meta("death_hidden") and fx.now < deadline + 1.0:
+		early = early or fx.now >= deadline + 0.1
+		fx.step(1.0 / 60.0)
+		await process_frame
+	_check(s.has_meta("death_hidden") and not early and fx.now >= deadline and not WorkerThreadPool.is_task_completed(tid),
+		"a hull with a finished older cut breaks as its tell ends, %.3f s after the deadline, with the new cut still missing" % (fx.now - deadline))
+	_check(str(s.get_meta("death_split_route", "none")) == "cut" and fx.wreck_pieces("D") >= 2, "and it breaks into that cut's %d real pieces" % fx.wreck_pieces("D"))
+	gate.post()
+	while not WorkerThreadPool.is_task_completed(tid):
+		await process_frame
+	world.queue_free()
+	await process_frame
+	DEATH.cold_cut_wall = keep_wall
+
+# A cut whose worker is done and whose pieces still wait in the upload queue.
+func _uploading_cut(fx, s) -> Dictionary:
+	DEATH.precompute(fx, s)
+	await _cut_lands(fx, s)
+	return s.get_meta("cut_job", {})
+
+
+func _queued(fx, job: Dictionary) -> bool:
+	return fx._piece_builds.any(func(entry: Array) -> bool: return is_same(entry[1], job))
+
+
+# A hull rebuild that never comes back until _free_rebuild.
+func _stick_rebuild(s) -> Semaphore:
+	var gate := Semaphore.new()
+	s._dmg_job = {"work": BREACH.RebuildWork.new()}
+	s._dmg_task = WorkerThreadPool.add_task(func() -> void: gate.wait(), true)   # off the lane the cuts use
+	return gate
+
+
+func _free_rebuild(s, gate: Semaphore) -> void:
+	gate.post()
+	WorkerThreadPool.wait_for_task_completion(s._dmg_task)
+	s._dmg_task = -1
+	s._dmg_job = {}
+
+
+func _breaks_on_time(fx, s, deadline: float) -> void:
+	while not s.has_meta("death_hidden") and fx.now < deadline + 1.0:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	_check(s.has_meta("death_hidden") and fx.now < deadline + 0.1 and s.damage_pending() and fx.wreck_pieces(s.id) >= 2,
+		"so the hull breaks %.3f s after its tell ends, into %d real pieces, with the rebuild still stuck" % [fx.now - deadline, fx.wreck_pieces(s.id)])
+
+
+# 17. The ship dies with a finished older cut, a newer one still uploading and a hull rebuild that never comes back. The kill
+# was foreseen as its shot left, or not.
+func _stuck_rebuild(foreseen: bool) -> void:
+	var keep_wall := DEATH.cold_cut_wall
+	DEATH.cold_cut_wall = 60.0
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	_ship(world, fx, "R", "hullbreakers", "Cruiser", 0.76)
+	var s = fx.ship("R")
+	var older: Dictionary = await _built_cut(fx, s)
+	s.set_meta("cut_prev", older)
+	s.remove_meta("cut_job")
+	s.damage_revision += 1
+	var newer: Dictionary = await _uploading_cut(fx, s)
+	var gate := _stick_rebuild(s)
+	if foreseen:
+		fx.prestart_lethal_cut("R", "cut", Vector3(1.0, 0.0, 2.0), Vector3(0.0, 0.0, -1.0))
+		_check(is_same(s.get_meta("cut_stale_fallback", {}), older), "the killing shot sets the finished cut aside before the rebuild can replace it")
+	_check(is_same(s.get_meta("cut_job", {}), newer) and newer.get("out") is Array and not newer.get("built", false) and fx.kill_cut_ready("R"),
+		"with a finished older cut the kill camera may open on a hull still being rebuilt")
+	var deadline: float = fx.now + fx.death("R", "cut")
+	_check(is_same(s.get_meta("cut_stale_fallback", {}), older), "the cut still uploading does not push the finished one out")
+	await _breaks_on_time(fx, s, deadline)
+	_free_rebuild(s, gate)
+	world.queue_free()
+	await process_frame
+	DEATH.cold_cut_wall = keep_wall
+
+
+# 18. The foreseen lance kill never came, and its cut was half uploaded when its 4 s ran out.
+func _expired_upload() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	_ship(world, fx, "E", "hullbreakers", "Cruiser", 0.76)
+	_ship(world, fx, "other", "sunward", "Cruiser", 0.76)
+	var s = fx.ship("E")
+	var first: Dictionary = await _built_cut(fx, s)
+	var waiting: Dictionary = await _uploading_cut(fx, fx.ship("other"))
+	fx.prestart_lethal_cut("E", "cut", Vector3(1.0, 0.0, 2.0), Vector3(0.0, 0.0, -1.0))
+	var lance: Dictionary = s.get_meta("cut_job", {})
+	await _cut_lands(fx, s)
+	DEATH.build_pieces(fx, s, lance, 0)   # one slice of the upload
+	_check(lance.get("lance_cut", false) and not lance.get("built", false) and (lance.has("upload_surface") or not (lance["meshes"] as Array).is_empty())
+		and is_same(fx._piece_builds[0][1], lance) and fx._dying_pieces_first(), "setup: the foreseen cut is half uploaded, first in the queue")
+	s.set_meta("lethal_precut_at", fx.now - DEATH.LETHAL_PRECUT_S)
+	DEATH._update_lethal(fx)   # not a whole step, which could finish the upload first
+	_check(not _queued(fx, lance) and not (s.get_meta("cut_job", {}) as Dictionary).has("death_priority") and not fx._dying_pieces_first(),
+		"once the kill has not come, its cut leaves the upload queue and nothing there is urgent")
+	_check(is_same(s.get_meta("cut_job", {}), first) and _queued(fx, waiting) and not s.dead,
+		"the ship has its ordinary cut back, and another ship's upload keeps its place")
+	# A lance was foreseen and its cut finished, then a blast was foreseen instead. Neither came.
+	fx.prestart_lethal_cut("E", "cut", Vector3(1.0, 0.0, 2.0), Vector3(0.0, 0.0, -1.0))
+	await _cut_lands(fx, s)
+	fx.finish_death_pieces_now(s, s.get_meta("cut_job", {}))
+	fx.prestart_lethal_cut("E", "blast")
+	s.set_meta("lethal_precut_at", fx.now - DEATH.LETHAL_PRECUT_S)
+	DEATH._update_lethal(fx)
+	_check(is_same(s.get_meta("cut_job", {}), first) and not s.has_meta("cut_task"), "a finished lance cut in between does not cost it that cut")
+	world.queue_free()
+	await process_frame
+
+
+# 19. The shot that kills also wounds the hull, so its early cut no longer fits, and a section blows out on the far side
+# before the death. The hull must still break exactly as it does with no blowout.
+func _line_kept() -> void:
+	var seen: Array[Dictionary] = []
+	for blowout: bool in [false, true]:
+		var world := Node3D.new()
+		root.add_child(world)
+		var fx = _fx(world)
+		_ship(world, fx, "L", "hullbreakers", "Cruiser", 0.76)
+		var s = fx.ship("L")
+		await _built_cut(fx, s)
+		var contact: Vector3 = s.hull.c + Vector3(3.5, 0.0, 2.0)
+		fx.prestart_lethal_cut("L", "cut", contact, Vector3(-0.2, 0.0, -1.0))
+		var early: Dictionary = s.get_meta("cut_job", {})
+		await _cut_lands(fx, s)
+		s.damage_revision += 1
+		if blowout:
+			s.hit_react(fx, SHIP.SECTION_BREAK_IMPULSE, s.hull.c - Vector3(3.5, 0.0, 2.0), Vector3(0.0, 0.0, 1.0), "hull")
+		fx.death("L", "cut")
+		var job: Dictionary = s.get_meta("cut_job", {})
+		var plan: Dictionary = job.get("plan", {})
+		var line: Array = s.get_meta("lance_line", [])
+		var first := DEATH._first_crack(s, plan)
+		var breaks: Array = plan["breaks"]
+		var nearest := true
+		for b: Dictionary in breaks:
+			nearest = nearest and DEATH._joint_gap(breaks[first], contact) <= DEATH._joint_gap(b, contact)
+		_check(not is_same(job, early) and job.get("lance_cut", false) and (line[0] as Vector3).is_equal_approx(contact) and nearest
+			and (plan["bite"]["out"] as Vector3).z > 0.0,
+			"%s, the new cut keeps the killing beam: its joint cracks first and the bite is on its side (beam at %s)" % [
+				"after a blowout on the far side" if blowout else "with no blowout", str(line[0])])
+		_check((breaks[first]["n"] as Vector3).is_equal_approx(Vector3(1.0, 0.0, -0.2).normalized()), "and its break lies along that beam (%s)" % str(breaks[first]["n"]))
+		seen.append({"plan": plan, "first": first, "breakup": s.get_meta("death_breakup", ""), "grow": s.get_meta("death_grow", [])})
+		world.queue_free()
+		await process_frame
+	var changed := seen[0].keys().filter(func(key: String) -> bool: return seen[0][key] != seen[1][key])
+	_check(changed.is_empty(), "the blowout changes nothing in how the hull tears (%s differ)" % str(changed))
+
+
+# 20. The hull was hit again while a refresh was cutting, so another refresh is due the moment that cut comes in. A kill
+# foreseen just then pushes the unfinished cut over the finished one.
+func _due_refresh(dies: bool) -> void:
+	var keep_wall := DEATH.cold_cut_wall
+	DEATH.cold_cut_wall = 60.0
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	_ship(world, fx, "D", "hullbreakers", "Cruiser", 0.76)
+	var s = fx.ship("D")
+	var older: Dictionary = await _built_cut(fx, s)
+	s.set_meta("cut_prev", older)
+	s.remove_meta("cut_job")
+	s.damage_revision += 1
+	DEATH.precompute(fx, s)
+	var newer: Dictionary = s.get_meta("cut_job", {})
+	while not WorkerThreadPool.is_task_completed(int(s.get_meta("cut_task", -1))):
+		await process_frame
+	s.damage_revision += 1
+	s._cut_stale = true
+	s._cut_t = -INF
+	fx.prestart_lethal_cut("D", "blast")   # no step from here on, so nothing in the queue uploads
+	_check(is_same(s.get_meta("cut_prev", {}), newer) and not newer.get("built", false) and _queued(fx, newer) and not is_same(s.get_meta("cut_job", {}), newer),
+		"setup: the due refresh put the unfinished cut where the finished one was")
+	_check(is_same(s.get_meta("cut_stale_fallback", {}), older) and fx.kill_cut_ready("D"), "the finished cut is still there to break on")
+	if dies:
+		fx.death("D", "blast")
+		_check(is_same(s.get_meta("cut_stale_fallback", {}), older), "and the death keeps it")
+	else:
+		s.set_meta("lethal_precut_at", fx.now - DEATH.LETHAL_PRECUT_S)
+		DEATH._update_lethal(fx)
+		_check(not _queued(fx, newer) and not fx._dying_pieces_first(), "if the kill never comes, the pushed cut stops uploading")
+		_check(is_same(s.get_meta("cut_job", {}), older) and not s.has_meta("cut_prev") and not s.has_meta("cut_stale_fallback"),
+			"and the ship has its finished cut back")
+		var gate := _stick_rebuild(s)
+		_check(fx.kill_cut_ready("D"), "so the camera takes the next kill, even while the hull is being rebuilt")
+		fx.prestart_lethal_cut("D", "blast")
+		await _breaks_on_time(fx, s, fx.now + fx.death("D", "blast"))
+		_free_rebuild(s, gate)
+	world.queue_free()
+	await process_frame
+	DEATH.cold_cut_wall = keep_wall
+
+
+# 21. A box hull has no authored joints, so both of its breaks are added ones.
+func _lance_plane() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	_ship(world, fx, "P", "hullbreakers", "Cruiser", 0.76)
+	var s = fx.ship("P")
+	var L: float = s.hull.L
+	var half: float = s.hull.W * 0.5
+	for turn: float in [0.0, 20.0, -20.0]:
+		var want := Vector3(cos(deg_to_rad(turn)), 0.0, sin(deg_to_rad(turn)))
+		s.set_meta("lance_line", [s.hull.c + Vector3(0.0, 0.0, half), Vector3(want.z, 0.0, -want.x), true])
+		s.hull.machines.clear()
+		var b := _beam_break(fx, s)
+		_check((b["n"] as Vector3).is_equal_approx(want) and absf((b["n"] as Vector3).dot(b["side"])) < 1e-4,
+			"a beam %d degrees off square cuts along itself, with its kink square to the cut (%s)" % [int(turn), str(b["n"])])
+		_check(absf(float(b["waves"][0][2]) / L - 0.020) < 0.001 and absf(float(b["k"])) > 0.15 and absf(float(b["k"])) <= 0.22,
+			"with the lance's own teeth and kink (teeth %.3f of the length, kink %.3f)" % [float(b["waves"][0][2]) / L, float(b["k"])])
+		if turn == 0.0:
+			continue
+		# A gun close to that joint, as wide as the hull: the cut turns toward the beam only as far as the gun allows.
+		var x: float = (b["at"] as Vector3).x
+		var gun := _wide_gun(s, x + L * 0.080)
+		s.hull.machines.append({"name": "gun", "kind": "gun", "box": gun})
+		var near := _beam_break(fx, s)
+		var yaw := rad_to_deg(atan2((near["n"] as Vector3).z, (near["n"] as Vector3).x))
+		_check(is_equal_approx((near["at"] as Vector3).x, x) and signf(yaw) == signf(turn) and absf(yaw) >= DEATH.SYNTH_YAW - 0.01 and absf(yaw) < absf(turn),
+			"beside a gun it turns only %.1f degrees" % yaw)
+		var clear := _least_f(near, gun)
+		_check(clear > 0.0, "and the tear clears the gun by %.4f of the length across the whole hull" % (clear / L))
+	# The same for 200 seeds each, with a gun beside both joints: every seed draws its own teeth and kinks.
+	for case: Array in [[0.075, 20.0, 11.0], [0.10, 34.0, 20.0]]:
+		var crossed := 0
+		var kinked := 0
+		var clear := INF
+		var least := INF
+		for i in 200:
+			var turn := deg_to_rad(float(case[1])) * (1.0 if i % 2 == 0 else -1.0)
+			s.set_meta("lance_line", [s.hull.c + Vector3(0.0, 0.0, half), Vector3(sin(turn), 0.0, -cos(turn)), true])
+			s.hull.machines.clear()
+			var xs := _tears(fx, s, i).map(func(t: Dictionary) -> float: return (t["at"] as Vector3).x)
+			for x: float in xs:
+				s.hull.machines.append({"name": "gun", "kind": "gun", "box": _wide_gun(s, x + L * float(case[0]))})
+			var plan := _plan(fx, s, i)
+			var tears: Array = plan["breaks"]
+			var b: Dictionary = tears[int(plan["bite_break"])]
+			var f := _least_of(tears, s.hull.machines)
+			crossed += int(f <= 0.0 or tears.size() != 2 or tears.map(func(t: Dictionary) -> float: return (t["at"] as Vector3).x) != xs)
+			kinked += int(absf(float(b["k"])) > 0.1)
+			clear = minf(clear, f)
+			least = minf(least, rad_to_deg(absf(atan2((b["n"] as Vector3).z, (b["n"] as Vector3).x))))
+		_check(crossed == 0, "a gun %.3f of the length off, a beam %d degrees off square: %d of 200 seeds cross it (closest %.4f of the length)" % [case[0], int(case[1]), crossed, clear / L])
+		_check(least >= float(case[2]) and kinked > 0, "and the cut still turns %.1f degrees or more, %d of them well kinked" % [least, kinked])
+	# The whole box stays on one side, not its near face alone: a small gun out on the struck flank, on the ship's own layout.
+	_ship(world, fx, "2", "hullbreakers", "Cruiser", 0.76)
+	var flank = fx.ship("2")
+	flank.hull.authored = true
+	flank.hull.machines.append({"name": "gun", "kind": "gun", "box": AABB(Vector3(0.38856, -1.0, 1.5), Vector3(0.6, 2.0, 0.5))})
+	flank.set_meta("lance_line", [Vector3(0.0, 0.0, 2.0), Vector3(-sin(deg_to_rad(20.0)), 0.0, -cos(deg_to_rad(20.0))), true])
+	var plan: Dictionary = DEATH._cut_layout(fx, flank, "cut")["plan"]
+	var tear: Dictionary = plan["breaks"][int(plan["bite_break"])]
+	var ends: Array[float] = []
+	for x: float in [0.39856, 0.97856]:
+		ends.append(DEATH.PLAN._break_f(tear, Vector3(x, -0.396, 1.99)))
+	_check(ends[0] * ends[1] > 0.0 and _least_f(tear, flank.hull.machines[0]["box"]) > 0.0,
+		"a gun on the struck flank stays on one side of the tear, front to back (%.5f and %.5f)" % ends)
+	# The other joint can open too, and it has its own gun to miss. It is not turned to the beam.
+	_ship(world, fx, "7", "hullbreakers", "Cruiser", 0.76)
+	var pair = fx.ship("7")
+	pair.hull.authored = true
+	pair.hull.machines.append({"name": "gun", "kind": "gun", "box": AABB(Vector3(-1.50384, -1.0, -2.0), Vector3(0.6, 2.0, 0.5))})
+	pair.set_meta("lance_line", [Vector3(0.0, 0.0, 2.0), Vector3(0.0, 0.0, -1.0), true])
+	var both: Dictionary = DEATH._cut_layout(fx, pair, "cut")["plan"]
+	var other: Dictionary = both["breaks"][1 - int(both["bite_break"])]
+	ends.clear()
+	for x: float in [-1.49384, -0.91384]:
+		ends.append(DEATH.PLAN._break_f(other, Vector3(x, -0.3, -1.99)))
+	_check((both["breaks"] as Array).size() == 2 and ends[0] * ends[1] > 0.0 and _least_of(both["breaks"], pair.hull.machines) > 0.0,
+		"a gun beside the other joint stays on one side of its tear as well (%.5f and %.5f)" % ends)
+	_check(is_equal_approx(rad_to_deg(absf(atan2((other["n"] as Vector3).z, (other["n"] as Vector3).x))), DEATH.SYNTH_YAW)
+		and absf((other["n"] as Vector3).dot(other["side"])) < 1e-4, "that joint keeps its own small turn, with its kink square to it")
+	# No beam at all: an ordinary death opens the same added joints.
+	s.remove_meta("lance_line")
+	var entered := 0
+	for i in 200:
+		s.hull.machines.clear()
+		for t: Dictionary in _tears(fx, s, i):
+			s.hull.machines.append({"name": "gun", "kind": "gun", "box": _wide_gun(s, (t["at"] as Vector3).x + L * 0.066)})
+		entered += int(_least_of(_tears(fx, s, i), s.hull.machines) <= 0.0)
+	_check(entered == 0, "with no beam, %d of 200 seeds tear into a gun beside either joint" % entered)
+	# A gun changes the tears beside it and nothing drawn after them: the bite keeps its own rim.
+	for beam: bool in [false, true]:
+		var moved := 0
+		for i in 20:
+			if beam:
+				s.set_meta("lance_line", [s.hull.c + Vector3(0.0, 0.0, half), Vector3(0.0, 0.0, -1.0), true])
+			s.hull.machines.clear()
+			var bare := _plan(fx, s, i)
+			s.hull.machines.append({"name": "gun", "kind": "gun", "box": _wide_gun(s, (bare["breaks"][0]["at"] as Vector3).x + L * 0.066)})
+			moved += int(_plan(fx, s, i)["bite"]["waves"] != bare["bite"]["waves"])
+		_check(moved == 0, "%s, a gun beside a joint moves the bite's rim on %d of 20 seeds" % ["with a beam" if beam else "with no beam", moved])
+	s.remove_meta("lance_line")
+	# An authored joint has its own line to keep, so only the lance's teeth give way to a gun close beside it.
+	var path := PackedVector2Array([Vector2(1.0, -half), Vector2(1.0, -0.5), Vector2(1.5, 0.0), Vector2(1.0, 0.5), Vector2(1.0, half)])
+	var teeth: Array[float] = []
+	for off: float in [0.060, 0.015]:
+		s.hull.authored = true
+		s.hull.seams = [{"at": Vector3(1.0, 0.0, 0.0), "n": Vector3.RIGHT, "path": path}]
+		s.hull.machines = [{"name": "gun", "kind": "gun", "box": AABB(Vector3(1.0 + L * off, -1.0, 0.6), Vector3(0.6, 2.0, 0.8))},
+			{"name": "gun", "kind": "gun", "box": AABB(Vector3(1.0 - L * off - 0.3, -1.0, -0.2), Vector3(0.3, 2.0, 0.4))}]
+		s.set_meta("lance_line", [Vector3(1.0, 0.0, half), Vector3(0.0, 0.0, -1.0), true])
+		var crossed := 0
+		for i in 100:
+			var on_seam := _beam_break(fx, s, i)
+			crossed += int(not on_seam.has("path") or _least_of([on_seam], s.hull.machines) <= 0.0)
+			teeth.append(float(on_seam["waves"][0][2]) / L)
+		_check(crossed == 0, "a lance on an authored joint, with guns %.3f of the length off: %d of 100 seeds cross one" % [off, crossed])
+	_check(is_equal_approx(teeth[0], 0.016) and teeth[-1] > 0.005 and teeth[-1] < 0.016, "it keeps its whole teeth where they fit (%.4f of the length), and shorter ones by the gun (%.4f)" % [teeth[0], teeth[-1]])
+	# What the clearance counts on: the teeth never reach past WAVE_PEAK of their first wave.
+	var peak := 0.0
+	for w: Array in tear["waves"]:
+		peak += float(w[2])
+	_check(is_equal_approx(peak, float(tear["waves"][0][2]) * DEATH.WAVE_PEAK), "the teeth reach %.4f of their first wave at most" % (peak / float(tear["waves"][0][2])))
+	world.queue_free()
+
+
+# A gun as wide as the hull, its near face at x.
+func _wide_gun(s, x: float) -> AABB:
+	return AABB(Vector3(x, -1.0, s.hull.c.z - s.hull.W * 0.5), Vector3(s.hull.L * 0.05, 2.0, s.hull.W))
+
+
+# How far a tear stays from a box, on the side the box's middle is on: 0 or less where it enters.
+func _least_f(b: Dictionary, box: AABB) -> float:
+	var way := 1.0 if box.get_center().x > DEATH.PLAN._break_x(b, box.get_center().z) else -1.0
+	var least := INF
+	for x: float in [box.position.x, box.end.x]:
+		for y: float in [box.position.y, box.end.y]:
+			for i in 17:
+				least = minf(least, way * DEATH.PLAN._break_f(b, Vector3(x, y, lerpf(box.position.z, box.end.z, i / 16.0))))
+	return least
+
+
+func _least_of(tears: Array, machines: Array) -> float:
+	var least := INF
+	for t: Dictionary in tears:
+		for m: Dictionary in machines:
+			least = minf(least, _least_f(t, m["box"]))
+	return least
+
+
+func _plan(fx, s, draw: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = draw
+	return DEATH.fracture_plan(fx, s, rng)
+
+
+func _tears(fx, s, draw: int) -> Array:
+	return _plan(fx, s, draw)["breaks"]
+
+
+func _beam_break(fx, s, draw := 7) -> Dictionary:
+	var plan := _plan(fx, s, draw)
+	return plan["breaks"][int(plan["bite_break"])]
+
+
+# 22. Two living ships were to die of blasts that never came. One cut was still on its worker, the other was uploading
+# ahead of a ship that really is dying, while a third hull is being rebuilt.
+func _expired_blast() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	for id: String in ["worker", "upload", "dying", "hurt"]:
+		_ship(world, fx, id, "hullbreakers", "Cruiser", 0.76)
+	var w = fx.ship("worker")
+	var older: Dictionary = await _built_cut(fx, w)
+	w.set_meta("cut_prev", older)
+	w.damage_revision += 1
+	var u = fx.ship("upload")
+	var finished: Dictionary = await _built_cut(fx, u)
+	u.set_meta("cut_prev", finished)
+	u.remove_meta("cut_job")
+	u.damage_revision += 1
+	var half: Dictionary = await _uploading_cut(fx, u)
+	var real: Dictionary = await _uploading_cut(fx, fx.ship("dying"))
+	# Held last: a hosted runner has no second lane for another cut.
+	var gate := Semaphore.new()
+	var tid: int = fx.submit_death_cut(func() -> void: gate.wait())
+	var held := DEATH.CutWork.new()
+	w.set_meta("cut_job", {"damage_revision": w.damage_revision, "built": false, "out": null, "plan": older["plan"], "seeds": older["seeds"]})
+	w.set_meta("cut_work", held)
+	w.set_meta("cut_task", tid)
+	fx.prestart_lethal_cut("worker", "blast")
+	_check(held.dying() and int(w.get_meta("cut_task", -1)) == tid, "setup: the shot hurries the cut on its worker")
+	fx.death("dying", "blast")
+	fx.prestart_lethal_cut("upload", "blast")
+	_check(is_same(fx._piece_builds[0][1], half) and is_same(fx._piece_builds[1][1], real), "setup: the foreseen cut uploads ahead of the dying ship's")
+	for s in [w, u]:
+		s.set_meta("lethal_precut_at", fx.now - DEATH.LETHAL_PRECUT_S)
+	DEATH._update_lethal(fx)
+	var now_on: Variant = w.get_meta("cut_work") if w.has_meta("cut_work") else null
+	_check(held.meshes_dropped() and not is_same(now_on, held) and (now_on == null or not now_on.dying()) and int(w.get_meta("cut_task", -1)) != tid,
+		"the ship that lived gives that worker up, and no urgent one works for it")
+	_check(is_same(DEATH._spare_cut(w), older) and is_same(DEATH._spare_cut(u), finished) and not older.has("death_priority") and not finished.has("death_priority"),
+		"both still have their finished cuts to break on")
+	var rebuild := _stick_rebuild(fx.ship("hurt"))
+	fx.pace = 1
+	var holds: int = fx.spec_piece_holds
+	_check(not _queued(fx, half) and fx._dying_pieces_first() and fx.breach_busy(), "the dying ship's upload is first now, with a hull being rebuilt elsewhere")
+	for i in 40:
+		if real.get("built", false):
+			break
+		fx._build_death_pieces()
+	_check(real.get("built", false) and fx.spec_piece_holds == holds, "and it goes through without waiting for that rebuild")
+	fx.pace = -1
+	gate.post()
+	_free_rebuild(fx.ship("hurt"), rebuild)
+	while not WorkerThreadPool.is_task_completed(tid):
+		await process_frame
+	world.queue_free()
+	await process_frame
+
+
+const BEAM_A := [Vector3(1.0, 0.0, 2.0), Vector3(0.0, 0.0, -1.0)]
+const BEAM_B := [Vector3(-1.0, 0.0, -2.0), Vector3(-0.3, 0.0, 1.0)]
+
+
+# A cruiser with its own finished cut, in a stage of its own: the same id in two stages breaks the same way.
+func _target(own_cut := true) -> Array:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	_ship(world, fx, "B", "hullbreakers", "Cruiser", 0.76)
+	var s = fx.ship("B")
+	if own_cut:
+		await _built_cut(fx, s)
+	return [world, fx, s]
+
+
+func _foresee(fx, s, beam: Array, lands := true) -> Dictionary:
+	fx.prestart_lethal_cut(s.id, "cut", s.hull.c + (beam[0] as Vector3), beam[1])
+	var job: Dictionary = s.get_meta("cut_job", {})
+	if lands:
+		await _cut_lands(fx, s)
+		fx.finish_death_pieces_now(s, job)
+	return job
+
+
+# The bite's side and the plane of the tear it sits on.
+func _torn(plan: Dictionary) -> Array:
+	return [snappedf((plan["bite"]["out"] as Vector3).z, 0.001), ((plan["breaks"][int(plan["bite_break"])]["n"]) as Vector3).snappedf(0.001)]
+
+
+func _held(s, job: Dictionary) -> Array:
+	return ["cut_job", "cut_prev", "cut_stale_fallback"].filter(func(key: String) -> bool: return s.has_meta(key) and is_same(s.get_meta(key), job))
+
+
+# 23. A second lance is foreseen from the far side and at another angle, with the first one's cut finished. It kills.
+func _other_beam_kills() -> void:
+	var fresh: Array = await _target()
+	await _foresee(fresh[1], fresh[2], BEAM_B)
+	fresh[1].death("B", "cut")
+	var want: Dictionary = fresh[2].get_meta("cut_job", {})["plan"]
+	for rebuild: bool in [false, true]:
+		var stage: Array = await _target()
+		var fx = stage[1]
+		var s = stage[2]
+		var first: Dictionary = await _foresee(fx, s, BEAM_A)
+		var again: Dictionary = await _foresee(fx, s, BEAM_A)
+		_check(is_same(first, again) and first.get("built", false) and _torn(first["plan"])[0] > 0.0, "the same beam foreseen twice keeps its one cut")
+		var gate: Semaphore = null
+		if rebuild:
+			gate = _stick_rebuild(s)   # the hull is being rebuilt as the second lance leaves its gun
+		await _foresee(fx, s, BEAM_B, not rebuild)
+		_check(_held(s, first).is_empty(), "a lance foreseen along another beam gives the first one's cut up")
+		if rebuild:
+			_free_rebuild(s, gate)
+		fx.death("B", "cut")
+		var plan: Dictionary = (s.get_meta("cut_job", {}) as Dictionary).get("plan", {})
+		_check(plan == want and _torn(plan)[0] < 0.0 and ((_torn(plan)[1] as Vector3) - Vector3(0.958, 0.0, 0.287)).length() < 0.002 and _held(s, first).is_empty(),
+			"%sthe ship breaks along the beam that kills it (bite %.3f, plane %s)" % ["after a rebuild " if rebuild else "", _torn(plan)[0], str(_torn(plan)[1])])
+		stage[0].queue_free()
+	fresh[0].queue_free()
+	await process_frame
+
+
+# A lance is foreseen and a blast kills. The ship breaks as one nobody foresaw anything for.
+func _other_kind_kills() -> void:
+	var plain: Array = await _target()
+	plain[1].death("B", "blast")
+	var want: Dictionary = plain[2].get_meta("cut_job", {})["plan"]
+	for case: Array in [["finished", true, true], ["still on its worker", true, false], ["finished, and no other cut", false, true]]:
+		var stage: Array = await _target(case[1])
+		var fx = stage[1]
+		var s = stage[2]
+		var own: Dictionary = s.get_meta("cut_job", {})
+		var lance: Dictionary = await _foresee(fx, s, BEAM_A, case[2])
+		_check(_torn(lance["plan"])[0] == -_torn(want)[0] and _torn(lance["plan"])[1] != _torn(want)[1], "setup: the lance would open its other side, on another plane")
+		var deadline: float = fx.now + fx.death("B", "blast")
+		var job: Dictionary = s.get_meta("cut_job", {})
+		_check(not job.get("lance_cut", false) and job["plan"] == want and _held(s, lance).is_empty() and not s.has_meta("lance_line"),
+			"with the lance's cut %s, a blast breaks it as a blast (bite %.3f, plane %s)" % [case[0], _torn(job["plan"])[0], str(_torn(job["plan"])[1])])
+		if case[1]:
+			_check(is_same(job, own) and not s.has_meta("cut_task"), "on the finished cut it already had, with no new one")
+			while not s.has_meta("death_hidden") and fx.now < deadline + 1.0:
+				fx.step(1.0 / 60.0)
+				await process_frame
+			_check(s.has_meta("death_hidden") and fx.now < deadline + 0.1 and fx.wreck_pieces("B") >= 2, "and on time, into %d pieces" % fx.wreck_pieces("B"))
+		stage[0].queue_free()
+	plain[1].prestart_lethal_cut("B", "blast")   # it is dead: nothing starts
+	_ship(plain[0], plain[1], "C", "hullbreakers", "Cruiser", 0.76)
+	plain[1].prestart_lethal_cut("C", "blast")
+	_check(plain[1].dstate.has("lethal_precuts"), "setup: a ship is marked as the battle ends")
+	plain[1].park_encounter()
+	_check(not plain[1].dstate.has("lethal_precuts"), "the next battle starts with no ship marked")
+	plain[0].queue_free()
+	await process_frame
+
+
+# 24. The first lance's finished cut takes the ordinary cut's place as the last resort, and is no use when a second lance kills.
+func _spare_behind_beams() -> void:
+	var stage: Array = await _target()
+	var fx = stage[1]
+	var s = stage[2]
+	var own: Dictionary = s.get_meta("cut_job", {})
+	fx.prestart_lethal_cut("B", "cut")
+	_check(s.has_meta("lethal_precut") and is_same(s.get_meta("cut_job", {}), own) and not s.has_meta("cut_task") and not s.has_meta("lance_line"),
+		"a lance whose hit is not known yet marks the ship and cuts nothing along a guess")
+	var first: Dictionary = await _foresee(fx, s, BEAM_A)
+	s.damage_revision += 1
+	await _foresee(fx, s, BEAM_A, false)
+	_check(is_same(s.get_meta("cut_stale_fallback", {}), first) and first.get("built", false), "setup: the first lance's cut is the last resort now")
+	var gate := _stick_rebuild(s)
+	await _foresee(fx, s, BEAM_B, false)
+	_check(fx.kill_cut_ready("B") and is_same(DEATH._spare_cut(s), own) and own.get("built", false) and _held(s, first).is_empty(),
+		"when another lance kills, the ship still has its ordinary finished cut, so the kill camera may open")
+	await _breaks_on_time(fx, s, fx.now + fx.death("B", "cut"))
+	_free_rebuild(s, gate)
+	stage[0].queue_free()
+	await process_frame
+
+
+# 25. The rules' own playback. The lance spends itself on the last of the shield, and the short it causes does the killing.
+func _short_kills() -> void:
+	var api := API.new()
+	_check(api.load_rules().is_empty(), "setup: the rules load")
+	for case: Array in [[4, 4.0, 1.0], [1, 1.6, 0.0]]:
+		api.new_battle_scenario("s1")
+		var r = api.R
+		var attacker: Dictionary = r.alive("player")[1]
+		var victim: Dictionary = r.alive("enemy")[0]
+		var tid: String = victim["id"]
+		attacker.merge({"q": 2, "r": 6, "facing": 0, "crit": -100, "dmg": 1.0, "fx": {"arcShort": 4}}, true)
+		victim.merge({"q": 5, "r": 6, "facing": 3, "hp": case[0], "armor": 0.6, "size": 0.76, "cls": "Cruiser", "ev": 0,
+			"shMax": 1, "shp": 1, "cov": [1.0, 0.0, 0.0, 0.0], "route": [0, 0, 0, 0]}, true)
+		r.syncShields(victim)
+		r.B["terrain"].clear()
+		var gun: Dictionary = r.mkWeapon("lance", "F", {})
+		gun.merge({"pierce": 0, "armorPierce": 0, "r": 5, "opt": 3, "acc": 100, "dmg": case[1], "shots": 1, "fired": false, "cdLeft": 0, "off": 0}, true)
+		attacker["weapons"] = [gun]
+		var before := api.view()
+		api.take_events()
+		r.rng.rnd_seed(7919)
+		r.fireWeapon(attacker, 0, victim)
+		var events := api.take_events().filter(func(e: Dictionary) -> bool: return e.t in ["fire", "hit", "death", "shield_down", "section_down"])
+		var hits := events.filter(func(e: Dictionary) -> bool: return e.t == "hit" and e.target == tid)
+		var deaths := events.filter(func(e: Dictionary) -> bool: return e.t == "death" and e.unit == tid)
+		_check(hits.size() == 2 and hits[0].hull == case[2] and hits[1].get("shield_short", false) and deaths.size() == 1
+			and deaths[0].hit_stamp == hits[1].hit_stamp and deaths[0].hit_stamp != hits[0].hit_stamp and deaths[0].cause == "cut",
+			"setup: the shot does %d to the hull and the short after it kills" % int(case[2]))
+		var battle = KILL.BattleFixture.new()
+		root.add_child(battle)
+		battle.PACE = r.TB.PACE
+		battle.V = before
+		battle._index_view()
+		var fx = KILL.RecordingFX.new()
+		fx.manual = true
+		battle.add_child(fx)
+		fx.setup({"quality": "low"})
+		battle.gfx = fx
+		for id: String in [attacker["id"], tid]:
+			var sv := SV.new()
+			battle.add_child(sv)
+			sv.set_process(false)
+			sv.ring = MeshInstance3D.new()
+			sv.add_child(sv.ring)
+			sv.position = Vector3(12.0, 0.0, 6.0) if id == tid else Vector3(-25.0, 0.0, 0.0)
+			sv.rotation.y = 0.47
+			_ship(battle, fx, id, "hullbreakers" if id == tid else "meridian", "Cruiser", 0.76, sv, {"cut_on_arrival": false})
+			battle.views[id] = sv
+		var s = fx.ship(tid)
+		await battle._play_batch({"events": events, "view": api.view()})
+		var struck: Variant = (s.get_meta("death_kill", {}) as Dictionary).get("contact")
+		var line: Array = s.get_meta("lance_line", [Vector3.INF, Vector3.INF, false])
+		var cut: Dictionary = s.get_meta("cut_job", {})
+		_check(s.dead and struck is Vector3 and struck == fx.standalone_contacts.get(tid) and not (struck as Vector3).is_equal_approx(fx.contacts[0]),
+			"setup: it dies of the short, which lands somewhere else")
+		_check((line[0] as Vector3).is_equal_approx(struck) and line[2] == true, "so its beam runs through the short's own hit (%s, killed at %s, the shot at %s)" % [str(line[0]), str(struck), str(fx.contacts[0])])
+		var muzzle: Vector3 = s.xf().affine_inverse() * battle._pos(attacker["id"])
+		_check((line[1] as Vector3).angle_to((struck as Vector3) - muzzle) < 0.02, "from the ship that fired")
+		_check(cut.get("lance_cut", false) and (cut["lance_line"][0] as Vector3).is_equal_approx(struck), "and the cut it breaks on is torn there")
+		await _cut_lands(fx, s)
+		battle.free()
+		await process_frame
+
+
+# 26. The beam cuts the joint at x 2, and the joint at x -2 opens with it.
+func _far_joint() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	_ship(world, fx, "3", "hullbreakers", "Cruiser", 0.76, null, {"cut_on_arrival": false})
+	var s = fx.ship("3")
+	s.hull.authored = true
+	s.hull.seams = [-2.0, 2.0].map(func(x: float) -> Dictionary: return {"at": Vector3(x, 0.0, 0.0), "n": Vector3.RIGHT, "path": PackedVector2Array([Vector2(x, -2.0), Vector2(x, 2.0)])})
+	var gun := AABB(Vector3(-1.82, -0.4, 1.3), Vector3(0.6, 0.8, 0.5))
+	s.hull.machines = [{"name": "gun", "kind": "gun", "box": gun}]
+	fx.prestart_lethal_cut("3", "cut", Vector3(2.0, 0.0, 2.0), Vector3(0.0, 0.0, -1.0))
+	var plan: Dictionary = s.get_meta("cut_job", {})["plan"]
+	var far: Dictionary = plan["breaks"][1 - int(plan["bite_break"])]
+	var ends: Array[float] = []
+	for x: float in [-1.815, -1.235]:
+		ends.append(DEATH.PLAN._break_f(far, Vector3(x, 0.39, 1.718)))
+	_check(is_equal_approx((far["at"] as Vector3).x, -2.0) and ends[0] * ends[1] > 0.0 and _least_f(far, gun) > 0.0,
+		"a gun beside the far authored joint stays on one side of its tear (%.5f and %.5f)" % ends)
+	var crossed := 0
+	for i in 100:
+		crossed += int(_least_of(_tears(fx, s, i), s.hull.machines) <= 0.0)
+	_check(crossed == 0, "with either joint's tear, %d of 100 seeds cross it" % crossed)
+	await _cut_lands(fx, s)
+	var deadline: float = fx.now + fx.death("3", "cut")
+	while not s.has_meta("death_hidden") and fx.now < deadline + 1.0:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	_check(is_same((s.get_meta("cut_job", {}) as Dictionary).get("plan", plan), plan) and fx.wreck_pieces("3") == 3, "and the ship breaks on that cut, into %d pieces" % fx.wreck_pieces("3"))
+	world.queue_free()
+	await process_frame
+
+
+# The same with version 1 joints, a point and a normal with no path. Such a tear has a kink as well as teeth.
+func _far_plain_joint() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	var holder := Node3D.new()
+	world.add_child(holder)
+	var mi := MeshInstance3D.new()
+	var hull := BoxMesh.new()
+	hull.size = Vector3(20, 3, 5)
+	mi.mesh = hull
+	holder.add_child(mi)
+	holder.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": [],
+		"seams": [{"p": [-5.0, 0.0, 0.0], "n": [1.0, 0.0, 0.0]}, {"p": [6.0, 0.0, 0.0], "n": [1.0, 0.0, 0.0]}],
+		"machines": [{"name": "gun", "kind": "gun", "lo": [-4.82, -0.4, 1.3], "hi": [-4.22, 0.4, 1.8]}]})
+	fx.add_ship("5", holder, {"faction": "hullbreakers", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
+	var s = fx.ship("5")
+	fx.prestart_lethal_cut("5", "cut", Vector3(7.0, 0.0, 0.0), Vector3(0.0, 0.0, -1.0))
+	var plan: Dictionary = s.get_meta("cut_job", {})["plan"]
+	var far: Dictionary = plan["breaks"][1 - int(plan["bite_break"])]
+	var ends: Array[float] = []
+	for x: float in [-4.81, -4.23]:
+		ends.append(DEATH.PLAN._break_f(far, Vector3(x, 0.0, 1.78)))
+	_check(is_equal_approx((far["at"] as Vector3).x, -5.0) and not far.has("path") and ends[0] * ends[1] > 0.0 and float(far["waves"][0][2]) > 0.0,
+		"a gun beside a far joint with no path stays on one side of its tear, and the tear keeps some teeth (%.5f and %.5f)" % ends)
+	# The kink bends toward some guns and away from others. A wide one also has its middle nearer the tear than its corners.
+	for gun: AABB in [s.hull.machines[0]["box"], AABB(Vector3(-4.82, -0.4, -2.0), Vector3(0.6, 0.8, 4.0))]:
+		s.hull.machines = [{"name": "gun", "kind": "gun", "box": gun}]
+		var crossed := 0
+		for i in 100:
+			s.id = str(i)
+			crossed += int(_least_of(_tears(fx, s, hash(s.id) + 3), s.hull.machines) <= 0.0)
+		s.id = "5"
+		_check(crossed == 0, "with a gun %.1f wide there, %d of 100 ships tear into it" % [gun.size.z, crossed])
+	await _cut_lands(fx, s)
 	world.queue_free()
 	await process_frame
