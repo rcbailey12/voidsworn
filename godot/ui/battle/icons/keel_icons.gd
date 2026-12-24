@@ -28,7 +28,30 @@ const PATHS := {
 	"cancel": '<path d="M7 7l18 18M25 7 7 25"/>',
 	"undo": '<path d="M9 11h12a7 7 0 010 14h-8M9 11l5-5M9 11l5 5"/>',
 	"collapse": '<path d="m7 12 9 9 9-9"/>',
+	# Issue 4479: the reward card marks
+	"flame": '<path d="M16 3c1 6 9 9 9 17a9 9 0 0 1 -18 0c0-5 4-7 4-12 3 2 5-1 5-5z"/><path d="M16 15c0 3 4 4 4 7a4 4 0 0 1 -8 0c0-3 4-4 4-7z" fill="white" stroke="none"/>',
+	"bolt": '<path d="M18 3 7 18h8l-2 11 12-16h-8z"/>',
+	"chain": '<path d="M6 6l9 3-5 4 9 4-5 4 11 5"/><circle cx="6" cy="6" r="2.5" fill="white" stroke="none"/><circle cx="25" cy="26" r="2.5" fill="white" stroke="none"/>',
+	"blast": '<path d="M16 3l2.5 7 6.7-3.2-3.2 6.7 7 2.5-7 2.5 3.2 6.7-6.7-3.2-2.5 7-2.5-7-6.7 3.2 3.2-6.7-7-2.5 7-2.5-3.2-6.7 6.7 3.2z"/>',
+	"crit": '<path d="M16 7l2.2 6.8L25 16l-6.8 2.2L16 25l-2.2-6.8L7 16l6.8-2.2z" fill="white" stroke="none"/><path d="M6 6l4 4M26 6l-4 4M6 26l4-4M26 26l-4-4"/>',
+	"nova": '<circle cx="16" cy="16" r="12.5"/><path d="M16 7l1.8 4.7 4.6-2.1-2.1 4.6L25 16l-4.7 1.8 2.1 4.6-4.6-2.1L16 25l-1.8-4.7-4.6 2.1 2.1-4.6L7 16l4.7-1.8-2.1-4.6 4.6 2.1z" fill="white" stroke="none"/>',
+	"formation": '<path d="M10 9l6 3.5v7L10 23l-6-3.5v-7zM22 9l6 3.5v7L22 23l-6-3.5v-7z"/><circle cx="10" cy="16" r="2" fill="white" stroke="none"/><circle cx="22" cy="16" r="2" fill="white" stroke="none"/>',
+	"wall": '<path d="M16 8l6 2.5V17c0 4-3 6.5-6 8-3-1.5-6-4-6-8v-6.5zM8 7l-5 2v6c0 4 2 6 5 7.5M24 7l5 2v6c0 4-2 6-5 7.5"/>',
+	"last_stand": '<path d="M9 28V4h16l-5 5.5 5 5.5H9M4 28h10"/>',
+	"half_hull": '<path d="M4 13h18l6 5-6 5H4z"/><path d="M4 13h8v10H4z" fill="white"/><path d="M17 4v5m-3-2 3 3 3-3"/>',
+	"range": '<path d="M3 16h24m-5-5 5 5-5 5M3 11v10M9 13v6M15 13v6"/>',
+	"mark": '<path d="M10 4h12l-6 8z" fill="white" stroke="none"/><circle cx="16" cy="21" r="7"/><circle cx="16" cy="21" r="2" fill="white" stroke="none"/>',
+	"storm_eye": '<circle cx="16" cy="16" r="6"/><path d="M10 16C10 8 17 4 26 4M22 16c0 8-7 12-16 12"/><circle cx="16" cy="16" r="1.8" fill="white" stroke="none"/>',
+	"swarm": '<path d="M13 11l3-7 3 7-3-2zM5 18l3-7 3 7-3-2zM21 18l3-7 3 7-3-2zM13 22l3-7 3 7-3-2zM5 29l3-7 3 7-3-2zM21 29l3-7 3 7-3-2z" fill="white" stroke="none"/>',
+	"pierce": '<path d="M3 16h25m-5-5 5 5-5 5M14 4c5 7 5 17 0 24"/>',
+	"breach": '<path d="M3 11h11V6l11 10-11 10v-5H3zM21 3v7M21 22v7"/>',
+	"scatter": '<path d="M3 16h9l13-9M12 16h14M12 16l13 9"/><circle cx="26" cy="6.4" r="2.5" fill="white" stroke="none"/><circle cx="27" cy="16" r="2.5" fill="white" stroke="none"/><circle cx="26" cy="25.6" r="2.5" fill="white" stroke="none"/>',
+	"reload": '<path d="M26 13A10.5 10.5 0 0 0 7 11m0-6v6h6M6 19a10.5 10.5 0 0 0 19 2m0 6v-6h-6"/>',
+	"flank": '<path d="M16 4l4 6v14l-4 4-4-4V10zM9 16H3m3-3-3 3 3 3M23 16h6m-3-3 3 3-3 3"/>',
 }
+# Names that draw another row, some of them mirrored
+const ALIASES := {"turn_left": "turn", "turn_right": "turn", "back": "next", "expand": "collapse"}
+const HEAVY_STROKE := 3.0   # on the 32 grid: 1.7 px on an 18 px corner mark, over the 1.5 px floor
 
 static var _glyphs := {}
 static var _silhouettes := {}
@@ -41,37 +64,52 @@ static func clear_static() -> void:
 
 
 # Issue 4297: authored H5 icons use importer="keep" so checkouts and exported .pck both rasterize raw SVG bytes at 2x.
-static func _load_authored_glyph(id: String) -> Texture2D:
+static func _load_authored_glyph(id: String, heavy: bool) -> Texture2D:
 	var authored := DIR + "h5/" + id + ".svg"
 	if FileAccess.file_exists(authored):
 		var img := Image.new()
-		if img.load_svg_from_string(FileAccess.get_file_as_string(authored), 2.0) == OK and not img.is_empty():
+		var svg := FileAccess.get_file_as_string(authored)
+		if img.load_svg_from_string(_heavy_svg(svg) if heavy else svg, 2.0) == OK and not img.is_empty():
 			img.generate_mipmaps()
 			return ImageTexture.create_from_image(img)
 	return null
 
 
-static func glyph(id: String) -> Texture2D:
-	if not _glyphs.has(id):
-		var authored := _load_authored_glyph(id)
+# Issue 4479: true when the name has a real mark, drawn or in PATHS. glyph() gives any other name a blank texture.
+static func has_glyph(id: String) -> bool:
+	return PATHS.has(ALIASES.get(id, id)) or FileAccess.file_exists(DIR + "h5/" + id + ".svg")
+
+
+static func _heavy_svg(svg: String) -> String:
+	for m in RegEx.create_from_string('stroke-width="([0-9.]+)"').search_all(svg):
+		if m.get_string(1).to_float() < HEAVY_STROKE:
+			svg = svg.replace(m.get_string(), 'stroke-width="%s"' % HEAVY_STROKE)
+	return svg
+
+
+# heavy: thicker lines for a small corner mark, cached apart from the normal one
+static func glyph(id: String, heavy := false) -> Texture2D:
+	var key := id + "|heavy" if heavy else id
+	if not _glyphs.has(key):
+		var authored := _load_authored_glyph(id, heavy)
 		if authored != null:
-			_glyphs[id] = authored
-			return _glyphs[id]
+			_glyphs[key] = authored
+			return _glyphs[key]
 		var mirror := id in ["turn_left", "back"]
-		var source := {"turn_left": "turn", "turn_right": "turn", "back": "next", "expand": "collapse"}.get(id, id) as String
+		var source := ALIASES.get(id, id) as String
 		if not PATHS.has(source):
 			push_warning("keel_icons.glyph: unknown glyph id '%s'" % id)
 			var blank := Image.create(1, 1, false, Image.FORMAT_RGBA8)
 			blank.fill(Color(0.0, 0.0, 0.0, 0.0))
-			_glyphs[id] = ImageTexture.create_from_image(blank)
-			return _glyphs[id]
+			_glyphs[key] = ImageTexture.create_from_image(blank)
+			return _glyphs[key]
 		var xf := 'translate(32 0) scale(-1 1)' if mirror else ('translate(0 32) scale(1 -1)' if id == "expand" else '')
 		var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 32 32"><g transform="%s" fill="none" stroke="white" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square">%s</g></svg>' % [xf, PATHS[source]]
 		var image := Image.new()
-		image.load_svg_from_string(svg)
+		image.load_svg_from_string(_heavy_svg(svg) if heavy else svg)
 		image.generate_mipmaps()
-		_glyphs[id] = ImageTexture.create_from_image(image)
-	return _glyphs[id]
+		_glyphs[key] = ImageTexture.create_from_image(image)
+	return _glyphs[key]
 
 
 static func arc(code: String) -> String:
