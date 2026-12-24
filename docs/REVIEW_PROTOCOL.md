@@ -97,8 +97,8 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     `--repair-main` only for the PR that repairs main, with notes that name the repair.
 - `APPROVE WITH CHANGES`, `REQUEST CHANGES`, `BLOCKING` and other verdicts are comment-only. So are drafts, forks,
   other bases, a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
-- Do not emit the `<!-- vs-verdict ... -->` tag on live PR comments yet. Post only the plain first line until the follow-up parser
-  PR updates `tools/pc/review_verdict.js` and `tools/pc/jobs/where_ryan_plays_sheets.py`. RULEBOOK 2.10 has the format and the reason.
+- End a verdict comment with the `<!-- vs-verdict ... -->` tag (preferred), outside any code fence. The plain first line stays
+  mandatory and must say the same. RULEBOOK 2.10 has the format and what happens when the two disagree.
 - Reviewer counts, convergent re-review and the round 4 gate are in RULEBOOK 2.10 (R597). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
   `tools/pc/review_verdict.js` counts passes only on a carry-forward, because many reviews reach the Board through T3.
 

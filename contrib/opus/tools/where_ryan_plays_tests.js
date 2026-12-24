@@ -560,6 +560,56 @@ for line in ('a' * 60000, '-' * 60000, 'visual_' * 8500, 'a.' * 30000 + ': FIX F
     began = time.process_time()
     w.read_verdict(passed + '\n\n' + line)
     assert time.process_time() - began < 6, 'slow to read: ' + line[:20]
+# Issue 4434 (R597): the verdict tag on the last line, read as review_verdict.js reads it
+def tag(who, verdict, at=SHA, turn=3):
+    return '\n<!-- vs-verdict reviewer=%s round=%d verdict=%s at=%s -->' % (who, turn, verdict, at)
+GOOD = tag('neon', 'CODE_PASS')
+for body in (passed + GOOD, passed + '\n\nNo blockers.\n' + GOOD + '\n\n  \n', (passed + '\n' + GOOD).replace('\n', '\r\n'), 'Neon blind review R3: CODE PASS\n\nHead: ' + SHA + GOOD, '## Neon blind review R3\n\n**Verdict: CODE PASS**' + GOOD,
+             'Notes of the review.\n\nHead: ' + SHA + '\nBase: ' + OLD + GOOD, GOOD.strip()):
+    assert w.read_verdicts(body) == [('Neon', 'code', 'pass', {SHA})] and github([note(body)])()['passed_by'] == ['Neon'], body
+assert github([note('Codex Astra (review): CODE PASS at ' + SHA + tag('codex', 'CODE_PASS'))])()['passed_by'] == ['Astra'], 'one family'
+# the text and the tag have to say the same
+for body in ('Neon (visual review): PASS at ' + SHA + GOOD, 'Neon look R3: PASS' + GOOD, 'Visual PASS at ' + SHA + GOOD, '## Visual review\n\nLooks right.' + GOOD, 'Neon visual review R2: looks right' + GOOD, 'Notes.\n\nVisual review only' + GOOD,
+             passed + tag('astra', 'CODE_PASS'), passed + tag('neon', 'CODE_PASS', OLD), passed.replace(SHA, OLD) + GOOD, passed + tag('neon', 'PASS'), 'Notes.' + tag('muse', 'CODE_PASS'), '~~CODE PASS~~' + GOOD, 'Notes.\n' + 'x ' * 4000 + GOOD,
+             'Neon blind review R3: CODE PASS\n\nHead: ' + OLD + GOOD, 'Notes.\n\nHead: 5308' + GOOD, 'Verified against cafe.' + GOOD, 'The head moved after this.' + GOOD, '> ' + passed + GOOD, tag('neon', 'PASS').strip(), tag('neon', 'CODE_PASS', OLD).strip()):
+    refused(github([note(body)]), 'no code review has passed')
+    refused(github([note('Neon blind review R2: FIX FIRST at ' + SHA), note(body)]), 'held at', 'Neon (code')   # so it lifts nothing either
+for more in (' moved after review', ' -> 5308', ' => 5308', ' ~> 5308', ' \u2192 5308', ' &rarr; 5308', ' -> 1234567', ' or 5308', '/5308', ' | 5308', ' (5308)', '\nor 5308', '\n5308', ' or cafe'):   # R1 on PR 4435
+    for top in ('Neon blind review R3: CODE PASS\n\nHead: ', 'Notes.\n\nHead: ', 'Notes.\n\nThe head is ', 'Notes.\n\nReviewed commit: '):
+        assert w.read_verdicts(top + SHA + more + GOOD) == [('Neon', 'code', 'unclear', {SHA})], (top, more)
+assert w.read_verdict('Neon blind review R3: CODE PASS\n\nHead: ' + SHA + ' (PR #7, PR 4435, issue 4434, 2026-12-24)' + GOOD)[2] == 'pass'
+for body in ('Neon look R1: lighting looks clean.', 'Verified cam 26 and 170 stills against main ' + OLD + '.', 'The stills look right.', 'Neon look R1: PASS at ' + OLD):   # a look leaves the code pass alone
+    assert github([note(passed), note(body + tag('neon', 'PASS'))])()['passed_by'] == ['Neon'], body
+    refused(github([note(passed), note(passed + '\n\n' + body + tag('neon', 'PASS'))]), 'no code review has passed')   # a code claim its tag denies does not
+# a FIX_FIRST tag holds its commit, whatever stands above it
+for top in ('', 'All fine here.', passed, 'Neon look R3: PASS at ' + SHA, 'Neon (visual review): FIX FIRST at ' + SHA, 'Neon: withdrawn.'):
+    assert w.read_verdict(top + tag('neon', 'FIX_FIRST')) == ('Neon', 'code', 'hold', {SHA}), top
+    hold_on('Neon (code', top + tag('neon', 'FIX_FIRST'))
+refused(github([note('Neon blind review R3: FIX FIRST at ' + SHA + tag('astra', 'FIX_FIRST'))]), 'Astra (code', 'Neon (code')
+assert github([note(tag('neon', 'FIX_FIRST', OLD).strip()), note(passed)])()['passed_by'] == ['Neon']
+# a hold or a withdrawal in the text beats the tag
+for said in ('Neon blind review R3: FIX FIRST at ' + SHA, passed + '\n\nVerdict: FIX FIRST', 'Board: VETO', 'DO NOT MERGE', 'Notes.\n\nOn reflection, FIX FIRST.'):
+    refused(github([note(passed), note(said + GOOD)]), 'held at')
+for said in ('Neon blind review R3: withdrawn', passed + '\n\nWithdrawn.', 'I retract this.'):
+    refused(github([note(passed), note(said + GOOD)]), 'no code review has passed')
+# only the last line with text is a tag, outside a code fence and on its own
+FENCE = '${'```'}'
+for body in (GOOD + '\n\nMore.', '\n' + FENCE + GOOD + '\n' + FENCE, '\n' + FENCE + 'html' + GOOD, '\n~~~\n' + FENCE + GOOD, '\n> ' + GOOD.strip(), '\n    ' + GOOD.strip(), GOOD + ' x', GOOD.replace(SHA, SHA[1:]), GOOD.replace('=3', '=0')):
+    for said in (body, body.replace('CODE_PASS', 'FIX_FIRST')):
+        assert w.split_tag('Notes.' + said)[1] is None and w.read_verdict('Notes.' + said) is None, said
+assert w.split_tag(FENCE + '\nx\n' + FENCE + GOOD)[1] == ('Neon', '3', 'CODE_PASS', SHA), 'a closed fence hides nothing below it'
+# a Chair ruling may name the FIX FIRST it settles, and is no Board hold. Anything else the Chair says there still is.
+for body in ('Chair Gate: cleared after the R4 FIX FIRST, split PR', 'Board Chair: cleared after the R4 FIX FIRST, one invariant + fuzzer', '**Board Chair (T3 Neon):** the R4 FIX FIRST is overruled, override', 'Chair Gate: cleared, the queue invariant holds over 1e6 fuzz steps',
+             'Chair Gate: cleared, split\n\nThis settles the R4 FIX FIRST.'):
+    assert w.read_verdict(body) is None and github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
+    refused(github([note('Board: VETO'), note(passed), note(body)]), 'held at', 'Board (code')   # and it lifts no veto
+    for more in ('\n\nVerdict: HOLD', '\n\nBoard: DO NOT MERGE', '\n\nThe R5 FIX FIRST still stands.', tag('board', 'FIX_FIRST')):
+        hold_on('Board (code', body + more)
+for said in ('VETO', 'HOLD', 'BLOCK, cleared nothing', 'STOP, split this PR', 'WAIT for the ruling', 'waiting on the fuzzer', 'NOT CLEARED', 'hasn\u2019t cleared', 'DO NOT MERGE, ruling below', 'ruling: FIX FIRST, split', 'cleared after the R4 FIX FIRST? No.', 'will be cleared after the R4 FIX FIRST is fixed', 'cleared after the R4 FIX FIRST, VETO on the rest'):
+    for chair in ('Board Chair: ', 'Chair Gate: ', '**Board Chair (T3 Neon):** '):
+        hold_on('Board (code', chair + said)
+for body in ('> %s', '~~%s~~', FENCE + '\n%s\n' + FENCE, '    %s', '${'`'}%s${'`'}'):
+    refused(github([note(passed), note(body % 'Chair Gate: cleared after the R4 FIX FIRST, split PR')]), 'held at')
 # blocker 2: which pull request counts
 for wrong in (dict(head={'sha': OLD}), dict(base={'ref': 'other'}), dict(head={'repo': {'full_name': 'fork/voidsworn'}}), dict(head={'repo': None}), dict(state='closed')):
     refused(github([note(passed)], pulls=[pull(**wrong)]), 'no open or merged pull request')
