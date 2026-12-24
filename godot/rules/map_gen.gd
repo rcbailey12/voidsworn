@@ -6,6 +6,8 @@ extends RefCounted
 const JSM = preload("res://rules/jsm.gd")
 const MAP_TRIAL_ENCOUNTERS := ["rout", "ambush", "defend", "hunt", "intercept", "break", "hold", "flagship"]
 const MAP_TRIAL_HUNT_GAP := 5
+const HUNT_GAP := 9      # columns from the fleet to a Hunt's quarry
+const HUNT_SCREEN := 6   # and to the escorts in front of it
 const MIN_GAP := 4
 const FALLBACK := 7
 const BIOMES := ["belt", "station", "planet", "storm", "graveyard"]
@@ -309,13 +311,16 @@ static func place(R) -> bool:
 	if m.enc == "intercept":
 		if not _formation(R, transports, _offset(m.convoy, R.ARENA.mT + 1), _offset(m.convoy, 20), occ, taken): return false
 	if m.enc == "hunt":
-		# The quarry starts within pursuit range. Its screen waits farther down the escape line.
-		ends = [_offset(8, 11), _offset(20, 11 + m.shift)]
+		# Issue 4397: the escorts screen the quarry, which waits behind them. A map trial keeps its approved opening, with the
+		# quarry in front and the escorts down its escape line.
+		var trial: bool = R.RUN.get("mapTrial") == true
+		var gap := MAP_TRIAL_HUNT_GAP if trial else HUNT_GAP
+		ends = [_offset(8, 11), _offset(20 if trial else 8 + HUNT_SCREEN, 11 + m.shift)]
 		JSM.ssort(enemies, Callable(R, "_byCpHp"))
 		if enemies.is_empty(): return false
 		var quarry = enemies.pop_front()
-		if not _formation(R, [quarry], _offset(8 + MAP_TRIAL_HUNT_GAP + int(R._fp2(quarry)), 11), ends[0], occ, taken): return false
-		if R.RUN.get("mapTrial") == true: R.B.mapTrialQuarry = quarry
+		if not _formation(R, [quarry], _offset(8 + gap + int(R._fp2(quarry)), 11), ends[0], occ, taken): return false
+		if trial: R.B.mapTrialQuarry = quarry
 	for fleet in [players, enemies]:
 		JSM.ssort(fleet, func(a, b): return b.size - a.size)
 	if not _formation(R, players, ends[0], ends[1], occ, taken): return false

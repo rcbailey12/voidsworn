@@ -13,7 +13,7 @@ const STAGE_SPECS := {
 		"turb": 0.36,
 		"doppler": 0.38,
 		"tilt": 0.22,
-		"spin_speed": 0.018,
+		"spin_speed": 0.075,
 		"ring_peak": 1.9,
 	},
 	2: {
@@ -24,7 +24,7 @@ const STAGE_SPECS := {
 		"turb": 0.72,
 		"doppler": 0.56,
 		"tilt": 0.24,
-		"spin_speed": 0.026,
+		"spin_speed": 0.105,
 		"ring_peak": 2.0,
 	},
 	3: {
@@ -35,7 +35,7 @@ const STAGE_SPECS := {
 		"turb": 1.00,
 		"doppler": 0.72,
 		"tilt": 0.25,
-		"spin_speed": 0.032,
+		"spin_speed": 0.135,
 		"ring_peak": 2.15,
 	},
 }
@@ -223,6 +223,23 @@ float hs_n2(vec2 p) {
 		mix(hs_h2(i + vec2(0.0, 1.0)), hs_h2(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
+// Issue 4368 (note_036): azimuthally periodic 2D value noise with integer lattice wrap
+// so Low-quality and cubemap paths have zero atan() seam across -PI / +PI.
+float hs_pn2(vec2 p, int period_x) {
+	int px_i = max(period_x, 1);
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	int ix0 = int(i.x);
+	int iy0 = int(i.y);
+	int x0 = ((ix0 % px_i) + px_i) % px_i;
+	int x1 = (x0 + 1) % px_i;
+	float fy0 = float(iy0);
+	float fy1 = float(iy0 + 1);
+	return mix(mix(hs_h2(vec2(float(x0), fy0)), hs_h2(vec2(float(x1), fy0)), f.x),
+		mix(hs_h2(vec2(float(x0), fy1)), hs_h2(vec2(float(x1), fy1)), f.x), f.y);
+}
+
 // Circular orbital speed projected onto the photon direction. The conserved axial
 // impact parameter keeps the approaching limb on the same side in every lensed image.
 // In units r_s = 1, the Schwarzschild lapse times orbital speed is sqrt(0.5 / r).
@@ -235,40 +252,35 @@ float hs_disc_frequency_ratio(float los_speed, float strength) {
 	return 1.0 / (1.0 - clamp(los_speed * strength, -0.44, 0.32));
 }
 
-// Evaluate accretion disc emission and optical opacity at polar disc hit (r_hit, phi_hit).
-void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
-		float dop, float grazing, float disc_t, int disc_quality, float pixel_footprint,
+// Issue 4368 (note_036): bounded dual-phase periodic orbital flow.
+// Two half-cycle-offset sheared phases blend with a smooth C1 cosine weight so
+// Keplerian shear never winds into flat moire rings at large clocks (600..36000 s)
+// while keeping calm, continuous orbital motion. Period is PI (exact half-turn of TAU).
+const float HS_FLOW_PERIOD = 3.14159265359;
+const float HS_FLOW_PHASE_B_PHI = 2.39996323;
+
+vec3 hs_flow_phases(float disc_t) {
+	float cyc = disc_t / HS_FLOW_PERIOD;
+	float p0 = fract(cyc);
+	float p1 = fract(cyc + 0.5);
+	float t0 = (p0 - 0.5) * HS_FLOW_PERIOD;
+	float t1 = (p1 - 0.5) * HS_FLOW_PERIOD;
+	float w1 = 0.5 - 0.5 * cos(6.28318530718 * p1);
+	return vec3(t0, t1, w1);
+}
+
+void hs_eval_disc_phase(float u, float outer_edge, float phi_s, float log_r,
+		float dop, float grazing, int disc_quality, float footprint,
 		out vec3 emit_out, out float alpha_out) {
-	float u = clamp((r_hit - r_in) / max(r_outer - r_in, 1e-4), 0.0, 1.0);
-	float inner_edge = smoothstep(0.0, 0.055, u);
-	float outer_edge = 1.0 - smoothstep(0.52, 1.0, u);
-	// Smooth radial envelope: hot bright inner ISCO tapering into delicate wispy outer tails
-	float radial_env = inner_edge * outer_edge * outer_edge;
-	if (radial_env < 1e-4) {
-		emit_out = vec3(0.0);
-		alpha_out = 0.0;
-		return;
-	}
-	// Keplerian differential shear: inner orbits advance faster than outer orbits
-	float omega = 1.0 / pow(max(r_hit / r_in, 1.0), 1.45);
-	float phi_s = phi_hit + disc_t * omega;
-	float log_r = log(max(r_hit / r_in, 1.0));
 	float fil = 0.65;
 	float eddy = 0.55;
 	float lane = 0.0;
 	float micro = 0.5;
 	float fine_structure = 1.0;
+	float radial_env = smoothstep(0.0, 0.055, u) * outer_edge * outer_edge;
 	if (disc_quality >= 2) {
-		// All plane crossings use the same shearing plasma, so the far-side arches carry the same
-		// orbiting filaments as the front disc. Sample two radial scales with long azimuthal strokes.
-		// Use the ray's footprint for mip selection. Screen derivatives are not valid inside
-		// divergent geodesic crossings and would produce seams at the wrapped azimuth.
 		float orbit = phi_s * (1.0 / 6.28318530718);
 		vec2 uv1 = vec2(orbit + log_r * 0.24, u);
-		// Convert the angular pixel to a texture footprint. Grazing crossings spread it
-		// over more of the disc, especially on the compressed lensed images.
-		float texels = float(textureSize(hs_disc_tex, 0).y);
-		float footprint = pixel_footprint * texels / (max(r_outer - r_in, 0.1) * max(1.0 - grazing * 0.65, 0.45));
 		vec4 t1 = textureLod(hs_disc_tex, uv1, log2(max(footprint, 1.0)));
 		// Broad eddies bend the finer filaments across radii so they don't trace even rings.
 		vec2 warp = vec2(t1.g - 0.5, t1.g - t1.a);
@@ -291,8 +303,9 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 		// Soften the luminous inner edge at different radii in each eddy. The separate photon ring stays sharp.
 		radial_env = smoothstep(0.0, mix(0.045, 0.105, eddy), u) * outer_edge * outer_edge;
 	} else {
-		float p1 = hs_n2(vec2(phi_s * 3.0 + log_r * 5.0, u * 6.0));
-		float p2 = hs_n2(vec2(phi_s * 6.0 - log_r * 4.0, u * 12.0 + 3.1));
+		float ang_u = phi_s * (1.0 / 6.28318530718);
+		float p1 = hs_pn2(vec2(ang_u * 18.0 + log_r * 5.0, u * 6.0), 18);
+		float p2 = hs_pn2(vec2(ang_u * 36.0 - log_r * 4.0, u * 12.0 + 3.1), 36);
 		fil = 0.5 * p1 + 0.5 * p2;
 		eddy = p1;
 		lane = smoothstep(0.62, 0.88, p2);
@@ -352,15 +365,61 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 	alpha_out = clamp(dens * (1.35 + 0.65 * grazing), 0.0, 0.96);
 }
 
+// Evaluate accretion disc emission and optical opacity at polar disc hit (r_hit, phi_hit).
+void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
+		float dop, float grazing, float disc_t, int disc_quality, float pixel_footprint,
+		out vec3 emit_out, out float alpha_out) {
+	float u = clamp((r_hit - r_in) / max(r_outer - r_in, 1e-4), 0.0, 1.0);
+	float inner_edge = smoothstep(0.0, 0.055, u);
+	float outer_edge = 1.0 - smoothstep(0.52, 1.0, u);
+	// Smooth radial envelope: hot bright inner ISCO tapering into delicate wispy outer tails
+	float radial_env = inner_edge * outer_edge * outer_edge;
+	if (radial_env < 1e-4) {
+		emit_out = vec3(0.0);
+		alpha_out = 0.0;
+		return;
+	}
+	// Keplerian differential shear: inner orbits advance faster than outer orbits,
+	// evaluated with bounded dual-phase linear emission/opacity crossfading so shear stays crisp
+	// and mean brightness/opacity stay flat across every crossover at any clock.
+	float omega = 1.0 / pow(max(r_hit / r_in, 1.0), 1.45);
+	vec3 ph = hs_flow_phases(disc_t);
+	float phi_a = phi_hit + ph.x * omega;
+	float phi_b = phi_hit + ph.y * omega + HS_FLOW_PHASE_B_PHI;
+	float w_b = ph.z;
+	float w_a = 1.0 - w_b;
+	float log_r = log(max(r_hit / r_in, 1.0));
+	float footprint = 1.0;
+	if (disc_quality >= 2) {
+		// Convert the angular pixel to a texture footprint. Grazing crossings spread it
+		// over more of the disc, especially on the compressed lensed images.
+		float texels = float(textureSize(hs_disc_tex, 0).y);
+		footprint = pixel_footprint * texels / (max(r_outer - r_in, 0.1) * max(1.0 - grazing * 0.65, 0.45));
+	}
+	if (w_a < 0.001) {
+		hs_eval_disc_phase(u, outer_edge, phi_b, log_r, dop, grazing, disc_quality, footprint, emit_out, alpha_out);
+	} else if (w_b < 0.001) {
+		hs_eval_disc_phase(u, outer_edge, phi_a, log_r, dop, grazing, disc_quality, footprint, emit_out, alpha_out);
+	} else {
+		vec3 emit_a, emit_b;
+		float alpha_a, alpha_b;
+		hs_eval_disc_phase(u, outer_edge, phi_a, log_r, dop, grazing, disc_quality, footprint, emit_a, alpha_a);
+		hs_eval_disc_phase(u, outer_edge, phi_b, log_r, dop, grazing, disc_quality, footprint, emit_b, alpha_b);
+		emit_out = mix(emit_a, emit_b, w_b);
+		alpha_out = mix(alpha_a, alpha_b, w_b);
+	}
+}
+
 float hs_ring_filament(float phi, float disc_t, float pixel_r, bool use_texture) {
-	float orbit = (phi + disc_t) / 6.28318530718;
+	float ring_t = mod(disc_t, 6.28318530718);
+	float orbit = (phi + ring_t) / 6.28318530718;
 	if (use_texture) {
 		// At the ring, azimuthal resolution is proportional to radius in pixels.
 		float footprint = pixel_r * float(textureSize(hs_disc_tex, 0).x) / 6.28318530718;
 		return textureLod(hs_disc_tex, vec2(orbit + 0.04, 0.07), log2(max(footprint, 1.0))).r;
 	}
 	// Periodic analytic fallback for Low and the static cubemap.
-	return 0.5 + (0.20 * sin(5.0 * phi + disc_t * 5.0) + 0.15 * cos(9.0 * phi + disc_t * 9.0))
+	return 0.5 + (0.20 * sin(5.0 * (phi + ring_t)) + 0.15 * cos(9.0 * (phi + ring_t)))
 		* (1.0 - smoothstep(0.18, 0.45, pixel_r));
 }
 

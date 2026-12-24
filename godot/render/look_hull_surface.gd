@@ -23,7 +23,9 @@ const FactionIds := preload("res://rules/faction_ids.gd")
 const ENV_TOGGLE := "VS_VISUAL_PILOT_B"
 const META_WRAPPED := "look_surface_wrapped"   # on the wrapper
 const META_REF := "look_surface_ref"           # on the source: WeakRef to its wrapper
-const META_STAMP := "look_surface_stamp"       # on the wrapper: what it was bound from
+const META_STAMP := "look_surface_stamp"       # on the wrapper: what it was made from, written once
+const META_FIT := "look_surface_fit"           # on the wrapper: its grain scale, the one thing a refit moves
+const MICRO_KEY := "micro_lib"                 # glTF material extra: 1 opts this surface into the faction's micro-materials (issue 4396)
 const LOOK_METAS := ["look_hull", "look_rim_soft", "look_rim_none"]   # read off the live material by render/look_rim.gd
 
 # rough: pivot, contrast about it, grain swing, extra swing on bare metal. The swing is roughness per standard deviation of
@@ -160,9 +162,40 @@ static func _extras(m: Material) -> Dictionary:
 	return extras if extras is Dictionary else {}
 
 
+# Issue 4396 (Refs #4366): true for a hull surface that wears the faction's micro-materials, one tile per material slot, in place of
+# the single grain. Only a glb that says micro_lib: 1 opts in, so every hull installed before it draws exactly as it did. When the
+# baked arrays are missing, LOOK.micro_arrays() says so once and the hull keeps its grain.
+static func is_hybrid(mat: Material) -> bool:
+	return qualifies(mat) and _opts_in(mat) and not _micro(mat).is_empty()
+
+
+static func _opts_in(m: Material) -> bool:
+	var v = _extras(m).get(MICRO_KEY, 0)
+	return (v is float or v is int) and v == 1
+
+
+# By path, not preload: look.gd preloads this file.
+static func _micro(m: Material) -> Array:
+	return load("res://render/look.gd").micro_arrays(FactionIds.canon(m.get_meta("look_hull", "")))
+
+
+# The uniforms that turn EXTERIOR's hybrid branch on, or {} for every other surface. LOOK._detail_layer() raised the normal scale to
+# outweigh the grain normal it mixes in; the hybrid branch mixes nothing in, so the baked relief takes its own depth back.
+static func hybrid_params(mat: Material) -> Dictionary:
+	if not is_hybrid(mat):
+		return {}
+	var m := mat as BaseMaterial3D
+	var maps := _micro(m)
+	var grain: Array = load("res://render/look.gd").detail_maps(m.get_meta("look_detail", ""))
+	var share := float(grain[2]) if not grain.is_empty() else 0.0
+	return {"hull_hybrid": true, "micro_a": maps[0], "micro_n": maps[1], "hull_normal_scale": m.normal_scale * maxf(1.0 - share, 0.2)}
+
+
 # The hull_* uniforms fx_hull.gd _exterior() adds for this source, or {} when the pilot is off or the surface is not a hull.
 # An authored coat in the glTF extras wins over the faction's: 0 means no coat at all (issues 1423 and 3104). A faction whose
 # own coat is 0 (Sunward, Hullbreakers) is bare metal and stays so whatever the file says.
+# A hybrid hull's micro-materials carry their own roughness, so its baked roughness passes through untouched: contrast 1, no grain
+# swing, no shift. It keeps its coat and its impact heat.
 static func params(mat: Material, grain_mean := -1.0) -> Dictionary:
 	if not enabled() or not qualifies(mat):
 		return {}
@@ -178,10 +211,12 @@ static func params(mat: Material, grain_mean := -1.0) -> Dictionary:
 	var extras := _extras(m)
 	var strength := clampf(float(extras.get("coat", coat_k)), 0.0, 1.0) if coat_k > 0.0 else 0.0
 	var floor_ao := float(m.get_meta("look_ao_floor", 0.0)) if m.ao_enabled and not m is ORMMaterial3D else 0.0
+	var hybrid := is_hybrid(m)
 	return {
 		"hull_pilot": 1.0,
-		"hull_micro": Vector4(rough[0], rough[1], rough[2], rough[3]),
-		"hull_grain": Vector4(grain_mean if grain_mean > 0.0 else float(grain[0]), 1.0 / float(grain[1]), grain[2], floor_ao),
+		"hull_micro": Vector4(0.5, 1.0, 0.0, 0.0) if hybrid else Vector4(rough[0], rough[1], rough[2], rough[3]),
+		"hull_grain": Vector4(1.0, 0.0, 0.0, floor_ao) if hybrid
+			else Vector4(grain_mean if grain_mean > 0.0 else float(grain[0]), 1.0 / float(grain[1]), grain[2], floor_ao),
 		"hull_coat_band": Vector4(band[0], band[1], band[2], band[3]),
 		"hull_coat_cut": Vector2(cut[0], cut[1]),
 		"hull_coat": strength,
@@ -190,16 +225,17 @@ static func params(mat: Material, grain_mean := -1.0) -> Dictionary:
 
 
 # The intact hull's ShaderMaterial for a fitted source, shared by every surface and ship that wears that source. Returns the
-# material it was given when there is nothing to do. Main thread only (ShipView.setup_end).
+# material it was given when there is nothing to do. Main thread only (ShipView.setup_end). A hybrid hull is wrapped with the pilot
+# off too: Godot's own material cannot read the micro-materials.
 static func wrap(mat: Material) -> Material:
-	if is_wrapped(mat) or not enabled() or not qualifies(mat):
+	if is_wrapped(mat) or not qualifies(mat) or not (enabled() or is_hybrid(mat)):
 		return mat
 	var src := mat as BaseMaterial3D
 	var stamp := _stamp(src)
 	var ref: WeakRef = src.get_meta(META_REF) if src.has_meta(META_REF) else null
 	var kept: ShaderMaterial = ref.get_ref() as ShaderMaterial if ref != null else null
 	# A copied material carries its original's reference along, so the wrapper must also name this very source.
-	if kept != null and source_of(kept) == src and kept.get_meta(META_STAMP, 0) == stamp:
+	if kept != null and source_of(kept) == src and kept.get_meta(META_STAMP, 0) == stamp and kept.get_meta(META_FIT, Vector3.ZERO) == src.uv2_scale:
 		return kept
 	# By path, not preload: fx_hull.gd preloads look.gd, which preloads this file.
 	var made: ShaderMaterial = load("res://fx/fx_hull.gd").intact_material(src)
@@ -208,6 +244,7 @@ static func wrap(mat: Material) -> Material:
 	made.set_meta("fx_hull_source", src)
 	made.set_meta(META_WRAPPED, true)
 	made.set_meta(META_STAMP, stamp)
+	made.set_meta(META_FIT, src.uv2_scale)
 	for meta in LOOK_METAS:
 		if src.has_meta(meta):
 			made.set_meta(meta, src.get_meta(meta))
@@ -215,18 +252,23 @@ static func wrap(mat: Material) -> Material:
 	return made
 
 
-# LOOK.detail_fit() moved the source's grain: the wrapper follows, and its stamp with it, so the next wrap() reuses it.
+# LOOK.detail_fit() moved the source's grain: the wrapper follows, so the next wrap() reuses it. Its stamp stays as it was made:
+# the source may have changed in other ways since, and a refit brings none of those along.
 static func refit(worn: Material, src: BaseMaterial3D) -> void:
 	(worn as ShaderMaterial).set_shader_parameter("hull_detail_scale", src.uv2_scale)
-	worn.set_meta(META_STAMP, _stamp(src))
+	worn.set_meta(META_FIT, src.uv2_scale)
 
 
-# What may change on a source after it was wrapped: the fit, the bent normal map, the light and the authored coat.
+# What may change on a source after it was wrapped, all but the fit (META_FIT): the bent normal map, the light, the authored coat
+# and the micro-materials (issue 4396: the opt-in, and which arrays it was bound to). Also the pilot itself: a hybrid hull is
+# wrapped with it on or off, and the two are not the same material.
 static func _stamp(m: BaseMaterial3D) -> int:
-	return hash([m.uv2_scale, m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
+	var micro := _micro(m) if _opts_in(m) else []
+	return hash([enabled(), m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
 		m.albedo_color, m.emission_enabled, m.emission_energy_multiplier, m.emission,
 		m.bent_normal_texture.get_instance_id() if m.bent_normal_enabled and m.bent_normal_texture != null else 0,
-		m.get_meta("look_ao_floor", 0.0), _extras(m).get("coat"), _extras(m).get("coat_rough")])
+		m.get_meta("look_ao_floor", 0.0), _extras(m).get("coat"), _extras(m).get("coat_rough"),
+		_extras(m).get(MICRO_KEY), micro.map(func(t: Texture2DArray) -> int: return t.get_instance_id())])
 
 
 # The glow's hot colour for a faction look (fx/faction_look.gd of()): amber leaning to its torn-edge colour in death.

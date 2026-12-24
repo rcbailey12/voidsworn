@@ -1,7 +1,8 @@
 extends "res://ui/campaign/ship_offer_card.gd"
 ## A refit as a wide offer row (issue 4158): the ship it goes on, what the refit does, and what it changes on that ship.
-## The figures come from a PreviewOp plan ("buyFitMod" for a market refit, "refit" for one in the hold), so the row shows
-## exactly what the fit will do, and they need no bay or bench on the screen.
+## The figures come from a PreviewOp plan ("buyFitMod" for a market refit, "refit" for one in the hold), including
+## standing weapon-class and arc damage multipliers in Volley, so the row shows exactly what the fit will do with no bay
+## or bench required.
 
 const FIGURE_NAMES := {"max_hull": "Max hull", "shield_pool": "Shield", "volley": "Volley", "speed": "Speed", "armor": "Armor",
 	"shield_regen": "Shield recharge", "turns": "Turns", "evasion": "Evasion", "aim": "Aim", "crit": "Critical chance",

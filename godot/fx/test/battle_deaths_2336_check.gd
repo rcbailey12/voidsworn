@@ -1,6 +1,6 @@
 extends SceneTree
 # The parent enforces a real deadline even when the battle's main thread cannot process a frame.
-# CI runs this alongside another Godot check in run_checks.sh's two-worker queue.
+# CI runs this alongside two other Godot checks in run_checks.sh (GODOT_SHARD_JOBS=3, plus our child = 4 Godot processes on 4 vCPUs).
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BATTLE := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
@@ -9,13 +9,14 @@ const FX := preload("res://fx/fx.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const STARTS := 3
 # 24 green CI runs (Dec 9 2026, shard 5): 30 to 48 s total (no per-start logs); PR 3099/3159 hit 30 s before done-1.
-# Cold start (spawn to ready marker before cycle 1) gets 60 s (~2x the 30 s CI failure ceiling); each battle and exit stay 30 s.
+# Cold start (spawn to ready marker before cycle 1) gets 60 s (~2x the 30 s CI failure ceiling); start 1 and later phases are bounded below.
 const COLD_START_LIMIT_MS := 60_000
 # Battle start 1 (ready marker to done-1) loads the capital and cruiser into the first battle: Linux shard 5 took 23.3 s
 # at 601a9e23 (Artoo, job 148210799305) against 9 to 10.5 s on the PC, so it gets ~2x the hosted time. Starts 2 and 3
-# and process exit stay 30 s: they are the real hang test (issue 2336).
+# and process exit get 45 s (raised from 30 s for GODOT_SHARD_JOBS=3 on 4-vCPU hosted Linux after PR #4371 hit 30029 ms
+# and PR #4374 hit 30031 ms on start 3 while making progress, Refs #4377): they remain the real hang test (issue 2336).
 const START1_LIMIT_MS := 50_000
-const LIMIT_MS := 30_000
+const LIMIT_MS := 45_000
 const GUARD_LIMIT_S := 300
 const HANG_FIXTURE_COLD_MS := 15_000
 const HANG_FIXTURE_STEP_MS := 500

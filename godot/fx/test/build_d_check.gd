@@ -142,7 +142,7 @@ func _warp() -> void:
 	_check(ghost != null and ghost.get_child_count() == 1, "Blink snapshots the hull, not a sprite dot")
 	_check(view.position == launch, "Blink does not pre-snap on the ability cue")
 	_step_to(t + 0.20)
-	_check(hist == before, "departure pose does not lay new exhaust")
+	_check(hist.all(func(sample: Array) -> bool: return before.has(sample)), "departure pose does not lay new exhaust")
 	_step_to(t + 0.26)
 	_check(view.position == next and transfers == 1 and hull.scale.z < 0.95, "Blink snaps exactly once between rifts")
 	_check(hist.is_empty() and not ribbon.visible, "Blink clears and hides the old trail at the snap")

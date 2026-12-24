@@ -156,6 +156,16 @@ func _inspect_modal(ui: CanvasLayer, tag: String, expect_choices := true, strict
 					check(sb.get_margin(SIDE_LEFT) >= float(Kit.px(26.0, ui.k)),
 						"%s: accented choice clears left ember bar (L=%.1f)" % [tag, sb.get_margin(SIDE_LEFT)])
 	check(story_labels >= 1 or not expect_choices, "%s: renders story text" % tag)
+	# Issue 4388 (note_033): zero nested drawn PanelContainer inside event story well (no frame-inside-frame).
+	for well in dlg.find_children("*", "Control", true, false):
+		if not well.has_meta("story_block"):
+			continue
+		var nested_drawn: Array = well.find_children("*", "PanelContainer", true, false).filter(func(p):
+			return p.is_visible_in_tree() and not (p.get_theme_stylebox("panel") is StyleBoxEmpty))
+		check(nested_drawn.is_empty(), "%s: zero nested drawn PanelContainer inside event story well (%d)" % [tag, nested_drawn.size()])
+		for q in well.find_children("*", "Control", true, false):
+			if q.has_meta("comms_box"):
+				check(not (q is PanelContainer), "%s: comms quote uses unboxed accent bar, not PanelContainer" % tag)
 	if expect_gate_tag:
 		check(gate_tags >= 1, "%s: renders gated requirement tag (got %d)" % [tag, gate_tags])
 	if expect_locked:

@@ -28,6 +28,8 @@ const TRAIL_PTS := 96
 const SHIELD_CONTACT_GRID := 9
 const TRAIL_LIFE := 2.6
 const TRAIL_COLD_AGE := 3.5   # issue 1581: a moving ship with its drive cold (braking, a slide) ages its trail this much faster
+const TRAIL_STOP_AGE := 5.5   # issue 4391: a living ship at rest ages its old wake this much faster, so it is gone in 0.5 s
+const TRAIL_PIVOT := 0.30     # issue 4391: a ship at rest turned this far (radians) off its last burn drains its wake twice as fast
 const IDLE_GLOW := 0.3                    # engine glow of a parked ship, as a share of cruise (r12)
 # Class lists exposed to render/test/scale_check.gd.
 const DEATH_CAPITAL_CLASSES := HT.FX_CAPITAL_CLASSES
@@ -124,6 +126,7 @@ var _trail_extra := 0.0    # issue 1581: extra age the trails carry (they age fa
 var _trails_has_hist := false
 var _trails_seeded := false
 var _trail_next_expire := -INF
+var _trail_last_yaw := INF   # issue 4391: the heading the exhaust still in space was laid on (INF: none left)
 static var _ship_trail_code := ""
 var _last_pos = Vector3.INF
 var _moving = 0.0
@@ -198,6 +201,8 @@ var _burning = false
 var _dmg_root: Node3D
 var _seed = 0
 var _anchors = {}          # where each section's damage sits (stays put as the stage grows)
+var _section_hits := {}    # latest hull contact per section, only consulted when opening a new breach
+var _last_hull_hit := {}
 var _ents = [[], [], []]   # the hull damage entries (fx_breach.Ent) per section
 var _orig: Array = []      # the hull's original surfaces, gathered under cover or at first damage
 var _orig_prepared := false
@@ -891,7 +896,7 @@ func _build_trails(fx) -> void:
 		fx.add_child(mi)
 		mi.global_transform = Transform3D.IDENTITY
 		_trails.append({"mi": mi, "hist": [], "p": nz["p"], "d": nz.get("d", Vector3(-1, 0, 0)), "style": -1,
-			"uniforms": TrailUniforms.new(), "anchored": false, "head": Vector3.INF, "dir": Vector3.INF})
+			"uniforms": TrailUniforms.new(), "anchored": false, "full": true, "head": Vector3.INF, "dir": Vector3.INF})
 
 
 # The main warm-up also draws this exact mesh and shader format under its cover.
@@ -916,6 +921,7 @@ func break_trails_at_teleport() -> void:
 	_trails_has_hist = false
 	_trails_seeded = false
 	_trail_next_expire = -INF
+	_trail_last_yaw = INF
 	_last_pos = _motion_position()
 	_moving = 0.0
 	_was_moving = false
@@ -987,8 +993,17 @@ func update(fx, dt: float) -> void:
 	_wound_step(fx)
 	# issue 1581 (Nov 21 audit: rear trails lingered as skid marks while the retros braked): once the battle cuts the
 	# drive cold in a flown move, the ribbon behind it shortens fast instead of hanging for its full life
-	if _moving > 0.0 and engine_level < 0.12 and not dead:
-		_trail_extra += dt * (TRAIL_COLD_AGE - 1.0)
+	# Issue 4391 (Playtest 8 note 020): from the first frame at rest the leftover wake clears within half a second, faster still
+	# once the hull has turned away from it. This goes by the hull's own motion, not _moving, which holds for 0.4 s for the
+	# engine glow. Once only a parked ship's one hidden anchor sample is left (_trails_seeded) there is nothing to clear, so
+	# the clock runs normally again. A dead ship's exhaust drains at its own pace.
+	if not dead:
+		if moved > 1e-4:
+			if engine_level < 0.12:
+				_trail_extra += dt * (TRAIL_COLD_AGE - 1.0)
+		elif engine_level <= 1.05 and _trails_has_hist and not _trails_seeded:
+			var turned: bool = is_finite(_trail_last_yaw) and absf(angle_difference(_trail_last_yaw, root.global_rotation.y)) > TRAIL_PIVOT
+			_trail_extra += dt * (TRAIL_STOP_AGE * (2.0 if turned else 1.0) - 1.0)
 	_update_trails(fx, moved > 1e-4)
 	if _shield_mi != null:
 		var resting := false
@@ -1212,6 +1227,12 @@ func _update_trails(fx, _moved: bool) -> bool:
 		xfm = xf()
 		if flaring:   # the same pose fx_death._small_pose gives the dying hull
 			xfm = root.global_transform * (get_meta("death_motion") as Transform3D) * (get_meta("death_hull_motion", Transform3D.IDENTITY) as Transform3D)
+	# Issue 4391: only a hull that moved this frame, or burns hard on the spot, lays exhaust. _moving holds for 0.4 s after the
+	# last motion, and in that time the drive of a hull that had just braked to rest used to take hold of the old wake again: a
+	# new streak from the nozzle back to the last burn.
+	var laying: bool = active_burn and not parked_hold and (dead or _moved or engine_level > 1.05)
+	# The wake keeps its full strength while the ship lays it (dead nozzles too) and behind a dying ship, else it fades out.
+	var full := laying or dead
 	var any_hist := false
 	var all_one := true
 	var min_t := INF
@@ -1223,17 +1244,19 @@ func _update_trails(fx, _moved: bool) -> bool:
 		# or throttling down never drags old exhaust along with the nozzle.
 		# (issue 1581, OpenAI review F4: no fresh exhaust while the battle has the drive cold, even as the plume eases down)
 		var start := Vector3.ZERO
-		var anchored := active_burn and not parked_hold and not dead_nozzles.has(ti)
+		var anchored := laying and not dead_nozzles.has(ti)
 		if active_burn:
 			# Issue 2042 item 2: anchor the trail root directly to the live nozzle (no stern gap).
 			start = xfm * (t["p"] as Vector3)
 			var move := 0.0 if hist.is_empty() else (hist[0][0] as Vector3).distance_to(start)
-			var can_sample: bool = hist.is_empty() if parked_hold else (hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)))
+			var can_sample: bool = hist.is_empty() if not laying else (hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)))
 			if can_sample:
 				# A sick or dead nozzle still lays dim samples so the old ribbon fades through the gap.
 				var lvl_t := 0.0
 				if anchored:
 					lvl_t = lvl * (sick_gate(fx.now, fx.reduce_flashing) if ti == sick_nozzle else 1.0)
+					if _moved:   # a hull already turning on the spot is not on its burn heading any more
+						_trail_last_yaw = root.global_rotation.y
 				hist.push_front([start, _tclock, lvl_t])
 				changed = true
 		while not hist.is_empty() and (hist.size() > TRAIL_PTS or _tclock - float(hist.back()[1]) >= TRAIL_LIFE):
@@ -1250,8 +1273,9 @@ func _update_trails(fx, _moved: bool) -> bool:
 			continue
 		visible_tail = true
 		var mat := mi.material_override as ShaderMaterial
-		if changed:
-			_trail_upload(mat, hist, t["uniforms"])
+		if changed or full != bool(t["full"]):
+			t["full"] = full
+			_trail_upload(mat, hist, t["uniforms"], full)
 		mat.set_shader_parameter("trail_clock", _tclock)
 		if anchored != bool(t["anchored"]):
 			t["anchored"] = anchored
@@ -1268,6 +1292,8 @@ func _update_trails(fx, _moved: bool) -> bool:
 			t["style"] = style
 			mat.set_shader_parameter("trail_style", float(style))
 	_trails_has_hist = any_hist
+	if not any_hist:
+		_trail_last_yaw = INF
 	_trails_seeded = parked_hold and not visible_tail and all_one
 	_trail_next_expire = min_t + TRAIL_LIFE if any_hist else -INF
 	return visible_tail
@@ -1282,15 +1308,23 @@ class TrailUniforms:
 		levels.resize(TRAIL_PTS)
 
 
-static func _trail_upload(mat: ShaderMaterial, hist: Array, data: TrailUniforms = null) -> void:
+# `anchored`: the ship is laying this wake, so every sample shows at the drive level it was laid with. Released, no sample
+# outshines a newer one and the far end is dimmest, so the wake goes out from its tail toward the ship (issue 4391).
+static func _trail_upload(mat: ShaderMaterial, hist: Array, data: TrailUniforms = null, anchored := true) -> void:
 	if data == null:
 		data = TrailUniforms.new()
 	var count := mini(hist.size(), TRAIL_PTS)
+	var cap_lvl := INF
 	for i in count:
 		var sample: Array = hist[i]
 		var p: Vector3 = sample[0]
 		data.pts[i] = Vector4(p.x, p.y, p.z, float(sample[1]))
-		data.levels[i] = 0.34 * clampf(float(sample[2]), 0.0, 1.5)
+		var lvl_s := 0.34 * clampf(float(sample[2]), 0.0, 1.5)
+		if not anchored and count >= 2:
+			var tail_t := float(i) / float(maxi(count - 1, 1))
+			cap_lvl = minf(cap_lvl, lvl_s)   # capped before the fade, so the fade never compounds over a long wake
+			lvl_s = cap_lvl * (1.0 - 0.65 * tail_t * tail_t)
+		data.levels[i] = lvl_s
 	mat.set_shader_parameter("pts", data.pts)
 	mat.set_shader_parameter("levels", data.levels)
 	mat.set_shader_parameter("count", count)
@@ -2274,6 +2308,11 @@ const REACT_SHUDDER_K := 0.006  # issue 4032: radians of tremor per unit of (cap
 const SECTION_BREAK_IMPULSE := 4.0   # a hull third blowing out: about a torpedo's shove, from inside
 
 
+func _remember_hull_hit(p: Vector3, n: Vector3) -> void:
+	_last_hull_hit = {"p": p, "n": n}
+	_section_hits[hull.section_of(p.x)] = _last_hull_hit
+
+
 # A hit's physical reaction. impulse: the weapon's momentum (fx_weapons.REACT_IMPULSE: torpedoes and rams shove,
 # shells and slugs kick, lances and ions barely at all); lp, ldir: hit point and shot direction in the ship frame.
 # ring (issue 4032): the structural shudder's strength in the same units, so a beam can ring the hull without shoving
@@ -2284,6 +2323,19 @@ func hit_react(fx, impulse: float, lp: Vector3, ldir: Vector3, source := "hull",
 	# Issue 462: where the last hit landed (hull space), so a death can open its tear from the side that was hit.
 	if source != "recoil":
 		set_meta("last_hit", [lp, ldir, fx.now])
+	if source == "hull" and hull != null and not squadron:
+		# A breaking shield also gets a hull kick. Only accept a contact on the plating in that case.
+		# A subsequent weapon mark supplies the exact surface normal even for a grazing shot.
+		var outward := -ldir.normalized()
+		if not shielded:
+			_remember_hull_hit(lp, outward)
+		elif _shield_mat != null and hull.tm != null and not outward.is_zero_approx():
+			# Until a deferred shield is built only add_mark can confirm penetration.
+			var delta := outward * (hull.L * 0.0001)
+			var face := hull.tm.intersect_segment(lp + delta, lp - delta)
+			if not face.is_empty():
+				var normal: Vector3 = face["normal"]
+				_remember_hull_hit(lp, -normal if normal.dot(outward) < 0.0 else normal)
 	var wi := clampi(weight, 0, 4)
 	var m: float = REACT_MASS[wi]
 	var calm: bool = fx.get("reduce_motion") == true or _reduce_motion()
@@ -2295,7 +2347,7 @@ func hit_react(fx, impulse: float, lp: Vector3, ldir: Vector3, source := "hull",
 	_reacting = true
 	if calm or impulse <= 0.0:
 		return
-	_show_rcs = _show_rcs or source == "hull"
+	_show_rcs = _show_rcs or source in ["hull", "section"]
 	var L: float = maxf(hull.L, 1.0)
 	var d := ldir.normalized()
 	var r: Vector3 = (lp - hull.c) / L
@@ -2411,7 +2463,29 @@ func _react_apply(fx, wi: int) -> void:
 		_rcs(fx)
 
 
-# Attitude corrections at the hull corners, picked so their thrust opposes the spin and drift.
+# Issue 4391 (Playtest 8 note 020): the recoil candidates of a hull with modeled vents are those vents, each scored on the
+# thrust it really gives. Aiming from the box corners asked for vents most hulls do not have (D21_23 has none forward,
+# D9_23 none on its back), and those corrections were skipped. Rows are [score, vent, thrust], best first. Empty for an
+# older hull and for a malformed export, whose corner aims below still fail and are counted.
+func _rcs_vents() -> Array:
+	var rows: Array = []
+	if not bool(hull.rcs_mouths_authored):
+		return rows
+	var mid: Vector3 = hull.c
+	var L: float = hull.L
+	for pt: Dictionary in hull.points.get("rcs", []):
+		var mn: Vector3 = hull._valid_rcs_dir(pt)
+		if mn == Vector3.ZERO:
+			continue
+		var p: Vector3 = pt["p"]
+		var t := -mn
+		rows.append([((p - mid) / L).cross(t).dot(_rv) * 4.0 + t.dot(_pv) / L * 40.0, p, t])
+	rows.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+	return rows
+
+
+# Attitude corrections from the hull's own vents, or at the hull corners on an older hull, picked so their thrust opposes
+# the spin and drift.
 func _rcs(fx) -> void:
 	if squadron or faction == "chorus" or fx.now < _rcs_next:
 		return
@@ -2427,10 +2501,12 @@ func _rcs(fx) -> void:
 	var L: float = hull.L
 	var W: float = hull.W
 	var H: float = hull.H
-	var best: Array = []
+	var best := _rcs_vents()
+	var own_vents := not best.is_empty()
 	var quick: bool = fx.get("perf6") != false
 	var mid: Vector3 = hull.c
-	for sx: float in [-0.32, 0.32]:
+	var ends: Array = [] if own_vents else [-0.32, 0.32]
+	for sx: float in ends:
 		for sy: float in [-0.45, 0.45]:
 			for sz: float in [-0.5, 0.5]:
 				var rp := mid + Vector3(sx * L, sy * H, sz * W)
@@ -2448,7 +2524,7 @@ func _rcs(fx) -> void:
 							best.reverse()
 	if not quick:
 		best.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
-	for j in 2:
+	for j in mini(2, best.size()):
 		if float(best[j][0]) >= 0.0:
 			break
 		var rp: Vector3 = best[j][1]
@@ -2462,7 +2538,7 @@ func _rcs(fx) -> void:
 		var want_gd: Vector3 = -t
 		if want_gd.dot(out_n) < 0.15:
 			want_gd = out_n
-		var h: Dictionary = hull.jet(rp, hull.c, outward, want_gd)
+		var h: Dictionary = hull.jet(rp, hull.c, -t, -t, true) if own_vents else hull.jet(rp, hull.c, outward, want_gd)
 		if h.is_empty():
 			continue
 		var wp: Vector3 = to_world(h["p"])
@@ -3042,30 +3118,47 @@ func _clear_lights(i: int) -> void:
 func _anchor(i: int, kind: String) -> Dictionary:
 	var key = "%s%d" % [kind, i]
 	if not _anchors.has(key):
-		# issue 370: where the hull opens comes from the section's authored breach anchors (hp_breach_*): "a" the main
-		# hole on the first, "b" the second hole on the next one that faces part way up. Else, and for the secondary
-		# scorches ("sc0" to "sc2", marks on the plate, not openings), a seen surface sample: a ray hit, as before.
-		var h: Dictionary = {}
-		if kind == "a":
-			h = hull.breach_point(i, 0)
-		elif kind == "b":
-			h = hull.breach_point(i, 1, Vector2(0.15, 0.75))
-		if h.is_empty() and kind == "b":
-			# Issue 2966 r11 (Neon look r10: the breach row's hole jumped onto the dorsal spine): the second hole was a
-			# draw from the weapon aim stream, so any change in the shots fired before it moved it. It has its own
-			# stream now, the same spot on the same hull every time.
-			h = hull.site_sample(i, 1, Vector2(0.15, 0.75), 0.0)
-		if h.is_empty():
-			h = hull.surface_sample(i, 2.5, "breach" if kind in ["a", "b"] else "scorch")
-		if h.is_empty():
-			return {}
 		if kind in ["a", "b"]:
-			h = _off_turrets(h, hull.L * BREACH.STAGE4_HOLE_L, i)
+			_anchors[key] = _breach_anchor(i, kind == "b")
+		else:
+			var h := hull.surface_sample(i, 2.5, "scorch")
 			if h.is_empty():
-				_anchors[key] = {}   # no clear plating: this anchor opens nothing (kept, so it is not searched again)
 				return {}
-		_anchors[key] = {"p": h["p"], "n": h["n"], "t": {}}
+			_anchors[key] = {"p": h.p, "n": h.n, "t": {}}
 	return _anchors[key]
+
+
+func _breach_anchor(i: int, second: bool) -> Dictionary:
+	var hit: Dictionary = _section_hits.get(i, _last_hull_hit)
+	var first := _anchor(i, "a") if second else {}
+	var claimed: Vector3 = first.get("p", Vector3.INF)
+	var radius := hull.L * BREACH.STAGE4_HOLE_L
+	var clear := _clear_spot.bind(radius)
+	var ny := Vector2(0.15, 0.75) if second else Vector2(-2.0, 2.0)
+	var h := hull.breach_point(i, int(second), ny, hit, claimed, clear, first.get("raw_p", Vector3.INF))
+	if h.is_empty() and second:
+		# Issue 2966: the upper-edge fallback has its own deterministic stream.
+		h = hull.site_sample(i, 1, ny)
+	if h.is_empty():
+		h = hull.surface_sample(i, 2.5)
+	if h.is_empty():
+		return {}
+	var raw_p: Vector3 = h.p
+	var placed := _off_turrets(h, radius, i, claimed)
+	if second and placed.is_empty():
+		# A different blocked site can still slide to the same turret edge as the first.
+		var alternate := hull.site_sample(i, 2, ny)
+		if not alternate.is_empty():
+			placed = _off_turrets(alternate, radius, i, claimed)
+			raw_p = alternate.p
+	elif not second and not hit.is_empty() and h.src == "hp" and hull.breach_side(h.p, h.n, hit):
+		if placed.is_empty() or not hull.breach_side(placed.p, placed.n, hit):
+			var surface := hull.breach_surface(i, hit, clear)
+			if not surface.is_empty():
+				placed = surface
+	if placed.is_empty():
+		return {}
+	return {"p": placed.p, "raw_p": raw_p, "n": placed.n, "t": {}}
 
 
 # Issue 1235 (Board review of PR 1245): turret meshes take no baked damage (they turn), so a stage 4 hole opened under a
@@ -3074,8 +3167,8 @@ func _anchor(i: int, kind: String) -> Dictionary:
 # cast back onto the plating, then to other plating samples of its section; every candidate is checked against EVERY
 # footprint (Artoo, PR 1245: two seats side by side could push it from one into the other). If no clear spot is found
 # the section opens no hole there ({}), never one under a turret.
-func _off_turrets(h: Dictionary, R: float, sec := -1) -> Dictionary:
-	if _clear_spot(h["p"], R):
+func _off_turrets(h: Dictionary, R: float, sec := -1, claimed := Vector3.INF) -> Dictionary:
+	if not (h.p as Vector3).is_equal_approx(claimed) and _clear_spot(h["p"], R):
 		return h
 	var nn: Vector3 = h["n"]
 	var p0: Vector3 = h["p"]
@@ -3091,12 +3184,13 @@ func _off_turrets(h: Dictionary, R: float, sec := -1) -> Dictionary:
 			for grow in [1.0, 1.5, 2.2]:
 				var q := Vector3(c.x + cos(an) * rad * grow, p0.y, c.z + sin(an) * rad * grow)
 				var hit: Dictionary = hull.ray(q + nn * hull.L, -nn)
-				if not hit.is_empty() and _clear_spot(hit["p"], R):
+				if not hit.is_empty() and not (hit.p as Vector3).is_equal_approx(claimed) and _clear_spot(hit["p"], R):
 					return {"p": hit["p"], "n": hit["n"]}
 	if sec >= 0:
 		for t in 48:
 			var c2: Dictionary = hull.random_sample(sec, 0.0)
-			if not c2.is_empty() and (c2["n"] as Vector3).dot(nn) > 0.3 and _clear_spot(c2["p"], R):
+			if not c2.is_empty() and not (c2.p as Vector3).is_equal_approx(claimed) \
+					and (c2["n"] as Vector3).dot(nn) > 0.3 and _clear_spot(c2["p"], R):
 				return {"p": c2["p"], "n": c2["n"]}
 	return {}
 
@@ -3537,6 +3631,7 @@ func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3,
 		heavy_rupture := false) -> void:
 	if squadron or weight <= 0 or dead or gone:
 		return
+	_remember_hull_hit(lp, ln)
 	_mark_n += 1
 	var t_m := Time.get_ticks_usec()
 	var mark_seed := float(posmod(_seed, 997)) * 0.013 + float(_mark_n) * 1.37
@@ -3563,18 +3658,17 @@ func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3,
 	fx.pend("dmg_request", t_m)
 
 
-# R416 5.1 (issue 1741, Wounds V2 on): a heavy hit (torpedo, lance, null lance, star, a gauss exit, or any weight 3+
+# R416 5.1 (issue 1741, Wounds V2 on): a heavy hit (torpedo, lance, null lance, star, a gauss entry, or any weight 3+
 # weapon) or a heavy layered Chorus rupture on a section under 80% HP opens a real cutout, on an authored hull only, at most
 # V2_HOLES_SHIP per ship and V2_HOLES_SEC per section counting the stage cutouts, clear of turrets and bay doors.
 func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
+	if es.is_empty():
+		return
 	if not (look in ["torp", "lance", "nlance", "star", "gauss"] or w >= 3):
 		return
+	# marks_for puts S_GAUSS_IN first. Keep the spalled exit as a mark so it cannot consume a cutout.
 	var at = es[0]
-	for e in es:
-		if e.style == BREACH.S_GAUSS_OUT:
-			at = e
-	if look != "gauss" or at.style == BREACH.S_GAUSS_OUT:
-		_try_v2_hole(fx, at.c, at.n, at.grow, at.seed_v, w)
+	_try_v2_hole(fx, at.c, at.n, at.grow, at.seed_v, w)
 
 
 func _apply_resolved_ents(rmap: Dictionary) -> void:
@@ -4709,7 +4803,7 @@ func section_break(fx, i: int) -> void:
 	var n := dir_world(a.n).normalized()
 	var k := scale_k()
 	var plume: bool = WEAP.COMBAT_VFX.breach_plume(fx, self, p, n, fx.now, k * 1.1, WEAP._impact_response(self), true)
-	hit_react(fx, SECTION_BREAK_IMPULSE, lp, -(a.n as Vector3), "hull")
+	hit_react(fx, SECTION_BREAK_IMPULSE, lp, -(a.n as Vector3), "section")
 	hit_power(fx, true, 0.62, 0.55)
 	fx.hit_pause(fx.now, 2)
 	fx.punch(fx.now, 0.008, p)

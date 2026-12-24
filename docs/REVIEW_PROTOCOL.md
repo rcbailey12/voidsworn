@@ -2,6 +2,15 @@
 
 Outside reviews keep coming back half-read or made up. These rules are mandatory. A review that skips them gets thrown out.
 
+## 0. Before a reviewer starts (R594)
+- The Board runs `node tools/ci/pr_preflight.js --pr N` and sends reviewers only when every row passes: head commit, clean
+  merge, PR body, "Deliver to" scope and checks. Reviewers judge the code. They do not spend a round on what a machine can see.
+- After a rebase onto the current main commit the Board runs `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main`.
+  `EQUIVALENT` carries both `CODE PASS` verdicts to the new head once All checks is green (section 5). It needs the reviewed
+  files unchanged and main to have touched none of them, except for new rows in `godot_checks.txt`. If main and the PR both
+  changed a file, anywhere in it, the answer is `CHANGED`. `CHANGED` or `ERROR` means two new blind reviews, except that a
+  head behind main is rebased and compared again. The `changes` list shows the exact lines to read first.
+
 ## 1. Prove you read it
 - Read files at the commit under review. In T3 Code, Neon reads the local checkout pinned to that commit. Outside T3, use raw GitHub URLs with the commit in the path, not the normal GitHub page (it folds long lines and loads in chunks).
 - Record the full commit SHA you reviewed. For a PR, verify it is still the head before posting.
@@ -43,16 +52,55 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     Astra for Board-built code; Neon on code-only PRs that have no visual scope, R577): deliver `CODE PASS` for
     correctness and spec, or `FIX FIRST` to hold. `CODE PASS` is comment-only on the same terms as `PASS`.
   - Merge authorization: only the Board posts `MERGE` or `APPROVE`, after it has verified for itself that the two
-    model reviews are in on the current head (two independent non-author `CODE PASS` verdicts, plus a visual `PASS`
-    when visual work is in scope). The helper then posts a GitHub approval and requests squash auto-merge under
+    model reviews are in on the current head (two independent non-author `CODE PASS` verdicts, or the same two carried
+    forward from the reviewed commit, plus a visual `PASS` when visual work is in scope). The helper then posts a GitHub approval and requests squash auto-merge under
     RULEBOOK 2.2, the sole PC GraphQL exception to REST. GitHub still requires green `All checks`, `hold-for-ryan`
     keeps the verdict a comment, and the Board can veto.
+  - Carry-forward (R594): only the Board posts `CARRY FORWARD`, a comment, after a pure rebase. Save the
+    `rebase_equiv.js` output and add `--carry-forward <file>` to the helper. `MERGE` and `APPROVE` accept the same flag.
+    The helper proves the rebase again and needs `CODE PASS` from two non-author families on the PR at the reviewed commit,
+    so a verdict given only in T3 or chat must first be posted. If main moved since the receipt, make a new one. Any reviewer's open `FIX FIRST` stops it.
+    When the branch name does not say which family built it (`work/`), add `--author-family <family>`, once for each family that
+    wrote code on it.
+  - What the helper reads for a carry-forward (R594). It reads fixed forms, never the meaning of a sentence. When in doubt it
+    refuses, and the PR gets two new blind reviews.
+    - A pass opens with `<Reviewer> blind review R<n>: CODE PASS at <full SHA>`, signed with the model's own name (`Neon`, `Opus`,
+      `Astra`, `DeepSeek`), never `Board`. After it only a base, `delta from R1` and `Refs` may follow. The SHA may stand under
+      it instead, when the next line with text starts with `Head: <full SHA>` or `Reviewed commit: <full SHA>`, no other
+      label. Neither line counts when it is quoted (`> ...`), indented, a list item or code.
+    - The first six lines (or the first four with text, if longer) name no other commit, full or short. Every word of 4 or more
+      hex digits there counts as one, apart from issue numbers, dates, decimals, lines of a file (`battle.gd:1095-1151`), amounts
+      with their noun ("1050 files", "53 added files", "3441/3441 checks"). An amount set as code counts, and so does every amount
+      from the first line that names a commit or speaks about a head, a check of one or a choice ("at", "from", "or"), so put
+      amounts first or further down. Code marks need their partner on the same line. A job id counts. Write "R2" or "main"
+      for any other commit, or put its SHA further down. Another commit may stand only in these places:
+      - On the first line, as `(delta from R1 <SHA>)` or `(base <SHA>)`.
+      - On a line of its own, `Base: <SHA>`, `Based on <SHA>` or `Merge base: <SHA>`, with nothing else on it: no list mark, quote,
+        indent, bold or tag, and no code fence above it. Only the SHA may be set as code. The line above it must not speak about
+        a head, a check or a review, unless it is the first line or exactly `Head: <full SHA>`.
+      - As the start of `delta from <SHA>..<reviewed SHA>`, with no word about a head or a check before it.
+    - A hold counts for one commit only when its first line is exactly `<Reviewer> blind review R<n>: FIX FIRST at <full SHA>` (or
+      `<Reviewer> (review): ...`, as the helper writes it) with nothing after it. Every other hold is on the whole PR, whatever
+      commits it names: other wording, a base or an older head on that line, `BLOCKING`, a veto, or any hold signed `Board`. Only
+      that reviewer's pass at the reviewed commit or at the new head lifts it.
+    - A first line with `FIX FIRST`, a hold, a block, a veto, "do not merge", "do not carry forward" or a withdrawn pass always
+      holds. If no reviewer signed it, it is the Board's. That includes Artoo's comments and lines about a reviewer ("Astra's
+      review: veto"). Only `Board (review): CODE PASS at <full SHA>`, with nothing else on that line and nothing above it, lifts
+      a Board hold.
+    - `CODE PASS` in any other shape after a reviewer's name holds too, so post it again in this shape. Any other comment that
+      starts with `Board` (`Board: ...`, `Board - ...`, quoted or bold too) is a hold, except the `PASS`, `MERGE`, `APPROVE` and
+      `CARRY FORWARD` lines exactly as the helper posts them.
+  - Auto-merge that is already on with another method than squash stops `MERGE` and `APPROVE` before anything is posted. Turn it
+    off first.
+  - Red main (R594): the helper refuses `MERGE` and `APPROVE` unless the newest main checks run is green and covers the
+    current main commit. Running, waiting and cancelled runs block too. Board log commits on top are fine. Add
+    `--repair-main` only for the PR that repairs main, with notes that name the repair.
 - `APPROVE WITH CHANGES`, `REQUEST CHANGES`, `BLOCKING` and other verdicts are comment-only. So are drafts, forks,
   other bases, a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
 - Two model reviews are required per PR (`tools/pc/facts.json` `review.defaultCount: 2`, RULEBOOK 2.10 and 3.13).
   GitHub's required approval count stays at 1 (`merge.requiredApprovals: 1`). The two-review prerequisite is a Board
   policy and the Board owns the check before authorising `MERGE` or `APPROVE`; `tools/pc/review_verdict.js` enforces
-  Ryan holds and Board vetoes on every verdict but does not itself count prior `CODE PASS` comments, because T3
+  Ryan holds and Board vetoes on every verdict but counts prior `CODE PASS` comments only on a carry-forward, because T3
   blind reviews often report back to the Board directly instead of posting on the PR.
 
 ## Tips for whoever starts the review

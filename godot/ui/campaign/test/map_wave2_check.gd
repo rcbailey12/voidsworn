@@ -305,7 +305,8 @@ func _diamonds() -> void:
 	await _frames(2)
 	var nid := str(L["hunter_node_id"])
 	_check(chart.hunter_ghost_marks.has(nid) and not chart._hunter_marks.has(nid), "N a hollow diamond marks the projected meeting at %s, not a filled one" % nid)
-	_check(not chart._hunter_marks.is_empty() and chart._hunter_marks.keys().all(func(x): return chart._nodes[x]["hunter"]), "N the filled diamonds stay on the stops he holds now")
+	_check(not chart._hunter_marks.is_empty() and chart._hunter_marks.keys().all(func(x): return chart._nodes[x]["hunter"]), "N the Hunter marks stay on the stops he holds now")
+	_check(not chart.hunter_possible_marks.is_empty() and chart.hunter_certain_marks.is_empty(), "N with hunterStrike false and downstream c4 stops, Hunter diamonds are hollow (possible), not filled (certain)")
 	var P := _hunt_parts()
 	_check(not P.is_empty(), "N the rail has the Hunter line")
 	if not P.is_empty():
@@ -334,6 +335,11 @@ func _diamonds() -> void:
 		P = _hunt_parts()
 		_check(P["mark"].get_meta("mark") == &"hunter" and P["word"].text == "Hunter here" and chart._hunter_marks.has(fight) and not chart.hunter_ghost_marks.has(fight),
 			"N a meeting here is the filled diamond and Hunter here")
+		_check(chart.hunter_certain_marks.has(fight) and not chart.hunter_possible_marks.has(fight),
+			"N an immediately reachable Hunter strike stop draws a filled (certain) diamond")
+		var downstream_hunter: Array = chart._hunter_marks.keys().filter(func(x): return not c.availableNodes().has(x))
+		_check(downstream_hunter.all(func(x): return chart.hunter_possible_marks.has(x) and not chart.hunter_certain_marks.has(x)),
+			"N downstream Hunter stops under hunterStrike draw hollow (possible) diamonds, not filled (%d)" % downstream_hunter.size())
 		_check(P["after"].text == "0" and P["up"].get_meta("mark") == &"", "N the meeting resets the clock: no rising delta")
 		_row(fight).mouse_exited.emit()
 		await _frames(2)
@@ -350,6 +356,170 @@ func _diamonds() -> void:
 		_row(str(r["id"])).mouse_exited.emit()
 		await _frames(2)
 		break
+
+	# Issue 4388 R2 Hunter certainty edge cases (cut-off stops, revived Eclipse boss, clock-3-of-4 downstream false-filled)
+	var saved_edges: Array = c.RUN["map"]["edges"].duplicate(true)
+	var saved_pos = c.RUN.get("pos")
+	var c4_nodes: Array = c.RUN["map"]["cols"][c.RUN["map"]["cols"].size() - 3]
+	var boss_node: Dictionary = c.RUN["map"]["cols"][c.RUN["map"]["cols"].size() - 1][0]
+	# (1) Cut-off / unreachable col-4 stop: zero Hunter diamond, no Hunter fleet wording or Hunter danger boost.
+	var cut_node: Dictionary = c4_nodes[0]
+	var keep_c4: Dictionary = c4_nodes[-1]
+	if cut_node["id"] != keep_c4["id"]:
+		c.RUN["map"]["edges"] = saved_edges.filter(func(e): return str(e[1]) != str(cut_node["id"]))
+		_hunter(0.0, false)
+		await _refresh()
+		chart.overlay.queue_redraw()
+		await _frames(2)
+		var h_full := str(c.hunterFull(c.hunterRead()))
+		_check(View.hunter_node_certainty(c, cut_node) == "" and not chart._hunter_marks.has(str(cut_node["id"])),
+			"N cut-off col-4 stop %s gets no Hunter certainty and no diamond" % str(cut_node["id"]))
+		chart._fill_card(cut_node)
+		var cut_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
+		_check(cut_txt.contains("Cut off") and not cut_txt.contains("Possible Hunter intercept") and not cut_txt.contains("Hunter meeting") and not cut_txt.contains(h_full),
+			"N cut-off col-4 hover card omits Hunter intercept line and Hunter name (%s)" % h_full)
+		_check(intel.danger(cut_node) == intel._danger(cut_node, false),
+			"N cut-off col-4 stop uses ordinary danger pips without Hunter threat boost")
+		c.RUN["map"]["edges"] = saved_edges.duplicate(true)
+
+	# (1b) Bypassed fight with hunterStrike armed: when every path to a downstream battle passes an immediately available
+	#      strike fight first, the bypassed stop gets no Hunter diamond, ordinary stop text, and ordinary danger pips.
+	_hunter(1.0, true)
+	var first_fight := ""
+	for aid in c.availableNodes():
+		var an = c.findNode(str(aid))
+		if an != null and str(an["type"]) in ["battle", "elite"]:
+			first_fight = str(aid); break
+	var byp_node: Dictionary = {}
+	if first_fight != "":
+		for e in saved_edges:
+			if str(e[0]) == first_fight:
+				var cand = c.findNode(str(e[1]))
+				if cand != null and str(cand["type"]) in ["battle", "elite"]:
+					byp_node = cand; break
+	if not byp_node.is_empty():
+		var bid_byp := str(byp_node["id"])
+		c.RUN["map"]["edges"] = saved_edges.filter(func(e): return str(e[1]) != bid_byp or str(e[0]) == first_fight)
+		await _refresh()
+		chart.overlay.queue_redraw()
+		await _frames(2)
+		var h_full_byp := str(c.hunterFull(c.hunterRead()))
+		_check(c.hunterNodeIs(byp_node, c.hunterRead()) and View.hunter_node_certainty(c, byp_node) == "" and not chart._hunter_marks.has(bid_byp),
+			"N bypassed strike fight %s past forced meeting %s gets no Hunter certainty or diamond" % [bid_byp, first_fight])
+		chart._fill_card(byp_node)
+		var byp_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
+		_check(not byp_txt.contains(h_full_byp) and not byp_txt.contains("Hunter meeting") and not byp_txt.contains("Possible Hunter intercept"),
+			"N bypassed strike fight hover card omits Hunter name and intercept line")
+		_check(intel.danger(byp_node) == intel._danger(byp_node, false),
+			"N bypassed strike fight uses ordinary danger pips without Hunter threat boost")
+		c.RUN["map"]["edges"] = saved_edges.duplicate(true)
+
+	# (2) Clock-3-of-4 downstream false-filled case: even when only ONE col-4 stop is reachable, if an earlier reachable
+	#     fight can arm strike before col 4, that sole col-4 stop MUST be "possible" (hollow), NEVER "certain" (filled).
+	var sole_c4: Dictionary = c4_nodes[0]
+	var c4_ids := {}
+	for cn in c4_nodes: c4_ids[str(cn["id"])] = true
+	var pruned_edges: Array = []
+	for e in saved_edges:
+		var dst := str(e[1])
+		if c4_ids.has(dst) and dst != str(sole_c4["id"]):
+			pruned_edges.append([e[0], str(sole_c4["id"])])
+		elif c4_ids.has(str(e[0])) and str(e[0]) != str(sole_c4["id"]):
+			continue
+		else:
+			pruned_edges.append(e)
+	c.RUN["map"]["edges"] = pruned_edges
+	_hunter(float(c.HUNTER_CLOCK) - _mult(), false)
+	await _refresh()
+	chart.overlay.queue_redraw()
+	await _frames(2)
+	var sole_cert := View.hunter_node_certainty(c, sole_c4)
+	_check(sole_cert != "certain" and not chart.hunter_certain_marks.has(str(sole_c4["id"])),
+		"N clock-near-full sole col-4 stop %s is not marked certain/filled when earlier fights can trigger strike (got '%s')" % [str(sole_c4["id"]), sole_cert])
+	c.RUN["map"]["edges"] = saved_edges.duplicate(true)
+
+	# (3) Revived Eclipse boss (hunterBossOnly): boss 6 columns away in Sector 3 is "certain" (filled diamond),
+	#     says "confirmed" (never "guaranteed next"), and LookAhead tooltip says "filled diamond".
+	var saved_sector = c.RUN["sector"]
+	var saved_assign = c.RUN["hunterAssign"].duplicate(true)
+	var saved_hunters = c.RUN["hunters"].duplicate(true)
+	var saved_hcache = c.RUN.get("hunter")
+	c.RUN["sector"] = 3
+	c.RUN["hunterAssign"] = ["eclipse", "eclipse", "eclipse"]
+	var rev_h: Dictionary = c.newHunter("eclipse")
+	rev_h["revived"] = true
+	rev_h["met"] = 0
+	c.RUN["hunters"] = {"eclipse": rev_h}
+	c.RUN["hunter"] = rev_h
+	_hunter(0.0, false)
+	await _refresh()
+	chart.overlay.queue_redraw()
+	await _frames(2)
+	var bid := str(boss_node["id"])
+	_check(View.hunter_node_certainty(c, boss_node) == "certain" and chart.hunter_certain_marks.has(bid) and not c.availableNodes().has(bid),
+		"N revived Eclipse boss %s draws filled (certain) diamond even when non-adjacent" % bid)
+	chart._fill_card(boss_node)
+	var boss_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
+	_check(boss_txt.contains("Flagship rematch against") and boss_txt.contains("Hunter flagship rematch (confirmed)") and not boss_txt.contains("Elite fight against") and not boss_txt.contains("guaranteed next") and not boss_txt.contains("1 per sector"),
+		"N non-adjacent revived Eclipse boss stop names flagship rematch (confirmed), never Elite fight or guaranteed next")
+	var la_tip := (str(ui._look_ui["hunt"].tooltip_text) if ui._look_ui.has("hunt") else "").replace("\n", " ")
+	_check(la_tip.contains("filled diamond") and la_tip.contains("flagship rematch") and not la_tip.contains("hollow diamond") and not la_tip.contains("1 per sector") and not la_tip.contains("one meeting for this sector"),
+		"N LookAhead tooltip names filled diamond and flagship rematch without 1-per-sector claim (%s)" % la_tip)
+	var rev_P := _hunt_parts()
+	var rev_mark: StringName = rev_P["mark"].get_meta("mark", &"") if not rev_P.is_empty() else &""
+	_check(not rev_P.is_empty() and rev_mark == &"hunter",
+		"N rail Hunter mark uses filled diamond for confirmed revived Eclipse boss (got %s)" % str(rev_mark))
+	var rev_row_btn := _row(str(ui._routes[0]["id"]))
+	var rev_row_tip := ""
+	if rev_row_btn != null:
+		rev_row_btn.mouse_entered.emit()
+		await _frames(1)
+		var rh = ui.find_child("RowHoverCard", true, false)
+		rev_row_tip = (str(rh._label.text) if rh != null else str(rev_row_btn.tooltip_text)).replace("\n", " ")
+		rev_row_btn.mouse_exited.emit()
+		await _frames(1)
+	_check(rev_row_tip.contains("Hunter flagship rematch confirmed ahead") and not rev_row_tip.contains("Possible") and not rev_row_tip.contains("1 per sector") and not rev_row_tip.contains("Elite fight"),
+		"N route row tooltip says flagship rematch confirmed ahead without Possible or 1-per-sector (%s)" % rev_row_tip)
+	# Also verify the revived Eclipse boss when directly adjacent (standing on a col-5 predecessor of the boss).
+	var boss_pred := ""
+	for e in c.RUN["map"]["edges"]:
+		if str(e[1]) == bid:
+			boss_pred = str(e[0]); break
+	var saved_avail: Array = c.page["data"]["avail"].duplicate()
+	if boss_pred != "":
+		c.RUN["pos"] = boss_pred
+		c.page["data"]["avail"] = c.availableNodes()
+		await _refresh()
+		chart.overlay.queue_redraw()
+		await _frames(2)
+		_check(c.availableNodes().has(bid) and View.hunter_node_certainty(c, boss_node) == "certain" and chart.hunter_certain_marks.has(bid),
+			"N adjacent revived Eclipse boss %s stays certain with filled diamond" % bid)
+		chart._fill_card(boss_node)
+		var adj_boss_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
+		_check(adj_boss_txt.contains("Flagship rematch against") and adj_boss_txt.contains("Hunter flagship rematch (guaranteed next)") and not adj_boss_txt.contains("Elite fight against") and not adj_boss_txt.contains("1 per sector"),
+			"N adjacent revived Eclipse boss card says Flagship rematch (guaranteed next), never Elite fight or 1 per sector")
+		var adj_btn := _row(bid)
+		var adj_row_tip := ""
+		if adj_btn != null:
+			adj_btn.mouse_entered.emit()
+			await _frames(1)
+			var rh2 = ui.find_child("RowHoverCard", true, false)
+			adj_row_tip = (str(rh2._label.text) if rh2 != null else str(adj_btn.tooltip_text)).replace("\n", " ")
+			adj_btn.mouse_exited.emit()
+			await _frames(1)
+		_check(adj_row_tip.contains("Hunter flagship rematch") and not adj_row_tip.contains("Elite fight") and not adj_row_tip.contains("1 per sector"),
+			"N adjacent revived Eclipse route row tooltip says flagship rematch without Elite fight or 1-per-sector (%s)" % adj_row_tip)
+		var adj_la_tip := (str(ui._look_ui["hunt"].tooltip_text) if ui._look_ui.has("hunt") else "").replace("\n", " ")
+		_check(adj_la_tip.contains("filled diamond") and adj_la_tip.contains("flagship rematch") and not adj_la_tip.contains("1 per sector") and not adj_la_tip.contains("one meeting for this sector"),
+			"N adjacent revived Eclipse clock hover names filled diamond and flagship rematch without 1-per-sector claim (%s)" % adj_la_tip)
+	c.RUN["sector"] = saved_sector
+	c.RUN["hunterAssign"] = saved_assign
+	c.RUN["hunters"] = saved_hunters
+	c.RUN["hunter"] = saved_hcache
+	c.RUN["pos"] = saved_pos
+	c.page["data"]["avail"] = saved_avail
+	_hunter(0.0, false)
+	await _refresh()
 
 
 # ---------------------------------------------------------------- I: RULEBOOK 9.9

@@ -1,8 +1,7 @@
 # Issue #4049 Package 3A. These are the normal campaign and battle rules.
 #   0. The admiral desk retains Experimental mode. Old saves and simulator inputs use the same defaults.
-#   1. Hunt and Flagship: a sturdier quarry; in round 1 its starting escorts screen it (25% less hull damage) and a kill does
-#      not scatter them until two fall, they lose half their command points or the next round starts; the forecasts use the
-#      same screen factor as the hit.
+#   1. Hunt and Flagship: a sturdier quarry. Its escorts give it no hidden protection (issue 4148 C4), so its death ends the
+#      fight at once, and the map promises no more than that (issue 4397).
 #   2. Elites: sector budgets (no extra hull since the Dec 17 tune); a two-piece salvage offer rolled with the map, shown on
 #      it, paid on the win (a Hunter fight on another stop too); a gap takes a piece no other elite shows; 4A retires the
 #      Logbook in every column.
@@ -281,6 +280,11 @@ func _test_decapitation() -> void:
 	_kill(on.R, fn)
 	on.R.checkEnd()
 	check(on.R.B.over == "win", "Hunt resolves immediately with the escorts intact")
+	var c := _campaign(101)
+	var stop: Dictionary = _all_nodes(c).filter(func(n): return n["type"] == "battle")[0]
+	for enc in ["hunt", "flagship"]:
+		stop["enc"] = enc
+		check(View.stop(c, stop)["objective"] == c.ENCOUNTERS[enc]["d"], "item 1: the map card promises only the %s objective" % enc)
 
 
 func _test_elites() -> void:
@@ -498,6 +502,13 @@ func _test_hunter_salvage() -> void:
 	var mN = m.hunterRead()
 	check(bn != null and m.hunterNodeIs(bn, mN) and m.battle_node_kind(bn, true) == "elite", "item 2: with his clock full, battle stop %s is his" % (str(bn["id"]) if bn != null else "none"))
 	if bn == null: return
+	# Move the fleet onto a stop leading directly to bn so bn is live rather than bypassed by an earlier battle.
+	for e in m.RUN["map"]["edges"]:
+		if e[1] == bn["id"]:
+			m.RUN["pos"] = e[0]
+			var prev = m.findNode(e[0])
+			if prev != null: prev["done"] = true
+			break
 	var mrng := m.rng.rng_s
 	var mp: Array = m.eliteRelicOffer(bn)
 	check(mp.size() == 2 and m.rng.rng_s == mrng and View.stop(m, bn).get("salvage_offer", []) == _names(m, mp), "item 2: the stop he moved to shows its pair (%s)" % str(mp))

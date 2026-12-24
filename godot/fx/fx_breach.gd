@@ -4747,6 +4747,7 @@ class Torn extends RefCounted:
 	var idx: PackedInt32Array
 	var N: PackedVector3Array
 	var nb: Basis
+	var xf: Transform3D      # the part's own frame to the ship's
 	var basis: Basis
 	var flip := false        # a mirrored part: its winding turns over in the ship's frame
 	var tris := PackedInt32Array()
@@ -4760,7 +4761,8 @@ class Torn extends RefCounted:
 static func _tear_skin(torn: Dictionary, ents: Array, arr: Array, P: PackedVector3Array, idx: PackedInt32Array,
 		N: PackedVector3Array, nb: Basis, cand: PackedInt32Array, tri_ri: PackedInt32Array, sd: Dictionary) -> void:
 	var by_hole := {}
-	var basis: Basis = (sd["xf"] as Transform3D).basis
+	var xf: Transform3D = sd["xf"]
+	var basis: Basis = xf.basis
 	var flip := basis.determinant() < 0.0
 	for ci in cand.size():
 		var ri: int = tri_ri[ci]
@@ -4786,6 +4788,7 @@ static func _tear_skin(torn: Dictionary, ents: Array, arr: Array, P: PackedVecto
 			fresh.idx = idx
 			fresh.N = N
 			fresh.nb = nb
+			fresh.xf = xf
 			fresh.basis = basis
 			fresh.flip = flip
 			fresh.mat = sd["mat"] as Material
@@ -4816,8 +4819,9 @@ static func _warm_plate_back(s) -> void:
 		s.remove_meta("plate_inner")
 
 
-# The worker's plates: [{key, c, n, t1, t2, R, seed, tris, src, worn}]. src is a mesh as build_meshes takes it: the hull's own
-# surfaces, then the inner face; worn is the paint over each hull surface.
+# The worker's plates: [{key, c, n, t1, t2, R, seed, tris, src, worn, parts}]. src is a mesh as build_meshes takes it: the hull's
+# own surfaces, then the inner face; worn is the paint over each hull surface, and parts the way back from the plate to the hull
+# part each surface came from (issue 4396, HULL.set_part_space), so its grain stays where the hull wore it.
 static func _torn_plates(torn: Dictionary, ents: Array, q: float, cancel: HULL.GeometryCancel) -> Array:
 	var out: Array = []
 	for ei: int in torn:
@@ -4855,14 +4859,16 @@ static func _torn_plates(torn: Dictionary, ents: Array, q: float, cancel: HULL.G
 		mid = mid / area - E.n * th * 0.5
 		var src: Array = []
 		var worn: Array = []
+		var parts: Array = []
 		for pc: Torn in pieces:
 			if pc.keep.is_empty():
 				continue
 			src.append([_plate_face(pc, mid), pc.fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS), pc.mat])
 			worn.append(pc.worn)
+			parts.append([pc.xf.affine_inverse() * Transform3D(Basis.IDENTITY, mid), pc.basis.transposed()])
 		src.append([_plate_back(pieces, mid, E.n * th, q), 0, null])
 		out.append({"key": hole_key(E), "c": mid, "n": E.n, "t1": E.t1, "t2": E.t2, "R": E.R, "seed": E.seed_v, "tris": kept,
-			"src": src, "worn": worn})
+			"src": src, "worn": worn, "parts": parts})
 	return out
 
 
@@ -5020,8 +5026,8 @@ static func _pop_plates(fx, s, ents: Array, res: Dictionary) -> void:
 		if hidden or ledger.has(plate["key"]) or is_same(plate.get("mesh"), null):
 			continue
 		var skins: Array = []
-		for worn: Material in plate["worn"]:
-			skins.append(_plate_skin(fx, s, worn))
+		for i in (plate["worn"] as Array).size():
+			skins.append(_plate_skin(fx, s, plate["worn"][i], plate["parts"][i]))
 		debris.pop_plate(fx, s, plate, skins)
 	for e: Ent in ents:
 		if e.has_cut() and not ledger.has(hole_key(e)):
@@ -5029,10 +5035,12 @@ static func _pop_plates(fx, s, ents: Array, res: Dictionary) -> void:
 
 
 # The plate's paint: the hull's own surface exactly as the damaged ship wears it, with no mouths to cut it and its lights out.
-static func _plate_skin(fx, s, worn: Material) -> ShaderMaterial:
+# part: [plate space to the hull part's, the same for normals] (_torn_plates).
+static func _plate_skin(fx, s, worn: Material, part: Array) -> ShaderMaterial:
 	var surface := (fx.hull_damage_template(worn, s.hull.L, false) as ShaderMaterial).duplicate() as ShaderMaterial
 	HULL.set_v2(surface, wound_of(str(s.faction)) if WOUNDS.v2() else {})
 	surface.set_shader_parameter("fx_power", 0.0)
+	HULL.set_part_space(surface, part[0], part[1])
 	return surface
 
 
@@ -5490,7 +5498,7 @@ static func marks_for(hull, look: String, w: int, p: Vector3, n: Vector3, dir: V
 			e.dir = -dir if look in ["spine", "tendril"] else Vector3.ZERO
 			out.append(e)
 		"gauss":
-			out.append(crater(p, n, L * 0.005 * wk, L * 0.002, seed_v, S_GAUSS_IN))
+			out.append(crater(p, n, L * 0.009 * wk, L * 0.004, seed_v, S_GAUSS_IN))
 			var far: Dictionary = hull.ray(p + dir.normalized() * (hull.L + hull.W) * 2.0, -dir.normalized())
 			if not far.is_empty():
 				out.append(crater(far["p"], far["n"], L * 0.011 * wk, L * 0.004, seed_v + 0.5, S_GAUSS_OUT))

@@ -5,36 +5,75 @@
 // Each case asserts BOTH whether a GitHub review approval was posted AND whether `gh pr merge --auto --squash`
 // was invoked, so a single reviewer can never slip through the two-model gate (facts.json review.defaultCount: 2).
 const path = require('path');
-const { postVerdict } = require('../../../tools/pc/review_verdict.js');
+const fs = require('fs'), os = require('os');
+const { spawnSync } = require('child_process');
+const { VERSION } = require('../../../tools/ci/rebase_equiv.js');
+const { postVerdict, verdictsAt, pinnedSha, MAIN_IGNORES } = require('../../../tools/pc/review_verdict.js');
 
 const SHA = 'a'.repeat(40);
 const REPO = 'rcbailey12/voidsworn';
+const TIP = 'd'.repeat(40);
 
-function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'main', autoMerge = false, reviews = [], green = true, approvalState = 'APPROVED', mergeOk = true } = {}) {
-  const info = () => ({ state, draft, head: { sha: headSha, ref: 'opus/issue-4227', repo: { full_name: REPO } }, base: { ref: baseRef }, auto_merge: autoMerge, merged: false });
-  const calls = [];
+function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'main', autoMerge = false, reviews = [], green = true, approvalState = 'APPROVED', mergeOk = true,
+  mainRuns = [{ id: 9, head_branch: 'main', head_sha: TIP, status: 'completed', conclusion: 'success' }],
+  // One value, or one for each read when main changes while the helper runs.
+  mainTips = [TIP], mainReads = [mainRuns], greens = [green], sinceGreen = { status: 'ahead', files: [] },
+  // Read on every call, so a case can move main or the PR while Git compares.
+  live = {},
+  comments = [], baseStatus = 'identical', ref = 'opus/issue-4227' } = {}) {
+  const info = () => ({ state, draft, head: { sha: headSha, ref, repo: { full_name: REPO } }, base: { ref: baseRef }, auto_merge: autoMerge, merged: false, ...live.pull });
+  const calls = [], approved = [];
+  const next = list => list.length > 1 ? list.shift() : list[0];
+  mainTips = [...mainTips];
+  mainReads = [...mainReads];
+  greens = [...greens];
   function shim(args, input) {
     calls.push({ args, input });
     const route = args.find(a => typeof a === 'string' && a.startsWith('repos/'));
     if (args[0] === 'api' && args.includes('-X') && route?.endsWith('/comments')) return '{}';
-    if (args[0] === 'api' && args.includes('-X') && /\/reviews$/.test(route || '')) return JSON.stringify({ state: approvalState, commit_id: headSha });
-    if (args[0] === 'api' && /\/reviews$/.test(route || '')) return JSON.stringify([reviews]);
+    if (args[0] === 'api' && args.includes('-X') && /\/reviews$/.test(route || '')) {
+      approved.push({ id: 500 + approved.length, user: { login: 'rcbailey12' }, state: approvalState, body: JSON.parse(input).body });
+      if (live.lost === 'before') approved.pop();
+      if (live.lost) throw new Error('read timed out');
+      return JSON.stringify({ id: approved.at(-1).id, state: approvalState, commit_id: headSha });
+    }
+    const gone = /\/pulls\/\d+\/reviews\/(\d+)\/dismissals$/.exec(route || '');
+    if (args[0] === 'api' && gone) {
+      if (live.dismissFails) throw new Error('HTTP 403');
+      const review = approved.find(r => r.id === Number(gone[1]) && args[args.indexOf('-X') + 1] === 'PUT' && JSON.parse(input).message && JSON.parse(input).event === 'DISMISS');
+      if (review && !live.dismissIgnored) review.state = 'DISMISSED';
+      return JSON.stringify(review || {});
+    }
+    if (args[0] === 'api' && /\/reviews$/.test(route || '') && live.reviewsUnreadable) throw new Error('HTTP 502');
+    if (args[0] === 'api' && /\/reviews$/.test(route || '')) return JSON.stringify([[...reviews, ...live.reviews ?? []], approved, live.later ?? []]);
+    if (args[0] === 'api' && /\/comments$/.test(route || '')) return JSON.stringify([comments.slice(0, 1), [...comments.slice(1), ...live.comments ?? []]]);
+    if (args[0] === 'api' && /\/compare\/[a-f0-9]{40}\.\.\.main$/.test(route || '')) return JSON.stringify({ status: baseStatus });
+    if (args[0] === 'api' && /\/workflows\/main_checks\.yml\/runs\?branch=main&/.test(route || '')) return JSON.stringify({ workflow_runs: live.mainRuns ?? next(mainReads) });
+    if (args[0] === 'api' && /\/commits\/main$/.test(route || '')) return JSON.stringify({ sha: live.main ?? next(mainTips) });
+    if (args[0] === 'api' && /\/compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40}$/.test(route || '')) return JSON.stringify(sinceGreen);
     if (args[0] === 'api' && /\/workflows\/checks\.yml\/runs/.test(route || '')) {
-      return JSON.stringify({ workflow_runs: green ? [{ id: 1, run_attempt: 1, head_sha: headSha, status: 'completed', conclusion: 'success' }] : [] });
+      const now = live.green ?? next(greens);
+      return JSON.stringify({ workflow_runs: now ? [{ id: 1, run_attempt: 1, head_sha: headSha, status: 'completed', conclusion: now === true ? 'success' : now }] : [] });
     }
     if (args[0] === 'api' && /\/actions\/runs\/\d+\/attempts\//.test(route || '')) {
       return JSON.stringify([{ jobs: [{ name: 'All checks', head_sha: headSha, status: 'completed', conclusion: 'success' }] }]);
     }
-    if (args[0] === 'api' && /\/pulls\/\d+$/.test(route || '')) return JSON.stringify(info());
+    if (args[0] === 'api' && /\/pulls\/\d+$/.test(route || '')) {
+      if (live.unreadable) throw new Error('HTTP 502');
+      return JSON.stringify(info());
+    }
     if (args[0] === 'pr' && args[1] === 'merge') {
-      if (!mergeOk) throw new Error('merge refused');
+      // The request fails, but it may still have reached GitHub.
+      if (!mergeOk) { Object.assign(live, live.onMerge); throw new Error('merge refused'); }
       return 'Pull request #1 scheduled for merge';
     }
     return '{}';
   }
   shim.calls = calls;
+  shim.approved = approved;
   shim.approvalPosted = () => calls.some(c => c.args.includes('-X') && c.args.some(a => typeof a === 'string' && /\/reviews$/.test(a)));
   shim.mergeInvoked = () => calls.some(c => c.args[0] === 'pr' && c.args[1] === 'merge' && c.args.includes('--auto') && c.args.includes('--squash'));
+  shim.posted = () => calls.filter(c => c.args.includes('-X')).map(c => JSON.parse(c.input).body).join('\n');
   shim.commentPosted = () => calls.some(c => c.args.includes('-X') && c.args.some(a => typeof a === 'string' && /\/comments$/.test(a)));
   return shim;
 }
@@ -127,7 +166,676 @@ for (const [label, args] of [
   }
 }
 
-if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }
-console.log('PASS: only MERGE and APPROVE invoke `gh pr merge --auto --squash`; PASS, CODE PASS, FIX FIRST and BLOCKING stay comment-only');
+// Issue 4361 (R594): the red-main lock and the pure-rebase carry-forward. A refusal must write nothing at all.
+function expectRefusal(name, args, options, message, compare) {
+  const shim = makeShim(options);
+  try { postVerdict(args, shim, compare); console.log('FAIL ' + name + ' did not throw'); failed++; }
+  catch (error) {
+    const wrote = shim.calls.some(c => c.args.includes('-X')) || shim.mergeInvoked();
+    if (wrote || !message.test(error.message)) { console.log('FAIL ' + name + (wrote ? ' wrote to GitHub: ' : ' threw: ') + error.message); failed++; }
+    else console.log('PASS ' + name);
+  }
+}
+function expectPost(name, args, options, { merge, text }, compare) {
+  const shim = makeShim(options);
+  let problem = '';
+  try { postVerdict(args, shim, compare); } catch (error) { problem = 'threw: ' + error.message; }
+  if (!problem && (shim.mergeInvoked() !== merge || shim.approvalPosted() !== merge || shim.commentPosted() === merge)) problem = 'merge expected ' + merge;
+  for (const part of problem ? [] : text) if (!shim.posted().includes(part)) problem = 'posted body lacks ' + part + ': ' + shim.posted();
+  if (problem) { console.log('FAIL ' + name + ' ' + problem); failed++; } else console.log('PASS ' + name);
+}
+const merge = { pr: '1', sha: SHA, reviewer: 'board', verdict: 'MERGE', signoff: 'no-ryan-signoff', notes: 'Repairs the lint row.' };
+const mainRun = (conclusion, status = 'completed', head_sha = 'e'.repeat(40)) => ({ id: 77, head_branch: 'main', head_sha, status, conclusion });
+const green = mainRun('success', 'completed', TIP);
+for (const verdict of ['MERGE', 'APPROVE']) for (const conclusion of ['failure', 'timed_out', 'startup_failure', 'action_required']) {
+  expectRefusal(verdict + ' refused while main is ' + conclusion, { ...merge, verdict }, { mainRuns: [mainRun(conclusion), mainRun('success')] }, /Not merging: main is red/);
+}
+// Artoo on PR 4364: an older green run says nothing about the main commit that is there now.
+for (const verdict of ['MERGE', 'APPROVE']) {
+  for (const status of ['in_progress', 'queued', 'waiting', 'pending', 'requested']) {
+    expectRefusal(verdict + ' refused while the newest main run is ' + status, { ...merge, verdict }, { mainRuns: [mainRun(null, status), green] }, new RegExp('has not finished \\(' + status + ' at e{40}, run 77\\)'));
+  }
+  expectRefusal(verdict + ' refused after a cancelled main run', { ...merge, verdict }, { mainRuns: [mainRun('cancelled'), green] }, /was cancelled \(at e{40}, run 77\)/);
+}
+for (const conclusion of ['neutral', 'stale', null]) expectRefusal('a main run that ended ' + conclusion, merge, { mainRuns: [mainRun(conclusion), green] }, /main is red/);
+expectPost('a skipped main run is passed over', merge, { mainRuns: [mainRun('skipped'), green] }, { merge: true, text: [] });
+expectRefusal('a skipped main run does not hide a red one', merge, { mainRuns: [mainRun('skipped'), mainRun('failure'), green] }, /main is red \(failure/);
+expectRefusal('unknown main state refuses', merge, { mainRuns: [] }, /no main checks run/);
+expectRefusal('a run on another branch is not main', merge, { mainRuns: [{ ...green, head_branch: 'x' }] }, /no main checks run/);
+expectRefusal('no readable main commit', merge, { mainTips: [undefined] }, /no current main commit/);
+{
+  // The green run is one or more commits behind main.
+  const behind = files => ({ mainRuns: [mainRun('success')], sinceGreen: { status: 'ahead', files: files.map(f => typeof f === 'string' ? { filename: f } : f) } });
+  const log = ['HANDOFF.md', 'contrib/opus/LOOP.md', 'contrib/opus/FINDINGS.md', 'contrib/opus/loop/a/b.md', 'contrib/opus/findings/R594.md'];
+  for (const file of log) expectPost('a Board log commit on a green main merges: ' + file, merge, behind([file]), { merge: true, text: [] });
+  expectPost('several Board log commits merge', merge, behind(log), { merge: true, text: [] });
+  for (const file of ['godot/fx/fx.gd', '.github/workflows/checks.yml', 'docs/RULEBOOK.md', 'docs/HANDOFF.md', 'HANDOFF.md.js', 'contrib/opus/loop.js', 'contrib/opus/findings', 'contrib/opus/LOOP.md/x']) {
+    expectRefusal('an untested commit on main: ' + file, merge, behind(['HANDOFF.md', file]), /main at d{40} is untested.*run 77.* changed since/);
+  }
+  expectRefusal('code renamed to a log file', merge, behind([{ filename: 'contrib/opus/loop/x.md', previous_filename: 'tools/x.js' }]), /tools\/x\.js changed since/);
+  expectRefusal('a file list GitHub may have cut', merge, behind(Array(300).fill('HANDOFF.md')), /is untested/);
+  expectRefusal('no file list', merge, { ...behind([]), sinceGreen: { status: 'ahead' } }, /is untested/);
+  for (const status of ['behind', 'diverged']) expectRefusal('a green run ' + status + ' of main', merge, { ...behind([]), sinceGreen: { status, files: [] } }, /is untested/);
+  expectPost('--repair-main lands on an untested main', { ...merge, repairMain: true }, behind(['tools/x.js']), { merge: true, text: ['--repair-main): main at ' + TIP + ' is untested'] });
+}
+for (const run of [mainRun('cancelled'), mainRun(null, 'in_progress')]) {
+  expectPost('--repair-main lands after a main run that is ' + (run.conclusion || run.status), { ...merge, repairMain: true }, { mainRuns: [run, green] }, { merge: true, text: ['--repair-main): the newest main checks run'] });
+  expectRefusal('--repair-main without notes after a main run that is ' + (run.conclusion || run.status), { ...merge, notes: '', repairMain: true }, { mainRuns: [run, green] }, /needs notes/);
+}
+// Main can change between the first read and the approval.
+expectRefusal('main moves during the check', merge, { mainTips: [TIP, 'f'.repeat(40)] }, /main changed during this check \(d{40} to f{40}\)/);
+expectRefusal('a main run starts during the check', merge, { mainReads: [[green], [mainRun(null, 'queued'), green]] }, /main changed during this check.*has not finished/);
+expectRefusal('main moves during a repair', { ...merge, repairMain: true }, { mainRuns: [mainRun('failure')], mainTips: [TIP, 'f'.repeat(40)] }, /main changed during this check/);
+{
+  const workflow = fs.readFileSync(path.join(__dirname, '../../../.github/workflows/main_checks.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const listed = [.../^ +paths-ignore:\n((?: +- .*\n)+)/m.exec(workflow)[1].matchAll(/- '([^']+)'/g)].map(m => m[1]);
+  if (JSON.stringify([...MAIN_IGNORES].sort()) !== JSON.stringify(listed.sort())) { console.log('FAIL MAIN_IGNORES is not the paths-ignore list of main_checks.yml: ' + listed); failed++; }
+  else console.log('PASS the ignored paths are the ones main_checks.yml ignores');
+}
+expectRefusal('--repair-main needs a reason', { ...merge, notes: ' ', repairMain: true }, { mainRuns: [mainRun('failure')] }, /needs notes/);
+expectRefusal('--repair-main on a comment verdict', { ...merge, verdict: 'CODE PASS', repairMain: true }, {}, /only goes with/);
+expectPost('--repair-main lands the named repair', { ...merge, repairMain: true }, { mainRuns: [mainRun('failure')] },
+  { merge: true, text: ['Repairs the lint row.', 'Red-main exception (R594, --repair-main): main is red (failure at ' + 'e'.repeat(40) + ', run 77)'] });
+expectPost('a review comment still posts while main is red', { ...merge, verdict: 'CODE PASS' }, { mainRuns: [mainRun('failure')] }, { merge: false, text: ['CODE PASS'] });
 
-module.exports = { inputGlobs: ['tools/pc/review_verdict.js', 'tools/pc/facts.json', 'contrib/opus/tools/review_verdict_tests.js'] };
+const OLD = 'b'.repeat(40), BASE = TIP;
+const receipt = { tool: 'rebase_equiv', version: VERSION, status: 'EQUIVALENT', old: OLD, new: SHA, base: BASE };
+const said = (text, login = 'rcbailey12') => ({ user: { login }, body: text });
+const passes = [said('Neon blind review R1: CODE PASS (head `' + OLD + '`)'), said('Astra blind review R2: CODE PASS at ' + OLD + '\r\n\r\nNo blockers.')];
+const same = args => ({ ...args, status: 'EQUIVALENT', reasons: [] });
+const carry = { ...merge, verdict: 'CARRY FORWARD', notes: '', receipt };
+const proof = 'CODE PASS from codex and neon at ' + OLD + ' holds at ' + SHA;
+expectPost('CARRY FORWARD records the receipt as a comment', carry, { comments: passes }, { merge: false, text: ['Board (review): CARRY FORWARD at ' + SHA, proof, BASE] }, same);
+expectPost('MERGE with a receipt records it in the approval', { ...merge, receipt }, { comments: passes }, { merge: true, text: [proof] }, same);
+for (const [name, args, options, message, compare = same] of [
+  ['CARRY FORWARD without a receipt', { ...carry, receipt: undefined }, {}, /needs one/],
+  ['a receipt on CODE PASS', { ...carry, verdict: 'CODE PASS' }, {}, /goes with/],
+  ['a receipt from a reviewer', { ...carry, reviewer: 'neon' }, {}, /Only the Board/],
+  ['a CHANGED receipt', { ...carry, receipt: { ...receipt, status: 'CHANGED' } }, {}, /new blind review/],
+  ['a receipt from the version that read code', { ...carry, receipt: { ...receipt, version: 1 } }, {}, /new blind review/],
+  ['a receipt from another tool', { ...carry, receipt: { ...receipt, tool: 'x' } }, {}, /new blind review/],
+  ['a receipt for another head', { ...carry, receipt: { ...receipt, new: BASE } }, {}, /another head/],
+  ['a receipt from a head to itself', { ...carry, receipt: { ...receipt, old: SHA } }, {}, /another head/],
+  ['a short SHA in the receipt', { ...carry, receipt: { ...receipt, old: OLD.slice(0, 9) } }, {}, /new blind review/],
+  ['a forged receipt that git does not confirm', carry, { comments: passes }, /does not confirm the receipt: one line changed/, args => ({ ...same(args), status: 'CHANGED', reasons: ['one line changed'] })],
+  ...['ahead', 'behind', 'diverged'].flatMap(baseStatus => [carry, { ...merge, receipt }].map(args =>
+    ['a base that main is ' + baseStatus + ' of, on ' + args.verdict, args, { comments: passes, baseStatus }, new RegExp('not for the current main.*is ' + baseStatus + '.*Run rebase_equiv.js again')])),
+  ['main moving right after the receipt was checked', { ...merge, receipt }, { comments: passes, mainTips: ['f'.repeat(40)], mainRuns: [mainRun('success', 'completed', 'f'.repeat(40))] }, /main moved to f{40}/],
+  ['main moving after the rebase was proved', { ...merge, receipt }, { comments: passes, mainTips: [TIP, 'f'.repeat(40)] }, /main changed during this check/],
+  ['checks not green yet', carry, { comments: passes, green: false }, /waits for green All checks/],
+  ['no verdicts', carry, {}, /Found: none/],
+  ['one verdict', carry, { comments: passes.slice(1) }, /Found: codex\./],
+  ['two verdicts from one family', carry, { comments: [passes[1], said('Codex (review): CODE PASS at ' + OLD)] }, /Found: codex\./],
+  ['a Board pass as a second family', carry, { ref: 'codex/issue-1', comments: [passes[0], said('Board (review): CODE PASS at ' + OLD)] }, /Found: neon\./],
+  ['a Board pass beside the only outside family', carry, { comments: [passes[1], said('Board (review): CODE PASS at ' + OLD)] }, /Found: codex\./],
+  ['a Board hold', carry, { comments: [...passes, said('Board (review): FIX FIRST at ' + OLD)] }, /board FIX FIRST/],
+  ['a work branch with no named author', carry, { ref: 'work/issue-1-deepseek', comments: passes }, /does not say which model family built it/],
+  ['an unknown branch owner', carry, { ref: 'claudette/issue-1', comments: passes }, /does not say which model family built it/],
+  ['a named author reviewing itself', { ...carry, authorFamily: ['deepseek'] },
+    { ref: 'work/issue-1', comments: [passes[0], said('DeepSeek blind review R1: CODE PASS at ' + OLD)] }, /Found: neon\./],
+  ['a branch suffix that contradicts the named author', { ...carry, authorFamily: ['claude'] },
+    { ref: 'work/issue-1-deepseek', comments: [passes[0], said('DeepSeek blind review R1: CODE PASS at ' + OLD)] }, /Found: neon\./],
+  ['a named author that is also the branch owner of another family', { ...carry, authorFamily: ['neon'] }, { comments: passes }, /Found: codex\./],
+  ['an author family nobody knows', { ...carry, authorFamily: ['board'] }, { comments: passes }, /must be one of/],
+  ['a pass at a short SHA over the old base', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS at 1234567\nBase ' + OLD)] }, /codex UNCLEAR CODE PASS/],
+  ['a pass that names the old commit only as its base', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nBase: ' + OLD)] }, /Found: neon\./],
+  ['a pass with no commit after a hold', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE), said('Astra blind review R4: CODE PASS')] }, /codex FIX FIRST/],
+  ['a pass for a head that moved on', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nHead moved from ' + OLD + ' to ' + BASE)] }, /Found: neon\./],
+  ['a pass with an arrow between two heads', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nHead: ' + OLD + ' -> ' + BASE)] }, /Found: neon\./],
+  ['a pass with an underlined head after its base', carry, { comments: [passes[0], said('Astra blind review R3: CODE PASS at ' + OLD + '\nBase: main, Head: _' + BASE + '_')] }, /Found: neon\./],
+  ['a pass with a short head after its base', carry, { comments: [passes[0], said('Astra blind review R3: CODE PASS at ' + OLD + '\nBase: main, Head: 123456789')] }, /Found: neon\./],
+  ['a pass with another head after its base', carry, { comments: [passes[0], said('Astra blind review R3: CODE PASS at ' + OLD + '\nBase: main, Head: ' + BASE)] }, /Found: neon\./],
+  ["the author's own family", carry, { comments: [passes[0], said('Opus blind review R1: CODE PASS at ' + OLD)] }, /Found: neon\./],
+  ['a verdict from someone else', carry, { comments: [passes[0], said(passes[1].body, 'stranger')] }, /Found: neon\./],
+  ['passes on another commit', carry, { comments: passes.map(c => said(c.body.replaceAll(OLD, BASE))) }, /Found: none/],
+  ['a pass that names the old commit second', carry, { comments: [passes[0], said('Astra blind review R3: CODE PASS at ' + BASE + '\n\nRebased from ' + OLD)] }, /Found: neon\./],
+  ['a later FIX FIRST on the old commit', carry, { comments: [...passes, said('Neon blind review R2: FIX FIRST at ' + OLD)] }, /still holds this PR: neon FIX FIRST/],
+  ['a FIX FIRST that quotes another commit, then a pass on a head in between', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + OLD + '\n\nor 5308'), said('Astra blind review R4: CODE PASS at ' + BASE)] }, /codex FIX FIRST/],
+  ['a FIX FIRST on a head in between', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE)] }, /codex FIX FIRST/],
+  ['a third reviewer holding the new head', carry, { comments: [...passes, said('DeepSeek blind review R1: BLOCKING at ' + SHA)] }, /deepseek BLOCKING/],
+]) expectRefusal('carry-forward refuses ' + name, args, options, message, compare);
+// R4 on PR 4364: main or the PR moved while Git compared the two heads.
+for (const args of [carry, { ...merge, receipt }, { ...merge, receipt, signoff: 'hold-for-ryan' }, { ...merge, verdict: 'APPROVE', receipt }]) {
+  const moved = { sha: 'f'.repeat(40), ref: 'opus/issue-4227', repo: { full_name: REPO } };
+  for (const [name, change, message] of [['main advanced', { main: 'f'.repeat(40) }, /[Mm]ain moved to f{40}/], ['the PR got a new head', { pull: { head: moved } }, /head changed/],
+    ['the PR closed', { pull: { state: 'closed' } }, /PR closed/],
+    ['a hosted check failed', { green: 'failure' }, /no longer green/], ['a check run was cancelled', { green: 'cancelled' }, /no longer green/]]) {
+    const live = {};
+    expectRefusal(`${name} during the comparison, on ${args.verdict} ${args.signoff}`, args, { comments: passes, live }, message, a => { Object.assign(live, change); return same(a); });
+  }
+}
+// R10 on PR 4364: a hold binds to every commit it names, in any form, so a later pass on another commit (MID) does not clear it.
+const MID = 'c'.repeat(40);
+for (const args of [carry, { ...merge, receipt }, { ...merge, verdict: 'APPROVE', receipt }]) {
+  for (const at of [' (SHA: ' + OLD + ')', ' (SHA: `' + OLD + '`)', ' at ' + OLD, ' sha ' + OLD, ' (tip ' + OLD + ')', ' [' + OLD + ']', ', see ' + OLD, ': ' + OLD, ' | ' + OLD, ' (' + OLD.slice(0, 9) + ')', ' at ' + OLD + ' (delta from ' + BASE + ')',
+    ' at ' + BASE + ' and ' + OLD, '\n\nHead: ' + OLD + ' or 5308', '\nPR head SHA: ' + OLD, '\n\nSHA: ' + OLD]) {
+    expectRefusal(`a hold "FIX FIRST${at.replace(/\s+/g, ' ').slice(0, 30)}" and a later pass elsewhere, on ${args.verdict}`, args,
+      { comments: [...passes, said('Astra blind review R3: FIX FIRST' + at), said('Astra blind review R4: CODE PASS at ' + MID)] }, /still holds this PR: codex FIX FIRST/, same);
+  }
+  // R11: the label or "at" and its commit on two lines, and a commit of only 4 to 6 digits.
+  for (const at of [...['PR head:', 'SHA:', 'Live head:', 'Verified head:', 'Reviewed commit:', 'Head:', 'Commit:', '**Head SHA**:'].flatMap(name => ['\n' + name + '\n' + OLD, '\n\n' + name + '\n\n`' + OLD + '`', '\n' + name + '\n' + OLD + '\nor 5308', '\n' + name + '\n' + OLD + ' (delta from 5308f9dd3)', '\n' + name + ' ' + OLD.slice(0, 6)]),
+    ' at\n' + OLD + ' (delta from 5308f9dd3)', ' at\n' + OLD.slice(0, 9), '\nat ' + OLD, '\n' + OLD, '\n\n' + OLD, ' at ' + OLD.slice(0, 6), ' at ' + OLD.slice(0, 4), '\n\nThis stands at ' + OLD + ' / 5308.', ' at ' + BASE + '\n\nSame fault in ' + OLD + '.',
+    // No commit for certain, so it holds the whole PR.
+    '', ' (1050 rows lost)', '\n\nThe regression is from ' + OLD + '.', '\n\nClean merge against 9fab80a49.', '\n\nSee job 157811427302.']) {
+    expectRefusal(`a hold "FIX FIRST${JSON.stringify(at).slice(1, 45)}" and a later pass elsewhere, on ${args.verdict}`, args,
+      { comments: [...passes, said('Astra blind review R3: FIX FIRST' + at), said('Astra blind review R4: CODE PASS at ' + MID)] }, /still holds this PR: codex FIX FIRST/, same);
+  }
+  for (const at of [OLD, SHA]) {
+    expectPost(`a hold with no commit and a later pass at ${at.slice(0, 4)}, on ${args.verdict}`, args, { comments: [...passes, said('Astra blind review R3: FIX FIRST'), said('Astra blind review R4: CODE PASS at ' + at)] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  // R11: a hold that no reviewer signed is the Board's, wherever its words stand. No reviewer's pass lifts it, a Board pass does.
+  for (const text of ['DO NOT LAND', 'DO NOT LAND even if Astra approves', 'MUST NOT MERGE', 'CANNOT MERGE', 'DO NOT EVER AUTO MERGE', 'CHANGES REQUESTED', 'BLOCKED: regression', 'HARD VETO - do not merge even if Astra approves', 'URGENT: VETO - do not merge even if Astra approves',
+    'Note: **do not merge**, see the Astra blind review R2', '**Artoo\u2019s review: FIX FIRST** at ' + OLD, 'Artoo (technical review): BLOCKING at ' + OLD, 'opus/issue-1: BLOCKED', 'Astra approves, but VETO', 'Hold on, the opus/issue-4361 branch and board.gd: FIX FIRST list']) {
+    expectRefusal(`the unsigned "${text.slice(0, 40)}" outlives later passes, on ${args.verdict}`, args, { comments: [passes[0], said(text), passes[1], passes[0]] }, /still holds this PR: board /, same);
+    expectPost(`a Board pass lifts the unsigned "${text.slice(0, 40)}", on ${args.verdict}`, args, { comments: [said(text), passes[1], passes[0], said('Board (review): CODE PASS at ' + OLD)] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  for (const text of ['Astra blind review R1: FIX FIRST', '**Astra 6.3 blind review R1 | FIX FIRST | ' + OLD + '**', 'FIX FIRST | Astra 6.3 blind review R1 | ' + OLD, '**FIX FIRST** at `' + OLD + '` (Astra 6.3 blind review R1, delta from ' + BASE + ')', 'Astra R1: do not merge', 'Astra (Codex) R1: BLOCKED', 'Astra blind review R1 FIX FIRST', 'Astra: VETO']) {
+    expectPost(`the signed "${text.slice(0, 40)}" is lifted by its reviewer alone, on ${args.verdict}`, args, { comments: [said(text), ...passes] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  // R11: two commits that could both be the head, whatever stands between them.
+  for (const text of [...['/', '|', '\n\n/', '\n\n|', '\n\n- /\n-', '\n\n> |\n>', '\n\n\n\n\n\nor\nat\n', '\n\n\n\n\n\n/', '\n-', ';', '~', '\n\nInstead:', '\n\nThis is really', '=', '\n\n1.', ' \u2022'].flatMap(mark => ['5308f9d64 (new)', '5f9d'].map(id => '\nHead: ' + OLD + mark + ' ' + id)),
+    ...['/', '|', '\n\n/', '\n\n|', '\n\n- /\n-', '\n\n> |\n>', '\n\n\n\n\n\nor\nat\n', '\n\n\n\n\n\n/', '\n-', ';'].map(mark => '\nHead: ' + OLD + mark + ' 5308 (new)'),
+    ...[' / 5308.', ' | 5308.', '/5308.', ' or 5308.', ' / 5308f9d64.', ', 5308.', ' (5308).'].map(end => ' at ' + OLD + '\n\nThis PR stands at ' + OLD + end), ' at ' + OLD + '\n\nThis PR stands at 5308 / ' + OLD + '.', ' at ' + OLD + '\n\nSee cafe or ' + OLD + '.', ' at ' + OLD + '\n\nThe tested copy was ' + BASE + '.']) {
+    expectRefusal(`two heads in ${JSON.stringify(text.replaceAll(OLD, 'OLD')).slice(0, 60)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS' + text)] }, /Found: neon\./, same);
+  }
+  // R12: a commit or a name in the prose does not say which commit the hold is for, so the hold stays on the whole PR.
+  for (const at of ['\n\nRegression in authored_fx_meridian_a70d7bb0.gd.txt.', '\n\nSame failure mode as 9fab80a49.', '\n\nColour #ff00aa1 is wrong.', '\n\nWrote 0xdeadbe1.', '\n\nJob a1b2c3d4-0000-4000-8000-000000000000 failed.', '\n\nThe head at 9fab80a49 had it too.',
+    '\n\nCommit messages cite 9fab80a49.', '\n\nCommit 9fab80a49 has the same fault.', '\nPrevious head: ' + BASE, '\nHead: fx_a70d7bb0.gd', '\nBase commit: ' + BASE, '\nHead: https://example.invalid/commit/' + BASE,
+    ' in authored_fx_a70d7bb0.gd', ' at authored_fx_a70d7bb0.gd', ': same failure as 9fab80a49', ' (9fab80a49 had it too)', ' (delta from ' + BASE + ')', ', base ' + BASE]) {
+    const text = 'Astra blind review R2: FIX FIRST' + at;
+    expectRefusal(`the global hold ${JSON.stringify(at).slice(0, 50)} and a later pass elsewhere, on ${args.verdict}`, args, { comments: [...passes, said(text), said('Astra blind review R3: CODE PASS at ' + MID)] }, /still holds this PR: codex FIX FIRST/, same);
+    expectPost(`the global hold ${JSON.stringify(at).slice(0, 50)} and a later pass here, on ${args.verdict}`, args, { comments: [said(text), ...passes] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  // R13: only the exact first line "<Reviewer> blind review R<n>: FIX FIRST at <SHA>" puts a hold on one other commit.
+  const strict = 'Astra blind review R2: FIX FIRST at ' + BASE;
+  for (const text of [strict, '**' + strict + '**', '### ' + strict, '**Astra blind review R2: FIX FIRST** at `' + BASE + '`', strict + '.', 'Codex (review): FIX FIRST at ' + BASE + '\n\nNotes.', strict + '\n\nRegression in authored_fx_a70d7bb0.gd.', strict + '\n\nPrevious head SHA: ' + MID]) {
+    expectPost(`a hold for one other commit ${JSON.stringify(text).slice(0, 60)}, then a pass elsewhere, on ${args.verdict}`, args, { comments: [...passes, said(text), said('Astra blind review R3: CODE PASS at ' + MID)] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  const first = 'Astra blind review R2: FIX FIRST';
+  for (const text of [...[' for the entire PR\n\nPrevious head SHA: ', '\n\nPrevious PR head: ', '\n\nOld commit SHA: ', '\n\nPrior head SHA: ', '\nParent commit SHA: ', '\nBase SHA: ', '\nMerge-base SHA: ', '\nMain commit: ', '\nOrigin/main commit: ', '\nHead: ', '\nPR head:\n', '\n\nVerified head ', '\n\nReviewed ', ' on ', ' ', ' | ', ', pinned to ', ' at commit ', ' at R1 '].map(words => first + words + BASE),
+    ...['previous head: ', 'parent commit: ', 'base SHA: ', 'delta from R1: ', 'SHA: ', 'reviewed commit ', ''].map(words => first + ' (' + words + BASE + ')'), first + '\n\nCommit history breaks what was reviewed at ' + BASE + '.', first + '\n\nHead check failed (culprit commit: ' + BASE + ').',
+    ...[' and ' + MID, ' (delta from ' + MID + ')', ' (Refs #1)', ', base', ' previous', ' main', '..' + MID, '?'].map(tail => strict + tail), first + ' at ' + BASE.slice(0, 9), 'Astra 6.3 blind review R2: FIX FIRST at ' + BASE, 'Astra: FIX FIRST at ' + BASE, 'Astra blind review R2: BLOCKING at ' + BASE, '> ' + strict, '- ' + strict]) {
+    expectRefusal(`the whole-PR hold ${JSON.stringify(text.replaceAll(BASE, 'BASE')).slice(0, 80)} and a later pass elsewhere, on ${args.verdict}`, args, { comments: [...passes, said(text), said('Astra blind review R3: CODE PASS at ' + MID), said('Board (review): CODE PASS at ' + MID)] }, /still holds this PR: (?:codex|board) /, same);
+  }
+  expectRefusal('a Board hold at one commit is on the whole PR, on ' + args.verdict, args, { comments: [...passes, said('Board (review): FIX FIRST at ' + BASE), said('Board (review): CODE PASS at ' + MID)] }, /still holds this PR: board FIX FIRST/, same);
+  // R13: a quote, a list item or code repeats a verdict and signs nothing. A quoted Board pass lifts no hold.
+  for (const [open, close] of [['> ', ''], ['>', ''], ['> > ', ''], [' > ', ''], ['> **', '**'], ['- ', ''], ['* ', ''], ['1. ', ''], ['    ', ''], ['\t', ''], ['`', '`'], ['<code>', '</code>'], ['\n    ', '']]) {
+    expectRefusal(`only Neon and the quoted pass ${JSON.stringify(open)}, on ${args.verdict}`, args, { comments: [passes[0], said(open + 'Astra blind review R2: CODE PASS at ' + OLD + close + '\n\nExample only.')] }, /Found: neon\.|still holds this PR: codex UNCLEAR/, same);
+    expectRefusal(`NO MERGE and the quoted Board pass ${JSON.stringify(open)}, on ${args.verdict}`, args, { comments: [...passes, said('NO MERGE'), said(open + 'Board (review): CODE PASS at ' + OLD + close)] }, /still holds this PR: board /, same);
+  }
+  expectRefusal('a quoted head line pins nothing, on ' + args.verdict, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n> Head: ' + OLD)] }, /Found: neon\./, same);
+  expectRefusal('a Board pass with loose words lifts nothing, on ' + args.verdict, args, { comments: [...passes, said('NO MERGE'), said('Board (review): CODE PASS at ' + OLD + ' once fixed')] }, /still holds this PR: board /, same);
+  // R15: the line that supplies a missing pin has one exact form, as the first text under the header. Anything else there or
+  // between is an example, a quote or a list, and pins nothing.
+  for (const under of ['\n\n    Head: OLD', '\n    Head: OLD', '\n\tHead: OLD', '\n\n  Head: OLD', '\n```\nHead: OLD\n```', '\n\n```\nHead: OLD\n```', '\n\n```text\nHead: OLD\n```', '\n~~~\nHead: OLD\n~~~', '\n- Head: OLD', '\n\n* Head: OLD', '\n+ Head: OLD', '\n1. Head: OLD',
+    '\n> Head: OLD', '\n\n>Head: OLD', '\n> - Head: OLD', '\n`Head: OLD`', '\n<pre>\nHead: OLD\n</pre>', '\n<pre>Head: OLD</pre>', '\n<!--\nHead: OLD\n-->', '\n<!-- Head: OLD -->', '\n<code>Head: OLD</code>', '\n\nExample:\n\nHead: OLD', '\nNo blockers.\nHead: OLD', '\nRefs #1\n\nHead: OLD',
+    '\nHead:\nOLD', '\nHead:\n    OLD', '\nHead:\n> OLD', '\nHead:\n- OLD', '\nHead OLD', '\nReviewed OLD', '\nReviewed: OLD', '\nCommit: OLD', '\n\nCommit: `OLD`', '\nReviewed head: OLD', '\nPinned head: OLD', '\nPinned commit: OLD', '\nHead was once: OLD', '\nHead not checked: OLD', '\nPR head: OLD', '\n| Head: OLD |', '\n# Head: OLD', '\nOLD', ' at\n    OLD', ' at\n> OLD', '\nat OLD']) {
+    expectRefusal(`a pass pinned only by ${JSON.stringify(under)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS' + under.replaceAll('OLD', OLD))] }, /Found: neon\.|codex UNCLEAR/, same);
+    // The same line still counts as a second head, whatever it stands in.
+    if (/head: OLD/i.test(under)) expectRefusal(`a pass with another head in ${JSON.stringify(under)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + under.replaceAll('OLD', BASE))] }, /Found: neon\./, same);
+  }
+  for (const under of ['\nHead: OLD', '\n\nHead: `OLD`', '\n\n**Head:** OLD', '\n**Head**: `OLD`', '\n_Head: OLD_', '\nReviewed commit: `OLD`. Blind.', '\n\nReviewed commit: `OLD` (confirmed by REST)', '\nHead: OLD (delta from R1)', '\n\n\nhead: OLD']) {
+    expectPost(`a pass pinned by ${JSON.stringify(under)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS' + under.replaceAll('OLD', OLD))] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  // R16: any line the Board signs is a hold unless it is the exact pass or a verdict this helper posts. No veto stands before it here,
+  // because an earlier one would hide that the line was dropped.
+  for (const text of ['Board: CODE PASS pending a new review', 'Board (review): Taking back CODE PASS at OLD', 'Board: Taking back CODE PASS at OLD', 'Board (review): pending CODE PASS at OLD', 'Board: CODE PASS at OLD', 'Board: CODE PASS at OLD pending recheck', 'Board (review): code pass at OLD', 'Board (review): <del class="x">CODE PASS</del> at OLD', 'Board: <s class="x">CODE PASS</s> at OLD',
+    'Board CODE PASS at OLD', 'board: code pass', '**Board**: CODE PASS at OLD', '**Board (review): CODE PASS at OLD**', '> Board (review): CODE PASS at OLD', 'Board blind review R2: CODE PASS at OLD', 'Board review: CODE PASS at OLD', 'Board (Opus): CODE PASS at OLD', 'Board (review): CODE <i class="x">PASS</i> at OLD', 'Board (review): CODE PASS at OLD once fixed', 'Board (review):\nCODE PASS at OLD',
+    // R17: the helper's own lines count only letter for letter, and a colon is not needed to sign.
+    ...['PASS', 'MERGE', 'APPROVE', 'CARRY FORWARD'].flatMap(word => ['WORD at OLD?', 'WORD at OLD ?', 'WORD at OLD \u274c', 'WORD at OLD.', 'WORD at OLD!', '<code>WORD</code> at OLD', 'WORD at `OLD`', '**WORD** at OLD', 'WORD at OLD (Refs #1)', 'word at OLD'].map(line => 'Board (review): ' + line.replace('WORD', word).replace('word', word.toLowerCase()))
+      .concat(['? ', '> ', '- ', '# ', '**', ' ', '`'].map(open => `${open}Board (review): ${word} at OLD`), `**Board (review): ${word} at OLD**`, `Board (review):  ${word} at OLD`)),
+    'Board - wait for me', 'Board (review) wait for me', 'Board, wait', 'Board \u2013 wait for me', 'Board wait for me', '**Board** wait for me', '> Board wait for me', '# Board', "Board's note: wait", '1. Board: wait', '<span class="x">Board</span>: wait', 'The Board - wait for me', 'The Board (review) - wait', '\u274c Board: wait', '```\nBoard: wait for me\n```', '---\nBoard: wait for me',
+    // R18: a fence with a language is still a fence, no exact Board line counts under one, and "Board/Opus" signs too.
+    ...['```', '```md', '``` md', '~~~', '~~~text', '````markdown', '> ```md', '- ```md', '---', '***', '<div>', '<!-- note -->', '&nbsp;'].flatMap(open => ['Board: VETO', 'Board: wait for me', 'Board (review): MERGE at OLD', 'Board (review): CARRY FORWARD at OLD', 'Board (review): CODE PASS at OLD'].map(line => open + '\n' + line + '\n```')),
+    '```Board: VETO\n```', '~~~Board: wait\nok', 'Board/Opus: wait for me', 'Board/Opus wait', 'Opus/Board: wait for me', 'Board.Opus: wait', '**Board/Opus:** wait',
+    'Board: wait for me', 'Board (review): wait for me', 'Board: no blockers', 'Board (review): MERGE after the fix', 'Board (review): CARRY FORWARD', 'Board (review): PASS at OLD once fixed', 'Board R2: looks good', 'The Board: CODE PASS at OLD']) {
+    expectRefusal(`the Board's ${JSON.stringify(text)} with no veto before it, on ${args.verdict}`, args, { comments: [...passes, said(text.replaceAll('OLD', OLD))] }, /still holds this PR: board /, same);
+    expectRefusal(`the Board's ${JSON.stringify(text)} after its own pass, on ${args.verdict}`, args, { comments: [...passes, said('NO MERGE'), said('Board (review): CODE PASS at ' + OLD), said(text.replaceAll('OLD', BASE))] }, /still holds this PR: board /, same);
+    expectPost(`an exact Board pass after ${JSON.stringify(text)}, on ${args.verdict}`, args, { comments: [...passes, said(text.replaceAll('OLD', OLD)), said('Board (review): CODE PASS at ' + OLD)] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  expectRefusal('a pass inside a code fence is an example, on ' + args.verdict, args, { comments: [passes[0], said('```\nAstra blind review R2: CODE PASS at ' + OLD + '\n```')] }, /still holds this PR: codex UNCLEAR/, same);
+  for (const open of ['```md', '~~~text', '> ```']) {
+    expectRefusal(`a pass under ${open} is an example, on ${args.verdict}`, args, { comments: [passes[0], said(open + '\nAstra blind review R2: CODE PASS at ' + OLD + '\n```')] }, /still holds this PR: codex UNCLEAR/, same);
+    expectRefusal(`a hold under ${open} holds, on ${args.verdict}`, args, { comments: [...passes, said(open + '\nAstra blind review R3: FIX FIRST at ' + OLD + '\n```')] }, /still holds this PR: codex FIX FIRST/, same);
+  }
+  for (const text of ['tools/board.js reads the list.', 'board.js reads the list.', 'board/view.gd is a file.', '```js\nconst a = 1;\n```']) {
+    expectPost(`the note ${JSON.stringify(text)}, on ${args.verdict}`, args, { comments: [...passes, said(text)] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  expectRefusal('a hold inside a code fence holds, on ' + args.verdict, args, { comments: [...passes, said('```\nAstra blind review R3: FIX FIRST at ' + OLD + '\n```')] }, /still holds this PR: codex FIX FIRST/, same);
+  for (const word of ['CARRY FORWARD', 'MERGE', 'APPROVE', 'PASS']) {
+    expectPost(`the helper's own Board (review): ${word}, on ${args.verdict}`, args, { comments: [...passes, said('Board (review): ' + word + ' at ' + SHA + '\n\nok')] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  // R16: every example of the two R15 reviews, and close relatives. OLD9 is the start of the pinned commit.
+  for (const line of ['Remote head matches: base 5308.', 'Remote head matches: base cafe.', 'Remote head matches: (base deadbeef).', 'Remote head matches: [base 5308]', 'Remote head matches (base BASE).', 'Remote head matches, see base BASE.', 'Remote head matches. Base BASE.', 'Remote head matches:\nbase BASE', 'Remote head matches:\n\nbase BASE', '**Remote head matches:**\n- base 5308', 'Remote head matches\nbase BASE', 'Live head:\nbase BASE', 'Head:\nbase BASE',
+    'Remote head matches:\nmerge base cafe', 'Remote head matches:\nbased on 5308', 'Remote head matches:\ndelta from BASE', 'Verified at base BASE.', 'Pinned to base BASE.', 'Rebased onto base BASE.', 'Rebased onto base 5308.', 'Reviewed on base BASE.', 'Checked against base BASE.', 'Verified: base BASE.', 'Pinned (merge base BASE).', 'Re-based on BASE.', 'Re-based on 5308f9d64.', 'Re based on BASE.', 'Un-based on BASE.', 'This PR is at base cafe.', 'Clean merge with base BASE.',
+    'Delta from `5308f9d6`..`5308` is clean.', 'Delta from `5308f9d6`..`cafe` is clean.', 'Delta from 5308f9d6..`cafe` is clean.', 'Delta from **5308f9d6**..**5308** is clean.', 'Delta from __5308f9d6__..__cafe__ is clean.', 'Delta from *5308f9d6*...*cafe* is clean.', 'Delta from _5308f9d6_.._5308_ is clean.', 'Delta from <b>5308f9d6</b>..<b>5308</b> is clean.', 'Delta from (`5308f9d6`)..(`5308`) is clean.', 'Delta from 5308f9d6 .. 5308 is clean.', 'Delta from 5308f9d6\u2026cafe is clean.',
+    'No blockers in `OLD9`..`5308`.', 'No blockers in **OLD9**..**cafe**.', 'Seen at 5308**f9d6**.', 'Read dead`beef` too.', 'The reviewed commit was 5308.', 'The reviewed commit was cafe.', 'The head was `5308`.', 'This PR stands at OLD9 / 5308.', 'This PR stands at OLD9 or cafe.', 'Either 5308 or OLD9.', 'Either cafe or OLD9.', 'It is `OLD9` | `5308`.', 'Either 5308 or 5308f9d64.',
+    // A short commit at the start of a line, under a line that ends in a number or a word of hex letters.
+    'No rows added\n(cafe)', 'We ran 1050\n5308', 'Reviewed 1050\n- cafe', 'All fade\n\n5308 (new)', 'The commit reviewed was\ncafe', 'Seen:..base cafe is fine.', 'Not the non-base 5308.', 'Rebased onto 5308.', 'Rebased from cafe.']) for (const gap of ['\n', '\n\n']) {
+    expectRefusal(`a pass and ${JSON.stringify(gap + line)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + gap + line.replaceAll('OLD9', OLD.slice(0, 9)).replaceAll('BASE', BASE))] }, /Found: neon\./, same);
+  }
+  // R17: every example of the two R16 reviews, and relatives. No rule looks at line ends, chains or the words between any more.
+  for (const line of ['Remote head matches (REST)\nbase BASE', 'Remote head matches (R15)\nbase BASE', 'Remote head matches (R15)\n\nBase: BASE', 'Remote head matches.\nBase: BASE', 'Tested: base BASE.', 'Actual: base BASE.', 'Tested:\nbase BASE', 'Actual\nBase: BASE', 'Current:\nbase 5308', 'Base: BASE or OLD', 'Base: BASE -> OLD', 'Base: BASE / OLD', 'Base: BASE..OLD', 'Base: BASE or\nOLD', 'Base: BASE\nor OLD', 'Base: BASE\n/ OLD', 'Base: BASE\n-> OLD', 'Base: BASE\n..OLD', 'Either OLD or\nbase BASE', 'OLD,\nbase BASE', 'Base: BASE\n\nOLD',
+    'Delta from `5308f9d6`..\n`cafe` is clean.', 'Delta from `5308f9d6`..\n`5308` is clean.', 'Delta from 5308f9d6..\n5308', 'Delta from 5308f9d6..\n5308 is clean.', '5308f9d6\n..5308', 'Delta from 5308f9d6\n..5308 is clean.', 'Delta from 5308f9d6\n..\n5308', 'Delta from 5308f9d6..OLD9..5308 is clean.', 'Delta from 5308f9d6..OLD9..cafe is clean.', 'Delta from 5308f9d6..OLD9\n..5308', 'Delta from 5308f9d6..OLD9 or BASE.', 'Delta from 5308f9d6..OLD9 / cafe', 'Remote head is delta from 5308f9d6..OLD9.', 'Remote head matches\ndelta from 5308f9d6..OLD9.', 'Delta from 5308f9d6.', 'Delta 5308f9d6..OLD9.',
+    'Either 5308\nor OLD9.', 'Either 5308 or\nOLD.', 'Either cafe or\nOLD.', 'Either cafe\nor\nOLD.', 'OLD9 / cafe right now.', 'This PR stands at OLD9 / cafe right now.', 'This PR stands at OLD9 / 5308 right now.', 'OLD9 vs cafe today', 'The PR head was actually 5308.', 'The PR head was actually cafe.', 'The head is really still 5308.', 'The commit is probably 5308.', 'It matches, actually, 5308.', 'Remote head is now actually fade.', 'We face it.', 'The sha was faded.', 'It ends in 5308.', 'cafe', 'added', '(5308)', 'OLD or added', '53\u200b08 is fine.', '5308 of 1234 is the head.', 'Merge base BASE is clean.', 'No blockers (base BASE).', 'Head: OLD (base BASE)', '- Base: BASE', '> Base: BASE', 'Base: main at BASE', 'Rebased on BASE']) for (const gap of ['\n', '\n\n']) {
+    expectRefusal(`a pass and ${JSON.stringify(gap + line)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + gap + line.replaceAll('OLD9', OLD.slice(0, 9)).replaceAll('OLD', OLD).replaceAll('BASE', BASE))] }, /Found: neon\./, same);
+  }
+  // R18: every example of the two R17 reviews, and relatives. A number or word set as code, or on a line that speaks about a head,
+  // is never an amount, and a base line is read as it was typed.
+  for (const line of ['Verified SHA: 5308 failed.', 'Verified SHA: 5308', 'Commit 5308 breaks tests.', 'Head: 5308 passed.', 'Head: `5308` passed.', 'Commit 5308 failed.', '5308 actually passed.', 'Remote head 5308 runs clean.', '5308 passed.', '`5308` passed.', '`5308` files.', '<code>5308</code> files.', '``5308`` tests', '5308 checks out.', 'Commit 5308 tests fine.', 'Head 5308 files.', 'Verified 5308 files.', 'Rebased onto 5308 files.', 'Matches 5308 rows.', 'It stands at 5308 checks.', 'Head:\n5308 files.', '5308 good files.', '5308 changes nothing.', '5308 runs.', '5308 check',
+    'Head: 1234/5308', 'This PR stands at 1234/5308.', 'Head: 5308/9999', '1234 of 5308 is the head.', '1234/5308', '1234/5308 and OLD9', 'Either 1234/5308 files.', 'Head: 1234/5308 checks', 'Head: 5308/5308', '`1234`/`5308` checks', '3441/3441 and 1050 files passed.', 'Delta from 5308f9d6..OLD9 is clean, 1050 files.',
+    'Either fade or OLD.', 'Head: OLD or fade instead.', 'Rebased onto `fade`.', 'Verified `fade`.', 'The commit reviewed was fade.', 'Verified `added`.', '`added` files', 'Head: OLD or added files.', 'It fades, all fade in.', 'It was added.', 'Now at added.', 'OLD/added', 'added..OLD', 'It is faded.', 'The commit added 1050 rows.', 'No code was added.', 'All added.',
+    '* Base: BASE', '    Base: BASE', '\tBase: BASE', '+ Base: BASE', '1. Base: BASE', '```\nBase: BASE\n```', '```text\nBase: BASE\n```', '~~~\nBase: BASE\n~~~', '```\nBase: BASE', '<del>Base: BASE</del>', '<code>Base: BASE</code>', '<del>\nBase: BASE\n</del>', '<!--\nBase: BASE\n-->', '`Base: BASE`', '**Base:** BASE', '**Base: BASE**', '_Merge base: BASE_', 'Base: **BASE**', '* Head: OLD\nBase: BASE', '    Head: OLD\nBase: BASE', '> Head: OLD\nBase: BASE', '**Head:** OLD\nBase: BASE', '```\nHead: OLD\n```\nBase: BASE', '<del>Head: OLD</del>\nBase: BASE']) for (const gap of ['\n', '\n\n']) {
+    expectRefusal(`a pass and ${JSON.stringify(gap + line)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + gap + line.replaceAll('OLD9', OLD.slice(0, 9)).replaceAll('OLD', OLD).replaceAll('BASE', BASE))] }, /Found: neon\./, same);
+  }
+  // R19: every example of the two R18 reviews, and relatives. All words in a code span are read, also when nobody can say where it
+  // ends, and after the first line about a head, a choice or a commit nothing is an amount any more.
+  for (const line of ['After `git checkout 5308` tests passed.', 'After `git checkout 5308`, tests passed.', 'After <code>git checkout 5308</code> tests passed.', 'After ``git checkout 5308`` tests passed.', 'After `git checkout\n5308` tests passed.', 'After <code\nclass="x">5308</code> tests passed.', 'Checked `lint` (OLD9): `5308` files.', 'Checked `lint` (OLD9): `added` files.', 'Checked `lint` (OLD9): `1234/5308` passed.', 'Checked `lint`: `5308` files.', 'Checked `lint` and `docs`: `5308` files, `3` nits.', '`lint`, ``5308`` files, `docs`',
+    '`5308 files`', '`5308 files` and `lint`', '`1234/5308 passed`', '`1234/5308 checks`', '`added files`', '`53 added files`', '`5308 added files`', '`_5308_` files', '`RTX 5080`', '`5308-byte`', '<code>5308 files</code>', '<code class="x">5308</code> files', '<code class="x">added</code> files', '<CODE class="x">5308 files</CODE>', '<kbd id=a>5308</kbd> files', '<pre class="x">\n5308 files\n</pre>', '`lint 5308 files', 'It`s 5308 files.', '\\`lint `5308` files \\`', '```\n5308 files\n```', '~~~\n5308 files\n~~~', '- ```\n  5308 files\n  ```', '    5308 files', '\t5308 files', 'No blockers.\n\n    5308 files',
+    'Head: OLD or\nadded checks out as the live tip.', 'Head: OLD or added checks out as the live tip.', 'Head: OLD / added files', 'OLD / added files', 'OLD | added files', 'OLD9 / added files', 'Head: files added.', 'Pinned: added files', 'Live: added files', 'added checks', 'added files', 'No dashes added.', '3 or 53 added files', 'Head: 5308 added files.', 'OLD / 5308 added files', 'Head: OLD or\n5308 added files.',
+    'Head:\nnow\n5308 files', 'Head:\n-\n5308 files', 'Head:\n\n-\n\n5308 files', 'Head: OLD or\n5308 files.', 'Head: OLD or\nnow\n5308 files.', 'Head: OLD,\nmaybe.\n5308 files.', 'OLD\n5308 files', 'OLD /\n5308 files', 'OLD9 / 5308 files', 'OLD9 | 5308 files', 'OLD9 = 5308 files', 'OLD9, 5308 files', '/ 5308 files', '-> 5308 files', 'No blockers\n/\n5308 files', 'Either\n(R2)\n5308 files.', 'The live tip (R2).\n5308 files.',
+    '53<span class="x">08</span> passed.', '53<!-- x -->08 passed.', '<a href="/commit/5308">it</a>', '<cafe>', 'BaseBASE', 'Base5308f9d64', 'Merge baseBASE', '- ```\nBase: BASE\n```', '> ```\nBase: BASE\n```', '`\nBase: BASE\n`', '<x\ny="\nBase: BASE\n">']) for (const gap of ['\n', '\n\n']) {
+    expectRefusal(`a pass and ${JSON.stringify(gap + line)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + gap + line.replaceAll('OLD9', OLD.slice(0, 9)).replaceAll('OLD', OLD).replaceAll('BASE', BASE))] }, /Found: neon\./, same);
+  }
+  // R19: a hold under text the page does not show holds, and holds the whole PR. Only an exact first line narrows it to one commit.
+  for (const open of ['<!--\nmeta\n-->', '<!-- a\nb --> <!--\nc\n-->', '<!--\nmeta\n-->\n\n```md', '<div\nclass="x">', '[meta]: https://example.com', '<?meta\n?>', '---', '```', '~~~md', '<!-- meta -->', '&nbsp;', '&#160;']) {
+    for (const [line, held] of [['Board: VETO', 'board VETO'], ['Board/Opus: wait', 'board UNCLEAR'], ['Astra blind review R3: FIX FIRST', 'codex FIX FIRST'], ['Astra blind review R3: FIX FIRST at BASE', 'codex FIX FIRST'], ['Board (review): FIX FIRST at BASE', 'board FIX FIRST']]) {
+      const hold = said(open + '\n' + line.replace('BASE', BASE)), text = `${JSON.stringify(line)} under ${JSON.stringify(open)}`;
+      expectRefusal(`${text}, on ${args.verdict}`, args, { comments: [...passes, hold] }, new RegExp('still holds this PR: .*' + held), same);
+      expectRefusal(`${text} and later passes elsewhere, on ${args.verdict}`, args, { comments: [...passes, hold, said('Board (review): CODE PASS at ' + MID), said('Astra blind review R4: CODE PASS at ' + MID)] }, new RegExp('still holds this PR: .*' + held), same);
+    }
+    expectRefusal(`a pass under ${JSON.stringify(open)} is no pass, on ${args.verdict}`, args, { comments: [passes[0], said(open + '\nAstra blind review R2: CODE PASS at ' + OLD)] }, /still holds this PR: codex UNCLEAR|Found: neon\./, same);
+  }
+  for (const text of ['```Board: VETO\nAstra blind review R3: FIX FIRST at BASE\n```', '~~~Board: VETO\nAstra blind review R3: FIX FIRST at BASE\n~~~', '<!-- Board: VETO -->\nAstra blind review R3: FIX FIRST at BASE', '<!--\nBoard: VETO\n-->\nAstra blind review R3: FIX FIRST at BASE', '<!--\nBoard: VETO\n-->\nok']) {
+    expectRefusal(`${JSON.stringify(text)} and a Board pass elsewhere, on ${args.verdict}`, args, { comments: [...passes, said(text.replace('BASE', BASE)), said('Board (review): CODE PASS at ' + MID), said('Astra blind review R4: CODE PASS at ' + OLD)] }, /still holds this PR: board VETO/, same);
+  }
+  expectPost(`an exact FIX FIRST on another commit binds only there, on ${args.verdict}`, args, { comments: [said('Astra blind review R1: FIX FIRST at ' + BASE), ...passes] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  expectPost(`a note under a comment is no hold, on ${args.verdict}`, args, { comments: [...passes, said('<!--\nmeta\n-->\nAll good here.')] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  // What may still stand there: a base or delta with no such word before it, also right after the pinned commit.
+  for (const line of ['Head: OLD\nBase: BASE', 'Head: `OLD`\n\nBase: `5308`', '3441/3441 checks and 1050 files passed, 1050 rows.', '3441/3441 passed.', 'Checks: 1234/5308 tests, 1050 files.', '53 added files.', '1050 added files, 5308 rows changed.', 'Checked `lint` and `battle.gd:1677-1683`: 1050 files, 5308 tests passed.', '1050 files.\n5308 tests passed.\nRead at `OLD9`.', '``a `tick` b`` and 1050 files.', '1050 files in `opus/issue-4361` for `PR #4364`.', 'Head: OLD\n1050 files.', '3441 of 3441 checks pass on the RTX 5080 in 36000 ms.', 'See `battle.gd:1677-1683,1802, 1822-1829` and `janitor.ps1:4017-4027`, line 3292.', 'New files: 53. A 6176-byte trail, 0.00015 off.', 'Checked 2026-12-23 for issue 4361, PR 4364 and wave2_4346_check.gd.', 'No blockers\n\n\n\n\n\nChecks pass.\n\nScope holds.\n\nDocs agree.\n\nTree BASE is clean, or 5308.', 'Delta from `5308f9d6`..`OLD9` is clean.', 'Seen at `OLD9`..., all fine.']) {
+    expectPost(`a pass and ${JSON.stringify(line)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + '\n\n' + line.replaceAll('OLD9', OLD.slice(0, 9)).replaceAll('OLD', OLD).replaceAll('BASE', BASE))] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  // R15: a commit of only letters or only digits counts on every top line, and "rebased" excuses nothing.
+  for (const id of ['deadbeef', '12345678', 'deadbee', '1234567', 'facade'.repeat(3), '65475867', '1'.repeat(40), 'd'.repeat(40)]) for (const line of ['Verified against ID.', 'The branch matches ID.', 'Live head: ID.', 'Read at ID.', 'Commit ID.', 'All checks ran for `ID`.', 'merge-tree is clean against ID, and All checks is green.', 'Rebased at ID.', 'Rebased onto ID.', 'Rebased onto main ID.', 'Rebased on ID.', 'Based onto ID.', 'Based at ID.',
+    'Remote head matches: base ID.', 'Verified against: merge base ID.', 'Live head: based on ID.', 'Delta from 5308f9d6..ID is clean.']) {
+    expectRefusal(`a pass and ${JSON.stringify(line.replace('ID', id.slice(0, 9)))}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + '\n\n' + line.replace('ID', id))] }, /Found: neon\./, same);
+  }
+  for (const line of ['Verified against 5308.', 'The live head cafe is fine.', 'I read commit cafe in full.', 'The branch matches cafe.', 'Read at 5308.', 'Rebased at 5308.', 'Rebased at ' + BASE + '.', 'Rebased onto `' + BASE + '`.', 'Delta from 5308f9d6..5308 is clean.', 'Delta from ' + BASE + '..cafe is clean.']) {
+    expectRefusal(`a pass and ${JSON.stringify(line.slice(0, 40))}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + '\n\n' + line)] }, /Found: neon\./, same);
+  }
+  for (const line of ['Base: ID.', 'Based on ID.', 'Merge base ID', 'Merge-base: `ID`.', 'Base: `ID`', 'Base ID', 'Merge base: ID', 'No blockers in the delta from ID..OLD9.', 'Delta from R1 `ID`..`OLD9` is clean.', 'Delta from ID...OLD, all good.', 'Delta from ID..\nOLD9 is clean.', 'No blockers.\n\nBase: ID\nMerge base: ID\n\nChecks pass.']) for (const id of [BASE, '5308f9d64', 'deadbeef', '12345678']) {
+    expectPost(`a pass and ${JSON.stringify(line.replace('ID', id.slice(0, 9)))}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + '\n\n' + line.replaceAll('ID', id).replace('OLD9', OLD.slice(0, 9)).replace('OLD', OLD))] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  // R15: only the Board's exact line lifts a Board hold. Any other Board pass leaves it standing.
+  for (const hold of ['NO MERGE', 'Board (review): FIX FIRST at ' + OLD, 'Board: VETO']) {
+    for (const pass of ['Board blind review R2: CODE PASS at OLD', 'Board (review): CODE PASS', 'Board (review): CODE PASS\n\nHead: OLD', 'Board (review): CODE PASS OLD', 'Board (review): CODE PASS on OLD', 'Board (review): CODE PASS (OLD)', 'Board (review): CODE PASS at head OLD', 'Board (review): CODE PASS at OLD (Refs #1)', 'Board (review): CODE PASS at OLD, base 5308f9d64', 'Board (review): CODE PASS for PR #1 at OLD',
+      '**Board (review): CODE PASS at OLD**', '# Board (review): CODE PASS at OLD', 'Board (review): CODE PASS at `OLD`', 'Board: CODE PASS at OLD', 'Board CODE PASS at OLD', 'board (review): code pass at OLD', 'Board (review): <code>CODE PASS</code> at OLD', 'The Board (review): CODE PASS at OLD', 'Board (review): PASS at OLD', 'Board (review): CODE PASS at ' + MID]) {
+      expectRefusal(`${JSON.stringify(hold.slice(0, 26))} and ${JSON.stringify(pass)}, on ${args.verdict}`, args, { comments: [...passes, said(hold), said(pass.replaceAll('OLD', OLD))] }, /still holds this PR: board /, same);
+    }
+    for (const tail of ['', '  ', '\r', '\n\nThe hold is settled.']) expectPost(`${JSON.stringify(hold.slice(0, 26))} and the exact Board pass${JSON.stringify(tail)}, on ${args.verdict}`, args, { comments: [...passes, said(hold), said('Board (review): CODE PASS at ' + OLD + tail)] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  // R15: CODE PASS set as code inside a bare first line is an example too.
+  for (const line of ['<code>CODE PASS</code> at OLD', '<kbd>CODE PASS</kbd> at OLD', '<pre>CODE PASS at OLD</pre>', '<tt>CODE</tt> PASS at OLD', 'CODE `PASS` at OLD', '`CODE PASS` at OLD', '<q>CODE PASS at OLD</q>']) {
+    expectRefusal(`a pass set as ${JSON.stringify(line)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: ' + line.replace('OLD', OLD))] }, /codex UNCLEAR/, same);
+  }
+  // R12: a line that says where the head is, or a range under a head label, names a second head. On a hold it binds there too.
+  for (const line of [...['Remote head matches ', 'PR head matches ', 'Live head matches ', 'Actual head is ', 'Verified against ', 'Reviewed with ', 'Rebase-delta review against ', 'Remote head matches main ', 'PR head is origin/main at ', 'Tested with ', 'Review onto ', 'Delta to '].map(words => words + 'OTHER.'),
+    // R13: no wording but base and delta sets a commit aside.
+    ...['Verified against OTHER, the diff is clean.', 'I verified the live PR head against OTHER, the diff is clean.', 'Reviewed against OTHER, the diff looks fine.', 'Verified against OTHER, the changed lines match.', 'Compared with OTHER, one file moved.', 'No drift from OTHER.', 'The patches match OTHER.', 'No blockers since OTHER.', 'Clean merge with OTHER.', 'Merge-tree against main OTHER is clean.', 'Tree OTHER.',
+      'Delta A..B is 5308f9d6..OTHER.', 'Remote head matches base OTHER.', 'PR head equals the merge base OTHER.'],
+    'Head: OLD..OTHER', 'Head: OLD...OTHER', 'Head: 5308f9d6..OTHER', 'Live head is OLD..OTHER', 'Delta reviewed: 5308f9d6..OTHER', 'Remote head matches\nOTHER', 'Verified against\nOTHER']) for (const gap of ['\n', '\n\n']) {
+    const put = other => gap + line.replaceAll('OLD', OLD).replaceAll('OTHER', other);
+    for (const other of [BASE, '5308f9d64']) expectRefusal(`a pass with ${JSON.stringify(gap + line)} (${other.length}), on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + put(other))] }, /Found: neon\./, same);
+    expectRefusal(`a hold elsewhere with ${JSON.stringify(gap + line)}, on ${args.verdict}`, args, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE + put(OLD)), said('Astra blind review R4: CODE PASS at ' + BASE)] }, /still holds this PR: codex FIX FIRST/, same);
+  }
+  for (const text of [' at OLD..OTHER', ' at OLD (delta OLD..OTHER)', ' at OLD\n\nActual head is cafe.', ' at OLD\n\nRemote head matches 5308.', ' at OLD\n\nThis PR stands at 5308 or at OLD.', ' at OLD\n\nPR head OTHER..OLD', ' at OLD\n\nPR head moved from OLD to 5308 after review.', ' at OLD\n\nNo blockers in OLD..5308.', ' at OLD (delta OTHER..OLD)', ' at OLD, merged with main OTHER', ' at OLD (delta from OLD + merge with main OTHER)']) {
+    expectRefusal(`a pass${JSON.stringify(text)}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS' + text.replaceAll('OLD', OLD).replaceAll('OTHER', BASE))] }, /Found: neon\.|codex UNCLEAR/, same);
+  }
+  // R12: speaking about a reviewer is not signing for them, and more ways to say no. A Board pass lifts them.
+  for (const text of ["Astra's review: VETO - do not merge", 'Astra\u2019s review: VETO - do not merge', "**Astra's blind review R2: FIX FIRST**", "Astra's R2: BLOCKED", 'DO NOT CARRY FORWARD', 'Board: DO NOT CARRY FORWARD', "Don't carry these forward", 'Reviews must not be carried', 'NO MERGE', 'Board: NO MERGE', 'No-merge, Astra', 'NO AUTO-MERGE', 'No carry forward']) {
+    expectRefusal(`the Board's "${text.slice(0, 40)}" outlives later passes, on ${args.verdict}`, args, { comments: [passes[0], said(text), passes[1], passes[0]] }, /still holds this PR: board /, same);
+    expectPost(`a Board pass lifts "${text.slice(0, 40)}", on ${args.verdict}`, args, { comments: [said(text), passes[1], passes[0], said('Board (review): CODE PASS at ' + OLD)] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  }
+  expectRefusal('a hold elsewhere that names this commit as its base, on ' + args.verdict, args, { comments: [...passes, said(strict + '\nBase: ' + OLD), said('Astra blind review R3: CODE PASS at ' + MID)] }, /still holds this PR: codex FIX FIRST/, same);
+  expectPost(`a hold on another commit, then a pass there, on ${args.verdict}`, args,
+    { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE + '\n\nNotes.'), said('Astra blind review R4: CODE PASS at ' + MID)] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  // The other commit is offered over several lines.
+  for (const between of ['\n\nor\n\n', '\nor\n', '\n\n/\n\n', '\n|\n', '\n\nvs\n\n', '\n\nvs. ', '\n\n**or**\n\n', '\n\n- or\n- ', '\n\nor\n\nmaybe\n\n', ' or\n\n', '\n\nor\n\n\n\n\n\n\n', '\n\n\n\n\n\n\nor\n\n', '\n\nor\nat ']) for (const other of ['5308f9d64 (new)', '5308', 'cafe']) {
+    expectRefusal(`a head, ${JSON.stringify(between)} and ${other}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS\nHead: ' + OLD + between + other)] }, /Found: neon\./, same);
+  }
+}
+// R6 on PR 4364: green when the proof starts and red just before the write. An ordinary merge leaves the check to GitHub, as before.
+for (const args of [carry, { ...merge, receipt }, { ...merge, verdict: 'APPROVE', receipt }]) {
+  expectRefusal('checks turn red after the first read, on ' + args.verdict, args, { comments: passes, greens: [true, 'failure'] }, /no longer green/, same);
+}
+expectRefusal('checks turn red at the last read of a merge', { ...merge, receipt }, { comments: passes, greens: [true, true, 'failure'] }, /no longer green/, same);
+expectPost('an ordinary merge with red checks waits at GitHub', merge, { green: false }, { merge: true, text: ['MERGE'] });
+{
+  // checkPasses reads the comments once for the proof. A hold posted after that read must still stop the write.
+  const live = {}, shim = makeShim({ comments: passes, live });
+  let reads = 0, error;
+  const late = (args, input) => { const out = shim(args, input); if (/\/comments$/.test(args.find(a => /^repos\//.test(a)) || '') && ++reads === 1) live.comments = [said('Astra R2: FIX FIRST at ' + OLD)]; return out; };
+  try { postVerdict(carry, late, same); } catch (e) { error = e; }
+  if (!/still holds/.test(error?.message) || shim.commentPosted()) { console.log('FAIL a hold posted during the proof did not stop the carry'); failed++; }
+  else console.log('PASS a hold posted during the proof stops the carry');
+}
+// R7 on PR 4364: something changes right after one call. "approved" says whether the approval was already out. No case may merge.
+const veto = { reviews: [{ id: 400, user: { login: 'rcbailey12' }, state: 'CHANGES_REQUESTED' }] };
+function race(name, args, call, change, approved, message, options) {
+  const live = {}, shim = makeShim({ comments: passes, live, ...options });
+  let error;
+  const run = (list, input) => { const out = shim(list, input); if (call(list)) Object.assign(live, change); return out; };
+  try { postVerdict(args, run, same); } catch (e) { error = e; }
+  // No stopped run may leave its approval live (R11): GitHub would count it over the Board's request for changes.
+  const live500 = shim.approved.some(review => review.state === 'APPROVED'), told = !approved || /The approval was dismissed\./.test(error?.message);
+  const ok = message.test(error?.message) && shim.approvalPosted() === approved && !live500 && told && !shim.commentPosted() && !shim.mergeInvoked();
+  if (!ok) { console.log(`FAIL ${name}: ${error?.message ?? 'did not throw'}`); failed++; } else console.log('PASS ' + name);
+}
+const reads = part => list => !list.includes('-X') && list.some(a => part.test(a)), approves = list => list.includes('-X') && list.some(a => /\/reviews$/.test(a));
+for (const verdict of ['MERGE', 'APPROVE']) {
+  const args = { ...merge, verdict, receipt };
+  race('a Board veto after the first reviews read, on ' + verdict, args, reads(/\/reviews$/), veto, false, /Board has requested changes/);
+  for (const [name, change, message] of [
+    // The veto is older than the approval this helper just posted, which must not hide it.
+    ['a Board veto', veto, /Board has requested changes/],
+    ['a FIX FIRST', { comments: [said('Astra blind review R3: FIX FIRST at ' + OLD)] }, /still holds this PR: codex FIX FIRST/],
+    ['a veto comment', { comments: [said('Board: VETO - do not merge')] }, /still holds this PR: board/],
+    ['a withdrawal', { comments: [said('**Astra R3: Withdrawing CODE PASS at ' + OLD + '**')] }, /still holds this PR: codex/],
+    ['a red check', { green: 'failure' }, /no longer green/],
+    ['a new main commit', { main: 'f'.repeat(40) }, /main changed during this check \(d{40} to f{40}/],
+    ['a failed main rerun at the same commit', { mainRuns: [mainRun('failure', 'completed', TIP)] }, /main is red \(failure at d{40}/],
+    ['a running main rerun', { mainRuns: [mainRun(null, 'in_progress', TIP)] }, /has not finished/],
+  ]) race(`${name} between the approval and auto-merge, on ${verdict}`, args, approves, change, true, new RegExp('^Approval posted, but .*Auto-merge was not requested.*' + message.source + '(?!.*Nothing was posted)'));
+}
+race('a Board veto during the proof of CARRY FORWARD', carry, reads(/\/comments$/), veto, false, /Board has requested changes/);
+expectRefusal('CARRY FORWARD under a Board veto', carry, { comments: passes, ...veto }, /Board has requested changes/, same);
+expectRefusal('a carried MERGE under a Board veto', { ...merge, receipt }, { comments: passes, ...veto }, /Board has requested changes/, same);
+expectPost('a FIX FIRST with no commit before the passes', carry, { comments: [said('Astra blind review R1: FIX FIRST'), said('Astra blind review R1: FIX FIRST at ' + OLD + '\n\nor 5308'), ...passes] }, { merge: false, text: [proof] }, same);
+expectPost('a veto that was lifted', carry, { comments: passes, reviews: [{ ...veto.reviews[0], state: 'DISMISSED' }] }, { merge: false, text: [proof] }, same);
+// R8 on PR 4364: a stopped run leaves its approval behind. That approval is newer than the veto and must not lift it.
+const byHelper = (state = 'APPROVED', id = 401, verdict = 'MERGE') => ({ id, user: { login: 'rcbailey12' }, state, body: `Board (review): ${verdict} at ${SHA}\n\nok` });
+const byHand = (state = 'APPROVED') => ({ id: 402, user: { login: 'rcbailey12' }, state, body: 'The Board lifts its hold.' });
+for (const args of [carry, { ...merge, receipt }, { ...merge, verdict: 'APPROVE', receipt }]) {
+  for (const [name, later] of [['an earlier helper approval', [byHelper()]], ['two earlier helper approvals', [byHelper(), byHelper('APPROVED', 402, 'APPROVE')]],
+    ['a dismissed helper approval', [byHelper('DISMISSED')]], ['a dismissed approval by hand', [byHand('DISMISSED')]], ['a plain comment', [{ ...byHand('COMMENTED') }]]]) {
+    expectRefusal(`a veto under ${name}, on ${args.verdict}`, args, { comments: passes, reviews: [...veto.reviews, ...later] }, /Board has requested changes/, same);
+  }
+  const lifted = { merge: args.verdict !== 'CARRY FORWARD', text: [proof] };
+  expectPost('a veto lifted by hand, on ' + args.verdict, args, { comments: passes, reviews: [...veto.reviews, byHelper(), byHand()] }, lifted, same);
+  expectPost('a veto that was dismissed under a helper approval, on ' + args.verdict, args, { comments: passes, reviews: [{ ...veto.reviews[0], state: 'DISMISSED' }, byHelper()] }, lifted, same);
+}
+run({ name: 'an ordinary MERGE sees a veto under an earlier helper approval', args: merge, shim: makeShim({ reviews: [...veto.reviews, byHelper()] }), approval: false, merge: false, comment: true, expect: /requested changes/ });
+for (const verdict of ['MERGE', 'APPROVE']) {
+  // The same PR, twice. The veto lands between the approval and auto-merge of the first run.
+  const live = {}, shim = makeShim({ comments: passes, live }), errors = [];
+  const run = (list, input) => { const out = shim(list, input); if (approves(list)) Object.assign(live, veto); return out; };
+  for (let i = 0; i < 2; i++) try { postVerdict({ ...merge, verdict, receipt }, run, same); } catch (e) { errors.push(e.message); }
+  const ok = errors.length === 2 && errors.every(m => /Board has requested changes/.test(m)) && shim.approved.length === 1 && !shim.mergeInvoked();
+  if (!ok) { console.log(`FAIL a retry after a late veto, on ${verdict}: ${errors.join(' | ')}`); failed++; } else console.log('PASS a retry after a late veto, on ' + verdict);
+}
+// R8 on PR 4364: main and the PR are read again before both writes, also without a receipt.
+for (const args of [{ ...merge, receipt }, { ...merge, verdict: 'APPROVE', receipt }, merge]) {
+  const on = `${args.verdict}${args.receipt ? ' with a receipt' : ''}`, late = '^Approval posted, but .*Auto-merge was not requested';
+  const pulls = { 'retargeted away from main': { base: { ref: 'other' } }, 'turned into a draft': { draft: true }, closed: { state: 'closed' }, 'pushed to': { head: { sha: 'f'.repeat(40), ref: 'opus/issue-4227', repo: { full_name: REPO } } } };
+  // The last read before each write is the PR itself, so change it right after the last main run read.
+  for (const [name, pull] of Object.entries(pulls)) for (const approved of [false, true]) {
+    let seen = 0;
+    race(`a PR ${name} at the last read ${approved ? 'before auto-merge' : 'before the approval'}, on ${on}`, args,
+      list => reads(/main_checks\.yml/)(list) && ++seen === (approved ? 3 : 2), { pull }, approved, new RegExp((approved ? late : '^') + '.*PR closed, retargeted'));
+  }
+  race(`a red main rerun at the same commit before the approval, on ${on}`, args, reads(/\/pulls\/\d+\/reviews$/), { mainRuns: [mainRun('failure', 'completed', TIP)] }, false, /^Not merging: main (?:is red|changed during this check.*main is red)/);
+  race(`a red main rerun at the same commit after the approval, on ${on}`, args, approves, { mainRuns: [mainRun('failure', 'completed', TIP)] }, true, new RegExp(late + '.*main is red'));
+  const red = [mainRun('failure')];
+  expectPost(`--repair-main with the same red main at every read, on ${on}`, { ...args, repairMain: true }, { comments: passes, mainRuns: red }, { merge: true, text: ['--repair-main): main is red'] }, same);
+  race(`another main failure during a repair, on ${on}`, { ...args, repairMain: true }, approves, { mainRuns: [{ ...red[0], id: 78 }] }, true, new RegExp(late + '.*run 78'), { mainRuns: red });
+}
+// R16: GitHub could land the PR with the older method the moment it is approved, so nothing may be approved then.
+for (const args of [{ ...merge, receipt }, { ...merge, verdict: 'APPROVE', receipt }, merge, { ...merge, verdict: 'APPROVE' }]) {
+  const on = `${args.verdict}${args.receipt ? ' with a receipt' : ''}`, reason = method => new RegExp(`^Not merging: auto-merge is already on with the method "${method}", not squash.*Nothing was posted`);
+  for (const merge_method of ['MERGE', 'REBASE', 'merge', 'rebase', undefined]) {
+    expectRefusal(`an auto-merge with ${merge_method} that is already on, on ${on}`, args, { comments: passes, autoMerge: { merge_method } }, reason(merge_method), same);
+    race(`an auto-merge with ${merge_method} at the last read before the approval, on ${on}`, args, reads(/\/pulls\/\d+\/reviews$/), { pull: { auto_merge: { merge_method } } }, false, reason(merge_method));
+  }
+  for (const merge_method of ['squash', 'SQUASH']) expectPost(`a squash auto-merge (${merge_method}) that is already on, on ${on}`, args, { comments: passes, autoMerge: { merge_method } }, { merge: true, text: [] }, same);
+}
+expectPost('a carried comment under another auto-merge', carry, { comments: passes, autoMerge: { merge_method: 'merge' } }, { merge: false, text: [proof] }, same);
+race('a carried comment on a PR retargeted during the proof', carry, reads(/\/comments$/), { pull: { base: { ref: 'other' } } }, false, /retargeted/);
+// R11 on PR 4364: the approval is taken back when anything stops the run after it, and a failure to do so is said.
+for (const args of [{ ...merge, receipt }, { ...merge, verdict: 'APPROVE', receipt }, merge, { ...merge, verdict: 'APPROVE' }]) {
+  const on = `${args.verdict}${args.receipt ? ' with a receipt' : ''}`;
+  const attempt = (options, live, change) => {
+    const shim = makeShim({ comments: passes, live, ...options });
+    let error, result;
+    try { result = postVerdict(args, (list, input) => { try { return shim(list, input); } finally { if (approves(list)) Object.assign(live, change); } }, same); } catch (e) { error = e.message; }
+    return { error, result, state: shim.approved[0]?.state, undo: shim.calls.filter(c => c.args.some(a => /\/reviews\/500\/dismissals$/.test(a))).length, undone: shim.calls.filter(c => c.args.some(a => /\/dismissals$/.test(a))).length, merged: shim.mergeInvoked() };
+  };
+  const expect = (name, got, ok) => { if (!ok) { console.log(`FAIL ${name}, on ${on}: ${JSON.stringify(got)}`); failed++; } else console.log(`PASS ${name}, on ${on}`); };
+  let got = attempt({}, {}, veto);
+  expect('a veto after the approval dismisses it', got, got.state === 'DISMISSED' && got.undo === 1 && !got.merged && /The approval was dismissed\. Reason: The Board has requested changes\.$/.test(got.error));
+  got = attempt({}, { dismissFails: true }, veto);
+  expect('a failed dismissal is reported', got, got.undo === 1 && !got.merged && /could NOT be dismissed, so dismiss it by hand \(HTTP 403\)\. Reason: The Board has requested changes/.test(got.error));
+  got = attempt({}, { dismissIgnored: true }, veto);
+  expect('an unconfirmed dismissal is reported', got, got.undo === 1 && !got.merged && /could NOT be dismissed.*did not confirm/.test(got.error));
+  got = attempt({ approvalState: 'COMMENTED' }, {}, {});
+  expect('an unconfirmed approval is taken back', got, got.undo === 1 && !got.merged && /did not confirm it at the reviewed commit/.test(got.error));
+  got = attempt({}, {}, { pull: { merged: true, state: 'closed' } });
+  expect('an approval that merged at once stays', got, got.undo === 0 && got.state === 'APPROVED' && /already merged/.test(got.result));
+  // R12: a merge request that fails after the approval.
+  const auto = { auto_merge: { merge_method: 'squash' } };
+  for (const [name, options, live, why] of [['a refused merge', {}, {}, /GitHub shows no merge and no new squash auto-merge\./], ['a refused merge under an older auto-merge', { autoMerge: auto.auto_merge }, {}, /no new squash auto-merge/],
+    ['a refused merge on a new head', {}, { onMerge: { pull: { ...auto, head: { sha: 'f'.repeat(40) } } } }, /no new squash auto-merge/], ['a refused merge beside a new merge-commit auto-merge', {}, { onMerge: { pull: { auto_merge: { merge_method: 'merge' } } } }, /no new squash auto-merge/],
+    ['a refused merge on a PR that was retargeted', {}, { onMerge: { pull: { ...auto, base: { ref: 'other' } } } }, /no new squash auto-merge/], ['a refused merge on a new draft', {}, { onMerge: { pull: { ...auto, draft: true } } }, /no new squash auto-merge/],
+    ['a failed merge on a PR that cannot be read', {}, { onMerge: { unreadable: true } }, /could not be read again/]]) {
+    got = attempt({ mergeOk: false, ...options }, live, {});
+    expect(name + ' takes the approval back', got, got.state === 'DISMISSED' && got.undo === 1 && /^Approval posted at a{40}, but squash auto-merge failed: merge refused\. .*The approval was dismissed\.$/.test(got.error) && why.test(got.error));
+  }
+  // R13: someone turns auto-merge on after the first read that follows the approval and before the last read of all.
+  for (const merge_method of ['squash', 'merge']) {
+    const live = {}, shim = makeShim({ comments: passes, live, mergeOk: false });
+    let posted = false, seen = 0, error;
+    try { postVerdict(args, (list, input) => { const out = shim(list, input); posted ||= approves(list); if (posted && reads(/\/pulls\/\d+$/)(list) && ++seen === 1) live.pull = { auto_merge: { merge_method } }; return out; }, same); } catch (e) { error = e.message; }
+    expect(`an auto-merge (${merge_method}) that was on before the request is not its result`, { error, seen }, seen === (merge_method === 'squash' ? 3 : 2) && shim.approved[0].state === 'DISMISSED' && (merge_method === 'squash' ? /no new squash auto-merge.*The approval was dismissed/ : /The approval was dismissed\. Reason: Not merging: auto-merge is already on with the method "merge"/).test(error));
+  }
+  // R13: GitHub may store the approval and lose the answer. Only the approval with this run's own tag is dismissed.
+  const other = byHelper('APPROVED', 499);
+  got = attempt({ reviews: [{ ...other, body: other.body + '\n\n<!-- review_verdict run 0 -->' }] }, { lost: 'after' }, {});
+  expect('an approval whose answer got lost is dismissed', got, got.state === 'DISMISSED' && got.undo === 1 && got.undone === 1 && !got.merged && /^The approval request failed: read timed out\. Auto-merge was not requested\. The approval was dismissed\.$/.test(got.error));
+  got = attempt({ reviews: [other] }, { lost: 'before' }, {});
+  expect('an approval that never arrived', got, got.undone === 0 && !got.merged && /request failed: read timed out.*GitHub shows no approval from this run\. Look at the PR once more/.test(got.error));
+  got = attempt({}, { lost: 'after' }, { reviewsUnreadable: true });
+  expect('a lost approval that cannot be looked up is reported', got, got.undone === 0 && !got.merged && /could NOT be dismissed, so dismiss it by hand \(HTTP 502\)/.test(got.error));
+  got = attempt({}, { lost: 'after', dismissFails: true }, {});
+  expect('a lost approval that stays is reported', got, got.undo === 1 && !got.merged && /could NOT be dismissed, so dismiss it by hand \(HTTP 403\)/.test(got.error));
+  {
+    const tags = [0, 1].map(() => { const shim = makeShim({ comments: passes }); postVerdict(args, shim, same); return /<!-- review_verdict run [0-9a-f-]{36} -->$/.exec(shim.approved[0].body)?.[0]; });
+    expect('each run tags its own approval', { tags }, tags[0] && tags[1] && tags[0] !== tags[1]);
+  }
+  got = attempt({ mergeOk: false }, { dismissFails: true }, {});
+  expect('a refused merge whose approval stays is reported', got, got.undo === 1 && /auto-merge failed: merge refused.*could NOT be dismissed, so dismiss it by hand \(HTTP 403\)/.test(got.error));
+  for (const [name, pull, words] of [['auto-merge on, in capitals', { auto_merge: { merge_method: 'SQUASH' } }, /with auto-merge on: merge refused/], ['merged', { merged: true, state: 'closed' }, /merged: merge refused/], ['auto-merge on', auto, /with auto-merge on: merge refused/]]) {
+    got = attempt({ mergeOk: false }, { onMerge: { pull } }, {});
+    expect('an error after GitHub took the request keeps the approval: ' + name, got, got.undo === 0 && got.state === 'APPROVED' && !got.error && words.test(got.result));
+  }
+  got = attempt({}, {}, {});
+  expect('a good approval stays', got, got.undo === 0 && got.state === 'APPROVED' && got.merged && !got.error);
+}
+// R9 on PR 4364: a formal veto stops an ordinary merge too, before the approval and between the approval and auto-merge.
+for (const verdict of ['MERGE', 'APPROVE']) for (const args of [{ ...merge, verdict }, { ...merge, verdict, reviewer: 'codex' }]) {
+  const on = `an ordinary ${verdict} from ${args.reviewer}`;
+  race('a Board veto after the first reviews read, on ' + on, args, reads(/\/reviews$/), veto, false, /^The Board has requested changes\. Nothing was posted/);
+  race('a Board veto between the approval and auto-merge, on ' + on, args, approves, veto, true, /^Approval posted, but .*Auto-merge was not requested.*Board has requested changes/);
+  const lifted = { merge: true, text: [verdict] };
+  expectPost('a veto lifted by hand, on ' + on, args, { reviews: [...veto.reviews, byHelper(), byHand()] }, lifted);
+  expectPost('a dismissed veto, on ' + on, args, { reviews: [{ ...veto.reviews[0], state: 'DISMISSED' }] }, lifted);
+}
+{
+  // Checks and review comments of an ordinary merge stay with GitHub and the Board, as before.
+  const live = {}, shim = makeShim({ live });
+  postVerdict(merge, (list, input) => { const out = shim(list, input); if (approves(list)) Object.assign(live, { green: 'failure', comments: [said('Astra R2: FIX FIRST')] }); return out; });
+  if (!shim.mergeInvoked()) { console.log('FAIL an ordinary merge changed'); failed++; } else console.log('PASS an ordinary merge asks for auto-merge as before');
+}
+// R9 on PR 4364: an opening veto is the Board's, so a pass from the reviewer it names does not lift it. A Board pass does.
+for (const args of [carry, { ...merge, receipt }]) {
+  for (const text of ['VETO - do not merge even if Astra approves', 'Do not merge even if Astra approves', '**VETO**: Astra and Neon passed this too early', 'Vetoed, whatever Codex says', "Don't merge before Astra looks again", 'Please do not auto-merge, Astra', '> _Do not merge_, Neon']) {
+    const later = [passes[1], passes[0]].map(c => said(c.body));
+    expectRefusal(`"${text}" outlives later passes, on ${args.verdict}`, args, { comments: [passes[0], said(text), passes[1], ...later] }, /still holds this PR: board /, same);
+    expectPost(`a Board pass lifts "${text}", on ${args.verdict}`, args, { comments: [said(text), ...later, said('Board (review): CODE PASS at ' + OLD)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  }
+}
+expectRefusal('main advanced during a carried comment on a draft', { ...merge, receipt }, { comments: passes, draft: true, mainTips: ['f'.repeat(40)] }, /Main moved to f{40}/, same);
+// R5 on PR 4364: a hold inside Markdown, or in another order or with a model version, was not read, so the pass before it carried.
+const held = 'FIX FIRST at ' + OLD;
+for (const args of [carry, { ...merge, receipt }]) {
+  for (const text of ['_Astra blind review R2: ' + held + '_', '**Astra blind review R2: ' + held + '**', '***Astra** blind review R2:* **FIX** FIRST at ' + OLD, '`Astra` blind review R2: ' + held,
+    '> _Astra blind review R2: ' + held + '_', '- __Astra__ blind review R2: ' + held, '### Astra blind review R2: ' + held, '<b>Astra</b> blind review R2: ' + held, '\n\nAstra blind review R2: ' + held,
+    'Astra 6.3 blind review R2: ' + held, '**Astra 6.3 blind review R2 | FIX FIRST | ' + OLD + '**', 'FIX FIRST | Astra 6.3 blind review R2 | `' + OLD + '`', 'Astra blind review R2: Fix first', 'Astra review R2: BLOCKING',
+    'Astra blind review R2 FIX FIRST',
+    // R6 on PR 4364: no "review" in the line, more words before the verdict, and a pass taken back.
+    '**Astra R2: FIX FIRST at ' + OLD + '**', 'Astra (Codex) blind review R2: FIX FIRST at ' + OLD, 'Astra (Codex, high) R2: FIX FIRST', 'R2 from Astra: fix-first', 'Astra 6.3 R2 on hold at ' + OLD, 'BLOCKED by Astra at ' + OLD,
+    'Astra R2: one blocker at ' + OLD, 'Neon agrees with Astra: FIX FIRST', 'Astra/Codex R2: FIX FIRST', 'Merged after Astra FIX FIRST was fixed at ' + OLD,
+    ...['withdrawn', 'Withdrawn', 'revoked', 'retracted', 'rescinded', 'no longer holds', 'is void', 'NOT', 'pending', 'dead', '?', '\u274c', 'if CI passes', 'was wrong'].flatMap(word => ['Astra blind review R2: CODE PASS ' + word + ' at ' + OLD, 'Astra blind review R2: CODE PASS at ' + OLD + ' ' + word]),
+    // R7 on PR 4364: other forms of the word, and marks or loose words around the pass.
+    '**Astra R3: Withdrawing CODE PASS at ' + OLD + '**', 'Astra R3: withdrawal of CODE PASS at ' + OLD, 'Astra R3: Retraction, CODE PASS at ' + OLD, 'Revoking the Astra pass at ' + OLD, 'Astra R3: Taking back CODE PASS at ' + OLD,
+    'Astra blind review R3: Withdrawing CODE PASS at ' + OLD, 'Astra blind review R3: ? CODE PASS at ' + OLD, 'Astra blind review R3: ! CODE PASS at ' + OLD, '? Astra blind review R3: CODE PASS at ' + OLD, 'Astra blind review R3: (CODE PASS) at ' + OLD,
+    'Astra blind review R3: "CODE PASS" at ' + OLD, 'Astra blind review R3: rejected at ' + OLD, 'Astra blind review R3: ',
+    ...[' and merge and merge', ' and', ', base', ' (delta)', ' (', ' at', ', at ' + OLD + ' and main', ' Refs', ' 1234', ', 5308', '...', ' - merged', ' (Refs #1) pending'].map(tail => 'Astra blind review R3: CODE PASS at ' + OLD + tail),
+    // R8 on PR 4364: a veto in plain words.
+    'Board: VETO - do not merge', '**Board: veto**', 'Board veto at ' + OLD, 'Vetoed by the Board', 'Board (review): VETO at ' + OLD, 'Board: do not merge', 'Board: don\u2019t merge this', "Board: don't merge this yet", 'Board: must not be merged',
+    'VETO - do not merge', '**Do not merge**', 'Astra: VETO', 'Neon: do not merge', 'Opus: DO NOT LAND', 'Astra R3: rejected at ' + OLD, 'Astra R3: not approved',
+    'Astra R2: CODE PASS withdrawn at ' + OLD, 'Astra 6.3 blind review R2: CODE PASS withdrawn', 'Astra blind review R2: not a CODE PASS at ' + OLD, 'Astra R2: no CODE PASS at ' + OLD, 'Astra blind review R2: ~~CODE PASS~~ at ' + OLD, 'Astra R2: <del>CODE PASS</del> at ' + OLD]) {
+    expectRefusal(`the hold "${text.replace(/\s+/g, ' ').slice(0, 48)}" on ${args.verdict}`, args, { comments: [...passes, said(text)] }, /still holds this PR: .*(?:codex|board|neon|claude) [A-Z]/, same);
+    // Neither may it stand in for the second pass.
+    expectRefusal(`only Neon and "${text.replace(/\s+/g, ' ').slice(0, 48)}" on ${args.verdict}`, args, { comments: [passes[0], said(text)] }, /still holds this PR|Found: neon\./, same);
+  }
+  // R6 on PR 4364: a short pin of only digits or only letters, before or after the full one.
+  for (const text of ['CODE PASS at 5308\nHead: ' + OLD, 'CODE PASS at cafe\nHead: ' + OLD, 'CODE PASS on 5308\nHead: ' + OLD, 'CODE PASS 5308\nHead: ' + OLD, 'CODE PASS (cafe)\nHead: ' + OLD, 'CODE PASS at `5308f9`\n\nHead: ' + OLD,
+    'CODE PASS\nHead: 5308\nHead: ' + OLD, 'CODE PASS\nHead: ' + OLD + '\nHead: cafe', 'CODE PASS\nHead: ' + OLD + '\nCommit 5308', 'CODE PASS at ' + OLD + '\n\nHead cafe', 'CODE PASS at ' + OLD + '\n\nCommit:\ncafe', 'CODE PASS at ' + OLD + ', head 5308', 'CODE PASS at ' + OLD + '\n\nNow at cafe',
+    // R7 on PR 4364: the pin runs over a line end.
+    'CODE PASS at\n5308\nHead: ' + OLD, 'CODE PASS on\ncafe\nCommit: ' + OLD, 'CODE PASS at ' + OLD + '\non 5308', 'CODE PASS\nat\n5308\nHead: ' + OLD, 'CODE PASS\n5308\nHead: ' + OLD, 'CODE PASS\n\ncafe\nHead: ' + OLD,
+    'CODE PASS at ' + OLD + '\nat\n\n`5308`', 'CODE PASS\nReviewed at\n> cafe\nHead: ' + OLD, 'CODE PASS at ' + OLD + '\n\nNow on 5308',
+    // R8 on PR 4364: a label line that names a second head after the first.
+    ...[' or 5308', ' or cafe', ' or 5308f9', ' / 5308', ', 5308', ' (5308)', ' | cafe', ' and 5308', ' or `5308`', '\nor 5308', ' or\n5308 (new)', ' or ' + BASE, ', maybe 5308 instead', ' not 5308'].map(tail => 'CODE PASS\nHead: ' + OLD + tail),
+    // R9 on PR 4364: a word before the label, and the second head after a blank line.
+    ...['PR head: ', 'Live head: ', 'Verified head: ', 'Reviewed head: ', 'PR #4364 head: ', '**PR head**: ', '- PR head = ', 'Commit: ', 'SHA: ', 'Head SHA: ', 'Reviewed commit SHA: ', 'Live head ', 'PR head is: ', 'Tip: '].flatMap(name =>
+      [' or 5308', ' or cafe', '\nor 5308', '\n\nor 5308', '\n\n\nor `cafe`', ' or\n\n5308', ', 5308'].map(tail => 'CODE PASS at ' + OLD + '\n' + name + OLD + tail)),
+    ...['\nor 5308', '\n\nor 5308', '\n\nor cafe', '\n\n\n\n\n\n\nor 5308', '\n\nor maybe 5308 (new)', '\n\nThis PR stands at ' + OLD + ' or 5308.', '\n\nor ' + OLD + '\n\nor 5308'].map(tail => 'CODE PASS at ' + OLD + tail),
+    'CODE PASS\n\nReviewed commit: ' + OLD + ' or 5308', 'CODE PASS\n\nReviewed ' + OLD + ' or cafe', 'CODE PASS at ' + OLD + '\n\nPinned head: ' + OLD + ' or 5308', 'CODE PASS\nHead: 5308 or ' + OLD, 'CODE PASS at ' + OLD + '\n\nNow at\n5308']) {
+    expectRefusal(`${JSON.stringify(text).slice(0, 60)} on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: ' + text)] }, /Found: neon\.|codex UNCLEAR/, same);
+  }
+  // Every shape of CODE PASS line that reviewers used on PRs 4300 to 4371.
+  for (const tail of [' at ' + OLD, ' at ' + OLD + '.', ' (head ' + OLD + ')', ' (commit ' + OLD + ')', ' (' + OLD + ')', ' ' + OLD, ' at commit ' + OLD, ' at head ' + OLD + ' (Refs #4296, Refs #4255)', ' (head ' + OLD + ', Issue #4311, Refs #4255)',
+    ' (head ' + OLD + ', base ' + BASE + ')', ' at ' + OLD + ' (Refs #4332).', '\n\nHead: ' + OLD, ' at commit ' + OLD + ' (delta from ' + OLD + ').',
+    // The other commits have their role spelled out.
+    ' at ' + OLD + ' (delta from R4 `b6d5fd99`).', ' (head ' + OLD + ', delta from 2bd3e869c, base `origin/main` `c40e8d865`)', '\nHead: ' + OLD + ' (delta from R2, Refs #1)', '\nReviewed commit: ' + OLD + '\nBase: `' + BASE + '`',
+    ' at ' + OLD + '\n\n3441/3441 cases and 1050 files passed.\n\nNo blockers in the delta from 5308f9dd3..' + OLD.slice(0, 9) + '. Clean trial merge with main.\n\nMerge base 7acceb4cc.', ' at ' + OLD + '\n\n- fx.gd:1095-1151 and 0.5308 are fine\n- 2048 checks, 40000 ms\n- git merge-tree against main is clean', ' at ' + OLD + ' (delta from R1, Refs #4361).', ' ( ' + OLD + ' )', ' at ' + OLD + '. Refs #1, Refs #2', ' at ' + OLD + '\nChecked on 2026-12-23.', ' on ' + OLD, '\n\nHead: ' + OLD + ' (Refs #4361, PR 4364), checked 2026-12-23.', '\n\nHead: ' + OLD + ' (' + OLD.slice(0, 9) + ')',
+    // Older commits by their round, and any commit below the top lines.
+    ' at ' + OLD + '\n\nNo blockers since R2. Clean merge with main.\n\nChecks passed.\n\nRefs #1.\n\nMerge-tree against main 7231b8e51 is clean. Compared with 5308f9dd3.',
+    '\n\nHead: `' + OLD + '`, confirmed twice via GitHub API and `git ls-remote origin refs/heads/opus/issue-4361`. Refs #4361', '\n\nHead: ' + OLD + '\nor so it was at the start: 12 files',
+    ...['PR head: ', 'Live head: ', 'Verified head: ', 'SHA: ', 'Commit: '].map(name => ' at ' + OLD + '\n' + name + OLD + ' (Refs #4361)\n\nAlso new tests, and #4361 or PR 4364.'), ' at ' + OLD + '\n\nOr so I read it. Clean merge on main.', '\nHead: ' + OLD + '\n\nor\n\n' + OLD + '\n\nI read the tools and main merges clean.', ' at ' + OLD + '\n\nReviewed on 2026-12-23.', ' at ' + OLD + '\nBase: 5308', ' for PR #4364 at ' + OLD]) {
+    expectPost(`the header "CODE PASS${tail.replace(/\s+/g, ' ').slice(0, 40)}" on ${args.verdict}`, args, { comments: [passes[0], said('**Astra blind review R2: CODE PASS**' + tail)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  }
+  // R5 on PR 4364: the second head on the line under its label, or cut to fewer than 7 digits.
+  for (const end of ['\n\nHead:\n5308f9dd3', '\nHead: 5308f9', '\n\n\n\n\nHead:\n\n5308f9dd3', '\n\nCommit:\n`5308f9`', '\n\n**Head**\n- _5308_', '\nHead: beef', '\n\nNow at\n5308f9dd3', '\n\nThe PR is now at 5308f9.', ', 5308f9', '\n\nHead:\n' + BASE]) {
+    expectRefusal(`a pass with ${JSON.stringify(end).slice(0, 40)} after its head on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + end)] }, /Found: neon\.|codex UNCLEAR/, same);
+  }
+  // What reviewers write beside a good pin still counts.
+  for (const end of ['\nBase: ' + BASE, '\nBase: 5308f9', '\n\nMerge base 5308f9dd3.', '\nRefs #4361. 1050 files, 53 added files.', '\n\nHead:\n' + OLD, '\nHead: ' + OLD.slice(0, 6), '\n\nThe change has 1050 rows.', '\n\nReviewed 1050 files.']) {
+    expectPost(`a pass with ${JSON.stringify(end).slice(0, 40)} on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + end)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  }
+}
+expectPost('a later pass lifts a hold with a model version', carry, { comments: [said('Astra 6.3 blind review R1: ' + held), ...passes] }, { merge: false, text: [proof] }, same);
+expectRefusal('a pass with a model version is not the documented header', carry, { comments: [passes[0], said('Astra 6.3 blind review R2: CODE PASS at ' + OLD)] }, /codex UNCLEAR CODE PASS/, same);
+expectPost('notes with a reviewer or a hold word but not both', carry, { comments: [...passes, said('Merged with CODE PASS from Astra and Neon, no blockers'), said('The Board found no veto, no blockers'), said('No merge conflicts, no merge-tree problems'), said('Artoo asks: is it a good time to merge?'), said('The opus/issue-4361 branch and board.gd are ready')] }, { merge: false, text: [proof] }, same);
+{
+  const start = Date.now();
+  verdictsAt([said('Astra blind review R2: CODE PASS ' + '1234 '.repeat(5000) + 'x')]);
+  if (Date.now() - start > 2000) { console.log('FAIL a long verdict line is slow'); failed++; } else console.log('PASS a long verdict line is quick');
+  const long = '`<!--'.repeat(12000);
+  expectRefusal('a pass above a very long line pins nothing', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + '\n' + long)] }, /Found: neon\./, same);
+  expectRefusal('a hold above a very long line holds', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE + '\n' + long), said('Astra blind review R4: CODE PASS at ' + MID)] }, /still holds this PR: codex FIX FIRST/, same);
+}
+// Whatever a receipt file holds, supplying one means it has to be a proof (R1 on PR 4364: null once merged unreviewed code).
+for (const verdict of ['CARRY FORWARD', 'MERGE', 'APPROVE']) for (const bad of [null, false, 0, '', 'EQUIVALENT', [], {}, { ...receipt, old: undefined }, { ...receipt, base: [BASE] }]) {
+  expectRefusal(verdict + ' refuses the receipt ' + JSON.stringify(bad), { ...carry, verdict, receipt: bad }, { comments: passes }, /new blind review/, same);
+}
+{
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'verdict-')), 'null.json');
+  fs.writeFileSync(file, 'null');
+  // No gh on the PATH, so this can never reach GitHub.
+  const r = spawnSync(process.execPath, [path.join(__dirname, '../../../tools/pc/review_verdict.js'), '1', SHA, 'board', 'MERGE', 'no-ryan-signoff', file, '--carry-forward', file],
+    { encoding: 'utf8', windowsHide: true, env: { PATH: '', Path: '', SystemRoot: process.env.SystemRoot || '' } });
+  fs.rmSync(path.dirname(file), { recursive: true });
+  if (r.status !== 1 || !/not an EQUIVALENT rebase_equiv/.test(r.stderr)) { console.log('FAIL the command line took a null receipt: ' + r.stdout + r.stderr); failed++; }
+  else console.log('PASS the command line refuses a null receipt');
+}
+expectPost('a work branch with a named author carries', { ...carry, authorFamily: ['DeepSeek'] }, { ref: 'work/issue-1-deepseek', comments: passes }, { merge: false, text: [proof] }, same);
+expectRefusal('--author-family without a receipt', { ...merge, authorFamily: ['neon'] }, {}, /only goes with/);
+for (const [text, want] of [
+  // Headers reviewers really used on PRs 4342 to 4363.
+  ['Astra blind review R5: CODE PASS at ' + OLD, OLD],
+  ['Neon blind review R1: CODE PASS (head `' + OLD + '`)', OLD],
+  ['**Opus blind review R2: FIX FIRST**, pinned to `' + OLD + '`', null],
+  ['Opus blind review R6: CODE PASS\n\nHead: `' + OLD + '` (based on `origin/main` `9fab80a49`).', null],
+  ['Opus blind review R6: CODE PASS\n\nPinned head: `' + OLD + '` (rebased onto `origin/main` `9fab80a49`).', null],
+  ['Opus blind review R4: FIX FIRST\n\nReviewed head: `' + OLD + '` (base `ce614ca25`).', null],
+  ['Opus blind review R1: FIX FIRST\n\nHead verified twice by API and `git ls-remote`: `' + OLD + '`.', null],
+  ['Astra blind review R1: FIX FIRST\nReviewed ' + OLD + '. Refs #1', null],
+  ['Astra blind review R1: CODE PASS (base ' + BASE + ', head ' + OLD + ')', OLD],
+  ['Opus blind review R6: CODE PASS\n\nHead: `' + OLD + '`\n\nBase: `9fab80a49`\n\nI read the feedback.', OLD],
+  ['Opus blind review R6: CODE PASS\n\nHead: `' + OLD + '`, read twice.\n\nBase: `9fab80a49`', null],
+  ['_Astra blind review R2: CODE PASS at ' + OLD + '_\n\nRefs #1. Clean merge against main. All checks passed.', OLD],
+  ['_Astra blind review R2: CODE PASS at ' + OLD + '_\n\nRefs #1. Clean merge against main. See job 157811427302.', null],
+  ['_Astra blind review R2: CODE PASS at ' + OLD + '_\n\nRefs #1. Clean merge against 9fab80a49.', null],
+  ['Astra blind review R2: CODE PASS at ' + OLD + '\n\nNo blockers in ce135890c..' + OLD.slice(0, 9) + '.', null],
+  ['Astra blind review R2: CODE PASS at ' + OLD + '\nHead: ' + OLD.slice(0, 9), OLD],
+  // Not a pin.
+  ['Opus blind review R6: CODE PASS\n\nPinned head: `' + OLD + '` (rebased onto `origin/main` `9fab80a49`). Rebase-delta review against `f735d188c`.', null],
+  // R4 on PR 4364: Markdown around the second head, or only the start of it.
+  ...['_', '*', '**', '__', '`', '***', '_`', '~~', '"', '<b>', 'x', '('].flatMap(mark => ['Base: main, Head: ', 'Head: ', 'Now at ', 'Commit '].flatMap(label => [BASE, '123456789', 'abcdef1', '1234567'].flatMap(id => ['\n', '\n\n']
+    .filter(gap => gap === '\n' || mark !== 'x' || id === BASE).map(gap => ['Astra blind review R3: CODE PASS at ' + OLD + gap + label + mark + id + mark, null])))),
+  ...['Note 1234567', '1234567', 'Then _1234567_', 'x' + BASE, BASE + 'x', BASE + OLD].map(line => ['Astra blind review R3: CODE PASS at ' + OLD + '\n' + line, null]),
+  ...['Seen at head **1234567**.', 'The PR is now at 1234567.', 'I pinned to 1234567.', 'Line ' + BASE].map(line => ['Astra blind review R3: CODE PASS at ' + OLD + '\n\n' + line, null]),
+  ['Astra blind review R3: CODE PASS at ' + OLD + ', 1234567', null],
+  ['Astra blind review R3: CODE PASS at ' + OLD + OLD, null],
+  ['Opus blind review R6: CODE PASS\n\nHead: `' + OLD + '`, now `9fab80a49`.', null],
+  ['Astra blind review R1: CODE PASS at 1234567\nBase ' + OLD, null],
+  ['Astra blind review R1: CODE PASS at 1234567\nHead: ' + OLD, null],
+  ['Astra blind review R1: CODE PASS\n\nHead:\n`' + OLD + '`', null],
+  ['Astra blind review R1: CODE PASS\n\nHead:\n' + OLD + ' -> ' + BASE, null],
+  ['Astra blind review R1: CODE PASS\nHead: 1234567\nHead: ' + OLD, null],
+  ['Astra blind review R1: CODE PASS\nHead and base: ' + OLD, null],
+  ['Astra blind review R1: CODE PASS, base ' + OLD, null],
+  ['Astra blind review R1: CODE PASS, based at ' + OLD, null],
+  ['Astra blind review R1: CODE PASS at ' + BASE + ', then at ' + OLD, null],
+  ['Astra blind review R1: CODE PASS\n\nRebased from ' + OLD, null],
+  // R2 on PR 4364: a second commit on any line under the verdict.
+  ...['Head moved from ' + OLD + ' to ' + BASE, 'Head: ' + OLD + ' -> ' + BASE, 'Head: `' + OLD + '` => `' + BASE + '`', 'Head: ' + OLD + ' \u2192 ' + BASE,
+    'Head: ' + OLD + ' -> 1234567', 'Head moved to ' + OLD, 'Head: ' + OLD + '\nHead: ' + BASE, 'Head: ' + OLD + '\nNew head: 1234567', 'Head: ' + OLD + ' then ' + BASE,
+    'Reviewed ' + OLD + '\nNow at ' + BASE, 'Head rebased from ' + OLD + ' to ' + BASE]
+    .flatMap(line => [['Astra blind review R1: CODE PASS\n\n' + line, null], ['Astra blind review R1: CODE PASS at ' + OLD + '\n' + line, null]]),
+  // R3 on PR 4364: the base rule must not reach over a comma to another head.
+  ...['Base: main, Head: ', 'Base main; head ', 'Base: main Head: ', 'Base: `main`. Head: ', 'Based on main, now at ', 'Rebased onto main, head ', 'Base (main) commit ', 'Base head: ']
+    .map(line => ['Astra blind review R3: CODE PASS at ' + OLD + '\n' + line + BASE, null]),
+  ...['Base: ', 'Based on ', 'Merge base ', 'Merge-base: '].map(line => ['Astra blind review R3: CODE PASS at ' + OLD + '\n' + line + BASE, OLD]),
+  ...['Base: `origin/main` `', 'Base: main at ', 'Based on main ', 'Delta from ', 'Base commit: ', 'Base is ', 'Rebased on ', '- Base: ', '> Base: ', '* Base: ', '**Base:** ', '    Base: '].map(line => ['Astra blind review R3: CODE PASS at ' + OLD + '\n' + line + BASE, null]),
+  ...['rebased on ', 'based on ', 're-based on ', 'base '].map(words => ['Astra blind review R3: CODE PASS ' + words + OLD, null]),
+  ['Astra blind review R3: CODE PASS\nBase: main, Head: ' + OLD, null],
+  ['Astra blind review R1: CODE PASS at ' + OLD + '\nHead: ' + OLD, OLD],
+  ['Opus blind review R5: CODE PASS\n\nHead: `' + OLD + '`. Base: `' + BASE + '`.', null],
+  ['Opus blind review R5: CODE PASS\n\nHead: `' + OLD + '` (checked by REST). Base: `' + BASE + '`.', null],
+]) {
+  const got = pinnedSha(text.split('\n'));
+  if (got !== want) { console.log('FAIL pinned ' + got + ' from: ' + text); failed++; } else console.log('PASS pin: ' + text.replace(/\s+/g, ' ').slice(0, 90));
+}
+expectRefusal('a receipt does not unlock a red main', { ...merge, receipt }, { comments: passes, mainRuns: [mainRun('failure')] }, /main is red/, same);
+{
+  const got = [...verdictsAt([...passes, said('Neon (review): PASS at ' + OLD), said('Board (review): MERGE at ' + OLD), said('Codex note ' + OLD)], OLD)];
+  const want = JSON.stringify([['neon', 'CODE PASS'], ['codex', 'CODE PASS']]);
+  if (JSON.stringify(got) !== want) { console.log('FAIL a picture PASS replaced a CODE PASS: ' + JSON.stringify(got)); failed++; }
+  else console.log('PASS a picture PASS or merge verdict leaves the CODE PASS in place');
+}
+
+if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }
+console.log('PASS: only MERGE and APPROVE invoke `gh pr merge --auto --squash`; PASS, CODE PASS, FIX FIRST and BLOCKING stay comment-only; R594 red-main lock and carry-forward fail closed');
+
+module.exports = { inputGlobs: ['tools/pc/review_verdict.js', '.github/workflows/main_checks.yml', 'tools/ci/pr_preflight.js', 'tools/ci/rebase_equiv.js', 'tools/ci/pre_push_lint.js', 'tools/pc/facts.json', 'contrib/opus/tools/review_verdict_tests.js'] };

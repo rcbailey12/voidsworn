@@ -205,18 +205,41 @@ uniform vec4 hull_back : source_color = vec4(0.0);
 varying vec4 hull_color_v;
 varying vec3 hull_tp_pos;
 varying vec3 hull_tp_w;
+// Issue 4396 (Refs 4366). hull_packed: roughness, metal and AO share one texture, so one read serves all three. hull_hybrid: the
+// faction's micro-materials (render/look_hull_surface.gd hybrid), one array layer per vertex, named by COLOR_0 alpha.
+uniform bool hull_packed = false;
+uniform bool hull_hybrid = false;
+uniform sampler2DArray micro_a : filter_linear_mipmap_anisotropic, repeat_enable;   // linear: rgb = tint / 2, a = 0.5 + roughness delta * 2
+uniform sampler2DArray micro_n : filter_linear_mipmap_anisotropic, repeat_enable;   // rg = tangent normal, b = cavity
+varying flat float hull_slot;   // layer 0 to 4; 7 is the legacy grain
+varying vec3 hull_tp_n;   // the part's own normal, tangent and binormal: the frame its maps and its tiles share
+varying vec3 hull_tp_t;
+varying vec3 hull_tp_b;
 """ + SURFACE.SURFACE_GLSL + """
 vec4 hull_triplanar(sampler2D s, vec3 w, vec3 p) {
 	return texture(s, p.xy) * w.z + texture(s, p.xz) * w.y + texture(s, p.zy * vec2(-1.0, 1.0)) * w.x;
 }
+vec2 hull_slope(vec2 c) {
+	vec2 m = c * 2.0 - vec2(1.0);
+	return m / sqrt(max(1.0 - dot(m, m), 0.04));
+}
+vec3 hull_unit(vec3 v) { return v / max(length(v), 1e-6); }   // a mesh without tangents stays at zero, never NaN
 void vertex() {
 	UV = UV * hull_uv_scale.xy + hull_uv_offset.xy; hull_color_v = COLOR;
 	vec3 detail_normal = NORMAL;
 	vec3 detail_pos = VERTEX;
+	hull_tp_t = TANGENT;   // read, never written (render/look_hull_surface.gd)
+	hull_tp_b = BINORMAL;
 	if (wreck_part_space) {
 		detail_normal = normalize(wreck_normal_to_part * NORMAL);
+		if (dot(NORMAL, NORMAL) < 1e-8) { detail_normal = vec3(0.0, 1.0, 0.0); }   // a collapsed vertex has none to turn
 		detail_pos = (wreck_to_part * vec4(VERTEX, 1.0)).xyz;
+		hull_tp_t = hull_unit(wreck_normal_to_part * TANGENT);
+		hull_tp_b = hull_unit(wreck_normal_to_part * BINORMAL);
 	}
+	hull_tp_n = detail_normal;
+	hull_slot = 7.0;
+	if (hull_hybrid) { hull_slot = floor(COLOR.a * 255.0 / 32.0); }
 	hull_tp_w = pow(abs(detail_normal), vec3(hull_detail_sharpness));
 	hull_tp_w /= max(dot(hull_tp_w, vec3(1.0)), 0.0001);
 	hull_tp_pos = detail_pos * hull_detail_scale * vec3(1.0, -1.0, 1.0);
@@ -224,21 +247,90 @@ void vertex() {
 void fragment() {
 	ALBEDO = hull_albedo.rgb * texture(hull_color, UV).rgb;
 	if (hull_vertex_color) { ALBEDO *= hull_color_v.rgb; }
-	ROUGHNESS = hull_roughness * dot(texture(hull_rough, UV), hull_rough_channel);
-	METALLIC = hull_metallic * dot(texture(hull_metal, UV), hull_metal_channel);
-	AO = dot(texture(hull_ao, UV), hull_ao_channel);
 	if (hull_has_orm) { vec3 orm = texture(hull_orm, UV).rgb; AO = orm.r; ROUGHNESS = orm.g; METALLIC = orm.b; }
+	else if (hull_packed) {
+		vec4 o = texture(hull_rough, UV);
+		ROUGHNESS = hull_roughness * dot(o, hull_rough_channel);
+		METALLIC = hull_metallic * dot(o, hull_metal_channel);
+		AO = dot(o, hull_ao_channel);
+	} else {
+		ROUGHNESS = hull_roughness * dot(texture(hull_rough, UV), hull_rough_channel);
+		METALLIC = hull_metallic * dot(texture(hull_metal, UV), hull_metal_channel);
+		AO = dot(texture(hull_ao, UV), hull_ao_channel);
+	}
 	SPECULAR = hull_specular;
 	AO_LIGHT_AFFECT = hull_ao_light;
 	RIM = hull_rim; RIM_TINT = hull_rim_tint;
 	if (hull_has_normal) { NORMAL_MAP = texture(hull_normal, UV).rgb; NORMAL_MAP_DEPTH = hull_normal_scale; }
 	float hull_dev = 0.0;
-	if (hull_detail) {
+	if (hull_hybrid && hull_slot < 7.0) {
+		// Each plane's tile normal becomes a slope of the part's own surface, so the three add up whatever way the face looks,
+		// and a wreck or a popped plate reads the same. A slope has no size: never multiply it by hull_detail_scale. textureGrad,
+		// because which planes are skipped changes from pixel to pixel.
+		vec3 p = hull_tp_pos;
+		// Under 0.02 a plane is not read. When none is over it (a very sharp blend on a corner, or no normal at all) the largest
+		// counts as 1 and the others keep their share of it, so there is always a tile and never a division by zero.
+		vec3 w = hull_tp_w;
+		float most = max(w.x, max(w.y, w.z));
+		if (!(most > 0.02)) {
+			w = vec3(0.0, 1.0, 0.0);
+			if (most > 0.0) { w = hull_tp_w / most; }
+		}
+		vec3 dx = dFdx(p);
+		vec3 dy = dFdy(p);
+		vec4 a = vec4(0.0);
+		vec3 g = vec3(0.0);
+		float cav = 0.0;
+		float sum = 0.0;
+		if (w.z > 0.02) {
+			vec3 q = vec3(p.xy, hull_slot);
+			vec4 n = textureGrad(micro_n, q, dx.xy, dy.xy);
+			vec2 s = hull_slope(n.rg);
+			a += w.z * textureGrad(micro_a, q, dx.xy, dy.xy);
+			g += w.z * vec3(-s.x, -s.y, 0.0);
+			cav += w.z * n.b;
+			sum += w.z;
+		}
+		if (w.y > 0.02) {
+			vec3 q = vec3(p.xz, hull_slot);
+			vec4 n = textureGrad(micro_n, q, dx.xz, dy.xz);
+			vec2 s = hull_slope(n.rg);
+			a += w.y * textureGrad(micro_a, q, dx.xz, dy.xz);
+			g += w.y * vec3(-s.x, 0.0, s.y);
+			cav += w.y * n.b;
+			sum += w.y;
+		}
+		if (w.x > 0.02) {
+			vec2 flip = vec2(-1.0, 1.0);
+			vec3 q = vec3(p.zy * flip, hull_slot);
+			vec4 n = textureGrad(micro_n, q, dx.zy * flip, dy.zy * flip);
+			vec2 s = hull_slope(n.rg);
+			a += w.x * textureGrad(micro_a, q, dx.zy * flip, dy.zy * flip);
+			g += w.x * vec3(0.0, -s.y, s.x);
+			cav += w.x * n.b;
+			sum += w.x;
+		}
+		a /= sum;
+		g /= sum;
+		cav /= sum;
+		vec3 N = vec3(0.0, 1.0, 0.0);
+		if (dot(hull_tp_n, hull_tp_n) > 1e-8) { N = normalize(hull_tp_n); }   // opposed vertex normals meet at zero
+		g -= N * dot(N, g);
+		vec2 baked = vec2(0.0);
+		if (hull_has_normal) { baked = hull_slope(NORMAL_MAP.xy) * hull_normal_scale; }
+		vec2 sl = baked - vec2(dot(g, hull_tp_t), dot(g, hull_tp_b));
+		NORMAL_MAP = vec3(sl, 1.0) / sqrt(1.0 + dot(sl, sl)) * 0.5 + vec3(0.5);
+		NORMAL_MAP_DEPTH = 1.0;
+		ALBEDO *= a.rgb * 2.0;
+		ROUGHNESS = clamp(ROUGHNESS + (a.a - 0.5) * 0.5, 0.08, 0.98);
+		AO *= cav;
+	} else if (hull_detail) {
 		vec4 dt = hull_triplanar(hull_detail_albedo, hull_tp_w, hull_tp_pos);
 		vec3 dn = hull_triplanar(hull_detail_normal, hull_tp_w, hull_tp_pos).rgb;
 		ALBEDO = mix(ALBEDO, ALBEDO * dt.rgb, dt.a);
 		NORMAL_MAP = mix(hull_has_normal ? NORMAL_MAP : vec3(0.5, 0.5, 1.0), dn, dt.a);
 		NORMAL_MAP_DEPTH = hull_normal_scale;
+		if (hull_hybrid) { NORMAL_MAP_DEPTH /= max(1.0 - dt.a, 0.2); }   // a legacy face on a hybrid hull: put back the lift hybrid_params took off
 		hull_dev = hull_grain_dev(dt.rgb);
 	}
 	float hull_coat_here = hull_coat;
@@ -899,7 +991,8 @@ float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
 // Run 8: only a little darker (r7's 0.45 drew a dark band, and with the plate's dark top a double black outline).
 fx_surface_tone *= 1.0 - 0.15 * fx_lip;
 // Run 3: matte, not glossy (a glossy lip caught the sun as a white bar, Neon look r2).
-ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
+// Issue 4391: broken glass is never matte, so a Glasswright lip keeps its own gloss (its branch below frosts it).
+if (fx_v2 != 4) { ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip); }
 // Issue 2966 r12 (Neon look r11, FIX FIRST 1: wet-mercury smears and an aliased white triangle on the bevel, apron
 // and deck box round a breach). fx_breach buckles the plating out to 1.4 R and gives it fast-turning normals, while
 // only a heavy wound's bowl lip went matte: the soot round a plain hole kept the hull's own gloss and metal, so its
@@ -918,6 +1011,18 @@ if (fx_v2 == 0) {
 	METALLIC *= 1.0 - 0.72 * fx_lip_char;
 	CLEARCOAT *= 1.0 - max(fx_soot, fx_buckle * 0.75);
 	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_lip_char));
+} else if (fx_v2 == 1) {
+	// Issue 4391 (Playtest 8 note 008): the Directorate leaves no soot, so the shared matte below only bleached its navy
+	// plate to chalky grey out to 1.6 R. Its bent plate stays metal with a satin sheen, and the torn collar darkens to
+	// cool heat-blistered gunmetal instead.
+	float fx_mer_lip = smoothstep(0.32, 1.0, fx_soot);
+	float fx_mer_bend = clamp(fx_buckle * (1.0 - fx_mer_lip * 0.5), 0.0, 1.0);
+	fx_surface_tone *= 1.0 - 0.52 * fx_mer_lip;
+	ROUGHNESS = mix(ROUGHNESS, clamp(max(ROUGHNESS, 0.36), 0.36, 0.56), max(fx_mer_lip, fx_mer_bend * 0.65));
+	METALLIC = mix(METALLIC, max(METALLIC, 0.58), fx_mer_bend * 0.45);
+	METALLIC *= 1.0 - 0.18 * fx_mer_lip;
+	CLEARCOAT *= 1.0 - 0.65 * fx_mer_lip;
+	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_mer_lip));
 } else if (fx_v2 == 4) {
 	// Issue 4048 (Ryan, Dec 16 2026: the wounds "dont even look like it's related to the ship"): glass does not char.
 	// Round a Glasswright hole the plating keeps its gloss, clearcoat and stained-glass light up to the broken lip.
@@ -931,8 +1036,14 @@ if (fx_v2 == 0) {
 	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_frost));
 } else {
 	float fx_matte = max(fx_soot, fx_buckle * 0.75);
-	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte));
-	METALLIC *= 1.0 - 0.6 * fx_matte;
+	// Issue 4391: the heavy matte belongs to soot. Hullbreaker and older wounds (soot 1) are unchanged; the Chorus and
+	// Eclipse (soot 0) keep their finish on the bent plate and only get a tight dark satin edge at the break.
+	float fx_soot_k = clamp(fx_v2_soot, 0.0, 1.0);
+	float fx_clean_lip = smoothstep(0.55, 1.0, fx_soot) * (1.0 - fx_soot_k);
+	fx_surface_tone *= 1.0 - 0.38 * fx_clean_lip;
+	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte) * fx_soot_k);
+	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.52), fx_clean_lip);
+	METALLIC *= 1.0 - (0.6 * fx_matte * fx_soot_k + 0.15 * fx_clean_lip);
 	CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away
 	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), fx_buckle);
 }
@@ -1004,7 +1115,9 @@ if (fx_scorch_count > 0) {
 	vec3 fx_tm_col = fx_tm_t < 0.5
 		? mix(vec3(0.20, 0.16, 0.10), vec3(0.16, 0.10, 0.17), fx_tm_t * 2.0)
 		: mix(vec3(0.16, 0.10, 0.17), vec3(0.10, 0.13, 0.19), (fx_tm_t - 0.5) * 2.0);
-	float fx_tm_m = fx_tm_in * fx_sw * clamp(METALLIC, 0.0, 1.0);
+	// Issue 4391: a Directorate wound leaves no soot, but its bare metal still tempers with the heat.
+	float fx_tm_w = fx_v2 == 1 ? 0.85 : fx_sw;
+	float fx_tm_m = fx_tm_in * fx_tm_w * clamp(METALLIC, 0.0, 1.0);
 	ALBEDO = mix(ALBEDO, fx_tm_col, fx_tm_m * 0.75);
 	ROUGHNESS = mix(ROUGHNESS, min(ROUGHNESS, 0.45), fx_tm_m);
 	// Issue 3047: the plating itself never glows. Its old embers lit whole cubes of a 3D hash grid in flat rim colour,
@@ -1077,6 +1190,7 @@ if (fx_back_face) {
 	# Issue 2966 r12c: likewise only damp a clearcoat the source draws (a write turns the coat pass on).
 	if not source.contains("CLEARCOAT"):
 		inside = inside.replace("CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away\n", "")
+		inside = inside.replace("\tCLEARCOAT *= 1.0 - 0.65 * fx_mer_lip;\n", "")
 		inside = inside.replace(GLASS_COAT_LINE, "")
 	if fixed_wreck:
 		inside = inside.replace(" * fx_flick", "")
@@ -1121,6 +1235,23 @@ static func intact_material(src: BaseMaterial3D) -> ShaderMaterial:
 	return _exterior(src, true)
 
 
+# Issue 4396: read a loose piece's grain and micro-materials in the frame of the part it came from, so a wreck section or a popped
+# plate wears the very tiles it wore on the hull. to_part takes the piece's own mesh space to the part's. normal_to_part does the
+# same for its normals: the transpose of the basis that took the part to the piece. The shader takes the tangents back with it
+# too, which is exact for any turn, mirror and even scale.
+static func set_part_space(mat: ShaderMaterial, to_part: Transform3D, normal_to_part: Basis) -> void:
+	mat.set_shader_parameter("wreck_part_space", true)
+	mat.set_shader_parameter("wreck_to_part", to_part)
+	mat.set_shader_parameter("wreck_normal_to_part", normal_to_part)
+
+
+# Issue 4396: true when roughness, metal and AO all read one texture (every ship glb packs them so), which EXTERIOR then reads once.
+static func _packed(m: BaseMaterial3D) -> bool:
+	if m is ORMMaterial3D or not m.ao_enabled or m.roughness_texture == null:
+		return false
+	return m.roughness_texture == m.metallic_texture and m.roughness_texture == m.ao_texture
+
+
 static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	var m := src as BaseMaterial3D
@@ -1154,6 +1285,7 @@ static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 		mat.set_shader_parameter("hull_coat_rough", m.clearcoat_roughness)
 	# Issue 4355: the faction's micro-roughness and selective coat, on hull plating only (empty when the pilot is off)
 	var living := SURFACE.params(m, float(GRAIN_MEANS.get(m.detail_albedo.resource_path, -1.0)) if m.detail_albedo != null else -1.0)
+	living.merge(SURFACE.hybrid_params(m))   # issue 4396: the faction's micro-materials, on a hull that opts in (empty otherwise)
 	for key in living:
 		mat.set_shader_parameter(key, living[key])
 	# subsurface scattering is not mirrored (small at 0.25, and the burnt pass sets its own); a wounded Chorus keeps its
@@ -1168,6 +1300,7 @@ static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 	for key in textures:
 		var tex := m.get_texture(textures[key])
 		if tex != null: mat.set_shader_parameter("hull_" + key, tex)
+	if _packed(m): mat.set_shader_parameter("hull_packed", true)
 	for pair in [["rough", m.roughness_texture_channel], ["metal", m.metallic_texture_channel], ["ao", m.ao_texture_channel]]:
 		var channel := Vector4.ZERO
 		if int(pair[1]) < 4: channel[int(pair[1])] = 1.0
@@ -3514,21 +3647,93 @@ func core_point() -> Dictionary:
 	return {"p": core, "n": Vector3.UP, "f": Vector3(1, 0, 0), "src": "centre"}
 
 
-# A breach anchor of a section (0 eng, 1 mid, 2 prow): the nth authored anchor there, or, with ny set (a bite out of an
-# upper edge), the first anchor from the nth on whose outward normal points that far up. {} when the section has none
-# left: the caller then takes a surface sample (surface_sample).
-func breach_point(sec: int, nth: int, ny := Vector2(-2.0, 2.0)) -> Dictionary:
-	var list: Array = []
+const BREACH_CENTRE_WIDTH := 0.01
+
+
+# A fork's inner wall can face the shooter across the centreline. Trust a lateral normal there.
+# On a deck both flanks face up, so use position outside a small band of centreline noise.
+func breach_side(p: Vector3, n: Vector3, hit: Dictionary) -> bool:
+	var outward: Vector3 = hit.n
+	var facing := n.dot(outward)
+	if absf(outward.z) > 0.5 and absf(n.z) > 0.05:
+		return facing > 0.0 and n.z * outward.z > 0.0
+	var epsilon := W * BREACH_CENTRE_WIDTH
+	if absf(p.z) <= epsilon or absf(hit.p.z) <= epsilon:
+		return facing > 0.0
+	return facing >= 0.0 and p.z * hit.p.z > 0.0
+
+
+# A single authored site often serves only the far flank. Try the actual contact, then the nearest
+# clear triangle sample in this section, without drawing from the weapon aim stream.
+func breach_surface(sec: int, hit: Dictionary, clear: Callable) -> Dictionary:
+	if tm == null:
+		return {}
+	var best := {}
+	if section_of(hit.p.x) == sec:
+		var contact := contact_surface(hit.p, hit.n)
+		if not contact.is_empty() and section_of(contact.p.x) == sec and breach_side(contact.p, contact.n, hit) \
+				and (not clear.is_valid() or clear.call(contact.p)):
+			best = contact
+	if best.is_empty() and sec >= 0 and sec < _section_samples.size():
+		var nearest := INF
+		for j in _section_samples[sec]:
+			var distance := sp[j].distance_squared_to(hit.p)
+			if distance >= nearest or not breach_side(sp[j], sn[j], hit):
+				continue
+			if clear.is_valid() and not clear.call(sp[j]):
+				continue
+			best = {"p": sp[j], "n": sn[j]}
+			nearest = distance
+	if best.is_empty():
+		return {}
+	_took("breach", "ray")
+	return {"p": best.p, "n": best.n, "f": best.n, "src": "ray"}
+
+
+# Saved views keep authored order. A live hit prefers clear plating on its flank. The upper-edge
+# filter applies in both cases, and a slid first breach reserves both its original and final sites.
+func breach_point(sec: int, nth: int, ny := Vector2(-2.0, 2.0), hit := {}, claimed := Vector3.INF,
+		clear := Callable(), raw_claimed := Vector3.INF) -> Dictionary:
+	var index := -1
+	var best := {}
+	var best_rank := 5
+	var nearest := INF
+	# Use the same centreline tolerance for distance ties between mirrored sites.
+	var target: Vector3 = hit.get("p", Vector3.ZERO)
+	if absf(target.z) <= W * BREACH_CENTRE_WIDTH:
+		target.z = 0.0
 	for pt in points.get("breach", []):
-		var s := int(SEC_NAMES.get(str((pt["ex"] as Dictionary).get("section", "")), section_of((pt["p"] as Vector3).x)))
-		if s == sec:
-			list.append(pt)
-	for j in range(nth, list.size()):
-		var y: float = (list[j]["n"] as Vector3).y
-		if y > ny.x and y < ny.y:
-			_took("breach", "hp")
-			return _hp(list[j])
-	return {}
+		var p: Vector3 = pt["p"]
+		var s := int(SEC_NAMES.get(str((pt["ex"] as Dictionary).get("section", "")), section_of(p.x)))
+		if s != sec:
+			continue
+		index += 1
+		if p.is_equal_approx(claimed) or p.is_equal_approx(raw_claimed):
+			continue
+		var n: Vector3 = pt["n"]
+		if n.y <= ny.x or n.y >= ny.y:
+			continue
+		if hit.is_empty():
+			if index >= nth:
+				best = pt
+				break
+			continue
+		var rank := 0 if breach_side(p, n, hit) else 2
+		if clear.is_valid() and not clear.call(p):
+			rank += 1
+		var distance := p.distance_squared_to(target)
+		if rank < best_rank or (rank == best_rank and distance < nearest):
+			best = pt
+			best_rank = rank
+			nearest = distance
+	if not hit.is_empty() and nth == 0 and best_rank >= 2:
+		var surface := breach_surface(sec, hit, clear)
+		if not surface.is_empty():
+			return surface
+	if best.is_empty():
+		return {}
+	_took("breach", "hp")
+	return _hp(best)
 
 
 # A seen point of a section from the visible surface samples (each one a ray hit on the plating), for wounds where the
@@ -3542,39 +3747,46 @@ func surface_sample(sec: int, up_bias := 0.0, kind := "breach") -> Dictionary:
 	return {"p": h["p"], "n": h["n"], "f": h["n"], "src": "ray"}
 
 
+# Issue 3140: a fresh export's vent may fire only when it carries both modeled mouths and a bore direction. Returns that
+# unit direction, or ZERO for a malformed vent, which must never fire.
+static func _valid_rcs_dir(pt: Dictionary) -> Vector3:
+	var raw_mouths: Variant = pt.get("mouths")
+	if not (raw_mouths is Array) or (raw_mouths as Array).is_empty():
+		return Vector3.ZERO
+	for raw_m in (raw_mouths as Array):
+		if not (raw_m is Vector3) or not (raw_m as Vector3).is_finite():
+			return Vector3.ZERO
+	var raw_mdir: Variant = pt.get("mouth_dir")
+	if not (raw_mdir is Vector3):
+		return Vector3.ZERO
+	var mdir := raw_mdir as Vector3
+	var mlen := mdir.length()
+	if not mdir.is_finite() or not is_finite(mlen) or mlen <= 1e-5:
+		return Vector3.ZERO
+	var mn := mdir / mlen
+	return mn if mn.is_finite() else Vector3.ZERO
+
+
 # Probe without counting a skip until all allowed authored mounts have been tried.
 func _rcs_mount(near: Vector3, out: Vector3, dir_check: Vector3, any_end: bool) -> Dictionary:
 	var best := {}
 	var bd := INF
 	for pt in points.get("rcs", []):
 		var p: Vector3 = pt["p"]
-		if (p - core).dot(out) <= 0.0:
+		var mn := Vector3.ZERO
+		if rcs_mouths_authored:
+			mn = _valid_rcs_dir(pt)
+			if mn == Vector3.ZERO:
+				continue
+		# Issue 4391: the Glasswrights (I11_37, I16_11) seat every vent level with the core, so no vent is above or below it.
+		# For a lift, a vent at that height counts on whichever side its own bore points to.
+		var waterline := mn != Vector3.ZERO and absf(out.y) > 0.99 and absf(p.y - core.y) <= 0.02 * L and mn.dot(out) > 0.20
+		if not waterline and (p - core).dot(out) <= 0.0:
 			continue
 		if not any_end and signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
 			continue
-		if rcs_mouths_authored:
-			var raw_mouths: Variant = pt.get("mouths")
-			if not (raw_mouths is Array) or (raw_mouths as Array).is_empty():
-				continue
-			var mouths_ok := true
-			for raw_m in (raw_mouths as Array):
-				if not (raw_m is Vector3) or not (raw_m as Vector3).is_finite():
-					mouths_ok = false
-					break
-			if not mouths_ok:
-				continue
-			var raw_mdir: Variant = pt.get("mouth_dir")
-			if not (raw_mdir is Vector3):
-				continue
-			var mdir := raw_mdir as Vector3
-			var mlen := mdir.length()
-			if not mdir.is_finite() or not is_finite(mlen) or mlen <= 1e-5:
-				continue
-			var mn := mdir / mlen
-			if not mn.is_finite():
-				continue
-			if dir_check != Vector3.ZERO and mn.dot(dir_check) <= 0.25:
-				continue
+		if mn != Vector3.ZERO and dir_check != Vector3.ZERO and mn.dot(dir_check) <= 0.25:
+			continue
 		var dd := p.distance_to(near)
 		if dd < bd:
 			bd = dd
@@ -3595,9 +3807,10 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 	var dir_check := want_dir.normalized() if want_dir.length() > 1e-5 else Vector3.ZERO
 	var best := _rcs_mount(near, out, dir_check, any_end)
 	var lateral := Vector3.ZERO
+	var lift := absf(out.y) > 0.99 and out.x == 0.0 and out.z == 0.0
 	if best.is_empty() and rcs_mouths_authored:
-		# Couple and side aims may share one installed end. Keep the side and bore direction strict.
-		if not any_end and absf(out.z) == 1.0 and out.x == 0.0 and out.y == 0.0:
+		# Couple, side and lift aims may share one installed end. Keep the side and bore direction strict.
+		if not any_end and (lift or (absf(out.z) == 1.0 and out.x == 0.0 and out.y == 0.0)):
 			best = _rcs_mount(near, out, dir_check, true)
 		# Retro and aft aims carry a port/starboard component. On transverse-only hulls, fire a
 		# matched pair in their own directions. Never redirect an arbitrary recoil or lift request.
@@ -3623,6 +3836,11 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 	# Issue 3140: a fresh export carrying modeled hp_rcs_* mouths never falls back to a bare-plating surface ray
 	# when no modeled block sits at the requested end/side (legacy pre-export GLBs keep the surface-ray fallback).
 	if rcs_mouths_authored:
+		# Issue 4391: a hull built with belly vents only, or back vents only (D9_23, H8_23), has no vent for the other lift
+		# and simply does without. That is its design, not a missed vent. A malformed export has no usable vent at all and
+		# still counts as skipped.
+		if lift and (points.get("rcs", []) as Array).any(func(pt: Dictionary) -> bool: return _valid_rcs_dir(pt) != Vector3.ZERO):
+			return {}
 		_took("rcs", "skip")
 		return {}
 	var h := surface(through, out)

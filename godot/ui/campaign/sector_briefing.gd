@@ -68,26 +68,26 @@ static func build(ui, v: VBoxContainer, md: Dictionary, screen: String) -> HBoxC
 	goal[0].set_meta("briefing_objective", true)
 	Dialog.words(goal[1], objective(C, fac, sector), screen, "briefing", ui.k, UiF2.TEXT_BRIGHT, GS.sheet_medium())
 	v.add_child(goal[0])
-	v.add_child(T3.tick_divider(ui.k))
-	var orders := Dialog.column(12, ui.k)
+	var orders := Dialog.column(10, ui.k)
 	orders.name = "BriefingOrders"
 	orders.set_meta("keep", true)
 	v.add_child(orders)
-	orders.add_child(conditions_strip(ui, fac, F, d.get("cond"), intro, is_ch_run, region))
+	var lesson := View.hunter_lesson(C, d) if md["kind"] == "sector" else []
+	var adapt_quote := str(d.get("adaptLine", "")).strip_edges() if not lesson.is_empty() else ""
+	# Zone 1: Tactical Summary Grid (Objective above aligned intel rows, including compact Hunter adaptation when present).
+	orders.add_child(conditions_strip(ui, fac, F, d.get("cond"), intro, is_ch_run, region, lesson))
 	orders.add_child(T3.tick_divider(ui.k))
 
+	# Zone 2: Single concise Commander Beat (no nested box, clean left accent bar).
 	ui._sector_detail_run = R
 	ui._sector_detail_number = sector
 	ui._sector_extra = ui._story_text().split("\n", false)
-	var lesson := View.hunter_lesson(C, d) if md["kind"] == "sector" else []
-	if not lesson.is_empty():
-		_hunter_strip(ui, orders, lesson, str(d.get("adaptLine", "")).strip_edges(), screen)
 	for line in ui._sector_extra:
 		var cleaned := str(line).strip_edges()
 		if cleaned.is_empty(): continue
 		_voice(ui, orders, cleaned, screen, "")
 
-	var drawer := _dossier(ui, F, intro, is_ch_run, str(R.get("fac", "")), fac, screen)
+	var drawer := _dossier(ui, F, intro, is_ch_run, str(R.get("fac", "")), fac, screen, adapt_quote)
 	v.add_child(drawer)
 	var foot: HBoxContainer = ui.hbox(10)
 	foot.set_meta("modal_actions", true)
@@ -179,9 +179,9 @@ static func transit_repair_rate(C, cond) -> float:
 	return 0.4 * (heat_mult * cond_mult)
 
 
-# The intel rows: the jump's gains (Sector II on), the gate fleet, the conditions and the route's hazard, on one label column.
-# The gate row names who HOLDS the gate. It never says every stop fights them: about one fight in five is a rival's.
-static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: bool, is_ch: bool, region := "") -> PanelContainer:
+# The intel rows: the jump's gains (Sector II on), the gate fleet, the conditions, the route's hazard, and any compact
+# Hunter adaptation row, on one label column.
+static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: bool, is_ch: bool, region := "", lesson: Array = []) -> PanelContainer:
 	var C = ui.C
 	var screen := "Sector intro"
 	var p := PanelContainer.new()
@@ -190,7 +190,7 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	var rows := Dialog.column(12, ui.k)
+	var rows := Dialog.column(10, ui.k)
 	p.add_child(rows)
 	if not intro:
 		var gains: Array = Dialog.row("Jump gains", T3.colour(&"progress"), screen, ui.k)
@@ -199,8 +199,7 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 			"Your fleet can field more ships, and surviving ships recover damage on the jump between sectors."))
 		rows.add_child(gains[0])
 	var gate: Array = Dialog.row("Gate fleet", T3.colour(&"text_dim"), screen, ui.k)
-	var verb := "hold" if enemy_fac in ["glasswrights", "hullbreakers"] else "holds"
-	gate[1].add_child(_explained(ui, "%s %s the gate" % [F.get("n", ""), verb], screen, UiF2.TEXT_BRIGHT,
+	gate[1].add_child(_explained(ui, str(F.get("n", "")), screen, UiF2.TEXT_BRIGHT,
 		"The gate fight is against this fleet. Stops on the way can hold other fleets."))
 	var rule := gate_rule(C, enemy_fac)
 	if rule != "":
@@ -220,6 +219,11 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 		if hazard[1] != "":
 			Dialog.words(route[1], hazard[1], screen, "detail", ui.k, T3.colour(&"text_quiet"), null, "hint")
 		rows.add_child(route[0])
+	if not lesson.is_empty():
+		var adapted: Array = Dialog.row("Adapted to you", T3.colour(&"hunter"), screen, ui.k)
+		adapted[0].set_meta("hunter_strip", true)
+		adapted[1].add_child(_explained(ui, str(lesson[0]), screen, T3.colour(&"hunter"), str(lesson[1])))
+		rows.add_child(adapted[0])
 	return p
 
 
@@ -267,26 +271,23 @@ static func _face(ui, speaker: String) -> TextureRect:
 	return face if face.texture != null else null
 
 
-static func _hunter_strip(ui, v: VBoxContainer, lesson: Array, quote: String, screen: String) -> void:
-	var col := T3.colour(&"hunter")
-	var strip: Array = Dialog.accent(col, ui.k)
-	strip[0].set_meta("hunter_strip", true)
-	strip[1].add_child(Kit.role_label("HUNTER · ADAPTED TO YOU", screen, "speaker", ui.k, col, GS.sheet_medium(), "hint"))
-	Dialog.words(strip[1], str(lesson[0]), screen, "detail", ui.k, UiF2.TEXT_BRIGHT)
-	Dialog.words(strip[1], str(lesson[1]), screen, "detail", ui.k, T3.colour(&"text_quiet"))
-	v.add_child(strip[0])
-	if quote != "":
-		_voice(ui, v, quote, screen, "hunter")
-
-
-# The folded drawer: who the gate fleet is, why you are here and how a route works. What the sector's condition does is on
-# its own row in the orders, with its full rule on hover, so the drawer never says it twice (issue 4299).
-static func _dossier(ui, F: Dictionary, intro: bool, is_ch_run: bool, run_fac: String, enemy_fac: String, screen: String) -> Control:
+# The folded drawer: who the gate fleet is, why you are here, any Hunter flavor transmission, and how a route works.
+# What the sector's condition does is on its own row in the orders, with its full rule on hover (issue 4299).
+static func _dossier(ui, F: Dictionary, intro: bool, is_ch_run: bool, run_fac: String, enemy_fac: String, screen: String, adapt_quote := "") -> Control:
 	var box := Dialog.column(8, ui.k)
 	box.set_meta("keep", true)
 	box.set_meta("enemy_dossier_drawer", true)
 	box.add_child(ui.sec_head("Enemy dossier", str(F["n"]).to_upper(), T3.text_safe(ui._fac_bar_col(enemy_fac))))
 	Dialog.words(box, str(F.get("blurb", "")), screen, "briefing", ui.k, T3.colour(&"text"))
+	if adapt_quote != "":
+		var quote_row: Array = Dialog.accent(T3.colour(&"hunter"), ui.k)
+		if ui._is_comms_quote(adapt_quote):
+			var parsed: Array = ui._parse_comms_quote(adapt_quote)
+			quote_row[1].add_child(Kit.role_label(str(parsed[0]).to_upper(), screen, "speaker", ui.k, T3.colour(&"hunter").lerp(UiF2.TEXT_BRIGHT, 0.5), GS.sheet_medium(), "hint"))
+			Dialog.words(quote_row[1], str(parsed[1]), screen, "voice", ui.k, UiF2.TEXT_BRIGHT)
+		else:
+			Dialog.words(quote_row[1], adapt_quote, screen, "voice", ui.k, T3.colour(&"text_quiet"))
+		box.add_child(quote_row[0])
 	var lore := Dialog.column(8, ui.k)
 	lore.set_meta("story_block", true)
 	lore.add_child(ui.sec_head("Your route"))
