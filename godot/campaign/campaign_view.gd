@@ -472,7 +472,6 @@ static func stop(C, n) -> Dictionary:
 	elif _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 		row["objective"] = str(C.ENCOUNTERS[n["enc"]]["d"])
 		if n["enc"] == "break": row["objective"] += " Getting ships out pays a clean extraction bonus. Pursuers enter from the rear in rounds 3 and 5."
-		elif n["enc"] in ["hunt", "flagship"]: row["objective"] += " In round 1 its escorts fight on until two of them fall or they lose half their strength."
 		if _jt(n.get("arch")) and C.ARCHETYPES.has(n["arch"]):
 			var a = C.effArch(n["arch"], fac)
 			if a != null and C.ARCHETYPES.has(a):

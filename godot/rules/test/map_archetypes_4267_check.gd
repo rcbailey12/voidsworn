@@ -83,7 +83,10 @@ func check_opening(r: Rules, label: String) -> void:
 		var quarry = r.caps("enemy").filter(func(u): return r.jt(u.get("flagship")))[0]
 		var distance := 99
 		for ship in r.caps("player"): distance = mini(distance, int(r.hdist(ship, quarry)))
-		check(distance >= 4 and distance <= 7, label + " quarry %d" % distance)
+		# Issue 4397: a Hunt's quarry waits behind its escorts. A map trial keeps its approved, closer opening.
+		var near := 4 if r.RUN.get("mapTrial") == true else 8
+		var far := 7 if r.RUN.get("mapTrial") == true else 10
+		check(distance >= near and distance <= far, label + " quarry %d" % distance)
 		if r.RUN.get("mapTrial") == true:
 			var goal = r.B.mapTrialBearing
 			check(goal.q + floori(goal.r / 2.0) > quarry.q + floori(quarry.r / 2.0) + 5, label + " hunt escape")

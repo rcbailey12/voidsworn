@@ -995,12 +995,22 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		if B != null: return
 
 
+static func _deploy_mode(enc, cfg: Dictionary) -> Variant:
+	if enc == "ambush": return "ambush"
+	if ["defend", "hunt", "intercept", "break"].has(enc): return "line"
+	return cfg["dep"] if jt(cfg.get("dep")) else "line"
+
+# A Decapitation needs a flagship and at least two ships to scatter. A smaller fleet is a Hunt, or a plain fight around a boss.
+func resolve_objective(enc, list: Array) -> Variant:
+	if enc != "flagship" or list.size() >= 3: return enc
+	return "rout" if list.any(func(e): return jt(HULLS[e["tpl"]].get("boss"))) else "hunt"
+
 func _start_on_layout(cfg: Dictionary, pick_skills: bool, seed: int, attempt: int) -> void:
 	rng.rnd_seed(seed)
 	var enc = cfg["obj"] if ENCOUNTERS.has(cfg.get("obj")) else "rout"
 	TERRAIN_META = MapGen.prepare(self, cfg, enc, seed, attempt)
 	var biome = cfg["biome"] if jt(cfg.get("biome")) else (RUN["map"]["biome"] if RUN != null and jt(RUN.get("map")) and jt(RUN["map"].get("biome")) else rollBiome(null))
-	var depm = "ambush" if enc == "ambush" else ("line" if ["defend", "hunt", "intercept", "break"].has(enc) else (cfg["dep"] if jt(cfg.get("dep")) else "line"))
+	var depm = _deploy_mode(enc, cfg)
 	end_cause = ""
 	B = {"seed": seed, "units": [], "terrain": {}, "map": TERRAIN_META, "shape": TERRAIN_META.shape, "enc": enc, "arena": ARENA["kind"], "biome": biome,
 		"approach": {"k": TERRAIN_META.axis}, "well": null, "deployMode": depm,
@@ -1021,6 +1031,14 @@ func _start_on_layout(cfg: Dictionary, pick_skills: bool, seed: int, attempt: in
 	var blocked := {"cp": 0.0}
 	var boss_grade: bool = cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
 	var eList = cfg["enemies"] if jt(cfg.get("enemies")) else genEnemyFleet(cfg["fac"], s, cfg["col"], cfg.get("kind"), cfg.get("arch"), cfg.get("mod"), is_teaching_encounter(cfg.get("teachingBattle")), blocked, float(cfg.get("budgetMult", 1.0)), boss_grade)
+	# Issue 4397: the fleet can change the objective, so settle it before anyone is placed. A new map draws only from its own
+	# stream (MapGen.prepare hands the combat dice back), so the fight's rolls stay put.
+	var settled = resolve_objective(enc, eList)
+	if settled != enc:
+		enc = settled
+		TERRAIN_META = MapGen.prepare(self, cfg, enc, seed, attempt)
+		B["enc"] = enc; B["map"] = TERRAIN_META; B["shape"] = TERRAIN_META.shape; B["arena"] = ARENA["kind"]
+		B["approach"] = {"k": TERRAIN_META.axis}; B["deployMode"] = _deploy_mode(enc, cfg)
 	var sc = 1.0 + 0.12 * (s - 1); var dm = 1.0 + 0.08 * (s - 1)
 	var eliteIdx: Variant = null
 	if cfg.get("kind") == "elite" and not boss_grade:
@@ -1127,7 +1145,7 @@ func _finishBattleSetup(enemy_count: int) -> void:
 		return
 	B["cp0"] = {"player": sideCP("player"), "enemy": sideCP("enemy")}
 	B["usage"] = {"fire": {}, "aim": 0, "ab": {}, "ord": {}, "cmd": 0, "moves": 0, "cant": {}}
-	setupObjective(cfg.get("obj"))
+	setupObjective(B["enc"])
 	setupFactionRules()
 	if jt(cfg.get("hunter")): applyHunter(cfg["hunter"])
 	_pkg3aGuardFlagship()   # issue 4049 Package 3A: after the Hunter's own changes to his fleet
@@ -1260,6 +1278,14 @@ func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked
 	if has_boss: list.append({"tpl": F["boss"]})
 	var roster = []
 	for id in F["roster"]: roster.append({"id": id, "cp": HULLS[id]["cp"], "car": HULLS[id].get("ab") == "launch"})
+	# Issue 4397: the first ship leaves room for a second, the cheapest hull that is not a carrier. The fit below allows 0.3 CP
+	# over and the picks stop under 1 CP, so room for a 1 CP hull means 1.3. A boss always has its own escort budget.
+	var mate := 0.0
+	if not has_boss:
+		mate = INF
+		for x in roster:
+			if not x.car: mate = minf(mate, float(x.cp))
+		mate = maxf(1.3, mate)
 	if arch == "swarm":
 		var cps = []
 		for x in roster: cps.append(x.cp)
@@ -1279,7 +1305,7 @@ func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked
 		if big.size() > 0 and budget >= JSM.amin(bcp):
 			var tops = []
 			for x in big:
-				if x.cp <= budget + 0.3: tops.append(x)
+				if x.cp + mate <= budget + 0.3: tops.append(x)
 			JSM.ssort(tops, func(a, b): return b.cp - a.cp)
 			if tops.size() > 0:
 				list.append({"tpl": tops[0].id}); budget -= tops[0].cp
@@ -1291,7 +1317,7 @@ func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked
 	if arch == "carrier" and not has_boss:
 		var crs = []
 		for x in roster:
-			if x.car and x.cp <= budget + 0.3: crs.append(x)
+			if x.car and x.cp + mate <= budget + 0.3: crs.append(x)
 		JSM.ssort(crs, func(a, b): return b.cp - a.cp)
 		if crs.size() > 0:
 			list.append({"tpl": crs[0].id}); budget -= crs[0].cp
@@ -1314,6 +1340,9 @@ func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked
 		for x in roster:
 			if x.cp <= budget + 0.3: opts.append(x)
 		if opts.size() == 0: break
+		if list.is_empty():
+			var paired = opts.filter(func(x): return x.cp + mate <= budget + 0.3)
+			if not paired.is_empty(): opts = paired
 		if list.size() >= limit:
 			blocked["cp"] = budget
 			break
@@ -3706,7 +3735,8 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	var part = g(t.get("sec"), section)
 	if part is Dictionary:
 		hit_event["sectionFraction"] = clampf(float(part["hp"]) / maxf(1.0, float(part["max"])), 0.0, 1.0)
-	return {"shield": JSM.jsround(absorbed * ion), "hull": hull, "crit": crit, "combat_event": combat_hit}
+	# "hull" is the raw blow the callouts, log and kill read. "applied" is the part the target still had to lose.
+	return {"shield": JSM.jsround(absorbed * ion), "hull": hull, "applied": minf(hull, hull_before), "crit": crit, "combat_event": combat_hit}
 # issue 1651: Anuket rider (a ship that landed a rear-arc hit this round) and Mott rider (the Command's extra wings) add crit chance
 func riderCrit(att) -> float:
 	if att == null or B == null or att.get("side") != "player": return 0.0
@@ -4092,6 +4122,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		u["crit"] = u["crit"] + calledCrit(); t["_calledSec"] = called   # issue 2033: the called-shot crit bonus lives in TB.CALLED_SHOT
 	var hiL = 0
 	var fatal := {}
+	var applied := 0.0   # issue 4397: the hull this volley really took, overkill left out
 	var origin := _combat_source(o["by"] if o.get("by") != null else u, w)
 	for h in shots:
 		var shotIdx = hiL; hiL += 1
@@ -4316,7 +4347,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 			B["tr"]["burnStays"][t["id"]] = z0(B["tr"]["burnStays"].get(t["id"])) + z0(r["hull"])   # Voice T2a
 		if rq and u["side"] == "player" and cmdActive(u["side"], "hunt"): B["tr"]["iterKill"][t["id"]] = 1
 		if u["side"] == "player" and not jt(t.get("isSq")): t["treeHitBattle"] = 1
-		res.shield += r.shield; res.hull += r.hull
+		res.shield += r.shield; res.hull += r.hull; applied += float(r.applied)
 		if r.crit:
 			res.crits += 1; var cs = ownerFx(u).get("critSys")
 			if not jt(res.sys) and (jt(called) or jt(cs) or rnd() < 0.4):
@@ -4372,7 +4403,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 					emit({"t": "hit", "unit": _uid(u), "target": t["id"], "quad": quad, "shield": 0,
 						"hull": arc_hit["hull_applied"], "crit": false, "hit_stamp": arc_hit["timestamp"],
 						"shield_short": true, "float": false, "weapon": "arc_short", "fx_look": "arc_short", "absorbed": false})
-				res.hull += ar; u["dealt"] = u["dealt"] + ar; boonFx(t, "s_arc", "−" + ns(ar), -56)
+				res.hull += ar; applied += float(arc_hit["hull_applied"]); u["dealt"] = u["dealt"] + ar; boonFx(t, "s_arc", "−" + ns(ar), -56)
 	if res.hull > 0: flt(t, "−" + ns(res.hull) + " hull", "#ffd27a" if res.crits else "#ffae42", 0)
 	if res.hits == 0: flt(t, "Near miss" if jt(o.get("burst")) else "Miss", "#9a9384", 0)   # issue 3111: a torpedo burst still lands
 	if jt(res.crits): flt(t, "Critical", "#f0b35a", 18)
@@ -4384,10 +4415,11 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if jt(res.hull): parts.append(ns(res.hull) + " hull")
 		if not jt(res.shield) and not jt(res.hull): parts.append("no damage")
 	if jt(res.crits): parts.append((ns(res.crits) + " criticals") if res.crits > 1 else "critical")
-	if not jt(o.get("torp")) and not jt(o.get("intercept")) and res.hull > 0 and t["side"] != u["side"]:
-		var bite = chorusBiteEst(u, t, res.hull)
+	# Issue 4397: a bio-ship regrows only from hull the target had left, never from overkill.
+	if not jt(o.get("torp")) and not jt(o.get("intercept")) and applied > 0 and t["side"] != u["side"]:
+		var bite = chorusBiteEst(u, t, applied)
 		if jt(bite): chorusRegrow(u, bite, "Bites")
-	if not jt(o.get("intercept")) and res.hull > 0 and t["side"] != u["side"]: frenzyRegrow(u, res.hull)   # issue 1649: Blood frenzy
+	if not jt(o.get("intercept")) and applied > 0 and t["side"] != u["side"]: frenzyRegrow(u, applied)   # issue 1649: Blood frenzy
 	if res.hits > 0 and w.get("k") == "lance" and not jt(o.get("intercept")) and jt(ownerFx(u).get("markLance")) and B != null and not jt(t.get("dead")):
 		if B.get("mark") == null: B["mark"] = {}
 		if B["mark"].get(u["side"]) == null or B["mark"][u["side"]]["r"] != B["round"]:
@@ -4736,11 +4768,6 @@ func _byCpHp(a, c) -> float:
 	return d if d != 0.0 else float(c["maxHp"] - a["maxHp"])
 func setupObjective(type) -> void:
 	var o = {"type": type if jt(type) else "rout", "score": 0, "escore": 0}
-	if o.type == "flagship" and caps("enemy").size() < 3:
-		var hasb = false
-		for u in caps("enemy"):
-			if jt(g(u.get("t"), "boss")): hasb = true
-		o.type = "rout" if hasb else "hunt"
 	if o.type == "defend" and not jt(B["map"].get("station")): o.type = "hold"
 	if o.type == "hunt":
 		var l = []
@@ -5053,7 +5080,6 @@ func objectiveTick(_dq) -> void:
 				emit({"t": "fled", "unit": f["id"], "why": "escape"}); logm(String(f["name"]) + " jumps out. Its escorts follow.", "e")
 		checkEnd(); return
 	if o.type == "break": _pkg3aPursuit(o)
-	if o.type == "flagship" and jt(o.get("screenHeld")): checkEnd()   # the escorts that held in round 1 scatter now
 	if o.type != "hold": return
 	var p = false; var e = false
 	for u in alive("player"):
