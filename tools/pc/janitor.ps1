@@ -262,8 +262,8 @@ function Get-JanitorBackoff($path, $now, $free, $deep, $low) {
 }
 function Set-JanitorBackoff($path, $now, $freed, $free, $deep) {
   if (-not (Test-PlainResumeFile $path)) { Log "sweep rest not recorded: $path is not a plain file"; return }
-  if ($freed -ge 100MB) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }; return }
   Assert-PlainDirectory ([IO.FileInfo]::new($path).Directory)
+  if ($freed -ge 100MB) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }; return }
   # A new file takes the record's name. Writing into the old one would also change whatever else is linked to it.
   $record = "$($now.Ticks) $freed $free $(if ($deep) { 'deep' } else { 'light' })"
   Write-JanitorResume $path @($record)

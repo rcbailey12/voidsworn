@@ -1973,6 +1973,12 @@ $null = New-Item -ItemType $(if ([IO.Path]::DirectorySeparatorChar -eq '\') { 'J
 $why = ''
 try { Set-JanitorBackoff (Join-Path $alias 'record.txt') $t0 0 300GB $false } catch { $why = $_.Exception.Message }
 if ($why -notlike 'directory is missing or linked: *' -or [IO.Directory]::GetFiles($real).Count) { throw "a linked folder must be refused: $why" }
+# The same for a sweep that ends the rest: it deletes nothing behind the link.
+$behind = Join-Path $real 'record.txt'
+[IO.File]::WriteAllText($behind, 'notes')
+$why = ''
+try { Set-JanitorBackoff (Join-Path $alias 'record.txt') $t0 100MB 300GB $false } catch { $why = $_.Exception.Message }
+if ($why -notlike 'directory is missing or linked: *' -or -not [IO.File]::Exists($behind) -or [IO.File]::ReadAllText($behind) -cne 'notes') { throw "nothing may be deleted through a linked folder: $why" }
 [IO.Directory]::Delete($alias)
 Write-Output 'RULES_OK'
 `);

@@ -572,8 +572,13 @@ Assert-That ([bool]$why -and $was -ceq (Get-SaveState $mixed)) "a clear stops be
 Set-Item function:Open-SharedLinkReceipt $realOpen
 function Set-PayloadReadOnly($file) { $script:calls++; & $realReadOnly $file; if ($script:calls -eq $failAt) { throw 'fixture disk error' } }
 
-# When one output's permissions cannot be put back either, the others still are, and the receipt adds only that output, so
-# the next clear leaves the rest alone.
+# When one output's permissions cannot be put back either, the others still are, and the receipt is the old one all the same:
+# the next clear deletes what it names, with its stamp, and every output here is this checkout's own.
+$hitFiles = @((Get-Outputs 'hit.png') + "$(Get-SlotImportBasename 'godot/hit.png').md5" | Sort-Object) -join ','
+function Assert-HitOnly($made, $label) {
+  $left = @([IO.Directory]::GetFiles((Join-Path $made.Project '.godot/imported')) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ','
+  Assert-That ($left -ceq $hitFiles) "$label : $left"
+}
 $realRestore = (Get-Command Restore-SharedAccess).ScriptBlock
 $heldBack = (Get-Outputs 'hit.png')[0]
 function Restore-SharedAccess($file, $access) {
@@ -585,11 +590,11 @@ Assert-That ((Invoke-FakeImport $half.Project) -eq 1) 'and another imported here
 $halfLinks = Join-Path $half.Project '.godot/shared_import_links.txt'
 $halfOwn = Join-Path $half.Project ".godot/imported/$output"
 $halfAccess = Get-AccessText $halfOwn
-$borrowedLines = [IO.File]::ReadAllLines($halfLinks)
+$borrowedText = [IO.File]::ReadAllText($halfLinks)
+Assert-That (@($borrowedText -split $nl | Where-Object { $_ }).Count -eq 2) 'the receipt names the two borrowed outputs'
 foreach ($refuse in $true, $false) {
   $why = if ($refuse) { 'fixture access error' } else { 'its permissions are still different' }
   & $realRestore (Join-Path $half.Project ".godot/imported/$heldBack") $halfAccess
-  [IO.File]::WriteAllLines($halfLinks, $borrowedLines)
   $failAt = 3; $script:calls = 0
   $said = @(Publish-SharedExportDonor $pc $half.Project $engine 3>&1)
   $warned = @($said | Where-Object { $_ -is [Management.Automation.WarningRecord] }) -join $nl
@@ -597,13 +602,13 @@ foreach ($refuse in $true, $false) {
   Assert-Lines $result 'failed' 'fixture disk error' 'the first error is the one reported'
   Assert-That ($warned -match "could not put back the permissions of $([regex]::Escape($heldBack)): $why") "a warning names the output: $warned"
   Assert-That ((Get-AccessText $halfOwn) -ceq $halfAccess) 'the output after it has its own permissions again'
-  $lines = [IO.File]::ReadAllLines($halfLinks)
-  Assert-That ($borrowedLines.Count -eq 2 -and $lines.Count -eq 3 -and ($lines[0..1] -join $nl) -ceq ($borrowedLines -join $nl) -and $lines[2].StartsWith("$heldBack$([char]9)")) "the receipt adds that output only: $lines"
+  Assert-That ([IO.File]::ReadAllText($halfLinks) -ceq $borrowedText) "the receipt is as it was: $([IO.File]::ReadAllText($halfLinks))"
+  Assert-That ($result.Lines[-1] -ceq "shared Godot donor: left read-only in this checkout, permissions need repair: $heldBack") "the result names the output too: $($result.Lines)"
 }
 Set-Item function:Restore-SharedAccess $realRestore
 Set-Item function:Set-PayloadReadOnly $realReadOnly
 Clear-SharedImportLinks $half.Project
-Assert-That (-not [IO.File]::Exists((Join-Path $half.Project ".godot/imported/$heldBack")) -and [IO.File]::Exists($halfOwn)) 'and a clear removes it, but not the output beside it'
+Assert-HitOnly $half 'a clear keeps both outputs and their stamp'
 if ($windowsHost) {
   # An output whose owner may not change its permissions. Marking it is refused, and so is putting back what never changed.
   $denied = New-Checkout $pc 'opus3055exe' 'out_20261223_134000_3' $config.Replace('x/y=1', 'x/y=3')
@@ -617,11 +622,67 @@ if ($windowsHost) {
   Assert-Undone $denied 'not published' 'an output whose permissions may not be changed' { Publish-SharedExportDonor $pc $denied.Project $engine }
   Assert-That (@([IO.File]::ReadAllLines($deniedLinks)).Count -eq 2) 'the receipt names the two borrowed outputs only'
   Clear-SharedImportLinks $denied.Project
-  $imported = Join-Path $denied.Project '.godot/imported'
-  $left = @([IO.Directory]::GetFiles($imported) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ','
-  $own = @((Get-Outputs 'hit.png') + "$(Get-SlotImportBasename 'godot/hit.png').md5" | Sort-Object) -join ','
-  Assert-That ($left -ceq $own) "a clear keeps this checkout's own outputs and stamp: $left"
+  Assert-HitOnly $denied "a clear keeps this checkout's own outputs and stamp"
+  # The same refusal, but from the moment both outputs are marked. Now neither can be put back.
+  $sealed = New-Checkout $pc 'opus3055exe' 'out_20261223_134000_9' $config.Replace('x/y=1', 'x/y=3')
+  Assert-Lines (Invoke-SharedExportImportSeed $pc $sealed.Project $engine) 'seeded' 'warm reuse .* 1 assets' 'a fourth borrowed asset'
+  Assert-That ((Invoke-FakeImport $sealed.Project) -eq 1) 'and a fourth imported here'
+  $sealedLinks = Join-Path $sealed.Project '.godot/shared_import_links.txt'
+  $sealedText = [IO.File]::ReadAllText($sealedLinks)
+  $script:sealedCount = 0
+  function Set-PayloadReadOnly($file) {
+    & $realReadOnly $file
+    if (-not [IO.Path]::GetFileName($file).StartsWith('hit.png-')) { return }
+    $acl = Get-Acl -LiteralPath $file
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-3-4'), 'ChangePermissions', 'Deny'))
+    Set-Acl -LiteralPath $file -AclObject $acl
+    $script:sealedCount++
+  }
+  $taken = Join-Path $pool "import-$($sealed.Pin)-$((ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $sealed.Project '.godot/shared_import_identity.json')))).compat)"
+  Write-Text $taken 'in the way'
+  $result = Publish-SharedExportDonor $pc $sealed.Project $engine 3>$null
+  [IO.File]::Delete($taken)
+  Set-Item function:Set-PayloadReadOnly $realReadOnly
+  Assert-That ($script:sealedCount -eq 2 -and $result.Status -ceq 'failed' -and $result.Lines[-1].EndsWith("permissions need repair: $((Get-Outputs 'hit.png') -join ', ')")) "both are reported: $($result.Lines)"
+  Assert-That ([IO.File]::ReadAllText($sealedLinks) -ceq $sealedText) 'and the receipt still names the two borrowed outputs only'
+  Clear-SharedImportLinks $sealed.Project
+  Assert-HitOnly $sealed 'a clear keeps outputs whose permissions could not be put back, and their stamp'
 }
+# A receipt that is also somebody's file under another name. Nothing is written to it, emptied or deleted: not by a save, not
+# by a clear and not by a seed.
+$shared = New-Checkout $pc 'opus3055exe' 'out_20261223_134100_1' $config.Replace('x/y=1', 'x/y=3')
+Assert-Lines (Invoke-SharedExportImportSeed $pc $shared.Project $engine) 'seeded' 'warm reuse .* 1 assets' 'a borrowed asset beside a linked receipt'
+Assert-That ((Invoke-FakeImport $shared.Project) -eq 1) 'and one imported here beside it'
+$sharedLinks = Join-Path $shared.Project '.godot/shared_import_links.txt'
+$elsewhere = Join-Path $Fixture 'somebodys_receipt.txt'
+$null = New-Item -ItemType HardLink -Path $elsewhere -Target $sharedLinks
+$elsewhereText = [IO.File]::ReadAllText($elsewhere)
+Assert-That ($elsewhereText.Length -gt 100) 'it has something to lose'
+Assert-Undone $shared 'the link receipt is hard linked to another file' 'a save with a linked receipt' { Publish-SharedExportDonor $pc $shared.Project $engine }
+$was = Get-SaveState $shared
+$why = ''
+try { Clear-SharedImportLinks $shared.Project } catch { $why = $_.Exception.Message }
+Assert-That ($why -match 'hard linked to another file' -and $was -ceq (Get-SaveState $shared)) "a clear with a linked receipt stops before its first delete: $why"
+[IO.File]::Delete((Join-Path $shared.Project '.godot/global_script_class_cache.cfg'))
+$was = Get-SaveState $shared
+Assert-Lines (Invoke-SharedExportImportSeed $pc $shared.Project $engine) 'fallback' 'the link receipt is hard linked to another file' 'a seed with a linked receipt'
+Assert-That ($was -ceq (Get-SaveState $shared)) 'and that seed changes nothing'
+Assert-That ([IO.File]::ReadAllText($elsewhere) -ceq $elsewhereText) 'the other file has every byte it had'
+[IO.File]::Delete($elsewhere)
+Clear-SharedImportLinks $shared.Project
+Assert-HitOnly $shared 'with one name left a clear works'
+# The same when the other name comes after the clear: the seed itself refuses, and links nothing.
+$realOpen = (Get-Command Open-SharedLinkReceipt).ScriptBlock
+$blank = New-Checkout $pc 'opus3055exe' 'out_20261223_134100_2' $config.Replace('x/y=1', 'x/y=3')
+$blankLinks = Join-Path $blank.Project '.godot/shared_import_links.txt'
+function Open-SharedLinkReceipt($file) {
+  if (-not [IO.File]::Exists($elsewhere)) { [IO.File]::WriteAllText($elsewhere, $elsewhereText); $null = New-Item -ItemType HardLink -Path $file -Target $elsewhere }
+  return (& $realOpen $file)
+}
+Assert-Lines (Invoke-SharedExportImportSeed $pc $blank.Project $engine) 'fallback' 'the link receipt is hard linked to another file' 'a receipt that is linked late'
+Set-Item function:Open-SharedLinkReceipt $realOpen
+Assert-That ([IO.File]::ReadAllText($elsewhere) -ceq $elsewhereText -and -not [IO.Directory]::GetFiles((Join-Path $blank.Project '.godot/imported')).Count) 'nothing is written to it and nothing is linked'
+[IO.File]::Delete($blankLinks)
 foreach ($made in $cold, $mixed) { Assert-Lines (Publish-SharedExportDonor $pc $made.Project $engine) 'published' 'with 2 assets\z' 'and the next save works' }
 
 # An .import file that changes after the save listed it is judged on the bytes the donor would store.
@@ -780,6 +841,91 @@ foreach ($file in $lent, $stamp) { Set-ReadOnlyFlag $file $true }
 Clear-SharedImportLinks $borrower.Project
 Assert-That ((Test-ReadOnlyFlag $lent) -and $lenderText -ceq (Get-TreeText $lender) -and -not [IO.Directory]::GetFiles($imported).Count) 'an attribute that comes last does not stop a clear either'
 Set-ReadOnlyFlag $lent $false
+
+# A seed plans first and links later, and this checkout can be edited or imported in between. What it planned is looked at
+# again: that asset stays private, nothing of it is written over or taken away, and the next clear leaves it alone too.
+$ownFiles = @{}
+foreach ($name in 'hit', 'made') {
+  $ownFiles[$name] = @{ Source = (Join-Path $borrower.Project "$name.png"); Options = (Join-Path $borrower.Project "$name.png.import")
+    Stamp = (Join-Path $imported "$(Get-SlotImportBasename "godot/$name.png").md5"); Output = (Join-Path $imported (Get-Outputs "$name.png")[1]) }
+}
+function Reset-Borrower {
+  foreach ($file in @([IO.Directory]::GetFiles($imported)) + $ownFiles.made.Options) { [IO.File]::Delete($file) }
+  [IO.File]::WriteAllText($ownFiles.hit.Options, (Get-Options 'hit.png'))
+  [IO.File]::WriteAllText($ownFiles.hit.Source, 'pixels of hit.png')
+  [IO.File]::SetLastWriteTimeUtc($ownFiles.hit.Source, [DateTime]::UtcNow.AddHours(-1))
+}
+function Get-OwnText($name) {
+  $rows = foreach ($file in $ownFiles[$name].Source, $ownFiles[$name].Options) { if ([IO.File]::Exists($file)) { (Get-FileHash -LiteralPath $file).Hash } else { 'none' } }
+  return ((@(Get-TreeText $imported) + $rows) -join $nl)
+}
+$realFlag = (Get-Command Test-SharedReadOnlyFlag).ScriptBlock
+$script:onOpen = { }; $script:onLinked = { }
+# Right after the receipt was opened, and once an asset's outputs are linked but not its options and its stamp.
+function Open-SharedLinkReceipt($file) { $opened = & $realOpen $file; $null = & $script:onOpen; return $opened }
+function Test-SharedReadOnlyFlag([string[]]$files) {
+  if ($files -and $files[0].StartsWith($imported) -and [IO.Path]::GetFileName($files[0]).StartsWith("$lateName.png-")) { $null = & $script:onLinked }
+  return (& $realFlag $files)
+}
+$failedImport = { [IO.File]::AppendAllText($ownFiles.hit.Options, 'valid=false' + $nl) }
+$hitStamped = { [IO.File]::WriteAllText($ownFiles.hit.Stamp, 'a stamp of its own') }
+$madeStamped = { [IO.File]::WriteAllText($ownFiles.made.Stamp, 'a stamp of its own') }
+$madeImported = { [IO.File]::WriteAllText($ownFiles.made.Options, (Get-Options 'made.png')) }
+foreach ($case in @(
+    @('its import failed and left a stamp', 'hit', 'options', { & $failedImport; & $hitStamped }, $false),
+    @('its import failed', 'hit', 'options', $failedImport, $false),
+    @('it got another option', 'hit', 'options', { [IO.File]::AppendAllText($ownFiles.hit.Options, 'compress/mode=2' + $nl) }, $false),
+    @('its options were deleted', 'hit', 'options', { [IO.File]::Delete($ownFiles.hit.Options) }, $false),
+    @('options were made for it', 'made', 'options', $madeImported, $false),
+    @('it was imported', 'hit', 'privateStamp', $hitStamped, $false),
+    @('it got an output of its own', 'hit', 'privateOutput', { [IO.File]::WriteAllText($ownFiles.hit.Output, 'an output of its own') }, $false),
+    @('its picture changed, but not the size', 'hit', 'sourceOrDependency', { [IO.File]::WriteAllText($ownFiles.hit.Source, 'PIXELS of hit.png') }, $false),
+    @('a stamp came after the links', 'hit', 'privateStamp', $hitStamped, $true),
+    @('a stamp came after the links and before the options', 'made', 'privateStamp', $madeStamped, $true),
+    @('options came after the links', 'made', 'options', $madeImported, $true))) {
+  $lateName = $case[1]
+  Reset-Borrower
+  & $case[3]
+  $expected = Get-OwnText $lateName
+  Reset-Borrower
+  if ($case[4]) { $script:onLinked = $case[3] } else { $script:onOpen = $case[3] }
+  $result = Invoke-SharedExportImportSeed $pc $borrower.Project $engine
+  $script:onOpen = { }; $script:onLinked = { }
+  Assert-Lines $result 'seeded' "[=,]$($case[2])=1\b" "$($case[0]) : the reason is counted"
+  Assert-Lines $result 'seeded' 'warm reuse .* 1 assets' "$($case[0]) : the other asset is borrowed"
+  $named = [IO.File]::ReadAllLines($links)
+  Assert-That ($named.Count -eq 2 -and -not (@($named) -match "^$lateName\.png-").Count) "$($case[0]) : the receipt names the other asset only: $named"
+  Clear-SharedImportLinks $borrower.Project
+  Assert-That ($expected -ceq (Get-OwnText $lateName)) "$($case[0]) : its own files outlive the seed and the clear"
+}
+Set-Item function:Open-SharedLinkReceipt $realOpen
+Set-Item function:Test-SharedReadOnlyFlag $realFlag
+Assert-That ($lenderText -ceq (Get-TreeText $lender)) 'the donor is as it was'
+Reset-Borrower
+# A scene is only as old as the newest of its separate files.
+$sceneFile = Join-Path $borrower.Project 'ship.glb'
+$skin = Join-Path $borrower.Project 'skin.png'
+[IO.File]::WriteAllText($skin, 'skin one')
+$json = [Text.Encoding]::UTF8.GetBytes('{"images":[{"uri":"skin.png"}]}')
+[IO.File]::WriteAllBytes($sceneFile, [byte[]]([BitConverter]::GetBytes([uint32]0x46546C67) + [BitConverter]::GetBytes([uint32]2) + [BitConverter]::GetBytes([uint32](20 + $json.Length)) +
+  [BitConverter]::GetBytes([uint32]$json.Length) + [BitConverter]::GetBytes([uint32]0x4E4F534A) + $json))
+$plan = @{ Res = 'ship.glb'; Source = $sceneFile; SourceInfo = (Get-SharedSourceInfo $sceneFile); SourceHash = (Get-SharedImportSourceHash $borrower.Project 'ship.glb' $sceneFile)
+  Files = @(); Sidecar = "$sceneFile.import"; SidecarBytes = [Text.Encoding]::UTF8.GetBytes("valid=true$nl"); OptionHash = $null; Stamp = (Join-Path $imported 'ship.md5'); StampBytes = [byte[]](1, 2) }
+$receipt = Open-SharedLinkReceipt $links
+try {
+  foreach ($text in 'skin two', 'skin one') {
+    [IO.File]::WriteAllText($skin, $text)
+    $skip = Add-SharedImportAsset $receipt $plan $borrower.Project
+    $same = $text -ceq 'skin one'
+    Assert-That ($skip -ceq $(if ($same) { '' } else { 'sourceOrDependency' }) -and [IO.File]::Exists($plan.Stamp) -eq $same -and [IO.File]::Exists($plan.Sidecar) -eq $same) "a scene with $text : '$skip'"
+  }
+  # Options that a donor brings along are held to the same rules.
+  foreach ($file in $plan.Stamp, $plan.Sidecar) { [IO.File]::Delete($file) }
+  $plan.SidecarBytes = [Text.Encoding]::UTF8.GetBytes("valid=false$nl")
+  $skip = Add-SharedImportAsset $receipt $plan $borrower.Project
+  Assert-That ($skip -ceq 'options' -and -not [IO.File]::Exists($plan.Stamp) -and -not [IO.File]::Exists($plan.Sidecar)) "options of a failed import: '$skip'"
+} finally { Close-SharedLinkReceipt $receipt }
+foreach ($file in $sceneFile, $skin, $plan.Stamp, $plan.Sidecar) { [IO.File]::Delete($file) }
 
 # Keeping and seeding agree on what a source digest is. Two newer donors that spell theirs in small letters take both
 # places, so an export has to start as warm from them as from the one they push out.
@@ -954,6 +1100,16 @@ Test-Slot 'nothing proven' 'fallback' '(?s)2 assets left to the cold import.*slo
 Test-Slot 'another picture in the checkout' 'seeded' $one { Write-Text (Join-Path $job.Project 'hit.png') 'new pixels' }
 Write-Text (Join-Path $job.Project 'hit.png') 'pixels of hit.png'
 Test-Slot 'another option in the checkout' 'seeded' $one { Write-Text (Join-Path $job.Project 'hit.png.import') ((Get-Options 'hit.png') + 'compress/mode=2' + $nl) }
+Write-Text (Join-Path $job.Project 'hit.png.import') (Get-Options 'hit.png')
+# The checkout changes after an asset was compared and before it is copied.
+$realRead = (Get-Command Read-SharedSlotAsset).ScriptBlock
+function Read-SharedSlotAsset($row, $slotProject, $project, $ignored) {
+  $plan = & $realRead $row $slotProject $project $ignored
+  if ($row.Res -ceq 'hit.png') { [IO.File]::AppendAllText((Join-Path $project 'hit.png.import'), 'valid=false' + $nl) }
+  return $plan
+}
+Test-Slot 'an import that fails after it was compared' 'seeded' $one
+Set-Item function:Read-SharedSlotAsset $realRead
 Write-Text (Join-Path $job.Project 'hit.png.import') (Get-Options 'hit.png')
 Test-Slot 'idle slot' 'seeded' "$both, [1-9][0-9]* copied bytes \(slot unchanged\)"
 Assert-That ((Invoke-FakeImport $job.Project) -eq 0) 'the copied import is complete'
@@ -1320,7 +1476,7 @@ try {
   const poolDriver = path.join(tmp, 'pool_4359.ps1');
   fs.writeFileSync(poolDriver, POOL_FIXTURE);
   const poolRun = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', poolDriver, '-RepoRoot', ROOT, '-Fixture', path.join(tmp, 'p')], {
-    encoding: 'utf8', windowsHide: true, timeout: 240000,
+    encoding: 'utf8', windowsHide: true, timeout: 360000,
     env: { ...process.env, PC_RUNNER_TEST: '1', POWERSHELL_TELEMETRY_OPTOUT: '1' },
   });
   assert.equal(poolRun.status, 0, 'issue 4359 fixture failed (exit ' + poolRun.status + '):\n' + poolRun.stdout + '\n' + poolRun.stderr);

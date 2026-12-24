@@ -214,12 +214,9 @@ function Test-SharedReadOnlyFlag([string[]]$files) {
   return $false
 }
 
-function Remove-SharedLink($file) {
-  # Removes this one name. An ordinary delete is refused when the file has the read-only attribute, and clearing that would
-  # change the file for everyone who has a link to it. Windows 10 1809 and later can leave the attribute alone.
-  try { [IO.File]::Delete($file); return } catch [UnauthorizedAccessException] { if (-not (Test-SharedReadOnlyFlag $file)) { throw } }
-  if (-not ('VoidswornSharedLink' -as [type])) {
-    Add-Type -TypeDefinition @'
+function Initialize-SharedLinkNative {
+  if ('VoidswornSharedLink' -as [type]) { return }
+  Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -229,6 +226,14 @@ public static class VoidswornSharedLink {
   static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref uint flags, int size);
+  // BY_HANDLE_FILE_INFORMATION: 13 values of 32 bits, the number of links is the 11th.
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetFileInformationByHandle(SafeFileHandle handle, [Out] uint[] info);
+  public static uint Count(SafeFileHandle handle) {
+    uint[] info = new uint[13];
+    if (!GetFileInformationByHandle(handle, info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    return info[10];
+  }
   public static void Delete(string path) {
     // DELETE access; share read, write and delete; OPEN_EXISTING; FILE_FLAG_OPEN_REPARSE_POINT.
     using (SafeFileHandle h = CreateFileW(@"\\?\" + path, 0x10000, 7, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
@@ -239,8 +244,20 @@ public static class VoidswornSharedLink {
   }
 }
 '@
-  }
+}
+
+function Remove-SharedLink($file) {
+  # Removes this one name. An ordinary delete is refused when the file has the read-only attribute, and clearing that would
+  # change the file for everyone who has a link to it. Windows 10 1809 and later can leave the attribute alone.
+  try { [IO.File]::Delete($file); return } catch [UnauthorizedAccessException] { if (-not (Test-SharedReadOnlyFlag $file)) { throw } }
+  Initialize-SharedLinkNative
   [VoidswornSharedLink]::Delete([IO.Path]::GetFullPath($file))
+}
+
+function Write-SharedNewFile($file, [byte[]]$bytes) {
+  # Never over a file that is there. A write that fails takes its own half file away again.
+  $stream = [IO.FileStream]::new($file, 'CreateNew', 'Write', 'None', 1)
+  try { $stream.Write($bytes, 0, $bytes.Length) } catch { $stream.Dispose(); [IO.File]::Delete($file); throw } finally { $stream.Dispose() }
 }
 
 function Open-SharedLinkReceipt($file, $waitSeconds = 5) {
@@ -255,6 +272,13 @@ function Open-SharedLinkReceipt($file, $waitSeconds = 5) {
     catch [IO.IOException] { if ([DateTime]::UtcNow -ge $deadline) { throw } }
     Start-Sleep -Milliseconds 100
   }
+  try {
+    # Under a second name this is somebody else's file as well, and it would be written to and emptied there too. Asked of the
+    # open file, because nobody can put another one under this name before it is closed.
+    $links = if ([IO.Path]::DirectorySeparatorChar -eq '\') { Initialize-SharedLinkNative; [VoidswornSharedLink]::Count($stream.SafeFileHandle) }
+      else { (Get-Item -LiteralPath $file -Force).UnixStat.HardlinkCount }
+    if ($links -ne 1) { throw "the link receipt is hard linked to another file: $file" }
+  } catch { $stream.Dispose(); throw }
   return @{ File = $file; New = $new; Stream = $stream; Start = $stream.Length }
 }
 
@@ -662,6 +686,7 @@ function Open-SharedImport($root, $project, $exe, $variant, [switch]$ReadOnlySee
     $state.Kept = $false
     $state.Unproven = 0
     $state.Flagged = 0
+    $state.StillReadOnly = @()
     $state.BadDonors = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $state.Skips = [ordered]@{ incompatible = 0; invalidDonor = 0; notReady = 0; missingSource = 0;
       privateStamp = 0; missingOptions = 0; unsafeSource = 0; sourceOrDependency = 0; options = 0;
@@ -798,6 +823,70 @@ function Get-SharedDonorProblem($snapshotPath, [switch]$StructureOnly) {
   }
 }
 
+function Get-SharedSourceInfo($source) {
+  # Its size and write time as they are now. Both are read here, so the object keeps them when the file changes.
+  $info = [IO.FileInfo]::new($source)
+  $info.Refresh()
+  return $info
+}
+
+function Add-SharedImportAsset($receipt, $plan, $project) {
+  # Puts one planned asset into this checkout: its outputs, its .import if it has none, and last the stamp that makes Godot
+  # accept them. The plan can be minutes old, so everything it rests on is looked at again first. Nothing is written over, and
+  # a failure takes away only what this call made. Returns '' or the reason, which is the name of its counter in Skips.
+  $created = [ordered]@{}
+  $madeSidecar = $false
+  $start = $receipt.Stream.Length
+  $skip = 'options'
+  try {
+    $optionHash = ''
+    $optionBytes = $plan.SidecarBytes
+    if ([IO.File]::Exists($plan.Sidecar)) {
+      $optionBytes = [IO.File]::ReadAllBytes($plan.Sidecar)
+      $optionHash = Get-SharedBytesHash $optionBytes
+    }
+    if ($optionHash -ine "$($plan.OptionHash)" -or
+        -not (Test-SharedSidecarAllowed "$($plan.Res).import" (ConvertFrom-SharedTextBytes $optionBytes))) { throw 'its import options changed' }
+    $skip = 'sourceOrDependency'
+    # Hashing every source twice would double the time. Only a scene with separate files is read again.
+    $now = Get-SharedSourceInfo $plan.Source
+    if (-not $now.Exists -or $now.Length -ne $plan.SourceInfo.Length -or $now.LastWriteTimeUtc -ne $plan.SourceInfo.LastWriteTimeUtc -or
+        ($plan.SourceHash.Contains('/') -and (Get-SharedImportSourceHash $project $plan.Res $plan.Source) -ine $plan.SourceHash)) { throw 'its source changed' }
+    $skip = 'privateStamp'
+    if ([IO.File]::Exists($plan.Stamp)) { throw 'it has been imported here' }
+    $skip = 'privateOutput'
+    foreach ($item in $plan.Files) { if ([IO.File]::Exists($item.Output)) { throw 'it has an output of its own' } }
+    foreach ($item in $plan.Files) {
+      $skip = 'invalidDonor'
+      if ($item.Input) {
+        $info = [IO.FileInfo]::new($item.Input)
+        if (-not $info.Exists -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $info.Length -ne $item.Length) { throw 'the donor file changed' }
+        if ($info.IsReadOnly) { $skip = 'readOnlyOutput'; throw 'the donor file has the read-only attribute' }
+      }
+      # Record filename and verified SHA-256 first so a stopped or corrupt seed can be unlinked cleanly.
+      $line = "$($item.Name)`t$($item.Sha256)"
+      Add-SharedLinkReceipt $receipt $line
+      if ($item.Input) { $null = New-Item -ItemType HardLink -Path $item.Output -Target $item.Input -ErrorAction Stop }
+      else { Write-SharedNewFile $item.Output $item.Data }
+      $created[$item.Output] = $line
+    }
+    $skip = 'readOnlyOutput'
+    if (Test-SharedReadOnlyFlag @($created.Keys)) { throw 'a donor file has the read-only attribute' }
+    $skip = 'options'
+    if (-not $plan.OptionHash) { Write-SharedNewFile $plan.Sidecar $plan.SidecarBytes; $madeSidecar = $true }
+    $skip = 'privateStamp'
+    Write-SharedNewFile $plan.Stamp $plan.StampBytes
+    return ''
+  } catch {
+    if ($madeSidecar) { try { [IO.File]::Delete($plan.Sidecar) } catch { } }
+    # Only a file of this call that could not be removed stays in the receipt.
+    $left = @(foreach ($file in $created.Keys) { try { Remove-SharedLink $file } catch { $created[$file] } })
+    $receipt.Stream.SetLength($start)
+    if ($left.Count) { Add-SharedLinkReceipt $receipt $left }
+    return $skip
+  }
+}
+
 function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
   # Try the exact pin first, then compatible seeds from other pins. Options, dependencies and SHA-256 digests all
   # have to match. Corrupt, legacy-unhashed, or malformed donor snapshots are rejected cleanly so callers can fall
@@ -866,6 +955,7 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
         }
       }
       $sourceHash = $null
+      $sourceInfo = Get-SharedSourceInfo $source
       try { $sourceHash = Get-SharedImportSourceHash $state.Project $res $source } catch { $sourceHash = $null }
       if (-not $sourceHash) {
         $state.Skips.unsafeSource++
@@ -879,6 +969,7 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
         Stamp = $stamp
         OptionHash = $optionHash
         SourceHash = $sourceHash
+        SourceInfo = $sourceInfo
       }
       $checkedProject[$relative] = $proj
     }
@@ -939,7 +1030,11 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
       }
       $planned[$relative] = @{
         Snapshot = $row.Snapshot
-        DonorInputs = $donorInputs
+        Res = $row.Res
+        Source = $proj.Source
+        SourceHash = $proj.SourceHash
+        SourceInfo = $proj.SourceInfo
+        Files = $donorInputs
         Stamp = $proj.Stamp
         StampBytes = $row.StampBytes
         Sidecar = $proj.Sidecar
@@ -955,45 +1050,9 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
   try {
     foreach ($plan in $planned.Values) {
       if ($tainted.Contains($plan.Snapshot)) { continue }
-      $created = [ordered]@{}
-      $wroteSidecar = $false
-      $wroteStamp = $false
-      $linkedOk = $true
-      $flagged = $false
-      $linkedBytes = 0L
-      $receiptLength = $receipt.Stream.Length
-      try {
-        foreach ($item in $plan.DonorInputs) {
-          # The donor was read before any link was made, which can be minutes ago. Look at its file again just before the link.
-          $info = [IO.FileInfo]::new($item.Input)
-          if (-not $info.Exists -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $info.Length -ne $item.Length) { throw 'the donor file changed' }
-          if ($info.IsReadOnly) { $flagged = $true; throw 'the donor file has the read-only attribute' }
-          # Record filename and verified SHA-256 first so a stopped or corrupt seed can be unlinked cleanly.
-          $line = "$($item.Name)`t$($item.Sha256)"
-          Add-SharedLinkReceipt $receipt $line
-          $null = New-Item -ItemType HardLink -Path $item.Output -Target $item.Input -ErrorAction Stop
-          $created[$item.Output] = $line
-          $linkedBytes += $item.Length
-        }
-        if (Test-SharedReadOnlyFlag @($created.Keys)) { $flagged = $true; throw 'a donor file has the read-only attribute' }
-        if (-not $plan.OptionHash) {
-          [IO.File]::WriteAllBytes($plan.Sidecar, $plan.SidecarBytes)
-          $wroteSidecar = $true
-        }
-        [IO.File]::WriteAllBytes($plan.Stamp, $plan.StampBytes)
-        $wroteStamp = $true
-      } catch {
-        $linkedOk = $false
-        if ($wroteStamp -and [IO.File]::Exists($plan.Stamp)) { try { [IO.File]::Delete($plan.Stamp) } catch { } }
-        if ($wroteSidecar -and [IO.File]::Exists($plan.Sidecar)) { try { [IO.File]::Delete($plan.Sidecar) } catch { } }
-        # Only a link that could not be removed stays in the receipt.
-        $left = @(foreach ($outPath in $created.Keys) { try { Remove-SharedLink $outPath } catch { $created[$outPath] } })
-        $receipt.Stream.SetLength($receiptLength)
-        if ($left.Count) { Add-SharedLinkReceipt $receipt $left }
-        if ($flagged) { $state.Skips.readOnlyOutput++ } else { $state.Skips.invalidDonor++ }
-      }
-      if (-not $linkedOk) { continue }
-      $state.Linked += $linkedBytes
+      $skip = Add-SharedImportAsset $receipt $plan $state.Project
+      if ($skip) { $state.Skips[$skip]++; continue }
+      foreach ($file in $plan.Files) { $state.Linked += $file.Length }
       if (-not $ro) { [IO.Directory]::SetLastWriteTimeUtc($plan.Snapshot, [DateTime]::UtcNow) }
       $state.Assets++
     }
@@ -1068,8 +1127,8 @@ function Read-SharedSlotProof($slotDir, $compat) {
 }
 
 function Read-SharedSlotAsset($row, $slotProject, $project, $ignored) {
-  # One asset's recorded options, stamp and output bytes when the slot still holds exactly what its import recorded and
-  # this checkout has the same source and options; else nothing.
+  # The plan to add one asset (Add-SharedImportAsset), when the slot still holds exactly what its import recorded and this
+  # checkout has the same source and options; else nothing.
   $entry = $row.Entry
   $relative = $entry.path
   $slotFiles = @{ source = (Resolve-SharedSafePath $slotProject $row.Res); options = (Resolve-SharedSafePath $slotProject $relative)
@@ -1077,6 +1136,7 @@ function Read-SharedSlotAsset($row, $slotProject, $project, $ignored) {
   foreach ($file in $slotFiles.Values) { if (-not [IO.File]::Exists($file)) { return } }
   $source = Resolve-SharedSafePath $project $row.Res
   $sidecar = Resolve-SharedSafePath $project $relative
+  $sourceInfo = Get-SharedSourceInfo $source
   if (-not $row.SidecarBytes -or -not [IO.File]::Exists($source) -or
       (Get-FileHash -LiteralPath $slotFiles.options).Hash -ine $entry.options -or
       (Get-FileHash -LiteralPath $slotFiles.stamp).Hash -ine (Get-SharedBytesHash $row.StampBytes) -or
@@ -1086,14 +1146,17 @@ function Read-SharedSlotAsset($row, $slotProject, $project, $ignored) {
   $hasSidecar = [IO.File]::Exists($sidecar)
   if ($hasSidecar) { if ((Get-FileHash -LiteralPath $sidecar).Hash -ine $entry.options) { return } }
   elseif (-not $entry.generated -or -not $ignored.Contains($relative)) { return }
-  $data = [ordered]@{}
-  foreach ($name in $row.Outputs) {
+  $files = @(foreach ($name in $row.Outputs) {
     $file = Resolve-SharedSafePath $row.DataDir $name
     if (-not [IO.File]::Exists($file)) { return }
-    $data[$name] = [IO.File]::ReadAllBytes($file)
-    if ((Get-SharedBytesHash $data[$name]) -ine $row.ExpectedHashes[$name]) { return }
-  }
-  return @{ Data = $data; Sidecar = $sidecar; HasSidecar = $hasSidecar }
+    $data = [IO.File]::ReadAllBytes($file)
+    if ((Get-SharedBytesHash $data) -ine $row.ExpectedHashes[$name]) { return }
+    @{ Name = $name; Data = $data; Length = $data.Length; Sha256 = $row.ExpectedHashes[$name].ToLowerInvariant()
+      Output = (Resolve-SharedSafePath $project ".godot/imported/$name") }
+  })
+  return @{ Res = $row.Res; Source = $source; SourceHash = $entry.source; SourceInfo = $sourceInfo; Files = $files; Sidecar = $sidecar
+    SidecarBytes = $row.SidecarBytes; OptionHash = $(if ($hasSidecar) { $entry.options }); Stamp = (Resolve-SharedSafePath $project ".godot/imported/$($row.Stem).md5")
+    StampBytes = $row.StampBytes }
 }
 
 function Copy-SharedSlotImports($slot, $project) {
@@ -1119,14 +1182,8 @@ function Copy-SharedSlotImports($slot, $project) {
       $asset = $null
       try { $asset = Read-SharedSlotAsset $row $slot.Project $project $ignored } catch { $asset = $null }
       if (-not $asset) { $unproven++; continue }
-      # The receipt goes first, so a stopped copy is cleared like any other seed.
-      Add-SharedLinkReceipt $receipt @($row.Outputs | ForEach-Object { "$_`t$($row.ExpectedHashes[$_].ToLowerInvariant())" })
-      foreach ($name in $row.Outputs) {
-        [IO.File]::WriteAllBytes((Resolve-SharedSafePath $target $name), $asset.Data[$name])
-        $total += $asset.Data[$name].Length
-      }
-      if (-not $asset.HasSidecar) { [IO.File]::WriteAllBytes($asset.Sidecar, $row.SidecarBytes) }
-      [IO.File]::WriteAllBytes($stamp, $row.StampBytes)
+      if (Add-SharedImportAsset $receipt $asset $project) { $unproven++; continue }
+      foreach ($file in $asset.Files) { $total += $file.Length }
       $assets++
     }
   } finally { Close-SharedLinkReceipt $receipt }
@@ -1262,7 +1319,9 @@ function Publish-SharedExportDonor($root, $project, $exe, $variant = '--headless
     if ($state.Kept) { return @{ Status = 'kept'; Assets = 0; Lines = @("shared Godot donor: $name is already in the pool and verified") } }
     return @{ Status = 'skipped'; Assets = 0; Lines = @("shared Godot donor: not published (no asset passed verification)$left") }
   } catch {
-    return @{ Status = 'failed'; Assets = 0; Lines = @("shared Godot donor: not published ($($_.Exception.Message)); the export is not affected") }
+    $lines = @("shared Godot donor: not published ($($_.Exception.Message)); the export is not affected")
+    if ($state -and $state.StillReadOnly) { $lines += "shared Godot donor: left read-only in this checkout, permissions need repair: $($state.StillReadOnly -join ', ')" }
+    return @{ Status = 'failed'; Assets = 0; Lines = $lines }
   } finally {
     if ($state -and $state.Lock) { $state.Lock.Dispose() }
   }
@@ -1394,24 +1453,21 @@ function Save-SharedGodotSeed($state) {
   } finally {
     foreach ($hold in $holds) { $hold.Dispose() }
     if ($receipt -and -not $state.Published) {
-      # Only outputs that this save changed are put back, each on its own. One that cannot be put back keeps its line in the
-      # receipt, so the next Clear-SharedImportLinks removes it and Godot can import it again.
-      $stuck = @()
+      # Lines are only ever added, so the old length is the old receipt. It goes back whatever happens to the permissions: what
+      # it names is deleted by the next clear, and this save shared nothing.
+      try { $receipt.Stream.SetLength($receipt.Start) } catch { Write-Warning "shared Godot donor: could not put back the link receipt: $($_.Exception.Message)" }
+      # Only outputs that this save changed are put back, each on its own. One that cannot be is reported and stays: it is this
+      # checkout's own and still has the right content, but Godot cannot write to it.
       foreach ($file in $access.Keys) {
         try {
           if ((Get-SharedAccess $file) -ceq $access[$file]) { continue }
           Restore-SharedAccess $file $access[$file]
           if ((Get-SharedAccess $file) -cne $access[$file]) { throw 'its permissions are still different' }
         } catch {
-          $stuck += [IO.Path]::GetFileName($file)
-          Write-Warning "shared Godot donor: could not put back the permissions of $($stuck[-1]): $($_.Exception.Message)"
+          $state.StillReadOnly += [IO.Path]::GetFileName($file)
+          Write-Warning "shared Godot donor: could not put back the permissions of $($state.StillReadOnly[-1]): $($_.Exception.Message)"
         }
       }
-      try {
-        # Lines are only ever added, so the old length is the old receipt.
-        $receipt.Stream.SetLength($receipt.Start)
-        if ($stuck.Count) { Add-SharedLinkReceipt $receipt @($stuck | ForEach-Object { "$_`t$($shared[$_])" }) }
-      } catch { Write-Warning "shared Godot donor: could not put back the link receipt: $($_.Exception.Message)" }
     }
     if ($receipt) { Close-SharedLinkReceipt $receipt }
     # Only this save's own unfinished stage; the names go, the checkout's files stay.

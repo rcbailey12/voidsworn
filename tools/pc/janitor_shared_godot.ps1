@@ -54,13 +54,20 @@ function Assert-NoActiveSlotLocks($slotsRoot, $dryRun = $false) {
 }
 
 function Remove-SharedGodotDirAtomic($dir, $pool, $root) {
-  if ($dir.Name -cmatch '\A\.deleting-[0-9a-f]{32}\z') {
-    Remove-CleanupDirectory $dir $root
-    return
+  if ($dir.Name -cnotmatch '\A\.deleting-[0-9a-f]{32}\z') {
+    $quarantine = Join-Path $pool ('.deleting-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::Move($dir.FullName, $quarantine)
+    $dir = Get-Item -LiteralPath $quarantine -Force
   }
-  $quarantine = Join-Path $pool ('.deleting-' + [guid]::NewGuid().ToString('N'))
-  [IO.Directory]::Move($dir.FullName, $quarantine)
-  Remove-CleanupDirectory (Get-Item -LiteralPath $quarantine -Force) $root
+  # Remove-CleanupDirectory clears the read-only attribute of what it deletes, and a checkout can have a link to the same
+  # file. So the outputs go first, name by name. The two checks are its own, because this deletes before it.
+  Assert-PlainDirectory $dir
+  if (Cleanup-Paused $root) { throw 'PC pause is active' }
+  $imported = [IO.DirectoryInfo]::new((Join-Path $dir.FullName 'imported'))
+  if ($imported.Exists -and -not ($imported.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    foreach ($file in $imported.GetFiles()) { Remove-SharedLink $file.FullName }
+  }
+  Remove-CleanupDirectory $dir $root
 }
 
 function Assert-SharedDonorReadable($donor) {
@@ -127,7 +134,7 @@ function Clear-SharedGodotCache($root, $mirror, $now, $dryRun) {
           if (-not $dryRun) {
             Assert-NoActiveSlotLocks (Assert-PayloadPath $root 'slots') $false
             Assert-NoProcessUses $dir (Get-CommandLines)
-            Remove-CleanupDirectory $dir $root
+            Remove-SharedGodotDirAtomic $dir $pool $root
           }
           Add-WouldFree $stats
           Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) interrupted shared Godot delete $($dir.Name): $(Format-CleanupSize $stats)"

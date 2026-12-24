@@ -342,19 +342,38 @@ try {
     put(path.join(pool, newStage, 'imported', 'half.ctex'), 'half');
     drop.stage = place(oldStage, 48);
     keep.stage = place(newStage, 2);
+    const cutShort = '.deleting-' + 'c'.repeat(32);
+    put(path.join(pool, cutShort, 'imported', 'rest.ctex'), 'rest');
+    drop.cutShort = place(cutShort, 48);
+    // A checkout has a link to an output of each of these, with the read-only attribute. The attribute is the file's, not the name's.
+    const linked = ['third', 'stage', 'cutShort'].map(name => {
+      const folder = path.join(drop[name], 'imported'), own = path.join(fixture, 'checkout-' + name + '.ctex');
+      fs.linkSync(path.join(folder, fs.readdirSync(folder)[0]), own);
+      fs.chmodSync(own, 0o444);
+      return { own, text: fs.readFileSync(own, 'utf8') };
+    });
     const opts = { PC_TEST_NOW: new Date(now).toISOString(), PC_TEST_MIRROR: '' };
     const preview = runJanitor(prof, '--dry-run', opts);
-    for (const dir of Object.values(drop)) assert(preview.includes('would remove shared Godot cache ' + path.basename(dir)), preview);
+    for (const dir of Object.values(drop)) {
+      assert(preview.includes('would remove ' + (dir === drop.cutShort ? 'interrupted shared Godot delete ' : 'shared Godot cache ') + path.basename(dir)), preview);
+    }
     for (const dir of [...Object.values(keep), ...Object.values(drop)]) assert(fs.existsSync(dir), 'a dry run removes nothing: ' + dir);
     const log = runJanitor(prof, '--low-space', opts);
     for (const [name, dir] of Object.entries(keep)) assert(fs.existsSync(dir), name + ' must stay\n' + log);
     for (const [name, dir] of Object.entries(drop)) assert(!fs.existsSync(dir), name + ' must go\n' + log);
+    for (const { own, text } of linked) {
+      const left = fs.statSync(own);
+      assert.equal(left.nlink, 1, own + ' is the last name of its file');
+      assert.equal(left.mode & 0o222, 0, own + ' keeps the read-only attribute');
+      assert.equal(fs.readFileSync(own, 'utf8'), text);
+      fs.chmodSync(own, 0o666);
+    }
     assert(log.includes(path.basename(drop.flipped) + ' is not kept warm: output digest mismatch'), 'a damaged newest donor never takes a place\n' + log);
     for (const dir of [drop.badSource, drop.badSourceToo]) {
       assert(log.includes(path.basename(dir) + ' is not kept warm: unusable manifest: missing or invalid source hash'), 'a donor without a source digest never takes a place\n' + log);
     }
     assert.equal(fs.readFileSync(path.join(keep.newest, 'imported', stem + '.ctex'), 'utf8'), 'pixels of ' + path.basename(keep.newest));
-    console.log('PASS #4359 donor retention: the newest two usable donors per key stay past 24 h; older, damaged and unfinished ones and old stages still go');
+    console.log('PASS #4359 donor retention: the newest two usable donors per key stay past 24 h; older, damaged and unfinished ones and old stages still go, and a file they share keeps its read-only attribute');
 
     // A file another program holds says nothing about its donor. The hold ends between the check and the removal: a hold
     // that lasted longer would stop the removal by itself and hide a wrong answer.
