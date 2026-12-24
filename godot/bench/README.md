@@ -128,11 +128,11 @@ How the gate reads a review (comments and review bodies from the owner's account
 |---|---|
 | `Neon blind review R2: CODE PASS at <40 characters>` | a pass, for that one commit |
 | `CODE PASS` naming two commits, a delta, or none | nothing. Post a plain line for the exact head |
-| `PASS`, or any `visual review` or `look r2` | a picture verdict, never a code review |
+| `PASS`, or any `visual review` or `look r2` | a picture verdict, never a code review. `Blind review R6 (visual gate)` is a code review: its hold needs a code pass to lift it |
 | `MERGE`, `APPROVE`, or GitHub's own approval | nothing. Permission to merge is not a code review |
 | `FIX FIRST`, `HOLD`, `BLOCK`, `REJECT`, `VETO`, `DO NOT MERGE`, `NO MERGE`, `REQUEST CHANGES`, `APPROVE WITH CHANGES`, `COMBINE FIRST`, `CODE FAIL` and close forms (`BLOCKED`, `NOT READY`, `CANNOT MERGE`) | a hold on the commit right beside it (`FIX FIRST at <commit>`), or on every commit when there is none, until that reviewer passes this one. A run number, a date or a link is not a commit |
-| `Board`, `Board Chair (T3 Neon)` and the like | the Board's own word: its holds count anywhere in the comment, and only the Board lifts them. A `HOLD` said of another number (`#3077 stays on HOLD`) is that one's |
-| `Neon: CODE PASS withdrawn`, and `retracted`, `rescinded`, `revoked`, `superseded`, `cancelled` | takes back that reviewer's pass. From the Board, or with no reviewer named, it takes back every pass so far |
+| `Board`, `Board Chair (T3 Neon)` and the like | the Board's own word: its holds count anywhere in the comment, and only the Board lifts them. A `HOLD` said of another number in one sentence (`#3077 stays on HOLD`) is that one's. `Refs #3077. HOLD.` holds this one |
+| `Neon: CODE PASS withdrawn`, `I withdraw my review`, `I take my R6 pass back`, `Retraction: ...`, and `rescinded`, `revoked`, `superseded`, `cancelled`, `void` | takes back that reviewer's pass. From the Board, or with no reviewer or two of them named, it takes back every pass so far |
 
 The whole comment is read, and a hold on any line beats a pass on any other. It needs no `review` or `Verdict:` beside it:
 
@@ -141,10 +141,16 @@ The whole comment is read, and a hold on any line beats a pass on any other. It 
 - Below a plain pass, any hold word counts, even a quoted one. The exceptions are whole sentences that say there is none or that it is
   over (`BLOCKING: none.`, `This supersedes my FIX FIRST.`, `The R1 FIX FIRST items are fixed.`) and a hold pinned to an older commit.
   Short words such as `HOLD` and `REJECT` count in capitals, or in any case after `Verdict:` or `I say`. `NON-BLOCKING` is no hold.
+- A whole sentence that decides counts in any case, in a review, below a pass or from the Board: `Hold.`, `This PR is not ready.`,
+  `Cannot merge.`, `Fix before merge.`, `Pass withheld.` The same words inside a longer sentence are everyday English.
+- In a review, a line that starts `Verdict:` is a hold unless it plainly gives a pass: `Verdict: NOT A CODE PASS`, `Verdict: pending`.
+- A comment is read as GitHub shows it. HTML comments are cut out one at a time, so words between two of them count, and tags and
+  `&nbsp;` hide nothing.
 - `withdrawn`, `superseded`, `cancelled` and the like anywhere in a passing comment take that pass back, even in a sentence about code.
-- If a pass is read as a hold or as taken back by mistake, post the plain first line again by itself.
-- `Visual review only`, `Scope: visual_only` and the like on any line make the whole comment a picture verdict. A space, a hyphen and
-  an underscore are the same there.
+- No list of wordings is ever complete. To pass or to hold for sure, post the plain line by itself: `Neon: CODE PASS at <commit>`, `Neon: FIX FIRST`.
+  Do the same when a pass is read as a hold or as taken back by mistake.
+- `Visual review only`, `Scope: visual_only`, `Scope: look_check_only`, `I did not review the code` and the like on any line make the
+  whole comment a picture verdict. A space, a hyphen and an underscore are the same there.
 - GitHub's `Request changes` holds until an approval whose text is that plain `CODE PASS` line.
 
 Each group is its own Godot start. A placeholder hull, a missing frame, a blank picture (one flat tint counts as blank) or a hang
@@ -164,7 +170,9 @@ marks that group FAILED, and the next group still runs. The job then ends FAILED
   at before it is encoded: one blank frame fails the clip.
 
 Nothing is written over or through a link. The capture script makes its own group folder and refuses one that is there, even an empty one. The
-packet's files are made in a folder of their own and then created in the packet, where nothing may be yet.
+packet's files are made in a folder of their own and then created in the packet, where nothing may be yet. Each one is opened empty,
+its folder is checked by identity all the way up to the drive, and only then is it written. So a folder swapped for a link during a
+long encode stops the job, with nothing written where the link leads.
 
 The job never writes to `Downloads\voidsworn_test\desk`. The Desk thread links to a packet when it picks one.
 

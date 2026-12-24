@@ -198,7 +198,7 @@ refused(lambda: w.gate(SHA, {'USERPROFILE': str(temp / 'nobody')}, no_network), 
 clock = [0]
 def note(body, who=w.OWNER):
     clock[0] += 1
-    return {'user': {'login': who}, 'body': body, 'created_at': '2026-01-01T%02d:%02d:00Z' % divmod(clock[0], 60)}
+    return {'user': {'login': who}, 'body': body, 'created_at': '2026-01-01T%04d:%02d:00Z' % divmod(clock[0], 60)}   # wide enough to stay in order as text
 def review(state, body='', on=SHA):
     said = note(body)
     return {'user': said['user'], 'body': body, 'state': state, 'commit_id': on, 'submitted_at': said['created_at']}
@@ -233,8 +233,8 @@ for seat, body in (('Neon', passed), ('Codex', 'Codex (review): CODE PASS at ' +
 # blocker 2: one exact commit, and only a technical pass
 for body in ('Neon blind review R3: CODE PASS at ' + OLD + ' (next head ' + SHA + ')', 'Neon blind review R3: CODE PASS at ' + SHA + ' (delta from ' + OLD + ')',
              'Neon blind review R3: CODE PASS at ' + SHA + ' (delta b2b2b2b2b..a1a1a1a1a)', 'Neon blind review R3: CODE PASS at ' + OLD,
-             'Neon blind review R3: CODE PASS', 'Neon blind review R3: CODE PASS at a1a1a1a1a1', 'Neon blind review R3: NOT CODE PASS at ' + SHA,
-             'Neon blind review R3: CODE PASS pending at ' + SHA, 'Neon blind review R3: CODE PASS withdrawn at ' + SHA,
+             'Neon blind review R3: CODE PASS', 'Neon blind review R3: CODE PASS at a1a1a1a1a1',
+             'Neon blind review R3: CODE PASS withdrawn at ' + SHA,
              'Neon (visual review): PASS at ' + SHA, 'Neon (visual review): CODE PASS at ' + SHA, 'Neon look r2: PASS at ' + SHA, 'Neon (review): PASS at ' + SHA,
              'Neon (review): MERGE at ' + SHA, 'Board (review): MERGE at ' + SHA, 'Board verdict: APPROVED at ' + SHA, 'Board merge verdict: PASS at ' + SHA, 'Merged PR #7 at ' + SHA + ' (dual blind review CODE PASS: Neon and Astra)', 'I think this should PASS at ' + SHA,
              '> ' + passed, 'Builder note\n' + passed):
@@ -326,7 +326,7 @@ for more in ('This supersedes my earlier FIX FIRST verdict.', 'The R1 FIX FIRST 
 # R4 item 1: a comment limited to the pictures stays a picture verdict, whatever line says so
 for body in ('## Astra review R3\n\nVisual review only\n\nCODE PASS at ' + SHA, '## Astra review R3\n\nVisual review only.\nVerdict: CODE PASS at ' + SHA, '## Astra review R3\n\nScope: pictures only\n\nCODE PASS at ' + SHA,
              '## Astra review R3\n\nCODE PASS at ' + SHA + '\n\nVisual review only', 'Astra review R3: CODE PASS at ' + SHA + '\n\nI only looked at the pictures, so visual only.', '## Astra review R3\n\nVisual review\n\nCODE PASS at ' + SHA,
-             '## Astra review R3\n\nLint: PASS\n\nCODE PASS at ' + SHA, '## Astra review R3\n\nNot finished, do not use this yet\n\nCODE PASS at ' + SHA):
+             '## Astra review R3\n\nLint: PASS\n\nCODE PASS at ' + SHA, '## Astra review R3\n\nRead half of the files so far\n\nCODE PASS at ' + SHA):
     refused(github([note(body)]), 'no code review has passed')
     refused(github([], [review('APPROVED', body)]), 'no code review has passed')
 assert github([note('## Opus 5.6 blind review R4\n\nReviewed head: ' + '${'`'}' + SHA + '${'`'}' + '\n\n**Verdict: CODE PASS**')])()['passed_by'] == ['Opus']
@@ -337,7 +337,7 @@ assert github([note(passed), note('Board Chair (T3 Neon) merge authorization aft
 refused(github([note(passed), note('## Blind review R2\n\nFIX FIRST at ' + SHA)]), 'no name')
 # R5 item 1: only a commit the hold is pinned to makes it another commit's. A run, a comment, a date, a link or a file hash does not.
 def hold_on(who, body):
-    said = w.read_verdict(body, 7)
+    said = w.read_verdict(body, (7, 1))
     assert said and said[2] == 'hold', (body, said)
     refused(github([note(passed), note(body)]), 'held at', who)
 RUNS = 'https://github.com/rcbailey12/voidsworn/actions/runs/20456789012'
@@ -375,7 +375,7 @@ hold_on('no name', 'Summary\n\nCode verdict (R4): FIX FIRST at ' + SHA)
 for body in ('Board Chair (T3 Neon): MERGE at ' + SHA, 'Board: queued in lane C at ' + SHA, 'Board: BLOCKING: none.', 'Board hold lifted at ' + SHA, 'Board hold is lifted.', 'Board: all FIX FIRST items are done.', 'Board: merging now, #3077 stays open on HOLD for Stage 2.', 'Board: nothing publishes tonight (#3804 on hold).', 'R2 pushed. It answers every FIX FIRST item of R1.'):
     assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
 # R5 item 3: below a plain pass any hold word counts, unless its own sentence says there is none or that it is over
-for more in ('Verdict: I say FIX FIRST.', 'Verdict (code): FIX FIRST', 'Verdict (code, R5): FIX FIRST', '1. FIX FIRST: broken wake', '2) FIX FIRST: broken wake', '- P0 BLOCKING: broken wake', '- [ ] FIX FIRST: broken wake', 'On reflection this is FIX FIRST.', 'I say fix first.',
+for more in ('Verdict: I say FIX FIRST.', 'Verdict (code): FIX FIRST', 'Verdict (code, R5): FIX FIRST', '1. FIX FIRST: broken wake', '2) FIX FIRST: broken wake', '2) P1 blocking: broken wake', 'I veto the wake change.', '- P0 BLOCKING: broken wake', '- [ ] FIX FIRST: broken wake', 'On reflection this is FIX FIRST.', 'I say fix first.',
              'Please do not merge this.', '_FIX FIRST_', '__Verdict:__ _FIX FIRST_', 'FIX\u2011FIRST: broken wake', 'My earlier FIX FIRST still stands.', 'This does not lift my FIX FIRST.', 'Nothing here clears my FIX FIRST.', 'The R1 FIX FIRST items are not fixed.', 'The R1 FIX FIRST items are fixed, all but the wake.',
              'The R1 FIX FIRST items are gone. Verdict: FIX FIRST', 'This supersedes my earlier PASS: FIX FIRST', 'BLOCKING: no validation on gpu_go', 'BLOCKING: none of the tests ran', 'BLOCKING: nothing is drawn at camera 60', 'BLOCKING: 0 frames in the clip', 'BLOCKING: none, except the wake', 'BLOCKING: none? No, the wake.', 'The R1 FIX FIRST items are fixed? Not all.', 'Hold: the wake', 'This is on hold.', '<b>FIX FIRST</b>', 'FIX FIRST[1]', '- Blocking: the wake', 'Verdict: HOLD', '| Captures | HOLD |', 'CODE FAIL: the wake', 'BLOCKING[1]: the wake', 'Fine so far...BLOCKING: the wake'):
     for top in (passed, '## Neon blind review R3\n\nCODE PASS at ' + SHA, '## Neon blind review R3\n\n**Verdict: CODE PASS** (pinned to ' + SHA + ')'):
@@ -434,7 +434,7 @@ for back in BACK:
     for who in ('', 'Board: '):   # nobody is named, or the Board says it: every pass so far goes
         refused(github([astra('blind review R3: CODE PASS'), note(passed), note(who + back)]), 'no code review has passed', 'every earlier pass')
 refused(github([note(passed + '\n\nNot a pass any more.')]), 'held at', 'Neon (code')
-refused(github([note(passed), note('Neon: not a pass any more.')]), 'no code review has passed')
+refused(github([note(passed), note('Neon: not a pass any more.')]), 'held at', 'Neon (code')
 assert github([note(passed), note('Neon blind review R1: CODE PASS withdrawn at ' + OLD)])()['passed_by'] == ['Neon'], "an old round's pass was taken back, not this one"
 refused(github([note(passed), note('Neon blind review R3: CODE PASS withdrawn, see ' + OLD)]), 'no code review has passed')
 assert github([note(passed), note('Neon (visual review): PASS at ' + SHA + '\n\nWithdrawn.')])()['passed_by'] == ['Neon'], 'a picture verdict took the code pass with it'
@@ -451,9 +451,96 @@ for line in ('Scope: visual_review', 'Scope: visual (no code)', 'Scope: visual, 
     refused(github([note(passed + '\n\n' + line)]), 'no code review has passed')
 for line in ('Scope: visual and code', 'Scope: code + visual', 'The only visual change is the wake.', '${'`'}visual_check.gd${'`'} only runs headless', 'ran screenshot_tests.js only', 'look_bench only rehearsed', 'A read_only look at the tools.'):
     assert github([note(passed + '\n\n' + line)])()['passed_by'] == ['Neon'], line
+# R7 item 2: each HTML comment is cut out by itself, so nothing between two of them is lost. What GitHub hides says nothing.
+FIX = 'Astra blind review R6: FIX FIRST'
+for body in ('<!-- bot --> ' + FIX + ' at ' + SHA + ' <!-- end -->', '<!-- bot --> ' + FIX + '\nDetails\n<!-- end -->', '<!-- a --><!-- b -->' + FIX + '<!-- c -->', '<!-- a\nb\n--> ' + FIX + '\n<!-- c -->', '<!-- bot -->\n## Astra blind review R6\n\nFIX FIRST\n<!-- end -->',
+             'Astra blind review R6: FIX<!-- x --> FIRST', '<!--> ' + FIX + ' -->', '<!-- a --!> ' + FIX + ' <!-- b -->', '<!-- never closed ' + FIX):
+    hold_on('Astra (code', body)
+hold_on('Board (code', '<!-- bot -->\n## Board\n\nHold.\n\n<!-- end -->')
+for body in ('<!-- bot --> ' + passed + ' <!-- end -->', '<!-- bot -->\n' + passed + '\n<!-- end -->', passed + '\n\n<!-- say CODE PASS or FIX FIRST -->'):
+    assert github([note(body)])()['passed_by'] == ['Neon'], body
+for gone in ('<del>' + passed + '</del>', '<s>' + passed + '</s>', '~~' + passed + '~~'):
+    refused(github([note(gone)]), 'no code review has passed')
+assert github([note('<b>Neon</b> blind review R3: <code>CODE&nbsp;PASS</code> at <kbd>' + SHA + '</kbd>')])()['passed_by'] == ['Neon'], 'tags and spaces do not spoil a pass'
+# R7 item 3: a HOLD is another number's only inside one sentence that says so. #1 is this pull request's issue, from its branch.
+for body in ('Refs #4387. HOLD.', 'Refs #4387, HOLD', 'Refs #4387: HOLD', 'Refs #4387 - HOLD', '(#4387) HOLD.', '#4387 HOLD', 'see #99! HOLD', '#99 is done. HOLD', 'Refs #99.\nHOLD.', 'HOLD, see #99', 'issue #1 is on HOLD', 'PR #7 / issue #1 is on HOLD', '#7, #3077 on HOLD', 'this and #3077 is on HOLD'):
+    hold_on('Board (code', 'Board: ' + body)
+for body in ('Board: PR 99 is on HOLD.', 'Board: this pull request is fine. PR 99 is on HOLD.', 'Board: PR #99 is not ready.', 'Board: #99 is still on HOLD', 'Board: nothing publishes tonight (#3804 on hold).'):
+    assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
+# R7 item 3: a decision that is a whole sentence counts in any case, with any mark after it, and so does a named verdict that is no pass
+SHORT = ('Hold', 'Hold.', 'Hold!', 'Hold for now.', 'On hold.', 'Reject.', 'Rejected.', 'Blocked.', 'Fail.', 'Failed.', 'Not ready.', 'Not ready yet.', 'Not approved.', 'Cannot merge.', 'Cannot merge', "Can't merge yet.", 'Cannot be merged.', 'Do not land.', 'Do not capture.', 'Needs work.', 'Fixes needed.', 'No pass.', 'Not a pass.', 'Not a code pass.',
+         'Still blocked.', 'It is not ready.', 'The wake is gone. Hold.', '1. Hold.', '- Blocked.', '**Not ready.**', '(Hold.)', 'Verdict: NOT A CODE PASS', 'Verdict: not a pass', 'Verdict (R6): not a code pass', 'Verdict - NOT A CODE PASS', 'Final verdict: NOT CODE PASS', 'Verdict: needs another look', 'Verdict: pending', 'Verdict: no', 'Verdict: CODE PASS, but the wake leaks', 'Verdict: pass unless the wake leaks')
+# and these, tried after the R6 reviews: the same decisions in other words
+MORE = ('Please hold.', 'Hold the merge.', 'Hold off.', 'Holding.', 'Hold for R8.', 'Holding for the wake fix.', 'Hold, the wake is off.', 'This is a hold.', 'A hold from me.', 'I am holding this.', 'Blocking this.', 'This blocks.', 'Merge is blocked.', 'Rejecting this.', 'Failing this.', 'This fails review.', 'I cannot pass this.', "I'm not passing this.",
+        'I can\u2019t approve this.', 'I do not approve.', 'This PR cannot merge.', 'PR #7 is not ready.', "This isn't ready.", 'Not ready to merge.', 'Not good to go.', 'Not cleared.', 'Not safe to capture.', 'Not acceptable.', 'Unacceptable.', 'Incomplete.', 'We should not merge this.', 'It must not land.', 'Do not run this.', 'Do not use this head.',
+        'Fix before merge.', 'Must fix first.', 'Needs fixes before merge.', 'Changes are required.', 'I want changes.', 'Needs rework.', 'Needs re-review.', 'This head needs a new review.', 'Review again.', 'All reviews reset.', 'Wait for R8.', 'Stop here.', 'Stop the merge.', 'NOGO', 'I vote no.', 'This is a no from me.', 'Send it back.', 'Back to the author.',
+        'No approval yet.', 'Approval denied.', 'Pass withheld.', 'Withholding my pass.', 'CODE PASS refused.', '1 blocker.', 'There is a blocker.', 'Two blockers remain.', 'Blocker: the wake is off.', 'Open blocker: the wake', 'Conditional pass.', 'My pass is pending.', 'This pass is conditional.', 'CODE PASS once the wake is fixed.', 'CODE PASS after R8.', 'Correction: this is a hold.',
+        'FIX <b>FIRST</b>', 'FIX&nbsp;FIRST', 'FIX<br>FIRST', 'FIX\nFIRST', 'HO<b></b>LD', 'DO\\_NOT\\_MERGE')
+for said in MORE:
+    refused(github([note(passed + '\n\n' + said)]), 'held at', 'Neon (code')
+    hold_on('Board (code', 'Board: ' + said)
+    hold_on('Astra (code', '## Astra blind review R4\n\n' + said)
+for said in SHORT:
+    for top in (passed, 'CODE PASS | Neon | ' + SHA, '## Neon blind review R3\n\nCODE PASS at ' + SHA):
+        refused(github([note(top + '\n\n' + said)]), 'held at', 'Neon (code')
+    for board in ('## Board\n\n', 'Board: ', 'Board Chair (T3 Neon): ', 'Board, Dec 14 00:40 UTC: '):
+        hold_on('Board (code', board + said)
+    for seat in ('Astra: ', '## Astra\n\n', 'Astra blind review R4\n\n', 'Astra blind review R4: '):
+        hold_on('Astra (code', seat + said)
+for said in ('Hold.', 'Not ready.', 'Cannot merge.', 'Rejected.'):
+    hold_on('no name', said)
+hold_on('Neon (code', 'Neon blind review R3: NOT CODE PASS at ' + SHA)
+hold_on('Neon (code', 'Neon blind review R3: CODE PASS pending at ' + SHA)
+hold_on('Astra (code', '## Astra review R3\n\nNot finished, do not use this yet\n\nCODE PASS at ' + SHA)
+for more in ('Hold time is 6 s', '- Hold button: PASS', 'Blocked slots are cleared.', '- Bad map: rejected.', 'Failed runs are named.', '- Failed: 0', 'Failed: none', 'Fail closed on a bad map: PASS', 'Not ready hulls are skipped.', 'It cannot merge two maps.', 'It does not mention this merge.', 'The wait at world.gd is short.', 'Still refused: a short commit.',
+             '### Blockers\n\nNone.', 'No GPU run. No merge.', 'Verdict: CODE PASS', 'Verdict: merge when green', 'Verdict: no blockers', 'Verdict table: 7 rows', 'It holds.', 'Still holds on the new head.', 'Overlap drops to 0.21% unapproved.', 'Holding for the pictures on the PC.', 'The guard rejects a link.', '0 blockers.', 'No open blockers.', 'New blockers: none', '| Path | <b>PASS</b> |', 'Decision: keep the old camera.', 'Refs #4387. No holds.'):
+    assert github([note(passed + '\n\n' + more)])()['passed_by'] == ['Neon'], more
+for body in ('Codex on the PC: delivered. No merge.', 'Opus worker: delivered. Waiting on Board review; not merged.', 'Neon\u2019s review: #3682 supersedes the shared kit, not this one.', 'Artoo\u2019s review: do not count the printed PASS as a green result.', 'Board verdict: MERGE at ' + SHA, 'Owner decision: keep Phase 4A as the target.', 'Board merge verdict (CODE PASS, pinned to ' + SHA + '): Neon returned CODE PASS'):
+    assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
+# R7 item 4: the Board takes back every pass, also where its comment names the pass it takes back. So does one that names two seats.
+both = lambda: [astra('blind review R3: CODE PASS'), note(passed)]
+for body in ('Board review: CODE PASS withdrawn', '## Board review\n\nCODE PASS withdrawn', 'Board review R7: CODE PASS withdrawn at ' + SHA, 'Board Chair (T3 Neon): CODE PASS withdrawn', 'Board (review): CODE PASS at ' + SHA + ' withdrawn', 'Board review: CODE PASS at ' + SHA + '\n\nWithdrawn.',
+             'Neon and Astra: CODE PASS withdrawn', 'CODE PASS withdrawn', 'All code passes are withdrawn.', 'Board: I withdraw the review above.'):
+    refused(github(both() + [note(body)]), 'no code review has passed', 'every earlier pass')
+    assert github(both() + [note(body), note(passed)])()['passed_by'] == ['Neon'], body   # and one plain line gives it again
+assert github(both() + [note('Board review: CODE PASS withdrawn at ' + OLD)])()['passed_by'] == ['Astra', 'Neon'], 'that was another commit'
+# R7 item 4: a seat takes back its pass in its own words, or its review
+for back in ('I withdraw my review.', 'I retract my blind review.', 'I take my R6 pass back.', 'voiding my pass.', 'I am voiding my pass', 'I void my review.', 'I take back my pass.', 'I take my review back.', 'I take that back.', 'Taking my pass back.', "I'm retracting this.", 'My review is withdrawn.', 'My review is void.', 'My R6 review is no longer valid.',
+             'Ignore my review.', 'Disregard my last pass.', 'I revoke my R6 code review.', 'I rescind my approval.', 'Cancelling my review.', 'Withdrawing this.', 'Retraction: found a bug.', 'Retraction', 'Retraction (R6): found a bug', 'Retraction of my pass', 'Withdrawal of my review', 'Revocation: found a bug', 'My verdict is void.', 'The R6 pass is withdrawn.', 'Second look at the packet: retraction - found a bug',
+             'I was wrong to pass this.', 'I should not have passed this.', 'My pass was a mistake.', 'My R6 pass was premature.', 'My review was wrong.', 'My review is stale.', 'Do not use my pass.', 'Do not count my pass.', 'Don\u2019t rely on my review.', 'Remove my pass.', 'I am pulling my approval.', 'Never mind my pass.', 'My pass does not count.', 'My pass does not stand.', 'I unapprove.',
+             'I take back what I said.', 'I need to take my blind R6 review of the gate back.', 'Treat my review as void.', 'Consider my pass withdrawn.', 'Approval withdrawn.', 'Sign-off withdrawn.', 'The above is withdrawn.', 'That pass is void.', 'All passes are withdrawn.', 'Both passes are void.', 'All reviews are withdrawn.', 'No pass stands.', 'Please disregard my last comment.', 'Ignore the above.', 'I was wrong.', 'I changed my mind.'):
+    refused(github([note(passed + '\n\n' + back)]), 'no code review has passed', "Neon's pass was taken back")
+    for who in ('Neon: ', 'Neon blind review R7: ', '## Neon blind review R7\n\n'):
+        assert github(both() + [note(who + back)])()['passed_by'] == ['Astra'], (who, back)
+    refused(github(both() + [note('Board: ' + back)]), 'no code review has passed', 'every earlier pass')
+refused(github([note('DeepSeek blind review R3: CODE PASS at ' + SHA), note('DeepSeek: withdrawn.')]), 'no code review has passed')
+refused(github([note(passed), note('Neon blind review R7 (visual gate): CODE PASS withdrawn')]), 'no code review has passed')
+for more in ('This supersedes my R2 review.', 'The second pass takes the camera back.', 'The blur pass no longer runs twice.', 'It returns -> void'):
+    assert github([note(passed + '\n\n' + more)])()['passed_by'] == ['Neon'], more
+for body in ('Artoo\u2019s review: #3682 supersedes the shared kit, not this one.', 'Board: the job was cancelled and requeued'):
+    assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
+# R7 item 5: a declared scope is read before look_bench and its like are taken out
+for scope in ('Scope: look_check_only', 'Scope: look check only', 'Scope: look-check-only', 'look_check_only', 'Scope: look_pass_only', 'Scope (R6): visual', 'Scope (R6): look_check_only', 'Scope: picture_check_only', 'My scope was visual only.', 'Scope is visual', '| Scope | look_check_only |', 'Mode: look_check_only', 'Scope: look_bench pictures',
+              'Scope: pixels', 'Scope: stills only', 'Scope: only captures', 'Scope: the look', 'Scope: visual&nbsp;only', 'Scope: <b>visual</b>', 'Visual, only.', 'Eyes only.', 'This is a visual review.', 'This is only a look pass.', 'I just watched the clip.', 'Pictures alone.', 'I did not review the code.', 'I have not looked at the code.', 'No code was read.', 'Code: not reviewed', 'Code review: none',
+              'Code still to be reviewed.', 'Code is out of scope.', 'Skipped the code.', 'Without reading the code.', 'Pictures reviewed, code not.', 'This covers the pictures, not the code.', 'Not code.'):
+    for body in (passed + '\n\n' + scope, '## Neon blind review R3\n\n' + scope + '\n\nCODE PASS at ' + SHA):
+        refused(github([note(body)]), 'no code review has passed')
+for more in ('Ran look_bench only as a rehearsal.', 'look_bench_import.bat only runs on the CPU', 'The guard skipped the code path for links.', 'Code review: no blockers', 'Scope: look_bench.gd and the gate code', 'Scope: 7 files'):
+    assert github([note(passed + '\n\n' + more)])()['passed_by'] == ['Neon'], more
+# R7 item 6: a code review of something with "visual" or "picture" in its name holds the code. A look does not lift that, a code pass does.
+SEEN, READ = '(visual review): PASS', 'blind review R7: CODE PASS'
+for topic in ('(visual gate)', '(picture gate)', '(audio)', '(sound)', '(clip)', '(visual review gate)', 'of the look bench'):
+    for body in ('## Astra blind review R6 ' + topic + '\n\nVerdict: FIX FIRST at ' + SHA, 'Astra blind review R6 ' + topic + ': FIX FIRST at ' + SHA, '## Astra code review R6 ' + topic + '\n\nFIX FIRST'):
+        hold_on('Astra (code', body)
+        refused(github([note(passed), note(body), astra(SEEN)]), 'held at', 'Astra (code')
+        assert github([note(passed), note(body), astra(READ)])()['passed_by'] == ['Astra', 'Neon'], body
+for body in ('Astra (visual review): FIX FIRST at ' + SHA, 'Astra look r3 (delta): FIX FIRST (head ' + SHA + ')', '## Astra review R6\n\nScope: visual_only\n\nVerdict: FIX FIRST at ' + SHA, '## Astra review R6\n\nVisual review only\n\nFIX FIRST'):
+    hold_on('Astra (visual', body)
+    assert github([note(passed), note(body), astra(SEEN)])()['passed_by'] == ['Neon'], body
+    refused(github([note(passed), note(body), astra(READ)]), 'Astra (visual')
 # no line may be slow to read, however long it is
 import time
-for line in ('a' * 60000, '-' * 60000, 'visual_' * 8500, 'a.' * 30000 + ': FIX FIRST', 'Verdict: ' + 'I say this is ' * 4500, 'cancel. ' * 7500, 'withdraw ' * 6600, '|' * 60000, 'my x ' * 12000):
+for line in ('a' * 60000, '-' * 60000, 'visual_' * 8500, 'a.' * 30000 + ': FIX FIRST', 'Verdict: ' + 'I say this is ' * 4500, 'cancel. ' * 7500, 'withdraw ' * 6600, '|' * 60000, 'my x ' * 12000, '<!--' * 15000, '<!--' * 15000 + '-->', 'hold ' * 12000, 'board: ' * 8500, 'so then ' * 7500, 'my review ' * 6000, 'take my old ' * 5000, 'verdict (' * 6600, '#99 is ' * 8500):
     began = time.process_time()
     w.read_verdict(passed + '\n\n' + line)
     assert time.process_time() - began < 6, 'slow to read: ' + line[:20]
@@ -703,10 +790,14 @@ only = dict(plan, groups=[rows['sun_stills']])
 link(elsewhere, odd / 'desk')
 untouched(lambda: w.build(raw, odd, SHA, 'x', only))
 unlink(odd / 'desk')
-(odd / 'desk').mkdir()
+here = w.Packet(raw, odd / 'desk', SHA, plan, 'x')
+here.make_folders()
+(odd / 'desk/sheets').rmdir()
 link(elsewhere, odd / 'desk/sheets')
-untouched(lambda: w.Packet(raw, odd / 'desk', SHA, plan, 'x').place('sheets', 'x.png'))
+untouched(lambda: here.place('sheets', 'x.png'))
+untouched(lambda: here.folders['sheets'].create('x.png', b'x'))
 unlink(odd / 'desk/sheets')
+shutil.rmtree(odd / 'desk')
 real_group = w.Packet.build_group
 def swapped(self, row, say):
     """The folder is real at the start and a link by the time packet.json is due."""
@@ -720,6 +811,90 @@ unlink(odd / 'desk')
 link(full / 'desk', odd / 'desk')
 refused(lambda: w.check(odd), 'link that leads out')
 unlink(odd / 'desk')
+# R7 item 1, Astra's R6 repro: the folder is real when its place is chosen and leads to the shared Desk once the encode is done.
+# Then the same at every other moment: before a sheet, a crop, a stamp record, as a file is opened, and with the whole packet folder.
+shared, real_ffmpeg, real_picture, real_create = temp / 'Downloads/voidsworn_test/desk', w.Packet.run_ffmpeg, tools.save_picture, w.Folder.create
+shared.mkdir(parents=True)
+def swap(run, kind, to=shared):
+    """The packet's folder is moved away and a link, or another real folder, put in its place."""
+    at = run / 'desk' / kind
+    at.rename(temp / ('away_%s_%s' % (run.name, kind or 'desk')))
+    link(to, at) if to else at.mkdir()
+def diverted(name, gid, arrange, *words):
+    run, done = job(temp / ('divert_' + name), [gid]), []
+    def once(kind, to=shared):
+        if not done:
+            done.append(swap(run, kind, to))
+    arrange(once)
+    try:
+        refused(lambda: w.build(raw, run, SHA, 'x', dict(plan, groups=[rows[gid]])), *(words or ('never in Downloads/voidsworn_test/desk',)))
+    finally:
+        w.Packet.run_ffmpeg, tools.save_picture, w.Folder.create = real_ffmpeg, real_picture, real_create
+        vars(w).pop('open', None)
+    assert done, name + ' never swapped the folder'
+    assert not list(shared.rglob('*')), '%s: the packet wrote %s to the Desk' % (name, list(shared.rglob('*')))
+    assert not (run / 'desk/packet.json').exists() and not list(run.glob('making_*')), name + ' ended as if nothing had happened'
+def while_encoding(kind, to=shared):
+    def arrange(once):
+        def encode(self, *args):
+            said = real_ffmpeg(self, *args)
+            if args[-1].endswith('.mp4'):
+                once(kind, to)
+            return said
+        w.Packet.run_ffmpeg = encode
+    return arrange
+def while_drawing(kind, prefix, to=shared):
+    def arrange(once):
+        def draw(image, path, *args, **more):
+            real_picture(image, path, *args, **more)
+            if path.name.startswith(prefix):
+                once(kind, to)
+        tools.save_picture = draw
+    return arrange
+def after_the_file(kind):   # its stamp record is next
+    def arrange(once):
+        def create(self, name, data):
+            real_create(self, name, data)
+            if self.path.name == kind:
+                once(kind)
+        w.Folder.create = create
+    return arrange
+def as_it_opens(kind):   # after the check before it
+    def arrange(once):
+        def opened(path, mode='r', *args, **more):
+            if mode == 'xb' and pathlib.Path(path).parent.name == kind:
+                once(kind)
+            return open(path, mode, *args, **more)
+        w.open = opened
+    return arrange
+diverted('clip', 'sun_clip', while_encoding('clips'))
+opened = []
+def then_watch(once):   # with the folder already swapped, not even an empty file is opened in it
+    while_encoding('clips')(once)
+    w.open = lambda path, mode='r', *args, **more: (opened.append(pathlib.Path(path)), open(path, mode, *args, **more))[1]
+diverted('clip_opened', 'sun_clip', then_watch)
+assert opened and not [path for path in opened if path.parent.name == 'clips'], opened
+diverted('clip_desk', 'sun_clip', while_encoding(''))
+diverted('clip_other', 'sun_clip', while_encoding('clips', None), 'not the folder this run made')
+diverted('crop', 'sun_stills', while_drawing('crops', 'sun_stills_sun_00000s'))
+diverted('sheet', 'sun_stills', while_drawing('sheets', 'sun_stills.'))
+diverted('crop_record', 'sun_stills', after_the_file('crops'))
+diverted('sheet_record', 'sun_stills', after_the_file('sheets'))
+for kind, gid in (('clips', 'sun_clip'), ('crops', 'sun_stills'), ('sheets', 'sun_stills')):
+    diverted('open_' + kind, gid, as_it_opens(kind))
+diverted('last', 'sun_stills', while_drawing('clips', 'sun_stills.'))   # nothing more is due there, but packet.json speaks for it
+if os.name == 'nt':   # the folder an encoder writes in cannot be moved from under it, nor the packet folder while a file in it is open
+    run = job(temp / 'pinned', ['sun_clip'])
+    held = w.Packet(raw, run / 'desk', SHA, plan, 'x')
+    held.make_folders()
+    with held.making() as new:
+        for move in (lambda: new.rename(temp / 'gone'), lambda: run.rename(temp / 'gone'), lambda: os.rmdir(new)):
+            try:
+                move()
+            except OSError:
+                continue
+            raise AssertionError('the folder was moved under the encoder')
+one('sun_clip')
 # R4 item 3: a hard link put at a place the packet is about to write. The file it shares must keep its words.
 real_place, outside = w.Packet.place, temp / 'outside.txt'
 outside.write_text('keep me')
