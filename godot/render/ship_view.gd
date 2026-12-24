@@ -996,9 +996,10 @@ func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable
 
 
 # Issue 4355: the fitted hull and parts paint, drawn by the living hull shader (render/look_hull_surface.gd). The map keeps
-# plain materials (campaign/map3d.gd dims and rims them itself) and so do strike craft. Off: main's materials, untouched.
+# plain materials (campaign/map3d.gd dims and rims them itself) and so do strike craft. Off: main's materials, untouched,
+# but for a hull in the faction's micro-materials (issue 4396), which only that shader can draw: wrap() tells them apart.
 func _wrap_exteriors() -> void:
-	if campaign_map or not squad_kind.is_empty() or not HULL_SURFACE.enabled():
+	if campaign_map or not squad_kind.is_empty():
 		return
 	for m in meshes:
 		var mi := m as MeshInstance3D

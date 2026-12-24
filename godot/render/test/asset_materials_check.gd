@@ -4,6 +4,8 @@ extends SceneTree
 # Issue 4372: the maps those caches hold are also proved here. Colour mips average light (a black and white checker lands on
 # 188, not 128), data mips average the stored numbers, a roughness map takes up the relief its normal map loses, the three
 # never share a pool file, a hull cached before the change rebuilds once, and ShipView reports what it really draws.
+# Issue 4396: the micro-material library in the ship folder is whole (five tiles for each of the six factions, the bytes its list
+# names), and a cached array is a plain BC7 one. fx/test/hybrid_surface_check.gd proves the bake itself.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const ASSETS := preload("res://render/build_assets.gd")
 const KIT := preload("res://assets/ships/a4_props.gd")
@@ -28,6 +30,7 @@ func _run() -> void:
 	_toksvig_mips()
 	_block_sizes()
 	_pool_keys()
+	_micro_library()
 	_resumed_build()
 	_interrupted_refresh()
 	await _built_ship()
@@ -553,6 +556,36 @@ func _pool_keys() -> void:
 	_want(ASSETS.pool_key(img, false, false) == old, "a plain data map, whose mips did not change, keeps its pool file")
 	b.free()
 	_wipe(gen)
+
+
+func _micro_library() -> void:
+	const FactionIds := preload("res://rules/faction_ids.gd")
+	var src := "res://assets/ships/micro"
+	var lib: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(src.path_join("micro_libs.json")))
+	var factions: Dictionary = lib["factions"]
+	var keys := {}
+	var listed := 0
+	for faction: String in factions:
+		for m: Dictionary in factions[faction]["materials"]:
+			for part in ["a", "n"]:
+				var file: Dictionary = m["files"][part]
+				listed += 1
+				_want(FileAccess.get_sha256(src.path_join(file["file"])) == file["sha256"], "micro tile %s is not the one its library lists" % file["file"])
+		if faction == "shared":
+			continue
+		var tiles := ASSETS._micro_tiles(src, factions[faction], factions["shared"])
+		var key := ASSETS._micro_key(tiles, faction)
+		_want(tiles.size() == 5 and not tiles.has([]) and not key.is_empty(), "%s does not fill its five micro-material slots" % faction)
+		_want(not keys.has(key) and key == ASSETS._micro_key(tiles, faction), "%s has no micro-material key of its own" % faction)
+		keys[key] = true
+		_want(tiles.all(func(pair: Array) -> bool: return pair[0] != pair[1] and pair[0].ends_with("_a.png") and pair[1].ends_with("_n.png")), "%s mixes up its tint and normal tiles" % faction)
+		_want((tiles[0][0] as String).get_file().begins_with(FactionIds.stem(faction) + "_0_") and (tiles[4][0] as String).get_file().begins_with("shared_4_"), "%s has its tiles out of slot order" % faction)
+	_want(keys.size() == 6 and listed == 50, "the micro library holds %d factions and %d tiles, not 6 and 50" % [keys.size(), listed])
+	# arrays an install has already baked (a fresh checkout has no gen/tex)
+	var baked := DirAccess.get_files_at("res://gen/tex") if DirAccess.dir_exists_absolute("res://gen/tex") else PackedStringArray()
+	for path in Array(baked).filter(func(f: String) -> bool: return f.begins_with("micro_")):
+		var t := load("res://gen/tex".path_join(path)) as Texture2DArray
+		_want(t != null and t.get_script() == null and t.get_layers() == 5 and t.get_format() == Image.FORMAT_BPTC_RGBA and t.has_mipmaps(), "the cached %s is not a five layer BC7 array with mips" % path)
 
 
 func _write_hull(ships: String, code: String, paint := Color(0.8, 0.7, 0.6)) -> void:

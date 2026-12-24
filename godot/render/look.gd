@@ -701,6 +701,7 @@ static func clear_static() -> void:
 	_detail.clear()
 	_fit_cache.clear()
 	_pilot_tex_cache.clear()
+	_micro.clear()
 
 
 # Issue 4125: optional pilot arm for the H9_23 / H10_23 lighting benchmark ("A", "B", "C", "D"; "" = default Wave A).
@@ -750,6 +751,29 @@ static func detail_maps(faction: String) -> Array:
 	if MM_TRIAL.enabled():
 		return _load_detail_pair(MM_DETAIL_DIR + faction, faction)
 	return _load_detail_pair(DETAIL_DIR + faction)
+
+
+# Issue 4396 (Refs #4366): the faction's micro-material arrays [colour and roughness, normal and cavity], a layer per material slot,
+# or [] when they are not baked (the hull keeps its grain). Missing or broken arrays are reported once per faction, not once per
+# surface. Built by render/build_assets.gd bake_micro_arrays(), never by Godot's layered importer.
+const MICRO_LAYERS := 5   # four of the faction's own materials, then the fasteners all six share
+static var micro_dir := "res://gen/tex/"   # not GPU: a check may point it at its own bake
+static var _micro := {}   # asset stem -> [Texture2DArray, Texture2DArray] or [] (cleared in clear_static)
+static func micro_arrays(faction: String) -> Array:
+	faction = FactionIds.stem(faction)
+	if _micro.has(faction):
+		return _micro[faction]
+	var pair := []
+	for part in ["a", "n"]:
+		var path := "%smicro_%s_%s.res" % [micro_dir, faction, part]
+		var t := load(path) as Texture2DArray if ResourceLoader.exists(path) else null
+		if t == null or t.get_layers() != MICRO_LAYERS:
+			push_error("LOOK: no micro-materials for %s (%s is missing or unusable), so its hulls keep the plain grain. Run the asset build." % [faction, path])
+			pair = []
+			break
+		pair.append(t)
+	_micro[faction] = pair
+	return pair
 
 
 static func _load_detail_pair(prefix: String, trial_faction := "") -> Array:

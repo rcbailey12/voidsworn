@@ -41,6 +41,7 @@ const TEX_MIP_VER := 1
 #   drive, gun   how much soot darkens the plating at an engine mouth and at a muzzle
 # Chorus hulls are grown, not plated: no row, so they keep no COLOR_0 at all. Glass takes a breath of both.
 const PLATE_BAKE_VER := 1
+const MICRO_BAKE_VER := 1   # issue 4396: bump when bake_micro_arrays() makes different arrays from the same tiles
 const PLATES := {
 	"sunward": {"span": 0.14, "drive": 0.24, "gun": 0.18},
 	"meridian": {"span": 0.12, "drive": 0.18, "gun": 0.14},
@@ -69,6 +70,7 @@ var gen_root := "res://gen"
 var ships_base := "res://assets/ships"
 var detail_dir := LOOK.DETAIL_DIR
 var start_manifest_ok := false   # issue 3081: the run began from a readable manifest (the stale-part prune needs it)
+var micro_owed := false   # issue 4396: bake_micro_arrays() left a faction without good arrays, by failing or by running out of time
 var import_failures: Array = []   # issue 3081: hulls or parts this run could not import (any one stops the prune)
 var shared_tex := OS.get_environment("VS_SHARED_SHIP_TEX") != "0"   # issue 4043: A4 ship maps in gen/tex
 var prune_hi := OS.get_environment("VS_PRUNE_SUPERSEDED_HI") != "0"   # issue 4043: gen/hi scenes gen/ships replaces
@@ -115,28 +117,7 @@ func _init() -> void:
 		quit(0 if bool(summary.get("ok", false)) else 1)
 		return
 	t_start = Time.get_ticks_msec()
-	var old = _read_json(gen_root.path_join("manifest.json"))
-	start_manifest_ok = old is Dictionary
-	if old is Dictionary and not force:
-		manifest = old
-		for k in ["hulls", "hi", "rocks", "ships"]:
-			if not manifest.has(k):
-				manifest[k] = {}
-	elif start_manifest_ok:
-		if ships_only:
-			# --ships-only --force resets only "ships" and any sliced resume cursor; keep all other manifest entries (including hi and sky_v).
-			manifest = old.duplicate(true)
-			manifest["ships"] = {}
-			manifest.erase("next_ship")
-			manifest.erase("next_ship_mip")
-			for k in ["hulls", "hi", "rocks"]:
-				if not (manifest.get(k) is Dictionary):
-					manifest[k] = {}
-		else:
-			# Even a forced full rebuild keeps old hi rows until replacements succeed (or stay when prune_hi is off).
-			var old_hi = old.get("hi")
-			if old_hi is Dictionary:
-				manifest["hi"] = old_hi
+	_start_manifest(_read_json(gen_root.path_join("manifest.json")))
 	if ships_only:
 		quit(_refresh_ships())
 		return
@@ -191,6 +172,37 @@ func _init() -> void:
 	quit(0)
 
 
+# The manifest this run works on, from the one on disk (null when there is none that can be read).
+func _start_manifest(old: Variant) -> void:
+	start_manifest_ok = old is Dictionary
+	if not start_manifest_ok:
+		return
+	if not force:
+		manifest = old
+		for k in ["hulls", "hi", "rocks", "ships"]:
+			if not manifest.has(k):
+				manifest[k] = {}
+		return
+	if ships_only:
+		# --ships-only --force resets only "ships", "micro" and any sliced resume cursor; keep all other manifest entries (including hi and sky_v).
+		manifest = old.duplicate(true)
+		manifest["ships"] = {}
+		manifest.erase("next_ship")
+		manifest.erase("next_ship_mip")
+		for k in ["hulls", "hi", "rocks"]:
+			if not (manifest.get(k) is Dictionary):
+				manifest[k] = {}
+	else:
+		# Even a forced full rebuild keeps old hi rows until replacements succeed (or stay when prune_hi is off).
+		var old_hi = old.get("hi")
+		if old_hi is Dictionary:
+			manifest["hi"] = old_hi
+	# Issue 4396: every faction's arrays are owed again, also by a slice that stops before them. Emptied, never erased: the key
+	# says this cache has micro-materials, so a library that has gone missing is a fault and not a folder that never had one.
+	if old.has("micro"):
+		manifest["micro"] = {}
+
+
 # --ships-only: the exit code. The export reads "complete", so a finished build loses it on disk before the first ship file
 # changes, and an interrupted run leaves a manifest no export accepts (issue 4372). "ships_refresh" remembers across slices
 # that only the ships are owed: the run that finds every ship current gives "complete" back. A build that never finished
@@ -213,9 +225,10 @@ func _refresh_ships() -> int:
 		manifest["complete"] = true
 	# 2 when a finished build or a hull already in the cache is left behind, whether this slice reached that hull or not. A
 	# cache that was never finished and only waits for hulls it has never held keeps the 0 that stage 7's install check
-	# (install_refresh_check.gd) holds it to.
+	# (install_refresh_check.gd) holds it to. Micro-materials that could not be baked, or that this slice left for the next, are
+	# never that case (issue 4396).
 	var left := 0
-	if not done and (owed or import_failures.has("ships_folder")
+	if not done and (owed or micro_owed or import_failures.has("ships_folder")
 			or manifest["ships"].keys().any(func(code: String) -> bool: return not _ship_verified(code))):
 		left = 2
 	if not _save_manifest():
@@ -914,7 +927,7 @@ func _build_a4_ships() -> void:
 	var base := ships_base
 	var da := DirAccess.open(base)
 	if da == null:
-		if ships_only or not manifest["ships"].is_empty():
+		if ships_only or not manifest["ships"].is_empty() or _micro_required():
 			import_failures.append("ships_folder")   # nothing was checked, so nothing may be called finished
 			manifest.erase("next_ship")   # and any hull may differ once the folder is back: start over then
 			manifest.erase("next_ship_mip")
@@ -984,6 +997,7 @@ func _build_a4_ships() -> void:
 	manifest.erase("next_ship")
 	manifest.erase("next_ship_mip")
 	_hold_for_stale_ships()
+	bake_micro_arrays()
 	_upgrade_remaining_pool_tex()
 	_prune_stale_parts()
 	_prune_stale_shields()
@@ -1389,7 +1403,9 @@ static func _surface_plates(arrays: Array) -> Dictionary:
 # Tone every outer plate and soot the plating round the drives and muzzles, in COLOR_0 (linear, multiplies the paint).
 # Deterministic: a plate's tone comes from where it sits on the ship and how big it is, and a plate with a mirror twin across
 # the keel (z = 0) takes the port one's (R256). A surface whose own COLOR_0 varies (the 24 authored joint primitives, any
-# other authored colour) is left alone. k is game units per model unit. Returns counts for the checks.
+# other authored colour) is left alone. Only its colour counts: the alpha byte names each vertex's micro-material slot
+# (issue 4396), so it may vary on ordinary plating and goes through the bake untouched. k is game units per model unit.
+# Returns counts for the checks.
 static func bake_plates(scene: Node3D, faction: String, k: float) -> Dictionary:
 	var stat := {"surfaces": 0, "authored": 0, "plates": 0, "pairs": 0, "sooted": 0}
 	var id := FactionIds.canon(faction)
@@ -1416,18 +1432,20 @@ static func bake_plates(scene: Node3D, faction: String, k: float) -> Dictionary:
 				continue
 			var arrays := mesh.surface_get_arrays(si)
 			var base := Color.WHITE
+			var had := PackedColorArray()
+			if arrays[Mesh.ARRAY_COLOR] is PackedColorArray:
+				had = arrays[Mesh.ARRAY_COLOR]
 			if ours.has(si):
 				base = ours[si]
-			elif arrays[Mesh.ARRAY_COLOR] is PackedColorArray and not (arrays[Mesh.ARRAY_COLOR] as PackedColorArray).is_empty():
-				var had: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+			elif not had.is_empty():
 				base = had[0]
-				if had.count(base) != had.size():
+				if not _one_colour(had):
 					stat["authored"] += 1
 					continue
 			# Godot's glTF import turns this flag on for only some of a ship's surfaces. It is the same switch the fittings
 			# already draw with, on Godot's own material: no shader of ours, nothing for the shader bank.
 			(mi.get_active_material(si) as BaseMaterial3D).vertex_color_use_as_albedo = true
-			jobs.append({"mesh": mesh, "si": si, "xf": xf, "pos": arrays[Mesh.ARRAY_VERTEX], "base": base,
+			jobs.append({"mesh": mesh, "si": si, "xf": xf, "pos": arrays[Mesh.ARRAY_VERTEX], "base": base, "had": had,
 				"split": _surface_plates(arrays), "row_of": {}})
 	for job in jobs:
 		_measure_plates(job, k, rows)
@@ -1450,6 +1468,17 @@ static func bake_plates(scene: Node3D, faction: String, k: float) -> Dictionary:
 		mesh.set("_surfaces", surfaces)   # the raw surface: levels of detail, compression, names and materials stay as they are
 		mesh.set_meta("plate_base", ours)
 	return stat
+
+
+# True when every vertex has one colour, whatever their alphas say.
+static func _one_colour(colours: PackedColorArray) -> bool:
+	var first := colours[0]
+	if colours.count(first) == colours.size():
+		return true
+	for c in colours:
+		if c.r != first.r or c.g != first.g or c.b != first.b:
+			return false
+	return true
 
 
 # Adds each plate of a surface to rows, measured in ship space.
@@ -1570,6 +1599,7 @@ static func _plate_colours(job: Dictionary, rows: Array, soot: Dictionary, k: fl
 	var plate: PackedInt32Array = job["split"]["plate"]
 	var row_of: Dictionary = job["row_of"]
 	var base: Color = job["base"]
+	var had: PackedColorArray = job["had"]   # empty where the surface had no COLOR_0
 	var cell := SOOT_DRIVE_U / k
 	var out := PackedByteArray()
 	out.resize(pos.size() * 4)
@@ -1591,7 +1621,7 @@ static func _plate_colours(job: Dictionary, rows: Array, soot: Dictionary, k: fl
 		out[v * 4] = roundi(base.r * tone * 255.0)
 		out[v * 4 + 1] = roundi(base.g * tone * 255.0)
 		out[v * 4 + 2] = roundi(base.b * tone * 255.0)
-		out[v * 4 + 3] = roundi(base.a * 255.0)
+		out[v * 4 + 3] = roundi((base.a if had.is_empty() else had[v].a) * 255.0)   # the vertex's own slot byte
 	return out
 
 
@@ -1959,6 +1989,9 @@ func _prune_stale_tex() -> void:
 	if da == null or _prune_blocked("stale texture"):
 		return
 	var keep := {}
+	for faction: String in LOOK.HULL_SURFACE.PROFILES:
+		for out: String in _micro_outs(faction).values():
+			keep[out.get_file()] = true   # issue 4396: LOOK.micro_arrays() finds these by name, whatever the manifest says
 	for code in manifest["ships"]:
 		var e = manifest["ships"][code]
 		if e is Dictionary:
@@ -1978,6 +2011,223 @@ func _prune_stale_tex() -> void:
 			removed += 1
 	if removed > 0:
 		print("[assets] removed %d stale pool textures from %s" % [removed, dir])
+
+
+# ---------------------------------------------------------------- micro-materials (issue 4396)
+
+# A Texture2DArray that can be saved with no graphics device. A headless build runs on a renderer that keeps no layer pixels,
+# so Godot would save an empty array. This one hands the saver the images it was made from. The file is a plain Texture2DArray:
+# the saver writes the engine class, and _get("script") hides this script from it.
+class MicroArray extends Texture2DArray:
+	var layers: Array[Image] = []
+
+	func _get(what: StringName) -> Variant:
+		if what == &"_images":
+			return layers
+		if what == &"script":
+			return instance_from_id(0)   # a null of type Object: "no script" (a plain null would mean "ask the class")
+		return null
+
+
+# Bakes each faction's five micro-material tiles (tools/recipe/make_micro_libs.py) into two arrays the hull shader reads by slot:
+# gen/tex/micro_<stem>_a.res (tint and roughness) and micro_<stem>_n.res (normal and cavity), both linear BC7 with every mip.
+# Godot's own layered importer is never used: its mips cannot carry the roughness the normals turn into. A faction is baked again
+# only when a tile's bytes, its roughness pivot or this method changes, or when either file is not the one that was written: the
+# manifest keeps both files' hashes. The game's six factions are walked, not the library's list, so one the library forgot fails.
+# A ship folder and a cache that never had micro-materials (a check's own) have nothing to bake. Returns true only when all six
+# are good; a tile or a list that is missing or broken goes to import_failures, which also stops every prune, and micro_owed keeps
+# the refresh from exiting 0.
+func bake_micro_arrays() -> bool:
+	micro_owed = false
+	var src := ships_base.path_join("micro")
+	var lib_path := src.path_join("micro_libs.json")
+	if not _micro_required():
+		return true
+	micro_owed = true
+	var lib = _read_json(lib_path)
+	var factions: Dictionary = lib["factions"] if lib is Dictionary and lib.get("factions") is Dictionary else {}
+	if not factions.get("shared") is Dictionary:
+		push_error("[assets] %s is not a micro library" % lib_path)
+		import_failures.append("micro")
+		return false
+	var rows: Dictionary = manifest["micro"] if manifest.get("micro") is Dictionary else {}
+	manifest["micro"] = rows
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root.path_join("tex")))
+	var ok := true
+	var baked := 0
+	for faction: String in LOOK.HULL_SURFACE.PROFILES:
+		var stem := FactionIds.stem(faction)
+		var tiles := _micro_tiles(src, factions.get(faction), factions["shared"])
+		var key := _micro_key(tiles, faction)
+		var outs := _micro_outs(faction)
+		recover_backup(outs["a"])
+		recover_backup(outs["n"])
+		if not force and _micro_whole(rows.get(stem)) and rows[stem] == _micro_row(key, outs):
+			continue
+		# A slice always bakes one stale faction, so a slow machine still gets through all six.
+		if baked > 0 and max_s > 0.0 and (Time.get_ticks_msec() - t_start) / 1000.0 > max_s:
+			out_of_time = true
+			return false
+		baked += 1
+		var t0 := Time.get_ticks_msec()
+		rows.erase(stem)   # until both files are in place
+		var row := _micro_row(key, outs) if not key.is_empty() and _bake_micro_pair(tiles, _micro_pivot(faction), outs) else {}
+		if not _micro_whole(row):
+			push_error("[assets] micro-materials for %s could not be baked" % faction)
+			import_failures.append("micro:" + stem)
+			ok = false
+			continue
+		rows[stem] = row
+		_save_manifest()
+		print("[assets] micro-materials %s (%d ms)" % [stem, Time.get_ticks_msec() - t0])
+	micro_owed = not ok
+	return ok
+
+
+# A faction's two files.
+func _micro_outs(faction: String) -> Dictionary:
+	var at := gen_root.path_join("tex/micro_%s_" % FactionIds.stem(faction))
+	return {"a": at + "a.res", "n": at + "n.res"}
+
+
+# Whether micro-materials belong here: the ship folder has a place for them, or the cache was given some (the manifest has the key,
+# or an array is on disk). Then a library that cannot be read is a fault.
+func _micro_required() -> bool:
+	return manifest.has("micro") or DirAccess.dir_exists_absolute(ships_base.path_join("micro")) \
+		or LOOK.HULL_SURFACE.PROFILES.keys().any(func(faction: String) -> bool:
+			return _micro_outs(faction).values().any(func(out: String) -> bool: return FileAccess.file_exists(out)))
+
+
+# What the manifest holds for a baked faction: what it was made from, and the two files as they are on disk ("" for none).
+static func _micro_row(key: String, outs: Dictionary) -> Dictionary:
+	return {"key": key, "a": FileAccess.get_sha256(outs["a"]) if FileAccess.file_exists(outs["a"]) else "",
+		"n": FileAccess.get_sha256(outs["n"]) if FileAccess.file_exists(outs["n"]) else ""}
+
+
+# A row whose three hashes are all there: a file that is missing or cannot be read has none, and never counts as unchanged.
+# Digits only: is_valid_hex_number() would take a sign for one of the 64.
+static func _micro_whole(row: Variant) -> bool:
+	return row is Dictionary and ["key", "a", "n"].all(func(k: String) -> bool:
+		return row.get(k) is String and row[k].length() == 64 and row[k].lstrip("0123456789abcdefABCDEF").is_empty())
+
+
+# The slot a library entry names, or -1. JSON gives whole numbers as floats, and int() would turn -0.5, "0" and true into slots.
+static func _micro_slot(raw: Variant) -> int:
+	if not (raw is int or raw is float and is_finite(raw) and raw == floorf(raw)):
+		return -1
+	return int(raw) if raw >= 0 and raw < LOOK.MICRO_LAYERS else -1
+
+
+# The five layers in slot order, each [tint and roughness png, normal and cavity png], or [] when the list does not fill every
+# slot exactly once with both. own is null for a faction the library does not name.
+static func _micro_tiles(src: String, own: Variant, shared: Dictionary) -> Array:
+	var tiles: Array = []
+	for i in LOOK.MICRO_LAYERS:
+		tiles.append([])
+	for part: Variant in [own, shared]:
+		if not part is Dictionary or not part.get("materials") is Array:
+			return []
+		for m: Variant in part["materials"]:
+			var slot := _micro_slot(m.get("slot")) if m is Dictionary else -1
+			if slot < 0 or not tiles[slot].is_empty() or not m.get("files") is Dictionary:
+				return []
+			for kind in ["a", "n"]:
+				var file: Variant = m["files"].get(kind)
+				if not file is Dictionary or not file.get("file") is String or file["file"].is_empty():
+					return []
+				tiles[slot].append(src.path_join(file["file"]))
+	return [] if tiles.has([]) else tiles
+
+
+# The roughness a tile's "no change" stands for when its relief is turned into roughness: the middle of the faction's own paint.
+static func _micro_pivot(faction: String) -> float:
+	return float(LOOK.HULL_SURFACE.PROFILES[FactionIds.canon(faction)]["rough"][0])
+
+
+# Everything the two files depend on, or "" when a tile is missing.
+static func _micro_key(tiles: Array, faction: String) -> String:
+	if tiles.is_empty():
+		return ""
+	var parts := [MICRO_BAKE_VER, TEX_MIP_VER, _micro_pivot(faction)]
+	for pair: Array in tiles:
+		if not FileAccess.file_exists(pair[0]) or not FileAccess.file_exists(pair[1]):
+			return ""
+		parts.append_array([FileAccess.get_sha256(pair[0]), FileAccess.get_sha256(pair[1])])
+	return JSON.stringify(parts).sha256_text()
+
+
+static func _micro_png(path: String) -> Image:
+	var img := Image.new()
+	if img.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) != OK:
+		return null
+	img.convert(Image.FORMAT_RGBA8)
+	return img
+
+
+func _bake_micro_pair(tiles: Array, pivot: float, outs: Dictionary) -> bool:
+	var a_layers: Array[Image] = []
+	var n_layers: Array[Image] = []
+	for pair: Array in tiles:
+		var a := _micro_png(pair[0])
+		var n := _micro_png(pair[1])
+		if a == null or n == null or a.get_size() != n.get_size() or (not a_layers.is_empty() and a.get_size() != a_layers[0].get_size()):
+			return false
+		a = micro_rough_mips(a, n, pivot)
+		n.generate_mipmaps()   # plain data; hull_slope() rebuilds the normal's length
+		if a.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK or n.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK:
+			return false
+		a_layers.append(a)
+		n_layers.append(n)
+	return _save_micro(a_layers, outs["a"]) and _save_micro(n_layers, outs["n"])
+
+
+# A tint and roughness tile with its whole mip chain. Tint and roughness change are linear data, so each level is a plain
+# average. On top, each level's roughness change grows by what the normals averaged away at that level are worth (toksvig_mips,
+# issue 4372), measured about the faction's own roughness. rgb = tint / 2, a = 0.5 + roughness change * 2.
+static func micro_rough_mips(a: Image, normal: Image, pivot: float) -> Image:
+	var out := a.duplicate() as Image
+	out.convert(Image.FORMAT_RGBA8)
+	var rough := Image.create_empty(out.get_width(), out.get_height(), false, Image.FORMAT_RGBA8)
+	var texels := out.get_data()
+	var green := PackedByteArray()   # change byte -> roughness byte
+	green.resize(256)
+	for b in 256:
+		green[b] = clampi(roundi(pivot * 255.0 + (b - 127.5) * 0.5), 0, 255)
+	var data := rough.get_data()
+	for i in range(3, texels.size(), 4):
+		data[i - 2] = green[texels[i]]
+	rough.set_data(out.get_width(), out.get_height(), false, Image.FORMAT_RGBA8, data)
+	var spread := toksvig_mips(rough, normal).get_data()
+	rough.generate_mipmaps()
+	var plain := rough.get_data()
+	out.generate_mipmaps()
+	texels = out.get_data()
+	for i in range(out.get_mipmap_offset(1) + 3, texels.size(), 4):
+		var gain := spread[i - 2] - plain[i - 2]
+		if gain > 0:
+			texels[i] = mini(texels[i] + gain * 2, 255)
+	return Image.create_from_data(out.get_width(), out.get_height(), true, Image.FORMAT_RGBA8, texels)
+
+
+# Written beside the target, read back as the game will read it, then swapped in whole.
+static func _save_micro(layers: Array[Image], path: String) -> bool:
+	var made := MicroArray.new()
+	if made.create_from_images(layers) != OK:
+		return false
+	made.layers = layers
+	var tmp := path.get_base_dir().path_join("tmp_" + path.get_file())
+	if ResourceSaver.save(made, tmp) != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		return false
+	var back := ResourceLoader.load(tmp, "", ResourceLoader.CACHE_MODE_IGNORE) as Texture2DArray
+	if back == null or back.get_script() != null or back.get_layers() != layers.size() or back.get_format() != layers[0].get_format() \
+			or back.get_width() != layers[0].get_width() or not back.has_mipmaps():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		return false
+	if not _replace_file_atomic(tmp, path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		return false
+	return true
 
 
 # Shared by the builder and the install readback. The new stamp format also refreshes older ship scenes once.

@@ -264,6 +264,7 @@ func _run() -> void:
 	var ba := FileAccess.get_file_as_string("res://render/build_assets.gd")
 	check(ba.contains("Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL"), "build_assets.gd compresses normals from the normal source")
 	_check_ship_map_mips()
+	_check_plate_alpha()
 	# 6. zoom-tracked shadow reach: camera 26 and 170 inside the clamp, never the old fixed 600
 	check(is_equal_approx(LOOK.shadow_reach(26.0, 40.0), 96.0) and is_equal_approx(LOOK.shadow_reach(170.0, 150.0), 332.0)
 		and LOOK.shadow_reach(900.0, 150.0) >= 1050.0, "shadow reach covers camera distance plus the far board at every zoom")
@@ -386,6 +387,59 @@ func _check_ship_map_mips() -> void:
 		mid.append(tex.get_data()[tex.get_mipmap_offset(1)])
 	check(absi(mid[0] - 188) <= 2 and absi(mid[1] - 128) <= 2, "white and black stripes average to 188 as paint and 128 as data: %s" % [mid])
 	b.free()
+
+
+# Issue 4396: COLOR_0 alpha names each vertex's micro-material, so the plate tone is baked round it: in memory, through a saved
+# scene, and again on the loaded one.
+func _check_plate_alpha() -> void:
+	const BUILDER := preload("res://render/build_assets.gd")
+	for fac: String in BUILDER.PLATES:
+		var ship := Node3D.new()
+		var mi := MeshInstance3D.new()
+		var mesh := ArrayMesh.new()
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		var pos := PackedVector3Array()
+		var nor := PackedVector3Array()
+		var idx := PackedInt32Array()
+		var col := PackedColorArray()
+		for k in 5:   # five loose plates, one slot each
+			var box := BoxMesh.new()
+			box.size = Vector3(0.1, 0.04, 0.05 + 0.02 * k)
+			var part := box.get_mesh_arrays()
+			for i: int in part[Mesh.ARRAY_INDEX]: idx.append(i + pos.size())
+			for v: Vector3 in part[Mesh.ARRAY_VERTEX]:
+				pos.append(v + Vector3(k * 0.15 - 0.3, 0, 0))
+				col.append(Color(1, 1, 1, (16 + 32 * k) / 255.0))
+			nor.append_array(part[Mesh.ARRAY_NORMAL])
+		arr[Mesh.ARRAY_VERTEX] = pos
+		arr[Mesh.ARRAY_NORMAL] = nor
+		arr[Mesh.ARRAY_INDEX] = idx
+		arr[Mesh.ARRAY_COLOR] = col
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var m := StandardMaterial3D.new()
+		m.resource_name = "X_hull"
+		mesh.surface_set_material(0, m)
+		mi.mesh = mesh
+		ship.add_child(mi)
+		mi.owner = ship
+		var stat := BUILDER.bake_plates(ship, fac, 14.5)
+		var toned: PackedColorArray = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		var tones := {}
+		var kept := toned.size() == col.size()
+		for i in toned.size():
+			tones[toned[i].r8] = true
+			kept = kept and toned[i].a8 == col[i].a8
+		check(stat["authored"] == 0 and tones.size() > 1 and kept, "%s: plate tone goes on round the slot bytes in alpha (%d tones)" % [fac, tones.size()])
+		var path := OS.get_temp_dir().path_join("plate_alpha_4396_%d.scn" % OS.get_process_id())
+		var pack := PackedScene.new()
+		check(pack.pack(ship) == OK and ResourceSaver.save(pack, path, ResourceSaver.FLAG_COMPRESS) == OK, fac + ": the toned ship saves")
+		var back := (ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE_DEEP) as PackedScene).instantiate()
+		BUILDER.bake_plates(back, fac, 14.5)
+		check(((back.get_child(0) as MeshInstance3D).mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_COLOR] == toned, fac + ": baking the loaded ship again changes neither")
+		back.free()
+		ship.free()
+		DirAccess.remove_absolute(path)
 
 
 func _sunward_window_emission_image() -> Image:

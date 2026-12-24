@@ -9,6 +9,7 @@ extends SceneTree
 #              real first hit, and both vertex() texts leave the mesh's own tangent frame alone (a frame that folds flat on
 #              a bevel sent the highlight to infinity: white bloom on the RTX 5080)
 #   off        with hull_pilot at 0 the same fragment gives main's plain numbers
+#   hybrid     a hull in the faction's micro-materials (issue 4396) keeps its selective coat and its impact heat
 #   toggle     one effects node gives the living damage surface with the pilot on and main's with it off, both ways
 #   LOOK       fitted, detail_fit, is_hull_baked, ao_floor_held and hull work through the wrapper; one wrapper per source,
 #              gone with its last ship
@@ -60,7 +61,8 @@ class ErrorCapture:
 			lock.unlock()
 
 
-# The repo's GLSL runner with what a hull shader needs on top: vector maths and textures (one flat colour a sampler).
+# The repo's GLSL runner with what a hull shader needs on top: vector maths, flat derivatives and textures (one flat colour a
+# sampler, a texture array included).
 # fragment = true runs the fragment() text in vertex()'s place.
 class HullProbe:
 	extends "res://tools/ci/vertex_probe.gd"
@@ -87,9 +89,12 @@ class HullProbe:
 
 	func _call(name: String, a: Array) -> Variant:
 		match name:
-			"texture":
+			"texture", "textureGrad":
 				return maps.get(a[0], Vector4(1, 1, 1, 1))
+			"dFdx", "dFdy": return a[0] * 0.0
 			"dot": return a[0].dot(a[1])
+			"sqrt": return sqrt(a[0])
+			"floor": return floorf(a[0])
 			"determinant": return (a[0] as Basis).determinant()
 			"abs": if not a[0] is float: return a[0].abs()
 			"pow": if not a[0] is float: return Vector3(pow(a[0].x, a[1].x), pow(a[0].y, a[1].y), pow(a[0].z, a[1].z))
@@ -375,14 +380,16 @@ func _check_authored_coat() -> void:
 		"meridian: raw metal takes no coat and enamel does, through the whole fragment")
 
 
-# The whole live fragment() on a smooth, open, painted texel. Returns what it wrote.
-func _fragment(mat: ShaderMaterial, texels := {}) -> Dictionary:
+# The whole live fragment() on a smooth, open, painted texel. Returns what it wrote. slot: the vertex's micro-material, 7 for the grain.
+func _fragment(mat: ShaderMaterial, texels := {}, slot := 7.0) -> Dictionary:
 	var probe := HullProbe.new(mat, {}, true)
 	probe.maps = {"hull_color": Vector4(0.4, 0.5, 0.6, 1), "hull_rough": Vector4(0.2, 0.2, 0.2, 1), "hull_metal": Vector4(0.1, 0.1, 0.1, 1),
 		"hull_ao": Vector4(1, 1, 1, 1), "hull_normal": Vector4(0.6, 0.5, 0.9, 1), "hull_detail_albedo": Vector4(0.7, 0.7, 0.7, 0.4),
-		"hull_detail_normal": Vector4(0.4, 0.5, 0.9, 1), "hull_emission": Vector4(0, 0, 0, 1)}
+		"hull_detail_normal": Vector4(0.4, 0.5, 0.9, 1), "hull_emission": Vector4(0, 0, 0, 1),
+		"micro_a": Vector4(0.5, 0.5, 0.5, 0.5), "micro_n": Vector4(0.5, 0.5, 1, 1)}
 	probe.maps.merge(texels, true)
 	var out := probe.run({"UV": Vector2.ZERO, "hull_tp_w": Vector3(0, 0, 1), "hull_tp_pos": Vector3.ZERO, "hull_color_v": Vector4(1, 1, 1, 1),
+		"hull_slot": slot, "hull_tp_n": Vector3.BACK, "hull_tp_t": Vector3.RIGHT, "hull_tp_b": Vector3.UP,
 		"MODEL_MATRIX": Projection.IDENTITY, "NORMAL": Vector3.BACK, "NORMAL_MAP": Vector3(0.5, 0.5, 1), "CLEARCOAT": 0.0, "ROUGHNESS": 1.0})
 	if not probe.trouble.is_empty(): _check(false, "the fragment runs on the CPU (%s)" % probe.trouble)
 	return out
@@ -409,9 +416,26 @@ func _check_fragment() -> void:
 		"matte ceramic and a dark crevice take none, through the whole fragment")
 	var mirrored := HullProbe.new(on, {}, true)
 	mirrored.maps = {}
-	var turned := mirrored.run({"UV": Vector2.ZERO, "hull_tp_w": Vector3(0, 0, 1), "hull_tp_pos": Vector3.ZERO, "hull_color_v": Vector4(1, 1, 1, 1),
+	var turned := mirrored.run({"UV": Vector2.ZERO, "hull_tp_w": Vector3(0, 0, 1), "hull_tp_pos": Vector3.ZERO, "hull_color_v": Vector4(1, 1, 1, 1), "hull_slot": 7.0,
 		"MODEL_MATRIX": Projection(Transform3D(Basis.from_scale(Vector3(1, 1, -1)), Vector3.ZERO)), "NORMAL": Vector3.BACK, "NORMAL_MAP": Vector3(0.5, 0.5, 1)})
 	_check(turned["NORMAL"] == Vector3.FORWARD, "a hull fitted with a mirrored scale gets the damage shader's normal correction")
+
+
+# Issue 4396: a hybrid hull's tiles carry the roughness, so the living finish hands the baked value through, but the coat still
+# picks out smooth open enamel and a hit still glows.
+func _check_hybrid_finish() -> void:
+	var layers: Array[Image] = []
+	for i in LOOK.MICRO_LAYERS: layers.append(Image.create(4, 4, false, Image.FORMAT_RGBA8))
+	var arrays := [Texture2DArray.new(), Texture2DArray.new()]
+	for made: Texture2DArray in arrays: made.create_from_images(layers)
+	LOOK._micro["hegemony"] = arrays
+	var mat := SURF.wrap(LOOK.hull(_paint("H7_23_hull", {"micro_lib": 1}), "meridian", true)) as ShaderMaterial
+	_check(mat.get_shader_parameter("hull_hybrid") == true and mat.get_shader_parameter("hull_pilot") == 1.0, "a hybrid hull keeps the living surface switched on, heat and all")
+	var enamel := _fragment(mat, {}, 0.0)
+	_check(absf(enamel["ROUGHNESS"] - 0.2) < 1e-6 and enamel["CLEARCOAT"] > 0.1
+		and _fragment(mat, {"hull_rough": Vector4(0.8, 0.8, 0.8, 1)}, 0.0)["CLEARCOAT"] == 0.0 and _fragment(mat, {"hull_metal": Vector4(1, 1, 1, 1)}, 0.0)["CLEARCOAT"] == 0.0,
+		"its smooth enamel takes the coat, matte ceramic and raw metal take none (%.3f)" % enamel["CLEARCOAT"])
+	LOOK._micro.clear()
 
 
 # ---------------------------------------------------------------- no pop at the first hit
@@ -438,7 +462,8 @@ func _check_no_pop_text() -> void:
 			var out := probe.run({"UV": Vector2(0.25, 0.75), "COLOR": Vector4(1, 1, 1, 1), "NORMAL": bevel, "VERTEX": Vector3(1, 2, 3),
 				"TANGENT": Vector3.RIGHT, "BINORMAL": bevel.cross(Vector3.RIGHT)})
 			_check(probe.trouble.is_empty(), "the vertex text runs on the CPU (%s)" % probe.trouble)
-			frames.append([out["UV"], out["TANGENT"], out["BINORMAL"], out["hull_tp_w"], out["hull_tp_pos"]])
+			frames.append([out["UV"], out["TANGENT"], out["BINORMAL"], out["hull_tp_w"], out["hull_tp_pos"], out["hull_tp_n"], out["hull_tp_t"], out["hull_tp_b"],
+				out["hull_slot"]])
 		_check(frames[0] == frames[1] and frames[0][1] == Vector3.RIGHT and frames[0][2] == bevel.cross(Vector3.RIGHT)
 			and absf(Basis(frames[0][1], frames[0][2], bevel).determinant()) > 0.99, "both read the baked maps in the mesh's own tangent frame, whole on a 45 degree bevel")
 		_check(damaged.get_shader_parameter("hull_has_bent_normal") == (true if bent else null) and intact.get_shader_parameter("hull_bent_normal") == paint.bent_normal_texture,
@@ -711,6 +736,7 @@ func _run() -> void:
 	_check_maths()
 	_check_authored_coat()
 	_check_fragment()
+	_check_hybrid_finish()
 	_check_no_pop_text()
 	_check_look()
 	_check_toggle()

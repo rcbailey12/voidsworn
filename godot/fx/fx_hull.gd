@@ -205,18 +205,41 @@ uniform vec4 hull_back : source_color = vec4(0.0);
 varying vec4 hull_color_v;
 varying vec3 hull_tp_pos;
 varying vec3 hull_tp_w;
+// Issue 4396 (Refs 4366). hull_packed: roughness, metal and AO share one texture, so one read serves all three. hull_hybrid: the
+// faction's micro-materials (render/look_hull_surface.gd hybrid), one array layer per vertex, named by COLOR_0 alpha.
+uniform bool hull_packed = false;
+uniform bool hull_hybrid = false;
+uniform sampler2DArray micro_a : filter_linear_mipmap_anisotropic, repeat_enable;   // linear: rgb = tint / 2, a = 0.5 + roughness delta * 2
+uniform sampler2DArray micro_n : filter_linear_mipmap_anisotropic, repeat_enable;   // rg = tangent normal, b = cavity
+varying flat float hull_slot;   // layer 0 to 4; 7 is the legacy grain
+varying vec3 hull_tp_n;   // the part's own normal, tangent and binormal: the frame its maps and its tiles share
+varying vec3 hull_tp_t;
+varying vec3 hull_tp_b;
 """ + SURFACE.SURFACE_GLSL + """
 vec4 hull_triplanar(sampler2D s, vec3 w, vec3 p) {
 	return texture(s, p.xy) * w.z + texture(s, p.xz) * w.y + texture(s, p.zy * vec2(-1.0, 1.0)) * w.x;
 }
+vec2 hull_slope(vec2 c) {
+	vec2 m = c * 2.0 - vec2(1.0);
+	return m / sqrt(max(1.0 - dot(m, m), 0.04));
+}
+vec3 hull_unit(vec3 v) { return v / max(length(v), 1e-6); }   // a mesh without tangents stays at zero, never NaN
 void vertex() {
 	UV = UV * hull_uv_scale.xy + hull_uv_offset.xy; hull_color_v = COLOR;
 	vec3 detail_normal = NORMAL;
 	vec3 detail_pos = VERTEX;
+	hull_tp_t = TANGENT;   // read, never written (render/look_hull_surface.gd)
+	hull_tp_b = BINORMAL;
 	if (wreck_part_space) {
 		detail_normal = normalize(wreck_normal_to_part * NORMAL);
+		if (dot(NORMAL, NORMAL) < 1e-8) { detail_normal = vec3(0.0, 1.0, 0.0); }   // a collapsed vertex has none to turn
 		detail_pos = (wreck_to_part * vec4(VERTEX, 1.0)).xyz;
+		hull_tp_t = hull_unit(wreck_normal_to_part * TANGENT);
+		hull_tp_b = hull_unit(wreck_normal_to_part * BINORMAL);
 	}
+	hull_tp_n = detail_normal;
+	hull_slot = 7.0;
+	if (hull_hybrid) { hull_slot = floor(COLOR.a * 255.0 / 32.0); }
 	hull_tp_w = pow(abs(detail_normal), vec3(hull_detail_sharpness));
 	hull_tp_w /= max(dot(hull_tp_w, vec3(1.0)), 0.0001);
 	hull_tp_pos = detail_pos * hull_detail_scale * vec3(1.0, -1.0, 1.0);
@@ -224,21 +247,90 @@ void vertex() {
 void fragment() {
 	ALBEDO = hull_albedo.rgb * texture(hull_color, UV).rgb;
 	if (hull_vertex_color) { ALBEDO *= hull_color_v.rgb; }
-	ROUGHNESS = hull_roughness * dot(texture(hull_rough, UV), hull_rough_channel);
-	METALLIC = hull_metallic * dot(texture(hull_metal, UV), hull_metal_channel);
-	AO = dot(texture(hull_ao, UV), hull_ao_channel);
 	if (hull_has_orm) { vec3 orm = texture(hull_orm, UV).rgb; AO = orm.r; ROUGHNESS = orm.g; METALLIC = orm.b; }
+	else if (hull_packed) {
+		vec4 o = texture(hull_rough, UV);
+		ROUGHNESS = hull_roughness * dot(o, hull_rough_channel);
+		METALLIC = hull_metallic * dot(o, hull_metal_channel);
+		AO = dot(o, hull_ao_channel);
+	} else {
+		ROUGHNESS = hull_roughness * dot(texture(hull_rough, UV), hull_rough_channel);
+		METALLIC = hull_metallic * dot(texture(hull_metal, UV), hull_metal_channel);
+		AO = dot(texture(hull_ao, UV), hull_ao_channel);
+	}
 	SPECULAR = hull_specular;
 	AO_LIGHT_AFFECT = hull_ao_light;
 	RIM = hull_rim; RIM_TINT = hull_rim_tint;
 	if (hull_has_normal) { NORMAL_MAP = texture(hull_normal, UV).rgb; NORMAL_MAP_DEPTH = hull_normal_scale; }
 	float hull_dev = 0.0;
-	if (hull_detail) {
+	if (hull_hybrid && hull_slot < 7.0) {
+		// Each plane's tile normal becomes a slope of the part's own surface, so the three add up whatever way the face looks,
+		// and a wreck or a popped plate reads the same. A slope has no size: never multiply it by hull_detail_scale. textureGrad,
+		// because which planes are skipped changes from pixel to pixel.
+		vec3 p = hull_tp_pos;
+		// Under 0.02 a plane is not read. When none is over it (a very sharp blend on a corner, or no normal at all) the largest
+		// counts as 1 and the others keep their share of it, so there is always a tile and never a division by zero.
+		vec3 w = hull_tp_w;
+		float most = max(w.x, max(w.y, w.z));
+		if (!(most > 0.02)) {
+			w = vec3(0.0, 1.0, 0.0);
+			if (most > 0.0) { w = hull_tp_w / most; }
+		}
+		vec3 dx = dFdx(p);
+		vec3 dy = dFdy(p);
+		vec4 a = vec4(0.0);
+		vec3 g = vec3(0.0);
+		float cav = 0.0;
+		float sum = 0.0;
+		if (w.z > 0.02) {
+			vec3 q = vec3(p.xy, hull_slot);
+			vec4 n = textureGrad(micro_n, q, dx.xy, dy.xy);
+			vec2 s = hull_slope(n.rg);
+			a += w.z * textureGrad(micro_a, q, dx.xy, dy.xy);
+			g += w.z * vec3(-s.x, -s.y, 0.0);
+			cav += w.z * n.b;
+			sum += w.z;
+		}
+		if (w.y > 0.02) {
+			vec3 q = vec3(p.xz, hull_slot);
+			vec4 n = textureGrad(micro_n, q, dx.xz, dy.xz);
+			vec2 s = hull_slope(n.rg);
+			a += w.y * textureGrad(micro_a, q, dx.xz, dy.xz);
+			g += w.y * vec3(-s.x, 0.0, s.y);
+			cav += w.y * n.b;
+			sum += w.y;
+		}
+		if (w.x > 0.02) {
+			vec2 flip = vec2(-1.0, 1.0);
+			vec3 q = vec3(p.zy * flip, hull_slot);
+			vec4 n = textureGrad(micro_n, q, dx.zy * flip, dy.zy * flip);
+			vec2 s = hull_slope(n.rg);
+			a += w.x * textureGrad(micro_a, q, dx.zy * flip, dy.zy * flip);
+			g += w.x * vec3(0.0, -s.y, s.x);
+			cav += w.x * n.b;
+			sum += w.x;
+		}
+		a /= sum;
+		g /= sum;
+		cav /= sum;
+		vec3 N = vec3(0.0, 1.0, 0.0);
+		if (dot(hull_tp_n, hull_tp_n) > 1e-8) { N = normalize(hull_tp_n); }   // opposed vertex normals meet at zero
+		g -= N * dot(N, g);
+		vec2 baked = vec2(0.0);
+		if (hull_has_normal) { baked = hull_slope(NORMAL_MAP.xy) * hull_normal_scale; }
+		vec2 sl = baked - vec2(dot(g, hull_tp_t), dot(g, hull_tp_b));
+		NORMAL_MAP = vec3(sl, 1.0) / sqrt(1.0 + dot(sl, sl)) * 0.5 + vec3(0.5);
+		NORMAL_MAP_DEPTH = 1.0;
+		ALBEDO *= a.rgb * 2.0;
+		ROUGHNESS = clamp(ROUGHNESS + (a.a - 0.5) * 0.5, 0.08, 0.98);
+		AO *= cav;
+	} else if (hull_detail) {
 		vec4 dt = hull_triplanar(hull_detail_albedo, hull_tp_w, hull_tp_pos);
 		vec3 dn = hull_triplanar(hull_detail_normal, hull_tp_w, hull_tp_pos).rgb;
 		ALBEDO = mix(ALBEDO, ALBEDO * dt.rgb, dt.a);
 		NORMAL_MAP = mix(hull_has_normal ? NORMAL_MAP : vec3(0.5, 0.5, 1.0), dn, dt.a);
 		NORMAL_MAP_DEPTH = hull_normal_scale;
+		if (hull_hybrid) { NORMAL_MAP_DEPTH /= max(1.0 - dt.a, 0.2); }   // a legacy face on a hybrid hull: put back the lift hybrid_params took off
 		hull_dev = hull_grain_dev(dt.rgb);
 	}
 	float hull_coat_here = hull_coat;
@@ -1143,6 +1235,23 @@ static func intact_material(src: BaseMaterial3D) -> ShaderMaterial:
 	return _exterior(src, true)
 
 
+# Issue 4396: read a loose piece's grain and micro-materials in the frame of the part it came from, so a wreck section or a popped
+# plate wears the very tiles it wore on the hull. to_part takes the piece's own mesh space to the part's. normal_to_part does the
+# same for its normals: the transpose of the basis that took the part to the piece. The shader takes the tangents back with it
+# too, which is exact for any turn, mirror and even scale.
+static func set_part_space(mat: ShaderMaterial, to_part: Transform3D, normal_to_part: Basis) -> void:
+	mat.set_shader_parameter("wreck_part_space", true)
+	mat.set_shader_parameter("wreck_to_part", to_part)
+	mat.set_shader_parameter("wreck_normal_to_part", normal_to_part)
+
+
+# Issue 4396: true when roughness, metal and AO all read one texture (every ship glb packs them so), which EXTERIOR then reads once.
+static func _packed(m: BaseMaterial3D) -> bool:
+	if m is ORMMaterial3D or not m.ao_enabled or m.roughness_texture == null:
+		return false
+	return m.roughness_texture == m.metallic_texture and m.roughness_texture == m.ao_texture
+
+
 static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	var m := src as BaseMaterial3D
@@ -1176,6 +1285,7 @@ static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 		mat.set_shader_parameter("hull_coat_rough", m.clearcoat_roughness)
 	# Issue 4355: the faction's micro-roughness and selective coat, on hull plating only (empty when the pilot is off)
 	var living := SURFACE.params(m, float(GRAIN_MEANS.get(m.detail_albedo.resource_path, -1.0)) if m.detail_albedo != null else -1.0)
+	living.merge(SURFACE.hybrid_params(m))   # issue 4396: the faction's micro-materials, on a hull that opts in (empty otherwise)
 	for key in living:
 		mat.set_shader_parameter(key, living[key])
 	# subsurface scattering is not mirrored (small at 0.25, and the burnt pass sets its own); a wounded Chorus keeps its
@@ -1190,6 +1300,7 @@ static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 	for key in textures:
 		var tex := m.get_texture(textures[key])
 		if tex != null: mat.set_shader_parameter("hull_" + key, tex)
+	if _packed(m): mat.set_shader_parameter("hull_packed", true)
 	for pair in [["rough", m.roughness_texture_channel], ["metal", m.metallic_texture_channel], ["ao", m.ao_texture_channel]]:
 		var channel := Vector4.ZERO
 		if int(pair[1]) < 4: channel[int(pair[1])] = 1.0

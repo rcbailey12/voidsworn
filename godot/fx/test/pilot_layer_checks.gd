@@ -1400,8 +1400,12 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 					_check(finish.shader != before.shader and finish.shader.code.contains("DEPTH = FRAGCOORD.z"),
 						faction + " wreck copy pushes back faces behind")
 				_check(finish.get_shader_parameter("wreck_part_space") and
-					(finish.get_shader_parameter("wreck_to_part") as Transform3D).is_equal_approx(pose.affine_inverse()),
+					(finish.get_shader_parameter("wreck_to_part") as Transform3D).is_equal_approx(pose.affine_inverse()) and
+					(finish.get_shader_parameter("wreck_normal_to_part") as Basis).is_equal_approx(pose.basis.transposed()),
 					faction + " keeps original part-space detail on the moved vertices")
+				# Issue 4396: whatever the living hull drew its grain with, the wreck draws with: same switch, same tiles, same size.
+				for key in ["hull_hybrid", "hull_packed", "micro_a", "micro_n", "hull_detail", "hull_detail_scale", "hull_normal_scale"]:
+					_check(finish.get_shader_parameter(key) == before.get_shader_parameter(key), "%s wreck keeps the living hull's %s" % [faction, key])
 				_check(finish.get_shader_parameter("hull_color") == texture, faction + " retains the living hull's albedo texture")
 				_check(finish.get_shader_parameter("fx_weather") == before.get_shader_parameter("fx_weather"), faction + " retains wear")
 				_check((finish.get_shader_parameter("death_glass_pigment") == true) == (faction == "glasswrights"),
