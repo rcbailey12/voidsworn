@@ -69,12 +69,14 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
       it instead, when the next line with text starts with `Head: <full SHA>` or `Reviewed commit: <full SHA>`, no other
       label. Neither line counts when it is quoted (`> ...`), indented, a list item or code.
     - The first six lines (or the first four with text, if longer) name no other commit, full or short. Every word of 4 or more
-      hex digits there counts as one, apart from issue numbers, dates, decimals, lines of a file (`battle.gd:1095-1151`), numbers
-      with a unit ("1050 files", "3441/3441") and the words "added", "fade" and "faded". A job id counts. Write "R2" or "main"
+      hex digits there counts as one, apart from issue numbers, dates, decimals, lines of a file (`battle.gd:1095-1151`), amounts
+      with their noun ("1050 files", "3441/3441 checks") and "added" beside a noun ("53 added files"). An amount set as code or on
+      a line about a head, a check of one or a choice ("at", "from", "or") counts, and so does a job id. Write "R2" or "main"
       for any other commit, or put its SHA further down. Another commit may stand only in these places:
       - On the first line, as `(delta from R1 <SHA>)` or `(base <SHA>)`.
-      - On a line of its own, `Base: <SHA>`, `Based on <SHA>` or `Merge base: <SHA>`, with nothing else on it and no list mark. The
-        line above it must not speak about a head, a check or a review, unless it is the first line or exactly `Head: <full SHA>`.
+      - On a line of its own, `Base: <SHA>`, `Based on <SHA>` or `Merge base: <SHA>`, with nothing else on it: no list mark, quote,
+        indent, bold or tag, and no code fence above it. Only the SHA may be set as code. The line above it must not speak about
+        a head, a check or a review, unless it is the first line or exactly `Head: <full SHA>`.
       - As the start of `delta from <SHA>..<reviewed SHA>`, with no word about a head or a check before it.
     - A hold counts for one commit only when its first line is exactly `<Reviewer> blind review R<n>: FIX FIRST at <full SHA>` (or
       `<Reviewer> (review): ...`, as the helper writes it) with nothing after it. Every other hold is on the whole PR, whatever
@@ -82,7 +84,8 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
       that reviewer's pass at the reviewed commit or at the new head lifts it.
     - A first line with `FIX FIRST`, a hold, a block, a veto, "do not merge", "do not carry forward" or a withdrawn pass always
       holds. If no reviewer signed it, it is the Board's. That includes Artoo's comments and lines about a reviewer ("Astra's
-      review: veto"). Only `Board (review): CODE PASS at <full SHA>`, with nothing else on that line, lifts a Board hold.
+      review: veto"). Only `Board (review): CODE PASS at <full SHA>`, with nothing else on that line and nothing above it, lifts
+      a Board hold.
     - `CODE PASS` in any other shape after a reviewer's name holds too, so post it again in this shape. Any other comment that
       starts with `Board` (`Board: ...`, `Board - ...`, quoted or bold too) is a hold, except the `PASS`, `MERGE`, `APPROVE` and
       `CARRY FORWARD` lines exactly as the helper posts them.
