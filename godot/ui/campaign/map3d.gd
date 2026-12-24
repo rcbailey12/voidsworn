@@ -15,6 +15,7 @@ extends Control
 const Intel := preload("res://ui/campaign/map_intel.gd")
 const System := preload("res://ui/campaign/map3d_system.gd")
 const ShaderKeep := preload("res://render/shader_keep.gd")
+const Look := preload("res://render/look.gd")
 const DEAD := preload("res://render/dead_wreck.gd")   # issue 4136: the one cold wreck rule
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the sector seed hashes the old faction id (stem)
 const Props := preload("res://ui/campaign/map3d_props.gd")
@@ -62,7 +63,7 @@ const LIGHT_LIFT := 1.35
 # brighter rim reach only the stops and the fleet (render layer 1 and the two tier layers), never the scenery, so every
 # miniature reads off dark space while the nebula, the planets and the Hollow Sun's black core keep their own light.
 # The sector's cool fill (_fill) shares the same mask; the scenery keeps its own LAYER_SCENERY fill (_build_region).
-const MINI_KEY := 1.35        # the miniatures' key light, from the camera side and above (issue 4299: was 1.15)
+const MINI_KEY_YAW := 36.0    # the miniatures' key light comes from the camera side (issue 4440: battle's own key, LOOK.apply_ship_stage_env)
 const MINI_RIM := 1.5         # the back rim on the miniatures, so a dark hull keeps its edge on black space (issue 4299: was 1.1)
 # Issue 4299: a low pool of slate light behind each stop's model, so a dark hull has something to stand out from. It is
 # dimmer than any lane, sits behind the model (the model covers it) and follows the stop's tier like its other lights.
@@ -188,7 +189,8 @@ func _ready() -> void:
 	vp.scaling_3d_scale = rs
 	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR; env.background_color = Color(0.004, 0.006, 0.012)
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES; env.tonemap_exposure = 1.0; env.tonemap_white = 6.0
+	_mini_key = DirectionalLight3D.new(); _mini_key.name = "MiniatureKey"; _mini_key.light_cull_mask = MINI_MASK; vp.add_child(_mini_key)
+	Look.apply_ship_stage_env(env, _mini_key, null, MINI_KEY_YAW)   # the sector sets its own ambient and fill below
 	env.glow_enabled = true; env.glow_intensity = 0.55; env.glow_strength = 0.9; env.glow_bloom = 0.0; env.glow_hdr_threshold = 1.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE   # tight glow only: wide levels would wash light over the Hollow Sun's black core
 	for lv in 7: env.set_glow_level(lv, lv >= 1 and lv <= 4)
@@ -200,8 +202,6 @@ func _ready() -> void:
 	_fill.light_cull_mask = MINI_MASK; vp.add_child(_fill)
 	_rim = DirectionalLight3D.new(); _rim.basis = Basis.looking_at(Vector3(0.25, -0.5, 0.83), Vector3.UP)
 	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = MINI_RIM; _rim.light_cull_mask = MINI_MASK; vp.add_child(_rim)
-	_mini_key = DirectionalLight3D.new(); _mini_key.name = "MiniatureKey"; _mini_key.basis = Basis.looking_at(Vector3(-0.35, -0.8, -0.48), Vector3.UP)
-	_mini_key.light_color = Color(1.0, 0.95, 0.88); _mini_key.light_energy = MINI_KEY; _mini_key.light_cull_mask = MINI_MASK; vp.add_child(_mini_key)
 	cam = Camera3D.new(); cam.fov = 36.0; cam.near = 0.5; cam.far = 4000.0; vp.add_child(cam)
 	sheet_veil = TextureRect.new(); sheet_veil.texture = GS.sheet_veil(); sheet_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.anchor_right = 0.43; sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
@@ -1320,11 +1320,23 @@ static func _lin(v: float) -> float: return v / 12.92 if v <= 0.04045 else pow((
 static func _srgb(v: float) -> float:
 	v = clampf(v, 0.0, 1.0)
 	return v * 12.92 if v <= 0.0031308 else 1.055 * pow(v, 1.0 / 2.4) - 0.055
-static func _aces_curve(x: float) -> float: return (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.432951) + 0.238081)
-static func _shown(lin: Vector3, exposure: float, white: float, contrast: float, sat: float) -> Vector3:   # linear in, what the screen shows (sRGB 0..1)
-	var c = lin * exposure * 1.8
-	var v = Vector3(_aces_curve(0.59719 * c.x + 0.35458 * c.y + 0.04823 * c.z), _aces_curve(0.07600 * c.x + 0.90834 * c.y + 0.01566 * c.z), _aces_curve(0.02840 * c.x + 0.13383 * c.y + 0.83777 * c.z))
-	var o = Vector3(1.60475 * v.x - 0.53108 * v.y - 0.07367 * v.z, -0.10208 * v.x + 1.10813 * v.y - 0.00605 * v.z, -0.00327 * v.x - 0.07276 * v.y + 1.07602 * v.z) / _aces_curve(white * 1.8)
+# Godot 4.7's AgX (tonemap.glsl tonemap_agx, environment_storage.cpp environment_get_tonemap_parameters), issue 4440.
+static func _agx_params(e: Environment) -> Vector4:   # contrast, toe, slope, shoulder
+	var k: float = e.tonemap_agx_contrast if e != null else 1.25
+	var p := pow(0.18, k)
+	var toe := (1.0 / 0.18 - 1.0) * p
+	var slope := k * pow(0.18, k - 1.0) * toe / ((p + toe) * (p + toe))
+	return Vector4(k, toe, slope, pow((e.tonemap_agx_white if e != null else 12.0) - 0.18, 2.0) / 0.82 * slope)
+static func _agx_curve(x: float, a: Vector4) -> float:
+	if x < 0.18:
+		var t := pow(x, a.x)
+		return t / (t + a.y)
+	var s := a.z * (x - 0.18)
+	return minf(1.0, 0.18 + s * (1.0 + (x - 0.18) / a.w) / (1.0 + s / 0.82))
+static func _shown(lin: Vector3, exposure: float, agx: Vector4, contrast: float, sat: float) -> Vector3:   # linear in, what the screen shows (sRGB 0..1)
+	var c = lin * exposure
+	var v = Vector3(_agx_curve(0.544814746 * c.x + 0.373787398 * c.y + 0.081397855 * c.z, agx), _agx_curve(0.140416948 * c.x + 0.754137555 * c.y + 0.105445497 * c.z, agx), _agx_curve(0.08881042 * c.x + 0.178871756 * c.y + 0.732317824 * c.z, agx))
+	var o = Vector3(1.964887412 * v.x - 0.855988496 * v.y - 0.108898916 * v.z, -0.299313365 * v.x + 1.326397965 * v.y - 0.0270846 * v.z, -0.164352743 * v.x - 0.238183969 * v.y + 1.402536712 * v.z)
 	var sr = Vector3(_srgb(o.x), _srgb(o.y), _srgb(o.z))
 	sr = (sr - Vector3.ONE * 0.5) * contrast + Vector3.ONE * 0.5
 	var g = (sr.x + sr.y + sr.z) / 3.0
@@ -1333,7 +1345,7 @@ static func _shown(lin: Vector3, exposure: float, white: float, contrast: float,
 func for_screen(want: Color) -> Color:
 	var key = want.to_html(false)
 	if _shown_cache.has(key): return Color(_shown_cache[key], want.a)
-	var ex = env.tonemap_exposure if env != null else 1.0; var wh = env.tonemap_white if env != null else 6.0
+	var ex = env.tonemap_exposure if env != null else 1.0; var wh = _agx_params(env)
 	var co = env.adjustment_contrast if env != null else 1.0; var sa = env.adjustment_saturation if env != null else 1.0
 	var target = Vector3(want.r, want.g, want.b)
 	var best = Vector3(_lin(want.r), _lin(want.g), _lin(want.b)); var bd = 1e9
@@ -1359,7 +1371,7 @@ static var _pale_cache := {}   # not GPU: alpha values
 func pale(share: float) -> Color:
 	var base = for_screen(Color(GS.LANE, 1.0))
 	if _pale_cache.has(share): return Color(base, _pale_cache[share])
-	var ex = env.tonemap_exposure if env != null else 1.0; var wh = env.tonemap_white if env != null else 6.0
+	var ex = env.tonemap_exposure if env != null else 1.0; var wh = _agx_params(env)
 	var co = env.adjustment_contrast if env != null else 1.0; var sa = env.adjustment_saturation if env != null else 1.0
 	var lin = Vector3(_lin(base.r), _lin(base.g), _lin(base.b))
 	var zero = _shown(Vector3.ZERO, ex, wh, co, sa)   # what black shows as (the contrast setting moves it a little)

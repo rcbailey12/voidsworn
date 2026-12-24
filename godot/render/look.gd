@@ -823,6 +823,18 @@ static func _alpha_of(t: Texture2D) -> float:
 	return img.get_pixel(0, 0).a
 
 
+# Issue 4440: where a legacy hull's plating turns from one axis to the next, the triplanar grain drew two or three tiles over
+# each other in a wide band, which read as coarse mottling. A sharper blend keeps one tile per face. A hull wearing its micro-materials
+# (micro_lib: 1, arrays present) keeps the soft blend it was tuned on. The grain's size and strength stay as they are: "faction_tiles" also
+# drives make_detail_maps.py and make_micro_libs.py. Set at load as well as in the bake, so no baked hull goes stale.
+const GRAIN_BLEND := 4.0
+const LEGACY_GRAIN_BLEND := 10.0
+static func _grain_blend(m: BaseMaterial3D) -> void:
+	# An offline bake may run before the arrays exist, so it takes the file's word and ensure_ao_floor() asks again at load.
+	var micro := HULL_SURFACE._opts_in(m) and (_baking_hull or not HULL_SURFACE._micro(m).is_empty())
+	m.uv2_triplanar_sharpness = GRAIN_BLEND if micro else LEGACY_GRAIN_BLEND
+
+
 # Issue 1777: lay the faction's micro-detail on a hull material. Godot's detail layer mixes the detail normal in by the
 # grain's alpha (a), which would flatten the baked relief by that share; the normal scale is raised by 1 / (1 - a) so the
 # baked relief keeps its full depth and the micro relief rides on top. Tiles are per object-space unit here; ShipView
@@ -840,7 +852,7 @@ static func _detail_layer(m: BaseMaterial3D, faction: String, maps_override: Arr
 	m.detail_normal = maps[1]
 	m.uv2_triplanar = true
 	m.uv2_world_triplanar = false
-	m.uv2_triplanar_sharpness = 4.0
+	_grain_blend(m)
 	m.uv2_scale = Vector3.ONE * tiles_of(faction)
 	if not m.normal_enabled:
 		m.normal_enabled = true   # no baked normal map: Godot's flat default sits under the detail
@@ -1121,25 +1133,54 @@ static func ssr_candidate(quality: String, units: Array, cinema := false, close_
 	return false
 
 
+static func _agx_curve(env: Environment) -> void:
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.0
+	env.tonemap_agx_white = 12.0
+	env.tonemap_agx_contrast = 1.25
+
+
+# r10 lighting pass: a slightly cool ambient against the warm key, so shadow sides read as depth, not flat grey
+static func _cool_ambient(env: Environment, key_e: float) -> void:
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.86, 0.9, 1.0)
+	env.ambient_light_energy = (float(v2_of("ambient")) if ship_look_v2_enabled() else 0.25) * key_e
+
+
+# Issue 4440 (Playtest 9 note 016): the one light rig for a ship shown outside battle (shipyard cards and arc bench, flagship
+# podium, fleet portraits, map miniatures), so a hull wears the same material on every screen: battle's AgX curve, ambient,
+# key colour and energy, with the key at R596's grazing 14 degrees above the deck. yaw_deg turns the key about the ship, so
+# each screen keeps its own lit side (0 lights it from +Z, behind a camera that looks down -Z). These stages have no sky
+# reflections or rim lights, so the fill from the far side is stronger than battle's.
+const STAGE_FILL := 0.75
+const STAGE_FILL_UP := 24.0   # degrees above the deck
+static func apply_ship_stage_env(env: Environment, key: DirectionalLight3D = null, fill: DirectionalLight3D = null, yaw_deg := 34.0) -> void:
+	_agx_curve(env)
+	_cool_ambient(env, key_energy())
+	if key != null:
+		key.rotation_degrees = Vector3(-rad_to_deg(asin(graze_up())), yaw_deg, 0.0)
+		key.light_color = KEY_COL
+		key.light_energy = key_energy()
+	if fill != null:
+		fill.rotation_degrees = Vector3(-STAGE_FILL_UP, yaw_deg + 180.0, 0.0)
+		fill.light_color = FILL_COL
+		fill.light_energy = STAGE_FILL
+		fill.light_specular = 0.3
+
+
 static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLight3D, opts := {}) -> void:
 	var tm := String(opts.get("tonemap", TONEMAP))
 	var q := String(opts.get("quality", "max"))
 	var v2 := ship_look_v2_enabled()
 	var key_e := float(opts.get("key", v2_of("key") if v2 else KEY_ENERGY))
 	if tm == "agx":
-		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_exposure = 1.0
-		env.tonemap_agx_white = 12.0
-		env.tonemap_agx_contrast = 1.25
+		_agx_curve(env)
 	else:
 		env.tonemap_mode = Environment.TONE_MAPPER_ACES
 		env.tonemap_exposure = 1.0
 		env.tonemap_white = 8.0
 	_fx_gain(FX_GAIN.get(tm, 0.5556))
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	# r10 lighting pass: a slightly cool ambient against the warm key, so shadow sides read as depth, not flat grey
-	env.ambient_light_color = Color(0.86, 0.9, 1.0)
-	env.ambient_light_energy = (float(v2_of("ambient")) if v2 else 0.25) * key_e
+	_cool_ambient(env, key_e)
 	env.glow_enabled = true
 	env.glow_hdr_threshold = 0.8
 	env.glow_hdr_scale = 2.0
@@ -1445,6 +1486,8 @@ static func is_detail_fitted(mat: Material, k: float) -> bool:
 # ao_texture_channel parameter is process-local. Rebind it once per loaded material when needed.
 static func ensure_ao_floor(mat: Material) -> void:
 	var m := _unwrapped(mat) as BaseMaterial3D
+	if m != null and m.detail_enabled and m.has_meta("look_detail"):
+		_grain_blend(m)   # issue 4440: hulls baked before it carry the old blend
 	if m != null and m.has_meta("look_ao_floor") and not ao_floor_held(m):
 		ao_floor(m)
 

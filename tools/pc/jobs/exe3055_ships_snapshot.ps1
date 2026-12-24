@@ -8,14 +8,18 @@
 #   check     re-hashes -Destination and fails if any file was added, removed or altered compared to -HashFile.
 #   verify    verifies -SideA and -SideB shiprecord files match -HashFile and agree on EVERY snapshot key (presence and
 #             bytes for scenes, textures, sidecars, manifests and glbs). When -Destination is given, re-hashes it first.
+#   detail    fails unless every tracked assets/ships/detail/*.png of this checkout (or -RepoDetail) sits byte for byte in
+#             the export project -Destination (its godot folder). Snapshots leave these maps out, so nothing else sees an old
+#             grain map drawn at today's tile size, which reads as coarse blotches on the plating (issue 4440).
 #   cleanup   removes only a snapshot folder under the OS temp folder carrying our .exe3055-snapshot-marker file.
 param(
-  [Parameter(Mandatory)][ValidateSet('snapshot', 'hash', 'check', 'verify', 'cleanup')][string]$Action,
+  [Parameter(Mandatory)][ValidateSet('snapshot', 'hash', 'check', 'verify', 'detail', 'cleanup')][string]$Action,
   [string]$Source = '',
   [string]$Destination = '',
   [string]$HashFile = '',
   [string]$SideA = '',
-  [string]$SideB = ''
+  [string]$SideB = '',
+  [string]$RepoDetail = ''
 )
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
@@ -277,6 +281,32 @@ function Assert-SnapshotUnchanged([string]$dest, [hashtable]$snap) {
   return $cur
 }
 
+function Assert-DetailInSync([string]$repoDir, [string]$project) {
+  $want = [IO.Path]::GetFullPath($repoDir).TrimEnd('\', '/')
+  $have = [IO.Path]::GetFullPath((Join-Path (Join-Path (Join-Path $project 'assets') 'ships') 'detail')).TrimEnd('\', '/')
+  if ($want -ieq $have) { throw "detail check needs two folders, both are $want" }
+  if (-not (Test-Path -LiteralPath $want -PathType Container)) { throw "missing repo detail folder: $want" }
+  $maps = @(Get-ChildItem -LiteralPath $want -Filter '*.png' -File -Recurse | Sort-Object FullName)
+  if ($maps.Count -eq 0) { throw "repo detail folder holds no png: $want" }
+  $bad = @()
+  foreach ($map in $maps) {
+    $rel = $map.FullName.Substring($want.Length + 1).Replace('\', '/')
+    $copy = Join-Path $have $rel.Replace('/', $sep)
+    if (-not (Test-Path -LiteralPath $copy -PathType Leaf)) {
+      $bad += "assets/ships/detail/$rel missing"
+      continue
+    }
+    $repoSha = Get-Sha256Hex $map.FullName
+    $copySha = Get-Sha256Hex $copy
+    if ($repoSha -ne $copySha) { $bad += "assets/ships/detail/$rel stale (repo=$repoSha export=$copySha)" }
+  }
+  if ($bad.Count -gt 0) {
+    $bad | ForEach-Object { Write-Host "detail mismatch: $_" }
+    throw "$($bad.Count) ship detail map(s) in $have differ from $want"
+  }
+  return $maps.Count
+}
+
 switch ($Action) {
   'snapshot' {
     if (-not $Source -or -not $Destination -or -not $HashFile) {
@@ -388,6 +418,12 @@ switch ($Action) {
       throw "$($bad.Count) mismatch(es) between candidate and control ship inputs"
     }
     Write-Output ("ships snapshot verified: both sides matched snapshot_sha256={0} ({1} sideA files, {2} sideB files, {3} shared files, {4} shared glb files)" -f $snap.Meta['snapshot_sha256'], $a.Map.Count, $b.Map.Count, $sharedFiles, $sharedGlbs)
+  }
+  'detail' {
+    if (-not $Destination) { throw 'detail requires -Destination (the export project godot folder)' }
+    if (-not $RepoDetail) { $RepoDetail = Join-Path $PSScriptRoot '../../../godot/assets/ships/detail' }
+    $count = Assert-DetailInSync $RepoDetail $Destination
+    Write-Output "ship detail maps in sync: $count png file(s) match $RepoDetail"
   }
   'cleanup' {
     if (-not $Destination) { throw 'cleanup requires -Destination' }
