@@ -1108,7 +1108,8 @@ void map_sky_atmosphere(vec3 d, vec3 eye_dir, float existing_gas_lum,
 		"""\t\tfloat disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);
 		if (!AT_CUBEMAP_PASS && use_local_t > 0.5) {
 			disc_t = hs_spin_offset + local_t * hs_spin_speed;
-		}"""
+		}
+		disc_t = mod(disc_t, 6.28318530718);"""
 	)
 	code = _replace_sky_once(
 		code,

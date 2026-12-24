@@ -253,7 +253,7 @@ func _read_plate(s, e: BREACH.Ent, row: Dictionary, tag: String) -> void:
 				if not own.has(key):
 					own[key] = []
 				own[key].append([arr[Mesh.ARRAY_TEX_UV][i] if arr[Mesh.ARRAY_TEX_UV] != null else Vector2.ZERO,
-					arr[Mesh.ARRAY_COLOR][i] if arr[Mesh.ARRAY_COLOR] != null else Color.WHITE])
+					arr[Mesh.ARRAY_COLOR][i] if arr[Mesh.ARRAY_COLOR] != null else Color.WHITE, arr[Mesh.ARRAY_VERTEX][i], arr[Mesh.ARRAY_NORMAL][i], xf.basis])
 	var at: Vector3 = s._dmg_root.global_transform.affine_inverse() * (row["at"] as Vector3)
 	var tris := 0
 	var cut := 0
@@ -263,6 +263,7 @@ func _read_plate(s, e: BREACH.Ent, row: Dictionary, tag: String) -> void:
 	var outward := 0
 	var charted := false
 	var painted := true
+	var homed := 0   # issue 4396: shared vertices whose material leads back to their place and normal in the hull part's own frame
 	var centre := Vector3.ZERO
 	for si in last:
 		var arr := mesh.surface_get_arrays(si)
@@ -283,10 +284,19 @@ func _read_plate(s, e: BREACH.Ent, row: Dictionary, tag: String) -> void:
 			centre += (x + y + z) / 3.0
 			cut += 1 if BREACH.removed_by((x + y + z) / 3.0 + at, [e]) == 0 else 0
 			outward += 1 if (z - x).cross(y - x).dot(e.n) > 0.0 else 0
+		var skin := node.get_surface_override_material(si) as ShaderMaterial
+		var home: Variant = skin.get_shader_parameter("wreck_to_part") if skin != null else null
+		var turn: Variant = skin.get_shader_parameter("wreck_normal_to_part") if skin != null else null
+		var led: bool = home is Transform3D and turn is Basis and skin.get_shader_parameter("wreck_part_space") == true
 		for i in P.size():
 			var key := Vector3i(((P[i] + at) / q).round())
 			if own.has(key):
 				shared += 1
+				for origin: Array in own[key] if led else []:
+					var off: Vector3 = (origin[4] as Basis) * ((home as Transform3D) * P[i] - (origin[2] as Vector3))
+					if off.length() < q * 2.0 and ((turn as Basis) * N[i]).normalized().dot((origin[3] as Vector3).normalized()) > 0.999:
+						homed += 1
+						break
 				for pair in own[key]:
 					if (UV.is_empty() or UV[i].distance_to(pair[0]) < 0.002) and (C.is_empty() or Vector4(C[i].r, C[i].g, C[i].b, C[i].a)
 							.distance_to(Vector4(pair[1].r, pair[1].g, pair[1].b, pair[1].a)) < 0.02):
@@ -300,6 +310,7 @@ func _read_plate(s, e: BREACH.Ent, row: Dictionary, tag: String) -> void:
 	check(normals and charted, tag + ": it keeps unit normals and a real UV chart")
 	check(shared == 0 or same >= shared * 0.95, tag + ": vertices it shares with the hull keep their UV and COLOR_0 (%d of %d)" % [same, shared])
 	check(painted, tag + ": every outer surface wears the ship's authored material, uncut by any mouth")
+	check(shared == 0 or homed >= shared * 0.95, tag + ": its grain is read in the hull part's own frame, so it stays where the hull wore it (%d of %d)" % [homed, shared])
 	check((centre / tris).length() < e.R * 0.35, tag + ": it turns about its own middle")
 	var back := mesh.surface_get_arrays(last)
 	check(node.get_surface_override_material(last) != null and (back[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() >= tris * 3,

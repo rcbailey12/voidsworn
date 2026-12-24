@@ -39,6 +39,7 @@ var inspected := false:          # its offer is on the bench: the row lights and
 		queue_redraw()
 var _well: PanelContainer
 var _words: VBoxContainer
+var _fig_pad: Control = null
 
 
 ## art: the ship's YardPortrait dictionary ({} or no texture: the side silhouette). tight: a drawer too narrow for the order
@@ -238,14 +239,24 @@ func _build(campaign, scale_k: float, ship: Dictionary, heading: String, about: 
 	wide.add_child(_well)
 	beside = _column(4)
 	wide.add_child(beside)
+	var fig_row := HBoxContainer.new()
+	fig_row.mouse_filter = MOUSE_FILTER_IGNORE
+	fig_row.size_flags_horizontal = SIZE_EXPAND_FILL
+	beside.add_child(fig_row)
 	figures = GridContainer.new()
 	figures.name = "OfferFigures"
 	figures.columns = 3
 	figures.size_flags_horizontal = SIZE_EXPAND_FILL
-	figures.add_theme_constant_override("h_separation", Kit.px(8, k))
+	figures.add_theme_constant_override("h_separation", Kit.px(10, k))
 	figures.add_theme_constant_override("v_separation", 0)
 	figures.hide()
-	beside.add_child(figures)
+	fig_row.add_child(figures)
+	_fig_pad = Control.new()
+	_fig_pad.mouse_filter = MOUSE_FILTER_IGNORE
+	_fig_pad.size_flags_horizontal = SIZE_EXPAND_FILL
+	_fig_pad.size_flags_stretch_ratio = 0.45
+	_fig_pad.visible = false
+	fig_row.add_child(_fig_pad)
 
 	body = _column(4)
 	add_child(body)
@@ -256,6 +267,8 @@ func _build(campaign, scale_k: float, ship: Dictionary, heading: String, about: 
 
 func _fit_art() -> void:
 	_well.custom_minimum_size = (ART_TIGHT if size.x < TIGHT_UNDER * k else ART) * k
+	if is_instance_valid(_fig_pad):
+		_fig_pad.visible = size.x >= 560.0 * k
 
 
 func _number(text: String, ink: Color) -> Label:

@@ -9,6 +9,7 @@ const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Tips := preload("res://ui/campaign/campaign_tips.gd")
 const Yard := preload("res://ui/campaign/shipyard.gd")
+const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const BattleAPI := preload("res://rules/battle_api.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 
@@ -124,16 +125,25 @@ func _run() -> void:
 		_pick_ship(yard, bastion["uid"])
 		await _frames()
 
-	# 3. Verify tabs switch cleanly and leave run/save/RNG untouched (RULEBOOK 9.9)
+	# 3. Verify tabs switch cleanly (3-page workspace, issue 4383) and leave run/save/RNG untouched (RULEBOOK 9.9)
 	for tab_id in ["broker", "market", "drydock"]:
 		_click_tab(yard, tab_id)
 		await _frames()
+		var is_drydock: bool = tab_id == "drydock"
 		check(yard._active_tab == tab_id, "tab switched to " + tab_id)
-		check(yard._tab_drawer.visible == (tab_id != "drydock"), "tab drawer visibility matches " + tab_id)
-		# Issue 4158 (Ryan's pick LD-07): the fleet strip stays on every tab, inside the bay and clear of the drawer.
+		check(yard._tab_drawer.visible == (not is_drydock), "tab drawer visibility matches " + tab_id)
+		check(yard._stage.visible == is_drydock, "3D bay visibility matches " + tab_id)
+		check(yard._action_well.visible == is_drydock, "Dry Dock ActionWell visibility matches " + tab_id)
 		var strip: Rect2 = yard._fleet_scroll.get_global_rect()
-		check(yard._fleet_scroll.is_visible_in_tree() and yard._stage.get_global_rect().encloses(strip)
-			and not (yard._tab_drawer.visible and strip.intersects(yard._tab_drawer.get_global_rect())), "the fleet strip stays along the bay on " + tab_id)
+		if is_drydock:
+			check(yard._fleet_scroll.is_visible_in_tree() and yard._stage.get_global_rect().encloses(strip),
+				"the fleet strip stays along the bay on drydock")
+		else:
+			var drawer_r: Rect2 = yard._tab_drawer.get_global_rect()
+			var insp_r: Rect2 = yard._inspector_panel.get_global_rect()
+			check(yard._fleet_scroll.is_visible_in_tree() and not strip.grow(-0.5).intersects(drawer_r)
+				and not strip.grow(-0.5).intersects(insp_r) and strip.position.y >= drawer_r.end.y - 1.0,
+				"the full-width bottom FleetDock sits clear below the 2-column workspace on " + tab_id)
 
 	check(_snapshot() == snap_before, "inspecting all 6 factions and switching tabs leaves run, RNG and UID untouched")
 
@@ -302,7 +312,16 @@ func _verify_ship(yard: Yard, ship: Dictionary, spec: Dictionary) -> void:
 		var w: Dictionary = weapons[i]
 		var summary: Dictionary = rows[i].get_meta("weapon_summary")
 		var line: String = str(summary["summary_line"])
-		var expected_volley: String = C.numstr(snappedf(float(w["shots"]) * float(w["dmg"]) * float(derived["dmg"]), 0.1))
+		var fx: Dictionary = derived.get("fx", {}) if derived.get("fx") is Dictionary else {}
+		var standing_mult: float = float(derived["dmg"])
+		if str(w["arc"]) in ["P", "S"]: standing_mult += float(C.z0(fx.get("broadPct")))
+		if str(w["k"]) == "lance": standing_mult += float(C.z0(fx.get("lancePct")))
+		if str(w["k"]) == "torp": standing_mult += float(C.z0(fx.get("torpPct")))
+		if str(w["arc"]) == "F": standing_mult += float(C.z0(fx.get("prowPct")))
+		check(is_equal_approx(SYTheme.weapon_dmg_mult(derived, w), standing_mult),
+			"%s row %d standing multiplier matches rules (%.3f vs %.3f)" % [tpl, i, SYTheme.weapon_dmg_mult(derived, w), standing_mult])
+		var expected_per_shot: float = float(w["dmg"]) * standing_mult
+		var expected_volley: String = C.numstr(snappedf(float(w["shots"]) * expected_per_shot, 0.1))
 		# issue 3352 run 4: the row prints the hit at best range, held to the battle's HIT_FLOOR..HIT_CAP (Astra: 99% was allowed)
 		var expected_hit: int = int(summary["best_hit"])
 		check(expected_hit >= int(rules.HIT_FLOOR) and expected_hit <= int(rules.HIT_CAP), "%s row %d hit %d%% inside the battle limits" % [tpl, i, expected_hit])

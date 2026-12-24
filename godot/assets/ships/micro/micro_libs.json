@@ -1,0 +1,1519 @@
+{
+ "version": 1,
+ "seed": 4366,
+ "size": 1024,
+ "issues": [
+  4385,
+  4366
+ ],
+ "generator": "tools/recipe/make_micro_libs.py",
+ "encoding": {
+  "a": "linear: rgb = tint / 2, a = 0.5 + roughness delta * 2",
+  "n": "rg = tangent normal, OpenGL green up, b = cavity (multiplies AO), a = 255 spare"
+ },
+ "invariants": {
+  "seam_below": 0.003922,
+  "peak_max": 30.0,
+  "lean_max": 5.0,
+  "tint_mean": [
+   0.99,
+   1.01
+  ],
+  "roughness_delta_mean": [
+   -0.005,
+   0.005
+  ],
+  "cavity_mean_min": 0.94,
+  "isotropic_ratio": [
+   1.0,
+   1.15
+  ],
+  "directional_ratio": [
+   1.6,
+   2.5
+  ]
+ },
+ "directional_exception": "Issue 4385 lets only brushed_brass, brushed_alloy, pearl_glass and chitin_ridges have a direction, 1.6 to 2.5 along image x. Every other tile keeps issue 4169's isotropic rule, and all 25 keep its peak limit.",
+ "factions": {
+  "sunward": {
+   "index": 0,
+   "tile_units": 4.5045,
+   "zones": {
+    "siron": 0,
+    "siron2": 0,
+    "siron_legacy": 0,
+    "dark": 0,
+    "siron_gun": 0,
+    "siron_engine": 0,
+    "siron_radiator": 0,
+    "siron2_gun": 0,
+    "siron2_engine": 0,
+    "siron2_radiator": 0,
+    "sbronze": 2,
+    "sun_bronze": 2,
+    "sun_gold": 2,
+    "sworn": 3,
+    "sworn_gun": 3,
+    "sworn_engine": 3,
+    "sworn_radiator": 3
+   },
+   "lights": {
+    "glow": null,
+    "ember": null,
+    "embar": null,
+    "frost": null,
+    "sun_window": null,
+    "sun_tip": null
+   },
+   "materials": [
+    {
+     "slot": 0,
+     "name": "forged_iron",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       3,
+       5
+      ],
+      "contrast": [
+       0.02,
+       0.05
+      ],
+      "rms": [
+       0,
+       0.021
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 3.90744,
+      "contrast": 0.03205,
+      "rms": 0.01202,
+      "aniso": 1.00727,
+      "aniso_tone": 1.02849,
+      "lean": 0.0,
+      "peak": 20.26494,
+      "seam": 0.00131,
+      "tint": [
+       0.99999,
+       1.0,
+       1.0
+      ],
+      "rough": -0.0,
+      "cavity": 0.99448,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "voidsworn_0_forged_iron_a.png",
+       "sha256": "047276582e4f41554f1bce2fbc859dc740148ced888421af70898842692558e6"
+      },
+      "n": {
+       "file": "voidsworn_0_forged_iron_n.png",
+       "sha256": "d2e2bfcd89b5617f638770f870ca27777a3de42f00d9e347e21d782f68624269"
+      }
+     }
+    },
+    {
+     "slot": 1,
+     "name": "warm_enamel",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       0.5,
+       1.5
+      ],
+      "contrast": [
+       0.005,
+       0.02
+      ],
+      "rms": [
+       0,
+       0.012
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 0.97897,
+      "contrast": 0.01164,
+      "rms": 0.00754,
+      "aniso": 1.0335,
+      "aniso_tone": 1.02091,
+      "lean": 0.0,
+      "peak": 16.50154,
+      "seam": 0.00119,
+      "tint": [
+       1.0,
+       1.0,
+       1.0
+      ],
+      "rough": -0.0,
+      "cavity": 0.99964,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "voidsworn_1_warm_enamel_a.png",
+       "sha256": "f5c52e1ad57c525f83099c4e75e22bd5ff4e2af07eef4ee3e6874d2936b2809c"
+      },
+      "n": {
+       "file": "voidsworn_1_warm_enamel_n.png",
+       "sha256": "718704cec3dd44f7111e20fd044cc4084ab52ed4e96c221dd41ba4b591f7fed1"
+      }
+     }
+    },
+    {
+     "slot": 2,
+     "name": "brushed_brass",
+     "directional": true,
+     "targets": {
+      "tilt": [
+       1.5,
+       3
+      ],
+      "contrast": [
+       0.01,
+       0.03
+      ],
+      "rms": [
+       0,
+       0.018
+      ],
+      "aniso": [
+       1.6,
+       2.5
+      ]
+     },
+     "measured": {
+      "tilt": 2.21283,
+      "contrast": 0.02008,
+      "rms": 0.01103,
+      "aniso": 2.08093,
+      "aniso_tone": 1.73921,
+      "lean": 0.3741,
+      "peak": 25.40468,
+      "seam": 0.00183,
+      "tint": [
+       1.00038,
+       1.00033,
+       1.00074
+      ],
+      "rough": 0.0,
+      "cavity": 0.99611,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "voidsworn_2_brushed_brass_a.png",
+       "sha256": "2aa82a8fe43fc8100391e1a63699b89fdbef419c17d08a7ed2d86d2458a8b825"
+      },
+      "n": {
+       "file": "voidsworn_2_brushed_brass_n.png",
+       "sha256": "c755e0e6e7871cdff338e4527da0997f6ee5de9e6dd0077a05ad4c3d0a6e00c2"
+      }
+     }
+    },
+    {
+     "slot": 3,
+     "name": "heat_dark_steel",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       2,
+       4
+      ],
+      "contrast": [
+       0.02,
+       0.05
+      ],
+      "rms": [
+       0,
+       0.021
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 2.90941,
+      "contrast": 0.03106,
+      "rms": 0.01203,
+      "aniso": 1.01491,
+      "aniso_tone": 1.01674,
+      "lean": 0.0,
+      "peak": 20.15446,
+      "seam": 0.00099,
+      "tint": [
+       1.00001,
+       1.0,
+       1.0
+      ],
+      "rough": 0.0,
+      "cavity": 0.99524,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "voidsworn_3_heat_dark_steel_a.png",
+       "sha256": "93427d891b1e8b24149731bae7057a0c0a42205f569cdd7e44f297f810b8923b"
+      },
+      "n": {
+       "file": "voidsworn_3_heat_dark_steel_n.png",
+       "sha256": "c5e9efc005f0085bafcbe5522d3ee40f2943c949086907787a7a425da7d86aef"
+      }
+     }
+    }
+   ]
+  },
+  "meridian": {
+   "index": 1,
+   "tile_units": 4.20168,
+   "zones": {
+    "hgrey": 0,
+    "hgrey2": 0,
+    "hpanel": 0,
+    "hroof": 0,
+    "hmetal": 1,
+    "htrim": 1,
+    "hbevel": 1,
+    "hinlay": 2,
+    "hgunmetal": 3,
+    "dark": 3,
+    "nozzle_hgrey": 3,
+    "nozzle_hgrey2": 3,
+    "nozzle_hpanel": 3,
+    "nozzle_htrim": 3,
+    "nozzle_hmetal": 3
+   },
+   "lights": {
+    "hblue": null,
+    "hlens": null,
+    "hnozzle": null,
+    "hlining": null,
+    "hwin": null
+   },
+   "materials": [
+    {
+     "slot": 0,
+     "name": "satin_navy",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       0.5,
+       1.5
+      ],
+      "contrast": [
+       0.005,
+       0.02
+      ],
+      "rms": [
+       0,
+       0.012
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 0.97925,
+      "contrast": 0.01164,
+      "rms": 0.00754,
+      "aniso": 1.02089,
+      "aniso_tone": 1.01666,
+      "lean": 0.0,
+      "peak": 18.75046,
+      "seam": 0.00078,
+      "tint": [
+       1.0,
+       1.0,
+       1.0
+      ],
+      "rough": -0.0,
+      "cavity": 0.99654,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "hegemony_0_satin_navy_a.png",
+       "sha256": "1612284584aa278df7350900ec0f8c955377efeba7fbba011807ec2efd86e891"
+      },
+      "n": {
+       "file": "hegemony_0_satin_navy_n.png",
+       "sha256": "71503c884cf3a28683cfdc17e0c8cd077df55090125d58da1a0f8be600deb6cd"
+      }
+     }
+    },
+    {
+     "slot": 1,
+     "name": "brushed_alloy",
+     "directional": true,
+     "targets": {
+      "tilt": [
+       1,
+       2.5
+      ],
+      "contrast": [
+       0.01,
+       0.03
+      ],
+      "rms": [
+       0,
+       0.018
+      ],
+      "aniso": [
+       1.6,
+       2.5
+      ]
+     },
+     "measured": {
+      "tilt": 1.71655,
+      "contrast": 0.02008,
+      "rms": 0.01103,
+      "aniso": 2.14705,
+      "aniso_tone": 1.89107,
+      "lean": 1.44885,
+      "peak": 24.18677,
+      "seam": 0.0029,
+      "tint": [
+       1.00001,
+       1.0,
+       1.0
+      ],
+      "rough": -0.0,
+      "cavity": 0.99846,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "hegemony_1_brushed_alloy_a.png",
+       "sha256": "0c0971e11379ca687f3f6397182a99e80653305c20ae33b4121a30b101a3e0f2"
+      },
+      "n": {
+       "file": "hegemony_1_brushed_alloy_n.png",
+       "sha256": "2043c92676c20d93e2a8201f8286e0fe004e7ba4fa52071ccec4117ad3440db9"
+      }
+     }
+    },
+    {
+     "slot": 2,
+     "name": "pale_ceramic",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       0.3,
+       1
+      ],
+      "contrast": [
+       0.005,
+       0.015
+      ],
+      "rms": [
+       0,
+       0.012
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 0.64691,
+      "contrast": 0.00967,
+      "rms": 0.00754,
+      "aniso": 1.02174,
+      "aniso_tone": 1.02222,
+      "lean": 0.0,
+      "peak": 16.20971,
+      "seam": 0.00056,
+      "tint": [
+       1.0,
+       1.0,
+       1.0
+      ],
+      "rough": 0.0,
+      "cavity": 0.99456,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "hegemony_2_pale_ceramic_a.png",
+       "sha256": "c3802843374cb2c287959a485090e8790dfcffd64ed946ae9cba98c3ee950522"
+      },
+      "n": {
+       "file": "hegemony_2_pale_ceramic_n.png",
+       "sha256": "7cdf748d8b73f9dee17943a088bfda07878f419b0502c003fdfe8a5d7a608836"
+      }
+     }
+    },
+    {
+     "slot": 3,
+     "name": "dark_mechanism",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       1.5,
+       3
+      ],
+      "contrast": [
+       0.015,
+       0.04
+      ],
+      "rms": [
+       0,
+       0.018
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 2.21266,
+      "contrast": 0.02708,
+      "rms": 0.01103,
+      "aniso": 1.01429,
+      "aniso_tone": 1.00694,
+      "lean": 0.0,
+      "peak": 19.06566,
+      "seam": 0.00214,
+      "tint": [
+       0.9986,
+       1.0,
+       0.99902
+      ],
+      "rough": -0.0,
+      "cavity": 0.95882,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "hegemony_3_dark_mechanism_a.png",
+       "sha256": "dca42315fb61e06d277808bc5695724a8f846b4654d9c917c9c07d22c9099c81"
+      },
+      "n": {
+       "file": "hegemony_3_dark_mechanism_n.png",
+       "sha256": "45c9f8d49d4375b0b6ba85af816dc09de34827136ccab4bd9e5e5781f5b292bf"
+      }
+     }
+    }
+   ]
+  },
+  "hullbreakers": {
+   "index": 2,
+   "tile_units": 5.0,
+   "zones": {
+    "blood": 0,
+    "rust": 0,
+    "violet": 0,
+    "lilac": 0,
+    "steel": 1,
+    "iron": 1,
+    "iron_edge": 1,
+    "iron_bay": 1,
+    "iron_weld": 1,
+    "pale": 1,
+    "soot": 2,
+    "soot2": 2,
+    "dark": 2,
+    "bell": 2,
+    "brass": 3,
+    "brass_strap": 3,
+    "dish": 3,
+    "warhead": 3,
+    "slit_frame": 3
+   },
+   "lights": {
+    "glow": null,
+    "ember": null,
+    "light": null,
+    "lamp": null,
+    "slit_a": null,
+    "slit_b": null,
+    "slit_c": null
+   },
+   "materials": [
+    {
+     "slot": 0,
+     "name": "rolled_oxide",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       2,
+       4
+      ],
+      "contrast": [
+       0.03,
+       0.07
+      ],
+      "rms": [
+       0,
+       0.024
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 3.01058,
+      "contrast": 0.03607,
+      "rms": 0.01352,
+      "aniso": 1.0113,
+      "aniso_tone": 1.0144,
+      "lean": 0.0,
+      "peak": 16.6647,
+      "seam": 0.00202,
+      "tint": [
+       1.0,
+       0.99981,
+       1.0
+      ],
+      "rough": -0.0,
+      "cavity": 0.97619,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "corsair_0_rolled_oxide_a.png",
+       "sha256": "1c751895fcd3a42853b9fee32a0543a97005fd6edcd61e31ac16383754300e02"
+      },
+      "n": {
+       "file": "corsair_0_rolled_oxide_n.png",
+       "sha256": "70452f1530b2521fff1466136ca7a5e5eb13981cc3819be5a1a77b61d4736265"
+      }
+     }
+    },
+    {
+     "slot": 1,
+     "name": "bare_plate",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       2,
+       4
+      ],
+      "contrast": [
+       0.02,
+       0.05
+      ],
+      "rms": [
+       0,
+       0.021
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 3.00958,
+      "contrast": 0.03005,
+      "rms": 0.01203,
+      "aniso": 1.0267,
+      "aniso_tone": 1.03451,
+      "lean": 0.0,
+      "peak": 18.83791,
+      "seam": 0.00133,
+      "tint": [
+       1.00261,
+       0.99982,
+       1.00147
+      ],
+      "rough": 0.0,
+      "cavity": 0.992,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "corsair_1_bare_plate_a.png",
+       "sha256": "d0ce0934298272ac60041da9352749d34d2c80946ec7c23c8458fbcde90934d2"
+      },
+      "n": {
+       "file": "corsair_1_bare_plate_n.png",
+       "sha256": "92c4c87bc83063608fc5038cd01fb0263e38e529f7f6bb05d735bdc2e25a4145"
+      }
+     }
+    },
+    {
+     "slot": 2,
+     "name": "scorched_iron",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       3,
+       5
+      ],
+      "contrast": [
+       0.03,
+       0.07
+      ],
+      "rms": [
+       0,
+       0.024
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 4.00691,
+      "contrast": 0.03608,
+      "rms": 0.01352,
+      "aniso": 1.01195,
+      "aniso_tone": 1.02012,
+      "lean": 0.0,
+      "peak": 16.34054,
+      "seam": 0.00224,
+      "tint": [
+       0.99999,
+       0.99962,
+       1.0
+      ],
+      "rough": 0.0,
+      "cavity": 0.98732,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "corsair_2_scorched_iron_a.png",
+       "sha256": "a193665a607d1243f9ca50b27db60b7c3e9360f2ed659a52d490fb5180b54356"
+      },
+      "n": {
+       "file": "corsair_2_scorched_iron_n.png",
+       "sha256": "a163f0e26daae69150805d369698145801139110f96cf185132c91832dae22c9"
+      }
+     }
+    },
+    {
+     "slot": 3,
+     "name": "salvage_panel",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       3,
+       6
+      ],
+      "contrast": [
+       0.03,
+       0.08
+      ],
+      "rms": [
+       0,
+       0.024
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 4.50768,
+      "contrast": 0.03801,
+      "rms": 0.01352,
+      "aniso": 1.00895,
+      "aniso_tone": 1.01163,
+      "lean": 0.0,
+      "peak": 20.47071,
+      "seam": 0.00224,
+      "tint": [
+       0.99891,
+       0.9999,
+       1.00084
+      ],
+      "rough": -0.0,
+      "cavity": 0.98358,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "corsair_3_salvage_panel_a.png",
+       "sha256": "f7ac14618bad6de65b8fc0c7e4b026ca7665e1a4b7d979b4715810b263914b73"
+      },
+      "n": {
+       "file": "corsair_3_salvage_panel_n.png",
+       "sha256": "046b368d8785a5bf727304fb26fc6982d0ac553dd6d102873d6b9308dd1fa677"
+      }
+     }
+    }
+   ]
+  },
+  "eclipse": {
+   "index": 3,
+   "tile_units": 4.34783,
+   "zones": {
+    "shade": 0,
+    "shade2": 0,
+    "sglass": 0,
+    "esmoke": 0,
+    "gunv": 1,
+    "steel": 1,
+    "iron": 1,
+    "etrim": 1,
+    "violet": 2,
+    "mauve": 2,
+    "lilac": 2,
+    "dark": 3,
+    "bell": 3,
+    "eobs": 3
+   },
+   "lights": {
+    "corona": null,
+    "ecore": null,
+    "lens": null
+   },
+   "materials": [
+    {
+     "slot": 0,
+     "name": "polished_obsidian",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       0.1,
+       0.5
+      ],
+      "contrast": [
+       0.002,
+       0.01
+      ],
+      "rms": [
+       0,
+       0.006
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 0.33742,
+      "contrast": 0.00486,
+      "rms": 0.00369,
+      "aniso": 1.04664,
+      "aniso_tone": 1.04905,
+      "lean": 0.0,
+      "peak": 14.80249,
+      "seam": 0.00048,
+      "tint": [
+       0.99999,
+       1.0,
+       0.99999
+      ],
+      "rough": -0.0,
+      "cavity": 0.99962,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "deathless_0_polished_obsidian_a.png",
+       "sha256": "ae45d33ea7ed6d5d67613c270cb27c4622db36d06f3464bed5e3b2b7b47a46ce"
+      },
+      "n": {
+       "file": "deathless_0_polished_obsidian_n.png",
+       "sha256": "92a215dc6d066970b55d0f83c61ce244184cf41aeaaafebfa53061ac45f123ee"
+      }
+     }
+    },
+    {
+     "slot": 1,
+     "name": "satin_black_alloy",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       0.5,
+       1.5
+      ],
+      "contrast": [
+       0.005,
+       0.02
+      ],
+      "rms": [
+       0,
+       0.012
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 0.97891,
+      "contrast": 0.01164,
+      "rms": 0.00754,
+      "aniso": 1.02015,
+      "aniso_tone": 1.01323,
+      "lean": 0.0,
+      "peak": 21.67672,
+      "seam": 0.00115,
+      "tint": [
+       1.0,
+       1.0,
+       1.0
+      ],
+      "rough": 0.0,
+      "cavity": 0.99732,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "deathless_1_satin_black_alloy_a.png",
+       "sha256": "6c2a367e2202b96a40db0be8d78e6bdce5e8fd83314f446fc5578ffe7ea24926"
+      },
+      "n": {
+       "file": "deathless_1_satin_black_alloy_n.png",
+       "sha256": "07d7dca9ed5604058893c393eddc77b98783886f27bc42194ca17b7bbc0b4852"
+      }
+     }
+    },
+    {
+     "slot": 2,
+     "name": "violet_inlay",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       0.3,
+       1
+      ],
+      "contrast": [
+       0.005,
+       0.015
+      ],
+      "rms": [
+       0,
+       0.012
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 0.64698,
+      "contrast": 0.00976,
+      "rms": 0.00754,
+      "aniso": 1.08636,
+      "aniso_tone": 1.02119,
+      "lean": 0.0,
+      "peak": 22.08708,
+      "seam": 0.00089,
+      "tint": [
+       1.0001,
+       0.99971,
+       1.00001
+      ],
+      "rough": 0.0,
+      "cavity": 0.9944,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "deathless_2_violet_inlay_a.png",
+       "sha256": "7a711281e5d672fc3ca7f41ec1e993d4f3b1ea4cbb161523b46cfa0d8432f05f"
+      },
+      "n": {
+       "file": "deathless_2_violet_inlay_n.png",
+       "sha256": "1ef3a93e1792e3c01da082c8622958034dbfeeeb233fc63e6946654c58ecaaca"
+      }
+     }
+    },
+    {
+     "slot": 3,
+     "name": "matte_recess",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       1,
+       2.5
+      ],
+      "contrast": [
+       0.01,
+       0.03
+      ],
+      "rms": [
+       0,
+       0.012
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 1.71621,
+      "contrast": 0.02008,
+      "rms": 0.00754,
+      "aniso": 1.00916,
+      "aniso_tone": 1.01372,
+      "lean": 0.0,
+      "peak": 19.58397,
+      "seam": 0.00082,
+      "tint": [
+       1.00112,
+       1.0,
+       0.99801
+      ],
+      "rough": 0.0,
+      "cavity": 0.99209,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "deathless_3_matte_recess_a.png",
+       "sha256": "9514cc974650f9d9515c88fbd12ff130b19e265819417e47c574133b3239e7cd"
+      },
+      "n": {
+       "file": "deathless_3_matte_recess_n.png",
+       "sha256": "08e84d3d35fec587f0951bd0a6721750dfff8e40355260bbb2f93f37cc4edb4b"
+      }
+     }
+    }
+   ]
+  },
+  "glasswrights": {
+   "index": 4,
+   "tile_units": 4.0,
+   "zones": {
+    "gw_pearl": 0,
+    "cd5_frame": 0,
+    "cd5_clear": 0,
+    "gw_silver": 1,
+    "cd5_silver": 1,
+    "gw_mosaic": 2,
+    "cd5_amber": 2,
+    "cd5_violet": 2,
+    "cd5_green": 2,
+    "gw_smoke": 3,
+    "gw_lance": 3
+   },
+   "lights": {
+    "gw_gem_amber": 2,
+    "gw_gem_violet": 2,
+    "gw_gem_green": 2,
+    "gw_prism_lens": 3,
+    "gw_drive": null,
+    "gw_drive_cut": null,
+    "gw_drive_core": null,
+    "gw_reflector": null,
+    "gw_crystal": null,
+    "gw_white_core": null,
+    "gw_tip": null,
+    "gw_light": null,
+    "gw_beam": null
+   },
+   "materials": [
+    {
+     "slot": 0,
+     "name": "pearl_glass",
+     "directional": true,
+     "targets": {
+      "tilt": [
+       0.3,
+       1.2
+      ],
+      "contrast": [
+       0.003,
+       0.012
+      ],
+      "rms": [
+       0,
+       0.008
+      ],
+      "aniso": [
+       1.6,
+       2.5
+      ]
+     },
+     "measured": {
+      "tilt": 0.74524,
+      "contrast": 0.00729,
+      "rms": 0.00506,
+      "aniso": 2.34292,
+      "aniso_tone": 1.92471,
+      "lean": 0.29259,
+      "peak": 25.95954,
+      "seam": 0.00108,
+      "tint": [
+       1.0,
+       1.0,
+       1.0
+      ],
+      "rough": 0.0,
+      "cavity": 0.99819,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "ithar_0_pearl_glass_a.png",
+       "sha256": "6e98b3ba2e329db976fa8d57e86bd87d44032fd02edb8e429e52f6e02299b471"
+      },
+      "n": {
+       "file": "ithar_0_pearl_glass_n.png",
+       "sha256": "2ae1aad9cb07a6be926f0b445008f10978204f8724d9ec4a5362d1f0da18c88b"
+      }
+     }
+    },
+    {
+     "slot": 1,
+     "name": "etched_silver",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       1,
+       2.5
+      ],
+      "contrast": [
+       0.01,
+       0.03
+      ],
+      "rms": [
+       0,
+       0.012
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 1.71584,
+      "contrast": 0.02007,
+      "rms": 0.00754,
+      "aniso": 1.01422,
+      "aniso_tone": 1.01561,
+      "lean": 0.0,
+      "peak": 23.18094,
+      "seam": 0.00114,
+      "tint": [
+       1.00095,
+       1.0,
+       1.00133
+      ],
+      "rough": -0.0,
+      "cavity": 0.98203,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "ithar_1_etched_silver_a.png",
+       "sha256": "5802c9c24cfc7ac486ff19dbef38aa5cc1cf487ad424c90d0d6e03ee54d432c6"
+      },
+      "n": {
+       "file": "ithar_1_etched_silver_n.png",
+       "sha256": "4cb7b3ca3c0c4913e89967db94c02a4d5a8f4eec505f8ca1e7af18d6543b4a5d"
+      }
+     }
+    },
+    {
+     "slot": 2,
+     "name": "stained_glass",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       0.3,
+       1
+      ],
+      "contrast": [
+       0.003,
+       0.015
+      ],
+      "rms": [
+       0,
+       0.008
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 0.64903,
+      "contrast": 0.00871,
+      "rms": 0.00506,
+      "aniso": 1.09279,
+      "aniso_tone": 1.04439,
+      "lean": 0.0,
+      "peak": 20.21384,
+      "seam": 0.00049,
+      "tint": [
+       1.00001,
+       1.0,
+       1.0
+      ],
+      "rough": 0.0,
+      "cavity": 0.99981,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "ithar_2_stained_glass_a.png",
+       "sha256": "ec53d09108e438c09cadecde684a3fb62c23a5499a35668a1698668cad4eb441"
+      },
+      "n": {
+       "file": "ithar_2_stained_glass_n.png",
+       "sha256": "2bdfa97360f7b74da89420dca219fc28233eb673378d7965dfd999a9bfc66a1a"
+      }
+     }
+    },
+    {
+     "slot": 3,
+     "name": "frosted_crystal",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       1,
+       2
+      ],
+      "contrast": [
+       0.005,
+       0.02
+      ],
+      "rms": [
+       0,
+       0.012
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 1.46909,
+      "contrast": 0.01215,
+      "rms": 0.00754,
+      "aniso": 1.05998,
+      "aniso_tone": 1.02029,
+      "lean": 0.0,
+      "peak": 20.76472,
+      "seam": 0.00202,
+      "tint": [
+       0.99764,
+       1.0,
+       1.0023
+      ],
+      "rough": 0.0,
+      "cavity": 0.98293,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "ithar_3_frosted_crystal_a.png",
+       "sha256": "bf912ca85ca378e12bdd853d8d849d5df694cad31746d836e4459dbf127317dd"
+      },
+      "n": {
+       "file": "ithar_3_frosted_crystal_n.png",
+       "sha256": "2a4ccf57b1312fcc17e28defed28f0c47d65e55ded195572d5eee0b8ee7d5852"
+      }
+     }
+    }
+   ]
+  },
+  "chorus": {
+   "index": 5,
+   "tile_units": 4.80769,
+   "zones": {
+    "chitin": 0,
+    "carapace": 0,
+    "carapace_joint": 0,
+    "hide": 0,
+    "bone": 1,
+    "cartilage": 1,
+    "sinew": 1,
+    "membrane": 2,
+    "tissue": 2,
+    "flesh": 2,
+    "flesh2": 2,
+    "maw": 2,
+    "scar": 3,
+    "pit": 3,
+    "pore": 3,
+    "vein": 3,
+    "amber": 3,
+    "bio_seam": 3
+   },
+   "lights": {
+    "bile": null,
+    "bilewet": null,
+    "veilroot": null,
+    "maw_amber": null,
+    "maw_amber_wet": null
+   },
+   "materials": [
+    {
+     "slot": 0,
+     "name": "chitin_ridges",
+     "directional": true,
+     "targets": {
+      "tilt": [
+       3,
+       6
+      ],
+      "contrast": [
+       0.02,
+       0.06
+      ],
+      "rms": [
+       0,
+       0.018
+      ],
+      "aniso": [
+       1.6,
+       2.5
+      ]
+     },
+     "measured": {
+      "tilt": 4.30723,
+      "contrast": 0.03805,
+      "rms": 0.01103,
+      "aniso": 2.27377,
+      "aniso_tone": 1.80322,
+      "lean": 0.52258,
+      "peak": 23.58529,
+      "seam": 0.00166,
+      "tint": [
+       1.0,
+       1.00002,
+       0.99998
+      ],
+      "rough": 0.0,
+      "cavity": 0.95977,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "chorus_0_chitin_ridges_a.png",
+       "sha256": "4f221dc005079dbb6cbf62a57f23016220ade9ccbb9109c95251d79e057ed36b"
+      },
+      "n": {
+       "file": "chorus_0_chitin_ridges_n.png",
+       "sha256": "4f9eb1945c59e0ee7e513c0c59784145d610f4843571899aebb0002d2021059b"
+      }
+     }
+    },
+    {
+     "slot": 1,
+     "name": "matte_bone",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       1.5,
+       3
+      ],
+      "contrast": [
+       0.01,
+       0.03
+      ],
+      "rms": [
+       0,
+       0.018
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 2.21194,
+      "contrast": 0.02008,
+      "rms": 0.01103,
+      "aniso": 1.03068,
+      "aniso_tone": 1.01942,
+      "lean": 0.0,
+      "peak": 16.7088,
+      "seam": 0.00107,
+      "tint": [
+       1.00174,
+       1.0,
+       0.99933
+      ],
+      "rough": 0.0,
+      "cavity": 0.99469,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "chorus_1_matte_bone_a.png",
+       "sha256": "119c4670c7c03a3b3cf419a413be5399e646b74e958548a18340449d6e2baf61"
+      },
+      "n": {
+       "file": "chorus_1_matte_bone_n.png",
+       "sha256": "ac99405a67c2a2d94190c067aa0583d6cb2f263e639ed4bcf852e5a5ef662881"
+      }
+     }
+    },
+    {
+     "slot": 2,
+     "name": "wet_membrane",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       0.8,
+       2
+      ],
+      "contrast": [
+       0.01,
+       0.03
+      ],
+      "rms": [
+       0,
+       0.012
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 1.61739,
+      "contrast": 0.02513,
+      "rms": 0.00754,
+      "aniso": 1.02075,
+      "aniso_tone": 1.03149,
+      "lean": 0.0,
+      "peak": 17.55191,
+      "seam": 0.00095,
+      "tint": [
+       0.99996,
+       0.99978,
+       1.00055
+      ],
+      "rough": -0.0,
+      "cavity": 0.99242,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "chorus_2_wet_membrane_a.png",
+       "sha256": "e74d69a51c9de8a0439efb51c697bff35a2c419933635a12f2d54d0f55c06129"
+      },
+      "n": {
+       "file": "chorus_2_wet_membrane_n.png",
+       "sha256": "a553f2f710ae468e804b3c8fc3d8557740c7484990098dbff3a1c43de691c646"
+      }
+     }
+    },
+    {
+     "slot": 3,
+     "name": "scar_tissue",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       3,
+       6
+      ],
+      "contrast": [
+       0.02,
+       0.06
+      ],
+      "rms": [
+       0,
+       0.018
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 4.30673,
+      "contrast": 0.03804,
+      "rms": 0.01103,
+      "aniso": 1.0191,
+      "aniso_tone": 1.01408,
+      "lean": 0.0,
+      "peak": 17.73506,
+      "seam": 0.00166,
+      "tint": [
+       0.99999,
+       1.00067,
+       0.99846
+      ],
+      "rough": 0.0,
+      "cavity": 0.99207,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "chorus_3_scar_tissue_a.png",
+       "sha256": "2be455ce76924ccd9d612a9749256a20b34ef12c8f79e2f3f151d3985437f83c"
+      },
+      "n": {
+       "file": "chorus_3_scar_tissue_n.png",
+       "sha256": "74bd171cd633adcf8dcf84bb7028d48a06413be68513d490838c5d1ddfcd7729"
+      }
+     }
+    }
+   ]
+  },
+  "shared": {
+   "index": 6,
+   "tile_units": 4.47695,
+   "zones": {},
+   "lights": {},
+   "materials": [
+    {
+     "slot": 4,
+     "name": "fastener_metal",
+     "directional": false,
+     "targets": {
+      "tilt": [
+       1.5,
+       2.5
+      ],
+      "contrast": [
+       0.01,
+       0.03
+      ],
+      "rms": [
+       0,
+       0.018
+      ],
+      "aniso": [
+       1.0,
+       1.15
+      ]
+     },
+     "measured": {
+      "tilt": 2.01329,
+      "contrast": 0.02008,
+      "rms": 0.01103,
+      "aniso": 1.0062,
+      "aniso_tone": 1.00838,
+      "lean": 0.0,
+      "peak": 23.94229,
+      "seam": 0.00134,
+      "tint": [
+       1.0,
+       1.0,
+       1.0
+      ],
+      "rough": 0.0,
+      "cavity": 0.99846,
+      "spare": 255
+     },
+     "files": {
+      "a": {
+       "file": "shared_4_fastener_metal_a.png",
+       "sha256": "7e6811b09b8f960aac33edac206cd52b0f4b7642b1e18faa251696514b9b4137"
+      },
+      "n": {
+       "file": "shared_4_fastener_metal_n.png",
+       "sha256": "869bf402f64e08eaaea66ebc0a45ea506c1f84ed8118fd5c0ee7548cca27f616"
+      }
+     }
+    }
+   ]
+  }
+ },
+ "made_with": {
+  "numpy": "2.5.4",
+  "pillow": "13.0.0"
+ }
+}

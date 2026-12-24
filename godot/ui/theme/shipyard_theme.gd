@@ -13,6 +13,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const BattleAPI := preload("res://rules/battle_api.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
+const PreviewOp := preload("res://campaign/preview_op.gd")
 
 const ART_DIR := "res://ui/theme/shipyard_art/"
 
@@ -177,8 +178,8 @@ func style_tab_button(b: Button, k: float, active: bool) -> void:
 	var boxes: Dictionary = b.get_meta("t3_boxes")
 	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
 		var sb: StyleBoxTexture = boxes[st]
-		sb.content_margin_left = Kit.px(22.0, k)
-		sb.content_margin_right = Kit.px(22.0, k)
+		sb.content_margin_left = Kit.px(16.0, k)
+		sb.content_margin_right = Kit.px(16.0, k)
 	b.add_theme_color_override("font_color", TEXT if active else TEXT2)
 	Kit.wire_sound(b, "tab")
 
@@ -336,6 +337,11 @@ static func stat_tips(C, rules_obj, ship: Dictionary, derived: Dictionary) -> Di
 	}
 
 
+## Live standing weapon damage multiplier matching rules.gd (derived["dmg"] plus broadPct, lancePct, torpPct, prowPct).
+static func weapon_dmg_mult(derived: Dictionary, w: Dictionary) -> float:
+	return PreviewOp.weapon_dmg_mult(derived, w)
+
+
 ## Compute every armament figure directly from Campaign.derive(), rules.gd and its tables. Never hard-codes a weapon
 ## stat or a rule number: arcs come from rules.gd's arc tests, hit limits from HIT_FLOOR and HIT_CAP, the range cost from
 ## nearRangeCost, point defence from PD_INTERCEPTS and PD_INTERCEPT_CHANCE (issue 3352 run 4).
@@ -344,7 +350,8 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	var RS = BattleAPI.RulesScript
 	var fx: Dictionary = derived.get("fx", {}) if derived.get("fx") is Dictionary else {}
 	var shots: int = maxi(1, int(round(float(w.get("shots", 1)))))
-	var dmg_mult: float = float(derived.get("dmg", 1.0))
+	var base_mult: float = float(derived.get("dmg", 1.0))
+	var dmg_mult: float = weapon_dmg_mult(derived, w)
 	var per_shot: float = float(w.get("dmg", 0.0)) * dmg_mult
 	var volley: float = float(shots) * per_shot
 	var max_range: int = int(round(float(w.get("r", 1))))
@@ -451,6 +458,8 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		tip_lines.append("Reload: %d turn%s" % [reload_cd, "" if reload_cd == 1 else "s"])
 	if not trait_desc.is_empty():
 		tip_lines.append("Trait: " + trait_desc)
+	if not is_equal_approx(dmg_mult, base_mult) or absf(float(C.z0(fx.get("dmgPct")))) > 0.0001:
+		tip_lines.append("Includes admiral, refit and protocol bonuses; battle flank, rear and crit bonuses apply in combat.")
 
 	return {
 		"name": str(w.get("n", "Weapon")),

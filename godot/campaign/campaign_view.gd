@@ -128,6 +128,100 @@ static func hunter_node_is(C, n) -> bool:
 	return C.hunterNodeIs(n, N) if _jt(N) and n != null else false
 
 
+# Issue 4388 (notes 015, 022, 032): read-only certainty for map diamonds without changing campaign.gd hunterNodeIs() rules or state.
+# Simulates forward paths from C.availableNodes() with the same clock/strike rules as map_intel.gd hunter_walk:
+# - "" when not a Hunter stop, unreachable/cut off, or every reachable path already met the Hunter earlier;
+# - "certain" when immediately available (guaranteed next), or every forward path meets the Hunter at this exact stop (e.g. revived Eclipse boss);
+# - "possible" when at least one forward path meets the Hunter here, but another path meets him elsewhere or earlier.
+static func hunter_node_certainty(C, node, N0 = null) -> String:
+	if C == null or C.RUN == null or node == null or _jt(node.get("done")):
+		return ""
+	var N = N0 if _jt(N0) else hunter_read(C)
+	if not _jt(N) or _jt(N.get("dead")) or float(N.get("met", 0)) >= float(C.RUN["sector"]):
+		return ""
+	if not C.hunterNodeIs(node, N):
+		return ""
+	var nid := str(node["id"])
+	var avail: Array = C.availableNodes()
+	if avail.is_empty():
+		return ""
+	var by := {}
+	for col in C.RUN["map"]["cols"]:
+		for n in col:
+			by[str(n["id"])] = n
+	if not by.has(nid):
+		return ""
+	var next_by_id := {}
+	for e in C.RUN["map"]["edges"]:
+		var src := str(e[0])
+		if not next_by_id.has(src):
+			next_by_id[src] = []
+		next_by_id[src].append(str(e[1]))
+	var boss_only: bool = bool(C.hunterBossOnly(N))
+	var mult: float = float(C.or_(hunter_beh(C, N).get("clock"), 1))
+	var cmax := float(C.HUNTER_CLOCK)
+	var start_clock := float(C.hunterClockGet())
+	var start_strike := _jt(C.RUN.get("hunterStrike"))
+	var c4 := float(C.RUN["map"]["cols"].size() - 3)
+	var meeting_nodes := {}
+	var unmet_path := false
+	var visited := {}
+	var queue: Array = []
+	for sid in avail:
+		var s := str(sid)
+		if not by.has(s):
+			continue
+		var sk := "%s|%d|%d" % [s, int(round(start_clock * 2.0)), 1 if start_strike else 0]
+		if not visited.has(sk):
+			visited[sk] = true
+			queue.append([s, start_clock, start_strike])
+	while not queue.is_empty():
+		var cur: Array = queue.pop_back()
+		var cid: String = cur[0]
+		var clk: float = cur[1]
+		var strk: bool = cur[2]
+		var cn: Dictionary = by[cid]
+		var ct := str(cn["type"])
+		var cdone := _jt(cn.get("done"))
+		var meeting := false
+		if not cdone:
+			if boss_only:
+				meeting = ct == "boss"
+			elif ct != "boss":
+				if ct != "battle" and ct != "elite":
+					meeting = float(cn["col"]) == c4
+				else:
+					meeting = strk or float(cn["col"]) >= c4
+		if meeting:
+			meeting_nodes[cid] = true
+			continue
+		var next_clk := clk
+		var next_strk := strk
+		if not cdone and not boss_only and ct in ["battle", "elite"]:
+			next_clk = float(C.clampv(C.jsround((clk + mult) * 2.0) / 2.0, 0, cmax))
+			if next_clk >= cmax:
+				next_strk = true
+		var outs: Array = next_by_id.get(cid, [])
+		if outs.is_empty() or ct == "boss":
+			unmet_path = true
+			continue
+		for nxt in outs:
+			var nx := str(nxt)
+			if not by.has(nx):
+				continue
+			var nk := "%s|%d|%d" % [nx, int(round(next_clk * 2.0)), 1 if next_strk else 0]
+			if not visited.has(nk):
+				visited[nk] = true
+				queue.append([nx, next_clk, next_strk])
+	if not meeting_nodes.has(nid):
+		return ""
+	if avail.has(nid):
+		return "certain"
+	if meeting_nodes.size() == 1 and not unmet_path:
+		return "certain"
+	return "possible"
+
+
 # his faction's behaviour table (campaign.gd hunterBeh for a commander already read)
 static func hunter_beh(C, N) -> Dictionary:
 	return C.hunterBeh(N) if _jt(N) else {}
@@ -341,13 +435,14 @@ static func stop(C, n) -> Dictionary:
 	if n == null or C.RUN == null: return {}
 	var t := str(n["type"])
 	var done := _jt(n.get("done"))
-	var hunter_here := not done and hunter_node_is(C, n)   # issue 1175: an unmet Hunter holds every column 4 stop, rest stops too
+	var h_cert := "" if done else hunter_node_certainty(C, n)
+	var hunter_here := h_cert != ""   # issue 1175 / 4388: unmet Hunter on reachable, non-bypassed stops only
 	var fight := t in ["battle", "elite", "boss"] or hunter_here
 	var is_ch: bool = C.RUN != null and str(C.RUN.get("fac", "")) == "chorus"
 	var kw: String = CHORUS_STOPS[t] if is_ch and CHORUS_STOPS.has(t) else str(KIND_WORD.get(t, t))
 	var row := {"id": str(n["id"]), "kind": t, "kind_word": kw, "name": stop_name(C, n), "fight": fight, "done": done,
 		"fac": "", "fac_name": "", "rival": false, "what": "", "note": "", "objective": "", "arch": "", "arch_d": "", "mod": "", "mod_d": "",
-		"shape": "", "place": "", "reward": "", "reward_min": false, "hunter": false}
+		"shape": "", "place": "", "reward": "", "reward_min": false, "hunter": false, "hunter_certain": false}
 	if not fight:
 		if is_ch and t == "shipyard":
 			row["note"] = "grow, regrow, evolve"
@@ -364,6 +459,7 @@ static func stop(C, n) -> Dictionary:
 	row["fac"] = str(fac); row["fac_name"] = str(C.FACTIONS[fac]["n"]) if C.FACTIONS.has(fac) else ""
 	row["rival"] = t == "battle" and str(fac) != str(C.RUN["map"]["fac"])
 	row["hunter"] = hunter_here
+	row["hunter_certain"] = h_cert == "certain"
 	if t == "boss":
 		# issue 1175: the flagship fight's objective and board are rolled with the map, so the stop says them before you commit
 		if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
@@ -376,7 +472,6 @@ static func stop(C, n) -> Dictionary:
 	elif _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 		row["objective"] = str(C.ENCOUNTERS[n["enc"]]["d"])
 		if n["enc"] == "break": row["objective"] += " Getting ships out pays a clean extraction bonus. Pursuers enter from the rear in rounds 3 and 5."
-		elif n["enc"] in ["hunt", "flagship"]: row["objective"] += " In round 1 its escorts fight on until two of them fall or they lose half their strength."
 		if _jt(n.get("arch")) and C.ARCHETYPES.has(n["arch"]):
 			var a = C.effArch(n["arch"], fac)
 			if a != null and C.ARCHETYPES.has(a):
@@ -390,8 +485,13 @@ static func stop(C, n) -> Dictionary:
 	if _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
 	var who := fac_in_sentence(C, fac)
 	if row["hunter"]:
-		row["what"] = "Hunter meeting: an elite fight with " + str(C.hunterPr(hunter_read(C))["his"]) + " fleet"
-		row["what_tip"] = "Elite fight against " + str(C.hunterFull(hunter_read(C))) + "'s fleet"   # the tip says "The Hunter meets you here" on its own red line
+		var h_read = hunter_read(C)
+		if C.hunterBossOnly(h_read):
+			row["what"] = "Hunter flagship rematch with " + str(C.hunterPr(h_read)["his"]) + " fleet"
+			row["what_tip"] = "Flagship rematch against " + str(C.hunterFull(h_read)) + "'s fleet"
+		else:
+			row["what"] = "Hunter meeting: an elite fight with " + str(C.hunterPr(h_read)["his"]) + " fleet"
+			row["what_tip"] = "Elite fight against " + str(C.hunterFull(h_read)) + "'s fleet"   # the tip says "The Hunter meets you here" on its own red line
 	elif row["arch"] != "":
 		var adj := str(row["fac_name"]).trim_prefix("The ")
 		row["what"] = row["kind_word"] + " against " + _article(adj) + " " + adj + " " + str(row["arch"]).to_lower()

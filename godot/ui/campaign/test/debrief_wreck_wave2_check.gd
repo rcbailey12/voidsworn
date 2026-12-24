@@ -197,6 +197,13 @@ func db1_case(tag: String, records: Array) -> void:
 	var L = ui.debrief
 	check(L != null and not L._compact, tag + ": the full DB1 sheet")
 	if L == null: return
+	var sheet: Control = L.find_child("DebriefSheet", true, false)
+	check(sheet is PanelContainer and sheet.get_meta("t3_style", &"") == T3.IDENTITY, tag + ": Tier 3 IDENTITY sheet wraps debrief")
+	if root.size == Vector2i(1920, 1080) and is_equal_approx(UiScale.player, 1.0):
+		var sc_max: float = L.sheet_scroll.get_v_scroll_bar().max_value if L.sheet_scroll != null else 0.0
+		var sc_vis: float = L.sheet_scroll.size.y if L.sheet_scroll != null else 0.0
+		check(L.sheet_content != null and L.sheet_content.size.y <= 1080.0 + 1.0 and sc_max <= sc_vis + 1.0,
+			tag + ": 1.0x debrief fits <= 1080 px without scrolling (%.0f / %.0f)" % [sc_max, sc_vis])
 	var k: float = L.k
 	var spot: Control = L.find_child("LossSpotlight", true, false)
 	check(spot != null, tag + ": the named loss spotlight is on the page")
@@ -277,7 +284,9 @@ func db1_case(tag: String, records: Array) -> void:
 	Kit.sound = ear
 	var before := state()
 	var page_h: float = L.sheet_content.size.y
+	var body_h: float = L.sheet_body.size.y if L.sheet_body != null else page_h
 	var spot_h: float = spot.size.y
+	var sc_clip: Rect2 = L.sheet_scroll.get_global_rect() if L.sheet_scroll != null else root.get_visible_rect()
 	var targets: Array = [spot]
 	for n in spot.find_children("*", "Control", true, false):
 		if n.name == "LossSpot" or str(n.name).begins_with("LossFace") or n.name == "SpotMore": targets.append(n)
@@ -285,10 +294,13 @@ func db1_case(tag: String, records: Array) -> void:
 		if n.name in ["RenownThreshold", "BenchThreshold", "NextUnlock"]: targets.append(n)
 	if heading != null: targets.append(heading)
 	for n in targets:
-		if not (n as Control).is_visible_in_tree() or not root.get_visible_rect().has_point((n as Control).get_global_rect().get_center()): continue
+		var n_center: Vector2 = (n as Control).get_global_rect().get_center()
+		var clip_rect: Rect2 = sc_clip if (L.sheet_scroll != null and L.sheet_scroll.is_ancestor_of(n)) else root.get_visible_rect()
+		if not (n as Control).is_visible_in_tree() or not clip_rect.has_point(n_center): continue
 		await hover_quiet(n, ear, tag, n.name == "BenchThreshold")   # a bench readout sits on its card, which may cue once
 		n.get_tooltip(n.get_local_mouse_position())
-		check(is_equal_approx(L.sheet_content.size.y, page_h) and is_equal_approx(spot.size.y, spot_h), tag + ": hovering " + n.name + " moves no height")
+		var cur_body_h: float = L.sheet_body.size.y if L.sheet_body != null else L.sheet_content.size.y
+		check(is_equal_approx(L.sheet_content.size.y, page_h) and is_equal_approx(cur_body_h, body_h) and is_equal_approx(spot.size.y, spot_h), tag + ": hovering " + n.name + " moves no height")
 	Kit.sound = old_sound
 	ear.free()
 	var chip2: Control = spot.find_child("LossSpot", true, false)

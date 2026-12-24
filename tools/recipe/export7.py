@@ -6,8 +6,8 @@
 #                          hard point; the maps are outside the glb, by relative URI, as the A4 ships have them. Each turret
 #                          (issue 560) is its own child node turret_<n> at its ring centre (+Y the turning axis, -Z the rest aim),
 #                          with its turning mesh turret_<n>_turn and its muzzles (hp_w) under it; the ring stays in the ship mesh
-#   <CODE>_base.jpg, <CODE>_orm.png, <CODE>_normal.png          the hull atlas (albedo sRGB; R occlusion, G roughness, B metal; normal)
-#   <CODE>_parts_base.jpg, <CODE>_parts_orm.png, <CODE>_parts_normal.png  the sheet parts atlas
+#   <CODE>_base.png, <CODE>_orm.png, <CODE>_normal.png          the hull atlas (albedo sRGB; R occlusion, G roughness, B metal; normal)
+#   <CODE>_parts_base.png, <CODE>_parts_orm.png, <CODE>_parts_normal.png  the sheet parts atlas
 #   <CODE>_export.json     what was written: every hard point, the weapon slots, triangles, every file with its size and sha256
 # Hard points (frame: +X bow, +Y up, -Z port, as every game ship):
 #   hp_w<slot>_<weapon>_<arc>_<n>   one per weapon muzzle of every socket that has a "slot" in the ship json (the barrel tips and
@@ -880,7 +880,7 @@ for mat in sorted(g.get('materials', []), key=lambda m: m.get('name') in destruc
 for i, im in enumerate(g.get('images', [])):
     if i not in role: die(f'the exporter wrote an image no ship material uses: {im.get("uri")}')
     image_name, slot = role[i]
-    lossless = slot in ('normal', 'orm')
+    lossless = slot in ('base', 'normal', 'orm')
     new = image_name + ('.png' if lossless else '.jpg')
     src, dst = os.path.join(tmp, im['uri']), os.path.join(OUT, new)
     with Image.open(src) as image:

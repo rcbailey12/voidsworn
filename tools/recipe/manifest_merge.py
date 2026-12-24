@@ -88,7 +88,7 @@ def main(entry_path, godot, code):
 
 def is_export_map(code, name):
     return re.fullmatch(
-        re.escape(code) + r'(?:_[\w-]+\.jpg|(?:_[\w-]+)?_(?:normal|orm)\.png)', name
+        re.escape(code) + r'(?:_[\w-]+\.jpg|(?:_[\w-]+)?_(?:base|normal|orm)\.png)', name
     ) is not None
 
 

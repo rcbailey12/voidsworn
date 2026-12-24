@@ -90,8 +90,33 @@ var fixed_clock := false    # the parity harness pins the clock to 0, like the J
 var persist_on := false     # write the save file on every save (the game); the harness keeps saves in memory
 var teaching_tips := false  # supplied by the host; bots and parity leave it off
 const SAVE_PATH := "user://voidsworn_campaign.json"
+const LEGACY_PLAYTIME_CAP_MS := 6.0 * 3600000.0   # 6-hour sanity guard on legacy wall-clock t0 fallback (issue 4388)
 var save_path := SAVE_PATH
 var tel_log: Array = []     # a slim run log (events only), kept with the save; not part of parity
+var run_active_ms: float = 0.0    # active focused playtime for the live run, outside RUN/SAVED_RUN/META (issue 4388)
+var _run_active_tag: String = ""
+var _run_active_state: String = ""   # "" untracked/fixed_clock, "known" tracked >= 0 ms, "unknown" >6h legacy or mismatched tag
+
+static func _active_run_tag(r) -> String:
+	if not (r is Dictionary): return ""
+	var sd = r.get("seed")
+	var t0 = r.get("t0")
+	var sd_s := str(sd) if sd is int else (str(int(round(sd))) if sd is float else str(sd if sd != null else ""))
+	var t0_s := str(t0) if t0 is int else (str(int(round(t0))) if t0 is float else str(t0 if t0 != null else ""))
+	return sd_s + ":" + t0_s
+
+func tick_active_play(dt: float) -> void:
+	if RUN == null or fixed_clock or dt <= 0.0: return
+	var tag := _active_run_tag(RUN)
+	if tag != _run_active_tag:
+		run_active_ms = 0.0
+		_run_active_tag = tag
+		_run_active_state = "known"
+	elif _run_active_state == "unknown":
+		return
+	elif _run_active_state == "":
+		_run_active_state = "known"
+	run_active_ms += clampf(dt, 0.0, 1.0) * 1000.0
 
 # ======================= setup =======================
 # Every table the campaign reads. load_tables refuses to start when one is missing, and export_campaign.js fails when the oracle
@@ -678,6 +703,13 @@ func save_text(round_data = null) -> String:
 		"battle": round_data if SAVED_RUN != null else null, "storyGuard": true}
 	if _broken_run: data["brokenRun"] = true
 	if not _aspect_setup.is_empty() and _aspect_pending(SAVED_RUN): data["aspectSetup"] = _aspect_setup
+	if SAVED_RUN != null and _run_active_tag == _active_run_tag(SAVED_RUN):
+		if _run_active_state == "known":
+			data["runPlayMs"] = int(round(maxf(0.0, run_active_ms)))
+			data["runPlayTag"] = _run_active_tag
+		elif _run_active_state == "unknown":
+			data["runPlayMs"] = -1
+			data["runPlayTag"] = _run_active_tag
 	return JSON.stringify(_enc(data))
 # The worker owns only its mailbox. It never holds a Campaign reference, so even
 # dropping the last campaign reference can join it safely from PREDELETE.
@@ -908,6 +940,33 @@ func _apply_save(o: Dictionary) -> void:
 			SAVED_RUN["beat3DebriefSeen"] = true
 	saved_in_yard = o.get("yard") != false
 	if o.get("uid") is float or o.get("uid") is int: UID = max(UID, int(o["uid"]))
+	run_active_ms = 0.0
+	_run_active_tag = ""
+	_run_active_state = ""
+	if SAVED_RUN != null:
+		var expected_tag := _active_run_tag(SAVED_RUN)
+		_run_active_tag = expected_tag
+		if o.has("runPlayMs"):
+			var saved_ms = o.get("runPlayMs")
+			if str(o.get("runPlayTag", "")) == expected_tag and (saved_ms is float or saved_ms is int):
+				if float(saved_ms) >= 0.0:
+					run_active_ms = float(saved_ms)
+					_run_active_state = "known"
+				else:
+					_run_active_state = "unknown"
+			else:
+				_run_active_state = "unknown"
+		elif not fixed_clock:
+			var raw_t0 = SAVED_RUN.get("t0")
+			if (raw_t0 is float or raw_t0 is int) and float(raw_t0) > 0.0:
+				var wall_ms := now_ms() - float(raw_t0)
+				if wall_ms >= 0.0 and wall_ms <= LEGACY_PLAYTIME_CAP_MS:
+					run_active_ms = wall_ms
+					_run_active_state = "known"
+				else:
+					_run_active_state = "unknown"
+			else:
+				_run_active_state = "unknown"
 
 func load_save_text(s: String, bak: String = "") -> void:
 	flush_async_saves()
@@ -1513,6 +1572,38 @@ func relicPool() -> Array:
 func randomRelic() -> Variant:
 	var pool := relicPool()
 	return pick(pool) if pool.size() > 0 else null
+# Issue 4397: what a piece's "fit" tags are read against: the fleet's kit, "wide" for four or more ships and "active" for
+# three or more with an ability to use.
+func _relic_build() -> Dictionary:
+	var build := fleetKit()
+	var ships: Array = RUN["fleet"]
+	if ships.size() >= 4: build["wide"] = 1
+	if ships.filter(func(s): return jt(HULLS[s["tpl"]].get("ab")) and HULLS[s["tpl"]]["ab"] != "launch").size() >= 3: build["active"] = 1
+	return build
+# Issue 4397: a flagship's vault leans toward pieces from the faction you beat ("src") and pieces your fleet can use ("fit").
+# It offers one of each and an open slot, or whatever a short pool has left. The caller has already shuffled the pool, so the
+# campaign's later rolls stay where they were and the picks come from a side stream, as the elite previews do.
+const VAULT_SRC_WEIGHT := 2.0
+const VAULT_FIT_WEIGHT := 2.0
+func _vault_offer(pool: Array, foe: String) -> Array:
+	var stream := JSM.RandomStream.new()
+	stream.rnd_seed((rng.rng_u32() ^ 0x5B1D4397) & 0xFFFFFFFF)
+	var build := _relic_build()
+	var from_foe := func(r): return RELICS[r].get("src", []).has(foe)
+	var fits := func(r): return RELICS[r].get("fit", []).any(func(tag): return build.has(tag))
+	var left := pool.duplicate()
+	var offer := []
+	for slot in [from_foe, fits, func(_r): return true]:
+		if left.is_empty(): break
+		var choices := left.filter(slot)
+		if choices.is_empty(): choices = left
+		var weights := choices.map(func(r): return 1.0 + (VAULT_SRC_WEIGHT if from_foe.call(r) else 0.0) + (VAULT_FIT_WEIGHT if fits.call(r) else 0.0))
+		var roll: float = stream.rnd() * weights.reduce(func(sum, w): return sum + w, 0.0)
+		var at := 0
+		while at < choices.size() - 1 and roll >= weights[at]:
+			roll -= weights[at]; at += 1
+		offer.append(choices[at]); left.erase(choices[at])
+	return offer
 
 # Issue 4049 Package 3A: each elite stop's two-piece salvage offer is rolled with the map and shown on it, so a route can aim at
 # a known piece. A side stream seeded from the campaign stream's state (read, never advanced) keeps the map and every later
@@ -2286,9 +2377,15 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	var adm = ADMIRALS[admiralId]
 	_aspect_setup.clear()
 	fac = fac if RUN_FACTIONS.has(fac) else "sunward"
+	# Keep the launch seed before the first draw, including a Launch after Back.
+	var launch_seed := rng.rng_u32()
 	var foes = shuffle(RUN_FACTIONS.filter(func(f): return f != fac))
 	RUN = {"fac": fac, "foes": foes, "admiral": admiralId, "credits": 120, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
 		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": now_ms(), "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "eventQueue": [], "eatenCore": null, "eatCoreSeen": false}
+	RUN["seed"] = launch_seed
+	run_active_ms = 0.0
+	_run_active_tag = _active_run_tag(RUN)
+	_run_active_state = "" if fixed_clock else "known"
 	RUN["encounterCurve"] = BattleAPI.RulesScript.ENCOUNTER_CURVE_V1
 	# Missing means off, so old saves and default runs keep their existing save format.
 	if opt.get("mapTrial") == true: RUN["mapTrial"] = true
@@ -2579,6 +2676,9 @@ func ACT_discardBrokenRun() -> void:
 		changed.emit()
 		return
 	RUN = null; B = null
+	run_active_ms = 0.0
+	_run_active_tag = ""
+	_run_active_state = ""
 	admiralScreen()
 func _aspect_pending(run) -> bool:
 	if not (run is Dictionary) or jt(run.get("aspect")) or run.get("sector") != 1 or run.get("pos") != null \
@@ -2960,7 +3060,18 @@ func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 	var nf = nextFacPick() if victory else null
 	var acts = endActions(RUN, nf)
 	var mins = null
-	if jt(RUN.get("t0")): mins = max(1.0, jsround((now_ms() - float(RUN["t0"])) / 60000.0))
+	var tag_ok := _run_active_tag == _active_run_tag(RUN)
+	if tag_ok and _run_active_state == "known":
+		mins = 0.0 if run_active_ms <= 0.0 else max(1.0, jsround(run_active_ms / 60000.0))
+	elif tag_ok and _run_active_state == "unknown":
+		mins = null
+	elif jt(RUN.get("t0")):
+		var wall_ms := now_ms() - float(RUN["t0"])
+		if wall_ms > 0.0 and wall_ms <= LEGACY_PLAYTIME_CAP_MS:
+			mins = max(1.0, jsround(wall_ms / 60000.0))
+	run_active_ms = 0.0
+	_run_active_tag = ""
+	_run_active_state = ""
 	show_page("end", {"victory": victory, "abandoned": abandoned, "run": RUN, "next": nf, "prevBest": prevBest, "mins": mins}, acts)
 	RUN = null
 	if not last_save_ok: _show_save_failure()
@@ -5426,7 +5537,8 @@ func rewardFlow(summary: Dictionary) -> void:
 	if cfg["kind"] == "elite" and node != null and node.get("relicOffer") is Array and not jt(cfg.get("queuedFollowup")):
 		W["relicChoice"] = eliteRelicOffer(node)   # issue 4049 Package 3A: the pair the map showed
 	elif cfg["kind"] == "elite" or cfg["kind"] == "boss":
-		W["relicChoice"] = shuffle(relicPool()).slice(0, 3 if cfg["kind"] == "boss" else 2)
+		var pool := shuffle(relicPool())
+		W["relicChoice"] = _vault_offer(pool, str(cfg.get("fac", ""))) if cfg["kind"] == "boss" else pool.slice(0, 2)
 	else: W["relicChoice"] = []
 	var wr = []
 	for w in or_(summary.get("wrecks"), []):
@@ -5969,6 +6081,18 @@ func _kinds(ws: Array) -> Array:
 	for w in ws:
 		if not out.has(w.get("k")): out.append(w.get("k"))
 	return out
+# Issue 4397: a captain's record and experience count the hull really taken off the enemy, not the overkill the damage numbers
+# show. The rules mark each hit that pays less than its hull as it lands ("hull_credited"), so fires, acid and blasts pay nothing,
+# whatever else their ship did. The hit record already books a wing's hits to its launch ship. A battle without the record (the
+# campaign's stand-in fights, older saves) keeps the raw total, which also caps a record saved before hits were marked.
+func _enemy_hull_taken(u: Dictionary) -> float:
+	var raw := float(z0(u.get("dealt")))
+	if not (B.get("combat_events") is Array): return raw
+	var total := 0.0
+	for event in B["combat_events"]:
+		if event["attacker_ship_id"] != u["id"] or event["target_side"] == u["side"]: continue
+		total += float(event["hull_credited"] if event.has("hull_credited") else event["hull_applied"])
+	return minf(raw, total)
 func finishBattle(result: String) -> void:
 	flush_async_saves()
 	if B == null or jt(B.get("finished")): return
@@ -6042,9 +6166,10 @@ func finishBattle(result: String) -> void:
 	for u in B["units"]:
 		if u.get("ship") == null: continue
 		var ship = u["ship"]
+		var hull_taken := _enemy_hull_taken(u)
 		if u["side"] == "player":
 			if ship.get("car") == null: ship["car"] = {"dealt": 0, "kills": 0, "battles": 0}
-			var c = ship["car"]; c["dealt"] = float(c["dealt"]) + jsround(float(z0(u.get("dealt")))); c["kills"] = float(c["kills"]) + float(z0(u.get("kills"))); c["battles"] = float(c["battles"]) + 1
+			var c = ship["car"]; c["dealt"] = float(c["dealt"]) + jsround(hull_taken); c["kills"] = float(c["kills"]) + float(z0(u.get("kills"))); c["battles"] = float(c["battles"]) + 1
 		if jt(u.get("dead")) and not jt(u.get("exited")):
 			var loss := {"ship": ship["name"], "cap": ship["cap"].duplicate(true), "tpl": ship["tpl"], "escaped": false}
 			summary["lost"].append(loss); RUN["stats"]["lost"] = float(z0(RUN["stats"].get("lost"))) + 1
@@ -6068,7 +6193,7 @@ func finishBattle(result: String) -> void:
 		if result == "retreat":
 			ship["hp"] = max(1.0, float(ship["hp"]) - jsround(float(u["maxHp"]) * 0.1)); continue
 		if loot:
-			var xp = min(60.0, jsround(8.0 + float(z0(u.get("dealt"))) / 4.0 + float(z0(u.get("kills"))) * 12.0)); var rk = ship["cap"]["rank"]
+			var xp = min(60.0, jsround(8.0 + hull_taken / 4.0 + float(z0(u.get("kills"))) * 12.0)); var rk = ship["cap"]["rank"]
 			var xp_before: float = ship["cap"]["xp"]
 			addXp(ship, xp)
 			CombatRecords.ship_rollup(B, u["id"])["captain_xp"] = float(ship["cap"]["xp"]) - xp_before

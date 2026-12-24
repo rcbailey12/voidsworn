@@ -1790,7 +1790,7 @@ void fragment() {
 			float vis_px = max(vInfo2.y, 9.0);
 			float across = vSide * vPixels / vis_px;
 			float far_lift = mix(1.0, 2.2, 1.0 - smoothstep(12.0, 30.0, vInfo2.y));
-			float inside = 1.0 - step(1.0, abs(across));
+			float inside = 1.0 - smoothstep(0.82, 1.0, abs(across));
 			vec2 puv = clamp(vec2(0.5 + across * 0.5, s), vec2(0.004), vec2(0.996));
 			// The loop rate is fixed per faction style. Throttle only sets reach and brightness: a rate that followed it
 			// moved the phase by scene_t times the rate change, so late in a battle every throttle step scrubbed many
@@ -2178,13 +2178,13 @@ static func kit_trail_code(points: int) -> String:
 
 # Strike-craft history from squadron_wing's real stern samples. Kept here so
 # attack runs and live wings use the same kit without changing their movement.
-const CRAFT_TRAIL := """
-shader_type spatial;
+const CRAFT_TRAIL := """shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform sampler2D kit_flow : filter_linear, repeat_enable;
 uniform float clock_now = 0.0;
 uniform float newest_birth = 0.0;
+uniform float oldest_birth = -1.0;
 uniform float trail_len = 1.0;
 uniform float width_k = 0.026;
 uniform float alpha_k = 0.56;
@@ -2193,6 +2193,7 @@ uniform float trail_style = 0.0;
 uniform float anchor_ready = 0.0;
 uniform vec3 head_world = vec3(0.0);
 varying vec2 vFromHead;
+varying float vWorldLen;
 varying float vSide;
 varying float vAge;
 varying vec3 vTint;
@@ -2207,8 +2208,10 @@ void vertex() {
 	float width = max(trail_len * width_k * (1.0 + age), max(px_world(10.0, depth, PROJECTION_MATRIX), frame_world(8.0, depth, PROJECTION_MATRIX, VIEWPORT_SIZE.y)));
 	vec4 pc = PROJECTION_MATRIX * VIEW_MATRIX * vec4(p, 1.0);
 	vec4 hc = PROJECTION_MATRIX * VIEW_MATRIX * vec4(head_world, 1.0);
-	// issue 1211: in 1080-line pixels, so the 24 px tail and its flow keep their shape at 4K
+	// issue 1211 / 4368: 1080-line screen pixels provide a distant readability floor; longitudinal
+	// tapering runs in world/age space so close zoom (c26) never hard-cuts at 24 pixels.
 	vFromHead = (pc.xy / max(pc.w, 0.0001) - hc.xy / max(hc.w, 0.0001)) * VIEWPORT_SIZE * 0.5 * (1080.0 / max(VIEWPORT_SIZE.y, 1.0));
+	vWorldLen = length(p - head_world) / max(trail_len, 0.25);
 	vSide = UV.y * 2.0 - 1.0;
 	vAge = age;
 	vTint = COLOR.rgb;
@@ -2217,17 +2220,31 @@ void vertex() {
 void fragment() {
 	float distance_px = length(vFromHead);
 	float max_life = max(life, 0.05);
-	if (anchor_ready < 0.5 || distance_px >= 24.0 || vAge >= max_life) { discard; }
-	float fade = spow(1.0 - distance_px / 24.0, 1.35) * (1.0 - vAge / max_life);
-	float flow = texture(kit_flow, vec2(fract(distance_px / 18.0 - clock_now * 1.4), vSide * 0.5 + 0.5)).g;
-	float core = exp(-vSide * vSide * 16.0);
-	float sheath = exp(-vSide * vSide * 2.4);
+	if (anchor_ready < 0.5 || vAge >= max_life) { discard; }
+	float age_u = clamp(vAge / max_life, 0.0, 1.0);
+	// Issue 4368 (note_027): feather both at max_life and at the live ribbon's trailing sample so
+	// short Chorus trails at slow steps (1/14 s) still reach exact 0.0 with zero hard end.
+	float strip_span = oldest_birth >= 0.0 ? min(max_life, max(clock_now - oldest_birth, 0.001)) : max_life;
+	float strip_u = clamp(vAge / strip_span, 0.0, 1.0);
+	float tail_end = (1.0 - smoothstep(0.72, 1.0, age_u)) * (1.0 - smoothstep(0.72, 1.0, strip_u));
+	float age_fade = spow(1.0 - age_u, 1.65) * tail_end;
+	float dist_floor = (1.0 - smoothstep(8.0, 24.0, distance_px)) * (1.0 - age_u) * 0.22 * tail_end;
+	float fade = clamp(age_fade + dist_floor, 0.0, 1.0);
+	float flow_coord = max(vWorldLen * 1.35, distance_px / 22.0);
+	float flow = texture(kit_flow, vec2(fract(flow_coord - clock_now * 1.4), vSide * 0.5 + 0.5)).g;
+	float side_abs = abs(vSide);
+	float lat_feather = 1.0 - smoothstep(0.45, 0.98, side_abs);
+	float taper_k = mix(1.0, 1.9, age_u);
+	float side2 = vSide * vSide * taper_k;
+	float core = exp(-side2 * 16.0) * lat_feather;
+	float sheath = exp(-side2 * 2.8) * lat_feather;
 	int st = int(trail_style + 0.5);
-	float bead = st == 1 ? 0.0 : exp(-distance_px * distance_px * 0.14) * exp(-vSide * vSide * 6.5);
+	float bead_d = min(distance_px * 0.37, vWorldLen * 4.5);
+	float bead = st == 1 ? 0.0 : exp(-bead_d * bead_d) * exp(-side2 * 6.5) * lat_feather;
 	vec3 sheath_col = vTint;
 	if (st == 2) {
-		vec3 prism = clamp(abs(fract(vSide * 0.4 + distance_px * 0.05 - clock_now * 0.5 + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-		sheath_col = mix(vTint, prism, smoothstep(0.2, 0.85, abs(vSide)) * 0.35);
+		vec3 prism = clamp(abs(fract(vSide * 0.4 + flow_coord * 0.65 - clock_now * 0.5 + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+		sheath_col = mix(vTint, prism, smoothstep(0.2, 0.85, side_abs) * 0.35);
 	}
 	vec3 hot = mix(vTint, vec3(1.0, 0.96, 0.88), st == 1 ? 0.25 : 0.68);
 	float core_k = st == 1 ? 0.55 : 1.45;
