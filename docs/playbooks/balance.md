@@ -156,6 +156,18 @@ Balance changes to these numbers apply to every faction at once. Rerun the parit
   `active` (three or more ships with an ability to use). The vault offers one piece from the beaten faction, one that fits
   and one open slot. Within a slot a piece weighs 1, plus 2 for the faction and 2 for the fit. A short pool offers what is
   left. Elite previews are unchanged.
+- **A Hunt is a fight now, so campaigns got harder.** 540 paired Standard fights a row, same fleets and seeds (simulator
+  reference fleets, columns 1 and 4 and elite 4 in every sector):
+
+  | Fight | Won outright | Quarry escaped | Lost | Hull left | Rounds |
+  | --- | --- | --- | --- | --- | --- |
+  | Hunt, old opening | 99.1% | 0.7% | 0.2% | 93.3% | 1.3 |
+  | Hunt, new opening | 77.2% | 8.0% | 14.8% | 62.8% | 3.8 |
+  | Plain battle | 73.0% | none | 27.0% | 48.9% | 4.7 |
+
+  Over 480 paired campaigns (`PAIRSEED` 0 and 1000, 40 a cell) Standard wins went from 48.3% to 42.9% and Veteran wins from
+  27.9% to 22.1%. Standard is under the R576 band below. The Standard faction spread was already 40 points and still is.
+  Sector 1 took 27.8% of losses. The band was last met with near-free Hunts in it. No difficulty number moved here.
 - Checks: `godot/rules/test/playtest8_encounter_check.gd` and `godot/campaign/test/playtest8_rewards_check.gd`.
 
 ## Modern roguelite curve (R576, Dec 12 2026)
