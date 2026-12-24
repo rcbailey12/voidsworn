@@ -95,6 +95,7 @@ func _run() -> void:
 	_check_dsp_punch_invariants(s)
 	await _check_wave4a_parity_and_prune(s, index)
 	_check_wave4b_picks(s, index)
+	_check_prism_lance_4399(s, index)
 	await _check_engines_and_bodies(s, index)
 	_check_music_2485_and_bus(m, pre_music_db)
 	await _check_bus_priority_and_ducking(s, m)
@@ -1010,6 +1011,77 @@ func _check_wave4b_picks(s: Sfx, index: Dictionary) -> void:
 		var files: Array = index.get(kept_set, [])
 		_check(not files.is_empty() and files.all(func(f): return not str(f).contains("_w4b_")),
 			"Wave 4B preserved keep_current set %s stays untouched" % kept_set)
+
+
+# Mono samples of the first `seconds` of a clip, at the mixer's rate.
+func _decode(st: AudioStream, seconds: float) -> PackedFloat32Array:
+	var playback := st.instantiate_playback()
+	playback.start()
+	var out := PackedFloat32Array()
+	for frame in playback.mix_audio(1.0, int(seconds * AudioServer.get_mix_rate())):
+		out.append((frame.x + frame.y) * 0.5)
+	playback.stop()
+	return out
+
+
+# Mean square of each 10 ms.
+func _blocks(samples: PackedFloat32Array) -> Array:
+	var size := int(AudioServer.get_mix_rate() * 0.01)
+	var out := []
+	for start in range(0, samples.size() - size + 1, size):
+		var sum := 0.0
+		for i in size:
+			sum += samples[start + i] * samples[start + i]
+		out.append(sum / size)
+	return out
+
+
+# Issue 4399 (playtest 8, note_028): the Prism lance was one held chord that hummed 1.3 s over its own hit. A crystal strike now
+# leads, and the chord under it ends with the 0.45 s beam.
+func _check_prism_lance_4399(s: Sfx, index: Dictionary) -> void:
+	var cue: Dictionary = s.cues["lance_choir"]
+	var layers: Array = cue["variants"]["ithar.pulsar"]["layers"]
+	_check(layers.size() == 2 and str(layers[0]["s"]) == "wep_ithar_shard" and str(layers[1]["s"]) == "wep_ithar_pulsar_waveh_more",
+		"the Prism lance layers a crystal strike over its chord")
+	if layers.size() != 2:
+		return
+	var span := float(layers[1].get("span", 0.0))
+	_check(span > 0.0 and span <= 0.45 and not layers[0].has("span"), "the chord ends with the beam (%.2f s) and the strike keeps its own tail" % span)
+	_check(float(layers[0]["g"]) > float(layers[1]["g"]), "the strike is louder than the chord")
+	for spec in [["wep_ithar_shard", true], ["wep_ithar_pulsar_waveh_more", false]]:
+		for i in s.clips[spec[0]].size():
+			var blocks := _blocks(_decode(s.clips[spec[0]][i], 1.5))
+			var top: float = blocks.max()
+			var last := 0
+			for b in blocks.size():
+				if blocks[b] > top * 0.01:
+					last = b
+			# A blow is 20 dB down within the beam. A held chord is not, which is why it needs the span.
+			_check((last * 0.01 <= 0.45) == spec[1], "%s take %d is %s (20 dB down after %.2f s)" % [spec[0], i, "a blow" if spec[1] else "a held chord", last * 0.01])
+	for take in 4:
+		var spans := s._layers("lance_choir", cue, "ithar.pulsar", take).map(func(l): return float(l.get("span", 0.0)))
+		_check(spans == [0.0, span], "Prism lance take %d carries the span on the chord only (%s)" % [take, str(spans)])
+	s.stop_all()
+	s.lance(false, "glasswrights", Vector3.ZERO, 0.0, func(_t: float, f: Callable) -> void: f.call(), [], "pulsar")
+	var voices: Array = s.by_cue.get("lance_choir", [])
+	_check(voices.size() == 1, "the Prism lance fires one voice")
+	if voices.size() == 1:
+		var fades: Array = voices[0]["layer_fade_at"]
+		_check(fades[0] == INF and is_equal_approx(float(fades[1]) - float(voices[0]["start"]), span - WeaponMix.BODY_FADE),
+			"the playing chord starts its fade in time to end with the beam")
+		var life := float(voices[0]["end"]) - float(voices[0]["start"])
+		_check(life < 1.1, "the voice is freed with the strike's tail, not held for the 1.6 s chord (%.2f s)" % life)
+	s.stop_all()
+
+	# The charge has no trim table, so its takes must match in the files, over the part the game plays.
+	var charge := "lance_charge_glasswright_waveh"
+	_check(index.get(charge, []) == range(1, 5).map(func(n): return "%s_t%d.ogg" % [charge, n]), "the Glasswright lance charge has its four approved takes")
+	var played := float(s.cues["lance_charge"]["variants"]["ithar.pulsar"]["duration"])
+	var levels := []
+	for st in s.clips[charge]:
+		var blocks := _blocks(_decode(st, played))
+		levels.append(10.0 * log(blocks.reduce(func(a, b): return a + b, 0.0) / blocks.size()) / log(10.0))
+	_check(levels.max() - levels.min() <= 1.0, "the four charge takes play within 1 dB of each other (%s)" % str(levels))
 
 
 # Decode through the live looping stream, including the resampler's few frames of latency.

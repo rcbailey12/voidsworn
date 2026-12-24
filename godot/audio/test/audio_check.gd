@@ -254,6 +254,201 @@ func _wired_1752(s) -> void:
 
 
 # Issue 2327: the mastered takes resolve as single layers, and the real volley plays them on the effect clock.
+# Issue 4399 (RULEBOOK 8.3): on stone, glass and flesh both the gun and the material are heard, and never the gun's steel clang.
+func _weapon_bites_4399(s: Sfx) -> void:
+	var bite_sets := {"hit_las": "bite_las", "hit_plasma": "bite_plasma", "hit_rail": "bite_rail", "hit_ion": "bite_ion"}
+	var bite_of := {"las": "hit_las", "needle": "hit_las", "lance": "hit_las", "plasma": "hit_plasma", "rail": "hit_rail",
+		"gauss": "hit_rail", "ion": "hit_ion", "shell": "", "tracer": "", "sq": "", "flak": "", "torp": "", "spine": "", "glob": ""}
+	var steel := {}
+	for key in ["imp_las", "imp_energy_sear", "imp_gauss_slug", "imp_ion_disrupt", "imp_metal_light", "imp_metal_heavy",
+			"hit_heavy_debris_j1", WeaponMix.BODY_SET]:
+		for st in s.clips[key]:
+			steel[st] = key
+	var at_once := func(_t: float, f: Callable) -> void: f.call()
+	var played := []
+	var watch := func(n: String, o: Dictionary) -> void: played.append([n, o])
+	s.cue_started.connect(watch)
+	var strike := func(fam: String, target: String, tier: Weight.Severity, shooter := "meridian", wid := "lance", shield_only := false) -> Array:
+		s.stop_all()
+		played.clear()
+		s.impact(fam, target, Vector3.ZERO, tier, at_once, shooter, wid, shield_only)
+		return played.map(func(row): return row[0])
+
+	for target in Sfx.HIT_BY_TARGET:
+		var material: String = Sfx.HIT_BY_TARGET[target]
+		var stem := FactionIds.stem(target)
+		for cue in bite_sets:
+			_ok(bool(s.cues[cue].get("variants", {}).get(stem, {}).get("replace", false)), "%s has its own %s bite, with no base clip under it" % [cue, target])
+			for take in 4:
+				var layers := s._layers(cue, s.cues[cue], stem, take)
+				_ok(not layers.is_empty() and layers.all(func(l): return l.st in s.clips[bite_sets[cue]]), "%s on %s take %d plays only %s" % [cue, target, take, bite_sets[cue]])
+		for fam in bite_of:
+			_ok(s.impact_bite(fam, target) == bite_of[fam], "%s on %s bites with %s" % [fam, target, bite_of[fam] if bite_of[fam] != "" else "nothing"])
+			for tier in [Weight.Severity.SOLID, Weight.Severity.HEAVY, Weight.Severity.KILL]:
+				var want: Array = [material] + ([bite_of[fam]] if bite_of[fam] != "" else [])
+				if tier != Weight.Severity.SOLID:
+					want.append("hit_heavy")
+				if tier == Weight.Severity.HEAVY:
+					want.append("hit_debris_settle")
+				var got: Array = strike.call(fam, target, tier)
+				_ok(got == want, "%s on %s at tier %d plays %s (%s)" % [fam, target, tier, str(want), str(got)])
+				if bite_of[fam] != "" and played.size() > 1:
+					_ok(is_equal_approx(float(played[1][1].get("gain", 1.0)), Sfx.BITE_GAIN) and not played[0][1].has("gain"),
+						"%s on %s keeps the bite 6 dB under a full-level material" % [fam, target])
+				var leaks := []
+				for v in s.active:
+					for p in v.players:
+						if steel.has(p.stream):
+							leaks.append(steel[p.stream])
+				_ok(leaks.is_empty(), "%s on %s at tier %d has no steel layer (%s)" % [fam, target, tier, str(leaks)])
+	# Metal hulls are unchanged: one family cue, no bite and no variant.
+	for target in ["sunward", "meridian", "hullbreakers"]:
+		for fam in bite_of:
+			var got: Array = strike.call(fam, target, Weight.Severity.SOLID)
+			_ok(s.impact_bite(fam, target) == "" and got == [s.impact_cue(fam, target)] and not played[0][1].has("variant"),
+				"%s on %s keeps its one metal cue (%s)" % [fam, target, str(got)])
+	_ok(strike.call("lance", "eclipse", Weight.Severity.SOLID, "glasswrights", "pulsar", true) == ["shield"], "a hit the shield stops has no bite")
+	_ok(strike.call("spine", "eclipse", Weight.Severity.SOLID, "chorus", "tendril") == ["hit_obsidian", "hit_acid"], "an Acid Thorn keeps its own bite, once")
+
+	# A bite counts its own overlap, so it never thins the material beside it.
+	strike.call("rail", "glasswrights", Weight.Severity.SOLID)
+	s.impact("rail", "glasswrights", Vector3.ZERO, Weight.Severity.SOLID, at_once, "eclipse", "nlance")
+	for cue in ["hit_rail", "hit_glass"]:
+		var volleys: Array = s._impact_volleys.get(cue, [])
+		_ok(volleys.size() == 1 and int(volleys[0].n) == 2, "two rail hits count as two %s, not four" % cue)
+
+	# A crowded volley: each cue stops at its own cap, and the bites never cost the material a voice.
+	for i in 6:
+		s.impact("rail", "glasswrights", Vector3.ZERO, Weight.Severity.SOLID, at_once, "eclipse", "nlance")
+	for cue in ["hit_rail", "hit_glass"]:
+		_ok(s.by_cue[cue].size() == int(s.cues[cue]["max"]), "a crowded volley holds %s at its cap (%d)" % [cue, s.by_cue[cue].size()])
+	_ok(s.active.size() == int(s.cues["hit_rail"]["max"]) + int(s.cues["hit_glass"]["max"]), "a crowded volley plays nothing else")
+
+	# Two explosions outrank a hit and leave one voice it may take: the material must end up with it.
+	s.stop_all()
+	var cap := s.max_voices
+	s.max_voices = 3
+	for n in ["boom_l", "boom_m", "gun_shell"]:
+		s.play(n, {"pos": Vector3.ZERO})
+	_ok(s.active.size() == 3, "the voice pool is full")
+	s.impact("lance", "eclipse", Vector3.ZERO, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
+	_ok(s.active.size() == 3 and s.by_cue.get("hit_obsidian", []).size() == 1 and s.by_cue.get("hit_las", []).is_empty(),
+		"with one voice free the material keeps it, not the bite")
+	s.max_voices = cap
+
+	# Review R1 on PR 4400: the struck hull is farther from the camera than a quiet graze, so the hit may not take the graze's
+	# voice. The material must get the last one it may have, and its bite must not start at all, at a tiny cap and the real one.
+	var cam_was := s.cam
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.global_position = Vector3(0.0, 120.0, 0.0)
+	s.cam = cam
+	var far := Vector3(90.0, 0.0, 0.0)
+	var prism := func(pos: Vector3, target := "eclipse") -> void:
+		played.clear()
+		s.impact("lance", target, pos, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
+	var bitten := func() -> bool: return played.any(func(row): return row[0] == "hit_las")
+	var at := func(cue: String, pos: Vector3) -> int: return s.by_cue.get(cue, []).filter(func(v): return v.pos == pos).size()
+	# An explosion, a graze and near gunfire hold the pool, all but `room` voices.
+	var crowd := func(voices: int, room: int) -> void:
+		s.stop_all()
+		s.max_voices = voices
+		s.play("boom_l", {"pos": Vector3.ZERO})
+		s.play("patter_hull", {"pos": Vector3.ZERO, "gain": 0.30})
+		for cue in s.cues:
+			for i in (int(s.cues[cue]["max"]) if cue.begins_with("gun_") else 0):
+				if s.active.size() < voices - room:
+					s.last.clear()
+					s.play(cue, {"pos": Vector3.ZERO})
+	for voices in [3, cap]:
+		for last in ["free", "chunk_cool"]:
+			crowd.call(voices, 1)
+			if last != "free":
+				s.play(last, {"pos": Vector3.ZERO})
+			_ok(s.active.size() == (voices - 1 if last == "free" else voices), "cap %d, last voice %s: the pool is set up (%d)" % [voices, last, s.active.size()])
+			prism.call(far)
+			_ok(at.call("hit_obsidian", far) == 1 and not bitten.call() and s.active.size() == voices,
+				"cap %d, last voice %s: a far hit plays its material and starts no bite" % [voices, last])
+			_ok(at.call("patter_hull", Vector3.ZERO) == 1, "cap %d, last voice %s: the nearer graze stays audible" % [voices, last])
+	# Two far hits always play two materials: the first one's bite makes way when there is no third voice.
+	for room in [3, 2]:
+		crowd.call(cap, room)
+		for i in 2:
+			prism.call(far)
+			_ok(at.call("hit_obsidian", far) == i + 1 and at.call("hit_las", far) == (1 if i == 0 else room - 2),
+				"room for %d: far hit %d has its material" % [room, i + 1])
+		_ok(at.call("patter_hull", Vector3.ZERO) == 1 and s.active.size() == cap, "room for %d: two far hits leave the nearer graze audible" % room)
+
+	# Review R2: cooling debris and the other priority 0 cues already give way to every hit. A bite ranks below them too.
+	_ok(s.cues.values().all(func(c): return int(c["pri"]) > Sfx.BITE_PRI), "every cue outranks a bite")
+	var distant := Vector3(400.0, 0.0, 0.0)
+	var aside := Vector3(180.0, 0.0, 0.0)
+	for quiet in s.cues.keys().filter(func(c): return int(s.cues[c]["pri"]) == 0):
+		crowd.call(cap, 2)
+		s.play(quiet, {"pos": Vector3.ZERO})
+		_ok(s.active.size() == cap - 1, "%s leaves one voice free" % quiet)
+		prism.call(distant)
+		_ok(at.call("hit_obsidian", distant) == 1 and at.call(quiet, Vector3.ZERO) == 1 and not bitten.call(),
+			"a distant hit takes the free voice for its material and leaves the nearer %s" % quiet)
+		crowd.call(cap, 2)
+		for cue in [quiet, "chunk_cool" if quiet != "chunk_cool" else "shot_pass_by"]:
+			s.play(cue, {"pos": aside})
+		_ok(s.active.size() == cap, "%s and one more priority 0 cue fill the pool" % quiet)
+		prism.call(far)
+		_ok(at.call("hit_obsidian", far) == 1 and not bitten.call() and s.active.filter(func(v): return int(v.pri) == 0).size() == 1,
+			"in a full pool with %s a hit takes one voice, for its material, and none for its bite" % quiet)
+
+	# Review R2: nearer shell hits hold every voice the material may have, so a farther hit is not heard. Its bite may not play
+	# alone, with voices to spare or in a full pool.
+	for target in Sfx.HIT_BY_TARGET:
+		var material: String = Sfx.HIT_BY_TARGET[target]
+		var held := range(int(s.cues[material]["max"])).map(func(i): return Vector3(0.0, 0.0, i * 20.0))
+		for full in [false, true]:
+			crowd.call(cap, held.size() + (1 if full else 8))
+			for spot in held:
+				s.impact("shell", target, spot, Weight.Severity.SOLID, at_once, "meridian", "lance")
+			if full:
+				s.play("chunk_cool", {"pos": aside})
+			var voices := s.active.size()
+			_ok((voices == cap) == full, "%s hits are set up, pool full: %s (%d)" % [target, full, voices])
+			prism.call(far, target)
+			_ok(played.is_empty() and s.active.size() == voices and held.all(func(spot): return at.call(material, spot) == 1)
+				and at.call("chunk_cool", aside) == int(full), "a farther %s hit past the %s cap plays no bite alone, pool full: %s" % [target, material, full])
+	s.max_voices = cap
+
+	# Bites share the cap of the metal hits they are named after, and never cost one its only sound.
+	var spots := range(int(s.cues["hit_las"]["max"])).map(func(i): return Vector3(0.0, 0.0, 200.0 + i * 20.0))
+	s.stop_all()
+	for spot in spots:
+		s.impact("las", "meridian", spot, Weight.Severity.SOLID, at_once, "eclipse", "beam")
+	s.impact("lance", "eclipse", far, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
+	_ok(spots.all(func(spot): return at.call("hit_las", spot) == 1) and at.call("hit_obsidian", far) == 1,
+		"a nearer bite takes no voice from the metal hits at their cap")
+	s.stop_all()
+	for spot in spots:
+		s.impact("lance", "eclipse", spot, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
+	var farther := Vector3(0.0, 0.0, 400.0)
+	s.impact("las", "meridian", farther, Weight.Severity.SOLID, at_once, "eclipse", "beam")
+	_ok(at.call("hit_las", farther) == 1 and s.by_cue["hit_las"].size() == spots.size(), "a farther metal hit takes a voice from the bites at their cap")
+	s.cam = cam_was
+	cam.free()
+
+	# Take the Eclipse bites away: the hit falls back to the material alone, never to the steel base cue.
+	var real: Dictionary = s.cues
+	s.cues = real.duplicate()
+	for cue in bite_sets:
+		s.cues[cue] = real[cue].duplicate()
+		s.cues[cue]["variants"] = real[cue]["variants"].duplicate()
+		s.cues[cue]["variants"].erase("deathless")
+	for fam in bite_of:
+		_ok(s.impact_bite(fam, "eclipse") == "" and strike.call(fam, "eclipse", Weight.Severity.SOLID) == ["hit_obsidian"],
+			"%s without an Eclipse bite stays silent under the obsidian" % fam)
+	s.cues = real
+	s.cue_started.disconnect(watch)
+	s.stop_all()
+	heard.clear()
+
+
 func _acid_thorns(s: Sfx) -> void:
 	var variant := "chorus.tendril"
 	for spec in [["gun_spine", variant, "wep_chorus_thorn"], ["hit_acid", variant, "imp_chorus_thorn"],
@@ -1051,6 +1246,7 @@ func _run() -> void:
 				_ok(not steel.has(l.s), cue + " " + fac + " has no steel layer: " + l.s)
 	_ok(s.impact_cue("las", "meridian") == "hit_las", "a las hit plays hit_las, not hit")
 	_ok(s.impact_cue("lance", "meridian") == "hit_las", "a lance hit plays hit_las")
+	_ok(s.impact_cue("needle", "meridian") == "hit_las", "a needle beam or shard hit plays hit_las (issue 4399)")
 	_ok(s.impact_cue("plasma", "meridian") == "hit_plasma", "a plasma hit plays hit_plasma")
 	_ok(s.impact_cue("rail", "meridian") == "hit_rail", "a rail hit plays hit_rail")
 	_ok(s.impact_cue("gauss", "meridian") == "hit_rail", "a gauss hit plays hit_rail")
@@ -1064,6 +1260,7 @@ func _run() -> void:
 	for tf in ["chorus", "glasswrights", "eclipse"]:
 		_ok(s.impact_cue("las", tf, Weight.Severity.SOLID, "chorus") == str(s.HIT_BY_TARGET[tf]), "a Chorus shot on " + tf + " keeps its material cue")
 	_ok(s.impact_cue("las", "eclipse") == "hit_obsidian", "a hit on Eclipse plays hit_obsidian (issue 1752)")
+	_weapon_bites_4399(s)
 	_wired_1752(s)
 	var mi := AudioServer.get_bus_index("music")
 	var si := AudioServer.get_bus_index("sfx")

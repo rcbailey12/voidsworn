@@ -656,6 +656,8 @@ func _layers(name: String, cue: Dictionary, variant := "", take := -1) -> Array:
 				layer["st"] = _pick(a, L["s"])
 			if L.has("end_rate"):
 				layer["end_rate"] = L["end_rate"]
+			if L.has("span"):   # issue 4399: this layer alone fades out after this many seconds, the others keep their length
+				layer["span"] = float(L["span"])
 			out.append(layer)
 	out.append_array(vl)
 	return out
@@ -786,15 +788,18 @@ func _aud_voice(v: Dictionary, now: float, focus) -> float:
 	return _aud_of(float(v.gl), v.pos, focus, life)
 
 
-# the index of the least audible voice in `list`; equal sounds give up the oldest (first) one
-func _weakest(list: Array, now: float, focus) -> int:
-	var vi := 0
-	var vw := INF
+# The index of the voice in `list` that a sound of priority `pri` may take, or -1: the lowest priority first, then the least
+# audible, never one that outranks it. Equal sounds give up the oldest (first) one.
+func _weakest(list: Array, pri: int, now: float, focus) -> int:
+	var vi := -1
+	var vw := 0.0
 	for i in list.size():
+		if int(list[i].pri) > pri:
+			continue
 		var w := _aud_voice(list[i], now, focus)
-		if w < vw:
-			vw = w
+		if vi < 0 or int(list[i].pri) < int(list[vi].pri) or (int(list[i].pri) == int(list[vi].pri) and w < vw):
 			vi = i
+			vw = w
 	return vi
 
 
@@ -817,8 +822,13 @@ func _follow_camera(now: float, elapsed: float) -> void:
 				p.volume_db = linear_to_db(maxf(float(v.base[i]) * dk, 1e-5))
 
 
-# o: {pos: Vector3, gain, rate, delay}
+# Issue 4399: whether the last play() call started its voice at once. A refused, late or still waiting sound leaves it false.
+var _last_play_admitted := false
+
+
+# o: {pos: Vector3, gain, rate, delay, pri}
 func play(name: String, o := {}) -> void:
+	_last_play_admitted = false
 	# The score follows the event, even when Effects are off or a voice cannot start.
 	if name == "dmg_breach_vent":
 		battle_accent.emit("breach")
@@ -900,6 +910,7 @@ func _start(name: String, o: Dictionary, lay: Array, slot := {}) -> void:
 		_start_depth += 1
 		started = _start_voice(name, o, lay)
 		_start_depth -= 1
+	_last_play_admitted = started
 	_settle_slot(name, slot, started)
 
 
@@ -980,24 +991,18 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	var engine := name == "engine"
 	var victim: Dictionary = {}
 	var imp_volley: RefCounted = o.get("impact_volley")
+	var pri := int(o["pri"] if o.has("pri") else cue["pri"])   # a weapon's bite ranks below the cue it borrows (BITE_PRI)
 	if list.size() >= int(cue["max"]):
-		var vi := _weakest(list, now, focus)
+		var vi := _weakest(list, pri, now, focus)
+		if vi < 0:
+			return false
 		var same_victim_volley: bool = imp_volley != null and list[vi].get("impact_volley") == imp_volley
-		if pos is Vector3 and not same_victim_volley and in_place < _place_of(list[vi].pos, focus):
+		if pos is Vector3 and int(list[vi].pri) == pri and not same_victim_volley and in_place < _place_of(list[vi].pos, focus):
 			return false
 		victim = list[vi]
 	# Replacing the same cue already frees a slot. Engines have their own budget.
 	elif not engine and active.size() >= max_voices:
-		var pri := int(cue["pri"])
-		var vi := -1
-		var vw := 0.0
-		for i in active.size():
-			if int(active[i].pri) > pri:
-				continue
-			var w := _aud_voice(active[i], now, focus)
-			if vi < 0 or int(active[i].pri) < int(active[vi].pri) or (int(active[i].pri) == int(active[vi].pri) and w < vw):
-				vi = i
-				vw = w
+		var vi := _weakest(active, pri, now, focus)
 		if vi < 0:
 			return false
 		if pos is Vector3 and int(active[vi].pri) == pri and in_place < _place_of(active[vi].pos, focus):
@@ -1040,7 +1045,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		top_layer = maxf(top_layer, float(L.g))
 	var in_gl := gain * top_layer
 	var u := randf() * 2.0 - 1.0
-	var v := {"name": name, "players": [], "start": t, "end": t, "pri": int(cue["pri"]), "tag": o.get("tag", ""),
+	var v := {"name": name, "players": [], "start": t, "end": t, "pri": pri, "tag": o.get("tag", ""),
 		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "layer_fade_at": [],
 		"follow": false, "fade_at": INF, "impact_volley": imp_volley}
 	var dur := 0.0
@@ -1519,10 +1524,18 @@ func hit(pos = null, heavy := false) -> void:
 # The struck material takes priority over the weapon family. Glass and tissue
 # retain their contact cue on a critical, with a quieter heavy tail under it.
 const HIT_BY_WEAPON := {
-	"las": "hit_las", "lance": "hit_las", "plasma": "hit_plasma",
+	"las": "hit_las", "needle": "hit_las", "lance": "hit_las", "plasma": "hit_plasma",
 	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion",
 }
 const HIT_BY_TARGET := {"chorus": "hit_wet", "glasswrights": "hit_glass", "eclipse": "hit_obsidian"}
+# Issue 4399 (RULEBOOK 8.3): on stone, glass and flesh the gun is still heard, tucked under the material. Shells, tracers,
+# flak and craft guns have no bite (the material cues already sound like a heavy shell), and neither do the Chorus guns.
+const BITE_BY_WEAPON := {
+	"las": "hit_las", "needle": "hit_las", "lance": "hit_las", "plasma": "hit_plasma",
+	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion",
+}
+const BITE_GAIN := 0.5   # 6 dB under the material, like the Acid Thorn bite
+const BITE_PRI := -1   # below every cue: any of them may take a voice from a bite, and a bite takes one only from another bite
 const CRIT_BEAT := 0.12   # fx_weapons.gd CRIT_BEAT, the same beat (issue 1518: not preloaded, so the title loads no effects script; prefetch_wait_check holds the two equal)
 
 
@@ -1536,6 +1549,15 @@ func impact_cue(fam: String, target_fac: String, tier := Weight.Severity.SOLID, 
 	if shooter == "chorus" and cues.has("hit_acid"):
 		return "hit_acid"
 	return str(HIT_BY_WEAPON.get(fam, "hit"))
+
+
+# Issue 4399: the weapon's own bite on a non-metal hull, or "" for none. The base family cues are steel clangs, so a cue
+# without its own sound for this material stays silent instead of falling back to steel.
+func impact_bite(fam: String, target_fac: String) -> String:
+	if not HIT_BY_TARGET.has(FactionIds.canon(target_fac)):
+		return ""
+	var cue := str(BITE_BY_WEAPON.get(fam, ""))
+	return cue if cues.get(cue, {}).get("variants", {}).has(FactionIds.stem(target_fac)) else ""
 
 
 func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter := "", wid := "") -> void:
@@ -1569,10 +1591,16 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 	# Acid Thorns replace the generic acid hit. On shields, other materials and criticals, keep that response
 	# and tuck the thorn bite underneath it.
 	var is_kill := tier == Weight.Severity.KILL
+	_last_play_admitted = true   # play() clears it; a check that replaces play() still sees the bite
 	if shield_only:
 		shield(pos, false, target_fac, force)
 	elif name != "hit_acid" or bite.is_empty():
 		play(name, {"pos": pos, "weight": force, "body_fac": target_fac, "impact_volley": _impact_volley(name, pos), "impact_kill": is_kill})
+	# Issue 4399: the gun's bite sits under the material, so it plays only when the material did.
+	var gun_bite := impact_bite(fam, target_fac) if _last_play_admitted and not shield_only else ""
+	if not gun_bite.is_empty():
+		play(gun_bite, {"pos": pos, "variant": target_fac, "gain": BITE_GAIN, "pri": BITE_PRI, "weight": force, "body_fac": target_fac,
+			"impact_volley": _impact_volley(gun_bite, pos), "impact_kill": is_kill})
 	if not bite.is_empty():
 		play("hit_acid", {"pos": pos, "variant": bite, "gain": 1.0 if name == "hit_acid" else 0.5, "weight": force, "body_fac": target_fac,
 			"impact_volley": _impact_volley("hit_acid", pos), "impact_kill": is_kill})

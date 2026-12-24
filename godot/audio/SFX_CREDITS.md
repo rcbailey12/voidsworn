@@ -129,3 +129,23 @@ and mastered to 44.1 kHz mono Ogg Vorbis (`<= -1.0 dBFS`, `<= -1.0 dBTP`). Three
 `shield_hit_glasswright_waveh`, removing the misplaced `shield_hit_chorus_waveh_t1/t4.ogg` takes), and 29 multi-take
 variety top-ups across weapon bodies, faction deaths, weapons, impacts, shield hits, torpedo charges, glancing hits, and
 subsystem damage cues. The remaining 13 audited rows stayed on their existing keepers untouched.
+
+Weapon bites on stone, glass and flesh (issue 4399, playtest 8 note_028, Dec 23 2026): eight clips cut from approved clips
+already in the game (ElevenLabs, same paid-account terms). No new sound was generated. Each cut drops the steel strike at
+the front, fades in over 4 ms and is levelled to -14 dB in its loudest 50 ms, the house level for impacts. Two clips ring
+like steel for their whole length, so those lines are notched out as well.
+
+| Clip | Cut from | Start | Notches |
+|---|---|---|---|
+| bite_las_0 | imp_las_more_0 | 0.20 s | |
+| bite_las_1 | imp_las_0 | 0.165 s | |
+| bite_plasma_0 | imp_energy_sear_0 | 0.07 s | |
+| bite_plasma_1 | imp_energy_sear_more_f2_0 | 0.06 s | 3425, 4485 and 7450 Hz |
+| bite_rail_0 | imp_gauss_slug_waveh_more_t4 | 0.10 s | 1098, 1367, 2368 and 2670 Hz |
+| bite_rail_1 | imp_gauss_slug_0 | 0.11 s | |
+| bite_ion_0 | imp_ion_disrupt_1 | 0.06 s | |
+| bite_ion_1 | imp_ion_disrupt_0 | 0.06 s | |
+
+Glasswright lance charge (issue 4399): `lance_charge_glasswright_waveh_t2` to `t4` join t1. They come from the same Wave H
+batch (ElevenLabs, same terms). Ryan picked t1 on Dec 1 2026 and noted "agree with rest usable too". They are folded to
+mono, high-passed at 40 Hz, faded at both ends and levelled to t1 over the 0.32 s the game plays.
