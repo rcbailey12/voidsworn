@@ -723,8 +723,8 @@ static func pick_hulk(v: int, local: Array = [], own := "") -> String:
 
 # a derelict: the A4 hull in its own paint, burnt (darker, rougher, its windows and engines dead), unit length: scale it as the
 # board scales its hulks. The burn suits the material (R416, R420 Law 3): the paint is dimmed and pulled toward the
-# faction's own scorch colour by its wreck_soot, so Chorus chitin and Glasswright glass (wreck_soot 0) keep their own
-# hue and Eclipse keeps its violet-black (never the old shared warm soot), then held in the dull band. The finish is the one
+# faction's own scorch colour by its soot (never the old shared warm soot), then held in the dull band. Issue 4438: all six
+# carry scorch patches and lose their vivid colour, Chorus, Glasswrights and Eclipse too. The finish is the one
 # cold, matte rule of render/dead_wreck.gd for all six (issue 4136).
 static func hulk(code: String, stock := {}) -> Node3D:
 	var n: Node3D
@@ -807,13 +807,15 @@ const BURNT_BASE_FLOOR := 0.008
 const SCORCH_FLOOR := 0.0024
 const SCORCH_MAX_MUL := 0.35
 # Visible burn: scorch patches multiplied over the hull's own UVs, their share of the hull growing with wreck_soot
-# (Hullbreakers most, Navy least); a faction with wreck_soot 0 (Chorus, Glasswrights) and Eclipse obsidian get none.
+# (Hullbreakers most). Issue 4438 (Playtest 9 note 002): Chorus, Glasswrights and Eclipse used to get none and read as new
+# hulls, so every faction's derelict burns by at least HULK_SOOT_MIN, just under the Directorate's 0.25.
+const HULK_SOOT_MIN := 0.2
 const BURN_EDGE := Vector2(0.4, 0.35)  # ramp edge = x + y * wreck_soot: the burnt share of the noise (heavier after PROPS_G)
 const BURN_FREQ := 0.012               # about three patches across the hull's UV square
 static var _burn_cache := {}
 const DEAD_DIM := DEAD.DEAD_DIM   # a dead hull with no lights: its paint dimmed before any soot
-const OBSIDIAN := Color(0.22, 0.19, 0.28)   # an Eclipse hulk's effective albedo: violet-black obsidian (R420 Law 3)
-const DEAD_METAL_DIM := 0.4    # dead metal (wreck_soot above 0) keeps at most this share of its paint before the band
+const OBSIDIAN := Color(0.22, 0.19, 0.28)   # an Eclipse hulk's obsidian (R420 Law 3), before the wrecks' saturation cap
+const DEAD_METAL_DIM := 0.4    # dead metal keeps at most this share of its paint before the band
 const DEAD_METAL_KEEP := 0.5   # and this share of its metalness (DEAD.METALLIC_MAX at most)
 # The burn comes from the faction's own wound profile (fx/faction_looks.json "wound": scorch_col, wreck_soot; PR 1755,
 # issue 1741), the one home for how a faction's hull scorches. Until that block is on main these are its values.
@@ -865,59 +867,60 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 		b.albedo_color = Color(0.32, 0.29, 0.27)  # the old shared soot (VS_1767_OLD before pictures only)
 		b.roughness = minf(1.0, b.roughness * 1.2)
 		return b
-	var w := wound_of(fac)
-	# issue 2125: a faction may keep a station hulk burn ("hulk_soot") apart from its in-battle wreck soot; the Directorate
-	# has no soot on its battle wrecks but keeps the cool grey hulk burn approved on Nov 22
-	var soot := clampf(float(w.get("hulk_soot", w.get("wreck_soot", 0.0))), 0.0, 1.0)
-	var sc: Array = w.get("scorch_col", [0.1, 0.1, 0.1])
+	var soot := hulk_soot(fac)
+	var sc: Array = wound_of(fac).get("scorch_col", [0.1, 0.1, 0.1])
 	var c := src.albedo_color
 	var mean := texture_mean(src)
-	var band := DEAD.hulk_band(fac)
+	var use_band := DEAD.hulk_band(fac)
 	if fac == "eclipse":
-		# Ryan, Nov 22 2026 (Astra's cleanup, item 4): an Eclipse hulk is dark obsidian, violet-black, never a
-		# dimmed paint that reads brown; the tint is solved so paint times tint lands on OBSIDIAN, then held in the band
-		var t := Color(minf(1.0, OBSIDIAN.r / maxf(mean.r, 0.02)), minf(1.0, OBSIDIAN.g / maxf(mean.g, 0.02)),
+		# Ryan, Nov 22 2026 (Astra's cleanup, item 4): an Eclipse hulk is dark obsidian, never a dimmed paint that reads
+		# brown; the tint is solved so paint times tint lands on OBSIDIAN, over R421's own floor. Issue 4438: into_band's
+		# saturation cap takes the bright violet out of it, and it burns like every other faction's.
+		use_band = OBSIDIAN_BAND
+		c = Color(minf(1.0, OBSIDIAN.r / maxf(mean.r, 0.02)), minf(1.0, OBSIDIAN.g / maxf(mean.g, 0.02)),
 			minf(1.0, OBSIDIAN.b / maxf(mean.b, 0.02)), c.a)
-		# held to the exact tint Ryan approved on PROPS_E (R421): its band step keeps the encoded-space measure it was
-		# approved with, so the linear-space fix below (Artoo at deddb79b) leaves the Eclipse look unchanged
-		var ye := linear_luma(Color(mean.r * t.r, mean.g * t.g, mean.b * t.b))
-		var we := clampf(ye, OBSIDIAN_BAND.x, OBSIDIAN_BAND.y)
-		if ye > 1e-5 and not is_equal_approx(we, ye):
-			var lt := t.srgb_to_linear()
-			var ke := we / ye
-			t = Color(minf(lt.r * ke, 1.0), minf(lt.g * ke, 1.0), minf(lt.b * ke, 1.0), 1.0).linear_to_srgb()
-			t.a = c.a
-		b.albedo_color = t
-		return DEAD.chill(b, fac, band)
-	var burn := Color(DEAD_DIM, DEAD_DIM, DEAD_DIM).lerp(Color(float(sc[0]), float(sc[1]), float(sc[2])), soot)
-	if soot > 0.0:
+	else:
 		# dead metal keeps at most DEAD_METAL_DIM of its paint's light (Wave 0 on Sheet M, Nov 23: Fable, Astra and Neon saw
 		# the Directorate wrecks read silver-white at c170; their pale blue-grey scorch at the lightest soot left them at
 		# about half their paint). Darker only, so it stays inside R425 (never lighter than 60% of live paint; the floor
-		# only stops pure black); Hullbreakers and Sunward already sit under it.
-		burn = Color(minf(burn.r, DEAD_METAL_DIM), minf(burn.g, DEAD_METAL_DIM), minf(burn.b, DEAD_METAL_DIM))
-	var use_band := band
-	if soot > 0.0:
-		# issue 3062 run 5: give burnt metal hulks headroom above HULK_BAND.x (never lighter than R425's 60% live paint)
-		# so scorch darkens plating clearly toward SCORCH_FLOOR instead of clamping to white at the 0.005 floor
+		# only stops pure black); Hullbreakers and Sunward already sit under it. Chitin and glass keep their own colour's share.
+		var burn := Color(DEAD_DIM, DEAD_DIM, DEAD_DIM).lerp(Color(float(sc[0]), float(sc[1]), float(sc[2])), soot)
+		# issue 3062 run 5: give burnt hulks headroom above HULK_BAND.x (never lighter than R425's 60% live paint) so
+		# scorch darkens plating clearly toward SCORCH_FLOOR instead of clamping to white at the 0.005 floor
 		var live_y := effective_luma(mean, c)
-		use_band = Vector2(minf(maxf(live_y * DEAD_DIM, band.x), BURNT_BASE_FLOOR), band.y)
-	b.albedo_color = into_band(Color(c.r * burn.r, c.g * burn.g, c.b * burn.b, c.a), mean, use_band)
-	if soot > 0.0:
-		# a dead metal hull loses its polish, so the sky no longer paints a silver gleam on it at the battle camera
-		b.metallic = b.metallic * DEAD_METAL_KEEP
-		b.detail_enabled = true
-		b.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
-		b.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
-		# issue 3062 run 5: hold burnt patches above SCORCH_FLOOR so shadowed broadsides stay readable (no pure-black
-		# crush), while capping the multiplier at SCORCH_MAX_MUL so even a floor-albedo hull (0.005) keeps visible scorch
-		var base_y := effective_luma(mean, b.albedo_color)
-		b.detail_albedo = burn_texture(fac, soot, sc, clampf(SCORCH_FLOOR / maxf(base_y, 1e-5), 0.0, SCORCH_MAX_MUL))
-		# the detail layer mixes its own normal in where it lays scorch, and with none it would flatten the hull's relief
-		# (Fable on PR 1772, item 5): it gets the hull's own normal map on the same UVs, so the relief is unchanged
-		if src.normal_enabled and src.normal_texture != null:
-			b.detail_normal = src.normal_texture
-	return DEAD.chill(b, fac, band)
+		use_band.x = minf(maxf(live_y * DEAD_DIM, use_band.x), BURNT_BASE_FLOOR)
+		var most := 1.0 if fac in DEAD.NONMETAL else DEAD_METAL_DIM
+		c = Color(c.r * minf(burn.r, most), c.g * minf(burn.g, most), c.b * minf(burn.b, most), c.a)
+	b.albedo_color = into_band(c, mean, use_band)
+	# a dead metal hull loses its polish, so the sky no longer paints a silver gleam on it at the battle camera
+	b.metallic = b.metallic * DEAD_METAL_KEEP
+	scorch(b, fac)
+	return DEAD.chill(b, fac, use_band)
+
+
+# How sooty a faction's wrecks are. Issue 2125: a faction may keep a station hulk burn ("hulk_soot") apart from its in-battle
+# wreck soot; the Directorate has no soot on its battle wrecks but keeps the cool grey hulk burn approved on Nov 22.
+static func hulk_soot(fac: String) -> float:
+	var w := wound_of(fac)
+	return clampf(float(w.get("hulk_soot", w.get("wreck_soot", 0.0))), HULK_SOOT_MIN, 1.0)
+
+
+# Lay the faction's scorch patches over a wreck material the caller owns. DEAD.apply_to uses it for a pile's kit pieces.
+static func scorch(b: BaseMaterial3D, fac: String) -> void:
+	if old_path():
+		return
+	b.detail_enabled = true
+	b.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+	b.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
+	# issue 3062 run 5: hold burnt patches above SCORCH_FLOOR so shadowed broadsides stay readable (no pure-black
+	# crush), while capping the multiplier at SCORCH_MAX_MUL so even a floor-albedo hull (0.005) keeps visible scorch
+	var base_y := effective_luma(texture_mean(b), b.albedo_color)
+	b.detail_albedo = burn_texture(fac, hulk_soot(fac), wound_of(fac).get("scorch_col", [0.1, 0.1, 0.1]),
+		clampf(SCORCH_FLOOR / maxf(base_y, 1e-5), 0.0, SCORCH_MAX_MUL))
+	# the detail layer mixes its own normal in where it lays scorch, and with none it would flatten the hull's relief
+	# (Fable on PR 1772, item 5): it gets the hull's own normal map on the same UVs, so the relief is unchanged
+	if b.normal_enabled and b.normal_texture != null:
+		b.detail_normal = b.normal_texture
 
 
 # Issue 1204: drop the burn textures before the engine shuts down (render/static_caches.gd calls it at quit; Artoo on

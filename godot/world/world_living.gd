@@ -22,6 +22,7 @@ const NEBULA_HULLS := preload("res://world/nebula_hulls.gd")
 const WAKE := preload("res://world/nebula_wake.gd")
 const LS := preload("res://render/line_style.gd")   # issue 1374: the one line style (storm bolt colours)
 const LOOK := preload("res://render/look.gd")
+const DEAD := preload("res://render/dead_wreck.gd")   # issue 4438: the wrecks' one saturation cap
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const STORM_TICK_LIFE := 0.45
 
@@ -2807,10 +2808,14 @@ const SCRAP_ROUGHNESS_MIN := 0.80
 const SCRAP_SPECULAR := 0.20
 const SCRAP_ALBEDO_MAX := 0.10
 const SCRAP_ALBEDO_KNEE := 0.35   # how fast pale paint is pulled down: plates and grime stay apart under the ceiling
-const SCRAP_COLD := """
+# Issue 4438: the paint is ashed to the wrecks' saturation cap first, then brought down until no channel is over the paint's own.
+const SCRAP_COLD := DEAD.ASH + """
 vec3 cold_albedo(vec3 paint) {
-	float peak = max(max(paint.r, max(paint.g, paint.b)), 0.0001);
-	return paint * min(1.0, %s * pow(min(peak, 1.0), %s) / peak);
+	vec3 grey = dead_ash(paint);
+	vec3 room = paint / max(grey, vec3(0.000001));
+	grey *= min(1.0, min(room.r, min(room.g, room.b)));
+	float peak = max(max(grey.r, max(grey.g, grey.b)), 0.0001);
+	return grey * min(1.0, %s * pow(min(peak, 1.0), %s) / peak);
 }
 """ % [SCRAP_ALBEDO_MAX, SCRAP_ALBEDO_KNEE]
 const SCRAP_FINISH := """
@@ -2823,8 +2828,11 @@ const SCRAP_FINISH := """
 
 # cold_albedo on the CPU, for the checks (the shader runs on the GPU only).
 static func cold_scrap_albedo(paint: Vector3) -> Vector3:
-	var peak := maxf(maxf(paint.x, maxf(paint.y, paint.z)), 0.0001)
-	return paint * minf(1.0, SCRAP_ALBEDO_MAX * pow(minf(peak, 1.0), SCRAP_ALBEDO_KNEE) / peak)
+	var grey: Vector3 = DEAD.ash(paint)
+	var room := paint / grey.max(Vector3.ONE * 0.000001)
+	grey *= minf(1.0, room[room.min_axis_index()])
+	var peak := maxf(grey[grey.max_axis_index()], 0.0001)
+	return grey * minf(1.0, SCRAP_ALBEDO_MAX * pow(minf(peak, 1.0), SCRAP_ALBEDO_KNEE) / peak)
 
 
 # Six Blender ship-kit pieces and Issue #1362 multi-material PBR faction scraps.
