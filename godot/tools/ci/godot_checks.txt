@@ -1,10 +1,14 @@
-# Every GDScript file under godot/**/test/, one line each (issue 359 part b). GitHub fails if a file is missing here.
+# Checks under godot/**/test/ that need a row (issue 359 part b). A plain *_check.gd or *_test.gd needs none since issue 4408
+# (R595): tools/ci/godot_registry.js adds headless|<path>|-|- for it. Add a row for setup, arguments, a gpu or retired check,
+# any other file name, or a check named in godot/fx/test/approved_effects.json. GitHub fails on any other file missing here.
 # Format, fields split by | with no spaces around them, never an empty field (write -):
 #   class|script|setup|args|reason
 # class:
 #   headless  GitHub runs it: godot/tools/ci/run_checks.sh runs every headless line (setup step:... runs in its own named step)
 #   gpu       needs a window, the GPU or the built ship files (godot/gen): tools/pc/jobs/godot_gpu_checks.bat on Ryan's PC
 #   retired   kept in the repo but no longer a check (the reason says what replaced it)
+#   removed   the script is gone (removed|<path>|-|-|<reason>). GitHub fails if godot_check_times.txt still names a deleted
+#             check without this row. Drop the row once the Board has refreshed the times file.
 # setup (headless): - | fixture:<tool> (node contrib/opus/tools/<tool> writes the fixtures; {fixture} in args is that file)
 #   | userdir (isolated user:// inside the checkout) | step:<checks.yml step that already runs it>
 # setup (gpu): - | env:<NAME> (NAME is set to the output folder) | envpng:<NAME> (NAME is set to <output folder>\shot.png)

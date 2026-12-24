@@ -12,6 +12,7 @@ const {
   buildIndex,
   extractDiffSignals,
   getGitChanges,
+  parseHeadlessChecks,
   selectLocalChecks,
   formatSummary,
   main,
@@ -278,7 +279,7 @@ console.log(
     /Invalid --jobs/);
 }
 
-// 5. Regression tests for strict --budget-sec / --max-checks, unregistered *_check.gd, and escaped literals.
+// 5. Regression tests for strict --budget-sec / --max-checks, checks found by name, and escaped literals.
 {
   // 5a. --budget-sec 1 must NOT silently admit a 12 s check as candidate #1; reports it in skipped and deferredRequired with reason "budget".
   const tightBudget = selectLocalChecks({
@@ -313,29 +314,36 @@ console.log(
   assert(twoDirect.deferredRequired.some(x => x.direct && x.reason === 'max-checks'),
     'second direct check must be surfaced in deferredRequired');
 
-  // 5c. Newly created unregistered godot/**/test/*_check.gd on disk is synthesized as top-priority direct check.
+  // 5c. A new *_check.gd or *_test.gd with no row registers itself (issue 4408) and leads the plan as a direct check.
   const tmpGodot = fs.mkdtempSync(path.join(os.tmpdir(), 'select-unreg-'));
   try {
     fs.mkdirSync(path.join(tmpGodot, 'tools/ci'), { recursive: true });
     fs.mkdirSync(path.join(tmpGodot, 'fx/test'), { recursive: true });
     fs.writeFileSync(path.join(tmpGodot, 'tools/ci/godot_checks.txt'),
-      'headless|fx/test/existing_check.gd|-|-|fixture\n');
+      'headless|fx/test/existing_check.gd|-|-|fixture\ngpu|fx/test/window_check.gd|-|-|fixture\n');
+    fs.writeFileSync(path.join(tmpGodot, 'fx/test/window_check.gd'), 'extends SceneTree\n');
     fs.writeFileSync(path.join(tmpGodot, 'fx/test/existing_check.gd'),
       'extends SceneTree\nconst X := preload("res://fx/fx_breach.gd")\n');
-    fs.writeFileSync(path.join(tmpGodot, 'fx/test/brand_new_unregistered_check.gd'),
+    fs.writeFileSync(path.join(tmpGodot, 'fx/test/brand_new_check.gd'),
       'extends SceneTree\nfunc _init(): quit(0)\n');
+    fs.writeFileSync(path.join(tmpGodot, 'fx/test/brand_new_test.gd'),
+      'extends SceneTree\nfunc _init(): quit(0)\n');
+    // The shared contract: the name, the five fields and their values stay the same for a row and a found check.
+    assert.deepEqual(parseHeadlessChecks(tmpGodot), ['existing_check', 'brand_new_check', 'brand_new_test'].map(name => ({
+      name, script: `fx/test/${name}.gd`, setup: '-', args: '-', repoPath: `godot/fx/test/${name}.gd` })));
 
-    const unregRes = selectLocalChecks({
-      files: ['godot/fx/test/brand_new_unregistered_check.gd', 'godot/fx/fx_breach.gd'],
+    const foundRes = selectLocalChecks({
+      files: ['godot/fx/test/brand_new_check.gd', 'godot/fx/test/window_check.gd', 'godot/fx/fx_breach.gd'],
       godotDir: tmpGodot,
     });
-    assert.equal(unregRes.selected[0].path, 'godot/fx/test/brand_new_unregistered_check.gd');
-    assert.equal(unregRes.selected[0].kind, 'headless');
-    assert.equal(unregRes.selected[0].direct, true);
-    assert.equal(unregRes.selected[0].unregistered, true);
-    assert.equal(unregRes.selected[0].setup, '-');
-    assert.equal(unregRes.selected[0].args, '-');
-    // Deleted / non-existent unregistered *_check.gd must NOT be synthesized.
+    assert.equal(foundRes.selected[0].path, 'godot/fx/test/brand_new_check.gd');
+    assert.equal(foundRes.selected[0].kind, 'headless');
+    assert.equal(foundRes.selected[0].direct, true);
+    assert.equal(foundRes.skippedCount, foundRes.totalRegistered - foundRes.selected.length);
+    assert(!foundRes.selected.some(x => x.name === 'window_check'), 'a gpu row must never be selected as headless');
+    assert.equal(foundRes.selected[0].setup, '-');
+    assert.equal(foundRes.selected[0].args, '-');
+    // A deleted check is not on the list.
     const missingRes = selectLocalChecks({
       files: ['godot/fx/test/does_not_exist_check.gd'],
       godotDir: tmpGodot,
@@ -354,7 +362,7 @@ console.log(
   const sig = extractDiffSignals(diffWithEscapes, ['godot/fx/fx_hull.gd']);
   assert(sig.changedTokens.has('fx_hn_literal'), 'expected token inside escaped-quote literal');
 }
-console.log('PASS direct-test priority, strict budget/max-checks, unregistered *_check.gd, escaped literals, and CLI options');
+console.log('PASS direct-test priority, strict budget/max-checks, checks found by name, escaped literals, and CLI options');
 
 // 6. Issue 4242: a leaf-only edit to a module split out of battle.gd selects its neighbour checks. battle.gd (the only
 // script that preloads them) is a hub, so the anchors are the only route; before them each edit selected 0 checks.

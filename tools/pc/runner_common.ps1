@@ -2263,6 +2263,25 @@ function Run-SmokeCheck($label, [int]$limit, $exe, [string[]]$words, $godot = $f
   Add-Content -LiteralPath $smokeLog -Value (@("$result ${label} ($seconds s, limit $limit s)") + $output) -Encoding UTF8
   return $verdict
 }
+function Get-SmokeCheckRows($node) {
+  # tools/ci/godot_registry.js adds the checks found by name (issue 4408). An older branch has only the plain list.
+  $registry = 'godot/tools/ci/godot_checks.txt'
+  $reader = 'tools/ci/godot_registry.js'
+  if (-not (Test-Path -LiteralPath $registry -PathType Leaf)) { return }
+  if (Test-Path -LiteralPath $reader -PathType Leaf) {
+    $ErrorActionPreference = 'Continue' # Native stderr is evidence, not a PowerShell exception.
+    $output = @(& $node $reader '--list' 'godot' 2>&1)
+    $code = $LASTEXITCODE
+    $rows = @($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+    if ($code -ne 0) {
+      $notes = @($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+      Add-Content -LiteralPath $smokeLog -Value (@("WARNING: $reader exit $code") + $notes) -Encoding UTF8
+    }
+    # Exit 1 still prints the whole list. GitHub fails on its problems; smoke only names them.
+    if ($code -in 0, 1 -and $rows.Count) { return $rows }
+  }
+  return [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $registry).ProviderPath)
+}
 function Invoke-RunnerSmoke {
   $smokeClock = [Diagnostics.Stopwatch]::StartNew()
   $smokeLog = Join-Path $out 'checks.txt'
@@ -2301,7 +2320,6 @@ function Invoke-RunnerSmoke {
   $scripts = @()
   if ($changed -match '^godot/.*\.(?:gd|tscn)$' -or 'load_all.gd' -in $named -or 'tools/ci/load_all.gd' -in $named -or
       'godot/tools/ci/load_all.gd' -in $named) { $scripts += 'tools/ci/load_all.gd' }
-  $registry = 'godot/tools/ci/godot_checks.txt'
   $timings = @{}
   $timingFile = 'godot/tools/ci/godot_check_times.txt'
   if (Test-Path -LiteralPath $timingFile -PathType Leaf) {
@@ -2309,21 +2327,19 @@ function Invoke-RunnerSmoke {
       if ($row -match '^([a-zA-Z0-9_.-]+)\s+([0-9]+)\s*$') { $timings[$Matches[1]] = [int]$Matches[2] }
     }
   }
-  if (Test-Path -LiteralPath $registry -PathType Leaf) {
-    foreach ($row in [IO.File]::ReadAllLines($registry)) {
-      if ($row -notmatch '^headless\|([a-zA-Z0-9_./-]+\.gd)\|([^|]+)\|([^|]+)\|') { continue }
-      $scriptPath = $Matches[1]; $setup = $Matches[2]; $arguments = $Matches[3]
-      $file = "godot/$scriptPath"
-      if ($file -notin $tracked -or ($file -notin $changed -and $file -notin $named -and
-          $scriptPath -notin $named -and (Split-Path -Leaf $file) -notin $named)) { continue }
-      $recorded = $timings[[IO.Path]::GetFileNameWithoutExtension($scriptPath)]
-      if ($setup -ne '-' -or $arguments -ne '-') {
-        Add-Content -LiteralPath $smokeLog -Value "SKIP: $file needs hosted setup or arguments" -Encoding UTF8
-      } elseif ($recorded -gt 45) {
-        # Leave headroom under the 120 s watchdog ceiling for slower, loaded PCs.
-        Add-Content -LiteralPath $smokeLog -Value "SKIP: $file takes $recorded s in CI (smoke cutoff 45 s); full suite runs on GitHub" -Encoding UTF8
-      } else { $scripts += $scriptPath }
-    }
+  foreach ($row in @(Get-SmokeCheckRows $node)) {
+    if ($row -notmatch '^headless\|([a-zA-Z0-9_./-]+\.gd)\|([^|]+)\|([^|]+)\|') { continue }
+    $scriptPath = $Matches[1]; $setup = $Matches[2]; $arguments = $Matches[3]
+    $file = "godot/$scriptPath"
+    if ($file -notin $tracked -or ($file -notin $changed -and $file -notin $named -and
+        $scriptPath -notin $named -and (Split-Path -Leaf $file) -notin $named)) { continue }
+    $recorded = $timings[[IO.Path]::GetFileNameWithoutExtension($scriptPath)]
+    if ($setup -ne '-' -or $arguments -ne '-') {
+      Add-Content -LiteralPath $smokeLog -Value "SKIP: $file needs hosted setup or arguments" -Encoding UTF8
+    } elseif ($recorded -gt 45) {
+      # Leave headroom under the 120 s watchdog ceiling for slower, loaded PCs.
+      Add-Content -LiteralPath $smokeLog -Value "SKIP: $file takes $recorded s in CI (smoke cutoff 45 s); full suite runs on GitHub" -Encoding UTF8
+    } else { $scripts += $scriptPath }
   }
   if ($scripts.Count) {
     $godot = Read (Join-Path $vt 'godot_path.txt')

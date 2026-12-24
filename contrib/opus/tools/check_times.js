@@ -8,14 +8,15 @@
 //   node contrib/opus/tools/check_times.js --runs 47698954132,47690000000 [--write]   named runs instead
 // Each time is the largest passing "name: PASS (N s)" line across the runs' "Godot game checks (i of n)" jobs, with 0 s
 // rounded up to 1 s. A listed headless check the runs did not measure keeps its old time. Step checks (setup step:...)
-// are not shard work and get no line. Names that are no longer listed headless checks are dropped. Uses gh api (REST).
+// are not shard work and get no line. Names that are no longer headless checks are dropped, so their removed| rows can go too.
+// The list is tools/ci/godot_registry.js: the rows of godot_checks.txt plus the checks found by name. Uses gh api (REST).
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { stripVTControlCharacters } = require('node:util');
+const { listText } = require('../../../tools/ci/godot_registry');
 
 const ROOT = path.resolve(__dirname, '../../..');
-const LIST = path.join(ROOT, 'godot/tools/ci/godot_checks.txt');
 const TIMES = path.join(ROOT, 'godot/tools/ci/godot_check_times.txt');
 const REPO = 'rcbailey12/voidsworn';
 const SHARD_JOB = /Godot game checks \(\d+ of \d+\)/;
@@ -122,7 +123,7 @@ if (require.main === module) {
   if (!runs.length) { console.error('FAIL: no runs to measure'); process.exit(1); }
   const oldText = fs.existsSync(TIMES) ? fs.readFileSync(TIMES, 'utf8') : '';
   const oldTimes = parseTimes(oldText);
-  const out = build({ listText: fs.readFileSync(LIST, 'utf8'), oldTimes, measured: measure(runs), runs,
+  const out = build({ listText: listText(path.join(ROOT, 'godot')), oldTimes, measured: measure(runs), runs,
     date: new Date().toISOString().slice(0, 10) });
   const now = parseTimes(out.text);
   const changed = [...now].filter(([n, s]) => oldTimes.get(n) !== s).map(([n, s]) => `${n} ${oldTimes.get(n) ?? '-'} -> ${s}`);

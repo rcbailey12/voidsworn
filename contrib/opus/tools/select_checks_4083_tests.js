@@ -2,14 +2,15 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { makePlan: hostedPlan } = require('../../../tools/ci/plan');
-const { checksForShard, select, WIDE_READ_CHECKS } = require('../../../tools/ci/select_checks');
+const { makePlan: hostedPlan, gameChecks } = require('../../../tools/ci/plan');
+const { select, WIDE_READ_CHECKS } = require('../../../tools/ci/select_checks');
+const { listText } = require('../../../tools/ci/godot_registry');
 const { makePlan: localPlan } = require('./prepush_check');
 
-// Refs #4083. Compare both planners to the manifest, independently of filename conventions.
+// Refs #4083. Compare both planners to the full list: the rows plus the checks found by name (issue 4408).
 const root = path.resolve(__dirname, '../../..');
-const manifest = fs.readFileSync(path.join(root, 'godot/tools/ci/godot_checks.txt'), 'utf8')
-  .split(/\r?\n/).filter(line => line.startsWith('headless|')).map(line => line.split('|'));
+const manifest = listText(path.join(root, 'godot'))
+  .split('\n').filter(line => line.startsWith('headless|')).map(line => line.split('|'));
 const distributed = manifest.filter(row => !row[2].startsWith('step:')).map(row => row[1]);
 const mainPlan = hostedPlan({ main: true, paths: ['godot/project.godot'], area: false }).outputs;
 assert.equal(mainPlan.game_mode, 'full');
@@ -51,7 +52,7 @@ function verifyDependencies(rows, extra = []) {
   const hosted = hostedPlan({ paths, prHead: 'b'.repeat(40) }).outputs;
   assert(hosted.run_game, paths.join(', '));
   const names = hosted.game_mode === 'full' ? distributed.map(script => path.posix.basename(script, '.gd'))
-    : JSON.parse(hosted.game_shards).flatMap(i => checksForShard(i));
+    : JSON.parse(hosted.game_shards).flatMap(i => gameChecks(hosted.game_mode, i, hosted.game_shard_count, path.join(root, 'godot')));
   const local = localPlan(paths).godot;
   for (const [input, script] of rows) {
     assert(names.includes(path.posix.basename(script, '.gd')), 'hosted: ' + input + ' needs ' + script);

@@ -11,7 +11,8 @@ const { trustTexts, runBlock, PLAN_COMMAND } = require('./workflow_patch_fixture
 
 const ROOT = path.resolve(__dirname, '../../..');
 const SCRIPT = path.join(ROOT, 'godot/tools/ci/run_checks.sh');
-const LIST = path.join(ROOT, 'godot/tools/ci/godot_checks.txt');
+const REGISTRY = path.join(ROOT, 'tools/ci/godot_registry.js');
+const { listText } = require(REGISTRY);
 const windows = process.platform === 'win32';
 const sh = windows ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'sh';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'godot-shard-1430-'));
@@ -27,10 +28,10 @@ function shell(args, env) {
 const planEnv = (shard, extra) => ({ ...process.env, SHARD: shard, GODOT_CHECKS_PLAN: '1', RUNNER_TEMP: tmp, ...extra });
 const plan = (shard, extra) => shell([SCRIPT], planEnv(shard, extra));
 
-const headless = fs.readFileSync(LIST, 'utf8').split(/\r?\n/).filter(l => l.startsWith('headless|'));
+const headless = listText(path.join(ROOT, 'godot')).split('\n').filter(l => l.startsWith('headless|'));
 const scriptOf = l => l.split('|')[1];
 const stepLines = headless.filter(l => l.split('|')[2].startsWith('step:')).map(scriptOf);
-assert.ok(headless.length > 50, 'godot_checks.txt has fewer headless lines than expected');
+assert.ok(headless.length > 50, 'the check list has fewer headless lines than expected');
 
 // The rollout switches from a literal matrix to the planner's matrix. Verify timing coverage either way.
 const wf = trustTexts().get('checks.yml');
@@ -126,7 +127,7 @@ if (!dynamic) {
   fs.mkdirSync(path.join(mergeFixture, 'tools/ci'), { recursive: true });
   fs.mkdirSync(path.join(mergeFixture, '.github/workflows'), { recursive: true });
   fs.writeFileSync(path.join(mergeFixture, '.github/workflows/checks.yml'), wf);
-  for (const name of ['docs_only.js', 'pr_checks.js', 'select_checks.js']) {
+  for (const name of ['docs_only.js', 'pr_checks.js', 'select_checks.js', 'godot_registry.js']) {
     fs.copyFileSync(path.join(ROOT, 'tools/ci', name), path.join(mergeFixture, 'tools/ci', name));
   }
   fs.mkdirSync(path.join(mergeFixture, 'contrib/opus/tools'), { recursive: true });
@@ -172,6 +173,21 @@ if (!dynamic) {
 }
 // No recorded times at all (a fresh check, or the file gone): still every check exactly once.
 cover(wfCount, { GODOT_CHECKS_TIMES: shellPath(path.join(tmp, 'missing_times.txt')) });
+// Issue 4408 (Astra on PR 4411): a relative times path means the same file to the shard plan and to the list proof.
+// Naming no real check runs the whole script without an engine.
+{
+  const doubled = path.join(tmp, 'doubled_times.txt'), name = path.posix.basename(scriptOf(headless.find(l => l.split('|')[2] === '-')), '.gd');
+  fs.writeFileSync(doubled, (name + ' 23\n').repeat(2));
+  const proof = times => shell([SCRIPT, 'no_such_check'], planEnv('1/1', { GODOT_CHECKS_PLAN: '', GODOT_CHECKS_TIMES: shellPath(times) }));
+  const absolute = proof(doubled), relative = proof(path.relative(path.join(ROOT, 'godot'), doubled));
+  for (const r of [absolute, relative]) {
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, new RegExp('list: FAIL, [^\\n]*names a check twice[^\\n]*:\\r?\\n    ' + name + '\\r?\\n'));
+    assert.match(r.out, /^Ran 0 headless/m);
+  }
+  const seconds = r => /about (\d+) s by the recorded times/.exec(r.out)[1];
+  assert.equal(seconds(relative), seconds(absolute), 'the plan reads the same file both ways');
+}
 
 // Balance at the workflow's count by the recorded times: no shard more than 25% over the even share,
 // and Shard 1 carries the +40 s virtual base weight for list-proof, bot_battle.gd and campaign reads (issue 4360).
@@ -471,6 +487,8 @@ PATH=\${PATH#*:} exec sed "$@"
   for (const file of ['run_checks.sh', 'check_scratch.js', 'print_temp_dir.gd']) {
     fs.copyFileSync(path.join(path.dirname(SCRIPT), file), path.join(ci, file));
   }
+  fs.mkdirSync(path.join(fixture, 'tools/ci'), { recursive: true });
+  fs.copyFileSync(REGISTRY, path.join(fixture, 'tools/ci/godot_registry.js'));
   const userdirLine = headless.find(l => l.split('|')[2] === 'userdir');
   assert.ok(userdirLine, 'need an onboarding check row');
   const script = path.join(fixture, 'godot', scriptOf(userdirLine));
