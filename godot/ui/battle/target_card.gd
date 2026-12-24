@@ -904,8 +904,8 @@ func _layout_stat_pill(key: String, at: Vector2, room: float, hp: float, mx: flo
 	if w > room:
 		fig = now_t
 	var pill := Rect2(roundf(at.x), roundf(at.y), floorf(room), _stat_h())
-	var bar := Rect2(pill.position.x, pill.end.y - px(STAT_BAR_H), pill.size.x, px(STAT_BAR_H))
-	var h := ceilf(_text_h(f_num, 17.0))
+	var bar := Rect2(pill.position.x, pill.end.y - _pin_room() - px(STAT_BAR_H), pill.size.x, px(STAT_BAR_H))
+	var h := _stat_line_h()
 	var cx := pill.position.x
 	var ty := pill.position.y + roundf((h - _text_h(f_num, 17.0)) * 0.5)
 	var ly := pill.position.y + roundf((h - _text_h(f_med, 17.0)) * 0.5)
@@ -934,8 +934,19 @@ func _layout_stat_pill(key: String, at: Vector2, room: float, hp: float, mx: flo
 	return pill
 
 
+# A stat's row: its figures, then its bar with room above and below for the whole forecast pin, ink halo and all, so the pin
+# never touches the next row or the section buttons.
 func _stat_h() -> float:
-	return ceilf(_text_h(f_num, 17.0)) + px(3) + px(STAT_BAR_H)   # 3: the forecast pin stands over its bar
+	return _stat_line_h() + px(STAT_BAR_H) + _pin_room() * 2.0
+
+
+# The tallest of the row's three fonts, so no label or word stands above its own row.
+func _stat_line_h() -> float:
+	return ceilf(maxf(_text_h(f_num, 17.0), maxf(_text_h(f_med, 17.0), _text_h(f_name, 17.0))))
+
+
+func _pin_room() -> float:
+	return ceilf(maxf((T3.PIN_OVERHANG + 2.0) * k, T3.PIN_OVERHANG * k + T3._halo(k) * 0.5))
 
 
 func _pill_h() -> float:
@@ -1052,7 +1063,8 @@ func _layout_pinned_card() -> void:
 	var head_x := pad + (px(DOLL_W + COL_GAP) if (inner_w if not wide else px(DOLL_W + COL_GAP + FACTS_W)) - px(DOLL_W + COL_GAP) >= px(DOLL_MIN_FACTS) else 0.0)
 	var head_end := pad + px(DOLL_W + COL_GAP + FACTS_W) if wide else close_rect.position.x - px(10)
 	tag_row = regen_needs_row(head_end - head_x)
-	var ident_h := px(IDENT_H + (TAG_ROW_H if tag_row else 0.0))
+	var stats := 2 if float(pinned_data.get("shMax", 0)) > 0.0 else 1
+	var ident_h := maxf(px(IDENT_H), px(NAME_H) + _stat_h() * stats + px(CHIP_H)) + (px(TAG_ROW_H) if tag_row else 0.0)
 	if wide:
 		var ident_w := px(DOLL_W + COL_GAP + FACTS_W)
 		var gx := pad + ident_w + px(BLOCK_GAP)
@@ -1085,7 +1097,7 @@ func _layout_ident(r: Rect2, head_right: float) -> void:
 	var fx := r.position.x + (px(DOLL_W + COL_GAP) if framed else 0.0)
 	var fw := r.end.x - fx
 	_layout_name(fx, r.position.y, head_right)
-	var head_h := px(NAME_H + (TAG_ROW_H if tag_row else 0.0))
+	var head_h := px(NAME_H) + (px(TAG_ROW_H) if tag_row else 0.0)
 
 	var pills := ["sh", "hull"] if sh_max > 0.0 else ["hull"]
 	var chip_y := r.end.y - px(CHIP_H)

@@ -12,6 +12,7 @@ const Guard := preload("res://tools/ci/check_guard.gd")
 const HUD := preload("res://ui/battle/hud.gd")
 const Board := preload("res://render/board.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
+const Kit := preload("res://ui/theme/t3_kit.gd")
 
 const WINDOWS := [[Vector2i(1920, 1080), 1.0], [Vector2i(1920, 1080), 1.15], [Vector2i(1920, 1080), 1.3], [Vector2i(2560, 1440), 1.0],
 	[Vector2i(2560, 1440), 1.3], [Vector2i(1280, 720), 1.0], [Vector2i(1280, 720), 1.3], [Vector2i(1280, 1024), 1.3],
@@ -22,6 +23,7 @@ class StubRules extends RefCounted:
 	func view() -> Dictionary:
 		return v
 
+var forms := {}   # the card forms seen: "wide" or "stacked", with the regen tag in the name's row or on its own
 var fails := 0
 var passed := 0
 
@@ -61,9 +63,11 @@ func _run() -> void:
 				var at := "%s, %s deck%s" % [tag, "icon" if small else "full", ", fleet folded" if folded else ""]
 				await _check_card(h, at)
 				await _check_longest(h, at)
+				await _check_short(h, at)
 		h.queue_free()
 		await _frames()
 	UiScale.set_player(1.0)
+	check(forms.size() == 4, "the pins were checked on the wide and the stacked card, with and without the tag's own row (%s)" % [forms.keys()])
 	_check_relay()
 	print("battle_hud_pt9_check: %d passed, %d failed" % [passed, fails])
 	quit(1 if fails > 0 else 0)
@@ -152,10 +156,15 @@ func _check_fold(h: HUD, tag: String) -> void:
 		var open_words: Array = L.items.map(func(it): return [it.t, it.x, it.y])
 		var open_picks := _hits(L, "pick").size()
 		var rail_words: Array = L.items.filter(func(it): return open_r.has_point(Vector2(it.x, it.y)))
+		var head := _fold_head(L)
+		check(head[2] == "expand", at + ": the open rail's chevron points up, the way it folds (%s)" % head[2])
 		check(not L.fleet_collapsed and _hits(L, "fleet_collapse").size() == 1 and _overlaps(_rects(rail_words)) == 0
 			and not _rects(rail_words).any(func(r): return r.intersects(_hits(L, "fleet_collapse")[0].r)), at + ": the open rail has one fold button, clear of its words")
 		_click(L, Rect2(_hits(L, "fleet_collapse")[0].r).get_center())
 		var strip: Rect2 = L.rail_r
+		var shut := _fold_head(L)
+		check(shut[2] == "collapse", at + ": the folded rail's chevron points down, the way it opens (%s)" % shut[2])
+		check(shut.slice(0, 2) == head.slice(0, 2), "%s: the title and the button stay put (%s, %s)" % [at, head, shut])
 		check(L.fleet_collapsed and strip.position == open_r.position and strip.size.x == open_r.size.x and strip.size.y <= 50.0 * h.k
 			and (ships < 3 or strip.size.y < open_r.size.y * 0.4), "%s: a click folds the rail to one row (%s from %s)" % [at, strip.size, open_r.size])
 		check(L.items.any(func(it): return it.t == "YOUR FLEET" and strip.encloses(L.item_rect(it))) and L.fleet_pips.size() == ships
@@ -184,6 +193,14 @@ func _check_fold(h: HUD, tag: String) -> void:
 	L.act.disconnect(note)
 
 
+# Where the rail's title and its fold button stand, and the button's glyph.
+func _fold_head(L) -> Array:
+	var button := Rect2(_hits(L, "fleet_collapse")[0].r)
+	var title: Dictionary = L.items.filter(func(it): return it.t == "YOUR FLEET")[0]
+	var glyph: Array = L.marks.filter(func(m): return m.k == "glyph" and button.encloses(m.r))
+	return [L.item_rect(title), button, glyph[0].id if glyph.size() == 1 else ""]
+
+
 func _check_status_fonts(h: HUD, tag: String) -> void:
 	_feed(h, 3, _guns())
 	var L = h.ledger
@@ -208,6 +225,22 @@ func _enemy() -> Dictionary:
 		"returns": {"wi": 0, "gun": "Prism lance", "hit": 57, "dmg": 6, "guns": 1}, "fire": {"verb": "Fire 2 guns"}}
 
 
+# What T3.draw_forecast really paints for each bar's pin, caps and ink halo included, against everything else on the card.
+func _check_pins(h: HUD, tag: String) -> void:
+	var tc = h.target_card
+	forms[("wide" if tc.wide else "stacked") + (", tag row" if tc.tag_row else "")] = true
+	var ink: float = Kit._halo(h.k) * 0.5
+	var pad := Vector2(Kit.PIN_CAP * h.k + ink, maxf((Kit.PIN_OVERHANG + 2.0) * h.k, Kit.PIN_OVERHANG * h.k + ink))
+	var pins: Array = tc.meters.map(func(m): return Rect2(roundf(m.loss.position.x) - pad.x, m.bar.position.y - pad.y, pad.x * 2.0, m.bar.size.y + pad.y * 2.0))
+	var others: Array = _rects(tc.items) + tc.section_chips.values() + [tc.close_rect, tc._well_rect, tc.regen_badge]
+	var hit := []
+	for i in pins.size():
+		for other: Rect2 in others + pins.slice(i + 1) + tc.meters.filter(func(m): return m != tc.meters[i]).map(func(m): return m.bar):
+			if pins[i].grow(-0.01).intersects(other):
+				hit.append([tc.meters[i].meaning, pins[i], other])
+	check(pins.size() == 2 and tc.meters.all(func(m): return m.loss.has_area()) and hit.is_empty(), "%s: each forecast pin clears every row and button (%s)" % [tag, hit])
+
+
 func _check_card(h: HUD, tag: String) -> void:
 	var L = h.ledger
 	var tc = h.target_card
@@ -227,8 +260,8 @@ func _check_card(h: HUD, tag: String) -> void:
 		bars_ok = bars_ok and inside.encloses(bar) and bar.encloses(m.loss) and absf(m.loss.size.x - bar.size.x * want) <= 1.5 \
 			and absf(m.loss.end.x - bar.position.x - bar.size.x * m.now) <= 1.5 and bar.size.y >= 7.0 * h.k and bar.size.x >= 200.0 * h.k \
 			and not _rects(tc.items).any(func(r): return r.grow(-1.0).intersects(bar.grow(-1.0)))
-	bars_ok = bars_ok and _overlaps(tc.meters.map(func(m): return m.pill.grow(1.0)) + tc.section_chips.values().map(func(c): return c.grow(1.0))) == 0
 	check(bars_ok, "%s: SH and HULL are bars, each marked with what the volley takes (%s)" % [tag, tc.meters])
+	_check_pins(h, tag)
 	var pips: Dictionary = tc.section_pips
 	check(pips.size() == 3 and pips.keys().all(func(z): return tc.section_chips[z].encloses(pips[z].r)) and pips.prow.fill == 1.0 and pips.mid.fill == 0.5
 		and pips.eng.lost and pips.eng.fill == 0.0, "%s: each section button carries its condition (%s)" % [tag, pips])
@@ -269,11 +302,24 @@ func _check_longest(h: HUD, tag: String) -> void:
 	var card: Rect2 = tc.pinned_rect()
 	var inside := Rect2(Vector2.ZERO, card.size).grow(1.0)
 	var shapes: Array = [tc.volley_icon] + tc.warns.map(func(p): return Rect2(p - Vector2.ONE * 8.5 * h.k, Vector2.ONE * 17.0 * h.k))
+	_check_pins(h, tag + ", at its longest")
 	var over: Array = L.blockers.filter(func(b): return b.grow(-0.5).intersects(card.grow(-0.5)))
 	check(over.is_empty() and Rect2(Vector2.ZERO, Vector2(root.size)).encloses(card), "%s: at its longest the card %s still covers no panel (%s)" % [tag, card, over])
 	check(_overlaps(_rects(tc.items) + shapes) == 0 and (_rects(tc.items) + shapes).all(func(r): return inside.encloses(r))
 		and not tc.items.any(func(it): return str(it.t).ends_with("...")) and _overlaps(_rects(L.items)) == 0,
 		"%s: every word is whole, inside and apart (%s)" % [tag, tc.items.filter(func(it): return not inside.encloses(Rect2(it.x, it.y, it.w, it.h))).map(func(it): return it.t)])
+	h.unpin_target()
+
+
+# A short name keeps the regen tag beside it, so the card has no row for the tag.
+func _check_short(h: HUD, tag: String) -> void:
+	_feed(h, 6, _guns())
+	var foe := _enemy()
+	foe.merge({"name": "Ash", "regen_tag": "+3/rd"}, true)
+	h.pin_target(foe, Vector2(root.size) * 0.5, Rect2(Vector2(root.size) * 0.5, Vector2(80, 60)))
+	await _frames(3)
+	h.ledger.ensure_layout()
+	_check_pins(h, tag + ", short name")
 	h.unpin_target()
 
 

@@ -1067,7 +1067,7 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 	# Choosing an ally for a skill needs the names, so that picker always shows the whole rail.
 	var picking: bool = ask.get("kind") == "skill_target"
 	if fleet_collapsed and not picking:
-		return _fleet_strip(Rect2(x, y, w, px(48)))
+		return _fleet_strip(Rect2(x, y, w, px(44)))
 	var pad := px(12)
 	var head_h := px(24)
 	var slot_h := px(RAIL_SLOT_H)
@@ -1128,7 +1128,7 @@ func _fleet_toggle(right: float, cy: float) -> float:
 	var r := Rect2(right - px(TOGGLE_W), roundf(cy - px(14)), px(TOGGLE_W), px(28))
 	var hi := _hit(r, "fleet_collapse", null, "Show Fleet" if fleet_collapsed else "Hide Fleet")
 	_panel(r, "btn", false, hi)
-	_glyph("deck_expand" if fleet_collapsed else "deck_collapse",
+	_glyph("collapse" if fleet_collapsed else "expand",   # the rail hangs from the top: down opens it, up folds it away
 		Vector2(roundf(r.get_center().x - px(10)), roundf(r.get_center().y - px(SHADOW) * 0.5 - px(10))), 20, TEXT)
 	return r.position.x - px(8)
 
@@ -1139,10 +1139,11 @@ func _fleet_toggle(right: float, cy: float) -> float:
 func _fleet_strip(r: Rect2) -> Rect2:
 	_panel(r, "card")
 	blockers.append(r)
-	var cy := r.get_center().y
-	var x := r.position.x + px(14)
-	x += _text(x, roundf(cy - _text_h(f_med, 17) * 0.5), "YOUR FLEET", f_med, 17, TEXT2) + px(12)
-	var cell := minf(px(20), (_fleet_toggle(r.end.x - px(10), cy) - x) / rows.size())
+	var hy := r.position.y + px(12)   # the title and the button stand exactly where the open rail has them
+	var cy := hy + px(10)
+	var x := r.position.x + px(12) + px(2)
+	x += _text(x, hy, "YOUR FLEET", f_med, 17, TEXT2) + px(12)
+	var cell := minf(px(20), (_fleet_toggle(r.end.x - px(12), cy) - x) / rows.size())
 	var pip := Vector2(maxf(2.0, floorf(cell * 0.75)), px(18))
 	for row: Dictionary in rows:
 		var hull := _ratio(float(row.get("hp", 0)), maxf(1.0, float(row.get("maxHp", 1))))
