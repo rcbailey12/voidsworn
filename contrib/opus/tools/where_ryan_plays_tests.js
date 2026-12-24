@@ -459,6 +459,14 @@ for body in ('<!-- bot --> ' + FIX + ' at ' + SHA + ' <!-- end -->', '<!-- bot -
 hold_on('Board (code', '<!-- bot -->\n## Board\n\nHold.\n\n<!-- end -->')
 for body in ('<!-- bot --> ' + passed + ' <!-- end -->', '<!-- bot -->\n' + passed + '\n<!-- end -->', passed + '\n\n<!-- say CODE PASS or FIX FIRST -->'):
     assert github([note(body)])()['passed_by'] == ['Neon'], body
+# R8 item 2: a comment inside a word leaves the word whole, and one between two words does not join them out of sight
+for said in ('HO<!-- x -->LD.', 'FIX F<!-- x -->IRST.', 'FIX FIR<!-- a\nb -->ST', 'HO<!-- a --><!-- b -->LD.', '**HO**<!-- x -->**LD**', 'Not re<!-- x -->ady.', 'The wake is off.<!-- x -->HOLD', 'Refs #4387<!-- x -->HOLD', 'FIX<!-- x -->FIRST'):
+    hold_on('Board (code', '## Board\n\n' + said)
+    refused(github([note(passed + '\n\n' + said)]), 'held at', 'Neon (code')
+refused(github([note(passed + '\n\nwith<!-- x -->drawn')]), 'no code review has passed')
+refused(github([note(passed + '\n\nScope: vis<!-- x -->ual')]), 'no code review has passed')
+refused(github([note(passed + '\n\nScope: visual<!-- x -->ly')]), 'no code review has passed')   # the two readings differ
+assert github([note(passed + '<!-- x -->\n\nNo<!-- x --> blockers.')])()['passed_by'] == ['Neon']
 for gone in ('<del>' + passed + '</del>', '<s>' + passed + '</s>', '~~' + passed + '~~'):
     refused(github([note(gone)]), 'no code review has passed')
 assert github([note('<b>Neon</b> blind review R3: <code>CODE&nbsp;PASS</code> at <kbd>' + SHA + '</kbd>')])()['passed_by'] == ['Neon'], 'tags and spaces do not spoil a pass'
@@ -490,6 +498,14 @@ for said in SHORT:
 for said in ('Hold.', 'Not ready.', 'Cannot merge.', 'Rejected.'):
     hold_on('no name', said)
 hold_on('Neon (code', 'Neon blind review R3: NOT CODE PASS at ' + SHA)
+# R8 item 1: what else is said beside a verdict that is no pass does not hide it, on its line or below it
+for said in ('Verdict: pending. No blockers.', 'Verdict: pending.\nNo blockers.', 'Verdict: pending, no blockers so far.', 'Verdict: pending (nothing was cancelled).', 'Verdict: needs another look. The old hold is void.', 'Verdict: not sure yet. The R5 FIX FIRST items are fixed.'):
+    for top in ('## Board\n\n', '## Astra blind review R4\n\n'):
+        hold_on(top[3:8].strip() + ' (code', top + said)
+    refused(github([note(passed + '\n\n' + said)]), 'held at', 'Neon (code')
+for said in ('Verdict: CODE PASS. No blockers.', 'Verdict: all R5 blockers are closed.', 'Verdict: no blockers. Nothing was cancelled there.'):
+    got = w.read_verdict('## Astra blind review R4\n\n' + said, (7, 1))
+    assert not got or got[2] != 'hold', said
 hold_on('Neon (code', 'Neon blind review R3: CODE PASS pending at ' + SHA)
 hold_on('Astra (code', '## Astra review R3\n\nNot finished, do not use this yet\n\nCODE PASS at ' + SHA)
 for more in ('Hold time is 6 s', '- Hold button: PASS', 'Blocked slots are cleared.', '- Bad map: rejected.', 'Failed runs are named.', '- Failed: 0', 'Failed: none', 'Fail closed on a bad map: PASS', 'Not ready hulls are skipped.', 'It cannot merge two maps.', 'It does not mention this merge.', 'The wait at world.gd is short.', 'Still refused: a short commit.',
@@ -867,6 +883,20 @@ def as_it_opens(kind):   # after the check before it
             return open(path, mode, *args, **more)
         w.open = opened
     return arrange
+def opens_and_is_back(kind, ending):   # R8 item 3, Astra's R7 repro: the link is there only while the file is opened
+    def arrange(once):
+        def opened(path, mode='r', *args, **more):
+            path = pathlib.Path(path)
+            if mode != 'xb' or path.parent.name != (kind or 'desk') or not path.name.endswith(ending):
+                return open(path, mode, *args, **more)
+            once(kind)
+            new = open(path, mode, *args, **more)
+            assert (shared / path.name).exists(), 'the file was not opened through the link'
+            os.unlink(path.parent)
+            (temp / ('away_%s_%s' % (path.parents[2 if kind else 1].name, kind or 'desk'))).rename(path.parent)
+            return new
+        w.open = opened
+    return arrange
 diverted('clip', 'sun_clip', while_encoding('clips'))
 opened = []
 def then_watch(once):   # with the folder already swapped, not even an empty file is opened in it
@@ -882,6 +912,19 @@ diverted('crop_record', 'sun_stills', after_the_file('crops'))
 diverted('sheet_record', 'sun_stills', after_the_file('sheets'))
 for kind, gid in (('clips', 'sun_clip'), ('crops', 'sun_stills'), ('sheets', 'sun_stills')):
     diverted('open_' + kind, gid, as_it_opens(kind))
+for kind, gid, ending in (('clips', 'sun_clip', '.mp4'), ('sheets', 'sun_stills', '.png'), ('crops', 'sun_stills', '.png'), ('sheets', 'sun_stills', '.provenance.json'), ('', 'sun_stills', 'packet.json')):
+    diverted('back_%s%s' % (kind or 'desk', ending.replace('.', '_')), gid, opens_and_is_back(kind, ending), 'is not where it was put')
+# and when the write itself goes wrong, nothing half written stays
+half = w.Folder(shared.parent)
+try:
+    half.create('half.txt', 'text where bytes belong')
+except TypeError:
+    assert not (shared.parent / 'half.txt').exists(), 'a file with nothing in it was left behind'
+else:
+    raise AssertionError('text was written as bytes')
+half.create('whole.txt', b'whole')
+assert (shared.parent / 'whole.txt').read_bytes() == b'whole'
+(shared.parent / 'whole.txt').unlink()
 diverted('last', 'sun_stills', while_drawing('clips', 'sun_stills.'))   # nothing more is due there, but packet.json speaks for it
 if os.name == 'nt':   # the folder an encoder writes in cannot be moved from under it, nor the packet folder while a file in it is open
     run = job(temp / 'pinned', ['sun_clip'])

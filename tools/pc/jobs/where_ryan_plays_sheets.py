@@ -206,6 +206,9 @@ PLAIN = re.compile(r'\b(?:pull request|pr|issue|refs?)\s*#?\d+\b|\b(blind|techni
                    r'|antigravity|chair|r\d+|round|low|med|medium|high|xhigh|max|at|on|for|to|the|exact|head|commit|sha|pinned|pull request|pr|issue|refs?)\b'
                    r"|['\u2019]s\b|#\d+|\b\d{1,2}(\.\d+)*\b|[\s()|,.:;]+", re.I)
 
+# A verdict that is a hold word or takes a pass back is read by those rules: "Verdict: the FIX FIRST stands", "My verdict is void"
+READ_ELSEWHERE = re.compile(r'(?:\b(?:my|the|this|it|is|now)\b\W+)*(?:' + '|'.join((ANY_HOLD, WITHDRAWN.pattern, VOIDS.pattern)) + ')', re.I)
+
 
 @lru_cache(maxsize=4)
 def breaks(line):
@@ -231,7 +234,8 @@ def decisions(line, own=(), heard=True):
         if hold and {int(n) for n in re.findall(r'(?i)(?:#|\bpr |\brequest )(\d+)', hold[0])} <= set(own):   # "PR #99 is not ready" is about that one
             yield hold
         named = heard and NAMED_VERDICT.match(line, start, end)
-        if named and not FINE.match(line, named.start(1)) and not any(p.search(line) for p in (re.compile(ANY_HOLD, re.I), WITHDRAWN, VOIDS)):
+        at = named and named.start(1)   # only the verdict's own words count: "Verdict: pending. No blockers." is a hold
+        if named and not FINE.match(line, at) and not READ_ELSEWHERE.match(line, at) and not OVER.fullmatch(line, at, sentence(line, at)[1]):
             yield named
 
 
@@ -400,12 +404,13 @@ def read_pass(lines, bare):
     return seat, 'visual' if look else 'code', plain, named
 
 
-def visible(body):
-    """A comment as GitHub shows it: each HTML comment cut out by itself, no tags, "&nbsp;" and an escaped "_" as what they stand
-    for, and no letters that cannot be seen. Struck-out words (<del>, <s>) keep their tag, so a struck-out pass is not a plain one."""
+def visible(body, gap=''):
+    """A comment as GitHub shows it: each HTML comment cut out by itself with gap in its place, no tags, "&nbsp;" and an escaped
+    "_" as what they stand for, and no letters that cannot be seen. Struck-out words (<del>, <s>) keep their tag, so a struck-out
+    pass is not a plain one."""
     text = body or ''
     end = max(text.rfind('-->') + 3, text.rfind('--!>') + 4)   # one that never closes hides nothing here
-    text = re.sub(r'(?s)<!--(?:-?>|.*?--!?>)', ' ', text[:end]) + text[end:]
+    text = re.sub(r'(?s)<!--(?:-?>|.*?--!?>)', gap, text[:end]) + text[end:]
     text = re.sub(r'(?i)</?(?:br|p|div|li|[uo]l|tr|h[1-6r]|table|blockquote|pre|details|summary)\b[^<>]*>', '\n', text)
     text = re.sub(r'(?i)</?(?:b|i|u|em|strong|code|kbd|samp|span|font|small|big|mark|su[bp]|a|center)(?:\s[^<>]*)?/?>', '', re.sub(r'(?i)</?t[dh]\b[^<>]*>', ' | ', text))
     text = re.sub(r'[\u00ad\u200b-\u200f\u2060\ufeff\r]', '', re.sub(r'\\(?=[!-/:-@\[-`{-~])', '', html.unescape(text))).replace('\u00a0', ' ')
@@ -415,11 +420,22 @@ def visible(body):
 
 
 def read_verdict(body, own=()):
+    """What read_lines says of a comment. Where an HTML comment is cut out, the words beside it are read joined ("HO<!-- x -->LD", as
+    GitHub shows it) and apart ("off.<!-- x -->HOLD"), and the stricter reading counts."""
+    joined = read_lines(visible(body), own)
+    apart = read_lines(visible(body, ' '), own) if '<!--' in (body or '') else joined
+    if joined == apart:
+        return joined
+    strict = next((said for word in ('hold', 'withdrawn', 'unclear') for said in (joined, apart) if said and said[2] == word), None)
+    return strict or (joined or apart)[:2] + ('unclear', (joined or apart)[3])   # they do not agree on a pass
+
+
+def read_lines(text, own=()):
     """(reviewer, 'code' or 'visual', 'hold', 'withdrawn', 'pass' or 'unclear', commits) for a review, else None. The whole
     comment is read: a hold on any line beats a pass on any other, so does a pass taken back, and doubt never passes. A hold with
     no commit has an empty set. A withdrawal with no reviewer takes back everyone's pass."""
     # bold, italics and code marks go, and every kind of hyphen is one
-    lines = [re.sub(r'^[#\s]+|[*`]|(?<!\w)_+|_+(?!\w)', '', re.sub(r'[\u2010-\u2015]', '-', line)).strip() for line in visible(body).splitlines()]
+    lines = [re.sub(r'^[#\s]+|[*`]|(?<!\w)_+|_+(?!\w)', '', re.sub(r'[\u2010-\u2015]', '-', line)).strip() for line in text.splitlines()]
     lines = [re.sub(r'[\s:|(]{9,}', ' | ', line) for line in lines if line] or ['']   # a long run of separators is slow to search
     first = lines[0]
     named, plain = SEAT.search(first), not plain_rest(re.sub(ANY_HOLD, '', VISUAL.sub('', first)))
@@ -626,6 +642,33 @@ def bench_picture(folder, row, order, code, cam, name):
     return Path(folder) / name
 
 
+def deletable(path, flags):
+    """The opener of a new file. On Windows its handle may also delete the file, whatever its path leads to by then."""
+    if os.name != 'nt':
+        return os.open(path, flags, 0o666)
+    import ctypes
+    import msvcrt
+    create = ctypes.WinDLL('kernel32', use_last_error=True).CreateFileW
+    create.argtypes, create.restype = [ctypes.c_wchar_p, *[ctypes.c_uint32] * 2, ctypes.c_void_p, *[ctypes.c_uint32] * 2, ctypes.c_void_p], ctypes.c_void_p
+    handle = create(str(path), 0x40010000, 3, None, 1, 0x80, None)   # GENERIC_WRITE and DELETE, others may read and write, CREATE_NEW
+    if handle == ctypes.c_void_p(-1).value:
+        code = ctypes.get_last_error()
+        raise OSError(None, ctypes.FormatError(code), str(path), code)
+    return msvcrt.open_osfhandle(handle, os.O_NOINHERIT)
+
+
+def discard(new):
+    """Deletes the file behind an open handle from deletable, wherever it is. Nothing is looked up by the name it was opened with."""
+    if os.name != 'nt':
+        return os.unlink(os.readlink('/proc/self/fd/%d' % new.fileno()))
+    import ctypes
+    import msvcrt
+    mark = ctypes.WinDLL('kernel32', use_last_error=True).SetFileInformationByHandle
+    mark.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    if not mark(msvcrt.get_osfhandle(new.fileno()), 4, ctypes.byref(ctypes.c_ubyte(1)), 1):   # FileDispositionInfo: gone once it is closed
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 class Folder:
     """One folder of the packet, known by its identity and not only by its name. A long encode runs between two writes, and the
     folder must still be this one afterwards."""
@@ -656,24 +699,28 @@ class Folder:
 
     def create(self, name, data):
         """Writes a file that must not be there yet, so a link put in its place is never written through. It is opened empty, then
-        the folder is checked, and only then written: Windows will not move, remove or link a folder while a file in it is open."""
+        the folder is checked, and only then written: Windows will not move, remove or link a folder while a file in it is open. If
+        anything is wrong, or goes wrong, the file is deleted again."""
         if Path(name).name != name:
             raise ValueError('%r is not a plain file name' % (name,))
         path = self.path / name
         self.check()
         try:
-            new = open(path, 'xb')
+            new = open(path, 'xb', opener=deletable)
         except FileExistsError:
             raise Refused('%s was already there: something else is writing in this job folder' % path)
         with new:
-            mine = os.fstat(new.fileno())
-            fault = self.fault() or ('' if os.path.samestat(os.lstat(path), mine) else '%s is not where it was put' % path)
-            if not fault:
+            kept = False
+            try:
+                self.check()
+                if not os.path.lexists(path) or not os.path.samestat(os.lstat(path), os.fstat(new.fileno())):
+                    raise Refused('%s is not where it was put' % path)
                 new.write(data)
-        if fault:
-            if os.path.lexists(path) and os.path.samestat(os.lstat(path), mine):
-                os.unlink(path)   # ours, and still empty
-            raise Refused(fault)
+                new.flush()
+                kept = True
+            finally:
+                if not kept:
+                    discard(new)   # by its handle: the folder may be back in its place by now, and this file somewhere else
 
 
 # ---------------------------------------------------------------- pictures

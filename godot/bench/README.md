@@ -147,7 +147,7 @@ The whole comment is read, and a hold on any line beats a pass on any other. It 
 - A comment is read as GitHub shows it. HTML comments are cut out one at a time, so words between two of them count, and tags and
   `&nbsp;` hide nothing.
 - `withdrawn`, `superseded`, `cancelled` and the like anywhere in a passing comment take that pass back, even in a sentence about code.
-- No list of wordings is ever complete. To pass or to hold for sure, post the plain line by itself: `Neon: CODE PASS at <commit>`, `Neon: FIX FIRST`.
+- No list of wordings is ever complete. To pass or to hold for sure, post the plain line by itself: `Neon review: CODE PASS at <commit>`, `Neon: FIX FIRST`.
   Do the same when a pass is read as a hold or as taken back by mistake.
 - `Visual review only`, `Scope: visual_only`, `Scope: look_check_only`, `I did not review the code` and the like on any line make the
   whole comment a picture verdict. A space, a hyphen and an underscore are the same there.
