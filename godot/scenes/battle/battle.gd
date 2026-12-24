@@ -5315,7 +5315,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 				if contact != null and not fatal_found and float(hits[k]["hull"]) > 0.0:
 					fatal_contact = contact
 					fatal_shot = i
-					fatal_found = bool(hits[k].get("killed", false)) or _fatal_hit_stamps.has(hits[k].get("hit_stamp"))
+					fatal_found = _hit_kills(hits[k])
 				k += 1
 			# Issue 4382: the rules have already settled this kill, so the wreck is cut while the shots are in the air.
 			if kills_target and target_fx != null and gfx.has_method("prestart_lethal_cut"):
@@ -5324,6 +5324,8 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 				var shot_line := to - from
 				if fatal_shot >= 0 and fatal_shot < muzzles.size():
 					shot_line = (points[fatal_shot] as Vector3) - (muzzles[fatal_shot]["p"] as Vector3)
+				if not shield_short.is_empty() and not hits.any(_hit_kills):
+					fatal_contact = null   # the short after them kills, and shows where when it lands (_standalone_hit_impact)
 				gfx.prestart_lethal_cut(str(t_id), str(_batch_death_causes.get(str(t_id), "blast")), fatal_contact,
 					(hull_inverse.basis * shot_line).normalized())
 		land["pts"] = r.get("hit_pts", [])   # issue 1239: each hit's shield point, so the failure aims at the breaking shot
@@ -5960,6 +5962,11 @@ func _aoe_origin_world(e: Dictionary) -> Vector3:
 	return Vector3.ZERO
 
 
+# Whether the rules marked this hit as the one that kills its target.
+func _hit_kills(h: Dictionary) -> bool:
+	return bool(h.get("killed", false)) or _fatal_hit_stamps.has(h.get("hit_stamp"))
+
+
 func _volley_kills_target(t_id: String, hits: Array, shield_short: Dictionary) -> bool:
 	if hits.is_empty() and shield_short.is_empty():
 		return false
@@ -6096,6 +6103,10 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 		var contact = gfx.standalone_hit(str(t_id), hit_fx, from, breaking)
 		if hull_hit and dying.has(str(t_id)):
 			_remember_death_hit(h, str(h.get("weapon", "")), contact)
+			# Issue 4382: this hit is the one that kills, so a lance's wreck is cut along it, not along an earlier shot.
+			if contact is Vector3 and _hit_kills(h) and _batch_death_causes.get(str(t_id), "") == "cut" and gfx.has_method("prestart_lethal_cut"):
+				var toward: Vector3 = contact - gfx.ship(str(t_id)).xf().affine_inverse() * from if from.is_finite() else Vector3.ZERO
+				gfx.prestart_lethal_cut(str(t_id), "cut", contact, toward.normalized())
 	elif hull_hit:
 		_flash(p + Vector3(0, 1.5, 0), 6.0 + sv.L * 0.3, FLOOK.of(fac).damage_glow, 0.3)
 	var tier := _sound_hit_tier(h)

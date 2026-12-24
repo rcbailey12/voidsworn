@@ -1592,6 +1592,76 @@ func _torn_lance(b: Dictionary, length: float) -> bool:
 	return not b.has("path") and not waves.is_empty() and float(waves[0][2]) >= length * 0.015 and absf(float(b.get("k", 1.0))) <= 0.22
 
 
+# Issue 4382: the tear out of a straight collar misses a gun beside it (RULEBOOK 5.17), whatever the kill. It steps aside
+# first, so it stays as torn as the room allows.
+func _test_collar_gun() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"death_story": "strain", "quality": "high", "camera": null, "shake": 0.0})
+	for hull: Array in [["T", "Frigate"], ["dd", "Destroyer"]]:
+		var holder := ROOT.hold(world, _build_frigate_slab_scene("mer_gun", 0.00631), -1.0, 1.0)
+		fx.add_ship(hull[0], holder, {"faction": "meridian", "cls": hull[1], "size": 1.0, "cut_on_arrival": false})
+		var s = fx.ship(hull[0])
+		var L: float = s.hull.L
+		var turn := deg_to_rad(34.0)
+		s.set_meta("lance_line", [Vector3(2.48, 0.0, 1.84), Vector3(-sin(turn), 0.0, -cos(turn)), true])
+		var gun := AABB(Vector3(2.82, -0.4, 1.3), Vector3(0.6, 0.8, 0.5))
+		s.hull.machines = [{"name": "gun", "kind": "gun", "box": gun}]
+		var tear: Dictionary = DEATH._cut_layout(fx, s, "cut")["plan"]["breaks"][0]
+		var ends: Array[float] = []
+		for q: Vector3 in [Vector3(2.832, 0.384, 1.55), Vector3(3.408, 0.384, 1.79)]:
+			ends.append(DEATH.PLAN._break_f(tear, q))
+		_check(ends[0] * ends[1] > 0.0 and _box_gap(tear, gun) > 0.0,
+			"%s: a gun beside the collar stays on one side of a lance's tear (%.5f and %.5f)" % [hull[1], ends[0], ends[1]])
+		var yaw: float = rad_to_deg(atan2((tear["n"] as Vector3).z, (tear["n"] as Vector3).x))
+		_check(_torn_lance(tear, L), "%s: and it is still torn (teeth %.4f of the length, turned %.1f degrees)" % [hull[1], float(tear["waves"][0][2]) / L, yaw])
+		# Guns on either side of either collar, or both, at every distance, for lances and for blasts.
+		var r := RandomNumberGenerator.new()
+		r.seed = 4382
+		var crossed := 0
+		var torn := 0
+		var tears := 0
+		for i in 400:
+			var x: float = [-2.78, 2.48][i % 2]
+			s.hull.machines = []
+			for side: float in [[-1.0], [1.0], [-1.0, 1.0]][i % 3]:
+				var size := Vector3(r.randf_range(0.2, 0.9), 0.8, r.randf_range(0.2, 3.4))
+				var gap := r.randf_range(0.012, 0.10) * L
+				s.hull.machines.append({"name": "gun", "kind": "gun", "box": AABB(Vector3(x + gap if side > 0.0 else x - gap - size.x, -0.4,
+					r.randf_range(-1.8, 1.8 - size.z)), size)})
+			turn = r.randf_range(-0.6, 0.6)
+			s.remove_meta("lance_line")
+			s.set_meta("last_hit", [Vector3(x, 0.0, 1.84), Vector3(0.0, 0.0, -1.0), fx.now])
+			if i % 4 < 2:
+				s.set_meta("lance_line", [Vector3(x, 0.0, 1.84), Vector3(-sin(turn), 0.0, -cos(turn)), true])
+			var dice := RandomNumberGenerator.new()
+			dice.seed = i
+			for b: Dictionary in DEATH.fracture_plan(fx, s, dice)["breaks"]:
+				tears += 1
+				torn += int(float(b["waves"][0][2]) >= L * 0.012)
+				for m: Dictionary in s.hull.machines:
+					crossed += int(_box_gap(b, m["box"]) <= 0.0)
+		_check(tears == 400 and crossed == 0, "%s: %d of 400 collars with guns beside them tear through one" % [hull[1], crossed])
+		_check(torn >= 300, "%s: and %d of them keep teeth as deep as a plain joint's" % [hull[1], torn])
+		fx.remove_ship(hull[0])
+		holder.free()
+	world.free()
+
+
+# How far a tear stays from a box, on the side the box's middle is on: 0 or less where it enters.
+func _box_gap(b: Dictionary, box: AABB) -> float:
+	var way := signf(DEATH.PLAN._break_f(b.merged({"waves": []}, true), box.get_center()))
+	var least := INF
+	for x: float in [box.position.x, box.end.x]:
+		for y: float in [box.position.y, box.end.y]:
+			for i in 17:
+				least = minf(least, way * DEATH.PLAN._break_f(b, Vector3(x, y, lerpf(box.position.z, box.end.z, i / 16.0))))
+	return least
+
+
 func _clear_bays(fx: FX, world: Node3D, ids: Array) -> void:
 	for id: String in ids:
 		fx.clear_wreck(id)
@@ -1606,6 +1676,7 @@ func _run() -> void:
 	_test_meridian_cavity_light_shader()
 	_test_determinism_serial_vs_parallel()
 	_test_meridian_small_open_bay_frigate_tear()
+	_test_collar_gun()
 	_test_meridian_destroyer_open_bay_tear()
 	if failures > 0:
 		print("FAIL meridian_death_4103_check failures=%d" % failures)
