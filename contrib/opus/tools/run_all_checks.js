@@ -291,7 +291,7 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   add(OPUS + 'naming_lint_game.test.js', [], 'normal', 300, false, true);
   add(OPUS + 'naming_lint_game.js', [], 'naming', 600); // #3759: 134 s baseline, but two 300 s timeouts on PR 3761 beside the PC tool tests (88 s alone)
   add(OPUS + 'retired_names_lint.js', [], 'normal', 300, false, true); // #2339: live docs use current rules, seats and layouts
-  add(OPUS + 'authored_fx_lint.js', [], 'normal', 300, true); // RULEBOOK 6.9a and 8.5a, authored effects and sound
+  add(OPUS + 'authored_fx_lint.js', ['--all'], 'normal', 300, true); // RULEBOOK 6.9a and 8.5a, authored effects and sound; the whole tree on PRs too (R594)
   add(OPUS + 'look_template_check.js', [], 'normal', 300, true); // #3308: Ryan's bar on new or changed Neon reviews
   add(OPUS + 'private_details_check.js', [], 'normal', 300, true, true); // #3831: no personal email, account line or private chat link under contrib/ and docs/ (public repo)
   add(OPUS + 'repo_media_warn.js', [], 'normal', 300, true); // #3396: warning-only media growth outside allowed roots
