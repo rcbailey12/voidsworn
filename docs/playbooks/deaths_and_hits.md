@@ -619,6 +619,15 @@ Three upgrades run through all of them:
    failed-emitter crackles; live wisps and blowouts vent from the real open breach mouths and torn conduit/bus tips. (f) **Folded Wave 2A marks:**
    distinct `prism`, `star` and `nlance` hull marks (#1692 item d) live directly inside Wounds V2 (#1741). Soot and wear
    darkening stay on metal ships only and are dropped for glass (Glasswrights) and flesh (the Chorus).
+   Two rules keep a rebuilt wound whole (issue 4402, playtest 8 note_030 on `I8_37`):
+   - **A retired wound gives up its name first.** `fx_breach.gd` `clear_nodes` renames each old node to `fx_damage_retired`
+     before `queue_free`, which leaves it in the tree until the frame ends. The target silhouette and the wreck copy find the
+     wound by the exact name `fx_damage_inside`; a second node of that name gets renamed by Godot, and the red target tint
+     then paints over the open breach. Check: `godot/render/test/ship_silhouette_4340_check.gd`.
+   - **No hull underneath, no glass.** `_skin_top` answers 0.0, the flat contact plane, where there is no hull. The Glasswright
+     collar (`_glass_mouth`) asks with `-INF` instead and builds no wall, splinter or cane there, so nothing floats past a hull
+     edge. Never pull the corners inward to fit: that can close the clear view through the middle. Check:
+     `godot/fx/test/glasswright_wounds_4048_check.gd`.
 2. **Light on neighbours.** Torpedo hits and every death light the hulls around them for the length of the flash. (Built:
    a torpedo's light reaches about two hexes, 36 units; a death's core flash 1.5, 2 and 3 hexes for a frigate, cruiser and
    capital; every other light keeps the standing 30 units, about 1.7 hexes.)
