@@ -257,15 +257,13 @@ func _test_faction_and_loadout_scoping(world: Node3D, cam: Camera3D) -> void:
 	await fx_sh.warmup_delta(cam, {"factions": ["chorus", "glasswrights"], "loadout": [["glasswrights", "torp", "startorp"]]}, 0)
 	var dv_after: Dictionary = fx_sh.dstate.get("death_vfx_atlases", {})
 	var lw_after: Dictionary = fx_sh.dstate.get("weapon_atlases", {})
-	var core_after: Dictionary = fx_sh.dstate.get("core_atlases", {})
 	_check(dv_after.has(DEATH_VFX.tex_path("death_chorus_rupture", "color"))
 		and dv_after.has(DEATH_VFX.tex_path("death_chorus_ichor", "color"))
 		and dv_after.has(DEATH_VFX.tex_path("death_glasswright_shatter", "color")),
 		"warmup_delta loads chorus and glasswright death_vfx for reinforcements")
-	_check(core_after.has("res://fx/atlases/layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death_color.png")
-		and ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/tissue_tear_color.png")
+	_check(ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/tissue_tear_color.png")
 		and ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/ichor_jet_color.png"),
-		"warmup_delta loads glasswright core and chorus rupture atlases for reinforcements")
+		"warmup_delta loads chorus rupture atlases for reinforcements")
 	_check(lw_after.has("res://fx/atlases/weapons/lw_body_core_star/lw_body_core_star_color.png"),
 		"warmup_delta loads reinforcement weapon atlases")
 	_check(ATLAS_STOCK.has_cached(CAGE.map_path(3, "field")) and ATLAS_STOCK.has_cached(CAGE.map_path(3, "wave"))

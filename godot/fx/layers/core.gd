@@ -9,12 +9,12 @@ const FactionIds := preload("res://rules/faction_ids.gd")
 #
 # Every hit and death core draws an authored Blender 4x4 flipbook (CORE_FLIPBOOK below, sampling baked atlas,
 # optical-flow motion and thickness maps) on the shared picture pool (fx.picture). No procedural noise ball or
-# Voronoi orb remains. Faction colours come solely from damage_glow in faction_looks.json (R546), graded on the
-# baked heat and coverage. Glasswrights use the authored lw_core_glasswright_death bake (no flame); Eclipse uses
-# the authored core_eclipse collapsing void-core bake (no flame); Hullbreakers use core_hullbreaker; wing deaths
-# use core_wing; station falls use core_station; Sunward and default hits use lw_core_sunward_heavy_hit; Meridian
-# deaths use the on-disk death/{small,cruiser,capital}/flash_* flipbook until PR 3204 lands its Option B atlases.
-# The Chorus and acid melts get nothing. Its own random seed (a hash of the point), so it never moves fx.rng.
+# Voronoi orb remains. Faction colours come from damage_glow in faction_looks.json (R546), graded on the
+# baked heat and coverage, or from a Stage 2 sheet baked in the faction's own colours. Every death draws its faction's
+# Stage 2 sheet (fx_death_vfx.gd). Issue 4444: so do Sunward, default, Meridian and Glasswright hits, whose old hit
+# sheets held about 45 px of art and went soft at the kill camera; Eclipse and Hullbreaker hits use core_eclipse (no
+# flame) and core_hullbreaker. The Chorus and acid melts draw no hit core; a Chorus kind still resolves to its own tissue
+# sheet, never to fire. Its own random seed (a hash of the point), so it never moves fx.rng.
 # Reduce flashing: lower peak, slower rise (live through fx_calm, and at spawn).
 
 const SH := preload("res://fx/fx_shaders.gd")
@@ -40,19 +40,10 @@ const DEATH_BODY_MAX_L := 0.5
 # Authored Blender 4x4 flipbooks used by the shared core layer.
 # Each entry: prefix (relative to res://fx/atlases/, without _<channel>.png), cell crop rect, active [first, last] cells,
 # and grade Vector2(heat_scale, alpha_scale) normalizing optical-depth heat and coverage across bake families.
+# Issue 4444: a "stage2" row draws that fx_death_vfx.gd sheet instead. It keeps its own name, so hits still take the
+# "sunward_hit" pictures fx.gd makes ready before the fight.
 const CORE_ATLASES := {
-	"sunward_hit": {
-		"prefix": "layer_pilots/lw_core_sunward_heavy_hit/lw_core_sunward_heavy_hit",
-		"rect": Vector4(0.38, 0.38, 0.35, 0.35),
-		"frames": Vector2(1.0, 5.0),
-		"grade": Vector2(2.2, 1.50),
-	},
-	"glasswright": {
-		"prefix": "layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death",
-		"rect": Vector4(0.36, 0.34, 0.31, 0.31),
-		"frames": Vector2(1.0, 4.0),
-		"grade": Vector2(2.1, 1.45),
-	},
+	"sunward_hit": {"stage2": "death_sunward_core"},
 	"core_hullbreaker": {
 		"prefix": "cores/core_hullbreaker/core_hullbreaker",
 		"rect": Vector4(0.0, 0.0, 1.0, 1.0),
@@ -76,26 +67,6 @@ const CORE_ATLASES := {
 		"rect": Vector4(0.0, 0.0, 1.0, 1.0),
 		"frames": Vector2(0.0, 15.0),
 		"grade": Vector2(0.92, 0.95),
-	},
-	# Meridian uses volumetric billowing cells 6..14 of death/*/cool (never the circular ring in flash cells 0..3)
-	# until PR 3204 lands its Option B Meridian atlases.
-	"meridian_small": {
-		"prefix": "death/small/cool",
-		"rect": Vector4(0.37, 0.37, 0.26, 0.26),
-		"frames": Vector2(6.0, 14.0),
-		"grade": Vector2(2.6, 1.50),
-	},
-	"meridian_cruiser": {
-		"prefix": "death/cruiser/cool",
-		"rect": Vector4(0.37, 0.37, 0.26, 0.26),
-		"frames": Vector2(6.0, 14.0),
-		"grade": Vector2(2.6, 1.50),
-	},
-	"meridian_capital": {
-		"prefix": "death/capital/cool",
-		"rect": Vector4(0.37, 0.37, 0.26, 0.26),
-		"frames": Vector2(6.0, 14.0),
-		"grade": Vector2(2.6, 1.50),
 	},
 }
 
@@ -341,34 +312,39 @@ static func _mode(faction: String, death: bool) -> float:
 
 
 static func _atlas_kind(faction: String, mode: float, death: bool, tier: String, station := false) -> String:
-	if station or death:
-		return DEATH_VFX.asset_for_faction(faction, station, "core")
-	if mode == GLASS:
-		return "glasswright"
-	if faction == "eclipse":
+	var id := FactionIds.canon(faction)
+	if station or death or mode == GLASS or id in ["meridian", "chorus"]:
+		return DEATH_VFX.asset_for_faction(id, station, "core")
+	if id == "eclipse":
 		return "core_eclipse"
-	if faction == "hullbreakers":
+	if id == "hullbreakers":
 		return "core_hullbreaker"
 	return "sunward_hit"
 
 
+static func _row(kind: String) -> Dictionary:
+	return CORE_ATLASES[kind if CORE_ATLASES.has(kind) else "sunward_hit"]
+
+
+# The Stage 2 sheet a kind draws, or "" for a kind with its own atlas row.
+static func _stage2(kind: String) -> String:
+	return kind if DEATH_VFX.has_asset(kind) else str(_row(kind).get("stage2", ""))
+
+
 static func _tex_path(kind: String, channel: String) -> String:
-	if DEATH_VFX.has_asset(kind):
-		return DEATH_VFX.tex_path(kind, channel)
-	var row: Dictionary = CORE_ATLASES.get(kind, CORE_ATLASES["sunward_hit"])
+	var sheet := _stage2(kind)
+	if not sheet.is_empty():
+		return DEATH_VFX.tex_path(sheet, channel)
+	var row := _row(kind)
 	return "res://fx/atlases/" + str(row["prefix"]) + "_" + channel + ".png"
 
 
 static func _kind_bucket(kind: String) -> String:
 	match kind:
-		"glasswright":
-			return "glasswrights"
 		"core_hullbreaker":
 			return "hullbreakers"
 		"core_eclipse":
 			return "eclipse"
-		"meridian_small", "meridian_cruiser", "meridian_capital":
-			return "meridian"
 	return ATLAS_STOCK.COMMON_BUCKET
 
 
@@ -385,11 +361,12 @@ static func _load_tex(fx, path: String, bucket := ATLAS_STOCK.COMMON_BUCKET) -> 
 
 
 static func _bind_atlas(fx, m: ShaderMaterial, kind: String) -> void:
-	if DEATH_VFX.has_asset(kind):
-		DEATH_VFX.bind_asset(fx, m, kind)
+	var sheet := _stage2(kind)
+	if not sheet.is_empty():
+		DEATH_VFX.bind_asset(fx, m, sheet)
 		m.set_meta("core_bound_kind", kind)
 		return
-	var row: Dictionary = CORE_ATLASES.get(kind, CORE_ATLASES["sunward_hit"])
+	var row := _row(kind)
 	var bucket := _kind_bucket(kind)
 	m.set_shader_parameter("atlas", _load_tex(fx, _tex_path(kind, "color"), bucket))
 	m.set_shader_parameter("motion", _load_tex(fx, _tex_path(kind, "flow"), bucket))
@@ -442,8 +419,6 @@ static func warm_kinds_for(factions: Array = [], scoped := false) -> Array:
 	for raw in factions:
 		seen[FactionIds.canon(str(raw))] = true
 	var kinds: Array = ["sunward_hit"]
-	if seen.has("glasswrights"):
-		kinds.append("glasswright")
 	if seen.has("hullbreakers"):
 		kinds.append("core_hullbreaker")
 	if seen.has("eclipse"):
@@ -582,7 +557,7 @@ static func rupture_tear(fx, look: Dictionary, p: Vector3, axis: Vector3, length
 
 static func _material(fx, kind := "sunward_hit") -> ShaderMaterial:
 	var m: ShaderMaterial = fx.mat(CORE_FLIPBOOK, 1, "#define COMPAT\n" if fx.compat else "", "mat core flipbook")
-	if not DEATH_VFX.has_asset(kind):
+	if _stage2(kind).is_empty():
 		var bucket := _kind_bucket(kind)
 		m.set_shader_parameter("atlas", _load_tex(fx, _tex_path(kind, "color"), bucket))
 		m.set_shader_parameter("motion", _load_tex(fx, _tex_path(kind, "flow"), bucket))
