@@ -144,6 +144,7 @@ var strength_r := Rect2()     # issue 4302: the enemy strength bar in the object
 var log_r := Rect2()
 var dock_slot := Rect2()      # issue 4269: the pinned enemy card's seat, on the baseline between the two corners
 var dock_raised := false      # the window is too narrow for that, so the seat is above the Ship Card (_seat_dock)
+var _flag_beside := Rect2()   # the lost-section strip, when the status flag has to share its row (_ship_losses)
 var dock_card_h := 0.0        # the pinned card's height, from hud.gd
 var comms_slot := Rect2()
 var blockers: Array[Rect2] = []
@@ -2142,6 +2143,7 @@ func _captain_hover() -> String:
 
 
 func _ship_losses(x: float, deck_y: float, ship_w: float, usable: float) -> void:
+	_flag_beside = Rect2()
 	var losses: PackedStringArray = ship.get("section_losses", PackedStringArray())
 	if losses.is_empty():
 		return
@@ -2160,6 +2162,14 @@ func _ship_losses(x: float, deck_y: float, ship_w: float, usable: float) -> void
 			break
 	if strip.position.y < px(8):
 		return
+	# Issue 4457: over a raised card the column can be full. Then this strip is only as wide as its words, and the status
+	# flag stands beside it (_status_strip) instead of being dropped.
+	if _raised_card().has_area() and not enemy_turn() and plain(str(ship.get("flags", ""))) != "" \
+			and strip.position.y - px(6) - _status_strip_h() < _left_column_end() + px(6):
+		strip.size.x = 0.0
+		for row in lrows:
+			strip.size.x = maxf(strip.size.x, ceilf(_width(row, f_body, 17)) + px(16))
+		_flag_beside = strip
 	_panel(strip, "card")
 	blockers.append(strip)
 	for i in lrows.size():
@@ -2171,6 +2181,10 @@ func _ship_losses(x: float, deck_y: float, ship_w: float, usable: float) -> void
 # shield generator disabled."); the whole sentence, with every disabled system, is the strip's tip.
 static func loss_head(loss: String) -> String:
 	return loss.get_slice(":", 0).trim_suffix(".")
+
+
+func _left_column_end() -> float:
+	return rail_r.end.y if rail_r.has_area() else turn_r.end.y
 
 
 func _status_strip_h() -> float:
@@ -2199,13 +2213,18 @@ func _status_strip(x: float, deck_y: float, w: float) -> void:
 				sr.position.y = minf(sr.position.y, b.position.y - sr.size.y - px(6))
 		if is_equal_approx(old_y, sr.position.y):
 			break
-	if sr.position.y < (rail_r.end.y + px(6) if rail_r.has_area() else turn_r.end.y + px(6)):
+	var beside := _flag_beside.has_area()
+	if beside:
+		var left := _flag_beside.end.x + px(6)
+		text_w = minf(_raised_card().end.x - left, px(420))
+		sr = Rect2(left, _flag_beside.position.y, text_w, _flag_beside.size.y)
+	elif sr.position.y < _left_column_end() + px(6):
 		return
 	for b in blockers:
 		if sr.intersects(b):
 			return
 	_panel(sr, "card")
-	_text(sr.position.x + px(10), sr.position.y + px(5), _trim(say, f_body, 17, text_w - px(20)), f_body, 17, TEXT2)
+	_text(sr.position.x + px(10), sr.position.y + px(6 if beside else 5), _trim(say, f_body, 17, text_w - px(20)), f_body, 17, TEXT2)
 	_hit(sr, "", null, tip)
 	blockers.append(sr)
 
