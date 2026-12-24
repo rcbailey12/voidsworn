@@ -3,7 +3,7 @@ extends SceneTree
 #  A. [miss, miss, hit] under a deep hit pause: the HP drop, the sound and the number land when the hitting shot arrives
 #     on the effect clock (the target's busy_until is that shot's planned impact), not at the first miss's time and not
 #     on the wall clock; the enemy's target is ringed and named while the volley plays, and the ring clears after.
-#     The round budget shortens the volley wait so the last hit is still in flight after release.
+#     The pace floor (issue 4456) still shortens the volley wait so the last hit is still in flight after release.
 #  B. [hit, hit, hit] where the second hit empties the shield: the shield break and "Shields down" fire once, on that
 #     hit, before the third hit lands (they used to wait for the whole volley).
 #  D. a lance volley under the same quarter-speed clock: the charge and the shot cue run on the effect clock, so the
@@ -171,9 +171,9 @@ func _run() -> void:
 		quit(1)
 		return
 
-	# A: [miss, miss, hit] at quarter-speed FX with the round budget fully applied.
+	# A: [miss, miss, hit] at quarter-speed FX and the fastest pace an unhurried volley may play (issue 4456).
 	var speed_before := b.speed
-	b.speed *= Battle._round_budget_k(Battle.BUDGET_FULL)
+	b.speed = Battle.ACTION_FLOOR
 	b.gfx._pause_depth = 0.25
 	b.gfx._pause_until = float(b.gfx.now) + 1000.0
 	var hp0 := float(b.disp[t]["hp"])
