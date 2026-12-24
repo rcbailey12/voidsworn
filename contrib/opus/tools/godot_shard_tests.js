@@ -11,7 +11,8 @@ const { trustTexts, runBlock, PLAN_COMMAND } = require('./workflow_patch_fixture
 
 const ROOT = path.resolve(__dirname, '../../..');
 const SCRIPT = path.join(ROOT, 'godot/tools/ci/run_checks.sh');
-const LIST = path.join(ROOT, 'godot/tools/ci/godot_checks.txt');
+const REGISTRY = path.join(ROOT, 'tools/ci/godot_registry.js');
+const { listText } = require(REGISTRY);
 const windows = process.platform === 'win32';
 const sh = windows ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'sh';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'godot-shard-1430-'));
@@ -27,10 +28,10 @@ function shell(args, env) {
 const planEnv = (shard, extra) => ({ ...process.env, SHARD: shard, GODOT_CHECKS_PLAN: '1', RUNNER_TEMP: tmp, ...extra });
 const plan = (shard, extra) => shell([SCRIPT], planEnv(shard, extra));
 
-const headless = fs.readFileSync(LIST, 'utf8').split(/\r?\n/).filter(l => l.startsWith('headless|'));
+const headless = listText(path.join(ROOT, 'godot')).split('\n').filter(l => l.startsWith('headless|'));
 const scriptOf = l => l.split('|')[1];
 const stepLines = headless.filter(l => l.split('|')[2].startsWith('step:')).map(scriptOf);
-assert.ok(headless.length > 50, 'godot_checks.txt has fewer headless lines than expected');
+assert.ok(headless.length > 50, 'the check list has fewer headless lines than expected');
 
 // The rollout switches from a literal matrix to the planner's matrix. Verify timing coverage either way.
 const wf = trustTexts().get('checks.yml');
@@ -126,7 +127,7 @@ if (!dynamic) {
   fs.mkdirSync(path.join(mergeFixture, 'tools/ci'), { recursive: true });
   fs.mkdirSync(path.join(mergeFixture, '.github/workflows'), { recursive: true });
   fs.writeFileSync(path.join(mergeFixture, '.github/workflows/checks.yml'), wf);
-  for (const name of ['docs_only.js', 'pr_checks.js', 'select_checks.js']) {
+  for (const name of ['docs_only.js', 'pr_checks.js', 'select_checks.js', 'godot_registry.js']) {
     fs.copyFileSync(path.join(ROOT, 'tools/ci', name), path.join(mergeFixture, 'tools/ci', name));
   }
   fs.mkdirSync(path.join(mergeFixture, 'contrib/opus/tools'), { recursive: true });
@@ -471,6 +472,8 @@ PATH=\${PATH#*:} exec sed "$@"
   for (const file of ['run_checks.sh', 'check_scratch.js', 'print_temp_dir.gd']) {
     fs.copyFileSync(path.join(path.dirname(SCRIPT), file), path.join(ci, file));
   }
+  fs.mkdirSync(path.join(fixture, 'tools/ci'), { recursive: true });
+  fs.copyFileSync(REGISTRY, path.join(fixture, 'tools/ci/godot_registry.js'));
   const userdirLine = headless.find(l => l.split('|')[2] === 'userdir');
   assert.ok(userdirLine, 'need an onboarding check row');
   const script = path.join(fixture, 'godot', scriptOf(userdirLine));

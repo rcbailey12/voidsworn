@@ -175,8 +175,17 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
 - godot/fx/test/check_destruction.bat and the stray puff guard pass: every spawned picture is recorded and sits on the hull
   (death_spawn_check.gd, PR 404).
 - Frame time on the bench is reported against the baseline. Costs are reported; a regression is the Board's call.
-- The standing checks pass, and any new script under godot/**/test/ has its line in godot/tools/ci/godot_checks.txt.
+- The standing checks pass. A new plain `*_check.gd` or `*_test.gd` under godot/**/test/ registers itself and needs no row
+  (R595). Add a row to godot/tools/ci/godot_checks.txt for setup, arguments, a gpu or retired check, any other file name,
+  or a check that godot/fx/test/approved_effects.json names. A helper script must not end in `_check` or `_test`.
+  Deleting a check that has a recorded time needs a `removed|<path>|-|-|<reason>` row.
+  `node tools/ci/godot_registry.js --list godot` prints the full list and names any problem.
   Never add or change a line in godot_check_times.txt; the Board refreshes it from measured runs (RULEBOOK 12.3).
+- Which Godot checks a pull request runs (R595): `godot/fx/`, `godot/render/`, `godot/world/` and `godot/scenes/battle/`
+  changes run all 8 shards. A `godot/ui/battle/` change runs 4 shards with every UI check and every battle scene check.
+  A change to only `tools/recipe/` or other tools the game never reads runs none. An A16 build input still runs the A16
+  death seam job.
+  Main runs everything on every code push.
 - The reduce-flashing variant keeps the same sizes with the softer rise and fall the table gives per row.
 - An approved look is live only when the game plays it with no switch set and battle.gd calls it (Ryan, Nov 21 2026:
   "make sure all of the damage, death, hit effects, etc are being appropriately brought in and used").

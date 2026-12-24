@@ -888,7 +888,7 @@ async function testSmokeDryRun() {
     'headless|rules/test/named_check.gd|-|-|named check',
     'headless|rules/test/slow_check.gd|-|-|slow named check',
     'headless|rules/test/unused_check.gd|-|-|unrelated check',
-  ].join('\n');
+  ];
   const profile = path.join(root, 'smoke-fake-home');
   const godot = path.join(profile, 'fake Godot.exe');
   write(godot, '');
@@ -898,12 +898,16 @@ async function testSmokeDryRun() {
     ['codex', 'rules', 'ceiling', true], ['deepseek', 'ui', 'fatal', true],
   ]) {
     const scriptError = area === 'rules';
+    // Issue 4408: one branch has the registry and no row for its new check. The others are older and have only the list.
+    const found = arm === 'codex' && area === 'ui' && deliver;
+    const rows = found ? manifest.filter(row => !row.includes('|ui/test/changed_check.gd|')) : manifest;
+    const registry = found ? { ci: { 'godot_registry.js': read(path.join(here, '../ci/godot_registry.js')) } } : {};
     const name = 'smoke-dry-' + arm + '-' + area + '-' + timeout;
     const remote = fixtureSource(name);
     write(path.join(remote, 'refs/heads/main'), fixtureCommit({
       'progress.txt': 'base\n',
-      tools: { pc: { 'named_selftest.js': 'unused stub body', 'unused_selftest.js': 'unused stub body' } },
-      godot: { tools: { ci: { 'godot_checks.txt': manifest, 'godot_check_times.txt': 'named_check 45\nslow_check 97\n' } },
+      tools: { pc: { 'named_selftest.js': 'unused stub body', 'unused_selftest.js': 'unused stub body' }, ...registry },
+      godot: { tools: { ci: { 'godot_checks.txt': rows.join('\n'), 'godot_check_times.txt': 'named_check 45\nslow_check 97\n' } },
         rules: { test: { 'named_check.gd': '', 'slow_check.gd': '', 'unused_check.gd': '' } } }
     }, base, '', remote) + '\n');
     const dry = await job(arm, name, {
@@ -928,6 +932,9 @@ async function testSmokeDryRun() {
     const checks = read(path.join(dry.out, 'checks.txt'));
     assert.match(checks, /ok the asset builder ran without script errors/);
     assert.match(checks, scriptError ? /FAIL \(exit 0\) rules\/test\/changed_check\.gd/ : /PASS (?:ui|rules)\/test\/changed_check\.gd/);
+    // The fixture list names rules/test/changed_check.gd, which this branch does not have. Smoke says so and runs on.
+    if (found) assert.match(checks, /WARNING: tools\/ci\/godot_registry\.js exit 1[^]*listed but missing[^]*rules\/test\/changed_check\.gd/);
+    else assert.doesNotMatch(checks, /godot_registry/);
     assert.match(dry.result, failed ? /local smoke FAIL/ : warned ? /local smoke WARNING/ : /local smoke PASS/);
     assert.match(checks, /outside the issue's Deliver to/, 'scope warnings stay visible');
     assert.match(checks, /PASS no em dashes/);

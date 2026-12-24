@@ -8,7 +8,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { classify } = require('./docs_only');
 const { assess, carriesOnPurpose } = require('./pr_checks');
 const { isLookBranch } = require('./pr_dedup');
-const { AREA_SHARD_COUNT, select, checksForShard, a16InputChanged, a16HashedInputChanged } = require('./select_checks');
+const { select, checksForShard, a16InputChanged, a16HashedInputChanged } = require('./select_checks');
 
 const PLAN_ROOT = path.resolve(__dirname, '../..');
 const FACTS = 'tools/pc/facts.json';
@@ -99,13 +99,12 @@ function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prH
     // An unreadable branch diff (branchPaths null) is unknown, not 'nothing changed': a stale record must fail (Artoo, PR 2993).
     require_fresh_a16: a16 && !main && (branchPaths === null || a16HashedInputChanged(branchPaths)),
     run_campaign_reads: game && !rules,
-    // The workflow passes GAME_MODE and the current matrix number to each isolated runner.
-    // Carry its peers too, so every runner partitions the same union from the prepared tree.
-    game_mode: !game ? 'none' : selection.gameMode === 'area' && selection.gameShards.length > 1
-      ? 'area:' + selection.gameShards.join(',') : selection.gameMode,
+    // The workflow passes GAME_MODE, the current matrix number and the count to each isolated runner.
+    // Carry the areas, so every runner splits the same union of checks from the prepared tree.
+    game_mode: !game ? 'none' : selection.gameMode === 'area' ? 'area:' + selection.gameAreas.join(',') : selection.gameMode,
     game_shards: JSON.stringify(game ? selection.gameShards : []),
     game_core_shard: game ? selection.gameCoreShard : 0,
-    game_shard_count: selection.gameMode === 'area' ? AREA_SHARD_COUNT : selection.gameShards.length,
+    game_shard_count: selection.gameShards.length,
     skip_rows: !eligible ? '' : (main || !ahead || forceFull
       ? select(paths).browserSkips : selection.skipRows).join(','),
   };
@@ -255,13 +254,14 @@ function verify(results, env, pin) {
   return ['Pinned main ' + plan.main_sha, ...lines, 'PASS'];
 }
 
-function balanceAreas(groups, seconds) {
+// One runner's worth of checks for each of count runners, from the union of the area groups.
+function balanceAreas(groups, seconds, count = groups.length) {
   // checksForShard rejects duplicate manifest names. Within this one tree each name
   // identifies exactly one (script, setup, args) row. run_checks.sh reads that row unchanged.
   const names = [...new Set(groups.flat())];
   const cost = name => seconds.get(name) ?? 10;
-  const loads = groups.map(() => 0);
-  const batches = groups.map(() => []);
+  const loads = Array(count).fill(0);
+  const batches = loads.map(() => []);
   // Stable ties follow area and manifest order. Start the longest checks first.
   for (const name of names.sort((a, b) => cost(b) - cost(a))) {
     const i = loads.indexOf(Math.min(...loads));
@@ -275,10 +275,9 @@ function balanceAreas(groups, seconds) {
 
 function gameChecks(mode, shard, count, dir) {
   if (mode === 'full') return [];
-  if (mode === 'area') return checksForShard(shard, dir);
-  if (!/^area:[1-9]\d*(?:,[1-9]\d*)+$/.test(mode)) throw new Error('Invalid Godot shard plan.');
+  if (!/^area:[1-9]\d*(?:,[1-9]\d*)*$/.test(mode)) throw new Error('Invalid Godot shard plan.');
   const areas = mode.slice(5).split(',').map(Number);
-  if (!areas.includes(shard) || areas.some((n, i) => n > count || (i && n <= areas[i - 1]))) {
+  if (shard > count || areas.some((n, i) => i && n <= areas[i - 1])) {
     throw new Error('Invalid Godot area selection.');
   }
   const seconds = new Map();
@@ -286,7 +285,7 @@ function gameChecks(mode, shard, count, dir) {
     const row = /^(\S+) (\d+)$/.exec(line);
     if (row) seconds.set(row[1], Number(row[2]));
   }
-  return balanceAreas(areas.map(i => checksForShard(i, dir)), seconds)[areas.indexOf(shard)];
+  return balanceAreas(areas.map(i => checksForShard(i, dir)), seconds, count)[shard - 1];
 }
 
 function runGame(env) {

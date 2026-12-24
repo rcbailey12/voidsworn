@@ -10,6 +10,7 @@ const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { execFileSync } = require('node:child_process');
 const { headlessRows, WIDE_READ_CHECKS } = require('./select_checks');
+const { listText } = require('./godot_registry');
 
 const ROOT = path.resolve(__dirname, '../..');
 const GODOT_DIR = path.join(ROOT, 'godot');
@@ -208,7 +209,6 @@ const TSCN_EXT_PATTERN = /\[ext_resource\b[^\]]*\bpath="([^"]+)"/g;
 const CLASS_NAME_PATTERN = /^\s*class_name\s+([A-Za-z_][A-Za-z0-9_]*)\b/m;
 const IDENT_PATTERN = /\b[A-Za-z_][A-Za-z0-9_]{3,}\b/g;
 const LITERAL_PATTERN = /(?:"((?:\\.|[^"\\\r\n]){3,80})"|'((?:\\.|[^'\\\r\n]){3,80})')/g;
-const UNREGISTERED_CHECK_PATTERN = /^godot\/.+\/test\/[^/]+_check\.gd$/;
 
 function normalizePath(p) {
   return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '');
@@ -231,10 +231,9 @@ function resolveRef(scriptRel, ref) {
   return joined;
 }
 
+// Explicit rows plus the checks found by name (issue 4408).
 function parseHeadlessChecks(godotDir = GODOT_DIR) {
-  const listPath = path.join(godotDir, 'tools/ci/godot_checks.txt');
-  const raw = fs.readFileSync(listPath, 'utf8');
-  return [...headlessRows(raw, true)].map(row => ({ ...row, repoPath: 'godot/' + row.script }));
+  return [...headlessRows(listText(godotDir), true)].map(row => ({ ...row, repoPath: 'godot/' + row.script }));
 }
 
 function parseCheckTimes(godotDir = GODOT_DIR) {
@@ -622,36 +621,14 @@ function selectLocalChecks({
   const scores = new Float64Array(N);
   const isDirect = new Uint8Array(N);
   const reasonsByIdx = Array.from({ length: N }, () => []);
-  const unregisteredDirect = [];
 
-  // 1. Direct tests (added or edited registered headless checks, plus newly created unregistered *_check.gd).
+  // 1. Direct tests: added or edited headless checks. A new *_check.gd or *_test.gd registers itself.
   for (const file of gameFiles) {
     const rec = idx.checkByPath.get(file);
     if (rec) {
       isDirect[rec.idx] = 1;
       scores[rec.idx] += 1000;
       reasonsByIdx[rec.idx].push('direct-test:' + file);
-    } else if (UNREGISTERED_CHECK_PATTERN.test(file)) {
-      const script = file.slice('godot/'.length);
-      if (fs.existsSync(path.join(godotDir, script))) {
-        unregisteredDirect.push({
-          rec: {
-            idx: -1,
-            name: path.posix.basename(script, '.gd'),
-            script,
-            path: file,
-            kind: 'headless',
-            setup: '-',
-            args: '-',
-            repoPath: file,
-            seconds: DEFAULT_CHECK_SEC,
-            unregistered: true,
-          },
-          direct: true,
-          score: 1000,
-          reasons: ['direct-test:' + file + ' (unregistered)'],
-        });
-      }
     }
   }
 
@@ -790,7 +767,7 @@ function selectLocalChecks({
   }
 
   // Rank candidates deterministically.
-  const candidates = [...unregisteredDirect];
+  const candidates = [];
   for (const rec of idx.checks) {
     if (scores[rec.idx] <= 0) continue;
     candidates.push({
@@ -837,7 +814,6 @@ function selectLocalChecks({
       kind: cand.rec.kind || 'headless',
       seconds: cand.rec.seconds,
       direct: cand.direct,
-      ...(cand.rec.unregistered ? { unregistered: true } : {}),
       score: cand.score,
       reasons: cand.reasons,
       reason,
@@ -878,7 +854,6 @@ function selectLocalChecks({
     args: rec.args,
     seconds: rec.seconds,
     direct,
-    ...(rec.unregistered ? { unregistered: true } : {}),
     score,
     reasons,
   }));
@@ -886,7 +861,6 @@ function selectLocalChecks({
   const estimatedWallSec = outSelected.length
     ? Math.ceil(Math.max(maxSingleSec, cpuSec / effJobs))
     : 0;
-  const selectedRegisteredCount = outSelected.filter(x => !x.unregistered).length;
 
   return {
     files: normFiles,
@@ -896,7 +870,7 @@ function selectLocalChecks({
     deferredRequired,
     totalRegistered: N,
     matchedCandidates: candidates.length,
-    skippedCount: N - selectedRegisteredCount,
+    skippedCount: N - outSelected.length,
     skippedCandidates: skipped.length,
     estimatedCpuSec: Math.round(cpuSec),
     estimatedWallSec,

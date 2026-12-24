@@ -4,9 +4,11 @@
 // Prints: (1) switches whose default is off, (2) godot files the game never reaches and files nothing names,
 // (3) sounds on disk that no cue plays, cues no code names, music vs manifest, (4) test scripts missing from the CI list
 // and game files the export filter cuts. --strict exits 1 only on hard errors (a listed sound file missing, a test
-// missing from godot_checks.txt, a game-reached file cut by export_presets.cfg); the rest is a report.
+// that is neither in godot_checks.txt nor a plain *_check.gd or *_test.gd, a game-reached file cut by export_presets.cfg);
+// the rest is a report.
 'use strict';
 const fs = require('fs'), path = require('path'), cp = require('child_process');
+const registry = require('../../../tools/ci/godot_registry');
 const args = process.argv.slice(2);
 const ROOT = path.resolve(args.find(a => !a.startsWith('--') && !/^\d+$/.test(a)) || '.');
 const STRICT = args.includes('--strict');
@@ -69,7 +71,9 @@ const reach = roots => {
 };
 const proj = read('project.godot');
 const game = reach([...proj.matchAll(/res:\/\/([^"]+)/g)].map(m => m[1]).filter(p => uni.has(p)));
-const ciRows = read('tools/ci/godot_checks.txt').split('\n').filter(l => l && !l.startsWith('#')).map(l => l.split('|'));
+const testFiles = gfiles.filter(f => isTest(f) && f.endsWith('.gd'));
+const ciList = registry.build({ text: read('tools/ci/godot_checks.txt'), files: testFiles });
+const ciRows = ciList.lines.map(l => l.split('|'));
 const extNamed = new Map();
 for (const f of all.filter(f => /\.(bat|ps1|cmd|sh|js|py|yml|yaml|json|txt)$/i.test(f) && !/^docs\/(archive|shots)\//.test(f))) {
   let t; try { const st = fs.statSync(path.join(ROOT, f)); if (st.size > 4e6) continue; t = fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\\\\?/g, '/'); } catch { continue; }
@@ -152,9 +156,7 @@ if (mMiss.length) { hard++; list(mMiss); }
 
 // ---------------------------------------------------------------- 4. CI list and export filter
 head('4. CI list and export');
-const listedTests = new Set(ciRows.map(r => r[1]));
-const testFiles = gfiles.filter(f => isTest(f) && f.endsWith('.gd'));
-const notListed = testFiles.filter(f => !listedTests.has(f));
+const notListed = ciList.missing;
 const byClass = {}; for (const r of ciRows) byClass[r[0]] = (byClass[r[0]] || 0) + 1;
 say(`   test scripts ${testFiles.length}, missing from godot_checks.txt ${notListed.length}; rows by class ${JSON.stringify(byClass)}`);
 if (notListed.length) { hard++; list(notListed); }

@@ -11,10 +11,11 @@ const { isDoc } = require('../../../tools/ci/docs_only');
 const { buildChecks, standingShards, selectionSkips } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
 const { BROWSER_ROWS, ROW_GROUPS, checksForShard } = require('../../../tools/ci/select_checks');
+const { listText } = require('../../../tools/ci/godot_registry');
 
 const root = path.resolve(__dirname, '../../..');
 const planFile = path.join(root, 'tools/ci/plan.js');
-const planFiles = ['plan.js', 'select_checks.js', 'docs_only.js', 'pr_checks.js', 'pr_dedup.js'].map(name => 'tools/ci/' + name);
+const planFiles = ['plan.js', 'select_checks.js', 'godot_registry.js', 'docs_only.js', 'pr_checks.js', 'pr_dedup.js'].map(name => 'tools/ci/' + name);
 const policyFiles = [...planFiles, 'tools/pc/facts.json',
   ...['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']
     .map(name => 'contrib/opus/tools/' + name + '.js')];
@@ -55,8 +56,16 @@ function samples() {
       skippedExcept('PC tool tests', 'PC Windows fixtures', 'ephemeral cleanup', 'GPU slots', 'CI fixtures', 'ship job tests', 'VFX bake tests')],
     ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true,
       skippedExcept('PC Windows fixtures', 'CI fixtures', 'ship export tests', 'ship job tests', 'naming lint'), true],
-    ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, skippedExcept('naming lint')],
-    ['kit', 'tools/blender/build_sheets/kit.py', 'full', allShards, 1, false,
+    ['audio', 'godot/audio/cues.json', 'area:4', '[1]', 1, false, skippedExcept('naming lint')],
+    ['portraits', 'godot/portraits/a.webp', 'area:5', '[1]', 1, true, skippedExcept('naming lint')],
+    ['campaign', 'godot/campaign/data/shop.json', 'area:3', '[1,2]', 1, true, skippedExcept('naming lint')],
+    ['theme', 'godot/ui/theme/tokens.gd', 'area:2', '[1,2,3]', 1, false, skippedExcept('GPU slots', 'naming lint')],
+    ['campaign screens', 'godot/ui/campaign/map_intel.gd', 'area:2,3', '[1,2,3]', 1, false, skippedExcept('GPU slots', 'naming lint')],
+    ['battle screens', 'godot/ui/battle/hud.gd', 'area:2,6', '[1,2,3,4]', 1, false, skippedExcept('GPU slots', 'naming lint')],
+    ['recipe', 'tools/recipe/check_export.py', 'none', '[]', 0, false,
+      skippedExcept('PC Windows fixtures', 'ship export tests', 'ship job tests')],
+    // Issue 4408: the A16 job alone covers a build input outside godot/.
+    ['kit', 'tools/blender/build_sheets/kit.py', 'none', '[]', 0, false,
       skippedExcept('CI fixtures', 'ship manifests', 'ship export tests', 'ship job tests'), true],
     ['death seam', 'godot/fx/test/death_seam_check.gd', 'full', allShards, 1, false,
       skippedExcept('GPU slots', 'ship export tests', 'naming lint'), true],
@@ -72,7 +81,7 @@ function samples() {
       run_standing: 'true', run_parity: String(rules), run_rules_safety: String(rules), run_game: String(game),
       run_a16: String(a16), require_fresh_a16: String(label === 'kit'),
       run_campaign_reads: String(game && !rules), game_mode: mode, game_shards: shards,
-      game_core_shard: String(core), game_shard_count: mode === 'area' ? '5' : '8', skip_rows: skip + ',' + browserRows,
+      game_core_shard: String(core), game_shard_count: String(mode.startsWith('area:') ? JSON.parse(shards).length : 8), skip_rows: skip + ',' + browserRows,
     }, label);
     console.log(`PASS ${label}: standing=${actual.run_standing} parity=${actual.run_parity} safety=${actual.run_rules_safety} ` +
       `game=${actual.run_game} a16=${actual.run_a16} reads=${actual.run_campaign_reads} shards=${shards} core=${core} skip_rows=${skip}`);
@@ -146,6 +155,7 @@ function toolPlans() {
     ['tools/blender/kits/ithar/stack.py', 'look_warnings_tests', 'build_manifest_tests'],
     ['contrib/opus/tools/gpu_test_fixture.js', 'gpu_slots_tests', 'setup_disk_tests'],
     ['contrib/opus/tools/ci_false_red_3050_tests.js', 'ci_false_red_3050_tests'],
+    ['tools/recipe/kit.py', 'ship_job_tests', 'look_warnings_tests'],
   ];
   for (const [file, ...required] of cases) {
     const p = plan([file, 'HANDOFF.md']);
@@ -197,8 +207,14 @@ function a16Inputs() {
   for (const file of [...files, dir + 'nested/new.glb.gz', 'godot/fx/fx_death.gd', 'godot/rules/data/tables.json',
     'godot/rules/data/faction_ids.json']) {
     assert.equal(runA16(file), true, file);
-    assert.equal(a16Plan(file).run_game, true, file);
+    // Issue 4408: a build input outside godot/ runs the A16 job on the prepared import, and no game shard.
+    const plan = a16Plan(file, { prepare: true });
+    assert.equal(plan.run_game, file.startsWith('godot/'), file);
+    assert.equal(plan.game_shards, file.startsWith('godot/') ? allShards : '[]', file);
+    assert.equal(plan.run_godot_prepare, true, file);
+    assert.equal(a16Plan(file, { main: true }).run_game, true, file + ' runs every game shard on main');
   }
+  assert.equal(a16Plan('tools/recipe/export7.py').run_campaign_reads, false, 'no game shard is there to run the reads');
   assert.equal(runA16('godot/fx_death.gd'), false, 'match exact paths and folders, not name prefixes');
   assert.equal(runA16('godot/fx_extra/ship.glb.gz'), false, 'a folder entry matches that folder only');
   assert.equal(runA16('godot/fx/fx_damage_plume.gd'), true, 'the shared plume material feeds the seam test (Artoo, PR 2820)');
@@ -478,8 +494,9 @@ async function realGit() {
     assert.equal(waits, 2);
     assert.equal(exact.outputs.main_sha, pin);
     assert.equal(exact.outputs.pr_head_sha, head);
-    assert.equal(exact.outputs.game_shards, '[4]', 'main-only code must not pollute branch selection');
-    assert.equal(exact.outputs.game_core_shard, 4);
+    assert.equal(exact.outputs.game_mode, 'area:4', 'main-only code must not pollute branch selection');
+    assert.equal(exact.outputs.game_shards, '[1]');
+    assert.equal(exact.outputs.game_core_shard, 1);
     assert.equal(exact.outputs.require_fresh_a16, false, 'a hashed input changed only on main');
     assert.equal(git('rev-list', '--count', `${head}..${pin}`), '47');
     const tree = git('merge-tree', '--write-tree', head, pin);
@@ -685,9 +702,8 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
 
 function areaUnions() {
   const dir = path.join(root, 'godot');
-  const list = name => fs.readFileSync(path.join(dir, 'tools/ci', name), 'utf8').split(/\r?\n/);
   const calls = new Map();
-  for (const line of list('godot_checks.txt')) {
+  for (const line of listText(dir).split('\n')) {
     const [kind, script, setup, args] = line.split('|');
     if (kind !== 'headless' || setup.startsWith('step:')) continue;
     const name = path.posix.basename(script, '.gd');
@@ -698,25 +714,34 @@ function areaUnions() {
     assert(calls.has(name), 'unknown check or separate workflow step: ' + name);
     return calls.get(name);
   };
-  const times = new Map(list('godot_check_times.txt').map(line => line.split(' ')));
+  const times = new Map(fs.readFileSync(path.join(dir, 'tools/ci/godot_check_times.txt'), 'utf8').split(/\r?\n/).map(line => line.split(' ')));
   const cost = name => Number(times.get(name) ?? 10);
   const music = ['godot/music/CREDITS.md', 'godot/music/README.md', 'godot/music/music_player.gd',
     'godot/music/stem_pairs.json', 'godot/music/test/music_check.gd', 'godot/music/tracks/title_hollow_sun_3525.ogg',
     'godot/ui/test/front_end_test.gd'];
   const map = ['godot/ui/campaign/map3d.gd'];
-  for (const [label, paths, areas, audited] of [
-    ['#4074', music, [2, 4], 18],
-    ['campaign map', map, [2, 3], 88],
-    ['four areas', [...music, ...map, 'godot/portraits/portrait.gd'], [2, 3, 4, 5], 0],
+  const hud = ['godot/ui/battle/hud.gd'];
+  for (const [label, paths, areas, runners, audited] of [
+    ['#4074', music, [2, 4], 3, 18],
+    ['campaign map', map, [2, 3], 3, 88],
+    ['theme', ['godot/ui/theme/tokens.gd'], [2], 3, 0],
+    ['campaign', ['godot/campaign/data/shop.json'], [3], 2, 0],
+    ['audio', ['godot/audio/cues.json'], [4], 1, 0],
+    ['portraits', ['godot/portraits/portrait.gd'], [5], 1, 0],
+    ['battle screens', hud, [2, 6], 4, 50],
+    ['four areas', [...music, ...map, 'godot/portraits/portrait.gd'], [2, 3, 4, 5], 3, 0],
+    ['five areas', [...music, ...map, ...hud, 'godot/portraits/portrait.gd'], [2, 3, 4, 5, 6], 4, 0],
   ]) {
     const plan = makePlan({ paths, prHead: 'b'.repeat(40) }).outputs;
-    assert.deepEqual(JSON.parse(plan.game_shards), areas);
-    assert.equal(plan.game_shard_count, 5);
-    assert.equal(plan.game_core_shard, areas[0]);
+    const shards = Array.from({ length: runners }, (_, i) => i + 1);
+    assert.equal(plan.game_mode, 'area:' + areas.join(','), label);
+    assert.deepEqual(JSON.parse(plan.game_shards), shards, label);
+    assert.equal(plan.game_shard_count, runners);
+    assert.equal(plan.game_core_shard, 1);
     assert.equal(plan.run_campaign_reads, !plan.run_parity);
     const oldBatches = areas.map(i => checksForShard(i, dir).map(invocation));
     const before = oldBatches.flat();
-    const batches = areas.map(i => gameChecks(plan.game_mode, i, plan.game_shard_count, dir));
+    const batches = shards.map(i => gameChecks(plan.game_mode, i, plan.game_shard_count, dir));
     const after = batches.flat().map(invocation);
     assert.deepEqual(after.sort(), [...new Set(before)].sort(), label + ' exact invocation coverage');
     // The audit measured 18 and 88. Later dependency coverage can add further overlaps.
@@ -727,12 +752,23 @@ function areaUnions() {
     }
     const loads = batches.map(batch => batch.reduce((sum, name) => sum + cost(name), 0));
     assert(Math.max(...loads) - Math.min(...loads) <= Math.max(...batches.flat().map(cost)), label);
+    // Three checks run at a time. The slowest runner must stay well inside the 600 s budget checks.yml gives a shard.
+    assert(Math.max(...loads) / 3 <= 480, label + ' overloads a runner: ' + loads);
+    if (label === 'battle screens') {
+      for (const line of listText(dir).split('\n')) {
+        const [kind, script, setup] = line.split('|');
+        if (kind !== 'headless' || setup.startsWith('step:') || !/^(?:ui\/battle|scenes\/battle\/test)\//.test(script)) continue;
+        assert(batches.flat().includes(path.posix.basename(script, '.gd')), 'a battle screen change must run ' + script);
+      }
+    }
     console.log('PASS ' + label + ': ' + before.length + ' calls -> ' + after.length + ' unique, ' +
       (before.length - after.length) + ' duplicates removed, loads ' + loads.join('/'));
   }
-  for (const mode of ['area:2,2', 'area:3,2', 'area:2,6', 'area:3,4', 'area:2,']) {
-    assert.throws(() => gameChecks(mode, 2, 5, dir), /Invalid Godot/);
+  for (const mode of ['area', 'area:', 'area:0', 'area:2,2', 'area:3,2', 'area:2,']) {
+    assert.throws(() => gameChecks(mode, 2, 3, dir), /Invalid Godot/, mode);
   }
+  assert.throws(() => gameChecks('area:2', 4, 3, dir), /Invalid Godot/, 'a runner past the count');
+  assert.throws(() => gameChecks('area:2,9', 1, 3, dir), /unknown Godot area/);
   const workflow = prepareTexts().get('checks.yml');
   assert.match(workflow, /Bot battle from a real campaign start[^\n]*\n +if: .*matrix.shard == fromJSON\(needs.changes.outputs.game_core_shard\)/);
   assert.match(workflow, /Campaign read checks [^\n]*\n +if: .*run_campaign_reads == 'true' && matrix.shard == fromJSON\(needs.changes.outputs.game_core_shard\)/);
@@ -741,7 +777,7 @@ function areaUnions() {
 function godotWiring() {
   const prefix = 'game/';
   for (const file of policyFiles) write('game-plan/' + file, fs.readFileSync(path.join(root, file)));
-  for (const file of ['tools/ci/campaign_checks.sh', 'tools/ci/prepare_godot.sh', 'tools/ci/import_shadow.js',
+  for (const file of ['tools/ci/campaign_checks.sh', 'tools/ci/prepare_godot.sh', 'tools/ci/import_shadow.js', 'tools/ci/godot_registry.js',
     'godot/tools/ci/run_checks.sh', 'godot/tools/ci/check_scratch.js',
     'godot/tools/ci/check_godot_log.sh']) write(prefix + file, fs.readFileSync(path.join(root, file)));
   const checks = ['fx/test/fx_fixture.gd', 'audio/test/audio_fixture.gd'];
@@ -764,11 +800,19 @@ function godotWiring() {
   const shellPath = p => windows ? p.replace(/\\/g, '/') : p;
   const bin = windows ? path.join(process.env.ProgramFiles, 'Git', 'bin') : '';
   const env = { PATH: bin ? bin + path.delimiter + process.env.PATH : process.env.PATH, RUNNER_TEMP: shellPath(tmp),
-    GODOT: shellPath(fakeGodot), GAME_MODE: 'area', GAME_SHARD: '4', GAME_SHARD_COUNT: '5' };
+    GODOT: shellPath(fakeGodot), GAME_MODE: 'area:4', GAME_SHARD: '1', GAME_SHARD_COUNT: '1' };
   const game = runPlan(['--game'], { cwd, env, script: path.join(tmp, 'game-plan/tools/ci/plan.js') }).log;
   assert.match(game, /list: PASS/);
   assert.match(game, /audio_fixture: PASS/);
   assert.doesNotMatch(game, /fx_fixture: PASS/);
+  // Issue 4408: trusted main picks the checks and the candidate runs them. Both must find a new test that has no row.
+  const added = path.join(tmp, prefix, 'godot/audio/test/new_sound_check.gd');
+  fs.writeFileSync(added, 'extends SceneTree\n');
+  const found = runPlan(['--game'], { cwd, env, script: path.join(tmp, 'game-plan/tools/ci/plan.js') }).log;
+  assert.match(found, /list: PASS \(3 test scripts: 3 headless/);
+  assert.match(found, /new_sound_check: PASS/);
+  assert.match(found, /audio_fixture: PASS/);
+  fs.unlinkSync(added);
   const tree = 'c'.repeat(40);
   const gameArgs = { cwd, env: { ...env, GODOT_CI_TREE: tree }, script: path.join(tmp, 'game-plan/tools/ci/plan.js') };
   assert.match(runPlan(['--game'], { ...gameArgs, status: 1 }).log, /missing Godot import for the planned tree/);

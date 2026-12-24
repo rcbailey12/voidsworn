@@ -1,7 +1,9 @@
 #!/bin/sh
-# Runs the headless Godot checks named in godot/tools/ci/godot_checks.txt (issue 359 part b). GitHub runs it; so can any
+# Runs the headless Godot checks (issue 359 part b): the rows of godot/tools/ci/godot_checks.txt plus every plain *_check.gd
+# and *_test.gd under godot/**/test/ (issue 4408; tools/ci/godot_registry.js makes the full list). GitHub runs it; so can any
 # Linux checkout with Godot 4.7.2:   GODOT=/path/to/godot sh godot/tools/ci/run_checks.sh [name ...]
-# First it proves the list is whole: every .gd file under godot/**/test/ is listed once, and every listed file exists.
+# First it proves the list is whole: every .gd file under godot/**/test/ is on it once, every listed file exists, and no
+# check with a recorded time has gone without a removed| row.
 # Then GODOT_SHARD_JOBS (default 3) headless checks run at a time, each with its own user dir, log and time limit. A check fails on a non-zero
 # exit, on the time limit, or on any SCRIPT ERROR line in its log. A reported skip also fails on refs/heads/main.
 # Prints results in list order and exits 1 on any failure.
@@ -191,7 +193,6 @@ if [ -n "${GODOT_CI_TREE:-}" ]; then
     exit 1
   fi
 fi
-LIST="$P/tools/ci/godot_checks.txt"
 BUDGET="${GODOT_CHECKS_BUDGET:-1080}"
 case "$BUDGET" in ""|0*|*[!0-9]*) echo "FAIL: GODOT_CHECKS_BUDGET must be a positive whole number of seconds."; exit 2 ;; esac
 JOBS="${GODOT_SHARD_JOBS:-3}"
@@ -222,6 +223,15 @@ trap 'code=$?; if [ "$code" -ne 0 ]; then
 elif ! CHECK_SHARD_SCRATCH="$T" scratch remove-shard; then
   echo "WARN: could not clean all passing Godot check scratch space at $SCRATCH."
 fi; exit "$code"' EXIT
+
+# The full check list, the same on every shard. Exit 1 means the list printed but has problems: step 1 reports them.
+LIST="$T/godot_checks.txt"
+(cd "$ROOT" && node --preserve-symlinks-main tools/ci/godot_registry.js --list godot) > "$LIST" 2> "$T/list_problems.txt"
+list_code=$?
+if [ "$list_code" -gt 1 ] || ! grep -q '^headless|' "$LIST"; then
+  cat "$T/list_problems.txt"
+  echo "FAIL: could not make the Godot check list (tools/ci/godot_registry.js); no Godot check ran here."; exit 1
+fi
 
 # 0. the shard plan: same on every shard. Lines: shard|class|script|setup|args|reason, in list order.
 # Issue 4360: add +40 s virtual base weight to Shard 1 when n > 1 to budget Shard 1's list-proof, bot_battle.gd,
@@ -264,31 +274,14 @@ elif [ $(( ${est:-0} * 100 )) -gt $(( BUDGET * 80 )) ]; then
 fi
 if [ "${GODOT_CHECKS_PLAN:-0}" = 1 ]; then cat "$T/plan.txt"; exit $?; fi
 
-# 1. the list is whole (shard 1 only: the list and the plan are the same on every shard)
+# 1. the list is whole (shard 1 only: the list and the plan are the same on every shard). The times file is checked too
+# (issue 3138): two branches that both change a check's time union-merge into two lines for one name.
 if [ "$si" -eq 1 ]; then
-grep -v '^#' "$LIST" | grep -v '^$' | cut -d'|' -f2 | sort > "$T/listed.txt"
-find . \( -path ./.godot -o -path ./gen \) -prune -o -path '*/test/*' -name '*.gd' -print | sed 's|^\./||' | sort > "$T/found.txt"
-dup=$(uniq -d "$T/listed.txt")
-miss=$(comm -13 "$T/listed.txt" "$T/found.txt")
-gone=$(comm -23 "$T/listed.txt" "$T/found.txt")
-bad=$(grep -v '^#' "$LIST" | grep -v '^$' | awk -F'|' 'NF != 5 || ($1 != "headless" && $1 != "gpu" && $1 != "retired") {print}')
-# The times file (issue 3138): written by contrib/opus/tools/check_times.js, one "name N" line per check. Two branches that
-# both change a check's time union-merge into two lines for one name, and the plan would quietly take the last one.
-tdup=; tbad=
-if [ -f "$TIMES" ]; then
-  tdup=$(grep -v '^#' "$TIMES" | grep -v '^$' | awk '{print $1}' | sort | uniq -d)
-  tbad=$(grep -v '^#' "$TIMES" | grep -v '^$' | awk 'NF != 2 || $2 !~ /^[0-9]+$/ {print}')
-fi
-if [ -n "$dup$miss$gone$bad$tdup$tbad" ]; then
-  [ -n "$miss" ] && echo "  list: FAIL, test scripts not in godot_checks.txt:" && echo "$miss" | sed 's/^/    /'
-  [ -n "$gone" ] && echo "  list: FAIL, listed but missing:" && echo "$gone" | sed 's/^/    /'
-  [ -n "$dup" ] && echo "  list: FAIL, listed twice:" && echo "$dup" | sed 's/^/    /'
-  [ -n "$bad" ] && echo "  list: FAIL, lines that are not class|script|setup|args|reason:" && echo "$bad" | sed 's/^/    /'
-  [ -n "$tdup" ] && echo "  list: FAIL, godot_check_times.txt names a check twice (keep one line; refresh with contrib/opus/tools/check_times.js):" && echo "$tdup" | sed 's/^/    /'
-  [ -n "$tbad" ] && echo "  list: FAIL, godot_check_times.txt lines that are not \"name N\":" && echo "$tbad" | sed 's/^/    /'
+if [ "$list_code" -ne 0 ]; then
+  cat "$T/list_problems.txt"
   F=$((F+1))
 else
-  echo "  list: PASS ($(wc -l < "$T/found.txt") test scripts: $(grep -c '^headless|' "$LIST") headless, $(grep -c '^gpu|' "$LIST") gpu, $(grep -c '^retired|' "$LIST") retired)"
+  echo "  list: PASS ($(grep -c '' "$LIST") test scripts: $(grep -c '^headless|' "$LIST") headless, $(grep -c '^gpu|' "$LIST") gpu, $(grep -c '^retired|' "$LIST") retired)"
 fi
 fi
 

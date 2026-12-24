@@ -3,12 +3,12 @@
 // tools/ci/plan.js uses this for the workflow plan. The direct CLI is also useful for replays and fixtures.
 // Usage: node tools/ci/select_checks.js <file with one changed path per line>
 //   prints rules=true|false, skip_rows=<comma list of run_all_checks.js rows> and one "why:" line per decision.
-//   Also prints run_game, game_mode=none|full|area, game_shards=<JSON array>, and game_core_shard=<first selected shard>.
-//   Run the seeded bot battle and the fallback campaign reads on game_core_shard, even if shard 1 was skipped.
+//   Also prints run_game, game_mode=none|full|area, game_areas=<JSON array of area groups>, game_shards=<JSON array of
+//   runners> and game_core_shard=<first runner>, which also runs the seeded bot battle and the fallback campaign reads.
 //   This standalone CLI uses the area plan only with GODOT_CHANGED_AREA_CHECKS=1. The live workflow plan (plan.js
 //   areaEnabled) is the other way round: area mode is on unless the variable is 0, false or full (case ignored), and a
 //   forced full run (main pushes, a hand dispatch without a base) is never area-scoped. Full mode keeps the timing-based shards.
-//   --group-checks <shard number> prints the named arguments for run_checks.sh with SHARD=1/1 in area mode.
+//   --group-checks <area number> prints the named checks of one area group (plan.js spreads the areas over the runners).
 //   --replay [main ref] prints a 30-PR replay from local main history, with the area flag forced on.
 // Self-test: node tools/ci/select_checks.js --self-test
 // plan.js requests the full selection for main code pushes, a hand dispatch without a base and a non-main base.
@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { isDoc } = require('./docs_only');
+const { listText } = require('./godot_registry');
 
 // Any of these runs every check, whatever else changed.
 const RUN_EVERYTHING = ['.github/', 'tools/ci/', 'contrib/opus/tools/run_all_checks.js'];
@@ -63,13 +64,15 @@ const a16HashedInputChanged = paths => paths.some(file => A16_HASHED_INPUTS.incl
 // Only waive the game for a proved tool-only PR. Unknown paths and mixed game diffs
 // keep their existing plan. Godot reads the layer recipes and uses the PC profile
 // helper in campaign tests. ci_plan_tests also checks the runner's fixture tools.
-const TOOL_DIRS = ['tools/pc/', 'tools/colab/', 'tools/blender/', 'contrib/opus/tools/'];
+// Issue 4408: the ship recipe scripts and the A16 build inputs in these folders reach the game only through a
+// committed model. run_a16 has its own job for the A16 inputs, so they need no game shard.
+const TOOL_DIRS = ['tools/pc/', 'tools/colab/', 'tools/blender/', 'tools/recipe/', 'contrib/opus/tools/'];
 // station_look_3986_check builds both paths from KIT outside res://. Route them to
 // its ships group even on a tool-only diff, before deciding whether to waive Godot.
 const STATION_INPUTS = ['tools/blender/kits/hegemony_station/debris.py', 'tools/blender/kits/hegemony_station/production_finish.py'];
 const GAME_TOOLS = ['tools/blender/vfx/weapon_layers/', 'tools/pc/godot_check_profile.js', ...STATION_INPUTS];
-const docsOrToolsOnly = list => list.every(p => isDoc(p) ||
-  (covers(TOOL_DIRS, p) && !covers(GAME_TOOLS, p) && !covers(A16_INPUTS, p)));
+const isToolOnly = p => covers(TOOL_DIRS, p) && !covers(GAME_TOOLS, p);
+const docsOrToolsOnly = list => list.every(p => isDoc(p) || isToolOnly(p));
 
 // Sources shared by the whole game, including campaign, round and career save owners.
 const GAME_CORE = [
@@ -84,21 +87,25 @@ const isCore = file => file.startsWith('godot/') && (
   /(?:^|[/_])save[sd]?(?:[_.-]|$)/i.test(file)
 );
 
-// Numbers are stable for CI, but only have these names in area mode. A path can select more than one area.
+// Area numbers, not runner numbers (AREA_RUNNERS below). A path can select more than one area.
 const GAME_GROUPS = [
   { shard: 1, name: 'battle/fx', inputs: ['godot/fx/', 'godot/render/', 'godot/world/', 'godot/scenes/battle/',
-    'godot/assets/ships/', 'godot/assets/luts/', 'godot/ui/battle/', 'godot/rules/', ...STATION_INPUTS] },
+    'godot/assets/ships/', 'godot/assets/luts/', 'godot/rules/', ...STATION_INPUTS] },
   { shard: 2, name: 'ui', inputs: ['godot/ui/', 'godot/main/', 'godot/scenes/campaign/'] },
   { shard: 3, name: 'campaign', inputs: ['godot/campaign/', 'godot/story/', 'godot/scenes/campaign/',
     'godot/ui/campaign/', 'godot/ui/career/'] },
   { shard: 4, name: 'audio', inputs: ['godot/audio/', 'godot/music/'] },
   { shard: 5, name: 'portraits', inputs: ['godot/portraits/'] },
+  // Issue 4408: the battle screens and the battle scene's own tests. Area 2 covers godot/ui/ too, so both run.
+  { shard: 6, name: 'battle screens', inputs: ['godot/ui/battle/', 'godot/scenes/battle/test/'] },
 ];
 const AREA_SHARDS = GAME_GROUPS.map(g => g.shard);
+// Runners for each area, by its recorded times. Areas that run together share the largest count, because their check
+// lists overlap: a battle screen change (2 and 6) takes 4 runners at about 900 s of checks each, 3 at a time.
+// Area 1 has no count: it is most of the list and always runs the full matrix.
+const AREA_RUNNERS = { 2: 3, 3: 2, 4: 1, 5: 1, 6: 4 };
 const FULL_GAME_SHARDS = [1, 2, 3, 4, 5, 6, 7, 8];
 const GODOT_DIR = path.join(__dirname, '../../godot');
-const checkList = dir => path.join(dir, 'tools/ci/godot_checks.txt');
-const CHECK_LIST = checkList(GODOT_DIR);
 const readGodotSource = (script, dir = GODOT_DIR) => fs.readFileSync(path.join(dir, script), 'utf8');
 
 // Cross-area coverage not explained by literal links in the test script.
@@ -112,7 +119,7 @@ const EXTRA_CHECKS = {
 };
 
 function gamePlan(list, enabled, balance = true) {
-  const full = why => ({ gameMode: 'full', gameShards: FULL_GAME_SHARDS, gameCoreShard: FULL_GAME_SHARDS[0], why: [why] });
+  const full = why => ({ gameMode: 'full', gameAreas: [], gameShards: FULL_GAME_SHARDS, gameCoreShard: FULL_GAME_SHARDS[0], why: [why] });
   if (!enabled) return full('changed-area Godot checks are off (the workflow plan turns them off for GODOT_CHANGED_AREA_CHECKS=0, ' +
     'false or full, or a forced full run; this standalone CLI needs GODOT_CHANGED_AREA_CHECKS=1)');
   if (!list.length) return full('no changed files found, so all Godot shards run');
@@ -126,15 +133,17 @@ function gamePlan(list, enabled, balance = true) {
     for (const group of groups) if (!hits.has(group.shard)) hits.set(group.shard, file);
   }
   if (!hits.size) return full('no game paths found, so no area plan is issued (the docs-only gate is separate)');
-  if (hits.size === AREA_SHARDS.length) return full('all five Godot areas changed, so all shards run');
+  if (hits.size === AREA_SHARDS.length) return full('all six Godot areas changed, so all shards run');
   // The battle/fx group selects about three quarters of the list (over 2,000 s by the recorded times), far past one area
   // job's 600 s budget, so it would run as one overloaded job (PR 2824, Dec 3 2026). Balance it over the full matrix.
   if (balance && hits.has(1)) return full(`${hits.get(1)} is a battle/fx input; that group is most of the list, so all shards run`);
-  const gameShards = AREA_SHARDS.filter(i => hits.has(i));
+  const gameAreas = AREA_SHARDS.filter(i => hits.has(i));
+  const runners = Math.max(...gameAreas.map(i => AREA_RUNNERS[i] ?? 1));
   return {
     gameMode: 'area',
-    gameShards,
-    gameCoreShard: gameShards[0],
+    gameAreas,
+    gameShards: Array.from({ length: runners }, (_, i) => i + 1),
+    gameCoreShard: 1,
     why: GAME_GROUPS.map(({ shard, name }) => hits.has(shard)
       ? `Godot ${name} group runs: ${hits.get(shard)} is one of its inputs`
       : `Godot ${name} group skipped: no changed path matches its inputs`),
@@ -178,7 +187,7 @@ function* headlessRows(list, includeReads = false) {
 
 function groupChecks(list, shard, readSource = readGodotSource) {
   const group = GAME_GROUPS.find(g => g.shard === shard);
-  if (!group) throw new Error(`unknown Godot shard: ${shard}`);
+  if (!group) throw new Error(`unknown Godot area: ${shard}`);
   const selected = [];
   for (const { name, script } of headlessRows(list)) {
     const groups = GAME_GROUPS.filter(g => covers(g.inputs, `godot/${script}`) || EXTRA_CHECKS[g.shard]?.includes(name));
@@ -189,21 +198,21 @@ function groupChecks(list, shard, readSource = readGodotSource) {
       selected.push(name);
     }
   }
-  if (!selected.length) throw new Error(`no named checks for Godot shard ${shard}`);
+  if (!selected.length) throw new Error(`no named checks for Godot area ${shard}`);
   return selected;
 }
 
 const checksForShard = (shard, dir = GODOT_DIR) =>
-  groupChecks(fs.readFileSync(checkList(dir), 'utf8'), shard, script => readGodotSource(script, dir));
+  groupChecks(listText(dir), shard, script => readGodotSource(script, dir));
 
 // Local runs target changed game areas. Keep the battle/fx group intact here:
 // spreading its work over hosted runners is a scheduling decision.
 function localGameChecks(paths, dir = GODOT_DIR) {
-  const game = paths.filter(file => file.startsWith('godot/') || covers(GAME_TOOLS, file) || covers(A16_INPUTS, file));
+  const game = paths.filter(file => file.startsWith('godot/') || covers(GAME_TOOLS, file));
   if (!game.length) return [];
   const plan = gamePlan(game, true, false);
-  const list = fs.readFileSync(checkList(dir), 'utf8');
-  const names = plan.gameMode === 'area' && new Set(plan.gameShards.flatMap(shard =>
+  const list = listText(dir);
+  const names = plan.gameMode === 'area' && new Set(plan.gameAreas.flatMap(shard =>
     groupChecks(list, shard, script => readGodotSource(script, dir))));
   // The manifest owns eligibility. Probes, stress runs and smoke checks have no naming convention.
   const includeReads = game.some(file => file.startsWith('godot/'));
@@ -238,7 +247,7 @@ function replay(ref, makePlan) {
       const { outputs } = makePlan({ paths: files, prHead: sha, prepare: true, area: true });
       if (!outputs.run_game || !outputs.run_godot_prepare || outputs.game_shards !== JSON.stringify(plan.gameShards) ||
           outputs.game_core_shard !== plan.gameCoreShard) throw new Error(`lost Godot coverage for PR #${pr}`);
-      const skip = GAME_GROUPS.filter(g => !plan.gameShards.includes(g.shard)).map(g => g.name);
+      const skip = GAME_GROUPS.filter(g => plan.gameMode === 'area' && !plan.gameAreas.includes(g.shard)).map(g => g.name);
       const reason = plan.gameMode === 'full' ? plan.why[0] : 'no changed path matches the skipped groups';
       rows.push(`| #${pr} | ${sha.slice(0, 9)} | ${skip.join(', ') || 'None'} | ${reason.replace(/\|/g, '\\|')} |`);
       if (rows.length === 30) break;
@@ -527,14 +536,19 @@ function selfTest() {
   }
   for (const row of ROW_GROUPS.flatMap(g => g.rows)) if (!skipReason(row)) { bad++; console.log(`FAIL: no reason for ${row}`); }
   if (skipReason('naming_lint_game.test') || skipReason('fast_selection_test')) { bad++; console.log('FAIL: a row outside the groups has a skip reason'); }
+  // Changed paths, the runners and (for an area plan) the area groups those runners share.
   const areaCases = [
     [['godot/fx/fx_weapons.gd'], FULL_GAME_SHARDS],
-    [['godot/ui/test/front_end_test.gd'], [2]],
-    [['godot/campaign/data/campaign_tables.json'], [3]],
-    [['godot/audio/a.wav', 'godot/music/b.ogg', 'docs/a.md'], [4]],
-    [['godot/portraits/a.webp'], [5]],
-    [['godot/ui/battle/hud.gd', 'godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], FULL_GAME_SHARDS],
-    [['godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], [2, 3, 4]],
+    [['godot/ui/test/front_end_test.gd'], [1, 2, 3], [2]],
+    [['godot/ui/theme/tokens.gd'], [1, 2, 3], [2]],
+    [['godot/campaign/data/campaign_tables.json'], [1, 2], [3]],
+    [['godot/audio/a.wav', 'godot/music/b.ogg', 'docs/a.md'], [1], [4]],
+    [['godot/portraits/a.webp'], [1], [5]],
+    [['godot/ui/battle/hud.gd'], [1, 2, 3, 4], [2, 6]],
+    [['godot/ui/battle/hud.gd', 'tools/recipe/kit.py'], FULL_GAME_SHARDS],
+    [['godot/ui/battle/hud.gd', 'godot/scenes/battle/test/hud_test.gd'], FULL_GAME_SHARDS],
+    [['godot/ui/battle/hud.gd', 'godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], [1, 2, 3, 4], [2, 3, 4, 6]],
+    [['godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], [1, 2, 3], [2, 3, 4]],
     [['godot/portraits/a.webp', 'godot/new_area/foo.gd'], FULL_GAME_SHARDS],
     [['godot/fx/a.gd', '.github/workflows/checks.yml'], FULL_GAME_SHARDS],
     [['godot/audio/a.wav', 'tools/ci/select_checks.js'], FULL_GAME_SHARDS],
@@ -544,17 +558,18 @@ function selfTest() {
     ...['godot/main/main.gd.uid', 'godot/campaign/round_save.gd', 'godot/campaign/test/saved/a.json',
       'godot/scenes/battle/save_quit_handoff.gd'].map(p => [[p], FULL_GAME_SHARDS]),
   ];
-  for (const [paths, want] of areaCases) {
+  for (const [paths, want, areas = []] of areaCases) {
     const off = select(paths);
     const on = select(paths, true);
-    const mode = want.length === FULL_GAME_SHARDS.length ? 'full' : 'area';
-    const skipped = GAME_GROUPS.filter(g => !want.includes(g.shard));
+    const mode = areas.length ? 'area' : 'full';
+    const skipped = GAME_GROUPS.filter(g => areas.length && !areas.includes(g.shard));
     if (off.gameMode !== 'full' || off.gameShards.join() !== FULL_GAME_SHARDS.join() || off.gameCoreShard !== 1 ||
-        on.gameMode !== mode || on.gameShards.join() !== want.join() || on.gameCoreShard !== want[0] ||
+        on.gameMode !== mode || on.gameShards.join() !== want.join() || on.gameCoreShard !== 1 ||
+        on.gameAreas.join() !== areas.join() ||
         off.rules !== on.rules || off.skipRows.join() !== on.skipRows.join() ||
         skipped.some(g => !on.why.some(line => line.startsWith(`Godot ${g.name} group skipped: `)))) {
       bad++;
-      console.log(`FAIL: ${JSON.stringify(paths)} gave game_mode=${on.gameMode} game_shards=${on.gameShards}, want ${mode} ${want}`);
+      console.log(`FAIL: ${JSON.stringify(paths)} gave game_mode=${on.gameMode} game_shards=${on.gameShards} areas=${on.gameAreas}, want ${mode} ${want} areas=${areas}`);
     }
   }
   // The existing changes job has a sparse checkout without the Godot list.
@@ -575,16 +590,16 @@ function selfTest() {
   ]);
   const readFixture = script => sources.get(script) ?? '';
   const audio = select(['godot/audio/sfx.gd'], true);
-  const audioRuns = audio.gameShards.flatMap(shard => groupChecks(fixture, shard, readFixture));
+  const audioRuns = audio.gameAreas.flatMap(shard => groupChecks(fixture, shard, readFixture));
   const wantAudio = ['sound', 'volley_voice_check', 'hit_timing_check', 'audio_read', 'audio_load', 'audio_bytes',
     'audio_preload_check', 'shared'];
-  if (audio.gameMode !== 'area' || audio.gameShards.join() !== '4' || audio.gameCoreShard !== 4 || audio.rules ||
+  if (audio.gameMode !== 'area' || audio.gameAreas.join() !== '4' || audio.gameShards.join() !== '1' || audio.gameCoreShard !== 1 || audio.rules ||
       audioRuns.join() !== wantAudio.join()) {
     bad++;
     console.log(`FAIL: audio-only fixture gave shards=${audio.gameShards}, core=${audio.gameCoreShard}, rules=${audio.rules}, named checks=${audioRuns}`);
   }
   // A checkout whose list holds no headless rows (the godot_shard_tests merge fixture) uses the fixture too (Board a5de94a2).
-  const real = fs.existsSync(CHECK_LIST) ? fs.readFileSync(CHECK_LIST, 'utf8') : '';
+  const real = fs.existsSync(path.join(GODOT_DIR, 'tools/ci/godot_checks.txt')) ? listText(GODOT_DIR) : '';
   const hasGodot = /^headless\|/m.test(real);
   const list = hasGodot ? real : fixture;
   const byGroup = AREA_SHARDS.map(shard => groupChecks(list, shard, hasGodot ? readGodotSource : readFixture));
@@ -602,7 +617,7 @@ function selfTest() {
 }
 
 // Export before the replay CLI loads the planner, which uses this module.
-module.exports = { AREA_SHARD_COUNT: AREA_SHARDS.length, select, checksForShard, localGameChecks, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
+module.exports = { select, checksForShard, localGameChecks, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
   RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS, headlessRows };
 
 if (require.main === module) {
@@ -619,6 +634,7 @@ if (require.main === module) {
       console.log(`skip_rows=${r.skipRows.join(',')}`);
       console.log(`run_game=${game}`);
       console.log(`game_mode=${game ? r.gameMode : 'none'}`);
+      console.log(`game_areas=${JSON.stringify(game ? r.gameAreas : [])}`);
       console.log(`game_shards=${JSON.stringify(game ? r.gameShards : [])}`);
       console.log(`game_core_shard=${game ? r.gameCoreShard : 0}`);
       for (const line of r.why) console.log('why: ' + line);
