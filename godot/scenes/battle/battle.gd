@@ -183,6 +183,10 @@ var hover_pick := {}       # "q,r" -> chosen facing index into reach_alt
 var threat_on := false
 var danger_on := true         # #271: the reach hatching on the board in your turn (how many enemies can reach each hex)
 var arcs_on := true
+# Issue 4407: the saved overlay switches and the Floating Combat Text choice (campaign_tips.gd OVERLAY_DEFAULTS), and
+# Cinematic view, which hides the lot for a look at the battle and is never saved.
+var _ov: Dictionary = Teaching.overlay_opts({})
+var _cinematic_mode := false
 var floats: Array = []
 var ended := false
 var fired_in_act := {}     # unit id -> weapons fired this activation (volley pace)
@@ -368,6 +372,8 @@ func _ready() -> void:
 	t_p = Time.get_ticks_usec()
 	hud = HUD.new()
 	add_child(hud)
+	board.grid_layer_changed.connect(_set_overlay.bind("ov_grid"))   # Z brought a hidden grid back
+	_apply_overlays()
 	rp["hud"] = Time.get_ticks_usec() - t_p
 	hud.action.connect(_on_action)
 	hud.weapon_hover.connect(_on_weapon_hover)   # issue 3999: a look, never an action (no click sound, nothing changes)
@@ -4156,7 +4162,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if views.has(e["unit"]):
 					for sv in views.values():
 						sv.set_selected(false)
-					views[e["unit"]].set_selected(true, Board.LS.col("select_enemy"))
+					views[e["unit"]].set_selected(not _cinematic_mode, Board.LS.col("select_enemy"))
 					_sync_target_silhouette()
 					_follow_enemy_activation(e["unit"])
 				await wait(float(PACE["aiGap"]))
@@ -4434,7 +4440,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			_log("%s: %s." % [_name(e["unit"]), str(O.get("n", e["order"]))], _who(e["unit"]))
 			if e["order"] == "brace":
 				sfx.play("brace_lock", {"pos": _pos(e["unit"])})
-				_float(e["unit"], "Braced", Color("#9fd4ff"), -24)
+				_rules_float(e["unit"], "Braced", "#9fd4ff", -24)
 			await wait(200.0)
 		"ram":
 			await _play_move(e["unit"], e["path"], true, str(e["target"]))
@@ -5439,7 +5445,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		parts.append("%d shot down by point defense" % int(e["pd"]))
 	if hits.is_empty():
 		parts.append("all shots miss")
-		_float(t_id, "Near miss" if e.get("burst", false) else "Miss", Color("#9a9384"))   # issue 3111: a torpedo burst follows
+		_rules_float(t_id, "Near miss" if e.get("burst", false) else "Miss", "#9a9384", 0.0)   # issue 3111: a torpedo burst follows
 	else:
 		if sh_sum > 0:
 			parts.append("%d to %s shields" % [int(sh_sum), QUAD_NAME[int(e["quad"])]])
@@ -5635,7 +5641,11 @@ func _land_hit(t_id, h: Dictionary, k: int, land: Dictionary) -> void:
 # quiet (issue 4032, Ryan's pick 2B): a plain running total settles just above the ship and holds still (full contrast,
 # RULEBOOK 9.4); a turning point (Shields down, Critical) still rises.
 func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
-	if f is Dictionary and is_instance_valid((f as Dictionary)["lbl"]) and not ((f as Dictionary)["lbl"] as Node).is_queued_for_deletion():
+	var live: bool = f is Dictionary and is_instance_valid((f as Dictionary)["lbl"]) and not ((f as Dictionary)["lbl"] as Node).is_queued_for_deletion()
+	text = float_words(_ov.float_text_mode, text)
+	if text == "":
+		return f if live else null
+	if live:
 		var lbl: Label = f["lbl"]
 		hud.style_float(lbl, text, col, _side(id) == "player")
 		f["end"] = maxf(float(f.get("end", 1.6)), float(f["t"]) + 1.2)
@@ -5734,7 +5744,7 @@ func _aim_off(land: Dictionary) -> void:
 	var t_id = aim["t"]
 	aim = {}
 	if views.has(t_id):
-		views[t_id].set_selected(str(t_id) == sel and api != null and api.phase == "player", EMBER_3D)
+		views[t_id].set_selected(str(t_id) == sel and not _cinematic_mode and api != null and api.phase == "player", EMBER_3D)
 	_sync_target_silhouette()
 
 
@@ -6869,6 +6879,7 @@ func _continue_label(outcome: String) -> String:
 
 
 func _end_flow() -> void:
+	_set_cinematic(false)   # issue 4407: the result needs its card
 	ended = true
 	_clear_comms()
 	inspect = ""
@@ -7403,6 +7414,11 @@ func _clear_overlay() -> void:
 func _overlay() -> void:
 	if quitting or board == null or not is_instance_valid(board):
 		return
+	if _cinematic_mode:
+		_clear_overlay()
+		board.set_reach({})
+		if board.has_method("set_danger"): board.set_danger({})
+		return
 	if _threat_wanted() and _threat_idle() and not _threat_busy:
 		# Start after this UI pass, so its own rule reads do not immediately join the worker.
 		_threat_request.call_deferred()
@@ -7571,7 +7587,7 @@ func _overlay() -> void:
 
 
 func _active_target_silhouette_id() -> String:
-	if quitting or retiring or ended or warming or api == null or views.is_empty():
+	if quitting or retiring or ended or warming or _cinematic_mode or api == null or views.is_empty():
 		return ""
 	var candidates: Array[String] = []
 	if not _fire_aim.is_empty():
@@ -7988,8 +8004,13 @@ static func ghost_exposure(ghost_keys: Array, own_keys: Array, attackers: Dictio
 	return {"now": ids.size(), "was": was.size(), "ids": ids.keys(), "raw": raw}
 
 
+# Issue 4407: in plain words, how many enemies could fire on the ship there next turn.
 static func exposure_text(now: int, was: int) -> String:
-	return "%d → %d BEAR" % [was, now] if was != now else "%d BEAR" % now
+	if now == 0:
+		return "Safe"
+	if was != now:
+		return "%d → %d enemies can fire" % [was, now]
+	return "1 enemy can fire" if now == 1 else "%d enemies can fire" % now
 
 
 # One enemy's worst volley next turn: every gun the threat map counts (not flak, offline and reload at most 1), every shot,
@@ -8053,7 +8074,7 @@ static func movement_chips(rules, ru, st, exposure: Dictionary) -> PackedStringA
 	var well = rules.B.get("well")
 	if well != null and not rules.jt(ru.get("isSq")) and rules.hdist(projected, well) <= rules.WELL_RIM:
 		chips.append("DEAD STAR -%d" % rules.WELL_DMG)
-	if exposure.lethal: chips.append("%d BEAR" % exposure.now)
+	if exposure.lethal: chips.append(exposure_text(exposure.now, exposure.now))
 	var limit := 3 if exposure.lethal else 2
 	for w in projected.weapons:
 		var rake := roundi(100.0 * rules.rakeBonus(projected, w))
@@ -8065,7 +8086,9 @@ static func movement_chips(rules, ru, st, exposure: Dictionary) -> PackedStringA
 	var evade := roundi(rules.motionHit(projected))
 	if evade < 0 and chips.size() < limit: chips.append("EVASIVE %d%%" % evade)
 	if not exposure.lethal and chips.size() < limit and (exposure.now > 0 or exposure.was > 0):
-		chips.append(exposure_text(exposure.now, exposure.was))
+		# "Safe" is about enemy guns, so a spot on the dead star's rim never says it beside the pull's own damage.
+		var rim := not chips.is_empty() and chips[0].begins_with("DEAD STAR")
+		chips.append("No enemy can fire" if rim and exposure.now == 0 else exposure_text(exposure.now, exposure.was))
 	return chips
 
 
@@ -8470,8 +8493,8 @@ func _exit_targeting_mode() -> void:
 
 
 func _can_rmb_cancel() -> bool:
-	return _sync_input_state() != InputState.IDLE or _pinned_uid != "" or _hud_is_target_pinned() \
-		or armed >= 0 or inspect != "" or cmd_armed_t > -8.0
+	return not _cinematic_mode and (_sync_input_state() != InputState.IDLE or _pinned_uid != "" or _hud_is_target_pinned() \
+		or armed >= 0 or inspect != "" or cmd_armed_t > -8.0)
 
 
 func _clear_board_hover() -> void:
@@ -8624,6 +8647,10 @@ func _on_key_event(e: InputEventKey) -> void:
 		return
 	if hud.get("endcard") != null:
 		return
+	if k == KEY_ESCAPE and _cinematic_mode:
+		sfx.play("ui_cancel")
+		_set_cinematic(false)
+		return
 	if k == KEY_ESCAPE:
 		if hud.get("log_open") == true and hud.get("_log_follow_folded") != true:
 			sfx.play("ui_cancel")
@@ -8751,6 +8778,9 @@ func _on_battle_action(action: StringName) -> void:
 		return
 	if is_instance_valid(hud.get("menu")) or is_instance_valid(hud.get("key_bindings_drawer")) or hud.get("endcard") != null or is_instance_valid(hud.get("ask_panel")):
 		return
+	if action == &"vs_cinematic_mode":
+		_set_cinematic(not _cinematic_mode)
+		return
 	if action in [&"vs_confirm", &"vs_end_ship"] and (busy or api.phase == "enemy"):
 		# B2: Confirm or End ship hurries the rest of the enemy's turn (presentation only)
 		skip = true
@@ -8758,6 +8788,9 @@ func _on_battle_action(action: StringName) -> void:
 		speed = minf(speed, float(PACE["skip"]))
 		if gfx != null and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
+		return
+	if _cinematic_mode and not str(action).begins_with("vs_cam_"):
+		_cinematic_note()   # no order is given with the board's marks and the deck out of sight
 		return
 	if action == &"vs_confirm" and (wing_sel != "" or mode not in ["", "ram"]):
 		return   # a targeting prompt cannot queue the underlying plan
@@ -9240,6 +9273,9 @@ func _hull_half_axis(sv: ShipView) -> Vector3:
 
 func _on_hover(p: Vector2) -> void:
 	if _rules_halt_shown: return
+	if ended or _cinematic_mode:   # issue 4407: nothing on the board answers the pointer over a result or in Cinematic view
+		_clear_board_hover()
+		return
 	# issue 1433: a pointer handler never waits on a worker (see the rules client above)
 	_ptr_depth += 1
 	_ptr_pos = p
@@ -9286,7 +9322,7 @@ func _on_hover(p: Vector2) -> void:
 # Pointer motion, a keyboard change of order and a worker publication all use the same readout.
 # Ram and board keep their damage / odds forecasts alongside the short order verb.
 func _sync_ship_hover(uid: String, point: Vector2, over_card := false, refresh := true) -> void:
-	if over_card:
+	if over_card or ended or _cinematic_mode:
 		_hud_clear_hover_ship()
 		hud.show_tip("", Vector2.ZERO)
 		return
@@ -9304,6 +9340,9 @@ func _sync_ship_hover(uid: String, point: Vector2, over_card := false, refresh :
 
 func _on_click() -> void:
 	if _rules_halt_shown: return
+	if _cinematic_mode:
+		_cinematic_note()
+		return
 	if hud.ask_panel != null and is_instance_valid(hud.ask_panel):
 		return   # issue 529: a tree prompt is open; answer it first
 	if _threat_busy and not busy and not warming and not ended and not retiring and api != null and api.phase == "player" \
@@ -10152,6 +10191,9 @@ func _tip() -> String:
 		var rl := _relay_line(hover.x, hover.y)
 		if rl != "":
 			t += "\n" + rl
+		var entry := _entry_tip(hk)
+		if entry != "":
+			t += "\n" + entry
 		# Issue 3999 (R177): the keys as verbs, the click's real effect first (a first click plans, the second commits).
 		var turn_pair := "%s/%s" % [KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")]
 		t += "\n[color=#7c8674]%s[/color]" % ("%s: Confirm · %s: Face · Esc: Clear" % [KeyBindings.confirm_keys(), turn_pair] if hk == plan_k else "Click: Move · %s: Face" % turn_pair)
@@ -10163,8 +10205,12 @@ func _tip() -> String:
 	return rest
 
 
-# a hex off the move range: its objective zone, its terrain, or why the selected ship cannot enter it
+# a hex off the move range: who enters there, then its objective zone, its terrain, or why the selected ship cannot enter it
 func _hex_tip(hk: String, s: Dictionary) -> String:
+	return "\n".join([_entry_tip(hk), _ground_tip(hk, s)]).strip_edges()
+
+
+func _ground_tip(hk: String, s: Dictionary) -> String:
 	if board.zone_of.has(hk):
 		var zi := {"exit": ["Exit", "A ship that ends its move here jumps clear of the battle."], "texit": ["Transport exit", "An enemy transport that reaches this edge gets through."],
 			"guard": ["Station perimeter", "Every enemy ship this close to the station at the start of a round knocks out 1 integrity."]}.get(board.zone_of[hk], ["", ""])
@@ -10233,6 +10279,8 @@ func _legend() -> void:
 			rows.append(zi)
 	if _relay_hex() != null:
 		rows.append(["Relay (gold hex)", RELAY_COL, RELAY_RULE])   # Council item 23 (issue 1403)
+	for edge: Array in _entry_edges():
+		rows.append([edge[1], Color(edge[2], 1.0).to_html(false), edge[3]])
 	var blockers := {}
 	for k in TI.keys():
 		if not present.has(k):
@@ -10721,6 +10769,7 @@ func _finish_skill_pick(skipped: bool) -> void:
 func _sync_ask() -> void:
 	var a = V.get("ask")
 	if a is Dictionary and not ended:
+		_set_cinematic(false)   # issue 4407: a question to answer brings the deck back
 		hud.show_ask(a)
 	elif hud.ask_panel != null:
 		hud.hide_ask()
@@ -10785,14 +10834,18 @@ func _check_round_write(wait := false) -> void:
 # has, its own view aids, the settings it cannot change mid-fight and the battle's key list.
 func pause_context() -> Dictionary:
 	var view: Array = [
-		["switch", "Threat map", "battle_threat", func() -> bool: return threat_on, _apply_opt.bind("threat")],
-		["switch", "Reach hatching", "battle_danger", func() -> bool: return danger_on, _apply_opt.bind("danger")],
-		["switch", "Firing arcs", "battle_arcs", func() -> bool: return arcs_on, _apply_opt.bind("arcs")],
-		["switch", "Top-down view", "battle_top", func() -> bool: return cam != null and "topdown" in cam and bool(cam.topdown), func() -> void: cam.toggle_top()],
+		["switch", "Threat Map", "battle_threat", func() -> bool: return threat_on, _apply_opt.bind("threat")],
+		["switch", "Reach Hatching", "battle_danger", func() -> bool: return danger_on, _apply_opt.bind("danger")],
+		["switch", "Firing Arcs", "battle_arcs", func() -> bool: return arcs_on, _apply_opt.bind("arcs")],
 	]
-	if board != null and BL.current() == "cine":
-		view.append(["switch", "Tactical grid", "battle_grid", func() -> bool: return BL.tactical, func() -> void: board.toggle_tactical_grid()])
-	view.append(["switch", "Floating battle log", "battle_log", func() -> bool: return hud.log_enabled, _flip_log])
+	# Issue 4407: what the battle may draw over the board, one saved switch each.
+	for row in [["Ship Rings", "ov_ship_rings"], ["Zone Outlines", "ov_zones"], ["Terrain Borders", "ov_terrain"], ["Tactical Grid", "ov_grid"], ["Ship Plates", "ov_plates"]]:
+		var key: String = row[1]
+		view.append(["switch", row[0], key, func() -> bool: return _ov[key], func() -> void: _set_overlay(not _ov[key], key)])
+	view.append(["cycle", "Floating Combat Text", "float_text_mode", [["compact", "Compact"], ["numbers", "Numbers"], ["off", "Off"]],
+		func() -> String: return _ov.float_text_mode, _set_overlay.bind("float_text_mode")])
+	view.append(["switch", "Top-Down View", "battle_top", func() -> bool: return cam != null and "topdown" in cam and bool(cam.topdown), func() -> void: cam.toggle_top()])
+	view.append(["switch", "Floating Battle Log", "battle_log", func() -> bool: return hud.log_enabled, _flip_log])
 	return {
 		"pause": true,
 		"exits": _pause_exits(),
@@ -10987,14 +11040,33 @@ func _apply_opt(k: String) -> void:
 # they land; asked again whenever the rules move on (the arrival hex follows that side's fleet, as the rules pick it)
 var _arrival_ver := -1
 var _pursuit := {}
+# Issue 4407: the same edges by hex key, for the Terrain key's rows and the hover tip's words
+var _arrival_keys := {}
+var _arrival_side := "enemy"
+var _arrival_round := 0
+var _pursuit_keys := {}
+var _pursuit_round := 0
+
+
+func _entry_state() -> Array:
+	return [_arrival_keys.is_empty(), _arrival_side, _arrival_round, _pursuit_keys.is_empty(), _pursuit_round]
 
 
 func _sync_arrival() -> void:
+	var was := _entry_state()
+	_read_arrival()
+	if was != _entry_state() and V.has("terrain") and hud.has_method("set_legend"):
+		_legend()   # the edge came, went or changed its round: the key says so at once
+
+
+func _read_arrival() -> void:
 	if board == null or not board.has_method("set_arrival"):
 		return
 	if ended or showcase or not api.has_method("arrival_strip"):
 		board.set_arrival({})
 		_pursuit.clear()
+		_arrival_keys = {}
+		_pursuit_keys = {}
 		if board.has_method("set_pursuit"): board.set_pursuit({})
 		return
 	if _arrival_ver == int(api.version):
@@ -11004,12 +11076,37 @@ func _sync_arrival() -> void:
 	var keys := {}
 	for h in a.get("hexes", []):
 		keys[board.key(int(h["q"]), int(h["r"]))] = true
-	board.set_arrival(keys, str(a.get("side", "enemy")))
+	_arrival_keys = keys
+	_arrival_side = str(a.get("side", "enemy"))
+	_arrival_round = int(a.get("round", 0))
+	board.set_arrival(keys, _arrival_side)
 	_pursuit = a.get("pursuit", {})
 	var rear := {}
 	for h in _pursuit.get("hexes", []):
 		rear[board.key(int(h.q), int(h.r))] = true
+	_pursuit_keys = rear
+	_pursuit_round = int(_pursuit.get("round", 0))
 	if board.has_method("set_pursuit"): board.set_pursuit(rear)
+
+
+# The entry edges on this board: [hex keys, name, swatch, what happens there].
+func _entry_edges() -> Array:
+	var out: Array = []
+	if not _arrival_keys.is_empty():
+		var foe := _arrival_side == "enemy"
+		out.append([_arrival_keys, "Enemy reinforcements" if foe else "Allied reinforcements",
+			Board.LS.ROLE["edge_arrive_enemy" if foe else "edge_arrive_ally"], "%s ships enter at this edge in round %d." % ["Enemy" if foe else "Allied", _arrival_round]])
+	if not _pursuit_keys.is_empty():
+		out.append([_pursuit_keys, "Pursuit entry", Board.LS.ROLE["edge_arrive_enemy"], "Enemy pursuers enter at this edge in round %d." % _pursuit_round])
+	return out
+
+
+func _entry_tip(hk: String) -> String:
+	var lines := PackedStringArray()
+	for edge: Array in _entry_edges():
+		if edge[0].has(hk):
+			lines.append("[b]%s[/b]\n%s" % [edge[1], edge[3]])
+	return "\n".join(lines)
 
 
 func _refresh_ui() -> void:
@@ -11082,7 +11179,7 @@ func _refresh_ui() -> void:
 		var sv = views[id]
 		# the ship that is up: the Hollow Sun's ember (issue 271, R191 retires lime). An enemy volley's target is marked
 		# by its hex highlight and brackets, never a ring (issue 3370 run 4; issue 1211 kept only the record).
-		sv.set_selected(id == sel, EMBER_3D)
+		sv.set_selected(id == sel and not _cinematic_mode, EMBER_3D)
 	_sync_target_silhouette()
 	_sync_input_state()
 	if _move_hover_locked() and hover.x != 99999 and _unit_at(hover.x, hover.y).is_empty() and is_instance_valid(board):
@@ -11307,33 +11404,35 @@ func _card_info() -> Dictionary:
 	elif bool(u.get("undo", false)):
 		btns.append({"text": "Undo move (%s)" % k_undo, "act": "undo", "on": true,
 			"tip": "Take back the last move or turn. Allowed until the ship fires, rams or uses an ability."})
-	# Issue 3999: the consequence cue beside Confirm, only when the plan fires (an aim, or Burn and fire).
-	var cue := ""
+	# Issues 3999 and 4407: what firing costs, on Confirm's hover, only when the plan fires (an aim, or Burn and fire).
+	var consequence := ""
 	if mode == "" and wing_sel == "" and not nothing and not ending and not braced and ((target != "" and atk != null) or not aims.is_empty()):
-		cue = _plan_cue(ru, float(atk["st"].cost) if atk != null else (float(plan.get("cost", 0)) if plan != null else 0.0))
+		consequence = _fire_consequence(ru, float(atk["st"].cost) if atk != null else (float(plan.get("cost", 0)) if plan != null else 0.0))
 	var armed_info := {}
 	if armed >= 0 and armed < u["weapons"].size() and id == sel and mode == "" and wing_sel == "" and not (braced or nothing or ending):
 		armed_info = {"name": str(u["weapons"][armed]["name"]), "i": armed}
 	return {"name": str(u["name"]), "cls": _class_label(u["cls"]), "flag": u["flagship"], "tag": "ACTING" if u["active"] else "UP",
 		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "planned": planned, "buttons": btns, "aim": target != "" and plan == null,
-		"cue": cue, "armed": armed_info}
+		"consequence": consequence, "armed": armed_info}
 
 
-# Issue 3999: the cue beside Confirm when a plan fires. A shot cannot be taken back (RULEBOOK 9.17), and it ends a ship's
+# Issue 3999: what a plan that fires costs. A shot cannot be taken back (RULEBOOK 9.17), and it ends a ship's
 # movement for the activation, turns in place included, except a Glasswright's, which keeps half the movement it has left
 # (all of it under Vell's surge) when that is at least 1 (R396; rules postMp).
-func _plan_cue(ru, cost: float) -> String:
+func _fire_consequence(ru, cost: float) -> String:
 	if ru == null:
 		return ""
 	var keeps := false
 	if _R().canFade(ru) and not bool(_z0(ru.get("isSq"))):
 		var left := maxf(0.0, float(_z0(ru.get("mp"))) - cost)
 		keeps = (left if _R().treeFullFade(ru) else floorf(left * 0.5)) >= 1.0
-	return plan_cue(keeps)
+	return "Firing can't be undone." if keeps else "Firing ends this ship's movement and can't be undone."
 
 
-static func plan_cue(keeps_move: bool) -> String:
-	return "Can't undo fire" if keeps_move else "Ends movement · Can't undo fire"
+# Issue 4407: the deck prints no cue beside Confirm any more; Confirm's hover says it (_fire_consequence). The name stays
+# for the checks that lay a deck out with it.
+static func plan_cue(_keeps_move: bool) -> String:
+	return ""
 
 
 # F1: the play log goes three places: the battle result (campaign_host hands results to the campaign), the campaign's
@@ -12280,6 +12379,11 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 	_mark_camera(vs)
 	var cutting := not cine_saved.is_empty()
 	var kill_cut := cutting and not _cut_plate_target.is_empty()
+	# Issue 4407: no plate and no bracket over a fight that is over (the last kill's own cut-in keeps its two), nor in
+	# Cinematic view.
+	if _cinematic_mode or (ended and not kill_cut):
+		hud.plates_root.visible = false
+		return
 	var screen := Rect2(Vector2.ZERO, vs)
 	var screen_pad := screen.grow(50.0)
 	var hover_id := ""
@@ -12488,9 +12592,9 @@ func _on_weapon_hover(wi: int) -> void:
 # corner brackets. Nothing shows in a cut-in, a bot run or after the battle.
 func _wave_marks(vs: Vector2) -> void:
 	var m := {}
-	if not cine_saved.is_empty() or ended or bot:
+	if not cine_saved.is_empty() or ended or bot or _cinematic_mode:
 		if is_instance_valid(_sync_line): _sync_line.hide()
-	if cine_saved.is_empty() and not bot and not ended and api != null and cam != null:
+	if cine_saved.is_empty() and not bot and not ended and not _cinematic_mode and api != null and cam != null:
 		var focus = V.get("focus")
 		if focus != null and is_instance_valid(views.get(focus)) and views[focus].visible and not views[focus].dead and VU.get(focus, {}).get("side") == "player":
 			var focused := _ship_hull_box(views[focus], vs)
@@ -12718,8 +12822,9 @@ func _board_marks(show_up: bool) -> void:
 			if not mark.blocked:
 				shown.append(mark)
 	# Reapply even on a cache hit: zero alpha hides both meshes, and selection can reset the ring.
+	var rings_on: bool = _ov.ov_ship_rings and not _cinematic_mode   # issue 4407
 	for mark in _mark_inputs:
-		mark.view.set_mark_visibility(mark.footprint and not mark.blocked, mark.highlight and not mark.blocked)
+		mark.view.set_mark_visibility(rings_on and mark.footprint and not mark.blocked, rings_on and mark.highlight and not mark.blocked)
 
 
 func _marks_overlap(cells: PackedVector2Array, radius: float, other: BoardMark) -> bool:
@@ -12808,8 +12913,29 @@ func _float_step(dt: float) -> void:
 		_quit_report()
 
 
+# Issue 4407: what a callout still says under the player's Floating Combat Text choice, "" for nothing. "compact" keeps the
+# words it is given, "numbers" only the change itself ("Critical −31 hull" is "−31 hull") and "off" draws none. The battle
+# log keeps its own full line for every one of them.
+static func float_words(choice: String, text: String) -> String:
+	if choice == "off":
+		return ""
+	if choice != "numbers":
+		return text
+	for line in text.split("\n"):
+		for i in line.length() - 1:
+			if line[i] in ["−", "-", "+"] and line[i + 1].is_valid_int():
+				var change := line.substr(i)
+				return "" if change.contains("%") else change   # an odds or damage bonus is no change to a ship
+	return ""
+
+
+# Callouts that repeat what the player just saw or ordered. The shot flies wide and the log names the miss and the brace.
+const FLOAT_CLUTTER: Array[String] = ["Miss", "Near miss", "Braced"]
+
+
 func _float(id, text: String, col: Color, dy := 0.0) -> void:
-	if not views.has(id):
+	text = float_words(_ov.float_text_mode, text)
+	if text == "" or not views.has(id):
 		return
 	_float_at(_pos(id), text, col, dy)
 	floats[-1]["id"] = str(id)
@@ -12831,7 +12957,7 @@ static func _is_zero_damage_float(text: String) -> bool:
 # own plate and never rises toward a neighbour, and an enemy's loss takes the foe ring colour (FOE_RING, R575: red is the
 # Hunter's), so it never reads as a hit on one of your ships. Not HUD.FOE: the float's col_of maps that name tint to ivory.
 func _rules_float(unit, text: String, col_s: String, dy: float) -> void:
-	if _is_zero_damage_float(text):
+	if text in FLOAT_CLUTTER or _is_zero_damage_float(text) or float_words(_ov.float_text_mode, text) == "":
 		return
 	var id := str(unit) if unit != null else ""
 	var cat := _legacy_float_category(text)
@@ -13264,6 +13390,53 @@ func _load_opts() -> void:
 	user_speed = float(sp) if (sp is int or sp is float) and is_finite(float(sp)) and float(sp) > 0.0 else 1.0
 	Teaching.save_opts({})
 	_sync_teaching_switch()
+	_ov = Teaching.load_overlays()
+	_apply_overlays()
+
+
+# ---------------------------------------------------------------- issue 4407: overlay switches and Cinematic view
+
+# One switch or choice from battle Settings: kept for the next battle, and drawn at once.
+func _set_overlay(value, key: String) -> void:
+	_ov[key] = value
+	Teaching.save_opts({key: value})
+	_apply_overlays()
+
+
+# The board, the plates and the ship marks as the saved switches ask, or all of them off in Cinematic view. Ship marks and
+# callouts read the switches where they are drawn (_board_marks, float_words).
+func _apply_overlays() -> void:
+	var on := not _cinematic_mode
+	if is_instance_valid(board) and board.has_method("set_overlay_layers"):
+		board.set_overlay_layers(on and _ov.ov_zones, on and _ov.ov_terrain, on and _ov.ov_grid, on)
+	if is_instance_valid(hud) and hud.has_method("show_ship_plates"):
+		hud.show_ship_plates(_ov.ov_plates)
+
+
+# U: the battle with nothing drawn over it, and back. The switches, the plan and the aims are untouched: leaving draws them
+# again from where they stand.
+func _set_cinematic(on: bool) -> void:
+	if on == _cinematic_mode or not is_instance_valid(hud):
+		return
+	_cinematic_mode = on
+	_clear_board_hover()
+	hud.set_cinematic_mode(on)
+	_apply_overlays()
+	if on:
+		for sv in views.values():
+			if is_instance_valid(sv):
+				sv.set_selected(false)
+				sv.set_hot(false)
+		_overlay()
+		_sync_target_silhouette()
+		_cinematic_note()
+	else:
+		hud.toast("")
+		_refresh_ui()
+
+
+func _cinematic_note() -> void:
+	hud.toast("Cinematic view on (%s to restore)" % KeyBindings.key_label(&"vs_cinematic_mode"))
 
 
 func _sync_teaching_switch() -> void:

@@ -2,7 +2,8 @@ extends SceneTree
 ## Issue 4302 (Post-Wave-3B UI Polish A): the battle HUD's invariants, driven through the real HUD and a live battle at
 ## 1920x1080 and 2560x1440, each at 1.0, 1.15 and 1.3 UI scale (the pause menu has ui/test/pause_menu_4302_check.gd).
 ##   1. One gunmetal material: the console panels are the kit's own frame, and a warm H5 ink turns to steel on load.
-##   2. The bottom dock is flush: Ship Card, target card and orders share their edges with a dark strip behind each joint.
+##   2. Issue 4407: clear air of 12 design px or more on both sides of the target card, nothing painted in it, one baseline,
+##      and a Ship Card that takes the target card's height (148 or 174 up to 224) without the two ever chasing each other.
 ##   3. The gun list steps aside for the wide target card and stays beside the stacked one; twin guns read Port and Stbd.
 ##   4. The enemy's regen tag shows whole at every scale, in the warning tint; the section figures add up to the hull.
 ##   5. Menu has its own plate; no Threat figure; SH names the shield bar; hull and shield figures share one spacing.
@@ -10,14 +11,18 @@ extends SceneTree
 ##   7. The enemy strength bar replaces the CP sentence and marks where the fleet breaks.
 ##   8. Off-screen markers keep off every panel, above the dock and apart; enemies are red, the objective gold, and the
 ##      chevron clears both the ring and the diamond.
-##   9. Callouts: five roles by colour, three sizes, and what you take never looks like what you deal.
+##   9. Callouts: five roles by colour, three sizes (17, 19 and 22), figures in the HUD's number face and words in its text
+##      face, and what you take never looks like what you deal.
 ##   -  Issue 4328: the comms banner shows all 24 admirals' names and the longest hails whole, clear of every panel, with a
 ##      short fleet, a full one, a raised or docked enemy card and the compact deck.
 ##  10. The terrain key and a tip card never cover the deck.
 ##      The open log drops its oldest lines before it touches a carrier's taller deck.
 ##  11. Live battle: guns that cannot bear on the pinned enemy fade; the objective never joins the enemy count; the relay
 ##      hex stays in the clear while a target is planned; the RELAY name never runs under a panel; the storm's swatch is
-##      blue and debris is not the asteroids' colour; a won campaign battle ends on a slim strip, not a second full card.
+##      blue and debris is not the asteroids' colour; a won campaign battle ends on a compact card, not a second full one.
+##  12. Issue 4407: that card is centred 76 design px down, clear of every corner block, with one line of figures, at most
+##      two of the admiral's words, one ember button in Title Case, and nothing of the fight left over the board. At
+##      1280x1024 and 1.3 UI scale the whole screen still fits, both with an enemy pinned and with the result up.
 ## Run: godot --headless --path godot --script res://ui/battle/test/hud_polish_4302_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -32,10 +37,16 @@ const CamRig := preload("res://render/camera_rig.gd")
 const BattleScene := preload("res://scenes/battle/battle.tscn")
 const UiScale := preload("res://ui/ui_scale.gd")
 const Comms := preload("res://ui/battle/comms_banner.gd")
+const Ledger := preload("res://ui/battle/ledger.gd")
 
 const SIZES: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES: Array[float] = [1.0, 1.15, 1.3]
+const NARROW := Vector2i(1280, 1024)   # at 1.3: the least room the settings allow
 const MINOR_WORDS := ["and", "for", "of", "the", "to", "a"]
+const STATS := "3 enemy ships destroyed, 0 of yours lost, in 6 rounds."
+# The longest line any admiral closes a win with, and the longest reason a battle gives for one.
+const LAST_WORD := "Good shooting, everyone. Stand down to watch condition, get welders moving, and check casualties."
+const CAUSE := "Their fleet broke and fled. Breaking their fleet wins even with the relay at 1/3."
 
 var fails := 0
 var passed := 0
@@ -66,6 +77,7 @@ func _run() -> void:
 	for size in SIZES:
 		for scale in SCALES:
 			await _check_hud(size, scale)
+	await _check_narrow()
 	await _check_live()
 	UiScale.set_player(1.0)
 	print("hud_polish_4302_check: %d passed, %d failed" % [passed, fails])
@@ -131,8 +143,7 @@ func _check_float_rules() -> void:
 	check(not HUD.float_colour(&"taken", Color.WHITE).is_equal_approx(GS.HUNTER), "callouts: damage taken is not the Hunter's red")
 	check(HUD.float_colour(&"gain", Color("#ddc4ff")).is_equal_approx(Color("#ddc4ff")), "callouts: Eclipse mends in its own violet, never green (issue 1641)")
 	var tiers := ["−3 hull", "−12 hull", "−31 hull"].map(func(t: String) -> int: return HUD.float_tier(t, &"dealt"))
-	check(tiers == [0, 1, 2] and HUD.FLOAT_SIZE.size() == 3 and HUD.FLOAT_SIZE[0] < HUD.FLOAT_SIZE[1] and HUD.FLOAT_SIZE[1] < HUD.FLOAT_SIZE[2],
-		"callouts: 3, 12 and 31 damage take the three sizes (%s)" % str(tiers))
+	check(tiers == [0, 1, 2] and HUD.FLOAT_SIZE == [17, 19, 22], "callouts: 3, 12 and 31 damage take the three sizes, 17, 19 and 22 (%s, %s)" % [str(tiers), str(HUD.FLOAT_SIZE)])
 	check(HUD.float_tier("Critical −4 hull", &"dealt") == 2 and HUD.float_tier("Miss", &"note") == 0 and HUD.float_tier("Repair +40 hull", &"gain") == 1,
 		"callouts: a critical is the largest, a note the smallest, a repair never outshouts a hit")
 
@@ -175,7 +186,7 @@ func _feed(h) -> void:
 			{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}]})
 	h.set_target({})
 	h.set_card({"name": "Unyielding Oath", "cls": "Vigil-class cruiser", "flag": true, "tag": "ACTING", "more": "", "steps": [], "hint": "", "say": "", "planned": true,
-		"cue": "Ends movement · Can't undo fire", "aim": true, "teach": false,
+		"consequence": "Firing ends this ship's movement and can't be undone.", "aim": true, "teach": false,
 		"buttons": [{"text": "Fire 2 guns (Enter)", "act": "confirm", "on": true, "primary": true}, {"text": "Clear plan (Esc)", "act": "cancel", "on": true},
 			{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true}, {"text": "End ship (Space)", "act": "end", "on": true, "big": true},
 			{"text": "Step back (Backspace)", "act": "undo", "on": true, "tip": ""}]})
@@ -216,19 +227,15 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	check(L.weapons_r.has_area() and _words(_of(L.items, "gun_side")) == ["Port", "Stbd"], "%s: the deck lists the guns and names the twins Port and Stbd (%s)" % [tag, str(_words(_of(L.items, "gun_side")))])
 	check(absf(L.weapons_r.end.y - L.orders_r.position.y) <= 1.0, "%s: the gun list stands flush on the orders" % tag)
 
-	# pinned: one flush dock
+	# pinned: one dock with clear air between its panels
 	h.pin_target(_foe(), Vector2(size) * 0.5, Rect2(Vector2(size) * 0.5, Vector2(80, 60)))
 	await _frames(3)
-	L.ensure_layout()
 	var tc = h.target_card
+	h.set_deck_collapsed(true)
+	await _check_dock(h, tag + ", icon deck")
+	h.set_deck_collapsed(false)
+	await _check_dock(h, tag)
 	var card: Rect2 = tc.pinned_rect()
-	check(card.has_area() and absf(card.position.x - L.ship_r.end.x) <= 1.0 and absf(card.end.x - L.orders_r.position.x) <= 1.0,
-		"%s: the target card closes the dock on both sides (%.0f and %.0f px)" % [tag, card.position.x - L.ship_r.end.x, L.orders_r.position.x - card.end.x])
-	check(absf(card.end.y - L.ship_r.end.y) <= 1.0 and absf(L.orders_r.end.y - L.ship_r.end.y) <= 1.0, "%s: the dock has one baseline" % tag)
-	for joint: float in [L.ship_r.end.x, L.orders_r.position.x]:
-		var at := Vector2(joint, L.ship_r.get_center().y)
-		check(L.marks.any(func(m) -> bool: return str(m.k) == "rect" and Rect2(m.r).has_point(at) and (m.col as Color).a >= 1.0),
-			"%s: a solid strip stands behind the joint at x %.0f, so nothing on the board shows through" % [tag, joint])
 	if tc.wide:
 		check(not L.weapons_r.has_area() and _words(_of(tc.items, "gun_side")) == ["Port", "Stbd"], "%s: the wide card has the guns, so the deck's list steps aside" % tag)
 	else:
@@ -294,13 +301,128 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	L.ensure_layout()
 	check(_menu_tip(L) == "Menu (Esc)" and not _words(L.items).has("Esc"), "%s: with nothing to step back from, Menu's hover names Esc and its face does not" % tag)
 	await _check_tall_deck(h, tag)
-	h.end_brief = true
-	h.show_end("Victory", "3 enemy ships destroyed, 0 of yours lost, in 6 rounds.\n\nAdmiral Roderic Vex: \"Three rounds and the lane's wide open! Keep that momentum rolling into the next jump!\"", true, true, "Continue to battle rewards")
+	await _check_victory(h, tag)
+	h.queue_free()
+	await _frames(2)
+
+
+# Issue 4407. The card's seat is worked out from the Ship Card's resting height and the Ship Card's height from the card, so
+# neither can feed the other: every frame after the first settles on the same rectangles.
+func _check_dock(h, tag: String) -> void:
+	var L = h.ledger
+	var tc = h.target_card
+	var k: float = h.k
 	await _frames(3)
-	var strip: Rect2 = h.endcard.get_global_rect()
-	for r: Rect2 in [L.turn_r, L.rail_r, L.foe_r, L.menu_r]:
-		check(not strip.intersects(r), "%s: the victory strip keeps off the panel at %s (strip %s)" % [tag, str(r), str(strip)])
-	check(h._end_first.size.y <= 64.0 * k and strip.encloses(h._end_first.get_global_rect()), "%s: its button keeps a button's height inside the strip (%.0f)" % [tag, h._end_first.size.y])
+	L.ensure_layout()
+	var card: Rect2 = tc.pinned_rect()
+	var left: float = card.position.x - L.ship_r.end.x
+	var right: float = L.orders_r.position.x - card.end.x
+	check(card.has_area() and not L.dock_raised and left >= Ledger.DOCK_GAP * k - 1.0 and right >= Ledger.DOCK_GAP * k - 1.0 and absf(left - right) <= 1.0,
+		"%s: 12 design px or more of clear air on both sides of the target card, the same on each (%.0f and %.0f px)" % [tag, left, right])
+	check(L.dock_slot.grow(0.5).encloses(Rect2(card.position.x, L.dock_slot.position.y, card.size.x, 1.0)) and absf(card.get_center().x - L.dock_slot.get_center().x) <= 1.0,
+		"%s: the card is centred in its seat" % tag)
+	check(absf(card.end.y - L.ship_r.end.y) <= 1.0 and absf(L.orders_r.end.y - L.ship_r.end.y) <= 1.0, "%s: the dock has one baseline" % tag)
+	for x: float in [L.ship_r.end.x + left * 0.5, card.end.x + right * 0.5]:
+		var at := Vector2(x, L.orders_r.end.y - 40.0 * k)
+		check(not L.marks.any(func(m) -> bool: return str(m.k) == "rect" and Rect2(m.r).has_point(at)) and not h.over_ui(at),
+			"%s: the board shows in the gap at x %.0f and takes the click there" % [tag, x])
+	var rest: float = L.px(Ledger.H8_5_SHIP_H if L.deck_collapsed else Ledger.H8_1_SHIP_H)
+	check(absf(L.ship_r.size.y - clampf(card.size.y, rest, L.px(224.0))) <= 1.0, "%s: the Ship Card takes the target card's height (%.0f beside %.0f, %.0f at rest)" % [tag, L.ship_r.size.y, card.size.y, rest])
+	if card.size.y >= rest and card.size.y <= L.px(224.0):
+		check(absf(L.ship_r.position.y - card.position.y) <= 1.0, "%s: the two cards share one top edge" % tag)
+	var seen := [L.ship_r, L.dock_slot, card, L.orders_r]
+	for i in 6:
+		h._layout()
+		L._dirty = true
+		await _frames(1)
+		L.ensure_layout()
+		var now := [L.ship_r, L.dock_slot, tc.pinned_rect(), L.orders_r]
+		if now != seen:
+			check(false, "%s: the dock still moves on frame %d (%s, was %s)" % [tag, i, str(now), str(seen)])
+			break
+	h.unpin_target()
+	await _frames(2)
+	L.ensure_layout()
+	check(is_equal_approx(L.ship_r.size.y, rest), "%s: with nothing pinned the Ship Card is back at rest (%.0f)" % [tag, L.ship_r.size.y])
+	h.pin_target(_foe(), Vector2(root.size) * 0.5, Rect2(Vector2(root.size) * 0.5, Vector2(80, 60)))
+	await _frames(3)
+	L.ensure_layout()
+
+
+# Issue 4407: the result of a won campaign battle. exact is false only where the corner blocks leave less than its own room.
+func _check_victory(h, tag: String, exact := true) -> void:
+	var L = h.ledger
+	var k: float = h.k
+	var vs := Vector2(root.size)
+	h.pin_target(_foe(), vs * 0.5, Rect2(vs * 0.5, Vector2(80, 60)))
+	h.set_wave_marks({"arcs": [], "tag": "2 enemies can fire", "at": vs * 0.5})
+	h.show_tip("Move here\n4 movement.", vs * 0.5)
+	h.end_brief = true
+	for case: Array in [["the longest last word", STATS + "\n\n" + LAST_WORD, 1, 1], ["the longest reason", CAUSE + "\n" + STATS + "\n\n" + LAST_WORD, 2, 1], ["the count alone", STATS, 1, 0]]:
+		var at := "%s: victory, %s" % [tag, case[0]]
+		h.show_end("Victory", case[1], true, true, "Continue to battle rewards")
+		await _frames(3)
+		var card: Rect2 = h.endcard.get_global_rect()
+		var want := clampf(float(h.s(540)), float(h.s(440)), vs.x * 0.56)
+		check(absf(card.get_center().x - vs.x * 0.5) <= 1.0 and card.size.x <= want + 1.0 and card.size.x >= h.s(440) - 1.0 and (not exact or absf(card.size.x - want) <= 1.0),
+			"%s: the card is centred at its width (%s, wanted %.0f)" % [at, str(card), want])
+		check((not exact or absf(card.position.y - h.s(76)) <= 1.0) and card.position.y >= h.s(76) - 1.0 and card.end.y < vs.y * 0.5, "%s: it stands near the top and leaves the middle clear (%s)" % [at, str(card)])
+		for r: Rect2 in [L.turn_r, L.rail_r, L.foe_r, L.menu_r]:
+			check(not card.intersects(r), "%s: it keeps off the panel at %s (card %s)" % [at, str(r), str(card)])
+		var parts: Array = (h.endcard.get_meta("brief", null) as Control).get_children().filter(func(c: Node) -> bool: return c is Label)
+		var heading: Label = parts[0]
+		check(heading.text == "VICTORY" and heading.get_theme_font_size("font_size") == h.s(36), "%s: one VICTORY at 36 px" % at)
+		var words: Array = parts.slice(1)
+		check(words.size() == int(case[2]) + int(case[3]) and words.map(func(l: Label) -> String: return l.text).has(STATS), "%s: the figures and every other word are there (%d)" % [at, words.size()])
+		for l: Label in [heading] + words:
+			# one line of figures and two of the admiral's; the narrowest card may take one more for each
+			var most := 1 if l == heading else (1 if l.text == STATS else 2) + int(not exact)
+			check(l.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER and l.get_visible_line_count() == l.get_line_count() and l.get_line_count() <= most
+				and l.get_theme_font_size("font_size") >= h.s(17) and card.encloses(l.get_global_rect()), "%s: \"%s\" is whole, centred and on %d lines or fewer (%d)" % [at, l.text.left(30), most, l.get_line_count()])
+		var next: Button = h._end_first
+		check(next.size.y <= h.s(54) + 1.0 and card.encloses(next.get_global_rect()) and absf(next.get_global_rect().get_center().x - vs.x * 0.5) <= 1.0,
+			"%s: its button is centred and no taller than 54 px (%.0f)" % [at, next.size.y])
+		check(next.atr(next.text) == "Continue to Battle Rewards" and next.get_minimum_size().x <= next.size.x + 0.5, "%s: the button reads \"%s\", whole" % [at, next.atr(next.text)])
+		check(next.global_position.y - (words[-1] as Label).get_global_rect().end.y >= h.s(14), "%s: the button stands off the words above it" % at)
+		var go := Kit.go(Button.new(), k)
+		check(next.get_theme_stylebox("normal").get_class() == go.get_theme_stylebox("normal").get_class() and next.get_theme_color("font_color") == go.get_theme_color("font_color")
+			and next.get_theme_font_size("font_size") == go.get_theme_font_size("font_size"), "%s: it is the kit's one ember button" % at)
+		go.free()
+		check(not h.plates_root.visible and not h._wave_layer.visible and not h.tip.visible and not h.dtip.visible and not h.target_card.pinned_rect().has_area() and not h.legend.visible,
+			"%s: no plate, board mark, tip, target card or Terrain key stands behind it" % at)
+	h.hide_end()
+	check(h.plates_root.visible and h._wave_layer.visible and h.legend.visible, "%s: victory: the next fight has its plates, marks and Terrain key again" % tag)
+	h.end_brief = false
+	h.set_wave_marks({})
+
+
+# Issue 4407: 1280x1024 at 1.3, where the card has no room between the decks and rises over the Ship Card.
+func _check_narrow() -> void:
+	root.size = NARROW
+	UiScale.set_player(1.3)
+	var h = HUD.new()
+	root.add_child(h)
+	await _frames(3)
+	_feed(h)
+	h.set_roster(_roster(6))
+	var L = h.ledger
+	var tc = h.target_card
+	var screen := Rect2(Vector2.ZERO, Vector2(NARROW))
+	for collapsed: bool in [false, true]:
+		var tag := "1280x1024 at 1.30%s" % (", icon deck" if collapsed else "")
+		h.set_deck_collapsed(collapsed)
+		h.pin_target(_foe(), Vector2(NARROW) * 0.5, Rect2(Vector2(NARROW) * 0.5, Vector2(80, 60)))
+		await _frames(4)
+		L.ensure_layout()
+		var names := ["the Ship Card", "the target card", "the orders", "the guns", "the round", "the fleet", "the enemy", "Menu", "the log"]
+		var panels: Array = [L.ship_r, tc.pinned_rect(), L.orders_r, L.weapons_r, L.turn_r, L.rail_r, L.foe_r, L.menu_r, L.log_r]
+		check(L.dock_raised and panels[1].has_area(), "%s: the target card rises over the Ship Card" % tag)
+		for i in panels.size():
+			check(screen.encloses(panels[i]), "%s: %s is whole on screen (%s)" % [tag, names[i], str(panels[i])])
+			for j in range(i + 1, panels.size()):
+				check(not panels[i].grow(-0.5).intersects(panels[j].grow(-0.5)), "%s: %s and %s stand apart (%s, %s)" % [tag, names[i], names[j], str(panels[i]), str(panels[j])])
+		check(L.items.all(func(it) -> bool: return screen.encloses(Rect2(it.x, it.y, it.w, it.h)) and float(it.size) >= 17.0), "%s: every word on the decks is on screen at 17 px or more" % tag)
+		await _check_victory(h, tag, false)
 	h.queue_free()
 	await _frames(2)
 
@@ -421,7 +543,7 @@ func _check_tall_deck(h, tag: String) -> void:
 		guns.append({"i": i, "name": "Sear battery", "arc": ["P", "S", "F", "T"][i], "kind": "battery", "range": 5, "distance": 4, "hit": -1, "why": "", "ready": true, "dmg": 0, "cost": "free", "desc": ""})
 	h.set_panel({"name": "Wrath of Vesper", "cls": "Carrier", "side": "player", "flag": true, "hp": 135, "maxHp": 135, "sh": [10, 10, 10, 10], "shMax": 40, "shp": 40,
 		"code": "V15_37", "sections": [], "stats": "", "captain": "", "move": [4, 4], "arm": 20, "turns": 1, "tag": "ACTING", "danger": 0, "flags": "", "weapons": guns, "orders": orders})
-	h.set_card({"name": "Wrath of Vesper", "cls": "Carrier", "flag": true, "tag": "ACTING", "more": "", "steps": [], "hint": "", "say": "", "planned": false, "cue": "",
+	h.set_card({"name": "Wrath of Vesper", "cls": "Carrier", "flag": true, "tag": "ACTING", "more": "", "steps": [], "hint": "", "say": "", "planned": false,
 		"aim": false, "teach": true, "buttons": [{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true},
 			{"text": "End ship (Space)", "act": "end", "on": true, "big": true, "primary": true}]})
 	await _frames(2)
@@ -503,6 +625,10 @@ func _check_float_sizes(h, tag: String) -> void:
 		made.append(h.make_float(t, Color("#ffad3b")))
 	var px: Array = made.map(func(l: Label) -> int: return l.get_theme_font_size("font_size"))
 	check(px[0] >= 17 and px[0] < px[1] and px[1] < px[2] and px[2] == h.s(HUD.FLOAT_SIZE[2]), "%s: three callout sizes (%s px)" % [tag, str(px)])
+	var word: Label = h.make_float("Engines destroyed", Color("#a06bff"))
+	check(made.all(func(l: Label) -> bool: return l.get_theme_font("font") == h.font_num) and word.get_theme_font("font") == h.font_semi and h.font_num != h.font_semi
+		and word.get_theme_font_size("font_size") >= 17, "%s: a callout with a figure is in the number face, a plain word in the text face" % tag)
+	made.append(word)
 	h.style_float(made[0], "−31 hull", Color("#ffad3b"), true)
 	check(made[0].get_theme_font_size("font_size") == px[2] and made[0].get_theme_color("font_color") == HUD.FLOAT_TAKEN and made[2].get_theme_color("font_color") == HUD.FLOAT_DEALT,
 		"%s: a running total grows with its volley, and taken is not dealt" % tag)
@@ -613,19 +739,19 @@ func _check_live() -> void:
 			await _check_live_view(b, "live %dx%d at %.2f" % [size.x, size.y, scale], size, scale, str(foe["id"]))
 	check(JSON.stringify(api.view()) == position and int(api.R.rng.rng_s) == dice, "live: pinning, framing and panning changed neither the position nor the dice (RULEBOOK 9.9)")
 
-	# a won campaign battle: a slim strip, then the campaign's one prize screen
+	# a won campaign battle: a compact card, then the campaign's one prize screen
 	root.size = SIZES[0]
 	UiScale.set_player(1.0)
 	b.hud._rebuild()
 	b.hud.end_brief = true
-	b.hud.show_end("Victory", "The enemy fleet breaks.", true, true, "Continue")
+	b.hud.show_end("Victory", CAUSE + "\n" + STATS + "\n\n" + LAST_WORD, true, true, "Continue to battle rewards")
 	await _frames(3)
 	var strip: Rect2 = b.hud.endcard.get_global_rect()
-	check(strip.size.y < root.size.y * 0.25 and not strip.has_point(Vector2(root.size) * 0.5), "live: a won campaign battle ends on a slim strip clear of the middle (%s)" % str(strip))
+	check(strip.size.y < root.size.y * 0.35 and not strip.has_point(Vector2(root.size) * 0.5), "live: a won campaign battle ends on a compact card clear of the middle (%s)" % str(strip))
 	b.hud.end_brief = false
 	b.hud.show_end("Defeat", "The fleet is lost.", false, true, "Continue")
 	await _frames(3)
-	check(b.hud.endcard.get_global_rect().size.y > strip.size.y, "live: every other result keeps its full card")
+	check(b.hud.endcard.get_global_rect().has_point(Vector2(root.size) * 0.5) and not b.hud.endcard.has_meta("brief"), "live: every other result keeps its full card, in the middle")
 	b.queue_free()
 	await _frames(3)
 

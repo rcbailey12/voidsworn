@@ -7,8 +7,8 @@ extends SceneTree
 ##   3. The pinned H6-B card (docked bottom centre since issue 4269: wide with gun rows, or stacked): forecast words (BREAKS / DESTROYED only when every gun is sure, EXPECTED, POSSIBLE), the SH
 ##      and HULL meters with their pins, the per-gun SH and ARM marks, RETURNS FIRE only when given, the trimmed footer,
 ##      the state-true hover verb; 17 px floor, 4.5:1 contrast and zero overlaps at 90%, 100% and 130%.
-##   4. The H8 deck: the plan summary, the cue beside Confirm (the Glasswright form says only "Can't undo fire") and the
-##      Enter and Bksp keys survive the H8-1 to H8-5 collapse; hovering a weapon row emits weapon_hover, never an action.
+##   4. The H8 deck: the plan summary survives the H8-1 to H8-5 collapse, no cue row stands beside Confirm and its hover
+##      says what firing costs (issue 4407); hovering a weapon row emits weapon_hover, never an action.
 ##   5. The world marks layer: threat arcs, the exposure tag and the acting enemy's brackets, under the ship plates.
 ##   6. The live battle (battle.tscn, scenario s1): the exposure matches _foot_danger and _danger_at, a hovered weapon row
 ##      shows its fan alone, RETURNS FIRE matches the rules read directly, the verb and the cue are true, the enemy-turn
@@ -20,6 +20,8 @@ extends SceneTree
 ##   8. Hybrid (Arm B port 2): the hovered gun's exact sector. Its bearings are the rules' arcs (and the wide ones under
 ##      Swivel Arc Mounts) every 0.25 degree, and its hex-edge outline holds every cell centre within 9 hexes exactly as the
 ##      rules' range and arc tests do, for one- and two-hex ships, fixed, wide and all-round arcs.
+##   9. Issue 4407 in the live battle: the reinforcement and pursuit edges in the Terrain key and on hover, the saved overlay
+##      switches, Cinematic view (U), the three Floating Combat Text modes, and nothing over the board once the fight is over.
 ## Run: godot --headless --path godot --script res://ui/battle/test/wave2a_hud_check.gd
 
 const HUD := preload("res://ui/battle/hud.gd")
@@ -31,6 +33,9 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+const Teaching := preload("res://ui/campaign/campaign_tips.gd")
+const BL := preload("res://world/board_look.gd")
+const FIRE_COST := "Firing ends this ship's movement and can't be undone."
 
 var fails := 0
 
@@ -179,10 +184,10 @@ func _check_exposure_math() -> void:
 	check(two.now == 3 and (two.ids as Array).count("e1") == 1 and is_equal_approx(float(two.raw), 42.0),
 		"exposure: a two-hex footprint counts each enemy once (3, not 4)")
 	check(Battle.ghost_exposure(["9,9"], ["8,8"], att, dmg).now == 0, "exposure: an unthreatened spot counts 0 from real data")
-	check(Battle.exposure_text(2, 1) == "1 → 2 BEAR" and Battle.exposure_text(1, 0) == "0 → 1 BEAR"
-		and Battle.exposure_text(0, 2) == "2 → 0 BEAR", "exposure: the tag's words in one short phrase")
-	check(Battle.plan_cue(false) == "Ends movement · Can't undo fire" and Battle.plan_cue(true) == "Can't undo fire",
-		"cue: firing ends movement except for a ship that keeps its move (Glasswright, R396)")
+	check(Battle.exposure_text(1, 1) == "1 enemy can fire" and Battle.exposure_text(4, 4) == "4 enemies can fire"
+		and Battle.exposure_text(2, 1) == "1 → 2 enemies can fire" and Battle.exposure_text(1, 0) == "0 → 1 enemies can fire"
+		and Battle.exposure_text(1, 3) == "3 → 1 enemies can fire" and Battle.exposure_text(0, 2) == "Safe", "exposure: the tag says it in plain words")
+	check(Battle.plan_cue(false) == "" and Battle.plan_cue(true) == "", "cue: no words beside Confirm (issue 4407)")
 
 
 # ---------------------------------------------------------------- 3. the pinned card
@@ -498,25 +503,25 @@ func _ship() -> Dictionary:
 			{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}]}
 
 
-func _plan_card(cue: String) -> Dictionary:
+func _plan_card(cost: String) -> Dictionary:
 	return {"name": "Unyielding Oath", "cls": "Vigil-class cruiser", "flag": true, "tag": "ACTING", "more": "2 more ready",
 		"steps": [{"n": 1, "label": "Move", "detail": "1 of 4 left", "st": "now"}, {"n": 2, "label": "Fire", "detail": "2 of 2 guns ready", "st": "todo"},
 			{"n": 3, "label": "End ship", "detail": "Space", "st": "todo"}],
 		"hint": "Move 3 hexes, then fire 2 guns.", "say": "Move 3 hexes, then fire 2 guns at the Raider.",
-		"planned": true, "cue": cue, "aim": false, "teach": false,
+		"planned": true, "consequence": cost, "aim": false, "teach": false,
 		"buttons": [{"text": "Move and fire (Enter)", "act": "confirm", "on": true, "primary": true}, {"text": "Clear plan (Esc)", "act": "cancel", "on": true},
 			{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true}, {"text": "End ship (Space)", "act": "end", "on": true, "big": true},
 			{"text": "Step back (Backspace)", "act": "undo", "on": true, "tip": "Take back the last step of the plan."}]}
 
 
-func _feed(h, cue: String) -> void:
+func _feed(h, cost: String) -> void:
 	h.set_info({"foe_name": "Ashfall Hullbreakers", "foe_ships": 2, "heat": 3, "heat_tip": "Heat 3 of 9."})
 	h.set_top(1, "Your turn (3 ready)", "Objective: break their fleet", "End ship (Space)", true, false, false)
 	h.set_roster([{"id": "p0", "name": "Unyielding Oath", "cls": "Picket", "code": "V15_37", "hp": 135, "maxHp": 135, "shMax": 55, "shp": 43,
 		"status": "Up", "sel": true, "done": false, "flag": true, "new": false, "danger": 1}])
 	h.set_panel(_ship())
 	h.set_target({})
-	h.set_card(_plan_card(cue))
+	h.set_card(_plan_card(cost))
 	h.set_phase("player", "", -1.0, {})
 
 
@@ -525,9 +530,16 @@ func _deck_items(h) -> Array:
 	return h.ledger.items
 
 
+func _confirm_tip(h) -> String:
+	for hit in h.ledger.hits:
+		if hit.act == "confirm":
+			return str(hit.tip)
+	return ""
+
+
 func _check_deck(h) -> void:
-	var full := Battle.plan_cue(false)
-	var glass := Battle.plan_cue(true)
+	var full := FIRE_COST
+	var glass := "Firing can't be undone."
 	for sc in [0.9, 1.0, 1.3]:
 		UiScale.set_player(sc)
 		h._rebuild()
@@ -539,8 +551,8 @@ func _check_deck(h) -> void:
 			await _frames(1)
 			var items: Array = _deck_items(h)
 			var words: Array = items.map(func(it): return str(it.t))
-			check(items.any(func(it): return str(it.role) == "cue" and str(it.t) == full) and h.ledger.marks.any(func(m): return m.k == "warn"),
-				"%s: the cue beside Confirm shows the warning shape and \"%s\"" % [tag, full])
+			check(not items.any(func(it): return str(it.role) == "cue" or str(it.t).contains("ndo fire")) and not h.ledger.marks.any(func(m): return m.k == "warn")
+				and _confirm_tip(h).ends_with(full), "%s: the deck prints no cue; Confirm's hover says what firing costs (%s)" % [tag, _confirm_tip(h)])
 			# Issue 4128 (#007): redundant floating _status_strip plan summary is removed when Orders already shows the plan.
 			check(not words.any(func(t): return str(t).begins_with("Move 3 hexes")),
 				"%s: no redundant floating plan-summary strip above the ship card" % tag)
@@ -555,23 +567,23 @@ func _check_deck(h) -> void:
 					and not h.ledger.marks.any(func(m): return str(m.get("k", "")) == "section_tile"),
 					"%s: compact deck merges PROW | MID | ENG onto the silhouette with zero duplicate tiles" % tag)
 			check(h.ledger.hits.any(func(x): return x.act == "undo") and not "Bksp" in words and (not collapsed or "Undo" in words),
-				"%s: Undo wears no key (H8-5: beside the cue)" % tag)
+				"%s: Undo wears no key (H8-5: on its own row above Confirm)" % tag)
 			var min_fs := items.reduce(func(m, it): return minf(m, float(it.size)), 999.0)
 			check(float(min_fs) >= 17.0, "%s: deck text meets the 17 px floor (%.0f)" % [tag, float(min_fs)])
-			var cue_r: Array = _text_rects(items.filter(func(it): return str(it.role) in ["cue", "key_word", "key"]))
+			var undo_r: Array = _text_rects(items.filter(func(it): return str(it.role) in ["key_word", "key"]))
 			check(_overlaps(_text_rects(items)) == 0, "%s: zero overlaps among the deck's words (%d)" % [tag, _overlaps(_text_rects(items))])
-			check(not cue_r.is_empty() and cue_r.all(func(r): return h.ledger.deck_rects().any(func(d): return Rect2(d).grow(1.0).encloses(r))),
-				"%s: the cue row sits inside the deck" % tag)
+			check(undo_r.size() == int(collapsed) and undo_r.all(func(r): return h.ledger.deck_rects().any(func(d): return Rect2(d).grow(1.0).encloses(r))),
+				"%s: %s" % [tag, "Undo's row sits inside the deck" if collapsed else "no row stands between the orders and Confirm"])
 			_feed(h, glass)
 			await _frames(1)
-			words = _deck_items(h).map(func(it): return str(it.t))
-			check(glass in words and not words.any(func(t): return str(t).contains("Ends movement")),
-				"%s: a Glasswright plan says only \"Can't undo fire\" (R396)" % tag)
+			_deck_items(h)
+			check(_confirm_tip(h).ends_with(glass) and not _confirm_tip(h).contains("movement and"),
+				"%s: a Glasswright plan's hover says only that firing can't be undone (R396)" % tag)
 			_feed(h, "")
 			await _frames(1)
 			items = _deck_items(h)
-			check(not items.any(func(it): return str(it.role) == "cue") and (not collapsed or items.any(func(it): return str(it.t) == "Undo")),
-				"%s: a move-only plan shows no fire cue%s" % [tag, " but keeps Undo" if collapsed else ""])
+			check(not _confirm_tip(h).contains("Firing") and (not collapsed or items.any(func(it): return str(it.t) == "Undo")),
+				"%s: a move-only plan's hover says nothing about firing%s" % [tag, ", and Undo stays" if collapsed else ""])
 			var c := _plan_card("")
 			# Issue 4269: Title Case. A weapon keeps its own name; joining words stay small.
 			var titled := {"Move here": "Move Here", "Turn here": "Turn Here", "Fire 2 guns": "Fire 2 Guns",
@@ -594,7 +606,7 @@ func _check_deck(h) -> void:
 				and _text_rects(prompt).all(func(r): return h.ledger.orders_r.encloses(r) and not h.ledger.weapons_r.intersects(r)),
 				"%s: the armed gun and aim prompt fit above the open plan and clear of every weapon" % tag)
 			c.buttons[0].text = "Move and fire (Enter)"
-			c.cue = full
+			c.consequence = full
 			h.set_card(c)
 			var shot := _aimed_card()
 			shot.fire.verb = "Move and fire"
@@ -713,7 +725,7 @@ func _check_overlap_scales(h) -> void:
 		for collapsed in [false, true]:
 			var tag := "%s %d%%" % ["H8-5" if collapsed else "H8-1", roundi(sc * 100)]
 			h.set_deck_collapsed(collapsed)
-			_feed(h, Battle.plan_cue(false))
+			_feed(h, FIRE_COST)
 			h.set_wave_marks({})
 			h.pin_target(_aimed_card(), ship_at, ship_box)
 			h.set_hover_ship(hov, hov_at, hov_box)
@@ -795,7 +807,7 @@ func _check_overlap_scales(h) -> void:
 	UiScale.set_player(1.0)
 	h._rebuild()
 	h.set_deck_collapsed(false)
-	_feed(h, Battle.plan_cue(false))
+	_feed(h, FIRE_COST)
 	await _frames(1)
 	# Try alternate positions around plates. A covered board has no safe position. No
 	# clear spot at all means no tag.
@@ -960,7 +972,7 @@ func _check_live_battle() -> void:
 	b._threat_version = -1
 	b._overlay()
 	b._wave_marks(vs)
-	check(not b._ghost_threat.is_empty() and not str(b.hud.wave_marks().get("tag", "")).contains("BEAR"), "live: movement survives unavailable threat data without inventing exposure")
+	check(not b._ghost_threat.is_empty() and not str(b.hud.wave_marks().get("tag", "")).contains("can fire"), "live: movement survives unavailable threat data without inventing exposure")
 	b._threat_version = tv
 	b._overlay()
 
@@ -1052,8 +1064,9 @@ func _check_live_battle() -> void:
 	if not b.aims.is_empty() or b.atk != null:
 		var card: Dictionary = b._card_info()
 		var keeps: bool = rules.canFade(b.api.unit(sid))
-		check(str(card.get("cue", "")) == Battle.plan_cue(keeps) or (keeps and str(card.get("cue", "")) == Battle.plan_cue(false)),
-			"live: the Confirm cue matches the ship (%s)" % str(card.get("cue", "")))
+		var cost := str(card.get("consequence", ""))
+		check(str(card.get("cue", "")) == "" and (cost == FIRE_COST or (keeps and cost == "Firing can't be undone.")),
+			"live: the card hands Confirm's hover what firing costs this ship, and no cue (%s)" % cost)
 
 	# 4. the acting enemy's brackets and the cut-in guard
 	b.hud.set_phase("enemy", "Enemy turn", 0.5, b._enemy_actor_info(foe_id))
@@ -1077,8 +1090,279 @@ func _check_live_battle() -> void:
 		"live: none of it changed the rules state, the RNG or the version (RULEBOOK 9.9) (view %s, rng %d was %d, version %d was %d, phase %s, halted '%s')"
 			% ["same" if view_same else "changed", int(b.api.R.rng.rng_s), rng_before, int(b.api.version), ver_before, str(b.api.phase), str(b.api.halted)])
 	_check_focused_edges(b)
+	await _check_entry_edges(b, pick)
+	await _check_switches(b, foe_id)
+	await _check_cinematic(b, pick)
+	_check_float_modes(b, foe_id)
+	await _check_after_the_fight(b, foe_id)
 	b.queue_free()
 	await _frames(3)
+
+
+# ---------------------------------------------------------------- 9. issue 4407 in the live battle
+
+static func _legend_row(b, title: String) -> Array:
+	for row: Array in b.hud._legend.get("rows", []):
+		if row[0] == title:
+			return row
+	return []
+
+
+# The reinforcement and pursuit edges: a row in the Terrain key in the edge's own colour, and the words on hover both off
+# and on the move range. The key follows the edge without waiting for a new battle.
+func _check_entry_edges(b, pick: String) -> void:
+	var rules = b.api.R
+	var now := int(rules.B["round"])
+	var was_event = rules.B.get("event")
+	check(_legend_row(b, "Enemy reinforcements").is_empty(), "entry: no reinforcement row before a warning")
+	for side in ["enemy", "ally"]:
+		var title := "Enemy reinforcements" if side == "enemy" else "Allied reinforcements"
+		rules.B["event"] = {"k": "reinf_" + side, "warnR": now, "r": now + 2, "done": false}
+		b.api.version += 1
+		b._sync_arrival()
+		var row := _legend_row(b, title)
+		check(row.size() == 3 and Color(row[1]).is_equal_approx(Color(Color(b.board.LS.ROLE["edge_arrive_" + side], 1.0).to_html(false)))
+			and str(row[2]).contains("round %d" % (now + 2)), "entry: the Terrain key names %s in the edge's colour, with the round (%s)" % [title, str(row)])
+		check(not b._arrival_keys.is_empty(), "entry: the hexes are kept for the hover")
+		for hk: String in b._arrival_keys:
+			var tip: String = b._hex_tip(hk, {})
+			if not (tip.contains(title) and tip.contains("round %d" % (now + 2))):
+				check(false, "entry: hex %s says who enters there (%s)" % [hk, tip])
+				break
+	rules.B["event"]["r"] = now + 3
+	b.api.version += 1
+	b._sync_arrival()
+	check(str(_legend_row(b, "Allied reinforcements")[2]).contains("round %d" % (now + 3)), "entry: a changed round reaches the Terrain key at once")
+	# a hex the picked ship can move to: the move's own tip says it too
+	var cell := pick.split(",")
+	b.hover = Vector2i(int(cell[0]), int(cell[1]))
+	if b.reach_map.has(pick):
+		check(not b._tip().contains("reinforcements"), "entry: a plain move hex says nothing about reinforcements")
+		b._arrival_keys[pick] = true
+		b._pursuit_keys[pick] = true
+		b._pursuit_round = now + 4
+		var tip: String = b._tip()
+		check(tip.contains("movement") and tip.contains("Allied reinforcements") and tip.contains("Pursuit entry") and tip.contains("round %d" % (now + 4)),
+			"entry: a reachable entry hex keeps its move words and adds who enters there (%s)" % tip)
+		b._legend()
+		check(_legend_row(b, "Pursuit entry").size() == 3, "entry: the Terrain key names the pursuit entry")
+	else:
+		check(false, "entry: %s is still a move hex" % pick)
+	b.hover = Vector2i(99999, 99999)
+	rules.B["event"] = was_event
+	b.api.version += 1
+	b._sync_arrival()
+	check(_legend_row(b, "Allied reinforcements").is_empty() and _legend_row(b, "Pursuit entry").is_empty() and b._arrival_keys.is_empty(),
+		"entry: the rows go when the ships have come")
+	await _wait_threat(b, 30000)
+
+
+static func _marks_drawn(b) -> int:
+	b._board_marks(true)
+	return b.views.values().filter(func(sv) -> bool: return is_instance_valid(sv) and (sv.marker.visible or sv.ring.visible)).size()
+
+
+func _plates_drawn(b) -> int:
+	b._ship_plates(Vector2(root.size), Vector2(-100, -100), true)
+	return b.hud.plates.values().filter(func(p) -> bool: return p.is_visible_in_tree()).size()
+
+
+# Each saved switch hides its own layer and nothing else, and is on disk at once.
+func _check_switches(b, foe_id: String) -> void:
+	var hex := {b.board.key(4, 4): true}
+	b.board.set_arrival(hex)
+	b._refresh_ui()
+	check(_marks_drawn(b) > 0 and _plates_drawn(b) > 0, "switches: ship rings and plates draw by default")
+	b._set_overlay(false, "ov_ship_rings")
+	check(_marks_drawn(b) == 0 and _plates_drawn(b) > 0, "switches: Ship Rings off hides every ring and no plate")
+	b._set_overlay(true, "ov_ship_rings")
+	check(_marks_drawn(b) > 0, "switches: Ship Rings on brings them back")
+	b.target = foe_id
+	b._set_overlay(false, "ov_plates")
+	check(_plates_drawn(b) == 0 and b.hud.plates_root._target.has_area(), "switches: Ship Plates off hides the plates and keeps the target's brackets")
+	b._set_overlay(true, "ov_plates")
+	b.target = ""
+	check(_plates_drawn(b) > 0, "switches: Ship Plates on brings them back")
+	b._set_overlay(false, "ov_zones")
+	var ground: Array = ["gas_edges", "hazard_edges", "solid_edges", "cover_edges", "solid_hatch"].map(func(n): return b.board.get(n)).filter(func(mi): return is_instance_valid(mi))
+	check(not b.board.show_zones and b.board.show_terrain and b.board.show_grid and not (is_instance_valid(b.board.edges) and b.board.edges.visible), "switches: Zone Outlines is its own layer")
+	b._set_overlay(true, "ov_zones")
+	b._set_overlay(false, "ov_terrain")
+	check(b.board.show_zones and not b.board.show_terrain and not ground.any(func(mi): return mi.visible), "switches: Terrain Borders is its own layer (%d meshes)" % ground.size())
+	b._set_overlay(true, "ov_terrain")
+	# Z and the Tactical Grid switch stay in step: the key brings a hidden grid back and turns the switch on.
+	BL.tactical = false
+	b._set_overlay(false, "ov_grid")
+	b._clear_overlay()
+	check((b.board.ring_state(b.board.key(4, 5))["color"] as Color).a == 0.0 and Teaching.load_overlays()["ov_grid"] == false, "switches: Tactical Grid off draws no plain hex, and is saved")
+	b._on_key(KEY_Z)
+	check(BL.tactical and b.board.show_grid and b._ov["ov_grid"] and Teaching.load_overlays()["ov_grid"], "switches: Z brings the full grid back with its switch on")
+	b._on_key(KEY_Z)
+	check(not BL.tactical and b._ov["ov_grid"], "switches: Z again leaves the plain grid")
+	check(b.board.arrival_edge.visible, "switches: no switch hides the reinforcement edge")
+	b.board.set_arrival({})
+	await _frames(1)
+
+
+func _check_cinematic(b, pick: String) -> void:
+	b._set_overlay(false, "ov_zones")   # one switch off, so coming back shows the saved mix and not simply everything
+	b.board.set_arrival({b.board.key(4, 4): true})
+	b.hud.set_legend("Rout", "Break their fleet.", [["Debris", "#c0a070", "Cover."]])
+	var cell := pick.split(",")
+	b.hover = Vector2i(int(cell[0]), int(cell[1]))
+	b._on_click()
+	await _wait_battle_idle(b, 10000)
+	check(b.plan != null, "cinematic: a move is planned first")
+	var file := FileAccess.get_file_as_string("user://battle_opts.json")
+	var ver := int(b.api.version)
+	b._on_key(KEY_U)
+	await _frames(2)
+	var h = b.hud
+	check(b._cinematic_mode and h.cinematic, "cinematic: U turns it on")
+	check(h.ledger.modulate.a == 0.0 and h.ledger.mouse_filter == Control.MOUSE_FILTER_IGNORE and not h.target_card.visible and not h.legend.visible
+		and not h.log_panel.visible and not h.tip.visible and not h.dtip.visible, "cinematic: the deck, the target card, the Terrain key and every tip are away")
+	check(not h.plates_root.visible and not h._wave_layer.visible and not h._edge_layer.visible and not h.floats_root.visible,
+		"cinematic: the ship plates, the world marks, the edge guides and the callouts are away")
+	check(not b.board.show_zones and not b.board.show_terrain and not b.board.show_grid and not b.board.arrival_edge.visible,
+		"cinematic: every board layer is away, the reinforcement edge too")
+	check(_marks_drawn(b) == 0 and not b.ghost.visible and not b.path_line.visible and b.board.overlay.is_empty() and b.board.ring_over.is_empty(),
+		"cinematic: no ring, ghost, path or move hex is drawn")
+	check(not b.views.values().any(func(sv) -> bool: return is_instance_valid(sv) and (sv.has_silhouette() or sv._drop_sel or sv._drop_hover)),
+		"cinematic: no ship wears a selection or target outline")
+	check(h.toast_lbl.visible and h.toast_lbl.text == "Cinematic view on (U to restore)" and h._toast_t > 0.0, "cinematic: one short line names the key back, then fades")
+	check(not h.over_ui(h.ledger.ship_r.get_center()), "cinematic: the hidden deck takes no click")
+	check(FileAccess.get_file_as_string("user://battle_opts.json") == file and b._ov["ov_ship_rings"] and not b._ov["ov_zones"], "cinematic: the saved switches are untouched")
+	# no order goes through unseen, and nothing the battle refreshes brings a mark back
+	b.hover = Vector2i(99999, 99999)
+	b._on_click()
+	for key in [KEY_B, KEY_ENTER, KEY_SPACE, KEY_BACKSPACE, KEY_Z, KEY_G]:
+		b._on_key(key)
+	b._refresh_ui()
+	h.hide_menu()
+	await _frames(2)
+	check(int(b.api.version) == ver and b.plan != null and not BL.tactical and not b.board.show_grid, "cinematic: a click or an order key changes nothing while the board is bare")
+	check(_marks_drawn(b) == 0 and not h.plates_root.visible and h.ledger.modulate.a == 0.0 and not h.legend.visible and b.board.overlay.is_empty(),
+		"cinematic: a refresh behind it keeps the view clean")
+	h._rebuild()
+	UiScale.set_player(1.15)
+	h._rebuild()
+	await _frames(1)
+	check(h.ledger.modulate.a == 0.0 and not h._wave_layer.visible and not h.legend.visible, "cinematic: a UI scale change keeps it")
+	UiScale.set_player(1.0)
+	h._rebuild()
+	b._on_key(KEY_U)
+	await _frames(2)
+	check(not b._cinematic_mode and h.ledger.modulate.a == 1.0 and h.ledger.mouse_filter == Control.MOUSE_FILTER_STOP and h.target_card.visible and h.legend.visible
+		and h.plates_root.visible and h._wave_layer.visible and h._edge_layer.visible and h.floats_root.visible, "cinematic: U again brings the whole HUD back")
+	check(not b.board.show_zones and b.board.show_terrain and b.board.show_grid and b.board.arrival_edge.visible, "cinematic: the board comes back to the saved switches")
+	check(_marks_drawn(b) > 0 and b.plan != null and b.ghost.visible and not b.board.overlay.is_empty(), "cinematic: the plan is where it was, ghost and move hexes drawn")
+	# an automatic cut-in inside it, and one it ends in: each side gives back only what it took
+	b._on_key(KEY_U)
+	h.letterbox(true)
+	b._step_cut_overlays(1.0)
+	h.letterbox(false)
+	b._step_cut_overlays(1.0)
+	check(h.ledger.modulate.a == 0.0 and not h.plates_root.visible and not h._edge_layer.visible and not b.board.show_terrain and not (is_instance_valid(b.board.arrival_edge) and b.board.arrival_edge.visible),
+		"cinematic: a cut-in that ends inside it brings nothing back")
+	h.letterbox(true)
+	b._on_key(KEY_U)
+	check(not b._cinematic_mode and h.ledger.modulate.a == 0.0 and h.ledger.mouse_filter == Control.MOUSE_FILTER_IGNORE, "cinematic: left during a cut-in, the HUD still waits for the cut")
+	h.letterbox(false)
+	check(h.ledger.modulate.a == 1.0 and h.ledger.mouse_filter == Control.MOUSE_FILTER_STOP and h.plates_root.visible and h._edge_layer.visible and h.target_card.visible,
+		"cinematic: and is whole when the cut ends")
+	# Esc leaves it first, and only then steps the plan back
+	b._on_key(KEY_U)
+	b._on_key(KEY_ESCAPE)
+	check(not b._cinematic_mode and b.plan != null and not is_instance_valid(h.menu), "cinematic: Esc restores the HUD, and neither opens the menu nor drops the plan")
+	h.show_menu("Menu", [["Resume", "menu_close"]])
+	b._on_key(KEY_U)
+	check(not b._cinematic_mode, "cinematic: U does nothing behind a menu")
+	h.hide_menu()
+	b._cancel("esc")
+	b.board.set_arrival({})
+	b._set_overlay(true, "ov_zones")
+	b._legend()
+	await _frames(1)
+
+
+func _check_float_modes(b, foe_id: String) -> void:
+	for row in [["compact", "−31 hull", "−31 hull"], ["compact", "Critical −31 hull", "Critical −31 hull"], ["compact", "Engines destroyed", "Engines destroyed"],
+			["numbers", "−31 hull", "−31 hull"], ["numbers", "Critical −31 hull", "−31 hull"], ["numbers", "Shields down\n−12 shield", "−12 shield"],
+			["numbers", "Repair +40", "+40"], ["numbers", "Critical", ""], ["numbers", "Engines destroyed", ""], ["numbers", "Bloodied +15%", ""],
+			["off", "−31 hull", ""], ["off", "Critical", ""]]:
+		check(Battle.float_words(row[0], row[1]) == row[2], "callouts: %s turns \"%s\" into \"%s\"" % row)
+	for choice in ["compact", "numbers", "off"]:
+		b._set_overlay(choice, "float_text_mode")
+		for f in b.floats:
+			f.lbl.queue_free()
+		b.floats.clear()
+		b._batch_callout_seen.clear()
+		b._rules_float(foe_id, "Miss", "#9a9384", 0.0)
+		b._rules_float(foe_id, "Braced", "#9fd4ff", -24.0)
+		check(b.floats.is_empty(), "callouts: %s draws neither Miss nor Braced" % choice)
+		b._float_hit(foe_id, 12.0, 31.0, true)
+		b._rules_float(foe_id, "Engines destroyed", "#f0b35a", -36.0)
+		var tally = b._float_tally(null, foe_id, "Critical", Color("#ffd27a"), 0.0)
+		if tally is Dictionary:
+			tally = b._float_tally(tally, foe_id, "Critical −9 hull", Color("#ffd27a"), 0.0)
+		var words: Array = b.floats.map(func(f) -> String: return f.lbl.text)
+		var want: Array = {"compact": ["−12 shield", "Critical −31 hull", "Engines destroyed", "Critical −9 hull"], "numbers": ["−12 shield", "−31 hull"], "off": []}[choice]
+		check(words == want, "callouts: %s draws %s (%s)" % [choice, str(want), str(words)])
+		if choice == "compact":
+			check(bool(b.floats[2].get("under", false)) and not bool(b.floats[1].get("under", false)), "callouts: only the section loss is pinned under its ship")
+	b._set_overlay("compact", "float_text_mode")
+
+
+# Once the fight is over nothing answers the pointer and no plate floats over the board, before the result card or behind it.
+func _check_after_the_fight(b, foe_id: String) -> void:
+	b._hud_pin_target(b._ship_card_info(foe_id), b._ship_screen_pos(foe_id), b._ship_keepout_box(foe_id))
+	b._refresh_ui()
+	check(_plates_drawn(b) > 0, "result: plates draw while the fight is on")
+	var at: Vector2 = b._ship_screen_pos(foe_id)
+	b.ended = true
+	b._on_hover(at)
+	b._sync_ship_hover(foe_id, at)
+	check(b._hover_uid == "" and b.hover.x == 99999 and b.hud.target_card.hover_data.is_empty() and not b.hud.tip.visible, "result: the pointer lights nothing on the board")
+	check(_plates_drawn(b) == 0 and not b.hud.plates_root.visible, "result: no ship plate floats over it")
+	b.hud.end_brief = true
+	b.hud.show_end("Victory", "3 enemy ships destroyed, 0 of yours lost, in 6 rounds.", true, true, "Continue to battle rewards")
+	b.hud.show_menu("Menu", [["Resume", "menu_close"]])
+	b.hud.hide_menu()
+	await _frames(2)
+	check(not b.hud.plates_root.visible and not b.hud._wave_layer.visible and not b.hud.is_target_pinned() and not b.hud.tip.visible and not b.hud.dtip.visible,
+		"result: closing the menu over the card brings no plate, mark or tip back")
+	b.hud.hide_end()
+	b.hud.end_brief = false
+	# The last kill lands in Cinematic view: the battle's own ending brings its card, and a real click on it moves on.
+	b.ended = false
+	b._refresh_ui()
+	b._on_key(KEY_U)
+	check(b._cinematic_mode and b.hud.ledger.modulate.a == 0.0, "result: Cinematic view is on as the fight ends")
+	var acts: Array = []
+	b.hud.action.connect(func(act: String, _arg: Variant) -> void: acts.append(act))
+	b.in_campaign = true
+	b.api.R.B["over"] = "win"
+	b.api.version += 1
+	b.V = b.api.view()
+	await b._end_flow()
+	await _frames(2)
+	var next: Button = b.hud._end_first
+	check(not b._cinematic_mode and not b.hud.cinematic and b.hud.end_brief and is_instance_valid(next) and next.is_visible_in_tree() and b.hud.ledger.modulate.a == 1.0,
+		"result: the ending leaves Cinematic view by itself, with the Victory card up")
+	if not is_instance_valid(next):
+		return
+	b._on_key(KEY_U)
+	check(not b._cinematic_mode and next.is_visible_in_tree(), "result: U cannot hide the card")
+	var on := next.get_global_rect().get_center()
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = down
+		click.position = on
+		click.global_position = on
+		root.push_input(click)
+	await _frames(1)
+	check("continue" in acts, "result: a click on Continue to Battle Rewards moves on (%s)" % str(acts))
 
 
 # ---------------------------------------------------------------- 8. the hovered gun's exact sector against the rules (hybrid)

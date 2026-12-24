@@ -474,8 +474,10 @@ func _tactical_reads(b: Battle, source: Dictionary) -> void:
 	check(Battle.movement_chips(rules, probe, pose, ex) == PackedStringArray(["FLANK +45%", "COVER -15%"]), "two hex Sunward bow cover and flank")
 	board.well = bow
 	ex.lethal = true
-	check(Battle.movement_chips(rules, probe, pose, ex) == PackedStringArray(["DEAD STAR -7", "1 BEAR", "FLANK +45%"]), "only lethal exposure gets a third chip")
+	check(Battle.movement_chips(rules, probe, pose, ex) == PackedStringArray(["DEAD STAR -7", "1 enemy can fire", "FLANK +45%"]), "only lethal exposure gets a third chip")
 	ex.lethal = false
+	var rim: PackedStringArray = Battle.movement_chips(rules, probe, pose, {"now": 0, "was": 0, "lethal": false})
+	check(rim[0] == "DEAD STAR -7" and not rim.has("Safe"), "a spot on the dead star's rim is never called Safe")
 	board.terrain.clear()
 	board.well = null
 	probe.fac = "glasswrights"
@@ -564,10 +566,10 @@ func _battle_scales() -> void:
 			await process_frame
 			var center := Vector2(sz) * 0.5
 			var hull := Rect2(center - Vector2(80, 45) * h.k, Vector2(160, 90) * h.k)
-			var chips := "DEAD STAR -7 · 3 BEAR · FLANK +45%"
+			var chips := "DEAD STAR -7 · 12 enemies can fire · FLANK +45%"   # the longest a spot can say
 			var tag_box := h.wave_tag_box(center, chips, true, [], [], hull)
 			var gap := float(h.s(4))
-			check(tag_box.has_area() and tag_box.size.x <= h.s(360) and not hull.intersects(tag_box.grow(gap)), tag + " ghost group clears hull")
+			check(tag_box.has_area() and tag_box.size.x <= minf(h.s(480), sz.x * 0.45) and not hull.intersects(tag_box.grow(gap)), tag + " ghost group clears hull")
 			var alt := h.wave_tag_box(center, chips, true, [], [tag_box], hull)
 			check(alt.has_area() and not alt.grow(gap).intersects(tag_box), tag + " plate is a hard exclusion")
 			var all := Rect2(Vector2.ZERO, Vector2(sz))
@@ -850,6 +852,16 @@ func _dialogs(b: Battle, tag: String) -> void:
 	await process_frame
 	await process_frame
 	check(_framed(h.endcard) and h.endcard.get_global_rect().encloses(h._end_first.get_global_rect()), tag + " framed end card fits")
+	h.end_brief = true   # issue 4407: a won campaign battle's compact card, at its longest
+	h.show_end("Victory", "Their fleet broke and fled.\n12 enemy ships destroyed, 0 of yours lost, in 12 rounds.\n\nGood shooting, everyone. Stand down to watch condition, get welders moving, and check casualties.", true, true, "Continue to battle rewards")
+	await process_frame
+	await process_frame
+	var brief: Rect2 = h.endcard.get_global_rect()
+	check(_framed(h.endcard) and brief.encloses(h._end_first.get_global_rect()) and Rect2(Vector2.ZERO, Vector2(root.size)).encloses(brief),
+		tag + " framed compact Victory card fits (%s)" % brief)
+	for r: Rect2 in [h.ledger.turn_r, h.ledger.rail_r, h.ledger.foe_r, h.ledger.menu_r]:
+		check(not brief.intersects(r), tag + " compact Victory card keeps off the panel at %s (%s)" % [r, brief])
+	h.end_brief = false
 	h.hide_end()
 
 

@@ -1,7 +1,7 @@
 extends SceneTree
 # Issue 1454 KEY-1: headless verification of real mouse-and-keyboard key rebinding.
 # Verifies:
-#   1. All 32 canonical InputMap actions match exact defaults with zero collisions.
+#   1. All 33 canonical InputMap actions match exact defaults with zero collisions.
 #   2. Rebinding camera pan/orbit/zoom actions updates InputMap and drives camera_rig.gd under new keys (old keys stop).
 #   3. Rebinding battle orders, tactical overlays and battle log updates battle.gd input routing, HUD keycaps,
 #      keys_text() and the in-battle pause menu (and opens/closes the in-battle Key bindings drawer cleanly).
@@ -130,7 +130,7 @@ func _run() -> void:
 func _check_defaults() -> void:
 	KeyBindings.reset_all()
 	var specs := KeyBindings.all_specs()
-	_check(specs.size() == 32, "32 canonical rebindable actions registered (got %d)" % specs.size())
+	_check(specs.size() == 33, "33 canonical rebindable actions registered (got %d)" % specs.size())
 	var expected := {
 		&"vs_confirm": KEY_ENTER,
 		&"vs_end_ship": KEY_G,
@@ -164,6 +164,7 @@ func _check_defaults() -> void:
 		&"vs_firing_arcs": KEY_V,
 		&"vs_tactical_grid": KEY_Z,
 		&"vs_battle_log": KEY_L,
+		&"vs_cinematic_mode": KEY_U,
 	}
 	var seen := {}
 	var all_ok := true
@@ -172,8 +173,8 @@ func _check_defaults() -> void:
 		if got != int(expected[act]) or not InputMap.has_action(act) or seen.has(got):
 			all_ok = false
 		seen[got] = true
-	_check(all_ok and seen.size() == 32 and not KeyBindings.has_custom_bindings(),
-		"all 32 default bindings match expected keys with zero collisions")
+	_check(all_ok and seen.size() == 33 and seen.size() == specs.size() and not KeyBindings.has_custom_bindings(),
+		"all 33 default bindings match expected keys with zero collisions")
 	# Keypad Enter works alongside Enter when vs_confirm is default.
 	var kp_enter := InputEventKey.new()
 	kp_enter.keycode = KEY_KP_ENTER
@@ -222,6 +223,12 @@ func _check_smart_space() -> void:
 		_check(KeyBindings.space_is_smart() == case[4], "a save with %s: Space %s" % [case[0], "confirms or ends the ship" if case[4] else "belongs to that order alone"])
 		_check(keys.all(func(k): return keys.count(k) == 1), "a save with %s: no key does two things" % case[0])
 		_check(KeyBindings.resolve_map(kept) == KeyBindings.resolve_map(case[1]), "a save with %s: it reads back the same" % case[0])
+	# Issue 4407: U was free until Cinematic view took it. A save that already gave U to an order keeps it there.
+	for held: Dictionary in [{"vs_cam_orbit_left": "U"}, {"vs_brace": "U"}, {"vs_threat_map": "U", "vs_brace": "R"}]:
+		KeyBindings.apply(held)
+		var keys := KeyBindings.resolve_map(held).values()
+		_check(held.keys().all(func(act): return KeyBindings.key_label(StringName(act)) == held[act]) and keys.all(func(k): return keys.count(k) == 1)
+			and KeyBindings.current_key(&"vs_cinematic_mode") != KEY_U, "a save with %s keeps it, and Cinematic view moves to %s" % [str(held), KeyBindings.key_label(&"vs_cinematic_mode")])
 	KeyBindings.reset_all()
 	_check(KeyBindings.confirm_keys() == "Enter or Space" and KeyBindings.end_ship_keys() == "Space or G", "the hovers name both keys (%s, %s)" % [KeyBindings.confirm_keys(), KeyBindings.end_ship_keys()])
 	KeyBindings.set_binding(&"vs_threat_map", KEY_SPACE)
@@ -497,6 +504,28 @@ func _check_battle_rebinding() -> void:
 	_check(BL.tactical != gr0, "rebound Tactical grid key (P) toggles tactical grid in live battle")
 	BL.tactical = false
 	b.board.apply_look(false)
+	_check(b.board.show_grid and b._ov["ov_grid"], "the grid key leaves the Tactical Grid switch on")
+
+	# Issue 4407: Cinematic view is the 33rd key, and it moves to a new key like any other.
+	_check(kt.contains("[b]U[/b] Cinematic view"), "HUD keys_text names the Cinematic view key")
+	await _tap_key(KEY_U)
+	_check(b._cinematic_mode and b.hud.cinematic and b.hud.toast_lbl.text == "Cinematic view on (U to restore)", "U hides the HUD in live battle (%s)" % b.hud.toast_lbl.text)
+	await _tap_key(KEY_U)
+	_check(not b._cinematic_mode and not b.hud.cinematic and b.hud.ledger.modulate.a == 1.0, "U again brings the HUD back")
+	KeyBindings.set_binding(&"vs_cinematic_mode", KEY_O)
+	await _tap_key(KEY_U)
+	_check(not b._cinematic_mode, "the old Cinematic view key does nothing after rebinding")
+	await _tap_key(KEY_O)
+	_check(b._cinematic_mode and b.hud.toast_lbl.text == "Cinematic view on (O to restore)", "the rebound key (O) turns it on, and the message names it (%s)" % b.hud.toast_lbl.text)
+	await _tap_key(KEY_ESCAPE)
+	_check(not b._cinematic_mode and b.hud.menu == null, "Escape leaves Cinematic view and opens no menu")
+	var grid_was: bool = BL.tactical
+	await _tap_key(KEY_Z)
+	_check(BL.tactical == grid_was, "after Cinematic view the old grid key (Z) still does nothing: the board never listens for itself")
+	await _tap_key(KEY_P)
+	_check(BL.tactical != grid_was, "after Cinematic view the rebound grid key (P) moves the grid once")
+	BL.tactical = false
+	b.board.apply_look(false)
 
 	# Blocker 2 live battle regression: rebind Threat map via KP_ENTER and verify KP_ENTER triggers Threat map, not Confirm.
 	KeyBindings.set_binding(&"vs_threat_map", KEY_KP_ENTER)
@@ -615,7 +644,7 @@ func _check_no_drawer_overlaps(drawer: Control, scale_name: String) -> void:
 		for c in [lbl, bind_b, rst_b]:
 			if c.get_theme_font_size("font_size") < min_font_px:
 				font_floor_bad += 1
-	_check(row_count == 32 and row_overlap == 0 and font_floor_bad == 0,
+	_check(row_count == 33 and row_overlap == 0 and font_floor_bad == 0,
 		"%s all %d keybinding rows have zero control overlaps and hold the 17 px floor (overlaps=%d font_bad=%d)" % [scale_name, row_count, row_overlap, font_floor_bad])
 
 
