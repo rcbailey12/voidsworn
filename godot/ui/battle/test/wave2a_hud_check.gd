@@ -1324,6 +1324,8 @@ func _check_after_the_fight(b, foe_id: String) -> void:
 	b._sync_ship_hover(foe_id, at)
 	check(b._hover_uid == "" and b.hover.x == 99999 and b.hud.target_card.hover_data.is_empty() and not b.hud.tip.visible, "result: the pointer lights nothing on the board")
 	check(_plates_drawn(b) == 0 and not b.hud.plates_root.visible, "result: no ship plate floats over it")
+	b.hud.toggle_log()
+	check(b.hud.log_panel.visible, "result: the full log is open as the fight ends")
 	b.hud.end_brief = true
 	b.hud.show_end("Victory", "3 enemy ships destroyed, 0 of yours lost, in 6 rounds.", true, true, "Continue to battle rewards")
 	b.hud.show_menu("Menu", [["Resume", "menu_close"]])
@@ -1331,8 +1333,12 @@ func _check_after_the_fight(b, foe_id: String) -> void:
 	await _frames(2)
 	check(not b.hud.plates_root.visible and not b.hud._wave_layer.visible and not b.hud.is_target_pinned() and not b.hud.tip.visible and not b.hud.dtip.visible,
 		"result: closing the menu over the card brings no plate, mark or tip back")
+	check(not b.hud.log_panel.visible and b.hud.log_open, "result: an open log does not stand behind the card")
 	b.hud.hide_end()
 	b.hud.end_brief = false
+	check(b.hud.log_panel.visible, "result: and is open again without it")
+	b.hud.toggle_log()
+	await _check_resting_pointer(b)
 	# The last kill lands in Cinematic view: the battle's own ending brings its card, and a real click on it moves on.
 	b.ended = false
 	b._refresh_ui()
@@ -1363,6 +1369,46 @@ func _check_after_the_fight(b, foe_id: String) -> void:
 		root.push_input(click)
 	await _frames(1)
 	check("continue" in acts, "result: a click on Continue to Battle Rewards moves on (%s)" % str(acts))
+	# a script that begins the next battle straight over this one, still in Cinematic view, gets the HUD back
+	b.ended = false
+	b._set_cinematic(true)
+	b._begin(b.api)   # only its first steps: the battle is dropped before the rest
+	check(not b._cinematic_mode and not b.hud.cinematic and b.hud.ledger.modulate.a == 1.0 and b.board.show_terrain, "result: the next battle never begins in Cinematic view")
+
+
+# The fight ends in the normal view with the pointer resting on a ship, so no mouse move clears it (Astra on PR 4412).
+func _check_resting_pointer(b) -> void:
+	for over: String in ["loss", "win"]:
+		b.ended = false
+		b.in_campaign = true
+		b._refresh_ui()
+		var uid := ""
+		for id in b.views:
+			b._on_hover(b._ship_screen_pos(id))
+			if b._hover_uid == str(id) and b.board.hover_key != "" and (b.board.ring_state(b.board.hover_key)["color"] as Color).is_equal_approx(b.board.HOVER_RING):
+				uid = str(id)
+				break
+		check(uid != "" and not b._cinematic_mode and b.views[uid]._drop_hover, "%s: the pointer rests on a lit ship in the normal view" % over)
+		if uid == "":
+			return
+		var under: String = b.board.hover_key
+		b.api.R.B["over"] = over
+		b.api.version += 1
+		b._sync(b.api.view())
+		b._refresh_ui()
+		check(b.board.hover_key == under, "%s: it is still lit when the result comes" % over)
+		b._fire_aim = {"a": b.sel, "t": uid}   # the last shot's own rings are up too, as after a real last kill
+		b._end_flow()   # what it does at once, before its first wait
+		var dark := func() -> bool: return b.hover.x == 99999 and b._hover_uid == "" and b.board.hover_key == "" and not b.board.ring_over.has(under) \
+			and not (b.board.ring_state(under)["color"] as Color).is_equal_approx(b.board.HOVER_RING) and not b.views[uid]._drop_hover and not b.hud.tip.visible
+		check(dark.call(), "%s: the result puts out the hex and the ship under a resting pointer" % over)
+		var card_by := Time.get_ticks_msec() + 15000
+		while not is_instance_valid(b.hud.endcard) and Time.get_ticks_msec() < card_by:
+			await process_frame
+		check(is_instance_valid(b.hud.endcard) and dark.call(), "%s: and they stay out behind the card" % over)
+		b.hud.hide_end()
+		b.hud.end_brief = false
+	b.in_campaign = false
 
 
 # ---------------------------------------------------------------- 8. the hovered gun's exact sector against the rules (hybrid)

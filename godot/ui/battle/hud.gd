@@ -1271,7 +1271,7 @@ func set_deck_collapsed(collapsed: bool) -> void:
 
 
 func _full_log_visible() -> bool:
-	return log_open and not _log_follow_folded and not cinematic and not bool(_last.get("letterbox", false))
+	return log_open and not _log_follow_folded and not cinematic and not is_instance_valid(endcard) and not bool(_last.get("letterbox", false))
 
 
 # Follow changes what is on screen, not the player's Log settings or open full history.
@@ -2775,6 +2775,10 @@ func _sync_board_layers() -> void:
 	_wave_layer.visible = not clear
 	_edge_layer.visible = not clear and not bool(_last.get("letterbox", false))
 	floats_root.visible = not cinematic
+	# the open full log's own Close and scroll bar would still take clicks under a transparent parent: it steps out of a
+	# cut-in, Cinematic view and a result card whole, and comes back open (Artoo on PR 1601)
+	if log_panel != null:
+		log_panel.visible = _full_log_visible()
 
 
 func show_ship_plates(on: bool) -> void:
@@ -2809,10 +2813,6 @@ func _sync_panels() -> void:
 			target_card.pinned_card.mouse_filter = Control.MOUSE_FILTER_IGNORE if on else Control.MOUSE_FILTER_STOP
 		if on:
 			target_card.clear_hover()
-	# the open full log's own Close and scroll bar would still take clicks under a transparent parent: it steps out of the
-	# cut-in whole and comes back open (Artoo on PR 1601)
-	if log_panel != null:
-		log_panel.visible = _full_log_visible()
 	aichip.visible = aichip.text != "" and not cinematic
 	_draw_legend()
 	if on and tip != null:

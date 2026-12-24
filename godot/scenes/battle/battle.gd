@@ -937,6 +937,10 @@ func _begin(a) -> void:
 	board.stage_hulk_stock = keep_hull_stock
 	_gen += 1   # issue 1433: work still awaiting from the last battle on this node is stale now
 	_clear_comms()
+	if _cinematic_mode:   # issue 4407: a battle begun straight over this one starts with its HUD up
+		_cinematic_mode = false
+		hud.set_cinematic_mode(false)
+		_apply_overlays()
 	_threat_inputs.clear()
 	_api_join()
 	_join_think()
@@ -6888,7 +6892,7 @@ func _end_flow() -> void:
 	_pinned_uid = ""
 	_fire_aim = {}
 	_hud_unpin_target()
-	_hud_clear_hover_ship()
+	_clear_board_hover()   # issue 4407: the pointer may be resting on a ship, and nothing under it stays lit behind the result
 	if board != null:
 		board.set_process_unhandled_input(false)
 		# Neon 6.9a sweep (Dec 8 2026): the fall lives on the G4 fx (fx.gd station_fall), never on the fx_stub, which has none.
@@ -8134,8 +8138,19 @@ func _battle_modal_open() -> bool:
 func _replay_threat_inputs(g: int) -> void:
 	# A replayed order can start playback or open a prompt. Check again before removing the next intent.
 	while not _threat_inputs.is_empty() and not _stale(g) and not quitting and _ready_for_input() and not _battle_modal_open():
-		var action: Callable = _threat_inputs.pop_front()
+		var next := 0
+		if _cinematic_mode:
+			# Issue 4407: every order and click waits for the deck to come back (_set_cinematic), however it was given. A
+			# ship with nothing left to do still ends by itself, as it does when the worker is idle.
+			next = _threat_inputs.find_custom(_is_auto_end)
+			if next < 0:
+				return
+		var action: Callable = _threat_inputs.pop_at(next)
 		action.call()
+
+
+static func _is_auto_end(action: Callable) -> bool:
+	return action.get_method() == &"_auto_end_finish"
 
 
 # polls completion each frame; whoever sees it finished first reaps it once (_threat_reap)
@@ -8511,7 +8526,7 @@ func _clear_board_hover() -> void:
 			views[_hover_uid].set_hot(false)
 		_hover_uid = ""
 	_hud_clear_hover_ship()
-	if is_instance_valid(hud):
+	if is_instance_valid(hud) and hud.has_method("show_tip"):
 		hud.show_tip("", Vector2.ZERO)
 	if had_hover and api != null and is_instance_valid(board):
 		_overlay()
@@ -8698,6 +8713,9 @@ func _on_key_event(e: InputEventKey) -> void:
 # waiting on the threat worker counts as planned, so a queued Space can never turn into an End ship on replay.
 func _on_smart_space() -> void:
 	if KeyBindings.is_typing(self):
+		return
+	if _cinematic_mode and not busy and api.phase == "player":
+		_cinematic_note()   # as for any order key, whatever is armed or being aimed (issue 4407)
 		return
 	var state := _sync_input_state()
 	if state == InputState.MODE_TARGETING and mode != "ram" and not busy and api.phase == "player":
@@ -9273,12 +9291,12 @@ func _hull_half_axis(sv: ShipView) -> Vector3:
 
 func _on_hover(p: Vector2) -> void:
 	if _rules_halt_shown: return
+	_ptr_pos = p   # kept in Cinematic view too: a click held through it puts the hover back where the pointer is now
 	if ended or _cinematic_mode:   # issue 4407: nothing on the board answers the pointer over a result or in Cinematic view
 		_clear_board_hover()
 		return
 	# issue 1433: a pointer handler never waits on a worker (see the rules client above)
 	_ptr_depth += 1
-	_ptr_pos = p
 	var over_ui_now: bool = is_instance_valid(hud) and hud.over_ui(p)
 	if over_ui_now:
 		_clear_board_hover()
@@ -13414,7 +13432,7 @@ func _apply_overlays() -> void:
 
 
 # U: the battle with nothing drawn over it, and back. The switches, the plan and the aims are untouched: leaving draws them
-# again from where they stand.
+# again from where they stand, then plays any order that was waiting for the threat worker (its ship and round checked again).
 func _set_cinematic(on: bool) -> void:
 	if on == _cinematic_mode or not is_instance_valid(hud):
 		return
@@ -13433,6 +13451,8 @@ func _set_cinematic(on: bool) -> void:
 	else:
 		hud.toast("")
 		_refresh_ui()
+		if not _threat_inputs.is_empty():
+			_replay_threat_inputs.call_deferred(_gen)   # deferred: a prompt or the result that ends the view comes first
 
 
 func _cinematic_note() -> void:

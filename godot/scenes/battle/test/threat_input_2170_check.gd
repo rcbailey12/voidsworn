@@ -167,8 +167,14 @@ func _run() -> void:
 	_check_rules_halt()
 	for action: String in ["end", "undo", "confirm", "auto-end", "auto-end without worker", "end with prompt"]:
 		await _check_modal(action)
+	for route: String in ["HUD confirm", "Enter", "HUD end", "Space", "HUD undo", "Backspace", "B", "X", "click"]:
+		await _check_cinematic_holds(route)
+	for change: String in ["another ship", "another round", "a prompt", "the result"]:
+		await _check_cinematic_restore(change)
+	await _check_cinematic_fresh_orders()
+	await _check_cinematic_auto_end()
 	if failures == 0:
-		print("PASS: threat inputs wait for playback and modals, stop at handoff, and respect rules halt")
+		print("PASS: threat inputs wait for playback, modals and Cinematic view, stop at handoff, and respect rules halt")
 	quit(1 if failures else 0)
 
 
@@ -319,4 +325,122 @@ func _check_modal(action: String) -> void:
 	await process_frame
 	await process_frame
 	_check(b.commands == (0 if undo else 1) and b.plan == null and not b.ending, action + " resumes once after the modal closes")
+	_free_battle(b)
+
+
+# Issue 4407: Cinematic view (U) hides the deck and the plan. An order that was waiting for the worker, from the HUD, a key
+# or a click, does nothing behind it, and plays once when U brings the deck back.
+func _check_cinematic_holds(route: String) -> void:
+	var b := _battle()
+	if b == null:
+		return
+	b.set_process(route.begins_with("HUD"))   # with the battle's own retry every frame, and with the one on leaving alone
+	var undo := route in ["HUD undo", "Backspace"]
+	if undo or route in ["HUD confirm", "Enter"]:
+		b._rotate(1)
+	var plan = b.plan
+	var other: Dictionary = b.api.R.alive("player")[0]
+	var gate := _hold_threat_worker(b)
+	match route:
+		"HUD confirm": b._on_action("confirm", null)
+		"HUD end": b._on_action("end", null)
+		"HUD undo": b._on_action("undo", null)
+		"Enter": b._on_key(KEY_ENTER)
+		"Space": b._on_key(KEY_SPACE)
+		"Backspace": b._on_key(KEY_BACKSPACE)
+		"B": b._on_key(KEY_B)
+		"X": b._on_key(KEY_X)
+		"click":
+			b.hover = Vector2i(int(other["q"]), int(other["r"]))
+			b._on_click()
+	_check(b._threat_inputs.size() == 1, route + " waits for the worker")
+	b._on_key(KEY_U)
+	await _release_threat_worker(b, gate)
+	_check(b._cinematic_mode and b._threat_inputs.size() == 1 and b.commands == 0 and b.selects == 0 and b.mode == "" and b.plan == plan,
+		route + " still waits in Cinematic view once the worker is done")
+	_check(b.hover.x == 99999 and b.board._hover_raw == b.board.key(99999, 99999), route + " lights no hex behind Cinematic view")
+	b._on_key(KEY_U)
+	for i in 4:
+		await process_frame
+	_check(not b._cinematic_mode and b._threat_inputs.is_empty() and b._click_q.is_empty(), route + " is taken up when the deck is back")
+	match route:
+		"HUD undo", "Backspace": _check(plan != null and b.plan == null and b.commands == 0, route + " steps back once after Cinematic view")
+		"X": _check(b.mode == "ram" and b.commands == 0, "X arms ram once after Cinematic view")
+		"click": _check(b.selects == 1 and b.sel == str(other["id"]) and b.commands == 0, "a click picks its ship once after Cinematic view")
+		_: _check(b.commands == 1, "%s sends exactly one command after Cinematic view (%d)" % [route, b.commands])
+	_free_battle(b)
+
+
+# What was held is checked again on the way out: it never reaches another ship or round, runs under a prompt, or lands in a
+# battle that is over.
+func _check_cinematic_restore(change: String) -> void:
+	var b := _battle()
+	if b == null:
+		return
+	b.set_process(true)
+	var gate := _hold_threat_worker(b)
+	b._on_action("end", null)
+	b._on_key(KEY_U)
+	await _release_threat_worker(b, gate)
+	_check(b._threat_inputs.size() == 1 and b.commands == 0, change + ": End ship is held in Cinematic view")
+	match change:
+		"another ship": b.sel = str(b.api.R.alive("player")[0]["id"])
+		"another round": b.V["round"] = int(b.V["round"]) + 1
+	# the way a prompt and the result leave the view, before either is up (_sync_ask, _end_flow)
+	b._set_cinematic(false)
+	match change:
+		"a prompt": b.hud.show_ask({"kind": "role", "opts": []})
+		"the result": b.ended = true
+	for i in 4:
+		await process_frame
+	_check(b.commands == 0, change + ": the held End ship does not go through")
+	if change == "a prompt":
+		b.hud.hide_ask()
+		for i in 2:
+			await process_frame
+		_check(b.commands == 1 and b._threat_inputs.is_empty(), "a prompt: End ship goes through once it is answered")
+	_free_battle(b)
+
+
+# Orders given inside the view are never kept, and the deck back means one press, one order (Artoo on PR 4412).
+func _check_cinematic_fresh_orders() -> void:
+	var b := _battle()
+	if b == null:
+		return
+	var gate := _hold_threat_worker(b)
+	b._on_key(KEY_U)
+	b._on_key(KEY_X)
+	_check(b._cinematic_mode and b._threat_inputs.is_empty() and b.mode == "", "X in Cinematic view is not taken, and not kept for later")
+	b._on_key(KEY_U)
+	_check(not b._cinematic_mode and b._threat_inputs.is_empty(), "U answers while the worker is busy")
+	b._on_key(KEY_X)
+	_check(b._threat_inputs.size() == 1 and b.mode == "", "X after U waits for the worker, once")
+	await _release_threat_worker(b, gate)
+	_check(b._threat_inputs.is_empty() and b.mode == "ram" and b.commands == 0, "and arms ram once")
+	# Space says the same as every other order key, while a hex or a ship is being picked too
+	for aiming: String in ["", "nova", "blink"]:
+		b.mode = aiming
+		b._on_key(KEY_U)
+		b.hud.toast("")
+		b._on_key(KEY_SPACE)
+		_check(b.hud.toast_lbl.text == "Cinematic view on (U to restore)" and b.mode == aiming and b.commands == 0, "Space in Cinematic view names the way back (%s: %s)" % [aiming, b.hud.toast_lbl.text])
+		b._on_key(KEY_U)
+	_free_battle(b)
+
+
+# A ship with nothing left ends by itself. That is no order, so a busy worker must not make it wait for U.
+func _check_cinematic_auto_end() -> void:
+	var b := _battle()
+	if b == null:
+		return
+	var gate := _hold_threat_worker(b)
+	b._on_key(KEY_B)
+	b.exhausted = true
+	b.VU[b.sel]["active"] = true
+	b._auto_end(b.sel)
+	b._on_key(KEY_U)
+	await create_timer(0.9).timeout
+	_check(b._threat_inputs.size() == 2 and b.commands == 0 and b.ending, "a brace and the automatic end both wait for the worker")
+	await _release_threat_worker(b, gate)
+	_check(b._cinematic_mode and b.commands == 1 and not b.ending and b._threat_inputs.size() == 1, "in Cinematic view the ship still ends by itself, and the brace stays held")
 	_free_battle(b)
