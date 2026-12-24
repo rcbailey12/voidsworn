@@ -313,6 +313,12 @@ no closing words), the diff against "Deliver to", review rounds (the round 4 Cha
 `tools/ci/pre_push_lint.js` at the same head is enough. A failed row goes back to the builder and uses up no review round.
 Passing the gate is not a review.
 
+**Red hosted checks go back without a round (R599).** Blind means not reading another reviewer's comments or verdicts. Hosted
+results are machine evidence, and a review may start while they still run. The reviewer reruns `pr_preflight.js` just before
+posting. If a hosted check is red because of this PR, they send the failing assertion to the Board and post no verdict. The PR
+goes back to the builder and uses up no review round. A check that also fails on main, or a flaky one, is not the PR's fault.
+The order of attack is in docs/REVIEW_PROTOCOL.md, "Where to look first". Set: Ryan (OPUS-BURN-4-LOCK 2A, issue 4475).
+
 **Pure rebases keep their reviews (R594).** `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base
 origin/main` decides, never a person's reading, and always from the commit the reviewers read. `EQUIVALENT` means the head
 sits on current main, every changed file is exactly the reviewed one, and main touched none of them (only `godot_checks.txt`
