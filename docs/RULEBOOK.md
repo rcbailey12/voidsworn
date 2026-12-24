@@ -382,11 +382,11 @@ cause as an invariant, with a differential or property fuzzer that proves it, or
 who already has an account on it is not a threat here. Hostile symlinks or junctions, crafted glTF files and HTML hidden in GitHub
 comments are never a `FIX FIRST`. The checklist is in docs/REVIEW_PROTOCOL.md section 6.
 
-**Structured verdict line (R597, not switched on yet).** The agreed form is
-`<!-- vs-verdict reviewer=<name> round=<n> verdict=<CODE_PASS|PASS|FIX_FIRST> at=<full SHA> -->` as the last line of the comment.
-**Reviewers must not put it in a live PR comment yet.** Post only the plain first line until a follow-up PR teaches
-`tools/pc/review_verdict.js` and `tools/pc/jobs/where_ryan_plays_sheets.py` to read it. Why: today's helper drops a valid
-`CODE PASS` when the tag follows a closing `Base:`, `Merge base` or `delta from` line. That PR removes this ban.
+**Structured verdict line (R597, live).** Put this as the last line of a verdict comment. It is preferred, not required:
+`<!-- vs-verdict reviewer=<name> round=<n> verdict=<CODE_PASS|PASS|FIX_FIRST> at=<full SHA> -->`.
+**The plain verdict on line 1 stays mandatory**, and the two must agree on reviewer, verdict and commit. A `FIX_FIRST` tag always
+holds. A hold or withdrawal in the text beats a passing tag, and a tag that disagrees with the text passes nothing. `PASS` is for
+visuals and sound, never for code. `tools/pc/review_verdict.js` and `tools/pc/jobs/where_ryan_plays_sheets.py` both read it.
 
 **Run each check once (R597).** The builder runs the focused checks its change touches, GitHub runs the full suite once, and
 reviewers read those results. A reviewer reruns a check only to reproduce a bug. Fix a flaky check at its cause instead of

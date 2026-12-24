@@ -419,8 +419,93 @@ def visible(body, gap=''):
                   r"(?=(?:first|not|merge|land|approve|changes|requested|ready|approved|fail(?:ed|s)?)\b)", r'\1 ', text)
 
 
+# R597: the verdict tag on a comment's last line, and the Board Chair's ruling on the round 4 gate, as tools/pc/review_verdict.js reads them.
+TAG = re.compile(r'<!-- vs-verdict reviewer=(\w+) round=([1-9]\d*) verdict=(CODE_PASS|PASS|FIX_FIRST) at=([0-9a-f]{40}) -->\s*', re.A)
+KIN = {'Astra': 'Codex', 'Opus': 'Claude', 'Fable': 'Claude', 'Sonnet': 'Claude', 'Rey': 'Muse'}   # one model family, one reviewer
+LONE = ('Neon', 'Opus', 'Claude', 'Astra', 'Codex', 'DeepSeek', 'Board')   # whose tag may pass with no plain verdict above it
+STRUCK = re.compile(r'~~|<(?:del|s|strike)\b', re.I)
+SPEAKS = re.compile(r'\W*(?:%s|chair)\b[^:|]*[:|]' % '|'.join(SEATS), re.I)   # a reviewer's own line
+BASE = re.compile(r'(?im)^(?:base|based on|merge[ -]base)[ :`]{1,4}[0-9a-f]{7,40}[`.]{0,2}[ \t]*$')
+NEAR_HEAD = re.compile(r'\b(?:head|tip|commit|sha|against)\b\W{0,9}([0-9a-f]{4,40})\b|\b(?:head|tip)\b.{0,80}?(?:\bmoved\b|->|\u2192)', re.I)
+CHAIR = re.compile(r'[^\w>]*(?:Board Chair|(?:Board )?Chair Gate)(?: ?\([^)]*\))? ?:(.*)', re.I)
+CHAIR_OPENS = re.compile(r'\ufeff?(?:#{1,6} )?[*_]*(?:<b>)?(?:Board|Chair)\b', re.I)
+RULED = re.compile(r'\b(?:clear(?:s|ed)|clear(?= ?(?:$|[.,;!(]))|overrid(?:e|es|den)|rul(?:ing|ed)|lift(?:s|ed)|approve[sd]?|(?:proceed|continue)s? (?:to|with) (?:R ?\d+|round))\b', re.I)
+NOT_RULED = re.compile(r"\?|\b(?:stop|wait|paus|await|request|draft|requir)\w*|\b(?:pending|until|unless|if|once|later|soon|tomorrow|to follow|still|yet|needs?|needed|missing|lacks?|lacking)\b"
+                       r"|\b(?:no|not|never|without|cannot|cant|dont|wont|\w+n['\u2019]t)\W+(?:\w+\W+){0,2}(?:clear|overrid|rul(?:ing|ed)|lift|approv|proceed|continu|invariant|fuzz|split)"
+                       r'|\b(?:will|would|might|to be|before)\W+(?:\w+\W+){0,3}(?:clear|rul(?:ing|ed)|lift|approv|proceed|continu)', re.I)
+CHAIR_STOPS = re.compile(r"\W*(?i:stop|wait|paus)|.*?(?:\b(?:STOP|WAIT|PAUSE)|(?i:\b(?:not|never|\w+n['\u2019]t)\s+(?:\w+\s+){0,2}clear))")
+FIXES = r'\bFIX(?:ES)?[ -]?FIRST\b'
+EARLIER = re.compile(r"(?i)(\b(?:the|after|earlier|prior|previous|old|last)\s+(?:[\w'\u2019]+\s+)?R ?\d+\s+)" + FIXES)
+
+
+def split_tag(body):
+    """(the comment without its tag, the tag as (reviewer, round, verdict, commit) or None). Only the last line with text can be one,
+    and not inside a code fence. A reviewer nobody knows keeps the name, so a FIX_FIRST is never dropped over a misspelled one."""
+    lines, fence = re.split(r'\r?\n', (body or '').rstrip()), ''
+    found = TAG.fullmatch(lines[-1])
+    for line in lines[:-1] if found else ():
+        mark = re.match(r' {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)', line)
+        if mark and not fence:
+            fence = mark[1]
+        elif mark and mark[1].startswith(fence) and not mark[2].strip():
+            fence = ''
+    if not found or fence:
+        return body or '', None
+    return '\n'.join(lines[:-1]), (next((seat for seat in SEATS if seat.lower() == found[1].lower()), found[1]), *found.groups()[1:])
+
+
+def chair_line(text):
+    """(text, whether the Chair stops the PR). Where the first line is a genuine Chair ruling, the FIX FIRST it settles is taken out of
+    the text, and everything else in it is still read. A quoted, struck out or fenced ruling, or one with a hold in it, stays whole."""
+    raw, _, more = re.sub(r'\A(?:[^\S\n]*\n)+', '', text).partition('\n')
+    top = re.sub(r'\s+', ' ', re.sub(r'(?i)[_*`]|</?[a-z]{1,6}>', ' ', raw))
+    chair = CHAIR.match(top)
+    if not chair:
+        return text, False
+    calm = re.sub(r'\b[Ii]nvariants?\b[^.,;]*? holds?\b', ' invariant ', re.sub('(?i)' + FIXES, ' ', top))
+    if STRUCK.search(raw) or not CHAIR_OPENS.match(raw) or not RULED.search(chair[1]) or re.search(r'(?i)(?:^|:)\W*FIX(?:ES)?[ -]?FIRST', chair[1]) \
+            or any(re.search(word, calm) for word in ('(?i)' + ANY_HOLD, NOT_RULED, WITHDRAWN, WITHDRAWS, VOIDS)):
+        return text, bool(CHAIR_STOPS.match(chair[1]))
+    return calm + '\n' + '\n'.join(line if NOT_RULED.search(line) else EARLIER.sub(r'\1', line) for line in more.split('\n')), False
+
+
+def read_verdicts(body, own=()):
+    """Every verdict of a comment, its tag included, the strictest first. A FIX_FIRST tag always holds its commit. Any other tag has to
+    say what the plain text says. It names the commit where the text names none, and speaks for a text with no verdict in it."""
+    text, tag = split_tag(body)
+    text, stopped = chair_line(text)
+    said = read_shown(text, own)
+    if stopped and (not said or said[2] != 'hold'):
+        said = 'Board', 'code', 'hold', set()
+    if not tag:
+        return [said] if said else []
+    name, turn, word, at = tag
+    kin = lambda: said and KIN.get(said[0], said[0]) == KIN.get(name, name)
+    strict = [said] if said and said[2] in ('hold', 'withdrawn') else []
+    if word == 'FIX_FIRST':
+        return [(said[0] if kin() else name, 'code', 'hold', {at})] + strict
+    kind = 'code' if word == 'CODE_PASS' else 'visual'
+    if not strict and (not said or said[2:] == ('unclear', set())):
+        shown = [re.sub(r'[*_`]', ' ', line) for line in visible(text).split('\n')]
+        clash = not said and (name not in LONE or STRUCK.search(text) or any(
+            SPEAKS.match(line) or re.search(r'(?<!CODE )\bPASS\b', line) or kind == 'code' and picture_heading(line) for line in shown))
+        near = [found[1] for found in NEAR_HEAD.finditer(text)]   # None where the head moved
+        if not clash and max(map(len, shown)) <= 5000 and all(c and at.startswith(c.lower()) for c in (*near, *commits_in(BASE.sub('', text)))):
+            says = '%s %s R%s: %s at %s\n\n' % (name, 'blind review' if kind == 'code' else 'look', turn, word.replace('_', ' '), at)
+            said = read_shown(re.sub(r'(?i)\b((?:CODE )?PASS)\b', r'\1 at ' + at, text, count=1) if said else says + text, own)
+            strict = [said] if said and said[2] in ('hold', 'withdrawn') else []
+    if strict or kin() and said[1:] == (kind, 'pass', {at}):
+        return [said]
+    return [(said[0] if said else name, 'visual' if said and said[1] == kind == 'visual' else 'code', 'unclear', {at} | (said[3] if said else set()))]
+
+
 def read_verdict(body, own=()):
-    """What read_lines says of a comment. Where an HTML comment is cut out, the words beside it are read joined ("HO<!-- x -->LD", as
+    """The strictest verdict of a comment, or None."""
+    return next(iter(read_verdicts(body, own)), None)
+
+
+def read_shown(body, own=()):
+    """What read_lines says of a comment without its tag. Where an HTML comment is cut out, the words beside it are read joined ("HO<!-- x -->LD", as
     GitHub shows it) and apart ("off.<!-- x -->HOLD"), and the stricter reading counts."""
     joined = read_lines(visible(body), own)
     apart = read_lines(visible(body, ' '), own) if '<!--' in (body or '') else joined
@@ -475,11 +560,10 @@ def standing_verdicts(sha, comments, reviews, own=()):
     an approval that has it. Only the owner's account speaks for a reviewer (every seat posts through it)."""
     standing, notes = {}, []
     said = [(c.get('created_at') or '', c, None) for c in comments] + [(v.get('submitted_at') or '', v, v.get('state')) for v in reviews]
-    for _, note, state in sorted(said, key=lambda row: row[0]):
-        if (note.get('user') or {}).get('login') != OWNER or state in ('PENDING', 'DISMISSED'):
-            continue
+    rows = [(note, state) for _, note, state in sorted(said, key=lambda row: row[0])
+            if (note.get('user') or {}).get('login') == OWNER and state not in ('PENDING', 'DISMISSED')]
+    for note, state, verdict in ((*row, verdict) for row in rows for verdict in read_verdicts(row[0].get('body'), own) or [None]):
         on = note.get('commit_id')   # GitHub's own pin on a review; a comment has none
-        verdict = read_verdict(note.get('body'), own)
         if state == 'CHANGES_REQUESTED':
             standing['GitHub review', 'code'] = 'hold'
         if verdict is None:
