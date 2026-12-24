@@ -5,6 +5,7 @@ extends SceneTree
 #   shaders    SMOKE_LIGHT is its own constant, never in COMMON; DEATH_FLIPBOOK, SHADER_VOLUMETRIC, CORE_FLIPBOOK, the
 #              weapon flipbook and both MultiMesh batch shaders carry it, none keeps the fixed sun, and every one compiles
 #              (Forward+ and Compatibility) with no shader error
+#              The additive combat card is the smoke card with a short swap list, and each keeps its blend (issue 4504)
 #   sun        fx.set_sun_light reaches live death, combat and core cards, and a card that joins later; a shield break's
 #              additive glint takes it too, on a pooled card and on Ion Pulse's batched ripple as well (issue 4466)
 #   lights     live combat and transit lights fill smoke_lpos / smoke_lcol through top_combat_lights and one kept buffer;
@@ -216,6 +217,22 @@ func _vertex_lights() -> void:
 		"smoke_card_light early-outs all lights when smoke_dyn_gain <= 0.01")
 
 
+# Issue 4504: the additive card is the smoke card with GLOW_SWAPS changed, so a fix to one cannot miss the other.
+func _one_card(mix_batch: String, add_batch: String) -> void:
+	var pair := [COMBAT.SHADER_VOLUMETRIC, COMBAT.SHADER_EMISSIVE]
+	var want: String = pair[0]
+	var once := true
+	for was: String in COMBAT.GLOW_SWAPS:
+		once = once and want.count(was) == 1
+		want = want.replace(was, COMBAT.GLOW_SWAPS[was])
+	_check(once and pair[1] == want and pair.all(func(code: String) -> bool: return code.count(COMBAT.CARD_SUN) == 1),
+		"the additive combat card is the smoke card with only GLOW_SWAPS changed, and both turn the one CARD_SUN")
+	const MODE := "render_mode unshaded,%s cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;"
+	_check([pair[0], mix_batch].all(func(code: String) -> bool: return code.contains(MODE % "") and not code.contains("blend_add"))
+		and [pair[1], add_batch].all(func(code: String) -> bool: return code.contains(MODE % " blend_add,")),
+		"smoke stays alpha blended and the glow stays additive, on a card and on its batch")
+
+
 func _shaders() -> void:
 	_vertex_lights()
 	_card_light_equivalence()
@@ -251,6 +268,7 @@ func _shaders() -> void:
 	_check(glints.values().all(func(code: String) -> bool:
 		return code.contains("vec3 sun = normalize((VIEW_MATRIX * vec4(smoke_sun_dir, 0.0)).xyz);")),
 		"the shield glint turns the board's smoke_sun_dir to view space, as SHADER_VOLUMETRIC does")
+	_one_card(combat_batch, glints["combat vfx add batch"])
 	var errors := ErrorLog.new()
 	OS.add_logger(errors)
 	var all_ok := true

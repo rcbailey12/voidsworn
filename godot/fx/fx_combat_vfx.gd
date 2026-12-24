@@ -114,6 +114,50 @@ const SPECS := {
 		"anchor_shift": 0.225, "aspect_x": 1.0, "heat_boost": 0.35, "tint_mix": 0.15},
 }
 
+# Issue 4504: one card, two blends. SHADER_VOLUMETRIC is the whole flipbook card, and SHADER_EMISSIVE is that same card with
+# only GLOW_SWAPS changed. A fix to the card or its sun (CARD_SUN) goes in here once, so the pair cannot drift apart again as
+# they did in issue 4466.
+const CARD_SUN := "normalize((VIEW_MATRIX * vec4(smoke_sun_dir, 0.0)).xyz)"   # the board's sun in view space
+
+# Smoke only: the sun and four live lights at the card centre.
+const SMOKE_VERTEX := """	vec3 smoke_wp = centre;
+	smoke_sun = """ + CARD_SUN + """;
+	for (int i = 0; i < 4; i++) {
+		smoke_lights[i] = smoke_card_light(smoke_wp, smoke_lpos[i], VIEW_MATRIX);
+	}
+"""
+
+# Smoke only: normals from the thickness where no normal map is baked, then lit gas under a hot core.
+const SMOKE_SHADE := """	} else {
+		vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
+		float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
+		float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
+		n_view = normalize(vec3((card_up * dy - card_right * dx) * 22.0, 0.55));
+	}
+	float ndotl = max(dot(n_view, sun), 0.0);
+	float rim = smoothstep(0.1, 1.0, clamp(1.0 - max(n_view.z, 0.0), 0.0, 1.0));
+	float lit = 0.54 + 0.58 * ndotl + 0.16 * rim;
+	float heat = clamp(thick.b, 0.0, 1.0);
+	vec3 base_col = gas.rgb;
+	vec3 smoke_col = base_col * lit * smoke_light(n_view, 1.0 - thick.r);
+	float luma = dot(base_col, vec3(0.2126, 0.7152, 0.0722));
+	vec3 tinted_hot = mix(base_col, tint * max(luma * 1.35, 0.25) + base_col * 0.35, tint_mix);
+	float hot_gain = 1.0 + heat * heat_boost * power * mix(1.0, 0.55, softened);
+	ALBEDO = mix(smoke_col, tinted_hot * hot_gain, heat) * fx_gain;
+"""
+
+# Glow only: a normal map glint on an emissive card.
+const GLOW_SHADE := """		vec3 half_v = normalize(sun + vec3(0.0, 0.0, 1.0));
+		float ndoth = max(dot(n_view, half_v), 0.0);
+		float s2 = ndoth * ndoth;
+		spec = s2 * s2 * 0.65;
+	}
+	float luma = dot(gas.rgb, vec3(0.2126, 0.7152, 0.0722));
+	float heat = clamp(thick.b, 0.0, 1.0);
+	vec3 tinted = mix(gas.rgb, tint * max(luma * 1.45, 0.30) + gas.rgb * 0.35, tint_mix);
+	vec3 glint = mix(tint, vec3(1.0), 0.55) * spec * (0.45 + 0.55 * heat);
+"""
+
 const SHADER_VOLUMETRIC := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
@@ -158,12 +202,7 @@ vec2 cell_uv(vec2 uv, float frame) {
 void vertex() {
 	elapsed = max(scene_t - born, 0.0);
 	vec3 centre = MODEL_MATRIX[3].xyz + velocity * elapsed;
-	vec3 smoke_wp = centre;
-	smoke_sun = normalize((VIEW_MATRIX * vec4(smoke_sun_dir, 0.0)).xyz);
-	for (int i = 0; i < 4; i++) {
-		smoke_lights[i] = smoke_card_light(smoke_wp, smoke_lpos[i], VIEW_MATRIX);
-	}
-	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
+""" + SMOKE_VERTEX + """	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
 	vec2 axis_v = (VIEW_MATRIX * vec4(axis_world, 0.0)).xy;
 	axis_v = length(axis_v) > 0.01 ? normalize(axis_v) : vec2(0.0, 1.0);
@@ -215,23 +254,7 @@ void fragment() {
 	if (use_normal_map > 0.5) {
 		vec3 nm = mix(texture(normal_atlas, ua).rgb, texture(normal_atlas, ub).rgb, blend) * 2.0 - 1.0;
 		n_view = normalize(vec3(card_right * nm.x + card_up * nm.y, max(nm.z, 0.15)));
-	} else {
-		vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
-		float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
-		float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
-		n_view = normalize(vec3((card_up * dy - card_right * dx) * 22.0, 0.55));
-	}
-	float ndotl = max(dot(n_view, sun), 0.0);
-	float rim = smoothstep(0.1, 1.0, clamp(1.0 - max(n_view.z, 0.0), 0.0, 1.0));
-	float lit = 0.54 + 0.58 * ndotl + 0.16 * rim;
-	float heat = clamp(thick.b, 0.0, 1.0);
-	vec3 base_col = gas.rgb;
-	vec3 smoke_col = base_col * lit * smoke_light(n_view, 1.0 - thick.r);
-	float luma = dot(base_col, vec3(0.2126, 0.7152, 0.0722));
-	vec3 tinted_hot = mix(base_col, tint * max(luma * 1.35, 0.25) + base_col * 0.35, tint_mix);
-	float hot_gain = 1.0 + heat * heat_boost * power * mix(1.0, 0.55, softened);
-	ALBEDO = mix(smoke_col, tinted_hot * hot_gain, heat) * fx_gain;
-	float fade = 1.0 - smoothstep(0.76, 1.0, age);
+""" + SMOKE_SHADE + """	float fade = 1.0 - smoothstep(0.76, 1.0, age);
 	float soft = 1.0;
 #ifndef COMPAT
 	float z = texture(combat_depth, SCREEN_UV).r;
@@ -243,126 +266,39 @@ void fragment() {
 }
 """
 
-const SHADER_EMISSIVE := """
-shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
-""" + SH.COMMON + """
-uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
-uniform sampler2D motion : filter_linear, repeat_disable;
-uniform sampler2D thickness : filter_linear, repeat_disable;
-uniform sampler2D normal_atlas : filter_linear, repeat_disable;
-#ifndef COMPAT
-uniform sampler2D combat_depth : hint_depth_texture, filter_nearest;
-#endif
-uniform float born = 0.0;
-uniform float lifetime = 0.45;
-uniform float extent = 1.0;
-uniform float min_pixels = 0.0;
-uniform float intensity = 1.0;
-uniform float opacity = 1.0;
-uniform float directional = 1.0;
-uniform float anchor_shift = 0.0;
-uniform float aspect_x = 1.0;
-uniform float spin = 0.0;
-uniform float use_normal_map = 0.0;
-uniform float heat_boost = 1.50;
-uniform float tint_mix = 0.60;
-uniform float soft_flash = 0.0;
-uniform float calm_intensity = 0.65;
-uniform float surface_mode = 0.0;
-uniform vec2 dome_curve = vec2(0.0);
-uniform float max_extent = 0.0;
-uniform vec3 axis_world = vec3(0.0, 1.0, 0.0);
-uniform vec3 velocity = vec3(0.0);
-uniform vec3 tint = vec3(1.0);
-uniform vec3 smoke_sun_dir = vec3(0.45, 0.70, 0.55);   // issue 4466: the board's sun, bound by draw() (default as SH.SMOKE_LIGHT)
-varying float elapsed;
-varying float particle_depth;
-varying vec2 card_right;
-varying vec2 card_up;
-
-vec2 cell_uv(vec2 uv, float frame) {
-	return (vec2(mod(frame, 4.0), floor(frame / 4.0)) + clamp(uv, vec2(0.001), vec2(0.999))) / 4.0;
-}
-
-void vertex() {
-	elapsed = max(scene_t - born, 0.0);
-	vec3 centre = MODEL_MATRIX[3].xyz + velocity * elapsed;
-	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
-	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
-	vec2 axis_v = (VIEW_MATRIX * vec4(axis_world, 0.0)).xy;
-	axis_v = length(axis_v) > 0.01 ? normalize(axis_v) : vec2(0.0, 1.0);
-	card_up = mix(vec2(sin(spin), cos(spin)), axis_v, directional);
-	card_right = vec2(card_up.y, -card_up.x);
-	if (surface_mode > 0.5) {
-		if (max_extent > 0.001) {
-			size = min(size, max_extent);
-		}
-		vec2 lxy = vec2(VERTEX.x * aspect_x, VERTEX.y) * size;
-		float sag = clamp(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), size * -0.45, size * 0.45);
-		vec3 wp = (MODEL_MATRIX * vec4(lxy.x, lxy.y, -sag, 1.0)).xyz + velocity * elapsed;
-		vec3 vw = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
-		particle_depth = -vw.z;
-		POSITION = PROJECTION_MATRIX * vec4(vw, 1.0);
-	} else {
-		particle_depth = -view_c.z;
-		vec2 offset = (card_right * (VERTEX.x * aspect_x) + card_up * (VERTEX.y + anchor_shift * directional)) * size;
-		POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
-	}
-}
-
-void fragment() {
-	float age = clamp(elapsed / max(lifetime, 0.001), 0.0, 1.0);
-	float live_calm = fx_calm;
-	float softened = max(soft_flash, live_calm);
-	float power = mix(intensity, min(intensity, calm_intensity), live_calm);
-	float frame = age * 15.0;
-	float a = floor(frame);
-	float b = min(a + 1.0, 15.0);
-	float blend = fract(frame);
-	vec2 uv = UV;
-	float in_uv = 1.0;
-	if (surface_mode > 0.5) {
-		float cs = cos(spin);
-		float sn = sin(spin);
-		vec2 c = UV - vec2(0.5);
-		uv = vec2(c.x * cs - c.y * sn, c.x * sn + c.y * cs) + vec2(0.5);
-		in_uv = 1.0 - smoothstep(0.43, 0.5, length(c));   // a round edge: no square corner ever shows on the skin
-	}
-	vec2 fa = (texture(motion, cell_uv(uv, a)).rg - 0.5) * 0.25;
-	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * 0.25;
-	vec2 ua = cell_uv(uv - fa * blend, a);
-	vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);
-	vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);
-	vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);
-	vec3 sun = normalize((VIEW_MATRIX * vec4(smoke_sun_dir, 0.0)).xyz);
-	float spec = 0.0;
-	if (use_normal_map > 0.5) {
-		vec3 nm = mix(texture(normal_atlas, ua).rgb, texture(normal_atlas, ub).rgb, blend) * 2.0 - 1.0;
-		vec3 n_view = normalize(vec3(card_right * nm.x + card_up * nm.y, max(nm.z, 0.15)));
-		vec3 half_v = normalize(sun + vec3(0.0, 0.0, 1.0));
-		float ndoth = max(dot(n_view, half_v), 0.0);
-		float s2 = ndoth * ndoth;
-		spec = s2 * s2 * 0.65;
-	}
-	float luma = dot(gas.rgb, vec3(0.2126, 0.7152, 0.0722));
-	float heat = clamp(thick.b, 0.0, 1.0);
-	vec3 tinted = mix(gas.rgb, tint * max(luma * 1.45, 0.30) + gas.rgb * 0.35, tint_mix);
-	vec3 glint = mix(tint, vec3(1.0), 0.55) * spec * (0.45 + 0.55 * heat);
-	float fade = 1.0 - smoothstep(0.72, 1.0, age);
-	float soft = 1.0;
-#ifndef COMPAT
-	float z = texture(combat_depth, SCREEN_UV).r;
-	vec4 hit = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, z, 1.0);
-	soft = clamp((-hit.z / hit.w - particle_depth) / max(extent * 0.08, 0.04), 0.0, 1.0);
-#endif
-	float alive = elapsed < lifetime ? 1.0 : 0.0;
-	float cov = clamp(gas.a * fade * soft * opacity * alive * in_uv, 0.0, 1.0);
+# What the additive card changes: text in SHADER_VOLUMETRIC, each there exactly once, and what stands in its place.
+const GLOW_SWAPS := {
+	"render_mode unshaded,": "render_mode unshaded, blend_add,",
+	SH.SMOKE_LIGHT: "",   # no smoke light, so it declares the sun itself
+	"uniform vec3 tint = vec3(1.0);": """uniform vec3 tint = vec3(1.0);
+uniform vec3 smoke_sun_dir = vec3(0.45, 0.70, 0.55);   // issue 4466: the board's sun, bound by draw() (default as SH.SMOKE_LIGHT)""",
+	"anchor_shift = 0.14;": "anchor_shift = 0.0;",
+	"heat_boost = 1.35;": "heat_boost = 1.50;",
+	"tint_mix = 0.20;": "tint_mix = 0.60;",
+	SMOKE_VERTEX: "",
+	"vec3 sun = smoke_sun;   // issue 4205: the battle sun (SH.SMOKE_LIGHT)": "vec3 sun = " + CARD_SUN + ";",
+	"	vec3 n_view;": "	float spec = 0.0;",
+	"n_view = normalize(vec3(card_right": "vec3 n_view = normalize(vec3(card_right",
+	SMOKE_SHADE: GLOW_SHADE,
+	"smoothstep(0.76, 1.0, age)": "smoothstep(0.72, 1.0, age)",
+	"	ALPHA = clamp(": "	float cov = clamp(",   # coverage scales the light added
+	"alive * in_uv, 0.0, 1.0);\n": """alive * in_uv, 0.0, 1.0);
 	float env = mix(1.0, 0.62, softened);
 	ALBEDO = (tinted * (0.85 + heat * heat_boost) + glint) * power * env * fx_gain * cov;
 	ALPHA = 1.0;
+""",
 }
-"""
+
+static var SHADER_EMISSIVE := _glow_card()
+
+
+static func _glow_card() -> String:
+	var code := SHADER_VOLUMETRIC
+	for was: String in GLOW_SWAPS:
+		if code.count(was) != 1:
+			push_error("Issue 4504: the additive combat card no longer finds exactly one of: " + was)
+		code = code.replace(was, GLOW_SWAPS[was])
+	return code
 
 
 static func clear_static() -> void:
