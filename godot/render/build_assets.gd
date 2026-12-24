@@ -70,6 +70,7 @@ var gen_root := "res://gen"
 var ships_base := "res://assets/ships"
 var detail_dir := LOOK.DETAIL_DIR
 var start_manifest_ok := false   # issue 3081: the run began from a readable manifest (the stale-part prune needs it)
+var micro_owed := false   # issue 4396: bake_micro_arrays() left a faction without good arrays, by failing or by running out of time
 var import_failures: Array = []   # issue 3081: hulls or parts this run could not import (any one stops the prune)
 var shared_tex := OS.get_environment("VS_SHARED_SHIP_TEX") != "0"   # issue 4043: A4 ship maps in gen/tex
 var prune_hi := OS.get_environment("VS_PRUNE_SUPERSEDED_HI") != "0"   # issue 4043: gen/hi scenes gen/ships replaces
@@ -125,9 +126,10 @@ func _init() -> void:
 				manifest[k] = {}
 	elif start_manifest_ok:
 		if ships_only:
-			# --ships-only --force resets only "ships" and any sliced resume cursor; keep all other manifest entries (including hi and sky_v).
+			# --ships-only --force resets only "ships", "micro" and any sliced resume cursor; keep all other manifest entries (including hi and sky_v).
 			manifest = old.duplicate(true)
 			manifest["ships"] = {}
+			manifest.erase("micro")   # issue 4396: a slice that stops before them still owes every faction's arrays
 			manifest.erase("next_ship")
 			manifest.erase("next_ship_mip")
 			for k in ["hulls", "hi", "rocks"]:
@@ -214,9 +216,10 @@ func _refresh_ships() -> int:
 		manifest["complete"] = true
 	# 2 when a finished build or a hull already in the cache is left behind, whether this slice reached that hull or not. A
 	# cache that was never finished and only waits for hulls it has never held keeps the 0 that stage 7's install check
-	# (install_refresh_check.gd) holds it to.
+	# (install_refresh_check.gd) holds it to. Micro-materials that could not be baked, or that this slice left for the next, are
+	# never that case (issue 4396).
 	var left := 0
-	if not done and (owed or import_failures.has("ships_folder")
+	if not done and (owed or micro_owed or import_failures.has("ships_folder")
 			or manifest["ships"].keys().any(func(code: String) -> bool: return not _ship_verified(code))):
 		left = 2
 	if not _save_manifest():
@@ -2021,65 +2024,82 @@ class MicroArray extends Texture2DArray:
 # Bakes each faction's five micro-material tiles (tools/recipe/make_micro_libs.py) into two arrays the hull shader reads by slot:
 # gen/tex/micro_<stem>_a.res (tint and roughness) and micro_<stem>_n.res (normal and cavity), both linear BC7 with every mip.
 # Godot's own layered importer is never used: its mips cannot carry the roughness the normals turn into. A faction is baked again
-# only when a tile's bytes, its roughness pivot or this method changes. A ship folder without a micro library (a check's own)
-# has nothing to bake. Returns false when a tile is missing or broken; the refresh then counts as unfinished.
+# only when a tile's bytes, its roughness pivot or this method changes, or when either file is not the one that was written: the
+# manifest keeps both files' hashes. The game's six factions are walked, not the library's list, so one the library forgot fails.
+# A ship folder that never had a micro library (a check's own) has nothing to bake. Returns true only when all six are good; a
+# tile or a list that is missing or broken goes to import_failures, and micro_owed keeps the refresh from exiting 0.
 func bake_micro_arrays() -> bool:
+	micro_owed = false
 	var src := ships_base.path_join("micro")
 	var lib_path := src.path_join("micro_libs.json")
-	if not FileAccess.file_exists(lib_path):
+	var rows: Dictionary = manifest["micro"] if manifest.get("micro") is Dictionary else {}
+	if not FileAccess.file_exists(lib_path) and rows.is_empty() and not DirAccess.dir_exists_absolute(src):
 		return true
+	micro_owed = true
 	var lib = _read_json(lib_path)
-	var factions: Dictionary = lib.get("factions", {}) if lib is Dictionary else {}
-	if not factions.has("shared"):
+	var factions: Dictionary = lib["factions"] if lib is Dictionary and lib.get("factions") is Dictionary else {}
+	if not factions.get("shared") is Dictionary:
 		push_error("[assets] %s is not a micro library" % lib_path)
 		import_failures.append("micro")
 		return false
-	if not manifest.get("micro") is Dictionary:
-		manifest["micro"] = {}
+	manifest["micro"] = rows
 	var dir := gen_root.path_join("tex")
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
 	var ok := true
 	var baked := 0
-	for faction: String in factions:
-		if faction == "shared":
-			continue
+	for faction: String in LOOK.HULL_SURFACE.PROFILES:
 		var stem := FactionIds.stem(faction)
-		var tiles := _micro_tiles(src, factions[faction], factions["shared"])
+		var tiles := _micro_tiles(src, factions.get(faction), factions["shared"])
 		var key := _micro_key(tiles, faction)
 		var outs := {"a": dir.path_join("micro_%s_a.res" % stem), "n": dir.path_join("micro_%s_n.res" % stem)}
 		recover_backup(outs["a"])
 		recover_backup(outs["n"])
-		var row: Dictionary = manifest["micro"].get(stem, {})
-		if not force and not key.is_empty() and str(row.get("key", "")) == key and FileAccess.file_exists(outs["a"]) and FileAccess.file_exists(outs["n"]):
+		if not force and not key.is_empty() and rows.get(stem) == _micro_row(key, outs):
 			continue
 		# A slice always bakes one stale faction, so a slow machine still gets through all six.
 		if baked > 0 and max_s > 0.0 and (Time.get_ticks_msec() - t_start) / 1000.0 > max_s:
 			out_of_time = true
-			break
+			return false
 		baked += 1
 		var t0 := Time.get_ticks_msec()
-		manifest["micro"].erase(stem)   # until both files are in place
+		rows.erase(stem)   # until both files are in place
 		if key.is_empty() or not _bake_micro_pair(tiles, _micro_pivot(faction), outs):
 			push_error("[assets] micro-materials for %s could not be baked" % faction)
 			import_failures.append("micro:" + stem)
 			ok = false
 			continue
-		manifest["micro"][stem] = {"key": key}
+		rows[stem] = _micro_row(key, outs)
 		_save_manifest()
 		print("[assets] micro-materials %s (%d ms)" % [stem, Time.get_ticks_msec() - t0])
+	micro_owed = not ok
 	return ok
 
 
-# The five layers in slot order, each [tint and roughness png, normal and cavity png]. A slot nobody fills stays [].
-static func _micro_tiles(src: String, own: Dictionary, shared: Dictionary) -> Array:
+# What the manifest holds for a baked faction: what it was made from, and the two files as they are on disk ("" for none).
+static func _micro_row(key: String, outs: Dictionary) -> Dictionary:
+	return {"key": key, "a": FileAccess.get_sha256(outs["a"]) if FileAccess.file_exists(outs["a"]) else "",
+		"n": FileAccess.get_sha256(outs["n"]) if FileAccess.file_exists(outs["n"]) else ""}
+
+
+# The five layers in slot order, each [tint and roughness png, normal and cavity png], or [] when the list does not fill every
+# slot exactly once with both. own is null for a faction the library does not name.
+static func _micro_tiles(src: String, own: Variant, shared: Dictionary) -> Array:
 	var tiles: Array = []
 	for i in LOOK.MICRO_LAYERS:
 		tiles.append([])
-	for m: Dictionary in (own.get("materials", []) as Array) + (shared.get("materials", []) as Array):
-		var slot := int(m.get("slot", -1))
-		if slot >= 0 and slot < tiles.size():
-			tiles[slot] = [src.path_join(str(m["files"]["a"]["file"])), src.path_join(str(m["files"]["n"]["file"]))]
-	return tiles
+	for part: Variant in [own, shared]:
+		if not part is Dictionary or not part.get("materials") is Array:
+			return []
+		for m: Variant in part["materials"]:
+			var slot := int(m.get("slot", -1)) if m is Dictionary else -1
+			if slot < 0 or slot >= tiles.size() or not tiles[slot].is_empty() or not m.get("files") is Dictionary:
+				return []
+			for kind in ["a", "n"]:
+				var file: Variant = m["files"].get(kind)
+				if not file is Dictionary or str(file.get("file", "")).is_empty():
+					return []
+				tiles[slot].append(src.path_join(file["file"]))
+	return [] if tiles.has([]) else tiles
 
 
 # The roughness a tile's "no change" stands for when its relief is turned into roughness: the middle of the faction's own paint.
@@ -2089,11 +2109,11 @@ static func _micro_pivot(faction: String) -> float:
 
 # Everything the two files depend on, or "" when a tile is missing.
 static func _micro_key(tiles: Array, faction: String) -> String:
-	if not LOOK.HULL_SURFACE.PROFILES.has(FactionIds.canon(faction)):
+	if tiles.is_empty():
 		return ""
 	var parts := [MICRO_BAKE_VER, TEX_MIP_VER, _micro_pivot(faction)]
 	for pair: Array in tiles:
-		if pair.is_empty() or not FileAccess.file_exists(pair[0]) or not FileAccess.file_exists(pair[1]):
+		if not FileAccess.file_exists(pair[0]) or not FileAccess.file_exists(pair[1]):
 			return ""
 		parts.append_array([FileAccess.get_sha256(pair[0]), FileAccess.get_sha256(pair[1])])
 	return JSON.stringify(parts).sha256_text()
@@ -2160,6 +2180,7 @@ static func _save_micro(layers: Array[Image], path: String) -> bool:
 	made.layers = layers
 	var tmp := path.get_base_dir().path_join("tmp_" + path.get_file())
 	if ResourceSaver.save(made, tmp) != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
 		return false
 	var back := ResourceLoader.load(tmp, "", ResourceLoader.CACHE_MODE_IGNORE) as Texture2DArray
 	if back == null or back.get_script() != null or back.get_layers() != layers.size() or back.get_format() != layers[0].get_format() \

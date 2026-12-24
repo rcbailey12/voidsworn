@@ -113,8 +113,8 @@ func _faction(faction: String) -> void:
 	# hit plates: the live burst packs the struck finish (a grown Chorus hull throws flesh, never plate)
 	var plated := faction != "chorus"
 	var pool: FRAGMENTS.Pool = fx.pools["plate"]
-	var slot := pool.particles.size()
 	if plated:
+		var slot := pool.particles.size()
 		DEBRIS.hit_debris(fx, WEAP, p, Vector3.UP, Vector3.RIGHT, fx.now, 1.0, 4, 6.0, 0.2, 0.7, "shell", faction, true, ship, {"debris": "plate"})
 		_ok(pool.particles.size() > slot and pool.particles[slot][26] >= 0, faction + ": hit plates are bound to the hull's finish")
 
@@ -132,8 +132,8 @@ func _faction(faction: String) -> void:
 	# death debris
 	var dying := FRAGMENTS.death_source(ship, p, Vector3.UP)
 	_ok(dying.get("maps") == maps and _keeps_grain(dying, hull, faction), faction + ": death debris takes the hull's maps and grain")
-	slot = pool.particles.size()
 	if plated:
+		var slot := pool.particles.size()
 		DEBRIS.death_fragment(fx, ship, p, fx.now, 2.0, Vector3.UP * 4.0, 0.3, 0.5, 2.0, 0.4)
 		_ok(pool.particles.size() > slot and pool.particles[slot][26] >= 0, faction + ": a death fragment is bound to the hull's finish")
 

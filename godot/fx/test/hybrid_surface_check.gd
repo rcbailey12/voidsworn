@@ -4,16 +4,20 @@ extends SceneTree
 #    1 packed ORM     one shared texture gives the same roughness, metal and AO (its floor included) as three separate ones
 #    2 one fetch      and is read once
 #    3 slots          alpha 16 + 32 * slot decodes with 15 bytes of error either way; 255 is the legacy grain
-#    4 part space     intact, wreck and popped plate light alike within 0.25 degrees at scale 14.5, turned and mirrored
+#    4 part space     intact, wreck and popped plate light alike within 0.25 degrees at scale 14.5, turned and mirrored, on a
+#                     surface with baked relief, through the real cutter, plate worker and mesh upload
 #    5 tilt           a ramp tile leans the right way on all six faces
 #    6 roughness      a hybrid hull's baked roughness comes out as it went in
 #    7 opt in         a hull without micro_lib gives the plain formula's numbers, whatever its alpha bytes say
 #    8 plate tone     bake_plates tones a surface whose alphas differ and leaves every alpha byte alone
-#    9 six factions   every faction's wreck keeps its paint, its micro-materials and its part space
+#    9 six factions   every faction's wreck keeps its paint, its micro-materials and its part space; only three may be waited for
 #   10 bank           the reviewed shader labels are unchanged and a hybrid hull brings no shader of its own
 #   11 frame          no hull shader writes TANGENT or BINORMAL
+#   12 no bad number  a blend so sharp that no plane counts, a collapsed normal and a mesh without tangents still give a colour
+#   13 pilot off      VS_VISUAL_PILOT_B=0: a hybrid hull is drawn by the hull shader from ShipView.setup() on, with the pilot out
 #   baker             build_assets.gd bake_micro_arrays() and LOOK.micro_arrays() for all six factions, on 128 pixel cuts of the real
-#                     tiles: layer order, linear and Toksvig mips, incremental, sliced, pruned, a missing tile, missing arrays
+#                     tiles: layer order, linear and Toksvig mips, incremental, sliced, pruned, a missing tile, missing arrays,
+#                     a damaged array, a library with a faction or a slot missing, and the exit code of --ships-only
 # A row that reads the shader runs twice: on the live text it must hold, and on a copy with the named mistake planted it must fail.
 # The maths is the live materials' own text on the CPU (tools/ci/vertex_probe.gd). No source file is read as text. The headless
 # renderer still parses every shader, so a GLSL error shows here. Needs no built hulls and no GPU.
@@ -30,6 +34,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const FX := preload("res://fx/fx.gd")
+const SV := preload("res://render/ship_view.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")
 
 const FACTIONS := {"sunward": "V15_37", "hullbreakers": "C14s_23", "meridian": "H7_23", "glasswrights": "I8_37", "chorus": "B16_23",
@@ -101,6 +106,7 @@ class Lens:
 			"texture", "textureGrad": return _read(a[0], a[1])
 			"dFdx", "dFdy": return a[0] * 0.0
 			"dot": return a[0].dot(a[1])
+			"normalize": if a[0].length_squared() == 0.0: return a[0] * NAN   # as a GPU does; Godot's own gives zero
 			"sqrt": return sqrt(a[0])
 			"floor": return floorf(a[0])
 			"abs": if not a[0] is float: return a[0].abs()
@@ -450,6 +456,57 @@ func _check_finish(hybrid: ShaderMaterial) -> void:
 		"a tile's tint, roughness change and cavity reach the light at their coded size")
 
 
+# ---------------------------------------------------------------- 12, no bad number
+
+# Corners, a normal that is not there, and no tangents, read in the hull's space and a piece's. Every output must be a number, and
+# a plain tile must still colour the face.
+func _all_numbers(mat: ShaderMaterial) -> bool:
+	var tint: Color = mat.get_shader_parameter("hull_albedo")
+	for sharp: float in [4.0, 32.0, 400.0]:
+		for loose in [false, true]:
+			var skin := mat.duplicate() as ShaderMaterial
+			skin.set_shader_parameter("hull_detail_sharpness", sharp)
+			if loose: HULL.set_part_space(skin, Transform3D(Basis(Vector3.UP, 0.4)), Basis(Vector3.UP, 0.4))
+			for n: Vector3 in [Vector3.ONE, Vector3(1, -1, 0.98), Vector3.RIGHT, Vector3.ZERO]:
+				for tangents in [true, false]:
+					var p := Point.new(Vector3(0.1, 0.2, 0.3), n, Vector3(1, -1, 0.2) if tangents else Vector3.ZERO)
+					var out := _shade(skin, p, {"micro_a": Vector4(0.25, 0.25, 0.25, 0.7), "micro_n": Vector4(0.6, 0.45, 0.8, 1), "hull_color": Vector4(0.4, 0.4, 0.4, 1),
+						"hull_normal": Vector4(0.6, 0.55, 1, 1)})
+					out.merge(_vertex(skin, p))   # one bad vertex would spoil its whole triangle
+					for name in ["ALBEDO", "NORMAL_MAP", "ROUGHNESS", "AO", "hull_tp_w", "hull_tp_n", "hull_tp_t", "hull_tp_b"]:
+						var v: Variant = out[name]
+						if not (v.is_finite() if v is Vector3 else is_finite(v)):
+							note = "%s is %s at sharpness %s, normal %s" % [name, v, sharp, n]
+							return false
+					if (out["ALBEDO"] - Vector3(tint.r, tint.g, tint.b) * 0.2).length() > 1e-5 or absf(out["ROUGHNESS"] - 0.6) > 1e-5:
+						note = "the tile is lost at sharpness %s, normal %s: %s" % [sharp, n, out["ALBEDO"]]
+						return false
+	return true
+
+
+# On a corner the three planes share the face however sharp the blend is: no one plane takes it over where the weights are tiny.
+func _corner_shares(mat: ShaderMaterial) -> bool:
+	var skin := mat.duplicate() as ShaderMaterial
+	skin.set_shader_parameter("hull_detail_sharpness", 32.0)
+	var seen: Array = []
+	var by_plane := func(q: Vector3) -> Vector4:
+		seen.append(q)
+		return Vector4(0.1 * seen.size(), 0.5, 0.5, 0.5)
+	var out := _shade(skin, Point.new(Vector3(0.1, 0.2, 0.3), Vector3.ONE, Vector3(1, -1, 0)), {"micro_a": by_plane, "hull_color": Vector4(0.4, 0.4, 0.4, 1)})
+	var tint: Color = mat.get_shader_parameter("hull_albedo")
+	return seen.size() == 3 and absf(out["ALBEDO"].x - 0.4 * tint.r * 0.4) < 1e-5
+
+
+func _check_numbers(hybrid: ShaderMaterial) -> void:
+	_row("12 no bad number: any blend sharpness, normal and tangent gives a colour", _all_numbers, hybrid,
+		{"no plane counts and the sum is zero": {"if (!(most > 0.02))": "if (most > 2.0)"},
+		"a zero normal is normalized": {"if (dot(hull_tp_n, hull_tp_n) > 1e-8)": "if (dot(hull_tp_n, hull_tp_n) > -1.0)"},
+		"a piece normalizes a zero normal": {"if (dot(NORMAL, NORMAL) < 1e-8)": "if (dot(NORMAL, NORMAL) < -1.0)"},
+		"a piece normalizes a zero tangent": {"hull_unit(wreck_normal_to_part * TANGENT)": "normalize(wreck_normal_to_part * TANGENT)"}})
+	_row("12 no bad number: a corner at sharpness 32 still blends its three planes", _corner_shares, hybrid,
+		{"the fallback is one fixed plane": {"if (most > 0.0) { w = hull_tp_w / most; }": ""}})
+
+
 # ---------------------------------------------------------------- binding
 
 func _check_binding() -> void:
@@ -480,11 +537,76 @@ func _check_binding() -> void:
 	var fresh := LOOK.micro_arrays("eclipse").map(func(t: Texture2DArray) -> Resource: return ResourceLoader.load(t.resource_path, "", ResourceLoader.CACHE_MODE_IGNORE))
 	LOOK._micro["deathless"] = fresh
 	_check(SURF.wrap(paint) != second and (SURF.wrap(paint) as ShaderMaterial).get_shader_parameter("micro_a") == fresh[0], "and when the arrays are baked and loaded again")
-	OS.set_environment(SURF.ENV_TOGGLE, "0")
-	var off := SURF.wrap(_fitted("meridian", {"micro_lib": 1}))
-	_check(off is ShaderMaterial and off.get_shader_parameter("hull_hybrid") == true and off.get_shader_parameter("hull_pilot") == null
-		and SURF.wrap(_fitted("meridian")) is BaseMaterial3D, "VS_VISUAL_PILOT_B=0 leaves a hybrid hull its micro-materials and a plain one Godot's own material")
+
+
+# ---------------------------------------------------------------- 13, pilot off
+
+# A ship through the real ShipView.setup(), wearing one hull paint.
+func _view(faction: String, paint: Material, map := false) -> SV:
+	var kit := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.name = "plating"
+	mi.mesh = ArrayMesh.new()
+	(mi.mesh as ArrayMesh).add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
+	mi.mesh.surface_set_material(0, paint)
+	kit.add_child(mi)
+	SV._manifest = {"ships": {FACTIONS[faction]: {"res": "res://fixture/%s.scn" % FACTIONS[faction]}}}
+	var sv := SV.new()
+	sv.campaign_map = map
+	sv.pre_inst = kit
+	world.add_child(sv)
+	sv.setup({"id": "hybrid_" + faction, "fac": faction, "cls": "Cruiser", "facing": 0, "tpl": "", "code": FACTIONS[faction]}, Vector3.ZERO, false)
+	return sv
+
+
+func _worn(sv: SV) -> Material:
+	for m in sv.meshes:
+		if String(m.name) == "plating": return m.get_active_material(0)
+	return null
+
+
+func _pilot(on: bool) -> void:
+	OS.set_environment(SURF.ENV_TOGGLE, "1" if on else "0")
+
+
+func _check_pilot_off() -> void:
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.setup({"quality": "max"})
+	fx.manual = true
+	for faction: String in FACTIONS:
+		_pilot(false)
+		var sv := _view(faction, _paint(faction, {"micro_lib": 1}))
+		var skin := _worn(sv) as ShaderMaterial
+		var hurt: ShaderMaterial = fx.hull_damage_template(skin, 9.5, faction == "chorus") if skin != null else null
+		var dressed := skin != null and SURF.is_wrapped(skin)
+		for m: ShaderMaterial in [skin, hurt] if dressed else []:
+			dressed = dressed and m.get_shader_parameter("hull_hybrid") == true and m.get_shader_parameter("micro_a") == LOOK.micro_arrays(faction)[0] and m.get_shader_parameter("hull_pilot") == null
+		_check(dressed, "13 pilot off: %s: ShipView draws an opted in hull with its micro-materials before and after the first hit, and no pilot" % faction)
+		var plain := _view(faction, _paint(faction))
+		var map := _view(faction, _paint(faction, {"micro_lib": 1}), true)
+		_check(_worn(plain) is BaseMaterial3D and not plain.stage_us.has("surface_wraps") and _worn(map) is BaseMaterial3D, "13 pilot off: %s: a hull that does not opt in, and the campaign map, keep Godot's own material" % faction)
+		for made: SV in [sv, plain, map]: made.free()
+	# one paint, the pilot turned on and off under it: never the other's wrapper
+	var paint := _fitted("meridian", {"micro_lib": 1})
+	var seen: Array = []
+	for on in [true, false, true, false]:
+		_pilot(on)
+		var skin := SURF.wrap(paint) as ShaderMaterial
+		seen.append(skin.get_shader_parameter("hull_pilot"))
+		_check(SURF.wrap(paint) == skin and skin.get_shader_parameter("hull_hybrid") == true, "13 pilot off: and a wrapper is shared while the pilot stays %s" % ("on" if on else "off"))
+	_check(seen == [1.0, null, 1.0, null], "13 pilot off: turning the pilot on or off makes a new wrapper of the same paint %s" % [seen])
+	# a refit in between does not pass the old one off as new
+	_pilot(true)
+	var before := SURF.wrap(paint)
+	_pilot(false)
+	SURF.refit(before, paint)
+	_check((SURF.wrap(paint) as ShaderMaterial).get_shader_parameter("hull_pilot") == null, "13 pilot off: nor does a refit hand the old wrapper on")
+	_pilot(true)
+	_check(SURF.wrap(_fitted("meridian")) is ShaderMaterial, "13 pilot off: and on again wraps every hull")
 	OS.unset_environment(SURF.ENV_TOGGLE)
+	fx.release()
+	fx.free()
 
 
 # ---------------------------------------------------------------- 4 and 9, wreck and popped plate
@@ -504,6 +626,11 @@ func _points() -> Array[Point]:
 			1.0 if i % 2 == 0 else -1.0, i / 3 % 5)
 		p.uv = Vector2(i, i * 0.5)
 		out.append(p)
+	for i in range(0, out.size(), 3):   # wound to face out, as a hull is
+		if (out[i + 2].v - out[i].v).cross(out[i + 1].v - out[i].v).dot(out[i].n) < 0.0:
+			var spare := out[i + 1]
+			out[i + 1] = out[i + 2]
+			out[i + 2] = spare
 	return out
 
 
@@ -521,15 +648,43 @@ func _arrays(points: Array[Point]) -> Array:
 	return arr
 
 
-# The points as a mesh holds them once `pose` has carried them, the way both cutters write a piece. A mirror turns the sign over.
-func _carried(points: Array[Point], pose: Transform3D) -> Array[Point]:
+# Baked relief that leans both ways and changes over the UV chart, so a flipped tangent or binormal shows.
+func _baked(uv: Vector2) -> Vector4:
+	return _packed_normal(Vector2(0.15 * sin(uv.x), 0.2 * cos(uv.x * 1.3)))
+
+
+# The points of a mesh surface as the engine stored them. UV names the vertex: the compressed format rounds it.
+func _read_back(arr: Array) -> Array[Point]:
 	var out: Array[Point] = []
-	var nb := pose.basis.inverse().transposed()
-	for p in points:
-		var q := Point.new(pose * p.v, nb * p.n, pose.basis * p.t, -p.w if pose.basis.determinant() < 0.0 else p.w, p.slot)
-		q.uv = p.uv
+	var T: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
+	for i in (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+		var q := Point.new(arr[Mesh.ARRAY_VERTEX][i], arr[Mesh.ARRAY_NORMAL][i], Vector3(T[i * 4], T[i * 4 + 1], T[i * 4 + 2]), T[i * 4 + 3],
+			int(roundi(arr[Mesh.ARRAY_COLOR][i].a8 - 16) / 32))
+		q.uv = (arr[Mesh.ARRAY_TEX_UV][i] as Vector2).snapped(Vector2.ONE * 0.5)
 		out.append(q)
 	return out
+
+
+# A real wreck piece of those points: fx_death.gd's own surface cutter and mesh upload, plain or in the glb importer's compressed
+# format. Returns [the piece, its mesh].
+func _cut_piece(points: Array[Point], pose: Transform3D, skin: Material, faction: String, squeeze: bool) -> Array:
+	var pc := {"surfs": [], "n": 0, "pts": PackedVector3Array(), "edge": PackedVector3Array(), "faction": faction, "organic": faction == "chorus"}
+	var fmt := Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES if squeeze else 0
+	DEATH._cut_surface({"faction": faction, "organic": faction == "chorus", "L": 9.5}, {"arrays": _arrays(points), "xf": pose, "mat": skin, "interior": false,
+		"source_slot": Vector2i.ZERO, "fmt": fmt}, [pc], 1, {}, [], PackedVector3Array([Vector3.ZERO]), null)
+	var mesh := ArrayMesh.new()
+	if (pc["surfs"] as Array).size() == 1: DEATH._upload_piece_surface(mesh, pc, 0, [])
+	return [pc, mesh]
+
+
+# Seen from outside, every triangle turns the way Godot draws.
+func _faces_out(mesh: ArrayMesh) -> bool:
+	var arr := mesh.surface_get_arrays(0)
+	var P: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var I: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	for i in range(0, I.size(), 3):
+		if (P[I[i + 2]] - P[I[i]]).cross(P[I[i + 1]] - P[I[i]]).dot(arr[Mesh.ARRAY_NORMAL][I[i]]) < 0.0: return false
+	return true
 
 
 # A real popped plate of those points: fx_breach.gd's own worker and paint. [its points, its material].
@@ -552,15 +707,7 @@ func _popped(fx: FX, ship, points: Array[Point], pose: Transform3D, worn: Materi
 	ent.R = 2.0
 	var plates := BREACH._torn_plates({0: [torn]}, [ent], 1e-4, null)
 	if plates.size() != 1: return []
-	var made: Array = plates[0]["src"][0][0]
-	var out: Array[Point] = []
-	var T: PackedFloat32Array = made[Mesh.ARRAY_TANGENT]
-	for i in (made[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
-		var q := Point.new(made[Mesh.ARRAY_VERTEX][i], made[Mesh.ARRAY_NORMAL][i], Vector3(T[i * 4], T[i * 4 + 1], T[i * 4 + 2]), T[i * 4 + 3],
-			int(roundi(made[Mesh.ARRAY_COLOR][i].a8 - 16) / 32))
-		q.uv = made[Mesh.ARRAY_TEX_UV][i]
-		out.append(q)
-	return [out, BREACH._plate_skin(fx, ship, plates[0]["worn"][0], plates[0]["parts"][0])]
+	return [_read_back(plates[0]["src"][0][0]), BREACH._plate_skin(fx, ship, plates[0]["worn"][0], plates[0]["parts"][0])]
 
 
 # The largest angle between the hull's own lit normals, carried by `pose`, and the piece's. UV names the vertex.
@@ -568,13 +715,13 @@ func _worst(hull: Dictionary, piece: Array[Point], mat: ShaderMaterial, pose: Tr
 	var worst := 0.0 if piece.size() == hull.size() else 180.0
 	var nb := pose.basis.inverse().transposed()
 	for p in piece:
-		worst = maxf(worst, _angle(_lit(_shade(mat, p, {"micro_n": _relief}), p), (nb * (hull[p.uv] as Vector3)).normalized()))
+		worst = maxf(worst, _angle(_lit(_shade(mat, p, {"micro_n": _relief, "hull_normal": _baked}), p), (nb * (hull[p.uv] as Vector3)).normalized()))
 	return worst
 
 
 func _hull_normals(mat: ShaderMaterial, points: Array[Point]) -> Dictionary:
 	var out := {}
-	for p in points: out[p.uv] = _lit(_shade(mat, p, {"micro_n": _relief}), p)
+	for p in points: out[p.uv] = _lit(_shade(mat, p, {"micro_n": _relief, "hull_normal": _baked}), p)
 	return out
 
 
@@ -630,11 +777,13 @@ func _check_pieces() -> void:
 		_check(DEATH._keep_wreck_paint(faction), "9 six factions: %s's wreck keeps the hull's own paint" % faction)
 		for turn: String in poses:
 			var pose: Transform3D = poses[turn]
-			var piece := _carried(points, pose)
-			var cut := ArrayMesh.new()
-			cut.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays(piece))
+			var made := _cut_piece(points, pose, skin, faction, turn == "mirrored")
+			var pc: Dictionary = made[0]
+			var cut: ArrayMesh = made[1]
+			_check(cut.get_surface_count() == 1 and _faces_out(cut), "%s, %s: the real cutter makes a piece that faces out" % [faction, turn])
+			if cut.get_surface_count() != 1: continue
+			var piece := _read_back(cut.surface_get_arrays(0))
 			# the piece's first paint, then the hull's own over it
-			var pc := {"surfs": [{"mat": skin, "interior": false, "source_slot": Vector2i.ZERO, "source_pose": pose}], "faction": faction, "organic": faction == "chorus"}
 			DEATH._piece_materials(cut, pc, false, fx)
 			var bare := cut.surface_get_material(0) as ShaderMaterial
 			DEATH._prepare_wreck_surface(ship, pc, cut, 0, [], {})
@@ -647,7 +796,19 @@ func _check_pieces() -> void:
 			_check(wreck != bare and mine == [true, true, true], "9 six factions: %s, %s: the bare piece, the painted wreck and the popped plate keep its micro-materials in part space %s" % [faction, turn, mine])
 			var gaps := [_worst(hull, piece, bare, pose), _worst(hull, piece, wreck, pose), _worst(hull, pair[0], plate, pose)]
 			_check(gaps.max() <= 0.25, "4 part space: %s, %s: bare piece, wreck and popped plate light as the hull did (%.4f, %.4f, %.4f degrees)" % [faction, turn, gaps[0], gaps[1], gaps[2]])
+			# a hull that does not opt in has the same cutter under it: its baked relief must follow the mirror too
+			var grained := _skin(faction)
+			var worn := grained.duplicate() as ShaderMaterial
+			HULL.set_part_space(worn, pose.affine_inverse(), pose.basis.transposed())
+			_check(_worst(_hull_normals(grained, points), piece, worn, pose) <= 0.25, "4 part space: %s, %s: and so does a wreck in the plain grain" % [faction, turn])
 			if faction != "meridian": continue
+			if turn == "mirrored":
+				var unturned: Array[Point] = []
+				for p in piece:
+					var q := Point.new(p.v, p.n, p.t, -p.w, p.slot)
+					q.uv = p.uv
+					unturned.append(q)
+				_check(_worst(hull, unturned, wreck, pose) > 5.0, "4 part space: the row catches it when a mirrored piece keeps its tangent's sign (%.2f degrees)" % _worst(hull, unturned, wreck, pose))
 			# the plate's frame without the step from its own middle back to the hull
 			var lost := plate.duplicate() as ShaderMaterial
 			HULL.set_part_space(lost, pose.affine_inverse(), pose.basis.transposed())
@@ -656,6 +817,18 @@ func _check_pieces() -> void:
 			still.set_shader_parameter("wreck_part_space", false)
 			_check(_worst(hull, piece, still, pose) > 0.25, "4 part space: the row catches it when a %s wreck reads its own space" % turn)
 			_check((pair[0] as Array[Point]).all(func(p: Point) -> bool: return p.slot == points[int(p.uv.x)].slot), "a %s plate carries every slot byte" % turn)
+		# The split is due and the ship's lights-out is still queued, so nothing is painted yet. Three factions may be waited for; the
+		# others must have their pieces now, in the paint the cutter gave them.
+		ship.dead = true
+		ship.set_meta("death_split", fx.now)
+		ship.set_meta("death_power_queue", [{}])
+		var due: Dictionary = _cut_piece(points, poses["mirrored"], skin, faction, true)[0]
+		var job := {"meshes": [], "out": [due]}
+		var ready := DEATH.build_pieces(fx, ship, job, -1)
+		var waits: bool = faction in ["sunward", "glasswrights", "meridian"]
+		_check(job.get("built", false) and ready != waits and DEATH._waits_for_paint(faction) == waits and is_equal_approx(DEATH._wreck_paint_deadline(ship), fx.now + (0.25 if waits else 0.0))
+			and _wears((job["meshes"][0] as ArrayMesh).surface_get_material(0), skin), "9 six factions: %s's due split %s, and its pieces wear the micro-materials either way" % [faction, "may wait for the paint" if waits else "waits for nothing"])
+		ship.remove_meta("death_power_queue")
 		fx.remove_ship(faction)
 		body.queue_free()
 	_check(not DEATH._keep_wreck_paint("") and DEATH.WRECK_PAINT.size() == FACTIONS.size(), "9 six factions: those six and no other")
@@ -764,8 +937,20 @@ func _check_shaders() -> void:
 
 # ---------------------------------------------------------------- the baker
 
-func _builder(ships: String, gen: String) -> BUILD_ASSETS:
-	var b := BUILD_ASSETS.new()
+# The real builder, counting what it bakes, with the shader bank left out: it is not this check's and takes most of a refresh.
+class Counted extends "res://render/build_assets.gd":
+	var bakes := 0
+
+	func _bake_micro_pair(tiles: Array, pivot: float, outs: Dictionary) -> bool:
+		bakes += 1
+		return super(tiles, pivot, outs)
+
+	func _build_shader_bank() -> Dictionary:
+		return {"ok": true}
+
+
+func _builder(ships: String, gen: String) -> Counted:
+	var b := Counted.new()
 	b.ships_base = ships
 	b.gen_root = gen
 	b.start_manifest_ok = true
@@ -861,17 +1046,27 @@ func _check_baker() -> void:
 	_check_mips()
 
 	# a second run touches nothing; a new pixel rebakes only its own faction
-	var mark := func(stem: String) -> void: FileAccess.open(tex + "micro_%s_n.res" % stem, FileAccess.WRITE).store_string("untouched")
-	var marked := func(stem: String) -> bool: return FileAccess.get_file_as_bytes(tex + "micro_%s_n.res" % stem) == "untouched".to_ascii_buffer()
-	for stem in ["corsair", "chorus"]: mark.call(stem)
-	b.bake_micro_arrays()
-	_check(marked.call("corsair") and marked.call("chorus"), "baker: unchanged tiles are not baked again")
+	var rows := (b.manifest["micro"] as Dictionary).duplicate(true)
+	_check(b.bakes == 6 and b.bake_micro_arrays() and b.bakes == 6 and b.manifest["micro"] == rows and not b.micro_owed, "baker: unchanged tiles are not baked again")
 	var one: String = ships.path_join("micro").path_join(lib["factions"]["chorus"]["materials"][1]["files"]["n"]["file"])
 	var img := Image.load_from_file(one)
 	img.set_pixel(3, 3, Color(0.9, 0.4, 0.8))
 	_write_tile(img, one)
 	b.bake_micro_arrays()
-	_check(marked.call("corsair") and not marked.call("chorus"), "baker: one new pixel bakes its own faction again, and no other")
+	var moved: Array = rows.keys().filter(func(stem: String) -> bool: return b.manifest["micro"][stem] != rows[stem])
+	_check(b.bakes == 7 and moved == ["chorus"], "baker: one new pixel bakes its own faction again, and no other %s" % [moved])
+	# files that are not the ones it wrote: nine bytes of junk, a swapped array, one gone, and a row from before the hashes
+	rows = (b.manifest["micro"] as Dictionary).duplicate(true)
+	var harm := {
+		"nine bytes of junk": func() -> void: _put(tex + "micro_chorus_n.res", "untouched".to_ascii_buffer()),
+		"another faction's array": func() -> void: _put(tex + "micro_chorus_a.res", FileAccess.get_file_as_bytes(tex + "micro_ithar_a.res")),
+		"a missing array": func() -> void: DirAccess.remove_absolute(tex + "micro_chorus_a.res"),
+		"a row without hashes": func() -> void: b.manifest["micro"]["chorus"] = {"key": rows["chorus"]["key"]},
+	}
+	for what: String in harm:
+		var was := b.bakes
+		harm[what].call()
+		_check(b.bake_micro_arrays() and b.bakes == was + 1 and b.manifest["micro"] == rows, "baker: %s is baked again, and comes back the same" % what)
 
 	# the pool's prune keeps them and still takes a file nobody names
 	FileAccess.open(tex + "stray.res", FileAccess.WRITE).store_string("x")
@@ -890,13 +1085,16 @@ func _check_baker() -> void:
 		steps.append((sliced.manifest["micro"] as Dictionary).size())
 		if not sliced.out_of_time: break
 	_check(steps == [1, 2, 3, 4, 5, 6], "baker: --max-seconds slices each finish a faction and the last says so %s" % [steps])
+	_check_refresh(ships, lib)
 
 	# a tile that is gone fails its faction out loud; a ship folder with no library has nothing to do
 	DirAccess.remove_absolute(one)
 	_check(not b.bake_micro_arrays() and b.import_failures == ["micro:chorus"] and not b.manifest["micro"].has("chorus") and b.manifest["micro"].size() == 5
 		and logger.claim("could not be baked") == 1, "baker: a missing tile fails its own faction only (%s)" % [b.import_failures])
 	var empty := _builder(temp.path_join("no_ships"), temp.path_join("no_gen"))
-	_check(empty.bake_micro_arrays() and not empty.manifest.has("micro") and not DirAccess.dir_exists_absolute(temp.path_join("no_gen")), "baker: a ship folder without a library bakes nothing")
+	_check(empty.bake_micro_arrays() and not empty.micro_owed and not empty.manifest.has("micro") and not DirAccess.dir_exists_absolute(temp.path_join("no_gen")), "baker: a ship folder without a library bakes nothing")
+	empty.manifest["micro"] = {"chorus": {}}
+	_check(not empty.bake_micro_arrays() and empty.micro_owed and empty.import_failures == ["micro"] and logger.claim("is not a micro library") == 1, "baker: but one that lost its library is not finished")
 	for made: BUILD_ASSETS in [b, sliced, empty]: made.free()
 
 	# the rest of the check wears freshly baked arrays
@@ -906,6 +1104,73 @@ func _check_baker() -> void:
 	last.bake_micro_arrays()
 	last.free()
 	LOOK._micro.clear()
+
+
+func _put(path: String, bytes: PackedByteArray) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(bytes)
+	f.close()
+
+
+# --ships-only from end to end: what _refresh_ships() returns is the process's exit code. Every fault is tried on a finished cache,
+# which must not stay certified, and on one that never was, which has no "complete" to lose and must still not exit 0.
+func _check_refresh(ships: String, lib: Dictionary) -> void:
+	var gen := temp.path_join("refresh")
+	var tex := gen.path_join("tex/")
+	var list := ships.path_join("micro/micro_libs.json")
+	var own := JSON.stringify(lib)
+	var run := func(finished: bool, slice := 0.0) -> Array:
+		var b := _builder(ships, gen)
+		var old: Variant = b._read_json(gen.path_join("manifest.json"))
+		if old is Dictionary: b.manifest = old
+		b.manifest.erase("ships_refresh")
+		b.manifest["version"] = BUILD_ASSETS.GEN_VERSION
+		b.manifest["complete"] = finished
+		b.ships_only = true
+		b.max_s = slice
+		var code: int = b._refresh_ships()
+		var disk: Dictionary = b._read_json(gen.path_join("manifest.json"))
+		var got := [code, disk["complete"], (disk.get("micro", {}) as Dictionary).size(), b.bakes]
+		b.free()
+		return got
+	DirAccess.make_dir_recursive_absolute(gen)
+	OS.delay_msec(5)
+	var got: Array = run.call(false, 0.001)
+	_check(got == [2, false, 1, 1], "exit code: a slice that leaves arrays for the next exits 2, though the build never finished %s" % [got])
+	got = run.call(false)
+	_check(got == [0, false, 6, 5], "exit code: the run that bakes the rest exits 0 and certifies nothing it cannot %s" % [got])
+	got = run.call(true)
+	_check(got == [0, true, 6, 0], "exit code: a finished build with whole arrays stays finished %s" % [got])
+	_put(tex + "micro_chorus_n.res", "untouched".to_ascii_buffer())
+	got = run.call(true)
+	_check(got == [0, true, 6, 1] and FileAccess.get_file_as_bytes(tex + "micro_chorus_n.res").size() > 1000, "exit code: nine bytes for a normal array are replaced before the build is called finished %s" % [got])
+	var broken := func(edit: Callable) -> void:
+		var copy := lib.duplicate(true)
+		edit.call(copy["factions"])
+		_put(list, JSON.stringify(copy).to_utf8_buffer())
+	var faults := {
+		"no Chorus in the library": [func() -> void: broken.call(func(f: Dictionary) -> void: f.erase("chorus")), 5],
+		"no shared tiles": [func() -> void: broken.call(func(f: Dictionary) -> void: f.erase("shared")), 6],
+		"a slot with no tile": [func() -> void: broken.call(func(f: Dictionary) -> void: f["chorus"]["materials"].pop_back()), 5],
+		"a slot named twice": [func() -> void: broken.call(func(f: Dictionary) -> void: f["chorus"]["materials"][0]["slot"] = 1), 5],
+		"a tile without its normal": [func() -> void: broken.call(func(f: Dictionary) -> void: f["chorus"]["materials"][2]["files"].erase("n")), 5],
+		"a library that is not JSON": [func() -> void: _put(list, "{".to_ascii_buffer()), 6],
+		"an array that cannot be written": [func() -> void:
+			DirAccess.remove_absolute(tex + "micro_chorus_n.res")
+			DirAccess.make_dir_absolute(tex + "micro_chorus_n.res"), 5],
+	}
+	for what: String in faults:
+		for finished in [true, false]:
+			faults[what][0].call()
+			got = run.call(finished)
+			_check(got[0] == 2 and got[1] == false and got[2] == faults[what][1], "exit code: %s, on a %s build: exits 2 and is not certified %s" % [what, "finished" if finished else "never finished", got])
+			_put(list, own.to_utf8_buffer())
+			if DirAccess.dir_exists_absolute(tex + "micro_chorus_n.res"): DirAccess.remove_absolute(tex + "micro_chorus_n.res")
+			got = run.call(true)
+			_check(got[0] == 0 and got[1] == true and got[2] == 6, "exit code: and the next run repairs it %s" % [got])
+	logger.claim("could not be baked")
+	logger.claim("is not a micro library")
+	logger.claim("Parse JSON failed")
 
 
 # The first texel of one mip level.
@@ -954,7 +1219,9 @@ func _run() -> void:
 	_check_slots(hybrid)
 	_check_tilt(hybrid)
 	_check_finish(hybrid)
+	_check_numbers(hybrid)
 	_check_binding()
+	_check_pilot_off()
 	_check_plate_tone()
 	_check_pieces()
 	_check_shaders()

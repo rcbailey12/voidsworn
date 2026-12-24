@@ -250,17 +250,19 @@ static func wrap(mat: Material) -> Material:
 	return made
 
 
-# LOOK.detail_fit() moved the source's grain: the wrapper follows, and its stamp with it, so the next wrap() reuses it.
+# LOOK.detail_fit() moved the source's grain: the wrapper follows, and its stamp with it, so the next wrap() reuses it. The
+# stamp keeps the pilot the wrapper was made with, not the one that is on now.
 static func refit(worn: Material, src: BaseMaterial3D) -> void:
 	(worn as ShaderMaterial).set_shader_parameter("hull_detail_scale", src.uv2_scale)
-	worn.set_meta(META_STAMP, _stamp(src))
+	worn.set_meta(META_STAMP, _stamp(src, (worn as ShaderMaterial).get_shader_parameter("hull_pilot") == 1.0))
 
 
 # What may change on a source after it was wrapped: the fit, the bent normal map, the light, the authored coat and the
-# micro-materials (issue 4396: the opt-in, and which arrays it was bound to).
-static func _stamp(m: BaseMaterial3D) -> int:
+# micro-materials (issue 4396: the opt-in, and which arrays it was bound to). Also the pilot itself: a hybrid hull is wrapped
+# with it on or off, and the two are not the same material.
+static func _stamp(m: BaseMaterial3D, pilot := enabled()) -> int:
 	var micro := _micro(m) if _opts_in(m) else []
-	return hash([m.uv2_scale, m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
+	return hash([pilot, m.uv2_scale, m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
 		m.albedo_color, m.emission_enabled, m.emission_energy_multiplier, m.emission,
 		m.bent_normal_texture.get_instance_id() if m.bent_normal_enabled and m.bent_normal_texture != null else 0,
 		m.get_meta("look_ao_floor", 0.0), _extras(m).get("coat"), _extras(m).get("coat_rough"),

@@ -223,6 +223,7 @@ vec2 hull_slope(vec2 c) {
 	vec2 m = c * 2.0 - vec2(1.0);
 	return m / sqrt(max(1.0 - dot(m, m), 0.04));
 }
+vec3 hull_unit(vec3 v) { return v / max(length(v), 1e-6); }   // a mesh without tangents stays at zero, never NaN
 void vertex() {
 	UV = UV * hull_uv_scale.xy + hull_uv_offset.xy; hull_color_v = COLOR;
 	vec3 detail_normal = NORMAL;
@@ -231,9 +232,10 @@ void vertex() {
 	hull_tp_b = BINORMAL;
 	if (wreck_part_space) {
 		detail_normal = normalize(wreck_normal_to_part * NORMAL);
+		if (dot(NORMAL, NORMAL) < 1e-8) { detail_normal = vec3(0.0, 1.0, 0.0); }   // a collapsed vertex has none to turn
 		detail_pos = (wreck_to_part * vec4(VERTEX, 1.0)).xyz;
-		hull_tp_t = normalize(wreck_normal_to_part * TANGENT);
-		hull_tp_b = normalize(wreck_normal_to_part * BINORMAL);
+		hull_tp_t = hull_unit(wreck_normal_to_part * TANGENT);
+		hull_tp_b = hull_unit(wreck_normal_to_part * BINORMAL);
 	}
 	hull_tp_n = detail_normal;
 	hull_slot = 7.0;
@@ -266,7 +268,14 @@ void fragment() {
 		// and a wreck or a popped plate reads the same. A slope has no size: never multiply it by hull_detail_scale. textureGrad,
 		// because which planes are skipped changes from pixel to pixel.
 		vec3 p = hull_tp_pos;
+		// Under 0.02 a plane is not read. When none is over it (a very sharp blend on a corner, or no normal at all) the largest
+		// counts as 1 and the others keep their share of it, so there is always a tile and never a division by zero.
 		vec3 w = hull_tp_w;
+		float most = max(w.x, max(w.y, w.z));
+		if (!(most > 0.02)) {
+			w = vec3(0.0, 1.0, 0.0);
+			if (most > 0.0) { w = hull_tp_w / most; }
+		}
 		vec3 dx = dFdx(p);
 		vec3 dy = dFdy(p);
 		vec4 a = vec4(0.0);
@@ -304,7 +313,8 @@ void fragment() {
 		a /= sum;
 		g /= sum;
 		cav /= sum;
-		vec3 N = normalize(hull_tp_n);
+		vec3 N = vec3(0.0, 1.0, 0.0);
+		if (dot(hull_tp_n, hull_tp_n) > 1e-8) { N = normalize(hull_tp_n); }   // opposed vertex normals meet at zero
 		g -= N * dot(N, g);
 		vec2 baked = vec2(0.0);
 		if (hull_has_normal) { baked = hull_slope(NORMAL_MAP.xy) * hull_normal_scale; }

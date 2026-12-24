@@ -3073,10 +3073,18 @@ const WRECK_PAINT := ["sunward", "hullbreakers", "meridian", "glasswrights", "ec
 # The factions whose wrecked rooms are private copies that restart their settle clock at the split (_restamp_interiors). The
 # other three take the shared room of the death moment there, as before: keeping the hull's paint changes no inside.
 const ROOM_CLOCKS := ["sunward", "glasswrights", "meridian"]
+# The factions whose breakup may wait for that paint, up to WRECK_PAINT_GRACE past the split. The other three split on time:
+# they are painted in the tell when there is room, and a piece not painted by then keeps _paint_piece's own copy, which has
+# the hull's paint, micro-materials and part space too.
+const PAINT_GRACE := ["sunward", "glasswrights", "meridian"]
 
 
 static func _keep_wreck_paint(faction: String) -> bool:
 	return faction in WRECK_PAINT
+
+
+static func _waits_for_paint(faction: String) -> bool:
+	return faction in PAINT_GRACE
 
 
 # pose: the frame of the part a piece's surface was cut from, in the frame the piece's vertices are in.
@@ -3094,7 +3102,7 @@ const WRECK_PAINT_GRACE := 0.25
 
 
 static func _wreck_paint_deadline(s) -> float:
-	return float(s.get_meta("death_split", INF)) + WRECK_PAINT_GRACE
+	return float(s.get_meta("death_split", INF)) + (WRECK_PAINT_GRACE if _waits_for_paint(s.faction) else 0.0)
 
 
 # Use the same budgeted queue as the mesh build, including for cuts built before death.
@@ -4596,7 +4604,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 						tangents[base] = tv.x
 						tangents[base + 1] = tv.y
 						tangents[base + 2] = tv.z
-						if section and flip: tangents[base + 3] = -tangents[base + 3]
+						# a mirror turns the binormal over as well as the winding, on plating and rooms alike (issue 4396)
+						if flip: tangents[base + 3] = -tangents[base + 3]
 				order.append(o)
 				m = order.size()
 				remap[o] = m
@@ -5875,7 +5884,7 @@ static func cut_wait_stage(s) -> String:
 		return cut.stage() if cut != null else "cut task"
 	var job: Dictionary = s.get_meta("cut_job", {})
 	var pieces: Variant = job.get("out")
-	if job.get("built", false) and _keep_wreck_paint(s.faction) and not job.get("paint_ready", false):
+	if job.get("built", false) and _waits_for_paint(s.faction) and not job.get("paint_ready", false):
 		return "wreck paint"
 	if pieces is Array:
 		return "upload slice pieces=%d/%d next_surface=%d" % [
@@ -5893,7 +5902,7 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 	var worker_done := finish_precompute(fx, s)
 	var job: Dictionary = s.get_meta("cut_job") if s.has_meta("cut_job") else {}
 	var prev: Dictionary = s.get_meta("cut_prev") if s.has_meta("cut_prev") else {}
-	var paint_cap := _wreck_paint_deadline(s) if s.dead and _keep_wreck_paint(s.faction) else INF
+	var paint_cap := _wreck_paint_deadline(s) if s.dead and _waits_for_paint(s.faction) else INF
 	var pilot_paint := paint_cap < INF
 	var paint_expired: bool = fx.now >= paint_cap
 	var needs_paint: bool = pilot_paint and not paint_expired
