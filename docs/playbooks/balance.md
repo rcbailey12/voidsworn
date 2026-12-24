@@ -15,13 +15,9 @@ playtests use the same rules. Experimental mode remains a separate map trial. Sa
 `godot/rules/rules.gd` and `godot/campaign/campaign.gd`. Run `godot/campaign/test/pkg3a_4049_check.gd`
 to check the defaults, old saves and map previews.
 
-- Hunt and Flagship (never a boss fight): the enemy flagship takes 1.35 times hull and shields. Its starting escorts are
-  written down by id and command points after the Hunter's own changes. In round 1, while fewer than 2 of them are lost
-  (dead, fled or captured) and the rest keep more than half their command points, the flagship takes 25% less hull damage
-  and its death does not end the fight: no flagship scatter, no CP rout, no Hunter jump-out and no anchor break. The log
-  says so once; the next round's objective tick, or the escort losses that break the screen, settle it. The real hit and
-  both forecasts (the AI's expected damage and kill test, and the HUD volley preview) multiply by the one screen factor
-  (`_pkg3aScreenMult`), so a forecast kill is a real kill.
+- Hunt and Flagship (never a boss fight): the enemy flagship takes 1.35 times hull and shields. Its escorts give it no
+  hidden protection (the round 1 damage cut went with issue 4148 C4), so its death ends the fight at once. Position does
+  that job since issue 4397, below.
 - Elites: budget 1.15, 1.18 and 1.18 times a battle's by sector (was 1.05); their ships take no extra hull in any
   sector. Each elite stop rolls its two-piece salvage offer when the sector is made, on a side stream seeded from the
   campaign stream's state without advancing it. Offers differ across elites while the pool allows. The Logbook
@@ -141,6 +137,39 @@ Ryan's Dec 6 pick (issue 3111 run 2) keeps hit odds readable and makes distance 
 
 Balance changes to these numbers apply to every faction at once. Rerun the parity results and a paired `fmatrix` or
 `run` sim after any change, and report the per-faction deltas.
+
+## Early encounters, overkill and the vault (issue 4397, Playtest 8)
+
+- **The objective is settled before anyone is placed.** `resolve_objective` in `godot/rules/rules.gd` turns a Decapitation
+  with fewer than three ships into a Hunt (a plain fight around a boss), then the map is drawn for that objective. The new
+  map uses its own dice, so the fight's rolls do not move.
+- **A Hunt's escorts start in front.** The quarry starts about 9 hexes out (it was 5) and its escorts about 6 (they were 12).
+  The numbers are `HUNT_GAP` and `HUNT_SCREEN` in `godot/rules/map_gen.gd`. Map trials keep the old opening.
+- **No fight sends a lone lead ship.** The first ship picked leaves room for the cheapest hull that is not a carrier. Boss
+  fights have their own escort budget and skip this.
+- **Overkill is for show.** Damage numbers, the log, kills and `dealt` keep the raw blow. A captain's record and experience
+  add up `hull_applied` from the battle's hit record, which already books a wing's hits to its launch ship. A hit that pays
+  less than that carries `hull_credited`. Fires, acid, blasts, ram shockwaves, recoil and reflections carry 0, so they pay
+  nothing whatever else that ship did. Plating and grown hull pay nothing, as before. Chorus bites and Thermal rush regrow
+  only from hull the target had left.
+- **A flagship's vault leans toward the fight and the fleet.** Each live piece in `RELICS` names the factions it comes from
+  (`src`) and the builds it suits (`fit`). The tags are the fleet kit in `fleetKit()`, plus `wide` (four or more ships) and
+  `active` (three or more ships with an ability to use). The vault offers one piece from the beaten faction, one that fits
+  and one open slot. Within a slot a piece weighs 1, plus 2 for the faction and 2 for the fit. A short pool offers what is
+  left. Elite previews are unchanged.
+- **A Hunt is a fight now, so campaigns got harder.** 540 paired Standard fights a row, same fleets and seeds (simulator
+  reference fleets, columns 1 and 4 and elite 4 in every sector):
+
+  | Fight | Won outright | Quarry escaped | Lost | Hull left | Rounds |
+  | --- | --- | --- | --- | --- | --- |
+  | Hunt, old opening | 99.1% | 0.7% | 0.2% | 93.3% | 1.3 |
+  | Hunt, new opening | 77.2% | 8.0% | 14.8% | 62.8% | 3.8 |
+  | Plain battle | 73.0% | none | 27.0% | 48.9% | 4.7 |
+
+  Over 480 paired campaigns (`PAIRSEED` 0 and 1000, 40 a cell) Standard wins went from 48.3% to 42.5% and Veteran wins from
+  27.9% to 23.3%. Standard is under the R576 band below. The Standard faction spread was already 40 points and still is.
+  Sector 1 took 27.6% of losses. The band was last met with near-free Hunts in it. No difficulty number moved here.
+- Checks: `godot/rules/test/playtest8_encounter_check.gd` and `godot/campaign/test/playtest8_rewards_check.gd`.
 
 ## Modern roguelite curve (R576, Dec 12 2026)
 

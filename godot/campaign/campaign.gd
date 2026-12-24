@@ -1572,6 +1572,38 @@ func relicPool() -> Array:
 func randomRelic() -> Variant:
 	var pool := relicPool()
 	return pick(pool) if pool.size() > 0 else null
+# Issue 4397: what a piece's "fit" tags are read against: the fleet's kit, "wide" for four or more ships and "active" for
+# three or more with an ability to use.
+func _relic_build() -> Dictionary:
+	var build := fleetKit()
+	var ships: Array = RUN["fleet"]
+	if ships.size() >= 4: build["wide"] = 1
+	if ships.filter(func(s): return jt(HULLS[s["tpl"]].get("ab")) and HULLS[s["tpl"]]["ab"] != "launch").size() >= 3: build["active"] = 1
+	return build
+# Issue 4397: a flagship's vault leans toward pieces from the faction you beat ("src") and pieces your fleet can use ("fit").
+# It offers one of each and an open slot, or whatever a short pool has left. The caller has already shuffled the pool, so the
+# campaign's later rolls stay where they were and the picks come from a side stream, as the elite previews do.
+const VAULT_SRC_WEIGHT := 2.0
+const VAULT_FIT_WEIGHT := 2.0
+func _vault_offer(pool: Array, foe: String) -> Array:
+	var stream := JSM.RandomStream.new()
+	stream.rnd_seed((rng.rng_u32() ^ 0x5B1D4397) & 0xFFFFFFFF)
+	var build := _relic_build()
+	var from_foe := func(r): return RELICS[r].get("src", []).has(foe)
+	var fits := func(r): return RELICS[r].get("fit", []).any(func(tag): return build.has(tag))
+	var left := pool.duplicate()
+	var offer := []
+	for slot in [from_foe, fits, func(_r): return true]:
+		if left.is_empty(): break
+		var choices := left.filter(slot)
+		if choices.is_empty(): choices = left
+		var weights := choices.map(func(r): return 1.0 + (VAULT_SRC_WEIGHT if from_foe.call(r) else 0.0) + (VAULT_FIT_WEIGHT if fits.call(r) else 0.0))
+		var roll: float = stream.rnd() * weights.reduce(func(sum, w): return sum + w, 0.0)
+		var at := 0
+		while at < choices.size() - 1 and roll >= weights[at]:
+			roll -= weights[at]; at += 1
+		offer.append(choices[at]); left.erase(choices[at])
+	return offer
 
 # Issue 4049 Package 3A: each elite stop's two-piece salvage offer is rolled with the map and shown on it, so a route can aim at
 # a known piece. A side stream seeded from the campaign stream's state (read, never advanced) keeps the map and every later
@@ -5505,7 +5537,8 @@ func rewardFlow(summary: Dictionary) -> void:
 	if cfg["kind"] == "elite" and node != null and node.get("relicOffer") is Array and not jt(cfg.get("queuedFollowup")):
 		W["relicChoice"] = eliteRelicOffer(node)   # issue 4049 Package 3A: the pair the map showed
 	elif cfg["kind"] == "elite" or cfg["kind"] == "boss":
-		W["relicChoice"] = shuffle(relicPool()).slice(0, 3 if cfg["kind"] == "boss" else 2)
+		var pool := shuffle(relicPool())
+		W["relicChoice"] = _vault_offer(pool, str(cfg.get("fac", ""))) if cfg["kind"] == "boss" else pool.slice(0, 2)
 	else: W["relicChoice"] = []
 	var wr = []
 	for w in or_(summary.get("wrecks"), []):
@@ -6048,6 +6081,18 @@ func _kinds(ws: Array) -> Array:
 	for w in ws:
 		if not out.has(w.get("k")): out.append(w.get("k"))
 	return out
+# Issue 4397: a captain's record and experience count the hull really taken off the enemy, not the overkill the damage numbers
+# show. The rules mark each hit that pays less than its hull as it lands ("hull_credited"), so fires, acid and blasts pay nothing,
+# whatever else their ship did. The hit record already books a wing's hits to its launch ship. A battle without the record (the
+# campaign's stand-in fights, older saves) keeps the raw total, which also caps a record saved before hits were marked.
+func _enemy_hull_taken(u: Dictionary) -> float:
+	var raw := float(z0(u.get("dealt")))
+	if not (B.get("combat_events") is Array): return raw
+	var total := 0.0
+	for event in B["combat_events"]:
+		if event["attacker_ship_id"] != u["id"] or event["target_side"] == u["side"]: continue
+		total += float(event["hull_credited"] if event.has("hull_credited") else event["hull_applied"])
+	return minf(raw, total)
 func finishBattle(result: String) -> void:
 	flush_async_saves()
 	if B == null or jt(B.get("finished")): return
@@ -6121,9 +6166,10 @@ func finishBattle(result: String) -> void:
 	for u in B["units"]:
 		if u.get("ship") == null: continue
 		var ship = u["ship"]
+		var hull_taken := _enemy_hull_taken(u)
 		if u["side"] == "player":
 			if ship.get("car") == null: ship["car"] = {"dealt": 0, "kills": 0, "battles": 0}
-			var c = ship["car"]; c["dealt"] = float(c["dealt"]) + jsround(float(z0(u.get("dealt")))); c["kills"] = float(c["kills"]) + float(z0(u.get("kills"))); c["battles"] = float(c["battles"]) + 1
+			var c = ship["car"]; c["dealt"] = float(c["dealt"]) + jsround(hull_taken); c["kills"] = float(c["kills"]) + float(z0(u.get("kills"))); c["battles"] = float(c["battles"]) + 1
 		if jt(u.get("dead")) and not jt(u.get("exited")):
 			var loss := {"ship": ship["name"], "cap": ship["cap"].duplicate(true), "tpl": ship["tpl"], "escaped": false}
 			summary["lost"].append(loss); RUN["stats"]["lost"] = float(z0(RUN["stats"].get("lost"))) + 1
@@ -6147,7 +6193,7 @@ func finishBattle(result: String) -> void:
 		if result == "retreat":
 			ship["hp"] = max(1.0, float(ship["hp"]) - jsround(float(u["maxHp"]) * 0.1)); continue
 		if loot:
-			var xp = min(60.0, jsround(8.0 + float(z0(u.get("dealt"))) / 4.0 + float(z0(u.get("kills"))) * 12.0)); var rk = ship["cap"]["rank"]
+			var xp = min(60.0, jsround(8.0 + hull_taken / 4.0 + float(z0(u.get("kills"))) * 12.0)); var rk = ship["cap"]["rank"]
 			var xp_before: float = ship["cap"]["xp"]
 			addXp(ship, xp)
 			CombatRecords.ship_rollup(B, u["id"])["captain_xp"] = float(ship["cap"]["xp"]) - xp_before
