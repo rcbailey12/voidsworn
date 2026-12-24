@@ -11,7 +11,8 @@ const CAMERA_ROWS := [
 	["kill", "escort", "escort"], ["kill", "escort", "wing"], ["kill", "escort", "cruiser"],
 	["kill", "escort", "capital"], ["kill", "escort", "boss"],
 ]
-const LEGACY_KEY_CUTS := [1, 2, 3, 4, 7, 8, 11, 12, 13]
+# Issue 4471 (PT9 note 001) adds row 9: an escort's death gets the kill camera too. A wing's (row 10) still does not.
+const LEGACY_KEY_CUTS := [1, 2, 3, 4, 7, 8, 9, 11, 12, 13]
 const LEGACY_ALL_CUTS := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
 
 class Playback extends "res://scenes/battle/battle.gd":
@@ -124,7 +125,7 @@ func _run() -> void:
 	b.cine = "key"
 	b.brisk_camera = true
 	# Issue 4129 (#028): flagship exemption removed from _routine_shot_camera so brisk skips routine flagship shots too.
-	_check(_cut_list() == [3, 4, 11, 12, 13], "brisk keeps novas, low-hull capital volleys and big kills, skipping routine flagship shots too")
+	_check(_cut_list() == [3, 4, 9, 11, 12, 13], "brisk keeps novas, low-hull capital volleys and every ship kill, skipping routine flagship shots too")
 	b.cine = "all"
 	_check(_cut_list() == [3, 4, 9, 10, 11, 12, 13], "brisk filters routine shots (including flagships) even in Every attack and keeps kill cuts")
 	b.cine = "off"

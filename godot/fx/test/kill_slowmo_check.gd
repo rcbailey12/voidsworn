@@ -274,7 +274,8 @@ func _run() -> void:
 	_check(absf(float(cap[0]) - 2.00) < 0.02, "a capital's core flash is at its 2.00 s split (got %.2f)" % cap[0])
 	_check(float(cap[1]) >= float(cap[0]) - 0.02 and float(cap[1]) <= float(cap[0]) + 0.05, "a capital kill's beat starts at the core flash (%.2f, flash %.2f)" % [cap[1], cap[0]])
 	var small: Array = await _play("Frigate", 0.46, true)
-	_check(float(small[0]) < 0.0 and float(small[1]) < 0.0, "a frigate kill has no core flash and no beat")
+	# Issue 4471: a small hull's planned break is what the kill camera waits for. It still never slows time (R73).
+	_check(absf(float(small[0]) - 0.92) < 0.02 and float(small[1]) < 0.0, "a frigate kill waits on its 0.92 s break and has no beat (got %.2f)" % small[0])
 	var off: Array = await _play("Cruiser", 0.76, false)
 	_check(float(off[1]) < 0.0, "with the beat off (reduce motion) a cruiser kill plays at full speed")
 	var skipped: Array = await _play("Cruiser", 0.76, true, 1.0)

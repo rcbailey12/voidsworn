@@ -5000,17 +5000,35 @@ func _cine_wants(kind: String, a_id, t_id) -> bool:
 		return false
 	if cine == "all":
 		return true
-	var a: Dictionary = VU.get(a_id, {})
 	var t: Dictionary = VU.get(t_id, {})
-	var big := _flagship_camera(a_id, t_id)
 	match kind:
 		"kill":
-			return not t.is_empty() and not t.get("squadron", false) and (float(t.get("size", 0)) >= 0.6 or big)
+			return not t.is_empty() and not t.get("squadron", false)   # PT9 note 001: escorts too
 		"lance", "torp", "nova":
 			return true
 		"volley":
-			return (big and float(a.get("size", 0)) >= 0.7) or _capital_volley_at_low_hull(a_id, t_id)
+			return (_flagship_camera(a_id, t_id) and _unit_is_big(a_id)) or _capital_volley_at_low_hull(a_id, t_id)
 	return false
+
+
+# Issue 4471: the one size rule for this file's cameras, shockwave and music, by class (HT.fx_band), as the effects decide.
+# Only a bare test row names no class, and that one falls back on its size.
+static func _unit_fx_band(u: Dictionary) -> String:
+	var cls := str(u.get("cls", ""))
+	if cls != "":
+		return HT.fx_band(cls)
+	var size := float(u.get("size", 0.0))
+	return "capital" if size > 0.8 else ("cruiser" if size >= 0.7 else "small")
+
+
+func _unit_is_big(id) -> bool:
+	var u: Dictionary = VU.get(id, {})
+	return bool(u.get("flagship", false)) or _unit_fx_band(u) != "small"
+
+
+func _unit_is_capital(id) -> bool:
+	var u: Dictionary = VU.get(id, {})
+	return bool(u.get("flagship", false)) or _unit_fx_band(u) == "capital"
 
 
 func _flagship_camera(a_id, t_id) -> bool:
@@ -5019,7 +5037,7 @@ func _flagship_camera(a_id, t_id) -> bool:
 
 func _capital_volley_at_low_hull(a_id, t_id) -> bool:
 	var t: Dictionary = VU.get(t_id, {})
-	return float(VU.get(a_id, {}).get("size", 0)) >= 0.7 and not t.is_empty() \
+	return _unit_is_big(a_id) and not t.is_empty() \
 		and float(disp.get(t_id, {}).get("hp", t.get("hp", 1))) <= float(t.get("maxHp", 1)) * 0.35
 
 
@@ -5508,10 +5526,16 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			if _stale(gen):
 				return
 		else:
-			await wait(900.0, _routine_shot_cut != "")
-			if _stale(gen):
-				return
-			_cine_release()
+			# PT9 note 001: a killing shot keeps its cut for the kill cut to take over (_kill_frame). A wreck whose own cut
+			# is not ready yet gets the usual tail to become so.
+			var hand_off := kills_target and _kill_cut_follows(a_id, t_id)
+			if not hand_off:
+				await wait(900.0, _routine_shot_cut != "")
+				if _stale(gen):
+					return
+				hand_off = kills_target and _kill_cut_follows(a_id, t_id)
+			if not hand_off:
+				_cine_release()
 	# the marker stays until the volley is over and its last hit has landed (a paced volley lets go before its tail)
 	land["ended"] = true
 	if int(land["left"]) <= 0:
@@ -6166,8 +6190,9 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 # Issue 521 (audit item 7; R193, Ryan's pick "Hold and slow", which replaces the Board's R123): the cut-in for a kill
 # holds until just after the actual core flash and the slow-motion beat plays
 # at the flash (fx.gd kill_slowmo, R73). A key or a click lets both go; under reduce motion the beat is off and the hold
-# keeps a short tail after a cruiser flash and a longer one for a capital or flagship. Hurried (Enter or Space) or
-# with no core flash, the old 1.6 s at the battle's pace stays.
+# keeps a short tail after a cruiser flash and a longer one for a capital or flagship. A small hull holds through its
+# break and the same short tail, with no beat (issue 4471, R73). Hurried (Enter or Space) or with no core flash, the old
+# 1.6 s at the battle's pace stays.
 const KILL_AFTER := 0.35      # seconds the cut-in stays on the wreck after the flash (and after the beat, when it plays)
 const KILL_CAPITAL_AFTER := 2.5   # R466: let the capital or flagship wreck part and settle in frame
 # Issue 4256: how long the kill camera waits on a core that is late because its cut is not ready. Effect seconds past the
@@ -6250,8 +6275,13 @@ func _kill_frame(id, by = null, group: Array[Dictionary] = []) -> bool:
 		return false
 	if not cam_director.request_kill_boss(game_t, str(id)):
 		return false
-	var cap: bool = float(VU.get(id, {}).get("size", 0.6)) > 0.8 or bool(VU.get(id, {}).get("flagship", false))
-	var pose: Dictionary = cam.impact_cut(sv.visual_position(), sv.L, cap, _cut_blockers(id), reduce_motion, sv.cur_yaw)
+	if not cine_saved.is_empty():
+		# PT9 note 001: the killing shot's cut is still up. It ends here, and the camera goes straight on to the wreck.
+		# cine_saved keeps the board pose from before the shot, so the kill hold returns there.
+		cam_director.last_shot_cut_end = game_t
+		_routine_shot_cut = ""
+		recording_cue.emit("cut_end", "")
+	var pose: Dictionary = cam.impact_cut(sv.visual_position(), sv.L, _unit_is_capital(id), _cut_blockers(id), reduce_motion, sv.cur_yaw)
 	if not group.is_empty():
 		# Bias the frame to the focus hull, but pull back enough to keep the other deaths in view.
 		var center: Vector3 = pose["t"]
@@ -6298,6 +6328,8 @@ func _kill_hold(core_id := "", group_ids: Array[String] = []) -> void:
 			var peer_capped := false
 			# read now: the focus wreck's effects ship can be retired while a stalled peer still holds the camera
 			var tail := KILL_CAPITAL_AFTER if focus_has_core and (dying_ship.death_tier == "capital" or dying_ship.flagship) else KILL_AFTER
+			if focus_has_core and dying_ship.death_big and not reduce_motion:
+				tail += float(gfx.DEATH_SLOW_S)   # only a big hull has the slow beat (R73)
 			while is_inside_tree() and n == _kill_hold_n and (
 					(focus_has_core and gfx.ship(core_id) == dying_ship and dying_ship.death_core_pending) or _group_core_pending(group_ids)):
 				if focus_has_core and not is_finite(focus_fired_t) and gfx.ship(core_id) == dying_ship and not dying_ship.death_core_pending \
@@ -6318,7 +6350,7 @@ func _kill_hold(core_id := "", group_ids: Array[String] = []) -> void:
 				if not is_finite(focus_fired_t) and (gfx.ship(core_id) != dying_ship or gfx.death_core_at(core_id) < 0.0):
 					_kill_let_go()
 					return
-				hold = tail + (0.0 if reduce_motion else float(gfx.DEATH_SLOW_S))
+				hold = tail
 				if peer_capped:
 					# the hold ends where the focus tail would have, not a full tail after the stalled peer's cap
 					hold = maxf(hold - (game_t - focus_fired_t), 0.0)
@@ -6532,20 +6564,30 @@ func _play_death_group(group: Array[Dictionary], batch_view: Dictionary) -> void
 
 
 func _open_kill_cut(e: Dictionary, group: Array[Dictionary] = []) -> bool:
+	if kill_hold_until >= 0.0:
+		return false
 	var id = e.get("unit")
-	if id == null or not is_instance_valid(views.get(id)) or not cine_saved.is_empty() or kill_hold_until >= 0.0:
-		return false
-	if not _cine_wants("kill", e.get("by"), id):
-		return false
-	# Issue 4382 (Playtest 8 note 009): a hull with nothing cut yet holds whole for seconds, so the camera would come in,
-	# wait and leave before anything broke. That kill plays on the board instead.
-	if gfx != null and gfx.has_method("kill_cut_ready") and not gfx.kill_cut_ready(str(id)):
-		kill_cut_skipped_cold += 1
-		return false
-	if not _kill_frame(id, e.get("by"), group):
-		return false
-	recording_cue.emit("cut_start", "kill: %s" % _name(id))
-	return true
+	if id != null and is_instance_valid(views.get(id)) and _cine_wants("kill", e.get("by"), id):
+		if not _kill_cut_ready(id):
+			kill_cut_skipped_cold += 1
+		elif _kill_frame(id, e.get("by"), group):
+			recording_cue.emit("cut_start", "kill: %s" % _name(id))
+			return true
+	if not cine_saved.is_empty():
+		_cine_release()   # the killing shot left its cut up for a kill cut that is not coming
+	return false
+
+
+# Issue 4382 (Playtest 8 note 009): a hull with nothing cut yet holds whole for seconds, so the camera would come in,
+# wait and leave before anything broke. That kill plays on the board instead.
+func _kill_cut_ready(id) -> bool:
+	return gfx == null or not gfx.has_method("kill_cut_ready") or gfx.kill_cut_ready(str(id))
+
+
+# Whether the shot cut on screen now can pass straight to its target's kill cut. Not once the player has taken the camera
+# or skipped the shot: cine_saved is empty then.
+func _kill_cut_follows(by, id) -> bool:
+	return not cine_saved.is_empty() and is_instance_valid(views.get(id)) and _cine_wants("kill", by, id) and _kill_cut_ready(id)
 
 
 # Issue 4382: the battle's own end never cuts a kill hold short. The last kill is the one worth watching.
@@ -6612,7 +6654,7 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 		if "kill_slowmo" in gfx:
 			gfx.kill_slowmo = not reduce_motion
 		var unit: Dictionary = VU.get(id, {})
-		if not skip and (float(unit.get("size", 0.0)) > 0.8 or bool(unit.get("flagship", false))) and cause not in ["dark", "hulk"]:
+		if not skip and _unit_is_capital(id) and cause not in ["dark", "hulk"]:
 			_track_capital_shockwave(str(id), p, L)
 		if skip and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
@@ -6642,7 +6684,7 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 	_flash(p + Vector3(L * 0.25, 1, 0), 8.0 + L * 0.8, Color(1.0, 0.85, 0.6), 0.5, 0.15 * speed)
 	_flash(p - Vector3(L * 0.25, 0, 1), 8.0 + L * 0.8, Color(1.0, 0.5, 0.2), 0.6, 0.3 * speed)
 	# The fallback has no staged run. Dark/hulk outcomes still never get a boom.
-	if not sq and (bool(VU.get(id, {}).get("flagship", false)) or float(VU.get(id, {}).get("size", 0.0)) > 0.8):
+	if not sq and _unit_is_capital(id):
 		_music_accent("capital_death")
 	if cause in ["dark", "hulk"]:
 		sfx.play("hulk_vent", {"pos": p})
@@ -6954,6 +6996,8 @@ func _end_flow() -> void:
 		await _wait_final_death(g)
 		if _stale(g):
 			return
+	if _turn_label != "Battle over":
+		_refresh_ui()   # PT9 note 015: the last beat has played, so the top bar says so with the banner
 	if not withdrawal:
 		_end_sound_after_explosion(win, g)
 	hud.banner(heading, Color("#ff8a3a") if win else Color("#ff8a72"), 1.6)
@@ -11390,6 +11434,14 @@ func _entry_tip(hk: String) -> String:
 	return "\n".join(lines)
 
 
+var _turn_label := "Battle over"   # the top bar's turn words, kept while the last death plays
+
+
+# PT9 note 015: the rules are over at the killing blow, but the top bar says so only once the last ship has broken up.
+func _last_beat_playing() -> bool:
+	return (busy and not ended) or _final_visual_hold or _kill_cut_holding()
+
+
 func _refresh_ui() -> void:
 	if _deployment_api != null or api == null or V.is_empty() or quitting or not is_instance_valid(hud):
 		return
@@ -11411,11 +11463,14 @@ func _refresh_ui() -> void:
 	var mine: bool = api.phase == "player" and not ended
 	if not mine:
 		_clear_fire_feedback()
-	var turn := "Battle over" if ended or api.phase == "over" else ("Your turn (%d ready)" % pend if mine else "Enemy turn")
+	var turn := "Your turn (%d ready)" % pend if mine else "Enemy turn"
 	var end_text := "End ship (%s)" % KeyBindings.end_ship_keys()
 	if _classic():
 		end_text = "End turn"
-		turn = "Battle over" if ended or api.phase == "over" else ("Your turn" if mine else "Enemy turn")
+		turn = "Your turn" if mine else "Enemy turn"
+	if ended or api.phase == "over":
+		turn = _turn_label if _last_beat_playing() else "Battle over"
+	_turn_label = turn
 	var command_ready: bool = api.has_method("can_command") and mine and not busy and api.can_command()
 	var command: Dictionary = api.command_info() if mine and api.has_method("command_info") else {}
 	hud.set_command(str(command.get("label", "Command")), command_ready, mine and _api_admiral() != "",
