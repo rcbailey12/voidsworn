@@ -623,6 +623,8 @@ func _check_skin_cut() -> void:
 			_check(wcode.contains("0.7 * per_px / scale - CUSTOM0.z") and wcode.contains("clip_mouths[k]")
 				and not wcode.contains("float cap = "),
 				"sinew holds a thin minimum on-screen thickness, overlapping wounds clear each other's shell, no brightness cap (issue 3019 run 9)")
+			_check(wcode.contains("max(abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y, 1.0)"),
+				"the sinew's pixel size ignores the projection's sign, negative under Vulkan Forward+ (issue 4476)")
 			_check(wcode.contains("NORMAL_MAP = texture(hull_normal, puv).rgb;"),
 				"a shard's top takes the hull's own normal map, not a flat untextured face (issue 3019 run 9)")
 		# Run 9 (Neon look r8): cracks about halfway back toward run 7's contrast; the skin round a pod curving off stays.
