@@ -12,7 +12,7 @@ const root = path.resolve(__dirname, '../../..');
 const manifest = listText(path.join(root, 'godot'))
   .split('\n').filter(line => line.startsWith('headless|')).map(line => line.split('|'));
 const distributed = manifest.filter(row => !row[2].startsWith('step:')).map(row => row[1]);
-const mainPlan = hostedPlan({ main: true, paths: ['godot/project.godot'], area: false }).outputs;
+const mainPlan = hostedPlan({ main: true, paths: ['godot/project.godot'], forceFull: true }).outputs;
 assert.equal(mainPlan.game_mode, 'full');
 assert.equal(mainPlan.game_shards, '[1,2,3,4,5,6,7,8]');
 assert.equal(mainPlan.game_shard_count, 8);

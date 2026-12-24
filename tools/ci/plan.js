@@ -8,7 +8,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { classify } = require('./docs_only');
 const { assess, carriesOnPurpose } = require('./pr_checks');
 const { isLookBranch } = require('./pr_dedup');
-const { select, checksForShard, a16InputChanged, a16HashedInputChanged } = require('./select_checks');
+const { select, checksForShard, a16InputChanged, a16HashedInputChanged, covers, RUN_EVERYTHING } = require('./select_checks');
 
 const PLAN_ROOT = path.resolve(__dirname, '../..');
 const FACTS = 'tools/pc/facts.json';
@@ -90,8 +90,8 @@ function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prH
   const docs = classify(paths);
   const trusted = main || Boolean(prHead);
   const canRun = eligible && trusted && ahead;
-  const game = canRun && (forceFull || (main ? !docs.docsOnly : selection.runGame));
-  const a16 = canRun && (main || forceFull || a16InputChanged(paths));
+  const game = canRun && (forceFull || selection.runGame);
+  const a16 = canRun && (forceFull || a16InputChanged(paths));
   const rules = game && selection.rules;
   const outputs = {
     eligible, main_sha: pin, pr_head_sha: prHead,
@@ -105,7 +105,7 @@ function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prH
     game_shards: JSON.stringify(game ? selection.gameShards : []),
     game_core_shard: game ? selection.gameCoreShard : 0,
     game_shard_count: selection.gameShards.length,
-    skip_rows: !eligible ? '' : (main || !ahead || forceFull
+    skip_rows: !eligible ? '' : (!ahead || forceFull
       ? select(paths).browserSkips : selection.skipRows).join(','),
   };
   // The live envelope opts in after this planner lands on main. Standing only needs the source tree.
@@ -187,9 +187,10 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
   const area = areaEnabled(env);
   if (main) {
     const paths = compareMain(env);
-    // Main always runs A16. Only a proved comparison can waive the frozen browser rows or game and rules jobs.
-    return makePlan({ paths: paths ?? [], main, pin, forceFull: !paths || !classify(paths).docsOnly, area: false,
-      prepare, tree: prepare ? git('rev-parse', 'HEAD^{tree}').trim() : '' });
+    // Only a proved, nonempty push diff can waive checks. The nightly and manual sweeps have none, so they run everything.
+    const forceFull = !paths || !paths.length || paths.some(p => covers(RUN_EVERYTHING, p));
+    return makePlan({ paths: paths ?? [], main, pin, forceFull, area: !forceFull && area, prepare,
+      tree: prepare ? git('rev-parse', 'HEAD^{tree}').trim() : '' });
   }
 
   const deepen = git('rev-parse', '--is-shallow-repository').trim() === 'true' ? ['--unshallow'] : [];

@@ -167,7 +167,7 @@ function toolPlans() {
       assert.ok(!p.skip_rows.split(',').includes(row), file + ' needs ' + row);
     }
     assert.equal(plan([file], { forceFull: true }).run_game, true, file);
-    assert.equal(plan([file], { main: true }).run_game, true, file);
+    assert.deepEqual(plan([file], { main: true }), plan([file]), file + ' routes on main as it does on a PR');
     assert.equal(plan([file, 'godot/audio/cues.json']).run_game, true, file);
     assert.equal(plan([file, 'godot/rules/rules.gd']).run_parity, true, file);
   }
@@ -212,7 +212,8 @@ function a16Inputs() {
     assert.equal(plan.run_game, file.startsWith('godot/'), file);
     assert.equal(plan.game_shards, file.startsWith('godot/') ? allShards : '[]', file);
     assert.equal(plan.run_godot_prepare, true, file);
-    assert.equal(a16Plan(file, { main: true }).run_game, true, file + ' runs every game shard on main');
+    assert.deepEqual(a16Plan(file, { main: true, prepare: true }), { ...plan, require_fresh_a16: false },
+      file + ' routes on main as it does on a PR, but a stale record never blocks main');
   }
   assert.equal(a16Plan('tools/recipe/export7.py').run_campaign_reads, false, 'no game shard is there to run the reads');
   assert.equal(runA16('godot/fx_death.gd'), false, 'match exact paths and folders, not name prefixes');
@@ -383,6 +384,46 @@ function standingCoverage() {
   console.log('PASS standing coverage: balanced replay, docs and browser plans, missing, extra, duplicate, waived and wrong-tree results');
 }
 
+// Issue 4427: a push to main runs what its own diff needs. No proved diff, or a CI change, runs everything.
+function mainPushes({ pin, pushes, mainA16, mainEnv, runChanges, land }) {
+  const planned = (sha, before, extra = {}) => runChanges({ ...mainEnv, CI_PREPARE: '1', GITHUB_SHA: sha,
+    GITHUB_EVENT_PATH: write('main-push.json', JSON.stringify({ before })), ...extra }).values;
+  const shape = p => [p.run_standing, p.run_game, p.run_a16, p.run_parity, p.run_rules_safety, p.run_godot_prepare, p.game_mode, p.game_shards, p.skip_rows];
+  const slim = (...groups) => skippedExcept(...groups) + ',' + browserRows;
+  const t = 'true', f = 'false';
+  for (const [file, ...want] of [
+    ['docs/notes.md', t, f, f, f, f, f, 'none', '[]', slim('retired_names_lint')],
+    ['tools/pc/runner.ps1', t, f, f, f, f, f, 'none', '[]',
+      slim('PC tool tests', 'PC Windows fixtures', 'ephemeral cleanup', 'GPU slots', 'CI fixtures', 'ship job tests', 'VFX bake tests')],
+    ['godot/audio/cues.json', t, t, f, f, f, t, 'area:4', '[1]', slim('naming lint')],
+    ['godot/ui/battle/hud.gd', t, t, f, f, f, t, 'area:2,6', '[1,2,3,4]', slim('GPU slots', 'naming lint')],
+    ['godot/rules/rules.gd', t, t, f, t, t, t, 'full', allShards, slim('GPU slots', 'ship export tests', 'ship job tests', 'naming lint')],
+    ['tools/ci/plan.js', t, t, t, t, t, t, 'full', allShards, browserRows],
+  ]) {
+    land(pushes[file]);
+    assert.deepEqual(shape(planned(pushes[file], pin)), want, 'main push of ' + file);
+  }
+  // Each sweep lands on an audio push whose own diff would be slim, so only the missing proof can force it full.
+  const audio = pushes['godot/audio/cues.json'];
+  land(audio);
+  assert.equal(planned(audio, pin, { GODOT_CHANGED_AREA_CHECKS: 'full' }).game_shards, allShards, 'the area switch works on main too');
+  const everything = [t, t, t, t, t, t, 'full', allShards, ''];
+  for (const event of ['schedule', 'workflow_dispatch']) {
+    assert.deepEqual(shape(planned(audio, pin, { GITHUB_EVENT_NAME: event })), everything, event);
+  }
+  for (const before of [undefined, 'bad', '0'.repeat(40), 'd'.repeat(40)]) {
+    assert.deepEqual(shape(planned(audio, before)), everything, 'unreadable before: ' + before);
+  }
+  land(pin);
+  assert.deepEqual(shape(planned(pin, mainA16)), everything, 'a push with no changed files');
+  const workflow = prepareTexts().get('main_checks.yml');
+  assert.match(workflow, /^  schedule:\n    - cron: '0 9 \* \* \*'/m);
+  assert.match(workflow, /^  workflow_dispatch:/m);
+  assert.match(workflow, /^  group: main-checks-\$\{\{ github\.event_name == 'schedule' && 'nightly' \|\| 'push' \}\}\n  cancel-in-progress: false/m,
+    'a merge push must not evict a waiting nightly sweep');
+  console.log('PASS main pushes: docs, tool and one-area diffs stay slim; CI edits, nightly, manual, empty and unproved diffs run everything');
+}
+
 async function realGit() {
   const cwd = path.join(tmp, 'candidate');
   const trusted = path.join(tmp, 'trusted-main');
@@ -427,10 +468,23 @@ async function realGit() {
   const mainDocs = commit('README.md', 'main docs edit');
   for (const file of changedPolicy) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
   git('add', '--', ...changedPolicy);
-  commit('godot/rules/core.gd', 'main code edit');
-  commit('tools/recipe/export7.py', 'main-only A16 input edit');
+  const mainRules = commit('godot/rules/core.gd', 'main code edit');
+  const mainA16 = commit('tools/recipe/export7.py', 'main-only A16 input edit');
   for (let i = 3; i < 47; i++) git('commit', '-qm', 'advance main ' + i, '--allow-empty');
   const pin = git('rev-parse', 'HEAD');
+  // Issue 4427: one-file pushes on top of main. The branches let the trusted clone fetch them.
+  const pushOf = (name, contents) => {
+    git('checkout', '-q', '--detach', pin);
+    const sha = commit(name, contents);
+    git('branch', 'push-' + path.posix.basename(name), sha);
+    return sha;
+  };
+  const pushes = Object.fromEntries([
+    ...['docs/notes.md', 'tools/pc/runner.ps1', 'godot/audio/cues.json', 'godot/ui/battle/hud.gd', 'godot/rules/rules.gd']
+      .map(file => [file, pushOf(file, 'pushed to main')]),
+    ['tools/ci/plan.js', pushOf('tools/ci/plan.js', fs.readFileSync(planFile, 'utf8') + '// pushed to main\n')],
+  ]);
+  git('checkout', '-q', 'main');
   git('remote', 'add', 'origin', '.');
   git('clone', '-q', cwd, trusted);
   git('-C', trusted, 'sparse-checkout', 'set', 'tools/ci');
@@ -451,9 +505,12 @@ async function realGit() {
   assert.equal(main.main_sha, mainDocs, 'pin the event SHA even though main already moved');
   assert.equal(main.run_standing, 'true');
   assert.equal(main.run_game, 'false');
-  assert.equal(main.run_a16, 'true', 'A16 runs even on a docs-only main push');
-  assert.equal(main.skip_rows, browserRows);
-  const a16OnlyEnv = { ...env, CI_PREPARE: '1' };
+  assert.equal(main.run_a16, 'false', 'a docs-only main push skips A16');
+  assert.equal(runChanges({ ...env, GITHUB_EVENT_PATH: write('push.json', '{"before":"bad"}') }).values.game_shards, allShards);
+  git('checkout', '-q', '--detach', mainA16);
+  trust(mainA16);
+  const a16OnlyEnv = { ...env, CI_PREPARE: '1', GITHUB_SHA: mainA16,
+    GITHUB_EVENT_PATH: write('push-a16.json', JSON.stringify({ before: mainRules })) };
   const a16Only = runChanges(a16OnlyEnv).values;
   assert.equal(a16Only.run_game, 'false');
   assert.equal(a16Only.game_shards, '[]');
@@ -463,11 +520,12 @@ async function realGit() {
   assert.equal(a16Only.run_prepare, 'true');
   assert.equal(a16Only.run_godot_prepare, 'true', 'A16 alone needs the prepared Godot import');
   assert.equal(a16Only.merged_tree, git('rev-parse', 'HEAD^{tree}'));
-  assert.equal(runChanges({ ...env, GITHUB_EVENT_PATH: write('push.json', '{"before":"bad"}') }).values.game_shards, allShards);
   git('checkout', '-q', '--detach', pin);
   trust(pin);
   assert.equal(runChanges({ ...env, GITHUB_SHA: pin,
     GITHUB_EVENT_PATH: write('push.json', JSON.stringify({ before: mainDocs })) }).values.run_parity, 'true');
+  mainPushes({ pin, pushes, mainA16, mainEnv, runChanges, land: sha => { git('checkout', '-q', '--detach', sha); trust(sha); } });
+  git('checkout', '-q', '--detach', pin);
   const shallow = path.join(tmp, 'shallow');
   git('branch', 'main-docs', mainDocs);
   git('clone', '-q', '--depth=1', '--branch', 'main-docs', pathToFileURL(cwd).href, shallow);
@@ -542,9 +600,9 @@ async function realGit() {
     assert.equal(verify(resultsFor(exact.outputs), branchEnv, pin).at(-1), 'PASS');
     assert.equal(verify(resultsFor(main), env, mainDocs).at(-1), 'PASS', 'planned docs-only main jobs');
     const a16OnlyJobs = { ...resultsFor(a16Only), prepare: { result: 'success' }, 'godot-prepare': { result: 'success' } };
-    assert.equal(verify(a16OnlyJobs, a16OnlyEnv, mainDocs).at(-1), 'PASS', 'prepared A16-only main jobs');
+    assert.equal(verify(a16OnlyJobs, a16OnlyEnv, mainA16).at(-1), 'PASS', 'prepared A16-only main jobs');
     const missingImport = { ...a16Only, run_godot_prepare: 'false' };
-    assert.throws(() => verify({ ...a16OnlyJobs, ...resultsFor(missingImport) }, a16OnlyEnv, mainDocs), /invalid check plan/);
+    assert.throws(() => verify({ ...a16OnlyJobs, ...resultsFor(missingImport) }, a16OnlyEnv, mainA16), /invalid check plan/);
     console.log('PASS A16-only main push: no game shards or rules jobs, but the plan and verdict both require the Godot import');
     assert.throws(() => verify(resultsFor(orphan.outputs), branchEnv, pin), /No open PR was verified/);
     for (const [job, value] of [['standing-checks', 'skipped'], ['godot-parity', 'failure'], ['godot-game', 'skipped'], ['future-job', 'cancelled']]) {
