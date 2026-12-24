@@ -448,6 +448,7 @@ gpu|assets/ships/test/a4_shots.gd|scene:res://assets/ships/test/a4_shots.tscn|--
 gpu|campaign/test/capstone_mastery_shots.gd|-|{out}|campaign screenshots: needs a window
 gpu|render/test/door_check.gd|-|-|issue 1543: the installed C14 (B22_11) launch doors: each tied to its bay, shut at rest, only the launching door opens, no lobe rises past its shut height, smooth, shut after; needs the built ship files (says SKIP on a ship built before the doors)
 gpu|fx/test/death_debris_hull_probe.gd|-|-|issue 3064 done-when: death_debris_hull_check on the built V16_37 and I15_11 (every debris body wears its own hull, generic=0); needs the built ship files
+gpu|fx/test/shield_phase2d_gpu_probe.gd|-|-|issue 4466: the drawn shield cell checks of shield_phase2d_check.gd (each cell keeps its own ID and lets go at one time, four factions, 24 to 3 pixels), which a headless run skips; needs a renderer, no ship files
 gpu|campaign/test/debrief_mock_shots.gd|-|{out}|debrief mock screenshots for issue 92 (still open): needs a window
 gpu|campaign/test/heat_ui_shots.gd|-|{out}|run setup Heat card screenshots: needs a window
 gpu|ui/campaign/test/map_d2_shots.gd|-|{out} 1920x1080|issue 3809: campaign map D2 pictures (normal, fleet hidden, Hunter callout); needs a window (run again with 2560x1377)
