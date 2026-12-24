@@ -1068,6 +1068,86 @@ def atlas_cases(root):
     rings = set(np.ceil(away[(b != P.FLAT).any(axis=2)]).astype(int))
     check('a larger pad whose paint skips a ring is kept', code == 0 and max(rings) == 43 and not {38, 41} & rings
           and run(folder)[0] == run(folder, '--pad', 16)[0] == 0, f'{max(rings)} {text}')
+    before = snapshot(folder)
+    for reach in (37, 38, 40, 41, 48):       # also when the first ring past the pad is one of those it skips
+        code, text = run(folder, '--check-only', '--pad', reach)
+        done, _ = run(folder, '--in-place', '--pad', reach)
+        check(f'and --pad {reach} finds it there', code == done == 0 and snapshot(folder) == before, text)
+    for name, size, tri, spot, reach in (('astra', 64, [(23, 13), (37, 45), (16, 27)], (19, 25), 32),
+                                         ('neon', N, [(42, 44), (45, 81), (17, 24)], (50, 30), 48)):
+        folder = root / f'skip_{name}'
+        folder.mkdir()
+        a = np.full((size, size, 3), P.FLAT, np.uint8)
+        a[spot] = value
+        Image.fromarray(a).save(folder / 'T_normal.png')
+        uv = np.array([tri], float) / size
+        glb(folder / 'T.glb', uv, dict(normal='T_normal.png'), wrap=(P.CLAMP, P.CLAMP))
+        out = root / f'skip_{name}_out'
+        code, text = run(folder, '--out-dir', out, '--pad', reach)
+        b, before = read(out / 'T_normal.png'), snapshot(out)
+        isle = P.coverage({(P.CLAMP, P.CLAMP): uv}, (size, size))[0]
+        at, _, away = P.nearest(isle, isle, reach, (False, False))
+        rings = set(np.ceil(np.sqrt(away[(b != P.FLAT).any(axis=2).ravel()[at]])).astype(int))
+        check(f'a pad of {reach} that skips ring 17 passes the default check, {name}', code == 0 and 17 not in rings and max(rings) > 17
+              and run(out)[0] == run(out, '--in-place')[0] == 0 and snapshot(out) == before, f'{sorted(rings)[-3:]} {text}')
+        # One stray texel in that ring, or one far out, is still found.
+        for stray in (min(at[(away > 16 ** 2) & (away <= 17 ** 2)]), at[np.argmax(away)]):
+            c = b.copy()
+            c.reshape(-1, 3)[stray] = (129, 128, 255)
+            Image.fromarray(c).save(out / 'T_normal.png')
+            check(f'and a stray texel beside it does not, {name}', run(out)[0] == 1)
+    # The same on a JPEG, with the slanted triangle twice.
+    folder = root / 'skip_jpg'
+    folder.mkdir()
+    a = np.full((N, N, 3), P.FLAT, np.uint8)
+    pair = np.array([[(42, 44), (45, 81), (17, 24)], [(92, 44), (95, 81), (67, 24)]], float) / N
+    a[50, 30] = a[50, 80] = value
+    Image.fromarray(a).save(folder / 'T_normal.jpg', quality=100, subsampling=0)
+    glb(folder / 'T.glb', pair, dict(normal='T_normal.jpg'), wrap=(P.CLAMP, P.CLAMP))
+    code, text = run(folder, '--in-place', '--keep-format', '--pad', 48)
+    check('a JPEG pad that skips a ring passes the default check', code == 0 and run(folder)[0] == 0, run(folder)[1])
+
+    # A uniform pad with every third block wrong: 24 off in all channels, or not padded at all. Only a jump in the expected
+    # colour excuses noise, and there is none inside this pad.
+    for name, reach, colour_, third, count_ in (('tilted', 72, (176, 84, 216), 1, 2531), ('tilted', 48, (176, 84, 216), 0, 1289),
+                                        ('tilted', 27, (176, 84, 216), 0, 404), ('flat', 27, P.FLAT, 0, 404)):
+        a = np.full((N, N, 3), P.FLAT, np.uint8)
+        a[far <= reach] = steep
+        spots = ((y // 8 + x // 8) % 3 == third) & (far > 16) & (far <= reach)
+        a[spots] = colour_
+        folder, out = root / f'third_{name}_{reach}', root / f'third_{name}_{reach}_out'
+        folder.mkdir()
+        Image.fromarray(a).save(folder / 'T_normal.jpg', quality=95, subsampling=0)
+        glb(folder / 'T.glb', np.array(quad(16, 16, 32, 32), float) / N, dict(normal='T_normal.jpg'), wrap=(P.CLAMP, P.CLAMP))
+        found, more = run(folder)
+        code, text = run(folder, '--out-dir', out, '--pad', 16)
+        count = (read(out / 'T_normal.png') != P.FLAT).any(axis=2).sum()
+        check(f'a pad of {reach} with a third {name} is no pad', found == 1 and code == 0 and count == 2012 and spots.sum() == count_
+              and run(out)[0] == 0, f'{found} {count} {spots.sum()} {more}')
+    # A band 24 off flat just past the asked pad: beside the pad, but not beside a jump in the expected colour.
+    folder = root / 'thin_band'
+    folder.mkdir()
+    a = np.full((N, N, 3), P.FLAT, np.uint8)
+    a[far <= 24] = (104, 128, 255)
+    a[far <= 16] = steep
+    Image.fromarray(a).save(folder / 'T_normal.jpg', quality=95, subsampling=0)
+    glb(folder / 'T.glb', np.array(quad(16, 16, 32, 32), float) / N, dict(normal='T_normal.jpg'), wrap=(P.CLAMP, P.CLAMP))
+    found, more = run(folder)
+    done, _ = run(folder, '--in-place')
+    count = (read(folder / 'T_normal.png') != P.FLAT).any(axis=2).sum() if (folder / 'T_normal.png').exists() else done
+    check('a tilted band just past the pad is found', found == 1 and 'was not flat' in more and count == 2012, f'{found} {count} {more}')
+    # And a good JPEG pad with sharp detail is still known, so a later run leaves it alone.
+    sharp = np.kron(np.random.default_rng(3).integers((110, 80, 200), (200, 170, 255), (32, 32, 3)), np.ones((4, 4, 1))).astype(np.uint8)
+    for name, pixels in (('plain', np.full((N, N, 3), steep, np.uint8)), ('sharp', sharp)):
+        for reach in (17, 24, 40):
+            folder = root / f'good_{name}_{reach}'
+            maps = paint()
+            maps['normal'] = np.where(inside()[..., None], pixels, 0).astype(np.uint8)
+            ship(folder, maps, files=dict(FILES, normal='T_normal.jpg'))
+            code, text = run(folder, '--in-place', '--keep-format', '--pad', reach)
+            before = snapshot(folder)
+            check(f'a {name} JPEG pad of {reach} is kept', code == 0 and run(folder)[0] == run(folder, '--in-place', '--keep-format')[0] == 0
+                  and snapshot(folder) == before, run(folder)[1])
 
     # Paint over the whole map, with a quarter of it flat in 4 x 4 patches: well inside a pad, flat is not JPEG noise.
     folder = root / 'patches_jpg'
@@ -1265,6 +1345,101 @@ def convert_cases(root):
         spoil(folder, 'T_normal.jpg', (16, 24, 40, 48))
         code, text = run(folder, '--in-place', '--keep-format')
         check(f'{name}: and as a JPEG', code == 0 and run(folder)[0] == 0, text)
+
+
+@contextlib.contextmanager
+def failing(name, when):
+    """os.replace or tempfile.mkstemp that fails when when(number of the call, its arguments) says so"""
+    module = P.os if name == 'replace' else P.tempfile
+    real, calls = getattr(module, name), []
+
+    def call(*args, **more):
+        calls.append(args)
+        if when(len(calls), args):
+            raise PermissionError(13, f'planted failure {len(calls)}')
+        return real(*args, **more)
+
+    setattr(module, name, call)
+    try:
+        yield calls
+    finally:
+        setattr(module, name, real)
+
+
+def write_cases(root):
+    # A ship is written whole or not at all: every file operation is made to fail once, in both ways of writing.
+    files = dict(FILES, base='maps/T_base.jpg')
+
+    def made(folder):
+        (folder / 'maps').mkdir(parents=True)
+        for role, name in files.items():
+            Image.fromarray(paint()[role]).save(folder / name)
+        glb(folder / 'T.glb', triangles(), files)
+        return folder, snapshot(folder)
+
+    for mode in ('--in-place', '--out-dir', '--out-dir empty'):
+        folder, before = made(root / f'late_{mode.replace(" ", "_")}')
+        out = root / 'late_out' / mode[2:].replace(' ', '_') / 'deep'
+        if 'empty' in mode:
+            out.mkdir(parents=True)
+        flags = ('--in-place',) if mode == '--in-place' else ('--out-dir', out)
+        for name in ('mkstemp', 'replace'):
+            clean, n = [], 0
+            while n < 40:
+                n += 1
+                with failing(name, lambda i, args: i == n) as calls:
+                    code, text = run(folder, *flags)
+                if len(calls) < n:      # there was no such call: the ship is written
+                    break
+                clean.append(code == 2 and 'planted' in text and snapshot(folder) == before and (
+                    mode == '--in-place' or (out.is_dir() and not any(out.iterdir()) if 'empty' in mode else not out.parent.exists())))
+            check(f'{mode}: a failure at any {name} leaves everything as it was', len(clean) >= 5 and all(clean) and code == 0, f'{clean} {text}')
+            check(f'{mode}: and the run after it works', run(folder if mode == '--in-place' else out)[0] == 0
+                  and not [p for p in (*folder.rglob('*'), *out.rglob('*')) if p.is_file() and not p.suffix])
+            if mode == '--in-place':
+                shutil.rmtree(folder)
+                made(folder)
+            else:
+                shutil.rmtree(out if 'empty' in mode else out.parent)
+                if 'empty' in mode:
+                    out.mkdir()
+
+    # A write protected or open glb is the last file of a ship: the maps before it must not have changed.
+    folder, before = made(root / 'protected')
+    for name in ('T.glb', FILES['orm']):
+        (folder / name).chmod(0o444)
+        code, text = run(folder, '--in-place')
+        check(f'a write protected {name} stops the ship before anything is written', code == 2 and 'write protected' in text
+              and snapshot(folder) == before, text)
+        code, text = run(folder, '--out-dir', root / f'protected_{name}')
+        check(f'but not a copy ({name})', code == 0 and snapshot(folder) == before and run(root / f'protected_{name}')[0] == 0, text)
+        (folder / name).chmod(0o666)
+    if os.name == 'nt':
+        with open(folder / 'T.glb', 'rb'):       # Windows does not let an open file be moved
+            code, text = run(folder, '--in-place')
+        check('a glb open elsewhere leaves the maps as they were', code == 2 and snapshot(folder) == before, text)
+    check('and once it is free the same run works', run(folder, '--in-place')[0] == run(folder)[0] == 0)
+    # When even putting back fails, the originals stay on disk and are named.
+    folder, before = made(root / 'stuck')
+    with failing('replace', lambda i, args: i >= 6):
+        code, text = run(folder, '--in-place')
+    kept = {p.name: p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+    check('an original that cannot be put back is kept and named', code == 2 and 'could not be put back' in text
+          and all(data in kept.values() for data in before.values()) and all(
+              name in text for name, data in kept.items() if '.' not in name and data in before.values()), text)
+
+    # In a fleet the ships share the output folder, but not each other's failures.
+    for code in 'ABCDEF':
+        made(root / 'dock' / code)
+    before = snapshot(root / 'dock')
+    for bad_ships in ('B', 'ABCDEF'):
+        out = root / f'dock_{bad_ships}' / 'out'
+        with failing('replace', lambda i, args: Path(args[1]).name == 'T.glb' and Path(args[1]).parent.name in bad_ships):
+            code, text = run('--fleet', root / 'dock', '--out-dir', out, '--jobs', 4)
+        there = sorted(p.name for p in out.iterdir()) if out.exists() else []
+        check(f'a fleet leaves nothing of the ships that failed: {bad_ships}', code == 1 and there == sorted(set('ABCDEF') - set(bad_ships))
+              and out.exists() == bool(there)
+              and snapshot(root / 'dock') == before and (not there or run('--fleet', out)[0] == 0), f'{there} {text}')
 
 
 def broken_cases(root):
@@ -1508,8 +1683,27 @@ def broken_cases(root):
         check('a --json name that cannot be written is refused first', code == 2 and not (root / 'report_out').exists()
               and snapshot(root / 'report_ship') == before, text)
     case('no UVs', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, strip_uv=True)), want=0)
+    for value in (np.nan, np.inf):
+        spoilt = triangles().copy()
+        spoilt[0, 0, 0] = value
+        case(f'one UV that is {value}', spoil(lambda f: glb(f / 'T.glb', spoilt, FILES)), flags=('--in-place',))
+    short = np.arange(20, dtype='<u2')
+    case('20 corners, no whole number of triangles', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, index=short)), flags=('--in-place',))
+    for mode in (5, 6):
+        case(f'2 corners in mode {mode}', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, index=short[:2], extra=dict(meshes=[dict(
+            primitives=[dict(attributes=dict(TEXCOORD_0=0), indices=1, material=0, mode=mode)])]))), flags=('--in-place',))
+    one = dict(attributes=dict(TEXCOORD_0=0), indices=1, material=0)
+    for name, more in (('attributes in a list', dict(primitives=[one, dict(one, attributes=['POSITION'])])),
+                       ('attributes in a word', dict(primitives=[one, dict(one, attributes='POSITION')])),
+                       ('no attributes', dict(primitives=[one, dict(indices=1, material=0)])), ('primitives in an object', dict(primitives={})),
+                       ('primitives in a word', dict(primitives='')), ('primitives that are null', dict(primitives=None)),
+                       ('no primitives', {}), ('a primitive that is a number', dict(primitives=[one, 1]))):
+        case(name, spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, extra=dict(meshes=[dict(primitives=[one]), more]))), flags=('--in-place',))
+    for value in (False, 0, [], '', None):
+        case(f'a spare image with the uri {value!r}'.replace("'", ''), spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, extra=dict(
+            images=[*(dict(uri=u) for u in FILES.values()), dict(uri=value)]))), flags=('--in-place',))
     case('UVs over far too many tiles', spoil(lambda f: glb(f / 'T.glb', triangles() * 1e6, FILES)))
-    case('UVs that are not numbers', spoil(lambda f: glb(f / 'T.glb', triangles() * np.nan, FILES)), want=0)
+    case('UVs that are not numbers', spoil(lambda f: glb(f / 'T.glb', triangles() * np.nan, FILES)))
     case('out-dir inside the ship', ship, flags=('--out-dir', root / 'out-dir_inside_the_ship' / 'ship' / 'x'))
 
 
@@ -1559,7 +1753,8 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         for cases in (core_cases, rim_cases, format_cases, binding_cases, wrap_cases, review_cases, shared_cases, output_cases,
-                      reach_cases, link_cases, atlas_cases, turned_cases, convert_cases, broken_cases, fleet_cases):
+                      reach_cases, link_cases, atlas_cases, turned_cases, convert_cases, write_cases, broken_cases,
+                      fleet_cases):
             (root / cases.__name__).mkdir()     # apart, as a ship is also checked against the ships beside it
             cases(root / cases.__name__)
     check('the temporary folder is gone', not root.exists())

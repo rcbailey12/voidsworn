@@ -36,6 +36,7 @@ import os
 from pathlib import Path
 import struct
 import sys
+import tempfile
 from urllib.parse import quote, unquote
 
 import numpy as np
@@ -50,7 +51,8 @@ PAD = 16
 RING, BAND = 2, 16      # report texels up to 2 from an island, then up to 16 (surface_gate.py uses the same bands)
 BLACK = 1               # a pure black texel, as bake_margin_check.py counts it
 JPEG_BLACK = 8          # JPEG noise lifts unbaked black this far
-JPEG_RING = 32          # and an edge inside one of its 8 x 8 blocks disturbs the rest of that block this far
+JPEG_RING = 32          # and an edge inside one of its 8 x 8 blocks disturbs the rest of that block this far,
+JPEG_NEAR = 16          # though more than one texel from the edge only this far (measured on this tool's own JPEGs: 21 at most)
 SLIVER = .5             # texels: a thinner UV triangle is a sliver (bake_margin_check.py)
 EPS = 1e-3              # texels: float32 UV rounding at 4096
 MIP = 8                 # mip 3 averages 8 x 8 texels
@@ -150,9 +152,11 @@ def corners(g, blob, prim, count):
     index = accessor(g, blob, prim['indices'], index=True)[:, 0].astype(np.int64) if 'indices' in prim else np.arange(count)
     if index.size and (index.min() < 0 or index.max() >= count):
         raise PadError('a triangle names a vertex that is not there')
+    if len(index) % 3 if mode == 4 else len(index) < 3:
+        raise PadError(f'a primitive has {len(index)} corners, which is no whole number of triangles')
     if mode == 4:
-        return index[:len(index) // 3 * 3].reshape(-1, 3)
-    first = index[:-2] if mode == 5 else np.full(max(0, len(index) - 2), index[0] if len(index) else 0)
+        return index.reshape(-1, 3)
+    first = index[:-2] if mode == 5 else np.full(len(index) - 2, index[0])
     return np.stack([first, index[1:-1], index[2:]], axis=1)
 
 
@@ -233,8 +237,14 @@ def read_ship(folder):
             check_buffer(path, g, blob)
             docs.append((path, g, blob))
             prims = {}
+            for image in g.get('images', []):
+                if 'uri' in image and not (isinstance(image['uri'], str) and image['uri']):
+                    raise ValueError('an image has a "uri" that is no text')
             for m, mesh in enumerate(g.get('meshes', [])):
+                check_lists(mesh, 'primitives')
                 for p, prim in enumerate(mesh['primitives']):
+                    if not isinstance(prim['attributes'], dict):
+                        raise ValueError(f'the attributes of mesh {m} are not an object')
                     if 'material' in prim:
                         item(g, 'materials', prim['material'])
                     if whole(prim.get('mode', 4)) > 6:
@@ -297,8 +307,8 @@ def map_users(folders):
 
 
 def uv_triangles(docs, uses):
-    """({wrap modes: every UV triangle that uses a map that way}, how many had broken UVs)"""
-    out, broken = {}, 0
+    """{wrap modes: every UV triangle that uses a map that way}"""
+    out = {}
     for n, m, p, (uv_set, offset, turn, scale, wrap) in sorted(uses):
         _, g, blob = docs[n]
         prim = g['meshes'][m]['primitives'][p]
@@ -306,16 +316,16 @@ def uv_triangles(docs, uses):
         if name not in prim['attributes']:
             continue
         uv = accessor(g, blob, prim['attributes'][name]).astype(np.float64)
-        u, v = uv[:, 0] * scale[0], uv[:, 1] * scale[1]
         c, s = np.cos(turn), np.sin(turn)
         # As the extension's GLSL sample and paint_lint.py rgb_at. Its worked example turns the other way.
-        uv = np.stack([c * u - s * v + offset[0], s * u + c * v + offset[1]], axis=1)
+        with np.errstate(invalid='ignore', over='ignore'):      # judged just below
+            u, v = uv[:, 0] * scale[0], uv[:, 1] * scale[1]
+            uv = np.stack([c * u - s * v + offset[0], s * u + c * v + offset[1]], axis=1)
         tri = uv[corners(g, blob, prim, len(uv))]
-        good = np.isfinite(tri).all(axis=(1, 2))
-        broken += int((~good).sum())
-        if good.any():
-            out.setdefault(wrap, []).append(tri[good])
-    return {wrap: np.concatenate(parts) for wrap, parts in out.items()}, broken
+        if not np.isfinite(tri).all():      # what it covers is not known, so nothing can be said to lie outside the islands
+            raise PadError(f'{name} of mesh {m} has UVs that are not finite numbers')
+        out.setdefault(wrap, []).append(tri)
+    return {wrap: np.concatenate(parts) for wrap, parts in out.items()}
 
 
 # ---------- coverage ----------
@@ -592,49 +602,65 @@ def stray(pixels, fmt, far, repeats):
     off = peak(np.abs(colour(pixels).astype(np.int16) - np.array(FLAT, np.int16)))
     if fmt != 'JPEG':
         return far & (off > 0)
-    return far & (off > np.where(grow(~far, 8), JPEG_RING, JPEG_BLACK))
+    return far & (off > tolerance(np.where(far[..., None], np.array(FLAT, np.int16), colour(pixels).astype(np.int16))))
+
+
+def tolerance(expected):
+    """how far each texel of a JPEG may be from the expected colour: more only beside a jump in that colour itself"""
+    jump = np.zeros(expected.shape[:2], bool)
+    for mark, a in ((jump, expected), (jump.T, expected.swapaxes(0, 1))):
+        step = peak(np.abs(a[1:] - a[:-1])) > JPEG_BLACK
+        mark[1:] |= step
+        mark[:-1] |= step
+    beside = grow(jump, 1)
+    return np.where(beside, JPEG_RING, np.where(grow(beside, 7), JPEG_NEAR, JPEG_BLACK))
 
 
 def deeper(pixels, fmt, holes, far, seed, island, reach, loop):
     """the (texels, sources) of an earlier run with a larger pad, or None: island paint in every texel out to one distance
-    from the islands, and flat beyond it. holes: black texels to be filled, which are no evidence of a pad. The pad ends at
-    the first ring that holds more of anything else than paint, or a few specks would pass for a wide pad"""
+    from the islands, and flat beyond it. holes: black texels to be filled, which are no evidence of a pad"""
     lossy = fmt == 'JPEG'
-    limit, spare = (JPEG_BLACK, UNPADDED_MAX / 100 * far.sum()) if lossy else (0, 0)
-    texels = colour(pixels).reshape(-1, 3)
+    limit, loose, spare = (JPEG_BLACK, JPEG_RING, UNPADDED_MAX / 100 * far.sum()) if lossy else (0, 0, 0)
+    texels = colour(pixels).reshape(-1, 3).astype(np.int16)
     flat = np.array(FLAT, np.int16)
-    for further in (reach + 1, 2 * max(seed.shape)):       # the first ring rules most maps out at once
-        at, source, distance = fill = paint_for(nearest(island, island, further, loop), seed, island, further, loop)
-        pick = far.ravel()[at]
-        at, source, distance = at[pick], source[pick], distance[pick]
-        hole = holes.ravel()[at]
-        want, here = texels[source].astype(np.int16), texels[at].astype(np.int16)
-        want[peak(want) <= JPEG_BLACK] = flat
-        from_paint, from_flat = peak(np.abs(here - want)), peak(np.abs(here - flat))
-        paint = (from_paint <= limit) & (from_flat > limit) & ~hole
-        gap = ~paint & ((peak(np.abs(want - flat)) > limit) | (from_flat > limit))       # flat where flat belongs is neither
+    first = reach + 1
+    for further in (first, 2 * max(seed.shape)):       # the first ring rules most maps out at once
+        every, origin, away = paint_for(nearest(island, island, further, loop), seed, island, further, loop)
+        value = texels[origin]
+        value[peak(value) <= JPEG_BLACK] = flat
+        pick = far.ravel()[every]
+        at, want, distance, hole = every[pick], value[pick], away[pick], holes.ravel()[every[pick]]
+        from_paint, from_flat = peak(np.abs(texels[at] - want)), peak(np.abs(texels[at] - flat))
+        # Where does the pad end? At the ring before the first that holds more of anything else than paint, or a few specks
+        # would pass for a wide pad. Flat where flat belongs is neither: the paint of a slanted edge may skip a ring.
+        strong = peak(np.abs(want - flat)) > limit
+        paint = (from_paint <= loose) & (from_paint < from_flat) & (from_flat > limit) & ~hole
+        gap = ~paint & (strong | (from_flat > limit))
         ring = np.ceil(np.sqrt(distance)).astype(np.int64)
-        gaps, paints = (np.bincount(ring[some], minlength=1 + ring.max(initial=0)) for some in (gap, paint))
+        gaps, paints, sure = (np.bincount(ring[some], minlength=further + 2) for some in (gap, paint, paint & strong))
         lost = gaps > paints
-        if lossy:       # paint too faint to tell from flat proves nothing: a ring without any other paint ends the pad too
-            lost |= (paints == 0) & (np.arange(len(paints)) > reach)
-        if lost.any():
-            paint &= ring < lost.argmax()
-        if not paint.any():
+        lost[-1] = True
+        sure[lost.argmax():] = 0
+        # Paint too faint to tell from flat is no proof further out than the first ring without any.
+        lost[first:] |= paints[first:] == 0
+        paints[lost.argmax():] = 0
+        edge = max(np.flatnonzero(paints + sure), default=0)
+        if further == first and not gaps[first] and not paints[first]:
+            continue        # that ring is flat as it should be, so it tells nothing yet
+        if not edge:
             return None
-        edge = distance[paint].max()
-        good = np.where(distance <= edge, from_paint, from_flat) <= limit
-        if lossy:       # an edge disturbs its own 8 x 8 block, so only beside texels that are that paint. Flat may stand in
-            # for paint only where the pad ends, as far as one block reaches
-            ends = np.sqrt(distance) > np.sqrt(edge) - 8 * 2 ** .5
-            near = np.zeros(seed.size, bool)
-            near[at[paint]] = True
-            good |= grow(near.reshape(seed.shape), 8, loop).ravel()[at] & (
-                np.where(ends, np.minimum(from_paint, from_flat), from_paint) <= JPEG_RING)
-        if (~good & ~hole).sum() > spare:
-            return None
-    inner = fill[2] <= edge
-    return fill[0][inner], fill[1][inner]
+    # And is all of it that paint, and all beyond it flat?
+    inner = away <= edge ** 2
+    expected = np.tile(flat, (seed.size, 1))
+    expected[island.ravel()] = texels[island.ravel()]
+    expected[every[inner]] = value[inner]
+    allowed = np.zeros(seed.size, np.int64)
+    if lossy:
+        allowed = tolerance(expected.reshape(*seed.shape, 3)).ravel()
+        # The save disturbed a rim texel on such a jump as well, after the pad had copied it: one step more for its copies.
+        allowed[every[inner]] += JPEG_BLACK * (allowed[origin[inner]] == JPEG_RING)
+    wrong = far & ~holes & (peak(np.abs(texels - expected)) > allowed).reshape(seed.shape)
+    return None if wrong.sum() > spare else (every[inner], origin[inner])
 
 
 def padded(pixels, role, level, island, at, source, repeats=False):
@@ -734,11 +760,17 @@ def encode(pixels, fmt, icc):
     return out.getvalue()
 
 
+def saved(pixels, fmt, icc):
+    """the bytes of a map's new file, and the texels a reader gets back from them"""
+    data = encode(pixels, fmt, icc)
+    with Image.open(io.BytesIO(data)) as im:
+        return data, np.asarray(im).reshape(pixels.shape)
+
+
 def pad_atlas(group, docs, opt, write):
     """the report rows of the maps that share one set of UV triangles and one size, with the new files' bytes"""
     shape = group[0]['pixels'].shape[:2]
-    parts, broken = uv_triangles(docs, group[0]['uses'])
-    notes = [f'{broken} triangles with broken UVs left out'] if broken else []
+    parts, notes = uv_triangles(docs, group[0]['uses']), []
     if any(turn for *_, (_, _, turn, _, _) in group[0]['uses']):
         notes.append('its UVs are rotated by KHR_texture_transform, which the Godot importer ignores')
     loop = tuple(any(wrap[axis] == REPEAT for wrap in parts) for axis in (1, 0))       # rows, columns
@@ -826,18 +858,21 @@ def pad_atlas(group, docs, opt, write):
         if np.array_equal(m['pixels'], m['new']):
             continue
         fmt = m['format'] if opt.keep_format else 'PNG'
-        data = encode(m['new'], fmt, m['icc'])
-        with Image.open(io.BytesIO(data)) as im:       # check and measure what will really be stored
-            stored = np.asarray(im).reshape(m['pixels'].shape)
+        data, stored = saved(m['new'], fmt, m['icc'])       # check and measure what will really be stored
+        if m['role'] == 'normal':
+            pct, larger = background(m, stored, fmt, np.zeros(shape, bool))
+            if fmt == 'JPEG' and pct > UNPADDED_MAX and not larger and not repeats:
+                # A pad saved this often is too worn to be recognised by the next check: keep the asked one alone.
+                colour(m['new'])[stray(m['new'], 'PNG', m['far'], repeats)] = FLAT
+                data, stored = saved(m['new'], fmt, m['icc'])
+                pct, larger = background(m, stored, fmt, np.zeros(shape, bool))
+            row['after']['far_not_flat_pct'] = 0. if larger else pct
         changed = int((peak(m['pixels'] != stored) & island).sum())
         if changed and fmt != 'JPEG':
             raise PadError(f'{m["name"]}: {changed} island texels would change; nothing written')
         level = JPEG_BLACK if fmt == 'JPEG' or m['role'] == 'normal' else BLACK
         row['island_texels_changed'] = changed
         row['after'].update(measure(stored, m['role'], level, m['seed'], m['fill'], m['truth'], reach))
-        if m['role'] == 'normal':
-            pct, larger = background(m, stored, fmt, np.zeros(shape, bool))
-            row['after']['far_not_flat_pct'] = 0. if larger else pct
         files[m['key']] = (data, fmt)
     return rows, files
 
@@ -867,8 +902,63 @@ def relinked(path, moved):
     return struct.pack('<4sIII4s', b'glTF', 2, 20 + len(data) + len(rest), len(data), b'JSON') + data + rest
 
 
+def write_all(plan):
+    """write every {target: its bytes, or the file to copy}, or leave the disk as it was. All of it is written beside the
+    targets first. Then each old file is moved aside and the new one put in its place, and all of that is undone when any
+    step fails"""
+    for target in plan:
+        if target.exists() and not (target.is_file() and os.access(target, os.W_OK)):
+            raise PadError(f'{target.name} is write protected, or not a file; nothing written')
+    folders, spare, staged, done = [], [], {}, []
+
+    def beside(target, data=b''):
+        handle, name = tempfile.mkstemp(dir=target.parent)
+        spare.append(Path(name))
+        with open(handle, 'wb') as f:
+            f.write(data)
+        return spare[-1]
+
+    try:
+        for target, data in plan.items():
+            for folder in [p for p in (target.parent, *target.parent.parents) if not p.exists()][::-1]:
+                folder.mkdir()
+                folders.append(folder)
+            staged[target] = beside(target, data if isinstance(data, bytes) else data.read_bytes())
+        for target, new in staged.items():
+            old = None
+            if target.exists():
+                old = beside(target)
+                os.replace(target, old)
+                spare.remove(old)       # it holds the original now
+                done.append((target, old))
+            os.replace(new, target)
+            if not old:
+                done.append((target, None))
+    except BaseException as e:
+        lost = []
+        for target, old in reversed(done):
+            try:
+                os.replace(old, target) if old else target.unlink()
+            except OSError:
+                lost.append(f'{target.name} (the original is {old.name})' if old else target.name)
+        remove(spare, folders)
+        if lost:
+            raise PadError(f'{type(e).__name__}: {e}; these could not be put back: {", ".join(lost)}') from e
+        raise
+    remove([old for _, old in done if old], [])
+
+
+def remove(files, folders):
+    """temporary files, then the folders made for them; one that stays behind does no harm"""
+    for act, path in [(Path.unlink, p) for p in files] + [(Path.rmdir, p) for p in folders[::-1]]:
+        try:
+            act(path)
+        except OSError:
+            pass
+
+
 def save_ship(folder, out, found, docs, links, files):
-    """write the padded maps, then the relinked glbs, each through a temporary file; returns the names written"""
+    """write the padded maps and the relinked glbs, all of them or none; returns the names written"""
     renames, plan = {}, {}
     for key, (data, fmt) in files.items():
         target = key.with_suffix('.png') if fmt == 'PNG' and key.suffix.lower() != '.png' else key
@@ -893,11 +983,7 @@ def save_ship(folder, out, found, docs, links, files):
         plan.update((key, None) for key in found
                     if key not in files and not isinstance(key, str) and key.is_relative_to(folder))
     plan.update((path, data) for path, data in glbs.items() if data or out != folder)
-    for source, data in plan.items():
-        target = out / source.relative_to(folder)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with atomic_output(target) as f:
-            f.write(source.read_bytes() if data is None else data)
+    write_all({out / source.relative_to(folder): source if data is None else data for source, data in plan.items()})
     return [t.relative_to(folder).as_posix() for t in plan], [f'{k.name} is no longer used' for k in renames if out == folder]
 
 
@@ -1039,10 +1125,14 @@ def fleet(root, opt):
             return dict(ship=folder.name, status='error', error=f'{type(e).__name__}: {e}', maps=[], notes=[])
         return dict(pad_ship(folder, opt, users, opt.out_dir / folder.name if opt.out_dir else None), ship=folder.name)
 
+    new = opt.out_dir and not opt.out_dir.exists()
+    if new:     # one ship must not make or remove the folder that the others write into
+        opt.out_dir.mkdir(parents=True)
     with ThreadPoolExecutor(opt.jobs) as pool:
         ships = list(pool.map(one, folders))
     if opt.out_dir:
         copy_shared(root.resolve(), opt.out_dir, [s for s in ships if s['status'] != 'error'])
+        remove([], [opt.out_dir] if new else [])        # it stays unless it is empty
     return ships
 
 
