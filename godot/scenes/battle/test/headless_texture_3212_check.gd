@@ -12,6 +12,8 @@ const Board := preload("res://render/board.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const SV := preload("res://render/ship_view.gd")
+const HT := preload("res://render/hull_table.gd")
 const STUB := "res://render/test/fixtures/beacon/beacon_stub.tscn"
 
 
@@ -65,6 +67,48 @@ func _drain_a4p() -> void:
 		if ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 			ResourceLoader.load_threaded_get(p)
 	A4P._pending.clear()
+
+
+# 6. Issue 4486: a sliced headless battle reads its ArrayMesh hulls on the main thread, never on a loader thread.
+func _sliced_hulls() -> void:
+	var api := API.new()
+	api.load_rules()
+	api.new_battle_scenario({"seed": 4486, "sector": 1, "admiral": "vex", "fleet": ["penitent", "warden"],
+		"fac": "hullbreakers", "obj": "rout", "shape": "open", "map": "belt", "dep": "line", "kind": "battle", "undo": true}, 4486)
+	var hull := MeshInstance3D.new()
+	hull.mesh = _make_mesh()
+	var scene := PackedScene.new()
+	scene.pack(hull)
+	hull.free()
+	var old_man = SV._manifest
+	var ships := {}
+	for u: Dictionary in api.view()["units"]:
+		var code: String = HT.template_code(str(u["fac"]), str(u["cls"]), str(u.get("tpl", "")), {})
+		if code != "" and not ships.has(code):
+			var path := OS.get_temp_dir().path_join("vs_4486_%d_%s.scn" % [OS.get_process_id(), code])
+			ResourceSaver.save(scene, path)
+			ships[code] = {"res": path}
+	SV._manifest = {"ships": ships}
+	var b := BattleScene.instantiate() as Node3D
+	b.external = true
+	b.args.merge({"sliced-load": true, "noworld": true, "nofx": true, "no-tips": true}, true)
+	root.add_child(b)
+	b._begin(api)
+	_check(ships.size() >= 2 and SV._prefetched_loads.is_empty() and SV._queued_loads.is_empty() and not b._preload.values().has(null),
+		"headless sliced battle keeps %d ArrayMesh hulls off loader threads (loading=%d, queued=%d)" % [
+			ships.size(), SV._prefetched_loads.size(), SV._queued_loads.size()])
+	while b.warming and b.errors.is_empty():
+		await process_frame
+	_check(b.errors.is_empty() and b.views.size() == api.view()["units"].size(),
+		"the sliced battle still builds every ship (%d views, errors=%s)" % [b.views.size(), str(b.errors)])
+	b.stop_build()
+	b.queue_free()
+	await process_frame
+	await process_frame
+	SV.drain_build()
+	SV._manifest = old_man
+	for row: Dictionary in ships.values():
+		DirAccess.remove_absolute(row["res"])
 
 
 func _run() -> void:
@@ -175,6 +219,8 @@ func _run() -> void:
 	fx_live.queue_free()
 	holder2.queue_free()
 	await process_frame
+
+	await _sliced_hulls()
 
 	FX.drain_retired()
 	OS.remove_logger(watch)
