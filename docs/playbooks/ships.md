@@ -139,7 +139,8 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    flap or slab); the forward one swells only under its knot, and the knot's land follows that ribbon alone, inset in it.
    Shade every thick pearl ribbon from its own surface (issue 2964 run 10): its side walls are split off by sharp
    edges and its face takes relaxed grid normals (`kits/ithar/hull.py` relax_ribbon_normals), because under the battle
-   key (7.5 degrees up, almost no ambient) a normal bent by a wall or a folded quad turns black. The Glasswright stack
+   key (14 degrees up (R596, raised from 7.5 degrees), almost no ambient) a normal bent by a wall or a
+   folded quad turns black. The Glasswright stack
    packs islands with a 12 texel pad and floors the baked occlusion at 0.4 (`AO_FLOOR`); bake_margin_check.py --pad 8 passes.
    Bank every upward pearl crown toward the ship's up in its shading normals (issue 2964 run 11, `hull.crown_normals`):
    tilts under 22 degrees keep 0.15 of their angle, fading back to the surface by 72, so the crown stays lit from any
@@ -759,6 +760,13 @@ runs on paint (issue 2569) moved the camera 170 picture by under 1 percent, the 
 and recesses fall into real shadow, so the read moves with the light. The hull surfaces Ryan picked on Dec 3 (issue 2851) then give each faction its own
 surface detail for that light to catch (Sunward raised strakes; Eclipse and Meridian stay smooth or flush with cut seams). Paint stays a gentle support and never paints bands (R523). The lighting pass is judged on real
 battle shots, before and after, at cameras 170 and 26, on ships and effects together, since it changes both.
+
+**The V2 battle key stands 14 degrees up (R596, Ryan, Dec 24 2026).** Pick M-3A-LOCK, from the 7.5 against 14 degree
+key-light deck test on V18_51 and I8_37 (issues 4366, 4404, 4418). `V2_KEY_DIR` in render/look.gd keeps the R545 bearing
+and rises from 7.5 degrees above the board plane, so the 7.5 degree grazing angle is superseded. A low sun (the dead star's
+disc, the sky's Hollow Sun) is lifted to the same 14 degrees. `VS_KEY_ELEV=7.5` tips the key back for a comparison capture
+only; unset, blank or no number uses the locked key. Pick M2-ROLLOUT, the same day: the Track M2 full-fleet rollout of the
+M1-6b hull surface to the remaining 41 ships is approved, and starts after Export 7 is staged.
 
 **One rebake per faction carries every exterior fix (R511, Ryan, Dec 1 2026).** Fixes that change installed ships (fit check
 fixes such as issue 2460's struts, the damage foundation, the contrast pick and the per-detail kit) are not rebaked one by
