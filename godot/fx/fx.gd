@@ -5850,13 +5850,14 @@ func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:
 	pend("death", t0)
 	_core_at.erase(id)
 	_core_pts.erase(id)
-	# A burnt-out hulk or a small hull has no staged core; a big Chorus rupture has one (issue 1238: its kill beat comes
-	# just after the skin bursts, with no fireball).
-	if s.death_big and s.has_meta("death_timeline"):
+	# A burnt-out hulk and a wing have no timeline, so no staged core; a big Chorus rupture has one (issue 1238: its kill beat
+	# comes just after the skin bursts, with no fireball). PT9 note 001 (issue 4471): a small hull counts as pending until it
+	# breaks as well, so the kill camera waits for that. Only a big hull slows time (R73).
+	if s.has_meta("death_timeline"):
 		var tl = s.get_meta("death_timeline")
 		_core_at[id] = float(s.get_meta("death_start")) + float(tl.cut) + float(tl.core_delay)
 		s.death_core_pending = true
-		s.slow_core = kill_slowmo
+		s.slow_core = kill_slowmo and s.death_big
 	return r
 
 

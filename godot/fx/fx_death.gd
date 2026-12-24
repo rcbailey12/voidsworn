@@ -102,7 +102,12 @@ class DeathTimeline:
 	func _init(big: bool, cut_count: int, tier_name := "", cause := "blast", organic := false, split_on_core := false) -> void:
 		tier = tier_name
 		cuts = cut_count if big else 1
-		if not big:
+		if organic and not big:
+			# A small Chorus hull: a short swell, then the skin gives (issue 4471: on a timeline so the kill camera can wait for it).
+			cut = 0.35
+			end = 0.95
+			cool = 6.0
+		elif not big:
 			# Issue 4382 (Playtest 8 note 038): at 0.72 s the hull popped before the hit had read. The vent still starts on
 			# the killing frame, then one or two small pops walk the plating (_small_chain) before the break.
 			vent = 0.0
@@ -5401,18 +5406,13 @@ static func _death_inner(fx, s, cause: String) -> float:
 				_rupture_miss(fx)
 		if "_vel" in s.root: s.set_meta("death_velocity", s.root.get("_vel"))
 		_prepare_death_cut(fx, s, "rupture")
-		if not s.death_big:
-			s.set_meta("death_split", T + 0.35)
-			fx.later(T + 0.35, func l_break_up() -> void: _break_up_when_ready(fx, s, "rupture", s.fac.damage_glow, T + 2.85))
-			BEATS.cause_cues(fx, s, cause, T, 0.35)   # issue 1586: a ram or the star's pull still shows on the rupture
-			return 0.95
 		# Issue 1238 (F5.1): a Chorus cruiser, capital or Bio-Titan swells and bleeds spores for its class's length before
 		# the skin gives, so it no longer pops like a drone; its timeline also gives it the kill slow-motion beat (fx.death).
-		var otl := DeathTimeline.new(true, 1, s.death_tier, "rupture", true)
+		var otl := DeathTimeline.new(s.death_big, 1, s.death_tier, "rupture", true)
 		s.set_meta("death_timeline", otl)
 		s.set_meta("death_split", T + otl.cut)
 		fx.later(T + otl.cut, func l_break_up() -> void: _break_up_when_ready(fx, s, "rupture", s.fac.damage_glow, T + otl.cut + 2.5))
-		BEATS.cause_cues(fx, s, cause, T, otl.cut)
+		BEATS.cause_cues(fx, s, cause, T, otl.cut)   # issue 1586: a ram or the star's pull still shows on the rupture
 		return otl.end
 	# Explicit burn-outs retain their cold hulk. Ordinary kills always break up.
 	var hulk := cause == "dark" or cause == "hulk"
@@ -8296,8 +8296,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if not wet.is_empty():
 			_rupture_break(fx, s, wet, xf, inherited, rupture_faces)
 		# Issue 1238: a big Chorus rupture is its kill beat. No fireball: the beat (and the death sound's low end) lands
-		# just after the skin bursts.
-		if s.death_big and s.has_meta("death_timeline"):
+		# just after the skin bursts. A small one has no beat, and is done as it bursts.
+		if s.has_meta("death_timeline"):
 			fx.later(T + (s.get_meta("death_timeline") as DeathTimeline).core_delay, func l_rupture_beat() -> void:
 				fx.resolve_death_core(s, fx.ships.get(s.id) == s))
 		return
