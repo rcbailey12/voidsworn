@@ -25,8 +25,8 @@ committed Godot tables. Re-exporting tables is an explicit prerequisite of a
 data change, handled by the existing parity and freshness checks.
 
 Every invocation creates a fresh `rules-safety-*` directory under the system
-temporary folder and prints its location. It keeps partitions, both sets of
-records, worker logs and `summary.json` there. Nothing is deleted or written
+temporary folder and prints its location. It keeps partitions, the records of
+each arm it ran, worker logs and `summary.json` there. Nothing is deleted or written
 into the checkout or the player's save folder. Each process has its own
 `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `APPDATA` and `LOCALAPPDATA`.
 
@@ -37,7 +37,9 @@ Diagnostic options (both checks run with no options):
 --workers <positive integer>  --timeout <worker seconds, default 600>
 --out <temporary output parent>
 --cache-only                 --numbers-only
---scenarios <scenario JSON, diagnostic subsets only>
+--both-arms                  run cache on and cache off, compare them with each other
+--sweep <count> <seed>       both arms on generated battles, replaces --scenarios
+--scenarios <scenario JSON, diagnostic subsets only, both arms>
 ```
 
 CI and the PC launcher always use the complete `scenarios.json` by default.
@@ -47,9 +49,16 @@ CI and the PC launcher always use the complete `scenarios.json` by default.
 
 The cache check distributes every scenario over N partitions, round-robin in
 file order. It starts one Godot process per partition using the existing
-`parity_main.gd -- batch <part.json> <outdir>`, first with scoring caches enabled,
-then with `VS_NO_MEMO=1`. An inherited `VS_NO_MEMO` cannot disable both arms.
-It compares the `.jsonl` records byte for byte, excluding `.timing.json` files.
+`parity_main.gd -- batch <part.json> <outdir>`, by default only with scoring caches
+off (`VS_NO_MEMO=1`). Each `.jsonl` record must match the SHA-256 and byte count in
+[saved/results.json](../saved/results.json). The battle ids in `scenarios.json` and
+`results.json` must match exactly, both ways, or the check fails before its workers
+start and names the difference. The `Godot rules` CI job proves cache on against the
+same file (issue 4464).
+
+`--both-arms`, `--sweep` and `--scenarios` run cache on, then cache off, and compare
+the records byte for byte with each other, not with the saved results. An inherited
+`VS_NO_MEMO` cannot disable the cache-on arm. `.timing.json` files are never compared.
 Empty, malformed, incomplete or missing records fail by battle name. Worker
 launch failures, timeouts, nonzero exits and Godot error logs also fail by name.
 Each worker must also print its expected `batch N battles` completion line:
@@ -97,6 +106,7 @@ reference together; an export alone must never regenerate these expectations.
 Base: main `7d4db9de71111eedfe72635c88516f5228bad9af`, plus this safety net and
 its single requested hook. Godot 4.7.2, Node 22.11.0, Ryan's Windows PC,
 November 17, 2026. No faults were planted in the working checkout.
+These runs predate issue 4464, when the default still ran both arms.
 
 | Check | Observed result | Wall time |
 |---|---|---|
@@ -210,6 +220,6 @@ rules scripts use direct GDScript preloads and also need no asset import.
         run: sh godot/rules/test/safety/run_cache_check.sh
 ```
 
-The runner reports both cache-arm wall times, worker times and total safety-net
+The runner reports each cache arm's wall time, worker times and total safety-net
 time in its output. After the Board installs the job, record its measured CI
 time here from that run, including setup separately if reporting total job time.
