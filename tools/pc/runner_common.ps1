@@ -1242,6 +1242,33 @@ function Invoke-RunnerDiskJanitor($pcRoot, [switch]$Background) {
 function Get-PcJanitorWatchGate($settings) {
   return [long]($settings.Floor + (Get-PcGpuFacts).warmSlotGiB) * 1GB
 }
+function Test-PlainResumeFile($path) {
+  # For the small files the janitor keeps in the PC folder. Missing is fine; anything else than a plain file (a link, a
+  # folder) is refused (review of PR 1592).
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if (-not $item) { return $true }
+  return ($item -is [IO.FileInfo]) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+}
+function Get-JanitorBackoff($path, $now, $free, $deep, $low) {
+  # The janitor and the watcher's minute check both ask here, so the watcher never starts a run that would only rest.
+  # Issue 4359: an hourly sweep walks every folder even when there is nothing left to free. After a full sweep that freed
+  # under 100 MB the hourly runs rest for six hours. '' means run: the rest is over, the disk is low or lost over 20 GB since
+  # then, or this run also takes the deep scan and that sweep did not. On a low disk the record is not even opened, and one
+  # this cannot read (held by another program, damaged, not a plain file) never delays or stops a run.
+  if ($free -lt $low) { return '' }
+  try {
+    if (-not (Test-PlainResumeFile $path) -or -not [IO.File]::Exists($path)) { return '' }
+    $record = [IO.File]::ReadAllText($path).Trim()
+  } catch {
+    Log "sweep rest ignored: $path could not be read ($($_.Exception.Message))"
+    return ''
+  }
+  if ($record -notmatch '\A([0-9]{1,18}) ([0-9]{1,18}) ([0-9]{1,18}) (light|deep)\z') { return '' }
+  $at = [long]$Matches[1]; $freed = [long]$Matches[2]; $then = [long]$Matches[3]; $kind = $Matches[4]
+  $until = $at + [TimeSpan]::FromHours(6).Ticks
+  if ($at -gt $now.Ticks -or $now.Ticks -ge $until -or ($deep -and $kind -cne 'deep') -or $then - $free -gt 20GB) { return '' }
+  return ('the last full sweep freed {0:N1} MB, so the next hourly one is due {1:HH:mm} UTC unless space drops' -f ($freed / 1MB), [DateTime]::new($until))
+}
 function Invoke-WatcherDiskJanitor($pcRoot) {
   $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($pcRoot))
   $settings = Get-PcDiskSettings (Join-Path $pcRoot 'work217/runner_settings.txt')
@@ -1263,6 +1290,7 @@ function Invoke-WatcherDiskJanitor($pcRoot) {
     }
   } catch [IO.IOException] { return }
   finally { if ($probe) { $probe.Dispose() } }
+  if (Get-JanitorBackoff (Join-Path $pcRoot 'janitor_backoff.txt') $now $free $true $gate) { return }
   Invoke-RunnerDiskJanitor $pcRoot -Background
 }
 function Wait-PcDiskFloor($pcRoot, $drive, $free, $floor) {

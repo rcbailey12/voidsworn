@@ -78,6 +78,13 @@ function Open-JanitorLog($root) {
     return $writer
   } catch { $file.Dispose(); throw }
 }
+function Remove-JanitorLog {
+  # For a run that found the hourly sweep resting and did nothing. Its output still says so, and janitor_backoff.txt says why.
+  $path = $script:log.BaseStream.Name
+  $script:log.Dispose()
+  $script:log = $null
+  try { [IO.File]::Delete($path) } catch { Log "could not remove the log of a resting run: $($_.Exception.Message)" }
+}
 function Install-JanitorTask([bool]$preview) {
   if ((Get-TimeZone).Id -ne 'Central Standard Time') { throw 'The PC must be on Central Time for the 3:30 AM schedule.' }
   $name = 'Voidsworn Janitor'
@@ -219,8 +226,11 @@ function Clear-WorkRunRepos($runs, $mirror, $dryRun, $now, $temp, $salvageRoot, 
     }
   }
 }
-function Reserve-AutomaticRun($lock, $trigger, $now, $night) {
+function Reserve-AutomaticRun($lock, $trigger, $now, $night, [switch]$Peek, [switch]$Resting) {
   # Automatic runs serialize across lanes. Record admission before cleaning so a killed run cannot be retried in a loop.
+  # -Peek only asks. -Resting settles the hour for a run that does not clean. Its time is ten minutes back, so a disk that
+  # gets low right after it does not wait out the ten minutes that follow a real sweep.
+  $lock.Position = 0
   $reader = New-Object IO.StreamReader($lock, $utf8, $false, 1024, $true)
   try { $line = $reader.ReadLine() } finally { $reader.Dispose() }
   $last = 0L; $lastNight = ''
@@ -229,7 +239,8 @@ function Reserve-AutomaticRun($lock, $trigger, $now, $night) {
   # Below the floor a waiting lane can retry on its next poll. Otherwise keep the shared hourly allowance.
   $interval = if ($script:emergencyDisk) { 10 } else { 60 }
   if ($trigger -ne '--nightly' -and $last -gt $now.AddMinutes(-$interval).Ticks) { return $false }
-  if ($trigger -eq '--nightly') { $lastNight = $night } else { $last = $now.Ticks }
+  if ($Peek) { return $true }
+  if ($trigger -eq '--nightly') { $lastNight = $night } else { $last = $now.AddMinutes($(if ($Resting) { -10 } else { 0 })).Ticks }
   if (-not $lastNight) { $lastNight = '00000000' }
   $lock.Position = 0
   $buffer = $utf8.GetBytes("$last $lastNight")
@@ -237,6 +248,16 @@ function Reserve-AutomaticRun($lock, $trigger, $now, $night) {
   $lock.SetLength($buffer.Length)
   $lock.Flush()
   return $true
+}
+function Set-JanitorBackoff($path, $now, $freed, $free, $deep) {
+  if (-not (Test-PlainResumeFile $path)) { Log "sweep rest not recorded: $path is not a plain file"; return }
+  Assert-PlainDirectory ([IO.FileInfo]::new($path).Directory)
+  if ($freed -ge 100MB) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }; return }
+  # A new file takes the record's name. Writing into the old one would also change whatever else is linked to it.
+  $record = "$($now.Ticks) $freed $free $(if ($deep) { 'deep' } else { 'light' })"
+  Write-JanitorResume $path @($record)
+  if ([IO.File]::ReadAllText($path).Trim() -cne $record) { throw "$path still has its old content" }
+  Log ('sweep rest: this full sweep freed {0:N1} MB; hourly sweeps rest for 6 hours unless space drops' -f ($freed / 1MB))
 }
 function Test-JanitorGpuClaim([switch]$SoloOnly) {
   if (-not $automatic) { return $false }
@@ -1251,12 +1272,6 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
 # the TEMP folders until half, the job folders until the end. A run past its budget starts no new folder, which only keeps things, and says where it stopped; a live run writes that name to
 # janitor_resume.txt so the next run starts there and wraps around, and every folder is reached in turn. A dry run reads
 # the file and never writes it. Folders that take 10 s or more get a "folder time" line.
-function Test-PlainResumeFile($path) {
-  # Missing is fine; anything else than a plain file (a link, a folder) is refused (review of PR 1592).
-  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-  if (-not $item) { return $true }
-  return ($item -is [IO.FileInfo]) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
-}
 function Read-JanitorResume($path) {
   $resume = @{ lane = ''; temp = ''; neon = ''; bench = ''; shots = ''; root = ''; deep = ''; backup = ''; claude = ''; t3 = '' }
   if (-not (Test-PlainResumeFile $path)) { Log "resume file ignored: $path is not a plain file"; return $resume }
@@ -3932,6 +3947,7 @@ $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
 $temp = Get-JanitorTemp
 $now = [DateTime]::UtcNow
 $salvageRoot = Join-Path $root 'salvage'
+$backoffPath = Join-Path $root 'janitor_backoff.txt'
 $script:soloYielded = $false
 $lock = $null; $drive = $null; $script:log = $null
 $freeBefore = $null; $after = $null; $exitCode = 0
@@ -3975,6 +3991,17 @@ try {
     catch {
       Log "janitor lock in use or unavailable: $($_.Exception.Message), $unscanned"
       exit 0
+    }
+    # Issue 4359: only a run that still has its allowance can rest. When --low-space rests no deeper sweep is due either, so
+    # that settles the hour. An --after-job run only answers for itself: the deep scan can still be due, so it just looks.
+    if ($automatic -and $trigger -ne '--nightly' -and (Reserve-AutomaticRun $lock $trigger $now $night -Peek)) {
+      $rest = Get-JanitorBackoff $backoffPath $now $freeBefore $deepRun (Get-PcJanitorWatchGate $disk)
+      if ($rest) {
+        if ($deepRun) { $null = Reserve-AutomaticRun $lock $trigger $now $night -Resting }
+        Log "janitor skipped: $rest, $unscanned"
+        Remove-JanitorLog
+        exit 0
+      }
     }
     # Issue 3192: a GPU claim no longer defers the run (Test-JanitorSolo); every admitted run spends its allowance.
     if ($automatic -and -not (Reserve-AutomaticRun $lock $trigger $now $night)) {
@@ -4176,6 +4203,12 @@ try {
   if ($dryRun -or $trigger -in @('--nightly','--live')) {
     try { Invoke-Relay2Retention $dryRun }
     catch { Log "relay retention skipped: $($_.Exception.Message)" }
+  }
+  # Only a sweep that looked at everything can say there is nothing left: no time cap, no early stop at the target. One that
+  # stopped early after freeing 100 MB still ends an older rest.
+  if (-not $dryRun -and ($script:wouldFreeBytes -ge 100MB -or (-not $lines.Count -and -not (Test-DeepTarget)))) {
+    try { Set-JanitorBackoff $backoffPath $now $script:wouldFreeBytes (Read-PcFreeBytes $drive) $deepRun }
+    catch { Log "sweep rest not recorded: $($_.Exception.Message)" }
   }
 } catch {
   $exitCode = 1

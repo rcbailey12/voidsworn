@@ -64,7 +64,8 @@ popd
 if not "%PT_RC%"=="0" (call "%JW%" fail "build_info.json stamp, see %O%\prepare.txt" & exit /b 1)
 rem Issue 3398 / 4101: seed the cold checkout strictly read-only from slots\shared_godot before --import,
 rem falling back cleanly to cold --import when the shared seed is missing, stale or corrupt, without ever
-rem creating, writing or updating timestamps in slots\shared_godot.
+rem creating, writing or updating timestamps in slots\shared_godot. Issue 4359: this step also records the import's
+rem identity before Godot can rewrite project.godot; g2_export publishes under it only after the export has passed.
 if "%PT_SHARED_IMPORT%"=="0" goto pt_skip_shared_seed
 set "PT_SHARED_HELPER=%PT_HERE%..\shared_godot_import.ps1"
 if not exist "%PT_SHARED_HELPER%" goto pt_skip_shared_seed
@@ -87,11 +88,14 @@ set "G2_NO_PROMOTE="
 set "G2_EXPORT_TO="
 rem This export writes its own log in the job folder, never the shared shots\g2_export_log.txt another export may truncate.
 set "G2_LOG=%O%\g2_export_log.txt"
+rem Issue 4359: this exact folder is seeded and imported, so g2_export goes straight to its own warm import.
+set "G2_SEEDED_PROJECT=%OJ_REPO%\godot"
 pushd "%VT%\build"
 call "%PT_HERE%g2_export.bat" "%OJ_REPO%\godot" > "%O%\export_call.txt" 2>&1
 set "PT_RC=%ERRORLEVEL%"
 popd
 set "G2_LOG="
+set "G2_SEEDED_PROJECT="
 if not "%PT_RC%"=="0" (call "%JW%" fail "g2_export, see %O%\g2_export_log.txt" & exit /b 1)
 powershell.exe -NoProfile -NonInteractive -Command "$d = Join-Path $env:VT 'build\export'; $bad = 0; foreach ($n in @('Voidsworn.exe', 'Voidsworn.console.exe', 'Voidsworn.pck')) { $f = Join-Path $d $n; if (Test-Path -LiteralPath $f -PathType Leaf) { $i = Get-Item -LiteralPath $f; $h = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant(); Write-Output ('SHA-256 {0}  {1} bytes  build\export\{2}' -f $h, $i.Length, $n) } else { Write-Output ('missing build\export\' + $n); $bad = 1 } }; exit $bad" > "%O%\export_sha256.txt" 2>&1
 set "PT_RC=%ERRORLEVEL%"
