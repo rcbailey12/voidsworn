@@ -275,6 +275,7 @@ uniform float max_extent = 0.0;
 uniform vec3 axis_world = vec3(0.0, 1.0, 0.0);
 uniform vec3 velocity = vec3(0.0);
 uniform vec3 tint = vec3(1.0);
+uniform vec3 smoke_sun_dir = vec3(0.45, 0.70, 0.55);   // issue 4466: the board's sun, bound by draw() (default as SH.SMOKE_LIGHT)
 varying float elapsed;
 varying float particle_depth;
 varying vec2 card_right;
@@ -334,7 +335,7 @@ void fragment() {
 	vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);
 	vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);
 	vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);
-	vec3 sun = normalize((VIEW_MATRIX * vec4(0.45, 0.70, 0.55, 0.0)).xyz);
+	vec3 sun = normalize((VIEW_MATRIX * vec4(smoke_sun_dir, 0.0)).xyz);
 	float spec = 0.0;
 	if (use_normal_map > 0.5) {
 		vec3 nm = mix(texture(normal_atlas, ua).rgb, texture(normal_atlas, ub).rgb, blend) * 2.0 - 1.0;
@@ -926,6 +927,7 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 		m.set_shader_parameter("soft_flash", 1.0 if fx.reduce_flashing else 0.0)
 		m.set_shader_parameter("calm_intensity", minf(power, 0.75))
 		if blend_mode == "add":
+			m.set_shader_parameter("smoke_sun_dir", fx.smoke_sun_dir)   # not lit smoke, so fx.lit_smoke never binds it
 			m.set_shader_parameter("surface_mode", 1.0 if use_surface else 0.0)
 			m.set_shader_parameter("dome_curve", sframe.get("curve", Vector2.ZERO) if use_surface else Vector2.ZERO)
 			m.set_shader_parameter("max_extent", float(sframe.get("max_extent", 0.0)) if use_surface else 0.0)

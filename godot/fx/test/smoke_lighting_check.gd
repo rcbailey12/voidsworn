@@ -5,7 +5,8 @@ extends SceneTree
 #   shaders    SMOKE_LIGHT is its own constant, never in COMMON; DEATH_FLIPBOOK, SHADER_VOLUMETRIC, CORE_FLIPBOOK, the
 #              weapon flipbook and both MultiMesh batch shaders carry it, none keeps the fixed sun, and every one compiles
 #              (Forward+ and Compatibility) with no shader error
-#   sun        fx.set_sun_light reaches live death, combat and core cards, and a card that joins later
+#   sun        fx.set_sun_light reaches live death, combat and core cards, and a card that joins later; a shield break's
+#              additive glint takes it too, on a pooled card as well (issue 4466)
 #   lights     live combat and transit lights fill smoke_lpos / smoke_lcol through top_combat_lights and one kept buffer;
 #              steady steps make no new scratch Array; lights out, the cards are cleared once
 #   tiers      Low and the Compatibility renderer set smoke_dyn_gain 0 and upload nothing; Reduce Flashing halves it
@@ -28,6 +29,8 @@ const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const DT := 1.0 / 60.0
 const FIXED_SUN := "vec4(0.45, 0.70, 0.55, 0.0)"
+const TYPED_SUN := "VIEW_MATRIX\\s*\\*\\s*vec4\\(\\s*(vec3\\(\\s*)?[-+.\\d]"   # any direction typed into a shader as numbers
+const SMOKE_UNIFORMS := ["smoke_lpos", "smoke_sun_dir", "smoke_dyn_gain"]
 const SHADER_BANK := preload("res://render/shader_bank.gd")
 const REBUILD_WAIT_MS := 40000   # real time for one set of hull rebuilds, inside the check's 120 s
 
@@ -143,13 +146,13 @@ func _lit_count(mi: MeshInstance3D) -> int:
 
 # ---------------------------------------------------------------- shaders
 
-func _compiles(code: String, defines: String, label: String, errors: ErrorLog) -> bool:
+func _compiles(code: String, defines: String, label: String, errors: ErrorLog,
+		wants: Array = SMOKE_UNIFORMS) -> bool:
 	var before := errors.rows.size()
 	var sh := Shader.new()
 	sh.code = code if defines.is_empty() else code.replace("shader_type spatial;", "shader_type spatial;\n" + defines)
 	var names: Array = sh.get_shader_uniform_list().map(func(u: Dictionary) -> String: return String(u["name"]))
-	var ok := errors.rows.size() == before and names.has("smoke_lpos") and names.has("smoke_sun_dir") \
-		and names.has("smoke_dyn_gain")
+	var ok := errors.rows.size() == before and wants.all(func(n: String) -> bool: return names.has(n))
 	if not ok:
 		print("  %s: %d errors %s, uniforms %s" % [label, errors.rows.size() - before, errors.rows.slice(before, before + 2),
 			names.filter(func(n: String) -> bool: return n.begins_with("smoke_"))])
@@ -237,12 +240,27 @@ func _shaders() -> void:
 			plain = false
 			print("  %s: smoke light missing or the fixed sun kept" % k)
 	_check(plain, "every smoke shader shades with SMOKE_LIGHT and none keeps the fixed sun")
+	# Issue 4466: the additive combat card (shield hit and shield break glints) takes the same sun, but no smoke light.
+	var glints := {"SHADER_EMISSIVE": COMBAT.SHADER_EMISSIVE,
+		"combat vfx add batch": FLIPS.CombatBatch.batched_code(COMBAT.SHADER_EMISSIVE, "add", false)}
+	var typed := RegEx.create_from_string(TYPED_SUN)
+	var all_cards := sources.merged(glints)
+	var fixed := all_cards.keys().filter(func(k: String) -> bool: return typed.search(all_cards[k]) != null)
+	_check(typed.search("VIEW_MATRIX * " + FIXED_SUN) != null and fixed.is_empty(),
+		"no smoke or combat shader types its sun in as numbers %s" % [fixed])
+	_check(glints.values().all(func(code: String) -> bool:
+		return code.contains("vec3 sun = normalize((VIEW_MATRIX * vec4(smoke_sun_dir, 0.0)).xyz);")),
+		"the shield glint turns the board's smoke_sun_dir to view space, as SHADER_VOLUMETRIC does")
 	var errors := ErrorLog.new()
 	OS.add_logger(errors)
 	var all_ok := true
 	for k in sources:
 		for defines in ["", "#define COMPAT\n"]:
 			all_ok = _compiles(sources[k], defines, "%s %s" % [k, "compat" if defines else "forward+"], errors) and all_ok
+	var glints_ok := true
+	for k in glints:
+		for defines in ["", "#define COMPAT\n"]:
+			glints_ok = _compiles(glints[k], defines, k, errors, ["smoke_sun_dir", "use_normal_map"]) and glints_ok
 	all_ok = _compiles(sources["DEATH_FLIPBOOK"], "#define ROUTE_BAKED\n", "DEATH_FLIPBOOK routed", errors) and all_ok
 	_check(SH.DEATH_PARTICLES.contains("blend_add") and SH.DEATH_PARTICLES.contains("texture(atlas")
 		and _compiles(SH.DEATH_PARTICLES, "", "baked death particles", errors), "banked death particles use the authored flipbook")
@@ -254,6 +272,7 @@ func _shaders() -> void:
 		and SH.MARK.contains("vec3 t1 = snorm(cross(axis,")
 	OS.remove_logger(errors)
 	_check(all_ok, "all six smoke shaders compile in Forward+ and Compatibility with their smoke uniforms and no error")
+	_check(glints_ok, "the additive combat shader and its batch compile in Forward+ and Compatibility with the sun uniform")
 	_check(mark_ok, "SH.MARK NaN guards (snorm) compile cleanly headless with zero errors")
 	var batch_sh: Shader = FLIPS._cached_shader(fx, weapon)
 	_check(batch_sh != null, "the weapon flipbook batch shader builds through fx_flipbook_batch")
@@ -286,7 +305,25 @@ func _sun() -> void:
 	for mi: MeshInstance3D in late:
 		late_ok = late_ok and _v3(_p(mi, "smoke_sun_dir")).is_equal_approx(dir.normalized())
 	_check(late_ok, "a card that joins after takes the same sun at once")
+	var glint := _glint(fx)
+	_check(glint != null and _v3(_p(glint, "smoke_sun_dir")).is_equal_approx(dir.normalized()), "a shield break's glint takes the board's sun")
+	fx.step(1.0)   # the card goes back to the pool
+	var next := Vector3(0.3, 0.2, -0.9)
+	fx.set_sun_light(next, col, amb)
+	var again := _glint(fx)
+	_check(again != null and again == glint and _v3(_p(again, "smoke_sun_dir")).is_equal_approx(next.normalized()),
+		"and the same card from the pool takes the next board's")
 	_drop(fx)
+
+
+# A shield break card drawn now, through the battle's own call.
+func _glint(fx: FX) -> MeshInstance3D:
+	COMBAT.shield_break(fx, Vector3(0, 4, 0), Vector3.UP, fx.now, 1.0, Color.CYAN)
+	fx.step(DT)
+	for mi: MeshInstance3D in fx.find_children("*", "MeshInstance3D", true, false):
+		if mi.visible and str(mi.get_meta("combat_vfx_asset", "")) == "shield_break_shatter":
+			return mi
+	return null
 
 
 # ---------------------------------------------------------------- lights
