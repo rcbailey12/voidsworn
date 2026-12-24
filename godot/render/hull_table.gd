@@ -13,7 +13,7 @@ const AI_HULLS := {
 	"hullbreakers|Frigate": "C13s_23", "hullbreakers|Destroyer": "C14s_23", "hullbreakers|Cruiser": "C15s_23", "hullbreakers|Carrier": "C16s_23", "hullbreakers|Battle-barge": "C19_51",
 	"chorus|Frigate": "B19_11", "chorus|Destroyer": "B20_11", "chorus|Cruiser": "B21_11", "chorus|Carrier": "B22_11", "chorus|Bio-titan": "B16_23",
 	"glasswrights|Frigate": "I14_23", "glasswrights|Destroyer": "I11_37", "glasswrights|Cruiser": "I15_11", "glasswrights|Carrier": "I16_11", "glasswrights|Ark": "I8_37",
-	"eclipse|Frigate": "D9_23", "eclipse|Destroyer": "D20_23", "eclipse|Cruiser": "D21_23", "eclipse|Tomb-ark": "D22_23",
+	"eclipse|Frigate": "D9_23", "eclipse|Destroyer": "D20_23", "eclipse|Cruiser": "D21_23", "eclipse|Battleship": "E15", "eclipse|Tomb-ark": "D22_23",
 	"craft|fighter": "S1_51", "craft|bomber": "S2_23", "craft|spore": "B23_51",
 	"obj|station": "O1_37", "obj|transport": "O2_37", "obj|beacon": "O3_11",
 }
@@ -194,11 +194,7 @@ const ROCK_TINT := {"RST": Color(.34, .31, .28), "RCA": Color(.27, .255, .245), 
 
 # R590: AI_HULLS is keyed by game id; a bench row or asset manifest may still name the faction by its old stem.
 static func code_for(fac: String, cls: String) -> String:
-	var faction := FactionIds.canon(fac)
-	# Totality was installed under its art code after the original class table.
-	if faction == "eclipse" and cls == "Battleship":
-		return "E15"
-	return AI_HULLS.get(faction + "|" + cls, "")
+	return AI_HULLS.get(FactionIds.canon(fac) + "|" + cls, "")
 
 
 # The generator and ledger use reviewed assets. ShipView passes its installed subset,
