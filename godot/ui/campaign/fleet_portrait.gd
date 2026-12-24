@@ -226,16 +226,10 @@ static func make(parent: Node, C, ship: Dictionary, pixels: Vector2i, live := fa
 	e.background_mode = Environment.BG_COLOR; e.background_color = Color.TRANSPARENT
 	env.environment = e; world.add_child(env)
 	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-48, -30, 0)
-	key.light_color = Look.KEY_COL
-	key.light_energy = 2.5
 	world.add_child(key)
 	var fill := DirectionalLight3D.new()
-	fill.rotation_degrees = Vector3(-24, 135, 0)
-	fill.light_color = Look.FILL_COL
-	fill.light_energy = 0.75
-	fill.light_specular = 0.3
 	world.add_child(fill)
+	Look.apply_ship_stage_env(e, key, fill, -30.0)   # issue 4440: one rig on every ship picture
 	var view = Ship.new(); world.add_child(view)
 	view.setup({"id": ship.get("uid", "portrait"), "fac": fac, "cls": cls, "tpl": ship["tpl"], "facing": 0}, Vector3.ZERO)
 	view.set_process(false)

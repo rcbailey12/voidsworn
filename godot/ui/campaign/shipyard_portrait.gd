@@ -5,6 +5,7 @@ extends RefCounted
 
 const Ship := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
+const Look := preload("res://render/look.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const ShipyardDiagram := preload("res://ui/theme/shipyard_diagram.gd")
 
@@ -215,7 +216,21 @@ static func _resolve_installed(C, ship: Dictionary) -> Dictionary:
 	return {"code": code, "fac": fac, "cls": cls, "installed": installed}
 
 
-## Cool-neutral drydock studio lighting for bottom-left fleet cards, on the obsidian groove (Neon r7).
+## The shared ship stage rig (issue 4440) under a picture's own background, in place of two private Filmic setups.
+static func add_stage(world: Node3D, background: Color, yaw_deg: float) -> void:
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_COLOR
+	env.environment.background_color = background
+	world.add_child(env)
+	var key := DirectionalLight3D.new()
+	world.add_child(key)
+	var fill := DirectionalLight3D.new()
+	world.add_child(fill)
+	Look.apply_ship_stage_env(env.environment, key, fill, yaw_deg)
+
+
+## Bottom-left fleet cards, on the obsidian groove (Neon r7), lit as the ship is in battle.
 static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector2i, target: Object = null) -> Dictionary:
 	var info := _resolve_installed(C, ship)
 	if not info["installed"] or DisplayServer.get_name() == "headless":
@@ -234,29 +249,7 @@ static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector
 
 	var world := Node3D.new()
 	vp.add_child(world)
-	var env := WorldEnvironment.new()
-	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = UiF2.TROUGH_BG   # cool obsidian #0a0c10, the same groove as the Tier 3 wells (Neon r7)
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.30, 0.33, 0.37)   # soft steel ambient, no bronze cast
-	e.ambient_light_energy = 0.70
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.environment = e
-	world.add_child(env)
-
-	# Cool-neutral drydock studio light: clean white-slate key from overhead, subtle neutral rim for the silhouette.
-	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-52, 34, 0)
-	key.light_color = Color(0.94, 0.96, 1.0)
-	key.light_energy = 3.0
-	world.add_child(key)
-
-	var rim := DirectionalLight3D.new()
-	rim.rotation_degrees = Vector3(-24, -142, 0)
-	rim.light_color = Color(0.82, 0.86, 0.92)
-	rim.light_energy = 1.05
-	world.add_child(rim)
+	add_stage(world, UiF2.TROUGH_BG, 34.0)   # cool obsidian #0a0c10, the same groove as the Tier 3 wells (Neon r7)
 
 	var view := Ship.new()
 	world.add_child(view)
@@ -300,22 +293,7 @@ static func make_topdown(parent: Node, C, ship: Dictionary, pixels: Vector2i, ta
 
 	var world := Node3D.new()
 	vp.add_child(world)
-	var env := WorldEnvironment.new()
-	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color.TRANSPARENT
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.50, 0.42, 0.34)
-	e.ambient_light_energy = 0.95
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.environment = e
-	world.add_child(env)
-
-	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-72, 25, 0)
-	key.light_color = Color(1.0, 0.88, 0.70)
-	key.light_energy = 2.9
-	world.add_child(key)
+	add_stage(world, Color.TRANSPARENT, 25.0)
 
 	var view := Ship.new()
 	world.add_child(view)
