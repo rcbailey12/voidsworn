@@ -205,7 +205,7 @@ HANDOFF section 0 decide new assignments (R569). Keep existing assignments and t
 | Jobs that need the PC lanes: captures, benches, PC GPU and Blender runs | Codex on the PC, one job per lane, normal speed (2.7, 2.7a) |
 | Independent checks of a seat's work | Non-author reviewers under 2.10 (R219) |
 | Research, design ideas, recommendations and design text | Muse, with Rey as chair (R128). No concept pictures (R581, which superseded R451) and no PR reviews. Optional outside feedback on big finished work, never primary or final (R541) |
-| Visuals, audio, effects and feel: support, and review before Ryan sees or hears the work and at big milestones | Neon (Gemini 4 in T3) (R516). When Neon is out, the active Board seat reviews (R577; it superseded R528 and R563) |
+| Visuals, audio, effects and feel: support, and review before Ryan sees or hears the work and at big milestones | Neon (Gemini 4 in T3) (R516). When Neon is out, the active Board seat reviews (R577, which superseded R563 and R574; R541 superseded R528's no-review line) |
 | Concept and mock pictures (screens, ships, portraits) from a written design | Neon on Nano Banana 3, reviewed before Ryan sees them (R581) |
 
 - Only `HANDOFF.md` section 0 names the active Board seat (R577, R587). Every PR is reviewed by a non-author family (R501,
@@ -309,7 +309,7 @@ Linux, so a change under `tools/pc/` runs them on Windows before the push. Local
 
 **Machine gate before reviewers (R594).** Before sending blind reviewers to a PR, or to a new head of one, the Board runs
 `node tools/ci/pr_preflight.js --pr N`. It checks the head, a clean merge, the PR body (marker on line 1, no em or en dashes,
-no closing words), the diff against "Deliver to", and green checks. While hosted checks run with no failure, a green
+no closing words), the diff against "Deliver to", review rounds (the round 4 Chair gate) and green checks. While hosted checks run with no failure, a green
 `tools/ci/pre_push_lint.js` at the same head is enough. A failed row goes back to the builder and uses up no review round.
 Passing the gate is not a review.
 

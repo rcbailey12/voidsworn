@@ -720,9 +720,15 @@ optional `vs-verdict` tag in 2.10.
 Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts
 only a comment for those PRs and for `FIX FIRST`, `PASS` and `CODE PASS`. Only `MERGE` or `APPROVE` posts a real
 GitHub approval and requests squash auto-merge at the reviewed SHA (RULEBOOK 2.2). The helper itself enforces Ryan
-holds, Board vetoes and the round 4 Chair gate (R597): after a round 4 `FIX FIRST` it refuses a merge until a comment
-starting `Board Chair: ` rules. The reviewer count is the Board's own check before typing `MERGE` or `APPROVE`. GitHub waits for required checks. The Board can turn off auto-merge or request changes
-to hold a PR. Do not rerun the same verdict to re-enable a hold.
+holds, Board vetoes and red main. The reviewer count is the Board's own check before typing `MERGE` or `APPROVE`. GitHub
+waits for required checks. The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict
+to re-enable a hold.
+
+**Round 4 Chair gate (R597).** The `review rounds` row of `node tools/ci/pr_preflight.js --pr N` enforces it. After a
+`FIX FIRST` at round 4 or later the row fails until the Board Chair rules in a new PR comment. The comment starts
+`Chair Gate: cleared`, or `Board Chair:` with a deciding word such as cleared, ruling or override, or has a line starting
+`chair_override=true`. A later `FIX FIRST` or Chair hold closes the gate again. `review_verdict.js` exports the rule
+(`round4ChairGate`) but does not check it when posting `MERGE` or `APPROVE`, so run the preflight on the final head first.
 
 The janitor can preview and remove eligible finished Neon worktrees while T3 Code is open once idle 3 hours (live attachment cleanup still requires T3 Code closed).
 Managed Neon worktree cleanup matches T3's real folder names under `.t3\worktrees\t3_neon` (truncated stems, renamed branches and 8 to 32 hex suffixes) while refusing any path outside that root or unregistered by `git worktree list`.
