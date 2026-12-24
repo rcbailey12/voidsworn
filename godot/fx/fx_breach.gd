@@ -5994,8 +5994,13 @@ static func _cane(hull, pt: Part, E: Ent, a: Vector3, b: Vector3, w: float, slan
 	for q in rb: cb += q
 	cb /= 6.0
 	var ri: Array[Vector3] = []
+	# Issue 4402: the cap's middle and inner ring are averaged, not sunk, so a slot in the hull can open under them alone.
+	var roofed := _sink(hull, E, cb, 0.0).is_finite()
 	for q in rb:
 		ri.append(cb.lerp(q, 0.38))
+		roofed = roofed and _sink(hull, E, ri[-1], 0.0).is_finite()
+	if not roofed:
+		return
 	var open_dir := E.c + E.n * E.R - cb
 	for k in 6:
 		var k1 := (k + 1) % 6

@@ -372,7 +372,7 @@ func _check_edge() -> void:
 			for i in pt.pos.size():
 				var v: Vector3 = pt.pos[i]
 				var b: float = pt.col[i].b
-				# the came collar and the jewel core are parts of a cane; a seam band's jewel is part of the wall
+				# the came collar is part of a cane; its jewel core has the wall's seam colour, so it counts as wall here
 				var kind := "wall"
 				if is_equal_approx(b, 0.75):
 					kind = "splinter"
@@ -410,6 +410,64 @@ func _check_edge() -> void:
 		BREACH.dress(h, pt, ce, r)
 		counts.append(pt.pos.size())
 	_check(counts[0] > 0 and counts[0] == counts[1], "a null hull counts as roofed and keeps the whole collar %s" % str(counts))
+
+
+# Issue 4402 R3 (Astra on PR 4403): a slot narrower than a cane. Its outer rings can stand on both sides while the middle
+# of its broken end, which is averaged from them and never sunk, spans the gap. A straight hull edge cannot show this.
+# [slot width, slot centre x, seed for the placement and the dressing]: nine of the ten failures in 1,280 slots. The tenth
+# also loses a whole pane, which moves its random draws, so the whole slab cannot show where its cane was.
+const SLOTS := [[0.01, -0.6, 35], [0.01, -0.3, 18], [0.01, -0.3, 43], [0.01, 0.0, 47], [0.01, 0.3, 13],
+	[0.01, 0.3, 19], [0.01, 0.3, 58], [0.02, -0.3, 43], [0.02, 0.0, 47]]
+
+
+# The slab from three boxes, open right through between x0 and x1 from z = 0.45 out to its long edge.
+func _slotted_slab(x0: float, x1: float) -> HULL:
+	var faces := PackedVector3Array()
+	for span in [[Vector3(-12, -3, -4), Vector3(x0, 3, 4)], [Vector3(x1, -3, -4), Vector3(12, 3, 4)],
+			[Vector3(x0, -3, -4), Vector3(x1, 3, 0.45)]]:
+		var bm := BoxMesh.new()
+		bm.size = span[1] - span[0]
+		for v in bm.get_faces():
+			faces.append(v + (span[0] + span[1]) * 0.5)
+	var hull = HULL.new()
+	var tm := TriangleMesh.new()
+	tm.create_from_faces(faces)
+	hull.tm = tm
+	hull.L = 24.0
+	return hull
+
+
+func _check_slot() -> void:
+	var slab := _box_slab()
+	var aimed := 0
+	var over := 0
+	var bare := 0
+	for spec in SLOTS:
+		var x0: float = spec[1] - spec[0] * 0.5
+		var x1: float = spec[1] + spec[0] * 0.5
+		var slotted := _slotted_slab(x0, x1)
+		var e = BREACH.place_hole(slotted, Vector3(0, 3, 0), Vector3.UP, 1.0, float(spec[2]), "glasswrights")
+		if e.panes.is_empty() or e.thin_shear:
+			continue
+		# the same wound on the whole slab, then on the slotted one: the first proves a cane really lies over this slot
+		var cane_there := false
+		for hull in [slab, slotted]:
+			var pt := BREACH.Part.new()
+			var r := RandomNumberGenerator.new()
+			r.seed = int(spec[2])
+			BREACH.dress(hull, pt, e, r)
+			for i in pt.pos.size():
+				var v: Vector3 = pt.pos[i]
+				if v.x <= x0 + 1e-5 or v.x >= x1 - 1e-5 or v.z <= 0.45 + 1e-5:
+					continue
+				if hull == slab:
+					cane_there = cane_there or is_equal_approx(pt.col[i].b, BREACH.GLASS_CANE)
+				else:
+					over += 1
+			bare += 1 if pt.pos.is_empty() else 0
+		aimed += 1 if cane_there else 0
+	_check(aimed == SLOTS.size() and bare == 0, "slot fixture: %d/%d slots lie under a cane, and every mouth keeps glass (%d bare)" % [aimed, SLOTS.size(), bare])
+	_check(over == 0, "no cane spans a slot in the hull narrower than itself (%d vertices over open space)" % over)
 
 
 # One wall of a curved glass shell: a cylinder along x (radius r) whose top runs through the origin, as the arrays a hull
@@ -931,6 +989,7 @@ func _run() -> void:
 	_check_hull()
 	_check_mouth()
 	_check_edge()
+	_check_slot()
 	_check_double_wall()
 	_check_shaders()
 	_check_hull_anchored()
