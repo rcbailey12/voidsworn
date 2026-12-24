@@ -337,7 +337,7 @@ assert github([note(passed), note('Board Chair (T3 Neon) merge authorization aft
 refused(github([note(passed), note('## Blind review R2\n\nFIX FIRST at ' + SHA)]), 'no name')
 # R5 item 1: only a commit the hold is pinned to makes it another commit's. A run, a comment, a date, a link or a file hash does not.
 def hold_on(who, body):
-    said = w.read_verdict(body)
+    said = w.read_verdict(body, 7)
     assert said and said[2] == 'hold', (body, said)
     refused(github([note(passed), note(body)]), 'held at', who)
 RUNS = 'https://github.com/rcbailey12/voidsworn/actions/runs/20456789012'
@@ -369,7 +369,7 @@ for word in HOLDS + ('VETO', 'HOLD'):
 for body in ('## Board\n\nI say DO NOT MERGE.', 'Board hold (Dec 13, main b2b2b2b2): do not merge this before the playtest.', 'Board hold at ' + SHA + ': the wake is gone', 'Board review at a1a1a1a1a: HOLD. Artoo is right.', 'Board Chair (T3 Neon): on reflection, FIX FIRST', 'Board Chair: on hold', 'Board: hold this until the playtest',
              'Chair (T3 Neon): DO NOT MERGE at ' + SHA, 'Board Chair (T3 Neon) at ' + SHA + '\n\nThis pull request is on HOLD.'):
     hold_on('Board (code', body)
-for body in ('T3 Neon, Board Chair\n\nI say DO NOT MERGE', 'Neon (T3): FIX FIRST at ' + SHA, '## Neon\n\nVerdict: FIX FIRST at ' + SHA, '## Neon\n\nI say FIX FIRST', 'Neon FIX FIRST at ' + SHA, 'Neon (Board PC hardware gate): HOLD / FIX NEEDED at ' + SHA):
+for body in ('T3 Neon, Board Chair\n\nI say DO NOT MERGE', 'Neon (T3): FIX FIRST at ' + SHA, '## Neon\n\nVerdict: FIX FIRST at ' + SHA, '## Neon\n\nI say FIX FIRST', 'R5, Neon\n\nOn reflection, FIX FIRST.', 'Neon FIX FIRST at ' + SHA, 'Neon (Board PC hardware gate): HOLD / FIX NEEDED at ' + SHA):
     hold_on('Neon (code', body)
 hold_on('no name', 'Summary\n\nCode verdict (R4): FIX FIRST at ' + SHA)
 for body in ('Board Chair (T3 Neon): MERGE at ' + SHA, 'Board: queued in lane C at ' + SHA, 'Board: BLOCKING: none.', 'Board hold lifted at ' + SHA, 'Board hold is lifted.', 'Board: all FIX FIRST items are done.', 'Board: merging now, #3077 stays open on HOLD for Stage 2.', 'Board: nothing publishes tonight (#3804 on hold).', 'R2 pushed. It answers every FIX FIRST item of R1.'):
@@ -394,6 +394,69 @@ for scope in ('Scope: visual-only', 'Scope: visual_only', 'Scope: visual only', 
         refused(github([note('Astra blind review R1: FIX FIRST at ' + SHA), note(body)]), 'held at', 'Astra (code')
 for more in ('Ran look_bench only as a rehearsal.', 'A read-only look at the installed tools.', 'Scope: code and pictures', 'Not checked visually. Only the tests ran.', 'No visual changes.', 'The HOLD button is gunmetal.', 'It holds the camera for 2 seconds.', 'This can only be judged by eye on the PC.'):
     assert github([note(passed + '\n\n' + more)])()['passed_by'] == ['Neon'], more
+# R6 item 2: a decision counts without the word "review" or a label before it, in the Board's text, below any accepted pass, and
+# after a seat's name
+DECIDES = ('Verdict: I say %s.', 'I say %s', '%s', '%s: the wake', 'Final: %s', 'My call is %s', 'So: %s!', '1. %s the wake', '| Wake | %s |', 'The wake is gone, %s', 'Verdict - %s', '%s. The wake is gone.', '(%s)', '"%s"', 'Wake is off; %s; more later')
+for word in HOLDS + ('HOLD', 'VETO', 'BLOCK', 'BLOCKED', 'REJECT', 'REJECTED', 'NO MERGE', 'NO-GO', 'NOT READY', "DON'T MERGE", 'DO NOT AUTO MERGE', 'CANNOT MERGE', 'NEVER MERGE', 'HELD'):
+    for shape in DECIDES:
+        said = shape.replace('%s', word)
+        for top in ('CODE PASS | Astra | ' + SHA, 'Astra 5.6 blind review R5 | CODE PASS | ' + SHA, '## Astra blind review R5\n\nCODE PASS at ' + SHA):
+            assert w.read_verdict(top + '\n' + said)[:3] == ('Astra', 'code', 'hold'), (top, said)
+        for board in ('## Board\n', 'Board: ', 'Board Chair (T3 Neon): ', '## Board Chair\n\nThe wake is gone.\n\n'):
+            assert w.read_verdict(board + said)[:3] == ('Board', 'code', 'hold'), (board, said)
+        assert w.read_verdict('Astra: ' + said)[:3] == ('Astra', 'code', 'hold'), said
+hold_on('Board (code', '## Board\nVerdict: I say HOLD.')
+refused(github([note('CODE PASS | Astra | ' + SHA + '\nVerdict: I say FIX FIRST.')]), 'held at', 'Astra (code')
+for body in ('## Board\nVerdict: hold.', '## Board\nI say hold.', 'Board: I veto this.', 'Board: I reject this.', 'Board: PR #7 is on hold', 'Board: #7 is on HOLD', 'Board: keep on hold', 'Board: put this on HOLD', 'Board: let us hold', 'Board: blocked', 'Board verdict: FAIL at ' + SHA,
+             'Board: this is not a code pass', 'Board: Refs #4366. Verdict: HOLD', 'Merging later.\n\nBoard verdict: I say HOLD.'):
+    hold_on('Board (code', body)
+hold_on('no name', 'Update: I say FIX FIRST.')
+# and these words in passing are no decision: another number's hold, a button, or a plain word
+for body in ('Board: merging now, #3077 stays open on HOLD for Stage 2.', 'Board: queued in lane C. No merge performed.', 'CI pending. No merge.', 'Board: blocked slots are cleared', 'Opus R5 pushed. All 4 FIX FIRST items are fixed.'):
+    assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
+for more in ('### NON-BLOCKING', 'NON-BLOCKING: the label', 'No BLOCKERS.', 'HOLD: none', 'NO MERGE CONFLICTS', 'No merge conflicts.', 'It rejects a bad map.', '- Reject path tested', 'Block compression is BC7.', '"JUMP TO HOLD THE STATION" fits', 'HOLD label fits', 'DISK_HOLD is logged',
+             'No GPU run. No merge.', 'The camera held for 2 s', 'My R1 FIX FIRST is withdrawn.', 'This supersedes R4.'):
+    assert github([note(passed + '\n\n' + more)])()['passed_by'] == ['Neon'], more
+# R6 item 3: a pass taken back, on any line of its own comment or in a later one
+BACK = ('Update: CODE PASS withdrawn.', 'Withdrawn.', 'Retracted.', 'I retract this.', 'I withdraw my pass.', 'This pass is rescinded', 'Pass revoked.', 'Superseded by R6 below.', 'Cancelled.', 'Canceled: found a bug', '[retracted]', '**WITHDRAWN**', '_withdrawn_', '<b>withdrawn</b>', 'with\u00addrawn', 'Withdrawal: found a bug',
+        'My verdict is void.', 'This CODE PASS is invalid.', 'I take this back.', 'CODE PASS no longer stands', 'Disregard the pass above.', 'I no longer pass this.')
+for back in BACK:
+    for top in (passed, 'CODE PASS | Neon | ' + SHA, '## Neon blind review R3\n\nCODE PASS at ' + SHA + '\n\nLint: PASS'):
+        body = top + '\n\n' + back
+        refused(github([note(body)]), 'no code review has passed', "Neon's pass was taken back")
+        refused(github([], [review('APPROVED', body)]), 'no code review has passed')
+        refused(github([note(passed), note(body)]), 'no code review has passed')
+        assert github([note(body), note(passed)])()['passed_by'] == ['Neon']   # a plain line gives it again
+    for who in ('Neon: ', 'Neon blind review R4: ', '## Neon\n\n'):   # that seat's pass goes, another's stays
+        refused(github([note(passed), note(who + back)]), 'no code review has passed')
+        assert github([astra('blind review R3: CODE PASS'), note(passed), note(who + back)])()['passed_by'] == ['Astra'], (who, back)
+        assert github([note(who + back), note(passed)])()['passed_by'] == ['Neon'], (who, back)
+    for who in ('', 'Board: '):   # nobody is named, or the Board says it: every pass so far goes
+        refused(github([astra('blind review R3: CODE PASS'), note(passed), note(who + back)]), 'no code review has passed', 'every earlier pass')
+refused(github([note(passed + '\n\nNot a pass any more.')]), 'held at', 'Neon (code')
+refused(github([note(passed), note('Neon: not a pass any more.')]), 'no code review has passed')
+assert github([note(passed), note('Neon blind review R1: CODE PASS withdrawn at ' + OLD)])()['passed_by'] == ['Neon'], "an old round's pass was taken back, not this one"
+refused(github([note(passed), note('Neon blind review R3: CODE PASS withdrawn, see ' + OLD)]), 'no code review has passed')
+assert github([note(passed), note('Neon (visual review): PASS at ' + SHA + '\n\nWithdrawn.')])()['passed_by'] == ['Neon'], 'a picture verdict took the code pass with it'
+for body in ('Cancelled the old run and started another.', 'Superseded probes are gone.', 'R5 pushed: the superseded plan is gone', 'Artoo\u2019s review: the tracker still names a superseded plan.', 'Board: the job was cancelled and requeued'):
+    assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
+for more in ('Ships withdraw past the edge.', 'The withdrawal banner shows.', 'Cancelling the tween frees it.', 'Esc cancels: PASS', 'It no longer clips.', 'Invalid maps are refused: PASS', 'The function returns void.', 'This supersedes my earlier FIX FIRST verdict.'):
+    assert github([note(passed + '\n\n' + more)])()['passed_by'] == ['Neon'], more
+# R6 item 4: a space, a hyphen and an underscore are one in a scope
+for words in ('visual review only', 'visual only', 'picture only', 'screenshot only', 'pictures only', 'look only', 'only visual', 'just pictures', 'visual pass only', 'audio only', 'visual check only'):
+    for gap in (' ', '_', '-', '__', ' - ', '_-'):
+        for line in ('Scope: ' + words.replace(' ', gap), words.replace(' ', gap).upper(), '(' + words.replace(' ', gap) + ')'):
+            refused(github([note(passed + '\n\n' + line)]), 'no code review has passed', 'passed the pictures')
+for line in ('Scope: visual_review', 'Scope: visual (no code)', 'Scope: visual, not code', 'Scope: visual (code not read)', 'Mode: visual', 'Limited to the pictures.', 'I did not read the code.'):
+    refused(github([note(passed + '\n\n' + line)]), 'no code review has passed')
+for line in ('Scope: visual and code', 'Scope: code + visual', 'The only visual change is the wake.', '${'`'}visual_check.gd${'`'} only runs headless', 'ran screenshot_tests.js only', 'look_bench only rehearsed', 'A read_only look at the tools.'):
+    assert github([note(passed + '\n\n' + line)])()['passed_by'] == ['Neon'], line
+# no line may be slow to read, however long it is
+import time
+for line in ('a' * 60000, '-' * 60000, 'visual_' * 8500, 'a.' * 30000 + ': FIX FIRST', 'Verdict: ' + 'I say this is ' * 4500, 'cancel. ' * 7500, 'withdraw ' * 6600, '|' * 60000, 'my x ' * 12000):
+    began = time.process_time()
+    w.read_verdict(passed + '\n\n' + line)
+    assert time.process_time() - began < 6, 'slow to read: ' + line[:20]
 # blocker 2: which pull request counts
 for wrong in (dict(head={'sha': OLD}), dict(base={'ref': 'other'}), dict(head={'repo': {'full_name': 'fork/voidsworn'}}), dict(head={'repo': None}), dict(state='closed')):
     refused(github([note(passed)], pulls=[pull(**wrong)]), 'no open or merged pull request')
@@ -833,7 +896,8 @@ async function godotCheck() {
 const crlf = lines => lines.join('\r\n') + '\r\n';
 const FAKE_HEAD = crlf(['@echo off', '>> "%FAKE_TRACE%" echo %*', 'goto %1', ':init', 'set "OJ_HERE=%~dp0"', 'if defined FAKE_HERE set "OJ_HERE=%FAKE_HERE%"', 'set "OJ_PS=%~dp0none.ps1"',
   'set "OJ_OUT=%FAKE_OUT%"', 'set "OJ_ST=%FAKE_OUT%\\status.txt"', 'set "OJ_SIDE=%FAKE_OUT%\\side"', 'set "JW=%~dp0..\\job_wrap.bat"',
-  'set "JW_PIL=%FAKE_PYTHON%"', 'set "JW_GODOT=no godot"', 'set "JW_FFMPEG=no ffmpeg"', 'exit /b 0',
+  'set "JW_PIL=%FAKE_PYTHON%"', 'set "JW_GODOT=no godot"', 'set "JW_FFMPEG=no ffmpeg"',
+  'if not exist "%OJ_OUT%" mkdir "%OJ_OUT%"', '>> "%OJ_ST%" echo job start', 'exit /b 0',   // the real one writes here before any gate
   ':checkout', 'set "OJ_REPO=%FAKE_REPO%"', 'exit /b 0', ':ships', 'exit /b 0', ':tail', 'if defined FAKE_FAILED exit /b 1', 'exit /b 0']);
 const FAKE_WRAP = crlf(['@echo off', 'if "%~1"=="fail" goto fail', '>> "%FAKE_TRACE%" echo run %JW_STEP% continue=%JW_CONTINUE% gpu=%PC_GPU_MODE% real=%PC_REAL_PROFILE%',
   'set "NOW=%JW_STEP%"', 'set "RAW_ARGS=%*"', 'set "JW_STEP="', 'set "JW_CONTINUE="', 'set "JW_EXPECT="',
@@ -868,7 +932,7 @@ function runJob(args, { go = 'GPU cleared', env = {}, installed = () => {} } = {
   return inScratch(async dir => {
     const vt = path.join(dir, 'home', 'Downloads', 'voidsworn_test');
     const pc = path.join(vt, 'tools_live', VERSION, 'pc');
-    const out = path.join(dir, 'job out');
+    const out = path.join(vt, 'where_ryan_plays', 'out_1');   // where the real head puts it
     put(path.join(vt, 'tools_live', 'current.txt'), VERSION + '\r\n');
     put(path.join(vt, 'desk', 'keep.txt'), 'untouched');
     if (go) put(path.join(vt, 'gpu_go.txt'), go);
@@ -886,7 +950,8 @@ function runJob(args, { go = 'GPU cleared', env = {}, installed = () => {} } = {
     put(path.join(dir, 'other', 'opus_job_head.bat'), FAKE_HEAD);
     put(path.join(dir, 'other', 'where_ryan_plays_sheets.py'), 'print("GATE_PASSED")\n');
     put(path.join(dir, 'godot.exe'), 'not a program');
-    fs.mkdirSync(out);
+    const all = () => fs.readdirSync(dir, { recursive: true }).map(String).filter(name => !/^home[\\/]AppData\b/.test(name)).sort();   // PowerShell keeps its own start cache there
+    const before = all();
     const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(PC|OPUS|OJ|JW|LB|CODEX|TMO|FAKE)_|^(APPDATA|LOCALAPPDATA|XDG_DATA_HOME)$/i.test(k)));
     const got = await run('cmd.exe', ['/d', '/c', at(BAT).replace(/\//g, '\\'), ...args], { cwd: dir,
       env: { ...clean, ...isolated(dir), USERPROFILE: path.join(dir, 'home'), GODOT_EXE: path.join(dir, 'godot.exe'), PYTHONDONTWRITEBYTECODE: '1',
@@ -894,7 +959,7 @@ function runJob(args, { go = 'GPU cleared', env = {}, installed = () => {} } = {
         PC_GPU_QUEUE_MODE: 'staged', PC_PREPARED_TOOLS_VERSION: VERSION, ...(typeof env === 'function' ? env(dir) : env) } });
     const lines = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(l => l.trim()) : [];
     assert.deepEqual(fs.readdirSync(path.join(vt, 'desk')), ['keep.txt'], 'the job wrote to the Desk');
-    return { ...got, trace: lines(path.join(dir, 'trace.txt')), steps: lines(path.join(out, 'steps.txt')), log: lines(path.join(out, 'status.txt')).join('\n') };
+    return { ...got, wrote: all().filter(name => !before.includes(name)), trace: lines(path.join(dir, 'trace.txt')), steps: lines(path.join(out, 'steps.txt')), log: lines(path.join(out, 'status.txt')).join('\n') };
   });
 }
 const drawn = trace => trace.filter(l => l.startsWith('run ')).map(l => l.split(' continue=')[0].slice(4)).filter(s => GROUPS.includes(s));
@@ -910,7 +975,7 @@ const REFUSALS = [['a short commit', ['abc1234'], {}, /40-character/], ['no comm
   ['the job head\'s test root', [SHA], dir => ({ PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: dir }), INSTALLED],
   ['no prepared tools version', [SHA], { PC_PREPARED_TOOLS_VERSION: '' }, /tools_live version/],
   ['a tools version that climbs out', [SHA], { PC_PREPARED_TOOLS_VERSION: '..\\..\\..\\other' }, /tools_live version/]];
-const CHANGED = /installed tools are missing, linked or changed/;
+const CHANGED = /installed tools or this job's own folder are missing, linked or changed\. Nothing was written/;
 const TAMPERED = [...[['jobs', 'tools_live', VERSION, 'pc', 'jobs'], ['pc', 'tools_live', VERSION, 'pc'], ['version', 'tools_live', VERSION], ['tools_live', 'tools_live']]
   .map(([what, ...where]) => ['a linked ' + what + ' folder', relinked(...where), /is a link/]),
 ['a linked voidsworn_test folder', relinked(), /is a link/],
@@ -918,6 +983,17 @@ const TAMPERED = [...[['jobs', 'tools_live', VERSION, 'pc', 'jobs'], ['pc', 'too
 ['a gate file that hashes.txt lists otherwise', ({ hashes }) => fs.appendFileSync(hashes, '1'.repeat(64) + '  jobs/where_ryan_plays_sheets.py\n'), /sheets\.py differs from hashes\.txt/],
 ['a hashes.txt without the job head', ({ hashes }) => fs.writeFileSync(hashes, ''), /does not list the job head/],
 ['a missing import helper', ({ pc }) => fs.rmSync(path.join(pc, 'jobs', 'look_bench_import.bat')), CHANGED]];
+// R6 item 1, Astra's R5 repro: the job's own folder leads to the shared Desk, so the head's first line of status.txt lands there.
+const folderLink = (target, file) => { fs.mkdirSync(target, { recursive: true }); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.symlinkSync(target, file, 'junction'); };
+const OWN = 'where_ryan_plays';
+const toDesk = ({ vt }) => folderLink(path.join(vt, 'desk'), path.join(vt, OWN));
+const MISPLACED = [['its own folder linked to the Desk', toDesk, /where_ryan_plays is a link/], ['its own folder linked to the Desk while the GPU is not cleared', toDesk, /where_ryan_plays is a link/, ''],
+  ['its own folder linked to another place', ({ vt, dir }) => folderLink(path.join(dir, 'away'), path.join(vt, OWN)), /where_ryan_plays is a link/],
+  ['its own folder linked to nowhere', ({ vt, dir }) => { folderLink(path.join(dir, 'gone'), path.join(vt, OWN)); fs.rmdirSync(path.join(dir, 'gone')); }, /where_ryan_plays is a link/],
+  ['an output folder that is there and linked to the Desk', ({ vt }) => folderLink(path.join(vt, 'desk'), path.join(vt, OWN, 'out_1')), /out_1 is a link/],
+  ['a Desk linked to its own folder', ({ vt }) => { fs.renameSync(path.join(vt, 'desk'), path.join(vt, OWN)); folderLink(path.join(vt, OWN), path.join(vt, 'desk')); }, /desk is a link/],
+  ['a file in the place of its own folder', ({ vt }) => put(path.join(vt, OWN), 'x'), /where_ryan_plays is a file/],
+  ['a linked Downloads folder', ({ dir }) => { fs.renameSync(path.join(dir, 'home', 'Downloads'), path.join(dir, 'home', 'real')); folderLink(path.join(dir, 'home', 'real'), path.join(dir, 'home', 'Downloads')); }, /Downloads is a link/]];
 const stopsBeforeTheGate = words => got => {
   assert.notEqual(got.status, 0);
   assert.deepEqual(stepsOf(got.trace), [INIT, 'fail ' + words, 'tail']);
@@ -931,6 +1007,15 @@ const RUNS = [
   }]),
   ['the job stops when the head is not the installed copy', [SHA], { env: dir => ({ FAKE_GATE: 'pass', FAKE_HERE: path.join(dir, 'other') + '\\' }) },
     stopsBeforeTheGate('the job head is not the installed copy')],
+  ...MISPLACED.map(([what, installed, words, go = 'GPU cleared']) => ['the job refuses ' + what + ' and writes nothing', [SHA], { go, env: { FAKE_GATE: 'pass' }, installed }, got => {
+    assert.equal(got.status, 2, JSON.stringify(got));
+    assert.match(got.text, words);
+    assert.match(got.text, CHANGED);
+    assert.deepEqual(got.trace, [], 'something ran first');
+    assert.deepEqual(got.wrote, []);
+  }]),
+  ['the job stops when the head puts its output anywhere but this job\'s folder', [SHA], { env: dir => ({ FAKE_GATE: 'pass', FAKE_OUT: path.join(dir, 'job out') }) },
+    stopsBeforeTheGate('the installed gate files or this run\'s own folder are missing, linked or changed')],
   ...TAMPERED.map(([what, installed, words]) => ['the job refuses ' + what + ' before it calls the head', [SHA], { env: { FAKE_GATE: 'pass' }, installed }, got => {
     assert.equal(got.status, 2, JSON.stringify(got));
     assert.match(got.text, words);
@@ -948,7 +1033,8 @@ const RUNS = [
     assert.match(got.text, /REFUSED: no gpu_go\.txt/);
     assert.deepEqual(stepsOf(got.trace), [INIT, 'run gate', 'tail']);
   }],
-  ['a clean run does every group once, in order, on one pinned checkout, and records each exit code', [SHA], { env: { FAKE_GATE: 'pass' } }, got => {
+  ['a clean run beside an older one does every group once, in order, on one pinned checkout, and records each exit code', [SHA],
+    { env: { FAKE_GATE: 'pass' }, installed: ({ vt }) => put(path.join(vt, OWN, 'out_0', 'desk', 'packet.json'), '{}') }, got => {
     assert.equal(got.status, 0, JSON.stringify(got));
     assert.deepEqual(stepsOf(got.trace), [INIT, 'run gate', 'checkout new ' + SHA, 'ships', 'import', ...GROUPS.map(g => 'run ' + g),
       'run packet', 'run packet check', 'tail']);

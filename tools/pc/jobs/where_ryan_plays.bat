@@ -11,6 +11,7 @@ rem The shots are listed in godot/bench/where_ryan_plays.json. Each group is its
 rem FAILED, the next still runs, and the packet names what is missing.
 rem The packet is desk\ inside this run's own output folder: sheets, crops, clips and packet.json. Nothing is written to
 rem Downloads\voidsworn_test\desk. Run it again, or on another commit, and it gets a new folder.
+rem A link anywhere on the way to that folder, or to the installed tools, stops the job before anything is written.
 rem Look only: no frame timing and no GPU claim of its own. Every Godot start goes through job_wrap and tmo.bat, which
 rem gives it a throwaway profile. Usage notes: godot/bench/README.md.
 setlocal EnableExtensions DisableDelayedExpansion
@@ -18,6 +19,7 @@ set "JOB=where_ryan_plays"
 set "LABEL=4387"
 set "TOOLS=godot pil ffmpeg"
 set "PIN_HEAD=%~1"
+set "OJ_OUT="
 if defined PC_REAL_PROFILE (echo FAILED: PC_REAL_PROFILE is set. This job never runs on the real game profile & exit /b 2)
 if /i not "%PC_GPU_QUEUE_MODE%"=="staged" (echo FAILED: start this job from the PC queue, as PC_GPU_QUEUE=staged & exit /b 2)
 if defined CODEX_SLOT_ATTEMPT (echo FAILED: queue this job by itself, not inside a Codex slot & exit /b 2)
@@ -42,7 +44,7 @@ set "LIVE=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%TLV%\pc"
 set "HEAD=%LIVE%\jobs\opus_job_head.bat"
 if not exist "%HEAD%" (echo FAILED: no installed job head at %HEAD% & exit /b 2)
 call :trusted
-if errorlevel 1 (echo FAILED: the installed tools are missing, linked or changed & exit /b 2)
+if errorlevel 1 (echo FAILED: the installed tools or this job's own folder are missing, linked or changed. Nothing was written & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 call :prepare
@@ -56,18 +58,21 @@ call "%HEAD%" tail
 exit /b %ERRORLEVEL%
 
 rem ---- The commit being judged never supplies its own judge. The head, the watchdog, the gate, the gpu_go.txt check and the
-rem ---- import helper are the installed version's own files: neither they nor any folder from them up to voidsworn_test may be a
-rem ---- link, and each must match hashes.txt when that lists it. hashes.txt does not list the last three yet, so their hashes are
-rem ---- logged. This runs before the head is called, and once more before the gate.
+rem ---- import helper are the installed version's own files, and each must match hashes.txt when that lists it. hashes.txt does not
+rem ---- list the last three yet, so their hashes are logged.
+rem ---- The head writes status.txt into voidsworn_test\where_ryan_plays\out_<time>_<n> before the gate has said anything. So that
+rem ---- folder is checked first, with everything already in it, and the Desk: a linked Desk could be this job's own folder.
+rem ---- None of these files or folders, nor any folder from them up to the drive, may be a link. This runs before the head is called,
+rem ---- and once more before the gate, when the new out_ folder is there to be checked too.
 :trusted
-powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $root = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE 'Downloads\voidsworn_test')); function Test-Place($path) { $file = Get-Item -LiteralPath $path -Force; $at = $file; while ($at) { if ($at.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ($at.FullName + ' is a link') }; if ($at.FullName -eq $root) { return $file }; if ($at -is [IO.FileInfo]) { $at = $at.Directory } else { $at = $at.Parent } }; throw ($path + ' is not under ' + $root) }; $list = Test-Place (Join-Path (Split-Path -Parent $env:LIVE) 'hashes.txt'); $listed = @{}; foreach ($line in [IO.File]::ReadAllLines($list.FullName)) { if ($line -match '\A([0-9a-f]{64})  (\S+)\z') { $listed[$Matches[2].Replace('/', '\')] = $Matches[1] } }; if (-not $listed.ContainsKey('jobs\opus_job_head.bat')) { throw 'hashes.txt does not list the job head' }; $gate = 'jobs\where_ryan_plays_sheets.py', 'capture_preflight.ps1', 'jobs\look_bench_import.bat'; foreach ($name in @($listed.Keys) + $gate) { $file = Test-Place (Join-Path $env:LIVE $name); $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); if ($listed.ContainsKey($name) -and $listed[$name] -ne $hash) { throw ($name + ' differs from hashes.txt') }; if ($gate -contains $name) { Write-Output ('installed ' + $hash + ' ' + $name) } }"
+powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $root = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE 'Downloads\voidsworn_test')); function Test-Place($path) { $full = [IO.Path]::GetFullPath($path); if (-not $full.StartsWith($root + '\', 'OrdinalIgnoreCase')) { throw ($full + ' is not under ' + $root) }; for ($at = $full; $at; $at = [IO.Path]::GetDirectoryName($at)) { try { $kind = [IO.File]::GetAttributes($at) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }; if ($kind -band [IO.FileAttributes]::ReparsePoint) { throw ($at + ' is a link') } }; $full }; $job = Test-Place (Join-Path $root $env:JOB); $null = Test-Place (Join-Path $root 'desk'); if ([IO.Directory]::Exists($job)) { foreach ($item in Get-ChildItem -LiteralPath $job -Force) { $null = Test-Place $item.FullName } } elseif ([IO.File]::Exists($job)) { throw ($job + ' is a file') }; if ($env:OJ_OUT -and [IO.Path]::GetDirectoryName((Test-Place $env:OJ_OUT)) -ne $job) { throw ($env:OJ_OUT + ' is not a folder of this job') }; $list = Test-Place (Join-Path (Split-Path -Parent $env:LIVE) 'hashes.txt'); $listed = @{}; foreach ($line in [IO.File]::ReadAllLines($list)) { if ($line -match '\A([0-9a-f]{64})  (\S+)\z') { $listed[$Matches[2].Replace('/', '\')] = $Matches[1] } }; if (-not $listed.ContainsKey('jobs\opus_job_head.bat')) { throw 'hashes.txt does not list the job head' }; $gate = 'jobs\where_ryan_plays_sheets.py', 'capture_preflight.ps1', 'jobs\look_bench_import.bat'; foreach ($name in @($listed.Keys) + $gate) { $hash = (Get-FileHash -LiteralPath (Test-Place (Join-Path $env:LIVE $name)) -Algorithm SHA256).Hash.ToLowerInvariant(); if ($listed.ContainsKey($name) -and $listed[$name] -ne $hash) { throw ($name + ' differs from hashes.txt') }; if ($gate -contains $name) { Write-Output ('installed ' + $hash + ' ' + $name) } }"
 exit /b %ERRORLEVEL%
 
 rem ---- the gate, then one pinned checkout. A failure here stops the job: there is nothing worth drawing.
 :prepare
 if /i not "%OJ_HERE%"=="%LIVE%\jobs\" (call "%JW%" fail "the job head is not the installed copy" & exit /b 1)
 call :trusted >> "%OJ_ST%" 2>&1
-if errorlevel 1 (call "%JW%" fail "the installed gate files are missing, linked or changed" & exit /b 1)
+if errorlevel 1 (call "%JW%" fail "the installed gate files or this run's own folder are missing, linked or changed" & exit /b 1)
 set "PC_GPU_MODE=none"
 set "JW_STEP=gate" & call "%JW%" run 300 "%JW_PIL%" -I "%LIVE%\jobs\where_ryan_plays_sheets.py" gate --commit %PIN_HEAD% > "%OJ_OUT%\gate.txt" 2>&1
 if errorlevel 1 (type "%OJ_OUT%\gate.txt" & exit /b 1)

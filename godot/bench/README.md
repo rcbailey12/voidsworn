@@ -119,6 +119,8 @@ It is a `staged` job, so each group books its own GPU slot. It never asks for th
 - `All checks` is green there, a code review passed there, and no reviewer holds it.
 - `Downloads\voidsworn_test\gpu_go.txt` says `GPU cleared` (read again before every group).
 - `PC_REAL_PROFILE` is not set. Every Godot start gets the watchdog's throwaway profile, and the script refuses any other.
+- `voidsworn_test\where_ryan_plays` is a real folder. A link there, in it, or anywhere above it, or a linked `desk`, stops the job
+  before it writes its first file, `status.txt`. The new `out_` folder is checked the same way before the gate runs.
 
 How the gate reads a review (comments and review bodies from the owner's account, newest word from each reviewer):
 
@@ -128,17 +130,21 @@ How the gate reads a review (comments and review bodies from the owner's account
 | `CODE PASS` naming two commits, a delta, or none | nothing. Post a plain line for the exact head |
 | `PASS`, or any `visual review` or `look r2` | a picture verdict, never a code review |
 | `MERGE`, `APPROVE`, or GitHub's own approval | nothing. Permission to merge is not a code review |
-| `FIX FIRST`, `BLOCKING`, `REQUEST CHANGES`, `APPROVE WITH CHANGES`, `DO NOT MERGE`, `COMBINE FIRST`, `VETO`, `CODE FAIL`, `HOLD` | a hold on the commit right beside it (`FIX FIRST at <commit>`), or on every commit when there is none, until that reviewer passes this one. A run number, a date or a link is not a commit |
-| `Board`, `Board Chair (T3 Neon)` and the like | the Board's own word: its holds count anywhere in the comment, and only the Board lifts them |
+| `FIX FIRST`, `HOLD`, `BLOCK`, `REJECT`, `VETO`, `DO NOT MERGE`, `NO MERGE`, `REQUEST CHANGES`, `APPROVE WITH CHANGES`, `COMBINE FIRST`, `CODE FAIL` and close forms (`BLOCKED`, `NOT READY`, `CANNOT MERGE`) | a hold on the commit right beside it (`FIX FIRST at <commit>`), or on every commit when there is none, until that reviewer passes this one. A run number, a date or a link is not a commit |
+| `Board`, `Board Chair (T3 Neon)` and the like | the Board's own word: its holds count anywhere in the comment, and only the Board lifts them. A `HOLD` said of another number (`#3077 stays on HOLD`) is that one's |
+| `Neon: CODE PASS withdrawn`, and `retracted`, `rescinded`, `revoked`, `superseded`, `cancelled` | takes back that reviewer's pass. From the Board, or with no reviewer named, it takes back every pass so far |
 
-The whole comment is read, and a hold on any line beats a pass on any other:
+The whole comment is read, and a hold on any line beats a pass on any other. It needs no `review` or `Verdict:` beside it:
 
 - A heading such as `## Neon blind review R2` may carry its verdict further down. A pass counts only when every line from the heading
   to the verdict is plain too, so `Lint: PASS` or `Visual review only` in between means no code pass.
 - Below a plain pass, any hold word counts, even a quoted one. The exceptions are whole sentences that say there is none or that it is
   over (`BLOCKING: none.`, `This supersedes my FIX FIRST.`, `The R1 FIX FIRST items are fixed.`) and a hold pinned to an older commit.
-  If a pass is read as a hold by mistake, post the plain first line again by itself.
-- `Visual review only`, `Scope: visual-only` and the like on any line make the whole comment a picture verdict.
+  Short words such as `HOLD` and `REJECT` count in capitals, or in any case after `Verdict:` or `I say`. `NON-BLOCKING` is no hold.
+- `withdrawn`, `superseded`, `cancelled` and the like anywhere in a passing comment take that pass back, even in a sentence about code.
+- If a pass is read as a hold or as taken back by mistake, post the plain first line again by itself.
+- `Visual review only`, `Scope: visual_only` and the like on any line make the whole comment a picture verdict. A space, a hyphen and
+  an underscore are the same there.
 - GitHub's `Request changes` holds until an approval whose text is that plain `CODE PASS` line.
 
 Each group is its own Godot start. A placeholder hull, a missing frame, a blank picture (one flat tint counts as blank) or a hang
