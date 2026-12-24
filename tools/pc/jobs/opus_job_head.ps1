@@ -2888,7 +2888,7 @@ function Get-WarmFleet($source) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "installed fleet has a link: $($item.FullName)" }
         if ($item.Name -eq '.git') { throw "installed fleet contains a nested repo: $($item.FullName)" }
         $rel = $item.FullName.Substring($source.Length + 1).Replace('\', '/')
-        if ($rel -match '^assets/ships/(?:(?:test|previews|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
+        if ($rel -match '^assets/ships/(?:(?:test|previews|detail|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
         if ($item -is [IO.DirectoryInfo]) { $pending.Push($item); continue }
         if ($rel -match '\.import$') { $fleet.Imports["godot/$rel"] = $item; continue }
         if ($rel -match '\.uid$' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
@@ -4867,7 +4867,7 @@ function Get-SnapshotShipFiles($srcFull) {
         if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "ships source contains a link: $($entry.FullName)" }
         if ($entry.Name -eq '.git') { throw "ships source contains a nested repo: $($entry.FullName)" }
         $rel = $entry.FullName.Substring($srcFull.Length + 1).Replace('\', '/')
-        if ($rel -match '^assets/ships/(?:(?:test|previews|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
+        if ($rel -match '^assets/ships/(?:(?:test|previews|detail|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
         if ($entry -is [IO.DirectoryInfo]) { $pending.Push($entry); continue }
         if ($rel -match '\.uid$' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
         $files.Add(@{ Rel = $rel; Item = $entry })
@@ -5021,7 +5021,7 @@ function Test-ShipsAgainstSnapshot($repo, $hashFile, $snapIdentFile, $sideIdentF
     while ($pending.Count) {
       foreach ($e in @($pending.Pop().EnumerateFileSystemInfos())) {
         $rel = $e.FullName.Substring($godotFull.Length + 1).Replace('\', '/')
-        if ($rel -match '^assets/ships/(?:(?:test|previews|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
+        if ($rel -match '^assets/ships/(?:(?:test|previews|detail|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
         if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { $bad.Add("unexpected link in ship tree: $rel"); continue }
         if ($e -is [IO.DirectoryInfo]) { $pending.Push($e); continue }
         if ($rel -match '\.uid\z' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
