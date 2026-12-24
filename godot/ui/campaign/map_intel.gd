@@ -20,7 +20,7 @@ func fleet_power() -> float:
 	return BattleAPI.RulesScript.fleet_power_for(C.RUN, C.HULLS, C.RARITY, C.derive)
 
 func _meeting(n: Dictionary) -> bool:
-	return not C.jt(n.get("done")) and View.hunter_node_is(C, n)
+	return not C.jt(n.get("done")) and View.hunter_node_certainty(C, n) != ""
 
 func danger(n: Dictionary) -> Dictionary:
 	return _danger(n, _meeting(n))
