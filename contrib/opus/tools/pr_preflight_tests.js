@@ -77,7 +77,7 @@ try {
 
   const run = (options = {}, args = {}) => {
     const { sha = head, state = 'open', source = REPO, ref = branch, body = marker + '\nRefs #42\n', scope = 'Deliver to: tools/',
-      checks = { status: 'completed', conclusion: 'success' }, jobName = 'All checks', lint = () => assert.fail('the lint is not needed'),
+      checks = { status: 'completed', conclusion: 'success' }, jobName = 'All checks', jobs = [], lint = () => assert.fail('the lint is not needed'),
       // What the PR says when it is read a second time.
       later = {} } = options;
     let pulls = 0;
@@ -92,8 +92,8 @@ try {
       if (route.includes('/workflows/checks.yml/runs?head_sha=' + head)) {
         return JSON.stringify({ workflow_runs: checks ? [{ id: 5, run_attempt: 2, head_sha: head, ...checks }] : [] });
       }
-      if (route.endsWith('/actions/runs/5/attempts/2/jobs')) {
-        return JSON.stringify([{ jobs: [] }, { jobs: [{ name: jobName, head_sha: head, status: 'completed', conclusion: 'success' }] }]);
+      if (route.endsWith('/actions/runs/5/attempts/2/jobs?per_page=100')) {
+        return JSON.stringify([{ jobs }, { jobs: checks.status === 'completed' ? [{ name: jobName, head_sha: head, status: 'completed', conclusion: 'success' }] : [] }]);
       }
       throw new Error('HTTP 404 ' + route);
     };
@@ -166,9 +166,21 @@ try {
     assert.deepEqual([result.ok, result.failed], [ok, ok ? [] : ['still current']], conclusion + '\n' + result.text);
     assert.match(result.rows.at(-1).detail, ok ? /All checks is green/ : /failed or was cancelled at the head during this check/, conclusion);
   }
+  // R17 on PR 4364: one job has failed while the others still run. All checks can no longer pass.
+  const job = (conclusion, more = {}) => ({ name: 'Standing checks (3 of 4)', head_sha: head, status: 'completed', conclusion, ...more });
+  const early = jobs => run({ checks: { status: 'in_progress' }, jobs: [job('success'), ...jobs, job(null, { status: 'in_progress' })], lint: () => '' });
+  for (const conclusion of ['failure', 'cancelled', 'timed_out', 'action_required', 'neutral', 'stale']) {
+    const result = early([job(conclusion)]);
+    assert.deepEqual([result.ok, result.failed], [false, ['checks']], conclusion + '\n' + result.text);
+    assert.match(result.text, /failed or was cancelled/, conclusion);
+  }
+  for (const jobs of [[], [job('skipped')], [job('failure', { head_sha: root })]]) assert.ok(early(jobs).ok, JSON.stringify(jobs));
+  const late = [];
+  const midway = run({ checks: { status: 'in_progress' }, jobs: late, lint: () => { late.push(job('failure')); return ''; } });
+  assert.deepEqual([midway.ok, midway.failed], [false, ['still current']], midway.text);
   // A green run started again leaves no green lint to fall back on.
   let reads = 0;
-  const rerun = run({ checks: { get status() { return reads++ ? 'queued' : 'completed'; }, conclusion: 'success' } });
+  const rerun = run({ checks: { get status() { return reads++ < 2 ? 'completed' : 'queued'; }, conclusion: 'success' } });
   assert.deepEqual([rerun.ok, rerun.failed], [false, ['still current']], rerun.text);
   assert.match(rerun.rows.at(-1).detail, /was green and is now pending/);
 

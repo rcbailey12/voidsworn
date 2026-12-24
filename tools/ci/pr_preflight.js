@@ -22,16 +22,17 @@ function cleanEnv(extra = {}) {
   return env;
 }
 
-// The state of "All checks" on one exact commit: green, red, pending or none. Only the newest checks.yml run counts.
+// The state of "All checks" on one exact commit: green, red, pending or none. Only the newest checks.yml run counts. All checks
+// needs every job, so one job that failed makes a run red while the others still work.
 function hostedChecks(api, sha, branch) {
   const runs = api(`repos/${REPO}/actions/workflows/checks.yml/runs?head_sha=${sha}&branch=${encodeURIComponent(branch)}&per_page=1`);
   const latest = runs.workflow_runs?.[0];
   if (latest?.head_sha !== sha) return 'none';
-  if (latest.status !== 'completed') return 'pending';
-  if (latest.conclusion !== 'success') return 'red';
-  return api(`repos/${REPO}/actions/runs/${latest.id}/attempts/${latest.run_attempt}/jobs`, ['--paginate', '--slurp'])
-    .some(page => page.jobs.some(job => job.name === 'All checks' && job.head_sha === sha &&
-      job.status === 'completed' && job.conclusion === 'success')) ? 'green' : 'red';
+  if (latest.status === 'completed' && latest.conclusion !== 'success') return 'red';
+  const done = api(`repos/${REPO}/actions/runs/${latest.id}/attempts/${latest.run_attempt}/jobs?per_page=100`, ['--paginate', '--slurp'])
+    .flatMap(page => page.jobs).filter(job => job.head_sha === sha && job.status === 'completed');
+  if (latest.status !== 'completed') return done.some(job => !['success', 'skipped'].includes(job.conclusion)) ? 'red' : 'pending';
+  return done.some(job => job.name === 'All checks' && job.conclusion === 'success') ? 'green' : 'red';
 }
 
 // The paths an issue's "Deliver to" line grants. Words around them grant nothing.
