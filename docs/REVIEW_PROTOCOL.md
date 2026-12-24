@@ -70,8 +70,9 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
       label. Neither line counts when it is quoted (`> ...`), indented, a list item or code.
     - The first six lines (or the first four with text, if longer) name no other commit, full or short. Every word of 4 or more
       hex digits there counts as one, apart from issue numbers, dates, decimals, lines of a file (`battle.gd:1095-1151`), amounts
-      with their noun ("1050 files", "3441/3441 checks") and "added" beside a noun ("53 added files"). An amount set as code or on
-      a line about a head, a check of one or a choice ("at", "from", "or") counts, and so does a job id. Write "R2" or "main"
+      with their noun ("1050 files", "53 added files", "3441/3441 checks"). An amount set as code counts, and so does every amount
+      from the first line that names a commit or speaks about a head, a check of one or a choice ("at", "from", "or"), so put
+      amounts first or further down. Code marks need their partner on the same line. A job id counts. Write "R2" or "main"
       for any other commit, or put its SHA further down. Another commit may stand only in these places:
       - On the first line, as `(delta from R1 <SHA>)` or `(base <SHA>)`.
       - On a line of its own, `Base: <SHA>`, `Based on <SHA>` or `Merge base: <SHA>`, with nothing else on it: no list mark, quote,

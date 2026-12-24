@@ -44,38 +44,50 @@ function approvalHeld(reviews) {
 // Markdown and HTML marks are not part of a name, a verdict or a SHA, and "_" would hide where one starts.
 const plain = line => line.replace(/[_*`]|<\/?[a-z]{1,6}>/gi, ' ').replace(/\s+/g, ' ');
 
+// These say themselves what they are: "battle.gd:1095-1151, 1160", "line 3292", "0.00015", "2026-12-23".
+const PLAIN = [String.raw`\.(?:gd|gdshader|gdshaderinc|glsl|tscn|tres|godot|cfg|import|c?js|mjs|ts|py|ps1|psm1|bat|sh|md|txt|json|ya?ml|html|css|csv):\d{1,6}(?:-\d{1,6})?(?:, ?\d{1,6}(?:-\d{1,6})?)*(?!\w)`,
+  String.raw`\blines? \d{1,6}(?:-\d{1,6})?(?!\w)`, String.raw`(?<![\w.])\d{1,3}\.\d+(?!\w)`, String.raw`(?<!\w)20\d\d(?<dash>[-/])\d\d?\k<dash>\d\d?(?!\w)`,
+  // "#4361", "PR 4364", "opus/issue-4361". Not "Head: #5308".
+  String.raw`(?<!\b(?:head|tip|sha|commit|at|is|was|onto|against|match|matches|matched|verified|rebased)\b[^a-z0-9]*)(?:#|\b(?:PRs?|issues?|refs?)[ -]#?|\/(?:issues|pull)\/)\d{1,6}(?!\w)`].join('|');
+const plainOnes = new RegExp(PLAIN, 'gi'), PLAIN_OR_HEX = new RegExp(String.raw`${PLAIN}|(?<![a-z0-9]|[a-z0-9]_)[a-f0-9]{4,40}(?!_?[a-z0-9])`, 'gi');
+
+// A number or word set as code is never an amount, whatever stands beside it (`5308`, `git checkout 5308`). \u2039 \u203a are put
+// around it, so that nothing below can take it for one. Code runs from one row of backticks to the next row of the same length,
+// read from the left. When a line has a row without a partner, a fence, a code tag or an escaped backtick, nobody can say from
+// that line where the code ends, so "blurred" is true and all of the top lines are read as code. An indented line is code too.
+const FENCE = /^(?:[\s>*+-]|\d+[.)]\s)*(?:`{3,}[^`]*|~{3,}.*)$/;
+const SPAN = /(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)/g;
+const blurred = line => FENCE.test(line) || /\\`|<\/?(?:code|kbd|samp|tt|pre|var)\b/i.test(line) || line.replace(SPAN, '').includes('`');
+const asCode = text => text.replace(PLAIN_OR_HEX, word => /^[a-f0-9]+$/i.test(word) ? ` \u2039${word}\u203a ` : word);
+
 // The two ways a line can look. "spaced" ends a word at every mark ("**Head**5308"), "shown" is the line as the page shows it
-// ("5308**f9d6**" is one word). An "_" inside a word is part of it. Characters nobody can see are dropped. "spaced" also puts
-// \u2039 \u203a around a number or word that is set as code on its own (`5308`), so that nothing below can take it for an amount.
-const MARKS = /[*`]|(?<![a-z0-9])_|_(?![a-z0-9])|<\/?[a-z]{1,6}>/gi, UNSEEN = /[\u00ad\u200b-\u200f\u2060\ufeff]/g;
-const CODE = /`+([^a-z0-9`]*[a-f0-9]{4,40}(?:[^a-z0-9`]+[a-f0-9]{4,40})*[^a-z0-9`]*)`+/gi;
-const spaced = line => line.replace(UNSEEN, '').replace(/<\/?(?:code|kbd|samp|tt|pre|var)>/gi, '`')
-  .replace(CODE, (all, inside) => ` ${inside.replace(/[a-f0-9]{4,40}/gi, '\u2039$&\u203a')} `).replace(MARKS, ' ').replace(/\s+/g, ' ').trim();
-const shown = line => line.replace(UNSEEN, '').replace(MARKS, '').replace(/\s+/g, ' ').trim();
+// ("5308**f9d6**" is one word). An "_" inside a word is part of it. Characters nobody can see are dropped.
+const MARKS = /[*`]|(?<![a-z0-9])_|_(?![a-z0-9])|<\/?(?![a-f]{4,6}>)[a-z]{1,6}>/gi, UNSEEN = /[\u00ad\u200b-\u200f\u2060\ufeff]/g;
+const spaced = (line, code = false) => (code || /^(?: {4}|\t)/.test(line) ? asCode(line.replace(UNSEEN, '')) : line.replace(UNSEEN, '').replace(SPAN, (all, ticks, inside) => ` ${asCode(inside)} `))
+  .replace(MARKS, ' ').replace(/\s+/g, ' ').trim();
+const shown = line => line.replace(UNSEEN, '').replace(/<!--.*?-->|<\/?[a-z][^>]*>/gi, '').replace(MARKS, '').replace(/\s+/g, ' ').trim();
 
 // How a pass names commits. It pins one, and its top lines may name no other. Every word there made of 4 to 40 hex digits counts
 // as a commit, wherever it stands and whatever stands around it, so line ends, ranges, "or" and slashes need no rules. Only the
 // exact shapes below do not count. That refuses some honest passes, and those PRs then get a new blind review.
 //
-// These say themselves what they are: "battle.gd:1095-1151, 1160", "line 3292", "0.00015", "2026-12-23".
-const PLAIN = [String.raw`\.(?:gd|gdshader|gdshaderinc|glsl|tscn|tres|godot|cfg|import|c?js|mjs|ts|py|ps1|psm1|bat|sh|md|txt|json|ya?ml|html|css|csv):\d{1,6}(?:-\d{1,6})?(?:, ?\d{1,6}(?:-\d{1,6})?)*(?!\w)`,
-  String.raw`\blines? \d{1,6}(?:-\d{1,6})?(?!\w)`, String.raw`(?<![\w.])\d{1,3}\.\d+(?!\w)`, String.raw`(?<!\w)20\d\d([-/])\d\d?\1\d\d?(?!\w)`].map(form => new RegExp(form, 'gi'));
-// "#4361", "PR 4364", "opus/issue-4361". Not "Head: #5308".
-const ISSUE = /(?<!\b(?:head|tip|sha|commit|at|is|was|onto|against|match|matches|matched|verified|rebased)\b[^a-z0-9]*)(?:#|\b(?:PRs?|issues?|refs?)[ -]#?|\/(?:issues|pull)\/)\d{1,6}(?!\w)/gi;
-// "1050 files", "3441/3441 checks", "6176-byte", "RTX 5080", when the noun ends its phrase and the line says nothing about a head,
-// a check of one, or a choice. "5308 checks out" and "Commit 5308 tests fine" name a commit.
-const AFTER = String.raw`(?=[.,;:)\]]|$|\n| (?:and|in|of|on|across|per|with|were|are|pass|passed|passing|green|ok|failed|changed|added|lost)\b)`;
-const AMOUNT = new RegExp(String.raw`(?<![\w./#\u2039-])(?:(?:\d{1,6}(?:\/| of ))?\d{1,6} (?:ms|s|sec|mb|gb|kb|px|hz|deg|fps|bytes|lines|files|cases|tests|checks|shards|rows|hunks|frames)${AFTER}|\d{1,6}\/\d{1,6} (?:pass|passed|passing|green|ok|hulls|ships|seeds)\b|\d{1,6}-byte\b|RTX \d{4}(?!\w))`, 'gi');
-const HEAD_TALK = /\b(?:heads?|tip|sha|commits?|at|from|onto|match\w*|equal\w*|against|re-?bas\w*|verif\w*|pin(?:s|ned)?|stands?|live|remote|actual\w*|either|or|vs|versus|instead|maybe|perhaps)\b/i;
-// "53 added files", "no dashes added." The word alone, set as code, or after "or", a slash or a head word is a commit.
-const NOUN = 'files?|rows?|tests?|checks?|lines?|cases|scripts?|code|assertions|dashes|docs?|words';
-const ADDED = new RegExp(String.raw`(?<![\w/.\u2039-]|\b(?:either|or|vs|versus|heads?|tip|commits?|sha|at|is|was|now|onto|against|match|matches|matched|verified|rebased|reviewed)[^a-z0-9]*)added (?=(?:${NOUN})\b)|(?<=\b(?:${NOUN}) )added(?=[.,;)]|$|\n)`, 'gi');
+// "1050 files", "53 added files", "3441/3441 checks", "6176-byte", "RTX 5080" are left out when the noun ends its phrase. From the
+// first line that speaks about a head, a check of one or a choice, or that names a commit, nothing is an amount any more, so an
+// alternative on a later line counts too. "5308 checks out" and "Head: X or" above "5308 files" name a commit.
+const AFTER = String.raw`(?=[.,;:)\]]|$| (?:and|in|of|on|across|per|with|were|are|pass|passed|passing|green|ok|failed|changed|added|lost)\b)`;
+const AMOUNT = new RegExp(String.raw`(?<![\w./#\u2039-])(?:(?:(?:\d{1,6}(?:\/| of ))?\d{1,6} (?:ms|s|sec|mb|gb|kb|px|hz|deg|fps|bytes|lines|files|cases|tests|checks|shards|rows|hunks|frames)|\d{1,6} added (?:files|lines|tests|checks|cases|hunks))${AFTER}|\d{1,6}\/\d{1,6} (?:pass|passed|passing|green|ok|hulls|ships|seeds)\b|\d{1,6}-byte\b|RTX \d{4}(?!\w))`, 'gi');
+const HEAD_TALK = /\b(?:heads?|tip|sha|commits?|at|from|onto|match\w*|equal\w*|against|re-?bas\w*|verif\w*|pin(?:s|ned)?|stands?|live|remote|actual\w*|either|or|vs|versus|instead|maybe|perhaps)\b|(?:^|\s)[/|=~]+(?=\s|$)|[-=~]>|\u2192/i;
 // Runs of 7 or more hex digits count also with letters stuck to them. The start of "feedback" is not a SHA.
 const hexIn = text => (text.match(/[a-z0-9]+/gi) || []).flatMap(word =>
   (word.match(/[a-f0-9]{7,}/gi) || []).filter(id => id === word || id.length > 9 || /\d/.test(id)));
+const ONLY_HEAD = /^(?:head|reviewed commit): ?\u2039? ?[a-f0-9]{40} ?\u203a?\.?$/i;
 function commitsIn(text) {
-  const talk = text.split('\n').map((line, i, all) => HEAD_TALK.test(line) || (i > 0 && !/[.!?)]$/.test(all[i - 1]) && HEAD_TALK.test(all[i - 1])));
-  text = text.split('\n').map((line, i) => [...PLAIN, ISSUE, ...talk[i] ? [] : [AMOUNT], ADDED].reduce((left, form) => left.replace(form, ' ~ '), line)).join('\n');
+  let talk = false;
+  text = text.split('\n').map(line => {
+    const left = line.replace(plainOnes, ' , ');
+    talk ||= (HEAD_TALK.test(left) || hexIn(left).length > 0) && !ONLY_HEAD.test(line);
+    return talk ? left : left.replace(AMOUNT, ' , ');
+  }).join('\n');
   // A part of a longer name ("wave2_4346_check") counts only with both digits and letters in it.
   return [...hexIn(text), ...text.match(/(?<![a-z0-9])(?=[a-f]*\d)(?=\d*[a-f])[a-f0-9]{4,6}(?![a-z0-9])/gi) || [],
     ...text.match(/(?<!\w)(?:\d{4,6}|[a-f]{4,6})(?!\w)/gi) || []].map(id => id.toLowerCase());
@@ -106,20 +118,20 @@ function linesOf(body) {
 // The line above the last two must be finished and say nothing about a head, a check or a review, and nothing may go on after them.
 // The base line and the head line above it are read raw: no indent, list mark, quote, bold or tag, and no fence or tag above them.
 const HEX = '[a-f0-9]{4,40}';
-const BASE_LINE = new RegExp(`^(?:base|based on|merge[ -]base) ?:? ?(?:${HEX}|\`${HEX}\`)\\.?\\s*$`, 'i');
+const BASE_LINE = new RegExp(`^(?:base|based on|merge[ -]base)(?: ?: ?| )(?:${HEX}|\`${HEX}\`)\\.?\\s*$`, 'i');
 const DELTA = new RegExp(`(?<![\\w-])(delta from (?:R\\d+ )?\\u2039?)(${HEX})(\\u203a?\\s*(?:\\.{2,3}|\\u2026)\\s*\\u2039?)(${HEX})(?!\\w)`, 'gi');
 const HEAD_ALONE = /^(?:head|reviewed commit): ?(?:[a-f0-9]{40}|`[a-f0-9]{40}`)\.?\s*$/i;
-const NOT_PLAIN = /^\s|^(?:[>+-]|\*\s|\d+[.)]\s)/, OPENS_BLOCK = /^\s*(?:`{3}|~{3})|<[a-z!/]/i;
+const NOT_PLAIN = /^\s|^(?:[>+-]|\*\s|\d+[.)]\s)/, TAG = /<[a-z!/]/i;
 const CUE = /\b(?:head|tip|sha|commit|live|remote|actual\w*|current\w*|against|match\w*|equal\w*|verif\w*|test\w*|check\w*|review\w*|pin(?:s|ned)?|re-?bas\w*|confirm\w*|stands?|seen|ran|now|moved|instead|read|built|branch|PR)\b/i;
 const OPEN_END = /(?:\b(?:or|and|vs|versus|aka|is|was|at|on|to|now|not|but|then)|[^\w.!?)\]"'])$|\.\.$/i;
 const GOES_ON = /^(?:or|and|vs|versus|aka|now|but|then|not|is|was|instead|rather|maybe|perhaps)\b/i;
 // The lines under the first one, each with "base" when it is a base line that may stand there and "done" when the next line may
 // be one or may start a delta.
 function under(lines) {
-  let open = false;
+  let open = blurred(lines[0].raw);
   const seen = lines.slice(1);
   for (const [i, row] of seen.entries()) {
-    open ||= OPENS_BLOCK.test(row.raw);
+    open ||= blurred(row.raw) || TAG.test(row.raw);
     const next = seen[i + 1] && shown(seen[i + 1].raw).replace(/^(?:[-*+>#\u2022]+ )+/, ''), line = shown(row.raw);
     // The first line is an exact verdict, so it is always finished.
     row.base = !open && BASE_LINE.test(row.raw) && (!i || (seen[i - 1].done && !NOT_PLAIN.test(seen[i - 1].raw))) && (next === undefined || (/^[A-Z]/.test(next) && !GOES_ON.test(next)));
@@ -151,15 +163,15 @@ function pinnedSha(body) {
   if (lines.some(({ raw, top, label }, i) => [spaced(raw), shown(raw)].some(line => (top && headMoved(line)) || ((!i || label) && MOVES.test(line))))) return null;
   const first = verdict.replace(/\b(base (?:(?:origin\/)?main )?|delta from (?:R\d+ )?)([a-f0-9]{7,40})(?:\.\.([a-f0-9]{7,40}))?(?=[,).]|$)/gi,
     (all, words, from, to) => !to ? words : sha.startsWith(to.toLowerCase()) ? words + to : all);
-  const rows = under(lines);
-  return [first, textOf(rows, spaced, sha), textOf(rows, shown, sha)].every(text => commitsIn(text).every(id => sha.startsWith(id))) ? sha : null;
+  const rows = under(lines), code = lines.some(({ raw }) => blurred(raw));
+  return [first, textOf(rows, line => spaced(line, code), sha), textOf(rows, shown, sha)].every(text => commitsIn(text).every(id => sha.startsWith(id))) ? sha : null;
 }
 
 // Every commit in the top lines of a hold, full or short, in any form. A hold is "loose", so it holds the whole PR, unless its
 // first line is exactly a reviewer's "FIX FIRST at <SHA>". Nothing else narrows a hold, on that line or under it.
 const ONE_COMMIT = new RegExp(`^(?:#{1,6} )?[*_]*(?:${[...FAMILIES.keys()].join('|')})[*_]* (?:blind review R\\d+|\\(review\\))[*_]*:[*_]* [*_]*FIX FIRST[*_]* at [*_\\x60]*[a-f0-9]{40}[*_\\x60]*\\.?[*_]*\\s*$`, 'i');
-function heldAt(body) {
-  const texts = linesOf(body).filter(({ top }) => top).flatMap(({ raw }) => [spaced(raw), shown(raw)]);
+function heldAt(body, first) {
+  const texts = [...linesOf(body), ...linesOf(body.slice(first))].filter(({ top }) => top).flatMap(({ raw }) => [spaced(raw), shown(raw)]);
   return { ids: texts.flatMap(text => [...hexIn(text), ...text.match(/(?<![a-z0-9#])[a-f0-9]{4,40}(?![a-z0-9])/gi) || []]).map(id => id.toLowerCase()), loose: !ONE_COMMIT.test(body[0]) };
 }
 
@@ -234,7 +246,15 @@ function verdictsIn(raw, alone) {
   return NOT_CODE.includes(said) || (!said && m[3] === '(review)') ? [] : [[signed, said === 'CODE PASS' ? 'UNCLEAR CODE PASS' : said || 'UNCLEAR VERDICT']];
 }
 
-const FENCE = /^(?:[\s>*+-]|\d+[.)]\s)*(?:`{3,}[^`]*|~{3,}.*)$/;
+// What the page does not show, or not as words: comments, tags and link targets, also over several lines.
+const HIDDEN = [/<!--[^]*?-->|<[a-z/!?][^>]*>/gi, /^[^\S\n]*\[[^\]\n]+\]:.*$|&#?\w{1,30};/gm];
+function visible(lines) {
+  const text = lines.join('\n'), end = text.lastIndexOf('>') + 1, blank = hidden => hidden.replace(/[^\n]/g, ' ');
+  return (text.slice(0, end).replace(HIDDEN[0], blank) + text.slice(end)).replace(HIDDEN[1], blank).split('\n');
+}
+// Nobody writes a line this long near the top. Reading one could take minutes, so a pass with one pins nothing and a hold with one
+// is on the whole PR.
+const tooLong = lines => lines.filter(line => line.trim()).slice(0, 20).some(line => line.length > 5000);
 // The newest verdict from each signer, out of the passes and holds that count. Comments come oldest first.
 function newest(comments, passCounts, holdCounts) {
   const latest = new Map();
@@ -242,11 +262,13 @@ function newest(comments, passCounts, holdCounts) {
     if (user?.login !== 'rcbailey12') continue;
     // Keep the spaces before the first word: four of them make it code.
     const lines = String(body || '').replace(/^(?:[^\S\n]*\n)+/, '').split(/\r?\n/);
-    // Under a line that shows no words, such as a code fence with its language or a tag, a hold still holds and a pass is an example.
-    const first = Math.max(0, lines.findIndex(line => !FENCE.test(line) && /[a-z0-9]/i.test(line.replace(/<!--.*?-->|<[^>]*>|&\w+;/g, ''))));
+    // Under lines that show no words, such as a code fence with its language, a tag or a comment, a hold still holds and a pass is an
+    // example. A hold in such a line holds too.
+    const page = visible(lines), long = tooLong(lines);
+    const first = Math.max(0, page.findIndex((line, i) => !FENCE.test(lines[i]) && /[a-z0-9]/i.test(line)));
     for (const [signer, said] of lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first))) {
       const verdict = first && said === 'CODE PASS' ? 'UNCLEAR CODE PASS' : said;
-      if (verdict === 'CODE PASS' ? passCounts(pinnedSha(lines)) : holdCounts(heldAt(lines.slice(first)))) latest.set(signer, verdict);
+      if (verdict === 'CODE PASS' ? passCounts(long ? null : pinnedSha(lines)) : holdCounts(long ? { ids: [], loose: true } : heldAt(lines, first))) latest.set(signer, verdict);
     }
   }
   return latest;
