@@ -326,7 +326,7 @@ func _save_summary() -> Dictionary:
 	var on := true
 	if d.get("meta") is Dictionary and d["meta"].get("opts") is Dictionary and d["meta"]["opts"].has("playtestAll"):
 		on = bool(d["meta"]["opts"]["playtestAll"])
-	var has_run: bool = camp._has_run(d.get("run"))
+	var has_run: bool = camp._has_run(d.get("run")) and not camp._finale_paid(d.get("run"), d.get("meta"))
 	var broken: bool = camp.jt(d.get("brokenRun"))
 	return {"has_run": has_run, "brokenRun": broken,
 		"preview": _run_preview(d["run"], TablesLoader.RULES_TABLES_PATH) if has_run and not broken else "",

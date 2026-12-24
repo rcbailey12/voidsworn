@@ -5,6 +5,7 @@ const Title := preload("res://main/title.gd")
 const Host := preload("res://main/campaign_host.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const API := preload("res://rules/battle_api.gd")
+const SaveTest := preload("res://campaign/test/save_test.gd")
 
 class TestMain extends Main:
 	func _ready() -> void:
@@ -59,6 +60,9 @@ func _run() -> void:
 	invalid["run"] = {"fleet": []}
 	_write(c.save_path, JSON.stringify(invalid))
 	await _check_title(main, "New run", "run rejected by the loader")
+	await _check_paid_finale(main, c.save_path)
+	_write(c.save_path, JSON.stringify(invalid))
+	SaveTest.put_slot(c.save_path + ".bak", profile)
 	c.titleScreen()
 	c.act("newRunScreen")
 	c.act("startRun")
@@ -113,6 +117,27 @@ func _run() -> void:
 	_check_rules_cache()
 	if failures == 0: print("PASS: title save preview, Continue recovery and isolated campaign battle rules")
 	quit(0 if failures == 0 else 1)
+
+
+# Issue 4477: the title follows the loader for every pair of main file and backup, a paid finale included.
+func _check_paid_finale(main: TestMain, path: String) -> void:
+	var states := SaveTest.slot_states()
+	for main_state in states:
+		for backup_state in states:
+			SaveTest.put_slot(path, states[main_state])
+			SaveTest.put_slot(path + ".bak", states[backup_state])
+			var loader := Campaign.new()
+			loader.load_tables()
+			loader.persist_load()
+			var opens: bool = loader.SAVED_RUN != null or loader._needs_run_recovery()
+			_check(main.title._campaign_has_save(main.title._save_summary()) == opens and Host.has_save(path) == opens,
+				"%s with backup %s: the title must offer Continue only when it opens something (%s)" % [main_state, backup_state, opens])
+	SaveTest.put_slot(path, states["finale, damaged profile"])
+	SaveTest.put_slot(path + ".bak", states["paid, no run"])
+	await _check_title(main, "New run", "a finale its profile was already paid for")
+	_check(not main.title.menu.has_node("RunPreview"), "a paid finale shows no run preview")
+	SaveTest.put_slot(path, states["unpaid finale"])
+	await _check_title(main, "Continue run", "an unpaid finale")
 
 
 func _check_title_refresh(main: TestMain, path: String, profile: String) -> void:

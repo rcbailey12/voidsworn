@@ -102,6 +102,8 @@ func _init() -> void:
 					fails += 1; printerr("FAIL: completed boss did not advance to sector 2 (sector=%s)" % str(D.RUN["sector"]))
 		D.close_modal()
 	fails += _finale_checks()
+	fails += _finale_abandon_checks()
+	fails += _slot_matrix_checks()
 	print("save: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)
 
@@ -257,4 +259,140 @@ func _finale_checks() -> int:
 		fails += 1; printerr("FAIL: replaying pending victory after failed save duplicated Chronicle or arc rewards (chron=%d count=%s)" % [
 			st2.career.P["chronicle"].size(), str(st2.career.P["arc_rewards"].get("sunward", {}).get("count", 0))])
 	st2.free()
+	return fails
+
+# Issue 4477 (shared with title_continue_test.gd and story_test.gd): the save text right after the Sector III boss dies.
+static func finale_checkpoint() -> String:
+	var c = CampaignScript.new()
+	c.load_tables()
+	c.fixed_clock = true
+	c.newRun("vex", "sunward")
+	c.RUN.sector = 3
+	c.RUN.t0 = 4477.0
+	var boss: Dictionary = c.RUN.map.cols.back()[0]
+	c.RUN.pos = boss.id
+	c.RUN.curNode = boss.id
+	c.rewardFlow({"cfg": {"kind": "boss", "node": boss.id}, "kills": 0, "rounds": 4, "lost": [], "xp": []})
+	c.act("saveQuit")
+	return c.save_text()
+
+# Every state one save file can be in. "" means no file.
+static func slot_states() -> Dictionary:
+	var finale := finale_checkpoint()
+	var c = CampaignScript.new()
+	c.load_tables()
+	c.fixed_clock = true
+	var profile: String = c.save_text()
+	c.newRun("vex", "sunward")
+	c.mapScreen()
+	c.saveRun()
+	var healthy: String = c.save_text()
+	var broken: Dictionary = JSON.parse_string(healthy)
+	broken.run.map = "damaged"
+	c.load_save_text(finale)
+	c.act("continueRun")
+	c.act("rewardNext", c.VICTORY_REWARD_ID)
+	var paid: String = c.save_text()
+	var mixed: Dictionary = JSON.parse_string(finale)
+	mixed.meta = "corrupt"
+	return {"missing": "", "cut off": healthy.left(healthy.length() / 2), "profile only": profile, "map run": healthy, "unpaid finale": finale,
+		"finale, damaged profile": JSON.stringify(mixed), "paid, no run": paid, "unloadable run": JSON.stringify(broken)}
+
+static func put_slot(path: String, text: String) -> void:
+	if text.is_empty():
+		if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		return
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+func _reopen(c) -> void:   # the program closed and started again
+	c.RUN = null; c.SAVED_RUN = null; c.modal_d = null; c._failed_save_snapshot = ""
+	c.META = c.defaultMeta()
+	c.persist_load()
+	c.titleScreen()
+
+# Bug A: a run that beat the last boss is paid once, whatever the player presses before claiming it.
+func _finale_abandon_checks() -> int:
+	var fails := 0
+	var checkpoint := finale_checkpoint()
+	var c = CampaignScript.new()
+	c.load_tables()
+	c.fixed_clock = true
+	c.persist_on = true
+	var path := "user://finale_abandon_4477.json"
+	c.save_path = path
+	var restart := func() -> void:
+		c.rng.rnd_seed(4477)
+		put_slot(path, checkpoint)
+		put_slot(path + ".bak", "")
+		_reopen(c)
+	restart.call()
+	c.act("newRunScreen")
+	if c.modal_d == null or c.modal_d.kind != "victory" or not c.modal_d.data.get("finale", false):
+		fails += 1; printerr("FAIL: New run must open the waiting victory, got %s" % str(c.modal_d.kind if c.modal_d != null else c.page.kind))
+	if c.modal_d != null and c.modal_d.kind == "abandon": c.act("abandonRun")
+	else: c.act("rewardNext", c.VICTORY_REWARD_ID)
+	for when in ["claim", "reload"]:
+		if c.SAVED_RUN != null or c.META.stats.wins != 1 or not c.META.stats.get("wonFacs", []).has("sunward") or c.META.renown != 67 or c.masteryXP("vex") != 27:
+			fails += 1; printerr("FAIL: New run lost the won finale after the %s (wins %s, renown %s, XP %s)" % [when, c.META.stats.wins, c.META.renown, c.masteryXP("vex")])
+		_reopen(c)
+	restart.call()
+	c.show_modal("abandon", {}, [["abandonRun", "", 1], ["closeModal", "", 1]])
+	c.act("abandonRun")
+	if c.SAVED_RUN == null or c.modal_d == null or c.modal_d.kind != "victory":
+		fails += 1; printerr("FAIL: Abandon must refuse a won finale and open its payoff")
+	# Try every step from every state those steps can reach, so no order of presses, however long, loses the win or pays it twice.
+	var steps := ["newRunScreen", "abandonRun", "closeModal", "continueRun", "saveQuit", "rewardNext", "retrySave", "reload",
+		"saveQuit, disk full", "rewardNext, disk full"]
+	var seen := {}
+	var queue := [[]]
+	while not queue.is_empty():
+		var line: Array = queue.pop_front()
+		restart.call()
+		for step in line: _finale_step(c, step)
+		var wins := int(c.META.stats.wins)
+		if wins > 1 or (wins != 1 and c.RUN == null and c.SAVED_RUN == null):
+			fails += 1; printerr("FAIL: the won finale paid %d wins after %s" % [wins, str(line)]); break
+		var state := hash([c.page.kind, c.modal_d.kind if c.modal_d != null else "", _run_and_meta(c._failed_save_snapshot), c.RUN, c.SAVED_RUN, c.META,
+			_run_and_meta(FileAccess.get_file_as_string(path)), _run_and_meta(FileAccess.get_file_as_string(path + ".bak") if FileAccess.file_exists(path + ".bak") else "")])
+		if seen.has(state): continue
+		seen[state] = true
+		if seen.size() > 300:
+			fails += 1; printerr("FAIL: the finale search did not settle"); break
+		for step in steps: queue.append(line + [step])
+	print("finale abandon: %d states searched" % seen.size())
+	return fails
+
+func _run_and_meta(text: String) -> Array:   # a save without its event log, which grows on every press
+	var d = JSON.parse_string(text) if text != "" else null
+	return [d.run, d.meta] if d is Dictionary else []
+
+func _finale_step(c, step: String) -> void:
+	if step == "reload": _reopen(c); return
+	if step == "retrySave" and not c.save_failure_open(): return   # neither button is on screen
+	if step.begins_with("saveQuit") and c.RUN == null: return
+	var path: String = c.save_path
+	if step.ends_with("disk full"): c.save_path = path.path_join("unwritable/save.json")
+	c.act(step.get_slice(",", 0))
+	c.save_path = path
+
+# Bug C: Continue is offered exactly when it can open something, for every pair of main file and backup.
+func _slot_matrix_checks() -> int:
+	var fails := 0
+	var states := slot_states()
+	var c = CampaignScript.new()
+	c.load_tables()
+	c.fixed_clock = true
+	c.save_path = "user://slot_matrix_4477.json"
+	for main_state in states:
+		for backup_state in states:
+			put_slot(c.save_path, states[main_state])
+			put_slot(c.save_path + ".bak", states[backup_state])
+			_reopen(c)
+			var offered: bool = CampaignScript.has_saved_run(c.save_path)
+			var opens: bool = c.SAVED_RUN != null or c._needs_run_recovery()
+			c.act("continueRun")
+			if offered != opens or offered != (c.page.kind != "title" or c.modal_d != null):
+				fails += 1; printerr("FAIL: %s with backup %s: Continue offered %s but opens %s" % [main_state, backup_state, offered, opens])
 	return fails
