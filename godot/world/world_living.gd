@@ -2808,12 +2808,11 @@ const SCRAP_ROUGHNESS_MIN := 0.80
 const SCRAP_SPECULAR := 0.20
 const SCRAP_ALBEDO_MAX := 0.10
 const SCRAP_ALBEDO_KNEE := 0.35   # how fast pale paint is pulled down: plates and grime stay apart under the ceiling
-# Issue 4438: the paint is ashed to the wrecks' saturation cap first, then brought down until no channel is over the paint's own.
+# Issue 4438: the paint is ashed to the wrecks' saturation cap first. That keeps its luminance, so a scrap is never lighter than
+# its paint, and paint with an empty channel (Glasswright gold) goes grey, not black.
 const SCRAP_COLD := DEAD.ASH + """
 vec3 cold_albedo(vec3 paint) {
 	vec3 grey = dead_ash(paint);
-	vec3 room = paint / max(grey, vec3(0.000001));
-	grey *= min(1.0, min(room.r, min(room.g, room.b)));
 	float peak = max(max(grey.r, max(grey.g, grey.b)), 0.0001);
 	return grey * min(1.0, %s * pow(min(peak, 1.0), %s) / peak);
 }
@@ -2829,8 +2828,6 @@ const SCRAP_FINISH := """
 # cold_albedo on the CPU, for the checks (the shader runs on the GPU only).
 static func cold_scrap_albedo(paint: Vector3) -> Vector3:
 	var grey: Vector3 = DEAD.ash(paint)
-	var room := paint / grey.max(Vector3.ONE * 0.000001)
-	grey *= minf(1.0, room[room.min_axis_index()])
 	var peak := maxf(grey[grey.max_axis_index()], 0.0001)
 	return grey * minf(1.0, SCRAP_ALBEDO_MAX * pow(minf(peak, 1.0), SCRAP_ALBEDO_KNEE) / peak)
 

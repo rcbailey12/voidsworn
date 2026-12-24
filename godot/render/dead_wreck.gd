@@ -409,8 +409,13 @@ static func ash(c: Vector3) -> Vector3:
 
 
 # move a tint (alpha kept) so the effective albedo, linear texture times linear tint, is at most CHROMA_MAX saturated and
-# lies inside the band. A tint can only darken: where the cap asks a channel for more than the texture has, the whole tint
-# comes down instead, but never under the band's floor.
+# lies inside the band. A tint can only darken, so dark paint may not reach the band's floor. The tint always comes down as a
+# whole: clamping each channel to 1 would hand the texture its own colour back (D20_23, the Eclipse hulk, stayed violet).
+# Only a texture with a nearly empty channel (under a fifth of its strongest) may miss the cap: it keeps enough of its own
+# colour to stay at NOT_BLACK, or at DARK_KEEP of its light when that is less. DARK_KEEP is the least light the cap can leave
+# any other texture: a fifth, times the 1 - CHROMA_MAX between a capped colour's weakest and strongest channels.
+const NOT_BLACK := 0.0024
+const DARK_KEEP := 0.2 * (1.0 - CHROMA_MAX)
 static func into_band(c: Color, mean := Color.WHITE, band := HULK_BAND) -> Color:
 	var y := effective_luma(mean, c)
 	if y <= 1e-5:
@@ -418,13 +423,17 @@ static func into_band(c: Color, mean := Color.WHITE, band := HULK_BAND) -> Color
 	var want := clampf(y, band.x, band.y)
 	var m := mean.srgb_to_linear()
 	var t := c.srgb_to_linear()
-	var eff := Vector3(m.r * t.r, m.g * t.g, m.b * t.b)
-	var grey := ash(eff)
-	if grey == eff:
-		return c if is_equal_approx(want, y) else _scaled(c, want / y)
-	var k := want / y
-	var tint := Vector3(grey.x / maxf(m.r, 1e-5), grey.y / maxf(m.g, 1e-5), grey.z / maxf(m.b, 1e-5)) * k
-	tint *= maxf(1.0 / maxf(tint[tint.max_axis_index()], 1.0), minf(band.x / want, 1.0))
+	var tint := Vector3(t.r, t.g, t.b)
+	var tex := Vector3(m.r, m.g, m.b)
+	var grey := ash(tex * tint)
+	if grey == tex * tint and is_equal_approx(want, y):
+		return c
+	var ashen := tint if grey == tex * tint else grey / tex.max(Vector3.ONE * 1e-5)
+	tint *= minf(want / y, 1.0 / tint[tint.max_axis_index()])
+	ashen *= minf(want / y, 1.0 / ashen[ashen.max_axis_index()])
+	var weigh := tex * Vector3(0.2126, 0.7152, 0.0722)
+	var least := minf(NOT_BLACK, effective_luma(mean, Color.WHITE) * DARK_KEEP)
+	tint = ashen.lerp(tint, clampf((least - ashen.dot(weigh)) / maxf((tint - ashen).dot(weigh), 1e-9), 0.0, 1.0))
 	var out := Color(minf(tint.x, 1.0), minf(tint.y, 1.0), minf(tint.z, 1.0)).linear_to_srgb()
 	out.a = c.a
 	return out

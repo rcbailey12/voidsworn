@@ -6,7 +6,8 @@ extends SceneTree
 #   3. The shader wrecks (render/dead_wreck.gd) and drifting scraps (world/world_living.gd): one shared cap, and it compiles.
 #   4. render/look_rim.gd: piles and pieces take the dim front fill, never none, never the rims; live hulls and hulks as before.
 # The floor: Eclipse obsidian holds R421's 0.04 where its paint allows. The rest hold the wreck band's 0.005, because R425 (a
-# wreck is never lighter than 60 percent of its live paint) and the Chorus ceiling of 0.03 forbid 0.04 for them.
+# wreck is never lighter than 60 percent of its live paint) and the Chorus ceiling of 0.03 forbid 0.04 for them. A dark
+# texture that cannot reach its floor (D20_23) stays ashen and off black instead.
 # Run: godot --headless --path godot --script res://fx/test/wreck_material_parity_pt9_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -19,6 +20,8 @@ const LIVING := preload("res://world/world_living.gd")
 const WS := preload("res://world/world_shaders.gd")
 const FACTIONS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 const VIVID := [Color(0.55, 0.2, 0.95), Color(0.1, 0.85, 0.95), Color(0.95, 0.7, 0.1), Color(0.8, 0.15, 0.08), Color(0.9, 0.9, 0.95)]
+# Linear means of D20_23, the one Eclipse hulk (its base and parts maps), then dark violet plate and Hullbreaker rust
+const DARK := [Vector3(0.0069, 0.0038, 0.0139), Vector3(0.0084, 0.0049, 0.0158), Vector3(0.0212, 0.0123, 0.0482), Vector3(0.02, 0.004, 0.003)]
 const RIMS := LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER
 
 
@@ -53,6 +56,7 @@ func _run() -> void:
 	for fac: String in FACTIONS:
 		_hulks(fac)
 		_pile(fac)
+	_tints()
 	_shaders()
 	_scraps()
 	_front_fill()
@@ -115,6 +119,14 @@ func _hulks(fac: String) -> void:
 			bad.append("%s: %s" % [tint.to_html(false), why])
 		if src.albedo_color != tint or src.detail_enabled or DEAD.is_dead_material(src):
 			bad.append("the live paint changed")
+	for mean: Vector3 in DARK:   # textured paint darker than the band
+		var src := StandardMaterial3D.new()
+		var img := Image.create(8, 8, false, Image.FORMAT_RGBF)
+		img.fill(Color(mean.x, mean.y, mean.z).linear_to_srgb())
+		src.albedo_texture = ImageTexture.create_from_image(img)
+		var why := _alive(A4P.derelict(src, fac), src, DEAD.NOT_BLACK, band.y)
+		if why != "":
+			bad.append("texture %s: %s" % [str(mean), why])
 	_check(bad.is_empty(), "%s hulks are charred and ashen from any paint %s" % [fac, "; ".join(bad)])
 
 
@@ -148,6 +160,35 @@ func _pile(fac: String) -> void:
 	host.free()
 
 
+# Any texture, tint and band, put through the rule twice as derelict() does.
+func _tints() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 44382
+	var vivid := 0
+	var dark := 0
+	var lit := 0
+	var moved := 0
+	for i in 4000:
+		var hi := pow(10.0, rng.randf_range(-2.0, 0.0))
+		var m := Vector3(rng.randf_range(0.2, 1.0), rng.randf_range(0.2, 1.0), rng.randf_range(0.2, 1.0)) * hi
+		var empty := i % 4 == 0
+		if empty:
+			m[i / 4 % 3] = 0.0
+		var mean := Color(m.x, m.y, m.z).linear_to_srgb()
+		var band: Vector2 = [DEAD.HULK_BAND, DEAD.CHORUS_HULK_BAND, A4P.OBSIDIAN_BAND, DEAD.SCRAP_BAND][rng.randi() % 4]
+		var tint := Color.WHITE if i % 2 == 0 else Color(rng.randf_range(0.4, 1.0), rng.randf_range(0.4, 1.0), rng.randf_range(0.4, 1.0))
+		var once := DEAD.into_band(tint, mean, band)
+		var twice := DEAD.into_band(once, mean, band)
+		var t := twice.srgb_to_linear()
+		var c := m * Vector3(t.r, t.g, t.b)
+		vivid += int(not empty and _sat(c) > DEAD.CHROMA_MAX + 0.01)
+		dark += int(_luma(c) < minf(DEAD.NOT_BLACK, _luma(m) * DEAD.DARK_KEEP) * 0.98 and _luma(c) < DEAD.effective_luma(mean, tint) * 0.98)
+		lit += int(_luma(c) > band.y + 1e-3)
+		moved += int(not empty and absf(once.r - twice.r) + absf(once.g - twice.g) + absf(once.b - twice.b) > 0.01)
+	_check(vivid + dark + lit + moved == 0, "4000 textures and tints: %d vivid, %d crushed to black, %d over the band, %d moved by a second pass" % [
+		vivid, dark, lit, moved])
+
+
 func _shaders() -> void:
 	var made := DEAD.cold_code("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(0.5, 0.2, 0.9); }\n")
 	var board := DEAD.cold_code(LIVING.WRECK_SHADER.replace("%NOISE%", WS.NOISE))
@@ -171,6 +212,14 @@ func _scraps() -> void:
 		drift = maxf(drift, absf(_luma(DEAD.ash(paint)) - _luma(paint)))
 	_check(worst <= DEAD.CHROMA_MAX + 1e-3 and drift < 1e-4,
 		"any paint ends at most %.2f saturated and the cap alone never darkens it (worst %.3f, drift %.5f)" % [DEAD.CHROMA_MAX, worst, drift])
+	# single texels with an empty channel, as the shipped Glasswright and Sunward maps have
+	var texels: Array[String] = []
+	for paint: Vector3 in [Vector3(0.25, 0.167, 0.0), Vector3(0.254, 0.0, 0.216), Vector3(0.1, 0.02, 0.0), Vector3(0.004, 0.004, 0.0),
+			Vector3(0.0, 0.0, 0.3), Vector3(1.0, 0.0, 0.0)]:
+		var c: Vector3 = LIVING.cold_scrap_albedo(paint)
+		if c[c.min_axis_index()] <= 0.0 or _luma(c) < 0.2 * minf(_luma(paint), 0.1) or _luma(c) > _luma(paint) + 1e-6 or _sat(c) > DEAD.CHROMA_MAX + 1e-3:
+			texels.append("%s to %s" % [str(paint), str(c)])
+	_check(texels.is_empty() and not LIVING.SCRAP_COLD.contains("room"), "a scrap texel with an empty channel goes grey, never black %s" % "; ".join(texels))
 	for fac: String in FACTIONS:
 		var least := 1.0
 		var seen := 0
