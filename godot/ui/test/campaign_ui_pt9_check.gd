@@ -141,7 +141,8 @@ func _check_cards(tag: String) -> void:
 	_new_run()
 	C.mapScreen()
 	var relics := ["quiet", "ledger", "armourweave", "spare"]
-	for offer: Array in [["star", ["a_lance", "a_mark", "a_long"]], ["iron", ["i_wall", "i_plate", "i_brace"]]]:
+	for offer: Array in [["star", ["a_lance", "a_mark", "a_long"]], ["iron", ["i_wall", "i_plate", "i_brace"]],
+			["hunger", ["h_hatch", "h_wings", "h_feast"]]]:   # Spore Hatch is the card with no figure (issue 4480)
 		C.modal_d = null
 		C.RUN["reward"] = {"kind": "elite", "stage": "pick", "rw": {"k": "boon", "p": offer[0]},
 			"boonOffer": offer[1].map(func(id): return {"id": id, "r": 1 if id == "a_mark" else 0})}
@@ -179,7 +180,7 @@ func _check_columns(tag: String, count: int, tags: bool) -> void:
 	if tags:
 		var badges := _named(ui.modal_box, "RewardTag")
 		check(badges.size() == count and _same(badges.map(_right)), "%s: the rarity tags line up (%s)" % [tag, badges.map(_right)])
-		if tag.begins_with("iron"): check(figures.size() < count, "%s: a card with no figure stands among them" % tag)
+		if tag.begins_with("hunger"): check(figures.size() < count, "%s: a card with no figure stands among them" % tag)
 	var marks := {}
 	for m in _with_meta(ui.modal_box, "reward_mark"): marks[m.get_meta("reward_mark", "")] = true
 	check(marks.size() >= 2, "%s: the marks differ (%s)" % [tag, marks.keys()])
