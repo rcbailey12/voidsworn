@@ -14,6 +14,7 @@ extends RefCounted
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 
 # The sound node (godot/audio/sfx.gd loaded with only the ui_* cues), set by main.gd. A test may put any node with
@@ -388,9 +389,26 @@ static func button_boxes(k: float, role := "quiet") -> Dictionary:
 	return UiF2.button_boxes("secondary", k)
 
 
+# Shows a button's words in Title Case and leaves its text as the caller wrote it: the playtest driver, the title's launch
+# line and many checks find a button by that text. The button measures and draws the words it shows (issue 4513).
+static func show_title_case(b: Button) -> void:
+	var said := T3.title_case(b.text)
+	if said == b.text: return
+	var domain := TranslationServer.get_or_add_domain(&"button_title_case")
+	var words := domain.get_translation_object("en")
+	if words == null:
+		words = Translation.new()
+		words.locale = "en"
+		domain.set_locale_override("en")
+		domain.add_translation(words)
+	words.add_message(b.text, said)
+	b.set_translation_domain(&"button_title_case")
+
+
 static func button(text: String, k: float, role := "quiet", cb := Callable(), size := 18.0) -> Button:
 	var b := Button.new()
 	b.text = text
+	show_title_case(b)
 	style_button(b, k, role, size)
 	if cb.is_valid():
 		b.pressed.connect(cb)
@@ -418,6 +436,7 @@ static func style_button(b: Button, k: float, role := "quiet", size := 18.0) -> 
 static func link(text: String, k: float, cb := Callable(), size := 18.0) -> Button:
 	var b := Button.new()
 	b.text = text
+	show_title_case(b)
 	GS.plain_button(b, k, maxf(size, UiScale.MIN_TEXT), medium_font())
 	b.add_theme_color_override("font_color", GS.TEXT2)
 	b.add_theme_color_override("font_hover_color", GS.TEXT)

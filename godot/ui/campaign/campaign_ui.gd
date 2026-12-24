@@ -911,6 +911,7 @@ func _music():
 func _desk_button(text: String, cb: Callable, cue: String) -> Button:
 	var b := Button.new()
 	b.text = text
+	Kit.show_title_case(b)
 	T3.button(b, k)
 	b.custom_minimum_size = Vector2(px(168), px(52))
 	b.pressed.connect(cb)
@@ -1993,7 +1994,7 @@ const MAP_EDGE := 48.0   # design px between the map page's controls and the win
 # A page control over the chart (issue 4299): the kit's quiet command button, so it reads over a bright star or black space.
 func _chrome_button(text: String, cb: Callable, tip_t := "") -> Button:
 	var b := Button.new(); b.name = text.replace(" ", ""); b.text = text; b.tooltip_text = tip_t; b.focus_mode = Control.FOCUS_ALL
-	T3.button(b, k, "cmd", 17)
+	Kit.show_title_case(b); T3.button(b, k, "cmd", 17)
 	b.pressed.connect(cb); Kit.wire_sound(b, "quiet")
 	return b
 # The legend along the top of the chart and the build strip along its foot, each in the room its neighbour leaves. Built
@@ -2297,6 +2298,11 @@ func _objective_line(r: Dictionary) -> String:
 	var be := str(r.get("boss_enc", ""))
 	if be != "":   # Keep the rolled encounter name, but only the command ship's death wins.
 		return be + ": destroy the command ship to win."
+	var N = View.hunter_read(C) if r.get("hunter", false) else null
+	var beh: Dictionary = C.hunterBeh(N) if N != null else {}
+	if C.jt(beh.get("noFlee")) or C.jt(beh.get("revive")):   # issue 4513: rules.gd hunterNoRout, this Hunter's fleet never breaks
+		var last := {"Engagement": "Destroy every enemy ship.", "Ambush": "Destroy every enemy ship. They close in from both sides.", "Breakthrough": "Reach the east edge (green hexes), or destroy every enemy ship.", "Relay": "Hold the relay alone for 3 rounds, or destroy every enemy ship."}
+		if last.has(r["name"]): return "This Hunter fights to the last ship. " + str(last[r["name"]])
 	return str(short.get(r["name"], str(r["objective"]).split(". ")[0].trim_suffix(".") + ".")) if r["objective"] != "" else ""
 
 # A route row's two short lines (D2): what it is and how risky, then what it pays. All words come from View.stop and the

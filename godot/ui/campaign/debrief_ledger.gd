@@ -104,6 +104,7 @@ func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink :=
 		tip = "%s (%s)" % [tip if tip != "" else t, parts[1]]
 	var b := Button.new()
 	b.text = t
+	Kit.show_title_case(b)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	GS.plain_button(b, k, 18, GS.sheet_body())
 	b.add_theme_font_size_override("font_size", _font_px(18))
@@ -125,6 +126,7 @@ func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink :=
 func _exit_in(parent: Control, t: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = t
+	Kit.show_title_case(b)
 	T3.button(b, k, "cmd", 18)
 	Kit.wire_sound(b, "quiet")
 	b.size_flags_horizontal = SIZE_SHRINK_BEGIN
