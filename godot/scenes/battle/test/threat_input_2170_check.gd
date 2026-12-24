@@ -15,6 +15,7 @@ class TestBattle extends Battle:
 	var real_select := false
 	var hovers := 0
 	var turned_before := false   # a waiting turn had played by the time the last command went out
+	var real_ui := false
 
 	func _ready() -> void:
 		set_process(false)
@@ -28,7 +29,9 @@ class TestBattle extends Battle:
 	func _clear_overlay() -> void:
 		pass
 
-	func _ui(_id: String) -> Dictionary:
+	func _ui(id: String) -> Dictionary:
+		if real_ui:
+			return super._ui(id)
 		return {"orders": {"brace": true}, "ram": {"target": "enemy", "section": "prow", "path": [], "dmg": 0, "soak": 0, "recoil": 0}}
 
 	func _nothing_left(_id: String) -> bool:
@@ -76,6 +79,7 @@ class TestBoard extends Battle.Board:
 
 
 var failures := 0
+var tables := API.TableCache.new()   # as the campaign does, so each battle does not read the tables again
 
 
 func _initialize() -> void:
@@ -91,7 +95,7 @@ func _check(ok: bool, label: String) -> void:
 func _battle() -> TestBattle:
 	var b := TestBattle.new()
 	b.api = API.new()
-	var err: String = b.api.load_rules()
+	var err: String = b.api.load_rules(API.TABLES_PATH, tables)
 	if err != "":
 		printerr("FAIL: ", err)
 		b.free()
@@ -218,6 +222,14 @@ func _run() -> void:
 	await _check_close_target(false)
 	await _check_undo_then_click()
 	await _check_cinematic_auto_end_later()
+	for route: String in ["X", "the Ram button"]:
+		for on_target: bool in [false, true]:
+			await _check_click_after_ram(route, on_target, true)
+			await _check_click_after_ram(route, on_target, false)
+	await _check_click_void_for_good()
+	await _check_double_click()
+	for line: Array in SAME_LINES:
+		await _check_same_as_no_wait(line[0], line[1], line[2], line[3])
 	if failures == 0:
 		print("PASS: threat inputs wait for playback, modals and Cinematic view, stop at handoff, and respect rules halt")
 	quit(1 if failures else 0)
@@ -928,3 +940,179 @@ func _check_cinematic_auto_end_later() -> void:
 	await process_frame
 	_check(b._cinematic_mode and b.commands == 1 and not b.ending and b._threat_inputs.size() == 1, "and the ship still ends by itself when that comes due later (%d commands, %d waiting)" % [b.commands, b._threat_inputs.size()])
 	_free_battle(b)
+
+
+# x04 with x07 three hexes ahead of its bow, under the real ram rules, and the pointer on the hex in front of it.
+const RAM_OFF := Vector2i(4, 6)
+const RAM_ON := Vector2i(6, 6)
+
+
+func _ram_battle() -> TestBattle:
+	var b := _battle()
+	if b == null:
+		return null
+	b.run_rules = true
+	b.real_ui = true
+	b.opening = true
+	b.sel = "x04"
+	var at := {"x04": Vector2i(3, 6), "x07": RAM_ON}
+	for id: String in at:
+		var u = b.api.unit(id)
+		u["q"] = at[id].x
+		u["r"] = at[id].y
+	b.api.version += 1
+	b._sync(b.api.view())
+	b._update_reach()
+	b.hover = RAM_OFF
+	var rm = b._ui("x04").get("ram")
+	_check(rm is Dictionary and str(rm["target"]) == "x07" and int(b.api.unit("x04")["facing"]) == 0, "ram fixture: x04 can ram x07 (%s)" % str(rm))
+	return b
+
+
+# Ram armed by an order that is still waiting is what the click behind it is about: a click on the target rams it, any other
+# click lets the ram go, and Enter after that rams nobody (Astra on PR 4412).
+func _check_click_after_ram(route: String, on_target: bool, turn_first: bool) -> void:
+	var name := "%s%s, then a click %s" % ["E, " if turn_first else "", route, "on the target" if on_target else "off it and Enter"]
+	for wait: String in ["no wait", "a busy worker", "a finished worker", "a finished worker, U twice first", "a busy worker, U twice last"]:
+		if wait.begins_with("a finished") and not turn_first:
+			continue   # with nothing waiting, a finished worker is no wait
+		var b := _ram_battle()
+		if b == null:
+			return
+		var hp := int(b.api.unit("x07")["hp"])
+		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		if turn_first:
+			b._on_key(KEY_E)
+		if wait.ends_with("U twice first"):
+			b._on_key(KEY_U)
+			b._on_key(KEY_U)
+		if wait.begins_with("a finished"):
+			_finish_threat_worker(b, gate)
+			b._worker_owns_rules()
+		if route == "X":
+			b._on_key(KEY_X)
+		else:
+			b._on_action("ram", null)
+		b.hover = RAM_ON if on_target else RAM_OFF
+		b._on_click()
+		if not on_target:
+			b._on_key(KEY_ENTER)
+		_check(gate == null or (b.commands == 0 and b.mode == ""), "%s, %s: all of it waits" % [name, wait])
+		if wait.ends_with("U twice last"):
+			b._on_key(KEY_U)
+			b._on_key(KEY_U)
+		if wait.begins_with("a busy"):
+			await _release_threat_worker(b, gate)
+		await _settle(b)
+		var left := int(b.api.unit("x07")["hp"])
+		_check(b.commands == (1 if on_target else 0) and (left < hp) == on_target and b.mode == "" and b._threat_inputs.is_empty() and b._click_q.is_empty(),
+			"%s, %s: %s (%d commands, hull %d of %d, mode '%s')" % [name, wait, "one ram goes out" if on_target else "nobody is rammed", b.commands, left, hp, b.mode])
+		_free_battle(b)
+
+
+# Esc lets the armed ram go, and the click waiting on it goes too. The X that waited arms the ram again, but that does not
+# bring the click back.
+func _check_click_void_for_good() -> void:
+	var b := _ram_battle()
+	if b == null:
+		return
+	b._on_key(KEY_X)
+	var gate := _hold_threat_worker(b)
+	b._on_key(KEY_X)
+	b.hover = RAM_ON
+	b._on_click()
+	_check(b.mode == "ram" and b._threat_inputs.size() == 2, "Esc on an armed ram: X and the click wait")
+	b._on_key(KEY_ESCAPE)
+	await _release_threat_worker(b, gate)
+	await _settle(b)
+	_check(b.commands == 0 and b.mode == "ram" and b._click_q.is_empty() and b._threat_inputs.is_empty(), "Esc on an armed ram: the click that waited on it is void (%d commands)" % b.commands)
+	_free_battle(b)
+
+
+# A double click on one hex counts once while it waits, so it plans the move and does not send it (issue 1433).
+func _check_double_click() -> void:
+	var b := _preview_battle()
+	if b == null:
+		return
+	var gate := _hold_threat_worker(b)
+	b._on_click()
+	b._on_click()
+	_check(b._threat_inputs.size() == 1, "a double click waits as one click")
+	await _release_threat_worker(b, gate)
+	await _settle(b)
+	_check(b.plan_k == b.board.key(TURN_HEX.x, TURN_HEX.y) and b.commands == 0, "a double click that waited plans the move and does not send it")
+	_free_battle(b)
+
+
+# Whole lines of orders, each played with no wait and behind the worker. name, given before the wait, given during it, and
+# what no wait comes to: the ship, the planned hex, the commands sent.
+const SAME_LINES := [
+	["two hexes clicked, then Enter: the second is the move", [], ["click other", "click hex", "Enter"], [[6, 11, 0], "", 1]],
+	["ram let go, then a turn and the move", [], ["X", "click hex", "E", "click hex", "Enter"], [[6, 11, 1], "", 1]],
+	["armed ram let go, then a turn and the move", ["X"], ["click hex", "E", "click hex", "Enter"], [[6, 11, 1], "", 1]],
+	["ram let go off the board", [], ["X", "click off", "Enter"], [[5, 11, 0], "", 0]],
+	["the deck's turn button, then the move", [], ["turn button", "click hex", "Enter"], [[6, 11, 1], "", 1]],
+	["an aim taken back, then a turn", ["click enemy", "point hex"], ["Backspace", "E", "Enter"], [[5, 11, 0], "", 0]],
+	["a move cancelled by Esc, then a turn and the move", ["click other"], ["click hex", "Esc", "E", "click hex"], [[5, 11, 0], "6,11", 0]],
+	["the blast let go, then the move", ["ability"], ["click enemy", "click hex", "Enter"], [[6, 11, 0], "", 1]],
+	["the blast armed and let go", [], ["ability", "click hex", "Enter"], [[5, 11, 0], "", 0]],
+	["a wing sent to strike, then the move", [], ["click wing", "click enemy", "click hex", "Enter"], [[6, 11, 0], "", 1]],
+	["a wing picked and let go, then the move", [], ["click wing", "click hex", "click other", "click hex"], [[5, 11, 0], "6,11", 0]],
+]
+
+
+func _check_same_as_no_wait(name: String, before: Array, line: Array, end: Array) -> void:
+	var want := {}
+	for wait: String in ["no wait", "a busy worker", "a finished worker", "U twice"]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		b._sel_unit()["ab"] = "nova"
+		b.VU["x05"]["squadron"] = true
+		for step: String in before:
+			_give(b, step)
+		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		for i in line.size():
+			_give(b, line[i])
+			if i == 0 and wait == "a finished worker":
+				_finish_threat_worker(b, gate)
+				b._worker_owns_rules()
+		if wait == "U twice":
+			b._on_key(KEY_U)
+			b._on_key(KEY_U)
+		if wait in ["a busy worker", "U twice"]:
+			await _release_threat_worker(b, gate)
+		await _settle(b)
+		var got := _turn_result(b)
+		got.merge({"target": b.target, "aims": b.aims, "mode": b.mode, "wing": b.wing_sel, "pinned": b._pinned_uid, "steps": b.plan_steps.size()})
+		if gate == null:
+			want = got
+			_check([got["ship"], got["plan"], got["commands"]] == end, "%s, no wait: %s, not %s" % [name, [got["ship"], got["plan"], got["commands"]], end])
+		_check(got == want and b._threat_inputs.is_empty() and b._click_q.is_empty(), "%s, %s: ends as it does with no wait (%s, not %s)" % [name, wait, got, want])
+		_free_battle(b)
+
+
+func _give(b: TestBattle, step: String) -> void:
+	var to := TURN_HEX
+	match step.get_slice(" ", 1):
+		"off": to = Vector2i(99999, 99999)
+		"enemy", "wing":
+			var u: Dictionary = b.VU["x07" if step.ends_with("enemy") else "x05"]
+			to = Vector2i(int(u["q"]), int(u["r"]))
+		"other":
+			for at: String in b.reach_map:
+				if at not in [b.board.key(TURN_HEX.x, TURN_HEX.y), b.board.key(5, 11)]:
+					to = Vector2i(int(b.reach_map[at]["q"]), int(b.reach_map[at]["r"]))
+					break
+	match step.get_slice(" ", 0):
+		"click":
+			b.hover = to
+			b._on_click()
+		"point": b.hover = to
+		"turn": b._on_action("rotr", null)
+		"ability": b._on_action("ability", null)
+		"X": b._on_key(KEY_X)
+		"E": b._on_key(KEY_E)
+		"Enter": b._on_key(KEY_ENTER)
+		"Esc": b._on_key(KEY_ESCAPE)
+		"Backspace": b._on_key(KEY_BACKSPACE)

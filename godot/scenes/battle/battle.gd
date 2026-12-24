@@ -3187,13 +3187,13 @@ static func _z0(x) -> Variant:
 #   worker runs, the reads answer from the last published result or "pending", and _ptr_stale asks the publish to refresh
 #   the pointer (tip, panel, target) once the result lands.
 # - _refresh_ui waits for the publish instead of reading the live API (its reads all lock the rules).
-# - A click while the worker runs is queued once and revalidated before it is played (_click_replay).
+# - A click while the worker runs waits in the line and is revalidated before it is played (_press_stands, _click_replay).
 # - _gen and retiring: a battle that has emitted finished (or been begun again) rejects its stale post-await work.
 # Commands, keys and the HUD still call the blocking _api_join, which finishes the worker first (its result is kept).
 var _ptr_depth := 0
 var _ptr_stale := false
 var _ptr_pos := Vector2(-1.0, -1.0)
-var _click_q := {}
+var _click_q := {}   # the newest click still waiting. Each one in the line keeps its own (_click_replay).
 var _gen := 0
 var _audio_gen := 0
 var _threat_gen := -1
@@ -8108,6 +8108,7 @@ var _threat_next := {}
 var _threat_out: Array = []
 var _threat_inputs: Array[Callable] = []
 var _replaying_inputs := false   # the waiting line is playing: what it calls acts at once
+var _pressed: Array[Dictionary] = []   # what each waiting click, Q and E was pressed on (_press_stands)
 
 
 # Orders given earlier have not played yet. A new one goes behind them, as if the worker were still running: the line plays a
@@ -8161,12 +8162,29 @@ func _replay_threat_inputs(g: int) -> void:
 			if next < 0:
 				return
 		var action: Callable = _threat_inputs.pop_at(next)
-		var click_fits := _click_fits(_click_q)
+		for p in _pressed:
+			if not _press_stands(p):
+				p.clear()   # for good: an older order that brings the same state back does not bring the press back
+		_pressed = _pressed.filter(func(p: Dictionary) -> bool: return not p.is_empty())
 		_replaying_inputs = true
 		action.call()
 		_replaying_inputs = false
-		if click_fits and not _click_q.is_empty():
-			_click_q.merge(_click_plan(), true)   # an older order changed the plan, so the click behind it still counts
+		if quitting or api == null or _stale(g):
+			return
+		if busy:
+			continue   # a command plays out now: a press made on the board before it is judged by that board
+		for p in _pressed:
+			if not p.is_empty():
+				p.merge(_turn_on(p["under"]) if p.has("under") else _click_on(), true)
+	if _threat_inputs.is_empty():
+		_pressed.clear()
+
+
+# A waiting click, Q or E keeps what it was pressed on: the plan, the aims, the pin, an armed ram or ability. What an older order
+# changes as the line plays is read again for those behind it, as if it had been so at the press. When anything else changed
+# it (Esc, the right button, another ship, a new pin), what was pressed on it is void (Astra on PR 4412).
+func _press_stands(p: Dictionary) -> bool:
+	return _turn_stands(p) if p.has("under") else _click_fits(p)
 
 
 static func _is_auto_end(action: Callable) -> bool:
@@ -8236,25 +8254,25 @@ func _ptr_refresh() -> void:
 	_ptr_depth -= 1
 
 
-# the plan as a waiting click found it
-func _click_plan() -> Dictionary:
-	return {"plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect, "aim_count": aims.size()}
+# what a click acts on, as it stands now
+func _click_on() -> Dictionary:
+	return {"v": int(api.version), "plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect, "aim_count": aims.size(), "mode": mode, "wing": wing_sel}
 
 
 func _click_fits(q: Dictionary) -> bool:
-	if q.is_empty() or _stale(int(q["gen"])) or int(q["v"]) != int(api.version) or str(q["sel"]) != sel or str(q["mode"]) != mode or str(q["wing"]) != wing_sel:
+	if q.is_empty() or _stale(int(q["gen"])) or str(q["sel"]) != sel:
 		return false
-	var now := _click_plan()
+	var now := _click_on()
 	return now.keys().all(func(k: String) -> bool: return q[k] == now[k])
 
 
 # issue 1433: a click made while the threat worker ran, played once now if nothing it depended on has changed
-func _click_replay() -> void:
-	var q := _click_q
-	_click_q = {}
-	if quitting or api == null or not _click_fits(q) or not _can_act():
+func _click_replay(q: Dictionary) -> void:
+	var fits := not quitting and api != null and _click_fits(q) and _can_act()
+	var at: Vector2i = q.get("hex", hover)
+	q.clear()
+	if not fits:
 		return
-	var at: Vector2i = q["hex"]
 	if at != hover:
 		hover = at
 		board.set_hover(at.x, at.y)
@@ -8823,8 +8841,8 @@ func _cancel_step(why: String) -> void:
 	_refresh_ui()
 
 
-# turn is only for a Q or E that waited: what it was pressed on (_turn_intent).
-func _on_battle_action(action: StringName, turn := []) -> void:
+# turn is only for a Q or E that waited: what it was pressed on (_turn_press).
+func _on_battle_action(action: StringName, turn = null) -> void:
 	if _rules_halt_shown or ended or hud == null or not is_instance_valid(hud):
 		return
 	if is_instance_valid(hud.get("menu")) or is_instance_valid(hud.get("key_bindings_drawer")) or hud.get("endcard") != null or is_instance_valid(hud.get("ask_panel")):
@@ -8843,8 +8861,8 @@ func _on_battle_action(action: StringName, turn := []) -> void:
 	if _cinematic_mode and not str(action).begins_with("vs_cam_"):
 		_cinematic_note()   # no order is given with the board's marks and the deck out of sight
 		return
-	if action == &"vs_confirm" and (wing_sel != "" or mode not in ["", "ram"]):
-		return   # a targeting prompt cannot queue the underlying plan
+	if action == &"vs_confirm" and (wing_sel != "" or mode not in ["", "ram"]) and not _inputs_waiting():
+		return   # a targeting prompt cannot queue the underlying plan. Behind older orders this is asked at its turn.
 	if action in [&"vs_end_ship", &"vs_confirm", &"vs_turn_left", &"vs_turn_right", &"vs_undo", &"vs_brace", &"vs_ram", &"vs_ability"]:
 		if action != &"vs_end_ship" and _command_lapsed():
 			cmd_armed_t = -9.0   # issue 4328: another order since, so the next Space is about this ship again
@@ -8856,11 +8874,11 @@ func _on_battle_action(action: StringName, turn := []) -> void:
 				return
 		elif action == &"vs_confirm" and (_sync_input_state() != InputState.IDLE or _command_armed() or not _threat_inputs.is_empty()):
 			handed_t = Time.get_ticks_msec() / 1000.0   # issue 4320: a double tap on the confirm never ends the next ship
-		if turn.is_empty() and action in [&"vs_turn_left", &"vs_turn_right"]:
-			if _in_targeting_mode():
-				return   # as _rotate says with no wait, so Esc out of the mode cannot let it through later
-			turn = _turn_intent()
+		if turn == null and action in [&"vs_turn_left", &"vs_turn_right"]:
+			turn = _turn_press()
 		if _queue_threat_input(_on_battle_action.bind(action, turn)):
+			if turn != null:
+				_pressed.append(turn)
 			return
 	elif _inputs_waiting() and (action == &"vs_command" or action in KeyBindings.WEAPON_ACTIONS) and _queue_threat_input(_on_battle_action.bind(action)):
 		return
@@ -9011,18 +9029,24 @@ func _toggle_aim_weapon(wi: int) -> bool:
 	return true
 
 
-# What Q or E turns, read at the press: ["plan", hex] the planned move, ["hover", hex] the preview on the blue hex under the
-# pointer, or ["self", ""] the ship in place. A move that a waiting click is about to plan counts as planned, as it does for
-# Space (issue 4320). While a press waits for the threat worker the pointer can move on, Cinematic view can put the hex out and
-# Esc can take the plan away, so the press keeps this and _turn_stands checks it when it plays (Astra on PR 4412).
-func _turn_intent() -> Array:
-	var clicked := _blue_hex(_click_q["hex"]) if not _click_q.is_empty() else ""
-	if clicked != "":
-		return ["plan", clicked, _turn_cut]
+# What Q or E turns, read at the press: the planned move, the preview on the blue hex under the pointer, or the ship in place.
+# While a press waits for the threat worker the pointer can move on, Cinematic view can put the hex out and Esc can take the
+# plan away, so the press keeps this and _turn_stands checks it when it plays (Astra on PR 4412).
+func _turn_press() -> Dictionary:
+	var over_panel: bool = _ptr_pos.x >= 0.0 and _ptr_pos.y >= 0.0 and is_instance_valid(hud) and hud.over_ui(_ptr_pos)
+	var turn := _turn_on(Vector2i(99999, 99999) if over_panel else hover)
+	turn["cut"] = _turn_cut
+	return turn
+
+
+# under: the hex the pointer was on at the press
+func _turn_on(under: Vector2i) -> Dictionary:
+	var turn := {"under": under, "kind": "self", "at": "", "mode": mode, "wing": wing_sel}
 	if plan != null and not plan.has("rot"):
-		return ["plan", plan_k, _turn_cut]
-	var under := _blue_hex(hover) if plan == null and not _move_hover_locked() else ""
-	return ["self", "", _turn_cut] if under == "" else ["hover", under, _turn_cut]
+		turn.merge({"kind": "plan", "at": plan_k}, true)
+	elif plan == null and not _aim_holds_hover() and _blue_hex(under) != "":
+		turn.merge({"kind": "hover", "at": _blue_hex(under)}, true)
+	return turn
 
 
 func _own_hex() -> String:
@@ -9039,16 +9063,16 @@ func _blue_hex(at: Vector2i) -> String:
 var _turn_cut := 0   # goes up when the player cancels the plan or picks a ship: a Q or E still waiting from before is void
 
 
-func _turn_stands(turn: Array) -> bool:
-	if int(turn[2]) != _turn_cut:
+func _turn_stands(turn: Dictionary) -> bool:
+	if turn.is_empty() or int(turn["cut"]) != _turn_cut or str(turn["mode"]) != mode or str(turn["wing"]) != wing_sel:
 		return false
-	match str(turn[0]):
-		"plan": return plan != null and plan_k == str(turn[1])
-		"hover": return plan == null and not _aim_holds_hover() and reach_map.has(turn[1]) and _own_hex() != str(turn[1])
+	match str(turn["kind"]):
+		"plan": return plan != null and plan_k == str(turn["at"])
+		"hover": return plan == null and not _aim_holds_hover() and reach_map.has(turn["at"]) and _own_hex() != str(turn["at"])
 	return plan == null or plan.has("rot")   # the ship's own turn goes on from an earlier one, never from a move
 
 
-func _rotate(d: int, turn := []) -> void:
+func _rotate(d: int, turn = null) -> void:
 	if _in_targeting_mode():
 		return
 	var u := _sel_unit()
@@ -9060,11 +9084,11 @@ func _rotate(d: int, turn := []) -> void:
 	# commit, which turns the ship with the rules' own rotate (as Q/E always did: a skill's free turn and a free pivot are
 	# spent there, not here), then fires.
 	var own := _own_hex()
-	if turn.is_empty():
-		turn = _turn_intent()
+	if turn == null:
+		turn = _turn_press()
 	if not _turn_stands(turn):
 		return   # what it was pressed on is gone: drop it, and turn nothing else instead
-	if turn[0] == "self" and atk == null:
+	if turn["kind"] == "self" and atk == null:
 		var rot: int = (int(plan["rot"]) if plan != null else 0) + d
 		if rot > 3: rot -= 6
 		if rot < -3: rot += 6
@@ -9079,7 +9103,7 @@ func _rotate(d: int, turn := []) -> void:
 		sfx.play("ui_click")
 		_refresh_ui()
 		return
-	if turn[0] == "plan" and reach_alt.has(plan_k):
+	if turn["kind"] == "plan" and reach_alt.has(plan_k):
 		# F1: turning a planned move: the next facing the planned hex can be reached in (nothing is sent to the rules)
 		var alts: Array = reach_alt[plan_k]
 		var i := maxi(0, alts.find(plan))
@@ -9088,9 +9112,9 @@ func _rotate(d: int, turn := []) -> void:
 		_aims_check()
 		_refresh_ui()
 		return
-	if turn[0] == "hover":
+	if turn["kind"] == "hover":
 		# turning the preview on a hovered hex: pick the next facing that hex can be reached in
-		var hk: String = turn[1]
+		var hk: String = turn["at"]
 		hover_pick[hk] = int(hover_pick.get(hk, _alt_index(hk))) + (1 if d > 0 else -1 + reach_alt[hk].size())
 		_overlay()
 		return
@@ -9443,13 +9467,17 @@ func _on_click() -> void:
 		return   # issue 529: a tree prompt is open; answer it first
 	if (_threat_busy or _inputs_waiting()) and not busy and not warming and not ended and not retiring and api != null and api.phase == "player" \
 			and (_worker_owns_rules() or _inputs_waiting()):
-		# Keep one click, including an off-board cancel when something is open, until the threat map lands (issues 1433, 3934).
+		# Keep the click, an off-board cancel too when something is open or an older order may open it, until the threat map lands
+		# (issues 1433, 3934). A double click on one hex counts once.
 		var has_cancel := plan != null or target != "" or not aims.is_empty() \
 			or _pinned_uid != "" or _hud_is_target_pinned() or inspect != "" or mode != "" or wing_sel != ""
-		if _click_q.is_empty() and (hover.x != 99999 or has_cancel):
-			_click_q = {"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode, "wing": wing_sel}
-			_click_q.merge(_click_plan())
-			_threat_inputs.append(_click_replay)
+		var twice: bool = not _click_q.is_empty() and _click_q["hex"] == hover and not _threat_inputs.is_empty() \
+			and _threat_inputs.back().get_method() == &"_click_replay"
+		if not twice and (hover.x != 99999 or has_cancel or _inputs_waiting()):
+			_click_q = {"hex": hover, "gen": _gen, "sel": sel}
+			_click_q.merge(_click_on())
+			_pressed.append(_click_q)
+			_threat_inputs.append(_click_replay.bind(_click_q))
 		return
 	if not _can_act() or not _api_join():
 		return
@@ -9834,7 +9862,7 @@ func _cancel(why: String) -> void:
 # F1: commit what is planned, once: the move, the attack-move, or the fire on the target
 func _confirm(card_id = null) -> void:
 	# A card press belongs to that pin, even if a threat calculation delayed the input.
-	if wing_sel != "" or mode not in ["", "ram"]:
+	if (wing_sel != "" or mode not in ["", "ram"]) and not _inputs_waiting():
 		return
 	if _queue_threat_input(_confirm.bind(card_id)):
 		return
@@ -10573,6 +10601,7 @@ func _note_report_seed(a) -> void:
 
 # The deck's orders that act at once. End ship, Undo, Confirm and the turns go through the same line as their keys.
 const HUD_ORDERS: Array[String] = ["arm", "toggle_weapon", "called", "brace", "ability", "ram", "command", "role", "stance"]
+const HUD_NEEDS_RULES: Array[String] = ["brace", "ability", "ram"]   # lost while the threat worker runs, so they wait as B, H and X do
 
 
 func _on_action(name: String, arg) -> void:
@@ -10587,7 +10616,7 @@ func _on_action(name: String, arg) -> void:
 	if name == "end":
 		_end_ship("button")
 		return
-	if _inputs_waiting() and name in HUD_ORDERS and _queue_threat_input(_on_action.bind(name, arg)):
+	if name in (HUD_ORDERS if _inputs_waiting() else HUD_NEEDS_RULES) and _queue_threat_input(_on_action.bind(name, arg)):
 		return
 	# The pause menu plays its own opening cue. A click here would be cut off by the pause and finish on Resume.
 	if sfx != null and not (name == "menu" and pause_cb.is_valid()):
@@ -10667,9 +10696,11 @@ func _on_action(name: String, arg) -> void:
 		"ram":
 			_ram_press()
 		"rotl", "rotr":
-			var turn := _turn_intent()
+			var turn := _turn_press()
 			var d := -1 if name == "rotl" else 1
-			if not (_inputs_waiting() and _queue_threat_input(_rotate.bind(d, turn))):
+			if _queue_threat_input(_rotate.bind(d, turn)):
+				_pressed.append(turn)
+			else:
 				_rotate(d, turn)
 		"threat":
 			threat_on = not threat_on
