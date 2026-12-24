@@ -316,6 +316,26 @@ assert.ok(fs.existsSync(path.join(failedWork, 'xdg/title_settings_test/ready')),
 assert.doesNotMatch(failure.out, /crash tail/);
 assert.match(failure.out, /^    title settings: FAIL \(1\)$/m);
 
+// Issue 4463: one worker starts the checks longest first (10 s with no recorded time), and the report keeps list order.
+{
+  const seconds = { title_continue_test: 90, save_test: 40, title_settings_test: 3 }; // the fourth check has no time
+  const names = [...Object.keys(seconds), 'crowded_fight_2760_check'];
+  const listed = headless.map(l => path.posix.basename(scriptOf(l), '.gd')).filter(name => names.includes(name));
+  const longestFirst = ['title_continue_test', 'save_test', 'crowded_fight_2760_check', 'title_settings_test'];
+  assert.equal(listed.length, names.length, 'every ordering fixture must be a headless check');
+  assert.notDeepEqual(listed, longestFirst, 'the fixture must tell list order from longest first');
+  const times = path.join(tmp, 'order_times.txt'), started = path.join(tmp, 'started.txt');
+  fs.writeFileSync(times, Object.entries(seconds).map(([name, s]) => name + ' ' + s + '\n').join(''));
+  const engine = path.join(tmp, 'ordering godot');
+  fs.writeFileSync(engine, '#!/bin/sh\necho "${APPDATA##*/}" >> "$PROOF_STARTED"\n', { mode: 0o755 });
+  const r = shell([SCRIPT, ...names], { ...process.env, GODOT: shellPath(engine), SHARD: '1/1', GODOT_CHECKS_PLAN: '0',
+    GODOT_SHARD_JOBS: '1', GODOT_CHECKS_TIMES: shellPath(times), RUNNER_TEMP: tmp, PROOF_STARTED: shellPath(started) });
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(fs.readFileSync(started, 'utf8').trim().split(/\r?\n/), longestFirst, 'the longest checks start first');
+  assert.deepEqual([...r.stdout.matchAll(/^  (\S+): PASS \(\d+ s\)/gm)].map(match => match[1]), listed, 'the report keeps list order');
+  console.log('PASS godot_shard_tests: longest checks start first and the report keeps list order');
+}
+
 // Refs #4083. Exercise the worker and its exit handling without waiting for a real timeout.
 const diagnosticEngine = path.join(tmp, 'diagnostic godot');
 fs.writeFileSync(diagnosticEngine, `#!/bin/sh
