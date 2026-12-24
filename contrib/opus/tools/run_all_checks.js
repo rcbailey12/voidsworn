@@ -318,6 +318,8 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #4085: the self-test enforces the tracked file size allowlist.
   add(OPUS + 'pc_ephemeral_lint.js', ['--self-test'], 'normal', 300, false, true); // #3399: self-test row; warning-only lint prints below the table and never fails
   add(OPUS + 'job_bat_lint.js', [], 'normal', 300, false, true); // #3513: pre-queue static and PS 5.1 lint over tracked PC job bats and sibling .ps1 helpers
+  add('tools/ci/ui_font_lint.js', [], 'normal', 300, false, true); // #4446: one UI font loader; font overrides may only go down
+  add('tools/ci/ui_font_lint_tests.js', [], 'normal', 300, false, true); // #4446: planted loader and override fixtures
   add(OPUS + 'vfx_bake_quality_lint.js', [], 'normal', 300, true, true); // #3563: anti-stub VFX atlas and manifest lint with SHA-256 burn-down allowlist
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
   // R466: the frozen browser sweeps, hunter enumeration and drift guard are not Godot gates.
