@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 function diagnostics({ status, signal, stdout, stderr, error }) {
   return ['status=' + status, 'signal=' + signal, 'error=' + (error?.stack || error || '<none>'),
@@ -26,6 +26,8 @@ const runner = 'tools/ci/run_local_godot_check.ps1';
 const fake = path.join(tmp, 'Fake Godot.exe');
 const cache = path.join(tmp, 'donor/.godot');
 const scratch = path.join(tmp, 'scratch');
+// Every run names this folder, so none of them can reach the real donors on Ryan's PC.
+const pc = path.join(tmp, 'pc');
 const opts = { cwd: repo, windowsHide: true, encoding: 'utf8', timeout: 30000,
   env: { ...process.env, TEMP: scratch, TMP: scratch, NO_COLOR: '1', VS_DONOR_CACHE: '', RECEIPT: path.join(tmp, 'receipt') } };
 const git = (...args) => execFileSync('git', args, opts).trim();
@@ -47,7 +49,7 @@ function makeCache(dir, label) {
   }
 }
 function run(mode, checks, expected, extra = [], donor = cache) {
-  const args = [...ps, '-File', runner, ...mode, '-GodotExe', fake, ...(donor ? ['-DonorCache', donor] : []),
+  const args = [...ps, '-File', runner, ...mode, '-GodotExe', fake, '-PcRoot', pc, ...(donor ? ['-DonorCache', donor] : []),
     '-Checks', checks.split(',').map(c => 'res://test/' + c + '.gd').join(','), ...extra];
   const result = spawnSync(shell, args, opts);
   const detail = diagnostics(result);
@@ -72,6 +74,30 @@ using System;
 using System.IO;
 using System.Threading;
 public class Engine {
+  // Issue 4409: what an engine sees and can change when its imports are hard links to a protected donor.
+  static int Linked(string project) {
+    string imported = project + "/.godot/imported";
+    foreach (string file in Directory.GetFiles(imported, "*.ctex")) {
+      string name = Path.GetFileName(file).Split('.')[0], access = "open", text = File.ReadAllText(file);
+      try { File.WriteAllText(file, "corrupt"); } catch (UnauthorizedAccessException) { access = "denied"; }
+      Console.WriteLine("OUTPUT " + name + " " + text + " " + access);
+    }
+    // Stamps and options are private, so these writes have to work.
+    foreach (string file in Directory.GetFiles(imported, "*.md5")) {
+      if (!File.ReadAllText(file).Contains("source_md5=")) return 21;
+      File.AppendAllText(file, "mine");
+    }
+    foreach (string file in Directory.GetFiles(project, "*.import")) {
+      Console.WriteLine("OPTIONS " + Path.GetFileName(file) + " " + File.ReadAllText(file).Contains("importer="));
+      File.AppendAllText(file, "mine");
+    }
+    Console.WriteLine("CLASSES " + File.ReadAllText(project + "/.godot/global_script_class_cache.cfg").Trim());
+    try {
+      using (File.Open(Environment.GetEnvironmentVariable("POOL_LOCK"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+      Console.WriteLine("LOCK free");
+    } catch (IOException) { Console.WriteLine("LOCK held"); }
+    return 0;
+  }
   public static int Main(string[] args) {
     string receipt = Environment.GetEnvironmentVariable("RECEIPT");
     // When invoked as the test's taskkill.exe, let the fake engine exit first.
@@ -85,6 +111,7 @@ public class Engine {
       return 128;
     }
     string project = args[2], check = args[4], profile = Environment.GetEnvironmentVariable("APPDATA");
+    if (check.EndsWith("linked.gd")) return Linked(project);
     string temp = Environment.GetEnvironmentVariable("TEMP");
     if (Environment.GetEnvironmentVariable("TMP") != temp ||
         Path.GetDirectoryName(temp) != Path.Combine(Environment.CurrentDirectory, "godot_checks", "xdg") ||
@@ -170,6 +197,164 @@ if (check.endsWith('summary.gd')) console.log('check: FAIL (1)');
 if (check.endsWith('nonzero.gd')) process.exitCode = 7;
 `);
   for (const file of [copy, fake]) fs.chmodSync(file, 0o755);
+}
+
+function treeState(dir) {
+  // Name, size, write time, link count and bytes of every file.
+  return fs.readdirSync(dir, { recursive: true }).map(String).sort().map(name => {
+    const file = path.join(dir, name), stat = fs.statSync(file);
+    return stat.isDirectory() ? name : [name, stat.size, stat.mtimeMs, stat.nlink, md5(fs.readFileSync(file))].join(' ');
+  });
+}
+
+function poolCases() {
+  // Issue 4409. The donor comes from the real publisher of issue 4359, out of a checkout with LF files. The worktree has
+  // CRLF text, one generated .import with a uid of its own, one asset the donor never saw and one SVG no donor may hold.
+  const helper = 'tools/pc/shared_godot_import.ps1';
+  for (const file of [helper, 'tools/pc/jobs/slot_payloads.ps1']) put(path.join(repo, file), inputs.read(path.join(root, file)));
+  const config = 'config_version=5\n\n[rendering]\n\nx/y=1\n';
+  const svg = '<svg>\n<rect fill="url(#a)"/>\n</svg>\n';
+  const options = (asset, uid = 'one') => '[remap]\n\nimporter="texture"\nuid="uid://' + uid + '"\npath="res://.godot/imported/' + stem(asset) +
+    '.ctex"\n\n[deps]\n\nsource_file="res://' + asset + '"\ndest_files=["res://.godot/imported/' + stem(asset) + '.ctex"]\n';
+  const stamp = (source, output) => 'source_md5="' + md5(source) + '"\ndest_md5="' + md5(output) + '"\n\n';
+  const crlf = text => text.replace(/\n/g, '\r\n');
+  const attempt = path.join(pc, 'playtest_export/out_1');
+  const donorProject = path.join(attempt, 'checkout/godot');
+  const work = path.join(tmp, 'pool work');
+  const shared = ['art.png', 'local.png', 'pinned.png'];
+  put(path.join(donorProject, 'project.godot'), config);
+  put(path.join(donorProject, 'pinned.png.import'), options('pinned.png'));
+  put(path.join(work, 'godot/project.godot'), crlf(config));
+  put(path.join(work, 'godot/pinned.png.import'), crlf(options('pinned.png')));
+  put(path.join(work, 'godot/local.png.import'), options('local.png', 'two'));
+  put(path.join(work, 'godot/fresh.png'), 'fresh.png');
+  put(path.join(work, 'godot/crest.svg'), crlf(svg));
+  put(path.join(work, 'godot/test/linked.gd'), 'extends SceneTree\n');
+  const ready = path.join(tmp, 'finished import');
+  for (const asset of shared) {
+    put(path.join(donorProject, asset), asset);
+    put(path.join(work, 'godot', asset), asset);
+    put(path.join(ready, stem(asset) + '.ctex'), 'linked');
+    put(path.join(ready, stem(asset) + '.md5'), stamp(asset, 'linked'));
+  }
+  const donorGit = (...args) => execFileSync('git', ['-C', path.join(attempt, 'checkout'), ...args], opts).trim();
+  donorGit('init', '-q');
+  donorGit('add', 'godot');
+  donorGit('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Fixture');
+  put(path.join(attempt, 'status.txt'), 'PASS');
+  put(path.join(attempt, 'checkouts.txt'), 'checkout ' + donorGit('rev-parse', 'HEAD') + '\n');
+  for (const asset of ['art.png', 'local.png']) put(path.join(donorProject, asset + '.import'), options(asset));
+  const lib = path.join(repo, helper);
+  const power = (params, script, ...args) => {
+    put(path.join(tmp, 'pool.ps1'), 'param($lib, ' + params + ')\n$ErrorActionPreference = "Stop"\n. $lib\n' + script);
+    const res = spawnSync(shell, [...ps, '-File', path.join(tmp, 'pool.ps1'), ...args], opts);
+    assert.equal(res.status, 0, diagnostics(res));
+    return res.stdout;
+  };
+  assert.match(power('$pc, $project, $exe, $ready', `$why = Save-SharedImportIdentity $project $exe '--headless --import'
+if ($why) { throw $why }
+[IO.Directory]::Move($ready, (Join-Path $project '.godot/imported'))
+(Publish-SharedExportDonor $pc $project $exe).Lines`, lib, pc, donorProject, fake, ready), /published import-\S+ with 3 assets/);
+  const pool = path.join(pc, 'slots/shared_godot');
+  const donor = path.join(pool, fs.readdirSync(pool).find(name => name.startsWith('import-')));
+  const output = asset => path.join(donor, 'imported', stem(asset) + '.ctex');
+  opts.env.POOL_LOCK = path.join(pool, '.lock');
+
+  const copyCache = path.join(tmp, 'copy/.godot');
+  const buildCache = path.join(pc, 'build/godot/.godot');
+  for (const [dir, label] of [[copyCache, 'copied'], [buildCache, 'build']]) {
+    put(path.join(dir, 'global_script_class_cache.cfg'), 'list=[]');
+    for (const [asset, source] of [...shared, 'fresh.png'].map(name => [name, name]).concat([['crest.svg', svg]])) {
+      put(path.join(dir, 'imported', stem(asset) + '.ctex'), label);
+      put(path.join(dir, 'imported', stem(asset) + '.md5'), stamp(source, label));
+      put(path.join(dir, '..', asset + '.import'), options(asset));
+    }
+  }
+  opts.env.VS_DONOR_CACHE = copyCache;
+  const mode = ['-Worktree', work];
+  const check = (label, { linked, rest = 'copied', extra = [], says = [], donorCache = null }) => {
+    const before = [donor, copyCache, buildCache].map(treeState);
+    const out = run(mode, 'linked', 'PASS', extra, donorCache);
+    for (const asset of shared) {
+      assert.match(out, new RegExp('OUTPUT ' + asset.split('.')[0] + ' ' + (linked ? 'linked denied' : rest + ' open')), label + '\n' + out);
+    }
+    for (const asset of ['crest', 'fresh']) assert.match(out, new RegExp('OUTPUT ' + asset + ' ' + rest + ' open'), label + '\n' + out);
+    assert.equal(out.match(/^OPTIONS \S+ True/gm)?.length, 5, label + '\n' + out);
+    assert.match(out, /^CLASSES list=\[\]/m, label);
+    for (const text of says) assert.match(out, text, label + '\n' + out);
+    assert.equal(/^Hard-linked/m.test(out), linked, label + '\n' + out);
+    assert.deepEqual([donor, copyCache, buildCache].map(treeState), before, label + ' leaves every cache as it was');
+  };
+  const copying = /Copying the import cache instead of linking it: /;
+  // The worktree sits outside the PC folder and has no cache of its own, so the full copy has only the PC build to use.
+  const onlyBuild = (label, says) => {
+    const saved = opts.env.VS_DONOR_CACHE;
+    opts.env.VS_DONOR_CACHE = '';
+    try { check(label, { linked: false, rest: 'build', says }); } finally { opts.env.VS_DONOR_CACHE = saved; }
+  };
+
+  check('matching donor', { linked: true, says: [/^Hard-linked 3 assets/m, /^Copied 2 assets/m, /^LOCK free/m] });
+  check('matching donor, hashed', { linked: true, extra: ['-VerifyDonor'] });
+  check('named copy cache', { linked: false, extra: ['-VerifyDonor'], donorCache: copyCache });
+  opts.env.VS_DONOR_CACHE = '';
+  check('the PC build covers the rest', { linked: true, rest: 'build' });
+  opts.env.VS_DONOR_CACHE = copyCache;
+
+  const protect = asset => power('$file', 'Set-PayloadReadOnly $file', lib, output(asset));
+  const unprotect = asset => execFileSync('icacls', [output(asset), '/remove:d', '*S-1-1-0'], opts);
+  unprotect('pinned.png');
+  check('unprotected output', { linked: false, says: [/not write-protected/, copying] });
+  onlyBuild('unprotected output, only the PC build is warm', [/not write-protected/, copying]);
+  // A changed byte behind a valid deny rule is what -VerifyDonor is for.
+  const good = fs.statSync(output('pinned.png'));
+  fs.writeFileSync(output('pinned.png'), 'linkes');
+  protect('pinned.png');
+  check('changed output, hashed', { linked: false, extra: ['-VerifyDonor'], says: [/does not match its recorded hash/, copying] });
+  unprotect('pinned.png');
+  fs.writeFileSync(output('pinned.png'), 'linked');
+  fs.utimesSync(output('pinned.png'), good.atime, good.mtime);
+  protect('pinned.png');
+
+  fs.renameSync(output('local.png'), output('local.png') + '.away');
+  check('missing output', { linked: false, says: [/missing donor output/, copying] });
+  fs.renameSync(output('local.png') + '.away', output('local.png'));
+
+  put(path.join(work, 'godot/project.godot'), crlf(config).replace('x/y=1', 'x/y=2'));
+  check('another compatibility key', { linked: false, says: [/no donor for key/, copying] });
+  onlyBuild('another compatibility key, only the PC build is warm', [/no donor for key/, copying]);
+  // A named cache stays the only one, even with the PC build warm.
+  const named = run(mode, 'linked', 'Missing or stale warm donor cache', [], path.join(tmp, 'stale/.godot'));
+  assert(!named.includes(buildCache), named);
+  put(path.join(work, 'godot/project.godot'), crlf(config));
+
+  put(path.join(work, 'godot/named.gd'), 'extends Node\n@tool class_name Named\n');
+  check('class_name', { linked: false, says: [/declares a class_name/, copying] });
+  fs.unlinkSync(path.join(work, 'godot/named.gd'));
+
+  // A publisher or the janitor holds the pool.
+  const held = path.join(tmp, 'held');
+  put(path.join(tmp, 'hold.ps1'), 'param($lock, $held)\n$s = [IO.File]::Open($lock, "Open", "ReadWrite", "None")\n' +
+    '[IO.File]::WriteAllText($held, "1")\nStart-Sleep -Seconds 120\n');
+  const holder = spawn(shell, [...ps, '-File', path.join(tmp, 'hold.ps1'), opts.env.POOL_LOCK, held], { ...opts, stdio: 'ignore' });
+  try {
+    for (let i = 0; i < 300 && !fs.existsSync(held); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    assert(fs.existsSync(held), 'the pool lock is held');
+    check('locked pool', { linked: false, extra: ['-PoolLockSec', '0'], says: [/timed out after 0 s/, copying] });
+  } finally { holder.kill(); }
+  for (let i = 0; i < 100 && holder.exitCode === null; i++) {
+    try { fs.closeSync(fs.openSync(opts.env.POOL_LOCK, 'r+')); break; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+  }
+
+  // Windows allows 1,024 names for one file, so the real call fails here after the first outputs were linked.
+  const names = path.join(tmp, 'names');
+  fs.mkdirSync(names);
+  let made = 0;
+  try { for (; made < 1100; made++) fs.linkSync(output('pinned.png'), path.join(names, String(made))); } catch { /* full */ }
+  assert(made > 1000 && made < 1100, 'the donor output has all the names Windows allows: ' + made);
+  check('failed hard link', { linked: false, says: [/Donor import-\S+ not used: /, copying] });
+  fs.rmSync(names, { recursive: true, force: true });
+  check('matching donor again', { linked: true });
+  opts.env.VS_DONOR_CACHE = '';
 }
 
 try {
@@ -305,9 +490,12 @@ try {
   makeCache(opts.env.VS_DONOR_CACHE, 'environment');
   assert.match(run(worker, 'good', 'PASS', [], null), /DONOR environment/);
   assert.match(run(worker, 'good', 'PASS'), /DONOR explicit/);
+  assert(!inputs.read(path.join(root, runner)).includes('t3-9c87dd52'), 'no fixed worktree name');
+  // Without Windows links there is only the copy path, which every case above has covered.
+  if (windows) poolCases();
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
   assert(!fs.existsSync(tmp));
 }
 console.log('PASS run_local_godot_check_tests: parse, archive, worker, donors, profiles, logs, validation and cleanup (' +
-  shell + ' ' + probe.stdout.trim() + (windows ? ', timeout and exit race' : '') + ')');
+  shell + ' ' + probe.stdout.trim() + (windows ? ', timeout, exit race and hard-linked donors' : '') + ')');

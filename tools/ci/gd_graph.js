@@ -8,7 +8,7 @@
 //   node tools/ci/gd_graph.js defs <symbol> [--root <dir>] [--json]
 //   node tools/ci/gd_graph.js callers <symbol> [--file <def-file>] [--root <dir>] [--json]
 //   node tools/ci/gd_graph.js deps <file> [--root <dir>] [--json]
-//   node tools/ci/gd_graph.js impact <file> [--root <dir>] [--json]
+//   node tools/ci/gd_graph.js impact <file...> [--base origin/main] [--checks] [--root <dir>] [--json]
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -35,6 +35,8 @@ const CHECK_REF_RE = new RegExp([
 const CHECK_IDENT_RE = /\b[A-Za-z_][A-Za-z0-9_]{3,}\b/g;
 const CHECK_HUB_FANOUT_LIMIT = 25;
 const CHECK_DEFAULT_SEC = 10;
+// Changed files worth a report of their own. The check selector still sees every changed file.
+const GRAPH_FILE_RE = /^godot\/.+\.(?:gd|tscn|tres|gdshader|gdshaderinc)$/;
 // Common Godot built-in signal/method names that collide with project symbols across unrelated scripts.
 // When --file <def-file> is given, unrelated files without a dependency on <def-file> are excluded for these names.
 const GODOT_COMMON_BUILTINS = new Set([
@@ -1431,13 +1433,35 @@ function formatCallers(res) {
 // =========================================================================
 // Subcommand 4: deps <file>
 // =========================================================================
-function computeDeps(repoPath, root, { collectSources = false } = {}) {
+// One read of godot/ for any number of targets.
+function loadGraph(godotDir) {
+  const allFiles = walkGodotFiles(godotDir, new Set(['.gd', '.tscn']));
+  const sources = new Map();
+  const classToFile = new Map();
+  for (const rel of allFiles.filter(f => f.endsWith('.gd'))) {
+    let src;
+    try {
+      src = fs.readFileSync(path.join(godotDir, rel), 'utf8');
+    } catch {
+      continue;
+    }
+    sources.set('godot/' + rel, src);
+    if (src.includes('class_name')) {
+      const m = CLASS_NAME_RE.exec(scanGdScript(src).masked);
+      if (m) classToFile.set(m[1], 'godot/' + rel);
+    }
+  }
+  const scenes = buildSceneScriptMap(godotDir, allFiles.filter(f => f.endsWith('.tscn')));
+  return { allFiles, sources, classToFile, ...scenes };
+}
+
+function computeDeps(repoPath, root, { graph = null } = {}) {
   const godotDir = requireGodotDir(root);
   const absPath = path.join(root, repoPath);
   if (!fs.existsSync(absPath)) {
     throw new Error('File not found: ' + repoPath);
   }
-  const allFiles = walkGodotFiles(godotDir, new Set(['.gd', '.tscn']));
+  const allFiles = graph ? graph.allFiles : walkGodotFiles(godotDir, new Set(['.gd', '.tscn']));
   const gdFiles = allFiles.filter(f => f.endsWith('.gd'));
   const tscnFiles = allFiles.filter(f => f.endsWith('.tscn'));
 
@@ -1449,12 +1473,8 @@ function computeDeps(repoPath, root, { collectSources = false } = {}) {
   const targetClassName = targetClassM ? targetClassM[1] : null;
   const targetBasename = path.posix.basename(repoPath);
 
-  // Inbound scenes referencing target file (and full scene->scripts map when collectSources is set)
-  const { sceneToScripts, scriptToScenes } = buildSceneScriptMap(
-    godotDir,
-    tscnFiles,
-    collectSources ? null : targetBasename
-  );
+  // Inbound scenes referencing target file
+  const { scriptToScenes } = graph || buildSceneScriptMap(godotDir, tscnFiles, targetBasename);
   const targetScenes = [...(scriptToScenes.get(repoPath) || [])].sort();
   const targetSceneSet = new Set(targetScenes);
   const targetSceneBasenames = targetScenes.map(s => path.posix.basename(s));
@@ -1462,7 +1482,6 @@ function computeDeps(repoPath, root, { collectSources = false } = {}) {
   // Single pass over all .gd files: gather class_name definitions AND compute inbound dependents together.
   const classToFile = new Map();
   if (targetClassName) classToFile.set(targetClassName, repoPath);
-  const scriptSources = collectSources ? new Map([[repoPath, src]]) : null;
   const targetClassRe = targetClassName ? new RegExp('\\b' + escapeRegExp(targetClassName) + '\\b') : null;
   const inboundProd = [];
   const inboundTest = [];
@@ -1470,14 +1489,13 @@ function computeDeps(repoPath, root, { collectSources = false } = {}) {
   for (const rel of gdFiles) {
     const otherRepo = 'godot/' + rel;
     if (otherRepo === repoPath) continue;
-    const abs = path.join(godotDir, rel);
     let otherSrc;
     try {
-      otherSrc = fs.readFileSync(abs, 'utf8');
+      otherSrc = graph ? graph.sources.get(otherRepo) : fs.readFileSync(path.join(godotDir, rel), 'utf8');
     } catch {
       continue;
     }
-    if (scriptSources) scriptSources.set(otherRepo, otherSrc);
+    if (otherSrc === undefined) continue;
 
     let otherViews = null;
     if (otherSrc.includes('class_name')) {
@@ -1570,7 +1588,6 @@ function computeDeps(repoPath, root, { collectSources = false } = {}) {
       scenes: targetScenes,
     },
     scannedFiles: allFiles.length,
-    ...(collectSources ? { _scriptSources: scriptSources, _sceneToScripts: sceneToScripts, _classToFile: classToFile } : {}),
   };
 }
 
@@ -1693,7 +1710,7 @@ function formatDeps(res) {
 }
 
 // =========================================================================
-// Subcommand 5: impact <file>
+// Subcommand 5: impact <file...> [--base <ref>] [--checks]
 // =========================================================================
 function parseSourceTextBaseline(root, targetRepoPath) {
   const testFile = path.join(root, 'contrib/opus/tools/source_text_4084_tests.js');
@@ -1947,39 +1964,54 @@ function inspectBuildAssetsShaders(root, targetRepoPath) {
   };
 }
 
-function runImpact(fileArg, { root = DEFAULT_ROOT, selectIndex = null } = {}) {
-  const t0 = Date.now();
-  const godotDir = requireGodotDir(root);
-  const repoPath = normalizeGodotFileArg(fileArg, root);
-  const absPath = path.join(root, repoPath);
-  if (!fs.existsSync(absPath)) {
-    throw new Error('File not found: ' + repoPath);
+// One selection for files with a diff and files without. In a call that has a diff, the selector drops a word-matched anchor
+// of every file the diff does not show. So rank those files by name as well, merge both lists uncapped, and cap them once.
+function selectMixedChecks(files, byName, diffText, godotDir, index) {
+  const uncapped = { godotDir, index, maxChecks: Infinity, budgetSec: 0 };
+  const withDiff = selectChecks.selectLocalChecks({ ...uncapped, files, diffText });
+  const rows = new Map(withDiff.selected.map(c => [c.path, c]));
+  for (const c of selectChecks.selectLocalChecks({ ...uncapped, files: byName }).selected) {
+    const row = rows.get(c.path);
+    const seen = new Set((row ? row.reasons : []).map(r => r.split('(')[0]));
+    const anchors = c.reasons.filter(r => r.startsWith('anchor:') && !seen.has(r.split('(')[0]));
+    if (!row) rows.set(c.path, c);
+    else if (anchors.length) rows.set(c.path, { ...row, score: Math.max(row.score, c.score), reasons: [...row.reasons, ...anchors] });
   }
+  const ranked = [...rows.values()].sort((a, b) => b.direct - a.direct || b.score - a.score || a.seconds - b.seconds ||
+    (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
-  const hasChecksList = fs.existsSync(path.join(godotDir, 'tools/ci/godot_checks.txt'));
-  const depsData = computeDeps(repoPath, root, { collectSources: hasChecksList && !selectIndex });
-
-  // Reuse tools/ci/select_local_checks.js for relevant headless Godot checks
-  let godotChecks = {
-    available: false,
-    selected: [],
-    totalRegistered: 0,
-    matchedCandidates: 0,
-    estimatedWallSec: 0,
+  // The selector's own default limits: edited tests and anchors may run longer than the budget, up to the required cap.
+  const { DEFAULT_MAX_CHECKS: most, DEFAULT_BUDGET_SEC: budget, DEFAULT_REQUIRED_SINGLE_CAP_SEC: requiredCap, DEFAULT_JOBS: jobs } = selectChecks;
+  const selected = [];
+  const deferredRequired = [];
+  let cpuSec = 0;
+  for (const c of ranked) {
+    const required = c.direct || c.reasons.some(r => r.startsWith('anchor:'));
+    let reason = '';
+    if (selected.length >= most) reason = 'max-checks';
+    else if (c.seconds > (required ? Math.max(budget, requiredCap) : budget) || cpuSec + c.seconds > budget * jobs) reason = 'budget';
+    if (!reason) {
+      selected.push(c);
+      cpuSec += c.seconds;
+    } else if (required) deferredRequired.push({ ...c, reason });
+  }
+  return {
+    selected,
+    deferredRequired,
+    totalRegistered: withDiff.totalRegistered,
+    matchedCandidates: ranked.length,
+    skippedCandidates: ranked.length - selected.length,
+    estimatedWallSec: Math.ceil(Math.max(0, cpuSec / jobs, ...selected.map(c => c.seconds))),
   };
-  if (hasChecksList) {
-    const idx = selectIndex || buildFileOnlyCheckIndex(
-      godotDir,
-      depsData._scriptSources,
-      depsData._sceneToScripts,
-      depsData._classToFile
-    );
-    const sel = selectChecks.selectLocalChecks({
-      files: [repoPath],
-      godotDir,
-      index: idx,
-    });
-    godotChecks = {
+}
+
+// Reuse tools/ci/select_local_checks.js for relevant headless Godot checks
+function selectImpactChecks(files, byName, diffText, godotDir, index) {
+  const sel = diffText && byName.length
+    ? selectMixedChecks(files, byName, diffText, godotDir, index)
+    : selectChecks.selectLocalChecks({ files, diffText, godotDir, index });
+  return {
+    godotChecks: {
       available: true,
       selected: sel.selected.map(c => ({
         name: c.name,
@@ -1991,32 +2023,122 @@ function runImpact(fileArg, { root = DEFAULT_ROOT, selectIndex = null } = {}) {
       totalRegistered: sel.totalRegistered,
       matchedCandidates: sel.matchedCandidates,
       estimatedWallSec: sel.estimatedWallSec,
-    };
+    },
+    skippedCandidates: sel.skippedCandidates,
+    // Edited tests and invariant anchors that the selector's 35-check cap or 60 s budget left out.
+    omittedRequired: sel.deferredRequired.map(c => ({ name: c.name, path: c.path, seconds: c.seconds, reason: c.reason })),
+  };
+}
+
+function mergeDependents(impacts, group) {
+  const byFile = new Map();
+  for (const impact of impacts) {
+    for (const entry of impact.reverseDependents[group]) {
+      const row = byFile.get(entry.file) || { kinds: new Set(), dependsOn: [] };
+      for (const kind of entry.kinds) row.kinds.add(kind);
+      row.dependsOn.push(impact.file);
+      byFile.set(entry.file, row);
+    }
+  }
+  return [...byFile.keys()].sort().map(file => ({
+    file,
+    kinds: [...byFile.get(file).kinds].sort(),
+    dependsOn: byFile.get(file).dependsOn,
+  }));
+}
+
+// One named file keeps the report shape it always had. Any other call gets one merged report with a part for each file.
+// With a base, the diff also ranks the checks; without named files, the base's changed files are the targets.
+function runImpact(fileArgs, { root = DEFAULT_ROOT, base = '', selectIndex = null } = {}) {
+  const t0 = Date.now();
+  const godotDir = requireGodotDir(root);
+  const named = [...new Set([].concat(fileArgs).map(f => normalizeGodotFileArg(f, root)))];
+  for (const file of named) {
+    if (!fs.existsSync(path.join(root, file))) throw new Error('File not found: ' + file);
   }
 
-  const sourceTextChecks = parseSourceTextBaseline(root, repoPath);
-  const staticCaches = inspectStaticCachesAndGpu(root, repoPath);
-  const authoredFxAllow = inspectAuthoredFxAllow(root, repoPath);
-  const cutCacheCode = inspectCutCacheCode(root, repoPath);
-  const buildAssetsShaders = inspectBuildAssetsShaders(root, repoPath);
+  let files = named;
+  let selectFiles = named;
+  let byName = named;
+  let diffText = '';
+  if (base) {
+    const changes = selectChecks.getGitChanges({ base, cwd: root });
+    if (!named.length) {
+      selectFiles = changes.files;
+      files = changes.files.filter(f => GRAPH_FILE_RE.test(f) && fs.existsSync(path.join(root, f)));
+    }
+    // Unchanged and untracked files have no part in the diff.
+    const shown = new Set([...changes.diffText.matchAll(/^diff --git a\/.+? b\/(.+?)\r?$/gm)].map(m => m[1]));
+    byName = selectFiles.filter(f => !shown.has(f));
+    if (byName.length < selectFiles.length) diffText = changes.diffText;
+  }
 
+  const graph = loadGraph(godotDir);
+  let checks = {
+    godotChecks: { available: false, selected: [], totalRegistered: 0, matchedCandidates: 0, estimatedWallSec: 0 },
+    skippedCandidates: 0,
+    omittedRequired: [],
+  };
+  if (fs.existsSync(path.join(godotDir, 'tools/ci/godot_checks.txt'))) {
+    // Only the selector's own index can match the words of a diff.
+    const index = selectIndex || (diffText
+      ? selectChecks.buildIndex(godotDir)
+      : buildFileOnlyCheckIndex(godotDir, graph.sources, graph.sceneToScripts, graph.classToFile));
+    checks = selectImpactChecks(selectFiles, byName, diffText, godotDir, index);
+  }
+
+  const impacts = files.map(file => ({
+    file,
+    reverseDependents: computeDeps(file, root, { graph }).inbound,
+    sourceTextChecks: parseSourceTextBaseline(root, file),
+    staticCaches: inspectStaticCachesAndGpu(root, file),
+    authoredFxAllow: inspectAuthoredFxAllow(root, file),
+    cutCacheCode: inspectCutCacheCode(root, file),
+    buildAssetsShaders: inspectBuildAssetsShaders(root, file),
+  }));
+
+  if (named.length === 1) {
+    const { file, reverseDependents, ...facts } = impacts[0];
+    const res = {
+      command: 'impact',
+      file,
+      reverseDependents,
+      godotChecks: checks.godotChecks,
+      ...facts,
+      elapsedMs: Date.now() - t0,
+    };
+    // Not part of the one-file JSON, which other tools read. The text report and stderr name these.
+    Object.defineProperty(res, 'omittedRequired', { value: checks.omittedRequired });
+    return res;
+  }
   return {
     command: 'impact',
-    file: repoPath,
-    reverseDependents: depsData.inbound,
-    godotChecks,
-    sourceTextChecks,
-    staticCaches,
-    authoredFxAllow,
-    cutCacheCode,
-    buildAssetsShaders,
+    files: selectFiles,
+    reverseDependents: {
+      prod: mergeDependents(impacts, 'prod'),
+      test: mergeDependents(impacts, 'test'),
+      scenes: [...new Set(impacts.flatMap(i => i.reverseDependents.scenes))].sort(),
+    },
+    godotChecks: { ...checks.godotChecks, skippedCandidates: checks.skippedCandidates },
+    omittedRequired: checks.omittedRequired,
+    impacts,
     elapsedMs: Date.now() - t0,
   };
 }
 
+function checkResPaths(res) {
+  if (!res.godotChecks.available) throw new Error('godot_checks.txt not present under root');
+  return res.godotChecks.selected.map(c => toResPath(c.path));
+}
+
+function formatOmitted(res) {
+  return res.omittedRequired.map(c =>
+    `OMITTED required check ${toResPath(c.path)} (${c.seconds}s, ${c.reason === 'max-checks' ? '35-check cap' : '60 s budget'}): run it on its own or leave it to CI`);
+}
+
 function formatImpact(res) {
   const lines = [];
-  lines.push(`impact ${res.file} (${res.elapsedMs} ms)`);
+  lines.push(`impact ${res.file || res.files.length + ' files'} (${res.elapsedMs} ms)`);
   lines.push(`  Reverse dependents: ${res.reverseDependents.prod.length} prod, ${res.reverseDependents.test.length} test, ${res.reverseDependents.scenes.length} scenes`);
   if (res.reverseDependents.scenes.length) {
     lines.push(`    scenes: ${res.reverseDependents.scenes.join(', ')}`);
@@ -2045,7 +2167,15 @@ function formatImpact(res) {
   } else {
     lines.push('  Relevant Godot checks: (godot_checks.txt not present under root)');
   }
+  for (const line of formatOmitted(res)) lines.push('    ' + line);
 
+  if (!res.impacts) return lines.concat(formatFileFacts(res)).join('\n');
+  for (const impact of res.impacts) lines.push(impact.file, ...formatFileFacts(impact));
+  return lines.join('\n');
+}
+
+function formatFileFacts(res) {
+  const lines = [];
   lines.push(`  Source-text pins (source_text_4084_tests.js): ${res.sourceTextChecks.matches.length}`);
   for (const m of res.sourceTextChecks.matches) {
     lines.push(`    ${m.check} (${m.pattern}${m.wildcard ? ', wildcard' : ''})`);
@@ -2065,7 +2195,7 @@ function formatImpact(res) {
   const ba = res.buildAssetsShaders;
   lines.push(`  build_assets.gd shader discovery: ${ba.discovered ? `DISCOVERED (L${ba.lines.join(',')}; ${ba.via.join(', ')})` : 'not listed'}`);
 
-  return lines.join('\n');
+  return lines;
 }
 
 // =========================================================================
@@ -2080,23 +2210,27 @@ function usage() {
     '  defs <symbol>                   Exact definitions across godot/',
     '  callers <symbol> [--file <f>]   Direct, preload-alias, signal (.emit/.connect), has_method callers (prod vs test)',
     '  deps <file>                     Outbound preload/load/extends/class_name and inbound reverse dependents',
-    '  impact <file>                   1-call blast-radius report (dependents, Godot checks, source_text, static_caches, authored_fx, CUT_CACHE.CODE, build_assets shaders)',
+    '  impact <file...>                1-call blast-radius report (dependents, Godot checks, source_text, static_caches, authored_fx, CUT_CACHE.CODE, build_assets shaders)',
     '',
     'Options:',
     '  --root <dir>                    Repo root to scan (default: current repo root)',
     '  --file <def-file>               Disambiguate callers targeting a specific definition file',
+    '  --base <ref>                    impact: rank checks by the diff against this ref; with no file named, report on every changed file',
+    '  --checks                        impact: print only the res:// check paths, one per line, for run_local_godot_check.ps1 -UseManifest -Checks',
     '  --json                          Output structured JSON',
     '  -h, --help                      Show this help text',
   ].join('\n');
 }
 
-function main(argv = process.argv.slice(2), print = console.log) {
+function main(argv = process.argv.slice(2), print = console.log, printError = console.error) {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
     options: {
       root: { type: 'string' },
       file: { type: 'string' },
+      base: { type: 'string' },
+      checks: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -2116,10 +2250,16 @@ function main(argv = process.argv.slice(2), print = console.log) {
   if (!validCommands.has(cmd)) {
     throw new Error(`Unknown command "${cmd}". Expected one of: outline, defs, callers, deps, impact`);
   }
-  if (!target) {
+  if (cmd !== 'impact' && (values.base !== undefined || values.checks)) {
+    throw new Error(`Options --base and --checks are only supported for "impact", not "${cmd}"`);
+  }
+  if (values.base !== undefined && !values.base.trim()) {
+    throw new Error('Option --base requires a non-empty ref');
+  }
+  if (!target && !values.base) {
     throw new Error(`Missing target argument for "${cmd}". See --help.`);
   }
-  if (extra.length) {
+  if (extra.length && cmd !== 'impact') {
     throw new Error(`Unexpected extra positional argument(s) for "${cmd}": ${extra.join(' ')}`);
   }
   if (values.file !== undefined && cmd !== 'callers') {
@@ -2154,8 +2294,21 @@ function main(argv = process.argv.slice(2), print = console.log) {
       formatted = formatDeps(result);
       break;
     case 'impact':
-      result = runImpact(target, { root });
-      formatted = formatImpact(result);
+      result = runImpact(target ? [target, ...extra] : [], { root, base: values.base });
+      if (values.checks) {
+        const checks = checkResPaths(result);
+        if (values.json) {
+          const { omittedRequired } = result;
+          result = { command: 'impact', files: result.files || [result.file], checks, omittedRequired };
+        } else {
+          for (const line of checks) print(line);
+          for (const line of formatOmitted(result)) printError(line);
+          return result;
+        }
+      } else if (values.json && !result.files) {
+        for (const line of formatOmitted(result)) printError(line);
+      }
+      formatted = values.json ? '' : formatImpact(result);
       break;
   }
 

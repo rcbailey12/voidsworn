@@ -4,7 +4,7 @@
 // Runs purely in memory against temp dirs and the live checkout; zero SKIP lines, zero disk writes to repo.
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -687,6 +687,11 @@ try {
     assert.throws(() => main(['outline', 'godot/core/widget.gd', '--file', 'godot/core/helper.gd', '--root', tmpRoot], () => {}), /Option --file is only supported for "callers"/);
     assert.throws(() => main(['deps', 'godot/core/widget.gd', '--file', 'godot/core/helper.gd', '--root', tmpRoot], () => {}), /Option --file is only supported for "callers"/);
     assert.throws(() => main(['outline', '--root', tmpRoot], () => {}), /Missing target argument/);
+    assert.throws(() => main(['impact', '--root', tmpRoot], () => {}), /Missing target argument/);
+    assert.throws(() => main(['deps', 'godot/core/widget.gd', '--checks', '--root', tmpRoot], () => {}), /only supported for "impact"/);
+    assert.throws(() => main(['deps', 'godot/core/widget.gd', '--base', 'main', '--root', tmpRoot], () => {}), /only supported for "impact"/);
+    assert.throws(() => main(['impact', '--base', ' ', '--root', tmpRoot], () => {}), /--base requires a non-empty ref/);
+    assert.throws(() => main(['impact', 'godot/core/widget.gd', 'godot/nope.gd', '--root', tmpRoot], () => {}), /File not found: godot\/nope\.gd/);
 
     // Fail closed on missing --root and missing <root>/godot directory
     const missingRoot = path.join(tmpRoot, 'does_not_exist_root');
@@ -722,6 +727,159 @@ try {
   fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 3 });
 }
 console.log('PASS synthetic fixtures: outline, defs, callers (preload aliases + comment/string strip + signals + has_method), deps, impact (text & JSON), read-only check');
+
+// =========================================================================
+// 2g. impact on several files, --base, --checks and the selector's caps (issue 4409)
+// =========================================================================
+{
+  const setRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gd-graph-set-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+    { cwd: setRoot, encoding: 'utf8', windowsHide: true });
+  const call = (...args) => {
+    const lines = [], err = [];
+    main(['impact', ...args, '--root', setRoot], line => lines.push(line), line => err.push(line));
+    return { out: lines.join('\n'), lines, err };
+  };
+  try {
+    const many = Array.from({ length: 37 }, (_, i) => `core/test/many_${String(i).padStart(2, '0')}_check.gd`);
+    // The selector ties these two to look.gd, and to certain words once there is a diff.
+    const shadow = ['render/test/phase5e_shadow_load_check.gd', 'render/test/phase5eb_perf_check.gd'];
+    const checks = ['core/test/a_check.gd', 'core/test/b_check.gd', 'core/test/slow_check.gd', 'core/test/orbit_test.gd', ...shadow, ...many];
+    writeFixtureFiles(setRoot, {
+      'godot/core/a.gd': 'extends Node\nfunc a_op() -> int:\n\treturn 1\n',
+      'godot/core/b.gd': 'extends Node\nfunc b_op() -> int:\n\treturn 1\n',
+      'godot/core/both.gd': 'extends Node\nconst A := preload("res://core/a.gd")\nvar b := load("res://core/b.gd")\n',
+      'godot/core/test/a_check.gd': 'extends SceneTree\nconst A := preload("res://core/a.gd")\n',
+      'godot/core/test/b_check.gd': 'extends SceneTree\nconst B := preload("res://core/b.gd")\n',
+      'godot/core/test/slow_check.gd': 'extends SceneTree\n',
+      'godot/core/alpha.gd': 'extends Node\n',
+      'godot/core/gamma.gd': 'extends Node\n',
+      'godot/core/test/orbit_test.gd': 'extends SceneTree\nfunc _init() -> void:\n\tget_root().get_child(0).alpha_magic_orbit()\n',
+      'godot/render/look.gd': 'extends Node\n',
+      ...Object.fromEntries([...shadow, ...many].map(name => ['godot/' + name, 'extends SceneTree\n'])),
+      'godot/tools/ci/godot_checks.txt': checks.map(name => `headless|${name}|-|-|fixture`).join('\n') + '\n',
+      'godot/tools/ci/godot_check_times.txt': checks.map(name => path.posix.basename(name, '.gd') + (name.includes('slow') ? ' 95' : ' 1')).join('\n') + '\n',
+      'docs/note.md': 'one\n',
+    });
+    git('init', '-q');
+    git('config', 'core.autocrlf', 'false');
+    git('add', '.');
+    git('commit', '-qm', 'Fixture');
+    const base = git('rev-parse', 'HEAD').trim();
+
+    // One file keeps its shape, also when it is named twice or together with a base.
+    const oneShape = ['command', 'file', 'reverseDependents', 'godotChecks', 'sourceTextChecks', 'staticCaches',
+      'authoredFxAllow', 'cutCacheCode', 'buildAssetsShaders', 'elapsedMs'];
+    for (const args of [['godot/core/a.gd'], ['core/a.gd', 'res://core/a.gd'], ['godot/core/a.gd', '--base', base]]) {
+      const one = JSON.parse(call(...args, '--json').out);
+      assert.deepEqual(Object.keys(one), oneShape, args.join(' '));
+      assert.deepEqual(Object.keys(one.godotChecks), ['available', 'selected', 'totalRegistered', 'matchedCandidates', 'estimatedWallSec']);
+      assert.deepEqual(one.reverseDependents.prod, [{ file: 'godot/core/both.gd', kinds: ['preload'], aliases: ['A'], lines: [2] }]);
+    }
+
+    // Several files: one selection, dependents merged, and each file's own facts.
+    const two = JSON.parse(call('godot/core/a.gd', 'godot/core/b.gd', '--json').out);
+    assert.deepEqual(two.files, ['godot/core/a.gd', 'godot/core/b.gd']);
+    assert.equal(two.reverseDependents.prod.length, 1);
+    assert.deepEqual(two.reverseDependents.prod[0].dependsOn, two.files);
+    assert.deepEqual(two.godotChecks.selected.map(c => c.name).sort(), ['a_check', 'b_check']);
+    assert.deepEqual(two.omittedRequired, []);
+    for (const impact of two.impacts) {
+      const { command, godotChecks, elapsedMs, ...alone } = JSON.parse(call(impact.file, '--json').out);
+      assert.deepEqual(impact, alone, impact.file + ' reports the same alone and in a set');
+    }
+    assert.match(call('godot/core/a.gd', 'godot/core/b.gd').out, /^impact 2 files [^]*\ngodot\/core\/a\.gd\n  Source-text[^]*\ngodot\/core\/b\.gd\n/);
+
+    const paths = call('godot/core/a.gd', 'godot/core/b.gd', '--checks');
+    assert.deepEqual(paths.lines.slice().sort(), ['res://core/test/a_check.gd', 'res://core/test/b_check.gd']);
+    assert.deepEqual(paths.err, []);
+
+    // Over the 35-check cap: every form of the command names what is missing.
+    const all = many.map(name => 'godot/' + name);
+    const capped = JSON.parse(call(...all, '--json').out);
+    assert.equal(capped.godotChecks.selected.length, 35);
+    assert.deepEqual(capped.omittedRequired.map(c => c.reason), ['max-checks', 'max-checks']);
+    const cappedPaths = call(...all, '--checks');
+    assert.equal(cappedPaths.lines.length, 35);
+    assert(cappedPaths.lines.every(line => /^res:\/\/core\/test\/many_\d\d_check\.gd$/.test(line)));
+    assert.equal(cappedPaths.err.length, 2);
+    assert.match(cappedPaths.err[0], /^OMITTED required check res:\/\/core\/test\/many_35_check\.gd \(1s, 35-check cap\)/);
+    assert.equal(call(...all).out.match(/OMITTED required check/g).length, 2);
+    const both = JSON.parse(call(...all, '--checks', '--json').out);
+    assert.deepEqual(Object.keys(both), ['command', 'files', 'checks', 'omittedRequired']);
+    assert.deepEqual([both.checks.length, both.omittedRequired.length], [35, 2]);
+
+    // Over the time budget, for one file: its JSON has no field for this, so stderr says it.
+    const slow = call('godot/core/test/slow_check.gd', '--json');
+    assert.deepEqual(Object.keys(JSON.parse(slow.out)), oneShape);
+    assert.match(slow.err.join('\n'), /^OMITTED required check res:\/\/core\/test\/slow_check\.gd \(95s, 60 s budget\)/);
+    assert.match(call('godot/core/test/slow_check.gd').out, /OMITTED required check res:\/\/core\/test\/slow_check\.gd/);
+    const child = spawnSync(process.execPath, [CLI_PATH, 'impact', 'godot/core/test/slow_check.gd', '--checks', '--root', setRoot],
+      { encoding: 'utf8', windowsHide: true });
+    assert.equal(child.status, 0, child.stderr);
+    assert(!child.stdout.includes('slow_check') && child.stderr.includes('slow_check'), 'stdout holds only checks to run');
+
+    // Changed and unchanged files in one call: the diff still ranks the changed ones, the others go by name.
+    const orbit = 'res://core/test/orbit_test.gd';
+    const shadowPaths = shadow.map(name => 'res://' + name);
+    const mixed = (...args) => call(...args, '--base', 'HEAD', '--checks').lines.sort();
+    fs.appendFileSync(path.join(setRoot, 'godot/core/alpha.gd'), 'func alpha_magic_orbit() -> int:\n\treturn 1\n');
+    writeFixtureFiles(setRoot, { 'godot/core/untracked.gd': 'extends Node\n' });
+    assert.deepEqual(mixed('core/alpha.gd'), [orbit]);
+    assert.deepEqual(mixed('core/gamma.gd'), [], 'a change in a file that was not named adds nothing');
+    assert.deepEqual(mixed('core/alpha.gd', 'core/gamma.gd'), [orbit]);
+    assert.deepEqual(mixed('core/gamma.gd', 'core/alpha.gd'), [orbit]);
+    assert.deepEqual(mixed('core/alpha.gd', 'core/untracked.gd'), [orbit]);
+    assert.deepEqual(mixed('render/look.gd'), shadowPaths);
+    assert.deepEqual(mixed('core/alpha.gd', 'render/look.gd'), [orbit, ...shadowPaths], 'an unchanged file keeps its anchors');
+    assert.deepEqual(mixed('core/alpha.gd', 'core/a.gd', 'core/gamma.gd'), ['res://core/test/a_check.gd', orbit]);
+
+    // The caps count the merged list once, and give what the selector gives for the same files.
+    const few = ['godot/core/alpha.gd', 'godot/core/gamma.gd', 'godot/core/test/slow_check.gd'];
+    const wide = [...few, ...all];
+    for (const [set, reasons] of [[few, ['budget']], [wide, ['max-checks', 'max-checks', 'max-checks']]]) {
+      const merged = JSON.parse(call(...set, '--base', 'HEAD', '--json').out);
+      const plain = selectChecks.selectLocalChecks({ files: set, godotDir: path.join(setRoot, 'godot'),
+        diffText: selectChecks.getGitChanges({ base: 'HEAD', cwd: setRoot }).diffText });
+      assert.deepEqual(merged.godotChecks.selected.map(c => [c.name, c.score, c.reasons]), plain.selected.map(c => [c.name, c.score, c.reasons]));
+      assert.deepEqual(merged.omittedRequired.map(c => [c.name, c.reason]), plain.deferredRequired.map(c => [c.name, c.reason]));
+      assert.deepEqual(merged.omittedRequired.map(c => c.reason), reasons);
+      for (const key of ['totalRegistered', 'matchedCandidates', 'estimatedWallSec', 'skippedCandidates']) {
+        assert.equal(merged.godotChecks[key], plain[key], key);
+      }
+    }
+    const wideLook = JSON.parse(call(...wide, 'godot/render/look.gd', '--base', 'HEAD', '--json').out);
+    assert.equal(wideLook.godotChecks.selected.length, 35);
+    assert.deepEqual(wideLook.omittedRequired.map(c => c.path).filter(p => p.includes('/render/')), shadow.map(name => 'godot/' + name));
+
+    // Once look.gd has changes of its own, their words decide.
+    fs.appendFileSync(path.join(setRoot, 'godot/render/look.gd'), 'func other_words() -> int:\n\treturn 1\n');
+    assert.deepEqual(mixed('core/alpha.gd', 'core/gamma.gd', 'render/look.gd'), [orbit]);
+    fs.appendFileSync(path.join(setRoot, 'godot/render/look.gd'), 'func shadow_reach() -> int:\n\treturn 1\n');
+    assert.deepEqual(mixed('core/alpha.gd', 'core/gamma.gd', 'render/look.gd'), [orbit, ...shadowPaths]);
+    git('checkout', '-q', '--', '.');
+    fs.rmSync(path.join(setRoot, 'godot/core/untracked.gd'));
+
+    // --base alone: committed, uncommitted, new and deleted files, ranked like select_local_checks.
+    fs.appendFileSync(path.join(setRoot, 'godot/core/a.gd'), 'func a_new() -> int:\n\treturn 2\n');
+    git('commit', '-qam', 'Change a');
+    fs.rmSync(path.join(setRoot, 'godot/core/b.gd'));
+    writeFixtureFiles(setRoot, { 'godot/core/fresh.gd': 'extends Node\n', 'docs/note.md': 'two\n' });
+    const changed = JSON.parse(call('--base', base, '--json').out);
+    assert.deepEqual(changed.files, ['docs/note.md', 'godot/core/a.gd', 'godot/core/b.gd', 'godot/core/fresh.gd']);
+    assert.deepEqual(changed.impacts.map(i => i.file), ['godot/core/a.gd', 'godot/core/fresh.gd']);
+    const direct = selectChecks.selectLocalChecks({ ...selectChecks.getGitChanges({ base, cwd: setRoot }), godotDir: path.join(setRoot, 'godot') });
+    assert.deepEqual(changed.godotChecks.selected.map(c => [c.name, c.score]), direct.selected.map(c => [c.name, c.score]));
+    assert(changed.godotChecks.selected.some(c => c.name === 'b_check'), 'a deleted file still selects its check');
+    assert(call('--base', base, '--checks').lines.includes('res://core/test/a_check.gd'));
+    const badBase = spawnSync(process.execPath, [CLI_PATH, 'impact', '--base', 'no-such-ref', '--root', setRoot], { encoding: 'utf8', windowsHide: true });
+    assert.equal(badBase.status, 1);
+    assert.match(badBase.stderr, /FAIL: /);
+  } finally {
+    fs.rmSync(setRoot, { recursive: true, force: true, maxRetries: 3 });
+  }
+  console.log('PASS impact on several files: merge, one-file shape, --base, --checks, --json and omitted required checks');
+}
 
 // =========================================================================
 // 3. Live repo smoke assertions on battle.gd and fx_death.gd
