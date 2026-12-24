@@ -788,15 +788,18 @@ func _aud_voice(v: Dictionary, now: float, focus) -> float:
 	return _aud_of(float(v.gl), v.pos, focus, life)
 
 
-# the index of the least audible voice in `list`; equal sounds give up the oldest (first) one
-func _weakest(list: Array, now: float, focus) -> int:
-	var vi := 0
-	var vw := INF
+# The index of the voice in `list` that a sound of priority `pri` may take, or -1: the lowest priority first, then the least
+# audible, never one that outranks it. Equal sounds give up the oldest (first) one.
+func _weakest(list: Array, pri: int, now: float, focus) -> int:
+	var vi := -1
+	var vw := 0.0
 	for i in list.size():
+		if int(list[i].pri) > pri:
+			continue
 		var w := _aud_voice(list[i], now, focus)
-		if w < vw:
-			vw = w
+		if vi < 0 or int(list[i].pri) < int(list[vi].pri) or (int(list[i].pri) == int(list[vi].pri) and w < vw):
 			vi = i
+			vw = w
 	return vi
 
 
@@ -819,7 +822,7 @@ func _follow_camera(now: float, elapsed: float) -> void:
 				p.volume_db = linear_to_db(maxf(float(v.base[i]) * dk, 1e-5))
 
 
-# o: {pos: Vector3, gain, rate, delay}
+# o: {pos: Vector3, gain, rate, delay, pri}
 func play(name: String, o := {}) -> void:
 	# The score follows the event, even when Effects are off or a voice cannot start.
 	if name == "dmg_breach_vent":
@@ -982,24 +985,18 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	var engine := name == "engine"
 	var victim: Dictionary = {}
 	var imp_volley: RefCounted = o.get("impact_volley")
+	var pri := int(o["pri"] if o.has("pri") else cue["pri"])   # a weapon's bite ranks below the cue it borrows (BITE_PRI)
 	if list.size() >= int(cue["max"]):
-		var vi := _weakest(list, now, focus)
+		var vi := _weakest(list, pri, now, focus)
+		if vi < 0:
+			return false
 		var same_victim_volley: bool = imp_volley != null and list[vi].get("impact_volley") == imp_volley
-		if pos is Vector3 and not same_victim_volley and in_place < _place_of(list[vi].pos, focus):
+		if pos is Vector3 and int(list[vi].pri) == pri and not same_victim_volley and in_place < _place_of(list[vi].pos, focus):
 			return false
 		victim = list[vi]
 	# Replacing the same cue already frees a slot. Engines have their own budget.
 	elif not engine and active.size() >= max_voices:
-		var pri := int(cue["pri"])
-		var vi := -1
-		var vw := 0.0
-		for i in active.size():
-			if int(active[i].pri) > pri:
-				continue
-			var w := _aud_voice(active[i], now, focus)
-			if vi < 0 or int(active[i].pri) < int(active[vi].pri) or (int(active[i].pri) == int(active[vi].pri) and w < vw):
-				vi = i
-				vw = w
+		var vi := _weakest(active, pri, now, focus)
 		if vi < 0:
 			return false
 		if pos is Vector3 and int(active[vi].pri) == pri and in_place < _place_of(active[vi].pos, focus):
@@ -1042,7 +1039,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		top_layer = maxf(top_layer, float(L.g))
 	var in_gl := gain * top_layer
 	var u := randf() * 2.0 - 1.0
-	var v := {"name": name, "players": [], "start": t, "end": t, "pri": int(cue["pri"]), "tag": o.get("tag", ""),
+	var v := {"name": name, "players": [], "start": t, "end": t, "pri": pri, "tag": o.get("tag", ""),
 		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "layer_fade_at": [],
 		"follow": false, "fade_at": INF, "impact_volley": imp_volley}
 	var dur := 0.0
@@ -1532,6 +1529,7 @@ const BITE_BY_WEAPON := {
 	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion",
 }
 const BITE_GAIN := 0.5   # 6 dB under the material, like the Acid Thorn bite
+const BITE_PRI := 0   # below every hit and gun: they may take a voice from a bite, and a bite never takes one from them
 const CRIT_BEAT := 0.12   # fx_weapons.gd CRIT_BEAT, the same beat (issue 1518: not preloaded, so the title loads no effects script; prefetch_wait_check holds the two equal)
 
 
@@ -1587,10 +1585,11 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 	# Acid Thorns replace the generic acid hit. On shields, other materials and criticals, keep that response
 	# and tuck the thorn bite underneath it.
 	var is_kill := tier == Weight.Severity.KILL
-	# Issue 4399: the gun's bite starts first, so when the voices run out the material has the last claim on one.
+	# Issue 4399: the gun's bite starts first and at the lowest priority, so when the voices run out the material takes its
+	# voice, even beside a nearer sound the material may not touch.
 	var gun_bite := "" if shield_only else impact_bite(fam, target_fac)
 	if not gun_bite.is_empty():
-		play(gun_bite, {"pos": pos, "variant": target_fac, "gain": BITE_GAIN, "weight": force, "body_fac": target_fac,
+		play(gun_bite, {"pos": pos, "variant": target_fac, "gain": BITE_GAIN, "pri": BITE_PRI, "weight": force, "body_fac": target_fac,
 			"impact_volley": _impact_volley(gun_bite, pos), "impact_kill": is_kill})
 	if shield_only:
 		shield(pos, false, target_fac, force)

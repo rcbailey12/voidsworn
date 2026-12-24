@@ -336,6 +336,61 @@ func _weapon_bites_4399(s: Sfx) -> void:
 		"with one voice free the material keeps it, not the bite")
 	s.max_voices = cap
 
+	# Review R1 on PR 4400: the struck hull is farther from the camera than a quiet graze, so the hit may not take the graze's
+	# voice. The material must take the bite's voice, not give up, at a tiny cap and at the real one.
+	var cam_was := s.cam
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.global_position = Vector3(0.0, 120.0, 0.0)
+	s.cam = cam
+	var far := Vector3(90.0, 0.0, 0.0)
+	var at := func(cue: String, pos: Vector3) -> int: return s.by_cue.get(cue, []).filter(func(v): return v.pos == pos).size()
+	# An explosion, a graze and near gunfire hold the pool, all but `room` voices.
+	var crowd := func(voices: int, room: int) -> void:
+		s.stop_all()
+		s.max_voices = voices
+		s.play("boom_l", {"pos": Vector3.ZERO})
+		s.play("patter_hull", {"pos": Vector3.ZERO, "gain": 0.30})
+		for cue in s.cues:
+			for i in (int(s.cues[cue]["max"]) if cue.begins_with("gun_") else 0):
+				if s.active.size() < voices - room:
+					s.last.clear()
+					s.play(cue, {"pos": Vector3.ZERO})
+	for voices in [3, cap]:
+		for last in ["free", "chunk_cool"]:
+			crowd.call(voices, 1)
+			if last != "free":
+				s.play(last, {"pos": Vector3.ZERO})
+			_ok(s.active.size() == (voices - 1 if last == "free" else voices), "cap %d, last voice %s: the pool is set up (%d)" % [voices, last, s.active.size()])
+			s.impact("lance", "eclipse", far, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
+			_ok(at.call("hit_obsidian", far) == 1 and at.call("hit_las", far) == 0 and s.active.size() == voices,
+				"cap %d, last voice %s: a far hit keeps its material and gives up its bite" % [voices, last])
+			_ok(at.call("patter_hull", Vector3.ZERO) == 1, "cap %d, last voice %s: the nearer graze stays audible" % [voices, last])
+	# With room for three, two hits play two materials and one bite: a bite also makes way for the next hit.
+	crowd.call(cap, 3)
+	for i in 2:
+		s.impact("lance", "eclipse", far, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
+		_ok(at.call("hit_obsidian", far) == i + 1 and at.call("hit_las", far) == 1, "hit %d of two far hits has its material, over one bite" % (i + 1))
+	_ok(at.call("patter_hull", Vector3.ZERO) == 1 and s.active.size() == cap, "two far hits leave the nearer graze audible")
+	s.max_voices = cap
+
+	# Bites share the cap of the metal hits they are named after, and never cost one its only sound.
+	var spots := range(int(s.cues["hit_las"]["max"])).map(func(i): return Vector3(0.0, 0.0, 200.0 + i * 20.0))
+	s.stop_all()
+	for spot in spots:
+		s.impact("las", "meridian", spot, Weight.Severity.SOLID, at_once, "eclipse", "beam")
+	s.impact("lance", "eclipse", far, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
+	_ok(spots.all(func(spot): return at.call("hit_las", spot) == 1) and at.call("hit_obsidian", far) == 1,
+		"a nearer bite takes no voice from the metal hits at their cap")
+	s.stop_all()
+	for spot in spots:
+		s.impact("lance", "eclipse", spot, Weight.Severity.SOLID, at_once, "glasswrights", "pulsar")
+	var farther := Vector3(0.0, 0.0, 400.0)
+	s.impact("las", "meridian", farther, Weight.Severity.SOLID, at_once, "eclipse", "beam")
+	_ok(at.call("hit_las", farther) == 1 and s.by_cue["hit_las"].size() == spots.size(), "a farther metal hit takes a voice from the bites at their cap")
+	s.cam = cam_was
+	cam.free()
+
 	# Take the Eclipse bites away: the hit falls back to the material alone, never to the steel base cue.
 	var real: Dictionary = s.cues
 	s.cues = real.duplicate()
