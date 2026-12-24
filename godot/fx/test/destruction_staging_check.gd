@@ -97,7 +97,7 @@ func _run() -> void:
 			world.add_child(fx)
 			fx.manual = true
 			fx.setup({"death_story": "off", "quality": "high", "reduce_flashing": calm, "shake": 0.0})
-			# Issue 4135: no battle here to anchor a blocked hex. A cruiser or bigger leaves the wreck that stays, the rest go.
+			# Issue 4135: no battle here to anchor a blocked hex. A cruiser or bigger leaves the wreck that blocks, the rest lie low.
 			fx.dstate["wreck_fate_force"] = "hulk" if spec[3] else "clear"
 			fx.check_radius = true
 			# Issue 504: the beats are staged on bright-flash requests (flash_area_log); the safety checks (zero counted in
@@ -192,7 +192,13 @@ func _run() -> void:
 			var w: Dictionary = fx.dstate["wrecks"][0]
 			await _advance(fx, BREAKUP.CLEAR_LIFE_S + 0.5)
 			_check(not s.meshes[0].visible, "live hull replaced after split")
-			_check(fx.dstate["wrecks"].size() == (1 if s.death_big else 0), "a big wreck lingers, an escort's has cleared its hex")
+			# Issue 4441 (Ryan's Playtest 9 pick, wrecks: keep): an escort's wreck stays too, solid, dark and on its way down.
+			_check(fx.dstate["wrecks"].size() == 1 and is_same(fx.dstate["wrecks"][0], w), "every wreck is still on the field")
+			if not s.death_big and not w["nodes"].is_empty():
+				var solid := true
+				for nd in w["nodes"]:
+					solid = solid and is_instance_valid(nd) and (nd.get_node("WreckHull") as MeshInstance3D).transparency == 0.0
+				_check(solid and is_equal_approx(float(w.get("shade", 1.0)), BREAKUP.CLEAR_SHADE), "an escort's wreck is solid and dark")
 			if s.death_big:
 				var capital: bool = s.death_tier == "capital"
 				# R186/R215: the rule is a wreck that is blown apart and not hollow, never a typed piece count. Check the

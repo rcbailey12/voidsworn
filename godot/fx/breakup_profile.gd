@@ -31,13 +31,18 @@ const COOL_POW := 1.6      # the slag shader's falloff over that curve
 const CHIP_TAIL_S := 8.0   # the thrown chips and bite fragments
 const TAIL_S := {"small": 8.0, "destroyer": 8.0, "cruiser": 12.0, "capital": 14.0}
 
-# Ryan's pick 2A: a wreck that does not block its hex is gone this long after the split. It starts to dissolve at
-# CLEAR_FADE_S, and no late blast, ember or twitch may start after CLEAR_LAST_S.
+# Issue 4441 (Ryan's Playtest 9 pick, wrecks: keep): a wreck that does not block its hex stays until the battle ends, never
+# see-through. It darkens from CLEAR_FADE_S, is cold and at its darkest by CLEAR_LIFE_S, then sinks below the ships and rests.
+# No late blast, ember or twitch may start after CLEAR_LAST_S. This replaces pick 2A, which dissolved it by CLEAR_LIFE_S.
 # Issue 4382 (Playtest 8 notes 018 and 038): 2.5 s took a small ship's halves away before they had drifted anywhere, so
 # they now hold long enough to read as wreckage.
 const CLEAR_LIFE_S := 4.8
 const CLEAR_FADE_S := 3.2
 const CLEAR_LAST_S := 3.55
+const CLEAR_SHADE := 0.7                      # share of its paint's colour value it keeps (about half the light)
+const CLEAR_SINK_S := 3.5                     # seconds the sink takes, eased at both ends: a small wreck rests within 10 s of the kill
+const CLEAR_SINK_L := 0.28                    # how far down, as a share of the ship's length ...
+const CLEAR_SINK := Vector2(2.0, 4.0)         # ... inside these world units: under a live hull, over the hanging rock chips
 
 # A straight authored seam: its plan path wanders less than this share of the length (issue 4122), so the tear has to
 # break out of the collar it sits in. A seam that already wanders more is followed as authored.
@@ -81,7 +86,7 @@ static func tail(tier: String) -> float:
 
 
 ## A torn edge's heat, 1 to 0, `age` effect seconds after its section let go. `life` is when it is fully dark: the long
-## tail above, or what is left of CLEAR_LIFE_S on a wreck that is about to go. The hold and the drop keep their real
+## tail above, or what is left of CLEAR_LIFE_S on a wreck that does not block its hex. The hold and the drop keep their real
 ## seconds whenever they fit and shorten together when they do not, so the curve always ends at 0 inside its life.
 static func seam_heat(age: float, profile: Dictionary, life: float) -> float:
 	if age < 0.0 or life <= 0.0 or age >= life:

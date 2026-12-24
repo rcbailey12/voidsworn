@@ -1863,7 +1863,13 @@ static func _release_part(prep: Dictionary, spec: Dictionary) -> MeshInstance3D:
 	var rows: Dictionary = prep["rows"]
 	var data: Dictionary = rows.get(path, {})
 	var fallback := data.is_empty()
-	var part := _mount_scrap(prep["first"] if fallback else data)
+	if fallback:
+		# Issue 4441: stand-ins take turns through the pieces that are painted, so a short prep never throws one plate many times.
+		var painted := rows.values().filter(func(row: Dictionary) -> bool: return not row.is_empty())
+		var turn := int(prep.get("turn", 0))
+		prep["turn"] = turn + 1
+		data = prep["first"] if painted.is_empty() else painted[turn % painted.size()]
+	var part := _mount_scrap(data)
 	part.set_meta("pilot_piece", path)
 	if fallback: part.set_meta("pilot_piece_fallback", "paint lookup failed" if rows.has(path) else "prep pending")
 	return part
@@ -2036,25 +2042,32 @@ static func throw_scrap(fx, part: MeshInstance3D, frame: Transform3D, p: Vector3
 
 
 # These are the small flying pieces only. The real cut still owns the large panes and the wreck.
-static func glass_scrap(fx, source, frame: Transform3D, contact: Vector3, normal: Vector3, inherited: Vector3) -> bool:
+# twin (issue 4441): [frame, contact, normal] on the other hull of a twin hull. The same pieces then leave the two in turn.
+static func glass_scrap(fx, source, frame: Transform3D, contact: Vector3, normal: Vector3, inherited: Vector3, twin := []) -> bool:
 	var L: float = source.hull.L
-	var event_row := event(GLASS)
 	var specs := _scrap_specs(GLASS)
 	if specs.is_empty() or L <= 0.0: return false
 	var prep := _consume_scrap(fx, source, specs, GLASS)
 	if prep["first"].is_empty(): return false
+	var seats := [[frame, contact, normal]]
+	if not twin.is_empty(): seats.append(twin)
+	for i in seats.size(): _glass_spray(fx, prep, specs, seats[i], inherited, L, i, seats.size())
+	return true
+
+
+static func _glass_spray(fx, prep: Dictionary, specs: Array, seat: Array, inherited: Vector3, L: float, first: int, step: int) -> void:
 	var cast := Fracture.new()
 	cast.name = &"pilot_glasswright_scrap"
 	cast.fx = fx
 	cast.born = fx.now
 	cast.drag = 1.25
 	cast.travel = 0.55 if fx.reduce_motion else 1.0
-	var k := L * SCRAP_LENGTH / float(event_row["card_length"])
-	var pose := frame.basis.orthonormalized()
-	var out := normal.normalized()
+	var k := L * SCRAP_LENGTH / float(event(GLASS)["card_length"])
+	var pose := (seat[0] as Transform3D).basis.orthonormalized()
+	var out := (seat[2] as Vector3).normalized()
 	var side := out.cross(Vector3.UP if absf(out.y) < 0.90 else Vector3.RIGHT).normalized()
 	var up := side.cross(out)
-	for i in specs.size():
+	for i in range(first, specs.size(), step):
 		var spec: Dictionary = specs[i]
 		var part := _release_part(prep, spec)
 		cast.add_child(part)
@@ -2069,12 +2082,11 @@ static func glass_scrap(fx, source, frame: Transform3D, contact: Vector3, normal
 			"release_seconds": float(i % 7) * 0.019})
 	var holder := Node3D.new()
 	fx.add_child(holder)
-	holder.global_transform = Transform3D(pose.scaled(Vector3.ONE * k), contact)
+	holder.global_transform = Transform3D(pose.scaled(Vector3.ONE * k), seat[1])
 	cast.inherited = holder.global_transform.basis.inverse() * inherited
 	holder.add_child(cast)
 	cast._process(0.0)
 	fx.later(fx.now + 4.0, fx.free_effect.bind(weakref(holder)))
-	return true
 
 
 static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited: Vector3, contact: Vector3) -> bool:

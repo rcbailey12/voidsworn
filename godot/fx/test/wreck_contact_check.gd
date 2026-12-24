@@ -8,8 +8,9 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #      removed, braked to rest close to where they parted;
 #   3. the kill slow motion: plates thrown during it launch at the effect clock's speed, and plates in flight slow and
 #      speed back up with the clock by the same ratio as a released wreck section;
-#   4. issue 4135, Ryan's pick 2A: a wreck the battle did not anchor dissolves and is gone 2.5 s after its split, at real
-#      size and dark by then, while an anchored cruiser wreck stays, cools for good and rests inside its hex;
+#   4. issue 4441, Ryan's Playtest 9 pick (wrecks: keep, replacing 4135's pick 2A): a wreck the battle did not anchor stays
+#      solid and at real size. It darkens, sinks below the ships and rests there until its ship rises or the battle ends. An
+#      anchored cruiser wreck stays on the battle plane, cools for good and rests inside its hex;
 #   5. every death has its own number, so what an old wreck leaves behind cannot touch a ship with the same id that rose
 #      or died again;
 #   6. an Eclipse hull that will rise leaves one violet "Rises next round" marker, gone the moment it is back.
@@ -294,61 +295,94 @@ func _skins(w: Dictionary) -> Array:
 	return out
 
 
-# 4. the wreck that goes
+func _paint(node) -> Dictionary:
+	var out := {}
+	var skins: Array = []
+	if is_instance_valid(node): DEATH._collect_skins(node, skins)
+	for mi: MeshInstance3D in skins:
+		if mi.mesh == null: continue
+		for i in mi.mesh.get_surface_count():
+			var m := mi.get_active_material(i) as ShaderMaterial
+			if m != null and m.get_shader_parameter(&"hull_albedo") is Color: out[m] = m.get_shader_parameter(&"hull_albedo")
+	return out
+
+
+# 4. the wreck that lies low
 func _clear_wreck(world: Node3D) -> void:
 	for spec in [["hullbreakers", "Frigate"], ["glasswrights", "Destroyer"], ["chorus", "Frigate"], ["meridian", "Cruiser"]]:
 		var tag := "%s %s" % spec
 		var fx = _fx(world)
-		var s = await _seamed(fx, world, "gone", spec[0], spec[1])
+		var s = await _seamed(fx, world, "low", spec[0], spec[1])
 		var live = await _seamed(fx, world, "live", spec[0], spec[1], Vector3(0.0, 0.0, 40.0))
 		fx.death(s.id, "blast")
-		var w := await _split(fx, "gone")
-		check(not w.is_empty() and w["fate"] == "clear", "%s: a wreck nobody anchored is one that goes" % tag)
+		var w := await _split(fx, "low")
+		check(not w.is_empty() and w["fate"] == "clear", "%s: a wreck nobody anchored lies low" % tag)
 		if w.is_empty(): continue
 		var t0 := float(w["t0"])
 		var parts: Array = w["nodes"] + w["frags"]
 		var sizes := {}
-		for nd: Node3D in parts: sizes[nd] = nd.global_basis.get_scale()
+		var paint := {}
+		for nd: Node3D in parts:
+			sizes[nd] = nd.global_basis.get_scale()
+			paint.merge(_paint(nd))
 		var skins := _skins(w)
 		var whole := true
 		var solid := true
-		var fading := true
-		var shown := 0.0
-		var hottest := 0.0
+		var level := true
 		var held := false
-		while fx.now < t0 + BREAKUP.CLEAR_LIFE_S - 0.02 and not _wreck(fx, "gone").is_empty():
-			for nd in parts:
-				if is_instance_valid(nd): whole = whole and (nd.global_basis.get_scale() as Vector3).is_equal_approx(sizes[nd])
+		var hottest := 1.0
+		var high := {}
+		# the first goes on until its wreck is off the books, the rest until they have sunk
+		var to_rest: bool = spec[0] == "hullbreakers"
+		var last: float = DEATH.WRECK_SETTLE_AGE + 1.0 if to_rest else BREAKUP.CLEAR_LIFE_S + BREAKUP.CLEAR_SINK_S + 0.3
+		while fx.now < t0 + last:
+			await _steps(fx, 3)
 			var age: float = fx.now - t0
-			for mi in skins:
-				if not is_instance_valid(mi): continue
-				if age < BREAKUP.CLEAR_FADE_S - 0.02: solid = solid and mi.transparency == 0.0
-				else: fading = fading and mi.transparency >= shown - 0.001
-			for mi in skins:
-				if is_instance_valid(mi) and age >= BREAKUP.CLEAR_FADE_S: shown = maxf(shown, mi.transparency)
+			for nd in parts:
+				whole = whole and is_instance_valid(nd) and (nd.global_basis.get_scale() as Vector3).is_equal_approx(sizes[nd])
+				if not is_instance_valid(nd): continue
+				if age < BREAKUP.CLEAR_LIFE_S - 0.02 and nd in w["nodes"]: high[nd] = nd.global_position.y
+			for mi in skins: solid = solid and is_instance_valid(mi) and mi.transparency == 0.0 and mi.is_visible_in_tree()
 			hottest = 0.0
 			for m: ShaderMaterial in w["mats"]: hottest = maxf(hottest, float(m.get_shader_parameter("heat")))
 			if age > 0.5 and age < 1.4: held = held or hottest == 1.0
-			await _steps(fx, 1)
-		check(whole and parts.size() >= 2, "%s: no piece or chip changes size on its way out (%d parts)" % [tag, parts.size()])
-		check(solid and fading and shown > 0.95 and not skins.is_empty(),
-			"%s: solid until %.1f s, then dissolves in one direction to nothing (%.2f at the end, %d skins)" % [
-				tag, BREAKUP.CLEAR_FADE_S, shown, skins.size()])
+			if age < BREAKUP.CLEAR_FADE_S:
+				for m in paint: level = level and m.get_shader_parameter(&"hull_albedo") == paint[m]
+		check(whole and solid and parts.size() >= 2 and not skins.is_empty(),
+			"%s: every piece is still there %.1f s later, solid and at real size (%d parts)" % [tag, last, parts.size()])
+		var dark := not paint.is_empty()
+		for m in paint: dark = dark and absf((m.get_shader_parameter(&"hull_albedo") as Color).r - (paint[m] as Color).r * BREAKUP.CLEAR_SHADE) < 0.01
+		check(level and dark, "%s: its plating keeps its paint until %.1f s, then goes dark (%d paints)" % [tag, BREAKUP.CLEAR_FADE_S, paint.size()])
 		if not (w["mats"] as Array).is_empty() and not w["organic"]:
-			check(held and hottest < 0.12, "%s: its torn faces hold full heat, then are dark as it goes (%.2f)" % [tag, hottest])
-		await _steps(fx, 6)
+			check(held and hottest == 0.0, "%s: its torn faces hold full heat, then go cold (%.2f)" % [tag, hottest])
+		var least := INF
+		for nd in high: least = minf(least, float(high[nd]) - nd.global_position.y)
+		check(least >= BREAKUP.CLEAR_SINK.x - 0.01 and least <= BREAKUP.CLEAR_SINK.y + 0.01, "%s: it sinks below the ships (%.2f units)" % [tag, least])
+		if to_rest:
+			var at: Array = parts.map(func(nd): return nd.global_position)
+			await _steps(fx, 60)
+			var drift := 0.0
+			for i in parts.size(): drift = maxf(drift, (parts[i].global_position as Vector3).distance_to(at[i]))
+			check(w["settled"] and w["laid"] and drift < 0.001, "%s: then it rests and costs nothing (moved %.4f in a second)" % [tag, drift])
+		var live_fine: bool = not live.dead and not live.meshes.is_empty()
+		for mi: MeshInstance3D in live.meshes:
+			live_fine = live_fine and mi.transparency == 0.0 and mi.visible and is_equal_approx(mi.position.y, 0.0)
+			if mi.mesh == null: continue
+			for i in mi.mesh.get_surface_count():
+				var m := mi.get_active_material(i)
+				var tone: Variant = m.get_shader_parameter(&"hull_albedo") if m is ShaderMaterial else (m.albedo_color if m is BaseMaterial3D else null)
+				live_fine = live_fine and (tone == null or tone == Color.WHITE)
+		check(live_fine, "%s: a live sister ship keeps its paint and its height" % tag)
+		if spec[1] == "Frigate": fx.clear_wreck("low")
+		else:
+			for node: Node in fx.encounter_nodes(): node.free()   # the order battle.gd reset_encounter takes them in
+			fx.reset_encounter()
+		await _steps(fx, 2)
 		var left := 0
 		for nd in parts:
 			if is_instance_valid(nd): left += 1
-		check(_wreck(fx, "gone").is_empty() and left == 0 and w["retired"], "%s: gone %.1f s after the split (%d parts left)" % [tag, BREAKUP.CLEAR_LIFE_S, left])
-		check(DEATH._plates_of(fx, int(w["gen"])).is_empty(), "%s: its thrown plates go with it" % tag)
-		var live_solid: bool = not live.dead and not live.meshes.is_empty()
-		for mi: MeshInstance3D in live.meshes: live_solid = live_solid and mi.transparency == 0.0 and mi.visible
-		check(live_solid, "%s: a live sister ship never dissolves" % tag)
-		# nothing it scheduled may spawn on the empty hex later (a SCRIPT ERROR here stops the check)
-		var before: int = fx.stats["deaths"]
-		await _steps(fx, 60)
-		check(_wreck(fx, "gone").is_empty() and fx.stats["deaths"] == before, "%s: nothing comes back on its hex" % tag)
+		check(_wreck(fx, "low").is_empty() and left == 0 and (spec[1] != "Frigate" or (w["retired"] and DEATH._plates_of(fx, int(w["gen"])).is_empty())),
+			"%s: %s takes every piece away (%d left)" % [tag, "its ship's return" if spec[1] == "Frigate" else "the end of the battle", left])
 		fx.queue_free()
 		await process_frame
 
@@ -405,48 +439,40 @@ func _generations(world: Node3D) -> void:
 	fx.death("g", "blast")
 	var second := await _split(fx, "g")
 	check(int(second["gen"]) > int(first["gen"]), "each death has its own number (%d, then %d)" % [int(first["gen"]), int(second["gen"])])
-	# an old wreck still on the board beside the new one: each goes on its own clock, and takes only its own pieces
+	# an old wreck still on the board beside the new one: each keeps its own clock, and neither goes when the other lies down
 	var stale := {"id": "g", "t0": fx.now - BREAKUP.CLEAR_LIFE_S + 0.1, "nodes": [], "frags": [], "mats": [], "lights": [],
 		"fires": [], "speed": 1.0, "fate": "clear", "gen": int(first["gen"]), "heat_births": {}, "cut_events": []}
 	(fx.dstate["wrecks"] as Array).push_front(stale)
 	var t2 := float(second["t0"])
-	while fx.now < t2 + BREAKUP.CLEAR_LIFE_S - 0.1: await _steps(fx, 1)
+	while fx.now < t2 + BREAKUP.CLEAR_LIFE_S + 0.1: await _steps(fx, 1)
 	var kept := 0
 	for nd in second["nodes"]:
 		if is_instance_valid(nd) and not nd.is_queued_for_deletion(): kept += 1
-	check(stale.get("retired", false) and kept == (second["nodes"] as Array).size() and kept >= 2 and not second.get("retired", false),
-		"an older wreck's end leaves the newer wreck its full time (%d pieces)" % kept)
-	await _steps(fx, 12)
-	check(second["retired"], "the newer wreck goes on its own clock")
+	check(stale.get("laid", false) and kept == (second["nodes"] as Array).size() and kept >= 2 and not second.get("laid", true),
+		"an older wreck lies down on its own clock and leaves the newer one alone (%d pieces)" % kept)
+	fx.clear_wreck("g")
+	check(stale.get("retired", false) and second["retired"] and _wreck(fx, "g").is_empty(), "the ship's next return clears both")
 	fx.queue_free()
 	await process_frame
 
 
-# Wrap the real plate ring between two ticks of the same dissolve, without a park between throws.
+# Wrap the real plate ring while a wreck that lies low still owns plates, without a park between throws.
 func _recycled_plate(world: Node3D) -> void:
 	var fx = _fx(world)
 	DEATH.spawn_debris(fx, Vector3.ZERO, Vector3.ZERO, 2, 0.5, 0.0, {"gen": 1})
 	DEATH.spawn_debris(fx, Vector3.ZERO, Vector3.ZERO, DEATH.DEBRIS_CAP - 2, 0.5)
 	var plate: RigidBody3D = fx.dstate["debris"][0]
 	var mesh := plate.get_node("mesh") as MeshInstance3D
-	var parked := fx.dstate["debris"][1].get_node("mesh") as MeshInstance3D
-	var w := {"fate": "clear", "gen": 1, "nodes": [], "lights": [], "t0": fx.now - BREAKUP.CLEAR_LIFE_S + 0.25}
+	var own: RigidBody3D = fx.dstate["debris"][1]
+	var w := {"id": "p", "fate": "clear", "gen": 1, "nodes": [], "lights": [], "t0": fx.now - BREAKUP.CLEAR_LIFE_S - 0.1}
 	fx.dstate["wrecks"].append(w)
 	DEATH._age_clear_wrecks(fx)
-	check(mesh.transparency > 0.5 and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
-		"a dissolving plate has lost its shadow before the ring wraps")
+	check(own.visible and (own.get_node("mesh") as MeshInstance3D).transparency == 0.0, "a wreck that lies low keeps its loose plates, solid")
 	DEATH.spawn_debris(fx, Vector3.ZERO, Vector3.ZERO, 1, 0.5, 0.0, {"gen": 2})
 	check(plate.get_meta("debris_piece")["gen"] == 2 and mesh.transparency == 0.0
-		and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "reuse restores opacity and shadows")
-	fx.now += 0.1
-	DEATH._age_clear_wrecks(fx)
-	check(mesh.transparency == 0.0 and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
-		"the old wreck's next fade leaves the recycled plate alone")
-	fx.now += 0.2
-	DEATH._age_clear_wrecks(fx)
-	check(plate.visible and not parked.get_parent().visible and parked.transparency == 0.0
-		and parked.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
-		"retirement parks and resets only the old wreck's remaining plate")
+		and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "a reused plate starts solid, with its shadow")
+	fx.clear_wreck("p")
+	check(plate.visible and not own.visible, "clearing the wreck parks only the plates it still owns")
 	fx.queue_free()
 	await process_frame
 
@@ -474,8 +500,9 @@ func _riser(world: Node3D) -> void:
 				"the marker says it in violet (%s)" % str(words.modulate))
 			check(Vector2(mark.global_position.x - at.x, mark.global_position.z - at.z).length() < 0.5, "it sits where the hull died")
 			await _steps(fx, ceili((BREAKUP.CLEAR_LIFE_S + 0.25) * 60.0) - 40)
-			check(_wreck(fx, "r").is_empty() and is_instance_valid(mark) and _marks(fx).size() == 1, "it outlives the wreck, still one")
+			check(not _wreck(fx, "r").is_empty() and is_instance_valid(mark) and _marks(fx).size() == 1, "it stays beside the dark wreck, still one")
 			fx.clear_wreck("r")
+			check(_wreck(fx, "r").is_empty(), "the rise takes the old wreck away")
 			fx.remove_ship("r")
 			s = await _seamed(fx, world, "r", spec[0], "Frigate", at)
 			check(_marks(fx).is_empty(), "the marker goes the moment the hull reassembles")
