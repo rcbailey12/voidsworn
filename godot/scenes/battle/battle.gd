@@ -8488,8 +8488,12 @@ func _has_open_plan() -> bool:
 	return _sync_input_state() in [InputState.MOVE_PLANNED, InputState.AIM_CONFIRMED]
 
 
+func _aim_holds_hover() -> bool:
+	return _sync_input_state() == InputState.AIM_CONFIRMED or target != "" or not aims.is_empty() or _pinned_uid != ""
+
+
 func _move_hover_locked(p := Vector2(-1.0, -1.0)) -> bool:
-	if _sync_input_state() == InputState.AIM_CONFIRMED or target != "" or not aims.is_empty() or _pinned_uid != "":
+	if _aim_holds_hover():
 		return true
 	var pt := p if p.x >= 0.0 and p.y >= 0.0 else _ptr_pos
 	if pt.x >= 0.0 and pt.y >= 0.0 and is_instance_valid(hud) and hud.over_ui(pt):
@@ -8797,7 +8801,8 @@ func _cancel_step(why: String) -> void:
 	_refresh_ui()
 
 
-func _on_battle_action(action: StringName) -> void:
+# turn_hex is only for a Q or E that waited: the hex it was pressed on (_turn_hex).
+func _on_battle_action(action: StringName, turn_hex = null) -> void:
 	if _rules_halt_shown or ended or hud == null or not is_instance_valid(hud):
 		return
 	if is_instance_valid(hud.get("menu")) or is_instance_valid(hud.get("key_bindings_drawer")) or hud.get("endcard") != null or is_instance_valid(hud.get("ask_panel")):
@@ -8829,7 +8834,9 @@ func _on_battle_action(action: StringName) -> void:
 				return
 		elif action == &"vs_confirm" and (_sync_input_state() != InputState.IDLE or _command_armed() or not _threat_inputs.is_empty()):
 			handed_t = Time.get_ticks_msec() / 1000.0   # issue 4320: a double tap on the confirm never ends the next ship
-		if _queue_threat_input(_on_battle_action.bind(action)):
+		if turn_hex == null and action in [&"vs_turn_left", &"vs_turn_right"]:
+			turn_hex = _turn_hex()
+		if _queue_threat_input(_on_battle_action.bind(action, turn_hex)):
 			return
 	match action:
 		&"vs_cam_skip":
@@ -8878,9 +8885,9 @@ func _on_battle_action(action: StringName) -> void:
 		&"vs_undo":
 			_undo("backspace")   # issue 1450: take the last move or turn back, until the ship fires
 		&"vs_turn_left":
-			_rotate(-1)
+			_rotate(-1, turn_hex)
 		&"vs_turn_right":
-			_rotate(1)
+			_rotate(1, turn_hex)
 		&"vs_brace":
 			_order("brace")
 		&"vs_ability":
@@ -8978,7 +8985,17 @@ func _toggle_aim_weapon(wi: int) -> bool:
 	return true
 
 
-func _rotate(d: int) -> void:
+# What Q or E turns: the planned move, else the preview on the blue hex under the pointer, else ("") the ship in place. It is
+# read at the press. While a press waits for the threat worker the pointer can move on, and Cinematic view puts the hex out.
+func _turn_hex() -> String:
+	if plan != null and not plan.has("rot"):
+		return plan_k
+	var u := _sel_unit()
+	var k: String = board.key(hover.x, hover.y)
+	return "" if _move_hover_locked() or u.is_empty() or not reach_alt.has(k) or k == board.key(u["q"], u["r"]) else k
+
+
+func _rotate(d: int, turn_hex = null) -> void:
 	if _in_targeting_mode():
 		return
 	var u := _sel_unit()
@@ -8990,9 +9007,10 @@ func _rotate(d: int) -> void:
 	# commit, which turns the ship with the rules' own rotate (as Q/E always did: a skill's free turn and a free pivot are
 	# spent there, not here), then fires.
 	var own: String = board.key(u["q"], u["r"])
-	var hover_locked := _move_hover_locked()
-	var hk0: String = "" if hover_locked else board.key(hover.x, hover.y)
-	if _usable(u) and atk == null and ((plan != null and plan.has("rot")) or (plan == null and not (reach_alt.has(hk0) and hk0 != own))):
+	var hk: String = _turn_hex() if turn_hex == null else str(turn_hex)
+	if plan == null and hk != "" and (_aim_holds_hover() or not reach_map.has(hk) or hk == own):
+		return   # it was pressed on a move the ship no longer has: drop it, never turn the ship in place instead
+	if _usable(u) and atk == null and ((plan != null and plan.has("rot")) or (plan == null and hk == "")):
 		var rot: int = (int(plan["rot"]) if plan != null else 0) + d
 		if rot > 3: rot -= 6
 		if rot < -3: rot += 6
@@ -9016,8 +9034,7 @@ func _rotate(d: int) -> void:
 		_aims_check()
 		_refresh_ui()
 		return
-	var hk: String = "" if hover_locked else board.key(hover.x, hover.y)
-	if not hover_locked and reach_alt.has(hk) and hk != board.key(u["q"], u["r"]):
+	if plan == null and hk != "":
 		# turning the preview on a hovered hex: pick the next facing that hex can be reached in
 		hover_pick[hk] = int(hover_pick.get(hk, _alt_index(hk))) + (1 if d > 0 else -1 + reach_alt[hk].size())
 		_overlay()
@@ -13458,6 +13475,8 @@ func _set_cinematic(on: bool) -> void:
 	else:
 		hud.toast("")
 		_refresh_ui()
+		if _ptr_pos.x >= 0.0 and _ptr_pos.y >= 0.0:
+			_on_hover(_ptr_pos)   # a pointer that has not moved lights its hex or ship again
 		if not _threat_inputs.is_empty():
 			_replay_threat_inputs.call_deferred(_gen)   # deferred: a prompt or the result that ends the view comes first
 

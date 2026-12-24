@@ -26,7 +26,7 @@ class TestBattle extends Battle:
 		pass
 
 	func _ui(_id: String) -> Dictionary:
-		return {"orders": {"brace": true}, "ram": {"target": "enemy"}}
+		return {"orders": {"brace": true}, "ram": {"target": "enemy", "section": "prow", "path": [], "dmg": 0, "soak": 0, "recoil": 0}}
 
 	func _nothing_left(_id: String) -> bool:
 		return exhausted
@@ -52,6 +52,17 @@ class TestBattle extends Battle:
 	func select(id: String, _how := "pick") -> void:
 		sel = id
 		selects += 1
+
+	func _tip() -> String:
+		return ""
+
+
+# The bare board draws nothing. These are the hexes a pointer can find on it.
+class TestBoard extends Battle.Board:
+	var open := {}
+
+	func on_board(q: int, r: int) -> bool:
+		return open.has(key(q, r))
 
 
 var failures := 0
@@ -84,7 +95,7 @@ func _battle() -> TestBattle:
 	b.handed_t = -1.0
 	b.hud = Hud.new()
 	b.sfx = Sfx.new()
-	b.board = Battle.Board.new()
+	b.board = TestBoard.new()
 	b.cam = Battle.CamRig.new()
 	b.add_child(b.hud)
 	b.add_child(b.board)
@@ -173,6 +184,14 @@ func _run() -> void:
 		await _check_cinematic_restore(change)
 	await _check_cinematic_fresh_orders()
 	await _check_cinematic_auto_end()
+	for key: int in [KEY_E, KEY_Q]:
+		for then: String in ["click", "Enter"]:
+			await _check_preview_turn(key, then)
+	await _check_turn_after_click()
+	for change: String in ["out of reach", "a target aimed", "the plan cancelled", "the ship on that hex"]:
+		await _check_stale_preview_turn(change)
+	await _check_turn_in_place_kept()
+	await _check_pointer_after_cinematic()
 	if failures == 0:
 		print("PASS: threat inputs wait for playback, modals and Cinematic view, stop at handoff, and respect rules halt")
 	quit(1 if failures else 0)
@@ -443,4 +462,181 @@ func _check_cinematic_auto_end() -> void:
 	_check(b._threat_inputs.size() == 2 and b.commands == 0 and b.ending, "a brace and the automatic end both wait for the worker")
 	await _release_threat_worker(b, gate)
 	_check(b._cinematic_mode and b.commands == 1 and not b.ending and b._threat_inputs.size() == 1, "in Cinematic view the ship still ends by itself, and the brace stays held")
+	_free_battle(b)
+
+
+# Issue 4407: Q or E over a blue hex turns that hex's preview. The press keeps its hex while it waits, so a click or Enter
+# after it ends as it does with no wait at all, and the ship never turns where it stands (Astra on PR 4412).
+const TURN_HEX := Vector2i(6, 11)
+
+
+func _preview_battle() -> TestBattle:
+	var b := _battle()
+	if b == null:
+		return null
+	b.run_rules = true
+	b.opening = true   # only skips the camera glide
+	b.sel = "x04"
+	b._update_reach()
+	root.size = Vector2i(1920, 1080)
+	b.board.open = b.reach_map
+	b.cam.t = b.board.hex_world(TURN_HEX.x, TURN_HEX.y)
+	b.cam.snap()
+	_point(b, TURN_HEX)
+	var u: Dictionary = b._sel_unit()
+	_check(b.sel == "x04" and Vector2i(int(u["q"]), int(u["r"])) == Vector2i(5, 11) and b.hover == TURN_HEX and (b.reach_alt[b.board.key(TURN_HEX.x, TURN_HEX.y)] as Array).size() > 2,
+		"preview fixture: x04 at (5,11), the pointer on a blue hex with several facings (%s, %s)" % [b.sel, b.hover])
+	return b
+
+
+func _point(b: TestBattle, hex: Vector2i) -> void:
+	b._on_hover(b.cam.unproject_position(b.board.hex_world(hex.x, hex.y)))
+
+
+func _turn_result(b: TestBattle) -> Dictionary:
+	var ru = b.api.unit("x04")
+	return {"plan": b.plan_k, "plan facing": -1 if b.plan == null else int(b.plan["f"]), "in place": b.plan != null and b.plan.has("rot"),
+		"preview facing": int(b._hover_state(b.board.key(TURN_HEX.x, TURN_HEX.y))["f"]) if b.reach_map.has(b.board.key(TURN_HEX.x, TURN_HEX.y)) else -1,
+		"ship": [int(ru["q"]), int(ru["r"]), int(ru["facing"])], "commands": b.commands}
+
+
+func _check_preview_turn(key: int, then: String) -> void:
+	var name := "%s then %s" % [OS.get_keycode_string(key), then]
+	var want := {}
+	for wait: String in ["no wait", "the worker", "Cinematic view", "Cinematic view left first", "the pointer moved off"]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		var was := _turn_result(b)
+		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		b._on_key(key)
+		if then == "click":
+			b._on_click()
+		else:
+			b._on_key(KEY_ENTER)
+		if gate != null:
+			_check(b._threat_inputs.size() == 2 and _turn_result(b) == was, "%s, %s: both wait" % [name, wait])
+			if wait.begins_with("Cinematic"):
+				b._on_key(KEY_U)
+			elif wait == "the pointer moved off":
+				b._on_hover(Vector2(-4000.0, -4000.0))
+				_check(b.hover != TURN_HEX, name + ": the pointer has left the hex")
+			if wait == "Cinematic view left first":
+				b._on_key(KEY_U)
+			await _release_threat_worker(b, gate)
+			if wait == "Cinematic view":
+				_check(b._threat_inputs.size() == 2 and _turn_result(b) == was, name + ": both are held in Cinematic view")
+				b._on_key(KEY_U)
+		for i in 4:
+			await process_frame
+		var got := _turn_result(b)
+		if gate == null:
+			want = got
+			_check(got["ship"] == was["ship"] and got["commands"] == 0 and got["preview facing"] != was["preview facing"] and not got["in place"]
+				and got["plan"] == (b.board.key(TURN_HEX.x, TURN_HEX.y) if then == "click" else ""), "%s with no wait turns the preview and never the ship (%s)" % [name, got])
+		_check(b._threat_inputs.is_empty() and got == want, "%s, %s: ends as it does with no wait (%s, not %s)" % [name, wait, got, want])
+		_free_battle(b)
+
+
+# A move planned by an earlier waiting click is what the next Q or E turns, wherever the pointer has gone since.
+func _check_turn_after_click() -> void:
+	var want := {}
+	for wait: String in ["no wait", "the worker", "Cinematic view"]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		var other := Vector2i(99999, 99999)
+		for at: String in b.reach_map:
+			var st: Dictionary = b.reach_map[at]
+			if at not in [b.board.key(TURN_HEX.x, TURN_HEX.y), b.board.key(5, 11)] and (b.reach_alt[at] as Array).size() > 2 and other.x == 99999:
+				other = Vector2i(int(st["q"]), int(st["r"]))
+		var first := int(b._hover_state(b.board.key(other.x, other.y))["f"])
+		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		b.hover = other
+		b._on_click()
+		b.hover = TURN_HEX
+		b._on_key(KEY_E)
+		if wait == "Cinematic view":
+			b._on_key(KEY_U)
+		if gate != null:
+			await _release_threat_worker(b, gate)
+		if wait == "Cinematic view":
+			b._on_key(KEY_U)
+		for i in 4:
+			await process_frame
+		var got := _turn_result(b)
+		if gate == null:
+			want = got
+			_check(got["plan"] == b.board.key(other.x, other.y) and got["plan facing"] != first and not got["in place"], "click, then E over another hex, with no wait: the planned move turns (%s)" % got)
+		_check(b._threat_inputs.is_empty() and got == want, "click, then E over another hex, %s: ends as it does with no wait (%s, not %s)" % [wait, got, want])
+		_free_battle(b)
+
+
+# What the press was made on is gone when it plays: it is dropped, and Enter after it has nothing to send.
+func _check_stale_preview_turn(change: String) -> void:
+	var b := _preview_battle()
+	if b == null:
+		return
+	var k: String = b.board.key(TURN_HEX.x, TURN_HEX.y)
+	if change == "the plan cancelled":
+		b._on_click()
+		_check(b.plan_k == k, change + ": a move is planned")
+	var gate := _hold_threat_worker(b)
+	b._on_key(KEY_E)
+	match change:
+		"out of reach":
+			b.reach_map.erase(k)
+			b.reach_alt.erase(k)
+		"a target aimed":
+			b.target = str(b.api.R.alive("enemy")[0]["id"])
+			b.aims = [{"tid": b.target, "guns": []}]
+		"the plan cancelled": b._on_key(KEY_ESCAPE)
+		"the ship on that hex":
+			b._sel_unit()["q"] = TURN_HEX.x
+			b._sel_unit()["r"] = TURN_HEX.y
+	var plan = b.plan
+	var turns := b.hover_pick.duplicate()
+	if change == "the plan cancelled":
+		b._on_key(KEY_U)   # and no hex under the pointer when it plays
+		b._on_key(KEY_ENTER)
+	await _release_threat_worker(b, gate)
+	if change == "the plan cancelled":
+		_check(plan == null, change + ": Esc takes the plan back at once")
+		b._on_key(KEY_U)
+	for i in 4:
+		await process_frame
+	_check(b._threat_inputs.is_empty() and b.plan == plan and b.commands == 0 and int(b.api.unit("x04")["facing"]) == 0, "%s: a waiting E turns nothing in place (%s)" % [change, b.plan])
+	if change != "the plan cancelled":
+		_check(b.hover_pick == turns, change + ": and it is dropped")
+	_free_battle(b)
+
+
+# The other way round: a turn asked for with no blue hex under the pointer stays a turn in place, wherever the pointer goes.
+func _check_turn_in_place_kept() -> void:
+	for key: int in [KEY_E, KEY_Q]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		b._on_hover(Vector2(-4000.0, -4000.0))
+		var gate := _hold_threat_worker(b)
+		b._on_key(key)
+		b._on_key(key)
+		_point(b, TURN_HEX)
+		_check(b.hover == TURN_HEX, "turn in place: the pointer comes to rest on a blue hex")
+		await _release_threat_worker(b, gate)
+		_check(b.plan != null and int(b.plan.get("rot", 0)) == (2 if key == KEY_E else -2) and b.hover_pick.is_empty(), "turn in place: both presses turn the ship's own ghost (%s)" % str(b.plan))
+		_free_battle(b)
+
+
+# The pointer has not moved, so the hex under it is lit again when the deck is back, and the next Q or E is about that hex.
+func _check_pointer_after_cinematic() -> void:
+	var b := _preview_battle()
+	if b == null:
+		return
+	b._on_key(KEY_U)
+	_check(b.hover.x == 99999, "Cinematic view puts the hex under the pointer out")
+	b._on_key(KEY_U)
+	_check(b.hover == TURN_HEX, "a resting pointer lights its hex again when the deck is back")
+	b._on_key(KEY_E)
+	_check(b.plan == null and b.hover_pick.has(b.board.key(TURN_HEX.x, TURN_HEX.y)), "and E turns that hex's preview, not the ship")
 	_free_battle(b)
