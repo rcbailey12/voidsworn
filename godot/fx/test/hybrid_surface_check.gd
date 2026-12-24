@@ -17,7 +17,8 @@ extends SceneTree
 #   13 pilot off      VS_VISUAL_PILOT_B=0: a hybrid hull is drawn by the hull shader from ShipView.setup() on, with the pilot out
 #   baker             build_assets.gd bake_micro_arrays() and LOOK.micro_arrays() for all six factions, on 128 pixel cuts of the real
 #                     tiles: layer order, linear and Toksvig mips, incremental, sliced, pruned, a missing tile, missing arrays,
-#                     a damaged array, a library with a faction or a slot missing, and the exit code of --ships-only
+#                     a damaged array, a library with a faction or a slot missing, a slot that is no whole number, a library that
+#                     went missing (arrays kept, --force or not), and the exit code of --ships-only
 # A row that reads the shader runs twice: on the live text it must hold, and on a copy with the named mistake planted it must fail.
 # The maths is the live materials' own text on the CPU (tools/ci/vertex_probe.gd). No source file is read as text. The headless
 # renderer still parses every shader, so a GLSL error shows here. Needs no built hulls and no GPU.
@@ -1062,15 +1063,20 @@ func _check_baker() -> void:
 		"another faction's array": func() -> void: _put(tex + "micro_chorus_a.res", FileAccess.get_file_as_bytes(tex + "micro_ithar_a.res")),
 		"a missing array": func() -> void: DirAccess.remove_absolute(tex + "micro_chorus_a.res"),
 		"a row without hashes": func() -> void: b.manifest["micro"]["chorus"] = {"key": rows["chorus"]["key"]},
+		"a row of empty hashes for two arrays that are gone": func() -> void:
+			for part in ["a", "n"]: DirAccess.remove_absolute(tex + "micro_chorus_%s.res" % part)
+			b.manifest["micro"]["chorus"] = {"key": rows["chorus"]["key"], "a": "", "n": ""},
 	}
 	for what: String in harm:
 		var was := b.bakes
 		harm[what].call()
 		_check(b.bake_micro_arrays() and b.bakes == was + 1 and b.manifest["micro"] == rows, "baker: %s is baked again, and comes back the same" % what)
 
-	# the pool's prune keeps them and still takes a file nobody names
+	# the pool's prune keeps them, whatever the manifest says of them, and still takes a file nobody names
 	FileAccess.open(tex + "stray.res", FileAccess.WRITE).store_string("x")
+	b.manifest.erase("micro")
 	b._prune_stale_tex()
+	b.manifest["micro"] = rows
 	_check(not FileAccess.file_exists(tex + "stray.res") and FileAccess.file_exists(tex + "micro_chorus_a.res") and FileAccess.file_exists(tex + "micro_ithar_n.res"),
 		"baker: the pool prune keeps the arrays")
 
@@ -1112,22 +1118,33 @@ func _put(path: String, bytes: PackedByteArray) -> void:
 	f.close()
 
 
+# The arrays in a folder and what is in them, and any half-written file beside them.
+func _arrays_in(tex: String) -> Dictionary:
+	var found := {}
+	for f in DirAccess.get_files_at(tex):
+		if f.contains("micro_"): found[f] = FileAccess.get_sha256(tex + f)
+	return found
+
+
 # --ships-only from end to end: what _refresh_ships() returns is the process's exit code. Every fault is tried on a finished cache,
-# which must not stay certified, and on one that never was, which has no "complete" to lose and must still not exit 0.
+# which must not stay certified, and on one that never was, which has no "complete" to lose and must still not exit 0. finished is
+# null to go on from the manifest as the last run left it.
 func _check_refresh(ships: String, lib: Dictionary) -> void:
 	var gen := temp.path_join("refresh")
 	var tex := gen.path_join("tex/")
 	var list := ships.path_join("micro/micro_libs.json")
 	var own := JSON.stringify(lib)
-	var run := func(finished: bool, slice := 0.0) -> Array:
+	var run := func(finished: Variant, slice := 0.0, force := false) -> Array:
 		var b := _builder(ships, gen)
-		var old: Variant = b._read_json(gen.path_join("manifest.json"))
-		if old is Dictionary: b.manifest = old
-		b.manifest.erase("ships_refresh")
-		b.manifest["version"] = BUILD_ASSETS.GEN_VERSION
-		b.manifest["complete"] = finished
 		b.ships_only = true
+		b.force = force
 		b.max_s = slice
+		var old: Variant = b._read_json(gen.path_join("manifest.json"))
+		if old is Dictionary and finished != null:
+			old.erase("ships_refresh")
+			old["version"] = BUILD_ASSETS.GEN_VERSION
+			old["complete"] = finished
+		b._start_manifest(old)
 		var code: int = b._refresh_ships()
 		var disk: Dictionary = b._read_json(gen.path_join("manifest.json"))
 		var got := [code, disk["complete"], (disk.get("micro", {}) as Dictionary).size(), b.bakes]
@@ -1158,19 +1175,82 @@ func _check_refresh(ships: String, lib: Dictionary) -> void:
 		"an array that cannot be written": [func() -> void:
 			DirAccess.remove_absolute(tex + "micro_chorus_n.res")
 			DirAccess.make_dir_absolute(tex + "micro_chorus_n.res"), 5],
+		"a tile whose file is a number": [func() -> void: broken.call(func(f: Dictionary) -> void: f["chorus"]["materials"][2]["files"]["a"]["file"] = 5), 5],
 	}
+	# each sits on the material that int() would have put in the right slot
+	for bad: Array in [[0, -0.5], [1, 1.5], [0, "0"], [1, true]]:
+		faults["slot %s" % JSON.stringify(bad[1])] = [func() -> void: broken.call(func(f: Dictionary) -> void: f["chorus"]["materials"][bad[0]]["slot"] = bad[1]), 5]
 	for what: String in faults:
 		for finished in [true, false]:
 			faults[what][0].call()
 			got = run.call(finished)
 			_check(got[0] == 2 and got[1] == false and got[2] == faults[what][1], "exit code: %s, on a %s build: exits 2 and is not certified %s" % [what, "finished" if finished else "never finished", got])
+			_check(not _arrays_in(tex).keys().any(func(f: String) -> bool: return f.begins_with("tmp_")), "exit code: and leaves no half-written file behind")
 			_put(list, own.to_utf8_buffer())
 			if DirAccess.dir_exists_absolute(tex + "micro_chorus_n.res"): DirAccess.remove_absolute(tex + "micro_chorus_n.res")
 			got = run.call(true)
 			_check(got[0] == 0 and got[1] == true and got[2] == 6, "exit code: and the next run repairs it %s" % [got])
+	_check([0, 4, 0.0, 4.0].map(BUILD_ASSETS._micro_slot) == [0, 4, 0, 4] and [-1, 5, -0.5, 1.5, 4.5, 5.0, NAN, INF, -INF, "0", "", true, false, null, [], {}].all(
+		func(raw: Variant) -> bool: return BUILD_ASSETS._micro_slot(raw) == -1), "exit code: a slot is a whole number from 0 to 4 and nothing else")
+	_check_lost_library(ships, gen, run)
 	logger.claim("could not be baked")
 	logger.claim("is not a micro library")
 	logger.claim("Parse JSON failed")
+
+
+# The library goes missing from a cache that has its arrays. No refresh may call that finished or prune the arrays, --force or not,
+# however often it is tried: --force empties the manifest's rows, so the rows alone cannot say what this cache needs.
+func _check_lost_library(ships: String, gen: String, run: Callable) -> void:
+	var tex := gen.path_join("tex/")
+	var home := ships.path_join("micro")
+	var away := temp.path_join("micro_away")
+	var file := gen.path_join("manifest.json")
+	var got: Array = run.call(true)
+	var whole := _arrays_in(tex)
+	_check(got == [0, true, 6, 0] and whole.size() == 12, "lost library: a finished cache holds twelve arrays %s" % [got])
+	var kept := func(what: String, got_now: Array, want: Array) -> void: _check(got_now == want and _arrays_in(tex) == whole, "lost library: %s: exits 2, is not certified and keeps all twelve %s" % [what, got_now])
+	DirAccess.rename_absolute(home, away)
+	got = run.call(true)
+	kept.call("a refresh", got, [2, false, 6, 0])
+	for what in ["then --force", "and --force again"]:
+		got = run.call(null, 0.0, true)
+		kept.call(what, got, [2, false, 0, 0])
+	got = run.call(null)
+	kept.call("and a plain retry", got, [2, false, 0, 0])
+	for finished in [true, false]:
+		got = run.call(finished, 0.0, true)
+		kept.call("--force first, on a %s build" % ["finished" if finished else "never finished"], got, [2, false, 0, 0])
+	# only the files are left to say so
+	var bare: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(file))
+	bare.erase("micro")
+	_put(file, JSON.stringify(bare).to_utf8_buffer())
+	got = run.call(true, 0.0, true)
+	kept.call("a manifest that never heard of them", got, [2, false, 0, 0])
+	# the folder is back, its list is not
+	DirAccess.make_dir_absolute(home)
+	got = run.call(true, 0.0, true)
+	kept.call("an empty micro folder", got, [2, false, 0, 0])
+	DirAccess.remove_absolute(home)
+	# a full --force build starts from an empty manifest
+	for base: String in [ships, temp.path_join("no_ships")]:
+		var b := _builder(base, gen)
+		b.force = true
+		b._start_manifest(JSON.parse_string(FileAccess.get_file_as_string(file)))
+		b._build_a4_ships()
+		_check(b.import_failures == (["micro"] if base == ships else ["ships_folder"]) and _arrays_in(tex) == whole, "lost library: a full --force build is not finished and keeps all twelve %s" % [b.import_failures])
+		b.free()
+	# only the manifest is left to say so
+	bare["micro"] = {"chorus": {}}
+	_put(file, JSON.stringify(bare).to_utf8_buffer())
+	for f: String in whole: DirAccess.remove_absolute(tex + f)
+	for finished: Variant in [true, null]:
+		got = run.call(finished, 0.0, true)
+		_check(got == [2, false, 0, 0], "lost library: nor is a cache whose arrays are gone as well, at the first --force or the next %s" % [got])
+	DirAccess.rename_absolute(away, home)
+	got = run.call(true)
+	_check(got == [0, true, 6, 6] and _arrays_in(tex) == whole, "lost library: with the library back the next run bakes what --force owed, the same twelve, and finishes %s" % [got])
+	got = run.call(null, 0.0, true)
+	_check(got == [0, true, 6, 6] and _arrays_in(tex) == whole, "lost library: and --force with its library bakes all six and finishes %s" % [got])
 
 
 # The first texel of one mip level.

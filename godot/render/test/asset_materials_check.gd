@@ -581,8 +581,9 @@ func _micro_library() -> void:
 		_want(tiles.all(func(pair: Array) -> bool: return pair[0] != pair[1] and pair[0].ends_with("_a.png") and pair[1].ends_with("_n.png")), "%s mixes up its tint and normal tiles" % faction)
 		_want((tiles[0][0] as String).get_file().begins_with(FactionIds.stem(faction) + "_0_") and (tiles[4][0] as String).get_file().begins_with("shared_4_"), "%s has its tiles out of slot order" % faction)
 	_want(keys.size() == 6 and listed == 50, "the micro library holds %d factions and %d tiles, not 6 and 50" % [keys.size(), listed])
-	# arrays an install has already baked
-	for path in Array(DirAccess.get_files_at("res://gen/tex")).filter(func(f: String) -> bool: return f.begins_with("micro_")):
+	# arrays an install has already baked (a fresh checkout has no gen/tex)
+	var baked := DirAccess.get_files_at("res://gen/tex") if DirAccess.dir_exists_absolute("res://gen/tex") else PackedStringArray()
+	for path in Array(baked).filter(func(f: String) -> bool: return f.begins_with("micro_")):
 		var t := load("res://gen/tex".path_join(path)) as Texture2DArray
 		_want(t != null and t.get_script() == null and t.get_layers() == 5 and t.get_format() == Image.FORMAT_BPTC_RGBA and t.has_mipmaps(), "the cached %s is not a five layer BC7 array with mips" % path)
 
