@@ -227,6 +227,8 @@ func _one_card(mix_batch: String, add_batch: String) -> void:
 		want = want.replace(was, COMBAT.GLOW_SWAPS[was])
 	_check(once and pair[1] == want and pair.all(func(code: String) -> bool: return code.count(COMBAT.CARD_SUN) == 1),
 		"the additive combat card is the smoke card with only GLOW_SWAPS changed, and both turn the one CARD_SUN")
+	_check([COMBAT.SMOKE_VERTEX, COMBAT.SMOKE_SHADE].all(func(part: String) -> bool: return part.count("{") == part.count("}")),
+		"the smoke only parts pair their braces, so authored_fx_lint can still check every branch of the smoke card")
 	const MODE := "render_mode unshaded,%s cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;"
 	_check([pair[0], mix_batch].all(func(code: String) -> bool: return code.contains(MODE % "") and not code.contains("blend_add"))
 		and [pair[1], add_batch].all(func(code: String) -> bool: return code.contains(MODE % " blend_add,")),

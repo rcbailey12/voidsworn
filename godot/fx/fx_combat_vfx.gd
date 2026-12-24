@@ -127,8 +127,9 @@ const SMOKE_VERTEX := """	vec3 smoke_wp = centre;
 	}
 """
 
-# Smoke only: normals from the thickness where no normal map is baked, then lit gas under a hot core.
-const SMOKE_SHADE := """	} else {
+# Smoke only: normals from the thickness where no normal map is baked, then lit gas under a hot core. Its braces pair up, as
+# SMOKE_VERTEX's do: authored_fx_lint reads SHADER_VOLUMETRIC without these parts and stops checking it if they do not.
+const SMOKE_SHADE := """ else {
 		vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
 		float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
 		float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
@@ -254,7 +255,7 @@ void fragment() {
 	if (use_normal_map > 0.5) {
 		vec3 nm = mix(texture(normal_atlas, ua).rgb, texture(normal_atlas, ub).rgb, blend) * 2.0 - 1.0;
 		n_view = normalize(vec3(card_right * nm.x + card_up * nm.y, max(nm.z, 0.15)));
-""" + SMOKE_SHADE + """	float fade = 1.0 - smoothstep(0.76, 1.0, age);
+	}""" + SMOKE_SHADE + """	float fade = 1.0 - smoothstep(0.76, 1.0, age);
 	float soft = 1.0;
 #ifndef COMPAT
 	float z = texture(combat_depth, SCREEN_UV).r;
@@ -279,7 +280,7 @@ uniform vec3 smoke_sun_dir = vec3(0.45, 0.70, 0.55);   // issue 4466: the board'
 	"vec3 sun = smoke_sun;   // issue 4205: the battle sun (SH.SMOKE_LIGHT)": "vec3 sun = " + CARD_SUN + ";",
 	"	vec3 n_view;": "	float spec = 0.0;",
 	"n_view = normalize(vec3(card_right": "vec3 n_view = normalize(vec3(card_right",
-	SMOKE_SHADE: GLOW_SHADE,
+	"	}" + SMOKE_SHADE: GLOW_SHADE,
 	"smoothstep(0.76, 1.0, age)": "smoothstep(0.72, 1.0, age)",
 	"	ALPHA = clamp(": "	float cov = clamp(",   # coverage scales the light added
 	"alive * in_uv, 0.0, 1.0);\n": """alive * in_uv, 0.0, 1.0);
@@ -289,10 +290,13 @@ uniform vec3 smoke_sun_dir = vec3(0.45, 0.70, 0.55);   // issue 4466: the board'
 """,
 }
 
-static var SHADER_EMISSIVE := _glow_card()
+static var SHADER_EMISSIVE: String = _glow_card()
 
 
+# Built once, as the script loads (0.5 ms); after that it hands back SHADER_EMISSIVE.
 static func _glow_card() -> String:
+	if not SHADER_EMISSIVE.is_empty():
+		return SHADER_EMISSIVE
 	var code := SHADER_VOLUMETRIC
 	for was: String in GLOW_SWAPS:
 		if code.count(was) != 1:
@@ -344,7 +348,8 @@ static func material(fx, asset_id: String) -> ShaderMaterial:
 	var spec: Dictionary = SPECS[asset_id]
 	var blend_mode := String(spec["blend"])
 	var defs := "#define COMPAT\n" if fx.compat else ""
-	var m: ShaderMaterial = fx.mat(SHADER_EMISSIVE if blend_mode == "add" else SHADER_VOLUMETRIC, 2, defs, "combat vfx " + blend_mode)
+	# _glow_card(), not SHADER_EMISSIVE: authored_fx_lint cannot follow a static var, but it can follow this call.
+	var m: ShaderMaterial = fx.mat(_glow_card() if blend_mode == "add" else SHADER_VOLUMETRIC, 2, defs, "combat vfx " + blend_mode)
 	var bucket := _bucket(asset_id)
 	var tex_color := _cached_tex(fx, atlas_path(asset_id, "color"), bucket)
 	var tex_flow := _cached_tex(fx, atlas_path(asset_id, "flow"), bucket)
