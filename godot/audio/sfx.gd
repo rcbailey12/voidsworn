@@ -1418,6 +1418,7 @@ func _charged(shot: String, charge: String, pos, fire_at: float, sched: Callable
 
 
 func lance(ion: bool, fac: String, pos = null, fire_at := -1.0, sched := Callable(), fires := [], wid := "") -> void:
+	fac = FactionIds.canon(fac)
 	var shot := "lance_dark" if fac == "eclipse" else "lance_choir" if fac == "glasswrights" else "lance_ion" if ion else "lance"
 	_charged(shot, "lance_charge", pos, fire_at, sched, fac, wid, fires)
 
@@ -1434,9 +1435,14 @@ func gauss_charge(pos, fire_at: float, sched := Callable()) -> void:
 		play("gauss_charge", {"pos": pos, "delay": maxf(fire_at - lead, 0.0)})
 
 
+# Issue 4445: every faction names its torpedo cue. Meridian and Eclipse share "torp", each with its own variant there.
+const TORP_BY_FACTION := {"sunward": "torp_heavy", "meridian": "torp", "hullbreakers": "torp_rocket",
+	"glasswrights": "torp_star", "chorus": "torp_sac", "eclipse": "torp"}
+
+
 func torp(fac: String, pos = null, fire_at := -1.0, sched := Callable(), wid := "", fires := []) -> void:
-	var m := {"hullbreakers": "torp_rocket", "chorus": "torp_sac", "glasswrights": "torp_star", "sunward": "torp_heavy"}
-	_charged(m.get(fac, "torp"), "torp_charge", pos, fire_at, sched, fac, wid if wid != "" else "torp", fires)
+	fac = FactionIds.canon(fac)
+	_charged(TORP_BY_FACTION.get(fac, "torp"), "torp_charge", pos, fire_at, sched, fac, wid if wid != "" else "torp", fires)
 
 
 # The death bed: a looped low rumble held for the whole death picture. Its length comes from the death beats.
