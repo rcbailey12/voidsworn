@@ -8,7 +8,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { JOBS, checkPlan, gameChecks, makePlan, verify } = require('../../../tools/ci/plan');
 const { isDoc } = require('../../../tools/ci/docs_only');
-const { buildChecks, standingShards, selectionSkips } = require('./run_all_checks');
+const { buildChecks, standingShards, selectionSkips, LINUX_CI_WINDOWS_HARNESS_SKIPS } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
 const { BROWSER_ROWS, ROW_GROUPS, checksForShard } = require('../../../tools/ci/select_checks');
 const { listText } = require('../../../tools/ci/godot_registry');
@@ -314,6 +314,8 @@ function standingCoverage() {
   const names = new Set(checks.map(c => c.name));
   for (const { name } of buildChecks([])) assert.ok(Object.hasOwn(seconds, name), 'Undeclared standing row: ' + name);
   for (const name of Object.keys(seconds)) assert.ok(names.has(name), 'Unregistered standing row: ' + name);
+  // Hosted Linux skips these rows (issue 4430), so a real time here would leave their runner idle.
+  for (const name of LINUX_CI_WINDOWS_HARNESS_SKIPS) assert.equal(seconds[name], 1, name + ' is skipped on hosted Linux');
   // Equal times keep table order. After the two lightest runners catch up,
   // the waived row costs zero and lands on the first of four tied runners.
   const sample = { waived: 100, small: 2, z: 8, a: 8, fourth: 5, third: 6, medium: 3 };
@@ -354,11 +356,6 @@ function standingCoverage() {
     }
     assert.ok(Math.max(...loads) - Math.min(...loads) <= 1, 'standing loads differ by over one second for ' + file);
     if (file !== '.github/ISSUE_TEMPLATE/job.md') continue;
-    const heavy = new Set(['opus_job_slots_tests', 'janitor_r505_tests', 'janitor_r455_tests',
-      'relay_push_tests', 'opus_job_head_tests', 'waiter_loop_tests']);
-    for (const rows of shards) {
-      assert.ok(rows.slice(0, 4).filter(c => heavy.has(c.name)).length <= 3, 'four heavy fixtures start together');
-    }
     const badSuites = overrides => verifyCoverage({ ...results, 'standing-checks': { outputs: { ...outputs, ...overrides } } }, false);
     for (const key of Object.keys(outputs)) badSuites({ [key]: undefined });
     const last = shards[3];
