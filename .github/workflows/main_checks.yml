@@ -1,5 +1,6 @@
 # Test main itself after each merge (no checks ran on main before: 72 percent of merges landed after other code had
 # reached main since the PR's last push). Board log pushes skip it; every run finishes and only the newest waits (R536).
+# A push runs the checks its own diff needs. The nightly and manual runs have no diff, so plan.js runs every check (issue 4427).
 name: main checks
 on:
   push:
@@ -10,6 +11,9 @@ on:
       - 'contrib/opus/loop/**'
       - 'contrib/opus/findings/**'
       - 'HANDOFF.md'
+  schedule:
+    - cron: '0 9 * * *'   # 03:00 CST, the nightly full sweep
+  workflow_dispatch:      # the same full sweep, by hand
 permissions:
   contents: read
   pull-requests: read
