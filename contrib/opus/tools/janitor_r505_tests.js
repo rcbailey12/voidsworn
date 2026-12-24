@@ -2037,6 +2037,10 @@ exit $code
 `);
   const heldSweep = (mode, at, freeMb) => ps(holder, [record, janitor, mode], { USERPROFILE: testProfile, PC_RUN_TEMP: sweepTemp, PC_TEST_MIRROR: '',
     PC_TEST_JANITOR_NOW: '2026-12-23T' + at + ':00Z', PC_TEST_SPACE_FREE_MB: String(freeMb) });
+  // On Windows the open file also keeps a new record from taking its name. Linux lets a rename through, so there a folder
+  // stands where the new record would be written first.
+  const inTheWay = process.platform === 'win32' ? '' : record + '.new';
+  if (inTheWay) fs.mkdirSync(inTheWay);
   log = heldSweep('low-space', '11:20', 25 * 1024);
   assert.doesNotMatch(log, /janitor skipped|janitor stopped|sweep rest ignored/, 'at 25 GB free the record is not even opened\n' + log);
   assert.match(log, /^space freed: /m, log);
@@ -2046,6 +2050,7 @@ exit $code
   assert.doesNotMatch(log, /janitor skipped|janitor stopped/, log);
   assert.match(log, /^space freed: /m, log);
   assert.equal(fs.readFileSync(record, 'utf8'), deepRest, 'a record that is held keeps its content');
+  if (inTheWay) fs.rmdirSync(inTheWay);
 
   // A deep sweep that reaches the free space target stops there. One that freed 100 MB on the way still ends an older rest.
   const early = path.join(fixture, 'early-stop', 'pc');
