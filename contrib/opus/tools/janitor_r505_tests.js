@@ -888,6 +888,7 @@ function checkFinishedOutputs() {
   const watcherLog = path.join(pc, 'watch-trigger.txt');
   const version = 'dce120812081';
   put(path.join(pc,'janitor.lock'), '0 00000000\n');
+  fs.rmSync(path.join(pc,'janitor_backoff.txt'), { force: true });  // The sweep above freed little, so the watcher would rest (issue 4359).
   put(path.join(pc,'tools_live/current.txt'), version);
   put(path.join(pc,'tools_live',version,'pc/janitor.ps1'), '[IO.File]::WriteAllText($env:WATCH_TEST_LOG, ($args -join " "))');
   const watcher = mb => ps(path.join(tools,'runner_common.ps1'), ['watcher-low-space', queue],
@@ -1905,7 +1906,8 @@ function checkIssue4359() {
 param($Janitor, $Dir)
 $ErrorActionPreference = 'Stop'
 # The real functions, read out of janitor.ps1 and runner_common.ps1, so this table cannot drift from what the janitor runs.
-$source = @{ 'Assert-PlainDirectory' = Join-Path (Split-Path -Parent $Janitor) 'runner_common.ps1' }
+$source = @{}
+foreach ($name in 'Assert-PlainDirectory', 'Test-PlainResumeFile', 'Get-JanitorBackoff') { $source[$name] = Join-Path (Split-Path -Parent $Janitor) 'runner_common.ps1' }
 foreach ($name in 'Assert-PlainDirectory', 'Test-PlainResumeFile', 'Write-JanitorResume', 'Get-JanitorBackoff', 'Set-JanitorBackoff') {
   $ast = [Management.Automation.Language.Parser]::ParseFile($(if ($source[$name]) { $source[$name] } else { $Janitor }), [ref]$null, [ref]$null)
   $found = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true))
@@ -2010,11 +2012,14 @@ Write-Output 'RULES_OK'
   fs.writeFileSync(allowance, spent);
   log = sweep('--after-job', '09:31');
   assert.match(log, /janitor skipped: hourly allowance already used/, 'inside the hour the allowance decides, as before\n' + log);
+  const janitorLogs = folder => fs.readdirSync(folder).filter(name => /^janitor_\d{8}-\d{4}-[0-9a-f]{32}\.txt$/.test(name)).length;
+  const logsBefore = janitorLogs(pc);
   log = sweep('--after-job', '10:02');
+  assert.equal(janitorLogs(pc), logsBefore, 'a run that only rests leaves no log file\n' + log);
   assert.match(log, /janitor skipped: the last full sweep freed 0[.,]0 MB, so the next hourly one is due 15:01 UTC unless space drops/, log);
   assert.doesNotMatch(log, /^time: TEMP folders done|^space freed:/m, log);
   assert.equal(fs.readFileSync(record, 'utf8'), first, 'a skipped sweep keeps the record');
-  assert.equal(fs.readFileSync(allowance, 'utf8'), spent, 'resting spends no allowance');
+  assert.equal(fs.readFileSync(allowance, 'utf8'), spent, 'a job that rests spends no allowance while a deep scan is due');
   log = sweep('--dry-run', '10:03');
   assert.doesNotMatch(log, /janitor skipped/, 'a dry run always looks');
   assert.equal(fs.readFileSync(record, 'utf8'), first, 'a dry run records nothing');
@@ -2082,7 +2087,77 @@ exit $code
   assert(!exists(record), 'an early stop after 100 MB ends the rest\n' + log);
   log = earlySweep('14:50', 1);
   assert.equal(fs.readFileSync(record, 'utf8'), first, 'an early stop that freed less proves nothing either way\n' + log);
-  console.log('PASS #4359: a full sweep that frees under 100 MB rests the hourly ones for six hours; low space, a 20 GB loss, a due deep scan, a record that cannot be read, --live and --dry-run still run, and any sweep that freed 100 MB ends the rest');
+
+  // The watcher asks once a minute while the disk is between its two gates. It has to leave a resting janitor alone.
+  const watchProfile = path.join(fixture, 'watch-profile');
+  const watchPc = path.join(watchProfile, 'Downloads', 'voidsworn_test');
+  const queueDir = path.join(watchPc, 'queue');
+  for (const name of ['running', 'done', 'failed', 'logs']) fs.mkdirSync(path.join(queueDir, name), { recursive: true });
+  const at = (time, gib) => ({ USERPROFILE: watchProfile, PC_RUN_TEMP: sweepTemp, PC_TEST_MIRROR: '',
+    PC_TEST_JANITOR_NOW: '2026-12-23T' + time + ':00Z', PC_TEST_SPACE_FREE_MB: String(gib * 1024) });
+  log = ps(janitor, ['--low-space'], at('09:00', 180));
+  const sweepRecord = path.join(watchPc, 'janitor_backoff.txt'), hour = path.join(watchPc, 'janitor.lock');
+  const swept = fs.readFileSync(hour, 'utf8');
+  assert.equal(fs.readFileSync(sweepRecord, 'utf8').trim(), swept.split(' ')[0] + ' 0 193273528320 deep', log);
+  assert.equal(janitorLogs(watchPc), 1);
+  const minutes = put(path.join(fixture, 'watch-minutes.ps1'), String.raw`param($Tools, $Pc)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $Tools 'runner_common.ps1') cleanup-library
+function Invoke-RunnerDiskJanitor($pcRoot, [switch]$Background) { $script:starts++ }
+$swept = [DateTimeOffset]::Parse('2026-12-23T09:00:00Z').UtcDateTime
+$record = Join-Path $Pc 'janitor_backoff.txt'
+$deep = [IO.File]::ReadAllText($record)
+function Test-Minutes($label, $from, $to, $gib, $expected) {
+  $script:starts = 0
+  $env:PC_TEST_SPACE_FREE_MB = [string][int]($gib * 1024)
+  for ($minute = $from; $minute -le $to; $minute++) {
+    $env:PC_TEST_JANITOR_NOW = $swept.AddMinutes($minute).ToString('o')
+    Invoke-WatcherDiskJanitor $Pc
+  }
+  if ($script:starts -ne $expected) { throw "$label : expected $expected starts, got $($script:starts)" }
+}
+Test-Minutes 'every minute of the six hours' 1 359 180 0
+Test-Minutes 'the rest is over' 360 360 180 1
+Test-Minutes 'exactly 20 GB lost' 61 61 160 0
+Test-Minutes 'over 20 GB lost' 61 61 159.9 1
+# From 50 GiB, so only the gate can start these and not the 20 GB rule.
+[IO.File]::WriteAllText($record, $deep.Replace('193273528320', '53687091200'))
+Test-Minutes 'at the low gate' 61 61 42 0
+Test-Minutes 'under the low gate' 61 61 41.9 1
+Test-Minutes 'under the low gate, ten minutes after the sweep' 9 10 41.9 1
+[IO.File]::WriteAllText($record, $deep.Replace('deep', 'light'))
+Test-Minutes 'no deep scan yet, inside the hour' 1 59 180 0
+Test-Minutes 'no deep scan yet, after the hour' 60 60 180 1
+[IO.File]::WriteAllText($record, 'nonsense')
+Test-Minutes 'an unreadable record' 60 60 180 1
+[IO.File]::WriteAllText($record, $deep)
+$held = [IO.File]::Open($record, 'Open', 'ReadWrite', 'None')
+try { Test-Minutes 'a held record' 60 60 180 1 } finally { $held.Dispose() }
+Write-Output 'WATCH_OK'
+`);
+  assert.match(ps(minutes, [tools, watchPc], at('09:01', 180)), /WATCH_OK/);
+  // The janitor itself, for a job start or an older watcher. One rest settles the hour, but not for a disk that gets low.
+  log = ps(janitor, ['--low-space'], at('10:01', 180));
+  assert.match(log, /janitor skipped: the last full sweep freed 0[.,]0 MB, so the next hourly one is due 15:00 UTC/, log);
+  assert.equal(janitorLogs(watchPc), 1, 'a deep run that only rests leaves no log file\n' + log);
+  assert.equal(fs.readFileSync(hour, 'utf8'), (BigInt(swept.split(' ')[0]) + 51n * 600000000n) + ' 00000000', 'it counts as ten minutes ago');
+  log = ps(janitor, ['--low-space'], at('10:02', 180));
+  assert.match(log, /janitor skipped: hourly allowance already used/, log);
+  log = ps(janitor, ['--low-space'], at('10:03', 41));
+  assert.doesNotMatch(log, /janitor skipped/, 'a low disk never waits for a rest\n' + log);
+  assert.match(log, /^space freed: /m, log);
+  // And the watcher's real command, with a janitor that only notes when it was started.
+  const started = path.join(fixture, 'watch-starts.txt');
+  put(path.join(watchPc, 'tools_live/current.txt'), 'dce120812081');
+  put(path.join(watchPc, 'tools_live/dce120812081/pc/janitor.ps1'), '[IO.File]::AppendAllText($env:WATCH_TEST_LOG, "$env:PC_TEST_JANITOR_NOW $args;")');
+  for (const [time, gib] of [['11:30', 180], ['11:31', 41]]) {
+    ps(path.join(tools, 'runner_common.ps1'), ['watcher-low-space', queueDir], { ...at(time, gib), WATCH_TEST_LOG: started });
+  }
+  for (const end = Date.now() + 15000; Date.now() < end && !(exists(started) && fs.readFileSync(started, 'utf8').includes('11:31'));) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+  assert.equal(fs.readFileSync(started, 'utf8'), '2026-12-23T11:31:00Z --low-space;', 'one start, for the low disk');
+  console.log('PASS #4359: a full sweep that frees under 100 MB rests the hourly ones for six hours; low space, a 20 GB loss, a due deep scan, a record that cannot be read, --live and --dry-run still run, any sweep that freed 100 MB ends the rest, and the watcher starts nothing while it lasts');
 }
 try {
   if (process.argv.includes('--issue-4359')) {

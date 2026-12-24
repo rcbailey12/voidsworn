@@ -40,7 +40,9 @@ put(path.join(build, 'tools/pc/tmo.bat'), [
   'if "%~6"=="--import" goto import_step',
   'exit /b 99',
   ':import_step',
-  'echo fixture import project="%~5"',
+  'echo fixture import project="%~5" limit=%~1',
+  // Issue 4359: a cold import has taken over 51 minutes. The real watchdog ends one that needs longer than its limit.
+  'if not exist "%~5\\.godot\\imported\\*.ctex" if %~1 LEQ 3060 (echo fixture import stopped at its limit of %~1 seconds & exit /b 124)',
   'if exist "%~5\\.godot\\imported\\*.ctex" (echo fixture import saw seeded ctex) else (echo fixture import cold)',
   // Issue 4359: the pool as the seed step left it, and a stand-in for Godot's import, for the cases that ask.
   'if defined FIXTURE_POOL "%FIXTURE_NODE%" "%FIXTURE_TREE%" "%FIXTURE_POOL%" "%FIXTURE_POOL_OUT%"',
@@ -547,6 +549,10 @@ const staleSeedText = read(staleSeedLog);
 assert.equal(rStale.status, 0, `stale seed fallback export failed:\n${staleSeedText}\n${rStale.stdout}\n${rStale.stderr}`);
 assert.match(staleSeedText, /shared Godot seed: fallback to cold --import .*incompatible=1/, staleSeedText);
 assert.match(staleSeedText, /fixture import cold/, staleSeedText);
+// An overnight export comes here without an import of its own, so the cold one gets the time playtest_export gives it.
+const coldLimit = (fs.readFileSync(path.join(__dirname, 'jobs/playtest_export.bat'), 'utf8').match(/run (\d+) "%JW_GODOT%" --headless --path "%OJ_REPO%\\godot" --import/) || [])[1];
+assert.equal(coldLimit, '5400', 'the cold import limit of playtest_export');
+assert.ok(staleSeedText.includes('fixture import project="' + ptStale.proj + '" limit=' + coldLimit), 'the cold import limit of g2_export: ' + staleSeedText);
 assert.deepEqual(JSON.parse(read(seedSnap)), poolBeforeWarm, 'stale seed fallback must never mutate slots/shared_godot');
 assert.deepEqual(poolFiles(snapshotTree(poolDir)), poolFiles(poolBeforeWarm), 'an import with no provable output is never saved');
 assert.match(staleSeedText, /shared Godot donor: not published \(no asset passed verification\)/, staleSeedText);

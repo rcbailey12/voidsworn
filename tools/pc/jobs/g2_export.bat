@@ -63,7 +63,8 @@ powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
 :skip_shared_seed
 echo importing >> "%LOG%"
 set "TMO_SHARED_IMPORT="
-call "%TMO%" 1800 "%G%" --headless --path "%PROJ%" --import >> "%LOG%" 2>&1
+rem Issue 4359: without a donor this is the whole cold import, which took over 51 minutes. The same limit as playtest_export.
+call "%TMO%" 5400 "%G%" --headless --path "%PROJ%" --import >> "%LOG%" 2>&1
 if not "%ERRORLEVEL%"=="0" goto failed
 set "BUILD_ID="
 for /f %%I in ('powershell -NoProfile -Command "[guid]::NewGuid().ToString()"') do set "BUILD_ID=%%I"

@@ -78,6 +78,13 @@ function Open-JanitorLog($root) {
     return $writer
   } catch { $file.Dispose(); throw }
 }
+function Remove-JanitorLog {
+  # For a run that found the hourly sweep resting and did nothing. Its output still says so, and janitor_backoff.txt says why.
+  $path = $script:log.BaseStream.Name
+  $script:log.Dispose()
+  $script:log = $null
+  try { [IO.File]::Delete($path) } catch { Log "could not remove the log of a resting run: $($_.Exception.Message)" }
+}
 function Install-JanitorTask([bool]$preview) {
   if ((Get-TimeZone).Id -ne 'Central Standard Time') { throw 'The PC must be on Central Time for the 3:30 AM schedule.' }
   $name = 'Voidsworn Janitor'
@@ -219,9 +226,10 @@ function Clear-WorkRunRepos($runs, $mirror, $dryRun, $now, $temp, $salvageRoot, 
     }
   }
 }
-function Reserve-AutomaticRun($lock, $trigger, $now, $night, [switch]$Peek) {
+function Reserve-AutomaticRun($lock, $trigger, $now, $night, [switch]$Peek, [switch]$Resting) {
   # Automatic runs serialize across lanes. Record admission before cleaning so a killed run cannot be retried in a loop.
-  # -Peek only asks; both calls read the record from its start.
+  # -Peek only asks. -Resting settles the hour for a run that does not clean. Its time is ten minutes back, so a disk that
+  # gets low right after it does not wait out the ten minutes that follow a real sweep.
   $lock.Position = 0
   $reader = New-Object IO.StreamReader($lock, $utf8, $false, 1024, $true)
   try { $line = $reader.ReadLine() } finally { $reader.Dispose() }
@@ -232,7 +240,7 @@ function Reserve-AutomaticRun($lock, $trigger, $now, $night, [switch]$Peek) {
   $interval = if ($script:emergencyDisk) { 10 } else { 60 }
   if ($trigger -ne '--nightly' -and $last -gt $now.AddMinutes(-$interval).Ticks) { return $false }
   if ($Peek) { return $true }
-  if ($trigger -eq '--nightly') { $lastNight = $night } else { $last = $now.Ticks }
+  if ($trigger -eq '--nightly') { $lastNight = $night } else { $last = $now.AddMinutes($(if ($Resting) { -10 } else { 0 })).Ticks }
   if (-not $lastNight) { $lastNight = '00000000' }
   $lock.Position = 0
   $buffer = $utf8.GetBytes("$last $lastNight")
@@ -240,25 +248,6 @@ function Reserve-AutomaticRun($lock, $trigger, $now, $night, [switch]$Peek) {
   $lock.SetLength($buffer.Length)
   $lock.Flush()
   return $true
-}
-function Get-JanitorBackoff($path, $now, $free, $deep, $low) {
-  # Issue 4359: an hourly sweep walks every folder even when there is nothing left to free. After a full sweep that freed
-  # under 100 MB the hourly runs rest for six hours. '' means run: the rest is over, the disk is low or lost over 20 GB since
-  # then, or this run also takes the deep scan and that sweep did not. On a low disk the record is not even opened, and one
-  # this cannot read (held by another program, damaged, not a plain file) never delays or stops a run.
-  if ($free -lt $low) { return '' }
-  try {
-    if (-not (Test-PlainResumeFile $path) -or -not [IO.File]::Exists($path)) { return '' }
-    $record = [IO.File]::ReadAllText($path).Trim()
-  } catch {
-    Log "sweep rest ignored: $path could not be read ($($_.Exception.Message))"
-    return ''
-  }
-  if ($record -notmatch '\A([0-9]{1,18}) ([0-9]{1,18}) ([0-9]{1,18}) (light|deep)\z') { return '' }
-  $at = [long]$Matches[1]; $freed = [long]$Matches[2]; $then = [long]$Matches[3]; $kind = $Matches[4]
-  $until = $at + [TimeSpan]::FromHours(6).Ticks
-  if ($at -gt $now.Ticks -or $now.Ticks -ge $until -or ($deep -and $kind -cne 'deep') -or $then - $free -gt 20GB) { return '' }
-  return ('the last full sweep freed {0:N1} MB, so the next hourly one is due {1:HH:mm} UTC unless space drops' -f ($freed / 1MB), [DateTime]::new($until))
 }
 function Set-JanitorBackoff($path, $now, $freed, $free, $deep) {
   if (-not (Test-PlainResumeFile $path)) { Log "sweep rest not recorded: $path is not a plain file"; return }
@@ -1283,12 +1272,6 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
 # the TEMP folders until half, the job folders until the end. A run past its budget starts no new folder, which only keeps things, and says where it stopped; a live run writes that name to
 # janitor_resume.txt so the next run starts there and wraps around, and every folder is reached in turn. A dry run reads
 # the file and never writes it. Folders that take 10 s or more get a "folder time" line.
-function Test-PlainResumeFile($path) {
-  # Missing is fine; anything else than a plain file (a link, a folder) is refused (review of PR 1592).
-  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-  if (-not $item) { return $true }
-  return ($item -is [IO.FileInfo]) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
-}
 function Read-JanitorResume($path) {
   $resume = @{ lane = ''; temp = ''; neon = ''; bench = ''; shots = ''; root = ''; deep = ''; backup = ''; claude = ''; t3 = '' }
   if (-not (Test-PlainResumeFile $path)) { Log "resume file ignored: $path is not a plain file"; return $resume }
@@ -4009,11 +3992,14 @@ try {
       Log "janitor lock in use or unavailable: $($_.Exception.Message), $unscanned"
       exit 0
     }
-    # Issue 4359: only a run that still has its allowance can rest, and resting does not spend it.
+    # Issue 4359: only a run that still has its allowance can rest. When --low-space rests no deeper sweep is due either, so
+    # that settles the hour. An --after-job run only answers for itself: the deep scan can still be due, so it just looks.
     if ($automatic -and $trigger -ne '--nightly' -and (Reserve-AutomaticRun $lock $trigger $now $night -Peek)) {
       $rest = Get-JanitorBackoff $backoffPath $now $freeBefore $deepRun (Get-PcJanitorWatchGate $disk)
       if ($rest) {
+        if ($deepRun) { $null = Reserve-AutomaticRun $lock $trigger $now $night -Resting }
         Log "janitor skipped: $rest, $unscanned"
+        Remove-JanitorLog
         exit 0
       }
     }
