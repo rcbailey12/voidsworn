@@ -48,6 +48,19 @@ const PATHS := {
 	"scatter": '<path d="M3 16h9l13-9M12 16h14M12 16l13 9"/><circle cx="26" cy="6.4" r="2.5" fill="white" stroke="none"/><circle cx="27" cy="16" r="2.5" fill="white" stroke="none"/><circle cx="26" cy="25.6" r="2.5" fill="white" stroke="none"/>',
 	"reload": '<path d="M26 13A10.5 10.5 0 0 0 7 11m0-6v6h6M6 19a10.5 10.5 0 0 0 19 2m0 6v-6h-6"/>',
 	"flank": '<path d="M16 4l4 6v14l-4 4-4-4V10zM9 16H3m3-3-3 3 3 3M23 16h6m-3-3 3 3-3 3"/>',
+	# Issue 4508: the relic marks. relic_flame and relic_crit are apart from the reward card's flame and crit above.
+	"roll_call": '<path d="M7 6v20M13 6v20M19 6v20M25 6v20M3 21 29 11"/>',
+	"shield_break": '<path d="M14 3.5 5 9.5v13l9 5.5M18 3.5l9 6v13l-9 5.5M16 3l-3 8 5 4-4 6 2 8"/>',
+	"restart": '<path d="M10 8a11 11 0 1012 0M16 3v13"/>',
+	"coins": '<path d="M3 10h14v5H3zM6 15h14v5H6zM3 20h14v5H3zM26 4v8m-4-4h8"/>',
+	"war_banner": '<path d="M8 3v26M8 5h18l-5 6 5 6H8"/>',
+	"relic_crit": '<path d="M16 3v5M16 24v5M3 16h5M24 16h5M7 7l4 4M25 7l-4 4M7 25l4-4M25 25l-4-4"/><path d="M16 12l4 4-4 4-4-4z" fill="white" stroke="none"/>',
+	"still_fire": '<path d="M5 26h22M9 26l3-8h8l3 8M16 18V5M12 9l4-4 4 4"/>',
+	"relic_flame": '<path d="M16 3c1 6 8 9 8 16a8 8 0 01-16 0c0-4 3-5 3-9 3 1 4 3 4 5 2-3 2-8 1-12z"/>',
+	"coolant": '<path d="M13 5a10 10 0 106 18M13 10v5l3 2M24 4c3 4 4 6 4 8a4 4 0 01-8 0c0-2 1-4 4-8z"/>',
+	"fleet_slot": '<path d="M4 13h13l5 4-5 4H4zM26 4v8m-4-4h8"/>',
+	"reflect": '<path d="M22 3v26M3 8l15 8M18 16 5 25m0-6v6h6"/>',
+	"cloak": '<path d="M5 16l8-7h10l5 7-5 7H13z" stroke-dasharray="4 3" stroke-linecap="butt"/><path d="M5 27 27 5"/>',   # square caps close the heavy gaps
 }
 # Names that draw another row, some of them mirrored
 const ALIASES := {"turn_left": "turn", "turn_right": "turn", "back": "next", "expand": "collapse"}

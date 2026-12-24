@@ -1,7 +1,8 @@
 extends SceneTree
-## Issue 4479 (Refs 4366): the 41 reward card marks. Every name has a real mark, each one draws at 18, 34 and 48 px in both
-## weights, no two look alike, the heavy weight keeps an 18 px corner mark over the 1.5 px line floor, and a name with no
-## mark is refused by has_glyph() and warned about by glyph().
+## Issues 4479 and 4508 (Refs 4366): the 41 reward card marks and the 12 relic marks. Every name has a real mark, each one
+## draws unclipped at 18, 28, 34 and 48 px in both weights, no two look alike, gaps inside a relic mark stay open, the heavy
+## weight keeps an 18 px corner mark over the 1.5 px line floor, and a name with no mark is refused by has_glyph() and
+## warned about by glyph().
 ## Run: godot --headless --path godot --script res://ui/test/reward_marks_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -11,9 +12,16 @@ const OLD := ["battery", "lance", "torpedo", "flak", "bio", "hull", "shield", "f
 	"wings", "repair", "arc_aft", "arc_fore", "brace", "hull_mark", "shield_mark", "stat_armor", "stat_evasion", "surge"]
 const NEW := ["flame", "bolt", "chain", "blast", "crit", "nova", "formation", "wall", "last_stand", "half_hull", "range",
 	"mark", "storm_eye", "swarm", "pierce", "breach", "scatter", "reload", "flank"]
+const RELIC := ["roll_call", "shield_break", "restart", "coins", "war_banner", "relic_crit", "still_fire", "relic_flame",
+	"coolant", "fleet_slot", "reflect", "cloak"]
+const TOTAL := 53
+# Separate pieces of ink that must stay separate: crit is 8 rays and its solid core, cloak is 5 dashes and the slash.
+const PARTS := {"restart": 2, "coins": 2, "relic_crit": 9, "coolant": 3, "fleet_slot": 2, "cloak": 6}
+# Marks from before issue 4508 whose line already runs off the picture. Fix one and drop it here; never add one.
+const OLD_CLIPPED := ["lance heavy", "wings heavy", "bolt", "bolt heavy", "blast", "blast heavy"]
 const SOLID := ["shield_mark", "swarm"]   # filled shapes with no line to thicken
-const SIZES := [18, 34, 48]
-const MIN_INK := 0.04    # mean alpha: the lightest of the 41 is 0.09, and the one-line "expand" chevron is lighter
+const SIZES := [18, 28, 34, 48]
+const MIN_INK := 0.04    # mean alpha: the lightest of the 53 is 0.09, and the one-line "expand" chevron is lighter
 const MAX_INK := 0.70    # the fullest is 0.51
 const MIN_APART := 0.03  # mean alpha difference at 34 px: the closest real pair is 0.07
 
@@ -75,6 +83,27 @@ static func _apart(a: Image, b: Image) -> float:
 	return total / float(a.get_width() * a.get_height())
 
 
+# How many separate pieces of ink the picture has. Pixels that meet at a corner are one piece.
+static func _parts(img: Image) -> int:
+	var left := {}
+	for y in img.get_height():
+		for x in img.get_width():
+			if img.get_pixel(x, y).a > 0.5:
+				left[Vector2i(x, y)] = true
+	var count := 0
+	while not left.is_empty():
+		count += 1
+		var todo: Array[Vector2i] = [left.keys()[0]]
+		left.erase(todo[0])
+		while not todo.is_empty():
+			var at: Vector2i = todo.pop_back()
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					if left.erase(at + Vector2i(dx, dy)):
+						todo.append(at + Vector2i(dx, dy))
+	return count
+
+
 # "" when the texture draws as a white mark at this size, else what is wrong with it.
 static func _problem(tex: Texture2D, px: int) -> String:
 	if tex == null or tex.get_width() < 48 or tex.get_height() < 48:
@@ -84,12 +113,14 @@ static func _problem(tex: Texture2D, px: int) -> String:
 		return "ink %.3f" % ink
 	# Colour is read before the resize, which blends the edges with clear black.
 	var full := tex.get_image()
+	var clipped := false
 	for y in full.get_height():
 		for x in full.get_width():
 			var c := full.get_pixel(x, y)
 			if c.a > 0.5 and minf(c.r, minf(c.g, c.b)) < 0.9:
 				return "not white"
-	return ""
+			clipped = clipped or c.a > 0.05 and (x == 0 or y == 0 or x == full.get_width() - 1 or y == full.get_height() - 1)
+	return "clipped" if clipped else ""
 
 
 # Mean line thickness on an 18 px mark where one column of the texture crosses only `lines` level lines.
@@ -107,21 +138,21 @@ static func _svg_of(id: String) -> String:
 	return FileAccess.get_file_as_string(drawn) if FileAccess.file_exists(drawn) else 'stroke-width="2"' + str(Icons.PATHS.get(id, ""))
 
 
-static func _texture(color: Color) -> Texture2D:
+static func _texture(color: Color, box := Rect2i(16, 16, 32, 32)) -> Texture2D:
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	img.fill_rect(Rect2i(16, 16, 32, 32), color)
+	img.fill_rect(box, color)
 	return ImageTexture.create_from_image(img)
 
 
 func _run() -> void:
 	var warnings := Warnings.new()
 	OS.add_logger(warnings)
-	var keys := OLD + NEW
+	var keys := OLD + NEW + RELIC
 
 	# 1. Names.
 	var nameless := keys.filter(func(k: String) -> bool: return not Icons.has_glyph(k))
-	check(keys.size() == 41 and nameless.is_empty(), "has_glyph() is true for all 41 marks (missing: %s)" % [nameless])
-	check(NEW.all(func(k: String) -> bool: return Icons.PATHS.has(k)), "The 19 new marks are PATHS rows, not SVG files")
+	check(keys.size() == TOTAL and nameless.is_empty(), "has_glyph() is true for all 53 marks (missing: %s)" % [nameless])
+	check((NEW + RELIC).all(func(k: String) -> bool: return Icons.PATHS.has(k)), "The 19 card and 12 relic marks are PATHS rows, not SVG files")
 	var other := ["turn_left", "turn_right", "back", "expand", "deck_collapse"]
 	for id in ["brace", "focus", "ram", "role", "stance", "evasive", "reload", "surge", "nova", "frenzy", "regrow", "blink", "Fire for effect", "any"]:
 		other.append(Icons.order(id))
@@ -143,9 +174,19 @@ func _run() -> void:
 			for px in SIZES:
 				var why := _problem(Icons.glyph(k, heavy), px)
 				drawn += 1
-				if why != "":
-					bad.append("%s%s at %d: %s" % [k, " heavy" if heavy else "", px, why])
-	check(drawn == 41 * 2 * 3 and bad.is_empty(), "All 41 marks draw white and visible at 18, 34 and 48 px in both weights (%d looks; bad: %s)" % [drawn, bad])
+				var look: String = k + (" heavy" if heavy else "")
+				if why != "" and not (why == "clipped" and look in OLD_CLIPPED):
+					bad.append("%s at %d: %s" % [look, px, why])
+	check(drawn == TOTAL * 2 * 4 and bad.is_empty(), "All 53 marks draw white, visible and unclipped at 18, 28, 34 and 48 px in both weights (%d looks; bad: %s)" % [drawn, bad])
+
+	var merged: Array[String] = []
+	for k in PARTS:
+		for heavy in [false, true]:
+			for px in SIZES:
+				var parts := _parts(_at(Icons.glyph(k, heavy), px))
+				if parts != PARTS[k]:
+					merged.append("%s%s at %d: %d not %d" % [k, " heavy" if heavy else "", px, parts, PARTS[k]])
+	check(merged.is_empty(), "Gaps inside the relic marks stay open at every size and weight (bad: %s)" % [merged])
 
 	# 3. The heavy weight.
 	var weak: Array[String] = []
@@ -171,14 +212,16 @@ func _run() -> void:
 
 	# 4. No two alike.
 	var at34: Array[Image] = []
+	var corner: Array[Image] = []
 	for k in keys:
 		at34.append(_at(Icons.glyph(k), 34))
+		corner.append(_at(Icons.glyph(k, true), 18))
 	var twins: Array[String] = []
 	for i in keys.size():
 		for j in range(i + 1, keys.size()):
-			if _apart(at34[i], at34[j]) < MIN_APART:
+			if minf(_apart(at34[i], at34[j]), _apart(corner[i], corner[j])) < MIN_APART:
 				twins.append("%s and %s" % [keys[i], keys[j]])
-	check(twins.is_empty(), "No two of the 41 marks look alike at 34 px (alike: %s)" % [twins])
+	check(twins.is_empty(), "No two of the 53 marks look alike at 34 px or as heavy 18 px corner marks (alike: %s)" % [twins])
 
 	# 5. Names with no mark. glyph() keeps its blank texture: h5_h6b_hud_check.gd relies on it.
 	for id in ["nope", "flames", ""]:
@@ -191,8 +234,8 @@ func _run() -> void:
 	# 6. The tests above can fail.
 	var clear := _texture(Color(1, 1, 1, 0))
 	check(_problem(clear, 34) != "" and _problem(null, 34) != "" and _problem(_texture(Color.RED), 34) == "not white"
-		and _problem(_texture(Color.WHITE), 34) == "" and _apart(at34[0], at34[0].duplicate()) < MIN_APART,
-		"Planted faults are caught: an empty texture, no texture, a coloured mark and a repeated mark")
+		and _problem(_texture(Color.WHITE), 34) == "" and _problem(_texture(Color.WHITE, Rect2i(0, 16, 40, 32)), 34) == "clipped" and _apart(at34[0], at34[0].duplicate()) < MIN_APART,
+		"Planted faults are caught: an empty texture, no texture, a coloured mark, a clipped mark and a repeated mark")
 
 	OS.remove_logger(warnings)
 	Icons.clear_static()
