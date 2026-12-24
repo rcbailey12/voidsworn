@@ -45,7 +45,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
 - Tool preflight lookup (issue 1352): `ffmpeg` is `FFMPEG`, `FFMPEG_EXE`, `voidsworn_test\ffmpeg\bin`, PATH, WinGet, then `imageio_ffmpeg` asked from each candidate Python, then `site-packages\imageio_ffmpeg\binaries`; `pil` is `PIL_PYTHON`, ComfyUI's Python, `py -0p` (newest first), then `python` on PATH, skipping the WindowsApps stub; each probe has one 20 s deadline covering its exit and its output pipes (a probe that misses it has its process tree stopped and the next candidate is tried), `preflight.txt` names the source that won, and `tools.cmd` keeps non-ASCII paths intact (UTF-8 between two `chcp` lines, only when a path needs it).
 - `checkout <name> <sha>`: a fresh checkout of that exact commit inside the attempt folder, from the shared
   `repo-mirror.git`; HEAD must equal the pin. With `OJ_SLOTS=1` (issue 1659, Ryan Nov 22; the template sets it to 1 since the Windows slot proofs passed, Board Nov 23; a bat sets 0 to opt out) it
-  resets a warm slot instead: `voidsworn_test\slots\slot_gpu_1` through `slot_gpu_4` (`OJ_SLOT_KIND=gpu`) or `slot_cpu` (`cpu`),
+  resets a warm slot instead: `voidsworn_test\slots\slot_gpu_1` through `slot_gpu_6` (`OJ_SLOT_KIND=gpu`, listed in `tools/pc/facts.json`) or `slot_cpu` (`cpu`),
   each one reused `clone --local` of the mirror. The first checkout takes a free slot (waits up to `OJ_SLOT_WAIT_MINUTES`,
   360) and a hidden holder keeps its lease until the tail lets it go or the job's cmd ends. Every later checkout of the job
   proves its holder still runs, owner.txt names its token and the lease is locked, or fails without touching the slot.
@@ -150,9 +150,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   the queue slot accordingly).
 - Status lines show checkout, ships copy and relay with `gpu=none`. The watchdog reports the actual GPU mode and
   whether a booking was released for each command. Successful Godot imports report `reimported=N` from the editor
-  scan, and a same-pin reuse reports zero. Sky 2662 verifies both pins first, uses one slot for a shared asset tree,
-  and releases it before taking a different slot when asset inputs differ. Run the updated sky bat with the new
-  slot tools and a #2662 candidate pin, which supplies the capture and sheet scripts. Its two world bake caches are private.
+  scan, and a same-pin reuse reports zero.
 - `tail`: hashes Ryan's options again (a change fails the job), then `job_wrap end`: `done PASS` or `done FAILED`,
   then `all done`, and exit 0 only on PASS. Then the checkout step (`opus_job_head.ps1 dropcheckouts <attempt>`) runs
   for this attempt only (earlier attempts go through their own waiter or the janitor; review of PR 1644). An attempt's pinned checkouts (rebuildable from their pins, up to
@@ -243,16 +241,14 @@ Ryan double-clicks `janitor_task.bat` once from the current `tools_live\<version
 (read `tools_live\current.txt` for the version). It installs or updates the **Voidsworn Janitor** task for his signed-in
 Windows account with limited privileges. Windows starts `janitor.bat --nightly` at 3:30 AM Central each day, using the
 tools version current at launch. The task can wake the PC and retries every 15 minutes for two hours if a pause or another
-cleanup delays it. A GPU solo claim also defers the nightly run without spending the date. Shared GPU claims allow the
-nightly run. Leave the Windows account signed in overnight so the task can use its Git credentials. The nightly date
+cleanup delays it. GPU claims never defer it (issue 3192): a live solo claim only drops it to idle CPU priority and leaves
+the Git upkeep, manifest drift check and relay trims for the next night.
+Leave the Windows account signed in overnight so the task can use its Git credentials. The nightly date
 and lock prevent a second cleanup that night. `janitor_task.bat --dry-run` previews the task and prints the exact action
 Windows will run.
 
-The current GPU watcher checks for the scheduled task once at startup and never runs nightly cleanup itself. For the
-issue 2777 rollout, the Board stages the current `watcher.bat` and `watcher_b.bat` in the PC root and checks Startup points
-to `watcher.bat`. With both queues idle, Ryan closes the old `watcher_1120.bat` and any old Queue B window, runs
-`janitor_task.bat` from current `tools_live`, and starts the new root `watcher.bat`. Do not reuse `SWAP_WATCHER_1120.bat`.
-For the live check, compare the janitor's start and exit lines with a GPU job start in `queue/logs` between them.
+The GPU watcher checks for the scheduled task once at startup and never runs nightly cleanup itself. For a live check,
+compare the janitor's start and exit lines with a GPU job start in `queue/logs` between them.
 `janitor.bat` and `janitor.bat --dry-run` preview cleanup. A manual live run needs `janitor.bat --live`.
 
 ### Git cache upkeep (issue 2181)
@@ -278,12 +274,6 @@ its own origin. A mirror-only tip is useful to inspect in a dry run, not authori
 to remove a result. For an approved result folder with top-level media, the Board
 can use `relay_push.bat <job> <result folder> results` to relay it to the private
 repo. A missing file or unproved change keeps the local copy.
-
-For CI, apply PR 2196's workflow patch first, then
-`contrib/codex/issue-2181/w11-after-2196.patch`. Standing checks use the lane
-sparse inputs and read omitted tracked paths through the index. A16 retains
-`.github/actions`, `tools` and `godot` so both fresh and stale fixture paths can
-run. Re-run Standing checks and A16 on GitHub after the Board applies both patches.
 
 The Board can run `prune_relay_branches.ps1 audit` to list every legacy relay head
 and its proof against the live private relay. `audit-cached` is read-only and does
@@ -428,7 +418,9 @@ set `OJ_SLOTS=0` or `OJ_SHARED_WORLD=0` and give the corresponding `OJ_COLD_SLOT
 `OJ_COLD_WORLD_REASON`. A fresh checkout also uses a private world cache. Replace older capture bats under a
 new name rather than editing a queued bat.
 
-The capture template shares files of at least 1 MiB through a read-only NTFS pool under `slots`.
+The capture template shares files of at least 1 MiB through two read-only NTFS pools: `slots\shared_payloads` for tracked
+files and ships, and `slots\shared_godot` for finished Godot imports, which also seeds cold exports (issues 3398, 4359).
+Never edit a file in either pool. The janitor alone removes stale entries.
 Identical tracked files, generated ships and completed imports use the same backing file across slots.
 An exact pin can seed a cold checkout before Git writes its files. Built ship files already in the pool are
 linked before the copy, with their original timestamps. A matching pin, fleet and Godot executable can seed
@@ -437,19 +429,12 @@ Git and atomic Godot saves replace a changed file only in the writing slot. A jo
 sets `OJ_LEAN_SLOT=0` and gives `OJ_PRIVATE_SLOT_REASON` so the head makes its protected paths private first.
 A new pin or fleet can still need temporary space during checkout or import. Keep the full disk guard.
 
-For sky #2662, stage `capture_sky_2662.bat`, `timing_sky_2662.bat` and `sky_2662_files.py` in the same job folder.
-Queue the capture wrapper as staged. The before bundle in `shots/before-cache` carries its exact before commit and picture
-provenance. A matching bundle skips the before checkout, import and captures. Keep the capture attempt until timing is done.
-After capture PASS, put a new staged wrapper at the back of the GPU queue. Have it call `timing_sky_2662.bat` with the
-`out_...` folder name printed in the capture handoff. The timing job reuses the after pin in a warm slot, books solo for
-the two preview resolutions and the #207 scene gate, then releases the slot. It checks that the fleet still matches the
-capture and runs the pinned sheet builder with the new timing receipts. Only after the combined gates pass does it copy
-the sheets and sidecars to `shots/run-RUN-AFTER_SHA`. Pass the same `SKY_REVIEW_ROOT` to both wrappers if overriding it.
-
 Defaults are 1 GiB RAM and 4 GiB VRAM per job (18 GiB RAM for a Trellis label, which took 12.3 GB on Dec 2 and 17.5 GB on Dec 3). For direct `tmo.bat` calls set
 `PC_GPU_RAM_GB` or `PC_GPU_VRAM_GB` to declare a different need. Without an explicit VRAM declaration, the legacy
 `PC_GPU_WEIGHT` multiplies the 4 GiB default (Blender defaults to 2). It does not use up multiple job places.
-On rollout, drain the current GPU jobs, refresh tools_live, then restart the PC root watcher from the new copy.
+Jobs run the installed, hash-checked tools in `tools_live\<version>\pc`, never a checkout's copy. `tools_live\current.txt`
+names the active version. After a tools change merges, refresh it with
+`lane_tools_refresh.ps1 -Build tools_live -NoRotate`. A running job keeps the version it started on.
 
 The pilot, weapon and death bake launchers log a CPU-only Mantaflow sim and then a separate Cycles render. The render
 takes the GPU claim and reads the cache in that attempt's scratch directory. A missing or changed cache stops the render.
@@ -463,32 +448,11 @@ commands for when they are needed. The post-job smoke step below is separate.
 stopped, then tries once more under the same run and claim, in a fresh probe directory. Both attempts go into
 `preflight_log.txt`. A second timeout or any other probe failure stops before the agent starts.
 
-**Proposed CI handoff for issue 2755.** Current CI still follows the normal path (RULEBOOK 2.10). The following
-changes to `.github/workflows/checks.yml` require workflow write access and are pending.
-
-1. Keep the existing pinned-main, conflict, exact-open-PR-head and saved-results checks. In `changes`, classify the
-   union of the branch-side and pinned merged-tree changed paths with `node tools/ci/tier_floor.js <paths-file> [issue-body-file]`.
-   Pass the NUL-delimited paths from both `--name-only --no-renames -z` diffs. After verifying the exact PR head,
-   take the issue number from a recognized job branch as in `auto_pr.yml` and fetch the issue body by REST into a
-   file with `gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq '.body // ""'`. Do not read the tier from the PR description.
-   No issue number means use the classifier's normal default. On an issue lookup failure or an empty comparison,
-   run the heavy plan.
-2. Export the classifier's `tier` as a `changes` output and print it in the run summary. Treat main and the existing
-   full-run fallbacks (manual without a base, non-main base or failed comparison) as heavy. Replace the docs-only
-   routing with the tier routing below. Retain `select_checks.js` for normal.
-
-   | Tier | Standing checks | Godot checks |
-   | --- | --- | --- |
-   | light | Keep the merge, fleet-page and changed-text format checks. Skip Python setup and the standing suite. | Set `godot=false`, `rules=false`. For a changed path under `godot/`, run the existing setup and headless import actions once in a separate `light-import` job. Skip all five game shards, the A16 fixture and both rules jobs. |
-   | normal | Use the existing `select_checks.js` skip rows. | Set `godot=true` and use its `rules` result. Keep the current normal jobs until issue 2756 changes the shard selection. |
-   | heavy | Set `skip_rows=` so all standing checks run. | Set `godot=true`, `rules=true` so all five shards, the fixture and both rules jobs run. |
-
-3. Export `import=true` only for the light plan with a changed Godot path and `import=false` everywhere else. Pin
-   `light-import` to the same merged tree as the standing job and add it to `All checks` needs. Validate the tier
-   and its matching Godot, rules and import outputs. Require import success when planned and allow only the skips
-   named by that plan. Keep the exact-head and pinned-main checks. Run `tier_floor.js --self-test` in `changes`
-   and update the workflow trust fixtures to cover all three tiers, including a failed issue lookup and an
-   import failure.
+**What CI runs (R597, issues 4427 and 4430).** Pull requests and main pushes run the checks their diff needs, chosen by
+`tools/ci/plan.js` and `tools/ci/select_checks.js`. `main_checks.yml` runs every check once a night at 09:00 UTC (3 AM CST)
+and on a manual dispatch. Hosted Linux skips the long Windows harness suites listed in `LINUX_CI_WINDOWS_HARNESS_SKIPS`
+(`contrib/opus/tools/run_all_checks.js`) and keeps the fast PC smoke rows. A green hosted run, nightly included, is
+therefore no proof of those suites: run the ones a `tools/pc/` change touches on Windows before pushing.
 
 | Lane | Tools folder | Board folder | Git mirror | Work |
 |---|---|---|---|---|
@@ -505,7 +469,7 @@ changes to `.github/workflows/checks.yml` require workflow write access and are 
 | K | `build_l` | `board_k` | `repo-mirror-k.git` | Code only |
 | L | `build_m` | `board_l` | `repo-mirror-l.git` | Code only |
 
-After issue 2389 merges, double-click `tools\pc\lane_setup_g_to_j.bat` from the updated checkout.
+To set up lanes G to J, double-click `tools\pc\lane_setup_g_to_j.bat` from an updated checkout.
 It needs at least 150 GB free on C:, reports free RAM, and seeds the new
 mirrors and sparse checkouts from the local `repo-mirror.git`. It keeps
 existing lane folders, mirrors and checkouts in place. Refresh `tools_live`
@@ -654,8 +618,8 @@ from GitHub (`Read-OriginRelayRefs -Second`) plus a blobless `voidsworn_test\rel
 write to it) so branches older than 14 days are still found after a local `relay2-mirror.git` trim, logging `relay
 retention <mode>: N pc-out branches on voidsworn-relay-2, M would go, kept: ...` plus one `would delete` line per branch
 (rules in the header of `tools/pc/janitor_relay2_retention.ps1`). To keep a branch Ryan still has to see, add it to
-`voidsworn_test\relay2_keep.txt`. It only previews until the Board writes `voidsworn_test\relay2_prune_on.txt` after
-Ryan's own yes; then each delete is a push with a lease on the planned commit, and the keep file, queues, issue state and
+`voidsworn_test\relay2_keep.txt`. It deletes only while `voidsworn_test\relay2_prune_on.txt` exists (on since Dec 7 2026
+with Ryan's yes; remove the file to go back to previews). Each delete is a push with a lease on the planned commit, and the keep file, queues, issue state and
 open pull requests are read again just before it (Artoo on PR 3196). Before each GitHub delete, the PC saves a named
 recovery copy at `refs/relay2-deleted/<name>` in `relay2-mirror.git` (fetching the full commit back from GitHub first if a
 local trim already dropped it). An existing recovery ref is never moved to
@@ -747,17 +711,17 @@ never on PR reviews (R541).
 
 Post each verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "CODE PASS"
 no-ryan-signoff NOTES_FILE` (R537). The Board and Codex use the same command with `board` or `codex` in place of
-`neon`. Under the two-model cross-review (RULEBOOK 2.10), the Board verifies for itself that both non-author
-`CODE PASS` verdicts (and a visual `PASS` from Neon when visual work is in scope) are in on the current head before
-it authorises `MERGE` or `APPROVE`; a review delivered to the Board through T3 or chat counts toward that
-prerequisite without needing to be reposted on the PR. Use the full SHA you reviewed and a UTF-8 file in TEMP with
-the one-line summary and any findings. The helper adds the verdict line.
+`neon`. Tier 0 needs one non-author reviewer and tiers 1 and 2 need two (RULEBOOK 2.10). Before the Board authorises
+`MERGE` or `APPROVE` it verifies for itself that they passed the current head, with a visual `PASS` from Neon when visual
+work is in scope. A review delivered through T3 or chat counts without a repost. Use the full SHA you reviewed and a UTF-8
+file in TEMP with the one-line summary and any findings. The helper adds the verdict line. The notes may end with the
+optional `vs-verdict` tag in 2.10.
 
 Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts
 only a comment for those PRs and for `FIX FIRST`, `PASS` and `CODE PASS`. Only `MERGE` or `APPROVE` posts a real
 GitHub approval and requests squash auto-merge at the reviewed SHA (RULEBOOK 2.2). The helper itself enforces Ryan
-holds and Board vetoes on the verdict it is given; the two-review prerequisite is the Board's own check before
-typing `MERGE` or `APPROVE`. GitHub waits for required checks. The Board can turn off auto-merge or request changes
+holds, Board vetoes and the round 4 Chair gate (R597): after a round 4 `FIX FIRST` it refuses a merge until a comment
+starting `Board Chair: ` rules. The reviewer count is the Board's own check before typing `MERGE` or `APPROVE`. GitHub waits for required checks. The Board can turn off auto-merge or request changes
 to hold a PR. Do not rerun the same verdict to re-enable a hold.
 
 The janitor can preview and remove eligible finished Neon worktrees while T3 Code is open once idle 3 hours (live attachment cleanup still requires T3 Code closed).
@@ -820,7 +784,29 @@ From a lane checkout, run `tools\pc\codex_issue.bat checks "<existing output fol
 parity on demand. The Board still reads hosted **All checks** before a merge or GPU run. On branch pushes, hosted
 standing checks use the input paths each bookkeeping lint declares. Seat facts reads the shared PC facts and live guides,
 including plans. Retired names reads live guides. Memory and doc checks run on every push because their links can name any
-tracked file. Main pushes still run every row.
+tracked file. Main pushes run what their diff needs, and the nightly sweep runs every row.
+
+Before checkout, a runner refuses a closed or running job and a delivery branch or open PR from another seat prefix. Only
+Codex needs an `Effort` line. The runner keeps one status comment per job branch and edits it in place. It merges a non-main
+`Base` before the agent starts, and a clash there stops the run with the checkout kept. A clash with main or a saved
+`-partial` starts the agent with the merge in progress. The agent resolves and commits that first. When only the two rules
+table files clash on different entries, the runner merges and reseals them itself (issue 2380). A missing push receipt or
+failed transfer never skips the checkout safety checks (issues 2786, 2805).
+
+GPU admission waits: Direct GPU admission defaults to 300 seconds. It defaults to 1500 seconds in the agent runners and
+3600 seconds in the shared ship runner.
+
+### Helper clones, pauses and the overnight export
+
+- **Helper clones (issue 1180).** `tools\pc\helper_clone.bat <job folder> <branch> [ships] [job steps]` clones the shared
+  mirror locally and reuses that clone without resetting local work. Run the job steps through it so its lease covers them.
+  It stops if copying ships would overwrite local work. After the Board relays a PASS,
+  `helper_clone.bat <job folder> release` removes only unchanged ship copies and the import cache.
+- **Pauses (R272, R309).** `pause_all.bat` writes `pc_pause.txt` with each job as done, checkpoint verified or unresolved.
+  Any unresolved job gives `NOT safe to restart: <jobs>`.
+- **Overnight export (issue 1663).** `tools/pc/overnight_export.ps1` queues one export a night between 1 and 5 AM Central,
+  only with `gpu_go.txt` clear, 75 GB free on C:, an idle PC and a changed `godot/` on main. It refuses to replace
+  `build\export` while the game is running.
 
 Change PC defaults in `tools/pc/facts.json`, then update the live text that states them. Existing PC disk settings can
 still override the defaults. The runner and installed tools use the facts file shipped beside them.
