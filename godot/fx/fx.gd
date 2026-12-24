@@ -763,7 +763,7 @@ const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_pro
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",
 	"death_links", "shield_surface_followers", "combat_attached_followers", "core_attached_pics",
-	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "round_tracks", "pilot_spare_scrap", "wing_list"]   # plate materials hold the last battle's hull textures
+	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "round_tracks", "pilot_spare_scrap", "wing_list", "lethal_precuts"]   # plate materials hold the last battle's hull textures
 
 
 func register_scrap_task(tid: int, work: RefCounted) -> void:

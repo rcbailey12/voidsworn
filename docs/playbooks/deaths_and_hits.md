@@ -644,14 +644,15 @@ a light gun, and a lance-sized burn would outrank the macro.
 A lance kill on a big hull (cruiser class and up, not Chorus) re-cuts the hull along the beam's line. The re-cut starts
 as the killing shot is fired where the battle can tell, else on the death frame. It follows the shot that kills, from its
 own muzzle to its hit, and the bite opens on the side that shot hits. A later recut keeps that line, even when a section
-blows out elsewhere before the death. The break nearest the beam lies on the
+blows out elsewhere before the death. A cut belongs to the beam it was torn along: when another beam kills, the hull is
+cut again, and when something other than a lance kills, it breaks on its ordinary cut. The break nearest the beam lies on the
 beam's point, square-ish to the beam (within 34 degrees), with a small kink (at most 0.22), torn teeth 0.020 of the
 length deep and the full bite (issue 4382; it was a clean cut with a smaller bite). On a two-piece hull the cut is kept
 between 0.3 and 0.7 of the length so neither half is a sliver; with no recent hit on record it falls 0.12 of the length
 off the middle (an even split reads as sliced). A small hull with a real inside is re-cut the same way; other small
 hulls and the Chorus keep their own cuts. Lifting either limit is a look call, not a rule.
 Where a big metal hull breaks on an added plain joint, that joint takes the beam's line, kink and teeth. Beside a machine
-it turns and kinks only as far as clears the machine's box with every tooth at its longest.
+every added joint, whatever the kill, turns and kinks only as far as clears the machine's box with every tooth at its longest.
 On an authored joint the break stays on the joint (RULEBOOK 5.17): the beam picks the authored joint nearest it (with
 the strained death's one crack, that joint instead of the one nearest the core), the tear there follows the seam's own
 plane and path with teeth 0.016 of the length deep, and the pieces keep the joints' sizes (issue 1385). Only a big metal

@@ -946,8 +946,8 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 	h_lc.free()
 
 	# Issue 4382: a foreseen lance kill that never comes gives the frigate its finished cut back, with no new worker. One that
-	# does come still never breaks on that cut.
-	for comes: bool in [false, true]:
+	# does come still never breaks on that cut. A blast that comes instead does, as if no lance had been foreseen.
+	for fate: String in ["lives", "lance", "blast"]:
 		var h_exp := ROOT.hold(world, _build_frigate_slab_scene("mer_h7_exp", 0.00631), -1.0, 1.0)
 		h_exp.position = Vector3(0.0, 0.0, 30.0)
 		fx.add_ship("T_exp", h_exp, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
@@ -957,7 +957,11 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 		fx.prestart_lethal_cut("T_exp", "cut", s_exp.hull.c + Vector3(0.0, 0.0, 1.0), Vector3(0.0, 0.0, -1.0))
 		var foreseen: Dictionary = s_exp.get_meta("cut_job", {})
 		_check(own.get("built", false) and foreseen.get("lance_cut", false) and not is_same(foreseen, own), "setup: the shot starts the frigate's own lance cut")
-		if comes:
+		if fate == "blast":
+			fx.death("T_exp", "blast")
+			_check(is_same(s_exp.get_meta("cut_job", {}), own) and own.get("built", false) and not s_exp.has_meta("cut_task") and not s_exp.has_meta("lance_line"),
+				"a Meridian Frigate a blast kills instead breaks on its own finished cut")
+		elif fate == "lance":
 			fx.death("T_exp", "cut")
 			var kept: Array = s_exp.get_meta_list().filter(func(key: StringName) -> bool: return is_same(s_exp.get_meta(key, null), own))
 			_check(is_same(s_exp.get_meta("cut_job", {}), foreseen) and kept.is_empty(), "a Meridian Frigate killed by that lance keeps no blast cut to break on (%s)" % str(kept))

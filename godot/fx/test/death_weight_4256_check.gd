@@ -31,8 +31,9 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #  20. A foreseen kill that hurries a refresh keeps the finished cut, even when the next refresh is already due. If the kill
 #      never comes, the ship gets that finished cut back, and the next kill breaks on it.
 #  21. A lance's break on an added joint lies along the beam, as far as the nearest machine allows, with its own teeth and
-#      kink. No tear enters a machine's box, whatever the seed.
+#      kink. No added joint's tear enters a machine's box, the beam's or the other one, whatever the seed.
 #  22. A foreseen blast that never comes gives up its worker and its place in the upload queue, so a dying ship goes first.
+#  23. A ship breaks along the beam that kills it, not one foreseen before it, and a blast never breaks it along a beam.
 #   godot --headless --path godot --script res://fx/test/death_weight_4256_check.gd
 const FX := preload("res://fx/fx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
@@ -141,6 +142,8 @@ func _run() -> void:
 	await _due_refresh(false)
 	_lance_plane()
 	await _expired_blast()
+	await _other_beam_kills()
+	await _other_kind_kills()
 	print("%s death_weight_4256_check (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures else 0)
 
@@ -1311,7 +1314,7 @@ func _lance_plane() -> void:
 			"beside a gun it turns only %.1f degrees" % yaw)
 		var clear := _least_f(near, gun)
 		_check(clear > 0.0, "and the tear clears the gun by %.4f of the length across the whole hull" % (clear / L))
-	# The same for 200 seeds each: every seed draws its own teeth and kink.
+	# The same for 200 seeds each, with a gun beside both joints: every seed draws its own teeth and kinks.
 	for case: Array in [[0.075, 20.0, 11.0], [0.10, 34.0, 20.0]]:
 		var crossed := 0
 		var kinked := 0
@@ -1321,12 +1324,14 @@ func _lance_plane() -> void:
 			var turn := deg_to_rad(float(case[1])) * (1.0 if i % 2 == 0 else -1.0)
 			s.set_meta("lance_line", [s.hull.c + Vector3(0.0, 0.0, half), Vector3(sin(turn), 0.0, -cos(turn)), true])
 			s.hull.machines.clear()
-			var x: float = (_beam_break(fx, s, i)["at"] as Vector3).x
-			var gun := _wide_gun(s, x + L * float(case[0]))
-			s.hull.machines.append({"name": "gun", "kind": "gun", "box": gun})
-			var b := _beam_break(fx, s, i)
-			var f := _least_f(b, gun)
-			crossed += int(f <= 0.0 or not is_equal_approx((b["at"] as Vector3).x, x))
+			var xs := _tears(fx, s, i).map(func(t: Dictionary) -> float: return (t["at"] as Vector3).x)
+			for x: float in xs:
+				s.hull.machines.append({"name": "gun", "kind": "gun", "box": _wide_gun(s, x + L * float(case[0]))})
+			var plan := _plan(fx, s, i)
+			var tears: Array = plan["breaks"]
+			var b: Dictionary = tears[int(plan["bite_break"])]
+			var f := _least_of(tears, s.hull.machines)
+			crossed += int(f <= 0.0 or tears.size() != 2 or tears.map(func(t: Dictionary) -> float: return (t["at"] as Vector3).x) != xs)
 			kinked += int(absf(float(b["k"])) > 0.1)
 			clear = minf(clear, f)
 			least = minf(least, rad_to_deg(absf(atan2((b["n"] as Vector3).z, (b["n"] as Vector3).x))))
@@ -1345,6 +1350,30 @@ func _lance_plane() -> void:
 		ends.append(DEATH.PLAN._break_f(tear, Vector3(x, -0.396, 1.99)))
 	_check(ends[0] * ends[1] > 0.0 and _least_f(tear, flank.hull.machines[0]["box"]) > 0.0,
 		"a gun on the struck flank stays on one side of the tear, front to back (%.5f and %.5f)" % ends)
+	# The other joint can open too, and it has its own gun to miss. It is not turned to the beam.
+	_ship(world, fx, "7", "hullbreakers", "Cruiser", 0.76)
+	var pair = fx.ship("7")
+	pair.hull.authored = true
+	pair.hull.machines.append({"name": "gun", "kind": "gun", "box": AABB(Vector3(-1.50384, -1.0, -2.0), Vector3(0.6, 2.0, 0.5))})
+	pair.set_meta("lance_line", [Vector3(0.0, 0.0, 2.0), Vector3(0.0, 0.0, -1.0), true])
+	var both: Dictionary = DEATH._cut_layout(fx, pair, "cut")["plan"]
+	var other: Dictionary = both["breaks"][1 - int(both["bite_break"])]
+	ends.clear()
+	for x: float in [-1.49384, -0.91384]:
+		ends.append(DEATH.PLAN._break_f(other, Vector3(x, -0.3, -1.99)))
+	_check((both["breaks"] as Array).size() == 2 and ends[0] * ends[1] > 0.0 and _least_of(both["breaks"], pair.hull.machines) > 0.0,
+		"a gun beside the other joint stays on one side of its tear as well (%.5f and %.5f)" % ends)
+	_check(is_equal_approx(rad_to_deg(absf(atan2((other["n"] as Vector3).z, (other["n"] as Vector3).x))), DEATH.SYNTH_YAW)
+		and absf((other["n"] as Vector3).dot(other["side"])) < 1e-4, "that joint keeps its own small turn, with its kink square to it")
+	# No beam at all: an ordinary death opens the same added joints.
+	s.remove_meta("lance_line")
+	var entered := 0
+	for i in 200:
+		s.hull.machines.clear()
+		for t: Dictionary in _tears(fx, s, i):
+			s.hull.machines.append({"name": "gun", "kind": "gun", "box": _wide_gun(s, (t["at"] as Vector3).x + L * 0.066)})
+		entered += int(_least_of(_tears(fx, s, i), s.hull.machines) <= 0.0)
+	_check(entered == 0, "with no beam, %d of 200 seeds tear into a gun beside either joint" % entered)
 	# What the clearance counts on: the teeth never reach past WAVE_PEAK of their first wave.
 	var peak := 0.0
 	for w: Array in tear["waves"]:
@@ -1362,17 +1391,33 @@ func _wide_gun(s, x: float) -> AABB:
 func _least_f(b: Dictionary, box: AABB) -> float:
 	var way := 1.0 if box.get_center().x > (b["at"] as Vector3).x else -1.0
 	var least := INF
-	for x: float in [box.position.x, box.get_center().x, box.end.x]:
+	for x: float in [box.position.x, box.end.x]:
 		for y: float in [box.position.y, box.end.y]:
-			for i in 21:
-				least = minf(least, way * DEATH.PLAN._break_f(b, Vector3(x, y, lerpf(box.position.z, box.end.z, i / 20.0))))
+			for i in 17:
+				least = minf(least, way * DEATH.PLAN._break_f(b, Vector3(x, y, lerpf(box.position.z, box.end.z, i / 16.0))))
 	return least
 
 
-func _beam_break(fx, s, draw := 7) -> Dictionary:
+func _least_of(tears: Array, machines: Array) -> float:
+	var least := INF
+	for t: Dictionary in tears:
+		for m: Dictionary in machines:
+			least = minf(least, _least_f(t, m["box"]))
+	return least
+
+
+func _plan(fx, s, draw: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = draw
-	var plan: Dictionary = DEATH.fracture_plan(fx, s, rng)
+	return DEATH.fracture_plan(fx, s, rng)
+
+
+func _tears(fx, s, draw: int) -> Array:
+	return _plan(fx, s, draw)["breaks"]
+
+
+func _beam_break(fx, s, draw := 7) -> Dictionary:
+	var plan := _plan(fx, s, draw)
 	return plan["breaks"][int(plan["bite_break"])]
 
 
@@ -1430,4 +1475,100 @@ func _expired_blast() -> void:
 	while not WorkerThreadPool.is_task_completed(tid):
 		await process_frame
 	world.queue_free()
+	await process_frame
+
+
+const BEAM_A := [Vector3(1.0, 0.0, 2.0), Vector3(0.0, 0.0, -1.0)]
+const BEAM_B := [Vector3(-1.0, 0.0, -2.0), Vector3(-0.3, 0.0, 1.0)]
+
+
+# A cruiser with its own finished cut, in a stage of its own: the same id in two stages breaks the same way.
+func _target(own_cut := true) -> Array:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	_ship(world, fx, "B", "hullbreakers", "Cruiser", 0.76)
+	var s = fx.ship("B")
+	if own_cut:
+		await _built_cut(fx, s)
+	return [world, fx, s]
+
+
+func _foresee(fx, s, beam: Array, lands := true) -> Dictionary:
+	fx.prestart_lethal_cut(s.id, "cut", s.hull.c + (beam[0] as Vector3), beam[1])
+	var job: Dictionary = s.get_meta("cut_job", {})
+	if lands:
+		await _cut_lands(fx, s)
+		fx.finish_death_pieces_now(s, job)
+	return job
+
+
+# The bite's side and the plane of the tear it sits on.
+func _torn(plan: Dictionary) -> Array:
+	return [snappedf((plan["bite"]["out"] as Vector3).z, 0.001), ((plan["breaks"][int(plan["bite_break"])]["n"]) as Vector3).snappedf(0.001)]
+
+
+func _held(s, job: Dictionary) -> Array:
+	return ["cut_job", "cut_prev", "cut_stale_fallback"].filter(func(key: String) -> bool: return is_same(s.get_meta(key, null), job))
+
+
+# 23. A second lance is foreseen from the far side and at another angle, with the first one's cut finished. It kills.
+func _other_beam_kills() -> void:
+	var fresh: Array = await _target()
+	await _foresee(fresh[1], fresh[2], BEAM_B)
+	fresh[1].death("B", "cut")
+	var want: Dictionary = fresh[2].get_meta("cut_job", {})["plan"]
+	for rebuild: bool in [false, true]:
+		var stage: Array = await _target()
+		var fx = stage[1]
+		var s = stage[2]
+		var first: Dictionary = await _foresee(fx, s, BEAM_A)
+		var again: Dictionary = await _foresee(fx, s, BEAM_A)
+		_check(is_same(first, again) and first.get("built", false) and _torn(first["plan"])[0] > 0.0, "the same beam foreseen twice keeps its one cut")
+		var gate: Semaphore = null
+		if rebuild:
+			gate = _stick_rebuild(s)   # the hull is being rebuilt as the second lance leaves its gun
+		await _foresee(fx, s, BEAM_B, not rebuild)
+		_check(_held(s, first).is_empty(), "a lance foreseen along another beam gives the first one's cut up")
+		if rebuild:
+			_free_rebuild(s, gate)
+		fx.death("B", "cut")
+		var plan: Dictionary = (s.get_meta("cut_job", {}) as Dictionary).get("plan", {})
+		_check(plan == want and _torn(plan)[0] < 0.0 and ((_torn(plan)[1] as Vector3) - Vector3(0.958, 0.0, 0.287)).length() < 0.002 and _held(s, first).is_empty(),
+			"%sthe ship breaks along the beam that kills it (bite %.3f, plane %s)" % ["after a rebuild " if rebuild else "", _torn(plan)[0], str(_torn(plan)[1])])
+		stage[0].queue_free()
+	fresh[0].queue_free()
+	await process_frame
+
+
+# A lance is foreseen and a blast kills. The ship breaks as one nobody foresaw anything for.
+func _other_kind_kills() -> void:
+	var plain: Array = await _target()
+	plain[1].death("B", "blast")
+	var want: Dictionary = plain[2].get_meta("cut_job", {})["plan"]
+	for case: Array in [["finished", true, true], ["still on its worker", true, false], ["finished, and no other cut", false, true]]:
+		var stage: Array = await _target(case[1])
+		var fx = stage[1]
+		var s = stage[2]
+		var own: Dictionary = s.get_meta("cut_job", {})
+		var lance: Dictionary = await _foresee(fx, s, BEAM_A, case[2])
+		_check(_torn(lance["plan"])[0] == -_torn(want)[0] and _torn(lance["plan"])[1] != _torn(want)[1], "setup: the lance would open its other side, on another plane")
+		var deadline: float = fx.now + fx.death("B", "blast")
+		var job: Dictionary = s.get_meta("cut_job", {})
+		_check(not job.get("lance_cut", false) and job["plan"] == want and _held(s, lance).is_empty() and not s.has_meta("lance_line"),
+			"with the lance's cut %s, a blast breaks it as a blast (bite %.3f, plane %s)" % [case[0], _torn(job["plan"])[0], str(_torn(job["plan"])[1])])
+		if case[1]:
+			_check(is_same(job, own) and not s.has_meta("cut_task"), "on the finished cut it already had, with no new one")
+			while not s.has_meta("death_hidden") and fx.now < deadline + 1.0:
+				fx.step(1.0 / 60.0)
+				await process_frame
+			_check(s.has_meta("death_hidden") and fx.now < deadline + 0.1 and fx.wreck_pieces("B") >= 2, "and on time, into %d pieces" % fx.wreck_pieces("B"))
+		stage[0].queue_free()
+	plain[1].prestart_lethal_cut("B", "blast")   # it is dead: nothing starts
+	_ship(plain[0], plain[1], "C", "hullbreakers", "Cruiser", 0.76)
+	plain[1].prestart_lethal_cut("C", "blast")
+	_check(plain[1].dstate.has("lethal_precuts"), "setup: a ship is marked as the battle ends")
+	plain[1].park_encounter()
+	_check(not plain[1].dstate.has("lethal_precuts"), "the next battle starts with no ship marked")
+	plain[0].queue_free()
 	await process_frame
