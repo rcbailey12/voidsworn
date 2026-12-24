@@ -15,9 +15,10 @@ const ZERO_SHA = /^0+$/;
 const MEDIA_EXT = /\.(?:png|jpe?g|webp|exr|mp4|webm|wav|ogg|glb|blend|zip)$/i;
 const EXEMPT_PREFIXES = ['godot/', 'assets/', 'hulls_hi/', 'rocks_hi/', 'docs/ship_pipeline/'];
 
-// Fixed recorded baseline on main (right after PR 3391 landed ci_diff_base.js and before PR 3396).
+// Fixed recorded baseline on main (PR 4429, refreshed by issue 4430). An old baseline makes every main push fetch
+// thousands of omitted blobs to size them.
 // On a main push CI pins main to HEAD, so we compare against this baseline to cover skipped pushes.
-const MEDIA_BASELINE = '3187a41df069dc11cf540a0f51f620c26981621e';
+const MEDIA_BASELINE = '775e0ce971ddfdd280b83c68bdcf0348f3bbd078';
 const SUMMARY_MAX_ITEMS = 50;
 
 function normalizePath(p) {

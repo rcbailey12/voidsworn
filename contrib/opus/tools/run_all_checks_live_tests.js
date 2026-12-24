@@ -39,6 +39,15 @@ if (process.env.CHECKS962_VERIFY_LIVE === '1') {
 }
 console.log('PASS: next fixture saw the live failure');
 `);
+// Two discovered harness fixtures join the explicit lane tools row (issue 4430).
+const harnessRows = ['janitor_r505_tests', 'lane_tools_refresh_selftest', 'opus_job_head_tests'];
+write(path.join(path.dirname(runner), 'janitor_r505_tests.js'), "console.log('PASS: harness fixture ran');\n");
+write(path.join(path.dirname(runner), 'opus_job_head_tests.js'), "console.log('PASS ps1 fixtures: harness fixture ran');\n");
+// Preloaded into a run, this gives either host the other one's platform branch.
+const platformShim = path.join(root, 'platform-shim.js');
+write(platformShim, "Object.defineProperty(process, 'platform', { value: process.env.CHECKS962_PLATFORM });\n");
+const onPlatform = platform => ({ CHECKS962_PLATFORM: platform,
+  NODE_OPTIONS: '--require ' + JSON.stringify(platformShim.replace(/\\/g, '/')) });
 // Supply tiny successful rows and a known finding for the CLI's explicitly registered checks too.
 // Discovery comes from the copied runner, so no real suite or Windows matrix runs here.
 for (const c of require(runner).buildChecks()) {
@@ -156,26 +165,31 @@ git('commit', '-qm', 'declare new explicit row');
 
 // Exercise all four hosted CLI invocations and pass their outputs through the
 // workflow's actual inventory and verifier, including the pinned waiver.
+// Hosted CI is Linux, so each host takes that branch here. A harness row is skipped but never waived.
 const suites = [];
+const hostedSkips = [];
 const reports = {};
 for (const shard of ['1', '2', '3', '4']) {
   const output = path.join(root, 'suite' + shard);
   const args = ['--jobs', '4', '--standing-shard', shard, '--skip-rows', failName, '--json'];
-  const result = run(args, false, true, { GITHUB_ACTIONS: 'true', SKIP_ROWS: failName, GITHUB_OUTPUT: output });
+  const result = run(args, false, true, { ...onPlatform('linux'), GITHUB_ACTIONS: 'true', SKIP_ROWS: failName, GITHUB_OUTPUT: output });
   assert.equal(result.status, 0, result.output);
   const rows = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
   assert(rows.length);
-  const proof = rows.map(r => [r.check, r.result === 'SKIP']);
+  const proof = rows.map(r => [r.check, r.check === failName]);
+  hostedSkips.push(...rows.filter(r => r.result === 'SKIP').map(r => r.check));
   const preview = run(['--shard', shard, '--no-godot', '--dry-run', '--skip-rows', failName],
-    false, true, { GITHUB_ACTIONS: 'true', SKIP_ROWS: failName });
+    false, true, { ...onPlatform('linux'), GITHUB_ACTIONS: 'true', SKIP_ROWS: failName });
   assert.equal(preview.status, 0, preview.output);
-  assert.deepEqual(preview.output.trim().split(/\r?\n/).map(line => line.split(' | ')[0]), rows.map(r => r.check));
+  assert.deepEqual(preview.output.trim().split(/\r?\n/).map(line => line.split(' | ').slice(0, 2)), rows.map(r =>
+    [r.check, r.check === failName ? 'SKIP' : harnessRows.includes(r.check) ? 'SKIP (Linux CI)' : 'RUN']));
   reports['suite' + shard] = proof;
   for (const row of rows.filter(r => r.check === 'new_explicit')) assert.equal(row.result, 'PASS');
   assert.equal(fs.readFileSync(output, 'utf8').trim(), 'suite' + shard + '=' + JSON.stringify(proof));
   for (const row of rows) assert(result.output.includes(row.result + ': ' + row.check + ' ('));
   suites.push(...proof);
 }
+assert.deepEqual(hostedSkips.sort(), [failName, ...harnessRows].sort());
 assert.deepEqual(suites.sort(), [...accepted.map(r => [r.check, r.check === failName]), ['new_explicit', false]].sort());
 const workflow = prepareTexts().get('checks.yml');
 const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'bash';
@@ -235,6 +249,21 @@ console.log('PASS: explicit addition runs once, undeclared addition and deleted 
 for (const options of [['0'], ['5'], ['1', '--fast'], ['2', '--only', nextName], ['1', '--standing-shard', '2'], ['4', '--shard', '1']]) {
   assert.equal(run(['--dry-run', '--jobs', '4', '--standing-shard', ...options]).status, 1);
 }
+
+// Issue 4430: the same three rows skip only when CI is set and the host is not Windows.
+for (const [platform, ci, result] of [['linux', true, 'SKIP'], ['linux', false, 'PASS'], ['win32', true, 'PASS'], ['win32', false, 'PASS']]) {
+  const label = platform + (ci ? ' in CI' : ' without CI');
+  const probe = run(['--only', [...harnessRows, nextName].join(','), '--json'], false, ci, onPlatform(platform));
+  assert.equal(probe.status, 0, label + '\n' + probe.output);
+  const rows = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
+  assert.deepEqual(rows.map(r => [r.check, r.result]).sort(), [...harnessRows.map(name => [name, result]), [nextName, 'PASS']].sort(), label);
+  if (result === 'SKIP') {
+    for (const row of rows.filter(r => r.check !== nextName)) {
+      assert.deepEqual([row.seconds, row.detail], [0, 'SKIP: Windows PC harness fixture (runs locally on Windows; Linux CI runs PC smoke subset per R597)']);
+    }
+  }
+}
+console.log('PASS: harness fixtures skip on Linux CI only, and stay unwaived in the standing proof');
 
 const optional = require(runner).buildChecks().find(c => c.kind === 'optional');
 write(path.join(root, optional.file), "console.error('Cannot find module: planted dependency'); process.exitCode = 1;\n");
@@ -341,7 +370,7 @@ assert(/call "%TP%tmo\.bat" 5400 node contrib\\opus\\tools\\run_all_checks\.js/.
 assert(/call "%TP%tmo\.bat" 1500 "%COMSPEC%" \/c tools\\pc\\parity\.bat/.test(codex));
 assert(!/run_all_checks\.js|parity\.bat/.test(work), 'Workhorse must not run the full suite after jobs');
 // Issue 1739: rows never inherit the lane runner's job variables, but keep PATH, TEMP and the GPU lane.
-const { rowEnv, usesPcFixtures, fixtureEnv, fixtureParent, buildChecks } = require(path.join(__dirname, 'run_all_checks.js'));
+const { rowEnv, usesPcFixtures, fixtureEnv, fixtureParent, buildChecks, LINUX_CI_WINDOWS_HARNESS_SKIPS, linuxCiHarnessSkip } = require(path.join(__dirname, 'run_all_checks.js'));
 const leaked = rowEnv({ PATH: 'p', TEMP: 't', PC_GPU_LANE: 'C', PC_RUN_TEMP: 'x', PC_RUN_SCRATCH: 'x', PC_RUNNER_LOCKED_ISSUE: '1693',
   CODEX_MODEL: 'gpt-6.2-astra', CODEX_LOCKED_REPO: 'r', WORK_LOCKED_REPO: 'r', TMO_REPO: 'r', CHECKS_OK: '0', PC_WAIT_FOR: 'w' });
 assert.deepEqual(leaked, { PATH: 'p', TEMP: 't', PC_GPU_LANE: 'C' });
@@ -350,6 +379,23 @@ assert.equal(rows.get('opus_job_head_tests').timeout, process.platform === 'win3
 assert.equal(rows.get('waiter_loop_tests').timeout, process.platform === 'win32' ? 300 : 600);
 for (const name of ['runner_job_tests', 'lane_tools_refresh_selftest', 'prune_relay_branches_tests',
   'relay_push_tests', 'runner_selftest', 'pc_jobs_1194_tests']) assert(usesPcFixtures(rows.get(name)), name);
+assert.equal(LINUX_CI_WINDOWS_HARNESS_SKIPS.size, 18);
+for (const name of LINUX_CI_WINDOWS_HARNESS_SKIPS) {
+  assert(rows.has(name) && !rows.get(name).gate, name + ' must be a real row and not a gate');
+  assert.match(linuxCiHarnessSkip(name, { CI: 'true' }, 'linux'), /^SKIP: Windows PC harness fixture /, name);
+  for (const [env, platform] of [[{ CI: 'true' }, 'win32'], [{}, 'win32'], [{}, 'linux'], [{ CI: '' }, 'linux']]) {
+    assert.equal(linuxCiHarnessSkip(name, env, platform), '', name + ' must run on ' + platform + ' with ' + JSON.stringify(env));
+  }
+}
+// The fast PC smoke rows stay on hosted Linux.
+for (const name of ['job_bat_lint_tests', 'job_bat_lint', 'pc_ephemeral_lint', 'gpu_slots_tests', 'review_verdict_tests',
+  'pr_preflight_tests', 'prepush_check_tests', 'ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests',
+  'auto_pr_body_tests', 'run_all_checks_live_tests', 'workflow_config_tests', 'workflow_trust_tests', 'ps1_parse_tests',
+  'gpu_queue_tests', 'setup_disk_tests', 'overnight_export_tests', 'board_events_review_tests', 'pc_jobs_1194_tests',
+  'where_ryan_plays_tests']) {
+  assert(rows.has(name), name);
+  assert.equal(linuxCiHarnessSkip(name, { CI: 'true' }, 'linux'), '', name + ' must run on hosted Linux');
+}
 const a = fs.mkdtempSync(path.join(root, 'a-')), b = fs.mkdtempSync(path.join(root, 'b-'));
 assert.equal(fixtureParent({ PC_RUN_TEMP: root, PC_RUN_SCRATCH: a }, a), root);
 assert.equal(fixtureParent({ PC_RUN_TEMP: b, PC_RUN_SCRATCH: a }, a), a);

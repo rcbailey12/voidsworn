@@ -192,6 +192,22 @@ function windowsSkipAllowed(file, output, platform = process.platform) {
   return platform !== 'win32' && Boolean(allowed) && skips.length > 0 && skips.every(line => allowed.test(line));
 }
 
+// Issue 4430 (R597): these Windows PC harness fixtures took 40 s to 383 s each under pwsh on hosted Linux.
+// They run in full on Windows and in any run without CI set. Hosted Linux keeps the fast PC smoke rows.
+const LINUX_CI_WINDOWS_HARNESS_SKIPS = new Set([
+  'opus_job_slots_tests', 'janitor_r505_tests', 'janitor_r455_tests', 'opus_job_head_tests', 'waiter_loop_tests',
+  'runner_cleanup_tests', 'relay_push_tests', 'repack_relay_mirror_tests', 'janitor_4085_tests',
+  'janitor_ephemeral_tests', 'janitor_1213_tests', 'ships_snapshot_3504_tests', 'janitor_4092_tests',
+  'runner_job_tests', 'helper_clone_tests', 'mirror_lock_tests', 'lane_tools_refresh_selftest',
+  'sparse_worktree_4092_tests',
+]);
+
+// The reason this machine skips a harness row, or '' when the row runs.
+function linuxCiHarnessSkip(name, env = process.env, platform = process.platform) {
+  return Boolean(env.CI) && platform !== 'win32' && LINUX_CI_WINDOWS_HARNESS_SKIPS.has(name)
+    ? 'SKIP: Windows PC harness fixture (runs locally on Windows; Linux CI runs PC smoke subset per R597)' : '';
+}
+
 function exitCodeFor(report) {
   return report.some(r => r.result === 'FAIL') ? 1 : 0;
 }
@@ -504,9 +520,9 @@ async function execute(c, baseline) {
     else if (c.kind === 'pack') verdict = classifyPack(run, baseline);
     else verdict = classifyGeneric(run, { allowEmpty: Boolean(c.allowEmpty) });
     // Issue 1530: the auto-discovered job head test can pass its static checks while skipping PowerShell.
-    // GitHub's Ubuntu runner includes pwsh. Require the live suite's final verdict in CI.
+    // Hosted Linux skips the row before it gets here (issue 4430). Any CI run that does execute it needs the final verdict.
     if (c.name === 'opus_job_head_tests' && process.env.CI && verdict.result === 'PASS' && !/^PASS ps1 fixtures:/m.test(run.output)) {
-      verdict = { result: 'FAIL', detail: 'FAIL: PowerShell job head fixtures did not finish in CI (requires pwsh on Ubuntu)' };
+      verdict = { result: 'FAIL', detail: 'FAIL: PowerShell job head fixtures did not finish in CI' };
     }
     row.result = verdict.result;
     row.detail = verdict.detail;
@@ -556,7 +572,9 @@ async function main() {
   if (args.includes('--dry-run')) {
     for (const c of selected) {
       const reason = skipFor(c);
-      console.log(c.name + (reason ? ' | SKIP | ' + reason : ' | RUN'));
+      // The label differs from a planner skip because readers compare the plain SKIP rows with the plan.
+      const harness = linuxCiHarnessSkip(c.name);
+      console.log(c.name + (reason ? ' | SKIP | ' + reason : harness ? ' | SKIP (Linux CI) | ' + harness : ' | RUN'));
     }
     return;
   }
@@ -567,9 +585,11 @@ async function main() {
   const runOne = async (c, i, previous) => {
     // A gating row is never downgraded to SKIP: --fast still runs it, and a SKIP that still happens is a FAIL.
     // Issue 946: --fast selects by the fast mark from the timed run, not by the limit.
-    const reason = skipFor(c);
+    const planned = skipFor(c);
+    const reason = planned || linuxCiHarnessSkip(c.name);
     if (reason) {
-      waived.add(c.name);
+      // The trusted standing inventory knows only the plan's waivers, so a harness skip must not count as one.
+      if (planned) waived.add(c.name);
       const row = { check: c.name, result: 'SKIP', seconds: 0, detail: reason, output: '' };
       report[i] = row;
       console.log('Running ' + c.name + ' (limit ' + c.timeout + ' s)...');
@@ -633,7 +653,8 @@ async function main() {
   if (args.includes('--json')) fs.writeFileSync(path.join(ROOT, 'checks_report.json'), JSON.stringify(report, null, 2) + '\n');
   if (shard && process.env.GITHUB_OUTPUT) {
     // Windows-only probes still run on Linux and may legitimately report SKIP.
-    // Only the planner's waivers count as rows that were not launched.
+    // So may the harness fixtures of issue 4430, which are not launched there.
+    // Only the planner's waivers are marked true, to match the trusted inventory.
     const rows = report.map(r => [r.check, waived.has(r.check)]);
     fs.appendFileSync(process.env.GITHUB_OUTPUT, 'suite' + shard + '=' + JSON.stringify(rows) + '\n');
   }
@@ -644,4 +665,4 @@ if (require.main === module) {
   main().catch(e => { console.error(ascii(e.stack)); process.exitCode = 1; });
 }
 
-module.exports = { selectionSkips, standingShards, rowEnv, fixtureEnv, fixtureParent, usesPcFixtures, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };
+module.exports = { selectionSkips, standingShards, rowEnv, fixtureEnv, fixtureParent, usesPcFixtures, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed, LINUX_CI_WINDOWS_HARNESS_SKIPS, linuxCiHarnessSkip };
