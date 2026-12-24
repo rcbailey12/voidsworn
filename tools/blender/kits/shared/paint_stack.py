@@ -1303,6 +1303,10 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
     if atlas2:
         import atlas_v2
         INFO['atlas_v2'] = atlas_v2.layout(S, H, P, res, parts_res, diet=INFO.get('atlas_diet', True)); pad = atlas_v2.PAD
+        # issue 4416: that layout's diet can bury a light whole and leave its mesh with no face. Nothing of it can shine, and the
+        # stacks' glow_vertex cannot measure a mesh with no vertices
+        INFO['atlas_v2']['glow_emptied'] = [o.name for o in G if not len(o.data.polygons)]
+        G = [o for o in G if len(o.data.polygons)]
     else:
         unwrap(H, .0003, pad, res); unwrap(P, .0004, pad, parts_res)
     margin = max(8, pad)
