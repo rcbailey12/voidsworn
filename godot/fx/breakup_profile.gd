@@ -40,7 +40,7 @@ const CLEAR_LIFE_S := 4.8
 const CLEAR_FADE_S := 3.2
 const CLEAR_LAST_S := 3.55
 const CLEAR_SHADE := 0.7                      # share of its paint's colour value it keeps (about half the light)
-const CLEAR_SINK_S := 5.0                     # seconds the sink takes, eased at both ends
+const CLEAR_SINK_S := 3.5                     # seconds the sink takes, eased at both ends: a small wreck rests within 10 s of the kill
 const CLEAR_SINK_L := 0.28                    # how far down, as a share of the ship's length ...
 const CLEAR_SINK := Vector2(2.0, 4.0)         # ... inside these world units: under a live hull, over the hanging rock chips
 

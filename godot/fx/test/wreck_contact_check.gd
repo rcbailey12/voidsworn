@@ -300,6 +300,7 @@ func _paint(node) -> Dictionary:
 	var skins: Array = []
 	if is_instance_valid(node): DEATH._collect_skins(node, skins)
 	for mi: MeshInstance3D in skins:
+		if mi.mesh == null: continue
 		for i in mi.mesh.get_surface_count():
 			var m := mi.get_active_material(i) as ShaderMaterial
 			if m != null and m.get_shader_parameter(&"hull_albedo") is Color: out[m] = m.get_shader_parameter(&"hull_albedo")
@@ -366,6 +367,7 @@ func _clear_wreck(world: Node3D) -> void:
 		var live_fine: bool = not live.dead and not live.meshes.is_empty()
 		for mi: MeshInstance3D in live.meshes:
 			live_fine = live_fine and mi.transparency == 0.0 and mi.visible and is_equal_approx(mi.position.y, 0.0)
+			if mi.mesh == null: continue
 			for i in mi.mesh.get_surface_count():
 				var m := mi.get_active_material(i)
 				var tone: Variant = m.get_shader_parameter(&"hull_albedo") if m is ShaderMaterial else (m.albedo_color if m is BaseMaterial3D else null)

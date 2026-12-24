@@ -9457,6 +9457,7 @@ static func _dim_clear(w: Dictionary, share: float) -> void:
 			if is_instance_valid(nd): _collect_skins(nd, skins)
 		w["paint"] = {}
 		for mi: MeshInstance3D in skins:
+			if mi.mesh == null: continue
 			for i in mi.mesh.get_surface_count():
 				var m := mi.get_active_material(i)
 				var tone: Variant = m.get_shader_parameter(&"hull_albedo") if m is ShaderMaterial else null
