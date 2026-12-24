@@ -11,7 +11,8 @@ folders, as verify(partial=True) finds them). Without the folder, give label@<sh
 
 Feeds are traced at each pin from that pin's own runner step list: each step's script, then its Python imports and
 the file names it spells out, plus the ship's recipe, build sheet, inventory, concept and camera, its whole faction kit
-folder and the shared kit files reached along those paths.
+folder and the shared kit files reached along those paths. A kit script that only takes review pictures counts as
+pictures (see review_only); the battle lift a paint stack reads out of look.gd counts as model (see paint_lifts).
 Selftests, tests and docs never count, except a file the recipe names (a concept camera under docs/ does).
 Status per ship, most work first:
   REBAKE    a file that builds its model, paint or export changed (listed)
@@ -124,6 +125,11 @@ REVIEWED_KIT_EDITS = {
      "c6268d1b3274c5cfb925289f971d416a428d521cee54705e51567a7576c87da1"),
 }
 ATLAS_LAYOUT = SHARED + "/atlas_v2.py"
+# Issue 4447: a kit script with such a name takes review pictures, unless something else names it (review_only).
+REVIEW_SCRIPT = re.compile(KITS + r"/\w+/(render|review)_\w+\.py")
+LOOK = "godot/render/look.gd"
+PAINT_COLORS = SHARED + "/paint_colors.py"
+LIFT_ROW = r'"%s":\s*\{[^}]*"lift":\s*([0-9.]+)'  # as battle_lift in PAINT_COLORS spells it
 RANK = ("CURRENT", "CHECKS", "PICTURES", "REBAKE")
 
 
@@ -261,6 +267,36 @@ def layout_guarded(rev, path):
                 and "atlas_v2" in {getattr(n, "module", None), *(a.name for a in n.names)}}
     inside = [child for n in ast.walk(top) if isinstance(n, ast.If) and ast.unparse(n.test) == "atlas2" for child in n.body]
     return loads([top]) == loads(inside)
+
+
+@lru_cache(maxsize=None)
+def review_only(rev):
+    """Kit scripts at rev that only take review pictures (issue 4447): named render_* or review_*, and named by no other
+    file under tools/ but each other. Kits load scripts by path or bare name at run time, so any other mention, even in
+    a comment, keeps the script a model input like the rest of its kit."""
+    mine = {p for p in tree(rev) if REVIEW_SCRIPT.fullmatch(p) and not excluded(p)}
+    named_by = {}
+    for path in mine:
+        done = subprocess.run(["git", "-C", str(ROOT), "grep", "-lwF", "-e", PurePosixPath(path).stem, rev, "--", "tools"],
+                              capture_output=True, text=True)
+        runner.require(done.returncode in (0, 1), f"git grep failed at {rev[:8]}: {done.stderr}")  # 1 is no match
+        named_by[path] = {f for f in (ln.split(":", 1)[1] for ln in done.stdout.splitlines()) if not excluded(f)}
+    while True:
+        loaded = {p for p in mine if named_by[p] - mine}
+        if not loaded:
+            return frozenset(mine)
+        mine -= loaded
+
+
+def paint_lifts(rev, fed):
+    """{faction: battle lift} that this ship's model files take out of look.gd at rev by battle_lift('<faction>')
+    (issue 4447). The trace cannot follow that read, and Hullbreaker paint carries the number, so a new lift is a new
+    paint while any other look.gd line is not. None stands for a number this cannot read."""
+    factions = {f for p, kind in fed.items() if kind == "model" and p.endswith(".py")
+                for f in re.findall(r"\bbattle_lift\(\s*['\"](\w+)['\"]", show(rev, p) or "")}
+    known = LIFT_ROW in (show(rev, PAINT_COLORS) or "")
+    rows = {f: re.search(LIFT_ROW % f, show(rev, LOOK) or "") for f in factions}
+    return {f: m[1] if m and known else None for f, m in rows.items()}
 
 
 @lru_cache(maxsize=None)
@@ -472,26 +508,28 @@ def feeds(name, rev, explain=None):
     """{path: 'model' | 'pictures' | 'check'} for one ship at rev (a file on several paths takes the first).
 
     Traced from: that pin's step scripts, the ship's own files and its faction kit's scripts (loaded by path at run
-    time). The whole faction kit counts. A shared file counts only when reached on the ship's path, so a shared
-    helper that only a selftest uses cannot pull in that selftest's checks.
+    time). The whole faction kit counts, its review-only scripts as pictures and last, so what a runner step also uses
+    keeps that step's kind. A shared file counts only when reached on the ship's path, so a shared helper that only a
+    selftest uses cannot pull in that selftest's checks.
     """
     start, kits = seeds(name, rev)
     opted = atlas_opted(name, rev)
     have = tree(rev)
     folder = {p for p in have for kit in kits | {"shared"} if p.startswith(f"{KITS}/{kit}/")}
+    review = folder & review_only(rev)
     todo = {"model": {p for p, k in start.items() if k == "model"} |
-                     {p for p in folder if p.endswith(".py") and not p.startswith(SHARED + "/")},
-            "pictures": {p for p, k in start.items() if k == "pictures"}, "check": set()}
+                     {p for p in folder - review if p.endswith(".py") and not p.startswith(SHARED + "/")},
+            "pictures": {p for p, k in start.items() if k == "pictures"}, "check": set(), "review": review}
     for label, scripts in steps(name, rev):
         todo[kind_of(label)].update(scripts)
     kind = {}
     via = {}
-    for tag in ("model", "pictures", "check"):
+    for tag in ("model", "pictures", "check", "review"):
         queue = sorted(todo[tag])
         seen = set(queue)
         while queue:
             path = queue.pop(0)
-            kind.setdefault(path, tag)
+            kind.setdefault(path, "pictures" if tag == "review" else tag)
             if path.endswith(".py") and not excluded(path):
                 refs = references(rev, path, kits)
                 if ATLAS_LAYOUT in refs and not opted and layout_guarded(rev, path):
@@ -552,6 +590,11 @@ def judge(name, pin, target):
     a, b = feeds(name, pin), feeds(name, target)
     fed = {pin: a, target: b}
     for path in changed(pin, target):
+        if path == LOOK:
+            lifts = paint_lifts(pin, a), paint_lifts(target, b)
+            if lifts[0] != lifts[1] or None in lifts[1].values():
+                hits["model"].append(f"{path} (battle lift)")
+                continue
         kinds = {a.get(path), b.get(path)} - {None}
         if not kinds or path == RUNNER:
             continue
