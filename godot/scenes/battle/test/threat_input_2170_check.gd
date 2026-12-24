@@ -18,6 +18,8 @@ class TestBattle extends Battle:
 	var real_ui := false
 	var sent_by := ""   # the ship the last command went out for
 	var menus := 0
+	var real_refresh := false
+	var at_once := false   # a command plays out in the call that sends it, as one with nothing to show does
 	var blast := Vector2i.ZERO   # a blue hex the ability reaches
 
 	func _open_menu(row := -1) -> void:
@@ -28,7 +30,8 @@ class TestBattle extends Battle:
 		set_process(false)
 
 	func _refresh_ui() -> void:
-		pass
+		if real_refresh:
+			super._refresh_ui()
 
 	func _overlay() -> void:
 		pass
@@ -58,7 +61,8 @@ class TestBattle extends Battle:
 		for event: Dictionary in bt["events"]:
 			if event["t"] == "activation" and event["side"] == "enemy":
 				enemy_acted = true
-		await get_tree().process_frame
+		if not at_once:
+			await get_tree().process_frame
 
 	func _sync(view: Dictionary) -> void:
 		V = view
@@ -84,6 +88,18 @@ class TestBoard extends Battle.Board:
 
 	func on_board(q: int, r: int) -> bool:
 		return open.has(key(q, r))
+
+
+# A ship that only tells whose ring is lit.
+class Ring extends Battle.ShipView:
+	var id := ""
+	var rings := {}
+
+	func set_selected(on: bool, col := EMBER) -> void:
+		if on:
+			rings[id] = col
+		else:
+			rings.erase(id)
 
 
 var failures := 0
@@ -236,11 +252,14 @@ func _run() -> void:
 			await _check_click_after_ram(route, on_target, false)
 	await _check_click_void_for_good()
 	await _check_double_click()
-	for line: Array in SAME_LINES:
-		await _check_same_as_no_wait(line[0], line[1], line[2], line[3])
-	for line: Array in CANCEL_LINES:
-		await _check_same_as_no_wait(line[0], line[1], line[2], line[3], line[4])
+	for line: Array in SAME_LINES + CANCEL_LINES + CLOSE_LINES:
+		await _check_same_as_no_wait(line[0], line[1], line[2], line[3], line[4] if line.size() > 4 else "")
 	await _check_cancel_drops_a_ship_pick()
+	for order: String in ["click nothing", "section"]:
+		await _check_esc_after_nothing(order)
+	await _check_void_click_takes_the_rest()
+	await _check_line_stops_at_the_next_ship()
+	_check_acting_ring()
 	await _check_ship_picked_behind_worker()
 	for cancel: String in ["Esc", "another ship"]:
 		await _check_auto_end_after_cancel(cancel)
@@ -853,6 +872,20 @@ func _check_line_order(order: String) -> void:
 	_free_battle(b)
 
 
+# Puts x07 where two guns can hit it from here, the first among them.
+func _two_guns_on_x07(b: TestBattle) -> Dictionary:
+	var foe: Dictionary = b.api.unit("x07")
+	for at: String in b.reach_map:
+		foe["q"] = int(b.reach_map[at]["q"])
+		foe["r"] = int(b.reach_map[at]["r"])
+		var guns: Array = b._firing_set("x07")
+		if guns.size() > 1 and 0 in guns and Vector2i(foe["q"], foe["r"]) != Vector2i(5, 11):
+			break
+	b._sync(b.api.view())
+	b._update_reach()
+	return foe
+
+
 # A weapon key after a waiting click on an enemy arms that gun after the click has aimed, not before it.
 func _check_weapon_behind_click() -> void:
 	var want := {}
@@ -860,15 +893,7 @@ func _check_weapon_behind_click() -> void:
 		var b := _preview_battle()
 		if b == null:
 			return
-		var foe: Dictionary = b.api.R.alive("enemy")[0]
-		for at: String in b.reach_map:   # an enemy two guns can hit from here, the first among them
-			foe["q"] = int(b.reach_map[at]["q"])
-			foe["r"] = int(b.reach_map[at]["r"])
-			var guns: Array = b._firing_set(str(foe["id"]))
-			if guns.size() > 1 and 0 in guns and Vector2i(foe["q"], foe["r"]) != Vector2i(5, 11):
-				break
-		b._sync(b.api.view())
-		b._update_reach()
+		var foe := _two_guns_on_x07(b)
 		var gate := _hold_threat_worker(b) if wait != "no wait" else null
 		b.hover = Vector2i(int(foe["q"]), int(foe["r"]))
 		b._on_click()
@@ -886,11 +911,10 @@ func _check_weapon_behind_click() -> void:
 		_free_battle(b)
 
 
-# Closing the enemy card while a turn waits. Burn and fire takes no turn, so the turn goes with it (Neon on PR 4412). With
-# plain aims the turn was the ship's own, and it stays.
+# Closing the enemy card while a turn waits: the turn goes with the card, as all that waits does (Chair Gate on PR 4412), and
+# Esc after that opens the menu, for nothing is left to take back. With no wait the turn is planned before the card closes.
 func _check_close_target(burn: bool) -> void:
-	var want = null
-	for wait: String in ["no wait", "a busy worker"]:
+	for wait: String in ["no wait", "a busy worker", "a finished worker"]:
 		var b := _preview_battle()
 		if b == null:
 			return
@@ -903,14 +927,20 @@ func _check_close_target(burn: bool) -> void:
 		_check((b.atk != null) == burn and b.target == foe, "close the card: the fixture aims (%s)" % ("Burn and fire" if burn else "guns"))
 		var gate := _hold_threat_worker(b) if wait != "no wait" else null
 		b._on_key(KEY_E)
+		if wait == "a finished worker":
+			_finish_threat_worker(b, gate)
+			b._worker_owns_rules()
 		b._on_action("close_target", foe)
-		if gate != null:
+		var name := "close the card, %s, %s" % ["Burn and fire" if burn else "guns", wait]
+		_check(b._threat_inputs.is_empty() and b._pressed.is_empty(), name + ": nothing waits after it")
+		var planned := gate == null and not burn
+		b._on_key(KEY_ESCAPE)
+		_check(b.menus == (0 if planned else 1), "%s: Esc %s" % [name, "takes the turn back" if planned else "opens the menu"])
+		if wait == "a busy worker":
 			await _release_threat_worker(b, gate)
-		var got := [b.plan_k, 0 if b.plan == null else int(b.plan.get("rot", 0)), b.target, b.aims.size(), b.hover_pick.size()]
-		if gate == null:
-			want = got
-			_check(got[1] == (0 if burn else 1), "close the card, no wait: the turn %s (%s)" % ["is not planned" if burn else "stays", got])
-		_check(b._threat_inputs.is_empty() and got == want, "close the card, %s, %s: as with no wait (%s, not %s)" % ["Burn and fire" if burn else "guns", wait, got, want])
+		await _settle(b)
+		var got := [b.plan_k, b.target, b.aims.size(), b.atk, b.hover_pick.size(), b.commands]
+		_check(got == ["", "", 0, null, 0, 0], "%s: nothing is planned, aimed or turned after it (%s)" % [name, got])
 		_free_battle(b)
 
 
@@ -1074,6 +1104,10 @@ const SAME_LINES := [
 	["the blast armed and let go", [], ["ability", "click hex", "Enter"], [[5, 11, 0], "", 0]],
 	["a wing sent to strike, then the move", [], ["click wing", "click enemy", "click hex", "Enter"], [[6, 11, 0], "", 1]],
 	["a wing picked and let go, then the move", [], ["click wing", "click hex", "click other", "click hex"], [[5, 11, 0], "6,11", 0]],
+	["a preview turned, then Space: the ship ends", [], ["E", "Space"], [[5, 11, 0], "", 1]],
+	["Space tapped twice: the ship ends", [], ["Space", "Space"], [[5, 11, 0], "", 1]],
+	["a gun taken out of the volley", ["click enemy"], ["gun", "point off"], [[5, 11, 0], "", 0], "guns"],
+	["a section called", ["click enemy"], ["section", "point off"], [[5, 11, 0], "", 0], "guns"],
 ]
 
 
@@ -1101,6 +1135,25 @@ const CANCEL_LINES := [
 	["an enemy pinned but not aimed at, E, Esc, Enter", ["click far"], ["E", "Esc", "|", "Enter"], [[5, 11, 0], "", 0, ""], "hex"],
 	["an enemy pinned but not aimed at, the turn button, the right button, Enter", ["click far"], ["turn button", "right", "|", "Enter"], [[5, 11, 0], "", 0, ""], "hex"],
 	["a turn in place, then Cancel in Cinematic view, Enter once the deck is back", ["point off"], ["E", "view", "cancel", "view", "|", "Enter"], [[5, 11, 0], "", 0, ""], "hex"],
+	["ram armed, E over a blue hex, Esc, Space: the ship ends", ["X"], ["E", "Esc", "|", "Space"], [[3, 6, 0], "", 1, ""], "ram"],
+	["ram armed, Q over a blue hex, the right button, Space: the ship ends", ["X"], ["Q", "right", "|", "Space"], [[3, 6, 0], "", 1, ""], "ram"],
+	["the ability armed, E over a blue hex, Esc, Space: the ship ends", ["ability"], ["E", "Esc", "|", "Space"], [[5, 11, 0], "", 1, ""], "blast"],
+	["a wing picked, E over a blue hex, Cancel, Space: the ship ends", ["click wing", "point hex"], ["E", "cancel", "|", "Space"], [[5, 11, 0], "", 1]],
+	["another ship looked at while this one acts, Enter", [], ["click hex", "pick x05", "|", "Enter"], [[6, 11, 0], "", 1, ""], "acting"],
+]
+
+
+# The target card closed while orders wait: they go with it, so what is given after it does what it does with the card closed
+# first (Chair Gate on PR 4412). With no wait only what comes from "close" on is given.
+const CLOSE_LINES := [
+	["X, the card closed, a click on the enemy", ["click enemy"], ["X", "close", "|", "click enemy"], [[3, 6, 0], "", 0, "x07"], "ram"],
+	["the Ram button, the card closed, a click on the enemy", ["click enemy"], ["ram", "close", "|", "click enemy"], [[3, 6, 0], "", 0, "x07"], "ram"],
+	["the Ram button, the card closed", ["click enemy"], ["ram", "close"], [[3, 6, 0], "", 0, ""], "ram"],
+	["the Ram button, a click that lets it go, the card closed, a click on the enemy", ["click enemy"], ["ram", "click ahead", "close", "|", "click enemy"], [[3, 6, 0], "", 0, "x07"], "ram"],
+	["the ability, the card closed, a click on a hex it reaches", ["click enemy"], ["ability", "close", "|", "click blast"], [[5, 11, 0], "blast", 0, ""], "blast"],
+	["a move planned and an enemy aimed at, Enter, the card closed", ["click ahead", "click enemy"], ["Enter", "close"], [[3, 6, 0], "4,6", 0, ""], "ram"],
+	["an enemy pinned but not aimed at, a click, the card closed, E off the hexes, Enter", ["click far"], ["click hex", "close", "|", "point off", "E", "Enter"], [[5, 11, 1], "", 1, ""], "hex"],
+	["Burn and fire, E, the card closed, Space: the ship ends", ["click burn"], ["E", "close", "|", "Space"], [[5, 11, 0], "", 1, ""], "hex"],
 ]
 
 
@@ -1110,6 +1163,7 @@ func _check_same_as_no_wait(name: String, before: Array, line: Array, end: Array
 		var b := _ram_battle() if battle == "ram" else _preview_battle()
 		if b == null:
 			return
+		b.VU["x04"]["active"] = battle == "acting"
 		b.real_select = battle != ""
 		if battle == "blast":
 			b.real_ui = true
@@ -1121,6 +1175,8 @@ func _check_same_as_no_wait(name: String, before: Array, line: Array, end: Array
 				if b.blast != TURN_HEX and b.reach_map.has(b.board.key(b.blast.x, b.blast.y)):
 					break
 			_check(b.reach_map.has(b.board.key(b.blast.x, b.blast.y)), "blast fixture: the ability reaches a blue hex (%s)" % b.blast)
+		elif battle == "guns":
+			_two_guns_on_x07(b)
 		elif battle != "ram":
 			b._sel_unit()["ab"] = "nova"
 			b.VU["x05"]["squadron"] = battle == ""
@@ -1132,10 +1188,12 @@ func _check_same_as_no_wait(name: String, before: Array, line: Array, end: Array
 		for step: String in before:
 			_give(b, step)
 		_check("click far" not in before or (b._pinned_uid == "x08" and b.target == "" and b.aims.is_empty()), "%s: the fixture pins x08 and aims at nothing (%s, '%s')" % [name, b._pinned_uid, b.target])
+		_check("click burn" not in before or b.atk != null, "%s: the fixture aims Burn and fire" % name)
+		_check(battle != "guns" or (b.aims.size() == 1 and b._pinned_uid == "x07" and (b.aims[0]["guns"] as Array).size() > 1), "%s: the fixture aims two guns" % name)
 		var hull := int(b.api.unit("x07")["hp"])
 		var gate := _hold_threat_worker(b) if wait != "no wait" else null
 		var done := line.find("|") if "|" in line else 1   # how much is given before the worker finishes
-		for i in line.size():
+		for i in range(maxi(0, line.find("close")) if gate == null else 0, line.size()):
 			if i == done and wait == "a finished worker":
 				_finish_threat_worker(b, gate)
 				b._worker_owns_rules()
@@ -1143,6 +1201,7 @@ func _check_same_as_no_wait(name: String, before: Array, line: Array, end: Array
 		if wait == "U twice":
 			b._on_key(KEY_U)
 			b._on_key(KEY_U)
+		b.set_process(true)   # what is left once a command has played goes on from there
 		if wait in ["a busy worker", "U twice"]:
 			await _release_threat_worker(b, gate)
 		await _settle(b)
@@ -1177,7 +1236,105 @@ func _check_cancel_drops_a_ship_pick() -> void:
 		if wait == "a busy worker":
 			await _release_threat_worker(b, gate)
 		_check(b.commands == 1 and b.sent_by == "x04", "a ship clicked, then Esc, then B, %s: the ship on the screen braces (%d commands, %s)" % [wait, b.commands, b.sent_by])
+		await _settle(b)   # the brace plays out before the battle goes
 		_free_battle(b)
+
+
+# An order that changes nothing leaves Esc nothing to take back, so Esc opens the menu as it does with no wait.
+func _check_esc_after_nothing(order: String) -> void:
+	for wait: String in ["no wait", "a busy worker", "a finished worker"]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		b.real_select = true
+		b.real_ui = true
+		b._ui("x04")   # as the deck has read it
+		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		_give(b, order)
+		_check(gate == null or b._threat_inputs.size() == 1, "%s, then Esc: the order waits" % order)
+		if wait == "a finished worker":
+			_finish_threat_worker(b, gate)
+			b._worker_owns_rules()
+		b._on_key(KEY_ESCAPE)
+		_check(b.menus == 1 and b.commands == 0, "%s, then Esc, %s: the menu opens (%d)" % [order, wait, b.menus])
+		if wait == "a busy worker":
+			await _release_threat_worker(b, gate)
+		_free_battle(b)
+
+
+# Undo plays out as a command, so a click given behind it, for the board before it, is void, and E and Enter go with that click:
+# they were for the hex it would have planned.
+func _check_void_click_takes_the_rest() -> void:
+	var b := _preview_battle()
+	if b == null:
+		return
+	b.real_select = true
+	b.api.set_undo(true)
+	b.set_process(true)
+	b._on_click()
+	b._on_key(KEY_ENTER)
+	await _settle(b)
+	_check(b.commands == 1 and _turn_result(b)["ship"] == [6, 11, 0] and b._active_id() == "x04", "a move sent, then Undo: the ship has moved (%s)" % _turn_result(b))
+	var gate := _hold_threat_worker(b)
+	for step: String in ["Backspace", "click other", "point off", "E", "Enter"]:
+		_give(b, step)
+	_check(b._threat_inputs.size() == 4, "a move sent, then Undo, a click, E and Enter: all four wait")
+	await _release_threat_worker(b, gate)
+	await _settle(b)
+	var got := _turn_result(b)
+	_check(b.commands == 2 and got["ship"] == [5, 11, 0] and b.plan == null and b._threat_inputs.is_empty(), "a move sent, then Undo, a click, E and Enter: the move is taken back and nothing else is sent (%s)" % got)
+	_free_battle(b)
+
+
+# Every enemy has acted, so the next ship is up the moment this one ends. What was given to this one after its end is no order
+# to the next: a second End ship does not end that one too.
+func _check_line_stops_at_the_next_ship() -> void:
+	var b := _preview_battle()
+	if b == null:
+		return
+	b.real_select = true
+	b.at_once = true
+	for u in b.api.R.alive("enemy"):
+		u["activated"] = true
+	b.api.version += 1
+	b._sync(b.api.view())
+	b._update_reach()
+	var gate := _hold_threat_worker(b)
+	b._on_action("end", null)
+	b._on_key(KEY_E)
+	b._on_action("end", null)
+	_check(b._threat_inputs.size() == 3, "the next ship up at once: all three wait")
+	await _release_threat_worker(b, gate)
+	await _settle(b)
+	_check(b.selects == 1 and b.commands == 1 and b.plan == null and b._threat_inputs.is_empty(), "the next ship up at once: it is given nothing (%d ships, %d commands, plan %s)" % [b.selects, b.commands, b.plan])
+	_free_battle(b)
+
+
+# An enemy ship acts: the ring is its own, and U twice brings it back (Astra on PR 4412).
+func _check_acting_ring() -> void:
+	var b := _preview_battle()
+	if b == null:
+		return
+	b.real_refresh = true
+	b.real_ui = true
+	b._ptr_pos = Vector2(-1, -1)   # no pointer on the board
+	var rings := {}
+	for id: String in ["x04", "x07"]:
+		b.views[id] = Ring.new()
+		b.views[id].id = id
+		b.views[id].rings = rings
+	b.api.phase = "enemy"
+	b._play_event({"t": "activation", "unit": "x07", "side": "enemy"})
+	var red: Color = Battle.Board.LS.col("select_enemy")
+	_check(rings == {"x07": red}, "an enemy ship acts: the ring is its own (%s)" % rings)
+	b._on_key(KEY_U)
+	_check(rings.is_empty(), "an enemy ship acts, Cinematic view: no ring (%s)" % rings)
+	b._on_key(KEY_U)
+	_check(rings == {"x07": red}, "an enemy ship acts, U twice: the ring is its own again (%s)" % rings)
+	for id: String in b.views:
+		b.views[id].free()
+	b.views.clear()
+	_free_battle(b)
 
 
 # A ship picked while the worker runs has its hexes as soon as the worker is done, so E and a click on one of them do what they
@@ -1226,7 +1383,8 @@ func _check_auto_end_after_cancel(cancel: String) -> void:
 	b.VU[b.sel]["active"] = true
 	b._auto_end(b.sel)
 	await create_timer(0.9).timeout
-	_check(b._threat_inputs.size() == 2 and b.ending, "%s before an automatic end: a brace and the end wait" % cancel)
+	b._on_click()
+	_check(b._threat_inputs.size() == 2 and b.ending, "%s before an automatic end: a brace and the end wait, a click does not" % cancel)
 	if cancel == "Esc":
 		b._on_key(KEY_ESCAPE)
 	else:
@@ -1257,10 +1415,11 @@ func _give(b: TestBattle, step: String) -> void:
 	var to := TURN_HEX
 	match step.get_slice(" ", 1):
 		"off": to = Vector2i(99999, 99999)
+		"nothing": to = Vector2i(20, 0)
 		"ahead": to = RAM_OFF
 		"blast": to = b.blast
-		"enemy", "wing", "far":
-			var u: Dictionary = b.VU[{"enemy": "x07", "wing": "x05", "far": "x08"}[step.get_slice(" ", 1)]]
+		"enemy", "wing", "far", "burn":
+			var u: Dictionary = b.VU[{"enemy": "x07", "wing": "x05", "far": "x08", "burn": "x09"}[step.get_slice(" ", 1)]]
 			to = Vector2i(int(u["q"]), int(u["r"]))
 		"other":
 			for at: String in b.reach_map:
@@ -1274,6 +1433,9 @@ func _give(b: TestBattle, step: String) -> void:
 		"point": b.hover = to
 		"turn": b._on_action("rotr", null)
 		"ability", "ram", "cancel": b._on_action(step, null)
+		"close": b._on_action("close_target", b._pinned_uid)
+		"gun": b._on_action("toggle_weapon", 0 if b.aims.is_empty() else b.aims[0]["guns"][0])
+		"section": b._on_action("called", "prow")
 		"pick": b._on_action("pick", step.get_slice(" ", 1))
 		"right":
 			for pressed: bool in [true, false]:
@@ -1288,6 +1450,7 @@ func _give(b: TestBattle, step: String) -> void:
 		"Space": b._on_key(KEY_SPACE)
 		"X": b._on_key(KEY_X)
 		"E": b._on_key(KEY_E)
+		"Q": b._on_key(KEY_Q)
 		"Enter": b._on_key(KEY_ENTER)
 		"Esc": b._on_key(KEY_ESCAPE)
 		"Backspace": b._on_key(KEY_BACKSPACE)
