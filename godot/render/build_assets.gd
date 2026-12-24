@@ -41,6 +41,7 @@ const TEX_MIP_VER := 1
 #   drive, gun   how much soot darkens the plating at an engine mouth and at a muzzle
 # Chorus hulls are grown, not plated: no row, so they keep no COLOR_0 at all. Glass takes a breath of both.
 const PLATE_BAKE_VER := 1
+const MICRO_BAKE_VER := 1   # issue 4396: bump when bake_micro_arrays() makes different arrays from the same tiles
 const PLATES := {
 	"sunward": {"span": 0.14, "drive": 0.24, "gun": 0.18},
 	"meridian": {"span": 0.12, "drive": 0.18, "gun": 0.14},
@@ -984,6 +985,7 @@ func _build_a4_ships() -> void:
 	manifest.erase("next_ship")
 	manifest.erase("next_ship_mip")
 	_hold_for_stale_ships()
+	bake_micro_arrays()
 	_upgrade_remaining_pool_tex()
 	_prune_stale_parts()
 	_prune_stale_shields()
@@ -1389,7 +1391,9 @@ static func _surface_plates(arrays: Array) -> Dictionary:
 # Tone every outer plate and soot the plating round the drives and muzzles, in COLOR_0 (linear, multiplies the paint).
 # Deterministic: a plate's tone comes from where it sits on the ship and how big it is, and a plate with a mirror twin across
 # the keel (z = 0) takes the port one's (R256). A surface whose own COLOR_0 varies (the 24 authored joint primitives, any
-# other authored colour) is left alone. k is game units per model unit. Returns counts for the checks.
+# other authored colour) is left alone. Only its colour counts: the alpha byte names each vertex's micro-material slot
+# (issue 4396), so it may vary on ordinary plating and goes through the bake untouched. k is game units per model unit.
+# Returns counts for the checks.
 static func bake_plates(scene: Node3D, faction: String, k: float) -> Dictionary:
 	var stat := {"surfaces": 0, "authored": 0, "plates": 0, "pairs": 0, "sooted": 0}
 	var id := FactionIds.canon(faction)
@@ -1416,18 +1420,20 @@ static func bake_plates(scene: Node3D, faction: String, k: float) -> Dictionary:
 				continue
 			var arrays := mesh.surface_get_arrays(si)
 			var base := Color.WHITE
+			var had := PackedColorArray()
+			if arrays[Mesh.ARRAY_COLOR] is PackedColorArray:
+				had = arrays[Mesh.ARRAY_COLOR]
 			if ours.has(si):
 				base = ours[si]
-			elif arrays[Mesh.ARRAY_COLOR] is PackedColorArray and not (arrays[Mesh.ARRAY_COLOR] as PackedColorArray).is_empty():
-				var had: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+			elif not had.is_empty():
 				base = had[0]
-				if had.count(base) != had.size():
+				if not _one_colour(had):
 					stat["authored"] += 1
 					continue
 			# Godot's glTF import turns this flag on for only some of a ship's surfaces. It is the same switch the fittings
 			# already draw with, on Godot's own material: no shader of ours, nothing for the shader bank.
 			(mi.get_active_material(si) as BaseMaterial3D).vertex_color_use_as_albedo = true
-			jobs.append({"mesh": mesh, "si": si, "xf": xf, "pos": arrays[Mesh.ARRAY_VERTEX], "base": base,
+			jobs.append({"mesh": mesh, "si": si, "xf": xf, "pos": arrays[Mesh.ARRAY_VERTEX], "base": base, "had": had,
 				"split": _surface_plates(arrays), "row_of": {}})
 	for job in jobs:
 		_measure_plates(job, k, rows)
@@ -1450,6 +1456,17 @@ static func bake_plates(scene: Node3D, faction: String, k: float) -> Dictionary:
 		mesh.set("_surfaces", surfaces)   # the raw surface: levels of detail, compression, names and materials stay as they are
 		mesh.set_meta("plate_base", ours)
 	return stat
+
+
+# True when every vertex has one colour, whatever their alphas say.
+static func _one_colour(colours: PackedColorArray) -> bool:
+	var first := colours[0]
+	if colours.count(first) == colours.size():
+		return true
+	for c in colours:
+		if c.r != first.r or c.g != first.g or c.b != first.b:
+			return false
+	return true
 
 
 # Adds each plate of a surface to rows, measured in ship space.
@@ -1570,6 +1587,7 @@ static func _plate_colours(job: Dictionary, rows: Array, soot: Dictionary, k: fl
 	var plate: PackedInt32Array = job["split"]["plate"]
 	var row_of: Dictionary = job["row_of"]
 	var base: Color = job["base"]
+	var had: PackedColorArray = job["had"]   # empty where the surface had no COLOR_0
 	var cell := SOOT_DRIVE_U / k
 	var out := PackedByteArray()
 	out.resize(pos.size() * 4)
@@ -1591,7 +1609,7 @@ static func _plate_colours(job: Dictionary, rows: Array, soot: Dictionary, k: fl
 		out[v * 4] = roundi(base.r * tone * 255.0)
 		out[v * 4 + 1] = roundi(base.g * tone * 255.0)
 		out[v * 4 + 2] = roundi(base.b * tone * 255.0)
-		out[v * 4 + 3] = roundi(base.a * 255.0)
+		out[v * 4 + 3] = roundi((base.a if had.is_empty() else had[v].a) * 255.0)   # the vertex's own slot byte
 	return out
 
 
@@ -1959,6 +1977,10 @@ func _prune_stale_tex() -> void:
 	if da == null or _prune_blocked("stale texture"):
 		return
 	var keep := {}
+	var micro: Dictionary = manifest.get("micro", {})
+	for stem in micro:
+		for part in ["a", "n"]:
+			keep["micro_%s_%s.res" % [stem, part]] = true   # issue 4396: LOOK.micro_arrays() finds these by name
 	for code in manifest["ships"]:
 		var e = manifest["ships"][code]
 		if e is Dictionary:
@@ -1978,6 +2000,173 @@ func _prune_stale_tex() -> void:
 			removed += 1
 	if removed > 0:
 		print("[assets] removed %d stale pool textures from %s" % [removed, dir])
+
+
+# ---------------------------------------------------------------- micro-materials (issue 4396)
+
+# A Texture2DArray that can be saved with no graphics device. A headless build runs on a renderer that keeps no layer pixels,
+# so Godot would save an empty array. This one hands the saver the images it was made from. The file is a plain Texture2DArray:
+# the saver writes the engine class, and _get("script") hides this script from it.
+class MicroArray extends Texture2DArray:
+	var layers: Array[Image] = []
+
+	func _get(what: StringName) -> Variant:
+		if what == &"_images":
+			return layers
+		if what == &"script":
+			return instance_from_id(0)   # a null of type Object: "no script" (a plain null would mean "ask the class")
+		return null
+
+
+# Bakes each faction's five micro-material tiles (tools/recipe/make_micro_libs.py) into two arrays the hull shader reads by slot:
+# gen/tex/micro_<stem>_a.res (tint and roughness) and micro_<stem>_n.res (normal and cavity), both linear BC7 with every mip.
+# Godot's own layered importer is never used: its mips cannot carry the roughness the normals turn into. A faction is baked again
+# only when a tile's bytes, its roughness pivot or this method changes. A ship folder without a micro library (a check's own)
+# has nothing to bake. Returns false when a tile is missing or broken; the refresh then counts as unfinished.
+func bake_micro_arrays() -> bool:
+	var src := ships_base.path_join("micro")
+	var lib_path := src.path_join("micro_libs.json")
+	if not FileAccess.file_exists(lib_path):
+		return true
+	var lib = _read_json(lib_path)
+	var factions: Dictionary = lib.get("factions", {}) if lib is Dictionary else {}
+	if not factions.has("shared"):
+		push_error("[assets] %s is not a micro library" % lib_path)
+		import_failures.append("micro")
+		return false
+	if not manifest.get("micro") is Dictionary:
+		manifest["micro"] = {}
+	var dir := gen_root.path_join("tex")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	var ok := true
+	var baked := 0
+	for faction: String in factions:
+		if faction == "shared":
+			continue
+		var stem := FactionIds.stem(faction)
+		var tiles := _micro_tiles(src, factions[faction], factions["shared"])
+		var key := _micro_key(tiles, faction)
+		var outs := {"a": dir.path_join("micro_%s_a.res" % stem), "n": dir.path_join("micro_%s_n.res" % stem)}
+		recover_backup(outs["a"])
+		recover_backup(outs["n"])
+		var row: Dictionary = manifest["micro"].get(stem, {})
+		if not force and not key.is_empty() and str(row.get("key", "")) == key and FileAccess.file_exists(outs["a"]) and FileAccess.file_exists(outs["n"]):
+			continue
+		# A slice always bakes one stale faction, so a slow machine still gets through all six.
+		if baked > 0 and max_s > 0.0 and (Time.get_ticks_msec() - t_start) / 1000.0 > max_s:
+			out_of_time = true
+			break
+		baked += 1
+		var t0 := Time.get_ticks_msec()
+		manifest["micro"].erase(stem)   # until both files are in place
+		if key.is_empty() or not _bake_micro_pair(tiles, _micro_pivot(faction), outs):
+			push_error("[assets] micro-materials for %s could not be baked" % faction)
+			import_failures.append("micro:" + stem)
+			ok = false
+			continue
+		manifest["micro"][stem] = {"key": key}
+		_save_manifest()
+		print("[assets] micro-materials %s (%d ms)" % [stem, Time.get_ticks_msec() - t0])
+	return ok
+
+
+# The five layers in slot order, each [tint and roughness png, normal and cavity png]. A slot nobody fills stays [].
+static func _micro_tiles(src: String, own: Dictionary, shared: Dictionary) -> Array:
+	var tiles: Array = []
+	for i in LOOK.MICRO_LAYERS:
+		tiles.append([])
+	for m: Dictionary in (own.get("materials", []) as Array) + (shared.get("materials", []) as Array):
+		var slot := int(m.get("slot", -1))
+		if slot >= 0 and slot < tiles.size():
+			tiles[slot] = [src.path_join(str(m["files"]["a"]["file"])), src.path_join(str(m["files"]["n"]["file"]))]
+	return tiles
+
+
+# The roughness a tile's "no change" stands for when its relief is turned into roughness: the middle of the faction's own paint.
+static func _micro_pivot(faction: String) -> float:
+	return float(LOOK.HULL_SURFACE.PROFILES[FactionIds.canon(faction)]["rough"][0])
+
+
+# Everything the two files depend on, or "" when a tile is missing.
+static func _micro_key(tiles: Array, faction: String) -> String:
+	if not LOOK.HULL_SURFACE.PROFILES.has(FactionIds.canon(faction)):
+		return ""
+	var parts := [MICRO_BAKE_VER, TEX_MIP_VER, _micro_pivot(faction)]
+	for pair: Array in tiles:
+		if pair.is_empty() or not FileAccess.file_exists(pair[0]) or not FileAccess.file_exists(pair[1]):
+			return ""
+		parts.append_array([FileAccess.get_sha256(pair[0]), FileAccess.get_sha256(pair[1])])
+	return JSON.stringify(parts).sha256_text()
+
+
+static func _micro_png(path: String) -> Image:
+	var img := Image.new()
+	if img.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) != OK:
+		return null
+	img.convert(Image.FORMAT_RGBA8)
+	return img
+
+
+func _bake_micro_pair(tiles: Array, pivot: float, outs: Dictionary) -> bool:
+	var a_layers: Array[Image] = []
+	var n_layers: Array[Image] = []
+	for pair: Array in tiles:
+		var a := _micro_png(pair[0])
+		var n := _micro_png(pair[1])
+		if a == null or n == null or a.get_size() != n.get_size() or (not a_layers.is_empty() and a.get_size() != a_layers[0].get_size()):
+			return false
+		a = micro_rough_mips(a, n, pivot)
+		n.generate_mipmaps()   # plain data; hull_slope() rebuilds the normal's length
+		if a.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK or n.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK:
+			return false
+		a_layers.append(a)
+		n_layers.append(n)
+	return _save_micro(a_layers, outs["a"]) and _save_micro(n_layers, outs["n"])
+
+
+# A tint and roughness tile with its whole mip chain. Tint and roughness change are linear data, so each level is a plain
+# average. On top, each level's roughness change grows by what the normals averaged away at that level are worth (toksvig_mips,
+# issue 4372), measured about the faction's own roughness. rgb = tint / 2, a = 0.5 + roughness change * 2.
+static func micro_rough_mips(a: Image, normal: Image, pivot: float) -> Image:
+	var out := a.duplicate() as Image
+	out.convert(Image.FORMAT_RGBA8)
+	var rough := Image.create_empty(out.get_width(), out.get_height(), false, Image.FORMAT_RGBA8)
+	var texels := out.get_data()
+	var green := PackedByteArray()   # change byte -> roughness byte
+	green.resize(256)
+	for b in 256:
+		green[b] = clampi(roundi(pivot * 255.0 + (b - 127.5) * 0.5), 0, 255)
+	var data := rough.get_data()
+	for i in range(3, texels.size(), 4):
+		data[i - 2] = green[texels[i]]
+	rough.set_data(out.get_width(), out.get_height(), false, Image.FORMAT_RGBA8, data)
+	var spread := toksvig_mips(rough, normal).get_data()
+	rough.generate_mipmaps()
+	var plain := rough.get_data()
+	out.generate_mipmaps()
+	texels = out.get_data()
+	for i in range(out.get_mipmap_offset(1) + 3, texels.size(), 4):
+		var gain := spread[i - 2] - plain[i - 2]
+		if gain > 0:
+			texels[i] = mini(texels[i] + gain * 2, 255)
+	return Image.create_from_data(out.get_width(), out.get_height(), true, Image.FORMAT_RGBA8, texels)
+
+
+# Written beside the target, read back as the game will read it, then swapped in whole.
+static func _save_micro(layers: Array[Image], path: String) -> bool:
+	var made := MicroArray.new()
+	if made.create_from_images(layers) != OK:
+		return false
+	made.layers = layers
+	var tmp := path.get_base_dir().path_join("tmp_" + path.get_file())
+	if ResourceSaver.save(made, tmp) != OK:
+		return false
+	var back := ResourceLoader.load(tmp, "", ResourceLoader.CACHE_MODE_IGNORE) as Texture2DArray
+	if back == null or back.get_script() != null or back.get_layers() != layers.size() or back.get_format() != layers[0].get_format() \
+			or back.get_width() != layers[0].get_width() or not back.has_mipmaps():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		return false
+	return _replace_file_atomic(tmp, path)
 
 
 # Shared by the builder and the install readback. The new stamp format also refreshes older ship scenes once.

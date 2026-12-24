@@ -3021,7 +3021,7 @@ static func _paint_piece(am: ArrayMesh, pc: Dictionary, weathered: bool, fx, fir
 			# as flat grey slabs there (pass 3, c26), so a strained wreck's insides are powered down and sooted
 			# R416 5.3 (Wounds V2): the faction's own interior shader carries on into the wreck (fx.wreck_interior)
 			var room: Material = _wreck_room(fx, sd, pc) if fx != null and fx.death_story else sd["mat"]
-			if fx != null and fx.death_story and room is ShaderMaterial and _keep_wreck_paint(pc.get("faction", "")) and BREACH.v2_on():
+			if fx != null and fx.death_story and room is ShaderMaterial and pc.get("faction", "") in ROOM_CLOCKS and BREACH.v2_on():
 				var clocks: Dictionary = pc.get_or_add("room_clocks", {})
 				if not clocks.has(room):
 					clocks[room] = room.duplicate()
@@ -3035,6 +3035,10 @@ static func _paint_piece(am: ArrayMesh, pc: Dictionary, weathered: bool, fx, fir
 		if base != null:
 			hull_mat.set_shader_parameter("fx_burnt_cell", Vector3.ONE * maxf(length * 0.05, 0.001))
 		hull_mat.set_shader_parameter("fx_power", 0.0)
+		# Issue 4396: this paint is on screen until the live hull's own replaces it (_prepare_wreck_surface), so it reads the
+		# grain in the same frame.
+		if sd.has("source_pose") and sd["source_pose"] != Transform3D.IDENTITY:
+			_piece_part_space(hull_mat, sd["source_pose"])
 		hull_mat.set_shader_parameter("fx_weather", 0.8 if weathered else 0.0)
 		var rim = (pc.get("dstyle", {}) as Dictionary).get("rim")
 		if rim is Color: hull_mat.set_shader_parameter("fx_scorch_col", rim)
@@ -3064,8 +3068,20 @@ static func _paint_piece(am: ArrayMesh, pc: Dictionary, weathered: bool, fx, fir
 	return -1
 
 
+# Every faction's wreck keeps its hull's own paint: the plate tone and grain (issue 4183), and the micro-materials (issue 4396).
+const WRECK_PAINT := ["sunward", "hullbreakers", "meridian", "glasswrights", "eclipse", "chorus"]
+# The factions whose wrecked rooms are private copies that restart their settle clock at the split (_restamp_interiors). The
+# other three take the shared room of the death moment there, as before: keeping the hull's paint changes no inside.
+const ROOM_CLOCKS := ["sunward", "glasswrights", "meridian"]
+
+
 static func _keep_wreck_paint(faction: String) -> bool:
-	return faction in ["sunward", "glasswrights", "meridian"]   # issue 4183: Layer 1 plate tone and detail relief on H7_23's halves
+	return faction in WRECK_PAINT
+
+
+# pose: the frame of the part a piece's surface was cut from, in the frame the piece's vertices are in.
+static func _piece_part_space(mat: ShaderMaterial, pose: Transform3D) -> void:
+	HULL.set_part_space(mat, pose.affine_inverse(), pose.basis.transposed())
 
 
 # Issue 2966 r8b (Artoo on eea5342f): the painted copy's back-face depth line is Sunward only until a matched Glasswright
@@ -3136,9 +3152,7 @@ static func _prepare_wreck_surface(s, pc: Dictionary, mesh: ArrayMesh, si: int, 
 			mat.set_shader_parameter("glass_web_span", Vector2.ZERO)
 		var pose: Transform3D = sd["source_pose"]
 		if code.contains("uniform bool wreck_part_space") and pose != Transform3D.IDENTITY:
-			mat.set_shader_parameter("wreck_part_space", true)
-			mat.set_shader_parameter("wreck_to_part", pose.affine_inverse())
-			mat.set_shader_parameter("wreck_normal_to_part", pose.basis.transposed())
+			_piece_part_space(mat, pose)
 		# Issue 2966 r6: the copied live plating can still carry fx_v2 -1 (never damaged before death), which ran the
 		# legacy voxel ember grid over the engine pods and guns. A wreck piece always takes its faction's wound profile.
 		if WOUNDS.v2() and code.contains("uniform int fx_v2"):

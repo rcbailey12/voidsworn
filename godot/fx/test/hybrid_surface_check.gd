@@ -1,0 +1,981 @@
+extends SceneTree
+# Issue 4396 (Refs #4366): the hybrid hull surface. One shader draws the intact hull, the wounded hull, the wreck and the popped
+# plate; a glb that says micro_lib: 1 wears its faction's five micro-materials, picked per vertex by COLOR_0 alpha.
+#    1 packed ORM     one shared texture gives the same roughness, metal and AO (its floor included) as three separate ones
+#    2 one fetch      and is read once
+#    3 slots          alpha 16 + 32 * slot decodes with 15 bytes of error either way; 255 is the legacy grain
+#    4 part space     intact, wreck and popped plate light alike within 0.25 degrees at scale 14.5, turned and mirrored
+#    5 tilt           a ramp tile leans the right way on all six faces
+#    6 roughness      a hybrid hull's baked roughness comes out as it went in
+#    7 opt in         a hull without micro_lib gives the plain formula's numbers, whatever its alpha bytes say
+#    8 plate tone     bake_plates tones a surface whose alphas differ and leaves every alpha byte alone
+#    9 six factions   every faction's wreck keeps its paint, its micro-materials and its part space
+#   10 bank           the reviewed shader labels are unchanged and a hybrid hull brings no shader of its own
+#   11 frame          no hull shader writes TANGENT or BINORMAL
+#   baker             build_assets.gd bake_micro_arrays() and LOOK.micro_arrays() for all six factions, on 128 pixel cuts of the real
+#                     tiles: layer order, linear and Toksvig mips, incremental, sliced, pruned, a missing tile, missing arrays
+# A row that reads the shader runs twice: on the live text it must hold, and on a copy with the named mistake planted it must fail.
+# The maths is the live materials' own text on the CPU (tools/ci/vertex_probe.gd). No source file is read as text. The headless
+# renderer still parses every shader, so a GLSL error shows here. Needs no built hulls and no GPU.
+# Run: godot --headless --path godot --script res://fx/test/hybrid_surface_check.gd
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const BUILD_ASSETS := preload("res://render/build_assets.gd")
+const SHADER_BANK := preload("res://render/shader_bank.gd")
+const SKEEP := preload("res://render/shader_keep.gd")
+const STATIC_CACHES := preload("res://render/static_caches.gd")
+const SURF := preload("res://render/look_hull_surface.gd")
+const LOOK := preload("res://render/look.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const BREACH := preload("res://fx/fx_breach.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+const FX := preload("res://fx/fx.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")
+
+const FACTIONS := {"sunward": "V15_37", "hullbreakers": "C14s_23", "meridian": "H7_23", "glasswrights": "I8_37", "chorus": "B16_23",
+	"eclipse": "D9_23"}
+const FIT := 14.5         # a cruiser's fitted scale: game units per model unit
+const LEGACY := 7.0
+const CUT := 128          # the side of the tiles the baker is run on here
+const LIBRARY := "res://assets/ships/micro"
+
+
+class ErrorCapture:
+	extends Logger
+	var errors: Array[String] = []
+	var lock := Mutex.new()
+
+	func _log_error(_function: String, file: String, line: int, code: String, rationale: String, _notify: bool, type: int,
+			_backtraces: Array[ScriptBacktrace]) -> void:
+		if type != ERROR_TYPE_WARNING:
+			lock.lock()
+			errors.append("%s:%d %s %s" % [file, line, code, rationale])
+			lock.unlock()
+
+	# Takes the errors that name `what` out of the list and returns how many there were.
+	func claim(what: String) -> int:
+		lock.lock()
+		var before := errors.size()
+		errors = errors.filter(func(row: String) -> bool: return not row.contains(what))
+		var n := before - errors.size()
+		lock.unlock()
+		return n
+
+
+# The repo's GLSL runner with what the hull shader adds: vector maths, derivatives, and textures that may be functions of where
+# they are read. stage "body" runs the hull part of fragment(), which the intact and the damaged shader share word for word.
+class Lens:
+	extends "res://tools/ci/vertex_probe.gd"
+	var maps := {}    # sampler -> its texel, or a Callable from the coordinate to one
+	var reads := {}   # sampler -> how many times it was read
+	static var bodies := {}   # not GPU: shader text -> its parsed hull fragment
+
+	func _init(mat: ShaderMaterial, body := false) -> void:
+		super(mat, {})
+		if body:
+			var code := mat.shader.code
+			if not bodies.has(code):
+				var from := code.find("\tALBEDO = hull_albedo.rgb")
+				var last := "* hull_emission_energy;\n"
+				var text := code.substr(from, code.find(last, from) + last.length() - from) if from >= 0 else ""
+				bodies[code] = _parse(code.replace("void vertex()", "void vertex_stage()") + "\nvoid vertex() {\n" + text + "}\n")
+			_defines = bodies[code]["defines"]
+			_funcs = bodies[code]["funcs"]
+			_body = bodies[code]["body"]
+		for row in mat.shader.get_shader_uniform_list():
+			var value = mat.get_shader_parameter(row["name"])
+			if row["type"] == TYPE_OBJECT: env[row["name"]] = str(row["name"])
+			elif value is Transform3D: env[row["name"]] = Projection(value)
+			elif value is int or value is Projection or value is Basis: env[row["name"]] = value
+			elif value is Color: env[row["name"]] = Vector4(value.r, value.g, value.b, value.a)
+			elif value == null and row["type"] == TYPE_PROJECTION: env[row["name"]] = Projection.IDENTITY   # as the engine starts them
+			elif value == null and row["type"] == TYPE_BASIS: env[row["name"]] = Basis.IDENTITY
+
+	func _read(sampler: String, at: Variant) -> Vector4:
+		reads[sampler] = int(reads.get(sampler, 0)) + 1
+		var texel: Variant = maps.get(sampler, Vector4(1, 1, 1, 1))
+		return texel.call(at) if texel is Callable else texel
+
+	func _call(name: String, a: Array) -> Variant:
+		match name:
+			"texture", "textureGrad": return _read(a[0], a[1])
+			"dFdx", "dFdy": return a[0] * 0.0
+			"dot": return a[0].dot(a[1])
+			"sqrt": return sqrt(a[0])
+			"floor": return floorf(a[0])
+			"abs": if not a[0] is float: return a[0].abs()
+			"pow": if not a[0] is float: return Vector3(pow(a[0].x, a[1].x), pow(a[0].y, a[1].y), pow(a[0].z, a[1].z))
+		return super(name, a)
+
+
+# One vertex as the mesh gives it: place, normal, tangent and its sign, UV and COLOR_0.
+class Point:
+	var v := Vector3.ZERO
+	var n := Vector3.BACK
+	var t := Vector3.RIGHT
+	var w := 1.0
+	var uv := Vector2.ZERO
+	var slot := 0
+
+	func _init(at: Vector3, normal: Vector3, tangent: Vector3, sign_ := 1.0, slot_ := 0) -> void:
+		v = at
+		n = normal.normalized()
+		t = (tangent - n * n.dot(tangent)).normalized()
+		w = sign_
+		slot = slot_
+
+	func b() -> Vector3:
+		return n.cross(t) * w
+
+
+var failures := 0
+var logger := ErrorCapture.new()
+var world: Node3D
+var temp := ""
+var rng := RandomNumberGenerator.new()
+var note := ""   # what the last failing row found
+
+
+func _init() -> void:
+	GUARD.arm(self, "hybrid_surface_check")
+	OS.add_logger(logger)
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _check(ok: bool, msg: String) -> void:
+	print(("PASS " if ok else "FAIL ") + msg)
+	if not ok:
+		failures += 1
+
+
+# Holds on the live shader text and fails on the planted one. `row` is a Callable from a material to whether the row holds.
+func _row(name: String, row: Callable, mat: ShaderMaterial, plants: Dictionary) -> void:
+	note = ""
+	var holds: bool = row.call(mat)
+	_check(holds, name if holds or note.is_empty() else "%s (%s)" % [name, note])
+	for what: String in plants:
+		var bad := _planted(mat, plants[what])
+		_check(bad != null and not row.call(bad), "%s: the row catches it when %s" % [name.get_slice(":", 0), what])
+
+
+# The same material on a copy of its shader with text swapped. Every target must be there, or the plant is out of date.
+func _planted(mat: ShaderMaterial, swaps: Dictionary) -> ShaderMaterial:
+	var code := mat.shader.code
+	for from: String in swaps:
+		if not code.contains(from):
+			_check(false, "the planted mistake still finds its line: " + from)
+			return null
+		code = code.replace(from, swaps[from])
+	var made := ShaderMaterial.new()
+	made.shader = Shader.new()
+	made.shader.code = code
+	for row in mat.shader.get_shader_uniform_list():
+		var value = mat.get_shader_parameter(row["name"])
+		if value != null: made.set_shader_parameter(row["name"], value)
+	return made
+
+
+# ---------------------------------------------------------------- fixtures
+
+func _tex(col: Color) -> ImageTexture:
+	var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	img.fill(col)
+	return ImageTexture.create_from_image(img)
+
+
+# A hull paint as the glb importer makes it: AO in red, roughness in green, metal in blue, from one texture or from three.
+func _paint(faction: String, extras := {}, one_texture := true) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.resource_name = FACTIONS[faction] + "_hull"
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.albedo_texture = _tex(Color(0.4, 0.42, 0.45))
+	var orm := _tex(Color(0.9, 0.5, 0.2))
+	m.roughness_texture = orm
+	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	m.metallic = 1.0
+	m.metallic_texture = orm if one_texture else _tex(Color(0.9, 0.5, 0.2))
+	m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	m.ao_enabled = true
+	m.ao_texture = orm if one_texture else _tex(Color(0.9, 0.5, 0.2))
+	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	m.normal_enabled = true
+	m.normal_texture = _tex(Color(0.5, 0.5, 1.0))
+	m.vertex_color_use_as_albedo = true
+	if not extras.is_empty(): m.set_meta("extras", extras)
+	return m
+
+
+func _fitted(faction: String, extras := {}, one_texture := true) -> BaseMaterial3D:
+	return LOOK.fitted(LOOK.hull(_paint(faction, extras, one_texture), faction, true), FIT) as BaseMaterial3D
+
+
+func _skin(faction: String, extras := {}, one_texture := true) -> ShaderMaterial:
+	return SURF.wrap(_fitted(faction, extras, one_texture)) as ShaderMaterial
+
+
+func _byte(slot: int) -> int:
+	return 255 if slot == LEGACY else 16 + 32 * slot
+
+
+# The varyings vertex() leaves for one point.
+func _vertex(mat: ShaderMaterial, p: Point, alpha := -1) -> Dictionary:
+	var lens := Lens.new(mat)
+	var out := lens.run({"UV": p.uv, "COLOR": Vector4(1, 1, 1, (alpha if alpha >= 0 else _byte(p.slot)) / 255.0), "NORMAL": p.n, "VERTEX": p.v,
+		"TANGENT": p.t, "BINORMAL": p.b()})
+	if not lens.trouble.is_empty(): _check(false, "vertex() runs on the CPU (%s)" % lens.trouble)
+	return out
+
+
+# The whole hull surface for one point: vertex(), then the hull part of fragment(). Returns what it wrote, plus "reads".
+func _shade(mat: ShaderMaterial, p: Point, maps := {}, alpha := -1) -> Dictionary:
+	var made := _vertex(mat, p, alpha)
+	var lens := Lens.new(mat, true)
+	lens.maps = {"hull_color": Vector4(0.4, 0.5, 0.6, 1), "hull_rough": Vector4(0.9, 0.5, 0.2, 1), "hull_metal": Vector4(0.9, 0.5, 0.2, 1),
+		"hull_ao": Vector4(0.9, 0.5, 0.2, 1), "hull_normal": Vector4(0.5, 0.5, 1, 1), "hull_detail_albedo": Vector4(0.7, 0.7, 0.7, 0.4),
+		"hull_detail_normal": Vector4(0.5, 0.5, 1, 1), "hull_emission": Vector4(0, 0, 0, 1), "micro_a": Vector4(0.5, 0.5, 0.5, 0.5),
+		"micro_n": Vector4(0.5, 0.5, 1, 1)}
+	lens.maps.merge(maps, true)
+	var inputs := {"MODEL_MATRIX": Projection.IDENTITY, "NORMAL": p.n, "NORMAL_MAP": Vector3(0.5, 0.5, 1), "NORMAL_MAP_DEPTH": 1.0,
+		"CLEARCOAT": 0.0, "ROUGHNESS": 1.0, "METALLIC": 0.0, "AO": 1.0}
+	for key in ["UV", "hull_color_v", "hull_tp_pos", "hull_tp_w", "hull_tp_n", "hull_tp_t", "hull_tp_b", "hull_slot"]: inputs[key] = made[key]
+	var out := lens.run(inputs)
+	if not lens.trouble.is_empty(): _check(false, "the hull fragment runs on the CPU (%s)" % lens.trouble)
+	out["reads"] = lens.reads
+	return out
+
+
+# The normal Godot lights with: its own unpacking of NORMAL_MAP and NORMAL_MAP_DEPTH in the vertex's frame.
+func _lit(out: Dictionary, p: Point) -> Vector3:
+	var m: Vector3 = out["NORMAL_MAP"]
+	var x := m.x * 2.0 - 1.0
+	var y := m.y * 2.0 - 1.0
+	var mapped := p.t * x + p.b() * y + p.n * sqrt(maxf(0.0, 1.0 - x * x - y * y))
+	return p.n.lerp(mapped, out["NORMAL_MAP_DEPTH"]).normalized()
+
+
+func _angle(a: Vector3, b: Vector3) -> float:
+	return rad_to_deg(atan2(a.cross(b).length(), a.dot(b)))   # exact near zero, where acos is not
+
+
+func _packed_normal(slope: Vector2) -> Vector4:
+	var n := Vector3(slope.x, slope.y, 1.0).normalized() * 0.5 + Vector3.ONE * 0.5
+	return Vector4(n.x, n.y, 1.0, 1.0)   # rg normal, b cavity 1
+
+
+# ---------------------------------------------------------------- 1 and 2, the packed maps
+
+func _orm_matches(packed: ShaderMaterial, separate: ShaderMaterial) -> bool:
+	rng.seed = 4396
+	var p := Point.new(Vector3(0.1, 0.2, 0.3), Vector3.UP, Vector3.RIGHT, 1.0, 7)
+	for i in 64:
+		var texel := Vector4(rng.randf(), rng.randf(), rng.randf(), 1.0)
+		if i == 0: texel.x = 0.0   # a pocket baked black: only the floor is left
+		var one := _shade(packed, p, {"hull_rough": texel, "hull_metal": Vector4.ZERO, "hull_ao": Vector4.ZERO})
+		var three := _shade(separate, p, {"hull_rough": texel, "hull_metal": texel, "hull_ao": texel})
+		for out in ["ROUGHNESS", "METALLIC", "AO", "CLEARCOAT"]:
+			if one[out] != three[out]: return false
+		if i == 0 and not is_equal_approx(one["AO"], float(LOOK.v2_of("ao_floor"))): return false
+	return true
+
+
+func _orm_reads(mat: ShaderMaterial) -> int:
+	var n := 0
+	var reads: Dictionary = _shade(mat, Point.new(Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 1.0, 7))["reads"]
+	for sampler in ["hull_orm", "hull_rough", "hull_metal", "hull_ao"]: n += int(reads.get(sampler, 0))
+	return n
+
+
+func _check_packed() -> void:
+	var packed := _skin("meridian")
+	var separate := _skin("meridian", {}, false)
+	_check(packed.get_shader_parameter("hull_packed") == true and separate.get_shader_parameter("hull_packed") == null,
+		"a hull is packed only when roughness, metal and AO are one texture")
+	var no_ao := _paint("meridian")
+	no_ao.ao_enabled = false
+	var orm := ORMMaterial3D.new()
+	orm.orm_texture = _tex(Color(0.9, 0.5, 0.2))
+	_check(HULL.intact_material(no_ao).get_shader_parameter("hull_packed") == null and HULL.intact_material(orm).get_shader_parameter("hull_packed") == null
+		and HULL.intact_material(orm).get_shader_parameter("hull_has_orm") == true, "a hull with no AO and an ORM material are not")
+	_row("1 packed ORM: 64 texels give the numbers of three separate maps, AO floor included", _orm_matches.bind(separate), packed,
+		{"two channels are swapped": {"METALLIC = hull_metallic * dot(o, hull_metal_channel);": "METALLIC = hull_metallic * dot(o, hull_rough_channel);"}})
+	_row("2 one fetch: a packed hull reads its ORM once", func(mat: ShaderMaterial) -> bool: return _orm_reads(mat) == 1, packed,
+		{"the second fetch comes back": {"AO = dot(o, hull_ao_channel);": "AO = dot(texture(hull_ao, UV), hull_ao_channel);"}})
+	_check(_orm_reads(separate) == 3, "and an unpacked one reads its three maps")
+
+
+# ---------------------------------------------------------------- 3, the slot byte
+
+func _decodes(mat: ShaderMaterial, bytes: Dictionary) -> bool:
+	for byte: int in bytes:
+		if _vertex(mat, Point.new(Vector3.ZERO, Vector3.UP, Vector3.RIGHT), byte)["hull_slot"] != float(bytes[byte]): return false
+	return true
+
+
+func _check_slots(hybrid: ShaderMaterial) -> void:
+	var bytes := {255: 7}
+	for slot in LOOK.MICRO_LAYERS:
+		for error in range(-15, 16): bytes[_byte(slot) + error] = slot
+	_check(_decodes(hybrid, bytes), "3 slots: 0 to 4 decode at every byte up to 15 off, and 255 is the legacy grain")
+	_check(not _decodes(hybrid, {(_byte(0) + _byte(4)) / 2: 0}) and not _decodes(hybrid, {(_byte(0) + _byte(4)) / 2: 4}),
+		"3 slots: the row catches it when two IDs are averaged")
+	# The averaging happens in the rasteriser unless the varying is flat.
+	_row("3 slots: and no pixel ever averages two of them", func(mat: ShaderMaterial) -> bool: return mat.shader.code.contains("varying flat float hull_slot;"),
+		hybrid, {"the slot is interpolated": {"varying flat float hull_slot;": "varying float hull_slot;"}})
+	var layers := {}
+	for slot in LOOK.MICRO_LAYERS:
+		var seen: Array = []
+		var noted := func(q: Vector3, texel: Vector4) -> Vector4:
+			seen.append(q.z)
+			return texel
+		_shade(hybrid, Point.new(Vector3(0.1, 0.2, 0.3), Vector3(1, 1, 1), Vector3.RIGHT, 1.0, slot),
+			{"micro_a": noted.bind(Vector4(0.5, 0.5, 0.5, 0.5)), "micro_n": noted.bind(Vector4(0.5, 0.5, 1, 1))})
+		layers[slot] = seen.size() == 6 and seen.all(func(z: float) -> bool: return z == float(slot))
+	_check(layers.values().all(func(ok: bool) -> bool: return ok), "each slot reads its own array layer on all three planes %s" % layers)
+
+
+# ---------------------------------------------------------------- 5, which way a tile leans
+
+# Every face a tile can lie flat on: its normal, then which way the tile's right and its up run there.
+const FACES := [[Vector3.BACK, Vector3.RIGHT, Vector3.UP], [Vector3.FORWARD, Vector3.RIGHT, Vector3.UP],
+	[Vector3.UP, Vector3.RIGHT, Vector3.FORWARD], [Vector3.DOWN, Vector3.RIGHT, Vector3.FORWARD],
+	[Vector3.RIGHT, Vector3.FORWARD, Vector3.UP], [Vector3.LEFT, Vector3.FORWARD, Vector3.UP]]
+
+
+# The tangent runs askew and may be left-handed, as a hull's own UVs do.
+func _ramp_leans(mat: ShaderMaterial) -> bool:
+	var slope := Vector2(0.12, 0.05)
+	for face: Array in FACES:
+		var n: Vector3 = face[0]
+		for spin: float in [0.0, 0.6, 2.4]:
+			for handed: float in [1.0, -1.0]:
+				var p := Point.new(Vector3(0.03, 0.07, -0.05), n, (face[1] as Vector3).rotated(n, spin), handed)
+				var want: Vector3 = (n + (face[1] as Vector3) * slope.x + (face[2] as Vector3) * slope.y).normalized()
+				if _angle(_lit(_shade(mat, p, {"micro_n": _packed_normal(slope)}), p), want) > 0.05: return false
+	return true
+
+
+func _check_tilt(hybrid: ShaderMaterial) -> void:
+	_row("5 tilt: a ramp tile leans the right way on all six faces", _ramp_leans, hybrid, {"the tile normal is mixed in raw": {
+		"g += w.z * vec3(-s.x, -s.y, 0.0);": "g += w.z * (hull_tp_t * -s.x + hull_tp_b * -s.y);",
+		"g += w.y * vec3(-s.x, 0.0, s.y);": "g += w.y * (hull_tp_t * -s.x + hull_tp_b * -s.y);",
+		"g += w.x * vec3(0.0, -s.y, s.x);": "g += w.x * (hull_tp_t * -s.x + hull_tp_b * -s.y);"}})
+	# The baked relief keeps its full depth beside the tile: LOOK had raised its scale for the old grain mix.
+	var p := Point.new(Vector3(0.03, 0.07, -0.05), Vector3.BACK, Vector3.RIGHT)
+	var both := _lit(_shade(hybrid, p, {"hull_normal": _packed_normal(Vector2(0.2, -0.1)), "micro_n": _packed_normal(Vector2(0.12, 0.05))}), p)
+	_check(_angle(both, Vector3(0.32, -0.05, 1.0).normalized()) < 0.05, "baked relief and tile add up as slopes, the relief at its own depth (%.3f degrees off)"
+		% _angle(both, Vector3(0.32, -0.05, 1.0).normalized()))
+
+
+# ---------------------------------------------------------------- 6 and 7, what a hybrid hull and a plain hull give
+
+func _roughness_passes(mat: ShaderMaterial) -> bool:
+	for slot: int in [0, 4, 7]:
+		for k in 19:
+			var rough := lerpf(0.08, 0.98, k / 18.0)
+			for metal: float in [0.0, 1.0]:
+				var out := _shade(mat, Point.new(Vector3(0.1, 0.2, 0.3), Vector3(1, 2, 3), Vector3.RIGHT, 1.0, slot), {"hull_rough": Vector4(1.0, rough, metal, 1.0)})
+				if absf(out["ROUGHNESS"] - rough) > 1e-6: return false
+	return true
+
+
+# The plain hull surface, written out here from its published formulas (Godot's detail layer and issue 4355's living finish).
+func _plain(p: Dictionary, t: Dictionary) -> Dictionary:
+	var grain: Vector4 = t["grain"]
+	var a := grain.w
+	var tone: Vector3 = Vector3(t["color"].x, t["color"].y, t["color"].z) * p["tint"]
+	var orm: Vector4 = t["orm"]
+	var rough: float = orm.y * p["rough"]
+	var metal: float = orm.z * p["metal"]
+	var out := {"ALBEDO": tone * (1.0 - a) + tone * Vector3(grain.x, grain.y, grain.z) * a,
+		"NORMAL_MAP": Vector3(t["normal"].x, t["normal"].y, t["normal"].z) * (1.0 - a) + Vector3(t["bump"].x, t["bump"].y, t["bump"].z) * a,
+		"NORMAL_MAP_DEPTH": p["scale"], "METALLIC": metal, "AO": p["floor"] + (1.0 - p["floor"]) * orm.x}
+	var profile: Array = SURF.PROFILES[p["faction"]]["rough"]
+	var dev := clampf(((grain.x + grain.y + grain.z) / 3.0 - p["grain"].x) * p["grain"].y, -2.0, 2.0)
+	out["ROUGHNESS"] = clampf(profile[0] + (rough - profile[0]) * profile[1] + p["grain"].z - dev * (profile[2] + profile[3] * metal), 0.08, 0.98)
+	return out
+
+
+# Every alpha byte is tried: only the glb's own micro_lib may turn the micro-materials on.
+func _reads_plain(mat: ShaderMaterial, faction: String, paint: BaseMaterial3D) -> bool:
+	rng.seed = 7
+	var known := {"faction": faction, "scale": paint.normal_scale, "floor": float(LOOK.v2_of("ao_floor")), "grain": mat.get_shader_parameter("hull_grain"),
+		"tint": Vector3(paint.albedo_color.r, paint.albedo_color.g, paint.albedo_color.b), "rough": paint.roughness, "metal": paint.metallic}
+	for slot: int in [0, 1, 2, 3, 4, 7]:
+		for i in 6:
+			var t := {}
+			for key in ["color", "orm", "normal", "grain", "bump"]: t[key] = Vector4(rng.randf(), rng.randf(), rng.randf(), rng.randf_range(0.1, 0.5))
+			t["orm"].w = 1.0   # an RGB map: the AO floor rides on its alpha
+			var out := _shade(mat, Point.new(Vector3(rng.randf(), rng.randf(), rng.randf()), Vector3(1, 2, -1), Vector3.RIGHT, 1.0, slot),
+				{"hull_color": t["color"], "hull_rough": t["orm"], "hull_metal": t["orm"], "hull_ao": t["orm"], "hull_normal": t["normal"],
+				"hull_detail_albedo": t["grain"], "hull_detail_normal": t["bump"], "micro_a": Vector4(0.2, 0.3, 0.4, 0.9), "micro_n": Vector4(0.7, 0.3, 0.2, 1)})
+			var want := _plain(known, t)
+			for name: String in want:
+				var gap: Variant = out[name] - want[name]
+				if (gap.length() if gap is Vector3 else absf(gap)) > 1e-5:
+					note = "%s is %s, not %s" % [name, out[name], want[name]]
+					return false
+			if out["reads"].has("micro_a") or out["reads"].has("micro_n"): return false
+	return true
+
+
+func _check_finish(hybrid: ShaderMaterial) -> void:
+	_row("6 roughness: a hybrid hull's baked roughness passes through within 1e-6 from 0.08 to 0.98", _roughness_passes, hybrid,
+		{"its contrast is 1.05": {"(rough - hull_micro.x) * hull_micro.y": "(rough - hull_micro.x) * 1.05"}})
+	for faction: String in FACTIONS:
+		var paint := _fitted(faction)
+		var plain := SURF.wrap(paint) as ShaderMaterial
+		_check(plain.get_shader_parameter("hull_hybrid") == null and plain.get_shader_parameter("micro_a") == null and not SURF.is_hybrid(paint),
+			"%s: a hull that does not opt in is bound to no micro-material" % faction)
+		_row("7 opt in: %s without micro_lib gives the plain formula's numbers for every alpha byte" % faction,
+			_reads_plain.bind(faction, paint), plain,
+			{"the switch defaults to on": {"uniform bool hull_hybrid = false;": "uniform bool hull_hybrid = true;"}} if faction == "sunward" else {})
+	for extra in [{"micro_lib": 0}, {"micro_lib": 2}, {"micro_lib": "1"}, {"coat": 0.2}]:
+		_check(not SURF.is_hybrid(_fitted("eclipse", extra)), "only micro_lib: 1 opts a hull in, not %s" % extra)
+	# a legacy face on a hybrid hull: the grain, at the depth the plain hull has
+	var p := Point.new(Vector3(0.1, 0.2, 0.3), Vector3(1, 2, 3), Vector3.RIGHT, 1.0, 7)
+	var grain: float = LOOK.detail_maps("meridian")[2]
+	var texels := {"hull_normal": Vector4(0.6, 0.45, 0.98, 1), "hull_detail_albedo": Vector4(0.7, 0.8, 0.9, grain), "hull_detail_normal": Vector4(0.4, 0.5, 0.95, 1)}
+	var a := _shade(hybrid, p, texels)
+	var b := _shade(_skin("meridian"), p, texels)
+	var gap := 0.0
+	for name in ["ALBEDO", "NORMAL_MAP"]: gap = maxf(gap, (a[name] - b[name]).length())
+	for name in ["NORMAL_MAP_DEPTH", "METALLIC", "AO"]: gap = maxf(gap, absf(a[name] - b[name]))
+	_check(gap < 1e-5 and not a["reads"].has("micro_a"), "a legacy face (alpha 255) on a hybrid hull draws the plain grain (%.6f off)" % gap)
+	# tint, roughness change and cavity all land
+	var worn := _shade(hybrid, Point.new(Vector3(0.1, 0.2, 0.3), Vector3(1, 2, 3), Vector3.RIGHT),
+		{"micro_a": Vector4(0.25, 0.5, 0.75, 0.7), "micro_n": Vector4(0.5, 0.5, 0.8, 1), "hull_color": Vector4(0.4, 0.4, 0.4, 1)})
+	var tint: Color = hybrid.get_shader_parameter("hull_albedo")
+	_check((worn["ALBEDO"] - Vector3(0.2 * tint.r, 0.4 * tint.g, 0.6 * tint.b)).length() < 1e-5 and absf(worn["ROUGHNESS"] - 0.6) < 1e-5
+		and absf(worn["AO"] - 0.8 * (float(LOOK.v2_of("ao_floor")) + (1.0 - float(LOOK.v2_of("ao_floor"))) * 0.9)) < 1e-5,
+		"a tile's tint, roughness change and cavity reach the light at their coded size")
+
+
+# ---------------------------------------------------------------- binding
+
+func _check_binding() -> void:
+	for faction: String in FACTIONS:
+		var paint := _fitted(faction, {"micro_lib": 1.0})   # a glTF number is always a float
+		var plain := _fitted(faction)
+		var pair := LOOK.micro_arrays(faction)
+		var skin := SURF.wrap(paint) as ShaderMaterial
+		var hurt := HULL.damage_material(skin, Transform3D.IDENTITY, {}, 9.5, faction == "chorus")
+		var moved := PackedStringArray()
+		for row in skin.shader.get_shader_uniform_list():
+			if skin.get_shader_parameter(row["name"]) != hurt.get_shader_parameter(row["name"]): moved.append(row["name"])
+		_check(pair.size() == 2 and skin.get_shader_parameter("hull_hybrid") == true and skin.get_shader_parameter("micro_a") == pair[0]
+			and skin.get_shader_parameter("micro_n") == pair[1] and moved.is_empty(),
+			"%s: an opted in hull is bound to its faction's arrays, and its first hit changes no hull uniform %s" % [faction, moved])
+		_check(is_equal_approx(skin.get_shader_parameter("hull_normal_scale"), _paint(faction).normal_scale)
+			and paint.normal_scale > 1.0 and (SURF.wrap(plain) as ShaderMaterial).get_shader_parameter("hull_normal_scale") == plain.normal_scale,
+			"%s: its baked relief takes back its own depth, and a plain hull keeps the raised one" % faction)
+		_check(skin.next_pass == null and skin.shader == (SURF.wrap(plain) as ShaderMaterial).shader, "%s: it draws in one pass with the shader every hull has" % faction)
+		_check(skin.get_shader_parameter("hull_coat") == (SURF.wrap(plain) as ShaderMaterial).get_shader_parameter("hull_coat")
+			and skin.get_shader_parameter("hull_pilot") == 1.0, "%s: it keeps its coat and its impact heat" % faction)
+	# opting in later, or a new bake, makes a new wrapper; nothing else does
+	var paint := _fitted("eclipse")
+	var first := SURF.wrap(paint)
+	paint.set_meta("extras", {"micro_lib": 1})
+	var second := SURF.wrap(paint)
+	_check(first != second and SURF.wrap(paint) == second, "a wrapper is remade when its hull opts in, then shared")
+	var fresh := LOOK.micro_arrays("eclipse").map(func(t: Texture2DArray) -> Resource: return ResourceLoader.load(t.resource_path, "", ResourceLoader.CACHE_MODE_IGNORE))
+	LOOK._micro["deathless"] = fresh
+	_check(SURF.wrap(paint) != second and (SURF.wrap(paint) as ShaderMaterial).get_shader_parameter("micro_a") == fresh[0], "and when the arrays are baked and loaded again")
+	OS.set_environment(SURF.ENV_TOGGLE, "0")
+	var off := SURF.wrap(_fitted("meridian", {"micro_lib": 1}))
+	_check(off is ShaderMaterial and off.get_shader_parameter("hull_hybrid") == true and off.get_shader_parameter("hull_pilot") == null
+		and SURF.wrap(_fitted("meridian")) is BaseMaterial3D, "VS_VISUAL_PILOT_B=0 leaves a hybrid hull its micro-materials and a plain one Godot's own material")
+	OS.unset_environment(SURF.ENV_TOGGLE)
+
+
+# ---------------------------------------------------------------- 4 and 9, wreck and popped plate
+
+# A relief that turns with where it is read: the same place on the hull must find the same slope on every piece of it.
+func _relief(q: Vector3) -> Vector4:
+	return _packed_normal(Vector2(0.10 * sin(TAU * q.x) + 0.02 * q.z, 0.08 * cos(TAU * (q.y + 0.2 * q.x))))
+
+
+# Flat faces, bevels and odd angles, at places a turned or shifted frame would show.
+func _points() -> Array[Point]:
+	var out: Array[Point] = []
+	var normals := [Vector3.BACK, Vector3.FORWARD, Vector3.UP, Vector3.DOWN, Vector3.RIGHT, Vector3.LEFT, Vector3(0, 1, 1), Vector3(1, 1, 1), Vector3(-2, 1, 0.4), Vector3(0.3, -1, 0.8)]
+	for i in normals.size() * 3:
+		var n: Vector3 = (normals[i / 3] as Vector3).normalized()
+		var p := Point.new(Vector3(0.31 * sin(i * 2.1), 0.13 * cos(i * 1.7), 0.22 * sin(i * 0.9 + 1.0)), n, n.cross(Vector3(0.3, 0.7, -0.6)).rotated(n, i * 0.8),
+			1.0 if i % 2 == 0 else -1.0, i / 3 % 5)
+		p.uv = Vector2(i, i * 0.5)
+		out.append(p)
+	return out
+
+
+func _arrays(points: Array[Point]) -> Array:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array(points.map(func(p: Point) -> Vector3: return p.v))
+	arr[Mesh.ARRAY_NORMAL] = PackedVector3Array(points.map(func(p: Point) -> Vector3: return p.n))
+	var tangents := PackedFloat32Array()
+	for p in points: tangents.append_array([p.t.x, p.t.y, p.t.z, p.w])
+	arr[Mesh.ARRAY_TANGENT] = tangents
+	arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array(points.map(func(p: Point) -> Vector2: return p.uv))
+	arr[Mesh.ARRAY_COLOR] = PackedColorArray(points.map(func(p: Point) -> Color: return Color(1, 1, 1, _byte(p.slot) / 255.0)))
+	arr[Mesh.ARRAY_INDEX] = PackedInt32Array(range(points.size()))
+	return arr
+
+
+# The points as a mesh holds them once `pose` has carried them, the way both cutters write a piece. A mirror turns the sign over.
+func _carried(points: Array[Point], pose: Transform3D) -> Array[Point]:
+	var out: Array[Point] = []
+	var nb := pose.basis.inverse().transposed()
+	for p in points:
+		var q := Point.new(pose * p.v, nb * p.n, pose.basis * p.t, -p.w if pose.basis.determinant() < 0.0 else p.w, p.slot)
+		q.uv = p.uv
+		out.append(q)
+	return out
+
+
+# A real popped plate of those points: fx_breach.gd's own worker and paint. [its points, its material].
+func _popped(fx: FX, ship, points: Array[Point], pose: Transform3D, worn: Material) -> Array:
+	var arr := _arrays(points)
+	var torn := BREACH.Torn.new()
+	torn.arr = arr
+	torn.P = pose * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+	torn.idx = arr[Mesh.ARRAY_INDEX]
+	torn.N = arr[Mesh.ARRAY_NORMAL]
+	torn.nb = pose.basis.inverse().transposed()
+	torn.xf = pose
+	torn.basis = pose.basis
+	torn.flip = pose.basis.determinant() < 0.0
+	torn.mat = worn
+	torn.worn = worn
+	torn.tris = PackedInt32Array(range(points.size() / 3))
+	torn.dist.resize(torn.tris.size())
+	var ent := BREACH.Ent.new()
+	ent.R = 2.0
+	var plates := BREACH._torn_plates({0: [torn]}, [ent], 1e-4, null)
+	if plates.size() != 1: return []
+	var made: Array = plates[0]["src"][0][0]
+	var out: Array[Point] = []
+	var T: PackedFloat32Array = made[Mesh.ARRAY_TANGENT]
+	for i in (made[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+		var q := Point.new(made[Mesh.ARRAY_VERTEX][i], made[Mesh.ARRAY_NORMAL][i], Vector3(T[i * 4], T[i * 4 + 1], T[i * 4 + 2]), T[i * 4 + 3],
+			int(roundi(made[Mesh.ARRAY_COLOR][i].a8 - 16) / 32))
+		q.uv = made[Mesh.ARRAY_TEX_UV][i]
+		out.append(q)
+	return [out, BREACH._plate_skin(fx, ship, plates[0]["worn"][0], plates[0]["parts"][0])]
+
+
+# The largest angle between the hull's own lit normals, carried by `pose`, and the piece's. UV names the vertex.
+func _worst(hull: Dictionary, piece: Array[Point], mat: ShaderMaterial, pose: Transform3D) -> float:
+	var worst := 0.0 if piece.size() == hull.size() else 180.0
+	var nb := pose.basis.inverse().transposed()
+	for p in piece:
+		worst = maxf(worst, _angle(_lit(_shade(mat, p, {"micro_n": _relief}), p), (nb * (hull[p.uv] as Vector3)).normalized()))
+	return worst
+
+
+func _hull_normals(mat: ShaderMaterial, points: Array[Point]) -> Dictionary:
+	var out := {}
+	for p in points: out[p.uv] = _lit(_shade(mat, p, {"micro_n": _relief}), p)
+	return out
+
+
+# The intact hull against the tile itself: on a flat face the light must lean by the tile's own slope, whatever the hull's scale.
+func _true_to_tile(mat: ShaderMaterial, points: Array[Point]) -> bool:
+	for i in 18:
+		var p := points[i]
+		var face: Array = FACES[i / 3]
+		var q := Vector3.ZERO
+		var tiles: float = (mat.get_shader_parameter("hull_detail_scale") as Vector3).x
+		q.x = p.v.dot(face[1]) * tiles
+		q.y = -p.v.dot(face[2]) * tiles   # an image runs down
+		q.z = p.slot
+		var n := _relief(q)
+		var m := Vector2(n.x, n.y) * 2.0 - Vector2.ONE
+		var want: Vector3 = (p.n * sqrt(1.0 - m.length_squared()) + (face[1] as Vector3) * m.x + (face[2] as Vector3) * m.y).normalized()
+		if _angle(_lit(_shade(mat, p, {"micro_n": _relief}), p), want) > 0.25: return false
+	return true
+
+
+# A loose piece in part space with the hull's own micro-materials.
+func _wears(piece: ShaderMaterial, hull: ShaderMaterial) -> bool:
+	for key in ["hull_hybrid", "micro_a", "micro_n"]:
+		if piece.get_shader_parameter(key) == null or piece.get_shader_parameter(key) != hull.get_shader_parameter(key): return false
+	return piece.get_shader_parameter("wreck_part_space") == true
+
+
+func _check_pieces() -> void:
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "max"})
+	var points := _points()
+	var poses := {"turned": Transform3D(Basis(Vector3(0.3, 1, 0.2).normalized(), 0.7).scaled(Vector3.ONE * FIT), Vector3(3.0, 0.4, -2.0))}
+	poses["mirrored"] = (poses["turned"] as Transform3D) * Transform3D(Basis.from_scale(Vector3(1, 1, -1)))
+	for faction: String in FACTIONS:
+		var skin := _skin(faction, {"micro_lib": 1})
+		var hull := _hull_normals(skin, points)
+		if faction == "meridian":
+			_row("4 part space: at scale 14.5 a flat face leans by its tile's own slope within 0.25 degrees", _true_to_tile.bind(points), skin,
+				{"the slope is multiplied by the scale": {"g /= sum;": "g /= sum;\n\t\tg *= hull_detail_scale.x;"}})
+		var body := Node3D.new()
+		world.add_child(body)
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays(points))
+		mesh.surface_set_material(0, skin)
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		body.add_child(mi)
+		fx.add_ship(faction, body, {"meshes": [mi], "shielded": false, "faction": faction})
+		var ship = fx.ships[faction]
+		mi.set_surface_override_material(0, HULL.damage_material(skin, Transform3D.IDENTITY, {}, 9.5, faction == "chorus"))
+		_check(DEATH._keep_wreck_paint(faction), "9 six factions: %s's wreck keeps the hull's own paint" % faction)
+		for turn: String in poses:
+			var pose: Transform3D = poses[turn]
+			var piece := _carried(points, pose)
+			var cut := ArrayMesh.new()
+			cut.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays(piece))
+			# the piece's first paint, then the hull's own over it
+			var pc := {"surfs": [{"mat": skin, "interior": false, "source_slot": Vector2i.ZERO, "source_pose": pose}], "faction": faction, "organic": faction == "chorus"}
+			DEATH._piece_materials(cut, pc, false, fx)
+			var bare := cut.surface_get_material(0) as ShaderMaterial
+			DEATH._prepare_wreck_surface(ship, pc, cut, 0, [], {})
+			var wreck := cut.surface_get_material(0) as ShaderMaterial
+			var pair := _popped(fx, ship, points, pose, skin)
+			_check(pair.size() == 2, "%s, %s: a plate pops" % [faction, turn])
+			if pair.is_empty(): continue
+			var plate := pair[1] as ShaderMaterial
+			var mine := [bare, wreck, plate].map(_wears.bind(skin))
+			_check(wreck != bare and mine == [true, true, true], "9 six factions: %s, %s: the bare piece, the painted wreck and the popped plate keep its micro-materials in part space %s" % [faction, turn, mine])
+			var gaps := [_worst(hull, piece, bare, pose), _worst(hull, piece, wreck, pose), _worst(hull, pair[0], plate, pose)]
+			_check(gaps.max() <= 0.25, "4 part space: %s, %s: bare piece, wreck and popped plate light as the hull did (%.4f, %.4f, %.4f degrees)" % [faction, turn, gaps[0], gaps[1], gaps[2]])
+			if faction != "meridian": continue
+			# the plate's frame without the step from its own middle back to the hull
+			var lost := plate.duplicate() as ShaderMaterial
+			HULL.set_part_space(lost, pose.affine_inverse(), pose.basis.transposed())
+			_check(_worst(hull, pair[0], lost, pose) > 0.25, "4 part space: the row catches it when a %s plate forgets where its middle was" % turn)
+			var still := wreck.duplicate() as ShaderMaterial
+			still.set_shader_parameter("wreck_part_space", false)
+			_check(_worst(hull, piece, still, pose) > 0.25, "4 part space: the row catches it when a %s wreck reads its own space" % turn)
+			_check((pair[0] as Array[Point]).all(func(p: Point) -> bool: return p.slot == points[int(p.uv.x)].slot), "a %s plate carries every slot byte" % turn)
+		fx.remove_ship(faction)
+		body.queue_free()
+	_check(not DEATH._keep_wreck_paint("") and DEATH.WRECK_PAINT.size() == FACTIONS.size(), "9 six factions: those six and no other")
+	fx.release()
+	fx.queue_free()
+
+
+# ---------------------------------------------------------------- 8, plate tone
+
+# Six separate boxes of one paint, so their tones differ. rgb: one colour, or one per vertex.
+func _plated(varied_rgb: bool, coloured := true) -> Node3D:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	var pos := PackedVector3Array()
+	var nor := PackedVector3Array()
+	var idx := PackedInt32Array()
+	var col := PackedColorArray()
+	for k in 6:
+		var box := BoxMesh.new()
+		box.size = Vector3(0.12, 0.05, 0.08 + 0.01 * k)
+		var part := box.get_mesh_arrays()
+		for i: int in part[Mesh.ARRAY_INDEX]: idx.append(i + pos.size())
+		for v: Vector3 in part[Mesh.ARRAY_VERTEX]:
+			pos.append(v + Vector3(k * 0.2 - 0.5, 0, 0))
+			col.append(Color(0.5 + 0.05 * (pos.size() % 7) if varied_rgb else 1.0, 1, 1, _byte([0, 1, 2, 3, 4, 7][(k + pos.size() / 4) % 6]) / 255.0))
+		nor.append_array(part[Mesh.ARRAY_NORMAL])
+	arr[Mesh.ARRAY_VERTEX] = pos
+	arr[Mesh.ARRAY_NORMAL] = nor
+	arr[Mesh.ARRAY_INDEX] = idx
+	if coloured: arr[Mesh.ARRAY_COLOR] = col
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	mesh.surface_set_material(0, _paint("sunward"))
+	var ship := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	ship.add_child(mi)
+	return ship
+
+
+func _colours(ship: Node3D) -> PackedColorArray:
+	return ((ship.get_child(0) as MeshInstance3D).mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+
+
+func _toned(before: PackedColorArray, after: PackedColorArray) -> bool:
+	var tones := {}
+	for i in before.size():
+		if after[i].a8 != before[i].a8: return false
+		tones[after[i].r8] = true
+	return tones.size() > 1
+
+
+func _check_plate_tone() -> void:
+	var ship := _plated(false)
+	var before := _colours(ship)
+	var stat := BUILD_ASSETS.bake_plates(ship, "sunward", FIT)
+	var after := _colours(ship)
+	_check(stat["surfaces"] == 1 and stat["authored"] == 0 and _toned(before, after), "8 plate tone: a surface with six slot bytes takes its plate tone and keeps every byte (%s)" % stat)
+	# what the old rule left behind (a whole-colour compare calls it authored and skips it), and a bake that writes one alpha
+	var one := after.duplicate()
+	for i in one.size(): one[i].a = before[0].a
+	_check(not _toned(before, before) and not _toned(before, one), "8 plate tone: the row catches it when whole colours are compared, or one alpha is written for all")
+	BUILD_ASSETS.bake_plates(ship, "sunward", FIT)
+	_check(_colours(ship) == after, "8 plate tone: baking twice changes nothing")
+	var authored := _plated(true)
+	var own := _colours(authored)
+	var left := BUILD_ASSETS.bake_plates(authored, "sunward", FIT)
+	_check(left["authored"] == 1 and left["surfaces"] == 0 and _colours(authored) == own, "8 plate tone: a surface with its own colours is still left alone")
+	var plain := _plated(false, false)
+	BUILD_ASSETS.bake_plates(plain, "sunward", FIT)
+	_check(Array(_colours(plain)).all(func(c: Color) -> bool: return c.a8 == 255), "8 plate tone: a hull with no COLOR_0 gets 255, the legacy grain")
+	for node: Node3D in [ship, authored, plain]: node.free()
+
+
+# ---------------------------------------------------------------- 10 and 11, the shader texts
+
+func _keeps_frame(mat: ShaderMaterial) -> bool:
+	var code := RegEx.create_from_string("//[^\\n]*").sub(mat.shader.code, "", true)
+	return RegEx.create_from_string("\\b(?:TANGENT|BINORMAL)\\b\\s*(?:\\.\\w+\\s*|\\[[^\\]]*\\]\\s*)?[-+*/]?=(?!=)").search(code) == null
+
+
+func _check_shaders() -> void:
+	var errors := SHADER_BANK.manifest_errors()
+	_check(errors.is_empty(), "10 bank: the reviewed shader labels are unchanged " + ", ".join(errors))
+	_check(not SHADER_BANK.manifest_errors(["render:hull_surface_hybrid"]).is_empty(), "10 bank: the row catches it when one more label is expected")
+	var bank := BUILD_ASSETS.collect_production_shaders()
+	var glass := _paint("glasswrights")
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	var bent := _fitted("eclipse", {"micro_lib": 1})
+	bent.bent_normal_enabled = true
+	bent.bent_normal_texture = _tex(Color(0.5, 0.5, 1.0))
+	var skin := _skin("eclipse", {"micro_lib": 1})
+	var mats := {"intact": skin, "intact bent": SURF.wrap(bent), "wounded": HULL.damage_material(skin, Transform3D.IDENTITY, {}, 9.5),
+		"wounded bent": HULL.damage_material(bent, Transform3D.IDENTITY, {}, 9.5), "see-through": HULL.damage_material(glass, Transform3D.IDENTITY, {}, 9.5),
+		"organic": HULL.damage_material(_skin("chorus", {"micro_lib": 1}), Transform3D.IDENTITY, {}, 9.5, true)}
+	var wreck := ShaderMaterial.new()
+	wreck.shader = HULL.wreck_copy_shader((mats["wounded"] as ShaderMaterial).shader)
+	mats["wreck copy"] = wreck
+	for name: String in mats:
+		var mat: ShaderMaterial = mats[name]
+		_check(bank.has(mat.shader.code) or bank.has(mat.shader), "10 bank: the %s shader of a hybrid hull is one the bank holds" % name)
+		_row("11 frame: the %s shader never writes TANGENT or BINORMAL" % name, _keeps_frame, mat,
+			{"one write is added": {"void vertex() {": "void vertex() {\n\tTANGENT = vec3(1.0, 0.0, 0.0);"}})
+	_check(not _keeps_frame(_planted(skin, {"void vertex() {": "void vertex() {\n\tBINORMAL.x *= 2.0;"})), "11 frame: a write to one part of it counts too")
+
+
+# ---------------------------------------------------------------- the baker
+
+func _builder(ships: String, gen: String) -> BUILD_ASSETS:
+	var b := BUILD_ASSETS.new()
+	b.ships_base = ships
+	b.gen_root = gen
+	b.start_manifest_ok = true
+	b.t_start = Time.get_ticks_msec()
+	return b
+
+
+# The real library with a CUT x CUT corner of every tile. Returns the ship folder it sits in.
+func _library() -> String:
+	var ships := temp.path_join("ships")
+	DirAccess.make_dir_recursive_absolute(ships.path_join("micro"))
+	var lib: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(LIBRARY.path_join("micro_libs.json")))
+	var f := FileAccess.open(ships.path_join("micro/micro_libs.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(lib))
+	f.close()
+	for faction: String in lib["factions"]:
+		for m: Dictionary in lib["factions"][faction]["materials"]:
+			for part in ["a", "n"]:
+				var file: String = m["files"][part]["file"]
+				var img := Image.new()
+				img.load_png_from_buffer(FileAccess.get_file_as_bytes(LIBRARY.path_join(file)))
+				_write_tile(img.get_region(Rect2i(0, 0, CUT, CUT)), ships.path_join("micro").path_join(file))
+	return ships
+
+
+# A test tile for the baker to read, never a review picture, so it is written as bytes and carries no picture stamp.
+static func _write_tile(img: Image, path: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(img.save_png_to_buffer())
+	f.close()
+
+
+# Where each layer's pixels sit in a saved array, or -1. The headless renderer keeps no layer pixels, so the file is read itself.
+func _layers_in(path: String, layers: Array) -> Array:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var hex := bytes.hex_encode()
+	return layers.map(func(img: Image) -> int:
+		var data := img.get_data()
+		var at := hex.find(data.slice(0, 256).hex_encode())
+		return at / 2 if at >= 0 and bytes.slice(at / 2, at / 2 + data.size()) == data else -1)
+
+
+func _check_baker() -> void:
+	var ships := _library()
+	var gen := temp.path_join("gen")
+	var tex := gen.path_join("tex/")
+	DirAccess.make_dir_recursive_absolute(tex)
+	LOOK.micro_dir = tex
+	LOOK._micro.clear()
+
+	# nothing baked: one error a faction, and an opted in hull keeps its plain grain
+	var lost := _fitted("eclipse", {"micro_lib": 1})
+	var skin := SURF.wrap(lost) as ShaderMaterial
+	HULL.damage_material(lost, Transform3D.IDENTITY, {}, 9.5)
+	SURF.wrap(_fitted("eclipse", {"micro_lib": 1}))
+	var plain := _skin("eclipse")
+	var same := true
+	for row in plain.shader.get_shader_uniform_list():
+		if row["type"] != TYPE_OBJECT: same = same and skin.get_shader_parameter(row["name"]) == plain.get_shader_parameter(row["name"])
+	_check(LOOK.micro_arrays("eclipse") == [] and logger.claim("no micro-materials") == 1 and same,
+		"baker: without its arrays an opted in hull keeps the plain grain, and the log says so once")
+
+	var b := _builder(ships, gen)
+	_check(b.bake_micro_arrays() and b.import_failures.is_empty() and (b.manifest["micro"] as Dictionary).size() == 6, "baker: all six factions bake (%s)" % [b.import_failures])
+	LOOK._micro.clear()
+	var lib: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ships.path_join("micro/micro_libs.json")))
+	for faction: String in FACTIONS:
+		var stem := FactionIds.stem(faction)
+		var pair := LOOK.micro_arrays(faction)
+		var good := pair.size() == 2 and pair == LOOK.micro_arrays(stem)
+		for t: Texture2DArray in pair:
+			good = good and t.get_class() == "Texture2DArray" and t.get_script() == null and t.get_layers() == LOOK.MICRO_LAYERS and t.get_format() == Image.FORMAT_BPTC_RGBA \
+				and t.has_mipmaps() and t.get_width() == CUT and t.get_height() == CUT and ResourceLoader.get_dependencies(t.resource_path).is_empty()
+		_check(good, "baker: %s: LOOK.micro_arrays() loads two plain five layer BC7 arrays with mips, by game id or stem" % faction)
+		# slot order, and every mip as micro_rough_mips makes it
+		var want := {"a": [], "n": []}
+		var pivot: float = SURF.PROFILES[faction]["rough"][0]
+		for m: Dictionary in lib["factions"][faction]["materials"] + lib["factions"]["shared"]["materials"]:
+			var a := Image.load_from_file(ships.path_join("micro").path_join(m["files"]["a"]["file"]))
+			var n := Image.load_from_file(ships.path_join("micro").path_join(m["files"]["n"]["file"]))
+			_check(int(m["slot"]) == want["a"].size(), "baker: %s: %s is slot %d" % [faction, m["name"], want["a"].size()])
+			n.convert(Image.FORMAT_RGBA8)
+			a = BUILD_ASSETS.micro_rough_mips(a, n, pivot)
+			n.generate_mipmaps()
+			for img: Image in [a, n]: img.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC)
+			want["a"].append(a)
+			want["n"].append(n)
+		for part: String in want:
+			var at := _layers_in(tex + "micro_%s_%s.res" % [stem, part], want[part])
+			var sorted := at.duplicate()
+			sorted.sort()
+			_check(at.size() == 5 and at[0] > 0 and at == sorted and at[4] > at[0], "baker: %s: micro_%s_%s.res holds the five tiles in slot order, every mip byte for byte %s" % [faction, stem, part, at])
+	_check_mips()
+
+	# a second run touches nothing; a new pixel rebakes only its own faction
+	var mark := func(stem: String) -> void: FileAccess.open(tex + "micro_%s_n.res" % stem, FileAccess.WRITE).store_string("untouched")
+	var marked := func(stem: String) -> bool: return FileAccess.get_file_as_bytes(tex + "micro_%s_n.res" % stem) == "untouched".to_ascii_buffer()
+	for stem in ["corsair", "chorus"]: mark.call(stem)
+	b.bake_micro_arrays()
+	_check(marked.call("corsair") and marked.call("chorus"), "baker: unchanged tiles are not baked again")
+	var one: String = ships.path_join("micro").path_join(lib["factions"]["chorus"]["materials"][1]["files"]["n"]["file"])
+	var img := Image.load_from_file(one)
+	img.set_pixel(3, 3, Color(0.9, 0.4, 0.8))
+	_write_tile(img, one)
+	b.bake_micro_arrays()
+	_check(marked.call("corsair") and not marked.call("chorus"), "baker: one new pixel bakes its own faction again, and no other")
+
+	# the pool's prune keeps them and still takes a file nobody names
+	FileAccess.open(tex + "stray.res", FileAccess.WRITE).store_string("x")
+	b._prune_stale_tex()
+	_check(not FileAccess.file_exists(tex + "stray.res") and FileAccess.file_exists(tex + "micro_chorus_a.res") and FileAccess.file_exists(tex + "micro_ithar_n.res"),
+		"baker: the pool prune keeps the arrays")
+
+	# slices: each run past its time still finishes one faction, then all six
+	var sliced := _builder(ships, temp.path_join("sliced"))
+	sliced.max_s = 0.001
+	OS.delay_msec(5)
+	var steps: Array = []
+	while steps.size() < 8:
+		sliced.out_of_time = false
+		sliced.bake_micro_arrays()
+		steps.append((sliced.manifest["micro"] as Dictionary).size())
+		if not sliced.out_of_time: break
+	_check(steps == [1, 2, 3, 4, 5, 6], "baker: --max-seconds slices each finish a faction and the last says so %s" % [steps])
+
+	# a tile that is gone fails its faction out loud; a ship folder with no library has nothing to do
+	DirAccess.remove_absolute(one)
+	_check(not b.bake_micro_arrays() and b.import_failures == ["micro:chorus"] and not b.manifest["micro"].has("chorus") and b.manifest["micro"].size() == 5
+		and logger.claim("could not be baked") == 1, "baker: a missing tile fails its own faction only (%s)" % [b.import_failures])
+	var empty := _builder(temp.path_join("no_ships"), temp.path_join("no_gen"))
+	_check(empty.bake_micro_arrays() and not empty.manifest.has("micro") and not DirAccess.dir_exists_absolute(temp.path_join("no_gen")), "baker: a ship folder without a library bakes nothing")
+	for made: BUILD_ASSETS in [b, sliced, empty]: made.free()
+
+	# the rest of the check wears freshly baked arrays
+	_write_tile(img, one)
+	var last := _builder(ships, gen)
+	DirAccess.remove_absolute(tex + "micro_corsair_n.res")
+	last.bake_micro_arrays()
+	last.free()
+	LOOK._micro.clear()
+
+
+# The first texel of one mip level.
+func _texel(img: Image, level: int) -> Color:
+	var data := img.get_data()
+	var at := img.get_mipmap_offset(level)
+	return Color8(data[at], data[at + 1], data[at + 2], data[at + 3])
+
+
+func _check_mips() -> void:
+	# tint and roughness change are data: a black and white checker averages to half, never to the sRGB 188
+	var checker := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	var flat := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	flat.fill(Color(0.5, 0.5, 1.0))
+	var ridged := flat.duplicate() as Image
+	for y in 16:
+		for x in 16:
+			checker.set_pixel(x, y, Color(1, 1, 1, 0.5) if (x + y) % 2 == 0 else Color(0, 0, 0, 0.5))
+			ridged.set_pixel(x, y, Color(0.75 if x % 2 == 0 else 0.25, 0.5, 1.0))   # 30 degrees each way: one level down they cancel
+	var calm := BUILD_ASSETS.micro_rough_mips(checker, flat, 0.5)
+	var far: Color = _texel(calm, 1)
+	_check(absi(far.r8 - 128) <= 1 and absi(far.a8 - 128) <= 1 and calm.get_mipmap_count() == 4, "baker: a level down is a linear average, and flat tiles gain no roughness (%d, %d)" % [far.r8, far.a8])
+	var grey := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	grey.fill(Color(0.5, 0.5, 0.5, 0.5))
+	var rough := BUILD_ASSETS.micro_rough_mips(grey, ridged, 0.5)
+	var length := sqrt(0.75)
+	var want := (BUILD_ASSETS.toksvig_roughness(0.5, length) - 0.5) * 2.0 + 0.5
+	var got: Color = _texel(rough, 1)
+	_check(absf(got.a - want) < 0.015 and _texel(rough, 0) == grey.get_pixel(0, 0) and absi(got.r8 - 128) <= 1,
+		"baker: ridges a level down become the roughness Toksvig gives them (alpha %.3f, want %.3f), and level 0 stays" % [got.a, want])
+
+
+# ----------------------------------------------------------------
+
+func _run() -> void:
+	BUILD_ASSETS.library_only = true
+	world = Node3D.new()
+	root.add_child(world)
+	temp = OS.get_user_data_dir().path_join("hybrid_surface_4396_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(temp)
+	var dir_was := LOOK.micro_dir
+	_check_baker()
+	var hybrid := _skin("meridian", {"micro_lib": 1})
+	_check(hybrid.get_shader_parameter("hull_hybrid") == true, "the fixture hull is hybrid")
+	_check_packed()
+	_check_slots(hybrid)
+	_check_tilt(hybrid)
+	_check_finish(hybrid)
+	_check_binding()
+	_check_plate_tone()
+	_check_pieces()
+	_check_shaders()
+
+	hybrid = null
+	world.queue_free()
+	await process_frame
+	await process_frame
+	FX.clear_static()
+	STATIC_CACHES.clear_all()
+	_check(LOOK._micro.is_empty(), "clearing the static caches lets the arrays go")
+	LOOK.micro_dir = dir_was
+	_remove_tree(temp)
+	_check(logger.errors.is_empty(), "no engine or shader error in the whole check (%d) %s" % [logger.errors.size(), logger.errors.slice(0, 5)])
+	OS.remove_logger(logger)
+	print("HYBRID_SURFACE_4396 %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
+	quit(0 if failures == 0 else 1)
+
+
+func _remove_tree(dir: String) -> void:
+	if not dir.contains("hybrid_surface_4396_") or not DirAccess.dir_exists_absolute(dir): return
+	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
+	for name in DirAccess.get_directories_at(dir): _remove_tree(dir.path_join(name))
+	DirAccess.remove_absolute(dir)

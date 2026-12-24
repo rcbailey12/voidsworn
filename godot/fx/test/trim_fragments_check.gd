@@ -67,7 +67,7 @@ func _keeps_grain(finish: Dictionary, hull: BaseMaterial3D, faction: String) -> 
 
 
 func _run() -> void:
-	for faction in ["sunward", "meridian"]:
+	for faction in ["sunward", "hullbreakers", "meridian", "glasswrights", "eclipse", "chorus"]:
 		_faction(faction)
 	print("PASS trim layer 1 fragments, debris and wrecks" if fails == 0 else "FAIL trim layer 1 fragments: %d" % fails)
 	quit(0 if fails == 0 else 1)
@@ -110,11 +110,13 @@ func _faction(faction: String) -> void:
 	_ok((finish.get("uv", Vector2.ZERO) as Vector2).is_equal_approx(Vector2(0.375, 0.375)), faction + ": centred on the struck UV")
 	_ok(_keeps_grain(finish, hull, faction), faction + ": and the hull's grain, at the same size in game units")
 
-	# hit plates: the live burst packs the struck finish
+	# hit plates: the live burst packs the struck finish (a grown Chorus hull throws flesh, never plate)
+	var plated := faction != "chorus"
 	var pool: FRAGMENTS.Pool = fx.pools["plate"]
 	var slot := pool.particles.size()
-	DEBRIS.hit_debris(fx, WEAP, p, Vector3.UP, Vector3.RIGHT, fx.now, 1.0, 4, 6.0, 0.2, 0.7, "shell", faction, true, ship, {"debris": "plate"})
-	_ok(pool.particles.size() > slot and pool.particles[slot][26] >= 0, faction + ": hit plates are bound to the hull's finish")
+	if plated:
+		DEBRIS.hit_debris(fx, WEAP, p, Vector3.UP, Vector3.RIGHT, fx.now, 1.0, 4, 6.0, 0.2, 0.7, "shell", faction, true, ship, {"debris": "plate"})
+		_ok(pool.particles.size() > slot and pool.particles[slot][26] >= 0, faction + ": hit plates are bound to the hull's finish")
 
 	# a dent swaps in the wound shader; fragments still find the hull's paint under it
 	ship._marks.append(BREACH.dent(Vector3(0.5, 0, 0.15), Vector3.UP, 0.6, 0.12, 0.3))
@@ -131,8 +133,9 @@ func _faction(faction: String) -> void:
 	var dying := FRAGMENTS.death_source(ship, p, Vector3.UP)
 	_ok(dying.get("maps") == maps and _keeps_grain(dying, hull, faction), faction + ": death debris takes the hull's maps and grain")
 	slot = pool.particles.size()
-	DEBRIS.death_fragment(fx, ship, p, fx.now, 2.0, Vector3.UP * 4.0, 0.3, 0.5, 2.0, 0.4)
-	_ok(pool.particles.size() > slot and pool.particles[slot][26] >= 0, faction + ": a death fragment is bound to the hull's finish")
+	if plated:
+		DEBRIS.death_fragment(fx, ship, p, fx.now, 2.0, Vector3.UP * 4.0, 0.3, 0.5, 2.0, 0.4)
+		_ok(pool.particles.size() > slot and pool.particles[slot][26] >= 0, faction + ": a death fragment is bound to the hull's finish")
 
 	# a wreck piece, from the unhurt hull and from the wounded one
 	var cut := ArrayMesh.new()
@@ -152,6 +155,18 @@ func _faction(faction: String) -> void:
 	_ok(_keeps_layer(painted, hull) and painted.get_shader_parameter("wreck_part_space") == true
 		and (painted.get_shader_parameter("wreck_to_part") as Transform3D).is_equal_approx(pose.affine_inverse()),
 		faction + ": a painted wreck piece keeps them in the hull's own space, so the grain does not change size")
+
+	# issue 4396: the paint the piece wears until then reads the grain in the same frame
+	var early := ArrayMesh.new()
+	early.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface)
+	DEATH._piece_materials(early, {"surfs": [{"mat": hull, "interior": false, "source_slot": Vector2i(0, 0), "source_pose": pose}], "faction": faction}, false, fx)
+	var bare := early.surface_get_material(0) as ShaderMaterial
+	var same := _keeps_layer(bare, hull)
+	for key in ["wreck_part_space", "wreck_to_part", "wreck_normal_to_part"]:
+		same = same and bare.get_shader_parameter(key) != null and bare.get_shader_parameter(key) == painted.get_shader_parameter(key)
+	_ok(same, faction + ": and so does the piece before that paint arrives")
+	_ok((painted.get_shader_parameter("wreck_normal_to_part") as Basis).is_equal_approx(pose.basis.transposed()), faction + ": normals go back to the part with it")
+	_ok((cut.surface_get_material(0) as ShaderMaterial).get_shader_parameter("wreck_part_space") == null, faction + ": a piece with no frame of its own keeps the plain one")
 
 	fx.remove_ship("plated")
 	target.free()
