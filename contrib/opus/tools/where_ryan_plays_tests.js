@@ -574,6 +574,13 @@ for body in ('Neon (visual review): PASS at ' + SHA + GOOD, 'Neon look R3: PASS'
              'Neon blind review R3: CODE PASS\n\nHead: ' + OLD + GOOD, 'Notes.\n\nHead: 5308' + GOOD, 'Verified against cafe.' + GOOD, 'The head moved after this.' + GOOD, '> ' + passed + GOOD, tag('neon', 'PASS').strip(), tag('neon', 'CODE_PASS', OLD).strip()):
     refused(github([note(body)]), 'no code review has passed')
     refused(github([note('Neon blind review R2: FIX FIRST at ' + SHA), note(body)]), 'held at', 'Neon (code')   # so it lifts nothing either
+for more in (' moved after review', ' -> 5308', ' => 5308', ' ~> 5308', ' \u2192 5308', ' &rarr; 5308', ' -> 1234567', ' or 5308', '/5308', ' | 5308', ' (5308)', '\nor 5308', '\n5308', ' or cafe'):   # R1 on PR 4435
+    for top in ('Neon blind review R3: CODE PASS\n\nHead: ', 'Notes.\n\nHead: ', 'Notes.\n\nThe head is ', 'Notes.\n\nReviewed commit: '):
+        assert w.read_verdicts(top + SHA + more + GOOD) == [('Neon', 'code', 'unclear', {SHA})], (top, more)
+assert w.read_verdict('Neon blind review R3: CODE PASS\n\nHead: ' + SHA + ' (PR #7, PR 4435, issue 4434, 2026-12-24)' + GOOD)[2] == 'pass'
+for body in ('Neon look R1: lighting looks clean.', 'Verified cam 26 and 170 stills against main ' + OLD + '.', 'The stills look right.', 'Neon look R1: PASS at ' + OLD):   # a look leaves the code pass alone
+    assert github([note(passed), note(body + tag('neon', 'PASS'))])()['passed_by'] == ['Neon'], body
+    refused(github([note(passed), note(passed + '\n\n' + body + tag('neon', 'PASS'))]), 'no code review has passed')   # a code claim its tag denies does not
 # a FIX_FIRST tag holds its commit, whatever stands above it
 for top in ('', 'All fine here.', passed, 'Neon look R3: PASS at ' + SHA, 'Neon (visual review): FIX FIRST at ' + SHA, 'Neon: withdrawn.'):
     assert w.read_verdict(top + tag('neon', 'FIX_FIRST')) == ('Neon', 'code', 'hold', {SHA}), top

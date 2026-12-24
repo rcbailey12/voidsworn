@@ -426,7 +426,9 @@ LONE = ('Neon', 'Opus', 'Claude', 'Astra', 'Codex', 'DeepSeek', 'Board')   # who
 STRUCK = re.compile(r'~~|<(?:del|s|strike)\b', re.I)
 SPEAKS = re.compile(r'\W*(?:%s|chair)\b[^:|]*[:|]' % '|'.join(SEATS), re.I)   # a reviewer's own line
 BASE = re.compile(r'(?im)^(?:base|based on|merge[ -]base)[ :`]{1,4}[0-9a-f]{7,40}[`.]{0,2}[ \t]*$')
-NEAR_HEAD = re.compile(r'\b(?:head|tip|commit|sha|against)\b\W{0,9}([0-9a-f]{4,40})\b|\b(?:head|tip)\b.{0,80}?(?:\bmoved\b|->|\u2192)', re.I)
+NEAR_HEAD = re.compile(r'(?:\b(?:head|tip|commit|sha|against)\b|^[ >*+-]{0,9}(?:(?:or|aka|vs)\b|(?=[0-9a-f]{4,40}\W{0,3}$)))\W{0,9}(?:(?:is|was|at|now|sha|commit)\b\W{0,9}){0,2}([0-9a-f]{4,40})\b', re.I | re.M)   # "Head is X", and "or X" or X alone on a line
+ON_LINE = re.compile(r'(?<![\w#])(?<!\d\.)(?<!PR[ -])(?<!issue )(?<!pull/)(?<!issues/)([0-9a-f]{4,40})(?!\w|-\d\d-)', re.I)   # any other commit after it
+HEAD_MOVED = re.compile(r'\b(?:head|tip|(?:commit|sha)\W{1,9}[0-9a-f]{7,40})\b.{0,200}?(?:\bmoved\b|[-=~]>|\u2192)', re.I)   # its own search: a commit may stand in between
 CHAIR = re.compile(r'[^\w>]*(?:Board Chair|(?:Board )?Chair Gate)(?: ?\([^)]*\))? ?:(.*)', re.I)
 CHAIR_OPENS = re.compile(r'\ufeff?(?:#{1,6} )?[*_]*(?:<b>)?(?:Board|Chair)\b', re.I)
 RULED = re.compile(r'\b(?:clear(?:s|ed)|clear(?= ?(?:$|[.,;!(]))|overrid(?:e|es|den)|rul(?:ing|ed)|lift(?:s|ed)|approve[sd]?|(?:proceed|continue)s? (?:to|with) (?:R ?\d+|round))\b', re.I)
@@ -489,14 +491,14 @@ def read_verdicts(body, own=()):
         shown = [re.sub(r'[*_`]', ' ', line) for line in visible(text).split('\n')]
         clash = not said and (name not in LONE or STRUCK.search(text) or any(
             SPEAKS.match(line) or re.search(r'(?<!CODE )\bPASS\b', line) or kind == 'code' and picture_heading(line) for line in shown))
-        near = [found[1] for found in NEAR_HEAD.finditer(text)]   # None where the head moved
-        if not clash and max(map(len, shown)) <= 5000 and all(c and at.startswith(c.lower()) for c in (*near, *commits_in(BASE.sub('', text)))):
+        near = NEAR_HEAD.findall('\n'.join(shown)) + [c for line in shown for head in [NEAR_HEAD.search(line)] if head for c in ON_LINE.findall(line, head.start(1))]
+        if not clash and max(map(len, shown)) <= 5000 and not any(map(HEAD_MOVED.search, shown)) and all(at.startswith(c.lower()) for c in (*near, *commits_in(BASE.sub('', text)))):
             says = '%s %s R%s: %s at %s\n\n' % (name, 'blind review' if kind == 'code' else 'look', turn, word.replace('_', ' '), at)
             said = read_shown(re.sub(r'(?i)\b((?:CODE )?PASS)\b', r'\1 at ' + at, text, count=1) if said else says + text, own)
             strict = [said] if said and said[2] in ('hold', 'withdrawn') else []
     if strict or kin() and said[1:] == (kind, 'pass', {at}):
         return [said]
-    return [(said[0] if said else name, 'visual' if said and said[1] == kind == 'visual' else 'code', 'unclear', {at} | (said[3] if said else set()))]
+    return [(said[0] if said else name, 'visual' if kind == 'visual' and (not said or said[1] == 'visual') else 'code', 'unclear', {at} | (said[3] if said else set()))]
 
 
 def read_verdict(body, own=()):
