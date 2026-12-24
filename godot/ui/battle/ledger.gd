@@ -116,6 +116,7 @@ var log_enabled := true
 var log_collapsed := false
 var log_follow_folded := false
 var deck_collapsed := false   # false = H8-1 compact corners (default), true = H8-5 micro corners
+var fleet_collapsed := false  # issue 4457: YOUR FLEET folded to one row of ship pips; the player's choice, kept between battles
 # Issue 4030: while an H6-B target card is pinned it carries the weapons, so the weapon strip steps aside and the Log
 # folds to one line (a click opens it for this pin only; the player's Log setting is untouched).
 var target_pinned := false
@@ -149,6 +150,7 @@ var blockers: Array[Rect2] = []
 var blockers_rev := 0
 var fleet_fit := {}
 var fleet_page := 0
+var fleet_pips: Array[Rect2] = []   # issue 4457: the folded rail's ship pips, in roster order
 var _fleet_id := ""
 var _fleet_rows := 0
 var _dirty := true
@@ -518,6 +520,7 @@ func _clear_layout() -> void:
 	strength_r = Rect2()
 	log_r = Rect2()
 	dock_slot = Rect2()
+	fleet_pips.clear()
 
 
 func layout() -> void:
@@ -1061,6 +1064,10 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 	if count == 0:
 		fleet_fit = {"shown": 0, "total": 0}
 		return Rect2()
+	# Choosing an ally for a skill needs the names, so that picker always shows the whole rail.
+	var picking: bool = ask.get("kind") == "skill_target"
+	if fleet_collapsed and not picking:
+		return _fleet_strip(Rect2(x, y, w, px(48)))
 	var pad := px(12)
 	var head_h := px(24)
 	var slot_h := px(RAIL_SLOT_H)
@@ -1091,10 +1098,11 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 	var ix := x + pad
 	var iw := w - pad * 2.0
 	var hy := y + pad
-	_text(ix + px(2), hy, "YOUR FLEET", f_med, 17, TEXT2)
+	var head_end := ix + px(10) + _text(ix + px(2), hy, "YOUR FLEET", f_med, 17, TEXT2)
+	var right := ix + iw if picking else _fleet_toggle(ix + iw, hy + px(10))
 	if paged:
 		var pg_txt := "%d / %d" % [fleet_page + 1, last_page + 1]
-		var next_r := Rect2(ix + iw - px(24), hy - px(2), px(24), px(24))
+		var next_r := Rect2(right - px(24), hy - px(2), px(24), px(24))
 		var prev_r := Rect2(next_r.position.x - px(28), hy - px(2), px(24), px(24))
 		var prev_on := fleet_page > 0
 		var next_on := fleet_page < last_page
@@ -1102,7 +1110,8 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 		_glyph("next", next_r.position + Vector2(px(2), px(2)), 20, TEXT if next_on else TEXT3)
 		_hit(prev_r, "fleet_page" if prev_on else "", -1, "Previous fleet page (%s)." % pg_txt)
 		_hit(next_r, "fleet_page" if next_on else "", 1, "Next fleet page (%s)." % pg_txt)
-		_right(prev_r.position.x - px(6), hy, pg_txt, f_num, 17, TEXT2)
+		if prev_r.position.x - px(6) - _width(pg_txt, f_num, 17) >= head_end:   # both arrows' tips name the page too
+			_right(prev_r.position.x - px(6), hy, pg_txt, f_num, 17, TEXT2)
 
 	var sy := hy + head_h + px(4)
 	for i in shown:
@@ -1112,6 +1121,66 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 
 	fleet_fit = {"shown": shown, "total": count, "page": fleet_page, "pages": last_page + 1}
 	return bounds
+
+
+# Issue 4457 (Playtest 9 note 013): the rail's fold control, ending at `right`. Returns where the header's room ends.
+func _fleet_toggle(right: float, cy: float) -> float:
+	var r := Rect2(right - px(TOGGLE_W), roundf(cy - px(14)), px(TOGGLE_W), px(28))
+	var hi := _hit(r, "fleet_collapse", null, "Show Fleet" if fleet_collapsed else "Hide Fleet")
+	_panel(r, "btn", false, hi)
+	_glyph("deck_expand" if fleet_collapsed else "deck_collapse",
+		Vector2(roundf(r.get_center().x - px(10)), roundf(r.get_center().y - px(SHADOW) * 0.5 - px(10))), 20, TEXT)
+	return r.position.x - px(8)
+
+
+# Issue 4457: the folded rail, one row: its name, a pip a ship and the control that opens it. A pip fills with the ship's
+# hull: ember is the ship that is up, bone can still act, grey is done, and a lost ship is an empty box struck through.
+# Every pip still picks its ship and carries the row's whole hover, so no ship is out of reach (RULEBOOK 9.14).
+func _fleet_strip(r: Rect2) -> Rect2:
+	_panel(r, "card")
+	blockers.append(r)
+	var cy := r.get_center().y
+	var x := r.position.x + px(14)
+	x += _text(x, roundf(cy - _text_h(f_med, 17) * 0.5), "YOUR FLEET", f_med, 17, TEXT2) + px(12)
+	var cell := minf(px(20), (_fleet_toggle(r.end.x - px(10), cy) - x) / rows.size())
+	var pip := Vector2(maxf(2.0, floorf(cell * 0.75)), px(18))
+	for row: Dictionary in rows:
+		var hull := _ratio(float(row.get("hp", 0)), maxf(1.0, float(row.get("maxHp", 1))))
+		var up: bool = row.get("sel", false) or row.get("status") == "Acting"
+		var box := Rect2(Vector2(roundf(x), roundf(cy - pip.y * 0.5)), pip)
+		_hit(Rect2(x, r.position.y, cell, r.size.y), "pick" if _pickable(row) else "", row.get("id"), _fleet_tip(row))
+		_rect(box, TEXT3)
+		_rect(box.grow(-1.0), T3.colour(&"groove"))
+		if row.get("status") == "Lost":
+			_line(Vector2(box.position.x, box.end.y), Vector2(box.end.x, box.position.y), DMG, 2.0)
+		elif hull > 0.0:
+			var fill := maxf(px(3), roundf(pip.y * hull))
+			_rect(Rect2(box.position.x, box.end.y - fill, pip.x, fill), EMBER if up else (TEXT3 if row.get("done", false) else TEXT))
+		fleet_pips.append(box)
+		x += cell
+	fleet_fit = {"shown": rows.size(), "total": rows.size(), "page": 0, "pages": 1}
+	return r
+
+
+func _pickable(row: Dictionary) -> bool:
+	return row.get("status") != "Lost" and not enemy_turn() and (ask.get("kind") != "skill_target" or not row.get("sel", false))
+
+
+func _fleet_tip(row: Dictionary) -> String:
+	var st := str(row.get("status", ""))
+	var tip := "%s\n%s. %s." % [str(row.get("name", "")), str(row.get("cls", "")), st]
+	if st != "Lost":
+		tip += " Hull %s / %s." % [Campaign.hull_text(float(row.get("hp", 0))), Campaign.hull_text(maxf(1.0, float(row.get("maxHp", 1))))]
+		if float(row.get("shMax", 0)) > 0.0:
+			tip += " Shield pool %d / %d." % [int(row.get("shp", 0)), int(row.shMax)]
+		if int(row.get("danger", 0)) > 0:
+			# Issue 3999 (from Arm B): the count is distinct enemies (battle _danger_at), never guns.
+			tip += "\nEnemies in reach next turn: %d." % int(row.danger)
+		if bool(row.get("new", false)):
+			tip += "\nArrived this round."
+	if bool(row.get("flag", false)):
+		tip += "\nYour flagship."
+	return tip
 
 
 func _fleet_slot(r: Rect2, row: Dictionary) -> void:
@@ -1125,20 +1194,7 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 	var hull_col := (DMG if h < 0.35 else col) if st != "Lost" else TEXT2
 	var hull := "Lost" if st == "Lost" else Campaign.hull_text(hp)
 
-	var tip := "%s\n%s. %s." % [str(row.get("name", "")), str(row.get("cls", "")), st]
-	if st != "Lost":
-		tip += " Hull %s / %s." % [Campaign.hull_text(hp), Campaign.hull_text(max_hp)]
-		if float(row.get("shMax", 0)) > 0.0:
-			tip += " Shield pool %d / %d." % [int(row.get("shp", 0)), int(row.shMax)]
-		if int(row.get("danger", 0)) > 0:
-			# Issue 3999 (from Arm B): the count is distinct enemies (battle _danger_at), never guns.
-			tip += "\nEnemies in reach next turn: %d." % int(row.danger)
-		if bool(row.get("new", false)):
-			tip += "\nArrived this round."
-	if bool(row.get("flag", false)):
-		tip += "\nYour flagship."
-	var pickable: bool = st != "Lost" and not enemy_turn() and (ask.get("kind") != "skill_target" or not row.get("sel", false))
-	var hi := _hit(r, "pick" if pickable else "", row.get("id"), tip)
+	var hi := _hit(r, "pick" if _pickable(row) else "", row.get("id"), _fleet_tip(row))
 	_panel(r, "fleet_active" if sel else "fleet", sel, hi)
 
 	var ix := r.position.x + px(FLEET_ROW_INSET)   # issue 4054 A8: clear of the orange selection stripe
@@ -1147,10 +1203,11 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 	_fleet_bars(ix, r.position.y + px(35), sil_w, row, h, col)
 
 	var tx := ix + sil_w + px(6)
-	var fw := _width(hull, f_num, 17)
+	var hull_f := f_med if st == "Lost" else f_num   # a word, not a figure
+	var fw := _width(hull, hull_f, 17)
 	var name_room := maxf(px(40), r.end.x - tx - fw - px(12))
 	_text(tx, r.position.y + px(5), _trim(str(row.get("name", "")), f_med, 17, name_room), f_med, 17, col)
-	_right(r.end.x - px(8), r.position.y + px(5), hull, f_num, 17, hull_col)
+	_right(r.end.x - px(8), r.position.y + px(5), hull, hull_f, 17, hull_col)
 	# Issue 4357: only an exception prints a word (Done, Lost). The frame and ember stripe already mark the ship that is up
 	# or acting, and the hover names every state. The name keeps its line either way, so nothing moves when a ship is done.
 	if st not in DEFAULT_STATUS:
@@ -1461,11 +1518,12 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		var right_used := 0.0
 		var rx := in_x + in_w
 		if why == "offline":
-			right_used = _right(rx, ty, "OFFLINE", f_num, 17, TEXT3, "join")
+			right_used = _right(rx, ty, "OFFLINE", f_med, 17, TEXT3, "join")
 		elif why.begins_with("reloading "):
-			right_used = _right(rx, ty, "CD " + why.get_slice(" ", 1), f_num, 17, TEXT2)
+			right_used = _right(rx, roundf(cy - _text_h(f_num, 17) * 0.5), why.get_slice(" ", 1), f_num, 17, TEXT2) + px(5)
+			right_used += _right(rx - right_used, ty, "CD", f_med, 17, TEXT2)   # issue 4457: words in Barlow, figures in mono
 		elif why == "fired":
-			right_used = _right(rx, ty, "FIRED", f_num, 17, TEXT3, "join")
+			right_used = _right(rx, ty, "FIRED", f_med, 17, TEXT3, "join")
 		elif is_flak:
 			right_used = _right(rx, ty, "Defense", f_med, 17, TEXT2)
 		elif excluded:
@@ -2515,7 +2573,7 @@ func _gui_input(e: InputEvent) -> void:
 			queue_redraw()
 		if not e.pressed:
 			return
-		if not playing and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and rail_r.has_point(e.position):
+		if not playing and not fleet_collapsed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and rail_r.has_point(e.position):
 			fleet_page += -1 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1
 			mark()
 			return
@@ -2529,6 +2587,9 @@ func _gui_input(e: InputEvent) -> void:
 			_pressed = h
 			if h.act == "fleet_page":
 				fleet_page += int(h.arg)
+				mark()
+			elif h.act == "fleet_collapse":
+				fleet_collapsed = not fleet_collapsed
 				mark()
 			elif h.act == "log_collapse" and target_pinned and not log_collapsed:
 				pin_log_open = not pin_log_open

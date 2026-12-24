@@ -29,6 +29,9 @@ extends Control
 ## Issue 4073 (Ryan's Playtest 4, Dec 17 2026: no way to fire from the card without calling a shot): while this ship is
 ## aimed in your plan, the Orders deck's filled ember button fires it (issue 4128 moved it off the card). With no section
 ## called, one quiet line under the silhouette says a called shot is optional.
+## Issue 4457 (Playtest 9 notes 009 and 007): SH and HULL are bars under their figures (the fill, the hatched part the volley
+## is expected to take and a pin where it ends), each section button carries its condition strip, and the volley and the
+## return fire each lead with an icon. Words are Barlow and figures Azeret Mono, inside one label too (_runs).
 
 signal close_requested(ship_id: String)
 signal called_selected(section_id: String)
@@ -47,6 +50,7 @@ const Brand := preload("res://ui/battle/brand.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
+const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 
 const EMBER := GS.MAP_EMBER
 const TEXT := GS.TEXT
@@ -99,10 +103,12 @@ var regen_badge := Rect2()        # issue 4129 (#020): terse hull-regen / Eclips
 var tag_row := false              # issue 4302: that badge has its own row under the name
 var wide := false                 # issue 4269: the wide form (guns in their own column), else the stacked one
 # Issue 3999: what _draw_pinned_card paints beyond text, kept for tests: the meters (issue 4030 R3: {"key", "meaning",
-# "pill", "now", "after", "word"}, plus "arrow" with a volley and "curve" for the shield), the warning shapes (centres) and
-# the forecast.
+# "pill", "now", "after", "word"}, plus "arrow" with a volley and "curve" for the shield; issue 4457: the "bar" in the pill and
+# "loss", the part of it the volley takes), the warning shapes (centres), the volley's icon box and the forecast.
 var meters: Array[Dictionary] = []
 var warns: Array[Vector2] = []
+var volley_icon := Rect2()
+var section_pips := {}           # issue 4457: "prow" | "mid" | "eng" -> {"r": its strip's track, "fill": share left, "lost"}
 var forecast := {}
 
 const WIDE_MIN := 900.0       # design px: a narrower slot takes the stacked form. Either form fills its slot (issue 4302)
@@ -119,7 +125,9 @@ const CHIP_H := 34.0          # design px: a PROW | MID | ENG button
 const ROW_H := 26.0           # design px: a weapon row, the volley row and the returns row
 const FIG := 20.0             # design px: a decision figure in the right-hand column (post-volley, hit chance, volley)
 const CURVE_BAND := 20.0      # design px: issue 4030 R3, the frame's top band for the shield curve
-const PILL_PAD := 8.0         # design px: a stat pill's and the crit badge's side room
+const PILL_PAD := 8.0         # design px: a badge's and a section button's side room
+const STAT_BAR_H := 8.0       # design px: the SH and HULL bars
+const FIGURE_CHARS := "0123456789+-−%/."   # what a mixed label prints in the number face
 const SHIELD_STEPS := 40      # points along the shield curve
 const CALL_CUE := "Called shot optional"   # issue 4073
 const SURE_HIT := 100        # a hit chance that makes an outcome certain; the rules cap every hit at HIT_CAP 95 today, so in play BREAKS waits on a rules-certain hit
@@ -278,6 +286,8 @@ func unpin() -> void:
 	hits.clear()
 	meters.clear()
 	warns.clear()
+	volley_icon = Rect2()
+	section_pips.clear()
 	rules.clear()
 	trait_icons.clear()
 	forecast = {}
@@ -707,7 +717,8 @@ func _measure_hover_pill() -> Vector2:
 	for i in segs.size():
 		if i > 0:
 			total_w += sep_w
-		total_w += _width(segs[i].t, segs[i].f, segs[i].fs)
+		for run in _runs(segs[i].t, segs[i].f):
+			total_w += _width(run[0], run[1], segs[i].fs)
 	var h := ceilf(_text_h(f_med, 17.0)) + px(18)
 	return Vector2(ceilf(total_w), maxf(px(38), h))
 
@@ -728,14 +739,43 @@ func _draw_hover_pill() -> void:
 			hover_pill.draw_string(f_body, Vector2(x, sy), sep, HORIZONTAL_ALIGNMENT_LEFT, -1, _fpx(17.0), TEXT3)
 			x += sep_w
 		var sg := segs[i]
-		var f: Font = sg.f
 		var fs := _fpx(float(sg.fs))
-		var y := roundf(cy - f.get_height(fs) * 0.5) + f.get_ascent(fs)
-		hover_pill.draw_string(f, Vector2(x, y), sg.t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, sg.col)
-		x += _width(sg.t, f, float(sg.fs))
+		var y := roundf(cy - (sg.f as Font).get_height(fs) * 0.5) + (sg.f as Font).get_ascent(fs)
+		for run in _runs(sg.t, sg.f):
+			hover_pill.draw_string(run[1], Vector2(x, y), run[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, sg.col)
+			x += _width(run[0], run[1], float(sg.fs))
 
 
 # ---------------------------------------------------------------- Stage 2: Pinned Target Card
+
+# Issue 4457 (R436): a label set in the number face, cut into [text, font] runs so its words print in Barlow:
+# "+3/rd · RISES" is "+3/" in mono and "rd · RISES" in Barlow. A label in any other face stays whole.
+func _runs(s: String, f: Font) -> Array:
+	if f != f_num:
+		return [[s, f]]
+	var out := []
+	for c in s:
+		var face := f_num if FIGURE_CHARS.contains(c) else f_med
+		if out.is_empty() or out[-1][1] != face:
+			out.append(["", face])
+		out[-1][0] += c
+	return out
+
+
+func _runs_w(s: String) -> float:
+	return _runs(s, f_num).reduce(func(sum: float, run: Array) -> float: return sum + _width(run[0], run[1], 17.0), 0.0)
+
+
+# The runs on one baseline, centred on cy.
+func _add_runs(x: float, cy: float, s: String, col: Color, role: String) -> void:
+	var base := roundf(cy - _text_h(f_num, 17.0) * 0.5) + f_num.get_ascent(_fpx(17.0))
+	for run in _runs(s, f_num):
+		var f: Font = run[1]
+		var word: String = run[0].strip_edges()
+		var lead := _width(run[0].trim_suffix(" "), f, 17.0) - _width(word, f, 17.0)
+		_add_item(x + lead, base - f.get_ascent(_fpx(17.0)), word, f, 17.0, col, role)
+		x += _width(run[0], f, 17.0)
+
 
 func _add_item(x: float, y: float, s: String, f: Font, fs: float, col: Color, role := "",
 		bg := H5.DECK_BASE) -> float:
@@ -838,9 +878,9 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 	return out
 
 
-# Issue 4030 R3 (Ryan's Option 1B: "let visuals carry the info"): one stat pill, "SH 13 / 22 > 7" or "HULL 65 / 119 > 58".
-# The label and its figure, then, when a volley is shown, the forecast arrow, the post-volley figure and its honest word
-# (only when there is one). A pill wider than `room` drops its maximum, which its tip keeps (issue 4269).
+# Issue 4030 R3 (Ryan's Option 1B: "let visuals carry the info"): one stat, "SH 13 / 22 > 7" or "HULL 65 / 119 > 58", over
+# its bar (issue 4457). The label and its figure, then, when a volley is shown, the forecast arrow, the post-volley figure and
+# its honest word (only when there is one). Figures wider than `room` drop the maximum, which the tip keeps (issue 4269).
 # Returns the pill's rect: its words go to items, its meter (the curve, the arrow, tests) to meters.
 func _layout_stat_pill(key: String, at: Vector2, room: float, hp: float, mx: float, sh_max: float) -> Rect2:
 	var is_sh := key == "sh"
@@ -856,23 +896,23 @@ func _layout_stat_pill(key: String, at: Vector2, room: float, hp: float, mx: flo
 	var post := ("%d" % int(fk.after)) if not fk.is_empty() else ""
 	var gap := px(6)
 	var arrow_w := px(T3.MARK_SIZE)
-	var w := px(PILL_PAD) * 2.0 + _width(label, f_med, 17.0) + gap + _width(fig, f_num, 17.0)
+	var w := _width(label, f_med, 17.0) + gap + _width(fig, f_num, 17.0)
 	if post != "":
 		w += gap + arrow_w + gap + _width(post, f_num, 17.0)
 	if word != "":
 		w += px(8) + _width(word, wf, 17.0)
 	if w > room:
-		w -= _width(fig, f_num, 17.0) - _width(now_t, f_num, 17.0)
 		fig = now_t
-	var h := _pill_h()
-	var pill := Rect2(roundf(at.x), roundf(at.y), ceilf(w), h)
-	var cx := pill.position.x + px(PILL_PAD)
+	var pill := Rect2(roundf(at.x), roundf(at.y), floorf(room), _stat_h())
+	var bar := Rect2(pill.position.x, pill.end.y - px(STAT_BAR_H), pill.size.x, px(STAT_BAR_H))
+	var h := ceilf(_text_h(f_num, 17.0))
+	var cx := pill.position.x
 	var ty := pill.position.y + roundf((h - _text_h(f_num, 17.0)) * 0.5)
 	var ly := pill.position.y + roundf((h - _text_h(f_med, 17.0)) * 0.5)
 	var col := GLACIER if is_sh else TEXT2
 	cx += _add_item(cx, ly, label, f_med, 17.0, col, "label") + gap
 	cx += _add_item(cx, ty, fig, f_num, 17.0, col, "figure")
-	var m := {"key": key, "meaning": &"shield" if is_sh else &"danger", "pill": pill,
+	var m := {"key": key, "meaning": &"shield" if is_sh else &"danger", "pill": pill, "bar": bar, "loss": Rect2(),
 		"now": clampf(now / maxf(1.0, top), 0.0, 1.0), "after": -1.0, "word": word}
 	var tip := _meter_tip(key, now, top)
 	if post != "":
@@ -882,6 +922,8 @@ func _layout_stat_pill(key: String, at: Vector2, room: float, hp: float, mx: flo
 		var post_col := GLACIER if is_sh else (DMG if float(fk.after) <= 0.0 else TEXT)
 		cx += _add_item(cx, ty, post, f_num, 17.0, post_col, "post")
 		m.after = clampf(float(fk.after) / maxf(1.0, top), 0.0, 1.0)
+		if m.now > m.after:
+			m.loss = Rect2(bar.position.x + bar.size.x * m.after, bar.position.y, bar.size.x * (m.now - m.after), bar.size.y)
 		if word != "":
 			cx += px(8)
 			_add_item(cx, pill.position.y + roundf((h - _text_h(wf, 17.0)) * 0.5), word, wf, 17.0,
@@ -890,6 +932,10 @@ func _layout_stat_pill(key: String, at: Vector2, room: float, hp: float, mx: flo
 	meters.append(m)
 	hits.append({"r": pill, "act": "", "arg": null, "tip": tip})
 	return pill
+
+
+func _stat_h() -> float:
+	return ceilf(_text_h(f_num, 17.0)) + px(3) + px(STAT_BAR_H)   # 3: the forecast pin stands over its bar
 
 
 func _pill_h() -> float:
@@ -972,6 +1018,8 @@ func _layout_pinned_card() -> void:
 	section_chips.clear()
 	meters.clear()
 	warns.clear()
+	volley_icon = Rect2()
+	section_pips.clear()
 	rules.clear()
 	trait_icons.clear()
 	close_rect = Rect2()
@@ -1041,12 +1089,12 @@ func _layout_ident(r: Rect2, head_right: float) -> void:
 
 	var pills := ["sh", "hull"] if sh_max > 0.0 else ["hull"]
 	var chip_y := r.end.y - px(CHIP_H)
-	var free := chip_y - (r.position.y + head_h) - _pill_h() * pills.size()
+	var free := chip_y - (r.position.y + head_h) - _stat_h() * pills.size()
 	var step := floorf(free / float(pills.size() + 1))
 	var y := r.position.y + head_h + step
 	for key: String in pills:
 		_layout_stat_pill(key, Vector2(fx, y), fw, hp, mx, sh_max)
-		y += _pill_h() + step
+		y += _stat_h() + step
 
 	var called: Dictionary = pinned_data.get("called", {})
 	var ok_map := {}
@@ -1069,7 +1117,7 @@ func regen_needs_row(row_w: float) -> bool:
 
 
 func _regen_w(tag: String) -> float:
-	return ceilf(_width(tag, f_num, 17.0) + px(PILL_PAD) * 2.0)
+	return ceilf(_runs_w(tag) + px(PILL_PAD) * 2.0)
 
 
 # An enemy that mends or rises again is a warning; your own ship's is good news (ship_plate.gd holds the four colours).
@@ -1090,8 +1138,7 @@ func _layout_name(x: float, y: float, right: float) -> void:
 		else:
 			regen_badge = Rect2(floorf(right - rb_w), roundf(y + (px(36) - rb_h) * 0.5), rb_w, rb_h)
 			right = regen_badge.position.x - px(10)
-		_add_item(regen_badge.position.x + px(PILL_PAD), regen_badge.position.y + roundf((rb_h - _text_h(f_num, 17.0)) * 0.5),
-			regen_tag, f_num, 17.0, regen_col(), "regen_badge")
+		_add_runs(regen_badge.position.x + px(PILL_PAD), regen_badge.get_center().y, regen_tag, regen_col(), "regen_badge")
 		var rtip := str(pinned_data.get("regen_tip", ""))
 		hits.append({"r": regen_badge, "act": "", "arg": null, "tip": rtip if rtip != "" else regen_tag})
 	var name_w := right - x
@@ -1166,11 +1213,13 @@ func _layout_chips(r: Rect2, called: Dictionary, ok_map: Dictionary, can_call: b
 		var lw := _width(zk.to_upper(), f_med, 17.0)
 		var nw := px(6) + _width(c.num, f_num, 17.0) if c.num != "" else 0.0
 		var tx := roundf(chip.get_center().x - (lw + nw) * 0.5)
-		var cy := chip.position.y + (chip.size.y - px(2)) * 0.5
+		var cy := chip.position.y + (chip.size.y - px(7)) * 0.5   # its condition strip runs under the words
 		_add_item(tx, roundf(cy - _text_h(f_med, 17.0) * 0.5), zk.to_upper(), f_med, 17.0, EMBER if picked == zk else TEXT2, "section")
 		if c.num != "":
 			_add_item(tx + lw + px(6), roundf(cy - _text_h(f_num, 17.0) * 0.5), c.num, f_num, 17.0, DMG if c.lost else col, "section_hp")
 		section_chips[zk] = chip
+		section_pips[zk] = {"r": Rect2(chip.position.x + px(PILL_PAD), chip.end.y - px(8), chip.size.x - px(PILL_PAD) * 2.0, px(3)),
+			"fill": 0.0 if c.lost else clampf(float(c.info.get("fraction", 1.0)), 0.0, 1.0), "lost": c.lost}
 		hits.append({"r": chip, "act": "called" if can_call and ok and not c.lost else "", "arg": zk, "tip": _section_tip(zk, c.info, called, ok)})
 		x += c.need + gap
 
@@ -1229,11 +1278,11 @@ func _layout_frame(well: Rect2, called: Dictionary, ok_map: Dictionary, can_call
 		if int(si.get("max", 0)) > 0:
 			where = "%s %d/%d" % [where, int(si.get("hp", 0)), int(si["max"])]
 		var txt := "+%d%% crit" % int(called.get("crit", 0))
-		var bw := ceilf(_width(txt, f_num, 17.0) + px(PILL_PAD) * 2.0)
+		var bw := ceilf(_runs_w(txt) + px(PILL_PAD) * 2.0)
 		var bracket: Rect2 = Rect2(section_rects[picked]).grow(px(2)).intersection(well)
 		crit_badge = Rect2(roundf(clampf(bracket.get_center().x - bw * 0.5, well.position.x + px(5), well.end.x - bw - px(5))), foot_y, bw, _pill_h())
 		crit_stem = _crit_badge_stem(bracket, crit_badge)
-		_add_item(crit_badge.position.x + px(PILL_PAD), foot_y + roundf((_pill_h() - _text_h(f_num, 17.0)) * 0.5), txt, f_num, 17.0, EMBER, "called_mod")
+		_add_runs(crit_badge.position.x + px(PILL_PAD), crit_badge.get_center().y, txt, EMBER, "called_mod")
 		hits.append({"r": crit_badge, "act": "", "arg": null, "tip": "%s: hull hits aim here, +%d%% crit. The -%d%% aim is already in every hit chance." % [
 			where, int(called.get("crit", 0)), int(called.get("aim", 0))]})
 
@@ -1393,24 +1442,20 @@ func _layout_gun_column(r: Rect2, guns: Array) -> void:
 	if int(pinned_data.get("bearing", 0)) > 0:
 		rules.append(Rect2(r.position.x, roundf(y + px(6)), r.size.x, maxf(1.0, px(1))))
 		y += px(12)
-		_add_item(r.position.x, y + word_y, "EXPECTED VOLLEY", f_med, 17.0, TEXT2, "volley")
+		volley_icon = Rect2(r.position.x, roundf(y + (row_h - icon_sz) * 0.5), icon_sz, icon_sz)
+		_add_item(r.position.x + icon_sz + px(8), y + word_y, "EXPECTED VOLLEY", f_med, 17.0, TEXT2, "volley")
 		_add_right(r.end.x, y + fig_y, "%d" % _volley_total(), f_num, FIG, TEXT, "volley")
 		hits.append({"r": Rect2(r.position.x, y, r.size.x, row_h), "act": "", "arg": null, "tip": _volley_tip()})
 		y += row_h
 
 	# Issue 3999: RETURNS FIRE, only when this ship's own guns (ready on its next turn) reach where your ship will stand
-	# (the ghost, else its hex): the warning shape and colour together, its best gun (when it fits; the tip names it
-	# always), hit chance and damage.
+	# (the ghost, else its hex): the warning shape and colour together, hit chance and damage. Its tip names the gun (4457).
 	var ret: Dictionary = pinned_data.get("returns", {})
 	if not ret.is_empty():
 		var tx := r.position.x + px(T3.MARK_SIZE) + px(8)
 		warns.append(Vector2(roundf(r.position.x + px(T3.MARK_SIZE) * 0.5), roundf(y + row_h * 0.5)))
-		var lw := _add_item(tx, y + word_y, "RETURNS FIRE", f_med, 17.0, DMG, "returns")
-		var fig := _returns_fig(ret)
-		var fw := _add_right(r.end.x, y + roundf((row_h - _text_h(f_num, 17.0)) * 0.5), fig, f_num, 17.0, TEXT, "returns")
-		var gun := str(ret.get("gun", ""))
-		if tx + lw + px(10) + _width(gun, f_med, 17.0) + px(8) <= r.end.x - fw:
-			_add_right(r.end.x - fw - px(8), y + word_y, gun, f_med, 17.0, TEXT2, "returns")
+		_add_item(tx, y + word_y, "RETURNS FIRE", f_med, 17.0, DMG, "returns")
+		_add_right(r.end.x, y + roundf((row_h - _text_h(f_num, 17.0)) * 0.5), _returns_fig(ret), f_num, 17.0, TEXT, "returns")
 		hits.append({"r": Rect2(r.position.x, y, r.size.x, row_h), "act": "", "arg": null, "tip": _returns_tip(ret)})
 		y += row_h
 	if _no_shot():
@@ -1463,7 +1508,7 @@ func _layout_outcome_strip(r: Rect2) -> float:
 				best = maxi(best, int(wo.get("hit", 0)))
 			lines.append(_gun_tip(wo).replace("\nClick to remove from volley.", "").replace("\nClick to add back to volley.", ""))
 		if best >= 0:
-			segs.append({"kind": "best", "word": "Best hit", "fig": "%d%%" % best, "col": EMBER, "tip": "\n".join(lines) + "\nThe Orders deck's weapon rows add or remove a gun."})
+			segs.append({"kind": "best", "word": "BEST", "fig": "%d%%" % best, "col": EMBER, "tip": "\n".join(lines) + "\nThe Orders deck's weapon rows add or remove a gun."})
 		segs.append({"kind": "volley", "word": "Volley", "fig": "%d" % _volley_total(), "col": TEXT, "tip": _volley_tip()})
 	var ret: Dictionary = pinned_data.get("returns", {})
 	if not ret.is_empty():
@@ -1472,7 +1517,7 @@ func _layout_outcome_strip(r: Rect2) -> float:
 	var used := 0.0
 	for sg in segs:
 		if sg.kind != "los":
-			sg["w"] = _width(sg.word, f_med, 17.0) + px(7) + _width(sg.fig, f_num, 17.0) + (px(T3.MARK_SIZE) + px(7) if sg.kind == "returns" else 0.0)
+			sg["w"] = _width(sg.word, f_med, 17.0) + px(7) + _width(sg.fig, f_num, 17.0) + (px(T3.MARK_SIZE) + px(7) if sg.kind != "best" else 0.0)
 		if not lines_of[-1].is_empty() and used + px(10) + sg.w > r.size.x:
 			lines_of.append([])
 			used = 0.0
@@ -1497,6 +1542,9 @@ func _layout_outcome(sg: Dictionary, x: float, y: float) -> void:
 	var sx := x
 	if sg.kind == "returns":
 		warns.append(Vector2(roundf(x + px(T3.MARK_SIZE) * 0.5), roundf(y + row_h * 0.5)))
+	elif sg.kind == "volley":
+		volley_icon = Rect2(x, roundf(y + (row_h - px(T3.MARK_SIZE)) * 0.5), px(T3.MARK_SIZE), px(T3.MARK_SIZE))
+	if sg.kind != "best":
 		sx += px(T3.MARK_SIZE) + px(7)
 	sx += _add_item(sx, y + roundf((row_h - _text_h(f_med, 17.0)) * 0.5), sg.word, f_med, 17.0, DMG if sg.kind == "returns" else TEXT2, sg.kind) + px(7)
 	_add_item(sx, y + roundf((row_h - _text_h(f_num, 17.0)) * 0.5), sg.fig, f_num, 17.0, sg.col, sg.kind)
@@ -1521,7 +1569,7 @@ func _draw_pinned_card() -> void:
 		pinned_card.draw_texture_rect(close_tex, ic_r, false, EMBER if hovered == "close" else TEXT)
 
 	# Issue 4030 R3: the one ship frame. Silhouette and section damage, the shield curve over it, then the SH and HULL
-	# pills, the section buttons and the crit badge.
+	# bars, the section buttons and the crit badge.
 	if _well_rect.has_area():
 		pinned_card.draw_style_box(H5.recess_box(k), _well_rect)
 		_draw_paper_doll()
@@ -1530,8 +1578,7 @@ func _draw_pinned_card() -> void:
 		if m.has("curve"):
 			_paint_shield_curve(m.curve, float(m.now), float(m.after))
 	for m: Dictionary in meters:
-		var pr: Rect2 = m.pill
-		_draw_plate(pr, Color(GLACIER, 0.55) if m.key == "sh" else Color(TEXT3, 0.6))
+		_draw_stat_bar(m)
 		if m.has("arrow"):
 			_draw_arrow(m.arrow, T3.colour(&"text_quiet"))
 	if crit_stem.size() >= 2:
@@ -1546,6 +1593,9 @@ func _draw_pinned_card() -> void:
 		var tex := _trait_tex(str(ti.kind))
 		if tex != null:
 			pinned_card.draw_texture_rect(tex, ti.r, false)
+
+	if volley_icon.has_area():
+		pinned_card.draw_texture_rect(Icons.glyph("focus"), volley_icon, false, TEXT)
 
 	# Issue 3999: the RETURNS FIRE warning shape.
 	for wp: Vector2 in warns:
@@ -1582,9 +1632,26 @@ func _draw_chips() -> void:
 			pinned_card.draw_style_box(T3.cmd_box("cmd", state, k), chip)
 		else:
 			_draw_plate(Rect2(chip.position, chip.size - Vector2(0.0, px(2))), Color(TEXT3, 0.45))
+		var pip: Dictionary = section_pips[zk]
+		var track: Rect2 = pip.r
+		pinned_card.draw_rect(track, Color(DMG, 0.6) if pip.lost else T3.colour(&"groove"))
+		pinned_card.draw_rect(Rect2(track.position, Vector2(track.size.x * pip.fill, track.size.y)), H5.SEC_INTACT if pip.fill >= 0.999 else H5.SEC_DAMAGED)
 
 
-# Issue 4030 R3: a stat pill's or the crit badge's square dark plate with a one pixel edge in its meaning's colour (never a
+# Issue 4457: a stat's bar in the deck's own recessed track. The fill is what the ship has now; with a volley shown, the part it
+# is expected to take is hatched and a pin marks where it ends (the kit's Wave 2 forecast).
+func _draw_stat_bar(m: Dictionary) -> void:
+	var bar: Rect2 = m.bar
+	var loses := Rect2(m.loss).has_area()
+	pinned_card.draw_style_box(H5.shield_bar_track_box(), bar)
+	var fill := H5.SEC_INTACT if float(m.now) >= 0.35 else DMG
+	T3.draw_fill(pinned_card, Rect2(bar.position, Vector2(roundf(bar.size.x * float(m.after if loses else m.now)), bar.size.y)),
+		GLACIER if m.key == "sh" else fill, 0.0)
+	if loses:
+		T3.draw_forecast(pinned_card, bar, float(m.now), float(m.after), m.meaning, k)
+
+
+# Issue 4030 R3: the regen or crit badge's square dark plate with a one pixel edge in its meaning's colour (never a
 # rounded pill button, rule 9.2).
 func _draw_plate(r: Rect2, edge: Color) -> void:
 	pinned_card.draw_rect(r, H5.WELL_BASE, true)

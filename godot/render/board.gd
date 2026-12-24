@@ -14,6 +14,7 @@ const Parked := preload("res://render/parked.gd")   # issue 4274: left for good,
 const HT := preload("res://render/hull_table.gd")
 const BL := preload("res://world/board_look.gd")   # the board look trial (today, A holo, B living, C cinematic + tactical)
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")  # A4's painted station and derelicts (null when not built)
 const TerrainScorch := preload("res://fx/terrain_scorch.gd")
 const BattleLook := preload("res://render/look.gd")
@@ -2376,6 +2377,7 @@ func _relay_label() -> void:
 	var l := Label3D.new()
 	l.name = "relay_label"
 	l.text = RELAY_LABEL_TEXT
+	l.font = GS.bold()   # issue 4457: Big Shoulders Display, the game's head face (R436)
 	l.font_size = 40
 	l.outline_size = 12
 	l.pixel_size = 0.0005
