@@ -97,8 +97,9 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     `--repair-main` only for the PR that repairs main, with notes that name the repair.
 - `APPROVE WITH CHANGES`, `REQUEST CHANGES`, `BLOCKING` and other verdicts are comment-only. So are drafts, forks,
   other bases, a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
-- Reviewer counts, convergent re-review, the round 4 gate and the `vs-verdict` marker (always the last line of the comment) are in
-  RULEBOOK 2.10 (R597). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
+- Do not emit the `<!-- vs-verdict ... -->` tag on live PR comments yet. Post only the plain first line until the follow-up parser
+  PR updates `tools/pc/review_verdict.js` and `tools/pc/jobs/where_ryan_plays_sheets.py`. RULEBOOK 2.10 has the format and the reason.
+- Reviewer counts, convergent re-review and the round 4 gate are in RULEBOOK 2.10 (R597). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
   `tools/pc/review_verdict.js` counts passes only on a carry-forward, because many reviews reach the Board through T3.
 
 ## 6. Single-owner PC threat model (R597)
