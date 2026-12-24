@@ -414,6 +414,8 @@ async function windowsFixtureTests() {
 
     // Thin wrapper named gpu_queue.js that calls the real tools/pc/gpu_queue.js runNext/launchBatch/scan
     // with deterministic RAM/disk readings so the fixture never flakes when host memory is busy.
+    // Two cold setups need 42 + 52 + 52 = 146 GiB free, so use the roomy 500 GiB default of gpu_test_fixture.js.
+    // Disk holds are covered by setup_disk_tests.js and gpu_queue_tests.js.
     const fixtureQueueJs = path.join(fixtureRoot, 'gpu_queue.js');
     fs.writeFileSync(fixtureQueueJs, `
       'use strict';
@@ -425,7 +427,7 @@ async function windowsFixtureTests() {
       const { Slots } = require(${JSON.stringify(path.join(PC_DIR, 'gpu_slots.js'))});
 
       function makeSlots(root) {
-        return new Slots(root, undefined, { measure: async () => ({ ram: 32, disk: 100, diskFloor: 30 }) });
+        return new Slots(root, undefined, { measure: async () => ({ ram: 32, disk: 500, diskFloor: 30 }) });
       }
 
       function dispatchFixtureWorker(root, name) {
@@ -1040,8 +1042,25 @@ async function windowsFixtureTests() {
 
     console.log('PASS #3404 Windows PS 5.1 fixture: stop_run -GpuJob holds real parked state across scans, -ResumeGpuJob returns to front (including suffixed parked batches to original name), interrupted stop and failed-kill intent handling work, and all exact-match/solo protections hold');
   } finally {
+    // An early failure can leave a dispatched worker that no case has recorded yet. It would keep the fixture busy.
+    // Case 9 records this test as the worker, and Cases 8 and 11 leave dead workers marked running. Kill only another
+    // live process whose start time still matches the record, never a recycled PID.
+    const statusWorkers = [];
+    const logs = path.join(q, 'logs');
+    for (const leaf of fs.existsSync(logs) ? fs.readdirSync(logs) : []) {
+      if (!leaf.endsWith('.status.json')) continue;
+      try {
+        const { status, worker } = readJsonBom(path.join(logs, leaf));
+        const pid = Number(worker?.pid);
+        if (status !== 'running' || !Number.isInteger(pid) || pid <= 0 || pid === process.pid ||
+            !worker.start || !isPidAlive(pid)) continue;
+        if (processIdentityWin32(pid).startTime !== String(worker.start)) continue;
+        killPidTreeBestEffort(pid);
+        statusWorkers.push(pid);
+      } catch { /* a half-written status or a worker that just exited needs no kill */ }
+    }
     for (const pid of spawnedCleanupPids) killPidTreeBestEffort(pid);
-    await waitForExit(spawnedCleanupPids, 5000);
+    await waitForExit([...spawnedCleanupPids, ...statusWorkers], 5000);
     // Clean up TEMP fixture only if it is our own mkdtemp folder.
     const resolved = path.resolve(fixtureRoot);
     if (path.dirname(resolved) === tmpBase && path.basename(resolved).startsWith('voidsworn-stop-gpu-win-')) {
