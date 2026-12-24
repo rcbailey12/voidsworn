@@ -1971,7 +1971,7 @@ static func _update_held_beams(fx) -> void:
 		for pic: Dictionary in beam["pictures"]:
 			if now >= pic["end"]:
 				continue
-			var mi := pic["mi"] as MeshInstance3D
+			var mi = pic["mi"]   # untyped: a freed picture must reach the guard uncast (issue 4502)
 			if is_instance_valid(mi) and mi.get_meta("pic_gen", -1) == pic["gen"]:
 				var tip: bool = pic["tip_lift"] >= 0.0
 				var normal: Vector3 = contact["n"] if tip else axis
@@ -2010,7 +2010,7 @@ static func _update_beam_poses(fx) -> void:
 				p = origin.lerp(beam["contact"]["p"], part["fraction"])
 			part["pool"].move_beam(part, p, axis, beam["length"])
 		for pic in beam["pictures"]:
-			var mi := pic["mi"] as MeshInstance3D
+			var mi = pic["mi"]
 			if fx.now < pic["end"] and is_instance_valid(mi) and mi.get_meta("pic_gen") == pic["gen"]:
 				var tip: bool = pic["tip_lift"] >= 0.0
 				var normal: Vector3 = beam["contact"]["n"] if tip else axis
@@ -3721,9 +3721,10 @@ static func _kit_trails_update(fx) -> void:
 		if hist.size() == 1 and float(hist[0][1]) <= cutoff:
 			hist.clear()
 			t["dirty"] = true
-		var mi: MeshInstance3D = t["mi"]
-		if not is_instance_valid(mi):
+		var strip = t["mi"]
+		if not is_instance_valid(strip):
 			continue
+		var mi: MeshInstance3D = strip
 		var is_fading: bool = t.get("fading", false)
 		if is_fading and hist.size() < 2:
 			mi.queue_free()
@@ -3742,13 +3743,10 @@ static func _kit_trails_update(fx) -> void:
 # The samples go to the material as a small uniform array; the strip mesh never changes (issue 1558 item 8).
 static func _kit_trail_upload(t: Dictionary, cutoff: float) -> void:
 	var hist: Array = t["hist"]
-	var mi := t["mi"] as MeshInstance3D
-	if hist.size() < 2:
-		if is_instance_valid(mi):
-			mi.visible = false
-		return
-	if is_instance_valid(mi):
-		mi.visible = true
+	var mi = t["mi"]
+	if not is_instance_valid(mi): return
+	mi.visible = hist.size() >= 2
+	if hist.size() < 2: return
 	var pts := PackedVector4Array()
 	pts.resize(KIT_TRAIL_PTS)
 	# Walk the actual nozzle path once, sampling equal time intervals from
@@ -3764,7 +3762,7 @@ static func _kit_trail_upload(t: Dictionary, cutoff: float) -> void:
 		var b: Array = hist[j]
 		var at := (a[0] as Vector3).lerp(b[0], inverse_lerp(a[1], b[1], birth))
 		pts[i] = Vector4(at.x, at.y, at.z, birth)
-	var m := (t["mi"] as MeshInstance3D).material_override as ShaderMaterial
+	var m := (mi as MeshInstance3D).material_override as ShaderMaterial
 	m.set_shader_parameter("pts", pts)
 	m.set_shader_parameter("count", KIT_TRAIL_PTS)
 

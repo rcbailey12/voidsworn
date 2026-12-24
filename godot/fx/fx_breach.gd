@@ -5287,8 +5287,9 @@ static func refresh_skin(fx, s) -> void:
 		return
 	var mis: Array = []
 	for m in s.meshes:
+		if not is_instance_valid(m): continue   # issue 4502: before the cast, which reads a freed part in the release build
 		var mi := m as MeshInstance3D
-		if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion() or not mi.is_inside_tree():
+		if mi == null or mi.is_queued_for_deletion() or not mi.is_inside_tree():
 			continue
 		var am := mi.mesh as ArrayMesh
 		if am == null or am.get_blend_shape_count() > 0 or is_moving_damage_mesh(s, mi):

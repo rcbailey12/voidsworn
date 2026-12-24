@@ -2129,7 +2129,7 @@ static func _cut_layout(fx, s, cause: String) -> Dictionary:
 
 
 static func _freeze_label_frames(s, inv: Transform3D) -> void:
-	var src: Node3D = s.hull.destruct_node
+	var src = s.hull.destruct_node   # issue 4502: untyped, or a freed node fails the assign before the guard
 	if not is_instance_valid(src) or not src.is_inside_tree(): return
 	var frames := {src: inv * src.global_transform}
 	for mi in s.hull.destruct_faces.values():
@@ -2197,7 +2197,7 @@ static func _straight_seam(seam: Dictionary, L: float) -> bool:
 static func _label_layout(fx, s, cause: String) -> Dictionary:
 	var h = s.hull
 	var v: Dictionary = h.destruct_v2
-	var src: Node3D = h.destruct_node
+	var src = h.destruct_node
 	var frames: Dictionary = s.get_meta("death_label_frames", {})
 	if v.is_empty() or not is_instance_valid(src) or not frames.has(src):
 		return {}
@@ -2270,8 +2270,10 @@ static func _label_faces(s, layout: Dictionary) -> Variant:
 		var b := int(face["other"])
 		if piece[a] == piece[b]:
 			continue
-		var mi := s.hull.destruct_faces.get(face["node"]) as MeshInstance3D
-		if not is_instance_valid(mi) or not frames.has(mi) or not mi.mesh is ArrayMesh or mi.mesh.get_surface_count() != 1 or mi.visible:
+		var strip = s.hull.destruct_faces.get(face["node"])
+		if not is_instance_valid(strip): return null   # issue 4502: checked before the cast, which reads a freed node in the release build
+		var mi := strip as MeshInstance3D
+		if mi == null or not frames.has(mi) or not mi.mesh is ArrayMesh or mi.mesh.get_surface_count() != 1 or mi.visible:
 			return null
 		var arrays: Array = s.arrays_of(mi.mesh, 0)   # issue 4313: read under the load cover (fx.gd _prepare_battle_hulls)
 		if mi.mesh.surface_get_primitive_type(0) != Mesh.PRIMITIVE_TRIANGLES or (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
@@ -3444,8 +3446,10 @@ static func _prepare_wreck_surface(s, pc: Dictionary, mesh: ArrayMesh, si: int, 
 	if not sd.has("source_slot"): return
 	var slot: Vector2i = sd["source_slot"]
 	if slot.x >= s.meshes.size(): return
-	var live := s.meshes[slot.x] as MeshInstance3D
-	if not is_instance_valid(live) or live.mesh == null or slot.y >= live.mesh.get_surface_count(): return
+	var part = s.meshes[slot.x]
+	if not is_instance_valid(part): return
+	var live := part as MeshInstance3D
+	if live == null or live.mesh == null or slot.y >= live.mesh.get_surface_count(): return
 	var source := live.get_active_material(slot.y)
 	if source == null: return
 	var mat := source.duplicate() as Material
@@ -5817,8 +5821,9 @@ static func _power_down_step(fx, s, budget: int) -> void:
 	var seen_mats: Dictionary = s.get_meta("death_power_seen") if s.has_meta("death_power_seen") else {}
 	while not queue.is_empty():
 		var q: Dictionary = queue[0]
-		var mi := q["mi"] as MeshInstance3D
-		if not is_instance_valid(mi) or mi.mesh == null or (mi.has_meta("fx_sealed_interior") and not mi.visible):
+		var part = q["mi"]
+		var mi: MeshInstance3D = part as MeshInstance3D if is_instance_valid(part) else null
+		if mi == null or mi.mesh == null or (mi.has_meta("fx_sealed_interior") and not mi.visible):
 			queue.pop_front()
 			continue
 		var prepared: Array = q["prepared"]
@@ -6106,13 +6111,14 @@ static func _update_dying(fx, s) -> void:
 	if not s.death_big: _small_trail(fx, s, age, motion)
 	var hull_frame: Transform3D = s.root.global_transform * motion   # issue 4308: the same for every piece of this hull
 	for pose in s.get_meta("death_poses", []):
-		var mi := pose["mi"] as Node3D
-		if is_instance_valid(mi) and mi.is_inside_tree():
+		var part = pose["mi"]
+		var mi: Node3D = part as Node3D if is_instance_valid(part) else null
+		if mi != null and mi.is_inside_tree():
 			mi.global_transform = hull_frame * (pose["pose"] as Transform3D)
 	if s.has_meta("death_exact_tell"):
 		var job: Dictionary = s.get_meta("cut_job", {})
 		if s.cut_matches_damage(job): _show_exact_tell(fx, s, job)
-		var tell := s.get_meta("death_tell_mesh", null) as MeshInstance3D if s.has_meta("death_tell_mesh") else null
+		var tell = s.get_meta("death_tell_mesh") if s.has_meta("death_tell_mesh") else null
 		if is_instance_valid(tell): tell.global_transform = _death_pose(s, motion)
 
 
@@ -6347,7 +6353,7 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 		pc0.erase("tell_arrays")
 		pc0["tell_mesh"] = mesh
 	if mesh == null: return -INF
-	var old := s.get_meta("death_tell_mesh") as MeshInstance3D if s.has_meta("death_tell_mesh") else null
+	var old = s.get_meta("death_tell_mesh") if s.has_meta("death_tell_mesh") else null
 	if is_instance_valid(old):
 		if old.mesh == mesh: return float(old.get_meta("full"))
 		old.hide()
@@ -7477,8 +7483,9 @@ static func _assign_sunward_seam_sites(s, wreck: Dictionary, pieces: Array, plan
 	var breaks: Array = plan.get("breaks", [])
 	var held_bi := int(s.get_meta("death_glued_break", -1)) if (not bu.is_empty() and bu.has("child_node")) else -1
 	var box: AABB = s.hull.box
-	for node: Node3D in wreck["nodes"]:
-		if not is_instance_valid(node): continue
+	for part in wreck["nodes"]:
+		if not is_instance_valid(part): continue
+		var node: Node3D = part
 		var pi := int(node.get_meta("piece_i", 0))
 		var cen := Vector3.ZERO
 		var cv: Variant = node.get_meta("piece_cen", Vector3.ZERO)
@@ -7644,8 +7651,9 @@ static func _sunward_seam_anchor(wreck: Dictionary, plan: Dictionary, bi: int, p
 	var at_v: Variant = br.get("at", Vector3.ZERO)
 	if at_v is Vector3: br_at = at_v
 	var by_piece := {}
-	for nd: Node3D in wreck.get("nodes", []):
-		if not is_instance_valid(nd) or nd.has_meta("glued"): continue
+	for part in wreck.get("nodes", []):
+		if not is_instance_valid(part) or part.has_meta("glued"): continue
+		var nd: Node3D = part
 		var pi := int(nd.get_meta("piece_i", -1))
 		if pi >= 0:
 			by_piece[pi] = nd
@@ -7832,7 +7840,7 @@ static func _secondary_on(fx, s, node_ref: WeakRef, ship_p: Vector3, seam_index 
 static func _hide_ship(fx, s) -> void:
 	s.stop_dead_drive(fx)
 	if s.has_meta("death_tell_mesh"):
-		var tell := s.get_meta("death_tell_mesh") as MeshInstance3D
+		var tell = s.get_meta("death_tell_mesh")
 		if is_instance_valid(tell):
 			tell.hide()
 			tell.queue_free()
@@ -9155,7 +9163,7 @@ static func heading(node: Node3D) -> float:
 # The piece across the joint that did not break rides on its neighbour: a child of that piece's node, still frozen, so it
 # moves and turns with it. A late breakup lets it go BREAKUP_SNAP_S later.
 static func _glue(fx, s, wreck: Dictionary, bu: Dictionary) -> void:
-	var child: Node3D = bu["child_node"]
+	var child = bu["child_node"]
 	var parent: Node3D = null
 	for nd in wreck["nodes"]:
 		if is_instance_valid(nd) and int(nd.get_meta("piece_i", -1)) == int(bu["parent"]): parent = nd
