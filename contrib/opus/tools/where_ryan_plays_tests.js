@@ -644,7 +644,7 @@ def frames(folder, n):
     for i in range(n):
         frame(folder / ('f_%04d.jpg' % i))
 rows, order = {row['id']: row for row in plan['groups']}, w.fleet_order()
-assert len(order) == 36 and order.index('V18_51') == 10 and set(rows['ships']['codes']) <= set(order)
+assert len(order) == 37 and 'E15' in order and order.index('V18_51') == 10 and set(rows['ships']['codes']) <= set(order)
 for gid, row in rows.items():
     stills, clips, _ = w.planned(row, plan)
     folder = raw / gid

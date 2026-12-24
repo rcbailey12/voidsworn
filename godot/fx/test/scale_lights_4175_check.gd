@@ -1,7 +1,7 @@
 extends SceneTree
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 4175 (LD-12): running lamps and Directorate windows keep one size on every hull, so a big ship reads big.
-# 1. the nine hulls that showed no running lights find their own lit fixtures; the four Eclipse hulls stay lampless
+# 1. the nine hulls that showed no running lights find their own lit fixtures; the five Eclipse hulls stay lampless
 # 2. every lamp is 0.24 units, two on an escort, three on a cruiser, four on a capital; no red and green navigation lights;
 #    the Directorate's lamps breathe slowly, port and starboard together, and never step round the hull one by one
 # 3. a lamp whose fixture sits inside the plating is seated on the face outside it, clear of the hull
@@ -21,7 +21,7 @@ const ONCE_DARK := {
 	"B21_11": ["chorus_light_maw_amber", "chorus_light_membrane"],
 	"I15_11": ["ithar_glow_gw_crystal"], "I16_11": ["ithar_glow_gw_prism_lens"], "I8_37": ["ithar_glow_gw_crystal"],
 }
-const ECLIPSE := ["D9_23", "D20_23", "D21_23", "D22_23"]
+const ECLIPSE := ["D9_23", "D20_23", "D21_23", "D22_23", "E15"]
 const BAND := {"Frigate": 2, "Destroyer": 2, "Cruiser": 3, "Carrier": 4, "Battleship": 4, "Dreadnought": 4, "Super-dreadnought": 4,
 	"Battle-barge": 4, "Bio-titan": 4, "Ark": 4, "Tomb-ark": 4}
 const SIZE := 0.24
@@ -156,7 +156,7 @@ func _fixtures() -> void:
 		var s = _ship(code, "eclipse", str(key).get_slice("|", 1), ["p3_glow", code + "_glow"])
 		check(s._idle.is_empty() and s._idle_lamps.is_empty(), "%s: an Eclipse hull stays lampless" % code)
 		fx.remove_ship(code)
-	check(seen == 4, "all four Eclipse hulls are covered")
+	check(seen == ECLIPSE.size(), "all five Eclipse hulls are covered")
 
 
 # 2. size, count and colour

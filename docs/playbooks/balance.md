@@ -171,6 +171,20 @@ Balance changes to these numbers apply to every faction at once. Rerun the parit
   Sector 1 took 27.6% of losses. The band was last met with near-free Hunts in it. No difficulty number moved here.
 - Checks: `godot/rules/test/playtest8_encounter_check.gd` and `godot/campaign/test/playtest8_rewards_check.gd`.
 
+## Eclipse battleship release (issue 4405, Playtest 8)
+
+- **Totality (`d_totality`, art `E15`) is in play:** 6 CP, 260 hull, 505 credits. Eclipse yards sell it once Battleship
+  hulls are unlocked. Eclipse fleets draw it from the roster by CP, with no cap of its own.
+- **Heavy and carrier fleets are where it shows.** Eclipse has no carrier, so a carrier fleet rolls as a heavy one, and a
+  heavy fleet opens with the biggest hull it can pay for. Light swarm fleets never take it. The most in
+  one fight was four, in a heavy fleet. An Eclipse Hunter now flies it too, because he takes his faction's biggest hull.
+- **How often you meet it:** 106 of 224 Eclipse fights (47.3%) and 63 of 120 campaigns. By sector 27.4%, 68.5% and 53.6%.
+  Heavy 93.8%, carrier 100%, mixed 34.0%, swarm 0%. Fresh profiles, `balance_sim run 10`, `PAIRSEED=0`.
+- **What it did to wins:** 120 paired campaigns, old table against new. Standard went from 28 to 25 of 60 (46.7% to 41.7%)
+  and Veteran from 17 to 16 of 60 (28.3% to 26.7%). Three runs turned into wins and seven into losses, so this is too small
+  a sample to call. No difficulty number moved here. The Standard retune against the R576 band below is its own change.
+- Check: `godot/rules/test/totality_1423_check.gd`.
+
 ## Modern roguelite curve (R576, Dec 12 2026)
 
 Ryan's Dec 12 pick (R576, issue 3748) supersedes the Nov 24 flat difficulty-target assumptions below in favor of modern

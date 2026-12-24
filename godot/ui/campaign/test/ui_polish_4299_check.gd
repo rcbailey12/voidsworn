@@ -32,6 +32,7 @@ const View := preload("res://campaign/campaign_view.gd")
 const Yard := preload("res://ui/campaign/shipyard.gd")
 const Diagram := preload("res://ui/theme/shipyard_diagram.gd")
 const FactionCatalog := preload("res://ui/campaign/faction_catalog.gd")
+const HullAvailability := preload("res://rules/hull_availability.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
@@ -42,7 +43,7 @@ const StaticCaches := preload("res://render/static_caches.gd")
 const SIZES := [Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES := [1.0, 1.15, 1.3]
 const LONG := "Sunward Martyr of the Ninth Pyre"
-const UNRELEASED := "d_totality"
+const UNRELEASED := "test_unreleased"   # a test-only hull (_hold_back_a_hull)
 const EMBER := Color("#ff8a3a")
 const SOLD := ["buyHull", "restoreCore", "buyFitMod", "buyMod", "lateBuy"]   # everything the yard sells
 const SCRATCH_PREFS := "user://campaign_map_4299_check.json"   # never the player's own map choices (a folded fleet, the detail)
@@ -102,6 +103,7 @@ func _run() -> void:
 		printerr("FAIL: " + err)
 		quit(1)
 		return
+	_hold_back_a_hull()
 	C.persist_on = false
 	C.fixed_clock = true
 	C.arcs_on = true
@@ -134,6 +136,17 @@ func _run() -> void:
 	StaticCaches.clear_all()
 	print("%s: UI polish 4299: %d of %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails, checks])
 	quit(1 if fails > 0 else 0)
+
+
+# Every real hull is out, so the release gate is tested on a hull of our own: marked unreleased, in every faction's roster,
+# loaded the way campaign.gd load_tables does it.
+func _hold_back_a_hull() -> void:
+	var held: Dictionary = C.HULLS["warden"].duplicate(true)
+	held.merge({"n": "Held-back hull", "unreleased": true}, true)
+	C.HULLS[UNRELEASED] = held
+	for fac: String in C.RUN_FACTIONS:
+		C.TB.FACTIONS[fac]["roster"].append(UNRELEASED)
+	C.FACTIONS = HullAvailability.live_factions(C.TB.FACTIONS, C.HULLS)
 
 
 func _open_ui(solid: bool) -> void:
@@ -721,6 +734,8 @@ func _check_catalog(yard: Yard, hulls: Array, at: String) -> void:
 	check(rows.is_visible_in_tree() and listed.all(func(r): return r.is_visible_in_tree()), at + ": one press opens every row")
 	check(rows.find_children("*", "BaseButton", true, false).is_empty() and listed.all(func(r): return r.focus_mode == Control.FOCUS_NONE), at + ": the rows only read")
 	var ids: Array = listed.map(func(r): return r.get_meta("catalog", {})["id"])
+	check(C.HULLS.has(UNRELEASED) and not HullAvailability.is_released(C.HULLS[UNRELEASED]) and C.TB.FACTIONS[C.RUN["fac"]]["roster"].has(UNRELEASED),
+		at + ": the fixture holds a hull back from this faction")
 	check(not UNRELEASED in ids and not FactionCatalog.entries(C, []).any(func(e): return e["id"] == UNRELEASED), at + ": the unreleased hull is nowhere")
 	check(ids.all(func(id): return not id in hulls), at + ": a hull on the shelf is not listed twice")
 	toggle.pressed.emit()

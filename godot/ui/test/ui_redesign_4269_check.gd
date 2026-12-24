@@ -45,7 +45,7 @@ const SLIVER := Vector2i(800, 1000)   # at Larger, no room beside the right deck
 const NO_PROTOCOL := "No protocol triggered"
 const REFITS := 17
 const SKILLS := 288
-const UNRELEASED := "d_totality"
+const UNRELEASED := "test_unreleased"   # a test-only hull (_hold_back_a_hull)
 # Every sentence battle.gd _objective() can say (its figures filled in), and the rows the turn block draws for it.
 const OBJECTIVES := {
 	"Objective: hold the relay unopposed 1/3 (them 0/3), or break their fleet": ["Hold the relay unopposed 1/3", "Them 0/3", "Or break their fleet"],
@@ -90,6 +90,7 @@ func _run() -> void:
 		printerr("FAIL: " + err)
 		quit(1)
 		return
+	_hold_back_a_hull()
 	C.persist_on = false
 	C.fixed_clock = true
 	C.arcs_on = true
@@ -130,6 +131,17 @@ func _run() -> void:
 	StaticCaches.clear_all()
 	print("%s: UI redesign 4269: %d of %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails, checks])
 	quit(1 if fails > 0 else 0)
+
+
+# Every real hull is out, so the release gate is tested on a hull of our own: marked unreleased, in every faction's roster,
+# loaded the way campaign.gd load_tables does it.
+func _hold_back_a_hull() -> void:
+	var held: Dictionary = C.HULLS["warden"].duplicate(true)
+	held.merge({"n": "Held-back hull", "unreleased": true}, true)
+	C.HULLS[UNRELEASED] = held
+	for fac: String in C.RUN_FACTIONS:
+		C.TB.FACTIONS[fac]["roster"].append(UNRELEASED)
+	C.FACTIONS = HullAvailability.live_factions(C.TB.FACTIONS, C.HULLS)
 
 
 func _resize(size: Vector2i, scale: float) -> void:
@@ -612,7 +624,7 @@ func _bench_is_clear(yard: Yard) -> bool:
 # The catalog against the yard itself: whatever shipyardStock can roll for a faction is in it and open, and an unreleased
 # hull never shows.
 func _check_catalog() -> void:
-	check(C.HULLS.has(UNRELEASED) and not HullAvailability.is_released(C.HULLS[UNRELEASED]), "the fixture's unreleased hull is still unreleased")
+	check(C.HULLS.has(UNRELEASED) and not HullAvailability.is_released(C.HULLS[UNRELEASED]), "the fixture's own hull is held back")
 	for fac: String in C.RUN_FACTIONS:
 		var admiral: String = C.ADMIRALS.keys().filter(func(a): return C.ADMIRALS[a].get("fac", "sunward") == fac)[0]
 		for unlocked: bool in [false, true]:
@@ -620,6 +632,7 @@ func _check_catalog() -> void:
 			_new_run(admiral, fac)
 			C.META["opts"]["playtestAll"] = unlocked
 			C.RUN["cpCap"] = 20
+			check(C.TB.FACTIONS[fac]["roster"].has(UNRELEASED) and not C.FACTIONS[fac]["roster"].has(UNRELEASED), tag + ": the held-back hull is written in its roster and dropped from the live one")
 			var before := _state()
 			var all := FactionCatalog.entries(C, [])
 			var built := FactionCatalog.build(C, [], 1.0)
