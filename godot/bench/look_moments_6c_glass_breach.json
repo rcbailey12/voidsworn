@@ -1,0 +1,36 @@
+{
+ "about": "Issue 4402 (Phase 6C Part A, playtest 8 note_030: \"this damage looks so cheesy and bad\"): The Unfinished, Glasswright Ark I8_37, at 43 of 247 hull with three hits, held, at camera 170 and camera 26. Judge p6c_I8_37_ship at camera 170 first: no collar glass floats past a hull edge. p6c_I8_37_wound turns camera 26 to face the biggest open cutout, so its pose can differ between runs. The bench draws no target highlight, so it cannot show the tint fix: ship_silhouette_4340_check.gd guards that, and a hovered and unhovered pair from a real battle shows it.",
+ "cameras": [170,26],
+ "cell": [384,216],
+ "crop": {"26":[768,432],"170":[384,216]},
+ "rows": [
+  {
+   "group": "Phase 6C",
+   "id": "p6c_I8_37_wound",
+   "expect_code": "I8_37",
+   "label": "I8_37 The Unfinished: open breaches",
+   "att": ["hegemony","Cruiser"],
+   "tgt": ["glasswrights","Ark"],
+   "focus": "wound",
+   "tgt_at": [34,-30],
+   "do": "hold",
+   "pre": [["torp","torp","mid"],["battery","battery","prow"],["torp","torp","eng"]],
+   "sync_t": {"hp":43,"maxHp":247,"burning":false,"sh":[0,0,0,0],"sec":{"eng":{"hp":20,"max":100},"mid":{"hp":15,"max":100},"prow":{"hp":20,"max":100}}},
+   "windows": [["event",4,1]]
+  },
+  {
+   "group": "Phase 6C",
+   "id": "p6c_I8_37_ship",
+   "expect_code": "I8_37",
+   "label": "I8_37 The Unfinished: whole ship, open breaches",
+   "att": ["hegemony","Cruiser"],
+   "tgt": ["glasswrights","Ark"],
+   "focus": "target",
+   "tgt_at": [34,-30],
+   "do": "hold",
+   "pre": [["torp","torp","mid"],["battery","battery","prow"],["torp","torp","eng"]],
+   "sync_t": {"hp":43,"maxHp":247,"burning":false,"sh":[0,0,0,0],"sec":{"eng":{"hp":20,"max":100},"mid":{"hp":15,"max":100},"prow":{"hp":20,"max":100}}},
+   "windows": [["event",4,1]]
+  }
+ ]
+}

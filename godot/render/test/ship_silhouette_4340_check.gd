@@ -14,7 +14,8 @@ extends SceneTree
 #      target switch, volley aim on/off, enemy death, and encounter reset;
 #   5. wounded ship breach interiors (interior_rooms, fx_sealed_interior, fx_damage/fx_damage_inside)
 #      stamp Pass 1 writer-only without Pass 2 reader (preventing breach self-tint), while
-#      fx_damage_marks stays skipped and damage mesh swaps / hit rebuilds auto-sync;
+#      fx_damage_marks stays skipped and damage mesh swaps / hit rebuilds auto-sync, two rebuilds in
+#      one frame included (issue 4402: the retired wound gives up its name);
 #   6. zero mutation of hull material_override, material_overlay, surface overrides,
 #      surface material next_pass, or cast_shadow; exact shared Mesh identity;
 #   7. freed hull part resilience (no script errors on freed entries in sv.meshes),
@@ -28,6 +29,7 @@ const LINE_STYLE := preload("res://render/line_style.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
 const HULL := preload("res://fx/fx_hull.gd")
+const BREACH := preload("res://fx/fx_breach.gd")
 const BUILD_ASSETS := preload("res://render/build_assets.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
 const API := preload("res://rules/battle_api.gd")
@@ -88,6 +90,12 @@ class TargetBattleFixture extends BATTLE:
 		set_process(false)
 		set_process_input(false)
 		set_process_unhandled_input(false)
+
+
+# What BREACH.clear_nodes reads of a wounded ship (fx_ship.gd owns the same two lists).
+class WoundHost extends RefCounted:
+	var _hole_nodes: Array = []
+	var _hole_lights: Array = []
 
 
 var _err_spy: ErrorSpy = null
@@ -771,6 +779,31 @@ func _run() -> void:
 	var inside_proxy_2: MeshInstance3D = dmg_inside_2.get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME))
 	_check(inside_proxy_2 != null and is_same(inside_proxy_2.mesh, inside_mesh_2) and sil_a.interior_writer_count() == 3,
 		"rebuilt fx_damage_inside cleanly replaces old writer-only proxy with zero stale entries")
+
+	# Issue 4402 (note_030, I8_37): two rebuilds through the real BREACH.clear_nodes with no frame between. It only queues
+	# the old wound's free, so that node is still a child when BREACH.apply adds the next one. If it keeps its name, Godot
+	# renames the new wound, the exact-name lookup misses it, and the red target tint paints over the open breach.
+	var dmg_root := fix_a["dmg_root"] as Node3D
+	var wounded := WoundHost.new()
+	wounded._hole_nodes = [dmg_inside_2]
+	for rebuild in 2:
+		var retired: MeshInstance3D = wounded._hole_nodes[0]
+		BREACH.clear_nodes(wounded)
+		var fresh := MeshInstance3D.new()
+		fresh.name = "fx_damage_inside"
+		fresh.mesh = _make_box_mesh(Vector3(0.3, 0.12, 0.15), StandardMaterial3D.new())
+		dmg_root.add_child(fresh)
+		wounded._hole_nodes.append(fresh)
+		sv_a._step_motion(0.016)
+		_check(is_instance_valid(retired) and retired.is_queued_for_deletion() and retired.get_parent() == dmg_root,
+			"rebuild %d ran with the retired wound still in the tree (no frame between)" % (rebuild + 1))
+		_check(fresh.name == &"fx_damage_inside" and dmg_root.get_node_or_null("fx_damage_inside") == fresh,
+			"rebuild %d keeps the exact name fx_damage_inside (got %s)" % [rebuild + 1, fresh.name])
+		var fresh_proxy: MeshInstance3D = fresh.get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME))
+		_check(fresh_proxy != null and fresh_proxy.visible and is_same(fresh_proxy.mesh, fresh.mesh)
+			and fresh_proxy.material_override == sil_a.writer_only_material() and sil_a.interior_writer_count() == 3,
+			"rebuild %d gives the new wound its Pass 1 writer-only proxy (%d interior writers)" % [
+				rebuild + 1, sil_a.interior_writer_count()])
 
 	# 4. Verify reduce_motion (calm) and cinematic cut-in alpha fade.
 	var p2 := sil_a.pass2_material()

@@ -17,6 +17,8 @@ extends SceneTree
 #   6. R3 (Order 18B, Ryan: "the wound reads much brighter than the rest of the ship, so it looks odd"): the wound,
 #      crack, craze, fracture-plane and interior rim pearls stay in the hull's own dim ivory range (no 0.78+ or 0.92+
 #      snow-white albedo) and their self-emission stays a faint catch that cannot blow out over dark stained glass.
+#   7. Issue 4402 (playtest 8, note_030, I8_37): a breach at a hull edge builds no wall, splinter or cane past the plating,
+#      where they used to stand on the flat contact plane in open space; the side with hull under it keeps its collar.
 # RULEBOOK 0.4 (R555, R556): a look number (a colour, roughness, opacity or glow level) fails nothing; _look prints it as
 # a sheet warning to judge by eye. _check keeps the structure: branches and statements found and readable, valid
 # colour ranges, the fx_breach dress bands, no flat pearl self-glow, and the other factions' values unchanged.
@@ -337,6 +339,77 @@ func _check_mouth() -> void:
 			cthin_inner_bad += 1
 	_check(thin_has_backing and thin_no_came and not cthin_pt.pos.is_empty() and cthin_outer_bad == 0 and cthin_inner_bad == 0,
 		"thin-chip backing strips use 0.25 (never GLASS_CAME 0.45) and stay strictly inside curved 2R shell [1.7, 2.0] (outer_bad=%d, inner_bad=%d)" % [cthin_outer_bad, cthin_inner_bad])
+
+
+# Issue 4402: breaches whose outline runs past the slab's long edge (z = 4). The slab's own bounds say where the hull is, so
+# this never leans on the _skin_top ray the collar itself uses.
+func _check_edge() -> void:
+	var slab := _box_slab()
+	var half := Vector2(12.0, 4.0)
+	var mouths := 0
+	var past := 0
+	var hanging := {"wall": 0, "splinter": 0, "cane": 0}
+	var worst := 0.0
+	var tips_off := 0
+	var stripped := 0
+	var proud := 0
+	var broken := 0
+	for z in [3.0, 3.2, 3.8]:
+		for sd in range(1, 25):
+			var e = BREACH.place_hole(slab, Vector3(0, 3, z), Vector3.UP, 1.0, float(sd), "glasswrights")
+			if e.panes.is_empty() or e.thin_shear:
+				continue
+			mouths += 1
+			var off := 0
+			for q in e.rim:
+				off += 1 if absf((e.c + e.t1 * q.x + e.t2 * q.y).z) > half.y else 0
+			past += 1 if off > 0 else 0
+			var pt := BREACH.Part.new()
+			var r := RandomNumberGenerator.new()
+			r.seed = sd
+			var ends: Array = BREACH.dress(slab, pt, e, r)
+			var inboard := {"wall": 0, "splinter": 0}
+			for i in pt.pos.size():
+				var v: Vector3 = pt.pos[i]
+				var b: float = pt.col[i].b
+				# the came collar and the jewel core are parts of a cane; a seam band's jewel is part of the wall
+				var kind := "wall"
+				if is_equal_approx(b, 0.75):
+					kind = "splinter"
+				elif is_equal_approx(b, BREACH.GLASS_CANE) or is_equal_approx(b, BREACH.GLASS_CAME):
+					kind = "cane"
+				var over := maxf(absf(v.x) - half.x, absf(v.z) - half.y)
+				if over > 1e-4:
+					hanging[kind] += 1
+					worst = maxf(worst, over / e.R)
+				elif inboard.has(kind):
+					inboard[kind] += 1
+				proud += 1 if v.y > 3.0 + 1e-3 else 0
+				# the missing-roof answer is an infinite point; it must stop a piece, never reach the mesh
+				broken += 0 if v.is_finite() and pt.nrm[i].is_finite() else 1
+			for tip in ends:
+				broken += 0 if (tip[0] as Vector3).is_finite() and (tip[1] as Vector3).is_finite() else 1
+				tips_off += 1 if absf((tip[0] as Vector3).z) > half.y + 1e-4 else 0
+			# skipping the bare side must not strip the mouth: at least three whole wall panes (five bands of six or more
+			# corners each) and three splinters (36 corners each) stay
+			stripped += 1 if inboard["wall"] < 3 * 5 * 6 or inboard["splinter"] < 3 * 36 else 0
+	_check(mouths == 72 and past >= 60, "edge fixture: %d/%d Glasswright mouths reach past the hull edge" % [past, mouths])
+	_check(hanging["wall"] == 0 and hanging["splinter"] == 0 and hanging["cane"] == 0 and tips_off == 0,
+		"no Glasswright collar vertex hangs past the hull edge (wall %d, splinter %d, cane %d, spark tips %d, furthest %.2f R)"
+		% [hanging["wall"], hanging["splinter"], hanging["cane"], tips_off, worst])
+	_check(stripped == 0 and proud == 0 and broken == 0,
+		"an edge breach keeps its collar where there is hull (%d stripped), under the skin (%d proud) and finite (%d not)"
+		% [stripped, proud, broken])
+	# With no hull to ask, everything counts as roofed: the same collar a wide flat plate gets.
+	var ce = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, 11.0, "glasswrights")
+	var counts: Array[int] = []
+	for h in [slab, null]:
+		var pt := BREACH.Part.new()
+		var r := RandomNumberGenerator.new()
+		r.seed = 11
+		BREACH.dress(h, pt, ce, r)
+		counts.append(pt.pos.size())
+	_check(counts[0] > 0 and counts[0] == counts[1], "a null hull counts as roofed and keeps the whole collar %s" % str(counts))
 
 
 # One wall of a curved glass shell: a cylinder along x (radius r) whose top runs through the origin, as the arrays a hull
@@ -857,6 +930,7 @@ func _check_plume() -> void:
 func _run() -> void:
 	_check_hull()
 	_check_mouth()
+	_check_edge()
 	_check_double_wall()
 	_check_shaders()
 	_check_hull_anchored()
