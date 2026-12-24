@@ -381,10 +381,15 @@ function standingCoverage() {
   console.log('PASS standing coverage: balanced replay, docs and browser plans, missing, extra, duplicate, waived and wrong-tree results');
 }
 
-// Issue 4427: a push to main runs what its own diff needs. No proved diff, or a CI change, runs everything.
-function mainPushes({ pin, pushes, mainA16, mainEnv, runChanges, land }) {
-  const planned = (sha, before, extra = {}) => runChanges({ ...mainEnv, CI_PREPARE: '1', GITHUB_SHA: sha,
-    GITHUB_EVENT_PATH: write('main-push.json', JSON.stringify({ before })), ...extra }).values;
+// The main checks runs GitHub would answer with, for the preloaded gh stub. A plain commit is a green push run.
+const mainRun = run => ({ event: 'push', head_branch: 'main', status: 'completed', conclusion: 'success',
+  ...typeof run === 'object' ? run : { head_sha: run } });
+const greenAt = (...runs) => ({ MAIN_RUNS: JSON.stringify({ workflow_runs: runs.map(mainRun) }) });
+
+// Issue 4427: a push to main runs what changed since the last green run. No proved diff, or a CI change, runs everything.
+function mainPushes({ pin, pushes, mainDocs, mainRules, mainA16, mainEnv, runChanges, land }) {
+  const plan = (sha, runs, extra = {}) => runChanges({ ...mainEnv, CI_PREPARE: '1', GITHUB_SHA: sha, ...runs, ...extra });
+  const planned = (sha, green, extra) => plan(sha, greenAt(green), extra).values;
   const shape = p => [p.run_standing, p.run_game, p.run_a16, p.run_parity, p.run_rules_safety, p.run_godot_prepare, p.game_mode, p.game_shards, p.skip_rows];
   const slim = (...groups) => skippedExcept(...groups) + ',' + browserRows;
   const t = 'true', f = 'false';
@@ -408,9 +413,30 @@ function mainPushes({ pin, pushes, mainA16, mainEnv, runChanges, land }) {
   for (const event of ['schedule', 'workflow_dispatch']) {
     assert.deepEqual(shape(planned(audio, pin, { GITHUB_EVENT_NAME: event })), everything, event);
   }
-  for (const before of [undefined, 'bad', '0'.repeat(40), 'd'.repeat(40)]) {
-    assert.deepEqual(shape(planned(audio, before)), everything, 'unreadable before: ' + before);
+  const unproved = (runs, label) => {
+    const r = plan(audio, runs);
+    assert.deepEqual(shape(r.values), everything, label);
+    assert.match(r.log, /Full sweep: the last green main commit could not be proved\./, label);
+  };
+  for (const sha of [undefined, 'bad', '0'.repeat(40), 'd'.repeat(40)]) unproved(greenAt(sha), 'unreadable green commit: ' + sha);
+  unproved(greenAt(pushes['docs/notes.md']), 'a green commit that is not an ancestor');
+  for (const [answer, label] of [['', 'the API call fails'], ['not json', 'an unreadable answer'], ['{}', 'no run list'], ['{"workflow_runs":[]}', 'no green run']]) {
+    unproved({ MAIN_RUNS: answer }, label);
   }
+  // GitHub filters the list, but a run that is not a finished green push run of main must never become the base.
+  for (const odd of [{ conclusion: 'failure' }, { conclusion: 'cancelled' }, { status: 'in_progress' }, { event: 'schedule' }, { head_branch: 'x' }]) {
+    unproved(greenAt({ head_sha: pin, ...odd }), 'not a green push run: ' + JSON.stringify(odd));
+  }
+  assert.match(plan(audio, greenAt(pin)).log, new RegExp('Compared with the last green main commit ' + pin));
+
+  // Issue 4462: the rules push failed and the A16 push was dropped. Both stay in the next plan until a run passes.
+  const docs = pushes['docs/notes.md'];
+  land(docs);
+  assert.deepEqual(shape(planned(docs, pin)), [t, f, f, f, f, f, 'none', '[]', slim('retired_names_lint')], 'nothing failed before the docs push');
+  assert.deepEqual(shape(planned(docs, mainRules)).slice(0, 5), [t, f, t, f, f], 'only the A16 push was dropped');
+  const red = [{ head_sha: mainA16, conclusion: 'cancelled' }, { head_sha: mainRules, conclusion: 'failure' }];
+  assert.deepEqual(shape(plan(docs, greenAt(...red, mainDocs)).values).slice(0, 8), [t, t, t, t, t, t, 'full', allShards],
+    'a docs repair must not hide the failed rules push or the dropped A16 push');
   land(pin);
   assert.deepEqual(shape(planned(pin, mainA16)), everything, 'a push with no changed files');
   const workflow = prepareTexts().get('main_checks.yml');
@@ -419,6 +445,7 @@ function mainPushes({ pin, pushes, mainA16, mainEnv, runChanges, land }) {
   assert.match(workflow, /^  group: main-checks-\$\{\{ github\.event_name == 'schedule' && 'nightly' \|\| 'push' \}\}\n  cancel-in-progress: false/m,
     'a merge push must not evict a waiting nightly sweep');
   console.log('PASS main pushes: docs, tool and one-area diffs stay slim; CI edits, nightly, manual, empty and unproved diffs run everything');
+  console.log('PASS last green base: failed and dropped pushes stay in the diff; a failed, empty or unproved lookup runs the full sweep');
 }
 
 async function realGit() {
@@ -492,22 +519,31 @@ async function realGit() {
   const checks = prepareTexts().get('checks.yml');
   const [, changesScript] = /^ +run: node (\S+\/plan\.js)$/m.exec(checks);
   const [, verifyScript] = /^ +run: node (\S+\/plan\.js) --verify$/m.exec(checks);
-  const runChanges = (env, dataDir = cwd, nodeArgs = []) => runPlan([], { cwd: dataDir, env, script: changesScript, nodeArgs });
+  // Stub only the run lookup, so no test reaches GitHub. An unset or empty answer is a failed call.
+  const runsStub = write('runs-stub.cjs', `const cp = require('node:child_process');
+const exec = cp.execFileSync;
+cp.execFileSync = (command, args, ...rest) => {
+  if (command !== 'gh') return exec(command, args, ...rest);
+  if (!process.env.MAIN_RUNS || !args.includes('repos/fixture/game/actions/workflows/main_checks.yml/runs')) throw new Error('gh failed');
+  for (const want of ['branch=main', 'event=push', 'status=success']) if (!args.includes(want)) throw new Error('missing ' + want);
+  return process.env.MAIN_RUNS;
+};
+`);
+  const runChanges = (env, dataDir = cwd, nodeArgs = ['--require', runsStub]) => runPlan([], { cwd: dataDir, env, script: changesScript, nodeArgs });
   const checkCandidate = (env, options) => checkPlan(env, { planRoot: trusted, ...options });
-  const mainEnv = { GITHUB_REF: 'refs/heads/main', GITHUB_REF_NAME: 'main', GITHUB_EVENT_NAME: 'push' };
+  const mainEnv = { GITHUB_REF: 'refs/heads/main', GITHUB_REF_NAME: 'main', GITHUB_EVENT_NAME: 'push', GITHUB_REPOSITORY: 'fixture/game' };
   git('checkout', '-q', '--detach', mainDocs);
   trust(mainDocs);
-  const env = { ...mainEnv, GITHUB_SHA: mainDocs, GITHUB_EVENT_PATH: write('push.json', JSON.stringify({ before: base })) };
+  const env = { ...mainEnv, GITHUB_SHA: mainDocs, ...greenAt(base) };
   const main = runChanges(env).values;
   assert.equal(main.main_sha, mainDocs, 'pin the event SHA even though main already moved');
   assert.equal(main.run_standing, 'true');
   assert.equal(main.run_game, 'false');
   assert.equal(main.run_a16, 'false', 'a docs-only main push skips A16');
-  assert.equal(runChanges({ ...env, GITHUB_EVENT_PATH: write('push.json', '{"before":"bad"}') }).values.game_shards, allShards);
+  assert.equal(runChanges({ ...env, ...greenAt('bad') }).values.game_shards, allShards);
   git('checkout', '-q', '--detach', mainA16);
   trust(mainA16);
-  const a16OnlyEnv = { ...env, CI_PREPARE: '1', GITHUB_SHA: mainA16,
-    GITHUB_EVENT_PATH: write('push-a16.json', JSON.stringify({ before: mainRules })) };
+  const a16OnlyEnv = { ...env, CI_PREPARE: '1', GITHUB_SHA: mainA16, ...greenAt(mainRules) };
   const a16Only = runChanges(a16OnlyEnv).values;
   assert.equal(a16Only.run_game, 'false');
   assert.equal(a16Only.game_shards, '[]');
@@ -519,16 +555,15 @@ async function realGit() {
   assert.equal(a16Only.merged_tree, git('rev-parse', 'HEAD^{tree}'));
   git('checkout', '-q', '--detach', pin);
   trust(pin);
-  assert.equal(runChanges({ ...env, GITHUB_SHA: pin,
-    GITHUB_EVENT_PATH: write('push.json', JSON.stringify({ before: mainDocs })) }).values.run_parity, 'true');
-  mainPushes({ pin, pushes, mainA16, mainEnv, runChanges, land: sha => { git('checkout', '-q', '--detach', sha); trust(sha); } });
+  assert.equal(runChanges({ ...env, GITHUB_SHA: pin, ...greenAt(mainDocs) }).values.run_parity, 'true');
+  mainPushes({ pin, pushes, mainDocs, mainRules, mainA16, mainEnv, runChanges, land: sha => { git('checkout', '-q', '--detach', sha); trust(sha); } });
   git('checkout', '-q', '--detach', pin);
   const shallow = path.join(tmp, 'shallow');
   git('branch', 'main-docs', mainDocs);
   git('clone', '-q', '--depth=1', '--branch', 'main-docs', pathToFileURL(cwd).href, shallow);
   trust(mainDocs);
-  const shallowMain = runChanges({ ...env, GITHUB_EVENT_PATH: write('push.json', JSON.stringify({ before: base })) }, shallow).values;
-  assert.equal(shallowMain.run_game, 'false', 'a shallow checkout fetches history for the exact push comparison');
+  const shallowMain = runChanges(env, shallow).values;
+  assert.equal(shallowMain.run_game, 'false', 'a shallow checkout fetches history for the last green comparison');
   trust(pin);
 
   const branch = 'codex/issue-2787';

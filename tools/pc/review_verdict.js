@@ -409,17 +409,32 @@ function mainTip(api) {
   return sha;
 }
 
+// Issue 4462: only the nightly and manual runs test everything, so a slim push run that is green later never clears a red one. A
+// newer green full sweep does. A nightly on its first try is passed over until it ends, but a rerun is not: it hides an older
+// result. A cancelled manual run is passed over too, because a merge push evicts one that waits.
+function sweepProblem(runs) {
+  const sweep = runs.find(r => (r.status === 'completed' || r.run_attempt > 1) &&
+    (r.event === 'schedule' || (r.event === 'workflow_dispatch' && r.conclusion !== 'cancelled')));
+  return !sweep || sweep.conclusion === 'success' ? '' : `main is red in its newest full sweep (${sweep.event}, ` +
+    `${sweep.conclusion || sweep.status} at ${sweep.head_sha}, run ${sweep.id}), and only a newer green full sweep clears it`;
+}
+
 // The current main commit, and why it is not proved green ('' when it is). A waiting or cancelled run proves nothing, and an
 // older green run does not stand in for it.
 function mainChecks(api) {
   const tip = mainTip(api);
-  const runs = api(`repos/${REPO}/actions/workflows/main_checks.yml/runs?branch=main&per_page=30`).workflow_runs || [];
-  const newest = runs.find(r => r.head_branch === 'main' && r.conclusion !== 'skipped');
+  // 100 runs is about three days of merges, so the last nightly is among them.
+  const runs = (api(`repos/${REPO}/actions/workflows/main_checks.yml/runs?branch=main&per_page=100`).workflow_runs || [])
+    .filter(r => r.head_branch === 'main' && r.conclusion !== 'skipped');
+  // A green nightly proves main like any other run. sweepProblem judges the rest of them.
+  const newest = runs.find(r => r.event !== 'schedule' || r.conclusion === 'success');
   if (!newest) return { tip, problem: 'no main checks run was found' };
   const named = `at ${newest.head_sha}, run ${newest.id}`;
   if (newest.status !== 'completed') return { tip, problem: `the newest main checks run has not finished (${newest.status} ${named})` };
   if (newest.conclusion === 'cancelled') return { tip, problem: `the newest main checks run was cancelled (${named})` };
   if (newest.conclusion !== 'success') return { tip, problem: `main is red (${newest.conclusion} ${named})` };
+  const sweep = sweepProblem(runs);
+  if (sweep) return { tip, problem: sweep };
   if (newest.head_sha === tip) return { tip, problem: '' };
   // Board log commits start no run. Anything else after the green commit is untested.
   const { status, files } = api(`repos/${REPO}/compare/${newest.head_sha}...${tip}`);

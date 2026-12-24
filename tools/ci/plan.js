@@ -151,18 +151,27 @@ function packMerge(file, tree, head, pin) {
     fs.closeSync(fd);
   }
 }
-function compareMain(env, gitRun = git) {
+
+function greenPushes(repo) {
+  return JSON.parse(execFileSync('gh', ['api', '--method', 'GET', `repos/${repo}/actions/workflows/main_checks.yml/runs`,
+    '-f', 'branch=main', '-f', 'event=push', '-f', 'status=success', '-f', 'per_page=5'],
+  { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'inherit'] })).workflow_runs;
+}
+// Issue 4462: diff a push against the newest green push run, not the commit before it. The files of a run that failed or was
+// dropped from the queue then stay in the diff until a run passes. No proved base means no paths, which runs everything.
+function compareMain(env) {
+  if (env.GITHUB_EVENT_NAME !== 'push') return { paths: null, note: 'Full sweep: a nightly or manual run has no diff.' };
   try {
-    if (env.GITHUB_EVENT_NAME !== 'push') return null;
-    const before = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).before;
-    if (typeof before !== 'string' || !SHA.test(before) || /^0+$/.test(before)) return null;
-    if (gitRun('rev-parse', '--is-shallow-repository').trim() === 'true') {
-      gitRun('fetch', '-q', '--no-tags', '--filter=blob:none', '--unshallow', 'origin', before);
+    const base = greenPushes(env.GITHUB_REPOSITORY).find(run => run.event === 'push' && run.head_branch === 'main' &&
+      run.status === 'completed' && run.conclusion === 'success')?.head_sha;
+    if (!SHA.test(base)) throw new Error('No green push run was found.');
+    if (git('rev-parse', '--is-shallow-repository').trim() === 'true') {
+      git('fetch', '-q', '--no-tags', '--filter=blob:none', '--unshallow', 'origin', base);
     }
-    gitRun('merge-base', '--is-ancestor', before, env.GITHUB_SHA);
-    return pathsOf(gitRun('diff', '--name-only', '--no-renames', '-z', before, env.GITHUB_SHA, '--'));
-  } catch {
-    return null;
+    git('merge-base', '--is-ancestor', base, env.GITHUB_SHA);
+    return { paths: diff(base, env.GITHUB_SHA), note: 'Compared with the last green main commit ' + base };
+  } catch (error) {
+    return { paths: null, note: 'Full sweep: the last green main commit could not be proved. ' + error.message };
   }
 }
 
@@ -186,11 +195,13 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
   if (!SHA.test(pin) || (main && pin !== sha)) throw new Error('Trusted main checkout does not match the plan.');
   const area = areaEnabled(env);
   if (main) {
-    const paths = compareMain(env);
+    const { paths, note } = compareMain(env);
     // Only a proved, nonempty push diff can waive checks. The nightly and manual sweeps have none, so they run everything.
     const forceFull = !paths || !paths.length || paths.some(p => covers(RUN_EVERYTHING, p));
-    return makePlan({ paths: paths ?? [], main, pin, forceFull, area: !forceFull && area, prepare,
+    const plan = makePlan({ paths: paths ?? [], main, pin, forceFull, area: !forceFull && area, prepare,
       tree: prepare ? git('rev-parse', 'HEAD^{tree}').trim() : '' });
+    plan.notes.splice(1, 0, note);
+    return plan;
   }
 
   const deepen = git('rev-parse', '--is-shallow-repository').trim() === 'true' ? ['--unshallow'] : [];

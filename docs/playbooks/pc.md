@@ -454,6 +454,14 @@ and on a manual dispatch. Hosted Linux skips the long Windows harness suites lis
 (`contrib/opus/tools/run_all_checks.js`) and keeps the fast PC smoke rows. A green hosted run, nightly included, is
 therefore no proof of those suites: run the ones a `tools/pc/` change touches on Windows before pushing.
 
+**Main runs and merge batches (R598, issue 4462).** A main push is compared with the newest green push run of
+`main_checks.yml`, and the plan names that commit. If the lookup fails, finds none, or finds a commit that is not an
+ancestor, every check runs. `tools/pc/review_verdict.js` also refuses while the newest finished nightly is red. After the
+repair lands with `--repair-main`, start a full sweep and wait for green:
+`gh api -X POST repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/dispatches -f ref=main`.
+A merge that lands while that sweep still waits evicts it, so start it again. Batches of up to 3 PRs follow "Up to 3 PRs per
+main run" in RULEBOOK 2.10. The helper cannot land one yet.
+
 | Lane | Tools folder | Board folder | Git mirror | Work |
 |---|---|---|---|---|
 | A | `build_b` | `board` | `repo-mirror.git` | Main, including GPU |
