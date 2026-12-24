@@ -63,8 +63,9 @@ CHUNK = 1 << 17         # gutter texels searched at once
 FLAT = (128, 128, 255)
 CLAMP, MIRROR, REPEAT = 33071, 33648, 10497     # glTF sampler wrap modes
 FAR = 1 << 15           # further than any two texels of a map are apart; its square twice over fits 32 bits
-COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
-INDEX = (5121, 5123, 5125)       # the component types that vertex numbers may have
+COMPONENT = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
+INDEX = {5121: False, 5123: False, 5125: False}     # the component types glTF allows for vertex numbers, and for UVs,
+UVS = {5121: True, 5123: True, 5126: False}         # and whether each is normalized
 BAD_DATA = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, OverflowError, RecursionError,
             Image.DecompressionBombError)
 
@@ -91,7 +92,14 @@ def whole(n):
 
 def check_buffer(path, g, blob):
     """a glb that is cut off, or whose buffer is not the size it says, is never written to"""
-    read_json_chunk(path)       # the lengths of the file and of every chunk
+    _, start = read_json_chunk(path)        # this checks the lengths of the file and of every chunk
+    data, kinds = path.read_bytes(), []
+    while start < len(data):
+        size, kind = struct.unpack_from('<I4s', data, start)
+        kinds.append(kind)
+        start += 8 + size
+    if kinds not in ([], [b'BIN\0']):       # two would leave it open which one the views mean
+        raise PadError(f'the glb holds {len(kinds)} chunks after its JSON; only one BIN chunk is read')
     for buffer in g.get('buffers', [])[:1]:
         if 'uri' not in buffer and not 0 <= len(blob) - whole(buffer['byteLength']) <= 3:      # padded to 4 bytes
             raise PadError(f'the glb says its buffer has {buffer["byteLength"]} bytes, and it has {len(blob)}')
@@ -114,21 +122,22 @@ def accessor(g, blob, i, index=False):
     if 'sparse' in a or 'bufferView' not in a:
         raise PadError(f'accessor {i} is sparse or compressed, which this tool does not read')
     view, start, length = view_span(g, blob, a['bufferView'])
-    if a['type'] != ('SCALAR' if index else 'VEC2') or index and (
-            a['componentType'] not in INDEX or a.get('normalized') or 'byteStride' in view):
+    if a['type'] != ('SCALAR' if index else 'VEC2') or index and 'byteStride' in view or (
+            a.get('normalized', False) is not (INDEX if index else UVS).get(a['componentType'])):
         raise PadError(f'accessor {i} does not hold plain {"vertex numbers" if index else "UVs"}')
     dtype, n = np.dtype(COMPONENT[a['componentType']]), 1 if index else 2
     offset, count, size = whole(a.get('byteOffset', 0)), whole(a['count']), dtype.itemsize * n
     stride = whole(view.get('byteStride', size))
-    if 'byteStride' in view and (stride % 4 or not size <= stride <= min(252, length)):      # the glTF limits
-        raise PadError(f'accessor {i} has a stride of {stride} bytes, which is not allowed')
-    if offset % dtype.itemsize or (start + offset) % dtype.itemsize:
-        raise PadError(f'accessor {i} does not start on a whole number')
+    unit = dtype.itemsize if index else 4       # glTF: every vertex starts on a multiple of 4 bytes, with a stride or not
+    if stride % unit or stride < size or 'byteStride' in view and stride > min(252, length):
+        raise PadError(f'accessor {i} has a stride of {stride} bytes, which glTF does not allow')
+    if offset % unit or (start + offset) % unit:
+        raise PadError(f'accessor {i} does not start on a multiple of {unit} bytes')
     if offset > length or count and offset + stride * (count - 1) + size > length:
         raise PadError(f'accessor {i} runs past the end of its bufferView')
     out = np.ndarray((count, n), dtype, blob, start + offset, (stride, dtype.itemsize))
     if a.get('normalized'):
-        return np.maximum(out.astype(np.float64) / np.iinfo(dtype).max, -1)
+        return out / np.iinfo(dtype).max
     return out
 
 
@@ -163,8 +172,11 @@ def placement(g, texture, ref):
     wrap = (sampler.get('wrapS', REPEAT), sampler.get('wrapT', REPEAT))
     if not {*wrap} <= {CLAMP, MIRROR, REPEAT}:
         raise PadError(f'texture {ref["index"]} has an unknown wrap mode {wrap}')
-    return (move.get('texCoord', ref.get('texCoord', 0)), tuple(move.get('offset', (0, 0))), move.get('rotation', 0),
-            tuple(move.get('scale', (1, 1))), wrap)
+    uv_set = whole(ref.get('texCoord', 0))      # before anything is grouped by it: false equals 0, but names no UV set
+    offset, turn, scale = tuple(move.get('offset', (0, 0))), move.get('rotation', 0), tuple(move.get('scale', (1, 1)))
+    if len(offset) != 2 or len(scale) != 2 or not all(type(x) in (int, float) for x in (*offset, turn, *scale)):
+        raise PadError(f'texture {ref["index"]} has a broken KHR_texture_transform')
+    return whole(move.get('texCoord', uv_set)), offset, turn, scale, wrap
 
 
 def local(uri):
@@ -215,6 +227,8 @@ def read_ship(folder):
                 for p, prim in enumerate(mesh['primitives']):
                     if 'material' in prim:
                         item(g, 'materials', prim['material'])
+                    if whole(prim.get('mode', 4)) > 6:
+                        raise PadError(f'mesh {m} has an unknown primitive mode {prim["mode"]}')
                     prims.setdefault(prim.get('material'), []).append((n, m, p))
             for k, material in enumerate(g.get('materials', [])):
                 for role, ref in slots(material):
@@ -587,7 +601,7 @@ def deeper(pixels, fmt, holes, far, seed, island, reach, loop):
         want[peak(want) <= JPEG_BLACK] = flat
         from_paint, from_flat = peak(np.abs(here - want)), peak(np.abs(here - flat))
         paint = (from_paint <= limit) & (from_flat > limit) & ~hole
-        gap = (hole | (from_flat < from_paint)) & (peak(np.abs(want - flat)) > limit)
+        gap = (hole | (from_flat <= np.maximum(from_paint - 1, limit))) & (peak(np.abs(want - flat)) > limit)
         ring = np.ceil(np.sqrt(distance)).astype(np.int64)
         gaps, paints = (np.bincount(ring[some], minlength=1 + ring.max(initial=0)) for some in (gap, paint))
         lost = gaps > paints
@@ -597,10 +611,13 @@ def deeper(pixels, fmt, holes, far, seed, island, reach, loop):
             return None
         edge = distance[paint].max()
         good = np.where(distance <= edge, from_paint, from_flat) <= limit
-        if lossy:       # an edge disturbs its own 8 x 8 block, so only beside texels that are that paint
+        if lossy:       # an edge disturbs its own 8 x 8 block, so only beside texels that are that paint. Flat may stand in
+            # for paint only where the pad ends, as far as one block reaches
+            ends = np.sqrt(distance) > np.sqrt(edge) - 8 * 2 ** .5
             near = np.zeros(seed.size, bool)
             near[at[paint]] = True
-            good |= grow(near.reshape(seed.shape), 8, loop).ravel()[at] & (np.minimum(from_paint, from_flat) <= JPEG_RING)
+            good |= grow(near.reshape(seed.shape), 8, loop).ravel()[at] & (
+                np.where(ends, np.minimum(from_paint, from_flat), from_paint) <= JPEG_RING)
         if (~good & ~hole).sum() > spare:
             return None
     inner = fill[2] <= edge

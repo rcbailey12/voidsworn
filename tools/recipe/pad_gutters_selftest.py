@@ -1011,6 +1011,36 @@ def atlas_cases(root):
     check('specks on a flat JPEG background are no larger pad', code == 1 and 'was not flat' in text and done == 0
           and np.array_equal((b != P.FLAT).any(axis=2), far <= 16) and run(root / 'specks_jpg_out')[0] == 0, text)
 
+    # A background 7 of 255 off flat, which JPEG noise allows, and paint only 5 from it: it is still no paint.
+    paint_, back = (140, 128, 255), (135, 128, 255)
+    folder = root / 'faint_jpg'
+    folder.mkdir()
+    for name, patch in (('alone', False), ('with a patch', True)):
+        a = np.full((N, N, 3), back, np.uint8)
+        a[far <= 17] = paint_
+        if patch:
+            a[100:108, 100:108] = paint_
+        Image.fromarray(a).save(folder / 'T_normal.jpg', quality=100, subsampling=0)
+        glb(folder / 'T.glb', np.array(quad(16, 16, 32, 32), float) / N, dict(normal='T_normal.jpg'), wrap=(P.CLAMP, P.CLAMP))
+        out = root / f'faint_{patch}'
+        code, text = run(folder, '--out-dir', out, '--pad', 16)
+        b = read(out / 'T_normal.png')
+        check(f'a faint background is no paint, {name}', code == 0 and np.array_equal((b != P.FLAT).any(axis=2), far <= 16)
+              and run(out)[0] == run(out, '--pad', 16)[0] == 0, f'{(b != P.FLAT).any(axis=2).sum()} {text}')
+    # Paint over the whole map, with a quarter of it flat in 4 x 4 patches: well inside a pad, flat is not JPEG noise.
+    folder = root / 'patches_jpg'
+    folder.mkdir()
+    a = np.full((N, N, 3), value, np.uint8)
+    y, x = np.mgrid[:N, :N]
+    a[(y % 8 < 4) & (x % 8 < 4) & (far > 16)] = P.FLAT
+    Image.fromarray(a).save(folder / 'T_normal.jpg', quality=95, subsampling=0)
+    glb(folder / 'T.glb', np.array(quad(16, 16, 32, 32), float) / N, dict(normal='T_normal.jpg'), wrap=(P.CLAMP, P.CLAMP))
+    code, text = run(folder)
+    done, _ = run(folder, '--in-place', '--pad', 16)
+    b = read(folder / 'T_normal.png') if done == 0 else a
+    check('a pad with flat patches is no larger pad', code == 1 and np.array_equal((b != P.FLAT).any(axis=2), far <= 16)
+          and run(folder)[0] == 0, text)
+
     # Past the edge of a clamped map: a triangle with no area reads nothing, and a sliver is still a sliver.
     clamp = (P.CLAMP, P.CLAMP)
     for name, tri, thin in (('no area', [(140, 10), (150, 60), (145, 35)], 0), ('a point', [(140, 10)] * 3, 0),
@@ -1284,6 +1314,73 @@ def broken_cases(root):
                         ('vertex numbers with a stride', laid(8, index=dict(byteStride=4))),
                         ('no UVs, past the end', laid(128, view=dict(byteStride=128, byteLength=160), uvs=dict(count=0, byteOffset=200)))):
         case(name, build, flags=('--in-place',))
+    # The other component types glTF allows for UVs, and those it does not.
+    def typed(kind, component, normalized, gap=0, start=0):     # noqa: E306
+        def build(folder):
+            ship(folder)
+            uv = triangles().reshape(-1, 2)
+            uv = uv.astype(kind) if kind == '<f4' else np.round(uv * np.iinfo(kind).max).astype(kind)
+            size = uv[0].nbytes + gap
+            data = b'\0' * start + b''.join(c.tobytes() + b'\0' * gap for c in uv)
+            data = data.ljust(-(-len(data) // 8) * 8, b'\0')
+            glb(folder / 'T.glb', np.frombuffer(data, '<f4'), FILES, index=np.arange(len(uv), dtype='<u2'), extra=dict(
+                bufferViews=[dict(dict(buffer=0, byteOffset=0, byteLength=len(data)), **(dict(byteStride=size) if gap else {})),
+                             dict(buffer=0, byteOffset=len(data), byteLength=2 * len(uv))],
+                accessors=[dict(bufferView=0, byteOffset=start, componentType=component, count=len(uv), type='VEC2', normalized=normalized),
+                           dict(bufferView=1, componentType=5123, count=len(uv), type='SCALAR')]))
+        return build
+
+    for name, build in (('packed byte UVs', typed('<u1', 5121, True)), ('short UVs that start on byte 2', typed('<u2', 5123, True, start=2)),
+                        ('32 bit UVs', typed('<u4', 5125, True)), ('32 bit UVs as they are', typed('<u4', 5125, False)),
+                        ('signed byte UVs', typed('<i1', 5120, True, 2)), ('signed short UVs', typed('<i2', 5122, True)),
+                        ('short UVs as they are', typed('<u2', 5123, False)), ('normalized floats', typed('<f4', 5126, True)),
+                        ('normalized is 1', typed('<u2', 5123, 1))):
+        case(name, build, flags=('--in-place',))
+    for name, build in (('bytes', typed('<u1', 5121, True, 2)), ('shorts', typed('<u2', 5123, True)), ('spaced shorts', typed('<u2', 5123, True, 4, 4))):
+        build(root / f'typed_{name}')
+        code, text = run(root / f'typed_{name}', '--in-place')
+        a = read(root / f'typed_{name}' / 'T_base.png')
+        check(f'normalized {name} are read as UVs', code == 0 and run(root / f'typed_{name}')[0] == 0 and a[20:50, 42:44, 0].min() >= 200
+              and a[20:50, 46:48, 2].min() >= 200, text)
+
+    # One JSON chunk and one BIN chunk: with two, the views could mean either.
+    def chunks(*extra):     # noqa: E306
+        def build(folder):
+            ship(folder)
+            data = (folder / 'T.glb').read_bytes()
+            data += b''.join(struct.pack('<I4s', len(body), kind) + body for kind, body in extra)
+            (folder / 'T.glb').write_bytes(data[:8] + struct.pack('<I', len(data)) + data[12:])
+        return build
+
+    moved = (triangles() + [1 / 16, 0]).astype('<f4').tobytes() + np.arange(21, dtype='<u2').tobytes() + b'\0\0'
+    case('a second BIN chunk', chunks((b'BIN\0', moved)), flags=('--in-place',))
+    case('an empty second BIN chunk', chunks((b'BIN\0', b'')), flags=('--in-place',))
+    case('an unknown chunk', chunks((b'ABCD', b'\0' * 8)), flags=('--in-place',))
+
+    # false equals 0, so it would share the group of UV set 0 and then find no such set.
+    def bound(ref, prim=None):      # noqa: E306
+        def build(folder):
+            ship(folder)
+            doc = P.read_glb(folder / 'T.glb')[0]
+            doc['materials'][0]['pbrMetallicRoughness']['baseColorTexture'].update(ref)
+            doc['meshes'][0]['primitives'][0].update(prim or {})
+            glb(folder / 'T.glb', triangles(), FILES, extra=dict(materials=doc['materials'], meshes=doc['meshes']))
+        return build
+
+    for value in (False, True, -1, 0.0, '0', None):
+        name = f'{type(value).__name__} {value}'
+        case(f'texCoord {name}', bound(dict(texCoord=value)), flags=('--in-place',))
+        case(f'transform texCoord {name}', bound(dict(extensions=dict(KHR_texture_transform=dict(texCoord=value)))), flags=('--in-place',))
+        case(f'mode {name}', bound({}, dict(mode=value)), flags=('--in-place',))
+    case('a texCoord that is false behind a good one', bound(dict(texCoord=False, extensions=dict(
+        KHR_texture_transform=dict(texCoord=0)))), flags=('--in-place',))
+    case('mode 7', bound({}, dict(mode=7)), flags=('--in-place',))
+    for name, move in (('three offsets', dict(offset=[0, 0, 0])), ('a scale that is true', dict(scale=[True, 1])),
+                       ('a rotation in words', dict(rotation='0'))):
+        case(name, bound(dict(extensions=dict(KHR_texture_transform=move))), flags=('--in-place',))
+    bound(dict(texCoord=5, extensions=dict(KHR_texture_transform=dict(texCoord=0))), dict(mode=4))(root / 'moved_set')
+    check('the UV set of the transform wins', run(root / 'moved_set', '--in-place')[0] == run(root / 'moved_set')[0] == 0
+          and read(root / 'moved_set' / 'T_base.png')[30, 42].any())
     laid(12, 4, view=dict(byteStride=12))(root / 'spaced')
     check('UVs 12 bytes apart are read', run(root / 'spaced', '--in-place')[0] == 0 and np.array_equal(
         read(root / 'spaced' / 'T_base.png')[inside()], paint()['base'][inside()]) and run(root / 'spaced')[0] == 0)
