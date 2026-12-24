@@ -6883,8 +6883,8 @@ func _continue_label(outcome: String) -> String:
 
 
 func _end_flow() -> void:
-	_set_cinematic(false, false)   # issue 4407: the result needs its card, and lights nothing on the board
 	ended = true
+	_set_cinematic(false, false)   # issue 4407: the result needs its card, and lights nothing on the board
 	_clear_comms()
 	inspect = ""
 	hud.set_panel({})
@@ -8107,6 +8107,14 @@ var _threat_busy := false
 var _threat_next := {}
 var _threat_out: Array = []
 var _threat_inputs: Array[Callable] = []
+var _replaying_inputs := false   # the waiting line is playing: what it calls acts at once
+
+
+# Orders given earlier have not played yet. A new one goes behind them, as if the worker were still running: the line plays a
+# moment after the worker is collected, and a click or a key in between must not overtake it (Astra on PR 4412). Esc, the
+# right button and picking a ship never wait: they act on what is on the screen now.
+func _inputs_waiting() -> bool:
+	return not _threat_inputs.is_empty() and not _replaying_inputs
 
 
 # Keep player intents in arrival order without blocking on the rules worker. Use the cached view to remember
@@ -8114,7 +8122,7 @@ var _threat_inputs: Array[Callable] = []
 func _queue_threat_input(action: Callable, ship_order := true) -> bool:
 	if ending and ship_order:
 		return true  # the toast has already handed the ship off, even if a worker is still finishing
-	if not _threat_busy or busy or thinking or warming or ended or retiring or quitting or api == null or api.phase != "player":
+	if not (_threat_busy or _inputs_waiting()) or busy or thinking or warming or ended or retiring or quitting or api == null or api.phase != "player":
 		return false
 	var intent := _replay_threat_order.bind(action, _threat_order_ship(), int(V.get("round", 0))) if ship_order else action
 	_threat_inputs.append(intent)
@@ -8153,7 +8161,12 @@ func _replay_threat_inputs(g: int) -> void:
 			if next < 0:
 				return
 		var action: Callable = _threat_inputs.pop_at(next)
+		var click_fits := _click_fits(_click_q)
+		_replaying_inputs = true
 		action.call()
+		_replaying_inputs = false
+		if click_fits and not _click_q.is_empty():
+			_click_q.merge(_click_plan(), true)   # an older order changed the plan, so the click behind it still counts
 
 
 static func _is_auto_end(action: Callable) -> bool:
@@ -8223,17 +8236,23 @@ func _ptr_refresh() -> void:
 	_ptr_depth -= 1
 
 
+# the plan as a waiting click found it
+func _click_plan() -> Dictionary:
+	return {"plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect, "aim_count": aims.size()}
+
+
+func _click_fits(q: Dictionary) -> bool:
+	if q.is_empty() or _stale(int(q["gen"])) or int(q["v"]) != int(api.version) or str(q["sel"]) != sel or str(q["mode"]) != mode or str(q["wing"]) != wing_sel:
+		return false
+	var now := _click_plan()
+	return now.keys().all(func(k: String) -> bool: return q[k] == now[k])
+
+
 # issue 1433: a click made while the threat worker ran, played once now if nothing it depended on has changed
 func _click_replay() -> void:
 	var q := _click_q
 	_click_q = {}
-	if q.is_empty() or quitting or _stale(int(q["gen"])) or api == null or int(q["v"]) != int(api.version):
-		return
-	if str(q["sel"]) != sel or str(q["mode"]) != mode or str(q["plan_k"]) != plan_k or str(q["target"]) != target:
-		return
-	if str(q.get("pinned", "")) != _pinned_uid or str(q.get("inspect", "")) != inspect or str(q.get("wing", "")) != wing_sel:
-		return
-	if int(q["aim_count"]) != aims.size() or not _can_act():
+	if quitting or api == null or not _click_fits(q) or not _can_act():
 		return
 	var at: Vector2i = q["hex"]
 	if at != hover:
@@ -8843,6 +8862,8 @@ func _on_battle_action(action: StringName, turn := []) -> void:
 			turn = _turn_intent()
 		if _queue_threat_input(_on_battle_action.bind(action, turn)):
 			return
+	elif _inputs_waiting() and (action == &"vs_command" or action in KeyBindings.WEAPON_ACTIONS) and _queue_threat_input(_on_battle_action.bind(action)):
+		return
 	match action:
 		&"vs_cam_skip":
 			_skip_current_camera_kind()
@@ -9420,17 +9441,14 @@ func _on_click() -> void:
 		return
 	if hud.ask_panel != null and is_instance_valid(hud.ask_panel):
 		return   # issue 529: a tree prompt is open; answer it first
-	if _threat_busy and not busy and not warming and not ended and not retiring and api != null and api.phase == "player" \
-			and _worker_owns_rules():
+	if (_threat_busy or _inputs_waiting()) and not busy and not warming and not ended and not retiring and api != null and api.phase == "player" \
+			and (_worker_owns_rules() or _inputs_waiting()):
 		# Keep one click, including an off-board cancel when something is open, until the threat map lands (issues 1433, 3934).
 		var has_cancel := plan != null or target != "" or not aims.is_empty() \
 			or _pinned_uid != "" or _hud_is_target_pinned() or inspect != "" or mode != "" or wing_sel != ""
 		if _click_q.is_empty() and (hover.x != 99999 or has_cancel):
-			_click_q = {
-				"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode,
-				"plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect,
-				"aim_count": aims.size(), "wing": wing_sel,
-			}
+			_click_q = {"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode, "wing": wing_sel}
+			_click_q.merge(_click_plan())
 			_threat_inputs.append(_click_replay)
 		return
 	if not _can_act() or not _api_join():
@@ -10553,6 +10571,10 @@ func _note_report_seed(a) -> void:
 	_report_seed = a.world_info().get("seed")
 
 
+# The deck's orders that act at once. End ship, Undo, Confirm and the turns go through the same line as their keys.
+const HUD_ORDERS: Array[String] = ["arm", "toggle_weapon", "called", "brace", "ability", "ram", "command", "role", "stance"]
+
+
 func _on_action(name: String, arg) -> void:
 	if _rules_halt_shown and name not in ["halt_exit", "report"]:
 		return
@@ -10564,6 +10586,8 @@ func _on_action(name: String, arg) -> void:
 		return
 	if name == "end":
 		_end_ship("button")
+		return
+	if _inputs_waiting() and name in HUD_ORDERS and _queue_threat_input(_on_action.bind(name, arg)):
 		return
 	# The pause menu plays its own opening cue. A click here would be cut off by the pause and finish on Resume.
 	if sfx != null and not (name == "menu" and pause_cb.is_valid()):
@@ -10607,6 +10631,7 @@ func _on_action(name: String, arg) -> void:
 				if atk != null and target == cid:
 					atk = null
 					target = ""
+					_turn_cut += 1   # Burn and fire takes no turn, so one that waited with it is void (Neon on PR 4412)
 				else:
 					aims = aims.filter(func(a): return str(a["tid"]) != cid)
 					if target == cid:
@@ -10641,10 +10666,11 @@ func _on_action(name: String, arg) -> void:
 					_cmd(func(): return api.ability(id))
 		"ram":
 			_ram_press()
-		"rotl":
-			_rotate(-1)
-		"rotr":
-			_rotate(1)
+		"rotl", "rotr":
+			var turn := _turn_intent()
+			var d := -1 if name == "rotl" else 1
+			if not (_inputs_waiting() and _queue_threat_input(_rotate.bind(d, turn))):
+				_rotate(d, turn)
 		"threat":
 			threat_on = not threat_on
 			_refresh_ui()

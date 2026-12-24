@@ -14,6 +14,7 @@ class TestBattle extends Battle:
 	var selects := 0
 	var real_select := false
 	var hovers := 0
+	var turned_before := false   # a waiting turn had played by the time the last command went out
 
 	func _ready() -> void:
 		set_process(false)
@@ -35,6 +36,7 @@ class TestBattle extends Battle:
 
 	func _cmd(f: Callable) -> bool:
 		commands += 1
+		turned_before = not hover_pick.is_empty()
 		if run_rules:
 			return super._cmd(f)
 		if play_commands:
@@ -206,6 +208,16 @@ func _run() -> void:
 	await _check_turn_in_place_kept()
 	await _check_pointer_after_cinematic()
 	await _check_result_lights_nothing()
+	for key: int in [KEY_E, KEY_Q]:
+		await _check_finished_worker(key, false)
+	await _check_finished_worker(KEY_E, true)
+	for order: String in ["B", "G", "HUD brace", "HUD end", "HUD turn", "HUD ram", "X"]:
+		await _check_line_order(order)
+	await _check_weapon_behind_click()
+	await _check_close_target(true)
+	await _check_close_target(false)
+	await _check_undo_then_click()
+	await _check_cinematic_auto_end_later()
 	if failures == 0:
 		print("PASS: threat inputs wait for playback, modals and Cinematic view, stop at handoff, and respect rules halt")
 	quit(1 if failures else 0)
@@ -721,4 +733,198 @@ func _check_result_lights_nothing() -> void:
 	b._sync(b.api.view())
 	b._end_flow()   # what it does at once, before its first wait
 	_check(b.ended and not b._cinematic_mode and b.hovers == hovers and b.hover.x == 99999, "the result leaves Cinematic view without lighting the hex under the pointer (%d, %d)" % [b.hovers, hovers])
+	_free_battle(b)
+
+
+# The worker is done, but nobody has collected it yet: the first thing in the next event does.
+func _finish_threat_worker(b: TestBattle, gate: Semaphore) -> void:
+	gate.post()
+	while not WorkerThreadPool.is_task_completed(b._threat_tid):
+		OS.delay_msec(1)
+
+
+func _mouse(b: TestBattle, pressed: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = pressed
+	e.position = b.cam.unproject_position(b.board.hex_world(TURN_HEX.x, TURN_HEX.y))
+	b._input(e)
+	b._unhandled_input(e)
+
+
+func _settle(b: TestBattle) -> void:
+	for i in 120:
+		await process_frame
+		if i > 4 and not b.busy and b._threat_inputs.is_empty():
+			return
+
+
+# What is pressed first plays first, also in the frame where the worker has just finished and its line has not been played
+# yet. Q or E, a click on the hex and Enter send the same move however long they waited (Astra on PR 4412). in_place: the
+# turn is pressed off the hexes, so the click replaces it.
+func _check_finished_worker(key: int, in_place: bool) -> void:
+	var name := "%s%s, click, Enter" % [OS.get_keycode_string(key), " in place" if in_place else ""]
+	var facing := 0 if in_place else 1 if key == KEY_E else 4
+	for wait: String in ["no wait", "a busy worker", "a finished worker", "a finished worker, U twice first", "a finished worker, back from U"]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		if in_place:
+			b._on_hover(Vector2(-4000.0, -4000.0))
+		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		b._on_key(key)
+		if wait.ends_with("U twice first"):
+			b._on_key(KEY_U)
+			b._on_key(KEY_U)
+		elif wait.ends_with("back from U"):
+			b._on_key(KEY_U)
+			await _release_threat_worker(b, gate)
+			b._on_key(KEY_U)
+		_mouse(b, true)
+		if wait in ["a finished worker", "a finished worker, U twice first"]:
+			_finish_threat_worker(b, gate)
+		_mouse(b, false)
+		_check(gate == null or (b.plan == null and b._threat_inputs.size() == 2), "%s, %s: the click stays behind the turn (%d waiting)" % [name, wait, b._threat_inputs.size()])
+		b._on_key(KEY_ENTER)
+		if wait == "a busy worker":
+			await _release_threat_worker(b, gate)
+		await _settle(b)
+		var ru = b.api.unit("x04")
+		_check(b.commands == 1 and [int(ru["q"]), int(ru["r"]), int(ru["facing"])] == [TURN_HEX.x, TURN_HEX.y, facing] and b._threat_inputs.is_empty(),
+			"%s, %s: the ship moves to the hex and faces %d (%s, %d commands)" % [name, wait, facing, [ru["q"], ru["r"], ru["facing"]], b.commands])
+		_free_battle(b)
+
+
+# Every order given in that same frame goes behind the turn that was waiting, from a key or from the HUD.
+func _check_line_order(order: String) -> void:
+	var b := _preview_battle()
+	if b == null:
+		return
+	b.run_rules = false
+	var k: String = b.board.key(TURN_HEX.x, TURN_HEX.y)
+	var gate := _hold_threat_worker(b)
+	b._on_key(KEY_E)
+	_finish_threat_worker(b, gate)
+	b._on_hover(Vector2(-4000.0, -4000.0))   # the pointer moves on, and that collects the worker
+	_check(not b._threat_busy and b._threat_inputs.size() == 1, order + ": the worker is collected and the turn still waits")
+	match order:
+		"B": b._on_key(KEY_B)
+		"G": b._on_key(KEY_G)
+		"X": b._on_key(KEY_X)
+		"HUD brace": b._on_action("brace", null)
+		"HUD end": b._on_action("end", null)
+		"HUD turn": b._on_action("rotr", null)
+		"HUD ram": b._on_action("ram", null)
+	_check(b._threat_inputs.size() == 2 and b.commands == 0 and b.plan == null and b.mode == "", order + ": goes behind it")
+	await _settle(b)
+	match order:
+		"HUD turn": _check(b.hover_pick.has(k) and b.plan != null and int(b.plan.get("rot", 0)) == 1, "HUD turn: the preview turns first, then the ship (%s, %s)" % [b.hover_pick, b.plan])
+		"HUD ram", "X": _check(b.hover_pick.has(k) and b.mode == "ram" and b.commands == 0, order + ": the preview turns first, then ram is armed once")
+		_: _check(b.commands == 1 and b.turned_before, "%s: the preview turns first, then one command goes out (%d)" % [order, b.commands])
+	_free_battle(b)
+
+
+# A weapon key after a waiting click on an enemy arms that gun after the click has aimed, not before it.
+func _check_weapon_behind_click() -> void:
+	var want := {}
+	for wait: String in ["no wait", "a busy worker", "a finished worker"]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		var foe: Dictionary = b.api.R.alive("enemy")[0]
+		for at: String in b.reach_map:   # an enemy two guns can hit from here, the first among them
+			foe["q"] = int(b.reach_map[at]["q"])
+			foe["r"] = int(b.reach_map[at]["r"])
+			var guns: Array = b._firing_set(str(foe["id"]))
+			if guns.size() > 1 and 0 in guns and Vector2i(foe["q"], foe["r"]) != Vector2i(5, 11):
+				break
+		b._sync(b.api.view())
+		b._update_reach()
+		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		b.hover = Vector2i(int(foe["q"]), int(foe["r"]))
+		b._on_click()
+		if wait == "a finished worker":
+			_finish_threat_worker(b, gate)
+			b._worker_owns_rules()
+		b._on_key(KEY_1)
+		if wait == "a busy worker":
+			await _release_threat_worker(b, gate)
+		await _settle(b)
+		var got := {"target": b.target, "aims": b.aims.size(), "guns": [] if b.aims.is_empty() else b.aims[0]["guns"], "burn": b.atk != null, "armed": b.armed, "pinned": b._pinned_uid}
+		if gate == null:
+			want = got
+		_check(got == want and got["armed"] == 0 and (got["guns"] as Array).size() > 1, "a click on an enemy, then 1, %s: as with no wait (%s, not %s)" % [wait, got, want])
+		_free_battle(b)
+
+
+# Closing the enemy card while a turn waits. Burn and fire takes no turn, so the turn goes with it (Neon on PR 4412). With
+# plain aims the turn was the ship's own, and it stays.
+func _check_close_target(burn: bool) -> void:
+	var want = null
+	for wait: String in ["no wait", "a busy worker"]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		var foe := str(b.api.R.alive("enemy")[0]["id"])
+		if burn:
+			b._target(foe)
+		else:
+			b.target = foe
+			b.aims = [{"tid": foe, "guns": [0]}]
+		_check((b.atk != null) == burn and b.target == foe, "close the card: the fixture aims (%s)" % ("Burn and fire" if burn else "guns"))
+		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		b._on_key(KEY_E)
+		b._on_action("close_target", foe)
+		if gate != null:
+			await _release_threat_worker(b, gate)
+		var got := [b.plan_k, 0 if b.plan == null else int(b.plan.get("rot", 0)), b.target, b.aims.size(), b.hover_pick.size()]
+		if gate == null:
+			want = got
+			_check(got[1] == (0 if burn else 1), "close the card, no wait: the turn %s (%s)" % ["is not planned" if burn else "stays", got])
+		_check(b._threat_inputs.is_empty() and got == want, "close the card, %s, %s: as with no wait (%s, not %s)" % ["Burn and fire" if burn else "guns", wait, got, want])
+		_free_battle(b)
+
+
+# Backspace takes the planned move back, and the click behind it plans the next one.
+func _check_undo_then_click() -> void:
+	for wait: String in ["no wait", "a busy worker", "a finished worker"]:
+		var b := _preview_battle()
+		if b == null:
+			return
+		for at: String in b.reach_map:
+			if at not in [b.board.key(TURN_HEX.x, TURN_HEX.y), b.board.key(5, 11)]:
+				b.hover = Vector2i(int(b.reach_map[at]["q"]), int(b.reach_map[at]["r"]))
+				break
+		b._on_click()
+		_check(b.plan != null, "Backspace, then a click, %s: another hex is planned" % wait)
+		var gate := _hold_threat_worker(b) if wait != "no wait" else null
+		b._on_key(KEY_BACKSPACE)
+		if wait == "a finished worker":
+			_finish_threat_worker(b, gate)
+		_mouse(b, true)
+		_mouse(b, false)
+		if wait == "a busy worker":
+			await _release_threat_worker(b, gate)
+		await _settle(b)
+		_check(b.plan_k == b.board.key(TURN_HEX.x, TURN_HEX.y) and b.plan_steps.size() == 1 and b._threat_inputs.is_empty(), "Backspace, then a click, %s: only the clicked hex is planned (%s, %d steps)" % [wait, b.plan_k, b.plan_steps.size()])
+		_free_battle(b)
+
+
+# The automatic end comes due in Cinematic view with the worker idle and an order already held: it still goes through.
+func _check_cinematic_auto_end_later() -> void:
+	var b := _battle()
+	if b == null:
+		return
+	b.set_process(true)
+	var gate := _hold_threat_worker(b)
+	b._on_key(KEY_B)
+	b._on_key(KEY_U)
+	await _release_threat_worker(b, gate)
+	_check(b._threat_inputs.size() == 1 and b.commands == 0, "a brace is held in Cinematic view")
+	b.exhausted = true
+	b.VU[b.sel]["active"] = true
+	b._auto_end(b.sel)
+	await create_timer(0.9).timeout
+	await process_frame
+	_check(b._cinematic_mode and b.commands == 1 and not b.ending and b._threat_inputs.size() == 1, "and the ship still ends by itself when that comes due later (%d commands, %d waiting)" % [b.commands, b._threat_inputs.size()])
 	_free_battle(b)
