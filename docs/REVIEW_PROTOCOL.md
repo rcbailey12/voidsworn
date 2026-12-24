@@ -11,6 +11,21 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
   changed a file, anywhere in it, the answer is `CHANGED`. `CHANGED` or `ERROR` means new blind reviews under RULEBOOK 2.10, except that a
   head behind main is rebased and compared again. The `changes` list shows the exact lines to read first.
 
+## Where to look first (R599)
+Blind means you have not read another reviewer's comments or verdicts. Hosted check results are machine evidence, so read
+them. You may start while they still run. Run `node tools/ci/pr_preflight.js --pr N` again just before you post. If its
+checks row is red, open the hosted run to find the failing check, then look for the same check in main's newest run, because
+a check that also fails on main, or a flaky one, is not this PR's fault. If the PR caused it, send the failing assertion to
+the Board and post no verdict, so it uses no review round. Attack in this order:
+1. **The new check.** Name what its fixture holds still that the game varies, and probe that.
+2. **What did not change.** Open the callers, parsers, verifiers and checks that read each changed name, format or lifetime.
+3. **Order.** Cancel halfway, repeat, switch target, use the other input route, let the worker finish late.
+4. **Edges.** Zero, empty, mirrored, the second of two, the longest name in the smallest supported window at text size 1.3.
+5. **Claims in documents.** Open the code each sentence names.
+
+Before you call it a blocker, reach it with steps a player or one of our own jobs takes, then repeat them on main. If main
+does it too, file a follow-up unless this PR makes it worse.
+
 ## 1. Prove you read it
 - Read files at the commit under review. In T3 Code, Neon reads the local checkout pinned to that commit. Outside T3, use raw GitHub URLs with the commit in the path, not the normal GitHub page (it folds long lines and loads in chunks).
 - Record the full commit SHA you reviewed. For a PR, verify it is still the head before posting.

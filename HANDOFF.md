@@ -33,7 +33,7 @@ Master board: issue `#4366` (Playtest 8 to Export 7, then Track M2). It carries 
 
 **Seats and reviews**
 - **Builds:** Opus 5.6 (`high`). Codex Astra is out of quota since Dec 24, so send it no builds or reviews until Ryan says it is back. **PC Helper:** Neon (`medium`, thread `mcp:launch:25a94041064607d2ca9d363ce19590e9a7220c1109877b7bc4a229035718c701`).
-- **Reviews (R597, RULEBOOK 2.10):** tier 0 gets one blind reviewer who is not the author, tiers 1 and 2 get two. While Astra is out, reviews go to Neon and to Opus seats that did not write the work (Ryan, Dec 24). Pin each verdict to the live head and wait for green `All checks`.
+- **Reviews (R597, RULEBOOK 2.10):** tier 0 gets one blind reviewer who is not the author, tiers 1 and 2 get two. While Astra is out, reviews go to Neon and to Opus seats that did not write the work (Ryan, Dec 24). Pin each verdict to the live head. Start once `pr_preflight.js` passes, even while hosted checks run, and rerun it before posting: a red check the PR caused goes back without a round (R599). The merge still waits for green `All checks`.
 - **Local gates:** `node tools/ci/pre_push_lint.js --base origin/main`, `node contrib/opus/tools/prepush_check.js` (`--smart`), `tools/ci/run_local_godot_check.ps1` (never `--import`), then `node tools/ci/pr_preflight.js --pr N` before sending reviewers.
 - Put `<!-- kept on refresh: notes and evidence below -->` on line 1 of PR bodies, with a one-line `Rules change:` below it. Never run `git sparse-checkout` inside `t3_neon`.
 
