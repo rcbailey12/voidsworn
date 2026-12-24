@@ -36,7 +36,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #  23. A ship breaks along the beam that kills it, not one foreseen before it, and a blast never breaks it along a beam.
 #  24. A big hull keeps its ordinary finished cut behind two foreseen lances, and breaks on it when the last one's comes late.
 #  25. When a lance's shield short is what kills, the ship breaks where the short landed, not where the shot did.
-#  26. A lance that breaks a big hull in three misses a gun beside the far authored joint too, not only beside its own.
+#  26. A lance that breaks a big hull in three misses a gun beside the far authored joint too, not only beside its own,
+#      whether that joint has an authored path or only a point and a normal.
 #   godot --headless --path godot --script res://fx/test/death_weight_4256_check.gd
 const FX := preload("res://fx/fx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
@@ -152,6 +153,7 @@ func _run() -> void:
 	await _spare_behind_beams()
 	await _short_kills()
 	await _far_joint()
+	await _far_plain_joint()
 	print("%s death_weight_4256_check (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures else 0)
 
@@ -1726,5 +1728,44 @@ func _far_joint() -> void:
 		fx.step(1.0 / 60.0)
 		await process_frame
 	_check(is_same((s.get_meta("cut_job", {}) as Dictionary).get("plan", plan), plan) and fx.wreck_pieces("3") == 3, "and the ship breaks on that cut, into %d pieces" % fx.wreck_pieces("3"))
+	world.queue_free()
+	await process_frame
+
+
+# The same with version 1 joints, a point and a normal with no path. Such a tear has a kink as well as teeth.
+func _far_plain_joint() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	var holder := Node3D.new()
+	world.add_child(holder)
+	var mi := MeshInstance3D.new()
+	var hull := BoxMesh.new()
+	hull.size = Vector3(20, 3, 5)
+	mi.mesh = hull
+	holder.add_child(mi)
+	holder.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": [],
+		"seams": [{"p": [-5.0, 0.0, 0.0], "n": [1.0, 0.0, 0.0]}, {"p": [6.0, 0.0, 0.0], "n": [1.0, 0.0, 0.0]}],
+		"machines": [{"name": "gun", "kind": "gun", "lo": [-4.82, -0.4, 1.3], "hi": [-4.22, 0.4, 1.8]}]})
+	fx.add_ship("5", holder, {"faction": "hullbreakers", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
+	var s = fx.ship("5")
+	fx.prestart_lethal_cut("5", "cut", Vector3(7.0, 0.0, 0.0), Vector3(0.0, 0.0, -1.0))
+	var plan: Dictionary = s.get_meta("cut_job", {})["plan"]
+	var far: Dictionary = plan["breaks"][1 - int(plan["bite_break"])]
+	var ends: Array[float] = []
+	for x: float in [-4.81, -4.23]:
+		ends.append(DEATH.PLAN._break_f(far, Vector3(x, 0.0, 1.78)))
+	_check(is_equal_approx((far["at"] as Vector3).x, -5.0) and not far.has("path") and ends[0] * ends[1] > 0.0 and float(far["waves"][0][2]) > 0.0,
+		"a gun beside a far joint with no path stays on one side of its tear, and the tear keeps some teeth (%.5f and %.5f)" % ends)
+	# The kink bends toward some guns and away from others. A wide one also has its middle nearer the tear than its corners.
+	for gun: AABB in [s.hull.machines[0]["box"], AABB(Vector3(-4.82, -0.4, -2.0), Vector3(0.6, 0.8, 4.0))]:
+		s.hull.machines = [{"name": "gun", "kind": "gun", "box": gun}]
+		var crossed := 0
+		for i in 100:
+			s.id = str(i)
+			crossed += int(_least_of(_tears(fx, s, hash(s.id) + 3), s.hull.machines) <= 0.0)
+		s.id = "5"
+		_check(crossed == 0, "with a gun %.1f wide there, %d of 100 ships tear into it" % [gun.size.z, crossed])
+	await _cut_lands(fx, s)
 	world.queue_free()
 	await process_frame

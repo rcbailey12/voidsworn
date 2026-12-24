@@ -1856,21 +1856,29 @@ static func _clear_shift(corners: PackedVector3Array, yaw: float, k: float, zk: 
 	return span
 
 
-# A tear on an authored joint keeps the joint's own line, so beside a machine only its teeth give way.
+# A tear on an authored joint keeps the joint's own line, so beside a machine its teeth give way. A joint with no path has a
+# kink as well (a path is its own). The kink gets the room the teeth leave, as in _clear_tear.
 static func _trim_teeth(h, b: Dictionary, L: float) -> void:
-	var line := b.merged({"waves": []}, true)
+	var line := b.merged({"waves": [], "k": 0.0}, true)
 	var room := INF
+	var bent := PackedVector2Array()   # the corners the kink takes the tear toward: [their room, how far from its crease]
 	for m in h.machines:
 		var bb: AABB = (m["box"] as AABB).grow(L * MACHINE_SKIN)
-		var lo := Vector2(bb.position.x, bb.position.z)
-		var hi := Vector2(bb.end.x, bb.end.z)
 		var way := signf(PLAN._break_f(line, bb.get_center()))
 		# The line comes nearest a box at one of the box's corners or beside one of its own.
-		var spots := PackedVector2Array([lo, hi, Vector2(lo.x, hi.y), Vector2(hi.x, lo.y)])
-		for q: Vector2 in b.get("path", PackedVector2Array()): spots.append(q.clamp(lo, hi))
-		for q in spots: room = minf(room, way * PLAN._break_f(line, Vector3(q.x, h.c.y, q.y)))
-	var fits := clampf(room / maxf(float(b["waves"][0][2]) * WAVE_PEAK, 0.0001), 0.0, 1.0)
+		var spots := PackedVector3Array()
+		for i in 8: spots.append(bb.get_endpoint(i))
+		for q: Vector2 in b.get("path", PackedVector2Array()): spots.append(Vector3(q.x, h.c.y, q.y).clamp(bb.position, bb.end))
+		for q in spots:
+			var gap := way * PLAN._break_f(line, q)
+			room = minf(room, gap)
+			if way == signf(b["k"]): bent.append(Vector2(gap, absf((q - b["at"]).dot(b["side"]) - float(b["zk"]))))
+	var teeth := float(b["waves"][0][2]) * WAVE_PEAK
+	var fits := clampf(room / maxf(teeth, 0.0001), 0.0, 1.0)
 	for w: Array in b["waves"]: w[2] = float(w[2]) * fits
+	var bend := INF
+	for c in bent: bend = minf(bend, maxf(c.x - teeth * fits, 0.0) / maxf(c.y, 0.0001))
+	b["k"] = clampf(b["k"], -bend, bend)
 
 
 # Issue 461 (carried from 484: "the cut is prepared before the killing weapon is known"). A lance kill re-cuts the hull on

@@ -660,9 +660,9 @@ same.
 On an authored joint the break stays on the joint (RULEBOOK 5.17): the beam picks the authored joint nearest it (with
 the strained death's one crack, that joint instead of the one nearest the core), the tear there follows the seam's own
 plane and path with teeth 0.016 of the length deep, and the pieces keep the joints' sizes (issue 1385). On every authored
-joint a lance opens, the teeth are shorter where a machine is closer than they reach. Only a big metal hull, or a small
-one with a real inside, throws the bite and the chips; any other authored small hull or Chorus hull carves neither, so
-its wreck has no hole where they were (issue 1385).
+joint a lance opens, the teeth are shorter where a machine is closer than they reach, and a joint with no path kinks only
+as far as they leave room for. Only a big metal hull, or a small one with a real inside, throws the bite and the chips;
+any other authored small hull or Chorus hull carves neither, so its wreck has no hole where they were (issue 1385).
 Check: fx/test/death_authored_check.gd.
 
 Sizes follow the gun as well as the target: a hit's flash is its row's size times the firing hull's band (small 0.85,
