@@ -200,7 +200,8 @@ static func clear_static() -> void:
 	_snapshot_lru.clear()
 
 
-static func _resolve_installed(C, ship: Dictionary) -> Dictionary:
+## Names the picture's hull without loading it, so a cached picture costs no scene load (issue 4588).
+static func _resolve_code(C, ship: Dictionary) -> Dictionary:
 	var hull: Dictionary = C.HULLS[ship["tpl"]]
 	var fac: String = str(C.factionOfTpl(ship["tpl"]))
 	var cls: String = str(hull["cls"])
@@ -208,14 +209,20 @@ static func _resolve_installed(C, ship: Dictionary) -> Dictionary:
 	var manifest: Dictionary = Ship.manifest()
 	if manifest.get("ships", {}).has(ship["tpl"]):
 		code = str(ship["tpl"])
-	var installed: bool = cls == "Squadron"
+	return {"code": code, "fac": fac, "cls": cls}
+
+
+## The built hull, or null. Up to 120 MB, so ask only after the picture cache has missed, and hold the result until
+## ShipView.setup returns: setup then finds the same scene in Godot's resource cache and does not read it a second time.
+static func _load_installed(code: String) -> Resource:
+	var manifest: Dictionary = Ship.manifest()
 	for kind in ["ships", "hi", "hulls"]:
 		if manifest.get(kind, {}).has(code) and ResourceLoader.exists(manifest[kind][code]["res"]):
 			# Existence alone is not enough: missing texture dependencies can make a scene unloadable.
-			installed = load(manifest[kind][code]["res"]) != null
-			if installed:
-				break
-	return {"code": code, "fac": fac, "cls": cls, "installed": installed}
+			var built: Resource = load(manifest[kind][code]["res"])
+			if built != null:
+				return built
+	return null
 
 
 ## The shared ship stage rig (issue 4440) under a picture's own background, in place of two private Filmic setups.
@@ -234,13 +241,16 @@ static func add_stage(world: Node3D, background: Color, yaw_deg: float) -> void:
 
 ## Bottom-left fleet cards, on the obsidian groove (Neon r7), lit as the ship is in battle.
 static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector2i, target: Object = null) -> Dictionary:
-	var info := _resolve_installed(C, ship)
-	if not info["installed"] or DisplayServer.get_name() == "headless":
-		return {"code": info["code"], "installed": false, "texture": null}
+	var info := _resolve_code(C, ship)
 	var ckey := cache_key("card", str(ship["tpl"]), str(info["code"]), pixels)
 	var hit := _reuse_cached_or_pending(ckey, str(info["code"]), target)
 	if not hit.is_empty():
 		return hit
+	if DisplayServer.get_name() == "headless":
+		return {"code": info["code"], "installed": false, "texture": null}
+	var built := _load_installed(info["code"])
+	if built == null and info["cls"] != "Squadron":
+		return {"code": info["code"], "installed": false, "texture": null}
 	var vp := SubViewport.new()
 	vp.size = pixels
 	vp.own_world_3d = true
@@ -278,13 +288,16 @@ static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector
 ## True top-down orthographic render of the installed ship with its bow to the RIGHT, port UP and starboard DOWN, as the
 ## arc bench draws its cones (shipyard_diagram.gd BOW_SCREEN_RAD, issue 4299).
 static func make_topdown(parent: Node, C, ship: Dictionary, pixels: Vector2i, target: Object = null) -> Dictionary:
-	var info := _resolve_installed(C, ship)
-	if not info["installed"] or DisplayServer.get_name() == "headless":
-		return {"code": info["code"], "installed": false, "texture": null}
+	var info := _resolve_code(C, ship)
 	var ckey := cache_key("topdown", str(ship["tpl"]), str(info["code"]), pixels)
 	var hit := _reuse_cached_or_pending(ckey, str(info["code"]), target)
 	if not hit.is_empty():
 		return hit
+	if DisplayServer.get_name() == "headless":
+		return {"code": info["code"], "installed": false, "texture": null}
+	var built := _load_installed(info["code"])
+	if built == null and info["cls"] != "Squadron":
+		return {"code": info["code"], "installed": false, "texture": null}
 	var vp := SubViewport.new()
 	vp.size = pixels
 	vp.own_world_3d = true
