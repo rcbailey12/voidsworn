@@ -6,7 +6,8 @@ extends SceneTree
 #   comets: every tail points away from the battle's sun.
 #   dead glow: the Eclipse wound lip and the other steady wound glows go out with fx_power, and fade with a dying hull's lights.
 #   back faces: the three both-sided wreck and rock shaders leave the normal Godot already turned alone.
-#   hit-stop: a shot that breaks a shield, a hull third or both and hurts the hull stops the clock once.
+#   hit-stop: a shot that breaks a shield, a hull third or both and hurts the hull freezes the clock once, for the longer of
+#     the hit's own stop and the break's 2 frames, booked in the battle's own order.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BOARD := preload("res://render/board.gd")
@@ -24,7 +25,6 @@ const DT := 1.0 / 60.0
 const PLANET_SEEDS := [5, 10]     # both rocky, with the late 8K maps, and suns on opposite sides
 const STAND_IN_SEED := 1          # terran: headless bakes no maps, so its stand-in stays
 const OPEN_SEEDS := [13, 4]       # a ringed giant with air and three moons, and suns on opposite sides
-const TORP := {"shield": 3, "hull": 6, "section": "mid", "crit": false}
 
 
 # What world.gd and board.gd read of the battle: the board and the world stand side by side in it.
@@ -42,13 +42,20 @@ class StubRules extends RefCounted:
 		return w
 
 
-# The real effects layer, with every stop and punch written down.
+# The real effects layer. A freeze is read off its clock, frame by frame, as the player sees it: [when it began, frames].
 class RecFX extends "res://fx/fx.gd":
-	var stops: Array = []
+	var freezes: Array = []
 	var punches: Array = []
-	func hit_pause(t: float, frames: int) -> void:
-		stops.append([t, frames])
-		super.hit_pause(t, frames)
+	var held := false
+	func step(delta: float) -> void:
+		var from: float = now
+		super.step(delta)
+		var crawls: bool = _speed <= 0.08
+		if crawls and held:
+			freezes[-1][1] += 1
+		elif crawls:
+			freezes.append([from, 1])
+		held = crawls
 	func punch(t: float, amount: float, pos := Vector3.INF) -> void:
 		punches.append(amount)
 		super.punch(t, amount, pos)
@@ -282,60 +289,89 @@ func _done(fx: RecFX) -> void:
 	world.free()
 
 
-# One shot on a shielded cruiser, played as the battle does (battle.gd _land_hit): the hit's own breaks are called as its shot
-# arrives. `frame` is one long frame that starts just before the arrival. [[seconds after the arrival, frames]] and the punches.
-func _shot(faction: String, kind: String, weapon: String, hit: Dictionary, breaks: Array, frame := 0.0, calm := false) -> Array:
+# One shot on a cruiser, played in the battle's order (battle.gd _at_fx, _land_hit): the volley, then its landing booked on the
+# effect clock for the arrival the volley gave. So the hit's impact runs first and its stop waits in the queue behind the
+# landing, which breaks the hull third and then the shield. Options: `frame` is one long frame just before the arrival, `slip`
+# books the landing a hair early or late (now + (arrival - now) rounds either way), `calm` is both reduce settings.
+# Returns [the freezes from the arrival on, when the shared gate was last taken, the camera kicks].
+func _shot(weapon: String, faction: String, shielded: bool, hit: Dictionary, breaks: Array, opts := {}) -> Array:
 	var fx := _fx()
-	fx.reduce_flashing = calm
-	fx.reduce_motion = calm
+	fx.reduce_flashing = opts.has("calm")
+	fx.reduce_motion = opts.has("calm")
 	_hull(fx, "a", Vector3.ZERO, "meridian", false)
-	_hull(fx, "b", Vector3(0, 0, 60), faction, true)
+	_hull(fx, "b", Vector3(0, 0, 60), faction, shielded)
+	fx.step(DT)
+	var kind: String = {"hbattery": "battery", "turret": "battery", "gauss": "gauss"}.get(weapon, "torp")
 	var shield := breaks.has("shield")
 	var r := fx.volley("a", kind, "b", {"weapon_id": weapon, "shots": [true], "hits": [hit], "break_k": 0 if shield else -1})
 	var at: float = fx.now + float(r["impacts"][0])
+	fx.later(fx.now + maxf(float(r["impacts"][0]), 0.0) + float(opts.get("slip", 0.0)), func() -> void:
+		for section: String in breaks.filter(func(b: String) -> bool: return b != "shield"):
+			fx.section_break("b", section)
+		if shield:
+			fx.shield_break("b", 0, r["hit_pts"][0]))
 	while fx.now + DT < at:
 		fx.step(DT)
-	while fx.now < at:
-		fx.step(maxf(frame, DT))
-	if shield:
-		fx.shield_break("b", 0, r["hit_pts"][0])
-	for section: String in breaks.filter(func(b: String) -> bool: return b != "shield"):
-		fx.section_break("b", section)
-	while fx.now < at + 0.9:
+	fx.step(maxf(float(opts.get("frame", 0.0)), DT))
+	while fx.now < at + 0.6:
 		fx.step(DT)
-	var out := [fx.stops.map(func(s: Array) -> Array: return [snappedf(float(s[0]) - at, 0.001), s[1]]), fx.punches.duplicate()]
+	var out := [fx.freezes.map(func(f: Array) -> Array: return [snappedf(float(f[0]) - at, 0.001), f[1]]),
+		snappedf(float(fx.dstate.get("pen_stop_at", -INF)) - at, 0.001), fx.punches.duplicate()]
 	_done(fx)
 	return out
 
 
 func _stops() -> void:
 	print("-- one stop for one shot")
-	for faction: String in ["sunward", "glasswrights"]:
-		for row: Array in [["breaks the shield", ["shield"], 0.0], ["breaks the shield and a hull third", ["shield", "mid"], 0.0],
-				["breaks the shield in a 130 ms frame", ["shield"], 0.13]]:
-			var stops: Array = _shot(faction, "torp", "torp", TORP, row[1], row[2])[0]
-			_check(stops.size() == 1 and stops[0][1] == 4 and absf(stops[0][0] - WEAP.BREAK_HULL_BEAT) < 0.002,
-				"a torpedo that %s and hurts the hull spends one 4-frame stop, on the hull hit (%s target: %s)" % [row[0], faction, str(stops)])
-	var third: Array = _shot("sunward", "torp", "torp", {"shield": 0, "hull": 6, "section": "mid", "crit": true}, ["mid"])[0]
-	_check(third.size() == 1 and third[0][1] == 4, "a critical torpedo that breaks a hull third stops once (%s)" % str(third))
-	var light: Array = _shot("sunward", "las", "turret", {"shield": 1, "hull": 1, "section": "mid", "crit": false}, ["shield"])[0]
-	_check(light.size() == 1 and light[0][1] == 2 and light[0][0] <= 0.12,
-		"a light gun has no stop of its own, so the break keeps its 2 frames (%s)" % str(light))
-	var calm := _shot("sunward", "torp", "torp", TORP, ["shield"], 0.0, true)
-	_check(calm[0].size() == 1 and calm[0][0][1] == 4, "reduce flashing and reduce motion: still one stop (%s)" % str(calm[0]))
+	var ordnance: Array = WEAP.HIT_FEEL["ordnance"]
+	var heavy: Array = WEAP.HIT_FEEL["heavy"]
+	var two := 2   # a break's own stop (issue 4032)
+	var bare := {"shield": 0, "hull": 6, "section": "mid", "crit": false}
+	var crit := {"shield": 0, "hull": 6, "section": "mid", "crit": true}
+	var through := {"shield": 3, "hull": 6, "section": "mid", "crit": false}
+	var both := ["mid", "shield"]
+	var beat: float = WEAP.BREAK_HULL_BEAT
+	# [weapon, target, its shield is up, the hit, what it breaks, options, frames, seconds after the arrival]
+	for row: Array in [
+			["torp", "sunward", false, bare, ["mid"], {}, ordnance[0], 0.0],
+			["torp", "sunward", false, bare, ["mid"], {"slip": -1e-6}, ordnance[0], 0.0],
+			["torp", "sunward", false, bare, ["mid"], {"slip": 1e-6}, ordnance[0], 0.0],
+			["torp", "sunward", false, bare, ["mid"], {"frame": 0.13}, ordnance[0], 0.0],
+			["torp", "sunward", false, crit, ["mid"], {}, ordnance[1], 0.0],
+			["htorp", "chorus", false, crit, ["mid"], {}, ordnance[1], 0.0],
+			["htorp", "sunward", true, bare, ["mid"], {}, ordnance[0], 0.0],
+			["hbattery", "sunward", false, bare, ["mid"], {}, maxi(heavy[0], two), 0.0],
+			["hbattery", "sunward", false, crit, ["mid"], {}, maxi(heavy[1], two), 0.0],
+			["gauss", "eclipse", false, bare, ["mid"], {"slip": 1e-6}, maxi(heavy[0], two), 0.0],
+			["torp", "sunward", true, through, ["shield"], {}, ordnance[0], beat],
+			["torp", "glasswrights", true, through, both, {}, ordnance[0], beat],
+			["torp", "sunward", true, through, ["shield"], {"frame": 0.13}, ordnance[0], beat],
+			["torp", "sunward", true, through, ["shield"], {"calm": true}, ordnance[0], beat],
+			["hbattery", "sunward", true, through, ["shield"], {}, maxi(heavy[0], two), beat],
+			["turret", "sunward", true, {"shield": 1, "hull": 1, "section": "mid", "crit": false}, ["shield"], {}, two, beat]]:
+		var got := _shot(row[0], row[1], row[2], row[3], row[4], row[5])
+		var late := maxf(float((row[5] as Dictionary).get("frame", 0.0)), DT) + 0.002
+		var name := "%s on %s, %s hit, breaks %s %s" % [row[0], row[1], "critical" if row[3]["crit"] else "plain", str(row[4]), str(row[5])]
+		_check(got[0].size() == 1 and got[0][0][1] == row[6] and got[0][0][0] >= row[7] - 0.002 and got[0][0][0] < row[7] + late,
+			"%s: one freeze of %d frames, %.2f s after the arrival (%s)" % [name, row[6], row[7], str(got[0])])
+		_check(absf(got[1] - row[7]) < 0.0015, "%s: the stop belongs to the hull hit (%.3f)" % [name, got[1]])
+		if row[0] == "hbattery":
+			_check(got[2].has(heavy[2]), "%s: the shell keeps its own small kick (%s)" % [name, str(got[2])])
 
 	# A break no shot carries (a storm, a special) stops the clock at once; a second one waits its turn like any impact.
 	var fx := _fx()
 	_hull(fx, "b", Vector3.ZERO, "sunward", true)
 	fx.step(DT)
 	fx.shield_break("b", 0)
-	_check(fx.stops.size() == 1 and fx.stops[0] == [fx.now, 2], "a lone shield break stops the clock at once, for 2 frames (%s)" % str(fx.stops))
+	_check(fx._pauses == [[fx.now, two]], "a lone shield break stops the clock at once, for 2 frames (%s)" % str(fx._pauses))
 	fx.section_break("b", "prow")
-	_check(fx.stops.size() == 1, "a hull third that goes with it adds no second stop (%d)" % fx.stops.size())
 	_check(fx.punches.size() == 2, "each break keeps its own camera punch (%d)" % fx.punches.size())
 	var until: float = fx.now + WEAP.PEN_STOP_GAP + 0.05
 	while fx.now < until:
 		fx.step(DT)
+	_check(fx.freezes.size() == 1 and fx.freezes[0][1] == two, "a hull third that goes with it adds no second stop (%s)" % str(fx.freezes))
 	fx.section_break("b", "eng")
-	_check(fx.stops.size() == 2, "a break after the gap stops it again (%d)" % fx.stops.size())
+	for i in 10:
+		fx.step(DT)
+	_check(fx.freezes.size() == 2 and fx.freezes[1][1] == two, "a break after the gap stops it again (%s)" % str(fx.freezes))
 	_done(fx)

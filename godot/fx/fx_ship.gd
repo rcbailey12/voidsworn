@@ -2025,19 +2025,25 @@ func _break_contact(qd: Vector3, reach: float, hit_lp: Vector3) -> Dictionary:
 
 
 # Issue 4557: a shield or a hull third giving way stops the clock through the one gate every impact uses (fx_weapons.gd
-# _hit_stop), so a break and the hits round it never stop it twice. When a hit is due by the next beat (the breaking shot's own
-# hull fire lands BREAK_HULL_BEAT later), the break asks just behind it: a heavy hit then spends its own longer stop, and the
-# break still gets its 2 frames when that hit has none.
+# _hit_stop), and asks last. It waits behind each hit due by the next beat: the breaking shot's hull fire can land
+# BREAK_HULL_BEAT later, and at the contact itself the hit's own stop is still in the queue when the battle calls the break.
+# So a heavy hit spends its own longer stop, a shorter one is held for the break's 2 frames, and a hit with none leaves them
+# to the break. `at` is when this break asks, `broke` when it gave way.
 const BREAK_STOP := 2
-func _break_stop(fx) -> void:
-	var behind: float = fx.now + WEAP.BREAK_HULL_BEAT + 0.001
+static func _break_stop(fx, at: float, broke: float) -> void:
+	var beat: float = broke + WEAP.BREAK_HULL_BEAT + 0.001
+	var due := beat
 	for row in fx._later:
-		if float(row[0]) < behind and (row[1] as Callable).get_method() == &"l_surface_impact":
-			WEAP._hit_stop(fx, behind, BREAK_STOP)
-			return
-	if fx.now >= float(fx.dstate.get("pen_stop_at", -INF)) + WEAP.PEN_STOP_GAP:
-		fx.dstate["pen_stop_at"] = fx.now
-		fx.hit_pause(fx.now, BREAK_STOP)
+		if float(row[0]) < due and (row[1] as Callable).get_method() in [&"l_surface_impact", &"l_hit_stop"]:
+			due = row[0]
+	if due < beat:
+		fx._queue_later([due, func l_break_stop() -> void: _break_stop(fx, due, broke), fx._later_serial])
+	elif at >= float(fx.dstate.get("pen_stop_at", -INF)) + WEAP.PEN_STOP_GAP:
+		fx.dstate["pen_stop_at"] = at
+		fx.hit_pause(at, BREAK_STOP)
+	else:
+		for pause in fx._pauses:   # only a stop that starts in this same frame still waits here
+			pause[1] = maxi(pause[1], BREAK_STOP)
 
 
 func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
@@ -2047,7 +2053,7 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	_shield_fraction = 0.0
 	hit_power(fx, true)
 	# Issue 4032: stripping the shield is a turning point: a 2-frame hit-stop and a small camera punch (every look).
-	_break_stop(fx)
+	_break_stop(fx, fx.now, fx.now)
 	fx.punch(fx.now, 0.008, root.global_position)
 	if _fail_look == 1:
 		_break_shear(fx, quad, hit_lp)
@@ -4812,7 +4818,7 @@ func section_break(fx, i: int) -> void:
 	var plume: bool = WEAP.COMBAT_VFX.breach_plume(fx, self, p, n, fx.now, k * 1.1, WEAP._impact_response(self), true)
 	hit_react(fx, SECTION_BREAK_IMPULSE, lp, -(a.n as Vector3), "section")
 	hit_power(fx, true, 0.62, 0.55)
-	_break_stop(fx)
+	_break_stop(fx, fx.now, fx.now)
 	fx.punch(fx.now, 0.008, p)
 	fx.shake(fx.now, 0.2, p)
 	_wlog(["section_break", i, 1 if plume else 0, fx.now])
