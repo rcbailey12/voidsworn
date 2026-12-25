@@ -779,7 +779,6 @@ void fragment() {
 	var back_block := ""
 	if split:
 		back_block = """	if (!FRONT_FACING) {
-		NORMAL = -NORMAL;
 		ALBEDO *= 0.24;
 		METALLIC = 0.08;
 		ROUGHNESS = 0.96;
@@ -889,7 +888,6 @@ void fragment() {
 	if (length(lp.xz) < 0.25 + bore_jag) discard;
 """)
 	code = code.replace("	EMISSION = vec3(0.0);", """	if (!FRONT_FACING) {
-		NORMAL = -NORMAL;
 		ALBEDO *= 0.26;
 		ROUGHNESS = 0.96;
 		METALLIC = 0.02;

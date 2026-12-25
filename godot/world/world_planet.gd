@@ -63,6 +63,29 @@ static func shader(code: String) -> Shader:
 	return sh
 
 
+# Issue 4557: the world places the battle's Hollow Sun after the board is built (world.gd _sync_sun), and the detailed maps
+# make their materials later still. The planet node keeps the way to its sun, and every material made late reads it there.
+static func _book_sun(planet: MeshInstance3D, air: MeshInstance3D, sun_position: Vector3) -> Vector3:
+	var centre := planet.global_position if planet.is_inside_tree() else planet.position
+	var dir := (sun_position - centre).normalized()
+	planet.set_meta("sun_dir", dir)
+	if is_instance_valid(air):
+		planet.set_meta("board_air", air)
+	return dir
+
+
+# Turns a dressed board planet to a new sun: its surface, its cloud layer and its air shell now, and any map still to come.
+static func set_board_sun(planet: MeshInstance3D, dir: Vector3) -> void:
+	planet.set_meta("sun_dir", dir)
+	var lit: Array = [planet]
+	lit.append_array(planet.get_children())
+	if planet.has_meta("board_air"):
+		lit.append(planet.get_meta("board_air"))
+	for node in lit:
+		if is_instance_valid(node) and node is MeshInstance3D and node.material_override is ShaderMaterial:
+			(node.material_override as ShaderMaterial).set_shader_parameter("sun", dir)
+
+
 # Dresses the board's planet sphere and its air shell for one battle. Waits for the maps (the battle's loading cover is
 # still up, board.gd wait_planet); until then, and wherever maps cannot be made or miss the cover, the sphere draws a
 # procedural stand-in in the look's own palette (noise land, seas on a terran world, weather), never a plain ball.
@@ -70,8 +93,7 @@ static func install_board(planet: MeshInstance3D, air: MeshInstance3D, look_kind
 	var L: Dictionary = BOARD_LOOKS.get(look_kind, BOARD_LOOKS[0])
 	var r := RandomNumberGenerator.new()
 	r.seed = hash(["board_planet", seed_v, look_kind])
-	var centre := planet.global_position if planet.is_inside_tree() else planet.position
-	var light_dir := (sun_position - centre).normalized()
+	var light_dir := _book_sun(planet, air, sun_position)
 	_board_air(air, L, light_dir)
 	# the lit stand-in, until the maps arrive (or for good, where they cannot be made)
 	var stand_in := ShaderMaterial.new()
@@ -192,6 +214,7 @@ static func _board_air(air: MeshInstance3D, L: Dictionary, light_dir: Vector3) -
 # atmo_k (the air shell; atmo_k 0 hides it).
 static func install_rocky(planet: MeshInstance3D, air: MeshInstance3D, sun_position: Vector3, opts := {}) -> void:
 	if not rocky_available(): return
+	var booked := _book_sun(planet, air, sun_position)
 	var started := Time.get_ticks_msec()
 	var baker = BK.service(planet.get_tree())
 	var urgent := bool(opts.get("urgent", false))
@@ -201,7 +224,7 @@ static func install_rocky(planet: MeshInstance3D, air: MeshInstance3D, sun_posit
 	var relief: BK.RockyRelief = await baker.relief_result(kd)
 	if not is_instance_valid(planet) or colour == null or relief == null: return
 	if planet.get_meta("planet_frozen", false): return   # the loading cover already lifted (board.gd wait_planet)
-	var light_dir := (sun_position - planet.global_position).normalized()
+	var light_dir: Vector3 = planet.get_meta("sun_dir", booked)   # the real sun may have come while the maps loaded
 	var clouds := bool(opts.get("clouds", true))
 	var ground := ShaderMaterial.new()
 	ground.shader = shader(ROCKY_SURFACE)

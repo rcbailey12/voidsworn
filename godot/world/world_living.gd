@@ -2543,7 +2543,6 @@ void vertex() {
 	BINORMAL = R * BINORMAL;
 }
 void fragment() {
-	if (!FRONT_FACING) { NORMAL = -NORMAL; }
 	if (use_pbr_maps) {
 		vec3 base = pbr_albedo_col.rgb;
 		if (pbr_has_albedo) {
