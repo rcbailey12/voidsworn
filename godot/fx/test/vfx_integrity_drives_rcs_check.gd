@@ -115,6 +115,10 @@ func _drive(world: Node3D, fx: FX, faction: String) -> void:
 	_check(is_equal_approx(length / widths[0], 3.85) and is_equal_approx(widths[1] / widths[0], 1.05)
 		and burn > 1.0 and burn <= 1.15 and length * burn <= widths[0] * 5.0
 		and ship._eng_rib_mat.get_shader_parameter("plume_fields") is Texture2D, faction + " bounded authored burn")
+	if faction in TP.OWN_FIELDS:   # issue 4602: a burn painted at twice the old size, bound by the drive itself
+		var fields := ship._eng_rib_mat.get_shader_parameter("plume_fields") as Texture2D
+		_check(fields != null and fields.resource_path == TP.drive_fields(faction) and fields.get_size() == Vector2(2048, 2048),
+			faction + " own burn is a 2048 px sheet")
 	var trail: Vector3 = ship._trails[0].mi.material_override.get_shader_parameter("widths")
 	_check(trail.x >= 0.55, faction + " small nozzle trail width")
 	if faction == "glasswrights":

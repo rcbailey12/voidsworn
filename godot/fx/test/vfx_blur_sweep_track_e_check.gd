@@ -1,0 +1,248 @@
+extends SceneTree
+# Issue 4602 (VFX blur sweep, Track E): each blurry source stays replaced by its sharp one. Core kinds draw the 4096 px
+# Stage 2 sheets, the six crystal, bone and void plumes are 2048 px, every combat vent and burning tick plays the whole 4K
+# damage_vent cell, and a battle loads no stock death picture that nothing draws. Everything is read from materials and
+# caches the game itself built.
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const FX := preload("res://fx/fx.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const CORE := preload("res://fx/layers/core.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
+const STATUS := preload("res://fx/fx_status_tick.gd")
+const THRUST := preload("res://fx/thrust_profile.gd")
+const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
+const STATIC_CACHES := preload("res://render/static_caches.gd")
+
+const CORE_ROWS := {
+	"sunward_hit": "death_sunward_core",
+	"core_hullbreaker": "death_hullbreaker_core",
+	"core_eclipse": "death_eclipse_void",
+	"core_wing": "death_sunward_core",
+	"core_station": "death_sunward_core",
+}
+const VENT := "res://fx/atlases/death_vfx/damage_vent/damage_vent_"
+const DEATH_STOCK := "res://fx/atlases/death/"
+const FULL_CELL := Vector4(0.0, 0.0, 1.0, 1.0)
+const BURST_CROP := Vector4(0.38, 0.38, 0.24, 0.24)
+const CHANNELS := ["color", "flow", "thickness"]
+const PARTS := 5
+
+var failures := 0
+var checks := 0
+var done := 0   # a part that stops early leaves this short, so it can never read as a pass
+
+
+func _init() -> void:
+	GUARD.arm(self, "vfx_blur_sweep_track_e_check")
+	_run.call_deferred()
+
+
+func _check(ok: bool, msg: String) -> void:
+	checks += 1
+	print(("PASS " if ok else "FAIL ") + msg)
+	if not ok:
+		failures += 1
+
+
+func _run() -> void:
+	await process_frame
+	var orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	STATIC_CACHES.clear_all()
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.position = Vector3(0, 120, 120)
+	cam.look_at(Vector3.ZERO, Vector3.UP)
+	_plumes()
+	_common_list()
+	var fx := _new_fx(world, cam)
+	var ship = _add_ship(fx, world, "s1", "sunward", Vector3(-20, 0, 0))
+	_add_ship(fx, world, "c1", "hullbreakers", Vector3(20, 0, 0))
+	await fx.warmup(cam, 0)
+	_warmed_battle(fx)
+	_cores(fx)
+	await _vents(fx, ship)
+	fx.release(false)
+	fx.free()
+	world.free()
+	FX.clear_static()
+	STATIC_CACHES.clear_all()
+	for _i in 4:
+		await process_frame
+	var left := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_check(left == 0 and orphans == 0, "no orphan nodes before or after (%d, %d)" % [orphans, left])
+	_check(done == PARTS, "all %d parts ran to their end (%d)" % [PARTS, done])
+	print("VFX_BLUR_SWEEP_TRACK_E %s: %d checks, %d failures" % ["PASS" if failures == 0 else "FAIL", checks, failures])
+	quit(0 if failures == 0 else 1)
+
+
+func _new_fx(world: Node3D, cam: Camera3D) -> FX:
+	HULL.pause_late_watch()
+	HULL.reset_late()
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": 4602, "director": false})
+	fx.warmup_batch = 0
+	return fx
+
+
+func _add_ship(fx: FX, world: Node3D, id: String, faction: String, at: Vector3):
+	var body := Node3D.new()
+	world.add_child(body)
+	body.position = at
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(12.0, 2.2, 4.4)
+	mi.mesh = box
+	mi.set_surface_override_material(0, StandardMaterial3D.new())
+	body.add_child(mi)
+	fx.add_ship(id, body, {"faction": faction, "cls": "Cruiser", "meshes": [mi], "shielded": false, "cut_on_arrival": false})
+	return fx.ship(id)
+
+
+func _tex(m: ShaderMaterial, uniform: String) -> Texture2D:
+	return m.get_shader_parameter(uniform) as Texture2D if m != null else null
+
+
+# The picture a material draws: three textures from `prefix`, the colour sheet `px` square, framed by `rect`.
+func _draws(m: ShaderMaterial, prefix: String, px: int, rect: Vector4) -> bool:
+	if m == null or m.get_shader_parameter("atlas_rect") != rect:
+		return false
+	var uniforms := {"color": "atlas", "flow": "motion", "thickness": "thickness"}
+	for ch: String in CHANNELS:
+		var tex := _tex(m, uniforms[ch])
+		if tex == null or tex.resource_path != prefix + ch + ".png":
+			return false
+	return _tex(m, "atlas").get_size() == Vector2(px, px)
+
+
+func _note(m: ShaderMaterial) -> String:
+	var tex := _tex(m, "atlas")
+	return "%s %s rect %s" % [tex.resource_path.get_file() if tex != null else "no picture",
+		str(tex.get_size()) if tex != null else "", str(m.get_shader_parameter("atlas_rect")) if m != null else ""]
+
+
+func _cores(fx: FX) -> void:
+	_check(CORE.CORE_ATLASES.size() == CORE_ROWS.size() and CORE.CORE_ATLASES.has_all(CORE_ROWS.keys()),
+		"the core table holds the five known kinds and no other (%s)" % str(CORE.CORE_ATLASES.keys()))
+	for kind: String in CORE_ROWS:
+		var sheet: String = CORE_ROWS[kind]
+		var m := CORE._material(fx, kind)
+		var normal := _tex(m, "normal_map") if bool(m.get_shader_parameter("use_normal_map")) else null
+		_check(_draws(m, DEATH_VFX.DIR + sheet + "/" + sheet + "_", 4096, FULL_CELL) and bool(m.get_shader_parameter("baked_palette"))
+			and (normal != null) == bool(DEATH_VFX.spec(sheet)["has_normal"]),
+			"core kind %s draws the 4K Stage 2 sheet %s (%s)" % [kind, sheet, _note(m)])
+	# Drawing a visiting fleet's core must not pin its sheet in the common stock, which is never dropped.
+	CORE._material(fx, "death_meridian_arc_blast")   # no row above has loaded it, so a cached copy cannot hide the fault
+	_check(not ATLAS_STOCK.bucket_paths(ATLAS_STOCK.COMMON_BUCKET).has(DEATH_VFX.tex_path("death_meridian_arc_blast", "color")),
+		"a Meridian core drawn in a Sunward and Hullbreaker battle stays out of the common stock")
+	done += 1
+
+
+func _plumes() -> void:
+	for faction: String in THRUST.OWN_FIELDS:
+		for path: String in [THRUST.drive_fields(faction), THRUST.rcs_fields(faction)]:
+			var tex := load(path) as Texture2D
+			_check(path.contains(faction) and tex != null and tex.get_size() == Vector2(2048, 2048),
+				"%s loads at 2048 x 2048 (%s)" % [path.get_file(), str(tex.get_size()) if tex != null else "missing"])
+	_check(THRUST.OWN_FIELDS.size() == 3, "three fleets fly their own plume and thruster burst, so six sheets")
+	done += 1
+
+
+func _vents(fx: FX, ship) -> void:
+	# The burst template every single combat vent is made from, and the copy a fleet salvo's batch draws with.
+	var burst := WEAP._weapon_burst_material(fx, "vent")
+	_check(_draws(burst, VENT, 4096, FULL_CELL), "a combat vent plays the whole 4K damage_vent cell (%s)" % _note(burst))
+	var batch = WEAP._burst_batch(fx, "vent")
+	var batched: ShaderMaterial = batch.node.material_override as ShaderMaterial if batch != null else null
+	_check(_draws(batched, VENT, 4096, FULL_CELL), "a batched combat vent plays the same cell (%s)" % _note(batched))
+	for band in ["small", "destroyer", "cruiser", "capital"]:
+		var m := DEATH.flipbook_material(fx, "vent", band)
+		_check(_draws(m, VENT, 4096, FULL_CELL), "a %s vent flipbook plays the same cell (%s)" % [band, _note(m)])
+	# A real burning tick on a real hull.
+	STATUS.play(fx, ship, "fire", {"p": Vector3(0.0, 1.1, 0.0), "n": Vector3.UP})
+	var flame := fx.find_child("fx_tick_flame", true, false) as MeshInstance3D
+	var fm := flame.material_override as ShaderMaterial if flame != null else null
+	_check(_draws(fm, VENT, 4096, FULL_CELL) and is_equal_approx(float(fm.get_shader_parameter("plasma")), 1.0)
+		and is_equal_approx(float(fm.get_shader_parameter("root_shift")), -DEATH.VENT_ROOT_FRAC),
+		"a burning tick draws a hot damage_vent flame rooted on the plating (%s)" % _note(fm))
+	# The flash and cool bursts keep their tight crop, which the pixel floors were tuned on.
+	for kind: String in ["flash", "cool"]:
+		for m: ShaderMaterial in [WEAP._weapon_burst_material(fx, kind), DEATH.flipbook_material(fx, kind, "small")]:
+			var tex := _tex(m, "atlas")
+			_check(tex != null and _draws(m, DEATH_STOCK + "small/" + kind + "_", int(tex.get_width()), BURST_CROP),
+				"a %s burst keeps its small-band picture and crop (%s)" % [kind, _note(m)])
+	# A round with no kit: its card shows the whole cell in the patch where the old padded picture held its gas.
+	var round_body := WEAP._make_projectile_body(fx, "star", "glasswrights", "track_e")
+	_check(round_body.has_meta("exhaust"), "a round with no kit carries a motor plume")
+	if round_body.has_meta("exhaust"):
+		var em: ShaderMaterial = round_body.get_meta("exhaust")
+		var r: Vector4 = em.get_shader_parameter("atlas_rect")
+		var from := Vector2(r.x, r.y) + Vector2(0.36, 0.40) * Vector2(r.z, r.w)
+		var to := Vector2(r.x, r.y) + Vector2(0.64, 0.84) * Vector2(r.z, r.w)
+		_check(_draws(em, VENT, 4096, r) and from.is_equal_approx(Vector2.ZERO) and to.is_equal_approx(Vector2.ONE),
+			"the motor plume keeps its old patch of the card (%s, patch %s to %s)" % [_note(em), str(from), str(to)])
+	await process_frame
+	done += 1
+
+
+# Every stock death picture a battle must leave on disk.
+func _unused() -> Array:
+	var out: Array = []
+	for ch: String in CHANNELS:
+		for band in ["small", "cruiser", "capital"]:
+			out.append("res://fx/atlases/rebake/s0/death/%s/flash_%s.png" % [band, ch])
+			for kind in ["flash", "vent", "cool"]:
+				var p := DEATH_STOCK + "%s/%s_%s.png" % [band, kind, ch]
+				if not ATLAS_STOCK.live_death_paths().has(p):
+					out.append(p)
+	return out
+
+
+# The bans of issue 4602, by path shape, so a new row in either list cannot slip past the exact list above.
+func _banned(paths: Array) -> Array:
+	return paths.filter(func(p) -> bool:
+		var s := str(p)
+		return s.contains("rebake/s0/death/") or s.contains("death/capital/") or s.contains("death/small/vent_") \
+			or ["flash_", "cool_", "vent_flow"].any(func(stem: String) -> bool: return s.contains("death/cruiser/" + stem)))
+
+
+func _common_list() -> void:
+	var live := ATLAS_STOCK.live_death_paths()
+	var want: Array[String] = []
+	for ch: String in CHANNELS:
+		want.append_array([DEATH_STOCK + "small/flash_%s.png" % ch, DEATH_STOCK + "small/cool_%s.png" % ch, VENT + ch + ".png"])
+	want.append_array([DEATH_STOCK + "cruiser/vent_color.png", DEATH_STOCK + "cruiser/vent_thickness.png"])
+	live.sort()
+	want.sort()
+	_check(live == want, "the live death list is the small flash and cool, the 4K vent and the metal jets' two (%s)" % str(live))
+	_check(live.all(func(p: String) -> bool: return ResourceLoader.exists(p)), "every live death picture is on disk")
+	var common := ATLAS_STOCK.common_fx_paths()
+	_check(live.all(func(p: String) -> bool: return common.has(p)), "the title screen loads every live death picture")
+	_check(_banned(common).is_empty(), "the title screen loads no unused death picture (%s)" % str(_banned(common)))
+	# RULEBOOK 3.3: the files stay, only the loading stops.
+	_check(_unused().size() == 28 and _unused().all(func(p: String) -> bool: return ResourceLoader.exists(p)),
+		"all 28 unused death pictures stay on disk (%d)" % _unused().size())
+	done += 1
+
+
+func _warmed_battle(fx: FX) -> void:
+	var asked := fx._common_fx_atlas_paths().keys()
+	_check(asked.size() > 11 and _banned(asked).is_empty(), "a battle asks for no unused death picture (%s)" % str(_banned(asked)))
+	_check(ATLAS_STOCK.live_death_paths().all(func(p: String) -> bool: return asked.has(p)), "a battle asks for every live one")
+	var bucket := ATLAS_STOCK.bucket_paths(ATLAS_STOCK.COMMON_BUCKET)
+	_check(fx.warmed and bucket.size() > 11 and _banned(bucket).is_empty(),
+		"the warmed common bucket holds no unused death picture (%d held, %s)" % [bucket.size(), str(_banned(bucket))])
+	_check(ATLAS_STOCK.live_death_paths().all(func(p: String) -> bool: return bucket.has(p)), "and holds every live one")
+	# The warm-up's own materials: what they bound is what a battle keeps in video memory.
+	var bound: Array = (fx.dstate.get("death_atlases", {}) as Dictionary).keys() \
+		+ (fx.dstate.get("production_atlases", {}) as Dictionary).keys()
+	_check(bound.size() > 11 and _banned(bound).is_empty(),
+		"the warm-up binds no unused death picture (%d bound, %s)" % [bound.size(), str(_banned(bound))])
+	_check(fx.late_shader_count() == 0, "the shorter warm-up leaves no shader for the first shot")
+	done += 1

@@ -60,10 +60,10 @@ func _warmup() -> void:
 	fx.warmup_batch = 0
 	await fx.warmup(cam, 0)
 	var paths: Dictionary = fx.dstate.get("production_atlases", {})
-	var only_zero := fx.warmed and paths.size() == 21
+	var only_zero := fx.warmed and paths.size() == 12
 	for path: String in paths:
 		only_zero = only_zero and path.contains("/rebake/s0/") and paths[path] is Texture2D
-	_check(only_zero, "all seven gameplay routes loaded seed zero only")
+	_check(only_zero, "all four gameplay routes loaded seed zero only")
 	_warm(fx, ["sunward", "hullbreakers", "hullbreakers"], ["sunward", "hullbreakers"])
 	_warm(fx, ["meridian", "chorus"], ["meridian", "chorus", "sunward"], true)
 	_warm(fx, ["glasswrights", "eclipse"], ["glasswrights", "eclipse", "sunward"], true)

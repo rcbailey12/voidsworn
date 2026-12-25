@@ -2267,7 +2267,7 @@ static func _weapon_burst_material(fx, kind: String) -> ShaderMaterial:
 		m = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "")
 		var textures: Dictionary = fx.dstate.get("death_atlases", {})
 		for key in ["color", "flow", "thickness"]:
-			var path: String = DEATH.ATLAS_DIR + "small/" + kind + "_" + key + ".png"
+			var path: String = DEATH.atlas_path(kind, "small", key)
 			if not textures.has(path):
 				textures[path] = load(path)
 			m.set_shader_parameter({"color": "atlas", "flow": "motion", "thickness": "thickness"}[key], textures[path])
@@ -2278,8 +2278,7 @@ static func _weapon_burst_material(fx, kind: String) -> ShaderMaterial:
 	m.set_shader_parameter("vent", 1.0 if kind == "vent" else 0.0)
 	m.set_shader_parameter("root_shift", card_shift(kind))
 	_ignite_card(fx, m, kind)
-	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route")
-		else (Vector4(0.36, 0.40, 0.28, 0.44) if kind == "vent" else Vector4(0.38, 0.38, 0.24, 0.24)))
+	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route") else DEATH.atlas_crop(kind))
 	return m
 
 
@@ -3252,6 +3251,12 @@ static func _projectile_key(lk: String, faction: String) -> String:
 	return key
 
 
+# A round with no kit draws its motor plume in the middle 0.28 x 0.44 of its card, where the padded bake before issue 4602
+# held its gas. The vent bake now fills its whole cell, so this lays that cell over the same patch (outside it the shader
+# reads the cell's clear border) and the plume keeps its size and seat.
+const EXHAUST_RECT := Vector4(-0.36 / 0.28, -0.40 / 0.44, 1.0 / 0.28, 1.0 / 0.44)
+
+
 static func _make_projectile_body(fx, lk: String, faction: String, key: String) -> Node3D:
 	var node := Node3D.new()
 	node.name = "fx_acid_thorn" if lk == "bolt" else "fx_projectile_" + lk
@@ -3347,6 +3352,7 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 	var exhaust: ShaderMaterial = _fresh(fx, "proj_exhaust_mat", func() -> ShaderMaterial:
 		var m: ShaderMaterial = DEATH.flipbook_material(fx, "vent", "small")
 		m.shader = _weapon_shader(fx)
+		m.set_shader_parameter("atlas_rect", EXHAUST_RECT)
 		return m)
 	exhaust.set_shader_parameter("looping",1.0)
 	exhaust.set_shader_parameter("vent",1.0)
