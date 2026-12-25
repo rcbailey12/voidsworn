@@ -975,8 +975,8 @@ func _desk() -> Control:
 	var rest_w: float = (tab_w * 6.0 - first_w) / 5.0
 	var width := func(f) -> float: return first_w if str(f) == FIRST_FLEET else rest_w
 	crests = crests and C.RUN_FACTIONS.all(func(f): return _tab_crest_fits(str(f), width.call(f)))
-	# Compact tabs grow back to full height only where a name needs two lines (a small 4:3 window at Larger).
-	var tab_h := 44 if cmp and (crests or C.RUN_FACTIONS.all(func(f): return _words_w(str(C.FACTIONS[f]["n"]), 19) + px(24) <= width.call(f))) else 58
+	# Compact tabs grow only where a name needs two lines (a small 4:3 or 5:4 window), and only by what two lines take.
+	var tab_h := 58 if not cmp else (44 if crests or C.RUN_FACTIONS.all(func(f): return _words_w(str(C.FACTIONS[f]["n"]), 19) + px(24) <= width.call(f)) else 52)
 	for f in C.RUN_FACTIONS:
 		var b = _crest_tab(str(f), width.call(f), tab_h, crests)
 		if b != null: strip.add_child(b)
