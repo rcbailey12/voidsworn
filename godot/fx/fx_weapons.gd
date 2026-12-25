@@ -404,6 +404,20 @@ const TODAY_CLASS := {
 # A ram has no weapon row in the rules tables (weapon_weight.fire falls back to 11, a medium gun). It is a whole hull
 # striking, so it takes the heavy band's start: the same heavy recipe and shove it has today.
 const RAM_FORCE := 17.0
+# Issue 4556: the hits no gun fires. The rules send the name of the ability, boon or station, which is no look, so each takes
+# a real gun's look and a force on the one scale (RULEBOOK 6.9b): [look, force]. A spinal shell, a reactor and a shockwave
+# strike like a ram, a station's guns like the lightest heavy round, counter-fire like a heavy battery.
+const SPECIAL_HITS := {"nova": ["torp", RAM_FORCE], "chain_boom": ["torp", RAM_FORCE], "ram_splash": ["ram", RAM_FORCE],
+	"station": ["macro", 15.0], "riposte": ["macro", 10.0], "arc_short": ["ion", 12.0], "ion_pulse": ["ion", 12.0]}
+# Issue 4556 (audit F05, F08): what a hit asks of the clock and the camera: [frames stopped, frames on a crit, punch, shake].
+# The crit's frames are asked for at the contact, because its own beat comes 0.12 s later, while _hit_stop's gate is shut.
+# A ram is the hardest shove in REACT_IMPULSE, so it has its own row.
+const HIT_FEEL := {"ram": [6, 6, 0.018, 0.55], "ordnance": [4, 6, 0.012, 0.4], "heavy": [1, 3, 0.004]}
+# A ram's second, lighter jolt: [seconds after the contact, shake, world units further down the ram's line]
+const RAM_FOLLOW := [0.1, 0.3, 14.0]
+# Issue 4556 (audit F13): the zoom nudge of an area blast. It never stops the clock: each ship it strikes brings its own stop.
+const BLAST_PUNCH := 0.006
+const REACTOR_PUNCH := 0.010
 
 
 static func weapon_force(wid: String) -> float:
@@ -431,6 +445,12 @@ static func note_force(fx, force: float) -> void:
 static func noted_force(fx) -> float:
 	var c: Dictionary = fx.dstate.get("lw_force", {})
 	return float(c["f"]) if not c.is_empty() and float(c["now"]) == float(fx.now) else WW.FALLBACK_FORCE
+
+
+# The force of the hit in hand: its gun's own, else the one noted for it. A special source is in no weapon table (issue 4556).
+static func _struck_force(fx, hd: Dictionary) -> float:
+	var gun := _str_field(hd, "weapon")
+	return weapon_force(gun) if LOOK_BY_ID.has(gun) else noted_force(fx)
 
 
 static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opts: Dictionary) -> Dictionary:
@@ -4823,73 +4843,70 @@ static func _str_field(d: Dictionary, key: String, fallback := "") -> String:
 	return str(v)
 
 
+# Issue 4556: what struck, by any name the rules or the battle give it, or "" for a plain gun's hit.
+static func _special_source(hit: Dictionary) -> String:
+	for key: String in ["aoe", "kind", "weapon", "fx_look", "look"]:
+		var name := _str_field(hit, key)
+		var source := name if name in ["riposte", "arc_short"] else _norm_aoe_kind(name)
+		if not source.is_empty():
+			return source
+	return ""
+
+
+# How a standalone hit is drawn. Issue 4556: the first of these that is known picks the look: the ion family (issue 3001), the
+# gun, the special source, then the look the event names. That name is often a boon, a trait or a weapon kind, so it counts
+# only when it is a look (REACT_IMPULSE lists them all).
 static func _standalone_spec(fx, target, hit: Dictionary) -> Dictionary:
-	var ion := _truthy(hit.get("regenLock", false)) or _truthy(hit.get("shield_short", false))
 	var wid := _str_field(hit, "weapon")
-	var explicit_look := _str_field(hit, "fx_look")
-	if explicit_look.is_empty():
-		explicit_look = _str_field(hit, "look")
 	var kind := _str_field(hit, "kind")
+	var named := _str_field(hit, "fx_look")
+	if named.is_empty():
+		named = _str_field(hit, "look")
 	var aoe_raw: Variant = hit.get("aoe", "")
-	var aoe_str := ""
-	if aoe_raw is String:
-		aoe_str = aoe_raw
-	elif _truthy(aoe_raw):
-		aoe_str = "aoe"
+	var blast: bool = not (aoe_raw as String).is_empty() if aoe_raw is String else _truthy(aoe_raw)
 	var src_fac := _str_field(hit, "faction", target.faction if target != null else "sunward")
-	var has_meta := not explicit_look.is_empty() or not wid.is_empty() or not kind.is_empty() or not aoe_str.is_empty()
+	var source := _special_source(hit)
+	var short := _truthy(hit.get("shield_short", false)) or source == "arc_short"
+	var ion := short or _truthy(hit.get("regenLock", false))
+	var has_meta := blast or not (wid.is_empty() and kind.is_empty() and named.is_empty())
+
+	# The gun that struck, if one did: a short is no gun's own hit, and a burst or a corona splash that names no gun takes
+	# the one that fires it.
+	var gun := wid if not short else ""
+	if not short and not LOOK_BY_ID.has(gun):
+		gun = {"e_spread": {"glasswrights": "startorp", "hullbreakers": "htorp"}.get(src_fac, "torp"), "arcs_warm": "doom"}.get(source, "")
+	# An ion lock with no gun and no source named keeps the shared fallback force, as its sound does.
+	var special: Array = SPECIAL_HITS.get("arc_short" if short else source, [])
 
 	var look := "auto"
-	var aoe_norm := _norm_aoe_kind(aoe_str)
-	if aoe_norm.is_empty():
-		aoe_norm = _norm_aoe_kind(kind)
-	if aoe_norm.is_empty():
-		aoe_norm = _norm_aoe_kind(wid)
-
-	if not explicit_look.is_empty():
-		look = explicit_look
-	elif ion:
+	if ion:
 		look = "ion"
-	elif not aoe_norm.is_empty():
-		match aoe_norm:
-			"e_spread":
-				look = "star" if src_fac == "glasswrights" else ("rockets" if src_fac == "hullbreakers" else "torp")
-			"chain_boom", "nova":
-				look = "torp"
-			"ram_splash":
-				look = "ram"
-			"ion_pulse":
-				look = "ion"
-			"arcs_warm":
-				look = "doom"
-			"station":
-				look = "lance" if kind == "lance" else "macro"
-	elif not wid.is_empty() and (LOOK_BY_ID.has(wid) or DEFAULT_LOOK.has(kind)):
-		look = look_of(kind, wid, src_fac)
-	elif not kind.is_empty() and DEFAULT_LOOK.has(kind):
+	elif not gun.is_empty():
+		look = look_of("torp" if gun == "torp" else kind, gun, src_fac)   # the kind turns a Hullbreaker torpedo into rockets
+	elif not special.is_empty():
+		look = special[0]
+	elif REACT_IMPULSE.has(named):
+		look = named
+	elif DEFAULT_LOOK.has(kind):
 		look = look_of(kind, "", src_fac)
-	elif not aoe_str.is_empty():
+	elif DEFAULT_LOOK.has(named):
+		look = look_of(named, "", src_fac)
+	elif blast:
 		look = "torp"
 
+	var force := WW.FALLBACK_FORCE
 	var w := 1
-	if has_meta:
-		if not wid.is_empty() and LOOK_BY_ID.has(wid):
-			w = recipe_class(wid, look, weapon_force(wid))
-		elif look in ["torp", "star", "ram", "lance", "doom", "nlance"]:
-			w = 3
-		elif look in ["rockets", "macro", "plasma", "ion", "pulsar", "gauss", "spine", "tendril"]:
-			w = 2
-		else:
-			w = 1
-
-	var force := WW.fire(wid)
-	if not wid.is_empty() and LOOK_BY_ID.has(wid):
-		force = weapon_force(wid)
-	elif has_meta and wid.is_empty():
-		if look in ["torp", "star", "ram", "doom", "lance", "nlance"]:
-			force = RAM_FORCE
-		elif look in ["rockets", "macro", "plasma", "ion", "pulsar", "gauss", "spine", "tendril"]:
-			force = WW.FALLBACK_FORCE
+	if not gun.is_empty():
+		force = weapon_force(gun)
+		w = recipe_class(gun, look, force)
+	elif not special.is_empty():
+		force = special[1]
+		w = weight_class(force)
+	elif look in ["torp", "star", "ram", "lance", "doom", "nlance"]:
+		force = RAM_FORCE
+		w = 3
+	elif look in ["rockets", "macro", "plasma", "ion", "pulsar", "gauss", "spine", "tendril"]:
+		w = 2
 
 	var col: Color = target.fac.damage_glow
 	if has_meta:
@@ -4898,7 +4915,7 @@ static func _standalone_spec(fx, target, hit: Dictionary) -> Dictionary:
 		elif hit.has("faction"):
 			var sfac: Dictionary = fx.faction_info(src_fac)
 			col = sfac.get("weapon_core", sfac["weapon"]) if look == "doom" else sfac["weapon"]
-	return {"look": look, "w": w, "force": force, "col": col, "ion": ion, "aoe": aoe_norm}
+	return {"look": look, "w": w, "force": force, "col": col, "ion": ion}
 
 
 static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking: bool) -> Variant:
@@ -5042,8 +5059,71 @@ static func _arc_chain(fx, from: Vector3, to: Vector3, seed: int, col: Color, t:
 	fx.rng.state = rng_keep
 
 
-# Issue 4127 (#018): reusable RULEBOOK-6.9a-compliant AoE visual primitive for Wave 1.2 battle.gd wiring.
-# Handles e_spread, chain_boom (chainBoom), ram_splash (ramSplash), ion_pulse (ionpulse), arcs_warm (arcsWarm).
+# Issue 4556 (audit finding 5): a station's guns. Each ship struck gets one sculpted shell, the round the big guns and the
+# spinal cannon fire, from the station's wall on that ship's side, with the baked muzzle and wake (RULEBOOK 6.7, 6.9a). It
+# bends on to the live contact like every tracked shell (issue 4183), and spends none of fx.rng.
+const STATION_WALL := Vector2(13.0, 8.0)   # a gun's seat from the middle hex, out and up: station_T2 is solid to 12 out, all round
+const STATION_FLIGHT := Vector2(0.10, 0.30)   # the shortest and longest flight, seconds: it lands inside the volley's beat
+const STATION_BEAT := 0.07   # from one gun to the next
+const STATION_WAKE := 6
+
+
+static func _station_volley(fx, origin: Vector3, pts: Array[Vector3], owners: Array, t0: float, faction: String, col: Color,
+		core: String, calm: float) -> void:
+	var book = load("res://fx/layers/book.gd")
+	var rng_keep: int = fx.rng.state
+	var noted: Dictionary = fx.dstate.get("lw_force", {})
+	note_force(fx, SPECIAL_HITS["station"][1])
+	var size := 5.0
+	for i in pts.size():
+		var to := pts[i]
+		var flat := (to - origin).slide(Vector3.UP)
+		var gap := flat.length()
+		if gap < 2.0:
+			continue   # on the station itself: no line to fire along
+		var muzzle := origin + flat / gap * minf(STATION_WALL.x, gap * 0.4) + Vector3.UP * STATION_WALL.y
+		var way := to - muzzle
+		var axis := way.normalized()
+		var fire := t0 + STATION_BEAT * i
+		var flight := clampf(way.length() / (SHELL_SPEED * 1.5 * fx.unit), STATION_FLIGHT.x, STATION_FLIGHT.y)
+		var land := fire + flight
+		var vel := way / flight
+		book.draw_flash(fx, "lw_muzzle_pop", muzzle, axis, fire, size * 0.9, 0.16, col.lerp(Color.WHITE, 0.25), 3.0, 0, 18.0)
+		book.draw(fx, "lw_muzzle_ring", muzzle + axis * 0.8, axis, fire, size * 1.15, 0.30, col, 1.4 * calm, axis * 4.0, 0.7)
+		COMBAT_VFX.draw(fx, "wpn_muzzle_flash_heavy", muzzle, axis, fire, size * 1.7, 0.34, col, 1.35 * calm, axis * 1.5, 0.92, 30.0,
+			null, false)
+		fx.light(muzzle + axis * 1.5, fire, 0.30, 6.0 * calm, col.lerp(Color.WHITE, 0.4), 0, 26.0, false, false,
+			weapon_light_specular("macro", true))
+		fx.round_log = []
+		_spawn_w2_round(fx, "macro", faction, muzzle, vel, fire, flight, land, size * 0.36)
+		_round_light(fx, "macro", muzzle, vel, fire, flight, land, col)
+		_track_rounds(fx, owners[i] if owners[i] != null else _ship_at(fx, to), {"p": to, "n": -axis}, muzzle, land)
+		fx.round_log = null
+		for j in STATION_WAKE:
+			var at := fire + flight * float(j + 1) / float(STATION_WAKE + 1)
+			COMBAT_VFX.draw(fx, "wpn_trail_exhaust_plume", muzzle + vel * (at - fire), -axis, at, size * 1.25, 0.34, col, 1.05 * calm,
+				-axis * 1.6, 0.84, 14.0, null, true)
+		COMBAT_VFX.draw(fx, core, to, -axis, land, 3.4, 0.40, col, 1.2 * calm, Vector3.ZERO, 0.90, 15.0)
+	fx.dstate["lw_force"] = noted
+	fx.rng.state = rng_keep
+
+
+# The ship whose plating or shield a world point lies on, or null: the battle hands a blast its points, not their ships.
+static func _ship_at(fx, p: Vector3):
+	var found = null
+	var nearest := INF
+	for ship in fx.ships.values():
+		if not _surface_hull_present(ship):
+			continue
+		var d: float = p.distance_to(ship.to_world(ship.hull.c))
+		if d < nearest and d < float(ship.hull.L) * 0.75 + 3.0:
+			nearest = d
+			found = ship
+	return found
+
+
+# Issue 4127 (#018): reusable RULEBOOK-6.9a-compliant AoE visual primitive for Wave 1.2 battle.gd wiring. Its kinds are the
+# names _norm_aoe_kind gives, each with an arm below.
 static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, faction: String, T: float = -1.0) -> void:
 	if fx == null or not origin_p.is_finite():
 		return
@@ -5064,13 +5144,16 @@ static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, fa
 	var smoky := int(row["response"]["gas_kind"]) == 7
 
 	var pts: Array[Vector3] = []
+	var owners := []   # the ship each point lies on, when the caller sent the ship
 	var max_reach := 0.0
 	for item in target_pts:
 		var pt := _resolve_aoe_point(item, origin_p)
 		if pt.is_finite():
 			pts.append(pt)
+			owners.append(item if item is Object else null)
 			max_reach = maxf(max_reach, origin_p.distance_to(pt))
 	var reach := clampf(max_reach if max_reach > 1.0 else 20.0, 12.0, 72.0)
+	fx.punch(t0, REACTOR_PUNCH if norm in ["chain_boom", "nova"] else BLAST_PUNCH, origin_p)
 
 	match norm:
 		"e_spread":
@@ -5162,10 +5245,8 @@ static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, fa
 				if book.has("lw_shield_arc_gauss"):
 					book.draw(fx, "lw_shield_arc_gauss", tp, Vector3.UP, t0 + 0.05, 4.4, 0.42, acore, 1.40 * calm)
 				fx.light(tp, t0 + 0.04, 0.32, 2.6 * calm, acol, 1, 16.0)
-		_:
-			COMBAT_VFX.draw(fx, core_id, origin_p, Vector3.UP, t0, 4.8, 0.44, wcol, 1.25 * calm, Vector3.ZERO, 0.90, 16.0)
-			_aoe_hoop(fx, origin_p, t0, 0.44, wcol, 1.3 * calm, reach, 0.5, 30.0)
-			fx.light(origin_p, t0, 0.28, 2.6 * calm, wcol, 0, minf(reach * 1.2, 32.0))
+		"station":
+			_station_volley(fx, origin_p, pts, owners, t0, fac_id, wcol, core_id, calm)
 
 	if fx.dstate.get("hit_logging", false):
 		var log: Array = fx.dstate.get_or_add("hit_log", [])
@@ -5404,16 +5485,13 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				bio or Tg.faction == "glasswrights")
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
 	if heavy_pen and hull_present:
-		_hit_stop(fx, T, 1, 0.004, p)
+		_hit_stop(fx, T, HIT_FEEL["heavy"][1 if crit else 0], HIT_FEEL["heavy"][2], p)
 	part_us = fx.impact_part("impact:mark", part_us)
 	if not organic.is_empty():
 		if hull_damage or glance or bool(hd.get("killed", false)):
-			var force := WW.fire(str(hd["weapon"])) if hd.has("weapon") else noted_force(fx)
-			_rupture_hit(fx, Tg, tg, T, dir, matter_k, lk, organic, severity, WW.hit(force, severity))
+			_rupture_hit(fx, Tg, tg, T, dir, matter_k, lk, organic, severity, WW.hit(_struck_force(fx, hd), severity))
 			if torp:
-				fx.shake(T, 0.4, p)
-				_hit_stop(fx, T, 4)
-				fx.punch(T, 0.012, p)
+				_ordnance_feel(fx, lk, T, p, dir, hd)
 			elif beam:
 				fx.shake(T, 0.1, p)
 			if crit:
@@ -5434,7 +5512,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		_gauss_punch(fx, Tg, tg, T, dir, col, matter_k, w)
 	elif torp:
 		look_part = "impact:ordnance"
-		_big_hit(fx, Tg, tg, T, matter_k * (1.5 if lk == "ram" else (0.65 if lk == "rockets" else 1.0)), col, lk == "star", lk, hero_torp, hd)
+		_big_hit(fx, Tg, tg, T, matter_k * (1.5 if lk == "ram" else (0.65 if lk == "rockets" else 1.0)), col, lk == "star", lk, hero_torp, hd, dir)
 	elif _old_look(fx):
 		_impact_old(fx, lk, w, Tg, tg, T, col, dir, k, light)
 	elif lk in CLEAN_FLAK or family_of(lk) == "energy":
@@ -6365,7 +6443,8 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 # matter: torn plates and slag thrown off the plate in a cone, sparks, compact soot that clears in a couple of
 # seconds, embers, a wound that glows and cools over about four seconds (the crater, fx_breach, stays), and a light that
 # reaches the hulls about two hexes round it for the length of the flash.
-static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, star: bool, lk := "torp", hero_torp := false, hd := {}) -> void:
+static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, star: bool, lk := "torp", hero_torp := false, hd := {},
+		dir := Vector3.ZERO) -> void:
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
 	var frame = tg.get("surface_frame")
 	var surface := frame is Transform3D
@@ -6421,7 +6500,20 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 	fx.dst(p, T, 0.18, k, HIT_DISTORT_REACH * k, 0, 0.10 if layered else 0.28)
 	if not hero_torp:
 		light.call(false)
-	fx.shake(T,0.4,p); _hit_stop(fx, T, 4); fx.punch(T,0.012,p)
+	_ordnance_feel(fx, lk, T, p, dir, hd)
+
+
+# Issue 4556: the clock and the camera under a torpedo, a rocket or a ram, on plating and on living hull alike. fx.shake has
+# no direction of its own, only a place, so a ram's line is told by a second jolt further along it. A ship caught in the
+# shockwave is struck like any other heavy hit: only the ram itself takes the ram's row.
+static func _ordnance_feel(fx, lk: String, T: float, p: Vector3, dir: Vector3, hd: Dictionary) -> void:
+	var ram := lk == "ram" and _special_source(hd) != "ram_splash"
+	var feel: Array = HIT_FEEL["ram" if ram else "ordnance"]
+	fx.shake(T, feel[3], p)
+	_hit_stop(fx, T, feel[1 if _truthy(hd.get("crit")) else 0])
+	fx.punch(T, feel[2], p)
+	if ram:
+		fx.shake(T + RAM_FOLLOW[0], RAM_FOLLOW[1], p + dir * RAM_FOLLOW[2] * fx.unit)
 
 
 static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2, with_sparks := true) -> void:

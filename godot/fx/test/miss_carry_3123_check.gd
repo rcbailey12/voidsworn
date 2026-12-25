@@ -470,21 +470,22 @@ func _check_standalone_and_aoe_and_status() -> void:
 		var tb = fx.ship("TB")
 		var from_p: Vector3 = fx.ship("A").to_world(fx.ship("A").hull.c)
 
-		# 1. standalone_hit honors explicit weapon / aoe / fx_look instead of falling back to "auto" (shell w=1).
+		# 1. standalone_hit reads the names the rules send (issue 4556: the gun or the source in "weapon", a trait or that
+		# same name in "fx_look") instead of falling back to "auto" (shell w=1).
 		fx.dstate["hit_log"] = []
-		fx.standalone_hit("TS", {"hull": 12.0, "shield": 0.0, "weapon": "torp", "aoe": "e_spread", "faction": "sunward"}, from_p, false)
+		fx.standalone_hit("TS", {"hull": 12.0, "shield": 0.0, "weapon": "torp", "fx_look": "hellfire", "faction": "sunward"}, from_p, false)
 		var spread_fams: Array = (fx.dstate.get("hit_log", []) as Array).map(func(e): return str(e["fam"]))
 		_check("torp" in spread_fams and not ("shell" in spread_fams),
 			"standalone_hit e_spread/torp uses torp explosion family, not auto shell (reduced=%s, fams=%s)" % [str(reduced), str(spread_fams)])
 
 		fx.dstate["hit_log"] = []
-		fx.standalone_hit("TB", {"hull": 10.0, "shield": 0.0, "aoe": "chain_boom", "faction": "hullbreakers"}, from_p, false)
+		fx.standalone_hit("TB", {"hull": 10.0, "shield": 0.0, "weapon": "chain_boom", "fx_look": "chain_boom", "faction": "hullbreakers"}, from_p, false)
 		var chain_fams: Array = (fx.dstate.get("hit_log", []) as Array).map(func(e): return str(e["fam"]))
 		_check("torp" in chain_fams,
 			"standalone_hit chain_boom uses heavy explosion family (reduced=%s, fams=%s)" % [str(reduced), str(chain_fams)])
 
 		fx.dstate["hit_log"] = []
-		fx.standalone_hit("TB", {"hull": 8.0, "shield": 0.0, "kind": "arcs_warm", "faction": "eclipse"}, from_p, false)
+		fx.standalone_hit("TB", {"hull": 8.0, "shield": 0.0, "weapon": "doom", "fx_look": "gauss", "faction": "eclipse"}, from_p, false)
 		var arc_fams: Array = (fx.dstate.get("hit_log", []) as Array).map(func(e): return str(e["fam"]))
 		_check("lance" in arc_fams,
 			"standalone_hit arcs_warm uses doom/lance energy family (reduced=%s, fams=%s)" % [str(reduced), str(arc_fams)])
@@ -533,7 +534,7 @@ func _check_standalone_and_aoe_and_status() -> void:
 		_check(quiet == null and (fx.dstate.get("hit_log", []) as Array).is_empty(),
 			"standalone_hit plain 0-damage hit without force_fx/absorbed stays quiet (reduced=%s)" % str(reduced))
 
-		# 3. aoe_blast primitives for all 5 kinds (including camelCase aliases) plus freed Object / freed ship root safety.
+		# 3. aoe_blast primitives for all 7 kinds (including camelCase aliases) plus freed Object / freed ship root safety.
 		fx.dstate["hit_log"] = []
 		var origin_p := Vector3(0, 0, 0)
 		var targets := [Vector3(17.3, 0, 0), Vector3(-8.6, 0, 15.0)]
@@ -544,16 +545,18 @@ func _check_standalone_and_aoe_and_status() -> void:
 			["ram_splash", "hullbreakers"],
 			["ion_pulse", "meridian"],
 			["arcs_warm", "eclipse"],
+			["pyre_nova", "sunward"],
+			["station_fire", "sunward"],
 		]:
 			var l_before: int = fx._lev.size()
 			var r_before := _baked(fx)
 			var drawn_before: int = fx.pools["rng"].emitted
 			WEAP.aoe_blast(fx, origin_p, targets, row[0], row[1])
 			_check(fx._lev.size() > l_before and _baked(fx) > r_before and fx.pools["rng"].emitted == drawn_before,
-				"aoe_blast(%s, %s) emits baked hoops, no drawn ring, and light cleanly (reduced=%s)" % [row[0], row[1], str(reduced)])
+				"aoe_blast(%s, %s) emits baked cards, no drawn ring, and light cleanly (reduced=%s)" % [row[0], row[1], str(reduced)])
 		var aoe_rows: Array = (fx.dstate.get("hit_log", []) as Array).filter(func(e): return str(e.get("what", "")) == "aoe_blast")
-		_check(aoe_rows.size() == 6,
-			"aoe_blast logs all 6 invocations cleanly via ENCOUNTER_STATE hit_log (reduced=%s)" % str(reduced))
+		_check(aoe_rows.size() == 8,
+			"aoe_blast logs all 8 invocations cleanly via ENCOUNTER_STATE hit_log (reduced=%s)" % str(reduced))
 
 		# Freed Object, plain Node3D (no "gone" property), AND FxShip with freed root must cause zero SCRIPT ERROR and skip cleanly.
 		var freed_obj := Node3D.new()

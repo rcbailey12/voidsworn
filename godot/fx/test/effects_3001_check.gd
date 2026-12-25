@@ -133,7 +133,7 @@ func _short_look() -> void:
 		await _advance(fx, 0.5)
 		var hit := {"unit": "A", "target": "T", "quad": 0, "shield": 0, "hull": 4, "crit": false, "float": false}
 		if kind == "short":
-			hit["shield_short"] = true
+			hit.merge({"shield_short": true, "weapon": "arc_short", "fx_look": "arc_short"})   # as rules.gd names it (issue 4556)
 		elif kind == "ion":
 			hit["regenLock"] = true
 		fx.dstate["hit_logging"] = true
