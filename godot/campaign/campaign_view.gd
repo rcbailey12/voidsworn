@@ -515,7 +515,7 @@ static func stop(C, n) -> Dictionary:
 		row["what"] = row["kind_word"] + " against " + who
 	if row["rival"] and not row["hunter"]: row["what"] += " (rival raiders)"
 	# Issue 4565 (H2): the map's stop card shows this line from any stop, while a shipyard or a repair is still ahead.
-	if t == "boss" and not done: row["what_tip"] = str(row.get("what_tip", row["what"])) + ". " + NO_RETREAT
+	if t == "boss" and not done: row["what_tip"] = str(row["what_tip"] if row.has("what_tip") else row["what"]) + ". " + NO_RETREAT
 	var rw = n.get("rw")
 	if rw is Dictionary and not done:
 		row["reward"] = reward_label(C, rw) + (" (rare or better)" if _jt(rw.get("min")) else "")

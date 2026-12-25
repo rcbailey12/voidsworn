@@ -218,7 +218,7 @@ func _first_fleet() -> void:
 	# The keys still move and pick over the badged tab.
 	_profile(0)
 	await _desk()
-	var other := str(_tabs()[1].get_meta("press_arg"))
+	var other := str(_tabs()[1].get_meta("press_arg", ""))
 	_tab("sunward").grab_focus()
 	await _tap(KEY_RIGHT)
 	check(_tab(other).has_focus(), "Right moves from the badged tab to the next")
