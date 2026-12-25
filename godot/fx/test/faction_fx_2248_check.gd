@@ -135,7 +135,9 @@ func _check_hulk(faction: String) -> void:
 	var vent := (fx.phys_root.find_child("fx_hulk_vent", true, false) as MeshInstance3D)
 	var wrecks: Array = fx.dstate.wrecks
 	_check(wrecks.size() == 1 and wrecks[0].lights.is_empty(), faction + " leaves an unlit hulk")
-	var share := LOOK.smoke(faction)
+	# Issue 4579: Meridian warships break by electric arc discharge; DEATH.dsmoke gates the warship hulk vent to
+	# zero even though LOOK.smoke("meridian") stays 0.25 for hits, breaches and strike-craft puffs.
+	var share := DEATH.dsmoke(ship)
 	_check(is_instance_valid(vent) == (share > 0.0), faction + " hulk vents only when its shared smoke amount is positive")
 	if is_instance_valid(vent):
 		var mat := vent.material_override as ShaderMaterial
