@@ -305,6 +305,9 @@ those two waves. "After" is `PAIRSEED=0`, 20 campaigns a cell, the seeds that pi
   room for a Totality and its escort, and in Sector 3 `RAMP.vet` times `RAMP.late.veteran` fails at 1.074 and passes at 1.077.
   `weapon_weight_check` keeps `hturbo` at 11 or less, because 12 moves it to a look and sound band with no mix.
   `economy_ledger_4167_check` passes at `RAMP.std` 0.88 to 0.92 and fails from 0.79 to 0.85.
+  `desk_wave2_check` pins the Glasswright rules text in `FAC_RULES` at about 190 characters: at 205 the New Campaign desk scrolls.
+- **Checks that play a set fight move with the numbers.** Run `tree_effects_test.js`, `map_trial_test`, `shield_pool_test`,
+  `round_save_stress` (with its arguments from `godot_checks.txt`) and `battle_stage_3055_check` before the push.
 - Check: `godot/rules/test/wave_b3_balance_test.gd`.
 
 ## Modern roguelite curve (R576, Dec 12 2026)

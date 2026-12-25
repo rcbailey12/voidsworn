@@ -1,5 +1,5 @@
 {
-  "sha256": "e79d8e38ed4f8792b2a2c12c5a77ff7303eb6f1ad60fc447ae2363571db75e5e",
+  "sha256": "c8dea35aca0d88b4235567040e7c38c6003446b4400a79d53a333e9a8b9e38b2",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS","MAP_ARCHETYPES"],
   "tables": {
     "CMD_RIDERS": {
@@ -1541,7 +1541,7 @@
     "LEGION_HP": "#d:3fd6666666666666",
     "FAC_RULES": {
       "meridian": {"n":"Synchronized fire","d":"Ships within 3 hexes of their command ship gain aim and damage against targets another synced ship fired on this round. They can also back away for 1 movement instead of 2. Lose the command ship and sync is gone for the battle."},
-      "glasswrights": {"n":"Prism charge","d":"Shields refill at the start of a turn if the ship was not struck since its last turn. If struck, it gets only normal shield regen. Ships can slip away after firing, but cannot Brace. A shot that gets a damage bonus for holding still leaves 1 hex of slip at most."},
+      "glasswrights": {"n":"Prism charge","d":"Shields refill at turn start if the ship was not struck since its last turn. If struck, only normal regen. Ships can slip after firing (1 hex after a bonus for not moving), but cannot Brace."},
       "chorus": {"n":"Thermal harvest","d":"Living bio-ships regrow carapace each round, and ship kills let the killer and nearby allies regrow more. Their bio-hulls have no shields."},
       "eclipse": {"n":"Archive restore","d":"An eligible fallen ship reassembles next round with 35% hull, but never the flagship. Fold drives pass through ships, rocks and wrecks at no extra cost. Eclipse hulls have no shields."},
       "hullbreakers": {"n":"Close in","d":"Heavy rams hit harder with less recoil. Rocket salvos replace torpedoes. No lances. Win with wrecks for +20 cr. Tow hulls up to 2 CP."},
