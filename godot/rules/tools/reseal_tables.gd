@@ -1,6 +1,6 @@
 # Issue 1654 (R405) & Issue 4099 (Wave 3B): Godot is the only rules source.
 # godot/rules/data/tables.json holds all shared and battle tables; godot/campaign/data/campaign_tables.json is a
-# strictly disjoint overlay holding only the 16 campaign-only tables. After an edit, reseal their checksums:
+# strictly disjoint overlay holding only the 18 campaign-only tables. After an edit, reseal their checksums:
 #   godot --headless --path godot --script res://rules/tools/reseal_tables.gd            (writes both files)
 #   godot --headless --path godot --script res://rules/tools/reseal_tables.gd -- check   (changes nothing; exit 1 if stale)
 # Keep the authored order and put each table entry on its own line (issue 2380), and reject any overlapping keys.
