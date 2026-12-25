@@ -1,8 +1,10 @@
 extends RefCounted
-## Issue 4299 (A4): the one card for a reward you choose: a protocol, a piece of salvage, a captain's perk, a refit. What
-## it is on the left (its mark), then its name, what it does in full and who it helps, with the figure that decides it at
-## the right beside its number key. It is a choice_button.gd, so it selects by click, Tab or digit and never commits by
-## itself (reward_pick.gd). Figures are read out of the rules' own effect text, never typed here.
+## Issues 4299 (A4) and 4545: the one card for a reward you choose: a protocol, a piece of salvage, a captain's perk, a
+## refit. What it is on the left (its mark), then its name, one short line and who it helps, with the figure that decides
+## it at the right beside its number key. The whole rule is on the hover, or beside the card a key has the focus on. It is
+## a choice_button.gd, so it selects by click, Tab or digit and never commits by itself (reward_pick.gd). The marks,
+## figures and words are read from the campaign's tables: reward_face.gd, and relic() here. Checked by
+## ui/test/reward_cards_4a2_check.gd.
 
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Dialog = preload("res://ui/campaign/t3_dialog.gd")
@@ -12,60 +14,176 @@ const GS = preload("res://ui/theme/glass_shell.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Icons = preload("res://ui/battle/icons/keel_icons.gd")
 
-# How the rules word a figure, and the figure and stat a card shows for it. The first line that matches wins, so a gain
-# beats the condition it hangs on ("below 30% hull ... +20% damage"). A cut ("12% less hull damage") names no stat.
-const STAT := "(?: (?:more |maximum |ship |fleet |hull )?(?<u>armor|hull|damage|evasion|aim|speed|movement|turn|critical|command|credits|biomass|experience)\\b(?! cut))?"
-const FIGURES := [
-	["reload time (?<n>-[0-9]+) (?<u>turn)", "{n} {u}"],
-	["(?<u>cooldown)s? (?<n>-[0-9]+)", "{n} {u}"],
-	["(?<![0-9A-Za-z.])(?<n>\\+[0-9]+(\\.[0-9]+)?%?)" + STAT, "{n} {u}"],
-	["(?<n>[0-9]+) percentage points(?: of (?<u>critical))?", "+{n}% {u}"],
-	["(?<![-\\x{2212}0-9A-Za-z.])(?<n>[0-9]+(\\.[0-9]+)?%)" + STAT, "{n} {u}"],
-	["(?<![0-9A-Za-z])x(?<n>[0-9](\\.[0-9]+)?)", "x{n}"],
-	["(?<n>[0-9]+(\\.[0-9]+)?) times (?<u>damage)", "x{n} {u}"],
-	["aims (?<n>[0-9]+) better", "+{n} aim"],
-	["(?<n>[0-9]+) harder to hit", "+{n} evasion"],
-	["(?<n>[0-9]+) points of (?<u>accuracy)", "+{n} {u}"],
-	["gains (?<n>[0-9]+) (?<u>movement)", "+{n} {u}"],
-	["(?:deal|deals|dealing|for|regenerates) (?<n>[0-9]+) (?:hull )?(?<u>damage|hull)", "{n} {u}"],
-	["(?<n>[0-9]+) (?:or more )?(?<u>hex(es)?)\\b", "{n} {u}"],
-	["(?<n>[0-9]+) (?<u>round) sooner", "-{n} {u}"],
-]
-# What a reward is about, by the same words: the KEEL glyph of the first line that matches (the battle deck's own icons).
-const KINDS := [["ram", "\\brams?\\b"], ["brace", "\\bbrac(e|ing)\\b|while braced"], ["lance", "\\blances?\\b"], ["torpedo", "torpedo"],
-	["wings", "squadron|launch ships|your wings|carrier"], ["fire_effect", "start a fire|ignit|explode|erupt"],
-	["command", "command|experience"], ["salvage", "credits|biomass"], ["shield", "shield"], ["repair", "repairs?\\b|regenerates|restarts"],
-	["turn", "cooldown|ready again"], ["move", "movement|speed|evasion|turn allowance|harder to hit"], ["arc", "rear arc|from behind"],
-	["focus", "\\baims?\\b|critical|accuracy|hits at|long-range|cannot target|mark the target"], ["hull", "armor|less hull damage|(maximum|more|1) hull"]]
 const RAIL := 126.0   # design px: the figure's column and the digit's, one width on every card, so the tags beside it line up
-static var _res := {}   # not GPU: compiled text patterns
+# Ryan's Look A, design px: one large mark in a well, and a small heavy one in its corner for what the reward works on.
+const BADGE := 48.0
+const HERO := 34.0
+const CORNER := 18.0
 
 
-static func _match(pattern: String, text: String) -> RegExMatch:
-	if not _res.has(pattern): _res[pattern] = RegEx.create_from_string(pattern)
-	return _res[pattern].search(text)
+# The hover's words for a player on the keys. It is open while three things hold: the keys are on its control, some of that
+# control is in sight, and the mouse is reading no hover. It takes no space, and covers neither its control nor a button.
+class FullText extends PanelContainer:
+	var _on: Control   # the control it speaks for
+	var _words: Label
+	var _scroll: ScrollContainer
+	var _k := 1.0
+	var _keys := true   # the last press was a key, not a click
+	var _pointer := false   # the pointer has moved since
+	var _found := []   # what the last place was found among
+
+	func _init(on: Control, words: String, k: float) -> void:
+		_on = on
+		_k = k
+		name = "RewardFull"
+		visible = false
+		top_level = true
+		z_index = 1
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_theme_stylebox_override("panel", GS.tip(k))
+		_words = Kit.label(words, 17, k, GS.TEXT)
+		add_child(_words)
+		on.focus_entered.connect(_refresh)
+		on.focus_exited.connect(_refresh)
+
+	func _ready() -> void:
+		var up := get_parent()
+		while up != null and not up is ScrollContainer: up = up.get_parent()
+		_scroll = up as ScrollContainer
+		_refresh()
+
+	func _input(event: InputEvent) -> void:
+		if event is InputEventMouseMotion:
+			_pointer = true
+		elif event is InputEventKey and event.pressed:
+			_keys = true
+			_pointer = false
+			_refresh()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			_keys = false
+			_refresh()
+
+	func _refresh() -> void:
+		set_process(_keys and is_instance_valid(_on) and _on.has_focus())
+		if is_processing(): _process(0.0)
+		else: hide()
+
+	func _process(_delta: float) -> void:
+		var card := _in_sight(_on) if is_instance_valid(_on) else Rect2()
+		visible = card.has_area() and not _mouse_reads()
+		if visible: _place(card)
+
+	# The part of a control that its scroll boxes show.
+	static func _in_sight(c: Control) -> Rect2:
+		var part := c.get_global_rect() if c.is_visible_in_tree() else Rect2()
+		while c != null:
+			if c is ScrollContainer: part = part.intersection(c.get_global_rect())
+			c = c.get_parent_control()
+		return part
+
+	# The pointer has moved onto something with a hover, or a hover is still up from before the last key. A pointer at rest
+	# does not count: a dialog often opens under it.
+	func _mouse_reads() -> bool:
+		var c := get_viewport().gui_get_hovered_control()
+		while c != null and c.tooltip_text == "":
+			c = null if c.top_level or c.mouse_filter == MOUSE_FILTER_STOP else c.get_parent_control()
+		if c != null and (_pointer or c.get_children().any(func(n): return n is PopupPanel and n.visible)): return true
+		# A rail's own hover card, which the yard hangs beside its page.
+		return _page().get_parent().find_children("RowHoverCard", "Control", true, false).any(func(n): return n.is_visible_in_tree())
+
+	# The dialog or the page the control is on.
+	func _page() -> Control:
+		var page := _on
+		while page.get_parent_control() != null and not page.get_global_rect().encloses(get_viewport_rect()): page = page.get_parent_control()
+		return page
+
+	# Finds its place again only when something moved. A panel with no clear place tries a wider, shorter shape, up to the
+	# whole window's width.
+	func _place(card: Rect2) -> void:
+		var bounds := get_viewport_rect().grow(-10.0 * _k)
+		var taken := [card]
+		for b: Control in _page().find_children("*", "BaseButton", true, false):
+			var part := _in_sight(b)
+			if b != _on and part.has_area(): taken.append(part)
+		if _found == [bounds, taken]: return
+		_found = [bounds, taken]
+		var edge := (_scroll.get_global_rect() if _scroll != null else card).end.x + 20.0 * _k
+		var pad := get_theme_stylebox("panel").get_minimum_size().x
+		var room := floorf(bounds.end.x - edge - pad) - 1.0
+		for wide: float in [minf(room, 280.0 * _k) if room >= 240.0 * _k else 280.0 * _k, 420.0 * _k, 560.0 * _k, floorf(bounds.size.x - pad) - 1.0]:
+			_words.custom_minimum_size.x = wide
+			_words.size.x = wide
+			_words.update_minimum_size()
+			reset_size()
+			var spot := _clear_spot(card, taken, bounds, edge)
+			if spot.is_finite():
+				global_position = spot.round()
+				return
+		global_position = Vector2(card.position.x, card.end.y + 10.0 * _k).clamp(bounds.position, bounds.end - size).round()
+
+	# Beside the dialog when there is room, else over or under the card: the nearest place clear of the card and every button.
+	func _clear_spot(card: Rect2, taken: Array, bounds: Rect2, edge: float) -> Vector2:
+		var gap := 10.0 * _k
+		var beside := maxf(edge, minf(edge + 2.0 * gap, bounds.end.x - size.x))
+		var best := Vector2.INF
+		var least := INF
+		var ys := [card.position.y, bounds.position.y, bounds.end.y - size.y]
+		for r: Rect2 in taken: ys.append_array([r.end.y + gap, r.position.y - gap - size.y])
+		for x: float in [beside, card.position.x, card.end.x - size.x, bounds.position.x]:
+			for y: float in ys:
+				var spot := Rect2(x, y, size.x, size.y)
+				var far := absf(y - card.position.y) if x == beside else bounds.size.y + absf(spot.get_center().y - card.get_center().y)
+				if far < least and bounds.encloses(spot) and not taken.any(spot.intersects):
+					least = far
+					best = spot.position
+		return best
 
 
-# The gain a player compares first, with the stat it moves when the rules name it: "+15% damage", "30 damage", "3 hexes",
-# "+15 aim". "" when the effect has no such figure. An aside in brackets never leads.
-static func key_figure(effect: String) -> String:
-	var said := effect
-	while said.contains("(") and said.find(")", said.find("(")) > 0:
-		said = said.erase(said.find("("), said.find(")", said.find("(")) - said.find("(") + 1)
-	for row: Array in FIGURES:
-		var m := _match(row[0], said)
-		if m != null: return str(row[1]).format({"n": m.get_string("n"), "u": m.get_string("u")}).strip_edges()
-	return ""
+## The whole rule behind a short line, on the control's hover and for the keys.
+static func full_text(on: Control, words: String, k: float) -> void:
+	on.tooltip_text = tip_lines(words)
+	if words != "": for_keys(on, words, k)
 
 
-static func kind_of(effect: String) -> String:
-	for row: Array in KINDS:
-		if _match("(?i)" + row[1], effect.get_slice(" Epic:", 0)) != null: return row[0]
-	return "battery"
+## The whole rule in sight while the keys are on this control: see FullText.
+## by: the control that holds the rule, when it is not this one (a plain button holds no words but its own).
+static func for_keys(on: Control, words: String, k: float, by: Control = null) -> void:
+	on.accessibility_description = words
+	(on if by == null else by).add_child(FullText.new(on, words, k))
 
 
-## spec: name, effect, and optionally tag, tag_col, who, mark (a Control for the badge), key (the digit), figure, off and
-## tip (the flavour line, on the card's hover). A host that sets figure to "" lists cards with no figures: no rail is kept.
+## Words broken into lines for a tooltip, which does not wrap by itself.
+static func tip_lines(text: String, width := 64) -> String:
+	var out := PackedStringArray()
+	for paragraph in text.split("\n"):
+		var line := ""
+		for word in paragraph.split(" "):
+			if line != "" and line.length() + 1 + word.length() > width:
+				out.append(line)
+				line = word
+			else:
+				line = word if line == "" else line + " " + word
+		out.append(line)
+	return "\n".join(out)
+
+
+## A piece of salvage as reward_face.gd gives a protocol: {icon, on, figure, short, hover}.
+static func relic(C, id) -> Dictionary:
+	return {"icon": C.relicIcon(id), "on": "", "figure": C.relicFigure(id), "short": C.relicShort(id), "hover": C.relicDesc(id) + "\n" + C.relicFlavour(id)}
+
+
+## A reward's figure and short line as one sentence, where there is no card.
+static func line(face: Dictionary) -> String:
+	return "%s. %s" % [face["figure"], face["short"]]
+
+
+## The part of a make() spec that comes from a reward's face, in its core's or its kind's colour.
+static func dress(face: Dictionary, k: float, col: Color) -> Dictionary:
+	return {"mark": badge(face["icon"], k, col, "", face["on"]), "figure": face["figure"], "effect": face["short"], "role": "short", "tip": face["hover"]}
+
+
+## spec: name, effect, and optionally role (the effect's text role), tag, tag_col, who, mark (a Control for the badge), key
+## (the digit), figure ("" keeps no rail), extra (more rows), off and tip (the whole rule, see full_text()).
 static func make(k: float, spec: Dictionary) -> PanelContainer:
 	var off := bool(spec.get("off", false))
 	var b := ChoiceScript.new()
@@ -76,7 +194,7 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 	if not off: b.sb_selected = Dialog.pick_boxes(true, k, 16.0, 11.0)["normal"]
 	b.ring = GS.focus_ring(k)
 	b.set_meta("reward_card", true)
-	b.tooltip_text = str(spec.get("tip", ""))
+	full_text(b, str(spec.get("tip", "")), k)
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", T3.px(16, k))
@@ -105,7 +223,7 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 		head.add_child(tag)
 	var said := str(spec["effect"])
 	var effect: Control = Dialog.effect(said, k, T3.colour(&"text")) if Dialog.has_drawback(said) \
-		else Kit.role_label(said, "Modals", "detail", k, T3.colour(&"text"), GS.sheet_body())
+		else Kit.role_label(said, "Modals", str(spec.get("role", "detail")), k, T3.colour(&"text"), GS.sheet_body(), "detail")
 	effect.name = "RewardEffect"
 	effect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	words.add_child(effect)
@@ -115,24 +233,25 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		words.add_child(who)
 	for extra in spec.get("extra", []): words.add_child(extra)
-	var fig := str(spec["figure"]) if spec.has("figure") else key_figure(said)
+	var fig := str(spec.get("figure", ""))
 	var side := HBoxContainer.new()
 	side.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	side.add_theme_constant_override("separation", T3.px(14, k))
 	side.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	side.name = "RewardRail"
 	side.alignment = BoxContainer.ALIGNMENT_END
-	if fig != "" or not spec.has("figure"): side.custom_minimum_size.x = T3.px(RAIL, k)
 	row.add_child(side)
 	if fig != "":
-		var chip := Dialog.column(0, k)   # the figure over the stat it moves
+		side.custom_minimum_size.x = T3.px(RAIL, k)
+		var parts := fig.split(" ", true, 1)   # the number over the whole of its unit: "+1" over "fleet CP"
+		var chip := Dialog.column(0, k)
 		chip.name = "RewardStat"
 		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		side.add_child(chip)
-		var n := Kit.label(fig.get_slice(" ", 0), 22, k, T3.colour(&"disabled") if off else UiF2.TEXT_BRIGHT, GS.num_bold(), false)
+		var n := Kit.label(parts[0], 22, k, T3.colour(&"disabled") if off else UiF2.TEXT_BRIGHT, GS.num_bold(), false)
 		n.name = "RewardFigure"
 		chip.add_child(n)
-		if fig.contains(" "): chip.add_child(Kit.label(fig.get_slice(" ", 1), 17, k, T3.colour(&"disabled" if off else &"text_quiet"), GS.sheet_medium(), false))
+		if parts.size() > 1: chip.add_child(Kit.label(parts[1], 17, k, T3.colour(&"disabled" if off else &"text_quiet"), GS.sheet_medium(), false))
 		for l: Label in chip.get_children(): l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	if str(spec.get("key", "")) != "":
 		side.add_child(digit(str(spec["key"]), k))
@@ -147,29 +266,41 @@ static func digit(key: String, k: float) -> PanelContainer:
 	return cap
 
 
-## The badge at a card's left: a recessed plate with a mark (see mark()) or a core's own glyph.
-static func badge(kind: String, k: float, col := UiF2.TEXT_BRIGHT, glyph := "") -> PanelContainer:
+## The badge at a card's left: a recessed well with a reward's mark (see mark()), and in its corner the heavy small one
+## that says what the reward works on (on). A core's own letter (glyph) stands only in its dialog's head and on the card
+## that eats it.
+static func badge(kind: String, k: float, col := UiF2.TEXT_BRIGHT, glyph := "", on := "") -> PanelContainer:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	T3.recess(p, k)
-	var side := float(T3.px(42, k))
-	p.custom_minimum_size = Vector2(side, side)
-	for s in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]: p.get_theme_stylebox("panel").set_content_margin(s, 0.0)
+	p.custom_minimum_size = Vector2.ONE * T3.px(BADGE, k)
+	for s in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]: p.get_theme_stylebox("panel").set_content_margin(s, 0.0 if on == "" else float(T3.px(2, k)))
 	if glyph != "":
 		var l := Kit.label(glyph, 20, k, T3.text_safe(col), GS.semi(), false)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		p.add_child(l)
-	else:
-		p.add_child(mark(kind, k, T3.text_safe(col)))
+		return p
+	var hero := mark(kind, k, T3.text_safe(col))
+	hero.custom_minimum_size = Vector2.ONE * T3.px(HERO, k)
+	p.add_child(hero)
+	if on != "":
+		var corner := mark(on, k, T3.text_safe(col), true)
+		corner.name = "RewardCorner"
+		corner.custom_minimum_size = Vector2.ONE * T3.px(CORNER, k)
+		p.add_child(corner)
+		for way in ["size_flags_horizontal", "size_flags_vertical"]:
+			hero.set(way, Control.SIZE_SHRINK_BEGIN)
+			corner.set(way, Control.SIZE_SHRINK_END)
 	return p
 
 
-## One bare mark: the kit's own drawing for a crate, a perk or a refit, else the KEEL glyph of that name.
-static func mark(kind: String, k: float, col: Color) -> Control:
+## One bare mark: the kit's own drawing for a crate, a perk or a refit, else the KEEL glyph of that name. heavy: the thicker
+## cut that an 18 px mark needs.
+static func mark(kind: String, k: float, col: Color, heavy := false) -> Control:
 	if kind in ["salvage", "perk", "refit"]: return T3.reward_mark(kind, k, col)
 	var t := TextureRect.new()
-	t.texture = Icons.glyph(kind)
+	t.texture = Icons.glyph(kind, heavy)
 	t.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

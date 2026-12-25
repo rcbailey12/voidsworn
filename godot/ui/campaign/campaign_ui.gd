@@ -306,6 +306,7 @@ func _arg_of(list: Array, act: String) -> String:   # the arg of the first butto
 const PICK_ACTS := ["takeBoon", "takePerk", "takeRelic", "eatCore", "eventChoice", "repairStop"]
 const RewardPick = preload("res://ui/campaign/reward_pick.gd")
 const RewardCard = preload("res://ui/campaign/reward_card.gd")
+const RewardFace = preload("res://ui/campaign/reward_face.gd")
 var _pick: RewardPick = null
 var _pick_cards: Array = []      # [card, its name] in digit order, gathered while a dialog builds
 var _pick_kept := ["", null]     # the option selected before a rebuild of the same dialog (a resize must not lose it)
@@ -1942,15 +1943,7 @@ func tbtn(text: String, size: float, lh: float, cb: Callable, tip_t: String = ""
 	b.pressed.connect(cb); w.add_child(b); b.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); w.set_meta("button", b)
 	return w
 # words broken into lines for a tooltip (tooltips do not wrap by themselves)
-func _wrap_words(t: String, n: int = 64) -> String:
-	var out: Array = []
-	for para_t in t.split("\n"):
-		var line = ""
-		for w in para_t.split(" "):
-			if line != "" and line.length() + 1 + w.length() > n: out.append(line); line = w
-			else: line = w if line == "" else line + " " + w
-		out.append(line)
-	return "\n".join(PackedStringArray(out))
+func _wrap_words(t: String, n: int = 64) -> String: return RewardCard.tip_lines(t, n)
 # the danger of a fight as the column and the tip show it: four pips and the band's word (two channels, neither a colour)
 func danger_of(n) -> Dictionary:
 	if n == null or map3d == null or map3d.intel == null: return {}
@@ -4087,7 +4080,10 @@ func _modal(md: Dictionary) -> void:
 			var pick_choices := vbox(10); pick_choices.set_meta("keep", true); pick_choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			for j in range(d["relics"].size()):
 				var rl = d["relics"][j]
-				add(pick_choices, choice(C.relicName(rl), C.relicText(rl), "eventChoice", str(d["i"]) + ":" + str(j), acts))
+				var face := RewardCard.relic(C, rl)
+				var give := choice(C.relicName(rl), RewardCard.line(face), "eventChoice", str(d["i"]) + ":" + str(j), acts)
+				if give != null: RewardCard.full_text(give, face["hover"], k)
+				add(pick_choices, give)
 			v.add_child(pick_choices)
 			v.add_child(foot([abtn("Back", "eventBack", "", false, false, acts)]))
 		"event_result":
@@ -4141,7 +4137,6 @@ func _modal(md: Dictionary) -> void:
 			for i in range(offer.size()):
 				var o = offer[i]; var b = C.BOONS[o["id"]]; var r = int(C.z0(o.get("r"))); var R0 = C.RARITY[r]; var duo = b.get("duo")
 				var tag = ("Linked: " + " + ".join(PackedStringArray(duo.map(func(q): return str(C.PATRONS[q]["short"]))))) if C.jt(duo) else str(R0["n"])
-				var detail: String = C.BOON_D[o["id"]][r]
 				var fleet_line := _boon_fleet_line(o["id"], r)
 				# The eligibility line already gives names and a count for matching equipment.
 				if fleet_line.is_empty():
@@ -4158,8 +4153,8 @@ func _modal(md: Dictionary) -> void:
 						fleet_line = "Affects %d of %d ships: %s" % [gaining.size(), total, names]
 				elif not fleet_line.begins_with("Affects "):
 					tag += "  ·  0 eligible ships"
-				add(v, reward_card("takeBoon", i, acts, {"name": b["n"], "effect": detail, "who": fleet_line, "tag": tag,
-					"tag_col": BONE if C.jt(duo) else Color(R0["col"]), "mark": RewardCard.badge(RewardCard.kind_of(detail), k, pc)}))   # the core's letter stands once, in the head
+				add(v, reward_card("takeBoon", i, acts, RewardCard.dress(RewardFace.of(C, "boon", o["id"], r), k, pc).merged({"name": b["n"], "who": fleet_line,
+					"tag": tag, "tag_col": BONE if C.jt(duo) else Color(R0["col"])})))   # the core's letter stands once, in the head
 			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts)]))   # issue 4049 Package 2A: no Decline
 		"eatCore":
 			h2.call("The bio-fleet hungers.")
@@ -4175,8 +4170,7 @@ func _modal(md: Dictionary) -> void:
 		"relic":
 			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), quiet)
 			for r in d["opts"]:
-				add(v, reward_card("takeRelic", r, acts, {"name": C.relicName(r), "effect": C.relicDesc(r), "tip": str(C.or_(C.RELICS[r].get("fl"), "")),
-					"mark": RewardCard.badge(RewardCard.kind_of(C.relicDesc(r)), k, HULL)}))
+				add(v, reward_card("takeRelic", r, acts, RewardCard.dress(RewardCard.relic(C, r), k, HULL).merged({"name": C.relicName(r)})))
 			v.add_child(foot([]))
 		"promote":
 			var s = d["ship"]; h2.call("Promotion")
@@ -4260,8 +4254,8 @@ func _offer_commit(box: Control, v: VBoxContainer) -> void:
 	row.add_child(_pick.commit)
 
 func _perk_card(ship: Dictionary, perk: String, acts: Array) -> Control:
-	return reward_card("takePerk", str(ship["uid"]) + ":" + perk, acts, {"name": C.PERKS[perk]["n"], "effect": C.PERKS[perk]["d"],
-		"who": "%s on %s." % [ship["cap"]["full_name"], C.ship_with_article(str(ship["name"]))], "mark": RewardCard.badge(RewardCard.kind_of(C.PERKS[perk]["d"]), k, VERD)})
+	return reward_card("takePerk", str(ship["uid"]) + ":" + perk, acts, RewardCard.dress(RewardFace.of(C, "perk", perk), k, VERD).merged({"name": C.PERKS[perk]["n"],
+		"who": "%s on %s." % [ship["cap"]["full_name"], C.ship_with_article(str(ship["name"]))]}))
 
 func _report_killmail(record: Dictionary) -> void:
 	Killmail.open(modal_box, record, k, C.clsName, true)
