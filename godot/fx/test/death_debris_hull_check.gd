@@ -38,14 +38,13 @@ func check(ok: bool, label: String) -> void:
 		print("  FAIL ", label)
 
 
-# Each case: [ship row, VS_LAYER_SPLIT value ("" off), quality]. Low quality throws the kinematic chip instead.
+# Each case: [ship row, VS_LAYER_SPLIT value ("" is the set players get), quality]. Low quality throws the kinematic
+# chip instead.
 func plan() -> Array:
 	var cases := []
-	for mode in ["all", ""]:
-		for row in rows():
-			if mode == "" and not row[1] in ["sunward", "glasswrights", "hullbreakers"]: continue
-			cases.append([row, mode, "high"])
-	cases.append([rows()[0], "all", "low"])
+	for row in rows():
+		cases.append([row, "", "high"])
+	cases.append([rows()[0], "", "low"])
 	return cases
 
 
@@ -59,7 +58,7 @@ func _run() -> void:
 		OS.set_environment("VS_LAYER_SPLIT", case[1])
 		LAYERS.reset()
 		await _death(case[0], case[1], case[2])
-	OS.set_environment("VS_LAYER_SPLIT", "all")
+	OS.set_environment("VS_LAYER_SPLIT", "")
 	LAYERS.reset()
 	if fixture_stage(): await _kept_stage()
 	OS.set_environment("VS_LAYER_SPLIT", old)
@@ -179,7 +178,8 @@ func _death(row: Array, mode: String, quality: String) -> void:
 	fx.setup({"quality": quality, "camera": cam, "shake": 0.0, "seed": 3064})
 	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	var s = make_ship(fx, world, row)
-	var tag := "%s %s layers=%s %s" % [row[0], row[1], mode if mode != "" else "off", quality]
+	if mode == "": check(LAYERS.resolved() == LAYERS.DEFAULT, "the death runs on the layer set players get")
+	var tag := "%s %s layers=%s %s" % [row[0], row[1], mode if mode != "" else "shipped", quality]
 	if s == null:
 		check(false, tag + ": ship did not load")
 		world.free()
