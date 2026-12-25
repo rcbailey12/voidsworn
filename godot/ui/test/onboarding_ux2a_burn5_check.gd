@@ -8,7 +8,9 @@ extends SceneTree
 ##   4. The Chorus action names the graft it eats and asks first. Nothing is spent until the answer.
 ##   5. Enter, the number pad's Enter and Space each press the highlighted answer or Spend Renown, by real key events, never
 ##      the page's own Done or go button (RULEBOOK 9.3a).
-##   6. All of it fits four windows at three UI scales, and the fit test catches a clipped and an off-screen control.
+##   6. The graft question keeps the keyboard through a resize, a scale change and a redraw, and with nothing highlighted those
+##      keys go to Keep It, never out of the page. No engine ERROR line in the whole run (only "placeholder hull" is expected).
+##   7. All of it fits four windows at three UI scales, and the fit test catches a clipped and an off-screen control.
 ## Run: godot --headless --path godot --script res://ui/test/onboarding_ux2a_burn5_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -26,6 +28,16 @@ const NARROW := Vector2i(1024, 768)   # under 1200 wide: the debrief's compact p
 
 const CONFIRMS := [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]
 
+# The engine's own errors do not change the exit code, so the check counts them. Same one exception as check_godot_log.sh.
+class ErrorLog extends Logger:
+	var seen: Array[String] = []
+
+	func _log_error(function: String, _file: String, _line: int, code: String, rationale: String, _editor_notify: bool, error_type: int, _script_backtraces: Array) -> void:
+		var words := rationale if rationale != "" else code
+		if error_type != Logger.ERROR_TYPE_WARNING and not words.begins_with("placeholder hull: "): seen.append("%s: %s" % [function, words])
+
+
+var errors := ErrorLog.new()
 var C: Campaign
 var ui: CampaignUI
 var checks := 0
@@ -33,6 +45,7 @@ var fails := 0
 
 
 func _init() -> void:
+	OS.add_logger(errors)
 	Guard.arm(self, "onboarding_ux2a_burn5_check", 180.0)
 	_run.call_deferred()
 
@@ -93,11 +106,14 @@ func _run() -> void:
 	await _field_patch()
 	await _graft()
 	await _confirm_keys()
+	await _graft_redraws()
 	await _grid()
 	UiScale.set_player(1.0)
 	ui.queue_free()
 	await _frames()
 	StaticCaches.clear_all()
+	check(errors.seen.is_empty(), "%d engine errors, first: %s" % [errors.seen.size(), errors.seen.slice(0, 1)])
+	OS.remove_logger(errors)
 	print("onboarding_ux2a_burn5_check: %d checks, %d failed" % [checks, fails])
 	quit(1 if fails > 0 else 0)
 
@@ -376,7 +392,63 @@ func _confirm_keys() -> void:
 		check(C.page["kind"] == "admiral" and C.picked_faction == "sunward", tag + " on the go button plays again (%s)" % C.page["kind"])
 
 
-# ---------------------------------------------------------------- 6: the window and scale pairs
+# ---------------------------------------------------------------- 6: the question lives through a rebuilt page
+
+func _holds(meta: String, tag: String) -> void:
+	var b: Button = _with_meta(ui.fleet_manifest, meta) if is_instance_valid(ui.fleet_manifest) else null
+	check(b != null and b.has_focus(), "%s: %s keeps the keyboard (%s has it)" % [tag, meta, root.gui_get_focus_owner()])
+
+
+func _graft_redraws() -> void:
+	var grafts: Array = C.MODULES.keys().slice(0, 2)
+	var rebuilds := {
+		"resize": func() -> void: await _resize(SIZES[0], 1.0),
+		"scale": func() -> void: await _resize(SIZES[1], 1.3),
+		"redraws": func() -> void:
+			ui.render()
+			ui.render()
+			await _frames(),
+	}
+	for code: Key in CONFIRMS:
+		for how: String in rebuilds:
+			var tag := "%s after %s" % [OS.get_keycode_string(code), how]
+			await _resize(SIZES[1], 1.0)
+			var page := await _hold_page(grafts)
+			await _ask(page)
+			await rebuilds[how].call()
+			check(ui.fleet_manifest != page, tag + ": the page was built again")
+			_holds("keep_graft", tag)
+			await _tap(code)
+			check(C.page["kind"] == "fleet" and C.RUN["inventory"] == grafts and _with_meta(ui.fleet_manifest, "faction_action") != null,
+				tag + " on Keep It goes back to the action with nothing spent (%s)" % C.page["kind"])
+			await _resize(SIZES[1], 1.0)
+			page = await _hold_page(grafts)
+			await _ask(page)
+			await _tap(KEY_TAB)
+			await rebuilds[how].call()
+			_holds("spend_graft", tag)
+			await _tap(code)
+			check(C.RUN["inventory"] == [grafts[1]] and C.page["kind"] == "map", tag + " on Consume eats the named graft (hold %s)" % [C.RUN["inventory"]])
+		# Nothing highlighted: the first press goes to Keep It, the second answers.
+		var name := OS.get_keycode_string(code)
+		var open := await _hold_page(grafts)
+		await _ask(open)
+		root.gui_release_focus()
+		await _tap(code)
+		check(C.page["kind"] == "fleet" and C.RUN["inventory"] == grafts and open.state.has("spend_graft"), name + " with nothing highlighted leaves the question open (%s)" % C.page["kind"])
+		_holds("keep_graft", name + " with nothing highlighted")
+		await _tap(code)
+		check(C.page["kind"] == "fleet" and C.RUN["inventory"] == grafts and not open.state.has("spend_graft"), name + " again answers it")
+	await _resize(SIZES[1], 1.0)
+	var last := await _hold_page(grafts)
+	await _ask(last)
+	var kept := last.state   # Done frees the page
+	last.primary.pressed.emit()
+	await _frames()
+	check(C.page["kind"] == "map" and C.RUN["inventory"] == grafts and not kept.has("spend_graft"), "Done drops an open question")
+
+
+# ---------------------------------------------------------------- 7: the window and scale pairs
 
 # "" when the control is whole: on the screen, as big as its words need, and inside its scroll's width.
 func _fault(n: Control) -> String:

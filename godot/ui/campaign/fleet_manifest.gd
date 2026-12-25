@@ -515,18 +515,19 @@ func _confirm_graft(v: VBoxContainer, graft: String) -> void:
 	var graft_name: String = T3.title_case(C.modName(graft))
 	v.add_child(body("Consume %s from the hold?" % graft_name, 20, GS.TEXT, GS.sheet_medium()))
 	v.add_child(body(C.MODULES[graft]["d"]))
-	var keep := Button.new(); keep.text = "Keep It"; keep.set_meta("keep_graft", true)
+	var keep := Button.new(); keep.text = "Keep It"; keep.name = "KeepGraft"; keep.set_meta("keep_graft", true)
 	keep.pressed.connect(func(): mode("doctrine"))
-	var spend := Button.new(); spend.text = "Consume " + graft_name; spend.set_meta("spend_graft", graft)
+	var spend := Button.new(); spend.text = "Consume " + graft_name; spend.name = "SpendGraft"; spend.set_meta("spend_graft", graft)
 	spend.pressed.connect(func():
 		if _graft_spent() != graft: mode("doctrine"); return   # never a graft other than the one named
 		state["mode"] = ""; state.erase("spend_graft"); C.act("factionVerb", ""))
 	for b: Button in [keep, spend]:
 		style_link(b); b.alignment = HORIZONTAL_ALIGNMENT_LEFT; b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; v.add_child(b)
-	keep.grab_focus()
+	# A redraw builds the page before it is on screen. There campaign_ui gives the keyboard back to the button by its name.
+	if keep.is_inside_tree(): keep.grab_focus()
 
 func done() -> void:
-	state["held"] = {}; state["mode"] = ""; C.act("backShipyard" if back == "shipyard" else "backMap", "")
+	state["held"] = {}; state["mode"] = ""; state.erase("spend_graft"); C.act("backShipyard" if back == "shipyard" else "backMap", "")
 
 func handle_key(e: InputEventKey) -> bool:
 	if e.keycode == KEY_C: mode("doctrine"); return true
@@ -538,5 +539,9 @@ func handle_key(e: InputEventKey) -> bool:
 		return true
 	if KeyBindings.is_menu_confirm(e.keycode):
 		if RewardPick.enter_is_spoken_for(get_viewport()): return false   # Enter and Space press the highlighted button (9.3a)
+		if state.has("spend_graft"):   # an open question is answered, never walked out of
+			var keep := workspace.find_child("KeepGraft", true, false) as Button
+			if keep != null: keep.grab_focus()
+			return true
 		done(); return true
 	return false
