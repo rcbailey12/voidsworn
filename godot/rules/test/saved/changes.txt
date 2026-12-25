@@ -1,5 +1,5 @@
 Saved manifest before: 5c8f7df36a2781ea81b71699054c102b99f7f9395a437e8c74523409d5aafeb4
-Saved manifest after: 9a239027eeed6ad7e9b30456c2dd096fc0f318764b108d8c4383025dfa690c60
+Saved manifest after: 7ce09969fbfdb8fe1be6364cfef8be0d91282b64d228568d4ce10d440adfa087
 
 Issue 4572, Burn 5 Wave B3 compared with main e2328cc44c. 263 of 380 battles change, and 2 threat maps (s4, s23).
 Two replays split the causes. The new rules alone, on the old numbers, move 99 battles:
@@ -9,6 +9,14 @@ Two replays split the causes. The new rules alone, on the old numbers, move 99 b
 The slip limit after a hold-still shot and the player-side guard on the volley skills move no saved battle.
 The other 164, and the 2 threat maps, move from their first record on the new numbers: tuned hulls (glasswrights, zenith,
 Dominion), the heavy pulse laser, the Meridian boss scale, and enemy fleets rolled from the new budgets.
+18 of the 263 also start from a new seed, or in one case a new Command round, in scenarios.json. On the new numbers 16 of
+those fights no longer reached the moment their admiral skill acts, and the other 2 no longer showed its effect, so
+tree_effects_test.js failed. Each now plays the nearest seed tried where the skill shows. The skills did not change:
+  t_recordedangle, t_flawforever, t_ecl_onesuncopy, t_ecl_copiedbehind,
+  t_ecl_tenthousand, t_breathbite, t_tornback, t_hb_knifeback,
+  t_hb_retasked, t_heg_strikebook, t_heg_crossfire, t_heg_totalinterdiction (Command in round 2, not 3),
+  t_heg_sevenbreach, t_heg_oneorder, t_heg_standardcovers, t7b_ecl_formation_a,
+  t7b_ecl_archive, t7b_ecl_triage.
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
@@ -215,7 +223,7 @@ FAIL battle t_longfocus
 FAIL battle t_recordedangle
   turn 0, round 1, after tick player; unit x04 (player i_song)
   state.units[0].hp: 108 -> 120
-  later changed records: 54; total records: 55 -> 53
+  later changed records: 57; total records: 55 -> 58
 FAIL battle t_burnflaw
   turn 0, round 1, after tick player; unit x04 (player i_song)
   state.units[0].hp: 108 -> 120
@@ -227,7 +235,7 @@ FAIL battle t_longlight
 FAIL battle t_flawforever
   turn 0, round 1, after tick player; unit x04 (player i_song)
   state.units[0].hp: 108 -> 120
-  later changed records: 52; total records: 53 -> 46
+  later changed records: 59; total records: 53 -> 60
 FAIL battle t_twoimages
   turn 0, round 1, after tick player; unit x03 (player i_song)
   state.units[0].hp: 108 -> 120
@@ -339,11 +347,11 @@ FAIL battle t_ecl_noonrepeat
 FAIL battle t_ecl_onesuncopy
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
   state.units[0].hp: 145 -> 190
-  later changed records: 35; total records: 36 -> 35
+  later changed records: 38; total records: 36 -> 39
 FAIL battle t_ecl_copiedbehind
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
   state.units[0].hp: 145 -> 190
-  later changed records: 36; total records: 36 -> 37
+  later changed records: 56; total records: 36 -> 57
 FAIL battle t_ecl_unseenarchive
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
   state.units[0].hp: 145 -> 190
@@ -391,7 +399,7 @@ FAIL battle t_ecl_stillness
 FAIL battle t_ecl_tenthousand
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
   state.units[0].hp: 167 -> 218
-  later changed records: 164; total records: 159 -> 165
+  later changed records: 158; total records: 159 -> 156
 FAIL battle t_ecl_restoredfleet
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
   state.units[0].hp: 167 -> 218
@@ -425,9 +433,9 @@ FAIL battle t_frenzyfeeds
   state.units[3].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
   later changed records: 139; total records: 115 -> 140
 FAIL battle t_breathbite
-  turn 0, round 1, after tick player; unit x015 (enemy h_dominion)
-  state.units[7].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
-  later changed records: 135; total records: 105 -> 136
+  turn 0, round 1, after tick player; unit x08 (player b_razor)
+  state.units[0].name: "Node Ashk" -> "Mawling"
+  later changed records: 120; total records: 105 -> 121
 FAIL battle t_preyeverymouth
   turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
   state.units[3].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
@@ -441,9 +449,9 @@ FAIL battle t_refuseholes
   state.units[3].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
   later changed records: 63; total records: 62 -> 64
 FAIL battle t_tornback
-  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
-  state.units[3].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
-  later changed records: 82; total records: 56 -> 83
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].name: "Heathunger" -> "Shrieker"
+  later changed records: 66; total records: 56 -> 67
 FAIL battle t_throatspits
   turn 0, round 1, after tick player; unit x03 (enemy h_dominion)
   state.units[1].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
@@ -461,9 +469,9 @@ FAIL battle t_mouthdeep
   state.units[2].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
   later changed records: 30; total records: 29 -> 31
 FAIL battle t_hb_knifeback
-  turn 18, round 1, after fire x08; unit x08 (enemy h_picket)
-  state.units[4].activated: true -> false
-  later changed records: 19; total records: 38 -> 25
+  turn 0, round 1, after tick player; unit x04 (player c_reaver)
+  state.units[0].name: "Bent Crown" -> "No Quarter"
+  later changed records: 37; total records: 38 -> 31
 FAIL battle t_hb_darktorps
   turn 18, round 1, after death x04; unit x08 (enemy h_picket)
   state.units[4].sec.prow.broken: true -> <missing>
@@ -489,9 +497,9 @@ FAIL battle t_hb_cutfeeds
   state.units[3].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
   later changed records: 52; total records: 49 -> 53
 FAIL battle t_hb_retasked
-  turn 37, round 2, after fire x04; unit x04 (player c_reaver)
-  state.units[1].sec.prow.broken: true -> <missing>
-  later changed records: 116; total records: 154 -> 134
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].name: "Cold Trail" -> "Long Howl"
+  later changed records: 153; total records: 154 -> 138
 FAIL battle t_hb_screaming
   turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
   state.units[2].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
@@ -587,11 +595,11 @@ FAIL battle t_heg_filedtriplicate
 FAIL battle t_heg_strikebook
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[0].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
-  later changed records: 44; total records: 45 -> 27
+  later changed records: 44; total records: 45 -> 43
 FAIL battle t_heg_crossfire
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[0].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
-  later changed records: 39; total records: 40 -> 28
+  later changed records: 45; total records: 40 -> 46
 FAIL battle t_heg_filedbefore
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[0].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
@@ -599,11 +607,11 @@ FAIL battle t_heg_filedbefore
 FAIL battle t_heg_totalinterdiction
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[0].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
-  later changed records: 76; total records: 77 -> 74
+  later changed records: 76; total records: 77 -> 54
 FAIL battle t_heg_sevenbreach
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[0].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
-  later changed records: 48; total records: 46 -> 49
+  later changed records: 45; total records: 46 -> 46
 FAIL battle t_heg_permanentfile
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[0].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
@@ -611,7 +619,7 @@ FAIL battle t_heg_permanentfile
 FAIL battle t_heg_oneorder
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[0].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
-  later changed records: 42; total records: 43 -> 26
+  later changed records: 45; total records: 43 -> 46
 FAIL battle t_heg_cruisers
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[1].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
@@ -667,7 +675,7 @@ FAIL battle t_heg_filedarmor
 FAIL battle t_heg_standardcovers
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[0].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
-  later changed records: 64; total records: 65 -> 55
+  later changed records: 64; total records: 65 -> 60
 FAIL battle t_heg_flagshipstandard
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[0].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
@@ -735,7 +743,7 @@ FAIL battle t7a_facetlit
 FAIL battle t7b_ecl_formation_a
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
   state.units[0].hp: 145 -> 190
-  later changed records: 68; total records: 69 -> 59
+  later changed records: 87; total records: 69 -> 88
 FAIL battle t7b_ecl_formation_b
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
   state.units[0].hp: 145 -> 190
@@ -759,7 +767,7 @@ FAIL battle t7b_ecl_wall
 FAIL battle t7b_ecl_archive
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
   state.units[0].hp: 145 -> 190
-  later changed records: 91; total records: 56 -> 92
+  later changed records: 58; total records: 56 -> 59
 FAIL battle t7b_ecl_iterfire
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
   state.units[0].hp: 145 -> 190
@@ -771,7 +779,7 @@ FAIL battle r1423_totality_escort
 FAIL battle t7b_ecl_triage
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
   state.units[0].hp: 145 -> 190
-  later changed records: 105; total records: 106 -> 66
+  later changed records: 111; total records: 106 -> 112
 FAIL battle t7b_ch_teeth
   turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
   state.units[2].armor: 0.25 [d:3fd0000000000000] -> 0.3 [d:3fd3333333333333]
@@ -1068,4 +1076,4 @@ FAIL file threat_s4.json
   map.3.0,15: "406f07ae147ae148" -> "4070accccccccccd"
 FAIL file threat_s23.json
   map.1.-1,18: "406ebd70a3d70a3e" -> "406f9c28f5c28f5c"
-FAIL: saved Godot results; 380 battles checked, 263 changed, 2 other files changed, 265 failures; 33.192 s
+FAIL: saved Godot results; 380 battles checked, 263 changed, 2 other files changed, 265 failures; 33.371 s

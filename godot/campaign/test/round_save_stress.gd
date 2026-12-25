@@ -19,6 +19,7 @@ const API = preload("res://rules/battle_api.gd")
 const JSM = API.JSM
 const Campaign = preload("res://campaign/campaign.gd")
 const BOSS_FOOTPRINT_SEED := 60  # Sector I Sunward boss with a shipyard-bought Ascendant and a Reliquary wing.
+const BOSS_FOOTPRINT_ROLL := 5   # The dice that seed plays with: the wing and the Ascendant are adjacent in round 2 (issue 4572).
 const BOSS_FOOTPRINT_ROUND := 2  # Earliest round to reload once the wing and the Ascendant are adjacent.
 
 var api = null
@@ -70,7 +71,7 @@ func _init() -> void:
 # The save text a seed starts from: the run set up and saved at the fight's stop (as entering the stop saves it).
 func _start_text(s: int) -> Dictionary:
 	var C = _fresh()
-	C.rng.rnd_seed(s * 7919); C.META = C.defaultMeta()
+	C.rng.rnd_seed((BOSS_FOOTPRINT_ROLL if s == BOSS_FOOTPRINT_SEED else s) * 7919); C.META = C.defaultMeta()
 	var facs := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 	var fac: String = facs[s % facs.size()]
 	var adm = null

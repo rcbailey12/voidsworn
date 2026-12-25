@@ -165,7 +165,9 @@ Board's advice (R193). Set: Ryan (R64, R193). Ids: R64c, feel-02.
 quick, inside 7.1 (R189, R195). Set: Ryan (R55, R216).
 
 7.9 **Firing ends a non-Glasswright ship's movement for that activation: no move, turn in place or ram after it fires.**
-Glasswright ships keep their post-fire move budget, and a turn after firing spends it. Admiral tree skills that hand out
+Glasswright ships keep their post-fire move budget, and a turn after firing spends it. A shot that gets a damage bonus for
+holding still (Stationary Volley, Locked Fire Table) leaves at most 1 hex of it (Set: Board, Dec 25 2026, Refs #4572).
+Admiral tree skills that hand out
 movement after firing (Fleet Elsewhere, The Wall Moves) add to that same budget. A free turn granted by an admiral tree skill
 (Cut and Turn, Fleet Elsewhere, Trophy Standard) still turns a ship after firing; that skill is the exception it grants (Set:
 Ryan, Nov 22, R397). Why:

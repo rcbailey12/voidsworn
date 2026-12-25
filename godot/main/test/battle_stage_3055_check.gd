@@ -419,7 +419,7 @@ func _title_hull_lifetime(path: String) -> void:
 		manifest["ships"][code] = {"res": path, "src": "fixture"}
 	var before := Hull.kept_hull_counts()
 	var seen := {}
-	for visit in [[1, "planet"], [4, "open"], [4, "planet"]]:
+	for visit in [[1, "planet"], [6, "open"], [6, "planet"]]:   # seed 1 brings a carrier and its bombers, seed 6 a cruiser
 		var sc = preload("res://scenes/battle/battle.tscn").instantiate()
 		sc.showcase = true
 		sc.title_backdrop = true

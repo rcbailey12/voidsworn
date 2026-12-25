@@ -2030,7 +2030,7 @@
   "rounds": 6,
   "bot": "full",
   "note": "Tree fixture: Saro The Recorded Angle (vaelen:A:1:1) turns a ship before the volley",
-  "seed": 31206,
+  "seed": 31207,
   "admiral": "vaelen",
   "fleet": [
    "i_song",
@@ -2128,7 +2128,7 @@
   "rounds": 6,
   "bot": "full",
   "note": "Tree fixture: Saro The Flaw, Corrected Forever (vaelen:cap:1) keeps +15% lance damage on the volley target",
-  "seed": 31209,
+  "seed": 31208,
   "admiral": "vaelen",
   "fleet": [
    "i_song",
@@ -3673,7 +3673,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 37100,
+  "seed": 37101,
   "admiral": "sekhmar",
   "fleet": [
    "d_harvester",
@@ -3704,7 +3704,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31839,
+  "seed": 31841,
   "admiral": "anuket",
   "fleet": [
    "d_harvester",
@@ -4098,7 +4098,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31825,
+  "seed": 31822,
   "admiral": "khepra",
   "fleet": [
    "d_harvester",
@@ -4480,7 +4480,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 37295,
+  "seed": 37305,
   "admiral": "razormaw",
   "fleet": [
    "b_razor",
@@ -4727,7 +4727,7 @@
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 31716,
+  "seed": 31715,
   "admiral": "mending",
   "fleet": [
    "b_drone",
@@ -5320,7 +5320,7 @@
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 37105,
+  "seed": 37104,
   "admiral": "sable",
   "fleet": [
    "c_reaver",
@@ -5639,7 +5639,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33356,
+  "seed": 33354,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -6642,7 +6642,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33216,
+  "seed": 33214,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6677,7 +6677,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33215,
+  "seed": 33216,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6764,7 +6764,7 @@
   "enemies": [
    "h_boss"
   ],
-  "cmdRound": 3,
+  "cmdRound": 2,
   "treeChoices": {},
   "lineage": {
    "id": "vorn",
@@ -6785,7 +6785,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33220,
+  "seed": 33221,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6857,7 +6857,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33220,
+  "seed": 33221,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -7353,7 +7353,7 @@
    ],
    "capstone": null
   },
-  "note": "Hegemony Maren Filed in Armor: an un-fired ship takes 15 less hull"
+  "note": "Hegemony Maren Filed in Armor: an un-fired ship takes 15 percentage points less damage"
  },
  "t_heg_standardcovers": {
   "sector": 1,
@@ -7365,7 +7365,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33243,
+  "seed": 33244,
   "admiral": "maren",
   "fleet": [
    "h_dominion",
@@ -8242,7 +8242,7 @@
   ],
   "cmdRound": 2,
   "rounds": 4,
-  "seed": 38210,
+  "seed": 38215,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8443,7 +8443,7 @@
   ],
   "cmdRound": 3,
   "rounds": 5,
-  "seed": 37427,
+  "seed": 37441,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8539,7 +8539,7 @@
   ],
   "cmdRound": 3,
   "rounds": 5,
-  "seed": 38228,
+  "seed": 38230,
   "lineage": {
    "id": "nekhet",
    "picks": [
