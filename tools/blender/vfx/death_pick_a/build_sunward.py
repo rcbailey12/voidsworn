@@ -1,15 +1,15 @@
 """Sunward Crusade (voidsworn) Pick A death flipbook builder: death_sunward_core.
 
-Violent asymmetric solar-foundry reactor detonation under Cycles AgX:
-- High-res Mantaflow (res=192, noise_scale=2, sim_frames=32, vorticity=1.38) with asymmetric
-  off-axis reactor breach jets, staggered magazine-deck cook-off pockets, backlit charcoal soot
-  billows, continuous curl turbulence, off-center vortex shear, and gentle radial expansion so the
-  fireball expands boldly across the tile and shreds cleanly into wispy smoke through f15.
-- Thermal-graded blackbody fire under AgX (scorching 4500K white-gold pinpoint heart -> vivid
-  saturated molten forge-orange/amber flame tongues -> deep crimson flame licks) wrapped inside
-  sculpted cool-starlight backlit dark charcoal soot (ZERO washed pale-peach blob!).
-- 12 bold dark tumbling jagged scorched iron armor hull plates (ZERO radial spark lines, streak
-  needles, or baked starburst rays; dynamic weapon/hit-linked sparks are driven at runtime in Godot).
+Issue 4580 AAA upgrade (DEATH-SMOKE-LAYER-AUDIT): razor-sharp 3D procedural Noise + Voronoi Cycles
+volume sculpting matched to 4K ship hulls:
+- High-res Mantaflow (res=192, noise_scale=2, sim_frames=32, vorticity=1.38) as before, but the Cycles
+  volume is now sculpted by multi-octave 3D Noise + 3D Voronoi DISTANCE_TO_EDGE carving razor-sharp
+  billowing charcoal soot crevices and incandescent molten fissures at infinite procedural resolution
+  (volume_step_rate=0.25, volume_max_steps=1024). No more 192-voxel haze.
+- 4-stop lava-forge fire ramp under AgX: deep crimson ember -> vivid forge-orange -> blazing molten
+  solar gold-orange -> scorching solar-gold pinpoint heart (ZERO washed pale-peach plateau!).
+- 12 bold dark tumbling jagged scorched iron armor hull plates PLUS 34 compact tumbling molten slag
+  ember sparks (NEW, issue 4580) through corridor fans, each with its own cooling thermal curve.
 """
 from __future__ import annotations
 
@@ -449,40 +449,95 @@ def _enhance_agx_blackbody_and_locate_controls(mat, density_min: float, soot_den
 
 
 def _build_sunward_volume_and_lights(sc, dom):
-    init_min = SOOT_MIN_CURVE[0]
-    init_den = SOOT_DENSITY_CURVE[0]
-    mat, fire_node = common.build_blackbody_soot_material(
+    # Issue 4580: AAA 3D procedural Noise + Voronoi sculpted fire + carbon soot volume.
+    mat, fire_node, clean_den, den_boost, advect_val, _cookoff_unused = common.build_aaa_sculpted_fire_volume(
         dom,
-        "sunward_blackbody_soot",
-        soot_color=(0.068, 0.068, 0.082),
-        smoke_scatter_tint=(0.28, 0.33, 0.44),
-        soot_density=init_den,
-        density_min=init_min,
-        anisotropy=0.44,
-        temp_low=1280.0,
-        temp_high=4800.0,
-        temp_power=2.45,
-        fire_strength=FIRE_COOLING_CURVE[0],
-        flame_power=2.15,
-        heat_min=0.12,
-        heat_max=0.96,
-        temp_min=1.82,
-        temp_max=3.00,
-        temp_weight=0.24,
-        flame_density_boost=0.80,
-        flame_soot_carve=0.82,
+        "sunward_aaa_fire_soot",
+        soot_rim_color=(0.24, 0.28, 0.38),
+        soot_core_color=(0.032, 0.030, 0.038),
+        soot_density_init=SOOT_DENSITY_CURVE[0],
+        clean_den_min_init=SOOT_MIN_CURVE[0],
+        anisotropy=0.52,
+        fire_stops=(
+            (0.00, (0.36, 0.010, 0.001)),   # deep crimson ember
+            (0.44, (1.00, 0.12, 0.003)),    # vivid saturated forge-orange
+            (0.78, (1.00, 0.38, 0.012)),    # blazing molten solar gold-orange
+            (0.97, (1.00, 0.84, 0.36)),     # scorching solar-gold pinpoint heart
+        ),
+        fire_strength_init=FIRE_COOLING_CURVE[0],
+        fire_power=2.85,
+        core_loc=(-0.10, 0.08, 0.0),
+        core_falloff_in=0.14,
+        core_falloff_out=1.25,
+        core_falloff_hi=1.18,
+        core_falloff_lo=0.42,
         edge_start=1.38,
-        edge_end=1.66,
+        edge_end=1.68,
+        macro_scale=4.6,
+        micro_scale=14.5,
+        voronoi_scale=4.2,
     )
-    clean_den, den_boost = _enhance_agx_blackbody_and_locate_controls(mat, init_min, init_den, core_loc=(-0.10, 0.08, 0.0))
+    sc.cycles.volume_step_rate = 0.25
+    sc.cycles.volume_max_steps = 1024
 
-    key = common.add_area_light(sc, "sunward_key", (-3.2, 2.4, 4.6), energy=1650.0, size=2.8, color=(1.0, 0.90, 0.76))
-    rim = common.add_area_light(sc, "sunward_frost_rim", (3.5, -2.4, 2.0), energy=2300.0, size=2.6, color=(0.76, 0.90, 1.0))
-    fill = common.add_area_light(sc, "sunward_back_fill", (0.2, 3.0, 2.6), energy=460.0, size=3.6, color=(0.54, 0.66, 0.88))
-    core_pt = common.add_point_light(sc, "sunward_core_bounce", (-0.10, 0.08, 0.35), energy=340.0, radius=0.26, color=(1.0, 0.36, 0.04))
+    key = common.add_area_light(sc, "sunward_key", (-3.2, 2.4, 4.6), energy=1900.0, size=2.4, color=(1.0, 0.90, 0.78))
+    rim = common.add_area_light(sc, "sunward_frost_rim", (3.6, -2.5, 1.8), energy=2800.0, size=2.2, color=(0.72, 0.88, 1.0))
+    fill = common.add_area_light(sc, "sunward_back_fill", (0.2, 3.0, 2.6), energy=420.0, size=3.4, color=(0.48, 0.62, 0.88))
+    core_pt = common.add_point_light(sc, "sunward_core_bounce", (-0.10, 0.08, 0.30), energy=480.0, radius=0.20, color=(1.0, 0.30, 0.02))
     for lo in (key, rim, fill, core_pt):
         lo.visible_camera = False
-    return mat, fire_node, clean_den, den_boost, [key, rim, fill, core_pt], core_pt
+    return mat, fire_node, clean_den, den_boost, advect_val, [key, rim, fill, core_pt], core_pt
+
+
+def _build_slag_sparks(rnd: random.Random):
+    """34 compact irregular tumbling molten slag ember sparks (issue 4580, ported from AAA proof)."""
+    corridors = (0.36, 0.36, 1.25, 2.08, 3.26, 4.52, 5.48)
+    sparks = []
+    for i in range(34):
+        me = common.build_faceted_shard_mesh(
+            f"sun_slag_{i:02d}", rnd,
+            length=rnd.uniform(0.018, 0.036),
+            width=rnd.uniform(0.012, 0.022),
+            thickness=rnd.uniform(0.009, 0.017), asym=0.42,
+        )
+        ob = bpy.data.objects.new(f"sun_slag_{i:02d}", me)
+        bpy.context.scene.collection.objects.link(ob)
+        smat, col_s, gain_s, op_s = common.make_emissive_spark_material(
+            f"sun_slag_m_{i:02d}", (1.0, 0.42, 0.04), strength=14.0
+        )
+        ob.data.materials.append(smat)
+        ang = (corridors[i % len(corridors)] + rnd.gauss(0.0, 0.60)) if i < 24 else rnd.uniform(0.0, math.tau)
+        elev = rnd.uniform(0.06, 0.42)
+        ray = Vector((math.cos(ang) * math.cos(elev), math.sin(ang) * math.cos(elev), math.sin(elev)))
+        lat = Vector((-ray.y, ray.x, 0.0)).normalized()
+        sparks.append((
+            ob, col_s, gain_s, op_s, ray, lat,
+            rnd.choice((-1.0, 1.0)) * rnd.uniform(0.08, 0.34),
+            rnd.uniform(0.68, 1.48),
+            rnd.uniform(0.0, 0.28),
+            rnd.uniform(0.50, 0.98),
+        ))
+
+    def pose(t: float):
+        for idx, (ob, col_s, gain_s, op_s, ray, lat, bend, reach, delay, life) in enumerate(sparks):
+            age = (t - delay) / life
+            if age < 0.0 or age > 1.0:
+                ob.hide_render = True
+                continue
+            ob.hide_render = False
+            drag = (1.0 - math.exp(-2.2 * age)) / (1.0 - math.exp(-2.2))
+            pos = reach * (ray * drag + lat * (bend * drag * drag))
+            pos.z += 0.28
+            vel = ray * math.exp(-2.2 * age) + lat * (2.0 * bend * drag * math.exp(-2.2 * age))
+            ob.location = pos
+            ob.rotation_euler = (0.1 * math.sin(idx), 0.1 * math.cos(idx), math.atan2(vel.y, vel.x))
+            cool = max(0.0, 1.0 - age)
+            ob.scale = (0.45 + 0.75 * cool, 0.45 + 0.40 * cool, 0.45 + 0.40 * cool)
+            col_s.default_value = (1.0, 0.16 + 0.68 * (cool ** 0.8), 0.01 + 0.35 * (cool ** 1.4), 1.0)
+            gain_s.default_value = 6.0 + 26.0 * (cool ** 1.1)
+            op_s.default_value = min(1.0, age * 18.0) * (cool ** 0.55)
+
+    return [s[0] for s in sparks], pose
 
 
 def build_scene_for_inspection(res: int = 192, noise_scale: int = 2, cache_dir: pathlib.Path | None = None):
@@ -508,8 +563,9 @@ def build_scene_for_inspection(res: int = 192, noise_scale: int = 2, cache_dir: 
     turb = common.add_turbulence_field("sunward_turb", (-0.12, 0.08, 0.0), strength=4.3, size=0.42, flow=0.45, noise=0.65)
     vort = common.add_vortex_field("sunward_vortex", (0.26, -0.20, 0.0), strength=2.5, inflow=0.0)
     push = _add_radial_expansion_field("sunward_expand", (-0.06, 0.04, 0.0), strength=1.45)
-    mat, fire_node, clean_den, den_boost, lights, core_pt = _build_sunward_volume_and_lights(sc, dom)
+    mat, fire_node, clean_den, den_boost, advect_val, lights, core_pt = _build_sunward_volume_and_lights(sc, dom)
     armor_chunks, pose_armor = _build_armor_debris(random.Random(SEED + 77))
+    slag_sparks, pose_sparks = _build_slag_sparks(random.Random(SEED + 211))
     return dict(
         scene=sc,
         domain=dom,
@@ -520,11 +576,14 @@ def build_scene_for_inspection(res: int = 192, noise_scale: int = 2, cache_dir: 
         fire_node=fire_node,
         soot_min_node=clean_den,
         soot_density_node=den_boost,
+        advect_node=advect_val,
         lights=lights,
         core_light=core_pt,
         embers=armor_chunks,
         armor_chunks=armor_chunks,
+        sparks=slag_sparks,
         pose_embers=pose_armor,
+        pose_sparks=pose_sparks,
     )
 
 
@@ -599,10 +658,12 @@ def run(
         denoise=spec["use_denoising"],
         max_bounces=8,
         volume_bounces=2,
+        volume_step_rate=0.25,
         seed=SEED,
     )
-    _, fire_node, clean_den, den_boost, _, core_pt = _build_sunward_volume_and_lights(sc, dom)
+    _, fire_node, clean_den, den_boost, advect_val, _, core_pt = _build_sunward_volume_and_lights(sc, dom)
     _, pose_armor = _build_armor_debris(random.Random(SEED + 77))
+    _, pose_sparks = _build_slag_sparks(random.Random(SEED + 211))
 
     sample_frames = spec["sample_frames"]
     indices = frame_indices if frame_indices is not None else list(range(len(sample_frames)))
@@ -613,8 +674,10 @@ def run(
         fire_node.outputs[0].default_value = FIRE_COOLING_CURVE[i]
         clean_den.inputs["From Min"].default_value = SOOT_MIN_CURVE[i]
         den_boost.inputs[1].default_value = SOOT_DENSITY_CURVE[i]
+        advect_val.outputs[0].default_value = i * 0.055
         core_pt.data.energy = CORE_LIGHT_CURVE[i]
         pose_armor(i / 15.0)
+        pose_sparks(i / 15.0)
         sc.render.filepath = str(folder / f"lit_{i:02d}.png")
         bpy.ops.render.render(write_still=True)
     render_seconds = time.monotonic() - rt0

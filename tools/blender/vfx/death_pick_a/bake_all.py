@@ -26,6 +26,7 @@ for p in (str(HERE), str(VFX_DIR)):
         sys.path.insert(0, p)
 
 import build_chorus
+import build_damage_vent
 import build_eclipse
 import build_glasswright
 import build_hullbreaker
@@ -50,6 +51,11 @@ def dispatch_asset(asset_key: str, out_dir: pathlib.Path, *, phase: str, tile: i
         return build_chorus.run(asset_key, out_dir, phase=phase, tile=tile, samples=eff_samples, resolution=resolution, cpu=cpu)
     if asset_key == "death_meridian_arc_blast":
         return build_meridian.run(out_dir, phase=phase, tile=tile, samples=eff_samples, resolution=resolution, cpu=cpu)
+    if asset_key == "damage_vent":
+        # Issue 4580 standalone 4K vent plume. tile defaults to 1024 per-cell (bake_all passes
+        # the shared --tile; callers producing the 4K atlas pass --tile 1024).
+        vent_tile = tile if tile > 0 else 1024
+        return build_damage_vent.run(out_dir, phase=phase, tile=vent_tile, samples=eff_samples, resolution=resolution, cpu=cpu)
     raise ValueError(f"No builder registered for {asset_key}")
 
 

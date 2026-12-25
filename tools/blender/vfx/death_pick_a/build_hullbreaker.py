@@ -1,15 +1,15 @@
 """Ashfall Hullbreakers (corsair) Pick A death flipbook builder: death_hullbreaker_core.
 
-Brutal asymmetric diesel-soot and thermite munition cook-off under Cycles AgX:
-- High-res Mantaflow (res=192, noise_scale=2, sim_frames=32, vorticity=1.45) completely breaking
-  4-way X symmetry with a lopsided port-side ammo-bay blowout wedge, heavy rolling oily diesel
-  soot billows, and a violent delayed secondary munition cook-off bursting off-center around sim
-  frames 7-11 (visual f05..f08).
-- Thermal-graded thermite pockets under AgX (searing yellow-gold detonation cores -> vivid
-  saturated molten rust-orange/crimson pockets) cutting sharply through warm-rust rim-lit
-  pitch-black oily diesel soot that shreds and dissipates cleanly through f15.
-- 12 bold dark tumbling jagged rusted iron/slag hull plates (ZERO radial spark lines, streak
-  needles, or baked starburst rays; dynamic weapon/hit-linked sparks are driven at runtime in Godot).
+Issue 4580 AAA upgrade (DEATH-SMOKE-LAYER-AUDIT): razor-sharp 3D procedural Noise + Voronoi Cycles
+volume sculpting matched to 4K ship hulls, plus the brutal dual-bunker cook-off that defines a Hullbreaker death:
+- High-res Mantaflow (res=192, noise_scale=2, sim_frames=32, vorticity=1.45) with primary port-side ammo
+  bay plus secondary cook-off bunker (driven per-frame by cookoff_node around visual f05..f08) now carved
+  by multi-octave 3D Noise + 3D Voronoi DISTANCE_TO_EDGE at infinite procedural resolution
+  (volume_step_rate=0.25, volume_max_steps=1024). No more 192-voxel haze.
+- Hotter 4-stop thermite fire ramp under AgX: deep rust-ember -> vivid molten orange -> blazing thermite
+  gold -> searing yellow-gold detonation heart. Darker, oilier diesel-soot billows wrap the core
+  (darker rim + deeper charcoal interior vs Sunward) so the fire reads hotter against black.
+- 12 bold dark tumbling jagged rusted iron/slag hull plates (UNCHANGED, dynamic sparks stay runtime).
 """
 from __future__ import annotations
 
@@ -375,153 +375,53 @@ def _build_slag_debris(rnd: random.Random):
     return [c[0] for c in chunks], pose
 
 
-def _enhance_thermite_blackbody_and_locate_controls(mat, density_min: float, soot_density: float):
-    """Locate soot controls and wire dual-bunker thermal grading + AgX saturation boost for Hullbreaker thermite."""
-    nt = mat.node_tree
-    clean_den = None
-    den_boost = None
-    bb = None
-    vol = None
-    temp_curve = None
-    heat_pow = None
-
-    for n in nt.nodes:
-        if n.bl_idname == "ShaderNodeMapRange" and n.interpolation_type == "SMOOTHSTEP":
-            if abs(n.inputs["From Min"].default_value - density_min) < 1e-4 and abs(n.inputs["From Max"].default_value - 1.0) < 1e-4:
-                clean_den = n
-        elif n.bl_idname == "ShaderNodeMath" and n.operation == "MULTIPLY":
-            if abs(n.inputs[1].default_value - soot_density) < 1e-4:
-                den_boost = n
-        elif n.bl_idname == "ShaderNodeBlackbody":
-            bb = n
-        elif n.bl_idname == "ShaderNodeVolumePrincipled":
-            vol = n
-
-    if bb is not None and bb.inputs["Temperature"].links:
-        temp_map = bb.inputs["Temperature"].links[0].from_node
-        if temp_map.inputs["Value"].links:
-            temp_curve = temp_map.inputs["Value"].links[0].from_node
-    if vol is not None and vol.inputs["Emission Strength"].links:
-        em_mul = vol.inputs["Emission Strength"].links[0].from_node
-        if em_mul.inputs[0].links:
-            heat_pow = em_mul.inputs[0].links[0].from_node
-
-    if any(x is None for x in (clean_den, den_boost, bb, vol, temp_curve, heat_pow)):
-        raise RuntimeError(f"Failed to locate shader controls in {mat.name}")
-
-    # 1. Boost blackbody chroma cleanly to counter AgX highlight desaturation -> vivid molten thermite orange!
-    hsv = nt.nodes.new("ShaderNodeHueSaturation")
-    hsv.inputs["Hue"].default_value = 0.499
-    hsv.inputs["Saturation"].default_value = 1.28
-    hsv.inputs["Value"].default_value = 1.0
-    for lk in list(vol.inputs["Emission Color"].links):
-        nt.links.remove(lk)
-    nt.links.new(bb.outputs["Color"], hsv.inputs["Color"])
-    nt.links.new(hsv.outputs["Color"], vol.inputs["Emission Color"])
-
-    # 2. Dual-bunker thermal grading: primary ENE ammo bay + delayed SW cook-off bunker (driven by cookoff_node).
-    #    Combines directly with Mantaflow wavelet turbulence for fast rendering and sharp fiery contrast.
-    geo = nt.nodes.new("ShaderNodeNewGeometry")
-
-    def _core_falloff(loc, r_in, r_out, floor_val):
-        df = nt.nodes.new("ShaderNodeVectorMath")
-        df.operation = "SUBTRACT"
-        df.inputs[1].default_value = loc
-        nt.links.new(geo.outputs["Position"], df.inputs[0])
-        ln = nt.nodes.new("ShaderNodeVectorMath")
-        ln.operation = "LENGTH"
-        nt.links.new(df.outputs["Vector"], ln.inputs[0])
-        mp = nt.nodes.new("ShaderNodeMapRange")
-        mp.interpolation_type = "SMOOTHSTEP"
-        mp.clamp = True
-        mp.inputs["From Min"].default_value = r_in
-        mp.inputs["From Max"].default_value = r_out
-        mp.inputs["To Min"].default_value = 1.0
-        mp.inputs["To Max"].default_value = floor_val
-        nt.links.new(ln.outputs["Value"], mp.inputs["Value"])
-        return mp.outputs["Result"]
-
-    core_a = _core_falloff((0.20, 0.12, 0.02), 0.24, 1.22, 0.60)
-    core_b_raw = _core_falloff((-0.34, -0.24, 0.06), 0.24, 1.15, 0.0)
-
-    cookoff_node = nt.nodes.new("ShaderNodeValue")
-    cookoff_node.name = "CookoffHeatWeight"
-    cookoff_node.outputs[0].default_value = COOKOFF_HEAT_CURVE[0]
-
-    core_b = nt.nodes.new("ShaderNodeMath")
-    core_b.operation = "MULTIPLY"
-    nt.links.new(core_b_raw, core_b.inputs[0])
-    nt.links.new(cookoff_node.outputs[0], core_b.inputs[1])
-
-    core_max = nt.nodes.new("ShaderNodeMath")
-    core_max.operation = "MAXIMUM"
-    nt.links.new(core_a, core_max.inputs[0])
-    nt.links.new(core_b.outputs["Value"], core_max.inputs[1])
-
-    hot_sock = temp_curve.inputs[0].links[0].from_socket
-    temp_grade = nt.nodes.new("ShaderNodeMath")
-    temp_grade.operation = "MULTIPLY"
-    nt.links.new(hot_sock, temp_grade.inputs[0])
-    nt.links.new(core_max.outputs["Value"], temp_grade.inputs[1])
-    for lk in list(temp_curve.inputs[0].links):
-        nt.links.remove(lk)
-    nt.links.new(temp_grade.outputs["Value"], temp_curve.inputs[0])
-
-    # Keep emission scorching at both bunker cores while outer thermite pockets blaze rich molten orange.
-    em_remap = nt.nodes.new("ShaderNodeMapRange")
-    em_remap.clamp = True
-    em_remap.inputs["From Min"].default_value = 0.60
-    em_remap.inputs["From Max"].default_value = 1.0
-    em_remap.inputs["To Min"].default_value = 0.74
-    em_remap.inputs["To Max"].default_value = 1.0
-    nt.links.new(core_max.outputs["Value"], em_remap.inputs["Value"])
-
-    em_grade = nt.nodes.new("ShaderNodeMath")
-    em_grade.operation = "MULTIPLY"
-    nt.links.new(hot_sock, em_grade.inputs[0])
-    nt.links.new(em_remap.outputs["Result"], em_grade.inputs[1])
-    for lk in list(heat_pow.inputs[0].links):
-        nt.links.remove(lk)
-    nt.links.new(em_grade.outputs["Value"], heat_pow.inputs[0])
-
-    return clean_den, den_boost, cookoff_node
-
-
 def _build_hullbreaker_volume_and_lights(sc, dom):
-    init_min = SOOT_MIN_CURVE[0]
-    init_den = SOOT_DENSITY_CURVE[0]
-    mat, fire_node = common.build_blackbody_soot_material(
+    # Issue 4580: AAA 3D procedural Noise + Voronoi with a secondary cook-off bunker.
+    # Palette: oilier/darker diesel soot (rim 0.20 cool blue-grey, core 0.019 near-black) + hotter
+    # rust-to-yellow-gold thermite stops so the fire reads hotter against the darker backlit soot.
+    mat, fire_node, clean_den, den_boost, advect_val, cookoff_node = common.build_aaa_sculpted_fire_volume(
         dom,
-        "hullbreaker_thermite_soot",
-        soot_color=(0.036, 0.032, 0.033),
-        smoke_scatter_tint=(0.22, 0.145, 0.125),
-        soot_density=init_den,
-        density_min=init_min,
-        anisotropy=0.38,
-        temp_low=1180.0,
-        temp_high=4500.0,
-        temp_power=2.55,
-        fire_strength=FIRE_COOLING_CURVE[0],
-        flame_power=2.15,
-        heat_min=0.12,
-        heat_max=0.96,
-        temp_min=1.80,
-        temp_max=3.00,
-        temp_weight=0.24,
-        flame_density_boost=0.82,
-        flame_soot_carve=0.80,
+        "hullbreaker_aaa_thermite_diesel",
+        soot_rim_color=(0.20, 0.145, 0.125),
+        soot_core_color=(0.019, 0.018, 0.021),
+        soot_density_init=SOOT_DENSITY_CURVE[0],
+        clean_den_min_init=SOOT_MIN_CURVE[0],
+        anisotropy=0.44,
+        fire_stops=(
+            (0.00, (0.42, 0.015, 0.002)),   # deep rust-ember
+            (0.42, (1.00, 0.14, 0.004)),    # vivid molten rust-orange
+            (0.76, (1.00, 0.44, 0.018)),    # blazing thermite gold
+            (0.97, (1.00, 0.90, 0.42)),     # searing yellow-gold detonation heart
+        ),
+        fire_strength_init=FIRE_COOLING_CURVE[0],
+        fire_power=2.95,
+        core_loc=(0.20, 0.12, 0.02),
+        core_falloff_in=0.16,
+        core_falloff_out=1.20,
+        core_falloff_hi=1.22,
+        core_falloff_lo=0.38,
+        secondary_core_loc=(-0.34, -0.24, 0.06),
+        secondary_core_falloff_in=0.24,
+        secondary_core_falloff_out=1.15,
+        secondary_core_cookoff_init=COOKOFF_HEAT_CURVE[0],
         edge_start=1.38,
         edge_end=1.66,
+        macro_scale=4.4,
+        micro_scale=15.5,
+        voronoi_scale=5.0,
+        soot_carve_lo=0.10,
+        soot_carve_hi=0.98,
     )
-    clean_den, den_boost, cookoff_node = _enhance_thermite_blackbody_and_locate_controls(mat, init_min, init_den)
+    sc.cycles.volume_step_rate = 0.25
+    sc.cycles.volume_max_steps = 1024
 
-    key = common.add_area_light(sc, "hullbreaker_key", (-3.0, 2.2, 4.4), energy=1550.0, size=2.8, color=(0.95, 0.88, 0.80))
-    rim = common.add_area_light(sc, "hullbreaker_rust_rim", (3.2, -2.6, 2.0), energy=2200.0, size=2.6, color=(1.0, 0.44, 0.16))
-    fill = common.add_area_light(sc, "hullbreaker_back_fill", (-0.4, 3.0, 2.4), energy=420.0, size=3.6, color=(0.38, 0.44, 0.56))
-    core_pt = common.add_point_light(sc, "hullbreaker_core_bounce", (0.12, 0.06, 0.35), energy=320.0, radius=0.26, color=(1.0, 0.34, 0.04))
+    key = common.add_area_light(sc, "hullbreaker_key", (-3.0, 2.2, 4.4), energy=1800.0, size=2.4, color=(0.95, 0.88, 0.78))
+    rim = common.add_area_light(sc, "hullbreaker_rust_rim", (3.3, -2.6, 1.8), energy=2700.0, size=2.2, color=(1.0, 0.40, 0.14))
+    fill = common.add_area_light(sc, "hullbreaker_back_fill", (-0.4, 3.0, 2.4), energy=380.0, size=3.4, color=(0.34, 0.40, 0.54))
+    core_pt = common.add_point_light(sc, "hullbreaker_core_bounce", (0.12, 0.06, 0.30), energy=440.0, radius=0.20, color=(1.0, 0.30, 0.02))
     for lo in (key, rim, fill, core_pt):
         lo.visible_camera = False
-    return mat, fire_node, clean_den, den_boost, cookoff_node, [key, rim, fill, core_pt], core_pt
+    return mat, fire_node, clean_den, den_boost, advect_val, cookoff_node, [key, rim, fill, core_pt], core_pt
 
 
 def build_scene_for_inspection(res: int = 192, noise_scale: int = 2, cache_dir: pathlib.Path | None = None):
@@ -546,7 +446,7 @@ def build_scene_for_inspection(res: int = 192, noise_scale: int = 2, cache_dir: 
     turb = common.add_turbulence_field("hullbreaker_turb", (0.10, -0.06, 0.0), strength=4.5, size=0.40, flow=0.48, noise=0.68)
     vort = common.add_vortex_field("hullbreaker_vortex", (-0.28, 0.24, 0.0), strength=2.7, inflow=0.0)
     push = _add_radial_expansion_field("hullbreaker_expand", (0.06, -0.04, 0.0), strength=1.35)
-    mat, fire_node, clean_den, den_boost, cookoff_node, lights, core_pt = _build_hullbreaker_volume_and_lights(sc, dom)
+    mat, fire_node, clean_den, den_boost, advect_val, cookoff_node, lights, core_pt = _build_hullbreaker_volume_and_lights(sc, dom)
     slag_chunks, pose_slag = _build_slag_debris(random.Random(SEED + 99))
     return dict(
         scene=sc,
@@ -558,6 +458,7 @@ def build_scene_for_inspection(res: int = 192, noise_scale: int = 2, cache_dir: 
         fire_node=fire_node,
         soot_min_node=clean_den,
         soot_density_node=den_boost,
+        advect_node=advect_val,
         cookoff_node=cookoff_node,
         lights=lights,
         core_light=core_pt,
@@ -638,9 +539,10 @@ def run(
         denoise=spec["use_denoising"],
         max_bounces=8,
         volume_bounces=2,
+        volume_step_rate=0.25,
         seed=SEED,
     )
-    _, fire_node, clean_den, den_boost, cookoff_node, _, core_pt = _build_hullbreaker_volume_and_lights(sc, dom)
+    _, fire_node, clean_den, den_boost, advect_val, cookoff_node, _, core_pt = _build_hullbreaker_volume_and_lights(sc, dom)
     _, pose_slag = _build_slag_debris(random.Random(SEED + 99))
 
     sample_frames = spec["sample_frames"]
@@ -653,6 +555,7 @@ def run(
         clean_den.inputs["From Min"].default_value = SOOT_MIN_CURVE[i]
         den_boost.inputs[1].default_value = SOOT_DENSITY_CURVE[i]
         cookoff_node.outputs[0].default_value = COOKOFF_HEAT_CURVE[i]
+        advect_val.outputs[0].default_value = i * 0.055
         core_pt.data.energy = CORE_LIGHT_CURVE[i]
         if 5 <= i <= 8:
             core_pt.location = (-0.26, -0.18, 0.35)

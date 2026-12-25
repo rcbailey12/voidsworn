@@ -117,7 +117,7 @@ def setup_cycles(
     sc.cycles.volume_bounces = volume_bounces
     sc.cycles.transparent_max_bounces = transparent_max_bounces
     sc.cycles.volume_step_rate = volume_step_rate
-    sc.cycles.volume_max_steps = 512
+    sc.cycles.volume_max_steps = 1024 if volume_step_rate <= 0.26 else 512
     sc.cycles.sample_clamp_direct = 0.0
     sc.cycles.sample_clamp_indirect = float(sample_clamp_indirect)
 
@@ -740,3 +740,630 @@ def purge_unused_data():
         for item in list(bucket):
             if item.users == 0:
                 bucket.remove(item)
+
+
+def build_aaa_sculpted_fire_volume(
+    dom,
+    name: str,
+    *,
+    soot_rim_color=(0.24, 0.28, 0.38),
+    soot_core_color=(0.032, 0.030, 0.038),
+    soot_density_init: float = 7.8,
+    clean_den_min_init: float = 0.072,
+    anisotropy: float = 0.52,
+    fire_stops=(
+        (0.00, (0.36, 0.010, 0.001)),
+        (0.44, (1.00, 0.12, 0.003)),
+        (0.78, (1.00, 0.38, 0.012)),
+        (0.97, (1.00, 0.84, 0.36)),
+    ),
+    fire_strength_init: float = 18.0,
+    fire_power: float = 2.85,
+    core_loc=(-0.10, 0.08, 0.0),
+    core_falloff_in: float = 0.14,
+    core_falloff_out: float = 1.25,
+    core_falloff_hi: float = 1.18,
+    core_falloff_lo: float = 0.42,
+    secondary_core_loc=None,
+    secondary_core_falloff_in: float = 0.24,
+    secondary_core_falloff_out: float = 1.15,
+    secondary_core_cookoff_init: float = 0.0,
+    edge_start: float = 1.38,
+    edge_end: float = 1.68,
+    macro_scale: float = 4.6,
+    macro_detail: float = 10.0,
+    macro_rough: float = 0.68,
+    micro_scale: float = 14.5,
+    micro_detail: float = 8.0,
+    voronoi_scale: float = 4.2,
+    voronoi_rand: float = 0.92,
+    soot_carve_lo: float = 0.12,
+    soot_carve_hi: float = 1.0,
+    flame_density_boost: float = 1.15,
+):
+    """AAA 3D procedural Noise + Voronoi sculpted Mantaflow volume (ported from bake_aaa_proof.py).
+
+    Carves razor-sharp billowing dark carbon soot crevices and incandescent molten fissures at infinite
+    procedural resolution so the 1024 px per-cell death_vfx bake matches the crispness of 4K ship hulls.
+    Driven per-frame through five output sockets:
+      - fire_node.outputs[0]      -> FireCoolingScale (per-frame flame brightness curve)
+      - clean_den.inputs["From Min"] -> per-frame soot erosion threshold curve
+      - den_boost.inputs[1]       -> per-frame soot density scalar curve
+      - advect_val.outputs[0]     -> frame-advected 3D position scale (smooth procedural evolution)
+      - cookoff_node.outputs[0]   -> optional secondary bunker weight (0.0 = off, 1.0 = full blast)
+    When secondary_core_loc is set a Hullbreaker-style delayed cook-off bunker is added; otherwise
+    cookoff_node is a decorative Value node returned for a uniform tuple shape (safe to ignore).
+    Returns (material, fire_node, clean_den, den_boost, advect_val, cookoff_node).
+    """
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    vol = nt.nodes.new("ShaderNodeVolumePrincipled")
+
+    att_den = nt.nodes.new("ShaderNodeAttribute")
+    att_den.attribute_name = "density"
+    att_fl = nt.nodes.new("ShaderNodeAttribute")
+    att_fl.attribute_name = "flame"
+    att_temp = nt.nodes.new("ShaderNodeAttribute")
+    att_temp.attribute_name = "temperature"
+
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+
+    # Frame-advected 3D radial scale so procedural micro-billows evolve smoothly across the 16 frames.
+    advect_val = nt.nodes.new("ShaderNodeValue")
+    advect_val.name = "AdvectScale"
+    advect_val.outputs[0].default_value = 1.0
+
+    pos_adv = nt.nodes.new("ShaderNodeVectorMath")
+    pos_adv.operation = "SCALE"
+    nt.links.new(geo.outputs["Position"], pos_adv.inputs[0])
+    nt.links.new(advect_val.outputs[0], pos_adv.inputs["Scale"])
+
+    # 1. Macro cauliflower billowing noise (deep soot pockets, sharp turbulent ridges).
+    n_macro = nt.nodes.new("ShaderNodeTexNoise")
+    n_macro.noise_dimensions = "3D"
+    n_macro.inputs["Scale"].default_value = float(macro_scale)
+    n_macro.inputs["Detail"].default_value = float(macro_detail)
+    n_macro.inputs["Roughness"].default_value = float(macro_rough)
+    n_macro.inputs["Distortion"].default_value = 0.55
+    nt.links.new(pos_adv.outputs["Vector"], n_macro.inputs["Vector"])
+
+    # 2. High-frequency wispy soot micro-detail (matches 4K ship hull sharpness).
+    n_micro = nt.nodes.new("ShaderNodeTexNoise")
+    n_micro.noise_dimensions = "3D"
+    n_micro.inputs["Scale"].default_value = float(micro_scale)
+    n_micro.inputs["Detail"].default_value = float(micro_detail)
+    n_micro.inputs["Roughness"].default_value = 0.70
+    n_micro.inputs["Distortion"].default_value = 0.35
+    nt.links.new(pos_adv.outputs["Vector"], n_micro.inputs["Vector"])
+
+    # 3. 3D Voronoi cellular pockets (billowing dark carbon puffs over molten fissures).
+    vor = nt.nodes.new("ShaderNodeTexVoronoi")
+    vor.voronoi_dimensions = "3D"
+    vor.feature = "DISTANCE_TO_EDGE"
+    vor.inputs["Scale"].default_value = float(voronoi_scale)
+    vor.inputs["Randomness"].default_value = float(voronoi_rand)
+    warp_add = nt.nodes.new("ShaderNodeVectorMath")
+    warp_add.operation = "ADD"
+    nt.links.new(pos_adv.outputs["Vector"], warp_add.inputs[0])
+    warp_scl = nt.nodes.new("ShaderNodeVectorMath")
+    warp_scl.operation = "SCALE"
+    warp_scl.inputs["Scale"].default_value = 0.34
+    nt.links.new(n_macro.outputs["Color"], warp_scl.inputs[0])
+    nt.links.new(warp_scl.outputs["Vector"], warp_add.inputs[1])
+    nt.links.new(warp_add.outputs["Vector"], vor.inputs["Vector"])
+
+    # Strip Mantaflow diffusion haze (per-frame animated) + erode with micro turbulence.
+    clean_den = nt.nodes.new("ShaderNodeMapRange")
+    clean_den.interpolation_type = "SMOOTHSTEP"
+    clean_den.clamp = True
+    clean_den.inputs["From Min"].default_value = float(clean_den_min_init)
+    clean_den.inputs["From Max"].default_value = 0.95
+    clean_den.inputs["To Min"].default_value = 0.0
+    clean_den.inputs["To Max"].default_value = 1.0
+    nt.links.new(att_den.outputs["Fac"], clean_den.inputs["Value"])
+
+    # Multi-octave density detail blend.
+    turb_mix = nt.nodes.new("ShaderNodeMix")
+    turb_mix.data_type = "FLOAT"
+    turb_mix.inputs["Factor"].default_value = 0.38
+    nt.links.new(n_macro.outputs["Fac"], turb_mix.inputs["A"])
+    nt.links.new(n_micro.outputs["Fac"], turb_mix.inputs["B"])
+
+    den_detail = nt.nodes.new("ShaderNodeMapRange")
+    den_detail.interpolation_type = "SMOOTHSTEP"
+    den_detail.clamp = True
+    den_detail.inputs["From Min"].default_value = 0.24
+    den_detail.inputs["From Max"].default_value = 0.76
+    den_detail.inputs["To Min"].default_value = 0.14
+    den_detail.inputs["To Max"].default_value = 1.75
+    nt.links.new(turb_mix.outputs["Result"], den_detail.inputs["Value"])
+
+    sculpted_den = nt.nodes.new("ShaderNodeMath")
+    sculpted_den.operation = "MULTIPLY"
+    nt.links.new(clean_den.outputs["Result"], sculpted_den.inputs[0])
+    nt.links.new(den_detail.outputs["Result"], sculpted_den.inputs[1])
+
+    # Fire / heat field from Mantaflow flame + temperature attributes.
+    temp_remap = nt.nodes.new("ShaderNodeMapRange")
+    temp_remap.clamp = True
+    temp_remap.inputs["From Min"].default_value = 1.85
+    temp_remap.inputs["From Max"].default_value = 3.05
+    temp_remap.inputs["To Min"].default_value = 0.0
+    temp_remap.inputs["To Max"].default_value = 0.26
+    nt.links.new(att_temp.outputs["Fac"], temp_remap.inputs["Value"])
+
+    raw_heat = nt.nodes.new("ShaderNodeMath")
+    raw_heat.operation = "MAXIMUM"
+    nt.links.new(att_fl.outputs["Fac"], raw_heat.inputs[0])
+    nt.links.new(temp_remap.outputs["Result"], raw_heat.inputs[1])
+
+    hot_raw = nt.nodes.new("ShaderNodeMapRange")
+    hot_raw.interpolation_type = "SMOOTHSTEP"
+    hot_raw.clamp = True
+    hot_raw.inputs["From Min"].default_value = 0.14
+    hot_raw.inputs["From Max"].default_value = 0.96
+    hot_raw.inputs["To Min"].default_value = 0.0
+    hot_raw.inputs["To Max"].default_value = 1.0
+    nt.links.new(raw_heat.outputs["Value"], hot_raw.inputs["Value"])
+
+    # Cellular plasma fissure mask (hot molten cracks along Voronoi edges + cool soot crust between).
+    fissure = nt.nodes.new("ShaderNodeMapRange")
+    fissure.interpolation_type = "SMOOTHSTEP"
+    fissure.clamp = True
+    fissure.inputs["From Min"].default_value = 0.02
+    fissure.inputs["From Max"].default_value = 0.34
+    fissure.inputs["To Min"].default_value = 1.35
+    fissure.inputs["To Max"].default_value = 0.28
+    nt.links.new(vor.outputs["Distance"], fissure.inputs["Value"])
+
+    # Radial core proximity: small blazing white-gold heart with rich outer orange-crimson tongues.
+    diff = nt.nodes.new("ShaderNodeVectorMath")
+    diff.operation = "SUBTRACT"
+    diff.inputs[1].default_value = tuple(core_loc)
+    nt.links.new(geo.outputs["Position"], diff.inputs[0])
+    dlen = nt.nodes.new("ShaderNodeVectorMath")
+    dlen.operation = "LENGTH"
+    nt.links.new(diff.outputs["Vector"], dlen.inputs[0])
+
+    core_fall = nt.nodes.new("ShaderNodeMapRange")
+    core_fall.interpolation_type = "SMOOTHSTEP"
+    core_fall.clamp = True
+    core_fall.inputs["From Min"].default_value = float(core_falloff_in)
+    core_fall.inputs["From Max"].default_value = float(core_falloff_out)
+    core_fall.inputs["To Min"].default_value = float(core_falloff_hi)
+    core_fall.inputs["To Max"].default_value = float(core_falloff_lo)
+    nt.links.new(dlen.outputs["Value"], core_fall.inputs["Value"])
+
+    # Optional secondary bunker (Hullbreaker dual-cookoff choreography).
+    cookoff_node = nt.nodes.new("ShaderNodeValue")
+    cookoff_node.name = "CookoffHeatWeight"
+    cookoff_node.outputs[0].default_value = float(secondary_core_cookoff_init)
+    if secondary_core_loc is not None:
+        diff_b = nt.nodes.new("ShaderNodeVectorMath")
+        diff_b.operation = "SUBTRACT"
+        diff_b.inputs[1].default_value = tuple(secondary_core_loc)
+        nt.links.new(geo.outputs["Position"], diff_b.inputs[0])
+        dlen_b = nt.nodes.new("ShaderNodeVectorMath")
+        dlen_b.operation = "LENGTH"
+        nt.links.new(diff_b.outputs["Vector"], dlen_b.inputs[0])
+
+        core_fall_b = nt.nodes.new("ShaderNodeMapRange")
+        core_fall_b.interpolation_type = "SMOOTHSTEP"
+        core_fall_b.clamp = True
+        core_fall_b.inputs["From Min"].default_value = float(secondary_core_falloff_in)
+        core_fall_b.inputs["From Max"].default_value = float(secondary_core_falloff_out)
+        core_fall_b.inputs["To Min"].default_value = float(core_falloff_hi)
+        core_fall_b.inputs["To Max"].default_value = float(core_falloff_lo)
+        nt.links.new(dlen_b.outputs["Value"], core_fall_b.inputs["Value"])
+
+        weighted_b = nt.nodes.new("ShaderNodeMath")
+        weighted_b.operation = "MULTIPLY"
+        nt.links.new(core_fall_b.outputs["Result"], weighted_b.inputs[0])
+        nt.links.new(cookoff_node.outputs[0], weighted_b.inputs[1])
+
+        core_max = nt.nodes.new("ShaderNodeMath")
+        core_max.operation = "MAXIMUM"
+        nt.links.new(core_fall.outputs["Result"], core_max.inputs[0])
+        nt.links.new(weighted_b.outputs["Value"], core_max.inputs[1])
+        core_fall_out_socket = core_max.outputs["Value"]
+    else:
+        core_fall_out_socket = core_fall.outputs["Result"]
+
+    # Combine heat * fissure * micro-noise * radial falloff.
+    micro_fire = nt.nodes.new("ShaderNodeMapRange")
+    micro_fire.interpolation_type = "SMOOTHSTEP"
+    micro_fire.clamp = True
+    micro_fire.inputs["From Min"].default_value = 0.28
+    micro_fire.inputs["From Max"].default_value = 0.74
+    micro_fire.inputs["To Min"].default_value = 0.45
+    micro_fire.inputs["To Max"].default_value = 1.35
+    nt.links.new(n_micro.outputs["Fac"], micro_fire.inputs["Value"])
+
+    h1 = nt.nodes.new("ShaderNodeMath")
+    h1.operation = "MULTIPLY"
+    nt.links.new(hot_raw.outputs["Result"], h1.inputs[0])
+    nt.links.new(fissure.outputs["Result"], h1.inputs[1])
+
+    h2 = nt.nodes.new("ShaderNodeMath")
+    h2.operation = "MULTIPLY"
+    nt.links.new(h1.outputs["Value"], h2.inputs[0])
+    nt.links.new(micro_fire.outputs["Result"], h2.inputs[1])
+
+    h3 = nt.nodes.new("ShaderNodeMath")
+    h3.operation = "MULTIPLY"
+    h3.use_clamp = True
+    nt.links.new(h2.outputs["Value"], h3.inputs[0])
+    nt.links.new(core_fall_out_socket, h3.inputs[1])
+
+    # Soot carve: keep dark billows in cooler pockets while opening windows into molten cracks.
+    soot_carve = nt.nodes.new("ShaderNodeMapRange")
+    soot_carve.interpolation_type = "SMOOTHSTEP"
+    soot_carve.clamp = True
+    soot_carve.inputs["From Min"].default_value = 0.28
+    soot_carve.inputs["From Max"].default_value = 0.88
+    soot_carve.inputs["To Min"].default_value = float(soot_carve_hi)
+    soot_carve.inputs["To Max"].default_value = float(soot_carve_lo)
+    nt.links.new(h3.outputs["Value"], soot_carve.inputs["Value"])
+
+    carved_den = nt.nodes.new("ShaderNodeMath")
+    carved_den.operation = "MULTIPLY"
+    nt.links.new(sculpted_den.outputs["Value"], carved_den.inputs[0])
+    nt.links.new(soot_carve.outputs["Result"], carved_den.inputs[1])
+
+    den_boost = nt.nodes.new("ShaderNodeMath")
+    den_boost.operation = "MULTIPLY"
+    den_boost.inputs[1].default_value = float(soot_density_init)
+    nt.links.new(carved_den.outputs["Value"], den_boost.inputs[0])
+
+    flame_den = nt.nodes.new("ShaderNodeMath")
+    flame_den.operation = "MULTIPLY"
+    flame_den.inputs[1].default_value = float(flame_density_boost)
+    nt.links.new(h3.outputs["Value"], flame_den.inputs[0])
+
+    total_den = nt.nodes.new("ShaderNodeMath")
+    total_den.operation = "ADD"
+    nt.links.new(den_boost.outputs["Value"], total_den.inputs[0])
+    nt.links.new(flame_den.outputs["Value"], total_den.inputs[1])
+
+    feathered_den, edge_mask = add_spherical_edge_fade(nt, total_den.outputs["Value"], edge_start, edge_end)
+    nt.links.new(feathered_den, vol.inputs["Density"])
+
+    # Soot color: luminous rim scatter -> dark charcoal interior.
+    soot_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    els = soot_ramp.color_ramp.elements
+    els[0].position = 0.0
+    els[0].color = (soot_rim_color[0], soot_rim_color[1], soot_rim_color[2], 1.0)
+    els[1].position = 0.42
+    els[1].color = (soot_core_color[0], soot_core_color[1], soot_core_color[2], 1.0)
+    nt.links.new(sculpted_den.outputs["Value"], soot_ramp.inputs["Fac"])
+    nt.links.new(soot_ramp.outputs["Color"], vol.inputs["Color"])
+    vol.inputs["Anisotropy"].default_value = float(anisotropy)
+
+    # 4-stop fire color ramp: deep crimson ember -> vivid forge-orange -> molten gold -> white-gold heart.
+    hot_masked = nt.nodes.new("ShaderNodeMath")
+    hot_masked.operation = "MULTIPLY"
+    nt.links.new(h3.outputs["Value"], hot_masked.inputs[0])
+    nt.links.new(edge_mask, hot_masked.inputs[1])
+
+    fire_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    # Replace Blender's default 2 stops with the full fire palette (keep index 0, override, add rest).
+    fels = fire_ramp.color_ramp.elements
+    sorted_stops = sorted(fire_stops, key=lambda s: s[0])
+    if len(sorted_stops) >= 1:
+        fels[0].position = float(sorted_stops[0][0])
+        fels[0].color = (sorted_stops[0][1][0], sorted_stops[0][1][1], sorted_stops[0][1][2], 1.0)
+    if len(sorted_stops) >= 2:
+        fels[1].position = float(sorted_stops[1][0])
+        fels[1].color = (sorted_stops[1][1][0], sorted_stops[1][1][1], sorted_stops[1][1][2], 1.0)
+    for pos, rgb in sorted_stops[2:]:
+        el = fire_ramp.color_ramp.elements.new(float(pos))
+        el.color = (rgb[0], rgb[1], rgb[2], 1.0)
+    nt.links.new(hot_masked.outputs["Value"], fire_ramp.inputs["Fac"])
+    nt.links.new(fire_ramp.outputs["Color"], vol.inputs["Emission Color"])
+
+    heat_pow = nt.nodes.new("ShaderNodeMath")
+    heat_pow.operation = "POWER"
+    heat_pow.inputs[1].default_value = float(fire_power)
+    nt.links.new(hot_masked.outputs["Value"], heat_pow.inputs[0])
+
+    fire_node = nt.nodes.new("ShaderNodeValue")
+    fire_node.name = "FireCoolingScale"
+    fire_node.outputs[0].default_value = float(fire_strength_init)
+
+    em_mul = nt.nodes.new("ShaderNodeMath")
+    em_mul.operation = "MULTIPLY"
+    nt.links.new(heat_pow.outputs["Value"], em_mul.inputs[0])
+    nt.links.new(fire_node.outputs[0], em_mul.inputs[1])
+    nt.links.new(em_mul.outputs["Value"], vol.inputs["Emission Strength"])
+    vol.inputs["Blackbody Intensity"].default_value = 0.0
+
+    nt.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+    dom.data.materials.clear()
+    dom.data.materials.append(mat)
+    return mat, fire_node, clean_den, den_boost, advect_val, cookoff_node
+
+
+def build_aaa_damage_vent_volume(
+    vol_ob,
+    name: str = "damage_vent_volume_mat",
+    *,
+    outer_color=(0.82, 0.82, 0.84),
+    mid_color=(0.42, 0.42, 0.44),
+    deep_color=(0.14, 0.14, 0.15),
+    hot_core_color=(0.98, 0.72, 0.32),
+    anisotropy: float = 0.42,
+    density_base: float = 6.4,
+    hot_density_base: float = 1.8,
+    base_y: float = 0.0,
+    plume_height: float = 1.75,
+    column_radius: float = 0.46,
+):
+    """Neutral grey-white volumetric rising smoke/vapour plume (anchored +Y near the cell bottom).
+
+    Issue 4580: permanently replaces the ancient 48 px-cropped vent_color.png used by fx_damage_plume.gd
+    (SplitGas, hulk vents, hull wounds, impact smoke, fx_gas_batch). Builds a sculpted turbulent column
+    that rises vertically from a rich hot root near y=base_y to a billowing dispersing crown,
+    sampled by fx_shaders.gd DAMAGE_PLUME at UV y = mix(0.95, 0.05, s) so Godot's colour_sheath tints
+    cleanly per faction (warm dark soot for Sunward/Hullbreakers, pale iridescent vapour for Glasswrights).
+    Rendered into a 4K color + 2K flow + 2K thickness atlas with 16 frames in a 4x4 grid.
+    Controls returned for per-frame animation:
+      - w_node        advected 4D noise coordinate (0..1.0 across 16 frames)
+      - height_node   per-frame vertical plume extent (rises as plume evolves)
+      - den_node      per-frame density scalar
+      - hot_den_node  per-frame hot-core (root) density scalar
+    """
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    vol = nt.nodes.new("ShaderNodeVolumePrincipled")
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+
+    w_node = nt.nodes.new("ShaderNodeValue")
+    w_node.name = "DamageVentPhase"
+    w_node.outputs[0].default_value = 0.0
+
+    height_node = nt.nodes.new("ShaderNodeValue")
+    height_node.name = "DamageVentHeight"
+    height_node.outputs[0].default_value = float(plume_height)
+
+    den_node = nt.nodes.new("ShaderNodeValue")
+    den_node.name = "DamageVentDensity"
+    den_node.outputs[0].default_value = float(density_base)
+
+    hot_den_node = nt.nodes.new("ShaderNodeValue")
+    hot_den_node.name = "DamageVentHotDensity"
+    hot_den_node.outputs[0].default_value = float(hot_density_base)
+
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(geo.outputs["Position"], sep.inputs["Vector"])
+
+    # Height above the base plane (y measured upward); negative values are below the root.
+    dy = nt.nodes.new("ShaderNodeMath")
+    dy.operation = "SUBTRACT"
+    dy.inputs[1].default_value = float(base_y)
+    nt.links.new(sep.outputs["Y"], dy.inputs[0])
+
+    # Normalized height [0 at root .. 1 at plume crown], clamped above base.
+    u_h = nt.nodes.new("ShaderNodeMath")
+    u_h.operation = "DIVIDE"
+    nt.links.new(dy.outputs["Value"], u_h.inputs[0])
+    nt.links.new(height_node.outputs[0], u_h.inputs[1])
+
+    u_h_clamp = nt.nodes.new("ShaderNodeClamp")
+    u_h_clamp.inputs["Min"].default_value = 0.0
+    u_h_clamp.inputs["Max"].default_value = 1.0
+    nt.links.new(u_h.outputs["Value"], u_h_clamp.inputs["Value"])
+
+    # Below-root cutoff: smoothly fade to zero when dy < 0 so nothing leaks below the quad root.
+    below_fade = nt.nodes.new("ShaderNodeMapRange")
+    below_fade.interpolation_type = "SMOOTHSTEP"
+    below_fade.clamp = True
+    below_fade.inputs["From Min"].default_value = -0.08
+    below_fade.inputs["From Max"].default_value = 0.02
+    below_fade.inputs["To Min"].default_value = 0.0
+    below_fade.inputs["To Max"].default_value = 1.0
+    nt.links.new(dy.outputs["Value"], below_fade.inputs["Value"])
+
+    # Above-crown fade: softly disperse past the plume top so no hard edge.
+    above_fade = nt.nodes.new("ShaderNodeMapRange")
+    above_fade.interpolation_type = "SMOOTHSTEP"
+    above_fade.clamp = True
+    above_fade.inputs["From Min"].default_value = 0.88
+    above_fade.inputs["From Max"].default_value = 1.08
+    above_fade.inputs["To Min"].default_value = 1.0
+    above_fade.inputs["To Max"].default_value = 0.0
+    nt.links.new(u_h.outputs["Value"], above_fade.inputs["Value"])
+
+    # Radial XZ profile widening with height (narrow at root, broader billowing crown).
+    r_prof = nt.nodes.new("ShaderNodeMapRange")
+    r_prof.interpolation_type = "SMOOTHSTEP"
+    r_prof.clamp = True
+    r_prof.inputs["From Min"].default_value = 0.0
+    r_prof.inputs["From Max"].default_value = 1.0
+    r_prof.inputs["To Min"].default_value = float(column_radius) * 0.62
+    r_prof.inputs["To Max"].default_value = float(column_radius) * 1.45
+    nt.links.new(u_h_clamp.outputs["Result"], r_prof.inputs["Value"])
+
+    # Radial distance from the rising axis (XZ plane).
+    xz_x = nt.nodes.new("ShaderNodeMath")
+    xz_x.operation = "MULTIPLY"
+    nt.links.new(sep.outputs["X"], xz_x.inputs[0])
+    nt.links.new(sep.outputs["X"], xz_x.inputs[1])
+
+    xz_z = nt.nodes.new("ShaderNodeMath")
+    xz_z.operation = "MULTIPLY"
+    nt.links.new(sep.outputs["Z"], xz_z.inputs[0])
+    nt.links.new(sep.outputs["Z"], xz_z.inputs[1])
+
+    xz_sum = nt.nodes.new("ShaderNodeMath")
+    xz_sum.operation = "ADD"
+    nt.links.new(xz_x.outputs["Value"], xz_sum.inputs[0])
+    nt.links.new(xz_z.outputs["Value"], xz_sum.inputs[1])
+
+    xz_r = nt.nodes.new("ShaderNodeMath")
+    xz_r.operation = "SQRT"
+    nt.links.new(xz_sum.outputs["Value"], xz_r.inputs[0])
+
+    r_ratio = nt.nodes.new("ShaderNodeMath")
+    r_ratio.operation = "DIVIDE"
+    nt.links.new(xz_r.outputs["Value"], r_ratio.inputs[0])
+    nt.links.new(r_prof.outputs["Result"], r_ratio.inputs[1])
+
+    r_fall = nt.nodes.new("ShaderNodeMapRange")
+    r_fall.interpolation_type = "SMOOTHSTEP"
+    r_fall.clamp = True
+    r_fall.inputs["From Min"].default_value = 0.10
+    r_fall.inputs["From Max"].default_value = 1.0
+    r_fall.inputs["To Min"].default_value = 1.0
+    r_fall.inputs["To Max"].default_value = 0.0
+    nt.links.new(r_ratio.outputs["Value"], r_fall.inputs["Value"])
+
+    # 4D noise advection for smooth 16-frame loop evolution.
+    advect_pos = nt.nodes.new("ShaderNodeVectorMath")
+    advect_pos.operation = "ADD"
+    # Rising advection: subtract h along +Y so filaments appear to rise from root.
+    y_scale = nt.nodes.new("ShaderNodeMath")
+    y_scale.operation = "MULTIPLY"
+    y_scale.inputs[1].default_value = -0.75
+    nt.links.new(dy.outputs["Value"], y_scale.inputs[0])
+
+    comb_adv = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(y_scale.outputs["Value"], comb_adv.inputs["Y"])
+    nt.links.new(geo.outputs["Position"], advect_pos.inputs[0])
+    nt.links.new(comb_adv.outputs["Vector"], advect_pos.inputs[1])
+
+    # 4D domain-warp noise (macro turbulent billows).
+    n_warp = nt.nodes.new("ShaderNodeTexNoise")
+    n_warp.noise_dimensions = "4D"
+    n_warp.inputs["Scale"].default_value = 1.85
+    n_warp.inputs["Detail"].default_value = 5.0
+    n_warp.inputs["Roughness"].default_value = 0.66
+    n_warp.inputs["Distortion"].default_value = 0.42
+    nt.links.new(advect_pos.outputs["Vector"], n_warp.inputs["Vector"])
+    nt.links.new(w_node.outputs[0], n_warp.inputs["W"])
+
+    warp_center = nt.nodes.new("ShaderNodeVectorMath")
+    warp_center.operation = "SUBTRACT"
+    warp_center.inputs[1].default_value = (0.5, 0.5, 0.5)
+    nt.links.new(n_warp.outputs["Color"], warp_center.inputs[0])
+
+    warp_scl = nt.nodes.new("ShaderNodeVectorMath")
+    warp_scl.operation = "SCALE"
+    warp_scl.inputs["Scale"].default_value = 0.52
+    nt.links.new(warp_center.outputs["Vector"], warp_scl.inputs[0])
+
+    warped_pos = nt.nodes.new("ShaderNodeVectorMath")
+    warped_pos.operation = "ADD"
+    nt.links.new(advect_pos.outputs["Vector"], warped_pos.inputs[0])
+    nt.links.new(warp_scl.outputs["Vector"], warped_pos.inputs[1])
+
+    # 4D detail noise (fine filament wisps).
+    n_detail = nt.nodes.new("ShaderNodeTexNoise")
+    n_detail.noise_dimensions = "4D"
+    n_detail.inputs["Scale"].default_value = 3.6
+    n_detail.inputs["Detail"].default_value = 8.0
+    n_detail.inputs["Roughness"].default_value = 0.70
+    nt.links.new(warped_pos.outputs["Vector"], n_detail.inputs["Vector"])
+    nt.links.new(w_node.outputs[0], n_detail.inputs["W"])
+
+    # Voronoi fibers carve organic filaments between billows.
+    vor_fil = nt.nodes.new("ShaderNodeTexVoronoi")
+    vor_fil.voronoi_dimensions = "3D"
+    vor_fil.feature = "DISTANCE_TO_EDGE"
+    vor_fil.inputs["Scale"].default_value = 3.4
+    vor_fil.inputs["Randomness"].default_value = 0.88
+    nt.links.new(warped_pos.outputs["Vector"], vor_fil.inputs["Vector"])
+
+    fil_mask = nt.nodes.new("ShaderNodeMapRange")
+    fil_mask.interpolation_type = "SMOOTHSTEP"
+    fil_mask.clamp = True
+    fil_mask.inputs["From Min"].default_value = 0.0
+    fil_mask.inputs["From Max"].default_value = 0.42
+    fil_mask.inputs["To Min"].default_value = 1.35
+    fil_mask.inputs["To Max"].default_value = 0.35
+    nt.links.new(vor_fil.outputs["Distance"], fil_mask.inputs["Value"])
+
+    # Combine noise + filament mask, carved by cutoff so interior reads as sculpted billows.
+    billow = nt.nodes.new("ShaderNodeMapRange")
+    billow.interpolation_type = "SMOOTHSTEP"
+    billow.clamp = True
+    billow.inputs["From Min"].default_value = 0.38
+    billow.inputs["From Max"].default_value = 0.82
+    billow.inputs["To Min"].default_value = 0.0
+    billow.inputs["To Max"].default_value = 1.0
+    nt.links.new(n_detail.outputs["Fac"], billow.inputs["Value"])
+
+    carved = nt.nodes.new("ShaderNodeMath")
+    carved.operation = "MULTIPLY"
+    nt.links.new(billow.outputs["Result"], carved.inputs[0])
+    nt.links.new(fil_mask.outputs["Result"], carved.inputs[1])
+
+    shaped = nt.nodes.new("ShaderNodeMath")
+    shaped.operation = "MULTIPLY"
+    nt.links.new(carved.outputs["Value"], shaped.inputs[0])
+    nt.links.new(r_fall.outputs["Result"], shaped.inputs[1])
+
+    shaped_h = nt.nodes.new("ShaderNodeMath")
+    shaped_h.operation = "MULTIPLY"
+    nt.links.new(shaped.outputs["Value"], shaped_h.inputs[0])
+    nt.links.new(above_fade.outputs["Result"], shaped_h.inputs[1])
+
+    shaped_b = nt.nodes.new("ShaderNodeMath")
+    shaped_b.operation = "MULTIPLY"
+    nt.links.new(shaped_h.outputs["Value"], shaped_b.inputs[0])
+    nt.links.new(below_fade.outputs["Result"], shaped_b.inputs[1])
+
+    den_out = nt.nodes.new("ShaderNodeMath")
+    den_out.operation = "MULTIPLY"
+    nt.links.new(shaped_b.outputs["Value"], den_out.inputs[0])
+    nt.links.new(den_node.outputs[0], den_out.inputs[1])
+    nt.links.new(den_out.outputs["Value"], vol.inputs["Density"])
+
+    # Scattering color: luminous outer rim -> mid grey -> dark backlit crevices.
+    col_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    cels = col_ramp.color_ramp.elements
+    cels[0].position = 0.0
+    cels[0].color = (deep_color[0], deep_color[1], deep_color[2], 1.0)
+    cels[1].position = 1.0
+    cels[1].color = (outer_color[0], outer_color[1], outer_color[2], 1.0)
+    c_mid = col_ramp.color_ramp.elements.new(0.52)
+    c_mid.color = (mid_color[0], mid_color[1], mid_color[2], 1.0)
+    nt.links.new(carved.outputs["Value"], col_ramp.inputs["Fac"])
+    nt.links.new(col_ramp.outputs["Color"], vol.inputs["Color"])
+    vol.inputs["Anisotropy"].default_value = float(anisotropy)
+
+    # Hot root emission: narrow warm glow near the base plane, fading up the column so
+    # Godot's heat_atlas b-channel carries the one-shot ignition near y=0.90..0.95 UV space.
+    hot_fall = nt.nodes.new("ShaderNodeMapRange")
+    hot_fall.interpolation_type = "SMOOTHSTEP"
+    hot_fall.clamp = True
+    hot_fall.inputs["From Min"].default_value = 0.0
+    hot_fall.inputs["From Max"].default_value = 0.22
+    hot_fall.inputs["To Min"].default_value = 1.0
+    hot_fall.inputs["To Max"].default_value = 0.0
+    nt.links.new(u_h_clamp.outputs["Result"], hot_fall.inputs["Value"])
+
+    hot_em = nt.nodes.new("ShaderNodeMath")
+    hot_em.operation = "MULTIPLY"
+    nt.links.new(hot_fall.outputs["Result"], hot_em.inputs[0])
+    nt.links.new(shaped.outputs["Value"], hot_em.inputs[1])
+
+    hot_em_sc = nt.nodes.new("ShaderNodeMath")
+    hot_em_sc.operation = "MULTIPLY"
+    nt.links.new(hot_em.outputs["Value"], hot_em_sc.inputs[0])
+    nt.links.new(hot_den_node.outputs[0], hot_em_sc.inputs[1])
+
+    vol.inputs["Emission Color"].default_value = (hot_core_color[0], hot_core_color[1], hot_core_color[2], 1.0)
+    nt.links.new(hot_em_sc.outputs["Value"], vol.inputs["Emission Strength"])
+
+    nt.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+    vol_ob.data.materials.clear()
+    vol_ob.data.materials.append(mat)
+    return mat, w_node, height_node, den_node, hot_den_node

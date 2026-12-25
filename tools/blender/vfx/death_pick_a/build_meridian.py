@@ -1,12 +1,13 @@
 """Meridian Directorate (hegemony) Pick A death flipbook builder: death_meridian_arc_blast.
 
-Polished high-voltage arc discharge detonation under Cycles AgX:
-- Razor-sharp jagged branching cyan-white plasma arcs (5 bold primary busbar arcs + 18 anchored
-  secondary forks readable at cam 170) remaining distinct right across the core in f00..f06 (ZERO
-  solid clipped white central disc) and crackling with crisp residual forked arcs into f13..f14.
-- Asymmetric directional Mantaflow (res=192, noise_scale=2, sim_frames=32, vorticity=1.18) ionized
-  slate-blue shock plume breaking the 5-petal flower with uneven directional breach jets and curl shear.
-- 76 sharp electric blue-white capacitor spark streaks bursting cleanly past the smoke rim.
+Issue 4580 AAA upgrade (DEATH-SMOKE-LAYER-AUDIT): the cyan ozone orb is GONE.
+- Polished high-voltage arc discharge detonation under Cycles AgX - razor-sharp jagged branching
+  cyan-white plasma arcs (5 bold primary busbar arcs + 18 anchored secondary forks) plus 76 sharp
+  capacitor spark streaks. Everything is authored geometry; no Mantaflow, no volume rendering.
+- Pre-issue-4580 builds added a baked slate-blue ozone shock plume (res=192 Mantaflow, 32 sim frames,
+  OZONE_GLOW_CURVE) that read as a cyan orb floating in space (forensic audit dec25). That entire
+  layer - _setup_meridian_ozone_sources, _build_ionized_ozone_material, Mantaflow domain + bake -
+  has been deleted. Arcs now read against black space exactly the way Meridian lore demands.
 """
 from __future__ import annotations
 
@@ -20,7 +21,6 @@ from mathutils import Vector
 
 import bake_storm_bolts as storm
 import common
-import gas_cache
 import route_common as route
 from specs import ASSETS
 
@@ -35,132 +35,6 @@ ARC_INTENSITY_CURVE = (
     0.84, 0.66, 0.50, 0.38,
     0.30, 0.22, 0.14, 0.04,
 )
-# Restrained deep-cobalt ozone ionization under AgX so internal lightning branches stay razor-sharp!
-OZONE_GLOW_CURVE = (
-    2.2, 3.2, 2.8, 2.3,
-    2.6, 2.1, 1.7, 1.3,
-    1.8, 1.2, 0.85, 0.55,
-    0.38, 0.24, 0.14, 0.08,
-)
-
-
-def _setup_meridian_ozone_sources(rnd: random.Random):
-    """Asymmetric directional Mantaflow ionized shock plume (2-3 uneven plasma breach jets + curl shear)."""
-    objs = []
-    # Off-center ruptured busbar manifold core tilted along the dominant discharge vector.
-    core = route.lumpy(0.30, (0.10, -0.06, 0.0), rnd, subdivisions=3, amount=0.38)
-    core.name = "meridian_ozone_core"
-    core.scale = (1.42, 0.76, 0.78)
-    core.rotation_euler = (0.08, -0.12, 0.56)
-    fs = route.flow(core, "SMOKE", density=3.0, speed=0.85, on=4)
-    fs.subframes = 4
-    objs.append(core)
-
-    # Asymmetric plasma breach jets: 1 dominant diagonal blowout + 1 narrower opposing vent + 1 oblique side puff.
-    corridor_specs = [
-        (0.56, 0.24, 5, (0.82, 1.24), (0.13, 0.22), (7, 11)),  # dominant ENE busbar shock plume
-        (3.52, 0.28, 3, (0.64, 1.02), (0.13, 0.21), (7, 10)),  # narrower opposing WSW vent
-        (2.14, 0.30, 2, (0.50, 0.84), (0.12, 0.20), (6, 9)),   # oblique NW side discharge puff
-    ]
-    jid = 0
-    for c_ang, sd, cnt, (r_lo, r_hi), (rad_lo, rad_hi), (t_lo, t_hi) in corridor_specs:
-        for _ in range(cnt):
-            th = c_ang + rnd.gauss(0.0, sd)
-            ph = rnd.uniform(-0.26, 0.26)
-            ray = (math.cos(th) * math.cos(ph), math.sin(th) * math.cos(ph), math.sin(ph))
-            reach = rnd.uniform(r_lo, r_hi)
-            rad = rnd.uniform(rad_lo, rad_hi)
-            travel = rnd.randint(t_lo, t_hi)
-            o = route.thrown(
-                rad, ray, reach, travel, "SMOKE", density=3.1, on=min(6, travel - 1), rnd=rnd, drift=0.64
-            )
-            o.name = f"meridian_ozone_jet_{jid:02d}"
-            objs.append(o)
-            jid += 1
-
-    for ob in objs:
-        ob.hide_render = True
-    return objs
-
-
-def _build_ionized_ozone_material(dom):
-    """Deep slate-blue ionized vapor with controlled cobalt core ionization so lightning stays razor-sharp."""
-    mat = bpy.data.materials.new("meridian_ozone_vol")
-    mat.use_nodes = True
-    nt = mat.node_tree
-    nt.nodes.clear()
-
-    out = nt.nodes.new("ShaderNodeOutputMaterial")
-    vol = nt.nodes.new("ShaderNodeVolumePrincipled")
-    att_den = nt.nodes.new("ShaderNodeAttribute")
-    att_den.attribute_name = "density"
-
-    den_mul = nt.nodes.new("ShaderNodeMath")
-    den_mul.operation = "MULTIPLY"
-    den_mul.inputs[1].default_value = 6.6
-    nt.links.new(att_den.outputs["Fac"], den_mul.inputs[0])
-
-    feathered_den, edge_mask = common.add_spherical_edge_fade(nt, den_mul.outputs["Value"], 1.26, 1.62)
-    nt.links.new(feathered_den, vol.inputs["Density"])
-
-    # Deep Meridian steel-slate body with cool ionized cyan-blue rim scatter.
-    soot_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    els = soot_ramp.color_ramp.elements
-    els[0].position = 0.0
-    els[0].color = (0.18, 0.34, 0.56, 1.0)
-    els[1].position = 0.55
-    els[1].color = (0.048, 0.088, 0.165, 1.0)
-    nt.links.new(att_den.outputs["Fac"], soot_ramp.inputs["Fac"])
-    nt.links.new(soot_ramp.outputs["Color"], vol.inputs["Color"])
-    vol.inputs["Anisotropy"].default_value = 0.36
-
-    # Controlled deep electric blue ionization (stays cobalt-cyan, never washes center to flat white!).
-    geo = nt.nodes.new("ShaderNodeNewGeometry")
-    vlen = nt.nodes.new("ShaderNodeVectorMath")
-    vlen.operation = "LENGTH"
-    nt.links.new(geo.outputs["Position"], vlen.inputs[0])
-    core_prox = nt.nodes.new("ShaderNodeMapRange")
-    core_prox.interpolation_type = "SMOOTHSTEP"
-    core_prox.clamp = True
-    core_prox.inputs["From Min"].default_value = 0.12
-    core_prox.inputs["From Max"].default_value = 1.35
-    core_prox.inputs["To Min"].default_value = 0.85
-    core_prox.inputs["To Max"].default_value = 0.06
-    nt.links.new(vlen.outputs["Value"], core_prox.inputs["Value"])
-
-    glow_fac = nt.nodes.new("ShaderNodeMath")
-    glow_fac.operation = "MULTIPLY"
-    nt.links.new(att_den.outputs["Fac"], glow_fac.inputs[0])
-    nt.links.new(core_prox.outputs["Result"], glow_fac.inputs[1])
-
-    glow_edge = nt.nodes.new("ShaderNodeMath")
-    glow_edge.operation = "MULTIPLY"
-    nt.links.new(glow_fac.outputs["Value"], glow_edge.inputs[0])
-    nt.links.new(edge_mask, glow_edge.inputs[1])
-
-    glow_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    gels = glow_ramp.color_ramp.elements
-    gels[0].position = 0.0
-    gels[0].color = (0.03, 0.22, 0.78, 1.0)
-    gels[1].position = 0.85
-    gels[1].color = (0.24, 0.70, 1.0, 1.0)
-    nt.links.new(glow_edge.outputs["Value"], glow_ramp.inputs["Fac"])
-    nt.links.new(glow_ramp.outputs["Color"], vol.inputs["Emission Color"])
-
-    pulse_node = nt.nodes.new("ShaderNodeValue")
-    pulse_node.name = "OzoneIonGlow"
-    pulse_node.outputs[0].default_value = 2.6
-
-    em_mul = nt.nodes.new("ShaderNodeMath")
-    em_mul.operation = "MULTIPLY"
-    nt.links.new(glow_edge.outputs["Value"], em_mul.inputs[0])
-    nt.links.new(pulse_node.outputs[0], em_mul.inputs[1])
-    nt.links.new(em_mul.outputs["Value"], vol.inputs["Emission Strength"])
-
-    nt.links.new(vol.outputs["Volume"], out.inputs["Volume"])
-    dom.data.materials.clear()
-    dom.data.materials.append(mat)
-    return mat, pulse_node
 
 
 def _make_corona_tube_material(name: str, rgb, strength: float, power: float = 2.8):
@@ -423,39 +297,23 @@ def _build_meridian_lights(sc):
     return [key, rim, core_pt], core_pt
 
 
-def build_scene_for_inspection(res: int = 192, noise_scale: int = 2, cache_dir: pathlib.Path | None = None):
+def build_scene_for_inspection(res: int = 0, noise_scale: int = 0, cache_dir: pathlib.Path | None = None):
+    # Issue 4580: Mantaflow is gone. res/noise_scale/cache_dir are accepted for compatibility only.
     spec = ASSETS[ASSET_KEY]
     sc = common.reset_scene(frame_end=spec["sim_frames"])
     common.setup_ortho_camera(sc)
     common.setup_world(sc, color=(0.018, 0.032, 0.056), strength=0.16)
-    dom, ds = common.build_mantaflow_domain(
-        "dom_meridian_ozone",
-        resolution=res,
-        cache_dir=cache_dir or pathlib.Path("cache_meridian"),
-        dissolve=16,
-        vorticity=1.18,
-        noise=noise_scale > 0,
-        noise_scale=max(1, noise_scale),
-        noise_strength=1.75,
-        noise_pos_scale=2.35,
-        frame_end=spec["sim_frames"],
-        adaptive=True,
-    )
-    sources = _setup_meridian_ozone_sources(random.Random(SEED))
-    turb = common.add_turbulence_field("meridian_turb", (0.12, -0.08, 0.0), strength=3.1, size=0.38, flow=0.60, noise=0.45)
-    vort = common.add_vortex_field("meridian_vortex", (-0.22, 0.18, 0.0), strength=1.7, inflow=0.0)
-    mat, glow_node = _build_ionized_ozone_material(dom)
     arc_objs, arc_specs, pose_arcs = _build_branching_plasma_arcs(random.Random(SEED + 31))
     spark_objs, pose_sparks = _build_weld_sparks(random.Random(SEED + 53))
     lights, core_pt = _build_meridian_lights(sc)
     return dict(
         scene=sc,
-        domain=dom,
-        domain_settings=ds,
-        sources=sources,
-        fields=[turb, vort],
-        material=mat,
-        glow_node=glow_node,
+        domain=None,
+        domain_settings=None,
+        sources=[],
+        fields=[],
+        material=None,
+        glow_node=None,
         arc_objects=arc_objs,
         arc_specs=arc_specs,
         pose_arcs=pose_arcs,
@@ -476,57 +334,26 @@ def run(
     cpu: bool = False,
     frame_indices: list[int] | None = None,
 ) -> dict:
+    # Issue 4580: no Mantaflow. "sim" phase is a no-op (returns sim_seconds=0.0) so
+    # bake_all.py and ci harnesses that still request sim-then-render don't break.
     spec = ASSETS[ASSET_KEY]
-    res = int(resolution) if resolution > 0 else spec["mantaflow_res"]
-    noise_scale = spec["noise_scale"] if res >= 48 else 0
     folder = out_dir / ASSET_KEY
-    cache = folder / "cache"
     folder.mkdir(parents=True, exist_ok=True)
-
-    inputs = gas_cache.fingerprint(
-        dict(asset=ASSET_KEY, resolution=res, noise_scale=noise_scale, seed=SEED),
-        [__file__, common.__file__, gas_cache.__file__, route.__file__, storm.__file__],
-    )
 
     t0 = time.monotonic()
     sc = common.reset_scene(frame_end=spec["sim_frames"])
     common.setup_ortho_camera(sc)
     common.setup_world(sc, color=(0.018, 0.032, 0.056), strength=0.16)
 
-    if phase == "render":
-        dom, sim_seconds = gas_cache.load(folder, cache, inputs)
-    else:
-        if phase == "sim":
-            gas_cache.begin(cache)
-        dom, ds = common.build_mantaflow_domain(
-            "dom_meridian_ozone",
-            resolution=res,
-            cache_dir=cache,
-            dissolve=16,
-            vorticity=1.18,
-            noise=noise_scale > 0,
-            noise_scale=max(1, noise_scale),
-            noise_strength=1.75,
-            noise_pos_scale=2.35,
-            frame_end=spec["sim_frames"],
-            adaptive=True,
+    if phase == "sim":
+        return dict(
+            asset=ASSET_KEY,
+            faction_id=spec["faction_id"],
+            phase="sim",
+            resolution=0,
+            noise_scale=0,
+            sim_seconds=0.0,
         )
-        _setup_meridian_ozone_sources(random.Random(SEED))
-        common.add_turbulence_field("meridian_turb", (0.12, -0.08, 0.0), strength=3.1, size=0.38, flow=0.60, noise=0.45)
-        common.add_vortex_field("meridian_vortex", (-0.22, 0.18, 0.0), strength=1.7, inflow=0.0)
-        print(f"MANTAFLOW_SIM {ASSET_KEY} res={res} noise_scale={noise_scale}", flush=True)
-        sim_seconds = common.bake_mantaflow_domain(dom, folder)
-        print(f"MANTAFLOW_SIM_DONE {ASSET_KEY} {sim_seconds:.1f}s", flush=True)
-        if phase == "sim":
-            gas_cache.save(folder, cache, dom, ds, inputs, sim_seconds)
-            return dict(
-                asset=ASSET_KEY,
-                faction_id=spec["faction_id"],
-                phase="sim",
-                resolution=res,
-                noise_scale=noise_scale,
-                sim_seconds=round(sim_seconds, 2),
-            )
 
     backend, devices = common.setup_cycles(
         sc,
@@ -536,9 +363,9 @@ def run(
         denoise=spec["use_denoising"],
         max_bounces=8,
         volume_bounces=2,
+        volume_step_rate=0.25,
         seed=SEED,
     )
-    _, glow_node = _build_ionized_ozone_material(dom)
     _, _, pose_arcs = _build_branching_plasma_arcs(random.Random(SEED + 31))
     _, pose_sparks = _build_weld_sparks(random.Random(SEED + 53))
     _, core_pt = _build_meridian_lights(sc)
@@ -549,7 +376,6 @@ def run(
     for i in indices:
         fr = sample_frames[i]
         sc.frame_set(fr)
-        glow_node.outputs[0].default_value = OZONE_GLOW_CURVE[i]
         core_pt.data.energy = 45.0 + 260.0 * ARC_INTENSITY_CURVE[i]
         pose_arcs(i)
         pose_sparks(i / 15.0)
@@ -567,12 +393,12 @@ def run(
         status="selftest_cpu" if cpu else "baked_gpu",
         backend=backend,
         device=devices,
-        resolution=res,
-        noise_scale=noise_scale,
+        resolution=0,
+        noise_scale=0,
         tile=tile,
         samples=samples,
         frames=len(indices),
-        sim_seconds=round(sim_seconds, 2),
+        sim_seconds=0.0,
         render_seconds=round(render_seconds, 2),
         total_seconds=round(time.monotonic() - t0, 2),
         channels=list(spec["channels"]),

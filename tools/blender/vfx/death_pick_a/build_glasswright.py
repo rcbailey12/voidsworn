@@ -669,6 +669,7 @@ def run(
         transmission_bounces=10,
         transparent_max_bounces=20,
         volume_bounces=2,
+        volume_step_rate=0.25,
         seed=SEED,
     )
     # Keep glass silhouettes opaque in alpha so dark jewel refractive panes stay solid against dark space.

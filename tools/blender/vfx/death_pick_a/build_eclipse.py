@@ -839,6 +839,7 @@ def run(
         max_bounces=8,
         volume_bounces=2,
         glossy_bounces=4,
+        volume_step_rate=0.25,
         seed=SEED,
     )
 

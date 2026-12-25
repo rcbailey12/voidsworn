@@ -40,6 +40,7 @@ for p in (str(HERE), str(VFX_DIR)):
         sys.path.insert(0, p)
 
 import build_chorus
+import build_damage_vent
 import build_eclipse
 import build_glasswright
 import build_hullbreaker
@@ -549,18 +550,27 @@ def _check_scenes_and_shaders_in_cwd():
                 f"objects {len(bpy.data.objects)}!={base_obj_count}, meshes {len(bpy.data.meshes)}!={base_mesh_count}"
             )
 
-    # 6. Meridian Directorate (bold arcs + volumetric ozone + weld sparks)
+    # 6. Meridian Directorate (issue 4580: bold arcs + weld sparks only; no Mantaflow ozone orb).
     md = build_meridian.build_scene_for_inspection()
     _assert_camera(md["scene"], "meridian")
-    if md["domain_settings"].resolution_max != 192 or md["domain_settings"].noise_scale != 2:
-        raise AssertionError("meridian must default to Mantaflow res=192, noise_scale=2")
+    if md["domain"] is not None or md["domain_settings"] is not None:
+        raise AssertionError("meridian must have NO Mantaflow domain after issue 4580 (cyan ozone orb removed)")
     main_arcs = [a for a in md["arc_specs"] if a["level"] == 0]
     if len(main_arcs) < 4 or any(a["core"].data.bevel_depth < 0.025 for a in main_arcs):
         raise AssertionError("meridian primary arcs must be bold enough for cam 170 (bevel_depth >= 0.025)")
     if len(md["sparks"]) < 50:
         raise AssertionError(f"meridian expected >=50 hot weld sparks, got {len(md['sparks'])}")
 
-    print("PASS scene_and_shader_audit: all 7 assets (6 factions) verified", flush=True)
+    # 7. Issue 4580 damage_vent: shared 4K rising-plume volumetric asset (standalone, not in ASSET_ORDER).
+    dv = build_damage_vent.build_scene_for_inspection()
+    _assert_camera(dv["scene"], "damage_vent")
+    if dv["material"] is None or dv["domain"] is None:
+        raise AssertionError("damage_vent must build a volumetric material + domain cube")
+    for name in ("DamageVentPhase", "DamageVentHeight", "DamageVentDensity", "DamageVentHotDensity"):
+        if dv["material"].node_tree.nodes.get(name) is None:
+            raise AssertionError(f"damage_vent material missing {name} drive node")
+
+    print("PASS scene_and_shader_audit: all 7 Stage-1 assets + damage_vent verified", flush=True)
 
 
 def check_fast_cpu_sanity_renders():
@@ -576,7 +586,7 @@ def check_fast_cpu_sanity_renders():
             ("death_glasswright_shatter", lambda: build_glasswright.run(tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[4])),
             ("death_chorus_rupture", lambda: build_chorus.run("death_chorus_rupture", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[0, 5, 15])),
             ("death_chorus_ichor", lambda: build_chorus.run("death_chorus_ichor", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[0, 5, 15])),
-            ("death_meridian_arc_blast", lambda: build_meridian.run(tmp, phase="all", tile=64, samples=2, resolution=24, cpu=True, frame_indices=[4])),
+            ("death_meridian_arc_blast", lambda: build_meridian.run(tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[4])),
         ]
         for asset_key, fn in jobs:
             rec = fn()
