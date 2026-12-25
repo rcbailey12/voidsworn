@@ -15,6 +15,7 @@ const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
+const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 const KeyBindingsDrawer := preload("res://ui/theme/key_bindings_drawer.gd")
@@ -788,6 +789,7 @@ func _label(txt: String, size := 17, col := BONE, f: Font = null) -> Label:
 func _button(txt: String, act: String, arg: Variant = null, primary := false, keys := false) -> Button:
 	var b := Button.new()
 	b.text = txt
+	OrdersKit.show_title_case(b)
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.focus_mode = Control.FOCUS_ALL if keys else Control.FOCUS_NONE
 	if primary:
@@ -2555,7 +2557,6 @@ func show_end(title: String, body: String, win: bool, external := false, continu
 		next.name = &"BattleResultContinue"
 		if brief:
 			Kit.go(next, k)
-			_show_title_case(next)
 		row.add_child(next)
 	else:
 		row.add_child(_button("Fight again", "restart", null, true, true))
@@ -2580,19 +2581,6 @@ func show_end(title: String, body: String, win: bool, external := false, continu
 	_end_first = first
 	H5.panel_arrive(endcard, k, comms_still, false)
 	get_tree().create_timer(0.75).timeout.connect(_grab_end_focus.bind(weakref(first)), CONNECT_ONE_SHOT)
-
-
-# Shows a button's words in Title Case, as the kit's own buttons read, and leaves its text as the battle wrote it (the
-# result checks and the playtest tools find the button by that text).
-func _show_title_case(b: Button) -> void:
-	var domain := TranslationServer.get_or_add_domain(&"battle_title_case")
-	domain.clear()
-	domain.set_locale_override("en")
-	var words := Translation.new()
-	words.locale = "en"
-	words.add_message(b.text, Kit.title_case(b.text))
-	domain.add_translation(words)
-	b.set_translation_domain(&"battle_title_case")
 
 
 # the in-battle menu (Esc with nothing to cancel, or Menu on the sheet): items are [text, action, arg]. body, when given,
