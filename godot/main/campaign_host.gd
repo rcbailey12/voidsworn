@@ -209,11 +209,13 @@ static func has_save(path: String = Campaign.SAVE_PATH) -> bool:
 
 
 var _music_page := ""   # the music key last played (music_key); "" after a battle, so the page plays again
+var _music_rewards := false   # issue 4534: that music was asked for by the rewards of a won battle
 
 
 # Issue 1482 / 3525: which music a campaign page asks for. "title", "map:<sector>", "yard:<sector>" (shipyard page or
 # drydock repair_stop modal, falling back to the map bed if no shipyard track is wired), "end" (run-end bed or silent
 # fade-out), or the page kind itself for pages that keep whatever plays (battle briefing, setup pages, fleet screen).
+# Issue 4534: a won battle's rewards ask for the map bed too, as they do when a save is resumed at them.
 const MAP_MUSIC_PAGES := ["map"]
 const YARD_MUSIC_PAGES := ["shipyard", "drydock"]
 static func music_key(kind: String, run, modal = null) -> String:
@@ -224,16 +226,28 @@ static func music_key(kind: String, run, modal = null) -> String:
 	var in_drydock := modal is Dictionary and str((modal as Dictionary).get("kind", "")) == "repair_stop"
 	if kind in YARD_MUSIC_PAGES or in_drydock:
 		return "yard:%d" % int((run as Dictionary).get("sector", 1)) if run is Dictionary else "yard"
-	if kind in MAP_MUSIC_PAGES and run is Dictionary:
+	if run is Dictionary and (kind in MAP_MUSIC_PAGES or on_rewards(kind, run)):
 		return "map:%d" % int((run as Dictionary).get("sector", 1))
 	return kind
+
+
+# Issue 4534: the page stays "battle" from the briefing to the last prize. The run holds a reward only once the fight is
+# settled, so that is what tells the two apart.
+static func on_rewards(kind: String, run) -> bool:
+	return kind == "battle" and run is Dictionary and (run as Dictionary).get("reward") is Dictionary
 
 
 func _on_changed() -> void:
 	C.set_teaching_tips(not bot and not Teaching.is_off() and not main.args.has("no-tips"))
 	# the map, shipyard/drydock, title and run-end music (the music helper's player)
-	var key := music_key(str(C.page.get("kind", "")), C.RUN, C.modal_d)
+	var kind := str(C.page.get("kind", ""))
+	var key := music_key(kind, C.RUN, C.modal_d)
 	if main.music != null and key != _music_page:
+		# The battle carries its sting over one track change, and the rewards' map bed used it. Carry what is left of the
+		# sting once more, so quick picks do not cut it off at the next sector or the run's end.
+		if _music_rewards and main.music.has_method("carry_sting_on_continue"):
+			main.music.carry_sting_on_continue()
+		_music_rewards = on_rewards(kind, C.RUN)
 		_music_page = key
 		if key.begins_with("map:"):
 			main.music.play_map(int(key.substr(4)))
