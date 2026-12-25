@@ -1,6 +1,6 @@
 extends SceneTree
-# Issue 1211 follow-up (Artoo's review of PRs 1170 and 1220): two enemy volleys overlap on one shield, on the fitted skin
-# and on the egg, with Reduced Flashing off and on. Both volleys play under a quarter-speed hit pause.
+# Issue 1211 follow-up (Artoo's review of PRs 1170 and 1220): two enemy volleys overlap on one fitted shield,
+# with Reduced Flashing off and on. Both volleys play under a quarter-speed hit pause.
 # The round budget shortens the first volley's wait so its draining hit is still in flight when the second volley starts.
 # The second volley (one quick shot, hull only) lands between the first volley's two hits,
 # and the check asserts that order. The clean collapse (R340) must start once, on the draining hit, from the shared
@@ -85,9 +85,8 @@ func _volley(b: Probe, tag: String, a: String, t: String, shots: Array, hits: Ar
 	await b._play_fire(e, grp)
 
 
-func _case(shape: String, calm: bool) -> void:
-	var name := "%s, reduced flashing %s" % [shape, "on" if calm else "off"]
-	OS.set_environment("VS_SHIELD_SHAPE", shape)
+func _case(calm: bool) -> void:
+	var name := "fitted, reduced flashing %s" % ("on" if calm else "off")
 	var api := API.new()
 	var error := api.load_rules()
 	if error != "":
@@ -119,8 +118,7 @@ func _case(shape: String, calm: bool) -> void:
 	if S == null or S._shield_mat == null:
 		b.free()
 		return
-	_check(bool(S._shield_mat.get_shader_parameter("fitted_shape")) == (shape == "fitted"),
-		"%s: the target wears the %s shield" % [name, shape])
+	_check(bool(S._shield_mat.get_shader_parameter("fitted_shape")), "%s: the target wears the fitted shield" % name)
 	_check(S._fail_look == 2, "%s: the clean collapse is the failure look (R340)" % name)
 	var brk0 := _brk(S)
 	var brk_seen: Array = []
@@ -172,10 +170,10 @@ func _case(shape: String, calm: bool) -> void:
 func _run() -> void:
 	LOOK.set_look("cine", false)
 	_orders()
-	for shape in ["fitted", "egg"]:
-		for calm in [false, true]:
-			await _case(shape, calm)
+	OS.set_environment("VS_SHIELD_SHAPE", "fitted")   # the live shield (the egg was replaced on Nov 18)
+	for calm in [false, true]:
+		await _case(calm)
 	OS.set_environment("VS_SHIELD_SHAPE", "")
 	if failures == 0:
-		print("shield overlap: PASS (two overlapping volleys; the collapse starts once, on the draining hit, on the fitted and the egg shield, with reduced flashing off and on)")
+		print("shield overlap: PASS (two overlapping volleys; the collapse starts once, on the draining hit, on the fitted shield, with reduced flashing off and on)")
 	quit(0 if failures == 0 else 1)

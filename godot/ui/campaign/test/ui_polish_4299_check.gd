@@ -1,6 +1,7 @@
 extends SceneTree
 ## Issue 4299 (Refs 4255; Ryan's locked pick 2A and Decision 11 items A2 to B9): the campaign, shipyard, dialog, Lineage and
-## map polish, headless, each surface at 1920x1080 and 2560x1440, at Normal (1.0), Large (1.15) and Larger (1.3).
+## map polish, headless, each surface at 1920x1080 at Larger (1.3) and at 2560x1440 at Normal (1.0), the tightest and the
+## roomiest (issue 4521). The choices, the crowded sectors and the named camera poses keep their own sizes.
 ##   1. Dialogs: the words stand centred in the frame and the frame in the window, scrolled or not.
 ##   2. Sector briefing: opening the Enemy dossier moves neither the frame nor its toggle, and scarcity is said once.
 ##   3. Colours: every checked text colour reads at 4.5:1 or better on gunmetal, 7:1 on the scrim over a white scene.
@@ -41,7 +42,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(2560, 1440)]
-const SCALES := [1.0, 1.15, 1.3]
+const GRID := [[Vector2i(1920, 1080), 1.3], [Vector2i(2560, 1440), 1.0]]   # window, scale
 const LONG := "Sunward Martyr of the Ninth Pyre"
 const UNRELEASED := "test_unreleased"   # a test-only hull (_hold_back_a_hull)
 const EMBER := Color("#ff8a3a")
@@ -109,26 +110,25 @@ func _run() -> void:
 	C.arcs_on = true
 	await _open_ui(false)
 	_check_colours()
-	for size: Vector2i in SIZES:
-		for scale: float in SCALES:
-			var tag := "%dx%d at %.2f" % [size.x, size.y, scale]
-			await _resize(size, scale)
-			await _check_dialogs(tag)
-			await _check_briefing(tag)
-			await _check_yard(tag)
-			await _check_lineage(tag)
-			await _check_variants(tag)
+	for setup: Array in GRID:
+		var tag := "%dx%d at %.2f" % [setup[0].x, setup[0].y, setup[1]]
+		await _resize(setup[0], setup[1])
+		await _check_dialogs(tag)
+		await _check_briefing(tag)
+		await _check_yard(tag)
+		await _check_lineage(tag)
+		await _check_variants(tag)
 	for setup: Array in [[SIZES[0], 1.0], [SIZES[0], 1.3], [SIZES[1], 1.15]]:
 		await _resize(setup[0], setup[1])
 		await _check_choices("%dx%d at %.2f" % [setup[0].x, setup[0].y, setup[1]])
 	await _close_ui()
 	await _open_ui(true)
-	for size: Vector2i in SIZES:
-		for scale: float in SCALES:
-			await _resize(size, scale)
-			await _check_map("%dx%d at %.2f, map" % [size.x, size.y, scale])
-			await _check_edges("%dx%d at %.2f, map" % [size.x, size.y, scale])
-			await _check_jump_words("%dx%d at %.2f, jump" % [size.x, size.y, scale])
+	for setup: Array in GRID:
+		var tag := "%dx%d at %.2f" % [setup[0].x, setup[0].y, setup[1]]
+		await _resize(setup[0], setup[1])
+		await _check_map(tag + ", map")
+		await _check_edges(tag + ", map")
+		await _check_jump_words(tag + ", jump")
 	await _check_crowded()
 	await _check_sight()
 	await _close_ui()
@@ -514,11 +514,11 @@ func _point(at: Vector2) -> void:
 
 
 # The bench follows the pointer, but Enter and Space buy what the keyboard holds. One order of each kind is held while the
-# pointer visits every other order in the list, and then one of the two is pressed: over the scales each kind meets both.
+# pointer visits every other order in the list, and then one of the two is pressed: over GRID's two scales each kind meets both.
 func _check_enter_target(tag: String) -> void:
 	var kinds := ["buyHull", "buyFitMod", "buyMod", "lateBuy"]
 	for act: String in kinds:
-		var key: Key = [KEY_ENTER, KEY_SPACE][(kinds.find(act) + SCALES.find(UiScale.player)) % 2]
+		var key: Key = [KEY_ENTER, KEY_SPACE][(kinds.find(act) + int(UiScale.player > 1.2)) % 2]
 		_new_run()
 		C.RUN["credits"] = 999
 		C.RUN["cpCap"] = 40

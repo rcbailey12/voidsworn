@@ -170,7 +170,10 @@ func _check_shield_break(full: bool) -> void:
 	var hull := Node3D.new()
 	fx.add_child(hull)
 	var mesh := MeshInstance3D.new()
-	mesh.mesh = BoxMesh.new()
+	# Cruiser proportions (issue 4521). The shield skin's grid steps by the longest side, so a cube here took over a minute.
+	var box := BoxMesh.new()
+	box.size = Vector3(12, 3, 4)
+	mesh.mesh = box
 	hull.add_child(mesh)
 	fx.add_ship("shielded", hull, {"cls": "Cruiser", "faction": "sunward", "shielded": true, "meshes": [mesh]})
 	var ship = fx.ship("shielded")
