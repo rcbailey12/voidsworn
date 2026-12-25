@@ -24,18 +24,24 @@ func _init() -> void:
 		["s2_05 H2: no fire, acid or gravity after the objective is won", c_objective_ticks],
 		["s2_05 H3: every Eclipse ship lost on the winning blow comes back", c_win_revives],
 		["3A 4: a ram that takes the last ship of both sides is a win both ways", c_mutual_ram],
-		["3A 4 guard: ramming the hunted flagship with your last ship still wins, and other rams still lose", c_ram_edges],
+		["3A 4 guard: a ram that leaves an enemy still loses", c_ram_edges],
+		["one blow: a dead fleet never wins because the enemies left are past the rout line", c_blow_rout],
+		["one blow: the target of the battle dying with your last ship is a win both ways", c_blow_target],
+		["one blow: the dearest ship lost on the winning blow comes back, not a cheaper wreck", c_blow_rise],
+		["a new battle starts with no hold left over", c_hold_reset],
 		["s2_04 H1: a burning boss gains nothing from Commands, feeding, bites or an ally", c_burning_repair],
 		["s2_04 H1: a burning Glasswright boss does not refill its shields", c_burning_glass],
 		["s2_04 H1: a burning boss alone does not announce a restore it cannot use", c_burning_command],
 		["s2_04 H2: the patrol judges range from the hex the ship entered", c_patrol_range],
 		["s2_04 H2: a ship the patrol kills stops there and spends no Drill Revision", c_patrol_kill],
+		["s2_04 H2 guard: a ship that fires on the move is struck once, after its shot", c_patrol_late],
 		["s2_04 M1: the spinal blast skips a ship the same blast already killed", c_nova_dead],
 		["s2_04 M2: a reserve off the board gives and takes no cover, aura or feed", c_reserve],
 		["s2_04 M3: a pinned ship stays on its hex whatever it uses", c_pin],
 		["s2_04 M3: a pinned ship's own turn never moves it", c_pin_ai],
-		["b5_t2_04 E5: the rises always go to the highest CP that fell this round", c_rise_order],
+		["b5_t2_04 E5: the rises always go to the highest CP that fell this round, and a tie to the first", c_rise_order],
 		["b5_t2_04 E5: a displaced wreck stays dark, a tie keeps the first, and a spent rise stays spent", c_rise_edges],
+		["b5_t2_04 E5: with two rises the last of equal wrecks gives way, whatever the fleet order", c_rise_two],
 	]
 	var ok := 0; var bad := 0
 	for c in cases:
@@ -167,10 +173,6 @@ func c_mutual_ram() -> void:
 		want(dead(P[0]) and dead(E[0]) and ended() == "win/enemy_gone", "%s ram: ended %s" % ["your" if ours else "their", ended()])
 
 func c_ram_edges() -> void:
-	fresh("sunward", ["penitent"], "meridian", ["h_vanguard", "h_picket"])
-	B["obj"] = {"type": "hunt", "rounds": 6}; E[0]["flagship"] = true
-	bare(P[0]); bare(E[0]); ram(P[0], E[0])
-	want(dead(P[0]) and dead(E[0]) and ended() == "win/flagship", "hunt: ended " + ended())
 	for ours in [true, false]:
 		fresh("sunward", ["penitent"], "meridian", ["h_vanguard", "h_picket"])
 		bare(P[0]); bare(E[0])
@@ -180,6 +182,80 @@ func c_ram_edges() -> void:
 	fresh("sunward", ["penitent"], "meridian", ["h_vanguard"])
 	bare(P[0]); ram(E[0], P[0])
 	want(not dead(E[0]) and ended() == "loss/fleet_lost", "the rammer lives: ended " + ended())
+
+# ---------------- one blow, several deaths ----------------
+# Both ships die in one blow: "ram" and "rammed" by who rammed, "counter-fire" by your braced ship's reply to the shot that kills it, "tick" by fire at one round start.
+func blow(how: String, u, t) -> void:
+	bare(u); bare(t)
+	match how:
+		"ram": want(ram(u, t), how + ": no ram")
+		"rammed": want(ram(t, u), how + ": no ram")
+		"counter-fire":
+			put(u, 12, 7, 0); put(t, 14, 7, 3); u["braced"] = true; u["fx"]["riposte"] = 50
+			t["weapons"] = [gun()]; R.fireWeapon(t, 0, u)
+		"tick":
+			burn(u); burn(t); api._next_round()
+	want(dead(u) or u.get("risen") != null, how + ": fixture: your ship lived")
+	want(dead(t), how + ": fixture: the enemy lived")
+	want(held().is_empty(), how + ": still holding after the blow: " + str(held()))
+
+func held() -> Array: return ["_end_hold", "_loss_waits"].filter(func(k): return R.get(k) == true)
+
+func c_blow_rout() -> void:
+	for how in ["ram", "rammed", "counter-fire", "tick"]:
+		fresh("sunward", ["penitent"], "meridian", ["h_vanguard", "h_picket"])
+		B["cp0"] = {"player": R.sideCP("player"), "enemy": R.sideCP("enemy")}
+		var left := cp(E[1])
+		want(left <= B["cp0"]["enemy"] * 0.35, "fixture: the picket alone should be past the rout line")
+		blow(how, P[0], E[0])
+		want(ended() == "loss/fleet_lost", "%s: ended %s" % [how, ended()])
+	fresh("sunward", ["penitent", "warden"], "meridian", ["h_vanguard", "h_picket"])   # guard: with a ship left it is still a rout
+	B["cp0"] = {"player": R.sideCP("player"), "enemy": R.sideCP("enemy")}
+	blow("ram", P[0], E[0])
+	want(ended() == "win/rout", "guard: a fleet with a ship left: ended " + ended())
+
+func c_blow_target() -> void:
+	for how in ["ram", "rammed", "counter-fire", "tick"]:
+		for type in ["hunt", "flagship", "intercept"]:
+			fresh("sunward", ["penitent"], "meridian", ["h_vanguard", "h_picket"])
+			B["obj"] = {"type": type, "rounds": 6, "need": 1, "total": 1, "kill": 0, "esc": 0, "exitR": 5}
+			E[0]["transport" if type == "intercept" else "flagship"] = true
+			blow(how, P[0], E[0])
+			want(ended() == ("win/convoy_broken" if type == "intercept" else "win/flagship"), "%s, %s: ended %s" % [type, how, ended()])
+
+# The Mote falls first and holds the only rise. Then the Totality falls on the blow that wins.
+func c_blow_rise() -> void:
+	for how in ["ram", "rammed", "counter-fire", "own blast", "ram shock", "tick"]:
+		var boss: bool = how == "ram shock"
+		fresh("eclipse", ["penitent", "d_scythe", "d_totality"], "meridian", ["h_boss", "h_picket"] if boss else ["h_picket"], {"kind": "boss"} if boss else {})
+		legion("player")
+		var mote = P[1]; var big = P[2]; var t = E[0]
+		for u in P: u["pflag"] = is_same(u, P[0])
+		if how == "tick": burn(mote)   # it burns out first in the same tick: a rise from an earlier round is already spent
+		else: mote["hp"] = 0; R.killUnit(mote, t)
+		want(how == "tick" or mote.get("riseAt") != null and not R.jt(B.get("over")), how + ": fixture: the Mote should hold the rise")
+		match how:
+			"own blast":
+				var n = P[0]; n["ab"] = "nova"; n["abCd"] = 0; put(n, 8, 7, 0); put(t, 12, 7); put(big, 14, 7)
+				bare(t); bare(big); B["units"].erase(t); B["units"].push_front(t)   # the enemy is hit first
+				R.useAbility(n, {"hex": {"q": 13, "r": 7}})
+			"ram shock":   # the shock kills the boss beside the ship it rams, before the recoil kills the rammer
+				bare(big); bare(t); bare(E[1], 2000); E[1]["maxHp"] = 2000.0; big["fx"]["ramSplash"] = 0.5
+				put(t, 12, 8, 0)
+				want(ram(big, E[1]), how + ": no ram")
+			_: blow(how, big, t)
+		want(dead(t) and str(B.get("over")) == "win", "%s: ended %s" % [how, ended()])
+		want(not dead(big) and big["hp"] > 1 and dead(mote), "%s: Totality %s, Mote %s" % [how, "dead" if dead(big) else "back", "dead" if dead(mote) else "back"])
+		want(held().is_empty(), how + ": still holding after the blow")
+		want(B["legion"]["player"]["used"] == 1 and R.risers("player") == 0, how + ": one rise should be spent and none waiting")
+
+func c_hold_reset() -> void:
+	fresh("sunward", ["penitent"], "meridian", ["h_picket"])
+	for k in ["_end_hold", "_loss_waits", "_loss_due"]: R.set(k, true)
+	fresh("sunward", ["penitent"], "meridian", ["h_picket"])
+	want(held().is_empty() and R.get("_loss_due") != true, "a hold survived into a new battle")
+	E[0]["hp"] = 0; R.killUnit(E[0], P[0])
+	want(ended() == "win/enemy_gone", "the new battle ended " + ended())
 
 # ---------------- a burning boss ----------------
 func boss_fight(fac: String, hulls: Array) -> void:
@@ -226,7 +302,7 @@ func c_burning_command() -> void:
 	want(B.get("cmdENext") != null, "guard: it may still restore a ship beside it")
 
 # ---------------- the patrol ----------------
-func patrol(tpl: String, from: int, to: int, hp: float) -> Dictionary:   # {e, hulk: the hex its wreck blocks}
+func patrol(tpl: String, from: int, to: int, hp: float, late = null) -> Dictionary:   # late: what it does on the move
 	fresh("sunward", ["reliquary", "penitent"], "meridian", [tpl, "h_picket"],
 		{"admiral": "maren", "lineage": {"id": "maren", "picks": ["maren:B:0:1"], "capstone": null}})
 	B["tree"].append({"k": "standingGroup", "key": "maren:B:0:1"})
@@ -239,7 +315,7 @@ func patrol(tpl: String, from: int, to: int, hp: float) -> Dictionary:   # {e, h
 	var reach = R.computeReach(e)
 	for st in reach.states:
 		if st.q == to and st.r == 7:
-			R.moveUnit(e, st); break
+			R.moveUnit(e, st, null if late == null else {"onLate": late.bind(e, sq)}); break
 	want(e["q"] == to, "fixture: the ship never reached its hex")
 	return {"e": e, "sq": sq}
 
@@ -255,6 +331,13 @@ func c_patrol_kill() -> void:
 	want(dead(hit.e), "fixture: the patrol should kill it")
 	want(not R.jt(B.get("treeDrillUsed")) and P[1]["q"] == 4 and P[1]["r"] == 12, "a dead ship spent Drill Revision")
 	want(B["terrain"].get(R.hkey(8, 7)) == "hulk" and B["terrain"].get(R.hkey(10, 7)) == null, "its wreck is not where it stopped: " + str(B["terrain"]))
+
+func c_patrol_late() -> void:
+	var seen := []
+	var hit := patrol("h_picket", 13, 10, 1.0, func(e, sq): seen.append([int(e["q"]), dead(e), sq.get("treePatrolRound")]))
+	want(seen == [[10, false, null]], "its shot should come once, from the hex it entered and before the patrol: " + str(seen))
+	want(dead(hit.e) and hit.sq.get("treePatrolRound") == B["round"], "the patrol should strike after the shot")
+	want(B["log"].filter(func(x): return " fires " in str(x["m"])).size() == 1, "the patrol should strike once")
 
 # ---------------- the spinal blast ----------------
 func c_nova_dead() -> void:
@@ -366,10 +449,12 @@ func c_rise_order() -> void:
 		for i in rng.randi_range(1, ships.size()):
 			var t = ships.pop_at(rng.randi() % ships.size())
 			t["hp"] = 0; R.killUnit(t, P[0]); fallen.append(t)
-			# The plain rule: of everything that has fallen this round, the dearest ships rise.
-			var best := fallen.map(cp); best.sort(); best.reverse(); best = best.slice(0, slots)
-			var due := fallen.filter(func(u): return u.get("riseAt") != null).map(cp); due.sort(); due.reverse()
-			want(due == best, "%s fell %s: %s rise, not %s" % [fleet, fallen.map(cp), due, best])
+			# The plain rule, by ship and not only by CP: of everything that has fallen this round the dearest rise, and of equals the first to fall.
+			var rank := range(fallen.size())
+			rank.sort_custom(func(a, b): return a < b if cp(fallen[a]) == cp(fallen[b]) else cp(fallen[a]) > cp(fallen[b]))
+			var best := rank.slice(0, slots); best.sort()
+			var due := range(fallen.size()).filter(func(k): return fallen[k].get("riseAt") != null)
+			want(due == best, "%d rises, %s fell %s: numbers %s rise, not %s" % [slots, fleet, fallen.map(cp), due, best])
 			want(B["legion"]["enemy"]["used"] == best.size(), "%s rises booked for %d ships" % [B["legion"]["enemy"]["used"], best.size()])
 		var up := fallen.filter(func(u): return u.get("riseAt") != null)
 		api._next_round()
@@ -392,3 +477,23 @@ func c_rise_edges() -> void:
 	big["hp"] = 0; R.killUnit(big, P[0])
 	want(big.get("riseAt") == null, "the battleship has no rise left")
 	want(R.risers("enemy") == 0, "nothing else is due")
+
+func c_rise_two() -> void:
+	for back in [false, true]:   # the two Motes fall in fleet order, then against it
+		fresh("sunward", ["penitent"], "eclipse", ["d_scythe", "d_scythe", "d_harvester", "d_harvester", "d_totality", "d_jackal", "h_picket"])
+		legion("enemy", 2)
+		var first = E[1 if back else 0]; var last = E[0 if back else 1]
+		var up := func(): return E.filter(func(u): return u.get("riseAt") != null)
+		var fall := func(u): u["hp"] = 0; R.killUnit(u, P[0])
+		fall.call(first); fall.call(last)
+		want(up.call().size() == 2, "fixture: both Motes should hold a rise")
+		fall.call(E[3 if back else 2])
+		want(first.get("riseAt") != null and last.get("riseAt") == null, "back %s: the last Mote to fall should give way" % back)
+		fall.call(E[2 if back else 3])
+		var a = E[3 if back else 2]; var b = E[2 if back else 3]
+		want(first.get("riseAt") == null and a.get("riseAt") != null and b.get("riseAt") != null, "back %s: both cruisers should hold the rises" % back)
+		fall.call(E[4])
+		want(a.get("riseAt") != null and b.get("riseAt") == null and E[4].get("riseAt") != null, "back %s: the last cruiser to fall should give way" % back)
+		api._next_round()
+		want(not dead(a) and not dead(E[4]) and dead(b) and dead(first) and dead(last), "back %s: the first cruiser and the Totality should be back" % back)
+		for u in E: want(not u.has("riseOrd"), "%s keeps a rise order it no longer needs" % u["name"])

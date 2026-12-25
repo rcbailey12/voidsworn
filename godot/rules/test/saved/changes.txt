@@ -1,5 +1,5 @@
 Saved manifest before: 4adee7eff29c75ffb2467349e5780474263f54580f3c64c5c8e2a4fb77ad5a02
-Saved manifest after: 0cf5122255ad9e600ed863606ac04a61f0215a0866a79a9bf7526283924dfa2a
+Saved manifest after: 93cf99232d3bcc63e8435b4220e30e66b7f52944579689094b60c2d197f318c6
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
@@ -11,16 +11,24 @@ FAIL battle s15
   turn 138, round 6, after end loss; unit x06 (player harrow)
   state.units[1].abCd: 1 -> 2
   later changed records: 1; total records: 140 -> 139
+FAIL battle s28
+  turn 95, round 2, after death x012; unit x012 (player d_scythe)
+  state.units[5].riseOrd: <missing> -> 1
+  later changed records: 7; total records: 171 -> 171
 FAIL battle s38
   turn 94, round 3, after end win; unit x06 (player cathedral)
   state.units[0].abCd: 2 -> 3
   later changed records: 1; total records: 96 -> 95
 FAIL battle s39
-  turn 273, round 6, after death x013; unit x013 (enemy d_totality)
-  state.units[6].hulk: true -> <missing>
-  later changed records: 130; total records: 384 -> 404
+  turn 91, round 2, after death x018; unit x018 (enemy d_jackal)
+  state.units[11].riseOrd: <missing> -> 1
+  later changed records: 146; total records: 384 -> 404
+FAIL battle t_ecl_framezero
+  turn 53, round 3, after death x04; unit none (battle state)
+  state.b.log[33]: {"c":"s","m":"The enemy fleet breaks and flees."} -> <missing>
+  later changed records: 1; total records: 55 -> 55
 FAIL battle t_hb_retasked
   turn 151, round 7, after death x06; unit none (battle state)
   state.b.over: "loss" -> false
   later changed records: 0; total records: 154 -> 154
-FAIL: saved Godot results; 380 battles checked, 5 changed, 0 other files changed, 5 failures; 15.893 s
+FAIL: saved Godot results; 380 battles checked, 7 changed, 0 other files changed, 7 failures; 13.944 s

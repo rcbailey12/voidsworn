@@ -974,6 +974,7 @@ static func fleet_power_for(run, hulls: Dictionary, rarities: Array, derive_ship
 
 func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 	_runfx = null
+	_end_hold = false; _loss_waits = false; _loss_due = false
 	_volleyExtraQ.clear()
 	structured_events_q.clear()
 	var word = cfg.get("seed")
@@ -2262,12 +2263,14 @@ func legionCan(t) -> bool:
 	var L = B["legion"].get(t["side"])
 	return L != null and (L["used"] < L["max"] or _cheaper_riser(t) != null)
 func _hullCp(u) -> float: return float(u["t"]["cp"]) if jt(u["t"].get("cp")) else 1.0
-# Issue 4552 (Ryan's lock 4A): the rises go to the highest CP. The cheapest wreck still waiting that this ship would replace, else null. A tie keeps the first to fall.
+func _waiting_risers(t) -> Array: return B["units"].filter(func(x): return x["side"] == t["side"] and jt(x.get("dead")) and x.get("riseAt") != null and not jt(x.get("fled")) and not is_same(x, t))
+# Issue 4552 (Ryan's lock 4A): the rises go to the highest CP. The cheapest wreck still waiting that this ship would replace, else null.
+# A tie keeps the first to fall: riseOrd counts equal wrecks in the order they fell, and only a second equal wreck carries it (saved battles hash every key).
 func _cheaper_riser(t) -> Variant:
 	var low = null
-	for x in B["units"]:
-		if x["side"] != t["side"] or not jt(x.get("dead")) or x.get("riseAt") == null or jt(x.get("fled")) or is_same(x, t): continue
-		if _hullCp(x) < _hullCp(low if low != null else t): low = x
+	for x in _waiting_risers(t):
+		var d = _hullCp(x) - _hullCp(low if low != null else t)
+		if d < 0 or (d == 0 and low != null and z0(x.get("riseOrd")) > z0(low.get("riseOrd"))): low = x
 	return low
 func legionRiseHex(u):
 	var occ = occMap()
@@ -2280,6 +2283,7 @@ func legionRiseHex(u):
 			bd = d; best = h
 	return best
 func legionRise(u, quiet = false) -> bool:
+	u.erase("riseOrd")
 	var h = legionRiseHex(u)
 	if h == null:
 		u["riseAt"] = null
@@ -4459,15 +4463,20 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 	var tail = ": " + ", ".join(parts) + "." + ((" " + String(res.sys) + "!") if jt(res.sys) else "")
 	if jt(o.get("torp")): logm("Torpedoes from " + String(u["name"]) + " reach " + String(t["name"]) + (" (a stray hit in the lane)" if jt(o.get("stray")) else "") + tail, pp(u))
 	else: logm(String(u["name"]) + " " + ("intercepts with" if jt(o.get("intercept")) else "fires") + " " + tv(w.get("n")) + " at " + String(t["name"]) + tail, pp(u))
+	var held := _end_hold
 	if not jt(o.get("torp")) and res.hits > 0 and jt(t.get("braced")) and not jt(t.get("dead")) and not jt(u.get("dead")) and not jt(o.get("intercept")) and t["side"] != u["side"]:
 		var rp = ownerFx(t).get("riposte")
 		if jt(rp):
 			var reply := _combat_hull(u, float(rp), _combat_source(t, {"id": "riposte", "n": "Brace counter-fire"}), true)
 			t["dealt"] = z0(t.get("dealt")) + rp; _quietHit(t, u, rp, reply, "riposte"); boonFx(u, "i_brace", "−" + ns(rp), -40)
 			emit_structured({"t": "reflect", "unit": u["id"], "from": t["id"], "kind": "riposte", "hull": rp, "hp": u["hp"]})
-			if u["hp"] <= 0: killUnit(u, t, false, reply)
+			if u["hp"] <= 0:
+				_end_hold = held or t["hp"] <= 0   # issue 4552: the shot and the reply kill each other in one blow
+				killUnit(u, t, false, reply)
 	if t["hp"] <= 0:
 		t["killCause"] = killCauseOf(w, t); killUnit(t, o["by"] if o.get("by") != null else u, false, fatal, w["k"] == "flak" and jt(t.get("isSq")) and not jt(u.get("isSq")))
+	if _end_hold != held:
+		_end_hold = held; checkEnd()
 	return true
 func _ram_budget(u):
 	if u == null or jt(u.get("isSq")) or jt(u.get("braced")) or jt(u.get("dead")) or jt(u.get("rammed")): return 0
@@ -4556,6 +4565,9 @@ func ramUnit(u) -> bool:
 	if rnd() < 0.35:
 		var sy = systemDamage(t, e.sec)
 		if jt(sy): logm(String(t["name"]) + ": " + String(sy) + ".", pp(u))
+	# Issues 3796 (R579) and 4552: a ram that also wrecks the rammer is one blow. The end check waits for the shock, both ships and their blasts.
+	var held := _end_hold
+	_end_hold = held or u["hp"] <= 0
 	if jt(u.get("fx")) and jt(u["fx"].get("ramSplash")):
 		var sd = JSM.jsround(e.dmg * u["fx"]["ramSplash"])
 		var hitl = []
@@ -4569,14 +4581,11 @@ func ramUnit(u) -> bool:
 			if x["hp"] <= 0: killUnit(x, u, false, shock)
 		if not splash_targets.is_empty():
 			emit_structured({"t": "aoe_blast", "kind": "ram_splash", "origin": {"q": int(t["q"]), "r": int(t["r"])}, "faction": str(u["fac"]), "targets": splash_targets})
-	# Issues 3796 (R579) and 4552: a ram that wrecks both ships is one blow. A loss waits for both deaths, so the last ship of each side is your win, whoever rammed.
-	var loss_waited := _loss_waits
-	_loss_waits = loss_waited or (t["hp"] <= 0 and u["hp"] <= 0)
 	if t["hp"] <= 0:
 		t["killCause"] = "big"; killUnit(t, u, false, ram_hit)
 	if u["hp"] <= 0:
 		u["killCause"] = "big"; killUnit(u, t, false, recoil)
-	_loss_waits = loss_waited
+	_end_hold = held; checkEnd()
 	if not jt(u.get("dead")):
 		if u["side"] == "player" and jt(u.get("pflag")) and capM3("warlordRun") and u["hp"] > 0:
 			var restored = min(u["maxHp"] - u["hp"], JSM.jsround(u["maxHp"] * 0.1))
@@ -4666,9 +4675,11 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 		var L = B["legion"][t["side"]]
 		if L["used"] < L["max"]: L["used"] = L["used"] + 1
 		else:
-			var low = _cheaper_riser(t); low["riseAt"] = null
+			var low = _cheaper_riser(t); low["riseAt"] = null; low.erase("riseOrd")
 			logm(String(low["name"]) + " gives up its frames and stays dark.", "x")
 		t["reanimated"] = true; t["riseAt"] = B["round"] + 1
+		for x in _waiting_risers(t):
+			if _hullCp(x) == _hullCp(t): t["riseOrd"] = max(z0(t.get("riseOrd")), z0(x.get("riseOrd")) + 1)
 		logm(String(t["name"]) + " falls, but its wreck is already reassembling. It rises next round.", pp(t)); flt(t, "Reassembling: rises next round", eclCol(t), -30)
 	syncLose(t); chorusFeed(t, by)
 	var rfK = treeSkill("rollingFire")
@@ -5130,9 +5141,9 @@ func objectiveTick(_dq) -> void:
 		o["escore"] = o["escore"] + 1; logm("The enemy holds the relay (" + ns(o["escore"]) + "/3).", "e")
 	elif p and e: logm("The relay is contested.", "x")
 	checkEnd()
-# While one blow lands its deaths (roundStartBoth, ramUnit). Kept here and not in B: they never outlive the blow, and B is saved and hashed.
-var _end_hold := false     # checkEnd waits until the blow is over
-var _loss_waits := false   # a win still counts at once, a loss is only noted in _loss_due
+# While one blow lands its deaths. Kept here and not in B: they never outlive the blow, and B is saved and hashed.
+var _end_hold := false     # checkEnd waits until the blow is over, so every death and rise is settled before a win brings ships back (ramUnit, counter-fire, the spinal cannon, roundStartBoth)
+var _loss_waits := false   # your ticks (roundStartBoth): a win still counts at once, a loss is only noted in _loss_due
 var _loss_due := false
 func _loss_held() -> bool:
 	if _loss_waits: _loss_due = true
@@ -5197,21 +5208,15 @@ func checkEndRules() -> void:
 		if out >= o.need:
 			B["extracted"] = out   # issue 4049 Package 3A: the campaign pays a clean extraction bonus
 			_set_battle_end("win", "breakthrough"); logm(ns(out) + " ship" + ("s" if out > 1 else "") + " broke through. The fleet jumps clear.", "s"); return
-		if out > 0 and caps("player").size() + risers("player") + out < o.need and not _loss_held():
+		if out > 0 and caps("player").size() + risers("player") + out < o.need:
+			if _loss_held(): return
 			_set_battle_end("loss", "breakthrough_short"); B["withdraw"] = true; logm("Too few ships can still get through. The survivors jump clear.", "e"); return
 	# Issue 3796 (R579, Ryan Dec 13 2026): the boss's death wins a boss battle, even in the blow that takes the last capital.
 	if bossBattle and bossDown:
 		_set_battle_end("win", "boss"); B["routed"] = true; logm("The flagship is gone. Its escorts break and flee.", "s"); return
-	if caps("player").size() == 0 and risers("player") == 0 and not _has_reserve("player") and not _loss_held():
-		_set_battle_end("loss", "fleet_lost"); return
-	if bossBattle: return
+	# Issue 4552: the battle's target dying in the blow that takes your last ship is a win too. Only then does a dead fleet lose, whatever the rout line says.
 	if o != null and o.type == "intercept" and o["kill"] >= o.need:
 		_set_battle_end("win", "convoy_broken"); B["routed"] = true; logm("The convoy is broken. The escorts break off.", "s"); return
-	if o != null and o.type == "defend":
-		if o["hp"] <= 0:
-			_set_battle_end("loss", "station_lost"); B["withdraw"] = true; logm("The station falls. Your fleet is forced to withdraw.", "e"); return
-		if B["round"] > o["rounds"]:
-			_set_battle_end("win", "station_held"); logm("The station holds. The enemy withdraws.", "s"); return
 	if o != null and o.type == "hunt":
 		var f = null
 		for u in B["units"]:
@@ -5221,12 +5226,21 @@ func checkEndRules() -> void:
 			_set_battle_end("win", "flagship")
 			B["routed"] = true; logm("The flagship is destroyed. Its escorts scatter.", "s")
 			return
-	if jt(B.get("obj")) and B["obj"].type == "flagship":
+	if o != null and o.type == "flagship":
 		var any = false
 		for u in B["units"]:
 			if jt(u.get("flagship")) and u["side"] == "enemy" and not jt(u.get("dead")): any = true
 		if not any:
 			_set_battle_end("win", "flagship"); B["routed"] = true; logm("The enemy flagship is gone. The rest of their fleet scatters.", "s"); return
+	if caps("player").size() == 0 and risers("player") == 0 and not _has_reserve("player"):
+		if not _loss_held(): _set_battle_end("loss", "fleet_lost")
+		return
+	if bossBattle: return
+	if o != null and o.type == "defend":
+		if o["hp"] <= 0:
+			_set_battle_end("loss", "station_lost"); B["withdraw"] = true; logm("The station falls. Your fleet is forced to withdraw.", "e"); return
+		if B["round"] > o["rounds"]:
+			_set_battle_end("win", "station_held"); logm("The station holds. The enemy withdraws.", "s"); return
 	if jt(B.get("obj")) and B["obj"].type == "hold":
 		if B["obj"]["score"] >= 3:
 			_set_battle_end("win", "relay_held"); logm("The relay is yours. The enemy withdraws.", "s"); return
@@ -8023,6 +8037,7 @@ func _useAbility_raw(u, arg = null) -> bool:
 		var hitList = []
 		for x in alive():
 			if hdist(x, c) <= 1: hitList.append(x)
+		var held := _end_hold; _end_hold = true   # issue 4552: one shell, one blow
 		for x in hitList:
 			if jt(x.get("dead")): continue   # issue 4552: an earlier kill's reactor blast already took it
 			var dmg = novaDamage(u, x, c)
@@ -8032,6 +8047,7 @@ func _useAbility_raw(u, arg = null) -> bool:
 			flt(x, "−" + ns(r.hull), "#ff7a6e", 0)
 			logm("Spinal shell hits " + String(x["name"]) + " for " + ns(r.hull) + " hull" + ((" and " + ns(r.shield) + " shields") if jt(r.shield) else "") + ".", pe(x))
 			if x["hp"] <= 0: killUnit(x, u, false, r.combat_event)
+		_end_hold = held; checkEnd()
 		return true
 	u["abCd"] = abilityCd(u)
 	if a != "launch": logm(String(u["name"]) + ": " + String(ABILITIES[a]["n"]) + ".", pp(u))
