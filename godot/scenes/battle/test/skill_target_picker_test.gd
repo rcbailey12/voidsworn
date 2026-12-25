@@ -126,18 +126,18 @@ func _run() -> void:
 	_check(presses[0] == 1, "the battle button works after the picker closes")
 	b.free()
 
-	for skip in ["button", "Escape", "1", "right-click"]:
+	for skip in ["button", "Escape", "1"]:
 		api = _api(true)
 		b = _battle(api)
 		await process_frame
 		_check(_click_hud(b, "pick", first["id"]), "the first pick is ready before %s" % skip)
+		var right := InputEventMouseButton.new()
+		right.button_index = MOUSE_BUTTON_RIGHT
+		right.pressed = true
+		root.push_input(right)
+		_check(api.phase == "deployment" and api.view()["skill_target"]["picked"]["id"] == first["id"], "a right-click skips nothing (issue 4590)")
 		if skip == "button":
 			_check(_click_hud(b, "ask", "skip_skill_target"), "the prompt offers a Skip button")
-		elif skip == "right-click":
-			var click := InputEventMouseButton.new()
-			click.button_index = MOUSE_BUTTON_RIGHT
-			click.pressed = true
-			root.push_input(click)
 		else:
 			_tap_key(KEY_ESCAPE if skip == "Escape" else KEY_1)
 		_check(api.phase == "player" and _hex(api.unit(first["id"])) == _hex(first) and _hex(api.unit(second["id"])) == _hex(second), "skip with %s keeps the original deployment" % skip)

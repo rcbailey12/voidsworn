@@ -1,3 +1,16 @@
+Issue 4590, Burn 6 Tier 1 compared with main 3630984ad7
+
+9 of the 30 runs change. The other 21 and all 223 Hunter records are identical. Each fix was also replayed on
+its own against main.
+
+Saved promotions, 7 runs (c4, c6, c12, c18, c19, c22, c29): the two perks on offer after an event or a crew drill
+are now in the saved run as soon as they are dealt. Only the saved copy differs, for 2 or 3 records each, until
+the next save. Every button, choice, dice roll and result is the same.
+Impact Bracing salvage, 2 runs (c15, c27): a wreck with no refit of its own no longer offers Impact Bracing to a
+fleet that gains nothing from it, so the bot takes the scrap or another wreck and the run goes on from there.
+c15 166 -> 174 records, first change at 108; c27 153 -> 157, first change at 128.
+The Meridian Hunter, hull debt and ambush fixes change no saved run on their own.
+
 Issue 4572, Burn 5 Wave B3 compared with main e2328cc44c
 
 29 of the 30 runs change. c11 and all 223 Hunter records are identical. Each kind of change was also

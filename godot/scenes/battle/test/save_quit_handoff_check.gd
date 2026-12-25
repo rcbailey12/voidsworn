@@ -1,9 +1,9 @@
 # Issue 1451 (Artoo on PR 1486): the battle scene's Save and quit hand-off, headless, on the real battle scene.
 #   godot --headless --path godot --script res://scenes/battle/test/save_quit_handoff_check.gd
 # A campaign fight plays in battle.tscn with round saves wired as main.play_api wires them. Two runs:
-#   1. the write succeeds: the menu offers "Save and quit to title"; choosing it ends the scene through _finish (the retire
-#      guard runs) with result save_quit; the campaign leaves to the title, nothing settled; a cold load of the save text and
-#      Continue resume the same fight at the saved round.
+#   1. the write succeeds, and the fight is then won: the win is saved as the victory beat starts (issue 4590), the menu offers
+#      "Save and quit to title"; choosing it ends the scene through _finish (the retire guard runs) with result save_quit; the
+#      campaign leaves to the title with nothing paid yet; a cold load of the save text and Continue settle that win, once.
 #   2. the write fails: the menu does not offer Save and quit; it names what Continue loads ("from the last checkpoint"), and
 #      choosing it also ends through _finish without settling; Continue then opens the map checkpoint.
 extends SceneTree
@@ -68,6 +68,7 @@ func _run(write_ok: bool) -> void:
 		api.R._set_battle_end("win", "enemy_gone")
 		b._end_flow()
 		_check(b.ended and b.hud.endcard == null, "the victory beat has started but the end card is not up")
+		_check(b.round_saved == 2 and C.saved_battle.get("outcome") == "win", "the win is saved at once, before the menu opens (%s)" % C.saved_battle.get("outcome"))
 	b._open_menu()
 	await process_frame
 	var items: Array = b.hud._last.get("show_menu", ["", []])[1]
@@ -87,16 +88,19 @@ func _run(write_ok: bool) -> void:
 		b._on_action("save_quit_older", null)
 	await process_frame
 	_check(str(got.get("result", "")) == "save_quit" and b.finished_via == "_finish", "%s: the scene ends through _finish with save_quit (%s via %s)" % [tag, str(got.get("result")), b.finished_via])
-	var rnd := int(api.round_snap_round)
 	C.leave_battle_saved()
-	_check(C.page.get("kind") == "title" and C.SAVED_RUN != null and int(C.SAVED_RUN["stats"].get("battles", 0)) == 0 and C.B == null, "%s: the campaign is on the title, the run saved, nothing settled" % tag)
+	_check(C.page.get("kind") == "title" and C.SAVED_RUN != null and int(C.SAVED_RUN["stats"].get("battles", 0)) == 0 and C.B == null, "%s: the campaign is on the title, the run saved, nothing paid yet" % tag)
 	var text: String = C.save_text()
 	b.queue_free()
 	await process_frame
 	api = null
 	var D = _fresh(); D.load_save_text(text); D.titleScreen(); D.act("continueRun")
 	if write_ok:
-		_check(D.pending_battle != null and api != null and int(api.R.B["round"]) == rnd, "%s: a cold Continue resumes the fight at round %d" % [tag, rnd])
+		_check(D.pending_battle == null and api == null and D.saved_battle == null and int(D.RUN["stats"].get("battles", 0)) == 1 and D.RUN.get("reward") != null,
+			"%s: a cold Continue settles the win and opens its rewards, with no battle to replay (page %s)" % [tag, str(D.page.get("kind"))])
+		var purse: float = D.hullFunds()
+		var E = _fresh(); E.load_save_text(D.save_text()); E.titleScreen(); E.act("continueRun")
+		_check(E.pending_battle == null and int(E.RUN["stats"].get("battles", 0)) == 1 and E.hullFunds() == purse, "%s: the next Continue pays nothing more" % tag)
 	else:
 		_check(D.page.get("kind") == "map" and D.pending_battle == null and int(D.RUN["stats"].get("battles", 0)) == 0, "%s: Continue opens the map checkpoint (page %s)" % [tag, str(D.page.get("kind"))])
 

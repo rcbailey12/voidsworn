@@ -1,6 +1,6 @@
 # Issue 4564 (Burn 5, Wave B2): campaign economy, unlock and lesson fixes, each played through the campaign's own actions.
-#  1. Hull debt: strip, repair and refit never costs less than repairing the ship as it stands. Battles and free full
-#     restores clear the debt, and an old one never wakes up at 1 hull.
+#  1. Hull debt: strip, repair and refit never costs less than repairing the ship as it stands. Only a free full restore
+#     clears the debt: a battle keeps it (issue 4590), and a void one from an old save never wakes up at 1 hull.
 #  2. A Bleed-Off Capacitor that adds nothing is refused.
 #  3. Every yard sells the core hulls, no unlock lowers another hull's odds, and every hull unlock a faction pays for brings
 #     something.
@@ -253,20 +253,28 @@ func _gain(ship: Dictionary) -> float:
 
 
 func _debt_cleared() -> void:
-	# A battle that leaves the ship on the very hull its old debt was written at.
-	var ship := _in_debt()
-	var stop: Dictionary = C.RUN["map"]["cols"][0][0]
-	C.battleScreen({"kind": "battle", "fac": "eclipse", "col": 0, "node": stop["id"]})
-	for unit in C.B["units"]:
-		if unit["side"] == "player": unit["hp"] = 1.0
-	C.finish_battle("retreat")
-	var hull: float = ship["hp"]
-	var gain := _gain(ship)
-	C.RUN["inventory"] = ["prow"]
-	_yard()
-	_refit(ship)
-	check(hull == 1.0 and float(ship["hp"]) == hull + gain, "a retreat ends the debt: the refit adds its %s hull (%s to %s)" % [gain, hull, ship["hp"]])
+	# Issue 4590 (Ryan's pick 12A): a battle carries the debt, however it ends and whatever hull it leaves.
+	for fight in [["retreat", 1.0], ["win", 1.0], ["win", 30.0]]:
+		var fighter := _in_debt()
+		var owed: float = C._hull_debt(fighter)
+		var stop: Dictionary = C.RUN["map"]["cols"][0][0]
+		C.battleScreen({"kind": "battle", "fac": "eclipse", "col": 0, "node": stop["id"]})
+		for unit in C.B["units"]:
+			if unit["side"] == "player": unit["hp"] = fight[1]
+			elif fight[0] == "win":
+				unit["dead"] = true
+		C.finish_battle(fight[0])
+		var left: float = fighter["hp"]
+		var adds := _gain(fighter)
+		C.RUN["inventory"] = ["prow"]
+		_yard()
+		_refit(fighter)
+		check(owed > 0.0 and fighter["mods"].has("prow") and float(fighter["hp"]) == left + adds - owed,
+			"a %s at %s hull keeps the debt of %s: the refit takes the ship from %s to %s" % [fight[0], fight[1], owed, left, fighter["hp"]])
 
+	var ship: Dictionary
+	var hull: float
+	var gain: float
 	# Free full restores: the shipwright's two jobs and the event that heals the whole fleet.
 	for outcome in [{"repairOne": 1}, {"upgradeOne": 1}, {"healAll": 1.0}]:
 		ship = _in_debt()
