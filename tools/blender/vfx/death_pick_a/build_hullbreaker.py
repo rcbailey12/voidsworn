@@ -301,15 +301,18 @@ def _make_molten_slag_material(name: str):
     pt.inputs["To Max"].default_value = 1.0
     nt.links.new(geo.outputs["Pointiness"], pt.inputs["Value"])
 
+    # Issue 4580 Neon R1: tone slag plates to dark charred iron/slag with thin glowing molten edges
+    # (was em_gain=8.0, bright peach slab under AgX). Pointiness rim mask keeps the heated fissures
+    # restrained to the cracked edges, not the plate face.
     em_gain = nt.nodes.new("ShaderNodeValue")
-    em_gain.outputs[0].default_value = 8.0
+    em_gain.outputs[0].default_value = 3.0
 
     em_mul = nt.nodes.new("ShaderNodeMath")
     em_mul.operation = "MULTIPLY"
     nt.links.new(pt.outputs["Result"], em_mul.inputs[0])
     nt.links.new(em_gain.outputs[0], em_mul.inputs[1])
 
-    bsdf.inputs["Emission Color"].default_value = (1.0, 0.26, 0.02, 1.0)
+    bsdf.inputs["Emission Color"].default_value = (1.0, 0.18, 0.02, 1.0)
     nt.links.new(em_mul.outputs["Value"], bsdf.inputs["Emission Strength"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat, em_gain
@@ -373,6 +376,63 @@ def _build_slag_debris(rnd: random.Random):
             ob.scale = (sc_k, sc_k, sc_k)
 
     return [c[0] for c in chunks], pose
+
+
+def _build_cookoff_sparks(rnd: random.Random):
+    """40 compact molten slag ember sparks (issue 4580 Neon R1).
+
+    Mirrors Sunward's _build_slag_sparks but tuned hotter (molten orange-gold, strength 16) and
+    with a late burst (delay 0.30..0.44) on 14 of 40 sparks so the secondary cook-off bunker
+    throws its own ember shower around f05..f07. Matches COOKOFF_HEAT_CURVE's peak window.
+    """
+    corridors = (0.34, 0.72, 1.52, 2.52, 3.16, 4.18, 4.86, 5.74)
+    sparks = []
+    for i in range(40):
+        me = common.build_faceted_shard_mesh(
+            f"hb_cookoff_{i:02d}", rnd,
+            length=rnd.uniform(0.020, 0.040),
+            width=rnd.uniform(0.013, 0.024),
+            thickness=rnd.uniform(0.010, 0.018), asym=0.44,
+        )
+        ob = bpy.data.objects.new(f"hb_cookoff_{i:02d}", me)
+        bpy.context.scene.collection.objects.link(ob)
+        smat, col_s, gain_s, op_s = common.make_emissive_spark_material(
+            f"hb_cookoff_m_{i:02d}", (1.0, 0.38, 0.03), strength=16.0
+        )
+        ob.data.materials.append(smat)
+        ang = (corridors[i % len(corridors)] + rnd.gauss(0.0, 0.58)) if i < 28 else rnd.uniform(0.0, math.tau)
+        elev = rnd.uniform(0.06, 0.42)
+        ray = Vector((math.cos(ang) * math.cos(elev), math.sin(ang) * math.cos(elev), math.sin(elev)))
+        lat = Vector((-ray.y, ray.x, 0.0)).normalized()
+        delay = rnd.uniform(0.30, 0.44) if (i % 3 == 0) else rnd.uniform(0.0, 0.22)
+        sparks.append((
+            ob, col_s, gain_s, op_s, ray, lat,
+            rnd.choice((-1.0, 1.0)) * rnd.uniform(0.08, 0.36),
+            rnd.uniform(0.72, 1.56),
+            delay,
+            rnd.uniform(0.50, 1.00),
+        ))
+
+    def pose(t: float):
+        for idx, (ob, col_s, gain_s, op_s, ray, lat, bend, reach, delay, life) in enumerate(sparks):
+            age = (t - delay) / life
+            if age < 0.0 or age > 1.0:
+                ob.hide_render = True
+                continue
+            ob.hide_render = False
+            drag = (1.0 - math.exp(-2.2 * age)) / (1.0 - math.exp(-2.2))
+            pos = reach * (ray * drag + lat * (bend * drag * drag))
+            pos.z += 0.30
+            vel = ray * math.exp(-2.2 * age) + lat * (2.0 * bend * drag * math.exp(-2.2 * age))
+            ob.location = pos
+            ob.rotation_euler = (0.1 * math.sin(idx), 0.1 * math.cos(idx), math.atan2(vel.y, vel.x))
+            cool = max(0.0, 1.0 - age)
+            ob.scale = (0.48 + 0.80 * cool, 0.48 + 0.42 * cool, 0.48 + 0.42 * cool)
+            col_s.default_value = (1.0, 0.14 + 0.72 * (cool ** 0.8), 0.01 + 0.30 * (cool ** 1.4), 1.0)
+            gain_s.default_value = 7.0 + 28.0 * (cool ** 1.1)
+            op_s.default_value = min(1.0, age * 18.0) * (cool ** 0.55)
+
+    return [s[0] for s in sparks], pose
 
 
 def _build_hullbreaker_volume_and_lights(sc, dom):
@@ -448,6 +508,7 @@ def build_scene_for_inspection(res: int = 192, noise_scale: int = 2, cache_dir: 
     push = _add_radial_expansion_field("hullbreaker_expand", (0.06, -0.04, 0.0), strength=1.35)
     mat, fire_node, clean_den, den_boost, advect_val, cookoff_node, lights, core_pt = _build_hullbreaker_volume_and_lights(sc, dom)
     slag_chunks, pose_slag = _build_slag_debris(random.Random(SEED + 99))
+    cookoff_sparks, pose_cook_sparks = _build_cookoff_sparks(random.Random(SEED + 253))
     return dict(
         scene=sc,
         domain=dom,
@@ -464,7 +525,9 @@ def build_scene_for_inspection(res: int = 192, noise_scale: int = 2, cache_dir: 
         core_light=core_pt,
         sparks=slag_chunks,
         slag_chunks=slag_chunks,
+        cookoff_sparks=cookoff_sparks,
         pose_sparks=pose_slag,
+        pose_cookoff_sparks=pose_cook_sparks,
     )
 
 
@@ -544,6 +607,7 @@ def run(
     )
     _, fire_node, clean_den, den_boost, advect_val, cookoff_node, _, core_pt = _build_hullbreaker_volume_and_lights(sc, dom)
     _, pose_slag = _build_slag_debris(random.Random(SEED + 99))
+    _, pose_cook_sparks = _build_cookoff_sparks(random.Random(SEED + 253))
 
     sample_frames = spec["sample_frames"]
     indices = frame_indices if frame_indices is not None else list(range(len(sample_frames)))
@@ -555,13 +619,16 @@ def run(
         clean_den.inputs["From Min"].default_value = SOOT_MIN_CURVE[i]
         den_boost.inputs[1].default_value = SOOT_DENSITY_CURVE[i]
         cookoff_node.outputs[0].default_value = COOKOFF_HEAT_CURVE[i]
-        advect_val.outputs[0].default_value = i * 0.055
+        # Issue 4580 Neon R1: see build_sunward.py for the ported `1.0 - 0.16*(i/15)` formula.
+        # Fixes the flat 88% beige f00 blob; keeps procedural noise and Voronoi expanding naturally.
+        advect_val.outputs[0].default_value = 1.0 - 0.16 * (i / 15.0)
         core_pt.data.energy = CORE_LIGHT_CURVE[i]
         if 5 <= i <= 8:
             core_pt.location = (-0.26, -0.18, 0.35)
         else:
             core_pt.location = (0.14, 0.08, 0.35)
         pose_slag(i / 15.0)
+        pose_cook_sparks(i / 15.0)
         sc.render.filepath = str(folder / f"lit_{i:02d}.png")
         bpy.ops.render.render(write_still=True)
     render_seconds = time.monotonic() - rt0

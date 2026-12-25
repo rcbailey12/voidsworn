@@ -275,15 +275,18 @@ def _make_heated_armor_material(name: str):
     pt.inputs["To Max"].default_value = 1.0
     nt.links.new(geo.outputs["Pointiness"], pt.inputs["Value"])
 
+    # Issue 4580 Neon R1: tone armor plates to dark charred soot/slag metal with thin glowing
+    # molten rim edges (was em_gain=8.0, washed bright peach slab under AgX). Pointiness rim mask
+    # feeds a restrained emission so only the cracked rims heat up, not the plate face.
     em_gain = nt.nodes.new("ShaderNodeValue")
-    em_gain.outputs[0].default_value = 8.0
+    em_gain.outputs[0].default_value = 3.2
 
     em_mul = nt.nodes.new("ShaderNodeMath")
     em_mul.operation = "MULTIPLY"
     nt.links.new(pt.outputs["Result"], em_mul.inputs[0])
     nt.links.new(em_gain.outputs[0], em_mul.inputs[1])
 
-    bsdf.inputs["Emission Color"].default_value = (1.0, 0.34, 0.03, 1.0)
+    bsdf.inputs["Emission Color"].default_value = (1.0, 0.22, 0.015, 1.0)
     nt.links.new(em_mul.outputs["Value"], bsdf.inputs["Emission Strength"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat, em_gain
@@ -347,105 +350,6 @@ def _build_armor_debris(rnd: random.Random):
             ob.scale = (sc_k, sc_k, sc_k)
 
     return [c[0] for c in chunks], pose
-
-
-def _enhance_agx_blackbody_and_locate_controls(mat, density_min: float, soot_density: float, core_loc=(-0.10, 0.08, 0.0)):
-    """Locate soot dissipation nodes and wire core-concentrated thermal grading + AgX chroma boost.
-
-    Prevents outer flame tongues from saturating flat pale-peach under AgX while keeping a scorching
-    white-gold pinpoint heart surrounded by vivid molten forge-orange/amber and crimson licks.
-    """
-    nt = mat.node_tree
-    clean_den = None
-    den_boost = None
-    bb = None
-    vol = None
-    temp_curve = None
-    heat_pow = None
-
-    for n in nt.nodes:
-        if n.bl_idname == "ShaderNodeMapRange" and n.interpolation_type == "SMOOTHSTEP":
-            if abs(n.inputs["From Min"].default_value - density_min) < 1e-4 and abs(n.inputs["From Max"].default_value - 1.0) < 1e-4:
-                clean_den = n
-        elif n.bl_idname == "ShaderNodeMath" and n.operation == "MULTIPLY":
-            if abs(n.inputs[1].default_value - soot_density) < 1e-4:
-                den_boost = n
-        elif n.bl_idname == "ShaderNodeBlackbody":
-            bb = n
-        elif n.bl_idname == "ShaderNodeVolumePrincipled":
-            vol = n
-
-    if bb is not None and bb.inputs["Temperature"].links:
-        temp_map = bb.inputs["Temperature"].links[0].from_node
-        if temp_map.inputs["Value"].links:
-            temp_curve = temp_map.inputs["Value"].links[0].from_node
-    if vol is not None and vol.inputs["Emission Strength"].links:
-        em_mul = vol.inputs["Emission Strength"].links[0].from_node
-        if em_mul.inputs[0].links:
-            heat_pow = em_mul.inputs[0].links[0].from_node
-
-    if any(x is None for x in (clean_den, den_boost, bb, vol, temp_curve, heat_pow)):
-        raise RuntimeError(f"Failed to locate shader controls in {mat.name}")
-
-    # 1. Boost blackbody emission saturation cleanly to counter AgX highlight desaturation (rich solar gold & forge-orange).
-    hsv = nt.nodes.new("ShaderNodeHueSaturation")
-    hsv.inputs["Hue"].default_value = 0.503
-    hsv.inputs["Saturation"].default_value = 1.24
-    hsv.inputs["Value"].default_value = 1.0
-    for lk in list(vol.inputs["Emission Color"].links):
-        nt.links.remove(lk)
-    nt.links.new(bb.outputs["Color"], hsv.inputs["Color"])
-    nt.links.new(hsv.outputs["Color"], vol.inputs["Emission Color"])
-
-    # 2. Concentric thermal gradient combined with Mantaflow wavelet turbulence (fast & zero pale peach):
-    #    4800K scorching white-gold heart -> 3100K solar gold-amber -> 2200K molten forge-orange -> 1400K fiery edges.
-    geo = nt.nodes.new("ShaderNodeNewGeometry")
-    diff = nt.nodes.new("ShaderNodeVectorMath")
-    diff.operation = "SUBTRACT"
-    diff.inputs[1].default_value = core_loc
-    nt.links.new(geo.outputs["Position"], diff.inputs[0])
-
-    dlen = nt.nodes.new("ShaderNodeVectorMath")
-    dlen.operation = "LENGTH"
-    nt.links.new(diff.outputs["Vector"], dlen.inputs[0])
-
-    core_fall = nt.nodes.new("ShaderNodeMapRange")
-    core_fall.interpolation_type = "SMOOTHSTEP"
-    core_fall.clamp = True
-    core_fall.inputs["From Min"].default_value = 0.24
-    core_fall.inputs["From Max"].default_value = 1.25
-    core_fall.inputs["To Min"].default_value = 1.0
-    core_fall.inputs["To Max"].default_value = 0.64
-    nt.links.new(dlen.outputs["Value"], core_fall.inputs["Value"])
-
-    hot_sock = temp_curve.inputs[0].links[0].from_socket
-    temp_grade = nt.nodes.new("ShaderNodeMath")
-    temp_grade.operation = "MULTIPLY"
-    nt.links.new(hot_sock, temp_grade.inputs[0])
-    nt.links.new(core_fall.outputs["Result"], temp_grade.inputs[1])
-    for lk in list(temp_curve.inputs[0].links):
-        nt.links.remove(lk)
-    nt.links.new(temp_grade.outputs["Value"], temp_curve.inputs[0])
-
-    # Keep scorching white-gold intensity at heart while outer tongues stay blazing saturated forge-orange.
-    em_fall = nt.nodes.new("ShaderNodeMapRange")
-    em_fall.interpolation_type = "SMOOTHSTEP"
-    em_fall.clamp = True
-    em_fall.inputs["From Min"].default_value = 0.24
-    em_fall.inputs["From Max"].default_value = 1.30
-    em_fall.inputs["To Min"].default_value = 1.0
-    em_fall.inputs["To Max"].default_value = 0.76
-    nt.links.new(dlen.outputs["Value"], em_fall.inputs["Value"])
-
-    em_grade = nt.nodes.new("ShaderNodeMath")
-    em_grade.operation = "MULTIPLY"
-    nt.links.new(hot_sock, em_grade.inputs[0])
-    nt.links.new(em_fall.outputs["Result"], em_grade.inputs[1])
-    for lk in list(heat_pow.inputs[0].links):
-        nt.links.remove(lk)
-    nt.links.new(em_grade.outputs["Value"], heat_pow.inputs[0])
-
-    return clean_den, den_boost
 
 
 def _build_sunward_volume_and_lights(sc, dom):
@@ -674,7 +578,11 @@ def run(
         fire_node.outputs[0].default_value = FIRE_COOLING_CURVE[i]
         clean_den.inputs["From Min"].default_value = SOOT_MIN_CURVE[i]
         den_boost.inputs[1].default_value = SOOT_DENSITY_CURVE[i]
-        advect_val.outputs[0].default_value = i * 0.055
+        # Issue 4580 Neon R1: Position SCALE multiplier must stay in [0.84, 1.0], not ramp 0..0.825.
+        # The old `i * 0.055` sent frame 0 to 0 (all 3D noise/Voronoi evaluated at origin = flat beige
+        # 88% blob), then grew the scale across frames, which shrinks procedural textures inward
+        # instead of letting them expand with Mantaflow. Ported from bake_aaa_proof.py:659.
+        advect_val.outputs[0].default_value = 1.0 - 0.16 * (i / 15.0)
         core_pt.data.energy = CORE_LIGHT_CURVE[i]
         pose_armor(i / 15.0)
         pose_sparks(i / 15.0)

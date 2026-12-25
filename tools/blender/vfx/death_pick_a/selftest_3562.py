@@ -783,9 +783,44 @@ def check_anti_stub_gate_and_packer():
     print("PASS anti_stub_gate_and_packer: rejected cpu-smoke/placeholder/dots, verified <=720px strips", flush=True)
 
 
+def check_advect_scale_invariant():
+    """Issue 4580 Neon R1: Sunward and Hullbreaker advect_val must stay in [0.75, 1.05] and
+    monotonically decrease across the 16 frames. The old `i * 0.055` sent frame 0 to zero,
+    which evaluated every 3D Noise + Voronoi node at origin and produced a flat 88% beige blob.
+    """
+    import inspect
+    for name, module in (("sunward", build_sunward), ("hullbreaker", build_hullbreaker)):
+        src = inspect.getsource(module.run)
+        # Match the exact assignment pattern so an explanatory comment that quotes the broken
+        # formula inside backticks cannot false-positive.
+        if "advect_val.outputs[0].default_value = i * 0.055" in src:
+            raise AssertionError(
+                f"{name} run() still assigns the broken ramp AdvectScale; "
+                "frame 0 would evaluate 3D Noise/Voronoi at origin (flat beige blob). See issue 4580 Neon R1."
+            )
+        if "advect_val.outputs[0].default_value = 1.0 - 0.16 * (i / 15.0)" not in src:
+            raise AssertionError(
+                f"{name} run() must assign advect_val from `1.0 - 0.16 * (i / 15.0)` "
+                "(ported from bake_aaa_proof.py:659). See issue 4580 Neon R1."
+            )
+    # Confirm the mathematical invariant: monotonically decreasing in [0.75, 1.05].
+    vals = [1.0 - 0.16 * (i / 15.0) for i in range(16)]
+    for i in range(15):
+        if not (vals[i + 1] < vals[i]):
+            raise AssertionError(f"AdvectScale formula not monotonically decreasing at i={i}: {vals[i]} -> {vals[i + 1]}")
+    if not (0.75 <= min(vals) and max(vals) <= 1.05):
+        raise AssertionError(f"AdvectScale formula out of [0.75, 1.05] range: min={min(vals):.4f}, max={max(vals):.4f}")
+    print(
+        f"PASS advect_scale_invariant: Sunward + Hullbreaker use `1.0 - 0.16*(i/15)` "
+        f"[{min(vals):.3f}, {max(vals):.3f}] monotonic",
+        flush=True,
+    )
+
+
 def main():
     t0 = time.monotonic()
     _check_chorus_pixel_hue_validator_unit()
+    check_advect_scale_invariant()
     check_scenes_and_shaders()
     check_fast_cpu_sanity_renders()
     check_anti_stub_gate_and_packer()

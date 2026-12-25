@@ -1171,7 +1171,33 @@ def build_aaa_damage_vent_volume(
     below_fade.inputs["To Max"].default_value = 1.0
     nt.links.new(dy.outputs["Value"], below_fade.inputs["Value"])
 
-    # Above-crown fade: softly disperse past the plume top so no hard edge.
+    # Issue 4580 Neon R1: perturb u_h with 3D macro noise before the above-fade so the crown
+    # dissolves into organic wispy curls instead of a flat horizontal shelf at y=0.622. The
+    # old `above_fade` read raw planar u_h, which clipped every cell's top with a straight edge.
+    u_h_noise = nt.nodes.new("ShaderNodeTexNoise")
+    u_h_noise.noise_dimensions = "3D"
+    u_h_noise.inputs["Scale"].default_value = 3.2
+    u_h_noise.inputs["Detail"].default_value = 4.0
+    u_h_noise.inputs["Roughness"].default_value = 0.65
+    u_h_noise.inputs["Distortion"].default_value = 0.35
+    nt.links.new(geo.outputs["Position"], u_h_noise.inputs["Vector"])
+
+    u_h_noise_sub = nt.nodes.new("ShaderNodeMath")
+    u_h_noise_sub.operation = "SUBTRACT"
+    u_h_noise_sub.inputs[1].default_value = 0.5
+    nt.links.new(u_h_noise.outputs["Fac"], u_h_noise_sub.inputs[0])
+
+    u_h_noise_amp = nt.nodes.new("ShaderNodeMath")
+    u_h_noise_amp.operation = "MULTIPLY"
+    u_h_noise_amp.inputs[1].default_value = 0.24
+    nt.links.new(u_h_noise_sub.outputs["Value"], u_h_noise_amp.inputs[0])
+
+    u_h_warped = nt.nodes.new("ShaderNodeMath")
+    u_h_warped.operation = "ADD"
+    nt.links.new(u_h.outputs["Value"], u_h_warped.inputs[0])
+    nt.links.new(u_h_noise_amp.outputs["Value"], u_h_warped.inputs[1])
+
+    # Above-crown fade: softly disperse past the plume top so no hard edge (now reads u_h_warped).
     above_fade = nt.nodes.new("ShaderNodeMapRange")
     above_fade.interpolation_type = "SMOOTHSTEP"
     above_fade.clamp = True
@@ -1179,7 +1205,7 @@ def build_aaa_damage_vent_volume(
     above_fade.inputs["From Max"].default_value = 1.08
     above_fade.inputs["To Min"].default_value = 1.0
     above_fade.inputs["To Max"].default_value = 0.0
-    nt.links.new(u_h.outputs["Value"], above_fade.inputs["Value"])
+    nt.links.new(u_h_warped.outputs["Value"], above_fade.inputs["Value"])
 
     # Radial XZ profile widening with height (narrow at root, broader billowing crown).
     r_prof = nt.nodes.new("ShaderNodeMapRange")
@@ -1190,6 +1216,23 @@ def build_aaa_damage_vent_volume(
     r_prof.inputs["To Min"].default_value = float(column_radius) * 0.62
     r_prof.inputs["To Max"].default_value = float(column_radius) * 1.45
     nt.links.new(u_h_clamp.outputs["Result"], r_prof.inputs["Value"])
+
+    # Issue 4580 Neon R1: dome r_prof smoothly near the crown (u_h > 0.68) so the plume top
+    # tapers into organic wispy billowing curls instead of staying widest at the ceiling. Peaks
+    # near u_h=0.60 then falls to 55% of r_prof at the crown.
+    crown_taper = nt.nodes.new("ShaderNodeMapRange")
+    crown_taper.interpolation_type = "SMOOTHSTEP"
+    crown_taper.clamp = True
+    crown_taper.inputs["From Min"].default_value = 0.68
+    crown_taper.inputs["From Max"].default_value = 1.0
+    crown_taper.inputs["To Min"].default_value = 1.0
+    crown_taper.inputs["To Max"].default_value = 0.55
+    nt.links.new(u_h_clamp.outputs["Result"], crown_taper.inputs["Value"])
+
+    r_prof_domed = nt.nodes.new("ShaderNodeMath")
+    r_prof_domed.operation = "MULTIPLY"
+    nt.links.new(r_prof.outputs["Result"], r_prof_domed.inputs[0])
+    nt.links.new(crown_taper.outputs["Result"], r_prof_domed.inputs[1])
 
     # Radial distance from the rising axis (XZ plane).
     xz_x = nt.nodes.new("ShaderNodeMath")
@@ -1214,7 +1257,8 @@ def build_aaa_damage_vent_volume(
     r_ratio = nt.nodes.new("ShaderNodeMath")
     r_ratio.operation = "DIVIDE"
     nt.links.new(xz_r.outputs["Value"], r_ratio.inputs[0])
-    nt.links.new(r_prof.outputs["Result"], r_ratio.inputs[1])
+    # Issue 4580 Neon R1: divide by the DOMED r_prof so the plume tapers near the crown.
+    nt.links.new(r_prof_domed.outputs["Value"], r_ratio.inputs[1])
 
     r_fall = nt.nodes.new("ShaderNodeMapRange")
     r_fall.interpolation_type = "SMOOTHSTEP"

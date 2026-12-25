@@ -36,6 +36,31 @@ import common
 from specs import ASSETS, DEFAULT_TILE, resolve_assets
 
 
+def _record_matches_live_spec(asset_key: str, rec: dict) -> bool:
+    """Issue 4580 Neon R1: a record whose metadata contradicts current specs.py is stale.
+
+    Happens when specs change mid-stage (e.g. Meridian loses its Mantaflow orb, Sunward drops
+    wavelet noise_scale from 2 to 0) but a previous `bake.json` still holds the old record for
+    an asset that was not re-baked in this call. The provenance gate in pack_and_sheets must
+    only see records that match the LIVE spec.
+    """
+    if asset_key not in ASSETS:
+        return False
+    spec = ASSETS[asset_key]
+    if spec["requires_mantaflow"]:
+        if int(rec.get("resolution", 0)) != int(spec["mantaflow_res"]):
+            return False
+        if int(rec.get("noise_scale", -1)) != int(spec["noise_scale"]):
+            return False
+    else:
+        # Non-Mantaflow assets write resolution=0 and noise_scale=0; anything else is stale.
+        if int(rec.get("resolution", 0)) != 0:
+            return False
+        if int(rec.get("noise_scale", 0)) != 0:
+            return False
+    return True
+
+
 def dispatch_asset(asset_key: str, out_dir: pathlib.Path, *, phase: str, tile: int, samples: int, resolution: int, cpu: bool):
     spec = ASSETS[asset_key]
     eff_samples = int(samples) if samples > 0 else (4 if cpu else spec["default_samples"])
@@ -82,7 +107,18 @@ def main():
             existing = json.loads(manifest_path.read_text(encoding="utf-8"))
         except Exception:
             existing = {}
-    records = dict(existing.get("records") or {})
+    # Issue 4580 Neon R1: drop stale carry-over records that no longer match live specs.py so a
+    # mid-stage spec change (ozone orb removal, noise_scale 2 -> 0) cannot leak old metadata
+    # into the manifest when only a subset is re-baked in this call.
+    stale_records = []
+    records = {}
+    for key, rec in dict(existing.get("records") or {}).items():
+        if _record_matches_live_spec(key, rec):
+            records[key] = rec
+        else:
+            stale_records.append(key)
+    if stale_records:
+        print(f"BAKE_MANIFEST_PRUNED_STALE assets={stale_records}", flush=True)
 
     t0 = time.monotonic()
     for asset_key in selected:

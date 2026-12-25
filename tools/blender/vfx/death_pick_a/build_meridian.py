@@ -120,8 +120,10 @@ def _build_branching_plasma_arcs(rng: random.Random):
     core_mat, _, core_gain, core_op = common.make_emissive_spark_material(
         "meridian_arc_core_mat", (0.88, 0.98, 1.0), strength=26.0
     )
+    # Issue 4580 Neon R1: deeper electric cyan-blue halo at lower emission so arcs glow vivid
+    # cyan under AgX instead of bleaching white (was strength=5.5 driving peak cor_gain=8.5).
     corona_mat, cor_gain, cor_op = _make_corona_tube_material(
-        "meridian_arc_corona_mat", (0.04, 0.52, 1.0), strength=5.5, power=3.8
+        "meridian_arc_corona_mat", (0.02, 0.42, 1.0), strength=3.5, power=3.8
     )
 
     arcs_spec = []
@@ -204,7 +206,9 @@ def _build_branching_plasma_arcs(rng: random.Random):
         power = ARC_INTENSITY_CURVE[i]
         core_gain.default_value = 9.0 + 26.0 * power
         core_op.default_value = min(1.0, 0.18 + power * 1.40) if power > 0.02 else 0.0
-        cor_gain.default_value = 2.0 + 6.5 * power
+        # Issue 4580 Neon R1: corona peak dropped from 8.5 to 3.8 so AgX keeps the electric cyan,
+        # not bleach-white. Razor-sharp white-cyan cores still carry peak_area_fill >= 5.5%.
+        cor_gain.default_value = 0.9 + 2.9 * power
         cor_op.default_value = min(0.50, power * 0.54)
 
         live_pts: list[list[tuple[float, float, float]]] = []

@@ -418,10 +418,13 @@ void fragment() {
 		foot = smoothstep(0.0, 0.06, s) * mix(0.68, 1.0, smoothstep(0.0, 0.20, s));
 		tip = 1.0 - smoothstep(0.56, 1.0, s);
 	} else {
-		// Issue 4580: damage, wounds and hulks also sample the full damage_vent cell.
+		// Issue 4580 Neon R1: damage, wounds and hulks also sample the full damage_vent cell.
+		// Widened horizontal multiplier 0.26 -> 0.48 so wounds, vents, hulks and wisps sample
+		// the entire billowing silhouette (x spans [0.23..0.77]) instead of a cropped 26% interior
+		// slice. Both left and right billows now read cleanly under colour_sheath tint.
 		float a = fract(age / period + phase);
 		float b = fract(a + 0.5);
-		vec2 uv = vec2(clamp(0.5 + (x - curl) * 0.26, 0.02, 0.98), mix(0.95, 0.05, s));
+		vec2 uv = vec2(clamp(0.5 + (x - curl) * 0.48, 0.02, 0.98), mix(0.95, 0.05, s));
 		sheet = mix(vent_cell(colour_atlas, uv, b * 10.0), vent_cell(colour_atlas, uv, a * 10.0), sin(a * 3.14159265));
 		foot = smoothstep(0.01, 0.12, s);
 	}

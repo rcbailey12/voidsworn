@@ -84,6 +84,33 @@ for (const name of REQUIRED_PY_FILES) {
 }
 pass('file layout and dash hygiene for all 13 death_pick_a Python modules');
 
+// Issue 4580 Neon R1: AdvectScale guard. Sunward and Hullbreaker must use the ported
+// `1.0 - 0.16 * (i / 15.0)` formula so the Position SCALE never collapses to 0 on frame 0
+// (which evaluates all 3D Noise + Voronoi at origin and produces a flat 88% beige blob).
+// Keeps the AAA volume shader's procedural detail genuinely evolving across the 16 frames.
+for (const builder of ['build_sunward.py', 'build_hullbreaker.py']) {
+  const p = path.join(VFX_DIR, builder);
+  const src = fs.readFileSync(p, 'utf8');
+  assert.ok(
+    !src.includes('advect_val.outputs[0].default_value = i * 0.055'),
+    `${builder} still contains the broken \`i * 0.055\` AdvectScale (issue 4580 Neon R1 blocker)`,
+  );
+  assert.ok(
+    src.includes('advect_val.outputs[0].default_value = 1.0 - 0.16 * (i / 15.0)'),
+    `${builder} must set advect_val with the ported \`1.0 - 0.16 * (i / 15.0)\` formula (issue 4580 Neon R1)`,
+  );
+}
+// Mathematical invariant: monotonically decreasing in [0.75, 1.05] across 16 frames.
+{
+  const vals = Array.from({ length: 16 }, (_, i) => 1.0 - 0.16 * (i / 15.0));
+  for (let i = 0; i < 15; i++) {
+    assert.ok(vals[i + 1] < vals[i], `AdvectScale not monotonic at i=${i}: ${vals[i]} -> ${vals[i + 1]}`);
+  }
+  assert.ok(Math.min(...vals) >= 0.75, `AdvectScale min ${Math.min(...vals)} < 0.75`);
+  assert.ok(Math.max(...vals) <= 1.05, `AdvectScale max ${Math.max(...vals)} > 1.05`);
+}
+pass('AdvectScale monotonic guard for Sunward and Hullbreaker builders');
+
 // 2. Validate NEON3562_DEATH_FLIPBOOKS.bat via job_bat_lint, solo_steps_lint, pc_ephemeral_lint, and GPU booking checks.
 assert.ok(fs.existsSync(BAT_PATH), `Missing staged GPU job bat: ${BAT_PATH}`);
 const batRaw = fs.readFileSync(BAT_PATH, 'utf8');

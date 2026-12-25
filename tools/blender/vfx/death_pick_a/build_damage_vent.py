@@ -33,9 +33,12 @@ SEED = 358100
 # frame 0: brief wisp just opening | frame 2-4: rising rich column | frame 7-9: peak billow +
 # crown | frame 12-15: dispersing fade. Phase_W advects 4D noise so the loop reads smoothly.
 PHASE_W_CURVE = tuple(i * (1.0 / 16.0) for i in range(16))
+# Issue 4580 Neon R1: raised early frames so root_gas reads as natural rising vapour plumes
+# instead of a stubby cliff. Previous (0.58, 0.86, 1.08, ...) gave root_gas f00..f02 a flat
+# horizontal top edge that oscillated across the split_stream mix line.
 HEIGHT_CURVE = (
-    0.58, 0.86, 1.08, 1.26,
-    1.40, 1.50, 1.58, 1.64,
+    0.72, 0.96, 1.18, 1.30,
+    1.42, 1.52, 1.60, 1.66,
     1.68, 1.68, 1.66, 1.62,
     1.56, 1.46, 1.32, 1.12,
 )

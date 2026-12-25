@@ -687,6 +687,11 @@ def pack_all(
         json.dumps(quality_summary, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
 
+    # Issue 4580 Neon R1: filter the embedded `source` bake_meta to only the SELECTED asset
+    # records, so a stale record for an asset not re-baked in this pack call cannot leak old
+    # Dec 24 metadata (noise_scale=2 Meridian Mantaflow, etc.) into the published manifest.
+    source_scoped = dict(bake_meta)
+    source_scoped["records"] = {k: v for k, v in (bake_meta.get("records") or {}).items() if k in selected}
     manifest = dict(
         issue=3562,
         stage="stage1_pick_a",
@@ -705,7 +710,7 @@ def pack_all(
         frame_order="left to right, top to bottom",
         assets=packed_assets,
         overview_sheet=overview_info,
-        source=bake_meta,
+        source=source_scoped,
     )
     (dst_dir / "bake_manifest.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
