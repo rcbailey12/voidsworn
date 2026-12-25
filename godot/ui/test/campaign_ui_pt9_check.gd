@@ -4,9 +4,11 @@ extends SceneTree
 ##      (no crate, no core letter), and the tag, figure and digit columns line up on cards with and without a figure.
 ##   2. Shipyard: on the Hull Broker each gun of every shipped hull is one line on shared columns, a 4-gun console shows its
 ##      last gun whole with no scrolling, and a refit preview tints only the figure that moves.
-##   3. Sector Briefing: the objective and the gate fleet stand large above a rule, then one line each for the sector's
-##      conditions, hazard and Hunter, each behind its mark. Only the Hunter wears Hunter red.
-## Run: godot --headless --path godot --script res://ui/test/campaign_ui_pt9_check.gd
+##   3. Sector Briefing (issues 4439 and 4526), at three windows by three scales: the objective, the gate fleet and this
+##      sector's Hunter stand large above a rule, then one line each for the jump, the condition, the hazard and the next
+##      Hunter. Nothing scrolls, overlaps, leaves the frame or runs past its word cap, only the Hunter wears Hunter red, and
+##      every figure is the rules' own. Planted faults prove the measuring can fail.
+## Run: godot --headless --path godot --script res://ui/test/campaign_ui_pt9_check.gd [-- briefing]   (part 3 alone)
 
 const Guard := preload("res://tools/ci/check_guard.gd")
 const Campaign := preload("res://campaign/campaign.gd")
@@ -26,8 +28,14 @@ const FIGURES := {   # how the rules word it, and what the card leads with
 	"Below 30% hull, this ship deals +20% damage.": "+20% damage", "Regrows (5% a round) once.": "", "It cannot die in round one.": "",
 }
 
+const WINDOWS := [Vector2i(1024, 768), Vector2i(1920, 1080), Vector2i(2560, 1440)]
+const SCALES := [1.0, 1.15, 1.3]
+const CAPS := {"tier 1": 45, "row": 14, "orders": 100, "dialog": 125}   # words, split on spaces, labels included
+const QUOTE_LINES := 2
+
 var C: Campaign
 var ui: CampaignUI
+var story: Story
 var checks := 0
 var fails := 0
 
@@ -48,6 +56,13 @@ func _frames(n := 5) -> void:
 	for _i in n: await process_frame
 
 
+func _resize(window: Vector2i, scale: float) -> void:
+	root.size = window
+	UiScale.set_player(scale)
+	ui._rescale()
+	await _frames()
+
+
 func _run() -> void:
 	root.content_scale_size = Vector2i.ZERO
 	C = Campaign.new()
@@ -62,7 +77,7 @@ func _run() -> void:
 	ui = CampaignUI.new()
 	ui.use_3d_map = false
 	root.add_child(ui)
-	var story := Story.new()
+	story = Story.new()
 	story.name = "Story"
 	story.C = C
 	story.career.persist = false
@@ -71,20 +86,28 @@ func _run() -> void:
 	ui.teaching.disabled = true
 	ui.map3d.intel = MapIntel.new(C)
 	root.size = Vector2i(1920, 1080)
-	_check_words()
-	for scale: float in [1.0, 1.15, 1.3]:
-		UiScale.set_player(scale)
-		ui._rescale()
-		await _frames()
-		await _check_cards("at %.2f" % scale)
-		await _check_yard("at %.2f" % scale)
-		await _check_briefing("at %.2f" % scale)
+	if not OS.get_cmdline_user_args().has("briefing"):
+		_check_words()
+		for scale: float in SCALES:
+			await _resize(Vector2i(1920, 1080), scale)
+			await _check_cards("at %.2f" % scale)
+			await _check_yard("at %.2f" % scale)
+	await _resize(Vector2i(1920, 1080), 1.0)
+	_check_briefing_rules()
+	_check_hunter_rows()
+	await _check_planted_faults()
+	for i in WINDOWS.size() * SCALES.size():
+		var window: Vector2i = WINDOWS[i / SCALES.size()]
+		var scale: float = SCALES[i % SCALES.size()]
+		await _resize(window, scale)
+		await _check_briefing("at %dx%d, %.2f" % [window.x, window.y, scale], i)
 	C.modal_d = null
 	ui.queue_free()
 	story.queue_free()
 	await _frames()
 	UiScale.set_player(1.0)
 	StaticCaches.clear_all()
+	print("wordiest briefing: %s" % most)
 	print("%s: campaign UI, Playtest 9: %d of %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails, checks])
 	quit(1 if fails > 0 else 0)
 
@@ -241,32 +264,262 @@ func _check_guns(yard: Control, tag: String) -> void:
 
 # ---------------------------------------------------------------- 3: sector briefing
 
-func _check_briefing(tag: String) -> void:
-	for fac in C.FACTIONS:
-		if C.TB["FAC_RULES"].has(fac): check(Briefing.GATE_SAYS.has(fac), "%s has its one line at the gate" % fac)
-	_new_run()
+func _admiral(fac: String) -> String:
+	return C.ADMIRALS.keys().filter(func(a): return str(C.ADMIRALS[a].get("fac", "")) == fac)[0]
+
+
+# A Sector II run whose first Hunter fled and comes back in Sector III, with another one hunting this sector.
+func _hunted_run(fac: String, now: String, back: String) -> void:
+	_new_run(fac, _admiral(fac))
 	C.RUN["sector"] = 2
-	C.RUN["map"]["cond"] = "scarce"
+	C.RUN["hunterAssign"] = [back, now, back]
+	C.RUN["hunters"] = {back: C.newHunter(back), now: C.newHunter(now)}
+	C.RUN["hunters"][back].merge({"met": 1, "scars": 1}, true)
+	C.RUN["hunter"] = C.RUN["hunters"][now]
+
+
+func _lesson(back: String, adapt: String) -> Dictionary:
+	return {"adapt": adapt, "adaptFac": back, "adaptWho": "The Pale Regent", "adaptLine": "", "adaptWhy": "lances"}
+
+
+func _open_sector(gate: String, cond, region: String, lesson: Dictionary) -> void:
+	C.RUN["map"].merge({"fac": gate, "cond": cond, "region": region}, true)
+	C.modal_d = null
 	C.mapScreen()
-	var hunters: Array = C.FACTIONS.keys().filter(func(f): return C.hunterCanReturn(f))
-	check(not hunters.is_empty(), "a Hunter can come back " + tag)
-	if hunters.is_empty(): return
-	C.show_modal("sector", {"fac": C.RUN["map"]["fac"], "cond": C.sectorCond(), "region": C.RUN["map"].get("region"), "adapt": C.TB["HUNTER_ADAPT"].keys()[0],
-		"adaptFac": hunters[0], "adaptWho": "The Pale Regent", "adaptLine": "", "adaptWhy": "lances"}, [["closeModal", "", 1]])
-	await _frames(8)
+	C.show_modal("sector", {"fac": gate, "cond": C.sectorCond(), "region": region}.merged(lesson), [["closeModal", "", 1]])
+	await _frames(4)
+
+
+func _words(labels: Array) -> int:
+	return labels.reduce(func(sum, l): return sum + l.text.split(" ", false).size(), 0)
+
+
+func _labels(top: Node) -> Array:
+	return top.find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree())
+
+
+func _rows() -> Array:
 	var rows := _with_meta(ui.modal_box, "briefing_tier")
 	rows.sort_custom(func(a, b): return a.global_position.y < b.global_position.y)
-	check(rows.map(func(r): return r.get_meta("briefing_tier", 0)) == [1, 1, 2, 2, 2, 2], "the objective and the gate lead, then four short rows %s (%s)" % [tag, rows.map(func(r): return r.get_meta("briefing_tier", 0))])
-	check(rows.size() > 1 and rows[0].has_meta("briefing_objective"), "the objective is first " + tag)
-	check(_same(rows.map(func(r): return r.get_child(0).get_global_rect().get_center().x)), "the marks stand in one column " + tag)
+	return rows
+
+
+# Every figure in a line, as the rules print it ("45%", "+3", "15").
+func _figures(text: String) -> Array:
+	return RegEx.create_from_string("[0-9]+").search_all(text).map(func(m): return m.get_string())
+
+
+# The words on the briefing against the rules they stand for.
+func _check_briefing_rules() -> void:
+	var step := func(id: String) -> float: return float(C.TB["CMD_POW"][id][1])   # a flagship's Command is always the second step
+	var fired := {"hunt": C.pct(step.call("hunt")), "surge": "+%d movement" % step.call("surge"), "barrage": C.pct(step.call("barrage")),
+		"restore": C.pct(step.call("restore")), "iron": "hull damage halves" if step.call("iron") == 0.5 else "?"}
+	for fac in C.TB["FAC_RULES"]:
+		check(Briefing.GATE_SAYS.has(fac), "%s has its lines at the gate" % fac)
+		if not Briefing.GATE_SAYS.has(fac): continue
+		var says: Array = Briefing.GATE_SAYS[fac]
+		check(says[0].split(" ").size() <= 10 and says[2].split(" ").size() <= 10, "%s's gate lines are 10 words or fewer" % fac)
+		check(RewardCard.Icons.has_glyph(says[1]) and RewardCard.Icons.glyph(says[1]).get_width() > 1, "%s's rule mark \"%s\" is drawn" % [fac, says[1]])
+		check(says[2].contains(fired[C.TB["BOSS_CMD"][fac]["id"]]), "%s's flagship Command is the one it fires (%s)" % [fac, says[2]])
+	check(Briefing.GATE_SAYS["sunward"][0].contains(C.pct(C.TB["MOVE_RULES"]["sunward"]["rake"])), "the flank gun figure is MOVE_RULES' own")
+	for leg in Briefing.HAZARDS:
+		var row: Array = Briefing.HAZARDS[leg]
+		var rule := _figures(C.TB["TERRAIN_INFO"][row[1]]["fx"])
+		check(_figures(row[2]) == rule, "%s: the row's figures are the terrain's (%s)" % [leg, rule])
+		check(row[3] == "" or GS.REGION_EMBLEMS.has(row[3]), "%s has a drawn emblem or the warning sign" % leg)
+	for cond in C.SECTOR_CONDS.values():
+		check(RewardCard.Icons.has_glyph(Briefing.CONDITION_MARKS[cond["n"]]) or cond["n"] == "Scarcity", "%s has a drawn mark" % cond["n"])
+		var row := " ".join(Briefing.cond_effects(cond, false))
+		if cond.has("cred"): check(row.contains("Pay +" + C.pct(cond["cred"])), "%s says its pay (%s)" % [cond["n"], row])
+		if cond.get("terr") in ["neb", "debris"]:
+			var fx := str(C.TB["TERRAIN_INFO"][cond["terr"]]["fx"])
+			check(fx.begins_with("Ships inside are %s points harder" % _figures(fx)[0]) and row.contains("Ships inside %s harder to hit" % _figures(fx)[0]),
+				"%s: the cover is the ship's inside it (%s)" % [cond["n"], row])
+	_new_run()
+	check(C.RUN["map"]["cols"].size() == Briefing.JUMPS, "a sector is %d jumps" % Briefing.JUMPS)
+	for region in C.REGIONS:
+		var legs: Array = range(Briefing.JUMPS).map(func(col): return C.regionMap(region, col, Briefing.JUMPS))
+		var hazard := Briefing.route_hazard(C, region)
+		check(legs.all(func(leg): return legs.count(leg) <= legs.count(hazard[0])) and hazard[1].contains("on %d of 7 jumps" % legs.count(hazard[0])),
+			"%s: the hazard is the commonest battlefield, counted in jumps (%s)" % [region, hazard[1]])
+	var gate: Dictionary = C.RUN["map"]["cols"][-1][0]
+	check(Briefing.gate_field(C, C.RUN["map"]["region"]).contains(C.MAP_NAME[gate["map"]]), "the gate's battlefield is the flagship stop's own (%s)" % gate["map"])
+
+
+# What each Hunter row says in each state of a run, and that asking never changes the run (RULEBOOK 9.9).
+func _check_hunter_rows() -> void:
+	_hunted_run("sunward", "hullbreakers", "eclipse")
+	var lesson := _lesson("eclipse", "shields")
+	var learned: String = C.hunterAdaptName("shields", "eclipse")
+	var met := Briefing.route_hunter(C)
+	check(met["name"] == C.FACTIONS["hullbreakers"]["n"] and met["line"] == "Meets you on the route, not at the gate.", "this sector's Hunter meets you on the route (%s)" % met)
+	check(met["detail"].ends_with("You meet one Hunter every sector, at the latest before the rest stop.") and not met["detail"].containsn("clock"),
+		"before the first battle the hover leaves the clock out (%s)" % met["detail"])
+	check(Briefing.next_hunter(C, lesson)["words"] == "Returns in Sector III with %s." % learned, "the next Hunter's row says which sector")
+	C.RUN["hunters"].erase("hullbreakers"); C.RUN["hunter"] = null
+	var unbuilt := var_to_str(C.RUN)
+	check(Briefing.route_hunter(C).is_empty() and var_to_str(C.RUN) == unbuilt, "a Hunter nobody has built yet gets no row, and the briefing builds none")
+	_hunted_run("sunward", "hullbreakers", "eclipse")
+	var before := var_to_str(C.RUN)
+	Briefing.conditions_strip(ui, "eclipse", C.FACTIONS["eclipse"], null, false, false, "deep", Briefing.next_hunter(C, lesson), Briefing.route_hunter(C)).free()
+	check(var_to_str(C.RUN) == before, "drawing the rows leaves the run as it was")
+	C.RUN["stats"]["battles"] = 1.0
+	check(Briefing.route_hunter(C)["detail"] == C.hunterMeetingLine(C.hunterRead()), "after a battle the hover is the meeting line")
+	C.RUN["hunters"]["hullbreakers"]["dead"] = true
+	met = Briefing.route_hunter(C)
+	check(met["line"] == "Dead. No Hunter this sector." and met["detail"] == "", "a dead Hunter says so, with nothing to explain")
+	_hunted_run("sunward", "hullbreakers", "eclipse")
+	C.RUN["sector"] = 3
+	C.RUN["hunters"]["eclipse"]["revived"] = true
+	check(Briefing.route_hunter(C)["line"] == "Waits at the gate beside the flagship.", "a revived Hunter waits at the last gate")
+	C.RUN.merge({"sector": 2, "hunterAssign": ["eclipse", null, null]}, true)   # an old save: one Hunter, carried forward
+	var kept := Briefing.next_hunter(C, lesson)
+	check(kept["label"] == "Hunter" and kept["now"] and kept["words"] == "Adapted: %s." % learned, "a Hunter who already holds this sector is not the next one (%s)" % kept)
+
+
+# What is wrong with the open briefing at this size, in words. tiers is the rows it should have, quote what is spoken.
+func _briefing_faults(tiers: Array, quote: String) -> Array:
+	var out := []
+	var box: Control = ui.modal_box.find_child("CampaignDialog", true, false)
+	var frame := box.get_global_rect()
+	var pad := box.get_theme_stylebox("panel")
+	var inner := frame.grow_individual(-pad.get_margin(SIDE_LEFT), -pad.get_margin(SIDE_TOP), -pad.get_margin(SIDE_RIGHT), -pad.get_margin(SIDE_BOTTOM)).grow(1.0)
+	var bar: ScrollBar = ui._modal_scroll.get_v_scroll_bar()
+	if not Rect2(Vector2.ZERO, Vector2(root.size)).encloses(frame): out.append("window: the dialog leaves it %s" % frame)
+	if bar.max_value > bar.page + 1.0: out.append("scroll: %d px in %d" % [bar.max_value, bar.page])
+	var labels := _labels(box)
+	for l: Label in labels:
+		if not inner.encloses(l.get_global_rect()): out.append("outside: \"%s\" %s in %s" % [l.text, l.get_global_rect(), inner])
+		if l.get_combined_minimum_size().y > l.size.y + 1.0 or l.get_visible_line_count() < l.get_line_count(): out.append("clipped: \"%s\"" % l.text)
+		if l.get_theme_font_size("font_size") < UiScale.px(UiScale.MIN_TEXT, ui.k): out.append("small: \"%s\"" % l.text)
+	var rows := _rows()
+	var drawn: Array = labels + rows.map(func(r): return r.get_child(0)) + _with_meta(box, "dossier_footer_btn")
+	for called in ["GateCrest", "GateFlagship", "AdmiralFace"]: drawn.append_array(_named(box, called))
+	for i in drawn.size():
+		for j in range(i + 1, drawn.size()):
+			if drawn[i].get_global_rect().grow(-1.0).intersects(drawn[j].get_global_rect().grow(-1.0)) and not drawn[i].is_ancestor_of(drawn[j]):
+				out.append("overlap: %s and %s" % [drawn[i].get("text"), drawn[j].get("text")])
+	if rows.map(func(r): return r.get_meta("briefing_tier", 0)) != tiers: out.append("tiers: %s" % [rows.map(func(r): return r.get_meta("briefing_tier", 0))])
+	if not rows[0].has_meta("briefing_objective"): out.append("tiers: the objective is not first")
+	if not _same(rows.map(func(r): return r.get_child(0).get_global_rect().get_center().x)): out.append("columns: the marks")
+	for c in [1, 2]:
+		if not _same(rows.map(func(r): return r.get_child(c).global_position.x)): out.append("columns: %s" % ["the labels", "the words"][c - 1])
 	var sizes := {1: [], 2: []}
+	var hunters := []
 	for row in rows:
-		var labels: Array = row.find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree())
-		var said: Label = labels[1]
-		sizes[row.get_meta("briefing_tier", 0)].append(said.get_theme_font_size("font_size"))
-		var red: bool = labels.any(func(l): return l.get_theme_color("font_color").is_equal_approx(T3.colour(&"hunter")))
-		check(red == row.has_meta("hunter_strip"), "only the Hunter's row is Hunter red %s (%s)" % [tag, labels[0].text])
-		if row.get_meta("briefing_tier", 0) == 2:
-			check(labels.size() == 2 and said.get_line_count() == 1, "%s is one line %s (%s)" % [labels[0].text, tag, said.text])
-	check(sizes[1].min() > sizes[2].max(), "the first tier reads larger %s (%s)" % [tag, sizes])
-	check(_with_meta(ui.modal_box, "hunter_strip").size() == 1, "the Hunter has one row " + tag)
+		var said := _labels(row)
+		var tier: int = row.get_meta("briefing_tier", 0)
+		var hunter: bool = row.has_meta("route_hunter") or row.has_meta("hunter_strip")
+		sizes[tier].append(said[1].get_theme_font_size("font_size"))
+		if hunter: hunters.append_array(said)
+		if hunter != _red(said[0]): out.append("red: %s" % said[0].text)
+		if not row.has_meta("briefing_objective") and (said.size() != (3 if tier == 1 else 2) or said.any(func(l): return l.get_line_count() != 1)):
+			out.append("one line: %s" % [said.map(func(l): return l.text)])
+		if tier == 2 and _words(said) > CAPS["row"]: out.append("words: %d in %s" % [_words(said), said[0].text])
+	if labels.any(func(l): return _red(l) and not hunters.has(l)): out.append("red: a label that is not the Hunter's")
+	if hunters.any(func(l): return RegEx.create_from_string("(?i)\\b(he|she|his|her|him)\\b|adapted to you").search(l.text) != null): out.append("words: a Hunter is not a he or a she")
+	if sizes[1].min() <= sizes[2].max(): out.append("tiers: the first does not read larger (%s)" % sizes)
+	var spoken := _labels(_with_meta(box, "comms_box")[0])
+	if " ".join(spoken.slice(1).map(func(l): return l.text)) != quote: out.append("quote: not whole")
+	if spoken.slice(1).reduce(func(sum, l): return sum + l.get_line_count(), 0) > QUOTE_LINES: out.append("quote: past %d lines" % QUOTE_LINES)
+	var count := {"tier 1": _words(rows.filter(func(r): return r.get_meta("briefing_tier", 0) == 1).reduce(func(all, r): return all + _labels(r), [])),
+		"orders": _words(labels) - _words(spoken), "dialog": _words(labels)}
+	for part in count:
+		most[part] = maxi(most.get(part, 0), count[part])
+		if count[part] > CAPS[part]: out.append("words: %d in the %s, over %d" % [count[part], part, CAPS[part]])
+	return out
+
+
+var most := {}   # the wordiest briefing seen, for the log
+
+
+func _red(l: Label) -> bool:
+	return l.get_theme_color("font_color").is_equal_approx(T3.colour(&"hunter"))
+
+
+func _spoken() -> String:
+	return ui._parse_comms_quote(story.sector_line(C.RUN))[1]
+
+
+# Each fault set by hand in a good briefing must be reported under its own name.
+func _check_planted_faults() -> void:
+	var tiers := [1, 1, 1, 2, 2, 2, 2]
+	var plants := {
+		"": func(_rows0): pass,
+		"scroll": func(rows): rows[0].get_parent().add_child(_block(Vector2(10, 2000))),
+		"outside": func(rows): _loose_label(rows[0], ui.modal_box.find_child("CampaignDialog", true, false).get_global_rect().position - Vector2(60, 0)),
+		"overlap": func(rows): _loose_label(rows[0], _labels(rows[1])[1].global_position),
+		"small": func(rows): _labels(rows[3])[1].add_theme_font_size_override("font_size", 16),
+		"tiers": func(rows): rows[2].hide(),
+		"columns": func(rows): rows[4].add_child(_block(Vector2(8, 1))); rows[4].move_child(rows[4].get_child(-1), 0),
+		"red": func(rows): _labels(rows[1])[0].add_theme_color_override("font_color", T3.colour(&"hunter")),
+		"one line": func(rows): _labels(rows[5])[1].text += " This hazard goes on past the end of its one line and wraps.",
+		"words": func(rows): _labels(rows[4])[1].text = "a b c d e f g h i j k l m n",
+		"quote": func(_rows0): _labels(_with_meta(ui.modal_box, "comms_box")[0])[1].text = "Cut short",
+	}
+	for fault: String in plants:
+		_hunted_run("sunward", "hullbreakers", "eclipse")
+		await _open_sector("eclipse", "scarce", "frontier", _lesson("eclipse", "shields"))
+		plants[fault].call(_rows())
+		await _frames(4)
+		var found := _briefing_faults(tiers, _spoken())
+		if fault == "": check(found.is_empty(), "the briefing the faults are planted in is sound (%s)" % [found])
+		else: check(found.any(func(f): return f.begins_with(fault)), "a planted fault is caught: %s (%s)" % [fault, found])
+
+
+func _block(size: Vector2) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = size
+	return c
+
+
+func _loose_label(host: Control, at: Vector2) -> void:
+	var l := Label.new()
+	l.text = "Loose"
+	l.top_level = true
+	host.add_child(l)
+	l.add_theme_font_size_override("font_size", 20)
+	l.global_position = at
+
+
+# Six Sector II briefings a size: every gate faction, condition (and none) and region, a new mix each time, then the opening
+# one of a new run.
+func _check_briefing(tag: String, turn: int) -> void:
+	var facs: Array = C.RUN_FACTIONS
+	var conds: Array = C.SECTOR_CONDS.keys() + [null]
+	var regions: Array = C.REGIONS.keys()
+	for i in facs.size():
+		var back: String = facs[(i + 3) % 6]
+		_hunted_run(facs[i], facs[(i + 2) % 6], back)
+		var cond = conds[(i + turn) % conds.size()]
+		var region: String = regions[(i + turn) % regions.size()]
+		await _open_sector(facs[(i + 1) % 6], cond, region, _lesson(back, C.HUNTER_ADAPT.keys()[(i + turn) % C.HUNTER_ADAPT.size()]))
+		var found := _briefing_faults([1, 1, 1, 2, 2, 2, 2], _spoken())
+		check(found.is_empty(), "%s, %s in %s %s: %s" % [facs[i], cond, region, tag, found])
+	# Every admiral line and every adaptation a run can put there, measured in the same two labels.
+	var line: Label = _labels(_with_meta(ui.modal_box, "comms_box")[0])[1]
+	var back_row: Label = _labels(_with_meta(ui.modal_box, "hunter_strip")[0])[1]
+	var long := _quotes().filter(func(said): line.text = said; return line.get_line_count() > QUOTE_LINES)
+	check(long.is_empty(), "every admiral line fits %d lines %s (%s)" % [QUOTE_LINES, tag, long])
+	for fac in facs:
+		for adapt in C.HUNTER_ADAPT.keys() + [C.HUNTER_ADAPT_FAC[fac]["special"]["id"]]:
+			back_row.text = "Returns in Sector III with %s." % C.hunterAdaptName(adapt, fac)
+			check(back_row.get_line_count() == 1, "\"%s\" is one line %s" % [back_row.text, tag])
+	var fac: String = facs[turn % 6]
+	_new_run(fac, _admiral(fac))
+	C.introModal()
+	await _frames(4)
+	var found := _briefing_faults([1, 1, 1, 2, 2], _spoken())
+	check(found.is_empty(), "%s's first briefing %s: %s" % [fac, tag, found])
+
+
+# Every line an admiral can open a sector with.
+func _quotes() -> Array:
+	var out := {}
+	for admiral in C.ADMIRALS:
+		for gate in C.RUN_FACTIONS + [""]:   # no gate faction falls back to the condition, then to the admiral's own lines
+			for cond in C.SECTOR_CONDS.keys() + [null]:
+				for sector in [1, 2, 3]:
+					var said := story.sector_line({"admiral": admiral, "fac": C.ADMIRALS[admiral]["fac"], "sector": sector, "map": {"fac": gate, "cond": cond}})
+					out[ui._parse_comms_quote(said)[1]] = true
+	return out.keys()
