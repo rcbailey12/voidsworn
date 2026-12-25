@@ -12,6 +12,10 @@ const NOVA_FLIGHT := 0.35
 const NOVA_STYLES := ["ember_hammer", "crown_lance"]
 const NOVA_DEFAULT := "ember_hammer"
 const NOVA_SAMPLES := 8        # wake cards along one flight
+# Issue 4558: what the blast does to the clock and the camera. A torpedo is 4 frames, 0.012 and 0.4 (fx_weapons.gd).
+const NOVA_STOP := 4
+const NOVA_PUNCH := 0.015
+const NOVA_SHAKE := 0.5
 const CUE_LIFE := 0.52         # an ability cue is brief: the battle holds about 0.3 s for it
 const CUE_POINTS := 6          # engines, muzzles or wounds one cue lights at most
 const TUBE_LOOKS := ["torp", "rockets", "star"]
@@ -128,6 +132,11 @@ static func nova_land(fx, faction: String, p: Vector3, at: float, col: Color, cr
 	for j in 3:
 		var arm := TAU * float(j) / 3.0 + 0.4
 		fx.motes(p, Vector3(cos(arm), 0.35, sin(arm)).normalized(), at + 0.03 * j, faction, 11.0, 1.1)
+	# The stop goes through the one shared gate (issue 4283), so a hit landing beside the blast never stutters the clock.
+	# fx.gd scales the punch and shake for reduce flashing and the shake setting, and drops the punch under reduce motion.
+	_weapons()._hit_stop(fx, at, NOVA_STOP)
+	fx.punch(at, NOVA_PUNCH, p)
+	if not fx.reduce_motion: fx.shake(at, NOVA_SHAKE, p)
 	fx.rng.state = rng_keep
 
 
