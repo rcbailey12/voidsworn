@@ -123,6 +123,7 @@ var sky_bake_source := ""
 # (reflections of the planet and the dead-star disc, the dimmer starfield); kept so a sky shader swap keeps them.
 var _landmark := {}
 var _landmark_sky := {}
+var _sun_bodies: Array = []   # issue 4557: [material, position] of each backdrop planet, moon, air shell and ring
 
 
 # A sector's map and battles use the same inputs, including rival encounters and
@@ -305,6 +306,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_sky_landmarks = {}
 	_landmark = {}
 	_landmark_sky = {}
+	_sun_bodies.clear()
 	_sky_refl_logged = false
 	_rng.seed = bseed
 	var map: Dictionary = view.get("map", {}) if view.get("map") is Dictionary else {}
@@ -391,6 +393,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		elif not _sky_player_cfg.is_empty():
 			_configure_sky(_sky_player_cfg)
 	_landmark_light(map, hw, deadstar, bseed)   # issue 3062: after the sky aimed the key at its Hollow Sun
+	_sync_sun()
 	load_step = "system done"   # issue 1434: for the frame log before a close (main.gd)
 	if world_slice_due():
 		await get_tree().process_frame
@@ -1255,6 +1258,19 @@ func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int) 
 	notes.append("landmark light: %s" % kind)
 
 
+# Issue 4557: the Hollow Sun is placed last because it keeps clear of the backdrop planet (world_sky.gd place_landmarks). Once
+# it is known, the backdrop bodies turn their lit side to it, and the board beside this world lights its own planet from it.
+func _sync_sun() -> void:
+	if not _landmark.has("key_dir"):
+		return
+	for body in _sun_bodies:
+		(body[0] as ShaderMaterial).set_shader_parameter("sun", _body_sun(body[1]))
+	var p := get_parent()
+	var board: Variant = p.get("board") if p != null else null
+	if is_instance_valid(board) and board.has_method("set_sun_dir"):
+		board.set_sun_dir(_landmark["key_dir"])
+
+
 func _apply_landmark_sky() -> void:
 	if _sky_mat == null:
 		return
@@ -1357,10 +1373,11 @@ const MOON_LOOKS := [
 # full face on (a flat disc, no terminator, its night lights and limb glow never seen). Far bodies take their own sun
 # from the key light's side of the screen, about 70 degrees round from the viewer, so each shows a lit face, a soft
 # terminator and a night side. Nobody can check the angle against the ships 3,000 units away; the side stays true.
+# Issue 4557: that side is this battle's Hollow Sun's (_sync_sun asks again once it is placed), not the old fixed sun's.
 func _body_sun(pos: Vector3) -> Vector3:
 	var to_view := (_center - pos).normalized()
 	var right := (-to_view).cross(Vector3.UP)
-	var sun := LOOK.sky_sun_direction()
+	var sun: Vector3 = _landmark.get("key_dir", LOOK.sky_sun_direction())
 	if right.length() < 1e-3:
 		return sun
 	right = right.normalized()
@@ -1381,6 +1398,7 @@ func _sphere(pos: Vector3, R: float, basis: Basis, P: Dictionary, bake_seed: int
 	m.shader = sh
 	m.set_shader_parameter("flat_col", (P["a"] as Vector3) * 0.6)
 	m.set_shader_parameter("sun", _body_sun(pos))
+	_sun_bodies.append([m, pos])
 	var atmo: Vector3 = P.get("atmo", Vector3.ZERO)
 	m.set_shader_parameter("atmo", atmo)
 	m.set_shader_parameter("atmo_k", 0.0 if atmo.length() < 0.01 else (0.8 if int(P["kind"]) == 2 else 0.55))
@@ -1409,6 +1427,7 @@ func _sphere(pos: Vector3, R: float, basis: Basis, P: Dictionary, bake_seed: int
 		am.shader = ash
 		am.set_shader_parameter("atmo", atmo)
 		am.set_shader_parameter("sun", _body_sun(pos))
+		_sun_bodies.append([am, pos])
 		am.set_shader_parameter("shell", 1.035)
 		am.set_shader_parameter("k", 0.9 if int(P["kind"]) == 2 else 0.6)
 		# far things draw first among the see-through ones, so the board's underlay covers them (r6: the glow's rim
@@ -1454,6 +1473,7 @@ func _rings(pos: Vector3, R: float, basis: Basis, P: Dictionary, r: RandomNumber
 	var sh: Shader = SKEEP.of(PL.RING)   # issue 1434: one compiled shader per code
 	m.shader = sh
 	m.set_shader_parameter("sun", _body_sun(pos))
+	_sun_bodies.append([m, pos])
 	m.set_shader_parameter("col_a", (P["c"] as Vector3) * 0.9)
 	m.set_shader_parameter("col_b", (P["b"] as Vector3) * 1.2)
 	m.set_shader_parameter("seed", r.randf() * 50.0)
@@ -2122,7 +2142,7 @@ func comets(r: RandomNumberGenerator, ext: Vector3) -> void:
 		_mats["comet"] = WR.body_material("comet", "crystal", _look)
 		_sky_into(_mats["comet"])
 	var mat: ShaderMaterial = _mats["comet"]
-	var sun := LOOK.sky_sun_direction()
+	var sun: Vector3 = _landmark.get("key_dir", LOOK.sky_sun_direction())   # issue 4557: this battle's own sun
 	var away := Vector3(-sun.x, -sun.y * 0.35, -sun.z).normalized()
 	var want := COMET_MAX if r.randf() < COMET_SECOND else 1
 	var mm := _quad_mm(want * 2)   # a dust fan and an ion wisp each

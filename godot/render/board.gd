@@ -40,7 +40,7 @@ var planet_node: MeshInstance3D = null   # the board planet, when the map has on
 var planet_pending := false              # issue 1765: its maps are still loading or baking
 var planet_t0 := 0                       # issue 1765: when they started (one load deadline shared with the world)
 var planet_ready_ms := -1                # when its maps arrived, from planet_t0 (-1: not yet)
-var sun_dir := Vector3(0.4, 0.6, 0.7)   # toward the battle's key light (battle.gd sets it before build)
+var sun_dir := Vector3(0.4, 0.6, 0.7)   # toward the battle's key light (battle.gd sets it before build, then set_sun_dir)
 # the board planet's look per battle, picked by the battle seed: 0 rock, 1 terran, 3 ice, 4 lava, 5 barren. Every colour
 # lives in world_planet.gd BOARD_LOOKS, the one planet palette (issue 1765; the old map shader's copies are gone).
 const PLANET_LOOKS := [0, 1, 3, 4, 5]
@@ -2526,6 +2526,16 @@ func _planet() -> void:
 	if built == gen:
 		planet_pending = false   # an older build's install never clears a newer build's wait
 		planet_ready_ms = Time.get_ticks_msec() - planet_t0   # Neon item 7: when the planet itself finished
+
+
+# Issue 4557: the battle's own Hollow Sun, from the world beside this board (world.gd _sync_sun). It is only placed once the board
+# is built, so the planet turns to it here; on a kept stage battle.gd first puts sun_dir back to the plain key each battle.
+func set_sun_dir(dir: Vector3) -> void:
+	if dir.is_zero_approx():
+		return
+	sun_dir = dir.normalized()
+	if is_instance_valid(planet_node):
+		PL.set_board_sun(planet_node, sun_dir)
 
 
 # issue 1519: a left battle stays in the tree switched off (PROCESS_MODE_DISABLED) while main.gd frees it in slices

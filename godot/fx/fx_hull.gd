@@ -1098,7 +1098,8 @@ if (fx_v2 == 4 && !fx_back_face) {
 if (fx_v2 == 4 || fx_v2 == 5) {
 	// Colour stays on the cut lip. A broad sheen makes a pearl opening read flat and obsidian read lilac.
 	// Issue 4048 R3: the Glasswright lip glow is a faint thread (Order 18B); Eclipse keeps its 0.12.
-	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.015);
+	// Issue 4557: on the hull's power like its lamps, so a dead piece keeps no lit lip.
+	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.015) * clamp(fx_power, 0.0, 1.0);
 }
 if (fx_scorch_count > 0) {
 	// issue 484: soot black at the wound, heat-stained bronze further out, embers that cool with the torn faces
@@ -1167,7 +1168,7 @@ if (fx_back_face) {
 			AO = mix(1.0, 0.6, depth);
 		} else {
 			float ember = smoothstep(0.982, 1.0, burnt_hash(floor(section * 23.0)));
-			EMISSION += section_light(interior_light, ember, 0.055);
+			EMISSION += section_light(interior_light, ember, 0.055) * clamp(fx_power, 0.0, 1.0);
 		}
 	} else if (fx_v2 == 4) {
 		// Issue 4048: inner face of broken blown glass keeps a clean vitreous pearl-glass sheen instead of matte grey.
