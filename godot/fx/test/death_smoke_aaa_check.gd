@@ -1,7 +1,9 @@
 extends SceneTree
 # Issue 4579 (DEATH-SMOKE-LAYER-AUDIT Track D1): guard the three AAA death-core fixes landed in opus/issue-4579.
-#   1. Meridian smoke is zero (LOOK.smoke("meridian") == 0.0) and a real Meridian capital death emits zero
-#      split_gas cards and zero hulk smoke vents while still firing its baked meridian_death arcs and arc_blast.
+#   1. Meridian warships emit zero death smoke through DEATH.dsmoke() while LOOK.smoke("meridian") stays non-zero
+#      so hits (heavy_hit_breach_plume, plasma hit gas) and strike-craft corkscrew puffs still fire; a real
+#      Meridian capital death spawns zero split_gas cards and zero hulk smoke vents while still firing its baked
+#      meridian_death arcs and arc_blast.
 #   2. DEATH_VFX.ASSETS carries a per-asset flow_range_uv (0.0 for arc blast, shatter, void; 0.030 for Sunward
 #      and Hullbreaker fireballs; 0.045 for Chorus rupture and ichor) and bind_asset forwards it to the shader.
 #   3. CORE_FLIPBOOK has the discrete-nearest-frame guard for flow_range_uv <= 0.001 and no longer applies the
@@ -42,12 +44,15 @@ func _check(ok: bool, msg: String) -> void:
 		push_error(msg)
 
 
-# (A) Meridian capital death emits no split_gas, no hulk vent, still fires its arcs and arc_blast.
+# (A) Meridian warship death emits no split_gas, no hulk vent, still fires its arcs and arc_blast; faction smoke
+#     stays non-zero globally so hits (heavy_hit_breach_plume, plasma hit gas) and strike-craft puffs are intact.
 func _check_meridian_zero_smoke() -> void:
-	_check(is_equal_approx(LOOK.smoke("meridian"), 0.0),
-		"LOOK.smoke(\"meridian\") == 0.0 (got %.4f)" % LOOK.smoke("meridian"))
-	_check(is_equal_approx(LOOK.smoke("hegemony"), 0.0),
-		"LOOK.smoke(\"hegemony\") == 0.0 (got %.4f)" % LOOK.smoke("hegemony"))
+	# The faction share stays >0 so non-death consumers (heavy_hit_breach_plume, weapon plasma hit gas,
+	# squadron corkscrew puff) keep working; only the warship death path routes through DEATH.dsmoke's zero gate.
+	_check(LOOK.smoke("meridian") > 0.0,
+		"LOOK.smoke(\"meridian\") stays > 0.0 so hits and strike-craft puffs are intact (got %.4f)" % LOOK.smoke("meridian"))
+	_check(LOOK.smoke("hegemony") > 0.0,
+		"LOOK.smoke(\"hegemony\") stays > 0.0 (got %.4f)" % LOOK.smoke("hegemony"))
 
 	var world := Node3D.new()
 	root.add_child(world)
@@ -74,6 +79,21 @@ func _check_meridian_zero_smoke() -> void:
 	fx.dstate["physics_on"] = true
 	fx.add_ship("heg_cap", holder, {"faction": "meridian", "cls": "Cruiser", "size": 1.0})
 	var s = fx.ship("heg_cap")
+	_check(is_equal_approx(DEATH.dsmoke(s), 0.0),
+		"DEATH.dsmoke(meridian cruiser) == 0.0 (got %.4f): the warship-arc gate fires" % DEATH.dsmoke(s))
+	# Sunward cruiser is the positive control: a non-arc faction warship still has non-zero dsmoke.
+	var sun_holder := Node3D.new()
+	world.add_child(sun_holder)
+	var sun_mi := MeshInstance3D.new()
+	var sun_box := BoxMesh.new()
+	sun_box.size = Vector3(20, 4, 6)
+	sun_mi.mesh = sun_box
+	sun_mi.set_surface_override_material(0, StandardMaterial3D.new())
+	sun_holder.add_child(sun_mi)
+	fx.add_ship("sun_cap", sun_holder, {"faction": "sunward", "cls": "Cruiser", "size": 1.0})
+	var sun_s = fx.ship("sun_cap")
+	_check(DEATH.dsmoke(sun_s) > 0.0,
+		"DEATH.dsmoke(sunward cruiser) > 0.0 (got %.4f): non-arc warships still vent" % DEATH.dsmoke(sun_s))
 	DEATH.precompute(fx, s)
 
 	var t0 := Time.get_ticks_msec()

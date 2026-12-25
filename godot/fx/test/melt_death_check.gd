@@ -46,8 +46,9 @@ func check(ok: bool, why: String) -> void:
 
 
 func _run() -> void:
-	# Issue 4579: Meridian smoke is now 0.0 (arc discharge in vacuum), so the non-melt smoke control
-	# switches to Hullbreakers (smoke 0.55) to still prove melt suppresses faction smoke.
+	# Issue 4579: Meridian warships now gate death smoke to zero through DEATH.dsmoke (arc discharge in vacuum).
+	# The non-melt smoke control switches to Hullbreakers so the "plain blast still draws faction smoke" claim
+	# stays provable; LOOK.smoke("meridian") stays >0.0 for hits and strike craft, just not for warship deaths.
 	var b := await _kill("hullbreakers", "Cruiser", "blast")
 	print("MELT control blast %s" % JSON.stringify(b))
 	check(LOOK.smoke("hullbreakers") > 0.0 and int(b["haze"]) > 0, "control: a plain blast death draws its faction's smoke (%d)" % b["haze"])

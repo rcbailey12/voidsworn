@@ -552,6 +552,11 @@ static func dcol(src, key: String, today: Color) -> Color:
 # The share of a death's smoke this faction keeps (1 today).
 static func dsmoke(src) -> float:
 	if melting(src): return 0.0   # R398: an acid kill has no smoke, even in its faction's cook-off blasts
+	# Issue 4579 (DEATH-SMOKE-LAYER-AUDIT): Meridian warships break by electric arc discharge, never grey soot vents in
+	# vacuum. The faction's share stays non-zero for hits, breaches and strike-craft puffs (heavy_hit_breach_plume,
+	# plasma hit gas, the squadron corkscrew); only full non-squadron warship deaths route through this zero gate.
+	if is_instance_valid(src) and not ("squadron" in src and src.squadron) and str(_faction_style(src).get("style", "")) == "arc":
+		return 0.0
 	return FLOOK_W.smoke(src.faction if is_instance_valid(src) else FLOOK_W.FALLBACK)
 
 
