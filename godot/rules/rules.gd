@@ -3198,16 +3198,20 @@ func darkKnivesReady(u, rear) -> bool:
 # dmgMult reads range only as "next to it" (zeal, Scent) and "past half the gun's range" (longFocus). The AI keys a gun's damage
 # by these; a new range input to dmgMult belongs here too. (Swivel arcs read the bearing: keyed apart.)
 func _damage_span(w, d: float) -> int: return int(d == 1.0) + 2 * int(d > float(w["r"]) / 2.0)
+func _still_pct(u, w) -> float:   # Stationary Volley
+	var pct = u["fx"].get("stillPct")
+	return float(pct) if jt(pct) and not jt(u.get("hexMoved")) and (w["arc"] == "P" or w["arc"] == "S" or w["k"] == "battery") else 0.0
+func _still_relic(u) -> float: return rfx("gunnery") if u["side"] == "player" and not jt(u.get("isSq")) and z0(u.get("hexMoved")) == 0 else 0.0   # Locked Fire Table
 func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 	var m: float = u["dmg"]
 	var fx = u["fx"]; var tree := _any_skill(); var player: bool = u["side"] == "player"
 	if tree:
 		var lf = treeSkill("longFocus")
-		if lf != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and hdist(u, t) > float(w["r"]) / 2.0: m += treeAddVal(u, "dmgPct", lf["n"])
+		if lf != null and player and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and hdist(u, t) > float(w["r"]) / 2.0: m += treeAddVal(u, "dmgPct", lf["n"])
 		var ff = treeSkill("flawForever")
 		if ff != null and (w["k"] == "lance" or capM3("flawForever")) and B != null and B.get("treeFlaw") != null and t["id"] == B["treeFlaw"]: m += treeAddVal(u, "dmgPct", ff["n"])
 		var ia = treeSkill("inheritedAim")
-		if ia != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and z0(u.get("hexMoved")) == 0: m += treeAddVal(u, "dmgPct", ia["n"])   # Vex T2b
+		if ia != null and player and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and z0(u.get("hexMoved")) == 0: m += treeAddVal(u, "dmgPct", ia["n"])   # Vex T2b (issue 4572: a boss can give the same volley, so both need your side)
 	if tree and player:
 		var np = treeSkill("namedPrey")
 		if np != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"]: m += treeAddVal(u, "dmgPct", np["n"])   # Malek capstone 2
@@ -3336,7 +3340,7 @@ func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 	if jt(u.get("focus")): m += 0.3
 	if trace != null: trace["focus"] = m - trace.before_focus
 	if jt(u.get("frenzy")): m += 0.2   # issue 1649: Blood frenzy
-	var still = fx["stillPct"] if (jt(fx.get("stillPct")) and not jt(u.get("hexMoved")) and (w["arc"] == "P" or w["arc"] == "S" or w["k"] == "battery")) else 0.0
+	var still = _still_pct(u, w)
 	var sy = syncDmg(u["side"]) if syncOn(u, t) else 0.0
 	if trace != null:
 		trace["sync" if sy > still else "still"] = max(still, sy)
@@ -3349,7 +3353,7 @@ func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 	if trace != null: trace["flank"] = m - trace.before_flank
 	if u["side"] == "player" and B != null:   # issue 1653 salvage and refits
 		if not jt(u.get("isSq")):
-			if rfx("gunnery") > 0 and z0(u.get("hexMoved")) == 0: m += rfx("gunnery")
+			m += _still_relic(u)
 			if rfx("lastlight") > 0 and jt(B.get("lastlight")) and not jt(u.get("pflag")): m += rfx("lastlight")
 			if rfx("spotter") > 0 and t.get("spotMark") == B["round"]: m += rfx("spotter")
 			if jt(u.get("spillReady")): m += float(z0(g(u.get("fx"), "spill")))
@@ -3666,7 +3670,7 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 		elif treeSkill("filedTriplicate") != null: treeFx(att, "filedTriplicate", "the triplicate tells")
 	hull = JSM.jsround(hull)
 	var faH = treeSkill("filedArmor")
-	if faH != null and t["side"] == "player" and cmdActive("player", "iron") and not jt(t.get("treeRoundFired")) and hull > 0: hull = max(0.0, hull - float(faH["n"])); treeFx(t, "filedArmor", "the armor was filed")   # Maren T3b
+	if faH != null and hull > 0 and _filed_armor(t): treeFx(t, "filedArmor", "the armor was filed")   # Maren T3b: the cut itself is in cmdTaken
 	var scHit = treeSkill("standardCovers")
 	if scHit != null and t["side"] == "player" and cmdActive("player", "iron") and hull > 0: treeFx(t, "standardCovers", "the standard covers all")   # Maren capstone 1
 	elif scHit != null and t["side"] == "player" and hull > 0 and B.get("cmd") != null and B["cmd"].get("id") == "iron" and B["cmd"].get("round") == B["round"] - 1 and capM3("standardCovers"): m3Fx(t, "standardCovers", "half the line order holds")
@@ -3918,10 +3922,14 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 		if B["usage"].get("kind") == null: B["usage"]["kind"] = {}
 		var kk = "sq" if jt(u.get("isSq")) else w["k"]; B["usage"]["kind"][kk] = z0(B["usage"]["kind"].get(kk)) + 1
 		if jt(w.get("ion")): B["usage"]["ion"] = z0(B["usage"].get("ion")) + 1
-	if not jt(opts.get("intercept")) and not jt(u.get("isSq")) and w["k"] != "flak" and not jt(u.get("postFire")):
-		u["postFire"] = true
-		u["postMp"] = (u["mp"] if treeFullFade(u) else floor(u["mp"] * 0.5)) if canFade(u) else 0
-		if treeFullFade(u): treeFx(u, "splitThree", "the light splits three ways")
+	if not jt(opts.get("intercept")) and not jt(u.get("isSq")) and w["k"] != "flak":
+		# Issue 4572: damage paid for holding still costs the slip. One hex is left, short of the two that hide a Glasswright.
+		var held: bool = canFade(u) and (_still_pct(u, w) > 0.0 or _still_relic(u) > 0.0)
+		if not jt(u.get("postFire")):
+			u["postFire"] = true
+			u["postMp"] = (u["mp"] if treeFullFade(u) else floor(u["mp"] * 0.5)) if canFade(u) else 0
+			if treeFullFade(u) and not held: treeFx(u, "splitThree", "the light splits three ways")
+		if held: u["postMp"] = min(1.0, z0(u.get("postMp")))
 	if not jt(opts.get("intercept")) and u["side"] == "player" and not jt(u.get("isSq")) and (u.get("ab") == "launch" or z0(u.get("hangar")) > 0): B["tr"]["carrierLast"][u["id"]] = t["id"]   # Tamsa T1a
 	if not jt(opts.get("intercept")) and torpSalvo(w, u):   # R364: torpedoes fire now
 		var ST = torpSalvoOf(u, w, t, opts, keep)
@@ -4191,9 +4199,9 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 			res.misses += 1; continue
 		res.hits += 1
 		var lfx = treeSkill("longFocus")
-		if lfx != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and hdist(u, t) > float(w["r"]) / 2.0: treeFx(t, "longFocus", "the long focus bites")
+		if lfx != null and u["side"] == "player" and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and hdist(u, t) > float(w["r"]) / 2.0: treeFx(t, "longFocus", "the long focus bites")
 		var iafx = treeSkill("inheritedAim")
-		if iafx != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and z0(u.get("hexMoved")) == 0: treeFx(t, "inheritedAim", "the inherited aim holds")
+		if iafx != null and u["side"] == "player" and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and z0(u.get("hexMoved")) == 0: treeFx(t, "inheritedAim", "the inherited aim holds")
 		var npfx = treeSkill("namedPrey")
 		if npfx != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"]: treeFx(t, "namedPrey", "the named prey falls")
 		if npfx != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] - 1 and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"] and capM3("namedPrey"): m3Fx(t, "namedPrey", "the debt carries forward")
@@ -4543,6 +4551,10 @@ func ramContactEstimate(u, t, q, r, f, run = null) -> Dictionary:
 func ramRunEstimate(u, info) -> Dictionary:
 	var end: Dictionary = info.path[-1]
 	return ramContactEstimate(u, info.t, end.q, end.r, end.f, info.path.size())
+# Issue 4572: the recoil bruises the rammer's own prow but never breaks it, so a ram cannot switch off the ship's bow guns. The hull pays in full.
+func _prow_recoil(u, recoil) -> float:
+	var prow = u["sec"].get("prow") if jt(u.get("sec")) else null
+	return minf(recoil, maxf(0.0, float(prow["hp"]) - 1.0)) if jt(prow) else 0.0
 func ramUnit(u) -> bool:
 	var mawPre = treeSkill("mawOpens") != null and u["side"] == "player" and cmdActive(u["side"], "surge") and not jt(u.get("treeMawUsed"))   # Grax T3b
 	var info = ramInfo(u)
@@ -4585,7 +4597,7 @@ func ramUnit(u) -> bool:
 	# Presentation only: link each hull's contact to its own combat record.
 	if not ram_hit.is_empty(): ramEv["hit_stamp"] = ram_hit["timestamp"]
 	if not recoil.is_empty(): ramEv["recoil_stamp"] = recoil["timestamp"]
-	damageSection(u, "prow", e.recoil, t)
+	damageSection(u, "prow", _prow_recoil(u, e.recoil), t)
 	flt(t, "−" + ns(e.dmg), "#f0b35a", 0); flt(u, "−" + ns(e.recoil), "#ff7a6e", 0)
 	logm(String(u["name"]) + " rams " + String(t["name"]) + " at full speed: " + ns(e.dmg) + " to its " + String(SEC_NAME[e.sec]) + ", " + ns(e.recoil) + " back to the ram.", pp(u))
 	if rnd() < 0.35:
@@ -6660,6 +6672,7 @@ func cmdPow(id, tier, side = null) -> float:
 func cmdActive(side, id) -> bool:
 	var c = cmdRec(side)
 	return c != null and c.get("id") == id and c.get("round") == B["round"]
+func _filed_armor(t) -> bool: return t["side"] == "player" and cmdActive("player", "iron") and not jt(t.get("treeRoundFired"))
 func cmdTaken(t) -> float:
 	var cut = 0.0
 	if cmdActive(t["side"], "iron"): cut = cmdPow("iron", null, t["side"])
@@ -6681,6 +6694,8 @@ func cmdTaken(t) -> float:
 	var scC = treeSkill("standardCovers")
 	if scC != null and t["side"] == "player" and cmdActive("player", "iron"): cut = min(0.95, cut + float(scC["n"]))   # Maren capstone 1
 	elif scC != null and t["side"] == "player" and B.get("cmd") != null and B["cmd"].get("id") == "iron" and B["cmd"].get("round") == B["round"] - 1 and capM3("standardCovers"): cut = min(0.95, cut + float(scC["n"]) * 0.5)   # issue 1650 Residual Line Order
+	var faC = treeSkill("filedArmor")
+	if faC != null and _filed_armor(t): cut = min(0.95, cut + float(faC["n"]))   # Maren T3b (issue 4572: a share of the hit, no longer 15 points off every shot)
 	var wsC = treeSkill("weakSide")
 	if wsC != null and t["side"] == "player" and cmdActive("player", "iron") and B != null and B.get("treeWeakShip") != null and B["treeWeakShip"]["r"] == B["round"] and t["id"] == B["treeWeakShip"]["id"]: cut = min(0.95, cut + float(wsC["n"]))   # Brin T1a
 	var shC = treeSkill("screensShift")

@@ -1,3 +1,16 @@
+Issue 4572, Burn 5 Wave B3 compared with main e2328cc44c
+
+29 of the 30 runs change. c11 and all 223 Hunter records are identical. Each kind of change was also
+replayed on its own against main:
+
+Hull numbers, 29 runs (c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c12, c13, c14, c15, c16, c17, c18, c19, c20,
+c21, c22, c23, c24, c25, c26, c27, c28, c29, c30): the first field that differs is a ship's hull points, in
+the fleet or in a battle's start state.
+Shop prices, 15 runs (c1, c3, c5, c6, c7, c10, c13, c14, c16, c17, c19, c23, c25, c28, c30): Hullbreakers
+pay 0.90 of a hull's value (was 1.48), Glasswrights 0.95 (was 1.20) and Meridian 1.00 (was 0.84), so the
+credits left differ, or a hull button is live or greyed out.
+The rule fixes alone, and the new enemy budgets alone, change no run.
+
 Issue 4567, Burn 5 Wave B1-B compared with main 1dc22b1e63
 
 1 of the 30 runs changes. The other 29 and all 223 Hunter records are identical.

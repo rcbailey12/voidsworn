@@ -189,6 +189,7 @@ Balance changes to these numbers apply to every faction at once. Rerun the parit
 
 `RAMP.std` in `tables.json` drops from 0.97 to **0.86**, so Standard enemy fleets get about 11% fewer command points in
 every sector. `RAMP.late.standard` stays 1.15, `RAMP.vet` 1.27 and `RAMP.late.veteran` 0.88. Nothing else moved.
+Issue 4572 (next section) has since moved `RAMP.std`, `RAMP.vet` and `RAMP.late.veteran`.
 
 Measured with `balance_sim run`, fresh profiles, `main` `bde690eed` against the retune on the same seeds. Standard is 80
 campaigns a fleet (`PAIRSEED` 0, 1000, 2000 and 3000, 20 each), Veteran 40 (`PAIRSEED` 0 and 1000).
@@ -221,6 +222,90 @@ campaigns a fleet (`PAIRSEED` 0, 1000, 2000 and 3000, 20 each), Veteran 40 (`PAI
   because most Sector 3 losses are to the boss and this number only sizes his escorts. Use the boss tables there.
 - **The faction spread is still too wide:** 33.8 points before, 38.8 after on Standard, with Glasswrights and Hullbreakers at
   the bottom. It was not part of this change.
+
+## Faction balance pass (issue 4572, Wave B3, Dec 25 2026)
+
+Issue 4572 lifts the two weakest fleets, closes three rule loopholes, stops a ram from
+disarming its own ship and strengthens two big hulls that lost to smaller ones.
+Numbers are in `godot/rules/data/tables.json`, rules in `godot/rules/rules.gd`. Every hull keeps its `val` and `FAC_PRICE`,
+so ransom, strip, scrap and prize prices stay the same.
+
+**Player only: the shop multiplier, and the hull prices it gives.**
+
+| Fleet | Before | After | Why |
+|---|---|---|---|
+| Ashfall Hullbreakers | 1.48: 80, 165, 295, 430 | 0.90: 50, 100, 180, 260 | a ram fleet loses ships and could not replace them |
+| Glasswrights | 1.20: 110, 205, 350, 410 | 0.95: 85, 160, 275, 325 | same, with the thinnest hulls for their command points |
+| Meridian Directorate | 0.84: 60, 130, 210, 310 | 1.00: 70, 155, 250, 370 | main won 16 of 20 on Standard, and their Dominion got stronger |
+
+**Both sides: hulls and guns.**
+
+| Row | Before | After |
+|---|---|---|
+| Glasswright sliver (`i_wisp`, `i_wisp_l`) | regen 6, no armour | regen 8, armour 5% |
+| Glasswright lancet (`i_blade`) | 68 hull, 15 shields, regen 8, no armour | 80 hull, 20 shields, regen 10, armour 5% |
+| Glasswright prism (`i_song`, `i_song_w`) | 108 hull, 26 shields (warded 34) | 120 hull, 28 shields (warded 36) |
+| Glasswright aperture (`i_carrier`, `i_carrier_a`) | 168 hull, 28 shields (ringing 22) | 184 hull, 30 shields (ringing 24) |
+| Eclipse zenith (`d_harvester`, `d_harvester_t`) | 145 hull, repairs 3 | 190 hull, repairs 5 |
+| Dominion (`h_dominion`) | 220 hull, 28 shields, regen 12, armour 25% | 280 hull, 34 shields, regen 14, armour 30% |
+| Heavy pulse laser (`hturbo`) | 9 a shot, 27 a salvo | 11 a shot, 33 a salvo (the Crusade's heavy battery does 35) |
+| Meridian boss (`BOSS_FAC.meridian`) | 0.80 | 0.70, because he carries that laser |
+
+At 0.70 five Sector 3 fleets beat the Meridian boss in 38 of 60 fights, against 37 of 60 on main.
+
+**Enemy fleet budgets.** `RAMP.std` goes from 0.86 to **0.88**, `RAMP.vet` from 1.27 to **1.21** and `RAMP.late.veteran` from
+0.88 to **0.89**. Issue 4413 cut `RAMP.std` for every fleet while two of them held the average down. With those two fixed, a
+trial at 0.86 gave 60.8%, so a little of the cut goes back. Main had dropped under the Veteran band on other seeds (16 of
+120 on seeds 2001 to 2020), so the Veteran budget comes down.
+
+**Rules.**
+
+- **Filed in Armor (Maren)** cuts hull damage by a further 15% in `cmdTaken`, inside the 95% limit. It used to take 15 points
+  off every shot, so light guns did nothing at all.
+- **A shot that gets a damage bonus for holding still leaves 1 hex of slip at most** (Stationary Volley, Locked Fire Table).
+  A ship is only harder to hit after 2 hexes, so it no longer gets both. Without the bonus the slip is unchanged.
+- **The Long Focus and Inherited Aim** help your ships only. The Meridian boss gives the same volley Command and got both.
+- **A ram never breaks the rammer's own prow.** The recoil stops at 1 prow hit point and the hull still pays all of it. A
+  Gutship used to knock out its own rockets with a 2-hex ram. Any ship that rams can now still fire its bow guns that turn.
+
+**Results.** `balance_sim run`, fresh profiles. The control is `8c244e7f3c`, before Waves B1 and B2, so the change also holds
+those two waves. "After" is `PAIRSEED=0`, 20 campaigns a cell, the seeds that picked the numbers. The holdout is
+`PAIRSEED=1000`, 10 a cell. Losses count concessions.
+
+| Measure | Target | Control | After | Holdout |
+| --- | --- | --- | --- | --- |
+| Standard wins | 48 to 58% | 54.2% (65 of 120) | 52.5% (63 of 120) | 56.7% (34 of 60) |
+| Standard share of losses in Sector 1 | 45% or less | 5.5% | 7.0% | 23.1% |
+| Standard losses by sector 1, 2, 3 | rising | 3, 16, 36 | 4, 17, 36 | 6, 6, 14 |
+| Standard faction spread | under 25 points | 45 points | 25 points | 50 points |
+| Veteran wins | 22 to 32% | 24.2% (29 of 120) | 25.0% (30 of 120) | 31.7% (19 of 60) |
+| Veteran share of losses in Sector 1 | 45% or less | 28.6% | 30.0% | 36.6% |
+| Veteran losses by sector 1, 2, 3 |  | 26, 51, 14 | 27, 45, 18 | 15, 23, 3 |
+| Veteran faction spread |  | 35 points | 15 points | 30 points |
+
+| Fleet | Standard, control | After | Holdout | Veteran, control | After | Holdout |
+| --- | --- | --- | --- | --- | --- | --- |
+| Sunward Crusade | 65.0% | 40.0% | 60.0% | 10.0% | 20.0% | 40.0% |
+| Ashfall Hullbreakers | 30.0% | 50.0% | 30.0% | 35.0% | 25.0% | 40.0% |
+| Glasswrights | 35.0% | 50.0% | 50.0% | 5.0% | 25.0% | 50.0% |
+| Eclipse | 55.0% | 65.0% | 80.0% | 25.0% | 20.0% | 20.0% |
+| Chorus | 65.0% | 60.0% | 60.0% | 30.0% | 35.0% | 20.0% |
+| Meridian Directorate | 75.0% | 50.0% | 60.0% | 40.0% | 25.0% | 20.0% |
+
+- **Paired with the control:** on Standard 22 losses became wins and 24 wins became losses. On Veteran it was 16 and 15. The
+  averages hold still while the two weak fleets rise, which is the point of the pass.
+- **The faction spread is better, not solved.** It is exactly 25 on the scored seeds, so it just misses "under 25". Over all
+  180 Standard campaigns it is 27, with Hullbreakers lowest (13 of 30) and Eclipse highest (21 of 30). Six equal fleets at 20
+  campaigns each show about 28 by luck alone, so use at least 40 a fleet before moving a price again.
+- **Eclipse was already above the band.** On the same 50 Standard seeds main gave 60% and this gives 66%, too close to call.
+- **Zenith against flare.** A zenith takes a quarter more damage than flares do for each command point. In equal-point fights
+  two zeniths beat four flares 5 times in 32 (1 in 24 on main). A stronger zenith would crowd Totality, whose stats are pinned.
+- **Fresh sims pick no tree skills,** so the skill fixes do not show in these rates.
+- **What pins the numbers.** `totality_1423_check` rolls Veteran Eclipse fleets: `RAMP.vet` 1.20 leaves an early heavy fleet no
+  room for a Totality and its escort, and in Sector 3 `RAMP.vet` times `RAMP.late.veteran` fails at 1.074 and passes at 1.077.
+  `weapon_weight_check` keeps `hturbo` at 11 or less, because 12 moves it to a look and sound band with no mix.
+  `economy_ledger_4167_check` passes at `RAMP.std` 0.88 to 0.92 and fails from 0.79 to 0.85.
+- Check: `godot/rules/test/wave_b3_balance_test.gd`.
 
 ## Modern roguelite curve (R576, Dec 12 2026)
 
@@ -284,7 +369,8 @@ The combined tables reproduced all 24 campaigns on seeds 1 and 2 across both dif
 
 The widest faction gap from its own difficulty mean is 2.99 percentage points on each level, calculated from the win
 counts. The tuned shipyard multipliers are 0.70 for Crusade, 0.84 for Hegemony, 1.48 for Hullbreakers, 0.98 for Chorus,
-1.20 for Glasswrights, and 1.10 for Eclipse. Issue 4076 later set Chorus to 1.40 and Eclipse to 0.80.
+1.20 for Glasswrights, and 1.10 for Eclipse. Issue 4076 later set Chorus to 1.40 and Eclipse to 0.80. Issue 4572 set
+Hullbreakers to 0.90, Glasswrights to 0.95 and Meridian to 1.00.
 
 To split a 240-seed measurement into batches, run the command below for each faction and difficulty with `PAIRSEED`
 offsets 0, 20, 40 through 220. Together the batches cover seeds 1 through 240 and 2,880 full campaigns.
