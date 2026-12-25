@@ -1,34 +1,78 @@
-Saved manifest before: 4adee7eff29c75ffb2467349e5780474263f54580f3c64c5c8e2a4fb77ad5a02
-Saved manifest after: 93cf99232d3bcc63e8435b4220e30e66b7f52944579689094b60c2d197f318c6
+Saved manifest before: 93cf99232d3bcc63e8435b4220e30e66b7f52944579689094b60c2d197f318c6
+Saved manifest after: 5c8f7df36a2781ea81b71699054c102b99f7f9395a437e8c74523409d5aafeb4
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle s12
-  turn 150, round 7, after end win; unit x05 (player penitent)
-  state.units[0].abCd: 0 -> 1
-  later changed records: 1; total records: 152 -> 151
-FAIL battle s15
-  turn 138, round 6, after end loss; unit x06 (player harrow)
-  state.units[1].abCd: 1 -> 2
-  later changed records: 1; total records: 140 -> 139
-FAIL battle s28
-  turn 95, round 2, after death x012; unit x012 (player d_scythe)
-  state.units[5].riseOrd: <missing> -> 1
-  later changed records: 7; total records: 171 -> 171
-FAIL battle s38
-  turn 94, round 3, after end win; unit x06 (player cathedral)
-  state.units[0].abCd: 2 -> 3
-  later changed records: 1; total records: 96 -> 95
-FAIL battle s39
-  turn 91, round 2, after death x018; unit x018 (enemy d_jackal)
-  state.units[11].riseOrd: <missing> -> 1
-  later changed records: 146; total records: 384 -> 404
-FAIL battle t_ecl_framezero
-  turn 53, round 3, after death x04; unit none (battle state)
-  state.b.log[33]: {"c":"s","m":"The enemy fleet breaks and flees."} -> <missing>
-  later changed records: 1; total records: 55 -> 55
-FAIL battle t_hb_retasked
-  turn 151, round 7, after death x06; unit none (battle state)
-  state.b.over: "loss" -> false
-  later changed records: 0; total records: 154 -> 154
-FAIL: saved Godot results; 380 battles checked, 7 changed, 0 other files changed, 7 failures; 13.944 s
+FAIL battle t_refraction
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.tree[2].n: 6 -> 4
+  later changed records: 24; total records: 25 -> 25
+FAIL battle t_falsehulls
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.tree[2].n: 6 -> 4
+  later changed records: 91; total records: 92 -> 92
+FAIL battle t_wingreserve
+  turn 23, round 2, after move x06; unit none (battle state)
+  state.b.treePending[0].pow: <missing> -> 0.75 [d:3fe8000000000000]
+  later changed records: 8; total records: 32 -> 32
+FAIL battle t_holdcounted
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.tree[0].n: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 34; total records: 35 -> 35
+FAIL battle t_ecl_restoreninth
+  turn 53, round 3, after command player; unit x04 (player d_harvester)
+  state.units[0].sec.prow.hp: 20 -> 40
+  later changed records: 13; total records: 67 -> 67
+FAIL battle t_ecl_copiescontribute
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.tree[0].n: <missing> -> 0.5 [d:3fe0000000000000]
+  later changed records: 41; total records: 42 -> 41
+FAIL battle t_growhurts
+  turn 33, round 3, after command player; unit x04 (player b_spitter)
+  state.units[1].sec.prow.broken: true -> false
+  later changed records: 19; total records: 53 -> 49
+FAIL battle t_skinthick
+  turn 3, round 1, after command player; unit x04 (player b_spitter)
+  state.units[1].tempHp: 0 -> 11
+  later changed records: 30; total records: 34 -> 34
+FAIL battle t_broodreserve
+  turn 12, round 2, after tick player; unit x03 (player b_brood)
+  state.units[0].abCd: 1 -> 0
+  later changed records: 63; total records: 65 -> 76
+FAIL battle t_hb_darkknives
+  turn 42, round 3, after death x07; unit x05 (player c_reaver)
+  state.units[1].activated: true -> false
+  later changed records: 7; total records: 50 -> 44
+FAIL battle t_heg_flagshipstandard
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.tree[0].n: 0.1 [d:3fb999999999999a] -> 0.25 [d:3fd0000000000000]
+  later changed records: 83; total records: 84 -> 84
+FAIL battle t7a_debtdue
+  turn 33, round 3, after command player; unit none (battle state)
+  state.b.treePending[0].pow: 0.5 [d:3fe0000000000000] -> <missing>
+  later changed records: 17; total records: 51 -> 51
+FAIL battle t529_roles_mend
+  turn 12, round 1, after fire x04; unit none (battle state)
+  state.b.log[5].m: "Lineage: Roles Assigned at Hatching. mend: the regrowth is 10% stronger" -> "Lineage: Roles Assigned at Hatching. mend: the repair is 10% stronger"
+  later changed records: 45; total records: 58 -> 58
+FAIL battle t_heg_livingrelay_m3
+  turn 0, round 1, after tick player; unit x09 (player h_dominion)
+  state.units[0].dmg: 1 -> 1.05 [d:3ff0cccccccccccd]
+  later changed records: 75; total records: 76 -> 69
+FAIL battle t_heg_onevoice_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 1 -> 1.05 [d:3ff0cccccccccccd]
+  later changed records: 44; total records: 45 -> 45
+FAIL battle t_heg_flagshipstandard_m3
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.tree[0].n: 0.1 [d:3fb999999999999a] -> 0.25 [d:3fd0000000000000]
+  later changed records: 88; total records: 89 -> 89
+FAIL battle t_hb_privatewing_m3
+  turn 45, round 2, after death x07; unit x012 (player bomber)
+  state.units[9].dealt: 50 -> 53
+  later changed records: 15; total records: 61 -> 61
+FAIL battle t_falsehulls_m3
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.tree[2].n: 6 -> 4
+  later changed records: 120; total records: 121 -> 121
+FAIL: saved Godot results; 380 battles checked, 18 changed, 0 other files changed, 18 failures; 13.217 s

@@ -1,3 +1,11 @@
+Issue 4567, Burn 5 Wave B1-B compared with main 1dc22b1e63
+
+1 of the 30 runs changes. The other 29 and all 223 Hunter records are identical.
+
+c27  153 -> 153 records, first change at 75 after enterNode: the squall shield choice no longer asks a
+Chorus fleet for a shielded ship, which it never has, so the button is live. The same at 78 for the storm.
+The list of buttons is the only field that differs. The bot presses choice 2 both times, as before.
+
 Issue 4564, Burn 5 Wave B2 compared with main 8c244e7f3c
 
 28 of the 30 runs change. c4 and c11 and all 223 Hunter records are identical. Each fix was also

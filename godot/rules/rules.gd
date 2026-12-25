@@ -1452,14 +1452,12 @@ func startSideTurn(side) -> int:
 			emit({"t": "regen_unlock", "unit": u["id"]})
 		u["regenLock"] = null; u["chainCut"] = 0
 		if jt(u.get("hullRegen")) and u["hp"] < u["maxHp"] and not jt(u.get("pyre")):
-			var mmH = treeRoleMul(u); var hrH = JSM.jsround(u["hullRegen"] * mmH) if mmH != 1.0 else u["hullRegen"]
-			var hReg = min(u["maxHp"] - u["hp"], hrH)
+			var hReg = min(u["maxHp"] - u["hp"], treeMend(u, u["hullRegen"]))
 			if hReg > 0:
 				u["hp"] = u["hp"] + hReg; treeMarkRepair(u)
 				var hsrc := "spore_regen" if u.get("fac") == "chorus" else ("eclipse_regen" if u.get("fac") == "eclipse" else ("damcon" if z0(g(u.get("fx"), "hullRegenPct")) > 0 else "hull_regen"))
 				_emit_heal(u, float(hReg), hsrc)
 				if side == "enemy": logShow(String(u["name"]) + " (Hull regen: +" + ns(hReg) + " hull).", "e")
-			if mmH != 1.0: treeFx(u, "roles", "mend: the regrowth is 10% stronger")
 		if side == "player" and z0(u.get("m3Repay")) > 0:   # issue 1650 Reclaimed Impact
 			var hK = min(u["maxHp"] - u["hp"], JSM.jsround(u["m3Repay"])); u.erase("m3Repay")
 			if hK > 0 and not jt(u.get("pyre")): u["hp"] = u["hp"] + hK; treeMarkRepair(u); _emit_heal(u, float(hK), "m3_repay"); m3Fx(u, "tenThousand", "the stopped damage returns as repair")
@@ -2243,11 +2241,10 @@ func chorusFeed(t, by) -> void:
 		chorusRegrow(u, JSM.jsround(u["maxHp"] * share), "Feeds")
 func chorusRegrow(u, amt, label, stat := "feed") -> float:
 	if u == null or jt(u.get("dead")) or jt(u.get("pyre")) or jt(u.get("burning")) or amt <= 0: return 0.0   # issue 4552: a burning boss (escortsBreak) no longer repairs, whatever the source
-	var mmC = treeRoleMul(u)
-	if mmC != 1.0: amt = JSM.jsround(amt * mmC); treeFx(u, "roles", "mend: the regrowth is 10% stronger")
+	amt = treeMend(u, amt)
 	if u.get("fedR") != B["round"]:
 		u["fedR"] = B["round"]; u["fed"] = 0
-	var room = max(0, JSM.jsround(u["maxHp"] * TB.FEED_CAP) - u["fed"]); var h = min(room, min(u["maxHp"] - u["hp"], amt))
+	var room = max(0, treeMend(u, JSM.jsround(u["maxHp"] * TB.FEED_CAP)) - u["fed"]); var h = min(room, min(u["maxHp"] - u["hp"], amt))
 	if h <= 0: return 0.0
 	u["hp"] = u["hp"] + h; u["fed"] = u["fed"] + h; fstat("chorus", stat, h)
 	_emit_heal(u, float(h), str(stat))
@@ -2727,8 +2724,8 @@ func torpSalvoOf(u, w, t, opts, keep) -> Dictionary:   # R364: the damage multip
 	if u["side"] == "player" and not jt(u.get("isSq")) and jt(w.get("rockets")) and treeSkill("fullThrottle") != null and cmdActive("player", "surge") and z0(u.get("hexMoved")) >= 4:
 		treeFx(u, "fullThrottle", "rockets at full throttle")
 	S["base"] = dmgMult(u, w, t, false) * TB.TORP_WARHEAD; S["rearAdd"] = dmgMult(u, w, t, true) * TB.TORP_WARHEAD - S["base"]
-	# Keep the launch-time damage, but only the first rear hit in the salvo gets a one-shot bonus.
-	if darkKnivesReady(u, true) or (teethThroatReady(u, true) and treeSkill("teethThroat") != null):
+	# Keep the launch-time damage, but only the first rear hit in the salvo gets the one-hit bonus.
+	if teethThroatReady(u, true) and treeSkill("teethThroat") != null:
 		S["rearAddSpent"] = dmgMult(u, w, t, true, false) * TB.TORP_WARHEAD - S["base"]
 	if opts != null and jt(opts.get("half")):
 		S["base"] *= 0.5; S["rearAdd"] *= 0.5
@@ -2919,6 +2916,7 @@ func canFire(u, w, t) -> bool:
 func motionHit(t) -> float:
 	if t == null or jt(t.get("isSq")) or t.get("hexMoved") == null or jt(t.get("braced")): return 0.0
 	var R = moveRules(t)
+	if t["side"] == "player" and treeSkill("mirrorTurns") != null and cmdActive("player", "surge"): return -R["evade"]   # Vell T3b (issue 4567): the mirrors hide a ship that has not moved
 	if t["hexMoved"] == 0: return R["still"]
 	if t["hexMoved"] >= R["evadeAt"]: return -R["evade"]
 	return 0.0
@@ -3259,7 +3257,7 @@ func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 			if smB != null and jt(u.get("treeSmile")): add += float(smB["n"])   # Sable T3a
 			var pbB = treeSkill("packBites")
 			if pbB != null and u.get("treeDmgCarry") != null and u["treeDmgCarry"]["r"] == B["round"]: add += float(pbB["n"])   # Vesh T3b
-		if first_rear and darkKnivesReady(u, rear): add += float(u["treeHuntRearNext"]["n"])   # Sable capstone 1
+		if darkKnivesReady(u, rear): add += float(u["treeHuntRearNext"]["n"])   # Sable capstone 1
 		if jt(u.get("treeDmgNext")): add += float(u["treeDmgNext"])   # Mending T3a
 		if tree:
 			var spD = treeSkill("shadowPos")
@@ -3799,6 +3797,30 @@ func repairSection(t, sec, frac) -> bool:
 		if jt(t.get("secSave")):
 			t["turns"] = t["secSave"]["turns"]; t["ev"] = t["secSave"]["ev"]; t["secSave"] = null
 	return true
+func _rider_patch(u) -> Variant:   # issue 1651 Vesh rider: the worst section, broken or not, is patched in full. Returns its name, or null
+	if not jt(u.get("sec")): return null
+	var worst = null; var low = 1.0
+	for k in _sorted_keys(u["sec"]):
+		var s = u["sec"][k]; var share = 0.0 if jt(s.get("broken")) else float(s["hp"]) / max(1.0, float(s["max"]))
+		if share < low: low = share; worst = k
+	if worst != null: repairSection(u, worst, 1.0); riderFx(u, "Section patched")
+	return worst
+# Issue 4567: one ship's whole section repair (the same share of all its sections) goes to the most damaged one first, broken
+# or not, and what is left over goes to the next, so the ship never mends less than an even spread would. A middle section
+# that carries no flank gun and no shield waits until last. Returns the sections it mended.
+func _mend_worst_first(u, share: float) -> Array:
+	var out := []; var pool := 0.0; var order := _sorted_keys(u["sec"])
+	for k in order: pool += float(u["sec"][k]["max"]) * share
+	var rank := func(k) -> float:
+		var s = u["sec"][k]
+		var idle: bool = k == "mid" and u["shMax"] <= 0 and not u["weapons"].any(func(w): return w["arc"] == "P" or w["arc"] == "S")
+		return (2.0 if idle else 0.0) + (0.0 if jt(s.get("broken")) else float(s["hp"]) / float(s["max"]))
+	JSM.ssort(order, func(a, b): return rank.call(a) - rank.call(b))
+	for k in order:
+		var s = u["sec"][k]; var room := float(s["max"]) - (0.0 if jt(s.get("broken")) else float(s["hp"])); var give := minf(room, pool)
+		if give <= 0.0: continue
+		pool -= give; out.append(k); repairSection(u, k, give / float(s["max"]))
+	return out
 func _regrow_sections(u, healed) -> void:
 	if not (u.get("sec") is Dictionary): return
 	# Overflow damages the hull independently. Spend only this heal, restoring disabled systems first.
@@ -3941,7 +3963,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 		for d in alive(t["side"]):
 			if jt(d.get("isSq")) or d["intercepts"] <= 0: continue
 			if d.get("m3PdOff") != null and d["m3PdOff"] == B["round"]: continue   # issue 1650 Suppressed Escort Fire
-			if treeSkill("flakSkip") != null and cmdActive(u["side"], "scramble") and B.get("treeFlakSkip") == d["id"]:
+			if u["side"] == "player" and treeFlakBlind(d):
 				treeFx(d, "flakSkip", "point defense tracks wide"); continue
 			var fcF = treeSkill("flightCast")
 			if fcF != null and cmdActive(u["side"], "scramble") and jt(u.get("isSq")) and jt(u.get("extra")) and is_same(d, t): treeFx(d, "flightCast", "the flak cannot see the strike"); continue   # Tamsa capstone 1
@@ -4160,6 +4182,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 	var fatal := {}
 	var applied := 0.0   # issue 4397: the hull this volley really took, overkill left out
 	var origin := _combat_source(o["by"] if o.get("by") != null else u, w)
+	var knives_hit := false; var private_hit := false   # issue 4567: these two capstones cover the whole volley, so both are spent after its last shot
 	for h in shots:
 		var shotIdx = hiL; hiL += 1
 		if jt(t.get("dead")): break
@@ -4256,7 +4279,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if prL != null and jt(u.get("isSq")) and u["side"] == "player" and jt(u.get("extra")) and cmdActive("player", "scramble"): treeFx(u, "rehearsed", "the procedure is rehearsed")   # Reyes T2b
 		var d = (o["per"].call(rq, teeth or knives) if o.get("per") != null else dmgMult(u, w, t, rq)) * (0.85 + rnd() * 0.3) * stMul
 		if teeth: u["treeTeethUsed"] = 1
-		if knives: u["treeHuntRearNext"] = null   # Sable capstone 1: spent on the first rear hit
+		knives_hit = knives_hit or knives
 		if jt(o.get("half")): d = d * 0.5
 		var itkF = treeSkill("iterationKill")
 		if itkF != null and u["side"] == "player" and cmdActive(u["side"], "hunt") and jt(B["tr"]["iterKill"].get(t["id"])):
@@ -4359,7 +4382,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 			var scC = treeSkill("screaming")
 			if scC != null and jt(B["tr"]["hitRound"].get(t["id"])): treeFx(u, "screaming", "the wing whips back on full burn")   # Mott T3b
 			var pwC = treeSkill("privateWing")
-			if pwC != null and jt(u.get("treePrivate")) and u.get("treePrivateRound") != B["round"]: u["treePrivateRound"] = B["round"]; treeFx(u, "privateWing", "the private wing strikes first")   # Mott capstone 2
+			if pwC != null and jt(u.get("treePrivate")) and u.get("treePrivateRound") != B["round"]: private_hit = true; treeFx(u, "privateWing", "the private wing strikes first")   # Mott capstone 2
 		if jt(u.get("isSq")) and u["side"] == "player":
 			B["tr"]["wingStruck"][t["id"]] = 1; B["tr"]["hitRound"][t["id"]] = 1
 		elif u["side"] == "player":
@@ -4390,6 +4413,8 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 				res.sys = systemDamage(t, called)
 				if res.sys != null: emit({"t": "system", "unit": t["id"], "text": res.sys})
 				if jt(cs) and jt(res.sys): boonFx(t, "a_crit", res.sys, -48)
+	if knives_hit: u["treeHuntRearNext"] = null   # Sable capstone 1: spent on the first volley from the rear
+	if private_hit: u["treePrivateRound"] = B["round"]   # Mott capstone 2: spent on the first strike each round
 	if res.hits > 0 and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player" and u["side"] == "player" and not jt(u.get("isSq")): u["treeVolleyHit"] = 1   # Voice capstone 1
 	if res.hits > 0 and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player" and u["side"] == "player" and not jt(u.get("isSq")) and treeSkill("manyMouths") != null:
 		var arr = B["tr"]["volleyShips"].get(t["id"])
@@ -5310,18 +5335,30 @@ func cmdTier(rounds_ahead: int = 0) -> float:
 	if capMastery() >= 2 and not jt(B.get("cmdUsed")): t = min(2, t + 1)   # issue 1650 Mastery II: the battle's first Command is one tier stronger
 	return t
 # ---------- admiral tree effects (issue #305 job 1: H0 plumbing, H1 choice, H2 counters, H3 next round) ----------
+# Issue 4567: branch A and the capstones are the Command's own skills, so with a Second Command equipped (Mastery III) the
+# same slots come from the admiral that Command belongs to. Branches B and C are fleet and flagship doctrine and never move.
+func treeCommandId(own: String) -> String:
+	var c = RUN.get("cmdOverride")
+	if not (c is Dictionary) or not ADMIRALS.has(own): return own
+	var fac = ADMIRALS[own].get("fac"); var k := riderOf(c)
+	if ADMIRALS.has(k) and LINEAGE_TREES.has(k) and ADMIRALS[k].get("fac") == fac: return k
+	if ADMIRALS[own].get("cmd") is Dictionary and ADMIRALS[own]["cmd"].get("id") == c.get("id"): return own
+	for a in ADMIRALS:   # an old save can carry a Command under a name it no longer has
+		if ADMIRALS[a].get("fac") == fac and LINEAGE_TREES.has(a) and ADMIRALS[a].get("cmd") is Dictionary and ADMIRALS[a]["cmd"].get("id") == c.get("id"): return a
+	return own
 func treeBuild() -> Array:
 	var out = []; if RUN == null or RUN.get("lineage") == null: return out
 	var L = RUN["lineage"]; if not (L is Dictionary) or not LINEAGE_TREES.has(L.get("id")): return out
+	var own := str(L["id"]); var cmd_id := treeCommandId(own)
 	var picks = L.get("picks")
 	if picks is Array:
 		for pick in picks:
-			var key = str(pick)
-			if not key.begins_with(str(L["id"]) + ":"): key = str(L["id"]) + ":" + key  # #335: old saves and the campaign store short picks ("A:0:0"); TREE_FX is keyed "admiral:A:0:0"
+			var slot = str(pick).trim_prefix(own + ":")  # #335: old saves and the campaign store short picks ("A:0:0"); TREE_FX is keyed "admiral:A:0:0"
+			var key = (cmd_id if slot.begins_with("A:") else own) + ":" + slot
 			if TREE_FX.has(key):
 				var s = TREE_FX[key].duplicate(true); s["key"] = key; out.append(s)
 	if L.get("capstone") != null:
-		var key = str(L["id"]) + ":cap:" + str(int(L["capstone"]))
+		var key = cmd_id + ":cap:" + str(int(L["capstone"]))
 		if TREE_FX.has(key):
 			var s2 = TREE_FX[key].duplicate(true); s2["key"] = key; out.append(s2)
 	return out
@@ -5437,6 +5474,20 @@ func treeRoundFx() -> void:
 			sq["treeStrikeNow"] = 0
 			if treeWingStrikeNow(sq): treeFx(sq, "secondWave", "the held wing strikes")
 		B["treeStrikeRound"] = 0
+	if treeSkill("wingReserve") != null:   # issue 4567: the held wing makes the Command's bonus attack now, at the Command's damage, and still flies this round
+		for sqR in alive("player"):
+			if jt(B.get("over")): break
+			if not sqR.has("treeFirstStrike") or jt(sqR.get("dead")): continue
+			var had = sqR.get("treeBonus"); sqR["treeBonus"] = z0(had) + float(sqR["treeFirstStrike"]); sqR.erase("treeFirstStrike")
+			var bR = B; emit({"t": "activation", "unit": sqR["id"], "side": "player"}); sqAct(sqR)
+			if had == null: sqR.erase("treeBonus")
+			else: sqR["treeBonus"] = had
+			if not is_same(B, bR): return
+			if jt(sqR.get("dead")): continue
+			sqR["activated"] = false; sqR["mp"] = sqR["speed"]
+			for wR in sqR["weapons"]:
+				wR["fired"] = false; wR["cdLeft"] = 0
+			treeFx(sqR, "wingReserve", "the held wing strikes")
 	if B.get("treeForgeRound") == B["round"] and B.get("treeForgeList") != null:
 		var listF = B["treeForgeList"]; B["treeForgeRound"] = 0; B["treeForgeList"] = null; var sF = treeSkill("forgeAhead")
 		for eF in listF:
@@ -5455,15 +5506,11 @@ func treeRoundFx() -> void:
 			sqF["treeBonus"] = oldB
 		if capM3("forgeAhead") and not jt(m3S().get("forge")) and not jt(B.get("over")):
 			m3S()["forge"] = 1; B["treePending"].append({"k": "forgeAhead", "r": B["round"], "list": listF}); m3Fx(treeFlagUnit(), "forgeAhead", "the forge casts once more next round")   # issue 1650 Mastery III
-	if B.get("treeDebtRound") == B["round"]:
+	if B.get("treeDebtRound") == B["round"]:   # issue 4567: the held volley is the whole Command, so every volley skill and both capstones act on it
 		B["treeDebtRound"] = 0
-		var bD = B; B["volleyMul"] = {"side": "player", "m": 1.0 + z0(B.get("treeDebtPow"))}; B["treeDebtDue"] = 1
-		for uD in alive("player"):
-			if jt(uD.get("isSq")): continue
-			if jt(B.get("over")): break
-			treeFreeVolleyShip(uD, "enemy", false)
-		B["treeDebtDue"] = 0
-		if is_same(B, bD): B["volleyMul"] = null
+		var bD = B; B["treeDebtDue"] = 1
+		runCommand("player", commandFor("player"), int(z0(B.get("treeDebtTier"))))
+		bD["treeDebtDue"] = 0
 		if is_same(B, bD) and not jt(B.get("over")): treeFx(treeFlagUnit(), "debtDue", "held volley fires")
 	if jt(B.get("treeSpatRound")) and B["treeSpatRound"] == B["round"]:
 		B["treeSpatRound"] = 0
@@ -5562,6 +5609,11 @@ func treeRole(u) -> Variant:
 func treeRoleMul(u) -> float:
 	var s = treeSkill("roles")
 	return 1.0 + float(s["m"]) if (s != null and treeRole(u) == "mend") else 1.0
+func treeMend(u, hull) -> Variant:   # issue 4567: small hulls regrow a few points, so the mend bonus always adds at least 1
+	var m := treeRoleMul(u)
+	if m == 1.0 or hull <= 0: return hull
+	treeFx(u, "roles", "mend: the repair is 10% stronger")
+	return max(float(hull) + 1.0, JSM.jsround(hull * m))
 func treeScreenEv(t) -> float:
 	var s = treeSkill("roles")
 	return treeAddVal(t, "ev", s["n"]) if (s != null and treeRole(t) == "screen") else 0.0
@@ -5674,7 +5726,9 @@ func treeHegSyncR() -> float:
 	return r
 func treeShieldOver(u, frac) -> int:
 	if u == null or jt(u.get("dead")) or jt(u.get("isSq")) or not (z0(u.get("shMax")) > 0) or float(z0(u.get("shp"))) < float(u["shMax"]): return 0
-	var cap = JSM.jsround(float(u["shMax"]) * 1.25)
+	# issue 4567: a ship that earns both of Maren's shields above maximum keeps both, so its ceiling is 150%
+	var both: bool = treeSkill("columnStraight") != null and treeSkill("flagshipStandard") != null and treeInColumn(u) and treeInFlagLine(u)
+	var cap = JSM.jsround(float(u["shMax"]) * (1.5 if both else 1.25))
 	var v: float = min(float(cap), float(z0(u.get("shp"))) + JSM.jsround(float(u["shMax"]) * float(frac)))
 	if v <= float(z0(u.get("shp"))): return 0
 	var any: int = int(v - float(z0(u.get("shp")))); u["shp"] = v; syncShields(u); return any
@@ -5701,9 +5755,11 @@ func treeInColumn(u) -> bool:
 	return false
 func treeInFlagLine(u) -> bool:
 	var fg = treeFlagUnit()
-	if u == null or fg == null or jt(fg.get("treeOff")) or is_same(u, fg) or jt(u.get("isSq")) or u["side"] != "player": return false
-	for k in range(4):
-		if _treeLineVal(u, k) == _treeLineVal(fg, k): return true
+	if u == null or fg == null or jt(fg.get("treeOff")) or jt(u.get("isSq")) or u["side"] != "player": return false
+	for v in (caps("player") if is_same(u, fg) else [u]):   # issue 4567: the flagship stands in the line it anchors
+		if is_same(v, fg): continue
+		for k in range(4):
+			if _treeLineVal(v, k) == _treeLineVal(fg, k): return true
 	return false
 func treeOffenseAt(u, q, r) -> float:
 	var v = stateView(u, {"q": q, "r": r, "f": u["facing"]}); var s = 0.0
@@ -5847,6 +5903,10 @@ func treeWingStrikeNow(sq) -> bool:
 			if v > bv: bv = v; best = t
 		if best != null: fireWeapon(sq, i, best); fired = true
 	return fired
+func treeFlakBlind(d) -> bool:   # Tamsa T3a (issue 4567): her rider already hides the wings in the Command's own round, so the chosen ship stays blind through the next one
+	if treeSkill("flakSkip") == null or B.get("treeFlakSkip") != d["id"]: return false
+	var c = cmdRec("player")
+	return c != null and c.get("id") == "scramble" and B["round"] - int(c["round"]) <= 1
 func treePatrolStrike(enemy) -> void:
 	if treeSkill("standingGroup") == null or enemy == null or jt(enemy.get("dead")) or jt(enemy.get("isSq")) or enemy["side"] != "enemy": return
 	for sq in alive("player"):
@@ -5887,14 +5947,17 @@ func treeBestFacing(u) -> Variant:
 	var best = null; var bv = 0.0
 	for f in range(6):
 		if f == int(u["facing"]): continue
-		var v = stateView(u, {"q": u["q"], "r": u["r"], "f": f}); var score = 0.0
-		for w in u["weapons"]:
-			if not weaponReady(w): continue
-			for t in foes:
-				if inReach(v, w, t):
-					var e = expectedVs(v, w, t); score += e["hull"] + e["shield"] * 0.3
+		var score := _facingWorth(u, f, foes)
 		if score > bv: bv = score; best = f
 	return best if bv > 0.0 else null
+func _facingWorth(u, f: int, foes: Array) -> float:   # what every ready gun should do from this facing
+	var v = stateView(u, {"q": u["q"], "r": u["r"], "f": f}); var score := 0.0
+	for w in u["weapons"]:
+		if not weaponReady(w): continue
+		for t in foes:
+			if inReach(v, w, t):
+				var e = expectedVs(v, w, t); score += e["hull"] + e["shield"] * 0.3
+	return score
 func _treeFlag() -> Variant:
 	for x in B["units"]:
 		if jt(x.get("pflag")) and not jt(x.get("dead")): return x
@@ -5945,7 +6008,8 @@ func treeRoundStart() -> void:
 			if _fp2(u) and not footFits(u, u["q"], u["r"], u["facing"], rocc):   # no room for both hexes: it stays in reserve (sol review on PR 2508)
 				u["treeOff"] = 1; u["q"] = oq; u["r"] = orr; u["facing"] = of; keepR.append(id); continue
 			u["hp"] = u["maxHp"]; u["treeReserve"] = 0; u["activated"] = false
-			if u.get("ab") == "launch" or jt(g(u.get("fx"), "hive")): u["spare"] = wingSpare(u)
+			if u.get("ab") == "launch" or jt(g(u.get("fx"), "hive")):   # issue 4567: it was off the board when the wings deployed, so it launches its full bay now, from the wings it brings in
+				u["spare"] = max(0, wingSpare(u) - _launch_bay(u, int(z0(u.get("hangar"))), alive("enemy")))
 			treeFx(u, rk, "the reserve joins the line")
 		B["treeReserve"] = keepR
 	if B.get("treePending") != null and B["treePending"].size() > 0:
@@ -5996,7 +6060,8 @@ func treeRoundStart() -> void:
 				if u3 != null and not jt(u3.get("dead")) and not jt(u3.get("isSq")):
 					var hs = launchHexes(u3)
 					if hs.size() > 0:
-						var sq = makeWing(u3, hs[0], wingKind(u3)); sq["extra"] = 1
+						var foesR = alive("enemy"); JSM.ssort(hs, func(a, b2): return _mind(a, foesR) - _mind(b2, foesR))
+						var sq = makeWing(u3, hs[0], wingKind(u3)); sq["extra"] = 1; sq["treeFirstStrike"] = z0(p.get("pow"))
 						treeFx(u3, "wingReserve", "the held wing launches")
 			if p["k"] == "swarmScrap":
 				var sSc = treeSkill("swarmScrap"); var anySc = false
@@ -6023,10 +6088,10 @@ func treeRoundStart() -> void:
 				var rp2 = z0(p.get("pow")) * (1.0 if capM3("tideEnd") else 0.5); var anyT = false   # issue 1650 Full Second Surge
 				for u in alive("player"):
 					if jt(u.get("isSq")): continue
-					var h2 = min(u["maxHp"] - u["hp"], JSM.jsround(u["maxHp"] * rp2))
+					var h2 = min(u["maxHp"] - u["hp"], treeMend(u, JSM.jsround(u["maxHp"] * rp2))) if u["hp"] < u["maxHp"] else 0
 					if h2 > 0: u["hp"] = u["hp"] + h2; _emit_heal(u, float(h2), "tide_end"); anyT = true
 					if jt(u.get("sec")):
-						for k in u["sec"].keys(): repairSection(u, k, rp2)
+						for k in u["sec"].keys(): repairSection(u, k, rp2 * treeRoleMul(u))
 				if anyT: treeFx(_treeFlag(), "tideEnd", "the surge comes a second time")
 				if anyT and capM3("tideEnd"): m3Fx(_treeFlag(), "tideEnd", "the second surge heals at full strength")
 			if p["k"] == "burnStays":
@@ -6064,7 +6129,11 @@ func treeRoundStart() -> void:
 					var uGW = null
 					for x in B["units"]:
 						if x["id"] == eGW.get("id"): uGW = x; break
-					if uGW == null or jt(uGW.get("dead")) or not jt(uGW.get("sec")) or uGW["sec"].get(eGW.get("sec")) == null: continue
+					if uGW == null or jt(uGW.get("dead")) or not jt(uGW.get("sec")): continue
+					if eGW.has("pour"):
+						if not _mend_worst_first(uGW, float(eGW["pour"])).is_empty(): anyGW = true
+						continue
+					if uGW["sec"].get(eGW.get("sec")) == null: continue
 					var secGW = uGW["sec"][eGW.get("sec")]
 					if jt(secGW.get("broken")): continue
 					repairSection(uGW, eGW.get("sec"), float(eGW.get("amt"))); anyGW = true
@@ -6074,7 +6143,7 @@ func treeRoundStart() -> void:
 				if jt(p.get("m3")): B["m3NoonQ"] = 1
 				elif capM3("noonRepeat"): keep.append({"k": "noonRepeat", "r": B["round"], "m3": 1})   # issue 1650 Third Noon Echo
 			if p["k"] == "debtDue":
-				B["treeDebtRound"] = B["round"]; B["treeDebtPow"] = z0(p.get("pow"))   # Vex T3b: the delayed volley fires now
+				B["treeDebtRound"] = B["round"]; B["treeDebtTier"] = z0(p.get("tier"))   # Vex T3b: the delayed volley fires now
 			if p["k"] == "forgeAhead":
 				B["treeForgeRound"] = B["round"]; B["treeForgeList"] = p.get("list") if p.get("list") != null else []   # Tamsa capstone 2: the forge strikes now
 			if p["k"] == "layersShift":
@@ -6360,8 +6429,11 @@ func treeAfterMove(u) -> void:
 		if sk != null: fx[1].call(u, sk)
 func _am_mirrorTurns(u, _s) -> void:
 	if cmdActive(u["side"], "surge") and not jt(u.get("treeMirrorUsed")):
-		var f = treeBestFacing(u); u["treeMirrorUsed"] = 1
-		if f != null and f != int(u["facing"]) and faceOk(u, f): u["facing"] = f
+		u["treeMirrorUsed"] = 1
+		var f = treeBestFacing(u)
+		if f != null and faceOk(u, f):
+			var foes := alive("enemy" if u["side"] == "player" else "player")
+			if _facingWorth(u, f, foes) >= _facingWorth(u, int(u["facing"]), foes): u["facing"] = f   # issue 4567: never away from the best facing
 		treeFx(u, "mirrorTurns", "the mirror turns")
 func _am_anglesRecorded(u, s) -> void:
 	if cmdActive(u["side"], "surge") and not jt(u.get("treeAngleUsed")) and u.get("treeStartFacing") != null and u["facing"] != u["treeStartFacing"]:
@@ -6369,9 +6441,9 @@ func _am_anglesRecorded(u, s) -> void:
 func _am_lensRotates(u, s) -> void:   # Brin T2b
 	if u["side"] == "player" and cmdActive(u["side"], "iron") and not jt(u.get("treeLensRot")) and u.get("treeWardFacing") != null and u["facing"] != u["treeWardFacing"]:
 		u["treeLensRot"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(s["n"])); treeFx(u, "lensRotates", "the lens turns")
-func _am_refraction(u, _s) -> void:
-	if cmdActive(u["side"], "surge") and u["mp"] <= 0:
-		u["treeDeep"] = 1; treeFx(u, "refraction", "the reflection cannot be found beyond range 6")
+func _am_refraction(u, s) -> void:
+	if cmdActive(u["side"], "surge") and (u["mp"] <= 0 or z0(u.get("hexMoved")) >= u["speed"]):   # issue 4567: its own speed in hexes is the full distance, the slip after firing included
+		u["treeDeep"] = 1; treeFx(u, "refraction", "the reflection cannot be found beyond range " + ns(s["n"]))
 func _am_silentArchive(u, _s) -> void:
 	if u["side"] == "player" and cmdActive(u["side"], "hunt") and not jt(u.get("treeSilentMark")):
 		for tS in alive("enemy"):
@@ -6590,7 +6662,10 @@ func cmdActive(side, id) -> bool:
 func cmdTaken(t) -> float:
 	var cut = 0.0
 	if cmdActive(t["side"], "iron"): cut = cmdPow("iron", null, t["side"])
-	elif t["side"] == "player" and B != null and B.get("treeIronExtra") != null and B["treeIronExtra"]["r"] == B["round"]: cut = z0(B["treeIronExtra"].get("pow"))
+	elif t["side"] == "player" and B != null and B.get("treeIronExtra") != null and B["treeIronExtra"]["r"] == B["round"]:
+		cut = z0(B["treeIronExtra"].get("pow"))
+		var hcC = treeSkill("holdCounted")   # issue 4567: the wall already stands this round, so holding still adds to it
+		if hcC != null and z0(t.get("ironCarry")) > 0: cut = min(0.95, cut + float(hcC["n"]))
 	elif t["side"] == "player": cut = z0(t.get("ironCarry"))
 	if t["side"] != "player": return max(0.05, 1.0 - cut) if cut > 0 else 1.0   # every rule below needs one of your ships
 	var wc = t.get("treeWallCarry")
@@ -6729,17 +6804,19 @@ func runCommand(side, c, tier) -> bool:
 	var foe = "enemy" if side == "player" else "player"; var bStart = B
 	for u in caps(side): flt(u, String(c["n"]), "#e8c66a" if side == "player" else "#ff8a6a", -44)
 	if c["id"] == "barrage":
-		var ddB = treeMay("debtDue")
+		var late: bool = side == "player" and jt(B.get("treeDebtDue"))   # the held volley of Debt Comes Due (treeRoundFx)
+		var ddB = treeMay("debtDue") if not late else null
 		if ddB != null and side == "player":
 			if B.get("treePending") == null: B["treePending"] = []
-			B["treePending"].append({"k": "debtDue", "r": B["round"], "pow": cmdPow("barrage", tier)}); treeFx(treeFlagUnit(), "debtDue", "delayed volley held for next round")
+			# issue 4567: the Command grows one power level a round while it is held, and the delayed volley keeps that growth
+			B["treePending"].append({"k": "debtDue", "r": B["round"], "tier": min(2, int(tier) + 1)}); treeFx(treeFlagUnit(), "debtDue", "delayed volley held for next round")
 			if is_same(B, bStart): checkEnd()
 			return true   # Vex T3b: the volley is delayed
 		treeRecordedAngle(side)
 		var b0 = B; var live = liveFrom(null); B["volleyMul"] = {"side": side, "m": 1.0 + cmdPow("barrage", tier)}
 		B["treeNoon"] = treeSkill("noonChoice") != null and side == "player" and not alive("player").any(func(x): return not jt(x.get("isSq")) and (z0(x.get("hexMoved")) > 0 or jt(x.get("treeRoundFired"))))
 		var cf = treeSkill("copyFires"); var osc = treeSkill("oneSunCopied")
-		var held = treeChoice("ship") if (side == "player" and treeMay("heldAccount") != null) else null; var heldOnce = false
+		var held = treeChoice("ship") if (side == "player" and not late and treeMay("heldAccount") != null) else null; var heldOnce = false
 		var named = treeChoice("enemy") if (side == "player" and treeSkill("namedLedger") != null) else null
 		if named != null: treeFx(named, "namedLedger", "the volley is aimed by name")
 		var eg = treeSkill("everyGun") if side == "player" else null
@@ -7209,7 +7286,7 @@ func runCommand(side, c, tier) -> bool:
 		var tenth = treeSkill("tenthFrame") if p else null
 		var earlier = treeSkill("earlierCopy") if p else null
 		var gh = treeChoice("ship") if (p and treeMay("growHurts") != null) else null
-		var sk = treeChoice("ship") if (p and treeSkill("skinThick") != null) else null
+		var sk = treeSkill("skinThick") if p else null
 		var fk = treeSkill("fleshKnit") if p else null
 		var te = treeSkill("tideEnd") if p else null
 		var tb = treeSkill("tornBack") if p else null
@@ -7226,50 +7303,47 @@ func runCommand(side, c, tier) -> bool:
 		var gwList = []
 		var flag = treeFlagUnit() if contribute != null else null
 		var chosen = treeChoice("ship") if (ninth != null or tenth != null or earlier != null or contribute != null) else null
-		if contribute != null and chosen != null and flag != null and is_same(chosen, flag):
+		var helped = chosen if contribute != null else null   # issue 4567: the flagship keeps its own repair and sends half as much again to one other ship
+		if helped != null and flag != null and is_same(helped, flag):
 			var rest = alive("player").filter(func(x): return not jt(x.get("isSq")) and not is_same(x, flag))
 			JSM.ssort(rest, func(a, b):
 				var d = (a["hp"] / max(1.0, a["maxHp"])) - (b["hp"] / max(1.0, b["maxHp"]))
 				if d != 0: return d
 				return -1.0 if str(a["id"]) < str(b["id"]) else 1.0)
-			chosen = rest[0] if rest.size() > 0 else flag
-		var flagShare = 0.0
-		if contribute != null and flag != null and chosen != null and not is_same(chosen, flag): flagShare = JSM.jsround(flag["maxHp"] * rp)
+			helped = rest[0] if rest.size() > 0 else null
+		var flagShare = JSM.jsround(flag["maxHp"] * rp * float(contribute["n"])) if (helped != null and flag != null) else 0.0
 		var chosenBroken = null
 		if tenth != null and chosen != null and jt(chosen.get("sec")):
 			for k in _sorted_keys(chosen["sec"]):
 				if jt(chosen["sec"][k].get("broken")): chosenBroken = k; break
-		var firedNinth = false; var firedTenth = false; var firedEarlier = false; var firedContrib = false
+		var firedNinth = false; var firedTenth = false; var firedEarlier = false
 		var mendBest = 0.0; var mendShip = null   # issue 1651 Mending rider
+		var patched = null   # the weld ship, once the Vesh rider has patched it
 		for u in caps(side):
 			if jt(u.get("burning")): logm(String(u["name"]) + " is burning and cannot repair itself.", "e"); continue
 			var amt = rp
-			if p and ninth != null: amt = rp if is_same(u, chosen) else rp / 2.0
 			if p and tenth != null and is_same(u, chosen): amt = rp * 3.0
+			if p and ninth != null and is_same(u, chosen): amt += rp   # issue 4567: the archived ship gains a second repair and no other ship pays for it
 			var heal = JSM.jsround(u["maxHp"] * amt)
-			if contribute != null and flag != null and is_same(u, flag): heal = 0
-			if contribute != null and chosen != null and is_same(u, chosen) and (flag == null or not is_same(u, flag)): heal += flagShare
+			if helped != null and is_same(u, helped): heal += flagShare
 			if front != null and frontFlag != null and is_same(u, frontFlag): heal = 0
 			if front != null and is_same(u, front) and (frontFlag == null or not is_same(u, frontFlag)): heal += frontShare
 			var mmR = treeRoleMul(u) if p else 1.0
-			if mmR != 1.0: heal = JSM.jsround(heal * mmR); amt *= mmR; treeFx(u, "roles", "mend: the repair is 10% stronger")   # Chorus shared B1a: the mend role
+			if mmR != 1.0: heal = treeMend(u, heal); amt *= mmR   # Chorus shared B1a: the mend role
 			var hp0 = u["hp"]
 			var secFullBefore = {}
 			if jt(u.get("sec")):
 				for kFB in u["sec"].keys():
 					var sFB = u["sec"][kFB]
 					if not jt(sFB.get("broken")) and float(sFB["hp"]) >= float(sFB["max"]): secFullBefore[kFB] = 1
-			var skin = p and sk != null and is_same(u, sk)
-			if skin:
-				var skn = float(treeSkill("skinThick")["n"]); var cap = z0(TB.FX_CAPS.get("treeTempHp")) if jt(TB.FX_CAPS.get("treeTempHp")) else 0.2
-				var add = max(0, min(JSM.jsround(u["maxHp"] * skn), JSM.jsround(u["maxHp"] * cap) - z0(u.get("tempHp"))))
-				u["tempHp"] = z0(u.get("tempHp")) + add
-				if add > 0: treeFx(u, "skinThick", "the regrowth is grown thick")
-				flt(u, "+" + ns(add) + " grown hull", "#8ff0a0", -20)
-			else:
-				u["hp"] = min(u["maxHp"], u["hp"] + heal)
+			var over = u["hp"] + heal - u["maxHp"]
+			u["hp"] = min(u["maxHp"], u["hp"] + heal)
+			if sk != null and over > 0:   # Mending T1b (issue 4567): the ship heals first, and only what would be wasted grows as extra hull
+				var cap = z0(TB.FX_CAPS.get("treeTempHp")) if jt(TB.FX_CAPS.get("treeTempHp")) else 0.2
+				var add = max(0, min(over, min(JSM.jsround(u["maxHp"] * float(sk["n"])), JSM.jsround(u["maxHp"] * cap) - z0(u.get("tempHp")))))
+				if add > 0: u["tempHp"] = z0(u.get("tempHp")) + add; treeFx(u, "skinThick", "the regrowth is grown thick"); flt(u, "+" + ns(add) + " grown hull", "#8ff0a0", -44)
 			var secFixed = []
-			if jt(u.get("sec")) and not skin and not (front != null and frontFlag != null and is_same(u, frontFlag)):
+			if jt(u.get("sec")) and not (front != null and frontFlag != null and is_same(u, frontFlag)):
 				var torn = {}
 				if tb != null:
 					for k in u["sec"].keys():
@@ -7287,23 +7361,13 @@ func runCommand(side, c, tier) -> bool:
 								u["m3SecArmor"][k] = 0.2; m3Fx(u, "weldedWhole", "the restored section is riveted twice")   # issue 1650 Double-Riveted Seam
 							break
 				if weld != null and is_same(u, weld):
-					var bestW = null; var bvW = 2.0
-					for k in u["sec"].keys():
-						var sWe = u["sec"][k]
-						if jt(sWe.get("broken")): continue
-						var rrW = float(sWe["hp"]) / float(sWe["max"])
-						if rrW < bvW: bvW = rrW; bestW = k
-					if bestW != null:
-						repairSection(u, bestW, amt); secFixed.append(bestW); treeFx(u, "weldMatters", "the weld goes where it matters")   # Vesh T1a
+					var by_rider = null
+					if riderOn("vesh"): by_rider = _rider_patch(u); patched = u   # issue 4567: the rider's patch goes on first, so the weld never spends itself on the section the rider mends anyway
+					secFixed = _mend_worst_first(u, amt)
+					if by_rider != null: secFixed.append(by_rider)
+					treeFx(u, "weldMatters", "the weld goes where it matters")   # Vesh T1a
 				elif gh != null and is_same(u, gh):
-					var best = null; var bv = 2.0
-					for k in u["sec"].keys():
-						var sG = u["sec"][k]
-						if jt(sG.get("broken")): continue
-						var rr = float(sG["hp"]) / float(sG["max"])
-						if rr < bv: bv = rr; best = k
-					if best != null:
-						repairSection(u, best, amt); treeFx(u, "growHurts", "the regrowth goes where it hurts")
+					secFixed = _mend_worst_first(u, amt); treeFx(u, "growHurts", "the regrowth goes where it hurts")   # Mending T1a
 				else:
 					var fixed = 0
 					for k in u["sec"].keys():
@@ -7334,8 +7398,11 @@ func runCommand(side, c, tier) -> bool:
 			if p and iterFire != null and (u["hp"] > hp0 or secFixed.size() > 0):
 				u["treeIterFire"] = treeAddVal(u, "dmgPct", iterFire["n"]); treeFx(u, "iterationFire", "the rebuild does not wait")   # Nadir T2a
 			if p and growth != null and secFixed.size() > 0:
-				for kGW in secFixed: gwList.append({"id": u["id"], "sec": kGW, "amt": amt})   # Mending T2b
-			if not skin: flt(u, "+" + ns(JSM.jsround(u["maxHp"] * rp)) + " hull", "#8ff0a0", -20)
+				if gh != null and is_same(u, gh): gwList.append({"id": u["id"], "pour": amt})   # issue 4567: the poured regrowth is poured again, so a section it already filled wastes nothing
+				else:
+					for kGW in secFixed: gwList.append({"id": u["id"], "sec": kGW, "amt": amt})   # Mending T2b
+			var shown = heal if p else JSM.jsround(u["maxHp"] * rp)
+			if shown > 0: flt(u, "+" + ns(shown) + " hull", "#8ff0a0", -20)
 			if not p and u["hp"] > hp0: logShow(String(u["name"]) + " (" + String(c["n"]) + ": +" + ns(u["hp"] - hp0) + " hull).", "e")
 			if not p and jt(u.get("boss")): _pkg3aBossOverhull(u, c, float(heal) - float(u["hp"] - hp0))   # issue 4049 Package 3A
 			if p and beyond != null and secFixed.size() > 0:
@@ -7348,7 +7415,7 @@ func runCommand(side, c, tier) -> bool:
 			if p and tenth != null and is_same(u, chosen) and not firedTenth:
 				firedTenth = true; treeFx(u, "tenthFrame", "the tenth frame is restored")
 				if capM3("tenthFrame"): u["m3EvR"] = B["round"] + 1; m3Fx(u, "tenthFrame", "+10 evasion next round")   # issue 1650 Archived Evasion
-			if p and contribute != null and is_same(u, chosen) and (flag == null or not is_same(u, flag)) and not firedContrib: firedContrib = true; treeFx(u, "copiesContribute", "the flagship share is divided")
+			if helped != null and is_same(u, helped): treeFx(u, "copiesContribute", "the flagship shares its repair")
 			if p and pgun != null:
 				var gunSec = false
 				for kG in secFixed:
@@ -7377,12 +7444,7 @@ func runCommand(side, c, tier) -> bool:
 		if p and mendShip != null and not jt(mendShip.get("dead")): mendShip["riderDmgR"] = B["round"]; riderFx(mendShip, "+10% damage")   # issue 1651 Mending rider
 		if p and riderOn("vesh"):   # issue 1651 Vesh rider: each ship's worst section, broken or not, is patched in full
 			for uV in caps("player"):
-				if not jt(uV.get("sec")): continue
-				var kV = null; var brV = 1.0
-				for kS in _sorted_keys(uV["sec"]):
-					var sV = uV["sec"][kS]; var rrV = 0.0 if jt(sV.get("broken")) else float(sV["hp"]) / max(1.0, float(sV["max"]))
-					if rrV < brV: brV = rrV; kV = kS
-				if kV != null: repairSection(uV, kV, 1.0); riderFx(uV, "Section patched")
+				if not is_same(uV, patched): _rider_patch(uV)
 		if p and fk != null and flesh.size() > 0:
 			if B.get("treePending") == null: B["treePending"] = []
 			B["treePending"].append({"k": "fleshKnit", "r": B["round"], "ids": flesh})
@@ -7502,7 +7564,7 @@ func runCommand(side, c, tier) -> bool:
 				JSM.ssort(hs, func(a, b2): return _mind(a, fs) - _mind(b2, fs))
 				if resv != null and not resvDone and k == count - 1:
 					if B.get("treePending") == null: B["treePending"] = []
-					B["treePending"].append({"k": "wingReserve", "r": B["round"], "carrier": u["id"]})
+					B["treePending"].append({"k": "wingReserve", "r": B["round"], "carrier": u["id"], "pow": cmdPow("scramble", tier)})
 					resvDone = true; treeFx(u, "wingReserve", "one wing waits in reserve"); k += 1; continue
 				var sq = makeWing(u, hs[0], wingKind(u)); sq["extra"] = 1
 				if nine != null and nineT != null: sq["wingOrder"] = {"kind": "strike", "id": nineT["id"]}   # Matriarch capstone 1: every extra swarm hunts the one hunger
@@ -7551,7 +7613,11 @@ func runCommand(side, c, tier) -> bool:
 		swarmPhase(side)
 		if side == "player": B["tr"]["strikeAgain"] = 0
 		if side == "player":
-			for sqR in alive("player").filter(func(x): return jt(x.get("isSq")) and jt(x.get("treeRemove")) and not jt(x.get("treePrivate"))):
+			for sqR in alive("player").filter(func(x): return jt(x.get("isSq")) and jt(x.get("treeRemove"))):
+				if jt(sqR.get("treePrivate")):   # issue 4567: Mott's own wing stays, but the patch was good for this one strike
+					sqR.erase("treeRemove"); sqR["treeBonus"] = z0(sqR.get("treeBonus")) - (treeAddVal(sqR, "sqPct", patched["n"]) if patched != null else 0.0)
+					if absf(sqR["treeBonus"]) < 1e-9: sqR.erase("treeBonus")
+					continue
 				sqR["dead"] = true; sqR["hp"] = 0; treeFx(sqR, "patchedWing", "the patched wing comes apart")   # Mott T1a: removed after its strike
 		if side == "player" and treeSkill("forgeAhead") != null:
 			var listFo = []; var seenFo = {}
@@ -7614,6 +7680,14 @@ func makeWing(u, h, kind) -> Dictionary:
 	return sq
 func wingSpare(u) -> Variant:
 	return 99 if jt(g(u.get("fx"), "endless")) else z0(u.get("hangar")) + (1 if wingPerks(u).has("reserve") else 0) + z0(g(u.get("fx"), "spareWings"))
+# A carrier's opening bay: at deployment, and when a held back carrier comes in (issue 4567). Returns how many wings found room.
+func _launch_bay(u, n: int, foes: Array) -> int:
+	for i in range(n):
+		var hs = launchHexes(u)
+		if hs.is_empty(): return i   # both rings blocked
+		JSM.ssort(hs, func(a, b): return _mind(a, foes, 99) - _mind(b, foes, 99))
+		makeWing(u, hs[0], wingKind(u, i))
+	return n
 func deployWings() -> void:
 	var carriers = []
 	for x in B["units"]:
@@ -7622,14 +7696,8 @@ func deployWings() -> void:
 		var foes = alive("enemy" if u["side"] == "player" else "player"); var sec = B["sector"] if jt(B.get("sector")) else 1; var bossWings: bool = u["side"] == "enemy" and jt(u["t"].get("boss"))
 		u["spare"] = max(0, sec - 1) if bossWings else wingSpare(u)
 		var n = min(z0(u.get("hangar")), sec) if bossWings else z0(u.get("hangar"))
-		for i in range(int(n)):
-			var hs = launchHexes(u)
-			if hs.is_empty():
-				# Both rings blocked. Unlaunched wings remain available for replacement.
-				u["spare"] += n - i
-				break
-			JSM.ssort(hs, func(a, b): return _mind(a, foes, 99) - _mind(b, foes, 99))
-			makeWing(u, hs[0], wingKind(u, i))
+		var up := _launch_bay(u, int(n), foes)
+		if up < int(n): u["spare"] += int(n) - up   # unlaunched wings remain available for replacement
 	if jt(B.get("adaptWings")):
 		var foes = alive("player"); var hosts = []
 		for x in alive("enemy"):
@@ -7975,7 +8043,7 @@ func _useAbility_raw(u, arg = null) -> bool:
 	if a == "overburn":
 		addMp(u, 3, jt(u.get("postFire"))); u["ramBoost"] = 1.5; flt(u, "Overburn", "#ffb35c", -24)
 	if a == "regrow":
-		var h = min(u["maxHp"] - u["hp"], JSM.jsround(u["maxHp"] * 0.25))
+		var h = min(u["maxHp"] - u["hp"], treeMend(u, JSM.jsround(u["maxHp"] * 0.25)))
 		if h > 0:
 			u["hp"] = u["hp"] + h; _regrow_sections(u, h); treeMarkRepair(u); _emit_heal(u, float(h), "regrow"); flt(u, "+" + ns(h) + " hull", "#8ff0a0", -24)
 			logShow(String(u["name"]) + " (Rapid regrowth: +" + ns(h) + " hull).", pp(u))
