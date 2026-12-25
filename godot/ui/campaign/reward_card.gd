@@ -21,40 +21,114 @@ const HERO := 34.0
 const CORNER := 18.0
 
 
-# The hover's words for a player on the keys, as explain_chip.gd shows them: beside the dialog, else under the card or
-# over it. It takes no space and no scroll box clips it.
+# The hover's words for a player on the keys. It is open while three things hold: the keys are on its control, some of that
+# control is in sight, and the mouse is reading no hover. It takes no space, and covers neither its control nor a button.
 class FullText extends PanelContainer:
-	var _on: Control   # the control it speaks for and never covers
+	var _on: Control   # the control it speaks for
+	var _words: Label
 	var _scroll: ScrollContainer
-	var _gap := 0.0
+	var _k := 1.0
+	var _keys := true   # the last press was a key, not a click
+	var _pointer := false   # the pointer has moved since
+	var _found := []   # what the last place was found among
 
 	func _init(on: Control, words: String, k: float) -> void:
 		_on = on
+		_k = k
 		name = "RewardFull"
 		visible = false
 		top_level = true
 		z_index = 1
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_gap = T3.px(10, k)
 		add_theme_stylebox_override("panel", GS.tip(k))
-		var said := Kit.label(words, 17, k, GS.TEXT)
-		said.custom_minimum_size.x = T3.px(280, k)
-		add_child(said)
+		_words = Kit.label(words, 17, k, GS.TEXT)
+		add_child(_words)
+		on.focus_entered.connect(_refresh)
+		on.focus_exited.connect(_refresh)
 
 	func _ready() -> void:
 		var up := get_parent()
 		while up != null and not up is ScrollContainer: up = up.get_parent()
 		_scroll = up as ScrollContainer
+		_refresh()
+
+	func _input(event: InputEvent) -> void:
+		if event is InputEventMouseMotion:
+			_pointer = true
+		elif event is InputEventKey and event.pressed:
+			_keys = true
+			_pointer = false
+			_refresh()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			_keys = false
+			_refresh()
+
+	func _refresh() -> void:
+		set_process(_keys and is_instance_valid(_on) and _on.has_focus())
+		if is_processing(): _process(0.0)
+		else: hide()
 
 	func _process(_delta: float) -> void:
-		if not visible: return
-		var bounds := get_viewport_rect().grow(-_gap)
-		var card := _on.get_global_rect()
-		var pos := Vector2(card.position.x, card.end.y + _gap)
-		var beside := (_scroll.get_global_rect() if _scroll != null else card).end.x + 4.0 * _gap
-		if beside + size.x <= bounds.end.x: pos = Vector2(beside, card.position.y)
-		elif pos.y + size.y > bounds.end.y: pos.y = card.position.y - _gap - size.y
-		global_position = pos.clamp(bounds.position, bounds.end - size).round()
+		var card := _in_sight(_on) if is_instance_valid(_on) else Rect2()
+		visible = card.has_area() and not _mouse_reads()
+		if visible: _place(card)
+
+	# The part of a control that its scroll boxes show.
+	static func _in_sight(c: Control) -> Rect2:
+		var part := c.get_global_rect() if c.is_visible_in_tree() else Rect2()
+		while c != null:
+			if c is ScrollContainer: part = part.intersection(c.get_global_rect())
+			c = c.get_parent_control()
+		return part
+
+	# The pointer has moved onto something with a hover, or a hover is still up from before the last key. A pointer at rest
+	# does not count: a dialog often opens under it.
+	func _mouse_reads() -> bool:
+		var c := get_viewport().gui_get_hovered_control()
+		while c != null and c.tooltip_text == "":
+			c = null if c.top_level or c.mouse_filter == MOUSE_FILTER_STOP else c.get_parent_control()
+		return c != null and (_pointer or c.get_children().any(func(n): return n is PopupPanel and n.visible))
+
+	# Finds its place again only when something moved. A panel with no clear place tries a wider, shorter shape.
+	func _place(card: Rect2) -> void:
+		var bounds := get_viewport_rect().grow(-10.0 * _k)
+		var page := _on
+		while page.get_parent_control() != null and not page.get_global_rect().encloses(get_viewport_rect()): page = page.get_parent_control()
+		var taken := [card]
+		for b: Control in page.find_children("*", "BaseButton", true, false):
+			var part := _in_sight(b)
+			if b != _on and part.has_area(): taken.append(part)
+		if _found == [bounds, taken]: return
+		_found = [bounds, taken]
+		var edge := (_scroll.get_global_rect() if _scroll != null else card).end.x + 20.0 * _k
+		var room := floorf(bounds.end.x - edge - get_theme_stylebox("panel").get_minimum_size().x) - 1.0
+		for wide: float in [minf(room, 280.0 * _k) if room >= 240.0 * _k else 280.0 * _k, 420.0 * _k, 560.0 * _k]:
+			_words.custom_minimum_size.x = wide
+			_words.size.x = wide
+			_words.update_minimum_size()
+			reset_size()
+			var spot := _clear_spot(card, taken, bounds, edge)
+			if spot.is_finite():
+				global_position = spot.round()
+				return
+		global_position = Vector2(card.position.x, card.end.y + 10.0 * _k).clamp(bounds.position, bounds.end - size).round()
+
+	# Beside the dialog when there is room, else over or under the card: the nearest place clear of the card and every button.
+	func _clear_spot(card: Rect2, taken: Array, bounds: Rect2, edge: float) -> Vector2:
+		var gap := 10.0 * _k
+		var beside := maxf(edge, minf(edge + 2.0 * gap, bounds.end.x - size.x))
+		var best := Vector2.INF
+		var least := INF
+		var ys := [card.position.y]
+		for r: Rect2 in taken: ys.append_array([r.end.y + gap, r.position.y - gap - size.y])
+		for x: float in [beside, card.position.x, card.end.x - size.x]:
+			for y: float in ys:
+				var spot := Rect2(x, y, size.x, size.y)
+				var far := absf(y - card.position.y) if x == beside else bounds.size.y + absf(spot.get_center().y - card.get_center().y)
+				if far < least and bounds.encloses(spot) and not taken.any(spot.intersects):
+					least = far
+					best = spot.position
+		return best
 
 
 ## The whole rule behind a short line, on the control's hover and for the keys.
@@ -63,15 +137,11 @@ static func full_text(on: Control, words: String, k: float) -> void:
 	if words != "": for_keys(on, words, k)
 
 
-## The whole rule in sight while a key has the focus on this control. A click or the pointer hides it: the mouse has the hover.
+## The whole rule in sight while the keys are on this control: see FullText.
 ## by: the control that holds the rule, when it is not this one (a plain button holds no words but its own).
 static func for_keys(on: Control, words: String, k: float, by: Control = null) -> void:
 	on.accessibility_description = words
-	var full := FullText.new(on, words, k)
-	(on if by == null else by).add_child(full)
-	on.focus_entered.connect(func(): full.visible = not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
-	on.focus_exited.connect(full.hide)
-	on.mouse_entered.connect(full.hide)
+	(on if by == null else by).add_child(FullText.new(on, words, k))
 
 
 ## Words broken into lines for a tooltip, which does not wrap by itself.
