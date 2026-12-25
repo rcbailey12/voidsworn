@@ -177,7 +177,7 @@ func _check_card(h) -> void:
 			and called_hits.any(func(x): return x.arg == sec and Rect2(x.r).intersects(Rect2(rects[sec]))))
 		check(called_hits.size() == 6 and clickable.call(tc.section_rects) and clickable.call(tc.section_chips),
 			"card k=%.2f: PROW, MID and ENG stay clickable on the silhouette and on their buttons" % kk)
-		for label in ["Prow · Fore guns", "Midship · Flanks + shields", "Engines · Speed, turns, evasion"]:
+		for label in ["Prow (fore guns)", "Midship (flanks and shields)", "Engines (speed, turns, evasion)"]:
 			check(called_hits.any(func(x): return label in str(x.tip)), "Called section names its systems: " + label)
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns"), true, "mid"), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)

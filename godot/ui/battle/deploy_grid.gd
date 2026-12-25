@@ -2,6 +2,7 @@ extends Control
 ## A flat preview of the actual deployment zone. Legality stays in the rules.
 
 const GS := preload("res://ui/theme/glass_shell.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
 const HEX := [Vector2(0, -1), Vector2(0.866, -0.5), Vector2(0.866, 0.5),
 	Vector2(0, 1), Vector2(-0.866, 0.5), Vector2(-0.866, -0.5)]
 
@@ -54,10 +55,16 @@ func centre(cell: Vector2i) -> Vector2:
 	return _origin + _axial(cell) * _radius
 
 
+# Issue 4596 (P2-8): the gap between two outlines and the width of every line, so the grid reads the same at 4K as at 1080.
+# Never under one pixel: a thinner line fades on a small window.
+func line_scale() -> float:
+	return maxf(1.0, UiScale.k_for(size))
+
+
 func _outline(at: Vector2) -> PackedVector2Array:
 	var polygon := PackedVector2Array()
 	for v in HEX:
-		polygon.append(at + v * maxf(1.0, _radius - 1.0))
+		polygon.append(at + v * maxf(1.0, _radius - line_scale()))
 	return polygon
 
 
@@ -82,6 +89,7 @@ func point_at(screen: Vector2) -> void:
 func _draw() -> void:
 	if cells.is_empty(): return
 	_fit()
+	var line := line_scale()
 	for h in cells:
 		var cell := Vector2i(h.q, h.r)
 		var at := _origin + _axial(cell) * _radius
@@ -95,9 +103,9 @@ func _draw() -> void:
 		var polygon := _outline(at)
 		draw_colored_polygon(polygon, filled)
 		polygon.append(polygon[0])
-		draw_polyline(polygon, edge, 1.0, true)
+		draw_polyline(polygon, edge, line, true)
 		if ships.has(cell):
 			var ship: Dictionary = ships[cell]
 			var ink := GS.MAP_EMBER if ship.id == selected else GS.TEXT2
 			var friendly: bool = ship.side == "player"
-			draw_circle(at, _radius * 0.32, ink, friendly, -1.0 if friendly else 1.5, true)
+			draw_circle(at, _radius * 0.32, ink, friendly, -1.0 if friendly else 1.5 * line, true)

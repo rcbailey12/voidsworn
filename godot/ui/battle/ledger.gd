@@ -57,6 +57,8 @@ const COMMS_H := 124.0
 const COMMS_BESIDE_Y := 200.0  # under a two-line toast, when the slot stands beside the fleet list
 const COMPACT_MARGIN := 14.0
 const MARGIN := 18.0
+const SAFE_W := 2200.0         # issue 4596 (10A): on an ultrawide window the corners sit on a centred band this wide
+const COMPACT_W := 1440.0      # a window narrower than this takes the compact deck
 const RAIL_SLOT_H := 54.0
 const RAIL_GAP := 5.0
 
@@ -144,6 +146,7 @@ var strength_r := Rect2()     # issue 4302: the enemy strength bar in the object
 var log_r := Rect2()
 var dock_slot := Rect2()      # issue 4269: the pinned enemy card's seat, on the baseline between the two corners
 var dock_raised := false      # the window is too narrow for that, so the seat is above the Ship Card (_seat_dock)
+var _dock_top := 0.0          # issue 4596: the highest a raised card may reach: under the fleet list's last row and the strips
 var _flag_beside := Rect2()   # the lost-section strip, when the status flag has to share its row (_ship_losses)
 var dock_card_h := 0.0        # the pinned card's height, from hud.gd
 var comms_slot := Rect2()
@@ -217,6 +220,16 @@ func mark() -> void:
 
 func px(v: float) -> float:
 	return roundf(v * k)
+
+
+# Issue 4596 (Ryan's pick 10A): the left and right edge every corner panel stands on. On an ultrawide window that is a centred
+# band SAFE_W wide, so the Ship Card, the enemy card and the Orders deck stay side by side at any width. The band is never
+# narrower than 16:9 of the window's height, so a 16:9 window (or a narrower one) keeps its own edges at every UI scale.
+# hud.gd reads this same function for the Log panel, the terrain key and the tip card.
+static func safe_band(vs: Vector2, scale_k: float) -> Vector2:
+	var band := minf(vs.x, maxf(roundf(SAFE_W * scale_k), ceilf(vs.y * 16.0 / 9.0)))
+	var left := floorf((vs.x - band) * 0.5)
+	return Vector2(left, left + band)
 
 
 # Issue 4077: one rounding rule turns a design font size into pixels for every measure and every draw on the deck and the
@@ -557,11 +570,14 @@ func _lay_out() -> void:
 	var min_width := px(640)
 	if vs.x < min_width or vs.y < px(H8_1_SHIP_H + 80.0):
 		vs = Vector2(1920, 1080) * k
-	var compact := vs.x < px(1440)
+	var compact := vs.x < px(COMPACT_W) + 1.0   # the 1 settles 1024x768 at 1.0x, where the two are equal, on the compact deck
 	var pad := px(COMPACT_MARGIN if compact else MARGIN)
 	var top_y := px(14 if compact else 18)
 	var bottom_pad := px(DECK_BOTTOM_PAD)
-	var usable := vs.x - 2.0 * pad
+	var safe := safe_band(vs, k)
+	var left := safe.x + pad
+	var right := safe.y - pad
+	var usable := right - left
 
 	# Compute H8-1 (default) or H8-5 (collapsed) split-corner footprints.
 	var want_ship_w := px(H8_5_SHIP_W if deck_collapsed else H8_1_SHIP_W)
@@ -581,9 +597,9 @@ func _lay_out() -> void:
 		want_right_w = minf(want_right_w, max_side)
 
 	var deck_bottom := vs.y - bottom_pad
-	ship_r = Rect2(pad, deck_bottom - want_ship_h, want_ship_w, want_ship_h)
+	ship_r = Rect2(left, deck_bottom - want_ship_h, want_ship_w, want_ship_h)
 	_ship_base = ship_r
-	var right_x := vs.x - pad - want_right_w
+	var right_x := right - want_right_w
 	_seat_dock(right_x, usable)
 	# Issue 4407: the Ship Card grows up to the top edge of the enemy card beside it. One way only: the card's seat keeps
 	# the Ship Card's resting height, so the card never reads the height it caused.
@@ -592,23 +608,23 @@ func _lay_out() -> void:
 		ship_r.position.y = deck_bottom - ship_r.size.y
 	sheet_r = ship_r   # kept while hidden too: tips, toasts, and camera framing stay clear of the bottom deck
 
-	var rail_w := minf(usable * 0.36, clampf(vs.x * (0.22 if compact else 0.16), px(276), px(312)))
+	var rail_w := minf(usable * 0.36, clampf((safe.y - safe.x) * (0.22 if compact else 0.16), px(276), px(312)))
 	if ask.get("kind") == "skill_target":
 		_rect(Rect2(Vector2.ZERO, vs), GS.INK)
-		_prompt(pad, top_y, minf(px(420), usable * 0.45))
-		_fleet_rail(pad, top_y + px(210), rail_w, vs.y - top_y - px(230))
+		_prompt(left, top_y, minf(px(420), usable * 0.45))
+		_fleet_rail(left, top_y + px(210), rail_w, vs.y - top_y - px(230))
 		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
 		_dirty = false
 		return
 
 	var foe_w := minf(px(430), usable * 0.45)
-	turn_r = _turn_block(Rect2(pad, top_y, rail_w, 0))
-	foe_r = _top_right(Rect2(vs.x - pad - foe_w, top_y, foe_w, 0))
+	turn_r = _turn_block(Rect2(left, top_y, rail_w, 0))
+	foe_r = _top_right(Rect2(right - foe_w, top_y, foe_w, 0))
 
 	if playing and not enemy_turn():
 		# issue 1708: while a player move or volley plays, the bottom deck steps aside so the scene has the screen.
-		_log(vs.x - pad, ship_r.position.y - px(LOG_GAP), minf(px(480), usable * 0.52))
-		_place_comms_slot(pad, top_y, rail_w, _strips_floor(), vs)
+		_log(right, ship_r.position.y - px(LOG_GAP), minf(px(480), usable * 0.52))
+		_place_comms_slot(safe, pad, top_y, rail_w, _strips_floor())
 		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
 		_dirty = false
 		return
@@ -618,12 +634,14 @@ func _lay_out() -> void:
 	var rail_y := turn_r.end.y + px(8)
 	var left_end := _strips_floor() - left_above
 	var rail_max_h := maxf(px(90), left_end - rail_y - px(8))
+	var rail_least := 0.0 if rows.is_empty() else px(44) if fleet_collapsed else px(24) + px(24) + px(6) + px(RAIL_SLOT_H)
+	_dock_top = rail_y + ceilf(rail_least) + px(8) + left_above
 	if not rows.is_empty():
-		rail_r = _fleet_rail(pad, rail_y, rail_w, rail_max_h)
+		rail_r = _fleet_rail(left, rail_y, rail_w, rail_max_h)
 	else:
 		fleet_fit = {"shown": 0, "total": 0}
 
-	_place_comms_slot(pad, top_y, rail_w, left_end, vs)
+	_place_comms_slot(safe, pad, top_y, rail_w, left_end)
 
 	# Bottom-left Ship Card (H8-1 or H8-5).
 	if not ship.is_empty():
@@ -642,7 +660,7 @@ func _lay_out() -> void:
 		_layout_enemy_right_stack(right_x, deck_bottom, want_right_w)
 		_seat_dock(right_x, usable)
 		var right_top := minf(ship_r.position.y, right_deck_top_raw())
-		_log(vs.x - pad, right_top - px(LOG_GAP), minf(px(480), usable * 0.52))
+		_log(right, right_top - px(LOG_GAP), minf(px(480), usable * 0.52))
 		_ship_losses(ship_r.position.x, _strips_floor(), ship_r.size.x, usable)
 		_captain_card(ship_r.position.x, ship_r.position.y, ship_r.size.x)
 		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
@@ -672,7 +690,7 @@ func _lay_out() -> void:
 
 	# Floating overlays above the split corners (the bottom centre is the pinned enemy card's: dock_slot).
 	var log_bottom := minf(ship_r.position.y, right_deck_top_raw()) - px(LOG_GAP)
-	_log(vs.x - pad, log_bottom, minf(px(480), usable * 0.52))
+	_log(right, log_bottom, minf(px(480), usable * 0.52))
 	_ship_losses(ship_r.position.x, _strips_floor(), ship_r.size.x, usable)
 	_captain_card(ship_r.position.x, ship_r.position.y, ship_r.size.x)
 	_status_strip(ship_r.position.x, _strips_floor(), ship_r.size.x)
@@ -706,6 +724,11 @@ func _raised_card() -> Rect2:
 	if not dock_raised or not target_pinned:
 		return Rect2()
 	return Rect2(dock_slot.position.x, dock_slot.end.y - dock_card_h, dock_slot.size.x, dock_card_h)
+
+
+# The height a card on the raised seat has. It reads nothing from the card, so the card can fit itself to it.
+func dock_room() -> float:
+	return dock_slot.end.y - _dock_top if dock_raised else INF
 
 
 # The pinned card on the baseline between the corners, by the height hud.gd last read from it; none while it is raised.
@@ -748,18 +771,18 @@ func _left_strip_reserve(ship_w: float) -> float:
 	return reserve
 
 
-func _place_comms_slot(pad: float, top_y: float, rail_w: float, left_bottom: float, vs: Vector2) -> void:
+func _place_comms_slot(safe: Vector2, pad: float, top_y: float, rail_w: float, left_bottom: float) -> void:
 	# Issue 4328: the full 400 px, tall enough for three lines, so every admiral's name and hail shows whole.
 	var below_y := (rail_r.end.y if rail_r.has_area() else turn_r.end.y) + px(10)
-	var slot := Rect2(pad, below_y, minf(px(COMMS_W), vs.x - 2.0 * pad), px(COMMS_H))
+	var slot := Rect2(safe.x + pad, below_y, minf(px(COMMS_W), safe.y - safe.x - 2.0 * pad), px(COMMS_H))
 	if slot.end.y + px(8) <= _comms_floor(slot, left_bottom):
 		comms_slot = slot
 		return
 	# A long fleet list fills the column, so the banner stands beside the list, under the toasts and the round banner.
-	slot.position.x = pad + rail_w + px(14)
+	slot.position.x = safe.x + pad + rail_w + px(14)
 	slot.size.x = minf(px(COMMS_W), maxf(px(220), foe_r.position.x - slot.position.x - px(14)))
 	slot.position.y = minf(maxf(turn_r.end.y + px(8), px(COMMS_BESIDE_Y)), _comms_floor(slot, left_bottom) - slot.size.y - px(8))
-	if slot.end.x < vs.x and slot.position.y >= top_y:
+	if slot.end.x < safe.y and slot.position.y >= top_y:
 		comms_slot = slot
 
 
@@ -2633,4 +2656,4 @@ static func odds_tip(target: Dictionary) -> String:
 	var bits: Array = []
 	for g in target.get("per_gun", []):
 		bits.append("%s %d%%" % [str(g[0]), int(g[1])])
-	return "To hit: %s. Damage is the expected total of all %d bearing guns." % [", ".join(bits), bearing]
+	return "To hit: %s. Damage is the expected total of all %d guns in arc." % [", ".join(bits), bearing]

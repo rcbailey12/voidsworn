@@ -257,6 +257,8 @@ func _blocks() -> void:
 	check(HudModel.shield_status({"shp": 0}) == "", "depletion alone is not a lock")
 	var sections := HudModel.section_names({"weapons": [{"arc": "T"}], "shMax": 0})
 	check(sections.prow == "Prow" and sections.mid == "Midship" and sections.eng.contains("turns"), "only fitted section systems")
+	sections = HudModel.section_names({"weapons": [{"arc": "F"}, {"arc": "P"}], "shMax": 9})
+	check(sections.values() == ["Prow (fore guns)", "Midship (flanks and shields)", "Engines (speed, turns, evasion)"], "section names are plain ASCII words: " + str(sections))
 	var es := 0.0
 	var eh := 0.0
 	var best := -1
@@ -273,10 +275,10 @@ func _blocks() -> void:
 		var i := int(row["i"])
 		if i in guns:
 			check(row["ready_fire"] and row["hit"] == int(volley[i]["hit"]) and row["why"] == str(R.hitWhyText(ru, ru["weapons"][i], foe_r, float(int(volley[i]["hit"])))), "gun %d's row reads its own odds and why" % i)
-			check(row["best"] == (i == card_t["gun_index"]), "only the best gun is marked best")
+			check(row["best"] == (i == card_t["gun_index"]) and row["kind"] == str(su["weapons"][i]["kind"]), "only the best gun is marked best, and each row knows its weapon's kind")
 		else:
 			check(not row["ready_fire"] and str(row["reason"]) != "", "gun %d says why it cannot fire: %s" % [i, row["reason"]])
-	var who := "Both bearing guns" if guns.size() == 2 else ("%d bearing guns" % guns.size() if guns.size() > 2 else "The bearing gun")
+	var who := "Both guns in arc" if guns.size() == 2 else ("%d guns in arc" % guns.size() if guns.size() > 2 else "The gun in arc")
 	check(str(card_t["line"]).begins_with(who + ": about %d damage" % (int(round(es)) + int(round(eh)))), "the card's line: " + str(card_t["line"]))
 	check(card_t["defenses"] == HudModel.target_defenses(foe_r, R).text and card_t["returns"] == HudModel.returns_fire(R, foe_r, ru, null, tu) and card_t["called"] == {} and card_t["code"] == "CODE", "the card's defenses, RETURNS FIRE and pick")
 	check(card_t["quad"] == int(volley[card_t["gun_index"]].get("quad", -1)), "the struck side is the best gun's")
@@ -294,7 +296,7 @@ func _blocks() -> void:
 		aim["aimed"] = [other]
 	card_t = HudModel.target_info(R, TBL, aim)
 	check((card_t["weapon_odds"] as Array).map(func(r): return r["i"]) == [guns[0]], "armed, only the shown volley and the armed gun get rows")
-	check(str(card_t["line"]).contains(" from the planned hex"), "a planned move says the odds are from the planned hex: " + str(card_t["line"]))
+	check(card_t["planned"] and str(card_t["line"]).contains(" from the planned hex"), "a planned move says the odds are from the planned hex: " + str(card_t["line"]))
 	if other >= 0:
 		aim["guns"] = []
 		aim["armed"] = other
@@ -324,7 +326,7 @@ func _blocks() -> void:
 	var shp0 = foe_r.get("shp")
 	foe_r["shp"] = 0
 	var gm: Dictionary = HudModel.gun_marks(R, ru, rw, foe_r, true)
-	check(gm["sh"] == &"full" and gm["sh_tip"] == "no shield up." and str(gm["arm_tip"]).ends_with(" (rear: halved).") and gm["arm"] in [&"full", &"part", &"stop"], "gun marks with no shield, from the rear: " + str(gm))
+	check(gm["sh"] == &"full" and gm["sh_tip"] == "no shield is up" and str(gm["arm_tip"]).ends_with(" (halved from the rear)") and gm["arm"] in [&"full", &"part", &"stop"], "gun marks with no shield, from the rear: " + str(gm))
 	if shp0 == null:
 		foe_r.erase("shp")
 	else:

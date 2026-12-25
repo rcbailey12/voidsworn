@@ -325,8 +325,8 @@ func _run() -> void:
 		# (shield pool 46 -> 39 after 7, hull 120 -> 111 after 9).
 		var card_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
 		var card_list: Array = h.target_card.items.map(func(it): return str(it.t))
-		# Issue 4269: with no gun rows of its own (this fixture) the card stacks and says "Volley" on its outcome line.
-		check("Volley" in card_list and "16" in card_list and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
+		# Issue 4269: with no gun rows of its own (this fixture) the card stacks and says "16 damage" on its volley pill (issue 4596).
+		check("damage" in card_list and "16" in card_list and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
 			and "73 / 80" in words, "%s: H6-B card shows the volley total, its split on the meters and in the tip, and H8 deck shows actual shield pool" % tag)
 		if sz.y == 1080:
 			check("Fire for Effect" in words, "1080p: Command keeps its full standing name, in Title Case as every order")
@@ -344,10 +344,9 @@ func _run() -> void:
 		bare.exp_hull = 16
 		h.set_target(bare)
 		h.pin_target(bare, Vector2(sz.x * 0.65, sz.y * 0.42))
-		var hull_words := " ".join(h.target_card.items.map(func(it): return str(it.t))).to_lower()
 		var hull_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
 		var hull_list: Array = h.target_card.items.map(func(it): return str(it.t))
-		check("Volley" in hull_list and "16" in hull_list and "All to hull." in hull_tips and not "0 shield" in hull_words and not "shield," in hull_words, "%s: unshielded preview says all to hull" % tag)
+		check("damage" in hull_list and "16" in hull_list and "About 16 damage on average. All to hull." in hull_tips, "%s: unshielded preview says all to hull" % tag)
 		h.unpin_target()
 		h.set_target(target())
 		h.ledger.ensure_layout()

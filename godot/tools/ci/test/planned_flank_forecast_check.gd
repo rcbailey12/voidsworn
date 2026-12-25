@@ -97,14 +97,14 @@ func _forecast(b: Battle, ship: Dictionary, foe: Dictionary) -> bool:
 	card.set_pinned_ship(b._target_info(), Vector2.ZERO)
 	var weapon_tip := ""
 	for region in card.hits:
-		if region.tip.contains("to hit"):
-			weapon_tip = region.tip.get_slice("\n", 0)
+		if region.has("wrow"):   # the gun's own row (issue 4596: the return fire pill also says "to hit")
+			weapon_tip = region.tip
 	var footer := ""
 	for item in card.items:
 		if str(item.get("role", "")) == "volley":
 			footer = (footer + " " + str(item.t)).strip_edges()
 	print("Pinned: ", weapon_tip, " / ", footer)
-	_check(weapon_tip.contains(figure) and weapon_tip.contains("about %d damage" % total)
-		and footer == "EXPECTED VOLLEY %d" % total, "pinned weapon and volley total")
+	_check(weapon_tip.contains("fires %d shot" % gun.shots) and weapon_tip.contains(" of %d at %d%% to hit, for about %d damage" % [roundi(per), roundi(hit), total])
+		and footer == "%d damage" % total, "pinned weapon and volley total")
 	card.free()
 	return true

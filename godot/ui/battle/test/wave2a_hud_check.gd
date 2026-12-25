@@ -4,8 +4,8 @@ extends SceneTree
 ##      arcs draw at k 1 and 2, keep the shape and colour rules, and add no static (GPU-holding) state.
 ##   2. The spot's exposure: ghost_exposure counts each enemy once over a one- or two-hex footprint, matches the danger
 ##      counts, and is empty (never a made-up 0) when the threat map is not in.
-##   3. The pinned H6-B card (docked bottom centre since issue 4269: wide with gun rows, or stacked): forecast words (BREAKS / DESTROYED only when every gun is sure, EXPECTED, POSSIBLE), the SH
-##      and HULL meters with their pins, the per-gun SH and ARM marks, RETURNS FIRE only when given, the trimmed footer,
+##   3. The pinned H6-B card (docked bottom centre since issue 4269: wide with gun rows, or stacked): the outcome pill (Breaks shields / Destroys only when every gun is sure, else Likely or May), the shield
+##      and hull meters with their pins, the per-gun traits, the return fire pill only when given (E3 pills, issue 4596),
 ##      the state-true hover verb; 17 px floor, 4.5:1 contrast and zero overlaps at 90%, 100% and 130%.
 ##   4. The H8 deck: the plan summary survives the H8-1 to H8-5 collapse, no cue row stands beside Confirm and its hover
 ##      says what firing costs (issue 4407); hovering a weapon row emits weapon_hover, never an action.
@@ -206,14 +206,14 @@ func _card(returns := true, sure := false) -> Dictionary:
 		"weapon_odds": [
 			{"i": 0, "name": "Oath lance", "arc": "F", "ready_fire": true, "hit": hit_a, "dmg": 14, "shots": 1, "dmg_mult": 14,
 				"why": "", "armed": false, "best": true, "sh_take": 6.0, "hl_take": 8.0 if not sure else 18.0,
-				"sh_mark": &"full", "arm_mark": &"full", "sh_tip": "60% passes it.", "arm_tip": "cuts 5% of each hull hit."},
+				"sh_mark": &"full", "arm_mark": &"full", "sh_tip": "60% of its damage passes the shield", "arm_tip": "armor cuts 5% of each hull hit"},
 			{"i": 1, "name": "Heavy sear battery", "arc": "P", "ready_fire": true, "hit": hit_b, "dmg": 9, "shots": 3, "dmg_mult": 3,
 				"why": "", "armed": false, "best": false, "sh_take": 3.0, "hl_take": 6.0 if not sure else 9.0,
-				"sh_mark": &"part", "arm_mark": &"stop", "sh_tip": "30% passes it.", "arm_tip": "cuts 28% of each hull hit."},
+				"sh_mark": &"part", "arm_mark": &"stop", "sh_tip": "30% of its damage passes the shield", "arm_tip": "armor cuts 28% of each hull hit"},
 			{"i": 2, "name": "Spark flak", "arc": "T", "ready_fire": false, "hit": -1, "dmg": 0, "why": "", "reason": "Point defense",
 				"armed": false, "best": false}],
 		"bearing": 2, "hit": hit_a, "exp_shields": 9, "exp_hull": 14, "can_call": false, "los_blocked": false, "los_text": "",
-		"line": "Both bearing guns: about 23 damage: 9 to shields, 14 to hull.", "defenses": "armour 20%"}
+		"line": "Both guns in arc: about 23 damage: 9 to shields, 14 to hull.", "defenses": "Armor 20%"}
 	if returns:
 		d["returns"] = {"wi": 0, "gun": "Flank battery", "hit": 52, "dmg": 18, "guns": 2}
 	return d
@@ -225,6 +225,14 @@ func _aimed_card() -> Dictionary:
 	d["can_call"] = true
 	d["called"] = {"sec": "", "crit": 15, "aim": 10, "secs": [{"id": "prow", "ok": true}, {"id": "mid", "ok": true}, {"id": "eng", "ok": true}]}
 	return d
+
+
+# What one of the card's pills says, as the kit's own labels print it ("" when the card has no such pill).
+func _said(tc, kind: String) -> String:
+	for p in tc.pills:
+		if str(p.kind) == kind:
+			return " ".join(p.node.get_child(0).get_children().filter(func(c): return c is Label).map(func(c): return c.text))
+	return ""
 
 
 func _text_rects(items: Array) -> Array:
@@ -264,8 +272,8 @@ func _check_card(h) -> void:
 	var joined := " | ".join(words)
 	check(not tc.fire_rect.has_area() and not tc.hits.any(func(hit): return hit.act == "fire"),
 		"card: inspecting a ship with guns in range offers no Fire action until aimed")
-	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) >= 0.0), "card: SH and HULL pills both carry the volley's forecast")
-	check("SH" in words and "HULL" in words and "9 / 9" in words and "26 / 26" in words, "card: each pill names itself and its figure once (a / b, issue 4054 B1)")
+	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) >= 0.0), "card: the shield and hull bars both carry the volley's forecast")
+	check(_said(tc, "sh") == "9 / 9 shield" and _said(tc, "hull") == "26 / 26 hull", "card: each stat pill names itself and its figure once (a / b, issue 4054 B1)")
 	# Issue 4269 (Ryan's pick 2A): the ship frame holds the silhouette and the shield curve; the two pills stack beside it.
 	var sh_m: Array = tc.meters.filter(func(m): return str(m.key) == "sh")
 	var hl_m: Array = tc.meters.filter(func(m): return str(m.key) == "hull")
@@ -275,17 +283,17 @@ func _check_card(h) -> void:
 		and Rect2(sh_m[0].pill).end.y <= Rect2(hl_m[0].pill).position.y and tc._well_rect.encloses(tc._doll_rect)
 		and curve.size() > 2 and Array(curve).all(func(p): return tc._well_rect.has_point(p) and p.y <= tc._doll_rect.get_center().y)
 		and tc.meters.all(func(m): return Rect2(m.pill).encloses(m.bar) and Rect2(m.bar).encloses(m.loss) and Rect2(m.loss).has_area()),
-		"card: the shield curve rides over the silhouette in its frame, SH stacks on HULL beside it, each with its bar and the volley's part of it")
-	check("EXPECTED" in words and "0" in words and "12" in words, "card: post-volley figures (shield 0, hull 12) and the honest word EXPECTED")
-	check(not ("BREAKS" in words) and not ("DESTROYED" in words), "card: no certain word while any gun can miss")
+		"card: the shield curve rides over the silhouette in its frame, the shield stacks on the hull beside it, each with its bar and the volley's part of it")
+	check(_said(tc, "outcome") == "Likely breaks shields" and "0" in words and "12" in words, "card: post-volley figures (shield 0, hull 12) and the honest word Likely (%s)" % _said(tc, "outcome"))
+	check(not ("Breaks shields" in words) and not ("Destroys" in words), "card: no certain word while any gun can miss")
 	check(tc.items.any(func(it): return str(it.t) == "12" and str(it.face) == "AzeretMono"), "card: the post-volley figure is set in Azeret Mono")
 	# Issue 4030: a plain trait word only where the gun beats a defence (the lance passes the shield and the armour; the
 	# battery has no trait); no head row, no marks; the gun that cannot fire folds into one quiet line.
 	# Issue 4030 R3: a trait is an icon by the gun's name; its words are the icon's tip, never inline text.
 	var traits: Array = tc.trait_icons.map(func(t): return str(t.kind))
-	check(traits == ["shield_pierce", "armor_pierce"] and not joined.contains("Pierces shields") and not joined.contains("Ignores armour"),
+	check(traits == ["shield_pierce", "armor_pierce"] and not joined.contains("pierces shields") and not joined.contains("ignores armor"),
 		"card: trait icons only on the gun that has them, no trait words inline (%s)" % str(traits))
-	check(not ("WEAPON" in words) and not ("ARM" in words) and not ("EVD" in words) and not ("SH" in words and "HIT" in words),
+	check(not ("WEAPON" in words) and not ("ARM" in words) and not ("EVD" in words) and not ("SH" in words) and not ("HIT" in words),
 		"card: no mark head row and no armour or evasion chips on the surface")
 	check(tc.items.filter(func(it): return str(it.role) == "weapon").size() == 2 and not tc.items.any(func(it): return str(it.role) == "weapon_idle")
 		and not joined.contains("Spark flak") and not joined.contains("+1"), "card: only the two guns that can fire get rows; no \"+N\" idle line (R3)")
@@ -303,25 +311,26 @@ func _check_card(h) -> void:
 		h.ledger.ensure_layout()
 	check(not log_hit.is_empty() and h.ledger.pin_log_open and not h.log_collapsed and h.ledger.log_r.size.y > 31.0 * h.k + 1.0,
 		"card: a click opens the folded Log for this pin without touching the Log setting")
-	check("RETURNS FIRE" in words and tc.warns.size() == 1 and not joined.contains("Flank battery") and joined.contains("52%") and joined.contains("−18")
-		and tc.hits.any(func(x): return str(x.tip).begins_with("Returns fire:") and str(x.tip).contains("Flank battery")),
-		"card: RETURNS FIRE shows the warning shape, hit chance and damage; its tip names the gun (issue 4457)")
-	check("EXPECTED VOLLEY" in words and "23" in words and not joined.contains("all to hull") and not joined.contains("(F)"),
-		"card: the footer says the total only; the arc letter and the split live in the tips")
-	# Issue 4030 R2: every decision figure (post-volley SH and HULL, hit chances, the volley) ends in one right-hand column,
-	# the blocks split by thin rules, and no odds segments repeat a hit chance beside its figure.
-	var col_right: Array = tc.items.filter(func(it): return str(it.role) == "weapon_pct" or (str(it.role) == "volley" and str(it.t) == "23"))\
-		.map(func(it): return roundf(float(it.x) + float(it.w)))
-	check(col_right.size() == 3 and col_right.all(func(x): return absf(x - col_right[0]) <= 1.0) and tc.rules.size() == 2
+	var cost: Array = tc.pills.filter(func(p): return str(p.kind) == "returns")
+	check(_said(tc, "returns") == "18 return fire" and cost.size() == 1 and cost[0].tone == &"bad" and cost[0].icon == "warn" and not joined.contains("Flank battery")
+		and not joined.contains("52%") and tc.hits.any(func(x): return str(x.tip) == "Its Flank battery reaches you next turn at 52% to hit, for about 18 damage. 1 more gun is in arc too."),
+		"card: the return fire pill warns with its shape and its damage; its tip names the gun and its odds (issue 4457, 4596)")
+	check(_said(tc, "volley") == "23 damage" and not joined.contains("to hull") and not joined.contains("(F)"),
+		"card: the volley pill says the total only; the arc and the split live in the tips")
+	# Issue 4030 R2: every hit chance ends in one right-hand column, the blocks split by thin rules, and no odds segments
+	# repeat a hit chance beside its figure. Issue 4596: each row leads with its weapon's icon, in one left-hand column.
+	var col_right: Array = tc.items.filter(func(it): return str(it.role) == "weapon_pct").map(func(it): return roundf(float(it.x) + float(it.w)))
+	check(col_right.size() == 2 and absf(col_right[0] - col_right[1]) <= 1.0 and tc.rules.size() == 2 and tc.gun_icons.size() == 2
+		and tc.gun_icons[0].r.position.x == tc.gun_icons[1].r.position.x
 		and not FileAccess.get_file_as_string("res://ui/battle/target_card.gd").contains("odds_seg"),
-		"card: the decision figures share one right edge (%s), two block rules, no odds segments" % str(col_right))
+		"card: the hit chances share one right edge (%s), the weapon icons one left edge, two block rules, no odds segments" % str(col_right))
 	check(not joined.contains("Hull intact") and not joined.contains("Shield pool") and not joined.contains("Click to pin"),
 		"card: the trimmed words are gone from the surface (R177)")
 	var tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
-	check(tips.contains("9 to shields, 14 to hull.") and tips.contains("Arc: F.") and tips.contains("vs shield: 60% passes it.")
-		and tips.contains("Prow shield catches 9.") and tips.contains("Returns fire:") and tips.contains("EXPECTED: on average")
-		and tips.contains("Oath lance: Pierces shields (60% passes it).") and tips.contains("Spark flak: Point defense."),
-		"card: every moved explanation is in a hover tip")
+	check(tips.contains("9 to shields, 14 to hull.") and tips.contains("Oath lance fires forward.") and tips.contains("Oath lance ignores armor: armor cuts 5% of each hull hit.")
+		and tips.contains("your shot meets the prow side. Its sides catch prow 9, ") and tips.contains("An average volley is enough to break the shield. Misses can save it.")
+		and tips.contains("Oath lance pierces shields: 60% of its damage passes the shield.") and tips.contains("Spark flak is point defense."),
+		"card: every moved explanation is in a hover tip (%s)" % tips)
 	for kk in [0.9, 1.0, 1.3]:
 		tc.set_scale_k(kk)
 		tc.set_pinned_ship(_aimed_card(), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
@@ -333,15 +342,10 @@ func _check_card(h) -> void:
 			min_fs = minf(min_fs, float(it.size))
 			min_c = minf(min_c, _contrast(it.col, it.get("bg", H5.DECK_BASE)))
 		check(min_fs >= 17.0 and min_c >= 4.5, "card k=%.1f: 17 px floor and 4.5:1 (smallest %.0f, lowest %.2f)" % [kk, min_fs, min_c])
-		var shapes: Array = []
-		for wp in tc.warns:
-			var ws: float = Kit.MARK_SIZE * kk
-			shapes.append(Rect2(Vector2(wp) - Vector2(ws, ws) * 0.5, Vector2(ws, ws)))
-		var all := rects.duplicate()
-		all.append_array(shapes)
+		var all: Array = rects + tc.gun_icons.map(func(g): return g.r)
 		var card_r := Rect2(Vector2.ZERO, tc.pinned_card.size)
 		check(_overlaps(all) == 0 and all.all(func(r): return card_r.encloses(r)),
-			"card k=%.1f: zero overlaps between words and the warning shape, all inside the card (%d)" % [kk, _overlaps(all)])
+			"card k=%.1f: zero overlaps between words and the weapon icons, all inside the card (%d)" % [kk, _overlaps(all)])
 		# Issue 4128 (#007): target card never duplicates the Orders deck Fire button; it keeps the optional hull cue and the
 		# clickable called sections (issue 4269: a chip and its hull slice each). The wide seat adds the weapon toggle rows;
 		# the stacked one says the same volley in one line and leaves the toggles to the deck's own weapon rows.
@@ -354,9 +358,9 @@ func _check_card(h) -> void:
 			and sec_hits == {"prow": 2, "mid": 2, "eng": 2} and toggles == (2 if tc.wide else 0),
 			"card k=%.1f: no duplicate Fire button; optional hull cue, 3 section buttons and %d weapon toggles fit cleanly (%s)" % [kk, 2 if tc.wide else 0, str(sec_hits)])
 		if not tc.wide:
-			var strip: Array = tc.items.filter(func(it): return str(it.role) in ["best", "volley", "returns"]).map(func(it): return str(it.t))
-			check("82%" in strip and "23" in strip and "52% · −18" in strip and tc.warns.size() == 1,
-				"card k=%.1f: the stacked card keeps the best hit, the volley and the return fire in one line (%s)" % [kk, str(strip)])
+			var strip: Array = ["best", "volley", "returns"].map(func(kind): return _said(tc, kind))
+			check(strip == ["82% to hit", "23 damage", "18 return fire"],
+				"card k=%.1f: the stacked card keeps the best hit, the volley and the return fire as pills (%s)" % [kk, str(strip)])
 			h.ledger.ensure_layout()
 			check(h.ledger.hits.filter(func(x): return str(x.act) == "arm").size() == 2, "card k=%.1f: the deck's weapon rows still arm each gun beside the stacked card" % kk)
 		var toggled := []
@@ -372,7 +376,7 @@ func _check_card(h) -> void:
 			press.pressed = false
 			tc._on_pinned_gui_input(press)
 		if tc.wide:
-			check(toggled == [0], "card k=%.1f: clicking a bearing weapon row emits weapon_toggled(0)" % kk)
+			check(toggled == [0], "card k=%.1f: clicking a weapon row emits weapon_toggled(0)" % kk)
 		var pills: Array = tc.meters.map(func(m): return Rect2(m.pill))
 		var pills_ok: bool = pills.all(func(p): return card_r.encloses(p) and not tc._well_rect.intersects(p)) and _overlaps(pills) == 0
 		var icons: Array = tc.trait_icons.map(func(t): return Rect2(t.r))
@@ -382,9 +386,10 @@ func _check_card(h) -> void:
 	tc.set_pinned_ship(_card(false, true), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
 	words = tc.items.map(func(it): return str(it.t))
-	check("BREAKS" in words and "DESTROYED" in words and tc.items.any(func(it): return str(it.t) == "DESTROYED" and str(it.face) == "BigShoulders"),
-		"card: sure hits say BREAKS and an engraved DESTROYED")
-	check(not ("RETURNS FIRE" in words) and tc.warns.is_empty(), "card: no RETURNS FIRE row when the target's guns do not reach your spot")
+	check(_said(tc, "outcome") == "Destroys" and tc.meters.map(func(m): return m.word) == ["BREAKS", "DESTROYED"]
+		and tc.pills.any(func(p): return str(p.kind) == "outcome" and p.tone == &"good" and p.icon == "breach"),
+		"card: sure hits that empty the hull say Destroys, one pill for both bars")
+	check(_said(tc, "returns") == "" and not ("return fire" in words), "card: no return fire pill when the target's guns do not reach your spot")
 	var plain := _card(false)
 	for wo in plain.weapon_odds:
 		wo.erase("sh_mark")
@@ -406,7 +411,7 @@ func _check_card(h) -> void:
 	check(fsecs.map(func(it): return str(it.t)) == ["PROW", "MID", "ENG"],
 		"card: friendly pinned card also orients bow-left PROW | MID | ENG (%s)" % str(fsecs.map(func(it): return str(it.t))))
 	# Issue 4030 R3: each section's HP sits with its name (hp/max on the called one, 0 once lost; issue 4269: on its chip),
-	# the crit badge hangs from the called section's bracket by its stem, and no shield means no curve and no SH pill.
+	# the crit badge hangs from the called section's bracket by its stem, and no shield means no curve and no shield pill.
 	var aimed := _card(false)
 	aimed["sections"] = [{"label": "PROW", "fraction": 1.0, "lost": false, "hp": 35, "max": 35},
 		{"label": "MID", "fraction": 0.55, "lost": false, "hp": 30, "max": 54},
@@ -434,15 +439,15 @@ func _check_card(h) -> void:
 	check(badge.has_area() and tc._well_rect.encloses(badge) and hung and " ".join(badge_words.map(func(it): return str(it.t))) == "+15% crit"
 		and _text_rects(badge_words).all(func(r): return badge.encloses(r)),
 		"card R3: the crit badge hangs from the called section's bracket by its stem, inside the frame (%s vs %s, stem %s)" % [str(badge), str(mid_br), str(stem)])
-	check(_overlaps(_text_rects(tc.items)) == 0 and tc.hits.any(func(x): return str(x.get("tip", "")).contains("MID 30/54: hull hits aim here, +15% crit")),
+	check(_overlaps(_text_rects(tc.items)) == 0 and tc.hits.any(func(x): return str(x.get("tip", "")).contains("Hull hits aim at MID (30 of 54 hull) for +15% crit.")),
 		"card R3: zero word overlaps in the frame and the full aim and crit detail on the badge's tip")
 	var bare_sh := _card(false)
 	bare_sh["shp"] = 0.0
 	bare_sh["shMax"] = 0.0
 	tc.set_pinned_ship(bare_sh, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
-	check(tc.meters.size() == 1 and str(tc.meters[0].get("key")) == "hull" and not tc.items.any(func(it): return str(it.t) == "SH"),
-		"card R3: no shield curve or SH pill when the enemy has no shield")
+	check(tc.meters.size() == 1 and str(tc.meters[0].get("key")) == "hull" and _said(tc, "sh") == "",
+		"card R3: no shield curve or shield pill when the enemy has no shield")
 	# Issue 4030 R3 (slim hull regression): Eclipse destroyer D20_23 has a narrow ~22 px MID slice where stacked section
 	# text fills all four flush bracket edges; the crit badge must extend clear of every word and pill with an ember stem.
 	var slim_bad := PackedStringArray()
