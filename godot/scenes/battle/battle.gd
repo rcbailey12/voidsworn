@@ -4566,8 +4566,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"command_warning":
 			var C = _command(str(e["id"]), _event_unit(e))
 			_log("%s is preparing %s. It strikes next round." % [_name(e["unit"]), str(C.get("n", e["id"]))], "e")
-			hud.banner("%s next round" % str(C.get("n", e["id"])), Color("#ff8a6a"), WARNING_READ)
-			hud.toast(str(_read_boss_effects().get(str(VU.get(e["unit"], {}).get("fac", "")), "")))   # the toast sits under the banner and wraps to the window
+			hud.banner("%s next round" % str(C.get("n", "")), Color("#ff8a6a"), WARNING_READ)
+			hud.toast(_boss_effect(_event_unit(e)))   # the toast sits under the banner and wraps to the window
 			_event_sfx(e)
 			await wait(float(PACE["banner"]) + 140.0)
 		"command":
@@ -4797,6 +4797,10 @@ func _read_boss_effects() -> Dictionary:
 				line = line.replace(swap[0], swap[1])
 			_boss_effects[fac] = line + "."
 	return _boss_effects
+
+
+func _boss_effect(unit_id: String) -> String:
+	return str(_read_boss_effects().get(str(VU.get(unit_id, {}).get("fac", "")), ""))
 
 
 func _command(id: String, unit_id := "") -> Dictionary:
