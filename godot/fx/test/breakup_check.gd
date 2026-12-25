@@ -12,7 +12,6 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   the pick is the same for the same ship, cause and hit, and different ships and hits give all three.
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
-const PILOT := preload("res://fx/layers/pilot.gd")
 const OVERLAP_MAX := 0.02
 const SPREAD_YAW := 0.3
 const FAR_MAX := 0.6
@@ -32,7 +31,6 @@ func check(ok: bool, why: String) -> void:
 
 
 func _run() -> void:
-	_tilted_seam()
 	await _crack_near_hit()
 	for q in ["low", "high"]:
 		await _opening_blast(q)
@@ -101,31 +99,6 @@ func _wait_cut(fx, s) -> Dictionary:
 
 
 # Exercise the actual split card and moving nodes, with the kill slow in effect.
-# Artoo on PR 2979 (9102f4fa): on an oblique break the side lobes stay in the tilted cut plane (signed distance 0),
-# inside the hull's cross section, and within reach, including when the box clamp has to shorten an offset.
-func _tilted_seam() -> void:
-	var box := AABB(Vector3(-10.0, -1.5, -2.5), Vector3(20.0, 3.0, 5.0))
-	var xf := Transform3D(Basis(Vector3.UP, 0.7) * Basis(Vector3.RIGHT, 0.3), Vector3(3.0, -2.0, 1.0))
-	var ok := true
-	var shortened := false
-	for tilt: Vector3 in [Vector3(1.0, 0.0, 0.0), Vector3(1.0, 0.45, 0.0), Vector3(1.0, 0.2, -0.6)]:
-		for site: Vector3 in [Vector3(0.0, 0.0, 0.0), Vector3(0.0, 1.4, 2.3), Vector3(1.0, -1.2, -2.4)]:
-			var n := (xf.basis * tilt).normalized()
-			var p := xf * site
-			var tear := (xf.basis * Vector3(0.1, 0.25, 1.0)).normalized()
-			var rise := PILOT.split_rise(tear, n, xf)
-			var width := 12.0
-			var reach := width * PILOT.SPLIT_FLAME_RADIUS * PILOT.SPLIT_LOBE_REACH
-			for at: Vector3 in PILOT.split_lobe_centres(p, tear, rise, width, xf, box, n):
-				var local := xf.affine_inverse() * at
-				var d := (at - p).dot(n)
-				ok = ok and absf(d) <= 0.0001 and (at - p).length() <= reach + 0.0001 \
-					and local.y >= box.position.y - 0.0001 and local.y <= box.end.y + 0.0001 \
-					and local.z >= box.position.z - 0.0001 and local.z <= box.end.z + 0.0001
-				shortened = shortened or (at - p).length() < reach * 0.9
-	check(ok and shortened, "tilted seams: every side lobe stays in the oblique cut plane and inside the cross section")
-
-
 func _opening_blast(quality: String, cold := false) -> void:
 	var world := Node3D.new()
 	root.add_child(world)

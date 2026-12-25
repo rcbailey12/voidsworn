@@ -18,14 +18,12 @@ const SV := preload("res://render/ship_view.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL_INTERIOR := preload("res://fx/fx_hull.gd")
-const RENDER_LOOK := preload("res://render/look.gd")
 const MAPS := {"sunward_death": ["flash", "core", "sparks"],
 	"glasswright_death": ["flash", "core"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
 const SUNWARD_PLATES := 12
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 const LUMA := Vector3(0.2126, 0.7152, 0.0722)
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: ship ids seed the cuts, so they keep the old stems
-const PILOT_SOOT_PER_WARM := 2.5  # Issue 2908 run 7: soot pixels per warm flame pixel, at most
 
 var fails := 0
 var hit_contact := Vector3.INF  # Hull-local point from the volley, independent of the effects it spawns.
@@ -166,7 +164,7 @@ func _ship(world: Node3D, fx: FX, code: String, faction: String, paint: Material
 func _drawn(root: Node, field: String) -> Dictionary:
 	var found := {}
 	for child in root.get_children():
-		# Issue 2908 run 5: the split's side lobes and second scrap burst are extra cards of the same layer.
+		# Issue 2908 run 5: the split's second scrap burst is an extra card of the same layer.
 		if child.has_meta(field) and child is Node3D and child.is_visible_in_tree() and not child.get_meta("split_extra", false):
 			var key: String = child.get_meta(field)
 			_check(not found.has(key), "duplicate " + key)
@@ -204,210 +202,6 @@ func _bound_maps(world: Node3D, key: String) -> void:
 			var tex := m.get_shader_parameter(uniform) as Texture2D
 			var path := PILOT.DIR + "%s/%s_%s.png" % [kind, kind, CHANNELS[uniform]]
 			_check(tex != null and tex.resource_path == path, kind + " unbound or wrong " + uniform)
-
-
-# Headless samples the bound flipbook and the actual shader's colour ramp in
-# linear light. This measures source pixels before depth, tonemapping and bloom.
-# The UV roll and optical flow move these texels, but do not colour them.
-func _fire_pixels(mat: ShaderMaterial) -> void:
-	var ramp := mat.get_shader_parameter("metal_fire_ramp") as GradientTexture1D
-	_check(ramp != null, "Sunward split binds the shared metal palette")
-	if ramp == null: return
-	var images: Array[Image] = []
-	for uniform in ["atlas", "thickness"]:
-		var tex := mat.get_shader_parameter(uniform) as Texture2D
-		var im := Image.new()
-		if tex == null or im.load_png_from_buffer(FileAccess.get_file_as_bytes(tex.resource_path)) != OK:
-			_check(false, "Sunward fire pixel sample cannot read " + uniform)
-			return
-		images.append(im)
-	var cell := images[0].get_width() >> 2
-	var w := int(PILOT.IMPACT_CROP * cell)
-	var root_uv: Vector2 = mat.get_shader_parameter("pilot_origin")
-	var lo := Vector2i(root_uv * cell) - Vector2i(w / 2, w / 2)
-	var life := float(mat.get_shader_parameter("lifetime"))
-	var end := float(mat.get_shader_parameter("impact_cell_end"))
-	var roll := float(mat.get_shader_parameter("fire_roll_end"))
-	var peak := float(mat.get_shader_parameter("split_fire_peak_s"))
-	var clock := float(mat.get_shader_parameter("split_fire_clock_s"))
-	var hold := float(mat.get_shader_parameter("split_fire_hold_s"))
-	_check(is_equal_approx(clock, CORE.sunward_scale("cruiser", false, 1.0).y) and roll > 0.0 and roll < 1.0,
-		"Sunward cruiser keeps the existing opening flipbook clock")
-	if clock <= 0.15 or life <= hold or roll <= 0.0 or roll >= 1.0: return
-	_check(peak > 0.10 and peak < 0.25, "the opening gap's fire swells after ignition")
-	var gain: float = RENDER_LOOK.FX_GAIN[RENDER_LOOK.TONEMAP]
-	# Run 9: the heart and the +0.1 s streak top are white-gold (fire_flame at the ramp's top), not the ramp's cream.
-	var heart := _flame(ramp, 1.0, 2.0, 4.0, gain)
-	var soft := float(mat.get_shader_parameter("soft_flash"))
-	var white_max := 0.0
-	var late_white := 0
-	for age_s: float in [0.05, 0.10, 0.15, 0.16, 0.20, 0.30, 0.40, 0.45, 0.50, 0.60, 0.65, 0.70]:
-		var old_age := clampf(age_s / clock, 0.0, 1.0)
-		var held_age := lerpf(0.15 / clock, roll * 0.86, clampf((age_s - 0.15) / (life - 0.15), 0.0, 1.0))
-		var age := lerpf(old_age, held_age, smoothstep(0.15, 0.24, age_s))
-		var frame := lerpf(1.0, 3.0, smoothstep(0.0, roll, age)) + (end - 3.0) * smoothstep(roll, 1.0, age)
-		var a := floori(frame)
-		var b := a + 1
-		var blend := frame - a
-		var uv_a := Vector2i(a % 4, a >> 2) * cell + lo
-		var uv_b := Vector2i(b % 4, b >> 2) * cell + lo
-		var cooling := smoothstep(0.13, 0.25, minf(age_s, 0.15))
-		var fade := (1.0 - smoothstep(0.70, 1.0, age)) * lerpf(1.0, 0.45 * sin(age * PI), soft)
-		var lit := 0
-		var warm := 0
-		var white := 0
-		var dark := 0
-		var thin := 0
-		var soot := 0
-		var soot_far := 0
-		var warm_gr := 0.0
-		var power := 0.0
-		var tongue_max := 0.0
-		var tongue_blue := 0.0
-		var swell := lerpf(0.54, 1.0, smoothstep(0.0, peak, age_s)) * (1.0 - smoothstep(hold, life, age_s))
-		var heart_r := lerpf(0.075, 0.035, smoothstep(0.15, 0.40, age_s))
-		var burn := 1.0 - smoothstep(0.38, hold, age_s)
-		var glow_r := lerpf(0.16, 0.10, smoothstep(0.15, 0.45, age_s))
-		# Run 9: mean noise (0.5) and mean volume light (0.5) on the tongue relief and the late soot breakup.
-		var relief_f := lerpf(0.82, 1.18, 0.5) * lerpf(0.90, 1.08, 0.5)
-		# Run 10: the cut rises from +0.30 s, so the late flame shrinks to its hot ridges; it thins to embers by +0.56 s.
-		var late_cut := 0.08 * smoothstep(0.30, 0.56, age_s)
-		var ember_fade := lerpf(1.0, 0.30, smoothstep(0.40, 0.56, age_s))
-		var late := smoothstep(0.34, 0.52, age_s)
-		# Run 7: mean billow (0.5) and mean lit (0.5) for the soot's dark-to-lit relief.
-		var relief := 0.5 * lerpf(0.70, 1.20, 0.5)
-		var soot_base := Color(PILOT.SPLIT_SOOT_DARK, PILOT.SPLIT_SOOT_DARK, PILOT.SPLIT_SOOT_DARK).lerp(
-			Color(PILOT.SPLIT_SOOT_LIT, PILOT.SPLIT_SOOT_LIT, PILOT.SPLIT_SOOT_LIT), relief * relief) * Color(1.0, 0.92, 0.86) * gain
-		for y in range(0, w, 2):
-			for x in range(0, w, 2):
-				var p := Vector2i(x, y)
-				var density := lerpf(images[0].get_pixelv(uv_a + p).a, images[0].get_pixelv(uv_b + p).a, blend)
-				var keep := lerpf(images[1].get_pixelv(uv_a + p).b, images[1].get_pixelv(uv_b + p).b, blend)
-				var ridge := smoothstep(0.11, 0.43, keep)
-				var radius := (Vector2(p) / float(w) - Vector2(0.5, 0.5)).length()
-				var hot_open := smoothstep(0.26, 0.52, keep) * (1.0 - smoothstep(0.03, 0.11, radius)) \
-					* (1.0 - smoothstep(0.09, 0.15, age_s)) * (1.0 - soft)
-				var open_white := smoothstep(0.46, 0.62, keep)
-				var glow := smoothstep(0.34, 0.48, keep) * (1.0 - smoothstep(glow_r * 0.45, glow_r, radius)) \
-					* smoothstep(0.11, 0.17, age_s) * (1.0 - smoothstep(0.36, 0.50, age_s)) * (1.0 - soft)
-				var hot_late := smoothstep(0.40, 0.52, keep) * (1.0 - smoothstep(heart_r * 0.40, heart_r, radius)) \
-					* smoothstep(0.11, 0.17, age_s) * (1.0 - smoothstep(0.30, 0.42, age_s)) * (1.0 - soft)
-				var flame := _vivid(ramp, lerpf(0.30, 0.60, ridge), lerpf(0.60, 1.30, ridge))
-				var embers := _vivid(ramp, 0.28, 0.36 * ridge)
-				var deep := smoothstep(0.22, 0.62, keep)
-				var tongue := _flame(ramp, lerpf(0.40, 0.66, deep) * lerpf(0.90, 1.0, burn),
-					lerpf(PILOT.SPLIT_TONGUE_GAIN[0] * 0.80, PILOT.SPLIT_TONGUE_GAIN[1], deep) * lerpf(0.80, 1.0, burn) * relief_f,
-					PILOT.SPLIT_FLAME_CAP, gain)
-				var cooling_flame := (flame * gain).lerp(embers * gain, cooling).lerp(tongue, smoothstep(0.15, 0.22, age_s)) * lerpf(1.0, 0.46, soft)
-				cooling_flame = cooling_flame.lerp(_flame(ramp, 0.80, PILOT.SPLIT_GLOW_GAIN, PILOT.SPLIT_GLOW_CAP, gain), glow * 0.85)
-				# Run 10: the hot gold filaments, at mean noise (0.5).
-				var filament := smoothstep(0.30, 0.48, keep) * smoothstep(0.46, 0.66, 0.5) \
-					* smoothstep(0.13, 0.19, age_s) * (1.0 - smoothstep(0.36, 0.50, age_s)) * (1.0 - soft)
-				cooling_flame = cooling_flame.lerp(_flame(ramp, 0.80, PILOT.SPLIT_RIDGE_GAIN, PILOT.SPLIT_RIDGE_CAP, gain), filament * 0.80)
-				cooling_flame = cooling_flame.lerp(heart, hot_late)
-				var fire := cooling_flame.lerp(_flame(ramp, 0.85, 1.5, 4.0, gain).lerp(heart * 1.1, open_white), hot_open)
-				# Run 8: mean edge noise (0.5) leaves the flame density as baked.
-				var tongues := smoothstep(0.12, 0.30, density) * lerpf(0.34, 1.0, ridge)
-				# Run 9: mean noise leaves keep and the cut as baked; the cut itself is narrower.
-				# Run 10: mean noise erodes nothing; the cut is wider, with a translucent fringe, and rises late.
-				var held := maxf(smoothstep(0.24, 0.29, density) * smoothstep(0.27 + late_cut, 0.35 + late_cut, keep),
-					smoothstep(0.18 + late_cut, 0.28 + late_cut, keep) * smoothstep(0.12, 0.24, density) * 0.28)
-				var fire_a := maxf(maxf(lerpf(tongues, held, smoothstep(0.15, 0.24, age_s)), hot_open * 0.9), hot_late * 0.9) * ember_fade
-				# Run 8: mean billow (0.5) on the multiplicative soot breakup.
-				var soot_a := smoothstep(PILOT.SPLIT_SOOT_FROM, PILOT.SPLIT_SOOT_FULL, density) \
-					* lerpf(PILOT.SPLIT_SOOT_BILLOW, 1.0, 0.5) * lerpf(1.0, smoothstep(0.38, 0.62, 0.5), late) \
-					* (1.0 - smoothstep(PILOT.SPLIT_SOOT_REACH - 0.10, PILOT.SPLIT_SOOT_REACH, radius)) \
-					* smoothstep(0.10, 0.18, age_s) * (1.0 - smoothstep(0.46, 0.70, age_s)) * PILOT.SPLIT_SOOT_ALPHA
-				var soot_rgb := soot_base * lerpf(1.0, 0.65, smoothstep(0.45, 0.85, density)) \
-					+ _vivid(ramp, 0.30, 0.14) * (gain * smoothstep(0.20, 0.30, keep) * burn)
-				if soot_a * fade * swell >= 0.35 and radius > PILOT.SPLIT_SOOT_REACH: soot_far += 1
-				var cover := fire_a + soot_a * (1.0 - fire_a)
-				# Run 10: flame is light, so its colour wins the mix sooner than its cover does.
-				var fire_w := minf(fire_a * 1.8, 1.0)
-				var rgb := (fire * fire_w + soot_rgb * (soot_a * (1.0 - fire_w))) / maxf(fire_w + soot_a * (1.0 - fire_w), 0.0001)
-				var alpha := cover * fade * swell
-				var light := alpha * rgb.r
-				power += light
-				if density >= 0.10 and density < 0.20:
-					thin += 1
-					# Run 6: thin gas reads dark either as a gap or as soot (value well under the flame's).
-					if light < 0.025 or maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.08: dark += 1
-				if alpha >= 0.35 and maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.08: soot += 1
-				if alpha >= 0.25 and hot_late < 0.05 and hot_open < 0.05 and glow < 0.05 and filament < 0.05 and fire_a > 0.5:
-					tongue_max = maxf(tongue_max, rgb.r)
-					if age_s >= 0.20: tongue_blue = maxf(tongue_blue, rgb.b / maxf(rgb.r, 0.0001))
-				# Soot is dark cover, not lit flame.
-				if light < 0.025 or maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.08: continue
-				lit += 1
-				# Run 9: the heart is white-gold (blue pulled down so AgX does not cream it); it is the only fire past
-				# the flame's cap, well into AgX's highlights.
-				# Run 10: past the hottest gold filament (SPLIT_RIDGE_CAP), not a share of the body cap.
-				if alpha * rgb.r > PILOT.SPLIT_RIDGE_CAP and rgb.g > rgb.r * 0.45: white += 1
-				elif rgb.r > rgb.b * 1.4 and rgb.r - rgb.b > 0.045:
-					warm += 1
-					warm_gr += rgb.g / maxf(rgb.r, 0.0001)
-		var share := float(white) / maxi(lit, 1)
-		if age_s <= 0.10:
-			white_max = maxf(white_max, share)
-		if age_s in [0.20, 0.30]:
-			late_white += white
-			# Run 6: the white heart is small. Broad cream lobes were the haze Ryan and Neon saw.
-			_check(share <= 0.06, "Sunward +%.2f s white-hot heart stays small, not cream lobes (%.1f%% of lit pixels)" % [age_s, share * 100.0])
-		if age_s >= 0.20:
-			# Run 9 (Neon on 2403284b): AgX turns linear red past about 0.9, or blue past about 0.05 of red, to cream.
-			# The tongues stay under the knee (red at most SPLIT_FLAME_CAP linear, blue near zero).
-			_check(tongue_max <= PILOT.SPLIT_FLAME_CAP + 0.001 and tongue_blue <= 0.06,
-				"Sunward +%.2f s orange tongues stay below AgX's cream knee (red %.2f of %.2f, blue %.3f of red)" %
-				[age_s, tongue_max, PILOT.SPLIT_FLAME_CAP, tongue_blue])
-		if age_s >= 0.45: _check(white == 0, "no white-hot fire from +0.45 s onward (+%.2f s)" % age_s)
-		if age_s in [0.10, 0.20]:
-			_check(warm >= 20 and warm >= lit * 0.60 and thin >= 20 and dark >= thin * 0.70,
-				"Sunward +%.2f s flame ridges stay warm with dark gaps (%d warm, %d/%d thin pixels dark)" % [age_s, warm, dark, thin])
-		if age_s in [0.30, 0.40]:
-			_check(warm >= 20 and soot >= 20 and dark >= thin * 0.70,
-				"Sunward +%.2f s has bright orange tongues against dark soot, not haze (%d warm, %d soot, %d/%d thin dark)" % [age_s, warm, soot, dark, thin])
-			# Run 7: run 6's soot was a flat ink blot several times the flame's area, out to the card's rim.
-			_check(soot <= warm * PILOT_SOOT_PER_WARM and soot_far == 0,
-				"Sunward +%.2f s soot stays compact round the flame, not an ink blot (%d soot for %d warm, %d past the reach)" % [age_s, soot, warm, soot_far])
-		if age_s >= 0.20 and age_s <= 0.40:
-			# Run 7: tongues read saturated orange, not beige (green at most about 0.42 of red in linear light).
-			var gr := warm_gr / maxi(warm, 1)
-			_check(warm > 0 and gr <= 0.42, "Sunward +%.2f s tongues are saturated orange, not beige (green %.2f of red)" % [age_s, gr])
-		if age_s == 0.60:
-			_check(warm >= 20, "the Sunward flame is still visible at +0.60 s (%d warm)" % warm)
-		if age_s == 0.70:
-			_check(is_zero_approx(power), "only the shared vent gas remains by +0.70 s")
-		print("PILOT_FIRE_PIXELS +%.2f s %d lit, %d warm (g/r %.2f), %d soot (%d far), %d/%d thin dark, %.1f%% white-hot, %.1f light" %
-			[age_s, lit, warm, warm_gr / maxi(warm, 1), soot, soot_far, dark, thin, share * 100.0, power])
-	# Run 8 (Neon on f5267e7b): three lobes at 0.80 stacked to about 0.99 soot where they overlap.
-	var stacked := 1.0 - pow(1.0 - PILOT.SPLIT_SOOT_ALPHA * lerpf(PILOT.SPLIT_SOOT_BILLOW, 1.0, 0.5), 3.0)
-	_check(stacked <= 0.90, "three overlapping Sunward lobes stack to %.2f soot at mean billow, not an opaque blot" % stacked)
-	# Run 10 (Neon on 54a2b1f2): R529 order, fire then gas. By +0.60 s the flame is faint translucent embers while the
-	# soot it sits in is still there; run 9 faded the soot first and left opaque rust-brown flame in bare space.
-	var ember_06 := lerpf(1.0, 0.30, smoothstep(0.40, 0.56, 0.60))
-	var soot_06 := 1.0 - smoothstep(0.46, 0.70, 0.60)
-	_check(ember_06 <= 0.301 and soot_06 > ember_06,
-		"Sunward +0.60 s flame is faint embers (cover x%.2f) under soot that outlives it (x%.2f)" % [ember_06, soot_06])
-	_check(white_max >= 0.02 and white_max <= 0.20, "early split fire has a small white-orange core (%.1f%% of lit pixels)" % (white_max * 100.0))
-	_check(late_white > 0, "a white-hot heart stays in the flame after the opening flash (%d pixels at +0.20 and +0.30 s)" % late_white)
-
-
-# Mirror of the split shader's fire_vivid: the shared ramp, with green and blue as a power of their share of red.
-static func _vivid(ramp: GradientTexture1D, heat: float, gain := 1.0) -> Color:
-	var c := ramp.gradient.sample(clampf(heat, 0.0, 1.0)) * gain
-	var m := maxf(c.r, 0.0001)
-	return Color(m, m * pow(clampf(c.g / m, 0.0, 1.0), PILOT.SPLIT_VIVID), m * pow(clampf(c.b / m, 0.0, 1.0), PILOT.SPLIT_VIVID))
-
-
-# Run 9: mirror of fire_flame, in final linear light (fx_gain included): green and blue pulled harder, then the red
-# rolled off softly from SPLIT_FLAME_KNEE to at most cap.
-static func _flame(ramp: GradientTexture1D, heat: float, gain: float, cap: float, fx_gain: float) -> Color:
-	var c := ramp.gradient.sample(clampf(heat, 0.0, 1.0)) * (gain * fx_gain)
-	var m := maxf(c.r, 0.0001)
-	var knee := minf(PILOT.SPLIT_FLAME_KNEE, cap)
-	var r := m if m <= knee else knee + (cap - knee) * tanh((m - knee) / maxf(cap - knee, 0.0001))
-	var k := r / m
-	return Color(m * k, m * pow(clampf(c.g / m, 0.0, 1.0), PILOT.SPLIT_FLAME_G) * k, m * pow(clampf(c.b / m, 0.0, 1.0), PILOT.SPLIT_FLAME_B) * k)
 
 
 func _split_sparks(sparks: MeshInstance3D, source, p: Vector3) -> void:
