@@ -218,7 +218,7 @@ func _materials() -> void:
 			var src := _live(paint)
 			var before := _state(src)
 			var got := {"hulk": _cold(A4P.derelict(src, fac), fac, band), "copy": _cold(DEAD.cold(src, fac, band), fac, band),
-				"scrap": _cold(DEAD.cold(src, fac, DEAD.SCRAP_BAND, DEAD.DEAD_DIM), fac, Vector2(0.0, 0.10))}
+				"scrap": _cold(DEAD.cold(src, fac, DEAD.SCRAP_BAND, DEAD.DEAD_DIM), fac, Vector2(0.0, 0.045))}
 			for what in got:
 				if got[what] != "":
 					bad.append("%s %s: %s" % [what, str(paint), got[what]])

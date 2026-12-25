@@ -205,7 +205,7 @@ func _one_source() -> void:
 		var mmi: MultiMeshInstance3D = batch.get("mmi") as MultiMeshInstance3D
 		if not is_instance_valid(mmi) or not mmi.has_meta("wreck_bit") or mmi.multimesh == null:
 			continue
-		var mesh: Mesh = mmi.multimesh.mesh
+		var mesh := _kit_mesh(board, mmi.multimesh.mesh)
 		for xf: Transform3D in batch.get("xfs", []):
 			bits.append({"pos": xf.origin, "mesh": mesh})
 	for n in bit_nodes:
@@ -224,6 +224,14 @@ func _one_source() -> void:
 	_report(kits.size() == 2 and bits.size() == 4 and rocks == 0 and off_kit.is_empty(),
 		"two hulk hexes get 4 pieces from their own wreck kits and no rocks (bits %d, rocks %d, off kit %d)" % [bits.size(), rocks, off_kit.size()])
 	board.free()
+
+
+# Issue 4529: the board draws a cooled copy of each kit mesh. The kit mesh that a copy was made from, or null for any other.
+func _kit_mesh(board: Node3D, drawn: Mesh) -> Mesh:
+	for pair: Array in board._cold_scraps.values():
+		if pair[1] == drawn:
+			return pair[0]
+	return null
 
 
 # Neon on PR 2462 (blocker 1): pure 7, 19 and 37 hex hulk holes, at several places (each a different seeded turn), keep
@@ -276,7 +284,7 @@ func _kill_hulk() -> void:
 		if n is MultiMeshInstance3D and (n as MultiMeshInstance3D).multimesh != null:
 			var mm := (n as MultiMeshInstance3D).multimesh
 			bit_count += mm.instance_count
-			if not kit.has(mm.mesh):
+			if not kit.has(_kit_mesh(board, mm.mesh)):
 				bits_in_kit = false
 		elif n is MeshInstance3D:
 			bit_count += 1

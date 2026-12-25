@@ -22,6 +22,7 @@ const BV := preload("res://world/blocker_visuals.gd")
 const PL := preload("res://world/world_planet.gd")   # issue 1765: the board planet's surfaces
 const LS := preload("res://render/line_style.gd")   # issue 1374 (R362): the one line style (width, glow, fade, role colours)
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
+const DEAD := preload("res://render/dead_wreck.gd")
 const HS := 10.0
 var HW := HS * sqrt(3.0)
 # The one scale table's board-side sizes (issue 710, R247; docs/playbooks/scale.md). All in world units, HEX_S = 10.
@@ -66,6 +67,7 @@ var wrecks := {}             # issue 1236: unit id -> "q,r" of each wreck the ru
 var wreck_hulls := {}        # issue 1236: unit id -> true where the board laid the burnt hulk (the death left no pieces)
 var _wreck_bit_batches := {}   # issue 4107: "mesh_id|mat_id|faction|shadow" -> {"mmi": MultiMeshInstance3D, "xfs": Array[Transform3D], "dirty": bool, "shadow": bool}
 var _defer_wreck_bits := false
+var _cold_scraps := {}   # issue 4529: "mesh_id|faction" -> [kit mesh, its cooled copy]. Kept between battles, like the kit itself
 var _warm_hulks: Dictionary[String, Node3D] = {}  # one drawn, unplaced fallback per eligible hull code
 var stage_hulk_stock := false
 const STAGE_HULK_LIMIT := 12
@@ -507,6 +509,7 @@ func _exit_tree() -> void:
 			station.free()
 	_station_pending.clear()
 	_wreck_bit_batches.clear()
+	_cold_scraps.clear()
 	_defer_wreck_bits = false
 	retire_in_flight()
 
@@ -1648,7 +1651,8 @@ static func _roll_hulk_turn(rng: RandomNumberGenerator) -> Basis:
 # Issue 2459 (RC6) + 1362 + 4107: loose pieces round a hulk hex and on a debris hex draw faction-matched
 # ship-kit scraps via the shared resolver, batched per (mesh, material, faction, shadow) into MultiMeshInstance3D.
 # Sub-2m decorative bits skip the directional shadow pass; >= 2.0m scrap pieces keep full shadows while preserving
-# exact RNG draws, transforms, materials, faction metadata, and cleanup.
+# exact RNG draws, transforms, faction metadata, and cleanup. Issue 4529: every piece is a cold, scorched wreck
+# (render/dead_wreck.gd), no lighter than the charred derelict it floats beside.
 func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float, own := "", around_hulk := false) -> void:
 	var raw_facs: Variant = [own] if not own.is_empty() and BV.LIVING.is_valid_scrap_faction(own) else _battle_factions()
 	var facs := BV.LIVING.resolve_debris_factions(raw_facs)
@@ -1680,6 +1684,14 @@ func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: 
 		_flush_wreck_bits()
 
 
+# One cooled copy for each kit mesh and faction. Holding the kit mesh too keeps its id from being used again.
+func _cold_scrap(mesh: Mesh, faction: String) -> Mesh:
+	var ckey := "%d|%s" % [mesh.get_instance_id(), faction]
+	if not _cold_scraps.has(ckey):
+		_cold_scraps[ckey] = [mesh, DEAD.cold_mesh(mesh, faction, DEAD.SCRAP_BAND)]
+	return _cold_scraps[ckey][1]
+
+
 func _add_wreck_bit_instance(mesh: Mesh, mat: Material, faction: String, xf: Transform3D) -> void:
 	var cast_shadow: bool = BV.LIVING.scrap_casts_shadow(mesh, xf.basis.get_scale())
 	var bkey := "%d|%d|%s|%d" % [mesh.get_instance_id(), mat.get_instance_id() if mat != null else 0, faction, 1 if cast_shadow else 0]
@@ -1690,9 +1702,10 @@ func _add_wreck_bit_instance(mesh: Mesh, mat: Material, faction: String, xf: Tra
 		mmi.name = "WreckBits_%s_%s_%d" % [faction if not faction.is_empty() else "kit", "s1" if cast_shadow else "s0", _wreck_bit_batches.size()]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = mesh
+		mm.mesh = _cold_scrap(mesh, faction) if mat == null else mesh
 		mmi.multimesh = mm
 		mmi.material_override = mat
+		DEAD.apply_to(mmi, faction, DEAD.SCRAP_BAND)   # the tag, and a cold copy of the plain kit's one material
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.set_meta("wreck_bit", true)
 		if not faction.is_empty():

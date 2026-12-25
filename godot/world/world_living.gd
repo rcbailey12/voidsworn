@@ -2472,8 +2472,8 @@ func _sync_legacy_debris() -> void:
 const SCRAP_METALLIC_MAX := 0.25
 const SCRAP_ROUGHNESS_MIN := 0.80
 const SCRAP_SPECULAR := 0.20
-const SCRAP_ALBEDO_MAX := 0.10
-const SCRAP_ALBEDO_KNEE := 0.35   # how fast pale paint is pulled down: plates and grime stay apart under the ceiling
+const SCRAP_ALBEDO_MAX := 0.045   # DEAD.SCRAP_BAND.y: no lighter than a charred derelict (issue 4529)
+const SCRAP_ALBEDO_KNEE := 0.20   # how fast pale paint is pulled down: plates and grime stay apart under the ceiling, and dark paint stays ashen, not black
 # Issue 4438: the paint is ashed to the wrecks' saturation cap first. That keeps its luminance, so a scrap is never lighter than
 # its paint, and paint with an empty channel (Glasswright gold) goes grey, not black.
 const SCRAP_COLD := DEAD.ASH + """

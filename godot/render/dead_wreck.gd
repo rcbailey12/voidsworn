@@ -31,7 +31,7 @@ const NONMETAL := ["chorus", "glasswrights"]
 # Linear albedo luminance bands. The reasons for each figure are beside A4P.HULK_BAND (R420, R423, R425).
 const HULK_BAND := Vector2(0.005, 0.045)
 const CHORUS_HULK_BAND := Vector2(0.005, 0.03)
-const SCRAP_BAND := Vector2(0.0, 0.10)   # small kit scraps: only the ceiling
+const SCRAP_BAND := Vector2(0.0, 0.045)   # small kit scraps: only the ceiling, the same as a hulk's (issue 4529)
 # Issue 4438 (Playtest 9 note 002): dimming alone scales red, green and blue together, so a dark wreck kept all of its paint's
 # saturation and the Eclipse pile lit up lavender. The most (max - min) / max a wreck's linear albedo keeps, all factions.
 const CHROMA_MAX := 0.25
@@ -145,6 +145,15 @@ static func apply_to(g: GeometryInstance3D, faction := "", band := HULK_BAND, di
 		return
 	for i in mi.mesh.get_surface_count():
 		mi.set_surface_override_material(i, _sooted(cold_shared(mi.get_active_material(i), faction, band, dim), faction))
+
+
+# A cold copy of a whole mesh, for a MultiMeshInstance3D: it has no surface overrides, so its paint has to be on the mesh.
+# The source mesh is never changed. The caller keeps the copy, so one is made for each mesh and faction, not each piece.
+static func cold_mesh(src: Mesh, faction := "", band := HULK_BAND, dim := 1.0) -> Mesh:
+	var made := src.duplicate(false) as Mesh
+	for i in made.get_surface_count():
+		made.surface_set_material(i, _sooted(cold_shared(src.surface_get_material(i), faction, band, dim), faction))
+	return made
 
 
 # The kit pieces of a derelict pile have no burn of their own (A4P.derelict gives a hulk hers), so they take the same scorch
