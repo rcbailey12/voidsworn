@@ -286,7 +286,7 @@ const PC_TOOL_OPUS_ROWS = [
   'board_events_review_tests', 'pc_jobs_1194_tests', 'gpu_queue_tests', 'setup_disk_tests',
   'overnight_export_tests', 'job_bat_lint_tests', 'report_paths_tests', 'scratch_done_tests', 'salvage_stdin_tests',
   'janitor_4085_tests', 'sparse_worktree_4085_tests', 'janitor_claude_t3_tests',
-  'first10min_3878_wrapper_tests',
+  'first10min_3878_wrapper_tests', 'run_local_godot_check_tests', 'shared_godot_3398_tests',
 ];
 const PC_TOOL_INPUTS = [
   'tools/pc/', ...opusFiles(PC_TOOL_OPUS_ROWS), ...opusFiles(['test_teardown', 'gpu_test_fixture', 'job_bat_lint', 'sparse_check_inputs']),
@@ -397,6 +397,10 @@ const ROW_GROUPS = [
       'godot/rules/tools/table_layout.js', 'godot/rules/data/tables.json', 'godot/campaign/data/campaign_tables.json',
       ...opusFiles(['test_teardown', 'job_bat_lint', 'gpu_test_fixture']),
       'contrib/opus/pc/2533/capture_pilots.bat', 'contrib/opus/pc/2827/capture_rows.json']),
+  // Issue 4532: the job reads its shot list and the bench, builds its packet with the picture tools, and names hulls
+  // from the hull table. tools/ci/ changes run every row already.
+  opusGroup('Where Ryan Plays', ['where_ryan_plays_tests'], ['tools/pc/', 'godot/bench/', 'godot/render/hull_table.gd',
+    'tools/picture_provenance.py', 'tools/picture_font.json', ...opusFiles(['find_python'])]),
   // The cleanup fixture also asserts the wording of RULEBOOK 3.3. A change to the
   // book needs this row without pulling in the rest of the PC runner fixtures.
   opusGroup('ephemeral cleanup', ['janitor_ephemeral_tests'],
@@ -480,8 +484,8 @@ function selfTest() {
   // Specify the groups that must run. Also verify the full ordered list of rows waived.
   const pc = 'PC tool tests', ci = 'CI fixtures', ship = 'ship export tests', jobs = 'ship job tests';
   const naming = 'naming lint', seat = 'seat_facts_tests', retired = 'retired_names_lint';
-  const windows = 'PC Windows fixtures';
-  const pcGroups = [pc, windows, 'ephemeral cleanup', 'GPU slots', ci, jobs, 'VFX bake tests'];
+  const windows = 'PC Windows fixtures', where = 'Where Ryan Plays';
+  const pcGroups = [pc, windows, where, 'ephemeral cleanup', 'GPU slots', ci, jobs, 'VFX bake tests'];
   const cases = [
     [['godot/fx/fx_weapons.gd', 'godot/fx/test/fx_weapons_test.gd'], false, ['GPU slots', ship, naming]],
     [['godot/audio/cues.json', 'docs/a.md'], false, [naming, retired]],
@@ -493,6 +497,14 @@ function selfTest() {
     [['godot/ui/campaign/map_intel.gd'], false, ['GPU slots', naming]],
     [['godot/project.godot'], true, ['GPU slots', naming]],
     [['tools/pc/runner_common.ps1'], false, pcGroups],
+    [['contrib/opus/tools/run_local_godot_check_tests.js'], false, [pc, ci]],
+    [['contrib/opus/tools/shared_godot_3398_tests.js'], false, [pc, ci]],
+    [['contrib/opus/tools/where_ryan_plays_tests.js'], false, [where, ci]],
+    [['contrib/opus/tools/find_python.js'], false, [where, ci, jobs, 'VFX bake tests']],
+    [['godot/bench/where_ryan_plays.json'], false, [where, naming]],
+    [['godot/render/hull_table.gd'], false, [where, 'GPU slots', ship, naming]],
+    [['tools/picture_provenance.py'], false, [where, ship]],
+    [['tools/ci/run_local_godot_check.ps1'], true],
     [['tools/recipe/kit.py'], false, [windows, ship, jobs]],
     [['tools/recipe/decimate_hull_glb.py'], false, [windows, ship, jobs, 'hull decimation tests']],
     [['contrib/opus/tools/runner_stall_tests.js'], false, [windows, ci]],

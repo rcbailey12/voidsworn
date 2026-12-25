@@ -116,16 +116,18 @@ const pcRows = ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_t
   'board_events_review_tests', 'pc_jobs_1194_tests', 'gpu_queue_tests', 'setup_disk_tests',
   'overnight_export_tests', 'job_bat_lint_tests', 'report_paths_tests', 'scratch_done_tests', 'salvage_stdin_tests',
   'janitor_4085_tests', 'sparse_worktree_4085_tests', 'janitor_claude_t3_tests', 'first10min_3878_wrapper_tests',
+  'run_local_godot_check_tests', 'shared_godot_3398_tests',
   'lane_tools_refresh_selftest', 'exe3055_ships_snapshot_selftest'];
 const windowsRows = ['bench3374_restore_3532_tests', 'pc_duet_2178_tests', 'ships_snapshot_3504_tests',
   'issue2320_bats_tests', 'pilot3124_tests', 'runner_stall_tests', 'stop_gpu_job_tests', 'runner_selftest'];
+const whereRows = ['where_ryan_plays_tests'];
 const slotRows = ['janitor_ephemeral_tests', 'gpu_slots_tests'];
 const ciRows = ['ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests', 'auto_pr_body_tests', 'run_all_checks_live_tests', 'prepush_check_tests'];
 const exportRows = ['look_warnings_tests', 'open_bore_tests', 'detail_check_tests', 'destruct_v2_tests'];
 const shipRows = ['ship_job_tests', 'publish_ship_tests', 'publish_station_tests'];
 const hullDecimateRows = ['decimate_hull_glb_tests'];
 const vfxRows = ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'];
-const tools = [...pcRows, ...windowsRows, ...slotRows, ...ciRows, 'build_manifest_tests', ...exportRows, ...shipRows,
+const tools = [...pcRows, ...windowsRows, ...whereRows, ...slotRows, ...ciRows, 'build_manifest_tests', ...exportRows, ...shipRows,
   ...hullDecimateRows, ...vfxRows, 'guard.test.cjs'];
 const bookkeepingRows = ['seat_facts_tests', 'retired_names_lint'];
 // This fixture is independent of the selector so an accidental addition cannot hide in both CLIs.
@@ -145,9 +147,11 @@ try {
   for (const [label, changed, expected] of [
     ['docs only', 'docs/fixture.md', [...tools, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
     ['live plan', 'docs/plans/pc/guard.md', [...tools, 'r1_tests', 'naming_lint_game', ...browserRows]],
-    ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, ...windowsRows, 'janitor_ephemeral_tests', ...ciRows, 'build_manifest_tests', ...shipRows,
+    ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, ...windowsRows, ...whereRows, 'janitor_ephemeral_tests', ...ciRows, 'build_manifest_tests', ...shipRows,
       ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
-    ['recipe only', 'tools/recipe/stage5_fail_selftest.js', [...pcRows, ...slotRows, ...ciRows, 'build_manifest_tests',
+    ['bench shot list', 'godot/bench/where_ryan_plays.json', [...pcRows, ...windowsRows, ...slotRows, ...ciRows, 'build_manifest_tests',
+      ...exportRows, ...shipRows, ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
+    ['recipe only', 'tools/recipe/stage5_fail_selftest.js', [...pcRows, ...whereRows, ...slotRows, ...ciRows, 'build_manifest_tests',
       ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
     ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['build_manifest_tests', ...exportRows, ...hullDecimateRows,
       'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
