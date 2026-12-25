@@ -189,6 +189,7 @@ uniform float fac_prism = 0.0;
 uniform float fac_smoke = 1.0;
 varying float elapsed;
 varying float particle_depth;
+varying vec2 card_spot;   // this corner on the screen plane, from the card's centre, in world units
 vec2 cell_uv(vec2 uv, float frame) {
 	// Half-texel gutter prevents neighbouring cells bleeding under interpolation.
 	return (vec2(mod(frame, 4.0), floor(frame / 4.0)) + clamp(uv, vec2(0.001), vec2(0.999))) / 4.0;
@@ -220,6 +221,7 @@ void vertex() {
 	vec2 local = vec2(VERTEX.x, VERTEX.y) * pic_shape;
 	local = vec2(local.x * cos(pic_spin) - local.y * sin(pic_spin), local.x * sin(pic_spin) + local.y * cos(pic_spin));
 	vec2 offset = (right * local.x * mix(1.0, 0.6, directional) + up * local.y) * size;
+	card_spot = offset;
 	float root_slide = root_shift * directional * size;
 	offset += up * root_slide;
 	// A picture leaning at the camera stands off the plating by the same slide, taken along the line of sight: it keeps
@@ -246,6 +248,15 @@ void fragment() {
 #endif
 	float a = floor(frame); float b = min(a + 1.0, 15.0); float blend = fract(frame);
 	vec2 uv = atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw;
+	// Issue 4540: which way the picture's own right and up point on screen, read from how the drawn card and its picture
+	// coordinates change together. A spun, leaning, flipped or mirrored card is right, in every shader patched from this one.
+	vec2 spot_x = dFdx(card_spot); vec2 spot_y = dFdy(card_spot);
+	vec2 pic_x = dFdx(uv); vec2 pic_y = dFdy(uv);
+	float pic_turn = sign(pic_x.x * pic_y.y - pic_y.x * pic_x.y);
+	vec2 card_right = (spot_x * pic_y.y - spot_y * pic_x.y) * pic_turn;
+	vec2 card_up = (spot_x * pic_y.x - spot_y * pic_x.x) * pic_turn;
+	card_right /= max(length(card_right), 1e-9);
+	card_up /= max(length(card_up), 1e-9);
 	vec2 fa = (texture(motion, cell_uv(uv, a)).rg - 0.5) * 0.25;
 	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * 0.25;
 	vec2 ua = cell_uv(uv - fa * blend, a);
@@ -256,7 +267,7 @@ void fragment() {
 	vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
 	float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
 	float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
-	vec3 normal = normalize(vec3(-dx * 26.0, dy * 26.0, 0.5));
+	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 26.0, 0.5));
 	vec3 sun = smoke_sun;
 	float lit = 0.25 + 0.55 * max(dot(normal, sun), 0.0) + thick.g * 0.2;
 	vec3 smoke_rgb = smoke_light(normal, 1.0 - thick.r);
@@ -2935,6 +2946,7 @@ shader_type spatial;
 render_mode cull_disabled, fog_disabled;
 """ + COMMON + PLATE_FINISH + RUPTURE.TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + """
 uniform int wound_kind = 0;
+uniform float fx_power = 1.0;   // issue 4540: 0 puts every glow out on a burnt-out hulk's own copy
 uniform vec3 glow = vec3(1.0, 0.45, 0.12);
 uniform int wound_v2 = -1;   // R416 Wounds V2 faction kind (0 Sunward .. 5 Eclipse); -1 off (the old look)
 uniform vec3 v2_scorch_col = vec3(0.1);
@@ -3250,7 +3262,7 @@ void fragment() {
 	if (glass_spec > 0.0) { SPECULAR = glass_spec * ao; }
 	// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
 	// Rim heat, bus tips and fresh burns (em_hdr) and the soft cavity glow (em) both pass as authored.
-	EMISSION = (max(em, vec3(0.0)) + max(em_hdr, vec3(0.0))) * 0.5 * fx_gain;
+	EMISSION = (max(em, vec3(0.0)) + max(em_hdr, vec3(0.0))) * 0.5 * fx_gain * clamp(fx_power, 0.0, 1.0);
 }
 """
 
@@ -3312,6 +3324,7 @@ vec2 ionTree(vec2 q, float seed) {
 	return vec2(best, lev);
 }
 uniform int wound_kind = 0;
+uniform float fx_power = 1.0;   // the same as in HOLE
 uniform vec3 glow = vec3(1.0, 0.45, 0.12);
 uniform vec3 weapon = vec3(1.0, 0.6, 0.3);
 uniform vec3 acid_tint = vec3(0.09, 0.08, 0.06);
@@ -3921,7 +3934,7 @@ void fragment() {
 		METALLIC = min(METALLIC, 0.08);
 		SPECULAR = min(SPECULAR, 0.2);
 	}
-	EMISSION = em * fx_gain;
+	EMISSION = em * fx_gain * clamp(fx_power, 0.0, 1.0);
 }
 """
 

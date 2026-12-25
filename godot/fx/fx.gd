@@ -352,8 +352,7 @@ var _lit_scores := PackedFloat64Array()
 var _lit_step := -1
 
 # --- feel
-var _trauma = 0.0
-var _shakes: Array = []     # [t, amount, pos]
+var _shakes: Array = []     # [t, amount, pos, seconds it lasts]
 var _pauses: Array = []     # [t, frames]
 var _flashes: PackedFloat64Array = []
 var flash_log: PackedFloat64Array = []   # every counted flash (tests check the 3-a-second cap)
@@ -703,7 +702,6 @@ func reset_encounter() -> void:
 	_death_slow_left = 0.0
 	_death_hurry_until = -1.0
 	kill_slowmo = false
-	_trauma = 0.0
 	_shakes.clear()
 	_pauses.clear()
 	_punches.clear()
@@ -1490,7 +1488,7 @@ func step(delta: float) -> void:
 	var base := 1.0
 	if _death_slow_left > 0.0:
 		_death_slow_left = maxf(0.0, _death_slow_left - delta)
-		base = 0.35 if _death_slow_left > 0.0 else 1.0
+		base = DEATH_SLOW_SPEED if _death_slow_left > 0.0 else 1.0
 	var crawl_spd: float = minf(float(_pause_depth), base)
 	# issue 1558 item 4: the hit pause is real seconds. The clock drops into it at once (so a 3-frame pause lands) and
 	# crawls only for the time left in it: a long frame (30 fps, a hitch) that ends the pause is split at the boundary
@@ -4124,8 +4122,23 @@ func active_lights() -> int:
 
 # ---------------------------------------------------------------- feel: shake and hit pause (API.md 7)
 
+# Issue 4540 (audit burn 5, F01): each shake is its own envelope, worked out from its age on the effect clock, so 60 and
+# 144 fps show the same thing. It lasts inside the A5 ranges (API.md 7).
+const SHAKE_S := 0.28        # effect seconds a shake lasts
+const SHAKE_BIG_S := 0.45    # real seconds, slow beat included, for a cruiser, capital or flagship kill
+const SHAKE_REACH := 22.0    # tuned by arithmetic: 0.40 peaks near 5 px and 0.45 near 7 px at radius 170 and 1080p
+const SHAKE_TOP := 0.18      # overlapping shakes add up to this much (squared amount) at most, or to the strongest alone
+
+
 func shake(t: float, amount: float, pos: Vector3) -> void:
-	_shakes.append([t, amount, pos])
+	_shakes.append([t, amount, pos, maxf(amount / 2.4, SHAKE_S)])
+
+
+# The one heavy beat of a big kill (F03): the zoom punch and the longest shake, on the core flash and the slow beat.
+func _big_death_kick(p: Vector3) -> void:
+	punch(now, 0.018, p)
+	shake(now, 0.45, p)
+	_shakes.back()[3] = _eased(_speed, DEATH_SLOW_SPEED, SHAKE_BIG_S) if _death_slow_left > 0.0 else SHAKE_BIG_S
 
 
 func hit_pause(t: float, frames: int) -> void:
@@ -4142,6 +4155,7 @@ func death_slowmo() -> void:
 # timing) and leaves it off under reduce motion. A key or a click during it calls skip_death_slowmo.
 var kill_slowmo := false
 const DEATH_SLOW_S := 0.48    # real seconds at about a third of speed (R73), then the clock eases back
+const DEATH_SLOW_SPEED := 0.35
 var _core_pts := {}           # ship id -> its core blast's point and the wreck piece it rides (death_core_point)
 var _core_at := {}            # ship id -> planned core time, replaced by its actual birth time
 
@@ -4176,6 +4190,8 @@ func resolve_death_core(s: SHIP, flashed: bool, p := Vector3.INF, piece: Node3D 
 			_core_pts[s.id] = {"p": p, "piece": weakref(piece) if rides else null, "local": piece.to_local(p) if rides else p}
 		if kill_slowmo and s.slow_core:
 			death_slowmo()
+		if s.death_big and (p.is_finite() or is_instance_valid(s.root)):
+			_big_death_kick(p if p.is_finite() else s.to_world(s.hull.c))   # a Chorus rupture beat names no point
 	else:
 		_core_at.erase(s.id)
 		_core_pts.erase(s.id)
@@ -4222,17 +4238,40 @@ func punch_now() -> float:
 	return _kick
 
 
+# How hard the view shakes now, before the settings. The camera moves in world units, which are worth fewer pixels the
+# further it looks, so the move grows with the range to the board it looks at; a blast beyond that range fades instead.
+func _shake_now() -> float:
+	var eye := Vector3.ZERO
+	var view := INF
+	if is_instance_valid(camera) and camera.is_inside_tree():
+		eye = camera.global_position
+		var tilt: float = camera.global_basis.z.y
+		if eye.y > 0.0 and tilt > 0.05:
+			view = eye.y / tilt
+	var sum := 0.0
+	var top := 0.0
+	var reach := 0.0
+	var keep: Array = []
+	for s in _shakes:
+		var age: float = now - float(s[0])
+		if age >= float(s[3]):
+			continue
+		keep.append(s)
+		if age < 0.0:
+			continue
+		var left := minf(float(s[1]), 1.0) * (1.0 - age / float(s[3]))
+		var d := maxf((s[2] as Vector3).distance_to(eye), 0.001)
+		sum += left * left
+		top = maxf(top, left * left)
+		reach += left * left * (1.0 + minf(d, view) / (SHAKE_REACH * unit)) * minf(1.0, view / d)
+	_shakes = keep
+	return reach * minf(sum, maxf(top, SHAKE_TOP)) / sum if sum > 0.0 and not reduce_motion else 0.0
+
+
 func _update_feel() -> void:
+	var k := 0.0
 	if not _shakes.is_empty():
-		var cp = camera.global_position if camera != null else Vector3.ZERO
-		var keep: Array = []
-		for s in _shakes:
-			if float(s[0]) <= now:
-				var d = (s[2] as Vector3).distance_to(cp)
-				_trauma = minf(1.0, _trauma + float(s[1]) / (1.0 + d / (120.0 * unit)))
-			else:
-				keep.append(s)
-		_shakes = keep
+		k = _shake_now() * shake_scale * (0.5 if reduce_flashing else 1.0)
 	if not _pauses.is_empty():
 		var keep: Array = []
 		for p in _pauses:
@@ -4244,9 +4283,6 @@ func _update_feel() -> void:
 				keep.append(p)
 		_pauses = keep
 	_update_punch()
-	# trauma decays in about 0.3 s from a normal hit, about 0.45 s from the heaviest (A5 ranges)
-	_trauma = maxf(0.0, _trauma - dt * 2.4)
-	var k = _trauma * _trauma * shake_scale * (0.5 if reduce_flashing else 1.0)
 	var T = now
 	var amp = 0.06 * k
 	_shake_off = Vector2(amp * (sin(T * 37.0) * 0.6 + sin(T * 61.0 + 1.0) * 0.4), amp * (sin(T * 43.0 + 2.0) * 0.6 + sin(T * 71.0) * 0.4))
