@@ -3012,12 +3012,15 @@ func inheritanceSummary(run) -> Dictionary:
 		cores.append({"id": id, "before": before, "gain": total - float(before), "total": total, "tier": tier, "next": next["at"] if next != null else null,
 			"remaining": float(next["at"]) - total if next != null else 0, "tierUp": total >= float(FAVOUR_TIERS[tier]["at"]) and float(before) < float(FAVOUR_TIERS[tier]["at"])})
 	return {"balance": balance, "affordable": affordable, "flown": flown, "shadow": shadow, "cores": cores, "hunter": hunterDebrief(run)}
+# nf is the faction the end screen's main button starts (endRun). Only a new faction joins the action list: that list is part
+# of the saved campaign records (parity_campaign.gd acts_str), and every saved defeat was written without a nextFac. The
+# debrief's own button starts the replay, and act() takes nextFac listed or not (issue 4546).
 func endActions(run, nf) -> Array:
 	var acts = []
 	A(acts, "progTab", "legacy"); A(acts, "progTab", "variants")
 	if LINEAGE_TREES.has(run["admiral"]): A(acts, "lineage", run["admiral"])
 	else: A(acts, "progTab", "mastery")
-	if nf != null:
+	if nf != null and nf != run["fac"]:
 		A(acts, "nextFac", nf); A(acts, "newRunScreen")
 	else: A(acts, "newRunScreen")
 	A(acts, "title")
@@ -3083,7 +3086,7 @@ func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 		RUN = null
 		changed.emit()
 		return
-	var nf = nextFacPick() if victory else null
+	var nf = nextFacPick() if victory else RUN["fac"]   # issue 4546: a defeat or an abandoned run offers its own faction again
 	var acts = endActions(RUN, nf)
 	var mins = null
 	var tag_ok := _run_active_tag == _active_run_tag(RUN)
@@ -5006,12 +5009,16 @@ func _fleet_loss_line(lost: float) -> String:
 	return ("Bio-fleet loses " if _is_chorus() else "Fleet loses ") + numstr(lost) + (" carapace in total." if _is_chorus() else " hull in total.")
 
 func _restore_fleet(rate: float) -> String:
+	return _restored_line(_heal_fleet(rate))
+func _heal_fleet(rate: float) -> float:   # the hull points really restored, after each ship's cap
 	var restored := 0.0
 	for ship in RUN["fleet"]:
 		var before := float(ship["hp"])
 		var cap := float(derive(ship)["maxHp"])
 		ship["hp"] = min(cap, before + jsround(cap * rate))
 		restored += float(ship["hp"]) - before
+	return restored
+func _restored_line(restored: float) -> String:
 	return ("Regrowth: +" + numstr(restored) + " carapace across the bio-fleet.") if _is_chorus() else ("Field repairs: +" + numstr(restored) + " hull across the fleet.")
 
 func applyOutcome(r) -> Array:
@@ -5542,8 +5549,13 @@ func rewardFlow(summary: Dictionary) -> void:
 	var extra = ""
 	if rw["k"] == "cred":
 		var v = 35.0 + 10.0 * s; _add_currency(v); extra = "Spoils: +" + numstr(v) + " " + hullWord() + "."
+	# Issue 4546: the free field patch's real figure, for the victory card only. It stays in W, never on RUN, so no save or saved
+	# campaign record holds it; a victory resumed from a save shows no figure.
+	W["fieldPatch"] = float(z0(summary.get("patchHull")))
 	if rw["k"] == "repair":
-		W["repairReceipt"] = _restore_fleet(0.25 * repairMult())
+		var repaired := _heal_fleet(0.25 * repairMult())
+		W["repairReceipt"] = _restored_line(repaired)
+		if W["fieldPatch"] > 0.0: W["fieldPatch"] += repaired   # one figure for both (victoryCard drops the repair line)
 		extra = REPAIR_REWARD
 	if jt(cfg.get("winCred")):
 		var wc := float(cfg["winCred"])
@@ -5682,7 +5694,10 @@ func victoryCard() -> void:
 	var stored = RUN["reward"].get("victory")
 	var data: Dictionary = stored.duplicate() if stored is Dictionary else {}
 	data.merge({"wrecks": ws, "rw": W["rw"], "kind": RUN["reward"]["kind"]}, true)
-	if str(data.get("extra", "")).begins_with(REPAIR_REWARD):
+	data["fieldPatch"] = float(z0(W.get("fieldPatch")))
+	if data["fieldPatch"] > 0.0:
+		data["extra"] = str(data.get("extra", "")).trim_prefix(REPAIR_REWARD).strip_edges()
+	elif str(data.get("extra", "")).begins_with(REPAIR_REWARD):
 		var rate := numstr(25.0 * repairMult()) + "%"
 		var fallback := ("Regrowth: up to " + rate + " of each bio-ship's carapace.") if _is_chorus() else ("Field repairs: up to " + rate + " of each ship's hull.")
 		data["extra"] = str(W.get("repairReceipt", fallback)) + str(data["extra"]).trim_prefix(REPAIR_REWARD)
@@ -5886,7 +5901,7 @@ func promotionsStep() -> void:
 		RUN["reward"]["stage"] = "promo"; RUN["reward"]["relics"] = []; saveRun()
 	_show_promotions(ships)
 func resumeReward() -> bool:
-	W.erase("repairReceipt")
+	W.erase("repairReceipt"); W.erase("fieldPatch")
 	var R = RUN.get("reward") if RUN != null else null
 	if R == null: return false
 	if _is_finale(RUN):
@@ -6229,8 +6244,7 @@ func finishBattle(result: String) -> void:
 			CombatRecords.ship_rollup(B, u["id"])["captain_xp"] = float(ship["cap"]["xp"]) - xp_before
 			summary["xp"].append({"ship": ship["name"], "cap": ship["cap"].duplicate(true), "xp": xp, "up": float(ship["cap"]["rank"]) > float(rk)})
 	if result == "win":
-		for sh in RUN["fleet"]:
-			var mx = float(derive(sh)["maxHp"]); sh["hp"] = min(mx, float(sh["hp"]) + jsround(mx * PKG3A_PATCH))
+		summary["patchHull"] = _heal_fleet(PKG3A_PATCH)
 		summary["patched"] = true
 		if jt(B.get("extracted")): summary["extracted"] = true
 		# Issue 4285: tick the Hunter clock after battle hull write-back and post-win patch, so Eclipse tithe sticks

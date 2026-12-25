@@ -32,6 +32,7 @@ var ink: Array = []
 var cards: Array = []
 var exits: Array = []
 var primary: Button
+var spend: Button   # Spend Renown, only while a reward is affordable (issue 4546)
 var overlay: Control
 var section := ""
 var timeline: Array = []
@@ -46,6 +47,7 @@ var _compact := false
 # Wave 2D (issue 4015): the design widths the page gives its right column (bench cards) and the fleet row's middle box
 # (the named loss spotlight), worked from the same widths _build uses, so a row decides what fits before it is drawn.
 var _right_w := 1920.0
+var _left_w := 1920.0
 var _mid_w := 1920.0
 # Issue 4049 Package 2A: no heir pick; every benched admiral of the faction takes the same share (campaign.gd BENCH_SHARE)
 const BENCH_RULE := "Every benched admiral of this faction earns 25% of the mastery XP the flown admiral earns."
@@ -71,6 +73,7 @@ func setup(host, data: Dictionary) -> void:
 	if C.save_failure_open():
 		primary.disabled = true
 		for exit in exits: exit.disabled = true
+		if spend != null: spend.disabled = true
 
 func px(v: float) -> int: return int(round(v * k))
 
@@ -344,6 +347,7 @@ func _build() -> void:
 	var split_gap := 20.0
 	var split_overhead := split_gap * 2.0 + 1.0
 	_right_w = (page_w - split_overhead) * (1.15 / 2.15) if two_col else page_w
+	_left_w = page_w - split_overhead - _right_w if two_col else page_w
 	_mid_w = (page_w - split_overhead) * (1.25 / 2.25) if two_col else page_w
 	var page := _vbox(8.0 if two_col else 12.0)
 	page.name = "DebriefBody"
@@ -508,6 +512,7 @@ func _build_compact() -> void:
 	if ending != "": Kit.append_text(body, ending, "Run debrief", "ending", k)
 	_compact_words(body, "WHAT IT BOUGHT", "heading", TXT, GS.sheet_name(), "heading")
 	_compact_words(body, "Renown +" + C.numstr(R["carry"]["ren"]), "receipt", TXT)
+	_left_w = width - 48.0
 	_unlock_progress(body, ui._end_afford(R))
 	_mastery_progress(body, receipt.flown)
 	_build_distinctions(body)
@@ -541,9 +546,8 @@ func _build_compact() -> void:
 	_compact_words(body, "NEXT RUN", "heading", TXT, GS.sheet_name(), "heading")
 	var footer = ui.flow(12)
 	page.add_child(footer)
-	var next := "Play as " + str(C.FACTIONS[d["next"]]["n"]) if d["next"] != null else "Pick the next faction"
 	primary = Button.new()
-	primary.text = next
+	primary.text = _next_words("Play as ", "Pick the next faction")
 	T3.go(primary, k, 20)
 	Kit.wire_sound(primary, "primary")
 	primary.pressed.connect(advance)
@@ -940,7 +944,7 @@ func _unlock_progress(block: VBoxContainer, aff: Array) -> Control:
 	if R.carry.has("victoryReward") and C.VICTORY_REWARDS.has(R.carry.victoryReward):   # an old save may name a retired reward
 		_words_in(block, str(C.VICTORY_REWARDS[R.carry.victoryReward].n), 20, TXT)
 	if not target.is_empty() and balance >= float(target.cost):
-		_words_in(block, "Affordable now: %s (%s Renown)" % [target.n, C.numstr(target.cost)], 17)
+		_affordable_row(block, "Affordable now: %s (%s Renown)" % [target.n, C.numstr(target.cost)])
 	# Wave 2D (issue 4015): the meter and its exact threshold share one row, vault before this run > vault now / next unlock.
 	var meter_row := _hbox(10.0)
 	meter_row.name = "RenownThresholdRow"
@@ -957,6 +961,22 @@ func _unlock_progress(block: VBoxContainer, aff: Array) -> Control:
 	else:
 		_words_in(block, "All rewards owned" if target.is_empty() else "All rewards within reach", 17)
 	return bar
+
+# Issue 4546: what the vault can buy and the button that buys it, side by side. The button is the P key's own action. The
+# words keep their one-line width while the column has it, so the button sits right after them, and wrap when it does not.
+func _affordable_row(parent: Control, text: String) -> void:
+	var row := _flow(14.0, 4.0)
+	row.name = "AffordableRow"
+	parent.add_child(row)
+	var words := _words_in(row, text, 17)
+	words.name = "AffordableNow"
+	var text_w := ceilf(GS.sheet_body().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, _font_px(17)).x) + 2.0
+	words.custom_minimum_size.x = minf(text_w, _left_w * k)
+	words.size_flags_horizontal = SIZE_FILL
+	words.size_flags_vertical = SIZE_SHRINK_CENTER
+	spend = _exit_in(row, "Spend Renown", open_detail.bind("spend"))
+	spend.name = "SpendRenown"
+	spend.tooltip_text = "Spend Renown (P)"
 
 # ---------------------------------------------------------------- Wave 2D (issue 4015): the threshold readout
 # A figure before this run, the kit's chevron, the figure now and the next threshold ("26 > 34 / 60"), led by the kit's
@@ -1209,6 +1229,14 @@ func _build_fleet_record(parent: VBoxContainer) -> void:
 		var none := _words_in(flag_box, _empty_fleet(), 18, TXT2)
 		hover(none, "The fleet and its losses are recorded.\nFull fleet F.")   # R177 (issue 4015)
 
+# The go button's words. A defeat or an abandoned run offers the same faction again (campaign.gd endRun, issue 4546); a win
+# keeps each layout's own words for the next one.
+func _next_words(win_lead: String, none: String) -> String:
+	if d["next"] == null: return none
+	var fac := str(C.FACTIONS[d["next"]]["n"])
+	if not d["victory"]: return "Play Again as " + fac
+	return win_lead + (fac.to_upper() if win_lead == win_lead.to_upper() else fac)
+
 func _build_next_run(parent: VBoxContainer, two_col: bool) -> void:
 	var bar: BoxContainer = _hbox(16.0) if two_col else _vbox(10.0)
 	bar.name = "NextRunBar"
@@ -1236,7 +1264,7 @@ func _build_next_run(parent: VBoxContainer, two_col: bool) -> void:
 	primary = Button.new()
 	primary.name = "NextRun"
 	primary.set_meta("end_primary", true)
-	primary.text = "PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION"
+	primary.text = _next_words("PLAY AS ", "PICK THE NEXT FACTION")
 	T3.go(primary, k, UiF2.CTA_SIZE)
 	Kit.wire_sound(primary, "primary")
 	primary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
