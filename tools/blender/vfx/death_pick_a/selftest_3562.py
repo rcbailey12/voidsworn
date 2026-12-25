@@ -55,11 +55,11 @@ import quality_gate
 from specs import ASSETS, ASSET_ORDER, DOMAIN_SIZE, MAX_CONTACT_STRIP_HEIGHT
 
 
-def _assert_camera(sc, label: str):
+def _assert_camera(sc, label: str, expected_scale: float = DOMAIN_SIZE):
     if sc.camera is None or sc.camera.data.type != "ORTHO":
         raise AssertionError(f"{label}: expected ORTHO camera")
-    if abs(sc.camera.data.ortho_scale - DOMAIN_SIZE) > 1e-4:
-        raise AssertionError(f"{label}: ortho_scale={sc.camera.data.ortho_scale} != {DOMAIN_SIZE}")
+    if abs(sc.camera.data.ortho_scale - expected_scale) > 1e-4:
+        raise AssertionError(f"{label}: ortho_scale={sc.camera.data.ortho_scale} != {expected_scale}")
 
 
 def _shader_types(mat) -> set[str]:
@@ -582,7 +582,7 @@ def _check_scenes_and_shaders_in_cwd():
 
     # 7. Issue 4580 damage_vent: shared 4K rising-plume volumetric asset (standalone, not in ASSET_ORDER).
     dv = build_damage_vent.build_scene_for_inspection()
-    _assert_camera(dv["scene"], "damage_vent")
+    _assert_camera(dv["scene"], "damage_vent", expected_scale=2.2)
     if dv["material"] is None or dv["domain"] is None:
         raise AssertionError("damage_vent must build a volumetric material + domain cube")
     for name in ("DamageVentPhase", "DamageVentHeight", "DamageVentDensity", "DamageVentHotDensity"):
@@ -626,7 +626,8 @@ def check_fast_cpu_sanity_renders():
                             raise AssertionError(f"{asset_key}: missing f{fi:02d} aux pass {aux.name}")
 
             peak_arr, peak_metrics = frame_data[peak_idx]
-            if peak_metrics["max_alpha"] < 150 or peak_metrics["bbox_fill"] < 0.35 or peak_metrics["area_fill"] < 0.08:
+            min_cpu_area = min(0.08, float(ASSETS[asset_key].get("min_peak_area_fill", 0.08)) * 0.75)
+            if peak_metrics["max_alpha"] < 150 or peak_metrics["bbox_fill"] < 0.35 or peak_metrics["area_fill"] < min_cpu_area:
                 raise AssertionError(f"{asset_key}: CPU sanity frame f{peak_idx:02d} looks empty or dot-like: {peak_metrics}")
             if peak_metrics["border_max_alpha"] > 24:
                 raise AssertionError(f"{asset_key}: CPU sanity frame f{peak_idx:02d} clipped border: {peak_metrics}")

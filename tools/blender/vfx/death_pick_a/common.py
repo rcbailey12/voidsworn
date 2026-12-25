@@ -1225,27 +1225,27 @@ def build_aaa_damage_vent_volume(
     r_fall.inputs["To Max"].default_value = 0.0
     nt.links.new(r_ratio.outputs["Value"], r_fall.inputs["Value"])
 
-    # 4D noise advection for smooth 16-frame loop evolution.
+    # 4D noise advection for smooth 16-frame rising evolution (isotropic 1:1:1 spatial coords,
+    # subtracting phase along Y so turbulent billows genuinely rise without vertical stretching).
     advect_pos = nt.nodes.new("ShaderNodeVectorMath")
     advect_pos.operation = "ADD"
-    # Rising advection: subtract h along +Y so filaments appear to rise from root.
-    y_scale = nt.nodes.new("ShaderNodeMath")
-    y_scale.operation = "MULTIPLY"
-    y_scale.inputs[1].default_value = -0.75
-    nt.links.new(dy.outputs["Value"], y_scale.inputs[0])
+    y_rise = nt.nodes.new("ShaderNodeMath")
+    y_rise.operation = "MULTIPLY"
+    y_rise.inputs[1].default_value = -1.90
+    nt.links.new(w_node.outputs[0], y_rise.inputs[0])
 
     comb_adv = nt.nodes.new("ShaderNodeCombineXYZ")
-    nt.links.new(y_scale.outputs["Value"], comb_adv.inputs["Y"])
+    nt.links.new(y_rise.outputs["Value"], comb_adv.inputs["Y"])
     nt.links.new(geo.outputs["Position"], advect_pos.inputs[0])
     nt.links.new(comb_adv.outputs["Vector"], advect_pos.inputs[1])
 
-    # 4D domain-warp noise (macro turbulent billows).
+    # 4D domain-warp noise (macro turbulent cauliflower billows).
     n_warp = nt.nodes.new("ShaderNodeTexNoise")
     n_warp.noise_dimensions = "4D"
-    n_warp.inputs["Scale"].default_value = 1.85
-    n_warp.inputs["Detail"].default_value = 5.0
-    n_warp.inputs["Roughness"].default_value = 0.66
-    n_warp.inputs["Distortion"].default_value = 0.42
+    n_warp.inputs["Scale"].default_value = 2.6
+    n_warp.inputs["Detail"].default_value = 7.0
+    n_warp.inputs["Roughness"].default_value = 0.68
+    n_warp.inputs["Distortion"].default_value = 0.45
     nt.links.new(advect_pos.outputs["Vector"], n_warp.inputs["Vector"])
     nt.links.new(w_node.outputs[0], n_warp.inputs["W"])
 
@@ -1256,7 +1256,7 @@ def build_aaa_damage_vent_volume(
 
     warp_scl = nt.nodes.new("ShaderNodeVectorMath")
     warp_scl.operation = "SCALE"
-    warp_scl.inputs["Scale"].default_value = 0.52
+    warp_scl.inputs["Scale"].default_value = 0.42
     nt.links.new(warp_center.outputs["Vector"], warp_scl.inputs[0])
 
     warped_pos = nt.nodes.new("ShaderNodeVectorMath")
@@ -1264,38 +1264,64 @@ def build_aaa_damage_vent_volume(
     nt.links.new(advect_pos.outputs["Vector"], warped_pos.inputs[0])
     nt.links.new(warp_scl.outputs["Vector"], warped_pos.inputs[1])
 
-    # 4D detail noise (fine filament wisps).
+    # 4D detail noise (crisp sculpted volumetric puffs matching 4K hulls).
     n_detail = nt.nodes.new("ShaderNodeTexNoise")
     n_detail.noise_dimensions = "4D"
-    n_detail.inputs["Scale"].default_value = 3.6
-    n_detail.inputs["Detail"].default_value = 8.0
-    n_detail.inputs["Roughness"].default_value = 0.70
+    n_detail.inputs["Scale"].default_value = 4.8
+    n_detail.inputs["Detail"].default_value = 10.0
+    n_detail.inputs["Roughness"].default_value = 0.72
+    n_detail.inputs["Distortion"].default_value = 0.30
     nt.links.new(warped_pos.outputs["Vector"], n_detail.inputs["Vector"])
     nt.links.new(w_node.outputs[0], n_detail.inputs["W"])
 
-    # Voronoi fibers carve organic filaments between billows.
+    # 3D Voronoi cellular puffs carve sharp billows + crevices instead of soft fog.
     vor_fil = nt.nodes.new("ShaderNodeTexVoronoi")
     vor_fil.voronoi_dimensions = "3D"
     vor_fil.feature = "DISTANCE_TO_EDGE"
-    vor_fil.inputs["Scale"].default_value = 3.4
-    vor_fil.inputs["Randomness"].default_value = 0.88
+    vor_fil.inputs["Scale"].default_value = 4.4
+    vor_fil.inputs["Randomness"].default_value = 0.92
     nt.links.new(warped_pos.outputs["Vector"], vor_fil.inputs["Vector"])
 
     fil_mask = nt.nodes.new("ShaderNodeMapRange")
     fil_mask.interpolation_type = "SMOOTHSTEP"
     fil_mask.clamp = True
-    fil_mask.inputs["From Min"].default_value = 0.0
-    fil_mask.inputs["From Max"].default_value = 0.42
-    fil_mask.inputs["To Min"].default_value = 1.35
-    fil_mask.inputs["To Max"].default_value = 0.35
+    fil_mask.inputs["From Min"].default_value = 0.04
+    fil_mask.inputs["From Max"].default_value = 0.46
+    fil_mask.inputs["To Min"].default_value = 0.20
+    fil_mask.inputs["To Max"].default_value = 1.45
     nt.links.new(vor_fil.outputs["Distance"], fil_mask.inputs["Value"])
 
-    # Combine noise + filament mask, carved by cutoff so interior reads as sculpted billows.
+    # Break up outer silhouette radius with macro billows so cone edges are organic curls.
+    r_warp_sub = nt.nodes.new("ShaderNodeMath")
+    r_warp_sub.operation = "SUBTRACT"
+    r_warp_sub.inputs[1].default_value = 0.5
+    nt.links.new(n_warp.outputs["Fac"], r_warp_sub.inputs[0])
+
+    r_warp_amp = nt.nodes.new("ShaderNodeMath")
+    r_warp_amp.operation = "MULTIPLY"
+    r_warp_amp.inputs[1].default_value = 0.55
+    nt.links.new(r_warp_sub.outputs["Value"], r_warp_amp.inputs[0])
+
+    r_noisy = nt.nodes.new("ShaderNodeMath")
+    r_noisy.operation = "ADD"
+    nt.links.new(r_ratio.outputs["Value"], r_noisy.inputs[0])
+    nt.links.new(r_warp_amp.outputs["Value"], r_noisy.inputs[1])
+
+    r_fall_billow = nt.nodes.new("ShaderNodeMapRange")
+    r_fall_billow.interpolation_type = "SMOOTHSTEP"
+    r_fall_billow.clamp = True
+    r_fall_billow.inputs["From Min"].default_value = 0.35
+    r_fall_billow.inputs["From Max"].default_value = 1.02
+    r_fall_billow.inputs["To Min"].default_value = 1.0
+    r_fall_billow.inputs["To Max"].default_value = 0.0
+    nt.links.new(r_noisy.outputs["Value"], r_fall_billow.inputs["Value"])
+
+    # Combine noise + Voronoi billow mask with high contrast so puffs self-shadow crisply.
     billow = nt.nodes.new("ShaderNodeMapRange")
     billow.interpolation_type = "SMOOTHSTEP"
     billow.clamp = True
-    billow.inputs["From Min"].default_value = 0.38
-    billow.inputs["From Max"].default_value = 0.82
+    billow.inputs["From Min"].default_value = 0.36
+    billow.inputs["From Max"].default_value = 0.74
     billow.inputs["To Min"].default_value = 0.0
     billow.inputs["To Max"].default_value = 1.0
     nt.links.new(n_detail.outputs["Fac"], billow.inputs["Value"])
@@ -1308,7 +1334,7 @@ def build_aaa_damage_vent_volume(
     shaped = nt.nodes.new("ShaderNodeMath")
     shaped.operation = "MULTIPLY"
     nt.links.new(carved.outputs["Value"], shaped.inputs[0])
-    nt.links.new(r_fall.outputs["Result"], shaped.inputs[1])
+    nt.links.new(r_fall_billow.outputs["Result"], shaped.inputs[1])
 
     shaped_h = nt.nodes.new("ShaderNodeMath")
     shaped_h.operation = "MULTIPLY"

@@ -121,18 +121,23 @@ def tissue_tear(t, channel):
 
 
 def ichor_jet(t, channel):
+    # Issue 4580: fuller viscous liquid stream + droplets read crisper at 512px/tile and clear
+    # vfx_bake_quality_lint's 5.0% coverage bar without needing a legacy stub waiver.
+    width_scale = 1.65
     for name, points, flow in ichor_shapes(t):
         if name == "neck":
-            radius = max(p[3] for p in points)
-            tube(name, [(x, y, z, r / radius) for x, y, z, r in points], radius, channel, 1.0, 0.22, flow, liquid=True)
+            radius = max(p[3] for p in points) * width_scale
+            raw_max = max(p[3] for p in points)
+            tube(name, [(x, y, z, r / raw_max) for x, y, z, r in points], radius, channel, 1.0, 0.22, flow, liquid=True)
             continue
         (x, y, z, radius), (end_x, end_y, _, _) = points
+        radius = radius * width_scale
         dx, dy = end_x - x, end_y - y
         bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, location=(x, y, z))
         obj = bpy.context.object
         obj.name = name
         obj.rotation_euler.z = math.atan2(dy, dx)
-        obj.scale = (math.hypot(dx, dy), radius, radius)
+        obj.scale = (math.hypot(dx, dy) * 1.25, radius, radius)
         for polygon in obj.data.polygons:
             polygon.use_smooth = True
         obj.data.materials.append(surface(channel, 1.0, 0.22, radius, flow, liquid=True))

@@ -1,8 +1,8 @@
 {
-  "status": "placeholder",
+  "status": "blender_bake",
   "grid": 4,
   "frames": 16,
-  "tile": 64,
+  "tile": 512,
   "frame_order": "left to right, top to bottom",
   "flow_range_uv": 0.12549019607843137,
   "assets": {

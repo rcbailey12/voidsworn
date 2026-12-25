@@ -1,0 +1,45 @@
+{
+  "issue": 4580,
+  "mode": "rtx-5080-cycles",
+  "status": "baked_gpu",
+  "render_backend": "OPTIX",
+  "device": [
+    "NVIDIA GeForce RTX 5080"
+  ],
+  "source_commit": "fde69e14533148050b762fa009b22a4456793b9b",
+  "grid": 4,
+  "frames": 16,
+  "tile": 1024,
+  "atlas_size": 4096,
+  "aux_tile": 512,
+  "aux_atlas_size": 2048,
+  "nonempty_frames": 16,
+  "peak_frame": 9,
+  "hero_frame": 4,
+  "peak_bbox_fill": 0.8359,
+  "peak_area_fill": 0.2873,
+  "border_max_alpha": 0,
+  "files": {
+    "color": {
+      "file": "damage_vent_color.png",
+      "width": 4096,
+      "height": 4096,
+      "bytes": 14335602,
+      "sha256": "a4614b621ed76fc5c4997974f0c187358e9cba89e6f744fb51cbe2894f20b430"
+    },
+    "flow": {
+      "file": "damage_vent_flow.png",
+      "width": 2048,
+      "height": 2048,
+      "bytes": 2714463,
+      "sha256": "3f69b11363445584a491504b80b2a5ebc0e32084652e0559aecabc2d60ac90d3"
+    },
+    "thickness": {
+      "file": "damage_vent_thickness.png",
+      "width": 2048,
+      "height": 2048,
+      "bytes": 2999203,
+      "sha256": "bf98c8f49d42fc9a5514240332a80c52450a2c3811ff18c401f7a7fedb989f68"
+    }
+  }
+}

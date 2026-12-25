@@ -34,16 +34,16 @@ SEED = 358100
 # crown | frame 12-15: dispersing fade. Phase_W advects 4D noise so the loop reads smoothly.
 PHASE_W_CURVE = tuple(i * (1.0 / 16.0) for i in range(16))
 HEIGHT_CURVE = (
-    0.55, 0.90, 1.20, 1.45,
-    1.65, 1.78, 1.88, 1.96,
-    2.00, 2.00, 1.98, 1.94,
-    1.86, 1.72, 1.52, 1.22,
+    0.58, 0.86, 1.08, 1.26,
+    1.40, 1.50, 1.58, 1.64,
+    1.68, 1.68, 1.66, 1.62,
+    1.56, 1.46, 1.32, 1.12,
 )
 DENSITY_CURVE = (
-    4.2, 5.6, 6.8, 7.4,
-    7.6, 7.4, 6.8, 6.1,
-    5.4, 4.7, 4.0, 3.3,
-    2.6, 2.0, 1.45, 0.95,
+    8.5, 11.5, 14.0, 15.5,
+    16.0, 15.5, 14.2, 12.8,
+    11.4, 9.8, 8.2, 6.6,
+    5.2, 3.9, 2.8, 1.8,
 )
 HOT_CORE_CURVE = (
     0.65, 1.80, 2.60, 2.95,
@@ -109,9 +109,9 @@ def build_scene_for_inspection():
         anisotropy=0.44,
         density_base=DENSITY_CURVE[0],
         hot_density_base=HOT_CORE_CURVE[0],
-        base_y=-1.00,
+        base_y=-0.88,
         plume_height=HEIGHT_CURVE[0],
-        column_radius=0.42,
+        column_radius=0.45,
     )
     lights, hot = _build_lights(sc)
     return dict(

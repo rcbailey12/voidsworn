@@ -126,10 +126,12 @@ def _build_branching_plasma_arcs(rng: random.Random):
 
     arcs_spec = []
     # Offset roots slightly so arcs do not fuse into a single solid white disc at origin.
-    primary_angles = [0.22, 1.46, 2.74, 3.86, 5.14]
+    # 6 crisp primary busbar arcs + 30 secondary forks + 60 hairline twigs keep zero fog cloud
+    # while clearing both specs.py (0.06 peak) and vfx_bake_quality_lint (5.0% mean).
+    primary_angles = [0.18, 1.24, 2.30, 3.36, 4.42, 5.48]
     for p_idx, ang in enumerate(primary_angles):
-        a = ang + rng.uniform(-0.18, 0.18)
-        reach = rng.uniform(1.02, 1.44)
+        a = ang + rng.uniform(-0.15, 0.15)
+        reach = rng.uniform(1.06, 1.44)
         p0 = (math.cos(a) * 0.10, math.sin(a) * 0.10)
         p1 = (math.cos(a) * reach, math.sin(a) * reach)
         raw_pts = storm.jag(p0, p1, 6, 0.23, rng)
@@ -139,8 +141,8 @@ def _build_branching_plasma_arcs(rng: random.Random):
         ]
         n = len(pts3)
         radii = [1.05 - 0.80 * (k / max(1, n - 1)) ** 0.82 for k in range(n)]
-        core_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_core", pts3, 0.016, radii, core_mat)
-        cor_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_corona", pts3, 0.038, radii, corona_mat)
+        core_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_core", pts3, 0.017, radii, core_mat)
+        cor_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_corona", pts3, 0.044, radii, corona_mat)
         arcs_spec.append(dict(
             level=0, parent=-1, parent_v=0, base_pts=pts3,
             core=core_ob, corona=cor_ob, phase=rng.uniform(0.0, math.tau),
@@ -164,8 +166,8 @@ def _build_branching_plasma_arcs(rng: random.Random):
             ]
             fn = len(f_pts3)
             f_radii = [0.92 - 0.72 * (k / max(1, fn - 1)) ** 0.80 for k in range(fn)]
-            fc_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_core", f_pts3, 0.0075, f_radii, core_mat)
-            fcor_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_corona", f_pts3, 0.020, f_radii, corona_mat)
+            fc_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_core", f_pts3, 0.0085, f_radii, core_mat)
+            fcor_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_corona", f_pts3, 0.023, f_radii, corona_mat)
             arcs_spec.append(dict(
                 level=1, parent=parent_idx, parent_v=vi, base_pts=f_pts3,
                 core=fc_ob, corona=fcor_ob, phase=rng.uniform(0.0, math.tau),
@@ -189,8 +191,8 @@ def _build_branching_plasma_arcs(rng: random.Random):
                 ]
                 tn = len(t_pts3)
                 t_radii = [0.68 - 0.55 * (k / max(1, tn - 1)) ** 0.75 for k in range(tn)]
-                tc_ob = _make_bold_curve(f"meridian_twig_{p_idx}_{fk}_{tw}_core", t_pts3, 0.0035, t_radii, core_mat)
-                tcor_ob = _make_bold_curve(f"meridian_twig_{p_idx}_{fk}_{tw}_corona", t_pts3, 0.010, t_radii, corona_mat)
+                tc_ob = _make_bold_curve(f"meridian_twig_{p_idx}_{fk}_{tw}_core", t_pts3, 0.0042, t_radii, core_mat)
+                tcor_ob = _make_bold_curve(f"meridian_twig_{p_idx}_{fk}_{tw}_corona", t_pts3, 0.012, t_radii, corona_mat)
                 arcs_spec.append(dict(
                     level=2, parent=fork_parent_idx, parent_v=ti, base_pts=t_pts3,
                     core=tc_ob, corona=tcor_ob, phase=rng.uniform(0.0, math.tau),
@@ -259,7 +261,7 @@ def _build_weld_sparks(rng: random.Random):
     """76 sharp electric blue-white capacitor spark streaks bursting past the ionized plume."""
     corridors = (0.56, 0.56, 3.52, 2.14)
     sparks = []
-    for i in range(76):
+    for i in range(96):
         is_streak = (i % 3 != 0)
         me = common.build_faceted_shard_mesh(
             f"meridian_weld_{i:02d}",

@@ -9,16 +9,16 @@
   ],
   "blender": "4.5.14 LTS",
   "palette_sha256": "5f3584002e0f9301a1a7f5c320674c396603d544d692a9f346832824c15f8f29",
-  "samples": 64,
+  "samples": 96,
   "grid": 4,
   "frames": 16,
   "tile": 1024,
   "atlas_size": 4096,
   "frame_order": "left to right, top to bottom",
   "source_runs": {
-    "pt9_2a_1024px_rebake": {
-      "run_id": "pt9_2a_bake1024_dec24",
-      "source_commit": "7805e07f00a6cac82c5f70e77dd71ce89bae880a",
+    "death_smoke_4580_dec25": {
+      "run_id": "death_smoke_4580_rtx5080_dec25",
+      "source_commit": "fde69e14533148050b762fa009b22a4456793b9b",
       "assets": [
         "death_sunward_core",
         "death_hullbreaker_core",
@@ -44,14 +44,14 @@
       "faction_name": "Sunward Crusade",
       "code_name": "SUNWARD-CORE-3562",
       "station_reuse": true,
-      "source_run_id": "pt9_2a_bake1024_dec24",
-      "source_commit": "7805e07f00a6cac82c5f70e77dd71ce89bae880a",
+      "source_run_id": "death_smoke_4580_rtx5080_dec25",
+      "source_commit": "fde69e14533148050b762fa009b22a4456793b9b",
       "mode": "rtx-5080-cycles",
       "render_backend": "OPTIX",
       "device": [
         "NVIDIA GeForce RTX 5080"
       ],
-      "samples": 64,
+      "samples": 96,
       "frames": 16,
       "grid": 4,
       "tile": 1024,
@@ -62,35 +62,35 @@
         "flow",
         "thickness"
       ],
-      "nonempty_frames": 16,
-      "peak_frame": 9,
-      "hero_frame": 5,
-      "hero_score": 0.1988,
-      "peak_bbox_fill": 0.7119,
-      "peak_area_fill": 0.3152,
+      "nonempty_frames": 15,
+      "peak_frame": 7,
+      "hero_frame": 3,
+      "hero_score": 0.1727,
+      "peak_bbox_fill": 0.6904,
+      "peak_area_fill": 0.2745,
       "border_max_alpha": 0,
-      "max_luma_p95": 188.65,
+      "max_luma_p95": 223.12,
       "files": {
         "color": {
           "file": "death_sunward_core/death_sunward_core_color.png",
           "width": 4096,
           "height": 4096,
-          "bytes": 10845292,
-          "sha256": "b91f16f7a2d984f3acfd7c17b3f71140ea50d518a9a5601a58d86e6d7d577654"
+          "bytes": 9895659,
+          "sha256": "406a4c25ff6fa20c563b206c57dce2d5a330fc295ce7ef276f6a952d357e467b"
         },
         "flow": {
           "file": "death_sunward_core/death_sunward_core_flow.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 1448279,
-          "sha256": "1e50fcd711eaa05ca694638ef8eda21d7645da12cf8aa5b49f86dc776a8e27f8"
+          "bytes": 2142508,
+          "sha256": "67bceef61904d1f3a6fef5c673fcf47fdabc305589ecc0bb055481ef207ae1bd"
         },
         "thickness": {
           "file": "death_sunward_core/death_sunward_core_thickness.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 2265632,
-          "sha256": "0ea1412e6ae00cde4bebf2c2298077c353fc5b21b169bf19f2974a642b48b3a9"
+          "bytes": 2244225,
+          "sha256": "8a95cc7378902b65b6c1720bc3fec6275f0e883fade226d72f1df7aec3e4fe9a"
         }
       },
       "aux_tile": 512,
@@ -101,14 +101,14 @@
       "faction_name": "Ashfall Hullbreakers",
       "code_name": "HULLBREAKER-CORE-3562",
       "station_reuse": true,
-      "source_run_id": "pt9_2a_bake1024_dec24",
-      "source_commit": "7805e07f00a6cac82c5f70e77dd71ce89bae880a",
+      "source_run_id": "death_smoke_4580_rtx5080_dec25",
+      "source_commit": "fde69e14533148050b762fa009b22a4456793b9b",
       "mode": "rtx-5080-cycles",
       "render_backend": "OPTIX",
       "device": [
         "NVIDIA GeForce RTX 5080"
       ],
-      "samples": 64,
+      "samples": 96,
       "frames": 16,
       "grid": 4,
       "tile": 1024,
@@ -119,35 +119,35 @@
         "flow",
         "thickness"
       ],
-      "nonempty_frames": 16,
-      "peak_frame": 8,
+      "nonempty_frames": 15,
+      "peak_frame": 7,
       "hero_frame": 5,
-      "hero_score": 0.1968,
-      "peak_bbox_fill": 0.7295,
-      "peak_area_fill": 0.3708,
+      "hero_score": 0.1795,
+      "peak_bbox_fill": 0.6895,
+      "peak_area_fill": 0.3131,
       "border_max_alpha": 0,
-      "max_luma_p95": 176.63,
+      "max_luma_p95": 224.05,
       "files": {
         "color": {
           "file": "death_hullbreaker_core/death_hullbreaker_core_color.png",
           "width": 4096,
           "height": 4096,
-          "bytes": 11134951,
-          "sha256": "f7196bda37310983a2d007fefee752c22b822238002d32f227010c8524ebcb8b"
+          "bytes": 10133882,
+          "sha256": "5b5bd9e5db5c2c03fd96a0fb23e6bcda87b5e7038e720d2b68227298d695bc7a"
         },
         "flow": {
           "file": "death_hullbreaker_core/death_hullbreaker_core_flow.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 1586026,
-          "sha256": "6ece011e2c2bf8f8bb68cee83c55ada77f1fde7c520f896177d05f87eb6f4d7b"
+          "bytes": 2373147,
+          "sha256": "7c33f0b28c4d3886f4fab28ed80fa5bf32412124332da62d349067aef5b45957"
         },
         "thickness": {
           "file": "death_hullbreaker_core/death_hullbreaker_core_thickness.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 2467777,
-          "sha256": "b4da8a31ccf9ae7f687a627100bbe7ddccd0538db098ba46fa9f3e1df3e69877"
+          "bytes": 2404478,
+          "sha256": "c047cea9748e073e2988efdb5ca430bfc06368957012b911736c0a1ed97d7da6"
         }
       },
       "aux_tile": 512,
@@ -158,14 +158,14 @@
       "faction_name": "Eclipse",
       "code_name": "ECLIPSE-VOID-3562",
       "station_reuse": false,
-      "source_run_id": "pt9_2a_bake1024_dec24",
-      "source_commit": "7805e07f00a6cac82c5f70e77dd71ce89bae880a",
+      "source_run_id": "death_smoke_4580_rtx5080_dec25",
+      "source_commit": "fde69e14533148050b762fa009b22a4456793b9b",
       "mode": "rtx-5080-cycles",
       "render_backend": "OPTIX",
       "device": [
         "NVIDIA GeForce RTX 5080"
       ],
-      "samples": 64,
+      "samples": 96,
       "frames": 16,
       "grid": 4,
       "tile": 1024,
@@ -182,37 +182,37 @@
       "hero_frame": 9,
       "hero_score": 0.1124,
       "peak_bbox_fill": 0.792,
-      "peak_area_fill": 0.4123,
+      "peak_area_fill": 0.4151,
       "border_max_alpha": 0,
-      "max_luma_p95": 233.57,
+      "max_luma_p95": 233.14,
       "files": {
         "color": {
           "file": "death_eclipse_void/death_eclipse_void_color.png",
           "width": 4096,
           "height": 4096,
-          "bytes": 15959308,
-          "sha256": "f1d963175d124c0490d916464c0e35fb4eba85f5c8cf5d42fd7beb57b0591bf5"
+          "bytes": 16116921,
+          "sha256": "92a11c250f9fc651de1bc52ac022d05377cb2d40d48bab7368fb618b9d6bfe65"
         },
         "flow": {
           "file": "death_eclipse_void/death_eclipse_void_flow.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 2441124,
-          "sha256": "20678edaf49d5e243b116b8c71475089f7be607bd65fac7dd8f96e0014f2ef29"
+          "bytes": 2956072,
+          "sha256": "1db41e755a25715c6763f47572d5a19734725fcab27e9d982199a812802e1508"
         },
         "thickness": {
           "file": "death_eclipse_void/death_eclipse_void_thickness.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 3694792,
-          "sha256": "abe3447720c030dfde805fda2b0c7d02b15f3710193bb284ec8d8fce10105489"
+          "bytes": 3916535,
+          "sha256": "6edcb75acb083209efb8823549d6fc6a94680b1ad765aa72ccfc64ec0afea01d"
         },
         "normal": {
           "file": "death_eclipse_void/death_eclipse_void_normal.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 545958,
-          "sha256": "225b7277d88b415d6e522a7652c7646861bdad2f747612a4f92f89fed1b8189c"
+          "bytes": 686518,
+          "sha256": "e46e1d620ec7ea00999f37c89f8f3fe980c43673fd7a171b1625154776017aa4"
         }
       },
       "aux_tile": 512,
@@ -223,14 +223,14 @@
       "faction_name": "The Glasswrights",
       "code_name": "GLASSWRIGHT-SHATTER-3562",
       "station_reuse": false,
-      "source_run_id": "pt9_2a_bake1024_dec24",
-      "source_commit": "7805e07f00a6cac82c5f70e77dd71ce89bae880a",
+      "source_run_id": "death_smoke_4580_rtx5080_dec25",
+      "source_commit": "fde69e14533148050b762fa009b22a4456793b9b",
       "mode": "rtx-5080-cycles",
       "render_backend": "OPTIX",
       "device": [
         "NVIDIA GeForce RTX 5080"
       ],
-      "samples": 64,
+      "samples": 96,
       "frames": 16,
       "grid": 4,
       "tile": 1024,
@@ -245,39 +245,39 @@
       "nonempty_frames": 16,
       "peak_frame": 15,
       "hero_frame": 5,
-      "hero_score": 0.1098,
+      "hero_score": 0.1093,
       "peak_bbox_fill": 0.6963,
-      "peak_area_fill": 0.1718,
+      "peak_area_fill": 0.1732,
       "border_max_alpha": 0,
-      "max_luma_p95": 233.55,
+      "max_luma_p95": 234.34,
       "files": {
         "color": {
           "file": "death_glasswright_shatter/death_glasswright_shatter_color.png",
           "width": 4096,
           "height": 4096,
-          "bytes": 12421662,
-          "sha256": "cc738cdf06ff82f472bb2efdef5e74e96ad5ea4cbabe0b7343165ccd41b0a732"
+          "bytes": 12820507,
+          "sha256": "c594844300ed2eb1cb3611dedb2869bc10a1d5ea2a07568774309bbe469a9e2a"
         },
         "flow": {
           "file": "death_glasswright_shatter/death_glasswright_shatter_flow.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 1956803,
-          "sha256": "40e4414771d81a18338cf2b57fa352f2446788c86f38494c29d1f2e78de3b9e7"
+          "bytes": 2358511,
+          "sha256": "0dfb675cad3c44fb2852d9822ca1fed43d6e4180ca46f1675601fcca187f6266"
         },
         "thickness": {
           "file": "death_glasswright_shatter/death_glasswright_shatter_thickness.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 2646652,
-          "sha256": "21de6014f17713f09129787008235a54f4ecb9f287bcc6e3b15ddf3a036c59be"
+          "bytes": 2896236,
+          "sha256": "a67ab04288a6a3465f50ffd0a56396e0ee7d2ba063aeb805e09c1511974a7143"
         },
         "normal": {
           "file": "death_glasswright_shatter/death_glasswright_shatter_normal.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 854451,
-          "sha256": "e1ed694741a719c98ea9e420dbbc429daf5fa2a031eaa5f80024e110f1026f32"
+          "bytes": 1052124,
+          "sha256": "be1f5afd5f3c7ace5c513cd820ff3791b1158209848903b9e0d4e505fdb1cadb"
         }
       },
       "aux_tile": 512,
@@ -288,14 +288,14 @@
       "faction_name": "The Chorus",
       "code_name": "CHORUS-RUPTURE-3562",
       "station_reuse": false,
-      "source_run_id": "pt9_2a_bake1024_dec24",
-      "source_commit": "7805e07f00a6cac82c5f70e77dd71ce89bae880a",
+      "source_run_id": "death_smoke_4580_rtx5080_dec25",
+      "source_commit": "fde69e14533148050b762fa009b22a4456793b9b",
       "mode": "rtx-5080-cycles",
       "render_backend": "OPTIX",
       "device": [
         "NVIDIA GeForce RTX 5080"
       ],
-      "samples": 64,
+      "samples": 96,
       "frames": 16,
       "grid": 4,
       "tile": 1024,
@@ -310,39 +310,39 @@
       "nonempty_frames": 16,
       "peak_frame": 4,
       "hero_frame": 5,
-      "hero_score": 0.117,
-      "peak_bbox_fill": 0.7393,
-      "peak_area_fill": 0.3588,
+      "hero_score": 0.1172,
+      "peak_bbox_fill": 0.7373,
+      "peak_area_fill": 0.3602,
       "border_max_alpha": 0,
-      "max_luma_p95": 211.21,
+      "max_luma_p95": 210.42,
       "files": {
         "color": {
           "file": "death_chorus_rupture/death_chorus_rupture_color.png",
           "width": 4096,
           "height": 4096,
-          "bytes": 17041183,
-          "sha256": "3bf95458c19d9dc920555c4855f0affca30d38762fe60dfcc47ebcf004caaf23"
+          "bytes": 17226695,
+          "sha256": "abbc714c835530b14545002bc859ebef039cfc839bec4fa67dec970dcfac4340"
         },
         "flow": {
           "file": "death_chorus_rupture/death_chorus_rupture_flow.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 2883294,
-          "sha256": "94704d8d8d1e74d231d2e3e8476b94c209a6d68fe70a0380068bf6d575fd6d3d"
+          "bytes": 3453731,
+          "sha256": "09c3d178a2d11dba766e34e1b611b7d0fa2c9bcc9c4a6752a7df520cbcafe3c3"
         },
         "thickness": {
           "file": "death_chorus_rupture/death_chorus_rupture_thickness.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 3738966,
-          "sha256": "a82c64acfb6ec80b3957522b9e3ce3be1c108d4157379ee11d4229317d5b2e29"
+          "bytes": 3960163,
+          "sha256": "1ded82fda57c4c4065e9cb0b8666f827a40f3827f45e0759ff987f025ad687ae"
         },
         "normal": {
           "file": "death_chorus_rupture/death_chorus_rupture_normal.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 1078551,
-          "sha256": "be8f53c4a10fc4c7f8b5bfdeed035d6bc629a8b3d80da10ac88b49954cf2fdc4"
+          "bytes": 1340290,
+          "sha256": "e10f9085538e335e23c4afe8db0a7c64c8083835d46e43b91863d577fb6e5e2e"
         }
       },
       "aux_tile": 512,
@@ -353,14 +353,14 @@
       "faction_name": "The Chorus",
       "code_name": "CHORUS-ICHOR-3562",
       "station_reuse": false,
-      "source_run_id": "pt9_2a_bake1024_dec24",
-      "source_commit": "7805e07f00a6cac82c5f70e77dd71ce89bae880a",
+      "source_run_id": "death_smoke_4580_rtx5080_dec25",
+      "source_commit": "fde69e14533148050b762fa009b22a4456793b9b",
       "mode": "rtx-5080-cycles",
       "render_backend": "OPTIX",
       "device": [
         "NVIDIA GeForce RTX 5080"
       ],
-      "samples": 64,
+      "samples": 96,
       "frames": 16,
       "grid": 4,
       "tile": 1024,
@@ -375,39 +375,39 @@
       "nonempty_frames": 16,
       "peak_frame": 11,
       "hero_frame": 5,
-      "hero_score": 0.1129,
+      "hero_score": 0.1127,
       "peak_bbox_fill": 0.792,
-      "peak_area_fill": 0.2536,
+      "peak_area_fill": 0.2548,
       "border_max_alpha": 0,
-      "max_luma_p95": 229.43,
+      "max_luma_p95": 224.1,
       "files": {
         "color": {
           "file": "death_chorus_ichor/death_chorus_ichor_color.png",
           "width": 4096,
           "height": 4096,
-          "bytes": 14611137,
-          "sha256": "810e282d3a81a4587796e257bbab79056e8ea22473106a451f4137b10d0be2d6"
+          "bytes": 14852643,
+          "sha256": "e61725da90882dee25485509e5e27dadbe2b68fc12ca74cc40869c28c048e7f9"
         },
         "flow": {
           "file": "death_chorus_ichor/death_chorus_ichor_flow.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 2782818,
-          "sha256": "5f888902b4a2b1a0ce7f0b13f7342de568f2969aaca80399b037c14ac5d28ece"
+          "bytes": 3317112,
+          "sha256": "a5acea682ba990162c54b1356864155461321da265d7b38153624fb3d2c38a26"
         },
         "thickness": {
           "file": "death_chorus_ichor/death_chorus_ichor_thickness.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 3293060,
-          "sha256": "d685b3f59bd3eb6401af537295431a626311fa6504f89c78aa1ef184a7ca7252"
+          "bytes": 3595676,
+          "sha256": "1fb1e7bdfc4f2f91087218abe2cf2d717156e61dfa5ad62a1df3df3bcc26a75c"
         },
         "normal": {
           "file": "death_chorus_ichor/death_chorus_ichor_normal.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 1150269,
-          "sha256": "a4a88ec2e06f3c7dcf623bc281beec01bc7a13ae405e36827440421fcc9d7977"
+          "bytes": 1412580,
+          "sha256": "607e0e9ed75f278f15516f68109140ee3d76cef5cde9d99031563f2bfd7ef6f4"
         }
       },
       "aux_tile": 512,
@@ -418,14 +418,14 @@
       "faction_name": "Meridian Directorate",
       "code_name": "MERIDIAN-ARC-BLAST-3562",
       "station_reuse": false,
-      "source_run_id": "pt9_2a_bake1024_dec24",
-      "source_commit": "7805e07f00a6cac82c5f70e77dd71ce89bae880a",
+      "source_run_id": "death_smoke_4580_rtx5080_dec25",
+      "source_commit": "fde69e14533148050b762fa009b22a4456793b9b",
       "mode": "rtx-5080-cycles",
       "render_backend": "OPTIX",
       "device": [
         "NVIDIA GeForce RTX 5080"
       ],
-      "samples": 64,
+      "samples": 96,
       "frames": 16,
       "grid": 4,
       "tile": 1024,
@@ -437,34 +437,34 @@
         "thickness"
       ],
       "nonempty_frames": 16,
-      "peak_frame": 11,
-      "hero_frame": 5,
-      "hero_score": 0.1616,
-      "peak_bbox_fill": 0.7256,
-      "peak_area_fill": 0.1903,
+      "peak_frame": 10,
+      "hero_frame": 4,
+      "hero_score": 0.0927,
+      "peak_bbox_fill": 0.7598,
+      "peak_area_fill": 0.0761,
       "border_max_alpha": 0,
-      "max_luma_p95": 249.51,
+      "max_luma_p95": 255.0,
       "files": {
         "color": {
           "file": "death_meridian_arc_blast/death_meridian_arc_blast_color.png",
           "width": 4096,
           "height": 4096,
-          "bytes": 10995839,
-          "sha256": "20a64b3a2f0f37730c309e8b6208827eab13f71cc8f37abef467fbf00612fe17"
+          "bytes": 9914535,
+          "sha256": "90cf3d86db74dbf741358e5faa6c3dcdd25f6f6c7f0429831f02b4fa0fcdf239"
         },
         "flow": {
           "file": "death_meridian_arc_blast/death_meridian_arc_blast_flow.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 2084496,
-          "sha256": "653f8e032ca42efec7f2e3a890a22a62a5f7a22a937139868b201743fa723371"
+          "bytes": 3318473,
+          "sha256": "ad8ffb91303b08e5f0bb292f768c9c5d80b79f771afeec3142b4b1a69d7b316f"
         },
         "thickness": {
           "file": "death_meridian_arc_blast/death_meridian_arc_blast_thickness.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 2321978,
-          "sha256": "23ab52cf894a13f761817163aeaa5414089456c87623ede5ac18628680e1b386"
+          "bytes": 2810391,
+          "sha256": "3a240d535ba320438ec2b2d3a0e03a0a1b64df9473322390bda7f3f7c948b4a4"
         }
       },
       "aux_tile": 512,

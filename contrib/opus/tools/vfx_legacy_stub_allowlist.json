@@ -67,34 +67,6 @@
       "reason": "low coverage mean=1.25% peak_tile=2.42% (alpha) < 5.0% min"
     },
     {
-      "id": "godot/fx/atlases/death/chorus/bake_manifest.json",
-      "kind": "manifest",
-      "issue": 3562,
-      "sha256": "026e87bc548b751b517854d3e20a6f5ce211a08c992d9e43d7419ae3f46109ff",
-      "reason": "status=\"placeholder\" forbidden; tile=64 < 128 min"
-    },
-    {
-      "id": "godot/fx/atlases/death/chorus/ichor_jet_color.png",
-      "kind": "png",
-      "issue": 3562,
-      "sha256": "5d7cfb57945233beabce73d9f3bc6305f7c290cfb56677b59637b3921b60f2da",
-      "reason": "tiny sheet 256x256 (64px tiles on 4x4 < 128px min); low coverage mean=4.37% peak_tile=5.71% (alpha) < 5.0% min"
-    },
-    {
-      "id": "godot/fx/atlases/death/chorus/tissue_tear_color.png",
-      "kind": "png",
-      "issue": 3562,
-      "sha256": "549a49bffa505ff8b3a0eb92c45a7c7f9734f45951fb983e301b57a158646b3f",
-      "reason": "tiny sheet 256x256 (64px tiles on 4x4 < 128px min)"
-    },
-    {
-      "id": "godot/fx/atlases/death/chorus/wound_lip_color.png",
-      "kind": "png",
-      "issue": 3562,
-      "sha256": "08c0d9dec59ab265adb101d58625f840a39340e8879840a54306e0eb4d10985b",
-      "reason": "tiny sheet 256x256 (64px tiles on 4x4 < 128px min)"
-    },
-    {
       "id": "godot/fx/atlases/death/cruiser/cool_color.png",
       "kind": "png",
       "issue": 3562,
