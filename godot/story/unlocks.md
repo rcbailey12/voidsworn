@@ -20,7 +20,7 @@ Names follow lore round 8 (R59, `contrib/opus/compute/rename_map_final.md` secti
 | Hullbreakers | **Trophy breaker** (`c_marauder_g`) | Hullbreaker wrecker | A second prow torpedo instead of flak, and one hex slower. | Plated with trophies from the hunt for Rook, and far too many rockets. |
 | Chorus | **Star-gorged blade brood** (`b_razor_e`) | Chorus bladeback | Its acid thorns become a second spine volley on a turret; regrows more, one hex slower. | Fed on the warm keys: heavier, hotter, slower. |
 | Glasswrights | **Ringing aperture** (`i_carrier_a`) | Glasswright aperture | A third wing, paid for with lighter shields and one hex of speed. | Built from Ringing Field glass on the voyage home with the last lens. |
-| Eclipse | **Archive guard frame** (`d_jackal_h`) | Eclipse flare | Keeps the forward null lance and adds a null spire turret that shoots down squadrons on every side, paid for with 15 less hull (85). | The array's guard frames, standing watch on every side. |
+| Eclipse | **Archive guard frame** (`d_jackal_h`) | Eclipse flare | Keeps the forward null spear and adds a null spire turret that shoots down squadrons on every side, paid for with 15 less hull (85). | The array's guard frames, standing watch on every side. |
 
 ## For stream B (rules side)
 

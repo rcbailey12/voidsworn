@@ -1,5 +1,5 @@
 {
-  "sha256": "aabbd01849cdfc17eb2dba5a9ad5efdd913e0689a85a8474832f4749dd95e2d7",
+  "sha256": "66effbdfdeea3dfb5162ceb7f3e416c4f49e5f50f5777654f782783a5a864db9",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS","MAP_ARCHETYPES"],
   "tables": {
     "CMD_RIDERS": {
@@ -48,7 +48,7 @@
       "pulsar": {"n":"Prism lance","k":"lance","shots":2,"dmg":12,"r":6,"opt":5,"acc":80,"fall":6,"pierce":"#d:3fe3333333333333","crit":10},
       "startorp": {"n":"Star torpedo","k":"torp","shots":1,"dmg":38,"r":5,"opt":5,"acc":66,"fall":0,"pierce":"#d:3fd999999999999a","crit":15,"cd":2,"evMult":"#d:3ff8000000000000"},
       "gauss": {"n":"Null cannon","k":"gauss","shots":3,"dmg":6,"r":5,"opt":3,"acc":74,"fall":8,"pierce":"#d:3fe3333333333333","crit":5},
-      "nlance": {"n":"Null lance","k":"gauss","shots":3,"dmg":15,"r":6,"opt":4,"acc":74,"fall":8,"pierce":"#d:3fe3333333333333","crit":5},
+      "nlance": {"n":"Null spear","k":"gauss","shots":3,"dmg":15,"r":6,"opt":4,"acc":74,"fall":8,"pierce":"#d:3fe3333333333333","crit":5},
       "gsentry": {"n":"Null sentries","k":"flak","shots":2,"dmg":4,"r":3,"opt":3,"acc":80,"fall":10,"vsSq":3,"vsCap":"#d:3fe3333333333333"},
       "doom": {"n":"Corona arc","k":"lance","shots":1,"dmg":40,"r":5,"opt":4,"acc":78,"fall":6,"pierce":"#d:3fe3333333333333","crit":12,"cd":2},
       "shard": {"n":"Shard cannon","k":"battery","shots":3,"dmg":6,"r":4,"opt":2,"acc":80,"fall":8,"crit":6,"vsSq":"#d:3ff999999999999a"},
@@ -235,7 +235,7 @@
       "capacitor": {"n":"Screen capacitor","d":"+30% shield strength.","fx":{"shPct":"#d:3fd3333333333333"},"cost":80},
       "regen": {"n":"Shield regenerator","d":"+50% shield regeneration.","fx":{"regenPct":"#d:3fe0000000000000"},"cost":70},
       "loaders": {"n":"Battery loaders","d":"Battery weapons fire +1 shot.","fx":{"battShots":1},"cost":90},
-      "crystal": {"n":"Lance focusing crystal","d":"Lance damage +25%. Null lances gain nothing.","fx":{"lancePct":"#d:3fd0000000000000"},"cost":80},
+      "crystal": {"n":"Lance focusing crystal","d":"Lance damage +25%. Null spears gain nothing.","fx":{"lancePct":"#d:3fd0000000000000"},"cost":80},
       "magazine": {"n":"Torpedo magazine","d":"Torpedo reload time -1 turn, to a minimum of 1, and +15% torpedo damage.","fx":{"torpCd":1,"torpPct":"#d:3fc3333333333333"},"cost":85},
       "flakplus": {"n":"Flak batteries","d":"Point defense +2 shots and +1 range.","fx":{"flakPlus":1},"cost":55},
       "damcon": {"n":"Damage control crews","d":"Repair 4% hull at the start of each of your turns.","fx":{"hullRegenPct":"#d:3fa47ae147ae147b"},"cost":85},
@@ -677,7 +677,7 @@
       "c_marauder_g": {"base":"c_marauder","arc":"hullbreakers","n":"Trophy breaker","d":"A second prow torpedo instead of flak, and one hex slower.","w":[["scatter","P"],["scatter","S"],["torp","F"],["torp","F"]],"mod":{"sp":4},"cost":0},
       "b_razor_e": {"base":"b_razor","arc":"chorus","n":"Star-gorged bladeback","d":"Trades both sets of caustic filaments for a turret spine volley. Regrows 9 carapace per round (3 more than usual) and moves 1 hex slower.","w":[["bioplasma","T"],["bioplasma","F"]],"mod":{"regen":9,"sp":4},"cost":0},
       "i_carrier_a": {"base":"i_carrier","arc":"glasswrights","n":"Ringing aperture","d":"A third wing, paid for with lighter shields (22) and one hex of speed.","w":[["pulsar","F"],["turret","T"]],"mod":{"hangar":3,"sh":22,"sp":4},"cost":0},
-      "d_jackal_h": {"base":"d_jackal","arc":"eclipse","n":"Archive guard frame","d":"Keeps the forward null lance and shade torpedo and adds a null spire turret that shoots down squadrons on every side, paid for with 15 less hull (85).","w":[["nlance","F"],["torp","F"],["gsentry","T"]],"mod":{"hp":85},"cost":0}
+      "d_jackal_h": {"base":"d_jackal","arc":"eclipse","n":"Archive guard frame","d":"Keeps the forward null spear and shade torpedo and adds a null spire turret that shoots down squadrons on every side, paid for with 15 less hull (85).","w":[["nlance","F"],["torp","F"],["gsentry","T"]],"mod":{"hp":85},"cost":0}
     },
     "ARC_VARIANT": {
       "sunward": "vs_penitent_l",
