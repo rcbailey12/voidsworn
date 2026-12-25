@@ -229,7 +229,8 @@ func _status() -> void:
 	var targets := [Vector3(17, 0, 0), Vector3(-8, 0, 15)]
 	for faction: String in FACTIONS:
 		for job: String in ["fire", "acid", "tidal", "storm", "hull_regen", "shield_regen", "cue acid", "cue pyre", "cue shred",
-				"aoe e_spread", "aoe chain_boom", "aoe ram_splash", "aoe ion_pulse", "aoe arcs_warm", "thorn", "thorn shield", "late torp", "late star"]:
+				"aoe e_spread", "aoe chain_boom", "aoe ram_splash", "aoe ion_pulse", "aoe arcs_warm", "aoe pyre_nova",
+				"aoe station_fire", "thorn", "thorn shield", "late torp", "late star"]:
 			if job == "shield_regen" and faction in ["chorus", "eclipse"]:
 				continue   # these hulls carry no shield
 			var fx := _fx()
