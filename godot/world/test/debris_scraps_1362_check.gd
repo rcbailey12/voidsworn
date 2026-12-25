@@ -12,6 +12,8 @@ extends SceneTree
 #   - GPU vertex-shader PBR tumble in WRECK_SHADER with ZERO per-frame CPU set_instance_transform calls,
 #     zero first-frame snap (phase active at t = 0), AS14 wreck_tumble() rate cap, and zero node or
 #     RenderingServer/resource leaks across repeated battle build/free cycles (#3055).
+#   - Issue 4529: the board's own loose scraps (debris hexes, hulk hexes, fresh kills) are cold, tagged wrecks no lighter
+#     than a charred derelict, on copies that leave the shared kit meshes as they were.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const WORLD := preload("res://world/world.gd")
@@ -19,6 +21,7 @@ const LIVING := preload("res://world/world_living.gd")
 const BV := preload("res://world/blocker_visuals.gd")
 const BOARD := preload("res://render/board.gd")
 const BL := preload("res://world/board_look.gd")
+const DEAD := preload("res://render/dead_wreck.gd")
 
 const PNG_MAGIC := [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 const MIN_TRIS := 1200
@@ -900,6 +903,85 @@ func _check_faction_matching_and_resolver() -> void:
 	board_empty_w.free()
 
 
+# Issue 4529: what keeps one loose board scrap from matching the charred derelicts, or "" when it does.
+const CHARRED_MAX := 0.045   # the derelicts' own ceiling (DEAD.HULK_BAND), written out so the test cannot drift with it
+
+func _scrap_fault(mmi: MultiMeshInstance3D) -> String:
+	var fac := String(mmi.get_meta("wreck_faction", ""))
+	if not mmi.has_meta(DEAD.META):
+		return "%s: no dead_wreck tag" % mmi.name
+	if mmi.material_override != null or mmi.multimesh.mesh.get_surface_count() < 2:
+		return "%s: lost its own surfaces" % mmi.name
+	for si in mmi.multimesh.mesh.get_surface_count():
+		var m := mmi.multimesh.mesh.surface_get_material(si) as StandardMaterial3D
+		if m == null or not DEAD.is_dead_material(m):
+			return "%s surface %d: live paint" % [mmi.name, si]
+		var luma := DEAD.effective_luma(DEAD.texture_mean(m), m.albedo_color)
+		if luma > CHARRED_MAX + 1e-4 or luma <= 0.0:
+			return "%s surface %d: luminance %.4f" % [mmi.name, si, luma]
+		if m.metallic > DEAD.metallic_cap(fac) + 1e-5 or m.roughness < DEAD.ROUGHNESS - 1e-5 or m.roughness_texture != null \
+				or m.metallic_specular > DEAD.SPECULAR_MAX + 1e-5 or m.emission_enabled:
+			return "%s surface %d: shiny" % [mmi.name, si]
+		if not m.detail_enabled or m.detail_albedo == null:
+			return "%s surface %d: no scorch" % [mmi.name, si]
+	return ""
+
+
+func _loose_scraps(board: Node3D) -> Array:
+	return board.props.get_children().filter(func(n): return n is MultiMeshInstance3D and n.has_meta("wreck_bit"))
+
+
+func _check_charred_board_scraps() -> void:
+	_check(DEAD.HULK_BAND.y <= CHARRED_MAX + 1e-6 and DEAD.SCRAP_BAND.y <= CHARRED_MAX + 1e-6 and LIVING.SCRAP_ALBEDO_MAX <= CHARRED_MAX + 1e-6,
+		"loose scraps share the charred derelicts' %.3f ceiling (scrap band %.3f, drifting scrap %.3f)" % [CHARRED_MAX, DEAD.SCRAP_BAND.y, LIVING.SCRAP_ALBEDO_MAX])
+	var hexes := []
+	for h in _disk(Vector2i.ZERO, 3):
+		hexes.append({"q": h[0], "r": h[1]})
+	for pair in [["sunward", "hullbreakers"], ["eclipse", "meridian"], ["glasswrights", "chorus"]]:
+		var kit := {}
+		for entry in LIVING.faction_wreck_entries(pair):
+			var paint := []
+			for si in entry["mesh"].get_surface_count():
+				var m := entry["mesh"].surface_get_material(si) as StandardMaterial3D
+				paint.append([m, m.albedo_color, m.metallic, m.roughness, m.roughness_texture, m.detail_enabled, m.has_meta(DEAD.META)])
+			kit[entry["mesh"]] = paint
+		for terrain: String in ["debris", "hulk"]:
+			var rules := StubRules.new()
+			rules.v = {"hexes": hexes, "terrain": {"-2,0": terrain, "0,-2": terrain, "2,0": terrain}, "map": {}, "units": [
+				{"id": "p", "side": "player", "fac": pair[0], "q": -3, "r": 0},
+				{"id": "e", "side": "enemy", "fac": pair[1], "q": 3, "r": 0}]}
+			rules.w = {"seed": 4529, "biome": {"rock": "stone", "planet": 0}}
+			var board: Node3D = BOARD.new()
+			board.props_world = false   # the board draws its own debris hexes
+			root.add_child(board)
+			board.build(rules)
+			var scraps := _loose_scraps(board)
+			var pieces := 0
+			for mmi: MultiMeshInstance3D in scraps:
+				pieces += mmi.multimesh.instance_count
+			var faults := scraps.map(_scrap_fault).filter(func(why): return why != "")
+			_check(pieces == (15 if terrain == "debris" else 6) and faults.is_empty(),
+				"%s hexes, %s: %d loose scraps in %d batches are charred wrecks %s" % [terrain, " and ".join(pair), pieces, scraps.size(), "; ".join(faults)])
+			if terrain == "debris":
+				for fac: String in pair:
+					board.add_wreck("kill_" + fac, 0, 1 if fac == pair[0] else 2, false, fac)
+				var after := _loose_scraps(board)
+				var late := after.map(_scrap_fault).filter(func(why): return why != "")
+				# batches that differ only in shadow wear one cooled copy
+				var copies := {}
+				for mmi: MultiMeshInstance3D in after:
+					copies[mmi.multimesh.mesh] = true
+				_check(late.is_empty() and copies.size() <= kit.size(),
+					"fresh kills, %s: scraps are charred and share %d cooled meshes for %d kit pieces %s" % [" and ".join(pair), copies.size(), kit.size(), "; ".join(late)])
+			board.free()
+		var touched := 0
+		for mesh: Mesh in kit:
+			for si in mesh.get_surface_count():
+				var m := mesh.surface_get_material(si) as StandardMaterial3D
+				touched += int([m, m.albedo_color, m.metallic, m.roughness, m.roughness_texture, m.detail_enabled, m.has_meta(DEAD.META)] != kit[mesh][si])
+		_check(kit.size() == 6 and touched == 0, "cooling leaves the shared %s kit as it was (%d surfaces changed)" % [" and ".join(pair), touched])
+
+
 func _check_zero_cpu_tumble_and_leaks() -> void:
 	# 1. Verify zero per-frame CPU set_instance_transform tumble loop in world_living.gd
 	var liv_src := FileAccess.get_file_as_string("res://world/world_living.gd")
@@ -973,6 +1055,7 @@ func _run() -> void:
 	_check_hull_chunks()
 	_check_missing_hulks()
 	await _check_faction_matching_and_resolver()
+	_check_charred_board_scraps()
 	await _check_zero_cpu_tumble_and_leaks()
 	OS.remove_logger(_err_log)
 	_check(_err_log.count == 0, "zero script or shader errors (%d: %s)" % [_err_log.count, "; ".join(_err_log.lines)])
