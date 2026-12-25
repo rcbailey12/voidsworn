@@ -569,6 +569,36 @@ def check_h10_inlays(ship):
     print(f'PASS R540: H10 deck and shoulders, {len(samples)} samples, clearance {low:.6f} to {high:.6f}')
 
 
+def check_sunward_weathering():
+    """Issue 4574: every Sunward hull wears Ryan's Option C finish, and the approved Vigil keeps its own."""
+    from voidsworn import stack
+
+    calm_grime = dict(siron=.14, siron_gun=.15)
+    calm_zones = {name: dict(zone, grime=calm_grime.get(name, zone['grime'])) for name, zone in stack.ZONES.items()}
+    for code, tint in (('V17_37', .06), ('V1b_r_23', .06), ('V14_23', .06), ('V15_37', .06), ('V18_51', .06),
+                       ('voidsworn_SB4', .12), ('voidsworn_SF3', .11)):
+        ship = stack.for_ship(code)
+        assert ship.LAYERS['colour_grain'] == tint, code
+        assert ship.LAYERS['coat_roughness'] == .05, code
+        assert ship.ZONES == calm_zones, f'{code}: only the siron and siron_gun grime may change'
+        if code == 'voidsworn_SF3':
+            assert ship.panel_nodes is stack.panel_nodes, code
+        else:
+            assert ship.panel_nodes.func is stack.vigil_panel_nodes, code
+            assert ship.panel_nodes.keywords == dict(span=.08), code
+
+    vigil = stack.for_ship('V16_37')
+    assert vigil.LAYERS == dict(stack.LAYERS, grain=.80, grain_scale=320., rivets=0, scuff=.24, scuffs_on_edges=True,
+                                parts_patchwork=1.0, colour_grain=0., colour_grain_scale=75.)
+    assert vigil.LAYERS['coat_roughness'] == stack.LAYERS['coat_roughness'] == .18
+    assert vigil.ZONES is stack.ZONES
+    assert vigil.ZONES['siron']['grime'] == .55 and vigil.ZONES['siron_gun']['grime'] == .60
+    assert vigil.panel_nodes.func is stack.vigil_panel_nodes
+    assert vigil.panel_nodes.keywords == dict(span=.08, seat=.58, lip_gain=.12)
+    assert stack.vigil_panel_nodes.__defaults__ == (None, None, .28, .86, .22)
+    print('PASS issue 4574: seven Sunward hulls wear the calm finish and V16_37 keeps its approved one')
+
+
 def check_materials():
     import bpy
     from unittest.mock import patch
@@ -625,6 +655,7 @@ def check_materials():
 
 
 if __name__ == '__main__':
+    check_sunward_weathering()
     check()
     check_sunward_pilot_tiling()
     check_h10_inlays(check_pilot_layouts())
