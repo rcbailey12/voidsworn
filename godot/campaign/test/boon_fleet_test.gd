@@ -79,7 +79,14 @@ func _card_labels(ui, index: int) -> Array[Label]:
 	return _labels(card).filter(func(label: Label): return label.is_visible_in_tree())
 
 
-# What each card says: its short line, then who it helps. A card whose hover lacks the whole rule says nothing here.
+# The words on a card's pills, one string each (issue 4595).
+func _pills(card: Control) -> Array:
+	var rail := card.find_child("RewardRail", true, false)
+	return [] if rail == null else rail.get_children().map(func(p): return " ".join(_labels(p).filter(func(l): return l.is_visible_in_tree() and l.text != "").map(func(l): return l.text)))
+
+
+# What each card says: its short line when it has one, then who it helps. A card that lacks its line, its pills or the whole
+# rule on its hover says nothing here.
 func _details(ui, c) -> Array[String]:
 	var result: Array[String] = []
 	var offer: Array = c.modal_d["data"]["offer"]
@@ -89,13 +96,19 @@ func _details(ui, c) -> Array[String]:
 		var effect := ""
 		var fits := PackedStringArray()
 		for label in _card_labels(ui, i):
-			if label.text == face["short"]:
+			if label.text != "" and label.text == face["short"]:
 				effect = label.text
 			elif label.get_meta("text_role", "") == "fleet fit":
 				fits.append(label.text)
-		if not effect.is_empty() and _card(ui, i).tooltip_text.replace("\n", " ") == c.BOON_D[entry.id][int(entry.r)]:
-			result.append(effect if fits.is_empty() else effect + "\n" + "\n".join(fits))
+		if effect == face["short"] and _pills(_card(ui, i)) == face["pills"].map(func(p): return p["text"]) \
+			and _card(ui, i).tooltip_text.replace("\n", " ") == c.BOON_D[entry.id][int(entry.r)]:
+			result.append(_says(effect, "\n".join(fits)))
 	return result
+
+
+# A card's line and its fleet line, one under the other. Either may be blank.
+func _says(line: String, fits: String) -> String:
+	return "\n".join([line, fits].filter(func(part): return part != ""))
 
 
 func _set_fleet(c, rows: Array) -> void:
@@ -207,14 +220,14 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 			var first: String = short.call(entry[2], entry[3])
 			var fitted := 0
 			for label in _card_labels(ui, 0):
-				if label.text != first and label.text != entry[4]: continue
+				if label.text == "" or (label.text != first and label.text != entry[4]): continue
 				var role := "short" if label.text == first else "fleet fit"
 				var font_size := label.get_theme_font_size("font_size")
 				if label.get_meta("text_role", "") == role and font_size >= 17 * s.y / 1080 \
 					and label.get_visible_line_count() == label.get_line_count() \
 					and Kit.text_issue(label.text, "Modals", role, label.get_theme_font("font"), font_size, label.size.x).is_empty():
 					fitted += 1
-			_ok(detail == [first + "\n" + entry[4], short.call("a_aim", 0), short.call("s_ion", 1)] and fitted == 2
+			_ok(detail == [_says(first, entry[4]), short.call("a_aim", 0), short.call("s_ion", 1)] and fitted == (1 if first == "" else 2)
 				and JSON.stringify(c._enc(c.RUN)) == before,
 				"%s at %dp: relevance fits the real card; fleet-wide cards have no new line" % [code, s.y])
 			if not shots.is_empty():

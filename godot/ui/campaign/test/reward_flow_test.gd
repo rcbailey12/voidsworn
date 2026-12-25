@@ -150,10 +150,15 @@ func captain_loss_check() -> void:
 	await reload()
 	check(words().contains(losses) and words().contains(escape_line), "C19: a legacy reward still shows the escape after the captain takes a new hull")
 
-# Issue 4545: a perk's card says its short line, and its hover the whole rule.
+# Issues 4545 and 4595: a perk's card says its figures and its short line, if it has one, and its hover the whole rule.
 func perk_said(uid: String, perk: String, rule: String) -> bool:
 	var card := control("takePerk", uid + ":" + perk)
-	return card != null and card.find_child("RewardEffect", true, false).text == RewardFace.of(C, "perk", perk)["short"] and card.tooltip_text.replace("\n", " ") == rule
+	if card == null: return false
+	var face := RewardFace.of(C, "perk", perk)
+	var line: Label = card.find_child("RewardEffect", true, false)
+	var pills := card.find_children("*", "PanelContainer", true, false).filter(func(p): return p.has_meta("t3_e3_pill"))
+	return ("" if line == null else line.text) == face["short"] and card.tooltip_text.replace("\n", " ") == rule \
+		and pills.map(func(p): return " ".join(p.find_children("*", "Label", true, false).map(func(l): return l.text))) == face["pills"].map(func(p): return p["text"])
 
 func promotion_words_check() -> void:
 	fixture()

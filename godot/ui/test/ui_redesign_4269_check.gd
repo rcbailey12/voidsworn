@@ -35,6 +35,7 @@ const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
@@ -238,6 +239,12 @@ func _on_button(n: Node) -> bool:
 	return n != null
 
 
+# The drawn panels in a dialog that are no order's key cap, no pill of the kit's and not the gate flagship's picture.
+func _boxed(box: Control) -> Array:
+	return box.find_children("*", "PanelContainer", true, false).filter(func(p):
+		return p.is_visible_in_tree() and not p.get_theme_stylebox("panel") is StyleBoxEmpty and not _on_button(p) and not p.has_meta("t3_e3_pill") and p.name != "GateFlagship")
+
+
 # ---------------------------------------------------------------- 1: the sector briefing
 
 func _check_briefing(tag: String) -> void:
@@ -277,9 +284,17 @@ func _check_briefing(tag: String) -> void:
 		check(bar.max_value <= bar.page + 1.0, at + ": the briefing reads without scrolling")
 		# A drawn panel inside the frame, other than the key cap on an order (hover-only details are hidden until asked for)
 		# and the gate flagship's picture (issue 4299).
-		var boxed := box.find_children("*", "PanelContainer", true, false).filter(func(p):
-			return p.is_visible_in_tree() and not p.get_theme_stylebox("panel") is StyleBoxEmpty and not _on_button(p) and p.name != "GateFlagship")
+		# The kit's framed pills are the briefing's facts (RULEBOOK 9.20), so they are not boxes, but none may hold another.
+		var boxed := _boxed(box)
 		check(boxed.is_empty(), "%s: one frame, no box in a box (%s)" % [at, str(boxed.map(func(p): return str(box.get_path_to(p))))])
+		var pills := _with_meta(box, "t3_e3_pill").filter(func(p): return p.is_visible_in_tree())
+		check(pills.size() >= 6 and pills.all(func(p): return _with_meta(p, "t3_e3_pill").is_empty()), "%s: the facts stand in %d pills, and none holds a pill" % [at, pills.size()])
+		for host: Control in [intel[0], pills[0]]:   # the rule can still fail: a framed box among the rows, and one inside a pill
+			var planted := PanelContainer.new()
+			T3.recess(planted, ui.k)
+			host.add_child(planted)
+			check(_boxed(box) == [planted], "%s: a box planted in %s is caught" % [at, host.name])
+			planted.free()
 		var go := _with_meta(box, "go_text")
 		check(go.size() == 1 and go[0].get_meta("go_text", "") == "Plot a Course" and go[0].is_visible_in_tree(), at + ": one go order, Plot a Course")
 		if lore.size() == 1 and toggle.size() == 1:
@@ -437,9 +452,11 @@ func _check_refits(tag: String) -> void:
 		var orders := _with_meta(_dialog(), "go_text").filter(func(b): return b.is_visible_in_tree())
 		check(orders.size() == 2 and pick.fit in orders and pick.keep in orders, "%s: one Fit and Keep pair (%d orders)" % [at, orders.size()])
 		var effects: Array = cards.map(func(b):
-			var l: Control = b.find_child("RewardEffect", true, false)
-			return _plain(l) if l is RichTextLabel else l.text)
+			var l: Control = b.find_child("RewardEffect", true, false)   # a card whose pills say it all has no line
+			return "" if l == null else (_plain(l) if l is RichTextLabel else l.text))
 		check(effects == opts.map(func(m): return RewardFace.of(C, "refit", m)["short"]), "%s: each card says its short line (%s)" % [at, str(effects)])
+		check(cards.map(func(b): return _with_meta(b, "t3_e3_pill").map(func(p): return " ".join(p.find_children("*", "Label", true, false).map(func(l): return l.text))))
+			== opts.map(func(m): return RewardFace.of(C, "refit", m)["pills"].map(func(p): return p["text"])), at + ": each card's pills hold its figures")
 		check(cards.map(func(b): return b.tooltip_text.replace("\n", " ")) == opts.map(func(m): return str(C.MODULES[m]["d"])), at + ": each card's hover holds its whole effect")
 		for m: String in opts:
 			pick.pick_refit(opts.find(m))

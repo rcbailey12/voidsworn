@@ -2,11 +2,13 @@ extends RefCounted
 ## Sector Briefing: the "intro" and "sector" dialog body (issue 3649, moved out of campaign_ui.gd by issue 4259).
 ## Issue 4269 (Ryan's pick U3A, Playtest 7 note 001 "2 lore paragraphs bury mission intel"): orders first, inside the
 ## dialog's one Tier 3 frame. Issues 4439 (Playtest 9 note 011) and 4526 read them in two tiers, each row led by its mark:
-## the objective, the gate fleet and this sector's own Hunter large, then under a rule one short line each for what the jump
-## gave you, the sector's condition, the route's main hazard and the Hunter who comes back later. The solid diamond and the
-## red are the Hunter's alone. Then your admiral on this enemy. Full rules are on the hover (or focus); the lore and the route teaching wait in the Enemy dossier, which takes the orders' place inside the same frame (issue 4299): the dialog keeps its size, so
-## its top edge and the button under the cursor never move. The sector detail vars stay on the host, which adds the
-## finishing action.
+## the objective, the gate fleet and this sector's own Hunter large, then under a rule what the jump gave you, the sector's
+## condition, the route's main hazard and the Hunter who comes back later. Issue 4595 (Ryan's pick 2A): a row says its facts
+## in the kit's framed pills, one to three of them, and a row with no fact to say is not drawn. The solid diamond and the red
+## are the Hunter's alone. Then your admiral on this enemy. A row's full rule is on its hover (or focus). The lore and the
+## route teaching wait in the Enemy dossier, which takes the orders' place inside the same frame (issue 4299): the dialog
+## keeps its size, so its top edge and the button under the cursor never move. The sector detail vars stay on the host,
+## which adds the finishing action.
 
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
@@ -21,30 +23,66 @@ const YardPortrait = preload("res://ui/campaign/shipyard_portrait.gd")
 const SYTheme = preload("res://ui/theme/shipyard_theme.gd")
 const RewardCard = preload("res://ui/campaign/reward_card.gd")
 
-const WIDTH := 680.0   # design px: the dialog's reading column
+const WIDTH := 744.0   # design px: the dialog's reading column, wide enough for three pills beside a label
 const SECTORS := 3
 const JUMPS := 7   # columns on a sector map (campaign.gd genSector), the "of 7" its header counts
-# A route leg's battlefield (campaign.gd regionMap): its plain name, the terrain whose rule it brings (TERRAIN_INFO), that
-# rule in one line, and the region emblem that draws it ("" for the warning sign).
+# Every pill below is [mark, words, tone]. A tone is one of the kit's PILL_TONES, or "threat" for the Hunter's own red.
+# A route leg's battlefield (campaign.gd regionMap): its row label, the hover's words for it, the terrain it brings
+# (TERRAIN_INFO), its pills, its rule and the region emblem that draws it ("" for the warning sign).
+# The two kinds of wreck are told apart here. One the map starts with is solid (map_gen.gd _hole, TERRAIN_INFO hole_fx), and
+# so is a mass of asteroids. One left by a cruiser or bigger that died in battle can be crossed (TERRAIN_INFO fx), and so can
+# a loose asteroid. ui/test/ui_wave1_bible_check.gd plays all four.
 const HAZARDS := {
-	"storm": ["Ion storms", "storm", "Ion storms: lose 10 shield a turn and 10 aim.", "nebula"],
-	"belt": ["Asteroid belts", "rock", "Asteroids block fire. Crossing costs 1 extra move.", "frontier"],
-	"graveyard": ["Wreck fields", "hulk", "Wrecks block fire. Crossing costs 1 extra move.", "boneyard"],
-	"station": ["Stations", "station", "Stations block movement and fire.", ""],
-	"planet": ["Planets", "planet", "Planets block movement and fire.", "world"],
+	"storm": {"label": "Ion storms", "on": "Ion storms", "terrain": "storm", "emblem": "nebula",
+		"pills": [["storm_eye", "-10 shield a turn", &"bad"], ["focus", "-10 aim inside", &"bad"]],
+		"rule": "A ship inside loses 10 shield each turn and aims 10 points worse."},
+	"belt": {"label": "Asteroids", "on": "Asteroid belts", "terrain": "rock", "emblem": "frontier",
+		"pills": [["no_fire", "Blocks fire", &"neutral"], ["move", "+1 movement to cross", &"bad"]],
+		"rule": "Loose asteroids block fire. Crossing one costs 1 extra movement, and no ship can stop on it. Solid asteroid masses block movement too."},
+	"graveyard": {"label": "Wreck fields", "on": "Wreck fields", "terrain": "hulk", "emblem": "boneyard",
+		"pills": [["no_fire", "Blocks fire", &"neutral"], ["no_move", "Blocks movement", &"neutral"]],
+		"rule": "Map wrecks block fire and movement. Only ships destroyed in battle leave wrecks you can cross."},
+	"station": {"label": "Stations", "on": "Stations", "terrain": "station", "emblem": "",
+		"pills": [["no_fire", "Blocks fire", &"neutral"], ["no_move", "Blocks movement", &"neutral"]],
+		"rule": "A station blocks fire and movement."},
+	"planet": {"label": "Planets", "on": "Planets", "terrain": "planet", "emblem": "world",
+		"pills": [["no_fire", "Blocks fire", &"neutral"], ["no_move", "Blocks movement", &"neutral"]],
+		"rule": "A planet blocks fire and movement."},
 }
-# The gate fleet in 10 words or fewer a line: how it fights, that rule's mark, and its flagship's one Command. A flagship
-# always fires the second step of CMD_POW, so CMD_TEXT (the first step) would understate it. campaign_ui_pt9_check.gd holds
-# every figure to the rules.
+# A fold drive crosses rocks for nothing (MOVE_RULES over 0), so a fleet that has one reads its own belt.
+const FOLD_BELT := {"pills": [["no_fire", "Blocks fire", &"neutral"], ["move", "Free to cross", &"good"]],
+	"rule": "Loose asteroids block fire. Your fold drives cross them at no extra cost, but no ship can stop on one. Solid asteroid masses block movement too."}
+# The gate fleet: how it fights in two or three pills, that rule in full, and its flagship's one Command. A flagship always
+# fires the second step of CMD_POW, so CMD_TEXT (the first step) would understate it. campaign_ui_pt9_check.gd holds every
+# figure to the rules.
 const GATE_SAYS := {
-	"sunward": ["Flank guns hit 45% harder after moving 2 hexes.", "battery", "Once: its whole fleet hits 45% harder for a round."],
-	"hullbreakers": ["Heavy rams and rocket salvos. No lances.", "ram", "Once: +3 movement, +1 turn, and your aim drops 20."],
-	"glasswrights": ["Unstruck ships refill shields. They cannot Brace.", "shield", "Once: shields refill, hull damage halves for a round."],
-	"eclipse": ["A lost ship reassembles next round. No shields.", "restart", "Once: every ship repairs 35% of its hull."],
-	"chorus": ["Ships regrow every round. No shields.", "bio", "Once: every ship repairs 35% of its hull."],
-	"meridian": ["Ships near the command ship focus fire. Kill it first.", "command", "Once: the whole fleet fires a free volley, 25% stronger."],
+	"sunward": {"pills": [["flank", "+45% flank damage", &"bad"], ["move", "After 2 hexes", &"neutral"]],
+		"rule": "Line of battle. Flank guns deal 45% more damage after moving 2 or more hexes.",
+		"command": "Once: its whole fleet hits 45% harder for a round."},
+	"hullbreakers": {"pills": [["ram", "Heavy rams", &"bad"], ["torpedo", "Rocket salvos", &"bad"], ["lance", "No lances", &"good"]],
+		"rule": "Close in. Rams hit harder and take less recoil. Point defense can shoot rockets down.",
+		"command": "Once: +3 movement, +1 turn, and your aim drops 20."},
+	"glasswrights": {"pills": [["shield", "Shields refill if unhit", &"bad"], ["brace", "Cannot Brace", &"good"]],
+		"rule": "Prism charge. Shields refill at the start of a turn if the ship was not hit since its last one.",
+		"command": "Once: shields refill, hull damage halves for a round."},
+	"eclipse": {"pills": [["restart", "Lost ships return", &"bad"], ["shield_break", "No shields", &"good"]],
+		"rule": "Archive restore. A fallen ship returns next round at 35% hull. The flagship never does.",
+		"command": "Once: every ship repairs 35% of its hull."},
+	"chorus": {"pills": [["repair", "Hull regrows each round", &"bad"], ["shield_break", "No shields", &"good"]],
+		"rule": "Thermal harvest. Ships regrow each round, and more after a kill.",
+		"command": "Once: every ship repairs 35% of its hull."},
+	"meridian": {"pills": [["formation", "Focus fire in formation", &"bad"], ["mark", "Kill the command ship", &"good"]],
+		"rule": "Synchronized fire. Ships within 3 hexes of the command ship hit harder on a shared target.",
+		"command": "Once: the whole fleet fires a free volley, 25% stronger."},
 }
-const CONDITION_MARKS := {"Scarcity": "salvage", "Ion season": "surge", "Dark sector": "cloak", "Wreck belt": "hull", "War zone": "battery"}
+# What a returning Hunter learned (HUNTER_ADAPT and each faction's own), as a pill. Its name and reason are on the hover.
+const LESSONS := {
+	"shields": ["shield_mark", "+20% shields"], "pd": ["flak", "More point defense"], "armor": ["stat_armor", "+10% armor"],
+	"evasion": ["stat_evasion", "+8 evasion"], "aim": ["focus", "+8 aim"], "riches": ["fleet_slot", "+1 ship"],
+	"legion": ["restart", "+1 reassembly"], "veil": ["stat_evasion", "+6 evasion"], "hunger": ["repair", "+3 hull a turn"],
+	"formation": ["formation", "+1 sync range"], "zeal": ["battery", "+8% damage"],
+}
+const CONDITION_MARKS := {"Scarcity": "coins", "Ion season": "surge", "Dark sector": "cloak", "Wreck belt": "hull", "War zone": "battery"}
 # The hovers that say what SECTOR_CONDS leaves out: cover shields the ship inside it, and the gate draws no reinforcements.
 const CONDITION_RULES := {
 	"Dark sector": "Thick nebulae choke every battlefield. A ship inside one is 15 points harder to hit, yours or theirs, and shoots out as normal.",
@@ -52,6 +90,7 @@ const CONDITION_RULES := {
 	"War zone": "Every fight on the route draws reinforcements for one side or the other. The gate fight does not. Every battle pays 20% more.",
 }
 const MARK := 26.0   # design px: the mark column that leads every row
+const NAME_LINE := 28.0   # design px: the height of a large row's first line, which its mark and label sit level with
 const STAKES := {
 	"sunward": "Three contested sectors lie between the freezing worlds of the Vesper Reach and the Hollow Sun. Every week the Eclipse drains our stars, another outer colony goes dark.",
 	"meridian": "Three contested sectors stand between Meridian space and the Hollow Sun. Order 41 is active, and the Directorate expects every remaining Lattice core secured.",
@@ -80,7 +119,7 @@ static func build(ui, v: VBoxContainer, md: Dictionary, screen: String) -> HBoxC
 	var head: VBoxContainer = ui.vbox(4)
 	head.set_meta("keep", true)
 	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var kicker := "SECTOR %s OF %s · %s" % [C.roman(sector), C.roman(SECTORS), "ROUTE BRIEFING" if intro else "JUMP COMPLETE"]
+	var kicker := "SECTOR %s OF %s" % [C.roman(sector), C.roman(SECTORS)]
 	head.add_child(Kit.role_label(kicker, screen, "kicker", ui.k, T3.colour(&"act"), GS.sheet_medium(), "hint"))
 	var title := region_name if region_name != "" else "Sector " + str(C.roman(sector))
 	head.add_child(Kit.role_label(title.to_upper(), screen, "title", ui.k, UiF2.TEXT_BRIGHT, ui.font_goth, "display"))
@@ -160,15 +199,9 @@ static func objective(C, fac: String, sector: int) -> String:
 	return "Destroy %s to open the jump gate." % flagship
 
 
-# The enemy's whole rule, by name, for the hover.
-static func gate_rule(C, fac: String) -> String:
-	var rule: Dictionary = C.TB.get("FAC_RULES", {}).get(fac, {})
-	return "%s: %s\n" % [rule.get("n", ""), rule["d"]] if rule.has("d") else ""
-
-
 # What the gate flagship fires once a battle, for the hovers on its picture and its faction.
 static func gate_command(fac: String) -> String:
-	return "Flagship Command. " + str(GATE_SAYS[fac][2]) if GATE_SAYS.has(fac) else ""
+	return "Flagship Command. " + str(GATE_SAYS[fac]["command"]) if GATE_SAYS.has(fac) else ""
 
 
 # Where the gate is fought: the last column of the region's route, in the map's own words. "" with no region.
@@ -177,54 +210,65 @@ static func gate_field(C, region: String) -> String:
 	return "Gate battlefield: %s. " % C.MAP_NAME[leg] if C.MAP_NAME.has(leg) else ""
 
 
-# The battlefield most of this region's jumps are fought in: [its HAZARDS key, the hover], or [] with no route. It counts
-# the map's own columns ("Jump 3 of 7"), because the four legs of a route do not cover the same number of them.
-static func route_hazard(C, region: String) -> Array:
+# The battlefield most of this region's jumps are fought in: {leg, label, emblem, pills, detail}, or {} with no route. It
+# counts the map's own columns ("Jump 3 of 7"), because the four legs of a route do not cover the same number of them.
+static func route_hazard(C, region: String) -> Dictionary:
 	var legs := range(JUMPS).map(func(col): return C.regionMap(region, col, JUMPS)).filter(func(leg): return HAZARDS.has(leg))
 	if legs.is_empty():
-		return []
+		return {}
 	var best = legs[0]
 	for leg in legs:
 		if legs.count(leg) > legs.count(best): best = leg
-	var terrain: Dictionary = C.TB.get("TERRAIN_INFO", {}).get(HAZARDS[best][1], {})
-	return [str(best), "%s on %d of %d jumps. %s" % [HAZARDS[best][0], legs.count(best), JUMPS, terrain.get("fx", "")]]
+	var row: Dictionary = HAZARDS[best]
+	var folds: bool = float(C.TB["MOVE_RULES"].get(str(C.RUN.get("fac", "")), {}).get("over", 1)) == 0.0 if C.RUN != null else false
+	if best == "belt" and folds: row = row.merged(FOLD_BELT, true)
+	return {"leg": str(best), "label": row["label"], "emblem": row["emblem"], "pills": row["pills"],
+		"detail": "%s on %d of %d jumps. %s" % [row["on"], legs.count(best), JUMPS, row["rule"]]}
 
 
-# This sector's own Hunter: {name, line, detail}, or {} with none. C.hunterRead only reads: a screen never builds a
+# This sector's own Hunter: {name, pills, detail}, or {} with none. C.hunterRead only reads: a screen never builds a
 # commander (RULEBOOK 9.9). The clock is taught after the first battle, so until then the hover leaves it out.
 static func route_hunter(C) -> Dictionary:
 	var N = C.hunterRead()
 	if not (N is Dictionary) or not C.FACTIONS.has(N.get("fac")): return {}
 	var fleet := str(C.FACTIONS[N["fac"]]["n"])
-	if C.jt(N.get("dead")): return {"name": fleet, "line": "Dead. No Hunter this sector.", "detail": ""}
-	var fought := int(C.RUN.get("stats", {}).get("battles", 0)) >= 1
-	return {"name": fleet, "line": "Waits at the gate beside the flagship." if C.hunterBossOnly(N) else "Meets you on the route, not at the gate.",
-		"detail": str(C.hunterMeetingLine(N)) if fought
-			else "%s. You meet one Hunter every sector, at the latest before the rest stop." % C.hunterFull(N)}
+	if C.jt(N.get("dead")): return {"name": fleet, "pills": [["", "No Hunter this sector", &"good"]], "detail": ""}
+	var gate: bool = C.hunterBossOnly(N)
+	var detail := "%s came back and waits beside the flagship." if gate else "%s. You fight one Hunter in every sector, before the rest stop."
+	if not gate and int(C.RUN.get("stats", {}).get("battles", 0)) >= 1:
+		detail += " Winning fills the Hunter clock and can bring it sooner."
+	return {"name": fleet, "detail": detail % C.hunterFull(N),
+		"pills": [["hunter_clock", "1 fight this sector", &"threat"], ["gate_skull", "At the gate", &"neutral"] if gate else ["move", "On the route", &"neutral"]]}
 
 
-# The Hunter you just left, when a later sector is theirs again: {label, words, detail, now}, or {}. In an old save the
+# The Hunter you just left, when a later sector is theirs again: {label, pills, detail, now}, or {}. In an old save the
 # same Hunter can already hold this sector (now), and then the row says what changed.
 static func next_hunter(C, d: Dictionary) -> Dictionary:
 	var lesson := View.hunter_lesson(C, d)
 	if lesson.is_empty(): return {}
-	var learned := str(C.hunterAdaptName(d["adapt"], d["adaptFac"]))
+	var learned: Array = LESSONS[d["adapt"]] if LESSONS.has(d["adapt"]) else ["", str(C.hunterAdaptName(d["adapt"], d["adaptFac"]))]
+	learned = learned + [&"bad"]
 	var detail := "%s. %s" % lesson
 	if C.hunterAssignSlot() == d["adaptFac"]:
-		return {"label": "Hunter", "words": "Adapted: %s." % learned, "detail": detail, "now": true}
+		return {"label": "Hunter", "pills": [["next", "Adapted this sector", &"threat"], learned], "detail": detail, "now": true}
 	var back: int = C.RUN["hunterAssign"].find(d["adaptFac"], int(C.RUN["sector"])) + 1
-	return {"label": "Next Hunter", "words": "Returns in Sector %s with %s." % [C.roman(back), learned], "detail": detail, "now": false}
+	return {"label": "Next Hunter", "pills": [["next", "Back in Sector %s" % C.roman(back), &"threat"], learned], "detail": detail, "now": false}
 
 
-static func cond_effects(cond, is_ch: bool) -> PackedStringArray:
-	if not (cond is Dictionary): return []
-	match str(cond.get("n", "")):
-		"Scarcity": return ["Cradle costs +20%" if is_ch else "Shops +20%", "Regrowth -25%" if is_ch else "Repairs -25%", "Pay +25%"]
-		"Ion season": return ["More ion storms", "Shield recharge -25%"]
-		"Dark sector": return ["More nebulae", "Ships inside 15 harder to hit"]
-		"Wreck belt": return ["More debris", "Ships inside 10 harder to hit", "Pay +15%"]
-		"War zone": return ["Reinforcements on route fights", "Pay +20%"]
-	return [str(cond.get("n", ""))]
+# The sector's condition as pills, every figure read from its SECTOR_CONDS row. None with no condition.
+static func condition_pills(C, cond, is_ch: bool) -> Array:
+	var out := []
+	if not (cond is Dictionary): return out
+	if cond.has("war"): out.append(["fleet_slot", "Reinforcements on the route", &"neutral"])
+	match str(cond.get("terr", "")):
+		"storm": out.append(["storm_eye", "More ion storms", &"bad"])
+		"neb": out.append_array([["cloak", "More nebulae", &"neutral"], ["focus", "-15 aim into them", &"neutral"]])
+		"debris": out.append_array([["breach", "More debris", &"neutral"], ["focus", "-10 aim into it", &"neutral"]])
+	if cond.has("regen"): out.append(["shield_mark", "-%s shield recharge" % C.pct(1.0 - float(cond["regen"])), &"neutral"])
+	if cond.has("price"): out.append(["shop_price", "+%s %s prices" % [C.pct(float(cond["price"]) - 1.0), "cradle" if is_ch else "shop"], &"bad"])
+	if cond.has("repair"): out.append(["repair", "-%s hull %s" % [C.pct(1.0 - float(cond["repair"])), "regrown" if is_ch else "repaired"], &"bad"])
+	if cond.has("cred"): out.append(["salvage_pay", "+%s pay" % C.pct(cond["cred"]), &"money"])
+	return out
 
 
 static func transit_repair_rate(C, cond) -> float:
@@ -234,16 +278,54 @@ static func transit_repair_rate(C, cond) -> float:
 	return 0.4 * (heat_mult * cond_mult)
 
 
-# One row on the dialog's grid behind its mark. tier 1 is what you fight for and against, tier 2 what the sector adds.
-static func _row(label: String, col: Color, screen: String, k: float, mark: Control, tier := 2) -> Array:
+# One row on the dialog's grid behind its mark. tier 1 is what you fight for and against, tier 2 what the sector adds. edge
+# is the 3 px bar down the row's left side, on the same line as the bar beside your admiral's words. Only the gate fleet
+# (its faction's colour) and the Hunter (red) wear one, and every row keeps its room, so the marks line up.
+static func _row(label: String, col: Color, screen: String, k: float, mark: Control, tier := 2, edge := Color.TRANSPARENT) -> Array:
 	var row: Array = Dialog.row(label, col, screen, k)
-	mark.custom_minimum_size = Vector2.ONE * T3.px(MARK, k)
+	var tall := T3.px(NAME_LINE if tier == 1 else T3.PILL_HEIGHT, k)
+	var said: Label = row[0].get_child(0)
+	said.custom_minimum_size.y = tall
+	said.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mark.name = "RowMark"
+	mark.custom_minimum_size = Vector2(T3.px(MARK, k), tall)
 	mark.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	row[0].add_child(mark)
-	row[0].move_child(mark, 0)
+	var bar := ColorRect.new()
+	bar.name = "RowEdge"
+	bar.color = edge
+	bar.custom_minimum_size.x = maxi(2, T3.px(3, k))
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for lead: Control in [mark, bar]:
+		row[0].add_child(lead)
+		row[0].move_child(lead, 0)
 	row[0].add_theme_constant_override("separation", T3.px(12, k))
 	row[0].set_meta("briefing_tier", tier)
 	return row
+
+
+# One to three facts, side by side. They wrap to a second line only in a window too narrow for the dialog's own width.
+static func _pills(cells: Array, k: float) -> HFlowContainer:
+	var flow := HFlowContainer.new()
+	flow.name = "RowPills"
+	flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flow.add_theme_constant_override("h_separation", T3.px(8, k))
+	flow.add_theme_constant_override("v_separation", T3.px(6, k))
+	for cell: Array in cells:
+		flow.add_child(_threat(cell, k) if cell[2] == &"threat" else RewardCard.pill(cell[1], cell[2], k, cell[0]))
+	return flow
+
+
+# The kit's pill in the Hunter's red. The kit keeps that red out of its own tones, since nothing but the Hunter may wear it.
+static func _threat(cell: Array, k: float) -> PanelContainer:
+	var red := T3.colour(&"hunter")
+	var pill := RewardCard.pill(cell[1], &"bad", k, cell[0])
+	pill.self_modulate = Color(0.65 + red.r * 0.35, 0.65 + red.g * 0.35, 0.65 + red.b * 0.35)
+	pill.set_meta("t3_pill_tone", &"threat")
+	var icon := pill.find_child("PillIcon", true, false) as TextureRect
+	if icon != null: icon.self_modulate = red
+	var figure := pill.find_child("PillFigure", true, false) as Label
+	if figure != null: figure.add_theme_color_override("font_color", red)
+	return pill
 
 
 # The Hunter's own sign, as the map draws a sure meeting: a solid diamond in Hunter red.
@@ -254,12 +336,15 @@ static func _hunter_mark(k: float) -> Control:
 	return c
 
 
-# The gate fleet and this sector's Hunter (tier 1), then a rule, then one line each (tier 2): the jump's gains (Sector II
-# on), the condition, the route's hazard and the Hunter who comes back later, all on one label column.
+# The gate fleet and this sector's Hunter (tier 1), then a rule, then one line of pills each (tier 2): the jump's gains
+# (Sector II on), the condition when there is one, the route's hazard and the Hunter who comes back later, all on one label
+# column.
 static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: bool, is_ch: bool, region := "", returning := {}, hunter := {}) -> PanelContainer:
 	var C = ui.C
 	var k: float = ui.k
 	var screen := "Sector intro"
+	var dim := T3.colour(&"text_dim")
+	var red := T3.colour(&"hunter")
 	var p := PanelContainer.new()
 	p.set_meta("keep", true)
 	p.set_meta("conditions_strip", true)
@@ -268,64 +353,70 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 	p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	var rows := Dialog.column(8, k)
 	p.add_child(rows)
-	var gate := _row("Gate fleet", T3.colour(&"text"), screen, k, GS.stop_key("boss", k), 1)
-	gate[1].add_child(_explained(ui, str(F.get("n", "")), screen, UiF2.TEXT_BRIGHT,
-		"%s\n%s%sStops on the way can hold other fleets." % [gate_command(enemy_fac), gate_rule(C, enemy_fac), gate_field(C, region)], "field"))
-	if GATE_SAYS.has(enemy_fac):
-		var rule := HBoxContainer.new()
-		rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		rule.add_theme_constant_override("separation", T3.px(8, k))
-		var icon := RewardCard.mark(GATE_SAYS[enemy_fac][1], k, T3.colour(&"text"))
-		icon.texture = RewardCard.Icons.glyph(GATE_SAYS[enemy_fac][1], true)   # the heavy cut: thin lines fade at this size
-		icon.custom_minimum_size = Vector2.ONE * T3.px(20, k)
-		rule.add_child(icon)
-		Dialog.words(rule, GATE_SAYS[enemy_fac][0], screen, "detail", k, T3.colour(&"text"))
-		gate[1].add_child(rule)
+	var says: Dictionary = GATE_SAYS.get(enemy_fac, {"pills": [], "rule": ""})
+	var gate := _row("Gate fleet", T3.colour(&"text"), screen, k, RewardCard.mark("gate_skull", k, T3.colour(&"text")), 1, ui._fac_bar_col(enemy_fac))
+	gate[0].set_meta("gate_fleet", true)
+	gate[1].add_child(_named(ui, str(F.get("n", "")), says["pills"], screen,
+		"%s\n%s\n%sStops on the way can hold other fleets." % [says["rule"], gate_command(enemy_fac), gate_field(C, region)]))
 	rows.add_child(gate[0])
 	if not hunter.is_empty():
-		var met := _row("Hunter", T3.colour(&"hunter"), screen, k, _hunter_mark(k), 1)
+		var met := _row("Hunter", red, screen, k, _hunter_mark(k), 1, red)
 		met[0].set_meta("route_hunter", true)
-		if hunter["detail"] != "": met[1].add_child(_explained(ui, hunter["name"], screen, UiF2.TEXT_BRIGHT, hunter["detail"], "field"))
-		else: Dialog.words(met[1], hunter["name"], screen, "briefing", k, UiF2.TEXT_BRIGHT, GS.sheet_medium(), "field")
-		Dialog.words(met[1], hunter["line"], screen, "detail", k, T3.colour(&"text"))
+		met[1].add_child(_named(ui, hunter["name"], hunter["pills"], screen, hunter["detail"]))
 		rows.add_child(met[0])
 	rows.add_child(T3.tick_divider(k, T3.UTILITY, true))
 	if not intro:
-		var gains := _row("Jump gains", T3.colour(&"text_dim"), screen, k, RewardCard.mark("move", k, T3.colour(&"progress")))
-		var words := "Command points +3 · %s +%s" % ["Regrowth" if is_ch else "Transit repairs", C.pct(transit_repair_rate(C, cond))]
-		gains[1].add_child(_explained(ui, words, screen, T3.colour(&"progress"),
-			"Your fleet can field more ships, and surviving ships recover damage on the jump between sectors."))
+		var mended: String = C.pct(transit_repair_rate(C, cond))
+		var gains := _row("Jump gains", dim, screen, k, RewardCard.mark("next", k, T3.colour(&"progress")))
+		gains[0].set_meta("jump_gains", true)
+		gains[1].add_child(_explained(ui, _pills([["cp_slot", "+3 command points", &"good"],
+			["transit_repair", "+%s %s" % [mended, "carapace" if is_ch else "hull"], &"good"]], k),
+			"Your fleet limit rises by 3 command points. Surviving ships %s of their %s on the jump." % [("regrow " if is_ch else "repair ") + mended, "carapace" if is_ch else "hull"]))
 		rows.add_child(gains[0])
-	var effects := cond_effects(cond, is_ch)
-	var called := str(cond["n"]) if cond is Dictionary else "Conditions"
-	var state := _row(called, T3.colour(&"text_dim"), screen, k, RewardCard.mark(CONDITION_MARKS.get(called, "next"), k, T3.colour(&"text_quiet")))
-	if effects.is_empty():
-		Dialog.words(state[1], "Clear lanes", screen, "briefing", k, T3.colour(&"text"))
-	else:
-		state[1].add_child(_explained(ui, " · ".join(effects), screen, T3.colour(&"text"), CONDITION_RULES.get(called, View.condition_detail(C, cond))))
-	rows.add_child(state[0])
+	var effects := condition_pills(C, cond, is_ch)
+	if not effects.is_empty():
+		var called := str(cond["n"])
+		var state := _row(called, dim, screen, k, RewardCard.mark(CONDITION_MARKS.get(called, "next"), k, T3.colour(&"text_quiet")))
+		state[0].set_meta("sector_condition", called)
+		state[1].add_child(_explained(ui, _pills(effects, k), CONDITION_RULES.get(called, View.condition_detail(C, cond))))
+		rows.add_child(state[0])
 	var hazard := route_hazard(C, region)
 	if not hazard.is_empty():
-		var emblem: String = HAZARDS[hazard[0]][3]
-		var art := GS.region_emblem(emblem, k * 0.7) if emblem != "" else T3.glyph(k, &"warn")   # a 40 px emblem in the 26 px column
-		var route := _row("Route hazard", T3.colour(&"text_dim"), screen, k, art)
-		route[1].add_child(_explained(ui, HAZARDS[hazard[0]][2], screen, T3.colour(&"text"), hazard[1]))
+		var art := GS.region_emblem(hazard["emblem"], k * 0.7) if hazard["emblem"] != "" else T3.glyph(k, &"warn")   # a 40 px emblem in the 26 px column
+		var route := _row(hazard["label"], dim, screen, k, art)
+		route[0].set_meta("route_hazard", hazard["leg"])
+		route[1].add_child(_explained(ui, _pills(hazard["pills"], k), hazard["detail"]))
 		rows.add_child(route[0])
 	if not returning.is_empty():
 		# On the map a hollow diamond is only a possible meeting, so a Hunter of a later sector takes the arrow instead.
-		var mark := _hunter_mark(k) if returning["now"] else RewardCard.mark("next", k, T3.colour(&"hunter"))
-		var back := _row(returning["label"], T3.colour(&"hunter"), screen, k, mark)
+		var mark := _hunter_mark(k) if returning["now"] else RewardCard.mark("next", k, red)
+		var back := _row(returning["label"], red, screen, k, mark)
 		back[0].set_meta("hunter_strip", true)
-		back[1].add_child(_explained(ui, returning["words"], screen, T3.colour(&"text"), returning["detail"]))
+		back[1].add_child(_explained(ui, _pills(returning["pills"], k), returning["detail"]))
 		rows.add_child(back[0])
 	return p
 
 
-# Words with their full rule on hover or focus.
-static func _explained(ui, text: String, screen: String, col: Color, detail: String, style := "body") -> Control:
-	var l := Kit.role_label(text, screen, "briefing", ui.k, col, GS.sheet_medium(), style)
-	var chip: Control = ui._condition_chip(l, detail)
+# A fleet's name over its pills.
+static func _named(ui, fleet: String, cells: Array, screen: String, detail: String) -> Control:
+	var body := Dialog.column(4, ui.k)
+	var name := Kit.role_label(fleet, screen, "briefing", ui.k, UiF2.TEXT_BRIGHT, GS.sheet_medium(), "field")
+	name.custom_minimum_size.y = T3.px(NAME_LINE, ui.k)
+	name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	body.add_child(name)
+	body.add_child(_pills(cells, ui.k))
+	return _explained(ui, body, detail)
+
+
+# A row's words and pills with their full rule on hover or focus. explain_chip.gd is built round a label, so it gets an
+# empty one, hidden, and the row's own body beside it.
+static func _explained(ui, body: Control, detail: String) -> Control:
+	if detail == "": return body
+	var blank := Label.new()
+	var chip: Control = ui._condition_chip(blank, detail)
+	blank.hide()
 	chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chip.add_child(body)
 	return chip
 
 
