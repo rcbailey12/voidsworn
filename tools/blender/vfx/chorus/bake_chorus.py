@@ -126,8 +126,8 @@ def ichor_jet(t, channel):
     width_scale = 1.65
     for name, points, flow in ichor_shapes(t):
         if name == "neck":
-            radius = max(p[3] for p in points) * width_scale
             raw_max = max(p[3] for p in points)
+            radius = raw_max * width_scale
             tube(name, [(x, y, z, r / raw_max) for x, y, z, r in points], radius, channel, 1.0, 0.22, flow, liquid=True)
             continue
         (x, y, z, radius), (end_x, end_y, _, _) = points

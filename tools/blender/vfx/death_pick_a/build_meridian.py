@@ -1,12 +1,12 @@
 """Meridian Directorate (hegemony) Pick A death flipbook builder: death_meridian_arc_blast.
 
 Issue 4580 AAA upgrade (DEATH-SMOKE-LAYER-AUDIT): razor-sharp 4K arcs, no cyan ozone orb.
-- 5 bold primary busbar arcs with 6-level fine jag at 60%-thinner core/corona radii
-  (0.016/0.038 vs the old 0.028/0.078) ported from visual_proof_export8/2a_aaa_proof.
-- 5 crisp secondary forks per primary with 5-level jag at even thinner radii (0.0075/0.020).
-- 2 tertiary hairline twigs per fork (level=2, 4-level jag, 0.0035/0.010) carrying the finest
+- 6 bold primary busbar arcs with 6-level fine jag at 60%-thinner core/corona radii
+  (0.017/0.044 vs the old 0.028/0.078) ported from visual_proof_export8/2a_aaa_proof.
+- 5 crisp secondary forks per primary with 5-level jag at even thinner radii (0.0085/0.023).
+- 2 tertiary hairline twigs per fork (level=2, 4-level jag, 0.0042/0.012) carrying the finest
   electric branching detail Ryan approved in the proof pick.
-- 76 sharp capacitor weld spark streaks (unchanged).
+- 96 sharp capacitor weld spark streaks.
 - Mantaflow ozone orb entirely removed (_setup_meridian_ozone_sources, _build_ionized_ozone_material,
   OZONE_GLOW_CURVE and the res=192 Mantaflow domain deleted in the earlier pass). Arcs now read
   against black space exactly the way Meridian lore demands.
@@ -112,9 +112,9 @@ def _make_bold_curve(name: str, pts: list[tuple[float, float, float]], base_radi
 def _build_branching_plasma_arcs(rng: random.Random):
     """Issue 4580 razor-sharp 4K AAA arcs ported from visual_proof_export8/2a_aaa_proof.
 
-    - 5 primary busbar arcs with 6-level jag and 0.016/0.038 core/corona (was 5-jag, 0.028/0.078).
-    - 5 secondary forks per primary with 5-level jag and 0.0075/0.020 radii (was 4 jag, 0.017/0.052).
-    - 2 tertiary hairline twigs per fork (NEW level=2, 4-level jag, 0.0035/0.010) carrying the
+    - 6 primary busbar arcs with 6-level jag and 0.017/0.044 core/corona (was 5-jag, 0.028/0.078).
+    - 5 secondary forks per primary with 5-level jag and 0.0085/0.023 radii (was 4 jag, 0.017/0.052).
+    - 2 tertiary hairline twigs per fork (NEW level=2, 4-level jag, 0.0042/0.012) carrying the
       finest electric detail Ryan approved in the proof pick.
     """
     core_mat, _, core_gain, core_op = common.make_emissive_spark_material(
@@ -258,7 +258,7 @@ def _build_branching_plasma_arcs(rng: random.Random):
 
 
 def _build_weld_sparks(rng: random.Random):
-    """76 sharp electric blue-white capacitor spark streaks bursting past the ionized plume."""
+    """96 sharp electric blue-white capacitor spark streaks bursting past the ionized plume."""
     corridors = (0.56, 0.56, 3.52, 2.14)
     sparks = []
     for i in range(96):
