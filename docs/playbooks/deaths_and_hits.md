@@ -38,10 +38,10 @@ approach." This page is the upgrade. Every fire and flash below is route B with 
   sparks, scorch), then a combined pass, each layer keeping the faction rules on this page; layer-split becomes the
   default effect path once a PC frame-time check with every layer on passes. docs/playbooks/effects.md section 1.
 
-- **Every opened seam goes off, torn edges stay hot, escorts clear their hex (Ryan's picks, Dec 2026, issue 4135).** The
+- **Every opened seam goes off, torn edges stay hot, every wreck stays (Ryan's picks, Dec 2026, issues 4135 and 4441).** The
   section "Seams, heat and what stays" below holds the three rules: a blast on each seam that opens, a 1.5 s hold of full
-  heat and then a long ember tail, and a wreck that either stays for good or is gone 4.8 s after the split (issue 4382; it
-  was 2.5 s, too short to see the halves drift).
+  heat and then a long ember tail, and a wreck that stays until the battle ends, on the battle plane if it blocks its hex
+  and dark below the ships if it does not.
 
 The rest of this page is the Nov 11 morning design; where it disagrees with the lines above, the lines above win.
 
@@ -208,8 +208,8 @@ Fast, because they die often and must not clutter the board:
   cruiser at about 255 px (the same 1.4 step taken half way). No grey death front ring (R518, issue 2669). Pieces vent
   narrow torn-face wisps like capitals. If no vent can be placed, the fallback keeps a short body (180 px frigate, 218
   px destroyer) and Chorus rupture, Glasswright dust and acid no-vapour stay unchanged.
-- Two to four chunks part and drift. They start to dissolve 3.2 s after the split and are gone at 4.8 s, so the open hex
-  looks open (issues 4135 and 4382; it was coals for about six seconds and chunks that stayed). With the strained
+- Two to four chunks part and drift. They darken from 3.2 s after the split, are cold at 4.8 s, then sink below the
+  ships and stay there, so the open hex looks open (issue 4441, "Seams, heat and what stays"). With the strained
   death on (the default), the chunks part as calmly as a big hull's: slow, turning gently, at rest about half a length
   apart (Ryan, Nov 21 2026, in game: they "spin off super far"). Check: fx/test/small_wreck_calm_check.gd.
 - A small hull with a real inside breaks open like a big one (issue 4122, first built for Meridian's H7_23 and H8_23 in
@@ -226,7 +226,7 @@ Fast, because they die often and must not clutter the board:
 
 A single-frame spark and a puff, under 40 px, no wreck. Twenty of them dying must never hide a cruiser.
 
-### Seams, heat and what stays (issue 4135; Ryan's picks 2A, 3A and 4A)
+### Seams, heat and what stays (issue 4135; Ryan's picks 3A and 4A, and wrecks: keep, issue 4441)
 
 `godot/fx/breakup_profile.gd` is the one table for this: per faction, the baked picture an opened seam plays, how the seams
 ripple, the torn edge's last colour and which small-hull parts it takes. It moves no piece and changes no split time. Its
@@ -253,15 +253,18 @@ thrown chips, 12 s for a cruiser, 14 s for a capital. This replaces the old 3 s 
 A face is written to its material only when its heat has moved by 1/64, so the long tail costs no more writes than the short
 one did.
 
-**What stays and what goes (pick 2A).** The rules decide, through the anchor the battle lays before the death
-(`fx.anchor_wreck`):
-- **Stays:** a cruiser or bigger that blocks its hex. It never shrinks, fades or leaves. Its rest spots are drawn in so no
-  piece ends more than about 15 percent of the hex radius outside its hex, though the gap between its pieces wins where the
-  two disagree (BREAKUP_MIN_PART). Once its faces are dark it goes cold and costs nothing.
-- **Goes:** frigates, destroyers, an Eclipse hull that will rise, and any death on a hex that cannot hold a wreck. It drifts,
-  starts to dissolve at 3.2 s and is gone at 4.8 s with its chips and plates. Its ember tail is fitted into that life. No late
-  blast, snap, ember or twitch starts after 3.55 s. It never shrinks: the dissolve is the engine's own per-part
-  transparency, on the parts that are going, so live hulls keep their solid shader.
+**What stays and what goes (Ryan's Playtest 9 pick, wrecks: keep, issue 4441; it replaced pick 2A).** Every wreck stays
+until the battle ends, solid and at real size, except in the two cases under "What still goes". The rules decide where it
+rests, through the anchor the battle lays before the death (`fx.anchor_wreck`):
+- **On the battle plane:** a cruiser or bigger that blocks its hex. It never shrinks, fades or leaves. Its rest spots are
+  drawn in so no piece ends more than about 15 percent of the hex radius outside its hex, though the gap between its pieces
+  wins where the two disagree (BREAKUP_MIN_PART). Once its faces are dark it goes cold and costs nothing.
+- **Below the ships:** frigates, destroyers, an Eclipse hull that will rise, and any death on a hex that cannot hold a wreck.
+  It drifts, darkens from 3.2 s to 70 percent of its paint value at 4.8 s, and its ember tail is dark by then. No late blast,
+  snap, ember or twitch starts after 3.55 s. From 4.8 s its pieces sink over 3.5 s by 0.28 of the hull's length (held between
+  2 and 4 world units), then rest and cost nothing. The dark is a tint on the wreck's own paint, so live sister ships keep theirs.
+- **What still goes:** a wreck whose Eclipse hull reassembles, cleared as the hull returns, and past 24 wrecks the oldest one
+  that does not block its hex. Its loose plates go with it.
 - Every death has its own number (`death_gen`). A wreck retires by its own record, never by ship id, so an old one ending
   cannot touch a hull that rose or died again under the same id.
 - **"Rises next round".** Where an Eclipse hull will reassemble, its hex shows two thin violet rings and those words, pulsing
@@ -322,7 +325,7 @@ check. Board picks where section 11 left a choice open:
 ### A wreck that blocks its hex (issue 1236; Ryan, Nov 22)
 
 A dead cruiser or capital leaves a rules wreck that blocks its hex. That wreck never shrinks and never vanishes (smaller
-wrecks and rising Eclipse hulls dissolve instead since issue 4135, "Seams, heat and what stays"): Ryan saw
+wrecks and rising Eclipse hulls rest dark below the ships since issue 4441, "Seams, heat and what stays"): Ryan saw
 the old fit (the whole wreck scaled down 1.5 s after the break) and called it bad, then saw the next try (the biggest
 piece drawn to the centre over the other half, which then crumbled away) and called it "cheesy and broken". On Nov 23 he
 saw the halves stay where they broke and asked for more: up close the broken section melded into the hull piece, every

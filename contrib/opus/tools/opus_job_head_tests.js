@@ -43,6 +43,7 @@ assert(ships.indexOf('tracked "%OJ_REPO%"') > ships.lastIndexOf('robocopy '), 't
 assert(/ tracked "%OJ_REPO%"[^\n]*\nif errorlevel 1 \(call "%JW%" fail/.test(ships), 'a changed or missing tracked file, detail maps included, fails the job');
 assert.equal((ps.match(/\(\?:test\|previews\|detail\|manifest/g) || []).length, 3, 'the snapshot, its verify and the slot fleet skip the same folders as the copy');
 assert(!/\(\?:test\|previews\|manifest/.test(ps), 'no ship file walk still counts detail maps');
+assert(read(path.join(jobs, 'slot_payloads.ps1')).includes("'^assets/ships/(?:test/|previews/|detail/|"), 'an unfiltered slot seed skips detail maps too (issue 4496)');
 if (process.platform === 'win32') {
   // Issue 4458: the head's own copy lines, run for real, leave a pinned checkout's tracked detail maps alone, and a paired
   // job's snapshot of the same fleet still verifies although the fleet holds detail maps the pin never had.
@@ -76,6 +77,17 @@ if (process.platform === 'win32') {
     const ident = path.join(box, 'side_ships_identity.txt');
     headPs('shipcheck', path.join(box, 'repo'), ident, 'S1');
     headPs('shipverify', path.join(box, 'repo'), hashes, path.join(attempt, 'ships_snapshot_identity.txt'), ident);
+    // Issue 4496: a slot seeded straight from a fleet folder, with no filtered list, links the built hull and no detail map.
+    for (const rel of ['S1/S1.glb', 'detail/a_n.png']) put('built/assets/ships/' + rel, Buffer.alloc(2 ** 20, rel));
+    for (const dir of ['shared_payloads', 'slot_gpu_1/repo']) fs.mkdirSync(path.join(box, 'slots', dir), { recursive: true });
+    const seed = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `$ErrorActionPreference = 'Stop'
+      function Hash($path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant() }
+      . $env:SEED_PS1; $slotsRoot = Join-Path $env:SEED_BOX 'slots'; $source = Join-Path $env:SEED_BOX 'built'; $slot = Join-Path $slotsRoot 'slot_gpu_1'
+      foreach ($file in Get-ChildItem -LiteralPath $source -Recurse -File) { Copy-Item -LiteralPath $file.FullName (Get-PayloadAnchor (Join-Path $slotsRoot 'shared_payloads') $file -PreserveTime) }
+      Seed-SlotShipPayloads $slot (Join-Path $slot 'repo') $source`], { encoding: 'utf8', windowsHide: true, timeout: 60000,
+      env: { ...process.env, SEED_PS1: path.join(jobs, 'slot_payloads.ps1'), SEED_BOX: box } });
+    assert.equal(seed.status, 0, 'seedships: ' + seed.stdout + seed.stderr);
+    assert.deepEqual(fs.readdirSync(path.join(box, 'slots/slot_gpu_1/repo/godot/assets/ships')), ['S1'], 'an unfiltered slot seed links the hull and skips detail maps');
   } finally { fs.rmSync(box, { recursive: true, force: true }); }
   console.log('PASS head: the ships copy leaves tracked detail maps alone and a snapshot of the same fleet verifies (real robocopy)');
 }

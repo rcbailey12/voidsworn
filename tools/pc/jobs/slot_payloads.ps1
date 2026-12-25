@@ -790,7 +790,7 @@ function Seed-SlotShipPayloads($slot, $repo, $source, $fleet = $null) {
       foreach ($rel in $fleet.Keys) { if ($fleet[$rel].Length -ge 1MB) { $rel.Substring(6) } }
     } else { Get-LargeSlotPayloads $source 'ships' -ShipSource }
     foreach ($relative in $paths) {
-      if ($relative -match '^assets/ships/(?:test/|previews/|(?:manifest\.json|README\.md|a4_props\.gd)$)' -or
+      if ($relative -match '^assets/ships/(?:test/|previews/|detail/|(?:manifest\.json|README\.md|a4_props\.gd)$)' -or
           ($relative -match '^assets/ships/' -and $relative.EndsWith('.uid'))) { continue }
       $target = 'godot/' + $relative
       $dst = Assert-PayloadPath $repo $target
