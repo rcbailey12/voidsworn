@@ -72,11 +72,11 @@ static func section_names(u: Dictionary) -> Dictionary:
 		fore = fore or gun.arc == "F"
 		flank = flank or gun.arc in ["P", "S"]
 	var mid := PackedStringArray()
-	if flank: mid.append("Flanks")
+	if flank: mid.append("flanks")
 	if u.get("shMax", 0) > 0: mid.append("shields")
-	return {"prow": "Prow · Fore guns" if fore else "Prow",
-		"mid": "Midship · " + " + ".join(mid) if not mid.is_empty() else "Midship",
-		"eng": "Engines · Speed, turns, evasion"}
+	return {"prow": "Prow (fore guns)" if fore else "Prow",
+		"mid": "Midship (%s)" % " and ".join(mid) if not mid.is_empty() else "Midship",
+		"eng": "Engines (speed, turns, evasion)"}
 
 
 static func faction_tip(u: Dictionary, R) -> String:
@@ -416,6 +416,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 			weapon_odds.append({
 				"i": int(i),
 				"name": str(vw["name"]),
+				"kind": str(vw["kind"]),
 				"arc": str(vw["arc"]),
 				"ready_fire": true,
 				"hit": w_hit, "folded": folded,
@@ -467,6 +468,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 			weapon_odds.append({
 				"i": int(i),
 				"name": str(vw["name"]),
+				"kind": str(vw["kind"]),
 				"arc": str(vw["arc"]),
 				"ready_fire": false,
 				"excluded": excluded,
@@ -501,7 +503,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 		elif burn_line != "":
 			line = "In reach after a " + burn_line + "."
 		else:
-			var who := ("Both bearing guns" if set.size() == 2 else ("%d bearing guns" % set.size() if set.size() > 2 else "The bearing gun"))
+			var who := ("Both guns in arc" if set.size() == 2 else ("%d guns in arc" % set.size() if set.size() > 2 else "The gun in arc"))
 			line = "%s%s: about %d damage" % [who, " from the planned hex" if bool(aim["planned"]) else "", total]
 			line += ": %d to shields, %d to hull." % [shields, hull] if shields > 0 else ", all to hull."
 	var parts: Array[Dictionary] = aim["parts"]
@@ -517,7 +519,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 		"defenses": defenses.text, "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line,
 		"los_blocked": los_blocked, "los_text": los_text, "weapon_odds": weapon_odds,
 		"fire": fire, "can_call": not fire.is_empty() and not bool(aim["burning"]),
-		"bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun,
+		"planned": bool(aim["planned"]), "bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun,
 		"gun_index": best_index, "gun": gun, "kind": kind,
 		"quad": quad, "called": aim["called"],
 		"hull_regen": int(rc["hull_regen"]), "reassembly": bool(rc["reassembly"]),
@@ -526,7 +528,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 
 
 # Issue 3999: how one gun does against this target's shield and against its armour, as the H6-B card's shape marks
-# (full, part or stop: t3_kit.gd MARK_*) and the words for the row's tip.
+# (full, part or stop: t3_kit.gd MARK_*) and the words for the row's tips, each a clause target_card.gd joins into a sentence.
 #   vs shield  full: no shield is up, or the gun mostly passes it (pierce 50% or more) or ion strips it (x2 or more);
 #              part: some passes (any pierce, or ion); stop: the pool catches the hull damage until it is down.
 #   vs armour  the plate's cut from a hull hit, halved from the rear: full under 10%, part under 25%, stop from 25%.
@@ -537,19 +539,19 @@ static func gun_marks(R, src, w: Dictionary, foe, rear: bool) -> Dictionary:
 	var ion := float(R.ionVs(src, w, foe))
 	if float(_z0(foe.get("shp"))) <= 0.0:
 		out["sh"] = &"full"
-		out["sh_tip"] = "no shield up."
+		out["sh_tip"] = "no shield is up"
 	elif pierce >= 0.5 or ion >= 2.0:
 		out["sh"] = &"full"
-		out["sh_tip"] = ("%d%% passes it." % roundi(pierce * 100.0)) if pierce >= 0.5 else ("ion, x%.1f against it." % ion)
+		out["sh_tip"] = ("%d%% of its damage passes the shield" % roundi(pierce * 100.0)) if pierce >= 0.5 else ("ion hits the shield at x%.1f" % ion)
 	elif pierce > 0.0 or ion > 1.0:
 		out["sh"] = &"part"
-		out["sh_tip"] = ("%d%% passes it." % roundi(pierce * 100.0)) if pierce > 0.0 else ("ion, x%.1f against it." % ion)
+		out["sh_tip"] = ("%d%% of its damage passes the shield" % roundi(pierce * 100.0)) if pierce > 0.0 else ("ion hits the shield at x%.1f" % ion)
 	else:
 		out["sh"] = &"stop"
-		out["sh_tip"] = "the pool catches it until it is down."
+		out["sh_tip"] = "the shield catches it until it breaks"
 	var a := clampf(float(R.hitArmor(src, w, foe)) * (0.5 if rear else 1.0), 0.0, 1.0)
 	out["arm"] = &"full" if a < 0.10 else (&"part" if a < 0.25 else &"stop")
-	out["arm_tip"] = "cuts %d%% of each hull hit%s." % [roundi(a * 100.0), " (rear: halved)" if rear else ""]
+	out["arm_tip"] = "armor cuts %d%% of each hull hit%s" % [roundi(a * 100.0), " (halved from the rear)" if rear else ""]
 	return out
 
 

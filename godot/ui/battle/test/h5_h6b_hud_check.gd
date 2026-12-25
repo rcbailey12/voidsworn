@@ -338,7 +338,7 @@ func _run() -> void:
 			{"i": 3, "name": "Spark flak", "arc": "T", "ready_fire": false, "hit": -1, "dmg": 0, "reason": "Point defense", "armed": false, "best": false},
 		],
 		"bearing": 2, "hit": 54, "exp_shields": 7, "exp_hull": 18, "can_call": true,
-		"los_blocked": false, "los_text": "", "line": "Both bearing guns: about 25 damage: 7 to shields, 18 to hull.",
+		"los_blocked": false, "los_text": "", "line": "Both guns in arc: about 25 damage: 7 to shields, 18 to hull.",
 	}
 	var e1_card := {
 		"id": e1_id, "name": str(e1_v["name"]), "side": "enemy", "cls": str(e1_v["cls"]), "code": "C14s_23", "hunter": false,
@@ -430,9 +430,9 @@ func _run() -> void:
 				section_overhang = true
 	# The live defense figures are on the hull meter.
 	var hull_tip := str(h.target_card._meter_tip("hull", 40, 80))
-	check(labels_seen.has("HULL") and labels_seen.has("SH") and not labels_seen.has("ARM") and not labels_seen.has("EVD")
-		and hull_tip.contains("Armor 20% -> 11%, evasion 4"),
-		"Pinned card labels HULL and SH; armour and evasion live in the hull tip")
+	check(labels_seen.has("hull") and labels_seen.has("shield") and not labels_seen.has("ARM") and not labels_seen.has("EVD")
+		and hull_tip == "40 of 80 hull left, with armor 20% -> 11% and evasion 4.",
+		"Pinned card labels its hull and shield pills; armor and evasion live in the hull tip (%s)" % hull_tip)
 	check(not labels_seen.has("ENG BROKEN") and h.target_card.section_rects.prow.end.x <= h.target_card.section_rects.mid.position.x,
 		"Pinned cutaway shows damage once without ENG BROKEN repeat and keeps PROW on the left")
 	check(doll_hull_r.has_area() and h.target_card._well_rect.encloses(doll_hull_r) and chips.size() == 3 and not section_overhang,
@@ -472,13 +472,13 @@ func _run() -> void:
 	# Selecting another enemy moves the single pinned card to enemy 1 and shows labelled per-gun reach reasons.
 	check(h.click_ship(e1_card, Vector2(1280, 360), Rect2(1220, 320, 120, 80)), "Selecting a second enemy moves the pinned card to enemy 1")
 	check(h.pinned_target_id() == e1_id and h.target_card.pinned_card.visible, "Only one card is pinned at a time, now showing enemy 1")
-	# Issue 4030 R3: only guns that can fire get a row (no "+N can't fire" line); with none, the warning bar's tip names each
+	# Issue 4030 R3: only guns that can fire get a row (no "+N can't fire" line); with none, the No shot pill's tip names each
 	# gun's reason and reach.
 	check(not h.target_card.items.any(func(it): return str(it.t).contains("can't fire") or str(it.role) == "weapon_idle")
 		and not h.target_card.items.any(func(it): return str(it.role) == "weapon")
 		and h.target_card.items.any(func(it): return str(it.role) == "los" and str(it.t) in ["No shot", "Line blocked"])
-		and h.target_card.hits.any(func(x): return str(x.get("tip", "")).contains("Sear battery: Out of range (16 hexes, range 5)")),
-		"No gun can fire: no idle line, the No shot or Line blocked bar names each gun's reason ('16 hexes, range 5') on hover")
+		and h.target_card.hits.any(func(x): return str(x.get("tip", "")).contains("Sear battery is out of range (16 hexes, range 5)")),
+		"No gun can fire: no idle line, the No shot or Line blocked pill names each gun's reason ('16 hexes, range 5') on hover")
 
 	# 5. Test ALL FOUR ways to close the pinned card!
 	# Way 1: Visible Close button on the pinned card.

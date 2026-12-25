@@ -52,6 +52,7 @@ const FOE_RING := GS.FOE_RING
 const M := 12.0          # screen margin
 const COL_W := 440.0     # the tip card's offset from the sheet's margin
 const LOG_W := 600.0     # the full log
+const LEGEND_MAX_SHARE := 0.6   # the terrain key's tallest, as a share of the window's height
 # The battle log view keeps the newest 200 entries, the browser's own cap (ui3d.js log(): while el.childNodes.length > 200
 # remove the first). Only the view is capped: the rules' own log array keeps every entry for saves, the debrief and parity.
 const LOG_VIEW_MAX := 200
@@ -1005,7 +1006,7 @@ func _sync_target_card_dock() -> void:
 		return
 	ledger.ensure_layout()
 	var shown: bool = ledger.is_visible_in_tree() and ledger.modulate.a > 0.5 and not ledger.playing
-	target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised)
+	target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised, ledger.dock_room())
 	# The deck makes room for the card: the fleet rail ends above one on the raised seat, the Log clears its top, the Ship
 	# Card beside it takes its height (issue 4407), and the wide form's own gun rows replace the deck's (issue 4302). The
 	# seat never depends on the card's height or form, so one more layout settles it.
@@ -1014,7 +1015,7 @@ func _sync_target_card_dock() -> void:
 		ledger.target_wide = target_card.wide
 		ledger.mark()
 		ledger.ensure_layout()
-		target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised)
+		target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised, ledger.dock_room())
 
 
 func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
@@ -1292,6 +1293,12 @@ func fold_log_for_follow(on: bool) -> void:
 		_layout()
 
 
+# Issue 4596 (Ryan's pick 10A): the band the ledger's corners stand on, for the parts this file hangs off the same edges (the
+# Log panel, the terrain key, the tip card). One rule, in ledger.gd, so the two files cannot disagree.
+func _safe_band() -> Vector2:
+	return Ledger.safe_band(root.get_viewport_rect().size, k)
+
+
 func _layout_log() -> void:
 	if not log_open:
 		return
@@ -1300,9 +1307,9 @@ func _layout_log() -> void:
 	var right_top: float = ledger.right_deck_top()
 	var bottom: float = minf(ledger.sheet_r.position.y, right_top) - s(12)
 	var h := minf(vs.y * 0.54, maxf(float(s(140)), bottom - s(154)))
-	var margin := s(Ledger.MARGIN)
-	log_panel.offset_right = -margin
-	log_panel.offset_left = -margin - minf(s(LOG_W), vs.x * 0.75)
+	var safe := _safe_band()
+	log_panel.offset_right = safe.y - s(Ledger.MARGIN) - vs.x
+	log_panel.offset_left = log_panel.offset_right - minf(s(LOG_W), (safe.y - safe.x) * 0.75)
 	log_panel.offset_bottom = bottom - vs.y
 	log_panel.offset_top = bottom - h - vs.y
 
@@ -1448,7 +1455,7 @@ func _place_dtip() -> void:
 		p = Vector2(_dtip_at.x, top_y - dtip.size.y - gap)
 	elif _dtip_at.y >= ledger.sheet_r.position.y:
 		p = Vector2(_dtip_at.x, ledger.sheet_r.position.y - dtip.size.y - gap)
-		if p.x + dtip.size.x > vs.x * 0.67 and ledger.log_r.has_area():
+		if ledger.log_r.has_area() and p.x + dtip.size.x > ledger.log_r.position.x:
 			p.y = minf(p.y, ledger.log_r.position.y - dtip.size.y - gap)
 	elif _dtip_at.x < vs.x * 0.5:
 		p = _dtip_at + Vector2(s(20), s(28))
@@ -1808,9 +1815,7 @@ func _draw_legend() -> void:
 			h.add_child(_swatch(str(r[1])))
 			h.add_child(_label(str(r[0]), 17, S_TEXT2))
 			key.add_child(h)
-		legend.add_child(key)
-		legend.size = Vector2.ZERO
-		legend.reset_size()
+		_seat_legend(key)
 		return
 	legend.add_theme_stylebox_override("panel", _tipbox(14, 10))
 	var v := VBoxContainer.new()
@@ -1832,9 +1837,31 @@ func _draw_legend() -> void:
 		t.custom_minimum_size.x = s(356)
 		h.add_child(t)
 		v.add_child(h)
-	legend.add_child(v)
-	legend.size = Vector2.ZERO
-	legend.reset_size()
+	_seat_legend(v)
+
+
+# Issue 4596 (P2-11): the key is never taller than 60% of the window. With every hazard listed at a large UI scale its rows
+# scroll inside it, so it cannot run off the bottom or down onto the Orders deck. The wheel scrolls and a click still closes.
+func _seat_legend(rows: Control) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.name = "legend_scroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.add_child(rows)
+	legend.add_child(scroll)
+	_fit_legend()
+
+
+# Run on every layout as well: a wrapped line reports its real height only once its width has settled.
+func _fit_legend() -> void:
+	if legend.get_child_count() > 0:
+		var scroll: ScrollContainer = legend.get_child(0)
+		var want: Vector2 = (scroll.get_child(0) as Control).get_combined_minimum_size()
+		var room := floorf(root.get_viewport_rect().size.y * LEGEND_MAX_SHARE) - legend.get_theme_stylebox("panel").get_minimum_size().y
+		var tall := want.y > room
+		scroll.mouse_filter = Control.MOUSE_FILTER_PASS if tall else Control.MOUSE_FILTER_IGNORE
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if tall else ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.custom_minimum_size = Vector2(want.x + scroll.get_v_scroll_bar().get_combined_minimum_size().x, room) if tall else want
+	_refit(legend)
 
 
 # ---------------------------------------------------------------- ship state plates
@@ -2994,10 +3021,12 @@ func _clear_of_deck(at: Vector2, size: Vector2, also: Rect2) -> Vector2:
 	for r in deck:
 		side = minf(side, r.position.x)
 	var gap := float(s(10))
+	var window := Rect2(Vector2.ZERO, root.get_viewport_rect().size)
 	for spot: Vector2 in [at, Vector2(corner - size.x - gap, ledger.menu_r.position.y), Vector2(side - size.x - gap, ledger.menu_r.position.y)]:
-		if spot.x >= 0.0 and not deck.any(func(r: Rect2) -> bool: return r.intersects(Rect2(spot, size))):
+		if window.encloses(Rect2(spot, size)) and not deck.any(func(r: Rect2) -> bool: return r.intersects(Rect2(spot, size))):
 			return spot.round()
-	return at.round()
+	# Issue 4596 (P2-11): with no clear spot left the part still stays whole on screen, its bottom edge included.
+	return at.clamp(Vector2.ZERO, (window.size - size).max(Vector2.ZERO)).round()
 
 
 # Every frame: keep each part in its region (see the top of this file). Cheap: a handful of rects.
@@ -3015,10 +3044,10 @@ func _layout() -> void:
 			and not bool(_last.get("loading", false)) and ledger.ask.is_empty())
 	# top right, under the enemy faction card: the terrain key, right aligned at the sheet's right margin
 	ledger.ensure_layout()
-	var right := vs.x - s(Ledger.MARGIN)
+	var right := _safe_band().y - s(Ledger.MARGIN)
 	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
 	if legend != null and legend.visible:
-		_refit(legend)
+		_fit_legend()
 		legend.position = _clear_of_deck(Vector2(right - legend.size.x, below), legend.size, Rect2())
 		if legend.position.y >= below - 1.0:
 			below = legend.position.y + legend.size.y + s(10)

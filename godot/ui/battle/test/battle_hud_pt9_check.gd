@@ -241,6 +241,14 @@ func _check_pins(h: HUD, tag: String) -> void:
 	check(pins.size() == 2 and tc.meters.all(func(m): return m.loss.has_area()) and hit.is_empty(), "%s: each forecast pin clears every row and button (%s)" % [tag, hit])
 
 
+# Every icon that leads a pill or a gun's row (issue 4596), in the card's own space.
+func _icons(tc) -> Array:
+	return tc.gun_icons.map(func(g): return g.r) + tc.pills.map(func(p):
+		var row: Control = p.node.get_child(0)
+		var icon: Control = row.get_node("PillIcon")
+		return Rect2(p.r.position + row.position + icon.position, icon.size))
+
+
 func _check_card(h: HUD, tag: String) -> void:
 	var L = h.ledger
 	var tc = h.target_card
@@ -265,8 +273,8 @@ func _check_card(h: HUD, tag: String) -> void:
 	var pips: Dictionary = tc.section_pips
 	check(pips.size() == 3 and pips.keys().all(func(z): return tc.section_chips[z].encloses(pips[z].r)) and pips.prow.fill == 1.0 and pips.mid.fill == 0.5
 		and pips.eng.lost and pips.eng.fill == 0.0, "%s: each section button carries its condition (%s)" % [tag, pips])
-	var shapes: Array = [tc.volley_icon] + tc.warns.map(func(p): return Rect2(p - Vector2.ONE * 8.5 * h.k, Vector2.ONE * 17.0 * h.k))
-	check(shapes.size() == 2 and _overlaps(_rects(tc.items) + shapes) == 0 and (_rects(tc.items) + shapes).all(func(r): return inside.grow(1.0).encloses(r)),
+	var shapes := _icons(tc)
+	check(tc.pills.filter(func(p): return p.kind in ["volley", "returns"] and p.icon != "").size() == 2 and shapes.size() == tc.pills.size() + tc.gun_icons.size() and _overlaps(_rects(tc.items) + shapes) == 0 and (_rects(tc.items) + shapes).all(func(r): return inside.grow(1.0).encloses(r)),
 		tag + ": the volley and the return fire lead with icons, clear of every word")
 	check(_mono_words(tc.items).is_empty() and "".join(tc.items.filter(func(it): return it.role == "regen_badge").map(func(it): return it.t)).replace(" ", "") == "+3/rd·RISES"
 		and tc.items.all(func(it): return float(it.size) >= 17.0 and not str(it.t).contains("|")), "%s: no word is in mono (%s)" % [tag, _mono_words(tc.items)])
@@ -301,7 +309,7 @@ func _check_longest(h: HUD, tag: String) -> void:
 	L.ensure_layout()
 	var card: Rect2 = tc.pinned_rect()
 	var inside := Rect2(Vector2.ZERO, card.size).grow(1.0)
-	var shapes: Array = [tc.volley_icon] + tc.warns.map(func(p): return Rect2(p - Vector2.ONE * 8.5 * h.k, Vector2.ONE * 17.0 * h.k))
+	var shapes := _icons(tc)
 	_check_pins(h, tag + ", at its longest")
 	var said := " ".join(L.items.map(func(it): return str(it.t)))
 	check(not L.dock_raised or (said.contains("Mid lost") and said.contains("Braced.")), "%s: the lost section and the status flag stand over the raised card" % tag)
