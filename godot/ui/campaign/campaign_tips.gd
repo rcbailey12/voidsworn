@@ -35,6 +35,7 @@ var shown_on_screen := false
 var disabled := false
 var covered := false        # a slide-over is open over the page: the card waits out of sight
 var shipyard_dock: Control
+var clock_shown := Callable()   # issue 4565 (3A #2): the campaign page's "is the Hunter strip on screen?"; unset where no page is bound
 
 static var _opts: Dictionary = {}   # not GPU: plain JSON option values and flags
 static var _opts_loaded := false
@@ -120,6 +121,7 @@ func open_screen(key: String, ids: Array) -> void:
 
 func try_show(id: String, clock_pair := false) -> bool:
 	if id == "c_clock" and (C == null or C.RUN == null or int(C.RUN.get("stats", {}).get("battles", 0)) < 1): return false
+	if id == "c_clock" and clock_shown.is_valid() and not clock_shown.call(): return false   # never teach a clock that is not on screen
 	if disabled or is_off() or current != "" or (shown_on_screen and not clock_pair): return false
 	if _read_opts()["tips"].has(id): return false
 	for t in cards_for(C != null and C._is_chorus()):
@@ -138,6 +140,12 @@ func try_show(id: String, clock_pair := false) -> bool:
 		_log("show", id)
 		return true
 	return false
+
+# Issue 4565 (M4): the first jump is what the map card teaches, so it counts as read, "Got it" or not.
+func map_learned() -> void:
+	if disabled or is_off() or _read_opts()["tips"].has("c_map"): return
+	if current == "c_map": _dismiss("jumped", true)
+	else: save_opts({"tips": {"c_map": true}})
 
 func _card_only() -> void:
 	for child in hud.root.get_children():
