@@ -223,11 +223,19 @@ func _first_fleet() -> void:
 	await _tap(KEY_RIGHT)
 	check(_tab(other).has_focus(), "Right moves from the badged tab to the next")
 	await _tap(KEY_ENTER)
-	check(C.picked_faction == other and _tab("sunward").is_ancestor_of(_reading(ui.page_box, BADGE)[0] if _reading(ui.page_box, BADGE).size() == 1 else null),
+	check(C.picked_faction == other and _reading(ui.page_box, BADGE).size() == 1 and _rides(_reading(ui.page_box, BADGE)[0], _tab("sunward")),
 		"Enter picks it, and Sunward keeps its badge")
 	_tab("sunward").grab_focus()
 	await _tap(KEY_SPACE)
 	check(C.picked_faction == "sunward", "Space picks the badged tab")
+
+
+# The badge rides a tab: it stands on the top edge, inside the tab's sides, and never takes the mouse from it.
+func _rides(badge: Label, tab: Button) -> bool:
+	var b := badge.get_global_rect()
+	var t := tab.get_global_rect()
+	return b.position.x >= t.position.x and b.end.x <= t.end.x and absf(b.end.y - t.position.y) <= 2.0 \
+		and badge.mouse_filter == Control.MOUSE_FILTER_IGNORE
 
 
 func _check_desk(tag: String) -> void:
@@ -238,15 +246,19 @@ func _check_desk(tag: String) -> void:
 		await _frames()
 		var at := "%s, %s picked" % [tag, fac]
 		var badges := _reading(ui.page_box, BADGE)
-		check(badges.size() == 1 and _tab("sunward").is_ancestor_of(badges[0]), at + ": one badge, on Sunward Crusade's tab")
+		check(badges.size() == 1 and _rides(badges[0], _tab("sunward")), at + ": one badge, on Sunward Crusade's tab")
 		if badges.size() == 1:
 			var badge: Label = badges[0]
 			_fits(badge, at + ": the badge")
-			check(_tab("sunward").get_global_rect().encloses(badge.get_global_rect()) and badge.get_line_count() == 1, at + ": it is one line inside the tab")
+			check(badge.get_line_count() == 1, at + ": it is one line")
+			var eyebrow: Label = _reading(ui.page_box, "FACTION")[0]
+			check(not Rect2(eyebrow.global_position, eyebrow.get_combined_minimum_size()).intersects(badge.get_global_rect()), at + ": it clears the FACTION heading")
+			var tall := _tabs().map(func(b: Button) -> float: return b.size.y)
+			check(tall.min() == tall.max() and (tall.min() == ui.px(44) or not ui._desk_compact or root.size.x < 1200), at + ": the badge makes no tab taller")
 			check(badge.get_theme_font_size("font_size") >= ui.px(UiScale.MIN_TEXT), at + ": it is 17 design px or more")
 			var name_line: Label = _reading(_tab("sunward"), str(C.FACTIONS["sunward"]["n"]))[0]
 			check(not name_line.get_global_rect().intersects(badge.get_global_rect()) and _tab("sunward").get_global_rect().encloses(name_line.get_global_rect()),
-				at + ": the faction's name stays whole above it")
+				at + ": the faction's name stays whole below it")
 		var tabs := _tabs()
 		for i in tabs.size():
 			_fits(tabs[i], "%s: tab %d" % [at, i + 1])

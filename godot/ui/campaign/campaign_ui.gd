@@ -965,19 +965,22 @@ func _desk() -> Control:
 	# FACTION: six chamfered order-well tabs straight over the backdrop (AD-1: no tray behind them)
 	v.add_child(Kit.label("FACTION", 17, k, BONE3, Kit.medium_font(), false))
 	var tab_gap := 10 if cmp else 16
-	var strip = HBoxContainer.new(); strip.name = "FactionTabs"; strip.add_theme_constant_override("separation", px(tab_gap)); v.add_child(strip)
+	var strip = HBoxContainer.new(); strip.name = "FactionTabs"; strip.add_theme_constant_override("separation", px(tab_gap))
+	var shelf := MarginContainer.new(); shelf.add_child(strip); v.add_child(shelf)
 	var tab_w = (cw - px(tab_gap) * 5) / 6.0
 	var crests: bool = C.RUN_FACTIONS.all(func(f): return _tab_crest_fits(str(f), tab_w))   # all six keep a crest, or none do
-	# Issue 4565 (3A #1): the suggested tab takes the room its badge needs, the other five share the rest.
-	var badge_w := 0.0
-	if _first_fleet_hint():
-		badge_w = ceilf(Kit.medium_font().get_string_size(FIRST_FLEET_WORDS, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x) + px(12) + px(24)
-		var with_crest := maxf(tab_w, badge_w + px(42))
-		crests = crests and C.RUN_FACTIONS.all(func(f): return f == FIRST_FLEET or _tab_crest_fits(str(f), (tab_w * 6.0 - with_crest) / 5.0))
-		badge_w = with_crest if crests else maxf(tab_w, badge_w)
+	# Issue 4565 (3A #1): the suggested tab is wide enough for its flag (beside the word FACTION where the gap is short); the other five share the rest.
+	var hint := _first_fleet_hint()
+	var first_w: float = maxf(tab_w, (_words_w("FACTION", 17) + px(8) if cmp else float(px(FLAG_INSET))) + _words_w(FIRST_FLEET_WORDS, 17) + px(12 + FLAG_INSET)) if hint else tab_w
+	var rest_w: float = (tab_w * 6.0 - first_w) / 5.0
+	var width := func(f) -> float: return first_w if str(f) == FIRST_FLEET else rest_w
+	crests = crests and C.RUN_FACTIONS.all(func(f): return _tab_crest_fits(str(f), width.call(f)))
+	# Compact tabs grow back to full height only where a name needs two lines (a small 4:3 window at Larger).
+	var tab_h := 44 if cmp and (crests or C.RUN_FACTIONS.all(func(f): return _words_w(str(C.FACTIONS[f]["n"]), 19) + px(24) <= width.call(f))) else 58
 	for f in C.RUN_FACTIONS:
-		var b = _crest_tab(str(f), tab_w if badge_w == 0.0 else (badge_w if f == FIRST_FLEET else (tab_w * 6.0 - badge_w) / 5.0), crests)
+		var b = _crest_tab(str(f), width.call(f), tab_h, crests)
 		if b != null: strip.add_child(b)
+	if hint: shelf.add_child(_first_fleet_badge(C.RUN_FACTIONS.find(FIRST_FLEET) * (rest_w + px(tab_gap)) + first_w))
 	v.add_child(T3.tick_divider(k, T3.UTILITY))
 	# Issue 4030 R2 (Ryan: "things aren't aligned"): the faction row stands on the admiral row's two columns. Who they
 	# are sits over the admiral tiles; the battle rule (its glyph in a recess, then its name and words) spans the dossier
@@ -1062,25 +1065,34 @@ const FIRST_FLEET_WORDS := "Recommended First Fleet"
 func _first_fleet_hint() -> bool:
 	var stats: Dictionary = C.META["stats"]
 	return float(C.z0(stats.get("finishedRuns", float(C.z0(stats.get("wins"))) + float(C.z0(stats.get("losses")))))) == 0.0
-func _first_fleet_badge() -> Label:
+# A flag standing on the tab's top edge, in the gap above it, so the tab keeps its height and the tightest desk still
+# fits. It lies beside the tabs, not in one: the mouse goes through it, and a tab still holds its crest and name alone.
+const FLAG_INSET := 12   # in from the tab's right end, clear of its cut corner
+func _words_w(words: String, size: float) -> float:
+	return ceilf(Kit.medium_font().get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, px(size)).x)
+func _first_fleet_badge(tab_right: float) -> Control:
+	var over := Control.new(); over.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var l := Kit.label(FIRST_FLEET_WORDS, 17, k, GS.TEXT, Kit.medium_font(), false)
 	l.name = "FirstFleetBadge"
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	l.add_theme_stylebox_override("normal", GS.tag(k, GS.TEXT3, false))
-	l.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	return l
+	l.grow_horizontal = Control.GROW_DIRECTION_BEGIN; l.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	l.offset_left = tab_right - px(FLAG_INSET); l.offset_right = l.offset_left
+	l.offset_top = 1.0; l.offset_bottom = 1.0   # its foot shares the tab's edge line
+	over.add_child(l)
+	return over
 # A tab keeps its crest only where the name still fits beside it on one line, words whole.
 func _tab_crest_fits(f: String, w: float) -> bool:
 	if w / k < 170.0: return false
 	var nm_w := Kit.medium_font().get_string_size(str(C.FACTIONS[f]["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, px(19)).x
 	return nm_w + px(32 + 10 + 24) <= w
-func _crest_tab(f: String, w: float, crest_on := true) -> Button:
+func _crest_tab(f: String, w: float, tab_h: int, crest_on := true) -> Button:
 	var found = _find(_acts, "pickFaction", f)
 	if found.is_empty(): return null
 	var picked = C.picked_faction == f
 	var b = Button.new(); b.disabled = found[2] == 0
 	T3.wire_pick(b, picked, k)
-	var hint := f == FIRST_FLEET and _first_fleet_hint()
-	b.custom_minimum_size = Vector2(w, px(58 if not _desk_compact else (56 if hint else 44)))
+	b.custom_minimum_size = Vector2(w, px(tab_h))
 	b.tooltip_text = str(C.FACTIONS[f]["n"])
 	var h = HBoxContainer.new(); h.set_anchors_preset(Control.PRESET_FULL_RECT); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_theme_constant_override("separation", px(10)); h.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1097,15 +1109,7 @@ func _crest_tab(f: String, w: float, crest_on := true) -> Button:
 	var name_w = w - (px(32) + px(10) if crest_on else 0) - px(24)
 	var nl = Kit.label(str(C.FACTIONS[f]["n"]), 19, k, GS.TEXT if picked else GS.TEXT2, Kit.medium_font(), true, name_w / k)
 	Kit.fit_words(nl, name_w, k)
-	nl.size_flags_horizontal = Control.SIZE_SHRINK_CENTER; nl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	if hint:
-		var named := vbox(1)
-		named.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		named.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		named.add_child(nl)
-		named.add_child(_first_fleet_badge())
-		h.add_child(named)
-	else: h.add_child(nl)
+	nl.size_flags_horizontal = Control.SIZE_SHRINK_CENTER; nl.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(nl)
 	b.add_child(h)
 	b.draw.connect(func():
 		var active := GS.button_highlighted(b) or b.has_focus()
