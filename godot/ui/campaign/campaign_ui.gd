@@ -966,22 +966,14 @@ func _desk() -> Control:
 	# FACTION: six chamfered order-well tabs straight over the backdrop (AD-1: no tray behind them)
 	v.add_child(Kit.label("FACTION", 17, k, BONE3, Kit.medium_font(), false))
 	var tab_gap := 10 if cmp else 16
-	var strip = HBoxContainer.new(); strip.name = "FactionTabs"; strip.add_theme_constant_override("separation", px(tab_gap))
-	var shelf := MarginContainer.new(); shelf.add_child(strip); v.add_child(shelf)
+	var strip = HBoxContainer.new(); strip.name = "FactionTabs"; strip.add_theme_constant_override("separation", px(tab_gap)); v.add_child(strip)
 	var tab_w = (cw - px(tab_gap) * 5) / 6.0
 	var crests: bool = C.RUN_FACTIONS.all(func(f): return _tab_crest_fits(str(f), tab_w))   # all six keep a crest, or none do
-	# Issue 4565 (3A #1): the suggested tab is wide enough for its flag (beside the word FACTION where the gap is short); the other five share the rest.
-	var hint := _first_fleet_hint()
-	var first_w: float = maxf(tab_w, (_words_w("FACTION", 17) + px(8) if cmp else float(px(FLAG_INSET))) + _words_w(FIRST_FLEET_WORDS, 17) + px(12 + FLAG_INSET)) if hint else tab_w
-	var rest_w: float = (tab_w * 6.0 - first_w) / 5.0
-	var width := func(f) -> float: return first_w if str(f) == FIRST_FLEET else rest_w
-	crests = crests and C.RUN_FACTIONS.all(func(f): return _tab_crest_fits(str(f), width.call(f)))
 	# Compact tabs grow only where a name needs two lines (a small 4:3 or 5:4 window), and only by what two lines take.
-	var tab_h := 58 if not cmp else (44 if crests or C.RUN_FACTIONS.all(func(f): return _words_w(str(C.FACTIONS[f]["n"]), 19) + px(24) <= width.call(f)) else 52)
+	var tab_h := 58 if not cmp else (44 if crests or C.RUN_FACTIONS.all(func(f): return _words_w(str(C.FACTIONS[f]["n"]), 19) + px(24) <= tab_w) else 52)
 	for f in C.RUN_FACTIONS:
-		var b = _crest_tab(str(f), width.call(f), tab_h, crests)
+		var b = _crest_tab(str(f), tab_w, tab_h, crests)
 		if b != null: strip.add_child(b)
-	if hint: shelf.add_child(_first_fleet_badge(C.RUN_FACTIONS.find(FIRST_FLEET) * (rest_w + px(tab_gap)) + first_w))
 	v.add_child(T3.tick_divider(k, T3.UTILITY))
 	# Issue 4030 R2 (Ryan: "things aren't aligned"): the faction row stands on the admiral row's two columns. Who they
 	# are sits over the admiral tiles; the battle rule (its glyph in a recess, then its name and words) spans the dossier
@@ -1059,29 +1051,8 @@ func _desk_enter(node: Control) -> void:
 	get_tree().process_frame.connect(func():
 		var live := target.get_ref() as Control
 		if live != null and live.is_inside_tree(): T3.enter(live, k), CONNECT_ONE_SHOT)
-# Issue 4565 (3A #1): the one suggestion for a first run. It reads the profile only, and it goes for good once a run is
-# finished. A profile that never counted finished runs has its wins and losses.
-const FIRST_FLEET := "sunward"
-const FIRST_FLEET_WORDS := "Recommended First Fleet"
-func _first_fleet_hint() -> bool:
-	var stats: Dictionary = C.META["stats"]
-	return float(C.z0(stats.get("finishedRuns", float(C.z0(stats.get("wins"))) + float(C.z0(stats.get("losses")))))) == 0.0
-# A flag standing on the tab's top edge, in the gap above it, so the tab keeps its height and the tightest desk still
-# fits. It lies beside the tabs, not in one: the mouse goes through it, and a tab still holds its crest and name alone.
-const FLAG_INSET := 12   # in from the tab's right end, clear of its cut corner
 func _words_w(words: String, size: float) -> float:
 	return ceilf(Kit.medium_font().get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, px(size)).x)
-func _first_fleet_badge(tab_right: float) -> Control:
-	var over := Control.new(); over.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var l := Kit.label(FIRST_FLEET_WORDS, 17, k, GS.TEXT, Kit.medium_font(), false)
-	l.name = "FirstFleetBadge"
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.add_theme_stylebox_override("normal", GS.tag(k, GS.TEXT3, false))
-	l.grow_horizontal = Control.GROW_DIRECTION_BEGIN; l.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	l.offset_left = tab_right - px(FLAG_INSET); l.offset_right = l.offset_left
-	l.offset_top = 1.0; l.offset_bottom = 1.0   # its foot shares the tab's edge line
-	over.add_child(l)
-	return over
 # A tab keeps its crest only where the name still fits beside it on one line, words whole.
 func _tab_crest_fits(f: String, w: float) -> bool:
 	if w / k < 170.0: return false
