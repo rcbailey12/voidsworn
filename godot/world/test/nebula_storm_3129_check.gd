@@ -45,7 +45,6 @@ var _shader_log := _ShaderErrorLogger.new()
 func _init() -> void:
 	GUARD.arm(self, "nebula_storm_3129_check", 120.0)
 	OS.set_environment("VS_WORLD_PREVIEW", "1")
-	OS.unset_environment("VS_STORM_BOLTS")
 	OS.unset_environment("VS_NEBULA_ROUTE")
 	_run.call_deferred()
 
@@ -229,8 +228,6 @@ func _check_shaders_and_palette() -> void:
 		"ION.FILAMENT": ION.FILAMENT,
 		"ION.MOTES": ION.MOTES,
 		"ION.CORONA": ION.CORONA,
-		"LIVING.BOLT_SHADER": LIVING.BOLT_SHADER,
-		"LIVING.BOLT_FLIP_SHADER": LIVING.BOLT_FLIP_SHADER,
 		"LIVING.DUST_SHADER": LIVING.DUST_SHADER,
 	}
 	for label in shader_suite:
@@ -602,16 +599,15 @@ func _check_battle_states() -> void:
 	_check(neb_cards == 18, "N2: 3-hex Max nebula has 5/hex + 1 veil + 2 hero dust cores = 18 cards (got %d)" % neb_cards)
 	_check(storm_cards == 13, "S2: 3-hex Max storm has 4/hex + 1 veil = 13 cards (got %d)" % storm_cards)
 
-	# 2. S2 zero vertical bolt_a/b/c clipart cards; batched IonFilaments + IonMotes present
-	_check(living.bolt_style == "filament" and living.bolts.is_empty(),
-		"S2: default bolt_style is 'filament' with 0 legacy bolt cards")
-	var clipart_nodes := 0
+	# 2. S2 zero vertical bolt cards or ribbons (issue 4509 removed them); batched IonFilaments + IonMotes present
+	_check(living.bolts.is_empty() and living._storm_bursts.is_empty(), "S2: a storm builds 0 legacy bolts")
+	var bolt_nodes := 0
 	for child in living.get_children():
 		if child is MeshInstance3D:
 			var m := (child as MeshInstance3D).material_override as ShaderMaterial
-			if m != null and (m.shader.code == LIVING.BOLT_FLIP_SHADER or m.shader.code == LIVING.BOLT_SHADER):
-				clipart_nodes += 1
-	_check(clipart_nodes == 0, "S2: zero vertical bolt_a/b/c clipart MeshInstance3Ds in scene")
+			if m != null and m.shader.code.contains("LS_BOLT_CORE"):
+				bolt_nodes += 1
+	_check(bolt_nodes == 0, "S2: zero single-mesh lightning bolts in scene (only the batched filaments draw them)")
 
 	var fil_nodes: Array = living.find_children("IonFilaments", "MultiMeshInstance3D", false, false)
 	var mote_nodes: Array = living.find_children("IonMotes", "MultiMeshInstance3D", false, false)

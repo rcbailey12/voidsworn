@@ -20,7 +20,6 @@ const WS := preload("res://world/world_shaders.gd")
 const ION := preload("res://world/ion_storm.gd")
 const NEBULA_HULLS := preload("res://world/nebula_hulls.gd")
 const WAKE := preload("res://world/nebula_wake.gd")
-const LS := preload("res://render/line_style.gd")   # issue 1374: the one line style (storm bolt colours)
 const LOOK := preload("res://render/look.gd")
 const DEAD := preload("res://render/dead_wreck.gd")   # issue 4438: the wrecks' one saturation cap
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
@@ -74,7 +73,8 @@ var _cl_pos: Array[Vector3] = []
 var _cl_col: Array[Color] = []
 var _cl_int: PackedFloat32Array = PackedFloat32Array()
 var _cl_rad: PackedFloat32Array = PackedFloat32Array()
-var bolts: Array = []        # legacy baked/ribbon only: {mi, light, pos, next, start, soft, variant, strikes, frame, gain}
+# Always empty since issue 4509 retired the baked and ribbon bolts: storm_drain_check and the old capture tools still loop over them.
+var bolts: Array = []
 var _storm_bursts: Array = []
 var _filament_patches: Array = []   # issue 3129 S2: {mmi, mm, mat, slots, lights, next, center}
 var _filament_mats: Array[ShaderMaterial] = []
@@ -87,12 +87,6 @@ var _corona_arcs: Array = []        # active brief 0.35 s St. Elmo's fire hull c
 var _gas_k := 1.0
 var clock := 0.0
 var _external_combat_lights: Array = [] # optional explicit lights [{pos, col, energy, range}] for tests/captures
-# Issue 3129 S2: "filament" plays batched curved 3D braided plasma filaments inside storm clouds (zero vertical
-# bolt_a/b/c clipart). Legacy "baked" (VS_STORM_BOLTS=baked) and "ribbon" (VS_STORM_BOLTS=ribbon) stay opt-in only.
-var bolt_style := selected_bolt_style()
-var _bolt_mats: Array[ShaderMaterial] = []   # legacy baked mode only: one per BOLT_VARIANTS entry
-static var _bolt_card: QuadMesh = null
-static var _shared_bolt_mats: Array[ShaderMaterial] = []
 static var _shared_gas_lattice: ImageTexture3D = null
 static var _shared_gas_lattice_origin := Vector3.ZERO   # not GPU: origin vector
 static var _shared_fog_noise: ImageTexture3D = null
@@ -102,18 +96,6 @@ const DEBRIS_WARMED_KEYS := 512
 static var _debris_warmed := {}   # not GPU: render-state sig -> Dictionary of StageIn warmed key strings
 
 
-static func selected_bolt_style() -> String:
-	var env_style := OS.get_environment("VS_STORM_BOLTS")
-	if env_style == "ribbon":
-		return "ribbon"
-	if env_style == "baked":
-		return "baked"
-	return "filament"
-
-
-static func bolt_atlas(variant: String) -> Texture2D:
-	var path: String = BOLT_ATLAS_DIR + "bolt_%s.png" % variant
-	return load(path) as Texture2D if ResourceLoader.exists(path) else null
 # Issue 1079 prototype (off by default): ships disturb the calm nebula as they pass. Storm gas is never touched.
 var _wake = null
 var _wake_mats: Array[ShaderMaterial] = []
@@ -661,77 +643,6 @@ void fragment() {
 	// Unshaded gas carries its internal light in the final radiance.
 	ALBEDO = col + rim_glow + energy + c_flash;
 	ALPHA = clamp(a * gain_a, 0.0, max_a);
-}
-"""
-
-const BOLT_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-instance uniform float flash = 0.0;
-instance uniform float branch_flash = 0.0;
-""" + LS.GLSL + """
-varying vec4 vc;
-void vertex() { vc = COLOR; }
-void fragment() {
-	// Red marks branches, green the hot tube, blue the outer corona.
-	// Issue 1269 (Ryan's pick 4, Nov 20): the corona is cool cyan-white, not violet,
-	// so storm lightning (danger) never shares the nebula's violet (cover).
-	// Keep the halo blue-led before the existing weapon bloom integrates it.
-	if (vc.g > 0.5 && !FRONT_FACING) { discard; }
-	float pulse = mix(flash, branch_flash, vc.r);
-	// Issue 1374 (R362): the colours come from the one line style's role table (render/line_style.gd bolt_*)
-	vec3 halo = mix(LS_BOLT_SKIRT, LS_BOLT_CORONA, vc.b);
-	vec3 radiance = mix(halo, LS_BOLT_CORE, vc.g);
-	// The cyan-white corona peaks outside the cyan skirt, never on the hot tube.
-	// Stacking it on the core at the center turned the bloom pale white.
-	float weight = vc.a;
-	if (vc.b > 0.5) { weight = sin(clamp(vc.a / 0.16, 0.0, 1.0) * 3.14159265) * 0.22; }
-	ALBEDO = radiance * weight * pulse;
-}
-"""
-
-# Issue 1360 (Ryan's pick B, Nov 20 2026): storm lightning plays a strike baked in Blender
-# (tools/blender/vfx/bake_storm_bolts.py) instead of the ribbon above. Each atlas is 4x4 frames of one variant:
-# R main channel core, G fork core, B near glow, A far glow (linear data, not colour). The colours stay the one line
-# style's storm roles, so PR 1299's cyan-white look is unchanged. The ribbon stays for before shots: VS_STORM_BOLTS=ribbon.
-const BOLT_ATLAS_DIR := "res://fx/atlases/storm/"
-const BOLT_VARIANTS := ["a", "b", "c"]     # STB-A Forked, STB-B Branched, STB-C Twin strike
-const BOLT_FRAMES := 16
-const BOLT_GRID := 4
-const BOLT_LIFE := 0.56                    # one strike, 35 ms a frame; the old flash envelope ends by 0.52 s
-const BOLT_FILL := 0.80                    # the main channel runs from tile row 0.10 to 0.90 (BOLT_TOP, BOLT_BOTTOM)
-const BOLT_PEAK := {"a": 2, "b": 3, "c": 1}   # each variant's return-stroke frame (bake_manifest.json main_brightness)
-const BOLT_FLIP_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-uniform sampler2D atlas : filter_linear_mipmap, repeat_disable, hint_default_black;
-instance uniform float frame = -1.0;
-instance uniform float gain = 0.0;
-instance uniform float mirror = 0.0;
-""" + LS.GLSL + """
-void vertex() {
-	// A card turned about the bolt's own axis to face the camera: MODEL_MATRIX's y column runs from the bolt's end to
-	// its start (the tile's height), x carries the width, the origin is the tile's centre.
-	vec3 centre = MODEL_MATRIX[3].xyz;
-	vec3 up = MODEL_MATRIX[1].xyz;
-	float width = length(MODEL_MATRIX[0].xyz);
-	vec3 side = cross(up, CAMERA_POSITION_WORLD - centre);
-	side = length(side) > 0.0001 ? normalize(side) : normalize(MODEL_MATRIX[0].xyz);
-	vec3 world = centre + side * VERTEX.x * width + up * VERTEX.y;
-	POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(world, 1.0));
-}
-void fragment() {
-	if (gain <= 0.0 || frame < 0.0) { discard; }
-	float f = floor(frame);
-	vec2 uv = vec2(mix(UV.x, 1.0 - UV.x, mirror), UV.y);
-	vec2 cell = vec2(mod(f, 4.0), floor(f / 4.0));
-	vec4 s = texture(atlas, (cell + clamp(uv, 0.004, 0.996)) / 4.0);
-	// Issue 1374 (R362): colours from the one line style (render/line_style.gd bolt_*). The hot channel is the core
-	// colour, the near glow the cyan skirt, and the cyan-white corona sits outside the skirt, never on the hot tube.
-	float core = max(s.r, s.g * 0.85);
-	float corona = max(s.a - s.b * 0.5, 0.0);
-	vec3 col = LS_BOLT_CORE * core + LS_BOLT_SKIRT * s.b * 0.30 + LS_BOLT_CORONA * corona * 0.22;
-	ALBEDO = col * gain;
 }
 """
 
@@ -1574,131 +1485,10 @@ func _set_flashes(fs: Array) -> void:
 
 
 # Issue 3129 (Direction S2): batched curved 3D braided magnetic plasma filaments + drifting charged ion motes
-# inside the storm cloud height band (y = -1..+11), retiring vertical cartoon bolt_a/b/c clipart cards by default.
-# Legacy VS_STORM_BOLTS=baked / VS_STORM_BOLTS=ribbon remain opt-in only for historical comparison captures.
+# inside the storm cloud height band (y = -1..+11).
 func _bolts(ps: Array) -> void:
-	if bolt_style == "filament":
-		_build_ion_filaments(ps)
-		_build_ion_motes(ps)
-		return
-	var bm := ShaderMaterial.new()
-	bm.shader = SHADER_CACHE.for_code(BOLT_SHADER)
-	var baked := bolt_style == "baked" and _bolt_materials()
-	if not baked:
-		bolt_style = "ribbon"
-	var lit := 0
-	var now := _bolt_now()
-	for patch in _patches(ps):
-		var center := Vector3.ZERO
-		for point in patch: center += point
-		var burst := {"center": center / float(patch.size()), "bolts": [], "next": now + rng.randf_range(0.3, 3.5)}
-		_storm_bursts.append(burst)
-		var count := clampi(ceili(float(patch.size()) / 2.0), 2, 4)
-		var anchors: Array = []
-		for index in count:
-			# Farthest unused cloud mass first, with local spread for a one-hex patch.
-			var anchor: Vector3 = patch[rng.randi() % patch.size()]
-			var best := -1.0
-			for point in patch:
-				var nearest := INF
-				for used in anchors: nearest = minf(nearest, point.distance_squared_to(used))
-				if nearest > best:
-					best = nearest
-					anchor = point
-			anchors.append(anchor)
-			var angle := float(index) * TAU / float(count) + rng.randf_range(-0.25, 0.25)
-			var a := anchor + Vector3(cos(angle) * 5.0, rng.randf_range(12.0, 22.0), sin(angle) * 5.0)
-			var z := a + Vector3(cos(angle + 1.0) * 10.0, rng.randf_range(-10.0, -5.0), sin(angle + 1.0) * 10.0)
-			var st := SurfaceTool.new()
-			st.begin(Mesh.PRIMITIVE_TRIANGLES)
-			# The ribbon paths are drawn by the random stream either way, so the baked bolts leave every later layout
-			# (the debris after the storm) exactly where it was.
-			var path := _jag(a, z, 9, 0.09)
-			if not baked: _ribbon(st, path, 0.20, 1.15)
-			var forks := rng.randi_range(2, 4)
-			var fork_paths: Array = []
-			for k in forks:
-				var j := 2 + k * (path.size() - 4) / forks
-				var start: Vector3 = path[j]
-				# Alternating wide angles keep forks separate in the battle camera.
-				var turn := (0.85 + float(k) * 0.18) * (1.0 if k % 2 == 0 else -1.0)
-				var direction := (z - a).normalized().rotated(Vector3.UP, turn)
-				var tip := start + direction * rng.randf_range(7.0, 11.0) + Vector3(0, rng.randf_range(0.0, 5.0), 0)
-				var fork := _jag(start, tip, 6, 0.11)
-				if not baked: _ribbon(st, fork, 0.115, 0.85, true)
-				fork_paths.append(fork)
-			var variant := bolts.size() % BOLT_VARIANTS.size()
-			var mi := MeshInstance3D.new()
-			if baked:
-				mi.mesh = _bolt_card_mesh()
-				mi.transform = bolt_card_transform(a, z)
-				mi.custom_aabb = AABB(Vector3(-0.5, -0.5, -0.5), Vector3.ONE)
-				mi.material_override = _bolt_mats[variant]
-			else:
-				mi.mesh = st.commit()
-				mi.material_override = bm
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(mi)
-			var light: OmniLight3D = null
-			if lit < 4:
-				light = OmniLight3D.new()
-				light.light_color = Color(0.52, 0.74, 1.0)
-				light.omni_range = 40.0
-				light.omni_attenuation = 1.4
-				light.shadow_enabled = false
-				light.light_volumetric_fog_energy = 1.4 if gas_route == "fog" and W.quality == "max" and lit < 2 else 0.0
-				light.light_energy = 0.0
-				light.position = (a + z) * 0.5
-				add_child(light)
-				lit += 1
-			var bolt := {"mi": mi, "light": light, "pos": (a + z) * 0.5,
-				"next": burst.next, "start": -1e9, "soft": false, "fork_paths": fork_paths, "path": path,
-				"variant": variant, "strikes": 0, "frame": -1.0, "gain": 0.0}
-			bolts.append(bolt)
-			burst.bolts.append(bolt)
-
-
-# Issue 1360: one material per baked variant; false (and the ribbon) when an atlas is missing.
-func _bolt_materials() -> bool:
-	if not _bolt_mats.is_empty():
-		return true
-	if _shared_bolt_mats.size() == BOLT_VARIANTS.size():
-		_bolt_mats = _shared_bolt_mats.duplicate()
-		return true
-	var shader := SHADER_CACHE.for_code(BOLT_FLIP_SHADER)
-	var built: Array[ShaderMaterial] = []
-	for key in BOLT_VARIANTS:
-		var tex := bolt_atlas(key)
-		if tex == null:
-			push_warning("Issue 1360: storm bolt atlas %s is missing; storms fall back to the ribbon" % key)
-			return false
-		var m := ShaderMaterial.new()
-		m.shader = shader
-		m.set_shader_parameter("atlas", tex)
-		built.append(m)
-	_shared_bolt_mats = built
-	_bolt_mats = built.duplicate()
-	return true
-
-
-static func _bolt_card_mesh() -> QuadMesh:
-	if _bolt_card == null:
-		_bolt_card = QuadMesh.new()
-		_bolt_card.size = Vector2.ONE
-	return _bolt_card
-
-
-# The card for a bolt from a to z: its origin is the tile's centre, its y column runs from z up to a over the whole tile
-# height (the main channel fills BOLT_FILL of it), and its x and z columns are the same length, square to it. The shader
-# turns the card about that axis to face the camera, so the bolt keeps the ribbon's start, end and storm footprint.
-static func bolt_card_transform(a: Vector3, z: Vector3) -> Transform3D:
-	var h := a.distance_to(z) / BOLT_FILL
-	var up := (a - z).normalized()
-	var side := up.cross(Vector3.UP)
-	if side.length() < 0.1: side = up.cross(Vector3.RIGHT)
-	side = side.normalized()
-	var depth := side.cross(up).normalized()
-	return Transform3D(Basis(side * h, up * h, depth * h), (a + z) * 0.5)
+	_build_ion_filaments(ps)
+	_build_ion_motes(ps)
 
 
 # Bolts run on the effects clock (fx.now): a hit pause or a slow death slows the strike with every other effect.
@@ -1708,78 +1498,6 @@ func _bolt_now() -> float:
 	return float(effects.now) if is_instance_valid(effects) else clock
 
 
-# Issue 1360: which baked frame a strike shows and how bright, age seconds after it starts. A reduced or refused strike
-# holds the variant's return-stroke frame (no flicker) and eases through the old soft envelope's lower peak.
-static func bolt_frame(age: float, soft: bool, variant: int) -> Vector2:
-	if age < 0.0:
-		return Vector2(-1.0, 0.0)
-	if soft:
-		var g := _flash(age, true)
-		return Vector2(float(BOLT_PEAK[BOLT_VARIANTS[variant]]), g) if g > 0.0 else Vector2(-1.0, 0.0)
-	if age >= BOLT_LIFE:
-		return Vector2(-1.0, 0.0)
-	return Vector2(floorf(age / BOLT_LIFE * BOLT_FRAMES), 1.0)
-
-
-func _jag(a: Vector3, z: Vector3, n: int, amp: float) -> Array:
-	var out: Array = [a]
-	var len := a.distance_to(z)
-	for i in range(1, n):
-		var t := float(i) / n
-		out.append(a.lerp(z, t) + Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * len * amp)
-	out.append(z)
-	return out
-
-
-# A continuous six-sided hot channel, with two joined soft skirts around it.
-# Shared rings avoid the bright rectangular wedges of separate segment quads.
-func _ribbon(st: SurfaceTool, path: Array, w_core: float, w_glow: float, branch := false) -> void:
-	var frames: Array = []
-	for i in path.size():
-		var tangent: Vector3 = (path[mini(i + 1, path.size() - 1)] - path[maxi(i - 1, 0)]).normalized()
-		var side := tangent.cross(Vector3.UP)
-		if side.length() < 0.1: side = tangent.cross(Vector3.RIGHT)
-		side = side.normalized()
-		if i > 0 and side.dot(frames.back()[0]) < 0.0: side = -side
-		frames.append([side, tangent.cross(side).normalized()])
-	for i in path.size() - 1:
-		var p0: Vector3 = path[i]
-		var p1: Vector3 = path[i + 1]
-		var taper0 := lerpf(1.0, 0.06, float(i) / float(path.size() - 1)) if branch else _main_taper(i, path.size())
-		var taper1 := lerpf(1.0, 0.06, float(i + 1) / float(path.size() - 1)) if branch else _main_taper(i + 1, path.size())
-		for ring in 6:
-			var a := float(ring) * TAU / 6.0
-			var z := float(ring + 1) * TAU / 6.0
-			var u0: Vector3 = p0 + (frames[i][0] * cos(a) + frames[i][1] * sin(a)) * w_core * taper0
-			var u1: Vector3 = p0 + (frames[i][0] * cos(z) + frames[i][1] * sin(z)) * w_core * taper0
-			var v0: Vector3 = p1 + (frames[i+1][0] * cos(a) + frames[i+1][1] * sin(a)) * w_core * taper1
-			var v1: Vector3 = p1 + (frames[i+1][0] * cos(z) + frames[i+1][1] * sin(z)) * w_core * taper1
-			for vertex in [u0, v0, v1, u0, v1, u1]:
-				st.set_color(Color(1.0 if branch else 0.0, 1.0, 0.0, 1.0))
-				st.add_vertex(vertex)
-		for axis in 2:
-			_quad(st, p0, p1, frames[i][axis] * w_glow * taper0, frames[i+1][axis] * w_glow * taper1, 0.30, branch, false)
-			_quad(st, p0, p1, frames[i][axis] * w_glow * 1.3 * taper0, frames[i+1][axis] * w_glow * 1.3 * taper1, 0.16, branch, true)
-
-
-# Issue 1269: the main channel narrows over its last two rings at both ends,
-# so a close (c26) bolt ends in a point instead of a flat cut.
-static func _main_taper(ring: int, count: int) -> float:
-	var from_end := mini(ring, count - 1 - ring)
-	return 0.12 if from_end == 0 else (0.55 if from_end == 1 else 1.0)
-
-
-func _quad(st: SurfaceTool, p0: Vector3, p1: Vector3, side0: Vector3, side1: Vector3, alpha: float, branch: bool, corona: bool) -> void:
-	var cm := Color(1.0 if branch else 0.0, 0.0, 1.0 if corona else 0.0, alpha)
-	var ce := Color(cm.r, cm.g, cm.b, 0.0)
-	for sgn in [1.0, -1.0]:
-		var e0: Vector3 = p0 + side0 * sgn
-		var e1: Vector3 = p1 + side1 * sgn
-		for v in [[p0, cm], [p1, cm], [e1, ce], [p0, cm], [e1, ce], [e0, ce]]:
-			st.set_color(v[1])
-			st.add_vertex(v[0])
-
-
 # One rise and a cooling tail per strike. No second full-field flash on a dip.
 # Reduced or refused flashes keep their geometry and ease through a lower peak.
 static func _flash(t: float, soft := false) -> float:
@@ -1787,31 +1505,6 @@ static func _flash(t: float, soft := false) -> float:
 	if soft:
 		return smoothstep(0.0, 0.20, t) * (1.0 - smoothstep(0.28, 0.9, t)) * 0.22
 	return smoothstep(0.0, 0.018, t) * (1.0 - smoothstep(0.055, 0.52, t)) * exp(-t * 1.8)
-
-
-func _start_storm_burst(burst: Dictionary) -> void:
-	var effects = _tick_presenter.get("gfx") if is_instance_valid(_tick_presenter) else null
-	var now := _bolt_now()
-	for index in burst.bolts.size():
-		var bolt: Dictionary = burst.bolts[index]
-		var delay := float(index) * 0.075
-		bolt.start = now + delay
-		bolt.soft = false
-		if is_instance_valid(effects):
-			# Book the lit gas and bloom as a conservative 48-unit disc. Storms
-			# share the real fight's area counter, including other weapon effects.
-			bolt.soft = not effects.flash_at(bolt.pos, now + delay, 48.0, 0.0, 0.52)
-		if bolt_style == "baked":
-			# Issue 1360: each strike plays the next variant, mirrored every other time, so a storm never repeats a shape
-			# twice running (no random draws: the layout stream stays as it was).
-			bolt.strikes = int(bolt.strikes) + 1
-			bolt.variant = (int(bolt.variant) + 1) % BOLT_VARIANTS.size()
-			(bolt.mi as MeshInstance3D).material_override = _bolt_mats[bolt.variant]
-	burst.next = now + rng.randf_range(2.2, 6.5)
-
-
-static func _instance_shader_ready(mi: MeshInstance3D) -> bool:
-	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "dummy" and is_instance_valid(mi) and mi.material_override != null
 
 
 # Issue 3129 (Direction S2): build 1 batched MultiMeshInstance3D of 6 to 10 curved horizontal/oblique braided
@@ -2461,65 +2154,38 @@ func _process(dt: float) -> void:
 	_present_combat_lights(effects, reduced)
 	var now := _bolt_now()
 	var fs: Array = []
-	if bolt_style == "filament":
-		for fp in _filament_patches:
-			if now >= float(fp.next):
-				_start_filament_cascade(fp)
-			var mm: MultiMesh = fp.mm
-			var slots: Array = fp.slots
-			var peak_v := 0.0
-			var peak_pos: Vector3 = fp.center + Vector3(0.0, 5.0, 0.0)
-			for idx in slots.size():
-				var slot: Dictionary = slots[idx]
-				var age := now - float(slot.start)
-				var dur := float(slot.dur)
-				var soft := bool(slot.soft) or reduced
-				var surge_v := _filament_envelope(age, dur, soft)
-				var amp := maxf(float(slot.base_amp), surge_v)
-				if amp <= 0.0 and float(slot.amp) <= 0.0:
-					continue   # issue 4137: dark between strikes, and nothing to upload
-				slot.amp = amp
-				slot.travel = clampf(age / maxf(dur, 0.001), 0.0, 1.0)
-				mm.set_instance_custom_data(idx, Color(amp, slot.travel, float(slot.seed), float(slot.half_w)))
-				if surge_v > 0.001:
-					var sp: Vector3 = slot.pos
-					var flare := surge_v * (1.0 if soft else 1.12)
-					fs.append(Vector4(sp.x, sp.y, sp.z, flare))
-					if surge_v > peak_v:
-						peak_v = surge_v
-						peak_pos = sp
-			for l in fp.lights:
-				var ol := l as OmniLight3D
-				ol.position = peak_pos
-				var charge := smoothstep(0.22, 0.75, peak_v)
-				ol.omni_range = lerpf(42.0, 48.0, charge)
-				ol.light_energy = peak_v * lerpf(1.15, 1.85, charge)
-	else:
-		for burst in _storm_bursts:
-			if now >= float(burst.next): _start_storm_burst(burst)
-		var baked := bolt_style == "baked"
-		for b in bolts:
-			var age := now - float(b["start"])
-			var soft := bool(b.get("soft", false)) or reduced
-			# The light on the gas and ships keeps the old envelope; the baked strike draws the bolt itself.
-			var v := _flash(age, soft)
-			var mi := b["mi"] as MeshInstance3D
-			if baked:
-				var fg := bolt_frame(age, soft, int(b["variant"]))
-				b["frame"] = fg.x
-				b["gain"] = fg.y
-				if _instance_shader_ready(mi):
-					mi.set_instance_shader_parameter("frame", fg.x)
-					mi.set_instance_shader_parameter("gain", fg.y)
-					mi.set_instance_shader_parameter("mirror", float(int(b["strikes"]) % 2))
-			elif _instance_shader_ready(mi):
-				mi.set_instance_shader_parameter("flash", v)
-				mi.set_instance_shader_parameter("branch_flash", _flash(age * 1.6, soft))
-			if b["light"] != null:
-				(b["light"] as OmniLight3D).light_energy = v * 1.2
-			if v > 0.0:
-				var p: Vector3 = b["pos"]
-				fs.append(Vector4(p.x, p.y, p.z, v))
+	for fp in _filament_patches:
+		if now >= float(fp.next):
+			_start_filament_cascade(fp)
+		var mm: MultiMesh = fp.mm
+		var slots: Array = fp.slots
+		var peak_v := 0.0
+		var peak_pos: Vector3 = fp.center + Vector3(0.0, 5.0, 0.0)
+		for idx in slots.size():
+			var slot: Dictionary = slots[idx]
+			var age := now - float(slot.start)
+			var dur := float(slot.dur)
+			var soft := bool(slot.soft) or reduced
+			var surge_v := _filament_envelope(age, dur, soft)
+			var amp := maxf(float(slot.base_amp), surge_v)
+			if amp <= 0.0 and float(slot.amp) <= 0.0:
+				continue   # issue 4137: dark between strikes, and nothing to upload
+			slot.amp = amp
+			slot.travel = clampf(age / maxf(dur, 0.001), 0.0, 1.0)
+			mm.set_instance_custom_data(idx, Color(amp, slot.travel, float(slot.seed), float(slot.half_w)))
+			if surge_v > 0.001:
+				var sp: Vector3 = slot.pos
+				var flare := surge_v * (1.0 if soft else 1.12)
+				fs.append(Vector4(sp.x, sp.y, sp.z, flare))
+				if surge_v > peak_v:
+					peak_v = surge_v
+					peak_pos = sp
+		for l in fp.lights:
+			var ol := l as OmniLight3D
+			ol.position = peak_pos
+			var charge := smoothstep(0.22, 0.75, peak_v)
+			ol.omni_range = lerpf(42.0, 48.0, charge)
+			ol.light_energy = peak_v * lerpf(1.15, 1.85, charge)
 	if not storm_mats.is_empty():
 		_set_flashes(fs)
 
@@ -2949,8 +2615,6 @@ static func clear_static() -> void:
 	_faction_wreck_cache.clear()
 	_faction_tumble_cache.clear()
 	_piece_radii.clear()   # keyed by those meshes' instance ids
-	_bolt_card = null   # issue 1360: the shared bolt card
-	_shared_bolt_mats.clear()
 	_shared_gas_lattice = null
 	_shared_gas_lattice_origin = Vector3.ZERO
 	_shared_fog_noise = null

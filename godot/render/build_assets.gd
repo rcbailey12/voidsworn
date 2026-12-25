@@ -2981,8 +2981,6 @@ static func collect_production_shaders() -> Dictionary:
 		[wake_script.field_shader(wake_script.HIGH_POINTS), "world:nebula_wake_high"],
 		[wake_script.field_shader(wake_script.LOW_POINTS), "world:nebula_wake_low"],
 		[living_script.WRECK_SHADER.replace("%NOISE%", ws_script.NOISE), "world_living:wreck"],
-		[living_script.BOLT_SHADER, "world_living:bolt"],
-		[living_script.BOLT_FLIP_SHADER, "world_living:bolt_flip"],
 		[living_script.DUST_SHADER, "world_living:dust"],
 		[living_script.WELL_SHADER, "world_living:well"],
 		[living_script.INFALL_SHADER, "world_living:infall"],

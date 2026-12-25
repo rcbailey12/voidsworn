@@ -963,7 +963,7 @@ func _check_zero_cpu_tumble_and_leaks() -> void:
 	BV.clear_static()
 	_check(LIVING._faction_wreck_cache.is_empty() and LIVING._faction_tumble_cache.is_empty()
 		and LIVING._wreck_mesh_cache.is_empty() and LIVING._wreck_kit_strict_cache.is_empty()
-		and LIVING._piece_radii.is_empty() and LIVING._bolt_card == null,
+		and LIVING._piece_radii.is_empty(),
 		"LIVING.clear_static() clears all wreck and tumble GPU caches cleanly")
 
 
