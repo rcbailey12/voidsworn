@@ -1563,6 +1563,19 @@ static func rooms_already_separated(root: Node3D) -> bool:
 	return false
 
 
+# One node's room split: {contract, parts}, or {} when it is already split or carries no version 1 contract. The callers
+# take one node at a time and test each part's mesh as they reach it, because splitting a part changes its mesh.
+static func _room_job(nd: Node3D) -> Dictionary:
+	if nd.has_meta("fx_rooms_separated") and bool(nd.get_meta("fx_rooms_separated")):
+		return {}
+	var contract = nd.get_meta("voidsworn_destruct", nd.get_meta("extras", {}).get("voidsworn_destruct", {}))
+	if not contract is Dictionary or int(contract.get("version", 0)) != 1:
+		return {}
+	var parts: Array = [nd]
+	parts.append_array(nd.find_children("*", "MeshInstance3D", true, false))
+	return {"contract": contract, "parts": parts}
+
+
 # Built hulls can pack armor and rooms into one draw instance. Separate the
 # actual render surfaces before the view takes its poses or FX reads surface IDs.
 static func separate_imported_rooms(root: Node3D) -> void:
@@ -1571,16 +1584,10 @@ static func separate_imported_rooms(root: Node3D) -> void:
 	var nodes: Array = [root]
 	nodes.append_array(root.find_children("*", "Node3D", true, false))
 	for nd in nodes:
-		if nd.has_meta("fx_rooms_separated") and bool(nd.get_meta("fx_rooms_separated")):
-			continue
-		var contract = nd.get_meta("voidsworn_destruct", nd.get_meta("extras", {}).get("voidsworn_destruct", {}))
-		if not contract is Dictionary or int(contract.get("version", 0)) != 1:
-			continue
-		var parts: Array = [nd]
-		parts.append_array(nd.find_children("*", "MeshInstance3D", true, false))
-		for part in parts:
+		var job := _room_job(nd)
+		for part in job.get("parts", []):
 			if part is MeshInstance3D and part.mesh != null:
-				_mark_interior(part, contract)
+				_mark_interior(part, job["contract"])
 				_partition_rooms(part)
 
 
@@ -1594,16 +1601,10 @@ static func separate_imported_rooms_sliced(root: Node3D, checkpoint := Callable(
 	var nodes: Array = [root]
 	nodes.append_array(root.find_children("*", "Node3D", true, false))
 	for nd in nodes:
-		if nd.has_meta("fx_rooms_separated") and bool(nd.get_meta("fx_rooms_separated")):
-			continue
-		var contract = nd.get_meta("voidsworn_destruct", nd.get_meta("extras", {}).get("voidsworn_destruct", {}))
-		if not contract is Dictionary or int(contract.get("version", 0)) != 1:
-			continue
-		var parts: Array = [nd]
-		parts.append_array(nd.find_children("*", "MeshInstance3D", true, false))
-		for part in parts:
+		var job := _room_job(nd)
+		for part in job.get("parts", []):
 			if part is MeshInstance3D and part.mesh != null:
-				_mark_interior(part, contract)
+				_mark_interior(part, job["contract"])
 				if not await _partition_rooms_sliced(part, checkpoint, on_worker):
 					return false
 	return true

@@ -279,32 +279,35 @@ static func _store_tex(path: String, tex: Texture2D, buckets_map: Dictionary) ->
 	_evict_if_needed(protected)
 
 
+# Ask for one path under one bucket. Returns 1 when this call queued it, 0 when it was held, pending or missing.
+static func _ask_path(raw_path: String, b: String, threaded: bool) -> int:
+	var p := normalize_path(raw_path)
+	if p.is_empty():
+		return 0
+	if _entries.has(p) and _entries[p] is Texture2D:
+		_tag_path(p, b)
+		return 0
+	if _pending.has(p):
+		var meta: Dictionary = _pending[p]
+		var bmap: Dictionary = meta["buckets"]
+		bmap[b] = true
+		return 0
+	if not ResourceLoader.exists(p):
+		return 0
+	if threaded:
+		if ResourceLoader.load_threaded_request(p) != OK:
+			return 0
+		_inc_stat("threaded_requests")
+	_pending[p] = {"buckets": {b: true}, "threaded": threaded}
+	return 1
+
+
 static func prefetch_paths(paths: Array, bucket := COMMON_BUCKET) -> int:
 	var b := normalize_bucket(bucket)
 	var threaded := _threaded_allowed()
 	var asked := 0
 	for raw_path in paths:
-		var p := normalize_path(str(raw_path))
-		if p.is_empty():
-			continue
-		if _entries.has(p) and _entries[p] is Texture2D:
-			_tag_path(p, b)
-			continue
-		if _pending.has(p):
-			var meta: Dictionary = _pending[p]
-			var bmap: Dictionary = meta["buckets"]
-			bmap[b] = true
-			continue
-		if not ResourceLoader.exists(p):
-			continue
-		if threaded:
-			if ResourceLoader.load_threaded_request(p) == OK:
-				_pending[p] = {"buckets": {b: true}, "threaded": true}
-				_inc_stat("threaded_requests")
-				asked += 1
-		else:
-			_pending[p] = {"buckets": {b: true}, "threaded": false}
-			asked += 1
+		asked += _ask_path(str(raw_path), b, threaded)
 	return asked
 
 
@@ -312,28 +315,7 @@ static func prefetch_bucketed(path_to_bucket: Dictionary) -> int:
 	var threaded := _threaded_allowed()
 	var asked := 0
 	for raw_path in path_to_bucket:
-		var p := normalize_path(str(raw_path))
-		if p.is_empty():
-			continue
-		var b := normalize_bucket(str(path_to_bucket[raw_path]))
-		if _entries.has(p) and _entries[p] is Texture2D:
-			_tag_path(p, b)
-			continue
-		if _pending.has(p):
-			var meta: Dictionary = _pending[p]
-			var bmap: Dictionary = meta["buckets"]
-			bmap[b] = true
-			continue
-		if not ResourceLoader.exists(p):
-			continue
-		if threaded:
-			if ResourceLoader.load_threaded_request(p) == OK:
-				_pending[p] = {"buckets": {b: true}, "threaded": true}
-				_inc_stat("threaded_requests")
-				asked += 1
-		else:
-			_pending[p] = {"buckets": {b: true}, "threaded": false}
-			asked += 1
+		asked += _ask_path(str(raw_path), normalize_bucket(str(path_to_bucket[raw_path])), threaded)
 	return asked
 
 

@@ -3216,11 +3216,19 @@ func door_boxes() -> Array:
 	if _door_boxes_done:
 		return _door_boxes
 	_door_boxes_done = true
-	if hull == null or not ("doors" in hull) or not is_instance_valid(root):
-		return _door_boxes
+	_door_boxes.append_array(_rest_boxes("doors"))
+	return _door_boxes
+
+
+# The ship-frame box of each mount in one of the hull's lists ("doors" or "turrets"), from its meshes. A mount with no
+# live node or no mesh is left out.
+func _rest_boxes(list: String) -> Array:
+	var out: Array = []
+	if hull == null or not (list in hull) or not is_instance_valid(root):
+		return out
 	var inv: Transform3D = root.global_transform.affine_inverse()
-	for d in hull.doors:
-		var node = d.get("node")
+	for mount in hull.get(list):
+		var node = mount.get("node")
 		if not is_instance_valid(node):
 			continue
 		var box := AABB()
@@ -3233,8 +3241,8 @@ func door_boxes() -> Array:
 			box = b if not any else box.merge(b)
 			any = true
 		if any:
-			_door_boxes.append(box)
-	return _door_boxes
+			out.append(box)
+	return out
 
 
 func _clear_of_turrets(p: Vector3, R: float) -> bool:
@@ -3254,25 +3262,8 @@ func turret_feet() -> Array:
 	if _feet_done:
 		return _feet
 	_feet_done = true
-	if hull == null or not ("turrets" in hull) or not is_instance_valid(root):
-		return _feet
-	var inv: Transform3D = root.global_transform.affine_inverse()
-	for t in hull.turrets:
-		var node = t.get("node")
-		if not is_instance_valid(node):
-			continue
-		var box := AABB()
-		var any := false
-		for m in (node as Node).find_children("*", "MeshInstance3D", true, false):
-			var mi := m as MeshInstance3D
-			if mi.mesh == null:
-				continue
-			var b: AABB = (inv * mi.global_transform) * mi.mesh.get_aabb()
-			box = b if not any else box.merge(b)
-			any = true
-		if any:
-			var cen := box.get_center()
-			_feet.append([cen, 0.5 * Vector2(box.size.x, box.size.z).length()])
+	for box: AABB in _rest_boxes("turrets"):
+		_feet.append([box.get_center(), 0.5 * Vector2(box.size.x, box.size.z).length()])
 	return _feet
 
 
