@@ -8,6 +8,7 @@ extends VBoxContainer
 const FleetCardStrip := preload("res://ui/campaign/fleet_card_strip.gd")
 const RefitOfferCard := preload("res://ui/campaign/refit_offer_card.gd")
 const RewardCard := preload("res://ui/campaign/reward_card.gd")
+const RewardFace := preload("res://ui/campaign/reward_face.gd")
 const Dialog := preload("res://ui/campaign/t3_dialog.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
@@ -109,8 +110,8 @@ func _card(i: int) -> Control:
 	var id := str(opts[i])
 	var note := Dialog.column(2, k)
 	_notes[id] = note
-	var card: Control = RewardCard.make(k, {"name": C.modName(id), "effect": C.MODULES[id]["d"], "figure": "", "extra": [note],
-		"mark": RewardCard.badge("refit", k, GS.HULL), "key": str(i + 1) if opts.size() > 1 else ""})
+	var card: Control = RewardCard.make(k, RewardCard.dress(RewardFace.of(C, "refit", id), k, GS.HULL).merged({"name": C.modName(id),
+		"extra": [note], "key": str(i + 1) if opts.size() > 1 else ""}))
 	card.selecting = true
 	card.on_confirm = confirm
 	card.chosen.connect(pick_refit.bind(i))

@@ -4,6 +4,7 @@ extends SceneTree
 
 const Campaign = preload("res://campaign/campaign.gd")
 const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
+const RewardFace = preload("res://ui/campaign/reward_face.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const JSM = Campaign.JSM
 var fails := 0
@@ -66,27 +67,33 @@ func _labels(n: Node) -> Array[Label]:
 	return result
 
 
-func _card_labels(ui, index: int) -> Array[Label]:
+func _card(ui, index: int) -> Control:
 	for card: Control in ui.modal_box.find_children("*", "Control", true, false):
-		if card.get_meta("press_act", "") == "takeBoon" and card.get_meta("press_arg", "") == str(index):
-			return _labels(card).filter(func(label: Label): return label.is_visible_in_tree())
-	return []
+		if card.get_meta("press_act", "") == "takeBoon" and card.get_meta("press_arg", "") == str(index): return card
+	return null
 
 
+func _card_labels(ui, index: int) -> Array[Label]:
+	var card := _card(ui, index)
+	if card == null: return []
+	return _labels(card).filter(func(label: Label): return label.is_visible_in_tree())
+
+
+# What each card says: its short line, then who it helps. A card whose hover lacks the whole rule says nothing here.
 func _details(ui, c) -> Array[String]:
 	var result: Array[String] = []
 	var offer: Array = c.modal_d["data"]["offer"]
 	for i in offer.size():
 		var entry: Dictionary = offer[i]
-		var description: String = c.BOON_D[entry.id][int(entry.r)]
+		var face := RewardFace.of(c, "boon", entry.id, int(entry.r))
 		var effect := ""
 		var fits := PackedStringArray()
 		for label in _card_labels(ui, i):
-			if label.text == description or label.text.begins_with(description + "\n"):
-				effect = label.text # Older --base-ref cards held both lines in this label.
+			if label.text == face["short"]:
+				effect = label.text
 			elif label.get_meta("text_role", "") == "fleet fit":
 				fits.append(label.text)
-		if not effect.is_empty():
+		if not effect.is_empty() and _card(ui, i).tooltip_text.replace("\n", " ") == c.BOON_D[entry.id][int(entry.r)]:
 			result.append(effect if fits.is_empty() else effect + "\n" + "\n".join(fits))
 	return result
 
@@ -196,17 +203,18 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 			var before: String = JSON.stringify(c._enc(c.RUN))
 			await _settle()
 			var detail: Array[String] = _details(ui, c)
-			var first: String = c.BOON_D[entry[2]][entry[3]]
+			var short := func(id: String, r: int) -> String: return RewardFace.of(c, "boon", id, r)["short"]
+			var first: String = short.call(entry[2], entry[3])
 			var fitted := 0
 			for label in _card_labels(ui, 0):
 				if label.text != first and label.text != entry[4]: continue
-				var role := "detail" if label.text == first else "fleet fit"
+				var role := "short" if label.text == first else "fleet fit"
 				var font_size := label.get_theme_font_size("font_size")
 				if label.get_meta("text_role", "") == role and font_size >= 17 * s.y / 1080 \
 					and label.get_visible_line_count() == label.get_line_count() \
 					and Kit.text_issue(label.text, "Modals", role, label.get_theme_font("font"), font_size, label.size.x).is_empty():
 					fitted += 1
-			_ok(detail == [first + "\n" + entry[4], c.BOON_D["a_aim"][0], c.BOON_D["s_ion"][1]] and fitted == 2
+			_ok(detail == [first + "\n" + entry[4], short.call("a_aim", 0), short.call("s_ion", 1)] and fitted == 2
 				and JSON.stringify(c._enc(c.RUN)) == before,
 				"%s at %dp: relevance fits the real card; fleet-wide cards have no new line" % [code, s.y])
 			if not shots.is_empty():
@@ -215,7 +223,7 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 					ui.hide()
 					var old_ui = _attach_ui(c, before_ui)
 					await _settle()
-					_ok(_details(old_ui, c) == [first, c.BOON_D["a_aim"][0], c.BOON_D["s_ion"][1]], "base screen shows the same cards with their original descriptions")
+					_ok(_details(old_ui, c) == detail, "base screen shows the same cards with the same words")
 					await _capture(shots, "RE-ONE-BASE-%s-1080p.jpg" % base.left(8), s)
 					old_ui.free()
 					ui.show()

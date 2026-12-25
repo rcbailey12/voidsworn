@@ -3,6 +3,7 @@ extends SceneTree
 const Campaign = preload("res://campaign/campaign.gd")
 const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
 const BattleAPI = preload("res://rules/battle_api.gd")
+const RewardFace = preload("res://ui/campaign/reward_face.gd")
 const REFIT := "prow"
 
 class RewardUI extends CampaignUI:
@@ -149,6 +150,11 @@ func captain_loss_check() -> void:
 	await reload()
 	check(words().contains(losses) and words().contains(escape_line), "C19: a legacy reward still shows the escape after the captain takes a new hull")
 
+# Issue 4545: a perk's card says its short line, and its hover the whole rule.
+func perk_said(uid: String, perk: String, rule: String) -> bool:
+	var card := control("takePerk", uid + ":" + perk)
+	return card != null and card.find_child("RewardEffect", true, false).text == RewardFace.of(C, "perk", perk)["short"] and card.tooltip_text.replace("\n", " ") == rule
+
 func promotion_words_check() -> void:
 	fixture()
 	var ship: Dictionary = C.RUN["fleet"][0]
@@ -158,10 +164,11 @@ func promotion_words_check() -> void:
 	var stand := "Once per battle, this ship survives a killing hit with 1 hull left."
 	C.promotionsStep()
 	await frames()
-	check(kind() == "promotions" and words().contains(steady) and words().contains(stand), "C39: the battle promotion card says what each perk does for the ship")
+	var says := func() -> bool: return perk_said(ship["uid"], "steady", steady) and perk_said(ship["uid"], "laststand", stand)
+	check(kind() == "promotions" and says.call(), "C39: the battle promotion card says what each perk does for the ship")
 	C.promoteModal(ship["uid"], func(): pass)
 	await frames()
-	check(kind() == "promotions" and C.modal_d["data"]["ships"][0]["uid"] == ship["uid"] and words().contains(steady) and words().contains(stand),
+	check(kind() == "promotions" and C.modal_d["data"]["ships"][0]["uid"] == ship["uid"] and says.call(),
 		"C39: a captain's own Promote button opens the same batched card and copy, that captain first")
 	var rules = preload("res://rules/rules.gd").new()
 	check(rules.load_tables("res://rules/data/tables.json") == "" and rules.PERKS == C.PERKS, "C39: both Godot perk tables agree")

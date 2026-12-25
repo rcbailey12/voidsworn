@@ -1,13 +1,16 @@
 extends RefCounted
 ## Issue 4299 (B2): what the run has built, always in sight: one small badge per protocol and per piece of salvage, on the
-## map and in the shipyard. A badge says what it is on hover; the Map Key keeps the full words. It only reads the run.
+## map and in the shipyard. A badge wears the mark of its reward card and says what it is on hover; the Map Key keeps the
+## full words. It only reads the run.
 
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const RewardCard := preload("res://ui/campaign/reward_card.gd")
+const RewardFace := preload("res://ui/campaign/reward_face.gd")
 
 const BADGE := 34.0      # design px
+const TIP := 60          # characters on one line of a hover
 const SHOWN := 8         # badges of one kind before the rest fold into "+N"
 
 
@@ -37,7 +40,7 @@ static func make(C, k: float, scene := false, shown := SHOWN) -> Control:
 	return plate
 
 
-## [{"name", "words", "items": [{"kind", "glyph", "col", "tip"}]}], protocols first; a kind with nothing in it is left out.
+## [{"name", "words", "items": [{"kind", "col", "tip"}]}], protocols first; a kind with nothing in it is left out.
 static func groups_of(C) -> Array:
 	var out := []
 	if C.RUN == null: return out
@@ -47,34 +50,29 @@ static func groups_of(C) -> Array:
 		var rank := int(float(C.z0(b.get("r"))))
 		var pair: Variant = kept.get("duo")
 		var cores: Array = pair if C.jt(pair) else [kept.get("p")]
-		var glyph := ""
 		var col := T3.colour(&"text")
 		for core in cores:
-			if C.PATRONS.has(core):
-				glyph += str(C.PATRONS[core]["glyph"])
-				col = Color(C.PATRONS[core]["col"])
-		protocols.append({"kind": "core", "glyph": glyph, "col": col, "tip": "%s · %s\n%s" % [kept["n"],
-			"Linked" if C.jt(pair) else str(C.RARITY[rank]["n"]), _wrap(str(C.BOON_D[b["id"]][rank]))]})
+			if C.PATRONS.has(core): col = Color(C.PATRONS[core]["col"])
+		var face := RewardFace.of(C, "boon", b["id"], rank)
+		protocols.append({"kind": face["icon"], "col": col, "tip": "%s · %s\n%s" % [kept["n"],
+			"Linked" if C.jt(pair) else str(C.RARITY[rank]["n"]), RewardCard.tip_lines(face["hover"], TIP)]})
 	if not protocols.is_empty():
 		out.append({"name": "BuildProtocols", "words": "Protocols", "items": protocols})
 	var salvage := []
 	for r in C.RUN["relics"]:
-		salvage.append({"kind": "salvage", "glyph": "", "col": T3.colour(&"text"), "tip": "%s\n%s" % [C.relicName(r), _wrap(str(C.relicDesc(r)))]})
+		salvage.append({"kind": C.relicIcon(r), "col": T3.colour(&"text"), "tip": "%s\n%s" % [C.relicName(r), RewardCard.tip_lines(str(C.relicDesc(r)), TIP)]})
 	if not salvage.is_empty():
 		out.append({"name": "BuildSalvage", "words": "Salvage", "items": salvage})
 	return out
 
 
 static func _badge(item: Dictionary, k: float) -> PanelContainer:
-	var b := RewardCard.badge(item["kind"], k, item["col"], item["glyph"])
+	var b := RewardCard.badge(item["kind"], k, item["col"])
 	b.name = "BuildBadge"
 	b.custom_minimum_size = Vector2.ONE * T3.px(BADGE, k)
-	for l in b.find_children("*", "Label", true, false):
-		(l as Label).add_theme_font_size_override("font_size", T3.px(18.0, k))
-	for mark in b.get_children():
-		if mark.has_meta("reward_mark"): (mark as Control).custom_minimum_size = Vector2.ONE * T3.px(18.0, k)
-	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
-		b.get_theme_stylebox("panel").set_content_margin(side, 0.0)
+	var mark := b.get_child(0) as Control
+	mark.custom_minimum_size = Vector2.ONE * T3.px(RewardCard.CORNER, k)
+	if mark is TextureRect: mark.texture = RewardCard.Icons.glyph(item["kind"], true)   # the heavy cut, as every mark this small
 	return _hover(b, item["tip"])
 
 
@@ -98,17 +96,3 @@ static func _row(gap: float, k: float) -> HBoxContainer:
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_theme_constant_override("separation", T3.px(gap, k))
 	return h
-
-
-# A tooltip does not wrap by itself.
-static func _wrap(text: String, width := 60) -> String:
-	var out := PackedStringArray()
-	var line := ""
-	for word in text.split(" "):
-		if line != "" and line.length() + 1 + word.length() > width:
-			out.append(line)
-			line = word
-		else:
-			line = word if line == "" else line + " " + word
-	out.append(line)
-	return "\n".join(out)

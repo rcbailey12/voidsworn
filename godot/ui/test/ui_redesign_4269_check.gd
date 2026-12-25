@@ -27,6 +27,7 @@ const Story := preload("res://story/story.gd")
 const MapIntel := preload("res://ui/campaign/map_intel.gd")
 const Yard := preload("res://ui/campaign/shipyard.gd")
 const FactionCatalog := preload("res://ui/campaign/faction_catalog.gd")
+const RewardFace := preload("res://ui/campaign/reward_face.gd")
 const PreviewOp := preload("res://campaign/preview_op.gd")
 const HullAvailability := preload("res://rules/hull_availability.gd")
 const HUD := preload("res://ui/battle/hud.gd")
@@ -438,7 +439,8 @@ func _check_refits(tag: String) -> void:
 		var effects: Array = cards.map(func(b):
 			var l: Control = b.find_child("RewardEffect", true, false)
 			return _plain(l) if l is RichTextLabel else l.text)
-		check(effects == opts.map(func(m): return str(C.MODULES[m]["d"])), "%s: each card says its whole effect (%s)" % [at, str(effects)])
+		check(effects == opts.map(func(m): return RewardFace.of(C, "refit", m)["short"]), "%s: each card says its short line (%s)" % [at, str(effects)])
+		check(cards.map(func(b): return b.tooltip_text.replace("\n", " ")) == opts.map(func(m): return str(C.MODULES[m]["d"])), at + ": each card's hover holds its whole effect")
 		for m: String in opts:
 			pick.pick_refit(opts.find(m))
 			await _frames(3)

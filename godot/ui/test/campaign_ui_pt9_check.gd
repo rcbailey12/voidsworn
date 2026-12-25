@@ -16,16 +16,17 @@ const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Story := preload("res://story/story.gd")
 const MapIntel := preload("res://ui/campaign/map_intel.gd")
 const RewardCard := preload("res://ui/campaign/reward_card.gd")
+const RewardFace := preload("res://ui/campaign/reward_face.gd")
 const Briefing := preload("res://ui/campaign/sector_briefing.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
-const FIGURES := {   # how the rules word it, and what the card leads with
-	"Lances deal +35% damage.": "+35% damage", "Explodes, dealing 30 damage to ships next to it.": "30 damage",
-	"The fleet aims 15 better.": "+15 aim", "Rams from the first 3 hexes hit.": "3 hexes", "Hits at x2 strength.": "x2",
-	"Below 30% hull, this ship deals +20% damage.": "+20% damage", "Regrows (5% a round) once.": "", "It cannot die in round one.": "",
+const FIGURES := {   # a reward, and what its card leads with
+	"boon:a_lance": "+35% damage", "boon:i_line": "-12% hull loss", "boon:s_ion": "+22% to shields",
+	"boon:h_hatch": "+1 wing", "boon:i_wall": "1 hex reach", "perk:laststand": "1 hull left",
+	"perk:steady": "+2 best range", "refit:chaser": "+30 degrees",
 }
 
 const WINDOWS := [Vector2i(1024, 768), Vector2i(1920, 1080), Vector2i(2560, 1440)]
@@ -141,23 +142,24 @@ func _right(c: Control) -> float:
 # ---------------------------------------------------------------- 1: reward cards
 
 func _check_words() -> void:
-	for said: String in FIGURES:
-		check(RewardCard.key_figure(said) == FIGURES[said], "\"%s\" leads with \"%s\" (got \"%s\")" % [said, FIGURES[said], RewardCard.key_figure(said)])
-	for table: Array in [["relic", C.RELICS.keys().map(func(r): return C.relicDesc(r)), 9], ["boon", C.BOONS.keys().map(func(b): return C.BOON_D[b][0]), 9],
-			["perk", C.PERKS.keys().map(func(p): return C.PERKS[p]["d"]), 6]]:
+	for id: String in FIGURES:
+		var card := RewardCard.make(1.0, RewardCard.dress(RewardFace.of(C, id.get_slice(":", 0), id.get_slice(":", 1)), 1.0, Color.WHITE).merged({"name": "x"}))
+		var said := " ".join(card.find_child("RewardStat", true, false).get_children().map(func(l): return l.text))
+		check(said == FIGURES[id], "%s leads with \"%s\" (got \"%s\")" % [id, FIGURES[id], said])
+		card.free()
+	for table: Array in [["relic", C.RELICS.keys().map(func(r): return C.relicIcon(r)), 9], ["boon", C.BOONS.keys().map(func(b): return RewardFace.of(C, "boon", b)["icon"]), 9],
+			["perk", C.PERKS.keys().map(func(p): return RewardFace.of(C, "perk", p)["icon"]), 6]]:
 		var kinds := {}
-		for said: String in table[1]:
-			var kind := RewardCard.kind_of(said)
+		for kind: String in table[1]:
 			kinds[kind] = int(kinds.get(kind, 0)) + 1
 			var mark := RewardCard.mark(kind, 1.0, Color.WHITE)
-			check(kind == "salvage" or (mark is TextureRect and mark.texture != null), "the %s mark \"%s\" is drawn (%s)" % [table[0], kind, said])
+			check(kind in ["salvage", "perk"] or (mark is TextureRect and mark.texture != null), "the %s mark \"%s\" is drawn" % [table[0], kind])
 			mark.free()
 		check(kinds.size() >= table[2], "%s cards tell %d kinds apart (%s)" % [table[0], table[2], kinds])
 		check(kinds.values().max() * 3 <= table[1].size(), "no one mark stands on more than a third of the %s cards (%s)" % [table[0], kinds])
 	for r in C.RELICS:
-		check(RewardCard.kind_of(C.relicDesc(r)) != "salvage" or C.relicDesc(r).contains("credits") or C.relicDesc(r).contains("biomass"),
+		check(C.relicIcon(r) != "salvage" or C.relicDesc(r).contains("credits") or C.relicDesc(r).contains("biomass"),
 			"only what pays wears the crate (%s)" % C.relicName(r))
-	check(RewardCard.kind_of("Lances ignite. Epic: rams too.") == "lance", "a card's mark is for its own effect, not its Epic tail")
 
 
 func _check_cards(tag: String) -> void:
@@ -165,7 +167,7 @@ func _check_cards(tag: String) -> void:
 	C.mapScreen()
 	var relics := ["quiet", "ledger", "armourweave", "spare"]
 	for offer: Array in [["star", ["a_lance", "a_mark", "a_long"]], ["iron", ["i_wall", "i_plate", "i_brace"]],
-			["hunger", ["h_hatch", "h_wings", "h_feast"]]]:   # Spore Hatch is the card with no figure (issue 4480)
+			["hunger", ["h_hatch", "h_wings", "h_feast"]]]:
 		C.modal_d = null
 		C.RUN["reward"] = {"kind": "elite", "stage": "pick", "rw": {"k": "boon", "p": offer[0]},
 			"boonOffer": offer[1].map(func(id): return {"id": id, "r": 1 if id == "a_mark" else 0})}
@@ -177,18 +179,22 @@ func _check_cards(tag: String) -> void:
 	await _check_columns("relics " + tag, 4, false)
 	var cards := _with_meta(ui.modal_box, "reward_card")
 	for i in mini(cards.size(), relics.size()):
-		var flavour := str(C.or_(C.RELICS[relics[i]].get("fl"), ""))
-		check(cards[i].tooltip_text == flavour, "%s's flavour waits on its card's hover %s" % [C.relicName(relics[i]), tag])
-		check(_named(cards[i], "RewardEffect")[0].text == C.relicDesc(relics[i]), "%s's card says its effect alone %s" % [C.relicName(relics[i]), tag])
+		var rule := "%s\n%s" % [C.relicDesc(relics[i]), C.relicFlavour(relics[i])]
+		check(cards[i].tooltip_text == RewardCard.tip_lines(rule), "%s's rule and flavour wait on its card's hover %s" % [C.relicName(relics[i]), tag])
+		check(_named(cards[i], "RewardEffect")[0].text == C.relicShort(relics[i]), "%s's card says its short line alone %s" % [C.relicName(relics[i]), tag])
 	# The figure's column has room for every figure in the game beside its digit.
-	var said: Array = C.RELICS.keys().map(func(r): return C.relicDesc(r)) + C.PERKS.values().map(func(p): return p["d"])
-	for b in C.BOONS: said.append_array(C.BOON_D[b])
+	var said := {}
+	for r in C.RELICS: said[C.relicFigure(r)] = true
+	for family: Array in [["perk", C.PERKS, 1], ["refit", C.MODULES, 1], ["boon", C.BOONS, 4]]:
+		for id: String in family[1]:
+			for rarity: int in family[2]: said[RewardFace.of(C, family[0], id, rarity)["figure"]] = true
 	var k: float = ui.k
-	for words: String in said:
-		var card := RewardCard.make(k, {"name": "x", "effect": words, "key": "1"})
+	for figure: String in said.keys() + [""]:
+		var card := RewardCard.make(k, {"name": "x", "effect": "x", "figure": figure, "key": "1"})
 		root.add_child(card)
 		var need: float = _named(card, "RewardRail")[0].get_combined_minimum_size().x
-		check(need <= T3.px(RewardCard.RAIL, k), "\"%s\" fits its column %s (%d px)" % [RewardCard.key_figure(words), tag, need])
+		check(need <= T3.px(RewardCard.RAIL, k), "\"%s\" fits its column %s (%d px)" % [figure, tag, need])
+		check(_named(card, "RewardFigure").size() == int(figure != ""), "a card has a figure or none at all %s (\"%s\")" % [tag, figure])
 		card.free()
 
 
@@ -199,11 +205,10 @@ func _check_columns(tag: String, count: int, tags: bool) -> void:
 	var figures := _named(ui.modal_box, "RewardFigure")
 	check(_same(_named(ui.modal_box, "RewardRail").map(func(c): return c.global_position.x)), "%s: the right-hand columns start together" % tag)
 	check(_same(_named(ui.modal_box, "keycap").map(_right)), "%s: the digits line up" % tag)
-	check(figures.size() > 0 and _same(figures.map(_right)), "%s: the figures line up (%d)" % [tag, figures.size()])
+	check(figures.size() == count and _same(figures.map(_right)), "%s: the figures line up (%d)" % [tag, figures.size()])
 	if tags:
 		var badges := _named(ui.modal_box, "RewardTag")
 		check(badges.size() == count and _same(badges.map(_right)), "%s: the rarity tags line up (%s)" % [tag, badges.map(_right)])
-		if tag.begins_with("hunger"): check(figures.size() < count, "%s: a card with no figure stands among them" % tag)
 	var marks := {}
 	for m in _with_meta(ui.modal_box, "reward_mark"): marks[m.get_meta("reward_mark", "")] = true
 	check(marks.size() >= 2, "%s: the marks differ (%s)" % [tag, marks.keys()])

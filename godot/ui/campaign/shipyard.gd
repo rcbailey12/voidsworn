@@ -30,6 +30,7 @@ const FactionCatalog := preload("res://ui/campaign/faction_catalog.gd")
 const RefitOfferCard := preload("res://ui/campaign/refit_offer_card.gd")
 const Dialog := preload("res://ui/campaign/t3_dialog.gd")
 const BuildStrip := preload("res://ui/campaign/build_strip.gd")
+const RewardCard := preload("res://ui/campaign/reward_card.gd")
 
 const TRACK_W := 176.0           # design px: the compare tracks' column beside the 280 px arc diagram on the bench
 const TRACKS := ["hull", "shield", "volley", "speed"]
@@ -1885,7 +1886,9 @@ func _build_offers() -> void:
 			var relic: bool = o["kind"] == "relic"
 			var title: String = C.relicName(o["r"]) if relic else "Command expansion"
 			_market.add_child(_word(title, SYTheme.TEXT, 18, Kit.medium_font()))
-			_market.add_child(_word(C.relicText(o["r"]) if relic else "+1 command point for the rest of the run.", SYTheme.TEXT2))
+			var face: Dictionary = RewardCard.relic(C, o["r"]) if relic else {}
+			var says := _word(RewardCard.line(face) if relic else "+1 command point for the rest of the run.", SYTheme.TEXT2)
+			_market.add_child(_tipped(says, RewardCard.tip_lines(face["hover"])) if relic else says)
 			if C.jt(o["done"]):
 				_market.add_child(_word("Grown" if is_ch else "Bought", SYTheme.TEXT2))
 			elif C.jt(o.get("full")):
@@ -1897,7 +1900,9 @@ func _build_offers() -> void:
 				if confirming:
 					_market.add_child(_warn_word(str(o["warning"])))
 				var verb := ("Grow anyway for " if is_ch else "Buy anyway for ") if confirming else ("Grow for " if is_ch else "Buy for ")
-				_with_reason(_market, _campaign_button(verb + _price({"cost": o["cost"], "currency": C.hullKey()}), "lateBuy", o["id"]), "" if o["ok"] else "Not enough funds.")
+				var buy := _campaign_button(verb + _price({"cost": o["cost"], "currency": C.hullKey()}), "lateBuy", o["id"])
+				if relic: RewardCard.for_keys(buy, face["hover"], k, says)
+				_with_reason(_market, buy, "" if o["ok"] else "Not enough funds.")
 	var head := _section("Grafts for sale" if is_ch else "Refits for sale")
 	_market.add_child(head)
 	if selected.is_empty():
