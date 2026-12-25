@@ -33,6 +33,7 @@ func _init() -> void:
 		["4 Weld What Matters: the welded ship ends with more section strength, not less", c_weld],
 		["guard: a welded flagship that gives its repair away keeps the rider's patch", c_weld_front],
 		["4 Weld What Matters: Double-Bolted takes the welded ship's worst section too", c_weld_bolts],
+		["4 Weld What Matters: a leftover too small to mend a point is not counted as a mended section", c_weld_crumb],
 		["4 Dark Full of Knives: every shot of the first rear volley, and only that volley", c_knives],
 		["4 Dark Full of Knives III: every hit of that volley is a critical hit", c_knives_crit],
 		["4 Old Mott's Private Wing: every bomb of the first strike each round", c_private],
@@ -41,6 +42,9 @@ func _init() -> void:
 		["5 Refraction Deepens: a full move hides the ship beyond range 4", c_refraction],
 		["5 Every Mirror Turns: a still ship is as hard to hit as a moving one", c_mirror_hit],
 		["5 Every Mirror Turns: a ship already on its best facing is not turned off it", c_mirror_facing],
+		["5 Refraction Deepens: the Hullbreakers boss Command never hides an enemy ship", c_boss_deep],
+		["5 Every Mirror Turns: the Hullbreakers boss Command never turns an enemy ship", c_boss_mirror],
+		["5 the other skills that wait on a move leave the Hullbreakers fleet alone", c_boss_others],
 		["6 Every Copy Contributes: the flagship keeps its own repair and sends half again", c_copies],
 		["6 Restore from the Ninth Frame: a net gain at every power, and no other ship pays", c_ninth],
 		["7 Skin Grown Thick: the ship heals and mends its sections, and the rest grows as hull", c_skin],
@@ -343,6 +347,13 @@ func c_private_patch() -> void:
 	next_round()
 	want(not R.jt(sq.get("dead")), "the private wing came apart")
 
+func c_weld_crumb() -> void:
+	fresh("vesh", ["c_hulk"], ["h_dominion"], []); var u = P[0]; var names := hurt(u, [1.0, 0.5, 1.0]); var s = u["sec"][names[1]]; var before = s["hp"]
+	var crumb := 0.3 / float(u["sec"].values().reduce(func(a, x): return a + x["max"], 0.0)); var point := crumb * 10.0
+	if not R.has_method("_mend_worst_first"): want(false, "one shared repair for the most damaged section"); return
+	want(R._mend_worst_first(u, crumb) == [] and s["hp"] == before, "0.3 of a point was counted, %s to %s" % [before, s["hp"]])
+	want(R._mend_worst_first(u, point) == [names[1]] and s["hp"] == before + 3, "3 points: %s to %s" % [before, s["hp"]])
+
 # ---------------- 5 Glasswrights ----------------
 func c_flak() -> void:
 	fresh("aelith", ["i_carrier"], ["h_picket", "h_picket"], ["A:2:0"])
@@ -393,6 +404,59 @@ func c_mirror_facing() -> void:
 	for from in [both[0], (both[0] + 3) % 6]:   # kept when it is the best, taken when it is not
 		u["facing"] = from; u["treeMirrorUsed"] = 0; R.treeAfterMove(u)
 		want(u["facing"] == both[0], "from facing %d the ship was left on %d, its best is %d" % [from, u["facing"], both[0]])
+
+# The Hullbreakers boss gives the same Command as Vell (surge). Its warning, the order and every move run through the real calls.
+func boss_surge(own: String, picks: Array, cap = null, cmd = null) -> Variant:   # the boss's gutship, with the boss Command running
+	var more := {"fac": "hullbreakers"}
+	if cmd != null: more["cmdOverride"] = R.ADMIRALS[cmd]["cmd"]
+	fresh(own, ["i_song" if R.ADMIRALS[own]["fac"] == "glasswrights" else "b_razor"], ["c_hulk", "c_reaver", "c_raider"], picks, cap, 0, more)
+	E[0]["t"] = E[0]["t"].duplicate(true); E[0]["t"]["boss"] = true
+	for e in E: dummy(e)
+	put(P[0], 5, 8, 0); put(E[0], 18, 2, 3); put(E[1], 16, 8, 3); put(E[2], 18, 14, 3)
+	B["round"] = 3; R.bossCmdTick(); next_round(); R.bossCmdFire()
+	want(R.cmdActive("enemy", "surge") and not R.cmdActive("player", "surge"), "fixture: the boss Command should be running alone")
+	return E[1]
+func fly(u, hexes: int) -> bool:   # a real move of exactly this many hexes
+	for state in R.computeReach(u).states:
+		if R.moveHexCount(state) == hexes:
+			R.moveUnit(u, state); return int(u["hexMoved"]) == hexes
+	return false
+
+func c_boss_deep() -> void:
+	for f in [["thorne", null], ["vaelen", "thorne"]]:   # Vell himself, then Saro flying Vell's Command
+		var u = boss_surge(f[0], ["A:2:0"], null, f[1])
+		if f[1] != null: want(R.treeSkill("refraction") != null, "fixture: the second Command should bring Refraction Deepens")
+		for left in [3, 0]:   # its base speed with the boss's 3 movement unspent, then every point spent
+			if left == 0: u = boss_surge(f[0], ["A:2:0"], null, f[1])
+			want(fly(u, int(u["speed"]) + 3 - left) and int(u["mp"]) == left, "fixture: the gutship has %s movement left, not %d" % [u["mp"], left])
+			var blocked := []   # [rounds later, range] for each shot that was refused
+			for later in 3:
+				for d in [4, 5, 6]:
+					put(P[0], int(u["q"]) - d, int(u["r"]), 0); R._tc = {}
+					want(R.hdist(P[0], u) == d, "fixture: range")
+					if R.treeDeepBlocks(P[0], u) or not R.canFire(P[0], gun("lance", 1), u): blocked.append([later, d])
+				next_round()
+			want(blocked.is_empty() and not R.jt(u.get("treeDeep")), "%s, %d movement left: no shot at [rounds later, range] %s" % [f[0], left, blocked])
+	var hidden = boss_surge("thorne", ["A:2:0"]); hidden["treeDeep"] = 1; put(P[0], 10, 8, 0)
+	want(R.hdist(P[0], hidden) == 6 and not R.treeDeepBlocks(P[0], hidden), "a battle saved with the flag on an enemy keeps it hidden")
+
+func c_boss_mirror() -> void:
+	var turned := []; var spent := 0
+	for start in 6:
+		for dir in [1, -1]:
+			var u = boss_surge("thorne", ["A:2:1"]); u["weapons"] = [gun("battery", 1)]; u["weapons"][0]["arc"] = "F"
+			put(u, 9, 8, start); R.rotateUnit(u, dir)
+			if int(u["facing"]) != posmod(start + dir, 6): turned.append([start, dir, u["facing"]])
+			spent += acted("thorne:A:2:1") + int(R.jt(u.get("treeMirrorUsed")))
+	want(turned.is_empty() and spent == 0, "%d of 12 turns were changed, [start, turn, left on]: %s" % [turned.size(), turned.slice(0, 4)])
+
+func c_boss_others() -> void:
+	for f in [["thorne", ["A:0:1", "A:1:0", "A:2:0"], null], ["razormaw", ["A:0:0", "A:1:0", "A:2:0"], 0]]:
+		var u = boss_surge(f[0], f[1], f[2]); put(E[2], int(u["q"]), int(u["r"]) + 1, 3)
+		var ev = u.get("evBuff"); var used: Dictionary = B["treeStats"].duplicate() if B.get("treeStats") != null else {}
+		R.rotateUnit(u, 1); u["treeStartFacing"] = posmod(int(u["facing"]) + 2, 6); R.treeAfterMove(u)   # a start facing is only stored on your ships today, so set one to reach that skill
+		for k in ["treeDeep", "treeMirrorUsed", "treeAngleUsed", "treeRedNext"]: want(not R.jt(u.get(k)), "%s: an enemy ship holds %s" % [f[0], k])
+		want(u.get("evBuff") == ev and (B.get("treeStats") if B.get("treeStats") != null else {}) == used, "%s: evasion %s, normally %s, uses %s" % [f[0], u.get("evBuff"), ev, B.get("treeStats")])
 
 # ---------------- 6 Eclipse ----------------
 func restore(adm: String, fleet: Array, picks: Array, hull := 0.1, power := 0, more := {}, cap = null) -> Array:   # the hull each ship gains

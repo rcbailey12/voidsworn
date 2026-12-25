@@ -3817,9 +3817,10 @@ func _mend_worst_first(u, share: float) -> Array:
 		return (2.0 if idle else 0.0) + (0.0 if jt(s.get("broken")) else float(s["hp"]) / float(s["max"]))
 	JSM.ssort(order, func(a, b): return rank.call(a) - rank.call(b))
 	for k in order:
-		var s = u["sec"][k]; var room := float(s["max"]) - (0.0 if jt(s.get("broken")) else float(s["hp"])); var give := minf(room, pool)
+		var s = u["sec"][k]; var had := 0.0 if jt(s.get("broken")) else float(s["hp"]); var give := minf(float(s["max"]) - had, pool)
 		if give <= 0.0: continue
-		pool -= give; out.append(k); repairSection(u, k, give / float(s["max"]))
+		pool -= give; repairSection(u, k, give / float(s["max"]))
+		if float(s["hp"]) > had: out.append(k)   # a leftover under half a point mends nothing
 	return out
 func _regrow_sections(u, healed) -> void:
 	if not (u.get("sec") is Dictionary): return
@@ -6428,28 +6429,28 @@ func treeAfterMove(u) -> void:
 		var sk = treeSkill(fx[0])
 		if sk != null: fx[1].call(u, sk)
 func _am_mirrorTurns(u, _s) -> void:
-	if cmdActive(u["side"], "surge") and not jt(u.get("treeMirrorUsed")):
+	if u["side"] == "player" and cmdActive("player", "surge") and not jt(u.get("treeMirrorUsed")):   # the Hullbreakers boss gives surge too, and this runs after its ships move
 		u["treeMirrorUsed"] = 1
 		var f = treeBestFacing(u)
 		if f != null and faceOk(u, f):
-			var foes := alive("enemy" if u["side"] == "player" else "player")
+			var foes := alive("enemy")
 			if _facingWorth(u, f, foes) >= _facingWorth(u, int(u["facing"]), foes): u["facing"] = f   # issue 4567: never away from the best facing
 		treeFx(u, "mirrorTurns", "the mirror turns")
 func _am_anglesRecorded(u, s) -> void:
-	if cmdActive(u["side"], "surge") and not jt(u.get("treeAngleUsed")) and u.get("treeStartFacing") != null and u["facing"] != u["treeStartFacing"]:
+	if u["side"] == "player" and cmdActive("player", "surge") and not jt(u.get("treeAngleUsed")) and u.get("treeStartFacing") != null and u["facing"] != u["treeStartFacing"]:
 		u["treeAngleUsed"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(s["n"])); treeFx(u, "anglesRecorded", "a false angle holds")
 func _am_lensRotates(u, s) -> void:   # Brin T2b
 	if u["side"] == "player" and cmdActive(u["side"], "iron") and not jt(u.get("treeLensRot")) and u.get("treeWardFacing") != null and u["facing"] != u["treeWardFacing"]:
 		u["treeLensRot"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(s["n"])); treeFx(u, "lensRotates", "the lens turns")
 func _am_refraction(u, s) -> void:
-	if cmdActive(u["side"], "surge") and (u["mp"] <= 0 or z0(u.get("hexMoved")) >= u["speed"]):   # issue 4567: its own speed in hexes is the full distance, the slip after firing included
+	if u["side"] == "player" and cmdActive("player", "surge") and (u["mp"] <= 0 or z0(u.get("hexMoved")) >= u["speed"]):   # issue 4567: its own speed in hexes is the full distance, the slip after firing included
 		u["treeDeep"] = 1; treeFx(u, "refraction", "the reflection cannot be found beyond range " + ns(s["n"]))
 func _am_silentArchive(u, _s) -> void:
 	if u["side"] == "player" and cmdActive(u["side"], "hunt") and not jt(u.get("treeSilentMark")):
 		for tS in alive("enemy"):
 			if not jt(tS.get("isSq")) and not inArc(tS, u, "F"): u["treeSilentMark"] = 1; treeFx(u, "silentArchive", "the archive hides the ship"); break
 func _am_throatRed(u, _s) -> void:   # Razormaw capstone 1
-	if cmdActive(u["side"], "surge"):
+	if u["side"] == "player" and cmdActive("player", "surge"):
 		var adjT = false
 		for x in alive("enemy"):
 			if not jt(x.get("isSq")) and hdist(u, x) == 1: adjT = true; break
@@ -6491,7 +6492,7 @@ func _am_drillRevision(u, _s) -> void:
 func treeDeepBlocks(u, t) -> bool:
 	var s = treeSkill("refraction")
 	if t != null and B != null and t.get("m3Deep") != null and t["m3Deep"] == B["round"] and not jt(u.get("isSq")) and hdist(u, t) > 3: return true   # issue 1650 Unseen Copy
-	return s != null and t != null and jt(t.get("treeDeep")) and not jt(u.get("isSq")) and hdist(u, t) > float(s["n"])
+	return s != null and t != null and t["side"] == "player" and jt(t.get("treeDeep")) and not jt(u.get("isSq")) and hdist(u, t) > float(s["n"])
 func treeIsRear(u, t, quad) -> bool:   # Malek T3a: side hits on the hunted target count as rear hits
 	if quad == 2: return true
 	var s = treeSkill("debtHunts")
