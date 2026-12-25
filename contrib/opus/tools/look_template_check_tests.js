@@ -137,22 +137,38 @@ async function checkShallowCheckout() {
     // Simulate a crashed owner. All four callers must share one unshallow, even during recovery.
     const deadPid = execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8', windowsHide: true }).trim();
     fs.writeFileSync(lock, deadPid);
+    const guard = lock + '.reap';
+    fs.mkdirSync(guard);
+    const old = new Date(Date.now() - 60000);
+    fs.utimesSync(guard, old, old);
     const second = run(origin, 'rev-parse', 'HEAD^');
-    const child = 'console.log(require(process.argv[1]).ensureCommit(process.cwd(), process.argv[2]))';
+    const child = `
+      const { ensureCommit } = require(process.argv[1]);
+      for (let i = 0; i < Number(process.argv[3]); i++) console.log(ensureCommit(process.cwd(), process.argv[2]));
+    `;
     const targets = [base, second, base, second];
-    const trace = i => path.join(tmp, 'trace-' + i).replaceAll('\\', '/');
-    const results = await Promise.allSettled(targets.map((sha, i) => promisify(execFile)(
-      process.execPath, ['-e', child, helper, sha], { cwd: shallow, windowsHide: true, timeout: 30000,
-        env: { ...process.env, GIT_TRACE: trace(i) } })));
-    let fetches = 0;
-    for (const [i, result] of results.entries()) {
-      if (result.status === 'rejected') throw result.reason;
-      assert.equal(result.value.stdout.trim(), targets[i]);
-      fetches += (fs.readFileSync(trace(i), 'utf8').match(/built-in: git fetch /g) || []).length;
+    async function concurrentChecks(calls, expectedFetches) {
+      const trace = i => path.join(tmp, 'trace-' + calls + '-' + i).replaceAll('\\', '/');
+      const results = await Promise.allSettled(targets.map((sha, i) => promisify(execFile)(
+        process.execPath, ['-e', child, helper, sha, String(calls)], { cwd: shallow, windowsHide: true, timeout: 30000,
+          env: { ...process.env, GIT_TRACE: trace(i) } })));
+      let fetches = 0;
+      for (const [i, result] of results.entries()) {
+        if (result.status === 'rejected') throw result.reason;
+        assert.deepEqual(result.value.stdout.trim().split(/\r?\n/), Array(calls).fill(targets[i]));
+        fetches += (fs.readFileSync(trace(i), 'utf8').match(/built-in: git fetch /g) || []).length;
+      }
+      assert.equal(fetches, expectedFetches);
+      assert.equal(fs.existsSync(lock), false);
+      assert.equal(fs.existsSync(guard), false);
     }
-    assert.equal(fetches, 1);
+    await concurrentChecks(1, 1);
     assert.equal(run(shallow, 'rev-parse', '--is-shallow-repository'), 'false');
+    await concurrentChecks(5, 0);
+    fs.writeFileSync(lock, String(process.pid));
+    assert.equal(ensureCommit(shallow, base), base);
     assert.equal(fs.existsSync(lock), false);
+    assert.equal(fs.existsSync(guard), false);
     assert.deepEqual(changedReviews(shallow, head, base), [reviews + 'look_a.md', reviews + 'look_b.md']);
     assert.throws(() => changedReviews(shallow, head, side), /is not an ancestor of HEAD/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
