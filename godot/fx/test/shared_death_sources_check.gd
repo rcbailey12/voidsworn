@@ -3,6 +3,7 @@ extends SceneTree
 
 const FX := preload("res://fx/fx.gd")
 const CORE := preload("res://fx/layers/core.gd")
+const DEATH := preload("res://fx/fx_death.gd")
 const GAS := preload("res://fx/fx_damage_plume.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
@@ -103,6 +104,23 @@ func _run() -> void:
 		var mode: float = dm.get_shader_parameter("mode")
 		_check((mode != CORE.FLAME) == (faction in ["ithar", "deathless", "hegemony"]), faction + " preserves the no-flame modes")
 	_check(LOOK.smoke("deathless") == 0.0 and LOOK.smoke("ithar") == 0.0, "Eclipse and Glasswrights keep no smoke")
+	# Issue 4579 (DEATH-SMOKE-LAYER-AUDIT): the Meridian faction share stays non-zero so hits and strike-craft puffs
+	# are intact, but DEATH.dsmoke gates full non-squadron warship deaths to zero (arc discharge in vacuum).
+	var meridian_holder := Node3D.new()
+	root.add_child(meridian_holder)
+	var meridian_mi := MeshInstance3D.new()
+	var meridian_box := BoxMesh.new()
+	meridian_box.size = Vector3(20, 4, 6)
+	meridian_mi.mesh = meridian_box
+	meridian_mi.set_surface_override_material(0, StandardMaterial3D.new())
+	meridian_holder.add_child(meridian_mi)
+	fx.add_ship("heg_warship_smoke_probe", meridian_holder, {"faction": "meridian", "cls": "Cruiser", "size": 1.0})
+	var heg_warship = fx.ship("heg_warship_smoke_probe")
+	_check(LOOK.smoke("meridian") > 0.0 and is_equal_approx(DEATH.dsmoke(heg_warship), 0.0),
+		"Meridian warship rides the arc-discharge zero gate while LOOK.smoke keeps hits and wing puffs alive")
+	fx.remove_ship("heg_warship_smoke_probe")
+	meridian_holder.queue_free()
+	await process_frame
 	var bio := WEAP._response_for("chorus")
 	_check(bio.tint == LOOK.ichor("chorus") and bio.mist == LOOK.scorch("chorus"), "Chorus hit uses shared muted ichor and gas")
 	_check(GAS.CORE_LIFE == 0.20 and GAS.SH.DAMAGE_PLUME.contains("float t = age;"), "vent heat is one 0.20 second shot")

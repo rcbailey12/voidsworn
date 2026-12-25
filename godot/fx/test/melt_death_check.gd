@@ -46,9 +46,12 @@ func check(ok: bool, why: String) -> void:
 
 
 func _run() -> void:
-	var b := await _kill("meridian", "Cruiser", "blast")
+	# Issue 4579: Meridian warships now gate death smoke to zero through DEATH.dsmoke (arc discharge in vacuum).
+	# The non-melt smoke control switches to Hullbreakers so the "plain blast still draws faction smoke" claim
+	# stays provable; LOOK.smoke("meridian") stays >0.0 for hits and strike craft, just not for warship deaths.
+	var b := await _kill("hullbreakers", "Cruiser", "blast")
 	print("MELT control blast %s" % JSON.stringify(b))
-	check(LOOK.smoke("meridian") > 0.0 and int(b["haze"]) > 0, "control: a plain blast death draws its faction's smoke (%d)" % b["haze"])
+	check(LOOK.smoke("hullbreakers") > 0.0 and int(b["haze"]) > 0, "control: a plain blast death draws its faction's smoke (%d)" % b["haze"])
 	check(int(b["flash"]) > 0, "control: a plain blast death draws its flash (%d)" % b["flash"])
 	check(b["style"] != "melt" and b["overlay"] != "melt", "control: a blast death keeps its own look")
 	for c in [["meridian", "Cruiser"], ["eclipse", "Cruiser"], ["meridian", "Frigate"], ["hullbreakers", "Frigate"], ["sunward", "Cruiser"]]:

@@ -6,6 +6,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const PLUME := preload("res://fx/fx_damage_plume.gd")
+const DEATH := preload("res://fx/fx_death.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LOOK := preload("res://fx/faction_look.gd")
@@ -192,7 +193,10 @@ func _check_hulk(faction: String) -> void:
 	var wreck: Dictionary = fx.dstate.wrecks[0]
 	var hulk: Node3D = wreck.nodes[0]
 	var vent := hulk.get_node_or_null("fx_hulk_vent") as MeshInstance3D
-	var smoke_share := PLUME.LOOK.smoke(faction)
+	# Issue 4579: Meridian warships break by electric arc discharge (no grey soot in vacuum). The faction's shared
+	# LOOK.smoke stays non-zero for hits and strike-craft puffs, but DEATH.dsmoke gates the warship death/hulk
+	# path to zero, matching what _hulk actually spawns.
+	var smoke_share := DEATH.dsmoke(s)
 	if smoke_share == 0.0:
 		_check(vent == null and wreck.lights.is_empty() and fx.flash_log.is_empty(), faction + " hulk stays dry and cold")
 		await _end()
@@ -327,7 +331,10 @@ func _run() -> void:
 		await _check_wounds(faction)
 	await _check_wing()
 	await _check_pool_reuse()
-	for faction in ["meridian", "eclipse", "glasswrights"]:
+	# Issue 4579 Neon R1: include a venting faction (Sunward) so the positive hulk-vent lifecycle assertions
+	# (baked atlas, HULK_DENSITY * smoke_share, 30 s thinning, 60 s settle, 120 s persistence, clear_wreck)
+	# stay live now that Meridian warship dsmoke is zero.
+	for faction in ["sunward", "meridian", "eclipse", "glasswrights"]:
 		await _check_hulk(faction)
 	for faction in ["eclipse", "chorus", "glasswrights"]:
 		for calm in [false, true]:

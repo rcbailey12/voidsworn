@@ -135,14 +135,18 @@ func _check_hulk(faction: String) -> void:
 	var vent := (fx.phys_root.find_child("fx_hulk_vent", true, false) as MeshInstance3D)
 	var wrecks: Array = fx.dstate.wrecks
 	_check(wrecks.size() == 1 and wrecks[0].lights.is_empty(), faction + " leaves an unlit hulk")
-	var share := LOOK.smoke(faction)
+	# Issue 4579: Meridian warships break by electric arc discharge; DEATH.dsmoke gates the warship hulk vent to
+	# zero even though LOOK.smoke("meridian") stays 0.25 for hits, breaches and strike-craft puffs.
+	var share := DEATH.dsmoke(ship)
 	_check(is_instance_valid(vent) == (share > 0.0), faction + " hulk vents only when its shared smoke amount is positive")
 	if is_instance_valid(vent):
 		var mat := vent.material_override as ShaderMaterial
 		var length := maxf(ship.hull.L * 0.20, 0.12)
 		var reach := length * sqrt(share)
+		# Issue 4579 Neon R1: colour_core matches the ship's _plume_glow(), which only equals RUPTURE.light_colour
+		# for Meridian and Eclipse under wounds_v2; Sunward and Hullbreakers fall back to fac.damage_glow.
 		_check(mat != null and mat.get_shader_parameter("colour_sheath") == _rgb(LOOK.scorch(faction))
-			and mat.get_shader_parameter("colour_core") == _rgb(RUPTURE.light_colour(ship.fac.interior))
+			and mat.get_shader_parameter("colour_core") == _rgb(ship._plume_glow())
 			and is_zero_approx(float(mat.get_shader_parameter("core_power")))
 			and is_equal_approx(float(mat.get_shader_parameter("density")), PLUME.HULK_DENSITY * share)
 			and (mat.get_shader_parameter("dimensions") as Vector2).is_equal_approx(Vector2(reach * 0.43, reach)),
@@ -252,8 +256,13 @@ func _check_cap(faction: String) -> void:
 func _run() -> void:
 	_check_split_vent()
 	_check_bay()
-	for faction in ["meridian", "eclipse"]:
+	# Issue 4579 Neon R1: include Sunward in the hulk loop so the positive shader-parameter branch
+	# (colour_sheath, colour_core, density, dimensions) actually runs now that Meridian and Eclipse both
+	# return share == 0.0. Wing smoke stays at Meridian + Eclipse because _matches_wing's sheath table is
+	# defined for those two factions only (chorus wings are covered by _check_split_vent).
+	for faction in ["sunward", "meridian", "eclipse"]:
 		_check_hulk(faction)
+	for faction in ["meridian", "eclipse"]:
 		_check_wing(faction)
 	_check_api()
 	for faction in MAIN_CAP:

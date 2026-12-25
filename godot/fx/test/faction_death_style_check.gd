@@ -103,12 +103,14 @@ func _run() -> void:
 	for r in [sun, ash, heg, ecl, glass]:
 		check(int(r["core_flash"]) == 1 and bool(r["core_light"]),
 			"%s cruiser: keeps its own core flash (%d) and core light (%s)" % [r["fac"], r["core_flash"], str(r["core_light"])])
-		if LOOK.smoke(r["fac"]) > 0.0:
+		# Issue 4579: Meridian warships break by electric arc discharge; DEATH.dsmoke gates split_gas to zero for them
+		# even though LOOK.smoke("meridian") is still 0.25 for hits, breaches and strike-craft puffs.
+		if LOOK.smoke(r["fac"]) > 0.0 and r["fac"] != "meridian":
 			check(int(r["split_gas"]) >= 2 and bool(r["split_gas_layered"]),
 				"%s cruiser: vents layered gas from torn faces (%d cards)" % [r["fac"], r["split_gas"]])
 		else:
 			check(int(r["split_gas"]) == 0, "%s cruiser: no smoke at the break" % r["fac"])
-	var venting := [today, sun, ash, heg]
+	var venting := [today, sun, ash]
 	check(int(flesh["split_gas"]) == 0 and int(flesh["core_flash"]) == 0 and int(flesh["smoke"]) == 0,
 		"chorus cruiser: rupture has no gas cards, fire core or smoke")
 	for r in venting:
@@ -122,7 +124,8 @@ func _run() -> void:
 			"%s frigate: keeps its own core flash (%d) and core light (%s)" % [fac, fr["core_flash"], str(fr["core_light"])])
 		check(int(fr["body_smoke"]) == 0,
 			"%s frigate: no broad post-flash smoke body when pieces break (%d)" % [fac, fr["body_smoke"]])
-		if LOOK.smoke(fac) > 0.0:
+		# Issue 4579: Meridian warships (every rules-unit hull, including frigates) ride the arc-discharge zero gate.
+		if LOOK.smoke(fac) > 0.0 and fac != "meridian":
 			check(int(fr["split_gas"]) >= 2 and bool(fr["split_gas_layered"]),
 				"%s frigate: vents layered gas from torn faces (%d cards)" % [fac, fr["split_gas"]])
 		else:
