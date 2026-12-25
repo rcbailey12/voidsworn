@@ -517,6 +517,9 @@ func _refill_shield(u, amount) -> float:
 	var before := float(z0(u.get("shp")))
 	u["shp"] = max(before, min(u["shMax"], before + amount)); syncShields(u)
 	return float(u["shp"]) - before
+# Issue 4589: Shield surge and the ward Command refill the whole pool, but never on a burning boss (rule E.1, escortsBreak) and
+# never on a ship whose shield generator is burnt out (its mid section is broken, damageSection). A generator knocked out for a turn still refills.
+func _takes_refill(u) -> bool: return not jt(u.get("burning")) and z0(g(u.get("st"), "shieldOff")) < 99
 func cubeRound(x: float, z: float) -> Dictionary:
 	var y = -x - z; var rx = JSM.jsround(x); var rz = JSM.jsround(z); var ry = JSM.jsround(y)
 	var dx = absf(rx - x); var dy = absf(ry - y); var dz = absf(rz - z)
@@ -2041,9 +2044,9 @@ func _undoPrintAll(u) -> String:
 	var usage = null
 	if B.get("usage") is Dictionary:
 		usage = B["usage"].duplicate(); usage.erase("moves")
-	var parts := PackedStringArray()
-	for x in B["units"]: parts.append(JSM.canon(x, "u", us if is_same(x, u) else UNDO_SKIP_U))
-	return JSM.canon(B, "b", UNDO_SKIP_B) + "|" + str((B["log"] as Array).size() if B.get("log") is Array else 0) + "|" + JSM.canon(usage) + "|" + str(UID) + "|" + ",".join(parts)
+	var parts := PackedStringArray(); var memo := {}   # issue 4589: the ships repeat the same few hundred names
+	for x in B["units"]: parts.append(JSM.canon(x, "u", us if is_same(x, u) else UNDO_SKIP_U, false, memo))
+	return JSM.canon(B, "b", UNDO_SKIP_B, false, memo) + "|" + str((B["log"] as Array).size() if B.get("log") is Array else 0) + "|" + JSM.canon(usage) + "|" + str(UID) + "|" + ",".join(parts)
 func _undoPick(u) -> Dictionary:
 	var o := {}
 	for k in UNDO_KEYS: o[k] = u.get(k)
@@ -2072,9 +2075,11 @@ func undoMark(u) -> Variant:
 	if c == null or c.spent or jt(u.get("dead")) or jt(B.get("over")) or jt(u.get("postFire")): return null
 	for w in u["weapons"]:
 		if jt(w.get("fired")): return null
-	if c.stack.size() > 0 and not _undoStill(u, c.stack[c.stack.size() - 1]):
+	var top = c.stack[c.stack.size() - 1] if c.stack.size() > 0 else null
+	if top != null and not _undoStill(u, top):
 		undoSpend(); return null
-	return {"c": c, "e": {"keys": _undoPick(u), "moves": B["usage"].get("moves") if B.get("usage") is Dictionary else null, "rng": rng.rng_u32(), "print": _undoPrintAll(u),
+	return {"c": c, "e": {"keys": _undoPick(u), "moves": B["usage"].get("moves") if B.get("usage") is Dictionary else null, "rng": rng.rng_u32(),
+		"print": top.print if top != null else _undoPrintAll(u),   # issue 4589: _undoStill has just found the state equal to this print
 		"free": c.stack.size() == 0 and jt(B.get("alt")) and B.get("activeUnit") != null and is_same(B["activeUnit"], u)}}
 func undoSeal(u, m) -> void:
 	if m == null or not is_same(UNDO, m.c) or m.c.spent: return
@@ -2996,7 +3001,7 @@ func _hitChance_raw(u, w, t) -> float:
 	if u.get("riderAimDown") != null and B != null and B["round"] <= int(u["riderAimDown"]): c -= riderN("sekhmar")   # issue 1651 Sekhmar rider
 	if jt(t.get("isSq")) and w["k"] != "flak" and w["k"] != "sq": c -= 15
 	var tree := _any_skill()
-	var noShadow = tree and treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]   # Umbra T3a
+	var noShadow = tree and u["side"] == "player" and treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]   # Umbra T3a
 	if not noShadow:
 		c -= _cover_penalty_vs(t, d)
 		if _foot_has_terrain(u, "storm") and not jt(g(u.get("fx"), "stormWard")): c -= 10
@@ -3098,7 +3103,7 @@ func hitWhy(u, w, t, shown: float = -1.0) -> Array:
 	if sah > 0.0: add.call("Stationary shooter", sah)
 	if u.get("riderAimDown") != null and B != null and B["round"] <= int(u["riderAimDown"]): add.call("Dazzled", -float(riderN("sekhmar")))
 	if jt(t.get("isSq")) and w["k"] != "flak" and w["k"] != "sq": add.call("Small craft", -15.0)
-	var noShadow = treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]
+	var noShadow = u["side"] == "player" and treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]
 	if not noShadow:
 		var cov := _cover_penalty_vs(t, d)
 		if cov > 0: add.call("Target in nebula" if cov == 15 else "Target in debris", -float(cov))
@@ -3209,7 +3214,7 @@ func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 		var lf = treeSkill("longFocus")
 		if lf != null and player and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and hdist(u, t) > float(w["r"]) / 2.0: m += treeAddVal(u, "dmgPct", lf["n"])
 		var ff = treeSkill("flawForever")
-		if ff != null and (w["k"] == "lance" or capM3("flawForever")) and B != null and B.get("treeFlaw") != null and t["id"] == B["treeFlaw"]: m += treeAddVal(u, "dmgPct", ff["n"])
+		if ff != null and player and (w["k"] == "lance" or capM3("flawForever")) and B != null and B.get("treeFlaw") != null and t["id"] == B["treeFlaw"]: m += treeAddVal(u, "dmgPct", ff["n"])
 		var ia = treeSkill("inheritedAim")
 		if ia != null and player and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and z0(u.get("hexMoved")) == 0: m += treeAddVal(u, "dmgPct", ia["n"])   # Vex T2b (issue 4572: a boss can give the same volley, so both need your side)
 	if tree and player:
@@ -4206,7 +4211,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if npfx != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"]: treeFx(t, "namedPrey", "the named prey falls")
 		if npfx != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] - 1 and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"] and capM3("namedPrey"): m3Fx(t, "namedPrey", "the debt carries forward")
 		var bf = treeSkill("burnFlaw")
-		if bf != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]:
+		if bf != null and u["side"] == "player" and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]:
 			var n3 = z0(B["tr"]["volleyHits"].get(t["id"])) + 1; B["tr"]["volleyHits"][t["id"]] = n3
 			if n3 >= 3: t["_treePierce"] = 1
 			treeFx(t, "burnFlaw", "the third hit passes the shields" if n3 >= 3 else "hits stack")
@@ -7174,7 +7179,7 @@ func runCommand(side, c, tier) -> bool:
 			if B.get("treePending") == null: B["treePending"] = []
 			B["treePending"].append({"k": "rechargeLit", "r": B["round"]})
 		for u in alive(side):
-			if jt(u.get("shMax")):
+			if jt(u.get("shMax")) and _takes_refill(u):
 				var gained := _refill_shield(u, u["shMax"])
 				if gained > 0: _emit_shield_regen(u, gained, "cmd_iron")
 		if side == "player":
@@ -7903,7 +7908,7 @@ func canAbility(u) -> bool:
 	var ab = u["ab"]
 	if ab in ["evasive", "overburn", "phase"] and jt(u.get("postFire")) and postFireMp(u) <= 0: return false
 	if ab in ["overburn", "blink"] and pinned(u): return false   # issue 4552: nothing but movement. Evasive burn and Fold skip still protect it.
-	if ab == "surge" and jt(u.get("st")) and u["st"]["shieldOff"] >= 99: return false
+	if ab == "surge" and not _takes_refill(u): return false
 	if ab == "launch": return false   # Both sides replace lost wings at turn start.
 	if ab == "reload":
 		if unitDisarmed(u): return false
@@ -8048,7 +8053,8 @@ func _useAbility_raw(u, arg = null) -> bool:
 	if jt(B.get("usage")) and u["side"] == "player": B["usage"]["ab"][u["ab"]] = z0(B["usage"]["ab"].get(u["ab"])) + 1
 	emit({"t": "ability", "unit": u["id"], "ab": a, "hex": arg.get("hex") if arg is Dictionary else null})
 	if a == "evasive":
-		u["evBuff"] = 25; addMp(u, 2, jt(u.get("postFire"))); flt(u, "Evasive", "#9fe3ff", -24)
+		u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + 25.0)   # issue 4589: on top of evasion it already has, like every other source
+		addMp(u, 2, jt(u.get("postFire"))); flt(u, "Evasive", "#9fe3ff", -24)
 	if a == "reload": _reload_tubes(u)
 	if a == "focus":
 		u["focus"] = true; flt(u, "Focus fire", "#f0b35a", -24)
@@ -8070,7 +8076,7 @@ func _useAbility_raw(u, arg = null) -> bool:
 		JSM.ssort(ts, func(p, q): return float(p["hp"]) / p["maxHp"] - float(q["hp"]) / q["maxHp"])
 		if ts.size() > 0:
 			var t = ts[0]; var h = min(t["maxHp"] - t["hp"], JSM.jsround(t["maxHp"] * 0.2))
-			t["hp"] += h
+			t["hp"] += h; treeMarkRepair(t)   # issue 4589: a repair for Seveth's skills, as Regrow is
 			_emit_heal(t, float(h), "reclaim")
 			flt(t, "+" + ns(h) + " hull", eclCol(t), -24)
 			var who = "its own hull" if is_same(t, u) else String(t["name"])
