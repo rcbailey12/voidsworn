@@ -496,13 +496,15 @@ void fragment() {
 # ---- The Hollow Sun as a black hole (R51 round 2, lore round 4): the same look as G4's dead-star board
 # (godot/world/world_shaders.gd DISC, DISC_FRONT, LENS), with TIME in place of the battle's scene_t global.
 
-# The swirling gas BH_DISC and BH_FRONT share: the varyings, the vertex stage and the open first part of fragment(),
-# which each shader finishes. Stored shaders are found by their exact text, so an edit here changes both.
-const BH_SWIRL := """
+# BH_DISC and BH_FRONT share this vertex stage and the gas swirl that opens fragment(). Each shader keeps its own
+# fragment() braces, because authored_fx_lint reads only the text written in the shader itself. Stored shaders are found
+# by their exact text, so an edit here changes both.
+const BH_VERTEX := """
 varying vec3 vL;
 varying vec3 vW;
-void vertex() { vL = VERTEX; vW = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-void fragment() {
+void vertex() { vL = VERTEX; vW = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }"""
+
+const BH_SWIRL := """
 	vec2 q = vL.xz;
 	float r = length(q);
 	float u = clamp((r - r_in) / (r_out - r_in), 0.0, 1.0);
@@ -525,7 +527,8 @@ uniform float spin = 0.3;
 uniform float gain = 1.0;
 uniform float exposure_gain = 1.0;
 uniform float front_cut = 0.0;
-uniform vec3 hole_center = vec3(0.0);""" + BH_SWIRL + """
+uniform vec3 hole_center = vec3(0.0);""" + BH_VERTEX + """
+void fragment() {""" + BH_SWIRL + """
 	float dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.7, 1.0, u)) * (0.55 + 0.7 * sp) * (0.75 + 0.45 * sp2);
 	vec3 c = hs_blackbody_color(hs_plasma_temperature(u, sp, 1.0 - sp2, sp2)) * (2.6 - 2.0 * u);
 	vec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);
@@ -548,7 +551,8 @@ uniform float r_out = 3.0;
 uniform float spin = 0.3;
 uniform float gain = 1.0;
 uniform float exposure_gain = 1.0;
-uniform vec3 hole_center = vec3(0.0);""" + BH_SWIRL + """
+uniform vec3 hole_center = vec3(0.0);""" + BH_VERTEX + """
+void fragment() {""" + BH_SWIRL + """
 	float dens = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.75, 1.0, u)) * (0.45 + 0.75 * sp) * (0.7 + 0.5 * sp2);
 	vec3 c = hs_blackbody_color(hs_plasma_temperature(u, sp, 1.0 - sp2, sp2)) * (2.4 - 1.8 * u);
 	vec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);
