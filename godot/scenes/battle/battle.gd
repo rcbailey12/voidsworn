@@ -1924,6 +1924,13 @@ func _preload_hulls(v: Dictionary) -> void:
 				continue
 		if not to_prefetch.has(p):
 			to_prefetch.append(p)
+	# Issue 4486: the headless dummy renderer has no lock on its RID tables, so hull meshes load on the main thread there.
+	if DisplayServer.get_name() == "headless" and ShipView._prefetch_cap_override <= 0:
+		for p in to_prefetch:
+			var res := ResourceLoader.load(p)
+			if res != null:
+				_preload[p] = res
+		return
 	for p in stage.prefetch_ship_scenes(to_prefetch):
 		_preload[p] = null
 
