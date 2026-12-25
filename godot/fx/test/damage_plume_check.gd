@@ -331,7 +331,10 @@ func _run() -> void:
 		await _check_wounds(faction)
 	await _check_wing()
 	await _check_pool_reuse()
-	for faction in ["meridian", "eclipse", "glasswrights"]:
+	# Issue 4579 Neon R1: include a venting faction (Sunward) so the positive hulk-vent lifecycle assertions
+	# (baked atlas, HULK_DENSITY * smoke_share, 30 s thinning, 60 s settle, 120 s persistence, clear_wreck)
+	# stay live now that Meridian warship dsmoke is zero.
+	for faction in ["sunward", "meridian", "eclipse", "glasswrights"]:
 		await _check_hulk(faction)
 	for faction in ["eclipse", "chorus", "glasswrights"]:
 		for calm in [false, true]:
