@@ -87,22 +87,30 @@ class FullText extends PanelContainer:
 		var c := get_viewport().gui_get_hovered_control()
 		while c != null and c.tooltip_text == "":
 			c = null if c.top_level or c.mouse_filter == MOUSE_FILTER_STOP else c.get_parent_control()
-		return c != null and (_pointer or c.get_children().any(func(n): return n is PopupPanel and n.visible))
+		if c != null and (_pointer or c.get_children().any(func(n): return n is PopupPanel and n.visible)): return true
+		# A rail's own hover card, which the yard hangs beside its page.
+		return _page().get_parent().find_children("RowHoverCard", "Control", true, false).any(func(n): return n.is_visible_in_tree())
 
-	# Finds its place again only when something moved. A panel with no clear place tries a wider, shorter shape.
-	func _place(card: Rect2) -> void:
-		var bounds := get_viewport_rect().grow(-10.0 * _k)
+	# The dialog or the page the control is on.
+	func _page() -> Control:
 		var page := _on
 		while page.get_parent_control() != null and not page.get_global_rect().encloses(get_viewport_rect()): page = page.get_parent_control()
+		return page
+
+	# Finds its place again only when something moved. A panel with no clear place tries a wider, shorter shape, up to the
+	# whole window's width.
+	func _place(card: Rect2) -> void:
+		var bounds := get_viewport_rect().grow(-10.0 * _k)
 		var taken := [card]
-		for b: Control in page.find_children("*", "BaseButton", true, false):
+		for b: Control in _page().find_children("*", "BaseButton", true, false):
 			var part := _in_sight(b)
 			if b != _on and part.has_area(): taken.append(part)
 		if _found == [bounds, taken]: return
 		_found = [bounds, taken]
 		var edge := (_scroll.get_global_rect() if _scroll != null else card).end.x + 20.0 * _k
-		var room := floorf(bounds.end.x - edge - get_theme_stylebox("panel").get_minimum_size().x) - 1.0
-		for wide: float in [minf(room, 280.0 * _k) if room >= 240.0 * _k else 280.0 * _k, 420.0 * _k, 560.0 * _k]:
+		var pad := get_theme_stylebox("panel").get_minimum_size().x
+		var room := floorf(bounds.end.x - edge - pad) - 1.0
+		for wide: float in [minf(room, 280.0 * _k) if room >= 240.0 * _k else 280.0 * _k, 420.0 * _k, 560.0 * _k, floorf(bounds.size.x - pad) - 1.0]:
 			_words.custom_minimum_size.x = wide
 			_words.size.x = wide
 			_words.update_minimum_size()
@@ -119,9 +127,9 @@ class FullText extends PanelContainer:
 		var beside := maxf(edge, minf(edge + 2.0 * gap, bounds.end.x - size.x))
 		var best := Vector2.INF
 		var least := INF
-		var ys := [card.position.y]
+		var ys := [card.position.y, bounds.position.y, bounds.end.y - size.y]
 		for r: Rect2 in taken: ys.append_array([r.end.y + gap, r.position.y - gap - size.y])
-		for x: float in [beside, card.position.x, card.end.x - size.x]:
+		for x: float in [beside, card.position.x, card.end.x - size.x, bounds.position.x]:
 			for y: float in ys:
 				var spot := Rect2(x, y, size.x, size.y)
 				var far := absf(y - card.position.y) if x == beside else bounds.size.y + absf(spot.get_center().y - card.get_center().y)
