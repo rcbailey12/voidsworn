@@ -30,10 +30,8 @@ static func lo(x: float) -> int:
 static func words(h: int, l: int) -> float:
 	var p := _pb8(); p.encode_s32(4, to_i32(h)); p.encode_u32(0, l & 0xFFFFFFFF); return p.decode_double(0)
 static func hex64(x: float) -> String:
-	var p := _pb8(); p.encode_double(0, x)
-	var s := ""
-	for i in range(7, -1, -1): s += "%02x" % p[i]
-	return s
+	var p := _pb8(); p.encode_double(0, x); p.reverse()
+	return p.hex_encode()
 static func from_hex64(h: String) -> float:
 	var p := _pb8()
 	for i in range(8): p[7 - i] = h.substr(i * 2, 2).hex_to_int()
@@ -592,43 +590,51 @@ static func num(v) -> String:
 	var f := float(v)
 	if f == floor(f) and absf(f) < 9007199254740992.0: return str(int(f))
 	return "\"d:" + hex64(f) + "\""
+# Issue 4589: the engine's own replace does the work, not a loop over the characters. The backslash goes first, so the later
+# steps never touch one that this function wrote.
+const SHORT_ESCAPES := {8: "\\b", 9: "\\t", 10: "\\n", 12: "\\f", 13: "\\r"}
 static func jstr(s: String) -> String: # JSON.stringify for a string
-	var o := "\""
-	for ch in s:
-		var c := ch.unicode_at(0)
-		if ch == "\"": o += "\\\""
-		elif ch == "\\": o += "\\\\"
-		elif c == 8: o += "\\b"
-		elif c == 12: o += "\\f"
-		elif c == 10: o += "\\n"
-		elif c == 13: o += "\\r"
-		elif c == 9: o += "\\t"
-		elif c < 0x20: o += "\\u%04x" % c
-		else: o += ch
-	return o + "\""
+	var o := s.replace("\\", "\\\\").replace("\"", "\\\"")
+	if o.strip_escapes() != o: # rare: a character below 32
+		for c in range(1, 32): o = o.replace(char(c), SHORT_ESCAPES.get(c, "\\u%04x" % c))
+	return "\"" + o + "\""
 # plain=true: data tables (no ship references); otherwise a nested ship is written as "@id"
-static func canon(v, top: String = "", skip: Dictionary = {}, plain: bool = false) -> String:
-	if v == null: return "null"
-	match typeof(v):
-		TYPE_BOOL: return "true" if v else "false"
-		TYPE_INT, TYPE_FLOAT: return num(v)
-		TYPE_STRING, TYPE_STRING_NAME: return jstr(String(v))
-		TYPE_ARRAY:
-			var parts := PackedStringArray()
-			for x in v: parts.append(canon(x, "", {}, plain))
-			return "[" + ",".join(parts) + "]"
-		TYPE_DICTIONARY:
-			if top == "" and not plain and is_unit(v): return jstr("@" + String(v["id"]))
-			var ks := []
-			for k in v.keys():
-				if v[k] == null or skip.has(k): continue
-				if typeof(v[k]) == TYPE_CALLABLE: continue
-				ks.append(String(k))
-			ks.sort()
-			var parts := PackedStringArray()
-			for k in ks: parts.append(jstr(k) + ":" + canon(v[k], "", {}, plain))
-			return "{" + ",".join(parts) + "}"
-	return "null"
+# memo keeps what this print has worked out, because a battle repeats the same few hundred strings, numbers and key lists. A caller
+# may share one between the parts of one print, never between threads.
+static func canon(v, top: String = "", skip: Dictionary = {}, plain: bool = false, memo: Dictionary = {}) -> String:
+	if v is Dictionary and (top != "" or plain or not is_unit(v)): return _canon_dict(v, skip, plain, memo)
+	return _canon(v, plain, memo)
+static func _canon(v, plain: bool, memo: Dictionary) -> String:
+	var kind := typeof(v)
+	if kind == TYPE_DICTIONARY: return _canon_dict(v, {}, plain, memo) if plain or not is_unit(v) else jstr("@" + String(v["id"]))
+	if kind == TYPE_ARRAY:
+		var parts := PackedStringArray()
+		for x in v: parts.append(_canon(x, plain, memo))
+		return "[" + ",".join(parts) + "]"
+	var text := "null"
+	if kind == TYPE_INT or kind == TYPE_FLOAT: text = num(v)
+	elif kind == TYPE_STRING or kind == TYPE_STRING_NAME: text = jstr(String(v))
+	elif kind == TYPE_BOOL: text = "true" if v else "false"
+	if kind != TYPE_FLOAT or not is_nan(v): memo[v] = text   # a NaN prints its own bits, and two of them count as one key
+	return text
+static func _canon_dict(v: Dictionary, skip: Dictionary, plain: bool, memo: Dictionary) -> String:
+	var shape := v.keys(); var order = memo.get(shape)   # [the keys in print order, each key's text and colon]
+	if order == null:
+		var ks := PackedStringArray(); var labels := PackedStringArray()
+		for k in shape: ks.append(String(k))
+		ks.sort()
+		for k in ks: labels.append(jstr(k) + ":")
+		order = [ks, labels]; memo[shape] = order
+	var names: PackedStringArray = order[0]; var starts: PackedStringArray = order[1]
+	var parts := PackedStringArray()
+	for i in names.size():
+		var x = v[names[i]]
+		if x == null or skip.has(names[i]): continue
+		var kind := typeof(x)
+		if kind == TYPE_CALLABLE: continue
+		var text = memo.get(x) if kind != TYPE_DICTIONARY and kind != TYPE_ARRAY else null
+		parts.append(starts[i] + (text if text != null else _canon(x, plain, memo)))
+	return "{" + ",".join(parts) + "}"
 static func sha256(s: String) -> String:
 	var h := HashingContext.new(); h.start(HashingContext.HASH_SHA256); h.update(s.to_utf8_buffer())
 	return h.finish().hex_encode()
