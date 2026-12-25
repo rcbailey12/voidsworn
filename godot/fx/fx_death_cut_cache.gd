@@ -23,7 +23,7 @@ const CODE := ["res://fx/fx_death.gd", "res://fx/fx_death_cut_cache.gd", "res://
 	"res://fx/layers/debris.gd", "res://fx/fx_death_beats.gd", "res://fx/fx_destruct_labels.gd", "res://fx/layers/rupture.gd",
 	"res://fx/layers/pilot.gd", "res://fx/layers/meridian.gd", "res://fx/fx_fragments.gd", "res://fx/fx_destruct_proxy.gd",
 	"res://fx/fx_death_vfx.gd", "res://fx/breakup_profile.gd", "res://world/hull_debris.gd", "res://rules/faction_ids.gd",
-	"res://render/stage_in.gd", "res://render/look.gd", "res://fx/fx_upload_gate.gd"]
+	"res://render/stage_in.gd", "res://render/look.gd", "res://fx/fx_upload_gate.gd", "res://audio/death_audio.gd"]
 
 # Checks only (as fx_shield_cache.gd off, issue 3197): true makes every cut a miss and reads and writes nothing, so a
 # check sees a cold cut. VS_DEATH_CUT_DISK=0 does the same for a whole run (the PC load clock's before).
