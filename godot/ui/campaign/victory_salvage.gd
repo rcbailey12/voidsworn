@@ -72,6 +72,10 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 			tally_lbl.name = "VictoryTally"
 			tally_lbl.tooltip_text = pay_tip
 			v.add_child(tally_lbl)
+	# Issue 4546: the free patch every win gives (with the stop's own repair, when it paid one). No figure, no line.
+	var patch := float(d.get("fieldPatch", 0.0))
+	if victory and patch > 0.0:
+		p.call("Field patch: +%s %s across the fleet." % [C.numstr(patch), "carapace" if R["fac"] == "chorus" else "hull"], VERD)
 	var fates := PackedStringArray()
 	var lost := PackedStringArray()
 	if victory and not sm.get("lost", []).is_empty():

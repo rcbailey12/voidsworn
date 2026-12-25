@@ -216,7 +216,7 @@ func clear_region(region: Control) -> void:
 	ink = ink.filter(func(n): return is_instance_valid(n) and n.is_inside_tree())
 
 func mode(which: String) -> void:
-	state["mode"] = which; state["held"] = {}; state.erase("move_error"); refresh()
+	state["mode"] = which; state["held"] = {}; state.erase("move_error"); state.erase("spend_graft"); refresh()
 
 func select_ship(uid: String) -> void:
 	var held = state["held"]
@@ -238,6 +238,7 @@ func select_ship(uid: String) -> void:
 	refresh()
 
 func refresh() -> void:
+	if state["mode"] != "doctrine": state.erase("spend_graft")   # picking a ship drops an open question
 	clear_region(workspace); clear_region(detail)
 	for r in rows: r["button"].queue_redraw()
 	var ship = C._ship(state["uid"])
@@ -491,23 +492,56 @@ func doctrine() -> void:
 	var v = chooser("Fleet doctrine"); var fa = View.faction_action(C)
 	if fa.is_empty(): v.add_child(body("No faction action available.")); return
 	v.add_child(body(str(fa["n"]).to_upper(), 32, GS.TEXT, GS.sheet_name())); v.add_child(body(fa["d"]))
+	var asked := str(state.get("spend_graft", ""))
+	if asked != "" and asked == _graft_spent(): _confirm_graft(v, asked); return
+	state.erase("spend_graft")   # the hold changed under the question
 	v.add_child(body(fa["cost"], 18, GS.TEXT))
 	if fa["armed"]: v.add_child(body("Armed for the next battle."))
 	var b = Button.new(); b.text = "Used This Sector" if fa["used"] else "Use Doctrine"
 	b.disabled = not C.verbCanUse(); style_link(b); b.alignment = HORIZONTAL_ALIGNMENT_LEFT; b.set_meta("faction_action", true)
-	b.pressed.connect(func(): state["mode"] = ""; C.act("factionVerb", "")); v.add_child(b)
+	var graft := _graft_spent()
+	if graft != "": b.pressed.connect(func(): state["spend_graft"] = graft; refresh())
+	else: b.pressed.connect(func(): state["mode"] = ""; C.act("factionVerb", ""))
+	v.add_child(b)
+
+# The graft the action would eat: the rules take the first one in the hold (campaign.gd useVerb). "" when it eats none.
+func _graft_spent() -> String:
+	var V = C.verbFor()
+	if V == null or not C.verbCanUse() or C.verbFree(V) or not (V.get("cost") is Dictionary) or not C.jt(V["cost"].get("mod")): return ""
+	return str(C.RUN["inventory"][0])
+
+# Issue 4546: a graft is gone for good, so the page names it and asks first, with the safe answer in front.
+func _confirm_graft(v: VBoxContainer, graft: String) -> void:
+	var graft_name: String = T3.title_case(C.modName(graft))
+	v.add_child(body("Consume %s from the hold?" % graft_name, 20, GS.TEXT, GS.sheet_medium()))
+	v.add_child(body(C.MODULES[graft]["d"]))
+	var keep := Button.new(); keep.text = "Keep It"; keep.name = "KeepGraft"; keep.set_meta("keep_graft", true)
+	keep.pressed.connect(func(): mode("doctrine"))
+	var spend := Button.new(); spend.text = "Consume " + graft_name; spend.name = "SpendGraft"; spend.set_meta("spend_graft", graft)
+	spend.pressed.connect(func():
+		if _graft_spent() != graft: mode("doctrine"); return   # never a graft other than the one named
+		state["mode"] = ""; state.erase("spend_graft"); C.act("factionVerb", ""))
+	for b: Button in [keep, spend]:
+		style_link(b); b.alignment = HORIZONTAL_ALIGNMENT_LEFT; b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; v.add_child(b)
+	# A redraw builds the page before it is on screen. There campaign_ui gives the keyboard back to the button by its name.
+	if keep.is_inside_tree(): keep.grab_focus()
 
 func done() -> void:
-	state["held"] = {}; state["mode"] = ""; C.act("backShipyard" if back == "shipyard" else "backMap", "")
+	state["held"] = {}; state["mode"] = ""; state.erase("spend_graft"); C.act("backShipyard" if back == "shipyard" else "backMap", "")
 
 func handle_key(e: InputEventKey) -> bool:
 	if e.keycode == KEY_C: mode("doctrine"); return true
 	if e.keycode == KEY_H: mode("hold"); return true
 	if e.keycode == KEY_ESCAPE:
-		if state["mode"] != "" or not state["held"].is_empty(): mode("")
+		if state.has("spend_graft"): mode("doctrine")   # back out of the question, not of the page
+		elif state["mode"] != "" or not state["held"].is_empty(): mode("")
 		else: done()
 		return true
 	if KeyBindings.is_menu_confirm(e.keycode):
-		if e.keycode == KEY_SPACE and RewardPick.enter_is_spoken_for(get_viewport()): return false   # Space presses the highlighted button
+		if RewardPick.enter_is_spoken_for(get_viewport()): return false   # Enter and Space press the highlighted button (9.3a)
+		if state.has("spend_graft"):   # an open question is answered, never walked out of
+			var keep := workspace.find_child("KeepGraft", true, false) as Button
+			if keep != null: keep.grab_focus()
+			return true
 		done(); return true
 	return false
