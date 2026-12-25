@@ -118,9 +118,10 @@ static func light_muzzle(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: 
 			var l_ember_sz := 0.80 * sz
 			BOOK.draw(fx, "lw_muzzle_embers_macro", p, dir, t + 0.01, l_ember_sz, 0.20, col,
 				1.3 * c, dir * 0.35 * sz * u, 0.88, 1.0, 2.5)
-		if w >= 3 and not ballistic and not organic and not fx.reduce_flashing:
-			W.spawn_w2_muzzle_petals(fx, p + dir * 0.04 * k * u, dir, t, col, sz * 0.68, 0.20, true)
-			fx.dst(p + dir * 0.32 * k * u, t + 0.02, 0.28, 0.50 * k, 1.35 * k, 1, 0.15, dir)
+		# Issue 4533: from class 2, as on the shell guns. No gun that fires through here is heavy enough for class 3 today.
+		if w >= 2 and not ballistic and not organic and not fx.reduce_flashing:
+			W.spawn_w2_muzzle_petals(fx, p + dir * 0.04 * k * u, dir, t, col, sz * (0.68 if w >= 3 else 0.52), 0.20, w >= 3)
+			fx.dst(p + dir * 0.32 * k * u, t + 0.02, 0.28, 0.50 * k, 1.35 * k, 1, 0.15 if w >= 3 else 0.10, dir)
 	if not ballistic:
 		var bounce_dir: Vector3 = (mn + dir * 0.4).normalized() if mn.length_squared() > 0.01 else dir
 		var lp: Vector3 = p + bounce_dir * 1.0 * k * u if mn.length_squared() > 0.01 else p + offset
@@ -148,7 +149,7 @@ static func gauss(fx, from: Vector3, dir: Vector3, tf: float, wind: float, col: 
 	for s in 4:
 		var at := from - dir * (1.6 - s * 0.5) * ka
 		BOOK.draw(fx, "lw_muzzle_coil_gauss", at, dir, tf - wind + s * wind / 4.0,
-			1.0 * sz, wind - s * wind / 4.0, col, 2.2, Vector3.ZERO, 1.0, 1.0)
+			1.0 * sz, wind - s * wind / 4.0, col, 2.2 * c, Vector3.ZERO, 1.0, 1.0)
 	fx.light(from, tf - wind, wind, 2.0, col, 2)
 	if fx.quality != "low":
 		# the capacitor dump: hoops close on the mouth and its glow swells into the fire beat (under the flash line)
@@ -227,7 +228,7 @@ static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, co
 static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float, charge: float, col: Color, ka: float, w := 2, beam := {}) -> void:
 	var sz: float = ka * BOOK.size(fx)
 	BOOK.draw(fx, "lw_muzzle_gather_lance", from, dir, tf - charge, 4.6 * sz, charge,
-		col.lerp(Color.WHITE, 0.2), 3.2, Vector3.ZERO, 1.0, 1.0, 30.0, null, -1.0, beam)
+		col.lerp(Color.WHITE, 0.2), 3.2 * _calm(fx), Vector3.ZERO, 1.0, 1.0, 30.0, null, -1.0, beam)
 	_w().beam_light(fx, beam, from, dir, mn, ka, tf - charge, charge, 6.0, col)
 	if fx.quality == "low":
 		return
