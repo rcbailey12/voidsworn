@@ -147,7 +147,7 @@ func _font(p: String) -> Font:
 
 func bind(campaign) -> void:
 	C = campaign
-	teaching = CampaignTips.new(); add_child(teaching); teaching.bind(C); teaching.clock_shown = hunter_strip_shown
+	teaching = CampaignTips.new(); add_child(teaching); teaching.bind(C); teaching.clock_shown = hunter_strip_shown; teaching.legend_rect = stop_legend_rect
 	if "playtest_default" in C: C.playtest_default = true   # R1 (Ryan, Nov 1): the real game opens with everything unlocked for playtests; the player can switch it off
 	C.changed.connect(func(): _dirty = true)
 	var story := _story()
@@ -545,6 +545,7 @@ func render() -> void:
 	_page_scroll = null
 	_modal_scroll = null
 	_hunter_strip = null
+	_legend = null
 	for ch in page_box.get_children(): ch.queue_free()
 	for ch in modal_box.get_children(): ch.queue_free()
 	_acts = pg["acts"]
@@ -2031,6 +2032,7 @@ func _map_chrome(wrap: Control, top: Control, purse: Control) -> void:
 	var left := float(px(COL_W + 24))   # clear of the briefing column
 	var right := get_viewport().get_visible_rect().size.x - px(MAP_EDGE) - px(24)
 	var legend := _stop_legend(); wrap.add_child(legend); wrap.move_child(legend, 0)
+	_legend = legend
 	legend.position = Vector2(left, px(32))
 	if left + legend.get_combined_minimum_size().x > right - top.get_combined_minimum_size().x:   # too narrow for one line
 		var row: Container = legend.get_child(0); var grid := GridContainer.new(); grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2166,6 +2168,11 @@ func _show_pick_now() -> void:   # rebuild the column at once (Hide fleet is a s
 var _hunter_strip: Control = null
 func hunter_strip_shown() -> bool:
 	return is_instance_valid(_hunter_strip) and _hunter_strip.is_visible_in_tree()
+
+# Where the chart's legend is now, empty when the page has none. The map's teaching cards open below it (issue 4565).
+var _legend: Control = null
+func stop_legend_rect() -> Rect2:
+	return _legend.get_global_rect() if is_instance_valid(_legend) and _legend.is_visible_in_tree() else Rect2()
 
 func _hunter_matters(N: Dictionary) -> bool:
 	if N.is_empty() or N["dead"]: return false

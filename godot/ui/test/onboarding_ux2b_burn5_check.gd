@@ -23,6 +23,9 @@ const StaticCaches := preload("res://render/static_caches.gd")
 
 const SIZES := [Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES := [1.0, 1.3]
+# The map's teaching cards and its legend meet in 4:3 and 5:4 windows at Large and Larger, so these go further (review round 1).
+const CARD_SIZES := [Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1280, 1024), Vector2i(1920, 1080), Vector2i(2560, 1440)]
+const CARD_SCALES := [1.0, 1.15, 1.3]
 const BADGE := "Recommended First Fleet"
 const NO_RETREAT := "You cannot retreat."
 const TOPIC := "Losing and the Hunter"
@@ -64,6 +67,7 @@ func _resize(size: Vector2i, scale: float) -> void:
 	root.size = size
 	UiScale.set_player(scale)
 	ui._rescale()
+	if ui.teaching.hud != null: ui.teaching._resize()   # the cards take the new scale too, whether or not the window changed
 	ui._dirty = true
 	await _frames()
 
@@ -116,6 +120,7 @@ func _run() -> void:
 	await _flagship_stop()
 	for size: Vector2i in SIZES:
 		for scale: float in SCALES: await _grid(size, scale)
+	await _map_cards()
 	await _planted()
 	UiScale.set_player(1.0)
 	ui.queue_free()
@@ -140,9 +145,9 @@ func _profile(finished: Variant) -> void:
 	C.rng.rnd_seed(4565)
 
 
-func _new_run() -> void:
+func _new_run(admiral := "vex", fac := "sunward") -> void:
 	_profile(0)
-	C.newRun("vex", "sunward")
+	C.newRun(admiral, fac)
 	C.modal_d = null
 
 
@@ -545,6 +550,46 @@ func _grid(size: Vector2i, scale: float) -> void:
 	await _check_help(tag)
 	await _check_abandon(tag)
 	await _check_map(tag)
+
+
+# ---------------------------------------------------------------- 2 and 6 together: a map card never covers the legend
+
+func _check_card(id: String, tag: String) -> void:
+	check(ui.teaching.current == id, "%s: %s is up (%s)" % [tag, id, ui.teaching.current])
+	if ui.teaching.current != id: return
+	var card: Control = ui.teaching.hud.tipcard
+	var legend: Control = ui.page_box.find_child("StopLegend", true, false)
+	_fits(card, "%s: %s" % [tag, id])
+	check(legend.is_visible_in_tree() and not card.get_global_rect().intersects(legend.get_global_rect()),
+		"%s: %s keeps clear of the legend (%s, %s)" % [tag, id, card.get_global_rect(), legend.get_global_rect()])
+	var links: Control = ui.page_box.find_child("MapLinks", true, false)
+	check(not card.get_global_rect().intersects(links.get_global_rect()), "%s: %s keeps clear of the map links" % [tag, id])
+
+
+func _map_cards() -> void:
+	for who: Array in [["vex", "sunward"], ["matriarch", "chorus"]]:
+		for size: Vector2i in CARD_SIZES:
+			for scale: float in CARD_SCALES:
+				var tag := "%s, %dx%d at %.2f" % [who[1], size.x, size.y, scale]
+				await _resize(size, scale)
+				_new_run(who[0], who[1])
+				_fresh_tips()
+				await _map(true, 1)
+				_check_card("c_map", tag)
+				ui.teaching._action("tip_ok", "c_map")
+				await _frames()
+				_check_card("c_clock", tag)
+		# A card that is already up moves with the window, there and back.
+		for size: Vector2i in [CARD_SIZES[0], CARD_SIZES[3], CARD_SIZES[2]]:
+			await _resize(size, 1.3)
+			_check_card("c_clock", "%s, resized to %dx%d" % [who[1], size.x, size.y])
+		# Off the map there is no legend, so nothing holds the card down.
+		check(ui.stop_legend_rect().has_area() if ui.has_method("stop_legend_rect") else false, who[1] + ": the page knows where its legend is")
+		C.act("fleetScreen")
+		await _frames()
+		check(not ui.stop_legend_rect().has_area() if ui.has_method("stop_legend_rect") else false, who[1] + ": the Fleet page has no legend")
+	ui.teaching._dismiss("test", false)
+	ui.teaching.disabled = true
 
 
 # The fit test must see a badge cut short and one pushed off the window.

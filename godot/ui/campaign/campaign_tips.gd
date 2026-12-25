@@ -36,6 +36,7 @@ var disabled := false
 var covered := false        # a slide-over is open over the page: the card waits out of sight
 var shipyard_dock: Control
 var clock_shown := Callable()   # issue 4565 (3A #2): the campaign page's "is the Hunter strip on screen?"; unset where no page is bound
+var legend_rect := Callable()   # issue 4565: where the map legend is, an empty rect when there is none
 
 static var _opts: Dictionary = {}   # not GPU: plain JSON option values and flags
 static var _opts_loaded := false
@@ -188,7 +189,10 @@ func place_card() -> void:
 	var vs := get_viewport().get_visible_rect().size
 	var margin := float(hud.s(24))
 	var x := vs.x - margin - card.size.x
-	var y := clampf(vs.y - card.size.y - margin, 0.0, float(hud.s(90)))
+	var y := float(hud.s(90))
+	var legend: Rect2 = legend_rect.call() if legend_rect.is_valid() else Rect2()
+	if legend.has_area() and legend.end.x > x: y = maxf(y, legend.end.y + hud.s(12))   # a narrow window's legend runs under the card
+	y = clampf(y, 0.0, maxf(0.0, vs.y - card.size.y - margin))
 	card.position = Vector2(x, y).round()
 	card.visible = not covered
 
