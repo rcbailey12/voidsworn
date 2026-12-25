@@ -188,6 +188,11 @@ const LIGHT_SPEC_BEAM := 2.10
 const LIGHT_SPEC_BLAST := 2.20
 const LIGHT_SPEC_TRANSIT := 1.90
 const LIGHT_SPEC_CALM_CAP := 0.5
+# Issue 4591: how Reduce Flashing softens an event light: its share of the peak, the shortest rise and fall of a sustained
+# light, and the fall of a charge light, which otherwise stops dead at its peak.
+const CALM_LIGHT_K := 0.45
+const CALM_LIGHT_RAMP_S := 0.15
+const CALM_CHARGE_FALL_S := 0.2
 # Issue 4352 (Pilot C): a gun's or a heavy hit's light starts white-hot with a harder glint and cools within HOT_LIGHT_S.
 const HOT_LIGHT_S := 0.22
 const HOT_SPEC := 2.5
@@ -2700,6 +2705,8 @@ func pop(p: Vector3, T: float, col: Color, size: float, i: float, n := Vector3.U
 # Issue 461 (audit item 11): `reach` is how far the light carries, in world units (0: the pool's standing 30, about 1.7
 # hexes). A torpedo hit and a death's core flash pass two to three hexes, so the hulls round them are lit for the length
 # of the flash. Reach changes only how far the light falls off, never its peak, so the flash counter's rules are the same.
+# Issue 4591: Reduce Flashing softens sustained and charge lights (shapes 1 and 2) too. _update_lights does it as it draws
+# them, so the booked event stays as it is and the switch reaches queued and visible lights either way (_calm_curve).
 # A light whose flash already got a permit does not inherit a different event's refusal.
 # Issue 3063 finish run 2: blast_shadow is explicit opt-in for large explosions (cruiser/capital death cores and novas),
 # never ordinary weapon or torpedo hits.
@@ -2728,13 +2735,29 @@ func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 
 			peak = minf(peak, FLASH_LIGHT * 0.9)
 			life = maxf(life * 1.8, 0.4)
 	if reduce_flashing and shape == 0:
-		peak *= 0.45
+		peak *= CALM_LIGHT_K
 		life *= 1.8
 		shape = 3
 	var spec := specular if specular >= 0.0 else _default_light_specular(shape, peak, reach, blast_shadow)
 	var event := [p, t, life, peak, col, shape, reach, booked, false, blast_shadow, false, spec, ssil_blast]
 	_lev.append(event)
 	return event
+
+
+# How long a sustained (1) or charge (2) light shows under Reduce Flashing: room for the soft rise and fall.
+static func _calm_life(shape: int, life: float) -> float:
+	return life + CALM_CHARGE_FALL_S if shape == 2 else maxf(life, 2.0 * CALM_LIGHT_RAMP_S)
+
+
+# That light `a` seconds in, as a share of its booked peak.
+static func _calm_curve(shape: int, a: float, life: float) -> float:
+	if shape == 2:
+		var u := minf(a / life, 1.0)
+		return CALM_LIGHT_K * u * u * (1.0 - smoothstep(0.0, CALM_CHARGE_FALL_S, a - life))
+	var shown := _calm_life(shape, life)
+	var rise := maxf(0.08 * shown, CALM_LIGHT_RAMP_S)
+	var fall := maxf(0.15 * shown, CALM_LIGHT_RAMP_S)
+	return CALM_LIGHT_K * smoothstep(0.0, rise, a) * (1.0 - smoothstep(shown - fall, shown, a))
 
 
 # Issue 4352 (Pilot C): `event` (what light() returned) burns `hot` and cools into `cool`, its glint easing from `spec` back
@@ -2868,12 +2891,13 @@ func _update_lights() -> void:
 			w += 1
 			continue
 		var life: float = e[2]
-		if a > life:
+		var calm_ramp: bool = reduce_flashing and (int(e[5]) == 1 or int(e[5]) == 2)
+		if a > (_calm_life(int(e[5]), life) if calm_ramp else life):
 			continue
 		if int(e[5]) == 0:
 			if reduce_flashing:
 				# A light scheduled while normal gets the same soft rise as a light scheduled in calm mode.
-				e[3] *= 0.45
+				e[3] *= CALM_LIGHT_K
 				e[2] *= 1.8
 				e[5] = 3
 			elif not bool(e[7]):
@@ -2905,9 +2929,10 @@ func _update_lights() -> void:
 		w += 1
 		var u = a / float(e[2])
 		var I = 0.0
-		match int(e[5]):
+		match -1 if calm_ramp else int(e[5]):
+			-1: I = _calm_curve(int(e[5]), a, life)
 			0: I = pow(1.0 - u, 2.0)
-			1: I = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.85, 1.0, u)) * (1.0 if reduce_flashing else 0.88 + 0.12 * sin(now * 50.0))
+			1: I = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.85, 1.0, u)) * (0.88 + 0.12 * sin(now * 50.0))
 			2: I = u * u
 			3: I = smoothstep(0.0, 0.25, u) if u < 0.25 else pow(1.0 - (u - 0.25) / 0.75, 2.0)   # issue 504: soft rise
 		var row := _ev_row(n)
