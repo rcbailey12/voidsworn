@@ -495,12 +495,19 @@ func _smoke() -> void:
 			"%s smoke leans from its thick side as drawn on %d cards, %d of them wrong before (off by %.4f) %s" % [name, n, turned, worst, trouble])
 		_check(not (cards[name][0] as ShaderMaterial).shader.get_shader_uniform_list().is_empty(), "%s smoke compiles" % name)
 	_check(not shield.shader.get_shader_uniform_list().is_empty(), "the shield flash made from the weapon card compiles")
-	# fx_weapons.gd names a missed patch in an error (caught below); pilot.gd's plain replaces miss in silence
-	var pilot := PILOT._shader()
-	for mark: String in ["size *= staged_impact_scale;", "pilot_attached ? mat3(MODEL_MATRIX)", "vec2 along = ", "if (pilot_surface) {",
-			"min(extent * 0.05, 0.35)", "impact_cell_end > 0.0 ? 0.012", "float legacy_age", "if (glass_core) {", "pilot_origin + (UV - 0.5)",
-			"float split_flow", "blend * split_flow", "(1.0 - blend) * split_flow", "ub), sample_blend);", "ub).rgb, sample_blend);", "(pilot_surface ? 1.0 : soft)", "float hot_open"]:
-		_check(pilot.contains(mark), "the pilot card still takes its patch: " + mark)
+	# fx_weapons.gd names a missed patch in an error (caught below). pilot.gd's plain replaces miss in silence, so the shared
+	# shader has to keep, once each, every line they look for. A patch pilot.gd drops later leaves its line here unharmed.
+	var held := ["varying float elapsed;", "size /= size_divisor;", "vec2 axis = (VIEW_MATRIX * vec4(tear_normal, 0.0)).xy;",
+		"vec2 offset = (right * local.x * mix(1.0, 0.6, directional) + up * local.y) * size;",
+		"POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);", "particle_depth = -view_c.z;",
+		"max(extent * 0.1, 0.05)", "float a = floor(frame);",
+		"atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw", "vec2 fa =",
+		"vec2 ua = cell_uv(uv - fa * blend, a);", "vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);",
+		"vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);",
+		"vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);", "gas.a * fade * soft *",
+		"keep = clamp(thick.b, 0.0, 1.0);"]
+	var lost := held.filter(func(text: String) -> bool: return SH.DEATH_FLIPBOOK.count(text) != 1)
+	_check(lost.is_empty(), "the shared smoke shader keeps all %d lines the pilot card patches %s" % [held.size(), lost])
 	cam.get_parent().queue_free()
 	fx.release()
 	host.queue_free()
