@@ -327,7 +327,8 @@ func db1_trims() -> void:
 		if item["text"] == "No ships still flying.": none = item["node"]
 	check(none != null and none.mouse_filter == Control.MOUSE_FILTER_PASS and none.tooltip_text.contains("The fleet and its losses are recorded."), tag + ": the record note is the line's hover")
 	# The compact sheet (a small window) keeps the spotlight and puts the bench rule on its heading too.
-	root.size = Vector2i(1100, 680); ui._rescale()
+	# Issue 4597 (P2-9): the page is chosen by design px, so the small window is one narrow for its height (864 design px).
+	root.size = Vector2i(800, 1000); ui._rescale()
 	debrief(2)
 	await frames()
 	L = ui.debrief

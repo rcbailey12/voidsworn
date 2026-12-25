@@ -141,9 +141,11 @@ func _check_r177() -> void:
 	check(buys.size() == 2 and buys[1].tooltip_text.ends_with(Yard.CAPTURED_WORDS), "R177: the captured offer's Buy hover keeps the sentence")
 	var rebuild: Array = yard.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "restoreCore")
 	check(rebuild.size() == 1 and rebuild[0].tooltip_text.ends_with(Yard.CORE_WORDS), "R177: Rebuild's hover keeps the mind-stamp sentence")
-	var cp_lines: Array = labels.filter(func(l): return l.text.contains(" CP · ") and l.tooltip_text.begins_with("Takes "))
-	check(cp_lines.size() == 3 and cp_lines.all(func(l): return l.tooltip_text.contains("command point")),
-		"R177: an offer says Class · N CP · slots with the full command point words on hover")
+	# Issue 4597: the command points and the price are framed pills, and the line under the name keeps the class and slots.
+	var cp_pills: Array = yard.find_children("CpPill", "PanelContainer", true, false)
+	check(cp_pills.size() == 3 and cp_pills.all(func(p): return p.has_meta("t3_e3_pill") and p.tooltip_text.contains("command point")),
+		"R177: each hull offer frames its command points, with the full words on hover (%d)" % cp_pills.size())
+	check(yard._hull_cards.all(func(card): return not card.line.text.contains("CP")), "an offer never repeats its command points in its line")
 	for t in ["HULL", "SHIELD", "VOLLEY", "SPEED"]:
 		var col: Control = yard.find_child("Track_" + t.to_lower(), true, false)
 		check(col != null and not col.tooltip_text.is_empty(), "R177: the " + t + " track explains itself on hover")

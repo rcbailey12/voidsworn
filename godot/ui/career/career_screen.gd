@@ -13,6 +13,7 @@ const GS := preload("res://ui/theme/glass_shell.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const Portraits := preload("res://portraits/portraits.gd")
+const PAGE_W := 1730.0   # design px: the widest page, as on the Admiral Desk
 # The kit's colour meanings (t3_kit.gd MEANING): groove for the page, text, text_quiet and text_dim for the three strengths.
 const INK := UiF2.TROUGH_BG
 const IRON := INK
@@ -156,8 +157,10 @@ func _build() -> Button:
 	add_child(bg)
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.name = "CareerMargin"
+	var side_pad := int(maxf(px(72), (_layout_size.x - px(PAGE_W)) * 0.5))   # issue 4597 (P2-14): the Admiral Desk's widest page
 	for side in ["left", "right"]:
-		margin.add_theme_constant_override("margin_" + side, px(72))
+		margin.add_theme_constant_override("margin_" + side, side_pad)
 	for side in ["top", "bottom"]:
 		margin.add_theme_constant_override("margin_" + side, px(40))
 	add_child(margin)

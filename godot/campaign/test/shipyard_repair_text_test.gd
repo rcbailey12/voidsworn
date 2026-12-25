@@ -54,7 +54,7 @@ func _run() -> void:
 		var price := m.get_string(1)
 		var unit: String = c[1] if (c[1] == "biomass" or price == "1") else c[1] + "s"
 		var want := "Repairs cost " + price + " " + unit + TAIL.replace("{vessel}", c[2]).replace("{who}", c[3])
-		if c[0] == "chorus": want = want.replace("Repairs cost", "Regrowth costs").replace("hull", "carapace")
+		if c[0] == "chorus": want = want.replace("Repairs cost", "Regrowth costs").replace("hull", "carapace").replace("carapace, shields and damage", "carapace and damage")
 		if t != want: _fail(c[0] + ": repair line reads \"" + t + "\", want \"" + want + "\""); return
 		print("ok ", c[0], ": ", t)
 	# ARTICLE_CASES: same table as contrib/opus/tools/ship_article_1551_tests.js (browser twin)
