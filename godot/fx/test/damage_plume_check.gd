@@ -12,6 +12,7 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const VIEW := preload("res://render/ship_view.gd")
+const SHADERS := preload("res://fx/fx_shaders.gd")
 const FACTIONS := ["sunward", "hullbreakers", "meridian", "eclipse", "chorus", "glasswrights"]
 
 var failures := 0
@@ -325,8 +326,21 @@ func _end() -> void:
 	await process_frame
 
 
+func _check_damage_plume_uv_span() -> void:
+	# Issue 4580 Neon R1: the non-split_stream else-branch must sample the full damage_vent cell
+	# width. 0.26 cropped to a 26% interior slice (uv.x in [0.37, 0.63]) while the baked plume spans
+	# ~[0.23, 0.77], chopping off left and right billows. 0.48 covers the full silhouette cleanly.
+	var src: String = SHADERS.DAMAGE_PLUME
+	_check(src.find("* 0.48") >= 0, "DAMAGE_PLUME widens non-split_stream UV to * 0.48")
+	_check(src.find("(x - curl) * 0.26") < 0, "DAMAGE_PLUME does not keep the old cropped * 0.26 UV multiplier")
+	# split_stream branch still uses its own wider sampling, keep those alive as evidence.
+	_check(src.find("edge_x * 0.54") >= 0, "DAMAGE_PLUME split_stream root UV sampler intact (0.54)")
+	_check(src.find("wisp_x * 0.61") >= 0, "DAMAGE_PLUME split_stream wisp UV sampler intact (0.61)")
+
+
 func _run() -> void:
 	OS.set_environment("VS_WOUNDS_V2", "1")
+	_check_damage_plume_uv_span()
 	for faction in FACTIONS:
 		await _check_wounds(faction)
 	await _check_wing()

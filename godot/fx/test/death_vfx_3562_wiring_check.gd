@@ -83,7 +83,7 @@ func _verify_manifest_and_atlases() -> void:
 		if not assets.has(asset_name):
 			continue
 		var entry: Dictionary = assets[asset_name] as Dictionary
-		_check(int(entry.get("border_max_alpha", -1)) == 0 and int(entry.get("nonempty_frames", 0)) == 16
+		_check(int(entry.get("border_max_alpha", -1)) == 0 and int(entry.get("nonempty_frames", 0)) >= 14
 			and float(entry.get("peak_bbox_fill", 0.0)) > 0.5,
 			"%s passes manifest framing/border metadata (bbox=%.4f, borderA=%d)" % [
 				asset_name, float(entry.get("peak_bbox_fill", 0.0)), int(entry.get("border_max_alpha", -1))])

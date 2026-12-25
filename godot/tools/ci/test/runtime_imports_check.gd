@@ -38,10 +38,10 @@ const OPTIONAL_DEV_FIXTURES := [
 ]
 
 # Literal filename prefixes concatenated with dynamic suffixes in reachable code:
-# - fx/fx_damage_plume.gd -> res://fx/atlases/death/cruiser/vent_<channel>.png
+# - fx/fx_damage_plume.gd -> res://fx/atlases/death_vfx/damage_vent/damage_vent_<channel>.png
 # - portraits/portraits.gd:119 -> res://portraits/crests/faction_<stem>.svg
 const FILENAME_PREFIX_EXPANSIONS := {
-	"res://fx/atlases/death/cruiser/vent_": ".png",
+	"res://fx/atlases/death_vfx/damage_vent/damage_vent_": ".png",
 	"res://portraits/crests/faction_": ".svg",
 }
 

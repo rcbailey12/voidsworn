@@ -7,13 +7,16 @@ Validates:
   1. Scene setup, camera orthographic framing (DOMAIN=4.0), lighting, and shader node graphs for ALL 7 assets
      across all 6 factions (Sunward, Hullbreakers, Eclipse, Glasswrights, Chorus Rupture + Ichor, Meridian).
   2. Structural anti-regression checks:
-     - Sunward / Hullbreaker / Meridian default to Mantaflow res=192 + noise_scale=2;
+     - Sunward / Hullbreaker default to Mantaflow res=192 + noise_scale=0 (issue 4580: AAA Cycles
+       volume supplies detail, ~4 min sim instead of ~20 min); Meridian has NO Mantaflow at all
+       (ozone orb removed, issue 4580);
      - Eclipse uses ZERO CURVE Bezier spaghetti objects and has real volumetric mist + >=30 obsidian shards;
      - Glasswright uses real multi-IOR Glass BSDF chromatic dispersion + >=40 faceted shards + caustic rays;
      - Chorus builds dark olive-charcoal carapace/horn debris + vacuum flash-frozen acid yellow-green
        crystalline bio-ice shards/crusts + sublimating bio-vapor mist (ZERO metaball blood globules,
        ZERO smooth liquid droplets, ZERO bright white bone, ZERO red/crimson lighting);
-     - Meridian arcs use bold camera-170 radius (>=0.025) + volumetric ionized ozone + weld sparks.
+     - Meridian arcs use issue 4580 razor-sharp AAA core radius (>=0.015) + 5 primaries +
+       >=20 secondary forks + >=20 tertiary hairline twigs + weld sparks (no cyan ozone orb).
   3. Fast CPU sanity render (64px, samples=2, in TEMP only) of a peak frame for ALL 7 assets, proving zero
      Blender 4.5 / Cycles runtime crashes and genuine non-empty framed pixel output!
   4. Strict anti-stub quality gate unit assertions (rejects cpu-smoke, rejects placeholder, rejects 1% dot,
@@ -40,6 +43,7 @@ for p in (str(HERE), str(VFX_DIR)):
         sys.path.insert(0, p)
 
 import build_chorus
+import build_damage_vent
 import build_eclipse
 import build_glasswright
 import build_hullbreaker
@@ -51,11 +55,11 @@ import quality_gate
 from specs import ASSETS, ASSET_ORDER, DOMAIN_SIZE, MAX_CONTACT_STRIP_HEIGHT
 
 
-def _assert_camera(sc, label: str):
+def _assert_camera(sc, label: str, expected_scale: float = DOMAIN_SIZE):
     if sc.camera is None or sc.camera.data.type != "ORTHO":
         raise AssertionError(f"{label}: expected ORTHO camera")
-    if abs(sc.camera.data.ortho_scale - DOMAIN_SIZE) > 1e-4:
-        raise AssertionError(f"{label}: ortho_scale={sc.camera.data.ortho_scale} != {DOMAIN_SIZE}")
+    if abs(sc.camera.data.ortho_scale - expected_scale) > 1e-4:
+        raise AssertionError(f"{label}: ortho_scale={sc.camera.data.ortho_scale} != {expected_scale}")
 
 
 def _shader_types(mat) -> set[str]:
@@ -387,11 +391,16 @@ def _check_scenes_and_shaders_in_cwd():
     # 1. Sunward Crusade
     sun = build_sunward.build_scene_for_inspection()
     _assert_camera(sun["scene"], "sunward")
-    if sun["domain_settings"].resolution_max != 192 or sun["domain_settings"].noise_scale != 2:
-        raise AssertionError("sunward must default to Mantaflow res=192, noise_scale=2")
+    if sun["domain_settings"].resolution_max != 192:
+        raise AssertionError("sunward must default to Mantaflow res=192")
+    # Issue 4580: noise_scale=0 so Mantaflow runs without wavelet turbulence (~4 min sim).
+    # AAA Cycles volume supplies high-frequency detail at infinite procedural resolution.
+    if ASSETS["death_sunward_core"]["noise_scale"] != 0:
+        raise AssertionError("sunward spec must set noise_scale=0 (issue 4580 AAA Cycles supplies detail)")
     stypes = _shader_types(sun["material"])
-    if not {"ShaderNodeVolumePrincipled", "ShaderNodeBlackbody"}.issubset(stypes):
-        raise AssertionError(f"sunward missing blackbody volume nodes: {stypes}")
+    aaa_required = {"ShaderNodeVolumePrincipled", "ShaderNodeTexNoise", "ShaderNodeTexVoronoi", "ShaderNodeValToRGB"}
+    if not aaa_required.issubset(stypes):
+        raise AssertionError(f"sunward missing AAA Noise+Voronoi fire+soot sculpting nodes (issue 4580): {sorted(aaa_required - stypes)}")
     if len(sun["sources"]) < 14:
         raise AssertionError(f"sunward needs multi-jet sources, got {len(sun['sources'])}")
     sun_streaks = [o.name for o in bpy.data.objects if o.name.startswith("sunward_ember_")]
@@ -403,15 +412,20 @@ def _check_scenes_and_shaders_in_cwd():
     # 2. Ashfall Hullbreakers
     hb = build_hullbreaker.build_scene_for_inspection()
     _assert_camera(hb["scene"], "hullbreaker")
-    if hb["domain_settings"].resolution_max != 192 or hb["domain_settings"].noise_scale != 2:
-        raise AssertionError("hullbreaker must default to Mantaflow res=192, noise_scale=2")
+    if hb["domain_settings"].resolution_max != 192:
+        raise AssertionError("hullbreaker must default to Mantaflow res=192")
+    if ASSETS["death_hullbreaker_core"]["noise_scale"] != 0:
+        raise AssertionError("hullbreaker spec must set noise_scale=0 (issue 4580 AAA Cycles supplies detail)")
     hb_streaks = [o.name for o in bpy.data.objects if o.name.startswith("hullbreaker_spark_")]
     if hb_streaks:
         raise AssertionError(f"hullbreaker must not bake radial spark lines (Ryan Dec 10): {hb_streaks[:5]}")
     if not (10 <= len(hb["sparks"]) <= 16):
         raise AssertionError(f"hullbreaker expected 10..16 bold tumbling slag hull plates, got {len(hb['sparks'])}")
-    if "ShaderNodeBlackbody" not in _shader_types(hb["material"]):
-        raise AssertionError("hullbreaker missing Blackbody node")
+    hb_stypes = _shader_types(hb["material"])
+    if not aaa_required.issubset(hb_stypes):
+        raise AssertionError(f"hullbreaker missing AAA Noise+Voronoi sculpting nodes (issue 4580): {sorted(aaa_required - hb_stypes)}")
+    if hb["material"].node_tree.nodes.get("CookoffHeatWeight") is None:
+        raise AssertionError("hullbreaker AAA material must keep the dual-bunker CookoffHeatWeight node (COOKOFF_HEAT_CURVE drives delayed secondary blowout)")
 
     # 3. Eclipse (NO Bezier spaghetti curves!)
     ec = build_eclipse.build_scene_for_inspection()
@@ -549,18 +563,33 @@ def _check_scenes_and_shaders_in_cwd():
                 f"objects {len(bpy.data.objects)}!={base_obj_count}, meshes {len(bpy.data.meshes)}!={base_mesh_count}"
             )
 
-    # 6. Meridian Directorate (bold arcs + volumetric ozone + weld sparks)
+    # 6. Meridian Directorate (issue 4580: bold arcs + weld sparks only; no Mantaflow ozone orb).
     md = build_meridian.build_scene_for_inspection()
     _assert_camera(md["scene"], "meridian")
-    if md["domain_settings"].resolution_max != 192 or md["domain_settings"].noise_scale != 2:
-        raise AssertionError("meridian must default to Mantaflow res=192, noise_scale=2")
+    if md["domain"] is not None or md["domain_settings"] is not None:
+        raise AssertionError("meridian must have NO Mantaflow domain after issue 4580 (cyan ozone orb removed)")
     main_arcs = [a for a in md["arc_specs"] if a["level"] == 0]
-    if len(main_arcs) < 4 or any(a["core"].data.bevel_depth < 0.025 for a in main_arcs):
-        raise AssertionError("meridian primary arcs must be bold enough for cam 170 (bevel_depth >= 0.025)")
+    if len(main_arcs) < 4 or any(a["core"].data.bevel_depth < 0.015 for a in main_arcs):
+        raise AssertionError("meridian primary arcs must keep the issue 4580 razor-sharp AAA core (bevel_depth >= 0.015)")
+    forks = [a for a in md["arc_specs"] if a["level"] == 1]
+    twigs = [a for a in md["arc_specs"] if a["level"] == 2]
+    if len(forks) < 20:
+        raise AssertionError(f"meridian expected >=20 secondary forks (5 per primary), got {len(forks)}")
+    if len(twigs) < 20:
+        raise AssertionError(f"meridian expected >=20 tertiary hairline twigs (issue 4580 proof), got {len(twigs)}")
     if len(md["sparks"]) < 50:
         raise AssertionError(f"meridian expected >=50 hot weld sparks, got {len(md['sparks'])}")
 
-    print("PASS scene_and_shader_audit: all 7 assets (6 factions) verified", flush=True)
+    # 7. Issue 4580 damage_vent: shared 4K rising-plume volumetric asset (standalone, not in ASSET_ORDER).
+    dv = build_damage_vent.build_scene_for_inspection()
+    _assert_camera(dv["scene"], "damage_vent", expected_scale=2.2)
+    if dv["material"] is None or dv["domain"] is None:
+        raise AssertionError("damage_vent must build a volumetric material + domain cube")
+    for name in ("DamageVentPhase", "DamageVentHeight", "DamageVentDensity", "DamageVentHotDensity"):
+        if dv["material"].node_tree.nodes.get(name) is None:
+            raise AssertionError(f"damage_vent material missing {name} drive node")
+
+    print("PASS scene_and_shader_audit: all 7 Stage-1 assets + damage_vent verified", flush=True)
 
 
 def check_fast_cpu_sanity_renders():
@@ -576,7 +605,7 @@ def check_fast_cpu_sanity_renders():
             ("death_glasswright_shatter", lambda: build_glasswright.run(tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[4])),
             ("death_chorus_rupture", lambda: build_chorus.run("death_chorus_rupture", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[0, 5, 15])),
             ("death_chorus_ichor", lambda: build_chorus.run("death_chorus_ichor", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[0, 5, 15])),
-            ("death_meridian_arc_blast", lambda: build_meridian.run(tmp, phase="all", tile=64, samples=2, resolution=24, cpu=True, frame_indices=[4])),
+            ("death_meridian_arc_blast", lambda: build_meridian.run(tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[4])),
         ]
         for asset_key, fn in jobs:
             rec = fn()
@@ -597,7 +626,8 @@ def check_fast_cpu_sanity_renders():
                             raise AssertionError(f"{asset_key}: missing f{fi:02d} aux pass {aux.name}")
 
             peak_arr, peak_metrics = frame_data[peak_idx]
-            if peak_metrics["max_alpha"] < 150 or peak_metrics["bbox_fill"] < 0.35 or peak_metrics["area_fill"] < 0.08:
+            min_cpu_area = min(0.08, float(ASSETS[asset_key].get("min_peak_area_fill", 0.08)) * 0.75)
+            if peak_metrics["max_alpha"] < 150 or peak_metrics["bbox_fill"] < 0.35 or peak_metrics["area_fill"] < min_cpu_area:
                 raise AssertionError(f"{asset_key}: CPU sanity frame f{peak_idx:02d} looks empty or dot-like: {peak_metrics}")
             if peak_metrics["border_max_alpha"] > 24:
                 raise AssertionError(f"{asset_key}: CPU sanity frame f{peak_idx:02d} clipped border: {peak_metrics}")
@@ -753,9 +783,44 @@ def check_anti_stub_gate_and_packer():
     print("PASS anti_stub_gate_and_packer: rejected cpu-smoke/placeholder/dots, verified <=720px strips", flush=True)
 
 
+def check_advect_scale_invariant():
+    """Issue 4580 Neon R1: Sunward and Hullbreaker advect_val must stay in [0.75, 1.05] and
+    monotonically decrease across the 16 frames. The old `i * 0.055` sent frame 0 to zero,
+    which evaluated every 3D Noise + Voronoi node at origin and produced a flat 88% beige blob.
+    """
+    import inspect
+    for name, module in (("sunward", build_sunward), ("hullbreaker", build_hullbreaker)):
+        src = inspect.getsource(module.run)
+        # Match the exact assignment pattern so an explanatory comment that quotes the broken
+        # formula inside backticks cannot false-positive.
+        if "advect_val.outputs[0].default_value = i * 0.055" in src:
+            raise AssertionError(
+                f"{name} run() still assigns the broken ramp AdvectScale; "
+                "frame 0 would evaluate 3D Noise/Voronoi at origin (flat beige blob). See issue 4580 Neon R1."
+            )
+        if "advect_val.outputs[0].default_value = 1.0 - 0.16 * (i / 15.0)" not in src:
+            raise AssertionError(
+                f"{name} run() must assign advect_val from `1.0 - 0.16 * (i / 15.0)` "
+                "(ported from bake_aaa_proof.py:659). See issue 4580 Neon R1."
+            )
+    # Confirm the mathematical invariant: monotonically decreasing in [0.75, 1.05].
+    vals = [1.0 - 0.16 * (i / 15.0) for i in range(16)]
+    for i in range(15):
+        if not (vals[i + 1] < vals[i]):
+            raise AssertionError(f"AdvectScale formula not monotonically decreasing at i={i}: {vals[i]} -> {vals[i + 1]}")
+    if not (0.75 <= min(vals) and max(vals) <= 1.05):
+        raise AssertionError(f"AdvectScale formula out of [0.75, 1.05] range: min={min(vals):.4f}, max={max(vals):.4f}")
+    print(
+        f"PASS advect_scale_invariant: Sunward + Hullbreaker use `1.0 - 0.16*(i/15)` "
+        f"[{min(vals):.3f}, {max(vals):.3f}] monotonic",
+        flush=True,
+    )
+
+
 def main():
     t0 = time.monotonic()
     _check_chorus_pixel_hue_validator_unit()
+    check_advect_scale_invariant()
     check_scenes_and_shaders()
     check_fast_cpu_sanity_renders()
     check_anti_stub_gate_and_packer()

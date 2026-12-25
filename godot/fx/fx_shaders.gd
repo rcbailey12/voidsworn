@@ -400,13 +400,13 @@ void fragment() {
 	float tip = 1.0 - smoothstep(loop_tip, loop_tip_end, s);
 	vec3 sheath_light = colour_sheath;
 	if (split_stream) {
-		// Pull two young atlas layers from the lip on different curves. Their soft cores never
-		// cover the whole card, and both thin well before the end instead of forming a cotton-like tip.
+		// Issue 4580: sample the FULL 1024px damage_vent cell (no 48 px slice, no sin(s*8) wobble).
+		// Two young layers still read from different frames so the lip thins without a cotton-like tip.
 		float flow = age * 3.7 + phase * 6.2832;
 		edge_x = (x - curl * 0.55) / mix(0.58, 0.93, smoothstep(0.0, 0.70, s));
-		float wisp_x = edge_x + sin(s * 8.0 - flow) * s * 0.19;
-		vec2 root_uv = vec2(0.5 + edge_x * 0.54, mix(0.742, 0.616, s));
-		vec2 wisp_uv = vec2(0.5 + wisp_x * 0.61, mix(0.72, 0.596, s));
+		float wisp_x = edge_x;
+		vec2 root_uv = vec2(clamp(0.5 + edge_x * 0.54, 0.02, 0.98), mix(0.95, 0.05, s));
+		vec2 wisp_uv = vec2(clamp(0.5 + wisp_x * 0.61, 0.02, 0.98), mix(0.95, 0.05, s));
 		vec4 root_gas = vent_cell(colour_atlas, root_uv, 1.0 + sin(flow) * 0.8);
 		vec4 wisp = vent_cell(colour_atlas, wisp_uv, 2.5 + sin(flow - s * 5.7) * 1.5);
 		float haze = root_gas.a * 0.72;
@@ -418,10 +418,13 @@ void fragment() {
 		foot = smoothstep(0.0, 0.06, s) * mix(0.68, 1.0, smoothstep(0.0, 0.20, s));
 		tip = 1.0 - smoothstep(0.56, 1.0, s);
 	} else {
-		// Damage, wounds and hulks keep their original loop.
+		// Issue 4580 Neon R1: damage, wounds and hulks also sample the full damage_vent cell.
+		// Widened horizontal multiplier 0.26 -> 0.48 so wounds, vents, hulks and wisps sample
+		// the entire billowing silhouette (x spans [0.23..0.77]) instead of a cropped 26% interior
+		// slice. Both left and right billows now read cleanly under colour_sheath tint.
 		float a = fract(age / period + phase);
 		float b = fract(a + 0.5);
-		vec2 uv = vec2(0.5 + (x - curl) * 0.26, mix(0.82, 0.47, s));
+		vec2 uv = vec2(clamp(0.5 + (x - curl) * 0.48, 0.02, 0.98), mix(0.95, 0.05, s));
 		sheet = mix(vent_cell(colour_atlas, uv, b * 10.0), vent_cell(colour_atlas, uv, a * 10.0), sin(a * 3.14159265));
 		foot = smoothstep(0.01, 0.12, s);
 	}
@@ -430,7 +433,7 @@ void fragment() {
 	if (core_power > 0.0) {
 		float t = age;
 		if (t < core_clip) {
-			vec2 hot_uv = vec2(0.5 + x * 0.31, mix(split_stream ? 0.74 : 0.83, 0.54, clamp(s * 2.5, 0.0, 1.0)));
+			vec2 hot_uv = vec2(clamp(0.5 + x * 0.31, 0.02, 0.98), mix(0.92, 0.55, clamp(s * 2.5, 0.0, 1.0)));
 			float heat = vent_cell(heat_atlas, hot_uv, t / core_clip * 9.0).b;
 			float pulse = smoothstep(0.0, 0.035, t) * (1.0 - smoothstep(0.055, core_clip, t));
 			core = smoothstep(0.08, 0.76, heat) * pulse * (1.0 - smoothstep(0.24, 0.47, s));

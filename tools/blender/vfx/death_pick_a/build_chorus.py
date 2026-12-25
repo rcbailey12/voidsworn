@@ -1544,6 +1544,7 @@ def run(
         glossy_bounces=4,
         transmission_bounces=8,
         volume_bounces=2,
+        volume_step_rate=0.25,
         seed=seed,
     )
     # Keep translucent frozen bio-ice silhouettes opaque in alpha so dark olive-chartreuse shards read cleanly over space.

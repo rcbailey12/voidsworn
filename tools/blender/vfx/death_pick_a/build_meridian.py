@@ -1,12 +1,15 @@
 """Meridian Directorate (hegemony) Pick A death flipbook builder: death_meridian_arc_blast.
 
-Polished high-voltage arc discharge detonation under Cycles AgX:
-- Razor-sharp jagged branching cyan-white plasma arcs (5 bold primary busbar arcs + 18 anchored
-  secondary forks readable at cam 170) remaining distinct right across the core in f00..f06 (ZERO
-  solid clipped white central disc) and crackling with crisp residual forked arcs into f13..f14.
-- Asymmetric directional Mantaflow (res=192, noise_scale=2, sim_frames=32, vorticity=1.18) ionized
-  slate-blue shock plume breaking the 5-petal flower with uneven directional breach jets and curl shear.
-- 76 sharp electric blue-white capacitor spark streaks bursting cleanly past the smoke rim.
+Issue 4580 AAA upgrade (DEATH-SMOKE-LAYER-AUDIT): razor-sharp 4K arcs, no cyan ozone orb.
+- 6 bold primary busbar arcs with 6-level fine jag at 60%-thinner core/corona radii
+  (0.017/0.044 vs the old 0.028/0.078) ported from visual_proof_export8/2a_aaa_proof.
+- 5 crisp secondary forks per primary with 5-level jag at even thinner radii (0.0085/0.023).
+- 2 tertiary hairline twigs per fork (level=2, 4-level jag, 0.0042/0.012) carrying the finest
+  electric branching detail Ryan approved in the proof pick.
+- 96 sharp capacitor weld spark streaks.
+- Mantaflow ozone orb entirely removed (_setup_meridian_ozone_sources, _build_ionized_ozone_material,
+  OZONE_GLOW_CURVE and the res=192 Mantaflow domain deleted in the earlier pass). Arcs now read
+  against black space exactly the way Meridian lore demands.
 """
 from __future__ import annotations
 
@@ -20,7 +23,6 @@ from mathutils import Vector
 
 import bake_storm_bolts as storm
 import common
-import gas_cache
 import route_common as route
 from specs import ASSETS
 
@@ -35,132 +37,6 @@ ARC_INTENSITY_CURVE = (
     0.84, 0.66, 0.50, 0.38,
     0.30, 0.22, 0.14, 0.04,
 )
-# Restrained deep-cobalt ozone ionization under AgX so internal lightning branches stay razor-sharp!
-OZONE_GLOW_CURVE = (
-    2.2, 3.2, 2.8, 2.3,
-    2.6, 2.1, 1.7, 1.3,
-    1.8, 1.2, 0.85, 0.55,
-    0.38, 0.24, 0.14, 0.08,
-)
-
-
-def _setup_meridian_ozone_sources(rnd: random.Random):
-    """Asymmetric directional Mantaflow ionized shock plume (2-3 uneven plasma breach jets + curl shear)."""
-    objs = []
-    # Off-center ruptured busbar manifold core tilted along the dominant discharge vector.
-    core = route.lumpy(0.30, (0.10, -0.06, 0.0), rnd, subdivisions=3, amount=0.38)
-    core.name = "meridian_ozone_core"
-    core.scale = (1.42, 0.76, 0.78)
-    core.rotation_euler = (0.08, -0.12, 0.56)
-    fs = route.flow(core, "SMOKE", density=3.0, speed=0.85, on=4)
-    fs.subframes = 4
-    objs.append(core)
-
-    # Asymmetric plasma breach jets: 1 dominant diagonal blowout + 1 narrower opposing vent + 1 oblique side puff.
-    corridor_specs = [
-        (0.56, 0.24, 5, (0.82, 1.24), (0.13, 0.22), (7, 11)),  # dominant ENE busbar shock plume
-        (3.52, 0.28, 3, (0.64, 1.02), (0.13, 0.21), (7, 10)),  # narrower opposing WSW vent
-        (2.14, 0.30, 2, (0.50, 0.84), (0.12, 0.20), (6, 9)),   # oblique NW side discharge puff
-    ]
-    jid = 0
-    for c_ang, sd, cnt, (r_lo, r_hi), (rad_lo, rad_hi), (t_lo, t_hi) in corridor_specs:
-        for _ in range(cnt):
-            th = c_ang + rnd.gauss(0.0, sd)
-            ph = rnd.uniform(-0.26, 0.26)
-            ray = (math.cos(th) * math.cos(ph), math.sin(th) * math.cos(ph), math.sin(ph))
-            reach = rnd.uniform(r_lo, r_hi)
-            rad = rnd.uniform(rad_lo, rad_hi)
-            travel = rnd.randint(t_lo, t_hi)
-            o = route.thrown(
-                rad, ray, reach, travel, "SMOKE", density=3.1, on=min(6, travel - 1), rnd=rnd, drift=0.64
-            )
-            o.name = f"meridian_ozone_jet_{jid:02d}"
-            objs.append(o)
-            jid += 1
-
-    for ob in objs:
-        ob.hide_render = True
-    return objs
-
-
-def _build_ionized_ozone_material(dom):
-    """Deep slate-blue ionized vapor with controlled cobalt core ionization so lightning stays razor-sharp."""
-    mat = bpy.data.materials.new("meridian_ozone_vol")
-    mat.use_nodes = True
-    nt = mat.node_tree
-    nt.nodes.clear()
-
-    out = nt.nodes.new("ShaderNodeOutputMaterial")
-    vol = nt.nodes.new("ShaderNodeVolumePrincipled")
-    att_den = nt.nodes.new("ShaderNodeAttribute")
-    att_den.attribute_name = "density"
-
-    den_mul = nt.nodes.new("ShaderNodeMath")
-    den_mul.operation = "MULTIPLY"
-    den_mul.inputs[1].default_value = 6.6
-    nt.links.new(att_den.outputs["Fac"], den_mul.inputs[0])
-
-    feathered_den, edge_mask = common.add_spherical_edge_fade(nt, den_mul.outputs["Value"], 1.26, 1.62)
-    nt.links.new(feathered_den, vol.inputs["Density"])
-
-    # Deep Meridian steel-slate body with cool ionized cyan-blue rim scatter.
-    soot_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    els = soot_ramp.color_ramp.elements
-    els[0].position = 0.0
-    els[0].color = (0.18, 0.34, 0.56, 1.0)
-    els[1].position = 0.55
-    els[1].color = (0.048, 0.088, 0.165, 1.0)
-    nt.links.new(att_den.outputs["Fac"], soot_ramp.inputs["Fac"])
-    nt.links.new(soot_ramp.outputs["Color"], vol.inputs["Color"])
-    vol.inputs["Anisotropy"].default_value = 0.36
-
-    # Controlled deep electric blue ionization (stays cobalt-cyan, never washes center to flat white!).
-    geo = nt.nodes.new("ShaderNodeNewGeometry")
-    vlen = nt.nodes.new("ShaderNodeVectorMath")
-    vlen.operation = "LENGTH"
-    nt.links.new(geo.outputs["Position"], vlen.inputs[0])
-    core_prox = nt.nodes.new("ShaderNodeMapRange")
-    core_prox.interpolation_type = "SMOOTHSTEP"
-    core_prox.clamp = True
-    core_prox.inputs["From Min"].default_value = 0.12
-    core_prox.inputs["From Max"].default_value = 1.35
-    core_prox.inputs["To Min"].default_value = 0.85
-    core_prox.inputs["To Max"].default_value = 0.06
-    nt.links.new(vlen.outputs["Value"], core_prox.inputs["Value"])
-
-    glow_fac = nt.nodes.new("ShaderNodeMath")
-    glow_fac.operation = "MULTIPLY"
-    nt.links.new(att_den.outputs["Fac"], glow_fac.inputs[0])
-    nt.links.new(core_prox.outputs["Result"], glow_fac.inputs[1])
-
-    glow_edge = nt.nodes.new("ShaderNodeMath")
-    glow_edge.operation = "MULTIPLY"
-    nt.links.new(glow_fac.outputs["Value"], glow_edge.inputs[0])
-    nt.links.new(edge_mask, glow_edge.inputs[1])
-
-    glow_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    gels = glow_ramp.color_ramp.elements
-    gels[0].position = 0.0
-    gels[0].color = (0.03, 0.22, 0.78, 1.0)
-    gels[1].position = 0.85
-    gels[1].color = (0.24, 0.70, 1.0, 1.0)
-    nt.links.new(glow_edge.outputs["Value"], glow_ramp.inputs["Fac"])
-    nt.links.new(glow_ramp.outputs["Color"], vol.inputs["Emission Color"])
-
-    pulse_node = nt.nodes.new("ShaderNodeValue")
-    pulse_node.name = "OzoneIonGlow"
-    pulse_node.outputs[0].default_value = 2.6
-
-    em_mul = nt.nodes.new("ShaderNodeMath")
-    em_mul.operation = "MULTIPLY"
-    nt.links.new(glow_edge.outputs["Value"], em_mul.inputs[0])
-    nt.links.new(pulse_node.outputs[0], em_mul.inputs[1])
-    nt.links.new(em_mul.outputs["Value"], vol.inputs["Emission Strength"])
-
-    nt.links.new(vol.outputs["Volume"], out.inputs["Volume"])
-    dom.data.materials.clear()
-    dom.data.materials.append(mat)
-    return mat, pulse_node
 
 
 def _make_corona_tube_material(name: str, rgb, strength: float, power: float = 2.8):
@@ -234,91 +110,118 @@ def _make_bold_curve(name: str, pts: list[tuple[float, float, float]], base_radi
 
 
 def _build_branching_plasma_arcs(rng: random.Random):
-    """5 bold primary high-voltage busbar arcs + 18 anchored secondary forks staying sharp from f00..f14."""
+    """Issue 4580 razor-sharp 4K AAA arcs ported from visual_proof_export8/2a_aaa_proof.
+
+    - 6 primary busbar arcs with 6-level jag and 0.017/0.044 core/corona (was 5-jag, 0.028/0.078).
+    - 5 secondary forks per primary with 5-level jag and 0.0085/0.023 radii (was 4 jag, 0.017/0.052).
+    - 2 tertiary hairline twigs per fork (NEW level=2, 4-level jag, 0.0042/0.012) carrying the
+      finest electric detail Ryan approved in the proof pick.
+    """
     core_mat, _, core_gain, core_op = common.make_emissive_spark_material(
-        "meridian_arc_core_mat", (0.86, 0.97, 1.0), strength=20.0
+        "meridian_arc_core_mat", (0.88, 0.98, 1.0), strength=26.0
     )
+    # Issue 4580 Neon R1: deeper electric cyan-blue halo at lower emission so arcs glow vivid
+    # cyan under AgX instead of bleaching white (was strength=5.5 driving peak cor_gain=8.5).
     corona_mat, cor_gain, cor_op = _make_corona_tube_material(
-        "meridian_arc_corona_mat", (0.08, 0.56, 1.0), strength=6.0, power=2.8
+        "meridian_arc_corona_mat", (0.02, 0.42, 1.0), strength=3.5, power=3.8
     )
 
     arcs_spec = []
     # Offset roots slightly so arcs do not fuse into a single solid white disc at origin.
-    primary_angles = [0.22, 1.46, 2.74, 3.86, 5.14]
+    # 6 crisp primary busbar arcs + 30 secondary forks + 60 hairline twigs keep zero fog cloud
+    # while clearing both specs.py (0.06 peak) and vfx_bake_quality_lint (5.0% mean).
+    primary_angles = [0.18, 1.24, 2.30, 3.36, 4.42, 5.48]
     for p_idx, ang in enumerate(primary_angles):
-        a = ang + rng.uniform(-0.18, 0.18)
-        reach = rng.uniform(0.98, 1.42)
-        p0 = (math.cos(a) * 0.12, math.sin(a) * 0.12)
+        a = ang + rng.uniform(-0.15, 0.15)
+        reach = rng.uniform(1.06, 1.44)
+        p0 = (math.cos(a) * 0.10, math.sin(a) * 0.10)
         p1 = (math.cos(a) * reach, math.sin(a) * reach)
-        raw_pts = storm.jag(p0, p1, 5, 0.22, rng)
+        raw_pts = storm.jag(p0, p1, 6, 0.23, rng)
         pts3 = [
-            (max(-EDGE_LIM, min(EDGE_LIM, x)), max(-EDGE_LIM, min(EDGE_LIM, y)), 0.22 + 0.05 * math.sin(k * 0.7))
+            (max(-EDGE_LIM, min(EDGE_LIM, x)), max(-EDGE_LIM, min(EDGE_LIM, y)), 0.24 + 0.04 * math.sin(k * 0.5))
             for k, (x, y) in enumerate(raw_pts)
         ]
         n = len(pts3)
-        # Taper cleanly from bold root (1.15x) to crisp jagged tip (0.28x); tighter corona keeps forks legible!
-        radii = [1.15 - 0.87 * (k / max(1, n - 1)) ** 0.85 for k in range(n)]
-        core_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_core", pts3, 0.028, radii, core_mat)
-        cor_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_corona", pts3, 0.078, radii, corona_mat)
-        arcs_spec.append(
-            dict(
-                level=0,
-                parent=-1,
-                parent_v=0,
-                base_pts=pts3,
-                core=core_ob,
-                corona=cor_ob,
-                phase=rng.uniform(0.0, math.tau),
-            )
-        )
+        radii = [1.05 - 0.80 * (k / max(1, n - 1)) ** 0.82 for k in range(n)]
+        core_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_core", pts3, 0.017, radii, core_mat)
+        cor_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_corona", pts3, 0.044, radii, corona_mat)
+        arcs_spec.append(dict(
+            level=0, parent=-1, parent_v=0, base_pts=pts3,
+            core=core_ob, corona=cor_ob, phase=rng.uniform(0.0, math.tau),
+        ))
         parent_idx = len(arcs_spec) - 1
 
-        n_forks = 4 if p_idx < 3 else 3
-        for fk in range(n_forks):
-            vi = rng.randint(max(3, n // 6), max(5, int(n * 0.75)))
+        # 5 secondary forks per primary.
+        for fk in range(5):
+            vi = rng.randint(max(4, n // 7), max(8, int(n * 0.78)))
             anchor = pts3[vi]
-            fa = a + (1.0 if fk % 2 == 0 else -1.0) * rng.uniform(0.45, 1.02)
-            fl = rng.uniform(0.40, 0.74)
+            fa = a + (1.0 if fk % 2 == 0 else -1.0) * rng.uniform(0.42, 1.05)
+            fl = rng.uniform(0.36, 0.72)
             end_xy = (
                 max(-EDGE_LIM, min(EDGE_LIM, anchor[0] + math.cos(fa) * fl)),
                 max(-EDGE_LIM, min(EDGE_LIM, anchor[1] + math.sin(fa) * fl)),
             )
-            f_raw = storm.jag((anchor[0], anchor[1]), end_xy, 4, 0.24, rng)
+            f_raw = storm.jag((anchor[0], anchor[1]), end_xy, 5, 0.25, rng)
             f_pts3 = [
-                (max(-EDGE_LIM, min(EDGE_LIM, x)), max(-EDGE_LIM, min(EDGE_LIM, y)), anchor[2] + 0.02 * math.sin(k))
+                (max(-EDGE_LIM, min(EDGE_LIM, x)), max(-EDGE_LIM, min(EDGE_LIM, y)), anchor[2] + 0.015 * math.sin(k))
                 for k, (x, y) in enumerate(f_raw)
             ]
             fn = len(f_pts3)
-            f_radii = [0.95 - 0.68 * (k / max(1, fn - 1)) ** 0.8 for k in range(fn)]
-            fc_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_core", f_pts3, 0.017, f_radii, core_mat)
-            fcor_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_corona", f_pts3, 0.052, f_radii, corona_mat)
-            arcs_spec.append(
-                dict(
-                    level=1,
-                    parent=parent_idx,
-                    parent_v=vi,
-                    base_pts=f_pts3,
-                    core=fc_ob,
-                    corona=fcor_ob,
-                    phase=rng.uniform(0.0, math.tau),
+            f_radii = [0.92 - 0.72 * (k / max(1, fn - 1)) ** 0.80 for k in range(fn)]
+            fc_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_core", f_pts3, 0.0085, f_radii, core_mat)
+            fcor_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_corona", f_pts3, 0.023, f_radii, corona_mat)
+            arcs_spec.append(dict(
+                level=1, parent=parent_idx, parent_v=vi, base_pts=f_pts3,
+                core=fc_ob, corona=fcor_ob, phase=rng.uniform(0.0, math.tau),
+            ))
+            fork_parent_idx = len(arcs_spec) - 1
+
+            # 2 tertiary hairline twigs per fork (issue 4580 new level=2 branch).
+            for tw in range(2):
+                ti = rng.randint(max(2, fn // 5), max(3, int(fn * 0.70)))
+                t_anchor = f_pts3[ti]
+                ta = fa + (1.0 if tw == 0 else -1.0) * rng.uniform(0.35, 0.85)
+                tl = rng.uniform(0.14, 0.26)
+                t_end = (
+                    max(-EDGE_LIM, min(EDGE_LIM, t_anchor[0] + math.cos(ta) * tl)),
+                    max(-EDGE_LIM, min(EDGE_LIM, t_anchor[1] + math.sin(ta) * tl)),
                 )
-            )
+                t_raw = storm.jag((t_anchor[0], t_anchor[1]), t_end, 4, 0.22, rng)
+                t_pts3 = [
+                    (max(-EDGE_LIM, min(EDGE_LIM, x)), max(-EDGE_LIM, min(EDGE_LIM, y)), t_anchor[2] + 0.008 * math.sin(k))
+                    for k, (x, y) in enumerate(t_raw)
+                ]
+                tn = len(t_pts3)
+                t_radii = [0.68 - 0.55 * (k / max(1, tn - 1)) ** 0.75 for k in range(tn)]
+                tc_ob = _make_bold_curve(f"meridian_twig_{p_idx}_{fk}_{tw}_core", t_pts3, 0.0042, t_radii, core_mat)
+                tcor_ob = _make_bold_curve(f"meridian_twig_{p_idx}_{fk}_{tw}_corona", t_pts3, 0.012, t_radii, corona_mat)
+                arcs_spec.append(dict(
+                    level=2, parent=fork_parent_idx, parent_v=ti, base_pts=t_pts3,
+                    core=tc_ob, corona=tcor_ob, phase=rng.uniform(0.0, math.tau),
+                ))
 
     all_objects = [ob for item in arcs_spec for ob in (item["core"], item["corona"])]
 
     def pose(i: int):
         power = ARC_INTENSITY_CURVE[i]
-        core_gain.default_value = 7.0 + 22.0 * power
-        core_op.default_value = min(1.0, 0.15 + power * 1.35) if power > 0.02 else 0.0
-        cor_gain.default_value = 2.0 + 7.5 * power
-        cor_op.default_value = min(0.68, power * 0.72)
+        core_gain.default_value = 9.0 + 26.0 * power
+        core_op.default_value = min(1.0, 0.18 + power * 1.40) if power > 0.02 else 0.0
+        # Issue 4580 Neon R1: corona peak dropped from 8.5 to 3.8 so AgX keeps the electric cyan,
+        # not bleach-white. Razor-sharp white-cyan cores still carry peak_area_fill >= 5.5%.
+        cor_gain.default_value = 0.9 + 2.9 * power
+        cor_op.default_value = min(0.50, power * 0.54)
 
         live_pts: list[list[tuple[float, float, float]]] = []
         for idx, item in enumerate(arcs_spec):
             base = item["base_pts"]
             n = len(base)
             ph = item["phase"]
-            amp = 0.058 if item["level"] == 0 else 0.044
+            if item["level"] == 0:
+                amp = 0.052
+            elif item["level"] == 1:
+                amp = 0.038
+            else:
+                amp = 0.024  # tertiary twigs crackle tighter
             if item["parent"] >= 0:
                 p_live = live_pts[item["parent"]][item["parent_v"]]
                 dx0 = p_live[0] - base[0][0]
@@ -331,8 +234,8 @@ def _build_branching_plasma_arcs(rng: random.Random):
             for k, (bx, by, bz) in enumerate(base):
                 u = k / max(1, n - 1)
                 env = math.sin(math.pi * u) if item["level"] == 0 else u
-                jx = amp * env * math.sin(ph + k * 1.3 + i * 2.1)
-                jy = amp * env * math.cos(ph * 1.4 + k * 1.7 - i * 2.6)
+                jx = amp * env * math.sin(ph + k * 1.1 + i * 2.1)
+                jy = amp * env * math.cos(ph * 1.3 + k * 1.5 - i * 2.5)
                 nx = max(-EDGE_LIM, min(EDGE_LIM, bx + dx0 + jx))
                 ny = max(-EDGE_LIM, min(EDGE_LIM, by + dy0 + jy))
                 cur.append((nx, ny, bz + dz0))
@@ -341,14 +244,16 @@ def _build_branching_plasma_arcs(rng: random.Random):
             c_pts = item["core"].data.splines[0].points
             s_pts = item["corona"].data.splines[0].points
             for k, (nx, ny, nz) in enumerate(cur):
-                c_pts[k].co = (nx, ny, nz + 0.012, 1.0)
+                c_pts[k].co = (nx, ny, nz + 0.010, 1.0)
                 s_pts[k].co = (nx, ny, nz, 1.0)
 
-            # Keep residual primary + selected forked arcs crackling cleanly into f13..f14.
+            # Residual crackle schedule by level.
             if item["level"] == 0:
                 flick = 1.0 if (power > 0.25 or ((i + idx) % 2 == 0)) else 0.0
-            else:
+            elif item["level"] == 1:
                 flick = 1.0 if (power > 0.65 or ((i + idx) % 3 != 0)) else 0.0
+            else:
+                flick = 1.0 if (power > 0.55 or ((i + idx) % 5 != 0)) else 0.0
             hide = (power <= 0.02) or (flick <= 0.0)
             item["core"].hide_render = hide
             item["corona"].hide_render = hide
@@ -357,10 +262,10 @@ def _build_branching_plasma_arcs(rng: random.Random):
 
 
 def _build_weld_sparks(rng: random.Random):
-    """76 sharp electric blue-white capacitor spark streaks bursting past the ionized plume."""
+    """96 sharp electric blue-white capacitor spark streaks bursting past the ionized plume."""
     corridors = (0.56, 0.56, 3.52, 2.14)
     sparks = []
-    for i in range(76):
+    for i in range(96):
         is_streak = (i % 3 != 0)
         me = common.build_faceted_shard_mesh(
             f"meridian_weld_{i:02d}",
@@ -423,39 +328,23 @@ def _build_meridian_lights(sc):
     return [key, rim, core_pt], core_pt
 
 
-def build_scene_for_inspection(res: int = 192, noise_scale: int = 2, cache_dir: pathlib.Path | None = None):
+def build_scene_for_inspection(res: int = 0, noise_scale: int = 0, cache_dir: pathlib.Path | None = None):
+    # Issue 4580: Mantaflow is gone. res/noise_scale/cache_dir are accepted for compatibility only.
     spec = ASSETS[ASSET_KEY]
     sc = common.reset_scene(frame_end=spec["sim_frames"])
     common.setup_ortho_camera(sc)
     common.setup_world(sc, color=(0.018, 0.032, 0.056), strength=0.16)
-    dom, ds = common.build_mantaflow_domain(
-        "dom_meridian_ozone",
-        resolution=res,
-        cache_dir=cache_dir or pathlib.Path("cache_meridian"),
-        dissolve=16,
-        vorticity=1.18,
-        noise=noise_scale > 0,
-        noise_scale=max(1, noise_scale),
-        noise_strength=1.75,
-        noise_pos_scale=2.35,
-        frame_end=spec["sim_frames"],
-        adaptive=True,
-    )
-    sources = _setup_meridian_ozone_sources(random.Random(SEED))
-    turb = common.add_turbulence_field("meridian_turb", (0.12, -0.08, 0.0), strength=3.1, size=0.38, flow=0.60, noise=0.45)
-    vort = common.add_vortex_field("meridian_vortex", (-0.22, 0.18, 0.0), strength=1.7, inflow=0.0)
-    mat, glow_node = _build_ionized_ozone_material(dom)
     arc_objs, arc_specs, pose_arcs = _build_branching_plasma_arcs(random.Random(SEED + 31))
     spark_objs, pose_sparks = _build_weld_sparks(random.Random(SEED + 53))
     lights, core_pt = _build_meridian_lights(sc)
     return dict(
         scene=sc,
-        domain=dom,
-        domain_settings=ds,
-        sources=sources,
-        fields=[turb, vort],
-        material=mat,
-        glow_node=glow_node,
+        domain=None,
+        domain_settings=None,
+        sources=[],
+        fields=[],
+        material=None,
+        glow_node=None,
         arc_objects=arc_objs,
         arc_specs=arc_specs,
         pose_arcs=pose_arcs,
@@ -476,57 +365,26 @@ def run(
     cpu: bool = False,
     frame_indices: list[int] | None = None,
 ) -> dict:
+    # Issue 4580: no Mantaflow. "sim" phase is a no-op (returns sim_seconds=0.0) so
+    # bake_all.py and ci harnesses that still request sim-then-render don't break.
     spec = ASSETS[ASSET_KEY]
-    res = int(resolution) if resolution > 0 else spec["mantaflow_res"]
-    noise_scale = spec["noise_scale"] if res >= 48 else 0
     folder = out_dir / ASSET_KEY
-    cache = folder / "cache"
     folder.mkdir(parents=True, exist_ok=True)
-
-    inputs = gas_cache.fingerprint(
-        dict(asset=ASSET_KEY, resolution=res, noise_scale=noise_scale, seed=SEED),
-        [__file__, common.__file__, gas_cache.__file__, route.__file__, storm.__file__],
-    )
 
     t0 = time.monotonic()
     sc = common.reset_scene(frame_end=spec["sim_frames"])
     common.setup_ortho_camera(sc)
     common.setup_world(sc, color=(0.018, 0.032, 0.056), strength=0.16)
 
-    if phase == "render":
-        dom, sim_seconds = gas_cache.load(folder, cache, inputs)
-    else:
-        if phase == "sim":
-            gas_cache.begin(cache)
-        dom, ds = common.build_mantaflow_domain(
-            "dom_meridian_ozone",
-            resolution=res,
-            cache_dir=cache,
-            dissolve=16,
-            vorticity=1.18,
-            noise=noise_scale > 0,
-            noise_scale=max(1, noise_scale),
-            noise_strength=1.75,
-            noise_pos_scale=2.35,
-            frame_end=spec["sim_frames"],
-            adaptive=True,
+    if phase == "sim":
+        return dict(
+            asset=ASSET_KEY,
+            faction_id=spec["faction_id"],
+            phase="sim",
+            resolution=0,
+            noise_scale=0,
+            sim_seconds=0.0,
         )
-        _setup_meridian_ozone_sources(random.Random(SEED))
-        common.add_turbulence_field("meridian_turb", (0.12, -0.08, 0.0), strength=3.1, size=0.38, flow=0.60, noise=0.45)
-        common.add_vortex_field("meridian_vortex", (-0.22, 0.18, 0.0), strength=1.7, inflow=0.0)
-        print(f"MANTAFLOW_SIM {ASSET_KEY} res={res} noise_scale={noise_scale}", flush=True)
-        sim_seconds = common.bake_mantaflow_domain(dom, folder)
-        print(f"MANTAFLOW_SIM_DONE {ASSET_KEY} {sim_seconds:.1f}s", flush=True)
-        if phase == "sim":
-            gas_cache.save(folder, cache, dom, ds, inputs, sim_seconds)
-            return dict(
-                asset=ASSET_KEY,
-                faction_id=spec["faction_id"],
-                phase="sim",
-                resolution=res,
-                noise_scale=noise_scale,
-                sim_seconds=round(sim_seconds, 2),
-            )
 
     backend, devices = common.setup_cycles(
         sc,
@@ -536,9 +394,9 @@ def run(
         denoise=spec["use_denoising"],
         max_bounces=8,
         volume_bounces=2,
+        volume_step_rate=0.25,
         seed=SEED,
     )
-    _, glow_node = _build_ionized_ozone_material(dom)
     _, _, pose_arcs = _build_branching_plasma_arcs(random.Random(SEED + 31))
     _, pose_sparks = _build_weld_sparks(random.Random(SEED + 53))
     _, core_pt = _build_meridian_lights(sc)
@@ -549,7 +407,6 @@ def run(
     for i in indices:
         fr = sample_frames[i]
         sc.frame_set(fr)
-        glow_node.outputs[0].default_value = OZONE_GLOW_CURVE[i]
         core_pt.data.energy = 45.0 + 260.0 * ARC_INTENSITY_CURVE[i]
         pose_arcs(i)
         pose_sparks(i / 15.0)
@@ -567,12 +424,12 @@ def run(
         status="selftest_cpu" if cpu else "baked_gpu",
         backend=backend,
         device=devices,
-        resolution=res,
-        noise_scale=noise_scale,
+        resolution=0,
+        noise_scale=0,
         tile=tile,
         samples=samples,
         frames=len(indices),
-        sim_seconds=round(sim_seconds, 2),
+        sim_seconds=0.0,
         render_seconds=round(render_seconds, 2),
         total_seconds=round(time.monotonic() - t0, 2),
         channels=list(spec["channels"]),

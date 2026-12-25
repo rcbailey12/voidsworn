@@ -3,7 +3,7 @@ extends RefCounted
 # No sprite stream, world-clock flicker, new bake or per-frame node allocation. The parent supplies the attachment pose.
 
 const SH := preload("res://fx/fx_shaders.gd")
-const ATLAS := "res://fx/atlases/death/cruiser/vent_"
+const ATLAS := "res://fx/atlases/death_vfx/damage_vent/damage_vent_"
 const SCORCH_LIFE := 1.0
 const LOOP_CURL := 0.14  # the loop shader's default curl (DAMAGE_PLUME loop_curl)
 const LOOP_TIP := 0.87  # the loop shader's default tip fade start (DAMAGE_PLUME loop_tip)
