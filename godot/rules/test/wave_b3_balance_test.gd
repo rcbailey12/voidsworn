@@ -2,6 +2,7 @@
 #   godot --headless --path godot --script res://rules/test/wave_b3_balance_test.gd
 # Every case fails on main e2328cc44c, except the "guard" cases, which hold the edge of a rule in place. The rule cases play the
 # same battle from one seed with and without the skill, relic or doctrine, through the real shot, move, ram and Command calls.
+# The last case is the property test for review tier 2 (RULEBOOK 2.10): it checks every step against the rule in plain words.
 extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "unused_variable", "return_value_discarded")
 const API = preload("res://rules/battle_api.gd")
@@ -35,6 +36,7 @@ func _init() -> void:
 		["6 Hullbreaker and Glasswright yards: the markups are gone", c_prices],
 		["guard: every hull and variant costs its value times its faction's price", c_cost_rule],
 		["guard: each tuned variant is its base hull plus the changes its shipyard row lists, and its text says so", c_variant_rows],
+		["property: 60 random battles under random legal orders keep every rule fix at every step", c_random],
 	]
 	var ok := 0; var bad := 0
 	for c in cases:
@@ -247,3 +249,100 @@ func c_variant_rows() -> void:
 			if not mod.has(k): want(h.get(k) == R.HULLS[row["base"]].get(k), "%s %s: hull %s, base %s" % [id, k, h.get(k), R.HULLS[row["base"]].get(k)])
 	var rig: Dictionary = R.TB.HULL_VARIANTS["i_carrier_a"]
 	want(rig["d"].contains("(%d)" % int(rig["mod"]["sh"])), "Ringing aperture says: " + rig["d"])
+
+# ---------------- any battle, any orders ----------------
+const PILOTS := [["thorne", "A:1:1"], ["vaelen", "A:0:0"], ["vex", "A:1:1"], ["maren", "A:2:1"], ["sable", "A:0:0"]]
+var dice := RandomNumberGenerator.new()
+var seen := {}
+func roll(a: Array): return a[dice.randi_range(0, a.size() - 1)]
+func count(key: String) -> void: seen[key] = int(seen.get(key, 0)) + 1
+func fleet_of(fac: String) -> Array:   # four random hulls from its yard that cover one hex
+	var pool: Array = R.HULLS.keys().filter(func(id): return R.HULLS[id].get("fac") == fac and R.HULLS[id].get("cost") != null and not R.TWO_HEX_CLS.has(R.HULLS[id]["cls"]))
+	return range(4).map(func(_i): return roll(pool))
+func bare(ask: Callable) -> float:   # the same question in the same battle, with no admiral skill
+	var tree = B["tree"]; B["tree"] = []
+	var got := float(ask.call()); B["tree"] = tree
+	return got
+
+func c_random() -> void:
+	seen = {}
+	for s in range(1, 61):
+		dice.seed = s
+		var pilot: Array = PILOTS[s % PILOTS.size()]; var foe: String = roll(["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"])
+		var relic := dice.randf() < 0.5; var doctrine := dice.randf() < 0.5
+		fresh(pilot[0], fleet_of(R.ADMIRALS[pilot[0]]["fac"]), fleet_of(foe), [pilot[1]], null, {"fac": foe, "seed": s, "relics": ["gunnery"] if relic else []})
+		if doctrine:
+			for u in P + E: u["fx"]["stillPct"] = 0.25
+		R.rng.rnd_seed(s)
+		for n in 5:
+			if dice.randf() < 0.6 and R.useCommand("player"): count("orders")
+			var line := P + E
+			for i in range(line.size() - 1, 0, -1):
+				var j := dice.randi_range(0, i); var held = line[i]; line[i] = line[j]; line[j] = held
+			for u in line: random_turn(u, relic, doctrine)
+			if R.jt(B.get("over")): break
+			B["round"] += 1; R.roundStartBoth()
+		if not why.is_empty():
+			want(false, "in battle %d, %s against %s" % [s, pilot[0], foe]); return
+	for need in [["rams", 40], ["bonus shots", 80], ["plain shots", 80], ["slips after a bonus", 20], ["shots in their volley", 400], ["hits filed", 40], ["hits not filed", 400]]:
+		want(int(seen.get(need[0], 0)) >= need[1], "fixture: only %d %s" % [int(seen.get(need[0], 0)), need[0]])
+
+func random_turn(u, relic: bool, doctrine: bool) -> void:   # move, ram, fire every gun, slip: each only sometimes
+	if dice.randf() < 0.6: random_move(u, 99)
+	if dice.randf() < 0.5: random_ram(u)
+	var paid := false
+	for i in u["weapons"].size():
+		check_skills()
+		if R.jt(B.get("over")) or R.jt(u.get("dead")): return
+		var w: Dictionary = u["weapons"][i]; var marks: Array = (E if u["side"] == "player" else P).filter(func(t): return R.canFire(u, w, t))
+		if marks.is_empty(): continue
+		# The rule in plain words: a bonus for holding still leaves 1 hex at most, else the first shot leaves half the movement, all of it under Thorne's skill.
+		var still: bool = R.z0(u.get("hexMoved")) == 0
+		var bonus: bool = still and ((relic and u["side"] == "player") or (doctrine and (w["arc"] in ["P", "S"] or w["k"] == "battery")))
+		var left := float(u["postMp"]) if R.jt(u.get("postFire")) else float(u["mp"]) if u["side"] == "player" and acted_skill("splitThree") and R.cmdActive("player", "surge") else floorf(float(u["mp"]) * 0.5)
+		if u["fac"] != "glasswrights": left = 0.0
+		elif bonus: left = minf(left, 1.0)
+		if not R.fireWeapon(u, i, roll(marks)) or R.jt(u.get("dead")): continue
+		paid = paid or bonus
+		want(is_equal_approx(float(u["postMp"]), left), "%s fires %s%s and keeps %s to slip, not %s" % [u["name"], w["k"], " with a hold-still bonus" if bonus else "", u["postMp"], left])
+		if u["fac"] == "glasswrights": count("bonus shots" if bonus else "plain shots")
+	if paid and u["fac"] == "glasswrights":
+		var before := int(R.z0(u.get("hexMoved"))); random_move(u, 1)
+		if int(R.z0(u.get("hexMoved"))) > before: count("slips after a bonus")
+
+func acted_skill(key: String) -> bool: return B["tree"].any(func(k): return k.get("k") == key)
+
+func random_move(u, most: int) -> void:   # to any place it can reach, more often toward an enemy
+	if R.jt(B.get("over")) or R.jt(u.get("dead")): return
+	var states: Array = R.computeReach(u).states.filter(func(st): return R.moveHexCount(st) > 0)
+	if states.is_empty(): return
+	for st in states: want(R.moveHexCount(st) <= most, "%s may still fly %d hexes" % [u["name"], R.moveHexCount(st)])
+	var goal = roll(states); var foes: Array = (E if u["side"] == "player" else P).filter(func(t): return not R.jt(t.get("dead")))
+	if dice.randf() < 0.7 and not foes.is_empty():
+		var foe = roll(foes)
+		for st in states:
+			if R.hdist(st, foe) < R.hdist(goal, foe): goal = st
+	R.moveUnit(u, goal)
+
+func random_ram(u) -> void:   # turn the bow on a neighbour first, so rams are common
+	if R.jt(B.get("over")) or R.jt(u.get("dead")): return
+	for f in 6:
+		u["facing"] = f
+		if R.ramInfo(u) != null: break
+	var prow = u["sec"].get("prow") if R.jt(u.get("sec")) else null
+	if R.ramInfo(u) == null or not R.jt(prow) or R.jt(prow.get("broken")): return
+	var before := float(prow["hp"])
+	if R.ramUnit(u) and not R.jt(u.get("dead")):
+		count("rams"); want(not R.jt(prow.get("broken")) and float(prow["hp"]) >= minf(1.0, before), "%s broke its own prow in a ram: %s, was %s" % [u["name"], prow, before])
+
+func check_skills() -> void:   # asked, not played: your skills never help their volley, and Filed in Armor adds 15 points to the cut
+	var us: Array = P.filter(func(t): return not R.jt(t.get("dead"))); var them: Array = E.filter(func(t): return not R.jt(t.get("dead")) and not t["weapons"].is_empty())
+	if us.is_empty() or them.is_empty(): return
+	var t = roll(us); var e = roll(them); var w: Dictionary = roll(e["weapons"]); var was = B.get("volleyMul"); B["volleyMul"] = {"side": "enemy", "m": 1.0}
+	var hit := func(): return R.dmgMult(e, w, t, false)
+	want(is_equal_approx(hit.call(), bare(hit)), "your skill moves %s's volley from %s to %s" % [e["name"], bare(hit), hit.call()]); B["volleyMul"] = was; count("shots in their volley")
+	for u in [t, e]:
+		var taken := func(): return R.cmdTaken(u)
+		var filed: bool = acted_skill("filedArmor") and u["side"] == "player" and R.cmdActive("player", "iron") and not R.jt(u.get("treeRoundFired"))
+		var due := maxf(0.05, bare(taken) - 0.15) if filed else bare(taken)
+		want(is_equal_approx(taken.call(), due), "%s takes %s of a hit, not %s" % [u["name"], taken.call(), due]); count("hits filed" if filed else "hits not filed")
