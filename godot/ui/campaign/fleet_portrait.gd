@@ -18,16 +18,16 @@ static func preview_environment() -> Environment:
 	return env
 
 static func make(parent: Node, C, ship: Dictionary, pixels: Vector2i, live := false, target: Object = null) -> Dictionary:
-	var info := _resolve_installed(C, ship)
+	var info := _resolve_code(C, ship)
 	var code: String = info["code"]
-	if not info["installed"]: return {"code": code, "installed": false, "texture": null}
-	# Issue 1542: 1-frame ImageTexture snapshot cache on real GPU renderers (headless keeps synchronous SubViewport for shipyard_gantry_test.gd).
-	var use_cache := (not live) and DisplayServer.get_name() != "headless"
-	var ckey := cache_key("fleet", str(ship["tpl"]), code, pixels) if use_cache else ""
-	if use_cache:
+	# Issue 4588: look for a finished picture before loading the hull.
+	var ckey := "" if live else cache_key("fleet", str(ship["tpl"]), code, pixels)
+	if not live:
 		var hit := _reuse_cached_or_pending(ckey, code, target)
 		if not hit.is_empty():
 			return hit
+	var built := _load_installed(code)
+	if built == null and info["cls"] != "Squadron": return {"code": code, "installed": false, "texture": null}
 	var vp = SubViewport.new(); vp.size = pixels; vp.own_world_3d = true
 	vp.transparent_bg = true
 	vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if live else SubViewport.UPDATE_ONCE
@@ -49,7 +49,8 @@ static func make(parent: Node, C, ship: Dictionary, pixels: Vector2i, live := fa
 	_frame(vp, camera, _visible_bounds(view))
 	camera.current = true
 	var art := {"code": code, "installed": true, "texture": vp.get_texture(), "viewport": vp, "cached": false}
-	if use_cache:
+	# Issue 1542: 1-frame ImageTexture snapshot on real GPU renderers (headless keeps the live SubViewport for shipyard_gantry_test.gd).
+	if not live and DisplayServer.get_name() != "headless":
 		_schedule_snapshot(ckey, vp, art, target)
 	return art
 
