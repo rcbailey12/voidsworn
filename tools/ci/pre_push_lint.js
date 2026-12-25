@@ -393,9 +393,13 @@ function run(options, tmp, report, pending) {
   }
   pending.push(checkCli('EM-DASH', path.join(tools, 'check_em_dashes.js'), [base + '..' + tree]));
   // Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A, Refs 4366): the one Voidsworn voice gate, run on every push. Its ceilings
-  // live in tools/ci/ui_voice_lint_baseline.json; a new violation above any ceiling fails the push.
-  pending.push(checkCli('UI-VOICE', path.join(__dirname, 'ui_voice_lint.js'), []));
-  pending.push(checkCli('UI-VOICE-TESTS', path.join(__dirname, 'ui_voice_lint_tests.js'), []));
+  // live in tools/ci/ui_voice_lint_baseline.json; a new violation above any ceiling fails the push. Gate the hooks on
+  // the lint files being present so pre_push_lint_tests' synthetic-fixture git repo (which does not copy them in)
+  // does not try to spawn a missing script.
+  const voiceLint = path.join(__dirname, 'ui_voice_lint.js');
+  const voiceLintTests = path.join(__dirname, 'ui_voice_lint_tests.js');
+  if (fs.existsSync(voiceLint)) pending.push(checkCli('UI-VOICE', voiceLint, []));
+  if (fs.existsSync(voiceLintTests)) pending.push(checkCli('UI-VOICE-TESTS', voiceLintTests, []));
   // Refs #4225: GitHub "Update branch" merge commits do not carry Refs #N, so skip merges for
   // the Refs #N check while still checking every commit (including merges) for closing words.
   checkCommits(git(['log', '--no-merges', '-z', '--format=%h%x00%B', ref + '..HEAD', '--']), report, { requireRefs: true });

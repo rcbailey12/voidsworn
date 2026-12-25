@@ -100,6 +100,10 @@ func _check_pill_layout(k: float) -> void:
 	var row := HBoxContainer.new()
 	row.position = Vector2(UiScale.px(40, k), UiScale.px(40, k))
 	row.add_theme_constant_override("separation", UiScale.px(12, k))
+	# The pill's labels pick up GS.num() for the figure and GS.sheet_body() for the caption through the UiF2
+	# pill theme type variations, so the test needs the real UiF2 theme at this k in the ancestry. Applying it
+	# to the row keeps the per-k build local and lets a later row at a different k use its own theme.
+	row.theme = UiF2.build_theme(k)
 	stage.add_child(row)
 	var built: Array[PanelContainer] = []
 	for tone in PILL_TONES:
@@ -140,17 +144,23 @@ func _check_pill_layout(k: float) -> void:
 
 # The icon chip wears the same shell and meta so invariant tests do not have to know a second pill grammar.
 func _check_icon_chip_meta() -> void:
+	# Build the UiF2 theme at k = 1.0 and apply it to a wrapper so the chip's labels resolve the pill
+	# figure and caption fonts through the theme type variations.
+	var wrap := Control.new()
+	wrap.theme = UiF2.build_theme(1.0)
+	stage.add_child(wrap)
 	var chip := Kit.icon_chip("coins", "70", "credits", &"money", 1.0)
-	stage.add_child(chip)
+	wrap.add_child(chip)
 	check(chip.get_meta("t3_e3_pill", false) and String(chip.get_meta("t3_pill_tone", "")) == "money",
 		"icon_chip carries the same t3_e3_pill meta and the right tone")
 	# An unknown icon id simply drops the icon, never leaves a broken square.
 	var no_icon := Kit.icon_chip("not_a_real_icon", "5", "ships", &"neutral", 1.0)
-	stage.add_child(no_icon)
+	wrap.add_child(no_icon)
 	check(no_icon.get_node_or_null("ChipRow/PillIcon") == null,
 		"icon_chip with an unknown icon id leaves no blank square, just the figure and label")
 	chip.queue_free()
 	no_icon.queue_free()
+	wrap.queue_free()
 
 
 # 6. Every Wave 1 icon id must return a Texture2D with real alpha inside its safe inner margin.

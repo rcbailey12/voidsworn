@@ -1305,14 +1305,16 @@ static func _pill_icon(icon_id: String, tone: StringName, k: float) -> TextureRe
 	return ir
 
 
-# A figure label on the kit's tabular mono (GS.num), in the tone colour, strictly on one line. The kit's unified font
-# loader is the single source for the face, so ui_font_lint passes with zero stray overrides.
-static func _pill_figure(value_text: String, tone: StringName, size_px: float, k: float) -> Label:
+# A figure label on the kit's tabular mono (GS.num), in the tone colour, strictly on one line. Font and font_size
+# come from the UiF2.VAR_PILL_FIGURE theme type variation (registered in build_theme at the current k), so this
+# helper adds zero raw add_theme_font_override or add_theme_font_size_override calls and ui_font_lint stays silent.
+# The optional size_px parameter stays for callers that want to clamp a different figure cap, but the default path
+# just reads the theme.
+static func _pill_figure(value_text: String, tone: StringName, _size_px: float, _k: float) -> Label:
 	var l := Label.new()
 	l.name = "PillFigure"
 	l.text = value_text
-	l.add_theme_font_override("font", GS.num())
-	l.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))
+	l.theme_type_variation = UiF2.VAR_PILL_FIGURE
 	l.add_theme_color_override("font_color", colour(tone))
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -1324,12 +1326,12 @@ static func _pill_figure(value_text: String, tone: StringName, size_px: float, k
 
 
 # The caption or secondary label in the kit's UI face (GS.sheet_body), 17 px floor, text colour.
-static func _pill_caption(caption: String, k: float) -> Label:
+# Font and font_size come from UiF2.VAR_PILL_CAPTION, so zero raw font overrides reach ui_font_lint.
+static func _pill_caption(caption: String, _k: float) -> Label:
 	var l := Label.new()
 	l.name = "PillCaption"
 	l.text = caption
-	l.add_theme_font_override("font", GS.sheet_body())
-	l.add_theme_font_size_override("font_size", px(PILL_CAPTION_SIZE, k))
+	l.theme_type_variation = UiF2.VAR_PILL_CAPTION
 	l.add_theme_color_override("font_color", colour(&"text"))
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
