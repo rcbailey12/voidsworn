@@ -10,6 +10,8 @@
 #      eaten core and a core with no CORE_EAT_FX row. So every row of every table derive() reads is read on both sides.
 #   R. hand-picked mid-campaign loadouts of four to seven inputs besides the hull, none summing an effect to its FX_CAPS
 #      cap (REGRESSION below), so a cap cannot hide a small delta. effect_caps_test.gd holds both ports to the caps.
+# It also compares boon_fx() with the BOON_FX table for every protocol and rarity. The protocol screens read that table, so
+# a change to one alone would show the player an effect the battle does not give.
 # Equality is strict: the same keys on both sides (a key holding null on one side only is a difference), the same type and
 # the same value, all the way down.
 extends SceneTree
@@ -225,6 +227,17 @@ func _section_r() -> void:
 					i, k, str(raw[k]), str(caps[k])])
 
 
+# ---------------------------------------------------------------- the protocol effects against the table the screens read
+func _boon_table() -> void:
+	if _sorted(C.BOON_FX) != L.boons:
+		failures.append("setup: BOON_FX lists %s, BOONS lists %s" % [str(_sorted(C.BOON_FX)), str(L.boons)])
+		return
+	for b in L.boons:
+		var found := {}
+		_strict(b, range(4).map(func(r): return R.boon_fx(b, float(R.RARITY[r]["m"]))), C.BOON_FX[b], found)
+		if not found.is_empty(): failures.append("boon_fx() differs from BOON_FX: " + _say(found, found.keys()))
+
+
 func _sorted(d: Dictionary) -> Array:
 	var k: Array = d.keys(); k.sort(); return k
 
@@ -245,6 +258,7 @@ func _init() -> void:
 	_section_a()
 	var singles := cases
 	_section_r()
+	_boon_table()
 	print("derive parity: %d hulls, %d modules, %d perks, %d Aspects, %d relics, %d admirals, %d protocols x 4 rarities, %d cores" % [
 		L.hulls.size(), L.mods.size(), L.perks.size(), L.asps.size(), L.relics.size(), L.adms.size(), L.boons.size(), L.cores.size()])
 	# setup problems always print; divergences print their first 40
@@ -253,7 +267,7 @@ func _init() -> void:
 	for line in head: printerr("FAIL: ", line)
 	for line in rest.slice(0, 40): printerr("FAIL: ", line)
 	if rest.size() > 40: printerr("FAIL: ... and %d more" % (rest.size() - 40))
-	print("CI_CHECK_REPORT: derive parity: cases A %d, R %d, strict (keys, types, values), %d failures" % [
-		singles, cases - singles, failures.size()])
+	print("CI_CHECK_REPORT: derive parity: cases A %d, R %d, BOON_FX rows %d, strict (keys, types, values), %d failures" % [
+		singles, cases - singles, L.boons.size() * 4, failures.size()])
 	print("derive parity: %s in %d ms" % ["PASS" if failures.is_empty() else "FAIL (%d)" % failures.size(), Time.get_ticks_msec() - t0])
 	quit(1 if not failures.is_empty() else 0)
