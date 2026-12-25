@@ -1,5 +1,5 @@
 {
-  "sha256": "e3d62fc068d242be983ca46a42037dc8ced30e79736fa0f5423998c4aeb6d91e",
+  "sha256": "aabbd01849cdfc17eb2dba5a9ad5efdd913e0689a85a8474832f4749dd95e2d7",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS","MAP_ARCHETYPES"],
   "tables": {
     "CMD_RIDERS": {
@@ -235,16 +235,16 @@
       "capacitor": {"n":"Screen capacitor","d":"+30% shield strength.","fx":{"shPct":"#d:3fd3333333333333"},"cost":80},
       "regen": {"n":"Shield regenerator","d":"+50% shield regeneration.","fx":{"regenPct":"#d:3fe0000000000000"},"cost":70},
       "loaders": {"n":"Battery loaders","d":"Battery weapons fire +1 shot.","fx":{"battShots":1},"cost":90},
-      "crystal": {"n":"Lance focusing crystal","d":"Lance damage +25%.","fx":{"lancePct":"#d:3fd0000000000000"},"cost":80},
-      "magazine": {"n":"Torpedo magazine","d":"Torpedo reload time −1 turn, +15% torpedo damage.","fx":{"torpCd":1,"torpPct":"#d:3fc3333333333333"},"cost":85},
+      "crystal": {"n":"Lance focusing crystal","d":"Lance damage +25%. Null lances gain nothing.","fx":{"lancePct":"#d:3fd0000000000000"},"cost":80},
+      "magazine": {"n":"Torpedo magazine","d":"Torpedo reload time -1 turn, to a minimum of 1, and +15% torpedo damage.","fx":{"torpCd":1,"torpPct":"#d:3fc3333333333333"},"cost":85},
       "flakplus": {"n":"Flak batteries","d":"Point defense +2 shots and +1 range.","fx":{"flakPlus":1},"cost":55},
       "damcon": {"n":"Damage control crews","d":"Repair 4% hull at the start of each of your turns.","fx":{"hullRegenPct":"#d:3fa47ae147ae147b"},"cost":85},
-      "hangar": {"n":"Hangar expansion","d":"Launch ships only: +1 squadron in flight.","fx":{"hangar":1},"cost":90,"only":"launch"},
+      "hangar": {"n":"Hangar expansion","d":"Launch ships only: +1 wing in flight and +1 spare.","fx":{"hangar":1},"cost":90,"only":"launch"},
       "cogitator": {"n":"Targeting reckoner","d":"+10% critical chance.","fx":{"crit":10},"cost":75},
       "impact_bracing": {"n":"Impact Bracing","d":"Take 35% less ram recoil.","fx":{"ramGuard":"#d:3fd6666666666666"},"cost":65},
-      "chaser": {"n":"Swivel Arc Mounts","d":"Non-turret fore and flank weapons may fire one arc wider at -20% damage.","fx":{"chaser":"#d:3fc999999999999a"},"cost":85},
-      "spill": {"n":"Bleed-Off Capacitor","d":"When this ship's shields fall to zero, its next weapon attack deals +30% damage.","fx":{"spill":"#d:3fd3333333333333"},"cost":70},
-      "relay": {"n":"Brace Shield Relay","d":"When this ship braces, one uncovered ally within 2 hexes takes 20% less hull damage until its next turn.","fx":{"relayCover":"#d:3fc999999999999a"},"cost":75}
+      "chaser": {"n":"Swivel Arc Mounts","d":"Fixed fore and flank guns reach 30 degrees wider. Shots in the added arc deal -20% damage.","fx":{"chaser":"#d:3fc999999999999a"},"cost":85},
+      "spill": {"n":"Bleed-Off Capacitor","d":"When a weapon hit empties this ship's shields, its next weapon attack deals +30% damage.","fx":{"spill":"#d:3fd3333333333333"},"cost":70},
+      "relay": {"n":"Brace Shield Relay","d":"When this ship braces, the most damaged uncovered ally within 2 hexes takes 20% less hull damage until its next turn.","fx":{"relayCover":"#d:3fc999999999999a"},"cost":75}
     },
     "PERKS": {
       "gunnery": {"n":"Gunnery master","d":"This ship's guns gain 10 points of accuracy.","fx":{"aim":10},"retired":true},
