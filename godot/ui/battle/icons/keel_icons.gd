@@ -61,6 +61,33 @@ const PATHS := {
 	"fleet_slot": '<path d="M4 13h13l5 4-5 4H4zM26 4v8m-4-4h8"/>',
 	"reflect": '<path d="M22 3v26M3 8l15 8M18 16 5 25m0-6v6h6"/>',
 	"cloak": '<path d="M5 16l8-7h10l5 7-5 7H13z" stroke-dasharray="4 3" stroke-linecap="butt"/><path d="M5 27 27 5"/>',   # square caps close the heavy gaps
+	# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the Vault and Sector Briefing marks (optically centred inside [4..28] on
+	# the 32 grid, same 2.0 stroke and miter corners as the KEEL battle marks, square caps). Each reads at 18 px on the
+	# E3 stat pill, drawn with the heavy stroke by keel_icons.glyph(id, true) so the shape holds without thinning to a
+	# ghost at pill scale.
+	# Neon R2 redraw: each glyph is designed for stroke 3.0 at heavy. Every path coordinate and every miter spike stays
+	# strictly inside [4..28] on the 32 grid (verified by the craft check's bounding-box pass at 128x128 in both
+	# weights). Silhouettes read distinctly at 18 px heavy: no eyes that fuse, no retail handbag, no X hex, no 4-px
+	# plus that bloats into a square chunk, no Triforce.
+	# Ryan R2 contact-sheet eye-check follow-up: three glyphs had heavy-stroke fusion defects that only show on the
+	# rendered sheet (shop_price's two bars fused into the bottom wall, salvage_pay's three bars fused into a solid
+	# yellow bucket, transit_repair's square-cap nubbed past the arrow tip) and gate_skull's twin visor slits merged
+	# into a single bar at heavy. shop_price now uses a chamfered crate with one centred filled cargo latch;
+	# salvage_pay uses an open bevelled ingot with a single stamped hallmark; transit_repair stops its shaft at x=22
+	# so the chevron apex caps cleanly; gate_skull uses one centred vertical stem that reads the same at both weights.
+	"no_fire": '<circle cx="16" cy="16" r="9"/><path d="M11 16h3M18 16h3M16 11v3M16 18v3"/><circle cx="16" cy="16" r="1.5" fill="white" stroke="none"/><path d="M9 23 23 9"/>',
+	"no_move": '<path d="M14 6 L18 6 L22 14 L20 14 L20 22 L12 22 L12 14 L10 14 Z"/><path d="M8 24 L24 8"/>',
+	"hunter_clock": '<circle cx="16" cy="16" r="10"/><path d="M16 8v8h6M16 6v2M16 24v2M6 16h2M24 16h2"/>',
+	"shop_price": '<path d="M7 12 L10 8 L22 8 L25 12 L25 25 L7 25 Z"/><path d="M7 14 L25 14"/><rect x="13" y="18" width="6" height="3" fill="white" stroke="none"/>',
+	"salvage_pay": '<path d="M6 23 L10 9 L22 9 L26 23 Z"/><rect x="13" y="14.5" width="6" height="3" fill="white" stroke="none"/>',
+	"gate_skull": '<path d="M8 8 L24 8 L24 22 L22 24 L10 24 L8 22 Z"/><path d="M12 13 L16 11 L20 13"/><path d="M16 14 L16 21"/>',
+	"transit_repair": '<path d="M16 8 L16 24"/><path d="M8 16 L22 16"/><path d="M20 12 L24 16 L20 20"/>',
+	"credit_cost": '<circle cx="16" cy="16" r="10"/><path d="M20 12a5 5 0 0 0-8 4 5 5 0 0 0 8 4"/><path d="M14 10v12"/>',
+	"bio_cost": '<ellipse cx="16" cy="17" rx="7" ry="9"/><ellipse cx="16" cy="17" rx="2.5" ry="3.5" fill="white" stroke="none"/>',
+	"fleet_pill": '<path d="M11 8 L22 8 L24 11 L22 14 L11 14 Z"/><path d="M6 18 L13 18 L15 20 L13 22 L6 22 Z"/><path d="M19 18 L23 18 L25 20 L23 22 L19 22 Z"/>',
+	"renown": '<path d="M14 7 L18 7 L19 13 L25 14 L25 18 L19 19 L18 25 L14 25 L13 19 L7 18 L7 14 L13 13 Z"/>',
+	"xp_award": '<path d="M8 6h16v4l-6 8v6h4v2H10v-2h4v-6L8 10z"/>',
+	"cp_slot": '<rect x="6" y="6" width="20" height="20" rx="1"/><path d="M11 11h10v10H11z" fill="white" stroke="none"/>',
 }
 # Names that draw another row, some of them mirrored
 const ALIASES := {"turn_left": "turn", "turn_right": "turn", "back": "next", "expand": "collapse"}

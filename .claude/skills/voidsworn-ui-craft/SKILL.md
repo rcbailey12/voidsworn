@@ -27,8 +27,10 @@ update their decision, or is it just there for the sake of being there?" Name th
 - **A control looks pressable; a readout never does.** Every control wears kit command art with its hover, pressed, focus
   and disabled states (`Kit.button`, `primary`, `go`, `value`, `wire_pick`; a drawn control uses
   `Kit.cmd_box`). A list row that acts is clickable across its full width and looks it at rest, before any hover.
-  Readouts sit as bare type or in a `Kit.recess` trough, with no rim, chevron or hover change. An order that cannot be
-  given now stays in place, muted, with its cooldown where it applies.
+  A list-row readout (plain figures and prose on a row background) stays bare type or in a `Kit.recess` trough,
+  with no rim, chevron or hover change. An E3 stat pill or icon chip (9.20) is the exception: it wears the authored
+  `t3_pill` 9-patch with its 1 px steel rim because the frame is the figure's own plate, not a control. An order that
+  cannot be given now stays in place, muted, with its cooldown where it applies.
 - **One gesture, one meaning, on every screen.** A second click on what you just picked commits it (the planned hex or a
   picked enemy, 9.17a); a double-click on a map stop flies there (R424); on menus and dialogs Enter or Space presses the
   focused control (9.16, `front_end_test.gd`), and both play the primary only on a screen that binds it, as battle does for
@@ -37,6 +39,95 @@ update their decision, or is it just there for the sake of being there?" Name th
   is mouse and keyboard only (9.16).
 - **One modal at a time.** Opening a drawer from a modal hides the parent, and closing it brings the parent back, through a
   rebuild or resize too (as `KeyBindingsDrawer` stands in for Settings on both the Pause menu and Title).
+
+## Picture, line, hover (UI-BIBLE-LOCK-1)
+
+Ryan locked the Wave 1 answer on Dec 25 2026 (picks 1A 2A 3A 4A 5A, issue 4581, Refs 4366). Every choice, stat and
+condition reads in three steps, in this order:
+
+1. **The icon and the framed figure first.** What it is and how much, in under a second. Use `Kit.stat_pill(value, caption,
+   tone, icon_id, k)` on the Vault, reward cards and the fleet strip, or `Kit.icon_chip(icon_id, value, label, tone, k)`
+   on the Sector Briefing economy row and compact fleet pills. The shell is one authored 9-patch (`t3_pill`), tagged with
+   `set_meta("t3_e3_pill", true)` so invariant tests find it.
+2. **A short line second.** Six words or fewer, only what the figure cannot say (who, when, or what sets it off). If
+   nothing is missing, there is no line.
+3. **The full rule on hover third.** Exact, complete, with every limit.
+
+**The cover test.** Cover the figure with your thumb. The line must still be a true, whole thought, or a plain label.
+Then cover the line. If the figure still says everything, delete the line.
+
+### Elevation tiers (E0..E4)
+
+A frame marks a control. A tint marks a fact. Words need neither.
+
+| Tier | What | Look | Holds |
+| --- | --- | --- | --- |
+| E0 | **Words** (names, labels, sentences) | Bare type | Nothing drawn round them |
+| E1 | **Dialog frame** | One Tier 3 identity frame | A whole decision screen |
+| E2 | **Control** (card you pick, button) | Kit command art with hover, press, focus, off | Icon, name, line, pills, key |
+| E3 | **Stat pill** (a fact you compare) | `t3_pill` 9-patch, tinted by tone, 1 px rim, no bevel, no hover | One figure and its unit |
+| E4 | **Readout trough** (a scoreboard, a group of pills) | `Kit.recess` or a bare container | Many pills, read as a set |
+
+- A pill never holds a pill, a card never holds a card, and a pill never sits in a well of its own.
+- A pill never looks like a button: no bevel, no hover change, no press. The card or row under it does.
+- At most three pills in a row and two on a card. A fourth fact goes to the hover.
+- Six tones live in `Kit.MEANING`: `good`, `bad`, `warn`, `money`, `shield`, `neutral`. Each reads at 5.0 : 1 WCAG or
+  better on the pill's baked face (`#141920`). `money` is the warm brass gold `UiF2.MONEY` (`#e8cf6a`) for credits,
+  biomass, Renown and pay. Ember stays reserved for the next action (RULEBOOK 9.1); it is never a pill.
+
+### The 10-question human check (before a UI PR lands)
+
+A reviewer who did not build the screen answers these from a 2560x1440 picture at scale 1.00, before reading the code.
+Any "no" sends it back.
+
+1. Look for two seconds, then look away. Can you say what the screen asks you to choose?
+2. Can you rank the choices from the pills alone?
+3. Does every figure look finished, with an edge, a unit and clear space around it?
+4. Is the key clearly separate from the figure?
+5. Cover each figure. Does each line still make sense?
+6. Read every line aloud. Would a person say it?
+7. Is anything said twice?
+8. In greyscale, can you still tell good from bad?
+9. Is orange only on the next action, and red only on the Hunter?
+10. Could this state happen in play?
+
+## Unified fonts and icons (locked under UI-BIBLE-LOCK-1)
+
+- **One font loader is the only one.** Figures route through `GS.num()` (tabular mono). Captions, labels and body copy
+  route through `GS.sheet_body()` / `GS.sheet_medium()` / `GS.sheet_name()`. Never add a fresh `FontFile.new(` and never
+  override a theme font on an inner Label. `tools/ci/ui_font_lint.js` caps the number of font overrides in the whole UI
+  tree; the number may only go down.
+- **KEEL icons sit on one 32 x 32 grid.** Every new glyph in `godot/ui/battle/icons/keel_icons.gd` keeps a 4 px safe
+  inner margin (contents in `[4..28]`), a 2.0 px stroke with `stroke-linejoin="miter"` and `stroke-linecap="square"`,
+  and is optically centred. A small icon (18 px or less) wears the heavy stroke (`keel_icons.glyph(id, true)`).
+
+## Voice Style Bible (locked under UI-BIBLE-LOCK-1)
+
+One voice for the whole system: **a calm fleet officer giving a report**. Short, exact, plain. The officer states facts
+and figures, never comforts, never shows off, and never says the same thing twice. Characters talk like people (their
+own lines keep their own voice). The system reports.
+
+**Write a label or a whole sentence; nothing between.** A label is 1 to 4 words with no full stop ("All ships",
+"Round 1 only"). A sentence has a subject and a verb and ends in a full stop ("Wing hits expose targets this round.")
+
+**Use the canonical term every time.** Non-canonical words below fail `tools/ci/ui_voice_lint.js`:
+
+| Thing | Write | Never |
+| --- | --- | --- |
+| Fighter group | `Wing` | squadron, strike craft |
+| Chance to hit | `Aim` for the stat, `to hit` for a final percent | accuracy |
+| Hull plating | `Armor` | armour |
+| Weapon arc | `In arc` | "4 bear", "N bear" |
+| Multiplier | `+40%`, `-25%` | raw decimal (`+0.4`, `-0.25`) |
+| Hunter timer | `Hunter clock` | Nemesis clock, Hunt timer |
+| Ship pronoun | `it` | she, her |
+
+**The `ui_voice_lint.js` gate** runs on every push. It catches em / en dashes, semicolons, contrast frames ("X, not Y"),
+robot conditionals ("When X, the rest Y"), fields joined by `\u00b7` or `|`, exclamation marks in system text, hype and
+essay words, "Every X, every Y, and every Z" lists, Unicode minus, retired and sea words, curly quotes, and the
+non-canonical terms above. The ceilings in `tools/ci/ui_voice_lint_baseline.json` may only go down: when Wave 1 PR B
+and PR C drive the Vault, Reward Cards and Sector Briefing buckets to clean copy, drop each ceiling to the new count
+in the same PR.
 
 ## Say less, show more
 
@@ -49,8 +140,10 @@ update their decision, or is it just there for the sake of being there?" Name th
 - **Type and space carry structure; a frame marks a control.** Strip bordered boxes first and bring a frame back only
   where a discrete control needs one (Tier 3 check 4). Frames sit one deep: a card never holds a card. Depth comes from
   the kit's baked bevels and recessed wells (R570, "never flat"), so a screen adds no shadows, glows or borders of its own.
-  Distinct fields in a table, card or detail row sit in aligned columns or apart by spacing, never joined by `|` or `·`;
-  `·` is for compact inline chips and tooltips.
+  Distinct fields in a table, card or detail row sit in aligned columns or apart by spacing, never joined by `|` or `·`.
+  Wave 1 PR A (UI-BIBLE-LOCK-1, 9.20) retires the middle-dot divider in prose; the voice lint fires on two or more
+  fields joined by `·` or `|`. The only `·` that stays is baked into `Kit.icon_chip` between its label and value,
+  because the chip is one atomic plate, not two fields.
 - **An icon carries meaning a word cannot fit** (an arc glyph, the Brace shield glyph, a section on the silhouette), drawn
   at `Kit.ICON_STROKE`. A heading stands on its type alone.
 - **Copy is plain game words.** A live action panel holds the status line and the action; teaching lives in How to play,
@@ -58,10 +151,13 @@ update their decision, or is it just there for the sake of being there?" Name th
   (`godot/rules` for game figures, the saved profile for Career totals), never recomputed in the UI. Cut hype and
   filler (`unleash`, `seamless`, `epic`, `Let's`), exclamation marks, and a second sentence that restates the first.
   Big Shoulders Display is for names in capitals only, never a sentence (screens.md section 2).
-- **Colour by meaning, through `Kit.colour`.** `act` (ember) marks the next action and what it acts on, with one ember
-  primary per screen; `danger` is low hull and losses; `hunter` is the Hunter only; `shield` is shields only; `progress`
-  is unlock progress. Everything else is the three text strengths (`text`, `text_quiet`, `text_dim`) on the kit's
-  gunmetal. In battle, faction colour stays off names, plates, bars and panels (9.6).
+- **Colour by meaning, through `Kit.colour` and `Kit.MEANING`.** For prose and controls: `act` (ember) marks the next action
+  and what it acts on, with one ember primary per screen; `danger` is low hull and losses; `hunter` is the Hunter only;
+  `shield` is shields only; `progress` is unlock progress. Everything else is the three text strengths (`text`,
+  `text_quiet`, `text_dim`) on the kit's gunmetal. For an E3 stat pill or icon chip (9.20), pass one of the six
+  `Kit.MEANING` tones instead: `good`, `bad`, `warn`, `money` (warm brass gold `#e8cf6a` for credits, biomass, Renown
+  and pay), `shield` (glacier `#92b8e8`) and `neutral`. Each reads 5.0 : 1 on the `#141920` pill face. Ember is the
+  primary action only and is never a pill tone. In battle, faction colour stays off names, plates, bars and panels (9.6).
 - **Edges line up at every scale.** Equal outer margins, one left edge per column, figures right-aligned in the figure
   face (`GS.num()`, Azeret Mono), sizes from the screen's one type scale, nothing read under 17 px or 4.5 to 1 (9.4). At
   every size in the step 5 matrix nothing clips, overflows the window, overlaps or ends in dots: a

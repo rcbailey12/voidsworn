@@ -7,9 +7,13 @@ const { execFileSync, spawnSync } = require('child_process');
 const revision = process.argv[2] || 'origin/main...HEAD';
 const maxBuffer = 64 * 1024 * 1024;
 const git = args => execFileSync('git', args, { maxBuffer });
-// Source, config and prose only. Logs and structured data (JSON/JSONL, CSV, TSV) are not copy to lint.
-const text = /\.(?:bat|cfg|cmd|css|gd|gdshader|gdshaderinc|godot|html|import|js|md|mjs|patch|ps1|py|sh|svg|toml|tres|tscn|txt|uid|ya?ml)$/i;
-const mark = String.fromCodePoint(0x2014);
+// Source, config and prose only. Logs (`.log.txt`, `.jsonl`), CSV and TSV are not copy to lint.
+// Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A, Refs 4366): add `.json` because the game's table files (campaign_tables.json,
+// tables.json) hold every player-facing line in JSON, and the voice gate must catch em / en dashes there too. `.jsonl`
+// stays out: log event streams are not copy.
+const text = /\.(?:bat|cfg|cmd|css|gd|gdshader|gdshaderinc|godot|html|import|js|json|md|mjs|patch|ps1|py|sh|svg|toml|tres|tscn|txt|uid|ya?ml)$/i;
+// Neon R1 polish: the comment above promises both em (U+2014) and en (U+2013) coverage, so the pattern catches both.
+const mark = new RegExp('[' + String.fromCodePoint(0x2013) + String.fromCodePoint(0x2014) + ']');
 
 function decode(bytes) {
   // Windows PowerShell 5.1 can write scripts as UTF-16. Diff the decoded lines, not the raw bytes.
@@ -19,7 +23,7 @@ function decode(bytes) {
 }
 
 function addedMark(before, after) {
-  if (!before.includes(mark)) return true;
+  if (!mark.test(before)) return true;
   if (before === after) return false;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-diff-'));
   try {
@@ -31,7 +35,7 @@ function addedMark(before, after) {
     if (diff.error) throw diff.error;
     if (diff.status !== 0 && diff.status !== 1) throw new Error('Could not compare added lines: ' + diff.stderr);
     const firstHunk = diff.stdout.indexOf('\n@@ ');
-    return firstHunk !== -1 && diff.stdout.slice(firstHunk).split('\n').some(line => line.startsWith('+') && line.includes(mark));
+    return firstHunk !== -1 && diff.stdout.slice(firstHunk).split('\n').some(line => line.startsWith('+') && mark.test(line));
   } finally {
     for (const name of ['before', 'after']) fs.rmSync(path.join(dir, name), { force: true });
     fs.rmdirSync(dir);
@@ -49,7 +53,7 @@ for (let i = 0; i < entries.length - 1;) {
   if (!/^100/.test(newMode) || !text.test(file) || /\.log\.txt$/i.test(file)) continue;
   const after = decode(/^0+$/.test(newBlob)
     ? (fs.existsSync(file) ? fs.readFileSync(file) : git(['show', ':' + file])) : git(['cat-file', 'blob', newBlob])).replace(/\r\n/g, '\n');
-  if (!after.includes(mark)) continue;
+  if (!mark.test(after)) continue;
   const before = /^:100/.test(oldMode) ? decode(git(['cat-file', 'blob', oldBlob])).replace(/\r\n/g, '\n') : '';
   if (addedMark(before, after)) {
     console.error('Em dash found in added lines of ' + JSON.stringify(file));

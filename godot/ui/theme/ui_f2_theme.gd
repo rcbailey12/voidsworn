@@ -22,6 +22,11 @@ const VAR_TAB_ACTIVE := &"UiF2TabActive"
 const VAR_TAB_INACTIVE := &"UiF2TabInactive"
 const VAR_TOOLTIP := &"UiF2Tooltip"
 const VAR_MODAL := &"UiF2Modal"
+# UI-BIBLE-LOCK-1 (issue 4581): the T3 E3 pill figure (GS.num, tabular, 20 px floor) and caption (GS.sheet_body,
+# 17 px floor per rule 9.4). Kit.stat_pill and Kit.icon_chip set these variations on their labels so the font and
+# size come from the theme, with zero raw add_theme_font_override or add_theme_font_size_override calls.
+const VAR_PILL_FIGURE := &"T3PillFigure"
+const VAR_PILL_CAPTION := &"T3PillCaption"
 
 const ALL_VARIATIONS := [
 	VAR_PANEL,
@@ -33,6 +38,8 @@ const ALL_VARIATIONS := [
 	VAR_TAB_INACTIVE,
 	VAR_TOOLTIP,
 	VAR_MODAL,
+	VAR_PILL_FIGURE,
+	VAR_PILL_CAPTION,
 ]
 
 const BUTTON_STATES := ["normal", "hover", "pressed", "focus", "disabled"]
@@ -65,6 +72,11 @@ const HULL_LOW := Color("#ff5530")
 const SHIELD_GLACIER := Color("#92b8e8")
 const ALERT_HUNTER := Color("#ff6050")
 const BAR_TRACK := Color("#1a1e24")
+
+# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the money tone for credits, biomass, Renown and battle pay. A warm brass gold
+# at hue 48 so it reads apart from ember (hue 24) at a glance and never signals "the next action". Reads >= 7 : 1 on the
+# E3 stat pill's recessed face (#141920) and the trough background alike (RULEBOOK 9.4).
+const MONEY := Color("#e8cf6a")
 
 # High-contrast inks (all >= 4.5:1 WCAG contrast on dark obsidian and trough surfaces)
 const TEXT_PRIMARY := Color("#f4f0ea")
@@ -474,6 +486,18 @@ static func build_theme(k := 1.0) -> Theme:
 
 	th.set_type_variation(VAR_MODAL, &"PanelContainer")
 	th.set_stylebox("panel", VAR_MODAL, modal_box(k, -1.0, -1.0, cache))
+
+	# UI-BIBLE-LOCK-1 (issue 4581): T3 E3 pill text variations. Font and size come from the theme at the
+	# built k, so stat_pill and icon_chip never call add_theme_font_override or add_theme_font_size_override.
+	th.set_type_variation(VAR_PILL_FIGURE, &"Label")
+	th.set_font("font", VAR_PILL_FIGURE, mono_f)
+	th.set_font_size("font_size", VAR_PILL_FIGURE, px(maxf(20.0, float(UiScale.MIN_TEXT)), k))
+	th.set_color("font_color", VAR_PILL_FIGURE, TEXT_PRIMARY)
+
+	th.set_type_variation(VAR_PILL_CAPTION, &"Label")
+	th.set_font("font", VAR_PILL_CAPTION, body_f)
+	th.set_font_size("font_size", VAR_PILL_CAPTION, px(float(UiScale.MIN_TEXT), k))
+	th.set_color("font_color", VAR_PILL_CAPTION, TEXT_PRIMARY)
 
 	# Semantic button and tab variations (all 5 states: normal, hover, pressed, focus, disabled)
 	_apply_button_variation(th, VAR_BTN_PRIMARY, "primary", k, med_f, 18.0, TEXT_BRIGHT, TEXT_BRIGHT, cache)

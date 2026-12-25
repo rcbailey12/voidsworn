@@ -392,6 +392,30 @@ function run(options, tmp, report, pending) {
     if (mode.startsWith('100') && !big.isExempt(target)) blobs.set(target, oid);
   }
   pending.push(checkCli('EM-DASH', path.join(tools, 'check_em_dashes.js'), [base + '..' + tree]));
+  // Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A, Refs 4366): the one Voidsworn voice gate, run on every push. Its ceilings
+  // live in tools/ci/ui_voice_lint_baseline.json; a new violation above any ceiling fails the push. Gate the hooks on
+  // the lint files being present so pre_push_lint_tests' synthetic-fixture git repo (which does not copy them in)
+  // does not try to spawn a missing script.
+  // Neon R1 Blocker 2 and R2 Blocker 3: run the scan against a snapshot of the committed tree when the disk differs
+  // (edited, untracked, OR sparse-excluded under the voice specs; the live-tree UI-VOICE-TESTS scan that used to leak
+  // raw disk reads has been removed, so UI-VOICE-TESTS is pure fixture unit tests now). The lint resolves its baseline
+  // from the scanned root first, so the snapshot's baseline is what the gate ratchets against.
+  const voiceLint = path.join(__dirname, 'ui_voice_lint.js');
+  const voiceLintTests = path.join(__dirname, 'ui_voice_lint_tests.js');
+  if (fs.existsSync(voiceLint)) {
+    const voiceSpecs = ['godot/ui', 'godot/campaign', 'godot/scenes/battle',
+      'godot/rules/data/tables.json', 'godot/campaign/data/campaign_tables.json',
+      'tools/ci/ui_voice_lint.js', 'tools/ci/ui_voice_lint_baseline.json'];
+    let voiceRoot = root;
+    if (git(['ls-files', '-z', '--others', '--', ...voiceSpecs]) ||
+        git(['diff', '--name-only', tree, '--', ...voiceSpecs]) ||
+        /^S /m.test(git(['ls-files', '-t', '--', ...voiceSpecs]))) {
+      voiceRoot = snapshot(tmp, 'voice', tree, voiceSpecs, f =>
+        f.endsWith('.gd') || f.endsWith('.json') || f === 'tools/ci/ui_voice_lint.js');
+    }
+    pending.push(checkCli('UI-VOICE', path.join(voiceRoot, 'tools/ci/ui_voice_lint.js'), [voiceRoot]));
+  }
+  if (fs.existsSync(voiceLintTests)) pending.push(checkCli('UI-VOICE-TESTS', voiceLintTests, []));
   // Refs #4225: GitHub "Update branch" merge commits do not carry Refs #N, so skip merges for
   // the Refs #N check while still checking every commit (including merges) for closing words.
   checkCommits(git(['log', '--no-merges', '-z', '--format=%h%x00%B', ref + '..HEAD', '--']), report, { requireRefs: true });

@@ -62,3 +62,25 @@ and their reasons live in `docs/RULEBOOK.md`, decisions in `contrib/opus/FINDING
 - **Relay**: sending an attempt's results off the PC to the private relay repo, so the job can free its checkouts.
 - **tools_live**: the installed copy of the PC tools that jobs run from.
 - **Decision card** carries a non-urgent pick for Ryan in a chat batch with the Board's choice and a current labelled picture (RULEBOOK 1.8). "Pick Sheet" is the retired format.
+
+## Voice (UI-BIBLE-LOCK-1, issue 4581)
+
+The canonical player-facing terms, locked under RYAN_DECISION UI-BIBLE-LOCK-1 (Dec 25 2026, picks 1A 2A 3A 4A 5A).
+`tools/ci/ui_voice_lint.js` fails on any string that uses a non-canonical word in game code or the tables.
+
+| Thing | Canonical | Never |
+| --- | --- | --- |
+| Fighter group | `Wing` | squadron, strike craft, fighter group |
+| Chance to hit | `Aim` for the stat, `to hit` for a final percent | accuracy |
+| Hull plating | `Armor` | armour |
+| Reach on the board | `speed` for the stat, `movement` for what is spent | movement point |
+| Fleet limit | `CP` on a pill, `command points` in a sentence | fleet cap |
+| Weapon arc | `In arc` | "4 bear", "N bear" |
+| Multiplier | `+40%`, `-25%` | raw decimal (`+0.4`, `-0.25`) |
+| Hunter timer | `Hunter clock` | Nemesis clock, Hunt timer |
+| Shield refill | `recharge` | regeneration, "of pool", shield power |
+| Ship pronoun | `it` | she, her |
+| Credits token tone | `money` (UI tone) | gold, coin; "pay" as a token name (the word "pay" in prose is fine, e.g. "battle pay") |
+
+Punctuation: ASCII only. No em dash (`\u2014`), en dash (`\u2013`), Unicode minus (`\u2212`), curly quote (`\u2018\u2019\u201c\u201d`)
+or semicolon in player prose. Percentages display with `%` (never a raw decimal).

@@ -215,6 +215,8 @@
   "job_bat_lint": 1.6,
   "ui_font_lint": 1,
   "ui_font_lint_tests": 1,
+  "ui_voice_lint": 1,
+  "ui_voice_lint_tests": 1,
   "vfx_bake_quality_lint": 11.92,
   "fast_selection_test": 1.34,
   "findings_tests": 2.45,

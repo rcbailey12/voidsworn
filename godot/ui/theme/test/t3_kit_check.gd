@@ -46,6 +46,7 @@ func _run() -> void:
 	root.add_child(stage)
 	Kit.force_reduce_motion = null
 	_check_art()
+	_check_pill_art()
 	_check_scale_caches()
 	await _check_enter()
 	await _check_leave()
@@ -184,6 +185,23 @@ func _check_art() -> void:
 		var on_cut := img.get_pixel(int(c * 0.5), int(c * 0.5 * Kit.CHAMFER_SLOPE + 3)).a
 		var off_cut := img.get_pixel(int(c * 0.5), int(c * 0.5 * Kit.CHAMFER_SLOPE - 3)).a
 		check(on_cut > 0.9 and off_cut < 0.1, "identity corner is cut at the hex slope (inside %.2f, outside %.2f)" % [on_cut, off_cut])
+
+
+# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A, Refs 4366): the E3 stat pill wears the authored t3_pill 9-patch, builds
+# cleanly with the kit's T3.stat_pill() factory, and marks itself with the "t3_e3_pill" meta so invariant tests find it.
+# The deep craft check (every tone, every scale, every KEEL icon) is in godot/ui/test/t3_pill_and_icon_craft_check.gd;
+# the kit check guards only what the kit itself owns: the art, the factory and the meta tag.
+func _check_pill_art() -> void:
+	var pill: PanelContainer = Kit.stat_pill("+25%", "battle pay", &"money", "coins", 1.0)
+	check(pill.get_meta("t3_e3_pill", false), "T3.stat_pill() tags itself with t3_e3_pill meta")
+	var sb: StyleBox = pill.get_theme_stylebox("panel")
+	check(sb is StyleBoxTexture and (sb as StyleBoxTexture).texture == Kit.art_texture("t3_pill", 1.0),
+		"T3.stat_pill() wears the t3_pill 9-patch texture")
+	var chip: PanelContainer = Kit.icon_chip("coins", "70", "credits", &"money", 1.0)
+	check(chip.get_meta("t3_e3_pill", false) and String(chip.get_meta("t3_pill_tone", "")) == "money",
+		"T3.icon_chip() carries the same meta and the right tone")
+	pill.queue_free()
+	chip.queue_free()
 
 
 # issue 4478: a slow window drag asks for art at every 0.01 step. Old scales must go (and free their textures), while a

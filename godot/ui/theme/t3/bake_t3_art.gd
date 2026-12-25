@@ -66,6 +66,11 @@ const PIECES := {
 	# the progress fill is VERD (progress is not an action), inset 2 px so the rim shows round it.
 	"t3_gauge_slot": {"size": Vector2(32, 14), "chamfer": 2.0, "kind": "slot", "state": "gauge"},
 	"t3_gauge_fill": {"size": Vector2(32, 14), "chamfer": 1.5, "kind": "fill", "state": "progress", "inset": 2.0},
+	# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the E3 stat pill. A flat tinted readout with a recessed face, a single
+	# 1 px steel rim and the hex chamfer grammar at a short slope, never a bevel or a shadow. One 9-patch for every tone;
+	# screens tint it by meaning through self_modulate (see t3_kit.stat_pill). The art is baked white-neutral for the face
+	# and warm steel for the rim so a tint rides the whole pill cleanly.
+	"t3_pill": {"size": Vector2(64, 32), "chamfer": 5.0, "kind": "pill", "state": "normal"},
 }
 
 # Thin marks with no solid face (issue 3892), baked from their strokes at the same 3x with the same supersampling.
@@ -261,7 +266,22 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 			return _keycap_layer(p, q, t, n, lit)
 		"slot", "knob", "fill", "thumb":
 			return _control_layer(p, q, t, n, lit)
+		"pill":
+			return _pill_layer(p, q, t, n, lit)
 	return Color.MAGENTA
+
+
+# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the E3 stat pill. A recessed dark steel face with one clean 1 px steel rim,
+# the hex chamfer at a short slope, no bevel and no shadow. A screen tints it by meaning with self_modulate so the rim and
+# face both ride the tone (money brass, good emerald, bad crimson, warn amber, shield glacier, neutral steel). The art is
+# baked near-neutral so a tint reaches the full pill with no colour cast of its own: the face is a dark gunmetal slate
+# (#141920), the rim a light steel (#394654), and between them a hairline cut (#06080b) that reads at every tint.
+func _pill_layer(_p: Dictionary, _q: Vector2, t: float, _n: Vector2, _lit: float) -> Color:
+	if t < 1.0:
+		return Color("#06080b")      # a hairline dark cut outside the rim so a tint never bleeds past
+	if t < 2.0:
+		return Color("#394654")      # the 1 px steel rim: keeps a crisp edge at every scale
+	return Color("#141920")              # the recessed pill face: the Vault's dark steel floor
 
 
 # The command button (ST-3, layered by issue 3918). q is in the shape's own space (its top at y 0), sz the shape (rect
