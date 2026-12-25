@@ -210,7 +210,7 @@ var tip_dismissed := {}
 var tip_slot := ""
 var tip_shown_slots := {}
 var tip_card_slot := ""      # the activation the card on screen came up in
-var tip_card_old := false    # another ship has acted since, so the card gives way to the next one due (issue 4554)
+var tip_card_old := false    # the turn has passed to another ship since, so the card gives way to the next one due (issue 4554)
 var tip_handed := false
 var tip_enemy_done := false
 var tip_shot := false
@@ -1091,6 +1091,7 @@ func _begin(a) -> void:
 	tip_shown_slots.clear()
 	tip_card_slot = ""
 	tip_card_old = false
+	_station_fell_at = -1.0
 	tip_handed = false
 	tip_enemy_done = false
 	tip_shot = false
@@ -4040,9 +4041,9 @@ func _event_sfx(e: Dictionary, pos: Variant = null, gap_key := "") -> void:
 		o["gap_key"] = gap_key
 	# Issue 4554: a blast is heard in its own faction's explosion. hit_ion's variants name the hull that was struck, so an
 	# ion blast keeps the plain cue.
-	var fac := str(e.get("faction", ""))
-	if not fac.is_empty() and str(c[0]).begins_with("boom_"):
-		o["variant"] = fac
+	var fac = e.get("faction")
+	if fac != null and str(fac) != "" and str(c[0]).begins_with("boom_"):
+		o["variant"] = str(fac)
 	sfx.play(str(c[0]), o)
 
 
@@ -7250,6 +7251,10 @@ func _usable(u: Dictionary) -> bool:
 func select(id: String, how := "pick") -> void:
 	if id != sel:
 		tip_slot = "%s:player:%s" % [str(V.get("round", 1)), id]
+		# Issue 4554: the rules send no activation when your next ship comes up (only with its first order, and none in Classic),
+		# so the turn passes here. Looking at another ship before one acts passes nothing.
+		if how == "auto" or _classic():
+			_tip_turn_passed()
 	var su: Dictionary = VU.get(id, {})
 	if api != null and api.phase == "player" and _usable(su):
 		tip_handed = true
@@ -10349,6 +10354,11 @@ func _after_batches() -> void:
 		# issue 3141: a ship picked in the fleet list during the enemy's step stays up without a hand-over; give it its entry
 		if plog.open_for() != sel:
 			plog.open(_sel_unit(), int(V.get("round", 0)), "roster")
+		# Issue 4554: picked while the last order still played, its turn starts here. A card whose own ship can still act this
+		# round stays: that ship was only left for a look round the fleet.
+		tip_slot = "%s:player:%s" % [str(V.get("round", 1)), sel]
+		if tip_card_slot.get_slice(":", 0) != str(V.get("round", 1)) or not _usable(VU.get(tip_card_slot.get_slice(":", 2), {})):
+			_tip_turn_passed()
 		return
 	_hand_over()
 
@@ -11081,8 +11091,7 @@ func _on_action(name: String, arg) -> void:
 					_plan_clear()
 					_exit_targeting_mode()
 					plog.act("ability", {"ab": ab})
-					if _cmd(func(): return api.ability(id)):
-						_press_click()
+					_cmd(func(): return api.ability(id))
 		"ram":
 			_ram_press()
 		"rotl", "rotr":
@@ -13855,12 +13864,16 @@ func _tip_dismiss(why: String) -> void:
 	_save_opts()
 
 
+func _tip_turn_passed() -> void:
+	if tip_current != "" and tip_slot != tip_card_slot: tip_card_old = true
+
+
 # Only completed rules events count, never a click, a preview, or a rejected command.
 func _tip_completed(e: Dictionary) -> void:
 	var kind := str(e.get("t", ""))
 	if kind == "activation":
 		tip_slot = "%s:%s:%s" % [str(V.get("round", 1)), str(e.get("side", "")), str(e.get("unit", ""))]
-		if tip_current != "" and tip_slot != tip_card_slot: tip_card_old = true
+		_tip_turn_passed()
 	# issue 4042 (audit 3878): the player's Command names no unit; giving it retires the Command card in the saved tips,
 	# so a later battle never teaches a Command the player has already used
 	if kind == "command" and e.get("side") == "player":

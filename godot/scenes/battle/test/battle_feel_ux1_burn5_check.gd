@@ -6,12 +6,13 @@ extends SceneTree
 #   3b the end banner and the top bar wait for a lost station's last blast and a settle beat, with or without ships left
 #   4  one press plays one sound: none for a refused order, none for the result strip that moves on by itself
 #   5  an area blast is heard in its own faction's explosion
-#   6  a card goes when its action is done, and one nobody clicked gives way at the next ship's turn
+#   6  a card goes when its action is done, and one nobody clicked gives way when the turn passes to another ship: after an
+#      enemy, straight from one of your ships to the next, and in Classic. Looking round the fleet leaves it up
 #   7  a Chorus or Eclipse fleet is told about regrowth or RISES, never about a shield bar it does not have
 #   8  the first sector flagship fight says what wins it and that there is no retreat
 #   9  the retreat prompt names exactly what the Hunter clock will gain, and H, C and X say why when they refuse
 #   10 every changed card and the longest retreat prompt fit at four window sizes and three UI scales
-# Items 2, 4, 5 and 9 run on a bare battle with the real rules. Prints one PASS or FAIL line for each item.
+# Items 2, 4, 5, 6 and 9 run on a bare battle with the real rules. Prints one PASS or FAIL line for each item.
 # Run: godot --headless --path godot --script res://scenes/battle/test/battle_feel_ux1_burn5_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -43,6 +44,7 @@ class Heard extends Sfx:
 
 # The real battle, rules and orders with no board, hulls or effects.
 class Bare extends Battle:
+	var live := false   # plays each batch's events as the game does
 	var taping := false
 	var tape: Array = []
 
@@ -64,12 +66,15 @@ class Bare extends Battle:
 	func _save_opts() -> void:
 		pass   # the real save writes the player's profile
 
+	func _flash(_p: Vector3, _size: float, _col: Color, _dur := 0.35, _delay := 0.0, _light := true) -> void:
+		pass   # no light layer here
+
 	func _sync(view: Dictionary) -> void:
 		V = view
 		_index_view()
 
 	func _play_batch(bt: Dictionary) -> void:
-		if taping or (bt["events"] as Array).is_empty():
+		if taping or live or (bt["events"] as Array).is_empty():
 			await super._play_batch(bt)
 		else:
 			await get_tree().process_frame
@@ -86,6 +91,13 @@ class Bare extends Battle:
 			tape.append_array(grp)
 		else:
 			await super._play_fire(e, grp)
+
+
+# The bare battle with the tip cards on. The game asks for a card each time it redraws the HUD.
+class Lesson extends Bare:
+	func _refresh_ui() -> void:
+		if not thinking:
+			_tutorial()
 
 
 class LitFx extends FX:
@@ -199,12 +211,24 @@ class TipApi:
 	func ui_info(_id: String) -> Dictionary:
 		return {"weapons": [], "ram": null}
 
+	func reach(_id: String) -> Array:
+		return []
+
 
 class Teach extends Battle:
 	var red := 1
 
 	func _ready() -> void:
 		set_process(false)
+
+	func _refresh_ui() -> void:
+		_tutorial()
+
+	func _clear_overlay() -> void:
+		pass
+
+	func _frame_planning() -> void:
+		pass
 
 	func _save_opts() -> void:
 		pass
@@ -456,10 +480,10 @@ func _station_hold() -> void:
 
 # ---------------------------------------------------------------- the bare battle
 
-func _bare(scenario: String) -> Bare:
+func _bare(scenario: Variant, kind: GDScript = Bare) -> Bare:
 	var host := Host.new()
 	root.add_child(host)
-	var b := Bare.new()
+	var b: Bare = kind.new()
 	b.api = API.new()
 	var err: String = b.api.load_rules(API.TABLES_PATH, tables)
 	if err != "":
@@ -482,7 +506,7 @@ func _bare(scenario: String) -> Bare:
 
 
 # A new fight on the same battle, at its first ship.
-func _deal(b: Bare, scenario: String) -> void:
+func _deal(b: Bare, scenario: Variant) -> void:
 	b.api.new_battle_scenario(scenario)
 	b.api.R.B["terrain"].clear()
 	b.api.take_events()   # the battle's own start is over: the first command has only its own events to play
@@ -602,7 +626,8 @@ func _blast_voice(b: Bare) -> void:
 			var got: Array = b.sfx.asked[0] if b.sfx.asked.size() == 1 else ["", {}]
 			_check(str(got[1].get("variant", "")) == fac and cues.get(got[0], {}).get("variants", {}).has(FactionIds.stem(fac)),
 				"%s by %s plays its own explosion (%s)" % [kind, fac, b.sfx.asked])
-	for plain: Dictionary in [{"t": "aoe_blast", "kind": "ionpulse", "faction": "meridian"}, {"t": "aoe_blast", "kind": "chain_boom"}]:
+	for plain: Dictionary in [{"t": "aoe_blast", "kind": "ionpulse", "faction": "meridian"}, {"t": "aoe_blast", "kind": "chain_boom"},
+			{"t": "aoe_blast", "kind": "chain_boom", "faction": null}]:
 		b.sfx.asked.clear()
 		b._event_sfx(plain)
 		_check(b.sfx.asked.size() == 1 and not b.sfx.asked[0][1].has("variant"), "%s keeps the plain cue (%s)" % [plain, b.sfx.asked])
@@ -610,6 +635,45 @@ func _blast_voice(b: Bare) -> void:
 
 
 # ---------------------------------------------------------------- 4
+
+# An ability that acts at once is heard in the ship's own sound. Only one that asks for a hex clicks.
+func _ability_voices(b: Bare) -> void:
+	b.live = true
+	Engine.time_scale = FAST
+	for ab: String in b.TBL["ABILITIES"]:
+		if ab == "launch":   # wings launch by themselves
+			continue
+		_deal(b, "s1")
+		var R = b.api.R
+		var u: Dictionary = b.api.unit(b.sel)
+		var foe: Dictionary = R.caps("enemy")[0]
+		foe["q"] = int(u["q"]) + 2 * int(R.DIRS[int(u["facing"])][0])
+		foe["r"] = int(u["r"]) + 2 * int(R.DIRS[int(u["facing"])][1])
+		foe["shMax"] = 40.0
+		foe["shp"] = 40.0
+		u["ab"] = ab
+		u["abCd"] = 0
+		u["hp"] = float(u["maxHp"]) * 0.5
+		u["weapons"][0]["k"] = "torp"
+		u["weapons"][0]["cdLeft"] = 2
+		b._sync(b.api.view())
+		b.api.version += 1   # the ship was changed behind the rules' back
+		var clicks := _press(b, "ability")
+		if ab in ["nova", "blink"]:
+			_check(clicks == ["ui_click"] and b.mode == ab, "%s asks for a hex with one click (%s)" % [ab, clicks])
+			continue
+		await _settle(b)
+		var heard: Array = b.sfx.asked.map(func(x): return str(x[0]))
+		_check(int(_z(b.api.unit(b.sel).get("abCd"))) > 0, "%s was used" % ab)
+		_check(heard.size() > 0 and not heard.any(func(c): return c.begins_with("ui_")), "%s is heard in its own sound alone (%s)" % [ab, heard])
+	Engine.time_scale = 1.0
+	b.live = false
+	b._exit_targeting_mode()
+
+
+static func _z(v: Variant) -> float:
+	return float(v) if v != null else 0.0
+
 
 # The interface sounds one press asks for.
 func _press(b: Bare, name: String, arg = null) -> Array:
@@ -631,6 +695,7 @@ func _one_press_one_sound(b: Bare) -> void:
 	await _settle(b)
 	_check(_press(b, "brace").is_empty(), "Brace has only its own lock")
 	await _settle(b)
+	await _ability_voices(b)
 	# refused: a word on screen, no click
 	_deal(b, "s1")
 	b.can_retreat = false
@@ -657,6 +722,8 @@ func _one_press_one_sound(b: Bare) -> void:
 func _teach(fac: String, shields: float, n := 1) -> Teach:
 	var b := Teach.new()
 	b.hud = TipHud.new()
+	b.sfx = Heard.new()
+	b.plog = PlayLog.new()
 	b.api = TipApi.new()
 	b.api.n = n
 	b.TBL = {"FAC_GATES": tables_json()["FAC_GATES"]}
@@ -664,11 +731,9 @@ func _teach(fac: String, shields: float, n := 1) -> Teach:
 	b.V = {"round": 1, "obj": {"type": "rout"}, "units": []}
 	for id: String in ["p1", "p2", "p3", "p4", "e1"]:
 		b.V.units.append({"id": id, "side": "enemy" if id == "e1" else "player", "fac": "meridian" if id == "e1" else fac, "dead": false,
-			"squadron": false, "activated": false, "active": false, "shMax": shields})
+			"squadron": false, "activated": false, "active": false, "shMax": shields, "weapons": []})
 	for u in b.V.units:
 		b.VU[u["id"]] = u
-	b.sel = "p1"
-	b.tip_handed = true
 	return b
 
 
@@ -681,15 +746,19 @@ func tables_json() -> Dictionary:
 	return _json
 
 
+# The turn passes to `id` as it does in the game: an enemy's own event, or the hand-over of your next ship, which has none.
 func _turn(b: Teach, id: String) -> void:
-	b._tip_completed({"t": "activation", "side": "enemy" if id == "e1" else "player", "unit": id})
-	b.sel = id
+	if id == "e1":
+		b._tip_completed({"t": "activation", "side": "enemy", "unit": id})
+	else:
+		b.select(id, "auto")
 	b._tutorial()
 
 
 func _drop(b: Teach) -> void:
 	b.hud.hide_tipcard()
 	b.hud.free()
+	b.sfx.free()
 	b.free()
 
 
@@ -722,7 +791,95 @@ func _taught_cards() -> void:
 		_check(ids.count(want) == 1, "the %s card shows once with nothing clicked (%s)" % [want, ids])
 	_check(not b.tips.has("select"), "a card nobody clicked or acted on is not marked learned")
 	_drop(b)
+	await _turns_with_no_enemy()
 	_item("6", "a taught card closes itself and never blocks the next")
+
+
+# Three of your ships and no enemy left to act, on the real rules. Three cards are due: Flagship fight, Moving and facing,
+# Shields and hull. None of them is ever clicked.
+func _lesson(classic := false) -> Lesson:
+	var sc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/test/scenarios.json"))["s1"]
+	sc["alt"] = not classic
+	var b: Lesson = _bare(sc, Lesson)
+	b.live = true
+	b.tips_off = false
+	b.tips = {"target": true, "fired": true}
+	b.tip_enemy_done = true
+	b.boss_fight = true
+	b.opening = false
+	b.hud.hide_tipcard()
+	b.tip_pending = ""
+	b.tip_current = ""
+	b.tip_shown_slots.clear()
+	b.tip_dismissed.clear()
+	_deal(b, sc)
+	for u in b.api.R.alive("enemy"):
+		u["activated"] = true
+	b._sync(b.api.view())
+	return b
+
+
+func _done_with(b: Bare) -> void:
+	b.sfx.free()
+	b.get_parent().free()
+
+
+func _turns_with_no_enemy() -> void:
+	Engine.time_scale = FAST
+	# two ships in a row pass, then the third turns
+	var b := _lesson()
+	var ships: Array = b._ready_ships()
+	_check(ships.size() == 3 and b.sel == ships[0] and b.tip_current == "flagship", "the first ship opens on the Flagship card (%s, %s)" % [ships, b.tip_current])
+	for up: Array in [[ships[1], "select"], [ships[2], "move"]]:
+		b._on_action("end", null)
+		await _settle(b)
+		_check(b.sel == up[0] and b.tip_current == up[1] and b.hud.tipcard != null, "the next ship in a row gets the next card (wanted %s, %s is up with %s)" % [up, b.sel, b.tip_current])
+	b._cmd(func(): return b.api.rotate(ships[2], 1))
+	await _settle(b)
+	_check(b._active_id() == ships[2] and b.tip_current == "move", "a card stays while its own ship acts (%s)" % b.tip_current)
+	_done_with(b)
+	# looking round the fleet passes no turn
+	b = _lesson()
+	for look: Array in [["next", null], ["pick", ships[2]], ["pick", ships[0]], ["pick", ships[1]]]:
+		b._on_action(look[0], look[1])
+		_check(b.tip_current == "flagship", "a look at another ship leaves the card up (%s, %s)" % [look, b.tip_current])
+	_check(b._cmd(func(): return b.api.command()), "the test Command is given")
+	await _settle(b)
+	_check(b.sel == ships[1] and b.tip_current == "flagship", "nor does a Command given from there (%s up, %s)" % [b.sel, b.tip_current])
+	b._cmd(func(): return b.api.rotate(ships[1], 1))   # a turn is also what Moving and facing teaches, so that card is done
+	await _settle(b)
+	_check(b.tip_current == "move", "the card gives way once that other ship acts (%s)" % b.tip_current)
+	_done_with(b)
+	# the next ship is picked in the fleet list while the last one's Brace still plays, so nothing hands it over
+	b = _lesson()
+	b._order("brace")
+	b._on_action("pick", ships[1])
+	_check(b.busy and b.tip_current == "flagship", "the card stays while the Brace plays (%s)" % b.tip_current)
+	await _settle(b)
+	_check(b.sel == ships[1] and b.tip_current == "move", "a ship picked early gets its card too (%s up, %s)" % [b.sel, b.tip_current])
+	_done_with(b)
+	# the same while the round's last order plays: the ship picked opens the next round with a new card
+	b = _lesson()
+	for id: String in ships.slice(1):
+		b.api.unit(id)["activated"] = true
+	b._sync(b.api.view())
+	b._order("brace")
+	b._on_action("pick", ships[1])
+	await _settle(b)
+	_check(int(b.V["round"]) == 2 and b.sel == ships[1] and b.tip_current == "move" and b.tip_slot == "2:player:" + ships[1],
+		"a ship picked early for the next round gets its card (round %s, %s up, %s in %s)" % [b.V["round"], b.sel, b.tip_current, b.tip_slot])
+	_done_with(b)
+	# Classic: your ships act in any order and the rules name no turns, so the turn is the ship you pick
+	b = _lesson(true)
+	_check(b._classic() and b.tip_current == "flagship", "Classic opens on the Flagship card (%s)" % b.tip_current)
+	for step: Array in [[ships[1], "select"], [ships[0], "select"], [ships[2], "move"]]:   # the first ship has had its card this round
+		b._on_action("pick", step[0])
+		_check(b.tip_current == step[1], "Classic: picking %s shows %s (%s)" % [step[0], step[1], b.tip_current])
+	b._cmd(func(): return b.api.rotate(ships[2], 1))
+	await _settle(b)
+	_check(b.tip_current == "move", "Classic: a card stays while its own ship acts (%s)" % b.tip_current)
+	_done_with(b)
+	Engine.time_scale = 1.0
 
 
 # The card a fleet gets where the shield card stands, after an enemy has fired.
