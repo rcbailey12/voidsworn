@@ -288,13 +288,14 @@ static func status_apply_cue(fx, ship, status_kind: String) -> void:
 				pyre_col, 1.25 * calm, Vector3.ZERO, 0.92, 16.0, anchor, false)
 			fx.rng.randf()   # the retired ring's draw
 			fx.light(p + n * 1.0 * k, t, 0.54, 2.6 * calm, pyre_col, 0, 12.0 * k)
-		"burning":
+		"burning", "fire":   # issue 4554: the rules name one status both ways
 			_fire(fx, ship, p, n, k * 1.25)
 			var plume_lo := 1.6 * k
 			var plume_hi := maxf(float(ship.hull.L) * 0.36, plume_lo)
 			var plume_sz := clampf(3.6 * k, plume_lo, plume_hi)
-			COMBAT_VFX.draw(fx, "heavy_hit_breach_plume", p + n * 0.14 * k, n, t + 0.05, plume_sz, 1.15,
-				ship.fac.damage_glow, 1.15 * calm, n * 0.65 * k * fx.unit, 0.85, 14.0, anchor, false)
+			if FLOOK.smoke(fac_id) > 0.0:   # a Glasswright hull never smokes (deaths_and_hits.md)
+				COMBAT_VFX.draw(fx, "heavy_hit_breach_plume", p + n * 0.14 * k, n, t + 0.05, plume_sz, 1.15,
+					ship.fac.damage_glow, 1.15 * calm, n * 0.65 * k * fx.unit, 0.85, 14.0, anchor, false)
 			fx.rng.randf()   # the retired ring's draw
 			fx.light(p + n * 0.9 * k, t, 0.56, 2.5 * calm, ship.fac.damage_glow, 1, 11.0 * k)
 		_:
