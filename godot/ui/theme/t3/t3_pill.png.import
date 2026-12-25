@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://d1gxb7q3hp4f1"
-path="res://.godot/imported/t3_pill.png-cd4a8f9b2e7d6193bf0ac92e1f78b56a.ctex"
+path="res://.godot/imported/t3_pill.png-2ddfbdf671eb4bbb5c10c2aa142f712d.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://ui/theme/t3/t3_pill.png"
-dest_files=["res://.godot/imported/t3_pill.png-cd4a8f9b2e7d6193bf0ac92e1f78b56a.ctex"]
+dest_files=["res://.godot/imported/t3_pill.png-2ddfbdf671eb4bbb5c10c2aa142f712d.ctex"]
 
 [params]
 

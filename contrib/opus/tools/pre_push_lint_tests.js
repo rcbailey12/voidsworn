@@ -218,6 +218,13 @@ func make():
     ['EM-DASH', 'UI-VOICE'], 'V01_em_dash em or en dash: 1 found');
   // run_all_checks.js exports VS_ROOT. It must not point the skills check at a clean copy somewhere else.
   plant({ [skill('.agents')]: '---\nname: demo\ndescription: Edited\n---\n' }, ['SKILLS-MIRROR'], 'differs: demo/SKILL.md', { VS_ROOT: root });
+  // Neon R2 Blocker 3: an untracked em-dash file under godot/ui/ must NOT fail UI-VOICE or UI-VOICE-TESTS in HEAD-only
+  // mode. UI-VOICE's snapshot sees only the committed tree and UI-VOICE-TESTS no longer scans raw working disk.
+  // Without this, a scratch file a dev leaves on disk between commits would trip the gate.
+  git('reset', '-q', '--hard', 'base');
+  put('godot/ui/untracked_dash.gd', 'var line := "A short pause \u2014 then the fleet moves."\n');
+  run([], []);
+  fs.unlinkSync(path.join(tmp, 'godot/ui/untracked_dash.gd'));
   // Python without Pillow still finds the fault. No Python at all is a failure, not a pass.
   const noPillow = path.join(tmp, '.git/no-pillow');
   fs.mkdirSync(path.join(noPillow, 'PIL'), { recursive: true });

@@ -77,10 +77,17 @@ expectRuleFires('V01_em_dash', 'A short pause \u2014 then the fleet moves.');
 expectRuleFires('V01_em_dash', 'Range \u2013 close quarters');
 expectRuleFires('V01_em_dash', 'A \u2014 B', 'short three-char string');
 expectRuleFires('V01_em_dash', '%s \u2014 %s', 'format-string head');
+// Neon R2 Blocker 4: punctuation-wrapped dashes (3+ non-alphanumerics on each side) must still fire
+// as long as the string has at least one alphanumeric character anywhere.
+expectRuleFires('V01_em_dash', '(+25%) \u2014 (+40%)', 'punctuation-wrapped em dash');
+expectRuleFires('V01_em_dash', '(-25%) \u2013 (-40%)', 'punctuation-wrapped en dash');
 expectRuleClean('V01_em_dash', 'A short pause - then the fleet moves.');
-// A dash used as a sanitizer REPLACEMENT TARGET (single-char code arg) must NOT fire.
+// A dash used as a sanitizer REPLACEMENT TARGET (single-char code arg) must NOT fire because the
+// string carries no alphanumeric character for the stringTest gate.
 expectRuleClean('V01_em_dash', '\u2014', 'sanitizer target');
 expectRuleClean('V01_em_dash', '\u2013', 'sanitizer target');
+expectRuleClean('V01_em_dash', ' \u2014 ', 'sanitizer target with spaces');
+expectRuleClean('V01_em_dash', '\u2014\u2013', 'two-dash separator with no alphanumerics');
 
 // V02 semicolon in prose.
 expectRuleFires('V02_semicolon', 'She joins at 35% hull; patch her up at a shipyard.');
@@ -146,6 +153,11 @@ expectRuleFires('V11_bear', 'Fires on 4 bear this round.');
 expectRuleFires('V11_bear', '%d of %d guns bear', 'format-prefixed "guns bear"');
 expectRuleFires('V11_bear', '%d more gun bears', 'single gun bears');
 expectRuleFires('V11_bear', 'and %d more gun bear', 'live battle.gd:11847 shape');
+// Neon R2 Blocker 4: the old `\b%d` / `\b%s` never fired at the start of a string because `%` is a non-word char.
+// These cases hold without a preceding word so the lookbehind (?<!\w)%[ds] is the only path.
+expectRuleFires('V11_bear', '%d bear', 'bare format at string start');
+expectRuleFires('V11_bear', '%s bear', 'bare format at string start');
+expectRuleFires('V11_bear', 'gun%s bear%s', 'battle.gd pluralized gun/bear via %s');
 expectRuleClean('V11_bear', 'Fires in arc this round.');
 
 // V11_decimal: end-of-string dollar anchor so "Damage +0.4" is caught (Neon R1).
@@ -215,9 +227,10 @@ check('files in a test folder are skipped',
   testFolderFixture.counts.V01_em_dash === 0,
   `count=${testFolderFixture.counts.V01_em_dash}`);
 
-// --- the real tree must not regress (sanity) -------------------------------------------------------------------------
-const liveResult = run(path.resolve(__dirname, '../..'));
-check('real tree passes the live baseline', liveResult.ok, (liveResult.problems || []).slice(0, 2).join(' | '));
+// The real-tree baseline check lives in UI-VOICE (tools/ci/ui_voice_lint.js), which pre_push_lint runs against a
+// git tree snapshot. Running it from this fixture file against raw working disk would also pick up untracked
+// files under godot/ui, so a dirty em dash left in a scratch file would fail these unit tests even when the
+// committed tree is clean (Neon R2 Blocker 3). Keep this file pure fixture unit tests.
 
 // --- baseline resolution: scanned root wins over __dirname (Neon R1 Blocker 2) ---------------------------------------
 {

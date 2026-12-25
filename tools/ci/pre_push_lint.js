@@ -396,9 +396,10 @@ function run(options, tmp, report, pending) {
   // live in tools/ci/ui_voice_lint_baseline.json; a new violation above any ceiling fails the push. Gate the hooks on
   // the lint files being present so pre_push_lint_tests' synthetic-fixture git repo (which does not copy them in)
   // does not try to spawn a missing script.
-  // Neon R1 Blocker 2: run the scan against a snapshot of the committed tree when the disk differs. The lint resolves
-  // its baseline from the scanned root first, so the snapshot's baseline is what the gate ratchets against. Keeping
-  // UI-VOICE-TESTS unsnapshotted is fine; it tests the scanner's logic against fixtures, not the live tree.
+  // Neon R1 Blocker 2 and R2 Blocker 3: run the scan against a snapshot of the committed tree when the disk differs
+  // (edited, untracked, OR sparse-excluded under the voice specs; the live-tree UI-VOICE-TESTS scan that used to leak
+  // raw disk reads has been removed, so UI-VOICE-TESTS is pure fixture unit tests now). The lint resolves its baseline
+  // from the scanned root first, so the snapshot's baseline is what the gate ratchets against.
   const voiceLint = path.join(__dirname, 'ui_voice_lint.js');
   const voiceLintTests = path.join(__dirname, 'ui_voice_lint_tests.js');
   if (fs.existsSync(voiceLint)) {
@@ -406,9 +407,9 @@ function run(options, tmp, report, pending) {
       'godot/rules/data/tables.json', 'godot/campaign/data/campaign_tables.json',
       'tools/ci/ui_voice_lint.js', 'tools/ci/ui_voice_lint_baseline.json'];
     let voiceRoot = root;
-    const diffs = git(['ls-files', '-z', '--others', '--', ...voiceSpecs]) ||
-                  git(['diff', '--name-only', tree, '--', ...voiceSpecs]);
-    if (diffs) {
+    if (git(['ls-files', '-z', '--others', '--', ...voiceSpecs]) ||
+        git(['diff', '--name-only', tree, '--', ...voiceSpecs]) ||
+        /^S /m.test(git(['ls-files', '-t', '--', ...voiceSpecs]))) {
       voiceRoot = snapshot(tmp, 'voice', tree, voiceSpecs, f =>
         f.endsWith('.gd') || f.endsWith('.json') || f === 'tools/ci/ui_voice_lint.js');
     }

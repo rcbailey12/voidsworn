@@ -213,17 +213,20 @@ func _craft_check_glyph(id: String, heavy: bool) -> Array:
 		img.decompress()
 	var w := img.get_width()
 	var h := img.get_height()
-	# Zero border alpha: no pixel on the top, bottom, left or right row of the raster carries ink above 0.05.
-	# reward_marks_check.gd enforces the same contract for the 53 existing reward marks.
-	var border_hit := 0
-	for x in w:
-		if img.get_pixel(x, 0).a > 0.05: border_hit += 1
-		if img.get_pixel(x, h - 1).a > 0.05: border_hit += 1
+	# Neon R2 Blocker 2: the safe-margin invariant is the real one. At 128x128 the [4..28] / 32 grid safe box maps to
+	# [16..112] px. Any pixel with alpha >= 0.1 that leaks past that box is a miter spike, a square cap overhang or an
+	# arrow apex that will bloat into the pill chamfer at 18 px. Enforce it on every column and row outside the box.
+	var lo := int(float(w) * 4.0 / 32.0)
+	var hi := int(float(w) * 28.0 / 32.0)
+	var leak := 0
 	for y in h:
-		if img.get_pixel(0, y).a > 0.05: border_hit += 1
-		if img.get_pixel(w - 1, y).a > 0.05: border_hit += 1
-	check(border_hit == 0,
-		"KEEL glyph '%s' (%s): 0 border-pixel alpha, got %d (safe margin [4..28] / 32)" % [id, weight, border_hit])
+		for x in w:
+			if x < lo or x >= hi or y < lo or y >= hi:
+				if img.get_pixel(x, y).a >= 0.1:
+					leak += 1
+	check(leak == 0,
+		"KEEL glyph '%s' (%s): 0 ink leak past the [4..28] safe margin, got %d px (box [%d..%d] on a %dx%d raster)"
+		% [id, weight, leak, lo, hi - 1, w, h])
 	# Ink coverage: scan the full raster. Count pixels with alpha above 0.5 (binarised ink mask) and divide by total.
 	var mask: Array = []
 	var ink := 0

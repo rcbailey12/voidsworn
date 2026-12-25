@@ -41,9 +41,11 @@ const ROOTS = ['godot/ui', 'godot/campaign', 'godot/scenes/battle'];
 const JSON_FILES = ['godot/campaign/data/campaign_tables.json', 'godot/rules/data/tables.json'];
 
 // V01 em dash, V09 unicode minus, V13 curly quotes: character-level, in any player-facing string.
-// V01 requires an alphanumeric within 2 chars so a lone dash used as a sanitizer REPLACEMENT TARGET
-// (e.g. s.replace("\u2014", " - ")) does not fire. Player strings always have letters near the dash.
-const RE_EM_DASH = /[A-Za-z0-9].{0,2}[\u2013\u2014]|[\u2013\u2014].{0,2}[A-Za-z0-9]/g;
+// V01 fires on any em / en dash in a string that carries at least one alphanumeric character. A lone
+// dash used as a sanitizer REPLACEMENT TARGET (e.g. s.replace("\u2014", " - ")) has zero alphanumerics
+// and is skipped by the per-rule stringTest below (Neon R2 Blocker 4). Punctuation-wrapped dashes like
+// "(+25%) \u2014 (+40%)" now fire because "25" and "40" hold the alphanumeric gate open.
+const RE_EM_DASH = /[\u2013\u2014]/g;
 const RE_UNICODE_MINUS = /\u2212/g;
 const RE_CURLY = /[\u2018\u2019\u201c\u201d]/g;
 
@@ -97,7 +99,16 @@ const RE_NONCANON_WORD = /\b(accuracy|squadron|armour)\b/gi;
 // Catches digit counts (4 / 24 / %d / %s) or literal nouns (gun / guns / more guns) before "bear" as a verb/noun.
 // Also catches "bear" as a verb in "guns bear ..." (battle.gd:12324 "...guns bear.") via the "guns bear" branch.
 // "bears" counts too so "more gun bears" / "guns bears" are caught.
-const RE_BEAR_PHRASE = /\b(?:\d+|%d|%s)\s+(?:more\s+)?gun[s]?\s+bear[s]?\b|\b(?:\d+|%d|%s)\s+bear[s]?\b|\bgun[s]?\s+bear[s]?\b/gi;
+// Neon R2 Blocker 4: the lead token now accepts both `\b\d+` and `(?<!\w)%[ds]`. The old `\b%d` never fired because
+// `%` is a non-word character, so `"%d bear"` and `"%s bear"` slipped the lint. The lookbehind requires only a
+// non-word boundary before the `%`. The gun/bear word slots also accept `%s` plural so `gun%s bear%s` is caught.
+const V11_LEAD = String.raw`(?:\b\d+|(?<!\w)%[ds])`;
+const V11_GUN = String.raw`gun(?:s|%s)?`;
+const V11_BEAR = String.raw`bear(?:s|%s)?`;
+const RE_BEAR_PHRASE = new RegExp(
+  `${V11_LEAD}\\s+(?:more\\s+)?${V11_GUN}\\s+${V11_BEAR}\\b|${V11_LEAD}\\s+${V11_BEAR}\\b|\\b${V11_GUN}\\s+${V11_BEAR}\\b`,
+  'gi'
+);
 // End-of-string anchor $ included so "Damage +0.4" at the end of a line is caught (Neon R1).
 const RE_RAW_DECIMAL = /(?:^|\s)[+\-]0\.\d+(?=\s|[.,\]"'\n]|$)/g;
 
@@ -105,8 +116,10 @@ const RE_RAW_DECIMAL = /(?:^|\s)[+\-]0\.\d+(?=\s|[.,\]"'\n]|$)/g;
 // Previously only the pronoun-before-noun case was caught (Neon R1).
 const RE_SHIP_NEAR = /\b(?:ship|hull|fleet|flagship|sister)\b[^\n"']{0,60}\b(?:she|her)\b|\b(?:she|her)\b[^\n"']{0,60}\b(?:ship|hull|fleet|flagship|sister)\b/gi;
 
+// A rule's stringTest filters out whole strings before the regex runs. Used by V01 to skip sanitizer literals
+// (`"\u2014"`, `" \u2014 "`) which contain zero alphanumerics (Neon R2 Blocker 4).
 const RULES = {
-  V01_em_dash: { re: RE_EM_DASH, zero: true, tier: 'any', label: 'em or en dash' },
+  V01_em_dash: { re: RE_EM_DASH, zero: true, tier: 'any', stringTest: s => /[A-Za-z0-9]/.test(s), label: 'em or en dash' },
   V02_semicolon: { re: RE_SEMICOLON_IN_PROSE, zero: false, tier: 'prose', label: 'semicolon in player prose' },
   V03_contrast: { re: RE_CONTRAST, zero: false, tier: 'prose', label: 'contrast frame (X, not Y)' },
   V04_robot_cond: { re: RE_ROBOT_COND, zero: false, tier: 'prose', label: 'robot conditional (When X, the rest Y)' },
@@ -279,6 +292,7 @@ function scanOne(root) {
       for (const [id, rule] of Object.entries(RULES)) {
         const gate = rule.tier === 'any' ? anyGate : proseGate;
         if (!gate) continue;
+        if (rule.stringTest && !rule.stringTest(s)) continue;
         rule.re.lastIndex = 0;
         let m;
         while ((m = rule.re.exec(s)) !== null) {

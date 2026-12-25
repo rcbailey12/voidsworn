@@ -61,22 +61,25 @@ const PATHS := {
 	"fleet_slot": '<path d="M4 13h13l5 4-5 4H4zM26 4v8m-4-4h8"/>',
 	"reflect": '<path d="M22 3v26M3 8l15 8M18 16 5 25m0-6v6h6"/>',
 	"cloak": '<path d="M5 16l8-7h10l5 7-5 7H13z" stroke-dasharray="4 3" stroke-linecap="butt"/><path d="M5 27 27 5"/>',   # square caps close the heavy gaps
-	# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the Vault and Sector Briefing marks (optically centred inside 4..28, same
-	# 2.0 stroke and miter corners as the KEEL battle marks, square caps). Each reads at 18 px on the E3 stat pill, drawn
-	# with the heavy stroke by keel_icons.glyph(id, true) so the shape holds without thinning to a ghost at pill scale.
-	# Neon R1 redraw: every new glyph has its ink inside [4..28] in both normal and heavy weight (no border clip),
-	# silhouettes read distinctly at 18 px (no fused crosses, no wheeled trucks, no trash cans).
-	"no_fire": '<circle cx="16" cy="16" r="10"/><path d="M11 16h8m-3-3 3 3-3 3" stroke-width="1.8"/><path d="M9 23 23 9"/>',
-	"no_move": '<path d="M16 7 L22 13 L18 13 L18 19 L22 19 L16 25 L10 19 L14 19 L14 13 L10 13 Z"/><path d="M6 6 L26 26"/>',
-	"hunter_clock": '<circle cx="16" cy="16" r="10"/><path d="M16 8v8h6M16 5v2M16 25v2M5 16h2M25 16h2"/>',
-	"shop_price": '<path d="M7 13h18l-2 12H9z"/><path d="M11 13V10a4 4 0 0 1 10 0v3"/><path d="M13 17h6M13 21h6" stroke-width="2.0"/>',
-	"salvage_pay": '<path d="M11 7 L21 7 L26 16 L21 25 L11 25 L6 16 Z"/><path d="M12 11 L20 21 M20 11 L12 21" stroke-width="1.8"/>',
-	"gate_skull": '<path d="M9 7h14v11l-7 8-7-8z"/><circle cx="13" cy="14" r="1.8" fill="white" stroke="none"/><circle cx="19" cy="14" r="1.8" fill="white" stroke="none"/><path d="M12 17 L16 15 L20 17"/><path d="M13 20l3-2 3 2" stroke-width="1.8"/>',
-	"transit_repair": '<path d="M6 16h17m-5-5 5 5-5 5"/><path d="M6 7h4M8 5v4M22 25h4M24 23v4" stroke-width="1.8"/>',
+	# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the Vault and Sector Briefing marks (optically centred inside [4..28] on
+	# the 32 grid, same 2.0 stroke and miter corners as the KEEL battle marks, square caps). Each reads at 18 px on the
+	# E3 stat pill, drawn with the heavy stroke by keel_icons.glyph(id, true) so the shape holds without thinning to a
+	# ghost at pill scale.
+	# Neon R2 redraw: each glyph is designed for stroke 3.0 at heavy. Every path coordinate and every miter spike stays
+	# strictly inside [4..28] on the 32 grid (verified by the craft check's bounding-box pass at 128x128 in both
+	# weights). Silhouettes read distinctly at 18 px heavy: no eyes that fuse, no retail handbag, no X hex, no 4-px
+	# plus that bloats into a square chunk, no Triforce.
+	"no_fire": '<circle cx="16" cy="16" r="9"/><path d="M11 16h3M18 16h3M16 11v3M16 18v3"/><circle cx="16" cy="16" r="1.5" fill="white" stroke="none"/><path d="M9 23 23 9"/>',
+	"no_move": '<path d="M14 6 L18 6 L22 14 L20 14 L20 22 L12 22 L12 14 L10 14 Z"/><path d="M8 24 L24 8"/>',
+	"hunter_clock": '<circle cx="16" cy="16" r="10"/><path d="M16 8v8h6M16 6v2M16 24v2M6 16h2M24 16h2"/>',
+	"shop_price": '<path d="M8 11 L10 9 L22 9 L24 11 L24 24 L8 24 Z"/><path d="M8 14 L24 14"/><path d="M12 18 L20 18"/><path d="M12 21 L18 21"/>',
+	"salvage_pay": '<path d="M8 12 L24 12 L22 22 L10 22 Z"/><path d="M12 15 L20 15"/><path d="M12 18 L20 18"/><path d="M12 21 L20 21"/>',
+	"gate_skull": '<path d="M8 8 L24 8 L24 22 L22 24 L10 24 L8 22 Z"/><path d="M12 13 L16 11 L20 13"/><path d="M15 16 L15 20 M17 16 L17 20"/>',
+	"transit_repair": '<path d="M16 8 L16 24"/><path d="M8 16 L24 16"/><path d="M20 12 L24 16 L20 20"/>',
 	"credit_cost": '<circle cx="16" cy="16" r="10"/><path d="M20 12a5 5 0 0 0-8 4 5 5 0 0 0 8 4"/><path d="M14 10v12"/>',
-	"bio_cost": '<path d="M16 4c6 4 9 9 9 14a9 9 0 0 1-18 0c0-5 3-10 9-14z"/><path d="M12 15c3 1 5 4 4 7 M20 15c-3 1-5 4-4 7" stroke-width="1.8"/>',
-	"fleet_pill": '<path d="M16 6 L22 14 L10 14 Z"/><path d="M9 17 L13 23 L5 23 Z"/><path d="M23 17 L27 23 L19 23 Z"/>',
-	"renown": '<path d="M16 6 L18.4 12.5 L25.5 12.5 L19.8 17 L22 24 L16 19.8 L10 24 L12.2 17 L6.5 12.5 L13.6 12.5 Z"/>',
+	"bio_cost": '<ellipse cx="16" cy="17" rx="7" ry="9"/><ellipse cx="16" cy="17" rx="2.5" ry="3.5" fill="white" stroke="none"/>',
+	"fleet_pill": '<path d="M11 8 L22 8 L24 11 L22 14 L11 14 Z"/><path d="M6 18 L13 18 L15 20 L13 22 L6 22 Z"/><path d="M19 18 L23 18 L25 20 L23 22 L19 22 Z"/>',
+	"renown": '<path d="M14 7 L18 7 L19 13 L25 14 L25 18 L19 19 L18 25 L14 25 L13 19 L7 18 L7 14 L13 13 Z"/>',
 	"xp_award": '<path d="M8 6h16v4l-6 8v6h4v2H10v-2h4v-6L8 10z"/>',
 	"cp_slot": '<rect x="6" y="6" width="20" height="20" rx="1"/><path d="M11 11h10v10H11z" fill="white" stroke="none"/>',
 }
