@@ -69,13 +69,19 @@ const PATHS := {
 	# strictly inside [4..28] on the 32 grid (verified by the craft check's bounding-box pass at 128x128 in both
 	# weights). Silhouettes read distinctly at 18 px heavy: no eyes that fuse, no retail handbag, no X hex, no 4-px
 	# plus that bloats into a square chunk, no Triforce.
+	# Ryan R2 contact-sheet eye-check follow-up: three glyphs had heavy-stroke fusion defects that only show on the
+	# rendered sheet (shop_price's two bars fused into the bottom wall, salvage_pay's three bars fused into a solid
+	# yellow bucket, transit_repair's square-cap nubbed past the arrow tip) and gate_skull's twin visor slits merged
+	# into a single bar at heavy. shop_price now uses a chamfered crate with one centred filled cargo latch;
+	# salvage_pay uses an open bevelled ingot with a single stamped hallmark; transit_repair stops its shaft at x=22
+	# so the chevron apex caps cleanly; gate_skull uses one centred vertical stem that reads the same at both weights.
 	"no_fire": '<circle cx="16" cy="16" r="9"/><path d="M11 16h3M18 16h3M16 11v3M16 18v3"/><circle cx="16" cy="16" r="1.5" fill="white" stroke="none"/><path d="M9 23 23 9"/>',
 	"no_move": '<path d="M14 6 L18 6 L22 14 L20 14 L20 22 L12 22 L12 14 L10 14 Z"/><path d="M8 24 L24 8"/>',
 	"hunter_clock": '<circle cx="16" cy="16" r="10"/><path d="M16 8v8h6M16 6v2M16 24v2M6 16h2M24 16h2"/>',
-	"shop_price": '<path d="M8 11 L10 9 L22 9 L24 11 L24 24 L8 24 Z"/><path d="M8 14 L24 14"/><path d="M12 18 L20 18"/><path d="M12 21 L18 21"/>',
-	"salvage_pay": '<path d="M8 12 L24 12 L22 22 L10 22 Z"/><path d="M12 15 L20 15"/><path d="M12 18 L20 18"/><path d="M12 21 L20 21"/>',
-	"gate_skull": '<path d="M8 8 L24 8 L24 22 L22 24 L10 24 L8 22 Z"/><path d="M12 13 L16 11 L20 13"/><path d="M15 16 L15 20 M17 16 L17 20"/>',
-	"transit_repair": '<path d="M16 8 L16 24"/><path d="M8 16 L24 16"/><path d="M20 12 L24 16 L20 20"/>',
+	"shop_price": '<path d="M7 12 L10 8 L22 8 L25 12 L25 25 L7 25 Z"/><path d="M7 14 L25 14"/><rect x="13" y="18" width="6" height="3" fill="white" stroke="none"/>',
+	"salvage_pay": '<path d="M6 23 L10 9 L22 9 L26 23 Z"/><rect x="13" y="14.5" width="6" height="3" fill="white" stroke="none"/>',
+	"gate_skull": '<path d="M8 8 L24 8 L24 22 L22 24 L10 24 L8 22 Z"/><path d="M12 13 L16 11 L20 13"/><path d="M16 14 L16 21"/>',
+	"transit_repair": '<path d="M16 8 L16 24"/><path d="M8 16 L22 16"/><path d="M20 12 L24 16 L20 20"/>',
 	"credit_cost": '<circle cx="16" cy="16" r="10"/><path d="M20 12a5 5 0 0 0-8 4 5 5 0 0 0 8 4"/><path d="M14 10v12"/>',
 	"bio_cost": '<ellipse cx="16" cy="17" rx="7" ry="9"/><ellipse cx="16" cy="17" rx="2.5" ry="3.5" fill="white" stroke="none"/>',
 	"fleet_pill": '<path d="M11 8 L22 8 L24 11 L22 14 L11 14 Z"/><path d="M6 18 L13 18 L15 20 L13 22 L6 22 Z"/><path d="M19 18 L23 18 L25 20 L23 22 L19 22 Z"/>',
