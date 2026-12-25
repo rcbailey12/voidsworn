@@ -30,6 +30,7 @@ const StaticCaches := preload("res://render/static_caches.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 const FxAtlasStock := preload("res://fx/fx_atlas_stock.gd")   # issue 1542: title-screen common FX atlas prefetch
 const PLAYTEST_NOTES_SCRIPT := "res://ui/playtest_notes.gd"   # issue 4121: lazy F9 playtest note box (not preloaded before title paint)
+const LOAD_CLOCK_DRIVE_SCRIPT := "res://main/load_clock_drive.gd"   # the PC timing job only, never in the player's game
 const SESSION_OPEN_PATH := "user://session_open.json"   # issue 4287: there while the game is open (see _open_session)
 
 signal battle_done(result: Dictionary)
@@ -497,6 +498,11 @@ func _wait_for_first_draw() -> bool:
 	return DisplayServer.get_name() != "headless"
 
 
+# Only a title the window can draw starts the battle read behind it.
+func _title_can_draw() -> bool:
+	return DisplayServer.window_can_draw()
+
+
 func _starts_quick_battle() -> bool:
 	return (not args.has("player-path") and not args.has("check-export") and not args.has("bot-runs")
 			and (args.has("battle") or args.has("scenario") or args.has("shots") or args.has("bot") or args.has("seed")))
@@ -561,6 +567,8 @@ func _finish_launch(prefetch := false) -> void:
 		if title_launch:
 			_prefetch_host()
 		else:
+			if player_path != null:
+				_mount_playtest_notes()   # issue 4587: before the battle read, as on the title below
 			_prefetch_launch()
 	if player_path != null:
 		player_path.start.call_deferred(self)
@@ -579,25 +587,45 @@ func _finish_launch(prefetch := false) -> void:
 		_mount_playtest_notes.call_deferred()
 	else:
 		await show_title(title_launch)
-		if title_launch and DisplayServer.window_can_draw():
+		if title_launch and _title_can_draw():
 			# First paint owns the loader. Do not compete with hundreds of audio
 			# requests and the battle script graph for the title's host and fonts.
 			await RenderingServer.frame_post_draw
 			await get_tree().process_frame
 			if quitting:
 				return
-			_mount_playtest_notes.call_deferred()
+			# Issue 4587: Godot compiles scripts behind one lock, so a load() here after _prefetch_battle waits for the
+			# whole battle script graph (3.2 to 3.6 s frozen). Mount the note box first, and never by call_deferred.
+			_mount_playtest_notes()
 			if not is_instance_valid(title):
 				return
 			_prefetch_battle()
 		else:
-			_mount_playtest_notes.call_deferred()
+			_mount_playtest_notes.call_deferred()   # may still be inside _ready, when the root takes no new child
 		if OS.get_environment("VS_LOAD_CLOCK_DRIVE") != "":
-			# issue 3010: the PC timing job presses the title's own buttons (main/load_clock_drive.gd)
-			var drive: Node = load("res://main/load_clock_drive.gd").new()
-			drive.name = "LoadClockDrive"
-			add_child(drive)
-			drive.start.call_deferred(self)
+			_start_load_clock_drive()
+
+
+# issue 3010: the PC timing job presses the title's own buttons (main/load_clock_drive.gd). Issue 4587: its scripts take
+# seconds to compile, so a worker reads them and the job never logs a frozen title that the player does not have.
+func _start_load_clock_drive() -> void:
+	if ResourceLoader.load_threaded_request(LOAD_CLOCK_DRIVE_SCRIPT) != OK:
+		printerr("[loadclock] FAIL could not read ", LOAD_CLOCK_DRIVE_SCRIPT)
+		quit_clean(1)
+		return
+	while ResourceLoader.load_threaded_get_status(LOAD_CLOCK_DRIVE_SCRIPT) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		await get_tree().process_frame
+		if quitting:
+			return
+	var script := ResourceLoader.load_threaded_get(LOAD_CLOCK_DRIVE_SCRIPT) as Script
+	if script == null or not script.can_instantiate():
+		printerr("[loadclock] FAIL could not load ", LOAD_CLOCK_DRIVE_SCRIPT)
+		quit_clean(1)
+		return
+	var drive: Node = script.new()
+	drive.name = "LoadClockDrive"
+	add_child(drive)
+	drive.start.call_deferred(self)
 
 
 func _mount_playtest_notes() -> void:
