@@ -1,6 +1,6 @@
 extends SceneTree
 ## Issue 4565 (Refs 4366), headless:
-##   1. The new run desk marks Sunward Crusade "Recommended First Fleet" until a run is finished, whichever tab is picked.
+##   1. The new run desk recommends no faction: no "Recommended First Fleet" badge on any profile, and six equal tabs (issue 4575).
 ##   2. The Hunter clock card waits for the Hunter strip, and the first jump counts the first map card as read.
 ##   3. The flagship's starting pick is a loadout. "Refit" is only a ship module.
 ##   4. How to Play says what losing costs, what the Hunter does and how to abandon a run. The abandon question, its button and
@@ -187,7 +187,7 @@ func _fits(n: Control, tag: String) -> void:
 	check(fault == "", "%s fits: %s" % [tag, fault])
 
 
-# ---------------------------------------------------------------- 1: the recommended first fleet
+# ---------------------------------------------------------------- 1: no recommended first fleet
 
 func _tabs() -> Array:
 	return ui.page_box.find_child("FactionTabs", true, false).get_children()
@@ -202,45 +202,43 @@ func _desk() -> void:
 	await _frames()
 
 
+# Neither the words, in any label or hover, nor the badge's node.
+func _badge_free(tag: String) -> void:
+	var said := ui.page_box.find_children("*", "Control", true, false).filter(func(n: Control) -> bool:
+		return not n.is_queued_for_deletion() and (BADGE.to_lower() in (str(n.get("text")) + " " + n.tooltip_text).to_lower() or n.name == "FirstFleetBadge"))
+	check(said.is_empty(), tag + ": no badge recommends a first fleet")
+
+
 func _first_fleet() -> void:
 	await _resize(SIZES[2], 1.0)
-	# [a name, finished runs, wins, losses, the badge shows]
-	for row: Array in [["a new profile", 0, 0, 0, true], ["one finished run", 1, 0, 1, false], ["five finished runs", 5, 2, 3, false],
-			["an uncounted new profile", null, 0, 0, true], ["an uncounted old profile with a win", null, 1, 0, false], ["an uncounted old profile with a loss", null, 0, 1, false]]:
+	# [a name, finished runs, wins, losses]
+	for row: Array in [["a new profile", 0, 0, 0], ["one finished run", 1, 0, 1], ["five finished runs", 5, 2, 3],
+			["an uncounted new profile", null, 0, 0], ["an uncounted old profile with a win", null, 1, 0], ["an uncounted old profile with a loss", null, 0, 1]]:
 		_profile(row[1])
 		C.META["stats"]["wins"] = row[2]
 		C.META["stats"]["losses"] = row[3]
 		await _desk()
-		check(_reading(ui.page_box, BADGE).size() == (1 if row[4] else 0), "%s: the badge %s" % [row[0], "shows" if row[4] else "is gone"])
-	# The real way out: a finished run ends it, an abandoned one does not.
+		_badge_free(row[0])
 	for how: String in ["abandon", "loss"]:
 		_new_run()
 		C.RUN["stats"] = {"battles": 2, "elites": 0, "bosses": 0, "kills": 5, "lost": 1}
 		C.endRun(false, how == "abandon")
 		C.RUN = null
 		await _desk()
-		check(_reading(ui.page_box, BADGE).size() == (1 if how == "abandon" else 0), "after a real %s the badge %s" % [how, "stays" if how == "abandon" else "goes"])
-	# The keys still move and pick over the badged tab.
+		_badge_free("after a real " + how)
+	# The keys move and pick along the tabs.
 	_profile(0)
 	await _desk()
 	var other := str(_tabs()[1].get_meta("press_arg", ""))
 	_tab("sunward").grab_focus()
 	await _tap(KEY_RIGHT)
-	check(_tab(other).has_focus(), "Right moves from the badged tab to the next")
+	check(_tab(other).has_focus(), "Right moves from Sunward's tab to the next")
 	await _tap(KEY_ENTER)
-	check(C.picked_faction == other and _reading(ui.page_box, BADGE).size() == 1 and _rides(_reading(ui.page_box, BADGE)[0], _tab("sunward")),
-		"Enter picks it, and Sunward keeps its badge")
+	check(C.picked_faction == other, "Enter picks it")
+	_badge_free("another faction picked")
 	_tab("sunward").grab_focus()
 	await _tap(KEY_SPACE)
-	check(C.picked_faction == "sunward", "Space picks the badged tab")
-
-
-# The badge rides a tab: it stands on the top edge, inside the tab's sides, and never takes the mouse from it.
-func _rides(badge: Label, tab: Button) -> bool:
-	var b := badge.get_global_rect()
-	var t := tab.get_global_rect()
-	return b.position.x >= t.position.x and b.end.x <= t.end.x and absf(b.end.y - t.position.y) <= 2.0 \
-		and badge.mouse_filter == Control.MOUSE_FILTER_IGNORE
+	check(C.picked_faction == "sunward", "Space picks Sunward's tab")
 
 
 func _check_desk(tag: String) -> void:
@@ -250,21 +248,13 @@ func _check_desk(tag: String) -> void:
 		C.act("pickFaction", fac)
 		await _frames()
 		var at := "%s, %s picked" % [tag, fac]
-		var badges := _reading(ui.page_box, BADGE)
-		check(badges.size() == 1 and _rides(badges[0], _tab("sunward")), at + ": one badge, on Sunward Crusade's tab")
-		if badges.size() == 1:
-			var badge: Label = badges[0]
-			_fits(badge, at + ": the badge")
-			check(badge.get_line_count() == 1, at + ": it is one line")
-			var eyebrow: Label = _reading(ui.page_box, "FACTION")[0]
-			check(not Rect2(eyebrow.global_position, eyebrow.get_combined_minimum_size()).intersects(badge.get_global_rect()), at + ": it clears the FACTION heading")
-			var tall := _tabs().map(func(b: Button) -> float: return b.size.y)
-			check(tall.min() == tall.max() and (tall.min() == ui.px(44) or not ui._desk_compact or root.size.x < 1200), at + ": the badge makes no tab taller")
-			check(badge.get_theme_font_size("font_size") >= ui.px(UiScale.MIN_TEXT), at + ": it is 17 design px or more")
-			var name_line: Label = _reading(_tab("sunward"), str(C.FACTIONS["sunward"]["n"]))[0]
-			check(not name_line.get_global_rect().intersects(badge.get_global_rect()) and _tab("sunward").get_global_rect().encloses(name_line.get_global_rect()),
-				at + ": the faction's name stays whole below it")
+		_badge_free(at)
 		var tabs := _tabs()
+		check(tabs.size() == 6, at + ": six faction tabs")
+		var wide := tabs.map(func(b: Button) -> float: return b.size.x)
+		check(wide.max() - wide.min() <= 1.0, "%s: no tab is wider than another %s" % [at, wide])
+		var tall := tabs.map(func(b: Button) -> float: return b.size.y)
+		check(tall.min() == tall.max() and (tall.min() == ui.px(44) or not ui._desk_compact or root.size.x < 1200), at + ": every tab is the same height")
 		for i in tabs.size():
 			_fits(tabs[i], "%s: tab %d" % [at, i + 1])
 			for l: Label in _labels(tabs[i]):
@@ -592,17 +582,18 @@ func _map_cards() -> void:
 	ui.teaching.disabled = true
 
 
-# The fit test must see a badge cut short and one pushed off the window.
+# The fit test must see a label cut short and one pushed off the window. It uses the desk's own FACTION heading.
 func _planted() -> void:
 	await _resize(SIZES[1], 1.3)
 	_profile(0)
 	await _desk()
-	var badges := _reading(ui.page_box, BADGE)
-	if badges.is_empty(): return   # already failed above
-	var badge: Label = badges[0]
-	check(_fault(badge) == "", "the plant starts whole")
-	badge.text = BADGE + " for a new player"
-	check(_fault(badge) != "", "planted: a badge longer than its room is caught")
-	badge.text = BADGE
-	badge.global_position.x = root.size.x - 20.0
-	check(_fault(badge) != "", "planted: a badge off the window is caught")
+	var found := _reading(ui.page_box, "FACTION")
+	check(found.size() == 1, "the plant has its heading")
+	if found.size() != 1: return
+	var label: Label = found[0]
+	check(_fault(label) == "", "the plant starts whole")
+	label.text = "FACTION ".repeat(60)
+	check(_fault(label) != "", "planted: a label longer than its room is caught")
+	label.text = "FACTION"
+	label.global_position.x = root.size.x - 20.0
+	check(_fault(label) != "", "planted: a label off the window is caught")
