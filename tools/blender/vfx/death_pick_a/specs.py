@@ -48,9 +48,12 @@ ASSETS = {
         "faction_name": "Sunward Crusade",
         "code_name": "SUNWARD-CORE-3562",
         "builder": "sunward",
+        # Issue 4580: noise_scale=0 so Mantaflow simulates at res=192 WITHOUT wavelet noise
+        # (~4 min instead of ~20 min). The AAA 3D Noise + Voronoi Cycles volume shader supplies
+        # all high-frequency soot/fire detail at infinite procedural resolution.
         "requires_mantaflow": True,
         "mantaflow_res": 192,
-        "noise_scale": 2,
+        "noise_scale": 0,
         "sim_frames": 32,
         "sample_frames": [2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 21, 24, 27, 30],
         "default_samples": 64,
@@ -72,9 +75,10 @@ ASSETS = {
         "faction_name": "Ashfall Hullbreakers",
         "code_name": "HULLBREAKER-CORE-3562",
         "builder": "hullbreaker",
+        # Issue 4580: noise_scale=0 (see sunward above - AAA Cycles volume supplies detail).
         "requires_mantaflow": True,
         "mantaflow_res": 192,
-        "noise_scale": 2,
+        "noise_scale": 0,
         "sim_frames": 32,
         "sample_frames": [2, 3, 4, 5, 6, 7, 9, 11, 13, 15, 17, 19, 21, 24, 27, 30],
         "default_samples": 64,

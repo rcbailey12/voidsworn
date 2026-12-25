@@ -1,13 +1,15 @@
 """Meridian Directorate (hegemony) Pick A death flipbook builder: death_meridian_arc_blast.
 
-Issue 4580 AAA upgrade (DEATH-SMOKE-LAYER-AUDIT): the cyan ozone orb is GONE.
-- Polished high-voltage arc discharge detonation under Cycles AgX - razor-sharp jagged branching
-  cyan-white plasma arcs (5 bold primary busbar arcs + 18 anchored secondary forks) plus 76 sharp
-  capacitor spark streaks. Everything is authored geometry; no Mantaflow, no volume rendering.
-- Pre-issue-4580 builds added a baked slate-blue ozone shock plume (res=192 Mantaflow, 32 sim frames,
-  OZONE_GLOW_CURVE) that read as a cyan orb floating in space (forensic audit dec25). That entire
-  layer - _setup_meridian_ozone_sources, _build_ionized_ozone_material, Mantaflow domain + bake -
-  has been deleted. Arcs now read against black space exactly the way Meridian lore demands.
+Issue 4580 AAA upgrade (DEATH-SMOKE-LAYER-AUDIT): razor-sharp 4K arcs, no cyan ozone orb.
+- 5 bold primary busbar arcs with 6-level fine jag at 60%-thinner core/corona radii
+  (0.016/0.038 vs the old 0.028/0.078) ported from visual_proof_export8/2a_aaa_proof.
+- 5 crisp secondary forks per primary with 5-level jag at even thinner radii (0.0075/0.020).
+- 2 tertiary hairline twigs per fork (level=2, 4-level jag, 0.0035/0.010) carrying the finest
+  electric branching detail Ryan approved in the proof pick.
+- 76 sharp capacitor weld spark streaks (unchanged).
+- Mantaflow ozone orb entirely removed (_setup_meridian_ozone_sources, _build_ionized_ozone_material,
+  OZONE_GLOW_CURVE and the res=192 Mantaflow domain deleted in the earlier pass). Arcs now read
+  against black space exactly the way Meridian lore demands.
 """
 from __future__ import annotations
 
@@ -108,12 +110,18 @@ def _make_bold_curve(name: str, pts: list[tuple[float, float, float]], base_radi
 
 
 def _build_branching_plasma_arcs(rng: random.Random):
-    """5 bold primary high-voltage busbar arcs + 18 anchored secondary forks staying sharp from f00..f14."""
+    """Issue 4580 razor-sharp 4K AAA arcs ported from visual_proof_export8/2a_aaa_proof.
+
+    - 5 primary busbar arcs with 6-level jag and 0.016/0.038 core/corona (was 5-jag, 0.028/0.078).
+    - 5 secondary forks per primary with 5-level jag and 0.0075/0.020 radii (was 4 jag, 0.017/0.052).
+    - 2 tertiary hairline twigs per fork (NEW level=2, 4-level jag, 0.0035/0.010) carrying the
+      finest electric detail Ryan approved in the proof pick.
+    """
     core_mat, _, core_gain, core_op = common.make_emissive_spark_material(
-        "meridian_arc_core_mat", (0.86, 0.97, 1.0), strength=20.0
+        "meridian_arc_core_mat", (0.88, 0.98, 1.0), strength=26.0
     )
     corona_mat, cor_gain, cor_op = _make_corona_tube_material(
-        "meridian_arc_corona_mat", (0.08, 0.56, 1.0), strength=6.0, power=2.8
+        "meridian_arc_corona_mat", (0.04, 0.52, 1.0), strength=5.5, power=3.8
     )
 
     arcs_spec = []
@@ -121,78 +129,93 @@ def _build_branching_plasma_arcs(rng: random.Random):
     primary_angles = [0.22, 1.46, 2.74, 3.86, 5.14]
     for p_idx, ang in enumerate(primary_angles):
         a = ang + rng.uniform(-0.18, 0.18)
-        reach = rng.uniform(0.98, 1.42)
-        p0 = (math.cos(a) * 0.12, math.sin(a) * 0.12)
+        reach = rng.uniform(1.02, 1.44)
+        p0 = (math.cos(a) * 0.10, math.sin(a) * 0.10)
         p1 = (math.cos(a) * reach, math.sin(a) * reach)
-        raw_pts = storm.jag(p0, p1, 5, 0.22, rng)
+        raw_pts = storm.jag(p0, p1, 6, 0.23, rng)
         pts3 = [
-            (max(-EDGE_LIM, min(EDGE_LIM, x)), max(-EDGE_LIM, min(EDGE_LIM, y)), 0.22 + 0.05 * math.sin(k * 0.7))
+            (max(-EDGE_LIM, min(EDGE_LIM, x)), max(-EDGE_LIM, min(EDGE_LIM, y)), 0.24 + 0.04 * math.sin(k * 0.5))
             for k, (x, y) in enumerate(raw_pts)
         ]
         n = len(pts3)
-        # Taper cleanly from bold root (1.15x) to crisp jagged tip (0.28x); tighter corona keeps forks legible!
-        radii = [1.15 - 0.87 * (k / max(1, n - 1)) ** 0.85 for k in range(n)]
-        core_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_core", pts3, 0.028, radii, core_mat)
-        cor_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_corona", pts3, 0.078, radii, corona_mat)
-        arcs_spec.append(
-            dict(
-                level=0,
-                parent=-1,
-                parent_v=0,
-                base_pts=pts3,
-                core=core_ob,
-                corona=cor_ob,
-                phase=rng.uniform(0.0, math.tau),
-            )
-        )
+        radii = [1.05 - 0.80 * (k / max(1, n - 1)) ** 0.82 for k in range(n)]
+        core_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_core", pts3, 0.016, radii, core_mat)
+        cor_ob = _make_bold_curve(f"meridian_arc_main_{p_idx}_corona", pts3, 0.038, radii, corona_mat)
+        arcs_spec.append(dict(
+            level=0, parent=-1, parent_v=0, base_pts=pts3,
+            core=core_ob, corona=cor_ob, phase=rng.uniform(0.0, math.tau),
+        ))
         parent_idx = len(arcs_spec) - 1
 
-        n_forks = 4 if p_idx < 3 else 3
-        for fk in range(n_forks):
-            vi = rng.randint(max(3, n // 6), max(5, int(n * 0.75)))
+        # 5 secondary forks per primary.
+        for fk in range(5):
+            vi = rng.randint(max(4, n // 7), max(8, int(n * 0.78)))
             anchor = pts3[vi]
-            fa = a + (1.0 if fk % 2 == 0 else -1.0) * rng.uniform(0.45, 1.02)
-            fl = rng.uniform(0.40, 0.74)
+            fa = a + (1.0 if fk % 2 == 0 else -1.0) * rng.uniform(0.42, 1.05)
+            fl = rng.uniform(0.36, 0.72)
             end_xy = (
                 max(-EDGE_LIM, min(EDGE_LIM, anchor[0] + math.cos(fa) * fl)),
                 max(-EDGE_LIM, min(EDGE_LIM, anchor[1] + math.sin(fa) * fl)),
             )
-            f_raw = storm.jag((anchor[0], anchor[1]), end_xy, 4, 0.24, rng)
+            f_raw = storm.jag((anchor[0], anchor[1]), end_xy, 5, 0.25, rng)
             f_pts3 = [
-                (max(-EDGE_LIM, min(EDGE_LIM, x)), max(-EDGE_LIM, min(EDGE_LIM, y)), anchor[2] + 0.02 * math.sin(k))
+                (max(-EDGE_LIM, min(EDGE_LIM, x)), max(-EDGE_LIM, min(EDGE_LIM, y)), anchor[2] + 0.015 * math.sin(k))
                 for k, (x, y) in enumerate(f_raw)
             ]
             fn = len(f_pts3)
-            f_radii = [0.95 - 0.68 * (k / max(1, fn - 1)) ** 0.8 for k in range(fn)]
-            fc_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_core", f_pts3, 0.017, f_radii, core_mat)
-            fcor_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_corona", f_pts3, 0.052, f_radii, corona_mat)
-            arcs_spec.append(
-                dict(
-                    level=1,
-                    parent=parent_idx,
-                    parent_v=vi,
-                    base_pts=f_pts3,
-                    core=fc_ob,
-                    corona=fcor_ob,
-                    phase=rng.uniform(0.0, math.tau),
+            f_radii = [0.92 - 0.72 * (k / max(1, fn - 1)) ** 0.80 for k in range(fn)]
+            fc_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_core", f_pts3, 0.0075, f_radii, core_mat)
+            fcor_ob = _make_bold_curve(f"meridian_fork_{p_idx}_{fk}_corona", f_pts3, 0.020, f_radii, corona_mat)
+            arcs_spec.append(dict(
+                level=1, parent=parent_idx, parent_v=vi, base_pts=f_pts3,
+                core=fc_ob, corona=fcor_ob, phase=rng.uniform(0.0, math.tau),
+            ))
+            fork_parent_idx = len(arcs_spec) - 1
+
+            # 2 tertiary hairline twigs per fork (issue 4580 new level=2 branch).
+            for tw in range(2):
+                ti = rng.randint(max(2, fn // 5), max(3, int(fn * 0.70)))
+                t_anchor = f_pts3[ti]
+                ta = fa + (1.0 if tw == 0 else -1.0) * rng.uniform(0.35, 0.85)
+                tl = rng.uniform(0.14, 0.26)
+                t_end = (
+                    max(-EDGE_LIM, min(EDGE_LIM, t_anchor[0] + math.cos(ta) * tl)),
+                    max(-EDGE_LIM, min(EDGE_LIM, t_anchor[1] + math.sin(ta) * tl)),
                 )
-            )
+                t_raw = storm.jag((t_anchor[0], t_anchor[1]), t_end, 4, 0.22, rng)
+                t_pts3 = [
+                    (max(-EDGE_LIM, min(EDGE_LIM, x)), max(-EDGE_LIM, min(EDGE_LIM, y)), t_anchor[2] + 0.008 * math.sin(k))
+                    for k, (x, y) in enumerate(t_raw)
+                ]
+                tn = len(t_pts3)
+                t_radii = [0.68 - 0.55 * (k / max(1, tn - 1)) ** 0.75 for k in range(tn)]
+                tc_ob = _make_bold_curve(f"meridian_twig_{p_idx}_{fk}_{tw}_core", t_pts3, 0.0035, t_radii, core_mat)
+                tcor_ob = _make_bold_curve(f"meridian_twig_{p_idx}_{fk}_{tw}_corona", t_pts3, 0.010, t_radii, corona_mat)
+                arcs_spec.append(dict(
+                    level=2, parent=fork_parent_idx, parent_v=ti, base_pts=t_pts3,
+                    core=tc_ob, corona=tcor_ob, phase=rng.uniform(0.0, math.tau),
+                ))
 
     all_objects = [ob for item in arcs_spec for ob in (item["core"], item["corona"])]
 
     def pose(i: int):
         power = ARC_INTENSITY_CURVE[i]
-        core_gain.default_value = 7.0 + 22.0 * power
-        core_op.default_value = min(1.0, 0.15 + power * 1.35) if power > 0.02 else 0.0
-        cor_gain.default_value = 2.0 + 7.5 * power
-        cor_op.default_value = min(0.68, power * 0.72)
+        core_gain.default_value = 9.0 + 26.0 * power
+        core_op.default_value = min(1.0, 0.18 + power * 1.40) if power > 0.02 else 0.0
+        cor_gain.default_value = 2.0 + 6.5 * power
+        cor_op.default_value = min(0.50, power * 0.54)
 
         live_pts: list[list[tuple[float, float, float]]] = []
         for idx, item in enumerate(arcs_spec):
             base = item["base_pts"]
             n = len(base)
             ph = item["phase"]
-            amp = 0.058 if item["level"] == 0 else 0.044
+            if item["level"] == 0:
+                amp = 0.052
+            elif item["level"] == 1:
+                amp = 0.038
+            else:
+                amp = 0.024  # tertiary twigs crackle tighter
             if item["parent"] >= 0:
                 p_live = live_pts[item["parent"]][item["parent_v"]]
                 dx0 = p_live[0] - base[0][0]
@@ -205,8 +228,8 @@ def _build_branching_plasma_arcs(rng: random.Random):
             for k, (bx, by, bz) in enumerate(base):
                 u = k / max(1, n - 1)
                 env = math.sin(math.pi * u) if item["level"] == 0 else u
-                jx = amp * env * math.sin(ph + k * 1.3 + i * 2.1)
-                jy = amp * env * math.cos(ph * 1.4 + k * 1.7 - i * 2.6)
+                jx = amp * env * math.sin(ph + k * 1.1 + i * 2.1)
+                jy = amp * env * math.cos(ph * 1.3 + k * 1.5 - i * 2.5)
                 nx = max(-EDGE_LIM, min(EDGE_LIM, bx + dx0 + jx))
                 ny = max(-EDGE_LIM, min(EDGE_LIM, by + dy0 + jy))
                 cur.append((nx, ny, bz + dz0))
@@ -215,14 +238,16 @@ def _build_branching_plasma_arcs(rng: random.Random):
             c_pts = item["core"].data.splines[0].points
             s_pts = item["corona"].data.splines[0].points
             for k, (nx, ny, nz) in enumerate(cur):
-                c_pts[k].co = (nx, ny, nz + 0.012, 1.0)
+                c_pts[k].co = (nx, ny, nz + 0.010, 1.0)
                 s_pts[k].co = (nx, ny, nz, 1.0)
 
-            # Keep residual primary + selected forked arcs crackling cleanly into f13..f14.
+            # Residual crackle schedule by level.
             if item["level"] == 0:
                 flick = 1.0 if (power > 0.25 or ((i + idx) % 2 == 0)) else 0.0
-            else:
+            elif item["level"] == 1:
                 flick = 1.0 if (power > 0.65 or ((i + idx) % 3 != 0)) else 0.0
+            else:
+                flick = 1.0 if (power > 0.55 or ((i + idx) % 5 != 0)) else 0.0
             hide = (power <= 0.02) or (flick <= 0.0)
             item["core"].hide_render = hide
             item["corona"].hide_render = hide

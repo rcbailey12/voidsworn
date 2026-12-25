@@ -183,6 +183,34 @@ def _composite_over_space(rgba: np.ndarray, bg=BG_DARK) -> Image.Image:
     return Image.fromarray(np.uint8(np.clip(out * 255.0, 0, 255)), mode="RGB")
 
 
+# Issue 4580: cap aux atlases (flow / thickness / normal / roughness) at 2048 px per side to match
+# godot/fx/atlases/death_vfx/ VRAM budget. Color atlas keeps its full resolution (e.g. 4096 for
+# damage_vent 1024 px per cell).
+AUX_MAX_PX = 2048
+
+
+def _per_band_lanczos_resize(img: Image.Image, size: int) -> Image.Image:
+    """Resize each RGBA band independently with Lanczos so data maps (flow vectors, thickness,
+    normals) never get alpha-weighted (see pillow-resize-corrupts-data-maps). Each band is a
+    single-channel ``L`` image, so Pillow does a pure spatial resample on it with no cross-channel
+    blending. The 4 resized bands recombine into the original RGBA mode.
+    """
+    if img.width == size and img.height == size:
+        return img
+    bands = img.split()
+    resized = tuple(b.resize((size, size), Image.Resampling.LANCZOS) for b in bands)
+    return Image.merge(img.mode, resized)
+
+
+def _godot_import_prefix(asset_key: str) -> str:
+    """Res path for the aux .png.import sidecars.
+
+    Issue 4580: damage_vent routes to godot/fx/atlases/death_vfx/, matching main's VRAM layout
+    and the fx_damage_plume.gd ATLAS path. Every Stage-1 death core stays at death_pick_a/.
+    """
+    return "res://fx/atlases/death_vfx" if asset_key == "damage_vent" else "res://fx/atlases/death_pick_a"
+
+
 def _build_contact_strip_16f(
     asset_key: str,
     frames_rgba: list[np.ndarray],
@@ -547,15 +575,22 @@ def pack_all(
         asset_out.mkdir(parents=True, exist_ok=True)
         file_records = {}
         channel_images = [("color", color_atlas), ("flow", flow_atlas), ("thickness", thick_atlas)] + list(extra_atlases.items())
+        import_prefix = _godot_import_prefix(asset_key)
         for ch_name, img in channel_images:
             target = asset_out / f"{asset_key}_{ch_name}.png"
-            img.save(target)
+            # Issue 4580: downsample aux maps per-band when atlas_px > AUX_MAX_PX. Keeps the
+            # color atlas at full 4096 (damage_vent 1024 px/cell) while flow/thickness/normal/
+            # roughness drop to 2048 (512 px/cell), matching the death_vfx VRAM budget.
+            save_img = img
+            if ch_name != "color" and img.width > AUX_MAX_PX:
+                save_img = _per_band_lanczos_resize(img, AUX_MAX_PX)
+            save_img.save(target)
             if ch_name != "color":
-                _write_lossless_import(target, f"res://fx/atlases/death_pick_a/{asset_key}/{target.name}")
+                _write_lossless_import(target, f"{import_prefix}/{asset_key}/{target.name}")
             file_records[ch_name] = dict(
                 file=target.relative_to(dst_dir).as_posix(),
-                width=img.width,
-                height=img.height,
+                width=save_img.width,
+                height=save_img.height,
                 bytes=target.stat().st_size,
                 sha256=_sha256(target),
             )
@@ -582,6 +617,7 @@ def pack_all(
         hero_idx = qreport.get("hero_frame", qreport["peak_frame"])
         asset_peaks.append((asset_key, frames_rgba[hero_idx], qreport))
 
+        aux_atlas_size = min(atlas_px, AUX_MAX_PX)
         packed_assets[asset_key] = dict(
             faction_id=spec["faction_id"],
             faction_name=spec["faction_name"],
@@ -590,6 +626,7 @@ def pack_all(
             grid=GRID,
             tile=tile,
             atlas_size=atlas_px,
+            aux_atlas_size=aux_atlas_size,
             flow_range_uv=0.125,
             channels=list(spec["channels"]),
             nonempty_frames=qreport["nonempty_frames"],
