@@ -328,7 +328,17 @@ OLD_STRAKES = frozenset(('voidsworn_SF3',))
 # finer scale than the capitals' 75 because a strike craft's plates fill far more of its unit length; SF3 0.213 to 0.226 in
 # the cloud 2048 bake. Its painted rivets stay. Issue 3829: deeper (0.30 to 0.45) once the half-sun plaque left SF3's deck,
 # because cloud 4096 read 0.235, too thin a margin over the 0.230 floor for a GPU bake (2048: 0.232 to 0.246).
-OLD_STRAKES_TONE = dict(colour_grain=.45, colour_grain_scale=150.)
+# Issue 4574: calmed from 0.45 to 0.11 with the rest of the fleet (CALM below); today's Sunward albedo floor is 0.060.
+OLD_STRAKES_TONE = dict(colour_grain=.11, colour_grain_scale=150.)
+
+# Issue 4574 (Ryan's Option C pick, about 75 percent less weathering): the plate step, the coat's roughness variation and the
+# soot on the body iron. The hammered tone (colour_grain) is set per ship size in for_ship. V16_37 keeps its approved finish.
+CALM = dict(span=.08, coat_roughness=.05, grime=dict(siron=.14, siron_gun=.15))
+
+
+def _calm_zones():
+    """A copy of ZONES with the calm grime; the module's own table keeps the approved Vigil's values."""
+    return {**ZONES, **{zone: dict(ZONES[zone], grime=grime) for zone, grime in CALM['grime'].items()}}
 
 
 def for_ship(code):
@@ -344,7 +354,8 @@ def for_ship(code):
     if not code:
         return None
     if code in OLD_STRAKES:
-        return SimpleNamespace(**{**globals(), 'LAYERS': dict(LAYERS, **OLD_STRAKES_TONE)})
+        return SimpleNamespace(**{**globals(), 'ZONES': _calm_zones(),
+                                  'LAYERS': dict(LAYERS, **OLD_STRAKES_TONE, coat_roughness=CALM['coat_roughness'])})
 
     # run 22 (Neon's r21 look: the relief floor passed by 0.004 deg): a deeper, broader hammered and rolled breakup in the
     # Vigil's iron (the grain layer's normal only; no colour, no seams), so grazing light breaks up on the broad plates
@@ -352,19 +363,23 @@ def for_ship(code):
     # a scale the 1024 detail check resolves; the finer 320 grain stays the relief), so a broad forged plate is never one
     # flat value. Real forging variation, no painted seams or rivets.
     layers = dict(LAYERS, grain=.80, grain_scale=320., rivets=0, scuff=.24, scuffs_on_edges=True,
-                  parts_patchwork=1.0, colour_grain=.24, colour_grain_scale=75.)
-    panels = vigil_panel_nodes
+                  parts_patchwork=1.0, colour_grain=.06, colour_grain_scale=75.,
+                  coat_roughness=CALM['coat_roughness'])
+    panels, zones = partial(vigil_panel_nodes, span=CALM['span']), _calm_zones()
     if code == 'voidsworn_SB4':
         # issue 3794: the bomber's lames are cut at craft size (forged_scale min_scale), so its plates are a large share of
         # its length; the same hammered tone at a finer scale and a little deeper (0.229 to 0.24 in the cloud 2048 bake);
         # issue 3829: deeper again (0.32 to 0.46), cloud 4096 read 0.243, thin over the 0.230 floor (2048: 0.261)
-        layers = dict(layers, **dict(OLD_STRAKES_TONE, colour_grain=.46))
+        # issue 4574: calmed from 0.46 to 0.12
+        layers = dict(layers, **dict(OLD_STRAKES_TONE, colour_grain=.12))
     if code == 'V16_37':
         # the approved Vigil (2851 r22/r23, R547) keeps its recipe exactly: it passes the floor without the lift (0.246),
         # and the lift showed as a faint mottle in the no-drift crops (Artoo on b99ed299; board/1207/3155r2)
-        layers = dict(layers, colour_grain=0.)
+        # issue 4574: the calm coat and grime are undone here too, so its paint does not move
+        layers = dict(layers, colour_grain=0., coat_roughness=LAYERS['coat_roughness'])
         panels = partial(vigil_panel_nodes, span=.08, seat=.58, lip_gain=.12)
-    return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'panel_nodes': panels,
+        zones = ZONES
+    return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'ZONES': zones, 'panel_nodes': panels,
                               'hull_bump_distance': lambda _: .0014,
                               'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
 
