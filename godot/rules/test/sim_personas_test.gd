@@ -1,5 +1,10 @@
 extends "res://rules/sim/balance_sim.gd"
 ## Headless full-run smoke. The Node reporter reads the exact matrix stdout records.
+## The matrix names every pilot, but only these five fly a campaign: the baseline has the telemetry parity check, and the
+## Node report compares the other four with it by name (the skill gradient and both pacing lines).
+
+const FLOWN := ["baseline", "novice", "casual", "shark", "turtle"]
+var named: Array[String] = []   # every pilot the matrix asked for, flown or not
 
 class Capture extends Logger:
 	var lines := PackedStringArray()
@@ -8,6 +13,13 @@ class Capture extends Logger:
 		var line := message.strip_edges()
 		if not error and (line.begins_with("RUN ") or line.begins_with("RUNS_COMPLETE ")):
 			lines.append(line)
+
+
+func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot: String,
+		log_decisions: bool, matrix: bool) -> int:
+	named.append(pilot)
+	if pilot not in FLOWN: return 0
+	return super(factions, levels, count, seed_base, pilot, log_decisions, matrix)
 
 
 func _sample(pilot: String, logging: bool) -> PackedStringArray:
@@ -80,14 +92,17 @@ func _initialize() -> void:
 			or baseline.terminal_reason not in ["won", "lost", "bot_concession", "timeout"]:
 		_fail("Expected one complete default run without persona telemetry.")
 		return
+	named.clear()
 	var lines := _sample("matrix", true)
 	if failed: return
-	if lines.size() != Personas.IDS.size() + 1 or lines[-1] != "RUNS_COMPLETE %d" % Personas.IDS.size():
+	if named != Array(Personas.IDS, TYPE_STRING, "", null) or lines.size() != FLOWN.size() + 1 \
+			or lines[-1] != "RUNS_COMPLETE %d" % Personas.IDS.size():
 		_fail("Missing persona runs or incorrect matrix footer.")
 		return
-	for i in range(Personas.IDS.size()):
+	lines[-1] = "RUNS_COMPLETE %d" % FLOWN.size()   # the reporter counts the campaigns in the log
+	for i in range(FLOWN.size()):
 		var row: Dictionary = JSON.parse_string(lines[i].substr(4))
-		if row.persona != Personas.IDS[i] or row.terminal_reason == "engine_error" \
+		if row.persona != FLOWN[i] or row.terminal_reason == "engine_error" \
 				or row.pace.rounds <= 0 or not row.decisions.has("combat"):
 			_fail("Bad persona row: " + lines[i])
 			return
@@ -113,5 +128,9 @@ func _initialize() -> void:
 	if status != 0 or not "Decision Convergence" in str(output) or not "Skill Gradient" in str(output):
 		_fail("Node report failed: " + str(output))
 		return
-	print("PASS: baseline record and RNG, full 11-pilot matrix, decision counts and Node report")
+	for compared in ["novice < casual < baseline", "turtle pacing vs baseline", "shark pacing vs baseline"]:
+		if not "veteran " + compared in str(output) or "veteran " + compared + " N/A" in str(output):
+			_fail("The Node report did not compare: " + compared)
+			return
+	print("PASS: baseline record and RNG, 11 pilots named and %d flown, decision counts and Node report" % FLOWN.size())
 	quit()

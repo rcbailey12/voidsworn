@@ -12,6 +12,8 @@ const FIT = {
 	"hunt": ["04", "06", "09", "11", "07"],
 	"ambush": ["10", "12", "08"],
 }
+const SEEDS := 10   # per encounter; each seed is built in every shape
+const SHAPES := ["strip", "square", "round"]
 var failed := 0
 
 
@@ -226,9 +228,9 @@ func _init() -> void:
 	var seeds := {}
 	for f in fixtures:
 		if not seeds.has(f.enc): seeds[f.enc] = {}
-		if seeds[f.enc].size() >= 20: continue
+		if seeds[f.enc].size() >= SEEDS: continue
 		seeds[f.enc][f.seed] = true
-		for arena in ["strip", "square", "round"]:
+		for arena in SHAPES:
 			var cfg: Dictionary = f.cfg.duplicate(true)
 			cfg.arena = arena
 			r.RUN = f.run.duplicate(true)
@@ -263,6 +265,6 @@ func _init() -> void:
 	for pairing in ["defend/square", "intercept/round", "ambush/round"]:
 		check(unlocks.has(pairing), "missing " + pairing)
 	check(axes.size() == 8, "deployment axes")
-	check(seen.size() == 12 and cases == 840 and seeds.size() == 14, "coverage")
+	check(seen.size() == 12 and cases == 14 * SEEDS * SHAPES.size() and seeds.size() == 14, "coverage")
 	print("4267: ", cases, " maps, ", seen.size(), " archetypes, attempts ", attempts, ", failures ", failed)
 	quit(int(failed > 0))

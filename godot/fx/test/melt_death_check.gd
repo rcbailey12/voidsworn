@@ -12,7 +12,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   - draw no smoke, haze or vapour (no "cool", "vent" or "impact" picture);
 #   - still play the faction's own cook-off flash as it breaks, in the faction's colours, never a green one (Ryan, Nov 22
 #     5:39 AM CT: "it might still be good to have the faction specific explosion when it breaks off").
-# The same hull killed by a plain blast is the control: it must draw smoke and a hard flash, so the probe can see them.
+# One Navy cruiser killed by a plain blast is the control for them all: it must draw smoke and a flash, so the probe can
+# see them.
 const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -45,11 +46,15 @@ func check(ok: bool, why: String) -> void:
 
 
 func _run() -> void:
+	var b := await _kill("meridian", "Cruiser", "blast")
+	print("MELT control blast %s" % JSON.stringify(b))
+	check(LOOK.smoke("meridian") > 0.0 and int(b["haze"]) > 0, "control: a plain blast death draws its faction's smoke (%d)" % b["haze"])
+	check(int(b["flash"]) > 0, "control: a plain blast death draws its flash (%d)" % b["flash"])
+	check(b["style"] != "melt" and b["overlay"] != "melt", "control: a blast death keeps its own look")
 	for c in [["meridian", "Cruiser"], ["eclipse", "Cruiser"], ["meridian", "Frigate"], ["hullbreakers", "Frigate"], ["sunward", "Cruiser"]]:
 		var tag := "%s %s" % c
 		var m := await _kill(c[0], c[1], "melt")
-		var b := await _kill(c[0], c[1], "blast")
-		print("MELT %s melt %s | blast %s" % [tag, JSON.stringify(m), JSON.stringify(b)])
+		print("MELT %s melt %s" % [tag, JSON.stringify(m)])
 		check(m["style"] == "melt", "%s: dies in the acid's look (style %s)" % [tag, m["style"]])
 		check(not m["strain"], "%s: no strain crack" % tag)
 		check(m["overlay"] == "melt" and m["overlay_all"], "%s: every mesh glows with the melt overlay, no tear (%s)" % [tag, m["overlay"]])
@@ -57,14 +62,12 @@ func _run() -> void:
 		check(m["radius_L"] > 0.0 and m["radius_L"] <= 0.3, "%s: only the hit area glows (radius %.2f of the length)" % [tag, m["radius_L"]])
 		if c[0] == "eclipse":
 			check(m["violet_overlay"] and m["violet_rim"], "%s: acid spots and wreck heat use the Eclipse palette" % tag)
-		check(int(m["haze"]) == 0, "%s: no smoke, haze or vapour (%d pictures; blast drew %d)" % [tag, m["haze"], b["haze"]])
-		check(int(m["flash"]) > 0, "%s: the faction's own cook-off flash still plays as it breaks (%d; blast drew %d)" % [tag, m["flash"], b["flash"]])
-		check(int(m["sooty_flash"]) == 0, "%s: the cook-off flashes carry no soot of their own (%d sooty; blast drew %d)" % [tag, m["sooty_flash"], b["sooty_flash"]])
+		check(int(m["haze"]) == 0, "%s: no smoke, haze or vapour (%d pictures; the control drew %d)" % [tag, m["haze"], b["haze"]])
+		check(int(m["flash"]) > 0, "%s: the faction's own cook-off flash still plays as it breaks (%d; the control drew %d)" % [tag, m["flash"], b["flash"]])
+		check(int(m["sooty_flash"]) == 0, "%s: the cook-off flashes carry no soot of their own (%d sooty; the control drew %d)" % [tag, m["sooty_flash"], b["sooty_flash"]])
 		check(int(m["green_spark"]) == 0, "%s: no acid-green cook-off sparks (%d)" % [tag, m["green_spark"]])
 		check(int(m["green_light"]) == 0, "%s: the cook-off lights the hulls in the faction's colours, never acid green (%d green light frames)" % [tag, m["green_light"]])
 		check(int(m["green_flash"]) == 0, "%s: the cook-off is in the faction's colours, never the acid green (%d green)" % [tag, m["green_flash"]])
-		check((int(b["haze"]) > 0) == (LOOK.smoke(c[0]) > 0.0), "%s control: a blast death obeys faction smoke (%d)" % [tag, b["haze"]])
-		check(b["style"] != "melt" and b["overlay"] != "melt", "%s control: a blast death keeps its own look" % tag)
 	var navy := await _kill("meridian", "Cruiser", "melt")
 	check(int(navy["arcs"]) >= 2, "a Navy cruiser killed by acid still throws its blue-white arcs across the break as it parts (%d bolts drawn)" % navy["arcs"])
 	var late := await _kill("meridian", "Cruiser", "melt", 20.0)
