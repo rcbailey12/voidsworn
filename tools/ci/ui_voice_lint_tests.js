@@ -200,6 +200,47 @@ check('stringsFromGd decodes \\uXXXX in GD source literals',
   decodedLiterals.some(s => s.includes('\u2014')),
   'literals=' + JSON.stringify(decodedLiterals));
 
+// --- equality operands are internal ids, not player text (issue 4599) --------------------------------------------------
+function noncanonCount(source) {
+  return withFixture({ 'godot/ui/test_bucket.gd': source + '\n' }).counts.V11_noncanon;
+}
+function expectNoncanon(source, expected) {
+  const count = noncanonCount(source);
+  check(`V11_noncanon counts ${expected} in: ${source.replace(/\n/g, '\\n')}`, count === expected, `count=${count}`);
+}
+expectNoncanon('if str(info["cls"]) == "Squadron":', 0);
+expectNoncanon('if "Squadron" != cls:', 0);
+expectNoncanon('if cls != "Squadron":', 0);
+expectNoncanon('if "Squadron" == cls:', 0);
+expectNoncanon('if cls=="Squadron":', 0);
+expectNoncanon("if cls == 'Squadron':", 0);
+// Assignments and every other operator still carry player text.
+expectNoncanon('label.text = "Squadron"', 1);
+expectNoncanon('label.text = "Select a squadron"', 1);
+// The V11 pattern matches the singular only, so a plural label is checked at the scanner: it must still be read.
+check('a plural squadrons label still reaches the scanner',
+  stringsFromGd('label.text = "Two squadrons"\n').some(l => l.text === 'Two squadrons'));
+expectNoncanon('label.text="Squadron"', 1);
+expectNoncanon('var title := "Squadron"', 1);
+expectNoncanon('label.text += "Squadron"', 1);
+expectNoncanon('if cls <= "Squadron":', 1);
+expectNoncanon('if "Squadron" >= cls:', 1);
+// Only the compared literal is skipped, not the rest of its line.
+expectNoncanon('label.text = "Squadron" if cls == "Accuracy" else "Armour"', 2);
+expectNoncanon('if cls == "Squadron": label.text = "Squadron ready"', 1);
+// The operator must be on the same line, and a comment is not an operator.
+expectNoncanon('label.text = "Squadron"\n== cls', 1);
+expectNoncanon('label.text = "Squadron" # == cls', 1);
+// == inside a string is text: it neither hides that string nor the literals after it.
+const innerEquality = stringsFromGd('var a := "Hull == full"\nvar b := ["==", "Squadron", "!="]\n').map(l => l.text);
+check('== inside a string does not break parsing',
+  JSON.stringify(innerEquality) === JSON.stringify(['Hull == full', '==', 'Squadron', '!=']),
+  'literals=' + JSON.stringify(innerEquality));
+const afterCompare = stringsFromGd('if cls == "Squadron":\n\tlabel.text = "Wing ready"\n');
+check('a skipped operand keeps later literals and line numbers',
+  JSON.stringify(afterCompare) === JSON.stringify([{ text: 'Wing ready', line: 2 }]),
+  'literals=' + JSON.stringify(afterCompare));
+
 // --- JSON coverage (both tables must be scanned) ---------------------------------------------------------------------
 const jsonFixture = withFixture({
   'godot/rules/data/tables.json': JSON.stringify({
