@@ -14,10 +14,10 @@ const fix = { ...look, verdict: 'FIX FIRST', notes: look.notes + '\n- 4. FAIL: s
 const greenRun = { id: 7, head_sha: sha, run_attempt: 2, status: 'completed', conclusion: 'success' };
 const greenJob = { name: 'All checks', head_sha: sha, status: 'completed', conclusion: 'success' };
 
-function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha, sha, sha], reviews = [],
+function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha], reviews = [],
   approval = { state: 'APPROVED', commit_id: sha }, mergeError, draft = false, base = 'main', source = repo,
   state = 'open', auto_merge = null } = {}) {
-  const calls = [];
+  const calls = [], main = 'd'.repeat(40);
   let read = 0;
   return {
     calls,
@@ -30,12 +30,14 @@ function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha, sha, sha]
       assert.deepEqual(args.slice(0, 3), ['api', '--hostname', 'github.com']);
       const route = args[3] === '-X' ? args[5] : args[3];
       if (route === `${prefix}/pulls/42`) return JSON.stringify({ state, draft, auto_merge, head: {
-        sha: heads[read++], ref: 'codex/issue-42', repo: { full_name: source },
+        sha: heads[Math.min(read++, heads.length - 1)], ref: 'codex/issue-42', repo: { full_name: source },
       }, base: { ref: base } });
       if (route === `${prefix}/pulls/42/reviews`) return JSON.stringify(payload ? approval : [reviews]);
       if (route === `${prefix}/issues/42/comments`) return '{}';
+      if (route === `${prefix}/commits/main`) return JSON.stringify({ sha: main });
+      if (route.startsWith(`${prefix}/actions/workflows/main_checks.yml/runs?`)) return JSON.stringify({ workflow_runs: [{ id: 9, event: 'push', head_branch: 'main', head_sha: main, status: 'completed', conclusion: 'success' }] });
       if (route === `${prefix}/actions/workflows/checks.yml/runs?head_sha=${sha}&branch=codex%2Fissue-42&per_page=1`) return JSON.stringify({ workflow_runs: runs });
-      if (route === `${prefix}/actions/runs/7/attempts/2/jobs`) return JSON.stringify([{ jobs }]);
+      if (route === `${prefix}/actions/runs/7/attempts/2/jobs?per_page=100`) return JSON.stringify([{ jobs }]);
       throw new Error(`Unexpected gh call ${args.join(' ')}`);
     },
   };
@@ -44,12 +46,14 @@ function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha, sha, sha]
 function assertApproval(f, verdict = 'MERGE', notes = input.notes) {
   const writes = f.calls.filter(c => c.payload);
   assert.equal(writes.length, 1);
+  // The helper marks each approval with its run.
+  writes[0].payload.body = writes[0].payload.body.replace(/\n\n<!-- review_verdict run [0-9a-f-]{36} -->$/, '');
   assert.deepEqual(writes[0], {
     args: ['api', '--hostname', 'github.com', '-X', 'POST', `${prefix}/pulls/42/reviews`, '--input', '-'],
     payload: { event: 'APPROVE', commit_id: sha, body: `Neon (review): ${verdict} at ${sha}\n\n${notes}` },
   });
-  assert.deepEqual(f.calls.at(-1).args, ['pr', 'merge', '42', '--repo', `github.com/${repo}`, '--auto', '--squash', '--match-head-commit', sha]);
-  const checkRead = f.calls.findIndex(c => c.args[3]?.includes('/actions/workflows/'));
+  assert.deepEqual(f.calls.find(c => c.args[0] === 'pr').args, ['pr', 'merge', '42', '--repo', `github.com/${repo}`, '--auto', '--squash', '--match-head-commit', sha]);
+  const checkRead = f.calls.findIndex(c => c.args[3]?.includes('/actions/workflows/checks.yml/'));
   assert.ok(checkRead >= 0 && checkRead < f.calls.indexOf(writes[0]));
 }
 
@@ -74,8 +78,8 @@ function assertCommentOnly(f, body) {
 }
 {
   const f = fixture();
-  assert.match(postVerdict(look, f.run), /All checks green/);
-  assertApproval(f, 'PASS', look.notes);
+  assert.match(postVerdict(look, f.run), /without approval/);
+  assertCommentOnly(f, `Neon (review): PASS at ${sha}\n\n${look.notes}`);
 }
 for (const [options, signoff = look.signoff] of [
   [{}, 'hold-for-ryan'], [{ draft: true }], [{ base: 'other' }], [{ source: 'fork/voidsworn' }],
@@ -132,15 +136,15 @@ for (const verdict of ['FIX FIRST', 'COMBINE FIRST', 'APPROVE WITH CHANGES', 'DO
   assert.match(postVerdict(input, f.run), /Only ready/);
   assertCommentOnly(f);
 }
-for (const heads of [[next], [sha, next], [sha, sha, next]]) {
+for (const heads of [[next], [sha, next], [sha, sha, next], [sha, sha, sha, next]]) {
   const f = fixture({ heads });
   assert.throws(() => postVerdict(input, f.run), /head changed/);
-  assert.equal(f.calls.filter(c => c.payload).length, heads.length === 3 ? 1 : 0);
+  assert.equal(f.calls.filter(c => c.payload).length, heads.length === 4 ? 1 : 0);
   assert.ok(!f.calls.some(c => c.args[0] === 'pr'));
 }
 {
   const f = fixture({ approval: { state: 'APPROVED', commit_id: next } });
-  assert.throws(() => postVerdict(input, f.run), /did not confirm approval/);
+  assert.throws(() => postVerdict(input, f.run), /did not confirm it at the reviewed commit/);
   assert.ok(!f.calls.some(c => c.args[0] === 'pr'));
 }
 {
