@@ -12,6 +12,9 @@ extends SceneTree
 #   8  the first sector flagship fight says what wins it and that there is no retreat
 #   9  the retreat prompt names exactly what the Hunter clock will gain, and H, C and X say why when they refuse
 #   10 every changed card and the longest retreat prompt fit at four window sizes and three UI scales
+#   11 issue 4568: the objective hover says which losses only force a retreat, and that a flagship fight has no retreat
+#   12 issue 4568: an Eclipse hull's card says the highest-CP ship to fall is the one that comes back
+#   13 issue 4568: the boss warning says what the Command will do, under its banner, at every window size and UI scale
 # Items 2, 4, 5, 6 and 9 run on a bare battle with the real rules. Prints one PASS or FAIL line for each item.
 # Run: godot --headless --path godot --script res://scenes/battle/test/battle_feel_ux1_burn5_check.gd
 
@@ -289,6 +292,9 @@ func _run() -> void:
 	_retreat_price(b)
 	_refused_keys(b)
 	await _fits(b)
+	_objective_costs(b)
+	_archive_words()
+	await _boss_warning(b)
 	b.sfx.free()
 	b.get_parent().free()
 	print("battle feel ux1 burn5 check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
@@ -1091,3 +1097,91 @@ func _fits(b: Bare) -> void:
 	UiScale.set_player(1.0)
 	root.size = was
 	_item("10", "the new words fit every window size and UI scale")
+
+
+# ---------------------------------------------------------------- 11, 12 and 13 (issue 4568)
+
+func _objective_costs(b: Bare) -> void:
+	_deal(b, "s1")
+	b.boss_fight = false
+	for case: Array in [[{"type": "defend", "rounds": 6}, " If it falls: forced retreat."],
+			[{"type": "hold"}, " If they hold it 3 rounds: forced retreat."],
+			[{"type": "break", "need": 2}, " If too few escape: forced retreat."]]:
+		b.V["obj"] = case[0]
+		for last_hull: bool in [false, true]:   # a Hunter who never routs has the longer win rule
+			b.V["no_rout"] = last_hull
+			var said: String = b._objective_rule()
+			_check(said.begins_with("Win: ") and said.ends_with("." + case[1]) and said.count("retreat") == 1, "%s says what losing it costs ('%s')" % [case[0]["type"], said])
+	b.V["no_rout"] = false
+	for plain: Dictionary in [{"type": "rout"}, {"type": "flagship"}, {"type": "hunt", "rounds": 6}, {"type": "intercept", "need": 2, "total": 3}]:
+		b.V["obj"] = plain
+		_check(not b._objective_rule().contains("retreat"), "%s forces no retreat, so it names none ('%s')" % [plain["type"], b._objective_rule()])
+	b.boss_fight = true
+	_check(b._objective_rule() == "Win: destroy the enemy command ship. You cannot retreat.", "a flagship fight says there is no retreat ('%s')" % b._objective_rule())
+	b.boss_fight = false
+	_item("11", "the objective hover says what losing costs")
+
+
+func _archive_words() -> void:
+	var sc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/test/scenarios.json"))["s28"]
+	var b := _bare(sc)
+	var R = b.api.R
+	var hull := {}
+	for u in R.B["units"]:
+		if u["fac"] == "eclipse" and R.jt(u["t"].get("reanimate")) and not (R.jt(u.get("pflag")) or R.jt(u.get("flagship")) or R.jt(u.get("boss"))):
+			hull = u
+			break
+	if hull.is_empty():
+		_check(false, "the test battle has an Eclipse hull that can rise")
+	else:
+		var legion: Dictionary = R.B["legion"][hull["side"]]
+		for case: Array in [["a rise is free", 0, null, "Archive restore: the highest-CP ship to fall reassembles next round."],
+				["the rise is used", 1, null, "Archive restore spent."], ["it rose already", 0, 1, "Reassembled this battle."]]:
+			legion["max"] = 1
+			legion["used"] = case[1]
+			hull["risen"] = case[2]
+			b._sync(b.api.view())
+			b.sel = hull["id"]
+			var said := str(b._panel_info())
+			_check(said.contains(case[3]) and not said.contains("first to fall"), "%s: the card says '%s'" % [case[0], case[3]])
+	_done_with(b)
+	_item("12", "the Archive restore line names the ship that rises")
+
+
+func _boss_warning(b: Bare) -> void:
+	_deal(b, "s1")
+	var boss: Dictionary = b.VU[str(b.api.R.caps("enemy")[0]["id"])]
+	var was := root.size
+	root.content_scale_size = Vector2i.ZERO
+	var effects := {"meridian": "Every enemy ship fires a free extra volley at the best target in range, with +25% damage.",
+		"hullbreakers": "Every enemy ship gains +3 movement and +1 turn, and your fire loses 20 accuracy against them.",
+		"chorus": "Every enemy ship repairs 35% of its hull.", "eclipse": "Every enemy ship repairs 35% of its hull.",
+		"glasswrights": "All enemy shields refill and enemy ships take 50% less hull damage.",
+		"sunward": "Torpedoes reload at once and every enemy ship deals +45% damage."}
+	var commands: Dictionary = b.TBL["BOSS_CMD"]
+	_check(commands.size() == effects.size(), "every boss Command is read")
+	for size: Vector2i in [Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]:
+		root.size = size
+		for sc: float in [1.0, 1.15, 1.3]:
+			UiScale.set_player(sc)
+			b.hud._rebuild()
+			for fac: String in effects:
+				boss["fac"] = fac
+				var at := "%s at %dx%d, %.2f" % [fac, size.x, size.y, sc]
+				b._play_event({"t": "command_warning", "side": "enemy", "id": commands[fac]["id"], "round": 2, "unit": boss["id"]})
+				await process_frame
+				await process_frame
+				var head: Label = b.hud.banner_lbl
+				var line: Label = b.hud.toast_lbl
+				_check(head.text == (str(commands[fac]["n"]) + " next round").to_upper() and line.text == effects[fac], "%s: '%s' says '%s'" % [at, head.text, line.text])
+				_check(is_equal_approx(b.hud._banner_dur, 2.6) and b.hud._toast_t > 2.0, "%s: both stay long enough to read" % at)
+				var screen := Rect2(Vector2.ZERO, Vector2(size))
+				_check(screen.encloses(head.get_global_rect()) and screen.encloses(line.get_global_rect()), "%s: both are on the screen (%s, %s)" % [at, head.get_global_rect(), line.get_global_rect()])
+				_check(line.get_global_rect().position.y >= head.get_global_rect().end.y, "%s: the effect is under the name (%s, %s)" % [at, head.get_global_rect(), line.get_global_rect()])
+				_check(line.get_visible_line_count() == line.get_line_count() and line.get_minimum_size().x <= line.size.x + 1.0, "%s: no word is cut off" % at)
+	UiScale.set_player(1.0)
+	root.size = was
+	b.hud.banner("", Color.WHITE, 0.0)
+	b.hud.toast("")
+	await create_timer(1.0, false).timeout   # the last warnings' own beats end before the battle goes
+	_item("13", "the boss warning says what is coming")

@@ -264,4 +264,20 @@ ships, a turn tick that kills both, or braced counter-fire that finishes the bos
 (cause "boss"), with escorts still on the board. Escorts fleeing never win a boss battle; only the boss's death does (issue
 1885). If the win leaves no player ship, the campaign's pyrrhic path grants one cheap hull before the reward. Code:
 `checkEndRules` and `ramUnit` in `godot/rules/rules.gd`; check: `godot/rules/test/boss_mutual_kill_3796_test.gd`. Set: Ryan,
-Dec 13 2026 (R579, decision card "Boss kill wins").
+Dec 13 2026 (R579, decision card "Boss kill wins"). Issue 4552 (PR 4560) applied it to every fight. Keep these invariants,
+checked by `godot/rules/test/rank4_rules_b1a_test.gd`:
+
+- **One blow, one end check.** A ram that also wrecks the rammer, a counter-fire trade and a spinal shell set `_end_hold`, so
+  every death and rise lands before `checkEnd` runs once. In `roundStartBoth` a loss in your ticks waits (`_loss_waits`,
+  `_loss_due`) until the enemy's ticks land. A win still counts at once, and nothing burns after an objective ends the battle.
+- **Order when both fleets fall.** No enemy left (standing or due to rise), the boss, the hunted flagship or the convoy
+  destroyed is a win. Only then does a fleet with no ship standing, due to rise or in reserve lose. The rout line comes last,
+  so a dead fleet never wins by rout while an enemy still stands.
+- **Eclipse rises go to the highest CP that fell this round.** With no rise free, a dearer ship takes it from the cheapest
+  wreck still waiting. On a tie the first to fall keeps it (`_cheaper_riser`, `riseOrd`). On a win, your ships due to rise
+  come back, also one that fell in the winning blow.
+- **A burning boss never repairs**, whatever the source: Restore, feeding, bites, allied links or a shield recharge. It gives
+  no warning for a Restore that would mend nothing.
+- **Patrols and movement.** On a plain move the ship enters its hex first, then the patrol strikes from there, before the
+  move's other effects. A ship that fires on the move shoots first, and the patrol strikes it once afterwards. A pinned ship
+  gains no movement from any source. Reserves off the board neither give nor take auras.

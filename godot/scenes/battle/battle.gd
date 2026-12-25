@@ -1037,6 +1037,7 @@ func _begin(a) -> void:
 	var tb0 := Time.get_ticks_usec()
 	begin_us = pre
 	TBL = _api_tables()
+	_read_boss_effects()
 	begin_us["tables"] = Time.get_ticks_usec() - tb0
 	if ai_level != "":
 		_api_set_ai(ai_level)
@@ -4565,7 +4566,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"command_warning":
 			var C = _command(str(e["id"]), _event_unit(e))
 			_log("%s is preparing %s. It strikes next round." % [_name(e["unit"]), str(C.get("n", e["id"]))], "e")
-			hud.banner("%s next round" % str(C.get("n", e["id"])), Color("#ff8a6a"))
+			hud.banner("%s next round" % str(C.get("n", "")), Color("#ff8a6a"), WARNING_READ)
+			hud.toast(_boss_effect(_event_unit(e)))   # the toast sits under the banner and wraps to the window
 			_event_sfx(e)
 			await wait(float(PACE["banner"]) + 140.0)
 		"command":
@@ -4773,6 +4775,32 @@ func _log(m: String, c: String) -> void:
 # The unit an event names, or "" when it names none (a player command carries a null unit).
 func _event_unit(e: Dictionary) -> String:
 	return str(e["unit"]) if e.get("unit") != null else ""
+
+
+const WARNING_READ := 2.6   # the boss warning's banner stays as long as the effect line under it (hud.gd toast)
+
+
+# What each faction's boss Command will do, in one sentence. The rules word it for the round it strikes, so "now" and "this
+# round" come out, and every ship is named as the enemy's or yours. A warning can play while a worker owns the rules, so
+# setup reads the lines before any worker starts (issue 4093). They never change.
+var _boss_effects := {}
+
+
+func _read_boss_effects() -> Dictionary:
+	var commands: Dictionary = TBL.get("BOSS_CMD", {})
+	if _boss_effects.is_empty() and not commands.is_empty():
+		var R = _R()
+		for fac: String in commands:
+			var line := str(R.bossCmdText(commands[fac], fac)).get_slice(". ", 0).trim_suffix(".")
+			for swap: Array in [[" right now", ""], [" for the rest of this round", ""], [" this round", ""], ["All shields refill", "All enemy shields refill"],
+					["and every ship ", "and every enemy ship "], ["its ships", "enemy ships"], ["enemy fire loses", "your fire loses"]]:
+				line = line.replace(swap[0], swap[1])
+			_boss_effects[fac] = line + "."
+	return _boss_effects
+
+
+func _boss_effect(unit_id: String) -> String:
+	return str(_read_boss_effects().get(str(VU.get(unit_id, {}).get("fac", "")), ""))
 
 
 func _command(id: String, unit_id := "") -> Dictionary:
@@ -12109,7 +12137,7 @@ func _objective() -> String:
 
 func _objective_rule() -> String:
 	if boss_fight:
-		return "Win: destroy the enemy command ship."
+		return "Win: destroy the enemy command ship. You cannot retreat."
 	var o = V.get("obj")
 	var otype := str(o.get("type")) if o is Dictionary else "rout"
 	var rout_rule := "cut enemy fleet strength to 35% CP or less"
@@ -12124,13 +12152,13 @@ func _objective_rule() -> String:
 		"hunt":
 			return "Win: destroy the enemy flagship before round %d ends." % int(o.get("rounds", 6))
 		"defend":
-			return "Win: keep the station intact through round %d, or %s." % [int(o.get("rounds", 6)), rout_rule]
+			return "Win: keep the station intact through round %d, or %s. If it falls: forced retreat." % [int(o.get("rounds", 6)), rout_rule]
 		"intercept":
 			return "Win: destroy %d of %d enemy transports before they reach the red edge." % [int(o.get("need", 0)), int(o.get("total", 0))]
 		"break":
-			return "Win: move %d ships onto the east edge (green hexes), or %s." % [int(o.get("need", 0)), rout_rule]
+			return "Win: move %d ships onto the east edge (green hexes), or %s. If too few escape: forced retreat." % [int(o.get("need", 0)), rout_rule]
 		"hold":
-			return "Win: start 3 rounds with a ship next to the relay and no enemy there, or %s." % rout_rule
+			return "Win: start 3 rounds with a ship next to the relay and no enemy there, or %s. If they hold it 3 rounds: forced retreat." % rout_rule
 	return "Win: %s." % rout_rule
 
 
@@ -12449,7 +12477,7 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 				tr.append("Links ripped out: the Archive does not answer, no restore.")
 			else:
 				var L = Bs.get("legion", {}).get(ru["side"]) if Bs.get("legion") is Dictionary else null
-				tr.append("Reassembled this battle." if _jt(ru.get("risen")) else ("Archive restore: the first to fall reassembles next round." if L is Dictionary and float(L.get("used", 0)) < float(L.get("max", 0)) and not _jt(ru.get("pflag")) and not _jt(ru.get("flagship")) and not _jt(ru.get("boss")) else "Archive restore spent."))
+				tr.append("Reassembled this battle." if _jt(ru.get("risen")) else ("Archive restore: the highest-CP ship to fall reassembles next round." if L is Dictionary and float(L.get("used", 0)) < float(L.get("max", 0)) and not _jt(ru.get("pflag")) and not _jt(ru.get("flagship")) and not _jt(ru.get("boss")) else "Archive restore spent."))
 		if ru.get("ab") == "launch" or (ru.get("fx") is Dictionary and _jt(ru["fx"].get("hive"))):
 			var WS = TBL.get("WING_STANCES", {}).get(str(ru.get("stance", "strike")) if _jt(ru.get("stance")) else "strike", {})
 			tr.append("Wing stance: %s. %s%s" % [str(WS.get("n", "")), str(WS.get("d", "")), ((" One free change this round." if R.canStance(ru) else " Changed this round.") if ru["side"] == "player" else "")])
