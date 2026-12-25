@@ -433,6 +433,8 @@ static func _without_rout(d: String, win: String) -> String:
 		.replace("break their fleet (35% CP or less)", "destroy every enemy ship")
 
 
+const NO_RETREAT := "You cannot retreat."   # campaign.gd can_retreat: a sector flagship fight has no way back
+
 # One stop in words, for a route row or the map's hover tip. Everything the old fight card and the old hover card said
 # about the stop itself is here; the screen decides what sits on the row and what waits one hover away.
 #   kind: the stop's type; kind_word: "Fight", "Elite fight", "Flagship fight", "Event", "Shipyard", ...
@@ -476,6 +478,7 @@ static func stop(C, n) -> Dictionary:
 			row["objective"] = str(row["boss_enc"]) + ": " + d.substr(0, 1).to_lower() + d.substr(1)
 		else:
 			row["objective"] = "The sector's command ship and its escort. Beat it to end the sector."
+		row["objective"] += " " + NO_RETREAT
 	elif not (t in ["battle", "elite"]):
 		row["objective"] = str(C.hunterSay("You fight him here, then use the stop.", hunter_read(C)))
 	elif _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
@@ -511,6 +514,8 @@ static func stop(C, n) -> Dictionary:
 	else:
 		row["what"] = row["kind_word"] + " against " + who
 	if row["rival"] and not row["hunter"]: row["what"] += " (rival raiders)"
+	# Issue 4565 (H2): the map's stop card shows this line from any stop, while a shipyard or a repair is still ahead.
+	if t == "boss" and not done: row["what_tip"] = str(row["what_tip"] if row.has("what_tip") else row["what"]) + ". " + NO_RETREAT
 	var rw = n.get("rw")
 	if rw is Dictionary and not done:
 		row["reward"] = reward_label(C, rw) + (" (rare or better)" if _jt(rw.get("min")) else "")

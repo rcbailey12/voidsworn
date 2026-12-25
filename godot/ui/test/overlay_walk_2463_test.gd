@@ -217,9 +217,14 @@ func _walk_tip() -> void:
 	TipsScript._opts_migrate = false
 	check(not tips.try_show("c_clock"), "B: Hunter clock waits for the first win")
 	C.RUN.stats.battles = 1
+	# issue 4565: and for the Hunter strip, the one place on the map that shows the clock
+	check(not ui.hunter_strip_shown() and not tips.try_show("c_clock"), "B: Hunter clock waits for the Hunter strip")
+	C.RUN.hunterStrike = true
+	ui.render(); await frames(4)
+	check(ui.hunter_strip_shown(), "B: a strike that is due puts the Hunter strip on the map")
 	var shown: bool = tips.try_show("c_clock")
 	await frames(6)
-	check(shown and tips.hud != null and is_instance_valid(tips.hud.tipcard), "B: the Hunter clock shows over the intro after a win")
+	check(shown and tips.hud != null and is_instance_valid(tips.hud.tipcard), "B: the Hunter clock shows over the intro once the strip does")
 	if not shown or tips.hud == null or not is_instance_valid(tips.hud.tipcard):
 		return
 	tips.hud.tipcard.show()

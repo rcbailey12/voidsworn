@@ -147,7 +147,7 @@ func _font(p: String) -> Font:
 
 func bind(campaign) -> void:
 	C = campaign
-	teaching = CampaignTips.new(); add_child(teaching); teaching.bind(C)
+	teaching = CampaignTips.new(); add_child(teaching); teaching.bind(C); teaching.clock_shown = hunter_strip_shown; teaching.legend_rect = stop_legend_rect
 	if "playtest_default" in C: C.playtest_default = true   # R1 (Ryan, Nov 1): the real game opens with everything unlocked for playtests; the player can switch it off
 	C.changed.connect(func(): _dirty = true)
 	var story := _story()
@@ -544,6 +544,8 @@ func render() -> void:
 	_shown_modal = C.modal_d
 	_page_scroll = null
 	_modal_scroll = null
+	_hunter_strip = null
+	_legend = null
 	for ch in page_box.get_children(): ch.queue_free()
 	for ch in modal_box.get_children(): ch.queue_free()
 	_acts = pg["acts"]
@@ -616,6 +618,7 @@ func _teaching_screen() -> void:
 	# The map tip waits while a drawer is open. The shipyard tip docks at the top of the gantry column.
 	if teaching == null: return   # a picture script can take the tip card away
 	teaching.set_context(_overlay != "", _yard_tip_dock if modal == "" else null)
+	if C.RUN != null and (C.jt(C.RUN.get("pos")) or float(C.z0(C.RUN.get("sector"))) > 1.0): teaching.map_learned()   # issue 4565 (M4)
 	teaching.open_screen(kind + "|" + sector + "|" + pos + "|" + modal, ids)
 
 func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.INF) -> void:
@@ -963,12 +966,22 @@ func _desk() -> Control:
 	# FACTION: six chamfered order-well tabs straight over the backdrop (AD-1: no tray behind them)
 	v.add_child(Kit.label("FACTION", 17, k, BONE3, Kit.medium_font(), false))
 	var tab_gap := 10 if cmp else 16
-	var strip = HBoxContainer.new(); strip.name = "FactionTabs"; strip.add_theme_constant_override("separation", px(tab_gap)); v.add_child(strip)
+	var strip = HBoxContainer.new(); strip.name = "FactionTabs"; strip.add_theme_constant_override("separation", px(tab_gap))
+	var shelf := MarginContainer.new(); shelf.add_child(strip); v.add_child(shelf)
 	var tab_w = (cw - px(tab_gap) * 5) / 6.0
 	var crests: bool = C.RUN_FACTIONS.all(func(f): return _tab_crest_fits(str(f), tab_w))   # all six keep a crest, or none do
+	# Issue 4565 (3A #1): the suggested tab is wide enough for its flag (beside the word FACTION where the gap is short); the other five share the rest.
+	var hint := _first_fleet_hint()
+	var first_w: float = maxf(tab_w, (_words_w("FACTION", 17) + px(8) if cmp else float(px(FLAG_INSET))) + _words_w(FIRST_FLEET_WORDS, 17) + px(12 + FLAG_INSET)) if hint else tab_w
+	var rest_w: float = (tab_w * 6.0 - first_w) / 5.0
+	var width := func(f) -> float: return first_w if str(f) == FIRST_FLEET else rest_w
+	crests = crests and C.RUN_FACTIONS.all(func(f): return _tab_crest_fits(str(f), width.call(f)))
+	# Compact tabs grow only where a name needs two lines (a small 4:3 or 5:4 window), and only by what two lines take.
+	var tab_h := 58 if not cmp else (44 if crests or C.RUN_FACTIONS.all(func(f): return _words_w(str(C.FACTIONS[f]["n"]), 19) + px(24) <= width.call(f)) else 52)
 	for f in C.RUN_FACTIONS:
-		var b = _crest_tab(str(f), tab_w, crests)
+		var b = _crest_tab(str(f), width.call(f), tab_h, crests)
 		if b != null: strip.add_child(b)
+	if hint: shelf.add_child(_first_fleet_badge(C.RUN_FACTIONS.find(FIRST_FLEET) * (rest_w + px(tab_gap)) + first_w))
 	v.add_child(T3.tick_divider(k, T3.UTILITY))
 	# Issue 4030 R2 (Ryan: "things aren't aligned"): the faction row stands on the admiral row's two columns. Who they
 	# are sits over the admiral tiles; the battle rule (its glyph in a recess, then its name and words) spans the dossier
@@ -1046,18 +1059,41 @@ func _desk_enter(node: Control) -> void:
 	get_tree().process_frame.connect(func():
 		var live := target.get_ref() as Control
 		if live != null and live.is_inside_tree(): T3.enter(live, k), CONNECT_ONE_SHOT)
+# Issue 4565 (3A #1): the one suggestion for a first run. It reads the profile only, and it goes for good once a run is
+# finished. A profile that never counted finished runs has its wins and losses.
+const FIRST_FLEET := "sunward"
+const FIRST_FLEET_WORDS := "Recommended First Fleet"
+func _first_fleet_hint() -> bool:
+	var stats: Dictionary = C.META["stats"]
+	return float(C.z0(stats.get("finishedRuns", float(C.z0(stats.get("wins"))) + float(C.z0(stats.get("losses")))))) == 0.0
+# A flag standing on the tab's top edge, in the gap above it, so the tab keeps its height and the tightest desk still
+# fits. It lies beside the tabs, not in one: the mouse goes through it, and a tab still holds its crest and name alone.
+const FLAG_INSET := 12   # in from the tab's right end, clear of its cut corner
+func _words_w(words: String, size: float) -> float:
+	return ceilf(Kit.medium_font().get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, px(size)).x)
+func _first_fleet_badge(tab_right: float) -> Control:
+	var over := Control.new(); over.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var l := Kit.label(FIRST_FLEET_WORDS, 17, k, GS.TEXT, Kit.medium_font(), false)
+	l.name = "FirstFleetBadge"
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_stylebox_override("normal", GS.tag(k, GS.TEXT3, false))
+	l.grow_horizontal = Control.GROW_DIRECTION_BEGIN; l.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	l.offset_left = tab_right - px(FLAG_INSET); l.offset_right = l.offset_left
+	l.offset_top = 1.0; l.offset_bottom = 1.0   # its foot shares the tab's edge line
+	over.add_child(l)
+	return over
 # A tab keeps its crest only where the name still fits beside it on one line, words whole.
 func _tab_crest_fits(f: String, w: float) -> bool:
 	if w / k < 170.0: return false
 	var nm_w := Kit.medium_font().get_string_size(str(C.FACTIONS[f]["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, px(19)).x
 	return nm_w + px(32 + 10 + 24) <= w
-func _crest_tab(f: String, w: float, crest_on := true) -> Button:
+func _crest_tab(f: String, w: float, tab_h: int, crest_on := true) -> Button:
 	var found = _find(_acts, "pickFaction", f)
 	if found.is_empty(): return null
 	var picked = C.picked_faction == f
 	var b = Button.new(); b.disabled = found[2] == 0
 	T3.wire_pick(b, picked, k)
-	b.custom_minimum_size = Vector2(w, px(44 if _desk_compact else 58))
+	b.custom_minimum_size = Vector2(w, px(tab_h))
 	b.tooltip_text = str(C.FACTIONS[f]["n"])
 	var h = HBoxContainer.new(); h.set_anchors_preset(Control.PRESET_FULL_RECT); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_theme_constant_override("separation", px(10)); h.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1779,7 +1815,7 @@ func _podium() -> Control:
 	var left = (vs.x - cw) * 0.5
 	var col_w = clampf(cw * 0.36, float(px(420)), float(px(620)))
 	var stage_w = cw - col_w - px(40)
-	# The preview bleeds to the left and top. The name plate stays on the same grid as the refit controls.
+	# The preview bleeds to the left and top. The name plate stays on the same grid as the loadout controls.
 	var stage := Control.new()
 	stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stage.anchor_bottom = 1.0
@@ -1811,8 +1847,8 @@ func _podium() -> Control:
 	host.add_child(sc)
 	_page_scroll = sc
 	var v = VBoxContainer.new(); v.custom_minimum_size.x = col_w - px(4); v.add_theme_constant_override("separation", px(12)); sc.add_child(v)
-	v.add_child(Kit.heading("Choose its refit", 36, k))
-	v.add_child(Kit.label("One refit for the whole " + C.runWord() + ". If the flagship falls, it passes to your next-largest ship.", 18, k, GS.TEXT2, null, true, (col_w - px(4)) / k))
+	v.add_child(Kit.heading("Choose its loadout", 36, k))
+	v.add_child(Kit.label("One loadout for the whole " + C.runWord() + ". If the flagship falls, it passes to your next-largest ship.", 18, k, GS.TEXT2, null, true, (col_w - px(4)) / k))
 	_aspect_cards = []
 	for kk in d["opts"]:
 		var ac = _aspect_card(str(kk), col_w - px(4), accent); v.add_child(ac); _aspect_cards.append([ac, str(kk)])
@@ -1828,7 +1864,7 @@ func _podium() -> Control:
 	var go: Button
 	if aspect_pick != "": go = kbtn("Launch with " + str(C.ASPECTS[aspect_pick]["n"]), "pickAspect", aspect_pick, "cta")
 	else:
-		go = Kit.button("Pick a refit to launch", k, "cta", Callable()); go.disabled = true
+		go = Kit.button("Pick a loadout to launch", k, "cta", Callable()); go.disabled = true
 	go.name = "LaunchButton"
 	var bar = Kit.action_bar(k, [back], go)
 	bar.anchor_top = 1.0; bar.anchor_bottom = 1.0; bar.anchor_right = 1.0
@@ -1962,7 +1998,7 @@ func _map() -> Control:
 	var top = row0(10); top.name = "MapLinks"; top.anchor_left = 1.0; top.anchor_right = 1.0; top.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	top.offset_right = -px(MAP_EDGE); top.offset_top = px(32)
 	top.add_child(_chrome_button("Map Key", func(): _open_overlay("key"), "What the marks mean, this sector, your run, the controls."))
-	if not _find(_acts, "saveQuit", "").is_empty(): top.add_child(_chrome_button("Save and Quit", func(): C.act("saveQuit", "")))
+	if not _find(_acts, "saveQuit", "").is_empty(): top.add_child(_chrome_button("Save and Quit", func(): C.act("saveQuit", ""), "Your run is saved. Continue it from the title."))
 	wrap.add_child(top)
 	var P = View.purse(C)
 	# Issue 4049 hides the Chorus credits (it trades in biomass); issue 4054 A6 writes "a / b" everywhere.
@@ -1996,6 +2032,7 @@ func _map_chrome(wrap: Control, top: Control, purse: Control) -> void:
 	var left := float(px(COL_W + 24))   # clear of the briefing column
 	var right := get_viewport().get_visible_rect().size.x - px(MAP_EDGE) - px(24)
 	var legend := _stop_legend(); wrap.add_child(legend); wrap.move_child(legend, 0)
+	_legend = legend
 	legend.position = Vector2(left, px(32))
 	if left + legend.get_combined_minimum_size().x > right - top.get_combined_minimum_size().x:   # too narrow for one line
 		var row: Container = legend.get_child(0); var grid := GridContainer.new(); grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2005,6 +2042,9 @@ func _map_chrome(wrap: Control, top: Control, purse: Control) -> void:
 		for cell in row.get_children(): cell.reparent(grid, false)
 		row.free()
 		legend.position.y = px(16)
+		if left + legend.get_combined_minimum_size().x > right - top.get_combined_minimum_size().x:   # issue 4565: nor for two lines, so it goes under the links
+			legend.position.y = top.offset_top + top.get_combined_minimum_size().y + px(8)
+			while grid.columns > 2 and left + legend.get_combined_minimum_size().x > right + px(24): grid.columns -= 1
 	legend.reset_size()
 	# Issue 4299 (B2): the protocols and salvage the run carries, always in sight; fewer badges show where the foot is short.
 	var strip: Control = null
@@ -2029,10 +2069,18 @@ func _stop_legend() -> Control:
 		var said := str(GS.STOP_WORDS[kind])
 		if C._is_chorus(): said = str(View.CHORUS_STOPS.get(kind, said))
 		row.add_child(_legend_cell(GS.stop_key(kind, k), said))
-	var dm := Control.new(); dm.custom_minimum_size = Vector2(px(20), px(26)); dm.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	dm.draw.connect(func(): GS.diamond(dm, dm.size * 0.5, px(6), GS.HUNTER))
-	row.add_child(_legend_cell(dm, "Hunter"))
+	# Issue 4565 (M6): both of the Hunter's diamonds in one cell, drawn as the map draws them, so the pair never splits
+	# over two rows. Filled is a sure meeting, hollow a possible one.
+	var hunter := row0(10); hunter.name = "HunterMarks"
+	hunter.add_child(_legend_cell(_legend_diamond(true), "Hunter"))
+	hunter.add_child(_legend_cell(_legend_diamond(false), "Maybe"))
+	row.add_child(hunter)
 	return plate
+func _legend_diamond(filled: bool) -> Control:
+	var dm := Control.new(); dm.name = "HunterSure" if filled else "HunterMaybe"
+	dm.custom_minimum_size = Vector2(px(20), px(26)); dm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dm.draw.connect(func(): Frames.hunter_diamond(dm, dm.size * 0.5, px(6 if filled else 7), filled, k))
+	return dm
 func _legend_cell(mark: Control, words: String) -> Control:
 	var h := row0(4); mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(mark)
 	var l := Kit.label(words, 17, k, GS.TEXT, GS.sheet_body(), false); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(l)
@@ -2115,6 +2163,16 @@ func set_fleet_hidden(on: bool) -> void:
 	_show_pick_now()
 func _show_pick_now() -> void:   # rebuild the column at once (Hide fleet is a shutter, not a fade)
 	if is_instance_valid(_rail_host): _rebuild_rail()
+
+# Issue 4565 (3A #2): the clock's teaching card waits for this strip, the one place on the map that shows the clock.
+var _hunter_strip: Control = null
+func hunter_strip_shown() -> bool:
+	return is_instance_valid(_hunter_strip) and _hunter_strip.is_visible_in_tree()
+
+# Where the chart's legend is now, empty when the page has none. The map's teaching cards open below it (issue 4565).
+var _legend: Control = null
+func stop_legend_rect() -> Rect2:
+	return _legend.get_global_rect() if is_instance_valid(_legend) and _legend.is_visible_in_tree() else Rect2()
 
 func _hunter_matters(N: Dictionary) -> bool:
 	if N.is_empty() or N["dead"]: return false
@@ -2202,8 +2260,8 @@ func _briefing_column() -> Control:
 	# open map between the fleet and the routes
 	var open = Control.new(); open.name = "OpenMap"; open.size_flags_vertical = Control.SIZE_EXPAND_FILL; open.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	open.custom_minimum_size.y = px(12); v.add_child(open)
-	if _hunter_matters(N):
-		v.add_child(_hunter_block(N, cw)[0]); v.add_child(gap(10))
+	_hunter_strip = _hunter_block(N, cw)[0] if _hunter_matters(N) else null
+	if _hunter_strip != null: v.add_child(_hunter_strip); v.add_child(gap(10))
 	# the route list, anchored lower left
 	var rh = row0(8); rh.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var next_l = _plain("NEXT JUMP", "Campaign map", "label", Frames.ASH, GS.sheet_medium(), "label")
@@ -3375,7 +3433,7 @@ func _fallen_loss_line(entry: Dictionary) -> String:
 
 
 const HELP := [
-	["", "Embers of the Hollow Sun is a hex fleet-tactics roguelite. Lead your ships across three contested sectors toward the Hollow Sun, fighting a sector flagship at the end of each map. Any hull or captain lost in battle stays lost for the rest of the run."],
+	["", "Embers of the Hollow Sun is a hex fleet-tactics roguelite. Lead your ships across three contested sectors toward the Hollow Sun, fighting a sector flagship at the end of each map. A lost hull is gone for the run. Its captain may escape and take your next ship."],
 	["", "Between runs, check Progression on the title screen: spend renown to unlock hull variants and permanent legacy upgrades, level up admirals to open branch skills and Command evolutions, and raise sync with Lattice cores so they offer rarer protocols (and eventually a starting gift). Finishing your first run unlocks Threat modifiers for extra difficulty and renown."],
 	["Your turn", "Each ship moves, turns, and then fires its ready weapons once per round. Only Glasswright ships can move after firing. Forward hexes cost 1 movement, while turning 60° costs 1 movement and uses a turn charge (capital ships only turn once per round, so plan headings early). Press {turn_left} or {turn_right} to turn the ghost in place. The turn happens when you commit."],
 	["", "Attitude thrusters keep your formation flexible: ships can sideslip diagonally or reverse one hex without rotating (2 movement each, or a slow hull's entire move). Ships can also pass above or below asteroids, wrecks, and enemy hulls for +1 movement, though they cannot end their move on an occupied hex. Each faction bends one thruster rule (check the flight readout)."],
@@ -3386,8 +3444,12 @@ const HELP := [
 	["Shields and flanking", "All four quadrants share one shield pool. Coverage is fixed by direction. The bow blocks the most damage and the stern the least. When the pool empties, shields drop on all sides. Shields recharge at the start of your turn. Aft hits halve armor and boost crit odds. Lances and bombers pierce shields, ion cannons strip pools fast, and null cannons cut through both shields and armor."],
 	["Different fights", "Every battle stop shows its objective on the star map. Engagement and Ambush end when one fleet breaks. Hold the station defends an ally through round 6. Hunt destroys a fleeing flagship before round 6 ends. Intercept stops escaping transports. Breakthrough gets half your fleet onto the far jump edge. Relay holds the central beacon unopposed for 3 rounds. Decapitation breaks the enemy fleet by killing its flagship."],
 	["", "Some battles shift mid-fight with jump-in reinforcements or a solar flare that knocks shields offline for a round. You always receive one full round of warning."],
+	["Losing and the Hunter", "Losing the station, the relay or a Breakthrough forces a retreat. Your fleet lives. The run ends only when your last ship falls."],
+	["", "A retreat costs each ship 10% hull, moves the Hunter clock and puts you back one stop. You cannot retreat from a sector flagship."],
+	["", "One Hunter can meet you once in each sector. Wins and retreats fill their clock, and a full clock can bring that meeting forward."],
+	["", "To abandon a run, choose Save and Quit, then New Run on the title screen. You keep the Renown and mastery the run earned."],
 	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Point defense stays active while braced. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command. Holding it until round 3 raises it to full power, and losing a ship adds one tier."],
-	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Linked protocols, and every run opens by choosing a flagship Refit."],
+	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Linked protocols, and every run opens by choosing a flagship Loadout."],
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
 	["Keys", "Click a blue hex to plan a move, {turn_left}/{turn_right} to turn, or an enemy to aim. Click the planned hex again to move. With the card open, click the aimed enemy again or choose Fire. Esc cancels the plan and closes the card. Click empty space to hide the card while keeping your aim. Click the aimed enemy to reopen its card, then click again to fire. {confirm} plays the whole plan even with the card closed."],
 	["", "With nothing planned, {end_ship} ends the ship (the whole turn in Classic). {next_ship} picks the next ship, {weapons} arm one gun, {brace} braces and {firing_arcs} shows firing arcs. {command} opens Command, {ability} uses an ability, {ram} arms a ram. {undo} undoes the last step or, with no plan, the last move before firing."],
@@ -4020,8 +4082,8 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(foot([abtn("Back to map", "closeModal", "", false, false, acts),
 				abtn("Quit without saving", "quitWithoutSaving", "", false, false, acts), fin("Retry save", "retrySave", "", acts)]))
 		"abandon":
-			h2.call("Abandon the current run?"); p.call("Starting over ends your saved run.", BONE2)
-			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Abandon and start over", "abandonRun", "", acts)]))
+			h2.call("Abandon the current run?"); p.call("This ends the run. You keep the Renown and mastery it earned.", BONE2)
+			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Abandon Run", "abandonRun", "", acts)]))
 		"brokenRun":
 			h2.call("This run cannot continue"); p.call("The saved run could not be loaded. You can discard it and start again. Any recoverable profile progress stays.", BONE2)
 			v.add_child(foot([abtn("Keep the save", "closeModal", "", false, false, acts), fin("Discard the broken run", "discardBrokenRun", "", acts)]))

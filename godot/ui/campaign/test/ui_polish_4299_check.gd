@@ -1238,7 +1238,7 @@ func _check_map_page(at: String) -> void:
 	check(legend != null and legend.is_visible_in_tree() and window.encloses(legend.get_global_rect()), at + ": the stop legend is in the window")
 	if legend != null:
 		var words := _shown(legend).map(func(l): return l.text)
-		check(words.size() == GS.STOP_WORDS.size() + 1 and GS.STOP_WORDS.values().all(func(w): return w in words) and "Hunter" in words, "%s: it names every kind of stop and the Hunter (%s)" % [at, str(words)])
+		check(words.size() == GS.STOP_WORDS.size() + 2 and GS.STOP_WORDS.values().all(func(w): return w in words) and "Hunter" in words and "Maybe" in words, "%s: it names every kind of stop and both Hunter marks (%s)" % [at, str(words)])
 	var links := _named(page, "MapLinks")
 	var buttons := _shown(links, "Button") if links != null else []
 	check(buttons.size() >= 2 and buttons.all(func(b): return window.encloses(b.get_global_rect()) and b.has_theme_stylebox_override("normal") and not b.get_theme_stylebox("normal") is StyleBoxEmpty),
