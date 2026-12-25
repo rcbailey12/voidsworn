@@ -40,6 +40,7 @@ const UPLOAD_GATE := preload("res://fx/fx_upload_gate.gd")   # issue 4313: a fra
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cut keys hash the faction stem
 const STAGE_IN := preload("res://render/stage_in.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
+const DEATH_AUDIO := preload("res://audio/death_audio.gd")
 
 const HULL_LAYER := 1
 const DEBRIS_LAYER := 2
@@ -5510,6 +5511,16 @@ static func _small_hit(fx, s) -> Dictionary:
 	return s.hull.surface_sample(-1, 2.0, "death")
 
 
+# Issue 4540: the deep blast and a capital core's mix dip on a station's first site, a lighter blast on each of the rest.
+# They wait on the effect clock with the pictures, so a pause holds them and a teardown drops them.
+static func _station_boom(fx, p: Vector3, faction: String, first: bool) -> void:
+	var sx = fx.sound()
+	if sx == null: return
+	sx.play("boom_l" if first else "boom_m", {"pos": p, "death": true, "variant": faction})
+	if first and not fx.reduce_flashing and sx.has_method("mix_duck"):
+		sx.mix_duck(DEATH_AUDIO.CORE_DUCK_DB, DEATH_AUDIO.CORE_DUCK_S)
+
+
 # A defense station is terrain, not a rules unit. Its terminal beat uses
 # authored contact triangles on the actual board prop and the same FX layers.
 static func station_fall(fx, station: Node3D, faction: String) -> void:
@@ -5539,6 +5550,7 @@ static func station_fall(fx, station: Node3D, faction: String) -> void:
 		var n: Vector3 = site.n
 		var at: float = fx.now + 0.22 * j
 		var beat := 1.0 if j == 0 else 0.36
+		fx.later(at, _station_boom.bind(fx, p, faction, j == 0))
 		var soft: bool = fx.reduce_flashing or not fx.flash_ok(at, p, 6.0 * beat, core.death_pixels("capital") * beat, 0.20, j == 0)
 		core.death_body(fx, null, p, n, at, "capital", soft, null, beat, 0.46, faction, true)
 		DAMAGE_PLUME.puff(fx, faction, p, n, at + 0.12, 8.0 * beat, 1.6, amount, n * 1.4)
@@ -7893,7 +7905,9 @@ static func _hulk(fx, s) -> void:
 			copy.set_meta(&"wreck_skin", true)
 			copy.name = child.name
 			copy.mesh = child.mesh
-			copy.material_override = child.material_override
+			# Issue 4540: its own cold copies, so the wounds go dark with the hull (R423, R425) and the live ship's never change
+			copy.material_override = child.material_override.duplicate() if child.material_override != null else null
+			_wreck_power_off(copy.material_override)
 			copy.cast_shadow = child.cast_shadow
 			node.add_child(copy)
 			copy.global_transform = child.global_transform
@@ -8010,8 +8024,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		_spawn_ship_debris(fx, s, break_origin, inherited, 2 + w * 2, h.L * 0.025, STORY_DEBRIS_DAMP, false, xf)
 	else:
 		_spawn_ship_debris(fx, s, break_origin, inherited, 4 + w * 3, h.L * 0.025, 0.0, false, xf)
-	fx.punch(T, 0.018 if s.death_big else 0.006, center)
-	fx.shake(T, 0.45 if s.death_big else 0.18, center)
+	if not s.death_big:   # issue 4540: a big hull's kick lands with its core flash (fx.gd resolve_death_core)
+		fx.punch(T, 0.006, center)
+		fx.shake(T, 0.18, center)
 	# the pieces: real parts of the hull, as rigid bodies that drift and burn
 	var wreck = {"id": s.id, "t0": T, "nodes": [], "mats": [], "lights": [], "fires": [], "speed": 1.0, "organic": organic, "heat_births": {}, "heat_life": {}, "cut_events": [], "settled": false}
 	_set_fate(fx, s, wreck)
