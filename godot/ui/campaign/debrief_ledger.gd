@@ -1337,6 +1337,6 @@ func handle_key(e: InputEventKey) -> bool:
 	if KEYS.has(e.keycode): open_detail(KEYS[e.keycode]); return true
 	if KeyBindings.is_menu_confirm(e.keycode):
 		var owner := get_viewport().gui_get_focus_owner()
-		if e.keycode == KEY_SPACE and owner != primary and RewardPick.enter_is_spoken_for(get_viewport()): return false   # Space presses the highlighted button
+		if owner != primary and RewardPick.enter_is_spoken_for(get_viewport()): return false   # Enter and Space press the highlighted button (9.3a)
 		advance(); return true
 	return false

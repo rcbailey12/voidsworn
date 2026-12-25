@@ -6,7 +6,9 @@ extends SceneTree
 ##   3. The victory card shows the hull the free field patch really restored, one figure with the stop's own repair, and
 ##      nothing on RUN, in the save or on a victory resumed from a save.
 ##   4. The Chorus action names the graft it eats and asks first. Nothing is spent until the answer.
-##   5. All of it fits three windows at three UI scales, and the fit test catches a clipped and an off-screen control.
+##   5. Enter, the number pad's Enter and Space each press the highlighted answer or Spend Renown, by real key events, never
+##      the page's own Done or go button (RULEBOOK 9.3a).
+##   6. All of it fits four windows at three UI scales, and the fit test catches a clipped and an off-screen control.
 ## Run: godot --headless --path godot --script res://ui/test/onboarding_ux2a_burn5_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -20,7 +22,9 @@ const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES := [1.0, 1.15, 1.3]
-const NARROW := Vector2i(1100, 760)   # under 1200 wide: the debrief's compact page
+const NARROW := Vector2i(1024, 768)   # under 1200 wide: the debrief's compact page
+
+const CONFIRMS := [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]
 
 var C: Campaign
 var ui: CampaignUI
@@ -58,6 +62,18 @@ func _key(code: Key) -> void:
 	ui._unhandled_input(e)
 
 
+# A real key through the viewport: down, then up, so the highlighted button and the page both get their turn.
+func _tap(code: Key) -> void:
+	for down: bool in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.pressed = down
+		root.push_input(e)
+		await process_frame
+	await _frames()
+
+
 func _run() -> void:
 	root.size = SIZES[1]
 	root.content_scale_size = Vector2i.ZERO
@@ -76,6 +92,7 @@ func _run() -> void:
 	await _spend_renown()
 	await _field_patch()
 	await _graft()
+	await _confirm_keys()
 	await _grid()
 	UiScale.set_player(1.0)
 	ui.queue_free()
@@ -317,7 +334,49 @@ func _graft() -> void:
 	check(_with_meta(page, "faction_action").disabled, "an empty hold offers nothing to press")
 
 
-# ---------------------------------------------------------------- 5: the nine window and scale pairs
+# ---------------------------------------------------------------- 5: the highlighted button takes its own key
+
+func _confirm_keys() -> void:
+	await _resize(SIZES[1], 1.0)
+	var grafts: Array = C.MODULES.keys().slice(0, 2)
+	for code: Key in CONFIRMS:
+		var tag := OS.get_keycode_string(code)
+		var page := await _hold_page(grafts)
+		await _ask(page)
+		check(_with_meta(page, "keep_graft").has_focus(), tag + ": the question opens on Keep It")
+		await _tap(code)
+		check(C.page["kind"] == "fleet" and C.RUN["inventory"] == grafts and is_instance_valid(page) and _with_meta(page, "faction_action") != null,
+			tag + " on Keep It goes back to the action with nothing spent (%s)" % C.page["kind"])
+		page = await _hold_page(grafts)
+		await _ask(page)
+		await _tap(KEY_TAB)
+		check(_with_meta(page, "spend_graft").has_focus(), tag + ": Tab moves to the graft's button")
+		await _tap(code)
+		check(C.RUN["inventory"] == [grafts[1]] and C.RUN["fleet"].all(func(s: Dictionary) -> bool: return float(s["hp"]) > 1.0),
+			tag + " on Consume eats the named graft and regrows the fleet (hold %s)" % [C.RUN["inventory"]])
+		page = await _hold_page(grafts)
+		page.mode("")
+		await _frames()
+		root.gui_release_focus()
+		await _tap(code)
+		check(C.page["kind"] == "map", tag + " with nothing highlighted is still Done (%s)" % C.page["kind"])
+		# The question can outlive its graft: a redraw drops it.
+		page = await _hold_page(grafts)
+		await _ask(page)
+		C.RUN["inventory"] = [grafts[1]]
+		page.refresh()
+		check(not page.state.has("spend_graft") and _with_meta(page, "faction_action") != null, "a redraw with another graft first drops the question")
+		var debrief := await _end("sunward", "loss", 500.0)
+		debrief.spend.grab_focus()
+		await _tap(code)
+		check([C.page["kind"], C.prog_tab, ui._end_return] == ["legacy", "legacy", true], tag + " on Spend Renown opens Progression (%s)" % C.page["kind"])
+		debrief = await _end("sunward", "loss", 500.0)
+		debrief.primary.grab_focus()
+		await _tap(code)
+		check(C.page["kind"] == "admiral" and C.picked_faction == "sunward", tag + " on the go button plays again (%s)" % C.page["kind"])
+
+
+# ---------------------------------------------------------------- 6: the window and scale pairs
 
 # "" when the control is whole: on the screen, as big as its words need, and inside its scroll's width.
 func _fault(n: Control) -> String:
@@ -354,10 +413,8 @@ func _grid() -> void:
 	# The longest graft name is the widest question; the longest faction names make the widest go button.
 	var longest: String = C.MODULES.keys().reduce(func(a: String, b: String) -> String: return a if C.modName(a).length() >= C.modName(b).length() else b)
 	var pairs: Array = []
-	for size: Vector2i in SIZES:
+	for size: Vector2i in SIZES + [NARROW]:
 		for scale: float in SCALES: pairs.append([size, scale])
-	pairs.append([NARROW, 1.0])
-	pairs.append([NARROW, 1.3])
 	for pair: Array in pairs:
 		var tag := "%dx%d at %.2f" % [pair[0].x, pair[0].y, pair[1]]
 		await _resize(pair[0], pair[1])

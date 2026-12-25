@@ -494,6 +494,7 @@ func doctrine() -> void:
 	v.add_child(body(str(fa["n"]).to_upper(), 32, GS.TEXT, GS.sheet_name())); v.add_child(body(fa["d"]))
 	var asked := str(state.get("spend_graft", ""))
 	if asked != "" and asked == _graft_spent(): _confirm_graft(v, asked); return
+	state.erase("spend_graft")   # the hold changed under the question
 	v.add_child(body(fa["cost"], 18, GS.TEXT))
 	if fa["armed"]: v.add_child(body("Armed for the next battle."))
 	var b = Button.new(); b.text = "Used This Sector" if fa["used"] else "Use Doctrine"
@@ -536,6 +537,6 @@ func handle_key(e: InputEventKey) -> bool:
 		else: done()
 		return true
 	if KeyBindings.is_menu_confirm(e.keycode):
-		if e.keycode == KEY_SPACE and RewardPick.enter_is_spoken_for(get_viewport()): return false   # Space presses the highlighted button
+		if RewardPick.enter_is_spoken_for(get_viewport()): return false   # Enter and Space press the highlighted button (9.3a)
 		done(); return true
 	return false
