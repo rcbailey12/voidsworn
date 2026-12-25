@@ -61,6 +61,22 @@ const PATHS := {
 	"fleet_slot": '<path d="M4 13h13l5 4-5 4H4zM26 4v8m-4-4h8"/>',
 	"reflect": '<path d="M22 3v26M3 8l15 8M18 16 5 25m0-6v6h6"/>',
 	"cloak": '<path d="M5 16l8-7h10l5 7-5 7H13z" stroke-dasharray="4 3" stroke-linecap="butt"/><path d="M5 27 27 5"/>',   # square caps close the heavy gaps
+	# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the Vault and Sector Briefing marks (optically centred inside 4..28, same
+	# 2.0 stroke and miter corners as the KEEL battle marks, square caps). Each reads at 18 px on the E3 stat pill, drawn
+	# with the heavy stroke by keel_icons.glyph(id, true) so the shape holds without thinning to a ghost at pill scale.
+	"no_fire": '<path d="M4 16 10 10 16 16 10 22Z"/><path d="M22 16 28 10 28 22Z"/><path d="M4 4 28 28"/>',
+	"no_move": '<path d="M10 7h12v6l3 3-3 3v6H10v-6l-3-3 3-3zM16 11v10"/><path d="M4 4 28 28"/>',
+	"hunter_clock": '<circle cx="16" cy="16" r="11"/><path d="M16 7v9h7M16 3v2M16 27v2M3 16h2M27 16h2"/>',
+	"shop_price": '<path d="M6 11h20l-2 14H8zM10 11V8a6 6 0 0 1 12 0v3"/><path d="M13 17h6m-6 4h6" stroke-width="1.8"/>',
+	"salvage_pay": '<path d="M6 9h20l-3 16H9zM10 9V7h12v2"/><path d="M14 15l4 4m0-4-4 4"/>',
+	"gate_skull": '<path d="M9 7h14v12l-7 6-7-6z"/><circle cx="13" cy="15" r="1.8" fill="white" stroke="none"/><circle cx="19" cy="15" r="1.8" fill="white" stroke="none"/><path d="M14 20h4"/>',
+	"transit_repair": '<path d="M3 16h26m-5-5 5 5-5 5"/><path d="M8 7v4m4-2H4M24 25v-4m-4 2h8" stroke-width="1.8"/>',
+	"credit_cost": '<circle cx="16" cy="16" r="10"/><path d="M20 12a5 5 0 0 0-8 4 5 5 0 0 0 8 4"/><path d="M14 10v12"/>',
+	"bio_cost": '<path d="M16 4c6 4 9 9 9 14a9 9 0 0 1-18 0c0-5 3-10 9-14z"/><path d="M12 15c3 1 5 4 4 7m8-7c-3 1-5 4-4 7" stroke-width="1.8"/>',
+	"fleet_pill": '<path d="M4 20h24l-3-10H7zM10 10V6h12v4"/><circle cx="11" cy="24" r="2" fill="white" stroke="none"/><circle cx="21" cy="24" r="2" fill="white" stroke="none"/>',
+	"renown": '<path d="M16 3l3.5 9H29l-7.5 6 3 10L16 22l-8.5 6 3-10L3 12h9.5z"/>',
+	"xp_award": '<path d="M8 6h16v4l-6 8v6h4v2H10v-2h4v-6L8 10z"/>',
+	"cp_slot": '<rect x="6" y="6" width="20" height="20" rx="1"/><path d="M11 11h10v10H11z" fill="white" stroke="none"/>',
 }
 # Names that draw another row, some of them mirrored
 const ALIASES := {"turn_left": "turn", "turn_right": "turn", "back": "next", "expand": "collapse"}

@@ -32,3 +32,7 @@ across all six factions in docs/playbooks/ships.md section 11 (joins, the light 
 
 13. "all at one loudness sounds odd... sound should go based on the type of effect and detail." (R493)
 15. "We don't need to over explain EVERYTHING in this one UI." (R177)
+16. "right side just has so much text, no icons or visual clarity. just a mess for human eyes" (playtest 9, Dec 24 2026)
+17. "just short clipped snetences over and over read as AI slop" (playtest 8, Dec 23 2026)
+18. "Every word and explanation should be fighting for their life and prove that they're needed" (R593, Dec 22 2026)
+19. "ui is close, I like the direction but let's make sure the icons and visuals are high quality and aligned with the rest of the UI, fonts are consistent, etc." (UI-BIBLE-LOCK-1, Dec 25 2026, issue 4581)

@@ -66,6 +66,11 @@ const SHIELD_GLACIER := Color("#92b8e8")
 const ALERT_HUNTER := Color("#ff6050")
 const BAR_TRACK := Color("#1a1e24")
 
+# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the money tone for credits, biomass, Renown and battle pay. A warm brass gold
+# at hue 48 so it reads apart from ember (hue 24) at a glance and never signals "the next action". Reads >= 7 : 1 on the
+# E3 stat pill's recessed face (#141920) and the trough background alike (RULEBOOK 9.4).
+const MONEY := Color("#e8cf6a")
+
 # High-contrast inks (all >= 4.5:1 WCAG contrast on dark obsidian and trough surfaces)
 const TEXT_PRIMARY := Color("#f4f0ea")
 const TEXT_BRIGHT := Color("#ffffff")

@@ -1,0 +1,19 @@
+{
+  "_comment": "Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A, Refs 4366): ratcheting ceilings for ui_voice_lint.js. Measured on main at f2c98b1899 with node tools/ci/ui_voice_lint.js --calibrate. CEILINGS MAY ONLY GO DOWN. When Wave 1 PR B and PR C drive the Vault, Reward Cards and Sector Briefing buckets to clean copy, drop each ceiling to the new count in the SAME pull request. V01 em dash is a zero-rule, not listed here.",
+  "ceilings": {
+    "V02_semicolon": 26,
+    "V03_contrast": 11,
+    "V04_robot_cond": 2,
+    "V05_field_dots": 11,
+    "V06_exclaim": 85,
+    "V07_hype": 11,
+    "V08_every_three": 1,
+    "V09_unicode_minus": 19,
+    "V10_retired": 4,
+    "V11_noncanon": 35,
+    "V11_bear": 0,
+    "V11_decimal": 2,
+    "V12_ship_pronoun": 11,
+    "V13_curly": 36
+  }
+}

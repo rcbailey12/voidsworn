@@ -126,6 +126,8 @@ const ART_SPECS := {
 	# issue 3891 run 2: the level gauge's steel-rimmed cell and its VERD progress fill
 	"t3_gauge_slot": {"size": Vector2(32, 14), "margins": [5.0, 5.0, 5.0, 5.0], "pad": [0.0, 0.0, 0.0, 0.0]},
 	"t3_gauge_fill": {"size": Vector2(32, 14), "margins": [5.0, 5.0, 5.0, 5.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the E3 stat pill, 9-patched so any width wears the same corner cut and rim
+	"t3_pill": {"size": Vector2(64, 32), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [10.0, 4.0, 10.0, 4.0]},
 }
 # Thin marks with no solid face (issue 3892), served only as icons through art_texture(): the slider's engraved tick and
 # the value box's step chevron (baked white; tint by meaning).
@@ -153,6 +155,13 @@ const MEANING := {
 	&"face": UiF2.OBSIDIAN_BG,
 	&"track": UiF2.BAR_TRACK,
 	&"progress": GS.VERD,           # progress toward an unlock (mastery levels): not an action, so never ember
+	# Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the six E3 pill tones. Each reads over the pill's dark steel face
+	# (#141920) at >= 5.0 : 1 WCAG contrast and never sits on the ember accent reserved for the next action.
+	&"good": GS.VERD,               # a gain, an opening in the enemy (emerald, kin to the progress colour)
+	&"bad": UiF2.HULL_LOW,          # a cost to the player, an enemy strength (crimson, kin to danger)
+	&"warn": Color("#e6a944"),      # a warning that is not the Hunter (amber, not ember)
+	&"money": Color("#e8cf6a"),     # credits, biomass, Renown, pay (warm brass gold, distinct from ember)
+	&"neutral": UiF2.TEXT_SECONDARY,    # a plain fact for both sides, a quiet readout
 }
 
 static func colour(meaning: StringName) -> Color:
@@ -1241,6 +1250,151 @@ static func recess(panel: PanelContainer, k := 1.0) -> PanelContainer:
 	panel.add_theme_stylebox_override("panel", art_box("t3_recess", k))
 	panel.set_meta("t3_style", &"recess")
 	return panel
+
+
+# ---------------------------------------------------------------- Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): E3 stat pill
+# The Tier 3 elevation E3 stat pill, Ryan-locked under UI-BIBLE-LOCK-1 (picks 1A 2A 3A 4A 5A). A flat tinted readout of a
+# fact the player decides on: a figure in a tabular mono face, then a short caption in the kit's UI face. It serves the
+# Vault, the reward card, the sector briefing and the fleet pill in one grammar, so a Legendary salvage and an enemy strike
+# chance both read the same way.
+#
+# Rules (never broken):
+#   - A pill is a readout, never a button. No bevel, no hover change, no press.
+#   - A pill holds one figure and a short label; never another pill, never a frame, never prose.
+#   - Fonts route through the unified GS loader: GS.num() for the figure, GS.sheet_body() for the caption.
+#   - The whole pill wears the t3_pill 9-patch art tinted by self_modulate so the rim and face both ride the tone.
+#   - set_meta("t3_e3_pill", true) marks it for invariant tests (ui_redesign_4269 and others).
+#   - Six tones live in MEANING: good, bad, warn, money, shield, neutral. Each reads >= 5.0 : 1 on #141920.
+#
+# stat_pill (vault, reward card): a stacked figure and caption, optionally with an icon on the left.
+# icon_chip (sector briefing economy row, fleet pill): icon, figure and label in one line, every pill the same height.
+const PILL_HEIGHT := 32.0
+const PILL_ICON_SIZE := 18.0            # small enough to call for the heavy KEEL stroke at k 1
+const PILL_FIGURE_SIZE := 20.0          # the figure the eye lands on, tabular mono
+const PILL_CAPTION_SIZE := 17.0         # the floor: no caption reads under it (RULEBOOK 9.4)
+const PILL_INTERNAL_GAP := 6.0
+const PILL_TONES := [&"good", &"bad", &"warn", &"money", &"shield", &"neutral"]
+
+
+# A tint that holds the pill's rim and face together through self_modulate. The art bakes a dark steel face so a
+# multiplicative tint softens it toward the tone without washing out the >=5:1 figure contrast.
+static func _pill_modulate(tone: StringName) -> Color:
+	# The tone's colour at a reserved saturation, so the rim reads coloured but the face stays deep enough for the figure.
+	var c: Color = colour(tone)
+	return Color(0.65 + c.r * 0.35, 0.65 + c.g * 0.35, 0.65 + c.b * 0.35, 1.0)
+
+
+# One optically centred icon at pill_icon_size * k (TextureRect, STRETCH_KEEP_ASPECT_CENTERED), tinted by the tone, from
+# keel_icons.glyph with the heavy stroke a small icon needs. Returns null when the icon id has no glyph (so a pill with no
+# icon id still renders cleanly without a blank square).
+static func _pill_icon(icon_id: String, tone: StringName, k: float) -> TextureRect:
+	if icon_id == "":
+		return null
+	var Keel = load("res://ui/battle/icons/keel_icons.gd")
+	if not Keel.has_glyph(icon_id):
+		return null
+	var ir := TextureRect.new()
+	ir.name = "PillIcon"
+	ir.texture = Keel.glyph(icon_id, true)   # heavy stroke: the pill's icon is small, so the mark must hold
+	ir.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ir.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ir.custom_minimum_size = Vector2(px(PILL_ICON_SIZE, k), px(PILL_ICON_SIZE, k))
+	ir.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ir.self_modulate = colour(tone)
+	ir.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return ir
+
+
+# A figure label on the kit's tabular mono (GS.num), in the tone colour, strictly on one line. The kit's unified font
+# loader is the single source for the face, so ui_font_lint passes with zero stray overrides.
+static func _pill_figure(value_text: String, tone: StringName, size_px: float, k: float) -> Label:
+	var l := Label.new()
+	l.name = "PillFigure"
+	l.text = value_text
+	l.add_theme_font_override("font", GS.num())
+	l.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))
+	l.add_theme_color_override("font_color", colour(tone))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.clip_text = false
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return l
+
+
+# The caption or secondary label in the kit's UI face (GS.sheet_body), 17 px floor, text colour.
+static func _pill_caption(caption: String, k: float) -> Label:
+	var l := Label.new()
+	l.name = "PillCaption"
+	l.text = caption
+	l.add_theme_font_override("font", GS.sheet_body())
+	l.add_theme_font_size_override("font_size", px(PILL_CAPTION_SIZE, k))
+	l.add_theme_color_override("font_color", colour(&"text"))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.clip_text = false
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return l
+
+
+# The pill shell: the authored t3_pill 9-patch wearing the tone through self_modulate, tagged with t3_e3_pill meta so
+# invariant tests find it. Content is laid out horizontally by the caller.
+static func _pill_shell(tone: StringName, k: float) -> PanelContainer:
+	var tone_name: StringName = tone if PILL_TONES.has(tone) else &"neutral"
+	var p := PanelContainer.new()
+	p.name = "T3Pill"
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_theme_stylebox_override("panel", art_box("t3_pill", k))
+	p.self_modulate = _pill_modulate(tone_name)
+	p.set_meta("t3_e3_pill", true)
+	p.set_meta("t3_pill_tone", tone_name)
+	p.custom_minimum_size.y = px(PILL_HEIGHT, k)
+	return p
+
+
+# A flat E3 stat pill: optional icon, tabular mono figure, optional caption in the kit's UI face. For reward cards and
+# the vault. Every element wears the unified font loader (GS.num for the figure, GS.sheet_body for the caption) so the
+# ui_font_lint stays at zero stray overrides; the tone rides through self_modulate on the shell and colour() on the text.
+static func stat_pill(value_text: String, caption: String = "", tone: StringName = &"neutral", icon_id: String = "", k := 1.0) -> PanelContainer:
+	var tone_name: StringName = tone if PILL_TONES.has(tone) else &"neutral"
+	var shell := _pill_shell(tone_name, k)
+	var row := HBoxContainer.new()
+	row.name = "PillRow"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", px(PILL_INTERNAL_GAP, k))
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shell.add_child(row)
+	var icon := _pill_icon(icon_id, tone_name, k)
+	if icon != null:
+		row.add_child(icon)
+	row.add_child(_pill_figure(value_text, tone_name, PILL_FIGURE_SIZE, k))
+	if caption != "":
+		row.add_child(_pill_caption(caption, k))
+	return shell
+
+
+# The compact icon chip used in briefing economy rows and fleet pills: icon, figure, label on one line, every chip the
+# same height. Same shell, same font rules, same meta tag. The label stays short, the figure stays tabular mono.
+static func icon_chip(icon_id: String, value_text: String, label_text: String = "", tone: StringName = &"neutral", k := 1.0) -> PanelContainer:
+	var tone_name: StringName = tone if PILL_TONES.has(tone) else &"neutral"
+	var shell := _pill_shell(tone_name, k)
+	shell.name = "T3IconChip"
+	var row := HBoxContainer.new()
+	row.name = "ChipRow"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", px(PILL_INTERNAL_GAP, k))
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shell.add_child(row)
+	var icon := _pill_icon(icon_id, tone_name, k)
+	if icon != null:
+		row.add_child(icon)
+	row.add_child(_pill_figure(value_text, tone_name, PILL_FIGURE_SIZE, k))
+	if label_text != "":
+		row.add_child(_pill_caption(label_text, k))
+	return shell
 
 
 # Refit slots as compact pips: a filled one is fitted, an outlined one is open. The caller prints "1/2" beside them.

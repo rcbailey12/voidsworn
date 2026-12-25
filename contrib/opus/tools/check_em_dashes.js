@@ -7,8 +7,11 @@ const { execFileSync, spawnSync } = require('child_process');
 const revision = process.argv[2] || 'origin/main...HEAD';
 const maxBuffer = 64 * 1024 * 1024;
 const git = args => execFileSync('git', args, { maxBuffer });
-// Source, config and prose only. Logs and structured data (JSON/JSONL, CSV, TSV) are not copy to lint.
-const text = /\.(?:bat|cfg|cmd|css|gd|gdshader|gdshaderinc|godot|html|import|js|md|mjs|patch|ps1|py|sh|svg|toml|tres|tscn|txt|uid|ya?ml)$/i;
+// Source, config and prose only. Logs (`.log.txt`, `.jsonl`), CSV and TSV are not copy to lint.
+// Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A, Refs 4366): add `.json` because the game's table files (campaign_tables.json,
+// tables.json) hold every player-facing line in JSON, and the voice gate must catch em / en dashes there too. `.jsonl`
+// stays out: log event streams are not copy.
+const text = /\.(?:bat|cfg|cmd|css|gd|gdshader|gdshaderinc|godot|html|import|js|json|md|mjs|patch|ps1|py|sh|svg|toml|tres|tscn|txt|uid|ya?ml)$/i;
 const mark = String.fromCodePoint(0x2014);
 
 function decode(bytes) {

@@ -136,3 +136,34 @@ round 1 (Neon player audit, Nov 21). Set: Ryan (R378, issue 1451).
 9.19 **New boss and build-variety content is options first** (9.10): bosses are one difficult single-phase fight with no
 second phase, and only the boss's death wins a boss fight (R440, issue 1885); capstone perks, relics, admiral command twists and own Glasswright and Chorus abilities
 come as a design pack first (issue 1453). Set: Ryan (R377, R379, R440).
+
+9.20 **Picture, line, hover; one E3 stat pill grammar for every decision.** Every choice, stat and condition reads in three
+steps, in this order: the icon and the framed figure first, a line of six words or fewer second (only what the figure
+cannot say), and the full rule on hover third. A deciding figure sits in `Kit.stat_pill(value, caption, tone, icon_id, k)`
+or `Kit.icon_chip(icon_id, value, label, tone, k)`, both baked on the authored `t3_pill` 9-patch (recessed `#141920`
+face, 1 px steel rim, 60-degree hex chamfer), tagged `set_meta("t3_e3_pill", true)` so invariant tests find them.
+Six tones live in `Kit.MEANING`: `good`, `bad`, `warn`, `money`, `shield`, `neutral`. Each reads 5.0 : 1 WCAG or better
+on the pill face; `money` is the warm brass gold `UiF2.MONEY` (`#e8cf6a`) for credits, biomass, Renown and pay. Ember
+stays the next action (9.1) and is never a pill. A pill never holds a pill, a card never holds a card, and a pill never
+looks like a button (no bevel, no hover). KEEL icons sit on one 32 x 32 grid with a 4 px safe margin, a 2.0 px stroke,
+`stroke-linejoin="miter"` and `stroke-linecap="square"`, optically centred; a small icon (18 px or less) wears the heavy
+stroke. Every font inside a pill routes through `GS.num()` for the figure and `GS.sheet_body()` / `GS.sheet_medium()`
+for the caption; stray overrides fail `tools/ci/ui_font_lint.js`. Why: Ryan Dec 25 2026 circled bare figures and prose
+rows on the Vault and Sector Briefing. "right side just has so much text, no icons or visual clarity." Set: Ryan
+(`UI-BIBLE-LOCK-1`, picks 1A 2A 3A 4A 5A, issue 4581, Refs 4366). Check: `godot/ui/theme/test/t3_kit_check.gd`,
+`godot/ui/test/t3_pill_and_icon_craft_check.gd`.
+
+9.21 **One Voidsworn voice; the voice lint gate catches AI slop.** Write a label (1 to 4 words, no full stop) or a whole
+sentence (subject and verb, full stop). Start with what acts. Use the verb the player sees (hit, break, refill, repair,
+launch, burn, block, dodge). Figures are figures (write `3`, never "three", and never "some" or "a further"). Hovers
+are whole sentences in this order: what sets it off, what happens, limits. Mood lives in names, art, sound and character
+lines, never in a rule. Use the canonical term every time: `Wing` not squadron, `Aim` not accuracy, `Armor` not armour,
+`In arc` not "4 bear", `+40%` not raw decimal. The ship is `it`, never she or her. `tools/ci/ui_voice_lint.js` runs on
+every push and catches em / en dashes, semicolons, contrast frames ("X, not Y"), robot conditionals ("When X, the rest Y"),
+fields joined by middle dot or bar, exclamation marks in system text, hype and essay words, three-item "every" lists,
+Unicode minus, retired and sea words, curly quotes, and the non-canonical terms above. Ceilings live in
+`tools/ci/ui_voice_lint_baseline.json` and may only go down. `contrib/opus/tools/check_em_dashes.js` also scans the game
+tables (`godot/campaign/data/campaign_tables.json`, `godot/rules/data/tables.json`) since Wave 1 PR A. Why: Ryan Dec 23
+2026: "just short clipped snetences over and over read as AI slop" (playtest 8); Dec 22 R593: "Every word and explanation
+should be fighting for their life and prove that they're needed." Set: Ryan (`UI-BIBLE-LOCK-1`, picks 1A 2A 3A 4A 5A,
+issue 4581, Refs 4366).

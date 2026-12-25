@@ -38,6 +38,95 @@ update their decision, or is it just there for the sake of being there?" Name th
 - **One modal at a time.** Opening a drawer from a modal hides the parent, and closing it brings the parent back, through a
   rebuild or resize too (as `KeyBindingsDrawer` stands in for Settings on both the Pause menu and Title).
 
+## Picture, line, hover (UI-BIBLE-LOCK-1)
+
+Ryan locked the Wave 1 answer on Dec 25 2026 (picks 1A 2A 3A 4A 5A, issue 4581, Refs 4366). Every choice, stat and
+condition reads in three steps, in this order:
+
+1. **The icon and the framed figure first.** What it is and how much, in under a second. Use `Kit.stat_pill(value, caption,
+   tone, icon_id, k)` on the Vault, reward cards and the fleet strip, or `Kit.icon_chip(icon_id, value, label, tone, k)`
+   on the Sector Briefing economy row and compact fleet pills. The shell is one authored 9-patch (`t3_pill`), tagged with
+   `set_meta("t3_e3_pill", true)` so invariant tests find it.
+2. **A short line second.** Six words or fewer, only what the figure cannot say (who, when, or what sets it off). If
+   nothing is missing, there is no line.
+3. **The full rule on hover third.** Exact, complete, with every limit.
+
+**The cover test.** Cover the figure with your thumb. The line must still be a true, whole thought, or a plain label.
+Then cover the line. If the figure still says everything, delete the line.
+
+### Elevation tiers (E0..E4)
+
+A frame marks a control. A tint marks a fact. Words need neither.
+
+| Tier | What | Look | Holds |
+| --- | --- | --- | --- |
+| E0 | **Words** (names, labels, sentences) | Bare type | Nothing drawn round them |
+| E1 | **Dialog frame** | One Tier 3 identity frame | A whole decision screen |
+| E2 | **Control** (card you pick, button) | Kit command art with hover, press, focus, off | Icon, name, line, pills, key |
+| E3 | **Stat pill** (a fact you compare) | `t3_pill` 9-patch, tinted by tone, 1 px rim, no bevel, no hover | One figure and its unit |
+| E4 | **Readout trough** (a scoreboard, a group of pills) | `Kit.recess` or a bare container | Many pills, read as a set |
+
+- A pill never holds a pill, a card never holds a card, and a pill never sits in a well of its own.
+- A pill never looks like a button: no bevel, no hover change, no press. The card or row under it does.
+- At most three pills in a row and two on a card. A fourth fact goes to the hover.
+- Six tones live in `Kit.MEANING`: `good`, `bad`, `warn`, `money`, `shield`, `neutral`. Each reads at 5.0 : 1 WCAG or
+  better on the pill's baked face (`#141920`). `money` is the warm brass gold `UiF2.MONEY` (`#e8cf6a`) for credits,
+  biomass, Renown and pay. Ember stays reserved for the next action (RULEBOOK 9.1); it is never a pill.
+
+### The 10-question human check (before a UI PR lands)
+
+A reviewer who did not build the screen answers these from a 2560x1440 picture at scale 1.00, before reading the code.
+Any "no" sends it back.
+
+1. Look for two seconds, then look away. Can you say what the screen asks you to choose?
+2. Can you rank the choices from the pills alone?
+3. Does every figure look finished, with an edge, a unit and clear space around it?
+4. Is the key clearly separate from the figure?
+5. Cover each figure. Does each line still make sense?
+6. Read every line aloud. Would a person say it?
+7. Is anything said twice?
+8. In greyscale, can you still tell good from bad?
+9. Is orange only on the next action, and red only on the Hunter?
+10. Could this state happen in play?
+
+## Unified fonts and icons (locked under UI-BIBLE-LOCK-1)
+
+- **One font loader is the only one.** Figures route through `GS.num()` (tabular mono). Captions, labels and body copy
+  route through `GS.sheet_body()` / `GS.sheet_medium()` / `GS.sheet_name()`. Never add a fresh `FontFile.new(` and never
+  override a theme font on an inner Label. `tools/ci/ui_font_lint.js` caps the number of font overrides in the whole UI
+  tree; the number may only go down.
+- **KEEL icons sit on one 32 x 32 grid.** Every new glyph in `godot/ui/battle/icons/keel_icons.gd` keeps a 4 px safe
+  inner margin (contents in `[4..28]`), a 2.0 px stroke with `stroke-linejoin="miter"` and `stroke-linecap="square"`,
+  and is optically centred. A small icon (18 px or less) wears the heavy stroke (`keel_icons.glyph(id, true)`).
+
+## Voice Style Bible (locked under UI-BIBLE-LOCK-1)
+
+One voice for the whole system: **a calm fleet officer giving a report**. Short, exact, plain. The officer states facts
+and figures, never comforts, never shows off, and never says the same thing twice. Characters talk like people (their
+own lines keep their own voice). The system reports.
+
+**Write a label or a whole sentence; nothing between.** A label is 1 to 4 words with no full stop ("All ships",
+"Round 1 only"). A sentence has a subject and a verb and ends in a full stop ("Wing hits expose targets this round.")
+
+**Use the canonical term every time.** Non-canonical words below fail `tools/ci/ui_voice_lint.js`:
+
+| Thing | Write | Never |
+| --- | --- | --- |
+| Fighter group | `Wing` | squadron, strike craft |
+| Chance to hit | `Aim` for the stat, `to hit` for a final percent | accuracy |
+| Hull plating | `Armor` | armour |
+| Weapon arc | `In arc` | "4 bear", "N bear" |
+| Multiplier | `+40%`, `-25%` | raw decimal (`+0.4`, `-0.25`) |
+| Hunter timer | `Hunter clock` | Nemesis clock, Hunt timer |
+| Ship pronoun | `it` | she, her |
+
+**The `ui_voice_lint.js` gate** runs on every push. It catches em / en dashes, semicolons, contrast frames ("X, not Y"),
+robot conditionals ("When X, the rest Y"), fields joined by `\u00b7` or `|`, exclamation marks in system text, hype and
+essay words, "Every X, every Y, and every Z" lists, Unicode minus, retired and sea words, curly quotes, and the
+non-canonical terms above. The ceilings in `tools/ci/ui_voice_lint_baseline.json` may only go down: when Wave 1 PR B
+and PR C drive the Vault, Reward Cards and Sector Briefing buckets to clean copy, drop each ceiling to the new count
+in the same PR.
+
 ## Say less, show more
 
 - **One fact, one place.** When a picture already carries a state, the words and figures that repeat it go: issue 4030
