@@ -177,8 +177,21 @@ function decodeGdEscapes(raw) {
   return out;
 }
 
+// True when the literal at text[open..close] (its two quote characters) is an operand of `==` or `!=` on the same line,
+// as in `cls == "Squadron"`. Such a literal is an internal id the code compares, never text the player reads (issue 4599).
+// Only the full two-character operators count, so `label.text = "Squadron"` is still scanned.
+function isEqualityOperand(text, open, close) {
+  let before = open - 1;
+  while (text[before] === ' ' || text[before] === '\t') before--;
+  if (text[before] === '=' && (text[before - 1] === '=' || text[before - 1] === '!')) return true;
+  let after = close + 1;
+  while (text[after] === ' ' || text[after] === '\t') after++;
+  return text[after + 1] === '=' && (text[after] === '=' || text[after] === '!');
+}
+
 // Pick the player-text windows from a GDScript source: every string literal, with its line number.
 // Comments, identifiers and numeric literals are left out: comments (#...) and non-string tokens never carry player prose.
+// Single-line literals compared with == or != are left out too: they are internal ids (see isEqualityOperand).
 // Escapes are decoded so "\u2014" in a GD literal is seen as the em dash character (Neon R1).
 function stringsFromGd(text) {
   const out = [];
@@ -209,7 +222,8 @@ function stringsFromGd(text) {
         if (text[j] === '\n') line++;
         s += text[j]; j++;
       }
-      out.push({ text: decodeGdEscapes(s), line: startLine });
+      const compared = line === startLine && isEqualityOperand(text, i, j);
+      if (!compared) out.push({ text: decodeGdEscapes(s), line: startLine });
       i = j + 1;
       continue;
     }
