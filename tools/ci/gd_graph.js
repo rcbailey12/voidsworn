@@ -16,7 +16,6 @@ const { parseArgs } = require('node:util');
 const selectChecks = require('./select_local_checks');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '../..');
-const SKIP_DIRS = new Set(['.godot', 'gen', '.import']);
 const TSCN_EXT_RE = /\[ext_resource\b[^\]]*\bpath="([^"]+)"/g;
 const CLASS_NAME_RE = /^[ \t]*class_name[ \t]+([A-Za-z_][A-Za-z0-9_]*)\b/m;
 // Fast single-pass import regex modeled on tools/ci/select_local_checks.js REF_PATTERN:
@@ -297,34 +296,9 @@ function requireGodotDir(root) {
   return godotDir;
 }
 
-function walkGodotFiles(godotDir, exts) {
-  const out = [];
-  if (!fs.existsSync(godotDir)) return out;
-  const stack = [''];
-  while (stack.length) {
-    const relDir = stack.pop();
-    const absDir = relDir ? path.join(godotDir, relDir) : godotDir;
-    let entries;
-    try {
-      entries = fs.readdirSync(absDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) {
-          stack.push(relDir ? relDir + '/' + entry.name : entry.name);
-        }
-      } else if (entry.isFile()) {
-        const ext = path.extname(entry.name).toLowerCase();
-        if (exts.has(ext)) {
-          out.push(relDir ? relDir + '/' + entry.name : entry.name);
-        }
-      }
-    }
-  }
-  out.sort();
-  return out;
+// The selector's walk (and its skipped folders), sorted so every report lists files in one order.
+function sortedGodotFiles(godotDir, exts) {
+  return selectChecks.walkGodotFiles(godotDir, exts).sort();
 }
 
 function stripInlineAnnotations(maskedTrimmed) {
@@ -643,7 +617,7 @@ function runDefs(symbol, { root = DEFAULT_ROOT } = {}) {
     throw new Error('Invalid symbol name: ' + String(symbol || ''));
   }
   const godotDir = requireGodotDir(root);
-  const files = walkGodotFiles(godotDir, new Set(['.gd']));
+  const files = sortedGodotFiles(godotDir, new Set(['.gd']));
   const defs = [];
   for (const rel of files) {
     const abs = path.join(godotDir, rel);
@@ -1126,7 +1100,7 @@ function runCallers(symbol, { root = DEFAULT_ROOT, file = null } = {}) {
     throw new Error('File not found: ' + defFile);
   }
 
-  const allFiles = walkGodotFiles(godotDir, new Set(['.gd', '.tscn']));
+  const allFiles = sortedGodotFiles(godotDir, new Set(['.gd', '.tscn']));
   const gdFiles = allFiles.filter(f => f.endsWith('.gd'));
   const tscnFiles = allFiles.filter(f => f.endsWith('.tscn'));
 
@@ -1435,7 +1409,7 @@ function formatCallers(res) {
 // =========================================================================
 // One read of godot/ for any number of targets.
 function loadGraph(godotDir) {
-  const allFiles = walkGodotFiles(godotDir, new Set(['.gd', '.tscn']));
+  const allFiles = sortedGodotFiles(godotDir, new Set(['.gd', '.tscn']));
   const sources = new Map();
   const classToFile = new Map();
   for (const rel of allFiles.filter(f => f.endsWith('.gd'))) {
@@ -1461,7 +1435,7 @@ function computeDeps(repoPath, root, { graph = null } = {}) {
   if (!fs.existsSync(absPath)) {
     throw new Error('File not found: ' + repoPath);
   }
-  const allFiles = graph ? graph.allFiles : walkGodotFiles(godotDir, new Set(['.gd', '.tscn']));
+  const allFiles = graph ? graph.allFiles : sortedGodotFiles(godotDir, new Set(['.gd', '.tscn']));
   const gdFiles = allFiles.filter(f => f.endsWith('.gd'));
   const tscnFiles = allFiles.filter(f => f.endsWith('.tscn'));
 

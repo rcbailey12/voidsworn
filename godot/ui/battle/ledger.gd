@@ -1989,10 +1989,9 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 
 
 # Every order that has a key names it on its hover, on both decks (R593).
-const ORDER_KEYS := {"brace": "B", "ability": "H", "rotl": "Q", "rotr": "E", "ram": "X"}   # issue 4054 B4: H, never F (camera focus)
 const ORDER_ACTIONS := {
 	"brace": &"vs_brace",
-	"ability": &"vs_ability",
+	"ability": &"vs_ability",   # issue 4054 B4: H, never F (camera focus)
 	"rotl": &"vs_turn_left",
 	"rotr": &"vs_turn_right",
 	"ram": &"vs_ram",

@@ -994,6 +994,7 @@ module.exports = {
   INVARIANT_ANCHORS,
   parseHeadlessChecks,
   parseCheckTimes,
+  walkGodotFiles,
   buildIndex,
   extractDiffSignals,
   getGitChanges,
