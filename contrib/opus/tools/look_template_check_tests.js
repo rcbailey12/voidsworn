@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFile, execFileSync, spawnSync } = require('node:child_process');
+const { promisify } = require('node:util');
 const { BAR_BASELINE, changedReviews, reviewErrors } = require('./look_template_check');
 
 // The legacy list names real records on main, pinned to their blobs.
@@ -102,7 +103,7 @@ try {
 
 // CI checks main out at depth 1 (Artoo on PR 3391): the baseline must be fetched and proven an ancestor there too,
 // and a commit that is not an ancestor fails loudly.
-{
+async function checkShallowCheckout() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'look-template-shallow-'));
   const origin = path.join(tmp, 'origin'), shallow = path.join(tmp, 'shallow');
   const run = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -126,9 +127,35 @@ try {
     run(tmp, 'clone', '-q', '--depth=1', '--no-local', '--', 'file://' + origin.replace(/\\/g, '/'), shallow);
     assert.equal(run(shallow, 'rev-parse', '--is-shallow-repository'), 'true');
     const head = run(shallow, 'rev-parse', 'HEAD');
+    const lock = path.join(shallow, '.git', 'ci_diff_base.lock');
+    const helper = require.resolve('./ci_diff_base');
+    const { ensureCommit } = require(helper);
+    assert.throws(() => ensureCommit(shallow, 'f'.repeat(40)), /baseline f{40} could not be fetched/);
+    assert.equal(fs.existsSync(lock), false);
+    assert.equal(run(shallow, 'rev-parse', '--is-shallow-repository'), 'true');
+
+    // Simulate a crashed owner. All four callers must share one unshallow, even during recovery.
+    const deadPid = execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8', windowsHide: true }).trim();
+    fs.writeFileSync(lock, deadPid);
+    const second = run(origin, 'rev-parse', 'HEAD^');
+    const child = 'console.log(require(process.argv[1]).ensureCommit(process.cwd(), process.argv[2]))';
+    const targets = [base, second, base, second];
+    const trace = i => path.join(tmp, 'trace-' + i).replaceAll('\\', '/');
+    const results = await Promise.allSettled(targets.map((sha, i) => promisify(execFile)(
+      process.execPath, ['-e', child, helper, sha], { cwd: shallow, windowsHide: true, timeout: 30000,
+        env: { ...process.env, GIT_TRACE: trace(i) } })));
+    let fetches = 0;
+    for (const [i, result] of results.entries()) {
+      if (result.status === 'rejected') throw result.reason;
+      assert.equal(result.value.stdout.trim(), targets[i]);
+      fetches += (fs.readFileSync(trace(i), 'utf8').match(/built-in: git fetch /g) || []).length;
+    }
+    assert.equal(fetches, 1);
+    assert.equal(run(shallow, 'rev-parse', '--is-shallow-repository'), 'false');
+    assert.equal(fs.existsSync(lock), false);
     assert.deepEqual(changedReviews(shallow, head, base), [reviews + 'look_a.md', reviews + 'look_b.md']);
     assert.throws(() => changedReviews(shallow, head, side), /is not an ancestor of HEAD/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
-console.log('PASS: Ryan\'s bar fixtures and the changed-review standing check');
+checkShallowCheckout().then(() => console.log('PASS: Ryan\'s bar fixtures and the changed-review standing check'));
