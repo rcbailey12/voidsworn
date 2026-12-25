@@ -1,5 +1,6 @@
 # Issue 3796 (R579, Ryan Dec 13 2026): in a boss battle, the boss dying in the same blow that takes the player's last
 # capital is a win ("boss"), even with escorts still alive. A lone loss with the boss alive stays "fleet_lost".
+# Issue 4552: the two sides' ticks at one round start are the same blow (fire, acid and the dead star's gravity).
 # Run: godot --headless --path godot --script res://rules/test/boss_mutual_kill_3796_test.gd
 extends SceneTree
 
@@ -7,6 +8,7 @@ const API = preload("res://rules/battle_api.gd")
 const Rules = preload("res://rules/rules.gd")
 
 var failures := 0
+var api: API
 
 func _init() -> void:
 	check("player rams the boss, recoil kills the rammer", func(r: Rules, me: Dictionary, boss: Dictionary) -> String:
@@ -20,6 +22,11 @@ func _init() -> void:
 		return "")
 	check("boss volley into the braced last capital, counter-fire kills the boss", func(r: Rules, me: Dictionary, boss: Dictionary) -> String:
 		return counter_fire(r, me, boss))
+	for pair: Array in [["fire", "fire"], ["acid", "acid"], ["gravity", "gravity"], ["fire", "gravity"], ["acid", "fire"]]:
+		check("round start: %s takes the last capital, %s takes the boss" % pair, func(r: Rules, me: Dictionary, boss: Dictionary) -> String:
+			return round_start(r, me, boss, pair[0], pair[1]), "win", "boss", 0)   # a boss this hurt has already lost its escorts
+	check("control: the last capital burns out, the burning boss lives", func(r: Rules, me: Dictionary, boss: Dictionary) -> String:
+		return round_start(r, me, boss, "fire", "fire", 7), "loss", "fleet_lost")
 	var control_stage := func(r: Rules, me: Dictionary, _boss: Dictionary) -> String:
 		me["hp"] = 0; r.killUnit(me, null)
 		return ""
@@ -28,11 +35,11 @@ func _init() -> void:
 		printerr("Boss mutual kill: FAIL (", failures, " case(s))")
 		quit(1)
 		return
-	print("Boss mutual kill: PASS (5 cases)")
+	print("Boss mutual kill: PASS (11 cases)")
 	quit()
 
-func check(label: String, stage: Callable, want_over := "win", want_cause := "boss") -> void:
-	var api := API.new()
+func check(label: String, stage: Callable, want_over := "win", want_cause := "boss", want_escorts := 2) -> void:
+	api = API.new()
 	var error := api.load_rules()
 	if error != "":
 		fail(label, error); return
@@ -57,8 +64,8 @@ func check(label: String, stage: Callable, want_over := "win", want_cause := "bo
 	var escorts_alive := 0
 	for ship: Dictionary in r.caps("enemy"):
 		if not ship["boss"]: escorts_alive += 1
-	if want_cause == "boss" and (not boss["dead"] or not me["dead"] or escorts_alive != 2):
-		fail(label, "expected boss and last capital dead with both escorts alive (boss %s, me %s, escorts %d)" % [boss["dead"], me["dead"], escorts_alive]); return
+	if want_cause == "boss" and (not boss["dead"] or not me["dead"] or escorts_alive != want_escorts):
+		fail(label, "expected boss and last capital dead with %d escorts alive (boss %s, me %s, escorts %d)" % [want_escorts, boss["dead"], me["dead"], escorts_alive]); return
 	if str(r.B["over"]) != want_over or r.end_cause != want_cause:
 		fail(label, "ended %s/%s, expected %s/%s" % [str(r.B["over"]), r.end_cause, want_over, want_cause]); return
 	print("  PASS: ", label, " -> ", want_over, "/", want_cause)
@@ -122,6 +129,18 @@ func counter_fire(r: Rules, me: Dictionary, boss: Dictionary) -> String:
 							if not (boss["dead"] and me["dead"]): return "only one died (boss %s, me %s)" % [boss["dead"], me["dead"]]
 							return ""
 	return "could not land a boss volley on the braced capital"
+
+# The next round starts with both ships about to fall. Your side ticks first.
+func round_start(r: Rules, me: Dictionary, boss: Dictionary, mine: String, theirs: String, boss_hull := 1) -> String:
+	r.B["terrain"] = {}
+	for row: Array in [[me, mine, 1], [boss, theirs, boss_hull]]:
+		var u: Dictionary = row[0]
+		u["hp"] = row[2]; u["shp"] = 0; u["regen"] = 0; u["hullRegen"] = 0
+		if row[1] == "gravity": r.B["well"] = {"q": 12, "r": 8}
+		else: u["st"][row[1]] = 2
+	me["q"] = 10; me["r"] = 8; boss["q"] = 14 if theirs == "gravity" else 20; boss["r"] = 8; boss["facing"] = 0
+	api._next_round()
+	return ""
 
 func fail(label: String, message: String) -> void:
 	failures += 1

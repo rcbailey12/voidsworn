@@ -36,6 +36,10 @@ func _init() -> void:
 		["3: a ship rising next round counts toward a breakthrough", c_rise_break],
 		["3: a big wreck rising next round holds the enemy above the rout line", c_rise_rout],
 		["3: a small wreck rising does not stop a fleet that has broken (guard)", c_rise_rout_small],
+		["4552: an Eclipse ship that falls in its own winning ram comes back", c_rise_ram],
+		["4552: an Eclipse ship that falls as its braced counter-fire wins comes back", c_rise_riposte],
+		["4552: a dearer ship takes the rise a mote was waiting for, in whole turns too", c_rise_upgrade],
+		["4552: a mote never takes a rise a dearer ship is waiting for (guard)", c_rise_no_downgrade],
 	]
 	var ok := 0; var bad := 0
 	for c in cases:
@@ -83,3 +87,37 @@ func c_rise_rout_small() -> Array:
 	E[1]["hp"] = 0; R.killUnit(E[1], P[0]); E[2]["hp"] = 0; R.killUnit(E[2], P[0])
 	var t = E[0]; t["hp"] = 0; R.killUnit(t, P[0])
 	return [str(B.get("over")) == "win" and t.get("riseAt") != null, "over " + str(B.get("over")) + ", riseAt " + str(t.get("riseAt")) + ", cp0 " + str(B["cp0"])]
+# Issue 4552: the winning blow and the ship it cost land together, so the win brings that ship back too
+func _back(u) -> Array:
+	return [str(B.get("over")) == "win" and not R.jt(u.get("dead")) and u["hp"] == R.JSM.jsround(u["maxHp"] * R.TB.LEGION_HP),
+		"over " + str(B.get("over")) + ", dead " + str(u.get("dead")) + ", hull " + str(u["hp"]) + "/" + str(u["maxHp"])]
+func _last_blow() -> Dictionary:   # your Eclipse ship and the last enemy face each other two hexes apart, both nearly gone
+	fresh(["penitent", "d_jackal"], "meridian", ["h_picket"], "eclipse"); _legion("player")
+	var u = P[1]; u["pflag"] = false
+	for x in [u, E[0]]:
+		x["hp"] = 1; x["shp"] = 0; R.syncShields(x)
+	u["q"] = 12; u["r"] = 8; u["facing"] = 0; E[0]["q"] = 14; E[0]["r"] = 8; E[0]["facing"] = 3
+	return u
+func c_rise_ram() -> Array:
+	var u := _last_blow(); u["mp"] = 5
+	if not R.ramUnit(u): return [false, "no ram"]
+	return _back(u)
+func c_rise_riposte() -> Array:
+	var u := _last_blow(); u["braced"] = true; u["fx"]["riposte"] = 50
+	var w = R.mkWeapon("battery", "T", {}); w.merge({"fired": false, "cdLeft": 0, "off": 0, "shots": 6, "dmg": 100, "acc": 999}, true)
+	E[0]["weapons"] = [w]
+	if not R.fireWeapon(E[0], 0, u): return [false, "no volley"]
+	return _back(u)
+func c_rise_upgrade() -> Array:   # whole turns: the enemy mote falls in your round 2, the battleship in your round 3, before their turn starts
+	fresh(["penitent"], "eclipse", ["d_scythe", "d_totality", "h_picket"]); _legion("enemy")
+	var mote = E[0]; var big = E[1]
+	B["round"] = 2; mote["hp"] = 0; R.killUnit(mote, P[0])
+	B["round"] = 3; big["hp"] = 0; R.killUnit(big, P[0])
+	var booked: bool = mote.get("riseAt") == null and big.get("riseAt") == 4 and B["legion"]["enemy"]["used"] == 1
+	R.legionTurn("enemy"); var early: bool = not R.jt(big.get("dead")) or not R.jt(mote.get("dead"))
+	B["round"] = 4; R.legionTurn("enemy")
+	return [booked and not early and not R.jt(big.get("dead")) and R.jt(mote.get("dead")), "riseAt mote " + str(mote.get("riseAt")) + ", big " + str(big.get("riseAt")) + ", used " + str(B["legion"]["enemy"]["used"])]
+func c_rise_no_downgrade() -> Array:
+	fresh(["penitent", "d_harvester", "d_scythe"], "meridian", ["h_picket"], "eclipse"); _legion("player")
+	for u in [P[1], P[2]]: u["pflag"] = false; u["hp"] = 0; R.killUnit(u, E[0])
+	return [P[1].get("riseAt") != null and P[2].get("riseAt") == null and not R.legionCan(P[2]), "riseAt " + str(P[1].get("riseAt")) + "/" + str(P[2].get("riseAt"))]

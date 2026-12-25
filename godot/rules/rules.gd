@@ -651,7 +651,7 @@ func relayCover(u) -> void:
 	if rc <= 0 or B == null: return
 	var best = null
 	for x in B["units"]:
-		if jt(x.get("dead")) or is_same(x, u) or x["side"] != u["side"] or jt(x.get("isSq")) or hdist(x, u) > 2: continue
+		if jt(x.get("dead")) or jt(x.get("treeOff")) or is_same(x, u) or x["side"] != u["side"] or jt(x.get("isSq")) or hdist(x, u) > 2: continue   # issue 4552: a reserve off the board (treeOff) neither gives nor takes cover, here and in every aura below
 		if jt(x.get("braced")) or jt(x.get("coverBy")) or x.get("relayBy") != null: continue
 		if best == null or float(x["hp"]) / x["maxHp"] < float(best["hp"]) / best["maxHp"]: best = x
 	if best != null: best["relayBy"] = {"id": u["id"], "v": rc}; flt(best, "Relay cover", "#7fd6c8", -24)
@@ -866,8 +866,8 @@ func wellTick(u, dq) -> Variant:
 	var W = B.get("well") if B != null else null
 	if not jt(W) or jt(u.get("isSq")) or jt(u.get("dead")) or jt(u.get("treeOff")): return null
 	var d = hdist(u, W); u["gravAssist"] = false
-	if d <= WELL_ASSIST:
-		u["mp"] = u["mp"] + 1; u["gravAssist"] = true
+	if d <= WELL_ASSIST and not pinned(u):
+		addMp(u, 1); u["gravAssist"] = true
 	if d <= WELL_RIM:
 		var tidal := _combat_hull(u, float(WELL_DMG), _combat_source(null, {}, dead_star_name(RUN))); emit({"t": "tick", "unit": u["id"], "kind": "tidal", "hull": WELL_DMG}); flt(u, "Tidal stress −" + ns(WELL_DMG), "#c79bff")
 		if u["hp"] <= 0:
@@ -974,6 +974,7 @@ static func fleet_power_for(run, hulls: Dictionary, rarities: Array, derive_ship
 
 func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 	_runfx = null
+	_end_hold = false; _loss_waits = false; _loss_due = false
 	_volleyExtraQ.clear()
 	structured_events_q.clear()
 	var word = cfg.get("seed")
@@ -1384,7 +1385,7 @@ func fleeRisers(keep) -> void:
 		if jt(u.get("hunterFlag")): continue   # issue 4296: a fallen Hunter still rises beside his boss
 		if jt(u.get("dead")) and u["side"] == "enemy" and not is_same(u, keep) and not jt(u.get("isSq")) and not jt(u.get("transport")) and u.get("riseAt") != null and not jt(u.get("fled")): u["riseAt"] = null
 func startSideTurn(side) -> int:
-	var deaths = []
+	var deaths = []; var live: bool = not jt(B.get("over"))
 	if side == "player" and B.get("rider") is Dictionary and B["rider"].get("k") == "khepra" and B["rider"].get("r") == B["round"] - 1:   # issue 1651 Khepra rider: at the end of the wall's round
 		for uK in caps("player"):
 			if not (z0(uK.get("hexMoved")) == 0 or jt(uK.get("braced"))) or jt(uK.get("pyre")) or uK["hp"] >= uK["maxHp"]: continue
@@ -1393,17 +1394,20 @@ func startSideTurn(side) -> int:
 	if side == "player": treeRoundStart()
 	if side == "player" and B["round"] > 1:
 		eventTick(); objectiveTick(deaths)
-	if side == "enemy":
-		aiRefreshFocus(); bossCmdTick()
-	escortsBreak(); hunterBreak()
-	if side == "enemy":   # R42: a Corsair or Ithar Hunter withdraws from a lost fight; a slow one shows it from round 2
-		hunterFleeCheck()
-		if B["round"] >= 2 and jt(B.get("hunter")): hunterTrip("slow")
-	if side == "enemy":
-		for u in B["units"]:
-			if u["side"] == "enemy" and not jt(u.get("dead")) and not jt(u.get("isSq")): aiStance(u)
+	if live and jt(B.get("over")): return deaths.size()   # issue 4552: a battle decided in this call ends here. Nothing burns, dissolves or falls into the star after it.
+	if not _end_hold:   # held: your ticks already lost the battle (roundStartBoth), so theirs land and nobody orders, flees or launches
+		if side == "enemy":
+			aiRefreshFocus(); bossCmdTick()
+		escortsBreak(); hunterBreak()
+		if side == "enemy":   # R42: a Corsair or Ithar Hunter withdraws from a lost fight; a slow one shows it from round 2
+			hunterFleeCheck()
+			if B["round"] >= 2 and jt(B.get("hunter")): hunterTrip("slow")
+		if side == "enemy":
+			for u in B["units"]:
+				if u["side"] == "enemy" and not jt(u.get("dead")) and not jt(u.get("isSq")): aiStance(u)
 	var burned = false
 	var risen = legionTurn(side)
+	if live and jt(B.get("over")): return deaths.size()
 	for u in B["units"]:
 		if jt(u.get("dead")) or u["side"] != side: continue
 		if jt(u.get("isSq")) or jt(u.get("activated")): u["activated"] = false
@@ -1416,7 +1420,7 @@ func startSideTurn(side) -> int:
 		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("beacon") > 0:   # issue 1653 Jump-Slip Beacon
 			u["mp"] = u["mp"] + int(rfx("beacon")); u["turnsLeft"] = u["turnsLeft"] + 1; flt(u, "Jump slip", "#9fe3ff", -24)
 		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("quiet") > 0: flt(u, "Shrouded", "#9fe3ff", -40)   # issue 1653 Cold-Hull Dampener
-		if u.get("m3Pin") != null and u["m3Pin"] == B["round"]: u["mp"] = 0   # issue 1650 Pinned in the Swarm
+		if pinned(u): u["mp"] = 0   # issue 1650 Pinned in the Swarm
 		if u.get("m3EvR") != null and u["m3EvR"] == B["round"]: u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + 10.0)   # issue 1650 Archived Evasion
 		if side == "player" and u.get("burnCarry") != null:
 			u["mp"] = u["mp"] + z0(u["burnCarry"].get("mp")); u["turnsLeft"] = u["turnsLeft"] + z0(u["burnCarry"].get("turns"))   # Grax capstone 1: the last burn carries over
@@ -1490,7 +1494,7 @@ func startSideTurn(side) -> int:
 	for u in risen:
 		for w in u["weapons"]: w["fired"] = true
 	if burned: checkEnd()
-	if not jt(B.get("over")): replaceWings(side)
+	if not jt(B.get("over")) and not _end_hold: replaceWings(side)
 	hook("tick " + String(side))
 	return deaths.size()
 func queueDeath(u, dq, fatal: Dictionary) -> void:
@@ -1914,7 +1918,7 @@ func _reach_fits(u, s: Dictionary, f, occ: Dictionary, hexes: Dictionary, hex: i
 		bits = _reach_hex(u, s.q + d[0], s.r + d[1], occ)
 		if memo: hexes[bow] = bits
 	return bits & ReachHex.FREE != 0
-func _commit(u, state, ctx: Dictionary) -> void:
+func _commit(u, state, ctx: Dictionary, patrol := false) -> void:
 	if ctx.committed: return
 	ctx.committed = true
 	var path: Array = state.path
@@ -1936,6 +1940,8 @@ func _commit(u, state, ctx: Dictionary) -> void:
 		if jt(pD.get("dived")): u["treeDiveUsed"] = 1; treeFx(u, "mirrorAside", "the mirror steps aside"); break   # Vell T2a
 	if z0(u.get("treeWarlord")) == 1: u["treeWarlord"] = 2; u["mp"] = u["mp"] + state.cost; u["postMp"] = max(z0(u.get("postMp")), state.cost)   # Grax capstone 2: the flagship regains its run once
 	if jt(B.get("usage")) and u["side"] == "player" and not jt(u.get("isSq")): B["usage"]["moves"] = B["usage"]["moves"] + 1
+	if patrol: treePatrolStrike(u)   # issue 4552: from the hex it entered, before anything answers the move
+	if jt(u.get("dead")): return
 	treeAfterMove(u)
 	if fgC != null: treeMoveTowardFlag(u, path, fgD0)
 # opts.onLate (fire on the move) runs inside the burn, after the ship is committed to its hex, exactly as the headless game does
@@ -1950,10 +1956,8 @@ func _moveUnit_raw(u, state, opts = null) -> void:
 			_commit(u, state, ctx); opts["onLate"].call()
 	if B != null: B["prog"] = z0(B.get("prog")) + 1
 	if not live.call(): return
-	if u["side"] == "enemy" and not jt(u.get("isSq")): treePatrolStrike(u)
-	if ctx.committed:
-		treeHeldFire(u); objAfterMove(u); return
-	_commit(u, state, ctx)
+	if ctx.committed: treePatrolStrike(u)
+	else: _commit(u, state, ctx, true)
 	treeHeldFire(u)
 	objAfterMove(u)
 
@@ -2099,6 +2103,11 @@ func undoMove(u) -> bool:
 # ======================= B3 faction identity, travelling torpedoes, B4 Hunter, verbs, wing doctrines, v54 doctrines =======================
 func canFade(u) -> bool: return u["fac"] == "glasswrights"
 func treeFullFade(u) -> bool: return treeSkill("splitThree") != null and u != null and u["side"] == "player" and not jt(u.get("isSq")) and not jt(u.get("dead")) and cmdActive(u["side"], "surge")   # Vell T2b
+func pinned(u) -> bool: return B != null and u.get("m3Pin") != null and u["m3Pin"] == B["round"]   # issue 1650 Pinned in the Swarm
+func addMp(u, n, fired := false) -> void:   # issue 4552: movement handed out mid-battle (fired: also to a ship that has fired). A pinned ship takes none.
+	if pinned(u): return
+	if fired: u["postMp"] = z0(u.get("postMp")) + n
+	u["mp"] = z0(u.get("mp")) + n
 func postFireMp(u): return min(u["mp"], z0(u.get("postMp"))) if jt(u.get("postFire")) else u["mp"]
 func fstat(fac, k, n = null) -> void: # telemetry counters in B.fstat (never read by rules, but part of the battle state)
 	if B == null or not jt(fac): return
@@ -2149,7 +2158,7 @@ func syncAnchor(side):
 func _sync_anchor_raw(side):
 	if B == null or B.get("syncMark") == null or (B.get("syncLost") != null and jt(B["syncLost"].get(side))): return null
 	for u in B["units"]:
-		if jt(u.get("anchor")) and u["side"] == side and not jt(u.get("dead")): return u
+		if jt(u.get("anchor")) and u["side"] == side and not jt(u.get("dead")) and not jt(u.get("treeOff")): return u
 	return null
 func syncR(side): return B["syncR"][side] if (B != null and B.get("syncR") != null and jt(B["syncR"].get(side))) else TB.SYNC_R
 func syncDmg(side): return B["syncDmg"][side] if (B != null and B.get("syncDmg") != null and jt(B["syncDmg"].get(side))) else TB.SYNC_DMG
@@ -2166,7 +2175,7 @@ func inSync(u) -> bool:
 func m3Relay(a) -> Variant:
 	var best = null; var bd = -1
 	for x in B["units"]:
-		if x["side"] != "player" or is_same(x, a) or jt(x.get("dead")) or jt(x.get("isSq")) or x.get("fac") != "meridian" or jt(x.get("ripped")): continue
+		if x["side"] != "player" or is_same(x, a) or jt(x.get("dead")) or jt(x.get("isSq")) or jt(x.get("treeOff")) or x.get("fac") != "meridian" or jt(x.get("ripped")): continue
 		var d = hdist(x, a)
 		if d <= syncR("player") and d > bd: bd = d; best = x
 	return best
@@ -2210,7 +2219,7 @@ func ithChargeTurn(u) -> void:
 	if u["fac"] != "glasswrights" or not (u["shMax"] > 0) or jt(u.get("isSq")): return
 	var hit = u["shHit"] if u.get("shHit") != null else [0, 0, 0, 0]
 	u["shHit"] = [0, 0, 0, 0]
-	if z0(u["st"].get("shieldOff")) > 0 or jt(u.get("regenLock")) or hit.any(func(n): return jt(n)): return
+	if z0(u["st"].get("shieldOff")) > 0 or jt(u.get("regenLock")) or jt(u.get("burning")) or hit.any(func(n): return jt(n)): return
 	var add: float = u["shMax"] - float(z0(u.get("shp")))
 	if add > 0:
 		u["shp"] = u["shMax"]
@@ -2228,12 +2237,12 @@ func chorusFeed(t, by) -> void:
 				if x["id"] == by.get("parent"): killer = x; break
 		else: killer = by
 	for u in B["units"]:
-		if jt(u.get("dead")) or u["side"] != side or jt(u.get("isSq")) or u["fac"] != "chorus" or jt(u.get("pyre")) or u["hp"] >= u["maxHp"]: continue
+		if jt(u.get("dead")) or jt(u.get("treeOff")) or u["side"] != side or jt(u.get("isSq")) or u["fac"] != "chorus" or jt(u.get("pyre")) or u["hp"] >= u["maxHp"]: continue
 		var share = TB.FEED_KILL if (killer != null and is_same(u, killer)) else (TB.FEED_NEAR if hdist(u, t) <= TB.FEED_R else 0.0)
 		if not jt(share): continue
 		chorusRegrow(u, JSM.jsround(u["maxHp"] * share), "Feeds")
 func chorusRegrow(u, amt, label, stat := "feed") -> float:
-	if u == null or jt(u.get("dead")) or jt(u.get("pyre")) or amt <= 0: return 0.0
+	if u == null or jt(u.get("dead")) or jt(u.get("pyre")) or jt(u.get("burning")) or amt <= 0: return 0.0   # issue 4552: a burning boss (escortsBreak) no longer repairs, whatever the source
 	var mmC = treeRoleMul(u)
 	if mmC != 1.0: amt = JSM.jsround(amt * mmC); treeFx(u, "roles", "mend: the regrowth is 10% stronger")
 	if u.get("fedR") != B["round"]:
@@ -2247,12 +2256,22 @@ func chorusRegrow(u, amt, label, stat := "feed") -> float:
 	if u["side"] == "enemy": logShow(String(u["name"]) + " (" + flbl + ": +" + ns(h) + " hull).", pp(u))
 	return h
 func chorusBiteEst(u, t, hull) -> float:
-	if u != null and t != null and u["fac"] == "chorus" and not jt(u.get("isSq")) and hdist(u, t) <= 2: return JSM.jsround(hull * TB.CHORUS_BITE)
+	if u != null and t != null and u["fac"] == "chorus" and not jt(u.get("isSq")) and not jt(u.get("burning")) and hdist(u, t) <= 2: return JSM.jsround(hull * TB.CHORUS_BITE)
 	return 0.0
 func legionCan(t) -> bool:
 	if B == null or B.get("legion") == null or jt(t.get("isSq")) or t.get("fac") != "eclipse" or jt(t.get("ripped")) or not jt(t.get("t")) or not jt(t["t"].get("reanimate")) or jt(t.get("reanimated")) or jt(t.get("pyre")) or jt(t.get("boss")) or jt(t.get("pflag")) or jt(t.get("flagship")) or jt(t.get("transport")): return false
 	var L = B["legion"].get(t["side"])
-	return L != null and L["used"] < L["max"]
+	return L != null and (L["used"] < L["max"] or _cheaper_riser(t) != null)
+func _hullCp(u) -> float: return float(u["t"]["cp"]) if jt(u["t"].get("cp")) else 1.0
+func _waiting_risers(t) -> Array: return B["units"].filter(func(x): return x["side"] == t["side"] and jt(x.get("dead")) and x.get("riseAt") != null and not jt(x.get("fled")) and not is_same(x, t))
+# Issue 4552 (Ryan's lock 4A): the rises go to the highest CP. The cheapest wreck still waiting that this ship would replace, else null.
+# A tie keeps the first to fall: riseOrd counts equal wrecks in the order they fell, and only a second equal wreck carries it (saved battles hash every key).
+func _cheaper_riser(t) -> Variant:
+	var low = null
+	for x in _waiting_risers(t):
+		var d = _hullCp(x) - _hullCp(low if low != null else t)
+		if d < 0 or (d == 0 and low != null and z0(x.get("riseOrd")) > z0(low.get("riseOrd"))): low = x
+	return low
 func legionRiseHex(u):
 	var occ = occMap()
 	var ok = func(h): return footFits(u, h.q, h.r, u["facing"], occ) if _fp2(u) else (onBoard(h.q, h.r) and not blocks(terr(h.q, h.r)) and not occ.has(hkey(h.q, h.r)))   # R497: a two-hex wreck needs room for both hexes
@@ -2264,6 +2283,7 @@ func legionRiseHex(u):
 			bd = d; best = h
 	return best
 func legionRise(u, quiet = false) -> bool:
+	u.erase("riseOrd")
 	var h = legionRiseHex(u)
 	if h == null:
 		u["riseAt"] = null
@@ -2640,7 +2660,7 @@ func braceCover(u) -> Array:
 	if u["fac"] != "sunward" and not wall: return []
 	var near = []
 	for x in B["units"]:
-		if not jt(x.get("dead")) and not is_same(x, u) and x["side"] == u["side"] and not jt(x.get("isSq")) and hdist(x, u) == 1 and (wall or x["facing"] == u["facing"]): near.append(x)
+		if not jt(x.get("dead")) and not jt(x.get("treeOff")) and not is_same(x, u) and x["side"] == u["side"] and not jt(x.get("isSq")) and hdist(x, u) == 1 and (wall or x["facing"] == u["facing"]): near.append(x)
 	if not wall:
 		JSM.ssort(near, func(a, b): return float(a["hp"]) / a["maxHp"] - float(b["hp"]) / b["maxHp"])
 		near = near.slice(0, 1)
@@ -2805,8 +2825,15 @@ func turnStart(side) -> void: # one side's turn start: ticks and their deaths, t
 	if side == "player" and B != null and not jt(B.get("over")): treeRoundFx(); flush_deferred()
 func roundStartBoth() -> void: # alternating round start: player ticks, enemy ticks, then the tree round effects
 	var b0 = B
+	# Issue 4552 (R579): the ticks of both sides are one blow. If yours take your last ship, the loss waits for theirs, so a boss or a last enemy that falls with it is a win.
+	_loss_due = false; _loss_waits = true
 	startSideTurn("player")
-	if not jt(B.get("over")): startSideTurn("enemy")
+	_loss_waits = false
+	if not jt(B.get("over")):
+		_end_hold = _loss_due
+		startSideTurn("enemy")
+		if _end_hold:
+			_end_hold = false; checkEnd()
 	flush_deferred()
 	if not is_same(B, b0) or jt(B.get("over")): return
 	treeRoundFx(); flush_deferred()
@@ -2983,7 +3010,7 @@ func _hitChance_raw(u, w, t) -> float:
 	if jt(t.get("isSq")) and wingStance(t) == "hunt": c += 10
 	if jt(t.get("fx")) and jt(t["fx"].get("lineEv")) and B != null:
 		for x in B["units"]:
-			if not jt(x.get("dead")) and x["id"] != t.get("id") and x["side"] == t["side"] and not jt(x.get("isSq")) and hdist(x, t) == 1:   # issue 1560: by id, so a planned position never counts the ship itself
+			if not jt(x.get("dead")) and not jt(x.get("treeOff")) and x["id"] != t.get("id") and x["side"] == t["side"] and not jt(x.get("isSq")) and hdist(x, t) == 1:   # issue 1560: by id, so a planned position never counts the ship itself
 				c -= t["fx"]["lineEv"]; break
 	if B != null and B.get("mark") != null and B["mark"].get(u["side"]) != null and B["mark"][u["side"]]["r"] == B["round"] and B["mark"][u["side"]]["id"] == t.get("id"): c += float(B["mark"][u["side"]].get("aim", 10.0))
 	if tree:
@@ -3000,7 +3027,7 @@ func _hitChance_raw(u, w, t) -> float:
 			var fgT = u if jt(u.get("pflag")) else null
 			if fgT == null and B != null:
 				for x in B["units"]:
-					if jt(x.get("pflag")) and not jt(x.get("dead")): fgT = x; break
+					if jt(x.get("pflag")) and not jt(x.get("dead")) and not jt(x.get("treeOff")): fgT = x; break
 			if fgT != null and hdist(u, fgT) <= 2: c += treeAddVal(u, "aim", td["n"])   # Chorus shared C1b
 		var bb = treeSkill("breathBite")
 		if bb != null and u["side"] == "enemy" and cmdActive("player", "surge"):
@@ -3153,7 +3180,7 @@ func _guard_raw(t) -> float:
 	if B == null or jt(t.get("isSq")): return 1.0
 	var line = z0(g(t.get("fx"), "lineGuard")); var aura := 0.0; var near := false
 	for x in (_aura_ships(t["side"]) if _evc and not jt(line) else B["units"]):
-		if jt(x.get("dead")) or x["id"] == t.get("id") or x["side"] != t["side"] or jt(x.get("isSq")): continue   # issue 1560: by id, so a planned position never counts the ship itself
+		if jt(x.get("dead")) or x["id"] == t.get("id") or x["side"] != t["side"] or jt(x.get("isSq")) or jt(x.get("treeOff")): continue   # issue 1560: by id, so a planned position never counts the ship itself
 		var theirs := float(z0(g(x.get("fx"), "guardAura")))
 		if theirs <= aura and (near or not jt(line)): continue   # next to us or not, this ship changes nothing
 		if hdist(x, t) != 1: continue
@@ -3932,7 +3959,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 		if fsF != null and B.get("tr") != null and not jt(B["tr"].get("firstScarUsed")):
 			var fgF = null
 			for x in B["units"]:
-				if jt(x.get("pflag")) and not jt(x.get("dead")): fgF = x; break
+				if jt(x.get("pflag")) and not jt(x.get("dead")) and not jt(x.get("treeOff")): fgF = x; break
 			if fgF != null and not is_same(fgF, t) and hdist(fgF, t) == 1: t = fgF; B["tr"]["firstScarUsed"] = 1; treeFx(fgF, "firstScar", "the flagship takes the first scar")   # Hullbreakers shared C1a
 	var quad = shieldQuad(t, u); var shBefore = float(z0(t.get("shp")))   # pool before the volley: a break means the pool emptied, on every side at once (R246)
 	var res = {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}
@@ -4002,7 +4029,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 	if td2 != null and not jt(opts.get("intercept")) and u["side"] == "player" and not jt(u.get("isSq")):
 		var fg2 = null
 		for x in B["units"]:
-			if jt(x.get("pflag")) and not jt(x.get("dead")): fg2 = x; break
+			if jt(x.get("pflag")) and not jt(x.get("dead")) and not jt(x.get("treeOff")): fg2 = x; break
 		if fg2 != null and hdist(u, fg2) <= 2: treeFx(u, "throatDeep", "core heat guides the volley")   # Chorus shared C1b
 	var wg = treeSkill("wardGlass")
 	if not jt(opts.get("intercept")) and u["side"] == "enemy" and t["side"] == "player" and cmdActive("player", "iron") and wg != null and not jt(u.get("treeWardOnce")):
@@ -4035,7 +4062,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 	if sr != null and not jt(opts.get("intercept")) and u["side"] == "player" and not jt(u.get("isSq")) and not jt(B["tr"].get("standardUsed")):
 		var sf = null
 		for x in B["units"]:
-			if jt(x.get("pflag")) and not jt(x.get("dead")): sf = x; break
+			if jt(x.get("pflag")) and not jt(x.get("dead")) and not jt(x.get("treeOff")): sf = x; break
 		if sf != null and hdist(u, sf) <= 2:
 			var mi = -1
 			for i in range(shots.size()):
@@ -4436,19 +4463,24 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 	var tail = ": " + ", ".join(parts) + "." + ((" " + String(res.sys) + "!") if jt(res.sys) else "")
 	if jt(o.get("torp")): logm("Torpedoes from " + String(u["name"]) + " reach " + String(t["name"]) + (" (a stray hit in the lane)" if jt(o.get("stray")) else "") + tail, pp(u))
 	else: logm(String(u["name"]) + " " + ("intercepts with" if jt(o.get("intercept")) else "fires") + " " + tv(w.get("n")) + " at " + String(t["name"]) + tail, pp(u))
+	var held := _end_hold
 	if not jt(o.get("torp")) and res.hits > 0 and jt(t.get("braced")) and not jt(t.get("dead")) and not jt(u.get("dead")) and not jt(o.get("intercept")) and t["side"] != u["side"]:
 		var rp = ownerFx(t).get("riposte")
 		if jt(rp):
 			var reply := _combat_hull(u, float(rp), _combat_source(t, {"id": "riposte", "n": "Brace counter-fire"}), true)
 			t["dealt"] = z0(t.get("dealt")) + rp; _quietHit(t, u, rp, reply, "riposte"); boonFx(u, "i_brace", "−" + ns(rp), -40)
 			emit_structured({"t": "reflect", "unit": u["id"], "from": t["id"], "kind": "riposte", "hull": rp, "hp": u["hp"]})
-			if u["hp"] <= 0: killUnit(u, t, false, reply)
+			if u["hp"] <= 0:
+				_end_hold = held or t["hp"] <= 0   # issue 4552: the shot and the reply kill each other in one blow
+				killUnit(u, t, false, reply)
 	if t["hp"] <= 0:
 		t["killCause"] = killCauseOf(w, t); killUnit(t, o["by"] if o.get("by") != null else u, false, fatal, w["k"] == "flak" and jt(t.get("isSq")) and not jt(u.get("isSq")))
+	if _end_hold != held:
+		_end_hold = held; checkEnd()
 	return true
 func _ram_budget(u):
 	if u == null or jt(u.get("isSq")) or jt(u.get("braced")) or jt(u.get("dead")) or jt(u.get("rammed")): return 0
-	if B != null and u.get("m3Pin") != null and u["m3Pin"] == B["round"]: return 0
+	if pinned(u): return 0
 	return min(postFireMp(u), max(1, u["speed"] - u["st"]["engine"]))
 
 func ramInfo(u) -> Variant:
@@ -4533,6 +4565,9 @@ func ramUnit(u) -> bool:
 	if rnd() < 0.35:
 		var sy = systemDamage(t, e.sec)
 		if jt(sy): logm(String(t["name"]) + ": " + String(sy) + ".", pp(u))
+	# Issues 3796 (R579) and 4552: a ram that also wrecks the rammer is one blow. The end check waits for the shock, both ships and their blasts.
+	var held := _end_hold
+	_end_hold = held or u["hp"] <= 0
 	if jt(u.get("fx")) and jt(u["fx"].get("ramSplash")):
 		var sd = JSM.jsround(e.dmg * u["fx"]["ramSplash"])
 		var hitl = []
@@ -4546,13 +4581,11 @@ func ramUnit(u) -> bool:
 			if x["hp"] <= 0: killUnit(x, u, false, shock)
 		if not splash_targets.is_empty():
 			emit_structured({"t": "aoe_blast", "kind": "ram_splash", "origin": {"q": int(t["q"]), "r": int(t["r"])}, "faction": str(u["fac"]), "targets": splash_targets})
-	# Issue 3796 (R579): a ram that wrecks both the boss and its opponent is one blow; the end check waits for both deaths.
-	_end_hold = t["hp"] <= 0 and u["hp"] <= 0 and (jt(t.get("boss")) or jt(u.get("boss")))
 	if t["hp"] <= 0:
 		t["killCause"] = "big"; killUnit(t, u, false, ram_hit)
 	if u["hp"] <= 0:
 		u["killCause"] = "big"; killUnit(u, t, false, recoil)
-	_end_hold = false
+	_end_hold = held; checkEnd()
 	if not jt(u.get("dead")):
 		if u["side"] == "player" and jt(u.get("pflag")) and capM3("warlordRun") and u["hp"] > 0:
 			var restored = min(u["maxHp"] - u["hp"], JSM.jsround(u["maxHp"] * 0.1))
@@ -4639,7 +4672,14 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 			if not jt(x.get("isSq")) and not jt(x.get("dead")): x["treeFreeTurn"] = 1
 		treeFx(by, "trophyStandard", "the trophy standard turns the fleet")   # Hullbreakers shared C1b
 	if legion:
-		t["reanimated"] = true; t["riseAt"] = B["round"] + 1; B["legion"][t["side"]]["used"] = B["legion"][t["side"]]["used"] + 1
+		var L = B["legion"][t["side"]]
+		if L["used"] < L["max"]: L["used"] = L["used"] + 1
+		else:
+			var low = _cheaper_riser(t); low["riseAt"] = null; low.erase("riseOrd")
+			logm(String(low["name"]) + " gives up its frames and stays dark.", "x")
+		t["reanimated"] = true; t["riseAt"] = B["round"] + 1
+		for x in _waiting_risers(t):
+			if _hullCp(x) == _hullCp(t): t["riseOrd"] = max(z0(t.get("riseOrd")), z0(x.get("riseOrd")) + 1)
 		logm(String(t["name"]) + " falls, but its wreck is already reassembling. It rises next round.", pp(t)); flt(t, "Reassembling: rises next round", eclCol(t), -30)
 	syncLose(t); chorusFeed(t, by)
 	var rfK = treeSkill("rollingFire")
@@ -5101,12 +5141,17 @@ func objectiveTick(_dq) -> void:
 		o["escore"] = o["escore"] + 1; logm("The enemy holds the relay (" + ns(o["escore"]) + "/3).", "e")
 	elif p and e: logm("The relay is contested.", "x")
 	checkEnd()
-var _end_hold := false   # issue 3796: set only while one blow lands its deaths (ramUnit); checkEnd runs once after
+# While one blow lands its deaths. Kept here and not in B: they never outlive the blow, and B is saved and hashed.
+var _end_hold := false     # checkEnd waits until the blow is over, so every death and rise is settled before a win brings ships back (ramUnit, counter-fire, the spinal cannon, roundStartBoth)
+var _loss_waits := false   # your ticks (roundStartBoth): a win still counts at once, a loss is only noted in _loss_due
+var _loss_due := false
+func _loss_held() -> bool:
+	if _loss_waits: _loss_due = true
+	return _loss_waits
 func checkEnd() -> void:
 	if _end_hold: return
-	var was = B != null and jt(B.get("over"))
 	checkEndRules()   # scheduleBattleEnd: the end screen is presentation
-	if B != null and not was and jt(B.get("over")) and B["over"] == "win":
+	if B != null and jt(B.get("over")) and B["over"] == "win":   # issue 4552: also for a ship that falls just after the winning kill, in the same blow
 		for u in B["units"]:
 			if jt(u.get("dead")) and u["side"] == "player" and u.get("riseAt") != null and not jt(u.get("fled")): legionRise(u, true)
 # Issue 1479: capitals reassembling (Eclipse legion) that rise next round; the end checks count them as present
@@ -5164,20 +5209,14 @@ func checkEndRules() -> void:
 			B["extracted"] = out   # issue 4049 Package 3A: the campaign pays a clean extraction bonus
 			_set_battle_end("win", "breakthrough"); logm(ns(out) + " ship" + ("s" if out > 1 else "") + " broke through. The fleet jumps clear.", "s"); return
 		if out > 0 and caps("player").size() + risers("player") + out < o.need:
+			if _loss_held(): return
 			_set_battle_end("loss", "breakthrough_short"); B["withdraw"] = true; logm("Too few ships can still get through. The survivors jump clear.", "e"); return
 	# Issue 3796 (R579, Ryan Dec 13 2026): the boss's death wins a boss battle, even in the blow that takes the last capital.
 	if bossBattle and bossDown:
 		_set_battle_end("win", "boss"); B["routed"] = true; logm("The flagship is gone. Its escorts break and flee.", "s"); return
-	if caps("player").size() == 0 and risers("player") == 0 and not _has_reserve("player"):
-		_set_battle_end("loss", "fleet_lost"); return
-	if bossBattle: return
+	# Issue 4552: the battle's target dying in the blow that takes your last ship is a win too. Only then does a dead fleet lose, whatever the rout line says.
 	if o != null and o.type == "intercept" and o["kill"] >= o.need:
 		_set_battle_end("win", "convoy_broken"); B["routed"] = true; logm("The convoy is broken. The escorts break off.", "s"); return
-	if o != null and o.type == "defend":
-		if o["hp"] <= 0:
-			_set_battle_end("loss", "station_lost"); B["withdraw"] = true; logm("The station falls. Your fleet is forced to withdraw.", "e"); return
-		if B["round"] > o["rounds"]:
-			_set_battle_end("win", "station_held"); logm("The station holds. The enemy withdraws.", "s"); return
 	if o != null and o.type == "hunt":
 		var f = null
 		for u in B["units"]:
@@ -5187,12 +5226,21 @@ func checkEndRules() -> void:
 			_set_battle_end("win", "flagship")
 			B["routed"] = true; logm("The flagship is destroyed. Its escorts scatter.", "s")
 			return
-	if jt(B.get("obj")) and B["obj"].type == "flagship":
+	if o != null and o.type == "flagship":
 		var any = false
 		for u in B["units"]:
 			if jt(u.get("flagship")) and u["side"] == "enemy" and not jt(u.get("dead")): any = true
 		if not any:
 			_set_battle_end("win", "flagship"); B["routed"] = true; logm("The enemy flagship is gone. The rest of their fleet scatters.", "s"); return
+	if caps("player").size() == 0 and risers("player") == 0 and not _has_reserve("player"):
+		if not _loss_held(): _set_battle_end("loss", "fleet_lost")
+		return
+	if bossBattle: return
+	if o != null and o.type == "defend":
+		if o["hp"] <= 0:
+			_set_battle_end("loss", "station_lost"); B["withdraw"] = true; logm("The station falls. Your fleet is forced to withdraw.", "e"); return
+		if B["round"] > o["rounds"]:
+			_set_battle_end("win", "station_held"); logm("The station holds. The enemy withdraws.", "s"); return
 	if jt(B.get("obj")) and B["obj"].type == "hold":
 		if B["obj"]["score"] >= 3:
 			_set_battle_end("win", "relay_held"); logm("The relay is yours. The enemy withdraws.", "s"); return
@@ -5640,7 +5688,7 @@ func treeInColumn(u) -> bool:
 	var fleet = []
 	for x in alive("player"):
 		if not jt(x.get("isSq")) and not jt(x.get("dead")): fleet.append(x)
-	var fg = treeFlagUnit(); var joins = treeSkill("flagshipStandard") != null
+	var fg = treeFlagUnit(); var joins = treeSkill("flagshipStandard") != null and fg != null and not jt(fg.get("treeOff"))
 	for k in range(4):
 		var base = _treeLineVal(u, k); var n = 1; var fgOn = false
 		for v in fleet:
@@ -5648,12 +5696,12 @@ func treeInColumn(u) -> bool:
 			if _treeLineVal(v, k) == base:
 				n += 1
 				if fg != null and is_same(v, fg): fgOn = true
-		if joins and fg != null and not is_same(fg, u) and not fgOn: n += 1
+		if joins and not is_same(fg, u) and not fgOn: n += 1
 		if n >= 3: return true
 	return false
 func treeInFlagLine(u) -> bool:
 	var fg = treeFlagUnit()
-	if u == null or fg == null or is_same(u, fg) or jt(u.get("isSq")) or u["side"] != "player": return false
+	if u == null or fg == null or jt(fg.get("treeOff")) or is_same(u, fg) or jt(u.get("isSq")) or u["side"] != "player": return false
 	for k in range(4):
 		if _treeLineVal(u, k) == _treeLineVal(fg, k): return true
 	return false
@@ -6567,12 +6615,15 @@ func cmdTaken(t) -> float:
 	if weC != null and t["side"] == "player" and cmdActive("player", "iron") and B != null and z0(B.get("treeWallEarly")) == B["round"]: cut = min(0.95, cut + float(weC["n"]))   # Thale T2a
 	if cut > 0 and t["side"] == "player" and not jt(t.get("isSq")) and not jt(t.get("pflag")) and riderOn("maren"):
 		for xM in B["units"]:
-			if jt(xM.get("pflag")) and xM["side"] == "player" and not jt(xM.get("dead")) and hdist(xM, t) == 1: cut = min(0.95, cut + riderN("maren")); break   # issue 1651 Maren rider
+			if jt(xM.get("pflag")) and xM["side"] == "player" and not jt(xM.get("dead")) and not jt(xM.get("treeOff")) and hdist(xM, t) == 1: cut = min(0.95, cut + riderN("maren")); break   # issue 1651 Maren rider
 	return max(0.05, 1.0 - cut) if cut > 0 else 1.0   # issue 1560: a hit always takes at least 5%
 # Issue 4184: choose when to warn. Once announced, the next round is binding.
 func _boss_command_ready(id: String) -> bool:
-	if B["round"] >= 3: return true
 	var ships := caps("enemy")
+	if id == "restore":
+		ships = ships.filter(func(ship): return not jt(ship.get("burning")))
+		if ships.is_empty(): return false   # issue 4552: no warning for a repair that would mend nothing
+	if B["round"] >= 3: return true
 	if id in ["restore", "iron"]:
 		for ship in ships:
 			if ship.hp < ship.maxHp or (id == "iron" and ship.shp < ship.shMax): return true
@@ -7191,6 +7242,7 @@ func runCommand(side, c, tier) -> bool:
 		var firedNinth = false; var firedTenth = false; var firedEarlier = false; var firedContrib = false
 		var mendBest = 0.0; var mendShip = null   # issue 1651 Mending rider
 		for u in caps(side):
+			if jt(u.get("burning")): logm(String(u["name"]) + " is burning and cannot repair itself.", "e"); continue
 			var amt = rp
 			if p and ninth != null: amt = rp if is_same(u, chosen) else rp / 2.0
 			if p and tenth != null and is_same(u, chosen): amt = rp * 3.0
@@ -7345,9 +7397,7 @@ func runCommand(side, c, tier) -> bool:
 			treeFx(treeFlagUnit(), "growthWound", "regrowth continues next round")   # Mending T2b
 	if c["id"] == "surge":
 		for u in caps(side):
-			if side == "player" and jt(B.get("spareUsed")) and jt(u.get("postFire")):
-				u["postMp"] = z0(u.get("postMp")) + cmdPow("surge", tier)
-			u["mp"] = z0(u.get("mp")) + cmdPow("surge", tier); u["turnsLeft"] = z0(u.get("turnsLeft")) + (2 if tier >= 2 else 1)
+			addMp(u, cmdPow("surge", tier), side == "player" and jt(B.get("spareUsed")) and jt(u.get("postFire"))); u["turnsLeft"] = z0(u.get("turnsLeft")) + (2 if tier >= 2 else 1)
 		if side == "player":
 			if riderOn("razormaw"):   # issue 1651 Razormaw rider: +1 movement next to a wounded enemy
 				for uRz in caps("player"):
@@ -7768,6 +7818,7 @@ func canAbility(u) -> bool:
 	if B != null and u.get("risen") != null and int(u["risen"]) == int(B["round"]): return false
 	var ab = u["ab"]
 	if ab in ["evasive", "overburn", "phase"] and jt(u.get("postFire")) and postFireMp(u) <= 0: return false
+	if ab in ["overburn", "blink"] and pinned(u): return false   # issue 4552: nothing but movement. Evasive burn and Fold skip still protect it.
 	if ab == "surge" and jt(u.get("st")) and u["st"]["shieldOff"] >= 99: return false
 	if ab == "launch": return false   # Both sides replace lost wings at turn start.
 	if ab == "reload":
@@ -7778,7 +7829,7 @@ func canAbility(u) -> bool:
 	if ab == "regrow": return u["hp"] < u["maxHp"]
 	if ab == "reclaim":
 		for x in alive(u["side"]):
-			if not jt(x.get("isSq")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"]: return true
+			if not jt(x.get("isSq")) and not jt(x.get("burning")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"]: return true
 		return false
 	if ab == "blink": return blinkHexes(u).size() > 0
 	if ab == "ionpulse":
@@ -7913,19 +7964,16 @@ func _useAbility_raw(u, arg = null) -> bool:
 	if jt(B.get("usage")) and u["side"] == "player": B["usage"]["ab"][u["ab"]] = z0(B["usage"]["ab"].get(u["ab"])) + 1
 	emit({"t": "ability", "unit": u["id"], "ab": a, "hex": arg.get("hex") if arg is Dictionary else null})
 	if a == "evasive":
-		if jt(u.get("postFire")): u["postMp"] = z0(u.get("postMp")) + 2
-		u["evBuff"] = 25; u["mp"] = u["mp"] + 2; flt(u, "Evasive", "#9fe3ff", -24)
+		u["evBuff"] = 25; addMp(u, 2, jt(u.get("postFire"))); flt(u, "Evasive", "#9fe3ff", -24)
 	if a == "reload": _reload_tubes(u)
 	if a == "focus":
 		u["focus"] = true; flt(u, "Focus fire", "#f0b35a", -24)
 	if a == "phase":
-		if jt(u.get("postFire")): u["postMp"] = z0(u.get("postMp")) + 1
-		u["fold"] = true; u["mp"] = u["mp"] + 1; flt(u, "Fold skip", eclCol(u), -24)   # issue 1649 (R404): the next weapon attack on it before its next turn misses (foldMiss)
+		u["fold"] = true; addMp(u, 1, jt(u.get("postFire"))); flt(u, "Fold skip", eclCol(u), -24)   # issue 1649 (R404): the next weapon attack on it before its next turn misses (foldMiss)
 	if a == "frenzy":
 		u["frenzy"] = true; flt(u, "Thermal rush", "#ff8fe0", -24)   # issue 1649 (R404): +20% damage, regrows from hull damage dealt (frenzyRegrow)
 	if a == "overburn":
-		if jt(u.get("postFire")): u["postMp"] = z0(u.get("postMp")) + 3
-		u["mp"] = u["mp"] + 3; u["ramBoost"] = 1.5; flt(u, "Overburn", "#ffb35c", -24)
+		addMp(u, 3, jt(u.get("postFire"))); u["ramBoost"] = 1.5; flt(u, "Overburn", "#ffb35c", -24)
 	if a == "regrow":
 		var h = min(u["maxHp"] - u["hp"], JSM.jsround(u["maxHp"] * 0.25))
 		if h > 0:
@@ -7934,7 +7982,7 @@ func _useAbility_raw(u, arg = null) -> bool:
 	if a == "reclaim":
 		var ts = []
 		for x in alive(u["side"]):
-			if not jt(x.get("isSq")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"]: ts.append(x)
+			if not jt(x.get("isSq")) and not jt(x.get("burning")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"]: ts.append(x)
 		JSM.ssort(ts, func(p, q): return float(p["hp"]) / p["maxHp"] - float(q["hp"]) / q["maxHp"])
 		if ts.size() > 0:
 			var t = ts[0]; var h = min(t["maxHp"] - t["hp"], JSM.jsround(t["maxHp"] * 0.2))
@@ -7989,7 +8037,9 @@ func _useAbility_raw(u, arg = null) -> bool:
 		var hitList = []
 		for x in alive():
 			if hdist(x, c) <= 1: hitList.append(x)
+		var held := _end_hold; _end_hold = true   # issue 4552: one shell, one blow
 		for x in hitList:
+			if jt(x.get("dead")): continue   # issue 4552: an earlier kill's reactor blast already took it
 			var dmg = novaDamage(u, x, c)
 			var quad = shieldQuad(x, u); var shN = float(z0(x.get("shp"))); var mN := events.size()
 			var r = applyHit(u, {"pierce": 0.3, "crit": 5, "id": "nova", "n": ABILITIES["nova"]["n"]}, x, dmg, quad); shieldDrained(x, shN, quad, mN)   # issue 1481
@@ -7997,6 +8047,7 @@ func _useAbility_raw(u, arg = null) -> bool:
 			flt(x, "−" + ns(r.hull), "#ff7a6e", 0)
 			logm("Spinal shell hits " + String(x["name"]) + " for " + ns(r.hull) + " hull" + ((" and " + ns(r.shield) + " shields") if jt(r.shield) else "") + ".", pe(x))
 			if x["hp"] <= 0: killUnit(x, u, false, r.combat_event)
+		_end_hold = held; checkEnd()
 		return true
 	u["abCd"] = abilityCd(u)
 	if a != "launch": logm(String(u["name"]) + ": " + String(ABILITIES[a]["n"]) + ".", pp(u))
