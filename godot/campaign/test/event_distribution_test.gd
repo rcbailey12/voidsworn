@@ -59,6 +59,8 @@ const HUMAN_COPY := [
 	"your crew", "the crews", "below decks", "captain", "engineers report",
 	"stranded pilot", "retired admiral", "hire her", "pay a bonus", "crew her", "signals officer",
 ]
+# Issue 4567: no Chorus hull has a lance or shields, so its version of these four choices asks a little hull instead.
+const CHORUS_PRICE := {"derelict/cut": {"dmgOne": 0.1}, "tithe/lance": {"dmgOne": 0.1}, "storm/shields": {"dmgAll": 0.04}, "squall/shield": {"dmgAll": 0.04}}
 var failures := 0
 
 func check(ok: bool, why: String) -> void:
@@ -127,6 +129,10 @@ func check_card(c: CampaignScript, base: Dictionary, card: Dictionary) -> void:
 		expected.erase("l")
 		expected.erase("s")
 		expected.erase("display")
+		var price = CHORUS_PRICE.get(id + "/" + key) if faction == "chorus" else null
+		if price != null:
+			expected.erase("need")
+			expected["r"] = expected["r"].merged(price)
 		check(mechanics == expected, choice_context + " changed its choice key, requirements, flags or reward")
 		var flags: Dictionary = c.RUN["flags"].duplicate()
 		c.eventFlags(card, option, i)

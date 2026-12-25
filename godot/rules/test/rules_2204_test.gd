@@ -117,8 +117,8 @@ func test_knives() -> void:
 		var control := knife_damage(kind, false)
 		var skill := knife_damage(kind, true)
 		detail.append([kind, control, skill])
-		ok = ok and control.size() == 3 and skill.size() == 3 and skill[0] == control[0] and skill[1] > control[1] and skill[2] == control[2]
-	expect(ok, "R3 Dark Full of Knives leaves front fire alone and boosts one rear hit", detail)
+		ok = ok and control.size() == 3 and skill.size() == 3 and skill[0] == control[0] and skill[1] > control[1] and skill[2] > control[2]
+	expect(ok, "R3 Dark Full of Knives leaves front fire alone and boosts the whole first rear volley", detail)
 
 
 func test_many_mouths() -> void:
