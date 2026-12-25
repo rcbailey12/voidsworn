@@ -1,6 +1,6 @@
 # Issue 4099 (Tech Debt Wave 3B): canonical single-source loader for Godot game tables.
 # godot/rules/data/tables.json is the sole source of truth for all shared and battle tables.
-# godot/campaign/data/campaign_tables.json is a strictly disjoint overlay carrying only the 16 campaign-only tables.
+# godot/campaign/data/campaign_tables.json is a strictly disjoint overlay carrying only the 18 campaign-only tables.
 # Both files verify their SHA-256 seals and decode #d:<hex16> doubles identically through JSM.
 extends RefCounted
 

@@ -6,7 +6,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { isDeepStrictEqual: equal } = require('util');
 const TABLE_PATHS = ['godot/rules/data/tables.json', 'godot/campaign/data/campaign_tables.json'];
-// Issue 4099 (Tech Debt Wave 3B): campaign_tables.json stores only these 16 campaign-only overlay tables.
+// Issue 4099 (Tech Debt Wave 3B): campaign_tables.json stores only these 18 campaign-only overlay tables.
 // Every shared and battle table lives exclusively in godot/rules/data/tables.json.
 const CAMPAIGN_ONLY_KEYS = [
   'ADMIRAL_RANK_WORDS',
@@ -19,7 +19,9 @@ const CAMPAIGN_ONLY_KEYS = [
   'KIND_WORD',
   'MAP_NAME',
   'NODE_INFO',
+  'RELIC_CARDS',
   'REWARD_DEF',
+  'REWARD_FACE',
   'RUN_ENDING',
   'SERVICE_STOPS',
   'TEL_KEY',

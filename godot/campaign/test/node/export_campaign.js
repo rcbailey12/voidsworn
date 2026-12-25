@@ -1,4 +1,4 @@
-// G3 campaign: writes the 16 campaign-only overlay tables (CAMPAIGN_ONLY_KEYS) to godot/campaign/data/campaign_tables.json.
+// G3 campaign: writes the 18 campaign-only overlay tables (CAMPAIGN_ONLY_KEYS) to godot/campaign/data/campaign_tables.json.
 // Shared and battle tables live exclusively in godot/rules/data/tables.json (issue 4099).
 // Same encoding as G1's godot/rules/test/node/export_data.js: non-integer numbers as "#d:" + IEEE hex, a SHA-256 of the canonical form.
 // Tables that hold code are evaluated here, once per rarity, so Godot gets plain data with nothing copied by hand:
@@ -30,7 +30,7 @@ out.BOON_FX = {}; out.BOON_D = {};
 for (const id of Object.keys(BOONS)) { out.BOON_FX[id] = RARITY.map(R => enc(BOONS[id].fx(R.m), 'BOON_FX')); out.BOON_D[id] = RARITY.map(R => BOONS[id].d(R.m)); }
 out.CMD_TEXT = {};
 for (const id of Object.keys(ADMIRALS)) { const cs = [ADMIRALS[id].cmd, __E.altCommand(id)].filter(Boolean); for (const c of cs) { out.CMD_TEXT[c.id] = out.CMD_TEXT[c.id] || {}; for (const f of __E.RUN_FACTIONS) out.CMD_TEXT[c.id][f] = __E.cmdDesc(c, 0, f); } }
-// Issue 4099: write ONLY the 16 campaign-only overlay keys, and verify zero overlap with tables.json.
+// Issue 4099: write ONLY the 18 campaign-only overlay keys, and verify zero overlap with tables.json.
 const G = path.resolve(__dirname, '..', '..', '..');
 const defaultDest = path.resolve(__dirname, '..', '..', 'data', 'campaign_tables.json');
 const existingCamp = fs.existsSync(defaultDest) ? (JSON.parse(fs.readFileSync(defaultDest, 'utf8')).tables || {}) : {};
