@@ -1446,10 +1446,11 @@ func torp(fac: String, pos = null, fire_at := -1.0, sched := Callable(), wid := 
 
 
 # The death bed: a looped low rumble held for the whole death picture. Its length comes from the death beats.
-func death_bed(seconds: float, pos = null, variant := "") -> void:
+# Its tag lets a hull that rises stop it early (issue 4489).
+func death_bed(seconds: float, pos = null, variant := "", tag := "") -> void:
 	if legacy or seconds <= 0.0:
 		return
-	play("death_bed", {"pos": pos, "duration": seconds, "death": true, "variant": variant})
+	play("death_bed", {"pos": pos, "duration": seconds, "death": true, "variant": variant, "tag": tag})
 
 
 func death_tail(pos = null, variant := "") -> void:

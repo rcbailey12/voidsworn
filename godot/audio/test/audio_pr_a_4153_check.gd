@@ -7,6 +7,7 @@ extends SceneTree
 ##   4. Dips slide in and out; every death cue dips the score; the low-hull alarm reads over a light gun.
 ##   5. Alt-tab mutes Master and gives it back without touching a volume setting or somebody else's mute.
 ##   6. The yard orders press different cues.
+##   7. A risen Eclipse hull stops its own death hum; a hull that stays dead keeps it (issue 4489).
 ## Run: godot --headless --path godot --script res://audio/test/audio_pr_a_4153_check.gd
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const Sfx := preload("res://audio/sfx.gd")
@@ -16,6 +17,8 @@ const BattleScript := preload("res://scenes/battle/battle.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+const FX := preload("res://fx/fx.gd")
+const DeathAudio := preload("res://audio/death_audio.gd")
 
 # Every value the rules put in the field that picks the sound.
 const KINDS := {
@@ -67,6 +70,7 @@ func _run() -> void:
 	_hierarchy()
 	_focus()
 	_yard()
+	await _rise()
 	s.stop_all()
 	s.free()
 	await _live()
@@ -264,6 +268,72 @@ func _yard() -> void:
 		cues[cue] = true
 	_check(cues.size() == 5, "sell, repair, next Mark, refit and flagship all press different cues (%s)" % str(cues.keys()))
 	ui.free()
+
+
+func _hull(fx: FX, id: String, x: float) -> void:
+	var hull := MeshInstance3D.new()
+	hull.mesh = BoxMesh.new()
+	hull.mesh.size = Vector3(8, 2, 3)
+	hull.position.x = x
+	fx.add_child(hull)
+	fx.add_ship(id, hull, {"faction": "eclipse", "cls": "Cruiser"})
+
+
+func _hums() -> Array:
+	return s.active.filter(func(v): return v.name == "death_bed").map(func(v): return v.pos.x)
+
+
+# Issue 4489: real FX hulls. "riser" comes back twice, once mid-death and once after its picture; "stays" never does.
+func _rise() -> void:
+	s.stop_all()
+	var fx := FX.new()
+	fx.manual = true
+	root.add_child(fx)
+	fx.setup({"quality": "low"})
+	var ear := DeathAudio.new()
+	ear.sfx = s
+	ear.fx = fx
+	ear.set_process(false)
+	root.add_child(ear)
+	var kill := func(id: String, x: float) -> void:
+		fx.death(id)
+		ear.watch(id, Vector3(x, 0, 0))
+	var rise := func() -> void:   # what battle.gd _reassemble does
+		fx.clear_wreck("riser")
+		fx.remove_ship("riser")
+		_hull(fx, "riser", 0.0)
+		ear._process(0.0)
+	# FX seconds after now, or after the hull's break-up when one is named; the cut runs on a worker, so frames pass too
+	var run := func(seconds: float, id := "") -> void:
+		var stop := Time.get_ticks_msec() + 20000
+		var from: float = fx.now if id == "" else INF
+		while fx.now < from + seconds and Time.get_ticks_msec() < stop:
+			if from == INF and fx.ship(id).has_meta("death_hidden"):
+				from = fx.now
+			fx.step(0.05)
+			ear._process(0.05)
+			await process_frame
+		_check(fx.now >= from + seconds, "the death ran its course on the FX clock")
+	_hull(fx, "riser", 0.0)
+	_hull(fx, "stays", 40.0)
+	kill.call("riser", 0.0)
+	kill.call("stays", 40.0)
+	await run.call(2.0)
+	_check(_hums() == [0.0, 40.0], "two big Eclipse deaths each hold a hum (%s)" % str(_hums()))
+	rise.call()
+	_check(_hums() == [40.0], "a hull that rises mid-death stops its own hum and no other (%s)" % str(_hums()))
+	kill.call("riser", 0.0)
+	await run.call(3.0, "riser")
+	_check(_hums() == [40.0, 0.0], "the hum outlasts the break-up and the last wreck cue (%s)" % str(_hums()))
+	_check(not ear.deaths.any(func(d): return d.ship != null), "a hum alone does not hold a dead hull's view open")
+	fx.remove_ship("stays")
+	ear._process(0.0)
+	_check(_hums() == [40.0, 0.0], "a hull retired for good keeps its hum (%s)" % str(_hums()))
+	rise.call()
+	_check(_hums() == [40.0], "a hull that rises after its picture stops its hum (%s)" % str(_hums()))
+	_check(ear.deaths.is_empty(), "no death is left on watch")
+	ear.free()
+	fx.free()
 
 
 func _live() -> void:
