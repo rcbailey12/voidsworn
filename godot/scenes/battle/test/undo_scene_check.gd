@@ -3,7 +3,8 @@ extends SceneTree
 # one hex and keeps movement, the card offers "Undo move", Backspace takes it back. Checks: the ship's view and the drawn
 # ship stand on the start hex and facing again, the reach overlay is rebuilt from there, the button is gone, Next ship is
 # back, a second Backspace does nothing, and no "unknown event kind" warning was raised (the undo event has its playback
-# branch). Prints PASS or FAIL lines; exit 0 when all pass.
+# branch). Issue 4530: once more with Reach Hatching and the Threat Map off, where no threat map runs afterwards to fill the
+# overlay in again. Prints PASS or FAIL lines; exit 0 when all pass.
 # Run: godot --headless --path godot --script res://scenes/battle/test/undo_scene_check.gd
 const BattleScene = preload("res://scenes/battle/battle.tscn")
 const ShipView = preload("res://render/ship_view.gd")
@@ -109,6 +110,17 @@ func _run() -> void:
 	b._on_key(KEY_BACKSPACE)
 	await _wait_idle(5000)
 	_check(b.api.take_events().is_empty() and int(b.VU[ship]["q"]) == q0, "a second Backspace changes nothing")
+	# issue 4530: no threat map, and nothing refreshed by hand
+	b.danger_on = false
+	b.threat_on = false
+	b._cmd(func(): return b.api.move(ship, st))
+	await _wait_idle(60000)
+	_check(int(b.VU[ship]["q"]) != q0 or int(b.VU[ship]["r"]) != r0, "with both overlays off the ship moved again")
+	b._on_key(KEY_BACKSPACE)
+	await _wait_idle(30000)
+	reach1 = b.reach_map.keys()
+	reach1.sort()
+	_check(int(b.VU[ship]["q"]) == q0 and int(b.VU[ship]["r"]) == r0 and reach1 == reach0, "with both overlays off Backspace alone brings the reach overlay back (%d hexes, %d before)" % [reach1.size(), reach0.size()])
 	var unknown: Dictionary = b.get_meta("unknown_events", {})
 	_check(not unknown.has("undo") and unknown.is_empty(), "no unknown event kind warning (%s)" % str(unknown.keys()))
 	print("undo scene check: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
