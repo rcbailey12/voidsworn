@@ -116,7 +116,7 @@ const MOVE_ESCORT_TURN := 1.3
 const NO_READY_GUN_IN_RANGE := "No ready gun can reach it."
 # Issue 4042 (First-10-Minutes audit, issue 3878): every card is at most two plain sentences about the input it teaches.
 # "select" swaps its Brace clause for the player's faction (_tip_body): a fleet that cannot Brace never reads about it,
-# and no other faction reads a Glasswright exception.
+# and no other faction reads a Glasswright exception. "move" does the same for the two fleets with no shields (issue 4554).
 const TIPS := [
 	["select", "Moving and facing", "Click a blue hex to plan your move, Q or E to turn, and Enter or Space to confirm. Moving 3 or more hexes makes you harder to hit, and Brace trades firing for less hull damage."],
 	["target", "Firing", "Click an enemy on a red hex to aim, then click it again or press Enter or Space to fire. Keys 1 to 6 arm one gun, and Esc clears the plan."],
@@ -128,6 +128,13 @@ const TIPS := [
 	["objective", "Objectives", "This fight's goal sits beside the round counter at the top left. Completing it wins the battle even with enemy ships still on the board."],
 	["resolve", "Admiral's Command", "Hover over Command to see its effect and what waiting adds. Press twice to give the order."],
 ]
+# Issue 4554: a sector flagship fight is won by none of the ways the player has learned, so its card comes before the others.
+# It has its own id, so an Objectives card taught by a Relay earlier in the run never uses it up.
+const TIP_FLAGSHIP := ["flagship", "Flagship fight", "Only destroying the enemy flagship wins this fight, even if its escorts break and run. You cannot retreat."]
+const TIP_NO_SHIELDS := {   # faction -> [title, body]: every hull of theirs has a shield pool of 0
+	"chorus": ["Regrowth", "Your ships have no shields, only hull. Every damaged ship regrows some of it at the start of each round."],
+	"eclipse": ["Rising hulls", "Your ships have no shields, only hull. A ship marked RISES reassembles the round after it is destroyed."],
+}
 const TIP_SELECT_NO_BRACE := "Click a blue hex to plan your move, Q or E to turn, and Enter or Space to confirm. Moving 3 or more hexes makes you harder to hit."
 
 var args := {}
@@ -202,6 +209,8 @@ var tip_current := ""
 var tip_dismissed := {}
 var tip_slot := ""
 var tip_shown_slots := {}
+var tip_card_slot := ""      # the activation the card on screen came up in
+var tip_card_old := false    # the turn has passed to another ship since, so the card gives way to the next one due (issue 4554)
 var tip_handed := false
 var tip_enemy_done := false
 var tip_shot := false
@@ -1080,6 +1089,9 @@ func _begin(a) -> void:
 	tip_dismissed.clear()
 	tip_slot = ""
 	tip_shown_slots.clear()
+	tip_card_slot = ""
+	tip_card_old = false
+	_station_fell_at = -1.0
 	tip_handed = false
 	tip_enemy_done = false
 	tip_shot = false
@@ -3690,6 +3702,7 @@ func _play_batch(bt: Dictionary) -> void:
 		if str((evs[sidx] as Dictionary).get("t", "")) in ["heal", "reflect", "self_burn", "death_save"]:
 			for sk in _structured_echoes(evs, sidx):
 				echo_skip[sk] = true
+	var blasts := blast_leads(evs)   # issue 4554: hit index -> the blast that threw it
 	var death_group: Array[Dictionary] = []
 	_live_cpu_end(live_us, "batch.setup")
 	while i < evs.size():
@@ -3769,11 +3782,19 @@ func _play_batch(bt: Dictionary) -> void:
 		if e["t"] == "hit":
 			for hk in hit_echoes(evs, i):
 				echo_skip[hk] = true
+			var blast := int(blasts.get(i, -1))
+			if blast >= 0 and not pre.has(blast):   # issue 4554: the blast goes off, then its victims take the hits
+				pre[blast] = true
+				await _play_event(evs[blast], bt["view"])
+				if _stale(gen):
+					return
 		if _clock_opening: LoadClock.mark("opening_event:" + str(e["t"]))
 		if e["t"] == "death" and death_group.size() > 1:
 			await _play_death_group(death_group, bt["view"])
 		else:
 			await _play_event(e, bt["view"], breaking_hit)
+		if e["t"] == "death" and not _stale(gen):
+			await _hold_big_break(death_group)
 		if e["t"] == "death":
 			death_group.clear()
 		if _stale(gen):
@@ -4018,6 +4039,11 @@ func _event_sfx(e: Dictionary, pos: Variant = null, gap_key := "") -> void:
 		o["pos"] = pos
 	if not gap_key.is_empty():
 		o["gap_key"] = gap_key
+	# Issue 4554: a blast is heard in its own faction's explosion. hit_ion's variants name the hull that was struck, so an
+	# ion blast keeps the plain cue.
+	var fac = e.get("faction")
+	if fac != null and str(fac) != "" and str(c[0]).begins_with("boom_"):
+		o["variant"] = str(fac)
 	sfx.play(str(c[0]), o)
 
 
@@ -4038,6 +4064,10 @@ func _play_burning_callout(e: Dictionary, batch_view := {}) -> void:
 	var bkey := "%s|fire" % buid
 	if not _batch_status_seen.has(bkey):
 		_batch_status_seen[bkey] = true
+		# Issue 4554: this callout is the ship's one fire beat in the batch (the status event after it is dropped as a repeat),
+		# so it lights the fire too.
+		if gfx != null and gfx.has_method("ship"):
+			STATUS_FX.status_apply_cue(gfx, gfx.ship(buid), "burning")
 		_float(buid, "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
 		_play_hazard_sfx(e, buid, "fire")
 
@@ -5599,6 +5629,46 @@ static func volley_end(evs: Array, i: int) -> int:
 	return j
 
 
+# Issue 4554: the rules send an area blast after the hits it threw (after the whole volley when one set it off), so its
+# picture used to go off behind them. Returns each such hit's event index -> its blast's index. A blast claims its victims'
+# hits walking back from itself, the last victim first; a hit a volley already plays, or one another blast claimed, is not
+# its own. A blast with no hit of its own (the ion pulse) is not listed and plays where the rules put it.
+const BLAST_WALK_STOPS := ["activation", "round", "side", "move", "undo"]
+const QUIET_BLASTS := ["chain_boom", "pyre_nova", "ram_splash"]   # their hits carry the blast's kind (rules.gd _quietHit)
+static func blast_leads(evs: Array) -> Dictionary:
+	var out := {}
+	if not evs.any(func(e): return e["t"] == "aoe_blast"):
+		return out
+	var in_volley := {}
+	var i := 0
+	while i < evs.size():
+		var end := volley_end(evs, i) if evs[i]["t"] == "fire" else i + 1
+		for k in range(i + 1, end):
+			in_volley[k] = true
+		i = end
+	for b in evs.size():
+		if evs[b]["t"] != "aoe_blast":
+			continue
+		var kind := str(evs[b].get("kind", ""))
+		var left: Array = evs[b].get("targets", []).filter(func(v): return v is Dictionary)
+		var k := b - 1
+		while k >= 0 and not left.is_empty() and evs[k]["t"] not in BLAST_WALK_STOPS:
+			var h: Dictionary = evs[k]
+			if h["t"] == "hit" and not in_volley.has(k) and not out.has(k) \
+					and (str(h.get("fx_look", "")) == kind if kind in QUIET_BLASTS else bool(h.get("float", true))):
+				for v in range(left.size() - 1, -1, -1):
+					if str(h.get("target")) == str(left[v].get("unit")) and _same_loss(h, left[v], "hull") and _same_loss(h, left[v], "shield"):
+						out[k] = b
+						left.remove_at(v)
+						break
+			k -= 1
+	return out
+
+
+static func _same_loss(a: Dictionary, b: Dictionary, pool: String) -> bool:
+	return is_equal_approx(float(a[pool]) if a.get(pool) != null else 0.0, float(b[pool]) if b.get(pool) != null else 0.0)
+
+
 # Issues 3775 and 4128: the rules' summary floats a volley or a lone hit already drew (battle_volley_math.gd, issue 4242).
 static func volley_echoes(evs: Array, i: int, j: int) -> Dictionary:
 	return VOLLEY.volley_echoes(evs, i, j)
@@ -6570,7 +6640,47 @@ func _play_death_group(group: Array[Dictionary], batch_view: Dictionary) -> void
 			return
 
 
+# Issue 4554 (RULEBOOK 6.6): a cruiser, capital or flagship that dies on the open board, with no kill cut-in, holds the turn
+# until it has come apart. The next ship used to act while the hull was still whole: a capital opens 2.0 s after it dies and
+# its core goes off 0.28 s later, and the turn went on after 0.8 to 1.6 s. A small hull keeps its brisk beat, a hulk that
+# never breaks holds nothing, and a hurry (Enter, Space or End ship) ends it. A late cut is capped as the kill cut-in's is.
+const BIG_BREAK_READ_S := 0.15   # effect seconds after the core
+func _hold_big_break(group: Array[Dictionary]) -> void:
+	if _kill_cut_opened or gfx == null or not gfx.has_method("death_core_at") or (bot and not _taking_shots) or args.has("bot-runs"):
+		return
+	var ids: Array[String] = []
+	for e in group:
+		var id := str(e["unit"])
+		var sv = views.get(id)
+		if is_instance_valid(sv) and not bool(VU.get(id, {}).get("squadron", false)) and death_reads_big(gfx, id, VU.get(id, {}), sv.L):
+			ids.append(id)
+	if ids.is_empty():
+		return
+	var gen := _gen
+	var late_at := _kill_core_late_at("", ids)
+	var waited_ms := 0
+	var prev_ms := Time.get_ticks_msec()
+	while not skip and not quitting and waited_ms < int(KILL_CORE_WAIT_MAX * 1000.0):
+		var pending := _group_core_pending(ids)
+		var read_at := -INF
+		for id in ids:
+			read_at = maxf(read_at, float(gfx.death_core_at(id)) + BIG_BREAK_READ_S)
+		if (float(gfx.now) >= late_at) if pending else (float(gfx.now) >= read_at):
+			return
+		await get_tree().process_frame
+		if _stale(gen) or not is_inside_tree():
+			return
+		var now_ms := Time.get_ticks_msec()
+		if not get_tree().paused:
+			waited_ms += maxi(0, now_ms - prev_ms)
+		prev_ms = now_ms
+
+
+var _kill_cut_opened := false   # whether the death playing now got a kill cut-in, which keeps its own hold (_kill_hold)
+
+
 func _open_kill_cut(e: Dictionary, group: Array[Dictionary] = []) -> bool:
+	_kill_cut_opened = false
 	if kill_hold_until >= 0.0:
 		return false
 	var id = e.get("unit")
@@ -6579,6 +6689,7 @@ func _open_kill_cut(e: Dictionary, group: Array[Dictionary] = []) -> bool:
 			kill_cut_skipped_cold += 1
 		elif _kill_frame(id, e.get("by"), group):
 			recording_cue.emit("cut_start", "kill: %s" % _name(id))
+			_kill_cut_opened = true
 			return true
 	if not cine_saved.is_empty():
 		_cine_release()   # the killing shot left its cut up for a kill cut that is not coming
@@ -6809,6 +6920,8 @@ const FINAL_EXPLOSION_WAIT_MS := 3000
 const FINAL_DEATH_VISUAL_WAIT_MS := 4500
 const FINAL_CAPITAL_SETTLE_S := 1.15   # effect seconds after the core
 var _final_visual_hold := false        # true while the banner waits; a key or a click clears it
+const STATION_LAST_BLAST_S := 0.44     # fx_death.gd station_fall: its third blast, after the fall begins
+var _station_fell_at := -1.0           # effect clock when the defended station began to fall; -1 when it still stands
 
 
 # One end sound (issue 1448): the music's fanfare, or the synth sting only when the music cannot play one (music off,
@@ -6893,11 +7006,17 @@ func _final_death_had_capital() -> bool:
 	return false
 
 
+# Issue 4554: a lost station goes up in three blasts. The banner and the top bar's "Battle over" wait for the last one and the
+# same settle beat a capital gets.
+func _station_falling() -> bool:
+	return _station_fell_at >= 0.0 and gfx != null and float(gfx.now) - _station_fell_at < STATION_LAST_BLAST_S + FINAL_CAPITAL_SETTLE_S
+
+
 func _wait_final_death(gen: int) -> void:
 	var waited_ms := 0
 	var prev_ms := Time.get_ticks_msec()
 	_final_visual_hold = true
-	while _final_visual_hold and waited_ms < FINAL_DEATH_VISUAL_WAIT_MS and (_final_death_visual_pending() or _final_death_had_capital()):
+	while _final_visual_hold and waited_ms < FINAL_DEATH_VISUAL_WAIT_MS and (_final_death_visual_pending() or _final_death_had_capital() or _station_falling()):
 		await get_tree().process_frame
 		if _stale(gen) or quitting or not is_inside_tree():
 			break
@@ -6974,6 +7093,7 @@ func _end_flow() -> void:
 	_clear_board_hover()
 	if volley and is_instance_valid(board) and board.fills != null and board.rings != null:
 		_overlay()   # the hover's own redraw runs only when the pointer was on the board
+	_station_fell_at = -1.0
 	if board != null:
 		board.set_process_unhandled_input(false)
 		# Neon 6.9a sweep (Dec 8 2026): the fall lives on the G4 fx (fx.gd station_fall), never on the fx_stub, which has none.
@@ -6986,6 +7106,8 @@ func _end_flow() -> void:
 					if unit.get("side") == "player":
 						faction = str(unit.get("fac", FLOOK.FALLBACK))
 						break
+				if is_instance_valid(station):
+					_station_fell_at = float(gfx.now)
 				gfx.station_fall(station, faction)
 	# issue 1559 item 8: Fight again (the menu) during the victory beat starts a new battle while this one still waits; its
 	# end card must not land in the new fight
@@ -6999,10 +7121,12 @@ func _end_flow() -> void:
 	await wait(500.0)
 	if _stale(g):
 		return
-	if gfx != null and not withdrawal and not (bot and not _taking_shots) and not args.has("bot-runs"):
+	# A station lost with ships still out is settled as a withdrawal, and its fall is seen all the same (issue 4554).
+	if gfx != null and (not withdrawal or _station_falling()) and not (bot and not _taking_shots) and not args.has("bot-runs"):
 		await _wait_final_death(g)
 		if _stale(g):
 			return
+	_station_fell_at = -1.0   # the hold is over, also when a click or its cap ended it early
 	if _turn_label != "Battle over":
 		_refresh_ui()   # PT9 note 015: the last beat has played, so the top bar says so with the banner
 	if not withdrawal:
@@ -7058,7 +7182,7 @@ func _continue_when_read(g: int, secs: float) -> void:
 			return
 		if not is_instance_valid(hud.menu) and not get_tree().paused:
 			secs -= get_process_delta_time()
-	_on_action("continue", null)
+	_on_action("continue", AUTO_PRESS)
 
 
 # ---------------------------------------------------------------- selection, overlays, tips
@@ -7127,6 +7251,10 @@ func _usable(u: Dictionary) -> bool:
 func select(id: String, how := "pick") -> void:
 	if id != sel:
 		tip_slot = "%s:player:%s" % [str(V.get("round", 1)), id]
+		# Issue 4554: the rules send no activation when your next ship comes up (only with its first order, and none in Classic),
+		# so the turn passes here. Looking at another ship before one acts passes nothing.
+		if how == "auto" or _classic():
+			_tip_turn_passed()
 	var su: Dictionary = VU.get(id, {})
 	if api != null and api.phase == "player" and _usable(su):
 		tip_handed = true
@@ -8494,17 +8622,56 @@ static func _strip_bb(t: String) -> String:
 
 
 func _ram_press() -> void:
-	if sel == "" or not _can_act() or not _usable(_sel_unit()):
+	if not _ship_can_order():
 		return
 	if mode == "ram":
 		_ram_commit()
 		return
 	var rm = _ui(sel).get("ram")
 	if not rm is Dictionary:
+		hud.toast(_ram_refusal(_sel_unit()))
 		return
 	_enter_targeting_mode("ram")
 	plog.note("arms ram")
+	_press_click()
 	_refresh_ui()
+
+
+# Issue 4554: H, C and X used to do nothing at all when the order was not open. Each says why in one line, as B does. While
+# a turn plays out or the enemy acts they stay quiet, as every order key does.
+func _ship_can_order() -> bool:
+	if not _can_act():
+		return false
+	if sel == "" or not _usable(_sel_unit()):
+		hud.toast("Pick one of your ready ships first.")
+		return false
+	return true
+
+
+static func _ram_refusal(u: Dictionary) -> String:
+	if u.get("braced", false):
+		return "A braced ship can't ram."
+	if int(_z0(u.get("moveLeft"))) <= 0:
+		return "Can't ram after firing." if u.get("fired", false) else "No movement left to ram with."
+	return "Ram needs an enemy dead ahead and room to charge."
+
+
+func _ability_refusal(u: Dictionary) -> String:
+	var ab := str(u.get("ab")) if u.get("ab") != null else ""
+	if ab in ["", "launch"]:
+		return "This ship has no ability to use."
+	var named := str(TBL.get("ABILITIES", {}).get(ab, {}).get("n", "The ability"))
+	var cd := int(_z0(u.get("abCd")))
+	if cd > 0:
+		return "%s is ready in %d round%s." % [named, cd, "" if cd == 1 else "s"]
+	return "%s would do nothing right now." % named
+
+
+func _command_refusal() -> String:
+	var info: Dictionary = api.command_info() if api.has_method("command_info") else {}
+	if info.get("reserve_pending", false):
+		return "Your second Command is ready next round."
+	return "Your Command is already used this battle." if info.get("used", false) else "You have no Command to give."
 
 
 func _ram_commit() -> void:
@@ -9120,8 +9287,11 @@ func _on_battle_action(action: StringName, turn = null) -> void:
 			hud.toggle_log()
 			_frame_planning()
 		&"vs_command":
-			if api.has_method("can_command") and api.phase == "player" and not busy and _api_join() and api.can_command():
-				_on_action("command", null)   # #271 (ui_spec.md follow-up G): Command gets its key
+			if api.has_method("can_command") and api.phase == "player" and not busy and _api_join():
+				if api.can_command():
+					_on_action("command", null)   # #271 (ui_spec.md follow-up G): Command gets its key
+				else:
+					hud.toast(_command_refusal())
 		&"vs_undo":
 			_undo("backspace")   # issue 1450: take the last move or turn back, until the ship fires
 		&"vs_turn_left":
@@ -9151,8 +9321,12 @@ func _on_battle_action(action: StringName, turn = null) -> void:
 # Issue 4054 B4: the ship's own ability (Focus fire and the others) answers H, so it never shares F with the camera focus.
 # It takes the same path as its order button and only when that button is lit.
 func _ability_key() -> void:
-	if _can_act() and _usable(_sel_unit()) and _ability_lit(_ui(sel)):
+	if not _ship_can_order():
+		return
+	if _ability_lit(_ui(sel)):
 		_on_action("ability", null)
+	else:
+		hud.toast(_ability_refusal(_sel_unit()))
 
 
 func _ability_lit(ui: Dictionary) -> bool:
@@ -9306,12 +9480,14 @@ func _rotate(d: int, turn = null) -> void:
 		_plan_step()
 		plan = alts[posmod(i + (1 if d > 0 else -1), alts.size())]
 		_aims_check()
+		_press_click()
 		_refresh_ui()
 		return
 	if turn["kind"] == "hover":
 		# turning the preview on a hovered hex: pick the next facing that hex can be reached in
 		var hk: String = turn["at"]
 		hover_pick[hk] = int(hover_pick.get(hk, _alt_index(hk))) + (1 if d > 0 else -1 + reach_alt[hk].size())
+		_press_click()
 		_overlay()
 		return
 	# Issue 1589 (Codex on PR 1643, run 2): Q/E never send anything to the rules. With a Burn and fire planned the rules
@@ -9482,7 +9658,7 @@ func _undo(how: String) -> void:
 	# issue 1589: while a plan is open, Backspace takes back its last step (a target, a turn or a move); nothing reaches the
 	# rules. With no plan open it takes back a move the rules already made, as R376 says.
 	if not plan_steps.is_empty():
-		_plan_back(how)
+		_plan_back()
 		return
 	if not api.has_method("undo"):
 		return
@@ -9955,6 +10131,7 @@ func _call_section(sec: String) -> void:
 		if str(a["tid"]) == target:
 			a["sec"] = want
 	plog.note("calls " + (want if want != "" else "none"))
+	_press_click()
 	_refresh_ui()
 
 
@@ -9967,7 +10144,7 @@ func _plan_step() -> void:
 	plan_steps.append({"plan": plan, "k": plan_k, "target": target, "atk": atk, "aims": aims.duplicate(true), "armed": armed, "pinned": _pinned_uid})
 
 
-func _plan_back(how: String) -> void:
+func _plan_back() -> void:
 	var s: Dictionary = plan_steps.pop_back()
 	plan = s["plan"]
 	plan_k = s["k"]
@@ -9980,8 +10157,8 @@ func _plan_back(how: String) -> void:
 		_hud_unpin_target()
 	_sync_input_state()
 	plog.note("steps back")
-	if how == "backspace" and sfx != null:
-		sfx.play("ui_cancel")
+	if sfx != null:
+		sfx.play("ui_cancel")   # issue 4554: the deck's Undo as well as Backspace
 	_refresh_ui()
 
 
@@ -10177,6 +10354,11 @@ func _after_batches() -> void:
 		# issue 3141: a ship picked in the fleet list during the enemy's step stays up without a hand-over; give it its entry
 		if plog.open_for() != sel:
 			plog.open(_sel_unit(), int(V.get("round", 0)), "roster")
+		# Issue 4554: picked while the last order still played, its turn starts here. A card whose own ship can still act this
+		# round stays: that ship was only left for a look round the fleet.
+		tip_slot = "%s:player:%s" % [str(V.get("round", 1)), sel]
+		if tip_card_slot.get_slice(":", 0) != str(V.get("round", 1)) or not _usable(VU.get(tip_card_slot.get_slice(":", 2), {})):
+			_tip_turn_passed()
 		return
 	_hand_over()
 
@@ -10804,6 +10986,18 @@ const HUD_ORDERS: Array[String] = ["arm", "toggle_weapon", "called", "brace", "a
 const HUD_NEEDS_RULES: Array[String] = ["brace", "ability", "ram", "toggle_weapon", "called"]   # lost while the threat worker runs, so they wait as B, H and X do
 
 
+# Issue 4554: one press, one sound. These orders play their own cue where they act (the pick, Undo and Cancel, Confirm, an
+# armed gun, the brace lock, the Command), and one that is refused says why in a toast, so none takes the deck's plain click.
+const SELF_VOICED: Array[String] = ["undo", "next", "confirm", "cancel", "pick", "arm", "toggle_weapon", "called", "close_target",
+	"brace", "ability", "ram", "rotl", "rotr", "command", "role", "stance", "save_quit", "save_quit_older", "retreat", "retreat_confirm"]
+const AUTO_PRESS := "auto"   # the result strip that moves on by itself: nobody pressed Continue
+
+
+func _press_click() -> void:
+	if sfx != null:
+		sfx.play("ui_click")
+
+
 func _on_action(name: String, arg) -> void:
 	if _rules_halt_shown and name not in ["halt_exit", "report"]:
 		return
@@ -10822,8 +11016,8 @@ func _on_action(name: String, arg) -> void:
 	if (name in (HUD_ORDERS if _inputs_waiting() else HUD_NEEDS_RULES) or (looks and _inputs_waiting())) and _queue_threat_input(_on_action.bind(name, arg)):
 		return
 	# The pause menu plays its own opening cue. A click here would be cut off by the pause and finish on Resume.
-	if sfx != null and not (name == "menu" and pause_cb.is_valid()):
-		sfx.play("ui_click")
+	if name not in SELF_VOICED and not (name == "menu" and pause_cb.is_valid()) and not (name == "continue" and arg is String and arg == AUTO_PRESS):
+		_press_click()
 	match name:
 		"undo":
 			_undo("button")
@@ -10838,6 +11032,7 @@ func _on_action(name: String, arg) -> void:
 			if not u.is_empty() and not u["dead"]:
 				var act := _active_id()
 				if act != "" and act != str(arg):
+					_press_click()   # it still opens the other ship's sheet
 					inspect = str(arg)
 					hud.toast("Finish the %s first (%s ends it)." % [_name(act), KeyBindings.end_ship_keys()])
 					_refresh_ui()
@@ -10885,6 +11080,7 @@ func _on_action(name: String, arg) -> void:
 				var id := sel
 				var ab := str(_sel_unit().get("ab", ""))
 				if ab in ["nova", "blink"]:
+					_press_click()
 					if mode == ab:
 						_exit_targeting_mode()
 					else:
@@ -10922,6 +11118,7 @@ func _on_action(name: String, arg) -> void:
 			# the game asks for a second tap to confirm the once-per-battle Command
 			var now := Time.get_ticks_msec() / 1000.0
 			if now - cmd_armed_t > 3.0:
+				_press_click()
 				cmd_armed_t = now
 				hud.toast(_command_confirm_toast(_command_label()))   # issue 4042: name the button the player pressed
 				_refresh_ui()
@@ -10935,7 +11132,12 @@ func _on_action(name: String, arg) -> void:
 				plog.act("command")
 				# issue 529: a picked "you may" skill asks yes or no first (the rules hold the prompt; answering gives the Command)
 				if api.has_method("command_or_ask"):
-					_cmd(func(): return api.command_or_ask() != "")
+					var gave := [""]
+					_cmd(func():
+						gave[0] = api.command_or_ask()
+						return gave[0] != "")
+					if gave[0] == "ask":   # the given Command sounds its own call
+						_press_click()
 				else:
 					_cmd(func(): return api.command())
 		"ask":
@@ -10947,13 +11149,15 @@ func _on_action(name: String, arg) -> void:
 			var rid := sel
 			_plan_clear()
 			_exit_targeting_mode()
-			_cmd(func(): return api.change_role(rid))
+			if _cmd(func(): return api.change_role(rid)):
+				_press_click()
 		"stance":
 			var sid := sel
 			var stn := str(arg)
 			_plan_clear()
 			_exit_targeting_mode()
-			_cmd(func(): return api.stance(sid, stn))
+			if _cmd(func(): return api.stance(sid, stn)):
+				_press_click()
 		"menu":
 			_open_menu()
 		"keys":
@@ -11004,6 +11208,7 @@ func _on_action(name: String, arg) -> void:
 			if name == "save_quit" and round_on_disk != round_saved:
 				_open_menu()
 				return
+			_press_click()
 			hud.hide_menu()
 			sfx.stop_sting()
 			ended = true
@@ -11025,14 +11230,16 @@ func _on_action(name: String, arg) -> void:
 					and api != null and api.phase == "player" and hud.menu == null and not _hud_key_bindings_open():
 				var cost := "Leave this battle?"
 				if in_campaign:
-					cost = "Return to the previous stop. Each surviving ship loses 10% of its maximum hull."
+					cost = "Return to the previous stop. Each surviving ship loses 10% of its maximum hull." + _retreat_hunter_cost()
 				var obj_d = V.get("obj") if V is Dictionary else null
 				if obj_d is Dictionary and obj_d.get("type") == "defend" and int(V.get("round", 0)) >= int(obj_d.get("rounds", 0)) and int(obj_d.get("hp", 0)) > 0:
 					cost = "Final round of Hold the station: surviving this round wins! " + cost
+				_press_click()
 				hud.show_menu("Retreat?", [["Stay", "menu_close"], ["Retreat", "retreat_confirm"]], 0, cost, "retreat_prompt")
 		"retreat_confirm":
 			if can_retreat and not ending and not _rules_halt_shown and not busy and not thinking and not warming and not ended \
 					and api != null and api.phase == "player" and hud.menu != null and hud.menu_tag == "retreat_prompt":
+				_press_click()
 				hud.hide_menu()
 				ended = true
 				_settle_retreat(_gen)
@@ -11044,6 +11251,20 @@ func _on_action(name: String, arg) -> void:
 			start_default()
 		"quit":
 			_quit()
+
+
+# Issue 4554: what a retreat gives the Hunter, read from the run that will charge it (campaign.gd finishBattle), so the prompt
+# names it only when it is true. A dead Hunter, a clock that is already full or a fight outside a run adds nothing.
+func _retreat_hunter_cost() -> String:
+	var host = get_parent().get("campaign") if get_parent() != null else null
+	var C = host.get("C") if host != null and is_instance_valid(host) else null
+	if C == null or not C.has_method("hunterClockProjection") or not (C.hunterRead() is Dictionary):
+		return ""
+	var clock: Dictionary = C.hunterClockProjection(1)
+	var strike := bool(clock["strike"])
+	if float(clock["delta"]) > 0.0:
+		return " The Hunter clock moves +%s%s." % [_n(clock["delta"]), " and sets off a Hunter strike" if strike else ""]
+	return " It sets off a Hunter strike." if strike else ""
 
 
 # ---------------------------------------------------------------- issue 529: the tree prompts
@@ -11452,7 +11673,7 @@ var _turn_label := "Battle over"   # the top bar's turn words, kept while the la
 
 # PT9 note 015: the rules are over at the killing blow, but the top bar says so only once the last ship has broken up.
 func _last_beat_playing() -> bool:
-	return (busy and not ended) or _final_visual_hold or _kill_cut_holding()
+	return (busy and not ended) or _final_visual_hold or _kill_cut_holding() or _station_falling()
 
 
 func _refresh_ui() -> void:
@@ -13618,7 +13839,10 @@ func _tip_retire(id: String, why: String) -> void:
 	tips[id] = true
 	if tip_pending == id: tip_pending = ""
 	_tip_log("retire", id, why)
-	_save_opts()
+	if tip_current == id:   # issue 4554: the player just did what the card on screen teaches, so it goes and the next can come
+		_tip_dismiss(why)
+	else:
+		_save_opts()
 
 
 # Council item 18 (issue 1403): an action card the player has not seen yet is not retired by the action it teaches. "Taking
@@ -13640,17 +13864,20 @@ func _tip_dismiss(why: String) -> void:
 	_save_opts()
 
 
+func _tip_turn_passed() -> void:
+	if tip_current != "" and tip_slot != tip_card_slot: tip_card_old = true
+
+
 # Only completed rules events count, never a click, a preview, or a rejected command.
 func _tip_completed(e: Dictionary) -> void:
 	var kind := str(e.get("t", ""))
 	if kind == "activation":
 		tip_slot = "%s:%s:%s" % [str(V.get("round", 1)), str(e.get("side", "")), str(e.get("unit", ""))]
+		_tip_turn_passed()
 	# issue 4042 (audit 3878): the player's Command names no unit; giving it retires the Command card in the saved tips,
 	# so a later battle never teaches a Command the player has already used
 	if kind == "command" and e.get("side") == "player":
 		_tip_retire("resolve", "command")
-		if tip_current == "resolve":   # the card on screen goes too: it no longer describes anything the player can do
-			_tip_dismiss("command")
 		return
 	var id := str(e.get("unit", ""))
 	if _side(id) != "player" or _is_wing(id): return
@@ -13663,7 +13890,7 @@ func _tip_completed(e: Dictionary) -> void:
 
 
 func _tutorial() -> void:
-	if tips_off or bot or showcase or ended or not tip_handed or hud.tipcard != null or V.is_empty() or not _api_join(): return
+	if tips_off or bot or showcase or ended or not tip_handed or (hud.tipcard != null and not tip_card_old) or V.is_empty() or not _api_join(): return
 	var info: Dictionary = api.teaching_info()
 	var battle_n := int(info.get("battle", 1))
 	var targets := _red_ring_guns() > 0
@@ -13683,22 +13910,40 @@ func _tutorial() -> void:
 		# issue 4042: Command is taught the first time it is ready, from Battle 2 on (after the objective card); using it first
 		# retires the card for good (_tip_completed), so it never teaches what the player already did
 		"resolve": battle_n >= 2 and command_ready,
-		"objective": battle_n >= 2 and V.get("obj") != null and str(V["obj"].get("type", "rout")) not in ["rout", "ambush"]}
+		"objective": battle_n >= 2 and V.get("obj") != null and str(V["obj"].get("type", "rout")) not in ["rout", "ambush"],
+		"flagship": boss_fight}
+	var cards := [TIP_FLAGSHIP] + TIPS
 	# One waiting condition only. It keeps its place until the next available activation.
 	if tip_pending == "":
-		for t in TIPS:
-			if not tips.has(t[0]) and not tip_dismissed.has(t[0]) and cond.get(t[0], false):
+		for t in cards:
+			if not tips.has(t[0]) and not tip_dismissed.has(t[0]) and t[0] != tip_current and cond.get(t[0], false):
 				tip_pending = t[0]
 				break
 	if tip_pending == "" or busy or warming or opening or tip_slot == "" or tip_shown_slots.has(tip_slot): return
-	for t in TIPS:
+	for t in cards:
 		if t[0] == tip_pending:
+			_tip_dismiss("next_card")   # one nobody clicked away; it was not learned, so a later battle shows it again
 			tip_current = tip_pending
 			tip_pending = ""
 			tip_shown_slots[tip_slot] = true
-			hud.show_tipcard(t[0], t[1], _tip_body(t))
+			tip_card_slot = tip_slot
+			tip_card_old = false
+			hud.show_tipcard(t[0], _tip_title(t), _tip_body(t))
 			_tip_log("show", t[0])
 			return
+
+
+func _tip_title(t: Array) -> String:
+	var own := _no_shield_card()
+	return str(own[0]) if t[0] == "move" and not own.is_empty() else str(t[1])
+
+
+# The Chorus and Eclipse card in place of the shield bar's, or [] for a fleet with a shield anywhere in it (one captured
+# Eclipse hull leading a Crusade fleet is no Eclipse fleet).
+func _no_shield_card() -> Array:
+	if V.get("units", []).any(func(u): return u.get("side") == "player" and float(_z0(u.get("shMax"))) > 0.0):
+		return []
+	return TIP_NO_SHIELDS.get(_player_fac(), [])
 
 
 # Issue 4042: the card text the player reads. "select" drops its Brace clause for a fleet whose faction cannot Brace;
@@ -13717,6 +13962,10 @@ func _tip_body(t: Array) -> String:
 			return "Click an enemy on a red hex to aim, then click it again or press %s to fire. Keys %s arm one gun, and Esc clears the plan." % [KeyBindings.confirm_keys(), KeyBindings.weapon_keys_plain()]
 		"fired":
 			return "Sides alternate one ship at a time until every ship has acted. Press %s to end this ship early, or %s for the next ship." % [KeyBindings.end_ship_keys(), KeyBindings.key_label(&"vs_next_ship")]
+		"move":
+			var own := _no_shield_card()
+			if not own.is_empty():
+				return str(own[1])
 		"threat":
 			return "Press %s to see enemy fire next turn. Darker hexes take more fire." % KeyBindings.key_label(&"vs_threat_map")
 		"close":
