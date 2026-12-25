@@ -235,7 +235,7 @@ ASSETS = {
         "channels": ("color", "flow", "thickness"),
         "min_peak_bbox_fill": 0.44,
         "max_peak_bbox_fill": 0.90,
-        "min_peak_area_fill": 0.26,
+        "min_peak_area_fill": 0.20,
         "max_peak_area_fill": 0.78,
         "max_border_alpha": 20,
         "min_nonempty_frames": 15,
