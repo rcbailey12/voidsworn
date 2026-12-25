@@ -5482,8 +5482,13 @@ static func marks_for(hull, look: String, w: int, p: Vector3, n: Vector3, dir: V
 			if look == "nlance":
 				e.style = S_NLANCE
 			out.append(e)
-		"ion", "doom":
+		"ion":
 			out.append(surface(p, n, L * 0.06 * wk * g, seed_v, S_ION))
+		"doom":
+			# Issue 4533: the Corona Arc cuts one long trench in the null lance's violet (R372), not a blue ion fern
+			var arc := slot(hull, p, n, n.cross(tang), L * 0.006 * wk * sqrt(g), L * 0.05 * wk * g, seed_v)
+			arc.style = S_NLANCE
+			out.append(arc)
 		"macro", "battery", "auto", "scatter", "prism", "guns":
 			if look in ["auto", "scatter", "guns"]:
 				# light guns chip and scratch; they never open the hull (pits only, nothing torn through)

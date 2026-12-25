@@ -2,20 +2,20 @@ extends RefCounted
 # Issue 3123 run 2 (Ryan, Dec 6 2026 playtest): "when a shot misses it just stops a little off the ship". A miss now
 # carries past the target the way its weapon would: beams and lasers run on past the hull and fade, shells and bolts fly
 # on and fade, and torpedoes, rockets and the Glasswright star fly on a short way and self-destruct in the air. It uses
-# the weapon kits already in game (fx_weapons._burst flash and cool gas, the impact layer's baked threads and the star's
+# the weapon kits already in game (fx_weapons._burst flash and cool gas, the shooter's own splinters and the star's
 # glass fracture), no separate system.
 # A Spread Pattern volley that missed outright bursts at its pass point with a real warhead detonation (issue 4127, #018)
 # so missed rounds never vanish silently in mid-air. Craft runs, the ram, flak and the Acid Thorn keep their own pass-by.
 
 const BOOK := preload("res://fx/layers/book.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
+const SUBSTANCE := preload("res://fx/fx_substance.gd")
 
 const ORDNANCE := ["torp", "rockets", "star"]
 const SKIP := ["ram", "guns", "bombs", "sporeb", "tendril"]
 # How far past the pass point a miss carries, in the target's hull lengths: far enough to read as flying on at
 # camera 170, short enough that ordnance self-destructs near the fight.
 const CARRY := {"beam": Vector2(2.6, 3.6), "bolt": Vector2(2.4, 3.4), "ordnance": Vector2(1.1, 1.7)}
-const THREADS := {"torp": "lw_impact_threads_torp", "rockets": "lw_impact_threads_rockets"}
 
 
 static func kind(W, lk: String) -> String:
@@ -64,7 +64,8 @@ static func _detonate_ordnance(fx, W, lk: String, shot_by: String, p: Vector3, T
 	W._burst(fx, p, -dir, T, size, "flash", 0.24, col, 3.0 * (1.1 if near_miss_burst else 1.0), 18.0 * rung * burst_k)
 	W._burst(fx, p, -dir, T + 0.04, size * 1.15, "cool", 0.6, col, 0.65, 0.0, dir * 1.2 * k, 0.5)
 	if near_miss_burst:
-		var core_id := "wpn_impact_energy_core" if lk == "star" else "wpn_impact_kinetic_core"
+		var kinetic: bool = lk != "star" and SUBSTANCE.of(shot_by)["kinetic_core"]
+		var core_id := "wpn_impact_kinetic_core" if kinetic else "wpn_impact_energy_core"
 		W.COMBAT_VFX.draw(fx, core_id, p, -dir, T + 0.01, size * 0.95, 0.42, col, 1.25 * calm,
 			dir * 0.5 * k * fx.unit, 0.9, 14.0 * rung)
 		BOOK.draw(fx, "lw_muzzle_ring", p, -dir, T, size * 1.5, 0.34, col.lerp(Color.WHITE, 0.25), 1.3 * calm, Vector3.ZERO, 0.85, 1.0, 20.0 * rung)
@@ -74,15 +75,10 @@ static func _detonate_ordnance(fx, W, lk: String, shot_by: String, p: Vector3, T
 			if BOOK.has("lw_impact_fracture_star"):
 				BOOK.draw(fx, "lw_impact_fracture_star", p, dir, T + 0.04, 2.0 * weight * k * burst_k, 0.55, col,
 					1.5 if not fx.reduce_flashing else 0.65)
-		elif shot_by == "eclipse":
-			fx.motes(p, dir, T + 0.02, shot_by, 4.2 * k * weight * rung * burst_k, 0.8)   # issue 4154: obsidian, no threads
-			fx.rng.randf()   # the thread card's draw
 		else:
-			var thread_kind := str(THREADS.get(lk, THREADS["torp"]))
-			if BOOK.has(thread_kind):
-				var tint: Color = col.lerp(Color(1.0, 0.72, 0.36), 0.5)
-				BOOK.draw(fx, thread_kind, p, dir, T + 0.02, 6.0 * k * weight * rung * burst_k, 0.5, tint,
-					1.6 * (0.7 if fx.reduce_flashing else 1.0))
+			# issues 4154 and 4533: the shooter's own splinters, no threads
+			fx.motes(p, dir, T + 0.02, shot_by, 4.2 * k * weight * rung * burst_k, 0.8)
+			fx.rng.randf()   # the thread card's draw
 	fx.light(p, T, 0.16 if near_miss_burst else 0.14, (1.8 if near_miss_burst else 1.4) * rung * (0.7 if fx.reduce_flashing else 1.0),
 		col.lerp(Color.WHITE, 0.4), 0, (24.0 if near_miss_burst else 0.0) * rung)
 	if near_miss_burst:
