@@ -1814,8 +1814,9 @@ static func _scrap_specs(key: String) -> Array:
 
 
 static func _interior_source(source) -> Material:
-	for mi: MeshInstance3D in source.meshes:
-		if not is_instance_valid(mi) or mi.mesh == null: continue
+	for part in source.meshes:
+		if not is_instance_valid(part) or not part is MeshInstance3D or part.mesh == null: continue
+		var mi: MeshInstance3D = part
 		for i in mi.mesh.get_surface_count():
 			var inside := mi.mesh.surface_get_material(i)
 			if HULL.interior_material(inside) and HULL.interior_role(inside)[0] in [0, 3]:

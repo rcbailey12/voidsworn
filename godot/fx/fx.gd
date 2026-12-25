@@ -4754,8 +4754,9 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 		ship.turret_feet()
 		ship.door_boxes()
 		for mesh in ship.meshes:
+			if not is_instance_valid(mesh): continue   # issue 4502: before the cast, which reads a freed part in the release build
 			var mi := mesh as MeshInstance3D
-			if not is_instance_valid(mi) or mi.mesh == null:
+			if mi == null or mi.mesh == null:
 				continue
 			for si in mi.mesh.get_surface_count():
 				var source := mi.get_active_material(si)
@@ -5133,8 +5134,10 @@ func _prepare_destruction(ship: SHIP, covered: bool) -> void:
 			HULL.interior_material_v2(null, Transform3D.IDENTITY, {}, BREACH.wound_of(ship.faction), ship.hull.L, 1.0)]
 	if covered: return
 	_surface_warm.append(_warm_arrival_scrap.bind(ship))
-	for mi: MeshInstance3D in ship.meshes:
-		if not is_instance_valid(mi) or not mi.mesh is ArrayMesh: continue
+	for part in ship.meshes:
+		if not is_instance_valid(part) or not part is MeshInstance3D: continue
+		var mi: MeshInstance3D = part
+		if not mi.mesh is ArrayMesh: continue
 		for si in mi.mesh.get_surface_count():
 			_surface_warm.append(_warm_damage_surface.bind(ship, mi, si))
 
@@ -7048,14 +7051,16 @@ func _warm_dim_draw(tmp: Node3D) -> void:
 # makes the frame wait for the card. The label joint strips stay hidden until the kill, so no earlier read covers them.
 func _warm_cut_arrays(ship: SHIP) -> void:
 	for mesh in ship.meshes:
+		if not is_instance_valid(mesh): continue
 		var mi := mesh as MeshInstance3D
-		if is_instance_valid(mi) and mi.mesh is ArrayMesh:
+		if mi != null and mi.mesh is ArrayMesh:
 			for si in mi.mesh.get_surface_count():
 				ship.current_arrays(mi, si, true)
 	if DEATH._uses_label_split(ship):
 		for value in ship.hull.destruct_faces.values():
+			if not is_instance_valid(value): continue
 			var face := value as MeshInstance3D
-			if is_instance_valid(face) and face.mesh is ArrayMesh:
+			if face != null and face.mesh is ArrayMesh:
 				for si in face.mesh.get_surface_count():
 					ship.arrays_of(face.mesh, si, true)
 
