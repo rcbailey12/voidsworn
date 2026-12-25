@@ -53,6 +53,7 @@ var _close_dof := false
 var _dof_room := 0.0
 var _dof_ease := DOF_RELEASE_S   # seconds into a close-up's eased release; DOF_RELEASE_S when none is running
 var _dof_ease_from := 0.0        # the blur it started from
+var _nebula_today := OS.get_environment("VS_NEBULA_ROUTE") == "today"   # bench only; read once when the rig is made
 var cinema_zoom_dof := false
 var front_fill_distance := false
 const DOF_AMOUNT := 0.075
@@ -765,14 +766,14 @@ func _process(dt: float) -> void:
 
 func _apply() -> void:
 	# Issue 368: fixed zoom bands reserve froxels for the board.
-	if OS.get_environment("VS_NEBULA_ROUTE") != "today":
+	if not _nebula_today:
 		near = 15.0 if _cr >= 100.0 else (5.0 if _cr >= 45.0 else 1.0)
 	far = far_for(_cr, _ct + shake, bounds)
 	if current:
 		RenderingServer.global_shader_parameter_set(NEAR_GLOBAL, near)
 	# Keep the far side of a cloud in range as the player zooms out.
 	var env := get_world_3d().environment if is_inside_tree() else null
-	if env != null and env.volumetric_fog_enabled and OS.get_environment("VS_NEBULA_ROUTE") != "today":
+	if env != null and env.volumetric_fog_enabled and not _nebula_today:
 		env.volumetric_fog_length = maxf(250.0, _cr + 200.0)
 	var p := _set_pose(_ca, _cb, _cr, _ct, shake)
 	var tg := _ct + shake

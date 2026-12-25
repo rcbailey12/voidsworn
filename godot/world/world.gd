@@ -2183,17 +2183,9 @@ func comets(r: RandomNumberGenerator, ext: Vector3) -> void:
 
 # ---------------------------------------------------------------- gas wisps (depth and parallax)
 
-# F4 r4: the sky's nebula is infinitely far, so it never moves against the board. A few dozen large, faint clouds of the
-# setting's gas at middle distance (round and below the board, never behind its hexes) slide past each other and past
-# the sky whenever the camera turns or zooms, which gives the space its depth. Noise comes from one small pre-made
-# texture (two reads per pixel), so the overdraw stays cheap.
-const WISP_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
-uniform vec3 c_a = vec3(0.4, 0.2, 0.1);
-uniform vec3 c_b = vec3(0.1, 0.15, 0.3);
-uniform float gain = 0.06;
+# The camera-facing, turned and sized quad WISP_SHADER and CLOUD_SHADER share. Stored shaders are found by their exact
+# text, so an edit here changes both.
+const PUFF_VERTEX := """
 varying vec4 vI;
 varying vec2 vQ;
 void vertex() {
@@ -2204,7 +2196,19 @@ void vertex() {
 	vQ = VERTEX.xy * 2.0;
 	c.xy += q * vI.x;
 	POSITION = PROJECTION_MATRIX * c;
-}
+}"""
+
+# F4 r4: the sky's nebula is infinitely far, so it never moves against the board. A few dozen large, faint clouds of the
+# setting's gas at middle distance (round and below the board, never behind its hexes) slide past each other and past
+# the sky whenever the camera turns or zooms, which gives the space its depth. Noise comes from one small pre-made
+# texture (two reads per pixel), so the overdraw stays cheap.
+const WISP_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
+uniform vec3 c_a = vec3(0.4, 0.2, 0.1);
+uniform vec3 c_b = vec3(0.1, 0.15, 0.3);
+uniform float gain = 0.06;""" + PUFF_VERTEX + """
 void fragment() {
 	float r = length(vQ);
 	if (r > 1.0) { discard; }
@@ -2386,18 +2390,7 @@ uniform vec3 c_lit = vec3(0.55, 0.13, 0.22);
 uniform vec3 c_glow = vec3(1.0, 0.72, 0.76);
 uniform float gain = 0.3;
 uniform float storm = 0.0;
-uniform vec3 bolt = vec3(0.65, 0.94, 1.0);
-varying vec4 vI;
-varying vec2 vQ;
-void vertex() {
-	vI = INSTANCE_CUSTOM;
-	vec4 c = MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
-	float a = vI.y * 6.2831;
-	vec2 q = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * VERTEX.xy;
-	vQ = VERTEX.xy * 2.0;
-	c.xy += q * vI.x;
-	POSITION = PROJECTION_MATRIX * c;
-}
+uniform vec3 bolt = vec3(0.65, 0.94, 1.0);""" + PUFF_VERTEX + """
 void fragment() {
 	float r = length(vQ);
 	if (r > 1.0) { discard; }
