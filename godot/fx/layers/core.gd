@@ -179,15 +179,31 @@ void fragment() {
 	// Advance smoothly across the authored bake's active cells.
 	float play_age = mix(age, max(0.0, (age - 0.35) / 0.65), calm * 0.45);
 	float frame = mix(frame_range.x, frame_range.y, clamp(play_age, 0.0, 1.0));
-	float a = floor(frame);
-	float b = min(a + 1.0, frame_range.y);
-	float blend = fract(frame);
 	vec2 uv = atlas_rect.xy + UV * atlas_rect.zw;
-	float flow_k = flow_range_uv * 2.0;
-	vec2 fa = (texture(motion, cell_uv(uv, a)).rg - 0.5) * flow_k;
-	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * flow_k;
-	vec2 ua = cell_uv(uv - fa * blend, a);
-	vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);
+	float a;
+	float b;
+	float blend;
+	vec2 ua;
+	vec2 ub;
+	// Issue 4579: discrete-nearest sampling for jumping-arc / shatter / void assets (flow_range_uv == 0.0);
+	// flow-advected inter-frame blending for fireballs and bio ruptures.
+	if (flow_range_uv <= 0.001) {
+		float nf = clamp(floor(frame + 0.5), frame_range.x, frame_range.y);
+		a = nf;
+		b = nf;
+		blend = 0.0;
+		ua = cell_uv(uv, nf);
+		ub = ua;
+	} else {
+		a = floor(frame);
+		b = min(a + 1.0, frame_range.y);
+		blend = fract(frame);
+		float flow_k = flow_range_uv * 2.0;
+		vec2 fa = (texture(motion, cell_uv(uv, a)).rg - 0.5) * flow_k;
+		vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * flow_k;
+		ua = cell_uv(uv - fa * blend, a);
+		ub = cell_uv(uv - fb * (1.0 - blend), b);
+	}
 	vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);
 	vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);
 	// Issue 3303 run 2: drive heat from volumetric optical depth (thick.r) and density-weighted heat (thick.b * gas.a),
@@ -236,13 +252,20 @@ void fragment() {
 			col = gas.rgb * n_lit * smoke_rgb * mix(1.0, 0.88, calm) * fx_gain;
 			alpha = clamp(gas.a * atlas_grade.y, 0.0, 1.0) * fade_in * fade * depth_soft * soft_env;
 		} else {
+			// Issue 4579: non-calm baked_palette renders the already-AgX-graded Cycles bake directly for vivid contrast;
+			// calm (reduce_flashing) still softly rolls high luma under knee so flash-budget checks stay compliant.
 			float luma = dot(gas.rgb, vec3(0.2126, 0.7152, 0.0722));
-			float calm_k = mix(1.0, 0.64, calm);
+			float calm_k = mix(1.0, 0.54, calm);
 			float gain = mix(0.92, 1.34, smoothstep(0.14, 0.82, luma)) * clamp(power, 0.45, 1.45) * calm_k * fx_gain;
 			vec3 raw = gas.rgb * n_lit * smoke_rgb * gain;
-			float knee = mix(1.35, 0.82, calm);
-			vec3 soft_hi = raw / (vec3(1.0) + raw * mix(0.22, 0.46, calm));
-			col = mix(raw, soft_hi * knee, smoothstep(0.55, 1.45, luma * gain));
+			if (calm > 0.01) {
+				float knee = mix(1.35, 0.82, calm);
+				float peak = max(raw.r, max(raw.g, raw.b));
+				float rolled = peak <= knee ? peak : knee + (knee - knee * exp(-(peak - knee) / max(knee, 0.0001)));
+				col = peak > 0.0001 ? raw * (rolled / peak) : raw;
+			} else {
+				col = raw;
+			}
 			alpha = clamp(gas.a * atlas_grade.y, 0.0, 1.0) * fade_in * fade * depth_soft * soft_env;
 		}
 	} else if (mode < 0.5) {

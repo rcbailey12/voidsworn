@@ -20,6 +20,7 @@ const ASSETS := {
 		"alpha_gain": 1.0,
 		"peak_frame": 7,
 		"hero_frame": 5,
+		"flow_range_uv": 0.030,
 	},
 	"death_hullbreaker_core": {
 		"faction": "hullbreakers",
@@ -34,6 +35,7 @@ const ASSETS := {
 		"alpha_gain": 1.0,
 		"peak_frame": 9,
 		"hero_frame": 5,
+		"flow_range_uv": 0.030,
 	},
 	"death_eclipse_void": {
 		"faction": "eclipse",
@@ -48,6 +50,7 @@ const ASSETS := {
 		"alpha_gain": 1.0,
 		"peak_frame": 15,
 		"hero_frame": 9,
+		"flow_range_uv": 0.0,
 	},
 	"death_glasswright_shatter": {
 		"faction": "glasswrights",
@@ -62,6 +65,7 @@ const ASSETS := {
 		"alpha_gain": 1.0,
 		"peak_frame": 15,
 		"hero_frame": 5,
+		"flow_range_uv": 0.0,
 	},
 	"death_chorus_rupture": {
 		"faction": "chorus",
@@ -76,6 +80,7 @@ const ASSETS := {
 		"alpha_gain": 1.0,
 		"peak_frame": 4,
 		"hero_frame": 5,
+		"flow_range_uv": 0.045,
 	},
 	"death_chorus_ichor": {
 		"faction": "chorus",
@@ -90,6 +95,7 @@ const ASSETS := {
 		"alpha_gain": 1.0,
 		"peak_frame": 11,
 		"hero_frame": 5,
+		"flow_range_uv": 0.045,
 	},
 	"death_meridian_arc_blast": {
 		"faction": "meridian",
@@ -104,6 +110,7 @@ const ASSETS := {
 		"alpha_gain": 1.0,
 		"peak_frame": 11,
 		"hero_frame": 5,
+		"flow_range_uv": 0.0,
 	},
 }
 
@@ -180,7 +187,7 @@ static func bind_asset(fx, m: ShaderMaterial, asset: String) -> bool:
 		m.set_shader_parameter("use_normal_map", false)
 	m.set_shader_parameter("baked_palette", true)
 	m.set_shader_parameter("organic_mode", 1.0 if bool(row.get("organic", false)) else 0.0)
-	m.set_shader_parameter("flow_range_uv", FLOW_RANGE_UV)
+	m.set_shader_parameter("flow_range_uv", float(row.get("flow_range_uv", FLOW_RANGE_UV)))
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0))
 	m.set_shader_parameter("frame_range", Vector2(0.0, 15.0))
 	m.set_shader_parameter("atlas_grade", Vector2(1.0, float(row.get("alpha_gain", 1.0))))

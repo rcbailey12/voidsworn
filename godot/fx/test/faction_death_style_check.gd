@@ -108,7 +108,8 @@ func _run() -> void:
 				"%s cruiser: vents layered gas from torn faces (%d cards)" % [r["fac"], r["split_gas"]])
 		else:
 			check(int(r["split_gas"]) == 0, "%s cruiser: no smoke at the break" % r["fac"])
-	var venting := [today, sun, ash, heg]
+	# Issue 4579: Meridian is an electric arc-discharge faction, now LOOK.smoke("meridian") == 0.0 (no grey soot in vacuum).
+	var venting := [today, sun, ash]
 	check(int(flesh["split_gas"]) == 0 and int(flesh["core_flash"]) == 0 and int(flesh["smoke"]) == 0,
 		"chorus cruiser: rupture has no gas cards, fire core or smoke")
 	for r in venting:

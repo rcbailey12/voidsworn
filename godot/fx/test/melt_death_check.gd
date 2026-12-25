@@ -46,9 +46,11 @@ func check(ok: bool, why: String) -> void:
 
 
 func _run() -> void:
-	var b := await _kill("meridian", "Cruiser", "blast")
+	# Issue 4579: Meridian smoke is now 0.0 (arc discharge in vacuum), so the non-melt smoke control
+	# switches to Hullbreakers (smoke 0.55) to still prove melt suppresses faction smoke.
+	var b := await _kill("hullbreakers", "Cruiser", "blast")
 	print("MELT control blast %s" % JSON.stringify(b))
-	check(LOOK.smoke("meridian") > 0.0 and int(b["haze"]) > 0, "control: a plain blast death draws its faction's smoke (%d)" % b["haze"])
+	check(LOOK.smoke("hullbreakers") > 0.0 and int(b["haze"]) > 0, "control: a plain blast death draws its faction's smoke (%d)" % b["haze"])
 	check(int(b["flash"]) > 0, "control: a plain blast death draws its flash (%d)" % b["flash"])
 	check(b["style"] != "melt" and b["overlay"] != "melt", "control: a blast death keeps its own look")
 	for c in [["meridian", "Cruiser"], ["eclipse", "Cruiser"], ["meridian", "Frigate"], ["hullbreakers", "Frigate"], ["sunward", "Cruiser"]]:

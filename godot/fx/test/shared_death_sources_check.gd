@@ -102,7 +102,9 @@ func _run() -> void:
 			cm.get_shader_parameter("min_pixels") > dm.get_shader_parameter("min_pixels"), faction + " cruiser and capital scale above heavy hit")
 		var mode: float = dm.get_shader_parameter("mode")
 		_check((mode != CORE.FLAME) == (faction in ["ithar", "deathless", "hegemony"]), faction + " preserves the no-flame modes")
-	_check(LOOK.smoke("deathless") == 0.0 and LOOK.smoke("ithar") == 0.0, "Eclipse and Glasswrights keep no smoke")
+	# Issue 4579: Meridian joins Eclipse and Glasswrights at zero smoke (arc discharge in vacuum emits no grey soot).
+	_check(LOOK.smoke("deathless") == 0.0 and LOOK.smoke("ithar") == 0.0 and LOOK.smoke("meridian") == 0.0,
+		"Eclipse, Glasswrights and Meridian keep no smoke")
 	var bio := WEAP._response_for("chorus")
 	_check(bio.tint == LOOK.ichor("chorus") and bio.mist == LOOK.scorch("chorus"), "Chorus hit uses shared muted ichor and gas")
 	_check(GAS.CORE_LIFE == 0.20 and GAS.SH.DAMAGE_PLUME.contains("float t = age;"), "vent heat is one 0.20 second shot")
