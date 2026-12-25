@@ -1,7 +1,8 @@
 extends SceneTree
 # Issue 3562 Stage 2 wiring regression check.
 # Verifies:
-# 1. All 7 RTX 5080 2048x2048 atlases exist, load cleanly via ResourceLoader, have valid RULEBOOK 3.14 .import sidecars
+# 1. All 7 RTX 5080 assets (4096x4096 color, 2048x2048 flow/thickness/normal) exist, load cleanly via ResourceLoader,
+#    have valid RULEBOOK 3.14 .import sidecars
 #    (BPTC + mipmaps for color; lossless + no mipmaps for flow/thickness/normal), and match bake_manifest.json SHA-256s.
 # 2. Every faction (voidsworn, corsair, deathless, ithar, chorus, hegemony) + both station fall styles trigger their
 #    exact Stage 2 RTX 5080 flipbook(s) during a live headless death sequence with ZERO duplicate legacy stub draws,
@@ -18,6 +19,9 @@ const CORE := preload("res://fx/layers/core.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 const BREAKUP := preload("res://fx/breakup_profile.gd")
+
+const COLOR_ATLAS_PX := 4096 # 4x4 grid of 1024px tiles.
+const AUX_ATLAS_PX := 2048 # 4x4 grid of 512px tiles: flow, thickness and normal.
 
 const EXPECTED_ASSETS := [
 	"death_sunward_core",
@@ -67,8 +71,9 @@ func _verify_manifest_and_atlases() -> void:
 		and "NVIDIA GeForce RTX 5080" in (doc.get("device", []) as Array),
 		"bake_manifest.json records RTX 5080 Cycles OPTIX provenance")
 	_check(int(doc.get("grid", 0)) == 4 and int(doc.get("frames", 0)) == 16
-		and int(doc.get("tile", 0)) == 512 and int(doc.get("atlas_size", 0)) == 2048,
-		"bake_manifest.json records 4x4 16-frame 512px tile 2048px atlas grid")
+		and int(doc.get("tile", 0)) == 1024 and int(doc.get("atlas_size", 0)) == COLOR_ATLAS_PX
+		and int(doc.get("aux_tile", 0)) == 512 and int(doc.get("aux_atlas_size", 0)) == AUX_ATLAS_PX,
+		"bake_manifest.json records 4x4 16-frame 1024px color tile 4096px atlas and 512px aux tile 2048px atlas")
 
 	var assets: Dictionary = doc.get("assets", {}) as Dictionary
 	_check(assets.size() == 7, "bake_manifest.json lists all 7 Stage 1 assets (%d)" % assets.size())
@@ -82,6 +87,9 @@ func _verify_manifest_and_atlases() -> void:
 			and float(entry.get("peak_bbox_fill", 0.0)) > 0.5,
 			"%s passes manifest framing/border metadata (bbox=%.4f, borderA=%d)" % [
 				asset_name, float(entry.get("peak_bbox_fill", 0.0)), int(entry.get("border_max_alpha", -1))])
+		_check(int(entry.get("tile", 0)) == 1024 and int(entry.get("atlas_size", 0)) == COLOR_ATLAS_PX
+			and int(entry.get("aux_tile", 0)) == 512 and int(entry.get("aux_atlas_size", 0)) == AUX_ATLAS_PX,
+			"%s manifest entry records 1024px color and 512px aux tiles" % asset_name)
 		var channels: Array = entry.get("channels", []) as Array
 		var files: Dictionary = entry.get("files", {}) as Dictionary
 		for ch_v in channels:
@@ -105,8 +113,9 @@ func _verify_manifest_and_atlases() -> void:
 					_check(has_uid and imp_txt.contains("compress/mode=0") and imp_txt.contains("mipmaps/generate=false"),
 						"%s .import uses lossless + no mipmaps + valid UID" % png_path.get_file())
 			var tex := ResourceLoader.load(png_path) as Texture2D
-			_check(tex != null and tex.get_width() == 2048 and tex.get_height() == 2048,
-				"%s loads via ResourceLoader as 2048x2048 Texture2D" % png_path.get_file())
+			var want_px := COLOR_ATLAS_PX if ch == "color" else AUX_ATLAS_PX
+			_check(tex != null and tex.get_width() == want_px and tex.get_height() == want_px,
+				"%s loads via ResourceLoader as %dx%d Texture2D" % [png_path.get_file(), want_px, want_px])
 
 
 func _make_ship(fx: FX, world: Node3D, id: String, faction: String, seams: Array = [-4.0, 4.0]):
@@ -237,8 +246,10 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 					var expected_dir := DEATH_VFX.DIR + vfx_asset + "/"
 					if atex == null or mtex == null or ttex == null \
 							or not atex.resource_path.begins_with(expected_dir) \
-							or atex.get_width() != 2048 or atex.get_height() != 2048:
-						atlas_binding_errors.append(vfx_asset + " missing 2048x2048 color/flow/thickness bindings")
+							or atex.get_width() != COLOR_ATLAS_PX or atex.get_height() != COLOR_ATLAS_PX \
+							or mtex.get_width() != AUX_ATLAS_PX or mtex.get_height() != AUX_ATLAS_PX \
+							or ttex.get_width() != AUX_ATLAS_PX or ttex.get_height() != AUX_ATLAS_PX:
+						atlas_binding_errors.append(vfx_asset + " missing 4096x4096 color or 2048x2048 flow/thickness bindings")
 					var spec: Dictionary = DEATH_VFX.spec(vfx_asset)
 					if bool(spec.get("has_normal", false)):
 						var ntex := mat.get_shader_parameter("normal_map") as Texture2D
