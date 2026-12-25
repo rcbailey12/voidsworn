@@ -1307,6 +1307,7 @@ func _check_line_stops_at_the_next_ship() -> void:
 	await _release_threat_worker(b, gate)
 	await _settle(b)
 	_check(b.selects == 1 and b.commands == 1 and b.plan == null and b._threat_inputs.is_empty(), "the next ship up at once: it is given nothing (%d ships, %d commands, plan %s)" % [b.selects, b.commands, b.plan])
+	_check(b.sel != "" and b._usable(b._sel_unit()) and b.sel == b.plog.open_for(), "the next ship up at once: it stays up (ship '%s', log '%s')" % [b.sel, b.plog.open_for()])
 	_free_battle(b)
 
 

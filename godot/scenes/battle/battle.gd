@@ -3809,7 +3809,6 @@ func _play_batch(bt: Dictionary) -> void:
 		hud.set_phase("", "")
 		if skip:
 			plog.hurries += 1
-		skip = false
 		var rk := int(V.get("round", 0))
 		pace_enemy[rk] = float(pace_enemy.get(rk, 0.0)) + game_t - t_batch
 		if args.has("pace-trace"):
@@ -3817,6 +3816,7 @@ func _play_batch(bt: Dictionary) -> void:
 			for e2 in evs:
 				kinds_b[str(e2["t"])] = int(kinds_b.get(str(e2["t"]), 0)) + 1
 			print("[pace] round %d batch %.2f s speed %.2f events %s" % [rk, game_t - t_batch, speed, JSON.stringify(kinds_b)])
+	skip = false   # issue 4530: a hurry ends with the batch it was given to. One given while the enemy thinks waits for its batch
 	speed = user_speed
 	_death_hits.clear()
 	# Issue 2366: the batch view brings recovered shields back online. Read the displayed pool before _sync replaces it.
@@ -9419,15 +9419,18 @@ func _blocked_by_open_plan() -> bool:
 
 
 # End ship (Space, the card's button, the top bar): the ship that is up stops (it holds position if it did nothing)
+# Issue 4530 (Ryan): the card's button refuses with a plan, an aim or a targeting mode open, as the key does. A ship that ends
+# by itself ("nothing_left") is no press, so it goes on.
 func _end_ship(how: String) -> void:
-	if how == "space" and _blocked_by_open_plan():
+	var pressed := how != "nothing_left"
+	if pressed and _blocked_by_open_plan():
 		return
 	if _queue_threat_input(_end_ship.bind(how)):
 		return
 	if not _can_act():
 		return
 	# Issue 4128 (#009): retain replay guard in case a queued End ship resumes after a plan or targeting mode opens.
-	if how == "space" and _blocked_by_open_plan():
+	if pressed and _blocked_by_open_plan():
 		return
 	var active := _active_id()
 	var id := sel
@@ -9439,6 +9442,14 @@ func _end_ship(how: String) -> void:
 			hud.toast("Pick one of your ready ships first.")
 			return
 	_tip_retire_seen("fired", "end_ship")
+	# Issue 4530: clear the card before the command goes out. With no enemy left to act the command plays out at once and hands
+	# over the next ship before _cmd returns, so clearing afterwards would drop that ship.
+	sel = ""
+	armed = -1
+	mode = ""
+	wing_sel = ""
+	cmd_armed_t = -9.0
+	_plan_clear()
 	if _classic():
 		_cmd(func(): api.end_turn(); return true)
 	elif active == "" and id != "":
@@ -9448,13 +9459,6 @@ func _end_ship(how: String) -> void:
 		plog.close(how)
 		_cmd(func(): api.end_activation(); return true)
 	sfx.play("ui_confirm")
-	sel = ""
-	armed = -1
-	mode = ""
-	wing_sel = ""
-	cmd_armed_t = -9.0
-	_plan_clear()
-	_sync_input_state()
 
 
 func _end_activation() -> void:
@@ -9496,8 +9500,7 @@ func _undo(how: String) -> void:
 	if _cmd(func(): return api.undo(id)):
 		plog.act("undo", {"how": how})
 		sfx.play("ui_cancel")
-		sel = id
-		reach_map.clear()   # rebuilt from the restored hex on the next refresh
+		sel = id   # the undo event has cleared the blue hexes, and the refresh inside _cmd has filled them again (issue 4530)
 
 
 func _classic() -> bool:
@@ -11017,7 +11020,9 @@ func _on_action(name: String, arg) -> void:
 			hud.hide_end()
 			_finish(result)
 		"retreat":
-			if can_retreat and _can_act() and hud.menu == null and not _hud_key_bindings_open():
+			# Issue 4530: the prompt reads only the view, so it opens while the threat worker owns the rules (_settle_retreat waits).
+			if can_retreat and not ending and not _rules_halt_shown and not busy and not thinking and not warming and not ended \
+					and api != null and api.phase == "player" and hud.menu == null and not _hud_key_bindings_open():
 				var cost := "Leave this battle?"
 				if in_campaign:
 					cost = "Return to the previous stop. Each surviving ship loses 10% of its maximum hull."
@@ -11100,7 +11105,8 @@ func _finish_skill_pick(skipped: bool) -> void:
 
 func _sync_ask() -> void:
 	var a = V.get("ask")
-	if a is Dictionary and not ended:
+	# Issue 4530: while an answer plays, the view still holds the prompt it answered. The refresh after playback opens a real one.
+	if a is Dictionary and not ended and not busy:
 		_set_cinematic(false)   # issue 4407: a question to answer brings the deck back
 		hud.show_ask(a)
 	elif hud.ask_panel != null:
