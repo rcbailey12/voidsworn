@@ -352,6 +352,7 @@ func _cores() -> void:
 			var baked_vent := false
 			var hearts := []
 			var peaks := []
+			var blasts := 0
 			while fx.now < due + 0.5:
 				fx.step(DT)
 				# the vent jet goes to the struck hull's own heat pool, so read the sprite kind of the last one sent there
@@ -361,23 +362,27 @@ func _cores() -> void:
 					if m.visible and str(m.get_meta("pic_key", "")).begins_with("impact|"):
 						hearts.append((m.material_override as ShaderMaterial).get_shader_parameter("impact_heart"))
 						peaks.append(float((m.material_override as ShaderMaterial).get_shader_parameter("impact_peak")))
+					blasts += int(m.visible and m.get_meta("pilot_kind", "") == "lw_flash_sunward_heavy_hit")
 					tissue = tissue or m.visible and _kind(m) == "motes_tissue"
 					baked_vent = baked_vent or m.visible and _kind(m) == "lw_muzzle_heat"
 			var name := "%s hull struck by %s" % [faction, gun[1]]
+			# issue 4520: a torpedo on any hull, and a shell on Sunward, show the authored blast in place of the heart card
+			var authored: bool = gun[0] == "torp" or (faction == "sunward" and gun[0] == "battery")
+			var shown: bool = blasts > 0 if authored else not hearts.is_empty()
 			if faction == "chorus":
-				_check(hearts.all(func(c: Vector3) -> bool: return c.x > c.y and c.y > c.z and c.z < 0.4) and peaks.all(func(v: float) -> bool: return v <= 1.2),
-					"%s keeps an ochre heart under its ceiling (%d cards)" % [name, hearts.size()])
+				_check(shown and hearts.all(func(c: Vector3) -> bool: return c.x > c.y and c.y > c.z and c.z < 0.4) and peaks.all(func(v: float) -> bool: return v <= 1.2),
+					"%s keeps an ochre heart under its ceiling (%d cards, %d authored blasts)" % [name, hearts.size(), blasts])
 				_check(not vented, name + " throws no straight vent streak")
 				# a torpedo opens its wound at the blast and throws its own wet matter, so it never vents
 				_check(tissue or gun[0] == "torp", name + " sheds tissue")
 			elif faction == "meridian":
-				_check(hearts.all(func(c: Vector3) -> bool: return c.z > c.y and c.y > c.x and c.x < 0.7) and peaks.all(func(v: float) -> bool: return v <= 2.0),
-					"%s keeps a blue-white heart under its ceiling (%d cards)" % [name, hearts.size()])
+				_check(shown and hearts.all(func(c: Vector3) -> bool: return c.z > c.y and c.y > c.x and c.x < 0.7) and peaks.all(func(v: float) -> bool: return v <= 2.0),
+					"%s keeps a blue-white heart under its ceiling (%d cards, %d authored blasts)" % [name, hearts.size(), blasts])
 			else:
 				# issue 4212: a Sunward heart is hot gold-white under its own ceiling (no 64.0 white card), and the wound vents
 				# as the baked heat and thrown substance, never the drawn vent jet
-				_check(hearts.all(func(c: Vector3) -> bool: return c.x >= c.y and c.y >= c.z and c.z > 0.5) and peaks.all(func(v: float) -> bool: return v <= 2.6 + 1e-4),
-					"%s keeps a hot heart under its ceiling (%d cards)" % [name, hearts.size()])
+				_check(shown and hearts.all(func(c: Vector3) -> bool: return c.x >= c.y and c.y >= c.z and c.z > 0.5) and peaks.all(func(v: float) -> bool: return v <= 2.6 + 1e-4),
+					"%s keeps a hot heart under its ceiling (%d cards, %d authored blasts)" % [name, hearts.size(), blasts])
 				_check(not vented and (baked_vent or gun[0] != "lance"), name + " vents as baked heat, never the drawn vent jet")
 			_drop(fx)
 	var glow := WEAP.CHORUS_WEEP

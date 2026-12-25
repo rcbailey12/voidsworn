@@ -11,7 +11,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   terrain     world/world_living.gd GAS_*, WRECK_BIT_*; world/world.gd BLOCKER_*; world/rocks/rocks.json ext
 #   planet      render/board.gd PLANET_R_DEFAULT, PLANET_EDGE_K and the planetEdge rule
 #   wrecks      render/board.gd HULK_SCALE
-#   explosions  fx/fx_death.gd CORE_FLASH_PX and STAGING_UNITS_PER_PIXEL; fx/fx_ship.gd the class bands and scale_k;
+#   explosions  fx/fx_death.gd CORE_FLASH_PX and STAGING_UNITS_PER_PIXEL; render/hull_table.gd fx_band; fx/fx_ship.gd scale_k;
 #               fx/fx_weapons.gd BIG_HIT_RING, VIS_K_HIT
 #   map         ui/campaign/map3d.gd RING_R, TOKEN_*, REGION_NEBULA_SPREAD; ui/campaign/map3d_system.gd CLOUD_PUFF_MAX
 #
@@ -196,17 +196,7 @@ func _run() -> void:
 	# 4. Explosions: death core flash and the big torpedo hit, by class.
 	for c in classes:
 		var L := float(drawn[c])
-		var band := "small"
-		if c in FXS.DEATH_CAPITAL_CLASSES:
-			band = "capital"
-		elif c in FXS.DEATH_BIG_CLASSES:
-			band = "cruiser"
-		elif c == "Destroyer":
-			band = "destroyer"   # issue 463: destroyers have their own flash row
-		elif L >= 30.0:
-			band = "capital"
-		elif L >= 18.0:
-			band = "cruiser"
+		var band: String = "destroyer" if c == "Destroyer" else HT.fx_band(c)   # issue 463: destroyers have their own flash row (fx_ship.gd death_tier)
 		var flash := float(FXD.CORE_FLASH_PX[band]) * float(FXD.STAGING_UNITS_PER_PIXEL)
 		row("death core flash %s" % c, flash, 0.3 * L, 3.0 * L, "sized to its ship (%s band)" % band)
 		var k := maxf(clampf(L / float(FXS.SCALE_K_DIV), float(FXS.SCALE_K_MIN), float(FXS.SCALE_K_MAX)), float(FXW.VIS_K_HIT))

@@ -979,8 +979,6 @@ func showcase_checks() -> void:
 
 
 func music_checks() -> void:
-	if not ResourceLoader.exists("res://music/music_player.gd"):
-		return
 	var mp = load("res://music/music_player.gd").new()
 	root.add_child(mp)
 	for f in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:

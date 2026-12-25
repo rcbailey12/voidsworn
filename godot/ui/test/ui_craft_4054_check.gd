@@ -131,8 +131,9 @@ func _desk_words() -> void:
 
 
 func _order_keys() -> void:
-	check(Ledger.ORDER_KEYS.get("ability") == "H" and not Ledger.ORDER_KEYS.values().has("F"),
-		"B4: the ship ability's keycap is H; no order takes F (the camera focus key)")
+	var caps := Ledger.ORDER_ACTIONS.keys().map(func(id: String) -> String: return Ledger._order_key(id))
+	check(Ledger._order_key("ability") == "H" and not caps.has("F") and not caps.has(""),
+		"B4: the ship ability's keycap is H; every order has a key and none takes F, the camera focus key (%s)" % str(caps))
 	var brace := FileAccess.get_file_as_string("res://ui/battle/icons/h5/brace.svg")
 	var collapse := FileAccess.get_file_as_string("res://ui/battle/icons/h5/deck_collapse.svg")
 	check(brace != "" and brace != collapse and brace.contains("C26 22") and brace.contains("Z") and not brace.contains("L16 17 L26 8"),
