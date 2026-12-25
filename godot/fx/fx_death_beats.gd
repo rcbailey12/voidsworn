@@ -56,7 +56,7 @@ const POP_KIND := "lw_muzzle_pop"                # a tight white-hot pop: a blin
 const GLOW_KIND := "lw_muzzle_heat"              # a soft heat glow disc that cools and shrinks: a held light
 const MOTE_KIND := GLOW_KIND                     # an Eclipse implosion mote: a shrinking glow converging on the core
 const MOTES := 10                                # Pick A's ten converging motes
-const MOTE_LIFE := 0.28                          # ...closing on the core over the same 0.28 s
+const MOTE_LIFE := 0.28                          # ...from the split to the hard core flash (DeathTimeline.core_delay)
 const LOOM_KIND := "parting_loom"                # the tether strand's row in the death_pieces log (assets/fx/parting_loom)
 const REACH_SHARE := 0.62    # the longest baked thread's reach past its root, as a share of the card (2.6 - 0.55 of 4)
 const TREE_SHARE := 0.34     # a shield tree's longest arm from its root (reach 1.35 of the 4 unit tile)
@@ -72,6 +72,8 @@ const TREE_SHARE := 0.34     # a shield tree's longest arm from its root (reach 
 const GAP_CAP_SHARE := 0.82
 const CABLE_CAP_SHARE := 0.55   # the tether is a short taut strand: it snaps once its sockets part wider than this
 const CABLE_HOLD := 0.4         # the planned snap, after the tether first goes taut (Pick A's 9 strikes, 0.05 s apart)
+const SNAP_PUNCH := 0.004       # issue 4558: the snap's second jolt, under a small hull's break (0.006 and 0.18)
+const SNAP_SHAKE := 0.15
 # Issue 3887 (Neon on PR 3970: the braid never read on C19_51). The tether goes taut when the bite clears: CABLE_HOLD runs
 # from the break plus the timeline's core_delay (0.28 s on cruisers and capitals, whose bite fragments plug the cut until
 # then), so the whole 0.4 s pull shows across the opening gap. The cap snap (CABLE_CAP_SHARE) still wins whenever it comes.
@@ -769,7 +771,8 @@ static func corkscrew(fx, s, p: Vector3, frame: Transform3D) -> void:
 
 # Called by fx_death._break_up_inner once the wreck exists. center: where the hull broke (world).
 # Issue 4135: every beat below that rides a wreck piece asks piece_open first, so none starts on a piece that is gone, or
-# on a frigate, destroyer or riser wreck that is already dissolving (fx_death.gd, "wrecks that stay and wrecks that go").
+# on a frigate, destroyer or riser wreck that is about to go dark and sink. Those wrecks stay on the board, dark and below
+# the ships (issue 4441; fx_death.gd, "wrecks that block and wrecks that lie low").
 static func on_break(fx, s, wreck: Dictionary, cause: String, center: Vector3, xf: Transform3D) -> void:
 	if _death().melting(s):
 		return   # R398, as on_death
@@ -1019,6 +1022,11 @@ static func _snap(fx, s, wreck: Dictionary, tether: Dictionary, why: String) -> 
 	var L: float = s.hull.L
 	var W: float = s.hull.W
 	var sockets: Array = tether["sockets"]
+	# Issue 4558: the promised second jolt (deaths_and_hits.md, "Ashfall Hullbreakers"), only when a cable really held.
+	if not sockets.is_empty():
+		var mid := (a.global_position + b.global_position) * 0.5
+		fx.punch(fx.now, SNAP_PUNCH, mid)
+		if not fx.reduce_motion: fx.shake(fx.now, SNAP_SHAKE, mid)
 	var spits: Array = []   # [node, world site, gap, reach]
 	for sk in sockets:
 		var pa: Vector3 = a.to_global(sk[0])
@@ -1067,11 +1075,11 @@ static func _hold(wreck: Dictionary, nd: Node3D, held: bool) -> void:
 
 
 # Eclipse: the violet core gutters and snaps inward, a tight dark implosion (the scene dim stays in fx_death, Eclipse only).
+# Issue 4558: it starts on the split, T, so the motes close as the hard core flash goes off. It used to end 0.25 s after it.
 static func _implode(fx, s, center: Vector3, T: float) -> void:
 	note(s, "implode")
 	var L: float = s.hull.L
 	var vi: Color = s.fac.damage_glow
-	var at := T + 0.25
 	# issue 3887: Pick A's ten motes, each now the baked heat-glow flipbook (muzzle.py lw_muzzle_heat: a soft disc that
 	# cools and shrinks) tinted the Eclipse violet, starting a quarter of the length out on the flattened ring Pick A drew
 	# and converging on the core over the same 0.28 s. The directions are rolled from the shared stream exactly as the
@@ -1082,13 +1090,13 @@ static func _implode(fx, s, center: Vector3, T: float) -> void:
 		d.y *= 0.4
 		d = d.normalized()
 		var p0: Vector3 = center + d * L * 0.25
-		piece(fx, null, "implode", MOTE_KIND, p0, -d, at, L * 0.04, MOTE_LIFE, vi, 1.65, (center - p0) / MOTE_LIFE, 0.0,
+		piece(fx, null, "implode", MOTE_KIND, p0, -d, T, L * 0.04, MOTE_LIFE, vi, 1.65, (center - p0) / MOTE_LIFE, 0.0,
 			{"anchored": true, "focus": center, "p0": p0})
 		fx.rng.randf()   # the old sprite's seed
 	var contact: Dictionary = s.hull.contact_surface(frame.affine_inverse() * center, Vector3.UP, true)
 	if not contact.is_empty():
 		load("res://fx/layers/core.gd").death_body(fx, s, frame * contact.p, frame.basis * contact.n,
-			at + 0.25, s.death_tier, true, frame, 0.14, 0.30)
+			T + 0.25, s.death_tier, true, frame, 0.14, 0.30)
 
 
 # Chorus: two or three slow chitin twitches after the break (a piece jerks a little about a random axis), with a wet puff.
@@ -1183,4 +1191,4 @@ static func _mini_pop(fx, s, p: Vector3, T: float) -> void:
 		"hullbreakers":
 			spawn_shreds(fx, s, p, Vector3.ZERO, 1)
 		"eclipse":
-			_implode(fx, s, p, T - 0.25)
+			_implode(fx, s, p, T)

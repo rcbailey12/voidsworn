@@ -86,9 +86,6 @@ uniform vec3 base = vec3(0.09, 0.075, 0.062);
 uniform vec3 fresh = vec3(0.16, 0.15, 0.14);
 uniform sampler3D detail : filter_linear, repeat_enable;
 uniform float q = 1.0;
-// Only the living debris material enables this; blockers and far fields keep their finish.
-uniform float debris_glint = 0.0;
-uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform bool legacy_debris = false;
 uniform bool living_terrain = false;
 uniform bool scanned = false;
@@ -301,12 +298,6 @@ void fragment() {
 	// r2: a dull dielectric sheen (the default 0.5 caught the cold fill light and turned brown rock grey-blue)
 	// r11: less for plain rock (its dull sheen picked up the blue of the sky and the fill light and read as frost)
 	SPECULAR = (kind == 3 || kind == 4 ? 0.5 : (kind == 1 ? 0.45 : (kind == 2 ? 0.08 : 0.12))) * spec_k;
-	if (debris_glint > 0.0) {
-		vec3 sun = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
-		vec3 half_v = normalize(sun + VIEW);
-		float glint = pow(max(dot(NORMAL, half_v), 0.0), 96.0) * max(dot(NORMAL, sun), 0.0);
-		em += vec3(0.55, 0.43, 0.25) * glint * fr * debris_glint;
-	}
 	// r8: the flat ambient (and the sky's reflection) cut on rock, more in its hollows; the key light keeps full strength,
 	// so a rock has a lit side and a dark side like the ships do, instead of an evenly grey-blue lump
 	AO = mix(0.35, 1.0, cav) * amb;

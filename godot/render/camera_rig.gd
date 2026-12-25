@@ -34,10 +34,10 @@ var _drag_moved := 0.0
 var input_enabled := true
 var keyboard_enabled := true
 var slow_until := 0.0
+var _slow_ease := SLOW_EASE   # how fast the camera closes in while slow_until runs: a glide's pace, or the kill cut's own
 var _clock := 0.0
 var _move_subject: Node3D
 var _manual_until := 0.0
-var shake := Vector3.ZERO
 # issue 1460: the trauma shake from fx.gd, as the camera's own h and v offsets in world units. fx writes it here and
 # _apply adds it on top of screen_shift, so the sideways part is no longer wiped when the rig runs after fx.
 var shake_offset := Vector2.ZERO
@@ -265,6 +265,12 @@ const IMPACT_BETA := 1.12
 const IMPACT_FILL := 0.44
 const IMPACT_FILL_CAPITAL := 0.48
 const IMPACT_MIN_R := 34.0
+# Issue 4558: how fast a held kill cut (or a glide) closes in, as a share of what is left each second. A big hull takes 1.4 s
+# or more to break, so the slow ease is close by then. A frigate breaks at 0.92 s and a small Chorus hull at 0.35 s, and the
+# slow ease was still nearly twice too far out. A plain cut runs at 7.
+const SLOW_EASE := 1.7
+const SMALL_KILL_EASE := 5.0
+const SMALL_KILL_LEN := 16.5   # drawn length (hull_table.gd): a transport is 15.7, the shortest cruiser 17.3
 
 
 func impact_cut(target: Vector3, length: float, capital: bool, blockers: Array, calm: bool, yaw := 0.0) -> Dictionary:
@@ -289,13 +295,16 @@ func impact_cut(target: Vector3, length: float, capital: bool, blockers: Array, 
 			if cost < score:
 				score = cost
 				best = azimuth
-	return {"a": best, "b": beta, "r": radius, "t": target}
+	# by length, not radius: a transport and a cruiser flagship frame at the same radius. Reduce motion keeps the gentle ease.
+	var ease_rate := SMALL_KILL_EASE if length < SMALL_KILL_LEN and not calm else SLOW_EASE
+	return {"a": best, "b": beta, "r": radius, "t": target, "ease": ease_rate}
 
 
 func enter_cut(pose: Dictionary, hold := false) -> void:
 	_move_subject = null
 	_cut_return_elapsed = CUT_RETURN_S
 	_set_cut_pose(pose)
+	_slow_ease = pose.get("ease", SLOW_EASE)
 	slow_until = _clock + 1.2 if hold else _clock
 
 
@@ -328,6 +337,7 @@ func glide(p: Vector3, dur := 1.1, rr := -1.0) -> void:
 	t = Vector3(clampf(p.x, -bounds.x, bounds.x), maxf(p.y, 0.0), clampf(p.z, -bounds.y, bounds.y))
 	if rr > 0.0 and rr < r:
 		r = rr
+	_slow_ease = SLOW_EASE
 	slow_until = _clock + dur
 
 
@@ -415,10 +425,10 @@ func keep_clear(subject: Vector3, other: Vector3, regions: Array[Rect2]) -> void
 		return
 	var start_y := maxf(t.y, 0.0)
 	t.y = start_y
-	_set_pose(a, b, r, t, Vector3.ZERO)
+	_set_pose(a, b, r, t)
 	if is_position_behind(subject):
 		t = clamp_pan_target(Vector3(subject.x, start_y, subject.z))
-		_set_pose(a, b, r, t, Vector3.ZERO)
+		_set_pose(a, b, r, t)
 	var horiz_up := Vector3(-cos(a), 0.0, sin(a))
 	var step_y_k := 1.0 / clampf(cos(b) + 0.15, 0.5, 1.0)
 	for _iter in 12:
@@ -445,9 +455,9 @@ func keep_clear(subject: Vector3, other: Vector3, regions: Array[Rect2]) -> void
 		var dt := global_basis.x * best.x - horiz_up * (best.y * step_y_k)
 		dt.y = 0.0
 		t = Vector3(t.x + dt.x, start_y, t.z + dt.z)
-		_set_pose(a, b, r, t, Vector3.ZERO)
+		_set_pose(a, b, r, t)
 	t.y = start_y
-	_set_pose(_ca, _cb, _cr, _ct, shake)
+	_set_pose(_ca, _cb, _cr, _ct)
 
 
 # A pan in the camera plane leaves depth unchanged. Convert each clear pixel rectangle to the pan range
@@ -583,7 +593,7 @@ func zoom_at(screen_pos: Vector2, factor: float) -> void:
 func _plane_hit(screen_pos: Vector2, pa: float, pb: float, pr: float, pt: Vector3, plane_y: float) -> Variant:
 	if not is_inside_tree():
 		return null
-	_set_pose(pa, pb, pr, pt, Vector3.ZERO)
+	_set_pose(pa, pb, pr, pt)
 	var o := project_ray_origin(screen_pos)
 	var d := project_ray_normal(screen_pos)
 	if d.y > -0.02:
@@ -755,7 +765,7 @@ func _process(dt: float) -> void:
 		if _cut_return_elapsed >= CUT_RETURN_S:
 			_ca = a   # same rendered angle, with the board's original turn count
 	else:
-		var f := 1.0 - exp(-dt * (1.7 if _clock < slow_until else 7.0))
+		var f := 1.0 - exp(-dt * (_slow_ease if _clock < slow_until else 7.0))
 		_ca += (a - _ca) * f
 		_cb += (b - _cb) * f
 		_cr += (r - _cr) * f
@@ -768,29 +778,27 @@ func _apply() -> void:
 	# Issue 368: fixed zoom bands reserve froxels for the board.
 	if not _nebula_today:
 		near = 15.0 if _cr >= 100.0 else (5.0 if _cr >= 45.0 else 1.0)
-	far = far_for(_cr, _ct + shake, bounds)
+	far = far_for(_cr, _ct, bounds)
 	if current:
 		RenderingServer.global_shader_parameter_set(NEAR_GLOBAL, near)
 	# Keep the far side of a cloud in range as the player zooms out.
 	var env := get_world_3d().environment if is_inside_tree() else null
 	if env != null and env.volumetric_fog_enabled and not _nebula_today:
 		env.volumetric_fog_length = maxf(250.0, _cr + 200.0)
-	var p := _set_pose(_ca, _cb, _cr, _ct, shake)
-	var tg := _ct + shake
+	var p := _set_pose(_ca, _cb, _cr, _ct)
 	if current:
 		RenderingServer.global_shader_parameter_set(EYE_GLOBAL, Vector4(p.x, p.y, p.z, 1.0))
-		RenderingServer.global_shader_parameter_set(FWD_GLOBAL, (tg - p).normalized())
+		RenderingServer.global_shader_parameter_set(FWD_GLOBAL, (_ct - p).normalized())
 	if pose_applied.has_connections():
 		pose_applied.emit()
 
 
 # Place the camera for a pose (angles, distance, target) and its screen shift; returns the eye. The one copy of the
 # placement, so _apply and the zoom-to-pointer trial poses cannot drift apart.
-func _set_pose(pa: float, pb: float, pr: float, pt: Vector3, shake_v: Vector3) -> Vector3:
-	var tg := pt + shake_v
-	var p := tg + Vector3(cos(pa) * sin(pb), cos(pb), -sin(pa) * sin(pb)) * pr
+func _set_pose(pa: float, pb: float, pr: float, pt: Vector3) -> Vector3:
+	var p := pt + Vector3(cos(pa) * sin(pb), cos(pb), -sin(pa) * sin(pb)) * pr
 	var up := Vector3.UP if pb > 0.02 else Vector3(-cos(pa), 0, sin(pa))
-	look_at_from_position(p, tg, up)
+	look_at_from_position(p, pt, up)
 	# a sideways shift of the camera in its own plane moves the target right on screen by screen_shift pixels at its
 	# distance (the field of view is vertical, so half the window height spans tan(fov / 2) * distance)
 	var vh := get_viewport().get_visible_rect().size.y if is_inside_tree() else 1080.0

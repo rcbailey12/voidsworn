@@ -92,7 +92,7 @@ float tissue_occlusion(float depth, float folds) {
 
 const CHITIN := """
 shader_type spatial;
-render_mode shadows_disabled;
+render_mode shadows_disabled, fog_disabled;
 global uniform float scene_t;
 uniform sampler2D chitin_map : source_color, filter_linear_mipmap;
 uniform sampler2D hull_paint : source_color, hint_default_white, filter_linear_mipmap;
@@ -161,7 +161,7 @@ void fragment() {
 
 const SURFACE := """
 shader_type spatial;
-render_mode cull_disabled, depth_prepass_alpha, shadows_disabled;
+render_mode cull_disabled, depth_prepass_alpha, shadows_disabled, fog_disabled;
 global uniform float scene_t;
 uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
 #if defined(LIP) || defined(ICHOR)
