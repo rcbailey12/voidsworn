@@ -1,10 +1,230 @@
-Saved manifest before: e14053010a25796da6c4b0a983f9897a686a5ca35a6dbd2373ce23952e310283
-Saved manifest after: 1a4bf655c5d332af42b21c3cfb075dc8dceb53965424b712836a9e2cf1c73734
+Saved manifest before: 1a4bf655c5d332af42b21c3cfb075dc8dceb53965424b712836a9e2cf1c73734
+Saved manifest after: 4adee7eff29c75ffb2467349e5780474263f54580f3c64c5c8e2a4fb77ad5a02
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
 FAIL battle s9
-  turn 0, round 1, after tick player; unit x014 (enemy d_scythe)
-  state.units[9].armor: 0.25 [d:3fd0000000000000] -> 0.2 [d:3fc999999999999a]
-  later changed records: 263; total records: 247 -> 264
-FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 11.925 s
+  turn 0, round 1, after tick player; unit x010 (enemy d_jackal)
+  state.units[5].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 263; total records: 264 -> 264
+FAIL battle s15
+  turn 0, round 1, after tick player; unit x010 (enemy d_jackal)
+  state.units[5].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 139; total records: 140 -> 140
+FAIL battle s19
+  turn 0, round 1, after tick player; unit x010 (enemy d_jackal)
+  state.units[5].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 100; total records: 101 -> 101
+FAIL battle s28
+  turn 0, round 1, after tick player; unit x08 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 170; total records: 171 -> 171
+FAIL battle s39
+  turn 0, round 1, after tick player; unit x015 (enemy d_jackal)
+  state.units[8].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 383; total records: 384 -> 384
+FAIL battle s44
+  turn 0, round 1, after tick player; unit x07 (enemy d_jackal_h)
+  state.units[3].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 106; total records: 107 -> 107
+FAIL battle t_ecl_restoreninth
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 66; total records: 67 -> 67
+FAIL battle t_ecl_restoredbeyond
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 93; total records: 94 -> 94
+FAIL battle t_ecl_copiescontribute
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 41; total records: 42 -> 42
+FAIL battle t_ecl_tenthframe
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 109; total records: 110 -> 110
+FAIL battle t_ecl_earliercopy
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 54; total records: 55 -> 55
+FAIL battle t_ecl_arcswarm
+  turn 0, round 1, after tick player; unit x07 (player d_jackal)
+  state.units[2].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 54; total records: 55 -> 55
+FAIL battle t_ecl_noonchoice
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 57; total records: 58 -> 58
+FAIL battle t_ecl_copyfires
+  turn 0, round 1, after tick player; unit x07 (player d_jackal)
+  state.units[2].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 50; total records: 51 -> 51
+FAIL battle t_ecl_coronashadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 55; total records: 56 -> 56
+FAIL battle t_ecl_everyframe
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 57; total records: 58 -> 58
+FAIL battle t_ecl_noonrepeat
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 67; total records: 68 -> 68
+FAIL battle t_ecl_onesuncopy
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 35; total records: 36 -> 36
+FAIL battle t_ecl_copiedbehind
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 35; total records: 36 -> 36
+FAIL battle t_ecl_unseenarchive
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 44; total records: 45 -> 45
+FAIL battle t_ecl_uncopiedtarget
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 37; total records: 38 -> 38
+FAIL battle t_ecl_iterationkill
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 34; total records: 35 -> 35
+FAIL battle t_ecl_silentarchive
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 36; total records: 37 -> 37
+FAIL battle t_ecl_outshadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 64; total records: 65 -> 65
+FAIL battle t_ecl_longcopy
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 42; total records: 43 -> 43
+FAIL battle t_ecl_platesshadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 92; total records: 93 -> 93
+FAIL battle t_ecl_twicerestored
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 113; total records: 114 -> 114
+FAIL battle t_ecl_layersshift
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 64; total records: 65 -> 65
+FAIL battle t_ecl_nolayer
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 109; total records: 110 -> 110
+FAIL battle t_ecl_stillness
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 92; total records: 93 -> 93
+FAIL battle t_ecl_restoredfleet
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 92; total records: 93 -> 93
+FAIL battle t_ecl_iterationswap
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 31; total records: 32 -> 32
+FAIL battle t_ecl_flagshipindex
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 63; total records: 64 -> 64
+FAIL battle t_ecl_framezero
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 54; total records: 55 -> 55
+FAIL battle t7b_ecl_formation_a
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 68; total records: 69 -> 69
+FAIL battle t7b_ecl_formation_b
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 62; total records: 63 -> 63
+FAIL battle t7b_ecl_formation_c
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 41; total records: 42 -> 42
+FAIL battle t7b_ecl_formation_d
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 60; total records: 61 -> 61
+FAIL battle t7b_ecl_shadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 54; total records: 55 -> 55
+FAIL battle t7b_ecl_wall
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 110; total records: 111 -> 111
+FAIL battle t7b_ecl_archive
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 55; total records: 56 -> 56
+FAIL battle t7b_ecl_iterfire
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 56; total records: 57 -> 57
+FAIL battle r1423_totality_escort
+  turn 0, round 1, after tick player; unit x014 (enemy d_jackal)
+  state.units[8].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 187; total records: 188 -> 188
+FAIL battle t7b_ecl_triage
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 105; total records: 106 -> 106
+FAIL battle t7b_ecl_targetarchived
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 45; total records: 46 -> 46
+FAIL battle s1649_fold
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[0].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 161; total records: 162 -> 162
+FAIL battle t_ecl_outshadow_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 43; total records: 44 -> 44
+FAIL battle t_ecl_longcopy_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 42; total records: 43 -> 43
+FAIL battle t_ecl_restoredfleet_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 84; total records: 85 -> 85
+FAIL battle t_ecl_tenthframe_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 109; total records: 110 -> 110
+FAIL battle t_ecl_earliercopy_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 56; total records: 57 -> 57
+FAIL battle t_ecl_noonrepeat_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 78; total records: 79 -> 79
+FAIL battle t_ecl_onesuncopy_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 39; total records: 40 -> 40
+FAIL battle r1651_nekhet
+  turn 0, round 1, after tick player; unit x04 (player d_jackal)
+  state.units[1].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 47; total records: 48 -> 48
+FAIL battle r1651_anuket
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[0].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 38; total records: 39 -> 39
+FAIL battle r1651_khepra
+  turn 0, round 1, after tick player; unit x04 (player d_jackal)
+  state.units[0].weapons[0].n: "Null lance" -> "Null spear"
+  later changed records: 60; total records: 61 -> 61
+FAIL: saved Godot results; 380 battles checked, 56 changed, 0 other files changed, 56 failures; 17.033 s
