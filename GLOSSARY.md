@@ -80,7 +80,7 @@ The canonical player-facing terms, locked under RYAN_DECISION UI-BIBLE-LOCK-1 (D
 | Hunter timer | `Hunter clock` | Nemesis clock, Hunt timer |
 | Shield refill | `recharge` | regeneration, "of pool", shield power |
 | Ship pronoun | `it` | she, her |
-| Credits token | `money` (UI tone) | gold, coin, pay |
+| Credits token tone | `money` (UI tone) | gold, coin; "pay" as a token name (the word "pay" in prose is fine, e.g. "battle pay") |
 
 Punctuation: ASCII only. No em dash (`\u2014`), en dash (`\u2013`), Unicode minus (`\u2212`), curly quote (`\u2018\u2019\u201c\u201d`)
 or semicolon in player prose. Percentages display with `%` (never a raw decimal).

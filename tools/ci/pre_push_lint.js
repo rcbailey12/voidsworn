@@ -396,9 +396,24 @@ function run(options, tmp, report, pending) {
   // live in tools/ci/ui_voice_lint_baseline.json; a new violation above any ceiling fails the push. Gate the hooks on
   // the lint files being present so pre_push_lint_tests' synthetic-fixture git repo (which does not copy them in)
   // does not try to spawn a missing script.
+  // Neon R1 Blocker 2: run the scan against a snapshot of the committed tree when the disk differs. The lint resolves
+  // its baseline from the scanned root first, so the snapshot's baseline is what the gate ratchets against. Keeping
+  // UI-VOICE-TESTS unsnapshotted is fine; it tests the scanner's logic against fixtures, not the live tree.
   const voiceLint = path.join(__dirname, 'ui_voice_lint.js');
   const voiceLintTests = path.join(__dirname, 'ui_voice_lint_tests.js');
-  if (fs.existsSync(voiceLint)) pending.push(checkCli('UI-VOICE', voiceLint, []));
+  if (fs.existsSync(voiceLint)) {
+    const voiceSpecs = ['godot/ui', 'godot/campaign', 'godot/scenes/battle',
+      'godot/rules/data/tables.json', 'godot/campaign/data/campaign_tables.json',
+      'tools/ci/ui_voice_lint.js', 'tools/ci/ui_voice_lint_baseline.json'];
+    let voiceRoot = root;
+    const diffs = git(['ls-files', '-z', '--others', '--', ...voiceSpecs]) ||
+                  git(['diff', '--name-only', tree, '--', ...voiceSpecs]);
+    if (diffs) {
+      voiceRoot = snapshot(tmp, 'voice', tree, voiceSpecs, f =>
+        f.endsWith('.gd') || f.endsWith('.json') || f === 'tools/ci/ui_voice_lint.js');
+    }
+    pending.push(checkCli('UI-VOICE', path.join(voiceRoot, 'tools/ci/ui_voice_lint.js'), [voiceRoot]));
+  }
   if (fs.existsSync(voiceLintTests)) pending.push(checkCli('UI-VOICE-TESTS', voiceLintTests, []));
   // Refs #4225: GitHub "Update branch" merge commits do not carry Refs #N, so skip merges for
   // the Refs #N check while still checking every commit (including merges) for closing words.

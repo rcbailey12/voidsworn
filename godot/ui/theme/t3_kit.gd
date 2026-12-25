@@ -1266,7 +1266,7 @@ static func recess(panel: PanelContainer, k := 1.0) -> PanelContainer:
 #   - set_meta("t3_e3_pill", true) marks it for invariant tests (ui_redesign_4269 and others).
 #   - Six tones live in MEANING: good, bad, warn, money, shield, neutral. Each reads >= 5.0 : 1 on #141920.
 #
-# stat_pill (vault, reward card): a stacked figure and caption, optionally with an icon on the left.
+# stat_pill (vault, reward card): a horizontal pill with the tabular mono figure, optional caption and optional icon.
 # icon_chip (sector briefing economy row, fleet pill): icon, figure and label in one line, every pill the same height.
 const PILL_HEIGHT := 32.0
 const PILL_ICON_SIZE := 18.0            # small enough to call for the heavy KEEL stroke at k 1
@@ -1308,9 +1308,7 @@ static func _pill_icon(icon_id: String, tone: StringName, k: float) -> TextureRe
 # A figure label on the kit's tabular mono (GS.num), in the tone colour, strictly on one line. Font and font_size
 # come from the UiF2.VAR_PILL_FIGURE theme type variation (registered in build_theme at the current k), so this
 # helper adds zero raw add_theme_font_override or add_theme_font_size_override calls and ui_font_lint stays silent.
-# The optional size_px parameter stays for callers that want to clamp a different figure cap, but the default path
-# just reads the theme.
-static func _pill_figure(value_text: String, tone: StringName, _size_px: float, _k: float) -> Label:
+static func _pill_figure(value_text: String, tone: StringName) -> Label:
 	var l := Label.new()
 	l.name = "PillFigure"
 	l.text = value_text
@@ -1327,7 +1325,7 @@ static func _pill_figure(value_text: String, tone: StringName, _size_px: float, 
 
 # The caption or secondary label in the kit's UI face (GS.sheet_body), 17 px floor, text colour.
 # Font and font_size come from UiF2.VAR_PILL_CAPTION, so zero raw font overrides reach ui_font_lint.
-static func _pill_caption(caption: String, _k: float) -> Label:
+static func _pill_caption(caption: String) -> Label:
 	var l := Label.new()
 	l.name = "PillCaption"
 	l.text = caption
@@ -1344,11 +1342,18 @@ static func _pill_caption(caption: String, _k: float) -> Label:
 
 # The pill shell: the authored t3_pill 9-patch wearing the tone through self_modulate, tagged with t3_e3_pill meta so
 # invariant tests find it. Content is laid out horizontally by the caller.
-static func _pill_shell(tone: StringName, k: float) -> PanelContainer:
+# tooltip: when non-empty, the shell's tooltip_text is set and mouse_filter flips to MOUSE_FILTER_PASS so Godot's
+# hover tooltip can fire while clicks still pass through to a parent ChoiceButton; when empty the shell stays
+# MOUSE_FILTER_IGNORE (the Wave 1 default for card-nested pills).
+static func _pill_shell(tone: StringName, k: float, tooltip: String = "") -> PanelContainer:
 	var tone_name: StringName = tone if PILL_TONES.has(tone) else &"neutral"
 	var p := PanelContainer.new()
 	p.name = "T3Pill"
-	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if tooltip == "":
+		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	else:
+		p.mouse_filter = Control.MOUSE_FILTER_PASS
+		p.tooltip_text = tooltip
 	p.add_theme_stylebox_override("panel", art_box("t3_pill", k))
 	p.self_modulate = _pill_modulate(tone_name)
 	p.set_meta("t3_e3_pill", true)
@@ -1360,9 +1365,11 @@ static func _pill_shell(tone: StringName, k: float) -> PanelContainer:
 # A flat E3 stat pill: optional icon, tabular mono figure, optional caption in the kit's UI face. For reward cards and
 # the vault. Every element wears the unified font loader (GS.num for the figure, GS.sheet_body for the caption) so the
 # ui_font_lint stays at zero stray overrides; the tone rides through self_modulate on the shell and colour() on the text.
-static func stat_pill(value_text: String, caption: String = "", tone: StringName = &"neutral", icon_id: String = "", k := 1.0) -> PanelContainer:
+# tooltip: optional hover line. When given, the shell catches mouse hover so Godot's tooltip actually shows; when empty
+# the shell stays MOUSE_FILTER_IGNORE so a pill inside a ChoiceButton or Reward Card never swallows the click.
+static func stat_pill(value_text: String, caption: String = "", tone: StringName = &"neutral", icon_id: String = "", k := 1.0, tooltip: String = "") -> PanelContainer:
 	var tone_name: StringName = tone if PILL_TONES.has(tone) else &"neutral"
-	var shell := _pill_shell(tone_name, k)
+	var shell := _pill_shell(tone_name, k, tooltip)
 	var row := HBoxContainer.new()
 	row.name = "PillRow"
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1372,17 +1379,21 @@ static func stat_pill(value_text: String, caption: String = "", tone: StringName
 	var icon := _pill_icon(icon_id, tone_name, k)
 	if icon != null:
 		row.add_child(icon)
-	row.add_child(_pill_figure(value_text, tone_name, PILL_FIGURE_SIZE, k))
+	# Only build PillFigure when there is a figure to show; an empty figure would double the icon-to-caption gap.
+	if value_text != "":
+		row.add_child(_pill_figure(value_text, tone_name))
 	if caption != "":
-		row.add_child(_pill_caption(caption, k))
+		row.add_child(_pill_caption(caption))
 	return shell
 
 
 # The compact icon chip used in briefing economy rows and fleet pills: icon, figure, label on one line, every chip the
 # same height. Same shell, same font rules, same meta tag. The label stays short, the figure stays tabular mono.
-static func icon_chip(icon_id: String, value_text: String, label_text: String = "", tone: StringName = &"neutral", k := 1.0) -> PanelContainer:
+# tooltip: as for stat_pill. Pass it on text-only condition chips (Sector Briefing) where "Picture, line, hover" needs
+# a hover line; omit it on reward-card pills nested in a ChoiceButton.
+static func icon_chip(icon_id: String, value_text: String, label_text: String = "", tone: StringName = &"neutral", k := 1.0, tooltip: String = "") -> PanelContainer:
 	var tone_name: StringName = tone if PILL_TONES.has(tone) else &"neutral"
-	var shell := _pill_shell(tone_name, k)
+	var shell := _pill_shell(tone_name, k, tooltip)
 	shell.name = "T3IconChip"
 	var row := HBoxContainer.new()
 	row.name = "ChipRow"
@@ -1393,9 +1404,10 @@ static func icon_chip(icon_id: String, value_text: String, label_text: String = 
 	var icon := _pill_icon(icon_id, tone_name, k)
 	if icon != null:
 		row.add_child(icon)
-	row.add_child(_pill_figure(value_text, tone_name, PILL_FIGURE_SIZE, k))
+	if value_text != "":
+		row.add_child(_pill_figure(value_text, tone_name))
 	if label_text != "":
-		row.add_child(_pill_caption(label_text, k))
+		row.add_child(_pill_caption(label_text))
 	return shell
 
 

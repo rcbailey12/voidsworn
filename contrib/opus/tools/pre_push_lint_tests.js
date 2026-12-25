@@ -117,6 +117,7 @@ try {
   git('config', 'user.email', 'fixture@example.invalid');
   git('config', 'core.autocrlf', 'false');
   for (const file of [gate, 'tools/ci/big_files.js', 'tools/ci/big_files_allowlist.json', 'tools/ci/pr_checks.js',
+    'tools/ci/ui_voice_lint.js', 'tools/ci/ui_voice_lint_baseline.json',
     ...['main_commit_lint.js','wired_check.js','check_em_dashes.js','authored_fx_lint.js','authored_fx_allow.json',
       'ci_diff_base.js','gpu_statics_tests.js','shader_pow_2092.js','picture_provenance_selftest.py','find_python.js',
       'gdscript_scan.js','skills_mirror_tests.js','sync_skills.js'].map(f => 'contrib/opus/tools/' + f), 'tools/picture_provenance.py'])
@@ -210,6 +211,11 @@ func make():
   plant({ 'godot/ui/test/scrape_check.gd': 'func _init():\n\tvar s := FileAccess.get_file_as_string("res://ship.gd")\n',
     'godot/tools/ci/godot_checks.txt': 'headless|ui/test/scrape_check.gd|-|-|fixture\n' }, ['SOURCE-TEXT'], 'scrape_check.gd');
   plant({ [skill('.agents')]: '---\nname: demo\ndescription: Edited\n---\n' }, ['SKILLS-MIRROR'], 'differs: demo/SKILL.md');
+  // Neon R1 Blocker 2: a committed em dash in a godot/ui .gd must still fail UI-VOICE when the disk has been repaired.
+  // V01_em_dash is a zero-rule, so the planted violation in the tree snapshot must fire even if the on-disk file is
+  // clean. This proves pre_push_lint runs the voice lint against the tree snapshot, not raw disk.
+  plant({ 'godot/ui/voice_fault.gd': 'var line := "A short pause \u2014 then the fleet moves."\n' },
+    ['EM-DASH', 'UI-VOICE'], 'V01_em_dash em or en dash: 1 found');
   // run_all_checks.js exports VS_ROOT. It must not point the skills check at a clean copy somewhere else.
   plant({ [skill('.agents')]: '---\nname: demo\ndescription: Edited\n---\n' }, ['SKILLS-MIRROR'], 'differs: demo/SKILL.md', { VS_ROOT: root });
   // Python without Pillow still finds the fault. No Python at all is a failure, not a pass.

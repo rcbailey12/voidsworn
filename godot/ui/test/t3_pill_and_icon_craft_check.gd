@@ -158,21 +158,141 @@ func _check_icon_chip_meta() -> void:
 	wrap.add_child(no_icon)
 	check(no_icon.get_node_or_null("ChipRow/PillIcon") == null,
 		"icon_chip with an unknown icon id leaves no blank square, just the figure and label")
+	# An empty value chip has no PillFigure, so the ChipRow's icon-to-caption gap stays tight (Neon R1 Blocker 4).
+	var empty_val := Kit.icon_chip("shield", "", "No shields", &"neutral", 1.0)
+	wrap.add_child(empty_val)
+	check(empty_val.get_node_or_null("ChipRow/PillFigure") == null,
+		"icon_chip with an empty value drops the PillFigure so the gap stays tight, never double-wide")
+	# tooltip wiring: tooltip_text set and MOUSE_FILTER_PASS when non-empty, MOUSE_FILTER_IGNORE when empty.
+	var tipped := Kit.icon_chip("coins", "70", "credits", &"money", 1.0, "70 credits earned this battle")
+	wrap.add_child(tipped)
+	check(tipped.tooltip_text == "70 credits earned this battle" and tipped.mouse_filter == Control.MOUSE_FILTER_PASS,
+		"icon_chip with a tooltip sets tooltip_text and flips mouse_filter to PASS")
+	check(chip.mouse_filter == Control.MOUSE_FILTER_IGNORE and chip.tooltip_text == "",
+		"icon_chip with no tooltip stays MOUSE_FILTER_IGNORE so a reward card never swallows the click")
+	var tipped_pill := Kit.stat_pill("+25%", "battle pay", &"money", "coins", 1.0, "warm brass gold")
+	wrap.add_child(tipped_pill)
+	check(tipped_pill.tooltip_text == "warm brass gold" and tipped_pill.mouse_filter == Control.MOUSE_FILTER_PASS,
+		"stat_pill with a tooltip sets tooltip_text and flips mouse_filter to PASS")
 	chip.queue_free()
 	no_icon.queue_free()
+	empty_val.queue_free()
+	tipped.queue_free()
+	tipped_pill.queue_free()
 	wrap.queue_free()
 
 
-# 6. Every Wave 1 icon id must return a Texture2D with real alpha inside its safe inner margin.
+# 6. Every Wave 1 icon id passes four strict KEEL craft invariants (Neon R1 Blocker 1 upgrade):
+#    - returns a real Texture2D at 128x128 or bigger
+#    - zero alpha on the raster border at both normal and heavy weight (no miter / arrow / vertex clips)
+#    - ink coverage in [0.03, 0.55] inside the safe inner margin (not blank, not filled solid)
+#    - visual centroid sits inside the safe inner box (optically centred)
+#    - distinct silhouettes across the 13 new Wave 1 glyphs (Jaccard similarity under 0.85 pairwise)
+const MIN_INK_FRAC := 0.03
+const MAX_INK_FRAC := 0.55
+const WAVE1_NEW_GLYPHS := [
+	"no_fire", "no_move", "hunter_clock", "shop_price", "salvage_pay", "gate_skull", "transit_repair",
+	"credit_cost", "bio_cost", "fleet_pill", "renown", "xp_award", "cp_slot",
+]
+
+
+# Pulls the raster for a glyph and runs the craft invariants. Returns the binary ink mask (true=alpha>0.5) so the
+# distinctiveness pass can diff it against every other glyph.
+func _craft_check_glyph(id: String, heavy: bool) -> Array:
+	var weight := "heavy" if heavy else "normal"
+	var tex: Texture2D = KeelIcons.glyph(id, heavy)
+	check(tex != null and tex.get_size().x >= 128 and tex.get_size().y >= 128,
+		"KEEL glyph '%s' (%s) renders at 128x128 or bigger" % [id, weight])
+	if tex == null:
+		return []
+	var img := tex.get_image()
+	if img == null:
+		check(false, "KEEL glyph '%s' (%s) has no image" % [id, weight])
+		return []
+	if img.is_compressed():
+		img.decompress()
+	var w := img.get_width()
+	var h := img.get_height()
+	# Zero border alpha: no pixel on the top, bottom, left or right row of the raster carries ink above 0.05.
+	# reward_marks_check.gd enforces the same contract for the 53 existing reward marks.
+	var border_hit := 0
+	for x in w:
+		if img.get_pixel(x, 0).a > 0.05: border_hit += 1
+		if img.get_pixel(x, h - 1).a > 0.05: border_hit += 1
+	for y in h:
+		if img.get_pixel(0, y).a > 0.05: border_hit += 1
+		if img.get_pixel(w - 1, y).a > 0.05: border_hit += 1
+	check(border_hit == 0,
+		"KEEL glyph '%s' (%s): 0 border-pixel alpha, got %d (safe margin [4..28] / 32)" % [id, weight, border_hit])
+	# Ink coverage: scan the full raster. Count pixels with alpha above 0.5 (binarised ink mask) and divide by total.
+	var mask: Array = []
+	var ink := 0
+	mask.resize(w * h)
+	for y in h:
+		for x in w:
+			var on := img.get_pixel(x, y).a > 0.5
+			mask[y * w + x] = on
+			if on:
+				ink += 1
+	var frac := float(ink) / float(w * h)
+	check(frac >= MIN_INK_FRAC and frac <= MAX_INK_FRAC,
+		"KEEL glyph '%s' (%s): ink fraction %.3f in [%0.2f, %0.2f]" % [id, weight, frac, MIN_INK_FRAC, MAX_INK_FRAC])
+	# Visual centroid: average x,y of all inked pixels must land inside the safe inner box (12%..88% of the raster).
+	if ink > 0:
+		var cx := 0.0
+		var cy := 0.0
+		for y in h:
+			for x in w:
+				if mask[y * w + x]:
+					cx += x
+					cy += y
+		cx /= float(ink)
+		cy /= float(ink)
+		check(cx >= w * 0.12 and cx <= w * 0.88 and cy >= h * 0.12 and cy <= h * 0.88,
+			"KEEL glyph '%s' (%s): centroid (%.1f, %.1f) sits inside the safe inner box" % [id, weight, cx, cy])
+	return [id, mask, w, h, ink]
+
+
 func _check_keel_glyphs() -> void:
+	# Pass 1: every Wave 1 glyph is known. The 13 NEW glyphs get the strict craft invariants (border-zero, ink,
+	# centroid); the existing glyphs (coins, hull, bolt and friends) keep the one legacy assertion for continuity.
 	for id in WAVE1_ICONS:
 		check(KeelIcons.has_glyph(id), "KEEL glyph '%s' is known" % id)
+	# Pass 2: strict invariants on the 13 new glyphs only.
+	var masks: Array = []
+	for id in WAVE1_NEW_GLYPHS:
+		if not KeelIcons.has_glyph(id):
+			continue
+		_craft_check_glyph(id, false)
+		var info := _craft_check_glyph(id, true)
+		if info.size() == 5:
+			masks.append(info)
+	# Pass 3: pairwise distinctiveness over the 13 NEW glyphs. Same raster size for every mask so Jaccard is comparable.
+	for i in masks.size():
+		for j in range(i + 1, masks.size()):
+			var a = masks[i]
+			var b = masks[j]
+			var am = a[1]; var bm = b[1]
+			var inter := 0
+			var uni := 0
+			for k in am.size():
+				if am[k] or bm[k]:
+					uni += 1
+					if am[k] and bm[k]:
+						inter += 1
+			var jaccard := float(inter) / float(maxi(1, uni))
+			check(jaccard <= 0.85,
+				"KEEL glyphs '%s' vs '%s' are visually distinct (Jaccard %.3f, cap 0.85)" % [a[0], b[0], jaccard])
+	# Pass 4: every Wave 1 icon (existing + new) has non-empty alpha inside the safe inner margin so a missing-glyph
+	# blank never ships. Keeps the legacy check for the 9 existing icons the Vault and Sector Briefing also reuse.
+	for id in WAVE1_ICONS:
+		if WAVE1_NEW_GLYPHS.has(id):
+			continue
 		if not KeelIcons.has_glyph(id):
 			continue
 		var tex: Texture2D = KeelIcons.glyph(id, true)
-		check(tex != null and tex.get_size().x >= 128 and tex.get_size().y >= 128,
-			"KEEL glyph '%s' renders at 128x128 or more (heavy stroke)" % id)
 		if tex == null:
+			check(false, "KEEL glyph '%s' has a texture" % id)
 			continue
 		var img := tex.get_image()
 		if img == null:
@@ -180,7 +300,6 @@ func _check_keel_glyphs() -> void:
 			continue
 		if img.is_compressed():
 			img.decompress()
-		# Scan the inner 20..108 band (the safe inner margin at 128x128) for any alpha > 0.5.
 		var w := img.get_width()
 		var h := img.get_height()
 		var left := int(w * 0.16)
@@ -188,7 +307,6 @@ func _check_keel_glyphs() -> void:
 		var top := int(h * 0.16)
 		var bottom := int(h * 0.84)
 		var hit := false
-		# Walk a sparse grid so the check stays fast but the whole safe area is covered.
 		for y in range(top, bottom, 4):
 			for x in range(left, right, 4):
 				if img.get_pixel(x, y).a >= 0.5:

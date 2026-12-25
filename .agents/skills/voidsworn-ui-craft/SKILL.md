@@ -27,8 +27,10 @@ update their decision, or is it just there for the sake of being there?" Name th
 - **A control looks pressable; a readout never does.** Every control wears kit command art with its hover, pressed, focus
   and disabled states (`Kit.button`, `primary`, `go`, `value`, `wire_pick`; a drawn control uses
   `Kit.cmd_box`). A list row that acts is clickable across its full width and looks it at rest, before any hover.
-  Readouts sit as bare type or in a `Kit.recess` trough, with no rim, chevron or hover change. An order that cannot be
-  given now stays in place, muted, with its cooldown where it applies.
+  A list-row readout (plain figures and prose on a row background) stays bare type or in a `Kit.recess` trough,
+  with no rim, chevron or hover change. An E3 stat pill or icon chip (9.20) is the exception: it wears the authored
+  `t3_pill` 9-patch with its 1 px steel rim because the frame is the figure's own plate, not a control. An order that
+  cannot be given now stays in place, muted, with its cooldown where it applies.
 - **One gesture, one meaning, on every screen.** A second click on what you just picked commits it (the planned hex or a
   picked enemy, 9.17a); a double-click on a map stop flies there (R424); on menus and dialogs Enter or Space presses the
   focused control (9.16, `front_end_test.gd`), and both play the primary only on a screen that binds it, as battle does for
@@ -138,8 +140,10 @@ in the same PR.
 - **Type and space carry structure; a frame marks a control.** Strip bordered boxes first and bring a frame back only
   where a discrete control needs one (Tier 3 check 4). Frames sit one deep: a card never holds a card. Depth comes from
   the kit's baked bevels and recessed wells (R570, "never flat"), so a screen adds no shadows, glows or borders of its own.
-  Distinct fields in a table, card or detail row sit in aligned columns or apart by spacing, never joined by `|` or `·`;
-  `·` is for compact inline chips and tooltips.
+  Distinct fields in a table, card or detail row sit in aligned columns or apart by spacing, never joined by `|` or `·`.
+  Wave 1 PR A (UI-BIBLE-LOCK-1, 9.20) retires the middle-dot divider in prose; the voice lint fires on two or more
+  fields joined by `·` or `|`. The only `·` that stays is baked into `Kit.icon_chip` between its label and value,
+  because the chip is one atomic plate, not two fields.
 - **An icon carries meaning a word cannot fit** (an arc glyph, the Brace shield glyph, a section on the silhouette), drawn
   at `Kit.ICON_STROKE`. A heading stands on its type alone.
 - **Copy is plain game words.** A live action panel holds the status line and the action; teaching lives in How to play,
@@ -147,10 +151,13 @@ in the same PR.
   (`godot/rules` for game figures, the saved profile for Career totals), never recomputed in the UI. Cut hype and
   filler (`unleash`, `seamless`, `epic`, `Let's`), exclamation marks, and a second sentence that restates the first.
   Big Shoulders Display is for names in capitals only, never a sentence (screens.md section 2).
-- **Colour by meaning, through `Kit.colour`.** `act` (ember) marks the next action and what it acts on, with one ember
-  primary per screen; `danger` is low hull and losses; `hunter` is the Hunter only; `shield` is shields only; `progress`
-  is unlock progress. Everything else is the three text strengths (`text`, `text_quiet`, `text_dim`) on the kit's
-  gunmetal. In battle, faction colour stays off names, plates, bars and panels (9.6).
+- **Colour by meaning, through `Kit.colour` and `Kit.MEANING`.** For prose and controls: `act` (ember) marks the next action
+  and what it acts on, with one ember primary per screen; `danger` is low hull and losses; `hunter` is the Hunter only;
+  `shield` is shields only; `progress` is unlock progress. Everything else is the three text strengths (`text`,
+  `text_quiet`, `text_dim`) on the kit's gunmetal. For an E3 stat pill or icon chip (9.20), pass one of the six
+  `Kit.MEANING` tones instead: `good`, `bad`, `warn`, `money` (warm brass gold `#e8cf6a` for credits, biomass, Renown
+  and pay), `shield` (glacier `#92b8e8`) and `neutral`. Each reads 5.0 : 1 on the `#141920` pill face. Ember is the
+  primary action only and is never a pill tone. In battle, faction colour stays off names, plates, bars and panels (9.6).
 - **Edges line up at every scale.** Equal outer margins, one left edge per column, figures right-aligned in the figure
   face (`GS.num()`, Azeret Mono), sizes from the screen's one type scale, nothing read under 17 px or 4.5 to 1 (9.4). At
   every size in the step 5 matrix nothing clips, overflows the window, overlaps or ends in dots: a
