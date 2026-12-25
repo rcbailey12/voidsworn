@@ -163,18 +163,22 @@ func _run() -> void:
 		["battery", "hturbo", "meridian"], ["battery", "shard", "glasswrights"], ["torp", "htorp", "hullbreakers"], ["torp", "startorp", "glasswrights"],
 		["lance", "doom", "eclipse"], ["battery", "autocannon", "meridian"], ["battery", "scatter", "hullbreakers"],
 		["battery", "turret", "glasswrights"], ["lance", "pulsar", "glasswrights"], ["flak", "flak", "sunward"]]
+	# Every look books through the same fx.flash_at gate, so calm mode plays one look per ladder family (issue 4521).
+	var calm_looks := [["battery", "turret", "sunward"], ["battery", "hbattery", "sunward"], ["lance", "lance", "sunward"],
+		["torp", "torp", "sunward"]]   # energy, shell, lance, torpedo
 	var seen := {}
 	for calm in [false, true]:
+		var played: Array = calm_looks if calm else looks
 		var wf: Array = _world(calm)
 		var world: Node3D = wf[0]
 		var fx = wf[1]
 		var x := -60.0
-		for lk in looks:
+		for lk in played:
 			_ship(world, fx, "A" + str(lk[1]) + str(lk[2]), "Cruiser", 1.0, Vector3(x, 0, 30), str(lk[2]))
 			_ship(world, fx, "T" + str(lk[1]) + str(lk[2]), "Cruiser", 1.0, Vector3(x, 0, -30), "meridian")
 			x += 15.0
 		await _advance(fx, 0.8)
-		for lk in looks:
+		for lk in played:
 			fx.dstate["hit_logging"] = true
 			fx.dstate["hit_log"] = []
 			var t0: float = fx.now
@@ -183,6 +187,7 @@ func _run() -> void:
 			await _advance(fx, 2.5)
 			var log: Array = fx.dstate["hit_log"]
 			if calm:
+				_check(not log.is_empty(), "%s: the hit still lands under reduce flashing" % lk[1])
 				continue
 			seen["needle" if lk[1] == "turret" and lk[2] == "glasswrights" else str(lk[1])] = log.duplicate()
 			_matter(str(lk[1]), log, fx, t0)
