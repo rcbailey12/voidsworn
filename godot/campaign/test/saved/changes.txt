@@ -1,3 +1,57 @@
+Issue 4564, Burn 5 Wave B2 compared with main 8c244e7f3c
+
+28 of the 30 runs change. c4 and c11 and all 223 Hunter records are identical. Each fix was also
+replayed on its own against main, and main itself replayed as the control matched every saved byte.
+
+Swivel offer, 28 runs (c1, c2, c3, c5, c6, c7, c8, c9, c10, c12, c13, c14, c15, c16, c17, c18, c19,
+c20, c21, c22, c23, c24, c25, c26, c27, c28, c29, c30): Swivel Arc Mounts joined the refit pool of
+every fleet with a fixed gun, so each refit draw picks from one more.
+Yard hulls, 13 runs (c2, c3, c6, c7, c10, c14, c15, c18, c19, c22, c23, c27, c30): the yard deals
+from the same shuffle until every core hull is out, not a fixed three. On its own it never moves the
+random stream.
+Spent refit, 5 runs (c1, c2, c8, c22, c29): Impact Bracing left the pool of a fleet that takes no
+ram recoil.
+Flare price, 3 runs (c2, c18, c22): the bot bought a captured Flare, or could no longer afford one,
+at 160 instead of 90.
+The hull debt, fourth refit offer, second Command and lesson enemy fixes change no saved run on
+their own.
+
+At the first changed step of all 28 runs the only fields that differ are the yard's refit and hull
+offers and the reward's refit offer. After it the bot chooses from other buttons, so the run goes
+its own way. Steps are zero-based record indices.
+
+c1  181 -> 185 records, first change at 22 after enterNode: Swivel offer; spent refit alone at 165
+c2  153 -> 154 records, first change at 29 after enterNode: Swivel offer and yard hulls and spent refit; Flare price alone at 127
+c3  196 -> 154 records, first change at 10 after takeSalvage: Swivel offer; yard hulls alone at 12
+c4  137 -> 137 records, unchanged
+c5  135 -> 114 records, first change at 30 after takeSalvage: Swivel offer
+c6  148 -> 164 records, first change at 54 after enterNode: Swivel offer and yard hulls
+c7  133 -> 192 records, first change at 19 after takeSalvage: Swivel offer; yard hulls alone at 59
+c8  159 -> 173 records, first change at 35 after enterNode: Swivel offer; spent refit alone at 66
+c9  152 -> 145 records, first change at 27 after enterNode: Swivel offer
+c10  56 -> 192 records, first change at 43 after enterNode: Swivel offer and yard hulls
+c11  20 -> 20 records, unchanged
+c12  127 -> 141 records, first change at 10 after takeSalvage: Swivel offer
+c13  139 -> 158 records, first change at 58 after enterNode: Swivel offer
+c14  154 -> 154 records, first change at 28 after enterNode: Swivel offer and yard hulls
+c15  189 -> 166 records, first change at 17 after enterNode: Swivel offer and yard hulls
+c16  115 -> 159 records, first change at 22 after enterNode: Swivel offer
+c17  103 -> 168 records, first change at 42 after takeSalvage: Swivel offer
+c18  116 -> 143 records, first change at 15 after takeSalvage: Swivel offer; yard hulls alone at 21, Flare price alone at 26
+c19  164 -> 192 records, first change at 29 after takeSalvage: Swivel offer; yard hulls alone at 115
+c20  173 -> 172 records, first change at 15 after enterNode: Swivel offer
+c21  138 -> 109 records, first change at 48 after enterNode: Swivel offer
+c22  192 -> 178 records, first change at 54 after enterNode: Swivel offer and yard hulls; spent refit alone at 85, Flare price alone at 157
+c23  157 -> 150 records, first change at 39 after takePerk: Swivel offer and yard hulls
+c24  165 -> 162 records, first change at 15 after takeSalvage: Swivel offer
+c25  151 -> 158 records, first change at 23 after enterNode: Swivel offer
+c26  40 -> 206 records, first change at 26 after takeSalvage: Swivel offer
+c27  179 -> 153 records, first change at 21 after takeSalvage: Swivel offer; yard hulls alone at 66
+c28  153 -> 168 records, first change at 40 after enterNode: Swivel offer
+c29  162 -> 156 records, first change at 19 after enterNode: Swivel offer; spent refit alone at 62
+c30  84 -> 159 records, first change at 20 after takeSalvage: Swivel offer; yard hulls alone at 31
+Hunter  223 -> 223 records, unchanged
+
 Issue 4367, Playtest 8 compared with main b7acceb4c
 
 c1 through c30 now include the immutable run.seed diagnostic in live and

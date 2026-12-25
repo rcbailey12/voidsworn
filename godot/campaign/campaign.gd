@@ -266,8 +266,11 @@ func cinderOpen() -> bool:
 	return RUN != null and RUN.get("fac") == "sunward" and META != null and META.get("stats") != null and int(z0(META["stats"].get("runs"))) >= int(z0(CINDER_FIRST_RUN))
 # the price of a captured hull at the Cinder Line yards: the Crusade's own ladder (base cost before the owner's faction
 # pricing, times the Crusade class price), then the yard price multiplier, like any other hull for sale there.
+# Issue 4564: a Flare has half again a Harrow's guns, so its base is its full value, not its price before the Eclipse markup.
+const CINDER_FULL_VALUE := ["d_jackal"]
 func capturedHullPrice(t: Dictionary) -> float:
-	var base = float(t["cost0"]) if t.get("cost0") != null else (float(t["val"]) if t.get("val") != null else float(t["cost"]))   # issue 1354: val is the price before the shop discount
+	var full: bool = CINDER_FULL_VALUE.any(func(h): return is_same(HULLS.get(h), t))
+	var base = float(t["cost0"]) if t.get("cost0") != null and not full else (float(t["val"]) if t.get("val") != null else float(t["cost"]))   # issue 1354: val is the price before the shop discount
 	var ladder = (TB.FAC_PRICE["sunward"].get(t.get("cls")) if jt(TB.FAC_PRICE.get("sunward")) else null)
 	var disc = float(TB.SHOP_DISCOUNT["sunward"])   # issue 1384: the Crusade's own hulls carry the shop discount, so a captured hull does too
 	return jsround(jsround(jsround(base * (float(ladder) if ladder != null else 1.0) / 5.0) * 5.0 * disc / 5.0) * 5.0 * priceMult())
@@ -571,6 +574,7 @@ func repairRunIds(r) -> Variant:
 		s["mods"] = _keep(s["mods"], MODULES, "refit", rep)
 		if not (s.get("name") is String): s["name"] = HULLS[s["tpl"]]["n"]
 		if not (s.get("hp") is int or s.get("hp") is float) or not (float(s["hp"]) > 0): s["hp"] = 1
+		if s.has("hpOwed") or s.has("flagOwed"): _set_hull_debt(s, _hull_debt(s))   # issue 4564: settle an older save's record now, so a stale one never wakes at the same hull
 	var res = []
 	for x in r["reserve"]:
 		if not (x is Dictionary): continue
@@ -1129,6 +1133,7 @@ func fleetKit() -> Dictionary:
 	for sh in (RUN.get("fleet", []) if RUN != null else []):
 		k.merge(_ship_kit(HULLS[sh["tpl"]], derive(sh)))
 	return k
+const FIXED_ARCS := ["F", "P", "S"]   # the fore and flank mounts that Swivel Arc Mounts can turn
 func _ship_kit(hull: Dictionary, d: Dictionary) -> Dictionary:
 	var k := {}
 	for w in d["weapons"]:
@@ -1139,6 +1144,7 @@ func _ship_kit(hull: Dictionary, d: Dictionary) -> Dictionary:
 		if w["k"] == "flak": k["flak"] = 1
 		if w["arc"] == "P" or w["arc"] == "S": k["broad"] = 1
 		if w["arc"] == "P" or w["arc"] == "S" or w["k"] == "battery": k["still"] = 1
+		if w["arc"] in FIXED_ARCS: k["chaser"] = 1   # issue 4564: Swivel Arc Mounts never entered the refit pool without this
 	if d["shMax"] > 0: k["shields"] = 1
 	if _hull_can_brace(hull): k["brace"] = 1
 	if jt(hull.get("hangar")): k["carrier"] = 1
@@ -1366,38 +1372,37 @@ func mkWeapon(id, arc, fx) -> Dictionary:
 	return Derive.mk_weapon(id, arc, fx, W_)
 func derive(ship: Dictionary) -> Dictionary:
 	return Derive.derive(ship, RUN, TB, HULLS, FACTIONS, MODULES, PERKS, ASPECTS, RELICS, ADMIRALS, W_, FAC_WNAMES, FAC_WTRAIT, RARITY)
-# Issue 1556: a change that would take the hull under 1 keeps what it could not take (hpOwed [amount, the hull it left]),
-# and a later gain on the same hull pays that back first, so taking a hull refit off and on again never adds hull.
-# Twin: core.js changeShip.
+# Issues 1556, 4212 and 4564: hull debt. A change that would take the hull under 1 records what it could not take, and any
+# later gain in max hull pays that back first, so stripping a refit or the flag, repairing and putting it back never adds
+# hull. It stays through paid repairs, repair stops, partial heals and damage. A battle ends it, and so does a free full
+# restore, which would have filled the unstripped ship too.
 # One hull adjustment for every max-hull change, one ship (changeShip) or the fleet (changeFleet: relics, protocols, the Aspect).
 func changeShip(ship: Dictionary, fn: Callable) -> void:
 	var before = derive(ship)["maxHp"]; fn.call(ship); adjustHull(ship, before, derive(ship)["maxHp"])
-func adjustHull(ship: Dictionary, before, after, record_flag_owed: bool = false) -> void:
-	# The owed amount stays through changes that do not raise max hull, a partial gain carries the rest, and anything else that
-	# moves the hull (a repair, a battle) ends it (Artoo on PR 1602). Unpaid flagship swap shortfall (flagOwed) persists across
-	# yard repairs so swapping flagship off, repairing, and swapping back never grants unpaid hull points.
-	var ow = ship.get("hpOwed")
-	var owed: float = float(ow[0]) if (ow is Array and float(ship["hp"]) == float(ow[1])) else 0.0
-	var flag_owed: float = float(z0(ship.get("flagOwed")))
+func adjustHull(ship: Dictionary, before, after) -> void:
+	var owed := _hull_debt(ship)
 	var hp = float(ship["hp"]) + (after - before)
 	if after > before:
-		var gain := float(after - before)
-		if flag_owed > 0.0:
-			var pay_f := minf(flag_owed, gain)
-			hp -= pay_f; flag_owed -= pay_f; gain -= pay_f
-		if owed > 0.0 and gain > 0.0:
-			var pay := minf(owed, gain)
-			hp -= pay; owed -= pay
+		var pay := minf(owed, float(after - before))
+		hp -= pay; owed -= pay
 	if hp < 1:
-		if record_flag_owed: flag_owed += 1 - hp
-		else: owed += 1 - hp
+		owed += 1 - hp
 		hp = 1
-	hp = clampv(hp, 1, after)
-	if owed > 0: ship["hpOwed"] = [owed, hp]
+	ship["hp"] = clampv(hp, 1, after)
+	_set_hull_debt(ship, owed)
+# hpOwed is [amount]. Older saves wrote [amount, the hull it left], which counts only while the hull still matches, and kept
+# the flagship's share apart in flagOwed.
+static func _hull_debt(ship: Dictionary) -> float:
+	var flag = ship.get("flagOwed")
+	var owed := maxf(0.0, float(flag)) if flag is float or flag is int else 0.0
+	var record = ship.get("hpOwed")
+	if record is Array and not record.is_empty() and record.all(func(v): return v is float or v is int):
+		if record.size() == 1 or float(ship["hp"]) == float(record[1]): owed += maxf(0.0, float(record[0]))
+	return owed
+static func _set_hull_debt(ship: Dictionary, owed: float) -> void:
+	ship.erase("flagOwed")
+	if owed > 0.0: ship["hpOwed"] = [owed]
 	else: ship.erase("hpOwed")
-	if flag_owed > 0: ship["flagOwed"] = flag_owed
-	else: ship.erase("flagOwed")
-	ship["hp"] = hp
 func changeFleet(fn: Callable) -> void:
 	var b = []
 	for s in RUN["fleet"]: b.append(derive(s)["maxHp"])
@@ -1458,8 +1463,12 @@ func addXp(ship, n) -> void:
 func modulePool() -> Array:
 	var kit = fleetKit(); var all = MODULES.keys(); var ok = []
 	for m in all:
-		if not jt(MOD_NEED.get(m)) or jt(kit.get(MOD_NEED[m])): ok.append(m)
+		if (not jt(MOD_NEED.get(m)) or jt(kit.get(MOD_NEED[m]))) and not _refit_spent(m): ok.append(m)
 	return ok if ok.size() >= 3 else all
+# Issue 4564: true when every ship this refit suits already has all of its effect, so another copy would do nothing.
+func _refit_spent(m: String) -> bool:
+	var ships: Array = (RUN["fleet"] if RUN != null else []).filter(func(s): return _refit_suits(s, m))
+	return not ships.is_empty() and not ships.any(func(s): return _refit_adds(s, m))
 func randomModule() -> Variant: return pick(modulePool())
 func modName(m) -> String:
 	var f = RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "sunward"
@@ -1525,47 +1534,40 @@ func canFitModule(sh, m) -> bool:
 	if not (sh is Dictionary) or not (m is String) or not MODULES.has(m): return false
 	var t = HULLS.get(sh.get("tpl"))
 	if t == null or not (sh.get("mods") is Array) or sh["mods"].size() >= int(z0(t.get("slots"))): return false
+	if not _refit_suits(sh, m): return false
+	if m in UNIQUE_REFITS and sh["mods"].has(m): return false
+	return _refit_adds(sh, m)
+# the hull has the weapon or system this refit improves
+func _refit_suits(sh: Dictionary, m: String) -> bool:
+	var t: Dictionary = HULLS[sh["tpl"]]
 	var md = MODULES[m]
 	if jt(md.get("only")) and t.get("ab") != md["only"]: return false
 	var need = MOD_NEED.get(m)
-	var kind_ok := false
-	if need == "shields": kind_ok = float(z0(t.get("sh"))) > 0.0
-	elif need == "carrier": kind_ok = t.get("ab") == "launch" and float(z0(t.get("hangar"))) > 0.0
-	elif need == "brace": kind_ok = not (FAC_GATES.has(t.get("fac")) and jt(FAC_GATES[t["fac"]].get("noBrace")))   # issue 1653: never on hulls that cannot brace
-	elif need == "chaser":   # issue 1653: a fixed fore or flank weapon to swivel
-		for pair in t.get("w", []):
-			if W_.has(pair[0]) and (pair[1] == "F" or pair[1] == "S" or pair[1] == "P"): kind_ok = true; break
-	else:
-		var kind = {"batt": "battery", "lance": "lance", "torp": "torp", "flak": "flak"}.get(need)
-		if kind != null:
-			for pair in t.get("w", []):
-				if W_.has(pair[0]) and W_[pair[0]].get("k") == kind: kind_ok = true; break
-		else:
-			kind_ok = not jt(need)
-	if not kind_ok: return false
-	if m in UNIQUE_REFITS and sh["mods"].has(m): return false
+	if need == "shields": return float(z0(t.get("sh"))) > 0.0
+	if need == "carrier": return t.get("ab") == "launch" and float(z0(t.get("hangar"))) > 0.0
+	if need == "brace": return not (FAC_GATES.has(t.get("fac")) and jt(FAC_GATES[t["fac"]].get("noBrace")))   # issue 1653: never on hulls that cannot brace
+	if need == "chaser":   # issue 1653: a fixed fore or flank weapon to swivel
+		return t.get("w", []).any(func(pair): return W_.has(pair[0]) and pair[1] in FIXED_ARCS)
+	var kind = {"batt": "battery", "lance": "lance", "torp": "torp", "flak": "flak"}.get(need)
+	if kind == null: return not jt(need)
+	return t.get("w", []).any(func(pair): return W_.has(pair[0]) and W_[pair[0]].get("k") == kind)
+# Blocks duplicate copies of non-stacking or already-capped refits on one ship. Issue 4564: salvage, protocols, the admiral
+# and the Aspect fill the same limits as the refits do, so the ship's whole effect total is what counts.
+func _refit_adds(sh: Dictionary, m: String) -> bool:
 	if m == "impact_bracing" and _ram_recoil_immune(sh): return false   # issue 4212: no recoil left to cut
-	# Block duplicate copies of non-stacking or already-capped refits on one ship.
-	var mfx = md.get("fx")
-	if mfx is Dictionary and not mfx.is_empty():
-		var cur_list := []
-		for ex in sh["mods"]:
-			if MODULES.has(ex) and MODULES[ex].get("fx") is Dictionary: cur_list.append(MODULES[ex]["fx"])
-		var cur := sumFx(cur_list)
-		var nxt := sumFx(cur_list + [mfx])
-		var adds := false
-		for k in mfx:
-			if float(z0(nxt.get(k))) > float(z0(cur.get(k))) + 1e-9:
-				adds = true; break
-		if not adds: return false
-	return true
+	var mfx = MODULES[m].get("fx")
+	if not (mfx is Dictionary) or mfx.is_empty(): return true
+	var cur: Dictionary = derive(sh)["fx"] if _is_full_ship(sh) else sumFx(sh["mods"].map(func(x): return MODULES.get(x, {}).get("fx")))
+	var nxt := sumFx([cur, mfx])
+	return mfx.keys().any(func(k): return float(z0(nxt.get(k))) > float(z0(cur.get(k))) + 1e-9)
+# derive() reads these. A yard probe or a catalog card may hold only a hull and its refits.
+func _is_full_ship(sh: Dictionary) -> bool:
+	return sh.has("uid") and HULLS.has(sh.get("tpl")) and sh.get("cap") is Dictionary and sh["cap"].has("perks")
 # Issue 4212: a ship that already takes no ram recoil, from the Iron Ram Charter (rules.gd ramInfo: no recoil on a player
 # ram) or a full ramGuard from its other sources (Ramming Rig, Juggernaut, Rook). Impact Bracing would do nothing on it.
 func _ram_recoil_immune(sh: Dictionary) -> bool:
 	if RUN is Dictionary and RUN.get("relics") is Array and (RUN["relics"] as Array).has("ram"): return true
-	if not sh.has("uid") or not (sh.get("cap") is Dictionary) or not (sh["cap"] as Dictionary).has("perks") or not HULLS.has(sh.get("tpl")):
-		return false
-	return float(z0(derive(sh)["fx"].get("ramGuard"))) >= 1.0
+	return _is_full_ship(sh) and float(z0(derive(sh)["fx"].get("ramGuard"))) >= 1.0
 # Issue 2029 item 8: why a refit cannot go on a ship, in words ("" when it fits). The item that fills the slot is named, or
 # the class is said to have no slot of the kind the refit needs. Never changes what canFitModule answers.
 func fitBlock(sh, m) -> String:
@@ -1575,8 +1577,7 @@ func fitBlock(sh, m) -> String:
 	var cls = str(t.get("n", "ship")); cls = cls if cls.begins_with("The ") else "The " + cls
 	if int(z0(t.get("slots"))) <= 0: return cls + " has no refit slot."
 	if m == "impact_bracing" and _ram_recoil_immune(sh): return "This ship already takes no ram recoil, so " + modName(m) + " has nothing to do."
-	var probe = sh.duplicate(); probe["mods"] = []   # the same ship with every slot free: what is left in the way is the class itself
-	if not canFitModule(probe, m):
+	if not _refit_suits(sh, m):
 		var md = MODULES[m]; var need = MOD_NEED.get(m)
 		if jt(md.get("only")) and t.get("ab") != md["only"]: return cls + " has no " + {"launch": "launch bay"}.get(md["only"], "slot of that kind") + " for this refit."
 		if need == "brace": return cls + " cannot brace, so this refit has nothing to do."
@@ -1753,12 +1754,15 @@ func equivHull(tpl, fac) -> Variant:
 		var dh = absf(float(HULLS[h]["cp"]) - float(T["cp"])); var da = absf(float(HULLS[a]["cp"]) - float(T["cp"]))
 		if dh < da or (dh == da and float(HULLS[h]["cp"]) > float(HULLS[a]["cp"])): a = h
 	return a
+# The two lesson fights have fixed enemies. Issue 4564: a player who flies one of them meets the Crusade in its place.
+func _lesson_foe(number: int) -> String:
+	var foe := "meridian" if number == 1 else "hullbreakers"
+	return "sunward" if RUN.get("fac") == foe else foe
 func nodeFaction(n) -> String:
 	var main = RUN["map"]["fac"]
 	if n["type"] in ["battle", "elite"]:
 		var lesson := node_teaching_battle(n, n["type"])
-		if lesson == 1: return "meridian"
-		if lesson == 2: return "hullbreakers"
+		if lesson in [1, 2]: return _lesson_foe(lesson)
 	if not jt(RUN.get("foes")) or n["type"] != "battle": return main
 	var h = 0
 	for ch in (String(n["id"]) + numstr(RUN["sector"])): h = (h * 31 + ch.unicode_at(0)) & 0xFFFFFFFF
@@ -2388,9 +2392,12 @@ func altCommand(admiralId) -> Variant:
 	var a = ADMIRALS[admiralId]; var fac = or_(a.get("fac"), "sunward")
 	var ids = ADMIRALS.keys().filter(func(k): return or_(ADMIRALS[k].get("fac"), "sunward") == fac)
 	var i = ids.find(admiralId)
+	# Issue 4564: Scramble all wings does nothing for a fleet that starts without a launch ship. Neither starting fleet of an
+	# admiral has one unless the listed fleet does (altFleetPlan).
+	var launches: bool = a["start"].any(func(t): return _car(equivHull(t, fac)))
 	for k in range(1, ids.size()):
 		var c = ADMIRALS[ids[(i + k) % ids.size()]].get("cmd")
-		if jt(c) and jt(a.get("cmd")) and c["id"] != a["cmd"]["id"]: return c
+		if jt(c) and jt(a.get("cmd")) and c["id"] != a["cmd"]["id"] and (launches or c["id"] != "scramble"): return c
 	return null
 func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	flush_async_saves()
@@ -3448,7 +3455,7 @@ func ACT_setFlagship(uid: String) -> void:
 	RUN.erase("flagFallback")
 	for i in range(RUN["fleet"].size()):
 		var sh: Dictionary = RUN["fleet"][i]
-		adjustHull(sh, b[i], derive(sh)["maxHp"], true)
+		adjustHull(sh, b[i], derive(sh)["maxHp"])
 	toast(ship_with_article(s["name"], true) + " is now the flagship.")
 	saveRun()
 	if page.get("kind") == "shipyard": shipyardScreen(yard_node)
@@ -3588,7 +3595,12 @@ func shipyardStock(n: Dictionary) -> Dictionary:
 	# The standard hulls skip the four-point Prism when mapped by command cost.
 	if RUN["fac"] == "glasswrights" and not own.has("i_song"): own.append("i_song")
 	hulls = own
-	var pickH = ssort(shuffle(hulls.duplicate()).slice(0, 3), func(a, b): return float(or_(HULLS[a].get("cp"), 1)) - float(or_(HULLS[b].get("cp"), 1)))
+	# Issue 4564: deal until every core hull is out. A fixed three let each unlock push a core hull out of some yards. An opened
+	# hull still misses one yard in four, and no other unlock lowers its odds.
+	var core := ["warden", "harrow", "penitent"].map(func(h): return equivHull(h, RUN["fac"])) + (["i_song"] if RUN["fac"] == "glasswrights" else [])
+	var dealt := shuffle(hulls.duplicate())
+	var last_core := dealt.rfind_custom(func(h): return core.has(h))
+	var pickH = ssort(dealt.slice(0, last_core + 1), func(a, b): return float(or_(HULLS[a].get("cp"), 1)) - float(or_(HULLS[b].get("cp"), 1)))
 	# Stock the second pod after the normal draw. The purchase still needs free command points.
 	if RUN["fac"] == "chorus" and commandCap() >= 10 and not pickH.has("b_brood") \
 			and (legacyHullOn("u_carrier") or RUN["fleet"].any(func(ship): return ship["tpl"] == "b_brood")):
@@ -3597,9 +3609,16 @@ func shipyardStock(n: Dictionary) -> Dictionary:
 		for vid in HULL_VARIANTS.keys():
 			if HULL_VARIANTS[vid]["base"] == h and variantOwned(vid): pickH.insert(pickH.find(h) + 1, vid)
 	var cap = shuffle(cinderPool()).slice(0, 2) if cinderOpen() else []   # R78 Q9: captured Hegemony and Eclipse hulls from run 3, class unlocks apply
-	n["stock"] = {"hulls": pickH, "mods": shuffle(modulePool()).slice(0, 3), "sold": [], "cap": cap}
+	n["stock"] = {"hulls": pickH, "mods": shuffle(modulePool()).slice(0, refitOffers()), "sold": [], "cap": cap}
 	if float(RUN["sector"]) >= 3: n["stock"]["late"] = lateStock(n)
 	return n["stock"]
+# Issue 4564: Hullbreaker, Chorus and Glasswright yards sell their one carrier for both the Carrier and the Battleship unlock,
+# so owning both adds a fourth refit offer. Whichever is bought second, it now brings something.
+const YARD_REFITS := 3
+func refitOffers() -> int:
+	var both: bool = legacyHullOn("u_carrier") and legacyHullOn("u_battleship")
+	var same_hull: bool = equivHull("reliquary", RUN["fac"]) == equivHull("cathedral", RUN["fac"])
+	return YARD_REFITS + (1 if both and same_hull else 0)
 # issue 1178: the Sector 3 market (twin of campaign_run.js lateStock / lateShopOffers / ACT.lateBuy). Picked without the random stream.
 func lateStock(n: Dictionary) -> Dictionary:
 	var pool := relicPool().filter(func(r): return not TB["LATE_SHOP"]["skip"].has(r))
@@ -3857,8 +3876,7 @@ func _apply_preview_op(action: String, key := "", slot := -1) -> Dictionary:
 				live["mk"] = after["mk"]; live["mods"] = after["mods"]
 				if after.has("hpOwed"): live["hpOwed"] = after["hpOwed"]
 				else: live.erase("hpOwed")
-				if after.has("flagOwed"): live["flagOwed"] = after["flagOwed"]
-				else: live.erase("flagOwed")
+				live.erase("flagOwed")   # the plan folds an older record into hpOwed
 		if action == "refit": RUN["inventory"].remove_at(slot)
 	return p
 
@@ -5016,6 +5034,7 @@ func _heal_fleet(rate: float) -> float:   # the hull points really restored, aft
 		var before := float(ship["hp"])
 		var cap := float(derive(ship)["maxHp"])
 		ship["hp"] = min(cap, before + jsround(cap * rate))
+		if rate >= 1.0: _set_hull_debt(ship, 0.0)
 		restored += float(ship["hp"]) - before
 	return restored
 func _restored_line(restored: float) -> String:
@@ -5083,7 +5102,8 @@ func applyOutcome(r) -> Array:
 		var s = ssort(RUN["fleet"].duplicate(), func(a, b): return float(a["hp"]) / float(derive(a)["maxHp"]) - float(b["hp"]) / float(derive(b)["maxHp"]))[0]
 		upgraded_uid = s["uid"]
 		changeShip(s, _mk_up3)
-		s["hp"] = derive(s)["maxHp"]; out.append(ship_with_article(s["name"], true) + (" regrows its carapace and hardens to Mk " if _is_chorus() else " leaves the forge fully repaired at Mk ") + roman(s["mk"]) + ".")
+		s["hp"] = derive(s)["maxHp"]; _set_hull_debt(s, 0.0)
+		out.append(ship_with_article(s["name"], true) + (" regrows its carapace and hardens to Mk " if _is_chorus() else " leaves the forge fully repaired at Mk ") + roman(s["mk"]) + ".")
 	if jt(r.get("healAll")):
 		out.append(_restore_fleet(float(r["healAll"])))
 	if jt(r.get("gamble")):
@@ -5114,7 +5134,8 @@ func applyOutcome(r) -> Array:
 		var srt = ssort(cands.duplicate(), func(a, b): return float(a["hp"]) / float(derive(a)["maxHp"]) - float(b["hp"]) / float(derive(b)["maxHp"]))
 		var s = srt[0] if srt.size() > 0 else null
 		if s != null:
-			s["hp"] = derive(s)["maxHp"]; out.append(ship_with_article(s["name"], true) + (" regrows its full carapace." if _is_chorus() else " is fully repaired."))
+			s["hp"] = derive(s)["maxHp"]; _set_hull_debt(s, 0.0)
+			out.append(ship_with_article(s["name"], true) + (" regrows its full carapace." if _is_chorus() else " is fully repaired."))
 	if jt(r.get("dmgBig")):
 		var srt = ssort(RUN["fleet"].duplicate(), func(a, b): return float(or_(HULLS[b["tpl"]].get("cp"), 1)) - float(or_(HULLS[a["tpl"]].get("cp"), 1)))
 		if srt.size() > 0:
@@ -6002,6 +6023,12 @@ func _teaching_battle_number(key: String) -> int:
 func node_teaching_battle(node: Dictionary, kind: String) -> int:
 	if RUN.get("teachingGate") != true or int(RUN["sector"]) != 1 or kind == "boss": return 0
 	return _teaching_battle_number(numstr(RUN["sector"]) + ":" + str(node["id"]))
+# Issue 4564: an event, the Hunter or an ambush has already named its enemy, so a lesson fight keeps that one.
+func _enemy_promised(cfg: Dictionary) -> bool:
+	if jt(cfg.get("eventRelic")) or jt(cfg.get("queuedFollowup")) or jt(cfg.get("hunter")): return true
+	if cfg.get("kind") != "elite" or not jt(cfg.get("node")): return false
+	var stop = findNode(cfg["node"])
+	return stop != null and stop["type"] == "battle"   # an ambush makes a plain fight elite
 func teachingBattle(cfg: Dictionary) -> Dictionary:
 	if RUN == null or RUN.get("teachingGate") != true: return cfg
 	var key = numstr(RUN["sector"]) + ":" + str(or_(cfg.get("node"), "event")) + (":event" if jt(cfg.get("eventRelic")) else "")
@@ -6012,7 +6039,8 @@ func teachingBattle(cfg: Dictionary) -> Dictionary:
 	if not seen.has(key): seen.append(key)
 	cfg = cfg.duplicate(); cfg["runBattle"] = n; cfg["teachingGate"] = true
 	if float(RUN["sector"]) != 1.0 or n > 2 or cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss": return cfg
-	cfg["teachingBattle"] = n; cfg["fac"] = "meridian" if n == 1 else "hullbreakers"
+	cfg["teachingBattle"] = n
+	if not _enemy_promised(cfg): cfg["fac"] = _lesson_foe(n)
 	if n == 1 or n == 2: cfg.merge({"shape": "open", "arena": "strip", "dep": "line", "edgeFeature": true}, true)   # R366 (issue 1393): Battle 2 gets Battle 1's open strip; Corsairs and reinforcements stay
 	if n == 1: cfg["dep"] = "close_line"   # R436 (issue 1403): put shooting within reach in Battle 1
 	return cfg
@@ -6230,7 +6258,7 @@ func finishBattle(result: String) -> void:
 				RUN["fallen"].append(fallen)
 			continue
 		ship["hp"] = clampv(jsround(float(u["hp"])), 1, derive(ship)["maxHp"])
-		ship.erase("flagOwed")   # issue 4212: a battle sets the hull outright, so an old flagship swap shortfall ends here
+		_set_hull_debt(ship, 0.0)   # issues 4212 and 4564: a battle sets the hull outright, so any old hull debt ends here
 		# Cosmetic last-battle damage for the yard, never an input to battle setup or derived stats.
 		ship.erase("yard_sections")
 		if u.get("sec") is Dictionary and u["sec"].values().any(func(sec): return jt(sec.get("broken"))):
