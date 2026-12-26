@@ -5,6 +5,8 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 ## 0. Before a reviewer starts (R594)
 - The Board runs `node tools/ci/pr_preflight.js --pr N` and sends reviewers only when every row passes: head commit, clean
   merge, PR body, "Deliver to" scope and checks. Reviewers judge the code. They do not spend a round on what a machine can see.
+- The Board reads the review tier with `node tools/ci/review_tier.js` (R602). RULEBOOK 2.10 says what each tier needs. A Tier
+  0A PR has no reviewer. A Tier 0B pass is light: read the diff and trust the green hosted checks.
 - After a rebase onto the current main commit the Board runs `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main`.
   `EQUIVALENT` carries a pair of `CODE PASS` verdicts to the new head once All checks is green (section 5). It needs the reviewed
   files unchanged and main to have touched none of them, except for new rows in `godot_checks.txt`. If main and the PR both
@@ -20,7 +22,8 @@ checks row is red, open the hosted run to find the failing check, then look for 
 a check that also fails on main, or a flaky one, is not this PR's fault. If the PR caused it, send the failing assertion to
 the Board and post no verdict, so it uses no review round. Attack in this order:
 1. **The new check.** Name what its fixture holds still that the game varies, and probe that.
-2. **What did not change.** Open the callers, parsers, verifiers and checks that read each changed name, format or lifetime.
+2. **What did not change (the R1 Reach Sweep below).** Open the callers, parsers, verifiers and checks that read each changed
+   name, format or lifetime.
 3. **Order.** Cancel halfway, repeat, switch target, use the other input route, let the worker finish late.
 4. **Edges.** Zero, empty, mirrored, the second of two, the longest name in the smallest supported window at text size 1.3.
 5. **Claims in documents.** Open the code each sentence names.
@@ -36,6 +39,18 @@ Sort every finding before you choose a verdict. RULEBOOK 2.10 has the full rule.
   (section 5) as a follow-up for the Board to log.
 - If no blocker is left and the PR is green, post `CODE PASS`. Never hold it in round 3, 4, 5 or later over the second list,
   and do not dig for ever-deeper theoretical cases to keep it open.
+
+## Rounds: sweep, freeze, split (R602)
+Here R1, R2 and R3 are review rounds, not rulings. RULEBOOK 2.10 has the full rule.
+- **R1 Reach Sweep.** In round 1, list the other callers and users of each changed function, signal, asset and shader with
+  `node tools/ci/gd_graph.js callers` and `git grep`. Go to each touched screen and back. Try any "always" or "never" claim over
+  its whole range. Say in one line what you swept.
+- **R2 Scope Freeze.** From round 3 on, `FIX FIRST` is only for an earlier blocker that is still there, a fault the fixes brought
+  in, or a new blocker that ordinary steps reach here and not on main. Name which of the three it is. The rest is a follow-up.
+- **R3 Split-First Chair Gate.** After a `FIX FIRST` at round 3 the PR stops for the Board Chair, who splits it by default. Do
+  not start round 4 until the Chair has ruled.
+- After round 1, only the reviewer who said `FIX FIRST` is called back until it clears. If you passed, you look once more, at
+  the final head.
 
 ## 1. Prove you read it
 - Read files at the commit under review. In T3 Code, Neon reads the local checkout pinned to that commit. Outside T3, use raw GitHub URLs with the commit in the path, not the normal GitHub page (it folds long lines and loads in chunks).
@@ -123,10 +138,11 @@ Sort every finding before you choose a verdict. RULEBOOK 2.10 has the full rule.
     `--repair-main` only for the PR that repairs main, with notes that name the repair.
 - `APPROVE WITH CHANGES`, `REQUEST CHANGES`, `BLOCKING` and other verdicts are comment-only. So are drafts, forks,
   other bases, a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
-- End a verdict comment with the `<!-- vs-verdict ... -->` tag (preferred), outside any code fence. The plain first line stays
-  mandatory and must say the same. RULEBOOK 2.10 has the format and what happens when the two disagree.
-- Reviewer counts, convergent re-review and the round 4 gate are in RULEBOOK 2.10 (R597, R600). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
-  `tools/pc/review_verdict.js` counts passes only on a carry-forward, because many reviews reach the Board through T3.
+- Plain first, tag last (R602). Line 1 is the plain verdict and stays mandatory. The `<!-- vs-verdict ... -->` tag is the last
+  line, outside any code fence, and must say the same. RULEBOOK 2.10 has the format and what happens when the two disagree.
+- Only the Board Chair ends a comment with `<!-- vs-chair ... -->`. Line 1 is then `Chair Gate: cleared` or `Chair Gate: hold`.
+- Reviewer counts and batch sizes are in RULEBOOK 2.10 (R597, R600, R602). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
+  `tools/pc/review_verdict.js` counts passes only in a batch or on a carry-forward, because many reviews reach the Board through T3.
 
 ## 6. Single-owner PC threat model (R597)
 The game and its tools run on one Windows PC with one owner, Ryan. Ask what could go wrong there by accident.

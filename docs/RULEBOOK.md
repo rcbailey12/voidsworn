@@ -108,8 +108,8 @@ arrived. Set: Ryan (R119, R167, R194, R202). Duties: contrib/opus/LOOP.md "The B
   when Ryan asked.
 - **Shifts (R480, R481, R583).** The Board hands over to a fresh thread at each milestone or after about 6 hours, without
   asking. The new Board starts on the 1M-context model from HANDOFF section 0 (under 4 KB: main's sha, open PRs and lanes,
-  what waits on Ryan) plus only the rule sections it needs. Facts live in issue bodies, not in chat. Why: long shifts forgot
-  audits and reviews.
+  what waits on Ryan) plus only the rule sections it needs. It follows the three-file checklist at the top of
+  contrib/opus/LOOP.md (R602). Facts live in issue bodies, not in chat. Why: long shifts forgot audits and reviews.
 - **Deliveries.** Each delivery PR is reviewed and merged or returned in its own round. Keep about six waiting at most.
 - **Playtest builds.** Only finished features go into the exe. Look changes need Ryan's pick before merge. A V2 paint stack
   passes its pilot before rollout (R484). HANDOFF section 0 names what gates the next build (R515 and R564 gated the December
@@ -153,6 +153,10 @@ visual acceptance. Why: painted ships passed every count while missing their rul
 optional Base, Effort or Models, Tier, Done when). Ship builds add Route per part, Inside, Paint stack and Budget (R214). Why:
 any agent can pick up a job unasked. Set: Ryan (R75, R102). Ids: agents-04, agents-05,
 agents-09.
+
+**Two tiers, two jobs (R602).** The block's `Tier` line (light, normal or heavy) is the local tier. It sizes the builder's own
+checks. The review tier (0A, 0B, 1 or 2) is read from the diff by `tools/ci/review_tier.js`, never from the issue (2.10). Why:
+an issue is written before the diff exists.
 
 **Branches.** Agents deliver on `codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches. auto_pr.yml opens
 the pull request, except that a Claude cloud thread opens its own. A claude/ PR gets checks from
@@ -208,8 +212,8 @@ HANDOFF section 0 decide new assignments (R569). Keep existing assignments and t
 | Visuals, audio, effects and feel: support, and review before Ryan sees or hears the work and at big milestones | Neon (Gemini 4 in T3) (R516). When Neon is out, the active Board seat reviews (R577, which superseded R563 and R574; R541 superseded R528's no-review line) |
 | Concept and mock pictures (screens, ships, portraits) from a written design | Neon on Nano Banana 3, reviewed before Ryan sees them (R581) |
 
-- Only `HANDOFF.md` section 0 names the active Board seat (R577, R587). Every PR is reviewed by a non-author family (R501,
-  R532).
+- Only `HANDOFF.md` section 0 names the active Board seat (R577, R587). Every PR that 2.10 gives a review seat is
+  reviewed by a non-author family (R501, R532, R602).
 - Codex is a regular build seat (R573, R478, which superseded R234) on the Pro plan (R264), until Ryan says Codex or Opus
   usage has changed. Kimi is no longer a seat (R257).
 - The API arms (opus, sonnet) are the same model family as Opus, so never its outside check (R219). No Fable helpers (R180);
@@ -260,7 +264,8 @@ thread for round 2 when practical. Before every push, the builder runs the affec
 
 **Pre-audit before the push (R600).** Before pushing a non-trivial PR, the builder must run a fresh, read-only adversarial
 pre-audit on its local `git diff origin/main...HEAD`. Use a fresh read-only subagent or an isolated pass over the diff. It
-hunts for edge cases, broken caller assumptions and gaps in the tests, and the builder settles what it finds before the push.
+hunts for edge cases, broken caller assumptions and gaps in the tests, starting with the Reach Sweep below, and the builder
+settles what it finds before the push.
 - **Needed when** the PR touches `rules.gd`, `battle.gd`, `battle_api.gd`, `campaign.gd`, `fx*.gd`, `t3_kit.gd`, `map3d.gd`,
   `review_verdict.js`, `main.gd` or `campaign_host.gd`, or is review tier 1 or 2, or its issue says `Tier: heavy`.
 - **Skip it on** tiny tier 0, pure-docs and single-file lint PRs.
@@ -273,17 +278,24 @@ Why: a trap found locally costs no hosted run and no review round. This is a wri
 several UI or input features. Tests, saved results and generated files do not count. A PR that must be larger says why in its
 body.
 
-**Review tiers (R597).** Reviewers are blind, are never from the
-author's model family, and pin the verified live head. The highest tier that fits any part of the diff wins.
+**Review tiers (R597, R602).** A tool reads the review tier from the diff. Run it from a checkout of main, so that a branch
+never grades itself: `node tools/ci/review_tier.js --base origin/main --head <SHA> --issue <N>`. The highest tier of any
+changed file wins, and whatever the tool cannot place or read is Tier 2. Reviewers are blind, are never from the author's
+model family, and pin the verified live head. Astra or Opus reviews code, math and tooling. Neon reviews visuals, UI and docs.
 
-| Review tier | What is in it | What it needs |
-|---|---|---|
-| 0 | Under 150 changed lines of config, recipe, docs, a small test or a single-constant tweak | One reviewer: Astra or Opus for code, math and tooling, Neon for visuals, UI and docs |
-| 1 | Everything else | Two reviewers from two model families in round 1, then convergent re-review |
-| 2 | Rules, saves, battle input or state machines, deletions (removing a system, or code that deletes files) | Tier 1, plus a differential or property test in the PR before round 1 |
+| Review tier | What is in it | What it needs | Largest batch |
+|---|---|---|---|
+| 0A | Up to 150 changed lines, all of it documents, or story text proved to change words only | No review seat. The machine gate, green `All checks` and no hold, then the Board merges | 6 |
+| 0B | Up to 150 changed lines of tests, one constant or a linter | One light blind pass that trusts the green hosted checks | 6 |
+| 1 | Isolated screens, effects, sound, render, world or tools, up to 300 added source lines | The R600 pre-audit, then one focused blind review | 6 |
+| 2 | Rules, saves, shared game state, CI and merge gates, any deleted file, more than 300 added source lines, or anything unplaced | The R600 pre-audit, a differential or property test in the PR before round 1, and two blind reviewers from two model families, with Opus or Astra always one of them | 3 |
 
-- **Convergent re-review.** After round 1 only the reviewer who said `FIX FIRST` checks the fixes in between. The reviewer who
-  passed looks once more, at the final head. Both `CODE PASS` verdicts must be on that head before the merge.
+- **By hand the tier only goes up.** The builder or the Board raises it for battle input, a state machine or code that deletes
+  files when the tool reads it lower. Nobody lowers it.
+- **Safety sample.** A Tier 1 PR whose issue number divides by 10 gets a second blind seat, and the tool prints it. Why: it
+  shows what a single seat misses.
+- **Convergent re-review.** After round 1 only a reviewer who said `FIX FIRST` checks the fixes in between. A reviewer who
+  passed looks once more, at the final head. Every `CODE PASS` the tier asks for must be on that head before the merge.
 - **The differential or property test** runs many random or generated sequences of actions, not one frozen example. It
   compares the new code with the old code or a simple reference, or checks a rule that must always hold (a save loads back the
   same).
@@ -297,9 +309,20 @@ posts `MERGE` or `APPROVE`, under 2.2. Artoo's notes are evidence. Muse never re
 outside audit becomes one fix job with its list, and each research topic has one owner. Use the independent-audit checks for
 the work listed in 3.13.
 
-**Rounds and the round 4 Chair gate (R597).** After round 2 only blockers hold the merge, and everything else goes to a
-follow-up issue. A PR that still fails at round 4 stops. Round 5 starts only after the Board Chair has done one of two things:
-named the one root cause as an invariant, with a differential or property fuzzer that proves it, or split the PR.
+**Three round rules (R597, R602).** Here R1, R2 and R3 are review rounds, not rulings.
+- **R1 Reach Sweep.** In round 1 every reviewer lists the other callers and users of each changed function, signal, asset and
+  shader (`node tools/ci/gd_graph.js callers`, `git grep`). They go to each touched screen and back, try any "always" or
+  "never" claim over its whole range, and repeat each suspected fault on main. Why: the faults that came up in rounds 5 to 7
+  were already in the round 1 diff.
+- **R2 Scope Freeze.** After round 2 only blockers hold the merge, and the scope is closed. From round 3 on a `FIX FIRST` names
+  an earlier blocker that is still there, a fault the fixes brought in, or a new blocker that ordinary steps reach here and
+  not on main. Everything else goes to a follow-up issue.
+- **R3 Split-First Chair Gate.** A PR that still fails at round 3 stops for the Board Chair. The Chair splits it by default: what
+  passed lands, and the rest becomes its own issue. If it cannot be split, the Chair names the one root cause as an invariant,
+  with a differential or property fuzzer that proves it. Round 4 starts only after one of the two. Until issue 4736 lands,
+  `pr_preflight.js` stops a PR only from round 4, so the Chair keeps round 3 by hand.
+
+Why: seven long PRs took half of all the time PRs were open (PIPELINE-ACCEL-LOCK-1, issue 4366). Set: Ryan.
 
 **Blockers hold, nits do not: split and merge (R600).** In every round, blind reviewers must strictly separate the two.
 - **Real blockers:** bugs, crashes, data or save corruption, broken core invariants, wrong game rules and visible regressions.
@@ -307,7 +330,7 @@ named the one root cause as an invariant, with a differential or property fuzzer
 - **Not blockers:** polish nits, cosmetic polish, and secondary or theoretical edge cases.
 - **Never hold a green PR in round 3, 4, 5 or later** over what is not a blocker. The reviewer lists it in the closing line and
   posts `CODE PASS`. The Board logs what is worth doing as a follow-up note or issue, and the core PR merges.
-- **At the round 4 Chair gate and after,** the Chair prefers to split secondary edge polish into a small follow-up issue and
+- **At the round 3 Chair gate and after,** the Chair prefers to split secondary edge polish into a small follow-up issue and
   merge the verified core PR. A real blocker still needs one of the two Chair steps above.
 
 The review counts, green All checks and the visual `PASS` still apply. Set: Ryan (SPEEDUP-PREAUDIT-1, issue 4698).
@@ -316,12 +339,16 @@ The review counts, green All checks and the visual `PASS` still apply. Set: Ryan
 attacker who already has an account on it is not a threat here. Hostile symlinks or junctions, crafted glTF files and HTML
 hidden in GitHub comments are never a `FIX FIRST`. The checklist is in docs/REVIEW_PROTOCOL.md section 6.
 
-**Structured verdict line (R597, live).** Put this as the last line of a verdict comment. It is preferred, not required:
-`<!-- vs-verdict reviewer=<name> round=<n> verdict=<CODE_PASS|PASS|FIX_FIRST> at=<full SHA> -->`.
+**Verdict order: plain first, tag last (R597, R602, live).** Line 1 is the plain verdict, always. The last line is the tag:
+- A review: `<!-- vs-verdict reviewer=<name> round=<n> verdict=<CODE_PASS|PASS|FIX_FIRST> at=<full SHA> -->`
+- The Chair: line 1 is `Chair Gate: cleared` or `Chair Gate: hold` and nothing else, the reason goes below it, and the last line
+  is `<!-- vs-chair action=<clear|hold> round=<n> at=<full SHA> -->`.
+
 **The plain verdict on line 1 stays mandatory**, and the two must agree on reviewer, verdict and commit. A `FIX_FIRST` tag
-always holds. A hold or withdrawal in the text beats a passing tag, and a tag that disagrees with the text passes nothing.
-`PASS` is for visuals and sound, never for code. `tools/pc/review_verdict.js` and `tools/pc/jobs/where_ryan_plays_sheets.py`
-both read it.
+always holds. Once issue 4736 lands, the tools read a valid tag and ignore the words around it. Until then a hold or withdrawal
+in the text beats a passing tag, a tag that disagrees with the text passes nothing, and only the Chair's line 1 is read. So
+keep hold words out of a passing comment. `PASS` is for visuals and sound, never for code. `tools/pc/review_verdict.js` and
+`tools/pc/jobs/where_ryan_plays_sheets.py` both read the tag. Why: ordinary words in a comment kept holding PRs that had passed.
 
 **Run each check once (R597).** The builder runs the focused checks its change touches, GitHub runs the suite once, and
 reviewers read those results. A reviewer reruns a check only to reproduce a bug. Fix a flaky check at its cause instead of
@@ -331,8 +358,8 @@ Linux, so a change under `tools/pc/` runs them on Windows before the push. Local
 
 **Machine gate before reviewers (R594).** Before sending blind reviewers to a PR, or to a new head of one, the Board runs
 `node tools/ci/pr_preflight.js --pr N`. It checks the head, a clean merge, the PR body (marker on line 1, no em or en dashes,
-no closing words), the diff against "Deliver to", review rounds (the round 4 Chair gate) and green checks. While hosted checks run with no failure, a green
-`tools/ci/pre_push_lint.js` at the same head is enough. A failed row goes back to the builder and uses up no review round.
+no closing words), the diff against "Deliver to", review rounds (the Chair gate) and green checks. While hosted checks run
+with no failure, a green `tools/ci/pre_push_lint.js` at the same head is enough. A failed row goes back to the builder and uses up no review round.
 Passing the gate is not a review.
 
 **Red hosted checks go back without a round (R599).** Blind means not reading another reviewer's comments or verdicts. Hosted
@@ -345,10 +372,10 @@ The order of attack is in docs/REVIEW_PROTOCOL.md, "Where to look first". Set: R
 origin/main` decides, never a person's reading, and always from the commit the reviewers read. `EQUIVALENT` means the head
 sits on current main, every changed file is exactly the reviewed one, and main touched none of them (only `godot_checks.txt`
 may gain rows for other scripts). Once All checks is green there, the Board posts `CARRY FORWARD` (or `MERGE`) through the
-helper with `--carry-forward <receipt>`. It needs both full-SHA `CODE PASS` comments and no standing hold. `CHANGED` gets new
-blind reviews under its tier, and a tier 0 PR gets one new review instead of a carry. A verdict signed `Board` can hold but
-never counts as a family; on a `work/` branch, name the builder with `--author-family`. Forms are in docs/REVIEW_PROTOCOL.md
-section 5.
+helper with `--carry-forward <receipt>`. It needs full-SHA `CODE PASS` comments from two families and no standing hold.
+`CHANGED` gets new blind reviews under its tier. A PR with one review seat gets one new review instead of a carry, and a 0A PR
+needs neither. A verdict signed `Board` can hold but never counts as a family; on a `work/` branch, name the builder with
+`--author-family`. Forms are in docs/REVIEW_PROTOCOL.md section 5.
 
 **Small fixes (R534).** The Board handles small fixes on the branch. A reviewer may do this only with assigned write access to
 that branch; read-only reviewers and Artoo send notes to the Board. Only real rework goes back for a new agent run.
@@ -370,11 +397,24 @@ the current main commit (only Board log commits may sit on top). A running, wait
 it or rerun it. The newest finished nightly must be green too. After a red one, only a newer green full sweep (nightly or
 manual) clears it. The one exception is the PR that repairs main: pass `--repair-main` with notes that name the repair.
 
-**Up to 3 PRs per main run (R598, amends R594).** The Board may merge a batch of up to 3 ready PRs per `main_checks.yml` run
-when main is green, last nightly included, and no file is changed by two of them. Each needs green `All checks`, the `CODE
-PASS` verdicts its tier asks for, none from its author, and a passing `pr_preflight.js`. The next main run tests the whole
-batch together (12.3). The helper has no batch mode yet: it still refuses the second PR until the first one's main run is
-green. Do not work around it.
+**Up to 3 PRs per main run, or 6 when all are Tier 0A, 0B or 1 (R598, R602, amends R594).** The Board may merge a batch of ready
+PRs per `main_checks.yml` run when main is green, last nightly included, and no file is changed by two of them. One Tier 2 PR
+in the batch keeps it at 3. Each PR needs green `All checks`, the `CODE PASS` verdicts its tier asks for, none from its author,
+and a passing `pr_preflight.js`. The next main run tests the whole batch together (12.3).
+- Land it with `node tools/pc/review_verdict.js batch PR@SHA PR@SHA no-ryan-signoff NOTES_FILE`, first with `--check-only`.
+- The helper enforces the limits built into it. Until issue 4736 lands those are 3 PRs, two passes each, and one pass for a PR
+  named with `--tier0`. Land a PR it refuses on its own once that main run is green. Never work around a refusal.
+- From issue 4736 on, the helper stops the main runs of the batch's own earlier commits once its last PR is in, never the run of
+  another push. A PR opened by the Board's own account gets its receipt as a review comment, because GitHub refuses
+  self-approval.
+
+Why: ready PRs waited in line for one main run each. Set: Ryan (issue 4366).
+
+**Friction log and probe (R602, built in issue 4738).** An agent that lost two minutes or more to the pipeline adds one line to
+`desk/telemetry/friction.jsonl` in Ryan's PC folder when its task ends. Every 30 to 45 minutes a probe that uses no model tokens
+reads that log and the live PRs. It wakes a Pipeline Accelerator only when a limit is really broken. The Accelerator is strictly
+read-only: it never merges, posts, claims or edits, and it reports to the Chair. Why: the same waits came back because nobody
+wrote them down. Set: Ryan (issue 4366).
 
 **Game work first (R535).** Lanes go to roadmap game work. Runner and tooling jobs run only when something is actually broken.
 
