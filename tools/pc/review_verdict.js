@@ -380,8 +380,8 @@ const SOFT = [raw`fail(?:s|ed|ing)?|nack|not\s+yet|(?:do\s+not|don['\u2019]?t|(?
 const LAST = raw`denied|declined?|refused?|nope|no(?:\s+from\s+me)?|wait(?:\s+(?:for|until)(?:\s+[^\s,;]+){1,4}?)?|(?:open|new|remaining)\s+blockers?\b(?!\W*(?:none|no|0)\b).{0,80}`;
 const STOP = raw`(?:${FIRM})${MORE}(?=,\s|${ENDS})|(?:${SOFT})${MORE}(?=${ENDS})|(?:${LAST})(?=\W*$)`, BARE = new RegExp(raw`^${LEAD}(${STOP})`, 'id');
 // The same stops after other words of their sentence: "The test failed, so please hold this PR." (R4 on PR 4629). Each starts after a mark
-// or a joining word, and no filler here is one of those, so no word is read twice. An order that names what it stops may follow "I think
-// we should" too, and anything may follow it ("Hold this PR while I look").
+// or a joining word (OPENER), and no run of fillers passes over one, so no word is read twice. An order that names what it stops may
+// follow "I think we should" too, and anything may follow it ("Hold this PR while I look").
 const TARGET = raw`(?:this(?=\s*(?:$|[^\w\s]|(?:yet|and|until|till|before|while|as|now|because|since|so|for|if|or|again|please)\b))|(?:(?:this|the|your)\s+)?(?:(?:pr|pull\s+request)(?:\s+#?\d+)?|auto[\s-]?merge|merg(?:e|ing)|landing|batch)\b|this\s+(?:head|branch|commit|change|one)\b|#\d+\b)` +
   raw`(?!['\u2019]s|\s+#?\d|\s+(?:to|up|button|queue|order|commits?|conflicts?|base|helper|step|rows?|rule|gate|tool|check|list|lock)\b)`;
 const ORDERED = [raw`(?:hold|stop|wait|block|pause|delay|postpone|reject|veto|abort|halt)(?:p?ing)?\s+(?:(?:off|back|up)\s+)?(?:(?:on|with)\s+)?${TARGET}`,
@@ -389,13 +389,13 @@ const ORDERED = [raw`(?:hold|stop|wait|block|pause|delay|postpone|reject|veto|ab
   raw`(?:${NOT}|(?:nobody|no\s+one)\s+(?:can|may|must|should))\s+(?:(?:yet|auto|ever|now|to)[\s-]+)*(?:(?:push|press|click|hit)\s+(?:the\s+)?(?:auto[\s-]?)?merge\b|(?:(?:auto)?merge|land|approve|pass|carry|ship)\s+${TARGET})`,
   raw`no\s+merg(?:e|ing)\s+(?:yet|for\s+now|until|before|please)\b|(?:(?:do|should|must|can)\s+not|cannot|(?:do|should|must|ca)n['\u2019]?t)\s+(?:proceed|go\s+ahead)\b|(?:consider|treat|count|mark|chang(?:e|ing))\s+(?:this|it)\s+(?:pr\s+)?(?:(?:as|an?|on|still|to)\s+)*(?:hold|held|blocked|failed|fail|no-?go|veto)\b|fix\s+(?:[\w'-]+\s+){1,8}?before\s+(?:(?:the|we|you|any|it|this)\s+)?(?:merg(?:e|ing)|land(?:s|ing)?)\b`].join('|');
 const ASKS = raw`${ANY_SEAT}|chair|i|we|you|us|let|am|are|is|m|s|re|d|ll|ve|must|should|shall|would|will|need|have|has|had|ought|better|ask|want|decided|going|recommend|suggest|propose|vote|my|the|verdict|decision|review(?:ers?)?|to|that|now|still|also|just|again|kindly|sorry|update|correction|r\d+`;
-const NEAR = raw`(?:[^\w,;:|(.!?\u2192-]|(?<=\w)-(?=\w))`, CLAUSE = new RegExp(raw`(?:^|[,;:|(\u2192]|[-=]>|(?<!-)-{2,}|(?<!\S)-(?=\s)|\b(?:(so|therefore|thus|hence|please|means(?:\s+that)?|(?:i|we)\s+(?:(?:still|also|now|do)\s+)?(?:think|believe|say)(?:\s+that)?)|and|but|then)\b)` +
+const NEAR = raw`(?:[^\w,;:|(.!?\u2192>-]|(?<=\w)-(?=\w))`, OPENER = raw`(?:^|[,;:|(\u2192]|[-=]>|(?<!-)-{2,}|(?<!\S)-(?=\s)|\b(?:(so|therefore|thus|hence|please|means(?:\s+that)?|(?:i|we)\s+(?:(?:still|also|now|do)\s+)?(?:think|believe|say)(?:\s+that)?)|and|but|then)\b)`, CLAUSE = new RegExp(OPENER +
   raw`(?:(?:${NEAR}|\b(?:${FILLER})\b)*?(?<!\w)(${STOP})|(?:${NEAR}|\b(?:${ASKS})\b)*?(?<!\w)(${ORDERED}))`, 'gid');
 // A bare word such as "failed" can be said of anything ("1545 passed, 0 failed"), so there it has to be about this PR.
 const STATUS = /^(?:h[eo]ld(?:ing)?|stop(?:ped)?|unacceptable|incomplete|(?:block|reject|veto)(?:ed|ing)?|fail(?:s|ed|ing)?|nack|no(?:pe)?|denied|declined?|refused?|wait|(?:(?:do|does|did)\s+not|(?:do|does|did|is|are|was)n['\u2019]?t|not)\s+(?:yet\s+)?(?:(?:an?\s+)?(?:(?:code\s+)?pass|capture|merge)|\w+ed|passing|complete|good|ok(?:ay)?|done|safe|clear|acceptable|ready)|(?:\d+|one|two|three)\s+blockers?)(?:\s+(?:it|here|back|off|on|up|to|now|the|a|one))*$/i;
 // What makes an order without "this" or "please" a rule or a list of what a tool can do: "If main is red, hold the merge."
 const RULE = /(?:^|[,;:|(.]\s*|\b(?:so|and|but)\s+)\W*(?:if|when|whenever|once|where|in\s+case)\b[^,;:]*$/i, LISTED = /\b(?:can|could|may|might|will|would|to|lets?|helps?)\s+(?:[\w'-]+\s+){0,6}[\w'-]+\W*$/i;
-const BAD = /\b(?:fail\w*|red|br[eo]ak\w*|broken?|regress\w*|wrong|crash\w*|bugs?|errors?|missing|missed|stuck|stale|stops?|holds?|blocks?)\b/i, IN_QUOTES = /(?<![\w"])"(?=\S)[^"]*"(?!\w)|\u201c[^\u201c\u201d]*\u201d|(?<![\w'])'(?=\S)[^']*'(?!\w)/g;
+const BAD = /\b(?:fail\w*|red|br[eo]ak\w*|broken?|regress\w*|wrong|crash\w*|bugs?|errors?|missing|missed|stuck|stale|stops?|holds?|blocks?)\b/i, IN_QUOTES = /(?<![\w"])"(?=\S)[^"]*"(?!\w)|\u201c[^\u201c\u201d]*\u201d|\u2018(?:[^\u2018\u2019]|(?<=\w)\u2019(?=\w))*\u2019|(?<![\w'])'(?=\S)[^']*'(?!\w)/g;
 const NAMED_VERDICT = /^\W*(?:[\w.'\u2019/-]+\s+){0,4}?(?:verdict|(?:final|review|code)\s+decision)\b(?!\s*\(\W*(?:code\s+)?pass\b)(?:\s*\([^)]*\))?\s*(?:is\b|[:=|-])\W*(\w[^\s.;:,]*)/id;
 const FINE = new RegExp(raw`^(?:(?:I|we|say|vote|it|this|is|an?|the|still|now|both|all|code|visual|technical|blind|clean|clear)\b[\s:_-]*)*(?:pass(?:es|ed)?\b(?!.{0,80}\b(?:but|unless|except|provided|once|if)\b)|merged?|approved?|lands?|landed|lgtm|ok(?:ay)?|good|green|clean` +
   raw`|clear(?:ed)?|accept(?:ed)?|ship|carry|go(?!\s+back)|none|nothing|n/?a|unchanged|see|below|above|no\s+(?:new\s+|open\s+)?(?:blockers?|blocking|findings?|issues?|holds?|changes?))\b`, 'i');
@@ -423,7 +423,7 @@ const REGRET = words(raw`(\b(?:(?:I|we)\s+(?:was|were)\s+(?:wrong|mistaken|too\s
   raw`|(?:I|we)\s+un-?(?:pass|approve)|un-?(?:pass|approv)ing\s+(?:this|it)|t(?:ake|aking|ook)\s+back\s+(?:what|everything)\s+(?:I|we)\s+said|(?:remov|pull|drop|undo|never\s?mind|revers|delet|strik|discard)(?:e|es|ed|ing|ping|ped)?\s+${MINE}` +
   raw`|(?:do\s+not|don['\u2019]?t|never|stop)\s+(?:us(?:e|ing)|count(?:ing)?|trust(?:ing)?|(?:rely(?:ing)?|merge|act)\s+on)\s+(?:${MINE}|this\s+(?:(?:code|blind|review)\s+)*(?:pass|verdict|approval|review))|${MINE}\s+(?:(?:does|should|must)(?:\s+not|n['\u2019]?t)|can\s?not|can['\u2019]?t)\s+(?:be\s+)?(?:count(?:ed)?|stand|apply|hold|used|trusted)` +
   raw`|${MINE}\s+(?:is|was)\s+(?:(?:now|also|an?)\s+)*(?:mistake|premature|(?:in\s+)?error|wrong|stale|out\s+of\s+date|outdated|not\s+valid|no\s+good|too\s+early|dead|off))\b` +
-  raw`|(?:^|(?<=[.;!?:]\s))\W*(?:(?:sorry|please|update|correction|edit)\b\W*)*(?:(?:I|we)\s+(?:was\s+wrong|made\s+a\s+mistake|spoke\s+too\s+soon|changed\s+my\s+mind|missed\s+(?:one|something))` +
+  raw`|(?:^|(?<=[.;!?:]\s))\W*(?:(?:sorry|please|update|correction|edit)\b\W*){0,9}(?:(?:I|we)\s+(?:was\s+wrong|made\s+a\s+mistake|spoke\s+too\s+soon|changed\s+my\s+mind|missed\s+(?:one|something))` +
   raw`|(?:disregard|ignore|scratch|strike|forget|never\s?mind)(?:\s+(?:that|this|it|all|the\s+above|(?:my|the|our)\s+(?:[\w.]+\s+){0,3}(?:above|comment|message|post|note|pass|review|verdict|approval)))?(?:\s+above)?|no\s+(?:pass|review|verdict)(?:es|s)?\s+stands?)(?=\s*(?:$|[.,;!])))`);
 // "This is no longer a pass", "I can no longer approve" and "so I withdraw this." are about the verdict too. "The bloom is no longer a
 // pass" is about the bloom, and "I withdraw this finding" about a finding.
@@ -455,15 +455,58 @@ function pinnedTo(line, [from, to], heading) {
 const breaks = line => [0, ...[...line.matchAll(/[.;!?](?=\s)/g)].map(mark => mark.index + 1), line.length + 1];
 const sentence = (line, at) => { const ends = breaks(line), next = ends.findIndex(end => end > at); return [ends[next - 1], ends[next]]; };
 const sentenceAt = (line, at) => line.slice(...sentence(line, at));
-// The [start, end] of every stop that opens a clause. An example in quotes is none, nor is a rule, nor what is said of another PR.
+// Asks whether a place of a line is in a quotation that only shows words: 'The parser hears "hold this PR".' The writer's own word is not
+// only shown: it stands by itself or after a label, a verdict or a reviewer who says it ('Verdict: "FIX FIRST"', 'Neon says "do not merge"').
+const SPEAKS = new RegExp(raw`(?:\b(?:verdict|decision|ruling|result|status|outcome|answer|call|conclusion|vote)\s+(?:(?:is|was|stays|remains|still|now)\s+)+|\b(?:${ANY_SEAT}|chair|ryan|i|we|reviewers?|seats?)(?:['\u2019]s)?\s+(?:\w+(?:['\u2019]\w+)?\s+){0,2}?(?:say|says|said|write|writes|wrote|ask|asks|asked|answers?|answered|reply|replies|replied|rules?|ruled|votes?|voted|decides?|decided|means?|meant|puts?(?:\s+it)?)\b|\b(?:read|treat|take|count|consider)\s+(?:this|it)\s+(?:\w+\s+)?as\s+(?:an?\s+)?|\b(?:${ANY_SEAT}|chair|ryan)['\u2019]s\s+(?:\w+\s+){0,2}words?\b)\W*$`, 'i');
+const OWNS = new RegExp(raw`(?:\b(?:this|it|that|we|both|(?:the\s+)?(?:pr|pull\s+request|head|batch|merge))\s+(?:(?:is|are|was|were|stays?|remains?|now|still|on|an?)\s+)+|\b(?:set|sets|marks?|marked|treat|consider|take|read|count|call|label|labell?ed|tag|tagged|change|changes|changed|move|moved|switch|switched|goes|went|back)\b(?:\s+#?\w+(?:['\u2019]\w+)?){0,4}|\b(?:${ANY_SEAT}|chair|ryan|board|reviewer)['\u2019]s\s+(?:\w+\s+){0,2}\w+)\W*$`, 'i'), STANDS = /^\W*(?:(?:is|was|stays|remains|still|now)\s+)*(?:(?:(?:my|our|the|\w+['\u2019]s)\s+)(?:\w+\s+){0,2}?(?:verdict|decision|ruling|result|status|outcome|answer|call|conclusion|vote|word|order)\b|(?:stands|stays|remains|holds)(?:\W*$|\s+(?:for|until|here|on|at|because|as|now)\b))/i;
+const EXAMPLE = /\b(?:rows?|tests?|examples?|words?|wordings?|phrases?|lines?|strings?|cases?|quot\w*|inputs?|samples?|patterns?|parsers?|readers?|handles?|reads?|hears?|catch(?:es)?|covers?|like)\b|\be\.g\.|\b(?:add(?:s|ed)|fix(?:es|ed)|removed|checked|tested|tried|expected|prob(?:es?|ed)|fixtures?|nits?)\s*:\W*$/i;
+const TALKED_OF = /^\W*(?:"\S|['\u2018\u201c]\S|(?:is|are|was|were|and|or|in|as|has|does|did|stops?|holds?|stays?|counts?|reads?|now|twice|still|should|must|can|will|no\s+longer|takes?|pass(?:es|ed)?|gives?|works?|above|under|means|refused|heard|caught|missed|covered)\b)/i;
+function onlyShown(line) {
+  const ends = breaks(line), quotes = [...line.matchAll(IN_QUOTES)].map(quote => [quote.index, quote.index + quote[0].length]);
+  return (at, to) => {
+    const [from, end] = quotes.findLast(([opens]) => opens <= at) ?? [];
+    if (!(to <= end)) return false;
+    const before = line.slice(Math.max(ends.findLast(stop => stop <= from), from - 160), from).replace(/^\W*(?:\d+[.)]\s+)?/, ''), last = before.slice(-80), after = line.slice(end, Math.min(ends.find(stop => stop >= end), end + 80));
+    if (SPEAKS.test(last) || ((/[:=|]\W*$/.test(last) || OWNS.test(last) || STANDS.test(after)) && !EXAMPLE.test(before))) return false;
+    if (/[a-z0-9]/i.test(before)) return /[a-z0-9]/i.test(plainRest(before.replace(I_SAY, '').replace(/\b(?:is|stays|remains|now|please|so|and|but|sorry)\b/gi, '')));
+    return TALKED_OF.test(after) && !(/[.!?]\W*$/.test(line.slice(from, end)) && /^\s+[A-Z]/.test(after));   // a sentence of its own, and then the next one
+  };
+}
+// The [start, end] of every sentence that is about another PR: it opens with "For PR #999," or "PR #999:" and says nothing of this one.
+const A_PR = raw`(?:(?:the\s+)?(?:(?:prs?|pull\s+requests?|issues?)\s*#?|#)\d+\b|(?:the\s+other|that)\s+(?:pr|pull\s+request)\b(?!\s*#?\d)(?:\s*\(#?\d+\))?)(?!['\u2019]s)`, PRS = raw`${A_PR}(?:(?:\s*(?:,|&|\band\b|\bor\b))+\s*(?:${A_PR}|\d+\b))*`;
+const ELSEWHERE = new RegExp(raw`^\W*(?:(?:and|but|so|also|then|now|still|note|update|please|same)\b\W*)*(?:(?:for|on|in|about|re|regarding|as\s+(?:for|to)|over\s+(?:on|in))\b[\s:]*(${PRS})(?:\s+only\b)?\s*(?:[,:(-]|please\b)|(${PRS})(?:\s+only\b)?\s*:)`, 'i'), HERE = /\b(?:this\s+(?:pr|pull\s+request|one|head|branch|commit|change|merge|batch|pass|verdict|approval|review)|here|both|too|as\s+well)\b/i;
+// "For PR #999, do not use this pass": it still counts here.
+const NOT_THERE = /^\W*(?:please\s+)?(?:do\s+not|don['\u2019]?t|never)\s+(?:use|count|trust|cite|apply|take|rely\s+on)\s+this\s+(?:pass|verdict|approval|review)\b/i;
+const others = (text, own) => [...text.matchAll(/\d+/g)].every(([number]) => !own.includes(number));
+const aboutThis = (text, own) => HERE.test(text) || [...text.matchAll(/(?:#|\b(?:pr|request|issue)\s+|\/(?:pull|issues)\/)(\d+)/gi)].some(([, number]) => own.includes(number));
+function elsewhere(line, own) {
+  const ends = breaks(line);
+  return ends.slice(0, -1).map((start, i) => [start, ends[i + 1]]).filter(([start, end]) => {
+    const said = line.slice(start, end), named = ELSEWHERE.exec(said);
+    return named && others(named[1] ?? named[2], own) && !aboutThis(said.slice(named[0].length).replace(NOT_THERE, ''), own);
+  });
+}
+// "Keep auto-merge off for PR #999" and "FIX FIRST on PR #999" are about that one. "Hold the merge for PR #999" can mean that this one waits
+// for it, and the number in "Do not merge PR #999" can be a slip.
+const ON_THAT = new RegExp(raw`^\s+(?:on|in|of|(for))\s+(${PRS})`, 'i');
+// Whether the words from one place of a line to another stop nothing here: they are only shown, or they are about another PR.
+function notHere(line, own) {
+  let shown, there;
+  return (from, to) => {
+    shown ??= onlyShown(line);
+    there ??= elsewhere(line, own);
+    if (there.some(([start, end]) => start <= from && from < end) || shown(from, to)) return true;
+    const that = ON_THAT.exec(line.slice(to, to + 200)), orders = /\b(?:(?:auto[\s-]?)?merge|land|approve|fix\s+first)\b/i.test(line.slice(from, to));
+    return Boolean(that && orders && !(that[1] && /^(?:hold|wait|stop|pause|delay)/i.test(line.slice(from, to)))) && others(that[2], own) && !aboutThis(sentenceAt(line, from), own);
+  };
+}
+// The [start, end] of every stop that opens a clause. A rule is none, nor is what is said of another PR.
 function clauseStops(line, own) {
   const ends = breaks(line), out = [], numbers = text => [...text.matchAll(/(?:#|\bpr |\bissue |\brequest )(\d+)/gi)].map(([, number]) => number);
-  let quotes;
   for (const [i, start] of ends.slice(0, -1).entries()) for (const { 0: said, 1: strong, 2: stop, index, indices } of line.slice(start, ends[i + 1]).matchAll(CLAUSE)) {
-    const [from, to] = (indices[2] ?? indices[3]).map(at => at + start), lead = line.slice(start + index, from), before = line.slice(Math.max(start, start + index - 300), start + index), others = numbers(before);
-    quotes ??= [...line.matchAll(IN_QUOTES)].map(quote => [quote.index, quote.index + quote[0].length]);
-    if (quotes.some(([opens, closes]) => opens <= from && to <= closes) || !numbers(said).every(number => own.includes(number))) continue;
-    if (others.length && !others.some(number => own.includes(number)) && /\b(?:it|that)\b/i.test(said) && !/\bthis\b/i.test(said)) continue;
+    const [from, to] = (indices[2] ?? indices[3]).map(at => at + start), lead = line.slice(start + index, from), before = line.slice(Math.max(start, start + index - 300), start + index), named = numbers(before);
+    if (!numbers(said).every(number => own.includes(number))) continue;
+    if (named.length && !named.some(number => own.includes(number)) && /\b(?:it|that)\b/i.test(said) && !/\bthis\b/i.test(said)) continue;
     const mine = strong && !/\bit\b/i.test(lead) && !(/\b(?:i|we)\b/i.test(lead) && /(?:ed|held)\b/i.test(stop));   // "so I stopped" is about the reviewer
     if (stop && STATUS.test(stop) && !mine && !/\b(?:this|pr|request|head)\b/i.test(said) && !(/^(?:hold(?:ing)?|stop|wait|not\s+ready)\b/i.test(stop) && BAD.test(before))) continue;
     if (strong || /\bthis\b/i.test(said) || !(RULE.test(before) || /^\s+(?:if|when|whenever|once)\b/i.test(line.slice(to, to + 12)) || (LISTED.test(before) && !BAD.test(before)))) out.push([from, to]);
@@ -473,14 +516,14 @@ function clauseStops(line, own) {
 // The [start, end] of every hold this line gives. "own" are the numbers of this pull request and its issue. Short sentences count
 // in a comment that is heard as a review, or that says nothing else.
 function liveHolds(line, own, heard, alone, gives, inProse = false) {
-  const holds = [];
+  const holds = [], aside = notHere(line, own);
   for (const pattern of HOLDS) for (const { 1: word, indices: { 1: at } } of line.matchAll(pattern)) {
     const [start, end] = sentence(line, at[0]), before = line.slice(start, at[0]), other = /^(?:HOLD|HELD)$/i.test(word) && OTHER.exec(before);
     if (other && !own.includes(other[1]) && !/\b(?:this|it)\b/i.test(before) && ![...before.matchAll(/#(\d+)/g)].some(([, number]) => own.includes(number))) continue;
-    if (!OVER.test(line.slice(start, end))) holds.push(at);
+    if (!OVER.test(line.slice(start, end)) && !aside(...at)) holds.push(at);
   }
   if (!heard && !alone) return holds;
-  if (inProse) holds.push(...clauseStops(line, own).filter(([at]) => !OVER.test(sentenceAt(line, at))));
+  if (inProse) holds.push(...clauseStops(line, own).filter(at => !OVER.test(sentenceAt(line, at[0])) && !aside(...at)));
   const ends = breaks(line), starts = ends.slice(1).map((end, i) => [ends[i], Math.min(end, ends[i] + 400, line.length)]);
   for (const label of line.slice(0, 400).matchAll(/[:|]\s+/g)) {
     const before = line.slice(0, label.index), at = label.index + label[0].length;
@@ -493,18 +536,19 @@ function liveHolds(line, own, heard, alone, gives, inProse = false) {
     if (named) {
       const at = named.indices[1][0] + start, rest = line.slice(at), other = READ_ELSEWHERE.exec(rest)?.[0];
       // A dead word that takes nothing back here ("Verdict: void at SHA") still gives no pass, unless a hold is what is dead.
-      const read = other && (ABOUT_HOLD.test(rest) || (taken ??= takesBack(line, gives)));
+      const read = other && (ABOUT_HOLD.test(rest) || (taken ??= takesBack(line, gives, own)));
       if (!FINE.test(rest) && !read && !OVER.test(line.slice(at, sentence(line, at)[1]))) found.push([at, at + named[1].length]);
     }
-    holds.push(...found.filter(([at]) => !OVER.test(sentenceAt(line, at))));
+    holds.push(...found.filter(at => !OVER.test(sentenceAt(line, at[0])) && !aside(...at)));
   }
   return holds;
 }
 // Whether this line takes a pass back. "gives" is true under a pass. Elsewhere the sentence has to name the pass or the review, or
 // to say nothing else. Returns the sentence, or ''.
-function takesBack(line, gives) {
-  const bare = line.replace(ASIDE, all => ' '.repeat(all.length));
+function takesBack(line, gives, own) {
+  const bare = line.replace(ASIDE, all => ' '.repeat(all.length)), aside = notHere(line, own);
   for (const row of [WITHDRAWN, WITHDRAWS, VOIDS, REGRET]) for (const word of line.matchAll(row)) {
+    if (aside(word.index, word.index + word[0].length)) continue;
     const at = word.index, before = line.slice(Math.max(0, at - 60), at), after = line.slice(at + word[0].length), whole = sentenceAt(line, at), text = whole.replace(HEADED, '');
     const passed = PASS_NAMED.test(whole), reviewed = REVIEWED.test(text), regret = row === REGRET;
     // "This is no longer approved" says it all in its own sentence. "The old test is no longer valid" is about the test.
@@ -529,6 +573,36 @@ const inPieces = line => line.length <= 5000 ? [line] : Array.from({ length: Mat
   const at = n * 1700, piece = line.slice(at, at + 2000).replace(n ? /^\S*\s/ : /^/, '');   // no piece starts or ends inside a word
   return at + 2000 < line.length ? piece.replace(/\s\S*$/, '') : piece;
 });
+// Whether a code span stops something or takes a pass back by itself.
+const stopsAlone = (inside, own) => liveHolds(inside, own, true, true, true, true).length > 0 || Boolean(takesBack(inside, true, own));
+// The shown lines as the reading line by line takes them. A line surely goes on in the next one after "do not", "so" or a comma, and inside
+// a quotation, so there the two are one: "do not" above "hold this PR." holds nothing. "The wake is off" can be a whole sentence. The
+// first line stands by itself. A code span that only shows a stop is taken out, as a quotation is passed over.
+const UNFINISHED = /(?:(?<![^\W_])(?:an?|the|no|not|never|cannot|without|to|so|and|or|but|if|when|because|since|until|unless|of|by|is|are|be|was|were|must|should|will|would|can|could|may|do|does|did|i|we|please|(?:so|and|but|if|when|that|because|while|until|where)\s+(?:it|they)|no\s+longer|which|means)|n['\u2019]t|[,(])[*_]*$/i;
+const leftOpen = line => { const text = line.replace(SPAN, ' '); return /`(?=\S)[^`]*$/.test(text) ? '`' : /(?<![\w"])"(?=\S)[^"]*$/.test(text) ? '"' : /\u201c[^\u201c\u201d]*$/.test(text) ? '\u201d' : ''; };
+// A capital can open the next sentence: "The answer is no" above "Hold this PR."
+const goesOn = (last, next, quoting) => !/^\W*[A-Z][a-z]/.test(next) && (quoting || UNFINISHED.test(last) || /^(?:to|of|than|nor|which)\b/.test(next) || (/\b(?:pr|issue)$/i.test(last) && /^#?\d/.test(next)));
+function unwrapped(shownLines, own) {
+  const top = shownLines.findIndex(line => /[a-z0-9]/i.test(line)), out = [], block = line => !/[a-z0-9]/i.test(line) || MARK.test(line) || NEW_BLOCK.test(line.replace(/^[\s>]+/, ''));
+  let open = false, quoted = false, mark = '';   // the mark that would close what the line above opened
+  for (const [i, line] of shownLines.entries()) {
+    const words = line.replace(/^[\s>]+/, ''), quote = /^\s*>/.test(line), last = out.at(-1) ?? '';
+    const below = mark ? shownLines.slice(i, i + 9) : [], ends = below.findIndex(block), closed = below.slice(0, ends < 0 ? 9 : ends).some(next => next.includes(mark));
+    const joins = open && !block(line) && (!quote || quoted) && last.length + words.length < 5000 && goesOn(last.trimEnd().slice(-40), words, closed);
+    if (joins) out[out.length - 1] = last.trimEnd() + ' ' + words;
+    else out.push(line);
+    if (!joins || !mark) mark = leftOpen(words);
+    else if (words.includes(mark)) mark = leftOpen(words.slice(words.indexOf(mark) + 1));
+    open = i > top && /[a-z0-9]/i.test(words) && !MARK.test(line) && !ONE_LINE.test(words);
+    quoted = quote;
+  }
+  return out.map((line, i) => {
+    if (i <= top || line.length > 5000 || !line.includes('`')) return line;
+    // Each span as a quotation of the same length, to ask whether it is an example.
+    const shown = onlyShown(line.replace(SPAN, (all, ticks, inside) => ' '.repeat(ticks.length - 1) + '\u201c' + inside.replace(/[\u201c\u201d]/g, "'") + '\u201d' + ' '.repeat(ticks.length - 1)));
+    return line.replace(SPAN, (all, ticks, inside, at) => stopsAlone(inside, own) && shown(at + ticks.length, at + ticks.length) ? ' x ' : all);
+  });
+}
 function prose(shownLines, own) {
   const out = [], alone = new Set();
   let open = false, quoted = false;
@@ -550,7 +624,7 @@ function prose(shownLines, own) {
     quoted = quote;
   }
   // A code span that stops something by itself is a quotation. Any other one is a word of its sentence ("Do not `auto-merge`").
-  return out.map(fewMarks).flatMap(inPieces).map(line => line.replace(SPAN, (all, ticks, inside) => liveHolds(inside, own, true, true, true, true).length || takesBack(inside, true) ? ' x ' : all));
+  return out.map(fewMarks).flatMap(inPieces).map(line => line.replace(SPAN, (all, ticks, inside) => stopsAlone(inside, own) ? ' x ' : all));
 }
 const seatIn = names => { const name = SEATS.find(seat => names.some(one => one.toLowerCase() === seat.toLowerCase())); return name && (VOICES.get(name.toLowerCase()) ?? 'board'); };
 const seatsOf = text => text.match(SEAT) ?? [];
@@ -579,7 +653,7 @@ function heldUnder(shownLines, own, passed, ruled, tagged, asProse = false) {
     }
   }
   for (const line of lines.slice(passed || ruled ? 1 : 0)) {
-    const back = takesBack(line, Boolean(passed));
+    const back = takesBack(line, Boolean(passed), own);
     if (!back) continue;
     // One reviewer takes back their own pass. The Board, several or nobody take back everyone's.
     const names = new Set(seatsOf(`${first} ${back}`.replace(/\bcodex\s+(?=astra\b)|(?<=\()board\b/gi, '')).map(name => name.toLowerCase()));
@@ -678,7 +752,7 @@ function newest(comments, passCounts, holdCounts, own = []) {
         const top = shown.findIndex(line => /[a-z0-9]/i.test(line)) + 1, ours = own.map(String);
         // The line of a pass or a ruling stands by itself. Any other first line can run on.
         const paragraphs = prose(verdicts.length || ruled ? [...shown.slice(0, top), '', ...shown.slice(top)] : shown, ours);
-        return [shown, paragraphs].map(lines => heldUnder(lines, ours, verdicts.length ? [verdicts[0][0], pin] : null, ruled, tag?.signer, lines === paragraphs));
+        return [unwrapped(shown, ours), paragraphs].map(lines => heldUnder(lines, ours, verdicts.length ? [verdicts[0][0], pin] : null, ruled, tag?.signer, lines === paragraphs));
       }), here = under.find(([hold]) => hold && !hold[2]);
       if (here) verdicts = here;
       else elsewhere = under.flat();
@@ -767,8 +841,8 @@ function sweepProblem(runs) {
 }
 
 // The main checks runs, newest first. 100 is about three days of merges, so the last nightly is among them.
-const mainRuns = api => (api(`repos/${REPO}/actions/workflows/main_checks.yml/runs?branch=main&per_page=100`).workflow_runs || [])
-  .filter(r => r.head_branch === 'main' && r.conclusion !== 'skipped');
+const mainPage = api => api(`repos/${REPO}/actions/workflows/main_checks.yml/runs?branch=main&per_page=100`).workflow_runs || [];
+const mainRuns = api => mainPage(api).filter(r => r.head_branch === 'main' && r.conclusion !== 'skipped');
 
 // The newest of these runs, and why they do not prove main green ('' when they do). A waiting or cancelled run proves nothing, and
 // an older green run does not stand in for it.
@@ -787,14 +861,29 @@ function runsProblem(runs) {
 // through them, then the sweeps, and the newest runs last. GitHub answers a status it does not know with an empty list, and for a moment
 // it can count a run that it does not list yet. Then this asks again.
 const ACTIVE = ['requested', 'waiting', 'pending', 'queued', 'in_progress'];
+// One run can stand in several of these lists, and a list can be older than one read before it. So the highest attempt counts, whichever
+// list shows it. Rows of one attempt that do not agree on how it ended are kept as "said", and then nothing about that run is settled.
+const attempt = run => run.run_attempt ?? 1, ending = run => run.status === 'completed' ? run.conclusion ?? 'completed' : 'not finished';
+function addRow(found, run) {
+  const had = found.get(run.id);
+  if (!had || attempt(run) > attempt(had)) found.set(run.id, run);
+  if (!had || attempt(run) !== attempt(had)) return;
+  const said = new Set([...had.said ?? [ending(had)], ending(run)]);
+  // It can leave the queue between two lists. stillOpen passes over a first try that is stuck there, so the other word counts.
+  found.set(run.id, said.size > 1 ? { ...had, said } : had.status === 'queued' ? run : had);
+}
+function unsettled(runs) {
+  const run = runs.find(r => r.said);
+  return run ? `GitHub lists one main checks run as ${[...run.said].join(' and as ')} (${run.event}, attempt ${attempt(run)} at ${run.head_sha}, run ${run.id}), so nothing is settled yet` : '';
+}
 function openAndNewest(api, wait) {
   const found = new Map();
   const ask = (query, what, flags, most) => {
     for (let tries = 1; ; tries++) {
       const pages = [api(`repos/${REPO}/actions/workflows/main_checks.yml/runs?branch=main&${query}&per_page=100`, flags)].flat();
       if (!pages.length || !pages.every(page => Array.isArray(page?.workflow_runs) && Number.isInteger(page.total_count))) throw new Error(`GitHub gave no list of the ${what} main checks runs`);
-      const listed = new Map(pages.flatMap(page => page.workflow_runs).map(run => [run.id, run])), count = Math.max(...pages.map(page => page.total_count));
-      for (const [id, run] of listed) found.set(id, run);
+      const rows = pages.flatMap(page => page.workflow_runs), listed = new Set(rows.map(run => run.id)), count = Math.max(...pages.map(page => page.total_count));
+      for (const run of rows) addRow(found, run);
       if (listed.size >= Math.min(count, most)) return;
       if (tries === 5) throw new Error(`GitHub counts ${count} ${what} main checks runs and lists ${listed.size}, so one could hide`);
       wait();
@@ -802,9 +891,10 @@ function openAndNewest(api, wait) {
   };
   for (const status of ACTIVE) ask(`status=${status}`, status, ['--paginate', '--slurp'], Infinity);
   for (const event of ['schedule', 'workflow_dispatch']) ask(`event=${event}`, event, [], 100);
-  const runs = mainRuns(api);
-  for (const { id } of runs) found.delete(id);
-  return [...runs, ...[...found.values()].filter(r => r.head_branch === 'main' && r.conclusion !== 'skipped').sort((a, b) => b.id - a.id)];
+  const newest = mainPage(api);
+  for (const run of newest) addRow(found, run);
+  const ids = new Set(newest.map(run => run.id)), older = [...found.keys()].filter(id => !ids.has(id)).sort((a, b) => b - a);
+  return [...ids, ...older].map(id => found.get(id)).filter(r => r.head_branch === 'main' && (r.said || r.conclusion !== 'skipped'));
 }
 // Why the newest full sweep among these does not prove main green. A batch needs one that does, and a single merge only no red one.
 function sweepUnproved(runs) {
@@ -1063,7 +1153,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
   let main;
   attempt('main', () => {
     main = mainChecks(api);
-    const runs = main.problem ? [] : openAndNewest(api, wait), problem = main.problem || sweepUnproved(runs) || stillOpen(runs);
+    const runs = main.problem ? [] : openAndNewest(api, wait), problem = main.problem || unsettled(runs) || sweepUnproved(runs) || stillOpen(runs);
     if (problem) throw new Error(problem);
   });
   // Every PR was tested against one main, the green one.
@@ -1078,9 +1168,9 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
     if (tip !== expected()) throw new Error(`main moved to ${tip} during this batch, and ${expected()} was expected`);
     // Only this batch's own pushes may still wait or run. One that ended is no longer tested together with the next PR. A push run that
     // was dropped from the queue on its first try never started, but a rerun hides a try that ended.
-    const ended = ours.find(r => r.run_attempt > 1 || (r.status === 'completed' && r.conclusion !== 'cancelled')), others = runs.filter(r => !ours.includes(r));
-    if (ended) throw new Error(`the main checks run of this batch already ended (${ended.conclusion || ended.status} at ${ended.head_sha}, run ${ended.id}). Land the rest as a new batch on a green main`);
-    const problem = runsProblem(others).problem || sweepUnproved(others) || stillOpen(others);
+    const ended = ours.find(r => r.run_attempt > 1 || [...r.said ?? [ending(r)]].some(said => !['not finished', 'cancelled'].includes(said))), others = runs.filter(r => !ours.includes(r));
+    if (ended) throw new Error(`the main checks run of this batch already ended (${ended.said ? [...ended.said].join(' and ') : ended.conclusion || ended.status} at ${ended.head_sha}, run ${ended.id}). Land the rest as a new batch on a green main`);
+    const problem = unsettled(others) || runsProblem(others).problem || sweepUnproved(others) || stillOpen(others);
     if (problem) throw new Error(problem);
   }
   // Whether this batch's own approval is on a merged PR, dismissed or not. plan.js reads from it that the PRs are tested together.
@@ -1123,7 +1213,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
 }
 
 // Exports come before the command line: the preflight loads this file again.
-module.exports = { postVerdict, postBatch, verdictsAt, timeline, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES };
+module.exports = { postVerdict, postBatch, verdictsAt, timeline, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES, CLAUSE_PARTS: { OPENER, NEAR, FILLER, ASKS } };
 
 if (require.main === module) {
   try {

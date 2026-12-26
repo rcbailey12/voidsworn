@@ -8,7 +8,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { verdictsAt, timeline } = require('../../../tools/pc/review_verdict.js');
+const { verdictsAt, timeline, CLAUSE_PARTS } = require('../../../tools/pc/review_verdict.js');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const at = (...parts) => path.join(ROOT, ...parts);
@@ -749,6 +749,74 @@ for said in ('Both "The test failed, so please hold this PR." and "..., so keep 
         for eol in ('\n', '\r\n', '\r'):
             assert w.read_verdict(body.replace('\n', eol), (7, 1))[2] == 'pass', (said, eol)
     assert github([note(passed)], [review('COMMENTED', '## Neon update\n\n' + said)])()['passed_by'] == ['Neon'], said
+# R5 on PR 4629: words that are only shown in quotes or in code, a sentence that opens with another PR, and "do not" above "hold this PR."
+# stop nothing, edited into a tagged pass or said in a later review. Each one counts when it is the writer's own word or about this PR.
+for said in ('The parser handles "do not use this pass".', 'The parser handles "I withdraw my pass" and "my pass is withdrawn".', 'The parser handles \u201cthis is no longer a pass\u201d.', "The parser handles 'do not use this pass'.", 'The parser handles ${'`'}do not use this pass${'`'}.', 'The rows cover ${'`'}FIX FIRST${'`'}, "HOLD" and "do not merge".', '"FIX FIRST" and "HOLD" stop a pass.',
+             'Both "I was wrong." and "Do not count my pass." are heard.', '${'`'}Do not merge${'`'} is read as a stop.', 'I removed "keep auto-merge off" from the list.', 'Row 4: "do not use this pass" is refused.', '| ${'`'}do not use this pass${'`'} | refused |', 'A line such as "do not merge" holds.', 'The parser handles "do not\nuse this pass".',
+             'The parser handles ${'`'}I withdraw\nmy pass${'`'} now.', 'Tests read "do not merge" as a hold.', '- Tested: "do not merge", "FIX FIRST" and "HOLD".', 'The parser handles \u2018do not use this pass\u2019.',
+             'For PR #99, keep auto-merge off.', 'For PR 99, keep auto-merge off.', 'For #99, do not merge yet.', 'On PR #99, do not merge.', 'In PR #99, please wait.', 'As for PR #99, this is not ready.', 'PR #99: keep auto-merge off.',
+             '**For PR #99**, FIX FIRST.', '- For PR #99 (the fog job), hold the merge.', 'For PRs #98 and #99, keep auto-merge off.', 'For PR #99, I withdraw my pass.', 'For PR #99, do not use this pass.', 'Keep auto-merge off for PR #99.', 'Keep auto-merge off on #99.',
+             'FIX FIRST on PR #99.', 'For PR #99 please keep auto-merge off.', 'For the other PR (#99), keep auto-merge off.', 'PR #99 only: keep auto-merge off.', 'For PR\n#99, keep auto-merge off.',
+             'do not\nhold this PR.', 'Please do not\nhold this PR.', 'The rows are green, so do not\nhold this PR.', "Please don't\nhold this PR.", 'You should not\nhold the merge.', 'There is no need to\nhold this PR.', 'There is no need\nto hold this\nPR.',
+             'There are no\nfixes needed.', 'Nothing must\nwait.', 'It is not a stop, so it\nwaits for nothing.', 'Do not\nkeep auto-merge off.', '> do not\n> hold this PR.', '- do not\n  hold this PR.', 'The PC was busy, so\nI stopped.',
+             'The fog job is\non hold, not this one.', 'PR #99 is red, so\nhold that one.', '## There are no\nchanges there. PR #99 is red, so it must\nwait.', 'This is no longer\nblocked.'):
+    for eol in ('\n', '\r\n', '\r'):
+        body = passed + '\n\nThe rows were read.\n\n' + said + '\n' + GOOD
+        assert w.read_verdict(body.replace('\n', eol), (7, 1))[2] == 'pass', (said, eol)
+        assert github([note(passed)], [review('COMMENTED', ('## Results\n\n' + said).replace('\n', eol))])()['passed_by'] == ['Neon'], (said, eol)
+for said in ('Verdict: "FIX FIRST"', 'In short: "do not merge".', 'Sorry, "FIX FIRST".', 'So "do not merge".', 'All rows were read. "FIX FIRST".', 'My verdict is "FIX FIRST".', '"FIX FIRST"', '"FIX FIRST" is my verdict.', '"Do not merge", says Ryan.', 'Ryan says "do not merge".', 'The Chair ruled: "FIX FIRST".',
+             'Ryan\'s words: "do not merge".', 'As Ryan put it, "do not merge".', 'This is a "FIX FIRST".', 'I change my verdict to "FIX FIRST".', 'Treat this as "FIX FIRST".', 'Please read this as "FIX FIRST".', 'I set the label "do not merge".',
+             '**Verdict:** ${'`'}FIX FIRST${'`'}', 'This is ${'`'}FIX FIRST${'`'}.', 'My "CODE PASS" is withdrawn.', 'The parser handles "a", so hold this PR.', 'The parser misses "do not merge", so do not use this pass.', 'The parser misses "do not merge". Hold this PR.', '"FIX FIRST." Hold this PR.',
+             'The parser misses ${'`'}do not merge${'`'}: FIX FIRST.',
+             'For PR #99, the row fails, so keep auto-merge off for PR #7.', 'On hold for PR #99.', 'For PR #99, the row fails, so keep auto-merge off for https://github.com/rcbailey12/voidsworn/pull/7.', 'BLOCKING on PR #99.', 'Hold the merge for PR #99.', 'Do not merge PR #99.', 'Keep auto-merge off for PRs #99 and 7.', 'Keep auto-merge off for PR #99 and this one.', 'This is on hold for PR #99.', 'For PR #7, keep auto-merge off.', 'For this PR, keep auto-merge off.', 'For PR #99 and this one, keep auto-merge off.', 'For PR #99 and #7, keep auto-merge off.', 'For PR #99, keep auto-merge off here too.', 'For PR #99, the row fails, so hold this PR.', 'For PR #99, keep auto-merge off. Hold this PR as well.',
+             'For PR #99, keep auto-merge off; do not merge this PR.', 'Do not merge PR #7.', 'Do not merge PR #99 or this one.', 'Keep auto-merge off for PR #7.', 'Do not merge before PR #99.', 'Keep auto-merge off until PR #99 lands.', 'Because of PR #99, keep auto-merge off.',
+             'PR #99 is red, so keep auto-merge off.', 'For 2 reasons, hold this PR.', 'For PR #99, keep auto-merge off.\nHold this PR.', 'In PR #99, the same row fails, so do not use this pass.',
+             'Please do\nnot merge this PR.', 'The row fails, so\nhold this PR.', 'My verdict is\nFIX FIRST.', 'My pass is\nwithdrawn.', 'Do not\nuse this pass.',
+             'The row is red and\nHold this PR.', 'It ends with not\n\nhold this PR', 'It ends with not\n- hold this PR', 'It ends with not\n## Hold this PR', 'The gap is 5" wide\nHold this PR.', 'There are 3 of\nthem. Hold this PR.',
+             'The row fails => hold this PR.', 'The row fails -> hold this PR.', 'failed => hold', 'failed -> hold'):
+    for eol in ('\n', '\r\n', '\r'):
+        body = passed + '\n\nThe rows were read.\n\n' + said + '\n' + GOOD
+        assert w.read_verdict(body.replace('\n', eol), (7, 1))[2] in ('hold', 'withdrawn'), (said, eol)
+        refused(github([note(passed)], [review('COMMENTED', ('## Results\n\n' + said).replace('\n', eol))]), 'no code review has passed' if 'pass' in said.lower() else 'held at')
+# The first line is the verdict of its comment, so there a stop counts in doubt: with another number, or in quotes.
+for said in ('PR #99: Neon blind review R2: FIX FIRST at ' + SHA, 'Neon blind review R2: FIX FIRST on PR #99 at ' + SHA, 'Neon blind review R2: DO NOT MERGE PR #99', 'PR #99: HOLD', 'Neon: "FIX FIRST" and "HOLD" are in.', 'For PR #99: Neon withdraws the pass.'):
+    for more in ('', '\n\nThe rows were read.'):
+        refused(github([note(passed), note(said + more)]), 'no code review has passed' if 'withdraws' in said else 'held at')
+assert github([note(passed), note('The parser handles "do not use this pass".')])()['passed_by'] == ['Neon'], 'an example of a withdrawal as the first line'
+assert w.read_verdict(passed + '\nto be landed by the Board.', (7, 1))[2] == 'pass', 'the line of a pass stands by itself'
+# Under a pass a line that starts like a stop is one, unless the line above surely goes on in it.
+for said in ('The answer is no\nHold this PR.', 'I think not\nHold this PR.', 'The row is red\nhold this PR.', 'The ${'`'}key is broken.\nHold this PR.\nPress ${'`'}enter${'`'} again.', 'My "pass" is withdrawn.'):
+    for eol in ('\n', '\r\n', '\r'):
+        assert w.read_verdict((passed + '\n\nThe rows were read.\n\n' + said + '\n' + GOOD).replace('\n', eol), (7, 1))[2] in ('hold', 'withdrawn'), (said, eol)
+# R5 on PR 4629: a mark that opens a clause was a filler too, so 65,000 characters of "=>" were read from every arrow on. Whatever OPENER takes,
+# after any text, no run of fillers may pass over. Every row of up to three marks is tried, and every word.
+opener, words = re.compile(w.OPENER, re.I), ('so', 'therefore', 'thus', 'hence', 'please', 'means', 'means that', 'I think', 'we still believe that', 'I say', 'and', 'but', 'then')
+marks = [' ', '\t', 'a', '9', '\u2192', '\u2014', '\u201c', *'!"#$%&\'()*+,-./:;<=>?@[\\]^_{|}~', chr(96)]
+def overlaps(filler, last=('', *marks)):
+    seen, bad, filler = set(), [], re.compile(filler, re.I)
+    for middle in [a + b + c for a in marks for b in ['', *marks] for c in last] + list(words):
+        for text in (middle, 'x ' + middle + ' x', 'x' + middle + 'x'):
+            for took in opener.finditer(text):
+                if took[0]:
+                    seen.add(took[0])
+                    at = took.start()
+                    while at < took.end():
+                        fills = filler.match(text, at)
+                        if not fills:
+                            break
+                        at = fills.end()
+                    else:
+                        bad.append((text, took[0]))
+    return seen, bad
+seen, bad = overlaps(w.NEAR + r'|\b(?:' + w.FILLER + '|' + w.ASKS + r')\b')
+assert not bad and seen >= {',', ';', ':', '|', '(', '\u2192', '=>', '->', '--', '---', '-', *words}, (bad[:5], seen)
+assert any(took == '=>' for _, took in overlaps(w.NEAR.replace('>', ''), [''])[1]), 'the overlap of round 5 would be found'
+for unit in ('=>', '=>i', 'a => a + 1 ', 'my => ', '-> ', '->i', '> ', '"do not merge" ', '${'`'}hold${'`'} ', 'For PR #99, ', 'do not\n', 'say "a" ', 'please ! ', 'edit! '):
+    for long in (unit * (65000 // len(unit)), ((unit * 5000)[:4990] + '\n') * 13):
+        began = time.process_time()
+        w.read_verdict(passed + '\n\n' + long, (7, 1))
+        assert time.process_time() - began < (3 if unit == 'edit! ' else 6), 'slow to read: ' + unit
+(temp / 'clause.json').write_text(json.dumps([w.OPENER, w.NEAR]), encoding='utf-8')
 # Notes that only quote the words, or tell of a hold that is over, stop nothing.
 for body in ('## Builder notes\n\nBoth readers hear ${'`'}Do not auto-merge.${'`'} now, and ${'`'}No longer a pass.${'`'} too.', 'R3 pushed. It answers every FIX FIRST item of R2.', '## Neon update\n\nThe rows for ${'`'}FIX FIRST${'`'} and ${'`'}HOLD${'`'} are in.', '## Notes\n\nThe reader says ${'`'}Do not auto-merge.${'`'} is a stop, and that ${'``'}Withdrawn.${'``'} is one.'):
     assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
@@ -1369,6 +1437,9 @@ async function pythonChecks() {
       }
       assert.deepEqual(apart, []);
       assert.ok(count.pass > 200 && count.held > 200 && count.both > 200 && count.sample > 20, 'too few comments were compared: ' + JSON.stringify(count));
+    });
+    check('both readers open a clause at the same marks and pass over the same ones', () => {
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'work', 'clause.json'), 'utf8')), [CLAUSE_PARTS.OPENER, CLAUSE_PARTS.NEAR]);
     });
     check('review_verdict.js lets the same passes stand after edits, reviews and holds in one second', () => {
       const timed = JSON.parse(fs.readFileSync(path.join(dir, 'work', 'timed.json'), 'utf8')), names = { neon: 'Neon', codex: 'Astra' };
