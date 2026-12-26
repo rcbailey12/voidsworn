@@ -177,14 +177,14 @@ const CORE_FLASH_PX := {"small": 216.0, "destroyer": 255.0, "cruiser": 185.0, "c
 const CORE_READ_PX := {"small": 112.0, "destroyer": 135.0, "cruiser": 104.0, "capital": 330.0}
 const REACTOR_FLASH_SCALE := 0.42   # R466: keep the capital's hot card small
 
-# Issue 354: where the visible gas starts inside the baked vent picture. Measured on today's pictures
-# (godot/fx/atlases/death/{small,cruiser,capital}/vent_color.png): in frame 0 the gas runs down to row 0.90 of the crop,
-# and the crop is rows 0.40 to 0.84 of the cell, so its lower edge (the root the gas vents from) sits 0.40 of the crop
-# height from the picture centre. The directional flip puts that lower edge at the +up end of the quad, so a picture
-# whose root is on the plating has its centre 0.40 of its height along the surface normal from that plating. The old
-# fixed share of the ship's length (0.42 of 0.85 L) offset the picture centre, and the gas root was another 0.40 of the
-# picture height further out, so the gas floated off the hull. P3-16 (issue 365) rebakes these pictures and must redo
-# this number. The shader slides the picture by it (root_shift, issue 4183), so the picture's origin is the root itself.
+# Issue 354: where the visible gas starts inside the baked vent picture. Its lower edge (the root the gas vents from) sat
+# 0.40 of the picture height from the centre in the old crop. In the damage_vent cell (issue 4602) frame 0 runs down to
+# row 0.93, so its flat foot stands 0.03 of the picture under the plating, where the hull and the soft edge hide it. The
+# directional flip puts that lower edge at the +up end of the quad, so a picture whose root is on the plating has its
+# centre 0.40 of its height along the surface normal from that plating. The old fixed share of the ship's length (0.42 of
+# 0.85 L) offset the picture centre, and the gas root was another 0.40 of the picture height further out, so the gas
+# floated off the hull. A new bake must redo this number (and explosion_alignment_4183_check, which holds its own copy).
+# The shader slides the picture by it (root_shift, issue 4183), so the picture's origin is the root itself.
 const VENT_ROOT_FRAC := 0.40
 
 const SLAG := """
@@ -411,6 +411,18 @@ static func atlas_band(length: float) -> String:
 	return HT.fx_band("", length)
 
 
+# The stock picture a baked kind draws. Every vent plays the 4K damage_vent bake whatever its band (issue 4602): the vent in
+# each band's own folder is a small dome in a padded cell, only 72 x 113 px of it in the small band.
+static func atlas_path(kind: String, band: String, channel: String) -> String:
+	return DAMAGE_PLUME.ATLAS + channel + ".png" if kind == "vent" else ATLAS_DIR + band + "/" + kind + "_" + channel + ".png"
+
+
+# The part of the cell that picture is framed in. The flash and cool simulations fill about a fifth of their padded cell:
+# sampling all of it made a nominal 70 pixel core just 13 pixels wide. The vent bake fills its own.
+static func atlas_crop(kind: String) -> Vector4:
+	return Vector4(0.0, 0.0, 1.0, 1.0) if kind == "vent" else Vector4(0.38, 0.38, 0.24, 0.24)
+
+
 # Load once per FX session. No image decode or shader compilation on a death frame.
 static func flipbook_material(fx, kind: String, band := "capital") -> ShaderMaterial:
 	var rel := "death/" + band + "/" + kind + "_"
@@ -418,11 +430,12 @@ static func flipbook_material(fx, kind: String, band := "capital") -> ShaderMate
 		return route_material(fx, SH.DEATH_FLIPBOOK, rel)
 	var m: ShaderMaterial = fx.mat(SH.DEATH_FLIPBOOK, 2, "#define COMPAT\n" if fx.compat else "", "flipbook " + band + "/" + kind)
 	for key in ["color", "flow", "thickness"]:
-		var path: String = ATLAS_DIR + band + "/" + kind + "_" + key + ".png"
+		var path := atlas_path(kind, band, key)
 		var textures: Dictionary = fx.dstate.get("death_atlases", {})
 		if not textures.has(path): textures[path] = load(path)
 		fx.dstate["death_atlases"] = textures
 		m.set_shader_parameter({"color": "atlas", "flow": "motion", "thickness": "thickness"}[key], textures[path])
+	m.set_shader_parameter("atlas_rect", atlas_crop(kind))
 	return m
 
 
@@ -608,11 +621,7 @@ static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life
 	m.set_shader_parameter("intensity", strength)
 	m.set_shader_parameter("plasma", 1.0 if kind == "flash" else 0.0)
 	m.set_shader_parameter("directional", 1.0 if kind == "vent" else 0.0)
-	# The simulation occupies only about a fifth of each baked cell. Sampling
-	# its padded cell made a nominal 70-pixel core just 13 pixels wide.
-	m.set_shader_parameter("atlas_rect", Vector4(0.36, 0.40, 0.28, 0.44) if kind == "vent" else Vector4(0.38, 0.38, 0.24, 0.24))
-	if m.has_meta("route"):
-		m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0))
+	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route") else atlas_crop(kind))
 	# A death vent is rooted on the real plating: the gas leaves the ship outward, so the picture is turned to put its
 	# measured root on the hull and its plume along +n. Weapons keep the old tip-on-the-surface offset.
 	var up: Vector3 = -n if (root_on_surface and kind == "vent") else n

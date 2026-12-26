@@ -2135,12 +2135,72 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 static func _weapon_shader(fx, routed := false) -> Shader:
 	if not fx.dstate.has("weapon_flipbook_shader"):
 		var code: String = SH.patch(SH.DEATH_FLIPBOOK, "uniform float intensity = 1.0;",
-			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);")
+			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float stretch_seat = 0.0;\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);\nvarying flat vec2 v_end_mix;   // x: 1 draws the picture along its jet, 0 draws it square to the screen (a gun vent seen from its end). y: the card's size")
 		code = SH.patch(code, "vec2 up = mix(vec2(0.0, 1.0), axis, directional);",
 			"vec2 up = mix(vec2(sin(spin), cos(spin)), axis, directional);")
 		# Issue 1558 item 1: DEATH_FLIPBOOK builds the quad from `local` (pic_shape, pic_spin) since Nov 17, so the old
 		# "up * VERTEX.y" target matched nothing and every vent jet, muzzle jet and torpedo plume drew as a round puff.
-		code = SH.patch(code, "+ up * local.y)", "+ up * local.y * aspect)")
+		code = SH.patch(code, "+ up * local.y)", "+ up * local.y * aspect * shorten)")
+		# Issue 4602: a stretched gun vent (stretch_seat above 0, aspect above 1) never draws its gas behind its hole, from any
+		# side, zoom or lens. `whole` puts the lowest gas in the bake right on the hole, which is what it takes when the camera
+		# looks down the jet and sees none of the drift. The drift it does see is taken off again, so side on the plume stays
+		# close to its hole. The jet is also drawn along the line its puffs fly on screen, wherever the hole is in the picture.
+		# Seen from its end a jet points nowhere on screen, so as `shown` falls to 0 the card shortens to 0.35 of its height, where
+		# this gas is as tall as it is wide, and slides back onto its own line. All four puffs share one way to point, right down
+		# to the end. A cutoff that turned the last of them to "up" threw one puff 153 px across the hole in a single frame.
+		# The first cells hold their gas off the middle, so a card that turns round still throws it across the hole. Near the end
+		# `v_end_mix` therefore hands over to the same picture drawn square to the screen, which stays put however the card turns:
+		# all of it to 0.04 shown (2.3 degrees), none from 0.18 (10.4 degrees). Every other card only draws along its jet.
+		code = SH.patch(code, "	axis = length(axis) > 0.01 ? normalize(axis) : vec2(0.0, 1.0);", """	bool gun_vent = stretch_seat > 0.0 && aspect > 1.0;
+	float towards = PROJECTION_MATRIX[3][3] > 0.5 ? 0.0 : (VIEW_MATRIX * vec4(tear_normal, 0.0)).z;
+	float away = max(-view_c.z, 0.01);
+	if (gun_vent) {
+		axis += towards * view_c.xy / away;
+	}
+	float shown = length(axis);   // how much of a step along the jet the camera sees
+	axis = shown > (gun_vent ? 0.000001 : 0.01) ? normalize(axis) : vec2(0.0, 1.0);
+	float shorten = gun_vent ? mix(0.35 / aspect, 1.0, smoothstep(0.0, 0.25, shown)) : 1.0;
+	v_end_mix = vec2(gun_vent ? smoothstep(0.04, 0.18, shown) : 1.0, size);""")
+		code = SH.patch(code, "float root_slide = root_shift * directional * size;", """float root_slide = root_shift * directional * size;
+	if (gun_vent) {
+		float whole = stretch_seat * aspect * shorten * size;
+		vec3 along = velocity * tear_normal;
+		float flown = (along.x + along.y + along.z) * elapsed;
+		float seen = flown * shown * away / max(away + flown * towards, 0.01);
+		seen *= 1.0 - min(whole * max(towards, 0.0) / away, 0.5);   // the lift below brings the card nearer, so it draws larger
+		root_slide = (whole - clamp(seen, 0.0, (stretch_seat - root_shift) * size)) * smoothstep(0.0, 0.045, shown);
+	}""")
+		# The end view (RULEBOOK 6.9a: authored gas, never a drawn disc). `card_spot` is where a pixel sits on the screen, so the way
+		# the card points has no part in it. Each pixel is the mean of two places in the cell, straight across the gas's own middle
+		# from each other, which rests the picture's weight on the hole exactly. `heart` is how high that middle sits in the cell
+		# through its life (fitted to damage_vent). At 0.6 by 0.35, the folded card's own size, all the gas fits inside the card.
+		code = SH.patch(code, "	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 26.0, 0.5));", """	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 26.0, 0.5));
+	if (v_end_mix.x < 1.0) {
+		vec2 across = card_spot / v_end_mix.y * vec2(1.0 / 0.6, -1.0 / 0.35);
+		vec2 heart = vec2(0.5, 0.71 + age * (0.73 * age - 0.84));
+		vec4 end_gas = vec4(0.0);
+		vec3 end_thick = vec3(0.0);
+		vec3 end_normal = vec3(0.0);
+		float side = 1.0;
+		for (int i = 0; i < 2; i++) {
+			vec2 at = heart + across * side;
+			vec2 at_a = cell_uv(at - (texture(motion, cell_uv(at, a)).rg - vec2(0.5)) * 0.25 * blend, a);
+			vec2 at_b = cell_uv(at - (texture(motion, cell_uv(at, b)).ba - vec2(0.5)) * 0.25 * (1.0 - blend), b);
+			vec4 here = mix(texture(atlas, at_a), texture(atlas, at_b), blend);
+			float slope_x = texture(thickness, at_a + e.xy).r - texture(thickness, at_a - e.xy).r;
+			float slope_y = texture(thickness, at_a + e.yx).r - texture(thickness, at_a - e.yx).r;
+			end_gas += vec4(here.rgb * here.a, here.a);
+			end_thick += mix(texture(thickness, at_a).rgb, texture(thickness, at_b).rgb, blend) * here.a;
+			end_normal += normalize(vec3(-slope_x * side * 26.0, slope_y * side * 26.0, 0.5)) * here.a;
+			side = -side;
+		}
+		float both = max(end_gas.a, 0.0001);
+		float whole = mix(end_gas.a * 0.5, gas.a, v_end_mix.x);
+		float share = gas.a * v_end_mix.x / max(whole, 0.0001);   // how much of the gas here is drawn along the jet
+		gas = vec4(mix(end_gas.rgb / both, gas.rgb, share), whole);
+		thick = mix(end_thick / both, thick, share);
+		normal = mix(end_normal / both, normal, share);
+	}""")
 		# Issue 281 run 5: the baked muzzle/impact gas plays all 16 frames in order (bright core at birth, then it cools
 		# and thins) instead of the death flash's skip-the-first-three-frames ramp.
 		code = SH.patch(code, "float frame = mix(age * 15.0, 3.0 + sqrt(age) * 12.0, plasma);",
@@ -2267,7 +2327,7 @@ static func _weapon_burst_material(fx, kind: String) -> ShaderMaterial:
 		m = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "")
 		var textures: Dictionary = fx.dstate.get("death_atlases", {})
 		for key in ["color", "flow", "thickness"]:
-			var path: String = DEATH.ATLAS_DIR + "small/" + kind + "_" + key + ".png"
+			var path: String = DEATH.atlas_path(kind, "small", key)
 			if not textures.has(path):
 				textures[path] = load(path)
 			m.set_shader_parameter({"color": "atlas", "flow": "motion", "thickness": "thickness"}[key], textures[path])
@@ -2277,9 +2337,9 @@ static func _weapon_burst_material(fx, kind: String) -> ShaderMaterial:
 	m.set_shader_parameter("directional", 1.0 if kind == "vent" else 0.0)
 	m.set_shader_parameter("vent", 1.0 if kind == "vent" else 0.0)
 	m.set_shader_parameter("root_shift", card_shift(kind))
+	m.set_shader_parameter("stretch_seat", VENT_SEAT if kind == "vent" else 0.0)
 	_ignite_card(fx, m, kind)
-	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route")
-		else (Vector4(0.36, 0.40, 0.28, 0.44) if kind == "vent" else Vector4(0.38, 0.38, 0.24, 0.24)))
+	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route") else DEATH.atlas_crop(kind))
 	return m
 
 
@@ -2390,6 +2450,10 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 const CARD_ROOT := 0.55 / 4.0
 const EMBER_ROOT := 0.62 / 4.0
 const CARD_PUSH := 0.42 / 1.45
+# How far back from the card's middle the damage_vent gas ever reaches, as a share of the card: row 0.0938 of its cell in
+# frame 8, so 0.4063 (10 percent alpha, over the 15 frames that show; blending and flow keep it inside that). It must not be
+# less, or a stretched vent draws over the ship (issue 4602). Much more and the plume leaves its hole.
+const VENT_SEAT := 0.41
 
 
 static func card_shift(kind: String) -> float:
@@ -2537,12 +2601,16 @@ static func _vent(fx, p: Vector3, axis: Vector3, T: float, size: float, life: fl
 	# Cone B: a narrow forward jet, widest at the barrel and thinning to nothing along it.
 	var n := 4
 	var reach := size * 0.95
+	var stretch := 0.75   # the vent bake fills its cell, so three quarters of the old stretch throws the gas as far
+	# The puffs drift along the jet, at the speed asked for. Drifting with a slanted shot or a deck tube's round slid their
+	# roots sideways off the hole, and some cameras then saw the gas back over the hull.
+	var drift := axis * velocity.length()
 	for j in n:
 		var u := float(j) / maxf(1.0, float(n - 1))
 		var taper := 1.0 - u          # full at the barrel, nothing at the tip
 		_burst(fx, p + axis * reach * u, axis, T + u * 0.02, size * (0.06 + 0.27 * taper), "vent",
-			life * (0.45 + 0.20 * u), col, strength * (0.80 - 0.25 * u), 0.0, velocity * (1.0 + 0.5 * u),
-			opacity * (0.45 - 0.25 * u), 2.0 + u * 2.0)
+			life * (0.45 + 0.20 * u), col, strength * (0.80 - 0.25 * u), 0.0, drift * (1.0 + 0.5 * u),
+			opacity * (0.45 - 0.25 * u), (2.0 + u * 2.0) * stretch)
 	if with_sparks:
 		_impact_sparks(fx, p, axis, T + 0.02, size * 0.35, _spark_faction(src), 10, 18.0,
 			fx.SparkRole.HULL if hull_contact else fx.SparkRole.WEAPON)
@@ -3252,6 +3320,12 @@ static func _projectile_key(lk: String, faction: String) -> String:
 	return key
 
 
+# A round with no kit draws its motor plume in the middle 0.28 x 0.44 of its card, where the padded bake before issue 4602
+# held its gas. The vent bake now fills its whole cell, so this lays that cell over the same patch (outside it the shader
+# reads the cell's clear border) and the plume keeps its size and seat.
+const EXHAUST_RECT := Vector4(-0.36 / 0.28, -0.40 / 0.44, 1.0 / 0.28, 1.0 / 0.44)
+
+
 static func _make_projectile_body(fx, lk: String, faction: String, key: String) -> Node3D:
 	var node := Node3D.new()
 	node.name = "fx_acid_thorn" if lk == "bolt" else "fx_projectile_" + lk
@@ -3347,6 +3421,7 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 	var exhaust: ShaderMaterial = _fresh(fx, "proj_exhaust_mat", func() -> ShaderMaterial:
 		var m: ShaderMaterial = DEATH.flipbook_material(fx, "vent", "small")
 		m.shader = _weapon_shader(fx)
+		m.set_shader_parameter("atlas_rect", EXHAUST_RECT)
 		return m)
 	exhaust.set_shader_parameter("looping",1.0)
 	exhaust.set_shader_parameter("vent",1.0)

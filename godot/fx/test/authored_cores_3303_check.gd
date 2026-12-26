@@ -7,6 +7,7 @@ const PICS := preload("res://tools/ci/fx_pictures.gd")
 const FX := preload("res://fx/fx.gd")
 const CORE := preload("res://fx/layers/core.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -113,8 +114,8 @@ func _run_mode(split_val: String) -> void:
 	var expected_hit := {
 		"sunward": "death_sunward_core",
 		"meridian": "death_meridian_arc_blast",
-		"hullbreakers": "core_hullbreaker",
-		"eclipse": "core_eclipse",
+		"hullbreakers": "death_hullbreaker_core",
+		"eclipse": "death_eclipse_void",
 		"glasswrights": "death_glasswright_shatter",
 	}
 	for fac in expected_hit:
@@ -126,7 +127,12 @@ func _run_mode(split_val: String) -> void:
 		fx.step(0.03)
 		await process_frame
 		if fac != "glasswrights":
-			_verify_core_node(_live_core(fx), "%s hit %s" % [tag, fac], expected_hit[fac])
+			var hit_card := _live_core(fx)
+			_verify_core_node(hit_card, "%s hit %s" % [tag, fac], expected_hit[fac])
+			var hm := hit_card.material_override as ShaderMaterial if hit_card != null else null
+			_check(hm != null and bool(hm.get_shader_parameter("baked_palette"))
+				and bool(hm.get_shader_parameter("use_normal_map")) == bool(DEATH_VFX.spec(expected_hit[fac])["has_normal"]),
+				"%s hit %s binds Stage 2 %s in baked_palette mode, with its own normal map or none" % [tag, fac, expected_hit[fac]])
 		else:
 			CORE.hit_body(fx, tgt, Vector3.ZERO, Vector3.UP, fx.now, 0.4, 80.0, false, 3.8, tgt.fac.damage_glow, false)
 			_verify_core_node(_live_core(fx), "%s hit_body %s" % [tag, fac], expected_hit[fac])
