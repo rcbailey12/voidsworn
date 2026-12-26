@@ -101,14 +101,20 @@ try {
   fs.mkdirSync(path.join(root, 'godot/ui'), { recursive: true });
   fs.writeFileSync(path.join(root, project), '[display]\n');
   fs.writeFileSync(path.join(root, '.gitignore'), '*.uid\n');
-  fs.writeFileSync(path.join(root, 'generated.uid'), '');
+  const pinned = 'godot/bench/where_ryan_plays.gd.uid';
+  const duplicate = 'godot/ui/where_ryan_plays.gd.uid';
+  fs.mkdirSync(path.join(root, 'godot/bench'));
+  fs.writeFileSync(path.join(root, pinned), '');
+  fs.writeFileSync(path.join(root, duplicate), '');
+  git('add', '-f', pinned);
   assert.deepEqual(lint(root), []);
-  git('add', '-f', 'generated.uid');
+  git('add', '-f', duplicate);
+  assert.deepEqual(lint(root), [duplicate + ': tracked .uid file']);
   fs.writeFileSync(path.join(root, 'godot/ui/a.vsm'), '');
   fs.writeFileSync(path.join(root, screen), 'set_loops()');
   const problems = lint(root);
   assert.equal(problems.length, 3);
-  for (const file of ['generated.uid', 'godot/ui/a.vsm', screen]) assert.ok(problems.some(p => p.startsWith(file + ':')));
+  for (const file of [duplicate, 'godot/ui/a.vsm', screen]) assert.ok(problems.some(p => p.startsWith(file + ':')));
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }

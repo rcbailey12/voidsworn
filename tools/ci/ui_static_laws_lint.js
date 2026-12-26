@@ -132,7 +132,10 @@ function lint(root) {
   walk('godot');
   // Godot regenerates ignored sidecars locally. Only the index is authoritative.
   const tracked = execFileSync('git', ['ls-files', '-z', '--', '*.uid'], { cwd: root, encoding: 'utf8' });
-  for (const file of tracked.split('\0').filter(Boolean)) problems.push(file + ': tracked .uid file');
+  // where_ryan_plays_tests.js pins the capture driver's UID. No other sidecar belongs in git.
+  for (const file of tracked.split('\0').filter(Boolean)) {
+    if (file !== 'godot/bench/where_ryan_plays.gd.uid') problems.push(file + ': tracked .uid file');
+  }
   return problems;
 }
 
