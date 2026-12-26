@@ -382,13 +382,13 @@ function standingCoverage() {
   console.log('PASS standing coverage: balanced replay, docs and browser plans, missing, extra, duplicate, waived and wrong-tree results');
 }
 
-// The main checks runs GitHub would answer with, for the preloaded gh stub. A plain commit is a green push run.
-const mainRun = run => ({ event: 'push', head_branch: 'main', status: 'completed', conclusion: 'success',
+// The main checks runs GitHub would answer with, for the preloaded gh stub. A plain commit is a green push run that ended long ago.
+const mainRun = run => ({ event: 'push', head_branch: 'main', status: 'completed', conclusion: 'success', updated_at: '2000-01-01T00:00:00Z',
   ...typeof run === 'object' ? run : { head_sha: run } });
 const greenAt = (...runs) => ({ MAIN_RUNS: JSON.stringify({ workflow_runs: runs.map(mainRun) }) });
 
 // Issue 4427: a push to main runs what changed since the last green run. No proved diff, or a CI change, runs everything.
-function mainPushes({ pin, pushes, mainDocs, mainRules, mainA16, mainEnv, runChanges, land }) {
+function mainPushes({ pin, pushes, batch, mainDocs, mainRules, mainA16, mainEnv, runChanges, land }) {
   const plan = (sha, runs, extra = {}) => runChanges({ ...mainEnv, CI_PREPARE: '1', GITHUB_SHA: sha, ...runs, ...extra });
   const planned = (sha, green, extra) => plan(sha, greenAt(green), extra).values;
   const shape = p => [p.run_standing, p.run_game, p.run_a16, p.run_parity, p.run_rules_safety, p.run_godot_prepare, p.game_mode, p.game_shards, p.skip_rows];
@@ -439,6 +439,35 @@ function mainPushes({ pin, pushes, mainDocs, mainRules, mainA16, mainEnv, runCha
   const red = [{ head_sha: mainA16, conclusion: 'cancelled' }, { head_sha: mainRules, conclusion: 'failure' }];
   assert.deepEqual(shape(plan(docs, greenAt(...red, mainDocs)).values).slice(0, 8), [t, t, t, t, t, t, 'full', allShards],
     'a docs repair must not hide the failed rules push or the dropped A16 push');
+
+  // Issue 4609: a rules PR and a docs PR landed five seconds apart. Whatever became of the first run, the last one covers both.
+  const { rules, last, repair } = batch, before = { head_sha: pin, updated_at: '2030-01-01T09:50:00Z' }, ran = (head_sha, time, conclusion = 'success') => ({ head_sha, updated_at: `2030-01-01T${time}Z`, conclusion });
+  const docsOnly = [t, f, f, f, f, f, 'none', '[]', slim('retired_names_lint')], passedOver = /Passed over 1 newer green run\(s\) that ended after the next merge had landed/;
+  land(last);
+  const both = shape(planned(last, pin));
+  assert.deepEqual(both.slice(0, 8), [t, t, f, t, t, t, 'full', allShards], 'the batch has the rules PR in it');
+  for (const [label, first] of [['green', ran(rules, '10:20:00')], ['green in the same second', ran(rules, '10:00:05')], ['green with no end time', { head_sha: rules, updated_at: undefined }]]) {
+    const { values: plan1, log } = plan(last, greenAt(first, before));
+    assert.deepEqual(shape(plan1), both, 'a first run that ended ' + label);
+    assert.match(log, new RegExp('Compared with the last green main commit ' + pin));
+    assert.match(log, passedOver);
+  }
+  assert.deepEqual(shape(plan(last, greenAt(before)).values), both, 'a first run that was dropped');
+  assert.deepEqual(shape(plan(last, greenAt(ran(rules, '10:20:00', 'failure'), before)).values), both, 'a first run that failed');
+  assert.deepEqual(shape(plan(last, greenAt(ran(rules, '10:00:04'), before)).values), docsOnly, 'a first run that ended before the second PR landed is a base');
+  const alone = plan(last, greenAt(ran(rules, '10:20:00')));
+  assert.deepEqual(shape(alone.values), everything, 'no green run from before the batch');
+  assert.match(alone.log, /Full sweep: .*Every green push run ended after the next merge had landed/);
+  // The next docs PR, after a log-only commit that starts no run.
+  land(repair);
+  const all = shape(planned(repair, pin));
+  assert.deepEqual(all.slice(0, 8), both.slice(0, 8));
+  for (const [label, second] of [['failed', ran(last, '10:45:00', 'failure')], ['was dropped', ran(last, '10:45:00', 'cancelled')], ['turned green in a rerun after the repair landed', ran(last, '11:30:00')]]) {
+    assert.deepEqual(shape(plan(repair, greenAt(second, ran(rules, '10:20:00'), before)).values), all, 'a repair after a last run that ' + label);
+  }
+  const settled = plan(repair, greenAt(ran(last, '10:45:00'), ran(rules, '10:20:00'), before));
+  assert.deepEqual(shape(settled.values).slice(0, 8), docsOnly.slice(0, 8), 'a log-only commit does not end the green base');
+  assert.match(settled.log, new RegExp('Compared with the last green main commit ' + last + '$', 'm'));
   land(pin);
   assert.deepEqual(shape(planned(pin, mainA16)), everything, 'a push with no changed files');
   const workflow = prepareTexts().get('main_checks.yml');
@@ -448,6 +477,7 @@ function mainPushes({ pin, pushes, mainDocs, mainRules, mainA16, mainEnv, runCha
     'a merge push must not evict a waiting nightly sweep');
   console.log('PASS main pushes: docs, tool and one-area diffs stay slim; CI edits, nightly, manual, empty and unproved diffs run everything');
   console.log('PASS last green base: failed and dropped pushes stay in the diff; a failed, empty or unproved lookup runs the full sweep');
+  console.log('PASS batch coverage: a green, dropped or red first push never narrows the last push of a batch, or the repair after it');
 }
 
 async function realGit() {
@@ -510,6 +540,16 @@ async function realGit() {
       .map(file => [file, pushOf(file, 'pushed to main')]),
     ['tools/ci/plan.js', pushOf('tools/ci/plan.js', fs.readFileSync(planFile, 'utf8') + '// pushed to main\n')],
   ]);
+  // Issue 4609: two PRs of a batch, a Board log and a repair, each on top of the one before, at set times.
+  const landAt = (time, name, contents) => {
+    process.env.GIT_COMMITTER_DATE = `2030-01-01T${time}Z`;
+    try { return commit(name, contents); } finally { delete process.env.GIT_COMMITTER_DATE; }
+  };
+  git('checkout', '-q', '--detach', pin);
+  const batch = { rules: landAt('10:00:00', 'godot/rules/rules.gd', 'the first PR of a batch'), last: landAt('10:00:05', 'docs/notes.md', 'the last PR of a batch') };
+  landAt('10:30:00', 'HANDOFF.md', 'a Board log');
+  batch.repair = landAt('11:00:00', 'docs/repair.md', 'a repair');
+  git('branch', 'push-batch', batch.repair);
   git('checkout', '-q', 'main');
   git('remote', 'add', 'origin', '.');
   git('clone', '-q', cwd, trusted);
@@ -558,7 +598,7 @@ cp.execFileSync = (command, args, ...rest) => {
   git('checkout', '-q', '--detach', pin);
   trust(pin);
   assert.equal(runChanges({ ...env, GITHUB_SHA: pin, ...greenAt(mainDocs) }).values.run_parity, 'true');
-  mainPushes({ pin, pushes, mainDocs, mainRules, mainA16, mainEnv, runChanges, land: sha => { git('checkout', '-q', '--detach', sha); trust(sha); } });
+  mainPushes({ pin, pushes, batch, mainDocs, mainRules, mainA16, mainEnv, runChanges, land: sha => { git('checkout', '-q', '--detach', sha); trust(sha); } });
   git('checkout', '-q', '--detach', pin);
   const shallow = path.join(tmp, 'shallow');
   git('branch', 'main-docs', mainDocs);
@@ -1026,6 +1066,7 @@ function sparseNoLazyFetch() {
     godotWiring();
     sparseNoLazyFetch();
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    // Windows can hold a file for a moment. An error here would hide the one that ended the tests.
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

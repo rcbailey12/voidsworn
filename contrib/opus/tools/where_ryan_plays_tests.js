@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { verdictsAt } = require('../../../tools/pc/review_verdict.js');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const at = (...parts) => path.join(ROOT, ...parts);
@@ -172,6 +173,13 @@ def unlink(at):
     (os.rmdir if os.name == 'nt' else os.unlink)(at)
 `;
 const GATE_PROBE = PROBE_HEAD + String.raw`
+# Issue 4609: every comment read below is kept, with what this job made of it, so review_verdict.js can be asked the same.
+heard, reads = {}, w.read_verdicts
+def read_verdicts(body, own=()):
+    said = reads(body, own)
+    heard[body or '', tuple(sorted(own))] = said[0][:3] if said else None
+    return said
+w.read_verdicts = read_verdicts
 # what needs no network
 home = temp / 'home'
 go = home / 'Downloads/voidsworn_test/gpu_go.txt'
@@ -564,12 +572,12 @@ for line in ('a' * 60000, '-' * 60000, 'visual_' * 8500, 'a.' * 30000 + ': FIX F
 def tag(who, verdict, at=SHA, turn=3):
     return '\n<!-- vs-verdict reviewer=%s round=%d verdict=%s at=%s -->' % (who, turn, verdict, at)
 GOOD = tag('neon', 'CODE_PASS')
-for body in (passed + GOOD, passed + '\n\nNo blockers.\n' + GOOD + '\n\n  \n', (passed + '\n' + GOOD).replace('\n', '\r\n'), 'Neon blind review R3: CODE PASS\n\nHead: ' + SHA + GOOD, '## Neon blind review R3\n\n**Verdict: CODE PASS**' + GOOD,
-             'Notes of the review.\n\nHead: ' + SHA + '\nBase: ' + OLD + GOOD, GOOD.strip()):
+for body in (passed + GOOD, passed + '\n\nNo blockers.\n' + GOOD + '\n\n  \n', (passed + '\n' + GOOD).replace('\n', '\r\n'), 'Neon blind review R3: CODE PASS\n\nHead: ' + SHA + GOOD, '## Neon blind review R3\n\n**Verdict: CODE PASS**' + GOOD):
     assert w.read_verdicts(body) == [('Neon', 'code', 'pass', {SHA})] and github([note(body)])()['passed_by'] == ['Neon'], body
 assert github([note('Codex Astra (review): CODE PASS at ' + SHA + tag('codex', 'CODE_PASS'))])()['passed_by'] == ['Astra'], 'one family'
-# the text and the tag have to say the same
-for body in ('Neon (visual review): PASS at ' + SHA + GOOD, 'Neon look R3: PASS' + GOOD, 'Visual PASS at ' + SHA + GOOD, '## Visual review\n\nLooks right.' + GOOD, 'Neon visual review R2: looks right' + GOOD, 'Notes.\n\nVisual review only' + GOOD,
+# the text and the tag have to say the same, and a tag with no verdict in the text above it passes nothing (issue 4609)
+for body in (GOOD.strip(), 'Notes of the review.' + GOOD, 'Notes of the review.\n\nHead: ' + SHA + '\nBase: ' + OLD + GOOD, 'All fine here.\n\nNo blockers.' + GOOD, tag('board', 'CODE_PASS').strip(),
+             'Neon (visual review): PASS at ' + SHA + GOOD, 'Neon look R3: PASS' + GOOD, 'Visual PASS at ' + SHA + GOOD, '## Visual review\n\nLooks right.' + GOOD, 'Neon visual review R2: looks right' + GOOD, 'Notes.\n\nVisual review only' + GOOD,
              passed + tag('astra', 'CODE_PASS'), passed + tag('neon', 'CODE_PASS', OLD), passed.replace(SHA, OLD) + GOOD, passed + tag('neon', 'PASS'), 'Notes.' + tag('muse', 'CODE_PASS'), '~~CODE PASS~~' + GOOD, 'Notes.\n' + 'x ' * 4000 + GOOD,
              'Neon blind review R3: CODE PASS\n\nHead: ' + OLD + GOOD, 'Notes.\n\nHead: 5308' + GOOD, 'Verified against cafe.' + GOOD, 'The head moved after this.' + GOOD, '> ' + passed + GOOD, tag('neon', 'PASS').strip(), tag('neon', 'CODE_PASS', OLD).strip()):
     refused(github([note(body)]), 'no code review has passed')
@@ -654,6 +662,7 @@ away.rmdir()
 refused(lambda: w.packet_folder(job), 'link that leads out')
 unlink(job / 'desk')
 assert w.packet_folder(job) == job / 'desk'
+(temp / 'heard.json').write_text(json.dumps([[body, own, said] for (body, own), said in heard.items()]), encoding='utf-8')
 print('PROBE_OK')
 `;
 
@@ -1090,6 +1099,19 @@ async function pythonChecks() {
     fs.mkdirSync(path.join(dir, 'work'));
     const got = await probe(dir, 'gate.py', GATE_PROBE);
     check('the gate takes one plain code pass of one commit, and every hold word stops it', () => passes(got, /PROBE_OK/));
+    // Issue 4609: the helper that merges reads the same comments by the same rules. It credits no pass that this gate hears a hold or a
+    // withdrawal in, and hears no hold under a plain pass that stands here.
+    check('review_verdict.js hears the same holds and withdrawals under a pass', () => {
+      const heard = JSON.parse(fs.readFileSync(path.join(dir, 'work', 'heard.json'), 'utf8')), count = { pass: 0, held: 0 }, apart = [];
+      for (const [body, own, said] of heard) {
+        const says = verdictsAt([{ user: { login: 'rcbailey12' }, body }], undefined, own), holds = [...says.values()].some(verdict => verdict !== 'CODE PASS');
+        const passes = says.size > 0 && !holds, held = ['hold', 'withdrawn'].includes(said?.[2]), plain = /^Neon blind review R3: CODE PASS at [a-f0-9]{40}(?:\n|$)/.test(body);
+        if ((passes && held) || (plain && holds && said?.[2] === 'pass')) apart.push([body, said, [...says]]);
+        if (plain) { count.pass += passes; count.held += holds && held; }
+      }
+      assert.deepEqual(apart, []);
+      assert.ok(count.pass > 200 && count.held > 200, 'too few comments were compared: ' + JSON.stringify(count));
+    });
   });
   const own = await python([at(PY), 'selftest']);
   check('the sheet builder passes its own selftest', () => passes(own, /SELFTEST_OK/));

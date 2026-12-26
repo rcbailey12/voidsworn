@@ -422,9 +422,7 @@ def visible(body, gap=''):
 # R597: the verdict tag on a comment's last line, and the Board Chair's ruling on the round 4 gate, as tools/pc/review_verdict.js reads them.
 TAG = re.compile(r'<!-- vs-verdict reviewer=(\w+) round=([1-9]\d*) verdict=(CODE_PASS|PASS|FIX_FIRST) at=([0-9a-f]{40}) -->\s*', re.A)
 KIN = {'Astra': 'Codex', 'Opus': 'Claude', 'Fable': 'Claude', 'Sonnet': 'Claude', 'Rey': 'Muse'}   # one model family, one reviewer
-LONE = ('Neon', 'Opus', 'Claude', 'Astra', 'Codex', 'DeepSeek', 'Board')   # whose tag may pass with no plain verdict above it
 STRUCK = re.compile(r'~~|<(?:del|s|strike)\b', re.I)
-SPEAKS = re.compile(r'\W*(?:%s|chair)\b[^:|]*[:|]' % '|'.join(SEATS), re.I)   # a reviewer's own line
 BASE = re.compile(r'(?im)^(?:base|based on|merge[ -]base)[ :`]{1,4}[0-9a-f]{7,40}[`.]{0,2}[ \t]*$')
 NEAR_HEAD = re.compile(r'(?:\b(?:head|tip|commit|sha|against)\b|^[ >*+-]{0,9}(?:(?:or|aka|vs)\b|(?=[0-9a-f]{4,40}\W{0,3}$)))\W{0,9}(?:(?:is|was|at|now|sha|commit)\b\W{0,9}){0,2}([0-9a-f]{4,40})\b', re.I | re.M)   # "Head is X", and "or X" or X alone on a line
 ON_LINE = re.compile(r'(?<![\w#])(?<!\d\.)(?<!PR[ -])(?<!issue )(?<!pull/)(?<!issues/)([0-9a-f]{4,40})(?!\w|-\d\d-)', re.I)   # any other commit after it
@@ -473,7 +471,8 @@ def chair_line(text):
 
 def read_verdicts(body, own=()):
     """Every verdict of a comment, its tag included, the strictest first. A FIX_FIRST tag always holds its commit. Any other tag has to
-    say what the plain text says. It names the commit where the text names none, and speaks for a text with no verdict in it."""
+    say what the plain text says. It names the commit where the text names none. It passes nothing by itself, but a hold or a withdrawal in
+    the text above it is heard as that reviewer's (issue 4609)."""
     text, tag = split_tag(body)
     text, stopped = chair_line(text)
     said = read_shown(text, own)
@@ -483,18 +482,18 @@ def read_verdicts(body, own=()):
         return [said] if said else []
     name, turn, word, at = tag
     kin = lambda: said and KIN.get(said[0], said[0]) == KIN.get(name, name)
+    if not said:
+        titled = read_shown('%s blind review R%s\n\n%s' % (name, turn, text), own)
+        said = titled if titled and titled[2] in ('hold', 'withdrawn') else None
     strict = [said] if said and said[2] in ('hold', 'withdrawn') else []
     if word == 'FIX_FIRST':
         return [(said[0] if kin() else name, 'code', 'hold', {at})] + strict
     kind = 'code' if word == 'CODE_PASS' else 'visual'
-    if not strict and (not said or said[2:] == ('unclear', set())):
+    if not strict and said and said[2:] == ('unclear', set()):
         shown = [re.sub(r'[*_`]', ' ', line) for line in visible(text).split('\n')]
-        clash = not said and (name not in LONE or STRUCK.search(text) or any(
-            SPEAKS.match(line) or re.search(r'(?<!CODE )\bPASS\b', line) or kind == 'code' and picture_heading(line) for line in shown))
         near = NEAR_HEAD.findall('\n'.join(shown)) + [c for line in shown for head in [NEAR_HEAD.search(line)] if head for c in ON_LINE.findall(line, head.start(1))]
-        if not clash and max(map(len, shown)) <= 5000 and not any(map(HEAD_MOVED.search, shown)) and all(at.startswith(c.lower()) for c in (*near, *commits_in(BASE.sub('', text)))):
-            says = '%s %s R%s: %s at %s\n\n' % (name, 'blind review' if kind == 'code' else 'look', turn, word.replace('_', ' '), at)
-            said = read_shown(re.sub(r'(?i)\b((?:CODE )?PASS)\b', r'\1 at ' + at, text, count=1) if said else says + text, own)
+        if max(map(len, shown)) <= 5000 and not any(map(HEAD_MOVED.search, shown)) and all(at.startswith(c.lower()) for c in (*near, *commits_in(BASE.sub('', text)))):
+            said = read_shown(re.sub(r'(?i)\b((?:CODE )?PASS)\b', r'\1 at ' + at, text, count=1), own)
             strict = [said] if said and said[2] in ('hold', 'withdrawn') else []
     if strict or kin() and said[1:] == (kind, 'pass', {at}):
         return [said]

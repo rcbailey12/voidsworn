@@ -154,22 +154,38 @@ function packMerge(file, tree, head, pin) {
 
 function greenPushes(repo) {
   return JSON.parse(execFileSync('gh', ['api', '--method', 'GET', `repos/${repo}/actions/workflows/main_checks.yml/runs`,
-    '-f', 'branch=main', '-f', 'event=push', '-f', 'status=success', '-f', 'per_page=5'],
+    '-f', 'branch=main', '-f', 'event=push', '-f', 'status=success', '-f', 'per_page=20'],
   { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'inherit'] })).workflow_runs;
+}
+// The paths main_checks.yml ignores. A push of only these starts no run. review_verdict_tests.js compares this list with the workflow.
+const MAIN_IGNORES = ['contrib/opus/LOOP.md', 'contrib/opus/FINDINGS.md', 'contrib/opus/loop/**', 'contrib/opus/findings/**', 'HANDOFF.md'];
+// Issue 4609: PRs merged together (R598, or by hand) land seconds apart, and the run of the first one ends green before the run of
+// the last one is planned. That green run proves the first PR without the others, so it is no base for the last. A run only is one
+// when it ended before the next commit that starts a run landed. Both times are GitHub's own.
+function endedInTime(run, sha) {
+  const landed = git('log', '--first-parent', '--format=%ct', `${run.head_sha}..${sha}`, '--', ':/', ...MAIN_IGNORES.map(rule => ':(top,exclude,glob)' + rule));
+  const next = landed.trim().split('\n').at(-1);
+  return !next || Date.parse(run.updated_at) < Number(next) * 1000;
 }
 // Issue 4462: diff a push against the newest green push run, not the commit before it. The files of a run that failed or was
 // dropped from the queue then stay in the diff until a run passes. No proved base means no paths, which runs everything.
 function compareMain(env) {
   if (env.GITHUB_EVENT_NAME !== 'push') return { paths: null, note: 'Full sweep: a nightly or manual run has no diff.' };
   try {
-    const base = greenPushes(env.GITHUB_REPOSITORY).find(run => run.event === 'push' && run.head_branch === 'main' &&
-      run.status === 'completed' && run.conclusion === 'success')?.head_sha;
-    if (!SHA.test(base)) throw new Error('No green push run was found.');
+    const greens = greenPushes(env.GITHUB_REPOSITORY).filter(run => run.event === 'push' && run.head_branch === 'main' &&
+      run.status === 'completed' && run.conclusion === 'success');
+    if (!greens.length || !greens.every(run => SHA.test(run.head_sha))) throw new Error('No green push run was found.');
     if (git('rev-parse', '--is-shallow-repository').trim() === 'true') {
-      git('fetch', '-q', '--no-tags', '--filter=blob:none', '--unshallow', 'origin', base);
+      git('fetch', '-q', '--no-tags', '--filter=blob:none', '--unshallow', 'origin', greens[0].head_sha);
     }
-    git('merge-base', '--is-ancestor', base, env.GITHUB_SHA);
-    return { paths: diff(base, env.GITHUB_SHA), note: 'Compared with the last green main commit ' + base };
+    const at = greens.findIndex(run => {
+      git('merge-base', '--is-ancestor', run.head_sha, env.GITHUB_SHA);
+      return endedInTime(run, env.GITHUB_SHA);
+    });
+    if (at < 0) throw new Error('Every green push run ended after the next merge had landed.');
+    const base = greens[at].head_sha;
+    return { paths: diff(base, env.GITHUB_SHA), note: 'Compared with the last green main commit ' + base +
+      (at ? `. Passed over ${at} newer green run(s) that ended after the next merge had landed.` : '') };
   } catch (error) {
     return { paths: null, note: 'Full sweep: the last green main commit could not be proved. ' + error.message };
   }
@@ -332,4 +348,4 @@ if (require.main === module) cli(process.argv.slice(2), process.env).catch(error
   process.exitCode = 1;
 });
 
-module.exports = { JOBS, BRANCH_WORKFLOWS, balanceAreas, gameChecks, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };
+module.exports = { JOBS, BRANCH_WORKFLOWS, MAIN_IGNORES, balanceAreas, gameChecks, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };
