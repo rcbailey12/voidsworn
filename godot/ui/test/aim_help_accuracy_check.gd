@@ -34,7 +34,9 @@ func _initialize() -> void:
 	wing["isSq"] = true
 	var penalty: int = int(r.hitChance(ship, gun, wing)) - gun["acc"] - ship["aim"]
 	var wing_row: String = rows.get("Against Wings", "")
-	check(wing_row.contains("%d Aim" % penalty) and wing_row.contains("except flak and Wing guns"), "Wing penalty")
+	check(penalty < 0 and wing_row.contains("%d Aim" % penalty) and wing_row.contains("except flak and Wing guns"), "Wing penalty")
+	var board = r.B
+	check(Reference._wing_penalty(r) == penalty and is_same(r.B, board), "Wing probe preserves the battle")
 	for kind in ["flak", "sq"]:
 		gun["k"] = kind
 		check(r.hitChance(ship, gun, wing) == gun["acc"] + ship["aim"], kind + " exception")
@@ -52,7 +54,31 @@ func _initialize() -> void:
 			target["q"] = d
 			var expected := int(r.hitChance(ship, gun, target))
 			check(tip.contains("%d%% at %d hex" % [expected, d]), "%s at %d needs %d%%: %s" % [sample, d, expected, tip])
+	_check_flak(r, campaign, wing)
+	Yard.clear_static()
 	Reference.clear_static()
 	if failures == 0:
 		print("Aim help and Shipyard hit chances: PASS")
 	quit(1 if failures else 0)
+
+
+func _check_flak(r: RefCounted, campaign: RefCounted, wing: Dictionary) -> void:
+	var count := 0
+	for fac in r.FACTIONS:
+		for id in r.FACTIONS[fac].get("roster", []):
+			var ship := Reference.ship(r, id)
+			var shooter := {"q": 0, "r": 0, "side": "player", "id": "a", "hexMoved": 1,
+				"aim": ship["aim"], "fx": ship["fx"]}
+			for w in ship["weapons"]:
+				if w["k"] != "flak":
+					continue
+				count += 1
+				var info := Yard.weapon_summary(campaign, ship, w, r)
+				var tip: String = info["tooltip"]
+				check(tip.contains("Moving ship vs. Wing before defense") and not tip.to_lower().contains("point-blank"), tip)
+				for d in range(1, mini(2, w["r"]) + 1):
+					wing["q"] = d
+					var expected := int(r.hitChance(shooter, w, wing))
+					check(tip.contains("%d%% at %d hex" % [expected, d]), "%s needs %d%% at %d: %s" % [id, expected, d, tip])
+	check(count > 0, "No flak guns tested")
+	print("Flak guns checked: ", count)

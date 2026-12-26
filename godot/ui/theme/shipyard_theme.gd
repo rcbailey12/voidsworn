@@ -424,15 +424,18 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	# line: the falloff in a true minus, with a space before the battle's limits.
 	var key_line := "Volley %d x %s = %s · Range %d · %d%% base hit at %d" % [shots, per_shot_str, dmg_str, max_range, best_hit, opt_range]
 	var shooter := {"hexMoved": 1, "isSq": kind == "sq", "fx": fx}
-	var hit_line := "%s vs. small hull before defense" % ("Wing" if shooter["isSq"] else "Moving ship")
+	var target := {"isSq": kind == "flak"}
+	var ship_duel: bool = not shooter["isSq"] and not target["isSq"]
+	var hit_line := "%s vs. %s before defense" % [
+		"Wing" if shooter["isSq"] else "Moving ship", "Wing" if target["isSq"] else "small hull"]
 	var chances := PackedStringArray()
 	for d in range(1, mini(2, max_range) + 1):
-		var bonus: float = R.pointBlankHit(shooter, w, {}, d)
+		var bonus: float = R.pointBlankHit(shooter, w, target, d)
 		var over := maxf(0.0, d - raw_opt)
 		var hit: float = raw_hit + bonus - R.nearRangeCost(shooter, w, d) - over * falloff
 		chances.append("%d%% at %d %s" % [int(clampf(RS.JSM.jsround(hit), hit_floor, hit_cap)), d, "hex" if d == 1 else "hexes"])
-	hit_line += "\n" + ("Point-blank: " if not shooter["isSq"] else "") + ", ".join(chances)
-	if not shooter["isSq"]:
+	hit_line += "\n" + ("Point-blank: " if ship_duel else "") + ", ".join(chances)
+	if ship_duel:
 		hit_line += "\nBase hit without point-blank: %d%% at 1 hex" % base_hit
 	if opt_range > 1:
 		hit_line += ", %d%% at nominal range %d" % [best_hit, opt_range]

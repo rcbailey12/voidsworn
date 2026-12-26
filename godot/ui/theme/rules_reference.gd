@@ -186,10 +186,10 @@ static func near_range_rows(r: RefCounted) -> Array:
 
 # The Wing penalty lives inside hitChance. Compare two guns away from point-blank
 # and the hit limits on a private board, leaving the caller's battle untouched.
-static func _wing_penalty() -> float:
+static func _wing_penalty(source: RefCounted) -> float:
 	var r := Rules.new()
-	if not r.load_tables(Rules.TABLES_PATH).is_empty():
-		return 0.0
+	# Share the page's verified tables read-only. Only the probe owns this board.
+	r._bind_tables(source.TB)
 	r.B = {"terrain": {}, "round": 1, "units": []}
 	var u := {"q": 0, "r": 0, "side": "player", "id": "a", "aim": 0, "fx": {}, "hexMoved": 1}
 	var t := {"q": 3, "r": 0, "side": "enemy", "id": "b", "ev": 0, "isSq": true}
@@ -216,7 +216,7 @@ static func sections(r: RefCounted = null) -> Array:
 		["Firing ship held still", "%s Aim" % _signed(r.shooterAimHit({"hexMoved": 0})), ""],
 		["Ship against ship", "%s Aim at 1 hex" % _signed(r.pointBlankHit({"hexMoved": 1}, {}, {}, 1)),
 			"%s Aim at 2 hexes. Neither bonus applies to Wings." % _signed(r.pointBlankHit({"hexMoved": 1}, {}, {}, 2))],
-		["Against Wings", "%s Aim" % _signed(_wing_penalty()), "All guns except flak and Wing guns."],
+		["Against Wings", "%s Aim" % _signed(_wing_penalty(r)), "All guns except flak and Wing guns."],
 	]
 	to_hit.append_array(near_range_rows(r))
 	to_hit.append_array([
