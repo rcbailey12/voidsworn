@@ -259,8 +259,16 @@ var _sfx: Node
 # Issue 1077 (on since Ryan's yes on pass 6, Nov 20 2026): a big hull strains along one ragged crack before it splits, and
 # its wreck stays grouped where it broke. rendering/effects/death_story="off" or VS_DEATH_STORY=off turns it off.
 var death_story := false
+var _calm_at := -1.0e9        # effect time Reduce Flashing last came on (issue 4727)
+var _calm_off_at := -1.0e9
 var reduce_flashing = false:
 	set(v):
+		var want := bool(v)
+		if want != bool(reduce_flashing):
+			if not want:
+				_calm_off_at = now
+			elif _calm_off_at != now:
+				_calm_at = now
 		reduce_flashing = v
 		RenderingServer.global_shader_parameter_set(&"fx_calm", 1.0 if v else 0.0)
 		_redraw_hot_lights()
@@ -2760,6 +2768,19 @@ static func _calm_curve(shape: int, a: float, life: float) -> float:
 	return CALM_LIGHT_K * smoothstep(0.0, rise, a) * (1.0 - smoothstep(shown - fall, shown, a))
 
 
+# Normal sustained (1) light level at normalized age `u` and effect time `t`, as a share of its booked peak.
+static func _sustain_level(u: float, t: float) -> float:
+	return smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.85, 1.0, u)) * (0.88 + 0.12 * sin(t * 50.0))
+
+
+# Issue 4727: a sustained (1) light already lit when Reduce Flashing came on at `calm_at` never rises above its
+# switch-time brightness or CALM_LIGHT_K, then fades out on the calm tail.
+static func _calm_sustain_tail(a: float, life: float, at_age: float, calm_at: float) -> float:
+	var shown := _calm_life(1, life)
+	var fall := maxf(0.15 * shown, CALM_LIGHT_RAMP_S)
+	return minf(CALM_LIGHT_K, _sustain_level(at_age / life, calm_at)) * (1.0 - smoothstep(shown - fall, shown, a))
+
+
 # Issue 4352 (Pilot C): `event` (what light() returned) burns `hot` and cools into `cool`, its glint easing from `spec` back
 # to its own and its place easing out by `slide` (a gun's light runs back over the hull that fired). Peak, life, shape and
 # reach stay and the pool ranks it where it was booked, so the flash budget, the SSIL gate and the pool's order see the light
@@ -2885,28 +2906,34 @@ func _update_lights() -> void:
 	_fresh_i.resize(0)
 	for i in _lev.size():
 		var e: Array = _lev[i]
-		var a: float = now - float(e[1])
+		var t0: float = float(e[1])
+		var a: float = now - t0
 		if a < 0.0:
 			_lev[w] = e
 			w += 1
 			continue
 		var life: float = e[2]
-		var calm_ramp: bool = reduce_flashing and (int(e[5]) == 1 or int(e[5]) == 2)
-		if a > (_calm_life(int(e[5]), life) if calm_ramp else life):
+		var shape: int = int(e[5])
+		var calm_ramp: bool = reduce_flashing and (shape == 1 or shape == 2)
+		if a > (_calm_life(shape, life) if calm_ramp else life):
 			continue
-		if int(e[5]) == 0:
+		var late_calm: bool = reduce_flashing and t0 < _calm_at
+		if shape == 0:
 			if reduce_flashing:
-				# A light scheduled while normal gets the same soft rise as a light scheduled in calm mode.
-				e[3] *= CALM_LIGHT_K
-				e[2] *= 1.8
-				e[5] = 3
+				if not late_calm:
+					# A light scheduled while normal gets the same soft rise as a light scheduled in calm mode.
+					e[3] *= CALM_LIGHT_K
+					e[2] *= 1.8
+					e[5] = 3
+					shape = 3
 			elif not bool(e[7]):
 				# Baked pictures book when they appear, after some of their lights were queued.
 				for f in _refused:
-					if absf(f - float(e[1])) < FLASH_WINDOW:
+					if absf(f - t0) < FLASH_WINDOW:
 						e[3] = minf(float(e[3]), FLASH_LIGHT * 0.9)
 						e[2] = maxf(life * 1.8, 0.4)
 						e[5] = 3
+						shape = 3
 						break
 		e[7] = true
 		while e.size() < 11:
@@ -2929,10 +2956,14 @@ func _update_lights() -> void:
 		w += 1
 		var u = a / float(e[2])
 		var I = 0.0
-		match -1 if calm_ramp else int(e[5]):
-			-1: I = _calm_curve(int(e[5]), a, life)
-			0: I = pow(1.0 - u, 2.0)
-			1: I = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.85, 1.0, u)) * (0.88 + 0.12 * sin(now * 50.0))
+		match -1 if calm_ramp else shape:
+			-1:
+				if late_calm and shape == 1:
+					I = _calm_sustain_tail(a, life, _calm_at - t0, _calm_at)
+				else:
+					I = _calm_curve(shape, a, life)
+			0: I = minf(CALM_LIGHT_K, pow(1.0 - u, 2.0)) if late_calm else pow(1.0 - u, 2.0)
+			1: I = _sustain_level(u, now)
 			2: I = u * u
 			3: I = smoothstep(0.0, 0.25, u) if u < 0.25 else pow(1.0 - (u - 0.25) / 0.75, 2.0)   # issue 504: soft rise
 		var row := _ev_row(n)
