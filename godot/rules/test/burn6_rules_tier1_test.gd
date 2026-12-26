@@ -28,6 +28,7 @@ func _init() -> void:
 		["2 Corona Without Shadow: an ion storm still spoils the Meridian boss's own aim", c_corona_storm],
 		["guard: your own volley still ignores cover and storm", c_corona_own],
 		["3 The Flaw, Corrected Forever: with both Commands in one round, the mark lands on their ship", c_forever_mark],
+		["3 Long Light: Burning glass marks the target for later lances without piercing shields", c_forever_long_light],
 		["3 The Flaw, Corrected Forever: a mark on your ship gives no enemy gun a bonus, at Mastery III too", c_forever_bonus],
 		["guard: your lances still gain against the marked enemy, and every gun at Mastery III", c_forever_own],
 		["4 a burning Glasswright boss gains no shields from Prism ward, and keeps its damage cut", c_burning_ward],
@@ -38,6 +39,7 @@ func _init() -> void:
 		["6 Evasive burn adds to evasion a ship already has, in either order, up to the cap", c_evasive],
 		["6 Evasive burn: the added evasion is what an attacker meets, and never past the limit of 45", c_evasive_aim],
 		["7 the ward skips a ship whose shield generator is burnt out, for every faction that has it", c_ward_burnt],
+		["7 Stored in the Facets keeps temporary hull and rechecks the generator next round", c_ward_facets],
 		["guard: a generator knocked out for a turn, and one repaired in the yard, still refill", c_ward_knocked],
 		["8 state printer: 20000 random strings and 20000 doubles print the same bytes as before", c_print_strings],
 		["8 state printer: whole battles, plain tables and odd values print the same bytes as before", c_print_states],
@@ -197,6 +199,24 @@ func c_forever_mark() -> void:
 		want(B.get("treeFlaw") == E[0]["id"], "the flaw is marked on %s, not on the enemy %s" % [B.get("treeFlaw"), E[0]["id"]])
 		want(B["tr"]["volleyHits"].keys() == [E[0]["id"]], "counted ships: %s" % [B["tr"]["volleyHits"].keys()])
 
+func c_forever_long_light() -> void:
+	var picks := ["A:0:0", "A:1:0", "A:2:1"]
+	var enemy := registry_volley("vaelen", picks, gun("autocannon", 8), 2000.0, "", false, 1)
+	want(enemy.size() >= 4 and B["tr"]["volleyHits"].is_empty() and B.get("treeFlaw") == null, "the boss volley counted toward your mark")
+	var u = P[0]; var t = E[0]; pool(t, 2000.0, 2000.0)
+	u["weapons"] = [gun("autocannon", 6)]
+	var from := hit_count(); want(order(), "fixture: Burning glass was refused")
+	var hits := hits_from(from)
+	want(hits.size() >= 3 and hits.all(func(h): return h[1] > 0 and h[2] == 0), "Long Light pierced shields: %s" % [hits])
+	want(acted("vaelen:A:2:0") == 0 and not R.jt(t.get("_treePierce")), "Burning the Flaw Out triggered without the pick")
+	want(B["tr"]["volleyHits"] == {t["id"]: hits.size()} and B.get("treeFlaw") == t["id"], "wrong hit count or mark: %s, %s" % [B["tr"]["volleyHits"], B.get("treeFlaw")])
+	next_round()
+	var lance := gun("lance", 1); u["weapons"] = [lance]
+	var damage := func(): return R.dmgMult(u, lance, t, false)
+	var gain := float(damage.call() - bare(damage)) / float(lance["dmg"])
+	want(is_equal_approx(gain, 0.15), "later lance gains %.3f from the mark" % gain)
+	want(R.fireWeapon(u, 0, t), "fixture: the follow-up lance could not fire")
+
 func forever(from: int, to: int, mastery: int, kind: String) -> Array:   # damage with the mark on the target, and the same with no skill
 	fresh("vaelen", ["i_song"], ["h_dominion"], ["A:2:0"], 1, {"lineage": {"id": "vaelen", "picks": ["A:2:0"], "capstone": 1, "mastery": mastery}})
 	want(R.capM3("flawForever") == (mastery >= 3), "fixture: Mastery %d" % mastery)
@@ -309,6 +329,24 @@ func c_ward_knocked() -> void:
 		P[0]["st"]["shieldOff"] = 2
 		for u in P: pool(u, 0.0)
 		order(); want(P.all(func(u): return u["shp"] >= u["shMax"]), "%s: knocked out %s, repaired %s of %s" % [row[0], P[0]["shp"], P[1]["shp"], P[1]["shMax"]])
+
+func c_ward_facets() -> void:
+	for state in ["burnt before", "burnt after", "short outage", "repaired"]:
+		fresh("mirelle", ["i_song"], ["h_picket"], [], 1, {"lineage": {"id": "mirelle", "picks": [], "capstone": 1, "mastery": 3}})
+		var u = P[0]; u["regen"] = 0   # isolate the conversion from normal recharge
+		if state in ["burnt before", "repaired"]: R.damageSection(u, "mid", 99999.0, E[0])
+		want(R.capM3("facetLit") and order(), "fixture: Mastery III Prism ward was refused")
+		if state == "burnt after": R.damageSection(u, "mid", 99999.0, E[0])
+		if state == "short outage": R.systemDamage(u, "mid"); pool(u, 0.0)
+		if state == "repaired": want(R.repairSection(u, "mid", 1.0), "fixture: could not repair the generator")
+		var left := float(u["tempHp"]) - 1.0
+		want(left > 0 and u["shp"] == 0, "%s: no temporary hull or pool already full" % state)
+		u["tempHp"] = left
+		next_round()
+		var due := 0.0 if state.begins_with("burnt") else left
+		want(u["tempHp"] == left, "%s: temporary hull went from %s to %s" % [state, left, u["tempHp"]])
+		want(u["shp"] == due and (u["sh"].max() > 0) == (due > 0), "%s: got %s shields, expected %s" % [state, u["shp"], due])
+		want((B.get("m3", {}).get("fx:mirelle:cap:1", 0) > 0) == (due > 0), state + ": wrong conversion feedback")
 
 # ---------------- 8 the state printer ----------------
 # The printer as it was before issue 4589, one character at a time. It is the answer key.
