@@ -117,7 +117,7 @@ func yours_only() -> String:
 		elif R.treeSpit(e): said = "S2: their %s spat as only your ships do" % e["tpl"]
 		elif R.treeSetRole(e, "strike", false): said = "S2: their %s took a role of yours" % e["tpl"]
 		if said != "": break
-	for x in was: x[0].clear(); x[0].merge(x[1])
+	for x in was: become(x[0], x[1])
 	return said
 
 # Your skills' marks where they must never count: your own ship is the one you named, and their ship carries what yours do. S3 keeps
@@ -174,12 +174,13 @@ func no_gain(e, t) -> String:
 # S2 for a blow that lands, played twice with the same dice: all it costs the target, with your skills and without. A light one is a
 # critical hit. A heavy one misses that by a hair, empties the shield, breaks a section and finds the ship under half hull.
 func blow(key: String, by, t) -> String:
-	var put_back: Callable = misplace(by, t) if by["side"] == "enemy" else func(): pass
-	var B: Dictionary = K.B; var ship: Dictionary = t.duplicate(true); var hand: Dictionary = by.duplicate(true); var once: Dictionary = B["tr"].duplicate(true)
+	var B: Dictionary = K.B; var was: Dictionary = B.duplicate(true); var ships: Array = B["units"].duplicate(); var focus = B.get("aiFocus"); var dice: int = R.rng.rng_s
+	if by["side"] == "enemy": misplace(by, t)
+	var ship: Dictionary = t.duplicate(true); var hand: Dictionary = by.duplicate(true); var once: Dictionary = B["tr"].duplicate(true)
 	once.merge({"glassUsed": 0, "columnUsed": 0, "bellUsed": 0, "nothingSaved": 0, "logged": {}}, true); var said := ""
 	for sure in [true, false]:
 		var cost := func() -> float:
-			for back in [[t, ship], [by, hand], [B["tr"], once]]: back[0].clear(); back[0].merge(back[1].duplicate(true))
+			for back in [[t, ship], [by, hand], [B["tr"], once]]: become(back[0], back[1].duplicate(true))
 			for w in t["weapons"]: w["off"] = 0
 			for part in t.get("sec", {}).values(): part["hp"] = part["max"]; part["broken"] = false
 			t["maxHp"] = 4000.0 if sure else 14000.0; t["hp"] = 4000.0; t["shp"] = minf(1.0, float(R.z0(t.get("shMax")))); R.syncShields(t); by["crit"] = 0.0
@@ -191,8 +192,13 @@ func blow(key: String, by, t) -> String:
 		if said == "" and by["side"] == "enemy" and with > without + 1e-9: said = "S2: a blow from their %s costs your %s %s, and %s without your skills" % [by["tpl"], t["tpl"], with, without]
 		if said == "" and by["side"] == "player" and with < without - 1e-9: said = "S2: your blow costs their %s %s, and %s without your skills" % [t["tpl"], with, without]
 		if said != "": break
-	put_back.call()
+	for i in ships.size(): become(ships[i], was["units"][i])   # both ships, all else in the battle and the dice as they were
+	was["units"] = ships
+	if focus != null: was["aiFocus"] = focus   # this is one of the ships, not a copy
+	become(B, was); R.rng.rng_s = dice
 	return said
+
+func become(it: Dictionary, copy: Dictionary) -> void: it.clear(); it.merge(copy)   # the same object, so everybody who holds it sees the change
 
 # The named parts. Left out are the lines that only make the sum come out, and Surge, which the hover drops at the 5% floor.
 func reasons(e, w: Dictionary, t) -> Dictionary:
@@ -276,18 +282,63 @@ func c_kit() -> String:
 		"N3 below": func(_p, e): e["shp"] = -1.0, "N3 over": func(_p, e): e["shp"] = e["shMax"] + 1.0, "N3 sides": func(p, _e): p["sh"][0] += 1.0, "N4": func(p, _e): p["mp"] = -1.0, "N5 shred": func(p, _e): p["shredded"] = 0.3,
 		"N5 evasion": func(p, _e): p["evBuff"] = 60.0, "N6 over": func(p, _e): p["sec"]["mid"]["hp"] += 1.0, "N6 broken": func(p, _e): p["sec"]["eng"]["hp"] = 0.0,
 		"N7 shields": func(_p, e): e["shp"] += 5.0; R.syncShields(e), "N7 hull": func(_p, e): e["hp"] += 5.0, "N7 section": func(_p, e): e["sec"]["prow"]["hp"] += 1.0,
-		"N10": func(_p, _e): K.B["volleyMul"] = {"side": "enemy", "m": 1.0}, "N11": func(_p, _e): K.B["over"] = "loss",
+		"N10 volley": func(_p, _e): K.B["volleyMul"] = {"side": "enemy", "m": 1.0}, "N10 blow": func(_p, _e): R._end_hold = true, "N11": func(_p, _e): K.B["over"] = "loss",
 		"S3 gain": func(_p, e): e["treeRepaired"] = 1, "S3 debuff": func(p, _e): p["m3Strip"] = 0.1, "S3 flaw": func(p, _e): K.B["treeFlaw"] = p["id"], "S3 count": func(p, _e): K.B["tr"]["volleyHits"][p["id"]] = 3,
 		"S5": func(_p, _e): K.B["cmdE"] = {"id": "iron", "side": "player", "round": 1, "tier": 1},
 		"N12": func(_p, e): e["t"] = e["t"].duplicate(true); e["t"]["boss"] = false; K.act(["boss", 0, 0])}
+	var crystal := {"seed": 7, "admiral": "vaelen", "fleet": ["i_song", "i_wisp"], "fac": "glasswrights", "enemies": ["i_boss", "i_song"], "kind": "boss", "lineage": {"id": "vaelen", "picks": ["A:2:0"], "capstone": 1, "mastery": 3}}
 	for name in plants:
-		K.deal({"seed": 7, "admiral": "vaelen", "fleet": ["i_song", "i_wisp"], "fac": "glasswrights", "enemies": ["i_boss", "i_song"], "kind": "boss", "lineage": {"id": "vaelen", "picks": ["A:2:0"], "capstone": 1, "mastery": 3}}, true)
+		K.deal(crystal, true)
 		K.act(["burn", 0, 0])
 		var p = K.P[0]; var e = K.E[0]; e["sec"]["prow"]["hp"] -= 2.0; K.B["over"] = "win" if name == "N11" else null
 		var was: Dictionary = K.photo(); var clean := state_fault(was)
 		if clean != "" or not R.jt(e.get("burning")): return "fixture: before %s is planted: %s" % [name, clean]
 		plants[name].call(p, e); var said := state_fault(was)
 		if KIT.law_of(said) != name.get_slice(" ", 0): return "%s was planted, and the kit says \"%s\"" % [name, said]
+	# What the rules hold open is not in the battle. Each such flag has to be seen, and a saved start must come up without it.
+	var flags := {"_end_hold": true, "_loss_waits": true, "_volleyDepth": 1, "_evc": true}
+	K.deal(K.battle(36), true)
+	for flag in flags:
+		var shut = R.get(flag); R.set(flag, flags[flag])
+		if KIT.law_of(K.open_law()) != "N10": return "%s was left on, and the kit does not see it" % flag
+		R.set(flag, shut)
+	for flag in flags: R.set(flag, flags[flag])
+	if KIT.law_of(K.run(func(_line): return "", [])) != "N10": return "a line may end with something left open"
+	K.deal(K.battle(36), true)
+	if K.left_open() != "": return "a saved battle starts with %s" % K.left_open()
+	# Two steps of seed 36, with a fault in the first that never ends its blow. The second must not get the blame: the shortest line is the
+	# step with the fault, it breaks the law by itself, and without the fault it is clean. Each play has rules of its own.
+	var steps := [["ability", 4157, 6060], ["ram", 6821, 4781]]; var fault := {"on": true}; var used := []
+	var leaky := func(line: Array) -> String:
+		K.deal(K.battle(36), true); used.append(R.get_instance_id()); var was: Dictionary = K.photo()
+		for op in line:
+			if K.act(op) != "" and op[0] == "ability" and fault["on"]: R._end_hold = true
+			var said: String = K.broken_law(was); was = K.photo()
+			if said != "": return said
+		return ""
+	var broke: String = KIT.law_of(K.run(leaky, steps)); short = K.shortest(leaky, steps, "N10")
+	if broke != "N10" or short != [steps[0]]: return "a blow left open by the first of two steps breaks \"%s\" and shrinks to %s" % [broke, KIT.pack(short)]
+	broke = KIT.law_of(K.replay(leaky, short)); fault["on"] = false; var healed: String = K.replay(leaky, short)
+	if broke != "N10" or healed != "": return "the shortest line breaks \"%s\" with its fault and \"%s\" without it" % [broke, healed]
+	if used.any(func(id): return used.count(id) > 1): return "a line is shrunk or replayed on rules that another play has used"
+	# N10 where one blow kills both ships, which the random battles do not play: a ram, and a shot at a braced ship that fires back.
+	for way in ["ram", "counter-fire"]:
+		K.deal(K.battle(36), true); var by: Dictionary = K.P[1]; var at: Dictionary = K.E[1]
+		K.settle(by, at["q"] - 3, at["r"], 0); by["weapons"] = [gun("battery", 3, 90, 200)]
+		for u in [by, at]: u["hp"] = 1.0; u["shp"] = 0.0; R.syncShields(u)
+		at["braced"] = way != "ram"; at["fx"]["riposte"] = 9; var before_blow: Dictionary = K.photo()
+		if way == "ram": K.act(["ram", 1, 0], "player")
+		else: R.fireWeapon(by, 0, at); R.flush_deferred()
+		if not R.jt(by.get("dead")) or not R.jt(at.get("dead")): return "fixture: a %s did not kill both ships" % way
+		var said: String = K.broken_law(before_blow)
+		if said != "": return "after a %s that kills both ships: %s" % [way, said]
+	# A blow is asked and then taken back, all of it.
+	K.deal(crystal, true); probe = gun("battery", 2, 12); K.B["aiFocus"] = K.P[0]; var whole: Dictionary = K.B.duplicate(true); var dice: int = R.rng.rng_s
+	for pair in [[K.P[0], K.E[0]], [K.E[0], K.P[0]]]:
+		blow("vaelen:A:2:0", pair[0], pair[1])
+		if K.B != whole: return "after a blow from the %s side %s" % [pair[0]["side"], first_change(K.B, whole, "")]
+		if R.rng.rng_s != dice: return "a blow from the %s side changes the next die" % pair[0]["side"]
+		if not is_same(K.B["aiFocus"], K.P[0]) or not is_same(K.B["units"][0], K.P[0]): return "after a blow from the %s side the battle holds a copy of a ship" % pair[0]["side"]
 	# A ship id is theirs in one battle and yours in the next, so what is fine on their ship must still be named on yours.
 	var twin: Dictionary = K.E[0]; twin["m3Strip"] = 0.1; var before_swap := stray_mark(); K.B["units"] = [twin.merged({"side": "player"}, true)]
 	if before_swap != "" or KIT.law_of(stray_mark()) != "S3": return "a debuff on their ship reads \"%s\", and on your ship with the same id \"%s\"" % [before_swap, stray_mark()]
@@ -454,7 +505,7 @@ func skill_run(id: String, foe: String, seed_n: int, ops: Array, on: bool) -> Di
 	if said == "" and not B.get("cmdE") is Dictionary and ops.any(func(op): return op[0] == "boss"): said = "S6: the %s boss never gave its Command" % foe
 	var end := outcome(); end["said"] = said
 	var mine = KIT.pick(K.living("player"), 0); var theirs = KIT.pick(K.living("enemy"), 0)
-	if said == "" and single and mine != null and theirs != null and on:   # last, because a blow is not taken back
+	if said == "" and single and mine != null and theirs != null and on:
 		K.count("blows with and without your skills"); said = blow(id, mine, theirs)
 		if said == "": said = blow(id, theirs, mine)
 		if said == "" and ":cap:" in id: K.act(["round", 0, 0]); said = blow(id, mine, theirs)   # a capstone can hold on for one more round

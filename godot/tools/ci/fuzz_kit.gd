@@ -44,7 +44,7 @@ var _script: String
 var _faults := Faults.new()
 var _starts := {}   # spec -> the packed start of that battle
 var _silent := ""   # a boss that was due and gave no Command
-var _half_done := false   # an error stopped a rules call halfway, so the next battle needs fresh rules
+var _half_done := false   # a rules call may have stopped halfway, so the next battle needs fresh rules
 
 func _init(suite: String, script: String) -> void:
 	_suite = suite; _script = script
@@ -60,10 +60,18 @@ func _fresh_rules() -> String:
 
 func close() -> void: OS.remove_logger(_faults)
 
-func run(play: Callable, ops: Array) -> String:   # one line, with any error the play itself did not ask about
+func run(play: Callable, ops: Array) -> String:   # one line, with any error or open blow the play itself did not ask about
 	var said: String = play.call(ops); var error := _faults.take()
 	if error != "": _half_done = true
-	return said if said != "" or error == "" else "N0: the engine reported an error: " + error
+	if said != "": return said
+	return "N0: the engine reported an error: " + error if error != "" else open_law()
+
+# One line on fresh rules, as its printed command plays it. After a broken law the rules can hold more than a deal puts back.
+func replay(play: Callable, ops: Array) -> String:
+	_half_done = true
+	return run(play, ops)
+
+func shortest(play: Callable, ops: Array, law: String) -> Array: return shrink(ops, law, func(less: Array) -> String: return replay(play, less))
 
 # ---------------- lines ----------------
 static func line(seed_n: int, kinds: Array, length: int) -> Array:   # kinds: [[name, weight], ...]
@@ -112,7 +120,7 @@ static func options() -> Dictionary:   # --case=x --seed=3 --ops=boss.0.0, as th
 		if arg.begins_with("--") and "=" in arg: out[arg.get_slice("=", 0).trim_prefix("--")] = arg.substr(arg.find("=") + 1)
 	return out
 
-# Plays one line. The first line to break each law is played again, shrunk and printed with its replay command. Later ones are
+# Plays one line. The first line to break each law is replayed on fresh rules, shrunk and printed with its command. Later ones are
 # only counted, so one bad rule does not fill the log or the time limit. After ten lines with engine errors the rest are not played.
 func hunt(case: String, seed_n: int, ops: Array, play: Callable) -> bool:
 	if int(fails.get("N0", 0)) >= 10: return false
@@ -120,12 +128,12 @@ func hunt(case: String, seed_n: int, ops: Array, play: Callable) -> bool:
 	if said == "": return true
 	var law := law_of(said); fails[law] = int(fails.get(law, 0)) + 1
 	if fails[law] > 1: return false
-	var again := run(play, ops)
+	var again := replay(play, ops)
 	if again != said:
 		printerr("FAIL %s seed %d, case %s, law %s: NOT REPEATABLE. First: %s. Then: %s" % [_suite, seed_n, case, law, said, again if again != "" else "no fault"])
 		return false
-	var short := shrink(ops, law, func(less: Array) -> String: return run(play, less)); var why := run(play, short)
-	printerr("FAIL %s seed %d, case %s, law %s" % [_suite, seed_n, case, why if law_of(why) == law else said])
+	var short := shortest(play, ops, law)
+	printerr("FAIL %s seed %d, case %s, law %s" % [_suite, seed_n, case, replay(play, short)])
 	printerr("  %d steps, shrunk to %d" % [ops.size(), short.size()])
 	printerr("  repro: godot --headless --path godot --script %s -- --case=%s --seed=%d --ops=%s" % [_script, case, seed_n, pack(short)])
 	return false
@@ -164,7 +172,7 @@ func hulls(fac: String, n: int, dice: RandomNumberGenerator) -> Array:   # n war
 # Starts a battle on an open board with no terrain and no rout line, the fleets in gun range of each other. Laying out a map takes
 # most of the time. With keep, the game's own round save holds the start, and dealing the same spec again puts that back.
 func deal(spec: Dictionary, keep := false) -> void:
-	if _half_done: _fresh_rules()
+	if _half_done or left_open() != "": _fresh_rules()
 	var start: Dictionary = _starts.get(spec, {})
 	if start.is_empty() or api.restore_round(start["bytes"], start["size"], start["fp"]) != "":
 		api.round_saves = keep
@@ -372,6 +380,16 @@ func _sections(u) -> float:
 const NUMBERS := ["hp", "maxHp", "shp", "shMax", "mp", "postMp", "turnsLeft", "evBuff", "ev", "aim", "dmg", "armor", "shredded", "tempHp", "abCd", "q", "r"]
 const GUN_NUMBERS := ["cdLeft", "off", "dmg", "acc", "r"]
 
+# What the rules hold only during a blow, your side's round start, a volley or a scoring pass. Apart from volleyMul it is not part of the
+# battle, so dealing a saved start again leaves it as it is, and the next line would be blamed for it.
+func left_open() -> String:
+	if not R._end_hold and not R._loss_waits and not R._evc and R._volleyDepth == 0 and B.get("volleyMul") == null: return ""
+	return "volleyMul %s, _end_hold %s, _loss_waits %s, _volleyDepth %s, _evc %s" % [B.get("volleyMul"), R._end_hold, R._loss_waits, R._volleyDepth, R._evc]
+
+func open_law() -> String:
+	var held := left_open()
+	return "" if held == "" else "N10: a volley, a blow or a scoring pass was left open: " + held
+
 # "" or the first law that is broken now: "N3: what went wrong". was: the photo from before the step.
 func broken_law(was: Dictionary) -> String:
 	var error := _faults.take()
@@ -385,7 +403,8 @@ func broken_law(was: Dictionary) -> String:
 	if R.jt(was["over"]) and B.get("over") != was["over"]: return "N11: the battle ended as %s and is now %s" % [was["over"], B.get("over")]
 	if _silent != "":
 		var said := _silent; _silent = ""; return "N12: " + said
-	if B.get("volleyMul") != null or R._end_hold: return "N10: a volley or a blow was left open: volleyMul %s, _end_hold %s" % [B.get("volleyMul"), R._end_hold]
+	var open := open_law()
+	if open != "": return open
 	if not R.jt(B.get("over")) and living("player").is_empty() and R.risers("player") == 0 and not R._has_reserve("player"): return "N11: your fleet is gone and the battle goes on"
 	return ""
 
