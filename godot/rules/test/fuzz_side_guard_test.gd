@@ -130,7 +130,7 @@ func misplace(e, t) -> Callable:
 	return func(): B.merge(held, true); B["tr"] = tr
 
 func laden(e, t) -> Dictionary:   # their ship with what yours carry
-	return e.merged(CARRIED.merged({"treePreyRear": t["id"], "treeDmgCarry": {"r": K.B["round"], "n": 0.2}, "treeScent": {"r": K.B["round"], "from": e["id"]}}), true)
+	return e.merged(CARRIED.merged({"treePreyRear": {"r": K.B["round"], "ids": [t["id"]]}, "activated": true, "treeDmgCarry": {"r": K.B["round"], "n": 0.2}, "treeScent": {"r": K.B["round"], "from": e["id"]}}), true)
 
 # S2 and S4, asked and not played: one enemy gun at one of your ships, in and out of their volley, with your marks misplaced.
 func never_helps(ship, w: Dictionary, t, in_volley := false, words := false) -> String:

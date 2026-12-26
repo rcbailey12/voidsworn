@@ -6307,22 +6307,9 @@ func treeRoundStart() -> void:
 			if treeInEnemyRear(uO) or not jt(B["tr"]["targetedLast"].get(uO["id"])):
 				uO["treeHuntCarry"] = pow2; treeFx(uO, "outShadow", "the shadow holds a second round")   # Ostrel capstone 1
 				if capM3("outShadow"): m3Fx(uO, "outShadow", "+10% critical chance while covered")   # issue 1650 Precision From Shadow
-	var foes = []
-	for x in alive("enemy"):
-		if not jt(x.get("isSq")): foes.append(x)
 	for u in alive("player"):
 		if not jt(u.get("isSq")):
 			u["treeStartFacing"] = u["facing"]; u["treeDeep"] = 0; u["treeAngleUsed"] = 0; u["treeMirrorUsed"] = 0; u["treePreyRear"] = null
-			if treeSkill("debtHunts") != null and foes.size() > 0:
-				var near = null; var nd = 1e9
-				for f in foes:
-					var dd = hdist(u, f)
-					if dd < nd: nd = dd; near = f
-				if near != null:
-					var closest = true
-					for v in alive("player"):
-						if v != u and not jt(v.get("isSq")) and hdist(v, near) < nd: closest = false; break
-					if closest: u["treePreyRear"] = near["id"]
 	var ls = treeSkill("flagshipLens")
 	if ls != null:
 		var t = treeChoice("enemy"); B["treeLens"] = ({"r": B["round"], "id": t["id"]} if t != null else null)
@@ -6596,10 +6583,33 @@ func treeDeepBlocks(u, t) -> bool:
 	var s = treeSkill("refraction")
 	if t != null and B != null and t.get("m3Deep") != null and t["m3Deep"] == B["round"] and not jt(u.get("isSq")) and hdist(u, t) > 3: return true   # issue 1650 Unseen Copy
 	return s != null and t != null and t["side"] == "player" and jt(t.get("treeDeep")) and not jt(u.get("isSq")) and hdist(u, t) > float(s["n"])
-func treeIsRear(u, t, quad) -> bool:   # Malek T3a: side hits on the hunted target count as rear hits
+# Malek T3a, The Debt Hunts (issue 4743): in the salvo round, side hits count as rear hits on every enemy the ship was strictly
+# closer to than any friend when its activation started. battle_api.gd _guard notes those enemies before the ship's first order.
+func huntStart(u) -> void:
+	if treeSkill("debtHunts") == null or u["side"] != "player" or jt(u.get("isSq")) or _hunt_noted(u): return
+	u["treePreyRear"] = {"r": B["round"], "ids": _hunt_from(u)}
+func _hunt_from(u) -> Array:
+	return caps("enemy").filter(func(t): return _hunts(u, t)).map(func(t): return t["id"])
+# Is this ship strictly closer to t than every friend is now? Wings neither hunt nor count.
+func _hunts(u, t) -> bool:
+	if jt(t.get("isSq")): return false
+	var d = hdist(u, t)
+	for v in caps("player"):
+		if v["id"] != u["id"] and hdist(v, t) <= d: return false
+	return true
+# Undoing its first move takes a ship's activation back, so its note counts only while it is active or has acted. Classic has no
+# activations: there the first order of the round notes the prey and the note holds for that round.
+func _hunt_noted(u) -> bool:
+	var note = u.get("treePreyRear")
+	if not note is Dictionary or note.get("r") != B["round"]: return false
+	return not jt(B.get("alt")) or jt(u.get("activated")) or (B.get("activeUnit") != null and B["activeUnit"]["id"] == u["id"])
+func treeIsRear(u, t, quad) -> bool:
 	if quad == 2: return true
-	var s = treeSkill("debtHunts")
-	return s != null and u != null and t != null and u["side"] == "player" and u.get("treePreyRear") == t.get("id") and (quad == 1 or quad == 3) and cmdActive("player", "hunt")
+	if not (quad == 1 or quad == 3) or u == null or t == null or u["side"] != "player" or jt(u.get("isSq")): return false
+	if not cmdActive("player", "hunt") or treeSkill("debtHunts") == null: return false
+	if _hunt_noted(u): return t["id"] in u["treePreyRear"]["ids"]
+	var ship = _unitById(u.get("id"))   # a planned shot asks with a copy already moved to the planned hex
+	return ship != null and _hunts(ship, t)
 func _can_bonus_shot(u, w, t) -> bool:
 	return not jt(u.get("dead")) and not jt(t.get("dead")) and u["side"] != t["side"] and not jt(u.get("braced")) and not unitDisarmed(u) and w["k"] != "flak" and not jt(w.get("off")) and inReach(u, w, t)
 func treeExtraShot(u, wi, t, opts) -> bool:   # H4: one weapon fired again, then the gun is put back

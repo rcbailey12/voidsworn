@@ -446,6 +446,7 @@ func _can_use(u) -> bool: # ui3d.js canUse
 func _guard(u) -> bool:
 	if phase != "player" or u == null or u["side"] != "player" or R.jt(u.get("dead")) or R.jt(R.B.get("busy")): return false
 	if _can_use(u):
+		R.huntStart(u)
 		if R.jt(R.B.get("alt")) and not R.jt(u.get("isSq")) and R.B.get("activeUnit") == null:
 			R.B["activeUnit"] = u; R.emit({"t": "activation", "unit": u["id"], "side": "player"})
 		return true
@@ -1241,7 +1242,8 @@ func _i_end_activation(id = null) -> void:
 		B["activeUnit"]["activated"] = true; B["activeUnit"] = null
 	elif id != null:
 		var u = unit(id)
-		if u != null and u["side"] == "player" and not R.jt(u.get("isSq")) and not R.jt(u.get("activated")): u["activated"] = true
+		if u != null and u["side"] == "player" and not R.jt(u.get("isSq")) and not R.jt(u.get("activated")):
+			R.huntStart(u); u["activated"] = true   # a pass is a whole activation (issue 4743)
 	B["sel"] = null; B["reach"] = null; B["armed"] = null; B["mode"] = null
 	R.hook("end activation")
 	_ai_step_begin()
