@@ -138,8 +138,9 @@ The ship's turn is a plan on screen until the player commits it. Code: `battle.g
 - The ghost is the see-through hull with a bright outline (an inverted shell, `GHOST_EDGE`); picked enemies wear the lock
   ring; the card lists the move, each pick with its expected damage from the ghost, and the free guns left.
 - Moving or turning the ghost keeps the picks whose guns still bear and says which fell away.
-- Commit with Enter or Space, the deck button, the target card's Fire button, or a second click on the planned hex or an aimed
-  enemy whose card is open. One `_cmd` sends `api.move`
+- Fire only from the bottom orders deck, with Enter or Space, or by clicking a picked, aimed enemy again while its card
+  is open. The pinned Target Card has no Fire button (B12B, rule 9.17a). With no shots planned, a second click on the
+  planned hex commits the move. One `_cmd` sends `api.move`
   (or `api.rotate` for a turn in place) and then each pick's `api.fire`, so the batch plays move then fire as one event, and issue 1581's look-ahead turns the
   guns while the hull brakes. A pick the move made impossible is dropped with a toast.
 - With nothing planned, Space or G ends the ship (issue 4320). Backspace pops one step. With no plan open it is the rules' undo of a played move (9.17). Esc closes the card first,
