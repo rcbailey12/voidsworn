@@ -54,7 +54,8 @@ var quitting := false
 var quit_route := ""   # what started the quit ("menu" or "window"), for logs and the quit route check
 var _launch_battle_pending := false
 var _fx_common_prefetched := false
-var _atlases_asked := {}   # issue 4614: every path seen on FxAtlasStock's list. It forgets a failed one but leaves it on the loader
+var _asked := {}       # issue 4614: every path Main saw a request for, FxAtlasStock's too. At the end none may be left (_drop_reads)
+var _leaving := false   # issue 4614: Main is going out of the tree, so this is its end (_take_back)
 
 
 # issue 1434 (LOAD13 cold title_load_5s: the window hid 5.2 s after the close): the last frames before a close, each
@@ -217,9 +218,10 @@ func _process(_dt: float) -> void:
 	_reap_retired_prefetches()
 	_step_campaign_read()
 	_step_ahead()
-	if _fx_common_prefetched and not quitting and FxAtlasStock.pending_count() > 0:
-		_atlases_asked.merge(FxAtlasStock._pending)
-		FxAtlasStock.settle_ready(1000)
+	if not quitting and FxAtlasStock.pending_count() > 0:
+		_asked.merge(FxAtlasStock._pending)   # the stock forgets one that failed, but leaves it on the loader
+		if _fx_common_prefetched:
+			FxAtlasStock.settle_ready(1000)
 	var now := Time.get_ticks_usec()
 	if _frame_t > 0:
 		var parts := _frame_parts()
@@ -282,6 +284,9 @@ func quit_clean(code := 0, route := "menu") -> void:
 				n.stop_build()   # issue 1518: a load under way stops at its next step and starts no more work
 			if "quitting" in n:
 				n.quitting = true   # issue 521: an awaiting command must not draw on the freed HUD
+			# Issue 4614: its effects wake once more before it is freed. Switched off, as in _retire_battle, they stop there.
+			# Else the warm-up would load each atlas it still waits for in that frame, since _drop_reads takes them all.
+			n.process_mode = Node.PROCESS_MODE_DISABLED
 			n.queue_free()
 	if campaign != null and is_instance_valid(campaign):
 		campaign.queue_free()
@@ -301,7 +306,7 @@ func quit_clean(code := 0, route := "menu") -> void:
 	if not _retired_prefetches.is_empty():
 		_hide_window()
 		var from := Time.get_ticks_msec()
-		while not _retired_prefetches.is_empty() and Time.get_ticks_msec() - from < read_drain_limit_ms:
+		while not _retired_prefetches.is_empty() and Time.get_ticks_msec() < _drain_until:
 			await tree.process_frame
 			_reap_retired_prefetches()
 		print("[main] quit waited %d ms for reads" % (Time.get_ticks_msec() - from))
@@ -348,6 +353,8 @@ func _hide_window() -> void:
 
 # Hands back every read Main has on the loader. One still running is left in _retired_prefetches until it ends.
 func _drop_reads() -> void:
+	if _drain_until == 0:
+		_drain_until = Time.get_ticks_msec() + read_drain_limit_ms
 	_drop_ahead()
 	_drop_campaign_read()
 	# The launch's own reads, whatever their flags say: a failed one is let go in play but stays on the loader. The last is a
@@ -363,14 +370,17 @@ func _drop_reads() -> void:
 	for path: String in clips:
 		_retire_prefetch_path(path)
 	# The effects atlases. Their stock's own drain waits with no limit and leaves the failed ones, so they go the same way.
-	_atlases_asked.merge(FxAtlasStock._pending)
+	_asked.merge(FxAtlasStock._pending)
+	# The effects keep a list of the same paths, and a battle left with it would load each one here, in its exit. Main holds no
+	# fx.gd when a battle began before the launch asked for it, so the cached one is used then.
+	var fx: Variant = _fx_script if _fx_script is Script else (load(FX_SCRIPT) if ResourceLoader.has_cached(FX_SCRIPT) else null)
+	if fx is Script and fx.can_instantiate():
+		fx.LW_BOOK._pending.clear()
 	FxAtlasStock._pending.clear()
 	_fx_common_prefetched = false
-	if _fx_script is Script and _fx_script.can_instantiate():
-		_fx_script.LW_BOOK._pending.clear()   # the same paths. A battle left with them would load each one here, in its exit
-	for path: String in _atlases_asked:
+	for path: String in _asked.keys():
 		_retire_prefetch_path(path)
-	_atlases_asked.clear()
+	_asked.clear()
 
 
 # Issue 3107: the quit takes a stray lambda off RenderingServer while the GDScript language still exists
@@ -387,6 +397,7 @@ func _notification(what: int) -> void:
 
 
 func _exit_tree() -> void:
+	_leaving = true
 	_title_wait += 1   # issue 4614: a wait for a screen ends here, as in _clear
 	_quick_request += 1
 	if is_instance_valid(title):
@@ -401,10 +412,12 @@ func _exit_tree() -> void:
 	# Issue 4614: no read outlives Main. In the game Main leaves only at the end, by SceneTree.quit() with no frame to follow,
 	# so this waits here. After quit_clean nothing is left, and it returns at once.
 	_drop_reads()
-	_drain_retired_prefetches_blocking()
+	_drain_retired_prefetches_blocking(maxi(_drain_until - Time.get_ticks_msec(), 0))
 	_give_up_reads()
 	_join_stray_reads()
 	_close_session()
+	_leaving = false
+	_drain_until = 0
 
 
 # Issue 4287: a small file in user:// marks an open session, and a clean exit takes it away. One still there at the next
@@ -1521,21 +1534,37 @@ func _showcase_alive(gen: int, t0_id: int) -> bool:
 func _collect_prefetch(path: String, status: ResourceLoader.ThreadLoadStatus) -> Resource:
 	if status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 		return null
+	_asked[path] = true
 	return ResourceLoader.load_threaded_get(path)
+
+
+# Issue 4614: takes a read off the loader. False while it still runs. Godot counts the requests for a path and wants one
+# collect for each. In play only Main's own goes, because ship_view.gd may share the read with a request of its own. At the
+# end every one goes: a battle that tries a broken atlas again adds a request each time.
+const TAKE_MOST := 1000   # requests for one path in one call; the drain comes back for the rest until its limit
+func _take_back(path: String) -> bool:
+	var ending := quitting or _leaving
+	_asked[path] = true
+	for i in (TAKE_MOST if ending else 1):
+		var st := ResourceLoader.load_threaded_get_status(path)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return false
+		if st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			return true
+		ResourceLoader.load_threaded_get(path)
+	return not ending
 
 
 func _retire_prefetch_path(path: String) -> void:
 	if path.is_empty():
 		return
-	var st := ResourceLoader.load_threaded_get_status(path)
 	var sv = _sv_if_cached()
-	if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	if not _take_back(path):
 		if not (path in _retired_prefetches):
 			_retired_prefetches.append(path)
 		if sv != null:
 			sv.track_external_load(path)
 		return
-	_collect_prefetch(path, st)
 	_retired_prefetches.erase(path)
 	if sv != null:
 		sv.untrack_external_load(path)
@@ -1547,18 +1576,16 @@ func _reap_retired_prefetches() -> void:
 	var sv = _sv_if_cached()
 	var still_loading: Array[String] = []
 	for p in _retired_prefetches:
-		var st := ResourceLoader.load_threaded_get_status(p)
-		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if not _take_back(p):
 			still_loading.append(p)
-		else:
-			_collect_prefetch(p, st)
-			if sv != null:
-				sv.untrack_external_load(p)
+		elif sv != null:
+			sv.untrack_external_load(p)
 	_retired_prefetches = still_loading
 
 
 # Issue 4614: how long a quit, or Main's exit, waits for its reads. The whole battle takes up to 20 s on a busy PC.
 var read_drain_limit_ms := 60000
+var _drain_until := 0   # when that ends, in ticks. The quit and the exit after it share it, so nothing is waited for twice
 
 
 # Each status asked for again in the same frame syncs the rendering server, so a worker that makes a texture gets its turn.
@@ -1671,15 +1698,15 @@ func _new_showcase_api(api_res: Script) -> Object:
 func _drain_showcase_prefetches(keep: bool) -> void:
 	var still_loading: Array[String] = []
 	for p in _showcase_prefetches:
+		if not keep:
+			_retire_prefetch_path(p)
+			continue
 		var st := ResourceLoader.load_threaded_get_status(p)
 		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			if keep:
-				still_loading.append(p)
-			else:
-				_retire_prefetch_path(p)
+			still_loading.append(p)
 		else:
 			var res := _collect_prefetch(p, st)
-			if keep and res != null:
+			if res != null:
 				_showcase_kept.append(res)
 	_showcase_prefetches = still_loading
 	if not keep:
@@ -1724,7 +1751,7 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 			var p: String = pending[i]
 			var st := ResourceLoader.load_threaded_get_status(p)
 			if st == ResourceLoader.THREAD_LOAD_LOADED:
-				var res := ResourceLoader.load_threaded_get(p)
+				var res := _collect_prefetch(p, st)
 				if res != null:
 					_showcase_kept.append(res)
 				pending.remove_at(i)

@@ -18,7 +18,9 @@ extends SceneTree
 #      that is still running;
 #  10. each of the nine places Main keeps a read, over the five ways Main can leave, holds nothing after it, and nor does a
 #      read that had failed before Main left. A script, an effects atlas or a backdrop read that never ends is given up after
-#      a limit, and named. A backdrop read that fails in play is off the loader at once, so a new request reads it again;
+#      a limit, and named. A backdrop read that fails in play is off the loader at once, so a new request reads it again.
+#      Godot counts the requests for a file, and each read here is asked for twice. A battle that tries a broken atlas again,
+#      1, 2 or 4 times, leaves none either. In play Main takes back its own request only, never the battle's;
 #  11. a file that a script preloads is read by the worker that compiles the script, and the task Godot queued for it is left
 #      over. That has ended too when Main is gone. It is on no load status, and an engine that exits under it can hang.
 #      Machines with up to six threads run it late every time. The check fills all but one of the pool's slots, so that any
@@ -27,6 +29,8 @@ extends SceneTree
 #      a window close, by a bare SceneTree.quit(), and with Main freed in the frame of either kind of quit. Every read has
 #      ended after it, no script error is printed and the process exits 0. A script compiles once in a process, so each of
 #      these ends a second Godot, started first and run next to the rest. One that is stuck is ended and named.
+#  13. a quit takes every atlas from the real effects too, when Main holds no fx.gd of its own: their two lists are empty after
+#      it, and a warm-up that still waits for one stops there and loads nothing in the quit's own frame.
 # Only the read in 2 depends on the machine, and it is never timed. Later cases hold a finished read as still running.
 # Every part prints how long it took. The whole check must stay well under the 300 s that run_checks.sh gives it.
 
@@ -57,9 +61,14 @@ class TestMain extends Main:
 	var clips: Array = []           # the sound clips the real battle read asked for
 	var driven := false             # this check runs the game from a script; Main is told so only where that is checked
 	var backdrop := false           # a backdrop battle is wanted, so its reads go on
+	var exit_wait := -1             # how long its exit may still wait for reads, in ms
 
 	func _driven_by_script(_loop := Engine.get_main_loop()) -> bool:
 		return driven
+
+	func _drain_retired_prefetches_blocking(limit_ms := read_drain_limit_ms) -> void:
+		exit_wait = limit_ms
+		super(limit_ms)
 
 	func really_driven(loop: MainLoop) -> bool:
 		return super._driven_by_script(loop)
@@ -144,6 +153,7 @@ var cold_left := 0        # second Godots that have not reported yet
 var last_main: TestMain   # the one whose own quit ends the check
 var started := 0          # when the first part began, and the last
 var last_part := 0
+var before_frame := Callable()   # called once, ahead of the next frame's process_frame
 
 
 func _init() -> void:
@@ -153,6 +163,15 @@ func _init() -> void:
 		f.close()
 	GUARD.arm(self, "campaign_host_prefetch_burn6_check", 240.0 if _cold_end().is_empty() else 100.0)
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+# Before process_frame, where the system's own events arrive.
+func _process(_delta: float) -> bool:
+	if not before_frame.is_null():
+		var act := before_frame
+		before_frame = Callable()
+		act.call()
+	return false
 
 
 func _write(to: String, text: String) -> void:
@@ -196,7 +215,7 @@ func _run() -> void:
 	_took(started, "launch")
 	for part: Callable in [_early_click, _warm_click, _double_click, _ended_waits, _held_waits, _bad_reads, _career, _nothing_threaded, _driven_calls, _gone_title, _gone_main]:
 		await _timed(part, [main])
-	for part: Callable in [_every_owner, _stuck_reads, _lost_reads, _stray_reads, _cold_ends_done]:
+	for part: Callable in [_every_owner, _stuck_reads, _lost_reads, _asked_again, _shared_reads, _real_effects, _stray_reads, _cold_ends_done]:
 		await _timed(part)
 	last_part = Time.get_ticks_msec()
 	await _real_quit(await _launch(false))
@@ -576,7 +595,8 @@ func _every_owner() -> void:
 		var reads := {}
 		for owner: String in ["ahead", "showcase", "planet", "retired", "atlas", "campaign", "broken campaign", "clip", "broken clip"]:
 			var path := "user://%d_%d_%s.held" % [0 if failed else 40, i, ("failed " if failed else "") + owner]
-			ResourceLoader.load_threaded_request(path)
+			for twice in 2:
+				ResourceLoader.load_threaded_request(path)
 			reads[path] = owner
 		if failed:
 			_until_failed(reads.keys())
@@ -630,7 +650,9 @@ func _stuck_reads() -> void:
 		var reading := ResourceLoader.load_threaded_get_status(STUCK) == ResourceLoader.THREAD_LOAD_IN_PROGRESS
 		check(gone_on and reading, "%s that does not end does not hold %s (%d ms)" % [what, how, Time.get_ticks_msec() - from])
 		if is_instance_valid(main):
-			main.queue_free()   # before quit_clean() ends the check
+			root.remove_child(main)   # before quit_clean() ends the check
+			check(main.exit_wait == 0, "%s given up by quit_clean() is not waited for again at the exit (%d ms)" % [what, main.exit_wait])
+			main.free()
 		held.let_go.post()
 		while ResourceLoader.load_threaded_get_status(STUCK) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			await process_frame
@@ -653,6 +675,121 @@ func _lost_reads() -> void:
 	main.free()
 	for path: String in [bad, Main.HOST_SCRIPT]:
 		check(ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "%s is off the loader once Main is gone" % path.get_file())
+
+
+func _off(path: String) -> bool:
+	return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE
+
+
+# A battle asks for a broken atlas again after each failure, and each time adds a request that nobody takes back in play. The
+# launch may have asked for no atlas itself, so Main has to see a battle's own. A good file, which Main asks for first, is
+# asked for as often.
+func _asked_again() -> void:
+	var stock := Main.FxAtlasStock
+	for how: String in ["its exit", "quit_clean()"]:
+		var main := await _bare_main()
+		check(not main._fx_common_prefetched, "the launch asked for no atlas")
+		var paths: Array[String] = []
+		for times: int in [1, 2, 4]:
+			var bad := "user://0_broken_asked_%d_%s.held" % [times, how.left(3)]
+			var good := "user://60_asked_%d_%s.held" % [times, how.left(3)]
+			paths.append_array([bad, good])
+			main._read_campaign_script(good)
+			for i in times:
+				check(stock._ask_path(bad, stock.COMMON_BUCKET, true) == 1, "a broken atlas is asked for again (%d of %d)" % [i + 1, times])
+				_until_failed([bad])
+				await _frames(2)          # Main sees it on the list
+				stock.fetch(bad)          # the battle tries to take it, and the stock forgets it
+				ResourceLoader.load_threaded_request(good)
+		var most := "user://0_asked_most_%s.held" % how.left(3)   # more than Main takes back in one go
+		paths.append(most)
+		main._read_campaign_script(most)
+		for i in Main.TAKE_MOST + 5:
+			ResourceLoader.load_threaded_request(most)
+		check(stock._pending.is_empty() and not paths.any(_off), "every request is on the loader, and the stock lists none")
+		if how == "its exit":
+			main.free()
+		else:
+			main.quit_clean()
+			while main.retired_prefetch_count() > 0:
+				await process_frame
+		var left := paths.filter(func(path: String) -> bool: return not _off(path))
+		check(left.is_empty(), "%s takes back every request for a file, however often it was asked for %s" % [how, str(left)])
+		if is_instance_valid(main):
+			main.queue_free()   # before quit_clean() ends the check
+			await _frames(2)
+
+
+# In play a read may be shared: ship_view.gd adds a request of its own to a read of Main's. Main gives back one, not both. It
+# is the same for a Main that left a tree which went on and was put back. A read that outlasted its limit then goes at its
+# next exit, which has the whole limit again.
+func _shared_reads() -> void:
+	var main := await _bare_main()
+	await _give_back_one(main)
+	main.read_drain_limit_ms = 200
+	var late := "user://500_given_up.held"
+	main._read_campaign_script(late)
+	root.remove_child(main)
+	check(not _off(late), "Main gave up a read that outlasts its limit")
+	root.add_child(main)
+	await _give_back_one(main)
+	_until_failed([late])   # or read
+	root.remove_child(main)
+	check(main.exit_wait > 0, "the second exit of a Main that was put back has a limit of its own (%d ms)" % main.exit_wait)
+	check(_off(late), "and takes back the read that the first gave up")
+	main.free()
+
+
+func _give_back_one(main: TestMain) -> void:
+	for path: String in ["user://0_shared.held", "user://60_shared.held", "user://0_broken_shared.held"]:
+		for twice in 2:
+			ResourceLoader.load_threaded_request(path)
+		if path.contains("/0_"):
+			_until_failed([path])   # or read
+		main._retire_prefetch_path(path)
+		while main.retired_prefetch_count() > 0:
+			await process_frame
+		check(not _off(path), "in play Main leaves the other request for %s alone" % path.get_file())
+		ResourceLoader.load_threaded_get(path)
+		check(_off(path), "in play Main gave back its own request for %s" % path.get_file())
+
+
+# The real effects, in a game whose battle began before the launch asked for fx.gd. The quit comes before process_frame, as
+# the window's close button does, so a warm-up that waits for an atlas wakes once more in the quit's own frame.
+func _real_effects() -> void:
+	var stock := Main.FxAtlasStock
+	var effects: GDScript = load(Main.FX_SCRIPT)
+	var main := await _bare_main()
+	check(main._fx_script == null and ResourceLoader.has_cached(Main.FX_SCRIPT), "Main holds no fx.gd, and the battle's is cached")
+	var battle := Node3D.new()
+	var fx: Node = effects.new()
+	fx.warmup_batch = 2          # in slices, as under the load cover
+	battle.add_child(fx)
+	main.add_child(battle)
+	main.battle = battle
+	var slow := "user://1500_atlas.held"
+	stock._ask_path(slow, stock.COMMON_BUCKET, true)
+	effects.LW_BOOK._pending.append(slow)
+	var warm := []
+	var step := func() -> void: warm.append(await fx._collect_atlases_sliced({slow: stock.COMMON_BUCKET}))
+	step.call()
+	await _frames(2)
+	check(warm.is_empty() and stock.is_pending(slow), "the warm-up waits for a slow atlas")
+	var from := [0, 0]
+	battle.tree_exited.connect(func() -> void: from[1] = Time.get_ticks_msec())
+	before_frame = func() -> void:
+		from[0] = Time.get_ticks_msec()
+		main.quit_clean()
+	while not before_frame.is_null() or is_instance_valid(battle):
+		await process_frame
+	check(warm == [false], "the warm-up stops in the quit's frame %s" % str(warm))
+	check(from[1] - from[0] < 1000 and not _off(slow), "the battle is gone while the atlas is still being read (%d ms)" % (from[1] - from[0]))
+	check(stock._pending.is_empty() and effects.LW_BOOK._pending.is_empty(), "neither the stock nor the effects list an atlas any more")
+	while main.retired_prefetch_count() > 0:
+		await process_frame
+	check(_off(slow), "the atlas is off the loader once the quit has waited")
+	main.queue_free()   # before quit_clean() ends the check
+	await _frames(2)
 
 
 # Takes all but one of the slots that threaded reads run in, until the task left over from the nested read has begun.
