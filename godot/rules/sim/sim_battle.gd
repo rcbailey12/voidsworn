@@ -128,9 +128,6 @@ func fight(bot: Bot, alternating: bool) -> void:
 			if jt(B.over):
 				break
 			var players := _pending("player")
-			var enemies := _pending("enemy")
-			if players.is_empty() and enemies.is_empty():
-				break
 			if not players.is_empty():
 				if timed:
 					tempo.player += 1
@@ -138,12 +135,17 @@ func fight(bot: Bot, alternating: bool) -> void:
 				players[0].activated = true
 				if jt(B.over):
 					break
+			# Take the reply roster after the player acts, as BattleAPI._ai_step_begin does.
+			var enemies := _pending("enemy")
+			if players.is_empty() and enemies.is_empty():
+				break
 			var player_has_ships := not _pending("player").is_empty()
 			# Campaign plays the unspent enemy wings first. Fmatrix only runs its opening swarm phase.
 			var batch := [] if matrix else alive("enemy").filter(func(u): return u.isSq and not jt(u.get("activated")))
 			if not player_has_ships:
 				batch.append_array(enemies)
 			elif not enemies.is_empty():
+				JSM.ssort(enemies, func(a, b): return b["speed"] - a["speed"])
 				batch.append(aiPickActivation(enemies))
 			_enemy_batch(batch, player_has_ships)
 		_finish_timed_round(round_start)
