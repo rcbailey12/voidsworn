@@ -4900,13 +4900,15 @@ func hunterDebrief(run0 = null) -> Dictionary:
 			lessons.append({"fac": fac, "name": nm, "title": ti, "w": e["w"], "text": txt, "sector": e["sector"], "taught": taught})
 		rows.append(row)
 	return {"met": met, "lessons": lessons, "rows": rows}
-# R41: finishing a faction's story arc (its Hunter's last fight, beat 3) unlocks that faction's arc hull variant for every later run
+# R41: finishing a faction's story arc (its Hunter's last fight, beat 3) unlocks that faction's arc hull variant for every later run.
+# Issue 4590: no save of its own. It comes in the middle of settling a win, and a write there drops the saved result before the
+# prizes are saved. The prize save that ends the settlement carries the unlock.
 func arcComplete(fac) -> String:
 	var id = ARC_VARIANT.get(fac) if fac != null else null
 	if not jt(id): return ""
 	META["variants"] = or_(META.get("variants"), {})
 	if jt(META["variants"].get(id)): return ""
-	META["variants"][id] = true; tel("arc_unlock", {"fac": fac, "id": id}); persist_save(true)
+	META["variants"][id] = true; tel("arc_unlock", {"fac": fac, "id": id})
 	return "Story complete: the " + str(HULL_VARIANTS[id]["n"]) + " is now sold in your shipyards."
 # the way you beat him last time, from that battle's usage (what he remembers and says)
 func hunterBeatOf(usage, evasive: bool) -> Variant:

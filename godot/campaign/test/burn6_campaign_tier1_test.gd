@@ -5,7 +5,7 @@
 #  4. The Meridian Hunter's reinforcements come in round 3 of a real battle, as they do in the simulator.
 #  5. Strip, fight and refit never adds hull, however often it is done (pick 12A).
 #  6. A decided battle is settled by a cold Continue exactly as it is on the spot, and only once, also when it was decided with
-#     enemy orders still queued.
+#     enemy orders still queued. Settling writes nothing before its own checkpoint, so a crash or a full disk there keeps the result.
 #   godot --headless --path godot --script res://campaign/test/burn6_campaign_tier1_test.gd
 extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
@@ -23,6 +23,18 @@ class ErrorSink extends Logger:
 			_editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
 		if error_type != ERROR_TYPE_WARNING:
 			errors.append("%s:%d %s: %s (%s)" % [file, line, function, rationale, code])
+
+# A disk that takes every save except the one with the prizes.
+class FullDisk extends "res://campaign/campaign.gd":
+	var disk := ""
+	var refused := 0
+
+	func _write_save(data: String, _cleared_run: bool) -> void:
+		var run: Dictionary = JSON.parse_string(data)["run"]
+		if run.get("reward") != null:
+			refused += 1
+		else:
+			disk = data
 
 var C: Variant
 var api: Variant = null
@@ -48,7 +60,7 @@ func check(ok: bool, what: String) -> void:
 
 func _run() -> void:
 	for part in [_ambush_waits, _ambush_only, _promotion_from_event, _promotion_from_drill, _promotion_from_map, _bracing, _hunter_round_3,
-			_hunter_after_skill, _hunter_stand_in, _debt_loop, _outcome_settles, _outcome_in_the_queue, _outcome_refused]:
+			_hunter_after_skill, _hunter_stand_in, _debt_loop, _outcome_settles, _outcome_in_the_queue, _outcome_outlives_a_full_disk, _outcome_refused]:
 		var before := fails
 		var t0 := Time.get_ticks_msec()
 		part.call()
@@ -597,6 +609,44 @@ func _outcome_in_the_queue() -> void:
 	var cold := _settled()
 	for part in live:
 		check(_text(cold[part]) == _text(live[part]), "%s is what it would have been (%s)" % [part, _first_change(live[part], cold[part])])
+
+
+# The last meeting with a Hunter in sector 3 also unlocks the faction's story ship, which used to save on its own.
+func _outcome_outlives_a_full_disk() -> void:
+	_start(true)
+	C.RUN["sector"] = 3
+	C.saveRun()
+	_hunter_fight("meridian", 0)
+	for foe in api.R.alive("enemy"):
+		foe["hp"] = 0.0
+		foe["dead"] = true
+	api.R._set_battle_end("win", "enemy_gone")
+	check(C.save_battle_round(api.take_round_snapshot()), "the win is saved")
+	var text: String = C.save_text()
+	C = FullDisk.new()
+	check(C.load_tables() == "", "campaign tables load")
+	C.battle_mode = "external"
+	C.battle_restore = _restore
+	C.load_save_text(text)
+	C.disk = text
+	C.persist_on = true
+	C.titleScreen()
+	C.act("continueRun")
+	var variant: String = C.ARC_VARIANT["sunward"]
+	check(C.refused == 1 and C.RUN.get("reward") != null and C.jt(C.META["variants"].get(variant)), "fixture: the story ship is unlocked and only the prize save is refused (%d)" % C.refused)
+	var purse: float = C.hullFunds()
+	var after: String = C.disk
+	C = _fresh(true)
+	C.load_save_text(after)
+	check(not C.jt(C.META.get("variants", {}).get(variant)), "the disk has no unlock without its win")
+	C.titleScreen()
+	api = null
+	C.act("continueRun")
+	check(C.pending_battle == null and api == null and C.RUN.get("reward") != null and int(C.RUN["stats"].get("battles", 0)) == 1,
+		"the next launch settles the win again, without a replay (page %s)" % C.page["kind"])
+	check(C.jt(C.META["variants"].get(variant)) and C.hullFunds() == purse, "with the same pay and the story ship")
+	var saved: Dictionary = JSON.parse_string(C.save_text())
+	check(saved.get("battle") == null and saved["run"].get("reward") != null and C.jt(saved["meta"]["variants"].get(variant)), "and its own save holds them together")
 
 
 func _first_change(a, b, at := "") -> String:
