@@ -181,10 +181,11 @@ func deal(spec: Dictionary, keep := false) -> void:
 	if not E.is_empty() and not R.jt(E[0].get("boss")): crown(E[0])
 	R.rng.rnd_seed(int(spec["seed"])); R.events_on = true; R.events.clear()
 
-# Gives your admiral these skills, then plays the real start of a round, where the rules set them up. With no skill the tree holds a
-# blank one, because the rules keep their books, such as who was hit this round, only for an admiral who has a skill.
-func learn(picks: Array, capstone: Variant) -> void:
-	R.RUN["lineage"]["picks"] = picks; R.RUN["lineage"]["capstone"] = capstone; B["tree"] = R.treeBuild()
+# Gives your admiral the skills in these slots, such as "A:0:1" or "cap:0", then plays the real start of a round, where the rules set them
+# up. With no skill the tree holds a blank one, because the rules keep their books, such as who was hit this round, only for an admiral
+# who has a skill.
+func learn(slots: Array) -> void:
+	R.RUN["lineage"]["picks"] = slots; R.RUN["lineage"]["capstone"] = null; B["tree"] = R.treeBuild()
 	if B["tree"].is_empty(): B["tree"] = [{"k": "", "key": "", "n": 0}]
 	R.RUN["lineage"]["capstone"] = 0   # the tree is built. Any capstone also raises the admiral's own gift, and that is no skill
 	B["round"] += 1; R.roundStartBoth(); R.flush_deferred(); R.events.clear()
@@ -227,7 +228,8 @@ const BURNING := [["burn", 6], ["round", 6], ["boss", 4], ["ability", 8], ["thin
 
 # Plays one op through the real rules calls. Returns who did what, such as "enemy ability surge", or "" when there was nothing to do
 # or the rules refused it. A refused call can still have changed something, so actor is set for every call that was made. With a
-# side, only its warships are picked. R.events holds what the step reported until the next one.
+# side, only its ships are picked. The side of "own", "boss", "burn" and "think" is fixed, and some "status" steps are about the whole
+# board. R.events holds what the step reported until the next one.
 func act(op: Array, side := "") -> String:
 	actor = ""; R.events.clear()
 	if R.jt(B.get("over")): return ""
@@ -260,7 +262,7 @@ func _act(kind: String, a: int, b: int, side: String) -> String:
 			actor = u["side"]; R.rotateUnit(u, 1 if b % 2 == 0 else -1); return "turn"
 		"fire", "called", "kill":
 			var shots := []; var free := kind == "fire"   # wings shoot and are shot at too
-			if free: u = pick(living("", true), a)
+			if free: u = pick(living(side, true), a)
 			for i in u["weapons"].size():
 				for t in foes_of(u, free):
 					if R.canFire(u, u["weapons"][i], t) and not (kind == "kill" and R.jt(t.get("boss"))): shots.append([i, t])
@@ -271,7 +273,7 @@ func _act(kind: String, a: int, b: int, side: String) -> String:
 			actor = u["side"]; return ("wing shot" if R.jt(u.get("isSq")) else "shot") if R.fireWeapon(u, shot[0], shot[1], {"called": SECTIONS[b % 3]} if kind == "called" else {}) else ""
 		"ability":   # the ability first and then the ship, so a rare one comes up as often as a common one
 			var able := {}
-			for x in living():
+			for x in living(side):
 				if R.canAbility(x): able.get_or_add(x["ab"], []).append(x)
 			if able.is_empty(): return ""
 			var ab: String = pick(able.keys(), a); u = pick(able[ab], a / 7)
@@ -368,6 +370,7 @@ func _sections(u) -> float:
 	return total
 
 const NUMBERS := ["hp", "maxHp", "shp", "shMax", "mp", "postMp", "turnsLeft", "evBuff", "ev", "aim", "dmg", "armor", "shredded", "tempHp", "abCd", "q", "r"]
+const GUN_NUMBERS := ["cdLeft", "off", "dmg", "acc", "r"]
 
 # "" or the first law that is broken now: "N3: what went wrong". was: the photo from before the step.
 func broken_law(was: Dictionary) -> String:
@@ -387,11 +390,20 @@ func broken_law(was: Dictionary) -> String:
 	return ""
 
 func ship_fault(u, was: Dictionary) -> String:
+	var sum := 0.0   # finite only if every number in it is, so the slow look for the bad one is rare
 	for k in NUMBERS:
-		if u.get(k) is float and not is_finite(u[k]): return "N1: %s is %s" % [k, u[k]]
+		var x = u.get(k)
+		if x is float: sum += x
 	for w in u["weapons"]:
-		for k in ["cdLeft", "off", "dmg", "acc", "r"]:
-			if w.get(k) is float and not is_finite(w[k]): return "N1: %s of its %s is %s" % [k, w["k"], w[k]]
+		for k in GUN_NUMBERS:
+			var x = w.get(k)
+			if x is float: sum += x
+	if not is_finite(sum):
+		for k in NUMBERS:
+			if u.get(k) is float and not is_finite(u[k]): return "N1: %s is %s" % [k, u[k]]
+		for w in u["weapons"]:
+			for k in GUN_NUMBERS:
+				if w.get(k) is float and not is_finite(w[k]): return "N1: %s of its %s is %s" % [k, w["k"], w[k]]
 	var hp := float(u["hp"]); var most := float(u["maxHp"]); var shp := float(R.z0(u.get("shp"))); var pool := float(R.z0(u.get("shMax")))
 	var dead := R.jt(u.get("dead")) as bool
 	if hp > most or (not dead and hp <= 0.0): return "N2: %s hull of %s on a ship that is %s" % [hp, most, "dead" if dead else "not dead"]
