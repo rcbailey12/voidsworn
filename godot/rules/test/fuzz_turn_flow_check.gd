@@ -7,9 +7,9 @@
 #   T2  refusals        a call that returns false changes nothing. The ship may still become the active one, as battle_api.gd says
 #   T3  someone can act in your phase of an Alternating battle a living ship is active or waits for its turn. In Classic you can always end the turn
 #   T4  a way on        ending every ship and stepping always brings the next round or the end. A fleet with no room to come back has 9 rounds
-#   T5  one turn each   a ship starts one turn in a round, a wreck starts none and uses nothing up
-#   T6  undo            puts back the battle from before the last move or turn, and nothing after a shot, ram, ability, brace or Command
-#   T7  prompts         have options, each once. Only one of them is an answer, and it closes the prompt or opens another
+#   T5  one turn each   a ship starts one turn in a round, no round ends while one of yours waits, and a wreck starts none and uses nothing up
+#   T6  undo            is taken when it is allowed and only then, never after a shot, ram, ability, brace or Command. It puts back the battle from before
+#   T7  prompts         have options, each once. One of them is always taken, as itself, and anything else never is
 #   T8  one ending      is reported once, and no order is taken after it
 #   T9  modes           Classic never marks your ships as done, and each mode ignores the other's way to end
 extends SceneTree
@@ -98,7 +98,8 @@ func play(case: String, seed_n: int, ops: Array) -> String:
 func c_battles() -> String:
 	for seed_n in BATTLES: K.hunt("battle", seed_n, KIT.line(seed_n + 200, ORDERS, STEPS), func(line: Array) -> String: return play("battle", seed_n, line))
 	return K.floors({"refused calls": 300, "prompts": 60, "stale answers": 40, "made-up answers": 20, "moves taken back": 40, "Classic turns": 60, "battles that ended": 12, "deaths of the acting ship": 30, "enemies that died while queued": 10,
-		"turns of a wreck with others behind it": 5, "Commands": 60, "late orders": 150, "calls for the other mode": 40, "orders after which nothing can be taken back": 200, "ships that ended with nothing left": 5})
+		"turns of a wreck with others behind it": 5, "Commands": 60, "late orders": 150, "calls for the other mode": 40, "orders after which nothing can be taken back": 200, "ships that ended with nothing left": 5,
+		"undos that were not allowed": 200, "may answers, taken": 20, "may answers, not offered": 15, "role answers, taken": 12, "role answers, not offered": 4, "rolechange answers, taken": 5})
 
 func c_blocked() -> String:
 	for seed_n in HOLDERS.size(): K.hunt("blocked", seed_n, KIT.line(seed_n + 300, OPENING, 3) + [["starve", seed_n, 0]], func(line: Array) -> String: return play("blocked", seed_n, line))
@@ -110,7 +111,9 @@ func step(op: Array) -> String:
 	if kind == "way": return way_on()
 	if kind == "starve": return starve(a)
 	if api.phase == "enemy" and kind != "fell" and a % 3 > 0: kind = "step"   # or most of a line would be spent waiting there
-	var id := set_up(kind, a, b); var was := look(kind, id); var events := []; var answer = order(kind, id, a, b, events)
+	var id := set_up(kind, a, b); var said := reply(a, b) if kind == "answer" else ""
+	if kind == "undo" and not trail.is_empty() and a % 5 > 0: id = trail[-1][0]
+	var was := look(kind, id, said); var events := []; var answer = order(kind, id, a, b, said, events)
 	return laws(was, answer, events + api.take_events())
 
 func ready_ships() -> Array:   # yours that can take an order now
@@ -139,7 +142,7 @@ func set_up(kind: String, a: int, b: int) -> String:   # returns the ship that g
 			if R.ramInfo(u) != null: return u["id"]
 	return u["id"]
 
-func order(kind: String, id: String, a: int, b: int, events: Array) -> Variant:   # true or false, or null for a call that gives no answer
+func order(kind: String, id: String, a: int, b: int, said: String, events: Array) -> Variant:   # true or false, or null for a call that gives no answer
 	var u: Dictionary = api.unit(id)
 	match kind:
 		"move":
@@ -164,9 +167,9 @@ func order(kind: String, id: String, a: int, b: int, events: Array) -> Variant: 
 		"wing":
 			var flown: Array = K.wings().filter(func(x): return x["side"] == "player")
 			return api.wing_order(any_ship(a) if flown.is_empty() or a % 3 == 0 else KIT.pick(flown, a)["id"], any_ship(b))
-		"undo": return api.undo(trail[-1][0] if not trail.is_empty() and a % 5 > 0 else id)
+		"undo": return api.undo(id)
 		"command": return api.command_or_ask() != ""
-		"answer": return api.answer(reply(a, b))
+		"answer": return api.answer(said)
 		"role": return api.roles_open() if b % 2 == 0 else api.change_role(id)
 		"end":
 			if not alt: api.end_turn()
@@ -185,7 +188,7 @@ func order(kind: String, id: String, a: int, b: int, events: Array) -> Variant: 
 
 func reply(a: int, b: int) -> String:   # a real answer, one that was never offered, or one from an earlier prompt
 	var real := options(); var old := old_opts.keys().filter(func(x): return not x in real)
-	if b % 8 > 1 and not real.is_empty(): return KIT.pick(real, a)
+	if b % 8 > 3 and not real.is_empty(): return KIT.pick(real, a)
 	if b % 8 == 0 or old.is_empty():
 		K.count("made-up answers"); return "made_up"
 	K.count("stale answers"); return KIT.pick(old, a)
@@ -196,7 +199,7 @@ func options() -> Array: return api.ask().get("opts", []).map(func(o): return o[
 func way_on() -> String:
 	var from: int = B["round"]; var most: int = 2 * B["units"].size() + 6
 	if api.phase == "player" and not options().is_empty():
-		var was := look("answer", ""); var said := laws(was, api.answer(options()[-1]), api.take_events())
+		var last: String = options()[-1]; var was := look("answer", "", last); var said := laws(was, api.answer(last), api.take_events())
 		if said != "": return said
 	for n in most:
 		if api.phase == "over" or B["round"] > from: return ""
@@ -227,15 +230,18 @@ func starve(a: int) -> String:
 	return ""
 
 # ---------------- the laws ----------------
+func waiting() -> Array:   # yours that have not had their turn in this round, counted here and not by the API
+	return K.P.filter(func(x): return not R.jt(x.get("dead")) and not R.jt(x.get("activated")) and not R.jt(x.get("treeOff"))).map(func(x): return x["id"])
+
 func print_now() -> int:   # cheap on purpose, because it runs twice for each call
 	var rows := [B["round"], api.phase, B.get("over"), R.rng.rng_u32(), B.get("cmdUsed"), B.get("treeAsk")]
 	for u in B["units"]:
 		rows.append([u["id"], u["q"], u["r"], u["facing"], u["hp"], u.get("shp"), u["mp"], u.get("postMp"), u["turnsLeft"], u.get("activated"), u["dead"], u["braced"], u["abCd"], u["weapons"].map(func(w): return [w.get("fired"), w.get("cdLeft"), w.get("off")])])
 	return hash(rows)
 
-func look(kind: String, id: String) -> Dictionary:
-	var queue: Array = api._queue
-	return {"kind": kind, "id": id, "print": print_now(), "phase": api.phase, "round": B["round"], "ask": api.ask(), "ship": B["activeUnit"] if B.get("activeUnit") != null else api.unit(id), "used": R.jt(B.get("cmdUsed")),
+func look(kind: String, id: String, said := "") -> Dictionary:   # said is the answer that is about to be given
+	var queue: Array = api._queue; var free: bool = api.phase == "player" and not R.jt(B.get("busy"))
+	return {"kind": kind, "id": id, "said": said, "takes": kind == "answer" and free and said in options(), "undoes": kind == "undo" and free and R.canUndo(api.unit(id)), "waits": waiting(), "print": print_now(), "phase": api.phase, "round": B["round"], "ask": api.ask(), "ship": B["activeUnit"] if B.get("activeUnit") != null else api.unit(id), "used": R.jt(B.get("cmdUsed")),
 		"wreck": alt and queue.size() > 1 and R.jt(queue[0].get("dead")) and not R.jt(B.get("over")), "throat": B["tr"].get("firstThroatUsed"), "rng": R.rng.rng_u32()}
 
 func laws(was: Dictionary, answer: Variant, events: Array) -> String:
@@ -265,7 +271,7 @@ func turn_law(events: Array, was: Dictionary) -> String:   # T5 and T8, from wha
 	if ends > 0 and was["phase"] != "over": K.count("battles that ended")
 	return ""
 
-func phase_law(_events: Array, was: Dictionary) -> String:   # T1, T3, the rounds of T4, and T9
+func phase_law(events: Array, was: Dictionary) -> String:   # T1, T3, the rounds of T4, the waiting ships of T5, and T9
 	var u: Dictionary = {} if was["ship"] == null else was["ship"]; var kind: String = was["kind"]; var dead := R.jt(u.get("dead")) as bool
 	if api.halted != "" or not api.phase in ["player", "enemy", "over"]: return "T1: the phase is %s %s" % [api.phase, api.halted]
 	if was["phase"] == "over" and api.phase != "over": return "T1: %s left the end of the battle for the %s phase" % [kind, api.phase]
@@ -274,7 +280,10 @@ func phase_law(_events: Array, was: Dictionary) -> String:   # T1, T3, the round
 		K.count("ships that ended with nothing left", int(not dead))
 	if kind == "kill" and was["phase"] == "player" and dead: K.count("deaths of the acting ship")
 	if kind == "end" and not alt and was["phase"] == "player": K.count("Classic turns")
-	if alt and api.phase == "player" and api._pendingP().is_empty() and (B.get("activeUnit") == null or R.jt(B["activeUnit"].get("dead"))): return "T3: it is your phase, and no ship can take an order"
+	if alt and api.phase == "player" and waiting().is_empty(): return "T3: it is your phase, and no ship can take an order"
+	if alt and B["round"] > was["round"]:
+		for id in was["waits"]:
+			if id != u.get("id") and not events.any(func(e): return e["t"] == "death" and e["unit"] == id): return "T5: round %d ended, and %s was still waiting for its turn" % [was["round"], id]
 	if not K.living("player").is_empty(): empty = 0
 	elif api.phase != "over": empty += int(B["round"]) - int(was["round"])
 	if empty > EMPTY_ROUNDS: return "T4: %d rounds with no ship of yours on the board, and the battle goes on" % empty
@@ -299,6 +308,8 @@ func answer_law(_events: Array, was: Dictionary, answer: Variant) -> String:   #
 
 func undo_law(_events: Array, was: Dictionary, answer: Variant) -> String:   # T6
 	var kind: String = was["kind"]
+	if kind == "undo" and answer != was["undoes"]: return "T6: %s %s take back a move, and undo returned %s" % [was["id"], "could" if was["undoes"] else "could not", answer]
+	K.count("undos that were not allowed", int(kind == "undo" and not was["undoes"]))
 	if kind == "undo" and answer:
 		var last: Array = [] if trail.is_empty() else trail.pop_back(); K.count("moves taken back")
 		if last.is_empty(): return "T6: a move was taken back, and there was none"
@@ -316,7 +327,12 @@ func undo_law(_events: Array, was: Dictionary, answer: Variant) -> String:   # T
 
 func prompt_law(_events: Array, was: Dictionary, answer: Variant) -> String:   # T7
 	var ask: Dictionary = api.ask(); var ids := options()
-	if was["kind"] == "answer" and answer and ask == was["ask"]: return "T7: the prompt was answered, and it is still open"
+	if was["kind"] == "answer":
+		if answer != was["takes"]: return "T7: the answer %s to a prompt with %s returned %s" % [was["said"], was["ask"].get("opts", []).map(func(o): return o["id"]), answer]
+		if answer and ask == was["ask"]: return "T7: the prompt was answered, and it is still open"
+		var heard := meant(was["ask"]) if answer else was["said"] as String
+		if heard != was["said"] and heard != "nobody": return "T7: the answer was %s, and it counted as %s" % [was["said"], heard]
+		if not was["ask"].is_empty() and was["phase"] == "player": K.count("%s answers, %s" % [was["ask"]["kind"], "taken" if answer else "not offered"])
 	if ask.is_empty(): return ""
 	if ids.is_empty(): return "T7: a prompt with nothing to choose"
 	for id in ids:
@@ -325,12 +341,18 @@ func prompt_law(_events: Array, was: Dictionary, answer: Variant) -> String:   #
 	if ask != was["ask"]: K.count("prompts")
 	return ""
 
+func meant(asked: Dictionary) -> String:   # what the battle now holds as the answer to this prompt
+	if asked["kind"] == "may": return "yes" if B.get("treeMay", {}).get(asked["key"]) else "no"
+	var u: Dictionary = api.unit(asked["id"]); var offered: Array = asked["opts"].map(func(o): return o["id"])
+	if R.jt(u["dead"]): return "nobody"
+	return u["treeRole"] if u.get("treeRole") in offered else "keep"
+
 # ---------------- each law can fail ----------------
 func c_laws() -> String:
 	var plants := {
 		"T1 stopped": func(_u): api.halted = "a planted stop", "T1 early": func(_u): api.phase = "enemy", "T2": func(u): u["facing"] = (int(u["facing"]) + 1) % 6, "T3": func(_u): for x in K.P: x["activated"] = true,
 		"T5 twice": func(u): for n in 2: R.emit({"t": "activation", "unit": u["id"], "side": "player"}), "T5 wreck": func(u): R.emit({"t": "death", "unit": u["id"]}); R.emit({"t": "activation", "unit": u["id"], "side": "player"}),
-		"T7 empty": func(_u): B["treeAsk"] = {"kind": "may", "opts": []}, "T7 twice": func(_u): B["treeAsk"] = {"kind": "may", "opts": [{"id": "yes"}, {"id": "yes"}]}, "T8": func(_u): R.emit({"t": "end", "result": "win"}), "T9": func(u): u["activated"] = true}
+		"T5 left out": func(_u): B["round"] += 1, "T7 empty": func(_u): B["treeAsk"] = {"kind": "may", "opts": []}, "T7 twice": func(_u): B["treeAsk"] = {"kind": "may", "opts": [{"id": "yes"}, {"id": "yes"}]}, "T8": func(_u): R.emit({"t": "end", "result": "win"}), "T9": func(u): u["activated"] = true}
 	for name in plants:
 		start("battle", 1 if name == "T9" else 2); api.take_events(); var u: Dictionary = K.P[0]; var was := look("rotate", u["id"]); var answer = false if name == "T2" else null; var clean := laws(was, answer, [])
 		if clean != "": return "fixture: before %s is planted: %s" % [name, clean]
@@ -338,10 +360,16 @@ func c_laws() -> String:
 		if KIT.law_of(said) != name.get_slice(" ", 0): return "%s was planted, and the suite says \"%s\"" % [name, said]
 	start("battle", 2); api.phase = "enemy"; api._queue.clear(); var stuck := way_on()   # the enemy phase with nobody left in it
 	if KIT.law_of(stuck) != "T4": return "nobody is left to act, and the suite says \"%s\"" % stuck
-	start("battle", 2); var u: Dictionary = K.P[0]; var was := look("undo", u["id"]); trail = [[u["id"], was["print"] + 1]]; var undone := laws(was, true, [])
-	if KIT.law_of(undone) != "T6": return "an undo that put back something else says \"%s\"" % undone
+	for seed_n in 4:   # a turn can be taken back once, in both modes, with a person playing and without
+		start("battle", seed_n); var id: String = K.P[0]["id"]; var from := print_now(); var turned: bool = api.rotate(id, 1); api.take_events(); var was := look("undo", id)
+		var told := [laws(was, false, [])]; trail = [[id, from + 1]]; told.append(laws(was, true, []))
+		var back := [turned, api.undo(id), print_now() == from, not api.undo(id)]; api.take_events(); told.append(laws(look("undo", id), true, []))
+		if false in back or told.any(func(x): return KIT.law_of(x) != "T6") or not "not as it was" in told[1]: return "a turn was made and taken back in seed %d: %s, and three planted faults say %s" % [seed_n, back, told]
 	start("battle", 10); K.P[0]["activated"] = true; B["tr"]["firstThroatUsed"] = 0; R.killUnit(K.E[1], K.P[0]); R.aiUnit(K.E[1])   # a wreck, asked by the rules' own callers
 	if not R.treeHas("firstThroat") or not R.jt(K.P[0].get("pflag")) or not R.jt(K.E[1]["dead"]) or R.jt(B["tr"]["firstThroatUsed"]): return "a wreck used up The First Throat Opens, or the fixture has none"
+	for planted in [["made_up", true], [api.R.TB.TREE_ROLES[0]["id"], false]]:   # an answer that was never offered is taken, and one that was is refused
+		start("battle", 10); api.roles_open(); api.take_events(); var heard := laws(look("answer", "", planted[0]), planted[1], [])
+		if KIT.law_of(heard) != "T7": return "the answer %s returned %s, and the suite says \"%s\"" % [planted[0], planted[1], heard]
 	start("battle", 10); api.roles_open(); var asked: String = api.ask()["id"]; R.killUnit(api.unit(asked), K.E[0]); R.flush_deferred()   # its ship falls while a prompt is open
 	if not api.answer(options()[0]) or api.ask().get("id", asked) == asked: return "the ship of a prompt fell, and the next ship was not asked"
 	for seed_n in [4, 9]:   # one seed is one battle

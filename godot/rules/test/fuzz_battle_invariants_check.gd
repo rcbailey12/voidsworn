@@ -6,7 +6,7 @@
 #   N0  no errors       no script error, no failed assert, no rule that is not ported
 #   N1  real numbers    hull, shields, movement, evasion, damage, sections and guns are finite
 #   N2  no zombies      hull stays between 0 and full. A ship that is not dead has some, a dead one has none, unless it left the field
-#   N3  shields         never below 0 or over the most they may hold, and the four sides always follow the pool
+#   N3  shields         never below 0 or over the most they may hold, and each of the four sides holds its share of the pool
 #   N4  movement        never below 0. A pinned ship gains none and stays on its hex
 #   N5  caps            stripped armour and evasion stay in their limits. Only a new turn takes evasion away, and Evasive burn adds some
 #   N6  sections        between 0 and full, and broken exactly when empty
@@ -33,6 +33,7 @@ const ORDERS := [["move", 7], ["turn", 3], ["fire", 10], ["called", 3], ["brace"
 const ABLE := ["blink", "evasive", "focus", "frenzy", "ionpulse", "nova", "overburn", "phase", "reclaim", "regrow", "reload", "surge"]   # launch is the 13th, and no order can use it
 const MOVERS := ["blink", "evasive", "overburn", "phase"]   # abilities that move a ship or give it movement
 const STATUSES := ["fire", "acid", "engine", "shieldOff", "shredded", "regenLock", "pin"]
+const LONG := ["Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]   # these cover the hex ahead of them too (RULEBOOK 7.10b)
 const BOARD_ONLY := ["cover", "hurt", "drain", "status", "burn"]   # the step sets the board up by hand, so nothing is recorded for the hull it takes
 
 var K
@@ -244,20 +245,32 @@ func look() -> Dictionary:   # the kit's photo, and what the laws of this suite 
 	var more := {}
 	for u in K.B["units"]:
 		var on := STATUSES.filter(func(s): return has(u, s))
-		more[u["id"]] = {"hp": float(u["hp"]), "mp": float(R.z0(u.get("mp"))), "post": float(R.z0(u.get("postMp"))), "ev": float(R.z0(u.get("evBuff"))), "pin": "pin" in on, "at": [u["q"], u["r"]], "off": R.jt(u.get("treeOff")),
+		more[u["id"]] = {"hp": float(u["hp"]), "mp": float(R.z0(u.get("mp"))), "post": float(R.z0(u.get("postMp"))), "ev": float(R.z0(u.get("evBuff"))), "cd": u["abCd"], "pin": "pin" in on, "at": [u["q"], u["r"]], "off": R.jt(u.get("treeOff")),
 			"dead": R.jt(u.get("dead")), "on": on, "over_hull": layers(u), "held": [u["q"], u["r"], u["facing"], u["hp"], u.get("shp"), u["mp"], u["st"].duplicate()] if R.jt(u.get("treeOff")) else []}
 	return {"photo": K.photo(), "more": more, "hits": K.B.get("combat_events", []).size()}
 
 func has(u, status: String) -> bool:
-	if status == "pin": return R.pinned(u)
+	if status == "pin": return u.get("m3Pin") != null and u["m3Pin"] == K.B["round"]
 	return float(R.z0(u.get(status) if status in ["shredded", "regenLock"] else u["st"].get(status))) > 0.0
 
 func layers(u) -> float: return float(R.z0(u.get("overfeedHp"))) + float(R.z0(u.get("tempHp")))   # plate and grown hull, which a hit takes first
 
+# What each side holds, counted here from the tables. The kit asks the rules to fill the sides again, so it agrees with a wrong rule.
+func sides(u) -> String:
+	if R.jt(u.get("isSq")): return ""
+	var T = R.TB; var hull: Array = T.SHIELD_COV[u["cls"] if T.SHIELD_COV.has(u["cls"]) else "Dreadnought"]; var more: Array = T.SHIELD_COV_FAC.get(u["fac"], [0, 0, 0, 0])
+	for i in 4:
+		var share := clampf(float(hull[i]) + float(more[i]), float(T.SHIELD_COV_MIN), float(T.SHIELD_COV_MAX)); var due: float = R.JSM.jsround(float(R.z0(u.get("shp"))) * share)
+		if float(u["sh"][i]) != due: return "N3: %s %s %s: side %d holds %s, and its share of %s shields is %s" % [u["side"], u["tpl"], u["id"], i, u["sh"][i], u.get("shp"), due]
+	return ""
+
 func laws(was: Dictionary, kind: String, did: String) -> String:
+	var wrong := ""   # before the kit, which fills the sides again. Told after it, because an engine error comes first
+	for u in K.B["units"]:
+		if wrong == "": wrong = sides(u)
 	var said: String = K.broken_law(was["photo"])
 	if said.begins_with("N12:"): return "BOSS:" + said.trim_prefix("N12:")   # the kit's name for it. Here N12 is about damage
-	if said != "": return said
+	if said != "" or wrong != "": return said if said != "" else wrong
 	var B: Dictionary = K.B; var over := R.jt(B.get("over")) as bool; var hits := {}; var healed := {}; var seats := {}; var fallen := 0
 	for hit in B.get("combat_events", []).slice(was["hits"]):
 		var id: String = hit["target_ship_id"]; hits[id] = float(hits.get(id, 0.0)) + float(hit["hull_applied"])
@@ -278,8 +291,8 @@ func laws(was: Dictionary, kind: String, did: String) -> String:
 				if not is_finite(float(u["sec"][k]["max"])): return "N1: %s: the most its %s holds is %s" % [who, k, u["sec"][k]["max"]]
 		if float(u["hp"]) < 0.0 or (dead and u["hp"] != 0 and not R.jt(u.get("fled")) and not R.jt(u.get("exited"))): return "N2: %s: %s hull on a dead ship that did not leave the field" % [who, u["hp"]]
 		if not dead and not R.jt(u.get("treeOff")) and not R.jt(u.get("isSq")):
-			for h in R.footOf(u):
-				var hex: String = R.hkey(h.q, h.r)
+			for ahead in 2 if u["cls"] in LONG else 1:
+				var way: Array = R.DIRS[int(u["facing"])]; var hex: String = R.hkey(u["q"] + ahead * way[0], u["r"] + ahead * way[1])
 				if seats.has(hex): return "N8: %s stands on %s, and so does %s" % [who, hex, seats[hex]]
 				seats[hex] = who
 		if not over and not dead and u.get("risen") != null and u["risen"] == B["round"]:
@@ -320,10 +333,10 @@ func repairs(was: Dictionary, did: String) -> String:
 func evades(was: Dictionary, did: String) -> String:
 	if not did.ends_with("ability evasive"): return ""
 	for u in K.living():
-		var ev := float(R.z0(u.get("evBuff"))); var old: float = was["more"][u["id"]]["ev"]
-		if u["ab"] == "evasive" and u["abCd"] > 0 and ev > old: return ""
-		if u["ab"] == "evasive" and u["abCd"] > 0 and ev >= float(R.TB.FX_CAPS.ev): return ""
-	return "N5: %s gave no evasion to a ship that could still take some" % did
+		var old: Dictionary = was["more"][u["id"]]; var ev := float(R.z0(u.get("evBuff")))
+		if u["ab"] != "evasive" or old["cd"] > 0 or not u["abCd"] > 0: continue   # only the ship that used it now. Another one at its limit proves nothing
+		return "" if ev > old["ev"] or ev >= float(R.TB.FX_CAPS.ev) else "N5: %s gave %s no evasion, and it could still take some" % [did, u["id"]]
+	return "N5: %s, and no ship has it on cooldown" % did
 
 # ---------------- each law can fail ----------------
 func c_laws() -> String:
@@ -331,6 +344,7 @@ func c_laws() -> String:
 		"N1 hull": func(p, _e): p["hp"] = NAN, "N1 section": func(p, _e): p["sec"]["mid"]["max"] = INF, "N1 gun": func(_p, e): e["weapons"][0]["dmg"] = NAN,
 		"N2 over": func(p, _e): p["hp"] = p["maxHp"] + 1.0, "N2 zombie": func(p, _e): p["hp"] = 0.0, "N2 dead": func(p, _e): p["dead"] = true; p["hp"] = 5.0, "N2 rose": func(p, _e): R.emit_structured({"t": "death_save", "unit": p["id"], "hp": 0}),
 		"N3 below": func(_p, e): e["shp"] = -1.0, "N3 over": func(_p, e): e["shp"] = e["shMax"] + 1.0, "N3 sides": func(p, _e): p["sh"][1] += 1.0,
+		"N3 share": func(p, _e): p["cov"] = [1.0, 1.0, 1.0, 1.0]; R.syncShields(p),   # the rules agree with themselves, and the share is wrong
 		"N4 below": func(p, _e): p["mp"] = -1.0, "N4 pinned": func(_p, e): e["mp"] = 2.0, "N4 pinned after firing": func(_p, e): e["postMp"] = 1.0, "N4 pinned and moved": func(_p, e): K.settle(e, e["q"] + 2, e["r"], e["facing"]),
 		"N5 shred": func(p, _e): p["shredded"] = 0.2, "N5 cap": func(p, _e): p["evBuff"] = 51.0, "N5 fell": func(p, _e): p["evBuff"] = 5.0, "N6 over": func(p, _e): p["sec"]["mid"]["hp"] += 1.0, "N6 broken": func(p, _e): p["sec"]["eng"]["broken"] = true,
 		"N7 hull": func(_p, e): e["hp"] += 5.0, "N7 shields": func(_p, e): e["shp"] += 5.0; R.syncShields(e), "N8": func(p, e): K.put(p, e["q"], e["r"]),
@@ -351,7 +365,9 @@ func c_laws() -> String:
 	# The two laws about what one ability leaves behind.
 	for ab in ["regrow", "reclaim", "evasive"]:
 		for fault in [false, true]:
-			K.deal(crystal, true); var u: Dictionary = K.P[0]; u.merge({"ab": ab, "abCd": 0}, true); u["hp"] = ceilf(u["maxHp"] * 0.5); u.erase("treeRepairedRound"); var was := look()
+			K.deal(crystal, true); var u: Dictionary = K.P[0]; u.merge({"ab": ab, "abCd": 0}, true); u["hp"] = ceilf(u["maxHp"] * 0.5); u.erase("treeRepairedRound")
+			if ab == "evasive": K.P[1].merge({"ab": ab, "abCd": 2, "evBuff": float(R.TB.FX_CAPS.ev)}, true)   # one that used it before and is at its limit
+			var was := look()
 			var did: String = by(u, "ability " + ab, func() -> bool: return K.use(u, 0)).call()
 			if fault: u["treeRepairedRound"] = null; u["evBuff"] = 0.0
 			var said := laws(was, "able", did); var law := "N5" if ab == "evasive" else "N13"
