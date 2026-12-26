@@ -159,7 +159,8 @@ What each moment asks for (issue 4748):
 
 | Moment | Hit-stop, frames | Punch | Shake |
 |---|---|---|---|
-| Heavy macro, rail or gauss penetration (`HIT_FEEL["heavy"]`) | 1, crit 3 | 0.4% | 0.24, punch and shake only with the stop |
+| Heavy gun battery, null cannon or station shell penetration (`HIT_FEEL["heavy"]`) | 1, crit 3 | 0.4% | 0.24 on top of its own, punch and jolt only with the stop |
+| Ordinary gun battery penetration | 1, crit 3 | 0.4%, only with the stop | its own 0.08, no jolt |
 | Lance on the hull | none (Ryan's pick 1A) | none | 0.18 at weight 3 and up, else 0.10 |
 | Torpedo, rocket or star torpedo | 4, crit 6 | 1.2% | 0.40 |
 | Ram | 6 | 1.8% | 0.55, then 0.30 |

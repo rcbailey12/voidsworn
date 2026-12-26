@@ -5629,7 +5629,10 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				bio or Tg.faction == "glasswrights")
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
 	if heavy_pen and hull_present:
-		_hit_stop(fx, T, HIT_FEEL["heavy"][1 if crit else 0], HIT_FEEL["heavy"][2], p, HIT_FEEL["heavy"][3])
+		# An ordinary gun battery (force 6) shares the heavy one's weight class, so its force tells them apart: it keeps the
+		# stop, the punch and its own 0.08 shake, and a shell jolts the view only from the heavy battery's force (10) up.
+		var ordinary: bool = lk == "macro" and _struck_force(fx, hd) < WW.BAND_STARTS[1]
+		_hit_stop(fx, T, HIT_FEEL["heavy"][1 if crit else 0], HIT_FEEL["heavy"][2], p, 0.0 if ordinary else HIT_FEEL["heavy"][3])
 	part_us = fx.impact_part("impact:mark", part_us)
 	if not organic.is_empty():
 		if hull_damage or glance or bool(hd.get("killed", false)):

@@ -2,6 +2,7 @@ extends SceneTree
 # Issue 4748 (Burn 7, Q1 slice 1), headless, on box stand-ins: the view kicks on the hit, not after it, and big things kick more.
 #   punch     the zoom punch runs in real time, so it peaks inside its own hit-stop. One booked ahead still waits for its moment
 #   heavy     six heavy shells in 0.25 s give one stop and one 0.24 jolt
+#   guns      every battery, gauss and lance in the rules, fired for real: only the heavy battery and the null cannon jolt
 #   lance     a heavy lance shakes 0.18 and never stops the clock (Ryan's pick 1A)
 #   crit      a crit's own beat shakes 0.22 on every kind of hull
 #   shield    a break kicks by the hull's weight, and the field is heard closing unless the ship died first
@@ -16,7 +17,15 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const DT := 1.0 / 60.0
-const SECTIONS := 9
+const SECTIONS := 10
+# Every gun of these kinds in the rules tables: [kind, the shakes at its contact, whether it stops the clock]
+const GUNS := {
+	"autocannon": ["battery", [0.04], false], "scatter": ["battery", [0.04], false], "battery": ["battery", [0.08], true],
+	"hbattery": ["battery", [0.08, 0.24], true], "turret": ["battery", [0.06], false], "laser": ["battery", [0.06], false],
+	"turbo": ["battery", [0.06], false], "hturbo": ["battery", [0.06], false], "shard": ["battery", [0.06], false],
+	"gauss": ["gauss", [0.12, 0.24], true], "nlance": ["gauss", [0.18], false], "lance": ["lance", [0.18], false],
+	"ion": ["lance", [0.18], false], "pulsar": ["lance", [0.18], false], "doom": ["lance", [0.18], false],
+}
 
 var failures := 0
 var finished := 0
@@ -63,7 +72,7 @@ func _check(ok: bool, message: String) -> void:
 
 
 func _run() -> void:
-	for section: Callable in [_punch, _booked, _heavy, _lance, _crit, _shield, _closing, _section]:
+	for section: Callable in [_punch, _booked, _heavy, _guns, _lance, _crit, _shield, _closing, _section]:
 		section.call()
 	await _kills()
 	FX.clear_static()
@@ -96,9 +105,11 @@ func _close(fx: RecFX) -> void:
 	host.free()
 
 
-func _ship(fx: RecFX, faction: String, cls := "Cruiser", size := 0.9, shielded := false, flagship := false):
+func _ship(fx: RecFX, faction: String, cls := "Cruiser", size := 0.9, shielded := false, flagship := false,
+		id := "T", place := Vector3.ZERO):
 	var body := Node3D.new()
 	fx.get_parent().add_child(body)
+	body.position = place
 	var box := BoxMesh.new()
 	box.size = Vector3(16, 4, 5)
 	box.subdivide_width = 11
@@ -110,8 +121,8 @@ func _ship(fx: RecFX, faction: String, cls := "Cruiser", size := 0.9, shielded :
 	var hull := MeshInstance3D.new()
 	hull.mesh = mesh
 	body.add_child(hull)
-	fx.add_ship("T", body, {"faction": faction, "cls": cls, "size": size, "meshes": [hull], "shielded": shielded, "flagship": flagship})
-	return fx.ship("T")
+	fx.add_ship(id, body, {"faction": faction, "cls": cls, "size": size, "meshes": [hull], "shielded": shielded, "flagship": flagship})
+	return fx.ship(id)
 
 
 # The living hull recipe is opt-in (fx_layers.gd), and its hits take their own way through _impact_at. A row that wants it
@@ -122,10 +133,12 @@ func _living(on: bool) -> void:
 	LAYERS.reset()
 
 
-# One hit on the ship's plating (or its shield) at `at`, as a volley lands it.
+# One hit on the ship's plating (or its shield) at `at`, as a volley lands it. A volley notes its gun's force first: a shell
+# here is a heavy battery's (force 10, weight 2).
 func _hit(fx: RecFX, ship, look: String, w: int, at: float, crit := false, on_shield := false) -> void:
 	var hd := {"shield": 20 if on_shield else 0, "hull": 0 if on_shield else 20, "section": "mid", "crit": crit}
 	var contact: Dictionary = WEAP._target(fx, ship, ship.to_world(ship.hull.core), Vector3(-60, 0, 0), true, hd, 0, 1.0)
+	WEAP.note_force(fx, 10.0)
 	WEAP._impact(fx, look, w, ship, contact, at, Color.WHITE, Vector3.RIGHT, hd, 1.0, 0.0)
 
 
@@ -268,19 +281,19 @@ func _heavy() -> void:
 		var got := _once(func(fx: RecFX) -> float:
 			var ship = _ship(fx, row[1])
 			var at: float = fx.now + 0.05
-			for k in 6: _hit(fx, ship, row[0], 3, at + 0.05 * k)
-			_hit(fx, ship, row[0], 3, at + 0.36)
+			for k in 6: _hit(fx, ship, row[0], 2, at + 0.05 * k)
+			_hit(fx, ship, row[0], 2, at + 0.36)
 			return at, 0.55)
 		var jolts := _of(got.shakes, 0.24)
 		_check(jolts == [[0.0, 0.24], [0.36, 0.24]] and got.stops == [[0.0, 1], [0.36, 1]],
 			"six heavy %s shells in 0.25 s ask %s for one jolt and one stop, and one 0.36 s in asks again (%s, %s)" % [row[0], row[1], jolts, got.stops])
 	var one := _modes("a heavy shell", func(fx: RecFX) -> float:
 		var at: float = fx.now + 0.05
-		_hit(fx, _ship(fx, "sunward"), "macro", 3, at)
+		_hit(fx, _ship(fx, "sunward"), "macro", 2, at)
 		return at)
 	_check(one.punches == [[0.0, 0.004]] and one.stops == [[0.0, 1]], "a heavy shell keeps its 0.4 percent punch and its one frame (%s, %s)" % [one.punches, one.stops])
 	# what is no heavy penetration gets no jolt: a light gun, and a heavy shell the shield takes
-	for row: Array in [["auto", 1, false], ["macro", 3, true]]:
+	for row: Array in [["auto", 1, false], ["macro", 2, true]]:
 		var got := _once(func(fx: RecFX) -> float:
 			var at: float = fx.now + 0.05
 			_hit(fx, _ship(fx, "sunward", "Cruiser", 0.9, row[2]), row[0], row[1], at, false, row[2])
@@ -288,6 +301,61 @@ func _heavy() -> void:
 		_check(got.stops.is_empty() and got.punches.is_empty() and not got.shakes.any(func(s: Array) -> bool: return s[1] > 0.12),
 			"%s%s: no jolt and no stop (%s)" % [row[0], " on a shield" if row[2] else "", got.shakes])
 		_check(one.moved > got.moved, "and a heavy shell on plating moves the view more (%.5f against %.5f)" % [one.moved, got.moved])
+	finished += 1
+
+
+# Fires a real gun at the ship and watches its first hit land.
+func _fire(id: String, shots := 1, target := "sunward") -> Dictionary:
+	return _once(func(fx: RecFX) -> float:
+		_ship(fx, "meridian", "Cruiser", 0.9, false, false, "A", Vector3(60, 0, 0))
+		_ship(fx, target)
+		var landed := []
+		var hits := []
+		for i in shots:
+			landed.append(true)
+			hits.append({"shield": 0, "hull": 20, "section": "mid", "crit": false})
+		var from: float = fx.now
+		return from + float(fx.volley("A", GUNS[id][0], "T", {"weapon_id": id, "shots": landed, "hits": hits}).impacts.min()), 0.9 + 0.3 * shots)
+
+
+# What was asked for as the hit landed, without the gun's own kick at the muzzle.
+func _landed(rows: Array) -> Array:
+	return rows.filter(func(r: Array) -> bool: return absf(r[0]) < 0.02).map(func(r: Array) -> float: return snappedf(r[1], 0.001))
+
+
+func _guns() -> void:
+	var table: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))["tables"]["W"]
+	var real := table.keys().filter(func(id: String) -> bool: return table[id]["k"] in ["battery", "gauss", "lance"])
+	real.sort()
+	var known := GUNS.keys()
+	known.sort()
+	_check(real == known, "every battery, gauss and lance in the rules is judged here (%s)" % [real.filter(func(id: String) -> bool: return not id in known)])
+	var moved := {}
+	for id: String in GUNS:
+		var got := _fire(id)
+		moved[id] = got.moved
+		_check(_landed(got.shakes) == GUNS[id][1] and _landed(got.stops) == ([1.0] if GUNS[id][2] else []) and _landed(got.punches) == ([0.004] if GUNS[id][2] else []),
+			"one real %s hit shakes %s, %s (%s, %s, %s)" % [id, GUNS[id][1], "with one frame held and a 0.4 percent punch" if GUNS[id][2] else "with no stop",
+				_landed(got.shakes), _landed(got.stops), _landed(got.punches)])
+	_check(moved["hbattery"] > moved["battery"] * 4.0, "a heavy battery moves the view far more than an ordinary one (%.5f over %.5f)" % [moved["hbattery"], moved["battery"]])
+	# whole volleys: the ordinary battery stops the clock and never jolts, the heavy one jolts exactly when it stops
+	for row: Array in [["battery", 4, "sunward"], ["hbattery", 5, "sunward"], ["battery", 4, "living chorus"], ["hbattery", 5, "living chorus"]]:
+		_living(row[2] == "living chorus")
+		var got := _fire(row[0], row[1], row[2].trim_prefix("living "))
+		var jolts := _of(got.shakes, 0.24).map(func(r: Array) -> float: return r[0])
+		var stops: Array = got.stops.map(func(r: Array) -> float: return r[0])
+		_check(not stops.is_empty() and jolts == (stops if row[0] == "hbattery" else []),
+			"a real %d-shell %s volley on %s jolts %s (%s, stops %s)" % [row[1], row[0], row[2], "with each stop" if row[0] == "hbattery" else "never", jolts, stops])
+	_living(false)
+	# the same guns outside a volley, by the names the rules give a single hit. Counter-fire and stations strike like heavy guns
+	for row: Array in [["battery", "battery", false], ["hbattery", "battery", true], ["", "riposte", true], ["station", "battery", true]]:
+		var got := _once(func(fx: RecFX) -> float:
+			_ship(fx, "sunward")
+			fx.standalone_hit("T", {"weapon": row[0], "fx_look": row[1], "shield": 0.0, "hull": 20.0, "crit": false, "section": "mid",
+				"armorFraction": 0.0, "shieldFraction": -1.0, "faction": "meridian"}, Vector3(60, 0, 0), false)
+			return fx.now)
+		_check(_of(got.shakes, 0.24).size() == (1 if row[2] else 0) and _of(got.shakes, 0.08).size() == 1 and got.stops.size() == 1,
+			"a single %s hit stops once and %s (%s, %s)" % [row[0] if row[0] != "" else row[1], "jolts" if row[2] else "does not jolt", got.shakes, got.stops])
 	finished += 1
 
 
@@ -310,7 +378,7 @@ func _lance() -> void:
 
 func _crit() -> void:
 	# plating struck by a shell, plating struck by a living round, living hull: three different ways to the same beat
-	for row: Array in [["macro", 3, "sunward", [[0.0, 3]]], ["spine", 2, "sunward", [[0.12, 2]]], ["macro", 3, "living chorus", [[0.0, 3]]]]:
+	for row: Array in [["macro", 2, "sunward", [[0.0, 3]]], ["spine", 2, "sunward", [[0.12, 2]]], ["macro", 2, "living chorus", [[0.0, 3]]]]:
 		var living: bool = row[2] == "living chorus"
 		_living(living)
 		var act := func(fx: RecFX) -> float:
