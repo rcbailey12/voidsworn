@@ -9,6 +9,8 @@ signal run_over(summary: Dictionary)
 const API := preload("res://rules/battle_api.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const UI_G3 := "res://ui/campaign/campaign_ui.gd"
+const STORY := "res://story/story.gd"
+const READ_AHEAD := [STORY, UI_G3]   # issue 4614: what start() loads by path; main.gd has workers read these first
 const Teaching := preload("res://ui/campaign/campaign_tips.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")   # issue 3102
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: ui_boss when a boss or Hunter fight is entered
@@ -119,8 +121,8 @@ func start(m: Node, o: Dictionary) -> void:
 		C.persist_load()
 	# story hook (story stream, godot/story/README.md): admiral lines, flagship name, titles, career records. Attached before
 	# the first screen and before the UI binds, so it sees every change first; bot runs keep the career in memory only.
-	if ResourceLoader.exists("res://story/story.gd"):
-		story = load("res://story/story.gd").new()
+	if ResourceLoader.exists(STORY):
+		story = load(STORY).new()
 		story.name = "Story"
 		add_child(story)
 		story.attach(C, not bot)

@@ -147,6 +147,8 @@ func _ahead_quiet() -> bool:
 	for path in [BATTLE_SCENE, FX_SCRIPT, HOST_SCRIPT]:
 		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			return false
+	if not _campaign_reading.is_empty():
+		return false
 	if not _showcase_prefetches.is_empty() or (_fx_common_prefetched and FxAtlasStock.pending_count() > 0):
 		return false
 	if _title_up():
@@ -212,6 +214,7 @@ func _drop_ahead() -> void:
 
 func _process(_dt: float) -> void:
 	_reap_retired_prefetches()
+	_step_campaign_read()
 	_step_ahead()
 	if _fx_common_prefetched and not quitting and FxAtlasStock.pending_count() > 0:
 		FxAtlasStock.settle_ready(1000)
@@ -260,6 +263,8 @@ func quit_clean(code := 0, route := "menu") -> void:
 		loading.append("backdrop %s" % str(showcase.get("load_phase")))
 	elif is_instance_valid(_staging_showcase):
 		loading.append("backdrop staging")
+	if not _campaign_reading.is_empty():
+		loading.append("campaign scripts")
 	var svc := WORLD_BAKE._find_service(get_tree())
 	# a world bake still to run belongs to a load; the deferred write ("#save") runs once loads are over, so it is not
 	if svc != null:
@@ -307,6 +312,7 @@ func quit_clean(code := 0, route := "menu") -> void:
 		_fx_common_prefetched = false
 		FxAtlasStock.drain_pending()
 	_drop_ahead()
+	_drop_campaign_read()
 	_drain_retired_prefetches_blocking(2000)
 	# Issue 3107: a rules step a left battle handed off is joined before the engine exits (it may still be thinking)
 	if ResourceLoader.has_cached(BATTLE_SCRIPT):
@@ -361,6 +367,7 @@ func _exit_tree() -> void:
 		_fx_common_prefetched = false
 		FxAtlasStock.drain_pending()
 	_drop_ahead()
+	_drop_campaign_read()
 	_drain_retired_prefetches_blocking(2000)
 	_close_session()
 
@@ -599,6 +606,8 @@ func _finish_launch(prefetch := false) -> void:
 			_mount_playtest_notes()
 			if not is_instance_valid(title):
 				return
+			# Issue 4614: Continue is the likeliest click, and the battle needs most of these scripts too, so they go first.
+			_prefetch_campaign()
 			_prefetch_battle()
 		else:
 			_mount_playtest_notes.call_deferred()   # may still be inside _ready, when the root takes no new child
@@ -670,6 +679,81 @@ func _prefetch_battle() -> void:
 	# Issue 1542: prefetch common-bucket FX atlases in background behind the Title screen.
 	if FxAtlasStock.prefetch_common_fx() > 0 or FxAtlasStock.pending_count() > 0:
 		_fx_common_prefetched = true
+
+
+# Issue 4614: Continue, New run and Career read their scripts inside the click, 1.2 to 1.9 s with the window frozen. Workers
+# read them behind the title, and a click that beats them waits a frame at a time (_campaign_scripts_ready).
+const CAREER_READ_AHEAD := ["res://story/story.gd", "res://ui/career/career_screen.gd"]   # what the title's Career opens
+var campaign_ahead_headless := false   # a check drives this (the dummy renderer is not safe to load on a worker)
+var hold_campaign_read := false        # campaign_host_prefetch_burn6_check only: the reads count as still running
+var _campaign_reading: Array[String] = []
+var _campaign_kept := {}               # path -> the script, held so the next load() finds it cached
+
+
+# A bot run opens its campaign in one step, and the recorder looks for the campaign one second after its click.
+func _campaign_threaded() -> bool:
+	return not bot_mode and player_path == null and (campaign_ahead_headless or DisplayServer.get_name() != "headless")
+
+
+func _prefetch_campaign() -> void:
+	if quitting or _host_reading or _host_unavailable or not _campaign_threaded():
+		return
+	for path: String in CAREER_READ_AHEAD + load(HOST_SCRIPT).READ_AHEAD:
+		_read_campaign_script(path)
+
+
+func _read_campaign_script(path: String) -> void:
+	if _campaign_kept.has(path) or path in _campaign_reading or not ResourceLoader.exists(path):
+		return
+	if ResourceLoader.has_cached(path):
+		_campaign_kept[path] = load(path)
+	elif ResourceLoader.load_threaded_request(path) == OK:
+		_campaign_reading.append(path)
+
+
+# Takes a finished read off the loader, one a frame. A failed one goes too, so the next click asks for it again.
+func _step_campaign_read() -> void:
+	for path in _campaign_reading:
+		var status := ResourceLoader.THREAD_LOAD_IN_PROGRESS if hold_campaign_read else ResourceLoader.load_threaded_get_status(path)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			continue
+		_campaign_reading.erase(path)
+		var script := _collect_prefetch(path, status) as Script
+		if script != null and script.can_instantiate():
+			_campaign_kept[path] = script
+		return
+
+
+func _drop_campaign_read() -> void:
+	for path in _campaign_reading:
+		_retire_prefetch_path(path)
+	_campaign_reading.clear()
+	_campaign_kept.clear()
+
+
+# True once every script is held. It never waits when they already are, or where nothing is read on a worker. A pick that
+# is no longer wanted ends the wait too, so the caller asks _title_pick_live before it acts on either answer.
+const CAMPAIGN_WAIT_SAID_MS := 250   # a click still waiting after this says so
+func _campaign_scripts_ready(paths: Array, pick: int) -> bool:
+	if not _campaign_threaded():
+		return true
+	for path: String in paths:
+		_read_campaign_script(path)
+	var from := Time.get_ticks_msec()
+	var said := false
+	while paths.any(func(path: String) -> bool: return path in _campaign_reading):
+		var waited := Time.get_ticks_msec() - from
+		if waited >= prefetch_limit_ms:
+			return false   # a stalled worker is left alone, never joined
+		if waited >= CAMPAIGN_WAIT_SAID_MS and not said and is_instance_valid(title):
+			said = true
+			title.toast("Still loading")
+		await get_tree().process_frame
+		if not _title_pick_live(pick):
+			return false
+		if get_tree().paused:
+			from = Time.get_ticks_msec()   # the F9 note is open: nothing is collected and no screen changes under it
+	return paths.all(func(path: String) -> bool: return _campaign_kept.has(path) or not ResourceLoader.exists(path))
 
 
 # --check-export (run on the exported build): no test trees in the package, and the real parts of the game are in it
@@ -1199,6 +1283,12 @@ func _unhandled_input(e: InputEvent) -> void:
 
 # ---------------------------------------------------------------- screens
 
+# Issue 4614: the title's Career link loads its scripts inside the click, so it goes through Main's wait like the others.
+class MainTitle extends Title:
+	func _menu_link(t: String, cb: Callable, role := "link") -> Button:
+		return super(t, main.career_from_title if t == "Career" else cb, role)
+
+
 var _visited_title := false
 
 
@@ -1239,7 +1329,7 @@ func show_title(music_after_draw := false, from_game := false) -> void:
 			_title_music_after_draw()   # issue 1519: the music starts after the title's first frame, not inside it
 		else:
 			music.play_title()
-	title = Title.new()
+	title = MainTitle.new()
 	title.main = self
 	title.returning = _visited_title or from_game or retire_pending()
 	_visited_title = true
@@ -1738,6 +1828,7 @@ func _host_still_reading() -> bool:
 
 func _clear() -> void:
 	_title_wait += 1   # a title still waiting on the host read is not shown over the new screen
+	_quick_request += 1   # issue 4614: nor does a pick still waiting on the old title open its screen
 	close_pause_menu()
 	_cancel_showcase_staging()
 	if title != null and is_instance_valid(title):
@@ -1762,6 +1853,16 @@ func new_run(opts := {}) -> void:
 	if host == null or not host.can_instantiate():
 		title.toast("The campaign could not load.")
 		return
+	if is_instance_valid(campaign):
+		return   # issue 4614: a second press in the frame that opened it
+	var pick := _title_pick()
+	var ready := await _campaign_scripts_ready(host.READ_AHEAD, pick)
+	if not _title_pick_live(pick):
+		return
+	if not ready:
+		if is_instance_valid(title):
+			title.toast("The campaign could not load.")
+		return
 	campaign = host.new()
 	_clear()
 	add_child(campaign)
@@ -1776,6 +1877,18 @@ func new_run(opts := {}) -> void:
 		opts = opts.duplicate()
 		opts["player_path_seed"] = int(args["player-path-seed"])
 	campaign.start(self, opts)
+
+
+# Issue 4614: the title's Career, which opens over the title.
+func career_from_title() -> void:
+	var pick := _title_pick()
+	var ready := await _campaign_scripts_ready(CAREER_READ_AHEAD, pick)
+	if not _title_pick_live(pick) or not is_instance_valid(title):
+		return
+	if not ready:
+		title.toast("Career could not load.")
+		return
+	load(CAREER_READ_AHEAD[0]).open_standalone(title)
 
 
 static func campaign_has_save() -> bool:
@@ -1929,7 +2042,29 @@ func _battle_load_failed() -> void:
 		title.toast(BATTLE_LOAD_NOTICE)
 
 
-func _cancel_quick(_child: Node) -> void:
+# The title waits for one pick at a time. A newer pick ends the one still waiting, and so does anything opened over the
+# title (Career enters the title itself, Settings and Credits enter its root control) and leaving the title (_clear).
+func _title_pick() -> int:
+	_quick_request += 1
+	_watch_title()
+	return _quick_request
+
+
+func _watch_title() -> void:
+	if is_instance_valid(title):
+		for parent in [title, title.root]:
+			if not parent.child_entered_tree.is_connected(_cancel_quick):
+				parent.child_entered_tree.connect(_cancel_quick)
+
+
+func _title_pick_live(pick: int) -> bool:
+	return not quitting and pick == _quick_request and battle == null
+
+
+func _cancel_quick(child: Node) -> void:
+	if is_instance_valid(title) and child == title.root:
+		_watch_title.call_deferred()   # issue 4614: a resize rebuilds the menu, which is no pick; watch it once it is full
+		return
 	_quick_request += 1
 
 
@@ -1937,17 +2072,11 @@ func _cancel_quick(_child: Node) -> void:
 # a click while it is still read never holds the window; the title must still be the screen when it ends
 func quick_battle_from_title() -> void:
 	LoadClock.click("quick")
-	var t0 := title
-	if not is_instance_valid(t0):
+	if not is_instance_valid(title):
 		return
-	# Career enters the title itself. Settings and Credits enter its root control.
-	_quick_request += 1
-	var request := _quick_request
-	for parent in [t0, t0.root]:
-		if not parent.child_entered_tree.is_connected(_cancel_quick):
-			parent.child_entered_tree.connect(_cancel_quick)
+	var pick := _title_pick()
 	var ready := await battle_parts_ready()
-	if request != _quick_request or title != t0 or not is_instance_valid(title) or battle != null or quitting:
+	if not _title_pick_live(pick):
 		return
 	if not ready:
 		_battle_load_failed()
