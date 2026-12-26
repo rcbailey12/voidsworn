@@ -3040,7 +3040,7 @@ func _think_batch(collect: Callable, detachable := false) -> Variant:
 
 func _cmd(f: Callable) -> bool:
 	# a player command: the rules act at once, the picture follows
-	if not _api_join() or busy or ended or api.phase != "player":
+	if _orders_paused() or not _api_join() or busy or ended or api.phase != "player":
 		return false
 	_click_q = {}
 	var ok = f.call()
@@ -7289,10 +7289,13 @@ func _can_act() -> bool:
 
 
 func _ready_for_input() -> bool:
-	# F9 pauses the tree independently of the battle HUD. Deferred worker callbacks still run.
-	if is_inside_tree() and get_tree().paused:
-		return false
 	return not _rules_halt_shown and not busy and not thinking and not warming and not _threat_busy and not ended and api != null and api.phase == "player"
+
+
+# Pause settings and a finished threat worker still redraw the deck and reachable hexes.
+# Hold orders at dispatch so the board is ready on the first frame after Resume.
+func _orders_paused() -> bool:
+	return is_inside_tree() and get_tree().paused
 
 
 func _usable(u: Dictionary) -> bool:
@@ -8502,6 +8505,8 @@ func _battle_modal_open() -> bool:
 func _replay_threat_inputs(g: int) -> void:
 	# A replayed order can start playback or open a prompt. Check again before removing the next intent.
 	while not _threat_inputs.is_empty() and not _stale(g) and not quitting and _ready_for_input() and not _battle_modal_open():
+		if _orders_paused():
+			return   # F9 leaves deferred calls running. _process retries once the tree resumes.
 		if _cinematic_mode and not _threat_inputs.any(_is_auto_end):
 			# Issue 4407: every order and click waits for the deck to come back (_set_cinematic), however it was given. A
 			# ship with nothing left to do still ends by itself, as it does when the worker is idle.
@@ -9146,7 +9151,7 @@ func _on_key(k: int) -> void:
 
 
 func _on_key_event(e: InputEventKey) -> void:
-	if _rules_halt_shown or e == null:
+	if _orders_paused() or _rules_halt_shown or e == null:
 		return
 	if hud != null and is_instance_valid(hud) and is_instance_valid(hud.get("key_bindings_drawer")):
 		return
@@ -9940,7 +9945,7 @@ func _sync_ship_hover(uid: String, point: Vector2, over_card := false, refresh :
 
 
 func _on_click() -> void:
-	if _rules_halt_shown: return
+	if _orders_paused() or _rules_halt_shown: return
 	if _cinematic_mode:
 		_cinematic_note()
 		return
@@ -10529,7 +10534,7 @@ func _auto_end_finish(id: String, order_round: int) -> void:
 	var finish := _auto_end_finish.bind(id, order_round)
 	if _queue_threat_input(finish, false):
 		return
-	if _battle_modal_open():
+	if _orders_paused() or _battle_modal_open():
 		_threat_inputs.append(finish)
 		return
 	ending = false
@@ -11124,6 +11129,10 @@ func _on_hud_action(name: String, arg) -> void:
 
 
 func _on_action(name: String, arg) -> void:
+	# The pause menu still owns settings and exits, including Save and Quit.
+	if _orders_paused() and (name in HUD_ORDERS or name in ["end", "undo", "next", "confirm", "cancel",
+			"pick", "close_target", "rotl", "rotr", "ask", "retreat", "retreat_confirm"]):
+		return
 	if _rules_halt_shown and name not in ["halt_exit", "report"]:
 		return
 	if _deployment_api != null:
@@ -11471,6 +11480,12 @@ func _sync_ask() -> void:
 
 
 func _open_roles() -> void:
+	# A deferred first redraw can reach this one-shot prompt under F9.
+	var g := _gen
+	while _orders_paused():
+		await get_tree().process_frame
+		if _stale(g) or quitting:
+			return
 	_cmd(func(): return api.roles_open())
 
 

@@ -1,6 +1,7 @@
 extends SceneTree
-# Issue 4681: exercise the battle's input dispatch, camera rig, music feed and watchdog without loading ship art.
+# Issue 4681: exercise the battle's input dispatch, camera rig, music feed and watchdog.
 const Battle := preload("res://scenes/battle/battle.gd")
+const BattleScene := preload("res://scenes/battle/battle.tscn")
 const RulesApi := preload("res://rules/battle_api.gd")
 const Guard := preload("res://tools/ci/check_guard.gd")
 const HOME := Vector3(-50, 0, 25)
@@ -87,6 +88,7 @@ func _run() -> void:
 	_check_music(b)
 	_check_sleep(b)
 	b.free()
+	await _check_pause_settings()
 	if failures == 0:
 		print("PASS: DD14 held cut input, friendly arrival, flagship urgency, sleep and F9 replay")
 	quit(0 if failures == 0 else 1)
@@ -113,6 +115,41 @@ func _check_pause(b: Stage) -> void:
 	b._replay_threat_inputs(b._gen)
 	_check(b.orders == 2 and b._threat_inputs.is_empty(), "the second press survives a mid-replay pause")
 	b.orders = 0
+
+
+func _check_pause_settings() -> void:
+	root.size = Vector2i(1920, 1080)
+	var b := BattleScene.instantiate() as Battle
+	b.external = true
+	b.args.merge({"scenario": "s1", "seed": 1001, "quality": "low", "noworld": true, "no-tips": true})
+	root.add_child(b)
+	b.start_default()
+	while not b._ready_for_input() or b.opening:
+		await process_frame
+	b.select("x04")
+	var key: String = b.board.key(6, 11)
+	var reach := b.reach_map.duplicate()
+	var orders: Array = b.hud.ledger.ship.orders
+	_check(reach.has(key) and orders.any(func(o): return o.act == "brace" and o.on), "fixture has a move and Brace")
+	var version: int = b.api.version
+	paused = true
+	b._pause_setting_changed("speed")
+	await process_frame
+	_check(b.reach_map == reach and b.board.style_over.has(key) and b.hud.ledger.ship.orders == orders,
+		"changing speed while paused preserves the blue hexes and ready orders")
+	b.hover = Vector2i(6, 11)
+	b._on_key(KEY_E)
+	b._on_click()
+	b._on_hud_action("brace", null)
+	_check(b.api.version == version and b.plan == null and b.hover_pick.is_empty() and b._threat_inputs.is_empty(),
+		"live orders cannot plan, queue or act behind Pause")
+	paused = false
+	_check(b.reach_map == reach and b.hud.ledger.ship.orders == orders, "Resume needs no extra refresh")
+	b.hover = Vector2i(6, 11)
+	b._on_click()
+	_check(b.plan_k == key, "the first click after Resume plans the move")
+	b.queue_free()
+	await process_frame
 
 
 func _cut(b: Stage) -> void:

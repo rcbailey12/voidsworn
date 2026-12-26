@@ -1,6 +1,8 @@
 extends SceneTree
 
 const Battle := preload("res://scenes/battle/battle.gd")
+const BattleScene := preload("res://scenes/battle/battle.tscn")
+const Notes := preload("res://ui/playtest_notes.gd")
 const API := preload("res://rules/battle_api.gd")
 const Hud := preload("res://ui/battle/hud.gd")
 const Sfx := preload("res://audio/sfx.gd")
@@ -147,7 +149,7 @@ static func _wait_at(gate: Semaphore) -> void:
 	gate.wait()
 
 
-func _hold_threat_worker(b: TestBattle) -> Semaphore:
+func _hold_threat_worker(b: Battle) -> Semaphore:
 	var gate := Semaphore.new()
 	b._threat_tid = WorkerThreadPool.add_task(_wait_at.bind(gate))
 	b._threat_busy = true
@@ -156,7 +158,7 @@ func _hold_threat_worker(b: TestBattle) -> Semaphore:
 	return gate
 
 
-func _release_threat_worker(b: TestBattle, gate: Semaphore) -> void:
+func _release_threat_worker(b: Battle, gate: Semaphore) -> void:
 	gate.post()
 	b._threat_reap()
 	await process_frame
@@ -214,6 +216,7 @@ func _run() -> void:
 	await _check_playback()
 	await _check_handoff()
 	await _check_paused_worker()
+	await _check_note_over_worker()
 	for route in ["G", "HUD"]:
 		for back in [false, true]:
 			await _check_end_after_pick(route, back)
@@ -372,13 +375,79 @@ func _check_paused_worker() -> void:
 	b._on_hud_action("brace", null)
 	paused = true
 	await _release_threat_worker(b, gate)
-	_check(not b._threat_busy and not b._ready_for_input() and b.commands == 0 and b._threat_inputs.size() == 1,
+	_check(not b._threat_busy and b._ready_for_input() and b.commands == 0 and b._threat_inputs.size() == 1,
 		"F9 lets the worker finish but keeps Brace waiting")
 	paused = false
 	b._replay_threat_inputs(b._gen)
 	b._replay_threat_inputs(b._gen)
 	_check(b.commands == 1 and b.sent_by == b.sel and b._threat_inputs.is_empty(), "Brace plays exactly once after F9 closes")
 	_free_battle(b)
+
+
+# The real worker publish defers both replay and a full redraw. F9 pauses the battle's
+# frame loop but neither deferred call, so check the drawn hexes before closing the note.
+func _check_note_over_worker() -> void:
+	root.size = Vector2i(1920, 1080)
+	var b := BattleScene.instantiate() as Battle
+	b.external = true
+	b.args.merge({"scenario": "s1", "seed": 1001, "quality": "low", "noworld": true, "no-tips": true})
+	root.add_child(b)
+	b.start_default()
+	while not b._ready_for_input() or b.opening:
+		await process_frame
+	# Let the first selection's deferred role prompt run before settling the opening map.
+	b.select("x04")
+	await process_frame
+	b._threat_request()
+	b._api_join()
+	var notes := Notes.new()
+	root.add_child(notes)
+	for route in ["no input", "turn and click", "roster"]:
+		var ship := "x05" if route == "roster" else "x04"
+		b.select(ship)
+		var reach := b.reach_map.duplicate()
+		var to := TURN_HEX
+		if route == "roster":
+			for st in reach.values():
+				if b._unit_at(st.q, st.r).is_empty():
+					to = Vector2i(st.q, st.r)
+					break
+			b.select("x04")
+		var key: String = b.board.key(to.x, to.y)
+		if not reach.has(key) or b._threat_busy:
+			_check(false, route + ": fixture needs an idle ship with a reachable hex")
+			break
+		var facing := -1
+		if route == "turn and click":
+			var alts: Array = b.reach_alt[key]
+			facing = alts[(b._alt_index(key) + 1) % alts.size()].f
+		var gate := _hold_threat_worker(b)
+		if route == "roster":
+			b._on_hud_action("pick", ship)
+			_check(b.sel == ship and b.reach_map.is_empty(), "roster pick awaits its own reach")
+		elif route == "turn and click":
+			b.hover = to
+			b._on_key(KEY_E)
+			b._on_click()
+		notes.open_note()
+		await _release_threat_worker(b, gate)
+		_check(paused and notes.is_modal_open() and not b._threat_busy and b.plan == null and b.hover_pick.is_empty()
+			and b._threat_inputs.size() == (2 if route == "turn and click" else 0),
+			"%s: F9 holds every press (busy %s, waiting %d)" % [route, b._threat_busy, b._threat_inputs.size()])
+		_check(b.reach_map == reach and reach.keys().all(func(k): return b.board.style_over.has(k))
+			and b.hud.ledger.ship.orders.any(func(o): return o.act == "brace" and o.on), route + ": F9 preserves blue hexes and Brace")
+		notes.cancel_note()
+		await process_frame
+		await process_frame
+		if route != "turn and click":
+			b.hover = to
+			b._on_click()
+		_check(not paused and b.sel == ship and b.reach_map == reach and b._threat_inputs.is_empty()
+			and b.plan_k == key and b.plan != null and (facing < 0 or b.plan.f == facing),
+			route + ": resume accepts the move with the chosen facing")
+	notes.free()
+	b.queue_free()
+	await process_frame
 
 
 func _check_end_after_pick(route: String, back: bool) -> void:
@@ -1025,6 +1094,9 @@ func _check_cinematic_auto_end_later() -> void:
 	b.VU[b.sel]["active"] = true
 	b._auto_end(b.sel)
 	await create_timer(0.9).timeout
+	# Both timers can expire in the same slow frame. The next process_frame fires
+	# before the battle's _process, so allow one full replay tick.
+	await process_frame
 	await process_frame
 	_check(b._cinematic_mode and b.commands == 1 and not b.ending and b._threat_inputs.size() == 1, "and the ship still ends by itself when that comes due later (%d commands, %d waiting)" % [b.commands, b._threat_inputs.size()])
 	_free_battle(b)
