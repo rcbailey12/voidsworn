@@ -78,6 +78,24 @@ What that means for every sound:
   - A new bite clip needs an ear or a spectrum check for steel. Trimming the front is not always enough: a plate's ring can
     last the whole clip and stand out more once the blow is gone. The recipes for today's clips are in
     `godot/audio/SFX_CREDITS.md`.
+- Impact voices (issue 4747): one clip can speak for many ships, so the pitch it is asked for (the `rate` in `sfx.gd` `play`)
+  tells them apart. No new clips.
+  - **Metal fleets** (`METAL_RATE`): Sunward 0.94, Hullbreakers 0.99, Meridian 1.06 on the hull contact and the ricochet, also
+    when a solid torpedo borrows `hit_heavy` or falls back on `hit`. Glass, stone and flesh have clips of their own and stay at
+    1.0, and so does the Acid Thorn's own bite.
+  - **Shield strain** (`strain_rate`): 0.95 with a full pool, 1.10 with an empty one, 1.0 when the pool is not known. It steps
+    once per hit. It never slides, so it is not a rising whoosh (RULEBOOK 8.1).
+  - **Shield break** (`BREAK_RATE`): small 1.06, cruiser 0.95, capital 0.87. **Ram** (`sfx.ram`, `RAM_RATE`): small 1.06, cruiser
+    0.96, capital 0.86, at gain 0.8 for a scrape up to 1.0 when it costs half the hull. The class band is `hull_table.gd`
+    `fx_band`, where a destroyer counts as small.
+  - Strain, break and ram need the battle to pass the pool share, the class band and the hull cost. A caller that passes none
+    gets the plain 1.0, and one that plays `evt_ram_impact` itself gets no band. As of issue 4747 `battle.gd` passes none yet.
+  - Every start also varies by its take and up to 7 percent at random, so a check compares the `rate` asked for, never the final
+    pitch. Check: godot/audio/test/impact_voice_b7_check.gd.
+- Mix dips (issues 4153 and 4747): a cue with a row in `sfx.gd` `CUE_DUCKS` makes room for itself, as [music dB, guns dB, hold
+  seconds], scaled by its gain. A shield break dips the music 4 dB for 0.35 s and a full ram 6 dB for 0.5 s. Both leave the
+  guns at 0 dB, so a break never hides fire: only the two warnings lean on the guns. Dips do not add up, the deepest one
+  running wins, and a cue on a muted bus dips nothing. dd14_audio_lock_check.gd tests every row by itself.
 - One long layer in a short sound (issue 4399): give that layer a `"span"` in seconds. It fades out over its last 0.08 s and
   the other layers keep their full length. `sfx.gd` and `weapon_loudness.js` both honour it. The Prism lance uses it to end
   its crystal chord with the 0.45 s beam. Use a cue's `duration` only to cut every layer together. After changing either

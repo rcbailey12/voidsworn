@@ -49,9 +49,10 @@ const LIGHT_DAMAGE_GAIN := 0.5
 # Issue 4153: cues that clear room for themselves, as [music dB, battle effects dB, hold seconds], scaled by the cue's gain.
 # Every way a ship can die starts one of the first five, so every death dips the score, deeper for a heavier one, at the
 # moment its own sound starts. Only the two warnings also lean on the battle effects: a small death never hides gunfire.
+# Issue 4747: a shield break and a ram make room too (RULEBOOK 8.2), beside the small and the medium blast.
 const CUE_DUCKS := {
 	"pop": [-3.0, 0.0, 0.2], "hulk_vent": [-4.0, 0.0, 0.5], "boom_s": [-4.5, 0.0, 0.35], "boom_m": [-6.0, 0.0, 0.5],
-	"boom_l": [-8.0, 0.0, 0.9],
+	"boom_l": [-8.0, 0.0, 0.9], "shield_break": [-4.0, 0.0, 0.35], "evt_ram_impact": [-6.0, 0.0, 0.5],
 	"evt_hull_alarm": [-8.0, -4.0, 1.0], "evt_boss_arrival": [-10.0, -4.0, 1.8], "ui_boss": [-10.0, 0.0, 2.6],
 }
 
@@ -1617,6 +1618,12 @@ const HIT_BY_WEAPON := {
 	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion", "torp": "hit_heavy",
 }
 const HIT_BY_TARGET := {"chorus": "hit_wet", "glasswrights": "hit_glass", "eclipse": "hit_obsidian"}
+# Issue 4747: the pitch a sound is asked for (play's "rate"). The three metal fleets share their contact clips, so each rings at
+# its own pitch, split as their wreck cue in cues.json. Glass, stone and flesh have clips of their own and stay at 1.0.
+const METAL_RATE := {"sunward": 0.94, "hullbreakers": 0.99, "meridian": 1.06}
+# A shield break and a ram sit lower the bigger the ship, by the battle's class band (hull_table.gd fx_band).
+const BREAK_RATE := {"small": 1.06, "cruiser": 0.95, "capital": 0.87}
+const RAM_RATE := {"small": 1.06, "cruiser": 0.96, "capital": 0.86}
 # Issue 4399 (RULEBOOK 8.3): on stone, glass and flesh the gun is still heard, tucked under the material. Shells, tracers,
 # flak and craft guns have no bite (the material cues already sound like a heavy shell), and neither do the Chorus guns.
 const BITE_BY_WEAPON := {
@@ -1658,13 +1665,14 @@ func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter
 	var glance: Dictionary = cues.get("hit_glance", {})
 	var route: Dictionary = glance.get("variants", {}).get(FactionIds.stem(target_fac), glance)
 	var layers: Array = route.get("layers", [])
+	var rate := float(METAL_RATE.get(canon_target, 1.0))
 	if not layers.is_empty() and clips.has(layers[0].get("s", "")):
-		play("hit_glance", {"pos": pos, "gain": 0.5, "variant": target_fac, "weight": force, "body_fac": target_fac,
+		play("hit_glance", {"pos": pos, "gain": 0.5, "rate": rate, "variant": target_fac, "weight": force, "body_fac": target_fac,
 			"impact_volley": _impact_volley("hit_glance", pos)})
 	else:
 		var name := impact_cue(fam, target_fac, Weight.Severity.GRAZE, shooter)
 		var variant := weapon_variant(name, shooter, wid) if name == "hit_acid" else ""
-		play(name, {"pos": pos, "gain": 0.5, "variant": variant, "weight": force, "body_fac": target_fac,
+		play(name, {"pos": pos, "gain": 0.5, "rate": rate, "variant": variant, "weight": force, "body_fac": target_fac,
 			"impact_volley": _impact_volley(name, pos)})
 	if not HIT_BY_TARGET.has(canon_target):
 		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.30, "weight": force}))
@@ -1675,7 +1683,9 @@ func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter
 		}))
 
 
-func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: Callable, shooter := "", wid := "", shield_only := false) -> void:
+# left: the share of the target's shield pool still up after this hit (shield_only), below 0 when unknown.
+func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: Callable, shooter := "", wid := "", shield_only := false,
+		left := -1.0) -> void:
 	var canon_target := FactionIds.canon(target_fac)
 	var name := "shield" if shield_only else impact_cue(fam, target_fac, tier, shooter)
 	var force := Weight.hit(Weight.fire(wid), tier)
@@ -1685,9 +1695,10 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 	var is_kill := tier == Weight.Severity.KILL
 	_last_play_admitted = true   # play() clears it; a check that replaces play() still sees the bite
 	if shield_only:
-		shield(pos, false, target_fac, force)
+		shield(pos, false, target_fac, force, left)
 	elif name != "hit_acid" or bite.is_empty():
-		var contact := {"pos": pos, "weight": force, "body_fac": target_fac, "impact_volley": _impact_volley(name, pos), "impact_kill": is_kill}
+		var contact := {"pos": pos, "rate": METAL_RATE.get(canon_target, 1.0), "weight": force, "body_fac": target_fac,
+			"impact_volley": _impact_volley(name, pos), "impact_kill": is_kill}
 		# Issue 4641 (B18A): a solid torpedo hit borrows the critical's heavier recording, trimmed to a solid hit's level
 		# (take_gain_db). It never takes a voice from a real critical: with none free it keeps the plain contact it had before,
 		# at the same low rank, so with the whole mix full (max_voices) that one gives way too.
@@ -1721,12 +1732,25 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 
 # Issue 1752 + Wave 4A (#4260, #3549): fac is the shielded ship's faction (Glasswrights prismatic barrier
 # carries its crystalline shimmer follow-up inside shield_break:ithar so shield breaks never emit a hull hit cue).
-func shield(pos = null, big := false, fac := "", force := 0.0) -> void:
+# Issue 4747: a hit takes the pool's strain (left, as in impact), a break (big) the ship's class band ("" keeps the plain pitch).
+func shield(pos = null, big := false, fac := "", force := 0.0, left := -1.0, band := "") -> void:
 	var canon_fac := FactionIds.canon(fac)
 	var cue_name := "shield_break" if big else "shield"
-	play(cue_name, {"pos": pos, "variant": fac, "weight": force, "impact_volley": _impact_volley(cue_name, pos)})
+	play(cue_name, {"pos": pos, "rate": BREAK_RATE.get(band, 1.0) if big else strain_rate(left), "variant": fac, "weight": force,
+		"impact_volley": _impact_volley(cue_name, pos)})
 	if big and not HIT_BY_TARGET.has(canon_fac):
 		play("patter_shield", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.35, "weight": force})
+
+
+# The field's note climbs a little with each hit as the pool empties, in steps, never a slide and never louder.
+static func strain_rate(left: float) -> float:
+	return 1.0 if left < 0.0 else lerpf(1.10, 0.95, clampf(left, 0.0, 1.0))
+
+
+# Issue 4747: one ram clip for every ship, so the class band sets its pitch and the share of the hull it cost sets its level:
+# 0.8 for a scrape, full from half the hull up.
+func ram(pos, band := "small", share := 0.0) -> void:
+	play("evt_ram_impact", {"pos": pos, "gain": lerpf(0.8, 1.0, clampf(share * 2.0, 0.0, 1.0)), "rate": RAM_RATE.get(band, 1.0)})
 
 
 # Issue 2366: a pool below one point is down. Only the transition back online sounds, not every refill.
