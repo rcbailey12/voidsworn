@@ -18,6 +18,7 @@ const MapIntel := preload("res://ui/campaign/map_intel.gd")
 const Tips := preload("res://ui/campaign/campaign_tips.gd")
 const View := preload("res://campaign/campaign_view.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
@@ -368,6 +369,19 @@ func _abandon() -> void:
 		if keys.size() == 1:
 			check(C.modal_d == null and C.SAVED_RUN != null and float(C.META["renown"]) == renown, tag + " keeps the run")
 		else:
+			var go := _button(ui.modal_box, "abandonRun")
+			check(go != null and go.has_focus() and C.SAVED_RUN != null and C.META["renown"] == renown, tag + ": a tap keeps the run")
+			var hold := T3.hold_of(go)
+			hold.manual = true
+			for down in [true, false]:
+				var key := InputEventKey.new()
+				key.keycode = keys.back()
+				key.physical_keycode = key.keycode
+				key.pressed = down
+				Input.parse_input_event(key)
+				Input.flush_buffered_events()
+				if down:
+					for i in 50: hold.advance(0.02)
 			check(C.SAVED_RUN == null and C.page["kind"] == "end", tag + " abandons it")
 			check(float(C.META["renown"]) > renown and float(C.z0(C.META["mastery"].get("vex"))) > mastery, tag + ": the Renown and mastery it earned are kept, as the box says")
 
@@ -377,7 +391,7 @@ func _check_abandon(tag: String) -> void:
 	C.SAVED_RUN = C.clone(C.RUN)
 	C.RUN = null
 	await _desk()
-	for words: String in ["ABANDON THE CURRENT RUN?", "This ends the run. You keep the Renown and mastery it earned."]:
+	for words: String in ["ABANDON THE CURRENT RUN?", "This ends the run. You keep the Renown and mastery it earned.", "Hold Abandon Run to confirm."]:
 		var found := _reading(ui.modal_box, words)
 		_fits(found[0] if found.size() == 1 else null, "%s: \"%s\"" % [tag, words])
 	var go := _button(ui.modal_box, "abandonRun")

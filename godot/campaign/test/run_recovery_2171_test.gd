@@ -2,6 +2,7 @@ extends SceneTree
 # Issue 2171: exercise Continue and the save on disk, including both copies after abandoning.
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 var failures := 0
 
 
@@ -35,7 +36,8 @@ func _press_button(host: Node, action: String) -> bool:
 	for node in host.find_children("*", "Button", true, false):
 		var button := node as Button
 		if button.is_visible_in_tree() and not button.disabled and button.get_meta("press_act", "") == action:
-			button.pressed.emit()
+			if action == "abandonRun": T3.hold_of(button).filled.emit()
+			else: button.pressed.emit()
 			return true
 	return false
 

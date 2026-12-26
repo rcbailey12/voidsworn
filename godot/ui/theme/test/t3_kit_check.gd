@@ -30,7 +30,10 @@ extends SceneTree
 #  14. A fold: only ever taller on the way open and shorter on the way shut, never past its full height, and the row under
 #      it is clicked where it is drawn on every frame. The block's own flag flips in the click's frame.
 #  15. A refusal: a click shakes and marks a blocked button, twenty quick ones leave it exactly home, and one with no room
-#      or under Reduce Motion is only marked. Sections 12 to 15 log no engine error.
+#      or under Reduce Motion is only marked.
+#  16. A hold (issue 4766) must be continuous and fires once, even when its handler steps it again.
+#  17. Three hundred seeded walks compare each hold with the length of an unbroken press.
+#  18. Offers keep their layout and only safe presses get through the deal. Sections 12 to 18 log no engine error.
 # Run: godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -40,7 +43,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 
 var fails := 0
-var finished := 0   # sections 12 to 15 that ran to their end
+var finished := 0   # sections 12 to 18 that ran to their end
 var stage: Control
 
 
@@ -105,9 +108,12 @@ func _run() -> void:
 	await _check_fold()
 	await _check_refuse()
 	Engine.time_scale = 1.0
+	await _check_hold()
+	_check_hold_walks()
+	await _check_deal()
 	OS.remove_logger(errors)
-	check(errors.read().is_empty(), "12 to 15: the engine logged no error (%s)" % [errors.read().slice(0, 3)])
-	check(finished == 4, "sections 12 to 15 all ran to their end (%d of 4)" % finished)
+	check(errors.read().is_empty(), "12 to 18: the engine logged no error (%s)" % [errors.read().slice(0, 3)])
+	check(finished == 7, "sections 12 to 18 all ran to their end (%d of 7)" % finished)
 	print("t3_kit_check: %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
 
@@ -2400,4 +2406,287 @@ func _check_refuse() -> void:
 	sc.free()
 	await process_frame
 	Kit.force_reduce_motion = null
+	finished += 1
+
+
+# ---------------------------------------------------------------- 16: one uninterrupted press
+const ModalFocus := preload("res://ui/theme/modal_focus.gd")
+
+
+func _hold_button(parent: Node = stage) -> Button:
+	var b := Kit.button(Button.new())
+	b.position = Vector2(240, 260)
+	b.size = Vector2(180, 60)
+	parent.add_child(b)
+	b.set_meta("fires", 0)
+	var h := Kit.hold(b)
+	h.manual = true
+	h.filled.connect(func(): b.set_meta("fires", int(b.get_meta("fires", -1)) + 1))
+	b.grab_focus()
+	return b
+
+
+func _key_event(code: Key, down := true, echo := false) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = code
+	e.physical_keycode = code
+	e.pressed = down
+	e.echo = echo
+	return e
+
+
+func _mouse_event(at: Vector2, button := MOUSE_BUTTON_LEFT, down := true) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = button
+	e.position = at
+	e.global_position = at
+	e.pressed = down
+	return e
+
+
+func _press_hold(b: Button, by: String, down: bool) -> void:
+	if by == "mouse": Input.parse_input_event(_mouse_event(b.get_global_rect().get_center(), MOUSE_BUTTON_LEFT, down))
+	else: Input.parse_input_event(_key_event(KEY_ENTER, down))
+	Input.flush_buffered_events()
+
+
+func _move_held(at: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = at
+	motion.global_position = at
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	Input.parse_input_event(motion)
+	Input.flush_buffered_events()
+
+
+func _steps(h: Kit.Hold, count: int) -> void:
+	for i in count: h.advance(0.02)
+
+
+func _check_hold() -> void:
+	Kit.force_reduce_motion = false
+	var other := Button.new()
+	other.position = Vector2(20, 20)
+	stage.add_child(other)
+	for way in ["taps", "leave", "tab", "window", "app", "pause", "cover", "move", "queue", "disable", "hide", "both"]:
+		var host := Control.new()
+		stage.add_child(host)
+		var b := _hold_button(host)
+		var h := Kit.hold_of(b)
+		var by := "mouse" if way in ["leave", "both", "taps"] else "key"
+		for tap in (10 if way == "taps" else 1):
+			_press_hold(b, by, true)
+			_steps(h, 8)
+			check(is_equal_approx(h.fill, 0.16), "16: %s starts empty and fills" % way)
+			if way == "taps": _press_hold(b, by, false)
+		match way:
+			"leave":
+				_move_held(Vector2(30, 30))
+				_move_held(b.get_global_rect().get_center())
+			"tab":
+				root.push_input(_key_event(KEY_TAB))
+				root.push_input(_key_event(KEY_TAB, false))
+				check(other.has_focus(), "16: Tab leaves the held button")
+			"window": h.notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+			"app": h.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+			"pause": h.notification(Node.NOTIFICATION_PAUSED)
+			"cover":
+				ModalFocus.attach(other)
+				h.advance(0.02)
+				other.get_node("modal_focus").free()
+			"move":
+				stage.remove_child(host)
+				await process_frame
+				stage.add_child(host)
+				b.grab_focus()
+			"queue": host.queue_free()
+			"disable": b.disabled = true
+			"hide": host.hide()
+			"both":
+				_press_hold(b, "key", true)
+				_press_hold(b, "mouse", false)
+		_steps(h, 60)
+		check(b.get_meta("fires", -1) == 0 and h.fill == 0.0 and not h.is_processing(), "16: %s cancels completely" % way)
+		_press_hold(b, "key" if way == "both" else by, false)
+		host.free()
+	other.free()
+	var btn := _hold_button()
+	var hold := Kit.hold_of(btn)
+	check(Kit.hold(btn) == hold and btn.get_children().is_empty(), "16: one internal hold even if wired twice")
+	_press_hold(btn, "key", true)
+	hold.advance(0.4)
+	check(is_equal_approx(hold.fill, 0.05), "16: a 400 ms hitch fills only 50 ms")
+	_steps(hold, 42)
+	_press_hold(btn, "key", false)
+	_steps(hold, 4)
+	check(is_equal_approx(hold.fill, 0.49), "16: release drains at one bar per 0.2 s")
+	_steps(hold, 6)
+	check(hold.fill == 0.0 and btn.get_meta("fires", -1) == 0, "16: drain ends empty")
+	Kit.force_reduce_motion = true
+	_press_hold(btn, "key", true)
+	_steps(hold, 49)
+	check(hold.fill > 0.97 and btn.get_meta("fires", -1) == 0, "16: Reduce Motion keeps the full second")
+	_press_hold(btn, "key", false)
+	check(hold.fill == 0.0, "16: Reduce Motion resets on release")
+	hold.filled.connect(func():
+		if btn.get_meta("fires", -1) == 1:
+			for i in 30: hold.advance(0.05))
+	_press_hold(btn, "mouse", true)
+	_steps(hold, 150)
+	check(btn.get_meta("fires", -1) == 1 and hold.fill == 0.0 and not hold.is_processing(), "16: re-entrant advance and another two seconds fire once")
+	_press_hold(btn, "mouse", false)
+	_press_hold(btn, "key", true)
+	_steps(hold, 20)
+	btn.free()
+	Input.parse_input_event(_key_event(KEY_ENTER, false))
+	Input.flush_buffered_events()
+	await process_frame
+	Kit.force_reduce_motion = null
+	finished += 1
+
+
+# ---------------------------------------------------------------- 17: an oracle based on the press lengths alone
+func _break_hold(b: Button, by: String, way: String) -> void:
+	match way:
+		"leave": _move_held(Vector2(10, 10))
+		"focus": b.release_focus()
+		"disable": b.disabled = true
+		"hide": b.hide()
+		"window": Kit.hold_of(b).notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+	Kit.hold_of(b).advance(0.0)
+	_press_hold(b, by, false)
+
+
+func _mend_hold(b: Button) -> void:
+	b.disabled = false
+	b.show()
+	b.grab_focus()
+
+
+func _check_hold_walks() -> void:
+	Kit.force_reduce_motion = false
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4676
+	var bad := 0
+	var reached := {}
+	for walk in 300:
+		var b := _hold_button()   # a kit button at a fixed place, T3.hold wired, manual, fires counted in a meta
+		var h := Kit.hold_of(b)
+		var want := 0
+		var line := PackedStringArray()
+		for press in rng.randi_range(1, 6):
+			var by := "key" if rng.randf() < 0.5 else "mouse"
+			var long := rng.randf() < 0.4
+			var length := rng.randf_range(1.06, 1.6) * Kit.HOLD_TIME if long else rng.randf_range(0.0, 0.94) * Kit.HOLD_TIME
+			var end: String = ["release", "leave", "focus", "disable", "hide", "window"][rng.randi_range(0, 5)]
+			want += int(long)
+			line.append("%s %.2f %s" % [by, length, end])
+			_press_hold(b, by, true)
+			var left := length
+			while left > 0.0:
+				var dt := minf(left, rng.randf_range(0.004, 0.05))
+				h.advance(dt)
+				left -= dt
+			_break_hold(b, by, end)     # does the breaking act, then lets go of the button or key
+			h.advance(rng.randf_range(0.0, 0.05))
+			_mend_hold(b)               # enabled, visible and focused again, the pointer back over it
+			reached[by + (" full " if long else " short ") + end] = true
+		if int(b.get_meta("fires", -1)) != want:
+			bad += 1
+			print("walk %d: wanted %d, fired %d: %s" % [walk, want, b.get_meta("fires", -1), " | ".join(line)])
+		b.free()
+	check(bad == 0, "17: 300 random walks fire once for each unbroken full hold and never else (%d wrong)" % bad)
+	check(reached.size() == 24, "17: the walks met every press, length and break (%d of 24)" % reached.size())
+	Kit.force_reduce_motion = null
+	finished += 1
+
+
+# ---------------------------------------------------------------- 18: a deal skips before a dangerous press reaches the GUI
+class DealEar extends Node:
+	var heard := false
+
+	func _input(_event: InputEvent) -> void:
+		heard = true
+
+
+func _landed(cards: Array) -> bool:
+	return cards.all(func(c: Button) -> bool: return c.modulate.a == 1.0 and c.offset_transform_position == Vector2.ZERO)
+
+
+func _check_deal() -> void:
+	var host := Node.new()
+	stage.add_child(host)
+	var ear := DealEar.new()
+	host.add_child(ear)
+	var cards: Array[Button] = []
+	for i in 12:
+		var b := Button.new()
+		b.size = Vector2(90, 60)
+		b.position = Vector2(100 + i * 110, 200)
+		stage.add_child(b)
+		cards.append(b)
+	var first := cards[0].get_global_rect().get_center()
+	var next := cards[1].get_global_rect().get_center()
+	var footer := Button.new()
+	footer.position = Vector2(300, 320)
+	footer.size = Vector2(200, 60)
+	stage.add_child(footer)
+	var clicks := [0]
+	for b in [cards[0], cards[1], footer]:
+		b.pressed.connect(func(): clicks[0] += 1)
+	var three := cards.slice(0, 3)
+	check(Kit.deal(host, [cards[0]]) == null and Kit.deal(host, three, 1.0, true) == null and _landed(cards), "18: a lone card or Reduce Motion shows everything now")
+	for group: Array in [three, cards]:
+		var rects := group.map(func(c: Button) -> Rect2: return c.get_global_rect())
+		var d := Kit.deal(host, group)
+		d.manual = true
+		for step in mini(group.size(), 8):
+			if step > 0:
+				d.advance(0.049)
+				check(group[step].modulate.a == 0.0, "18: card %d waits its turn" % (step + 1))
+				d.advance(0.001)
+			var right := true
+			for i in group.size():
+				right = right and group[i].visible and group[i].get_global_rect() == rects[i] and group[i].modulate.a == float(mini(i, 7) <= step)
+			check(right, "18: %d cards at %.2f s have the right alpha and fixed rects" % [group.size(), step * 0.05])
+		check(await _until(func(): return _landed(group)), "18: all %d cards settle" % group.size())
+	var events := [
+		[_mouse_event(first), true, true], [_mouse_event(next), true, false],
+		[_mouse_event(footer.get_global_rect().get_center()), true, false], [_mouse_event(Vector2(20, 20)), true, false],
+		[_mouse_event(first, MOUSE_BUTTON_RIGHT), true, false], [_mouse_event(first, MOUSE_BUTTON_MIDDLE), true, false],
+		[_mouse_event(first, MOUSE_BUTTON_WHEEL_UP), false, true], [InputEventMouseMotion.new(), false, true],
+		[_mouse_event(first, MOUSE_BUTTON_LEFT, false), false, true], [_key_event(KEY_ENTER, false), false, true],
+		[_key_event(KEY_ENTER, true, true), false, true]]
+	for code: Key in [KEY_0, KEY_9, KEY_KP_0, KEY_KP_9, KEY_TAB, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_ESCAPE]:
+		events.append([_key_event(code), true, true])
+	for code: Key in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_R, KEY_H, KEY_A]:
+		events.append([_key_event(code), true, false])
+	for code: Key in [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_CAPSLOCK, KEY_F1, KEY_F35]:
+		events.append([_key_event(code), false, true])
+	for row: Array in events:
+		var e: InputEvent = row[0]
+		var d := Kit.deal(host, three)
+		d.manual = true
+		ear.heard = false
+		clicks[0] = 0
+		root.push_input(e, true)
+		var heard := ear.heard
+		if e.is_pressed():
+			var up := e.duplicate() as InputEvent
+			up.set("pressed", false)
+			root.push_input(up, true)
+		check(heard == row[2] and (_landed(three) if row[1] else three[1].modulate.a == 0.0) and clicks[0] == int(row == events[0]),
+			"18: %s lands=%s through=%s" % [e.as_text(), row[1], row[2]])
+		if not row[1]: d.finish()
+	for what in [Node.NOTIFICATION_APPLICATION_FOCUS_OUT, Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT, Node.NOTIFICATION_PAUSED, Node.NOTIFICATION_EXIT_TREE]:
+		var d := Kit.deal(host, three)
+		d.manual = true
+		d.advance(0.4)
+		check(cards[1].modulate.a == 1.0 and cards[2].modulate.a == 0.0, "18: a hitch advances one card")
+		if what == Node.NOTIFICATION_EXIT_TREE: host.free()
+		else: d.notification(what)
+		check(_landed(three), "18: interruption %d leaves no invisible card" % what)
+	for b in cards: b.free()
+	footer.free()
+	await process_frame
 	finished += 1

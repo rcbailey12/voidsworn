@@ -61,6 +61,8 @@ const TooltipGroup := preload("res://ui/theme/t3/t3_tooltip_group.gd")
 const StageFocus := preload("res://ui/theme/t3/t3_stage_focus.gd")
 const TabSlide := preload("res://ui/theme/t3/t3_tab_slide.gd")
 const Fold := preload("res://ui/theme/t3/t3_fold.gd")
+const Hold := preload("res://ui/theme/t3/t3_hold.gd")
+const Deal := preload("res://ui/theme/t3/t3_deal.gd")
 
 const ART_DIR := "res://ui/theme/t3/"
 const ART_SCALE := 3.0   # the baked PNGs are 3x the design size
@@ -109,6 +111,12 @@ const SHAKE_PX := 3.0            # design px a refused control moves each way (3
 const SHAKE_TIME := 0.15         # the whole shake
 const SHAKE_PATH := [-1.0, 0.6, -0.3, 0.0]   # parts of SHAKE_PX, always ending at home
 const REFUSE_HOLD := 0.25        # the still mark on a refused control stays this long
+# Issue 4766: an order that cannot be undone, and an offer's cards.
+const HOLD_TIME := 1.0           # hold this long to confirm (Reduce Motion keeps it: it is a safety, not a flourish)
+const HOLD_DRAIN := 0.2          # a full bar let go early empties in this long
+const HOLD_WASH := 0.20          # the fill over the button's face: its words stay over 4.5:1
+const DEAL_GAP := 0.05           # each card of an offer lands this long after the one before it
+const DEAL_MAX := 8              # cards after this many land with the last of them
 
 # ---------------------------------------------------------------- the corner, border and bevel grammar (check 3)
 const CHAMFER_SLOPE := 0.57735   # tan(30 deg): every cut rises this per unit of run, a pointy-top board hex's side
@@ -1072,6 +1080,29 @@ static func set_fold(box: Control, on: bool, rm = null) -> void:
 		box.visible = on
 	else:
 		clip.turn(on, 0.0 if reduce_motion_for(clip, rm) else (FOLD_TIME if on else LEAVE_TIME))
+
+
+# ---------------------------------------------------------------- Hold to confirm, and dealing an offer (issue 4766)
+# hold(b).filled is the only signal that means yes. The button's own `pressed` still fires on a tap and must do nothing.
+static func hold(b: BaseButton, k := 1.0, rm = null) -> Hold:
+	var h := hold_of(b)
+	if h == null:
+		h = Hold.new()
+		h.setup(b, k, rm)
+	return h
+
+
+static func hold_of(b: Node) -> Hold:
+	return b.get_node_or_null("T3Hold") as Hold if b != null else null
+
+
+static func deal(host: Node, cards: Array, k := 1.0, rm = null) -> Deal:
+	if cards.size() < 2 or reduce_motion_for(host, rm):
+		return null
+	var d := Deal.new()
+	d.setup(cards, k, rm)
+	host.add_child(d)
+	return d
 
 
 # ---------------------------------------------------------------- Refuse: a blocked press (issue 4721)

@@ -1788,7 +1788,9 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	var cash := _price({"cost": C.sellValue(selected), "currency": C.hullKey()})
 	b = _campaign_button(("Reabsorb\n+" if is_ch else "Decommission\n+") + cash, "sellShip", uid)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var apart := _with_reason(action_col, b, ("Keep at least one bio-ship." if is_ch else "Keep at least one ship.") if b.disabled else "")
+	b.tooltip_text = ui.sale_words(selected, C.sellValue(selected), C.hullWord())
+	var how := "Hold to reabsorb." if is_ch else "Hold to decommission."
+	var apart := _with_reason(action_col, b, ("Keep at least one bio-ship." if is_ch else "Keep at least one ship.") if b.disabled else how)
 	apart.name = "ApartRow"
 
 
@@ -2362,12 +2364,14 @@ func _campaign_button(text: String, action: String, arg = "", expected_item := "
 	var b := Button.new()
 	b.text = text if action in PLAIN_ORDERS else T3.title_case(text)
 	# Validate first so the kit plays the result of this press, even on a stale offer (issue 3703).
-	b.pressed.connect(_activate.bind(b, _generation, action, arg, expected_item))
+	if action != "sellShip":
+		b.pressed.connect(_activate.bind(b, _generation, action, arg, expected_item))
 	# Decommission, the one order that cannot be undone, keeps the kit's command button and carries its warning in pale
 	# rust words (SYTheme.DESTRUCTIVE_TEXT, 4.5:1 or better on the gunmetal face).
 	sy_theme.style_command_button(b, k, role, 17.0)
 	if action == "sellShip":
-		Kit.wire_sound(b, ui.cue_role(action, "quiet"))
+		b.add_theme_color_override("font_hover_color", b.get_theme_color("font_pressed_color"))   # washed rust reads only 3.43:1
+		T3.hold(b, k).filled.connect(_sell_held.bind(b, _generation, arg))
 	Kit.set_text_role(b, "Shipyard list", "action", k, "hint")
 	var found: Array = ui._find(C.page["acts"], action, arg)
 	b.disabled = found.is_empty() or found[2] == 0
@@ -2409,9 +2413,16 @@ func _matches_slot(action: String, arg, expected_item: String) -> bool:
 
 # Issue 4158: a fit goes on the ship picked in the strip or nowhere. An order still bound to another ship does nothing.
 func _targets_selected(action: String, arg) -> bool:
+	if action == "sellConfirm": return C.RUN.fleet.size() > 1 and selected.get("uid") == arg
 	if action not in ["equip", "buyFitMod"]:
 		return true
 	return not selected.is_empty() and str(arg).get_slice(":", 1) == str(selected["uid"])
+
+
+func _sell_held(b: Button, generation: int, uid: String) -> void:
+	var before: int = state["generation"]
+	_activate(b, generation, "sellConfirm", uid, "")
+	Kit.play(Kit.press_cue("purchase" if state["generation"] != before else "back"))
 
 
 # issue 3703: a press counts only on the live page generation and the same item in its slot, so a rapid double
@@ -2420,7 +2431,7 @@ func _activate(button: Button, generation: int, action: String, arg, expected_it
 	var valid: bool = not button.disabled and button.is_inside_tree() and generation == state["generation"] \
 		and C.page.get("kind") == "shipyard" and C.modal_d == null and is_same(C.page, _page) \
 		and _matches_slot(action, arg, expected_item) and _targets_selected(action, arg)
-	Kit.wire_sound(button, ui.cue_role(action, "quiet") if valid else "back")
+	if action != "sellConfirm": Kit.wire_sound(button, ui.cue_role(action, "quiet") if valid else "back")
 	if not valid:
 		return
 	# Consume the whole build before dispatch. Campaign changes immediately, UI redraws next frame.
