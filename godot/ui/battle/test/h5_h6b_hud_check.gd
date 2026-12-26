@@ -417,7 +417,7 @@ func _run() -> void:
 		and H5.shield_bar_track_box().texture != null and H5.shield_bar_fill_box().texture != null,
 		"Authored SVG textures load for angular corner brackets and Glacier shield bar")
 
-	# Verify header figures are explicitly labelled, and PROW/MID/ENG (issue 4269: on their buttons) sit inside their chips.
+	# The shield and the hull say their figure once, behind their icon, and PROW/MID/ENG sit inside their labels on the ship (4630).
 	var labels_seen := {}
 	var section_overhang := false
 	var doll_hull_r: Rect2 = h.target_card.paper_doll_hull_rect
@@ -430,18 +430,19 @@ func _run() -> void:
 				section_overhang = true
 	# The live defense figures are on the hull meter.
 	var hull_tip := str(h.target_card._meter_tip("hull", 40, 80))
-	check(labels_seen.has("hull") and labels_seen.has("shield") and not labels_seen.has("ARM") and not labels_seen.has("EVD")
+	var figures: Array = h.target_card.pills.filter(func(p): return p.kind in ["sh", "hull"]).map(func(p): return p.icon)
+	check(figures == ["shield", "hull"] and not labels_seen.has("ARM") and not labels_seen.has("EVD")
 		and hull_tip == "40 of 80 hull left, with armor 20% -> 11% and evasion 4.",
-		"Pinned card labels its hull and shield pills; armor and evasion live in the hull tip (%s)" % hull_tip)
+		"Pinned card leads its shield and hull figures with their icons; armor and evasion live in the hull tip (%s)" % hull_tip)
 	check(not labels_seen.has("ENG BROKEN") and h.target_card.section_rects.prow.end.x <= h.target_card.section_rects.mid.position.x,
 		"Pinned cutaway shows damage once without ENG BROKEN repeat and keeps PROW on the left")
 	check(doll_hull_r.has_area() and h.target_card._well_rect.encloses(doll_hull_r) and chips.size() == 3 and not section_overhang,
-		"PROW/MID/ENG labels sit strictly inside their buttons and the hull outline inside its frame (no overhang)")
+		"PROW/MID/ENG words sit strictly inside their labels and the hull outline inside its frame (no overhang)")
 
-	# Click PROW, MID, and broken ENG on the pinned target's silhouette (RULEBOOK 9.5), then on their buttons.
+	# Click PROW, MID, and broken ENG on the pinned target's silhouette (RULEBOOK 9.5), then on their labels.
 	for rects: Dictionary in [h.target_card.section_rects, chips]:
 		actions_seen.clear()
-		var where := "button" if rects == chips else "paper-doll"
+		var where := "label" if rects == chips else "paper-doll"
 		for sec in ["prow", "mid", "eng"]:
 			var sr: Rect2 = rects.get(sec, Rect2())
 			check(sr.has_area(), "Target %s exposes clickable rect for %s" % [where, sec.to_upper()])

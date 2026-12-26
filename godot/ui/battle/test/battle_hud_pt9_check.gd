@@ -3,8 +3,9 @@ extends SceneTree
 ##   1. YOUR FLEET folds to one row of ship pips from its header button and opens again exactly as it was. Every pip picks
 ##      its ship and names it on hover; a skill's ally picker always shows the whole rail.
 ##   2. A gun's status words are Barlow and its figures Azeret Mono.
-##   3. The target card draws SH and HULL as bars with the volley's part marked, a condition strip on each section button and
-##      an icon before the volley and the return fire; no word on it is in the number face; it covers no panel at any size.
+##   3. The target card draws the shield as an arc over the ship and the hull as a bar under it, both with the volley's part
+##      marked, tints each section by its condition (issue 4630) and leads the volley and the return fire with an icon. No
+##      word on it is in the number face, and it covers no panel at any size.
 ##   4. The board's RELAY name is set in Big Shoulders Display.
 ## Run: godot --headless --path godot --script res://ui/battle/test/battle_hud_pt9_check.gd
 
@@ -13,6 +14,7 @@ const HUD := preload("res://ui/battle/hud.gd")
 const Board := preload("res://render/board.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
+const H5 := preload("res://ui/theme/h5_theme.gd")
 
 const WINDOWS := [[Vector2i(1920, 1080), 1.0], [Vector2i(1920, 1080), 1.15], [Vector2i(1920, 1080), 1.3], [Vector2i(2560, 1440), 1.0],
 	[Vector2i(2560, 1440), 1.3], [Vector2i(1280, 720), 1.0], [Vector2i(1280, 720), 1.3], [Vector2i(1280, 1024), 1.3],
@@ -23,7 +25,7 @@ class StubRules extends RefCounted:
 	func view() -> Dictionary:
 		return v
 
-var forms := {}   # the card forms seen: "wide" or "stacked", with the regen tag in the name's row or on its own
+var forms := {}   # the card forms seen: "wide" or "stacked", with the regen tag in the name's row or on its own (a wide card has the room)
 var fails := 0
 var passed := 0
 
@@ -67,7 +69,7 @@ func _run() -> void:
 		h.queue_free()
 		await _frames()
 	UiScale.set_player(1.0)
-	check(forms.size() == 4, "the pins were checked on the wide and the stacked card, with and without the tag's own row (%s)" % [forms.keys()])
+	check(["wide", "stacked", "stacked, tag row"].all(func(f: String) -> bool: return forms.has(f)), "the pin was checked on the wide and the stacked card, with and without the tag's own row (%s)" % [forms.keys()])
 	_check_relay()
 	print("battle_hud_pt9_check: %d passed, %d failed" % [passed, fails])
 	quit(1 if fails > 0 else 0)
@@ -231,14 +233,13 @@ func _check_pins(h: HUD, tag: String) -> void:
 	forms[("wide" if tc.wide else "stacked") + (", tag row" if tc.tag_row else "")] = true
 	var ink: float = Kit._halo(h.k) * 0.5
 	var pad := Vector2(Kit.PIN_CAP * h.k + ink, maxf((Kit.PIN_OVERHANG + 2.0) * h.k, Kit.PIN_OVERHANG * h.k + ink))
-	var pins: Array = tc.meters.map(func(m): return Rect2(roundf(m.loss.position.x) - pad.x, m.bar.position.y - pad.y, pad.x * 2.0, m.bar.size.y + pad.y * 2.0))
-	var others: Array = _rects(tc.items) + tc.section_chips.values() + [tc.close_rect, tc._well_rect, tc.regen_badge]
-	var hit := []
-	for i in pins.size():
-		for other: Rect2 in others + pins.slice(i + 1) + tc.meters.filter(func(m): return m != tc.meters[i]).map(func(m): return m.bar):
-			if pins[i].grow(-0.01).intersects(other):
-				hit.append([tc.meters[i].meaning, pins[i], other])
-	check(pins.size() == 2 and tc.meters.all(func(m): return m.loss.has_area()) and hit.is_empty(), "%s: each forecast pin clears every row and button (%s)" % [tag, hit])
+	# Issue 4630: the hull alone has a bar; the shield's loss is the dashed part of its arc.
+	var bars: Array = tc.meters.filter(func(m): return m.key == "hull")
+	var pins: Array = bars.map(func(m): return Rect2(roundf(m.loss.position.x) - pad.x, m.bar.position.y - pad.y, pad.x * 2.0, m.bar.size.y + pad.y * 2.0))
+	var others: Array = _rects(tc.items) + tc.pills.map(func(p): return p.r) + tc.section_chips.values() + [tc.close_rect, tc.regen_badge]
+	var hit: Array = others.filter(func(other: Rect2) -> bool: return pins.any(func(pin: Rect2) -> bool: return pin.grow(-0.01).intersects(other)))
+	check(pins.size() == 1 and bars[0].loss.has_area() and tc._well_rect.grow(1.0).encloses(pins[0]) and hit.is_empty(),
+		"%s: the hull's forecast pin stands inside the frame, clear of every word and pill (%s, %s)" % [tag, pins, hit])
 
 
 # Every icon that leads a pill or a gun's row (issue 4596), in the card's own space.
@@ -261,18 +262,18 @@ func _check_card(h: HUD, tag: String) -> void:
 	var inside := Rect2(Vector2.ZERO, card.size)
 	check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(card) and not L.blockers.any(func(b): return b.grow(-0.5).intersects(card.grow(-0.5))),
 		"%s: the card %s covers no panel (%s)" % [tag, card, L.blockers.filter(func(b): return b.grow(-0.5).intersects(card.grow(-0.5)))])
-	var bars_ok: bool = tc.meters.size() == 2
-	for m: Dictionary in tc.meters:
-		var bar: Rect2 = m.bar
-		var want := 6.0 / 20.0 if m.key == "sh" else 18.0 / 71.0
-		bars_ok = bars_ok and inside.encloses(bar) and bar.encloses(m.loss) and absf(m.loss.size.x - bar.size.x * want) <= 1.5 \
-			and absf(m.loss.end.x - bar.position.x - bar.size.x * m.now) <= 1.5 and bar.size.y >= 7.0 * h.k and bar.size.x >= 200.0 * h.k \
-			and not _rects(tc.items).any(func(r): return r.grow(-1.0).intersects(bar.grow(-1.0)))
-	check(bars_ok, "%s: SH and HULL are bars, each marked with what the volley takes (%s)" % [tag, tc.meters])
+	var arc: Dictionary = tc.meters[0]
+	var hull: Dictionary = tc.meters[1]
+	var bar: Rect2 = hull.bar
+	check(tc.meters.size() == 2 and inside.encloses(bar) and bar.encloses(hull.loss) and absf(hull.loss.size.x - bar.size.x * 18.0 / 71.0) <= 1.5
+		and absf(hull.loss.end.x - bar.position.x - bar.size.x * hull.now) <= 1.5 and bar.size.y >= 6.0 * h.k and bar.size.x >= 200.0 * h.k
+		and not _rects(tc.items).any(func(r): return r.grow(-1.0).intersects(bar.grow(-1.0))), "%s: HULL is a bar, marked with what the volley takes (%s)" % [tag, hull])
+	check(arc.key == "sh" and arc.curve.size() > 2 and is_equal_approx(arc.now, 13.0 / 20.0) and is_equal_approx(arc.after, 7.0 / 20.0)
+		and tc._curve_part(arc.curve, arc.after, arc.now).size() >= 2, "%s: SH is the arc over the ship, dashed for what the volley takes (%s to %s)" % [tag, arc.now, arc.after])
 	_check_pins(h, tag)
-	var pips: Dictionary = tc.section_pips
-	check(pips.size() == 3 and pips.keys().all(func(z): return tc.section_chips[z].encloses(pips[z].r)) and pips.prow.fill == 1.0 and pips.mid.fill == 0.5
-		and pips.eng.lost and pips.eng.fill == 0.0, "%s: each section button carries its condition (%s)" % [tag, pips])
+	# Issue 4630: a section's condition is the tint of its own plating, so no strip repeats it.
+	var tints: Array = tc.pinned_data.sections.map(func(sec): return tc._section_tint(sec))
+	check(tints[0] == H5.SEC_INTACT and tints[1] != H5.SEC_INTACT and tc.pinned_data.sections[2].lost and tc.section_rects.size() == 3, "%s: each section wears its condition (%s)" % [tag, tints])
 	var shapes := _icons(tc)
 	check(tc.pills.filter(func(p): return p.kind in ["volley", "returns"] and p.icon != "").size() == 2 and shapes.size() == tc.pills.size() + tc.gun_icons.size() and _overlaps(_rects(tc.items) + shapes) == 0 and (_rects(tc.items) + shapes).all(func(r): return inside.grow(1.0).encloses(r)),
 		tag + ": the volley and the return fire lead with icons, clear of every word")

@@ -346,7 +346,7 @@ func _run() -> void:
 		h.pin_target(bare, Vector2(sz.x * 0.65, sz.y * 0.42))
 		var hull_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
 		var hull_list: Array = h.target_card.items.map(func(it): return str(it.t))
-		check("damage" in hull_list and "16" in hull_list and "About 16 damage on average. All to hull." in hull_tips, "%s: unshielded preview says all to hull" % tag)
+		check("damage" in hull_list and "16" in hull_list and "About 16 damage on average, all to hull." in hull_tips, "%s: unshielded preview says all to hull" % tag)
 		h.unpin_target()
 		h.set_target(target())
 		h.ledger.ensure_layout()
