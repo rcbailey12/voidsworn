@@ -1,6 +1,8 @@
 {
   "ramFloorGb": 8,
-  "disk": { "floorGb": 30, "watchCleanGb": 250, "targetGb": 400, "ephemeralRoot": "" },
+  "disk": { "floorGb": 30, "watchCleanGb": 250, "targetGb": 400, "ephemeralRoot": "",
+    "boardLowGb": 80, "boardAlertGb": 62, "boardBandGb": 5, "boardRecoveryGb": 2, "overnightExportGb": 75,
+    "exportScratchGb": 16, "fleetCheckoutGb": 24, "pairOverheadGb": 8 },
   "ephemeral": { "expiryMarginMinutes": 60, "failedHoldHours": 24 },
   "janitor": { "mirrorGcRamGb": 3 },
   "gpu": {
@@ -18,7 +20,12 @@
   },
   "lanes": { "ids": "ABCDEFGHIJKL", "codeOnly": "CDEFGHIJKL", "shareGpu": "AB", "waitForSolo": "GHIJKL", "defaultActive": 4 },
   "tools": { "hashed": ["tmo.bat", "run_timeout.ps1", "gpu_slots.js", "job_wrap.bat", "runner_common.ps1", "facts.json",
-    "gpu_queue.js", "jobs\\opus_job_head.bat", "jobs\\opus_job_head.ps1", "jobs\\slot_payloads.ps1"] },
+    "gpu_queue.js", "jobs\\opus_job_head.bat", "jobs\\opus_job_head.ps1", "jobs\\slot_payloads.ps1",
+    "shared_godot_import.ps1", "shared_godot_disk.ps1", "lane_processes.ps1", "disk_space.ps1",
+    "capture_preflight.ps1", "relay_push.ps1", "relay_cleanup_manifest.ps1", "ship_recipe_lock.js",
+    "lane_tools_refresh.ps1", "runner_timing_report.js", "janitor.bat", "janitor.ps1", "janitor_salvage.ps1", "janitor_neon.ps1",
+    "janitor_relay.ps1", "janitor_export.ps1", "janitor_relay_trim.ps1", "janitor_relay2_retention.ps1",
+    "janitor_shared_godot.ps1", "janitor_ephemeral.ps1", "ephemeral.ps1", "manifest_drift.bat", "neon_idle_threads.js"] },
   "codexDefaultModel": "gpt-6.3-astra",
   "codexEffort": ["low", "medium", "high", "xhigh"],
   "review": {

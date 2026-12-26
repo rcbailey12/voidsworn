@@ -210,7 +210,7 @@ function Get-Relay2Named($vt) {
     foreach ($line in [IO.File]::ReadAllLines($keep)) {
       $t = ($line -replace '#.*\z', '').Trim()
       if ($t.StartsWith('relay2/')) { $t = $t.Substring(7) }
-      if ($t -cmatch '\Apc-out-[A-Za-z0-9._-]+\z' -and -not $named.ContainsKey($t)) { $named[$t] = "in $relay2KeepFile" }
+      if ($t -cmatch '\A(?:pc-out-[A-Za-z0-9._-]+|relay-staging-[0-9a-f]{32})\z' -and -not $named.ContainsKey($t)) { $named[$t] = "in $relay2KeepFile" }
     }
   }
   foreach ($queue in @((Get-Item -LiteralPath $vt -Force).EnumerateDirectories('queue*'))) {
@@ -220,7 +220,7 @@ function Get-Relay2Named($vt) {
       foreach ($file in @($dir.EnumerateFiles())) {
         if ($file.Length -gt 1MB) { continue }
         try { $text = [IO.File]::ReadAllText($file.FullName) } catch { continue }
-        foreach ($m in [regex]::Matches($text, 'pc-out-[A-Za-z0-9._-]+')) {
+        foreach ($m in [regex]::Matches($text, 'pc-out-[A-Za-z0-9._-]+|relay-staging-[0-9a-f]{32}')) {
           if (-not $named.ContainsKey($m.Value)) { $named[$m.Value] = 'named by a queued or running job' }
         }
       }
@@ -300,7 +300,7 @@ function Get-Relay2Plan($vt, $relay2Mirror, $origin, $now, $dryRun = $true) {
       elseif ($openPrs.Contains($issue)) { $kind = 'an open pull request names its issue' }
     }
     if ($kind) { $plan.Kept[$kind] = 1 + [int]$plan.Kept[$kind]; continue }
-    $plan.Drop.Add([pscustomobject]@{ Name = $name; Sha = $sha; Issue = $issue })
+    $plan.Drop.Add([pscustomobject]@{ Name = $name; Sha = $sha; Issue = $issue; Reason = "issue $issue closed" })
   }
   return $plan
 }
@@ -413,10 +413,36 @@ function Ensure-Relay2RecoveryRef($relay2Mirror, $source, [string]$recoveryRef, 
   }
   return [pscustomobject]@{ Ok = $true; Created = $true; Reason = '' }
 }
+# Read-OriginRelayRefs filters to pc-out-*. Accept only relay_push.ps1's temporary GUID names.
+function Read-Relay2StagingRefs {
+  $url = Get-OriginRelayUrl -Second
+  $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$url,'refs/heads/relay-staging-*') 60 'relay staging branches' -NativeGit
+  if ($refs.Code -ne 0) { throw 'relay staging branches could not be checked on origin' }
+  $tips = @{}
+  foreach ($line in (($refs.Lines -join "`n") -split "`r?`n")) {
+    if ($line -cmatch '\A([0-9a-f]{40})\t(refs/heads/relay-staging-[0-9a-f]{32})\z') { $tips[$Matches[2]] = $Matches[1] }
+  }
+  return $tips
+}
+function Get-Relay2StaleUploads($vt, $relay2Mirror, $now, $dryRun) {
+  $tips = Read-Relay2StagingRefs
+  if (-not $tips.Count) { return }
+  $times = Read-Relay2GitHubCommitTimes $relay2Mirror @($tips.Values) $dryRun
+  $cutoff = [DateTimeOffset]::new($now).AddDays(-$relay2KeepDays).ToUnixTimeSeconds()
+  $named = Get-Relay2Named $vt
+  foreach ($ref in $tips.Keys) {
+    $name = $ref.Substring('refs/heads/'.Length)
+    $sha = $tips[$ref]
+    $stamp = [long]$times[$sha]
+    if ($stamp -le 0 -or $stamp -ge $cutoff -or $named.ContainsKey($name)) { continue }
+    [pscustomobject]@{ Name = $name; Sha = $sha; Issue = ''; Reason = 'stale relay upload' }
+  }
+}
 function Test-Relay2RemoteBranchAtSha([string]$name, [string]$sha) {
   $remoteRef = "refs/heads/$name"
   try {
-    $live = Read-OriginRelayRefs $remoteRef -Second
+    if ($name.StartsWith('relay-staging-')) { $live = Read-Relay2StagingRefs }
+    else { $live = Read-OriginRelayRefs $remoteRef -Second }
   } catch {
     return [pscustomobject]@{ ConfirmedAtSha = $false; RemoteSha = ''; CheckError = $_.Exception.Message }
   }
@@ -447,8 +473,13 @@ function Invoke-Relay2Retention($dryRun) {
       $plan = Get-Relay2Plan $root $relay2Mirror $origin $effectiveNow $dryRun
       $kept = @($plan.Kept.Keys | Sort-Object | ForEach-Object { "$_ $($plan.Kept[$_])" }) -join '; '
       Log ("relay retention ${mode}: {0} pc-out branches on voidsworn-relay-2, {1} would go, kept: {2}" -f $plan.Total, $plan.Drop.Count, $(if ($kept) { $kept } else { 'none' }))
+      # Uploads have no issue number. Reuse the writer lock, pause, keep list, recovery copy and exact push lease.
+      try {
+        $uploads = @(Get-Relay2StaleUploads $root $relay2Mirror $effectiveNow (-not $live))
+        foreach ($upload in $uploads) { $plan.Drop.Add($upload) }
+      } catch { Log "relay staging plan skipped: $($_.Exception.Message)" }
       if (-not $live) {
-        foreach ($row in $plan.Drop) { Log "relay retention would delete: $($row.Name) $($row.Sha) (issue $($row.Issue) closed, $relay2KeepDays+ days old)" }
+        foreach ($row in $plan.Drop) { Log "relay retention would delete: $($row.Name) $($row.Sha) ($($row.Reason), $relay2KeepDays+ days old)" }
       } else {
         $gitExe = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
         $source = if ($test) { $env:PC_TEST_RELAY2_SOURCE } else { "https://github.com/$relay2Repo" }
@@ -460,7 +491,10 @@ function Invoke-Relay2Retention($dryRun) {
           if ($named.ContainsKey($row.Name)) { Log "relay retention kept $($row.Name): $($named[$row.Name])"; continue }
           $why = ''
           try {
-            if ([string](Invoke-Relay2Gh @("repos/rcbailey12/voidsworn/issues/$($row.Issue)")).state -cne 'closed') { $why = 'its issue is open again' }
+            if ($row.Name -cmatch '\Arelay-staging-[0-9a-f]{32}\z') {
+              if ((Read-Relay2StagingRefs)["refs/heads/$($row.Name)"] -cne $row.Sha) { $why = 'upload moved or disappeared' }
+            }
+            elseif ([string](Invoke-Relay2Gh @("repos/rcbailey12/voidsworn/issues/$($row.Issue)")).state -cne 'closed') { $why = 'its issue is open again' }
             elseif ((Get-Relay2OpenPrIssues).Contains($row.Issue)) { $why = 'an open pull request now names its issue' }
           } catch { $why = "GitHub could not confirm it again ($($_.Exception.Message))" }
           if ($why) { Log "relay retention kept $($row.Name): $why"; continue }
@@ -537,7 +571,7 @@ function Invoke-Relay2Retention($dryRun) {
             $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',"refs/heads/$($row.Name)",$row.Sha)
           }
           $gone++
-          Log "relay retention deleted: $($row.Name) $($row.Sha) (issue $($row.Issue) closed; PC copy $recoveryRef)"
+          Log "relay retention deleted: $($row.Name) $($row.Sha) ($($row.Reason); PC copy $recoveryRef)"
         }
         Log "relay retention deleted $gone of $($plan.Drop.Count) branch(es) on voidsworn-relay-2"
       }

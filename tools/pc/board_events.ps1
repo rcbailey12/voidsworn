@@ -23,6 +23,20 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+try {
+  $boardFacts = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'facts.json'))) -ErrorAction Stop
+  $boardDisk = $boardFacts.disk
+  foreach ($key in 'floorGb','boardLowGb','boardAlertGb','boardBandGb','boardRecoveryGb') {
+    if ([double]$boardDisk.$key -le 0) { throw "Missing or invalid disk.$key" }
+  }
+  if ([double]$boardFacts.gpu.warmSlotGiB -le 0) { throw 'Missing or invalid gpu.warmSlotGiB' }
+} catch {
+  # A standalone Board copy must still warn about low disk during a broken tools refresh.
+  Write-Warning "Using fallback disk alerts: $($_.Exception.Message)"
+  $boardDisk = @{ floorGb = 30; boardLowGb = 80; boardAlertGb = 62; boardBandGb = 5; boardRecoveryGb = 2 }
+  $boardFacts = @{ gpu = @{ warmSlotGiB = 12 } }
+}
+$setupFloorGb = $boardDisk.floorGb + $boardFacts.gpu.warmSlotGiB
 
 function Get-BoardUtcNow {
   if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_UTC_NOW) {
@@ -174,7 +188,7 @@ function New-BoardEventsContext([string]$StatePath) {
     Orph = @{}
     Ram2 = $false
     TrSeen = $false
-    D62 = $false
+    DiskAlert = $false
     RamLow = $false
     LastDrop = [DateTime]::MinValue
     DiskBand = -1
@@ -425,28 +439,28 @@ function Invoke-BoardEventsPass {
       }
     }
 
-    # Disk: report on crossing under 80 GB and each further 5 GB band
+    # Disk: report on entering the low band and each further drop
     $cFree = [math]::Round((Get-BoardFreeDiskGb), 1)
-    if ($cFree -lt 80) {
-      $band = [math]::Floor($cFree / 5)
+    if ($cFree -lt $boardDisk.boardLowGb) {
+      $band = [math]::Floor($cFree / $boardDisk.boardBandGb)
       if ($Context.DiskBand -lt 0 -or $band -lt $Context.DiskBand) {
         Write-BoardEvent -Path $out -UtcNow $nowUtc -Message "DISK LOW: C: $cFree GB free"
         $Context.DiskBand = $band
       } elseif ($band -gt $Context.DiskBand + 1) {
         $Context.DiskBand = $band
       }
-    } elseif ($Context.DiskBand -ge 0 -and $cFree -gt 82) {
+    } elseif ($Context.DiskBand -ge 0 -and $cFree -gt ($boardDisk.boardLowGb + $boardDisk.boardRecoveryGb)) {
       Write-BoardEvent -Path $out -UtcNow $nowUtc -Message "DISK OK: C: $cFree GB free"
       $Context.DiskBand = -1
     }
-    if ($cFree -lt 62) {
-      if (-not $Context.D62) {
+    if ($cFree -lt $boardDisk.boardAlertGb) {
+      if (-not $Context.DiskAlert) {
         $jn = @($procs | Where-Object { $_ -and ([string]$_.CommandLine) -match 'janitor\.ps1' }).Count
-        Write-BoardEvent -Path $out -UtcNow $nowUtc -Message "DISK ALERT: C: $cFree GB free, under 62 GB; janitor processes running: $jn; GPU queue stop line is 60 GB"
-        $Context.D62 = $true
+        Write-BoardEvent -Path $out -UtcNow $nowUtc -Message "DISK ALERT: C: $cFree GB free, under $($boardDisk.boardAlertGb) GB; janitor processes running: $jn; GPU queue default floor is $($boardDisk.floorGb) GB, $setupFloorGb GB during setup before reservations"
+        $Context.DiskAlert = $true
       }
-    } elseif ($cFree -gt 64) {
-      $Context.D62 = $false
+    } elseif ($cFree -gt ($boardDisk.boardAlertGb + $boardDisk.boardRecoveryGb)) {
+      $Context.DiskAlert = $false
     }
 
     $Context.First = $false

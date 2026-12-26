@@ -22,14 +22,40 @@ if "%G2_ARG:~1,1%"==":" set "PROJ=%~f1"
 :g2_arg_done
 set "TPL=%APPDATA%\Godot\export_templates\4.7.2.stable"
 echo export %date% %time% from "%PROJ%" > "%LOG%"
-if not exist "%TPL%\windows_release_x86_64.exe" (
-  echo downloading export templates >> "%LOG%"
-  powershell -NoProfile -Command "$ProgressPreference='SilentlyContinue'; $t=Join-Path $env:TEMP 'gd_tpl.zip'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz' -OutFile $t; $x=Join-Path $env:TEMP 'gd_tpl'; if(Test-Path $x){Remove-Item -Recurse -Force $x}; Expand-Archive -Path $t -DestinationPath $x -Force; New-Item -ItemType Directory -Force -Path '%TPL%' | Out-Null; Copy-Item -Force (Join-Path $x 'templates\*') '%TPL%'; Remove-Item $t" >> "%LOG%" 2>&1
+rem A stopped install may have left just one template. Keep warm exports offline.
+set "TPL_NAMES=windows_release_x86_64.exe windows_release_x86_64_console.exe"
+for %%T in (%TPL_NAMES%) do (
+  if not exist "%TPL%\%%T" goto g2_install_templates
+  for %%F in ("%TPL%\%%T") do if "%%~zF"=="0" goto g2_install_templates
 )
-if not exist "%TPL%\windows_release_x86_64.exe" (
-  echo FAIL: no export templates in %TPL% >> "%LOG%"
-  exit /b 1
-)
+goto g2_templates_ready
+:g2_install_templates
+powershell -NoProfile -NonInteractive -Command ^
+  "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';" ^
+  "$names=$env:TPL_NAMES.Split(' '); Write-Output 'downloading export templates';" ^
+  "$id = [guid]::NewGuid().ToString('N'); $tmp = Join-Path ([IO.Path]::GetTempPath()) ('gd_tpl-' + $id);" ^
+  "$null = New-Item -ItemType Directory -Path $tmp; try {" ^
+  "  $archive = Join-Path $tmp 'templates.zip'; $asset='Godot_v4.7.2-stable_export_templates.tpz';" ^
+  "  $release = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/godotengine/godot-builds/releases/tags/4.7.2-stable';" ^
+  "  $match = @($release.assets | Where-Object { $_.name -ceq $asset });" ^
+  "  if ($match.Count -ne 1 -or $match[0].digest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'missing release SHA-256' };" ^
+  "  Invoke-WebRequest -UseBasicParsing -Uri ('https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/' + $asset) -OutFile $archive;" ^
+  "  if ('sha256:' + (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $match[0].digest) { throw 'export template SHA-256 mismatch' };" ^
+  "  Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip=[IO.Compression.ZipFile]::OpenRead($archive);" ^
+  "  try { foreach ($name in $names) { $entry=$zip.GetEntry('templates/' + $name);" ^
+  "    if (!$entry) { $entry=$zip.GetEntry('templates\' + $name) }; if (!$entry -or !$entry.Length) { throw ('missing template ' + $name) };" ^
+  "    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $tmp $name))" ^
+  "  } } finally { $zip.Dispose() };" ^
+  "  $null=[IO.Directory]::CreateDirectory($env:TPL); foreach ($name in $names) {" ^
+  "    $dest=Join-Path $env:TPL $name; $stage=$dest + '.' + $id + '.tmp';" ^
+  "    try { [IO.File]::Copy((Join-Path $tmp $name),$stage);" ^
+  "      try { [IO.File]::Move($stage,$dest) } catch [IO.IOException] {" ^
+  "        if (![IO.File]::Exists($dest)) { throw }; [IO.File]::Replace($stage,$dest,[NullString]::Value) }" ^
+  "    } finally { [IO.File]::Delete($stage) }" ^
+  "  }" ^
+  "} finally { Remove-Item -LiteralPath $tmp -Recurse -Force }" >> "%LOG%" 2>&1
+if errorlevel 1 (echo FAIL: export template install failed >> "%LOG%" & exit /b 1)
+:g2_templates_ready
 rem Issue 4458 (playtest 9 note_016): an old grain map drawn at today's tile size reads as blotches on the plating, so every
 rem assets\ships\detail png must match the committed one byte for byte. The exported checkout's own commit decides: a synced
 rem build\godot can be older, and a paired control side may differ on purpose. A project outside git (build\godot itself)

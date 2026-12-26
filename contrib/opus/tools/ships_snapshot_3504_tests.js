@@ -578,22 +578,16 @@ try {
     for (const d of [winVt, winAppData, winLocalApp, winRealU, winTemp]) fs.mkdirSync(d, { recursive: true });
     writeFile(path.join(winRealU, 'battle_opts.json'), '{"fixture":true}\n');
 
-    // Stage an isolated tools_live\v1 copy of ONLY this worktree's PC head/wrap scripts (a few KB).
+    // Stage exactly the tools this checkout requires for strict verification.
     const tlv = 'v3504test';
     const tlDir = path.join(winVt, 'tools_live', tlv);
     const tlPc = path.join(tlDir, 'pc');
-    const pcFiles = [
-      'tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'runner_common.ps1', 'facts.json',
-      'gpu_queue.js', 'disk_space.ps1', 'capture_preflight.ps1',
-      'jobs/opus_job_head.bat', 'jobs/opus_job_head.ps1', 'jobs/slot_payloads.ps1',
-    ];
-    for (const rel of pcFiles) {
-      const dst = path.join(tlPc, ...rel.split('/'));
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.copyFileSync(path.join(PC, ...rel.split('/')), dst);
-    }
     const hashLines = facts.tools.hashed.map(name => {
-      const data = fs.readFileSync(path.join(tlPc, ...name.split('\\')));
+      const parts = name.split('\\');
+      const dst = path.join(tlPc, ...parts);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(path.join(PC, ...parts), dst);
+      const data = fs.readFileSync(dst);
       return `${sha256(data)}  ${name}`;
     });
     writeFile(path.join(tlDir, 'hashes.txt'), hashLines.join('\r\n') + '\r\n');

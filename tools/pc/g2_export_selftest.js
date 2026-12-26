@@ -24,7 +24,43 @@ const put = (p, value) => {
   fs.writeFileSync(p, value);
 };
 const read = p => fs.readFileSync(p, 'utf8').trim();
-put(path.join(app, 'Godot/export_templates/4.7.2.stable/windows_release_x86_64.exe'), 'stub');
+const templateNames = ['windows_release_x86_64.exe', 'windows_release_x86_64_console.exe'];
+for (const name of templateNames) put(path.join(app, 'Godot/export_templates/4.7.2.stable', name), 'stub');
+
+// Exercise the batch installer alone. Substitute a local ZIP and digest for the two HTTP calls.
+{
+  const batch = read(job).replace(/\r\n/g, '\n');
+  const block = batch.slice(batch.indexOf('set "TPL_NAMES='), batch.indexOf('rem Issue 4458'));
+  const install = block.replace(/  \$release = Invoke-RestMethod .*?;/, "  $release = @{assets=@(@{name=$asset;digest=$env:DIGEST})};")
+    .replace(/  Invoke-WebRequest .*?;/, "  [IO.File]::Copy($env:ARCHIVE,$archive);");
+  assert(install.includes('Get-FileHash') && !/Invoke-WebRequest|Invoke-RestMethod/.test(install));
+  const dir = path.join(root, 'install');
+  const bat = path.join(dir, 'install.bat');
+  const tpl = path.join(dir, 'installed');
+  put(bat, ('@echo off\n' + install + 'exit /b 0\n').replaceAll('\n', '\r\n'));
+  put(path.join(tpl, templateNames[0]), 'original');
+  for (const name of templateNames) put(path.join(dir, 'templates', name), name);
+  const archive = path.join(dir, 'fixture.zip');
+  const settings = { ARCHIVE: archive, TPL: tpl, LOG: path.join(dir, 'log.txt'), TEMP: dir };
+  const zip = spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Compress-Archive -Path templates -DestinationPath $env:ARCHIVE -ErrorAction Stop'],
+    { cwd: dir, env: { ...process.env, ...settings }, encoding: 'utf8', windowsHide: true });
+  assert.equal(zip.status, 0, zip.stdout + zip.stderr);
+  const run = digest => spawnSync(process.env.ComSpec, ['/d', '/c', bat],
+    { env: { ...process.env, ...settings, DIGEST: digest }, encoding: 'utf8', windowsHide: true }).status;
+  assert.equal(run('sha256:' + '0'.repeat(64)), 1);
+  assert.equal(read(path.join(tpl, templateNames[0])), 'original');
+  assert.match(read(settings.LOG), /SHA-256 mismatch/);
+  const digest = 'sha256:' + require('crypto').createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+  assert.equal(run(digest), 0, read(settings.LOG));
+  assert.equal(read(path.join(tpl, templateNames[1])), templateNames[1], 'missing console repaired');
+  put(path.join(tpl, templateNames[0]), '');
+  assert.equal(run(digest), 0, read(settings.LOG));
+  for (const name of templateNames) assert.equal(read(path.join(tpl, name)), name);
+  fs.unlinkSync(archive);
+  assert.equal(run('no download needed'), 0);
+  assert(!fs.readdirSync(dir).some(name => name.startsWith('gd_tpl-')));
+  console.log('Windows: interrupted template install repairs both files, rejects wrong digest and cleans private staging');
+}
 put(path.join(root, 'godot_path.txt'), 'unused fake Godot.exe\r\n');
 put(path.join(build, 'godot/gen/v3.txt'), 'no asset build');
 put(path.join(build, 'godot/gen/manifest.json'), JSON.stringify({ version: 3, complete: true, ships: { V14_23: { v: 3 } } }));

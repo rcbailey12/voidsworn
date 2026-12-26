@@ -4,7 +4,7 @@
 # like any other job. Gates, each logged when it stops the run:
 #   1. 1:00 to 5:00 AM Central time, one try per night (state in voidsworn_test\overnight_export\state.txt);
 #   2. gpu_go.txt's first line says GPU cleared;
-#   3. C: has at least 75 GB free (the job floor, Board Nov 22);
+#   3. C: meets the overnight export floor in facts.json;
 #   4. the PC is idle: no job waiting or running in queue or queue_b, no live GPU claim (gpu_slot_N, gpu_solo), and no
 #      Voidsworn, Godot or Blender process (Ryan playing, or a job still closing);
 #   5. main changed game files: the godot/ tree at origin/main (shared repo-mirror.git, fetched under its writers' lock)
@@ -54,7 +54,13 @@ function Get-GateStop($mode) {
   # 3. disk (the export itself checks space before promotion)
   if ($mode -ne 'promote') {
     $freeGb = if ($test -and $env:PC_TEST_FREE_GB) { [double]$env:PC_TEST_FREE_GB } else { (New-Object IO.DriveInfo([IO.Path]::GetPathRoot($vt))).AvailableFreeSpace / 1GB }
-    if ($freeGb -lt 75) { return ("C: has {0:N0} GB free, under the 75 GB job floor" -f $freeGb) }
+    # Standalone job fixtures copy just the two scripts and run from the source checkout.
+    if ($test -and -not [IO.File]::Exists((Join-Path $PSScriptRoot 'facts.json'))) {
+      $script:pcFacts = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $PWD 'tools/pc/facts.json')))
+    }
+    $exportFloor = [int](Get-PcFacts).disk.overnightExportGb
+    if ($exportFloor -lt 1) { throw "invalid overnight export floor in facts.json" }
+    if ($freeGb -lt $exportFloor) { return ("C: has {0:N0} GB free, under the $exportFloor GB job floor" -f $freeGb) }
   }
   # 4. idle: no other job waiting or running, no GPU claim, no game, Godot or Blender
   foreach ($q in @('queue', 'queue_b')) {
