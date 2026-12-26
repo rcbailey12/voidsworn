@@ -146,7 +146,11 @@ func check_card(c: CampaignScript, base: Dictionary, card: Dictionary) -> void:
 		var key := option_key(original, i)
 		var choice_context := context + "/" + key
 		check(not option["l"].strip_edges().is_empty() and option["s"] is String, choice_context + " has invalid choice text")
-		check(not option["r"].is_empty(), choice_context + " has no outcome")
+		var outcome = option.get("r")
+		var probe: bool = id == "derelict" and outcome is String and outcome == "derelictProbe"
+		if not probe and (not outcome is Dictionary or outcome.is_empty()):
+			check(false, choice_context + " has no outcome")
+			continue
 		if i < actions.size():
 			check(actions[i][0] == "eventChoice" and str(actions[i][1]) == str(i)
 				and (actions[i][2] == 1) == c.eventOptOk(option), choice_context + " has the wrong action or availability")
