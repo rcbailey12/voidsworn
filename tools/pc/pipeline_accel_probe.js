@@ -226,7 +226,7 @@ function digest({ alerts, summary }, now) {
 
 // ---- GitHub, reading only
 
-const oneLine = error => String(error.stderr || error.message).trim().split(/\r?\n/)[0].slice(0, 160);
+const oneLine = error => String(error.stderr || error.message).trim().split(/\r\n|\r|\n/)[0].slice(0, 160);
 function ghGet(route, pages) {
   return new Promise((resolve, reject) => {
     execFile('gh', ['api', '--hostname', 'github.com', '--method', 'GET', route, ...pages ? ['--paginate', '--slurp'] : []],
@@ -258,13 +258,14 @@ function reader(get) {
 async function live(get = ghGet, now = Date.now()) {
   const read = reader(get);
   // Every row of a list that GitHub counts, over all its pages. The largest count of any page holds: a row that joins between two pages
-  // pushes another one onto both, so the list repeats one and misses one. A short list is read once more. One that stays short is an
-  // error, because a slow job in the gap would look like a quiet queue.
+  // pushes another one onto both, so the list repeats one and misses one. The rows must match it exactly, because past 1,000 rows
+  // GitHub can count 0. A list that does not match is read once more. If it still does not, that is an error: a slow job in the gap
+  // would look like a quiet queue.
   const every = async (route, key) => {
     for (let last = false; ; last = true) {
       const pages = await read(route, true), rows = new Map(pages.flatMap(page => page[key]).map(row => [row.id, row]));
       const count = Math.max(...pages.map(page => page.total_count));
-      if (Number.isInteger(count) && rows.size >= count) return [...rows.values()];
+      if (rows.size === count) return [...rows.values()];
       if (last) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
     }
   };

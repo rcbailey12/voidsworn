@@ -313,15 +313,17 @@ const openPull = { number: 4801, draft: false, base: { ref: 'main' }, head: { re
 
 // Runs, jobs and one PR as GitHub answers for them: in pages, with a count, and with the filters of the address. A read that does not
 // ask for all pages gets the first one. `short` adds to the count of a list that has rows. `joins` is a run that gets into the list of
-// one workflow between its first page and its second, on every read or only on the first.
-function github({ main = [liveRun(1, 40)], branches = [], jobs = {}, info = diff(changed('docs/a.md')), comments = [[]], short = () => 0, size = 5, joins = {} }) {
+// one workflow between its first page and its second, on every read or only on the first. A list of runs ends at 1,000 rows and then
+// counts 0 on every page, also on every read or, with `capped: 'once'`, only on the first.
+function github({ main = [liveRun(1, 40)], branches = [], jobs = {}, info = diff(changed('docs/a.md')), comments = [[]], short = () => 0, size = 5, joins = {}, capped = 'always' }) {
   const asked = [];
   const get = async (route, pages) => {
     asked.push(route);
     const url = new URL(route, 'https://api.github.com/'), query = name => url.searchParams.get(name), at = url.pathname.replace('/repos/rcbailey12/voidsworn/', '');
-    const counted = (rows, key, then = rows) => {
-      const more = rows.length && short(route), page = (list, ...part) => ({ total_count: list.length + more, [key]: list.slice(...part) });
-      return pages ? [page(rows, 0, size), page(then, size)] : page(rows, 0, size);
+    const counted = (rows, key, then = rows, count = list => list.length) => {
+      const more = rows.length && short(route), page = (list, from) => ({ total_count: count(list) + more, [key]: list.slice(from, from + size) });
+      const later = Array.from({ length: Math.ceil(then.length / size) }, (_, i) => i * size).slice(1);
+      return pages ? [page(rows, 0), ...later.map(from => page(then, from))] : page(rows, 0);
     };
     const [, workflow] = at.match(/^actions\/workflows\/(\w+)\.yml\/runs$/) || [], [, id] = at.match(/^actions\/runs\/(\d+)\/jobs$/) || [];
     if (workflow) {
@@ -329,8 +331,9 @@ function github({ main = [liveRun(1, 40)], branches = [], jobs = {}, info = diff
       if (query('created') !== null) assert.match(query('created'), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\.\.\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
       const fits = rows => rows.filter(row => (!from || (Date.parse(row.created_at) >= Date.parse(from) && Date.parse(row.created_at) <= Date.parse(to))) && [null, row.event].includes(query('event')));
       const rows = { main_checks: main, checks: branches }[workflow], grown = joins.workflow === workflow ? [joins.run, ...rows] : rows;
-      const whole = joins.once && asked.filter(earlier => earlier === route).length > 1;
-      return counted(fits(whole ? grown : rows), 'workflow_runs', fits(grown));
+      const again = asked.filter(earlier => earlier === route).length > 1, list = fits(joins.once && again ? grown : rows);
+      if (list.length > 1000 && !(capped === 'once' && again)) return counted(list.slice(0, 1000), 'workflow_runs', undefined, () => 0);
+      return counted(list, 'workflow_runs', fits(grown));
     }
     // Without filter=all GitHub lists the newest attempt alone.
     if (id) return counted((jobs[id] || []).filter(row => query('filter') === 'all' || !row.first), 'jobs');
@@ -389,6 +392,19 @@ async function liveLaws(probe) {
     for (const { asked } of [once, stays]) assert.equal(asked.filter(route => route === asked.find(first => first.includes(`/${workflow}.yml/`))).length, 2, 'one more read and no third');
   }
 
+  // A day with 1,001 runs. The list ends at 1,000, every page counts 0, and the run that is missing is a rerun with 15 slow jobs.
+  for (const workflow of ['main_checks', 'checks']) {
+    const day = 8 * 24 * 60, rerun = liveRun(2, day + 1100, { run_attempt: 2, updated_at: before(5) }), rows = [...Array.from({ length: 1000 }, (_, i) => liveRun(i + 1000, day + 10 + i)), rerun];
+    const state = { size: 100, jobs: { 2: waited(15, 180) }, main: [liveRun(1, 40), ...workflow === 'main_checks' ? rows : []], branches: workflow === 'checks' ? rows : [] };
+    const once = github({ ...state, capped: 'once' }), stays = github(state);
+    const healed = await digest(once.get), cut = await digest(stays.get);
+    assert.equal(cut.code, 1, workflow + ': ' + cut.text);
+    assert.match(cut.text, /^STATUS: UNKNOWN [^\n]*GitHub counts 0 workflow_runs and lists 1000\n$/);
+    assert.equal(healed.code, 2, workflow + ': ' + healed.text);
+    assert.match(healed.text, /\nQUEUE_STARVED: runner wait p90 180s over 15 jobs in 2h/);
+    for (const { asked } of [once, stays]) assert.equal(asked.filter((route, i) => asked.indexOf(route) !== i).length, 1, 'one more read and no third');
+  }
+
   // The same rerun, five minutes old, with 15 jobs that waited 180 seconds. How long ago its first try was does not matter, up to the 30
   // days that GitHub allows.
   for (const hours of [23, 25, 40, 24 * 8, 24 * 30 - 1]) for (const name of ['main', 'branches']) {
@@ -429,11 +445,13 @@ async function liveLaws(probe) {
     assert.equal(alerts, code ? 'READY_STALL' : '', `${info.files[1].filename} with ${comments.length} passes`);
   }
 
-  // What cannot be read is tried once more, and then it is no pass. Windows ends its lines with two characters.
-  let tries = 0;
-  const { get } = github({}), broken = await digest(async (route, pages) => { if (/reviews/.test(route)) { tries++; throw new Error('HTTP 502\r\nmore'); } return get(route, pages); });
-  assert.deepEqual([broken.code, tries], [1, 2]);
-  assert.match(broken.text, /^STATUS: UNKNOWN [^\r\n]*GET pulls\/4801\/reviews failed: HTTP 502\n$/);
+  // What cannot be read is tried once more, and then it is no pass. The error is cut at the first line end of any kind.
+  for (const end of ['\r\n', '\r', '\n']) {
+    let tries = 0;
+    const { get } = github({}), broken = await digest(async (route, pages) => { if (/reviews/.test(route)) { tries++; throw new Error(`HTTP 502${end}more`); } return get(route, pages); });
+    assert.deepEqual([broken.code, tries], [1, 2]);
+    assert.match(broken.text, /^STATUS: UNKNOWN [^\r\n]*GET pulls\/4801\/reviews failed: HTTP 502\n$/);
+  }
 }
 
 async function liveRead() {
@@ -506,13 +524,14 @@ const PROBE_FAULTS = [
 // These sit in the live read. The first two are the cut lists that hid a slow run, which was the third blocker.
 const LIVE_FAULTS = [
   ['[...mainMonth, ...branchMonth].filter(active)', '[...mainMonth.filter(active).slice(0, 5), ...branchMonth.filter(active)]'], ['[...mainMonth, ...branchMonth].filter(active)', '[...mainMonth.filter(active), ...branchMonth.filter(active).slice(0, 7)]'],
-  // Then the two of the second review: lists that go back one day, or not all the way, and the smallest count.
+  // Then those of the second and third review: lists that go back one day, or not all the way, the smallest count, and more rows than
+  // the count.
   ['length: 31 }', 'length: 1 }'], ['length: 31 }', 'length: 7 }'], ['length: 31 }', 'length: 29 }'], ['Math.max(...pages', 'Math.min(...pages'], ['Math.max(...pages.map(page => page.total_count))', 'pages[0].total_count'],
-  ['if (last) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`)', 'if (last) return [...rows.values()]'], ['let last = false;', 'let last = true;'], ['Number.isInteger(count) && ', ''], ['Number.isInteger(count) && rows.size >= count', 'true'],
+  ['if (last) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`)', 'if (last) return [...rows.values()]'], ['let last = false;', 'let last = true;'], ['rows.size === count', 'rows.size >= count'], ['rows.size === count', 'rows.size >= count && pages.length'], ['rows.size === count', 'rows.size <= count'], ['rows.size === count', 'true'],
   ['[...new Map(lists.flat().map(run => [run.id, run])).values()]', 'lists.flat()'], ['..${edge(i)}&', '..${edge(i + 0.0001)}&'], ['pages.flatMap(page => page[key])', 'pages[0][key]'], ['[...mainMonth, ...branchMonth].filter(active)', '[...mainMonth, ...branchMonth]'],
   ["run.status !== 'completed' || now", 'now'], ['now - time(run.updated_at)', 'now - time(run.created_at)'], ['jobs?filter=all&', 'jobs?'], ['[...newest, ...nightly, ...manual]', '[...newest, ...manual]'], ['[...newest, ...nightly, ...manual]', '[...newest, ...nightly]'],
   ['deletions, changed_files, mergeable, files,', 'deletions, mergeable, files,'], ['files?per_page=100`, true)', 'files?per_page=100`)'], ['small(info) ?', 'false ?'], ['issues.filter(issue => !issue.pull_request)', 'issues'],
-  ["split(/\\r?\\n/)[0].slice(0, 160)", "split('\\n')[0].slice(0, 160)"], ['read().catch(read)', 'read()'], ['code = 1;\n  }\n  process', 'code = 0;\n  }\n  process'],
+  ['split(/\\r\\n|\\r|\\n/)[0]', "split('\\n')[0]"], ['split(/\\r\\n|\\r|\\n/)[0]', 'split(/\\r?\\n/)[0]'], ['read().catch(read)', 'read()'], ['code = 1;\n  }\n  process', 'code = 0;\n  }\n  process'],
 ];
 
 async function planted(file, faults, laws) {
