@@ -3793,6 +3793,7 @@ func _play_batch(bt: Dictionary) -> void:
 				await _play_event(evs[blast], bt["view"])
 				if _stale(gen):
 					return
+		_mend_voiced = e["t"] == "ability" and _mend_follows(evs, i)
 		if _clock_opening: LoadClock.mark("opening_event:" + str(e["t"]))
 		if e["t"] == "death" and death_group.size() > 1:
 			await _play_death_group(death_group, bt["view"])
@@ -4075,6 +4076,21 @@ func _play_burning_callout(e: Dictionary, batch_view := {}) -> void:
 			STATUS_FX.status_apply_cue(gfx, gfx.ship(buid), "burning")
 		_float(buid, "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
 		_play_hazard_sfx(e, buid, "fire")
+
+
+var _mend_voiced := false   # issue 4617: the ability now playing leaves its sound to the repair that follows it
+
+
+# Issue 4617: a repair ability is heard once, where the hull mends. True when event i is followed by its own repair of a ship
+# in view, whose event plays that sound. With none, the ability keeps its own.
+func _mend_follows(evs: Array, i: int) -> bool:
+	for k in range(i + 1, evs.size()):
+		var e: Dictionary = evs[k]
+		if e["t"] in ["ability", "activation"]:
+			return false
+		if e["t"] == "heal" and str(e.get("source", "")) == str(evs[i].get("ab", "")):
+			return float(_z0(e.get("amount"))) > 0.0 and is_instance_valid(views.get(str(e.get("unit", ""))))
+	return false
 
 
 # story hook: every rules event reaches battle voice exactly once, including a volley's fire and its grouped hits,
@@ -4496,7 +4512,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if sfx != null:
 					match ab:
 						"regrow", "reclaim", "repair":
-							sfx.play("shd_raise", {"pos": _pos(id), "gain": 0.7, "rate": 0.85})
+							if not _mend_voiced:
+								sfx.play("shd_raise", {"pos": _pos(id), "gain": 0.7, "rate": 0.85})
 						"reload", "rearm":
 							sfx.play("brace_lock", {"pos": _pos(id), "gain": 0.65, "rate": 1.12})
 						"surge":
@@ -6837,7 +6854,7 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 	if not sq and _unit_is_capital(id):
 		_music_accent("capital_death")
 	if cause in ["dark", "hulk"]:
-		sfx.play("hulk_vent", {"pos": p})
+		sfx.play("hulk_vent", {"pos": p, "variant": str(VU.get(id, {}).get("fac", ""))})
 	else:
 		var unit: Dictionary = VU.get(id, {})
 		var cls := str(unit.get("cls", ""))
@@ -11026,7 +11043,7 @@ const HUD_NEEDS_RULES: Array[String] = ["brace", "ability", "ram", "toggle_weapo
 # Issue 4554: one press, one sound. These orders play their own cue where they act (the pick, Undo and Cancel, Confirm, an
 # armed gun, the brace lock, the Command), and one that is refused says why in a toast, so none takes the deck's plain click.
 const SELF_VOICED: Array[String] = ["undo", "next", "confirm", "cancel", "pick", "arm", "toggle_weapon", "called", "close_target",
-	"brace", "ability", "ram", "rotl", "rotr", "command", "role", "stance", "save_quit", "save_quit_older", "retreat", "retreat_confirm"]
+	"brace", "ability", "ram", "rotl", "rotr", "command", "ask", "role", "stance", "save_quit", "save_quit_older", "retreat", "retreat_confirm"]
 const AUTO_PRESS := "auto"   # the result strip that moves on by itself: nobody pressed Continue
 
 
@@ -11189,7 +11206,14 @@ func _on_action(name: String, arg) -> void:
 			var opt := str(arg)
 			plog.act("ask " + opt)
 			hud.hide_ask()
-			_cmd(func(): return api.answer(opt))
+			var called := [false]
+			var took := _cmd(func():
+				var could: bool = api.can_command()
+				var ok: bool = api.answer(opt)
+				called[0] = could and not api.can_command()
+				return ok)
+			if took and not called[0]:   # issue 4617: the last answer gives the Command, which sounds its own call
+				_press_click()
 		"role":
 			var rid := sel
 			_plan_clear()
