@@ -2690,8 +2690,8 @@
       "archive": "math_verdict.txt.br"
     },
     "threat_s4.json": {
-      "sha256": "e15c56846b0c2547f7ae9608f10da39af0d50b4d7ba1356f490bf1ea26b351e8",
-      "bytes": 26245,
+      "sha256": "7052e2a023460436209eab4acf75da459029a3977df17797f052fb87797e386d",
+      "bytes": 26538,
       "archive": "threat_s4.json.br"
     },
     "threat_s19.json": {

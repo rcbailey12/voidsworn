@@ -2,14 +2,16 @@ extends SceneTree
 ## Issue 4613: the pruned threat map gives the full search's answer.
 ##   godot --headless --path godot --script res://rules/test/threat_map_prune_burn6_check.gd
 ##
-## _full_search is the search as battle_api.gd had it before the pruning: every pose, every hex in range, every gun. Both
-## answer the same boards, and the answers must match byte for byte: each hex, damage, count and attacker list, the number
-## types and the order of the keys.
+## _full_search is the search as battle_api.gd had it before the pruning: every pose, every hex in range, every gun, from the
+## movement issue 4637 gives a ship for its next turn. Both answer the same boards, and the answers must match byte for byte:
+## each hex, damage, count and attacker list, the number types and the order of the keys.
 ## 1. Real battles against all six factions, on every kind of ground, read at the start, after part of a player ship's
 ##    move and after enemy ships act.
-## 2. The same battles shuffled: ships, facings, movement left, guns, wing orders and terrain set from a seed.
+## 2. The same battles shuffled: ships, facings, movement left, whose turn is over, pins, guns, wing orders and terrain set
+##    from a seed.
 ## 3. The board, the dice and the ship records are untouched, and the public calls give the same answer.
-## 4. The search asks far fewer questions (counted) and is faster (timed in turns with the full one).
+## 4. The search asks far fewer questions (counted) and is faster (timed in turns with the full one), also when every enemy
+##    has braced and is searched from next turn's movement.
 
 const GUARD = preload("res://tools/ci/check_guard.gd")
 const API = preload("res://rules/battle_api.gd")
@@ -40,7 +42,9 @@ const BATTLES := {
 const MUST_SEE: Array[String] = ["enemy sunward", "enemy hullbreakers", "enemy glasswrights", "enemy eclipse", "enemy chorus",
 	"enemy meridian", "two-hex", "wing", "wing with an order", "wing out of movement", "movement partly spent", "fired already",
 	"gun cooling down", "fore gun", "port gun", "starboard gun", "turret", "blocked sight", "rock", "hulk", "planet", "station",
-	"neb", "storm", "debris", "comet", "set piece", "after a player move", "after an enemy ship"]
+	"neb", "storm", "debris", "comet", "set piece", "after a player move", "after an enemy ship", "still to act",
+	"still to act, with more than a fresh turn", "its turn over", "its turn over with no movement", "pinned next turn",
+	"still to act and pinned", "a boss in round 1, still to act", "Classic, enemy turn to come", "Classic, during the enemy turn"]
 
 var failures := 0
 var boards := 0
@@ -87,8 +91,9 @@ func _initialize() -> void:
 		if not seen.has(what):
 			_check(false, "no board showed: " + what)
 	_check(boards >= 100, "%d boards compared" % boards)
-	for name: String in ["s4", "s5"]:
-		_cost(name, shipped[name])
+	_cost("s4", shipped["s4"])
+	_cost("s4, all braced", shipped["s4"], true)
+	_cost("s5", shipped["s5"])
 	print("Threat map pruning (issue 4613): PASS" if failures == 0 else "Threat map pruning (issue 4613): FAIL (%d)" % failures)
 	quit(int(failures > 0))
 
@@ -112,8 +117,9 @@ func _start(api: API, battle: Dictionary) -> API:
 
 
 # ---------------- the full search ----------------
-## battle_api.gd _threat_map_raw as it stood at 83098931b3. Only the names it reads from the API are passed in, and `visits`
-## counts the hexes it looks at. Do not tidy it: it is the answer the pruned search has to give.
+## battle_api.gd _threat_map_raw as it stood at 83098931b3, with the movement of issue 4637 (_full_mover) in place of the
+## live ship's. Only the names it reads from the API are passed in, and `visits` counts the hexes it looks at. Do not tidy it:
+## it is the answer the pruned search has to give.
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "unsafe_property_access", "unsafe_cast", "return_value_discarded")
 func _full_search(api: API, only_id = null, both := false) -> Variant:
 	var R = api.R
@@ -135,7 +141,7 @@ func _full_search(api: API, only_id = null, both := false) -> Variant:
 		if ws.size() == 0: continue
 		var tried := {}; var states = []
 		var all = [{"q": e["q"], "r": e["r"], "f": e["facing"], "cost": 0, "path": []}]
-		var mover = e
+		var mover = _full_mover(api, e)
 		var turret_wing := false
 		var leash := Callable()
 		if R.jt(e.get("isSq")):
@@ -181,14 +187,39 @@ func _full_search(api: API, only_id = null, both := false) -> Variant:
 				cnt[k] = attackers[k].size()
 	R.eval_end()
 	return {"dmg": out, "n": cnt, "attackers": attackers} if both else out
+
+
+## Issue 4637, in plain steps: the warship as the next turn it can fire on finds it. While this round's turn is still to come
+## that is the ship as it stands. After it, the next turn starts with fresh movement, less its engine hits.
+func _full_mover(api: API, e: Dictionary) -> Dictionary:
+	var R = api.R
+	var to_come: bool = not api._alt and api.phase != "enemy"   # Classic, in your turn: the enemy's starts later this round
+	if e["side"] == "player":
+		return e
+	if not to_come and not R.jt(e["activated"]) and not R.jt(e["braced"]) and not R.jt(e["postFire"]):
+		return e
+	var round_of_turn: int = R.B["round"] if to_come else R.B["round"] + 1
+	var next := e.duplicate()
+	next["mp"] = max(1, e["speed"] - e["st"]["engine"])
+	if R.jt(e.get("boss")) and round_of_turn == 1:
+		next["mp"] += 1
+	if e.get("m3Pin") == round_of_turn:
+		next["mp"] = 0
+	next["turnsLeft"] = e["turns"]
+	for spent in ["postFire", "pivotUsed", "noTurn"]:
+		next[spent] = false
+	return next
 @warning_ignore_restore("inference_on_variant", "untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "unsafe_property_access", "unsafe_cast", "return_value_discarded")
 
 
 # ---------------- comparing ----------------
-func _note(r: Rules) -> void:
+func _note(api: API) -> void:
+	var r: Rules = api.R
 	for u: Dictionary in r.alive():
 		if u["side"] == "enemy":
 			seen["enemy " + str(u["fac"])] = true
+			if not r.jt(u.get("isSq")):
+				_note_turn(api, u)
 		if r.hx2(u):
 			seen["two-hex"] = true
 		if r.jt(u.get("isSq")):
@@ -213,6 +244,26 @@ func _note(r: Rules) -> void:
 		seen["set piece"] = true
 
 
+func _note_turn(api: API, e: Dictionary) -> void:
+	var r: Rules = api.R
+	if not api._alt:
+		seen["Classic, during the enemy turn" if api.phase == "enemy" else "Classic, enemy turn to come"] = true
+	elif r.jt(e["activated"]) or r.jt(e["braced"]) or r.jt(e["postFire"]):
+		seen["its turn over"] = true
+		if r.postFireMp(e) <= 0:
+			seen["its turn over with no movement"] = true
+		if e.get("m3Pin", 0) == r.B["round"] + 1:
+			seen["pinned next turn"] = true
+	else:
+		seen["still to act"] = true
+		if e["mp"] > maxi(1, int(e["speed"] - e["st"]["engine"])):
+			seen["still to act, with more than a fresh turn"] = true
+		if r.pinned(e):
+			seen["still to act and pinned"] = true
+		if r.jt(e.get("boss")) and r.B["round"] == 1:
+			seen["a boss in round 1, still to act"] = true
+
+
 func _first_difference(want: Dictionary, got: Dictionary) -> String:
 	for part: String in ["dmg", "n", "attackers"]:
 		for k: String in want[part]:
@@ -230,7 +281,7 @@ func _first_difference(want: Dictionary, got: Dictionary) -> String:
 ## answer in `told`.
 func _same(api: API, label: String, alone: Dictionary = {}) -> bool:
 	boards += 1
-	_note(api.R)
+	_note(api)
 	for id in [null] if alone.is_empty() else [null, alone["id"]]:
 		var want: Dictionary = _full_search(api, id, true)
 		if id == null:
@@ -284,6 +335,9 @@ func _play(api: API, name: String, rng: RandomNumberGenerator) -> bool:
 			seen["after an enemy ship"] = true
 			same = _same(api, label) and same
 			continue
+		if not api._alt and step == STEPS - 2:
+			api.end_turn()   # Classic hands over the whole turn: the next step is an enemy ship's
+			continue
 		var waiting: Array = api._pendingP()
 		if waiting.is_empty():
 			api.end_activation(null)
@@ -326,6 +380,16 @@ func _shuffle(r: Rules, rng: RandomNumberGenerator) -> void:
 		u["postFire"] = rng.randi() % 5 == 0
 		u["postMp"] = rng.randi() % 3
 		u["st"]["engine"] = int(rng.randi() % 4 == 0)
+		if u["side"] == "enemy" and not r.jt(u.get("isSq")):
+			u["activated"] = rng.randi() % 3 == 0
+			u["braced"] = rng.randi() % 4 == 0
+			u["mp"] += [0, 0, 2][rng.randi() % 3]
+			u["turnsLeft"] = rng.randi() % (int(u["turns"]) + 2)
+			u["pivotUsed"] = rng.randi() % 3 == 0
+			u["noTurn"] = rng.randi() % 5 == 0
+			u["m3Pin"] = r.B["round"] + rng.randi() % 2 if rng.randi() % 3 == 0 else 0
+			if r.pinned(u):
+				u["mp"] = 0
 		if rng.randi() % 3 == 0:
 			u["dmg"] = [0.85, 1.15, 1.3][rng.randi() % 3]
 		if r.jt(u.get("isSq")) and rng.randi() % 2 == 0:
@@ -344,9 +408,11 @@ func _shuffle(r: Rules, rng: RandomNumberGenerator) -> void:
 
 
 # ---------------- 4. cost ----------------
-func _cost(name: String, battle: Dictionary) -> void:
+func _cost(name: String, battle: Dictionary, braced := false) -> void:
 	var api := _start(CountedAPI.new(), battle)
 	var r: CountedRules = api.R
+	if braced:
+		_brace(r)
 	r.take()
 	visits = 0
 	var want: Dictionary = _full_search(api, null, true)
@@ -358,6 +424,8 @@ func _cost(name: String, battle: Dictionary) -> void:
 		name, pruned[0], visits, 100.0 - 100.0 * pruned[0] / visits, full[0]])
 	_check(pruned[1] > 0 and pruned[1] <= full[1], "%s: %d sight tests, %d before" % [name, pruned[1], full[1]])
 	api = _start(API.new(), battle)
+	if braced:
+		_brace(api.R)
 	var slow := INF
 	var quick := INF
 	for i in range(2):
@@ -368,3 +436,10 @@ func _cost(name: String, battle: Dictionary) -> void:
 		slow = minf(slow, (t1 - t0) / 1000.0)
 		quick = minf(quick, (Time.get_ticks_usec() - t1) / 1000.0)
 	_check(quick * 2.0 <= slow, "%s: %.1f ms, %.1f ms before (%.1f times faster)" % [name, quick, slow, slow / quick])
+
+
+## Every enemy braces and ends its turn, so all of them are searched from next turn's movement.
+func _brace(r: Rules) -> void:
+	for e: Dictionary in r.caps("enemy"):
+		r.giveOrder(e, "brace")
+		e["activated"] = true

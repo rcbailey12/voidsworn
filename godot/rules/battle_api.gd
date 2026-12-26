@@ -780,8 +780,8 @@ func _ui_info_raw(id: String) -> Dictionary:
 	o["weapons"] = ws
 	return o
 # threat_map(only_id = null) -> {"q,r": damage}: the game's threat overlay (ui3d.js computeThreat). For every living enemy ship (or only
-# the given one), each hex it could reach and face this turn, the raw damage of its guns (ready or ready next turn) that reach the hex in
-# arc with line of sight, taking the best end state per ship and summing over ships.
+# the given one), each hex it could reach and face on its next turn (_threat_mover), the raw damage of its guns (ready or ready next turn)
+# that reach the hex in arc with line of sight, taking the best end state per ship and summing over ships.
 func threat_map(only_id = null) -> Dictionary:
 	_enter()
 	var r = _i_threat_map(only_id); _leave(false); return r
@@ -866,15 +866,10 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 			if w["k"] != "flak" and R.le(w.get("off"), 1) and R.le(w.get("cdLeft"), 1): ws.append(w)   # JS: undefined <= 1 is false (B-20 refits never count)
 		if ws.size() == 0: continue
 		var all = [{"q": e["q"], "r": e["r"], "f": e["facing"], "cost": 0, "path": []}]
-		var mover = e
+		var mover := _threat_mover(e)
 		var turrets: bool = ws.all(func(gun): return gun["arc"] == "T")
 		var leash := Callable()
-		if R.jt(e.get("isSq")):
-			# Wings can already have spent this round's movement in swarmPhase.
-			mover = e.duplicate()
-			mover["mp"] = max(1, e["speed"] - e["st"]["engine"])
-			mover["postFire"] = false
-			leash = R.sqLeash(mover, R.sqOrder(mover)).allows
+		if R.jt(e.get("isSq")): leash = R.sqLeash(mover, R.sqOrder(mover)).allows
 		all += R.computeReach(mover, true).states
 		var two: bool = R.hx2(e)   # R497: a two-hex ship's reach and sight depend on its facing
 		var maxR = 0.0
@@ -917,6 +912,20 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 				cnt[k] = attackers[k].size()
 	R.eval_end()
 	return {"dmg": out, "n": cnt, "attackers": attackers} if both else out
+# Issue 4637: the ship as the next turn it can fire on will find it, for the reach search. A warship still to act this round
+# holds that turn's movement already (a boss's first round, a Surge, a pin, an engine hit that only bites next round), so it
+# comes back as it is. One that has acted, fired or braced gets a copy with the fresh movement rules.gd startSideTurn hands
+# out, and so does every wing. The live ship is only read. Movement an ability or a warned Command would add is left out.
+func _threat_mover(e: Dictionary) -> Dictionary:
+	var ahead := int(_alt or phase == "enemy")   # rounds until a fresh turn: Classic starts the enemy's later in your round
+	var spent: bool = ahead == 0 or R.jt(e.get("activated")) or R.jt(e.get("braced")) or R.jt(e.get("postFire"))
+	if not R.jt(e.get("isSq")) and (e["side"] == "player" or not spent): return e   # your own ship is asked about as it stands
+	var next := e.duplicate()
+	next.merge({"mp": max(1, e["speed"] - e["st"]["engine"]), "turnsLeft": e["turns"], "braced": false, "moved": false,
+		"postFire": false, "postMp": 0, "pivotUsed": false, "noTurn": false}, true)
+	if ahead == 0: R._pkg3aEnemyMp(next)
+	if next.get("m3Pin") != null and next["m3Pin"] == R.B["round"] + ahead: next["mp"] = 0
+	return next
 # The raw damage of guns ws at each distance under span: [bits * span + distance] for the arcs that bear (rules.gd _arc_bits),
 # and [distance] for the most any facing brings.
 func _threat_table(ws: Array, mul, span: int) -> PackedFloat64Array:
