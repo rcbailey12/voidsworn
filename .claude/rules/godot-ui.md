@@ -48,8 +48,8 @@ replacing R585's keycap pills on buttons. Check: `godot/ui/test/keycap_trim_4320
 the plates shown at any fleet size.** One floor, 17 (the old 12 px floor is retired). Why: Ryan asked for a readability pass (R176); text overlapped
 the flagship name (R177). Set: Ryan (R176); one floor Board. Ids: rail-06, uispec-02, R136b.
 
-9.5 **Battle screen: KEEL, the bottom shelf and two corner blocks.** Ryan picked KEEL v5 on Nov 17 (issue 1021) to open up
-the board, replacing the E1 Ledger rail. **Glacier #92b8e8 is for shield readouts only, on every screen; the shields drawn in
+9.5 **Battle screen with the H8-1 orders deck and H6-B target card.** The left fleet rail keeps the board clear.
+**Glacier #92b8e8 is for shield readouts only, on every screen; the shields drawn in
 space keep faction colours.** Set: Ryan, Nov 11 (R210: "Glacier pale blue", "Yes, that's right"). Replaces R3's "interface
 shield bars stay cyan". Ids: R3b, plan-02. See docs/playbooks/screens.md for the layout.
 **The Tier 3 battle HUD uses H6-B for enemy detail (R570).** Hover over any
@@ -92,9 +92,9 @@ Why: a run is meant to be lost; the debrief names what the death bought (contrib
 
 9.13 **After a battle: one prize screen, one confirm; a prize may open for detail before the confirm.** Set: Ryan (R23, R216).
 
-9.14 **Keep every ship reachable from the battle HUD when the fleet outgrows its space.** KEEL pages the fleet strip when it
-fills; hover gives the full name and health. This replaces E1's "and N more" hover (R220, Ryan: "yes that's fine"). Why: a
-large fleet can outgrow the available space, but the strip is also how the player picks a ship. See issue 1021.
+9.14 **Keep every ship reachable from the battle HUD when the fleet outgrows its space.** The fleet rail pages when
+it fills. Hover gives the full name and health. This replaces E1's "and N more" hover (R220, Ryan: "yes that's fine"). Why: a
+large fleet can outgrow the available space, but the rail is also how the player picks a ship. See issue 1021.
 
 9.15 **The start screens (title, Settings, Credits, faction and admiral, flagship aspect, Progression, Lineage, Help) build
 from one kit, godot/ui/theme/orders_kit.gd, on glass_shell's orders sheet.** One font set (Big Shoulders Display heads,
@@ -137,6 +137,10 @@ round 1 (Neon player audit, Nov 21). Set: Ryan (R378, issue 1451).
 9.19 **New boss and build-variety content is options first** (9.10): bosses are one difficult single-phase fight with no
 second phase, and only the boss's death wins a boss fight (R440, issue 1885); capstone perks, relics, admiral command twists and own Glasswright and Chorus abilities
 come as a design pack first (issue 1453). Set: Ryan (R377, R379, R440).
+
+See [issue 4581](https://github.com/rcbailey12/voidsworn/issues/4581) for Ryan's `UI-BIBLE-LOCK-1` picks.
+Rules 9.20 and 9.21 apply the feedback in `docs/RYANS_BAR.md` items 16 (Playtest 9), 17 (Playtest 8) and
+19 (icons and fonts). Item 18 is R593.
 
 9.20 **Picture, line, hover; one E3 stat pill grammar for every decision.** Every choice, stat and condition reads in three
 steps, in this order: the icon and the framed figure first, a line of six words or fewer second (only what the figure

@@ -1,6 +1,6 @@
 # The Fable program: one finished battle, and playbooks other models can run
 
-Issue 405. FINDINGS R167. Written by the Board (Fable 5.2), Nov 10 2026.
+Issue 405. R167. Written by the Board (Fable 5.2), Nov 10 2026.
 
 ## What Ryan asked for
 
@@ -40,8 +40,8 @@ His scope answers:
   start on the ship (370), shields that hug the hull with one shield pool, per-side coverage and lossy power routing, resting as Rim and Gap (R246 replaces R163 item 2's four strengths and invisible rest; 371 rules first, then 372 the look; design in contrib/muse/design/shields_2026_11/).
 - **Space**: nebula and ion storm hexes with depth (368), a board planet and rocks from real data, remixed past recognition
   (R163 item 3; 369), the black hole and sky calm enough that ships and effects win.
-- **Screen**: the ember orders-sheet look (R191) in the KEEL battle layout (issue 1021, RULEBOOK 9.5). Shield readouts
-  use Glacier #92b8e8 (R210).
+- **Screen**: the ember orders-sheet look (R191) with the H8-1 deck and H6-B target card (RULEBOOK 9.5).
+  Shield readouts use Glacier #92b8e8 (R210).
 - **Sound**: scoped (R171: weapons, hits and deaths, buttons and menus, ambience, music; "Clean and tactical"). Routing is in
   (issue 506). See docs/playbooks/sound.md for sound weight, listening and redo checks.
 - **Done**: a capture of the whole fight and its look bench sheet, and Ryan says yes.
@@ -50,7 +50,8 @@ His scope answers:
 
 1. **Options.** The Board prepares two or three options: a bench sheet of real captures where the thing exists, a flat mockup where
    it does not. Cheap, fast, and never more than one sheet per decision.
-2. **Pick.** Ryan picks, with one image and two lines in front of him. The pick is recorded in FINDINGS with his words.
+2. **Pick.** Batch non-urgent decision cards in chat (1.8, R521). Keep one-off picks in the issue body.
+   Record standing rulings in `contrib/opus/findings/R<n>.md` with Ryan's words and the path they landed in (2.15).
 3. **Build.** Use the dated routing in contrib/opus/LOOP.md "The seats". Build one worked example first.
 4. **Proof.** Follow RULEBOOK 12.5 for the before and after. Run the same pins, rows and fleet twice with distinct
    unused `LB_HOME` folders under the job's relayed attempt directory (`%OJ_OUT%`), keep both render logs and use the second result. The Board checks camera 170 first
@@ -147,8 +148,8 @@ frame gate numbers, the data sources and the remix rules ("Shouldn't be obvious 
 ### 4. Screens (lighter)
 
 The campaign map and its rail are built (R165, R176, R177); docs/playbooks/screens.md is written from them. Lime is retired
-(R191): every screen takes the ember orders-sheet look as it is next built. The battle HUD uses KEEL (issue 1021,
-RULEBOOK 9.5). Build the debrief and the other screens from screens.md's template.
+(R191): every screen takes the ember orders-sheet look as it is next built. For the battle deck and pinned card see
+RULEBOOK 9.5. Build the debrief and the other screens from screens.md's template.
 
 ### 5. Sound (lighter)
 
@@ -161,42 +162,12 @@ docs/playbooks/sound.md. The original plan put sound weight, listening and the r
 2. **Inputs**: what must exist before you start.
 3. **Steps**: numbered, with the exact job files and commands.
 4. **The check that proves it**: bench rows, cameras, numbers, and what a pass looks like.
-5. **Traps**: what went wrong before, each with its FINDINGS row.
+5. **Traps**: what went wrong before, each with its issue or ruling number.
 6. **Worked example**: the pull requests that did it once.
 7. **Job template**: the issue block to copy for the next item of this kind.
 8. **Seat**: who runs it, and when to hand a picture back to the Board.
 
 A playbook is done when a model that has never seen this repo ships the next item from it and the Board changes nothing.
-
-## Pick Sheets (Ryan, Nov 22 2026; RULEBOOK 1.8, R408). SUPERSEDED by R521
-
-Since Dec 2 2026 (R521, Ryan: "Cards in chat are better.") non-urgent picks go to Ryan as batched decision cards in chat,
-each with the Board's pick and one labelled picture; the sheet rules below are history.
-
-Ryan's non-urgent product and visual calls wait for one of two sheets a day. The Board compiles each one in its own
-thread and the coordinator carries it to the project chat with the pictures attached.
-
-- **When.** Morning sheet by 8 AM Central, Evening sheet by 6 PM Central. An empty sheet is not sent.
-- **What goes on it.** Picks that change what Ryan sees, hears or plays, money, and anything only he can approve. Never
-  status, never a technical choice the Board can make itself (RULEBOOK 2.1).
-- **Outside the sheets** the Board interrupts him only for: PC disk under 75 GB, a key to paste, or a stuck job to kill.
-- **Format.** A title line, then numbered items. Each item is one question in plain words, two to four lettered options
-  with what each means for what he will see, the Board's pick and why in one line, and one current picture with its code
-  name on it (no taller than 720 px, plus full-size close crops of the detail that matters, R556). A yes or no item says so. He answers on one line, `1=B, 2=Yes, 3=skip`; a skipped
-  or unanswered item rolls to the next sheet once, then the Board decides it with its pick and says so.
-
-```
-Evening Pick Sheet, Nov 22 (3 picks)
-
-1. Hit sparks on Glasswright glass: which look? (picture: GH2_sheet)
-   A. White glints only   B. White glints plus a short blue crack   C. Keep today's
-   Pick: B, it reads as glass at battle distance.
-2. Run the ElevenLabs sound pilot tonight (about 2,200 credits)? Yes or No.
-   Pick: Yes, it is the last step before you can hear the new sounds.
-3. ...
-
-Answer like: 1=B, 2=Yes
-```
 
 ## Budget and pacing
 
@@ -208,14 +179,13 @@ Answer like: 1=B, 2=Yes
 
 ## November 2026 decision history
 
-Made (his words are in FINDINGS):
+For Ryan's words, look up the ruling numbers under RULEBOOK 2.15.
 1. Explosions: route B with flash plus hot core (R170). "Explosions are looking much better" (R180).
 2. The finished battle's fleets: Sunward against Eclipse (R180).
 3. The campaign map: the Briefing layout over the real 3D scene, the approach to the star, routes only, fight stops show the
    enemy, regions as scenery (R165, R170, R174, R181). Rocks turn slowly by default (R212: "Nah, I like the rotation of
    asteroids").
-4. The interface look: the ember orders sheet everywhere, lime retired (R176, R177, R191). The battle screen uses KEEL
-   (issue 1021). Glacier is for shield readouts only, and 3D shields keep faction colours (R210).
+4. The interface look: the ember orders sheet everywhere, lime retired (R176, R177, R191). Glacier is for shield readouts only, and 3D shields keep faction colours (R210).
 5. Sound scope (R171); the cinematic audit and its build order: flash counter, hits, movement, sound, kill moment (R193).
 6. Movement: smooth, never sudden, feels like space (R189); the main engine does the travelling (R195).
    R466 (issue 2335) rounds powered turns of 60 degrees or less at real leg junctions without stopping, banks by class

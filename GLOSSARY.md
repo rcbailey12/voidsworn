@@ -1,7 +1,7 @@
 # Glossary
 
 The words this project uses, so every agent and skill names things the same way (issue 1658). Definitions only: rules
-and their reasons live in `docs/RULEBOOK.md`, decisions in `contrib/opus/FINDINGS.md`.
+and their reasons live in `docs/RULEBOOK.md`, standing rulings in `contrib/opus/findings/R<n>.md` (RULEBOOK 2.15).
 
 ## The game
 

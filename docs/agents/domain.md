@@ -4,7 +4,7 @@ How the skills in `.agents/skills/` read this repo's domain documents (issue 165
 
 - **`GLOSSARY.md`** at the repo root: the project's words. One context only (no GLOSSARY-MAP.md). Use its terms in issue
   titles, specs, reviews and code names; add a term when a new one is settled.
-- **Decisions are not ADRs here.** Every rule in force, with its reason, is in `docs/RULEBOOK.md`; the dated rulings are
-  rows in `contrib/opus/FINDINGS.md`. Never create `docs/adr/`. Where a skill says "offer an ADR", propose a RULEBOOK or
-  playbook edit with a FINDINGS row instead (R214), and remember only Ryan makes rulings.
+- **Standing rulings.** Only Ryan rules. Propose the change in the relevant RULEBOOK section or playbook.
+  Include `contrib/opus/findings/R<n>.md` in the same PR with Ryan's words and a "landed in" path (R214).
+  Keep one-off decisions in the issue body. Skip ADRs (RULEBOOK 2.15).
 - Area playbooks are in `docs/playbooks/` (PROGRAM.md first). Nothing under `docs/archive/` is followed.

@@ -6,7 +6,7 @@ description: Game-UI craft and anti-slop pass for Voidsworn's Godot screens. Use
 # Voidsworn UI craft
 
 The craft lens on top of the Tier 3 kit (`godot/ui/theme/t3_kit.gd`, preloaded as `Kit`). The rules it serves win over
-it: RULEBOOK section 9 (`.claude/rules/godot-ui.md`), `docs/playbooks/screens.md` and `docs/RYANS_BAR.md` line 15. It
+it: RULEBOOK section 9 (`.claude/rules/godot-ui.md`), `docs/playbooks/screens.md` and `docs/RYANS_BAR.md` items 15 to 19. It
 polishes inside a picked design: a new layout, frame or look goes to Ryan as two or three options first (9.10).
 
 **The decision test** (Ryan, issue 4030): "Does the information presented give the user a meaningful ability to change or
@@ -255,4 +255,6 @@ or P1 is open, the checks pass with no `SCRIPT ERROR`, and the pictures you grad
    grade it with the step 2 list: a headless pass alone never clears a UI change.
 7. **PR body.** The decision sentence, what each P level found and fixed, every moved item with its route (9.3), the
    checks run with their scales, the pictures (one per item with its code name, no taller than 720 px, plus full-size
-   crops, R556), and a PASS or FAIL line for each `docs/RYANS_BAR.md` item that applies (line 15 on every screen).
+   crops, R556), and a PASS or FAIL line for each `docs/RYANS_BAR.md` item that applies (item 15 on every screen).
+   Check visual clarity (16), sentence flow (17), word choice (18) and icon and font consistency (19) against
+   rules 9.20 and 9.21 and [Ryan's picks in issue 4581](https://github.com/rcbailey12/voidsworn/issues/4581).
