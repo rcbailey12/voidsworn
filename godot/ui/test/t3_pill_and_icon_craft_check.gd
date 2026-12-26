@@ -182,33 +182,36 @@ func _check_icon_chip_meta() -> void:
 	wrap.queue_free()
 
 
-# 6. Every Wave 1 icon id passes four strict KEEL craft invariants (Neon R1 Blocker 1 upgrade):
-#    - returns a real Texture2D at 128x128 or bigger
-#    - zero alpha on the raster border at both normal and heavy weight (no miter / arrow / vertex clips)
-#    - ink coverage in [0.03, 0.55] inside the safe inner margin (not blank, not filled solid)
-#    - visual centroid sits inside the safe inner box (optically centred)
-#    - distinct silhouettes across the 13 new Wave 1 glyphs (Jaccard similarity under 0.85 pairwise)
+# 6. All future KEEL marks get both weights and pairwise checks by default.
 const MIN_INK_FRAC := 0.03
 const MAX_INK_FRAC := 0.55
-const WAVE1_NEW_GLYPHS := [
-	"no_fire", "no_move", "hunter_clock", "shop_price", "salvage_pay", "gate_skull", "transit_repair",
-	"credit_cost", "bio_cost", "fleet_pill", "renown", "xp_award", "cp_slot",
+# Frozen pre-Wave 1 artwork, including authored H5 overrides and aliases. Never add new IDs here.
+const LEGACY_EXEMPT_GLYPHS := [
+	"battery", "lance", "torpedo", "flak", "bio", "gauss", "hull", "shield", "brace", "focus",
+	"turn", "fire_effect", "end", "command", "move", "arc", "ram", "wings", "role", "repair",
+	"phase", "next", "cancel", "undo", "collapse", "flame", "bolt", "chain", "blast", "crit",
+	"nova", "formation", "wall", "last_stand", "half_hull", "range", "mark", "storm_eye", "swarm",
+	"pierce", "breach", "scatter", "reload", "flank", "roll_call", "shield_break", "restart",
+	"coins", "war_banner", "relic_crit", "still_fire", "relic_flame", "coolant", "fleet_slot",
+	"reflect", "cloak", "turn_left", "turn_right", "back", "expand", "arc_aft", "arc_fore",
+	"arc_port", "arc_stbd", "arc_turret", "close", "deck_collapse", "deck_expand", "hull_mark",
+	"pin", "shield_mark", "stat_armor", "stat_evasion", "surge", "warn",
 ]
 
 
 # Pulls the raster for a glyph and runs the craft invariants. Returns the binary ink mask (true=alpha>0.5) so the
 # distinctiveness pass can diff it against every other glyph.
-func _craft_check_glyph(id: String, heavy: bool) -> Array:
+func _craft_check_glyph(id: String, heavy: bool) -> PackedByteArray:
 	var weight := "heavy" if heavy else "normal"
 	var tex: Texture2D = KeelIcons.glyph(id, heavy)
 	check(tex != null and tex.get_size().x >= 128 and tex.get_size().y >= 128,
 		"KEEL glyph '%s' (%s) renders at 128x128 or bigger" % [id, weight])
 	if tex == null:
-		return []
+		return PackedByteArray()
 	var img := tex.get_image()
 	if img == null:
 		check(false, "KEEL glyph '%s' (%s) has no image" % [id, weight])
-		return []
+		return PackedByteArray()
 	if img.is_compressed():
 		img.decompress()
 	var w := img.get_width()
@@ -216,80 +219,69 @@ func _craft_check_glyph(id: String, heavy: bool) -> Array:
 	# Neon R2 Blocker 2: the safe-margin invariant is the real one. At 128x128 the [4..28] / 32 grid safe box maps to
 	# [16..112] px. Any pixel with alpha >= 0.1 that leaks past that box is a miter spike, a square cap overhang or an
 	# arrow apex that will bloat into the pill chamfer at 18 px. Enforce it on every column and row outside the box.
-	var lo := int(float(w) * 4.0 / 32.0)
-	var hi := int(float(w) * 28.0 / 32.0)
+	var border_clear := true
 	var leak := 0
-	for y in h:
-		for x in w:
-			if x < lo or x >= hi or y < lo or y >= hi:
-				if img.get_pixel(x, y).a >= 0.1:
-					leak += 1
-	check(leak == 0,
-		"KEEL glyph '%s' (%s): 0 ink leak past the [4..28] safe margin, got %d px (box [%d..%d] on a %dx%d raster)"
-		% [id, weight, leak, lo, hi - 1, w, h])
-	# Ink coverage: scan the full raster. Count pixels with alpha above 0.5 (binarised ink mask) and divide by total.
-	var mask: Array = []
 	var ink := 0
-	mask.resize(w * h)
+	var centre := Vector2.ZERO
 	for y in h:
 		for x in w:
-			var on := img.get_pixel(x, y).a > 0.5
-			mask[y * w + x] = on
-			if on:
+			var alpha := img.get_pixel(x, y).a
+			if alpha > 0.0 and (x == 0 or x == w - 1 or y == 0 or y == h - 1):
+				border_clear = false
+			if alpha >= 0.1 and (x < w / 8 or x >= w * 7 / 8 or y < h / 8 or y >= h * 7 / 8):
+				leak += 1
+			if alpha > 0.5:
 				ink += 1
+				centre += Vector2(x, y)
+	var label := "KEEL glyph '%s' (%s)" % [id, weight]
+	check(border_clear, label + ": transparent border")
+	check(leak == 0, label + ": %d px outside the [4..28] safe margin" % leak)
 	var frac := float(ink) / float(w * h)
-	check(frac >= MIN_INK_FRAC and frac <= MAX_INK_FRAC,
-		"KEEL glyph '%s' (%s): ink fraction %.3f in [%0.2f, %0.2f]" % [id, weight, frac, MIN_INK_FRAC, MAX_INK_FRAC])
-	# Visual centroid: average x,y of all inked pixels must land inside the safe inner box (12%..88% of the raster).
+	check(frac >= MIN_INK_FRAC and frac <= MAX_INK_FRAC, label + ": ink fraction %.3f" % frac)
 	if ink > 0:
-		var cx := 0.0
-		var cy := 0.0
-		for y in h:
-			for x in w:
-				if mask[y * w + x]:
-					cx += x
-					cy += y
-		cx /= float(ink)
-		cy /= float(ink)
-		check(cx >= w * 0.12 and cx <= w * 0.88 and cy >= h * 0.12 and cy <= h * 0.88,
-			"KEEL glyph '%s' (%s): centroid (%.1f, %.1f) sits inside the safe inner box" % [id, weight, cx, cy])
-	return [id, mask, w, h, ink]
+		centre /= Vector2(w, h) * ink
+		check(centre.x >= 0.12 and centre.x <= 0.88 and centre.y >= 0.12 and centre.y <= 0.88,
+			label + ": centroid %s inside the safe inner box" % centre)
+	# Compare silhouettes on one grid even if a later glyph has a larger source raster.
+	if w != 128 or h != 128:
+		img.resize(128, 128, Image.INTERPOLATE_LANCZOS)
+	var mask := PackedByteArray()
+	for y in 128:
+		for x in 128:
+			mask.append(int(img.get_pixel(x, y).a > 0.5))
+	return mask
 
 
 func _check_keel_glyphs() -> void:
-	# Pass 1: every Wave 1 glyph is known. The 13 NEW glyphs get the strict craft invariants (border-zero, ink,
-	# centroid); the existing glyphs (coins, hull, bolt and friends) keep the one legacy assertion for continuity.
 	for id in WAVE1_ICONS:
 		check(KeelIcons.has_glyph(id), "KEEL glyph '%s' is known" % id)
-	# Pass 2: strict invariants on the 13 new glyphs only.
-	var masks: Array = []
-	for id in WAVE1_NEW_GLYPHS:
-		if not KeelIcons.has_glyph(id):
-			continue
-		_craft_check_glyph(id, false)
-		var info := _craft_check_glyph(id, true)
-		if info.size() == 5:
-			masks.append(info)
-	# Pass 3: pairwise distinctiveness over the 13 NEW glyphs. Same raster size for every mask so Jaccard is comparable.
-	for i in masks.size():
-		for j in range(i + 1, masks.size()):
-			var a = masks[i]
-			var b = masks[j]
-			var am = a[1]; var bm = b[1]
-			var inter := 0
-			var uni := 0
-			for k in am.size():
-				if am[k] or bm[k]:
-					uni += 1
-					if am[k] and bm[k]:
-						inter += 1
-			var jaccard := float(inter) / float(maxi(1, uni))
-			check(jaccard <= 0.85,
-				"KEEL glyphs '%s' vs '%s' are visually distinct (Jaccard %.3f, cap 0.85)" % [a[0], b[0], jaccard])
-	# Pass 4: every Wave 1 icon (existing + new) has non-empty alpha inside the safe inner margin so a missing-glyph
-	# blank never ships. Keeps the legacy check for the 9 existing icons the Vault and Sector Briefing also reuse.
+	var ids := KeelIcons.PATHS.keys()
+	ids.append_array(KeelIcons.ALIASES.keys())
+	for file in DirAccess.get_files_at(KeelIcons.DIR + "h5"):
+		if file.ends_with(".svg") and not ids.has(file.get_basename()):
+			ids.append(file.get_basename())
+	for heavy in [false, true]:
+		var masks := {}
+		for id in ids:
+			if id in LEGACY_EXEMPT_GLYPHS:
+				continue
+			var mask := _craft_check_glyph(id, heavy)
+			if mask.is_empty():
+				continue
+			for other in masks:
+				var previous: PackedByteArray = masks[other]
+				var inter := 0
+				var union_count := 0
+				for k in mask.size():
+					inter += mask[k] & previous[k]
+					union_count += mask[k] | previous[k]
+				var jaccard := float(inter) / float(maxi(1, union_count))
+				check(jaccard < 0.85, "KEEL glyphs '%s' vs '%s' (heavy=%s) Jaccard %.3f below 0.85"
+					% [id, other, heavy, jaccard])
+			masks[id] = mask
+	# Keep the lighter check for older glyphs reused by Wave 1.
 	for id in WAVE1_ICONS:
-		if WAVE1_NEW_GLYPHS.has(id):
+		if id not in LEGACY_EXEMPT_GLYPHS:
 			continue
 		if not KeelIcons.has_glyph(id):
 			continue
