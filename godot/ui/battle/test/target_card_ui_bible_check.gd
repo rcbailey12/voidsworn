@@ -3,6 +3,10 @@ extends SceneTree
 ##   1. Every deciding figure on the card is a pill from the kit: its shield, its hull, the volley's damage, what that should
 ##      do ("Likely destroys") and the return fire, each in its own tone behind its own icon. A gun's row leads with its
 ##      weapon icon, and a click on any part of the row toggles that gun once.
+##   -  Issue 4630: the shield, the hull and the three sections print on the ship itself, once each, and the card is as wide as
+##      its words need, with no gulf in a gun's row or its column. "Likely" needs better than even odds (Astra Slice 3, P1), a
+##      gun that stays out always says why (P2 3), a wing has no sections (P2 4), and a tip under a still pointer follows
+##      what the card now says there (P2 6).
 ##   2. Nothing is clipped or touches at seven window sizes, and a row holds at most three pills.
 ##   3. Every hover is one or two plain ASCII sentences in the game's own terms, on made-up cards and on real battles.
 ##   4. The corner panels stand on one centred band on an ultrawide window, in ledger.gd and hud.gd alike. At 16:9 every panel
@@ -70,7 +74,11 @@ func _run() -> void:
 			await _free(h)
 	var h := await _hud(Vector2i(1920, 1080), 1.0)
 	await _check_outcomes(h)
+	_check_odds()
 	await _check_clicks(h)
+	await _check_still_pointer(h)
+	await _check_idle_guns(h)
+	await _check_wing(h)
 	await _check_hovers(h)
 	await _check_real_battles(h)
 	_check_nodes(h)
@@ -188,12 +196,12 @@ func _check_card(h: HUD, tag: String) -> void:
 	await _pin(h, _foe())
 	var tc = h.target_card
 	var k: float = h.k
-	check(_said(_pill(h, "sh")) in ["13 / 20 shield", "13 shield"] and _said(_pill(h, "hull")) in ["37 / 71 hull", "37 hull"] and _said(_pill(h, "volley")) == "34 damage"
+	check(_said(_pill(h, "sh")) in ["13/20", "13"] and _said(_pill(h, "hull")) in ["37/71", "37"] and _said(_pill(h, "volley")) == "34 damage"
 		and _said(_pill(h, "outcome")) == "May destroy" and _said(_pill(h, "returns")) == "18 return fire",
 		"%s: the pills say what they should (%s)" % [tag, tc.pills.map(_said)])
 	var inside := Rect2(Vector2.ZERO, tc.pinned_card.size)
 	var words: Array = tc.items.filter(func(it): return not it.get("pill", false)).map(_rect)
-	var solid: Array = words + tc.section_chips.values() + tc.meters.map(func(m): return m.bar) + tc.gun_icons.map(func(g): return g.r) + [tc.close_rect, tc._well_rect]
+	var solid: Array = words + tc.section_chips.values() + tc.section_rects.values() + tc.meters.map(func(m): return m.bar) + tc.gun_icons.map(func(g): return g.r) + [tc.close_rect]
 	var bad := []
 	var rows := {}
 	for p: Dictionary in tc.pills:
@@ -205,10 +213,13 @@ func _check_card(h: HUD, tag: String) -> void:
 		var whole: bool = r.size.y >= Kit.PILL_HEIGHT * k - 1.0 and node.size.x >= node.get_combined_minimum_size().x and row.get_children().all(func(c: Control) -> bool:
 			return c.size.x >= c.get_combined_minimum_size().x - 0.5 and Rect2(Vector2.ZERO, node.size).encloses(Rect2(row.position + c.position, c.size)))
 		var apart: bool = solid.all(func(o): return not r.grow(-0.5).intersects(o)) and tc.pills.all(func(o): return is_same(o, p) or not r.grow(Kit.PILL_INTERNAL_GAP * k * 0.5).intersects(o.r))
-		if not kit or not whole or not apart or not inside.encloses(r):
+		var home: bool = tc._well_rect.encloses(r) if p.kind in ["sh", "hull"] else not tc._well_rect.intersects(r)
+		if not kit or not whole or not apart or not home or not inside.encloses(r):
 			bad.append([p.kind, r, kit, whole, apart])
 	check(bad.is_empty(), "%s: every pill is the kit's own, whole, inside the card and clear of its neighbours (%s)" % [tag, bad])
 	check(rows.values().max() <= 3, "%s: at most three pills in a row (%s)" % [tag, rows])
+	_check_ship(h, tag)
+	_check_hug(h, tag)
 	check(tc.items.all(func(it): return inside.encloses(_rect(it)) and float(it.size) >= 17.0 and not str(it.t).ends_with("...")), "%s: every word is whole and 17 px or more" % tag)
 	var card: Rect2 = tc.pinned_rect()
 	check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(card) and not h.ledger.blockers.any(func(b): return b.grow(-0.5).intersects(card.grow(-0.5))),
@@ -223,18 +234,86 @@ func _check_card(h: HUD, tag: String) -> void:
 	h.unpin_target()
 
 
+# Issue 4630: the ship is the readout. The shield figure crowns the arc over the hull, the hull figure and its bar run along
+# the frame's bottom lip, and PROW, MID and ENG stand on their own slices, in that order. Nothing says any of it again.
+func _check_ship(h: HUD, tag: String) -> void:
+	var tc = h.target_card
+	var well: Rect2 = tc._well_rect
+	var ship: Rect2 = tc.paper_doll_hull_rect
+	var sh := _pill(h, "sh")
+	var hull := _pill(h, "hull")
+	var arc: Array = Array(tc.meters[0].get("curve", PackedVector2Array()))
+	check(well.encloses(ship) and sh.r.end.y < ship.position.y and hull.r.position.y > ship.end.y - 1.0 and arc.size() > 2
+		and arc.all(func(p: Vector2): return well.has_point(p) and p.y > sh.r.end.y) and arc[arc.size() / 2].y < ship.position.y and absf(arc[arc.size() / 2].x - ship.get_center().x) <= 1.0,
+		"%s: the shield figure crowns the arc, and the arc bows over the hull (%s, %s, %s)" % [tag, sh.r, ship, hull.r])
+	var bar: Rect2 = tc.meters[1].bar
+	check(well.encloses(bar) and (bar.position.y >= hull.r.end.y or bar.position.x >= hull.r.end.x) and bar.encloses(tc.meters[1].loss) and tc.meters[1].loss.has_area(), "%s: the hull bar lies on the frame's bottom lip, with the volley's part of it" % tag)
+	var chips: Array = ["prow", "mid", "eng"].map(func(zk): return tc.section_chips.get(zk, Rect2()))
+	check(chips.all(func(r: Rect2): return r.has_area() and well.encloses(r)) and chips[0].end.x <= chips[1].position.x and chips[1].end.x <= chips[2].position.x,
+		"%s: PROW, MID and ENG stand apart inside the ship's frame, bow first (%s)" % [tag, chips])
+	var said: Array = tc.items.filter(func(it): return it.role in ["section", "section_hp"]).map(func(it): return str(it.t))
+	check(said == ["PROW", "11", "MID", "17", "ENG", "9"] and tc.items.filter(func(it): return it.t in ["PROW", "MID", "ENG"]).size() == 3,
+		"%s: each section says its name and its share of the 37 hull once (%s)" % [tag, said])
+
+
+# Issue 4630 (Ryan: a one-gun shot left "Oath lance" stranded far from "87%"): the card hugs its words, and its column is full.
+func _check_hug(h: HUD, tag: String) -> void:
+	var tc = h.target_card
+	var k: float = h.k
+	var card: Rect2 = tc.pinned_rect()
+	var well: Rect2 = tc._well_rect
+	var ends: Array = [well.end.x] + tc.pills.map(func(p): return p.r.end.x) + tc.items.filter(func(it): return it.role != "name").map(func(it): return it.x + it.w)
+	check(ends.max() >= card.size.x - 14.0 * k - 1.0 and card.size.x <= 760.0 * k, "%s: the card ends where its ship and its words do (%.0f design px)" % [tag, card.size.x / k])
+	if well.end.x > card.size.x * 0.75:
+		return   # a slot too narrow for a column: the pills run under the ship
+	var parts: Array = tc.pills.filter(func(p): return not p.kind in ["sh", "hull"]).map(func(p): return p.r) + tc.gun_icons.map(func(g): return g.r)
+	parts.sort_custom(func(a: Rect2, b: Rect2): return a.position.y < b.position.y)
+	var gulf: float = maxf(parts[0].position.y - well.position.y, well.end.y - parts[-1].end.y)
+	for i in range(1, parts.size()):
+		gulf = maxf(gulf, parts[i].position.y - parts[i - 1].end.y)
+	check(gulf <= 52.0 * k, "%s: no empty band beside the ship (%.0f design px at most)" % [tag, gulf / k])
+	var gaps := []
+	for pct: Dictionary in tc.items.filter(func(it): return it.role == "weapon_pct"):
+		var before: Array = tc.items.filter(func(it): return it.role in ["weapon", "gun_side"] and absf(it.y - pct.y) < 12.0 * k).map(_rect) + tc.trait_icons.map(func(t): return t.r).filter(func(r: Rect2): return absf(r.position.y - pct.y) < 12.0 * k)
+		gaps.append((float(pct.x) - before.map(func(r: Rect2): return r.end.x).max()) / k)
+	check(gaps.is_empty() or gaps.min() <= 58.0, "%s: a gun's hit chance stands close by its name (%s design px)" % [tag, gaps])
+
+
+# One volley as the card reads it: [hit chance, shots, average shield drain, average hull damage] a gun.
+func _volley(guns: Array) -> Array:
+	var out := []
+	for g: Array in guns:
+		out.append({"i": out.size(), "name": "Oath lance", "kind": "lance", "arc": "F", "ready_fire": true, "hit": g[0], "dmg": int(g[2] + g[3]), "shots": g[1], "dmg_mult": int(g[2] + g[3]),
+			"why": "", "best": out.is_empty(), "sh_take": float(g[2]), "hl_take": float(g[3])})
+	return out
+
+
 func _check_outcomes(h: HUD) -> void:
-	var sure := func(sh: float, hl: float) -> Array:
-		return [{"i": 0, "name": "Oath lance", "kind": "lance", "arc": "F", "ready_fire": true, "hit": 100, "dmg": 20, "shots": 1, "dmg_mult": int(sh + hl), "why": "", "best": true, "sh_take": sh, "hl_take": hl}]
-	var likely := func(sh: float, hl: float, full: int) -> Array:
-		return [{"i": 0, "name": "Oath lance", "kind": "lance", "arc": "F", "ready_fire": true, "hit": 62, "dmg": int(sh + hl), "shots": 2, "dmg_mult": full, "why": "", "best": true, "sh_take": sh, "hl_take": hl}]
+	# The foe has 13 shield and 37 hull. A volley's word is certain at 100%, likely at better than even odds, and possible below.
 	for case: Array in [
-			[sure.call(13.0, 40.0), "Destroys", &"good", "breach"], [likely.call(13.0, 40.0, 40), "Likely destroys", &"good", "breach"], [likely.call(13.0, 24.0, 40), "May destroy", &"good", "breach"],
-			[sure.call(13.0, 2.0), "Breaks shields", &"shield", "shield_break"], [likely.call(13.0, 2.0, 12), "Likely breaks shields", &"shield", "shield_break"],
-			[likely.call(9.0, 0.0, 8), "May break shields", &"shield", "shield_break"], [likely.call(3.0, 0.0, 2), "", &"", ""]]:
-		await _pin(h, _foe({"weapon_odds": case[0], "bearing": 1}))
+			[[[100, 1, 13, 40]], "Destroys", &"good", "breach"], [[[80, 1, 13, 40]], "Likely destroys", &"good", "breach"], [[[62, 2, 13, 24]], "May destroy", &"good", "breach"],
+			[[[100, 1, 13, 2]], "Breaks shields", &"shield", "shield_break"], [[[80, 1, 13, 2]], "Likely breaks shields", &"shield", "shield_break"],
+			[[[62, 2, 9, 0]], "May break shields", &"shield", "shield_break"], [[[62, 2, 3, 0]], "", &"", ""],
+			# Astra Slice 3, P1: an average that empties the meter is no promise. Two shots at 62% must both land: 38%.
+			[[[62, 2, 13, 40]], "May destroy", &"good", "breach"], [[[62, 2, 13, 2]], "May break shields", &"shield", "shield_break"],
+			[[[50, 1, 13, 40]], "May destroy", &"good", "breach"], [[[51, 1, 13, 40]], "Likely destroys", &"good", "breach"],
+			# Three shots that must all land: 51% at 80% a shot, 42% at 75%.
+			[[[80, 3, 13, 37]], "Likely destroys", &"good", "breach"], [[[75, 3, 13, 37]], "May destroy", &"good", "breach"],
+			# Two guns, each enough alone: 40% and 40% is 64% together, 25% and 25% is 44%.
+			[[[40, 1, 13, 20], [40, 1, 0, 20]], "Likely destroys", &"good", "breach"], [[[25, 1, 13, 20], [25, 1, 0, 20]], "May destroy", &"good", "breach"]]:
+		await _pin(h, _foe({"weapon_odds": _volley(case[0]), "bearing": case[0].size()}))
 		var p := _pill(h, "outcome")
-		check(_said(p) == case[1] and (p.is_empty() or (p.tone == case[2] and p.icon == case[3])), "outcome: %s (got %s, %s)" % [case[1], _said(p), h.target_card.forecast])
+		check(_said(p) == case[1] and (p.is_empty() or (p.tone == case[2] and p.icon == case[3])), "outcome of %s: %s (got %s, %s)" % [case[0], case[1], _said(p), h.target_card.forecast])
+	# The finding's own shot: one gun at 40% for 20 damage averages 8 against 5 hull, and leaves the ship alive six times in ten.
+	var shot := _volley([[40, 1, 0, 8]])
+	shot[0].merge({"dmg_mult": 20}, true)
+	var weak := {"weapon_odds": shot, "bearing": 1, "hp": 5.0, "shp": 0.0, "exp_shields": 0, "exp_hull": 8}
+	await _pin(h, _foe(weak))
+	check(h.target_card.forecast.hull.after == 0.0 and h.target_card.forecast.hull.word == "POSSIBLE" and _said(_pill(h, "outcome")) == "May destroy"
+		and _pill(h, "outcome").tip == "This volley can destroy the ship, but misses can save it.",
+		"a 40%% shot of 20 against 5 hull reads May destroy, never Likely (%s, %s)" % [_said(_pill(h, "outcome")), _pill(h, "outcome").get("tip")])
+	shot[0].erase("hl_take")
+	check(h.target_card.forecast_for(_foe(weak)).hull.word == "POSSIBLE", "with no split a gun, an average that empties the hull is still only possible")
 	await _pin(h, _foe())
 	var volley := _pill(h, "volley")
 	var cost := _pill(h, "returns")
@@ -255,6 +334,40 @@ func _check_outcomes(h: HUD) -> void:
 			and str(los.tip).contains("Sear battery is out of range (16 hexes, range 5) and Oath lance has no line of sight."), "%s: one warning pill, each gun's reason on hover (%s)" % [_said(los), los.get("tip")])
 
 
+# The card's odds against every way a volley can go, counted one by one: up to 9 shots from 1 to 3 guns.
+func _check_odds() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4630
+	var worst := 0.0
+	var split := 0
+	for _round in 80:
+		var guns: Array[Dictionary] = []
+		var shots := []   # [chance, damage] a shot
+		for _g in rng.randi_range(1, 3):
+			var hit := rng.randi_range(5, 95)
+			var n := rng.randi_range(1, 3)
+			var each := float(rng.randi_range(1, 12))
+			guns.append({"hit": hit, "shots": n, "hl_take": each * n * hit / 100.0})
+			for _s in n:
+				shots.append([hit / 100.0, each])
+		var pool := float(rng.randi_range(1, 30))
+		var odds := 0.0
+		for way in 1 << shots.size():
+			var p := 1.0
+			var done := 0.0
+			for i in shots.size():
+				p *= shots[i][0] if way >> i & 1 else 1.0 - shots[i][0]
+				done += shots[i][1] if way >> i & 1 else 0.0
+			odds += p if done >= pool else 0.0
+		split += 1 if odds > 0.05 and odds < 0.95 else 0
+		worst = maxf(worst, absf(odds - _card_odds(guns, pool)))
+	check(split >= 20 and worst < 0.0001, "the odds match 80 volleys counted shot by shot (%d of them undecided, off by %.6f at most)" % [split, worst])
+
+
+func _card_odds(guns: Array[Dictionary], pool: float) -> float:
+	return preload("res://ui/battle/target_card.gd")._zero_odds(guns, "hl_take", pool)
+
+
 # A click on the icon, a trait, the name or the hit chance is a click on the gun, once.
 func _check_clicks(h: HUD) -> void:
 	await _pin(h, _foe())
@@ -264,7 +377,8 @@ func _check_clicks(h: HUD) -> void:
 	check(tc.wide and tc.hits.filter(func(x): return x.act == "toggle_weapon").size() == 2, "one toggle a gun row")
 	check([0, 1].all(func(i): return tc.hits.filter(func(x): return int(x.get("wrow", -1)) == i).size() == 1), "one row a gun, whatever its parts say (issue 4302)")
 	var row: Rect2 = tc.hits.filter(func(x): return x.act == "toggle_weapon")[0].r
-	var spots: Array = [tc.gun_icons[0].r.get_center(), row.get_center(), Vector2(row.end.x - 4.0, row.get_center().y)] + tc.trait_icons.map(func(t): return t.r.get_center())
+	var named: Array = tc.items.filter(func(it): return it.role == "weapon" and it.t == "Oath lance").map(_rect)
+	var spots: Array = [tc.gun_icons[0].r.get_center(), named[0].get_center(), Vector2(row.end.x - 4.0, row.get_center().y)] + tc.trait_icons.map(func(t): return t.r.get_center())
 	for at: Vector2 in spots:
 		for down in [true, false]:
 			var ev := InputEventMouseButton.new()
@@ -279,6 +393,64 @@ func _check_clicks(h: HUD) -> void:
 		tc._on_pinned_gui_input(_move(at))
 		check(tc._weapon_hover == 0, "a pointer on any part of the row lights that gun's arc")
 	check(tips.size() == 5, "and each part has its own words (%s)" % [tips.keys()])
+
+
+# Astra Slice 3, P2 6: a click takes a gun out while the pointer rests on its row. The row now says how to add it back, so the
+# hover must too, where the row now stands, without the pointer moving. Off the card there is nothing to bring up to date.
+func _check_still_pointer(h: HUD) -> void:
+	await _pin(h, _foe())
+	var tc = h.target_card
+	var heard := []
+	var ear := func(words: String, at: Vector2) -> void: heard.append([words, at])
+	tc.hover_tip.connect(ear)
+	var row: Rect2 = tc.hits.filter(func(x): return int(x.get("wrow", -1)) == 0)[0].r
+	var named: Rect2 = _rect(tc.items.filter(func(it): return it.role == "weapon")[0])
+	tc._on_pinned_gui_input(_move(named.get_center()))
+	check(heard.size() == 1 and str(heard[0][0]).ends_with("Click to remove it from this volley."), "a pointer on a gun's name says what a click does (%s)" % [heard])
+	var off: Array = _foe().weapon_odds.duplicate(true)
+	off[0].merge({"ready_fire": false, "excluded": true, "hit": -1, "reason": "Not in volley"}, true)
+	heard.clear()
+	await _pin(h, _foe({"weapon_odds": off, "bearing": 1}))
+	var over: Vector2 = tc._hover_at - tc.pinned_card.position
+	var now: Array = tc.hits.filter(func(x): return int(x.get("wrow", -1)) == 0 and Rect2(x.r).has_point(over))
+	check(now.size() == 1 and not heard.is_empty() and heard[-1] == ["Oath lance is out of this volley. Click to add it back.", tc.pinned_card.position + Rect2(now[0].r).position],
+		"a gun taken out under a still pointer says so at once, over its own row (%s, was %s)" % [heard, row])
+	check(h.dtip.visible and h.dtip_text.text.contains("Click to add it back"), "and the screen shows those words, not the old ones (%s)" % h.dtip_text.text)
+	heard.clear()
+	await _pin(h, _foe({"weapon_odds": [off[2]], "bearing": 0, "returns": {}, "exp_shields": 0, "exp_hull": 0}))
+	check(not heard.is_empty() and not heard.any(func(x): return str(x[0]).contains("Oath lance")) and tc._weapon_hover == -1, "a row that goes takes its words with it (%s)" % [heard])
+	tc.pinned_card.mouse_exited.emit()
+	heard.clear()
+	await _pin(h, _foe())
+	check(heard.is_empty(), "with the pointer off the card a refresh brings up no tip (%s)" % [heard])
+	tc.hover_tip.disconnect(ear)
+
+
+# Astra Slice 3, P2 3: the count of guns in arc only fills a gap, so on some cards it has no seat. The gun that cannot fire
+# still says why, once, on whichever pill is left to say it.
+func _check_idle_guns(h: HUD) -> void:
+	var guns: Array = _foe().weapon_odds
+	var seats := {}
+	for form: float in [1.0, 1.3, 1.6]:
+		h.target_card.set_scale_k(form)
+		for case: Dictionary in [{}, {"returns": {}}, {"weapon_odds": [guns[0], guns[2]], "bearing": 1}, {"weapon_odds": [guns[0], guns[2]], "bearing": 1, "returns": {}}]:
+			await _pin(h, _foe(case))
+			var seated: bool = not _pill(h, "arc").is_empty()
+			seats[seated] = true
+			var where: Array = h.target_card.pills.filter(func(p): return str(p.tip).contains("Spark flak is point defense.")).map(func(p): return p.kind)
+			check(where == (["arc"] if seated else ["volley"]), "k %.1f, %s: the gun that stays out says why on the %s pill (%s)" % [form, case.keys(), "arc" if seated else "damage", where])
+	h.target_card.set_scale_k(h.k)
+	check(seats.size() == 2, "the cards above cover both seats (%s)" % [seats])
+
+
+# Astra Slice 3, P2 4: a wing has a hull and no sections, so nothing on its card names one or takes a called shot.
+func _check_wing(h: HUD) -> void:
+	await _pin(h, _foe({"cls": "Wing", "sections": [], "hp": 12.0, "maxHp": 20.0}))
+	var tc = h.target_card
+	check(not tc.items.any(func(it): return it.role in ["section", "section_hp", "called_mod"]) and tc.section_rects.is_empty() and tc.section_chips.is_empty()
+		and tc.section_plates.is_empty() and not tc.hits.any(func(x): return x.act == "called" or x.arg in ["prow", "mid", "eng"]) and not tc.call_cue_rect.has_area(),
+		"a ship with no sections shows none and takes no called shot (%s)" % [tc.items.map(func(it): return it.t)])
+	check(tc.paper_doll_hull_rect.has_area() and _said(_pill(h, "hull")) == "12/20" and _said(_pill(h, "sh")) == "13/20", "and still shows its hull and its shield on the ship")
 
 
 func _move(at: Vector2) -> InputEventMouseMotion:

@@ -4,7 +4,8 @@ extends SceneTree
 ##   1. One gunmetal material: the console panels are the kit's own frame, and a warm H5 ink turns to steel on load.
 ##   2. Issue 4407: clear air of 12 design px or more on both sides of the target card, nothing painted in it, one baseline,
 ##      and a Ship Card that takes the target card's height (148 or 174 up to 224) without the two ever chasing each other.
-##   3. The gun list steps aside for the wide target card and stays beside the stacked one; twin guns read Port and Stbd.
+##   3. The gun list steps aside for a target card with gun rows and stays beside one with pills alone (issue 4630: at 1080p
+##      only 130% leaves the rows no room); twin guns read Port and Stbd.
 ##   4. The enemy's regen tag shows whole at every scale, in the warning tint; the section figures add up to the hull.
 ##   5. Menu has its own plate; no Threat figure; SH names the shield bar; hull and shield figures share one spacing.
 ##   6. Orders come in Tactical and Turn / Plan groups, in Title Case, with the chevron in the panel's top right corner.
@@ -239,9 +240,9 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	if tc.wide:
 		check(not L.weapons_r.has_area() and _words(_of(tc.items, "gun_side")) == ["Port", "Stbd"], "%s: the wide card has the guns, so the deck's list steps aside" % tag)
 	else:
-		check(L.weapons_r.has_area(), "%s: the stacked card has no gun rows, so the deck keeps its list" % tag)
+		check(L.weapons_r.has_area(), "%s: the narrow card has no gun rows, so the deck keeps its list" % tag)
 	if size.x == 1920:
-		check(tc.wide == (scale < 1.1), "%s: the card is wide at 100%% and stacked at 115%% and 130%%" % tag)
+		check(tc.wide == (scale < 1.2), "%s: the card has its gun rows at 100%% and 115%% and drops them at 130%%" % tag)
 
 	await _check_comms(h, tag)
 

@@ -158,32 +158,25 @@ func _check_card(h) -> void:
 		check(tc.items.any(func(it): return it.t == "0% · Folded: next attack misses")
 			and tc.hits.any(func(x): return x.act == "toggle_weapon" and x.arg == 0),
 			"Fold explains the first miss and keeps the gun selectable")
-		# the called-shot cue: with no section called a quiet line in the frame says the hull is already the aim
+		# the called-shot cue: with no section called the frame's hover says the hull is already the aim (issue 4630: off the face)
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns")), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
-		var cue: Array = tc.items.filter(func(it): return str(it.role) == "call_cue")
-		var hull_pill := Rect2()
-		for m in tc.meters:
-			if str(m.key) == "hull":
-				hull_pill = Rect2(m.pill)
-		check(cue.size() == 1 and str(cue[0].t) == TargetCard.CALL_CUE and str(cue[0].t).contains("optional")
-			and tc._well_rect.encloses(_rect(cue[0])) and not _rect(cue[0]).intersects(hull_pill)
-			and cue[0].col == GS.TEXT2 and tc.call_cue_rect.has_area()
-			and tc.hits.any(func(x): return Rect2(x.r) == tc.call_cue_rect and str(x.tip).contains("Called shots are optional")),
-			"card k=%.2f: no section called, one quiet cue in the frame (%s) says the whole hull is the aim and calling is optional" % [
-				kk, str(cue[0].t) if not cue.is_empty() else "none"])
+		var free: Vector2 = tc._well_rect.position + Vector2(tc.px(6), tc.px(50))   # beside the ship, over no figure and no section
+		var cue := str(tc.hits[tc._hit_at(free)].tip) if tc._hit_at(free) >= 0 else ""
+		check(tc.call_cue_rect == tc._well_rect and cue.begins_with("Called shots are optional, and without one a hull hit can land anywhere."),
+			"card k=%.2f: no section called, the ship frame's hover (%s) says the whole hull is the aim and calling is optional" % [kk, cue])
 		var called_hits: Array = tc.hits.filter(func(x): return str(x.act) == "called")
 		var clickable := func(rects: Dictionary) -> bool: return ["prow", "mid", "eng"].all(func(sec): return rects.has(sec) \
 			and called_hits.any(func(x): return x.arg == sec and Rect2(x.r).intersects(Rect2(rects[sec]))))
 		check(called_hits.size() == 6 and clickable.call(tc.section_rects) and clickable.call(tc.section_chips),
-			"card k=%.2f: PROW, MID and ENG stay clickable on the silhouette and on their buttons" % kk)
+			"card k=%.2f: PROW, MID and ENG stay clickable on the silhouette and on their labels" % kk)
 		for label in ["Prow (fore guns)", "Midship (flanks and shields)", "Engines (speed, turns, evasion)"]:
 			check(called_hits.any(func(x): return label in str(x.tip)), "Called section names its systems: " + label)
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns"), true, "mid"), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
-		check(not tc.items.any(func(it): return str(it.role) == "call_cue") and not tc.call_cue_rect.has_area()
+		check(not tc.hits.any(func(x): return str(x.tip).contains("optional")) and not tc.call_cue_rect.has_area()
 			and tc.crit_badge.has_area() and tc.has_fire_plan() and not tc.fire_rect.has_area(),
-			"card k=%.2f: a called section drops the cue for its crit badge; plan stays active with no duplicate card Fire" % kk)
+			"card k=%.2f: a called section drops the cue for its crit line; plan stays active with no duplicate card Fire" % kk)
 		# hidden: an enemy not aimed, a friendly ship, an out-of-range enemy have has_fire_plan() == false and no fire_rect
 		for hid in [[_card({}), "an enemy not aimed"], [_card(_fire("Fire"), false, "", "player"), "a friendly ship"],
 				[_card({}, false), "an out-of-range enemy"]]:
