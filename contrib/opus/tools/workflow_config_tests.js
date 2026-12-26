@@ -139,6 +139,23 @@ if (duet) {
   const logs = read('board_logs.yml');
   assert.match(logs, /push:\n    branches: \[main\]\n    paths:\n      - 'contrib\/opus\/LOOP\.md'\n      - 'contrib\/opus\/FINDINGS\.md'/);
   assert.match(logs, /node contrib\/opus\/tools\/memory_lint_tests\.js\n +node contrib\/opus\/tools\/doc_check_tests\.js/);
+  // Issue 4620: main checks starts no run for a push of only these files, so board logs must start for each of them.
+  const pushPaths = (text, key) => [...text.split('\n    ' + key + ':\n')[1].split(/\n {0,4}\S/)[0].matchAll(/^ {6}- '(.+)'$/gm)].map(m => m[1]);
+  const ignored = pushPaths(main, 'paths-ignore'), logged = pushPaths(logs, 'paths');
+  assert.ok(ignored.includes('HANDOFF.md') && ignored.length >= 5, 'read the paths main checks ignores: ' + ignored);
+  assert.deepEqual(ignored.filter(p => !logged.includes(p)), [], 'a push of only these paths would start no workflow');
+  // GitHub keeps one waiting run in each group and drops the older one, so a merge push must not share a sweep's group.
+  const group = /^concurrency:\n(?: +#.*\n)*  group: main-checks-\$\{\{ ([\w.=&|' ]+) \}\}\n  cancel-in-progress: false\b/m.exec(main);
+  assert.ok(group, 'main_checks.yml: read the concurrency group');
+  // These operators mean the same in a GitHub expression and in JavaScript.
+  const groupOf = event => new Function('github', 'return ' + group[1])({ event_name: event });
+  assert.deepEqual(['push', 'schedule', 'workflow_dispatch'].map(groupOf), ['push', 'nightly', 'manual'], 'main checks groups');
+  // An open version would let a new Pillow or numpy release turn every branch red on the same day.
+  const requirements = fs.readFileSync(path.join(dir, '../../tools/ci/requirements.txt'), 'utf8').trim().split(/\r?\n/);
+  assert.deepEqual(requirements.map(line => line.split('==')[0]), ['Pillow', 'numpy']);
+  for (const line of requirements) assert.match(line, /^\w+==\d+\.\d+\.\d+$/, 'tools/ci/requirements.txt must pin an exact version');
+  const seconds = require('../../../tools/ci/standing_seconds.json');
+  for (const row of ['godot_registry_tests', 'pr_preflight_tests', 'rebase_equiv_tests']) assert.ok(seconds[row] > 1, row + ' needs its measured time');
   assert.ok(checks.includes('shard: $' + '{{ fromJSON(needs.changes.outputs.game_shards) }}'));
   const gameJob = checks.split('\n  godot-game:\n')[1].split('\n  a16-fixture:')[0];
   assert.match(gameJob, /ref: \$\{\{ needs\.changes\.outputs\.main_sha \}\}\n +path: trusted-main/);
@@ -293,6 +310,16 @@ if (duet) {
   }
   const outside = [...reached].filter(f => !sel.covers(sel.RULES_INPUTS, f));
   assert.deepEqual(outside, [], 'rules job inputs missing from RULES_INPUTS in tools/ci/select_checks.js');
+  // The runners' own Node helpers are inputs too (issue 4620). The loop also visits the files it adds on the way.
+  const helpers = new Set(runners.filter(file => file.endsWith('.js')));
+  for (const file of helpers) {
+    for (const [, ref] of fs.readFileSync(path.join(root, file), 'utf8').matchAll(/\brequire\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+      helpers.add(path.relative(root, require.resolve(path.resolve(root, path.dirname(file), ref))).replace(/\\/g, '/'));
+    }
+  }
+  assert.ok(helpers.has('tools/pc/godot_check_profile.js'), 'saved_campaign.js requires the PC profile helper');
+  assert.deepEqual([...helpers].filter(f => !sel.covers([...sel.RULES_INPUTS, ...sel.RUN_EVERYTHING], f)), [],
+    'Node helpers of the rules jobs missing from RULES_INPUTS in tools/ci/select_checks.js');
   // The campaign runner and the fallback wrapper run the same reads. The planner chooses the core shard.
   const campaign = fs.readFileSync(path.join(root, 'godot/campaign/test/run_campaign_checks.sh'), 'utf8');
   const wrapper = fs.readFileSync(path.join(root, 'tools/ci/campaign_checks.sh'), 'utf8');

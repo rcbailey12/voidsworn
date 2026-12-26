@@ -34,7 +34,7 @@ const INVARIANT_ANCHORS = [
     id: 'fx_shaders_bank',
     files: [
       'godot/fx/fx_shaders.gd',
-      'godot/gen/shaders/shader_bank_manifest.txt',
+      'godot/render/test/shader_bank_manifest.txt',
       'godot/render/shader_bank.gd',
       'godot/tools/ci/vertex_probe.gd',
     ],

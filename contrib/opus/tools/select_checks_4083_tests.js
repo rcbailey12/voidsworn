@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { makePlan: hostedPlan, gameChecks } = require('../../../tools/ci/plan');
 const { select, WIDE_READ_CHECKS } = require('../../../tools/ci/select_checks');
+const { INVARIANT_ANCHORS, selectLocalChecks } = require('../../../tools/ci/select_local_checks');
 const { listText } = require('../../../tools/ci/godot_registry');
 const { makePlan: localPlan } = require('./prepush_check');
 
@@ -44,6 +45,7 @@ const dependencies = [
   ['godot/rules/data/tables.json', 'fx/test/hit_recipe_check.gd'],
   ['godot/music/music_player.gd', 'ui/test/front_end_test.gd'],
   ['godot/ui/campaign/flagship_podium.gd', 'render/test/landmark_light_probe.gd'],
+  ['contrib/opus/tools/authored_fx_allow.json', 'fx/test/fx_polish_4211_check.gd'],
 ];
 function verifyDependencies(rows, extra = []) {
   const paths = [...new Set([...rows.map(([input]) => input), ...extra])];
@@ -62,4 +64,32 @@ function verifyDependencies(rows, extra = []) {
 for (const row of dependencies) verifyDependencies([row]);
 verifyDependencies(dependencies.slice(2), ['docs/RYANS_BAR.md']);
 verifyDependencies(dependencies, ['tools/pc/jobs/publish_station.ps1']);
-console.log('PASS 6 producer dependencies and 2 mixed edits in hosted and local plans');
+console.log('PASS ' + dependencies.length + ' producer dependencies and 2 mixed edits in hosted and local plans');
+
+// Issue 4620: the selectors must see every input their checks read.
+const plan4620 = file => hostedPlan({ paths: [file], prHead: 'b'.repeat(40) }).outputs;
+// Read the documents from the test itself, so a third one cannot be left out of the selection.
+const falseRed = 'ci_false_red_3050_tests';
+const falseRedText = fs.readFileSync(path.join(__dirname, falseRed + '.js'), 'utf8');
+const documents = [...falseRedText.matchAll(/readFileSync\(path\.join\(root, '([^']+\.md)'\)/g)].map(m => m[1]);
+assert.deepEqual(documents, ['docs/RULEBOOK.md', 'CLAUDE.md'], 'documents that ' + falseRed + ' reads');
+for (const file of documents) {
+  const plan = plan4620(file), skipped = plan.skip_rows.split(',');
+  assert(plan.run_standing && !skipped.includes(falseRed), file + ' needs ' + falseRed);
+  for (const row of ['ci_plan_tests', 'godot_shard_tests']) assert(skipped.includes(row), file + ' does not need ' + row);
+  assert(!plan.run_game, file + ' needs no Godot shard');
+}
+assert(plan4620('AGENTS.md').skip_rows.split(',').includes(falseRed), 'an unrelated document needs no ' + falseRed);
+
+const profile = plan4620('tools/pc/godot_check_profile.js');
+assert(profile.run_parity && profile.run_rules_safety && profile.run_game, 'saved_campaign.js starts Godot through the profile helper');
+assert(!plan4620('tools/pc/runner_common.ps1').run_parity, 'other PC tools start no rules job');
+
+for (const { id, files } of INVARIANT_ANCHORS) {
+  for (const file of files) assert(fs.existsSync(path.join(root, file)), 'anchor ' + id + ' names a missing input: ' + file);
+}
+const bank = selectLocalChecks({ files: ['godot/render/test/shader_bank_manifest.txt'] });
+for (const name of INVARIANT_ANCHORS.find(a => a.id === 'fx_shaders_bank').checks) {
+  assert(bank.selected.some(c => c.name === name), 'the shader bank manifest needs ' + name);
+}
+console.log('PASS issue 4620: documents, the profile helper and ' + INVARIANT_ANCHORS.length + ' anchors select the checks that read them');

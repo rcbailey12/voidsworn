@@ -63,14 +63,16 @@ const a16HashedInputChanged = paths => paths.some(file => A16_HASHED_INPUTS.incl
 
 // Only waive the game for a proved tool-only PR. Unknown paths and mixed game diffs
 // keep their existing plan. Godot reads the layer recipes and uses the PC profile
-// helper in campaign tests. ci_plan_tests also checks the runner's fixture tools.
+// helper in campaign tests. fx_polish_4211_check reads the authored FX allow list.
+// ci_plan_tests also checks the runner's fixture tools.
 // Issue 4408: the ship recipe scripts and the A16 build inputs in these folders reach the game only through a
 // committed model. run_a16 has its own job for the A16 inputs, so they need no game shard.
 const TOOL_DIRS = ['tools/pc/', 'tools/colab/', 'tools/blender/', 'tools/recipe/', 'contrib/opus/tools/'];
 // station_look_3986_check builds both paths from KIT outside res://. Route them to
 // its ships group even on a tool-only diff, before deciding whether to waive Godot.
 const STATION_INPUTS = ['tools/blender/kits/hegemony_station/debris.py', 'tools/blender/kits/hegemony_station/production_finish.py'];
-const GAME_TOOLS = ['tools/blender/vfx/weapon_layers/', 'tools/pc/godot_check_profile.js', ...STATION_INPUTS];
+const GAME_TOOLS = ['tools/blender/vfx/weapon_layers/', 'tools/pc/godot_check_profile.js',
+  'contrib/opus/tools/authored_fx_allow.json', ...STATION_INPUTS];
 const isToolOnly = p => covers(TOOL_DIRS, p) && !covers(GAME_TOOLS, p);
 const docsOrToolsOnly = list => list.every(p => isDoc(p) || isToolOnly(p));
 
@@ -270,10 +272,11 @@ const RULES_ENTRY_SCRIPTS = [
 // the game. When the rules jobs are skipped, the core game shard must run these two. In full mode that is shard 1.
 const WIDE_READ_CHECKS = ['campaign/test/hunter_read_test.gd', 'campaign/test/map_readonly_test.gd'];
 // Every file the entry scripts load or read, directly or through what they load (the test above walks the res://
-// references and fails on any file outside this list). The two table files sit inside the first two folders.
+// references and the runners' Node requires, and fails on any file outside this list). The two table files sit inside
+// the first two folders. saved_campaign.js starts Godot through the PC profile helper.
 const RULES_INPUTS = [
   'godot/rules/', 'godot/campaign/', 'godot/portraits/', 'godot/tools/ci/check_guard.gd', 'godot/project.godot',
-  'godot/build_info.json',
+  'godot/build_info.json', 'tools/pc/godot_check_profile.js',
 ];
 
 // Rows of contrib/opus/tools/run_all_checks.js that run only when one of their inputs changes.
@@ -441,6 +444,10 @@ const ROW_GROUPS = [
     .map(([row, inputs]) => ({ what: row, inputs, rows: [row] })),
 ];
 
+// ci_false_red_3050_tests also holds the claude/ PR wording of these two documents. An edit there needs that row only,
+// not the slower CI fixtures in its group.
+const ROW_INPUTS = { ci_false_red_3050_tests: ['docs/RULEBOOK.md', 'CLAUDE.md'] };
+
 const covers = (list, file) => list.some(entry => entry instanceof RegExp ? entry.test(file) :
   entry.endsWith('/') ? file.startsWith(entry) : file === entry);
 const named = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' + (list.length - 3) + ' more' : '');
@@ -464,8 +471,13 @@ function select(paths, areaEnabled = false) {
     const hit = list.find(p => covers(group.inputs, p));
     if (hit) why.push(`${group.what} run: ${hit} is one of their inputs`);
     else {
-      skipRows.push(...group.rows);
-      why.push(`${group.what} skipped (${group.rows.join(', ')}): nothing changed under ${named(group.inputs)}`);
+      const skipped = group.rows.filter(row => {
+        const own = list.find(p => covers(ROW_INPUTS[row] ?? [], p));
+        if (own) why.push(`${row} runs: ${own} is one of its inputs`);
+        return !own;
+      });
+      skipRows.push(...skipped);
+      why.push(`${group.what} skipped (${skipped.join(', ')}): nothing changed under ${named(group.inputs)}`);
     }
   }
   const runGame = !docsOrToolsOnly(list);
@@ -485,6 +497,7 @@ function selfTest() {
   const pc = 'PC tool tests', ci = 'CI fixtures', ship = 'ship export tests', jobs = 'ship job tests';
   const naming = 'naming lint', seat = 'seat_facts_tests', retired = 'retired_names_lint';
   const windows = 'PC Windows fixtures', where = 'Where Ryan Plays';
+  const falseRed = 'ci_false_red_3050_tests';   // one row of the CI fixtures, through ROW_INPUTS
   const pcGroups = [pc, windows, where, 'ephemeral cleanup', 'GPU slots', ci, jobs, 'VFX bake tests'];
   const cases = [
     [['godot/fx/fx_weapons.gd', 'godot/fx/test/fx_weapons_test.gd'], false, ['GPU slots', ship, naming]],
@@ -497,6 +510,7 @@ function selfTest() {
     [['godot/ui/campaign/map_intel.gd'], false, ['GPU slots', naming]],
     [['godot/project.godot'], true, ['GPU slots', naming]],
     [['tools/pc/runner_common.ps1'], false, pcGroups],
+    [['tools/pc/godot_check_profile.js'], true, pcGroups],
     [['contrib/opus/tools/run_local_godot_check_tests.js'], false, [pc, ci]],
     [['contrib/opus/tools/shared_godot_3398_tests.js'], false, [pc, ci]],
     [['contrib/opus/tools/where_ryan_plays_tests.js'], false, [where, ci]],
@@ -514,6 +528,7 @@ function selfTest() {
     [['contrib/opus/pc/sky/sky_2662_files.py'], false, [pc]],
     [['contrib/opus/tools/r1_tests.js'], false, [ci, 'R1 browser tests']],
     [['contrib/opus/tools/naming_lint_allow.json'], false, [ci, naming]],
+    [['contrib/opus/tools/authored_fx_allow.json'], false, [ci]],
     [['ui3d.js'], false, ['R1 browser tests', naming]],
     [['contrib/opus/compute/rename_map_final.md'], false, [naming]],
     [['contrib/opus/compute/lore_bible_r9.md'], false, [naming]],
@@ -523,14 +538,15 @@ function selfTest() {
     [['contrib/opus/tools/run_all_checks.js'], true],
     [[], true],
     [['docs/examples/AGENTS.md'], false, [retired]],
-    [['docs/RULEBOOK.md'], false, ['ephemeral cleanup', seat, retired]],
+    [['docs/RULEBOOK.md'], false, ['ephemeral cleanup', falseRed, seat, retired]],
+    [['CLAUDE.md'], false, [falseRed, seat, retired]],
     [['tools/pc/facts.json'], false, [...pcGroups, seat]],
     [['tools/pc/codex_issue.bat'], false, [...pcGroups, seat]],
     [['contrib/opus/tools/board_logs.js'], false, [ci, 'Claude hook tests', seat]],
     [['HANDOFF.md', 'godot/rules/data/tables.json'], true, [windows, ci, ship, jobs, naming, seat, retired]],
     [['docs/playbooks/pc.md'], false, [windows, seat, retired]],
   ];
-  for (const p of ['contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md',
+  for (const p of ['contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'GLOSSARY.md',
     '.claude/rules/pc-harness.md', 'docs/plans/pc/guard.md',
     '.agents/skills/ship-kit/SKILL.md']) cases.push([[p], false, [seat, retired]]);
   for (const p of ['contrib/opus/FINDINGS.md', 'contrib/opus/findings/R540.md', 'contrib/opus/loop/2026-12-03T0000Z.md']) {
@@ -539,7 +555,7 @@ function selfTest() {
   let bad = 0;
   for (const [paths, rules, run] of cases) {
     const got = select(paths);
-    const want = ROW_GROUPS.filter(g => run && !run.includes(g.what)).flatMap(g => g.rows);
+    const want = ROW_GROUPS.filter(g => run && !run.includes(g.what)).flatMap(g => g.rows).filter(row => !run.includes(row));
     if (paths.length && !paths.some(p => covers(BROWSER_INPUTS, p))) want.push(...BROWSER_ROWS);
     if (got.rules !== rules || got.skipRows.join() !== want.join()) {
       bad++;
