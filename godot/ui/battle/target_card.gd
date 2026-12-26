@@ -844,11 +844,6 @@ func _add_item(x: float, y: float, s: String, f: Font, fs: float, col: Color, ro
 	return w
 
 
-func _add_right(x: float, y: float, s: String, f: Font, fs: float, col: Color, role := "",
-		bg := H5.DECK_BASE) -> float:
-	return _add_item(x - _width(s, f, fs), y, s, f, fs, col, role, bg)
-
-
 # The hull itself fills `band`: its image carries a clear margin, which would waste a third of the height on a long ship.
 func _compute_doll_layout(band: Rect2, code: String) -> Dictionary:
 	var doll := H5.paper_doll(code)
@@ -1523,7 +1518,7 @@ func _pill(kind: String, icon: String, value: String, caption: String, tone: Str
 	var spec := "%s|%s|%s|%s|%s|%s" % [kind, icon, value, caption, tone, k]
 	var node: PanelContainer = _pill_pool.get(spec)
 	if node == null:
-		node = T3.icon_chip(icon, value, caption, tone, k) if kind in ["sh", "hull", "los", "arc"] else T3.stat_pill(value, caption, tone, icon, k)
+		node = T3.icon_chip(icon, value, caption, tone, k) if kind in ["sh", "hull", "los"] else T3.stat_pill(value, caption, tone, icon, k)
 		pinned_card.add_child(node)
 		_pill_pool[spec] = node
 		node.reset_size()
@@ -1564,8 +1559,7 @@ func _pill_h() -> float:
 	return ceilf(maxf(px(T3.PILL_HEIGHT), T3.art_box("t3_pill", k).get_minimum_size().y + maxf(_text_h(f_num, T3.PILL_FIGURE_SIZE), _text_h(f_body, T3.PILL_CAPTION_SIZE))))
 
 
-# Seats pills left to right, each in the first row with room for it, so a short pill fills the gap a long one left. A spare
-# pill never opens a row of its own.
+# Seats pills left to right, each in the first row with room for it, so a short pill fills the gap a long one left.
 func _pill_rows(all: Array[Dictionary], width: float, a_row := PILLS_A_ROW) -> Array[Array]:
 	var rows: Array[Array] = []
 	for pill in all:
@@ -1573,11 +1567,10 @@ func _pill_rows(all: Array[Dictionary], width: float, a_row := PILLS_A_ROW) -> A
 		for i in rows.size():
 			if seat < 0 and rows[i].size() < a_row and _pill_row_w(rows[i]) + px(PILL_GAP) + pill.size.x <= width:
 				seat = i
-		if seat < 0 and not pill.get("spare", false):
+		if seat < 0:
 			seat = rows.size()
 			rows.append([])
-		if seat >= 0:
-			rows[seat].append(pill)
+		rows[seat].append(pill)
 	return rows
 
 
