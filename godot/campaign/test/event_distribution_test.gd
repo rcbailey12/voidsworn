@@ -52,7 +52,17 @@ const SAVED_KEYS := {
 	"chain_vault_1": ["lock", "sell", "wipe"],
 	"chain_vault_2": ["silence", "dark"],
 	"chain_vault_3": ["clear", "rake", "leave"],
+	"vesperlamp": ["carry", "screen", "sell"],
+	"registryaudit": ["comply", "stall", "enlist"],
+	"wreckrace": ["ram", "split", "howl"],
+	"uploadedsister": ["listen", "mirror", "close"],
+	"secondcopy": ["merge", "spend", "query"],
+	"makerscradle": ["listen", "feed", "wear"],
 	"quiet": ["rest", "drill"],
+}
+const EXCLUSIVE := {
+	"vesperlamp": "sunward", "registryaudit": "meridian", "wreckrace": "hullbreakers",
+	"uploadedsister": "glasswrights", "secondcopy": "eclipse", "makerscradle": "chorus",
 }
 const FACTION_CARDS := ["merc", "mutiny", "pilot", "deserters", "veterans", "reactor", "convoy", "auction"]
 const HUMAN_COPY := [
@@ -61,6 +71,24 @@ const HUMAN_COPY := [
 ]
 # Issue 4567: no Chorus hull has a lance or shields, so its version of these four choices asks a little hull instead.
 const CHORUS_PRICE := {"derelict/cut": {"dmgOne": 0.1}, "tithe/lance": {"dmgOne": 0.1}, "storm/shields": {"dmgAll": 0.04}, "squall/shield": {"dmgAll": 0.04}}
+# Fleets without the required kit get a different trade at the same choice index.
+const KIT_SWAP := {
+	"hullbreakers": {
+		"derelict/cut": {"mod": 1.0, "cred": 40.0, "dmgPctDown": 1.0, "dmgOne": 0.1},
+		"tithe/lance": {"cred": 70.0, "dmgOne": 0.1},
+	},
+	"eclipse": {
+		"beacon/tow": {"cred": 70.0, "hunterIntel": 1.0, "dmgOne": 0.1},
+		"storm/shields": {"xp": 10.0, "hunterClock": 1.0, "dmgAll": 0.04},
+		"squall/shield": {"xp": 10.0, "dmgPctUp": 1.0, "hunterClock": 1.0, "dmgAll": 0.04},
+		"battlefield/wings": {"mod": 1.0, "hunterClock": 2.0},
+		"pilot/wing": {"power": 1.0, "xpTop": 20.0},
+	},
+	"glasswrights": {
+		"moon/flak": {"cred": 60.0, "xp": 15.0, "dmgAll": 0.04},
+		"bait/sweep": {"cred": 80.0, "dmgOne": 0.1},
+	},
+}
 var failures := 0
 
 func check(ok: bool, why: String) -> void:
@@ -118,6 +146,7 @@ func check_card(c: CampaignScript, base: Dictionary, card: Dictionary) -> void:
 		var key := option_key(original, i)
 		var choice_context := context + "/" + key
 		check(not option["l"].strip_edges().is_empty() and option["s"] is String, choice_context + " has invalid choice text")
+		check(not option["r"].is_empty(), choice_context + " has no outcome")
 		if i < actions.size():
 			check(actions[i][0] == "eventChoice" and str(actions[i][1]) == str(i)
 				and (actions[i][2] == 1) == c.eventOptOk(option), choice_context + " has the wrong action or availability")
@@ -133,6 +162,11 @@ func check_card(c: CampaignScript, base: Dictionary, card: Dictionary) -> void:
 		if price != null:
 			expected.erase("need")
 			expected["r"] = expected["r"].merged(price)
+		var swap = KIT_SWAP.get(faction, {}).get(id + "/" + key)
+		if swap != null:
+			expected.erase("need")
+			expected["r"] = swap
+			check(c.eventOptOk(option), choice_context + " still requires unavailable kit")
 		check(mechanics == expected, choice_context + " changed its choice key, requirements, flags or reward")
 		var flags: Dictionary = c.RUN["flags"].duplicate()
 		c.eventFlags(card, option, i)
@@ -140,6 +174,8 @@ func check_card(c: CampaignScript, base: Dictionary, card: Dictionary) -> void:
 		c.RUN["flags"] = flags
 		if scan_copy:
 			check_copy(option["l"], choice_context)
+			if option.has("display"):
+				check_copy(option["display"], choice_context)
 			check_copy(option["s"], choice_context)
 			check_copy(c.needText(option.get("need")), choice_context)
 			check_receipt(c, option, choice_context)
@@ -186,6 +222,8 @@ func check_cards(c: CampaignScript, cards: Dictionary) -> void:
 				queued_only.append(id)
 			elif id != c.EVENT_FALLBACK and faction not in cards[id].get("not", []):
 				eligible[id] = true
+		for id in EXCLUSIVE:
+			check(eligible.has(id) == (EXCLUSIVE[id] == faction), "%s has wrong eligibility for %s" % [faction, id])
 		var draws := eligible.size()
 		for i in range(draws + 1):
 			c.eventScreen(null)
