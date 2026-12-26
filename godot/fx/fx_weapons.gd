@@ -2141,10 +2141,27 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		# Issue 1558 item 1: DEATH_FLIPBOOK builds the quad from `local` (pic_shape, pic_spin) since Nov 17, so the old
 		# "up * VERTEX.y" target matched nothing and every vent jet, muzzle jet and torpedo plume drew as a round puff.
 		code = SH.patch(code, "+ up * local.y)", "+ up * local.y * aspect)")
-		# Issue 4602: aspect stretches the card about its middle. stretch_seat holds another point still instead (VENT_SEAT),
-		# on the same slide as the root, so it stays put at any angle, zoom and pixel floor. At aspect 1 it adds nothing.
-		code = SH.patch(code, "float root_slide = root_shift * directional * size;",
-			"float root_slide = (root_shift + stretch_seat * (aspect - 1.0)) * directional * size;")
+		# Issue 4602: a stretched gun vent (stretch_seat above 0, aspect above 1) never draws its gas behind its hole, from any
+		# side, zoom or lens. `whole` puts the lowest gas in the bake right on the hole, which is what it takes when the camera
+		# looks down the jet and sees none of the drift. The drift it does see is taken off again, so side on the plume stays
+		# close to its hole. The jet is also drawn along the line its puffs fly on screen, wherever the hole is in the picture.
+		code = SH.patch(code, "	axis = length(axis) > 0.01 ? normalize(axis) : vec2(0.0, 1.0);", """	bool gun_vent = stretch_seat > 0.0 && aspect > 1.0;
+	float towards = PROJECTION_MATRIX[3][3] > 0.5 ? 0.0 : (VIEW_MATRIX * vec4(tear_normal, 0.0)).z;
+	float away = max(-view_c.z, 0.01);
+	if (gun_vent) {
+		axis += towards * view_c.xy / away;
+	}
+	float shown = length(axis);   // how much of a step along the jet the camera sees
+	axis = shown > 0.01 ? normalize(axis) : vec2(0.0, 1.0);""")
+		code = SH.patch(code, "float root_slide = root_shift * directional * size;", """float root_slide = root_shift * directional * size;
+	if (gun_vent) {
+		float whole = stretch_seat * aspect * size;
+		vec3 along = velocity * tear_normal;
+		float flown = (along.x + along.y + along.z) * elapsed;
+		float seen = flown * shown * away / max(away + flown * towards, 0.01);
+		seen *= 1.0 - min(whole * max(towards, 0.0) / away, 0.5);   // the lift below brings the card nearer, so it draws larger
+		root_slide = max(whole - max(seen, 0.0), (root_shift + stretch_seat * (aspect - 1.0)) * size);
+	}""")
 		# Issue 281 run 5: the baked muzzle/impact gas plays all 16 frames in order (bright core at birth, then it cools
 		# and thins) instead of the death flash's skip-the-first-three-frames ramp.
 		code = SH.patch(code, "float frame = mix(age * 15.0, 3.0 + sqrt(age) * 12.0, plasma);",
@@ -2394,9 +2411,10 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 const CARD_ROOT := 0.55 / 4.0
 const EMBER_ROOT := 0.62 / 4.0
 const CARD_PUSH := 0.42 / 1.45
-# Where the full-grown vent gas ends at the gun: row 0.10 of its cell, 0.40 of the card back from its middle. A longer puff
-# grows from here, away from the hull (issue 4602). Stretched about its middle it reached back over the ship.
-const VENT_SEAT := 0.40
+# How far back from the card's middle the damage_vent gas ever reaches, as a share of the card: row 0.0938 of its cell in
+# frame 8, so 0.4063 (10 percent alpha, over the 15 frames that show; blending and flow keep it inside that). It must not be
+# less, or a stretched vent draws over the ship (issue 4602). Much more and the plume leaves its hole.
+const VENT_SEAT := 0.41
 
 
 static func card_shift(kind: String) -> float:
