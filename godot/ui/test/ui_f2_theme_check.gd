@@ -2,7 +2,7 @@ extends SceneTree
 # Issue #3531 run 1: headless verification of the shared UI-F2 authored 9-patch theme kit.
 # Checks:
 #   1. All 25 authored PNGs in godot/ui/theme/ui_f2/ exist, load non-null, and import lossless with mipmaps off.
-#   2. Both UiF2Theme.build_theme(1.0 / 1.333) and ui_f2_theme.tres expose all 9 semantic type variations:
+#   2. Runtime themes also style pill labels. They share 9 variations with ui_f2_theme.tres:
 #      UiF2Panel, UiF2Trough, UiF2BtnPrimary, UiF2BtnSecondary, UiF2BtnCta,
 #      UiF2TabActive, UiF2TabInactive, UiF2Tooltip, UiF2Modal.
 #   3. Every StyleBoxTexture has valid 9-patch margins and expand regions, all 5 button states
@@ -120,7 +120,26 @@ func _check_theme(th: Theme, tag: String, k: float) -> void:
 			var tab_sb := th.get_stylebox("normal", bv) as StyleBoxTexture
 			check(tab_sb != null and is_equal_approx(tab_sb.texture_margin_left, tab_sb.texture_margin_right),
 				"%s: UiF2TabActive has symmetric left/right 9-patch margins for full thin warm-orange outline" % tag)
-	check(fails == before, "%s: all 9 semantic variations and StyleBoxTextures valid" % tag)
+	check(fails == before, "%s: all 9 shared variations and StyleBoxTextures valid" % tag)
+
+
+func _check_runtime_theme(k: float) -> Theme:
+	var th := UiF2.build_theme(k)
+	var tag := "build_theme(%s)" % str(k)
+	_check_theme(th, tag, k)
+	# The saved theme predates the two pill labels. Check explicit overrides to catch fallback values.
+	for variation: StringName in [UiF2.VAR_PILL_FIGURE, UiF2.VAR_PILL_CAPTION]:
+		var figure := variation == UiF2.VAR_PILL_FIGURE
+		var font := GS.num() if figure else GS.sheet_body()
+		var size := UiScale.px(maxf(20.0, UiScale.MIN_TEXT) if figure else UiScale.MIN_TEXT, k)
+		var label := "%s: %s" % [tag, variation]
+		check(th.get_type_variation_base(variation) == &"Label", label + " derives from Label")
+		check(th.has_font("font", variation) and th.get_font("font", variation) == font, label + " uses the pill font")
+		check(th.has_font_size("font_size", variation) and th.get_font_size("font_size", variation) == size,
+			"%s uses %d px" % [label, size])
+		check(th.has_color("font_color", variation) and th.get_color("font_color", variation).is_equal_approx(UiF2.TEXT_PRIMARY),
+			label + " uses primary text color")
+	return th
 
 
 func _compare_stylebox(got: StyleBox, want: StyleBox, label: String) -> void:
@@ -208,7 +227,7 @@ func _check_tres_parity(th_tres: Theme, th_ref: Theme) -> void:
 		var wc := th_ref.get_color(pair[1], pair[0])
 		if not gc.is_equal_approx(wc):
 			check(false, "tres:%s.%s matches build_theme(1.0)" % [str(pair[0]), pair[1]])
-	check(fails == before, "ui_f2_theme.tres margins, texture paths, font sizes, and colors match ui_f2_theme.gd specs 100%")
+	check(fails == before, "ui_f2_theme.tres matches shared margins, texture paths, font sizes and colors at 1.0")
 
 
 func _sample_img(file_name: String) -> Image:
@@ -241,11 +260,10 @@ func _run() -> void:
 	check(bad_loads.is_empty(), "all 25 authored PNGs load non-null with valid sizes: %s" % str(bad_loads))
 	check(bad_imports.is_empty(), "all 25 .png.import files disable mipmaps and use lossless compression: %s" % str(bad_imports))
 
-	# 2. Validate build_theme at 1080p (k=1.0), 1440p (k=1.333), and saved .tres
-	var th_1080 := UiF2.build_theme(1.0)
-	var th_1440 := UiF2.build_theme(4.0 / 3.0)
-	_check_theme(th_1080, "build_theme(1.0)", 1.0)
-	_check_theme(th_1440, "build_theme(1.333)", 4.0 / 3.0)
+	# 2. Check runtime scales, then compare the shared styles with the saved 1.0 theme.
+	var th_1080 := _check_runtime_theme(1.0)
+	_check_runtime_theme(4.0 / 3.0)
+	_check_runtime_theme(1.3)
 	check(ResourceLoader.exists(UiF2.THEME_TRES_PATH), "ui_f2_theme.tres exists")
 	var th_tres := ResourceLoader.load(UiF2.THEME_TRES_PATH) as Theme
 	check(th_tres != null, "ui_f2_theme.tres loads as Theme")
