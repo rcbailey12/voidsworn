@@ -15,6 +15,10 @@ import sys
 import numpy as np
 from PIL import Image, ImageFilter
 
+# Embedded Python may omit the script directory from its search path.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from pack_death import resize_atlas
+
 
 def blur(x):
     return (x + np.roll(x, 1, 0) + np.roll(x, -1, 0) + np.roll(x, 1, 1) + np.roll(x, -1, 1)) / 5.0
@@ -42,8 +46,9 @@ def optical_flow(aa, bb):
             u = np.zeros_like(x)
             v = np.zeros_like(x)
         else:
-            u = np.array(Image.fromarray(u).resize((n, n), Image.Resampling.BILINEAR)) * 2.0
-            v = np.array(Image.fromarray(v).resize((n, n), Image.Resampling.BILINEAR)) * 2.0
+            prev_h, prev_w = u.shape
+            u = np.array(Image.fromarray(u).resize((n, n), Image.Resampling.BILINEAR)) * (n / prev_w)
+            v = np.array(Image.fromarray(v).resize((n, n), Image.Resampling.BILINEAR)) * (n / prev_h)
         for _ in range(3):
             yw = warp(y, u, v)
             gy, gx = np.gradient((x + yw) * 0.5)
@@ -112,7 +117,7 @@ def main():
         folder.mkdir(parents=True, exist_ok=True)
         for atlas, suffix in zip(atlases, ("color", "flow", "thickness")):
             target = folder / f"{kind}_{suffix}.png"
-            out_img = atlas if atlas.width == size else atlas.resize((size, size), Image.Resampling.BILINEAR)
+            out_img = resize_atlas(atlas, size, suffix)
             out_img.save(target)
             if suffix != "color":
                 resource = f"res://fx/atlases/cores/{kind}/{target.name}"

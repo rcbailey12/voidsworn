@@ -44,6 +44,16 @@ def cell_images(folder, blur_px):
     return images
 
 
+def resize_atlas(image, pixels, channel):
+    """Only color uses alpha weighting. Motion A, for example, is backward vertical flow."""
+    size = (pixels, pixels)
+    if image.size == size:
+        return image
+    if channel == 'color':
+        return image.resize(size, Image.Resampling.BILINEAR)
+    return Image.merge('RGBA', [band.resize(size, Image.Resampling.BILINEAR) for band in image.split()])
+
+
 def make_atlases(folder, blur_px=2.0, levels=6, cell_size=None, use_detail=False, compute_flow=True):
     """One fixed-camera sequence in the death layout. The pilot can keep hard edges and fine colour."""
     imgs = cell_images(folder, blur_px)
@@ -76,9 +86,8 @@ def make_atlases(folder, blur_px=2.0, levels=6, cell_size=None, use_detail=False
         tau = -np.log(np.maximum(1 - alpha, .005)) / 5.3
         thick = Image.fromarray(np.uint8(np.clip(np.stack([tau, lum, alpha, alpha], -1), 0, 1) * 255))
         if cell != tile:
-            color = color.resize((cell, cell), Image.Resampling.BILINEAR)
-            # Treat thickness channels as independent data, not alpha-weighted RGBA.
-            thick = Image.merge('RGBA', [c.resize((cell, cell), Image.Resampling.BILINEAR) for c in thick.split()])
+            color = resize_atlas(color, cell, 'color')
+            thick = resize_atlas(thick, cell, 'thickness')
         xy = ((i % 4) * cell, (i // 4) * cell)
         for atlas, image in zip(atlases, (color, motion, thick)):
             atlas.paste(image, xy)
@@ -104,7 +113,7 @@ def write_atlases(atlases, folder, kind, resource_dir, pixels=None, import_color
     for atlas, suffix in zip(atlases, ('color', 'flow', 'thickness')):
         target = folder / (kind + '_' + suffix + '.png')
         if pixels is not None:
-            atlas = atlas.resize((pixels, pixels), Image.Resampling.BILINEAR)
+            atlas = resize_atlas(atlas, pixels, suffix)
         atlas.save(target)
         if suffix != 'color' or import_color:
             write_import(target, resource_dir + '/' + target.name)

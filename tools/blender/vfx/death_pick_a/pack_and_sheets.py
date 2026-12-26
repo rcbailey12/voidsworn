@@ -140,8 +140,9 @@ def optical_flow(aa: np.ndarray, bb: np.ndarray, fast: bool = False) -> np.ndarr
             u = np.zeros_like(x)
             v = np.zeros_like(x)
         else:
-            u = np.array(Image.fromarray(u).resize((n, n), Image.Resampling.BILINEAR)) * 2.0
-            v = np.array(Image.fromarray(v).resize((n, n), Image.Resampling.BILINEAR)) * 2.0
+            prev_h, prev_w = u.shape
+            u = np.array(Image.fromarray(u).resize((n, n), Image.Resampling.BILINEAR)) * (n / prev_w)
+            v = np.array(Image.fromarray(v).resize((n, n), Image.Resampling.BILINEAR)) * (n / prev_h)
         for _ in range(2 if fast else 3):
             yw = _warp(y, u, v)
             gy, gx = np.gradient((x + yw) * 0.5)
@@ -465,7 +466,6 @@ def pack_all(
 ) -> dict:
     src_dir = src_dir.resolve()
     dst_dir = dst_dir.resolve()
-    dst_dir.mkdir(parents=True, exist_ok=True)
     source_commit, rev_short = _resolve_commit(commit, allow_cpu_selftest=allow_cpu_selftest)
 
     is_partial = bool(assets_arg and assets_arg.strip())
@@ -478,6 +478,20 @@ def pack_all(
     if prov_errors:
         raise ValueError("Anti-stub provenance gate FAILED:\n  - " + "\n  - ".join(prov_errors))
 
+    # Check the whole selection before an earlier asset can write any output.
+    extra_by_asset = {}
+    for asset_key in selected:
+        if not bake_meta["records"].get(asset_key):
+            raise ValueError(f"{asset_key}: missing record in bake.json")
+        extras = [ch for ch in ASSETS[asset_key]["channels"] if ch in ("normal", "roughness")]
+        extra_by_asset[asset_key] = extras
+        for ch in ("lit", *extras):
+            for i in range(FRAMES):
+                frame = src_dir / asset_key / f"{ch}_{i:02d}.png"
+                if not frame.is_file():
+                    raise ValueError(f"{asset_key}: missing rendered frame {frame.name}")
+
+    dst_dir.mkdir(parents=True, exist_ok=True)
     atlases_root = dst_dir / "atlases"
     sheets_dir = dst_dir / "sheets"
     crops_dir = dst_dir / "crops"
@@ -489,23 +503,13 @@ def pack_all(
 
     for asset_key in selected:
         spec = ASSETS[asset_key]
-        rec = bake_meta["records"].get(asset_key)
-        if not rec:
-            all_errors.append(f"{asset_key}: missing record in bake.json")
-            continue
-
+        rec = bake_meta["records"][asset_key]
         folder = src_dir / asset_key
         frames_rgba = []
         for i in range(FRAMES):
             fpath = folder / f"lit_{i:02d}.png"
-            if not fpath.is_file():
-                all_errors.append(f"{asset_key}: missing rendered frame {fpath.name}")
-                break
             with Image.open(fpath) as im:
                 frames_rgba.append(np.array(im.convert("RGBA"), dtype=np.uint8))
-
-        if len(frames_rgba) != FRAMES:
-            continue
 
         qreport = evaluate_asset_frames(asset_key, frames_rgba, allow_cpu_selftest=allow_cpu_selftest)
         quality_reports[asset_key] = qreport
@@ -531,7 +535,7 @@ def pack_all(
         color_atlas = Image.new("RGBA", (atlas_px, atlas_px))
         flow_atlas = Image.new("RGBA", (atlas_px, atlas_px))
         thick_atlas = Image.new("RGBA", (atlas_px, atlas_px))
-        extra_channels = [ch for ch in spec["channels"] if ch in ("normal", "roughness")]
+        extra_channels = extra_by_asset[asset_key]
         extra_atlases = {ch: Image.new("RGBA", (atlas_px, atlas_px)) for ch in extra_channels}
 
         for i, arr in enumerate(frames_rgba):
@@ -560,11 +564,8 @@ def pack_all(
 
             for ch in extra_channels:
                 ch_path = folder / f"{ch}_{i:02d}.png"
-                if ch_path.is_file():
-                    with Image.open(ch_path) as cim:
-                        carr = np.array(cim.convert("RGBA"), dtype=np.uint8)
-                else:
-                    carr = np.zeros((tile, tile, 4), dtype=np.uint8)
+                with Image.open(ch_path) as cim:
+                    carr = np.array(cim.convert("RGBA"), dtype=np.uint8)
                 absent = carr[:, :, 3] < 12
                 fill = (128, 128, 255) if ch == "normal" else (153, 153, 153)
                 carr[absent, :3] = fill
