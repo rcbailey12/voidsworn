@@ -5,6 +5,23 @@ description: Game-UI craft and anti-slop pass for Voidsworn's Godot screens. Use
 
 # Voidsworn UI craft
 
+## North star: the human eye first (HUMAN-EYE-FIRST-1, R602)
+
+Ryan, Dec 26 2026, permanent: "Humans process visuals, icons, bars, and spatial hierarchy completely differently from LLMs:
+more text actively hurts user experience." You read words first. A player does not.
+
+**The Zero-Sentence Test** comes before every other test on this page: "if you blur out every sentence, can a human still
+immediately know what happens and what to do from icons, numbers, bars, and color alone?"
+
+1. Take the mockup or capture at the size the player sees and blur or cover every sentence. Leave icons, numbers, bars, colour
+   and one or two word labels.
+2. Say what happens and what to do from what is left. If you cannot, the picture has failed. Fix the picture. Do not
+   add a sentence.
+3. Then put back only the words a player would miss. Keep the rest for hover.
+4. When you show Ryan a mockup, put its blurred picture beside it.
+
+It holds for the Target Card, every tooltip and every future UI mockup and screen.
+
 The craft lens on top of the Tier 3 kit (`godot/ui/theme/t3_kit.gd`, preloaded as `Kit`). The rules it serves win over
 it: RULEBOOK section 9 (`.claude/rules/godot-ui.md`), `docs/playbooks/screens.md` and `docs/RYANS_BAR.md` items 15 to 19. It
 polishes inside a picked design: a new layout, frame or look goes to Ryan as two or three options first (9.10).

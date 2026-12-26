@@ -1,6 +1,43 @@
 # Board loop state (LOOP.md)
 
+## Cold start: read these three files first (R602)
+
+A new Board, Engine Room or Desk thread knows nothing. Read these in order before anything else:
+
+1. [ ] **`HANDOFF.md` section 0**: who chairs, main's commit, what is open and what waits on Ryan.
+2. [ ] **The end of `C:\Users\rcbai\Downloads\voidsworn_test\desk\decisions.json`**: Ryan's newest picks are last in `locked`. Read at
+   least the last five. Copy a pick that its issue body does not have yet into that body (RULEBOOK 2.4).
+3. [ ] **`C:\Users\rcbai\Downloads\voidsworn_test\desk\board_state.json`**: live tracks, lanes and `needs_ryan`. If
+   `last_updated_at` is over an hour old, ask GitHub instead. Until issue 4738 lands, its track names can be out of date.
+
+Then check the open PRs and issues live with `gh api`. GitHub wins on what is open. `docs/RULEBOOK.md` wins on rules, so use
+its section 2.10 when an older page gives other review counts. When this rollout (issues 4735 to 4738) has landed, one agent
+with no context tests this checklist. Then the Engine Room moves to a fresh thread and the Desk thread stays.
+
 **The Board owns merge decisions (RULEBOOK 2.1).** See HANDOFF.md section 0 for the current occupant. Workers never merge their own PRs.
+
+## Standing Desk rules (R602)
+
+These hold in every thread until Ryan changes them.
+
+- **Never chain sleep timers inside an active Chair turn.** No `sleep`, wait loop or repeated timer to pass the time. End the
+  turn cleanly, so a queued message from Ryan's Desk wakes you at once. One check-in may be booked as the turn ends (duty 10).
+- **HUMAN-EYE-FIRST-1.** Every UI mockup and screen passes the Zero-Sentence Test at the top of the
+  [UI craft skill](../../.agents/skills/voidsworn-ui-craft/SKILL.md) before Ryan sees it.
+- **VISUAL-STREAM-1.** Show Ryan's Desk the RTX 1:1 proof pictures of a visual or UI track as soon as that track lands on main.
+  Never save them up for one big batch.
+- **NO-EARLY-EXPORT-8.** Make no in-between Export 8. Keep landing the backlog on main. Then make one clean, final staged export
+  and run the 8 of 8 Visual Gate on it.
+- **Disk.** Keep more than 120 GB free on C:. Below that, clean up under RULEBOOK 3.3 before adding
+  worktrees or builds. The runners' own floor is lower and stays as it is.
+- **Local Godot.** A 4-slot semaphore: at most four headless Godot check runs at once on the PC, over all seats together.
+- **Imports.** Never copy `.godot/imported` and never run `godot --import`. Use `tools/ci/run_local_godot_check.ps1`, which
+  brings its own imports.
+- **Blind reviews.** Start each one with `isolation: "shared"`, so it reads the pinned commit with `git show` in the
+  checkout that is already there and makes no new worktree. It stays read-only.
+- **Friction.** When a task lost two minutes or more to the pipeline, log one line in `desk/telemetry/friction.jsonl` (tool and
+  probe: issue 4738). The probe wakes an Accelerator only when a limit is really broken, and the Accelerator is strictly
+  read-only (RULEBOOK 2.10).
 
 ## The Board's standing duties (Ryan, Nov 11 2026, R194)
 
@@ -17,7 +54,7 @@ The Board owns the WHOLE board. These duties hold for every Board thread, whatev
 3. **Merge.** Only on green checks. Record merges in the batch's LATEST file. A ruling says "landed" only after its PR has merged; until then it says "waits on PR N" and the Board edits its file in the merge step (Nov 18: R309 said PRs 943 and 864 had landed while both still waited on their outside check). When two branches touch the same file, merge one; bring main into the other only if git reports a real conflict (CI already tests the merged tree), then wait for green (R532).
 4. **Clean.** When a ruling changes something, carry it back, in the same job, into the playbook or document it corrects (Muse's finding of Nov 11: corrections were filed in the log and never reached the document builders read). Close or fold issues a ruling has overtaken, with one line saying by what. Archive, never delete. Run `node contrib/opus/tools/doc_check_tests.js` before pushing an entry document.
 5. **Audit.** Check every outside finding against the repo before acting on it, and name the root cause, not only the symptom. Check the Board's own rule books for the same fault. Check the arithmetic.
-6. **Review.** Assign independent review under RULEBOOK 2.2, 2.10 and 3.13. Set the review tier from the diff, return a PR that bundles features, and step in yourself at the round 4 gate (all in 2.10, R597). Only real blockers hold a green PR. Log nits and theoretical edge cases as a follow-up note or issue, and at round 4 or later prefer to split that polish out and merge the verified core PR (R600). The Board looks at every picture itself before Ryan sees it, with the code name written on it.
+6. **Review.** Assign independent review under RULEBOOK 2.2, 2.10 and 3.13. Read the review tier with `tools/ci/review_tier.js`, return a PR that bundles features, and step in yourself at the round 3 gate (all in 2.10, R597, R602). Only real blockers hold a green PR. Log nits and theoretical edge cases as a follow-up note or issue, and at round 3 or later split first: what passed lands and the rest becomes its own issue (R600, R602). The Board looks at every picture itself before Ryan sees it, with the code name written on it.
 7. **Record.** Follow RULEBOOK 2.15 for rulings and Board notes. HANDOFF.md is rewritten when the thread gets long.
 8. **Ryan.** Plain words, the answer first, your pick and why, pictures one per item with names on them, no taller than 720 px, plus full-size close crops of the detail that matters (R556), no human-hour estimates. Only message him when something lands or needs him. He should never have to ask what happened to something he already agreed.
 9. **Pace.** Opus helpers are not capped while Ryan's ultra plan clears the backlog (Ryan, Nov 19); the sandbox disk is the other limit. One Codex job per lane (up to twelve lanes, RULEBOOK 2.7); GPU work is sized to the job and the 5080 by RULEBOOK 3.4 (R293), not a fixed count, with frame-time measurements solo and gpu_go.txt winning; these are separate limits. Deleting on Ryan's PC follows RULEBOOK 3.3.
@@ -32,8 +69,20 @@ builds and reviews are governed by R577 (Dec 12 2026, superseding R563 and R574)
 (R501, R532, R577): nobody reviews their own work, and Codex Astra builds are reviewed by Claude/Opus or Neon.
 
 **Hybrid seat routing (R597, Dec 24 2026):** Opus is the primary coder. Astra reviews code, math and tooling. Neon reviews visuals,
-UI and docs, and chairs the Board while HANDOFF.md section 0 names it. Tier 1 and 2 PRs get two blind reviewers and then
-convergent re-review. PR size, tiers and the round 4 gate are in `docs/RULEBOOK.md` section 2.10.
+UI and docs, and chairs the Board while HANDOFF.md section 0 names it.
+
+**Review tiers and rounds (R602, Dec 26 2026).** `docs/RULEBOOK.md` section 2.10 has the full rule. In short:
+- **Tier.** From a checkout of main run `node tools/ci/review_tier.js --base origin/main --head <SHA> --issue <N>`. 0A needs no
+  seat, 0B one light pass, Tier 1 the pre-audit and one focused blind review, Tier 2 the pre-audit, a differential or property
+  test and two blind families.
+- **Coverage.** One of the two Tier 2 seats is always Opus or Astra, whichever did not build it. A Tier 1 PR whose issue number
+  divides by 10 gets a second blind seat, the 10% audit sample.
+- **Rounds** (R1, R2 and R3 are review rounds here, not rulings). R1 Reach Sweep: every reviewer lists the other callers and
+  users of what changed. R2 Scope Freeze: from round 3 on nothing new holds a PR except a proved blocker. R3 Split-First Chair
+  Gate: a PR that fails round 3 stops for the Chair, who splits it by default. Call back only the seat that blocked.
+- **Chair ruling.** A PR comment whose line 1 is `Chair Gate: cleared` or `Chair Gate: hold` and nothing else. The reason goes
+  below. The last line is `<!-- vs-chair action=clear round=<n> at=<full SHA> -->`, or `action=hold`.
+- **Batches.** Up to 6 ready PRs when all are Tier 0A, 0B or 1, and up to 3 when any is Tier 2.
 
 **Pre-audit before the push (R600, Dec 26 2026):** On every non-trivial PR the builder, whatever its seat, runs a fresh read-only
 adversarial pre-audit on its local `git diff origin/main...HEAD` and settles the findings before pushing. RULEBOOK 2.10 lists the
@@ -56,7 +105,7 @@ Seat history: Nov 13 to Nov 28 in `docs/archive/LOOP_history_2026-11-30.md`; Dec
 
 1. Read HANDOFF.md section 0, then only the part of this file the run needs (The seats when dispatching).
 2. Board check: open PRs, open issues and labels (gh api REST, never GraphQL). PC queue folders only when a PC job is running.
-3. Check each new PR's size and review tier against RULEBOOK 2.10 (R597). Review it yourself, by diff, never by title, then sweep its impact (R129): every caller of each changed function, save and old-profile behaviour, the Godot rules and their saved results, every UI path that shows it, which tests actually ran in CI. Check claims against the done-when, look at the shots. Read the PR's Artoo comments on its current head commit and settle each (verify against live main; evidence, not rulings; R295). Merge if good; hold what Holds lists; file a follow-up for anything the sweep finds. Record outstanding checks in the issue body or a follow-up issue (Muse audit 706 finding 10).
+3. Check each new PR's size and review tier against RULEBOOK 2.10 (R597, R602). Review it yourself, by diff, never by title, then sweep its impact (R129): every caller of each changed function, save and old-profile behaviour, the Godot rules and their saved results, every UI path that shows it, which tests actually ran in CI. Check claims against the done-when, look at the shots. Read the PR's Artoo comments on its current head commit and settle each (verify against live main; evidence, not rulings; R295). Merge if good; hold what Holds lists; file a follow-up for anything the sweep finds. Record outstanding checks in the issue body or a follow-up issue (Muse audit 706 finding 10).
 4. Release the next job only to a live seat, one at a time. Before releasing, check it is not already queued or running.
 5. Mark open questions under RULEBOOK 2.4. Batch non-urgent decisions in chat with a pick and picture (1.8).
 6. Tell Ryan only when something lands or needs him: two lines and one image.
