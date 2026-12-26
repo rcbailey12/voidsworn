@@ -141,8 +141,8 @@ function sameClaims(before, after) {
   return before.size === after.size && [...before].every(([name, entry]) => entry.raw === after.get(name)?.raw);
 }
 
-// All writers take the same short, crash-released lock. PC status and the RAM
-// sampler both need recent evidence in this one file, even just after a trim.
+// Admission writers share a short, crash-released lock. The janitor uses its own
+// file guard for trims. PC status and the RAM sampler both read this one file.
 const admissionLogBytes = 8 * MiB;
 async function appendAdmission(file, record) {
   try {

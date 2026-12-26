@@ -12,6 +12,24 @@ function installQueueHelper(dir) {
   }
 }
 
+function runWatcher(profile, root, file, extraEnv) {
+  // The GPU fixture mocks Node only. Keep PowerShell's disk probe above the janitor
+  // threshold too, including when recovery installs the full set of pinned tools.
+  const temp = path.join(profile, 'temp');
+  fs.mkdirSync(temp, { recursive: true });
+  const result = require('node:child_process').spawnSync(process.env.ComSpec || 'cmd.exe',
+    ['/d', '/c', 'call', path.resolve(root, file)], {
+      cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60000,
+      env: { ...process.env, ...require('../../contrib/opus/tools/gpu_test_fixture').fixtureEnv(root), ...extraEnv,
+        USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_SPACE_FREE_MB: '512000',
+        TEMP: temp, TMP: temp, PC_RUN_TEMP: temp },
+    });
+  const artifacts = fs.readdirSync(root, { recursive: true }).filter(name =>
+    /^janitor(?:\.lock|_.*\.txt)$/i.test(path.basename(name)));
+  assert.deepEqual(artifacts, [], 'watcher fixture must never start the disk janitor');
+  return result;
+}
+
 // The PC checks .ps1 files out with CRLF; read them as LF so the patterns hold on both.
 const script = fs.readFileSync(path.join(__dirname, 'lane_tools_refresh.ps1'), 'utf8').replace(/\r\n/g, '\n');
 
@@ -371,10 +389,8 @@ function Move-LaneTools([string]$From, [string]$To) {
           write(path.join(root, 'gpu_go.txt'), 'GPU cleared\r\n');
           write(path.join(root, 'queue', 'proof.bat'), 'rem PC_GPU_QUEUE=staged\r\nset "OJ_SLOTS=0"\r\n@exit /b 0\r\n');
           write(path.join(root, 'lane_tools_refresh.ps1'), "param($Build)\nif ($Build -ne 'build') { exit 0 }\n& $env:FIX_REFRESH -Build build -NoRotate\nexit $LASTEXITCODE\n");
-          const watched = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'watcher.bat'],
-            { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60000,
-              env: { ...process.env, ...require('../../contrib/opus/tools/gpu_test_fixture').fixtureEnv(root),
-                USERPROFILE: profile, FIX_CASE: scenario, FIX_COMMIT: commit, FIX_TREE: tree, FIX_REFRESH: fixture } });
+          const watched = runWatcher(profile, root, 'watcher.bat',
+            { FIX_CASE: scenario, FIX_COMMIT: commit, FIX_TREE: tree, FIX_REFRESH: fixture });
           assert.equal(watched.status, 0, watched.error || watched.stdout + watched.stderr);
           output = read(path.join(root, 'queue', 'logs', 'tools_refresh.txt'));
           if (scenario === 'restore') {
@@ -450,10 +466,7 @@ function Move-LaneTools([string]$From, [string]$To) {
           write(path.join(live, tool), 'tmo.bat');
           if (process.platform === 'win32') {
             // Resume the same held queue on its next pass, without waiting five minutes in the fixture.
-            const resumed = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'watcher.bat'],
-              { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60000,
-                env: { ...process.env, ...require('../../contrib/opus/tools/gpu_test_fixture').fixtureEnv(root),
-                  USERPROFILE: profile, FIX_CASE: 'recover', FIX_REFRESH: fixture } });
+            const resumed = runWatcher(profile, root, 'watcher.bat', { FIX_CASE: 'recover', FIX_REFRESH: fixture });
             assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
             assert.match(read(path.join(root, 'queue', 'logs', 'tools_refresh.txt')), /reinstalled build\/tools from verified tools_live/);
             assert.ok(fs.existsSync(path.join(root, 'queue', 'done', 'proof.bat')), 'the same held job ran after automatic repair');
@@ -718,10 +731,8 @@ try {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, data.replace(/\r?\n/g, '\r\n'));
       };
-      const launch = (profile, root, file) => spawnSync(cmd, ['/d', '/c', 'call', file], {
-        cwd: root, encoding: 'utf8', timeout: 30000, windowsHide: true,
-        env: { ...process.env, ...require('../../contrib/opus/tools/gpu_test_fixture').fixtureEnv(root), USERPROFILE: profile,
-          PATH: root + ';' + path.dirname(process.execPath) + ';' + process.env.PATH, TOOLS_COMMIT: 'inherited', TLV: 'inherited' },
+      const launch = (profile, root, file) => runWatcher(profile, root, file, {
+        PATH: root + ';' + path.dirname(process.execPath) + ';' + process.env.PATH, TOOLS_COMMIT: 'inherited', TLV: 'inherited',
       });
       try {
         const profile = path.join(dir, 'profile');
