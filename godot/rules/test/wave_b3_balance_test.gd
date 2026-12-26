@@ -25,6 +25,8 @@ func _init() -> void:
 		["2 Stationary Volley: a Glasswright paid for holding still slips 1 hex at most", c_still_doctrine],
 		["2 Locked Fire Table: the same limit, also under The Light Splits Three Ways", c_still_relic],
 		["2 a second gun that earns the bonus takes back the slip the first gun left", c_still_second],
+		["property: a second Scatter the light respects the remaining stationary slip, including after undo", c_second_scatter],
+		["2 Fleet Elsewhere cannot buy back a stationary slip spent turning", c_still_grants],
 		["guard: without the bonus the slip after firing is unchanged", c_slip_plain],
 		["3 The Long Focus: the Meridian boss volley never gains it", c_boss_focus],
 		["3 Inherited Aim: the Meridian boss volley never gains it", c_boss_aim],
@@ -149,6 +151,57 @@ func c_still_relic() -> void:
 func c_still_second() -> void:   # Stationary Volley pays flank and battery guns only, so the prow gun leaves the full slip
 	var one := slip(false, true, [["pulsar", "F"]]); var two := slip(false, true, [["pulsar", "F"], ["battery", "T"]])
 	want(one[0] >= 2 and two[0] == 1 and two[1] == 1, "after the prow gun %s, after the battery too %s" % [one, two])
+
+func one_step(u) -> void:
+	for st in R.computeReach(u).states:
+		if R.moveHexCount(st) == 1 and st.cost == 1:
+			R.moveUnit(u, st); return
+	want(false, "fixture: no one-point step available")
+
+func c_second_scatter() -> void:
+	for hull in ["i_wisp", "i_blade", "i_song"]:
+		for bonus in ["doctrine", "relic", "plain"]:
+			for spent in [0, 1]:
+				for undo in [false, true]:
+					scatter_case(hull, bonus, spent, undo)
+
+func scatter_case(hull: String, bonus: String, spent: int, undo: bool) -> void:
+	var tag := "%s %s, spent %d, undo %s: " % [hull, bonus, spent, undo]
+	fresh("thorne", [hull], ["h_dominion"], [], null, {"relics": ["spare", "gunnery"] if bonus == "relic" else ["spare"], "undo": true})
+	var u = P[0]; dummy(E[0])
+	want(order(), tag + "first Command refused"); next_round()
+	if bonus == "doctrine": u["fx"]["stillPct"] = 0.5
+	u["weapons"] = [gun("battery", 1)]
+	if undo:
+		B["activeUnit"] = u; one_step(u)
+		want(R.undoMove(u) and u["hexMoved"] == 0, tag + "the pre-fire move did not come back")
+	var half := floori(float(u["mp"]) * 0.5)
+	shoot(u, 0, E[0])
+	want(R.jt(u.get("postFire")) and R.postFireMp(u) == (half if bonus == "plain" else 1), tag + "wrong initial slip")
+	if spent: one_step(u)
+	want(not R.canUndo(u), tag + "firing must still lock undo")
+	want(order() and R.jt(B.get("spareUsed")), tag + "second Command refused")
+	var due := (half + 2 if bonus == "plain" else 1) - spent
+	var far := 0
+	for st in R.computeReach(u).states: far = maxi(far, R.moveHexCount(st))
+	want(R.postFireMp(u) == due and u["postMp"] == due and far == due, tag + "expected %d, got %s MP and %d hexes" % [due, u["postMp"], far])
+	if bonus != "plain":
+		want(R._undoPick(u).get("stillMp") == due, tag + "undo snapshot lost the remaining slip")
+		next_round()
+		want(R._undoPick(u).get("stillMp") == null and R.postFireMp(u) == u["mp"], tag + "the limit carried into a new round")
+
+func c_still_grants() -> void:
+	fresh("thorne", ["i_song"], ["h_dominion"], [], 0)
+	var u = P[0]; dummy(E[0]); u["fx"]["stillPct"] = 0.5
+	u["weapons"] = [gun("battery", 1), gun("battery", 1)]
+	want(R.treeExtraShot(u, 0, E[0], {}) and not R.jt(u.get("postFire")) and u.get("stillMp") == null, "a free shot left a limit behind")
+	shoot(u, 0, E[0]); u["pivotUsed"] = true
+	want(R.canRotate(u), "fixture: cannot turn after the shot")
+	R.rotateUnit(u, 1)
+	want(R.postFireMp(u) == 0, "fixture: the turn should cost the slip")
+	shoot(u, 1, E[0])
+	volley(E[0], u, gun("autocannon", 1, 1))
+	want(acted("thorne:cap:0") == 1 and R.postFireMp(u) == 0 and u["postMp"] == 0, "Fleet Elsewhere returned %s MP" % u["postMp"])
 
 func c_slip_plain() -> void:
 	fresh("aelith", ["i_song"], ["h_dominion"]); var half := int(floor(float(P[0]["mp"]) * 0.5))

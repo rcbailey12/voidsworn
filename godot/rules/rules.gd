@@ -1415,6 +1415,7 @@ func startSideTurn(side) -> int:
 		if jt(u.get("dead")) or u["side"] != side: continue
 		if jt(u.get("isSq")) or jt(u.get("activated")): u["activated"] = false
 		u["braced"] = false; u["coverBy"] = null; u["postFire"] = false; u["postMp"] = 0; u["pivotUsed"] = false; u["moved"] = false
+		u.erase("stillMp")
 		u["focus"] = false; u["noTurn"] = false; u["evBuff"] = 0; u["order"] = null; u["ramBoost"] = 0
 		u["mp"] = max(1, u["speed"] - u["st"]["engine"]); u["turnsLeft"] = u["turns"]
 		if side == "enemy" and not jt(u.get("isSq")): _pkg3aEnemyMp(u); _pkg3aTempExpire(u)   # issue 4049 Package 3A
@@ -1745,6 +1746,7 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false, extr
 	var flag_distance = hdist(u, flag) if fwd else 0
 	var dive = treeSkill("mirrorAside") != null and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge") and not jt(u.get("treeDiveUsed"))   # Vell T2a
 	var occ = _occ_ids(); var R = moveRules(u); var MP = baseMP + mb + (2.0 if scar else 0.0) + (1.0 if loose else 0.0) + (1.0 if fwd else 0.0); var noOver = jt(u.get("postFire"))
+	if noOver: MP = _limitPostMp(u, MP)   # Include conditional movement and ability previews in the same limit.
 	var start = {"q": u["q"], "r": u["r"], "f": u["facing"], "t": 0, "cost": 0, "move_hexes": 0, "passed": ([] if scar else null)}
 	if fwd: start.toward_flag = true
 	# A state's key: hexId, facing, then turns made plus 64 once the free dive is spent. Only the scar's list of passed
@@ -1929,7 +1931,7 @@ func _commit(u, state, ctx: Dictionary, patrol := false) -> void:
 			u["q"] = st.q; u["r"] = st.r
 	u["facing"] = path[path.size() - 1].f
 	u["mp"] = max(0, u["mp"] - state.cost)
-	if jt(u.get("postFire")): u["postMp"] = max(0, z0(u.get("postMp")) - state.cost)
+	if jt(u.get("postFire")): _spendPostMp(u, state.cost)
 	u["turnsLeft"] = u["turnsLeft"] - state.t
 	if state.t > 0 and jt(moveRules(u).get("pivot")): u["pivotUsed"] = true
 	u["moved"] = true
@@ -1975,7 +1977,7 @@ func spendTurn(u) -> bool:
 	elif freePivot(u): u["pivotUsed"] = true
 	else:
 		u["mp"] = u["mp"] - TURN_MP_COST
-		if jt(u.get("postFire")): u["postMp"] = max(0, z0(u.get("postMp")) - TURN_MP_COST)
+		if jt(u.get("postFire")): _spendPostMp(u, TURN_MP_COST)
 	if not freeTurn: u["turnsLeft"] = u["turnsLeft"] - 1
 	return freeTurn
 # R497: room for a turn in place. One facing step swings a two-hex ship's bow into the neighbouring hex around its pivot;
@@ -2035,7 +2037,7 @@ func _rotateUnit_raw(u, dir) -> void:
 # UNDO_ON: set by battle_api new_battle (the game) and by parity fixtures with undo; the sims and the bot harness leave it off.
 var UNDO_ON := false
 var UNDO: Variant = null
-const UNDO_KEYS := ["q", "r", "facing", "mp", "postMp", "turnsLeft", "pivotUsed", "moved", "hexMoved", "treeFreeTurn", "treeWarlord"]
+const UNDO_KEYS := ["q", "r", "facing", "mp", "postMp", "stillMp", "turnsLeft", "pivotUsed", "moved", "hexMoved", "treeFreeTurn", "treeWarlord"]
 const UNDO_SKIP_B := {"units": 1, "cfg": 1, "prog": 1, "sel": 1, "reach": 1, "armed": 1, "mode": 1, "inspect": 1, "busy": 1, "usage": 1, "log": 1}
 const UNDO_SKIP_U := {"t": 1, "ship": 1}
 func _undoPrintAll(u) -> String:
@@ -2107,11 +2109,26 @@ func undoMove(u) -> bool:
 func canFade(u) -> bool: return u["fac"] == "glasswrights"
 func treeFullFade(u) -> bool: return treeSkill("splitThree") != null and u != null and u["side"] == "player" and not jt(u.get("isSq")) and not jt(u.get("dead")) and cmdActive(u["side"], "surge")   # Vell T2b
 func pinned(u) -> bool: return B != null and u.get("m3Pin") != null and u["m3Pin"] == B["round"]   # issue 1650 Pinned in the Swarm
+# Issue 4610: a stationary shot leaves one point for the whole activation. Zero means spent, absent means unrestricted.
+func _limitPostMp(u, points):
+	return min(points, u["stillMp"]) if u.get("stillMp") != null else points
+func _spendPostMp(u, cost) -> void:
+	u["postMp"] = max(0, z0(u.get("postMp")) - cost)
+	if u.get("stillMp") != null: u["stillMp"] = max(0, u["stillMp"] - cost)
+func _postFireState(u) -> Array:
+	return [u.get("postFire"), u.get("postMp"), u.get("stillMp")]
+func _restorePostFire(u, state: Array) -> void:   # free shots and interrupted shots leave the original slip intact
+	u["postFire"] = state[0]; u["postMp"] = state[1]
+	if state[2] == null: u.erase("stillMp")
+	else: u["stillMp"] = state[2]
+func _grantSlip(u, n) -> void:
+	u["postMp"] = _limitPostMp(u, z0(u.get("postMp")) + n)
+	u["mp"] = z0(u.get("mp")) + n
 func addMp(u, n, fired := false) -> void:   # issue 4552: movement handed out mid-battle (fired: also to a ship that has fired). A pinned ship takes none.
 	if pinned(u): return
-	if fired: u["postMp"] = z0(u.get("postMp")) + n
-	u["mp"] = z0(u.get("mp")) + n
-func postFireMp(u): return min(u["mp"], z0(u.get("postMp"))) if jt(u.get("postFire")) else u["mp"]
+	if fired: _grantSlip(u, n)
+	else: u["mp"] = z0(u.get("mp")) + n
+func postFireMp(u): return min(u["mp"], _limitPostMp(u, z0(u.get("postMp")))) if jt(u.get("postFire")) else u["mp"]
 func fstat(fac, k, n = null) -> void: # telemetry counters in B.fstat (never read by rules, but part of the battle state)
 	if B == null or not jt(fac): return
 	if B.get("fstat") == null: B["fstat"] = {}
@@ -2790,7 +2807,7 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 	B["prog"] = z0(B.get("prog")) + 1
 	if not live.call():
 		if is_same(B, b0) and real != null:
-			wGun["fired"] = keep[0]; wGun["cdLeft"] = keep[1]; real["sureUsed"] = keep[2]; real["postFire"] = keep[3]; real["postMp"] = keep[4]
+			wGun["fired"] = keep[0]; wGun["cdLeft"] = keep[1]; real["sureUsed"] = keep[2]; _restorePostFire(real, keep[3])
 		return false
 	if jt(t.get("dead")): return false
 	syncMarkShot(shooter, t); fstat(S["fac"], "torpLaunch")
@@ -3913,7 +3930,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 		elif treeSecondVolleyOK(u, w, t):
 			svArc = true; B["tr"]["secondVolleyUsed"] = 1; treeFx(u, "secondVolley", "one more synced ship fires out of arc")
 		else: return false
-	var keep = [w.get("fired"), w.get("cdLeft"), u.get("sureUsed"), u.get("postFire"), u.get("postMp")]; var b0 = B   # get(): B-20 refits lack fired and cdLeft
+	var keep = [w.get("fired"), w.get("cdLeft"), u.get("sureUsed"), _postFireState(u)]; var b0 = B   # get(): B-20 refits lack fired and cdLeft
 	if not jt(opts.get("intercept")):
 		w["fired"] = true
 		if jt(w.get("cd")): w["cdLeft"] = w["cd"]
@@ -3934,7 +3951,9 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 			u["postFire"] = true
 			u["postMp"] = (u["mp"] if treeFullFade(u) else floor(u["mp"] * 0.5)) if canFade(u) else 0
 			if treeFullFade(u) and not held: treeFx(u, "splitThree", "the light splits three ways")
-		if held: u["postMp"] = min(1.0, z0(u.get("postMp")))
+		if held:
+			if u.get("stillMp") == null: u["stillMp"] = 1.0
+			u["postMp"] = _limitPostMp(u, z0(u.get("postMp")))
 	if not jt(opts.get("intercept")) and u["side"] == "player" and not jt(u.get("isSq")) and (u.get("ab") == "launch" or z0(u.get("hangar")) > 0): B["tr"]["carrierLast"][u["id"]] = t["id"]   # Tamsa T1a
 	if not jt(opts.get("intercept")) and torpSalvo(w, u):   # R364: torpedoes fire now
 		var ST = torpSalvoOf(u, w, t, opts, keep)
@@ -4011,7 +4030,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 			if feAgain: m3S()["fe2"] = 1; m3Fx(t, "fleetElsewhere", "the fleet is elsewhere again")   # issue 1650 Mastery III
 			for xFE in alive("player"):
 				if jt(xFE.get("isSq")): continue
-				var addFE = treeAddVal(xFE, "speed", feF["n"]); xFE["mp"] = z0(xFE.get("mp")) + addFE; xFE["postMp"] = z0(xFE.get("postMp")) + addFE; xFE["treeFreeTurn"] = 1
+				_grantSlip(xFE, treeAddVal(xFE, "speed", feF["n"])); xFE["treeFreeTurn"] = 1
 			treeFx(treeFlagUnit() if treeFlagUnit() != null else t, "fleetElsewhere", "the fleet is elsewhere")   # Vell capstone 1
 		var saF = treeSkill("silentArchive")
 		if saF != null and not jt(t.get("isSq")) and cmdActive("player", "hunt") and not inArc(u, t, "F"): treeFx(t, "silentArchive", "the archive hides the ship")   # Ostrel T3b
@@ -4119,7 +4138,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 	if B != null: B["prog"] = z0(B.get("prog")) + 1
 	if not live.call():
 		if not jt(opts.get("intercept")) and is_same(B, b0):
-			w["fired"] = keep[0]; w["cdLeft"] = keep[1]; u["sureUsed"] = keep[2]; u["postFire"] = keep[3]; u["postMp"] = keep[4]
+			w["fired"] = keep[0]; w["cdLeft"] = keep[1]; u["sureUsed"] = keep[2]; _restorePostFire(u, keep[3])
 		return false
 	if not jt(opts.get("intercept")): syncMarkShot(u, t)
 	if u.has("m3Deep") and not jt(opts.get("intercept")): u.erase("m3Deep")   # issue 1650 Unseen Copy ends when it fires
@@ -4211,10 +4230,11 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if npfx != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"]: treeFx(t, "namedPrey", "the named prey falls")
 		if npfx != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] - 1 and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"] and capM3("namedPrey"): m3Fx(t, "namedPrey", "the debt carries forward")
 		var bf = treeSkill("burnFlaw")
-		if bf != null and u["side"] == "player" and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]:
+		if u["side"] == "player" and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and (bf != null or treeHas("flawForever")):
 			var n3 = z0(B["tr"]["volleyHits"].get(t["id"])) + 1; B["tr"]["volleyHits"][t["id"]] = n3
-			if n3 >= 3: t["_treePierce"] = 1
-			treeFx(t, "burnFlaw", "the third hit passes the shields" if n3 >= 3 else "hits stack")
+			if bf != null:
+				if n3 >= 3: t["_treePierce"] = 1
+				treeFx(t, "burnFlaw", "the third hit passes the shields" if n3 >= 3 else "hits stack")
 		var ncF = treeSkill("noonChoice")
 		if ncF != null and u["side"] == "player" and not jt(u.get("isSq")) and jt(B.get("treeNoon")) and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]: treeFx(u, "noonChoice", "the noon is chosen")   # Umbra T1b
 		var efF = treeSkill("everyFrame")
@@ -4573,6 +4593,7 @@ func ramUnit(u) -> bool:
 	u["facing"] = info.path[info.path.size() - 1].f
 	u["hexMoved"] = z0(u.get("hexMoved")) + info.path.size()   # issue 4296: the run in is movement, so later guns lose the still-ship aim
 	u["mp"] = 0; u["turnsLeft"] = 0; u["rammed"] = true
+	if u.get("stillMp") != null: _spendPostMp(u, info.path.size())
 	var e = ramEstimate(u, t, info.path.size())   # price the first ram before spending The Maw Opens
 	if mawPre: u["treeMawUsed"] = 1; treeFx(u, "mawOpens", "the maw opens")   # Grax T3b: the first ram of the burn
 	if u["side"] == "player" and u.get("burnCarry") != null and capM3("burnCarry"): m3Fx(u, "burnCarry", "the carried burn rams 25% harder")
@@ -5483,6 +5504,7 @@ func treeRoundFx() -> void:
 		if z0(uF.get("m3Facet")) <= 0: continue
 		var amF = float(uF["m3Facet"]); uF.erase("m3Facet")
 		uF["tempHp"] = max(z0(uF.get("tempHp")), amF)
+		if not _takes_refill(uF): continue
 		var capF = float(JSM.jsround(float(uF["shMax"]) * 1.25)); var v = min(capF, float(z0(uF.get("shp"))) + amF)
 		if v > float(z0(uF.get("shp"))): uF["shp"] = v; syncShields(uF); m3Fx(uF, "facetLit", "the facets store the light")
 	if B.get("treeStrikeRound") == B["round"]:
@@ -5893,7 +5915,7 @@ func treeVolleyAt(u, t) -> void:
 	if u == null or t == null or jt(u.get("dead")) or jt(t.get("dead")) or jt(B.get("over")) or unitDisarmed(u) or jt(u.get("braced")): return
 	var b0 = B; var keep = []
 	for w in u["weapons"]: keep.append([w.get("fired"), w.get("cdLeft")])
-	var pf = [u.get("postFire"), u.get("postMp")]
+	var pf = _postFireState(u)
 	for w in u["weapons"]: w["fired"] = false; w["cdLeft"] = 0
 	for i in range(u["weapons"].size()):
 		if not is_same(B, b0) or jt(B.get("over")) or jt(u.get("dead")) or jt(t.get("dead")): break
@@ -5901,7 +5923,7 @@ func treeVolleyAt(u, t) -> void:
 		if w["k"] == "flak" or jt(w.get("off")): continue
 		if canFire(u, w, t): fireWeapon(u, i, t, {"bonus": true})
 	for i in range(u["weapons"].size()): u["weapons"][i]["fired"] = keep[i][0]; u["weapons"][i]["cdLeft"] = keep[i][1]
-	u["postFire"] = pf[0]; u["postMp"] = pf[1]
+	_restorePostFire(u, pf)
 func treeWingStrikeAt(sq, t) -> bool:
 	if sq == null or jt(sq.get("dead")) or t == null or jt(t.get("dead")) or jt(B.get("over")): return false
 	var fired = false
@@ -6520,9 +6542,9 @@ func treeExtraShot(u, wi, t, opts) -> bool:   # H4: one weapon fired again, then
 	if B == null or u == null or t == null or jt(u.get("dead")) or jt(t.get("dead")): return false
 	var w = u["weapons"][wi] if wi >= 0 and wi < u["weapons"].size() else null
 	if w == null: return false
-	var keep = [w.get("fired"), w.get("cdLeft"), u.get("postFire"), u.get("postMp")]; w["fired"] = false; w["cdLeft"] = 0; var ok = false
+	var keep = [w.get("fired"), w.get("cdLeft"), _postFireState(u)]; w["fired"] = false; w["cdLeft"] = 0; var ok = false
 	if canFire(u, w, t) or (opts != null and jt(opts.get("forceArc")) and treeArcLegal(u, w, t)) or (opts != null and jt(opts.get("forceRange")) and treeRangeLegal(u, w, t)): ok = fireWeapon(u, wi, t, (opts if opts != null else {}).merged({"bonus": true}))
-	w["fired"] = keep[0]; w["cdLeft"] = keep[1]; u["postFire"] = keep[2]; u["postMp"] = keep[3]
+	w["fired"] = keep[0]; w["cdLeft"] = keep[1]; _restorePostFire(u, keep[2])
 	return ok
 func treeSpit(u) -> bool:   # Voice T1b: a ship that did not fire can spit once from a live mount that can reach the target
 	var s = treeSkill("throatSpits")
@@ -6543,9 +6565,7 @@ func treeSpit(u) -> bool:   # Voice T1b: a ship that did not fire can spit once 
 		var v = w["dmg"] * w["shots"]
 		if v > bv: bv = v; wi = i
 	if wi < 0: return false
-	var pf = [u.get("postFire"), u.get("postMp")]
 	var ok = treeExtraShot(u, wi, tt, {"half": true, "forceArc": true})
-	u["postFire"] = pf[0]; u["postMp"] = pf[1]
 	if ok: treeFx(u, "throatSpits", "a throat spits without a bearing")
 	return ok
 func treeWallAnswer(t, att) -> bool:
@@ -6565,7 +6585,7 @@ func treeFreeVolleyShip(u, foe, half = false) -> void:   # H4: Vex's held volley
 	var b0 = B
 	var keep = []
 	for w in u["weapons"]: keep.append([w.get("fired"), w.get("cdLeft")])
-	var pf = [u.get("postFire"), u.get("postMp")]
+	var pf = _postFireState(u)
 	for w in u["weapons"]: w["fired"] = false; w["cdLeft"] = 0
 	for i in range(u["weapons"].size()):
 		if not is_same(B, b0) or jt(B.get("over")) or jt(u.get("dead")): break
@@ -6576,7 +6596,7 @@ func treeFreeVolleyShip(u, foe, half = false) -> void:   # H4: Vex's held volley
 		fireWeapon(u, i, _volley_target(u, w, ts), {"bonus": true, "half": half})
 	for i in range(u["weapons"].size()):
 		u["weapons"][i]["fired"] = keep[i][0]; u["weapons"][i]["cdLeft"] = keep[i][1]
-	u["postFire"] = pf[0]; u["postMp"] = pf[1]
+	_restorePostFire(u, pf)
 func treeHeldFire(u) -> void:
 	if B == null or B.get("tree") == null or B["tree"].size() == 0 or u == null or jt(u.get("isSq")) or not jt(u.get("treeHeld")): return
 	u["treeHeld"] = 0
@@ -6931,7 +6951,7 @@ func runCommand(side, c, tier) -> bool:
 				if z0(taCount.get(tidT)) == 1: u["treeAimTgt"] = tidT; treeFx(u, "targetArchived", "the archived target is unshared")   # Umbra T2b
 			var keep = []
 			for w in u["weapons"]: keep.append([w.get("fired"), w.get("cdLeft")])   # B-20 refits lack both; restored as undefined
-			var pf = [u.get("postFire"), u.get("postMp")]
+			var pf = _postFireState(u)
 			for w in u["weapons"]:
 				w["fired"] = false; w["cdLeft"] = 0
 			var foesBefore = alive(foe).size()
@@ -6963,7 +6983,7 @@ func runCommand(side, c, tier) -> bool:
 			if bumped > 0:
 				for w in u["weapons"]:
 					if w["k"] == "lance": w["r"] = w["r"] - bumped; w["opt"] = w["opt"] - bumped
-			u["postFire"] = pf[0]; u["postMp"] = pf[1]
+			_restorePostFire(u, pf)
 			if spits != null and not firedAny and not jt(u.get("dead")) and not jt(B.get("over")): treeSpit(u)   # Voice T1b
 			if grows != null and jt(u.get("treeVolleyHit")) and not jt(u.get("dead")) and not jt(B.get("over")):
 				var bw = -1; var bt2 = null; var bv = -1.0
@@ -7267,7 +7287,7 @@ func runCommand(side, c, tier) -> bool:
 		if wmI != null and side == "player":
 			for uWM in caps("player"):
 				if jt(uWM.get("dead")): continue
-				var addWM = treeAddVal(uWM, "speed", wmI["n"]); uWM["mp"] = z0(uWM.get("mp")) + addWM; uWM["postMp"] = z0(uWM.get("postMp")) + addWM
+				_grantSlip(uWM, treeAddVal(uWM, "speed", wmI["n"]))
 				if capM3("wallMoves"): uWM["treeFreeTurn"] = 1; m3Fx(uWM, "wallMoves", "ships under the wall turn free")   # issue 1650 Pivot in the Iron Line
 			treeFx(treeFlagUnit(), "wallMoves", "the wall moves")   # Thale capstone 2
 		if side == "player" and riderOn("thale"):   # issue 1651 Thale rider: the wall repairs 5% hull on every ship
@@ -8885,7 +8905,7 @@ func _can_act_here(u, origin: Vector2i) -> bool:
 # tree, a turn can do more (treeAfterMove: a mirror turn, a swap with an ally), so each run of turns is played for real
 # (_rotateUnit_raw) on a deep copy of the battle, with events, hooks and dice put back after (Codex round 6); visit(x) then
 # sees that copy as the battle. A query only: the live battle is never changed.
-const _PIVOT_KEYS := ["facing", "treeFreeTurn", "pivotUsed", "mp", "postMp", "turnsLeft"]
+const _PIVOT_KEYS := ["facing", "treeFreeTurn", "pivotUsed", "mp", "postMp", "stillMp", "turnsLeft"]
 const _PIVOT_DEPTH := 6
 # With no after-move effect in play (AFTER_MOVE_FX, the table treeAfterMove dispatches from) a turn in place only spends
 # and faces, so the field search below is exact; only a tree that holds one pays for the played search (Codex rounds 9, 10).
