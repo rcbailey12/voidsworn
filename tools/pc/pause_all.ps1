@@ -147,10 +147,10 @@ function Test-PauseJob($Job, $Deadline) {
 function Test-WaitingWindow($p, $id, $written) {
   # Match the batch token, including a quoted full path, never a longer chain or its .txt log.
   $pattern = '(?:^|[\\/"\s])' + [regex]::Escape($id) + '(?:\.bat)?(?=["\s]|$)'
-  if ($p.CommandLine -notmatch $pattern -or $p.ProcessId -le 0 -or $p.ProcessId -eq $PID -or
-      $p.CreationDate -isnot [datetime]) { return $false }
+  if ($p.CommandLine -notmatch $pattern -or $p.ProcessId -le 0 -or $p.ProcessId -eq $PID) { return $false }
+  if ($null -eq $p.CreationDate) { return $true }
   # A new window cannot own a waiting line from before it started.
-  return $p.CreationDate.ToUniversalTime() -le $written
+  return $p.CreationDate -is [datetime] -and $p.CreationDate.ToUniversalTime() -le $written
 }
 function Invoke-Pause($V, $At, $Minutes) {
 $L = Join-Path $V 'pc_pause.txt'
@@ -175,13 +175,28 @@ foreach ($f in Get-ChildItem -LiteralPath $V -Filter '*.txt' | Where-Object { $_
     $windows = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object {
       Test-WaitingWindow $_ $id $written
     })
-    if ($windows.Count -ne 1) { continue }
+    if ($windows.Count -gt 1) {
+      Log ("kept {0}: {1} matching windows (pids {2}), cannot identify the waiting window" -f $id, $windows.Count, ($windows.ProcessId -join ', '))
+      continue
+    }
+    if (-not $windows.Count) { continue }
     $p = $windows[0]
     try {
-      $live = Get-Process -Id $p.ProcessId -ErrorAction Stop
-      # CIM creation times have microsecond precision. Refuse a recycled PID or a changed lane.
-      if ($live.ProcessName -ne 'cmd' -or
-          [Math]::Abs($live.StartTime.ToFileTimeUtc() - $p.CreationDate.ToFileTimeUtc()) -ge 10) { continue }
+      if ($null -ne $p.CreationDate) {
+        $live = Get-Process -Id $p.ProcessId -ErrorAction Stop
+        # CIM creation times have microsecond precision. Refuse a recycled PID or a changed lane.
+        if ($live.ProcessName -ne 'cmd' -or
+            [Math]::Abs($live.StartTime.ToFileTimeUtc() - $p.CreationDate.ToFileTimeUtc()) -ge 10) { continue }
+      } else {
+        # Without a start time, recheck that the same PID and command still own the unique token.
+        $again = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction Stop | Where-Object {
+          Test-WaitingWindow $_ $id $written
+        })
+        if ($again.Count -ne 1 -or $again[0].ProcessId -ne $p.ProcessId -or $again[0].CommandLine -cne $p.CommandLine) {
+          Log "kept $($id): waiting window changed or became ambiguous"
+          continue
+        }
+      }
       $f.Refresh()
       if ($f.LastWriteTimeUtc -ne $written -or (Get-Content -LiteralPath $f.FullName -Tail 1 -ErrorAction Stop) -ne $last) { continue }
       & taskkill /F /T /PID $p.ProcessId | Out-Null

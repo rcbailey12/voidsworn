@@ -245,7 +245,7 @@ endlocal & set "JW_FAILURE_EXIT=%JW_FAILURE_EXIT%" & set "JW_FAILED=%JW_F%" & se
 rem ------------------------------------------------------------------ fail "<step>", note "<text>"
 :jw_fail
 if defined JW_REQUEUED exit /b 129
-for %%C in (126 127 128) do if "%JW_FAILURE_EXIT%"=="%%C" set "JW_FAILURE_EXIT=1"
+rem A missing output can follow a stopped retry. Only a command that ran can replace its exit code.
 >> "%JW_ST%" echo FAILED: %~2
 if defined JW_FAILED set "JW_FAILED=%JW_FAILED%, %~2"
 if not defined JW_FAILED set "JW_FAILED=%~2"
