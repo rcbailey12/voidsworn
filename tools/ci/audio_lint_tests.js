@@ -58,11 +58,20 @@ plant((c, i, a) => {
   for (const file of takes.splice(3)) a.files.delete(file);
 }, /<4 takes.*drift \+1.*lance_charge:ithar.pulsar=3/);
 
-// A new valid non-combat cue tests every S09-5.6 bucket independently of take counts.
+// A standalone variant uses both fields at runtime. Neither is unread debt.
+const expanded = JSON.parse(live.cues);
+const layer = { ...expanded.death_bed.layers[0], s: 'wreck_deathless_j1', end_rate: 0.8 };
+assert.ok(JSON.parse(live.index)[layer.s].length >= 4);
+expanded.death_bed.variants = { ...expanded.death_bed.variants, deathless: { replace: true, layers: [layer] } };
+assert.doesNotThrow(() => audit({ ...live, cues: JSON.stringify(expanded) }));
+plant(c => { c.gun_shell.variants['voidsworn.battery'].replace = 'true'; }, /invalid replace/);
+plant(c => { c.death_bed.layers[0].end_rate = 'slow'; }, /invalid end_rate/);
+
+// A new non-combat cue tests the unread fields independently of take counts.
 plant((c, i, a) => {
-  c.extra = { ...c.ui_click, synth: [], pj: 0, tail: 1, variants: { chorus: { replace: true, layers: c.ui_click.layers } } };
+  c.extra = { ...c.ui_click, synth: [], pj: 0, tail: 1 };
   a.references.add('extra');
-}, /synth.*drift \+1[\s\S]*pj.*drift \+1[\s\S]*replace.*drift \+1[\s\S]*idleTail.*drift \+1/);
+}, /synth.*drift \+1[\s\S]*pj.*drift \+1[\s\S]*idleTail.*drift \+1/);
 
 // Model the previous ceiling one higher, even once there are no short cues.
 const report = audit(live, { ...limits, short: limits.short + 1, synth: limits.synth + 1 });

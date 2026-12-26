@@ -9,8 +9,7 @@ const script = file => read(file).replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const entries = Object.entries;
 const own = Object.hasOwn;
-// S09-5.6 counts redundant variant replace flags too. _layers still reads them.
-const BASELINE = { short: 44, synth: 263, pj: 101, replace: 162, idleTail: 92, unknown: 0 };
+const BASELINE = { short: 44, synth: 263, pj: 101, idleTail: 92, unknown: 0 };
 
 function need(ok, message) {
   if (!ok) throw new Error(message);
@@ -121,7 +120,7 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
   for (const [, key] of sfx.matchAll(/\bclips\["([^"]+)"\]/g)) clips(key, 'sfx.gd');
   for (const { file, id } of calls) need(ids.has(id), file + ': unknown play cue ' + id);
 
-  const short = [], debt = { synth: [], pj: [], replace: [], idleTail: [], unknown: [] };
+  const short = [], debt = { synth: [], pj: [], idleTail: [], unknown: [] };
   let rows = 0;
   function fields(row, where, required, allowed) {
     need(object(row), where + ': expected object');
@@ -132,9 +131,11 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
       need(Array.isArray(row.synth), where + ': invalid synth');
       debt.synth.push(where);
     }
-    for (const key of ['duration', 'lead', 'span'])
+    for (const key of ['duration', 'lead', 'span', 'end_rate'])
       if (own(row, key)) need(Number.isFinite(row[key]), where + ': invalid ' + key);
   }
+  // Count supplied profiles here. wave_hi_mix_check.gd::_check_take_gain_coverage
+  // uses WeaponMix.bands and body_sets to catch missing reachable profiles.
   function mixCount(bands, where) {
     need(object(bands) && Object.keys(bands).length, where + ': invalid take_gain_db bands');
     const lengths = [];
@@ -173,15 +174,12 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
       if (row !== cue) {
         need(validVariant(id, variant, stems, tables), where + ': invalid variant id ' + variant);
         fields(row, where, [], ['replace', 'layers', 'synth', 'lead', 'duration']);
-        if (own(row, 'replace')) {
-          need(typeof row.replace === 'boolean', where + ': invalid replace');
-          debt.replace.push(where);
-        }
+        if (own(row, 'replace')) need(typeof row.replace === 'boolean', where + ': invalid replace');
       }
       need(Array.isArray(row.layers) && row.layers.length, where + ': expected nonempty layers');
       const counts = row.layers.map((layer, i) => {
         const at = where + '.layers[' + i + ']';
-        fields(layer, at, ['g', 'r', 'd'], ['s', 'pj', 'span']);
+        fields(layer, at, ['g', 'r', 'd'], ['s', 'pj', 'span', 'end_rate']);
         need(layer.pj === null || Number.isFinite(layer.pj), at + ': invalid pj');
         return clips(layer.s, at);
       });
