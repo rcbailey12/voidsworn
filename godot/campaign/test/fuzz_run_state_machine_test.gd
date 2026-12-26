@@ -508,15 +508,23 @@ func _state() -> Dictionary:
 	out["page"].erase("confirmLateCp")   # a late command point asks twice, and any other press takes the first one back by design
 	return out
 
-# The game changes its battle and its run in place, so the state before the press is kept as bytes, which share nothing with it.
+# The game changes its battle and its run in place, so what they held is kept as bytes, which share nothing with it. Every Callable has the
+# same bytes, so one is kept as it is. Godot calls two of them equal when only their bound arguments differ, so those are kept as well.
+func _copy(v) -> Array: return [v, var_to_bytes(v.get_bound_arguments())] if v is Callable else [var_to_bytes(v)]
+func _told(v) -> Variant: return "%s%s" % [v, v.get_bound_arguments()] if v is Callable else v   # for the failure line
+
 func _refused(name: String, arg: String) -> String:
 	var was := _state()
-	for k in was: was[k] = var_to_bytes(was[k])
+	var copies := {}
+	for k in was: copies[k] = _copy(was[k])
 	var on := KIT.screen(cam)
 	cam.act(name, arg)
 	var now := _state()
 	for k in now:
-		if var_to_bytes(now[k]) != was[k]: return "R8: %s %s is not offered on %s, and it still worked, %s" % [name, arg, on, KIT.parting(bytes_to_var(was[k]), now[k], k)]
+		var part := ""
+		if _copy(now[k]) != copies[k]: part = KIT.parting(_told(was[k]) if was[k] is Callable else bytes_to_var(copies[k][0]), _told(now[k]), k)
+		elif k != "page" and not is_same(now[k], was[k]): part = "%s is another object" % k   # the ships in a battle are the run's own
+		if part != "": return "R8: %s %s is not offered on %s, and it still worked, %s" % [name, arg, on, part]
 	return ""
 
 # ---------------- the end ----------------
