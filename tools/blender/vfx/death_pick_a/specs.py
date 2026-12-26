@@ -203,7 +203,9 @@ ASSETS = {
         "sim_frames": 16,
         "sample_frames": list(range(1, 17)),
         "default_samples": 64,
-        "use_denoising": True,
+        # Issue 4631: the denoiser clamps the negative red that makes the arcs electric cyan, and every surface is
+        # self-lit, so there is no noise to remove.
+        "use_denoising": False,
         "channels": ("color", "flow", "thickness"),
         "min_peak_bbox_fill": 0.26,
         "max_peak_bbox_fill": 0.86,
