@@ -8,6 +8,7 @@ const path = require('path');
 const fs = require('fs'), os = require('os');
 const { spawnSync } = require('child_process');
 const { VERSION } = require('../../../tools/ci/rebase_equiv.js');
+const { classifyDiff, reviewTier } = require('../../../tools/ci/review_tier.js');
 const { batchIn } = require('../../../tools/ci/plan.js');
 const { postVerdict, postBatch, verdictsAt, pinnedSha, splitTag, round4ChairGate, dispatchSeats, MAIN_IGNORES, CLAUSE_PARTS } = require('../../../tools/pc/review_verdict.js');
 
@@ -1382,10 +1383,15 @@ for (const args of [carry, { ...merge, receipt }]) {
     };
     return w;
   };
+  // The real tier reader, on the files of this small GitHub. Its own tests read real Git diffs. Without a base it reads nothing, as there.
+  const tierOf = w => ({ base, head, issue }) => classifyDiff(base === undefined ? [] : Object.values(w.prs).find(({ info }) => info.head.sha === head).files.flatMap(({ filename: path, previous_filename: from, status, additions, deletions = 0 }) => [
+    ...from ? [{ path: from, status: 'D' }] : [], { path, status: { added: 'A', renamed: 'A', removed: 'D' }[status] ?? 'M', oldMode: '100644', newMode: '100644', added: additions, deleted: deletions }]), { issue });
+  // Tier 1, 0B and 0A files. The files of any other PR here are no part of the game that review_tier.js knows, so it is tier 2.
+  const kinds = { 1: 'godot/fx/f#.gd', '0B': 'godot/fx/test/f#_check.gd', '0A': 'docs/f#.md' }, all = (...tiers) => w => { for (const [i, pr] of Object.values(w.prs).entries()) { const kind = kinds[tiers[i % tiers.length]]; if (kind) pr.files = [{ filename: kind.replace('#', i + 1), additions: 5 }]; } };
   const batch = (name, change, ids, want, { writes = [], ...options } = {}) => {
     const w = world(change);
     let result;
-    try { result = postBatch({ prs: ids.map(n => typeof n === 'number' ? pin(n) : n), signoff: 'no-ryan-signoff', notes: 'Batch.', ...options }, w.gh, { preflight: w.preflight, wait: () => { w.waits++; w.on('wait', w); } }); } catch (error) { result = 'threw ' + error.message; }
+    try { result = postBatch({ prs: ids.map(n => typeof n === 'number' ? pin(n) : n), signoff: 'no-ryan-signoff', notes: 'Batch.', ...options }, w.gh, { preflight: w.preflight, wait: () => { w.waits++; w.on('wait', w); }, tier: tierOf(w) }); } catch (error) { result = 'threw ' + error.message; }
     const ok = [want].flat().every(part => part.test(result)) && w.writes.join() === writes.join();
     if (!ok) failed++;
     console.log((ok ? 'PASS batch: ' : 'FAIL batch: ') + name + (ok ? '' : ' [' + w.writes + '] ' + result));
@@ -1401,9 +1407,9 @@ for (const args of [carry, { ...merge, receipt }]) {
     batch('check only writes nothing for ' + ids.length + ' PRs', undefined, ids, /^Batch check passed on green main d{40}: PR 1 /, { checkOnly: true });
   }
   // Issue 4736: up to 6 PRs of tier 0 and 1, on somebody else's PRs and on the account's own, which GitHub lets nobody approve.
-  const mine = w => { for (const pr of Object.values(w.prs)) pr.info.user = { login: 'rcbailey12' }; }, six = [1, 2, 3, 4, 5, 6], low = { tier0: ['1', '4'], tier1: ['2', '3', '5', '6'] };
-  for (const [whose, change, state] of [['other people\'s', undefined, 'APPROVED'], ['the account\'s own', mine, 'COMMENTED']]) for (const [ids, tiers] of [[[1, 2], {}], [[1, 2, 3], {}], [[1, 2, 3, 4], low], [six, low], [six, { maxTier: 1 }], [six, { maxTier: 0 }]]) {
-    const named = ids.length < 6 && ids.length === 4 ? { tier0: ['1', '4'], tier1: ['2', '3'] } : tiers, name = `${ids.length} of ${whose} PRs with ${JSON.stringify(named)}`;
+  const mine = w => { for (const pr of Object.values(w.prs)) pr.info.user = { login: 'rcbailey12' }; }, six = [1, 2, 3, 4, 5, 6], low = all(1, '0B', '0A');
+  for (const [whose, own, state] of [['other people\'s', () => {}, 'APPROVED'], ['the account\'s own', mine, 'COMMENTED']]) for (const [ids, files, named] of [[[1, 2], () => {}, {}], [[1, 2, 3], () => {}, {}], [[1, 2, 3, 4], low, {}], [six, low, {}], [six, all(1), { maxTier: 1 }], [six, all('0B'), { maxTier: 0 }], [six, low, { tier0: ['2'], tier1: ['1', '3', '5'] }]]) {
+    const change = w => { own(w); files(w); }, name = `${ids.length} of ${whose} PRs, ${files === low ? 'tier 1, 0B and 0A' : ids.length < 4 ? 'tier 2' : 'one tier'}, with ${JSON.stringify(named)}`;
     const w = batch(name + ' land', change, ids, [new RegExp('^Batch merged: ' + ids.join(', ')), /Cancelled the earlier main checks of this batch: /], { writes: lands(ids), ...named });
     check(name + ': each order is ' + state, ids.every(n => w.prs[n].reviews.length === 1 && w.prs[n].reviews[0].state === state && w.prs[n].reviews[0].body.startsWith('Board (review): MERGE at ' + at(n))));
     check(name + ': plan.js reads the whole batch from every one of them', ids.every(n => JSON.stringify(batchIn(w.prs[n].reviews, 'rcbailey12', n)) === JSON.stringify({ start: TIP, prs: ids })));
@@ -1437,21 +1443,41 @@ for (const args of [carry, { ...merge, receipt }]) {
     const w = batch('one own PR beside somebody else\'s', (w, pr) => { pr.info.user = { login: 'rcbailey12' }; w.prs[1].info.user = { login: 'someone' }; }, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
     check('each one gets the review that GitHub takes', w.prs[1].reviews[0].state === 'APPROVED' && w.prs[2].reviews[0].state === 'COMMENTED');
   }
-  // The names come from the Board, and what a PR touches can only raise them.
-  for (const [name, files, why] of [['the rules', [{ filename: 'godot/rules/rules.gd', additions: 1 }], 'it changes godot/rules/rules.gd'], ['the merge tools', [{ filename: 'tools/pc/review_verdict.js', additions: 1 }], 'it changes tools/pc/review_verdict.js'], ['a save file', [{ filename: 'godot/main/save_slots.gd', additions: 1 }], 'it changes godot/main/save_slots.gd'],
-    ['a deleted file', [{ filename: 'docs/a.md', status: 'removed', additions: 0 }], 'it deletes or renames docs/a.md'], ['a renamed file', [{ filename: 'docs/b.md', previous_filename: 'docs/a.md', status: 'renamed', additions: 0 }], 'it deletes or renames docs/a.md'],
-    ['301 source lines', [{ filename: 'godot/fx/a.gd', additions: 200 }, { filename: 'godot/fx/b.gd', additions: 101 }], 'it adds 301 source lines'], ['source lines that GitHub did not count', [{ filename: 'godot/fx/a.gd' }], 'it adds Infinity source lines']]) {
-    const change = (w, pr) => { pr.files = files; };
-    for (const tiers of [{ tier1: ['2'] }, { tier0: ['2'] }, { maxTier: 1 }]) batch('refuses ' + name + ' under ' + JSON.stringify(tiers), change, [1, 2], new RegExp('- PR 2: it is named tier [01], and ' + why + ', which is tier 2'), tiers);
-    batch(name + ' with no tier named', change, [1, 2, 3], /^Batch merged: 1, 2, 3/, { writes: lands([1, 2, 3]) });
+  // Issue 4736: the diff names the tier. A name from the Board can only raise it, and the tier says how many passes a PR needs (RULEBOOK 2.10).
+  const only = (...who) => (w, pr) => { pr.comments = who.map(name => said(name + ' blind review R1: CODE PASS at ' + at(2))); }, both = (...changes) => (w, pr) => { for (const change of changes) change(w, pr); };
+  for (const [name, files, why] of [['the rules', [{ filename: 'godot/rules/rules.gd', additions: 1 }], 'tier 2 \\(godot/rules/rules\\.gd: battle rules\\)'], ['a verdict reader', [{ filename: 'tools/pc/jobs/where_ryan_plays_sheets.py', additions: 1 }], 'tier 2 \\(tools/pc/jobs/where_ryan_plays_sheets\\.py: a verdict reader'],
+    ['a deleted file', [{ filename: 'docs/a.md', status: 'removed', additions: 0 }], 'tier 2 \\(docs/a\\.md: a deleted file'], ['a renamed file', [{ filename: 'docs/b.md', previous_filename: 'docs/a.md', status: 'renamed', additions: 0 }], 'tier 2 \\(docs/a\\.md: a deleted file'],
+    ['301 source lines', [{ filename: 'godot/fx/a.gd', additions: 200 }, { filename: 'godot/fx/b.gd', additions: 101 }], 'tier 2 \\(301 added source lines'], ['lines that were not counted', [{ filename: 'godot/fx/a.gd' }], 'tier 2 \\(this diff could not be judged: No line counts']]) {
+    const change = both(all(1), (w, pr) => { pr.files = files; });
+    for (const tiers of [{ tier1: ['2'] }, { tier0: ['2'] }]) batch('refuses ' + name + ' under ' + JSON.stringify(tiers), change, [1, 2], new RegExp('- PR 2: it is named tier [01], and its diff is ' + why), tiers);
+    batch('refuses ' + name + ' under a top tier', change, [1, 2], new RegExp('- PR 2: --max-tier is 1, and its diff is ' + why), { maxTier: 1 });
+    batch('refuses four PRs with ' + name, change, [1, 2, 3, 4], new RegExp('^threw Batch refused\\. Nothing was posted or merged\\.\\n- A batch of 4 takes only tier 0 and tier 1 PRs \\(at most 3 with a tier 2 one, R598\\), and PR 2: its diff is ' + why));
+    batch(name + ' beside two others', change, [1, 2, 3], /^Batch merged: 1, 2, 3/, { writes: lands([1, 2, 3]) });
+    batch('refuses ' + name + ' with one pass', both(change, only('Astra')), [1, 2], /- PR 2: Tier 2 needs CODE PASS from two non-author model families on this PR at b{40}\. Found: codex\.$/);
   }
-  batch('300 source lines, and tests and notes beside them', (w, pr) => { pr.files = [{ filename: 'godot/fx/a.gd', additions: 300 }, { filename: 'contrib/opus/tools/a_tests.js', additions: 900 }, { filename: 'docs/a.md', additions: 900 }]; }, [1, 2], /^Batch merged: 1, 2/, { tier1: ['2'], writes: lands([1, 2]) });
+  for (const [name, kind, who, need, about] of [['a tier 1 PR', 1, ['Neon'], 'Tier 1 needs CODE PASS from one', 'tier 1, CODE PASS from neon'], ['a tier 0B PR', '0B', ['Astra'], 'Tier 0 needs CODE PASS from one', 'tier 0, CODE PASS from codex'], ['a tier 0A PR', '0A', [], '', 'tier 0, no review seat']]) {
+    const w = batch(name + ' lands with ' + (who.join() || 'no review'), both(all(kind), only(...who)), [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
+    check(name + ' says so in every order, and plan.js reads it', [1, 2].every(n => w.prs[n].reviews[0].body.includes(', PR 2 (' + about + ').') && batchIn(w.prs[n].reviews, 'rcbailey12', n).prs.join() === '1,2'));
+    if (need) for (const [what, comments, why] of [['no pass', []], ['only its author\'s pass', ['Opus']], ['only the Board\'s pass', ['Board'], 'A review still holds this PR: board UNCLEAR CODE PASS$']]) batch('refuses ' + name + ' with ' + what, both(all(kind), only(...comments)), [1, 2], new RegExp('- PR 2: ' + (why ?? need + ' non-author model family')));
+    batch('refuses ' + name + ' that somebody holds', both(all(kind), only(...who), (w, pr) => pr.comments.push(said('Astra blind review R2: FIX FIRST at ' + at(2)))), [1, 2], /- PR 2: A review still holds this PR: codex FIX FIRST$/);
+    // Raised by hand it needs what the higher tier asks for.
+    batch('refuses ' + name + ' that is named tier 2, with ' + (who.join() || 'no review'), both(all(kind), only(...who)), [1, 2], /- PR 2: Tier 2 needs CODE PASS from two/, { tier2: ['2'] });
+    batch('refuses ' + name + ' that is named tier 2 among four', all(kind), [1, 2, 3, 4], /- A batch of 4 takes only tier 0 and tier 1 PRs .*, and PR 2: it is named tier 2$/, { tier2: ['2'] });
+  }
+  batch('refuses a tier 0A PR that is named tier 1 and has no pass', both(all('0A'), only()), [1, 2], /- PR 2: Tier 1 needs CODE PASS from one/, { tier1: ['2'] });
+  batch('refuses a tier 1 PR in the 10% sample with one pass', both(all(1), only('Neon'), (w, pr) => { pr.info.head.ref = 'opus/issue-20'; }), [1, 2], /- PR 2: Tier 1 needs CODE PASS from two/);
+  batch('refuses a tier 2 PR that neither Opus nor Astra passed', only('Neon', 'DeepSeek'), [1, 2], /- PR 2: Tier 2 needs Opus or Astra as one of its two reviewers \(RULEBOOK 2\.10\)\. Found: deepseek, neon$/);
+  // A failed preflight that knows its base still gets the real tier, so its PR is not asked for a second pass it does not need.
+  const failing = base => w => { w.preflight = ({ pr }) => ({ ok: pr !== '2', rows: [{ name: 'scope', ok: pr !== '2', detail: 'Outside' }], base: pr === '2' ? base : TIP }); };
+  batch('a failed preflight is the only problem of a tier 1 PR', both(all(1), only('Neon'), failing(TIP)), [1, 2], /^threw Batch refused\. Nothing was posted or merged\.\n- PR 2 preflight: scope: Outside$/);
+  batch('a failed preflight with no base leaves the tier at 2', both(all(1), only('Neon'), failing('')), [1, 2], /- PR 2 preflight: scope: Outside\n- PR 2: Tier 2 needs CODE PASS from two/);
+  // With no wiring by a test it is review_tier.js itself, which takes a commit it cannot find for tier 2.
+  check('the tier comes from review_tier.js', reviewTier({ base: TIP, head: at(2) }).tier === '2' && /tier = reviewTier\b/.test(postBatch.toString()));
   // Every refusal below names the PR or path, and writes nothing at all, for the healthy PR 1 either.
   for (const [name, ids, want, options] of [
     ['no PR', [], /2 to 6 PRs \(R598\), not 0/], ['one PR', [1], /not 1/], ['seven PRs', [1, 2, 3, 4, 5, 6, { pr: '7', sha: at(1) }], /not 7/, { maxTier: 0 }],
-    // Issue 4736: more than 3 only while nobody is tier 2, and a PR that nobody named is.
-    ['four PRs with no tiers', [1, 2, 3, 4], /^threw A batch of 4 takes only tier 0 and tier 1 PRs, and 1, 2, 3, 4 are tier 2 or not named/], ['six PRs with one that nobody named', [1, 2, 3, 4, 5, 6], /A batch of 6 takes only tier 0 and tier 1 PRs, and 5 is tier 2/, { tier0: ['1'], tier1: ['2', '3', '4', '6'] }],
-    ['four PRs with a wrong top tier', [1, 2, 3, 4], /--max-tier is 0, 1 or 2/, { maxTier: 3 }], ['a PR of two tiers', [1, 2], /PR 2 is named tier 0 and tier 1/, { tier0: ['2'], tier1: ['1', '2'] }], ['a tier 1 PR in a batch of tier 0', [1, 2], /PR 2 is named tier 0 and tier 1/, { tier1: ['2'], maxTier: 0 }], ['tier 1 for a PR outside it', [1, 2], /PR 3 is named tier 1 but/, { tier1: ['3'] }], ['a PR twice', [1, 2, 1], /PR 1 is in the batch twice/], ['a short SHA', [1, { pr: '2', sha: 'bbbbbbb' }], /full reviewed SHA/],
+    ['six PRs of tier 2', [1, 2, 3, 4, 5, 6], /- A batch of 6 takes only tier 0 and tier 1 PRs .*PR 1: its diff is tier 2 \(godot\/f1\.gd: no rule places this file\); .*PR 6: its diff is tier 2/],
+    ['four PRs with a wrong top tier', [1, 2, 3, 4], /--max-tier is 0, 1 or 2/, { maxTier: 3 }], ['a PR of two tiers', [1, 2], /PR 2 is named tier 0 and tier 1/, { tier0: ['2'], tier1: ['1', '2'] }], ['a PR of two higher tiers', [1, 2], /PR 1 is named tier 1 and tier 2/, { tier1: ['1'], tier2: ['1'] }], ['tier 2 for a PR outside it', [1, 2], /PR 3 is named tier 2 but/, { tier2: ['3'] }], ['tier 1 for a PR outside it', [1, 2], /PR 3 is named tier 1 but/, { tier1: ['3'] }], ['a PR twice', [1, 2, 1], /PR 1 is in the batch twice/], ['a short SHA', [1, { pr: '2', sha: 'bbbbbbb' }], /full reviewed SHA/],
     ['a hold for Ryan', [1, 2], /only takes PRs with no-ryan-signoff/, { signoff: 'hold-for-ryan' }], ['tier 0 for a PR outside it', [1, 2], /PR 3 is named tier 0 but/, { tier0: ['3'] }],
   ]) batch('refuses ' + name, undefined, ids, want, options);
   const user = { login: 'rcbailey12' }, info = part => (w, pr) => Object.assign(pr.info, part), says = (...texts) => (w, pr) => { pr.comments = texts.map(text => said(text)); };
@@ -1475,7 +1501,7 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['a red main', w => { w.runs = [mainRun('failure'), nightly('success')]; }, /- main: main is red \(failure/], ['a red nightly', w => { w.runs = [green, nightly('failure')]; }, /- main: main is red in its newest full sweep \(schedule, failure/],
     ['a running main', w => { w.runs = [mainRun(null, 'in_progress'), nightly('success')]; }, /- main: .*has not finished/], ['an older push run that runs again', older('push'), /- main: a main checks run has not finished \(in_progress at e{40}, run 40\)$/], ['an older manual run that runs again', older('workflow_dispatch'), /- main: a main checks run has not finished \(in_progress at e{40}, run 40\)$/], ['an untested main', w => { w.tip = 'f'.repeat(40); }, /- main: main at f{40} is untested/],
     ['red checks', (w, pr) => { pr.checks = 'failure'; }, /PR 2: All checks is red/], ['pending checks', (w, pr) => { pr.checks = null; }, /PR 2: All checks is pending/],
-    ['no review', says(), /PR 2: A batch needs CODE PASS from two.*Found: none/], ['one review', says(neon), /Found: neon\./], ['a review by the author', says(neon, 'Opus blind review R1: CODE PASS at ' + at(2)), /Found: neon\./],
+    ['no review', says(), /PR 2: Tier 2 needs CODE PASS from two.*Found: none/], ['one review', says(neon), /Found: neon\./], ['a review by the author', says(neon, 'Opus blind review R1: CODE PASS at ' + at(2)), /Found: neon\./],
     ['a stale review', says(neon, astra.replace(at(2), at(3))), /Found: neon\./], ['a standing FIX FIRST', says(neon, astra, 'Astra blind review R2: FIX FIRST at ' + at(2)), /PR 2: A review still holds this PR: codex FIX FIRST/],
     ['round 3 with no Chair ruling', says('Astra blind review R3: FIX FIRST at ' + at(3), neon, astra), /PR 2: round 3 ended in FIX FIRST and the Board Chair has not ruled/],
     ...['hold reviewer=neon', 'hold reviewer=artoo', 'chair action=hold round=1'].map(tag => ['the tag vs-' + tag, says(neon, astra, `Looks fine.\n\n<!-- vs-${tag} at=${at(3)} -->`), tag.startsWith('chair') ? /PR 2: the Board Chair holds it with a vs-chair tag \(R597\)$/ : new RegExp('PR 2: A review still holds this PR: ' + (tag.endsWith('neon') ? 'neon' : 'board') + ' HOLD$')]),
@@ -1489,7 +1515,7 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['a conflict', info({ mergeable: false }), /PR 2: it conflicts/], ['unknown mergeability', info({ mergeable: null }), /has not worked out/], ['an auto-merge that is no squash', info({ auto_merge: { merge_method: 'rebase' } }), /not squash/],
     ['a failed preflight', w => { w.preflight = ({ pr }) => ({ ok: pr !== '2', rows: [{ name: 'scope', ok: pr !== '2', detail: 'Outside' }] }); }, /PR 2 preflight: scope: Outside/],
     ['a preflight on an older main', w => { w.preflight = ({ pr }) => ({ ok: true, rows: [], base: pr === '2' ? 'f'.repeat(40) : TIP }); }, /\n- PR 2 preflight: it ran on main at f{40}, and main is at d{40}\. Run the batch again$/], ['a preflight that names no main', w => { w.preflight = () => ({ ok: true, rows: [] }); }, /PR 1 preflight: it ran on main at no known commit/],
-    ['a tier 0 PR of 150 lines', info({ additions: 149 }), /tier 0 is under 150/, { tier0: ['2'] }], ['an unknown author', info({ head: { sha: at(2), ref: 'work/x', repo: { full_name: REPO } } }), /Pass --author-family/],
+    ['a tier 0 PR of 151 lines', (w, pr) => { pr.files = [{ filename: 'docs/a.md', additions: 151 }]; }, /PR 2: it is named tier 0, and its diff is tier 1 \(151 changed lines, over the 150 of tier 0\)/, { tier0: ['2'] }], ['an unknown author', info({ head: { sha: at(2), ref: 'work/x', repo: { full_name: REPO } } }), /Pass --author-family/],
     ['every problem at once', (w, pr) => { pr.checks = null; w.prs[1].info.draft = true; w.runs = []; }, [/PR 1: it is a draft/, /PR 2: All checks is pending/, /main: no main checks run/]],
     ...CHAIRED.flatMap(text => ['\n', '\r\n', '\r'].map(eol => [`the ruling ${JSON.stringify(text)} with ${JSON.stringify(eol)}`, (w, pr) => chaired(text.replace(/\n/g, eol))(pr), /PR 2: A review still holds this PR: board DELAY THE MERGE$/])),
     ['a ruling edited to take the passes back', (w, pr) => chaired('Board Chair: cleared for R5, but do not use this pass.')(pr), /PR 2: A review still holds this PR: board WITHDRAWN$/],
@@ -1499,7 +1525,6 @@ for (const args of [carry, { ...merge, receipt }]) {
       [`${JSON.stringify(line)} with ${JSON.stringify(eol)} under a heading that names no review`, says(neon, astra, ('## Astra update\n\nRegression found. ' + line).replace(/\n/g, eol)), STOPPED],
       [`${JSON.stringify(line)} with ${JSON.stringify(eol)} in a later review`, (w, pr) => pr.reviews.push(later(line, eol)), STOPPED]])),
   ]) for (const checkOnly of [false, true]) batch('refuses ' + name + (checkOnly ? ', check only' : ''), change, [1, 2], want, { ...options, checkOnly });
-  batch('one pass is enough for a named tier 0 PR', says(neon), [1, 2], /^Batch merged: 1, 2/, { tier0: ['2'], writes: lands([1, 2]) });
   check('waits while GitHub works out mergeability', batch('mergeability that arrives late', (w, pr) => { pr.info.mergeable = null; w.on = () => { if (w.waits === 3) pr.info.mergeable = true; }; }, [1, 2], /^Batch merged/, { writes: lands([1, 2]) }).waits === 4);
   // A stop halfway says what landed, takes its approval back and never touches PR 3.
   const stopped = why => [new RegExp('Batch stopped at PR 2: .*' + why), /Merged: 1\. Stopped: 2\. Not tried: 3\.$/];
@@ -1557,7 +1582,7 @@ for (const args of [carry, { ...merge, receipt }]) {
     const w = batch('a first run that ends green in the second before the last PR lands', once('merge 2', (pr, now) => ends('success')(now)), [1, 2], /^Batch merged: 1, 2\. The next main checks run tests them together/, { writes: lands([1, 2]) });
     const tells = (reviews, number) => { const got = batchIn(reviews, 'rcbailey12', number); return got?.start === TIP && got.prs.join() === '1,2'; };
     check('its approvals tell plan.js where the batch started, and with which PRs', [1, 2].every(n => tells(w.prs[n].reviews, n) && batchIn(w.prs[n].reviews, 'someone', n) === null));
-    const small = batch('a batch with a tier 0 PR', says(neon), [1, 2], /^Batch merged: 1, 2/, { tier0: ['2'], writes: lands([1, 2]) });
+    const small = batch('a batch with a tier 0 PR', both(all('0B'), says(neon)), [1, 2], /^Batch merged: 1, 2/, { tier0: ['2'], writes: lands([1, 2]) });
     check('its approvals tell the same', [1, 2].every(n => tells(small.prs[n].reviews, n)));
     const late = batch('the same when the last merge request timed out', (now, pr) => { pr.refuse = 'timed out'; once('dismissals 2', () => { ends('success')(now); now.land('2'); })(now); }, [1, 2], /^Batch merged: 1, 2/, { writes: [...lands([1, 2]), 'dismissals 2'] });
     check('a dismissed approval still tells it', late.prs[2].reviews[0].state === 'DISMISSED' && tells(late.prs[2].reviews, 2));
@@ -1699,12 +1724,12 @@ for (const args of [carry, { ...merge, receipt }]) {
   batch('a merge with no squash commit', w => { const land = w.land; w.land = n => { land(n); w.prs[1].info.merge_commit_sha = null; }; }, [1, 2], /stopped after PR 1 merged: GitHub gave no squash commit for it/, { writes: lands([1]) });
   const cli = (...args) => spawnSync(process.execPath, [path.join(__dirname, '../../../tools/pc/review_verdict.js'), ...args], { encoding: 'utf8', env: { ...process.env, PATH: '', Path: '' } });
   for (const [name, args, want] of [['--check-only outside a batch is refused', ['1', SHA, 'board', 'MERGE', 'no-ryan-signoff', __filename, '--check-only'], /only go with batch/],
-    ...[['--tier1', '1'], ['--max-tier', '1']].map(flag => [flag[0] + ' outside a batch is refused', ['1', SHA, 'board', 'MERGE', 'no-ryan-signoff', __filename, ...flag], /only go with batch/]),
-    ['the command line reads the top tier', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--max-tier', '3'], /--max-tier is 0, 1 or 2/], ['the command line reads the tier 1 names', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--tier1', '3'], /PR 3 is named tier 1 but is not in the batch/], ['--repair-main in a batch is refused', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--repair-main'], /never do/],
+    ...[['--tier1', '1'], ['--tier2', '1'], ['--max-tier', '1']].map(flag => [flag[0] + ' outside a batch is refused', ['1', SHA, 'board', 'MERGE', 'no-ryan-signoff', __filename, ...flag], /only go with batch/]),
+    ['the command line reads the top tier', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--max-tier', '3'], /--max-tier is 0, 1 or 2/], ['the command line reads the tier 1 names', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--tier1', '3'], /PR 3 is named tier 1 but is not in the batch/], ['the command line reads the tier 2 names', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--tier2', '3'], /PR 3 is named tier 2 but is not in the batch/], ['--repair-main in a batch is refused', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--repair-main'], /never do/],
     ['the command line reads its pins', ['batch', '1@' + at(1), '1@' + at(1).toUpperCase(), 'no-ryan-signoff', __filename], /PR 1 is in the batch twice/]]) { const r = cli(...args); check(name, r.status === 1 && want.test(r.stderr)); }
 }
 
 if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }
 console.log('PASS: only MERGE and APPROVE invoke `gh pr merge --auto --squash`; PASS, CODE PASS, FIX FIRST and BLOCKING stay comment-only; R594 red-main lock and carry-forward fail closed');
 
-module.exports = { inputGlobs: ['tools/pc/review_verdict.js', '.github/workflows/main_checks.yml', 'tools/ci/plan.js', 'tools/ci/pr_preflight.js', 'tools/ci/rebase_equiv.js', 'tools/ci/pre_push_lint.js', 'tools/pc/facts.json', 'contrib/opus/tools/review_verdict_tests.js'] };
+module.exports = { inputGlobs: ['tools/pc/review_verdict.js', '.github/workflows/main_checks.yml', 'tools/ci/plan.js', 'tools/ci/pr_preflight.js', 'tools/ci/review_tier.js', 'tools/ci/rebase_equiv.js', 'tools/ci/pre_push_lint.js', 'tools/pc/facts.json', 'contrib/opus/tools/review_verdict_tests.js'] };

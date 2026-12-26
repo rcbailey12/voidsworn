@@ -7,6 +7,7 @@ const { parseArgs } = require('node:util');
 const { hostedChecks, preflight: runPreflight } = require('../ci/pr_preflight');
 const equiv = require('../ci/rebase_equiv');
 const { MAIN_IGNORES, BATCH_ON, BATCH_MAX, TIER_2_MAX } = require('../ci/plan');
+const { TIERS, reviewTier } = require('../ci/review_tier');
 
 const REPO = 'rcbailey12/voidsworn';
 const REVIEWERS = new Map([['neon', 'Neon'], ['board', 'Board'], ['codex', 'Codex']]);
@@ -816,7 +817,7 @@ function dispatchSeats({ comments, reviews = [], sha, ref = '', pr }) {
   if (others) return { seats: [], why: `Held by ${others}, and only its own word lifts that.` };
   if (older.length) return { seats: older, why: 'No block is left. A seat that passed an older commit looks once more at this head, unless rebase_equiv.js proves a pure rebase (R594).' };
   if (passed.length) return { seats: [], why: `Passed at this head by ${passed.join(' and ')}.${passed.length < 2 ? ' That is enough for one-seat work. Any other PR still needs a second model family.' : ''}` };
-  return { seats: null, why: 'R1: send every seat its review tier asks for, none from the model family that built it.' };
+  return { seats: null, why: 'R1: send every seat its review tier asks for (tools/ci/review_tier.js reads it from the diff), none from the model family that built it.' };
 }
 
 // What the owner's account said on a PR, by the time it was posted: its comments and its submitted GitHub reviews (issue 4609).
@@ -1221,7 +1222,7 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
 }
 
 // Everything R598 asks of one PR in a batch but its files and preflight, read fresh each time. Throws at the first thing missing.
-function batchReady({ pr, sha, tier0, authorFamily, api, wait }) {
+function batchReady({ pr, sha, tierFor, authorFamily, api, wait }) {
   const pull = `repos/${REPO}/pulls/${pr}`;
   let info = api(pull);
   // GitHub works out "mergeable" in the background, and starts over after every merge.
@@ -1236,68 +1237,66 @@ function batchReady({ pr, sha, tier0, authorFamily, api, wait }) {
   if (approvalHeld(reviews)) throw new Error('the Board has requested changes');
   const { round, blocked } = round4ChairGate(all(`issues/${pr}/comments`), reviews);
   if (blocked) throw new Error(round < CHAIR_ROUND ? 'the Board Chair holds it with a vs-chair tag (R597)' : `round ${round} ended in FIX FIRST and the Board Chair has not ruled (R597)`);
-  if (tier0 && !(info.additions + info.deletions < 150)) throw new Error('tier 0 is under 150 changed lines (RULEBOOK 2.10)');
-  const passed = checkPasses({ receipt: { old: sha }, sha, pr, ref: info.head.ref, authors: authorFamilies(info.head.ref, authorFamily), api, need: tier0 ? 1 : 2, what: tier0 ? 'Tier 0' : 'A batch' });
+  const { level, seats } = tierFor(info.head.ref), passed = checkPasses({ receipt: { old: sha }, sha, pr, ref: info.head.ref, authors: authorFamilies(info.head.ref, authorFamily), api, need: seats, what: `Tier ${level}` });
+  if (level === 2 && !passed.some(name => ['claude', 'codex'].includes(name))) throw new Error(`Tier 2 needs Opus or Astra as one of its two reviewers (RULEBOOK 2.10). Found: ${passed.join(', ')}`);
   return { info, passed };
 }
 
-// Issue 4736: up to 3 PRs of any review tier land together, and up to 6 when all of them are tier 0 or 1 (RULEBOOK 2.10). The Board names the
-// tiers, and this list keeps a tier 2 PR from being named lower by mistake: rules, saves, battle state, the merge tools, anything deleted or
-// renamed, and over 300 added source lines. It is the list of issue 4737, whose tools/ci/review_tier.js is to replace it here.
-const TIER_2 = new RegExp(['godot/rules/.*', 'godot/scenes/battle/battle(?:_api)?\\.gd', 'godot/campaign/campaign\\.gd', 'godot/campaign/data/campaign_tables\\.json', 'godot/main/(?:main|campaign_host)\\.gd', 'godot/story/career\\.gd',
-  'godot/ui/campaign/(?:map3d|campaign_ui)\\.gd', 'godot/ui/theme/t3_kit\\.gd', '.*(?:save|migrat)[^/]*', '\\.github/workflows/.*', 'tools/ci/(?:plan|select_checks|pr_preflight|rebase_equiv|docs_only|import_shadow|review_tier)\\.js',
-  'tools/pc/review_verdict\\.js', 'tools/pc/janitor[^/]*\\.ps1'].map(rule => `^${rule}$`).join('|'), 'i');
-const TESTED = /(?:^|\/)tests?\/|_(?:tests?|check)\.\w+$/, SOURCE = /\.(?:gd|gdshader|gdshaderinc|tscn|c?js|mjs|py|ps1|psm1|bat|sh|ya?ml)$/i;
-function tierTwo(files) {
-  const row = files.find(({ filename, previous_filename: from, status }) => TIER_2.test(filename) || from !== undefined || ['removed', 'renamed'].includes(status));
-  if (row) return row.previous_filename !== undefined || ['removed', 'renamed'].includes(row.status) ? `it deletes or renames ${row.previous_filename ?? row.filename}` : `it changes ${row.filename}`;
-  const added = files.filter(({ filename }) => SOURCE.test(filename) && !TESTED.test(filename)).reduce((sum, { additions }) => sum + (additions ?? Infinity), 0);
-  return added > 300 ? `it adds ${added} source lines` : '';
-}
-
-// Every file a PR touches.
+// Every path a PR touches. A rename touches two.
 function changedFiles(api, pr, count) {
   const files = api(`repos/${REPO}/pulls/${pr}/files?per_page=100`, ['--paginate', '--slurp']).flat();
   // GitHub stops listing at 3000 files.
   if (!files.length || files.length !== count) throw new Error(`GitHub listed ${files.length} of its ${count} changed files, so an overlap could hide`);
-  return files;
+  return new Set(files.flatMap(f => f.previous_filename === undefined ? [f.filename] : [f.filename, f.previous_filename]));
 }
-// Their paths. A rename touches two.
-const pathsOf = files => new Set(files.flatMap(f => f.previous_filename === undefined ? [f.filename] : [f.filename, f.previous_filename]));
 
 // R598: ready PRs that share no file land on one green main run. Nothing is written until every PR and main have passed.
+// Issue 4736: a batch is up to 3 PRs, or up to 6 when none of them is tier 2. review_tier.js reads the tier from the diff, and with it how many
+// passes the PR needs (RULEBOOK 2.10, R602). A tier named on the command line can only raise that.
 const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
-function postBatch({ prs, signoff, notes, tier0 = [], tier1 = [], maxTier = 2, authorFamily = [], checkOnly = false }, run = gh, { preflight = runPreflight, wait = pause } = {}) {
+function postBatch({ prs, signoff, notes, tier0 = [], tier1 = [], tier2 = [], maxTier = 2, authorFamily = [], checkOnly = false }, run = gh, { preflight = runPreflight, tier = reviewTier, wait = pause } = {}) {
   if (prs.length < 2 || prs.length > BATCH_MAX) throw new Error(`A batch is 2 to ${BATCH_MAX} PRs (R598), not ${prs.length}. Nothing was posted.`);
   if (!prs.every(({ pr, sha }) => /^[1-9]\d*$/.test(pr) && /^[a-f0-9]{40}$/.test(sha))) throw new Error('Every PR in a batch needs its number and full reviewed SHA, as PR@SHA. Nothing was posted.');
-  const names = prs.map(({ pr }) => pr), twice = names.find((pr, i) => names.indexOf(pr) !== i), stray = [...tier0, ...tier1].find(pr => !names.includes(pr));
-  if (twice || stray) throw new Error(`PR ${twice ? twice + ' is in the batch twice' : stray + ` is named tier ${tier0.includes(stray) ? 0 : 1} but is not in the batch`}. Nothing was posted.`);
+  const names = prs.map(({ pr }) => pr), twice = names.find((pr, i) => names.indexOf(pr) !== i), named = new Map();
+  if (twice) throw new Error(`PR ${twice} is in the batch twice. Nothing was posted.`);
   if (![0, 1, 2].includes(maxTier)) throw new Error('--max-tier is 0, 1 or 2. Nothing was posted.');
-  const both = tier0.find(pr => tier1.includes(pr)) ?? (maxTier === 0 ? tier1[0] : undefined);
-  if (both) throw new Error(`PR ${both} is named tier 0 and tier 1. Nothing was posted.`);
-  // A PR that nobody named counts as tier 2, unless --max-tier says that none is above 1 or 0.
-  const tierOf = pr => tier0.includes(pr) ? 0 : tier1.includes(pr) ? 1 : maxTier, high = names.filter(pr => tierOf(pr) === 2);
-  if (prs.length > TIER_2_MAX && high.length) throw new Error(`A batch of ${prs.length} takes only tier 0 and tier 1 PRs, and ${high.join(', ')} ${high.length > 1 ? 'are' : 'is'} tier 2 or not named (--tier0, --tier1 or --max-tier 1). With one of those a batch is at most ${TIER_2_MAX} PRs (R598). Nothing was posted.`);
+  for (const [level, list] of [tier0, tier1, tier2].entries()) for (const pr of list) {
+    if (!names.includes(pr)) throw new Error(`PR ${pr} is named tier ${level} but is not in the batch. Nothing was posted.`);
+    if ((named.get(pr) ?? level) !== level) throw new Error(`PR ${pr} is named tier ${named.get(pr)} and tier ${level}. Nothing was posted.`);
+    named.set(pr, level);
+  }
   if (signoff !== 'no-ryan-signoff') throw new Error('A batch only takes PRs with no-ryan-signoff. Nothing was posted.');
   const api = (route, flags = []) => JSON.parse(run(['api', '--hostname', 'github.com', route, ...flags]));
-  const ready = ({ pr, sha }) => batchReady({ pr, sha, tier0: tierOf(pr) === 0, authorFamily, api, wait });
-  const problems = [], touched = new Map(), passes = new Map(), bases = new Map();
+  const problems = [], touched = new Map(), passes = new Map(), bases = new Map(), tiers = new Map();
+  // The tier of a PR, read once: its head is pinned. Without a base from its preflight the diff cannot be read, and that is tier 2.
+  const tierFor = (pr, sha, ref) => {
+    if (tiers.has(pr)) return tiers.get(pr);
+    const read = tier({ base: bases.get(pr), head: sha, issue: /issue-(\d+)/.exec(ref)?.[1] }), own = Number(read.tier[0]), level = Math.max(own, named.get(pr) ?? 0);
+    const says = `its diff is tier ${read.tier} (${read.reasons[0]})`;
+    if (named.get(pr) < own) throw new Error(`it is named tier ${named.get(pr)}, and ${says}`);
+    if (level > maxTier) throw new Error(`--max-tier is ${maxTier}, and ${level > own ? 'it is named tier ' + level : says}`);
+    const known = { level, seats: Math.max(read.seats, level > own ? TIERS[level].seats : 0), says: level > own ? 'it is named tier ' + level : says };
+    if (bases.has(pr)) tiers.set(pr, known);
+    return known;
+  };
+  const ready = ({ pr, sha }) => batchReady({ pr, sha, tierFor: ref => tierFor(pr, sha, ref), authorFamily, api, wait });
   // One run shows every problem.
   const attempt = (name, test) => { try { test(); } catch (error) { problems.push(`${name}: ${error.message.replace(' Nothing was posted.', '')}`); } };
   for (const { pr, sha } of prs) {
+    // First, because it fetches the commits that the tier is read from.
+    attempt(`PR ${pr} preflight`, () => {
+      const { ok, rows, base } = preflight({ pr, sha }, { gh: run });
+      if (ok || base) bases.set(pr, base);
+      if (!ok) throw new Error(rows.filter(r => !r.ok).map(r => `${r.name}: ${r.detail}`).join('; '));
+    });
     attempt(`PR ${pr}`, () => {
       const { info, passed } = ready({ pr, sha });
       passes.set(pr, passed.join(' and '));
-      const files = changedFiles(api, pr, info.changed_files), deep = tierOf(pr) < 2 && tierTwo(files);
-      for (const file of pathsOf(files)) touched.set(file, [...touched.get(file) ?? [], pr]);
-      if (deep) throw new Error(`it is named tier ${tierOf(pr)}, and ${deep}, which is tier 2 (RULEBOOK 2.10)`);
-    });
-    attempt(`PR ${pr} preflight`, () => {
-      const { ok, rows, base } = preflight({ pr, sha }, { gh: run });
-      if (!ok) throw new Error(rows.filter(row => !row.ok).map(row => `${row.name}: ${row.detail}`).join('; ') || 'failed');
-      bases.set(pr, base);
+      for (const file of changedFiles(api, pr, info.changed_files)) touched.set(file, [...touched.get(file) ?? [], pr]);
     });
   }
+  const high = names.filter(pr => tiers.get(pr)?.level === 2);
+  if (prs.length > TIER_2_MAX && high.length) problems.push(`A batch of ${prs.length} takes only tier 0 and tier 1 PRs (at most ${TIER_2_MAX} with a tier 2 one, R598), and ${high.map(pr => `PR ${pr}: ${tiers.get(pr).says}`).join('; ')}`);
   for (const [file, by] of touched) if (by.length > 1) problems.push(`${file} is changed by PRs ${by.join(' and ')}`);
   let viewer;
   attempt('GitHub account', () => { viewer = viewerLogin(api); });
@@ -1311,7 +1310,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], tier1 = [], maxTier = 2, a
   // Every PR was tested against one main, the green one.
   if (main) for (const [pr, base] of bases) if (base !== main.tip) problems.push(`PR ${pr} preflight: it ran on main at ${base || 'no known commit'}, and main is at ${main.tip}. Run the batch again`);
   if (problems.length) throw new Error(`Batch refused. Nothing was posted or merged.\n- ${problems.join('\n- ')}`);
-  const about = pr => `PR ${pr} (${tierOf(pr) < 2 ? `tier ${tierOf(pr)}, ` : ''}CODE PASS from ${passes.get(pr)})`;
+  const about = pr => `PR ${pr} (${tiers.get(pr).level < 2 ? `tier ${tiers.get(pr).level}, ` : ''}${passes.get(pr) ? 'CODE PASS from ' + passes.get(pr) : 'no review seat'})`;
   if (checkOnly) return `Batch check passed on green main ${main.tip}: ${names.map(about).join(', ')}. No file is shared. Nothing was posted or merged.`;
   // Issue 4609: the squash commits this batch put on main. Nothing else may land between them, and nothing outside may turn red.
   const merged = [], squashes = [], expected = () => squashes.at(-1) ?? main.tip;
@@ -1395,17 +1394,17 @@ if (require.main === module) {
   try {
     const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'carry-forward': { type: 'string' }, 'repair-main': { type: 'boolean' },
       'author-family': { type: 'string', multiple: true }, 'check-only': { type: 'boolean' }, tier0: { type: 'string', multiple: true },
-      tier1: { type: 'string', multiple: true }, 'max-tier': { type: 'string' } } });
+      tier1: { type: 'string', multiple: true }, tier2: { type: 'string', multiple: true }, 'max-tier': { type: 'string' } } });
     const batch = positionals[0] === 'batch';
-    if (batch ? values['carry-forward'] !== undefined || values['repair-main'] : values['check-only'] || values.tier0 || values.tier1 || values['max-tier'] !== undefined) {
-      throw new Error('--check-only, --tier0, --tier1 and --max-tier only go with batch. --carry-forward and --repair-main never do. Nothing was posted.');
+    if (batch ? values['carry-forward'] !== undefined || values['repair-main'] : values['check-only'] || values.tier0 || values.tier1 || values.tier2 || values['max-tier'] !== undefined) {
+      throw new Error('--check-only, --tier0, --tier1, --tier2 and --max-tier only go with batch. --carry-forward and --repair-main never do. Nothing was posted.');
     }
     if (batch) {
       const [signoff, notesFile] = positionals.slice(-2);
-      if (positionals.length < 4) throw new Error('Usage: node tools/pc/review_verdict.js batch PR@SHA PR@SHA [PR@SHA]... no-ryan-signoff NOTES_FILE [--check-only] [--tier0 PR]... [--tier1 PR]... [--max-tier 0|1|2] [--author-family NAME]... ' +
-        `(at most ${TIER_2_MAX} PRs, or ${BATCH_MAX} when all of them are tier 0 or 1)`);
+      if (positionals.length < 4) throw new Error('Usage: node tools/pc/review_verdict.js batch PR@SHA PR@SHA [PR@SHA]... no-ryan-signoff NOTES_FILE [--check-only] [--tier0 PR]... [--tier1 PR]... [--tier2 PR]... [--max-tier 0|1|2] [--author-family NAME]... ' +
+        `(at most ${TIER_2_MAX} PRs, or ${BATCH_MAX} when all of them are tier 0 or 1. The diff names the tier, and a name here can only raise it)`);
       const prs = positionals.slice(1, -2).map(pin => { const [pr, sha = ''] = pin.split('@'); return { pr, sha: sha.toLowerCase() }; });
-      console.log(postBatch({ prs, signoff, notes: readFileSync(notesFile, 'utf8'), tier0: values.tier0, tier1: values.tier1, maxTier: /^[012]$/.test(values['max-tier'] ?? '2') ? Number(values['max-tier'] ?? 2) : NaN,
+      console.log(postBatch({ prs, signoff, notes: readFileSync(notesFile, 'utf8'), tier0: values.tier0, tier1: values.tier1, tier2: values.tier2, maxTier: /^[012]$/.test(values['max-tier'] ?? '2') ? Number(values['max-tier'] ?? 2) : NaN,
         authorFamily: values['author-family'], checkOnly: values['check-only'] }));
       return;
     }
