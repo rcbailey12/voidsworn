@@ -181,9 +181,12 @@ func deal(spec: Dictionary, keep := false) -> void:
 	if not E.is_empty() and not R.jt(E[0].get("boss")): crown(E[0])
 	R.rng.rnd_seed(int(spec["seed"])); R.events_on = true; R.events.clear()
 
-# Gives your admiral these skills, then plays the real start of a round, where the rules set them up.
+# Gives your admiral these skills, then plays the real start of a round, where the rules set them up. With no skill the tree holds a
+# blank one, because the rules keep their books, such as who was hit this round, only for an admiral who has a skill.
 func learn(picks: Array, capstone: Variant) -> void:
 	R.RUN["lineage"]["picks"] = picks; R.RUN["lineage"]["capstone"] = capstone; B["tree"] = R.treeBuild()
+	if B["tree"].is_empty(): B["tree"] = [{"k": "", "key": "", "n": 0}]
+	R.RUN["lineage"]["capstone"] = 0   # the tree is built. Any capstone also raises the admiral's own gift, and that is no skill
 	B["round"] += 1; R.roundStartBoth(); R.flush_deferred(); R.events.clear()
 
 func put(u, q: int, r: int, f := -1) -> void:
@@ -223,16 +226,17 @@ const ORDERS := [["move", 14], ["turn", 4], ["fire", 34], ["called", 6], ["kill"
 const BURNING := [["burn", 6], ["round", 6], ["boss", 4], ["ability", 8], ["think", 4], ["kill", 5], ["fire", 5], ["own", 2]]
 
 # Plays one op through the real rules calls. Returns who did what, such as "enemy ability surge", or "" when there was nothing to do
-# or the rules refused it. A refused call can still have changed something, so actor is set for every call that was made.
-func act(op: Array) -> String:
-	actor = ""
+# or the rules refused it. A refused call can still have changed something, so actor is set for every call that was made. With a
+# side, only its warships are picked. R.events holds what the step reported until the next one.
+func act(op: Array, side := "") -> String:
+	actor = ""; R.events.clear()
 	if R.jt(B.get("over")): return ""
-	var did := _act(op[0], op[1], op[2]); R.flush_deferred(); R.events.clear()
+	var did := _act(op[0], op[1], op[2], side); R.flush_deferred()
 	if did == "": return ""
 	did = {"player": "your ", "enemy": "enemy "}.get(actor, "") + did; count(did)
 	return did
 
-func _act(kind: String, a: int, b: int) -> String:
+func _act(kind: String, a: int, b: int, side: String) -> String:
 	if kind == "own":
 		actor = "player"; return "Command" if own_command() else ""
 	if kind == "boss":
@@ -243,7 +247,7 @@ func _act(kind: String, a: int, b: int) -> String:
 		for x in wings():
 			if not x["id"] in up: count("wings launched, " + x["side"])
 		return "round"
-	var u = pick(living(), a)
+	var u = pick(living(side), a)
 	if u == null: return ""
 	match kind:
 		"move":
