@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const CLI = path.resolve(__dirname, '../../../tools/ci/pr_preflight.js');
-const { REPO, cleanEnv, deliverTo, dispatchLines, hostedChecks, inScope, preflight } = require(CLI);
+const { REPO, cleanEnv, deliverTo, dispatchLines, hostedChecks, inScope, preflight, report } = require(CLI);
 
 // What run_all_checks.js or a Git hook exports must not send the local lint to another folder.
 {
@@ -181,6 +181,7 @@ try {
       const result = run(options), lines = dispatchLines(result);
       assert.ok(result.ok, name + '\n' + result.text);
       assert.equal(lines[0], 'DISPATCH_SEATS: ' + seats, name);
+      assert.deepEqual(report(result).slice(-3), ['PASS pr_preflight: send reviewers to ' + result.sha, ...lines], name + ' on the command line');
       assert.match(lines[1], why, name);
       assert.equal(lines.length, 2);
       // A red row sends nobody, and says who looks once it is fixed.

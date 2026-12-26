@@ -172,7 +172,7 @@ const SHARED = (() => {
     row('Artoo note 8100199749', {}, [ARTOO]), row('Artoo note 8100199749 after two passes', { neon: 'pass', codex: 'pass' }, [passLine('Neon'), passLine('Astra'), ARTOO]),
     // The label only takes away its own words. A real stop beside it still holds.
     ...['Do not merge this PR.', 'Verdict: FIX FIRST', 'Hold this PR.', 'Please keep auto-merge off.'].map(stop => row('an Artoo note under that label with ' + stop, { board: 'hold' }, ['**Artoo’s review:** A small gap (not a new merge gate). ' + stop])),
-    ...['a clean note, non-blocking.', 'one gap, not a merge blocker.'].map(text => row('an Artoo note: ' + text, {}, ['**Artoo’s review:** ' + text])),
+    ...['a clean note, non-blocking.', 'one gap, not a merge blocker.', 'one gap, NOT A BLOCKER.'].map(text => row('an Artoo note: ' + text, {}, ['**Artoo’s review:** ' + text])),
     // A valid tag is all that is read, and the same words with no tag still count.
     row('a tagged pass over loud words', { neon: 'pass' }, [tagged('Neon', LOUD)]), row('the same words with no tag', { neon: 'hold' }, [passLine('Neon') + '\n\n' + LOUD]),
     row('a tagged pass with a second commit below', { neon: 'pass' }, [`Neon blind review R2: CODE PASS\n\nHead: ${HEAD}\nBase: ${PAST}\n\n${verdictTag('neon', 'CODE_PASS')}`]),

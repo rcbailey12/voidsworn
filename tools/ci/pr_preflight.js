@@ -196,6 +196,10 @@ function dispatchLines({ ok, dispatch: { seats, why } }) {
   return [`DISPATCH_SEATS: ${ok ? names : 'none'}`, (ok || names === 'none' ? '' : `After the failed rows are fixed: ${names}. `) + why];
 }
 
+// What the command line prints.
+const report = result => [...result.rows.map(({ name, ok, detail }) => `${ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`),
+  result.ok ? `PASS pr_preflight: send reviewers to ${result.sha}` : 'FAIL pr_preflight: fix the rows above before any review', ...result.dispatch ? dispatchLines(result) : []];
+
 function main(argv) {
   const json = argv.includes('--json');
   let result;
@@ -207,13 +211,11 @@ function main(argv) {
   }
   if (json) console.log(JSON.stringify(result));
   else {
-    for (const { name, ok, detail } of result.rows) console.log(`${ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`);
-    console.log(result.ok ? `PASS pr_preflight: send reviewers to ${result.sha}` : 'FAIL pr_preflight: fix the rows above before any review');
-    if (result.dispatch) for (const line of dispatchLines(result)) console.log(line);
+    console.log(report(result).join('\n'));
   }
   if (!result.ok) process.exitCode = 1;
 }
 
 // Exports come first: the review rounds row loads review_verdict.js, which loads this file again.
-module.exports = { REPO, cleanEnv, deliverTo, dispatchLines, hostedChecks, inScope, preflight };
+module.exports = { REPO, cleanEnv, deliverTo, dispatchLines, hostedChecks, inScope, preflight, report };
 if (require.main === module) main(process.argv.slice(2));
