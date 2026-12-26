@@ -14,7 +14,7 @@ set "TMO_STEP=recipe 3 write concept"
 call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%BPY%" -u "%RC%\ship.py" %SHIP% concept "%JOB%\concept.png"
 if errorlevel 1 (echo Stage 3 FAILED: the concept PNG was not written. & goto bad)
 set "TMO_STEP=recipe 3 reference silhouette"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b -P "%R%\sil_dump.py" -- "%JOB%\b0.npz" b0 "%B0%" > "%JOB%\log_b0dump.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b --python-exit-code 1 -P "%R%\sil_dump.py" -- "%JOB%\b0.npz" b0 "%B0%" > "%JOB%\log_b0dump.txt" 2>&1
 if errorlevel 1 (echo Stage 3 FAILED: the reference dump exited %ERRORLEVEL%. See %JOB%\log_b0dump.txt & goto bad)
 findstr /L /c:"[sil] dumped" "%JOB%\log_b0dump.txt" > nul || (echo Stage 3 FAILED: the shape reference could not be read. See %JOB%\log_b0dump.txt & goto bad)
 rem issue 618 PC run: a job that runs two ships in one window kept the first ship's CAMJ, so the second skipped its camera fit
@@ -35,7 +35,7 @@ if not "%SHEET%"=="" (echo The hull is the build sheet %SHEET%: no tune. & goto 
 if not "%R209_TUNE_JSON%"=="" goto tuned
 echo Tuning the hull on the concept outline (about 10 minutes)...
 set "TMO_STEP=recipe 3 outline tune"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_TRACE_CAP% "%B%" -b -P "%R%\tune5.py" -- "%JOB%\concept.png" "%CAMJ%" "%JOB%\b0.npz" "%JOB%\tune.json" 2 512 .25 > "%JOB%\log_tune.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_TRACE_CAP% "%B%" -b --python-exit-code 1 -P "%R%\tune5.py" -- "%JOB%\concept.png" "%CAMJ%" "%JOB%\b0.npz" "%JOB%\tune.json" 2 512 .25 > "%JOB%\log_tune.txt" 2>&1
 if errorlevel 1 (echo Stage 3 FAILED: the outline tune exited %ERRORLEVEL%. See %JOB%\log_tune.txt & goto bad)
 if not exist "%JOB%\tune.json" (echo Stage 3 FAILED: the tune wrote nothing. See %JOB%\log_tune.txt & goto bad)
 set R209_TUNE_JSON=%JOB%\tune.json
@@ -44,7 +44,7 @@ echo Tuned numbers: %JOB%\tune.json (commit it beside the hull module and name i
 rem issue 592 PC run: the sil folder was made only by the tune step, so a build-sheet ship (no tune) had none and scoring failed
 if not exist "%JOB%\sil" mkdir "%JOB%\sil"
 set "TMO_STEP=recipe 3 hull silhouette"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_TRACE_CAP% "%B%" -b -P "%R%\sil_dump.py" -- "%JOB%\%CELL%.npz" build %HULL% %CELL% > "%JOB%\log_sildump.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_TRACE_CAP% "%B%" -b --python-exit-code 1 -P "%R%\sil_dump.py" -- "%JOB%\%CELL%.npz" build %HULL% %CELL% > "%JOB%\log_sildump.txt" 2>&1
 if errorlevel 1 (echo Stage 3 FAILED: the hull silhouette exited %ERRORLEVEL%. See %JOB%\log_sildump.txt & goto bad)
 findstr /L /c:"[sil] dumped" "%JOB%\log_sildump.txt" > nul || (echo Stage 3 FAILED: the hull could not be built. See %JOB%\log_sildump.txt & goto bad)
 set "TMO_STEP=recipe 3 score outline"

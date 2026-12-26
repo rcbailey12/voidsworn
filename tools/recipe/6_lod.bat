@@ -14,7 +14,7 @@ if not exist "%JOB%\godot\proj" mkdir "%JOB%\godot\proj"
 setlocal
 set "PC_GPU_MODE=none"
 set "TMO_STEP=recipe 6 LOD export"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_LOD_CAP% "%B%" -b "%JOB%\%CELL%.blend" -P "%R%\export3.py" -- "%JOB%\glb\%CELL%.glb" > "%JOB%\log_lod.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_LOD_CAP% "%B%" -b "%JOB%\%CELL%.blend" --python-exit-code 1 -P "%R%\export3.py" -- "%JOB%\glb\%CELL%.glb" > "%JOB%\log_lod.txt" 2>&1
 if errorlevel 1 (echo Stage 6 FAILED: the LOD export exited %ERRORLEVEL%. See %JOB%\log_lod.txt & goto bad)
 endlocal
 findstr /L /c:"[209] export" "%JOB%\log_lod.txt" > nul || (echo Stage 6 FAILED: the LOD export wrote nothing. See %JOB%\log_lod.txt & goto bad)
