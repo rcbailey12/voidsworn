@@ -482,8 +482,9 @@ for body in ('<!-- bot --> ' + FIX + ' at ' + SHA + ' <!-- end -->', '<!-- bot -
              'Astra blind review R6: FIX<!-- x --> FIRST', '<!--> ' + FIX + ' -->', '<!-- a --!> ' + FIX + ' <!-- b -->', '<!-- never closed ' + FIX):
     hold_on('Astra (code', body)
 hold_on('Board (code', '<!-- bot -->\n## Board\n\nHold.\n\n<!-- end -->')
-for body in ('<!-- bot --> ' + passed + ' <!-- end -->', '<!-- bot -->\n' + passed + '\n<!-- end -->', passed + '\n\n<!-- say CODE PASS or FIX FIRST -->'):
-    assert github([note(body)])()['passed_by'] == ['Neon'], body
+assert github([note(passed + '\n\n<!-- say CODE PASS or FIX FIRST -->')])()['passed_by'] == ['Neon']
+for body in ('<!-- bot --> ' + passed + ' <!-- end -->', '<!-- bot -->\n' + passed + '\n<!-- end -->'):   # R3 on PR 4629: review_verdict.js takes no pass from below a hidden comment
+    refused(github([note(body)]), 'no code review has passed')
 # R8 item 2: a comment inside a word leaves the word whole, and one between two words does not join them out of sight
 for said in ('HO<!-- x -->LD.', 'FIX F<!-- x -->IRST.', 'FIX FIR<!-- a\nb -->ST', 'HO<!-- a --><!-- b -->LD.', '**HO**<!-- x -->**LD**', 'Not re<!-- x -->ady.', 'The wake is off.<!-- x -->HOLD', 'Refs #4387<!-- x -->HOLD', 'FIX<!-- x -->FIRST'):
     hold_on('Board (code', '## Board\n\n' + said)
@@ -494,7 +495,7 @@ refused(github([note(passed + '\n\nScope: visual<!-- x -->ly')]), 'no code revie
 assert github([note(passed + '<!-- x -->\n\nNo<!-- x --> blockers.')])()['passed_by'] == ['Neon']
 for gone in ('<del>' + passed + '</del>', '<s>' + passed + '</s>', '~~' + passed + '~~'):
     refused(github([note(gone)]), 'no code review has passed')
-assert github([note('<b>Neon</b> blind review R3: <code>CODE&nbsp;PASS</code> at <kbd>' + SHA + '</kbd>')])()['passed_by'] == ['Neon'], 'tags and spaces do not spoil a pass'
+assert github([note('<b>Neon</b> blind review R3: CODE&nbsp;PASS at <kbd>' + SHA + '</kbd>')])()['passed_by'] == ['Neon'], 'tags and spaces do not spoil a pass'
 # R7 item 3: a HOLD is another number's only inside one sentence that says so. #1 is this pull request's issue, from its branch.
 for body in ('Refs #4387. HOLD.', 'Refs #4387, HOLD', 'Refs #4387: HOLD', 'Refs #4387 - HOLD', '(#4387) HOLD.', '#4387 HOLD', 'see #99! HOLD', '#99 is done. HOLD', 'Refs #99.\nHOLD.', 'HOLD, see #99', 'issue #1 is on HOLD', 'PR #7 / issue #1 is on HOLD', '#7, #3077 on HOLD', 'this and #3077 is on HOLD'):
     hold_on('Board (code', 'Board: ' + body)
@@ -586,6 +587,10 @@ for line in ('a' * 60000, '-' * 60000, 'visual_' * 8500, 'a.' * 30000 + ': FIX F
     began = time.process_time()
     w.read_verdict(passed + '\n\n' + line)
     assert time.process_time() - began < 6, 'slow to read: ' + line[:20]
+for said in ('\n\na' + '_' * 65000 + 'a', ' ' + '${'`'}' * 65000 + 'a', ' ' + '<' * 65000, '\n\n' + ' ' * 65000 + 'a', '\n\n' + ' .' * 32500, ' ' + ' .' * 32500, '\n\n' + 'Verdict: ' * 7200, '\n\n' + ('a: ' * 1660 + '\n') * 13):   # 8,000 characters of the fifth took 8 seconds
+    began = time.process_time()
+    w.read_verdict(passed + said)
+    assert time.process_time() - began < 6, 'slow to read: ' + said[:20]
 # Issue 4434 (R597): the verdict tag on the last line, read as review_verdict.js reads it
 def tag(who, verdict, at=SHA, turn=3):
     return '\n<!-- vs-verdict reviewer=%s round=%d verdict=%s at=%s -->' % (who, turn, verdict, at)
@@ -637,7 +642,7 @@ for body in (GOOD + '\n\nMore.', '\n' + FENCE + GOOD + '\n' + FENCE, '\n> ' + GO
     for said in (body, body.replace('CODE_PASS', 'FIX_FIRST')):
         assert w.split_tag('Notes.' + said)[1] is None and w.read_verdict('Notes.' + said) is None, said
 # R2 on PR 4629: a pass in code shows what one looks like. Read before the marks are taken off, it is none, and no older pass rests on it.
-for top in ('', '\n', '<!-- bot -->\n', '<!-- a\nb -->\n\n', '&nbsp;\n', '<div>\n\n'):
+for top in ('', '\n', '\ufeff', '\ufeff\n', '<!-- bot -->\n', '<!-- a\nb -->\n\n', '&nbsp;\n', '<div>\n\n'):
     for sample in (FENCE + '\n%s\n' + FENCE, FENCE + '\n%s', FENCE + '\n%s\n' + FENCE + '\n\nPost it like this.', '    %s', '\t%s', '${'`'}%s${'`'}', '**${'`'}%s${'`'}**', '<pre>%s</pre>', '<pre>\n%s\n</pre>', '<code>%s</code>', '<b><kbd>%s</kbd></b>', FENCE + '\n%s\n\nNo blockers.\n' + FENCE):
         for eol in ('\n', '\r\n'):
             body = (top + sample % passed).replace('\n', eol)
@@ -646,8 +651,84 @@ for top in ('', '\n', '<!-- bot -->\n', '<!-- a\nb -->\n\n', '&nbsp;\n', '<div>\
             refused(github([note('Neon blind review R1: FIX FIRST at ' + SHA), note(body)]), 'held at', 'Neon (code')
             assert github([note(body), note(passed)])()['passed_by'] == ['Neon'], body
             hold_on('Neon (code', (top + sample % passed.replace('CODE PASS', 'FIX FIRST')).replace('\n', eol))   # a hold still holds
-for sample in (FENCE + 'text\n%s\n' + FENCE, '~~~\n%s\n~~~', '- ' + FENCE + '\n  %s\n  ' + FENCE, '> ' + FENCE + '\n> %s\n> ' + FENCE):
+for sample in (FENCE + 'text\n%s\n' + FENCE, '~~~\n%s\n~~~', '- ' + FENCE + '\n  %s\n  ' + FENCE, '> ' + FENCE + '\n> %s\n> ' + FENCE, '1. ${'`'}%s${'`'}', '12) ${'`'}%s${'`'}', '1. <code>%s</code>', '1. **${'`'}%s${'`'}**', '1. %s', '- ${'`'}%s${'`'}', '- %s'):
     refused(github([note(sample % passed)]), 'no code review has passed')
+# R3 on PR 4629: code marks around the verdict itself show one, wherever the span starts. Around the commit alone they are fine, and so is
+# a byte order mark before the first word.
+for tick, tock in (('${'`'}', '${'`'}'), ('${'``'} ', ' ${'``'}'), ('<code>', '</code>'), ('<kbd>', '</kbd>'), ('**${'`'}', '${'`'}**')):
+    for shape in ('Neon blind review R3: %sCODE PASS at ' + SHA + '%s', 'Neon blind review R3: %sCODE PASS%s at ' + SHA, 'Neon blind review R3: CODE %sPASS%s at ' + SHA, '%sNeon%s blind review R3: CODE PASS at ' + SHA, 'Neon %sblind review R3: CODE PASS at ' + SHA + '%s',
+                  '## Neon blind review R3: %sCODE PASS at ' + SHA + '%s', 'Neon blind review R3 | %sCODE PASS%s | ' + SHA, 'Neon 5 blind review R3: verdict %sCODE PASS at ' + SHA + '%s', '%sCODE PASS%s | Neon blind review R3 | ' + SHA):
+        for mark in ('', '\ufeff'):
+            body = mark + shape % (tick, tock)
+            refused(github([note(body)]), 'no code review has passed')
+            refused(github([note(passed), note(body + GOOD)]), 'no code review has passed')
+            hold_on('Neon (code', body.replace('CODE PASS', 'FIX FIRST').replace('CODE ' + tick + 'PASS', 'FIX ' + tick + 'FIRST'))
+for body in (passed.replace(SHA, '${'`'}' + SHA + '${'`'}'), '**Neon blind review R3: CODE PASS** at ${'`'}' + SHA + '${'`'}', '## Neon blind review R3: CODE PASS (${'`'}' + SHA + '${'`'})', passed + '\n\n${'`'}npm test${'`'} is green.', passed + '\n\n1. ${'`'}rules.gd${'`'}: fine.', '<b>Neon blind review R3:</b> CODE PASS at ' + SHA):
+    for mark in ('', '\ufeff', '\n', '\ufeff \n\n'):
+        for end in ('', GOOD):
+            assert github([note(mark + body + end)])()['passed_by'] == ['Neon'], (mark, body, end)
+    hold_on('Neon (code', '\ufeff' + body.replace('CODE PASS', 'FIX FIRST'))
+import random, re
+# R3 on PR 4629: a line end inside a sentence does not end it. Wrapped at any space a stop still stops, under a pass, above a tag and in a
+# comment of its own, whatever its heading says and whatever stands before it.
+STOPS = ('Do not auto-merge.', 'Do not merge this yet.', 'Please do not auto-merge this until I recheck.', "Don't enable auto-merge.", 'Never auto-merge this.', 'No auto-merge.', 'Hold auto-merge until I recheck.', 'Disable auto-merge.', 'Fix first.', 'Request changes.', 'Not ready.', 'I say hold.',
+         'On reflection this is FIX FIRST.', 'This is on hold.', 'This is not a pass any more.', 'Combine first.', 'My verdict is hold.', 'Please keep auto-merge off.', 'Auto-merge must stay off.', 'Auto-merge is not allowed here.')
+TAKES = ('No longer a pass.', 'This is no longer a pass.', 'This is no longer a clean pass.', 'So this is no longer approved.', 'I can no longer approve this.', 'I no longer consider this a pass.', 'My verdict no longer stands.', 'I withdraw my pass.', 'I retract this.', 'I take this back.', 'Please disregard the pass above.', 'My code pass is withdrawn.', 'The bench is red, so this is no longer mergeable.')
+UPDATES = ('## Neon update\n\n', '## Neon update\n\nRegression found. ', 'Neon update\n\nThe lead row fails again. ', '### Neon, after a second look\n\n- The bench is red.\n\nThe lead row fails again. ', 'Regression found, says Neon. ', 'Neon found a regression.\n')
+for said in STOPS + TAKES:
+    spaces, held = [m.start() for m in re.finditer(' ', said)], said in STOPS
+    cuts = [said] + [said[:at] + '\n' + said[at + 1:] for at in spaces] + [said.replace(' ', '\n'), said.replace(' ', ' \n'), said.replace(' ', '  \n  ')]
+    for n, cut in enumerate(cuts):
+        for eol in ('\n', '\r\n', '\r'):
+            for body in (passed + '\n\n' + cut, passed + '\n' + cut, passed + '\n\nThe lead row fails again. ' + cut, passed + '\n\n> ' + cut.replace('\n', '\n> '), passed + '\n\n- ' + cut.replace('\n', '\n  ') + '\n- Lint is green.', passed + '\n\n' + cut + '\n\nNo other findings.'):
+                for end in ('', GOOD):
+                    assert w.read_verdict((body + end).replace('\n', eol), (7, 1))[2] in (('hold',) if held else ('withdrawn', 'hold')), (body, eol, end)
+            for top in UPDATES:
+                got = w.read_verdict((top + cut).replace('\n', eol), (7, 1))
+                assert got and got[2] in (('hold',) if held else ('withdrawn', 'hold')), (top, cut, eol, got)
+        for eol in ('\n', '\r\n', '\r') if n in (0, 1) else ():
+            for top in UPDATES[:3]:
+                body = (top + cut).replace('\n', eol)
+                refused(github([note(passed), note(body)]), 'held at' if held else 'no code review has passed')
+                refused(github([note(passed)], [review('COMMENTED', body)]), 'held at' if held else 'no code review has passed')
+                assert github([note(body), note(passed)])()['passed_by'] == ['Neon'] or not held, body
+# A line or a paragraph of over 5,000 characters is read in pieces, and a long run of marks is one mark.
+for said in ('row green ' * 520 + '. I take this back.', 'I take this back. ' + 'row green ' * 520, 'No longer a\npass. ' + 'row green ' * 250, '. ' * 45 + 'Keep auto-merge off.', 'The old test fails' + ' .' * 45 + ' I take this back.', 'Do not' + ' -' * 45 + ' merge.', *('row green ' * n + '. keep auto-merge off. ' + 'row green ' * 400 for n in range(120, 220))):
+    for top in (passed + '\n\n', UPDATES[0]):
+        got = w.read_verdict(top + said, (7, 1))
+        assert got and got[2] == ('hold' if 'merge' in said else 'withdrawn'), (top, said[:20], said[-40:], got)
+assert w.read_verdict(passed + '\n\n' + 'row green ' * 520)[2] == 'unclear', 'nobody writes a line this long under a pass'
+assert w.read_verdict(passed + '\n\n' + 'row green ' * 480)[2] == 'pass'
+for said in STOPS + TAKES:   # and typed Like This, where each new line starts with a capital
+    typed = re.sub(r'(^| )([a-z])', lambda m: m[1] + m[2].upper(), said)
+    for at in (m.start() for m in re.finditer(' ', typed)):
+        for cut in (typed[:at] + '\n' + typed[at + 1:], '_' + typed[:at] + '\n' + typed[at + 1:] + '_'):
+            for top in (passed + '\n\n', UPDATES[0]):
+                got = w.read_verdict(top + cut, (7, 1))
+                assert got and got[2] in (('hold',) if said in STOPS else ('withdrawn', 'hold')), (top, cut, got)
+# Where a paragraph starts and where it goes on: each of these is heard only when that is read right.
+for said in ('I take back the\nNeon pass.', 'Ran on Node 22\nKeep auto-merge\noff.', 'Ran on Node 22\nI want\nchanges.', '- ran the suite\n- keep auto-merge\n  off', 'the old note said\n> keep auto-merge\n> off', '## checks\nkeep auto-merge\noff', 'Keep auto-\nmerge off.', 'Do not\n${'`'}auto-merge${'`'}.',
+             FENCE + 'js\ncode()\n\nKeep auto-merge\noff.', 'the five suites are green\nhold', '| Result | Withdrawn. |', '| Result | No longer a pass. |', 'the row is green and\n' * 300 + 'so on. keep auto-merge\noff.', *('row green\n' * n + '. keep\nauto-merge\noff.' for n in range(180, 216))):
+    for eol in ('\n', '\r\n', '\r'):
+        for top in (passed + '\n\n', '## Neon update\n\nLint is green.\n\n'):
+            refused(github([note(passed), note((top + said).replace('\n', eol))]), 'no code review has passed' if 'pass.' in said or 'Withdrawn' in said else 'held at')
+refused(github([note(passed + '\nkeep auto-merge\noff.')]), 'held at', 'Neon (code')   # the line of the pass stands by itself
+# Two blocks are no sentence, and a wrap turns no plain sentence into a stop.
+for gap in ('\n\n', '\n- ', '\n1. ', '\n> ', '\n## ', '\n' + FENCE + '\nx\n' + FENCE + '\n', '\n| ', '\n<!-- x -->\n', ' '):
+    for eol in ('\n', '\r\n', '\r'):
+        body = (passed + '\n\nWhat to do and what to do not' + gap + 'auto-merge by itself is listed.').replace('\n', eol)
+        assert w.read_verdict(body)[2] == ('hold' if gap == ' ' else 'pass'), (gap, eol)
+for said in ('_FIX\nFIRST_', '__Do not\nmerge__', '_Request\nChanges_', '_Do\nnot use\nmerge commits here._', 'We do\n_not merge_ this.'):   # these were joined before, and Markdown around them parts nothing
+    refused(github([note(passed + '\n\n' + said)]), 'held at', 'Neon (code')
+for said in ('BLOCKING: none\nand the lint is green', 'the five suites are green\nno FIX FIRST items left', FENCE + '\nkeep auto-merge\noff\n' + FENCE, '~~~js\nKeep auto-merge\noff.\n~~~\n\nThat is the new row.'):
+    assert github([note(passed + '\n\n' + said)])()['passed_by'] == ['Neon'], said
+for said in ('The old test no longer passes on\nmain.', 'The old test no longer\npasses on main.', 'The bloom is no\nlonger a pass of its own.', 'The bloom is\nno longer a pass of its own.', 'The glow is no longer\na separate pass.', 'Do not\nuse merge commits here.', 'The helper no\nlonger auto-merges.',
+             'The camera\nheld for two seconds.', 'The camera held for\ntwo seconds.', 'It answers every FIX FIRST item\nof R1.', 'The next row does not\nwait: no merge\nconflicts there.', 'Auto-merge\nis off.', 'The helper checks that this\nis so.'):
+    for eol in ('\n', '\r\n', '\r'):
+        assert github([note((passed + '\n\n' + said).replace('\n', eol))])()['passed_by'] == ['Neon'], (said, eol)
+# Notes that only quote the words, or tell of a hold that is over, stop nothing.
+for body in ('## Builder notes\n\nBoth readers hear ${'`'}Do not auto-merge.${'`'} now, and ${'`'}No longer a pass.${'`'} too.', 'R3 pushed. It answers every FIX FIRST item of R2.', '## Neon update\n\nThe rows for ${'`'}FIX FIRST${'`'} and ${'`'}HOLD${'`'} are in.', '## Notes\n\nThe reader says ${'`'}Do not auto-merge.${'`'} is a stop, and that ${'``'}Withdrawn.${'``'} is one.'):
+    assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
 assert github([note(passed + '\n\n' + FENCE + '\n' + passed.replace(SHA, OLD) + '\n' + FENCE)])()['passed_by'] == ['Neon'], 'a sample below a pass'
 # One model family is one reviewer. Whichever of its names takes a pass back, or gives one that is not plain, no older pass of it stands.
 for kin in (('Codex', 'Astra'), ('Claude', 'Opus', 'Fable', 'Sonnet'), ('Gemini', 'Neon')):
@@ -715,7 +796,6 @@ for more in ('R4: FIX FIRST at ', 'Update: DO NOT MERGE at ', '<p>R4: FIX FIRST 
     assert github([note(late), note(passed)])()['passed_by'] == ['Neon'] == github([note(passed + '\n\n' + more + OLD)])()['passed_by'], more
 # Issue 4609: a word that stops counts from the last edit of its comment, a pass from when it was posted, and in one second the first
 # one wins. Three thousand threads at random, by that rule, and review_verdict.js is asked for the same ones below.
-import random, re
 WORDS = {'pass': ' blind review R3: CODE PASS at ' + SHA, 'hold': ' blind review R3: FIX FIRST at ' + SHA, 'edited': ' blind review R3: CODE PASS at ' + SHA + '\n\nChecked ${'`'}a<b${'`'}.\n\nVerdict: HOLD\n\nx -> y',
          'withdrawn': ' blind review R3: CODE PASS at ' + SHA + '\n\nWithdrawn.', 'late': ' blind review R2: CODE PASS at ' + OLD + '\n\nNo blockers.\n\nR3: FIX FIRST at ' + SHA}
 roll, timed, ends = random.Random(4609), [], {True: 0, False: 0}
@@ -1252,15 +1332,20 @@ async function pythonChecks() {
     // Issue 4609: the helper that merges reads the same comments by the same rules. It credits no pass that this gate hears a hold or a
     // withdrawal in, and hears no hold under a plain pass that stands here.
     check('review_verdict.js hears the same holds and withdrawals under a pass', () => {
-      const heard = JSON.parse(fs.readFileSync(path.join(dir, 'work', 'heard.json'), 'utf8')), count = { pass: 0, held: 0 }, apart = [];
+      const heard = JSON.parse(fs.readFileSync(path.join(dir, 'work', 'heard.json'), 'utf8')), count = { pass: 0, held: 0, both: 0, sample: 0 }, apart = [];
       for (const [body, own, said] of heard) {
         const says = verdictsAt([{ user: { login: 'rcbailey12' }, body }], undefined, own), holds = [...says.values()].some(verdict => verdict !== 'CODE PASS');
         const passes = says.size > 0 && !holds, held = ['hold', 'withdrawn'].includes(said?.[2]), plain = /^Neon blind review R3: CODE PASS at [a-f0-9]{40}(?:\n|$)/.test(body);
-        if ((passes && held) || (plain && holds && said?.[2] === 'pass')) apart.push([body, said, [...says]]);
+        // Under the documented header, in code or not, with one commit in the whole comment the two agree on every pass. Python also knows
+        // some older headers, lets later lines name other commits, and reads a pass that is about the pictures alone as such.
+        const header = /^\W*Neon blind review R\d+:\W*CODE PASS\W+at\W+[a-f0-9]{40}\W*?(?:[\r\n]|$)/.test(body) && new Set(body.match(/\b(?=[a-f]*\d)[a-f0-9]{7,40}\b/g)).size === 1;
+        const same = header && said?.[1] !== 'visual' && !/<!-- vs-verdict|\nScope:/.test(body), code = said?.[2] === 'pass';
+        if ((passes && held) || (plain && holds && said?.[2] === 'pass') || (same && passes !== code)) apart.push([body, said, [...says]]);
         if (plain) { count.pass += passes; count.held += holds && held; }
+        if (same) { count.both += code; count.sample += !code && !plain; }
       }
       assert.deepEqual(apart, []);
-      assert.ok(count.pass > 200 && count.held > 200, 'too few comments were compared: ' + JSON.stringify(count));
+      assert.ok(count.pass > 200 && count.held > 200 && count.both > 200 && count.sample > 20, 'too few comments were compared: ' + JSON.stringify(count));
     });
     check('review_verdict.js lets the same passes stand after edits, reviews and holds in one second', () => {
       const timed = JSON.parse(fs.readFileSync(path.join(dir, 'work', 'timed.json'), 'utf8')), names = { neon: 'Neon', codex: 'Astra' };

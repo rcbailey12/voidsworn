@@ -767,6 +767,14 @@ expectPost('notes with a reviewer or a hold word but not both', carry, { comment
   const start = Date.now();
   verdictsAt([said('Astra blind review R2: CODE PASS ' + '1234 '.repeat(5000) + 'x')]);
   if (Date.now() - start > 2000) { console.log('FAIL a long verdict line is slow'); failed++; } else console.log('PASS a long verdict line is quick');
+  // Nor may one long run of marks keep the helper busy: these took 5 to 24 seconds each. It counts the time of this process alone, so a
+  // busy PC changes little.
+  for (const mark of ['_', '`', '<', ' ', '\t', ' .', '<a']) for (const gap of ['\n\na', '\n\n', ' ']) {
+    const from = process.cpuUsage().user;
+    verdictsAt([said('Astra blind review R2: CODE PASS at ' + OLD + gap + mark.repeat(65000 / mark.length) + 'a')]);
+    const took = Math.round((process.cpuUsage().user - from) / 1000), name = `65,000 characters of ${JSON.stringify(mark)} after ${JSON.stringify(gap)}`;
+    if (took > 3000) { console.log(`FAIL ${name} took ${took} ms`); failed++; } else console.log(`PASS ${name} is quick`);
+  }
   const long = '`<!--'.repeat(12000);
   expectRefusal('a pass above a very long line pins nothing', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + '\n' + long)] }, /Found: neon\./, same);
   expectRefusal('a hold above a very long line holds', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE + '\n' + long), said('Astra blind review R4: CODE PASS at ' + MID)] }, /still holds this PR: codex FIX FIRST/, same);
@@ -875,6 +883,36 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['do not auto-merge PR 12 while the bench row is red', 'DO NOT AUTO MERGE'], ['Never auto-merge this.', 'NEVER AUTO MERGE THIS'], ['No auto-merge.', 'NO AUTO MERGE'], ['Hold auto-merge until I recheck.', 'HOLD AUTO MERGE'], ['Disable auto-merge.', 'DISABLE AUTO MERGE'], ['Verdict: void at ' + OLD, 'VOID'], ['Verdict: no longer holds.', 'NO']]) {
     expectRefusal(line + on, args, { comments: [passes[0], said(passing + '\n\n' + line)] }, new RegExp(`still holds this PR: codex ${word}$`), same);
   }
+  // R3 on PR 4629: a line end inside a sentence does not end it, and a stop is one whatever its comment calls itself and whatever stands
+  // before it. where_ryan_plays_tests.js runs the whole table of these through both readers.
+  for (const [line, word] of [['Do not auto-merge.', 'DO NOT AUTO MERGE'], ['No longer a pass.', 'WITHDRAWN'], ['Do not auto-merge PR 12 while the bench row is red.', 'DO NOT AUTO MERGE'], ['This is no longer a clean pass.', 'WITHDRAWN'], ['So this is no longer approved.', 'WITHDRAWN'], ['Please keep auto-merge off.', 'KEEP AUTO MERGE OFF']]) {
+    const wraps = [line, line.replaceAll(' ', '\n'), ...[...line.matchAll(/ /g)].map(({ index }) => line.slice(0, index) + '\n' + line.slice(index + 1))];
+    for (const eol of ['\n', '\r\n', '\r']) for (const wrap of wraps) {
+      const typed = text => said(text.replace(/\n/g, eol)), end = `, ${JSON.stringify(wrap)} with ${JSON.stringify(eol)}${on}`, held = new RegExp(`still holds this PR: codex (?:${word}|NO)$`);
+      expectRefusal('a wrapped stop under a pass' + end, args, { comments: [passes[0], typed(passing + '\n\n' + wrap)] }, held, same);
+      expectRefusal('a wrapped stop above a tag' + end, args, { comments: [passes[0], typed(passing + '\n\n' + wrap + '\n\n' + tagLine('astra', 2, 'CODE_PASS', OLD))] }, held, same);
+      expectRefusal('a wrapped stop under another heading' + end, args, { comments: [...passes, typed('## Astra update\n\nRegression found. ' + wrap)] }, held, same);
+      expectRefusal('a wrapped stop in a review' + end, args, { comments: passes, reviews: [{ ...typed('## Astra update\n\nRegression found. ' + wrap), id: 9, state: 'COMMENTED', commit_id: OLD, submitted_at: '2026-12-25T10:03:00Z' }] }, held, same);
+    }
+  }
+  for (const [top, signer] of [['', 'board'], ['## Update\n\n', 'board'], ['## Status\n\nThe lead row fails. ', 'board'], ['Astra update\n\nThe lead row fails. ', 'codex'], ['Neon, after a second look:\n\n- The bench is red.\n\nThe lead row fails. ', 'neon'], ['### Notes from Codex\n\n> The lead row fails. ', 'codex']]) {
+    for (const line of ['Do not auto-merge.', 'DO NOT MERGE.']) expectRefusal(JSON.stringify(top + line) + on, args, { comments: [...passes, said(top + line)] }, new RegExp(`still holds this PR: ${signer} (?:DO )?NOT (?:AUTO[ -])?MERGE$`), same);
+  }
+  // Where a paragraph starts and where it goes on: each of these is heard only when that is read right.
+  for (const more of ['I take back the\nAstra pass.', 'row green '.repeat(520) + '. I take this back.', 'I take this back. ' + 'row green '.repeat(520), 'No longer a\npass. ' + 'row green '.repeat(250), '. '.repeat(45) + 'Keep auto-merge off.', 'The old test fails' + ' .'.repeat(45) + ' I take this back.', 'Do not' + ' -'.repeat(45) + ' merge.', 'Fix\nFirst', 'Request\nChanges', 'Changes\nRequested', 'Needs\nChanges', 'Combine\nFirst', 'Turn\nAuto-merge Off.', 'Keep\nAuto-merge Off.', '_Never\nAuto-merge This._', 'I Take\nThis Back.', 'I Withdraw\nMy Pass.', 'I Want\nChanges.', 'Two\nBlockers Remain.', 'Auto-merge Must Stay\nOff.', 'Ran on Node 22\nKeep auto-merge\noff.', 'Ran on Node 22\nI want\nchanges.', '- ran the suite\n- keep auto-merge\n  off', 'the old note said\n> keep auto-merge\n> off', '## checks\nkeep auto-merge\noff', 'Keep auto-\nmerge off.', 'Do not\n`auto-merge`.', '```js\ncode()\n\nKeep auto-merge\noff.',
+    'the five suites are green\nhold', 'The lead row fails. Withdrawn.', '| Result | Withdrawn. |', '| Result | No longer a pass. |', 'The bench is red, so this is no longer mergeable.', 'Auto-merge must stay off.', 'Auto-merge is not allowed here.', 'the row is green and\n'.repeat(300) + 'so on. keep auto-merge\noff.', ...Array.from({ length: 36 }, (none, n) => 'row green\n'.repeat(180 + n) + '. keep\nauto-merge\noff.')]) {
+    for (const text of [passing + '\n\n' + more, '## Astra update\n\nLint is green.\n\n' + more]) expectRefusal(JSON.stringify(text.slice(0, 16) + '...' + more.slice(-60)) + more.length + on, args, { comments: [...passes, said(text)] }, /still holds this PR: codex /, same);
+  }
+  expectRefusal('a stop that goes on right below the pass' + on, args, { comments: [passes[0], said(passing + '\nkeep auto-merge\noff.')] }, /still holds this PR: codex KEEP AUTO MERGE OFF$/, same);
+  expectRefusal('one sentence with no gap' + on, args, { comments: [passes[0], said(passing + '\n\nWhat to do and what to do not auto-merge by itself is listed.')] }, /still holds this PR: codex DO NOT AUTO MERGE$/, same);
+  // Two blocks are no sentence, a quoted word is no order, and a wrap makes no stop out of a plain sentence.
+  for (const more of [...['\n\n', '\n- ', '\n1. ', '\n> ', '\n## ', '\n```\nx\n```\n', '\n| ', '\n<!-- x -->\n'].map(gap => 'What to do and what to do not' + gap + 'auto-merge by itself is listed.'), 'BLOCKING: none\nand the lint is green', 'the five suites are green\nno FIX FIRST items left', '```\nkeep auto-merge\noff\n```', '~~~js\nKeep auto-merge\noff.\n~~~\n\nThat is the new row.', 'The old test no longer\npasses on main.', 'The bloom is\nno longer a pass of its own.', 'The helper no\nlonger auto-merges.', 'Auto-merge\nis off.', 'It answers every FIX FIRST item\nof R1.']) {
+    for (const eol of ['\n', '\r\n', '\r']) expectPost(`${JSON.stringify(more)} with ${JSON.stringify(eol)} under a pass${on}`, args, { comments: [passes[0], said((passing + '\n\n' + more).replace(/\n/g, eol))] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  }
+  for (const text of ['## Builder notes\n\nBoth readers hear `Do not auto-merge.` now, and `No longer a pass.` too.', '## Astra update\n\nThe rows for `FIX FIRST` and `HOLD` are in.']) expectPost(JSON.stringify(text) + on, args, { comments: [...passes, said(text)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  // A byte order mark before the first word is no word. In code it still shows a sample.
+  for (const mark of ['\ufeff', '\ufeff\n', '\n\n']) expectPost(`a pass after ${JSON.stringify(mark)}${on}`, args, { comments: [passes[0], said(mark + passing)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  for (const sample of ['`' + passing + '`', '    ' + passing, '```\n' + passing + '\n```', passing.replace('CODE PASS at ' + OLD, '`$&`'), passing.replace('CODE PASS', '`$&`')]) expectRefusal(JSON.stringify('\ufeff' + sample.slice(0, 40)) + on, args, { comments: [passes[0], said('\ufeff' + sample)] }, /codex UNCLEAR CODE PASS$/, same);
   // Every line end is one, before anything is cut out: a fence closes in a comment from a browser too.
   const fenced = passing + '\n\n```js\ncode\n```\n\n';
   for (const eol of ['\n', '\r\n', '\r']) {
@@ -1131,7 +1169,15 @@ for (const args of [carry, { ...merge, receipt }]) {
       }
       if (route === 'commits/main') { w.fresh = true; return reply({ sha: w.stale.pop() ?? w.tip }); }
       if (route.startsWith('commits/')) return reply({ parents: w.parents[route.slice(8)].map(sha => ({ sha })) });
-      if (route.includes('main_checks.yml')) return reply({ workflow_runs: w.runs });
+      if (route.includes('main_checks.yml')) {
+        // As GitHub does: 100 runs on a page, and the later pages only for a call that asks for them. "asked" runs before each answer.
+        const status = /[?&]status=(\w+)/.exec(route)?.[1] ?? '';
+        w.asked?.(status, w);
+        const runs = status ? w.runs.filter(run => run.status === status) : w.runs, count = runs.length + (w.unlisted?.[status] > 0 ? w.unlisted[status]-- && 1 : 0);
+        if (!args.includes('--slurp')) return reply({ total_count: count, workflow_runs: runs.slice(0, 100) });
+        const pages = Array.from({ length: args.includes('--paginate') ? Math.max(1, Math.ceil(runs.length / 100)) : 1 }, (none, page) => ({ total_count: count, workflow_runs: runs.slice(page * 100, page * 100 + 100) }));
+        return reply(w.answer?.(status, pages) ?? pages);
+      }
       if (route.startsWith('compare/')) return reply({ status: 'ahead', files: [{ filename: 'godot/x.gd' }] });
       const head = /head_sha=(\w+)/.exec(route)?.[1], run = /runs\/(\d)\/attempts/.exec(route)?.[1];
       if (head) { const its = Object.keys(w.prs).find(key => at(key) === head), now = w.prs[its].checks; return reply({ workflow_runs: [{ id: Number(its), run_attempt: 1, head_sha: head, status: now ? 'completed' : 'in_progress', conclusion: now }] }); }
@@ -1191,6 +1237,9 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['a preflight on an older main', w => { w.preflight = ({ pr }) => ({ ok: true, rows: [], base: pr === '2' ? 'f'.repeat(40) : TIP }); }, /\n- PR 2 preflight: it ran on main at f{40}, and main is at d{40}\. Run the batch again$/], ['a preflight that names no main', w => { w.preflight = () => ({ ok: true, rows: [] }); }, /PR 1 preflight: it ran on main at no known commit/],
     ['a tier 0 PR of 150 lines', info({ additions: 149 }), /tier 0 is under 150/, { tier0: ['2'] }], ['an unknown author', info({ head: { sha: at(2), ref: 'work/x', repo: { full_name: REPO } } }), /Pass --author-family/],
     ['every problem at once', (w, pr) => { pr.checks = null; w.prs[1].info.draft = true; w.runs = []; }, [/PR 1: it is a draft/, /PR 2: All checks is pending/, /main: no main checks run/]],
+    ...['\n', '\r\n', '\r'].flatMap(eol => ['Do not\nauto-merge.', 'No longer a\npass.', 'Do not auto-merge\nuntil the bench\nrow is green.'].flatMap(line => [
+      [`${JSON.stringify(line)} with ${JSON.stringify(eol)} edited in above the tag of a pass`, says(neon, `${astra}\n\n${line}\n\n${tagLine('astra', 1, 'CODE_PASS', at(2))}`.replace(/\n/g, eol)), /PR 2: A review still holds this PR: codex (?:DO NOT AUTO MERGE|WITHDRAWN)$/],
+      [`${JSON.stringify(line)} with ${JSON.stringify(eol)} under a heading that names no review`, says(neon, astra, ('## Astra update\n\nRegression found. ' + line).replace(/\n/g, eol)), /PR 2: A review still holds this PR: codex (?:DO NOT AUTO MERGE|WITHDRAWN)$/]])),
   ]) for (const checkOnly of [false, true]) batch('refuses ' + name + (checkOnly ? ', check only' : ''), change, [1, 2], want, { ...options, checkOnly });
   batch('one pass is enough for a named tier 0 PR', says(neon), [1, 2], /^Batch merged: 1, 2/, { tier0: ['2'], writes: lands([1, 2]) });
   check('waits while GitHub works out mergeability', batch('mergeability that arrives late', (w, pr) => { pr.info.mergeable = null; w.on = () => { if (w.waits === 3) pr.info.mergeable = true; }; }, [1, 2], /^Batch merged/, { writes: lands([1, 2]) }).waits === 4);
@@ -1247,7 +1296,39 @@ for (const args of [carry, { ...merge, receipt }]) {
     const alone = { user, state: 'APPROVED', body: 'Board (review): MERGE at ' + at(2) };
     check('a later merge order outside a batch ends it', batchIn([...w.prs[2].reviews, alone], 'rcbailey12', 2) === null && tells([alone, ...w.prs[2].reviews], 2));
   }
-  batch('a nightly on its first try is passed over', w => { w.runs = [...w.runs, { ...nightly(null), status: 'in_progress', id: 41 }]; }, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
+  // R3 on PR 4629: a rerun keeps its old place in the list, so it can wait behind any number of finished runs. Each status is asked for
+  // by itself, all pages of it, before the batch and before each of its writes.
+  {
+    const behind = count => Array.from({ length: count }, (none, i) => ({ ...green, id: 5000 - i, event: 'push' })), day = '2026-12-26T06:00:00Z';
+    const buried = (part, count = 100) => w => { w.runs = [...w.runs.map(run => ({ created_at: day, ...run })), ...behind(count), { ...mainRun(null, 'queued'), id: 40, event: 'push', run_attempt: 2, created_at: '2026-12-01T06:00:00Z', ...part }]; };
+    const waits = status => new RegExp(`a main checks run has not finished \\(${status} at e{40}, run 40\\)`);
+    for (const status of ['requested', 'waiting', 'pending', 'queued', 'in_progress']) {
+      for (const checkOnly of [false, true]) for (const count of [97, 98, 99, 100, 1200]) batch(`refuses a rerun that is ${status} behind ${count + 2} other runs` + (checkOnly ? ', check only' : ''), buried({ status }, count), [1, 2], [/^threw Batch refused\. Nothing was posted or merged\./, waits(status)], { checkOnly });
+      batch(`a rerun that is ${status} at position 103 before the second approval stops it`, once('wait', (pr, w) => buried({ status })(w)), [1, 2, 3], stopped(waits(status).source), { writes: lands([1]) });
+      batch(`a rerun that is ${status} at position 103 after the second approval stops it`, once('reviews 2', (pr, w) => buried({ status })(w)), [1, 2, 3], stopped(waits(status).source), { writes: [...lands([1]), 'reviews 2', 'dismissals 2'] });
+    }
+    for (const event of ['workflow_dispatch', 'schedule']) batch(`refuses a ${event} run that runs again at position 103`, buried({ event }), [1, 2], waits('queued'));
+    batch('refuses a nightly that runs again under a newer green one', w => { w.runs = [...w.runs, { ...nightly(null), id: 40, status: 'in_progress', run_attempt: 2, head_sha: 'e'.repeat(40) }]; }, [1, 2], waits('in_progress'));
+    batch('a nightly on its first try far down is passed over', buried({ event: 'schedule', run_attempt: 1 }), [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
+    // One push run has stood in the queue since December 7, on its first try and with no job. It never starts, so it stops nothing.
+    batch('a first try that was forgotten in the queue is passed over', buried({ run_attempt: 1 }), [1, 2, 3], /^Batch merged: 1, 2, 3/, { writes: lands([1, 2, 3]) });
+    batch('refuses a rerun on page 2 of the queue', w => { buried({ run_attempt: 1 })(w); const [forgotten] = w.runs.splice(-1); w.runs.push(...Array.from({ length: 100 }, (none, i) => ({ ...forgotten, id: 900 - i, head_sha: 'c'.repeat(40) })), { ...forgotten, run_attempt: 2 }); }, [1, 2], waits('queued'));
+    for (const [name, part] of [['came there less than a day ago', { created_at: '2026-12-25T06:00:01Z' }], ['came there exactly a day ago', { created_at: '2026-12-25T06:00:00Z' }], ['has no date', { created_at: undefined }], ['has started', { status: 'in_progress' }],
+      ['waits for a person', { status: 'waiting' }], ['waits for another run', { status: 'pending' }], ['names no try', { run_attempt: undefined }]]) batch('refuses an old run that ' + name, buried({ run_attempt: 1, ...part }), [1, 2], waits(part.status ?? 'queued'));
+    // It moves on while the lists are read: each step comes right before one of the questions.
+    const steps = ['requested', 'waiting', 'pending', 'queued', 'in_progress', ''];
+    for (const [at, status] of steps.slice(0, 5).entries()) for (const to of steps.slice(at + 1, 5)) for (const when of steps) {
+      batch(`refuses a rerun that goes from ${status} to ${to} before the question for ${when || 'the newest'}`, w => { buried({ status })(w); w.asked = now => { if (now === when) w.runs.at(-1).status = to; }; }, [1, 2], [/^threw Batch refused/, new RegExp(`has not finished \\((?:${status}|${to}) at e{40}, run 40\\)`)]);
+    }
+    batch('a rerun that ends green while the lists are read', w => { buried({ status: 'queued' }, 50)(w); let seen = false; w.asked = now => { if (now === 'queued') seen = true; else if (now === '' && seen) Object.assign(w.runs.at(-1), { status: 'completed', conclusion: 'success' }); }; }, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
+    // GitHub can count a run for a moment that it does not list.
+    check('it asks again', batch('a count that is ahead of the list for a moment', w => { w.unlisted = { pending: 2, queued: 1 }; }, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) }).waits === 4);
+    batch('refuses a count that stays ahead of the list', w => { w.unlisted = { pending: 99 }; }, [1, 2], /- main: GitHub counts 1 pending main checks runs and lists 0, so one could hide$/);
+    for (const [name, answer] of [['no page', () => []], ['a page with no list', () => [{ total_count: 0 }]], ['a page with no count', () => [{ workflow_runs: [] }]], ['a message', () => ({ message: 'Not Found' })]]) {
+      batch('refuses ' + name + ' for a status', w => { w.answer = status => status === 'queued' ? answer() : undefined; }, [1, 2], /- main: GitHub gave no list of the queued main checks runs$/);
+    }
+  }
+  batch('a nightly on its first try is passed over', w => { w.runs = [...w.runs, { ...nightly(null), status: 'in_progress', id: 41, run_attempt: 1 }]; }, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
   batch('a first run that was dropped from the queue is fine', once('wait', (pr, w) => ends('cancelled')(w)), [1, 2, 3], /^Batch merged: 1, 2, 3/, { writes: lands([1, 2, 3]) });
   batch('a squash that lands between the last check and the merge', once('merge 1', (pr, w) => w.land('e')), [1, 2, 3], [/^threw Batch stopped after PR 1 merged: its squash 1{40} landed on e{40}, and d{40} was expected\./, /Merged: 1\. Not tried: 2, 3\.$/], { writes: lands([1]) });
   batch('the same at the last PR', once('merge 2', (pr, w) => w.land('e')), [1, 2], [/^threw Batch stopped after PR 2 merged: its squash 2{40} landed on e{40}, and 1{40} was expected\./, /Merged: 1, 2\. Not tried: none\.$/], { writes: lands([1, 2]) });

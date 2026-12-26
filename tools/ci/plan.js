@@ -174,7 +174,7 @@ const BATCH_LINE = /^Batch \(R598\) on green main ([0-9a-f]{40}): (PR \d+ \([^()
 function batchIn(reviews, owner, number) {
   const order = reviews.findLast(review => review.user?.login === owner && String(review.body || '').startsWith('Board (review): MERGE at '));
   // The notes stand above this line, so the last one is the helper's own.
-  const line = order?.body.split(/\r?\n/).findLast(text => /^\W*Batch \(R598\) on\b/i.test(text));
+  const line = order?.body.split(/\r\n?|\n/).findLast(text => /^\W*Batch \(R598\) on\b/i.test(text));
   if (line === undefined) return null;
   const [, start, list = ''] = BATCH_LINE.exec(line.trimEnd()) ?? [], prs = [...list.matchAll(/PR (\d+) \(/g)].map(([, pr]) => Number(pr));
   if (!prs.includes(Number(number))) throw new Error('The batch line in the approval of PR ' + number + ' could not be read.');

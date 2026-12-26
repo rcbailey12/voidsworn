@@ -484,7 +484,7 @@ function mainPushes({ pin, pushes, batch, mainDocs, mainRules, mainA16, mainEnv,
   const one = (more = {}) => order(pin, more, [1, 2]), three = order(pin, {}, [1, 2, 3]);
   for (const [label, want, ...reviews] of [
     ['one', found, one()], ['one of three', { start: pin, prs: [1, 2, 3] }, three], ['one dismissed too late', found, one({ state: 'DISMISSED' })], ['one after a single merge order', found, order(''), one()], ['one before a look review', found, one(), one({ body: 'Neon (review): PASS' })],
-    ['one with the line ends of a browser', found, swap(/\n/g, '\r\n')], ['one under notes that name another', found, swap('Notes.', BATCH_ON + 'f'.repeat(7) + ': PR 9')],
+    ['one with the line ends of a browser', found, swap(/\n/g, '\r\n')], ['one with old line ends', found, swap(/\n/g, '\r')], ['one with mixed line ends', found, swap('\n\n' + BATCH_ON, '\r' + BATCH_ON)], ['one under notes that name another', found, swap('Notes.', BATCH_ON + 'f'.repeat(7) + ': PR 9')],
     ['none', null], ['a single merge order', null, order('')], ['a batch that was stopped before a single merge order', null, one(), order('')], ['one by somebody else', null, one({ user: { login: 'someone' } })], ['a plain comment', null, one({ body: BATCH_ON + pin })],
     ['a single merge order that talks about a batch', null, swap(/Batch .*/, 'Batch (R598) stopped, so this one lands alone.')],
   ]) assert.deepEqual(batchIn(reviews, 'fixture', 2), want, 'batch approval: ' + label);
