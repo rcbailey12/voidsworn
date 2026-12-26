@@ -3,15 +3,18 @@ extends SceneTree
 # Issue 4614 (Refs 4366): Continue, New run and Career compiled their scripts inside the click, 1.2 to 1.9 s with the window
 # frozen. Workers now read them behind the title. This runs Main's real windowed launch with a made-up first draw, presses
 # the title's own buttons and checks:
-#   1. launch: the reads start after the F9 note box is mounted, ahead of the battle read, and the launch does not wait;
+#   1. launch: the F9 note box is mounted before the first read, even for a click in the first draw's own frame, the battle
+#      read comes last and the launch does not wait;
 #   2. a click while the real scripts are still being compiled keeps frames coming, then opens the campaign once;
 #   3. a click once they are read opens the campaign inside the click, as before;
 #   4. a second click, or another pick, opens one screen: the newest;
-#   5. Settings, a new title or a quick battle ends the wait. A resized menu does not, and an open F9 note holds it;
+#   5. Settings, a new title or a quick battle ends the wait. A resized menu does not, and an open F9 note holds it, even
+#      one opened after the last read ended;
 #   6. a failed or stalled read keeps the title and says so, and the next click works;
 #   7. Career waits the same way;
 #   8. headless runs, bot runs and the recorder read nothing on a worker;
-#   9. freeing Main, or the real quit, in the middle of a wait opens nothing and leaves no read on the loader.
+#   9. freeing Main, or the real quit, in the middle of a wait opens nothing and leaves no read on the loader. A read that
+#      outlasts Main is collected once it ends.
 # Only the read in 2 depends on the machine, and it is never timed. Later cases hold a finished read as still running.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -19,13 +22,14 @@ const Main := preload("res://main/main.gd")
 const Host := preload("res://main/campaign_host.gd")
 const LOAD_NOTICE := "The campaign could not load."
 const UNREAD := "res://ui/career/rename_dialog.gd"   # a small script nothing here has loaded
+const LATE := "user://late_4614.held"                # HeldLoader ends this read only when it is told to
 # The campaign screens preload these. Read here first: the dummy renderer is not safe to make a material on a worker.
 const MATERIALS := ["line_dot", "line_mark", "line_quad", "line_strip", "craft_trail", "squadron_craft_skin"]
 
 
 class TestMain extends Main:
-	var order: Array[String] = []
-	var notes_up := false
+	var order: Array[String] = []   # "read" is the first script asked for, "notes" the frame box really mounted
+	var notes_up := false           # the note box was in the tree at that first read
 	var asked := 0             # reads on the loader when the prefetch handed back
 	var quick_battles := 0
 
@@ -42,12 +46,19 @@ class TestMain extends Main:
 		return false
 
 	func _mount_playtest_notes() -> void:
-		order.append("notes")
+		var had := is_instance_valid(playtest_notes)
 		super()
+		if not had and is_instance_valid(playtest_notes):
+			order.append("notes")
+
+	func _read_campaign_script(path: String) -> void:
+		if not "read" in order:
+			order.append("read")
+			notes_up = is_instance_valid(playtest_notes) and playtest_notes.is_inside_tree()
+		super(path)
 
 	func _prefetch_campaign() -> void:
 		order.append("campaign")
-		notes_up = is_instance_valid(playtest_notes) and playtest_notes.is_inside_tree()
 		super()
 		asked = _campaign_reading.size()
 
@@ -59,6 +70,23 @@ class TestMain extends Main:
 
 	func quick_battle() -> void:
 		quick_battles += 1
+
+
+# A read that lasts until the check lets it go, however fast the machine is.
+class HeldLoader extends ResourceFormatLoader:
+	var release := Semaphore.new()
+
+	func _get_recognized_extensions() -> PackedStringArray:
+		return PackedStringArray(["held"])
+
+	func _exists(path: String) -> bool:
+		return path == LATE
+
+	func _load(_path: String, _original_path: String, _sub_threads: bool, _cache_mode: int) -> Variant:
+		var deadline := Time.get_ticks_msec() + 60_000   # a broken check must not hold the engine at its exit
+		while not release.try_wait() and Time.get_ticks_msec() < deadline:
+			OS.delay_msec(5)
+		return GDScript.new()
 
 
 var failures := 0
@@ -91,7 +119,7 @@ func _run() -> void:
 		materials.append(load("res://render/shaders/%s.tres" % file))
 	for path in _paths():
 		check(not ResourceLoader.has_cached(path), "%s is not compiled with Main or the host" % path.get_file())
-	var main := await _launch()
+	var main := await _launch(true)
 	await _early_click(main)
 	await _warm_click(main)
 	await _double_click(main)
@@ -101,10 +129,11 @@ func _run() -> void:
 	await _career(main)
 	await _nothing_threaded(main)
 	await _freed_main(main)
-	await _real_quit()
+	await _real_quit(await _launch(false))
 
 
-func _launch() -> TestMain:
+# The title waits for a draw of its own. `click` presses New run in that draw's frame, before the launch goes on.
+func _launch(click: bool) -> TestMain:
 	RenderingServer.render_loop_enabled = false   # only this check emits a draw
 	var main := TestMain.new()
 	main.campaign_ahead_headless = true
@@ -115,20 +144,27 @@ func _launch() -> TestMain:
 		await process_frame   # the title waits for the campaign host read
 	check(main.order.is_empty() and main._campaign_reading.is_empty(), "launch: nothing is read ahead before the title has painted")
 	RenderingServer.frame_post_draw.emit()
+	check(main.order.is_empty(), "launch: the frame of the first draw is left to the title")
+	if click:
+		var shown := main.title
+		_press(main, "New run")
+		check(main.order == ["notes", "read"] and main.notes_up, "cold click: the F9 note box is in the tree before the click asks for a script %s" % str(main.order))
+		check(main.campaign == null and main.title == shown, "cold click: the click hands back with the title still up")
 	while not "battle" in main.order:
 		await process_frame
 	RenderingServer.render_loop_enabled = true
-	check(main.order == ["notes", "campaign", "battle"], "launch: the note box, then the campaign reads, then the battle read %s" % str(main.order))
-	check(main.notes_up, "launch: the F9 note box is in the tree before the first campaign read")
-	check(main.asked == _paths().size(), "launch: every script is on a worker when the launch goes on (%d of %d)" % [main.asked, _paths().size()])
+	var want := ["notes", "read", "campaign", "battle"] if click else ["notes", "campaign", "read", "battle"]
+	check(main.order == want and main.notes_up, "launch: the note box, then the campaign reads, then the battle read %s" % str(main.order))
+	if click:
+		check(main.asked == _paths().size(), "launch: every script is on a worker when the launch goes on (%d of %d)" % [main.asked, _paths().size()])
+	else:
+		check(main._campaign_kept.has_all(_paths()), "launch: scripts that are already cached are held at once")
 	return main
 
 
+# The click in _launch is still waiting. This is a second one.
 func _early_click(main: TestMain) -> void:
-	check(not main._campaign_reading.is_empty(), "early click: the real scripts are still being compiled")
-	var shown := main.title
-	_press(main, "New run")
-	check(main.campaign == null and main.title == shown, "early click: the click hands back with the title still up")
+	check(not main._campaign_reading.is_empty() and main.campaign == null, "early click: the real scripts are still being compiled")
 	_press(main, "New run")
 	var frames := 0
 	while main.campaign == null and not main._campaign_reading.is_empty():
@@ -213,6 +249,29 @@ func _held_waits(main: TestMain) -> void:
 	await _frames(4)
 	check(_hosts(main) == 1, "New run goes on once the note is closed, however long it was open")
 	await _back_to_title(main)
+	# The last read is taken in Main's own frame step and the wait goes on in the next frame. F9 can land between the two.
+	for pick: String in ["New run", "Career"]:
+		var path: String = Host.UI_G3 if pick == "New run" else Host.STORY
+		var opened := _hosts if pick == "New run" else _stories
+		_hold(main, path)
+		_press(main, pick)
+		await _frames(2)
+		main.hold_campaign_read = false
+		while not main._campaign_reading.is_empty():
+			main._step_campaign_read()
+		main.playtest_notes.open_note()
+		check(paused and main.playtest_notes.is_modal_open(), "%s: the F9 note opens after the last read ended" % pick)
+		await _frames(6)
+		check(opened.call(main) == 0 and main._title_up() and main.playtest_notes.is_modal_open(), "%s does not open under that note" % pick)
+		main.playtest_notes.cancel_note()
+		check(not paused, "%s: the note is closed" % pick)
+		await _frames(3)
+		check(opened.call(main) == 1, "%s opens once that note is closed (%d)" % [pick, opened.call(main)])
+		if pick == "New run":
+			await _back_to_title(main)
+		else:
+			main.show_title()
+			await _frames(2)
 
 
 func _bad_reads(main: TestMain) -> void:
@@ -234,8 +293,8 @@ func _bad_reads(main: TestMain) -> void:
 	_press(main, "New run")
 	check(_hosts(main) == 1, "the next click after a failed read works")
 	await _back_to_title(main)
-	# a real failure on the loader, which prints Godot's own parse error
-	var broken := "user://broken_4614.tres"
+	# a real failure on the loader. A text file would print "Parse Error", which the local runner counts as a failed check.
+	var broken := "user://broken_4614.res"
 	var f := FileAccess.open(broken, FileAccess.WRITE)
 	f.store_string("not a resource")
 	f.close()
@@ -297,23 +356,29 @@ func _nothing_threaded(main: TestMain) -> void:
 
 
 func _freed_main(main: TestMain) -> void:
+	var loader := HeldLoader.new()
+	ResourceLoader.add_resource_format_loader(loader)
+	main._read_campaign_script(LATE)
+	check(LATE in main._campaign_reading, "a script nobody has compiled is being read")
 	_hold(main)
 	_press(main, "New run")
 	await _frames(2)
-	if is_instance_valid(main.playtest_notes):
-		main.playtest_notes.queue_free()
 	main.queue_free()
 	await _frames(3)
-	check(not is_instance_valid(main) and _loader_clear(), "freeing Main in the middle of a wait leaves no read on the loader")
+	check(not is_instance_valid(main) and _loader_clear(), "freeing Main in the middle of a wait leaves no ended read on the loader")
+	check(ResourceLoader.load_threaded_get_status(LATE) == ResourceLoader.THREAD_LOAD_IN_PROGRESS, "the unread script is still being read with Main gone")
+	loader.release.post()
+	var until := Time.get_ticks_msec() + 20_000
+	while ResourceLoader.load_threaded_get_status(LATE) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE and Time.get_ticks_msec() < until:
+		await process_frame
+	check(ResourceLoader.load_threaded_get_status(LATE) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "a read that outlasts Main leaves the loader once it ends")
+	await _frames(1)
+	check(Main._late_reads.is_empty() and not process_frame.is_connected(Main._step_late_reads), "nothing goes on looking for late reads after that")
+	ResourceLoader.remove_resource_format_loader(loader)
 
 
 # The real quit ends the process, so it comes last and the result is printed as the tree goes.
-func _real_quit() -> void:
-	var main := TestMain.new()
-	main.campaign_ahead_headless = true
-	main.args["battle"] = true   # its launch waits for a draw that never comes
-	root.add_child(main)
-	await main.show_title()
+func _real_quit(main: TestMain) -> void:
 	_hold(main)
 	_press(main, "New run")
 	await _frames(2)

@@ -369,6 +369,8 @@ func _exit_tree() -> void:
 	_drop_ahead()
 	_drop_campaign_read()
 	_drain_retired_prefetches_blocking(2000)
+	_keep_late_reads(get_tree(), _retired_prefetches)
+	_retired_prefetches = []
 	_close_session()
 
 
@@ -696,9 +698,18 @@ func _campaign_threaded() -> bool:
 
 
 func _prefetch_campaign() -> void:
-	if quitting or _host_reading or _host_unavailable or not _campaign_threaded():
+	if _host_reading or _host_unavailable or not _campaign_threaded():
 		return
-	for path: String in CAREER_READ_AHEAD + load(HOST_SCRIPT).READ_AHEAD:
+	_ask_campaign_reads(CAREER_READ_AHEAD + load(HOST_SCRIPT).READ_AHEAD)
+
+
+# The only way to the loader for these scripts. A click can beat the launch to it, in the frame of the first title draw, so
+# the note box is mounted here: its own load() would wait for every script a worker is compiling (issue 4587).
+func _ask_campaign_reads(paths: Array) -> void:
+	if quitting:
+		return
+	_mount_playtest_notes()
+	for path: String in paths:
 		_read_campaign_script(path)
 
 
@@ -737,11 +748,11 @@ const CAMPAIGN_WAIT_SAID_MS := 250   # a click still waiting after this says so
 func _campaign_scripts_ready(paths: Array, pick: int) -> bool:
 	if not _campaign_threaded():
 		return true
-	for path: String in paths:
-		_read_campaign_script(path)
+	_ask_campaign_reads(paths)
 	var from := Time.get_ticks_msec()
 	var said := false
-	while paths.any(func(path: String) -> bool: return path in _campaign_reading):
+	# An open F9 note pauses the tree. No screen changes under it, even when the last read ended before it opened.
+	while get_tree().paused or paths.any(func(path: String) -> bool: return path in _campaign_reading):
 		var waited := Time.get_ticks_msec() - from
 		if waited >= prefetch_limit_ms:
 			return false   # a stalled worker is left alone, never joined
@@ -752,7 +763,7 @@ func _campaign_scripts_ready(paths: Array, pick: int) -> bool:
 		if not _title_pick_live(pick):
 			return false
 		if get_tree().paused:
-			from = Time.get_ticks_msec()   # the F9 note is open: nothing is collected and no screen changes under it
+			from = Time.get_ticks_msec()   # nothing is collected while it is paused, so that time does not count
 	return paths.all(func(path: String) -> bool: return _campaign_kept.has(path) or not ResourceLoader.exists(path))
 
 
@@ -1459,7 +1470,7 @@ func _showcase_alive(gen: int, t0_id: int) -> bool:
 
 # Take a request that has ended off the loader. A failed read stays registered until it is collected too (issue 4325);
 # THREAD_LOAD_INVALID_RESOURCE means nothing is registered, so there is nothing to collect.
-func _collect_prefetch(path: String, status: ResourceLoader.ThreadLoadStatus) -> Resource:
+static func _collect_prefetch(path: String, status: ResourceLoader.ThreadLoadStatus) -> Resource:
 	if status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 		return null
 	return ResourceLoader.load_threaded_get(path)
@@ -1483,11 +1494,15 @@ func _retire_prefetch_path(path: String) -> void:
 
 
 func _reap_retired_prefetches() -> void:
-	if _retired_prefetches.is_empty():
-		return
+	if not _retired_prefetches.is_empty():
+		_retired_prefetches = _reap_reads(_retired_prefetches)
+
+
+# Collects every read that has ended and returns the rest.
+static func _reap_reads(paths: Array[String]) -> Array[String]:
 	var sv = _sv_if_cached()
 	var still_loading: Array[String] = []
-	for p in _retired_prefetches:
+	for p in paths:
 		var st := ResourceLoader.load_threaded_get_status(p)
 		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			still_loading.append(p)
@@ -1495,7 +1510,26 @@ func _reap_retired_prefetches() -> void:
 			_collect_prefetch(p, st)
 			if sv != null:
 				sv.untrack_external_load(p)
-	_retired_prefetches = still_loading
+	return still_loading
+
+
+# Issue 4614: a cold script read can outlast the 2 s drain, and an ended read stays on the loader until it is collected. What
+# is left when Main goes is collected here, on the tree's own frame signal. One entry is one request, so a path may repeat.
+static var _late_reads: Array[String] = []   # not GPU: resource paths
+
+
+static func _keep_late_reads(tree: SceneTree, paths: Array[String]) -> void:
+	if paths.is_empty():
+		return
+	_late_reads.append_array(paths)
+	if not tree.process_frame.is_connected(_step_late_reads):
+		tree.process_frame.connect(_step_late_reads)   # from a static function, so it is not bound to the Main that goes
+
+
+static func _step_late_reads() -> void:
+	_late_reads = _reap_reads(_late_reads)
+	if _late_reads.is_empty():
+		(Engine.get_main_loop() as SceneTree).process_frame.disconnect(_step_late_reads)
 
 
 func _drain_retired_prefetches_blocking(limit_ms := 2000) -> void:
