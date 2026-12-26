@@ -1,19 +1,69 @@
-Saved manifest before: 5091a3c39d558305ae0ad3912994361154761117d37f0e8df0691bc2b6a0bc7e
-Saved manifest after: 15ff6c40b4179b95e25150421db46eb5ce7b4ac0fc6b4ccc46fb7ce73f398c0c
+Saved manifest before: 15ff6c40b4179b95e25150421db46eb5ce7b4ac0fc6b4ccc46fb7ce73f398c0c
+Saved manifest after: 28ddece2e3e53b24c065c9b16fbd54908fe8b90a0ce3b8cb9c46a8eac8ae46e0
 
-Issue 4637, the danger map called hexes Safe that a spent enemy reaches next turn, compared with main 93b9ece1a5.
-0 of 380 battles change. One other file changes: threat_s4, the danger map of battle s4 as rounds 1, 2 and 3 open.
-  Why: in rounds 2 and 3 one enemy has already fired when the map is taken (x023 in round 2, x025 in round 3), so its mp is 0.
-     The old map read that 0 as next turn's movement too. The map now gives such a ship the movement its next turn starts with.
-  Round 1: no enemy is spent yet, all 332 hexes are the same.
-  Round 2: the same 347 hexes, 169 of them with a higher value.
-  Round 3: 324 -> 335 hexes. 227 have a higher value, and 11 that read Safe are now in danger.
-  No hex has a lower value and none leaves the map.
-threat_s19 and threat_s23 are the same bytes as before. No order, roll or enemy choice reads the map.
-threat_map_next_turn_check.gd and threat_map_prune_burn6_check.gd cover the change.
+Issue 4678, B2A. Rams use remaining armor, Brace and the shared Iron Wall cap.
+11 of 380 saved battles change against main a1fb1a99b3. No other saved files change.
+Brace changes ten battles. Stripped armor changes s40. Two outcomes change.
+Ram recoil keeps its original report source and bypasses temporary hull and Iron Wall.
+
+s12 (seed 12012, turn 98, round 3), win unchanged. Brace. The raider fires its Autocannon instead of ramming Edge of Winter for 34.
+s25 (seed 25025, turn 420, round 8), loss unchanged. Brace. The destroyer fires at Forty Captains instead of ramming No Quarter for 45.
+s29 (seed 29029, turn 84, round 2), win unchanged. Brace. The picket fires at Bright Censure instead of ramming its fore for 36.
+s35 (seed 2, turn 170, round 3), loss unchanged. Brace. The gutship fires at Relentless Ember instead of ramming its core for 51.
+s40 (seed 1, turn 251, round 5), loss unchanged. Stripped armor. Oath Flame has 0.30 armor with 0.15 shredded. The ram rises from 40 to 44.
+s49 (seed 47047, turn 37, round 2), loss unchanged. Brace. The ram drops from 34 to 20. The core survives the hit, while the ship still loses its last 17 HP.
+t_ecl_tenthousand (seed 31822, turn 102, round 3), none unchanged. Brace. The cruiser fires at Cold Memory instead of ramming for 51. Iron Wall had expired after round 2.
+r1653_gunnery (seed 165301, turn 51, round 2), loss unchanged. Brace. The cruiser fires at Cold Reckoning instead of ramming for 45.
+r1653_afterburn (seed 165302, turn 73, round 2), win unchanged. Brace. The picket switches its ram from Debt Paid (33) to Merciless Frost (20).
+r1653_coolant (seed 165306, turn 44, round 2), loss -> win. Brace. The cruiser fires at Shrieker instead of ramming for 52. The player wins.
+r1653_quiet (seed 165311, turn 67, round 2), none -> loss. Brace. The picket fires at Pale Sentinel instead of ramming for 33. The player loses.
+
+The checker below compares the updated rules with the previous archives.
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL file threat_s4.json
-  map.2.-1,11: "406a19999999999a" -> "40726a3d70a3d70a"
-FAIL: saved Godot results; 380 battles checked, 0 changed, 1 other files changed, 1 failures; 24.610 s
+FAIL battle s12
+  turn 98, round 3, after fire x013; unit x013 (enemy c_raider)
+  state.units[8].aiLastT: "@x07" -> "@x06"
+  later changed records: 52; total records: 151 -> 151
+FAIL battle s25
+  turn 420, round 8, after fire x013; unit x013 (enemy h_interdictor)
+  state.units[7].aiLastT: "@x07" -> "@x06"
+  later changed records: 33; total records: 448 -> 454
+FAIL battle s29
+  turn 84, round 2, after fire x014; unit x014 (enemy h_picket)
+  state.units[8].facing: 4 -> 3
+  later changed records: 26; total records: 109 -> 111
+FAIL battle s35
+  turn 170, round 3, after fire x016; unit x016 (enemy c_reaver)
+  state.units[10].facing: 1 -> 0
+  later changed records: 122; total records: 263 -> 293
+FAIL battle s40
+  turn 251, round 5, after fire x014; unit x05 (player cathedral)
+  state.units[0].hp: 80 -> 76
+  later changed records: 20; total records: 272 -> 271
+FAIL battle s49
+  turn 37, round 2, after death x03; unit x03 (player harrow)
+  state.units[0].sec.mid.broken: true -> <missing>
+  later changed records: 76; total records: 114 -> 114
+FAIL battle t_ecl_tenthousand
+  turn 102, round 3, after fire x09; unit x09 (enemy h_vanguard)
+  state.units[4].hexMoved: 1 -> 0
+  later changed records: 60; total records: 156 -> 163
+FAIL battle r1653_gunnery
+  turn 51, round 2, after fire x010; unit x010 (enemy h_vanguard)
+  state.units[5].hexMoved: 1 -> 0
+  later changed records: 101; total records: 135 -> 153
+FAIL battle r1653_afterburn
+  turn 73, round 2, after move x012; unit x012 (enemy h_picket)
+  state.units[7].facing: 2 -> 1
+  later changed records: 70; total records: 143 -> 144
+FAIL battle r1653_coolant
+  turn 44, round 2, after fire x08; unit x08 (enemy h_vanguard)
+  state.units[4].hexMoved: 1 -> 0
+  later changed records: 93; total records: 138 -> 118
+FAIL battle r1653_quiet
+  turn 67, round 2, after fire x012; unit x012 (enemy h_picket)
+  state.units[7].facing: 3 -> 0
+  later changed records: 113; total records: 181 -> 164
+FAIL: saved Godot results; 380 battles checked, 11 changed, 0 other files changed, 11 failures; 145.443 s
