@@ -1,8 +1,8 @@
-# Issue 4651 (OPUS-DEEP-DIVE-14 bundle A11, rows 01.4 and 01.12): a repair shows the hull it really gave,
-# and a move that lights Afterburn can be taken back. Row 01.6 (Chain Lightning) is in shield_pool_test.gd.
+# Issues 4651 and 4673 (OPUS-DEEP-DIVE-14 A11, rows 01.3, 01.4 and 01.12): a critical fire names the ship that lit it, a repair shows
+# the hull it really gave, and a move that lights Afterburn can be taken back. Row 01.6 (Chain Lightning) is in shield_pool_test.gd.
 #   godot --headless --path godot --script res://rules/test/deep_dive_combat_test.gd
 # The numbered cases fail on main 93b9ece1a5. The "guard" cases hold the edge of a rule in place. Every case goes through the real
-# death, Command, move and undo calls.
+# shot, ram, death, Command, move and undo calls.
 extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "unused_variable", "return_value_discarded")
 const API = preload("res://rules/battle_api.gd")
@@ -20,6 +20,14 @@ func _init() -> void:
 		printerr(err); quit(2); return
 	R = api.R
 	var cases := [
+		["01.3 a critical shot that starts a fire is named on every tick of that fire", c_fire_shot],
+		["01.3 a wing's critical fire names the wing and its launch ship", c_fire_wing],
+		["01.3 a ram that starts a fire is named on every tick of that fire", c_fire_ram],
+		["01.3 a fresh critical fire replaces the name left by a fire that was put out, and an equal fire takes the newest name", c_fire_stale],
+		["guard: a stronger fire keeps its own name, damage and turns", c_fire_stronger],
+		["guard: a critical fire that kills gives no ship a kill, a killer's name or captain pay", c_fire_kill],
+		["guard: a fleet loss names fire as the cause and keeps the source on the hit", c_fire_loss],
+		["property: 60 burns after a critical count the remaining hull once and give no ship a kill", c_fire_credit],
 		["01.4 Feast shows the hull the carrier really gained, with its wing", c_feast],
 		["01.4 their Restore shows the hull each ship really gained, and nothing on a whole ship", c_restore],
 		["01.12 a last step that lights Afterburn can be undone, and every field is as it was", c_undo_afterburn],
@@ -36,7 +44,7 @@ func _init() -> void:
 		why.pop_front()
 		if why.is_empty(): ok += 1; print("ok    ", c[0])
 		else: bad += 1; printerr("FAIL  ", c[0], ": ", "; ".join(why.slice(0, 6)))
-	print("Issue 4651 combat tests: ", ok, " ok, ", bad, " FAIL")
+	print("Issues 4651 and 4673 combat tests: ", ok, " ok, ", bad, " FAIL")
 	quit(1 if bad > 0 else 0)
 
 func want(ok: bool, msg: String) -> void:
@@ -57,8 +65,125 @@ func fresh(fleet: Array, enemies: Array, more := {}) -> void:
 func put(u, q: int, r: int, f: int) -> void:
 	u["q"] = q; u["r"] = r; u["facing"] = f
 
+func tough(t, hull := 9999.0) -> void:   # a target with no shields, sections or guns, so every system hit is a fire
+	t.merge({"weapons": [], "hp": hull, "maxHp": hull, "armor": 0, "sec": null, "hullRegen": 0, "regen": 0, "ev": 0, "shMax": 0, "shp": 0, "sh": [0, 0, 0, 0]}, true)
+
+func gun(damage := 8) -> Dictionary:   # one shot that never misses
+	var w: Dictionary = R.mkWeapon("autocannon", "T", {})
+	w.merge({"fired": false, "cdLeft": 0, "off": 0, "shots": 1, "acc": 999, "dmg": damage, "r": 20, "opt": 20}, true)
+	return w
+
+func crit_shot(u, t) -> void:   # a real shot that is always critical and always hits a system
+	u["fx"] = u["fx"].duplicate(); u["fx"]["critSys"] = 1; u["crit"] = 1000; u["weapons"] = [gun()]
+	R.rng.rnd_seed(7); R.fireWeapon(u, 0, t)
+
+func lit(t) -> Dictionary: return B.get("combat_status", {}).get(t["id"], {}).get("fire", {})
 func texts(u) -> Array: return R.events.filter(func(e): return e["t"] == "float" and e["unit"] == u["id"]).map(func(e): return e["text"])
 func heals(u, source: String) -> Array: return R.events.filter(func(e): return e["t"] == "heal" and e["unit"] == u["id"] and e["source"] == source).map(func(e): return float(e["amount"]))
+
+func burn(side := "enemy") -> Dictionary:   # one turn start; the hit record its fire left
+	var from: int = B.get("combat_events", []).size()
+	R.turnStart(side)
+	var hits: Array = B.get("combat_events", []).slice(from)
+	want(hits.size() == 1, "fixture: one fire tick should leave one record, not %d" % hits.size())
+	return hits[0] if hits.size() == 1 else {}
+
+func named(hit: Dictionary, ship, weapon: String, what: String) -> void:
+	want(hit.get("attacker_ship_id") == ship["id"] and hit.get("attacker_name") == ship["name"] and hit.get("weapon_id") == weapon and hit.get("hazard_name") == "",
+		"%s names '%s' with '%s', hazard '%s', not '%s' with '%s'" % [what, hit.get("attacker_name"), hit.get("weapon_id"), hit.get("hazard_name"), ship["name"], weapon])
+	want(float(hit.get("hull_credited", -1.0)) == 0.0, "%s pays the captain %s" % [what, hit.get("hull_credited")])
+
+# ---------------- 01.3 critical fire ----------------
+func c_fire_shot() -> void:
+	fresh(["warden"], ["c_reaver"]); tough(E[0]); crit_shot(P[0], E[0])
+	want(E[0]["st"]["fire"] == 2, "fixture: the critical started no fire")
+	var dealt = P[0]["dealt"]
+	for n in 2: named(burn(), P[0], "autocannon", "tick %d" % (n + 1))
+	want(P[0]["dealt"] == dealt, "the fire added %s to the ship's damage" % (P[0]["dealt"] - dealt))
+	want(E[0]["st"]["fire"] == 0 and lit(E[0]).is_empty(), "the name stays after the fire is out: %s" % lit(E[0]))
+
+func c_fire_wing() -> void:
+	fresh(["reliquary"], ["c_reaver"]); tough(E[0])
+	var wing = R.makeWing(P[0], {"q": 14, "r": 4}, "fighter"); wing["weapons"] = [gun()]; wing["crit"] = 1000
+	P[0]["fx"] = P[0]["fx"].duplicate(); P[0]["fx"]["critSys"] = 1
+	R.rng.rnd_seed(7); R.fireWeapon(wing, 0, E[0])
+	want(E[0]["st"]["fire"] == 2, "fixture: the critical started no fire")
+	var hit := burn(); named(hit, P[0], "autocannon", "the tick")
+	want(hit.get("source_unit_id") == wing["id"], "the tick's own source is '%s', not the wing" % hit.get("source_unit_id"))
+
+func c_fire_ram() -> void:
+	for s in range(1, 60):
+		fresh(["warden"], ["c_reaver"]); tough(E[0]); put(P[0], 8, 8, 0); put(E[0], 11, 8, 3)
+		P[0]["mp"] = 6; P[0]["sec"] = null; P[0]["weapons"] = []
+		R.rng.rnd_seed(s)
+		want(R.ramUnit(P[0]), "fixture: no ram")
+		if E[0]["st"]["fire"] == 0: continue
+		for n in 2: named(burn(), P[0], "ram", "ram tick %d" % (n + 1))
+		return
+	want(false, "fixture: no ram started a fire")
+
+func c_fire_stale() -> void:
+	for row in [[0, 0], [0, 10], [3, 0], [3, 6]]:   # extinguished, then burning at the implicit or explicit six damage
+		fresh(["warden", "penitent"], ["c_reaver"]); tough(E[0]); old_fire(row[1], row[0])
+		crit_shot(P[0], E[0]); named(burn(), P[0], "autocannon", "after %d old turns, the tick" % row[0])
+
+func old_fire(damage: int, turns: int) -> void:   # your second ship lit it
+	E[0]["st"]["fire"] = turns; E[0]["st"]["fireDmg"] = damage
+	R._combat_status(E[0], "fire", R._combat_source(P[1], {"id": "old", "n": "Old fire"}))
+
+func c_fire_stronger() -> void:
+	for row in [[10, 3], [7, 1]]:
+		fresh(["warden", "penitent"], ["c_reaver"]); tough(E[0]); old_fire(row[0], row[1]); crit_shot(P[0], E[0])
+		want(E[0]["st"]["fireDmg"] == row[0] and E[0]["st"]["fire"] == maxi(2, row[1]), "a %d damage fire became %s for %s turns" % [row[0], E[0]["st"]["fireDmg"], E[0]["st"]["fire"]])
+		var hit := burn(); named(hit, P[1], "old", "a %d damage fire" % row[0])
+		want(hit.get("hull_applied") == float(row[0]), "a %d damage fire burned %s" % [row[0], hit.get("hull_applied")])
+
+func c_fire_kill() -> void:
+	fresh(["warden"], ["c_reaver", "c_reaver"]); tough(E[0]); crit_shot(P[0], E[0])
+	E[0]["hp"] = 3.0; var dealt = P[0]["dealt"]; R.events.clear()
+	var before: float = B["ship_rollups"][P[0]["id"]]["damage_dealt"]
+	var hit := burn()
+	want(R.jt(E[0].get("dead")), "fixture: the fire should kill")
+	want(P[0]["kills"] == 0 and not E[0].has("killedBy") and P[0]["dealt"] == dealt, "the ship took %s kills, killer '%s'" % [P[0]["kills"], E[0].get("killedBy")])
+	want(float(hit.get("hull_credited", -1.0)) == 0.0, "the captain is paid %s" % hit.get("hull_credited"))
+	want(hit.get("is_killing_blow") and hit.get("attacker_ship_id") == P[0]["id"] and hit.get("weapon_id") == "autocannon", "fatal fire lost its source")
+	var row: Dictionary = api.combat_report()["ship_rollups"][P[0]["id"]]
+	want(row["damage_dealt"] == before + 3 and row["kills"] == 0 and row["captain_xp"] == 0, "fire rollup: %s" % row)
+	var deaths: Array = R.events.filter(func(e): return e["t"] == "death")
+	want(deaths.size() == 1 and deaths[0]["by"] == null and deaths[0]["weapon"] == "", "the death event names a killer: %s" % [deaths])
+
+func c_fire_loss() -> void:
+	fresh(["warden", "penitent"], ["c_reaver"]); tough(P[0], 3.0)
+	R.RUN["timeline"] = []
+	P[0]["st"]["fire"] = 1
+	R._combat_status(P[0], "fire", R._combat_source(E[0], gun()))
+	var hit := burn("player")
+	var report: Dictionary = api.combat_report()
+	want(report["ship_rollups"][E[0]["id"]]["kills"] == 0, "a named fire gave the enemy a kill")
+	want(report["lost_ship_records"].size() == 1 and R.RUN["timeline"] == report["lost_ship_records"], "missing or inconsistent loss record")
+	if report["lost_ship_records"].is_empty(): return
+	var loss: Dictionary = report["lost_ship_records"][0]
+	want(loss["hazard_name"] == "Fire" and loss["killer_ship_id"] == "" and loss["killer_ship_name"] == "" and loss["killer_ship_class"] == "", "the loss names a ship as killer")
+	want(loss["fatal_event"] == hit and hit.get("attacker_ship_id") == E[0]["id"] and loss["final_damage"] == 3, "the loss lost its hit or damage")
+
+func c_fire_credit() -> void:
+	for turns in 5:
+		for damage in [0, 6, 7, 10]:
+			for hull in [1, 3, 6]:
+				fresh(["warden", "penitent"], ["c_reaver", "c_reaver"]); tough(E[0])
+				old_fire(damage, turns); crit_shot(P[0], E[0])
+				var source = P[1] if turns > 0 and damage > 6 else P[0]
+				var before: Dictionary = api.combat_report()["ship_rollups"]
+				E[0]["hp"] = float(hull)
+				var hit := burn()
+				var after: Dictionary = api.combat_report()["ship_rollups"]
+				var at := "%d turns at %d damage, %d hull" % [turns, damage, hull]
+				want(hit.get("is_killing_blow") and hit.get("attacker_ship_id") == source["id"] and hit.get("hull_credited") == 0, at + ": wrong fatal hit")
+				for ship in P:
+					var id = ship["id"]
+					var gain = after[id]["damage_dealt"] - before[id]["damage_dealt"]
+					want(gain == (hull if id == source["id"] else 0), at + ": wrong damage for " + id)
+					want(ship["kills"] == 0 and after[id]["kills"] == 0, at + ": kill credited to " + id)
 
 # ---------------- 01.4 repairs show what they gave ----------------
 func c_feast() -> void:
