@@ -59,7 +59,6 @@ var _single_pos := 0.0              # tracked single-track playback position (s)
 var _single_db := 0.0
 var _calm_db := 0.0
 var _hot_db := 0.0
-var _after_sting := ""
 var _boss := false
 var _stem_pair := false
 var _stem_pairs := {}

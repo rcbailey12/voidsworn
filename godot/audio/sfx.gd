@@ -42,6 +42,9 @@ const MIX_RELEASE := 0.25
 const ENGINE_ATTACK_S := 0.25
 const ENGINE_RELEASE_S := 0.35
 const STEAL_FADE_S := 0.06
+# Issue 4641 (B16A): a ship's own damage cues (dmg_*) asked for below this gain are the light ones: a penetrating hit's small
+# vent, a dead generator's sputter. The failure itself is asked for at full gain.
+const LIGHT_DAMAGE_GAIN := 0.5
 # Issue 4153: cues that clear room for themselves, as [music dB, battle effects dB, hold seconds], scaled by the cue's gain.
 # Every way a ship can die starts one of the first five, so every death dips the score, deeper for a heavier one, at the
 # moment its own sound starts. Only the two warnings also lean on the battle effects: a small death never hides gunfire.
@@ -108,10 +111,10 @@ static var _music_until := 0.0
 static var _quiet_db := 0.0
 static var _quiet_until := 0.0
 static var _ramps := {}         # not GPU: "battle", "music", "quiet" -> [from dB, to dB, start, seconds]
-# Issue 4212: every dip asked for, by channel, with its own end: "duck", "music", "quiet" -> [[dB, until], ...]. The level is
-# the deepest one still running, so a quiet hit that lands inside a loud dip no longer holds the loud depth for its own,
-# longer time.
-static var _dips := {}          # not GPU: plain numbers
+# Issue 4212: every dip asked for, by channel, with its own end: "duck", "music", "quiet" -> [[dB, until, bus], ...]. The level
+# is the deepest one still running, so a quiet hit that lands inside a loud dip no longer holds the loud depth for its own,
+# longer time. Issue 4641: the bus is the one the dip makes room for; a dip whose bus is muted is dropped.
+static var _dips := {}          # not GPU: plain numbers and bus names
 const DIP_KEEP := 16            # dips one channel remembers at most (the shallowest ending soonest goes first)
 static var _clock_lost := 0.0   # seconds the tree has spent paused
 static var _clock_held := -1.0  # wall time the current pause began, -1 while running
@@ -450,6 +453,11 @@ func _apply_mix() -> void:
 		for mixer in get_tree().get_nodes_in_group("battle_mixers"):
 			if not _parked(mixer):
 				return
+	# Issue 4641: the mutes go first, so a dip for a sound that was just muted lets go in this same pass.
+	for row in [["battle_sfx", effects_vol], ["death", effects_vol], ["ui", tactical_vol], ["sfx", vol if on else 0.0]]:
+		var bus := AudioServer.get_bus_index(row[0])
+		if bus >= 0:
+			AudioServer.set_bus_mute(bus, float(row[1]) <= 0.001)
 	var now := _now()
 	if now >= _duck_until:
 		_duck_db = 0.0
@@ -463,7 +471,7 @@ func _apply_mix() -> void:
 		_quiet_db = 0.0
 	elif _dips.has("quiet"):
 		_quiet_db = _dip_level("quiet", now, _quiet_db)
-	var dip := minf(-6.0 if _beat else 0.0, _duck_db)
+	var dip := minf(-6.0 if _beat and _bus_audible("death") else 0.0, _duck_db)
 	var mix := _slide("battle", minf(dip, _quiet_db), now)
 	var music_db := _slide("music", minf(minf(dip, _music_db), _quiet_db), now)
 	var quiet_db := _slide("quiet", _quiet_db, now)
@@ -475,21 +483,16 @@ func _apply_mix() -> void:
 			# The near-silence hold must take the music too; the music bus is not under sfx.
 			# Issue 2034: the Effects volume rides battle_sfx (the weapons, impacts, explosions and ambient buses sit under it).
 			AudioServer.set_bus_volume_db(i, music_db if b == "music_duck" else mix + effects_db)
-			if b == "battle_sfx":
-				AudioServer.set_bus_mute(i, effects_vol <= 0.001)
 	# The death bus bypasses battle_sfx and takes Effects and near-silence directly.
 	var death := AudioServer.get_bus_index("death")
 	if death >= 0:
 		AudioServer.set_bus_volume_db(death, effects_db + quiet_db)
-		AudioServer.set_bus_mute(death, effects_vol <= 0.001)
 	# Tactical cues: the ui bus keeps its own base level (BUSES) under the slider
 	var ui := AudioServer.get_bus_index("ui")
 	if ui >= 0:
 		AudioServer.set_bus_volume_db(ui, linear_to_db(maxf(float(BUSES["ui"]) * channel_gain(tactical_vol), 1e-5)))
-		AudioServer.set_bus_mute(ui, tactical_vol <= 0.001)
 	var si := AudioServer.get_bus_index("sfx")
 	if si >= 0:
-		AudioServer.set_bus_mute(si, not on or vol <= 0.001)
 		AudioServer.set_bus_volume_db(si, _base_sfx_db)
 
 
@@ -518,50 +521,62 @@ static func _dipping(now: float) -> bool:
 	return _ramps.values().any(func(r: Array) -> bool: return float(r[1]) != 0.0 or now < float(r[2]) + float(r[3]) + 0.1)
 
 
-func _cue_duck(cue: String, gain: float) -> void:
+# Issue 4641 (A10, B14A): whether a voice on this bus reaches the player: neither it nor a bus it feeds is muted (Sound off,
+# or a slider at 0). Master is left out, since alt-tab mutes it and the dips must still be there on the way back.
+static func _bus_audible(bus: String) -> bool:
+	var i := AudioServer.get_bus_index(bus)
+	while i > 0:
+		if AudioServer.is_bus_mute(i):
+			return false
+		i = AudioServer.get_bus_index(AudioServer.get_bus_send(i))
+	return true
+
+
+func _cue_duck(cue: String, gain: float, bus: String) -> void:
 	if not CUE_DUCKS.has(cue):
 		return
 	var d: Array = CUE_DUCKS[cue]
 	var k := clampf(gain, 0.0, 1.0)
-	music_duck(float(d[0]) * k, float(d[2]))
-	mix_duck(float(d[1]) * k, float(d[2]))
+	music_duck(float(d[0]) * k, float(d[2]), bus)
+	mix_duck(float(d[1]) * k, float(d[2]), bus)
 
 
 # Issue 4153: the score alone steps back; mix_duck takes the battle effects with it.
-func music_duck(db: float, seconds: float) -> void:
-	if silent or legacy or db >= 0.0:
+# `bus` is where the sound that needs the room plays. The direct callers are all deaths (death_audio.gd, a falling station).
+func music_duck(db: float, seconds: float, bus := "death") -> void:
+	if silent or legacy or db >= 0.0 or not _bus_audible(bus):
 		return
 	var now := _now()
-	_push_dip("music", db, now + seconds, now)
+	_push_dip("music", db, now + seconds, now, bus)
 	_music_db = _dip_level("music", now, db)
 	_music_until = _dip_until("music", now + seconds)
 	_apply_mix()
 
 
-func mix_duck(db: float, seconds: float) -> void:
-	if silent or legacy or db >= 0.0:
+func mix_duck(db: float, seconds: float, bus := "death") -> void:
+	if silent or legacy or db >= 0.0 or not _bus_audible(bus):
 		return
 	var now := _now()
-	_push_dip("duck", db, now + seconds, now)
+	_push_dip("duck", db, now + seconds, now, bus)
 	_duck_db = _dip_level("duck", now, db)
 	_duck_until = _dip_until("duck", now + seconds)
 	_apply_mix()
 
 
 func quiet(db: float, seconds: float) -> void:
-	if silent or legacy or db >= 0.0:
+	if silent or legacy or db >= 0.0 or not _bus_audible("death"):
 		return
 	var now := _now()
-	_push_dip("quiet", db, now + seconds, now)
+	_push_dip("quiet", db, now + seconds, now, "death")
 	_quiet_db = _dip_level("quiet", now, db)
 	_quiet_until = _dip_until("quiet", now + seconds)
 	_apply_mix()
 
 
 # Issue 4212: one dip joins its channel's list; the ones that have run out leave it.
-static func _push_dip(key: String, db: float, until: float, now: float) -> void:
+static func _push_dip(key: String, db: float, until: float, now: float, bus: String) -> void:
 	var list: Array = (_dips.get(key, []) as Array).filter(func(d: Array) -> bool: return float(d[1]) > now)
-	list.append([db, until])
+	list.append([db, until, bus])
 	if list.size() > DIP_KEEP:
 		list.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]) or (float(a[0]) == float(b[0]) and float(a[1]) > float(b[1])))
 		list.resize(DIP_KEEP)
@@ -575,7 +590,7 @@ static func _dip_level(key: String, now: float, fallback: float) -> float:
 	var level := 0.0
 	var kept := []
 	for d: Array in _dips[key]:
-		if float(d[1]) > now:
+		if float(d[1]) > now and _bus_audible(str(d[2])):
 			kept.append(d)
 			level = minf(level, float(d[0]))
 	_dips[key] = kept
@@ -587,10 +602,6 @@ static func _dip_until(key: String, fallback: float) -> float:
 	for d: Array in _dips.get(key, []):
 		until = maxf(until, float(d[1]))
 	return until
-
-
-func mix_level() -> float:
-	return _duck_db if _now() < _duck_until else 0.0
 
 
 func _pick(arr: Array, key: String):
@@ -850,6 +861,8 @@ func play(name: String, o := {}) -> void:
 	var gap := float(cue["gap"])
 	var volley: RefCounted = o.get("muzzle_volley")
 	var imp_volley: RefCounted = o.get("impact_volley")
+	var gap_tag := str(o.get("gap_key", ""))
+	var cool_key := name if gap_tag.is_empty() else "%s|%s" % [name, gap_tag]
 	if imp_volley != null:
 		# Per-target-bucket reservation state: interleaved multi-target impacts never clobber another target's
 		# same-volley sync or drop contacts while voices are available.
@@ -865,9 +878,11 @@ func play(name: String, o := {}) -> void:
 			_impact_pend[imp_volley] = []
 		_impact_pend[imp_volley].append(t)
 	else:
-		var gap_tag := str(o.get("gap_key", ""))
-		var cool_key := name if gap_tag.is_empty() else "%s|%s" % [name, gap_tag]
 		var lt := float(last.get(cool_key, -99.0))
+		if name.begins_with("dmg_"):
+			var hull := _damage_slot(name, o, gap, now)
+			cool_key = hull[0]
+			lt = hull[1]
 		# A prior shot in this volley keeps its authored timing. A different volley, including a pending
 		# reservation, still gets the normal per-cue gap.
 		var same_muzzle: bool = volley != null and _played_muzzle.get(cool_key) == volley and lt == float(_played.get(cool_key, -INF))
@@ -883,7 +898,7 @@ func play(name: String, o := {}) -> void:
 		if not _pend.has(cool_key):
 			_pend[cool_key] = []
 		_pend[cool_key].append(t)
-	var slot := {"t": t, "muzzle_volley": volley, "impact_volley": imp_volley, "cool_key": name if str(o.get("gap_key", "")).is_empty() else "%s|%s" % [name, str(o.get("gap_key", ""))]}
+	var slot := {"t": t, "muzzle_volley": volley, "impact_volley": imp_volley, "cool_key": cool_key}
 	# Reserve the stagger now, but enforce voice caps only when it is due.
 	# Otherwise later ships steal delayed players before they have ever started.
 	var generation := _pending_generation
@@ -892,6 +907,52 @@ func play(name: String, o := {}) -> void:
 		_start(name, o, [], slot)
 	else:
 		get_tree().create_timer(start, false, false, true).timeout.connect(_start_pending.bind(generation, name, o, slot))
+
+
+func _light_damage(name: String, o: Dictionary) -> bool:
+	return name.begins_with("dmg_") and float(o.get("gain", 1.0)) < LIGHT_DAMAGE_GAIN
+
+
+# Issue 4641 (B16A): the cooldown a ship's own damage sound waits on, as [its slot in `last`, the start it must keep its gap to].
+# Each hull has its own, so one ship's breach never silences another's. The fleet as a whole starts no more of a cue inside
+# one gap than the cue has voices ("max"): the next hull waits its turn instead of cutting off a failure that just began, and
+# a one-voice cue (dmg_shield_burnout) stays one at a time. The light ones keep slots apart, so they never hold a failure back.
+# A caller names the hull with gap_key. fx_ship.gd passes only a place, so there the nearest slot within IMPACT_VOLLEY_RADIUS
+# (less than the way to the next hex) counts as the same hull. The two ends of a long capital may count as two.
+func _damage_slot(name: String, o: Dictionary, gap: float, now: float) -> Array:
+	var family := name + ("|light" if _light_damage(name, o) else "|full")
+	var hull := str(o.get("gap_key", ""))
+	var pos = o.get("pos")
+	var kept: Array = []
+	var starts: Array = []
+	var mine := {}
+	var nearest := IMPACT_VOLLEY_RADIUS
+	for spot in _damage_spots.get(family, []):
+		var at := float(last.get(spot.key, -INF))
+		if at + gap <= now and not _pend.has(spot.key):
+			last.erase(spot.key)   # its gap is over, so nothing waits on it any more
+			_played.erase(spot.key)
+			continue
+		kept.append(spot)
+		starts.append(at)
+		if hull.is_empty() and str(spot.hull).is_empty() and pos is Vector3 and spot.pos is Vector3:
+			var away := (pos as Vector3).distance_to(spot.pos)
+			if away <= nearest:
+				nearest = away
+				mine = spot
+		elif spot.hull == hull and (not hull.is_empty() or spot.pos == pos):
+			mine = spot
+	if mine.is_empty():
+		_damage_serial += 1
+		mine = {"key": "%s|%d" % [family, _damage_serial], "hull": hull, "pos": pos}
+		kept.append(mine)
+	_damage_spots[family] = kept
+	var after := float(last.get(mine.key, -99.0))
+	var voices := int(cues[name]["max"])
+	if starts.size() >= voices:
+		starts.sort()
+		after = maxf(after, float(starts[-voices]))
+	return [mine.key, after]
 
 
 func _start_pending(generation: int, name: String, o: Dictionary, slot: Dictionary) -> void:
@@ -922,6 +983,8 @@ var _impact_last := {}    # impact volley token -> time of last reservation (per
 var _impact_pend := {}    # impact volley token -> Array of pending reservation times
 var _impact_played := {}  # impact volley token -> newest start time that actually played
 var _impact_volleys := {} # cue -> Array of {token, pos, t, last_start, n, max_band} for active same-target impact clusters
+var _damage_spots := {}   # issue 4641: damage cue and weight -> Array of {key, hull, pos}, the hulls still inside its gap
+var _damage_serial := 0
 
 
 # A started sound commits its reservation. A refused one is retired by identity, and the cooldown drops back to the newest of
@@ -992,6 +1055,8 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	var victim: Dictionary = {}
 	var imp_volley: RefCounted = o.get("impact_volley")
 	var pri := int(o["pri"] if o.has("pri") else cue["pri"])   # a weapon's bite ranks below the cue it borrows (BITE_PRI)
+	if _light_damage(name, o):
+		pri -= 1   # issue 4641: a small vent never takes the voice of a breach
 	if list.size() >= int(cue["max"]):
 		var vi := _weakest(list, pri, now, focus)
 		if vi < 0:
@@ -1044,6 +1109,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	for L in lay:
 		top_layer = maxf(top_layer, float(L.g))
 	var in_gl := gain * top_layer
+	var bus := "death" if o.get("death", false) else str(cue["bus"])
 	var u := randf() * 2.0 - 1.0
 	var v := {"name": name, "players": [], "start": t, "end": t, "pri": pri, "tag": o.get("tag", ""),
 		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "layer_fade_at": [],
@@ -1072,14 +1138,14 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			p3.stream = st
 			p3.pitch_scale = rate
 			p3.volume_db = linear_to_db(maxf(gain * dk * float(L.g), 1e-5))
-			p3.bus = "death" if o.get("death", false) else cue["bus"]
+			p3.bus = bus
 			p = p3
 		else:
 			var p2 := AudioStreamPlayer.new()
 			p2.stream = st
 			p2.pitch_scale = rate
 			p2.volume_db = linear_to_db(maxf(gain * float(L.g), 1e-5))
-			p2.bus = "death" if o.get("death", false) else cue["bus"]
+			p2.bus = bus
 			p = p2
 		if is_instance_valid(sting_owner):
 			sting_owner.add_child(p)
@@ -1140,7 +1206,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	if float(cue["duck"]) > 0.0:
 		_ambient_duck = maxf(_ambient_duck, float(cue["duck"]))
 		_ambient_duck_until = now + 0.5
-	_cue_duck(name, float(o.get("gain", 1.0)))
+	_cue_duck(name, float(o.get("gain", 1.0)), bus)
 	cue_started.emit(name, o)
 	return true
 
@@ -1260,6 +1326,7 @@ func stop_all(parking := false) -> void:
 	_impact_pend.clear()
 	_impact_played.clear()
 	_impact_volleys.clear()
+	_damage_spots.clear()
 	_gun_volleys.clear()
 	if not silent:
 		_duck_until = 0.0
@@ -1532,7 +1599,7 @@ func hit(pos = null, heavy := false) -> void:
 # retain their contact cue on a critical, with a quieter heavy tail under it.
 const HIT_BY_WEAPON := {
 	"las": "hit_las", "needle": "hit_las", "lance": "hit_las", "plasma": "hit_plasma",
-	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion",
+	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion", "torp": "hit_heavy",
 }
 const HIT_BY_TARGET := {"chorus": "hit_wet", "glasswrights": "hit_glass", "eclipse": "hit_obsidian"}
 # Issue 4399 (RULEBOOK 8.3): on stone, glass and flesh the gun is still heard, tucked under the material. Shells, tracers,
@@ -1543,6 +1610,7 @@ const BITE_BY_WEAPON := {
 }
 const BITE_GAIN := 0.5   # 6 dB under the material, like the Acid Thorn bite
 const BITE_PRI := -1   # below every cue: any of them may take a voice from a bite, and a bite takes one only from another bite
+const BORROWED_PRI := 0   # issue 4641: one below a critical's hit_heavy
 const CRIT_BEAT := 0.12   # fx_weapons.gd CRIT_BEAT, the same beat (issue 1518: not preloaded, so the title loads no effects script; prefetch_wait_check holds the two equal)
 
 
@@ -1555,6 +1623,8 @@ func impact_cue(fam: String, target_fac: String, tier := Weight.Severity.SOLID, 
 	# Issue 1752: a Chorus shot on a metal hull eats in (a critical keeps hit_heavy)
 	if shooter == "chorus" and cues.has("hit_acid"):
 		return "hit_acid"
+	if fam == "torp" and tier == Weight.Severity.GRAZE:
+		return "hit"   # issue 4641: only a solid torpedo hit lands heavy, never a glance
 	return str(HIT_BY_WEAPON.get(fam, "hit"))
 
 
@@ -1602,7 +1672,14 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 	if shield_only:
 		shield(pos, false, target_fac, force)
 	elif name != "hit_acid" or bite.is_empty():
-		play(name, {"pos": pos, "weight": force, "body_fac": target_fac, "impact_volley": _impact_volley(name, pos), "impact_kill": is_kill})
+		var contact := {"pos": pos, "weight": force, "body_fac": target_fac, "impact_volley": _impact_volley(name, pos), "impact_kill": is_kill}
+		# Issue 4641 (B18A): a solid torpedo hit borrows the critical's heavier recording, trimmed to a solid hit's level
+		# (take_gain_db). It never takes a voice from a real critical: with none free it keeps the plain contact it had before.
+		var borrowed := name == "hit_heavy" and not Weight.has_heavy_contact(tier)
+		play(name, contact.merged({"pri": BORROWED_PRI}) if borrowed else contact)
+		if borrowed and not _last_play_admitted:
+			contact["impact_volley"] = _impact_volley("hit", pos)
+			play("hit", contact)
 	# Issue 4399: the gun's bite sits under the material, so it plays only when the material did.
 	var gun_bite := impact_bite(fam, target_fac) if _last_play_admitted and not shield_only else ""
 	if not gun_bite.is_empty():

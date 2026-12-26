@@ -110,13 +110,12 @@ func _process(_delta: float) -> void:
 			# Waiting for the beat to release also keeps the low end out of the dip.
 			if not d.bass and fx.now >= d.core and float(fx.get("_death_slow_left")) <= 0.0:
 				d.bass = true
-				if not fx.reduce_flashing:
-					sfx.play("bass_drop", {"pos": d.pos, "death": true, "variant": d.fac})
+				# Issue 4641 (B17A): Reduce flashing softens light only, so the bass and the core duck play with it on too.
+				sfx.play("bass_drop", {"pos": d.pos, "death": true, "variant": d.fac})
 			# The rest of the mix ducks under the core flash; the death bus stays out of it.
 			if not d.duck and fx.now >= d.core:
 				d.duck = true
-				if not fx.reduce_flashing:
-					sfx.mix_duck(CORE_DUCK_DB, CORE_DUCK_S)
+				sfx.mix_duck(CORE_DUCK_DB, CORE_DUCK_S)
 			if not d.tail and fx.now >= d.split + 0.35:
 				d.tail = true
 				sfx.death_tail(d.pos, d.fac)
