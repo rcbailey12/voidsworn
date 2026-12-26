@@ -34,6 +34,10 @@ const SCREEN := Vector2(1280, 720)
 const LENS := 24.0
 const CARD_FRAMES := 15   # the 16th is fully faded
 const ALPHAS := [0.10, 0.50]   # the faint and the solid edge of the gas
+# Where the camera stands: degrees round the board from +Z towards +X, and degrees above it. The first four are round 1's
+# views of a straight shot, (30, 15) is round 2's view of a slanted one, and the rest look from the other sides.
+const VIEWS := [Vector2(-90, 0), Vector2(-90, 45), Vector2(-45, 0), Vector2(-135, 0), Vector2(30, 15), Vector2(-30, 15),
+	Vector2(150, 15), Vector2(90, 45)]
 const HOLD := 40.0   # how far out, in pixels at camera 26, the plume's gas may start (the old picture: 8)
 
 var failures := 0
@@ -257,23 +261,21 @@ func _pixel(clip: Vector4) -> Vector2:
 	return Vector2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * SCREEN
 
 
-# How near the gas comes to the exit's own pixel, measured along the way the exit faces on screen, for each alpha edge over
+# How near the gas comes to the hole's own pixel, measured along the way the hole faces on screen, for each alpha edge over
 # every card, frame and view: {alpha: [pixels, where]}. Below zero the gas is drawn back across the ship.
 func _gaps(cards: Array, gas: Dictionary, at: Vector3, out_dir: Vector3, cam_far: float) -> Dictionary:
 	var out := {"trouble": ""}
 	for alpha: float in ALPHAS:
 		out[alpha] = [INF, "nothing seen"]
-	var side := out_dir.cross(Vector3.UP).normalized()
-	var views := {"side on": side, "at 45 degrees": (side + Vector3.UP).normalized(), "leaning towards": (out_dir + side).normalized(),
-		"leaning away": (side - out_dir).normalized()}
-	for view_name: String in views:
-		var eye := Transform3D(Basis.looking_at(-views[view_name], Vector3.UP), at + views[view_name] * cam_far)
+	for look: Vector2 in VIEWS:
+		var from := Vector3.BACK.rotated(Vector3.RIGHT, -deg_to_rad(look.y)).rotated(Vector3.UP, deg_to_rad(look.x))
+		var eye := Transform3D(Basis.looking_at(-from, Vector3.UP), at + from * cam_far)
 		var view := {"VIEW_MATRIX": Projection(eye.affine_inverse()),
 			"PROJECTION_MATRIX": Projection.create_perspective(LENS, SCREEN.aspect(), 0.1, 400.0)}
 		var to_px := func(p: Vector3) -> Vector2:
 			return _pixel(view["PROJECTION_MATRIX"] * (view["VIEW_MATRIX"] * Vector4(p.x, p.y, p.z, 1.0)))
-		var exit_px: Vector2 = to_px.call(at)
-		var away: Vector2 = (to_px.call(at + out_dir * 0.1) - exit_px).normalized()
+		var hole_px: Vector2 = to_px.call(at)
+		var away: Vector2 = (to_px.call(at + out_dir * 0.1) - hole_px).normalized()
 		for c in cards.size():
 			var card: Dictionary = cards[c]
 			var rect: Vector4 = card["mat"].get_shader_parameter("atlas_rect")
@@ -294,47 +296,64 @@ func _gaps(cards: Array, gas: Dictionary, at: Vector3, out_dir: Vector3, cam_far
 						continue
 					for row in [rows.x, rows.y]:   # a vent is drawn upside down: its cell's bottom row is the card's top
 						var share := clampf((row - rect.y) / rect.w, 0.0, 1.0)
-						var gap: float = (_pixel((ends[0] as Vector4).lerp(ends[1], share)) - exit_px).dot(away)
+						var gap: float = (_pixel((ends[0] as Vector4).lerp(ends[1], share)) - hole_px).dot(away)
 						if gap < out[alpha][0]:
-							out[alpha] = [gap, "puff born %.3f frame %d %s" % [card["born"], f, view_name]]
+							out[alpha] = [gap, "puff %d frame %d, seen from %d degrees round and %d up" % [c + 1, f, look.x, look.y]]
 	return out
 
 
-# Codex on PR 4608: the gauss exit plume was drawn 72 px back across the hull at camera 26. The full cell's gas reaches
-# nearer its edge than the old crop's, and the card was stretched about its middle.
+# Codex on PR 4608, twice. Round 1: a straight gauss shot's exit plume was drawn 72 px back across the hull at camera 26,
+# since the full cell's gas reaches nearer its edge than the old crop's and the card was stretched about its middle.
+# Round 2: a slanted shot still crossed, since the puffs drifted along the shot while the card stood on the exit's normal.
+# A deck tube does the same: its round leaves about 70 degrees off the hatch's normal.
 func _gun_vents(world: Node3D, cam: Camera3D) -> void:
 	var fx := _new_fx(world, cam, true)
 	var ship = _add_ship(fx, world, "gauss", "sunward", Vector3.ZERO)
+	var slant := Vector3(0.866025, 0.0, 0.5)
+	var deck := {"p": Vector3(0.0, 1.1, 0.0), "n": Vector3.UP}
+	var round_way := WEAP._launch_dir(deck["n"], deck["p"], Vector3(-40.0, 0.0, 0.0))   # out under the (-90, 45) view
+	var gauss := func(from: Vector3, way: Vector3) -> Dictionary:
+		var shot := {"p": from, "n": Vector3(0.0, 0.0, -1.0)}
+		WEAP._gauss_punch(fx, ship, shot, fx.now - 0.2, way, Color(1.0, 0.7, 0.3), 1.0, 3)
+		fx._run_later()
+		return shot.get("exit", {})
+	var shots := {
+		"a straight gauss exit": func() -> Dictionary: return gauss.call(Vector3(0.0, 0.0, -2.2), Vector3(0.0, 0.0, 1.0)),
+		"a slanted gauss exit": func() -> Dictionary: return gauss.call(Vector3(-3.81051, 0.0, -2.2), slant),
+		"a deck tube's hatch": func() -> Dictionary:
+			WEAP._torp_hatch_fx(fx, deck["p"], deck["n"], round_way, fx.now - 0.1, 1.0, "meridian", ship)
+			fx._run_later()
+			return deck,
+	}
 	var gas := {}
 	var ways := 0
-	for batched in [false, true]:
-		var how := "in a salvo's batch" if batched else "on its own"
-		# A card's settings may be cleared between uses, so the second round out of the pool is the one measured.
-		for pass_i in 2:
-			var shot := {"p": Vector3(0.0, 0.0, -2.2), "n": Vector3(0.0, 0.0, -1.0)}
-			_salvo(fx, batched)
-			WEAP._gauss_punch(fx, ship, shot, fx.now - 0.2, Vector3(0.0, 0.0, 1.0), Color(1.0, 0.7, 0.3), 1.0, 3)
-			fx._run_later()
-			var cards := _vent_cards(fx, batched)
-			if pass_i == 1:
-				var exit: Dictionary = shot.get("exit", {})
-				_check(cards.size() == 4 and exit.get("n", Vector3.ZERO).is_equal_approx(Vector3(0.0, 0.0, 1.0)),
-					"a gauss round leaves the far side of the hull in four puffs %s (%d)" % [how, cards.size()])
-				if cards.size() == 4 and exit.has("p"):
-					if gas.is_empty():
-						gas = _gas_rows(_tex(cards[0]["mat"], "atlas").resource_path)
-					for far in [26.0, 170.0]:
-						var gaps := _gaps(cards, gas, exit["p"], exit["n"], far)
-						for alpha: float in ALPHAS:
-							_check(gaps["trouble"] == "" and gaps[alpha][0] >= 0.0 and gaps[alpha][0] < INF,
-								"at camera %d the %d%% edge of the exit plume %s stays off the hull (nearest %.1f px out, %s)%s" % [
-									far, roundi(alpha * 100.0), how, gaps[alpha][0], gaps[alpha][1], gaps["trouble"]])
-							ways += 1
-						_check(gaps[ALPHAS[0]][0] <= HOLD * 26.0 / far, "and its gas still starts at the hole, not out in space")
-			_salvo(fx, false)
-			for i in 90:
-				fx.step(1.0 / 60.0)
-	_check(ways == 8, "both edges were measured by both ways of drawing the plume at both cameras (%d)" % ways)
+	for shot_name: String in shots:
+		for batched in [false, true]:
+			var how: String = shot_name + (", in a salvo's batch" if batched else ", on its own")
+			# A card's settings may be kept between uses, so the second round out of the pool is the one measured.
+			for pass_i in 2:
+				_salvo(fx, batched)
+				var hole: Dictionary = shots[shot_name].call()
+				var cards := _vent_cards(fx, batched)
+				if pass_i == 1:
+					var found: bool = cards.size() == 4 and hole.has("p") \
+						and (hole["n"] as Vector3).is_equal_approx(deck["n"] if hole == deck else Vector3(0.0, 0.0, 1.0))
+					_check(found, "%s: four puffs stand on the hole (%d)" % [how, cards.size()])
+					if found:
+						if gas.is_empty():
+							gas = _gas_rows(_tex(cards[0]["mat"], "atlas").resource_path)
+						for far in [26.0, 170.0]:
+							var gaps := _gaps(cards, gas, hole["p"], hole["n"], far)
+							for alpha: float in ALPHAS:
+								_check(gaps["trouble"] == "" and gaps[alpha][0] >= 0.0 and gaps[alpha][0] < INF,
+									"%s: at camera %d the %d%% edge of the gas stays off the hull (nearest %.1f px out, %s)%s" % [
+										how, far, roundi(alpha * 100.0), gaps[alpha][0], gaps[alpha][1], gaps["trouble"]])
+								ways += 1
+							_check(gaps[ALPHAS[0]][0] <= HOLD * 26.0 / far, "and its gas still starts at the hole, not out in space")
+				_salvo(fx, false)
+				for i in 90:
+					fx.step(1.0 / 60.0)
+	_check(ways == 24, "both edges were measured for every shot, both ways of drawing it and both cameras (%d)" % ways)
 	fx.release(false)
 	fx.free()
 	await process_frame

@@ -2545,11 +2545,14 @@ static func _vent(fx, p: Vector3, axis: Vector3, T: float, size: float, life: fl
 	var n := 4
 	var reach := size * 0.95
 	var stretch := 0.75   # the vent bake fills its cell, so three quarters of the old stretch throws the gas as far
+	# The puffs drift along the jet, at the speed asked for. Drifting with a slanted shot or a deck tube's round slid their
+	# roots sideways off the hole, and some cameras then saw the gas back over the hull.
+	var drift := axis * velocity.length()
 	for j in n:
 		var u := float(j) / maxf(1.0, float(n - 1))
 		var taper := 1.0 - u          # full at the barrel, nothing at the tip
 		_burst(fx, p + axis * reach * u, axis, T + u * 0.02, size * (0.06 + 0.27 * taper), "vent",
-			life * (0.45 + 0.20 * u), col, strength * (0.80 - 0.25 * u), 0.0, velocity * (1.0 + 0.5 * u),
+			life * (0.45 + 0.20 * u), col, strength * (0.80 - 0.25 * u), 0.0, drift * (1.0 + 0.5 * u),
 			opacity * (0.45 - 0.25 * u), (2.0 + u * 2.0) * stretch)
 	if with_sparks:
 		_impact_sparks(fx, p, axis, T + 0.02, size * 0.35, _spark_faction(src), 10, 18.0,
