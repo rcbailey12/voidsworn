@@ -359,6 +359,44 @@ check('V03 fires inside godot/campaign/data/campaign_tables.json',
   jsonFixture2.counts.V03_contrast >= 1,
   `count=${jsonFixture2.counts.V03_contrast}`);
 
+// --- Hunter speech may shout, system text may not (issue 4611, review round 1) ----------------------------------------
+check('stringsFromJson gives each leaf its field path',
+  JSON.stringify(stringsFromJson(js).map(l => l.path)) === JSON.stringify(['a', 'b.0', 'b.1.c']));
+function tableFixture(tables) {
+  return withFixture({ 'godot/rules/data/tables.json': JSON.stringify({ sha256: 'x', tables }) });
+}
+{
+  const taunt = 'Thought {beat} would drop me a second time?';
+  const prompt = 'Press {key} to hold the station';
+  const both = (tauntText, promptText) => tableFixture({
+    HUNTER_VOICE: { hullbreakers: { proud: { again: tauntText } } }, HELP: { hold: promptText } });
+  const shout = both(taunt + ' Bolted on more iron!', prompt + '!');
+  check('V06 counts the {key} prompt and not the {beat} taunt beside it',
+    shout.counts.V06_exclaim === 1 && /hold the station!/.test(shout.samples.V06_exclaim[0].snippet),
+    JSON.stringify([shout.counts.V06_exclaim, shout.samples.V06_exclaim]));
+  for (const [where, a, b] of [['the taunt', ' \u2014 not now!', '!'], ['the prompt', '!', ' \u2014 now!']]) {
+    const { counts } = both(taunt + a, prompt + b);
+    check(`V01 still catches a dash in ${where}`, counts.V01_em_dash === 1 && counts.V06_exclaim === 1,
+      JSON.stringify(counts));
+  }
+  // V06 is the only rule that lets speech go.
+  const { counts } = both('Your armour cracks; our squadrons feed!', prompt + '.');
+  check('V02 and V11 still read a taunt',
+    counts.V02_semicolon === 1 && counts.V11_noncanon === 2 && counts.V06_exclaim === 0, JSON.stringify(counts));
+}
+// The exemption is the Hunter's own words by their full path, not anything that looks like them.
+for (const [note, tables, expected] of [
+  ['a list of voice lines', { HUNTER_VOICE: { chorus: { cruel: { meet: ['We feed on you now!', 'Hot cores burn ahead!'] } } } }, 0],
+  ['an adapt line', { HUNTER_VOICE: { chorus: { adapt: { aim: 'We track every evasive burn!' } } } }, 0],
+  ['the fallback lines', { HUNTER_LINES: { again: 'You relied on {beat} last time!', meet: { cruel: 'Your fleet comes apart!' } } }, 0],
+  ['a lesson is a system tip', { HUNTER_VOICE: { chorus: { lessons: { flank: 'Hammer their rear arcs!' } } } }, 1],
+  ['another Hunter table', { HUNTER_WEAK: { flank: { d: 'Hammer their rear arcs!' } } }, 1],
+  ['a deeper HUNTER_VOICE key', { HELP: { HUNTER_VOICE: { chorus: { cruel: { again: 'We feed on you now!' } } } } }, 1],
+]) {
+  const n = tableFixture(tables).counts.V06_exclaim;
+  check(`V06 counts ${expected} in ${note}`, n === expected, `count=${n}`);
+}
+
 // --- test folders stay silent ----------------------------------------------------------------------------------------
 const testFolderFixture = withFixture({
   'godot/ui/test/some_check.gd': 'var fail := "A short pause \u2014 then the fleet moves."',

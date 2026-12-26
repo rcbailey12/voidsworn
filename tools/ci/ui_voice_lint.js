@@ -33,7 +33,7 @@
 //   V03 Contrast frame "X, not Y" .................. ceiling    [prose]
 //   V04 "When X, the rest Y" / "All others, once X" . ceiling    [prose]
 //   V05 Fields joined by " \u00b7 " or " | " ....... ceiling    [any]
-//   V06 Exclamation in system text ................. ceiling    [prose]
+//   V06 Exclamation in system text ................. ceiling    [prose, Hunter speech left out]
 //   V07 Hype or essay word ......................... ceiling    [any]
 //   V08 Every X, every Y, and every Z .............. ceiling    [prose]
 //   V09 Unicode minus U+2212 ....................... ceiling    [any]
@@ -73,8 +73,11 @@ const RE_ROBOT_COND = /\bWhen\s+[^,.]{3,30},\s+the\s+rest\s+\w|\bAll\s+others,\s
 // is caught (Neon R1 polish), not just three or more. Each joiner must sit between words to avoid matching code pipes.
 const RE_FIELD_DOTS = /\S\s[\u00b7|]\s\S[^\n]*/g;
 
-// V06 exclamation in system prose. Characters may shout (speech is in JSON lore blocks the bible leaves alone).
+// V06 exclamation in system prose. Characters may shout, so V06 alone skips the Hunter's own lines in tables.json: his
+// voice (HUNTER_VOICE) and the older fallback lines (HUNTER_LINES). Every other rule still reads them. The "lessons" in
+// HUNTER_VOICE are tips the game gives the player, so V06 reads those.
 const RE_EXCLAIM = /!/g;
+const RE_HUNTER_SPEECH = /^tables\.(?:HUNTER_LINES|HUNTER_VOICE\.[^.]+\.(?!lessons\.)[^.]+)\./;
 
 // V07 hype and essay words the bible bans. Case-insensitive, word-bound. Neon R1 adds "quietly", "whispers" and
 // includes multi-word "nothing happens" / "echoes of" patterns as a separate regex.
@@ -127,6 +130,7 @@ const RE_RAW_DECIMAL = /(?:^|\s)[+\-]0\.\d+(?=\s|[.,\]"'\n]|$)/g;
 // Previously only the pronoun-before-noun case was caught (Neon R1).
 const RE_SHIP_NEAR = /\b(?:ship|hull|fleet|flagship|sister)\b[^\n"']{0,60}\b(?:she|her)\b|\b(?:she|her)\b[^\n"']{0,60}\b(?:ship|hull|fleet|flagship|sister)\b/gi;
 
+// A rule's skipPath leaves out JSON fields by their path (V06 and Hunter speech, issue 4611).
 // A rule's stringTest filters out whole strings before the regex runs. Used by V01 to skip sanitizer literals
 // (`"\u2014"`, `" \u2014 "`) which contain zero alphanumerics (Neon R2 Blocker 4).
 const RULES = {
@@ -135,7 +139,7 @@ const RULES = {
   V03_contrast: { re: RE_CONTRAST, zero: false, tier: 'prose', label: 'contrast frame (X, not Y)' },
   V04_robot_cond: { re: RE_ROBOT_COND, zero: false, tier: 'prose', label: 'robot conditional (When X, the rest Y)' },
   V05_field_dots: { re: RE_FIELD_DOTS, zero: false, tier: 'any', label: 'fields joined by \u00b7 or |' },
-  V06_exclaim: { re: RE_EXCLAIM, zero: false, tier: 'prose', label: 'exclamation in system text' },
+  V06_exclaim: { re: RE_EXCLAIM, zero: false, tier: 'prose', skipPath: RE_HUNTER_SPEECH, label: 'exclamation in system text' },
   V07_hype: { re: RE_HYPE_WORD, zero: false, tier: 'any', label: 'hype or essay word' },
   V07_hype_phrase: { re: RE_HYPE_PHRASE, zero: false, tier: 'any', label: 'hype phrase (nothing happens / echoes of)' },
   V08_every_three: { re: RE_EVERY_THREE, zero: false, tier: 'prose', label: 'every X, every Y, and every Z' },
@@ -243,17 +247,16 @@ function stringsFromGd(text) {
   return out;
 }
 
-// Walk a parsed JSON value and collect every string leaf.
+// Walk a parsed JSON value and collect every string leaf with its field path, such as "tables.HUNTER_VOICE.chorus.cruel.again".
 function stringsFromJson(text) {
   const out = [];
   let parsed;
   try { parsed = JSON.parse(text); } catch { return out; }
-  function visit(v) {
-    if (typeof v === 'string') out.push({ text: v, line: 0 });
-    else if (Array.isArray(v)) for (const x of v) visit(x);
-    else if (v && typeof v === 'object') for (const k of Object.keys(v)) visit(v[k]);
+  function visit(v, at) {
+    if (typeof v === 'string') out.push({ text: v, line: 0, path: at });
+    else if (v && typeof v === 'object') for (const k of Object.keys(v)) visit(v[k], at ? at + '.' + k : k);
   }
-  visit(parsed);
+  visit(parsed, '');
   return out;
 }
 
@@ -340,13 +343,13 @@ function scanOne(root) {
   for (const { path: rel, kind } of files) {
     const text = fs.readFileSync(path.join(root, rel), 'utf8');
     const strings = kind === 'gd' ? stringsFromGd(text) : stringsFromJson(text);
-    for (const { text: raw, line } of strings) {
+    for (const { text: raw, line, path: field = '' } of strings) {
       const anyGate = !isObviousCode(raw);
       const proseGate = isProse(raw);
       const s = visibleText(raw);
       for (const [id, rule] of Object.entries(RULES)) {
         const gate = rule.tier === 'any' ? anyGate : proseGate;
-        if (!gate) continue;
+        if (!gate || rule.skipPath?.test(field)) continue;
         if (rule.stringTest && !rule.stringTest(raw)) continue;  // raw: a lone dash inside tags is drawn on screen
         rule.re.lastIndex = 0;
         let m;
