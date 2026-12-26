@@ -451,11 +451,14 @@ func _read_files(gen: int) -> bool:
 		if not await _give_frame(gen): return false
 	return true
 
-# True for a file this sector gave up on. Its read is still on a worker, and asking the loader for it holds this thread until
-# that worker returns, which may be never. So the model stays out until the next sector asks again, and ship_view.gd's reaper
-# takes the late read. For the rest of that build every file it has not read counts as late, or a stand-in could block too.
+# True when a model must stay out for now: a worker still has its file. Asking the loader for it would hold this thread until
+# that worker returns, which may be never. It does not matter who started the read, or in which sector, so every caller asks
+# this right before it asks for the file, on the finished map too. ship_view.gd's reaper takes a late read when it lands, and
+# the next build has the model. A build that gave up on one file starts no other read either: it uses what it has.
 func _late(path: String) -> bool:
-	return _late_files.has(path) or (_building and path != "" and not _late_files.is_empty() and not _file_reads.has(path))
+	if path == "" or _file_reads.has(path): return false
+	if _late_files.has(path) or (_building and not _late_files.is_empty()): return true
+	return ResourceLoader.exists(SHIP_VIEW) and load(SHIP_VIEW).is_prefetch_pending(path)
 
 func _sector_files(SV) -> Array[String]:
 	var C = _C(); var m = C.RUN["map"]; var theirs = m.get("fac", "meridian")
@@ -1885,14 +1888,23 @@ func _paint_lanes() -> void:
 
 func _prefetch_fleet_scenes(C) -> void:
 	# Issue 4485: the headless renderer has no lock, so a worker's mesh load would race the map build (as in load_screen.gd).
-	if DisplayServer.get_name() == "headless":
+	if DisplayServer.get_name() == "headless" or not is_inside_tree():
 		return
-	if C == null or not (C.RUN is Dictionary) or not (C.RUN.get("fleet") is Array):
+	var paths := _fleet_files(C)
+	if paths.is_empty():
 		return
-	if not ResourceLoader.exists(SHIP_VIEW):
-		return
-	var SV = load(SHIP_VIEW)
+	for p in load(SHIP_VIEW).prefetch_ship_scenes(paths):
+		if not (p in _prefetched_fleet_scenes):
+			_prefetched_fleet_scenes.append(p)
+
+
+func _fleet_files(C) -> Array[String]:   # a late file stays with the reaper: asking again would take its read back
 	var paths: Array[String] = []
+	if C == null or not (C.RUN is Dictionary) or not (C.RUN.get("fleet") is Array):
+		return paths
+	if not ResourceLoader.exists(SHIP_VIEW):
+		return paths
+	var SV = load(SHIP_VIEW)
 	var seen := {}
 	for s in C.RUN["fleet"]:
 		if not (s is Dictionary):
@@ -1903,15 +1915,10 @@ func _prefetch_fleet_scenes(C) -> void:
 		var fac := str(C.factionOfTpl(tpl)) if not tpl.is_empty() else str(C.RUN.get("fac", "sunward"))
 		var unit := {"fac": fac, "cls": cls, "tpl": tpl}
 		var p: String = SV.hull_path(unit)
-		if not p.is_empty() and not seen.has(p):
+		if not p.is_empty() and not seen.has(p) and not _late(p):
 			seen[p] = true
 			paths.append(p)
-	if paths.is_empty():
-		return
-	var started: Array[String] = SV.prefetch_ship_scenes(paths)
-	for p in started:
-		if not (p in _prefetched_fleet_scenes):
-			_prefetched_fleet_scenes.append(p)
+	return paths
 
 
 func _retire_fleet_prefetches() -> void:
@@ -1926,7 +1933,7 @@ func _retire_fleet_prefetches() -> void:
 func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where the fleet is and settles back over the chart
 	var C = _C()
 	if C == null or C.RUN == null: return
-	_prefetch_fleet_scenes(C)
+	_prefetch_fleet_scenes.call_deferred(C)   # after the refresh that follows: a hull asked for before it would look late
 	_arrive_t = 0.0
 	_uz_t = 1.0; _pan_t = Vector3.ZERO
 	if _reduce_motion():

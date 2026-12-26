@@ -12,6 +12,8 @@ extends SceneTree
 # C  a run that ends half way drops the half-built sector and its cover, and the same run then loads again;
 # S  a model file whose worker read never lands holds up neither the cover nor the map: the build gives up on it, asks the
 #    loader for it no more and uses a stand-in, and the next build has the real model. A slow disk that still delivers waits;
+# T  the same read still held in the next sector, and through a sale there that needs its ship: the live map does not wait for
+#    it either. A file the arrival itself has just asked for is not mistaken for a late one;
 # F  freeing the map, or taking it out of the tree, at any depth of the build leaves no orphan and no error.
 #   godot --headless --path godot --script res://ui/campaign/test/map3d_slice_burn6_check.gd
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -22,7 +24,7 @@ const Loading = preload("res://main/load_screen.gd")
 const SV = preload("res://render/ship_view.gd")
 const HT = preload("res://render/hull_table.gd")
 const REGIONS := ["boneyard", "nebula", "world", "frontier", "deep"]
-const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "S", "F"]
+const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "S", "T", "F"]
 
 
 class Errors extends Logger:   # every engine or script error, not only SCRIPT ERROR (check_guard.gd stops on those)
@@ -39,6 +41,11 @@ class Errors extends Logger:   # every engine or script error, not only SCRIPT E
 
 	func _log_message(_message: String, _error: bool) -> void:
 		pass
+
+
+class Windowed extends Map3D:   # asks for the fleet's files as a map in a window does; a headless one never does (issue 4485)
+	func _prefetch_fleet_scenes(C) -> void:
+		_prefetched_fleet_scenes.append_array(SV.prefetch_ship_scenes(_fleet_files(C)))
 
 
 class HeldReads extends ResourceFormatLoader:   # the chosen files stay on their worker until the check opens them
@@ -151,8 +158,8 @@ func _new_run(seed_value: int, sector := 1, region := "") -> void:
 	c.mapScreen()
 
 
-func _map(slice_us := -1, shown := false) -> Control:
-	var map := Map3D.new()
+func _map(slice_us := -1, shown := false, script: GDScript = Map3D) -> Control:
+	var map: Control = script.new()
 	map.ui = ui
 	map.reduce_motion = true   # the clock stands still, so two finished maps can be compared
 	map.visible = shown
@@ -656,10 +663,11 @@ func _stalled() -> void:
 	SV._manifest = {"ships": ships}
 	Map3D.Props.Podium.clear_static()
 	ResourceLoader.add_resource_format_loader(reads, true)
+	SV._prefetch_cap_override = 2   # on any machine: two of the five reads below are under way and three wait in the queue
 	var errs := errors.lines.size()
 	var base := _loose()
 
-	var map := _map(0, true)
+	var map := _map(0, true, Windowed)
 	reads.release([patrol, escort])
 	_ask(map, [patrol, escort])
 	_check(await _reads_over([patrol, escort]), "S two hull files land")
@@ -701,6 +709,15 @@ func _stalled() -> void:
 	var want := _confirm()
 	await _frames(5)
 	_check(c.RUN.get("pos") == want and stuck.call(), "S a Jump flies to %s, the read still held" % want)
+	SV._prefetch_cap_override = held.size()   # now all five are under way, and nobody wants them
+	SV.prefetch_ship_scenes(held)
+	SV.retire_prefetched_scenes(held)
+	_check(held.all(func(p): return SV.has_retired_load(p) and ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS), "S five reads are left over")
+	reads.release([spare])
+	map._build(map._sig)   # in one go it gives up on nothing itself: only those reads tell it to leave the files alone
+	_check(map._late_files.is_empty() and stuck.call() and reads.on_main.is_empty() and prism.call() and map._jump_gate == null and _drawn(map, wreck) == 0
+		and _stop_of(map, "event").find_child("EventBeacon", true, false) == null and _stop_of(map, "shipyard").find_child("MapShipyard", true, false) == null,
+		"S a direct _build call waits for none of the five either: %s" % str(reads.on_main))
 
 	reads.release(reads.scenes.keys())
 	_check(await _reads_over(held) and held.all(func(p): return ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE),
@@ -735,12 +752,134 @@ func _stalled() -> void:
 	_check(Time.get_ticks_msec() - t0 >= 8000 and map._late_files.is_empty() and _drawn(map, flagship) >= 2 and map._jump_gate != null and reads.on_main.is_empty(),
 		"S a slow disk that still delivers gets %d ms and leaves nothing out" % (Time.get_ticks_msec() - t0))
 	await _drop(map)
+	done.append("S")
+	await _outlived(reads, file)
 
 	ResourceLoader.remove_resource_format_loader(reads)
+	SV._prefetch_cap_override = -1
 	SV._manifest = manifest
 	Map3D.Props.Podium.clear_static()
-	_check(errors.lines.size() == errs and _loose() == base, "S no error and no orphan (%d) %s" % [_loose() - base, str(errors.lines.slice(errs, errs + 2))])
-	done.append("S")
+	_check(errors.lines.size() == errs and _loose() == base, "S, T no error and no orphan (%d) %s" % [_loose() - base, str(errors.lines.slice(errs, errs + 2))])
+
+
+# ---------------------------------------------------------------- T: a read that outlives its sector
+func _guest_fights(map_or_null: Control = null) -> Dictionary:   # the fights here against a faction that does not hold the sector: id -> danger level
+	var intel = map_or_null.intel if map_or_null != null else Map3D.Intel.new(c)
+	var out := {}
+	for col in c.RUN["map"]["cols"]:
+		for n in col:
+			if n["type"] == "battle" and c.nodeFaction(n) != c.RUN["map"]["fac"]:
+				out[n["id"]] = int(intel.danger(n)["level"])
+	return out
+
+
+func _sell_best_escort() -> void:   # at the sector's first stop, through the shipyard's own orders
+	c.act("enterNode", "0-0")
+	var escorts: Array = c.RUN["fleet"].filter(func(x): return x["uid"] != c.RUN["flagUid"])
+	escorts.sort_custom(func(a, b): return c.sellValue(a) > c.sellValue(b))
+	c.act("sellShip", escorts[0]["uid"])
+	c.act("sellConfirm", escorts[0]["uid"])
+	c.act("leaveYard")
+
+
+func _outlived(reads: HeldReads, file: Callable) -> void:
+	# a sector where one guest fight will need its faction's cruiser once a ship is sold, and nothing needs it before
+	var later: Dictionary
+	var fight := ""
+	for seed_value in range(1, 99):
+		_new_run(seed_value)
+		c.RUN["sector"] = 2
+		c.RUN["map"] = c.genSector(2)
+		c.RUN["map"]["region"] = "world"
+		for i in 3:
+			c.RUN["fleet"].append(c.RUN["fleet"].back().duplicate(true))
+			c.RUN["fleet"].back()["uid"] = "extra%d" % i
+		for ship in c.RUN["fleet"]:
+			ship["mk"] = 2
+			ship["hp"] = c.derive(ship)["maxHp"]
+		c.mapScreen()
+		later = c.RUN
+		var before := _guest_fights()
+		if before.is_empty() or before.values().max() > 2:
+			continue
+		c.RUN = later.duplicate(true)   # try the sale on a copy
+		_sell_best_escort()
+		var after := _guest_fights()
+		c.RUN = later
+		var risen := after.keys().filter(func(id): return after[id] > 2)
+		if not risen.is_empty():
+			fight = risen[0]
+			break
+	var foe := ""
+	for col in later["map"]["cols"]:
+		for n in col:
+			if n["id"] == fight:
+				foe = c.nodeFaction(n)
+	var cruiser: String = file.call(foe, "Cruiser")
+	reads.release(reads.scenes.keys())
+	reads.open.erase(cruiser)
+	reads.on_main.clear()
+	var stuck := func() -> bool: return ResourceLoader.load_threaded_get_status(cruiser) == ResourceLoader.THREAD_LOAD_IN_PROGRESS and SV.has_retired_load(cruiser)
+
+	for seed_value in range(1, 99):   # first a sector that faction holds: it needs the cruiser and gives up on it
+		_new_run(seed_value, 2, "world")
+		if c.RUN["map"]["fac"] == foe:
+			break
+	var map := _map(0, true, Windowed)
+	_ask(map, [cruiser])
+	map.sync()
+	await _settle(map)
+	_check(map._late_files.keys() == [cruiser] and stuck.call(), "T a sector gives up on %s, its read still held" % cruiser.get_file())
+	c.RUN = later
+	c.mapScreen()
+	map.sync()
+	await _settle(map)
+	await _frames(2)
+	_check(map._nodes[fight]["fac"] == foe and map._late_files.is_empty() and not map._sector_files(SV).has(cruiser) and stuck.call(),
+		"T the next sector does not need it yet and has no record of it")
+	var stop: Node3D = map._nodes[fight]["obj"]
+	var level: int = _guest_fights(map)[fight]
+	_sell_best_escort()
+	var t0 := Time.get_ticks_msec()
+	map.sync()
+	var took := Time.get_ticks_msec() - t0
+	_check(_guest_fights(map)[fight] > 2 and level <= 2 and map._nodes[fight]["obj"] != stop and _drawn(map, cruiser) == 0 and stuck.call() and reads.on_main.is_empty(),
+		"T a sale raises fight %s from danger %d to %d. The live map makes it again in %d ms without its cruiser, the read still held" % [fight, level, _guest_fights(map)[fight], took])
+	await _frames(3)
+	var spots := await _hits(map)
+	_check(map.map_live() and spots.size() >= _stops() and stuck.call(), "T the live map goes on, its stops under the pointer")
+
+	reads.release([cruiser])
+	_check(await _reads_over([cruiser]), "T the read lands and the reaper takes it")
+	var detail: String = ui.map_quality
+	ui.map_quality = "low" if detail != "low" else "high"
+	map.sync()
+	await _settle(map)
+	await _frames(2)
+	var got := shot(map)
+	var whole := await _whole_shot(true)
+	ui.map3d = map
+	_check(_drawn(map, cruiser) > 0 and got == whole, "T the next build has the cruiser %s" % first_change(whole, got))
+	ui.map_quality = detail
+	await _drop(map)
+
+	# arriving asks for the fleet's files. One that is on its way because of that is not late: a marker made again then has its ship
+	_new_run(5)
+	var destroyer: String = file.call("sunward", "Destroyer")
+	reads.on_main.clear()
+	var joins: Array = c.RUN["fleet"].filter(func(x): return c.HULLS[x["tpl"]]["cls"] == "Destroyer")
+	c.RUN["fleet"] = c.RUN["fleet"].filter(func(x): return not joins.has(x))
+	map = _map(0, true, Windowed)
+	map.sync()
+	await _settle(map)
+	c.RUN["fleet"].append_array(joins)
+	c.RUN["pos"] = map._avail()[0]
+	map.sync()
+	_check(joins.size() == 1 and _drawn(map, destroyer) == 1 and reads.on_main == [destroyer], "T a ship that joins on arrival is on the marker at once")
+	await _frames(2)
+	_check(not SV.is_prefetch_pending(destroyer) and map._fleet_files(c).has(destroyer), "T it is not read twice")
+	await _drop(map)
+	done.append("T")
 
 
 # ---------------------------------------------------------------- F: freed half way
