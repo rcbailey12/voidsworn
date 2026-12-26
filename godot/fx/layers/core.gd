@@ -57,6 +57,9 @@ uniform sampler2D thickness : filter_linear, repeat_disable;
 uniform sampler2D normal_map : hint_normal, filter_linear, repeat_disable;
 uniform bool use_normal_map = false;
 uniform bool baked_palette = false;
+uniform bool self_lit = false;           // the picture is its own light: no sun, ambient, combat light or relief on it
+uniform vec3 arc_corona = vec3(1.0);     // grade for the blue corona, chosen against the game's AgX curve
+uniform vec3 arc_core = vec3(1.0);       // grade for the white filament, over 1 so it glows
 uniform float organic_mode = 0.0;
 uniform float flow_range_uv = 0.125;
 uniform bool oriented_axis = false;
@@ -235,6 +238,15 @@ void fragment() {
 			float calm_k = mix(1.0, 0.54, calm);
 			float gain = mix(0.92, 1.34, smoothstep(0.14, 0.82, luma)) * clamp(power, 0.45, 1.45) * calm_k * fx_gain;
 			vec3 raw = gas.rgb * n_lit * smoke_rgb * gain;
+			// Issue 4725: lightning lights itself, on soft cards too (every follow-on seam blast is one). Reduce Flashing keeps
+			// the scene-lit colour above, to the pixel.
+			if (self_lit && fx_calm < 0.5) {
+				// The mask is the baked art's own red channel: corona under 0.16, filament over 0.58 (linear).
+				float hot = smoothstep(0.16, 0.58, gas.r);
+				vec3 grade = mix(arc_corona, arc_core * mix(0.72, 1.0, H), hot);
+				grade = mix(grade, min(grade, vec3(1.34)), calm);   // a soft card keeps its colour, under the top of gain above
+				raw = gas.rgb * grade * clamp(power, 0.45, 1.45) * calm_k * fx_gain;
+			}
 			if (calm > 0.01) {
 				float knee = mix(1.35, 0.82, calm);
 				float peak = max(raw.r, max(raw.g, raw.b));
@@ -700,6 +712,8 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 		anchor: Node3D = null, station := false, cooling := 1.0, floor_px := 0.0) -> void:
 	var faction: String = src.faction if src != null else fallback_faction
 	var is_death := death_scale > 0.0
+	if is_death:
+		DEATH_VFX.hold_lens(fx, at, duration)
 	# Issue 3303 run 2: station falls always burn in warm industrial FLAME mode regardless of holder faction.
 	var mode := FLAME if station else _mode(faction, is_death)
 	var atlas_kind := _atlas_kind(faction, mode, is_death, death_tier, station)

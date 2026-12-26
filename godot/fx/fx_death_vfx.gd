@@ -111,6 +111,9 @@ const ASSETS := {
 		"peak_frame": 10,
 		"hero_frame": 4,
 		"flow_range_uv": 0.0,
+		"self_lit": true,
+		"arc_corona": Vector3(0.30, 0.55, 1.60),
+		"arc_core": Vector3(1.80, 3.40, 4.50),
 	},
 }
 
@@ -186,6 +189,12 @@ static func bind_asset(fx, m: ShaderMaterial, asset: String) -> bool:
 	else:
 		m.set_shader_parameter("use_normal_map", false)
 	m.set_shader_parameter("baked_palette", true)
+	# Issue 4725: set for every asset, so a reused card never keeps the last one's light. Never self-lit on Low: this line is
+	# all that keeps the old picture there. Safe mode (Compatibility) always runs at Low.
+	var low: bool = fx != null and "quality" in fx and String(fx.quality) == "low"
+	m.set_shader_parameter("self_lit", bool(row.get("self_lit", false)) and not low)
+	m.set_shader_parameter("arc_corona", row.get("arc_corona", Vector3.ONE))
+	m.set_shader_parameter("arc_core", row.get("arc_core", Vector3.ONE))
 	m.set_shader_parameter("organic_mode", 1.0 if bool(row.get("organic", false)) else 0.0)
 	m.set_shader_parameter("flow_range_uv", float(row.get("flow_range_uv", FLOW_RANGE_UV)))
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0))
