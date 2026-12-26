@@ -589,7 +589,8 @@ HEAD_MOVED = re.compile(r'\b(?:head|tip|(?:commit|sha)\W{1,9}[0-9a-f]{7,40})\b.{
 CHAIR = re.compile(r'[^\w>]*(?:Board Chair|(?:Board )?Chair Gate)(?: ?\([^)]*\))? ?:(.*)', re.I)
 CHAIR_OPENS = re.compile(r'\ufeff?(?:#{1,6} )?[*_]*(?:<b>)?(?:Board|Chair)\b', re.I)
 RULED = re.compile(r'\b(?:clear(?:s|ed)|clear(?= ?(?:$|[.,;!(]))|overrid(?:e|es|den)|rul(?:ing|ed)|lift(?:s|ed)|approve[sd]?|(?:proceed|continue)s? (?:to|with) (?:R ?\d+|round))\b', re.I)
-NOT_RULED = re.compile(r"\?|\b(?:stop|wait|paus|await|request|draft|requir)\w*|\b(?:pending|until|unless|if|once|later|soon|tomorrow|to follow|still|yet|needs?|needed|missing|lacks?|lacking)\b"
+NOT_RULED = re.compile(r"\?|\b(?:stop|wait|paus|await|request|draft|requir)\w*|\b(?:pending|until|unless|if|once|later|soon|tomorrow|to follow|still|yet|needs?|needed|missing|lacks?|lacking|"
+                       r"conditional(?:ly)?|provisional(?:ly)?|tentative(?:ly)?|provided|assuming|subject to|for now|in principle|tb[cd]|only (?:when|after|with))\b"
                        r"|\b(?:no|not|never|without|cannot|cant|dont|wont|\w+n['\u2019]t)\W+(?:\w+\W+){0,2}(?:clear|overrid|rul(?:ing|ed)|lift|approv|proceed|continu|invariant|fuzz|split)"
                        r'|\b(?:will|would|might|to be|before)\W+(?:\w+\W+){0,3}(?:clear|rul(?:ing|ed)|lift|approv|proceed|continu)', re.I)
 OVERRIDE = re.compile(r'(?:<!-- )?chair_override=true\b')
@@ -602,8 +603,11 @@ DESCRIBED = re.compile(r'[^\w>]*(?:Board Chair|(?:Board )?Chair Gate)( ?\([^)]*\
 DENIED = (r"\?|\b(?:no|not|never|without|cannot|cant|dont|wont|\w+n['\u2019]t)\W+(?:\w+\W+){0,2}(?:clear|overrid|rul(?:ing|ed)|lift|approv|proceed|continu|invariant|fuzz|split)"
           r'|\b(?:will|would|might|to be|before)\W+(?:\w+\W+){0,3}(?:clear|rul(?:ing|ed)|lift|approv|proceed|continu)')
 ASKS_FOR = re.compile(DENIED + r'|\b(?:wait\w*|await\w*|pending|until|unless|once|after|before|if|when|needs?|needed|requir\w*|request\w*|stop\w*|paus\w*|draft\w*|missing|lacks?|lacking|still|yet)\b'
-                      r'[^.;]{0,60}\b(?:Ryan|Board|Chair|CI|green|checks?|review\w*|merg\w*|approv\w*|sign-?off|Artoo|Neon|Opus|Astra|Codex|Claude|Gemini|fuzz\w*|ruling|clear\w*|PR)\b|\bconditional(?:ly)? (?:on|upon)\b|\bsubject to\b', re.I)
-LEFT_OPEN = re.compile(r'\b(?:pending|not yet|wait(?:ing)?|paused|conditional(?:ly)?|provisional(?:ly)?|tentative(?:ly)?|for now|until|unless|tb[cd])\W*$', re.I)
+                      r'[^.;]{0,60}\b(?:Ryan|Board|Chair|CI|green|checks?|tests?|suites?|lints?|builds?|results?|review\w*|merg\w*|approv\w*|sign-?off|Artoo|Neon|Opus|Astra|Codex|Claude|Gemini|fuzz\w*|ruling|clear\w*|PR)\b|\bconditional(?:ly)? (?:on|upon)\b|\bsubject to\b', re.I)
+FOUND = re.compile(r'\bstop[ -]clauses?\b|\b[a-z]+-wait\b', re.I | re.A)
+LEFT_OPEN = re.compile(r'\b(?:to follow|later|soon|tomorrow|tb[cd])\b|\b(?:pending|missing|needed|wait(?:ing)?|until|unless|if|once|yet|still)\W*$', re.I)
+# Line 1 over a vs-chair clear: the ruling and nothing else, at most with its round (RULEBOOK 2.10).
+CLEARED = re.compile(r'(?:#{1,6} )?[*_]{0,3}(?:Board Chair|(?:Board )?Chair Gate)[*_]{0,3}:[*_]{0,3} ?[*_]{0,3}cleared(?: for R[0-9]{1,2}| \(R[0-9]{1,2}\))?[*_]{0,3}\.?[*_]{0,3}[ \t]*', re.I | re.A)
 # The words that stop a PR on a first line, as review_verdict.js has them under this name.
 HOLD = re.compile('|'.join(r'\b%s\b' % word for word in (
     r'FIX(?:ES)?[ -]?FIRST', r'HOLD(?:S|ING)?', 'HELD', r'BLOCK(?:S|ED|ING)?', r'(?<!\bno )(?<!\bzero )(?<!\b0 )(?<!\bwithout )BLOCKERS?(?! ?: ?(?:none|0))', r'REQUEST(?:S|ED|ING)? CHANGES', 'CHANGES REQUESTED', 'WITH CHANGES',
@@ -663,21 +667,24 @@ def calm(line, fixes=' '):
     return re.sub(r'\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b', ' invariant ', re.sub('(?i)' + FIXES, fixes, line))
 
 
+def unnamed(line):
+    """The line without names from the code, such as R._end_hold. "_pending_" and "__HOLD__" are words in italics and bold."""
+    return re.sub(r'(?a)[\w./]+', lambda m: 'x' if re.search(r'(?i)[a-z0-9.]_+[a-z0-9]', m[0]) and not re.search(r'^_.*_[./]*$', m[0]) else m[0], line)
+
+
 def described(raw):
-    """True for "Chair Gate: cleared (R5 what it was about). Invariant: ... Fuzzer: ...". "stop clauses", "FX atlas request" and "unless it
-    is cached" describe the code there. A condition on people, checks or the merge still counts, and so does any word after that sentence."""
-    found = len(raw) <= 5000 and DESCRIBED.fullmatch(plain_marks(re.sub(r'(?a:[\w./]*_[\w./]*\w)', 'x', raw)).rstrip())
+    """True for a ruling with no tag: "Chair Gate: cleared (R5 what it was about). Invariant: ... Fuzzer: ...". "FX atlas request" and "unless
+    it is cached" describe the code in that one sentence. A condition on people, tests or the merge still counts there. In the brackets only the
+    two finds in FOUND are let through."""
+    found = len(raw) <= 5000 and DESCRIBED.fullmatch(plain_marks(unnamed(raw)).rstrip())
     if not found:
         return False
     invariant, *more = re.split(r'(?<=[.!?]) (?=[A-Z])', found[3] or '')
-    named = found[1] or '', found[2] or ''
-    return not any(HOLD.search(calm(part)) or ASKS_FOR.search(calm(part)) for part in (*named, invariant)) and not any(map(LEFT_OPEN.search, named)) \
+    named, keep = (found[1] or '', found[2] or ''), lambda fix: fix[0]
+    plainly = named[0], FOUND.sub(' ', named[1]), invariant if len(invariant.split(' ')) < 7 else ''   # "Invariant: STOP." is no sentence about the code
+    return not any(HOLD.search(calm(part, keep)) or ASKS_FOR.search(part) for part in (*named, invariant)) and not LEFT_OPEN.search(invariant) \
+        and not any(map(NOT_RULED.search, plainly)) \
         and all(part.startswith('Fuzzer: ') and not HOLD.search(part) and not NOT_RULED.search(part) for part in more)
-
-
-def clearly(raw):
-    """True for line 1 of a vs-chair clear: the plain ruling, with no FIX FIRST on it that could be a new one."""
-    return bool(CHAIR_OPENS.match(raw)) and not STRUCK.search(raw) and described(raw) and not re.search('(?i)' + FIXES, plain_marks(raw))
 
 
 def chair_rules(lines, first):
@@ -688,9 +695,11 @@ def chair_rules(lines, first):
     top = plain_marks(raw)
     chair = CHAIR.match(top)
     said = chair[1] if chair else ''
+    if re.search(r'(?i)(?:^|:)\W*FIX[ -]?FIRST', said):
+        return False
     if not first and CHAIR_OPENS.match(raw) and described(raw):
         return True
-    if HOLD.search(calm(top)) or NOT_RULED.search(calm(top)) or re.search(r'(?i)(?:^|:)\W*FIX[ -]?FIRST', said):
+    if HOLD.search(calm(top)) or NOT_RULED.search(calm(top)):
         return False
     over = next((i for i, line in enumerate(lines) if OVERRIDE.match(line)), -1)
     return over >= 0 and not any(map(A_FENCE.fullmatch, lines[:over])) or not first and bool(CHAIR_OPENS.match(raw) and RULED.search(said))
@@ -728,7 +737,7 @@ PASSED = re.compile(r' ?CODE PASS(?: for PR#\d+)?(?: %s)?(?:\(%s\))?(?:\.(?:Refs
 BOARD_PASS = re.compile(r'(?a)Board \(review\): CODE PASS at [a-f0-9]{40}\s*')
 GIVES = re.compile(r'[^\w>]*(%s)\b.*\bCODE PASS\b' % '|'.join(VOICES[:-3]), re.I | re.A)
 FIRST_PIN = re.compile(r'(?:^ ?CODE PASS(?: for PR#\d+)? |[(,])(?:(?:at|on) )?(?:(?:head|commit) )?([a-f0-9]{40})(?=[,).(]|$)', re.I | re.A)
-HEAD_LINE = re.compile(r'[*_]*(?:head|reviewed commit)[*_]*:[*_]* ?[*_`]*([a-f0-9]{40})(?![a-z0-9])', re.I)
+HEAD_LINE = re.compile(r'[*_]{0,3}(?:head|reviewed commit)[*_]{0,3}:[*_]{0,3} ?[*_`]{0,4}([a-f0-9]{40})(?![a-z0-9])', re.I)
 A_FENCE = re.compile(r'(?:[\s>*+-]|\d+[.)]\s)*(?:`{3,}[^`]*|~{3,}.*)')
 struck = lambda line: re.search(r'(?i)~~|<(?:del|s|strike)\b[^>]*>', line)
 
@@ -842,7 +851,7 @@ def opened(body):
     if stops:
         said, alone = stops, not (head and head[2]) or bool(fix and same and (head[3] or tag[3]) == tag[3])
     else:
-        alone = not first and (clearly(lines[0]) if seen else bool(tag and agrees(tag, lines, head)))
+        alone = not first and (bool(CLEARED.fullmatch(lines[0])) if seen else bool(tag and agrees(tag, lines, head)))
         said = [] if not alone else seen or [((who, 'code' if tag[2] == 'CODE_PASS' else 'visual', 'pass', {tag[3]}), int(tag[1]), tag[3])]
     return lines, tag, first, said, alone, chaired
 
@@ -1091,6 +1100,21 @@ def on_time(note):
     return note.get('created_at') or note.get('submitted_at') or ''
 
 
+FAILED_AT = re.compile(r'\bFIX(?:ES)?[ -]?FIRST\W{0,3}(?:(?:at|on|for) \W?)?(?:(?:head|commit) \W?)?([a-f0-9]{40})\b', re.I | re.A)
+
+
+def commit_of(lines, failed, given):
+    """The commit that a comment gives its verdict on, as commitOf in review_verdict.js: the one on its plain FIX FIRST line, whatever tag stands
+    below, then the one of a tag that counts, then a "Head:" line, then the text where it names just one. Nothing hidden names one."""
+    shown = [re.sub(r'<!--[^\n]*?(?:-->|$)', ' ', line) for line in lines]
+    def one(text):
+        named = {sha for sha in judged(plain_marks(text)) if len(sha) == 40}
+        return named.pop() if len(named) == 1 else None
+    line = '' if failed is None else shown[failed]
+    at, heads = FAILED_AT.search(plain_marks(line)), (HEAD_LINE.match(text) for text in shown)
+    return at and at[1].lower() or one(line) or given or next((head[1].lower() for head in heads if head), None) or one('\n'.join(shown))
+
+
 def chair_gate(sha, comments, reviews):
     """(the last round that failed, whether the Chair gate stops this head, whether a vs-chair hold does), as round4ChairGate in
     review_verdict.js, with the reasons there. A pass lifts none of it: only a ruling of the Chair that is newer than the last failed round
@@ -1102,15 +1126,15 @@ def chair_gate(sha, comments, reviews):
         lines, tag, first, tags, alone, chaired = opened(body)
         at, top = lambda stops: max(on_time(note), note.get('updated_at') or '') if stops else on_time(note), plain_marks(lines[first])
         chair = not alone and CHAIR.match(top)
-        find = lambda verdict: None if chair else next((found[0] for found in map(verdict.match, map(plain_marks, lines[:first + 1])) if found), None)
+        find = lambda verdict: next(((found[0], i) for i, found in enumerate(map(verdict.match, map(plain_marks, lines[:first + 1]))) if found and not chair), None)
         failed = find(FAILED)
         fails = bool(failed or tag and tag[2] == 'FIX_FIRST')
         for (seat, _, word, _), turn, commit in tags:
             if seat == 'Chair':
                 said.append((at(word == 'hold'), word == 'hold', True, turn, commit))
-        numbered = max([0, int(tag[1]) if tag else 0, *(int(re.search(r'\d+', found)[0]) for found in re.findall(r'(?ai)\b' + ROUND, failed or find(GAVE_PASS) or ''))])
-        named, its = re.search(r'(?ai)\b[a-f0-9]{40}\b', body), 0
-        head = tag[3] if tag else named and named[0].lower()
+        numbered = max([0, int(tag[1]) if tag else 0, *(int(re.search(r'\d+', found)[0]) for found in re.findall(r'(?ai)\b' + ROUND, (failed or find(GAVE_PASS) or [''])[0]))])
+        counts, its = tag and (tag[2] == 'FIX_FIRST' or any(seat != 'Chair' and word == 'pass' for (seat, _, word, _), *_ in tags)), 0
+        head = commit_of(lines, failed and failed[1], tag[3] if counts else None)
         if fails or numbered:
             its = numbered or seen.get(head) or now + 1
             if head:

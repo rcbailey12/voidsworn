@@ -177,6 +177,10 @@ try {
     assert.doesNotMatch(again.text, /SPLIT-FIRST/);
     assert.deepEqual(run({ comments: [...later, post('Chair Gate: cleared\n\n' + chairTag('clear', 1), '06')] }).failed, ['review rounds'], 'a clear of round 1 on a hold of round 3');
     assert.ok(run({ comments: [...later, post('Chair Gate: cleared\n\n' + /<!-- vs-chair .*-->$/m.exec(again.text)[0], '06')] }).ok);
+    // Astra on 4757: a pass tag of round 2 was left under round 3, and the tag to post named its commit. It names the one that failed.
+    const leftover = [...rounds, post(`Astra blind review R3: FIX FIRST at ${'3'.repeat(40)}\n\n<!-- vs-verdict reviewer=astra round=2 verdict=CODE_PASS at=${'7'.repeat(40)} -->`, '03')], over = run({ comments: leftover });
+    assert.match(over.text, /SPLIT-FIRST CHAIR GATE .* round=3 at=3{40} -->$/m);
+    for (const [at, ok] of [['3'.repeat(40), true], ['7'.repeat(40), false], [head, true]]) assert.equal(run({ comments: [...leftover, post('Chair Gate: cleared\n\n' + chairTag('clear', 3, at), '04')] }).ok, ok, 'a clear at ' + at.slice(0, 4));
     // Both stops at once: the split comes first, and one tag lifts both.
     const both = [...rounds, fix(3), post(chairTag('hold', 4, '7'.repeat(40)), '04')], two = run({ comments: both });
     assert.match(two.text, new RegExp('SPLIT-FIRST CHAIR GATE .*The Chair also holds it with a vs-chair tag\\. To clear it, .* round=4 at=' + head + ' -->$', 'm'));

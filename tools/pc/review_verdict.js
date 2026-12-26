@@ -185,7 +185,7 @@ function textOf(rows, look, sha) {
 // Null when the first line is no exact pass, or the top lines name another commit that is not the start of this one.
 // A tag must agree with a plain pass, and it names the commit when the plain lines name none. A tag with no plain pass on the first
 // line passes nothing: the reviewer has to say it where people read it (issue 4609).
-const HEAD_LINE = /^[*_]*(?:head|reviewed commit)[*_]*:[*_]* ?[*_`]*([a-f0-9]{40})(?![a-z0-9])/i;
+const HEAD_LINE = /^[*_]{0,3}(?:head|reviewed commit)[*_]{0,3}:[*_]{0,3} ?[*_`]{0,4}([a-f0-9]{40})(?![a-z0-9])/i;
 const FIRST_PIN = /(?:^ ?CODE PASS(?: for PR#\d+)? |[(,])(?:(?:at|on) )?(?:(?:head|commit) )?([a-f0-9]{40})(?=[,).(]|$)/i;
 function pinnedSha(all) {
   const { rest: body, tag } = splitTag(all);
@@ -347,7 +347,7 @@ function headline(raw = '') {
 function tagged(all, lines, tag, first) {
   const seen = signals(all), head = headline(lines[0]), fix = tag?.verdict === 'FIX FIRST' ? [tag] : [], stops = [...seen.filter(({ all }) => all), ...fix], chaired = all.some(line => /^ {0,3}<!-- vs-chair\b/.test(line));
   if (stops.length) return { said: stops, chaired, alone: !head?.fails || fix.some(({ signer, sha }) => signer === head.signer && (head.sha ?? sha) === sha) };
-  const pass = seen.find(({ verdict }) => verdict === 'CLEAR') ?? tag, valid = Boolean(pass) && !first && (pass === tag ? agrees(tag, lines, head) : clearly(lines[0]));
+  const pass = seen.find(({ verdict }) => verdict === 'CLEAR') ?? tag, valid = Boolean(pass) && !first && (pass === tag ? agrees(tag, lines, head) : CLEARED.test(lines[0]));
   return { said: valid ? [pass] : [], chaired, alone: valid };
 }
 // The commits that a plain verdict gives its word on. A base, the start of a delta and the main that was merged are none.
@@ -730,20 +730,28 @@ const OVERRIDE = /^(?:<!-- )?chair_override=true\b/;
 const RULED = /\b(?:clear(?:s|ed)|clear(?= ?(?:$|[.,;!(]))|overrid(?:e|es|den)|rul(?:ing|ed)|lift(?:s|ed)|approve[sd]?|(?:proceed|continue)s? (?:to|with) (?:R ?\d+|round))\b/i;
 const DENIED = ['\\?', "\\b(?:no|not|never|without|cannot|cant|dont|wont|\\w+n['\\u2019]t)\\W+(?:\\w+\\W+){0,2}(?:clear|overrid|rul(?:ing|ed)|lift|approv|proceed|continu|invariant|fuzz|split)",
   '\\b(?:will|would|might|to be|before)\\W+(?:\\w+\\W+){0,3}(?:clear|rul(?:ing|ed)|lift|approv|proceed|continu)'].join('|');
-const NOT_RULED = new RegExp(DENIED + '|\\b(?:stop|wait|paus|await|request|draft|requir)\\w*|\\b(?:pending|until|unless|if|once|later|soon|tomorrow|to follow|still|yet|needs?|needed|missing|lacks?|lacking)\\b', 'i');
-// Issue 4736: the form the Chair really posts is "Chair Gate: cleared (R5 what it was about). Invariant: ... Fuzzer: ...". What stands in
-// the brackets and in that one sentence describes the code, so "stop clauses", "FX atlas request" and "unless it is cached" ask for nothing
-// there. A condition on people, checks or the merge still does, and so does every word anywhere else on the line.
+const NOT_RULED = new RegExp(DENIED + '|\\b(?:stop|wait|paus|await|request|draft|requir)\\w*|\\b(?:pending|until|unless|if|once|later|soon|tomorrow|to follow|still|yet|needs?|needed|missing|lacks?|lacking|' +
+  'conditional(?:ly)?|provisional(?:ly)?|tentative(?:ly)?|provided|assuming|subject to|for now|in principle|tb[cd]|only (?:when|after|with))\\b', 'i');
+// Issue 4736: line 1 over a vs-chair clear (RULEBOOK 2.10): the ruling and nothing else, at most with its round. There is no room on it for a
+// condition, whatever its words are. The reason goes below it.
+const CLEARED = /^(?:#{1,6} )?[*_]{0,3}(?:Board Chair|(?:Board )?Chair Gate)[*_]{0,3}:[*_]{0,3} ?[*_]{0,3}cleared(?: for R[0-9]{1,2}| \(R[0-9]{1,2}\))?[*_]{0,3}\.?[*_]{0,3}[ \t]*$/i;
+// Without a tag the Chair wrote "Chair Gate: cleared (R5 what it was about). Invariant: ... Fuzzer: ...". That one sentence describes the code,
+// so "FX atlas request" and "unless it is cached" ask for nothing there. A condition on people, tests or the merge still does. In the brackets
+// only the two finds in FOUND are let through, and every other word counts as anywhere else on the line.
 const DESCRIBED = /^[^\w>]*(?:Board Chair|(?:Board )?Chair Gate)( ?\([^)]*\))? ?: ?cleared(?: for R ?\d{1,2})? ?(\(R ?\d{1,2}\b(?:[^()]|\([^()]*\))*\))?\.?(?: (Invariant: .*))?$/i;
-const ASKS_FOR = new RegExp(DENIED + '|\\b(?:wait\\w*|await\\w*|pending|until|unless|once|after|before|if|when|needs?|needed|requir\\w*|request\\w*|stop\\w*|paus\\w*|draft\\w*|missing|lacks?|lacking|still|yet)\\b[^.;]{0,60}\\b(?:Ryan|Board|Chair|CI|green|checks?|review\\w*|merg\\w*|approv\\w*|sign-?off|Artoo|Neon|Opus|Astra|Codex|Claude|Gemini|fuzz\\w*|ruling|clear\\w*|PR)\\b|\\bconditional(?:ly)? (?:on|upon)\\b|\\bsubject to\\b', 'i');
-// And in the brackets a word that leaves the ruling open at their end: "(R4 pending)".
-const LEFT_OPEN = /\b(?:pending|not yet|wait(?:ing)?|paused|conditional(?:ly)?|provisional(?:ly)?|tentative(?:ly)?|for now|until|unless|tb[cd])\W*$/i;
+const ASKS_FOR = new RegExp(DENIED + '|\\b(?:wait\\w*|await\\w*|pending|until|unless|once|after|before|if|when|needs?|needed|requir\\w*|request\\w*|stop\\w*|paus\\w*|draft\\w*|missing|lacks?|lacking|still|yet)\\b[^.;]{0,60}\\b(?:Ryan|Board|Chair|CI|green|checks?|tests?|suites?|lints?|builds?|results?|review\\w*|merg\\w*|approv\\w*|sign-?off|Artoo|Neon|Opus|Astra|Codex|Claude|Gemini|fuzz\\w*|ruling|clear\\w*|PR)\\b|\\bconditional(?:ly)? (?:on|upon)\\b|\\bsubject to\\b', 'i');
+const FOUND = /\bstop[ -]clauses?\b|\b[a-z]+-wait\b/gi;
+// An invariant that is not there yet: "Invariant: pending."
+const LEFT_OPEN = /\b(?:to follow|later|soon|tomorrow|tb[cd])\b|\b(?:pending|missing|needed|wait(?:ing)?|until|unless|if|once|yet|still)\W*$/i;
+// A name from the code, such as R._end_hold, is no word. "_pending_" and "__HOLD__" are words in italics and bold.
+const unnamed = line => line.replace(/[\w./]+/g, name => /[a-z0-9.]_+[a-z0-9]/i.test(name) && !/^_.*_[./]*$/.test(name) ? 'x' : name);
 function described(raw) {
-  // A name from the code, such as R._end_hold, is no word.
-  const [all, seat = '', label = '', text = ''] = raw.length <= 5000 && DESCRIBED.exec(plain(raw.replace(/[\w./]*_[\w./]*\w/g, 'x')).trimEnd()) || [];
+  const [all, seat = '', label = '', text = ''] = raw.length <= 5000 && DESCRIBED.exec(plain(unnamed(raw)).trimEnd()) || [];
   if (!all) return false;
-  const [invariant, ...more] = text.split(/(?<=[.!?]) (?=[A-Z])/);
-  return [seat, label, invariant].every(part => !HOLD.test(calm(part)) && !ASKS_FOR.test(calm(part))) && ![seat, label].some(part => LEFT_OPEN.test(part)) && more.every(part => /^Fuzzer: /.test(part) && !HOLD.test(part) && !NOT_RULED.test(part));
+  const [invariant, ...more] = text.split(/(?<=[.!?]) (?=[A-Z])/), read = part => calm(part, fix => fix);
+  // Under six words it is no sentence about the code yet: "Invariant: STOP."
+  const plainly = [seat, label.replace(FOUND, ' '), invariant.split(' ').length < 7 ? invariant : ''];
+  return [seat, label, invariant].every(part => !HOLD.test(read(part)) && !ASKS_FOR.test(part)) && !LEFT_OPEN.test(invariant) && !plainly.some(part => NOT_RULED.test(part)) && more.every(part => /^Fuzzer: /.test(part) && !HOLD.test(part) && !NOT_RULED.test(part));
 }
 // A ruling may speak about earlier FIX FIRST rounds, and an invariant that holds is no hold.
 const calm = (line, fixes = ' ') => line.replace(/\bFIX(?:ES)?[ -]?FIRST\b/gi, fixes).replace(/\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b/g, ' invariant ');
@@ -751,13 +759,11 @@ const calm = (line, fixes = ' ') => line.replace(/\bFIX(?:ES)?[ -]?FIRST\b/gi, f
 // holds (R6 on PR 4629), and so does "cleared, but FIX FIRST." Its code marks stay, because an example in them stops nothing.
 const settled = line => calm(line.replace(/[_*]|<\/?[a-z]{1,6}>/gi, ' ').replace(/\s+/g, ' '), (all, at, text) =>
   /(?:\b(?:but|so|please)|[,.;!>-](?:\W*and)?)\W*$/i.test(text.slice(Math.max(0, at - 9), at)) && /^\W*(?:$|[.;!])/.test(text.slice(at + all.length, at + all.length + 9)) ? all : ' ');
-// Line 1 of a vs-chair clear. A FIX FIRST on it could be the one that is settled or a new one, so with the tag there is none.
-const clearly = raw => CHAIR_OPENS.test(raw) && !STRUCK.test(raw) && described(raw) && !/\bFIX(?:ES)?[ -]?FIRST\b/i.test(plain(raw));
 function chairRules(lines, first) {
   const raw = lines[first] ?? '', top = plain(raw), said = CHAIR.exec(top)?.[1] ?? '', over = lines.findIndex(line => OVERRIDE.test(line));
-  if (raw.length > 5000 || STRUCK.test(raw)) return false;   // and nobody writes a ruling that long
+  if (raw.length > 5000 || STRUCK.test(raw) || /(?:^|:)\W*FIX[ -]?FIRST/i.test(said)) return false;   // and nobody writes a ruling that long
   if (!first && CHAIR_OPENS.test(raw) && described(raw)) return true;
-  if (HOLD.test(calm(top)) || NOT_RULED.test(calm(top)) || /(?:^|:)\W*FIX[ -]?FIRST/i.test(said)) return false;
+  if (HOLD.test(calm(top)) || NOT_RULED.test(calm(top))) return false;
   return (over >= 0 && !lines.slice(0, over).some(line => FENCE.test(line))) || (!first && CHAIR_OPENS.test(raw) && RULED.test(said));
 }
 // A line that gives a reviewer's own verdict, in the forms used on PRs: "Astra blind review R4: FIX FIRST", "Astra | FIX FIRST | ...",
@@ -772,6 +778,15 @@ const verdictLine = word => {
     `(?:${ROUND}\\W*)?${word}(?: (?:at|on))?(?: [a-f0-9]{7,40})? ?[|(,] ?(?:by |from )?${who}[^|]*)`, 'i');
 };
 const FAILED = verdictLine('FIX(?:ES)?[ -]?FIRST'), PASSED = verdictLine('(?:CODE )?PASS');
+const FAILED_AT = /\bFIX(?:ES)?[ -]?FIRST\W{0,3}(?:(?:at|on|for) \W?)?(?:(?:head|commit) \W?)?([a-f0-9]{40})\b/i;
+// The commit that a comment gives its verdict on, for the Chair gate. A plain FIX FIRST names it, whatever tag stands below: a tag that names
+// another one, or that its first line has made void, moves no stop (Astra on 4757). Then a tag that counts, then a "Head:" line, then the
+// text where it names just one. Nothing hidden names a commit. With none, only a ruling on the head will do.
+function commitOf(lines, failed, tag) {
+  const shown = lines.map(line => line.replace(/<!--[^\n]*?(?:-->|$)/g, ' ')), one = text => { const all = new Set(judged(plain(text)).filter(id => id.length === 40)); return all.size === 1 ? [...all][0] : undefined; };
+  const line = failed === undefined ? '' : shown[failed];
+  return FAILED_AT.exec(plain(line))?.[1].toLowerCase() ?? one(line) ?? tag?.sha ?? shown.map(text => HEAD_LINE.exec(text)?.[1].toLowerCase()).find(Boolean) ?? one(shown.join('\n'));
+}
 const roundIn = text => Math.max(0, ...[...text.matchAll(new RegExp(`\\b${ROUND}`, 'gi'))].map(([round]) => Number(/\d+/.exec(round))));
 // The highest round that ended in FIX FIRST, and whether the newest FIX FIRST still waits for a ruling. Oldest first, a verdict with a
 // number sets the round. A FIX FIRST without one, as this helper posts it, is the next round, or the same one on a commit already seen.
@@ -800,10 +815,10 @@ function round4ChairGate(comments, reviews = [], heads = []) {
   let now = 0, round = 0;
   for (const post of timeline(comments, reviews)) {
     const { body } = post, { lines, tag, first, said: tags, alone, chaired } = opening(body), top = plain(lines[first] ?? ''), chair = !alone && CHAIR.test(top);
-    const find = verdict => chair ? undefined : lines.slice(0, first + 1).map(line => verdict.exec(plain(line))?.[0]).find(Boolean);
-    const failed = find(FAILED), fails = failed || tag?.verdict === 'FIX FIRST', word = failed ?? find(PASSED);
+    const find = verdict => chair ? undefined : lines.slice(0, first + 1).map((line, i) => [verdict.exec(plain(line))?.[0], i]).find(([word]) => word);
+    const failed = find(FAILED), fails = failed || tag?.verdict === 'FIX FIRST', [word] = failed ?? find(PASSED) ?? [];
     for (const tag of tags) if (tag.signer === 'chair') said.push(chairSaid(post, tag));
-    const numbered = Math.max(roundIn(word ?? ''), tag?.round ?? 0), head = tag?.sha ?? /\b[a-f0-9]{40}\b/i.exec(body)?.[0].toLowerCase();
+    const numbered = Math.max(roundIn(word ?? ''), tag?.round ?? 0), head = commitOf(lines, failed?.[1], tags.includes(tag) ? tag : null);
     let its = 0;
     if (fails || numbered) {
       its = numbered || (seen.get(head) ?? now + 1);
@@ -889,9 +904,11 @@ function newest(comments, passCounts, holdCounts, own, heads) {
       else elsewhere = under.flat();
     }
     if (formal(state, top)) verdicts = verdicts.filter(([signer, said]) => signer !== 'board' || said === 'CODE PASS');
+    // A pass tag that its first line made void lifts nothing, and a hold over one is on the commit that it names too.
+    const named = tag && !tags.includes(tag) ? [...lines, tag.line] : lines;
     for (const [signer, said] of verdicts) {
       const verdict = first && said === 'CODE PASS' ? 'UNCLEAR CODE PASS' : said;
-      if (verdict === 'CODE PASS' ? passCounts(on && on !== pin ? null : pin) : at(long ? { ids: [], loose: true } : heldAt(lines, first))) hear(signer, verdict);
+      if (verdict === 'CODE PASS' ? passCounts(on && on !== pin ? null : pin) : at(long ? { ids: [], loose: true } : heldAt(named, first))) hear(signer, verdict);
     }
     for (const [signer, word, ids] of elsewhere) if (holdCounts({ ids, elsewhere: true })) hear(signer, word);
   }

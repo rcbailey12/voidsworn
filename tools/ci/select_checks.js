@@ -549,10 +549,11 @@ const ROW_GROUPS = [
 ];
 
 // ci_false_red_3050_tests also holds the claude/ PR wording of these two documents. Issue 4735: prepush_check_tests starts
-// the pre-push lint, and the other two load it through review_verdict.js. An edit there needs these rows, not their groups.
+// the pre-push lint, and the other two load it through review_verdict.js. An edit there needs these rows, not their groups. Issue 4736:
+// where_ryan_plays_tests also loads waiting_work.js, which reads dates with date_near.js.
 const LINT_READER = ['tools/ci/pre_push_lint.js'];
 const ROW_INPUTS = { ci_false_red_3050_tests: ['docs/RULEBOOK.md', 'CLAUDE.md'], prepush_check_tests: LINT_READER,
-  board_events_review_tests: LINT_READER, where_ryan_plays_tests: LINT_READER };
+  board_events_review_tests: LINT_READER, where_ryan_plays_tests: [...LINT_READER, 'tools/ci/date_near.js'] };
 
 const covers = (list, file) => list.some(entry => entry instanceof RegExp ? entry.test(file) :
   entry.endsWith('/') ? file.startsWith(entry) : file === entry);
@@ -648,7 +649,7 @@ function selfTest() {
     [['tools/ci/ui_voice_lint_baseline.json'], true],
     [['tools/ci/ui_voice_lint.js', 'tools/ci/plan.js'], true],
     [['tools/ci/ui_voice_lint.js', 'tools/ci/ceilings_guard_tests.js'], false, []],
-    [['tools/ci/date_near.js'], false, [seat]],
+    [['tools/ci/date_near.js'], false, [seat, 'where_ryan_plays_tests']],
     [['tools/ci/pre_push_lint.js'], false, ['prepush_check_tests', 'board_events_review_tests', 'where_ryan_plays_tests']],
     [['contrib/opus/tools/run_all_checks.js'], true],
     [[], true],

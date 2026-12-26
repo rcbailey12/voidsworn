@@ -224,6 +224,13 @@ assert.match(reportWaiting(reviews), /## Needs fix \(6\)/);
   const before = post(5, third.body.replace(head, other));   // round 3 failed on the commit before this head
   for (const [at, want] of [[head, 'reviewed'], [other, 'reviewed'], ['c'.repeat(40), 'held']]) assert.equal(result([passed, before, ruling(3, at)]), want, 'round 3 failed on an older commit, and a clear at ' + at.slice(0, 4));
   for (const [on, round, at, want] of [[3, 1, head, 'held'], [2, 1, head, 'held'], [3, 3, other, 'held'], [3, 3, head, 'reviewed']]) assert.equal(result([passed, post(2, chairTag('hold', on)), ruling(round, at)]), want, 'a hold of round ' + on + ' and a clear of round ' + round);
+  // Astra on 4757: a pass tag of round 2 was left under a plain FIX FIRST of round 3. The commit on that line failed, not the one of the tag.
+  const older = 'c'.repeat(40), leftover = post(5, third.body.replace(head, other) + '\n\n' + tag.replace(head, older).replace('round=1', 'round=2'));
+  for (const [at, want] of [[other, 'reviewed'], [older, 'held'], [head, 'reviewed']]) assert.equal(result([passed, leftover, ruling(3, at)]), want, 'round 3 over a leftover tag, and a clear at ' + at.slice(0, 4));
+  for (const words of ['(R4 only if tests pass)', '(R4 pending test results)', '(R4 _pending_)', '(R4 __HOLD__)']) {
+    assert.equal(result([passed, third, ruling(3, head, 'Chair Gate: cleared ' + words)]), 'held', words);
+    assert.equal(result([passed, third, post(1, 'Chair Gate: cleared ' + words)]), 'held', words + ' with no tag');
+  }
   // Line 1 of a clear is the plain ruling, and line 1 of a pass the plain verdict. Any more words there take it back (Neon's repros on 4757).
   for (const top of ['Chair Gate: cleared, but DO NOT MERGE.', 'Chair Gate: cleared, but FIX FIRST.', 'Astra 6.3 blind review R3: FIX FIRST at ' + head, 'Chair Gate: not a new merge gate.', 'Not a merge blocker.\n\nDo not merge.', 'The PR is split.']) assert.equal(result([passed, third, ruling(3, head, top)]), 'held', top);
   for (const tail of [' - FIX FIRST', ', FIX FIRST', ' (DO NOT MERGE)', ' (HOLD)', ' (conditional on fixing crash)', ': no longer a pass', ' - VETO', '|FIX FIRST', ', or ' + other]) for (const beside of [[], [passed]]) {

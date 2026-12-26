@@ -159,7 +159,7 @@ try {
     ['browser rules', 'battle.js', [...tools, ...bookkeepingRows]],
     // Issue 4735: a linter or helper in tools/ci/ runs its own readers. The CI core still runs every live row.
     ['CI linter only', 'tools/ci/ui_voice_lint.js', [...tools, 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
-    ['CI date helper', 'tools/ci/date_near.js', [...tools, 'r1_tests', 'naming_lint_game', 'retired_names_lint', ...browserRows]],
+    ['CI date helper', 'tools/ci/date_near.js', [...tools.filter(row => row !== 'where_ryan_plays_tests'), 'r1_tests', 'naming_lint_game', 'retired_names_lint', ...browserRows]],
     ['pre-push lint', 'tools/ci/pre_push_lint.js', [...tools.filter(row => !['prepush_check_tests', 'board_events_review_tests', 'where_ryan_plays_tests'].includes(row)), 'r1_tests',
       'naming_lint_game', ...bookkeepingRows, ...browserRows]],
     ['CI core', 'tools/ci/plan.js', browserRows],
@@ -216,7 +216,8 @@ try {
     ['the planner counts as a linter', '|date_near|(?:', '|date_near|plan|(?:'],
     ['workflows count as ordinary files', "['.github/', new RegExp", '[new RegExp'],
     ['a row that starts the pre-push lint is lost', ', prepush_check_tests: LINT_READER', ''],
-    ['a row that loads the pre-push lint is lost', ', where_ryan_plays_tests: LINT_READER', ''],
+    ['a row that loads the pre-push lint is lost', 'where_ryan_plays_tests: [...LINT_READER, ', 'where_ryan_plays_tests: ['],
+    ['a row that loads the date helper is lost', "where_ryan_plays_tests: [...LINT_READER, 'tools/ci/date_near.js']", 'where_ryan_plays_tests: LINT_READER'],
     ['the skills trees may go unchecked', "rows: ['guard.test.cjs']", "rows: ['guard.test.cjs', 'skills_mirror_tests']"],
   ]) {
     if (fault) check('planted fault changes one place: ' + fault, source.split(from).length === 2);

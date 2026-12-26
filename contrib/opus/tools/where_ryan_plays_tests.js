@@ -165,6 +165,9 @@ const CHAIR = {
   8092232722: 'Chair Gate: cleared. Invariant: map3d.gd never invokes synchronous main-thread load(path) or SV.collect_prefetched(p) unless the resource is already cached or at THREAD_LOAD_LOADED; every unresolved, retired, forgotten, or failed worker path returns the stand-in and stays strictly worker-only through retirement and handoff. Fuzzer: godot/ui/campaign/test/map3d_slice_burn6_check.gd.',
   8089617430: 'Chair Gate: cleared (R4 map3d failed-read, escort-token refresh, and cover-wait detach invariants).\n\nRound 3 blind review returned Neon Seat 2 `CODE PASS` (112/112 slice checks, 9/9 adjacent checks) and Astra Seat 1 `FIX FIRST` on 2 blockers + 1 teardown edge.',
 };
+// What the Chair could write after "cleared" and still leave the ruling open. The first two are Astra's repros on 4757.
+const CONDITIONS = ['(R4 only if tests pass)', '(R4 pending test results)', '(R4 _pending_)', '(R4 __HOLD__)', '(R4 _not yet_)', '(R4 __DO_NOT_MERGE__)', '(R4 awaiting tests)', '(R4 as soon as the suite is green)', '(R4 with tests to follow)', '(R4 provided the lint is green)', '(R4 in principle)', '(R4 provisional)', '(R4 only after the bench)',
+  '(R4 stop)', '(R4 STOP the queue)', '(R4). Invariant: pending.', '(R4). Invariant: to follow.', '(R4). Invariant: fine if the suite passes.', '(R4). Invariant: pending test results.', '(R4). Invariant: STOP.', '(R4). Invariant: FIX FIRST.', '(R4). Invariant: FIX FIRST - holds', '(R4 CI: FIX FIRST)', '(R4), pending tests', 'if tests pass'];
 const SHARED = (() => {
   const failed = (round, who = 'Astra', at = PAST) => `${who} blind review R${round}: FIX FIRST at ${at}`, LOUD = 'It returns `[]` (never passing `{}`).\n\nStop. This is a request: DO NOT MERGE unless R._end_hold is off (not a new merge gate).\n\nWithdrawn.\n\nVerdict: FIX FIRST';
   const row = (name, want, posts, gate = false) => ({ name, want, gate, posts: posts.map((post, i) => ({ body: post, minute: 10 * (i + 1), ...typeof post === 'string' ? {} : post })) });
@@ -206,13 +209,23 @@ const SHARED = (() => {
     row('a vs-chair hold', { chair: 'hold' }, [chairTag('hold', 1)], true), row('a vs-chair hold and a pass', { chair: 'hold', neon: 'pass' }, [chairTag('hold', 1, PAST), tagged('Neon')], true), row('a vs-chair hold and its clear', { neon: 'pass' }, [chairTag('hold', 1), tagged('Neon'), cleared(1)]),
     row('a vs-chair hold and a ruling in words', { chair: 'hold' }, [chairTag('hold', 1), CHAIR[8089617430]], true), row('a vs-chair clear and a Board veto', { board: 'hold' }, ['Board: VETO', cleared(9)]),
     row('a vs-chair clear under words that stop', { board: 'hold' }, [failed(3), 'Chair Gate: NOT cleared\n\n' + chairTag('clear', 3)], true), row('a vs-chair clear above other words', {}, [failed(3), chairTag('clear', 3) + '\n\nMore.'], true),
-    // Line 1 of a clear is the plain ruling, as the Chair posts it. With any other first line, or none, the tag clears nothing.
-    ...['Chair Gate: cleared', 'Chair Gate: cleared.', 'Chair Gate: cleared for R4.', 'Board Chair: cleared (R4 stop clauses and R._end_hold).', '**Chair Gate: cleared.** Invariant: it returns `null` unless it is cached. Fuzzer: x.gd.'].map(top => row('a vs-chair clear under ' + top, {}, [failed(3), cleared(3, HEAD, top)])),
-    ...['', 'Stop-clause parser split into #4800.', 'Hold lifted.', 'No blockers left, the PR is split.', 'Chair Gate: stop clauses and the hold flag are split out.', 'Chair Gate: cleared, not a new merge gate.', 'The PR is split.', 'Chair Gate: cleared (R4 pending).', 'Chair Gate: cleared (R4 provisional).', 'Chair Gate: cleared (R4). Invariant: DO NOT MERGE - blocker in row 4.', 'Chair Gate: ~~cleared~~', '> Chair Gate: cleared', 'Notes.\n\nChair Gate: cleared',
+    // Line 1 of a clear is the plain ruling and nothing else (RULEBOOK 2.10). "(R3)." is the first real one, comment 8105561777. With any other first
+    // line, or none, the tag clears nothing. What the ruling was about goes below it, so a condition has no place on it (Astra on 4757).
+    ...['Chair Gate: cleared', 'Chair Gate: cleared.', 'Chair Gate: cleared (R3).', 'Chair Gate: cleared for R4.', 'Board Chair: cleared', '**Chair Gate: cleared.**', '### Chair Gate: cleared'].map(top => row('a vs-chair clear under ' + top, {}, [failed(3), cleared(3, HEAD, top)])),
+    ...['', ...CONDITIONS.map(words => `Chair Gate: cleared ${words}`), 'Chair Gate: cleared (R4 stop clauses and R._end_hold).', 'Chair Gate: cleared (R3). Invariant: it returns `null` unless it is cached. Fuzzer: x.gd.', 'Chair Gate: cleared (R3 of the queue)', 'Chair Gate: cleared `now`', 'Chair Gate (R3): cleared', 'Stop-clause parser split into #4800.', 'Hold lifted.', 'No blockers left, the PR is split.', 'Chair Gate: stop clauses and the hold flag are split out.', 'Chair Gate: cleared, not a new merge gate.', 'The PR is split.', 'Chair Gate: cleared (R4 pending).', 'Chair Gate: cleared (R4 provisional).', 'Chair Gate: cleared (R4). Invariant: DO NOT MERGE - blocker in row 4.', 'Chair Gate: ~~cleared~~', '> Chair Gate: cleared', 'Notes.\n\nChair Gate: cleared',
       'HOLD', 'Chair Gate: hold.', 'Chair Gate: hold until CI is green', 'Not cleared.', 'Chair Gate: not yet cleared', 'Do not merge this.', 'Board Chair: stop the merge', 'Wait for Ryan.', 'Pending.', 'Withdrawn',
       // Neon's repros on 4757: a second word on the line takes the ruling back.
       'Chair Gate: cleared, but DO NOT MERGE.', 'Chair Gate: cleared, but FIX FIRST.', 'Chair Gate: cleared (R4 the queue). FIX FIRST.', 'Chair Gate: cleared conditionally', 'Chair Gate: cleared subject to CI', 'Chair Gate: cleared (conditional on green checks)', 'Chair Gate: not a new merge gate.', 'Not a merge blocker.\n\nDo not merge.',
       'Chair Gate: cleared (R4 the queue). Invariant: it is final subject to a second look.'].map(top => ({ ...row('no vs-chair clear under ' + top, {}, [failed(3), passLine('Neon'), passLine('Astra'), cleared(3, HEAD, top)], true), any: true })),
+    // The same rulings with no tag. The brackets there may say what the ruling is about, and no more.
+    ...CONDITIONS.map(words => row('no ruling in words: Chair Gate: cleared ' + words, { neon: 'pass', board: 'hold' }, [failed(4), 'Chair Gate: cleared ' + words, tagged('Neon')], true)),
+    // The commit that failed is the one on the plain FIX FIRST line, never the one of a tag that says something else. PAST failed here.
+    ...Object.entries({ 'a leftover pass tag': [failed(3), verdictTag('astra', 'CODE_PASS', OLDER)], 'a FIX_FIRST tag of another commit': [failed(3), verdictTag('astra', 'FIX_FIRST', OLDER, 3)], 'the start of a delta': [`Astra blind review R3 (delta from ${OLDER}): FIX FIRST at ${PAST}`],
+      'a hidden note': [`<!-- after ${OLDER} -->\n${failed(3)}`], 'a Head line': [`Astra blind review R3: FIX FIRST\n\nBase: ${OLDER}\nHead: ${PAST}`, verdictTag('astra', 'CODE_PASS', OLDER)], 'pipes': [`FIX FIRST | Astra 6.3 blind review R3 | ${PAST}`, verdictTag('astra', 'CODE_PASS', OLDER)] })
+      .flatMap(([name, lines]) => [[PAST, false], [OLDER, true], [HEAD, false]].map(([at, gate]) => row(`round 3 failed under ${name}, two passes and a clear at ${at.slice(0, 2)}`, { neon: 'pass', codex: 'pass' }, [lines.join('\n\n'), tagged('Neon'), tagged('Astra'), cleared(3, at)], gate))),
+    // Where the plain line names no commit, a tag that counts for nothing gives it none, and only a clear of the head will do.
+    ...[verdictTag('astra', 'CODE_PASS', OLDER), chairTag('clear', 3, OLDER)].flatMap(tag => [[OLDER, true], [HEAD, false]].map(([at, gate]) => row(`round 3 failed with no commit over ${tag.slice(5, 14)} and a clear at ${at.slice(0, 2)}`, { neon: 'pass', codex: 'pass' }, ['Astra blind review R3: FIX FIRST\n\n' + tag, tagged('Neon'), tagged('Astra'), cleared(3, at)], gate))),
+    row('a FIX FIRST with no commit over a leftover pass tag holds every head', { codex: 'hold', neon: 'pass' }, ['Astra blind review R1: FIX FIRST\n\n' + verdictTag('astra', 'CODE_PASS', OLDER), tagged('Neon')]),
     // A clear is for one stop: of its round or a later one, at the commit that failed or this head. An older commit clears nothing.
     ...[[3, HEAD, false], [3, PAST, false], [4, HEAD, false], [3, OLDER, true], [2, HEAD, true], [2, PAST, true], [9, OLDER, true]].map(([round, at, gate]) => row(`round 3 failed, two passes and a vs-chair clear of round ${round} at ${at.slice(0, 2)}`, { neon: 'pass', codex: 'pass' }, [failed(3), tagged('Neon'), tagged('Astra'), cleared(round, at)], gate)),
     row('a round 3 that failed here and a clear of an older commit', { neon: 'pass', codex: 'pass' }, [failed(3, 'Astra', HEAD), tagged('Neon'), tagged('Astra'), cleared(3, OLDER)], true), row('the newer commit of one failed round', {}, [failed(3, 'Neon', OLDER), failed(3), cleared(3, OLDER)], true),
@@ -250,23 +263,25 @@ const RANDOM = (() => {
   const NOISE = ['', 'No blockers.', 'DO NOT MERGE.', 'Withdrawn.', 'Verdict: FIX FIRST', 'It is never passing `{}`, and R._end_hold stops it.', 'Hold this PR unless the request is pending.', '```js\ncode\n```', '<!-- a note -->', '> Neon blind review R1: FIX FIRST at ' + PAST, 'Chair Gate: HOLD', '- [ ] hold\n- [x] stop', 'Head: ' + PAST, 'This is no longer a pass.'];
   return Array.from({ length: 1500 }, (none, n) => {
     const posts = Array.from({ length: 1 + Math.floor(next() * 7) }, (_, i) => {
-      const [name, family] = pick(SEATS), at = pick([HEAD, HEAD, PAST, OLDER]), round = 1 + Math.floor(next() * 5), noise = () => pick(NOISE), kind = pick(['pass', 'pass', 'pass', 'fix', 'fix', 'hold', 'chair hold', 'chair clear', 'chair clear', 'chair clear', 'chair says']);
+      const [name, family] = pick(SEATS), at = pick([HEAD, HEAD, PAST, OLDER]), round = 1 + Math.floor(next() * 5), noise = () => pick(NOISE), kind = pick(['pass', 'pass', 'pass', 'fix', 'fix', 'fix over a pass tag', 'hold', 'chair hold', 'chair clear', 'chair clear', 'chair clear', 'chair says']);
       const head = `${name} blind review R${round}: ${kind === 'pass' ? 'CODE PASS' : 'FIX FIRST'} at ${at}`;
-      const tag = kind === 'pass' ? verdictTag(name.toLowerCase(), 'CODE_PASS', at, round) : kind === 'fix' ? verdictTag(name.toLowerCase(), 'FIX_FIRST', at, round) : kind === 'hold' ? holdTag(name.toLowerCase(), at) : chairTag(kind === 'chair hold' ? 'hold' : 'clear', round, at);
-      const top = kind === 'pass' || (kind === 'fix' && next() < 0.7) ? head : kind === 'chair clear' ? pick(['Chair Gate: cleared', 'Chair Gate: cleared for R4.', 'Chair Gate: cleared (R4 stop clauses).']) : kind === 'chair says' ? pick(['The PR is split.', '', 'Cleared by the Chair.']) : pick(['Notes.', 'All fine here.', 'CODE PASS soon.']);
+      // Its own line names the commit that failed. The void tag below it opens nothing, and the hold is on the commit of the tag too.
+      const over = kind === 'fix over a pass tag', also = over && pick([HEAD, PAST, OLDER]);
+      const tag = over ? verdictTag(name.toLowerCase(), 'CODE_PASS', also, 1 + Math.floor(next() * round)) : kind === 'pass' ? verdictTag(name.toLowerCase(), 'CODE_PASS', at, round) : kind === 'fix' ? verdictTag(name.toLowerCase(), 'FIX_FIRST', at, round) : kind === 'hold' ? holdTag(name.toLowerCase(), at) : chairTag(kind === 'chair hold' ? 'hold' : 'clear', round, at);
+      const top = kind === 'pass' || over || (kind === 'fix' && next() < 0.7) ? head : kind === 'chair clear' ? pick(['Chair Gate: cleared', 'Chair Gate: cleared for R4.', 'Chair Gate: cleared (R4).']) : kind === 'chair says' ? pick(['The PR is split.', '', 'Cleared by the Chair.']) : pick(['Notes.', 'All fine here.', 'CODE PASS soon.']);
       const minute = 10 * (i + 1), edited = next() < 0.2 ? minute + 1 + Math.floor(next() * 60) : undefined, stops = !['pass', 'chair clear', 'chair says'].includes(kind);
       // With no valid first line the tag says nothing, and the text would count. So that one has no other words.
-      return { body: [top, ...kind === 'chair says' ? [] : [noise(), noise()], tag].filter(Boolean).join('\n\n').replace(/\n/g, pick(['\n', '\n', '\r\n'])), minute, edited, said: { family: kind.startsWith('chair') ? 'chair' : family, kind, at, round, stops, time: (stops ? edited ?? minute : minute) + (stops ? 0.5 : 0) } };
+      return { body: [top, ...kind === 'chair says' || over ? [] : [noise(), noise()], tag].filter(Boolean).join('\n\n').replace(/\n/g, pick(['\n', '\n', '\r\n'])), minute, edited, said: { family: kind.startsWith('chair') ? 'chair' : family, kind: over ? 'fix' : kind, also, at, round, stops, time: (stops ? edited ?? minute : minute) + (stops ? 0.5 : 0) } };
     });
     const want = {};
     let failed = null, open = false, held = null;
-    for (const { family, kind, at, round } of posts.map(({ said }) => said).sort((a, b) => a.time - b.time)) {
+    for (const { family, kind, at, round, also } of posts.map(({ said }) => said).sort((a, b) => a.time - b.time)) {
       const lifts = stop => stop && round >= stop.round && [stop.at, HEAD].includes(at);
       if (kind === 'chair clear') { if (lifts(held)) held = null; if (lifts(failed)) open = false; }
       else if (kind === 'chair hold') held = { round: Math.max(round, held?.round ?? 0), at };
       else if (kind === 'chair says') continue;
       else if (kind === 'hold') want[family] = 'hold';
-      else if (at === HEAD) want[family] = kind === 'pass' ? 'pass' : 'hold';
+      else if (at === HEAD || also === HEAD) want[family] = kind === 'pass' ? 'pass' : 'hold';
       if (kind === 'fix') { open = true; if (round >= (failed?.round ?? 0)) failed = { round, at }; }
     }
     if (held) want.chair = 'hold';
@@ -280,15 +295,16 @@ const RANDOM = (() => {
 const LOOSE = (() => {
   let seed = 4757;
   const pick = list => list[(seed = Math.imul(seed ^ seed >>> 13, 0x5bd1e995) + 0x6D2B79F5 | 0, seed >>> 4) % list.length];
-  const WORDS = ['hold', 'HOLD', 'holds', 'FIX FIRST', 'fixed first', 'not', 'no', 'never', 'cleared', 'merge', 'DO NOT MERGE', 'veto', 'blocked', 'no blockers', 'blocker', 'pending', 'until', 'unless', 'once', 'CI', 'green', 'Ryan', 'the queue', 'stale entries', 'ignore', 'ready', 'withdrawn', 'void', 'cancel', 'a merge gate', 'not a merge blocker', 'request', 'stop', 'stops', 'wait', 'R4', 'PR #4757', 'conditional on', 'subject to', 'invariant', 'cached', 'it returns `null`', 'the hold flag', 'R._end_hold', PAST, OLDER.slice(0, 8), 'provisional', 'later', 'superseded', 'no longer', 'a pass', 'look', 'review'];
+  const WORDS = ['hold', 'HOLD', 'holds', 'FIX FIRST', 'fixed first', 'not', 'no', 'never', 'cleared', 'merge', 'DO NOT MERGE', 'veto', 'blocked', 'no blockers', 'blocker', 'pending', 'until', 'unless', 'once', 'CI', 'green', 'Ryan', 'the queue', 'stale entries', 'ignore', 'ready', 'withdrawn', 'void', 'cancel', 'a merge gate', 'not a merge blocker', 'request', 'stop', 'stops', 'wait', 'R4', 'PR #4757', 'conditional on', 'subject to', 'invariant', 'cached', 'it returns `null`', 'the hold flag', 'R._end_hold', PAST, OLDER.slice(0, 8), 'provisional', 'later', 'superseded', 'no longer', 'a pass', 'look', 'review', 'only if tests pass', 'test results', '_pending_', '__HOLD__', 'provided', 'the suite'];
   // After two failed rounds the gate is open, so there the words alone decide.
   const JOINS = [' ', ' ', ' ', ', ', '. ', ' - ', ': ', '; ', ' (', ') ', '|', ', but '], phrase = most => Array.from({ length: 1 + (pick([0, 1, 2, 3, 4, 5]) % most) }, () => pick(WORDS)).reduce((text, word) => text + pick(JOINS) + word);
-  const thread = (name, body, extra = {}, last = pick([2, 4])) => ({ name, loose: true, ...extra, posts: [`Astra blind review R${last}: FIX FIRST at ${PAST}`, passLine('Opus'), pick(['', '', '<!-- a note -->\n']) + body].map((body, i) => ({ body, minute: 10 * (i + 1) })) });
+  const thread = (name, body, extra = {}, last = pick([2, 4]), over = pick(['', '', '<!-- a note -->\n'])) => ({ name, loose: true, ...extra, posts: [`Astra blind review R${last}: FIX FIRST at ${PAST}`, passLine('Opus'), over + body].map((body, i) => ({ body, minute: 10 * (i + 1) })) });
   return Array.from({ length: 700 }, (none, n) => {
     const said = phrase(5), end = pick(['', '.', ')', '. Fuzzer: x.gd.']), kind = n % 5, top = kind === 0 ? `Neon blind review R5: CODE PASS at ${HEAD}` : `Chair Gate: cleared`;
     if (kind === 0) return { ...thread('a pass, ' + n, `${top}${pick(JOINS)}${said}${end}\n\n${verdictTag('neon', 'CODE_PASS', HEAD, 5)}`, {}, 2), gate: false };
-    if (kind === 1) return thread('a clear, ' + n, cleared(4, HEAD, `${top}${pick(JOINS)}${said}${end}`));
-    if (kind === 2) return thread('a clear and an invariant, ' + n, cleared(4, HEAD, `${top} (R4 ${phrase(2)}). Invariant: ${said}${end}`));
+    // Over a tag nothing but the round may follow "cleared", so after round 4 all of these stay shut but one: "cleared (R4)."
+    if (kind === 1) { const line = `${top}${pick(JOINS)}${said}${end}`; return thread('a clear, ' + n, cleared(4, HEAD, line), { gate: !['Chair Gate: cleared (R4)', 'Chair Gate: cleared (R4).'].includes(line) }, 4, ''); }
+    if (kind === 2) return thread('a clear and an invariant, ' + n, cleared(4, HEAD, `${top} (R4 ${phrase(2)}). Invariant: ${said}${end}`), { gate: true }, 4);
     if (kind === 3) return thread('a ruling and an invariant, ' + n, `${top}. Invariant: ${said}${end}`);
     return thread('a ruling, ' + n, `${pick(['Chair Gate: cleared', 'Board Chair: cleared', 'Chair Gate: not a new merge gate', 'Board Chair (T3):'])}${pick(JOINS)}${said}${end}\n\n${pick(['', 'Do not merge.', 'chair_override=true', 'Not a merge blocker.'])}`);
   });
@@ -1047,6 +1063,10 @@ for unit in ('invariant ', 'Invariant holds ', 'but FIX FIRST. ', 'FIX FIRST ', 
         w.read_verdict('Board Chair: cleared for R5, ' + long, (7, 1))
         w.chair_gate(SHA, [note('Board Chair: cleared for R5, ' + long)], [])
         assert time.process_time() - began < 3, 'slow to read on a ruling line: ' + unit
+for long in ('Head:' + '*' * 65000, ('Head:' + '*' * 4900 + '\n') * 13, '<!--' * 16000):   # the gate looks for the commit of a failed round on every line
+    began = time.process_time()
+    w.chair_gate(SHA, [note('Astra blind review R3: FIX FIRST\n\n' + long)], [])
+    assert time.process_time() - began < 3, 'slow to read under a failed round: ' + long[:7]
 for body in ('> %s', '~~%s~~', FENCE + '\n%s\n' + FENCE, '    %s', '${'`'}%s${'`'}'):
     refused(github([note(passed), note(body % 'Chair Gate: cleared after the R4 FIX FIRST, split PR')]), 'held at')
 # Issue 4609: "<" in a review is code as often as it is a tag. No line between a "<" and a ">" further down may get lost.
