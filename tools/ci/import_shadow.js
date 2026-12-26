@@ -55,21 +55,27 @@ const EXCLUDED = [/^godot\/\.godot\/uid_cache\.bin$/, /^godot\/\.godot\/editor\/
 const COMPARED_ROOT = 'godot/.godot/imported';
 
 const PROJECT = 'godot/project.godot';
-// Issue 4735: the project settings that no importer reads. A change to one keeps the import cache. Every other setting
-// counts as an import input, a section or key this list does not know included: [importer_defaults], [editor_plugins],
-// [autoload], [filesystem], [editor], config/features, renderer/, textures/ and rendering_device/driver among them.
-// A null entry covers the whole section. A key ending in '/' covers the keys below it, any other key its feature overrides
-// too (config/name.windows). config/project_settings_override stays out on purpose: it names a file with more settings.
-const RUNTIME_SETTINGS = {
-  application: ['config/name', 'config/description', 'config/version', 'config/icon', 'config/windows_native_icon',
-    'config/macos_native_icon', 'config/use_custom_user_dir', 'config/custom_user_dir_name', 'run/', 'boot_splash/'],
-  rendering: ['effects/', 'anti_aliasing/', 'environment/', 'limits/', 'scaling_3d/', 'viewport/',
-    'lights_and_shadows/directional_shadow/', 'lights_and_shadows/positional_shadow/',
-    'rendering_device/pipeline_cache/', 'rendering_device/staging_buffer/', 'rendering_device/vsync/'],
-  audio: null, debug: null, display: null, input: null, input_devices: null, layer_names: null, physics: null, shader_globals: null,
-};
-const isRuntimeSetting = (section, key) => Object.hasOwn(RUNTIME_SETTINGS, section) && (RUNTIME_SETTINGS[section] === null ||
-  RUNTIME_SETTINGS[section].some(known => known.endsWith('/') ? key.startsWith(known) : key === known || key.startsWith(known + '.')));
+// Issue 4735: the project settings that are known to be read only when the game runs. A change to one keeps the import cache.
+// Every other setting counts as an import input, and so does a new or unknown one in any section: it moves the full name and
+// the prefix until someone adds its exact name here. No section and no group of settings is let through whole.
+// Left out on purpose: [autoload], [editor_plugins], [importer_defaults], config/features, renderer/, textures/ and
+// rendering_device/driver, which the import reads. debug/gdscript/warnings/ too: a warning raised to an error can stop an
+// import script. And config/project_settings_override, which names a file with more settings.
+const RUNTIME_SETTINGS = new Set([
+  'application/config/name', 'application/config/version', 'application/config/icon', 'application/config/windows_native_icon',
+  'application/config/use_custom_user_dir', 'application/config/custom_user_dir_name',
+  'application/run/main_scene', 'application/run/max_fps',
+  'application/boot_splash/bg_color', 'application/boot_splash/image', 'application/boot_splash/stretch_mode',
+  'debug/file_logging/max_log_files',
+  'display/window/size/viewport_width', 'display/window/size/viewport_height', 'display/window/size/mode', 'display/window/vsync/vsync_mode',
+  'physics/3d/physics_engine',
+  'rendering/effects/idle_motion', 'rendering/anti_aliasing/quality/msaa_3d', 'rendering/anti_aliasing/quality/use_debanding',
+  'rendering/lights_and_shadows/directional_shadow/size', 'rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality',
+  'rendering/limits/cluster_builder/max_clustered_elements', 'rendering/rendering_device/pipeline_cache/save_chunk_size_mb',
+  ...['cam_near', 'cam_eye', 'cam_fwd', 'scene_t', 'fx_gain', 'fx_calm', 'fx_px'].map(name => 'shader_globals/' + name),
+]);
+// Godot reads what follows a dot as the systems a value is for (config/name.windows), so the name ends at the first dot.
+const isRuntimeSetting = (section, key) => RUNTIME_SETTINGS.has(section + '/' + key.split('.')[0]);
 
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
 

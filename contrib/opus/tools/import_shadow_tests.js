@@ -1010,7 +1010,7 @@ function namesOf(tool, text) {
   return { exact, prefix };
 }
 const projectLaws = {
-  // Settings the game reads when it runs: a new value, a new setting or a lost one keeps the cache.
+  // Settings known to be read only by the running game: a new value, a value for one system or a lost one keeps the cache.
   runtime(tool) {
     const before = namesOf(tool, liveProject);
     for (const [what, text] of Object.entries({
@@ -1019,11 +1019,12 @@ const projectLaws = {
       'the version, with marks in the text': change('config/version="0.9.0"', 'config/version="1.0; [editor_plugins] = \\"beta\\""'),
       'the main scene': change('run/main_scene="res://main/main.tscn"', 'run/main_scene="res://main/other.tscn"'),
       'the shadow size': change('lights_and_shadows/directional_shadow/size=4096', 'lights_and_shadows/directional_shadow/size=8192'),
-      'a shader global': withLine('shader_globals', 'fx_new={\n"type": "float",\n"value": 1.0\n}'),
-      'an input action': withLine('input', 'fire={\n"deadzone": 0.5,\n"events": [Object(InputEventKey,"keycode":70)]\n}'),
-      'an audio setting': withLine('audio', 'buses/default_bus_layout="res://audio/other.tres"'),
-      'a warning level': withLine('debug', 'gdscript/warnings/unused_signal=1'),
+      'a shader global': change('"value": 0.5556', '"value": 0.75'),
+      'the log files kept': change('file_logging/max_log_files=', 'file_logging/max_log_files=1'),
+      'the physics engine': change('3d/physics_engine="', '3d/physics_engine="Other '),
       'a window size': change('window/size/viewport_width=1920', 'window/size/viewport_width=2560'),
+      'the name on one system': withLine('application', 'config/name.windows="Embers"'),
+      'a render limit on two systems': withLine('rendering', 'limits/cluster_builder/max_clustered_elements.mobile.web=64'),
       'a comment and blank lines': '; a note = [with] {marks}\n\n\n' + liveProject,
     })) {
       assert.notEqual(text, liveProject, what);
@@ -1033,8 +1034,22 @@ const projectLaws = {
   // Settings an importer reads, or might: the full name and the prefix both move, so the import starts cold.
   importing(tool) {
     const before = namesOf(tool, liveProject);
-    const seen = new Map([[before.exact, 'the live file']]);
+    const seen = new Map([[before.prefix, 'the live file']]);
+    // A name nobody listed counts in every section, the ones that hold known runtime settings included, and so does its value.
+    const unknown = {};
+    for (const [section, key] of [...['application', 'audio', 'autoload', 'debug', 'display', 'editor', 'input', 'input_devices', 'layer_names',
+      'physics', 'rendering', 'shader_globals', 'brand_new', 'brand_newer', 'constructor'].map(name => [name, 'new_key']),
+      ...['limits/new_key', 'limits/cluster_builder/new_key', 'effects/new_key', 'anti_aliasing/quality/new_key', 'environment/new_key',
+        'scaling_3d/new_key', 'viewport/new_key', 'lights_and_shadows/directional_shadow/new_key', 'rendering_device/pipeline_cache/new_key',
+        'rendering_device/vsync/new_key', 'limits/cluster_builder/max_clustered_elements_new', 'limits/cluster_builder/max_clustered_elements/new_key',
+        'limits/cluster_builder', 'brand_new/new_key'].map(key => ['rendering', key]),
+      ...['config/new_key', 'config/versioning', 'config/version/new_key', 'run/new_key', 'boot_splash/new_key'].map(key => ['application', key]),
+      ['audio', 'config/version'], ['importer_defaults', 'config/version'], ['display', 'window/size/new_key'], ['physics', '3d/new_key'],
+      ['shader_globals', 'fx_gain_new'], ['debug', 'file_logging/new_key'], ['autoload', 'Saver']]) {
+      for (const value of [1, 2, true]) unknown[`[${section}] ${key}=${value}`] = withLine(section, key + '=' + value);
+    }
     for (const [what, text] of Object.entries({
+      ...unknown,
       'a texture default': change('"compress/high_quality": true', '"compress/high_quality": false'),
       'a default for another importer': withLine('importer_defaults', 'scene={\n"meshes/ensure_tangents": false\n}'),
       'no importer defaults': liveProject.slice(0, liveProject.indexOf('[importer_defaults]')),
@@ -1051,19 +1066,19 @@ const projectLaws = {
       'a file system rule': withLine('filesystem', 'import/blender/enabled=false'),
       'an editor setting': withLine('editor', 'import/reimport_missing_imported_files=false'),
       'an override file': withLine('application', 'config/project_settings_override="res://other.godot"'),
-      'an unknown section': withLine('brand_new', 'thing=1'),
-      'the same setting in another unknown section': withLine('brand_newer', 'thing=1'),
-      'an unknown rendering setting': withLine('rendering', 'brand_new/thing=1'),
-      'an unknown application setting': withLine('application', 'config/brand_new=1'),
-      'a setting that only starts like a runtime one': withLine('application', 'config/versioning=1'),
-      'a runtime setting in the wrong section': withLine('importer_defaults', 'config/version="1"'),
-      'a section named like a built-in': withLine('constructor', 'thing=1'),
+      'another autoload': withLine('autoload', 'Saver="*res://autoload/other.gd"'),
+      'a new shader global': withLine('shader_globals', 'fx_new={\n"type": "float",\n"value": 1.0\n}'),
+      'an input action': withLine('input', 'fire={\n"deadzone": 0.5,\n"events": [Object(InputEventKey,"keycode":70)]\n}'),
+      'an audio setting': withLine('audio', 'buses/default_bus_layout="res://audio/other.tres"'),
+      'a warning raised to an error, which can stop an import script': change('gdscript/warnings/integer_division=1', 'gdscript/warnings/integer_division=2'),
+      'a runtime name above every section': 'config/version="1"\n' + liveProject,
     })) {
       const after = namesOf(tool, text);
-      assert.notEqual(after.prefix, before.prefix, what + ' must move the prefix');
-      assert(!seen.has(after.exact), what + ' gives the cache name of ' + seen.get(after.exact));
-      seen.set(after.exact, what);
+      // namesOf holds the full name to its prefix, so a new prefix is a new full name too.
+      assert(!seen.has(after.prefix), what + ' gives the cache names of ' + seen.get(after.prefix));
+      seen.set(after.prefix, what);
     }
+    assert(seen.size > 130, 'only ' + seen.size + ' settings were tried');
   },
   // A file this tool cannot read as surely as Godot does counts whole: any change to it moves the cache name.
   doubtful(tool) {
@@ -1118,6 +1133,19 @@ const projectLaws = {
     const importing = commit(change('import_s3tc_bptc=true', 'import_s3tc_bptc=false'));
     assert.notEqual(importing.winner_prefix, first.winner_prefix, 'a committed import setting must move the prefix');
     assert.notEqual(commit(liveProject + 'a=1 b=2\n').winner_prefix, first.winner_prefix, 'a doubtful file must move the prefix');
+    // Unknown settings beside known ones, one commit after another: every commit has names of its own.
+    const names = [first];
+    for (const [section, line] of [['rendering', 'limits/new_key=1'], ['rendering', 'limits/new_key=2'], ['audio', 'new_key=true'],
+      ['audio', 'new_key=false'], ['autoload', 'Saver="*res://autoload/saver.gd"']]) {
+      const next = commit(withLine(section, line));
+      for (const old of names) {
+        assert.notEqual(next.winner_prefix, old.winner_prefix, `[${section}] ${line} must move the prefix`);
+        assert.notEqual(next.winner_key, old.winner_key, `[${section}] ${line} must move the full name`);
+      }
+      names.push(next);
+    }
+    const back = commit(liveProject);
+    assert.deepEqual([back.winner_key, back.winner_prefix], [first.winner_key, first.winner_prefix], 'the first settings must give the first names again');
   },
 };
 
@@ -1135,21 +1163,34 @@ function projectSettingsLaws() {
   const control = copyOf();   // unchanged, loaded the way the faults are
   for (const law of Object.values(projectLaws)) { law(shadow); law(control); }
   const kept = 'settings.filter(({ section, key }) => !isRuntimeSetting(section, key))';
+  const judge = "RUNTIME_SETTINGS.has(section + '/' + key.split('.')[0])", any = test => `[...RUNTIME_SETTINGS].some(known => ${test})`;
   const faults = [
     ['runtime', 'the whole file counts again', 'if (!settings) return row.blob;', 'return row.blob;'],
-    ['runtime', 'the pipeline cache counts as an import setting', "'rendering_device/pipeline_cache/', ", ''],
-    ['runtime', 'shader globals count as import settings', ', shader_globals: null', ''],
+    ['runtime', 'the pipeline cache counts as an import setting', ", 'rendering/rendering_device/pipeline_cache/save_chunk_size_mb'", ''],
+    ['runtime', 'shader globals count as import settings', "map(name => 'shader_globals/' + name)", "map(name => 'globals/' + name)"],
+    ['runtime', 'a value for one system counts as another setting', "key.split('.')[0]", 'key'],
     ['importing', 'no setting counts', kept, '[]'],
     ['importing', 'the section does not count', kept, kept + '.map(({ key, value }) => [key, value])'],
-    ['importing', 'an unknown section counts as runtime', 'Object.hasOwn(RUNTIME_SETTINGS, section) && (', '!Object.hasOwn(RUNTIME_SETTINGS, section) || ('],
-    ['importing', 'every rendering setting counts as runtime', "rendering: ['effects/', ", "rendering: ['effects/', 'textures/', 'renderer/', "],
-    ['importing', 'the graphics driver counts as runtime', "'rendering_device/pipeline_cache/', ", "'rendering_device/', "],
-    ['importing', 'an override file counts as runtime', "'config/version', ", "'config/version', 'config/project_settings_override', "],
-    ['importing', 'a longer name counts as a runtime one', "key.startsWith(known + '.')", 'key.startsWith(known)'],
+    ['importing', 'the value does not count', kept, kept + '.map(({ section, key }) => [section, key])'],
+    ['importing', 'every rendering setting counts as runtime', judge, judge + " || section === 'rendering'"],
+    ['importing', 'every audio setting counts as runtime', judge, judge + " || section === 'audio'"],
+    ['importing', 'every autoload counts as runtime', judge, judge + " || section === 'autoload'"],
+    ['importing', 'the warnings count as runtime', judge, judge + " || key.startsWith('gdscript/warnings/')"],
+    ['importing', 'a section with a runtime setting counts whole', judge, any("known.startsWith(section + '/')")],
+    ['importing', 'an unknown section counts as runtime', judge, judge + ' || !' + any("known.startsWith(section + '/')")],
+    ['importing', 'a group with a runtime setting counts whole', judge, any("known.split('/', 2).join('/') === (section + '/' + key).split('/', 2).join('/')")],
+    ['importing', 'the neighbours of a runtime setting count as runtime', judge, any("path.posix.dirname(known) === path.posix.dirname(section + '/' + key)")],
+    ['importing', 'a longer name counts as a runtime one', judge, any("(section + '/' + key).startsWith(known)")],
+    ['importing', 'a name below a runtime one counts as runtime', judge, any("(section + '/' + key + '/').startsWith(known + '/')")],
+    ['importing', 'a runtime name counts in any section', judge, any("known.endsWith('/' + key)")],
+    ['importing', 'the graphics driver counts as runtime', "'rendering/effects/idle_motion', ", "'rendering/effects/idle_motion', 'rendering/rendering_device/driver', "],
+    ['importing', 'the texture formats count as runtime', "'rendering/effects/idle_motion', ", "'rendering/effects/idle_motion', 'rendering/textures/vram_compression/import_s3tc_bptc', "],
+    ['importing', 'an override file counts as runtime', "'application/config/version', ", "'application/config/version', 'application/config/project_settings_override', "],
     ['doubtful', 'the rest of a line is ignored', String.raw`if (!take(/[ \t]*(?:\r?\n|$)/y)) return null;`, String.raw`take(/[^\n]*/y);`],
     ['doubtful', 'a repeated setting is accepted', String.raw`if (!key || settings.has(section + '\n' + key[1])) return null;`, 'if (!key) return null;'],
     ['doubtful', 'control characters are accepted', String.raw`if (/[^\t\n\r -\ufffc\ufffe\uffff]/.test(text)) return null;`, ''],
     ['doubtful', 'a doubtful file does not count', 'if (!settings) return row.blob;', "if (!settings) return 'settings-none';"],
+    ['committed', 'the settings around a runtime one count as runtime', judge, any("known.startsWith(section + '/' + key.split('/')[0] + '/')")],
     ['committed', 'the committed text is never read', 'if (byFile.has(PROJECT)) for', 'if (false) for'],
   ];
   for (const [law, what, from, to] of faults) {

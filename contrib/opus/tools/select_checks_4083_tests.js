@@ -227,16 +227,27 @@ const laws = {
     const names = s.checksForShard(s.STORY_LANE);
     const written = ['story_test', 'arc_hook_test', 'run_resume_test', 'beat3_paths_test', 'narrative_3616_test', 'story_beat3_test',
       'story_buff_resume_test', 'faction_bridge_check', 'faction_name_check', 'pkg1a_4049_check', 'pkg2a_4049_check', 'wave3_save_migrate_test',
-      'save_test', 'narrative_modal_3649_test', 'career_honours_test'];
+      'save_test', 'narrative_modal_3649_test', 'career_honours_test', 'pause_menu_4302_check', 'text_playtest_test', 'pkg3a_4049_check'];
     // The words that name the arcs, found in the check itself, and the story folder's own checks.
     const found = distributed.filter(script => script.startsWith('story/') ||
-      /story\/data|load_arc|bind_story_arcs|story\/story\.gd|story\/arc\.gd/.test(textOf('godot/' + script))).map(nameOf);
+      /story\/data|load_arc|bind_story_arcs|story\/story\.gd|story\/arc\.gd|text_playtest\.gd/.test(textOf('godot/' + script))).map(nameOf);
     assert(found.length >= 30, 'found only ' + found.length + ' story checks');
     for (const name of new Set([...written, ...found])) assert(names.includes(name), 'the story lane lost ' + name);
+    // A run played through the real campaign meets the arcs too, and its check may name neither.
+    const players = campaignPlayers();
+    assert(players.length >= 25, 'found only ' + players.length + ' checks that play a campaign run');
+    for (const name of players) {
+      assert(names.includes(name) || Object.hasOwn(MEETS_NO_ARC, name), name + ' opens the campaign and plays a run: add it to STORY_CHECKS in ' +
+        'select_checks.js, or to MEETS_NO_ARC here with the reason it reads no story arc');
+    }
+    assert.deepEqual(Object.keys(MEETS_NO_ARC).filter(name => names.includes(name) || !players.includes(name)), [], 'MEETS_NO_ARC names a check it need not');
     assert.equal(new Set(names).size, names.length, 'a check runs twice');
     assert(names.every(name => distributed.some(script => nameOf(script) === name)), 'the story lane names an unknown check');
     for (const name of ['unlocked_bot_test', 'round_save_stress', 'map_travel_test']) assert(!names.includes(name), 'the story lane runs ' + name);
     assert(names.length * 3 < s.checksForShard(3).length, 'the story lane is no smaller than the campaign area');
+    const seconds = new Map(live.times.split(/\r?\n/).map(line => line.split(' ')));
+    const work = names.reduce((sum, name) => sum + Number(seconds.get(name) ?? 10), 0);
+    assert(work > 0 && work <= 1440, 'the story lane holds ' + work + ' s of checks, more than one runner takes');
   },
   // Fix 4: each plain test script keeps its wider plan or runs in a lane with itself, its users and the source scans.
   testLane(s) {
@@ -303,6 +314,9 @@ const laws = {
       ['a name used twice', [TEST, 'godot/ui/test/seam_4735_check.gd'], index],
       ['more than 40 tests', many, index],
       ['more seconds than one runner has', [TEST], files => ({ tracked: files, list: live.list, times: 'seam_4735_check 1441\n' })],
+      ['a time that is not a number', [TEST], files => ({ tracked: files, list: live.list, times: 'seam_4735_check soon\n' })],
+      ['a time that is not a number beside a good one', [TEST, 'godot/ui/test/good_4735_check.gd'],
+        files => ({ tracked: files, list: live.list, times: 'seam_4735_check 5\ngood_4735_check 5s\n' })],
     ]) assert(!isNarrow(s.select(files, true, read)), what + ' must keep the wider plan');
     // The live reader, with this checkout's own index.
     const kept = 'godot/' + distributed.find(script => script.startsWith('ui/test/') && tracked.includes('godot/' + script));
@@ -325,6 +339,42 @@ function usersOf(script) {
   const users = new Set(named.get(script));
   for (const user of users) for (const next of named.get(user) ?? []) if (next !== script) users.add(next);
   return users;
+}
+
+// Checks that open the real campaign (Main, its host, its scene or the text playtest, which attach the story) and play a run, by
+// a plain search of each one and the helpers it names. The story lane runs them, or this list says why they read no arc.
+const MEETS_NO_ARC = {
+  unlocked_bot_test: 'a bot battle, whose campaign has no story', enemy_boss_bot_test: 'a bot battle, whose campaign has no story',
+  r_guard_4093_check: 'a bot battle, whose campaign has no story', campaign_saves_1556_test: 'a campaign beside a host that never starts',
+  ai_level_fleet_check: 'a campaign beside a host that never starts', music_reward_burn5_check: 'a campaign beside a host that never starts',
+  phase05_2565_check: 'a campaign beside a host that never starts', front_end_test: 'a stand-in Main whose new_run only takes a note',
+  release_recovery_check: 'the host stops at broken tables, before the run', campaign_host_prefetch_burn6_check: 'stops at the admiral page',
+  title_boot_order_burn6_check: 'a stand-in player path, and no run', playtest_notes_check: 'a stand-in Main and host',
+  export_identity_4287_check: 'names files and plays nothing', battle_feel_ux1_burn5_check: 'presses Continue after a battle',
+  ship_warm_2466_check: 'borrows the bench battle, and starts no run',
+};
+let playersFound;
+function campaignPlayers() {
+  if (playersFound) return playersFound;
+  const texts = new Map(), exists = new Set(under('godot/'));
+  const read = script => {
+    if (!texts.has(script)) texts.set(script, textOf('godot/' + script).replace(/^\s*#.*$/gm, ''));
+    return texts.get(script);
+  };
+  const opens = /main\/main\.(?:gd|tscn)|campaign_host\.gd|campaign_scene\.gd|campaign\/campaign\.tscn|text_playtest\.gd|"Story"/;
+  const plays = /\b(?:pickAspect|continueRun|new_run|introModal|_advance_sector|pendingArc|player_path)\b|"continue"/;
+  return playersFound = distributed.filter(script => {
+    const seen = new Set([script]);
+    for (const from of seen) {
+      for (const [, ref] of read(from).matchAll(/["']([^"'\r\n]+\.gd)["']/g)) {
+        for (const to of [ref.replace(/^res:\/\//, ''), path.posix.join(path.posix.dirname(from), ref)]) {
+          if (/(?:^|\/)(?:test|bench)\/|^tools\/ci\/|^rules\/sim\//.test(to) && exists.has('godot/' + to)) seen.add(to);
+        }
+      }
+    }
+    const all = [...seen].map(read).join('\n');
+    return opens.test(all) && plays.test(all);
+  }).map(nameOf);
 }
 
 // Checks that list folders and look for .gd files. A new one lands here until someone says what it reads.
@@ -372,7 +422,11 @@ const faults = [
   ['mixedEdits', 'a game input counts as a tool', ' && !covers(GAME_TOOLS, p)', ''],
   ['mixedEdits', 'an unknown path is ignored', 'if (!groups.length) return full(', 'if (!groups.length) continue; else if (0) return full('],
   ['storyLane', 'the lane runs the bot battle', 'gameCoreShard: 0, why: [\n    story', 'gameCoreShard: 1, why: [\n    story'],
-  ['storyLane', 'the campaign story checks are dropped', `STORY_CHECKS = ['story_beat3_test', 'story_buff_resume_test']`, 'STORY_CHECKS = []'],
+  ['storyLane', 'the campaign story checks are dropped', `STORY_CHECKS = ['story_beat3_test', 'story_buff_resume_test', `, 'STORY_CHECKS = ['],
+  ['storyLane', 'the pause menu run is dropped', `'pause_menu_4302_check', `, ''],
+  // No list above names this one: only the search for checks that play a campaign run finds it.
+  ['storyLane', 'a continued run is dropped', `, 'title_continue_test'];`, '];'],
+  ['storyLane', 'the text playtest no longer counts', String.raw`|\btext_playtest\.gd\b/;`, '/;'],
   ['storyLane', 'the scan for story readers is dropped', '||\n    STORY_LAYER.test(readSource(script))', ''],
   ['testLane', 'a check that reads every script is dropped', `, 'hud_svg_keep_4297_check'];`, '];'],
   ['testLane', 'the users of a test are dropped', 'needed.has(script) || SOURCE_SCANS', 'script === changed[0] || SOURCE_SCANS'],
@@ -388,6 +442,7 @@ const faults = [
   ['proof', 'a deleted test is trusted', 'if (!files.every(file => tracked.includes(file))) return null;', ''],
   ['proof', 'a gpu row is trusted', 'if (!scripts.every(script => rows.has(script))) return null;', ''],
   ['proof', 'one runner takes any amount of work', 'TEST_LANE_SECONDS = 1440', 'TEST_LANE_SECONDS = 14400'],
+  ['proof', 'a time that is not a number is trusted', '!Number.isFinite(total) || ', ''],
   ['proof', 'one lane takes any number of tests', 'TEST_LANE_SCRIPTS = 40', 'TEST_LANE_SCRIPTS = 400'],
   ['proof', 'an unknown number runs nothing', 'if (changed.length !== 1) throw new Error(', 'if (changed.length !== 1) return []; if (0) throw new Error('],
 ];
@@ -429,6 +484,9 @@ const arcPlan = pr([ARC]);
 assert.equal([arcPlan.game_mode, arcPlan.game_shards, arcPlan.game_core_shard, arcPlan.game_shard_count].join(' '), 'area:100 [1] 0 1');
 const pushed = hostedPlan({ main: true, paths: [ARC], prepare: true }).outputs;
 assert.equal([pushed.game_mode, pushed.game_shards, pushed.game_core_shard].join(' '), 'area:100 [1] 0', 'a main push of arc text alone');
+// Checks that meet the arcs inside a played run. The local plan has its own rule and leaves the text playtest to the hosted one.
+verifyDependencies(['ui/test/pause_menu_4302_check.gd', 'main/test/title_continue_test.gd', 'campaign/test/pkg3a_4049_check.gd'].map(script => [ARC, script]));
+assert(gameChecks(arcPlan.game_mode, 1, 1, godot).includes('text_playtest_test'), 'hosted: an arc edit needs text_playtest_test');
 assert(arcPlan.run_game && arcPlan.run_godot_prepare && arcPlan.run_standing && !arcPlan.run_parity && !arcPlan.run_rules_safety && !arcPlan.run_a16);
 for (const file of [NODE_ONLY[0], '.claude/rules/ships.md']) {
   const plan = pr([file]);

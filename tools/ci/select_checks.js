@@ -167,8 +167,11 @@ function gamePlan(list, enabled, balance = true) {
 // Anything a lane cannot prove, such as a deleted test or one with its own workflow step, keeps the plan it had.
 const STORY_ARCS = /^godot\/story\/data\/arcs\/[\w-]+\.json$/;
 const STORY_LANE = 100;
-const STORY_LAYER = /story\/(?:data\b|arc\.gd|story\.gd)|\b(?:arc_beat|arc_source|bind_story_arcs|load_arc)\b/;
-const STORY_CHECKS = ['story_beat3_test', 'story_buff_resume_test'];   // story checks that reach the layer through the campaign
+// The text playtest binds the arcs itself, so a check that starts it counts as naming them.
+const STORY_LAYER = /story\/(?:data\b|arc\.gd|story\.gd)|\b(?:arc_beat|arc_source|bind_story_arcs|load_arc)\b|\btext_playtest\.gd\b/;
+// Checks that reach the layer and do not name it: two through the campaign, two through a run that the real Main starts or
+// continues, whose host attaches the story. select_checks_4083_tests fails on a new check of that kind until it is placed.
+const STORY_CHECKS = ['story_beat3_test', 'story_buff_resume_test', 'pause_menu_4302_check', 'title_continue_test'];
 const PLAIN_TEST = /^godot\/(?!(?:.*\/)?(?:saves?|saved|fixtures)\/)(?:[\w.-]+\/)*test\/(?:[\w.-]+\/)*[\w-]+_(?:check|test)\.gd$/;
 const TEST_LANE = 1000;
 const testLane = script => TEST_LANE + parseInt(createHash('sha256').update(script).digest('hex').slice(0, 12), 16);
@@ -201,7 +204,8 @@ function testLanes(files, read) {
     const rows = new Map([...headlessRows(build({ text: list, files: scripts }).lines.join('\n'))].map(row => [row.script, row.name]));
     if (!scripts.every(script => rows.has(script))) return null;
     const seconds = new Map(times.split(/\r?\n/).map(line => line.split(' ')));
-    if (scripts.reduce((sum, script) => sum + Number(seconds.get(rows.get(script)) ?? 10), 0) > TEST_LANE_SECONDS) return null;
+    const total = scripts.reduce((sum, script) => sum + Number(seconds.get(rows.get(script)) ?? 10), 0);
+    if (!Number.isFinite(total) || total > TEST_LANE_SECONDS) return null;   // a time that is not a number proves nothing
   } catch { return null; }
   return scripts.map(testLane).sort((a, b) => a - b);
 }
@@ -501,7 +505,7 @@ const ROW_GROUPS = [
       ...opusFiles(['test_teardown', 'job_bat_lint', 'gpu_test_fixture']),
       'contrib/opus/pc/2533/capture_pilots.bat', 'contrib/opus/pc/2827/capture_rows.json']),
   // Issue 4532: the job reads its shot list and the bench, builds its packet with the picture tools, and names hulls
-  // from the hull table. tools/ci/ changes run every row already.
+  // from the hull table. pre_push_lint.js, which it loads, has its own entry in ROW_INPUTS.
   opusGroup('Where Ryan Plays', ['where_ryan_plays_tests'], ['tools/pc/', 'godot/bench/', 'godot/render/hull_table.gd',
     'tools/picture_provenance.py', 'tools/picture_font.json', ...opusFiles(['find_python'])]),
   // The cleanup fixture also asserts the wording of RULEBOOK 3.3. A change to the
