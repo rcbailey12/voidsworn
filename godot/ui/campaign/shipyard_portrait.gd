@@ -14,6 +14,7 @@ const MAX_CACHE := 128                       # 64 shipyard and 64 fleet pictures
 static var _snapshot_cache := {}             # cache key -> ImageTexture (cleared in clear_static)
 static var _snapshot_lru: Array = []         # not GPU: oldest -> newest cache keys
 static var _pending_snapshots: Array = []    # not GPU: pending 1-frame capture jobs
+static var _pins := {}                       # not GPU: top-down cache key -> {weapon slot: [Vector2, ...]} (issue 4760)
 static var _frame_hooked := false
 
 
@@ -43,6 +44,7 @@ static func put_cached(key: String, tex: ImageTexture, max_entries := MAX_CACHE)
 	while _snapshot_lru.size() > cap:
 		var victim := str(_snapshot_lru.pop_front())
 		_snapshot_cache.erase(victim)
+		_pins.erase(victim)
 
 
 static func cache_size() -> int:
@@ -103,7 +105,7 @@ static func _find_pending(key: String) -> Dictionary:
 static func _reuse_cached_or_pending(key: String, code: String, target: Object = null) -> Dictionary:
 	var cached := get_cached(key)
 	if cached != null:
-		return {"code": code, "installed": true, "texture": cached, "viewport": null, "cached": true}
+		return {"code": code, "installed": true, "texture": cached, "viewport": null, "cached": true, "pins": _pins_for(key)}
 	var job := _find_pending(key)
 	if job.is_empty():
 		return {}
@@ -118,6 +120,7 @@ static func _reuse_cached_or_pending(key: String, code: String, target: Object =
 		"texture": vp.get_texture(),
 		"viewport": vp,
 		"cached": false,
+		"pins": _pins_for(key),
 		"_snapshot_targets": targets,
 	}
 	var arts: Array = job["arts"]
@@ -198,6 +201,7 @@ static func clear_static() -> void:
 	_pending_snapshots.clear()
 	_snapshot_cache.clear()
 	_snapshot_lru.clear()
+	_pins.clear()
 
 
 ## Names the picture's hull without loading it, so a cached picture costs no scene load (issue 4588).
@@ -285,19 +289,55 @@ static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector
 	return art
 
 
+# A copy, so a caller that edits its pins cannot change the next visit's.
+static func _pins_for(key: String) -> Dictionary:
+	return (_pins.get(key, {}) as Dictionary).duplicate(true)
+
+
+## Where each gun sits on the top-down picture (issue 4760): {weapon slot: [Vector2, ...]}, 0..1 from its top left corner.
+## Reads the hull's hp_w<slot>_<gun>_<arc>_<n> points (docs/ship_pipeline/HARDPOINTS.md) along the camera's axes: +X (bow) is right
+## and +Z (starboard) is down. guns is derive(ship)["weapons"]. A point counts only when its name holds that slot's gun, since a
+## variant can wear its class hull, and a gun left without one gets an outline pin. With no guns: every point, as named.
+## A muzzle past the edge of the picture has its pin just inside that edge.
+static func pins_of(root: Node3D, center: Vector3, span: float, aspect: float = 0.5, guns: Array = []) -> Dictionary:
+	var out := {}
+	var pattern := RegEx.create_from_string("^hp_w(\\d+)_([A-Za-z0-9_]+)_[FTPS]_\\d+$")   # fx_hull.gd HP_RE "gun"
+	for node: Node3D in (root.find_children("hp_w*", "Node3D", true, false) if root != null else []):
+		var found := pattern.search(String(node.name))
+		if found == null:
+			continue
+		var slot := found.get_string(1).to_int()
+		if not guns.is_empty() and (slot >= guns.size() or str(guns[slot]["id"]) != found.get_string(2)):
+			continue
+		# A turret's points turn with it, so place each through all its parents. This is global_transform, which Godot refuses
+		# while the page is not in the tree yet.
+		var at := node.transform
+		var up := node.get_parent_node_3d()
+		while up != null:
+			at = up.transform * at
+			up = up.get_parent_node_3d()
+		if not out.has(slot):
+			out[slot] = [] as Array[Vector2]
+		out[slot].append(Vector2(0.5 + (at.origin.x - center.x) / span, 0.5 + (at.origin.z - center.z) / (span * aspect)).clampf(0.01, 0.99))
+	return ShipyardDiagram.fill_pins(guns, out)
+
+
 ## True top-down orthographic render of the installed ship with its bow to the RIGHT, port UP and starboard DOWN, as the
-## arc bench draws its cones (shipyard_diagram.gd BOW_SCREEN_RAD, issue 4299).
+## arc bench draws its cones (shipyard_diagram.gd BOW_SCREEN_RAD, issue 4299). "pins" holds every gun's place on it.
 static func make_topdown(parent: Node, C, ship: Dictionary, pixels: Vector2i, target: Object = null) -> Dictionary:
 	var info := _resolve_code(C, ship)
 	var ckey := cache_key("topdown", str(ship["tpl"]), str(info["code"]), pixels)
+	var guns: Array = C.derive(ship)["weapons"]
+	if not _pins.has(ckey):
+		_pins[ckey] = pins_of(null, Vector3.ZERO, 1.0, 0.5, guns)   # outline pins, until the hull below is read
 	var hit := _reuse_cached_or_pending(ckey, str(info["code"]), target)
 	if not hit.is_empty():
 		return hit
 	if DisplayServer.get_name() == "headless":
-		return {"code": info["code"], "installed": false, "texture": null}
+		return {"code": info["code"], "installed": false, "texture": null, "pins": _pins_for(ckey)}
 	var built := _load_installed(info["code"])
 	if built == null and info["cls"] != "Squadron":
-		return {"code": info["code"], "installed": false, "texture": null}
+		return {"code": info["code"], "installed": false, "texture": null, "pins": _pins_for(ckey)}
 	var vp := SubViewport.new()
 	vp.size = pixels
 	vp.own_world_3d = true
@@ -326,6 +366,8 @@ static func make_topdown(parent: Node, C, ship: Dictionary, pixels: Vector2i, ta
 	# Looking down -Y with up = -Z maps world +X (bow) to screen RIGHT, +Z (starboard) to DOWN.
 	camera.look_at_from_position(center + Vector3(0.0, maxf(10.0, view.L * 2.2), 0.0), center, Vector3.FORWARD)
 	camera.current = true
-	var art := {"code": info["code"], "installed": true, "texture": vp.get_texture(), "viewport": vp, "cached": false}
+	_pins[ckey] = pins_of(view.hull, center, camera.size, float(pixels.y) / float(pixels.x), guns)
+	var art := {"code": info["code"], "installed": true, "texture": vp.get_texture(), "viewport": vp, "cached": false,
+		"pins": _pins_for(ckey)}
 	_schedule_snapshot(ckey, vp, art, target)
 	return art
