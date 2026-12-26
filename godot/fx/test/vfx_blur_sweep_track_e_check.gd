@@ -30,7 +30,7 @@ const DEATH_STOCK := "res://fx/atlases/death/"
 const FULL_CELL := Vector4(0.0, 0.0, 1.0, 1.0)
 const BURST_CROP := Vector4(0.38, 0.38, 0.24, 0.24)
 const CHANNELS := ["color", "flow", "thickness"]
-const PARTS := 7
+const PARTS := 8
 const SCREEN := Vector2(1280, 720)
 const LENS := 24.0
 const BATTLE_LENS := 45.0
@@ -45,8 +45,8 @@ const DIRECTIONS := 72   # spread evenly over the whole sphere, on top of a ring
 const RING := [0.6, 1.5, 2.7, 4.0, 10.0]   # degrees off the jet
 const SPOTS := [Vector2.ZERO, Vector2(0.55, 0.2), Vector2(-0.3, -0.38), Vector2(-0.65, 0.35)]   # hole on screen, as tangents
 const HOLD := 40.0   # how far from its hole, in pixels at camera 26, a plume seen side on may start (the old picture: 30)
-# How much of a jet the camera sees, as a share of its length. Under END_ON it is seen from its end, where it draws as a
-# round puff sliding onto its hole, so up to half of that puff (END_SPILL, in pixels at camera 26) lies on the far side.
+# How much of a jet the camera sees, as a share of its length. Under END_ON it is seen from its end, where it is a
+# round cloud sliding onto its hole, so up to half of that cloud (END_SPILL, in pixels at camera 26) lies on the far side.
 const END_ON := 0.045
 const END_SPILL := 36.0
 const POLE := [0.0, 0.0001, 0.005, 0.01, 0.02, 0.05, 0.15]
@@ -56,15 +56,54 @@ const TURN_PX := 45.0   # and in one degree of camera travel past the jet's end,
 const ORBIT := 0.00225   # half of Codex's orbit step across the end, a quarter of a degree in all, in radians
 const ORBIT_PX := [1.0, 5.0]   # the most gas may move in it: the first puff's (a flip was 26), and that of any puff, the
 # last of which has flown 10 units nearer the camera by its end
-const ALL_BAKE := 0.18   # from here the whole picture is the bake. Under 0.04 it is all round puff
+const ALL_JET := 0.18   # from here the picture is only drawn along its jet. Under 0.04 it is only drawn square to the screen
+const SPREAD := [0.07, 0.09]   # how far the end view's gas may lie from its hole on average, in card sizes: in the first cell,
+# which would be 0.096 drawn as two halves, and in any
+const ART_SHOWS := 0.02   # the least a change to the art may change the end view, out of 1
+
+# The vertex probe, taught to read pictures, so the fragment's own lines can be run on the real art as well. A picture is what
+# _bytes returns, a {"flat": Vector4} of one colour, one turned over ("negative"), or a {"lump": true}: in every cell, thickest
+# in the middle. `strays` counts gas read from any cell but the two being shown.
+class Lines extends "res://tools/ci/vertex_probe.gd":
+	var strays := 0
+
+	func _call(name: String, a: Array) -> Variant:
+		match name:
+			"texture": return _read(a[0], a[1])
+			"floor": return floorf(a[0])
+			"mod": return fposmod(a[0], a[1])
+			"clamp" when a[0] is Vector2: return (a[0] as Vector2).clamp(a[1], a[2])
+		return super(name, a)
+
+	func _read(picture: Dictionary, uv: Vector2) -> Vector4:
+		if is_same(picture, env["atlas"]) and float(int(uv.y * 4.0) * 4 + int(uv.x * 4.0)) not in [env["a"], env["b"]]:
+			strays += 1
+		if picture.has("lump"):
+			return Vector4.ONE * maxf(1.0 - (uv * 4.0 - (uv * 4.0).floor() - Vector2(0.5, 0.5)).length() * 2.0, 0.0)
+		if picture.has("flat"):
+			return picture["flat"]
+		var wide: int = picture["wide"]
+		var data: PackedByteArray = picture["data"]
+		var x := clampf(uv.x * wide - 0.5, 0.0, wide - 1.001)
+		var y := clampf(uv.y * wide - 0.5, 0.0, wide - 1.001)
+		var at := (int(y) * wide + int(x)) * 4
+		var fx := x - int(x)
+		var fy := y - int(y)
+		var out := Vector4.ZERO
+		for near: Array in [[at, (1.0 - fx) * (1.0 - fy)], [at + 4, fx * (1.0 - fy)], [at + wide * 4, (1.0 - fx) * fy], [at + wide * 4 + 4, fx * fy]]:
+			var k: int = near[0]
+			out += Vector4(data[k], data[k + 1], data[k + 2], data[k + 3]) * near[1] / 255.0
+		return Vector4.ONE - out if picture.has("negative") else out
+
 
 var failures := 0
 var checks := 0
 var _gas := {}   # each picture is read once
 var _pixels := {}
-var _bakes := {}   # where the gas lies in the bake, and in the round puff, by age
-var _puffs := {}
-var _handovers := {}   # the shader lines that hand a card over to its round puff, ready to run
+var _bakes := {}   # where the gas lies in the picture, and in the view from its end, by age
+var _ends := {}
+var _edges := {}   # how far out the end view's faint edge reaches
+var _handovers := {}   # the shader lines that draw a card's end view, ready to run
 var done := 0   # a part that stops early leaves this short, so it can never read as a pass
 
 
@@ -102,7 +141,8 @@ func _run() -> void:
 	fx.release(false)
 	fx.free()
 	await _gun_vents(world, cam)
-	await _end_on(world, cam)
+	await _end_on(world, cam, false)
+	await _end_on(world, cam, true)
 	world.free()
 	FX.clear_static()
 	STATIC_CACHES.clear_all()
@@ -336,7 +376,7 @@ func _drawn(card: Dictionary, view: Dictionary, share: float, spot: Vector2, tro
 	inputs["scene_t"] = float(card["born"]) + float(card["life"]) * share
 	inputs["VERTEX"] = Vector3(spot.x, spot.y, 0)
 	card["left"] = probe.run(inputs)   # every name the vertex step left behind
-	card["left"].merge({"v_end_mix": Vector2.ONE})   # a shader with no handover is all bake
+	card["left"].merge({"v_end_mix": Vector2.ONE})   # a shader with no handover only draws along the jet
 	var clip: Vector4 = card["left"].get("POSITION", Vector4.ZERO)
 	if not probe.trouble.is_empty():
 		trouble.append(probe.trouble)
@@ -372,10 +412,10 @@ func _gaps(cards: Array, gas: Dictionary, at: Vector3, out_dir: Vector3, far: fl
 					var y := clampf((rows.x - rect.y) / rect.w, 0.0, 1.0) - 0.5
 					var gap := _out(cards[c], view, f / 15.0, y, out["trouble"])
 					var bake: float = cards[c]["left"]["v_end_mix"].x
-					if view["shown"] >= ALL_BAKE:
+					if view["shown"] >= ALL_JET:
 						out["bake"] = minf(out["bake"], bake)
 					elif bake < 1.0:
-						gap = minf(gap, _puff_edge(cards[c], view, f / 15.0, out["trouble"]))
+						gap = minf(gap, _end_edge(cards[c], view, f / 15.0, out["trouble"]))
 					if gap < out[alpha][0]:
 						out[alpha] = [gap, "puff %d frame %d, seen from %d degrees round and %d up" % [c + 1, f, look.x, look.y]]
 					if look == VIEWS[0] and alpha == ALPHAS[0]:
@@ -387,7 +427,7 @@ func _gaps(cards: Array, gas: Dictionary, at: Vector3, out_dir: Vector3, far: fl
 # drawn behind the hole, and neither is the card's far end. Seen from all over the sphere and from close round the jet,
 # through both lenses, with the hole in the middle of the screen and out near its edges. A jet seen from its end counts on
 # its own. Returns [least pixels, where, how many places were measured, least pixels end on, how many of those, how many
-# places with a good view of the jet drew anything but the bake].
+# places with a good view of the jet drew any of the end view].
 func _seat_over_sphere(cards: Array, at: Vector3, out_dir: Vector3, trouble: Array) -> Array:
 	var least := [INF, "nothing seen", 0, INF, 0, 0]
 	var froms: Array[Vector3] = []
@@ -413,8 +453,8 @@ func _seat_over_sphere(cards: Array, at: Vector3, out_dir: Vector3, trouble: Arr
 					for y: float in ([-WEAP.VENT_SEAT] if spot == Vector2.ZERO else [-WEAP.VENT_SEAT, 0.5]):
 						var gap := _out(cards[c], view, share, y, trouble)
 						if cards[c]["left"]["v_end_mix"].x < 1.0:
-							gap = minf(gap, _puff_edge(cards[c], view, share, trouble))
-							least[5] += int(view["shown"] * (1.0 if view["facing"] else 0.7) >= ALL_BAKE)
+							gap = minf(gap, _end_edge(cards[c], view, share, trouble))
+							least[5] += int(view["shown"] * (1.0 if view["facing"] else 0.7) >= ALL_JET)
 						least[2] += 1
 						if end_on:
 							least[3] = minf(least[3], gap * far / 26.0)
@@ -479,7 +519,7 @@ func _gun_vents(world: Node3D, cam: Camera3D) -> void:
 									"%s: at camera %d the %d%% edge of the gas stays off the hull (nearest %.1f px out, %s)%s" % [
 										how, far, roundi(alpha * 100.0), gaps[alpha][0], gaps[alpha][1], "".join(gaps["trouble"].slice(0, 1))])
 								ways += 1
-							_check(gaps["bake"] == 1.0, "%s: at camera %d every view that shows the jet draws the bake and nothing else (%.6f)" % [
+							_check(gaps["bake"] == 1.0, "%s: at camera %d every view that shows the jet draws the picture along it and nothing else (%.6f)" % [
 								how, far, gaps["bake"]])
 							_check(gaps["side"] <= HOLD * 26.0 / far, "%s: side on at camera %d the plume starts at its hole (%.1f px out)" % [
 								how, far, gaps["side"]])
@@ -489,9 +529,9 @@ func _gun_vents(world: Node3D, cam: Camera3D) -> void:
 							"%s: from %d places all over the sphere no gas can be behind its hole (nearest %.2f px out: %s)" % [
 								how, least[2] - least[4], least[0], least[1]])
 						_check(least[4] >= 36 and least[4] <= 200 and least[3] >= -END_SPILL,
-							"%s: seen from its end (%d places) it reaches no further back than half a round puff (%.1f px)" % [
+							"%s: seen from its end (%d places) it reaches no further back than half its own cloud (%.1f px)" % [
 								how, least[4], least[3]])
-						_check(least[5] == 0, "%s: with a good view of the jet it is all bake, from everywhere (%d places are not)" % [how, least[5]])
+						_check(least[5] == 0, "%s: with a good view of the jet it is all drawn along it, from everywhere (%d places are not)" % [how, least[5]])
 				_salvo(fx, false)
 				for i in 90:
 					fx.step(1.0 / 60.0)
@@ -505,8 +545,10 @@ func _gun_vents(world: Node3D, cam: Camera3D) -> void:
 # Codex on PR 4608, round 4: with the camera still, the first puff of a gauss vent seen nearly from its end jumped 153 px
 # across its hole in one frame. Under a cutoff the card was turned to straight up, and the puff crossed that cutoff alone.
 # So all four puffs are followed frame by frame from Codex's own camera, and then the camera is walked past the jet's end.
-func _end_on(world: Node3D, cam: Camera3D) -> void:
+# The Compatibility renderer's version of the shader has the same vertex step, so there only the end view itself is run.
+func _end_on(world: Node3D, cam: Camera3D, compat: bool) -> void:
 	var fx := _new_fx(world, cam, true)
+	fx.compat = compat   # before its first vent, so its shaders are built for that renderer
 	var lean := Basis(Vector3.RIGHT, deg_to_rad(-11.0))
 	var ship = _add_ship(fx, world, "leaning", "sunward", Vector3.ZERO, lean)
 	var hatch := {"p": lean * Vector3(0.0, 1.1, 0.0), "n": lean * Vector3.UP}
@@ -524,9 +566,9 @@ func _end_on(world: Node3D, cam: Camera3D) -> void:
 			[PI / 2.0, deg_to_rad(11.0), hatch["p"], deg_to_rad(11.0)]],
 	}
 	var rig := RIG.new()
-	for shot_name: String in shots:
+	for shot_name: String in (["a gauss exit"] if compat else shots.keys()):
 		for batched in [false, true]:
-			var how: String = shot_name + (", in a salvo's batch" if batched else ", on its own")
+			var how: String = shot_name + (", in a salvo's batch" if batched else ", on its own") + (", Compatibility" if compat else "")
 			_salvo(fx, batched)
 			(shots[shot_name][0] as Callable).call()
 			for i in 90:   # the round after this one comes out of the pool, as in a real battle
@@ -535,9 +577,10 @@ func _end_on(world: Node3D, cam: Camera3D) -> void:
 			var hole: Dictionary = (shots[shot_name][0] as Callable).call()
 			var cards := _vent_cards(fx, batched)
 			var jet: Vector3 = shots[shot_name][1]
-			var found: bool = cards.size() == 4 and hole.has("p") and (hole["n"] as Vector3).is_equal_approx(jet)
+			var found: bool = cards.size() == 4 and hole.has("p") and (hole["n"] as Vector3).is_equal_approx(jet) \
+				and cards[0]["mat"].shader.code.contains("#define COMPAT\n") == compat
 			_check(found, "%s: four puffs stand on a leaning hull (%d)" % [how, cards.size()])
-			if found:
+			if found and not compat:
 				for lens: float in [BATTLE_LENS, LENS]:
 					rig.callv("_set_pose", shots[shot_name][2])
 					_still_camera("%s, lens %d" % [how, lens], cards, _view_from(rig.transform, hole["p"], jet, lens))
@@ -548,12 +591,15 @@ func _end_on(world: Node3D, cam: Camera3D) -> void:
 						views.append(_view_from(rig.transform, hole["p"], jet, lens))
 					_over_the_end("%s, lens %d" % [how, lens], cards, views)
 				_past_the_end(how, cards, hole["p"], jet)
+			if found:
 				_round_end_on(how, cards, hole["p"], jet)
+				if shot_name == "a gauss exit":   # a hatch's card has the same shader and pictures
+					_art_at_the_end(how, cards[0])
 			_salvo(fx, false)
 			for i in 90:
 				fx.step(STEP)
-	for batched in [false, true]:
-		_never_a_puff(fx, batched, lean * Vector3.BACK)
+	for batched in ([] if compat else [false, true]):
+		_no_end_view(fx, batched, lean * Vector3.BACK)
 	rig.free()
 	fx.release(false)
 	fx.free()
@@ -561,9 +607,9 @@ func _end_on(world: Node3D, cam: Camera3D) -> void:
 	done += 1
 
 
-# Only a stretched gun vent has a round end view. An unstretched vent, the exhaust's stretched card and every other burst
-# draw the bake alone, from the end too.
-func _never_a_puff(fx: FX, batched: bool, jet: Vector3) -> void:
+# Only a stretched gun vent has an end view. An unstretched vent, the exhaust's stretched card and every other burst draw
+# their picture along the jet alone, from the end too.
+func _no_end_view(fx: FX, batched: bool, jet: Vector3) -> void:
 	_salvo(fx, batched)
 	WEAP._burst(fx, Vector3.ZERO, jet, fx.now, 2.0, "vent", 0.5, Color.WHITE)
 	fx._run_later()
@@ -584,7 +630,7 @@ func _never_a_puff(fx: FX, batched: bool, jet: Vector3) -> void:
 			_drawn(card, _view(jet.rotated(Vector3.UP, off), Vector3.ZERO, jet, 26.0, LENS), 0.5, Vector2.ZERO, trouble)
 			least = minf(least, card["left"]["v_end_mix"].x)
 	_check(trouble.is_empty() and plain == 1 and cards.size() == (1 if batched else 4) and least == 1.0,
-		"%s: every other card draws the bake alone, from its end too (%d looked at, %.6f)" % ["batched" if batched else "single", cards.size(), least])
+		"%s: every other card draws along its jet alone, from its end too (%d looked at, %.6f)" % ["batched" if batched else "single", cards.size(), least])
 
 
 # The plume's whole life at 60 frames a second under a camera that never moves.
@@ -714,89 +760,203 @@ func _over_the_end(how: String, cards: Array, views: Array) -> void:
 		"%s: held on the end, the first cells' gas rests on the hole (%.3f px off, moves %.3f px)" % [how, off, move])
 
 
-# From the end a puff has to look the same whichever way its card is turned, in every cell, whatever the bake holds there, and
-# be as bright as the bake it stands in for. Then the lines that mix the two are run at random places.
+# From the end a card has to draw the same thing at every pixel whichever way it is turned, whatever it holds along its jet
+# there. So the camera steps right round the jet's end, a hair off it, and the live lines are run at the same pixels each time.
+# Then the end view has to be as bright as the picture it stands in for, and mix with it plainly.
 func _round_end_on(how: String, cards: Array, at: Vector3, jet: Vector3) -> void:
 	var trouble: Array = []
 	var card: Dictionary = cards[0]
-	_drawn(card, _view(jet, at, jet, 26.0, LENS), 0.5, Vector2.ZERO, trouble)
-	var end: Vector2 = card["left"]["v_end_mix"]
+	var side := jet.cross(Vector3.RIGHT).normalized()
+	var turns := []
+	for k in 8:
+		var view := _view((jet + side.rotated(jet, k * TAU / 8.0) * 0.0001).normalized(), at, jet, 26.0, LENS)
+		var middle := _drawn(card, view, 0.5, Vector2.ZERO, trouble)
+		var turn := {}
+		for corner: Vector2 in [Vector2(0.5, 0.0), Vector2(0.0, 0.5)]:
+			var drawn := (_drawn(card, view, 0.5, corner, trouble) - middle) * 2.0
+			turn[corner] = [drawn, (card["left"]["card_spot"] as Vector2) * 2.0]
+		turn["end"] = card["left"]["v_end_mix"]
+		turns.append(turn)
+	var wide: Vector2 = turns[0][Vector2(0.5, 0.0)][0]
+	var tall: Vector2 = turns[0][Vector2(0.0, 0.5)][0]
+	var folded := tall.length() / wide.length() * 0.6
+	var flips := -1.0
+	for k in 4:
+		flips = maxf(flips, (turns[k][Vector2(0.0, 0.5)][0] as Vector2).normalized().dot((turns[k + 4][Vector2(0.0, 0.5)][0] as Vector2).normalized()))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4602
 	var uneven := 0.0
+	var most := 0.0   # of the picture drawn along the jet
 	var light := Vector2(INF, 0.0)
+	var spread := []
 	for f in CARD_FRAMES:
-		for r: float in [0.0, 0.03, 0.06, 0.09, 0.12, 0.15]:
+		for r: float in [0.0, 0.04, 0.08, 0.12]:
+			var pixel := Vector2.from_angle(f + r * 40.0) * r * wide.length() / 0.6
 			var first := []
-			for k in 8:
-				var spot := Vector2.from_angle(k * TAU / 8.0 + 0.3) * r / Vector2(0.6, end.y)
-				var left := _mixed(card, f / 15.0, end, spot, Vector4(rng.randf(), rng.randf(), rng.randf(), rng.randf()), trouble,
-					Vector3(rng.randf(), rng.randf(), rng.randf()), Vector3(rng.randfn(), rng.randfn(), 1.0).normalized())
+			for turn: Dictionary in turns:
+				var x: Array = turn[Vector2(0.5, 0.0)]
+				var y: Array = turn[Vector2(0.0, 0.5)]
+				var local := Vector2(pixel.dot(x[0]) / x[0].length_squared(), pixel.dot(y[0]) / y[0].length_squared())
+				var left := _mixed(card, f / 15.0, turn["end"], x[1] * local.x + y[1] * local.y, {
+					"UV": Vector2(0.5 + local.x, 0.5 - local.y), "gas": Vector4(rng.randf(), rng.randf(), rng.randf(), rng.randf()),
+					"thick": Vector3(rng.randf(), rng.randf(), rng.randf()),
+					"normal": Vector3(rng.randfn(), rng.randfn(), 1.0).normalized()}, trouble)
+				most = maxf(most, (turn["end"] as Vector2).x)
 				var seen := [left["gas"], left["thick"], left["normal"]]
 				if first.is_empty():
 					first = seen
-				for part in 3:
-					uneven = maxf(uneven, (seen[part] - first[part]).length())
-		var ratio: float = _puff_gas(card, f / 15.0, trouble).z / (_bake_gas(card, f / 15.0).z * 0.6 * end.y)
+				for part in 3:   # by how much of it shows
+					uneven = maxf(uneven, (seen[part] - first[part]).length() * (1.0 if part == 0 else first[0].w))
+		var end_gas := _end_gas(card, f / 15.0, trouble)
+		spread.append(sqrt(end_gas.w))
+		var ratio: float = end_gas.z / (_bake_gas(card, f / 15.0).z * 0.6 * folded)
 		light = Vector2(minf(light.x, ratio), maxf(light.y, ratio))
-	_check(trouble.is_empty() and end.x == 0.0 and uneven <= 0.0001,
-		"%s: seen from its end every cell is the same round puff at any turn (%.6f of the bake shows, uneven by %.6f)%s" % [
-			how, end.x, uneven, "".join(trouble.slice(0, 1))])
-	_check(light.x >= 0.8 and light.y <= 1.2, "%s: the round puff is as bright as each cell it stands in for (%.2f to %.2f)" % [how, light.x, light.y])
+	var scale: float = turns[0][Vector2(0.5, 0.0)][1].length() / 0.6 / turns[0]["end"].y   # the card as drawn, by the size it was told
+	_check(trouble.is_empty() and most == 0.0 and flips < -0.999 and uneven <= 0.01 and absf(scale - 1.0) <= 0.001,
+		"%s: seen from its end every cell draws the same at every pixel, however its card is turned (8 turns, %.3f, at %.3f of its size, %.6f of the picture along the jet, uneven by %.6f)%s" % [
+			how, flips, scale, most, uneven, "".join(trouble.slice(0, 1))])
+	_check(spread[0] <= SPREAD[0] and spread.max() <= SPREAD[1], "%s: the end view's gas is gathered on its hole (spread %.3f in the first cell, %.3f at most)" % [
+		how, spread[0], spread.max()])
+	_check(light.x >= 0.8 and light.y <= 1.2, "%s: the end view is as bright as each cell drawn along its jet (%.2f to %.2f)" % [how, light.x, light.y])
 	var wrong := 0.0
-	for i in 60:
-		var spot := Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5))
+	var size: float = card["left"]["v_end_mix"].y
+	for i in 40:
+		var spot := Vector2(rng.randf_range(-0.15, 0.15), rng.randf_range(-0.15, 0.15)) * size
 		var age := rng.randf()
-		var bake := Vector4(0.3, 0.3, 0.3, rng.randf())
+		var along := {"gas": Vector4(0.3, 0.3, 0.3, rng.randf()), "thick": Vector3(rng.randf(), rng.randf(), rng.randf()), "normal": Vector3(0.6, 0.0, 0.8)}
 		var much := rng.randf_range(0.01, 0.99)
-		var tall := rng.randf_range(0.35, 3.0)
-		var puff: float = _mixed(card, age, Vector2(0.0, tall), spot, bake, trouble)["gas"].w
-		wrong = maxf(wrong, absf(_mixed(card, age, Vector2(much, tall), spot, bake, trouble)["gas"].w - lerpf(puff, bake.w, much)))
-	_check(trouble.is_empty() and wrong <= 0.0001, "%s: between the two the gas is a plain mix of both (off by %.6f)" % [how, wrong])
+		var end := _mixed(card, age, Vector2(0.0, size), spot, along, trouble)
+		var of_end := [end["gas"].w, end["thick"] * end["gas"].w]
+		var both := _mixed(card, age, Vector2(much, size), spot, along, trouble)
+		wrong = maxf(wrong, absf(both["gas"].w - lerpf(of_end[0], along["gas"].w, much)))
+		wrong = maxf(wrong, (both["thick"] * both["gas"].w - (of_end[1] as Vector3).lerp(along["thick"] * along["gas"].w, much)).length())
+	_check(trouble.is_empty() and wrong <= 0.001, "%s: between the two the gas is a plain mix of both (off by %.6f)" % [how, wrong])
+
+
+# RULEBOOK 6.9a, and Codex on PR 4608, round 6: what shows from the end has to be the authored picture, never a disc drawn by
+# code. So the art is changed under the live lines. A picture with no gas in it leaves nothing at all on screen, and a change to
+# the gas, its thickness, its shading or its flow shows, at every age.
+func _art_at_the_end(how: String, card: Dictionary) -> void:
+	var trouble: Array = []
+	var end := Vector2(0.0, card["left"]["v_end_mix"].y)
+	var thick: Dictionary = _art(card)["thickness"]
+	var swaps := {"no gas": {"atlas": {"flat": Vector4.ZERO}}, "all gas": {"atlas": {"flat": Vector4.ONE}},
+		"no thickness": {"thickness": {"flat": Vector4.ZERO}}, "thickness turned over": {"thickness": thick.merged({"negative": true})},
+		"no flow": {"motion": {"flat": Vector4.ONE * 0.5}}}
+	var empty := 0.0
+	var solid := INF
+	var least := {}   # how much each swap changes what is drawn, at the age where it shows least
+	for f: float in [0.5, 2.5, 4.5, 7.5, 10.5, 13.5]:
+		var change := {}
+		var drawn := 0.0
+		for i in 12:
+			var spot := Vector2.from_angle(i * 2.4) * 0.1 * sqrt((i + 0.5) / 12.0) * end.y
+			var own := _mixed(card, f / 15.0, end, spot, {}, trouble)
+			var was := [own["gas"], own["thick"], own["normal"]]
+			drawn += was[0].w / 12.0
+			for swap: String in swaps:
+				var now := _mixed(card, f / 15.0, end, spot, {}, trouble, swaps[swap])
+				var by := 0.0
+				match swap:
+					"no thickness": by = (now["thick"] - was[1]).length()
+					"thickness turned over": by = Vector2(now["normal"].x - was[2].x, now["normal"].y - was[2].y).length()
+					_: by = absf(now["gas"].w - was[0].w)
+				change[swap] = change.get(swap, 0.0) + by / 12.0
+				if swap == "no gas":
+					empty = maxf(empty, now["gas"].w)
+		solid = minf(solid, drawn)
+		for swap: String in swaps:
+			least[swap] = minf(least.get(swap, INF), change[swap])
+	_check(trouble.is_empty() and empty == 0.0 and solid >= 0.1,
+		"%s: from the end an empty picture draws nothing (%.6f, its own at least %.2f)%s" % [how, empty, solid, "".join(trouble.slice(0, 1))])
+	var beyond := 0.0
+	for f: float in [0.0, 0.5, 7.5, 13.5]:   # out to the card's corners, past every edge of the cell
+		for i in 12:
+			beyond = maxf(beyond, _mixed(card, f / 15.0, end, Vector2.from_angle(i * TAU / 12.0) * (0.2 if i % 2 else 0.345) * end.y, {}, trouble)["gas"].w)
+	var strays: int = _handovers[card["mat"].shader].strays
+	_check(trouble.is_empty() and beyond <= 0.001 and strays == 0,
+		"%s: the end view keeps to its own cell and fades out inside its card (%.4f past it, %d reads elsewhere)" % [how, beyond, strays])
+	var lit := 1.0   # a lump of gas, thickest in the middle, has to be lit as one: every side of it faces outwards
+	for i in 12:
+		var out := Vector2.from_angle(i * TAU / 12.0)
+		var normal: Vector3 = _mixed(card, 5.5 / 15.0, end, out * 0.08 * end.y, {}, trouble,
+			{"atlas": {"flat": Vector4.ONE}, "motion": {"flat": Vector4.ONE * 0.5}, "thickness": {"lump": true}})["normal"]
+		lit = minf(lit, Vector2(normal.x, normal.y).dot(out))
+	_check(trouble.is_empty() and lit >= 0.005, "%s: from the end a round lump of gas is lit as one (its sides face outwards by %.3f)" % [how, lit])
+	var told := PackedStringArray()
+	for swap: String in swaps:
+		told.append("%s %.3f" % [swap, least[swap]])
+	_check(least.values().min() >= ART_SHOWS, "%s: from the end every change to the art shows, at every age (%s)" % [how, ", ".join(told)])
 
 
 # ---------------------------------------------------------------- where the gas lies in a card
 
-# The live shader lines that hand a card over to its round puff, run at one point of the card. `much` is what the vertex
-# step left in v_end_mix, `bake` the picture's own colour and alpha there, `thick` and `normal` what lights it. Returns every
-# name the lines left behind.
-func _mixed(card: Dictionary, age: float, much: Vector2, spot: Vector2, bake: Vector4, trouble: Array,
-		thick := Vector3(0.3, 0.5, 0.3), normal := Vector3(0.6, 0.0, 0.8)) -> Dictionary:
+# The three pictures a card's shader reads.
+func _art(card: Dictionary) -> Dictionary:
+	if not card.has("art"):
+		card["art"] = {}
+		for uniform: String in ["atlas", "motion", "thickness"]:
+			card["art"][uniform] = _bytes(_tex(card["mat"], uniform).resource_path)
+	return card["art"]
+
+
+# The live shader lines that draw a card's end view and mix it in, run at one pixel on the real art. `much` is what the vertex
+# step left in v_end_mix, `spot` the pixel's place on the screen plane from the card's middle (card_spot), `along` what the card
+# draws there along its jet, `swap` any picture to read in place of the card's own. Returns every name the lines left behind.
+func _mixed(card: Dictionary, age: float, much: Vector2, spot: Vector2, along: Dictionary, trouble: Array, swap := {}) -> Dictionary:
 	var shader: Shader = (card["mat"] as ShaderMaterial).shader
 	if not _handovers.has(shader):
-		var made := VERTEX.new(card["mat"], {})
+		var made := Lines.new(card["mat"], {})
 		var code := RegEx.create_from_string("//[^\\n]*").sub(shader.code, "", true)
 		var from := code.find("if (v_end_mix.x < 1.0) {")
 		made._body = VERTEX._tokens(code.substr(from, code.find("\n\t}", from) + 3 - from) if from >= 0 else "")
 		if from < 0:
-			made.trouble = "the shader never hands over to a round puff"
+			made.trouble = "the shader never hands over to an end view"
 		_handovers[shader] = made
 	var probe: RefCounted = _handovers[shader]
-	var left: Dictionary = probe.run({"UV": Vector2(0.5 + spot.x, 0.5 - spot.y), "age": age, "v_end_mix": much, "gas": bake,
-		"thick": thick, "normal": normal})
+	var frame := minf(age, 1.0) * 15.0
+	var inputs := {"card_spot": spot, "v_end_mix": much, "age": age, "a": floorf(frame), "b": minf(floorf(frame) + 1.0, 15.0),
+		"blend": frame - floorf(frame), "e": Vector2(1.0 / 2048.0, 0.0), "UV": Vector2(0.5, 0.5), "gas": Vector4(0.3, 0.3, 0.3, 0.0),
+		"thick": Vector3(0.3, 0.5, 0.3), "normal": Vector3(0.6, 0.0, 0.8)}
+	inputs.merge(_art(card))
+	inputs.merge(along, true)
+	inputs.merge(swap, true)
+	var left: Dictionary = probe.run(inputs)
 	if not probe.trouble.is_empty():
 		trouble.append(probe.trouble)
 	return left
 
 
-# The round puff's middle and its whole light, in card sizes on screen: (x, y, light). It changes smoothly, so it is added up
-# twice a cell and read off between.
-func _puff_gas(card: Dictionary, age: float, trouble: Array) -> Vector3:
-	var on := clampf(age, 0.0, 1.0) * 30.0
-	return _puff_added_up(card, floori(on), trouble).lerp(_puff_added_up(card, ceili(on), trouble), on - floorf(on))
+# The end view's middle, its whole light and its mean square spread, in card sizes on screen: (x, y, light, spread). It changes
+# smoothly, so it is added up once a cell and read off between.
+func _end_gas(card: Dictionary, age: float, trouble: Array) -> Vector4:
+	var on := clampf(age, 0.0, 1.0) * 15.0
+	return _end_added_up(card, floori(on), trouble).lerp(_end_added_up(card, ceili(on), trouble), on - floorf(on))
 
 
-func _puff_added_up(card: Dictionary, half_cell: int, trouble: Array) -> Vector3:
-	var at := [(card["mat"] as ShaderMaterial).shader, half_cell]
-	if not _puffs.has(at):
-		var sum := Vector3.ZERO
-		for i in 10:
-			for j in 10:
-				var spot := (Vector2(i, j) - Vector2(4.5, 4.5)) * 0.036
-				var alpha: float = _mixed(card, half_cell / 30.0, Vector2(0.0, 0.5), spot / Vector2(0.6, 0.5), Vector4.ZERO, trouble)["gas"].w
-				sum += Vector3(spot.x, spot.y, 1.0) * alpha
-		_puffs[at] = Vector3(sum.x / maxf(sum.z, 0.0001), sum.y / maxf(sum.z, 0.0001), sum.z * 0.036 * 0.036)
-	return _puffs[at]
+# What a card's end view hangs on: the lines that draw it and the pictures they read. Cards that share both share one answer, so
+# the slow sums run once, and a change to one way of drawing alone still gets sums of its own.
+func _end_key(card: Dictionary) -> String:
+	if not card.has("end_key"):
+		var code: String = (card["mat"] as ShaderMaterial).shader.code
+		var from := code.find("if (v_end_mix.x < 1.0) {")
+		var cell := code.find("vec2 cell_uv(")
+		card["end_key"] = "%s|%s|%s" % [code.substr(from, code.find("\n\t}", from) - from) if from >= 0 else "none",
+			code.substr(cell, code.find("\n}", cell) - cell), _tex(card["mat"], "atlas").resource_path]
+	return card["end_key"]
+
+
+func _end_added_up(card: Dictionary, cell: int, trouble: Array) -> Vector4:
+	var at := [_end_key(card), cell]
+	if not _ends.has(at):
+		var sum := Vector4.ZERO
+		for i in 12:
+			for j in 12:
+				var spot := (Vector2(i, j) - Vector2(5.5, 5.5)) * 0.03
+				var alpha: float = _mixed(card, cell / 15.0, Vector2(0.0, 2.0), spot * 2.0, {}, trouble)["gas"].w
+				sum += Vector4(spot.x, spot.y, 1.0, spot.length_squared()) * alpha
+		_ends[at] = Vector4(sum.x / maxf(sum.z, 0.0001), sum.y / maxf(sum.z, 0.0001), sum.z * 0.03 * 0.03, sum.w / maxf(sum.z, 0.0001))
+	return _ends[at]
 
 
 # The bake's: the middle of its gas from the middle of the card, as shares of the card, and its mean alpha. Read from the
@@ -839,33 +999,40 @@ func _sample(picture: Dictionary, cell: int, uv: Vector2, channel: int) -> float
 	return picture["data"][(y * wide + x) * 4 + channel] / 255.0
 
 
-# The middle of a card's gas as it is drawn, in pixels from the hole: the bake's and the puff's, each by how much it shows.
+# The middle of a card's gas as it is drawn, in pixels from the hole: along its jet and square to the screen, each by how much
+# of it shows.
 func _gas_at(card: Dictionary, view: Dictionary, age: float, trouble: Array) -> Vector2:
 	var middle := _drawn(card, view, age, Vector2.ZERO, trouble)
 	var along := (_drawn(card, view, age, Vector2(0.0, 0.5), trouble) - middle) * 2.0
 	card["along"] = along
-	var much: Vector2 = card["left"]["v_end_mix"]
-	var across := -along.orthogonal() * 0.6 / much.y   # the card is square to its jet and 0.6 of its size wide
-	var bake := _bake_gas(card, age)
-	var puff := _puff_gas(card, age, trouble) if much.x < 1.0 else Vector3.ZERO
-	var of_bake := bake.z * 0.6 * much.y * much.x
-	var of_puff := puff.z * (1.0 - much.x)
-	var off := (Vector2(bake.x, bake.y) * of_bake + Vector2(puff.x / 0.6, puff.y / much.y) * of_puff) / maxf(of_bake + of_puff, 0.000001)
-	return middle + across * off.x + along * off.y
+	var tall: float = (card["left"]["card_spot"] as Vector2).length() * 2.0 / card["left"]["size"]
+	var much: float = card["left"]["v_end_mix"].x
+	var px := along.length() / tall   # in one card size
+	var across := -along.orthogonal().normalized() * 0.6 * px   # the card is square to its jet and 0.6 of its size wide
+	var jet_gas := _bake_gas(card, age)
+	var end_gas := _end_gas(card, age, trouble) if much < 1.0 else Vector4.ZERO
+	var of_jet := jet_gas.z * 0.6 * tall * much
+	var of_end := end_gas.z * (1.0 - much)
+	var off := (across * jet_gas.x + along * jet_gas.y) * of_jet + Vector2(end_gas.x, -end_gas.y) * px * of_end
+	return middle + off / maxf(of_jet + of_end, 0.000001)
 
 
-# How near the faint edge of the round puff comes to the hole, counted out from the hole along the jet.
-func _puff_edge(card: Dictionary, view: Dictionary, age: float, trouble: Array) -> float:
-	var shader: Shader = (card["mat"] as ShaderMaterial).shader
-	if not _gas.has(shader):   # its widest, over the whole life
-		_gas[shader] = 0.0
+# How near the faint edge of the end view comes to the hole, counted out from the hole along the jet.
+func _end_edge(card: Dictionary, view: Dictionary, age: float, trouble: Array) -> float:
+	var key := _end_key(card)
+	if not _edges.has(key):   # its widest, over the whole life and all the way round
+		var widest := 0.0
 		for f in CARD_FRAMES:
-			for i in 100:
-				if _mixed(card, f / 15.0, Vector2(0.0, 0.5), Vector2(i * 0.002 / 0.6, 0.0), Vector4.ZERO, trouble)["gas"].w >= ALPHAS[0]:
-					_gas[shader] = maxf(_gas[shader], i * 0.002)
+			for k in 24:
+				var out := 0.2
+				while out > widest:
+					if _mixed(card, f / 15.0, Vector2(0.0, 1.0), Vector2.from_angle(k * TAU / 24.0) * out, {}, trouble)["gas"].w >= ALPHAS[0]:
+						widest = out
+					out -= 0.004
+		_edges[key] = widest
 	var middle := _drawn(card, view, age, Vector2.ZERO, trouble)
 	var size := _drawn(card, view, age, Vector2(0.5, 0.0), trouble).distance_to(middle) / 0.3
-	return middle.dot(view["away"]) - _gas[shader] * size
+	return middle.dot(view["away"]) - _edges[key] * size
 
 
 # A crowded salvo is what sends vents to the batch: a key pair elsewhere, and four volleys in the air.

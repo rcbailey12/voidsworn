@@ -2135,7 +2135,7 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 static func _weapon_shader(fx, routed := false) -> Shader:
 	if not fx.dstate.has("weapon_flipbook_shader"):
 		var code: String = SH.patch(SH.DEATH_FLIPBOOK, "uniform float intensity = 1.0;",
-			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float stretch_seat = 0.0;\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);\nvarying flat vec2 v_end_mix;   // x: how much of the bake shows, 0 when a gun vent is seen from its end. y: the card's drawn height")
+			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float stretch_seat = 0.0;\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);\nvarying flat vec2 v_end_mix;   // x: 1 draws the picture along its jet, 0 draws it square to the screen (a gun vent seen from its end). y: the card's size")
 		code = SH.patch(code, "vec2 up = mix(vec2(0.0, 1.0), axis, directional);",
 			"vec2 up = mix(vec2(sin(spin), cos(spin)), axis, directional);")
 		# Issue 1558 item 1: DEATH_FLIPBOOK builds the quad from `local` (pic_shape, pic_spin) since Nov 17, so the old
@@ -2148,9 +2148,9 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		# Seen from its end a jet points nowhere on screen, so as `shown` falls to 0 the card shortens to 0.35 of its height, where
 		# this gas is as tall as it is wide, and slides back onto its own line. All four puffs share one way to point, right down
 		# to the end. A cutoff that turned the last of them to "up" threw one puff 153 px across the hole in a single frame.
-		# The bake's first cells hold their gas off the middle, so a card that turns round still throws it across the hole. Near
-		# the end `v_end_mix` therefore hands over to a round puff on the card's middle, which looks the same whichever way the
-		# card is turned: all puff to 0.04 shown (2.3 degrees), all bake from 0.18 (10.4 degrees). Every other card stays all bake.
+		# The first cells hold their gas off the middle, so a card that turns round still throws it across the hole. Near the end
+		# `v_end_mix` therefore hands over to the same picture drawn square to the screen, which stays put however the card turns:
+		# all of it to 0.04 shown (2.3 degrees), none from 0.18 (10.4 degrees). Every other card only draws along its jet.
 		code = SH.patch(code, "	axis = length(axis) > 0.01 ? normalize(axis) : vec2(0.0, 1.0);", """	bool gun_vent = stretch_seat > 0.0 && aspect > 1.0;
 	float towards = PROJECTION_MATRIX[3][3] > 0.5 ? 0.0 : (VIEW_MATRIX * vec4(tear_normal, 0.0)).z;
 	float away = max(-view_c.z, 0.01);
@@ -2160,7 +2160,7 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 	float shown = length(axis);   // how much of a step along the jet the camera sees
 	axis = shown > (gun_vent ? 0.000001 : 0.01) ? normalize(axis) : vec2(0.0, 1.0);
 	float shorten = gun_vent ? mix(0.35 / aspect, 1.0, smoothstep(0.0, 0.25, shown)) : 1.0;
-	v_end_mix = vec2(gun_vent ? smoothstep(0.04, 0.18, shown) : 1.0, aspect * shorten);""")
+	v_end_mix = vec2(gun_vent ? smoothstep(0.04, 0.18, shown) : 1.0, size);""")
 		code = SH.patch(code, "float root_slide = root_shift * directional * size;", """float root_slide = root_shift * directional * size;
 	if (gun_vent) {
 		float whole = stretch_seat * aspect * shorten * size;
@@ -2170,20 +2170,36 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		seen *= 1.0 - min(whole * max(towards, 0.0) / away, 0.5);   // the lift below brings the card nearer, so it draws larger
 		root_slide = (whole - clamp(seen, 0.0, (stretch_seat - root_shift) * size)) * smoothstep(0.0, 0.045, shown);
 	}""")
-		# The round puff itself. Its width and strength follow the bake's own through its life (both fitted to damage_vent), so
-		# nothing brightens or dims as one hands over to the other. `apart` is measured on screen, where the card is 0.6 wide.
+		# The end view (RULEBOOK 6.9a: authored gas, never a drawn disc). `card_spot` is where a pixel sits on the screen, so the way
+		# the card points has no part in it. Each pixel is the mean of two places in the cell, straight across the gas's own middle
+		# from each other, which rests the picture's weight on the hole exactly. `heart` is how high that middle sits in the cell
+		# through its life (fitted to damage_vent). At 0.6 by 0.35, the folded card's own size, all the gas fits inside the card.
 		code = SH.patch(code, "	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 26.0, 0.5));", """	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 26.0, 0.5));
 	if (v_end_mix.x < 1.0) {
-		float reach = 0.112 + age * (0.246 + age * (0.118 * age - 0.335));
-		float apart = length((UV - vec2(0.5)) * vec2(0.6, v_end_mix.y)) / reach;
-		float dome = max(1.0 - apart * apart, 0.0);
-		dome *= dome;
-		float puff = dome * (0.616 + age * (1.81 + age * (1.40 * age - 3.66)));
-		float whole = mix(puff, gas.a, v_end_mix.x);
-		float share = gas.a * v_end_mix.x / max(whole, 0.0001);   // how much of the gas here is the bake's
-		gas = vec4(mix(vec3(0.46, 0.44, 0.41), gas.rgb, share), whole);
-		thick = mix(vec3(puff * 0.4, dome * 0.72, puff * 0.6), thick, share);
-		normal = mix(vec3(0.0, 0.0, 0.8), normal, share);
+		vec2 across = card_spot / v_end_mix.y * vec2(1.0 / 0.6, -1.0 / 0.35);
+		vec2 heart = vec2(0.5, 0.71 + age * (0.73 * age - 0.84));
+		vec4 end_gas = vec4(0.0);
+		vec3 end_thick = vec3(0.0);
+		vec3 end_normal = vec3(0.0);
+		float side = 1.0;
+		for (int i = 0; i < 2; i++) {
+			vec2 at = heart + across * side;
+			vec2 at_a = cell_uv(at - (texture(motion, cell_uv(at, a)).rg - vec2(0.5)) * 0.25 * blend, a);
+			vec2 at_b = cell_uv(at - (texture(motion, cell_uv(at, b)).ba - vec2(0.5)) * 0.25 * (1.0 - blend), b);
+			vec4 here = mix(texture(atlas, at_a), texture(atlas, at_b), blend);
+			float slope_x = texture(thickness, at_a + e.xy).r - texture(thickness, at_a - e.xy).r;
+			float slope_y = texture(thickness, at_a + e.yx).r - texture(thickness, at_a - e.yx).r;
+			end_gas += vec4(here.rgb * here.a, here.a);
+			end_thick += mix(texture(thickness, at_a).rgb, texture(thickness, at_b).rgb, blend) * here.a;
+			end_normal += normalize(vec3(-slope_x * side * 26.0, slope_y * side * 26.0, 0.5)) * here.a;
+			side = -side;
+		}
+		float both = max(end_gas.a, 0.0001);
+		float whole = mix(end_gas.a * 0.5, gas.a, v_end_mix.x);
+		float share = gas.a * v_end_mix.x / max(whole, 0.0001);   // how much of the gas here is drawn along the jet
+		gas = vec4(mix(end_gas.rgb / both, gas.rgb, share), whole);
+		thick = mix(end_thick / both, thick, share);
+		normal = mix(end_normal / both, normal, share);
 	}""")
 		# Issue 281 run 5: the baked muzzle/impact gas plays all 16 frames in order (bright core at birth, then it cools
 		# and thins) instead of the death flash's skip-the-first-three-frames ramp.
