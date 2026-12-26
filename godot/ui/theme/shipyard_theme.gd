@@ -361,7 +361,8 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	var hit_floor: float = float(RS.HIT_FLOOR)
 	var hit_cap: float = float(RS.HIT_CAP)
 	var raw_hit: float = float(w.get("acc", 0)) + float(derived.get("aim", 0))
-	var base_hit: int = int(clampf(RS.JSM.jsround(raw_hit), hit_floor, hit_cap))   # at 1 hex, before the target's evasion
+	# The row reports range alone. The hover also shows point-blank against a small hull.
+	var base_hit: int = int(clampf(RS.JSM.jsround(raw_hit), hit_floor, hit_cap))
 	var best_cost: float = float(R.nearRangeCost({"fx": fx}, w, opt_range))   # R560: distance costs inside nominal range too, so 1 hex always beats nominal
 	var best_hit: int = int(clampf(RS.JSM.jsround(raw_hit - best_cost), hit_floor, hit_cap))
 	var falloff: float = float(w.get("fall", 0.0))
@@ -421,8 +422,21 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		arc_line += "\n%s: %s%% damage outside the normal %s" % [_module_name_with(C, "chaser", "Swivel Arc Mounts"), _minus(-pen), arc_words(span)]
 	# Issue 4054 B3: the key stats come first (they read in the hover's medium face), then the arc, then one compact hit
 	# line: the falloff in a true minus, with a space before the battle's limits.
-	var key_line := "Volley %d x %s = %s · Range %d · %d%% hit at %d" % [shots, per_shot_str, dmg_str, max_range, best_hit, opt_range]
-	var hit_line := "Hit before evasion and cover: %d%% at 1 hex" % base_hit
+	var key_line := "Volley %d x %s = %s · Range %d · %d%% base hit at %d" % [shots, per_shot_str, dmg_str, max_range, best_hit, opt_range]
+	var shooter := {"hexMoved": 1, "isSq": kind == "sq", "fx": fx}
+	var target := {"isSq": kind == "flak"}
+	var ship_duel: bool = not shooter["isSq"] and not target["isSq"]
+	var hit_line := "%s vs. %s before defense" % [
+		"Wing" if shooter["isSq"] else "Moving ship", "Wing" if target["isSq"] else "small hull"]
+	var chances := PackedStringArray()
+	for d in range(1, mini(2, max_range) + 1):
+		var bonus: float = R.pointBlankHit(shooter, w, target, d)
+		var over := maxf(0.0, d - raw_opt)
+		var hit: float = raw_hit + bonus - R.nearRangeCost(shooter, w, d) - over * falloff
+		chances.append("%d%% at %d %s" % [int(clampf(RS.JSM.jsround(hit), hit_floor, hit_cap)), d, "hex" if d == 1 else "hexes"])
+	hit_line += "\n" + ("Point-blank: " if ship_duel else "") + ", ".join(chances)
+	if ship_duel:
+		hit_line += "\nBase hit without point-blank: %d%% at 1 hex" % base_hit
 	if opt_range > 1:
 		hit_line += ", %d%% at nominal range %d" % [best_hit, opt_range]
 	if opt_range < max_range and falloff > 0.0:

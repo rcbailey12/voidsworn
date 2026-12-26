@@ -78,7 +78,7 @@ static func weapon_detail(r: RefCounted, w: Dictionary, with_trait := true) -> S
 	if float(w.get("cd", 0)) > 0.0:
 		parts.append("reloads %s rounds" % _n(w["cd"]))
 	if float(w.get("vsSq", 0)) > 0.0:
-		parts.append("x%s against squadrons" % _n(w["vsSq"]))
+		parts.append("x%s against Wings" % _n(w["vsSq"]))
 	if float(w.get("vsCap", 0)) > 0.0:
 		parts.append("x%s against ships" % _n(w["vsCap"]))
 	if float(w.get("evMult", 0)) > 0.0:
@@ -106,7 +106,7 @@ static func ship_detail(r: RefCounted, id: String) -> String:
 		parts.append("shields %s (+%s a turn)" % [_n(s["shMax"]), _n(s["regen"])])
 	else:
 		parts.append("no shields")
-	parts.append("armour %s" % _pct(s["armor"]))
+	parts.append("armor %s" % _pct(s["armor"]))
 	parts.append("speed %s" % _n(s["speed"]))
 	parts.append("turns %s" % _n(s["turns"]))
 	parts.append("evasion %s" % _n(s["ev"]))
@@ -184,6 +184,21 @@ static func near_range_rows(r: RefCounted) -> Array:
 	return rows
 
 
+# The Wing penalty lives inside hitChance. Compare two guns away from point-blank
+# and the hit limits on a private board, leaving the caller's battle untouched.
+static func _wing_penalty(source: RefCounted) -> float:
+	var r := Rules.new()
+	# Share the page's verified tables read-only. Only the probe owns this board.
+	r._bind_tables(source.TB)
+	r.B = {"terrain": {}, "round": 1, "units": []}
+	var u := {"q": 0, "r": 0, "side": "player", "id": "a", "aim": 0, "fx": {}, "hexMoved": 1}
+	var t := {"q": 3, "r": 0, "side": "enemy", "id": "b", "ev": 0, "isSq": true}
+	var w := {"k": "battery", "acc": 60, "opt": 3, "fall": 0}
+	var hit := r.hitChance(u, w, t)
+	w["k"] = "flak"
+	return hit - r.hitChance(u, w, t)
+
+
 # The page as data, so a check can read it without building any Control:
 # [{"title", "lead", "rows": [[label, value, detail]], "groups": [{"title", "rows", "lead" (optional)}]}]
 static func sections(r: RefCounted = null) -> Array:
@@ -195,8 +210,13 @@ static func sections(r: RefCounted = null) -> Array:
 	var cs: Dictionary = tb.CALLED_SHOT
 	var to_hit: Array = [
 		["Target's evasion", "minus its evasion", "Each ship's evasion is listed under Ships."],
-		["Ship did not move", "%s aim against it" % _signed(mb["still"]), ""],
-		["Ship moved %s+ hexes" % _n(mb["evadeAt"]), "%s to hit it" % _signed(-float(mb["evade"])), ""],
+		["Larger hulls", "up to %s Aim" % _signed(r.targetSizeHit({"boss": true})), ""],
+		["Target held still", "%s Aim" % _signed(mb["still"]), ""],
+		["Target moved %s+ hexes" % _n(mb["evadeAt"]), "%s Aim" % _signed(-float(mb["evade"])), ""],
+		["Firing ship held still", "%s Aim" % _signed(r.shooterAimHit({"hexMoved": 0})), ""],
+		["Ship against ship", "%s Aim at 1 hex" % _signed(r.pointBlankHit({"hexMoved": 1}, {}, {}, 1)),
+			"%s Aim at 2 hexes. Neither bonus applies to Wings." % _signed(r.pointBlankHit({"hexMoved": 1}, {}, {}, 2))],
+		["Against Wings", "%s Aim" % _signed(_wing_penalty(r)), "All guns except flak and Wing guns."],
 	]
 	to_hit.append_array(near_range_rows(r))
 	to_hit.append_array([
