@@ -321,8 +321,8 @@ func sync() -> void:
 	_refresh()
 
 func _sector_sig() -> String:
-	var run: Dictionary = _C().RUN; var m = run["map"]
-	return str(run["sector"]) + "|" + FactionIds.stem(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + quality
+	var C = _C(); var m = C.RUN["map"]
+	return str(C.RUN["sector"]) + "|" + FactionIds.stem(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + quality
 
 func _load_sector(sig: String) -> void:
 	loading = true
