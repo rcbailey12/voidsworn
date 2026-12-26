@@ -354,29 +354,37 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   const holds = Object.entries({
     HOLD: ['Verdict: HOLD', '**Verdict:** hold', '> Verdict: HOLD', '- Verdict: `HOLD`', '| Verdict | HOLD |', '## Verdict\n\nHOLD', 'Verdict: HO<!-- x -->LD', 'Decision: hold until #4629 lands',
       'HOLD', 'On hold pending Ryan', '```\ncode\n```\nHOLD\n```\ncode\n```', '```\nnever closed\n\nVerdict: HOLD'],
-    SUPERSEDED: ['Verdict: superseded', 'Superseded by the R3 review.'],
+    SUPERSEDED: ['Verdict: superseded', 'Superseded by the R3 review.', 'All seven files read. Superseded.', '| Codex | superseded |'],
     WITHDRAWN: ['Status: WITHDRAWN', 'This pass is withdrawn.', 'Tests pass, WITHDRAWN all the same', 'Verdict: CODE PASS on the wake code (withdrawn)'],
     'FIX FIRST': ['Verdict: Fix\nfirst', 'The R1 FIX FIRST is not fixed'],
     BLOCKED: ['Codex R2 verdict: blocked'],
     'REQUEST CHANGES': ['Verdict: request changes'],
-    'DO NOT MERGE': ['All good. Do not merge.'],
-    'DO NOT AUTO-MERGE': ['Verdict: do not auto-merge'],
+    'DO NOT MERGE': ['All good. Do not merge.', 'The checks are green and I still say do not merge', 'Do  not merge', 'Green on all checks (do not merge, never merge)', 'Do\nnot\nmerge', '- Do **not**\n  merge'],
+    'DO NOT AUTO-MERGE': ['Verdict: do not auto-merge', 'Do not auto-merge without a new review.', 'Do not auto\u2011merge unless Ryan says so', '> Do not\n> auto-merge'],
+    "DON'T MERGE": ['Don\u2019t merge as it stands', 'don&#39;t merge'],
+    'NO AUTO-MERGE': ['No auto-merge despite the green checks'],
+    'DISABLE AUTO-MERGE': ['Please disable auto-merge'],
+    'CANNOT APPROVE': ['I cannot approve this head'],
+    'NOT A PASS': ['This is not a pass whatever the tag says'],
+    'NO LONGER A PASS': ['No longer\na pass.', 'No longer  \na pass, see R4', 'No longer\\\na pass', 'No\nlonger\na\npass'],
     'NO LONGER VALID': ['Verdict: no longer valid'],
     'NO LONGER STANDS': ['After the rebase my CODE PASS no longer stands'],
     'RETRACT MY': ['I retract my CODE PASS.'],
     'ONE BLOCKER': ['One blocker, in the new check'],
     BLOCKERS: ['## Blockers\n\n1. the wake leaks', '## P1, blocking: the seed key breaks 30 saved runs', '**Blocking (INFERRED)** A hull keeps its old mips'],
-    'UNCLEAR VERDICT': ['Verdict: needs another look', 'R4/verdict: needs another look', 'Verdict: CODE PASS once the wake is fixed', 'Status: ~~CODE PASS~~', 'Verdict: <del>CODE PASS</del>'],
+    'UNCLEAR VERDICT': ['Verdict: needs another look', 'R4/verdict: needs another look', 'Verdict: CODE PASS once the wake is fixed', 'Verdict: CODE PASS on the\nwake code\nonce it is fixed', 'Status: ~~CODE PASS~~', 'Verdict: <del>CODE PASS</del>'],
   }).flatMap(([says, lines]) => lines.map(line => [line, says]));
   // A line that pins another commit.
   const pins = ['Commit reviewed: ' + other, 'Head:\n' + other, // the two from review round 4
-    '**Commit reviewed:** `' + other + '`', 'Commit reviewed:\n\n`' + other + '`', 'Commit: ' + other, 'Pinned: ' + other, 'R4/Head: ' + other, 'Pinned head:\n> ' + other, 'Head (R2): ' + other, '| Head | ' + other + ' |',
+    '**Commit reviewed:** `' + other + '`', 'Commit reviewed:\n\n`' + other + '`', 'Commit: ' + other, 'Pinned: ' + other, 'R4/Head: ' + other, '`Commit reviewed: ' + other + '`', '- `Head: ' + other + '`', 'Head: 2875433973', 'Commit reviewed: PR #4627 (' + other + ')', 'Commit reviewed: PR #4627\n(' + other + ')', 'Commit reviewed:\n\nPR #4627 (`' + other + '`)',
+    'Head: ' + at + ', then ' + other, 'Merged with main. Head: ' + other, 'I went over the seven files again, reviewed commit: ' + other + '. Head: ' + at, 'Commit reviewed: PR #4627 for\nNeon at ' + other.replace(/1/g, 'a').toUpperCase(), 'I read all seven files twice. Commit reviewed: PR #4627 (' + other + ')', 'Verdict: CODE PASS (' + other + ')', 'I gave it a CODE PASS\nat ' + other, 'I went over the seven files again\u2028Head ' + other, 'Pinned head: PR #4627.\nAll of ' + other, 'Commits reviewed: ' + at + ' and\n' + other.replace(/1/g, 'a').toUpperCase(), 'Commit reviewed: the tip after merging main. ' + other, 'Pinned head:\n> ' + other, 'Head (R2): ' + other, '| Head | ' + other + ' |',
     'Head: ' + at + ' -> ' + other, 'Reviewed at ' + other.slice(0, 9), 'Verdict: CODE PASS at ' + other, 'This branch gets its CODE PASS at ' + other, tag('codex', 'CODE_PASS', other) + '\n\nMore notes.'];
   // Lines of honest passes, most of them from real ones, that hold nothing and pin nothing else. A line the reader holds counts for it.
   const lines = ['Verdict: **CODE PASS** on `' + at + '` (Refs #4276). No blockers found.', 'Blockers: none.', '## Blockers\n\nNone.', 'Status: clean', 'Nits (non-blocking): one word.', '### Not blocking',
     'This supersedes my earlier FIX FIRST verdict.', 'Both round 3 blockers are fixed.', 'R2 blocker: an old battle cancelled the new reads. Fixed.', '- Blocker 1 (the ambush strip): `_ends()` splits the fleet.', '- **Superseded read-ahead probe:** it drops E2.', 'Shreds use held velocity.', 'The bloom pass no longer reads depth.',
     'Lines like `Astra R2: FIX FIRST` would not match.', 'The label "JUMP TO HOLD THE STATION" fits.', 'Unsigned vetoes (VETO, Do not merge, Never merge) always hold.', '```\nVerdict: HOLD\nHead: ' + other + '\n```',
-    'Head:\n' + at, 'Commit reviewed: `' + at + '`', 'Base: ' + other, 'Base commit: ' + other, 'Head: ' + at + ' (main at ' + other + ')', 'Clean merge with origin/main ' + other + '.', 'Zero overlap since merge-base `' + other + '`.', 'Tree `' + other + '`, delta from R1 ' + other];
+    'Head:\n' + at, 'Commit reviewed: `' + at + '`', 'Base: ' + other, 'Base commit: ' + other, 'Head: ' + at + ' (main at ' + other + ')', 'Head: ' + at + ' (base ' + other + ')', 'Head: ' + at + ', delta from R4 ' + other, 'Commits reviewed: ' + other + '..' + at, 'Merge base commit: ' + other, 'The suites passed at ' + other + '..' + at + '.', '- One wake fix\n- First the trail, then the glow.',
+    'Main tip checks green (51731106186).', 'Confirmed that `Head: 123456789` pins nothing.', '```\n' + tag('neon', 'CODE_PASS', other).trim() + '\n```', 'The `verdict:` label is read on each line.', 'No merge conflicts.', 'The bloom pass\nno longer reads depth.', '- Superseded read-ahead\n  probe: it drops E2.', 'Clean merge with origin/main ' + other + '.', 'Zero overlap since merge-base `' + other + '`.', 'Tree `' + other + '`, delta from R1 ' + other];
   const honest = lines.filter(line => told(codexPass + far + line + tag('codex', 'CODE_PASS')).every(says => says === 'CODE PASS'));
   assert.ok(honest.length > lines.length * 0.7, 'the verdict reader takes most honest passes');
   const cases = [
@@ -452,6 +460,9 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     ])),
     ...honest.map(line => [[codexFix, codexPass + far + line + tag('codex', 'CODE_PASS')], null]),
     [[codexFix, codexPass + '\n\nVerdict: HOLD', codexPass], null], // the reviewer's next clean pass settles it
+    ...['\r\n', '\r', '\u2028'].flatMap(end => ['Verdict: HOLD', 'No longer\na pass.', 'I went over the seven files again\nHead ' + other, 'Commit reviewed: PR #4627\n(' + other + ')']
+      .map(line => [[lookFix, ('Neon look r2: PASS (head ' + at + ')\n\nNotes.\n' + line + '\n\nMore.').replace(/\n/g, end)], { V: 'HOLD', N: 'NO LONGER A PASS' }[line[0]] || 'FIX FIRST'])),
+    [[codexFix, (codexPass + far + 'No blockers.' + tag('codex', 'CODE_PASS')).replace(/\n/g, '\r\n')], null],
     // The verdict reader takes no pass in these forms, so none settles or counts here.
     [['CODE PASS at ' + at], undefined],
     [['CODE PASS at ' + at + ' (Neon)'], undefined],
@@ -605,16 +616,34 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   assert.ok(count.held > 1500 && count.settled > 100 && count.reviewed > 400, JSON.stringify(count));
 }
 
-// Anyone can comment here, so the longest comment GitHub takes must not stall the hourly run, whatever it repeats. Each takes under a
-// second. They are read in a process that can be stopped, because a pattern that tries every split of "no-no-no-" never comes back.
+// Anyone can comment here, so the longest comment GitHub takes must not stall the hourly run, whatever it repeats. Review round 5 read
+// 32,000 characters of spaced periods in 3.6 seconds, and a pattern that tries every split of "no-no-no-" never comes back. So each
+// comment is read in a process that can be stopped, and the best of three readings must take under 250 ms. The first two go through the
+// verdict reader as well. The rest time the sweep alone, because the reader has its own tests.
 {
-  const parts = ['no-', 'a.', 'a/', 'a: ', '```a\n', '```\n', '<!--', '<!--\n', 'Head:\n', 'Head: abcdef1 or ', 'my pass ', '(', 'abcdef1\n'];
+  const below = { 'spaced periods': '. '.repeat(16000), 'marks and backticks': '. ; : | - `'.repeat(5900), backticks: '`'.repeat(65000), 'code spans': '`a` '.repeat(16250), 'open quotes': '\u201c'.repeat(65000),
+    underscores: '_'.repeat(65000), brackets: ' BLOCKER ' + '('.repeat(65000), 'fence run': '\n' + '`'.repeat(65000), 'no-no': 'no-'.repeat(21600), dotted: 'a.'.repeat(32500), labels: 'head at '.repeat(8000), tags: 'vs-verdict '.repeat(5900), fences: '\n```a'.repeat(13000), 'hidden comments': '\n<!--'.repeat(13000) };
   const read = require('node:child_process').spawnSync(process.execPath, ['-e', `
-    const { headReviewed } = require(process.argv[1]), [sha, parts] = JSON.parse(process.argv[2]);
-    for (const part of parts) headReviewed(sha, [], [{ user: 'rcbailey12', created_at: '${t(5)}',
-      body: ('Codex blind review R2: CODE PASS at ' + sha + '\\n\\n').padEnd(65536, part) }]);
-    console.log('read ' + parts.length);`, require.resolve('./waiting_work.js'), JSON.stringify([sha, parts])], { encoding: 'utf8', timeout: 120e3, windowsHide: true });
-  assert.equal(read.stdout, 'read ' + parts.length + '\n', 'full-size comments are read in time: ' + (read.error || read.stderr));
+    const [, sweep, reader] = process.argv, [sha, below] = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+    const time = (user, name) => {
+      const { headReviewed } = require(sweep), body = 'Codex blind review R2: CODE PASS at ' + sha + '\\n\\nThe x' + below[name] + 'x';
+      let best = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const start = performance.now();
+        headReviewed(sha, [], [{ user, created_at: '${t(5)}', body }]);
+        best = Math.min(best, performance.now() - start);
+      }
+      console.log(user + ', ' + name + ': ' + best.toFixed(1));
+    };
+    for (const name of Object.keys(below).slice(0, 2)) time('rcbailey12', name);
+    delete require.cache[sweep];
+    require.cache[reader].exports = { verdictsAt: () => new Map([['codex', 'CODE PASS']]) };
+    for (const user of ['rcbailey12', 'someone']) for (const name of Object.keys(below)) time(user, name);`,
+  require.resolve('./waiting_work.js'), require.resolve('../../../tools/pc/review_verdict.js')], { encoding: 'utf8', timeout: 120e3, windowsHide: true, input: JSON.stringify([sha, below]) });
+  const times = read.stdout.trim().split('\n').map(line => line.split(': '));
+  assert.equal(times.length, 2 + 2 * Object.keys(below).length, 'every full-size comment is read in time: ' + (read.error || read.stderr) + read.stdout);
+  for (const [name, ms] of times) assert.ok(Number(ms) < 250, name + ' took ' + ms + ' ms');
+  if (process.argv[2] === '--times') console.log(read.stdout);
 }
 
 // The hourly job checks out a few files only (stale_work.yml), without the verdict reader. Git still has it there.
@@ -624,9 +653,10 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   const root = path.resolve(__dirname, '../../..'), reader = 'tools/pc/review_verdict.js';
   const listed = /sparse-checkout: \|\n((?: {12}\S+\n)+)/.exec(fs.readFileSync(path.join(root, '.github/workflows/stale_work.yml'), 'utf8').replace(/\r/g, ''))[1].trim().split(/\s+/);
   assert.ok(listed.includes('contrib/opus/tools/waiting_work.js') && listed.includes('tools/ci'), listed.join(' '));
-  // Pull requests 4 to 8 are the two holes of review round 4: a hold or another commit below the header of a pass with its own tag.
+  // Pull requests from 4 on are the holes of review rounds 4 and 5: a hold or another commit below the header of a pass with its own tag.
   const other = '12345678'.repeat(5), notes = 'I read this file.\n'.repeat(14);
-  const round4 = ['Verdict: HOLD', 'Verdict: superseded', 'Status: WITHDRAWN', notes + 'Commit reviewed: ' + other, notes + 'Head:\n' + other]
+  const late = ['Verdict: HOLD', 'Verdict: superseded', 'Status: WITHDRAWN', notes + 'Commit reviewed: ' + other, notes + 'Head:\n' + other,
+    notes + 'Do not auto-merge without a new review.', notes + 'No longer\na pass.', notes + 'Commit reviewed: PR #4627 (' + other + ')']
     .map(line => 'Codex blind review R2: CODE PASS at ' + sha + '\n\n' + line + '\n\n<!-- vs-verdict reviewer=codex round=2 verdict=CODE_PASS at=' + sha + ' -->');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waiting-work-hourly-'));
   try {
@@ -636,16 +666,16 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     const sweep = () => JSON.parse(execFileSync(process.execPath, ['-e', `
       const { analyzeWaiting, reportWaiting } = require('./contrib/opus/tools/waiting_work.js');
       const pr = number => ({ number, state: 'open', head_sha: '${sha}', head_date: '${t(6)}', checks: 'success' });
-      const note = (issue, created_at, body) => ({ issue, created_at, body, user: 'rcbailey12' }), round4 = ${JSON.stringify(round4)};
-      const out = analyzeWaiting({ pulls: [1, 2, 3, ...round4.map((_, i) => i + 4)].map(pr), comments: [
+      const note = (issue, created_at, body) => ({ issue, created_at, body, user: 'rcbailey12' }), late = ${JSON.stringify(late)};
+      const out = analyzeWaiting({ pulls: [1, 2, 3, ...late.map((_, i) => i + 4)].map(pr), comments: [
         note(1, '${t(5)}', 'Neon blind review R1: FIX FIRST at ${sha}'), note(1, '${t(4)}', 'Neon blind review R2: CODE PASS at ${sha}'),
         note(2, '${t(5)}', 'Neon blind review R1: FIX FIRST at ${sha}'), note(2, '${t(4)}', 'Codex blind review R1: CODE PASS at ${sha}'),
         note(3, '${t(5)}', 'Board (review): MERGE at ${sha}'),
-        ...round4.flatMap((body, i) => [note(i + 4, '${t(5)}', 'Codex blind review R1: FIX FIRST at ${sha}'), note(i + 4, '${t(4)}', body)])] }, ${now});
-      console.log(JSON.stringify([out.needsFix.map(x => x.pr).sort(), out.unreviewed.map(x => x.pr), reportWaiting(out).split('\\n')[0]]));`],
+        ...late.flatMap((body, i) => [note(i + 4, '${t(5)}', 'Codex blind review R1: FIX FIRST at ${sha}'), note(i + 4, '${t(4)}', body)])] }, ${now});
+      console.log(JSON.stringify([out.needsFix.map(x => x.pr).sort((a, b) => a - b), out.unreviewed.map(x => x.pr), reportWaiting(out).split('\\n')[0]]));`],
     { cwd: dir, env, encoding: 'utf8', windowsHide: true }));
     // With the reader on disk but not the tools it loads, then with neither.
-    const held = [2, 4, 5, 6, 7, 8];
+    const held = [2, ...late.map((_, i) => i + 4)];
     assert.deepEqual(sweep().slice(0, 2), [held, []], 'the same answers from the reader alone');
     git('init', '-q');
     git('add', reader);
