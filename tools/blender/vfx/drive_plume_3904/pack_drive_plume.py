@@ -27,12 +27,26 @@ import numpy as np
 from PIL import Image
 
 src, root = Path(sys.argv[1]), Path(sys.argv[2])
-bake = json.loads((src / 'bake.json').read_text()) if (src / 'bake.json').exists() else {}
-KIND = bake.get('kind', 'lw_drive_plume')
-LOOP = bool(bake.get('loop', True))
-CHANNELS = bake.get('channels', {'R': 'core', 'G': 'flame body', 'B': 'outer wash'})
-frames = [np.load(src / ('field_%02d.npy' % i)).astype(np.float32) for i in range(16)]
-tile = frames[0].shape[0]
+bake = json.loads((src / 'bake.json').read_text())
+KIND, LOOP, CHANNELS, tile = (bake[key] for key in ('kind', 'loop', 'channels', 'tile'))
+# Match bake_drive_plume.py and faction_fields.py without importing Blender.
+contracts = {'lw_drive_plume': (True, {'R': 'core', 'G': 'flame body', 'B': 'outer wash'})}
+for faction in ('glasswrights', 'chorus', 'eclipse'):
+    fields = {'R': 'core', 'G': 'body', 'B': 'wash'}
+    contracts['lw_drive_plume_' + faction] = (True, fields)
+    contracts['lw_rcs_' + faction] = (False, fields)
+if (type(LOOP) is not bool or contracts.get(KIND) != (LOOP, CHANNELS)
+        or bake['frames'] != 16 or type(tile) is not int or tile <= 4):
+    sys.exit('Invalid drive plume bake.json metadata')
+paths = [src / ('field_%02d.npy' % i) for i in range(16)]
+if set(src.glob('field_*.npy')) != set(paths):
+    sys.exit('Expected exactly field_00.npy through field_15.npy')
+frames = []
+for path in paths:
+    frame = np.load(path, allow_pickle=False).astype(np.float32)
+    if frame.shape != (tile, tile, 3) or not np.isfinite(frame).all():
+        sys.exit('Invalid drive plume frame: ' + str(path))
+    frames.append(frame)
 stack = np.stack(frames)                                   # 16 x T x T x 3, scene-linear emission
 frame_tot = stack.mean(axis=(1, 2))                        # 16 x 3
 deflicker = frame_tot.mean(axis=0)[None, :] / np.maximum(frame_tot, 1e-9)
