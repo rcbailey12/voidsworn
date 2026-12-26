@@ -61,7 +61,7 @@ func shoot(key: String, state: String, learned: bool, seed_n := 1, enemy := fals
 		"debtHunts":
 			# Mark both arms identically, even on the wrong side. Only a flank hit can change.
 			t["facing"] = 1 if seed_n % 2 else 5
-			u["treePreyRear"] = t["id"]
+			u["treePreyRear"] = {"r": B["round"], "ids": [t["id"]]}
 		"secondKnife":
 			u["weapons"] = [weapon("torp", 0), weapon("torp", -999)]
 			u["weapons"][0]["cdLeft"] = 2; wi = 1

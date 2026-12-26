@@ -619,8 +619,8 @@
       "scenario_sha256": "adbcb15f0af8fdbe0314b402ee23d29958be9584cd08c84976e60d49cb638ec3"
     },
     "t_debthunts": {
-      "sha256": "57f59d488af9a17aaf14eb564d9ee8fbf3ce88a1169c2e4083e3275f8aeb0335",
-      "bytes": 351061,
+      "sha256": "e8c9503d761a35eae58e90a2354141a70c0b6c01b2c0daee42f6090aafc5f66c",
+      "bytes": 351211,
       "archive": "t_debthunts.jsonl.br",
       "records": 27,
       "scenario_sha256": "24a8e61acbc0b508f2091f1135f586d1b47fc208c41734511430a0741ee4fb00"

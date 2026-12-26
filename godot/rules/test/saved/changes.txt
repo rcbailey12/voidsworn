@@ -1,14 +1,10 @@
-Saved manifest before: 9d77af4b977ab0f62e8c147ef8d99cb3f07e71da3abab425a182171a33498bdd
-Saved manifest after: fc5e0e52bff0ed8af46e51b8b2859b5a9914e7bc9e60af4dbbabde1c16887579
+Saved manifest before: fc5e0e52bff0ed8af46e51b8b2859b5a9914e7bc9e60af4dbbabde1c16887579
+Saved manifest after: b61258f42d73379ad5e14e8a5d0245332dfc873843c1545fb1ec44f9130f701b
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle t_hb_cutturn
-  turn 3, round 1, after command player; unit none (battle state)
-  state.b.activeUnit: "@x04" -> <missing>
-  later changed records: 27; total records: 31 -> 29
-FAIL battle t_hb_secondknife
-  turn 3, round 1, after command player; unit none (battle state)
-  state.b.activeUnit: "@x04" -> <missing>
-  later changed records: 67; total records: 52 -> 71
-FAIL: saved Godot results; 380 battles checked, 2 changed, 0 other files changed, 2 failures; 14.328 s
+FAIL battle t_debthunts
+  turn 0, round 1, after tick player; unit x02 (player penitent)
+  state.units[0].treePreyRear: "x04" -> <missing>
+  later changed records: 26; total records: 27 -> 27
+FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 17.095 s
