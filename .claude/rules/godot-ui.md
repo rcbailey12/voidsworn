@@ -52,16 +52,16 @@ the flagship name (R177). Set: Ryan (R176); one floor Board. Ids: rail-06, uispe
 the board, replacing the E1 Ledger rail. **Glacier #92b8e8 is for shield readouts only, on every screen; the shields drawn in
 space keep faction colours.** Set: Ryan, Nov 11 (R210: "Glacier pale blue", "Yes, that's right"). Replaces R3's "interface
 shield bars stay cyan". Ids: R3b, plan-02. See docs/playbooks/screens.md for the layout.
-**Replaced by R570 when issue 3350 merges** (KEEL stays in the game until then): enemy detail moves to H6-B: hover any
+**The Tier 3 battle HUD uses H6-B for enemy detail (R570).** Hover over any
 ship for a small readout and click to pin the full target card with optional called shots on its silhouette. X, Esc or a
 click on empty space closes the card and keeps the plan (Ryan, Dec 8 09:05 UTC: "H6b for enemy ship info but there should
 also be a way to click to close"). No circle or ring around the target (09:15 UTC).
-While a pinned enemy is aimed, its card ends in a Fire button. Clicking that ship again commits the whole plan (9.17a).
+The pinned Target Card has no Fire button. A second click on the picked, aimed ship commits the whole plan (9.17a).
 Clicking an aimed ship with its card closed reopens it. A second click on an enemy with no shot planned closes its card.
-The card and deck name the same action, with no key on either (9.3a). Both deck sizes show an armed gun's name, how to aim it
+The bottom orders deck's Fire button shows no key (9.3a). Both deck sizes show an armed gun's name, how to aim it
 and an All guns control (Ryan, Dec 17 2026, Playtest 4, issue 4073). The bottom deck (your active
 ship only) defaults to H8-1 and can collapse to H8-5. Remember the player's choice (issue 3282 run 5, build 3370).
-The playtest hold on both is lifted (Ryan, Dec 13 13:57 UTC, R580); nothing merges without his OK on the pictures. KEEL stays in the game until PR 3379 merges.
+The playtest hold on both is lifted (Ryan, Dec 13 13:57 UTC, R580); nothing merges without his OK on the pictures.
 
 9.6 **In battle, faction colour never touches names, plates, bars or panels; the enemy faction is its crest and plain name.**
 Why: one UI with faction colour only as a small accent (R141). Set: Board (R125). Ids: R125b, uistyle-06.
@@ -117,8 +117,9 @@ an ability, leaves by an exit edge, or ends its activation). Why: a misclick in 
 
 9.17a **A player ship's turn is planned on its ghost, then committed, and plays out as one event.** Clicking a blue hex moves
 the ghost there, Q and E turn it, and clicking an enemy aims every free gun that bears from the ghost (a second enemy takes
-the guns still free). Commit with Enter or Space, the deck button, the target card's Fire button, or a second click on the planned
-hex or an aimed ship with its card open. Only then do the move and every planned volley reach the rules as one command.
+the guns still free). Fire only with the bottom orders deck's Fire button, the Enter or Space hotkeys, or a second click
+on a picked, aimed target with its card open. The pinned Target Card has no Fire button (Ryan, DD14-DESIGN-LOCK, B12B).
+For a move with no shots planned, a second click on the planned hex commits the move. Only at commit do the move and every planned volley reach the rules as one command.
 They play as one event, with the guns turning onto the first target while
 the hull brakes (issue 1581). Backspace takes back the plan's last step; with no plan open it still undoes a move already
 made (9.17). A turn in place commits through the rules' own rotate (so a skill's free turn or a free pivot is spent

@@ -379,8 +379,8 @@ round (R168). Set: Board.
 
 2.15 **The repo is the record.** Each standing ruling gets its own R-numbered file under `contrib/opus/findings/`, one table
 row with Ryan's words and the problem he was reacting to. A one-off job decision stays in that issue's body (R532). Write one
-LATEST file per batch under `contrib/opus/loop/`. `contrib/opus/tools/board_logs.js` enforces the form. Rulings cited nowhere
-are in `docs/archive/findings/`. Why: the other models only see the repo. Set: Ryan (R189).
+LATEST file per batch under `contrib/opus/loop/`. `contrib/opus/tools/board_logs.js` enforces the form. Archived rulings
+are in `contrib/opus/findings_archive/` and `docs/archive/findings/`. Why: the other models only see the repo. Set: Ryan (R189).
 
 2.16 **Argon stays off.** Why: "it just wasn't that useful to justify the cost". Ends when Ryan pays for it again. Set: Ryan
 (R216).
@@ -581,16 +581,17 @@ See the [ship rules](../.claude/rules/ships.md) for concepts and faction shapes 
 
 ## 5. Ship build pipeline
 
-See the [ship rules](../.claude/rules/ships.md) for build sheets, hulls, kits and exports (5.1 to 5.18).
+See the [ship rules](../.claude/rules/ships.md) for build sheets, hulls, kits and exports (5.1 to 5.19).
 
 ## 6. Battle look
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera, effects, damage and shields (6.1 to 6.18),
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera, effects, damage and shields (6.1 to 6.19),
 including authored effects (6.9a) and the shared weapon weight scale (6.9b).
 
 ## 7. Movement
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10a).
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10b)
+and the boss battle victory rule (E.1).
 
 ## 8. Battle sound
 
@@ -599,7 +600,7 @@ files only (8.5a).
 
 ## 9. Screens and interface
 
-See the [Godot UI rules](../.claude/rules/godot-ui.md) for interface, controls and screen behavior (9.1 to 9.19).
+See the [Godot UI rules](../.claude/rules/godot-ui.md) for interface, controls and screen behavior (9.1 to 9.21).
 
 ## 10. The campaign map, space and the board
 

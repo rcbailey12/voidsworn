@@ -15,8 +15,8 @@ screen. The worked example is the campaign map's Briefing layout.
 
 Lime Tactical is retired (R191). Every screen moves to the orders sheet, the look Ryan passed on the campaign map's rail
 (R176, contrib/opus/briefs/campaign_rail_orders_sheet.md) and carried over to the battle screen. Build new screens from this
-section. The current battle layout is KEEL (issue 1021, RULEBOOK 9.5) until issue 3350 (R570: H5 deck with H6-B target info)
-merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
+section. The live battle HUD uses the Tier 3 kit (`godot/ui/theme/t3_kit.gd`). See RULEBOOK 9.5 and
+"The battle screen (H5 with H6-B)" below (R570).
 
 - **One accent, the ember (#ff8a3a, glass_shell.gd MAP_EMBER).** It marks the next action and what it acts on: the action
   box, the odds, "Your turn", the ship that is up (its name on the board and its ring), the hovered hex. Nothing else is
@@ -320,10 +320,10 @@ stream; never the Smuggler's ledger, the logbook or the Scrap rig, which cannot 
 change (Oct 29 ruling). Three factions show their own money on the shipyard, the map purse and the victory card:
 
 - Chorus: hull work (repairs, new hulls, Marks) is paid in biomass, earned flat per win like credits plus 8 per kill, at
-  most 50 a battle (BIO_KILL in `godot/campaign/data/campaign_tables.json`). Refits, class refits, protocol rerolls and the late market take biomass when it covers the price, otherwise credits (R382, issue 1484: a Chorus run still collects credits from repair stipends, ransoms, scrap and declined protocols, so both purses spend). Credits alone pay for events. Every price button names the purse that will pay, and decommissioning pays biomass too (issue 1290).
+  most 40 a battle (BIO_KILL in `godot/rules/data/tables.json`). Refits, class refits, protocol rerolls and the late market take biomass when it covers the price, otherwise credits (R382, issue 1484: a Chorus run still collects credits from repair stipends, ransoms, scrap and declined protocols, so both purses spend). Credits alone pay for events. Every price button names the purse that will pay, and decommissioning pays biomass too (issue 1290).
 - Glasswrights: a win refunds cullet credits for the fleet's own lost hulls by class (25, 45, 70, 85, 100, about 25% of
   the price and still under the 35% decommission value), at most 100 a battle (issue 1290).
-- Eclipse: a win recovers the core of the most valuable ship lost; a shipyard regrows it at Mk I for 20% of its value. A regrown ship
+- Eclipse: a win recovers the core of the most valuable ship lost; a shipyard regrows it at Mk I for 15% of its value. A regrown ship
   decommissions for 0 until it has fought a battle (issue 1290), and after that for at most what its regrow cost, so regrow,
   fight once, sell is not free money either (issue 1384).
 

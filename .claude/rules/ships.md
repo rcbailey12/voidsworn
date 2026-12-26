@@ -19,7 +19,7 @@ as naval. We need to do a full pass across all ships and factions so not naval" 
 agents-19, agents-25, R8b, R185a, concepts-16. Detail: docs/playbooks/concepts_round2.md gate line 11.
 
 4.2 **No gun faces backward or into the ship at rest; a turret may turn aft only to follow a target its rules arc lets it hit
-(6.16, R222).** Why: "no ship in the game fires backward" (Oct 22). Set: Ryan (Oct 22; the turret line Nov 12, R222).
+(6.17, R222).** Why: "no ship in the game fires backward" (Oct 22). Set: Ryan (Oct 22; the turret line Nov 12, R222).
 Ids: agents-17, blob-03, R222.
 
 4.3 **Parts look like they belong: snapped to the real hull on a visible mount, in matched pairs at sensible hard points; the
@@ -102,7 +102,7 @@ with modeled interior modules (ribbed decks, framed arch bulkheads, cylindrical 
 and bone struts, collared crystal waveguides), UV-mapped to a shared per-faction interior trim atlas (`albedo`, `normal`, `orm`,
 optional `emission`, supported by `tools/recipe/export7.py`) and verified by a build-sheet cutaway render while staying 0 px
 clean on `surface_check.py`. Glasswright thick panes (`kits/ithar/hull.py` mosaic_core) carry the smoked lining
-(`gw_smoke`, walls about 0.11, a sheet warning per R555) on their inner face, so a cut shows dark glass, not the bright mosaic (R427 Wave 0). Glasswright insides are pale pearl glass, not dark: their own wall value (`wall_max` 0.45, a sheet warning per R555 in faction_looks.json ithar interior) replaces the 0.11 one, and the light cores and room crystals glow amber, violet and green inside the area light budget (Ryan, Nov 24 2026: dark grey "will look extremely odd as wreckage"; his pick "Pearl glass with glowing colour"). Hulls built before this rule rely on the runtime Wounds V2 triplanar interior shader and breach-mouth
+(`gw_smoke`) on their inner face, so a cut shows dark glass, not the bright mosaic (R427 Wave 0). Glasswright insides are pale pearl glass, with `wall_max` 0.45 (a sheet warning per R555 in faction_looks.json ithar interior). The light cores and room crystals glow amber, violet and green inside the area light budget (Ryan, Nov 24 2026: dark grey "will look extremely odd as wreckage"; his pick "Pearl glass with glowing colour"). Hulls built before this rule rely on the runtime Wounds V2 triplanar interior shader and breach-mouth
 3D dressing (issue 1741) or, for legacy hollow hulls, the game-side interior fallback (issue 167). Why: "the broken open pieces
 are visibly empty" (R98); "so we don't run into the issues of before with just empty looking husks" (R209); "I think it's
 better to be comprehensive with internal if we can without performance issues" (R215); auditing all 45 ships under R416 showed
