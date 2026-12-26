@@ -9622,7 +9622,8 @@ func _alt_index(hk: String) -> int:
 func _order(o: String) -> void:
 	if _in_targeting_mode():
 		return
-	if sel == "" or not _can_act():
+	# canOrder checks Brace conditions but ignores activation. Reject a spent card before closing the ready ship's log.
+	if sel == "" or not _can_act() or not _usable(_sel_unit()):
 		return
 	var id := sel
 	if not bool(_ui(id).get("orders", {}).get(o, false)):
@@ -10464,6 +10465,8 @@ func _after_batches() -> void:
 		return
 	if sel != "" and _usable(_sel_unit()):
 		# issue 3141: a ship picked in the fleet list during the enemy's step stays up without a hand-over; give it its entry
+		# A ship already spent at the pick can be ready in the new round. Continue after it, not the old round's last ship.
+		up_idx = _fleet_index(sel)
 		if plog.open_for() != sel:
 			plog.open(_sel_unit(), int(V.get("round", 0)), "roster")
 		# Issue 4554: picked while the last order still played, its turn starts here. A card whose own ship can still act this
@@ -10472,6 +10475,12 @@ func _after_batches() -> void:
 		if tip_card_slot.get_slice(":", 0) != str(V.get("round", 1)) or not _usable(VU.get(tip_card_slot.get_slice(":", 2), {})):
 			_tip_turn_passed()
 		return
+	# A Command can finish with a spent card open. Include the ready ship only if the
+	# cursor agrees. A mid-move look can leave the log on another ship after the mover dies.
+	# Classic keeps the previous turn's log open and advances past it.
+	var up := _up_ship()
+	if up != "" and not _classic() and _fleet_index(up) == up_idx:
+		up_idx = _fleet_index(up) - 1
 	_hand_over()
 
 
@@ -11870,19 +11879,26 @@ func _last_beat_playing() -> bool:
 	return (busy and not ended) or _final_visual_hold or _kill_cut_holding() or _station_falling()
 
 
-func _refresh_ui() -> void:
+# State a press reads, before the deck is drawn. The headless input check runs this same step.
+func _refresh_state() -> bool:
 	if _deployment_api != null or api == null or V.is_empty() or quitting or not is_instance_valid(hud):
-		return
+		return false
 	if thinking or _worker_owns_rules():
-		return   # Reads below lock the rules. Refresh when the worker publishes its result.
+		return false   # Reads below lock the rules. Refresh when the worker publishes its result.
 	if _show_rules_halt():
-		return
+		return false
 	_sync_ask()
 	if sel != "" and (not VU.has(sel) or VU[sel]["dead"]):
 		sel = ""
 	_fill_reach()
 	if not _can_act():
 		reach_map.clear()
+	return true
+
+
+func _refresh_ui() -> void:
+	if not _refresh_state():
+		return
 	var pend := _player_pending()
 	var active := ""
 	for u in V["units"]:
