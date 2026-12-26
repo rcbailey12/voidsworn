@@ -1353,7 +1353,7 @@ func _run() -> void:
 	fx.now += 0.3
 	d._process(0.0)
 	await create_timer(0.02).timeout
-	_ok(not heard.has("bass_drop"), "reduce flashing skips the core sting")
+	_ok(heard.count("bass_drop") == 1, "reduce flashing keeps the core sting: it softens light only (issue 4641)")
 	ship.root.free()
 	d.free()
 	fx.free()
