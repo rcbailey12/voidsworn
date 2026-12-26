@@ -5775,7 +5775,7 @@ func treeAnswer(opt) -> bool:   # the player's answer to the open prompt
 		B["treeMay"][a["key"]] = (opt == "yes"); logm("Lineage: " + str(a["n"]) + ". " + str(o["n"]) + ".", "p"); return true
 	if opt == "keep": return true
 	for u in B["units"]:
-		if u["id"] == a["id"]: return treeSetRole(u, opt, a["kind"] == "rolechange")
+		if u["id"] == a["id"]: treeSetRole(u, opt, a["kind"] == "rolechange"); return true   # issue 4696: the prompt is closed even if its ship has fallen since, and then the next ship is asked
 	return true
 func treeScentAim(u, t) -> float:   # Razormaw T2b: a kill in the frenzy points the ship's next shot at a new target
 	var sd = treeSkill("scentDark")
@@ -9407,6 +9407,7 @@ func aiUnit(u) -> void:
 	if jt(u.get("isSq")):
 		if not jt(B.get("over")) and not jt(u.get("dead")) and u["side"] == "enemy": sqAct(u)
 		return
+	if jt(u.get("dead")): return   # issue 4696: before a wreck can use up The First Throat Opens
 	# H17 The First Throat Opens: in Alternating mode the enemy's paired activation after the flagship is skipped once
 	if u["side"] == "enemy" and treeSkill("firstThroat") != null and B.get("alt") != false and B.get("tr") != null and not jt(B["tr"].get("firstThroatUsed")):
 		var fg = null
