@@ -258,6 +258,17 @@ plus an automatic check), and the one shared place the fix goes (2.17). The revi
 **One delivery owner through acceptance (issue 3991).** Keep one builder accountable across fix rounds. Reuse the builder's
 thread for round 2 when practical. Before every push, the builder runs the affected area's checks or self-test locally.
 
+**Pre-audit before the push (R600).** Before pushing a non-trivial PR, the builder must run a fresh, read-only adversarial
+pre-audit on its local `git diff origin/main...HEAD`. Use a fresh read-only subagent or an isolated pass over the diff. It
+hunts for edge cases, broken caller assumptions and gaps in the tests, and the builder settles what it finds before the push.
+- **Needed when** the PR touches `rules.gd`, `battle.gd`, `battle_api.gd`, `campaign.gd`, `fx*.gd`, `t3_kit.gd`, `map3d.gd`,
+  `review_verdict.js`, `main.gd` or `campaign_host.gd`, or is review tier 1 or 2, or its issue says `Tier: heavy`.
+- **Skip it on** tiny tier 0, pure-docs and single-file lint PRs.
+- It adds to the blind cross-model review after the push and never replaces it. It posts no verdict and counts as no review.
+
+Why: a trap found locally costs no hosted run and no review round. This is a written rule: no tool enforces it. Set: Ryan
+(SPEEDUP-PREAUDIT-1, issue 4698).
+
 **Small pull requests (R597).** One feature or subsystem per PR, with about 300 added source lines as a soft cap. Never bundle
 several UI or input features. Tests, saved results and generated files do not count. A PR that must be larger says why in its
 body.
@@ -289,6 +300,17 @@ the work listed in 3.13.
 **Rounds and the round 4 Chair gate (R597).** After round 2 only blockers hold the merge, and everything else goes to a
 follow-up issue. A PR that still fails at round 4 stops. Round 5 starts only after the Board Chair has done one of two things:
 named the one root cause as an invariant, with a differential or property fuzzer that proves it, or split the PR.
+
+**Blockers hold, nits do not: split and merge (R600).** In every round, blind reviewers must strictly separate the two.
+- **Real blockers:** bugs, crashes, data or save corruption, broken core invariants, wrong game rules and visible regressions.
+  An edge case that ordinary steps reach and that causes one of these is a blocker.
+- **Not blockers:** polish nits, cosmetic polish, and secondary or theoretical edge cases.
+- **Never hold a green PR in round 3, 4, 5 or later** over what is not a blocker. The reviewer lists it in the closing line and
+  posts `CODE PASS`. The Board logs what is worth doing as a follow-up note or issue, and the core PR merges.
+- **At the round 4 Chair gate and after,** the Chair prefers to split secondary edge polish into a small follow-up issue and
+  merge the verified core PR. A real blocker still needs one of the two Chair steps above.
+
+The review counts, green All checks and the visual `PASS` still apply. Set: Ryan (SPEEDUP-PREAUDIT-1, issue 4698).
 
 **One owner, one PC (R597).** Reviews protect Ryan's own Windows PC from accidents, crashes, stale files and lost work. An
 attacker who already has an account on it is not a threat here. Hostile symlinks or junctions, crafted glTF files and HTML
