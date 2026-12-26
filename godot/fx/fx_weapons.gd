@@ -2135,12 +2135,16 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 static func _weapon_shader(fx, routed := false) -> Shader:
 	if not fx.dstate.has("weapon_flipbook_shader"):
 		var code: String = SH.patch(SH.DEATH_FLIPBOOK, "uniform float intensity = 1.0;",
-			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);")
+			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float stretch_seat = 0.0;\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);")
 		code = SH.patch(code, "vec2 up = mix(vec2(0.0, 1.0), axis, directional);",
 			"vec2 up = mix(vec2(sin(spin), cos(spin)), axis, directional);")
 		# Issue 1558 item 1: DEATH_FLIPBOOK builds the quad from `local` (pic_shape, pic_spin) since Nov 17, so the old
 		# "up * VERTEX.y" target matched nothing and every vent jet, muzzle jet and torpedo plume drew as a round puff.
 		code = SH.patch(code, "+ up * local.y)", "+ up * local.y * aspect)")
+		# Issue 4602: aspect stretches the card about its middle. stretch_seat holds another point still instead (VENT_SEAT),
+		# on the same slide as the root, so it stays put at any angle, zoom and pixel floor. At aspect 1 it adds nothing.
+		code = SH.patch(code, "float root_slide = root_shift * directional * size;",
+			"float root_slide = (root_shift + stretch_seat * (aspect - 1.0)) * directional * size;")
 		# Issue 281 run 5: the baked muzzle/impact gas plays all 16 frames in order (bright core at birth, then it cools
 		# and thins) instead of the death flash's skip-the-first-three-frames ramp.
 		code = SH.patch(code, "float frame = mix(age * 15.0, 3.0 + sqrt(age) * 12.0, plasma);",
@@ -2277,6 +2281,7 @@ static func _weapon_burst_material(fx, kind: String) -> ShaderMaterial:
 	m.set_shader_parameter("directional", 1.0 if kind == "vent" else 0.0)
 	m.set_shader_parameter("vent", 1.0 if kind == "vent" else 0.0)
 	m.set_shader_parameter("root_shift", card_shift(kind))
+	m.set_shader_parameter("stretch_seat", VENT_SEAT if kind == "vent" else 0.0)
 	_ignite_card(fx, m, kind)
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route") else DEATH.atlas_crop(kind))
 	return m
@@ -2389,6 +2394,9 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 const CARD_ROOT := 0.55 / 4.0
 const EMBER_ROOT := 0.62 / 4.0
 const CARD_PUSH := 0.42 / 1.45
+# Where the full-grown vent gas ends at the gun: row 0.10 of its cell, 0.40 of the card back from its middle. A longer puff
+# grows from here, away from the hull (issue 4602). Stretched about its middle it reached back over the ship.
+const VENT_SEAT := 0.40
 
 
 static func card_shift(kind: String) -> float:
@@ -2536,12 +2544,13 @@ static func _vent(fx, p: Vector3, axis: Vector3, T: float, size: float, life: fl
 	# Cone B: a narrow forward jet, widest at the barrel and thinning to nothing along it.
 	var n := 4
 	var reach := size * 0.95
+	var stretch := 0.75   # the vent bake fills its cell, so three quarters of the old stretch throws the gas as far
 	for j in n:
 		var u := float(j) / maxf(1.0, float(n - 1))
 		var taper := 1.0 - u          # full at the barrel, nothing at the tip
 		_burst(fx, p + axis * reach * u, axis, T + u * 0.02, size * (0.06 + 0.27 * taper), "vent",
 			life * (0.45 + 0.20 * u), col, strength * (0.80 - 0.25 * u), 0.0, velocity * (1.0 + 0.5 * u),
-			opacity * (0.45 - 0.25 * u), 2.0 + u * 2.0)
+			opacity * (0.45 - 0.25 * u), (2.0 + u * 2.0) * stretch)
 	if with_sparks:
 		_impact_sparks(fx, p, axis, T + 0.02, size * 0.35, _spark_faction(src), 10, 18.0,
 			fx.SparkRole.HULL if hull_contact else fx.SparkRole.WEAPON)

@@ -2,7 +2,7 @@ extends SceneTree
 # Issue 4602 (VFX blur sweep, Track E): each blurry source stays replaced by its sharp one. Core kinds draw the 4096 px
 # Stage 2 sheets, the six crystal, bone and void plumes are 2048 px, every combat vent and burning tick plays the whole 4K
 # damage_vent cell, and a battle loads no stock death picture that nothing draws. Everything is read from materials and
-# caches the game itself built.
+# caches the game itself built. A gun vent's gas is also followed to the screen, so it cannot reach back over the ship.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
@@ -15,6 +15,7 @@ const STATUS := preload("res://fx/fx_status_tick.gd")
 const THRUST := preload("res://fx/thrust_profile.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
+const VERTEX := preload("res://tools/ci/vertex_probe.gd")
 
 const CORE_ROWS := {
 	"sunward_hit": "death_sunward_core",
@@ -28,7 +29,12 @@ const DEATH_STOCK := "res://fx/atlases/death/"
 const FULL_CELL := Vector4(0.0, 0.0, 1.0, 1.0)
 const BURST_CROP := Vector4(0.38, 0.38, 0.24, 0.24)
 const CHANNELS := ["color", "flow", "thickness"]
-const PARTS := 5
+const PARTS := 6
+const SCREEN := Vector2(1280, 720)
+const LENS := 24.0
+const CARD_FRAMES := 15   # the 16th is fully faded
+const ALPHAS := [0.10, 0.50]   # the faint and the solid edge of the gas
+const HOLD := 40.0   # how far out, in pixels at camera 26, the plume's gas may start (the old picture: 8)
 
 var failures := 0
 var checks := 0
@@ -68,6 +74,7 @@ func _run() -> void:
 	await _vents(fx, ship)
 	fx.release(false)
 	fx.free()
+	await _gun_vents(world, cam)
 	world.free()
 	FX.clear_static()
 	STATIC_CACHES.clear_all()
@@ -80,13 +87,13 @@ func _run() -> void:
 	quit(0 if failures == 0 else 1)
 
 
-func _new_fx(world: Node3D, cam: Camera3D) -> FX:
+func _new_fx(world: Node3D, cam: Camera3D, director := false) -> FX:
 	HULL.pause_late_watch()
 	HULL.reset_late()
 	var fx := FX.new()
 	world.add_child(fx)
 	fx.manual = true
-	fx.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": 4602, "director": false})
+	fx.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": 4602, "director": director})
 	fx.warmup_batch = 0
 	return fx
 
@@ -189,6 +196,156 @@ func _vents(fx: FX, ship) -> void:
 			"the motor plume keeps its old patch of the card (%s, patch %s to %s)" % [_note(em), str(from), str(to)])
 	await process_frame
 	done += 1
+
+
+# ---------------------------------------------------------------- where a gun vent's gas is drawn
+
+# The highest and lowest row of gas in each frame of a flipbook, as shares of its cell: {alpha: [[top, bottom], ...]}.
+# Read from the PNG, since a headless run has no picture to ask the imported texture for.
+func _gas_rows(path: String) -> Dictionary:
+	var img := Image.new()
+	var out := {}
+	if img.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) != OK:
+		return out
+	img.convert(Image.FORMAT_RGBA8)
+	var data := img.get_data()
+	var cell := img.get_width() / 4
+	for alpha: float in ALPHAS:
+		var least := ceili(alpha * 255.0)
+		var rows: Array = []
+		for f in 16:
+			var seen := Vector2(-1, -1)
+			for down in [true, false]:
+				for i in cell:
+					var y: int = i if down else cell - 1 - i
+					var at: int = ((f / 4 * cell + y) * cell * 4 + f % 4 * cell) * 4 + 3
+					var hit := false
+					for x in range(0, cell, 2):
+						if data[at + x * 4] >= least:
+							hit = true
+							break
+					if hit:
+						if down: seen.x = float(y) / cell
+						else: seen.y = float(y + 1) / cell
+						break
+			rows.append(seen)
+		out[alpha] = rows
+	return out
+
+
+# Every live vent card as the GPU gets it, from its own node or from the salvo's one batch, first puff first.
+func _vent_cards(fx: FX, batched: bool) -> Array:
+	var out: Array = []
+	if batched:
+		var batch = fx.flip_batches.get("wburst|vent")
+		for i in (batch.slots.count if batch != null and batch.ok else 0):
+			var r: PackedFloat32Array = batch.slots.rows.slice(i * 20, i * 20 + 20)
+			var xf := Transform3D(Vector3(r[0], r[4], r[8]), Vector3(r[1], r[5], r[9]), Vector3(r[2], r[6], r[10]), Vector3(r[3], r[7], r[11]))
+			out.append({"mat": batch.node.material_override, "born": r[16], "life": r[17], "in": {"MODEL_MATRIX": Projection(xf),
+				"COLOR": Vector4(r[12], r[13], r[14], r[15]), "INSTANCE_CUSTOM": Vector4(r[16], r[17], r[18], r[19])}})
+	else:
+		for mi: MeshInstance3D in fx.find_children("fx_weapon_vent*", "MeshInstance3D", true, false):
+			if mi.visible and mi.get_meta("pic_live", false):
+				var m := mi.material_override as ShaderMaterial
+				out.append({"mat": m, "born": m.get_shader_parameter("born"), "life": m.get_shader_parameter("lifetime"),
+					"in": {"MODEL_MATRIX": Projection(mi.global_transform)}})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["born"] < b["born"])
+	return out
+
+
+func _pixel(clip: Vector4) -> Vector2:
+	return Vector2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * SCREEN
+
+
+# How near the gas comes to the exit's own pixel, measured along the way the exit faces on screen, for each alpha edge over
+# every card, frame and view: {alpha: [pixels, where]}. Below zero the gas is drawn back across the ship.
+func _gaps(cards: Array, gas: Dictionary, at: Vector3, out_dir: Vector3, cam_far: float) -> Dictionary:
+	var out := {"trouble": ""}
+	for alpha: float in ALPHAS:
+		out[alpha] = [INF, "nothing seen"]
+	var side := out_dir.cross(Vector3.UP).normalized()
+	var views := {"side on": side, "at 45 degrees": (side + Vector3.UP).normalized(), "leaning towards": (out_dir + side).normalized(),
+		"leaning away": (side - out_dir).normalized()}
+	for view_name: String in views:
+		var eye := Transform3D(Basis.looking_at(-views[view_name], Vector3.UP), at + views[view_name] * cam_far)
+		var view := {"VIEW_MATRIX": Projection(eye.affine_inverse()),
+			"PROJECTION_MATRIX": Projection.create_perspective(LENS, SCREEN.aspect(), 0.1, 400.0)}
+		var to_px := func(p: Vector3) -> Vector2:
+			return _pixel(view["PROJECTION_MATRIX"] * (view["VIEW_MATRIX"] * Vector4(p.x, p.y, p.z, 1.0)))
+		var exit_px: Vector2 = to_px.call(at)
+		var away: Vector2 = (to_px.call(at + out_dir * 0.1) - exit_px).normalized()
+		for c in cards.size():
+			var card: Dictionary = cards[c]
+			var rect: Vector4 = card["mat"].get_shader_parameter("atlas_rect")
+			for f in CARD_FRAMES:
+				var probe: RefCounted = VERTEX.new(card["mat"], {"scene_t": float(card["born"]) + float(card["life"]) * f / 15.0,
+					"fx_px": 1.0, "fx_calm": 0.0, "fx_gain": 1.0})
+				var ends: Array = []
+				for y in [-0.5, 0.5]:   # a card is flat, so every row between its two ends is a straight mix of them
+					var inputs: Dictionary = (card["in"] as Dictionary).merged(view)
+					inputs["VERTEX"] = Vector3(0, y, 0)
+					ends.append(probe.run(inputs).get("POSITION", Vector4.ZERO))
+				if not probe.trouble.is_empty():
+					out["trouble"] = probe.trouble
+					return out
+				for alpha: float in ALPHAS:
+					var rows: Vector2 = gas[alpha][f]
+					if rows.x < 0.0:
+						continue
+					for row in [rows.x, rows.y]:   # a vent is drawn upside down: its cell's bottom row is the card's top
+						var share := clampf((row - rect.y) / rect.w, 0.0, 1.0)
+						var gap: float = (_pixel((ends[0] as Vector4).lerp(ends[1], share)) - exit_px).dot(away)
+						if gap < out[alpha][0]:
+							out[alpha] = [gap, "puff born %.3f frame %d %s" % [card["born"], f, view_name]]
+	return out
+
+
+# Codex on PR 4608: the gauss exit plume was drawn 72 px back across the hull at camera 26. The full cell's gas reaches
+# nearer its edge than the old crop's, and the card was stretched about its middle.
+func _gun_vents(world: Node3D, cam: Camera3D) -> void:
+	var fx := _new_fx(world, cam, true)
+	var ship = _add_ship(fx, world, "gauss", "sunward", Vector3.ZERO)
+	var gas := {}
+	var ways := 0
+	for batched in [false, true]:
+		var how := "in a salvo's batch" if batched else "on its own"
+		# A card's settings may be cleared between uses, so the second round out of the pool is the one measured.
+		for pass_i in 2:
+			var shot := {"p": Vector3(0.0, 0.0, -2.2), "n": Vector3(0.0, 0.0, -1.0)}
+			_salvo(fx, batched)
+			WEAP._gauss_punch(fx, ship, shot, fx.now - 0.2, Vector3(0.0, 0.0, 1.0), Color(1.0, 0.7, 0.3), 1.0, 3)
+			fx._run_later()
+			var cards := _vent_cards(fx, batched)
+			if pass_i == 1:
+				var exit: Dictionary = shot.get("exit", {})
+				_check(cards.size() == 4 and exit.get("n", Vector3.ZERO).is_equal_approx(Vector3(0.0, 0.0, 1.0)),
+					"a gauss round leaves the far side of the hull in four puffs %s (%d)" % [how, cards.size()])
+				if cards.size() == 4 and exit.has("p"):
+					if gas.is_empty():
+						gas = _gas_rows(_tex(cards[0]["mat"], "atlas").resource_path)
+					for far in [26.0, 170.0]:
+						var gaps := _gaps(cards, gas, exit["p"], exit["n"], far)
+						for alpha: float in ALPHAS:
+							_check(gaps["trouble"] == "" and gaps[alpha][0] >= 0.0 and gaps[alpha][0] < INF,
+								"at camera %d the %d%% edge of the exit plume %s stays off the hull (nearest %.1f px out, %s)%s" % [
+									far, roundi(alpha * 100.0), how, gaps[alpha][0], gaps[alpha][1], gaps["trouble"]])
+							ways += 1
+						_check(gaps[ALPHAS[0]][0] <= HOLD * 26.0 / far, "and its gas still starts at the hole, not out in space")
+			_salvo(fx, false)
+			for i in 90:
+				fx.step(1.0 / 60.0)
+	_check(ways == 8, "both edges were measured by both ways of drawing the plume at both cameras (%d)" % ways)
+	fx.release(false)
+	fx.free()
+	await process_frame
+	done += 1
+
+
+# A crowded salvo is what sends vents to the batch: a key pair elsewhere, and four volleys in the air.
+func _salvo(fx: FX, on: bool) -> void:
+	fx.director.pair = ["a", "b"] if on else []
+	var t: float = fx.now
+	fx.director._volleys = PackedFloat64Array([t, t, t, t] if on else [])
 
 
 # Every stock death picture a battle must leave on disk.
