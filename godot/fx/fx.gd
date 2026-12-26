@@ -2781,6 +2781,22 @@ static func _calm_sustain_tail(a: float, life: float, at_age: float, calm_at: fl
 	return minf(CALM_LIGHT_K, _sustain_level(at_age / life, calm_at)) * (1.0 - smoothstep(shown - fall, shown, a))
 
 
+# Issue 4727: a charge (2) light already lit when Reduce Flashing came on freezes at its switch-time brightness
+# (capped at CALM_LIGHT_K) and keeps its calm fade-out tail so it never dips-then-rises or climbs past the switch.
+static func _calm_charge_tail(a: float, life: float, at_age: float) -> float:
+	if at_age <= 0.0 or at_age > life:
+		return 0.0
+	var u_at := at_age / life
+	return minf(CALM_LIGHT_K, u_at * u_at) * (1.0 - smoothstep(0.0, CALM_CHARGE_FALL_S, a - life))
+
+
+# Soft-rise burst (3) level at normalized age `u` (issue 504), as a share of its stored peak.
+static func _soft_burst_level(u: float) -> float:
+	if u <= 0.0 or u >= 1.0:
+		return 0.0
+	return smoothstep(0.0, 0.25, u) if u < 0.25 else pow(1.0 - (u - 0.25) / 0.75, 2.0)
+
+
 # Issue 4352 (Pilot C): `event` (what light() returned) burns `hot` and cools into `cool`, its glint easing from `spec` back
 # to its own and its place easing out by `slide` (a gun's light runs back over the hull that fired). Peak, life, shape and
 # reach stay and the pool ranks it where it was booked, so the flash budget, the SSIL gate and the pool's order see the light
@@ -2960,12 +2976,17 @@ func _update_lights() -> void:
 			-1:
 				if late_calm and shape == 1:
 					I = _calm_sustain_tail(a, life, _calm_at - t0, _calm_at)
+				elif late_calm and shape == 2:
+					I = _calm_charge_tail(a, life, _calm_at - t0)
 				else:
 					I = _calm_curve(shape, a, life)
 			0: I = minf(CALM_LIGHT_K, pow(1.0 - u, 2.0)) if late_calm else pow(1.0 - u, 2.0)
 			1: I = _sustain_level(u, now)
 			2: I = u * u
-			3: I = smoothstep(0.0, 0.25, u) if u < 0.25 else pow(1.0 - (u - 0.25) / 0.75, 2.0)   # issue 504: soft rise
+			3:
+				I = _soft_burst_level(u)
+				if late_calm:
+					I = minf(I, _soft_burst_level((_calm_at - t0) / float(e[2])))
 		var row := _ev_row(n)
 		row[0] = e[0]
 		row[1] = I * float(e[3])
