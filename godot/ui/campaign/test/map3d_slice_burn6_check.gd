@@ -7,6 +7,8 @@ extends SceneTree
 #    a frame could draw it (the engine cannot undo a light pairing made under another mask);
 # H  the finished map answers the pointer: the same stops under the same pixels, and hovering a next jump lights it;
 # R  a rebuild half way (a direct _build, another run, another detail level) leaves one sector, whole and right;
+# L  a map on show, with a finished sector and its fleet, loads the next sector while its real frames and redraws run;
+# J  a Jump confirmed under the cover outlives a rebuild of the same sector and flies once, and dies with its sector;
 # C  a run that ends half way drops the half-built sector and its cover, and the same run then loads again;
 # F  freeing the map, or taking it out of the tree, at any depth of the build leaves no orphan and no error.
 #   godot --headless --path godot --script res://ui/campaign/test/map3d_slice_burn6_check.gd
@@ -16,7 +18,7 @@ const UI = preload("res://ui/campaign/campaign_ui.gd")
 const Map3D = preload("res://ui/campaign/map3d.gd")
 const Loading = preload("res://main/load_screen.gd")
 const REGIONS := ["boneyard", "nebula", "world", "frontier", "deep"]
-const SECTIONS := ["W", "P", "H", "R", "C", "F"]
+const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "F"]
 
 
 class Errors extends Logger:   # every engine or script error, not only SCRIPT ERROR (check_guard.gd stops on those)
@@ -77,6 +79,8 @@ func _run() -> void:
 	await _parity()
 	await _pointer()
 	await _rebuild()
+	await _live()
+	await _queued_jump()
 	await _cancel()
 	await _free()
 	ui.queue_free()
@@ -425,6 +429,86 @@ func _rebuild() -> void:
 	ui.map_quality = detail
 	await _drop(tuned)
 	done.append("R")
+
+
+# ---------------------------------------------------------------- L: a map on show moves to the next sector
+func _live() -> void:
+	_new_run(5)
+	var map := _map(0, true)
+	map.reduce_motion = false   # everything the map animates runs: drift, patrols, wake, the camera's arrival
+	map.sync()
+	await _settle(map)
+	await _frames(5)
+	var fleet: Node3D = map.token
+	_check(map.map_live() and is_instance_valid(fleet) and map._wake_node != null, "L the first sector is live, with its fleet")
+	map.fly_to(str(map._avail()[0]))
+	await _frames(3)
+	_check(map._flying and not map._wake_samples.is_empty(), "L its fleet is under way when the sector changes")
+	var before := errors.lines.size()
+	_new_run(6, 2, "world")
+	map.sync()
+	var held := 0
+	var bad := 0
+	var until := Time.get_ticks_msec() + 60000
+	while map.loading and Time.get_ticks_msec() < until:
+		await process_frame
+		map.overlay.queue_redraw()
+		if map._building:
+			held += 1
+			if map.map_live() or (map.token != null and not is_instance_valid(map.token)):
+				bad += 1
+	await _frames(5)
+	_check(held > _stops() and bad == 0, "L none of %d real frames animates the half-built sector or sees the old fleet (%d)" % [held, bad])
+	_check(map.map_live() and map.token != null and map.token != fleet and not is_instance_valid(fleet) and not map._flying
+		and map._nodes.size() == _stops(), "L the next sector is live, with its own fleet")
+	_check(errors.lines.size() == before, "L no error on the way %s" % str(errors.lines.slice(before, before + 2)))
+	await _drop(map)
+	done.append("L")
+
+
+# ---------------------------------------------------------------- J: a Jump confirmed under the cover
+func _confirm() -> String:   # the page draws itself, with its first route picked, and the player confirms the Jump
+	ui.render()
+	ui._confirm_map_jump()
+	return ui.picked
+
+
+func _queued_jump() -> void:
+	# the same sector is built again (another detail level): the Jump waits for the sector that ends up on show
+	_new_run(5)
+	var detail: String = ui.map_quality
+	var map := _map(0, true)
+	_check(await _into(map, 12), "J the sector is half built")
+	var want := _confirm()
+	_check(map._queued_jump and not map._flying, "J a Jump to %s under the cover waits" % want)
+	ui.map_quality = "low" if detail != "low" else "high"
+	ui.render()
+	var early := false
+	var until := Time.get_ticks_msec() + 60000
+	while map.loading and Time.get_ticks_msec() < until:
+		early = early or c.RUN.get("pos") != null or map._flying
+		await process_frame
+	await _frames(5)   # with reduced motion a flight is over in one frame, so ask the campaign where the fleet is
+	_check(not early and c.RUN.get("pos") == want and c.page["kind"] != "map" and not map._queued_jump,
+		"J it flies to %s when the rebuilt sector is ready, not before (now at %s)" % [want, c.RUN.get("pos")])
+	ui.map_quality = detail
+	await _drop(map)
+
+	# another sector arrives under the cover. Stop ids repeat, so its first stop has the confirmed id too
+	for depth in [1, 12]:
+		_new_run(5)
+		map = _map(0, true)
+		_check(await _into(map, depth), "J the sector is open at frame %d" % depth)
+		want = _confirm()
+		_new_run(6, 2, "world")
+		ui.render()
+		await _settle(map)
+		await _frames(5)
+		_check(c.RUN["map"]["cols"][0].any(func(n): return n["id"] == want), "J the next sector has a first stop %s too" % want)
+		_check(c.RUN.get("pos") == null and c.page["kind"] == "map" and not map._queued_jump and str(ui.picked) == want,
+			"J a Jump confirmed on the last sector at frame %d does not fly in this one (now at %s)" % [depth, c.RUN.get("pos")])
+		await _drop(map)
+	done.append("J")
 
 
 # ---------------------------------------------------------------- C: the run ends half way

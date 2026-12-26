@@ -167,6 +167,7 @@ var _build_gen := 0          # goes up when a build starts or is dropped, so an 
 var _build_run: Dictionary   # the run the build reads; a different one makes the build stale
 var _queued_jump := false   # a Jump pressed during loading; it jumps to the confirmed pick when loading clears (a new pick cancels it)
 var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
+var _queued_map: Dictionary # the sector it was confirmed in: stop ids repeat in the next one (issue 4615)
 var sector_world: Node3D
 var _fill: DirectionalLight3D
 var _rim: DirectionalLight3D      # issue 4030: a soft back light that rims stops, stations and the fleet
@@ -2753,7 +2754,7 @@ func _input(e: InputEvent) -> void:
 
 func fly_to(id: String) -> void:
 	if loading and not _flying and not backdrop:
-		_queued_jump = true; _queued_id = id
+		_queued_jump = true; _queued_id = id; _queued_map = _C().RUN["map"]
 		var lbl = ui.get("_jump_lbl") if ui != null else null
 		if lbl is Label and is_instance_valid(lbl): lbl.text = "JUMPING WHEN READY"
 		return
@@ -2777,7 +2778,7 @@ func _run_queued_jump() -> void:
 	if loading or not _queued_jump: return
 	var want := _queued_id
 	_queued_jump = false; _queued_id = ""
-	var still := ui != null and want != "" and str(ui.get("picked")) == want and _avail().has(want)
+	var still := ui != null and want != "" and str(ui.get("picked")) == want and _avail().has(want) and is_same(_C().RUN["map"], _queued_map)
 	if still and ui.has_method("_jump"): ui._jump()
 	if not _flying: _reset_jump_label()
 
