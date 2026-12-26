@@ -308,7 +308,6 @@ func quit_clean(code := 0, route := "menu") -> void:
 	Title.SKY_READ.clear_static()
 	if ResourceLoader.has_cached(BATTLE_SCRIPT):
 		load(BATTLE_SCRIPT).drop_sky_pending()
-	Sfx.drop_pending()
 	if _fx_common_prefetched:
 		_fx_common_prefetched = false
 		FxAtlasStock.drain_pending()
@@ -362,6 +361,11 @@ func _drop_reads() -> void:
 	_host_reading = false
 	_scene_reading = false
 	_fx_reading = false
+	# The battle's sound clips. Sfx takes only the ones already read and forgets the rest, so its list is copied first.
+	var clips: Array = Sfx._pending.keys()
+	Sfx.drop_pending()
+	for path: String in clips:
+		_retire_prefetch_path(path)
 
 
 # Issue 3107: the quit takes a stray lambda off RenderingServer while the GDScript language still exists
@@ -1325,6 +1329,8 @@ func _unhandled_input(e: InputEvent) -> void:
 class MainTitle extends Title:
 	# A resize builds the menu again. It is watched before anything else can open over it.
 	func _rebuild() -> void:
+		if main.quitting:
+			return   # hiding the window at a quit is a resize too
 		super()
 		main._watch_title()
 

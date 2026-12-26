@@ -15,10 +15,10 @@ extends SceneTree
 #   8. headless runs, bot runs and the recorder read nothing on a worker;
 #   9. freeing Main, or the real quit, in the middle of a wait opens nothing and leaves no read on the loader, not even one
 #      that is still running;
-#  10. the game ended while the real scripts are still being compiled: a window closed in the first title draw's own frame or
-#      with the battle read running too, a Main freed in the frame its quit began, and a bare SceneTree.quit(). Every read
-#      is collected before the engine exits, and no script error is printed. A script compiles once in a process, so each of
-#      these ends a second Godot, started by this check.
+#  10. the game ended while the real scripts are still being compiled, in the first title draw's own frame or with the battle,
+#      its sound clips and every other launch read running: by a window close, by a bare SceneTree.quit(), and with Main freed
+#      in the frame its quit began. Every read is off the loader after it, and no script error is printed. A script compiles
+#      once in a process, so each of these ends a second Godot, started by this check.
 # Only the read in 2 depends on the machine, and it is never timed. Later cases hold a finished read as still running.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -39,6 +39,7 @@ class TestMain extends Main:
 	var asked := 0                  # scripts on a worker, or already read, when the prefetch handed back
 	var quick_battles := 0
 	var reads_battle := false
+	var clips: Array = []           # the sound clips the real battle read asked for
 
 	func _wait_for_first_draw() -> bool:
 		return true
@@ -73,6 +74,7 @@ class TestMain extends Main:
 		order.append("battle")   # noted, and started only for a cold close
 		if reads_battle:
 			super()
+			clips = Sfx._pending.keys()
 
 	func battle_parts_ready() -> bool:
 		return true
@@ -102,6 +104,7 @@ class HeldLoader extends ResourceFormatLoader:
 
 
 var failures := 0
+var clips: Array = []   # in a second Godot: every sound clip its launch asked for
 var materials: Array[Resource] = []
 
 
@@ -439,49 +442,60 @@ func _run_cold_end(how: String) -> void:
 	loader.limit_ms = COLD_READ_MS
 	ResourceLoader.add_resource_format_loader(loader)
 	var main := await _to_title()
-	main.reads_battle = how == "launch"
+	main.reads_battle = how.begins_with("all")
 	RenderingServer.frame_post_draw.emit()
-	if how == "launch":
+	if how != "all_close":   # that one is the launch alone
+		_press(main, "New run")
+	if main.reads_battle:
 		while not "battle" in main.order:
 			await process_frame
 		main._start_load_clock_drive()   # a timing job's own read
+		clips = main.clips
 	else:
-		_press(main, "New run")
 		main._read_campaign_script(LATE)   # the real scripts may compile in less time than the old waits took
 	print("COLD_END before: %s" % str(_unfinished()))
-	if how == "freed":
-		main.quit_clean()
+	var frames := [0]
+	process_frame.connect(func() -> void: frames[0] += 1)
+	if how.ends_with("quit"):
+		root.tree_exiting.connect(func() -> void: print("COLD_END after: %s" % str(_unfinished())))
+		quit()   # no frame follows this one
+	elif how.ends_with("freed"):
+		if how == "all_close_freed":
+			root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+		else:
+			main.quit_clean()
 		main.queue_free()
 		await _frames(10)
 		check(not is_instance_valid(main), "Main is gone and the tree still runs")
 		print("COLD_END after: %s" % str(_unfinished()))
 		quit()
-		return
-	root.tree_exiting.connect(func() -> void: print("COLD_END after: %s" % str(_unfinished())))
-	if how == "quit":
-		quit()   # no frame follows this one
-		return
-	var frames := [0]
-	process_frame.connect(func() -> void: frames[0] += 1)
-	root.tree_exiting.connect(func() -> void: check(frames[0] >= 10, "the close waits a frame at a time (%d)" % frames[0]))
-	root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	else:
+		root.tree_exiting.connect(func() -> void:
+			print("COLD_END after: %s" % str(_unfinished()))
+			check(frames[0] >= 10, "the close waits a frame at a time (%d)" % frames[0]))
+		root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 
 
-# The scripts and the battle scene still on the loader, by file name.
+# What is still on the loader, running or not collected: the scripts and the battle scene by file name, the clips by count.
 func _unfinished() -> PackedStringArray:
 	var out := PackedStringArray()
 	for path: String in _paths() + [LATE, Main.BATTLE_SCENE, Main.FX_SCRIPT, Main.LOAD_CLOCK_DRIVE_SCRIPT]:
 		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 			out.append(path.get_file())
+	var sounds := clips.filter(func(path: String) -> bool: return ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE)
+	if not sounds.is_empty():
+		out.append("%d sound clips" % sounds.size())
 	return out
 
 
 func _cold_ends() -> void:
 	var ends := {
-		"click": "a close in the first title draw's frame, after New run",
-		"launch": "a close behind the title, with every read running",
-		"freed": "Main freed in the frame its quit began, after New run",
-		"quit": "a bare SceneTree.quit() in the first title draw's frame, after New run",
+		"click_close": "a close in the first title draw's frame, after New run",
+		"click_quit": "a bare SceneTree.quit() in the first title draw's frame, after New run",
+		"all_close": "a close behind the title, with every read running",
+		"all_quit": "a bare SceneTree.quit() with every read running",
+		"all_quit_freed": "Main freed in the frame of quit_clean(), with every read running",
+		"all_close_freed": "Main freed in the frame of a window close, with every read running",
 	}
 	var exe := OS.get_executable_path()
 	var threads := {}
@@ -504,7 +518,7 @@ func _cold_ends() -> void:
 		var after := _said(lines, "COLD_END after: ")
 		var faults := Array(lines).filter(func(line: String) -> bool:
 			return line.contains("SCRIPT ERROR") or line.contains("Parse Error") or line.begins_with("FAIL"))
-		var reading := [Host.UI_G3, LATE] if how != "launch" else [Host.UI_G3, Main.BATTLE_SCENE, Main.LOAD_CLOCK_DRIVE_SCRIPT]
+		var reading := [Host.UI_G3, LATE] if how.begins_with("click") else [Host.UI_G3, Main.BATTLE_SCENE, Main.LOAD_CLOCK_DRIVE_SCRIPT, "sound clips"]
 		check(reading.all(func(path: String) -> bool: return path.get_file() in before), "%s: the cold reads are still running (%s)" % [ends[how], before])
 		check(after == "[]", "%s: no read is left on the loader (%s)" % [ends[how], after])
 		check(faults.is_empty(), "%s: nothing it printed is a fault (%d) %s" % [ends[how], faults.size(), "" if faults.is_empty() else faults[0]])
@@ -529,6 +543,9 @@ func _real_quit(main: TestMain) -> void:
 	await _frames(2)
 	main.quit_clean()
 	check(main._campaign_reading.is_empty() and main._campaign_kept.is_empty() and main.retired_prefetch_count() == 0 and _loader_clear(), "the quit takes the campaign reads off the loader")
+	var menu: Node = main.title.menu
+	main.title._rebuild()
+	check(main.title.menu == menu, "a window resized by the quit builds no new menu")
 	main.hold_campaign_read = false
 	root.tree_exiting.connect(func() -> void:
 		check(main.campaign == null, "a New run still waiting at the quit opens nothing")
