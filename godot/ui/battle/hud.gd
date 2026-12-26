@@ -3021,29 +3021,35 @@ func _process(dt: float) -> void:
 # card under that block would cover the folded Log, the gun list or the orders. It then stands left of the corner blocks,
 # and a card too tall for that stands left of the deck, at the top, where the ship you picked seldom is. The full Log,
 # while open, covers that whole side by design.
+# Issue 4741: none of those three seats may cover any other panel. With all three taken it goes to the nearest clear spot on
+# the screen. Only when there is none may the key rest on the guns or the Log, and a tip card on the round or the fleet. The
+# key stays off the fleet, a tip card off the open key, and both off Fire and End ship to the last.
 func _clear_of_deck(at: Vector2, size: Vector2, also: Rect2) -> Vector2:
 	if _full_log_visible():
 		return at.round()
-	var deck: Array[Rect2] = [ledger.weapons_r, ledger.orders_r, ledger.log_r, also]
-	deck = deck.filter(func(r: Rect2) -> bool: return r.has_area())
-	# Issue 4741: the round and the fleet rail are kept clear too, but never stood beside. They are at the far left, so in deck
-	# they would put the spot beside it off the screen.
-	var keep_off: Array[Rect2] = deck + ([ledger.turn_r, ledger.rail_r] as Array[Rect2]).filter(func(r: Rect2) -> bool: return r.has_area())
+	# deck is what a part may stand beside, panels what it may not cover. The round and the fleet are at the far left, so in deck
+	# they would put the seat beside it off the screen.
+	var has_area := func(r: Rect2) -> bool: return r.has_area()
+	var deck: Array = [ledger.weapons_r, ledger.orders_r, ledger.log_r, also].filter(has_area)
+	var panels: Array = (ledger.blockers + [also, target_card.pinned_rect()]).filter(has_area)
+	var may_cover: Array = [ledger.turn_r, ledger.rail_r] if also.has_area() else [ledger.weapons_r, ledger.log_r]
 	var corner := minf(ledger.foe_r.position.x if ledger.foe_r.has_area() else at.x + size.x,
 		ledger.menu_r.position.x if ledger.menu_r.has_area() else at.x + size.x)
 	var side := corner
-	for r in deck:
+	for r: Rect2 in deck:
 		side = minf(side, r.position.x)
 	var gap := float(s(10))
 	var window := Rect2(Vector2.ZERO, root.get_viewport_rect().size)
-	var spots: Array[Vector2] = [at, Vector2(corner - size.x - gap, ledger.menu_r.position.y), Vector2(side - size.x - gap, ledger.menu_r.position.y),
-		Vector2(also.end.x - size.x, also.end.y + gap)]   # the last is for a tip card: under the key
-	# With no spot clear of all that, the first one off the Orders deck will do: Fire and End ship are never covered.
-	for avoid: Array in [keep_off, [ledger.orders_r]]:
+	var spots: Array[Vector2] = [at, Vector2(corner - size.x - gap, ledger.menu_r.position.y), Vector2(side - size.x - gap, ledger.menu_r.position.y)]
+	for avoid: Array in [panels, panels.filter(func(r: Rect2) -> bool: return not r in may_cover), [ledger.orders_r]]:
 		for spot in spots:
 			if window.encloses(Rect2(spot, size)) and not avoid.any(func(r: Rect2) -> bool: return r.intersects(Rect2(spot, size))):
 				return spot.round()
-	# Issue 4596 (P2-11): with no clear spot left the part still stays whole on screen, its bottom edge included.
+		for room: float in [gap, 0.0]:   # with air round it, or else touching its neighbours
+			var seat := clear_tip_position(at.round(), size, window.grow(-room), avoid, room)
+			if seat.is_finite():
+				return seat
+	# Issue 4596 (P2-11): a part too big for all that still stays whole on screen, its bottom edge included.
 	return at.clamp(Vector2.ZERO, (window.size - size).max(Vector2.ZERO)).round()
 
 

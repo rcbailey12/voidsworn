@@ -4,9 +4,10 @@ extends SceneTree
 ##      (hold_menu). A late answer or a new UI scale while it is open brings neither back. After Resume nothing stale
 ##      returns, and the next question shows its box again.
 ##   2. Hide Fleet is the player's choice, so a new UI scale or window size keeps the rail folded, or open.
-##   3. The Terrain key never covers the round block, the fleet rail or the Orders deck, from 1280x720 to 3840x2160 at 1.3
-##      UI scale with eight ships, and it still stands beside the deck wherever the window has room for it. A teaching tip
-##      card shares that seat rule: never on the Orders deck, and at 16:9 or wider clear of the open key as well.
+##   3. The Terrain key and a teaching tip card cover no panel, and not each other, wherever the screen has a clear spot for
+##      them: 1280x720 to 3840x2160 at 1.3 UI scale with eight ships. With no clear spot the key may rest on the guns or the
+##      Log and the tip card on the round or the fleet, and nothing else. The key still stands beside the deck where it fits.
+##   4. The layouts that broke that rule in review, with the game's own words, and the same with an enemy card pinned.
 ## Run: godot --headless --path godot --script res://ui/battle/test/hud_leftovers_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -16,19 +17,26 @@ const UiScale := preload("res://ui/ui_scale.gd")
 
 const HINT := "No route within the movement left, including turns and terrain costs."
 const DETAIL := "Brace (B)\nHalves the next hit."
-const TIP := "Click a blue hex to plan your move, Q or E to turn, and Enter or Space to confirm. Moving 3 or more hexes makes you harder to hit."
+const MOVE_TIP := "Click a blue hex to plan your move, Q or E to turn, and Enter or Space to confirm. Moving 3 or more hexes makes you harder to hit"
+const TIP := MOVE_TIP + "."
 const SHIPS := 8
-const SECTIONS := 3
+const SECTIONS := 4
 const WINDOWS: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1280, 800), Vector2i(1280, 960), Vector2i(1280, 1024), Vector2i(1366, 768),
 	Vector2i(1440, 900), Vector2i(1600, 900), Vector2i(1600, 1200), Vector2i(1920, 1080), Vector2i(1920, 1200), Vector2i(2560, 1080),
 	Vector2i(2560, 1440), Vector2i(3440, 1440), Vector2i(3840, 2160)]
-# At 1.3 the full gun list leaves an open key no clear spot at all in these three (the check proves that), so there it may
-# rest on the guns. The round, the fleet and the Orders deck stay clear even then.
-const NO_ROOM: Array[Vector2i] = [Vector2i(1280, 960), Vector2i(1280, 1024), Vector2i(1600, 1200)]
 const TERRAIN := [["Relay (gold hex)", "#ffc759", "Hold it at the end of a round to score."],
 	["Ion storm", "#2e8ff5", "Ships inside lose 2 shield at the start of their turn, and shots through it lose 20 Aim."],
 	["Debris", "#dbc48f", "Ships inside are harder to hit, and moving through it costs 1 more."],
 	["Asteroids, Wreck", "#f28f3d", "Blocks movement and fire."], ["Moonlet (solid)", "#f28f3d", "Blocks movement and fire."]]
+# The words the game itself puts on the key and the first tip card (tables.json and battle.gd).
+const AIM := "Break their fleet by cutting enemy strength to 35% CP or less."
+const NEBULA := ["Nebula", "#b07cff", "Ships inside are 15 points harder to hit."]
+const STORM := ["Ion storm", "#2e8ff5", "Ships inside lose 10 shield each turn and aim 10 points worse."]
+const DEBRIS := ["Debris", "#d4bf86", "Ships inside are 10 points harder to hit."]
+const ASTEROIDS := ["Asteroids", "#f28f3d", "Ships can cross for 1 extra movement point. Blocks line of fire."]
+const FULL_TIP := MOVE_TIP + ", and Brace trades firing for less hull damage."
+const FOE := {"id": "e0", "name": "Hollow Verse", "side": "enemy", "cls": "Cruiser", "code": "C14s_23", "hp": 40.0, "maxHp": 56.0, "sh": [10, 12, 14, 9],
+	"shp": 45.0, "shMax": 80.0, "arm": 20, "ev": 10, "sections": [], "called": {}, "weapon_odds": [], "hit": 54}
 
 var fails := 0
 var passed := 0
@@ -64,6 +72,7 @@ func _run() -> void:
 	await _check_menus()
 	await _check_fold()
 	await _check_key()
+	await _check_tight()
 	UiScale.set_player(1.0)
 	check(finished == SECTIONS, "every section ran to its end (%d of %d)" % [finished, SECTIONS])
 	print("hud_leftovers_check: %d passed, %d failed" % [passed, fails])
@@ -170,6 +179,8 @@ func _check_fold() -> void:
 		if folded:
 			var button: Array = h.ledger.hits.filter(func(hit: Dictionary) -> bool: return str(hit.act) == "fleet_collapse")
 			check(button.size() == 1, "the rail has one Hide Fleet button")
+			if button.is_empty():
+				return
 			var press := InputEventMouseButton.new()
 			press.button_index = MOUSE_BUTTON_LEFT
 			press.pressed = true
@@ -214,7 +225,7 @@ func _check_key() -> void:
 			var small_card := Vector2(60, 40)
 			var seat: Vector2 = h._clear_of_deck(left.get_center() - small_card * 0.5, small_card, Rect2())
 			check(screen.encloses(Rect2(seat, small_card)) and not left.intersects(Rect2(seat, small_card)), "%s: a card asked onto %s goes elsewhere (%s)" % [size, left, seat])
-		for guns: int in [0, 5]:
+		for guns: int in [0, 2, 5]:
 			_feed(h, guns)
 			for small: bool in [false, true]:
 				h.set_deck_collapsed(small)
@@ -225,26 +236,85 @@ func _check_key() -> void:
 					var key: Rect2 = h.legend.get_global_rect()
 					var at := "%dx%d, %d guns, %s deck, %s key %s" % [size.x, size.y, guns, "icon" if small else "full", "open" if open else "short", key]
 					check(L.fleet_fit.total == SHIPS and L.rail_r.has_area() and L.turn_r.has_area() and h.legend.visible, at + ": the round, the fleet and the key are up")
-					check(not key.intersects(L.turn_r), "%s: clear of the round block %s" % [at, L.turn_r])
-					check(not key.intersects(L.rail_r), "%s: clear of the fleet rail %s" % [at, L.rail_r])
-					check(screen.encloses(key), at + ": whole on screen")
-					var deck: Array = [L.weapons_r, L.orders_r, L.log_r].filter(func(r: Rect2) -> bool: return r.has_area())
-					check(not key.intersects(L.orders_r), "%s: clear of the Orders deck %s" % [at, L.orders_r])
-					if size in NO_ROOM and guns == 5 and open and not small:
-						check(not HUD.clear_tip_position(key.position, key.size, screen, deck + [L.turn_r, L.rail_r, L.foe_r, L.menu_r], 0.0).is_finite(),
-							at + ": this window has no clear spot, so the key may rest on the guns")
-					else:
-						check(not deck.any(func(r: Rect2) -> bool: return r.intersects(key)), "%s: clear of the deck %s" % [at, deck])
-						beside += int(deck.any(func(r: Rect2) -> bool: return key.end.x <= r.position.x and key.end.y > r.position.y))
+					_keeps_clear(h, key, Rect2(), ["guns", "log"], at)
+					if [L.weapons_r, L.orders_r, L.log_r].any(func(r: Rect2) -> bool: return r.has_area() and key.end.x <= r.position.x and key.end.y > r.position.y):
+						beside += 1
 					h.show_tipcard("move", "Moving and facing", TIP)
 					await _frames()
 					var card: Rect2 = h.tipcard.get_global_rect()
-					check(screen.encloses(card) and not card.intersects(L.orders_r), "%s: a tip card %s is on screen and off the Orders deck %s" % [at, card, L.orders_r])
-					if size.x * 9 >= size.y * 16:
-						var others: Array = deck + [L.turn_r, L.rail_r, h.legend.get_global_rect()]
-						check(not others.any(func(r: Rect2) -> bool: return r.intersects(card)), "%s: a tip card %s is clear of the key and every panel %s" % [at, card, others])
+					_keeps_clear(h, card, key, ["round", "fleet"], "%s, tip card %s" % [at, card])
 					h.hide_tipcard()
 		h.queue_free()
 		await _frames()
 	check(beside >= 8, "the key had to stand beside the deck in some windows, so that seat was tested (%d)" % beside)
 	finished += 1
+
+
+# Every panel on show, by name.
+func _panels(h: HUD, also: Rect2) -> Dictionary:
+	var L = h.ledger
+	var all := {"round": L.turn_r, "fleet": L.rail_r, "guns": L.weapons_r, "orders": L.orders_r, "log": L.log_r, "enemy": L.foe_r, "menu": L.menu_r,
+		"ship": L.ship_r, "target": h.target_card.pinned_rect(), "key": also}
+	for what: String in all.keys():
+		if not (all[what] as Rect2).has_area():
+			all.erase(what)
+	return all
+
+
+# Tries the part at every fourth pixel of the screen, so the answer owes nothing to the HUD's own search.
+func _has_clear_spot(h: HUD, size: Vector2, also: Rect2) -> bool:
+	var panels := _panels(h, also).values()
+	for y in range(0, root.size.y - int(size.y) + 1, 4):
+		for x in range(0, root.size.x - int(size.x) + 1, 4):
+			var part := Rect2(Vector2(x, y), size)
+			if not panels.any(func(r: Rect2) -> bool: return r.intersects(part)):
+				return true
+	return false
+
+
+func _keeps_clear(h: HUD, part: Rect2, also: Rect2, may_cover: Array, what: String) -> void:
+	check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(part), what + ": whole on screen")
+	var panels := _panels(h, also)
+	var under := panels.keys().filter(func(panel: String) -> bool: return (panels[panel] as Rect2).intersects(part))
+	check(under.all(func(panel: String) -> bool: return panel in may_cover), "%s: covers %s, and only %s may be covered" % [what, under, may_cover])
+	if not under.is_empty():
+		check(not _has_clear_spot(h, part.size, also), "%s: covers %s with a clear spot on the screen" % [what, under])
+
+
+# ---------------------------------------------------------------- 4. the tight layouts from review
+
+func _check_tight() -> void:
+	# The key takes the clear spot and leaves the Log and the first gun in the open. The tip card then has none, and stays off the key.
+	await _tight(Vector2i(1280, 1024), 1.3, 5, [DEBRIS, ASTEROIDS], false, [], ["round", "fleet"])
+	# The tip card takes the clear spot under the open key. The Log step in _layout once left it on the key here.
+	var seats := await _tight(Vector2i(1920, 1200), 1.3, 2, [STORM, DEBRIS, ASTEROIDS], false, [], [])
+	check(not seats[0].intersects(seats[1].grow(8.0)), "with room for it, there is air between the open key and the tip card (%s)" % [seats])
+	# A pinned enemy card is a panel like any other.
+	await _tight(Vector2i(1440, 900), 1.3, 5, [NEBULA, STORM, DEBRIS, ASTEROIDS], true, [], [])
+	# Too little room for any of it: Fire and End ship stay in the open even so.
+	await _tight(Vector2i(1024, 768), 1.4, 2, [NEBULA] + TERRAIN, true, ["guns", "log", "target"], ["round", "fleet", "key", "target"])
+	finished += 1
+
+
+# Seats the key and the tip card, then reads both where the whole layout pass left them, its Log step included.
+func _tight(size: Vector2i, scale: float, guns: int, rows: Array, pinned: bool, key_may: Array, tip_may: Array) -> Array[Rect2]:
+	var h := await _hud(size, scale)
+	_feed(h, guns)
+	h.set_deck_collapsed(false)
+	if pinned:
+		h.pin_target(FOE, Vector2(size) * 0.5, Rect2(Vector2(size) * 0.5, Vector2(140, 84) * h.k))
+	h.legend_open = true
+	h.set_legend("Engagement", AIM, rows)
+	h.show_tipcard("move", "Moving and facing", FULL_TIP)
+	await _frames(4)
+	var key: Rect2 = h.legend.get_global_rect()
+	var card: Rect2 = h.tipcard.get_global_rect()
+	var at := "%dx%d at %.1f, %d guns, %d rows%s" % [size.x, size.y, scale, guns, rows.size(), ", enemy card pinned" if pinned else ""]
+	check(h.legend.visible and h.tipcard.visible and h.target_card.pinned_rect().has_area() == pinned, at + ": the key, the tip card and the pin are as asked")
+	_keeps_clear(h, key, Rect2(), key_may, "%s, key %s" % [at, key])
+	_keeps_clear(h, card, key, tip_may, "%s, tip card %s" % [at, card])
+	await _frames(1)
+	check(h.legend.get_global_rect() == key and h.tipcard.get_global_rect() == card, at + ": both stay where they were a frame later")
+	h.queue_free()
+	await _frames()
+	return [key, card]
