@@ -175,7 +175,7 @@ static func _trait(R) -> Dictionary:
 
 # The ship guns that reach this bearing off the bow. Point defense never fires at a ship, and a gun lost with its section is out.
 static func _guns(R, u: Dictionary, bearing: float) -> Array:
-	return u["weapons"].filter(func(w): return w["k"] != "flak" and not R.ge(w.get("off"), 99) and R.ARC_BIT[w["arc"]] & R._arc_bits(bearing) != 0)
+	return u["weapons"].filter(func(w): return w["k"] != "flak" and not R.ge(w.get("off"), 99) and R.ARC_BIT.get(w["arc"], 0) & R._arc_bits(bearing) != 0)
 
 
 static func _power(u: Dictionary, guns: Array) -> float:
@@ -204,12 +204,11 @@ static func _gun(u: Dictionary, w: Dictionary) -> Dictionary:
 # The percent more hull damage a stern hit does than a bow hit, at the armor it has now, for the ship's gun that gains the least.
 static func _stern_gain(R, foe: Dictionary, ship, known: Dictionary) -> int:
 	if ship == null: return 0
-	var target := foe
-	var hunter = HUD.active_hunter(R)
-	var thin = R.hunter_entry(R.TB["HUNTER_WEAK"], "flank", hunter.get("fac") if hunter is Dictionary else null)
-	if not known.get("weak", []).any(func(found): return found[0] == str(thin["n"])):
-		target = foe.duplicate()
-		target["hunter"] = null   # the rules add a hidden thin stern to every hit, so they are asked about a ship without the mark
+	# The rules are asked about the ship as you know it. Of the six weaknesses two reach this figure: a thin stern is added to every hit
+	# on a ship with the Hunter's mark, and worn engines came off its speed when it was made, which Run Down the Slowest reads.
+	var target := foe.duplicate()
+	if not _found(R, known, "flank"): target["hunter"] = null
+	if R.jt(foe.get("hunter")) and not _found(R, known, "slow"): target["speed"] = _open_speed(R, foe)
 	var least := INF
 	for w: Dictionary in ship["weapons"]:
 		if w["k"] == "flak" or R.jt(w.get("off")): continue
@@ -218,6 +217,19 @@ static func _stern_gain(R, foe: Dictionary, ship, known: Dictionary) -> int:
 		var on_stern: float = R.dmgMult(ship, w, target, true, false) * (1.0 - armor / 2.0)
 		if on_bow > 0.0: least = minf(least, on_stern / on_bow)
 	return 0 if least == INF else _percent(least - 1.0)
+
+
+static func _found(R, known: Dictionary, key: String) -> bool:   # has this run found that weakness of the Hunter
+	var hunter = HUD.active_hunter(R)
+	var row = R.hunter_entry(R.TB["HUNTER_WEAK"], key, hunter.get("fac") if hunter is Dictionary else null)
+	return known.get("weak", []).any(func(found): return found[0] == str(row["n"]))
+
+
+# The speed a ship of the Hunter's shows the world: its hull's own, the Hot engines strength, and the larger board's scale over both.
+static func _open_speed(R, foe: Dictionary) -> float:
+	var strengths = R.B["hunter"].get("traits")
+	var speed := float(foe["t"]["sp"]) + (1.0 if strengths is Array and strengths.has("swift") else 0.0)
+	return R._map_trial_scale(speed) if R.B.get("mapTrialReady") == true else speed
 
 
 static func _percent(share: float) -> int:   # rounded down, so it never promises more than the rules give. The sliver undoes 14.999999

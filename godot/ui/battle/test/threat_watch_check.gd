@@ -39,7 +39,8 @@ func _init() -> void:
 		printerr("FAIL  ", err); quit(2); return
 	var sections := [["only static functions, no state, and every word and icon it can say", c_words], ["6 bosses against 6 factions in both modes, opening to round 6", c_walks],
 		["%d seeded battles: the pill against what then happens" % BATTLES, c_battles], ["Brace cuts the real volley by the figure on the pill", c_brace],
-		["edges: no boss, a dead boss, a wreck that rises, a save, a lost pick", c_edges], ["the plan for 6 bosses", c_bosses], ["the plan for %d seeded Hunters" % HUNTERS, c_hunters]]
+		["edges: no boss, a dead boss, a wreck that rises, a save, a lost pick", c_edges], ["the plan for 6 bosses", c_bosses], ["the plan for %d seeded Hunters" % HUNTERS, c_hunters],
+		["a weakness you have not found changes nothing on the card", c_secrets]]
 	var only: String = KIT.options().get("only", ""); var done := 0   # -- --only=4,5 plays those sections alone
 	for i in sections.size():
 		if only != "" and not str(i + 1) in only.split(","): continue
@@ -485,17 +486,9 @@ func c_hunters() -> void:
 		var tip: Dictionary = o["threat"]; var strength = R.TB["HUNTER_TRAITS"][hunter["traits"][0]]
 		check(o["kind"] == &"hunter" and o["name"] == "Marshal Valk the Late", "%s: his name: %s" % [where, o["name"]])
 		check([tip["kind"], tip["counter"], tip["name"], tip["fact"], tip["trait"], tip["say"]] == [&"gun", "HIT REAR", o["kill_zone"]["name"], o["kill_zone"]["fig"] + " DMG", strength["n"], strength["d"]], "%s: his best gun and strength: %s" % [where, tip])
-		# every weakness you have not found, added or taken away, leaves the card as it was
-		var truth: Array = R.B["hunter"]["weak"]; var known: Array = R.B["hunter"]["revealed"]
-		for key in weak:
-			if key in known: continue
-			R.B["hunter"]["weak"] = truth.filter(func(k): return k != key); var without := facts("plan", ship["id"])
-			R.B["hunter"]["weak"] = without_key(truth, key) + [key]; var with := facts("plan", ship["id"])
-			check(without == with and with == o, "%s: the hidden weakness %s shows on the card: %s, then %s" % [where, key, without["you_deal_pct"], with["you_deal_pct"]]); K.count("hidden weaknesses")
-			check(not JSON.stringify(with).contains(str(R.hunter_entry(R.TB["HUNTER_WEAK"], key, foe_fac)["n"])), "%s: %s is named" % [where, key])
 		# with a hidden thin stern the real hit is harder than the card says. Once found, the card says it all
-		R.B["hunter"]["weak"] = without_key(truth, "flank") + ["flank"]
-		if not "flank" in known:
+		if not "flank" in hidden: R.B["hunter"]["weak"].append("flank")
+		if not "flank" in found:
 			check(real_gain(foe["id"], ship["id"]) > o["you_deal_pct"] + 5.0, "%s: the thin stern is real" % where)
 			R.hunterTrip("flank"); check(facts("plan", ship["id"])["you_deal_pct"] > o["you_deal_pct"] + 5, "%s: and it counts once found" % where); K.count("thin sterns found")
 		deals(where, facts("plan", ship["id"]), foe, ship)
@@ -507,7 +500,71 @@ func c_hunters() -> void:
 		var fac: String = R.HULLS[hull]["fac"]
 		K.deal({"seed": 4, "admiral": admiral_of("chorus"), "fleet": FLEETS["chorus"], "fac": fac, "enemies": [hull, FLEETS[fac][1]], "hunter": {"fac": fac, "name": "Valk", "title": "Marshal", "persona": "proud", "traits": [], "weak": [], "revealed": [], "adapt": [], "scars": 0}}); uncrown()
 		var wide := card(hull, K.E[0], K.P[0]); check(wide.get("form") == &"broadside" and wide["kill_zone"]["arc"] in ["P", "S"] and wide["threat"]["trait"] == "", "%s fights broadside: %s" % [hull, wide])
-	floors({"hidden weaknesses": 80, "thin sterns found": 10, "form broadside": 3, "form front": 15, "line NO GUNS": 3, "line TURRETS ONLY": 10, "real stern and bow pairs": 40})
+	floors({"thin sterns found": 10, "form broadside": 3, "form front": 15, "line NO GUNS": 3, "line TURRETS ONLY": 10, "real stern and bow pairs": 40})
 
 
-func without_key(list: Array, key: String) -> Array: return list.filter(func(k): return k != key)
+# ---------------------------------------------------------------- 8. what you have not found
+
+# Every ship's card and pill, at the opening and once your Command is given. The weaknesses go into the Hunter's list before his fleet is
+# built, because worn engines come off each ship as it is made. The fleets stand out of reach: a Command that fires would show you the
+# truth in real damage, and that is no secret.
+func cards(where: String, spec: Dictionary, weak: Array) -> Array:
+	var own: Dictionary = spec.duplicate(true); own["hunter"]["weak"] = weak; K.deal(own)
+	if spec["kind"] != "boss": uncrown()
+	if spec.has("larger map"):   # what startBattle does for one, after the Hunter's own changes
+		for u in R.B["units"]: R._map_trial_scale_unit(u)
+		R.B["mapTrialReady"] = true
+	for i in K.P.size(): K.settle(K.P[i], 0, 3 + 3 * i, 0)
+	for i in K.E.size(): K.settle(K.E[i], 18, 3 + 3 * i, 3)
+	var out := []
+	for given in [false, true]:
+		if given: check(api.command(), "%s: your Command is given" % where)
+		for u in K.P: out.append([facts("plan", u["id"], false), facts("read", u["id"], false)])
+	return out
+
+
+func marked() -> Dictionary: return K.boss() if K.boss() != null else K.E.filter(func(u): return R.jt(u.get("hunterFlag")))[0]
+
+
+# A Hunter with one more weakness, not found, has to look just like the Hunter without it. Once found, the card is what real shots do.
+func secret(where: String, spec: Dictionary) -> void:
+	var base: Array = spec["hunter"]["revealed"] + spec.get("also hidden", []); var plain := cards(where, spec, base)
+	check(not plain[0][0].is_empty() and plain[0][0]["unit"] == marked()["id"], "%s: a card for his ship" % where)
+	# Nothing is hidden here, so the card has to be right. Not asked with every skill: some hand out a bonus as the shot leaves.
+	var one_skill: bool = spec["lineage"]["picks"].size() == 1
+	for u in K.P if one_skill else []: deals(where, facts("plan", u["id"], false), marked(), u)
+	for key in R.TB["HUNTER_WEAK"]:
+		if key in base: continue
+		var with := cards(where, spec, base + [key]); K.count("hidden " + key)
+		for i in with.size(): check(with[i] == plain[i], "%s: the hidden weakness %s shows on the card %s your Command: %s, without it %s" % [where, key, "before" if i < K.P.size() else "after", with[i], plain[i]])
+		check(not JSON.stringify(with).contains(str(R.hunter_entry(R.TB["HUNTER_WEAK"], key, spec["fac"])["n"])), "%s: %s is named" % [where, key])
+		if key != "slow": continue
+		var faster: Dictionary = marked().duplicate(); faster["speed"] += 1   # how often the rules themselves can tell
+		for u in K.P:
+			if R.dmgMult(u, u["weapons"][0], marked(), false) != R.dmgMult(u, u["weapons"][0], faster, false): K.count("guns that feel the worn engines")
+		R.hunterTrip("slow")
+		for u in K.P if one_skill else []: deals(where + ", worn engines found", facts("plan", u["id"], false), marked(), u)
+
+
+func c_secrets() -> void:
+	K.seen = {}
+	var hunter := {"name": "Valk", "title": "Marshal", "persona": "proud", "adapt": [], "scars": 0}
+	for alt in [true, false]:   # from the review of PR 4763. The drone is as fast as his ship, and faster than its worn engines
+		secret("the reaver swarm, " + ("Alternating" if alt else "Classic"), {"seed": 300, "alt": alt, "kind": "elite", "arch": "swarm", "fac": "hullbreakers", "admiral": "razormaw", "fleet": ["b_drone", "b_razor", "b_spitter"],
+			"lineage": {"id": "razormaw", "picks": ["A:0:0"], "capstone": null}, "hunter": hunter.merged({"fac": "hullbreakers", "traits": ["deadeye", "gunnery"], "revealed": []}), "also hidden": ["brawl"]})
+	# The skill that reads speed, with a ship of yours at each speed from 3 to 6. No carrier: a Chorus swarm strikes before the first turn,
+	# and what that did to him is there for all to see.
+	for i in 24:
+		var fac: String = K.FACTIONS[i % 6]; var dice := RandomNumberGenerator.new(); dice.seed = 70 + i; var boss := i / 6 % 2 == 1
+		var spec := {"seed": i + 500, "alt": i % 4 < 2, "kind": "boss" if boss else "battle", "fac": fac, "enemies": [boss_of(fac)] if boss else K.hulls(fac, 2, dice), "admiral": "razormaw", "fleet": ["cathedral", "b_razor_e", "b_razor", "b_drone"],
+			"lineage": {"id": "razormaw", "picks": ["A:0:0"], "capstone": null}, "hunter": hunter.merged({"fac": fac, "traits": ["swift"] if i >= 12 else ["gunnery"], "revealed": [[], ["flank"], ["slow"]][(i + i / 6) % 3]})}
+		if i % 5 == 4: spec["larger map"] = true
+		secret("Razormaw %d against the %s of %s" % [i, "boss" if boss else "Hunter", fac], spec)
+	var n := 0
+	for id in R.ADMIRALS:   # every other skill and Command
+		var fac: String = K.FACTIONS[n % 6]; var dice := RandomNumberGenerator.new(); dice.seed = n; var traits: Array = R.TB["HUNTER_FAC"][fac]["traits"]
+		secret("%s with every skill" % id, {"seed": n + 700, "alt": n % 2 == 0, "kind": "battle", "fac": fac, "enemies": K.hulls(fac, 2, dice), "admiral": id, "fleet": FLEETS[R.ADMIRALS[id]["fac"]],
+			"lineage": {"id": id, "picks": ["A:0:0", "A:0:1", "A:1:0", "A:1:1", "A:2:0", "A:2:1", "B:0:0", "B:0:1", "C:0:0", "C:0:1"], "capstone": null},
+			"hunter": hunter.merged({"fac": fac, "traits": [traits[n % traits.size()]], "revealed": [], "adapt": ["armor", "shields"] if n % 3 == 0 else [], "scars": n % 4}, true)})
+		n += 1
+	floors({"hidden flank": 30, "hidden ion": 40, "hidden torp": 40, "hidden brawl": 40, "hidden anchor": 40, "hidden slow": 35, "guns that feel the worn engines": 12, "real stern and bow pairs": 120})
