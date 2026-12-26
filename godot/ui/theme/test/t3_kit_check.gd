@@ -727,7 +727,7 @@ func _check_tips_teardown() -> void:
 	h.said.clear()
 	var kept := h.rows[0]
 	kept.reparent(stage)   # moving a row out of its list is the row leaving the tree
-	check(h.shown == "" and h.said == ["close A"], "8: a row leaving the tree closes its card and leaves its preview to the next page (%s)" % [h.said])
+	check(h.shown == "" and h.said == ["close A", "disarm A"], "8: a row leaving the tree takes its card and its light with it (%s)" % [h.said])
 	check(kept.mouse_entered.get_connections().is_empty() and kept.gui_input.get_connections().is_empty() and kept.tree_exiting.get_connections().is_empty(), "8: a row that left keeps no wire to the group")
 	h.step(1.0)
 	h.rest_on(1)
@@ -736,7 +736,7 @@ func _check_tips_teardown() -> void:
 	stage.add_child(outside)
 	h.group.add(outside, h._open.bind("X"), h._close.bind("X"))
 	h.group.free()
-	check(h.shown == "" and h.said == ["close B"], "8: the group closes its card on the way out (%s)" % [h.said])
+	check(h.shown == "" and h.said == ["close B", "disarm B"], "8: the group puts out its card and the row's light on the way out (%s)" % [h.said])
 	check(outside.mouse_entered.get_connections().is_empty() and h.rows[1].mouse_entered.get_connections().is_empty(), "8: a freed group leaves no wire on any row")
 	outside.free()
 	# letting go of a row can move the pointer on from inside the callback (the engine re-sends the mouse on a cursor change)
@@ -867,11 +867,33 @@ func _check_safe_triangle() -> void:
 		h.rows[0].show()
 	h.rows[0].free()
 	h.free_all()
+	# turning round on the way, and leaving the window: both end the trip on the mouse's own event
+	h = Hover.new(stage)
+	h.rest_on(0)
+	h.move(Vector2(330, 250))
+	h.move(Vector2(390, 262))
+	h.move(Vector2(390 - Kit.TIP_SLOP * 0.5, 262))
+	check(h.shown == "A" and h.group.is_holding(), "9: a tremble of the hand is not a turn")
+	h.move(Vector2(360, 262))
+	check(h.shown == "B" and not h.group.is_holding(), "9: turning back onto B opens B on the pointer's own event (%s)" % h.shown)
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(h.card.position + Vector2(30, 30))
+	h.step(1.0)
+	h.move(Vector2(h.card.position.x - Kit.TIP_SLOP * 2.0, 230))
+	check(h.shown == "A", "9: from the card back over open ground to its own row, the card does not blink")
+	h.move(h.card.position + Vector2(30, 30))
+	h.step(1.0)
+	root.notify_mouse_exited()
+	check(h.shown == "" and h.group.current() == null, "9: a pointer that leaves the window from the card takes the card with it")
+	h.step(Kit.TIP_RESET_DELAY + 0.01)
+	check(not h.group.is_warm() and not h.group.is_processing(), "9: and the group cools down")
+	h.free_all()
 
 
-# Random walks (seeded, so the same every run): drifts, jumps, trips to the card, presses, and rows that hide or scroll.
-# After every step at most one row is lit, at most one card is up, and the card belongs to the lit row. A pointer that
-# comes to rest has the card of the row under it, or none.
+# Random walks (seeded, so the same every run): drifts, jumps, trips to the card, presses, rows that hide or scroll, and
+# a pointer that leaves the window. After every step at most one row is lit, at most one card is up, and the card belongs
+# to the lit row. A pointer that comes to rest has the card of the row under it, or none. One that has turned back from
+# the card never stands on a row while another row's card is up.
 func _check_tip_walks() -> void:
 	const CARDS := [Rect2(420, 200, 200, 120), Rect2(420, 420, 240, 160), Rect2(10, 180, 80, 200), Rect2(150, 40, 220, 120), Rect2(420, 60, 180, 90)]
 	var dice := RandomNumberGenerator.new()
@@ -879,6 +901,7 @@ func _check_tip_walks() -> void:
 	var held := 0
 	var rests := 0
 	var up_at_rest := 0
+	var turns := 0
 	for walk in 120:
 		dice.seed = hash("walk %d" % walk)
 		var h := Hover.new(stage, 5)
@@ -886,9 +909,11 @@ func _check_tip_walks() -> void:
 		var lit := ""
 		var up := ""
 		var pressed: Control = null   # its card stays away until the pointer leaves it
+		var from_row: Control = null   # the row whose card the pointer has left, and the nearest it has come to it since
+		var nearest := INF
 		for turn in 60:
 			var path: Array[Vector2] = []
-			var does := dice.randi() % 9
+			var does := dice.randi() % 10
 			match does:
 				0: path = [h.at + Vector2.from_angle(dice.randf() * TAU) * dice.randf_range(1.0, 40.0)]
 				1, 2: path = [h.rows[dice.randi() % 5].get_global_rect().get_center() + Vector2(dice.randf_range(-160.0, 160.0), dice.randf_range(-30.0, 30.0))]
@@ -898,6 +923,7 @@ func _check_tip_walks() -> void:
 					for i in dice.randi_range(1, 14):
 						from = from.move_toward(to, dice.randf_range(3.0, 40.0))
 						path.append(from)
+					if dice.randi() % 2 == 0: path.append(from.lerp(h.at, dice.randf_range(0.2, 0.9)))   # and part of the way back
 				6:
 					h.press()
 					pressed = h.under()
@@ -907,11 +933,25 @@ func _check_tip_walks() -> void:
 				8:
 					var by := dice.randf_range(-70.0, 70.0)
 					for row in h.rows: row.position.y += by
+				9:
+					if h.under() != null or h.shown != "":
+						root.notify_mouse_exited()
+						if h.shown != "" or h.group.current() != null: faults.append("walk %d turn %d: the card of '%s' outlived the pointer in the window" % [walk, turn, h.shown])
 			if path.is_empty(): path = [h.at]
 			for to in path:
 				var was := h.under()
+				var held_by := h.group.current()
+				if held_by != from_row or was == held_by: nearest = INF
+				from_row = held_by
 				h.move(to.clamp(Vector2.ONE, Vector2(790, 790)))
 				if h.under() != was or was == null or does >= 7: pressed = null
+				var on := h.under()
+				if held_by != null and on != held_by:
+					var gap := h.at.distance_to(h.at.clamp(h.card.position, h.card.end))
+					if on != null and gap > nearest + Kit.TIP_SLOP + 1.0:
+						turns += 1
+						if h.group.current() != on: faults.append("walk %d turn %d: back on '%s' with the card of '%s'" % [walk, turn, on.name, h.shown])
+					nearest = minf(nearest, gap)
 				h.step(dice.randf_range(0.0, 0.03))
 				held += int(h.group.is_holding())
 			if does >= 7:   # whatever moved under the pointer, start the next turn from open ground
@@ -939,7 +979,7 @@ func _check_tip_walks() -> void:
 				faults.append("walk %d turn %d: '%s' up, '%s' lit, the group on %s" % [walk, turn, up, lit, h.group.current()])
 		h.free_all()
 	check(faults.is_empty(), "9: %d random walks keep one lit row and its one card (%d faults, first: %s)" % [120, faults.size(), faults.slice(0, 2)])
-	check(held > 500 and rests > 500 and up_at_rest > 100, "9: the walks held a card %d times and rested %d times, %d of them on a card" % [held, rests, up_at_rest])
+	check(held > 500 and rests > 500 and up_at_rest > 100 and turns > 50, "9: the walks held a card %d times, turned back %d times and rested %d times, %d of them on a card" % [held, turns, rests, up_at_rest])
 
 
 # ---------------------------------------------------------------- 10: concentric corners
@@ -957,6 +997,8 @@ func _check_concentric() -> void:
 			shared = shared and is_equal_approx(box.get_corner_radius(corner), box.get_margin(SIDE_LEFT) + inner.get_corner_radius(corner))
 		check(shared, "10: k %.1f: each outer arc shares its inner arc's centre" % k)
 		check(box.get_corner_radius(CORNER_BOTTOM_LEFT) == 0, "10: k %.1f: a square inner corner keeps a square outer one" % k)
+	var flush := Kit.concentric_box(inner, -4.0, 1.0)
+	check(flush.get_margin(SIDE_LEFT) == 0.0 and flush.get_corner_radius(CORNER_TOP_LEFT) == 6, "10: a negative gap is no gap")
 	check(inner.get_corner_radius(CORNER_TOP_LEFT) == 6 and inner.get_margin(SIDE_LEFT) == 0.0, "10: the inner box is read, never changed")
 	for name: String in Kit.ART_SPECS:
 		if not Kit.ART_SPECS[name].get("tile", false) and not Kit.art_box(name, 1.0) is StyleBoxTexture:
@@ -1073,6 +1115,31 @@ func _check_stage() -> void:
 		check(b.last() == b.lens() and b.lens() != null and is_equal_approx(b.lens().dof_blur_far_distance, full), "11: with one of the two gone (%d) the picture holds" % first_out)
 		panels[1 - first_out].free()
 		check(b.last() == own and b.lens() == null, "11: the last one out gives the lens back")
+
+	# the scene leaves the tree while two overlays share its lens
+	var pair := [b.overlay(), b.overlay()]
+	for panel_n: Node in pair: Kit.stage_focus(panel_n).advance(1.0)
+	var home := b.camera.get_parent()
+	home.remove_child(b.camera)
+	b.sent.clear()
+	pair[0].free()
+	check(b.sent.is_empty() and Kit.StageFocus.amount_for(b.camera, 1.0) == 0.0 and b.lens() != null, "11: a camera out of the tree is sent no new lens, and the overlay still up keeps its hold")
+	pair[1].free()
+	check(b.last() == own and b.lens() == null and b.camera.attributes == own, "11: the last one out gives a detached camera its lens back too")
+	home.add_child(b.camera)
+	b.camera.current = true
+
+	# a host that starts with nothing open
+	panel = Control.new()
+	panel.size = Vector2(1920, 1080)
+	b.box.add_child(panel)
+	s = Kit.stage_focus(panel, false, false)
+	check(not s.on and b.lens() == null and s._views.is_empty(), "11: a stage that starts off looks for no picture and touches no camera")
+	b.stage_on(panel)
+	s.on = true
+	s.advance(1.0)
+	check(b.lens() != null, "11: and works once it is switched on")
+	panel.free()
 
 	# hidden, shown, switched off
 	panel = b.overlay()
@@ -1197,7 +1264,14 @@ func _check_stage_views() -> void:
 	var late := b.view(page, all)
 	s.advance(0.016)
 	check(b.lens(late) != null, "11: a view that arrives while the dialog is up joins in")
-	map.get_viewport().get_parent().hide()
+	var holder := map.get_viewport().get_parent()
+	var watched: int = s._views.size()
+	for i in 3: holder.reparent(b.box if i % 2 == 0 else page)
+	holder.reparent(page)
+	page.move_child(holder, 0)
+	s.advance(0.016)
+	check(s._views.size() == watched and b.lens(map) != null, "11: a view that moves to another parent is watched once (%d, %d)" % [watched, s._views.size()])
+	holder.hide()
 	s.advance(0.016)
 	check(b.lens(map) == null and b.lens(late) != null, "11: a view that is put away is let go")
 	dialog.free()

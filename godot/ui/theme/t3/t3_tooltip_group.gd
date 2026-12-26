@@ -7,11 +7,13 @@ extends Node
 ##
 ## Safe triangle. A pointer leaving a trigger toward its open card is on its way to read it. While it stays inside the
 ## triangle from the last point it held on the trigger to the card's two near corners, the card stays and the triggers it
-## crosses wait. Turning away, or resting for `dwell`, ends the trip: the trigger under the pointer opens at once.
+## crosses wait. Turning away, coming back toward the triggers, or resting for `dwell` ends the trip: the trigger under the
+## pointer opens at once. So does leaving the window, which leaves no more mouse events to say where the pointer went.
 ##
 ## A trigger has two layers, because a row's own light must never wait on a timer:
 ##   arm / disarm   at once on entering and leaving (light the row, preview its route)
 ##   open / close   the card, on the clock above
+## Whatever was armed is disarmed, however it ends: the pointer leaves, the row goes, or the whole page is rebuilt.
 ## A hover signal that did not come from the pointer (keyboard focus, a check that emits it) opens and closes at once.
 ##
 ## The pointer is read from the mouse events themselves, never by asking the window where the mouse is now: that answers for
@@ -56,12 +58,23 @@ func _ready() -> void:
 		set_process(false)
 
 
+func _enter_tree() -> void:
+	get_window().mouse_exited.connect(_window_left)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_MOUSE_EXIT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_window_left()
+
+
 func _exit_tree() -> void:
+	get_window().mouse_exited.disconnect(_window_left)
+	for id in _triggers:
+		_unwire(id)   # first: letting go can move the pointer onto another row of a page on its way out
 	_next = null
-	_drop(false)
+	_drop()
 	_warm = false
-	for id in _triggers.keys():
-		_unwire(id)
+	_triggers.clear()
 
 
 ## arm and disarm may be left out. With `focus`, keyboard focus opens the card at once and holds it open.
@@ -158,6 +171,8 @@ func _input(event: InputEvent) -> void:
 	_at = (event as InputEventMouse).position
 	if _over != null and _left:
 		_judge(_pointer())
+	elif _over != null and _holding:
+		_travel(_pointer(), 0.0)
 	if _over != null and _by_pointer and not _holding and _on(_over, _pointer()):
 		_apex = _pointer()
 		_seen = true
@@ -232,15 +247,21 @@ func _travel(at: Vector2, dt: float) -> void:
 	if not card.has_area() or not in_safe_triangle(at, _apex, card, slop):
 		_end_trip()
 		return
-	if card.has_point(at) and _next == null:
-		return   # reading it
 	var gap := _gap(at, card)
 	if gap < _best - PROGRESS:
 		_best = gap
 		_stall = 0.0
-		return
-	_stall += dt
-	if _stall >= dwell:
+	elif _next != null and gap > _best + slop:
+		_end_trip()   # further back than a hand trembles: it has turned round, and stands on another trigger
+	elif _next != null or gap > 0.0:   # on the card with no trigger under it, it is reading
+		_stall += dt   # on open ground a pointer going back to its own row keeps the card this long, so it does not blink
+		if _stall >= dwell:
+			_end_trip()
+
+
+# The mouse or the focus left the window: nothing more will say where a trip is going.
+func _window_left() -> void:
+	if is_holding():
 		_end_trip()
 
 
@@ -306,9 +327,8 @@ func _show() -> void:
 	_call(_over, "open")
 
 
-# State clears before the callbacks run: a close that dismisses the group again finds nothing left to do. A page on its way
-# out closes the card but leaves the trigger armed: what it lit belongs to the page that is replacing it.
-func _drop(disarm := true) -> void:
+# State clears before the callbacks run: a close that dismisses the group again finds nothing left to do.
+func _drop() -> void:
 	if _over == null:
 		return
 	var was := _over
@@ -320,26 +340,23 @@ func _drop(disarm := true) -> void:
 	_by_pointer = false
 	_idle = 0.0
 	_call(was, "close")
-	if disarm:
-		_call(was, "disarm")
+	_call(was, "disarm")
 
 
 func _forget(trigger: Control) -> void:
+	_unwire(trigger.get_instance_id())
 	if trigger == _next:
 		_next = null
 	if trigger == _over:
-		_drop(false)
-	_unwire(trigger.get_instance_id())
+		_drop()
+	_triggers.erase(trigger.get_instance_id())
 
 
 func _unwire(id: int) -> void:
-	if not _triggers.has(id):
-		return
 	if is_instance_id_valid(id):
 		for wire in _triggers[id]["wires"]:
 			if (wire[0] as Signal).is_connected(wire[1]):
 				(wire[0] as Signal).disconnect(wire[1])
-	_triggers.erase(id)
 
 
 func _call(trigger: Control, what: String) -> void:

@@ -261,7 +261,7 @@ static func concentric_radius(inner_radius: float, padding: float) -> float:
 # still agree at a fractional UI scale.
 static func concentric_box(inner: StyleBoxFlat, padding: float, k: float, face := UiF2.OBSIDIAN_BG, edge := Color.TRANSPARENT, edge_w := 0.0) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
-	var pad := px(padding, k)
+	var pad := maxi(0, px(padding, k))
 	s.bg_color = face
 	s.border_color = edge
 	s.set_border_width_all(px(edge_w, k))
@@ -315,7 +315,8 @@ static func tooltip_group(host: Node, popup_rect := Callable(), k := 1.0, initia
 
 # Puts the live 3D picture behind `host` (a Control, or a CanvasLayer) out of focus for as long as the host shows. A second
 # call on the same host returns the stage it already has. Pass the overlay's scrim to stage.dim() so both rise together.
-static func stage_focus(host: Node, rm = null) -> StageFocus:
+# on: how a new stage starts. A host that outlives its dialogs starts it off, so it looks at nothing until the first one.
+static func stage_focus(host: Node, rm = null, on := true) -> StageFocus:
 	for child in host.get_children(true):
 		if child is StageFocus and not child.is_queued_for_deletion():
 			return child
@@ -325,6 +326,7 @@ static func stage_focus(host: Node, rm = null) -> StageFocus:
 	stage.rm = rm
 	stage.time = STAGE_TIME
 	stage.strength = STAGE_BLUR
+	stage.on = on
 	host.add_child(stage, false, Node.INTERNAL_MODE_BACK)
 	return stage
 

@@ -9,6 +9,8 @@ extends SceneTree
 #   D  a dialog over the map: the map softens, a redraw does not pulse, closing gives it back; the pause menu over it.
 #   Y  the Shipyard: a gun row and its cone light at once and the card waits, sweeping is instant, the trip to the card
 #      crosses a row, the stat tiles share the clock, a tab change drops the card, and a dialog softens the live bay.
+#   R  the four findings of the first review of PR 4676: a scene torn down under two open menus, a list rebuilt under the
+#      pointer, a trip to a card that turns back (720p to 4K), and a pointer that leaves the window from a card.
 #   S  hovering and staging change no byte of the run (RULEBOOK 9.9), and none of it reads the screen back (9.2).
 #   godot --headless --path godot --script res://ui/test/ui_deslop_feel_a_check.gd
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "unsafe_property_access", "unsafe_cast")
@@ -22,7 +24,8 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 const SCRATCH := "user://ui_deslop_feel_a.json"   # never the player's own map prefs
 const OFF := Vector2(2, 2)
-const SECTIONS := 5
+const SECTIONS := 7
+const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
 
 
 class FakeMain extends Node:
@@ -99,8 +102,10 @@ func _run() -> void:
 	main.name = "Main"
 	root.add_child(main)
 	await _pause()
+	await _scene_torn_down()
 	await _open_map()
 	await _map_hover()
+	await _map_review()
 	await _map_dialog()
 	await _shipyard()
 	_source_rules()
@@ -169,6 +174,43 @@ func _pause() -> void:
 	menu.free()
 	main.settings["reduce_motion"] = false
 	world.free()
+	finished += 1
+
+
+# R1: with Settings open over Pause, the menu closes and the battle scene goes in the same frame. A script error on the way
+# fails the whole check (check_guard.gd).
+func _scene_torn_down() -> void:
+	for parked in [false, true]:   # the scene is freed, or only taken out of the tree
+		var world := Node3D.new()
+		root.add_child(world)
+		var camera := Camera3D.new()
+		world.add_child(camera)
+		camera.current = true
+		var own := CameraAttributesPractical.new()
+		camera.attributes = own
+		var sent := [null]
+		var host := Control.new()   # stands in for a Settings drawer that outlives the menu by a frame or more
+		root.add_child(host)
+		var menu := PauseMenu.open(main, {"pause": true})
+		menu.open_settings()
+		stage_of(menu).advance(1.0)
+		stage_of(menu.settings_panel).advance(1.0)
+		var last := stage_of(host)
+		last.advance(0.0)
+		last.lens_sent.connect(func(_camera, attributes): sent[0] = attributes)
+		check(soft(camera), "R1: three overlays share the scene's lens")
+		menu.close()
+		root.remove_child(world)
+		if not parked: world.queue_free()
+		await frames(2)
+		if parked:
+			check(lens(camera) != null and sent[0] == null, "R1: the last overlay still answers for a scene that is out of the tree")
+			last.advance(0.016)
+			check(lens(camera) == null and sent[0] == own and camera.attributes == own, "R1: and hands the scene its own lens back")
+			world.free()
+		else:
+			check(not is_instance_valid(camera) and last.cameras().is_empty(), "R1: a freed scene leaves nothing behind")
+		host.free()
 	finished += 1
 
 
@@ -270,6 +312,99 @@ func _map_hover() -> void:
 	await frames()
 	check(not is_instance_valid(tips) and not _map_card().visible, "M: a redrawn map keeps no card from the old page")
 	check(JSON.stringify(C.RUN) == before, "S: hovering every kind of row changed nothing in the run")
+	point(OFF)
+	finished += 1
+
+
+# ---------------------------------------------------------------- R: the first review's findings on the map
+func press(key: Key) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = key
+		event.physical_keycode = key
+		event.pressed = down
+		Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func _fleet_rows() -> Array:
+	return ui._rail_host.find_child("FleetScroll", true, false).get_child(0).get_children()
+
+
+# The pointer rests on the first ship's row until its card is up; returns the card's words.
+func _first_ship_card(at: Vector2) -> String:
+	point(OFF)
+	ui._row_tips.manual = true
+	ui._row_tips.advance(1.0)
+	point(at)
+	ui._row_tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
+	return _map_card()._label.text if _map_card().visible else ""
+
+
+func _map_review() -> void:
+	# R2: a key rebuilds the list while the pointer is on another route
+	for rebuild in ["key", "page"]:
+		point(OFF)
+		ui.pick_route(ui._rows[0]["id"])
+		await frames()
+		ui._row_tips.manual = true
+		var ids: Array = ui._rows.map(func(r): return r["id"])
+		point(centre(ui._rows[1]["btn"]))
+		check(ui.lit_route == ids[1] and ui.map3d._hot == ids[1], "R2: the pointer on route 2 lights its row and its stop")
+		if rebuild == "key": press(KEY_3)
+		else: ui.render()
+		await frames()
+		check(ui.picked == (ids[2] if rebuild == "key" else ids[0]), "R2: a %s rebuild (%s picked)" % [rebuild, ui.picked])
+		point(Vector2(centre(ui._rows[0]["btn"]).x, 60.0))   # the sector header
+		await frames()
+		check(ui.lit_route == "" and ui.map3d._hot == "", "R2: after a %s rebuild the pointer on the header leaves no route lit, on the list ('%s') or the map ('%s')" % [rebuild, ui.lit_route, ui.map3d._hot])
+	for size: Vector2i in SIZES:
+		root.size = size
+		await frames(8)
+		ui.render()
+		await frames(8)
+		var k: float = size.y / 1080.0
+		var tips := ui._row_tips
+		var card := _map_card()
+		var fleet := _fleet_rows()
+		var tag := "%dp" % size.y
+		# R3: 173 px toward the card, then 66 px back, all on the way across the second ship's row
+		var out := Vector2(466, 314) * k
+		var back := Vector2(400, 314) * k
+		var words := _first_ship_card(Vector2(293, 304) * k)
+		card = _map_card()
+		check(words.contains(str(C.RUN["fleet"][0]["name"])) and fleet[1].get_global_rect().has_point(out) and fleet[1].get_global_rect().has_point(back), "R3: at %s the trip starts on the first ship and crosses the second" % tag)
+		point(out)
+		tips.advance(0.007)
+		check(card.visible and card._label.text == words and tips.is_holding(), "R3: at %s the way out holds the first ship's card" % tag)
+		point(out + Vector2(-2, 0) * k)
+		tips.advance(0.007)
+		check(card._label.text == words and tips.is_holding(), "R3: at %s a tremble of the hand is not a turn" % tag)
+		point(back)
+		check(card.visible and card._label.text != words and not tips.is_holding(), "R3: at %s turning back opens the second ship's card on the pointer's own event" % tag)
+		# from a card that was read, back to a row below its own: the same rule
+		_first_ship_card(Vector2(293, 304) * k)
+		point(centre(card))
+		tips.advance(0.016)
+		tips.advance(1.0)
+		check(card.visible and card._label.text == words, "R3: at %s the pointer reached the card and reads it" % tag)
+		point(back)
+		check(card.visible and card._label.text != words, "R3: at %s coming off the card onto the second ship opens its card at once" % tag)
+		# R4: the pointer leaves the window from the card
+		for way in ["pointer", "focus"]:
+			_first_ship_card(Vector2(293, 304) * k)
+			point(centre(card))
+			tips.advance(0.016)
+			check(card.visible and tips.is_warm(), "R4: at %s the pointer is on the card" % tag)
+			if way == "pointer": root.notify_mouse_exited()
+			else: root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+			check(not card.visible and tips.current() == null, "R4: at %s the card goes when the %s leaves the window" % [tag, way])
+			tips.advance(T3.TIP_RESET_DELAY + 0.01)
+			check(not tips.is_warm() and not tips.is_processing(), "R4: at %s the cooldown then runs out (%s)" % [tag, way])
+	root.size = Vector2i(1920, 1080)
+	await frames(8)
+	ui.render()
+	await frames(8)
 	point(OFF)
 	finished += 1
 

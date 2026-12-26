@@ -546,6 +546,7 @@ func render() -> void:
 	_modal_scroll = null
 	_hunter_strip = null
 	_legend = null
+	if is_instance_valid(_row_tips): _row_tips.dismiss()   # issue 4663: the old page puts out its route before the new one is drawn
 	for ch in page_box.get_children(): ch.queue_free()
 	for ch in modal_box.get_children(): ch.queue_free()
 	_acts = pg["acts"]
@@ -582,7 +583,8 @@ func render() -> void:
 	page_box.add_child(body)
 	_page_finish(str(pg["kind"]))
 	if C.modal_d != null: _modal(C.modal_d)
-	T3.stage_focus(modal_box).on = C.modal_d != null   # issue 4663: the map, the bay or the battle behind a dialog softens
+	var in_dialog := C.modal_d != null
+	T3.stage_focus(modal_box, null, in_dialog).on = in_dialog   # issue 4663: the map, the bay or the battle behind a dialog softens
 	_teaching_screen()
 	var in_modal := not modal_kind.is_empty()
 	_restore_view.call_deferred(body, page_scroll, modal_scroll, _modal_scroll if in_modal else _page_scroll,
@@ -2755,6 +2757,7 @@ func _rebuild_rail() -> void:
 	for scroll_name in ["OrdersScroll", "FleetScroll"]:
 		var sc := _rail_host.find_child(scroll_name, true, false) as ScrollContainer
 		if sc != null: scrolls[scroll_name] = sc.scroll_vertical
+	if is_instance_valid(_row_tips): _row_tips.dismiss()
 	for child in _rail_host.get_children(): _rail_host.remove_child(child); child.queue_free()
 	var rail := _briefing_column()
 	_rail_host.add_child(rail)

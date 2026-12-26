@@ -205,6 +205,7 @@ func _scan(node: Node) -> void:
 
 func _on_node_added(node: Node) -> void:
 	if node is SubViewportContainer and not host.is_ancestor_of(node):
+		_views = _views.filter(func(ref): return ref.get_ref() != null and ref.get_ref() != node)   # one that only moved comes in again
 		_views.append(weakref(node))
 
 
@@ -234,6 +235,8 @@ static func _own_lens(camera: Camera3D) -> CameraAttributes:
 # a 1080 one. `strength` is the amount at 1080 rows.
 static func amount_for(camera: Camera3D, strength_at_1080: float) -> float:
 	var view := camera.get_viewport()
+	if view == null:
+		return 0.0
 	var rows := float(view.get("size").y) * view.scaling_3d_scale
 	return clampf(strength_at_1080 * rows / 1080.0, 0.0, 1.0)
 
@@ -262,7 +265,8 @@ func _let_go(id: int) -> void:
 	var levels: Dictionary = camera.get_meta(LENS, {})["levels"]
 	levels.erase(get_instance_id())
 	if not levels.is_empty():
-		_send(camera)
+		if camera.is_inside_tree():   # a scene on its way out has no picture left to size the blur for
+			_send(camera)
 		return
 	# with no attributes of its own the server falls back to the world's, as it did before
 	RenderingServer.camera_set_camera_attributes(camera.get_camera_rid(), camera.attributes.get_rid() if camera.attributes != null else RID())
