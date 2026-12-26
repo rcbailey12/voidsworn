@@ -18,6 +18,12 @@ extends SceneTree
 #    soon as the file lands, by itself or at the next sync, also when the build had given up on it;
 # X  a model file whose worker read fails is never tried again on the main thread: not by the build, a sale, a stop made again
 #    or a direct _build. The next build asks a worker once more;
+# I  the title screen's ship, read past the cache by battle.gd and still under way when the map takes over: the map holds that
+#    scene, but a load() would read the file again, so a worker does that first;
+# K  the loose pieces of the wrecks and the frontier's rocks come in on workers too. A wreck without its pieces and a frontier
+#    without its rocks stay plain until the next build. Every model read on the main thread counts, planted file or not;
+# A  the build asks for no file that is not on the list it reads first;
+# Z  anything in any order: the main thread reads no model, and the next build is whole;
 # D  a map taken out of the tree in any wait of its covered load leaves no cover and no error, and loads again when it is back;
 # F  freeing the map, or taking it out of the tree, at any depth of the build leaves no orphan and no error.
 #   godot --headless --path godot --script res://ui/campaign/test/map3d_slice_burn6_check.gd
@@ -29,7 +35,10 @@ const Loading = preload("res://main/load_screen.gd")
 const SV = preload("res://render/ship_view.gd")
 const HT = preload("res://render/hull_table.gd")
 const REGIONS := ["boneyard", "nebula", "world", "frontier", "deep"]
-const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "S", "T", "E", "X", "A", "Z", "D", "F"]
+const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "S", "T", "E", "X", "I", "K", "A", "Z", "D", "F"]
+const LIVING := Map3D.System.LIVING
+const WR := Map3D.Props.WR
+const ROCKS := "res://render/held_rocks/"   # rocks under names of their own, so a read of one can fail
 
 
 class Errors extends Logger:   # every engine or script error, not only SCRIPT ERROR (check_guard.gd stops on those)
@@ -70,8 +79,9 @@ class Hasty extends Map3D:   # as Windowed, and a read it starts for one file al
 			OS.delay_msec(1)
 
 
-class Ledger extends Map3D:   # as Windowed, and it writes down each file its parts ask for
+class Ledger extends Map3D:   # as Windowed, and it writes down each file its parts ask for and each file on its list
 	var asked := {}
+	var listed := {}
 
 	func _has_workers() -> bool:
 		return true
@@ -79,6 +89,21 @@ class Ledger extends Map3D:   # as Windowed, and it writes down each file its pa
 	func _without(path: String) -> bool:
 		asked[path] = true
 		return super._without(path)
+
+	func _sector_files(from) -> Array[String]:
+		var out := super._sector_files(from)
+		for path in out:
+			listed[path] = true
+		return out
+
+
+class Title extends "res://scenes/battle/battle.gd":   # the title screen's battle with only its ship loader: nothing is built
+	func _ready() -> void:
+		title_backdrop = true
+		_ls = {"frames": 0, "worst_stretch": 0}
+		set_process(false)
+		set_process_input(false)
+		set_process_unhandled_input(false)
 
 
 class SkyWait extends Map3D:   # headless skies are ready at once: this one waits for its sky until the check lets it go
@@ -90,7 +115,9 @@ class SkyWait extends Map3D:   # headless skies are ready at once: this one wait
 			sector_world.pending_bakes += 1
 
 
-class HeldReads extends ResourceFormatLoader:   # the chosen files stay on their worker until the check opens them
+# The chosen files stay on their worker until the check opens them. Every other read passes through here too, on to the engine's
+# own loaders, so a model file that nobody planted is counted as well.
+class HeldReads extends ResourceFormatLoader:
 	const LIMIT_MS := 40000   # then a read lands by itself, so a build that waits for it fails the check and does not hang it
 	const RETRY_MS := 200     # what a try of a broken file costs on the main thread
 	var lock := Mutex.new()
@@ -98,17 +125,18 @@ class HeldReads extends ResourceFormatLoader:   # the chosen files stay on their
 	var open := {}     # path -> true: its read may land
 	var broken := {}   # path -> true: its read fails
 	var asked := {}    # path -> how often a worker began to read it
-	var here := {}     # path -> how often the main thread read it, held or not
+	var here := {}     # path -> how often the main thread read it: planted files, held or not, and every other model file
+	var astray := {}   # model files read on a worker that nobody planted: headless, that would race the map build
 	var on_main: Array[String] = []   # asked for on the main thread while held, or broken
 
-	func _recognize_path(path: String, _type: StringName) -> bool:
-		return scenes.has(path)
+	func _recognize_path(_path: String, _type: StringName) -> bool:
+		return true
 
 	func _handles_type(type: StringName) -> bool:
 		return type == &"PackedScene"
 
-	func _get_resource_type(_path: String) -> String:
-		return "PackedScene"
+	func _get_resource_type(path: String) -> String:
+		return "PackedScene" if scenes.has(path) else ""
 
 	func _exists(path: String) -> bool:
 		return scenes.has(path)
@@ -116,6 +144,12 @@ class HeldReads extends ResourceFormatLoader:   # the chosen files stay on their
 	func _load(path: String, _original: String, _sub_threads: bool, _cache_mode: int) -> Variant:
 		var until := Time.get_ticks_msec() + LIMIT_MS
 		var main := OS.get_thread_caller_id() == OS.get_main_thread_id()
+		if not scenes.has(path):
+			if path.get_extension() in ["glb", "scn", "tscn"]:
+				lock.lock()
+				(here if main else astray)[path] = true
+				lock.unlock()
+			return ERR_SKIP
 		lock.lock()
 		if main and (broken.has(path) or not open.has(path)):
 			on_main.append(path)
@@ -730,7 +764,23 @@ func _until(what: Callable) -> bool:
 	return false
 
 
+func _forget_parts() -> void:   # as in a game that has not met a wreck or a rock yet
+	LIVING._faction_wreck_cache.clear()
+	WR._meshes.clear()
+	Map3D.Props._rock_cache.clear()
+
+
+func _plant_parts(reads: HeldReads) -> void:
+	for fac in LIVING.FACTION_SCRAP_FACTIONS:
+		for path in LIVING.faction_wreck_paths(fac):
+			reads.scenes[path] = ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
+	for rock in Map3D.Props.ROCK_NAMES_LANDMARK + Map3D.Props.ROCK_NAMES_HI + Map3D.Props.ROCK_NAMES_LO + Map3D.Props.ROCK_NAMES_FRONTIER:
+		reads.scenes[ROCKS + rock + ".glb"] = ResourceLoader.load(WR.LIB_DIR + rock + ".glb", "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
+	WR.lib_dir = ROCKS
+
+
 func _stalled() -> void:
+	LIVING.faction_wreck_entries(LIVING.FACTION_SCRAP_FACTIONS)   # in memory until section K
 	_full_sector()
 	var theirs: String = c.RUN["map"]["fac"]
 	var reads := HeldReads.new()
@@ -854,8 +904,15 @@ func _stalled() -> void:
 		var cls := str(c.HULLS[tpl].get("cls", "Frigate"))
 		if HT.code_for(c.factionOfTpl(tpl), cls) != "":
 			file.call(c.factionOfTpl(tpl), cls)
+	await _title_ship(reads)
+	var rocks: String = WR.lib_dir
+	_plant_parts(reads)
+	await _cold_parts(reads)
 	await _listed(reads)
 	await _any_order(reads)
+	_check(reads.astray.is_empty(), "Z no worker read a model file that the check did not plant %s" % str(reads.astray.keys().slice(0, 3)))
+	WR.lib_dir = rocks
+	_forget_parts()
 
 	ResourceLoader.remove_resource_format_loader(reads)
 	SV._prefetch_cap_override = -1
@@ -1361,6 +1418,159 @@ func _broken_reads(reads: HeldReads, file: Callable) -> void:
 	done.append("X")
 
 
+# ---------------------------------------------------------------- I: the title screen's ship, read past the cache
+func _title_ship(reads: HeldReads) -> void:
+	reads.release(reads.scenes.keys())
+	var harrow: String = SV.hull_path({"fac": "sunward", "cls": "Frigate"})
+	for left in [true, false]:   # the title is gone before its read ends, or still there and waiting for the same read
+		var how := "I %s" % ("after the title left" if left else "beside the title")
+		_new_run(4, 2, "world")
+		var rest := _rest_in_memory(reads, harrow)
+		reads.open.erase(harrow)
+		reads.asked.clear()
+		reads.here.clear()
+		var title := Title.new()
+		root.add_child(title)
+		title._load_title_kit(harrow, title._build_gen)
+		_check(await _until(func(): return reads.asked.has(harrow)) and not rest.has(null), how + ": a worker is on the Harrow for the title")
+		if left:
+			title.queue_free()
+			await _frames(2)
+			_check(SV.has_retired_load(harrow), how + ": its read is left over")
+		var map := _map(0, true, Windowed)
+		map.sync()
+		_check(await _until(func(): return map._prefetched_fleet_scenes.has(harrow)) and map._nodes.is_empty() and not ResourceLoader.has_cached(harrow),
+			how + ": the map takes that read over")
+		reads.release([harrow])
+		await _settle(map)
+		await _frames(2)
+		_check(reads.here.is_empty() and reads.asked == {harrow: 2}, how + ": the main thread reads no model, a worker reads the Harrow once more, into the cache: %s %s" % [str(reads.here), str(reads.asked)])
+		_check(map._late_files.is_empty() and _waits(map) == 0 and _drawn(map, harrow) > 0, how + ": the fleet arrives with its %d Harrows" % _drawn(map, harrow))
+		var got := _shown_shot(map)
+		var whole := await _whole_shot(true)
+		ui.map3d = map
+		_check(got == whole, how + ": the sector is the same as ever %s" % first_change(whole, got))
+		if not left:
+			title.queue_free()
+		await _drop(map)
+		await _reads_over([harrow])
+
+	# the map holds the Harrow, and another page begins an uncached read of it before the fleet is made: a load() would wait for that
+	reads.release(reads.scenes.keys())
+	var map := _map(0, true, Windowed)
+	map.sync()
+	_check(await _until(func(): return not map._nodes.is_empty()) and map._file_reads.has(harrow), "I the map has read the Harrow and builds its stops")
+	reads.open.erase(harrow)
+	ResourceLoader.load_threaded_request(harrow, "PackedScene", false, ResourceLoader.CACHE_MODE_IGNORE)
+	SV.retire_build([harrow], [])
+	await _settle(map)
+	_check(_drawn(map, harrow) == 0 and SV.has_retired_load(harrow) and reads.here.is_empty(), "I a second read of a file the map holds: it goes on without that ship")
+	reads.release([harrow])
+	_check(await _until(func(): return _waits(map) == 0) and _drawn(map, harrow) > 0 and reads.here.is_empty(), "I and takes the ship in when that read is over %s" % str(reads.here))
+	await _drop(map)
+	await _reads_over([harrow])
+	done.append("I")
+
+
+# ---------------------------------------------------------------- K: the wrecks' loose pieces and the frontier's rocks
+func _scraps(map: Control, fac: String) -> int:   # batches on the map made from this fleet's loose pieces
+	var meshes: Array = LIVING._faction_wreck_cache.get(fac, []).map(func(piece): return piece["mesh"])
+	return map.region_scenery.find_children("*", "MultiMeshInstance3D", true, false).filter(func(x): return meshes.has(x.multimesh.mesh)).size()
+
+
+func _next_whole(map: Control, reads: HeldReads, what: String) -> void:   # the late file is here: the next build has it all
+	map._sig = ""
+	map.sync()
+	await _settle(map)
+	await _frames(2)
+	_check(reads.here.is_empty() and map._late_files.is_empty(), what + ": the next build reads the rest on workers %s" % str(reads.here))
+	var got := _shown_shot(map)
+	_forget_parts()
+	var whole := await _whole_shot(true)
+	ui.map3d = map
+	_check(got == whole, what + ": and is whole %s" % first_change(whole, got))
+	_forget_parts()
+	reads.here.clear()   # what the sector to compare with read, in one go and without workers
+
+
+func _cold_parts(reads: HeldReads) -> void:
+	reads.release(reads.scenes.keys())
+	_new_run(11, 1, "boneyard")
+	_forget_parts()
+	reads.asked.clear()
+	reads.here.clear()
+	var map := _map(0, true, Windowed)
+	map.sync()
+	await _settle(map)
+	var fleets: Array = LIVING._faction_wreck_cache.keys()
+	var pieces: Array = fleets.map(LIVING.faction_wreck_paths).reduce(func(all, some): return all + some, [])
+	_check(fleets.size() == 4 and pieces.all(func(p): return reads.asked.get(p) == 1) and reads.here.is_empty(),
+		"K a cold boneyard: workers read %d wreck pieces of %d fleets, the main thread no model %s" % [pieces.size(), fleets.size(), str(reads.here)])
+	_check(fleets.all(func(fac): return _scraps(map, fac) > 0), "K each of those fleets has its loose pieces")
+	reads.asked.clear()
+	await _next_whole(map, reads, "K a boneyard seen before")
+	_check(not pieces.any(func(p): return reads.asked.has(p)), "K and its pieces are read once a game")
+
+	# one shared plate is stuck, and the rest of its fleet's pieces are here
+	var fleet: String = fleets[1]
+	var plate: String = LIVING.faction_wreck_paths(fleet)[0]
+	var rest := _rest_in_memory(reads, plate)
+	reads.here.clear()
+	reads.open.erase(plate)
+	map._sig = ""
+	map.sync()
+	await _settle(map)
+	_check(reads.here.is_empty() and map._late_files.keys() == [plate] and rest.size() > 30, "K a stuck %s: the boneyard goes on, and nothing waits for it %s" % [plate.get_file(), str(reads.here)])
+	_check(not LIVING._faction_wreck_cache.has(fleet) and _scraps(map, fleet) == 0 and fleets.all(func(fac): return fac == fleet or _scraps(map, fac) > 0),
+		"K that fleet's wrecks go without loose pieces, never with some of them, and the others have theirs")
+	map._build(map._sector_sig())
+	_check(reads.here.is_empty() and not LIVING._faction_wreck_cache.has(fleet), "K a direct _build does not wait for it either %s" % str(reads.here))
+	reads.release([plate])
+	await _reads_over([plate])
+	await _next_whole(map, reads, "K once the plate is here")
+	await _drop(map)
+
+	_new_run(11, 2, "frontier")
+	_forget_parts()
+	rest.clear()
+	reads.asked.clear()
+	reads.here.clear()
+	map = _map(0, true, Windowed)
+	map.sync()
+	await _settle(map)
+	var rocks: Array = reads.asked.keys().filter(func(p): return p.begins_with(ROCKS))
+	_check(rocks.size() == 13 and reads.here.is_empty() and WR.fallbacks.is_empty(), "K a cold frontier: workers read %d rocks, the main thread no model %s" % [rocks.size(), str(reads.here)])
+	reads.asked.clear()
+	await _next_whole(map, reads, "K a frontier seen before")
+	_check(not rocks.any(func(p): return reads.asked.has(p)), "K and its rocks are read once a game")
+	var full: int = map.region_scenery.find_children("*", "MultiMeshInstance3D", true, false).size()
+	reads.broken[rocks[3]] = true
+	errors.broken = true
+	map._sig = ""
+	map.sync()
+	await _settle(map)
+	errors.broken = false
+	_check(reads.here.is_empty() and map._late_files.keys() == [rocks[3]] and WR._meshes.is_empty() and WR.fallbacks.is_empty()
+		and map.region_scenery.find_children("*", "MultiMeshInstance3D", true, false).size() < full, "K a rock that cannot be read: the frontier keeps clear of rocks, and nobody tries it here %s" % str(reads.here))
+	reads.broken.clear()
+	await _next_whole(map, reads, "K once the rock can be read")
+	await _drop(map)
+
+	# the wrecks' hulls are in memory and their pieces are not: each place that dresses a wreck must see that for itself
+	var hulls: Array = reads.scenes.keys().filter(func(p): return p.ends_with(".tscn")).map(func(p): return load(p))
+	for region in ["boneyard", "frontier", "deep"]:
+		_new_run(11, 2, region)
+		map = _map(-1, false, Windowed)
+		map.intel = Map3D.Intel.new(c)
+		reads.here.clear()
+		map._build(map._sector_sig())
+		var wrecks: int = map.region_scenery.find_children("*", "Node3D", true, false).filter(func(x): return x.get_script() == SV).size()
+		_check(wrecks > 0 and hulls.size() > 10 and reads.here.is_empty() and LIVING._faction_wreck_cache.is_empty() and WR._meshes.is_empty(),
+			"K a direct _build, %s: %d wrecks and none of their pieces, no model read here %s" % [region, wrecks, str(reads.here)])
+		await _drop(map)
+	done.append("K")
+
+
 # ---------------------------------------------------------------- A: the build asks for no file that it did not read first
 func _listed(reads: HeldReads) -> void:
 	reads.release(reads.scenes.keys())
@@ -1371,12 +1581,13 @@ func _listed(reads: HeldReads) -> void:
 	for sector in [1, 2, 3]:
 		for region in REGIONS:
 			_new_run(20 + sector, sector, region)
+			_forget_parts()
 			var map := _map(-1, false, Ledger)
 			map.sync()
 			await _settle(map)
 			asked += map.asked.size()
 			for path in map.asked:
-				if not map._sector_files(SV).has(path):
+				if not map.listed.has(path):
 					off.append("sector %d %s: %s" % [sector, region, path])
 			if _waits(map) > 0 or not map._late_files.is_empty():
 				off.append("sector %d %s is not whole" % [sector, region])
@@ -1407,7 +1618,7 @@ func _any_order(reads: HeldReads, seeds := 6, steps := 14, first := 4615) -> voi
 		for step in steps:
 			var some: Array = files.filter(func(_p): return rng.randf() < 0.3)
 			var hulls: Array = some.filter(func(p): return p.contains("held_"))   # the engine would read a broken .glb itself, on a worker
-			var what: String = ["sell", "buy", "run", "leave", "page", "take", "hold", "land", "break", "direct", "detail", "danger", "wait"][rng.randi() % 13]
+			var what: String = ["sell", "buy", "run", "leave", "page", "take", "hold", "land", "break", "direct", "detail", "danger", "wait", "title", "cold"][rng.randi() % 15]
 			trail.append(what)
 			dealt[what] = true
 			match what:
@@ -1452,6 +1663,13 @@ func _any_order(reads: HeldReads, seeds := 6, steps := 14, first := 4615) -> voi
 					for d in map._nodes.values():
 						if d["obj"].has_node("EnemyFleet"):
 							d["obj"].get_node("EnemyFleet").set_meta("danger_level", -1)
+				"title":   # its read past the cache, left over
+					for path in some:
+						if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+							ResourceLoader.load_threaded_request(path, "PackedScene", false, ResourceLoader.CACHE_MODE_IGNORE)
+							SV.retire_build([path], [])
+				"cold":
+					_forget_parts()
 			if what != "wait" and rng.randf() < 0.8:
 				map.sync()
 			await _frames(rng.randi() % 4)
@@ -1478,7 +1696,7 @@ func _any_order(reads: HeldReads, seeds := 6, steps := 14, first := 4615) -> voi
 		await _drop(map)
 		await _reads_over(files)
 	errors.broken = false
-	_check(bad.is_empty() and dealt.size() == 13, "Z %d deals of %d steps, %d kinds: no model read on the main thread, every map ends whole %s" % [seeds, steps, dealt.size(), str(bad.slice(0, 2))])
+	_check(bad.is_empty() and dealt.size() == 15, "Z %d deals of %d steps, %d kinds: no model read on the main thread, every map ends whole %s" % [seeds, steps, dealt.size(), str(bad.slice(0, 2))])
 	done.append("Z")
 
 

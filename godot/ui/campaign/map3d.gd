@@ -476,6 +476,9 @@ func _read_files(gen: int) -> bool:
 				_ask_workers([p], true)   # another page let go of the read. How this one ends shows on the next pass, never here
 				continue
 			var file: Resource = null if failed else SV.collect_prefetched(p)
+			if file != null and not ResourceLoader.has_cached(p) and _has_workers():
+				_ask_workers([p], true)   # the title screen reads its ship past the cache (battle.gd): a scene only we hold saves no load()
+				continue
 			_prefetched_fleet_scenes.erase(p)
 			left.erase(p)
 			if file != null: _file_reads[p] = file
@@ -517,11 +520,12 @@ func _landed(path: String) -> bool:   # in memory: taking it costs no read. A ca
 
 # The one rule for every model on the map: this thread takes a file only when it is proven to be in memory. Anything else is
 # late and gets a stand-in, whether its read is under way, failed, was let go of by another page, went to the reaper or never
-# began. So nobody has to know what became of a read. Ask this right before each use. The live map then has a worker read a late
+# began. So nobody has to know what became of a read. _file_reads is no proof either: it only keeps files in the cache, and
+# the ship, wreck and rock code all load by path. Ask this right before each use. The live map then has a worker read a late
 # file, and does not ask again after a failure. A build asks for nothing here: _read_files did that for all of its files. Without
 # workers this thread is the one that reads.
 func _late(path: String) -> bool:
-	if path == "" or _file_reads.has(path) or not ResourceLoader.exists(SHIP_VIEW): return false
+	if path == "" or not ResourceLoader.exists(SHIP_VIEW): return false
 	if load(SHIP_VIEW).is_prefetch_pending(path): return true
 	if _landed(path):
 		_late_files.erase(path)
@@ -565,6 +569,7 @@ func _sector_files(SV) -> Array[String]:
 				var biggest := "" if pool.has(fac) or pool.size() >= 4 else _wreck_path(SV, fac, 0)
 				if biggest == "": continue
 				out.append(biggest)
+				out.append_array(_kit_files(fac))
 				pool.append(fac)
 			for i in (0 if pool.is_empty() else 9):
 				for fac in [pool[i % pool.size()]] + pool:   # a fleet without a hull of that size leaves the slot to another
@@ -572,9 +577,14 @@ func _sector_files(SV) -> Array[String]:
 					if wreck == "": continue
 					out.append(wreck)
 					break
-		"frontier": out.append(_wreck_path(SV, theirs, 2))
+		"frontier":
+			out.append_array(_rock_files())
+			out.append(_wreck_path(SV, theirs, 2))
+			out.append_array(_kit_files(theirs))
 		"deep":
-			for spec in FAR_DERELICTS: out.append(_wreck_path(SV, spec[0], spec[1]))
+			for spec in FAR_DERELICTS:
+				out.append(_wreck_path(SV, spec[0], spec[1]))
+				out.append_array(_kit_files(spec[0]))
 	var once: Array[String] = []
 	for p in out:
 		if p != "" and not once.has(p) and ResourceLoader.exists(p): once.append(p)
@@ -585,6 +595,22 @@ func _wreck_path(SV, fac: String, tier: int) -> String:   # the file behind _res
 		var p: String = SV.hull_path({"fac": fac, "cls": cls})
 		if p != "" and ResourceLoader.exists(p): return p
 	return ""
+
+# The loose plates and frames of a fleet's wrecks. world_living.gd reads them once and keeps them, whatever came of that read.
+func _kit_files(fac: String) -> Array[String]:
+	var none: Array[String] = []
+	return none if System.LIVING._faction_wreck_cache.has(FactionIds.canon(fac)) else System.LIVING.faction_wreck_paths(fac)
+
+func _wreck_kit(fac: String) -> Array:   # whole or empty: a wreck goes without until the next build when a piece is late
+	for p in _kit_files(fac):
+		if _without(p): return []
+	return System.LIVING.faction_wreck_pieces(fac).map(func(piece): return piece["mesh"])
+
+func _rock_files() -> Array[String]:   # the frontier's rocks. world_rocks.gd keeps each one it has read
+	var out: Array[String] = []
+	for rock in Props.ROCK_NAMES_LANDMARK + (Props.ROCK_NAMES_HI if quality != "low" else Props.ROCK_NAMES_LO) + Props.ROCK_NAMES_FRONTIER:
+		if not Props.WR._meshes.has(rock): out.append(Props.WR.lib_dir + rock + ".glb")
+	return out
 
 func _clear_sector() -> void:
 	if root3 != null: root3.queue_free()
@@ -946,7 +972,7 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 	var base := scorch.lightened(0.08) if graveyard else Color(0.20, 0.21, 0.23)
 	var accent := scorch.lerp(System.look(fac)["main"], 0.25) if graveyard else Color(0.24, 0.25, 0.27)
 	var arch: String = str(opts.get("archetype", "sheared_drift" if split else "hulk"))
-	var usable_wreck := System.wreck_meshes(fac, opts.get("wreck_kit"))
+	var usable_wreck := System.wreck_meshes(fac, opts["wreck_kit"] if opts.has("wreck_kit") else _wreck_kit(fac))
 	DEAD.tag(body)
 	var mat_tpl: ShaderMaterial = sys.mat(_dead_hull_shader(split))
 	mat_tpl.set_shader_parameter("base", base)
@@ -1185,7 +1211,7 @@ func _build_region(gen := 0) -> bool:   # false: the build was dropped
 					field.queue_free()
 					continue
 				placed.append({"pos": at, "radius": float(spec["radius"])})
-				sys.wreck_scraps(field, 8 if quality != "low" else 4, clampf(length_v * 0.40, 2.0, 3.6), _wreck_scorch_tint(wfac), null, wfac)
+				sys.wreck_scraps(field, 8 if quality != "low" else 4, clampf(length_v * 0.40, 2.0, 3.6), _wreck_scorch_tint(wfac), _wreck_kit(wfac), wfac)
 				_cool_scraps(field, wfac)
 				if not await _region_breath(gen): return false
 			if not placed.is_empty():
@@ -1285,19 +1311,20 @@ func _build_region(gen := 0) -> bool:   # false: the build was dropped
 			var sun_r_fr: float = float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"])
 			var hero_placed: Array = []
 			var drift_anchors: Array = []
+			var bare := _rock_files().any(_without)   # a rock is late: no belt until the next build
 			# Hero Monolith 1: hollowed excavation asteroid offset asymmetrically to lower-mid-left foreground.
 			var lm_pos := _frontier_clear_pos(0.35, 1.0, 19.0, -7.8, 8.5, hero_placed, sun_r_fr)
 			landmark.position = lm_pos
 			landmark.rotation = Vector3(0.22, 0.72, -0.18)
-			props.hollow_asteroid(landmark)
+			if not bare: props.hollow_asteroid(landmark)
 			hero_placed.append({"pos": lm_pos, "radius": 8.5})
 			drift_anchors.append(lm_pos)
 			if not await _region_breath(gen): return false
 			# Hero Monolith 2: massive dark scanned rock monolith on the upper-left opposite flank.
 			var m2_pos := _frontier_clear_pos(0.20, -1.0, 21.5, -9.8, 7.0, hero_placed, sun_r_fr)
 			var m2 := Node3D.new(); m2.name = "HeroMonolithA"; region_scenery.add_child(m2); m2.position = m2_pos
-			props.frontier_monolith(m2, 3, Vector3(9.4, 6.0, 7.6), 1, Vector3(-24.0, 48.0, 31.0))
-			props.frontier_cluster(m2, {
+			if not bare: props.frontier_monolith(m2, 3, Vector3(9.4, 6.0, 7.6), 1, Vector3(-24.0, 48.0, 31.0))
+			if not bare: props.frontier_cluster(m2, {
 				"seed": 11, "boulders": 2, "mediums": 5 if quality != "low" else 3, "pebbles": 10 if quality != "low" else 4,
 				"spread_x": 9.5, "spread_z": 6.0, "spread_y": 3.0, "yaw": -0.55, "boulder_min": 2.2, "boulder_max": 3.6,
 			})
@@ -1307,8 +1334,8 @@ func _build_region(gen := 0) -> bool:   # false: the build was dropped
 			# Hero Monolith 3: deep lower-right fractured slab monolith balancing the asymmetric triangle.
 			var m3_pos := _frontier_clear_pos(0.77, 1.0, 28.0, -11.6, 6.8, hero_placed, sun_r_fr)
 			var m3 := Node3D.new(); m3.name = "HeroMonolithB"; region_scenery.add_child(m3); m3.position = m3_pos
-			props.frontier_monolith(m3, 11, Vector3(8.6, 5.2, 9.8), 0, Vector3(19.0, -64.0, -28.0))
-			props.frontier_cluster(m3, {
+			if not bare: props.frontier_monolith(m3, 11, Vector3(8.6, 5.2, 9.8), 0, Vector3(19.0, -64.0, -28.0))
+			if not bare: props.frontier_cluster(m3, {
 				"seed": 23, "boulders": 2, "mediums": 6 if quality != "low" else 3, "pebbles": 12 if quality != "low" else 5,
 				"spread_x": 10.5, "spread_z": 5.8, "spread_y": 3.2, "yaw": 0.42, "boulder_min": 1.9, "boulder_max": 3.4,
 			})
@@ -1335,7 +1362,7 @@ func _build_region(gen := 0) -> bool:   # false: the build was dropped
 				)
 				var pocket := Node3D.new(); pocket.name = "FrontierCluster%d" % pi; region_scenery.add_child(pocket)
 				pocket.position = ppos
-				props.frontier_cluster(pocket, {
+				if not bare: props.frontier_cluster(pocket, {
 					"seed": 41 + pi * 13,
 					"boulders": int(ps["b"]),
 					"mediums": int(ps["m"]) if quality != "low" else maxi(2, int(ps["m"]) / 2),
@@ -1351,7 +1378,7 @@ func _build_region(gen := 0) -> bool:   # false: the build was dropped
 				if not await _region_breath(gen): return false
 			# Organic tumbling pebble drift sweeping across the cluster pockets for dramatic scale contrast.
 			var drift := Node3D.new(); drift.name = "FrontierDrift"; region_scenery.add_child(drift)
-			props.frontier_drift(drift, drift_anchors, 96 if quality != "low" else 36, 3633)
+			if not bare: props.frontier_drift(drift, drift_anchors, 96 if quality != "low" else 36, 3633)
 			if not await _region_breath(gen): return false
 			# At most one weathered derelict anchor tucked asymmetrically in the lee of Hero Monolith B (never a row).
 			var fr_fac := str(_C().RUN["map"].get("fac", "hullbreakers"))
@@ -1362,7 +1389,7 @@ func _build_region(gen := 0) -> bool:   # false: the build was dropped
 				derelict_anchor.rotation = Vector3(0.38, -2.15, -0.44)
 				var dbody := _dead_hull(derelict_anchor, 5.4, true, fr_fac, fr_cls, {"archetype": "shattered_end", "major_sign": 1.0})
 				if dbody != null:
-					sys.wreck_scraps(derelict_anchor, 5 if quality != "low" else 3, 2.4, _wreck_scorch_tint(fr_fac), null, fr_fac)
+					sys.wreck_scraps(derelict_anchor, 5 if quality != "low" else 3, 2.4, _wreck_scorch_tint(fr_fac), _wreck_kit(fr_fac), fr_fac)
 					_cool_scraps(derelict_anchor, fr_fac)
 				else:
 					region_scenery.remove_child(derelict_anchor)
