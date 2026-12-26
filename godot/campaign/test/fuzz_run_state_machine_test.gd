@@ -15,8 +15,8 @@ extends SceneTree
 #   R5   no ship id twice, none both alive and fallen, no captain both flying and fallen. The flag is on a living ship
 #   R6   the fleet is never empty on the map, in the yard or on the fleet screen
 #   R7   the run's stats and its sector only rise. A sector rises by one, after its boss, with three more command points
-#   R8   a reward pressed again once it is no longer offered changes nothing, at once or many presses later: not the run, the profile,
-#        the save, the battle, the dice, the offers or the screen
+#   R8   a reward pressed again once it is no longer offered changes nothing, at once or many presses later, and after the end as well:
+#        no variable of the campaign, so not the run, the profile, what the save holds, the run log, the battle, the dice or the screen
 #   R9   each refit offered is in modulePool() at that moment, and never Impact Bracing beside the Iron Ram Charter
 #   R10  one end, one Renown rise, nothing to Continue, and ending the finished run again pays nothing
 #   R11  a promised follow-up is in the queue once or open on this stop until it is played. A due one opens the next stop. What a card
@@ -40,7 +40,6 @@ const STRUCK := ["kind", "fac", "salvage"]   # what the Hunter changes when he t
 const CARRIED := ["kind", "fac", "seed"]   # what a follow-up fight takes along to another stop
 const STATS := ["battles", "elites", "bosses", "kills", "lost"]
 const REWARDS := ["takeSalvage", "fitWreckRefit", "takeMod", "fitRewardRefit", "takeBoon", "takeRelic", "takePerk", "repairStop", "eventChoice"]
-const KEPT := ["run", "profile", "save", "battle", "dice", "offers", "screen"]   # what _state() lists
 # How often each kind of button is pressed. Ten when it is not listed.
 const WEIGHT := {"enterNode": 100, "saveQuit": 8, "fleetScreen": 14, "factionVerb": 20, "leaveYard": 45, "yardFleet": 6, "backMap": 45, "backShipyard": 45,
 	"sellShip": 2, "unequip": 4, "setFlagship": 4, "boonReroll": 4}
@@ -499,20 +498,25 @@ func _press_again(name: String, arg: String) -> void:
 	if not model["taken"].has([name, arg]): model["taken"].append([name, arg])
 	model["again"] = [name, arg]
 
-# All that a refused press must leave alone, in the order of KEPT.
-func _state() -> Array:
-	var page: Dictionary = cam.page.duplicate()
-	page.erase("confirmLateCp")   # a late command point asks twice, and any other press takes the first one back by design
-	return [cam.RUN, cam.META, [cam.SAVED_RUN, cam.saved_battle], cam.B, cam.rng.rng_s, [cam.W, cam.cur_event, cam.yard_node, cam.UID], [page, cam.modal_d]]
+# All that a refused press must leave alone: every variable the campaign has, so that a new one cannot be forgotten here. The kit shares the
+# tables between campaigns, and finish() watches those.
+func _state() -> Dictionary:
+	var out := {"dice": cam.rng.rng_s}
+	for p in cam.get_property_list():
+		if p["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE and not KIT._tables.has(p["name"]): out[p["name"]] = cam.get(p["name"])
+	out["page"] = cam.page.duplicate()
+	out["page"].erase("confirmLateCp")   # a late command point asks twice, and any other press takes the first one back by design
+	return out
 
 # The game changes its battle and its run in place, so the state before the press is kept as bytes, which share nothing with it.
 func _refused(name: String, arg: String) -> String:
-	var was := _state().map(func(part): return var_to_bytes(part))
+	var was := _state()
+	for k in was: was[k] = var_to_bytes(was[k])
 	var on := KIT.screen(cam)
 	cam.act(name, arg)
 	var now := _state()
-	for i in KEPT.size():
-		if var_to_bytes(now[i]) != was[i]: return "R8: %s %s is not offered on %s, and it still worked, %s" % [name, arg, on, KIT.parting(bytes_to_var(was[i]), now[i], KEPT[i])]
+	for k in now:
+		if var_to_bytes(now[k]) != was[k]: return "R8: %s %s is not offered on %s, and it still worked, %s" % [name, arg, on, KIT.parting(bytes_to_var(was[k]), now[k], k)]
 	return ""
 
 # ---------------- the end ----------------
