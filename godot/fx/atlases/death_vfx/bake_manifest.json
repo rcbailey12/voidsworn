@@ -28,7 +28,13 @@
         "death_eclipse_void",
         "death_glasswright_shatter",
         "death_chorus_rupture",
-        "death_chorus_ichor",
+        "death_chorus_ichor"
+      ]
+    },
+    "death_meridian_4631_dec25": {
+      "run_id": "death_meridian_4631_rtx5080_dec25",
+      "source_commit": "229d30e6b1437ee81697de8a2842b75e8541ba07",
+      "assets": [
         "death_meridian_arc_blast"
       ]
     }
@@ -415,8 +421,8 @@
       "faction_name": "Meridian Directorate",
       "code_name": "MERIDIAN-ARC-BLAST-3562",
       "station_reuse": false,
-      "source_run_id": "death_smoke_4580_r2_rtx5080_dec25",
-      "source_commit": "e0fb574c679c95471e8c1981b9fd6ba3a07e2093",
+      "source_run_id": "death_meridian_4631_rtx5080_dec25",
+      "source_commit": "229d30e6b1437ee81697de8a2842b75e8541ba07",
       "mode": "rtx-5080-cycles",
       "render_backend": "OPTIX",
       "device": [
@@ -438,31 +444,31 @@
       "nonempty_frames": 16,
       "peak_frame": 10,
       "hero_frame": 4,
-      "hero_score": 0.0924,
-      "peak_bbox_fill": 0.7598,
-      "peak_area_fill": 0.0761,
+      "hero_score": 0.0778,
+      "peak_bbox_fill": 0.7891,
+      "peak_area_fill": 0.1384,
       "border_max_alpha": 0,
       "files": {
         "color": {
           "file": "death_meridian_arc_blast/death_meridian_arc_blast_color.png",
           "width": 4096,
           "height": 4096,
-          "bytes": 10137493,
-          "sha256": "db134be1d799b18bcdf37565e917ff41f97aa5102a3fa11acfd54e0a1fa5c263"
+          "bytes": 8064698,
+          "sha256": "42777546f0194fa4e5c051b343ab7199758b3ead622dda076b02fc5b5481d231"
         },
         "flow": {
           "file": "death_meridian_arc_blast/death_meridian_arc_blast_flow.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 3318730,
-          "sha256": "b99a05c840eddb4d9d857f8efc9275ae138ba76e323edda977942bcfa5023fb8"
+          "bytes": 2872237,
+          "sha256": "ce5357acc68a70910ca573bec59796d2fefa20b8d873f8631704a51d346686d8"
         },
         "thickness": {
           "file": "death_meridian_arc_blast/death_meridian_arc_blast_thickness.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 2827750,
-          "sha256": "6ad1906f23a528b2b49930b621f39510847f7aab0e109000821785d6ca2ab72c"
+          "bytes": 1846800,
+          "sha256": "e6396e517b73ea976ffc5b49da324deac02e489eeab76767e7755ebcee1e4daa"
         }
       }
     }
@@ -496,15 +502,15 @@
         "samples": 96,
         "frames": 16,
         "sim_seconds": 0.0,
-        "render_seconds": 64.66,
-        "total_seconds": 64.94,
+        "render_seconds": 40.69,
+        "total_seconds": 43.09,
         "channels": [
           "color",
           "flow",
           "thickness"
         ],
-        "source_run_id": "death_smoke_4580_r2_rtx5080_dec25",
-        "source_commit": "e0fb574c679c95471e8c1981b9fd6ba3a07e2093",
+        "source_run_id": "death_meridian_4631_rtx5080_dec25",
+        "source_commit": "229d30e6b1437ee81697de8a2842b75e8541ba07",
         "render_backend": "OPTIX"
       },
       "death_eclipse_void": {
