@@ -16,7 +16,6 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { REPO } = require('../ci/pr_preflight');
-const { classify } = require('../ci/tier_floor');
 const { verdictsAt, looseAt, timeline, round4ChairGate } = require('./review_verdict');
 const { TELEMETRY, FRICTION_FILE, TYPES } = require('./log_friction');
 
@@ -54,8 +53,35 @@ const ownNumbers = pr => [pr.number, ...jobIssues(pr)].map(String);
 const BUILDERS = { opus: 'claude', claude: 'claude', sonnet: 'claude', codex: 'codex', astra: 'codex', openai: 'codex', neon: 'neon', muse: 'muse', deepseek: 'deepseek' };
 const builders = pr => new Set(pr.head.ref.toLowerCase().split(/[^a-z]+/).map(word => BUILDERS[word]).filter(Boolean));
 
-// One pass is enough for tier 0 (RULEBOOK 2.10). Small and with no game code is as near as the file list gets to that.
-const seatsNeeded = pr => pr.additions + pr.deletions < 150 && pr.files?.length && classify(pr.files, '').floor === 'light' ? 1 : 2;
+// One pass is enough for tier 0 (RULEBOOK 2.10), and only where the file list proves it: under 150 lines of documents, tests or story
+// text. Everything else needs two, also a setting or a constant that may be tier 0. A late alert is better than code called ready too
+// early. These rules mirror tools/ci/review_tier.js (issue 4737), which should answer here once it is on main.
+const DOCUMENT = /^(?:docs|\.claude\/rules|\.(?:agents|claude)\/skills|contrib\/opus\/(?:findings|loop))\/.+\.md$/;
+const TEST = /^godot\/(?:.+\/)?test\/(?:.+\/)?[^/]+_(?:check|test)\.gd$|^(?:.+\/)?[^/]+_tests\.js$/;
+const STORY = /^godot\/story\/data\/arcs\/[a-z]+\.json$/;
+// One line of a story file that holds words a player reads: what stands before the text, the text, and the comma.
+const WORDS = /^(\s*(?:"(?:charge|prior_loss|prior_win|title|skim|l|s|out|t|say)": )?)("(?:[^"\\]|\\.)*")(,?)$/;
+const PLACEHOLDER = /\{[^{}]*\}|\[[^[\]]*\]|%[\d.]*[a-z]/g;
+function sameButWords(before, after) {
+  const [was, now] = [before, after].map(line => WORDS.exec(line));
+  if (!was || !now || was[1] !== now[1] || was[3] !== now[3]) return false;
+  let texts;
+  try { texts = [was[2], now[2]].map(token => JSON.parse(token)); } catch { return false; }
+  const [a, b] = texts.map(text => (text.match(PLACEHOLDER) || []).sort().join(' '));
+  return a === b && texts.every(text => text.trim() && !/[\x00-\x1f\x7f]/.test(text)) && !/[{}[\]]/.test(texts[1].replace(PLACEHOLDER, ''));
+}
+// Each removed line comes back in its place with other words. The counts show that GitHub did not cut the patch.
+function onlyWords({ patch, additions, deletions }) {
+  const blocks = String(patch ?? '').split(/^(?![-+]).*$/m).map(block => ['-', '+'].map(sign => block.split('\n').filter(line => line[0] === sign).map(line => line.slice(1))));
+  const count = side => blocks.reduce((sum, block) => sum + block[side].length, 0);
+  return additions > 0 && count(0) === deletions && count(1) === additions &&
+    blocks.every(([before, after]) => before.length === after.length && before.every((line, i) => sameButWords(line, after[i])));
+}
+const small = pr => pr.additions + pr.deletions < 150;
+const tier0 = pr => small(pr) && pr.files?.length > 0 && pr.files.length === pr.changed_files && pr.files.every(file =>
+  ['added', 'modified'].includes(file.status) && !/save|migrat/i.test(file.filename) &&
+  (DOCUMENT.test(file.filename) || TEST.test(file.filename) || (STORY.test(file.filename) && file.status === 'modified' && onlyWords(file))));
+const seatsNeeded = pr => tier0(pr) ? 1 : 2;
 
 // The same questions review_verdict.js asks before a merge, on these posts.
 function passed(pr, posts) {
@@ -91,7 +117,9 @@ function madeTrue(posts, test) {
 function readyAt(pr, labels) {
   const parked = [...(pr.labels || []), ...jobIssues(pr).flatMap(issue => labels.get(issue) || [])].some(label => ['ryan', 'blocked'].includes(label));
   if (pr.draft || pr.base.ref !== 'main' || pr.mergeable === false || parked) return null;
-  const [checks] = [...pr.checks].sort((a, b) => time(b.started_at) - time(a.started_at));
+  // A check that still waits has no start, and is the newest.
+  const start = check => check.started_at ? time(check.started_at) : Infinity;
+  const [checks] = [...pr.checks].sort((a, b) => start(b) - start(a) || b.id - a.id);
   if (checks?.status !== 'completed' || checks.conclusion !== 'success') return null;
   const post = madeTrue(pr.posts, posts => passed(pr, posts));
   return post && Math.max(time(checks.completed_at), time(post.created_at ?? post.submitted_at));
@@ -99,13 +127,14 @@ function readyAt(pr, labels) {
 
 // ---- the runner queue
 
-// Seconds each job of the last two hours waited for a runner. A job still in the queue counts with its wait so far, or a full stop
-// would look healthy. A skipped job never had a runner, and a rerun lists the jobs it kept with a start before their creation.
+// Seconds each job of the last two hours waited for a runner. A job still in the queue counts with its wait so far, however old it is,
+// or a full stop would look healthy. A skipped job never had a runner, and a rerun lists the jobs it kept with a start before their
+// creation.
 function queueWaits(jobs, now) {
   return jobs.flatMap(job => {
     const made = time(job.created_at), started = time(job.started_at);
+    if (job.status === 'queued') return now >= made ? [(now - made) / 1000] : [];
     if (!(now - made <= LIMITS.queueHours * HOUR)) return [];
-    if (job.status === 'queued') return [(now - made) / 1000];
     return job.conclusion !== 'skipped' && job.runner_name && started >= made ? [(started - made) / 1000] : [];
   }).sort((a, b) => a - b);
 }
@@ -173,10 +202,11 @@ function evaluate(data) {
   const friction = readFriction(data.friction, now);
   const spikes = TYPES.filter(type => type !== 'none').map(type => {
     const rows = friction.rows.filter(row => row.friction_type === type);
-    return { type, times: rows.length, lost: rows.reduce((sum, row) => sum + row.minutes_lost, 0) };
-  }).filter(({ times, lost }) => times >= LIMITS.frictionTimes && lost >= LIMITS.frictionMinutes).sort((a, b) => b.lost - a.lost);
+    // Whole hundredths of a minute: 2.3 + 6.1 + 6.6 is 14.999999999999998 in one order and 15 in another.
+    return { type, times: rows.length, lost: rows.reduce((sum, row) => sum + Math.round(row.minutes_lost * 100), 0) };
+  }).filter(({ times, lost }) => times >= LIMITS.frictionTimes && lost >= LIMITS.frictionMinutes * 100).sort((a, b) => b.lost - a.lost);
   if (spikes.length) {
-    alert('FRICTION_SPIKE', `${spikes.slice(0, 3).map(({ type, times, lost }) => `${type} ${times}x ${Math.round(lost)}m`).join(', ')} in ${LIMITS.frictionHours}h. Propose one fix.`);
+    alert('FRICTION_SPIKE', `${spikes.slice(0, 3).map(({ type, times, lost }) => `${type} ${times}x ${Math.round(lost / 100)}m`).join(', ')} in ${LIMITS.frictionHours}h. Propose one fix.`);
   }
 
   const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, ` +
@@ -196,7 +226,7 @@ function digest({ alerts, summary }, now) {
 
 // ---- GitHub, reading only
 
-const oneLine = error => String(error.stderr || error.message).trim().split('\n')[0].slice(0, 160);
+const oneLine = error => String(error.stderr || error.message).trim().split(/\r?\n/)[0].slice(0, 160);
 function ghGet(route, pages) {
   return new Promise((resolve, reject) => {
     execFile('gh', ['api', '--hostname', 'github.com', '--method', 'GET', route, ...pages ? ['--paginate', '--slurp'] : []],
@@ -227,26 +257,44 @@ function reader(get) {
 
 async function live(get = ghGet, now = Date.now()) {
   const read = reader(get);
-  const recent = run => now - time(run.run_started_at ?? run.created_at) <= LIMITS.queueHours * HOUR && run.conclusion !== 'cancelled';
-  const [main, branches, issues, open] = await Promise.all([
-    // 100 runs are about three days, so the last nightly is among them.
-    read('actions/workflows/main_checks.yml/runs?branch=main&per_page=100'), read('actions/workflows/checks.yml/runs?per_page=20'),
+  // Every row of a list that GitHub counts, over all its pages. It can count a row for a moment before it lists it, so a short list is
+  // read again. One that stays short is an error, because a slow job in the gap would look like a quiet queue.
+  const every = async (route, key) => {
+    let rows, count;
+    for (let tries = 0; tries < 3; tries++) {
+      const pages = await read(route, true);
+      rows = new Map(pages.flatMap(page => page[key]).map(row => [row.id, row]));
+      count = Math.min(...pages.map(page => page.total_count));
+      if (rows.size >= count) return [...rows.values()];
+    }
+    throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
+  };
+  // A rerun keeps the date of its first try, so these lists go back a day. Only a rerun of a still older run is missed. Every run that
+  // still goes, or that moved in the last two hours, can hold a job of those hours.
+  const day = new Date(now - 24 * HOUR).toISOString().replace(/\.\d+Z$/, 'Z');
+  const runsOf = workflow => every(`actions/workflows/${workflow}.yml/runs?created=%3E%3D${day}&per_page=100`, 'workflow_runs');
+  const active = run => run.status !== 'completed' || now - time(run.updated_at) <= LIMITS.queueHours * HOUR;
+  const mainRuns = query => read(`actions/workflows/main_checks.yml/runs?branch=main&${query}`).then(page => page.workflow_runs);
+  const [mainDay, branchDay, newest, nightly, manual, issues, open] = await Promise.all([runsOf('main_checks'), runsOf('checks'),
+    // The full sweeps are asked for by themselves. On a busy day the last one is not among the newest 100 runs.
+    mainRuns('per_page=100'), mainRuns('event=schedule&per_page=10'), mainRuns('event=workflow_dispatch&per_page=10'),
     read('issues?state=open&per_page=100', true), read('pulls?state=open&per_page=100', true)]);
   // Main and the PRs wait for the same runners.
-  const timed = [...main.workflow_runs.filter(recent).slice(0, 5), ...branches.workflow_runs.filter(recent).slice(0, 7)];
+  const timed = [...mainDay, ...branchDay].filter(active);
   const names = labels => (labels || []).map(label => label.name);
   const [jobs, pulls] = await Promise.all([
-    Promise.all(timed.map(run => read(`actions/runs/${run.id}/jobs?per_page=100`))),
+    // All attempts: the newest one of a rerun does not say how long the first one waited.
+    Promise.all(timed.map(run => every(`actions/runs/${run.id}/jobs?filter=all&per_page=100`, 'jobs'))),
     Promise.all(open.map(async ({ number, draft, base, head, labels }) => {
       const [info, checks, comments, reviews] = await Promise.all([read(`pulls/${number}`),
         read(`commits/${head.sha}/check-runs?check_name=All%20checks&per_page=100`),
         read(`issues/${number}/comments?per_page=100`, true), read(`pulls/${number}/reviews?per_page=100`, true)]);
-      const { additions, deletions, mergeable } = info;
-      const files = additions + deletions < 150 ? (await read(`pulls/${number}/files?per_page=100`, true)).flatMap(file => [file.filename, file.previous_filename]).filter(Boolean) : [];
-      return { number, draft, base: { ref: base.ref }, head: { ref: head.ref, sha: head.sha }, labels: names(labels), additions, deletions, mergeable, files,
+      const { additions, deletions, changed_files, mergeable } = info;
+      const files = small(info) ? await read(`pulls/${number}/files?per_page=100`, true) : [];
+      return { number, draft, base: { ref: base.ref }, head: { ref: head.ref, sha: head.sha }, labels: names(labels), additions, deletions, changed_files, mergeable, files,
         checks: checks.check_runs, comments, reviews };
     }))]);
-  return { now: new Date(now).toISOString(), main_runs: main.workflow_runs, jobs: jobs.flatMap(page => page.jobs), pulls,
+  return { now: new Date(now).toISOString(), main_runs: [...newest, ...nightly, ...manual], jobs: jobs.flat(), pulls,
     issues: issues.filter(issue => !issue.pull_request).map(({ number, labels }) => ({ number, labels: names(labels) })) };
 }
 
