@@ -10,7 +10,8 @@ const ROOT = path.resolve(__dirname, '../../..');
 const FX = 'godot/fx/';
 const VISUAL = [FX, 'godot/world/', 'godot/render/', 'godot/ui/campaign/'];
 const AUDIO = 'godot/audio/';
-const SCOPES = [...VISUAL, AUDIO];
+const BATTLE = 'godot/scenes/battle/';
+const SCOPES = [...VISUAL, AUDIO, BATTLE];
 const RULES = ['contrib/opus/tools/authored_fx_lint.js', 'contrib/opus/tools/authored_fx_allow.json'];
 const SOURCE = /\.(?:gd|gdshader|tscn|tres)$/i;
 const SHAPE = 'QuadMesh|SphereMesh|BoxMesh|CylinderMesh|CapsuleMesh|PlaneMesh|PrismMesh|TorusMesh|ImmediateMesh|ArrayMesh|ShaderMaterial|StandardMaterial3D|CPUParticles3D';
@@ -23,7 +24,8 @@ const IDENT = /^[a-z_]\w*$/i;
 const PROPERTY = /^(\w+)\.(mesh|material|material_override|material_overlay|albedo_texture|texture|draw_pass_?[1-4])$/;
 const isEffect = file => VISUAL.some(dir => file.startsWith(dir) && !file.startsWith(dir + 'test/')) && SOURCE.test(file);
 const isAudio = file => file.startsWith(AUDIO) && !file.startsWith(AUDIO + 'test/') && /\.(?:gd|tscn|tres|json|js|py)$/i.test(file);
-const inScope = file => isEffect(file) || isAudio(file);
+const isBattleScript = file => file.startsWith(BATTLE) && !file.startsWith(BATTLE + 'test/') && file.endsWith('.gd');
+const inScope = file => isEffect(file) || isAudio(file) || isBattleScript(file);
 // A script that draws pictures. What it saves is not authored art, so a change to it can fail an unchanged effect.
 const isGenerator = file => VISUAL.some(dir => file.startsWith(dir)) && /\/make_\w*\.py$/.test(file);
 // A changed file that can move a finding anywhere in the tree (R594): a shader, its caller, a picture script or a rule.
@@ -650,6 +652,50 @@ function conditionalBranches(expr) {
   return null;
 }
 
+// Effects playbook sections 1 and 5. These checks are independent of the art budget:
+// binding a texture does not keep an effect bright in fog or reserve a shadow slot.
+function checkBattleLighting(model, hits) {
+  if (model.file.startsWith('godot/ui/campaign/')) return;
+  const statements = model.blocks.flatMap(scope => scope.statements);
+  for (const stmt of statements) {
+    if (stmt.shader) checkEffectFog(stmt.shader, hits);
+    else {
+      // Parenthesized templates and returned strings need no material binding to count.
+      for (const [, index] of stmt.code.matchAll(/~(\d+)~/g)) {
+        const code = shaderWithoutComments(model.strings[+index]);
+        if (SHADER_TYPE.test(code) && !/\.replace\s*\(/.test(stmt.code)) {
+          checkEffectFog({ stmt, name: stmt.lhs || '<inline>', code }, hits);
+        }
+      }
+    }
+  }
+  // Pooled lights are created and registered in different functions in fx.gd.
+  if (statements.some(s => /\badd_to_group\s*\(\s*(?:\w+\.)*CUBE_GROUP\b/.test(s.code))) return;
+  for (const stmt of statements) {
+    if (!/\bomni_shadow_mode\s*=(?!=)\s*(?:\w+\.)*SHADOW_CUBE\b/.test(stmt.code)) continue;
+    hits.push({ file: model.file, line: stmt.line, function: stmt.scope.name, rule: 'cube',
+      shape: 'register cube-shadow lights with add_to_group(DIRECTOR.CUBE_GROUP)' });
+  }
+}
+
+function checkEffectFog({ stmt, name, code }, hits) {
+  const file = stmt.scope.model.file;
+  if (file.startsWith('godot/ui/campaign/') || !/^\s*shader_type\s+spatial\s*;/.test(code)) return;
+  // Lit scenery and base hull materials receive fog. fx_hull patches EXTERIOR for hull marks.
+  if ((file === 'godot/fx/fx_hull.gd' && name === 'EXTERIOR') ||
+      (file === 'godot/world/world_rocks.gd' && name === 'ROCK_SHADER') ||
+      (file === 'godot/world/world_shaders.gd' && name === 'ROCK') ||
+      (file === 'godot/world/world_living.gd' && name === 'WRECK_SHADER') ||
+      file === 'godot/render/shaders/squadron_craft_skin.gdshader') return;
+  const modes = [...code.matchAll(/\brender_mode\s+([^;]*);/g)].map(m => m[1]);
+  // Leave plain opaque surfaces and partial headers to their caller. Templates can
+  // supply the render mode at assembly time.
+  if (!modes.length && !/\b(?:ALPHA|EMISSION)\s*[+*]?=/.test(code)) return;
+  if (modes.some(mode => /\bfog_disabled\b|%s|%\w+%/.test(mode))) return;
+  hits.push({ file, line: stmt.line, function: stmt.scope.name, shader: name, rule: 'fog',
+    shape: name + ' needs render_mode fog_disabled' });
+}
+
 function scanFiles(sources) {
   const models = new Map(), shaders = new Map(), result = new Map();
   for (const [file, source] of sources) {
@@ -657,14 +703,19 @@ function scanFiles(sources) {
       result.set(file, scanAudio(file, source));
       continue;
     }
-    if (!isEffect(file)) continue;
+    if (!isEffect(file) && !isBattleScript(file)) continue;
     result.set(file, []);
-    if (/\.gd$/i.test(file)) models.set(file, parse(file, source));
-    else if (/\.gdshader$/i.test(file)) {
+    if (/\.gd$/i.test(file)) {
+      const model = parse(file, source);
+      checkBattleLighting(model, result.get(file));
+      if (!isBattleScript(file)) models.set(file, model);
+    } else if (/\.gdshader$/i.test(file)) {
       const code = shaderWithoutComments(source);
       if (SHADER_TYPE.test(code)) {
         const stmt = parse(file, 'shader').blocks[0].statements[0];
-        shaders.set(file, { stmt, name: '<shader>', samplers: sampledUniforms(code), code });
+        const shader = { stmt, name: '<shader>', samplers: sampledUniforms(code), code };
+        checkEffectFog(shader, result.get(file));
+        shaders.set(file, shader);
       }
     }
   }
@@ -1212,7 +1263,23 @@ function overBudget(hits, allow) {
 
 function main() {
   const args = process.argv.slice(2);
-  if (args.length && (args.length !== 1 || args[0] !== '--all')) throw new Error('Usage: node authored_fx_lint.js [--all]');
+  if (args.length === 1 && args[0] === '--selftest') {
+    const assert = require('node:assert/strict');
+    const shader = 'shader_type spatial;\nrender_mode unshaded; // fog_disabled\nvoid fragment() { ALPHA = 0.5; }';
+    const fog = code => scan('godot/fx/probe.gdshader', code).filter(h => h.rule === 'fog').length;
+    assert.equal(fog(shader), 1);
+    assert.equal(fog(shader.replace('unshaded', 'unshaded, fog_disabled')), 0);
+    assert.equal(fog(shader.replace('unshaded', '%s')), 0);
+    assert.equal(fog(shader.replace('spatial', 'canvas_item')), 0);
+    assert.ok(scan(FX + 'probe.gd', 'const S := ("""' + shader + '""")').some(h => h.rule === 'fog'));
+    const light = 'func spawn():\n\tl.omni_shadow_mode = OmniLight3D.SHADOW_CUBE # CUBE_GROUP';
+    assert.equal(scan(BATTLE + 'probe.gd', light)[0]?.rule, 'cube');
+    assert.deepEqual(scan(FX + 'probe.gd', light + '\n\tl.add_to_group(DIRECTOR.CUBE_GROUP)'), []);
+    assert.deepEqual(scan(FX + 'probe.gd', light.replace(' = ', ' == ')), []);
+    assert.deepEqual(scan('godot/ui/campaign/probe.gd', light), []);
+    return console.log('PASS: authored FX fog and cube-shadow self-test');
+  }
+  if (args.length && (args.length !== 1 || args[0] !== '--all')) throw new Error('Usage: node authored_fx_lint.js [--all|--selftest]');
   const allowed = require('./authored_fx_allow.json');
   if (!args.includes('--all') && !filesToCheck(ROOT, false, process.env.CI_PLAN_MAIN).length) {
     console.log('PASS: authored_fx_lint (0 changed effects or audio source files)');
@@ -1228,6 +1295,10 @@ function main() {
   const failures = overBudget([...scanFiles(sources).values()].flat(), allowed);
   for (const hit of failures) {
     const at = hit.file + ':' + hit.line + ' (' + hit.function + ')';
+    if (hit.rule === 'fog' || hit.rule === 'cube') {
+      console.error('Effects: ' + at + ' ' + hit.shape);
+      continue;
+    }
     console.error(hit.rule === '8.5a'
       ? '8.5a: ' + at + ' uses code-made audio (' + hit.shape + '); use a mastered sound file'
       : '6.9a: ' + at + ' draws ' + hit.shape + ' with no authored texture, flipbook or mesh; bake it in Blender');

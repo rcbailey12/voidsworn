@@ -2629,7 +2629,7 @@ void fragment() {
 		float ga = clamp(age / min(life, 0.55), 0.0, 1.0);
 		float hemi = smoothstep(-0.35, 0.65, dot(snorm(vL), snorm(h.xyz / rad)));
 		float glow_all = (1.0 - ga) * (1.0 - ga) * smoothstep(0.0, 0.04, age) * (0.025 + 0.045 * far) * (0.35 + 0.65 * hemi) * mix(1.0, 0.5, fx_calm);
-		float ripple_fade = pow(1.0 - f, 1.3) * smoothstep(0.0, 0.025, age);
+		float ripple_fade = pow(max(1.0 - f, 0.0), 1.3) * smoothstep(0.0, 0.025, age);
 		contact += core * fade * s_cap * (1.0 - smoothstep(0.07, 0.18, age));
 		I += rg * mask * (0.65 + 0.35 * s_cap) * ripple_fade * s_cap + glow_all * min(S, 1.3);
 		if (hitw[i].w > 0.5) {
