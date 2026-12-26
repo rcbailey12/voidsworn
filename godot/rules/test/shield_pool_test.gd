@@ -53,14 +53,14 @@ func _init() -> void:
 
 # ---------------- issue 4651: Chain Lightning's cut ----------------
 # Each row: name, the target's fields, then one [shield gained, cut left] per turn start. The shield is broken and holds 400,
-# an ordinary recharge gives 100 and Storm Capacitors 18% (72). The first four rows fail on main 93b9ece1a5.
+# an ordinary recharge gives 100 and Storm Capacitors 18% (72). Both wait through the last disabled turn.
 const CHAIN := [
 	["a Meridian ion lock: the cut waits one turn, then halves one recharge", {"chainCut": 0.5, "regenLock": 1}, [[0, 0.5], [50, 0], [100, 0]]],
 	["a generator down for 2 turns: the cut waits for the first recharge", {"chainCut": 0.5, "off": 2}, [[0, 0.5], [0, 0.5], [50, 0], [100, 0]]],
 	["a burnt out generator never uses the cut up", {"chainCut": 0.5, "off": 999}, [[0, 0.5], [0, 0.5], [0, 0.5]]],
-	["locked and down with Storm Capacitors: both wait, then storm alone returns first and uses the cut", {"chainCut": 0.5, "regenLock": 1, "off": 2, "storm": 0.18}, [[0, 0.5], [36, 0], [172, 0]]],
-	["guard: storm returns on the turn the generator does, and the ordinary recharge one turn later", {"off": 1, "storm": 0.18}, [[72, 0], [172, 0]]],
-	["guard: that first storm recharge is the one that is cut", {"chainCut": 0.5, "off": 1, "storm": 0.18}, [[36, 0], [172, 0]]],
+	["locked and down with Storm Capacitors: both wait two turns and share the cut", {"chainCut": 0.5, "regenLock": 1, "off": 2, "storm": 0.18}, [[0, 0.5], [0, 0.5], [86, 0]]],
+	["guard: both recharges wait through the final disabled turn", {"off": 1, "storm": 0.18}, [[0, 0], [172, 0]]],
+	["guard: the cut waits for both recharges", {"chainCut": 0.5, "off": 1, "storm": 0.18}, [[0, 0.5], [86, 0]]],
 	["guard: ordinary and storm recharge on one turn share one cut", {"chainCut": 0.5, "storm": 0.18}, [[86, 0], [172, 0]]],
 	["guard: a cut that rounds the recharge to nothing is still used up", {"chainCut": 0.75, "regen": 1}, [[0, 0], [1, 0]]],
 	["guard: a full cut on both recharges is used up in one turn", {"chainCut": 1.0, "storm": 0.18}, [[0, 0], [172, 0]]],
@@ -95,7 +95,7 @@ func chain_cases(api) -> int:
 # Capacitors together, and only the first is ever cut. The second one shows which recharges really came that turn, so the rule needs no
 # second copy here: the cut ship gets each of those recharges less its cut, and the cut is used up on that turn and on no other.
 func chain_random(api) -> int:
-	var dice := RandomNumberGenerator.new(); var bad := 0; var waits := 0; var storm_only := 0; var both := 0
+	var dice := RandomNumberGenerator.new(); var bad := 0; var waits := 0; var final_waits := 0; var both := 0
 	for run in 60:
 		dice.seed = 4651 + run
 		chain_target(api, "c_reaver", 2); var R = api.R
@@ -112,6 +112,7 @@ func chain_random(api) -> int:
 				u["shp"] = 0; R.syncShields(u)   # broken again, so no recharge meets the top of the pool
 				if lock: u["regenLock"] = 1
 				u["st"]["shieldOff"] = maxi(u["st"]["shieldOff"], off)
+			var last_off: bool = pair[0]["st"]["shieldOff"] == 1 and storm > 0 and not lock
 			var cut := float(R.z0(pair[0].get("chainCut"))); R.events_on = true; R.events.clear(); R.startSideTurn("enemy")
 			var came := {}
 			for e in R.events:
@@ -119,11 +120,13 @@ func chain_random(api) -> int:
 			var due := 0.0
 			for k in came: due += JSM.jsround(came[k] * (1.0 - cut)) if cut > 0 else came[k]   # only a cut recharge is rounded
 			var left := cut if came.is_empty() else 0.0
-			waits += int(cut > 0 and came.is_empty()); storm_only += int(cut > 0 and came.keys() == ["storm_regen"]); both += int(cut > 0 and came.size() == 2)
+			if last_off and not came.is_empty():
+				printerr("chain: random run ", run, " turn ", turn, " recharged while disabled: ", came); bad += 1; break
+			waits += int(cut > 0 and came.is_empty()); final_waits += int(cut > 0 and last_off); both += int(cut > 0 and came.size() == 2)
 			if absf(float(pair[0]["shp"]) - due) > 1e-9 or absf(float(pair[0]["chainCut"]) - left) > 1e-9:
 				printerr("chain: random run ", run, " turn ", turn, ": cut ", cut, ", recharges ", came, ": gained ", pair[0]["shp"], ", expected ", due, "; cut left ", pair[0]["chainCut"], ", expected ", left); bad += 1; break
-	if waits < 60 or storm_only < 15 or both < 40: printerr("chain: random fixture: only ", waits, " waits, ", storm_only, " storm alone, ", both, " with both"); bad += 1
-	print("Chain Lightning, random: 60 runs, ", waits, " waits, ", storm_only, " cuts by storm alone, ", both, " by both; failures: ", bad)
+	if waits < 60 or final_waits < 15 or both < 40: printerr("chain: random fixture: only ", waits, " waits, ", final_waits, " final waits, ", both, " with both"); bad += 1
+	print("Chain Lightning, random: 60 runs, ", waits, " waits, ", final_waits, " on the last disabled turn with Storm, ", both, " shared cuts; failures: ", bad)
 	return bad
 
 func chain_target(api, tpl: String, ships := 1) -> Dictionary:   # an enemy with a broken shield that can hold 400
