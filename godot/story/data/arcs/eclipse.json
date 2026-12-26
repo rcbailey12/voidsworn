@@ -3,7 +3,7 @@
   "fac": "eclipse",
   "arc": "The Homecoming",
   "charge": "Recover the scattered Lattice cores and ignite Ardent's successor at the dead system's heart.",
-  "prior_loss": "The Archive logs your prior attempt without a failure code. That silence is rare.",
+  "prior_loss": "The Archive filed your last attempt without marking it a failure. No one has explained why.",
   "prior_win": "",
   "beats": {
     "1": {
@@ -13,16 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Your fleet wakes from cold-cycle sleep on schedule. K-1 Kovar is ours. Calyx feeds the Chorus. Four more cores remain outside our control while the stellar frame waits dark.",
+          "Your fleet wakes on schedule. K-1 Kovar is ours. The Chorus holds Calyx. Four more cores are still out there, and the stellar frame is dark without them.",
           "An outer relay fell to {rival} eight years after its keeper's last Archive sync. {rival_deed}",
-          "Pursue now before stolen ciphers spread across the sector, or pause to repair and dissect the stripped frame."
+          "The thief has our ciphers and a head start. You can give chase now, or stay and read what the broken frame can tell you."
         ],
         "options": [
           {
             "k": "writ",
             "l": "Pursue immediately",
-            "s": "Burn straight onto the thief's trail before the ciphers spread. High-burn transit draws attention.",
-            "out": "Pursuit orders stream to every hull. Behind you, the restored keeper wakes missing eight years of memory.",
+            "s": "You may catch the thief before the ciphers spread. A fast burn is easy to see.",
+            "out": "Every ship turns to follow. Behind you, the relay's keeper wakes in a new frame and asks what year it is.",
             "r": {
               "xp": 20,
               "hunterClock": 1
@@ -34,9 +34,9 @@
           },
           {
             "k": "patient",
-            "l": "Strip and dissect the dismantled frame",
-            "s": "Hold orbit to strip the frame for a refit while your Umbras study the tool marks.",
-            "out": "Your Umbras lay the stripped chassis on deck and trace every cut to find a cipher flaw.",
+            "l": "Stay and study the broken frame",
+            "s": "You salvage a refit from the frame while your Umbras study the tool marks.",
+            "out": "Your Umbras lay the frame out in order and trace every cut. One of them finds a flaw in the stolen cipher.",
             "r": {
               "mod": 1
             },
@@ -52,15 +52,15 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Your stolen siphon ciphers bounce across hijacked relays, tripping the Eclipse's outer locks while {rival} moves through the breach.",
+          "Your own ciphers are opening your own relays, one after another, and {rival} is coming through.",
           "{rival_line}",
-          "Below sits a quiet berth of empty mote frames with no spare minds staged nearby. Duplicating living crew would fill them fast and break the Upload's one law.",
+          "A berth of empty mote frames lies below you, with no minds to fill them. You could copy the crew you have. The Upload has one law, and that would break it.",
           {
-            "t": "Your Umbras found a checksum flaw buried inside the leaked siphon keys.",
+            "t": "Your Umbras found a flaw in the leaked siphon keys.",
             "if": "flag:dd_patient"
           },
           {
-            "t": "Your hard burn lit every open lane, letting {rival} lock onto your approach early.",
+            "t": "Your fast burn was seen from every lane. {rival} knew you were coming.",
             "if": "flag:dd_writ"
           }
         ],
@@ -68,8 +68,8 @@
           {
             "k": "broke",
             "l": "Break the law and upload duplicates",
-            "s": "Crew an Eclipse mote right now. Sector III perimeter guards will refuse your hail.",
-            "out": "The awakened mote crew spots its own originals three hexes over and cuts open comms.",
+            "s": "An Eclipse mote joins you now. In Sector III, the perimeter guards will not answer you.",
+            "out": "The mote crew wakes, sees its originals three hexes away, and closes the channel.",
             "r": {
               "ship": "d_scythe",
               "hunterClock": 1
@@ -78,9 +78,9 @@
           },
           {
             "k": "lawful",
-            "l": "Keep the Upload's prohibition",
-            "s": "Seal the empty racks untouched. The Archive logs your restraint and stamps every mind with it.",
-            "out": "The storage racks stay dark. Your Umbras seal the vault and log the hour.",
+            "l": "Keep the law",
+            "s": "The frames stay empty. The Archive records that you could have filled them.",
+            "out": "The berth stays dark. Your Umbras seal it and write down the hour.",
             "r": {
               "xp": 20
             },
@@ -88,9 +88,9 @@
           },
           {
             "k": "flaw",
-            "l": "Trigger the checksum flaw (1 spare refit)",
-            "s": "Slam every hijacked relay shut, blind your hunter, and pull their weakness from the bounce.",
-            "out": "Six hijacked arrays lock the lane at once, scattering {rival}'s vanguard as you leave the yard dark.",
+            "l": "Use the cipher flaw (1 spare refit)",
+            "s": "Every stolen relay closes at once. The Hunter loses your trail and shows you a weakness.",
+            "out": "Six arrays lock at once, and {rival}'s lead ships scatter. You leave with your lights out.",
             "r": {
               "payMod": 1,
               "hunterIntel": 1,
