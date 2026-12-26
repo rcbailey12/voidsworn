@@ -16,13 +16,24 @@
 //   - "prose" rules fire only on multi-word strings that look like player sentences. This is the gate for V02..V08 and
 //     V11_decimal / V12, where the signal depends on English prose structure.
 //
+// Both tiers read a string the way the player does (issue 4611): visibleText() drops Godot's own BBCode tags and turns a
+// named {key} slot into %s first, so "[b]Accuracy[/b]" and "Press {confirm} for Accuracy" are checked like plain labels.
+// Real serialized data (JSON.parse accepts it) and console lines ("[load] ...") stay out.
+//
+// Burn 6 words Ryan locked (Dec 25 2026, issue 4611). No rule may flag these, and ui_voice_lint_tests.js holds them:
+//   1A  "Blood frenzy" is the Chorus ability. "Thermal rush" is Red Wake's Command.
+//   2A  An event choice with no effect has a blank line. "Nothing happens." still counts under V07_hype_phrase.
+//   3A  Chorus sentences say "carapace" and the battle card says HULL. Sentences may say "the Eclipse" and labels say
+//       Eclipse. The scan reads one literal at a time and cannot tell a label from a piece of a sentence, so the label
+//       half of 1A and 3A is for the reviewer.
+//
 // Rules, in order (ids match the Opus bible section 3.10):
 //   V01 Em or en dash (\u2014, \u2013) ............. 0 (error)   [any]
 //   V02 Semicolon in player text ................... ceiling    [prose]
 //   V03 Contrast frame "X, not Y" .................. ceiling    [prose]
 //   V04 "When X, the rest Y" / "All others, once X" . ceiling    [prose]
 //   V05 Fields joined by " \u00b7 " or " | " ....... ceiling    [any]
-//   V06 Exclamation in system text ................. ceiling    [prose]
+//   V06 Exclamation in system text ................. ceiling    [prose, Hunter speech left out]
 //   V07 Hype or essay word ......................... ceiling    [any]
 //   V08 Every X, every Y, and every Z .............. ceiling    [prose]
 //   V09 Unicode minus U+2212 ....................... ceiling    [any]
@@ -62,8 +73,11 @@ const RE_ROBOT_COND = /\bWhen\s+[^,.]{3,30},\s+the\s+rest\s+\w|\bAll\s+others,\s
 // is caught (Neon R1 polish), not just three or more. Each joiner must sit between words to avoid matching code pipes.
 const RE_FIELD_DOTS = /\S\s[\u00b7|]\s\S[^\n]*/g;
 
-// V06 exclamation in system prose. Characters may shout (speech is in JSON lore blocks the bible leaves alone).
+// V06 exclamation in system prose. Characters may shout, so V06 alone skips the Hunter's own lines in tables.json: his
+// voice (HUNTER_VOICE) and the older fallback lines (HUNTER_LINES). Every other rule still reads them. The "lessons" in
+// HUNTER_VOICE are tips the game gives the player, so V06 reads those.
 const RE_EXCLAIM = /!/g;
+const RE_HUNTER_SPEECH = /^tables\.(?:HUNTER_LINES|HUNTER_VOICE\.[^.]+\.(?!lessons\.)[^.]+)\./;
 
 // V07 hype and essay words the bible bans. Case-insensitive, word-bound. Neon R1 adds "quietly", "whispers" and
 // includes multi-word "nothing happens" / "echoes of" patterns as a separate regex.
@@ -91,11 +105,11 @@ const RE_RETIRED = new RegExp('\\b(' + RETIRED_WORDS.join('|') + ')\\b', 'gi');
 
 // V11 non-canonical terms. Each is a word the player should see spelled the canonical way.
 // - "accuracy" -> "Aim"            (the stat)
-// - "squadron" -> "Wing"           (fighter group)
-// - "armour" -> "Armor"            (U.S. spelling, project convention)
+// - "squadron(s)" -> "Wing(s)"     (fighter group)
+// - "armour(s)" -> "Armor"         (U.S. spelling, project convention)
 // - "4 bear" / "N bear" / "%d bear" / "guns bear" -> "In arc" (RULEBOOK 9.5 arc language)
 // - raw decimal multiplier like "+0.4" or "-0.25" inside player prose (write it as "+40%" or "-25%")
-const RE_NONCANON_WORD = /\b(accuracy|squadron|armour)\b/gi;
+const RE_NONCANON_WORD = /\b(accuracy|squadrons?|armours?)\b/gi;
 // Catches digit counts (4 / 24 / %d / %s) or literal nouns (gun / guns / more guns) before "bear" as a verb/noun.
 // Also catches "bear" as a verb in "guns bear ..." (battle.gd:12324 "...guns bear.") via the "guns bear" branch.
 // "bears" counts too so "more gun bears" / "guns bears" are caught.
@@ -116,6 +130,7 @@ const RE_RAW_DECIMAL = /(?:^|\s)[+\-]0\.\d+(?=\s|[.,\]"'\n]|$)/g;
 // Previously only the pronoun-before-noun case was caught (Neon R1).
 const RE_SHIP_NEAR = /\b(?:ship|hull|fleet|flagship|sister)\b[^\n"']{0,60}\b(?:she|her)\b|\b(?:she|her)\b[^\n"']{0,60}\b(?:ship|hull|fleet|flagship|sister)\b/gi;
 
+// A rule's skipPath leaves out JSON fields by their path (V06 and Hunter speech, issue 4611).
 // A rule's stringTest filters out whole strings before the regex runs. Used by V01 to skip sanitizer literals
 // (`"\u2014"`, `" \u2014 "`) which contain zero alphanumerics (Neon R2 Blocker 4).
 const RULES = {
@@ -124,7 +139,7 @@ const RULES = {
   V03_contrast: { re: RE_CONTRAST, zero: false, tier: 'prose', label: 'contrast frame (X, not Y)' },
   V04_robot_cond: { re: RE_ROBOT_COND, zero: false, tier: 'prose', label: 'robot conditional (When X, the rest Y)' },
   V05_field_dots: { re: RE_FIELD_DOTS, zero: false, tier: 'any', label: 'fields joined by \u00b7 or |' },
-  V06_exclaim: { re: RE_EXCLAIM, zero: false, tier: 'prose', label: 'exclamation in system text' },
+  V06_exclaim: { re: RE_EXCLAIM, zero: false, tier: 'prose', skipPath: RE_HUNTER_SPEECH, label: 'exclamation in system text' },
   V07_hype: { re: RE_HYPE_WORD, zero: false, tier: 'any', label: 'hype or essay word' },
   V07_hype_phrase: { re: RE_HYPE_PHRASE, zero: false, tier: 'any', label: 'hype phrase (nothing happens / echoes of)' },
   V08_every_three: { re: RE_EVERY_THREE, zero: false, tier: 'prose', label: 'every X, every Y, and every Z' },
@@ -232,17 +247,16 @@ function stringsFromGd(text) {
   return out;
 }
 
-// Walk a parsed JSON value and collect every string leaf.
+// Walk a parsed JSON value and collect every string leaf with its field path, such as "tables.HUNTER_VOICE.chorus.cruel.again".
 function stringsFromJson(text) {
   const out = [];
   let parsed;
   try { parsed = JSON.parse(text); } catch { return out; }
-  function visit(v) {
-    if (typeof v === 'string') out.push({ text: v, line: 0 });
-    else if (Array.isArray(v)) for (const x of v) visit(x);
-    else if (v && typeof v === 'object') for (const k of Object.keys(v)) visit(v[k]);
+  function visit(v, at) {
+    if (typeof v === 'string') out.push({ text: v, line: 0, path: at });
+    else if (v && typeof v === 'object') for (const k of Object.keys(v)) visit(v[k], at ? at + '.' + k : k);
   }
-  visit(parsed);
+  visit(parsed, '');
   return out;
 }
 
@@ -257,19 +271,47 @@ function countMatches(haystack, re) {
 const GLSL_BUILTINS = /\b(?:VERTEX|NORMAL|ALBEDO|UV|UV2|LIGHT|ROUGHNESS|METALLIC|COLOR|SPECULAR|TIME|FRAGCOORD|POSITION|PROJECTION|MODEL_MATRIX|VIEW_MATRIX|TEXTURE|NORMAL_MAP|ANISOTROPY|TANGENT|BINORMAL|VIEW|SCREEN_UV|SCREEN_PIXEL_SIZE)\b/;
 const GLSL_FUNCS = /[a-zA-Z_]\s*=\s*(?:min|max|mix|clamp|smoothstep|dot|cross|normalize|length|texture|textureLod|reflect|refract|fract|floor|ceil|abs|sign|step)\s*\(/;
 
+// Godot's own RichTextLabel tags. A block tag starts a new line or cell on screen, so it becomes a line break. An inline
+// tag only styles the words around it, so it goes away.
+const BB_BLOCK = 'p|br|hr|center|left|right|fill|indent|table|cell|ul|ol';
+const BB_INLINE = 'b|i|u|s|code|url|hint|font|font_size|opentype_features|otf|lang|color|bgcolor|fgcolor|outline_size|' +
+  'outline_color|dropcap|pulse|wave|tornado|shake|fade|rainbow';
+const RE_BB_TAG = new RegExp(String.raw`\[img\b[^\[\]]*\][^\[\]]*\[/img\]|\[(lb|rb)\]|\[/?(?:(${BB_BLOCK})|(${BB_INLINE}))(?:[= ]([^\[\]]*))?\]`, 'g');
+const RE_KEY_SLOT = /\{[A-Za-z_]\w*\}/g;
+
+// The words the player reads: no BBCode tags, and each named {key} slot as %s, which every rule already understands.
+// The words inside [hint=...] stay, because the player reads them on hover.
+function visibleText(raw) {
+  return raw.replace(RE_BB_TAG, (tag, bracket, block, inline, value) => {
+    if (bracket) return bracket === 'lb' ? '[' : ']';
+    if (block) return '\n';
+    return inline === 'hint' && value ? ` ${value} ` : '';
+  }).replace(RE_KEY_SLOT, '%s');
+}
+
+// True for a whole JSON object or array held in a string. "[b]Aim[/b]" and "[Space] Fire" are not JSON, so they are text.
+function isSerializedData(s) {
+  if (!/^\s*[{\[]/.test(s)) return false;
+  try { JSON.parse(s); return true; } catch { return false; }
+}
+
 // True for strings that are clearly not player text. Used by both tiers; "prose" layers stricter rules on top.
-function isObviousCode(s) {
-  if (!s) return true;
+function isObviousCode(raw) {
+  if (!raw || isSerializedData(raw)) return true;
+  const s = visibleText(raw);
+  if (!s) return true;                                      // nothing but tags
   if (s.length > 400) return true;                          // long strings are usually shader bodies or packed blobs
   if (/^res:\/\/|^user:\/\/|^\//.test(s)) return true;      // resource or absolute paths
-  if (/^\s*[{\[]/.test(s)) return true;                     // JSON blob as a string
+  if (/^\s*\[[a-z][a-z0-9_-]*\]/.test(s)) return true;      // console line: "[load] ...", "[f1-trace] ..."
   if (GLSL_BUILTINS.test(s)) return true;                   // shader body
   if (GLSL_FUNCS.test(s)) return true;                      // shader math: C = min(metal, 0.08);
   if (/==|!=|&&|\|\||>=|<=|::|\/\*|\*\//.test(s)) return true;
-  if (/[{}]/.test(s)) return true;                          // braces: shaders and format maps
-  // snake_case or ALL_CAPS single identifier: not a player label
-  if (/^[a-z_][a-z0-9_]*$/.test(s)) return true;
-  if (/^[A-Z][A-Z0-9_]+$/.test(s) && s.length > 1) return true;  // SHADER_CONST / ENUM_VAL
+  if (/[{}]/.test(s)) return true;                          // braces left after the {key} slots: shaders, JSON pieces
+  // snake_case or ALL_CAPS single identifier: not a player label. One wrapped in tags is drawn on screen, so it is a label.
+  if (s === raw) {
+    if (/^[a-z_][a-z0-9_]*$/.test(s)) return true;
+    if (/^[A-Z][A-Z0-9_]+$/.test(s) && s.length > 1) return true;  // SHADER_CONST / ENUM_VAL
+  }
   if (/\b(?:float|int|vec[234]|void|return|uniform|const|var|func|preload|shader_type|render_mode)\s/.test(s)) return true;
   // Reject only strings that are ENTIRELY format directives (no real words). A player string that starts
   // with "%s" or "%d" followed by text (e.g. "%d of %d guns bear", "%s \u2014 %s") still counts as player text.
@@ -280,8 +322,9 @@ function isObviousCode(s) {
 }
 
 // A string looks like player prose when it has spaces, a reasonable length, and no dense code punctuation.
-function isProse(s) {
-  if (isObviousCode(s)) return false;
+function isProse(raw) {
+  if (isObviousCode(raw)) return false;
+  const s = visibleText(raw);
   if (s.length < 8) return false;
   if (!/\s/.test(s)) return false;
   if (/^[\w]+\.[\w]+/.test(s) && !/\s[a-z]/i.test(s)) return false;  // Namespace.ident with no words
@@ -300,13 +343,14 @@ function scanOne(root) {
   for (const { path: rel, kind } of files) {
     const text = fs.readFileSync(path.join(root, rel), 'utf8');
     const strings = kind === 'gd' ? stringsFromGd(text) : stringsFromJson(text);
-    for (const { text: s, line } of strings) {
-      const anyGate = !isObviousCode(s);
-      const proseGate = isProse(s);
+    for (const { text: raw, line, path: field = '' } of strings) {
+      const anyGate = !isObviousCode(raw);
+      const proseGate = isProse(raw);
+      const s = visibleText(raw);
       for (const [id, rule] of Object.entries(RULES)) {
         const gate = rule.tier === 'any' ? anyGate : proseGate;
-        if (!gate) continue;
-        if (rule.stringTest && !rule.stringTest(s)) continue;
+        if (!gate || rule.skipPath?.test(field)) continue;
+        if (rule.stringTest && !rule.stringTest(raw)) continue;  // raw: a lone dash inside tags is drawn on screen
         rule.re.lastIndex = 0;
         let m;
         while ((m = rule.re.exec(s)) !== null) {
@@ -352,7 +396,7 @@ function run(root) {
   return { ok: problems.length === 0, problems, counts };
 }
 
-module.exports = { RULES, scanOne, run, stringsFromGd, stringsFromJson, decodeGdEscapes, countMatches, loadBaseline, isProse, isObviousCode };
+module.exports = { RULES, scanOne, run, stringsFromGd, stringsFromJson, decodeGdEscapes, countMatches, loadBaseline, isProse, isObviousCode, visibleText };
 
 if (require.main === module) {
   const args = process.argv.slice(2);
