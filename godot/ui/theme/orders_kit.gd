@@ -230,7 +230,10 @@ static func text_issue(value: String, screen: String, role: String, font: Font, 
 # reading and keyboard order directly after it and does not change the save.
 # Issue 1454 run 1b (Neon look on PR 3824): the link carries a marker that points right while closed and down while open
 # (ember when open), and the opened block sits indented behind a hairline rail, so a reader sees what folds, what is open
-# and where it ends. The box stays the link's next sibling, so callers and checks find it as before.
+# and where it ends. The box stays the link's next sibling, so callers and checks find it as before. On a screen in
+# SMOOTH_FOLDS that sibling is the clip that glides it open and shut, so a caller finds the link by the box's opener meta.
+const SMOOTH_FOLDS := ["Shipyard list", "Career"]   # the text roles whose blocks glide (issue 4721)
+
 static func disclosure(parent: Control, title: String, screen: String, k: float) -> VBoxContainer:
 	var b := link(title, k)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -250,11 +253,13 @@ static func disclosure(parent: Control, title: String, screen: String, k: float)
 	box.rail = maxi(1, px(1, k))
 	box.add_theme_constant_override("separation", px(4, k))
 	box.hide()
-	parent.add_child(box)
+	box.set_meta("opener", b)
+	if screen in SMOOTH_FOLDS: T3.fold(parent, box)
+	else: parent.add_child(box)
 	b.draw.connect(func(): _draw_disclosure_marker(b, box.visible, k))
 	box.visibility_changed.connect(b.queue_redraw)
 	# The text stays stable when the button gets toggled by a mouse or by a key.
-	b.pressed.connect(func(): box.visible = not box.visible)
+	b.pressed.connect(func(): T3.set_fold(box, not box.visible))
 	return box
 
 

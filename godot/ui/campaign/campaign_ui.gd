@@ -81,6 +81,7 @@ var _modal_kind := ""
 var _shown_modal
 var _page_scroll: ScrollContainer
 var _page_key: Array = []
+var _figures := {}   # what this page's counting figures last said (issue 4721)
 var _page_focus_key := ""
 var _page_focus_point := Vector2.INF
 var _dirty := false
@@ -362,6 +363,7 @@ func abtn(text: String, act: String, arg = "", primary: bool = false, small: boo
 		if act == "fitRewardRefit" and (not b.is_inside_tree() or not is_same(_shown_modal, C.modal_d)): return
 		_campaign_action(act, aa))
 	Kit.wire_sound(b, cue_role(act, "primary" if primary and not act in ["pickFaction", "pickAdmiral", "progTab"] else "quiet"))
+	T3.wire_refuse(b)
 	return b
 
 # The screen's finishing action (Continue, Confirm, Plot a Course, Done, Leave Shipyard): the filled ember button.
@@ -382,6 +384,7 @@ func fin(text: String, act: String, arg = "", list = null) -> Button:
 	press_tag(b, act, aa)
 	b.pressed.connect(func(): _campaign_action(act, aa))
 	Kit.wire_sound(b, cue_role(act, "primary"))
+	T3.wire_refuse(b)
 	return b
 const SAFE_FIRST := ["abandon", "brokenRun", "sell", "lineagePick", "lineageRespec", "retreat"]   # these open on their safe answer
 # A footer row: the other buttons on the left of the finishing action, the finishing action last, at the right edge.
@@ -520,6 +523,7 @@ func render() -> void:
 	_focus_hidden = focus == null or not focus.has_focus(true)   # a mouse pick keeps its ring hidden through the redraw
 	var page_scroll := 0
 	if page_key != _page_key:
+		_figures = {}   # a new store: the old page's last count still writes to its own until that page is freed
 		_page_focus_key = ""
 		_page_focus_point = Vector2.INF
 	else:
@@ -910,6 +914,7 @@ func kbtn(text: String, act: String, arg = "", role: String = "quiet", size: flo
 	press_tag(b, act, aa)
 	b.pressed.connect(func(): _campaign_action(act, aa))
 	Kit.wire_sound(b, cue_role(act, "primary" if role == "cta" else role))
+	T3.wire_refuse(b)
 	return b
 func _music():
 	var m = get_node_or_null("/root/Main")
@@ -3257,7 +3262,11 @@ func _legacy() -> Control:
 	for r in [["Runs launched", C.numstr(st["runs"]), BONE], ["Deepest sector", C.numstr(C.z0(st.get("best"))), BONE], ["Runs won", C.numstr(st["wins"]), BONE], ["Renown", C.numstr(C.z0(M.get("renown"))), GS.MAP_EMBER]]:
 		var cell := MarginContainer.new()
 		var readout := vbox(0)
-		readout.add_child(_plain(r[1], "Progression", "value", r[2], font_num_b))
+		var figure := _plain(r[1], "Progression", "value", r[2], font_num_b)
+		readout.add_child(figure)
+		if r[0] == "Renown":   # a fixed five-digit column, so the head never moves while it counts
+			figure.custom_minimum_size.x = ceilf(font_num_b.get_string_size("88888", HORIZONTAL_ALIGNMENT_LEFT, -1, figure.get_theme_font_size("font_size")).x)
+			T3.roll(figure, _figures, "renown", float(C.z0(M.get("renown"))), C.numstr)
 		var name_line := _plain(r[0], "Progression", "label", BONE2)
 		name_line.autowrap_mode = TextServer.AUTOWRAP_OFF
 		readout.add_child(name_line)
@@ -3769,7 +3778,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 			else:
 				var buy = Button.new(); buy.text = "Unlock for " + C.numstr(adm["cost"]) + " Renown"
 				buy.disabled = float(C.META.get("renown", 0)) < float(adm["cost"])
-				buy.pressed.connect(func(): _campaign_action("buyAdmiral", id)); v.add_child(buy)
+				buy.pressed.connect(func(): _campaign_action("buyAdmiral", id)); v.add_child(buy); T3.wire_refuse(buy)
 	if section == "lineage":
 		var r2 = _end_row(v, "Lineage")
 		r2.add_child(lbl(str(C.ADMIRALS[flown["id"]]["n"]) + ": +" + C.numstr(snapped(float(cy["mxGain"]), 0.01)) + " XP. Level " + str(flown["level"]) + ".", 18, GS.TEXT))
@@ -3871,6 +3880,7 @@ func _lineage_node(n, waits := "") -> Control:
 	var b = ChoiceScript.new(); b.name = "LineageSkill"; b.custom_minimum_size.x = px(300)
 	var plain := Dialog.pick_boxes(false, k, 16.0, 12.0)
 	b.setup(plain["normal"], plain["hover"], plain["pressed"], not open)
+	b.taken = state == "chosen"
 	b.ring = GS.focus_ring(k)
 	b.set_meta("lineage_state", state)
 	var col := vbox(6); col.mouse_filter = Control.MOUSE_FILTER_IGNORE; b.add_child(col)
@@ -4781,6 +4791,9 @@ func _unhandled_input(e: InputEvent) -> void:
 				var finish := _dialog_finish(modal_box)
 				if finish != null: finish.pressed.emit()
 			get_viewport().set_input_as_handled()
+	else:   # issue 4721: nothing on the page wanted this key, so a blocked order that holds the focus answers Enter or Space
+		var held := get_viewport().gui_get_focus_owner()
+		if held is BaseButton and held.disabled and held.has_meta("t3_refuse_wired"): T3.refused(held, e)
 
 # The open dialog's own commit button, wherever its footer put it.
 func _dialog_finish(n: Node) -> Button:

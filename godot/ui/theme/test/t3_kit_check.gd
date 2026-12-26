@@ -24,6 +24,13 @@ extends SceneTree
 #      stacked overlays and is handed back exactly; the camera node is never written to; Reduce Motion is instant; no
 #      camera, an orthographic one, physical attributes and the Compatibility renderer get the dim alone; only live views
 #      behind the overlay are touched.
+#  12. A rolling figure (issue 4721): counts to exactly its value and never back, a rebuilt label carries on from the number
+#      on the screen, settle ends it now, and a label settled, moved or freed on the way leaves nothing behind.
+#  13. The tab bar: slides along one row, turns half way, survives rebuilt tabs, snaps on a resize and across rows.
+#  14. A fold: only ever taller on the way open and shorter on the way shut, never past its full height, and the row under
+#      it is clicked where it is drawn on every frame. The block's own flag flips in the click's frame.
+#  15. A refusal: a click shakes and marks a blocked button, twenty quick ones leave it exactly home, and one with no room
+#      or under Reduce Motion is only marked. Sections 12 to 15 log no engine error.
 # Run: godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -33,6 +40,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 
 var fails := 0
+var finished := 0   # sections 12 to 15 that ran to their end
 var stage: Control
 
 
@@ -88,6 +96,18 @@ func _run() -> void:
 	_check_concentric()
 	await _check_stage()
 	_check_stage_views()
+	var errors := AllErrors.new()
+	OS.add_logger(errors)
+	Engine.time_scale = 0.25   # a quarter of the speed, so one slow frame on a busy PC cannot skip a whole motion
+	await process_frame   # this frame still runs at full speed
+	await _check_roll()
+	await _check_tab_slide()
+	await _check_fold()
+	await _check_refuse()
+	Engine.time_scale = 1.0
+	OS.remove_logger(errors)
+	check(errors.read().is_empty(), "12 to 15: the engine logged no error (%s)" % [errors.read().slice(0, 3)])
+	check(finished == 4, "sections 12 to 15 all ran to their end (%d of 4)" % finished)
 	print("t3_kit_check: %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
 
@@ -430,8 +450,36 @@ func _check_setting() -> void:
 	check(b.set_value(0.2) == null, "setting on: no scar")
 	var r: Control = Kit.calibration_ring(1.0); stage.add_child(r)
 	check(Kit.calibrate(r) == null and r.lit_ticks() == r.TICKS, "setting on: calibrate is instant")
+	var say := func(v) -> String: return str(int(v))
+	Kit.roll(l, {"n": 3.0}, "n", 8.0, say)
+	check(l.text == "8" and not l.has_meta("t3_roll"), "setting on: a figure is there at once")
+	var box := Control.new(); box.custom_minimum_size.y = 50.0; box.hide()
+	var clip := Kit.fold(stage, box)
+	Kit.set_fold(box, true)
+	check(clip.share == 1.0, "setting on: a fold is open at once")
+	var strip := HBoxContainer.new(); stage.add_child(strip)
+	var tabs := _tabs(strip)
+	var bar := Kit.tab_slide(strip)
+	bar.to(tabs[0])
+	await process_frame
+	await process_frame
+	bar.to(tabs[2])
+	await process_frame
+	await process_frame
+	check(bar.bar == _under(tabs[2]), "setting on: the tab bar is there at once")
+	var no := _blocked(1.0, Vector2(600, 600))
+	Kit.refuse(no)
+	check(_marked(no) and not no.offset_transform_enabled, "setting on: a refusal is only marked")
 	main.settings["reduce_motion"] = false
 	check(not Kit.reduce_motion_for(p), "setting off: motion plays")
+	# switched on half way: what runs may finish, and what starts next is instant
+	Kit.roll(l, {"n": 8.0}, "n", 90.0, say)
+	Kit.set_fold(box, false)
+	main.settings["reduce_motion"] = true
+	check(await _until(func(): return l.text == "90" and not clip.visible), "setting on half way: the figure and the fold still end where they should")
+	Kit.set_fold(box, true)
+	check(clip.share == 1.0, "setting on half way: and the next fold is instant")
+	for n in [clip, strip, no]: n.queue_free()
 	main.queue_free(); p.queue_free(); l.queue_free(); b.queue_free(); r.queue_free()
 	await process_frame
 
@@ -1881,3 +1929,475 @@ func _check_stage_views() -> void:
 	dialog.free()
 	check([map, late, b.camera].all(func(c: Camera3D) -> bool: return b.lens(c) == null and b.last(c) == null), "11: closing the dialog gives every picture back")
 	b.box.free()
+
+
+# ---------------------------------------------------------------- issue 4721: figures, tabs, folds and refusals
+class AllErrors extends Logger:   # Logger calls come from any thread, so the count has a lock
+	var _lock := Mutex.new()
+	var _said := PackedStringArray()
+
+	func _log_error(_function: String, file: String, line: int, code: String, rationale: String, _editor: bool, error_type: int, _traces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_WARNING: return
+		_lock.lock()
+		_said.append("%s at %s:%d" % [rationale if rationale != "" else code, file, line])
+		_lock.unlock()
+
+	func read() -> PackedStringArray:
+		_lock.lock()
+		var copy := _said.duplicate()
+		_lock.unlock()
+		return copy
+
+
+# Waits for a state, never for a guessed time. each runs once a frame on the way.
+func _until(done: Callable, each := Callable(), limit_ms := 3000) -> bool:
+	var began := Time.get_ticks_msec()
+	while not done.call():
+		if Time.get_ticks_msec() - began > limit_ms: return false
+		await process_frame
+		if each.is_valid(): each.call()
+	return true
+
+
+func _click_at(at: Vector2, down_only := false, now := true) -> void:   # now false: it is heard with the next frame's events, as a real one is
+	for down in ([true] if down_only else [true, false]):
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = down
+		e.position = at
+		e.global_position = at
+		Input.parse_input_event(e)
+	if now: Input.flush_buffered_events()
+
+
+# ---------------------------------------------------------------- 12: a changed figure counts to its new value
+func _check_roll() -> void:
+	Kit.force_reduce_motion = false
+	var say := func(v) -> String: return "%d cr" % int(v)
+	var seen := {}
+	var l := Label.new()
+	stage.add_child(l)
+	Kit.roll(l, seen, "credits", 900.0, say, &"money")
+	check(l.text == "900 cr" and not l.has_meta("t3_roll") and l.self_modulate == Color.WHITE, "12: a first showing prints at once")
+	Kit.roll(l, seen, "credits", 650.0, say, &"money")
+	check(l.text == "900 cr" and l.offset_transform_visual_only and l.offset_transform_scale.x > 1.0 and l.offset_transform_scale.x < 1.1 and l.self_modulate == Kit.colour(&"money"),
+		"12: a changed figure starts from the old value with one light pulse in its own colour (%.2f)" % l.offset_transform_scale.x)
+	var read := {}
+	var walk := {"before": 900, "back": false}
+	var ended := await _until(func(): return not l.has_meta("t3_roll"), func():
+		walk.back = walk.back or l.text.to_int() > walk.before
+		walk.before = l.text.to_int()
+		read[l.text] = true)
+	check(ended and l.text == "650 cr" and seen["credits"] == 650.0 and not walk.back and read.size() >= 4, "12: it counts down to exactly 650 and never back (%d values)" % read.size())
+	check(l.self_modulate == Color.WHITE and l.offset_transform_scale == Vector2.ONE and not l.offset_transform_enabled and not l.has_meta("t3_roll_end"), "12: nothing is left on the label")
+	# an order lands half way and the whole yard is rebuilt around a new label
+	Kit.roll(l, seen, "credits", 1050.0, say)
+	await _until(func(): return l.text != "650 cr")
+	var shown := l.text
+	l.free()
+	var next := Label.new()
+	next.text = "1050 cr"
+	Kit.roll(next, seen, "credits", 1050.0, say)
+	stage.add_child(next)
+	check(shown != "650 cr" and shown != "1050 cr" and next.text == shown and next.has_meta("t3_roll"), "12: a rebuilt label carries on from %s (got %s)" % [shown, next.text])
+	# out of the tree and back, as _sync_head_layout moves the yard's head
+	stage.remove_child(next)
+	var parked := next.text
+	await process_frame
+	await process_frame
+	var held := next.text == parked
+	stage.add_child(next)
+	check(held and await _until(func(): return next.text == "1050 cr"), "12: a figure moved in the tree waits outside it (%s) and ends inside it" % parked)
+	Kit.roll(next, seen, "credits", 200.0, say)
+	Kit.settle(next)
+	check(next.text == "200 cr" and seen["credits"] == 200.0 and not next.has_meta("t3_roll"), "12: settle prints the true value now")
+	Kit.settle(next)
+	check(next.text == "200 cr", "12: settling a still figure changes nothing")
+	Kit.roll(next, seen, "credits", 12.5, func(v) -> String: return str(v), &"", true)
+	check(next.text == "12.5" and not next.has_meta("t3_roll") and not next.offset_transform_enabled and next.self_modulate == Color.WHITE, "12: under Reduce Motion the figure is there at once, fraction and all")
+	# a hull is written rounded up, and a repair can start and end between two whole numbers
+	var hull := func(v) -> String: return str(ceili(v))
+	for row: Array in [[100.2, 101.0, 101, 101], [100.3, 117.8, 101, 118], [117.8, 100.3, 118, 101]]:
+		seen["hull"] = row[0]
+		Kit.roll(next, seen, "hull", row[1], hull)
+		var opened := next.text
+		var ends := [next.text.to_int()]
+		await _until(func(): return not next.has_meta("t3_roll"), func(): ends.append(next.text.to_int()))
+		ends.sort()
+		check(opened == str(row[2]) and ends[0] == 101 and ends[-1] == maxi(row[2], row[3]) and next.text == str(row[3]) and seen["hull"] == row[1], "12: a hull from %s to %s starts at %s and never leaves its two ends (%d to %d)" % [row[0], row[1], opened, ends[0], ends[-1]])
+	# the order that changes a figure rebuilds its screen first: those long frames are no part of the count
+	Engine.time_scale = 1.0
+	var order := Button.new()
+	order.size = Vector2(120, 40)
+	stage.add_child(order)
+	order.pressed.connect(func():
+		Kit.roll(next, seen, "credits", 900.0, say)
+		OS.delay_msec(200)
+		(func(): OS.delay_msec(200)).call_deferred())
+	var first := 1.0
+	for attempt in 3:   # a busy PC can add a long frame of its own, so one clean run is the proof
+		Kit.settle(next)
+		seen["credits"] = 200.0
+		next.text = "200 cr"
+		_click_at(order.get_global_rect().get_center(), false, false)
+		await _until(func(): return next.text != "200 cr")
+		first = minf(first, (next.text.to_int() - 200) / 700.0)
+		if first < 0.4: break
+	check(first > 0.0 and first < 0.4, "12: a count behind a long rebuild starts from its start (first step %.2f of the way)" % first)
+	order.free()
+	Engine.time_scale = 0.25
+	await process_frame
+	# settled while it waits for the tree, then shown: it must not start
+	var waits := Label.new()
+	Kit.roll(waits, {"n": 5.0}, "n", 9.0, func(v) -> String: return str(int(v)))
+	Kit.settle(waits)
+	stage.add_child(waits)
+	check(waits.text == "9" and not waits.has_meta("t3_roll"), "12: a figure settled before it is shown stays settled")
+	Kit.roll(next, seen, "credits", 400.0, say)
+	next.free()   # freed mid-count
+	waits.free()
+	await process_frame
+	Kit.force_reduce_motion = null
+	finished += 1
+
+
+# ---------------------------------------------------------------- 13: the ember bar under the open tab
+func _tabs(strip: Container) -> Array:
+	var made: Array = []
+	for i in 3:
+		var b := Button.new()
+		b.text = "Tab %d" % i
+		b.custom_minimum_size = Vector2(120, 40)
+		strip.add_child(b)
+		made.append(b)
+	return made
+
+
+func _under(tab: Control) -> Rect2:   # at 100%: 10 px in from each side of the tab, 3 px tall, on its lower edge
+	return Rect2(tab.position.x + 10.0, tab.position.y + tab.size.y - 3.0, tab.size.x - 20.0, 3.0)
+
+
+func _check_tab_slide() -> void:
+	Kit.force_reduce_motion = false
+	for kind in ["row", "flow"]:
+		var strip: Container = HBoxContainer.new() if kind == "row" else HFlowContainer.new()
+		strip.position = Vector2(40, 40)
+		strip.size = Vector2(600, 40)
+		stage.add_child(strip)
+		var tabs := _tabs(strip)
+		var bar := Kit.tab_slide(strip, 1.0)
+		bar.to(tabs[0])
+		await process_frame
+		await process_frame
+		check(bar.bar == _under(tabs[0]) and strip.get_children().size() == 3, "13 %s: the first showing is under the open tab at once and is no tab itself (%s)" % [kind, bar.bar])
+		var places: Array = tabs.map(func(t): return t.get_global_rect())
+		var steps := {}
+		var seen := {"right": 0.0, "level": true, "still": true, "back": false}
+		var watch := func():
+			steps[bar.bar] = true
+			seen.back = seen.back or bar.bar.position.x < seen.right
+			seen.right = bar.bar.position.x
+			seen.level = seen.level and bar.bar.position.y == _under(tabs[0]).position.y
+			seen.still = seen.still and tabs.map(func(t): return t.get_global_rect()) == places
+		bar.to(tabs[2])
+		var there := await _until(func(): return bar.bar == _under(tabs[2]), watch)
+		check(there and steps.size() > 3 and seen.level and not seen.back, "13 %s: a pick slides the bar along the strip (%d places)" % [kind, steps.size()])
+		check(seen.still, "13 %s: only the bar moves" % kind)
+		# another pick while it slides: it leaves from where it is
+		bar.to(tabs[0])
+		await _until(func(): return bar.bar.position.x < _under(tabs[2]).position.x - 20.0)
+		var left_from := bar.bar.position.x
+		bar.to(tabs[1])
+		var first := [INF]
+		there = await _until(func(): return bar.bar == _under(tabs[1]), func(): first[0] = bar.bar.position.x if first[0] == INF else first[0])
+		check(there and absf(first[0] - left_from) < 60.0, "13 %s: a pick half way turns from %.0f (next %.0f) and ends exactly under its tab" % [kind, left_from, first[0]])
+		# Career frees and rebuilds its tabs on every pick
+		for t in strip.get_children():
+			strip.remove_child(t)
+			t.queue_free()
+		tabs = _tabs(strip)
+		bar.to(tabs[2])
+		steps.clear()
+		there = await _until(func(): return bar.bar == _under(tabs[2]), func(): steps[bar.bar] = true)
+		var in_line := steps.keys().all(func(r: Rect2): return r.position.x >= _under(tabs[1]).position.x and r.position.x <= _under(tabs[2]).position.x and r.size.y == 3.0 and r.position.y == 37.0)
+		check(there and is_instance_valid(bar) and steps.size() > 3 and in_line, "13 %s: rebuilt tabs keep the bar and it slides between them (%d places)" % [kind, steps.size()])
+		# moved in the tree half way, as the yard's head is when the window changes
+		bar.to(tabs[0])
+		await _until(func(): return bar.bar.position.x < _under(tabs[2]).position.x - 5.0)
+		stage.remove_child(strip)
+		await process_frame
+		stage.add_child(strip)
+		check(await _until(func(): return bar.bar == _under(tabs[0])), "13 %s: a strip moved in the tree half way still ends under its tab" % kind)
+		bar.to(tabs[2])
+		await _until(func(): return bar.bar == _under(tabs[2]))
+		# a tab that moves or grows by itself snaps, and so does another row
+		bar.to(tabs[0])
+		await _until(func(): return bar.bar.position.x < _under(tabs[2]).position.x - 5.0)
+		strip.size.x = 560.0 if kind == "row" else 130.0
+		tabs[0].custom_minimum_size.x = 124.0
+		await process_frame
+		await process_frame
+		check(bar.bar == _under(tabs[0]) and not bar._slide.is_valid(), "13 %s: a tab resized during a slide has the bar under it at once" % kind)
+		if kind == "flow":
+			steps.clear()
+			bar.to(tabs[2])
+			await _until(func(): return bar.bar.position.y > 40.0, func(): steps[bar.bar] = true, 500)
+			check(tabs[2].position.y > 40.0 and bar.bar == _under(tabs[2]) and steps.keys().all(func(r): return r == _under(tabs[0]) or r == _under(tabs[2])), "13 flow: on another row it snaps and never crosses on a diagonal (%s)" % [steps.keys()])
+		Kit.force_reduce_motion = true
+		bar.to(tabs[1])
+		await process_frame
+		await process_frame
+		check(bar.bar == _under(tabs[1]), "13 %s: Reduce Motion puts it there at once" % kind)
+		Kit.force_reduce_motion = false
+		bar.to(tabs[0])
+		await process_frame
+		strip.free()   # freed mid-slide
+	await process_frame
+	Kit.force_reduce_motion = null
+	finished += 1
+
+
+# ---------------------------------------------------------------- 14: a block that opens and shuts by its height
+func _check_fold() -> void:
+	Kit.force_reduce_motion = false
+	var page := VBoxContainer.new()
+	page.position = Vector2(100, 100)
+	page.size = Vector2(400, 0)
+	page.add_theme_constant_override("separation", 6)
+	stage.add_child(page)
+	var link := Button.new()
+	link.text = "Details"
+	page.add_child(link)
+	var box := VBoxContainer.new()
+	var words := Label.new()
+	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	words.text = "A block of words that wraps over a few lines. ".repeat(7).left(300)
+	box.add_child(words)
+	var within := Button.new()
+	within.text = "Inside"
+	box.add_child(within)
+	box.hide()
+	var clip := Kit.fold(page, box)
+	var landed: Array = []
+	clip.settled.connect(func(open): landed.append(open))
+	var row := Button.new()
+	row.text = "The row under it"
+	page.add_child(row)
+	var clicks := [0, 0]
+	row.pressed.connect(func(): clicks[0] += 1)
+	await process_frame
+	await process_frame
+	check(not clip.visible and box.get_parent() == clip and row.position.y == link.position.y + link.size.y + 6.0, "14: a shut block takes no room and no gap")
+	var shut_y := row.position.y
+	var log := {"heights": [], "joined": true, "sent": 0, "cut": true}
+	var watch := func():
+		log.heights.append(clip.size.y if clip.visible else 0.0)
+		log.cut = log.cut and (clip.clip_contents or not clip.visible or clip.share == 1.0)
+		log.joined = log.joined and row.position.y == (clip.position.y + clip.size.y + 6.0 if clip.visible else shut_y)
+		_click_at(row.get_global_rect().get_center())
+		log.sent += 1
+	Kit.set_fold(box, true)
+	check(box.visible and clip.visible and clip.share == 0.0, "14: the block is open in the click's own frame, with no room yet")
+	await _until(func(): return landed == [true], watch)
+	for i in 3:
+		await process_frame
+		watch.call()
+	var full := box.get_combined_minimum_size().y
+	var rises: bool = range(1, log.heights.size()).all(func(i): return log.heights[i] >= log.heights[i - 1])
+	check(landed == [true] and rises and log.heights.max() == full and full < 400.0 and log.heights.filter(func(h): return h > 0.0 and h < full).size() >= 3, "14: it opens in steps, only ever taller, to its full height and no further (%s, full %.0f)" % [log.heights.max(), full])
+	check(log.joined and clicks[0] == log.sent, "14: the row below stands under it on every frame, and each click lands on the row where it is drawn (%d of %d)" % [clicks[0], log.sent])
+	check(not clip.clip_contents and within.is_visible_in_tree(), "14: an open block's focus rings may stand out past its edge")
+	# shut: nothing in the block answers once it is shut, and the room glides
+	landed.clear()
+	log.heights.clear()
+	within.grab_focus()
+	Kit.set_fold(box, false)
+	check(not box.visible and not within.has_focus() and clip.visible and clip.size.y == full, "14: a shut block takes no focus from its first frame while its room is still there")
+	await _until(func(): return landed == [false], watch)
+	for i in 2:
+		await process_frame
+		watch.call()
+	var falls: bool = range(1, log.heights.size()).all(func(i): return log.heights[i] <= log.heights[i - 1])
+	check(landed == [false] and falls and not clip.visible and row.position.y == shut_y and log.joined and clicks[0] == log.sent, "14: it shuts only ever shorter and leaves no gap (%d of %d clicks)" % [clicks[0], log.sent])
+	check(log.heights.filter(func(h): return h > 0.0 and h < full).size() >= 3, "14: and it shuts in steps")
+	check(log.cut, "14: whatever has no room yet is cut off, never drawn over the row below")
+	# two quick presses
+	landed.clear()
+	Kit.set_fold(box, true)
+	await _until(func(): return clip.share > 0.2)
+	var turned: float = clip.share
+	Kit.set_fold(box, false)
+	check(not box.visible and clip.share == turned, "14: a second press turns it from where it is (%.2f)" % turned)
+	await _until(func(): return landed == [false])
+	check(landed == [false] and clip.share == 0.0 and not clip.visible, "14: and it ends shut")
+	Kit.set_fold(box, true)
+	Kit.set_fold(box, false)
+	await _until(func(): return not clip.visible)
+	check(not box.visible and not clip.visible and clip.share == 0.0, "14: open and shut in one frame is shut")
+	# a screen that writes the block's own flag, half way and at rest
+	landed.clear()
+	Kit.set_fold(box, true)
+	await _until(func(): return clip.share > 0.2)
+	box.visible = false
+	check(not clip.visible and clip.share == 0.0 and landed == [false], "14: a plain write shuts the clip in the same frame")
+	box.visible = true
+	check(clip.visible and clip.share == 1.0 and landed == [false, true], "14: and opens it")
+	page.hide()
+	page.show()
+	stage.remove_child(page)
+	stage.add_child(page)
+	await process_frame
+	check(landed == [false, true] and clip.share == 1.0 and box.visible, "14: hiding or moving the whole page at rest changes nothing")
+	Kit.set_fold(box, false)
+	page.hide()
+	check(await _until(func(): return not clip.visible), "14: a page put away half way still shuts its block")
+	page.show()
+	check(not clip.visible and clip.share == 0.0 and not box.visible, "14: and comes back with it shut")
+	for how in ["moved in the tree", "put away"]:
+		landed.clear()
+		Kit.set_fold(box, true)
+		await _until(func(): return clip.share > 0.2)
+		if how == "put away": page.hide()
+		else: stage.remove_child(page)
+		await process_frame
+		if how == "put away": page.show()
+		else: stage.add_child(page)
+		check(await _until(func(): return landed == [true]) and clip.share == 1.0 and box.visible and not clip.clip_contents, "14: a page %s half way still opens its block" % how)
+		Kit.set_fold(box, false)
+		await _until(func(): return not clip.visible)
+	landed.clear()
+	Kit.force_reduce_motion = true
+	Kit.set_fold(box, true)
+	check(landed == [true] and clip.share == 1.0 and not (clip._glide != null and clip._glide.is_valid()), "14: under Reduce Motion it is open at once")
+	Kit.set_fold(box, false)
+	check(landed == [true, false] and not clip.visible, "14: and shut at once")
+	Kit.force_reduce_motion = false
+	var plain := Control.new()
+	stage.add_child(plain)
+	Kit.set_fold(plain, false)
+	check(not plain.visible, "14: a block with no clip still opens and shuts")
+	Kit.set_fold(box, true)
+	page.free()   # freed mid-glide
+	plain.free()
+	await process_frame
+	Kit.force_reduce_motion = null
+	finished += 1
+
+
+# ---------------------------------------------------------------- 15: a blocked press
+func _blocked(k: float, at: Vector2, parent: Control = null) -> Button:
+	var b := Button.new()
+	b.text = "Buy"
+	Kit.button(b, k)
+	b.disabled = true
+	b.position = at
+	b.size = Vector2(180, 44) * k
+	(parent if parent != null else stage).add_child(b)
+	Kit.wire_refuse(b)
+	return b
+
+
+func _marked(b: Control) -> bool:
+	var mark := b.get_node_or_null("T3Refused") as Node2D
+	return mark != null and mark.visible
+
+
+func _check_refuse() -> void:
+	Kit.force_reduce_motion = false
+	for k: float in [1.0, 1.15, 1.3]:
+		var b := _blocked(k, Vector2(400, 300))
+		Kit.wire_refuse(b)   # wired twice, answered once
+		await process_frame
+		var home := b.get_global_rect()
+		var most := [0.0, 0.0]
+		var held := [true]
+		var watch := func():
+			most[0] = maxf(most[0], absf(b.offset_transform_position.x))
+			most[1] = maxf(most[1], absf(b.offset_transform_position.y))
+			held[0] = held[0] and b.get_global_rect() == home and b.offset_transform_visual_only
+		check(not b.has_meta("t3_ot_tween") and not _marked(b), "15: a blocked button is still until it is pressed (%.2f)" % k)
+		for i in 20:
+			_click_at(home.get_center())
+			var began := Time.get_ticks_msec()
+			while Time.get_ticks_msec() - began < 10:
+				await process_frame
+				watch.call()
+		check(b.has_meta("t3_ot_tween") and _marked(b), "15: twenty quick presses shake it and mark it (%.2f)" % k)
+		await _until(func(): return not b.has_meta("t3_ot_tween"), watch)
+		var limit: float = {1.0: 3.0, 1.15: 3.0, 1.3: 4.0}[k]
+		check(b.offset_transform_position == Vector2.ZERO and not b.offset_transform_enabled and held[0], "15: then it is exactly home, and its place and hit area never moved (%.2f)" % k)
+		check(most[0] > 1.0 and most[0] <= limit and most[1] == 0.0, "15: the shake is level and at most %d px (%.2f at %.2f)" % [limit, most[0], k])
+		check(await _until(func(): return not _marked(b)) and not b.has_meta("t3_refuse"), "15: the mark goes out (%.2f)" % k)
+		b.free()
+	# one owner of the offset: a shake during a hover poise and during a press rebound
+	var b := _blocked(1.0, Vector2(400, 300))
+	await process_frame
+	for how in ["hover", "press"]:
+		b.disabled = false
+		if how == "hover": Kit._settle_offset_hover(b, true)
+		else: Kit.press_detent(b)
+		await process_frame
+		var old: Tween = b.get_meta("t3_ot_tween", null)
+		b.disabled = true
+		Kit.refuse(b)
+		check(not old.is_valid() and b.get_meta("t3_ot_tween", null).is_valid(), "15: a shake takes over from a %s" % how)
+		await _until(func(): return not b.has_meta("t3_ot_tween"))
+		check(b.offset_transform_position == Vector2.ZERO and b.offset_transform_scale == Vector2.ONE and not b.offset_transform_enabled and not b.get_meta("t3_ot_holding", false), "15: and leaves nothing of the %s" % how)
+	Kit.enter_offset(b)
+	Kit.refuse(b)
+	check(_marked(b) and not b.has_meta("t3_ot_tween"), "15: a button still dropping into place is marked and not shaken")
+	await _until(func(): return not b.has_meta("t3_motion"))
+	# who may refuse: a click, or Enter and Space that a screen passes on, once for a held key
+	await _until(func(): return not _marked(b))
+	b.grab_focus()
+	var heard := [0]
+	b.gui_input.connect(func(e): if e is InputEventKey: heard[0] += 1)
+	for echo in [false, true, true]:
+		var key := InputEventKey.new()
+		key.keycode = KEY_ENTER
+		key.pressed = true
+		key.echo = echo
+		Input.parse_input_event(key)
+		Input.flush_buffered_events()
+	check(heard[0] == 3 and not _marked(b), "15: Enter belongs to the screen first")
+	for row: Array in [[KEY_ENTER, false, true], [KEY_ENTER, true, false], [KEY_SPACE, false, true], [KEY_KP_ENTER, false, true], [KEY_A, false, false]]:
+		if b.has_node("T3Refused"): (b.get_node("T3Refused") as Node2D).hide()
+		var key := InputEventKey.new()
+		key.keycode = row[0]
+		key.pressed = true
+		key.echo = row[1]
+		Kit.refused(b, key)
+		check(_marked(b) == row[2], "15: a passed on %s%s %s" % [OS.get_keycode_string(row[0]), " echo" if row[1] else "", "refuses" if row[2] else "does nothing"])
+	Kit.reset_offset_transform(b)
+	(b.get_node("T3Refused") as Node2D).hide()
+	b.disabled = false
+	_click_at(b.get_global_rect().get_center())
+	check(not _marked(b), "15: a live button never refuses")
+	b.free()
+	# flush with its scroll's edge, and Reduce Motion: the still mark alone
+	var sc := ScrollContainer.new()
+	sc.position = Vector2(400, 300)
+	sc.size = Vector2(180, 100)
+	stage.add_child(sc)
+	var flush := _blocked(1.0, Vector2.ZERO, sc)
+	var free_one := _blocked(1.0, Vector2(700, 300))
+	await process_frame
+	Kit.force_reduce_motion = false
+	Kit.refuse(flush)
+	check(_marked(flush) and not flush.offset_transform_enabled and not flush.has_meta("t3_ot_tween"), "15: a button flush with its scroll's edge is marked and stays put")
+	Kit.force_reduce_motion = true
+	Kit.refuse(free_one)
+	check(_marked(free_one) and not free_one.offset_transform_enabled and not free_one.has_meta("t3_ot_tween"), "15: under Reduce Motion there is the mark and no shake")
+	check(await _until(func(): return not _marked(flush) and not _marked(free_one)) and not free_one.has_meta("t3_refuse"), "15: and the mark goes out")
+	Kit.force_reduce_motion = false
+	Kit.refuse(free_one)
+	free_one.hide()
+	Kit.refuse(free_one)
+	check(not free_one.offset_transform_enabled, "15: a hidden button is home and refuses nothing")
+	free_one.show()
+	Kit.refuse(free_one)
+	free_one.free()   # freed mid-shake
+	sc.free()
+	await process_frame
+	Kit.force_reduce_motion = null
+	finished += 1

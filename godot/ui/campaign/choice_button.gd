@@ -9,6 +9,7 @@ signal pressed
 signal chosen
 
 var disabled := false
+var taken := false   # disabled because the player has it, not blocked: a click on it is no refusal (issue 4721)
 var sb_normal: StyleBox
 var sb_hover: StyleBox
 var sb_selected: StyleBox
@@ -54,7 +55,9 @@ func _draw() -> void:
 	if ring != null and not disabled and has_focus(): draw_style_box(ring, Rect2(Vector2.ZERO, size))
 
 func _gui_input(e: InputEvent) -> void:
-	if disabled: return
+	if disabled:
+		if not taken: preload("res://ui/theme/t3_kit.gd").refused(self, e)
+		return
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		accept_event()
 		var inside := Rect2(Vector2.ZERO, size).has_point(e.position)
@@ -78,6 +81,7 @@ func _gui_input(e: InputEvent) -> void:
 		else: _fire()
 
 func _fire() -> void:
+	taken = true
 	disabled = true
 	mouse_default_cursor_shape = Control.CURSOR_ARROW
 	_style()

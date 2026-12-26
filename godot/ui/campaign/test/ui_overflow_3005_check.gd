@@ -730,6 +730,7 @@ func _run() -> void:
 		printerr("Table load error: " + err)
 		quit(2)
 		return
+	Kit.T3.force_reduce_motion = true   # this check measures blocks at rest, and they glide open (issue 4721); clear_all() below resets it
 	c.persist_on = false
 	c.fixed_clock = true
 	c.teaching_tips = false

@@ -13,6 +13,10 @@ extends RefCounted
 ##   tooltip_group(host, card) one hover clock for rows that share a card (issue 4663): a short wait on the first, none on
 ##                            the next, and a safe triangle for a pointer on its way from a row to its card.
 ##   stage_focus(host)        the live 3D picture behind a menu or dialog goes slightly out of focus while it is up.
+##   roll(label, seen, ...)   a menu figure (credits, hull, Renown) counts to its new value; battle readouts tick instead.
+##   tab_slide(strip, k)      the ember bar that slides under a tab strip's open tab.
+##   fold(parent, box)        a block that opens and shuts by its height alone; set_fold(box, on) turns it.
+##   wire_refuse(button)      a blocked order answers a click with a sound, a still mark and one short shake.
 ##
 ## Motifs (check 2), all on one grammar (check 3): 60-degree hex chamfers (the slant of a board hex), one bevel profile,
 ## one colour meaning table, two icon weights.
@@ -55,6 +59,8 @@ const CalibRing := preload("res://ui/theme/t3/t3_calibration_ring.gd")
 const CalibEdge := preload("res://ui/theme/t3/t3_calibration_edge.gd")
 const TooltipGroup := preload("res://ui/theme/t3/t3_tooltip_group.gd")
 const StageFocus := preload("res://ui/theme/t3/t3_stage_focus.gd")
+const TabSlide := preload("res://ui/theme/t3/t3_tab_slide.gd")
+const Fold := preload("res://ui/theme/t3/t3_fold.gd")
 
 const ART_DIR := "res://ui/theme/t3/"
 const ART_SCALE := 3.0   # the baked PNGs are 3x the design size
@@ -91,6 +97,18 @@ const TIP_DWELL := 0.15          # a pointer travelling to a card that stops nea
 const TIP_SLOP := 6.0            # design px of slack round the safe triangle
 const STAGE_TIME := 0.18         # the picture behind a menu goes out of focus, and its dim rises, in this long
 const STAGE_BLUR := 0.03         # the engine's DOF amount in a 1080 picture: every shape still reads, only softer
+# Issue 4721: a changed figure, the open tab, a folding block and a refused press.
+const ROLL_TIME := 0.25          # a changed figure counts to its new value in this long
+const ROLL_PULSE := 1.06         # and starts this much larger
+const ROLL_GLOW := 1.25          # a figure with no meaning colour brightens by this much instead
+const SLIDE_TIME := 0.12         # the ember bar reaches the picked tab in this long
+const SLIDE_BAR := 3.0           # its thickness, design px
+const SLIDE_INSET := 10.0        # design px it stops short of each side of the tab
+const FOLD_TIME := 0.12          # a block opens in this long, and shuts in LEAVE_TIME
+const SHAKE_PX := 3.0            # design px a refused control moves each way (3 px at 100%, 4 px at 130%)
+const SHAKE_TIME := 0.15         # the whole shake
+const SHAKE_PATH := [-1.0, 0.6, -0.3, 0.0]   # parts of SHAKE_PX, always ending at home
+const REFUSE_HOLD := 0.25        # the still mark on a refused control stays this long
 
 # ---------------------------------------------------------------- the corner, border and bevel grammar (check 3)
 const CHAMFER_SLOPE := 0.57735   # tan(30 deg): every cut rises this per unit of run, a pointy-top board hex's side
@@ -949,7 +967,8 @@ static func _close_aperture(node: Control) -> void:
 
 
 # ---------------------------------------------------------------- Respond: fire-control readout ticks (check 1)
-# The label switches to the monospace number face and reaches `value` in READOUT_STEPS discrete ticks.
+# The label switches to the monospace number face and reaches `value` in READOUT_STEPS discrete ticks. Battle readouts
+# tick; menu figures count smoothly with roll().
 static func readout(label: Label, value: float, k := 1.0, rm = null, fmt := "%d", from = null) -> Tween:
 	_kill(label, "t3_readout")
 	label.add_theme_font_override("font", GS.num())
@@ -970,6 +989,162 @@ static func readout(label: Label, value: float, k := 1.0, rm = null, fmt := "%d"
 	tw.tween_callback(func() -> void: label.remove_meta("t3_readout"))
 	label.text = fmt % start
 	return tw
+
+
+# ---------------------------------------------------------------- Roll: a changed figure (issue 4721)
+# `seen` is the screen's own store of what each figure last said. It outlives the label, because an order rebuilds the
+# whole yard: a rebuild half way carries on from the number on the screen. A figure's first showing never rolls and its
+# last frame is exactly say(to). The label keeps its own face. Call it once for each label built.
+static func roll(label: Label, seen: Dictionary, key: String, to: float, say: Callable, tone := &"", rm = null) -> void:
+	settle(label)
+	var from := float(seen.get(key, to))
+	label.set_meta("t3_roll_end", func() -> void:
+		seen[key] = to
+		label.text = str(say.call(to)))
+	if is_equal_approx(from, to):
+		settle(label)
+	elif label.is_inside_tree():
+		_roll_from(label, seen, key, from, to, say, tone, rm)
+	else:   # a screen builds its labels before they enter the tree, where no tween runs and no setting can be read
+		label.tree_entered.connect(_roll_from.bind(label, seen, key, from, to, say, tone, rm), CONNECT_ONE_SHOT)
+
+
+static func _roll_from(label: Label, seen: Dictionary, key: String, from: float, to: float, say: Callable, tone: StringName, rm) -> void:
+	if not label.has_meta("t3_roll_end"):   # settled while it waited
+		return
+	if reduce_motion_for(label, rm):
+		settle(label)
+		return
+	var step := func(v: float) -> void:   # whole numbers on the way, rounded towards the end and never past it
+		v = minf(ceilf(v), to) if to > from else maxf(floorf(v), to)
+		seen[key] = v
+		label.text = str(say.call(v))
+	label.text = str(say.call(from))
+	_arm_offset_transform(label)
+	label.offset_transform_scale = Vector2.ONE * ROLL_PULSE
+	label.self_modulate = colour(tone) if tone != &"" else Color(ROLL_GLOW, ROLL_GLOW, ROLL_GLOW)
+	var tw := label.create_tween().set_parallel(true)
+	label.set_meta("t3_roll", tw)
+	tw.tween_method(step, from, to, ROLL_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(label, "offset_transform_scale", Vector2.ONE, ROLL_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(label, "self_modulate", Color.WHITE, ROLL_TIME)
+	tw.chain().tween_callback(settle.bind(label))
+	# The order that changed the figure has just spent about 100 ms rebuilding the yard, and a tween's next step counts those
+	# long frames: three quarters of the count would be one jump. So it starts once they are behind it.
+	tw.pause()
+	var tree := label.get_tree()
+	for i in 3:
+		await tree.process_frame
+	if tw.is_valid():
+		tw.play()
+
+
+# Ends a roll on its true value. A label that is not rolling is left alone.
+static func settle(label: Label) -> void:
+	_kill(label, "t3_roll")
+	if not label.has_meta("t3_roll_end"):
+		return
+	var end: Callable = label.get_meta("t3_roll_end")
+	label.remove_meta("t3_roll_end")
+	end.call()
+	label.self_modulate = Color.WHITE
+	reset_offset_transform(label)
+
+
+# ---------------------------------------------------------------- Tabs and folding blocks (issue 4721)
+static func tab_slide(strip: Container, k := 1.0, rm = null) -> TabSlide:
+	var bar := TabSlide.new()
+	bar.setup(strip, k, rm)
+	return bar
+
+
+# Adds `box` to `parent` inside a clip that opens and shuts it. box.visible still says open or shut at once.
+static func fold(parent: Control, box: Control) -> Fold:
+	var clip := Fold.new()
+	clip.setup(box)
+	parent.add_child(clip)
+	return clip
+
+
+static func set_fold(box: Control, on: bool, rm = null) -> void:
+	var clip := box.get_parent() as Fold
+	if clip == null:
+		box.visible = on
+	else:
+		clip.turn(on, 0.0 if reduce_motion_for(clip, rm) else (FOLD_TIME if on else LEAVE_TIME))
+
+
+# ---------------------------------------------------------------- Refuse: a blocked press (issue 4721)
+# Two short danger bars at the ends of the face, still, in every mode: the whole cue under Reduce Motion. On top of them
+# one damped shake that only moves the picture and always ends at zero, so quick presses can never walk a button away.
+static func refuse(node: Control, rm = null) -> void:
+	if node == null or not node.is_visible_in_tree():
+		return
+	var k := float(node.get_meta("t3_k", UiScale.k_for(node.get_viewport_rect().size)))
+	_refuse_mark(node, k)
+	var reach := minf(float(px(SHAKE_PX, k)), _side_room(node))
+	if reach < 1.0 or node.has_meta("t3_motion") or reduce_motion_for(node, rm):   # an entrance owns the same offset
+		return
+	_kill(node, "t3_ot_tween")
+	_arm_offset_transform(node)
+	var tw := node.create_tween()
+	node.set_meta("t3_ot_tween", tw)
+	for at: float in SHAKE_PATH:
+		tw.tween_property(node, "offset_transform_position", Vector2(reach * at, 0.0), SHAKE_TIME / SHAKE_PATH.size()).set_trans(Tween.TRANS_SINE)
+	tw.tween_callback(reset_offset_transform.bind(node))
+
+
+static func _refuse_mark(node: Control, k: float) -> void:
+	_kill(node, "t3_refuse")
+	var mark := node.get_node_or_null("T3Refused") as Node2D
+	if mark == null:
+		mark = Node2D.new()
+		mark.name = "T3Refused"
+		mark.draw.connect(func() -> void:
+			var line := float(maxi(2, px(3, k)))
+			var span := face_span(node, node.size.y * 0.5, k)
+			for x: float in [span.x, span.y - line]:
+				mark.draw_rect(Rect2(x, node.size.y * 0.25, line, node.size.y * 0.5), colour(&"danger")))
+		node.add_child(mark, false, Node.INTERNAL_MODE_BACK)
+	mark.show()
+	mark.queue_redraw()
+	var tw := node.create_tween()
+	node.set_meta("t3_refuse", tw)
+	tw.tween_interval(REFUSE_HOLD)
+	tw.tween_callback(func() -> void:
+		mark.hide()
+		node.remove_meta("t3_refuse"))
+
+
+# How far a control can move sideways before a clipping ancestor or the edge of the screen cuts it.
+static func _side_room(node: Control) -> float:
+	var rect := node.get_global_rect()
+	var room := node.get_viewport_rect()
+	var up := node.get_parent()
+	while up is Control:
+		if (up as Control).clip_contents:
+			room = room.intersection((up as Control).get_global_rect())
+		up = up.get_parent()
+	return maxf(0.0, floorf(minf(rect.position.x - room.position.x, room.end.x - rect.end.x)))
+
+
+# A press on a blocked control: left mouse, or Enter or Space on the focused one. A held key refuses once.
+static func refused(node: Control, e: InputEvent, rm = null) -> void:
+	var click: bool = e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and e.pressed
+	if click or e.is_action_pressed("ui_accept"):
+		_kit_text().play("ui_cancel")
+		refuse(node, rm)
+
+
+# Clicks only. Enter and Space first belong to the screen, where they may take a dialog's pick whatever holds the focus:
+# a screen hands the ones it did not want to refused().
+static func wire_refuse(b: BaseButton, rm = null) -> void:
+	if b.has_meta("t3_refuse_wired"):
+		return
+	b.set_meta("t3_refuse_wired", true)
+	b.gui_input.connect(func(e: InputEvent) -> void:
+		if b.disabled and e is InputEventMouse:
+			refused(b, e, rm))
 
 
 # ---------------------------------------------------------------- Respond: hull or shield scar lag (check 1)
