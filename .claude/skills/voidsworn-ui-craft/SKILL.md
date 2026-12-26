@@ -195,11 +195,15 @@ in the same PR.
   the 3D battle or map behind it. Keep modal controls sharp.
 - **Roll changed figures.** Interpolate credits, hull, CP and Renown over about 0.25 s with one light scale pulse.
   Use `GS.num()` tabular mono so digits stay aligned. Under Reduce Motion show the final value at once.
+  Call `T3.roll(label, seen, key, value, say)` and keep `seen` on the page that outlives a redraw.
 - **Slide the tab indicator** in about 120 ms. In Shipyard and Career, collapse and expand rows smoothly.
   Keep hit targets aligned with visible rows on every frame. Only the indicator moves on tab selection.
   Under Reduce Motion the indicator and rows snap to their final positions instantly.
+  Call `T3.tab_slide(strip, k)` then `.to(tab)`, and `T3.fold(parent, block)` with `T3.set_fold(block, open)`.
 - **Signal a blocked or unaffordable click** with one horizontal shake of 3 to 4 px over about 150 ms.
   Under Reduce Motion show the blocked state without the shake.
+  Call `T3.wire_refuse(button)` on an order that can be blocked. It answers clicks. A page that did not use an Enter
+  or Space hands it to `T3.refused(button, event)`.
 - **Hold to confirm.** For Abandon Run, Scrap Ship or Sell Ship, replace the second modal with a 1.0 to 1.5 s
   hold on the button or its key. Commit only on full fill. Early release cancels and drains the fill in 0.2 s.
   Reduce Motion keeps the hold time and shows progress directly, with an instant reset.

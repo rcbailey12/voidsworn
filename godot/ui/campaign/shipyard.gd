@@ -140,6 +140,7 @@ var _delta_stats: Label            # issue 4030: the changes no chip or track sh
 var _tiles := {}                  # stat chip caption -> {"value", "mark", "rest"} (issue 4030: inline preview deltas)
 var _details_box: VBoxContainer
 var _tab_buttons := {}
+var _tab_bar: T3.TabSlide   # the ember bar under the open tab (issue 4721)
 var _meters := {}
 var _card_portraits := {}
 var _offer_portraits := {}
@@ -522,6 +523,7 @@ func _build_head(page: VBoxContainer) -> void:
 		tb.pressed.connect(_set_tab.bind(tid))
 		tab_strip.add_child(tb)
 		_tab_buttons[tid] = tb
+	_tab_bar = T3.tab_slide(tab_strip, k)
 	# Issue 4299 (B2): what the run has built, in the room under the tabs.
 	var build := BuildStrip.make(C, k)
 	if build != null:
@@ -541,16 +543,16 @@ func _build_head(page: VBoxContainer) -> void:
 	res_row.alignment = BoxContainer.ALIGNMENT_END
 	res_row.add_theme_constant_override("separation", px(12))
 	res_plate.add_child(res_row)
-	var stats: Array = []
+	var stats: Array = []   # caption, figure, digit column, how it is written
 	if C.hullKey() == "bio":
-		stats.append(["BIOMASS", C.numstr(C.z0(C.RUN.get("bio"))), 5])
+		stats.append(["BIOMASS", C.z0(C.RUN.get("bio")), 5, C.numstr])
 	else:
-		stats.append(["CREDITS", C.numstr(C.RUN["credits"]), 5])   # issue 4049: the Chorus trades in biomass, so no Credits 0
-	stats.append(["COMMAND POINTS", C.numstr(C.fleetCP()) + " / " + C.numstr(C.commandCap()), 7])
+		stats.append(["CREDITS", C.RUN["credits"], 5, C.numstr])   # issue 4049: the Chorus trades in biomass, so no Credits 0
+	stats.append(["COMMAND POINTS", C.fleetCP(), 7, func(v) -> String: return C.numstr(v) + " / " + C.numstr(C.commandCap())])
 	for i in stats.size():
 		if i > 0:
 			res_row.add_child(_stat_divider())
-		res_row.add_child(_inline_stat(str(stats[i][0]), str(stats[i][1]), int(stats[i][2])))
+		res_row.add_child(_inline_stat(str(stats[i][0]), float(stats[i][1]), int(stats[i][2]), stats[i][3]))
 	right_col.add_child(res_plate)
 
 	var quick_row := _row(8)
@@ -637,7 +639,8 @@ func _sync_head_layout() -> void:
 		_head_tab_row.visible = false
 
 
-func _inline_stat(caption: String, value: String, digits := 0) -> HBoxContainer:
+func _inline_stat(caption: String, figure: float, digits: int, say: Callable) -> HBoxContainer:
+	var value := str(say.call(figure))
 	var row := _row(8)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	var l := Kit.label(caption, 17, k, T3.colour(&"text_dim"), Kit.body_font(), false)
@@ -652,6 +655,7 @@ func _inline_stat(caption: String, value: String, digits := 0) -> HBoxContainer:
 	var asc_v := Kit.mono_font().get_ascent(px(18))
 	row.add_child(_on_baseline(l, asc_v - asc_l))
 	row.add_child(_on_baseline(v, asc_l - asc_v))
+	T3.roll(v, _figures(), caption, figure, say, &"" if caption == "COMMAND POINTS" else &"money")
 	return row
 
 
@@ -748,6 +752,8 @@ func _apply_tab(tab_id: String) -> void:
 	var is_drydock := tab_id == "drydock"
 	for tid in _tab_buttons.keys():
 		sy_theme.style_tab_button(_tab_buttons[tid], k, tid == tab_id)
+	if is_instance_valid(_tab_bar) and _tab_buttons.has(tab_id):
+		_tab_bar.to(_tab_buttons[tab_id])
 	if is_instance_valid(_tab_drawer):
 		_tab_drawer.visible = not is_drydock
 	if is_instance_valid(_broker_box):
@@ -1104,7 +1110,9 @@ func _build_inspector() -> void:
 	# Full Specs container (toggled by the FULL SPECS button in the right action stack)
 	_full_specs_box = _column(4)
 	_full_specs_box.hide()
-	_live_stats.add_child(_full_specs_box)
+	T3.fold(_live_stats, _full_specs_box).settled.connect(func(open: bool) -> void:
+		if open and is_instance_valid(inspector_scroll):
+			inspector_scroll.ensure_control_visible.call_deferred(_full_specs_box))
 	_populate_full_specs(_full_specs_box, t)
 
 	var action_well := _panel(sy_theme.well_box(k, 10.0, 8.0))
@@ -1501,6 +1509,14 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	_meters["hull"] = hull_meter
 	_add_track(side, "hull", "CARAPACE" if is_ch else "HULL", "%s / %s" % [C.hull_text(selected["hp"]), C.hull_text(d["maxHp"])],   # issue 4054 B1: a / b
 		hull_tint, hull_meter, float(d["maxHp"]), "%s now / full. Below 35%% it turns the warning colour, as on the battle plate." % ("Carapace" if is_ch else "Hull"))
+	var seen := _figures()
+	for ship: Dictionary in C.RUN["fleet"]:
+		if str(ship["uid"]) != str(selected["uid"]):
+			seen["hull:" + str(ship["uid"])] = float(ship["hp"])   # repaired off screen: it shows its new hull at once when picked
+	var hull_key := "hull:" + str(selected["uid"])
+	var mended: bool = float(selected["hp"]) > float(seen.get(hull_key, INF)) and hull_tint == SYTheme.HULL_BONE   # green says a gain, and muddies the low red
+	T3.roll(_tracks["hull"]["now"], seen, hull_key, float(selected["hp"]),
+		func(v) -> String: return "%s / %s" % [C.hull_text(v), C.hull_text(d["maxHp"])], &"good" if mended else &"")
 	var sh_meter := _meter(float(d["shMax"]), maxf(1.0, float(d["shMax"])), SYTheme.GLACIER, 7, &"shield")
 	sh_meter.set_meta("yard_meter", "shield_pool")
 	sh_meter.set_meta("full", float(d["shMax"]))
@@ -1756,9 +1772,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 
 	var specs_btn := _order_button("Full specs", func():
 		if is_instance_valid(_full_specs_box):
-			_full_specs_box.visible = not _full_specs_box.visible
-			if _full_specs_box.visible and is_instance_valid(inspector_scroll):
-				inspector_scroll.ensure_control_visible.call_deferred(_full_specs_box))
+			T3.set_fold(_full_specs_box, not _full_specs_box.visible))
 	specs_btn.toggle_mode = true
 	specs_btn.set_meta("disclosure", "Full specs")
 	_full_specs_btn = specs_btn
@@ -2382,11 +2396,6 @@ func _say_keys(b: Button, on: bool) -> void:
 			up.hide()
 
 
-func _disabled_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		Kit.play("ui_cancel")
-
-
 func _matches_slot(action: String, arg, expected_item: String) -> bool:
 	var items: Variant
 	match action:
@@ -2431,7 +2440,7 @@ static func dev_codes() -> bool:
 func _with_reason(parent: Container, button: Button, reason: String, show_line := true) -> VBoxContainer:
 	# Disabled buttons get pointer input but never emit the kit's pressed signal.
 	if button.disabled:
-		button.gui_input.connect(_disabled_input)
+		T3.wire_refuse(button)
 	var item := _column(1)
 	if parent is HFlowContainer or parent is HBoxContainer:
 		item.custom_minimum_size.x = minf(px(310), Kit.medium_font().get_string_size(button.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(44))
@@ -2934,7 +2943,8 @@ func _set_track(key: String, old, new, denom := 0.0, alone := false) -> void:
 			bar.remove_meta(m)
 	bar.queue_redraw()
 	mark.hide()
-	now.text = t["rest"]
+	if not now.has_meta("t3_roll_end"):   # at rest a figure that is still counting is left to finish
+		now.text = t["rest"]
 	now.add_theme_color_override("font_color", t["ink"])
 	t["col"].set_meta("track_state", "rest")
 	if old == null or new == null:
@@ -2942,6 +2952,8 @@ func _set_track(key: String, old, new, denom := 0.0, alone := false) -> void:
 	var o := float(old)
 	var n := float(new)
 	var bright: Color = SYTheme.GLACIER if key == "shield" else SYTheme.TEXT
+	if alone or not is_equal_approx(o, n):
+		T3.settle(now)   # a preview is newer than the count: end it first, or its next step writes over the preview
 	if alone:
 		now.text = _track_text(key, n)
 		now.add_theme_color_override("font_color", bright)
@@ -2958,6 +2970,16 @@ func _set_track(key: String, old, new, denom := 0.0, alone := false) -> void:
 	bar.set_meta("next", n)
 	bar.set_meta("denom", maxf(denom, 1.0))
 	t["col"].set_meta("track_state", "gain" if n > o else "loss")
+
+
+# What each counting figure last said, kept across the rebuild every order makes (issue 4721). A new stop starts clean, so
+# opening a yard counts nothing: a stop's id repeats in the next sector. The yard's own state is never saved.
+func _figures() -> Dictionary:
+	var stop := "%s|%s" % [C.RUN.get("sector"), _page["data"]["node"].get("id", "")]
+	if state.get("figures_at") != stop:
+		state["figures_at"] = stop
+		state["figures"] = {}
+	return state["figures"]
 
 
 func _track_text(key: String, v: float) -> String:

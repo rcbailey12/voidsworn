@@ -133,7 +133,7 @@ static func refit_names(C, text: String) -> String:
 # A kit disclosure whose link reads in Title Case like every other button; its meta keeps the plain title.
 static func fold(parent: Control, title: String, screen: String, k: float) -> VBoxContainer:
 	var box := Kit.disclosure(parent, title, screen, k)
-	(parent.get_child(box.get_index() - 1) as Button).text = T3.title_case(title)
+	(box.get_meta("opener", null) as Button).text = T3.title_case(title)
 	return box
 
 

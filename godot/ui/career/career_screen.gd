@@ -39,6 +39,7 @@ var goth: Font
 var figures: Font
 var body: VBoxContainer
 var tab_row: Container
+var tab_bar: T3.TabSlide   # the ember bar under the open tab (issue 4721)
 var service_record: PanelContainer
 var scroll: ScrollContainer
 var _layout_size := Vector2.ZERO
@@ -187,6 +188,7 @@ func _build() -> Button:
 	if tab_row is HFlowContainer:
 		tab_row.add_theme_constant_override("v_separation", px(8))
 	v.add_child(tab_row)
+	tab_bar = T3.tab_slide(tab_row, k)
 	service_record = _service_record()
 	v.add_child(service_record)
 	v.add_child(_lifetime())
@@ -226,6 +228,7 @@ func render() -> void:
 		Kit.set_text_role(b, "Career", "heading", k, "action")
 		b.name = str(t[0])
 		tab_row.add_child(b)
+		if tab == t[0]: tab_bar.to(b)
 	for c in body.get_children():
 		body.remove_child(c)
 		c.queue_free()
