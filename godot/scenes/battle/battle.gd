@@ -11412,11 +11412,13 @@ func _close_round_writer() -> void:
 
 # Issue 4590: do the rules have a result? A lethal hit sets it at once, but their phase stays "enemy" while orders are queued
 # behind it: the next step only drops them. A worker still using the rules has not handed over yet, and a halted battle has no
-# result to keep.
+# result to keep. A test's stand-in rules may have no battle_result.
 func _decided() -> bool:
 	if api == null or api.phase == "halted":
 		return false
-	return api.phase == "over" or (_r_owner() == "" and api.battle_result() in ["win", "loss", "retreat"])
+	if api.phase == "over":
+		return true
+	return _r_owner() == "" and api.has_method("battle_result") and api.battle_result() in ["win", "loss", "retreat"]
 
 
 # Issue 4590 (RULEBOOK 9.18): a decided fight is saved as soon as the order or the enemy's step that decided it returns, before
