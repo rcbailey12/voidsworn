@@ -11,8 +11,11 @@ extends Node
 ## pointer opens at once.
 ##
 ## Losing the window. When the pointer or the focus leaves it, whatever the pointer had waiting, open or queued goes, and
-## nothing opens for the pointer until the mouse really moves again. An open card on the control with the keyboard's focus
-## is the keyboard's, whoever opened it and wherever the pointer is: it stays.
+## nothing opens for the pointer until the mouse really moves again.
+##
+## The keyboard. The pointer's place is followed the same way whoever opened the card, so a trip to it is safe with or
+## without the keyboard's focus on its trigger. The focus decides one thing only, in _let_go: when the pointer is done
+## with a trigger that has the focus, its open card stays.
 ##
 ## A trigger has two layers, because a row's own light must never wait on a timer:
 ##   arm / disarm   at once on entering and leaving (light the row, preview its route)
@@ -46,7 +49,7 @@ var _triggers := {}         # instance id -> {"arm", "disarm", "open", "close", 
 var _over: Control = null   # the trigger whose card is open or on its way
 var _open := false
 var _wait := -1.0           # s until the card opens; below 0 nothing is due
-var _by_pointer := false     # the pointer alone holds it up, not the keyboard and not a screen that opened it itself
+var _by_pointer := false     # the pointer is on it, or on its way from it to the card, whoever opened it
 var _warm := false
 var _idle := 0.0
 var _apex := Vector2.ZERO   # the last point the pointer held on the trigger...
@@ -110,6 +113,8 @@ func add(trigger: Control, open: Callable, close: Callable, arm := Callable(), d
 
 ## The card for this trigger, with no wait: keyboard focus, or a screen that points at a row itself.
 func show_now(trigger: Control) -> void:
+	if trigger == _over and _open and _card().has_area():
+		return   # its card is up already, and a pointer on its way there goes on
 	_commit(trigger, true)
 
 
@@ -146,8 +151,9 @@ func _process(_dt: float) -> void:
 
 
 func advance(dt: float) -> void:
-	var gone := _over != null and (not is_instance_valid(_over) or not _over.is_visible_in_tree())
-	if gone or (_over == null and _next != null):
+	if _over != null and (not is_instance_valid(_over) or not _over.is_visible_in_tree()):
+		_drop()
+	if _over == null and _next != null:
 		_end_trip()   # the open card's row went away: a row that was waiting for the trip to end takes over
 	if _over == null:
 		_idle += dt
@@ -163,7 +169,7 @@ func advance(dt: float) -> void:
 		_travel(at, dt)
 		return
 	if _by_pointer and _seen and not _on(_over, at):   # the row scrolled out from under a still pointer
-		_drop()
+		_let_go()
 		return
 	if _wait >= 0.0:
 		_wait -= dt
@@ -191,9 +197,8 @@ func _input(event: InputEvent) -> void:
 		_judge(_pointer())
 	elif _over != null and _holding:
 		_travel(_pointer(), 0.0)
-	if _over != null and _by_pointer and not _holding and _on(_over, _pointer()):
-		_apex = _pointer()
-		_seen = true
+	if _over != null and _by_pointer and not _holding:
+		_keep_place()
 
 
 func _on_enter(trigger: Control) -> void:
@@ -207,7 +212,7 @@ func _on_enter(trigger: Control) -> void:
 		_left = false   # back on its own trigger
 		_holding = false
 		_next = null
-		_by_pointer = _hovered(trigger) and not _keyboard_holds(trigger)
+		_by_pointer = _hovered(trigger)
 		return
 	if _left or _holding:
 		_next = trigger
@@ -222,12 +227,10 @@ func _on_exit(trigger: Control) -> void:
 	if trigger == _next:
 		_next = null
 	elif trigger == _over and not _holding:
-		if _keyboard_holds(trigger):
-			_by_pointer = false
-		elif _by_pointer and _open:
+		if _by_pointer and _open:
 			_left = true
 		else:
-			_drop()
+			_let_go()
 
 
 # A press is a decision made: the card gets out of its way until the pointer comes back.
@@ -296,16 +299,37 @@ func _window_left() -> void:
 		_owed = _over
 	_next = null
 	if pointed:
-		_drop()
+		_let_go()
 
 
-# The trip is over. The trigger it stopped on opens in the same step; on open ground the card just closes.
+# The trip is over. The trigger it stopped on opens in the same step; on open ground the pointer just lets go.
 func _end_trip() -> void:
-	_drop()   # letting go can move the pointer on (see _call), so who is next is read after it
+	if _next != null:
+		_drop()   # letting go can move the pointer on (see _call), so who is next is read after it
+	else:
+		_let_go()
 	var next := _next
 	_next = null
 	if _over == null and is_instance_valid(next) and next.is_visible_in_tree() and _hovered(next):
 		_commit(next, false)
+
+
+# The pointer is done with the trigger, and no other takes its place. With the keyboard's focus on it the open card stays.
+func _let_go() -> void:
+	if not _keyboard_holds():
+		_drop()
+		return
+	_by_pointer = false
+	_left = false
+	_holding = false
+	_seen = false
+
+
+# Where the pointer is on the trigger: the point a trip to the card is measured from.
+func _keep_place() -> void:
+	if _on(_over, _pointer()):
+		_apex = _pointer()
+		_seen = true
 
 
 ## The card's two near corners as seen from the apex: the ends of the edge that faces it, or of the two edges that do
@@ -345,11 +369,13 @@ func _commit(trigger: Control, now: bool) -> void:
 	_next = null
 	_over = trigger
 	_seen = false
-	_by_pointer = by_pointer
+	_by_pointer = _hovered(trigger)   # also when the keyboard opens it: the pointer may be resting there
+	if _by_pointer:
+		_keep_place()
 	_wait = initial_delay
 	_wake()
 	_call(trigger, ["arm"])
-	if _over == trigger and (_warm or not _by_pointer or initial_delay <= 0.0 or (at_once.is_valid() and at_once.call())):
+	if _over == trigger and (now or _warm or not _by_pointer or initial_delay <= 0.0 or (at_once.is_valid() and at_once.call())):
 		_show()
 
 
@@ -357,7 +383,6 @@ func _show() -> void:
 	_wait = -1.0
 	_open = true
 	_warm = true
-	_by_pointer = _by_pointer and not _keyboard_holds(_over)
 	_call(_over, ["open"])
 
 
@@ -426,8 +451,9 @@ func _hovered(trigger: Control) -> bool:
 	return under != null and (under == trigger or trigger.is_ancestor_of(under))
 
 
-func _keyboard_holds(trigger: Control) -> bool:
-	return trigger == _over and _open and _triggers[trigger.get_instance_id()]["focus"] and trigger.has_focus()
+# The card is open, on a trigger the keyboard can open, and that trigger has the focus.
+func _keyboard_holds() -> bool:
+	return _over != null and _open and _triggers[_over.get_instance_id()]["focus"] and _over.has_focus()
 
 
 func _on(trigger: Control, at: Vector2) -> bool:

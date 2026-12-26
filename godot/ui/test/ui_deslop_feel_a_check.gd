@@ -562,6 +562,12 @@ func _yard() -> Yard:
 	return null
 
 
+# A real Tab key, from the control before it.
+func _tab_to(control: Control) -> void:
+	control.find_prev_valid_focus().grab_focus()
+	press(KEY_TAB)
+
+
 func _shipyard() -> void:
 	C.RUN["credits"] = 800.0
 	C.shipyardScreen({"id": "SY-4663", "type": "shipyard", "stock": {"hulls": ["warden"], "cap": [], "mods": ["prow"], "sold": []}})
@@ -601,15 +607,46 @@ func _shipyard() -> void:
 		for i in range(1, 20):
 			if guns[0].get_global_rect().has_point(from.lerp(to, i / 20.0)): crossed = from.lerp(to, i / 20.0)
 	check(crossed.is_finite(), "Y: the way to the card crosses another gun's row (%s to %s)" % [from, to])
+	# the same twenty steps with the pointer alone and with the keyboard's focus on that gun, however the two met there
+	var other: Vector2 = centre(guns[0]) if guns[2].get_global_rect().has_point(crossed) else centre(guns[2])
+	for how in ["the pointer alone", "Tab, then the pointer", "Tab, another gun and back", "the pointer, then Tab"]:
+		for ends in ["at the card", "window lost: focus", "window lost: note", "window lost: focus, then note"]:
+			point(OFF)
+			if guns[1].has_focus(): guns[1].release_focus()
+			tips.advance(T3.TIP_RESET_DELAY + 0.01)
+			if how.begins_with("Tab"): _tab_to(guns[1])
+			if how == "Tab, another gun and back":
+				point(other)
+				check(yard._hover_head.text != name_1 and yard._hover_weapon_idx != 1, "Y: another gun under the pointer takes the card (%s)" % how)
+			point(from)
+			tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
+			if how == "the pointer, then Tab": _tab_to(guns[1])
+			check(card.visible and yard._hover_head.text == name_1 and guns[1].has_focus() == (how != "the pointer alone"), "Y: the middle gun's card is open (%s)" % how)
+			var held := true
+			for i in range(1, 21 if ends == "at the card" else 12):
+				point(from.lerp(to, i / 20.0))
+				tips.advance(0.016)
+				await process_frame
+				held = held and card.visible and yard._hover_head.text == name_1 and yard._hover_weapon_idx == 1 and tips.current() == guns[1]
+			check(held and tips.is_holding(), "Y: the card, the row light and the cone all hold on the way to the card (%s, %s)" % [how, ends])
+			if ends == "at the card": continue
+			_lose(ends.trim_prefix("window lost: "))
+			var stays: bool = how != "the pointer alone"
+			var right := true
+			for i in 51:
+				if i % 10 == 5: root.update_mouse_cursor_state()
+				tips.advance(0.016)
+				right = right and card.visible == stays and yard._hover_weapon_idx == (1 if stays else -1)
+			check(right and not tips.is_holding(), "Y: a window lost on the way leaves the card to the keyboard alone (%s, %s)" % [how, ends])
+			root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+		point(OFF)
+		if guns[1].has_focus(): guns[1].release_focus()
+		check(not card.visible and tips.current() == null, "Y: with the pointer and the focus gone it is all out (%s)" % how)
 	point(from)
-	tips.advance(0.016)
-	var held := true
+	tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
 	for i in range(1, 21):
 		point(from.lerp(to, i / 20.0))
 		tips.advance(0.016)
-		await process_frame
-		held = held and card.visible and yard._hover_head.text == name_1 and yard._hover_weapon_idx == 1
-	check(held, "Y: the card, the row light and the cone all hold for the whole trip")
 	tips.advance(3.0)
 	check(card.visible, "Y: the card stays while it is read")
 	# the stat tiles share the card and the clock
@@ -624,8 +661,7 @@ func _shipyard() -> void:
 		var what := "gun row" if control != turns else "stat tile"
 		for way in ["focus", "note", "focus, then note"]:
 			tips.advance(0.1)
-			control.find_prev_valid_focus().grab_focus()
-			press(KEY_TAB)
+			_tab_to(control)
 			check(control.has_focus() and card.visible and yard._hover_row == control, "Y: Tab onto a %s opens its card" % what)
 			var words: String = yard._hover_head.text
 			point(centre(control))

@@ -17,7 +17,7 @@ extends SceneTree
 #      When the window loses the pointer or the focus nothing opens until the mouse moves, but the keyboard's card stays,
 #      also with the pointer on that very row. A row's callbacks run whole, whatever the engine re-sends from inside them.
 #   9. Its safe triangle: the near corners from every side, a diagonal to the card that wakes no row on the way, and a
-#      pointer that stops, turns away, clicks or comes back.
+#      pointer that stops, turns away, clicks or comes back. All of it with and without the keyboard's focus on the row.
 #  10. Concentric corners share their centres at every UI scale; the baked hex chamfers are untouched.
 #  11. The staged focus: the lens on the render server rises with the dim, starts from the owner's own blur, is shared by
 #      stacked overlays and is handed back exactly; the camera node is never written to; Reduce Motion is instant; no
@@ -79,6 +79,8 @@ func _run() -> void:
 	_check_tips_lost()
 	_check_tips_keyboard()
 	_check_safe_triangle()
+	_check_trips()
+	_check_twin_walks()
 	_check_tip_walks()
 	_check_concentric()
 	await _check_stage()
@@ -935,9 +937,10 @@ func _check_tips_keyboard() -> void:
 			h.step(0.016)
 			h.said.clear()
 			_lose_window(way)
+			var on_its_way := h.group.is_holding()
 			root.update_mouse_cursor_state()
 			for i in 60: h.step(0.016)
-			check(h.rows[0].has_focus() and h.shown == "A" and h.said.is_empty(), "8: a %s opened with Tab keeps its card with the pointer on it when the window is lost (%s: %s)" % [kind, way, h.said])
+			check(h.rows[0].has_focus() and h.shown == "A" and h.said.is_empty() and not on_its_way, "8: a %s opened with Tab keeps its card with the pointer on it when the window is lost (%s: %s)" % [kind, way, h.said])
 			root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
 			h.move(h.at + Vector2(1, 0))
 			h.move(Vector2(20, 230))
@@ -1118,6 +1121,200 @@ func _check_safe_triangle() -> void:
 	h.step(Kit.TIP_RESET_DELAY + 0.01)
 	check(not h.group.is_warm() and not h.group.is_processing(), "9: and the group cools down")
 	h.free_all()
+
+
+# The trip from a row to its card belongs to the pointer, whoever opened the card: the same paths with the pointer alone and
+# with the keyboard's focus on the row, however the two came together there.
+const MET := ["the pointer alone", "Tab, then the pointer", "Tab, then the pointer at rest", "the pointer, then Tab", "Tab before the card opens", "another row and back",
+	"a click, away and back", "Tab, the focus lost and back", "Tab, the window left and back"]
+
+
+func _met(how: String) -> Hover:
+	var h := Hover.new(stage)
+	h.card = Rect2(420, 200, 200, 300)
+	h.rows[0].focus_mode = Control.FOCUS_ALL
+	h.group.add(h.rows[0], h._open.bind("A"), h._close.bind("A"), h._say.bind("arm A"), h._say.bind("disarm A"), true)
+	if how.begins_with("Tab") and how != "Tab before the card opens" or how == "another row and back": h.rows[0].grab_focus()
+	if how == "another row and back": h.move(h.rows[1].get_global_rect().get_center())
+	if how == "a click, away and back":
+		h.rest_on(0)
+		h.press()
+		check(h.shown == "" and h.group.current() == h.rows[0] and h.rows[0].has_focus(), "9: a click on a row takes the focus and closes its card")
+		h.move(Vector2(20, 230))
+	if how.ends_with("lost and back") or how.ends_with("left and back"):
+		h.move(Vector2(200, 230))
+		_lose_window("focus" if how.contains("focus") else "exit")
+	h.move(Vector2(330, 250))   # one event on the row, and no more
+	if not how in ["Tab, then the pointer", "Tab before the card opens"]: h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+	if how in ["the pointer, then Tab", "Tab before the card opens"]: h.rows[0].grab_focus()
+	check(h.shown == "A" and h.rows[0].has_focus() == (how != MET[0]), "9: the first row's card is open (%s)" % how)
+	h.said.clear()
+	return h
+
+
+func _check_trips() -> void:
+	for how: String in MET:
+		var focused := how != MET[0]
+		var h := _met(how)
+		h.move(Vector2(345, 268))
+		h.step(0.016)
+		check(h.shown == "A" and h.group.is_holding(h.rows[0]) and h.under() == h.rows[1], "9: on row B, on the way to A's card, the card stays (%s: '%s')" % [how, h.shown])
+		var seen := h.sweep(Vector2(500, 300))
+		h.step(2.0)
+		check(seen == ["A"] and h.said.is_empty() and h.shown == "A", "9: the whole way there and while it is read, no other row wakes (%s: %s, %s)" % [how, seen, h.said])
+		h.move(Vector2(700, 30))
+		h.step(0.016)
+		check(h.shown == ("A" if focused else "") and not h.group.is_holding(), "9: off the card onto open ground it stays for the keyboard alone (%s: '%s')" % [how, h.shown])
+		h.move(h.rows[2].get_global_rect().get_center())
+		check(h.shown == "C", "9: and with the trip over the next row opens at once (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		# each way a trip can end on the row it is crossing
+		h = _met(how)
+		h.move(Vector2(345, 268))
+		h.step(Kit.TIP_DWELL - 0.03)
+		check(h.shown == "A", "9: a short pause on the way keeps the card (%s)" % how)
+		h.step(0.05)
+		check(h.shown == "B" and not h.group.is_holding(), "9: stopping on B opens B (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		h = _met(how)
+		h.move(Vector2(345, 268))
+		h.move(Vector2(300, 285))
+		check(h.shown == "B", "9: turning away opens the row under the pointer on that event (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		h = _met(how)
+		h.move(Vector2(390, 262))
+		h.move(Vector2(360, 262))
+		check(h.shown == "B", "9: and so does turning back (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		h = _met(how)
+		h.move(Vector2(345, 268))
+		h.move(Vector2(330, 245))
+		h.step(1.0)
+		check(h.shown == "A" and h.said.is_empty() and not h.group.is_holding(), "9: back on its own row the card never blinked (%s: %s)" % [how, h.said])
+		h.move(Vector2(345, 268))
+		h.step(0.016)
+		check(h.shown == "A" and h.group.is_holding(), "9: and it can set out again (%s: '%s')" % [how, h.shown])
+		h.press()
+		h.step(0.5)
+		check(h.shown == "" and h.group.current() == null, "9: a click on the row it crosses ends the trip with no card in its way (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		h = _met(how)
+		h.move(Vector2(410, 262))   # open ground between the rows and the card
+		h.step(0.016)
+		check(h.shown == "A" and h.group.is_holding(), "9: open ground on the way is part of it (%s)" % how)
+		h.step(Kit.TIP_DWELL + 0.01)
+		check(h.shown == ("A" if focused else "") and not h.group.is_holding(), "9: resting there ends the trip, and only the keyboard's card stays (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		# a screen uses up the event that brings the pointer back onto its row: the way out from there is still a trip
+		h = _met(how)
+		h.move(Vector2(20, 230))
+		h.step(0.016)
+		h.group.set_process_input(false)
+		h.move(Vector2(390, 240))
+		h.group.set_process_input(true)
+		h.step(0.016)
+		h.move(Vector2(410, 262))
+		h.step(0.016)
+		check(h.shown == "A" and h.group.is_holding(), "9: a trip that sets out after an event nobody else heard is as safe (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		# the focus goes while the pointer is on its way: the card goes with it, and the row under the pointer has its turn
+		if focused:
+			h = _met(how)
+			h.move(Vector2(345, 268))
+			h.rows[0].release_focus()
+			h.step(0.016)
+			check(h.shown == "B", "9: when the focus leaves on the way, the row under the pointer has its turn (%s: '%s')" % [how, h.shown])
+			h.free_all()
+		else:   # and the focus arrives on the way
+			for to: Vector2 in [Vector2(345, 268), Vector2(500, 260)]:
+				h = _met(how)
+				h.move(Vector2(345, 268))
+				h.move(to)
+				h.rows[0].grab_focus()
+				h.step(0.016)
+				check(h.shown == "A" and h.said.is_empty() and h.group.is_holding(), "9: Tab onto the row whose card the pointer is going to changes nothing (%s)" % [h.said])
+				h.move(Vector2(700, 30))
+				h.step(0.016)
+				check(h.shown == "A", "9: but the card is the keyboard's when the pointer leaves it ('%s')" % h.shown)
+				h.free_all()
+			h = _met(how)
+			h.shown = ""   # the screen took its card away and told nobody
+			h.rows[0].grab_focus()
+			check(h.shown == "A", "9: the focus brings back a card the screen had hidden ('%s')" % h.shown)
+			h.free_all()
+		# the window is lost on the way: the trip is over, and what the keyboard holds stays
+		for way in ["focus", "note", "focus, then note", "signal", "exit"]:
+			for to: Vector2 in [Vector2(345, 268), Vector2(500, 260)]:
+				h = _met(how)
+				h.move(Vector2(345, 268))
+				h.move(to)
+				h.step(0.016)
+				check(h.shown == "A" and h.group.is_holding(), "9: on the way when the window is lost (%s, %s)" % [how, way])
+				_lose_window(way)
+				root.update_mouse_cursor_state()
+				for i in 60: h.step(0.016)
+				check(h.shown == ("A" if focused else "") and not h.group.is_holding() and not h.said.has("arm B"), "9: a window lost on the way to the card leaves only the keyboard's (%s, %s: '%s' %s)" % [how, way, h.shown, h.said])
+				root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+				h.free_all()
+
+
+# The same random path twice, once with the pointer alone and once with the keyboard's focus on the third of five rows. With no
+# waits the two must agree on every step: the same row's card, and the same answer to "is the pointer on its way to it".
+# They may differ in one way: where the pointer alone would have no card, the focused row keeps the one it has open.
+func _check_twin_walks() -> void:
+	var dice := RandomNumberGenerator.new()
+	var faults: Array[String] = []
+	var trips := 0
+	var kept := 0
+	for walk in 60:
+		var told: Array[Array] = []
+		for focused in [false, true]:
+			dice.seed = hash("twin %d" % walk)
+			var h := Hover.new(stage, 5)
+			h.card = Rect2(420, 260, 200, 200) if walk % 2 == 0 else Rect2(10, 180, 80, 300)
+			h.group.initial_delay = 0.0
+			var own := h.rows[2]
+			if focused: own.focus_mode = Control.FOCUS_ALL
+			h.group.add(own, h._open.bind("C"), h._close.bind("C"), Callable(), Callable(), true)
+			if focused: own.grab_focus()
+			var tale: Array = []
+			var expect := "C"   # what the focused walk has to show, told from the pointer's own walk
+			for turn in 40:
+				var path: Array[Vector2] = []
+				var does := dice.randi() % 12
+				if does < 3: path = [own.get_global_rect().position + Vector2(dice.randf_range(5.0, 295.0), dice.randf_range(2.0, 50.0))]
+				elif does < 8:
+					var to := h.card.position + h.card.size * Vector2(dice.randf(), dice.randf())
+					var from := h.at
+					for i in dice.randi_range(1, 12):
+						from = from.move_toward(to, dice.randf_range(3.0, 40.0))
+						path.append(from)
+				elif does < 10: path = [Vector2(dice.randf_range(2.0, 780.0), dice.randf_range(150.0, 560.0))]
+				elif does == 10: path = [h.at]
+				else: path = [h.at, h.at]   # the window is lost, then the mouse moves again where it was
+				var way: String = ["focus", "note", "signal", "exit"][dice.randi() % 4]
+				for i in path.size():
+					var closes: bool = does == 10 and (h.shown != "" or h.under() == own)
+					if does == 10: h.press()
+					elif does == 11 and i == 0: _lose_window(way)
+					else: h.move(path[i])
+					h.step(dice.randf_range(0.0, 0.04))
+					tale.append([h.shown, h.group.is_holding(), closes])
+			if focused:
+				for i in tale.size():
+					var alone: Array = told[0][i]
+					if alone[0] != "": expect = alone[0]
+					elif alone[2] or expect != "C": expect = ""   # a press closed it, or it was another row's and went with the pointer
+					if tale[i][0] != expect or (alone[0] != "" and tale[i][1] != alone[1]):
+						faults.append("walk %d step %d: '%s' (on its way %s), the pointer alone '%s' (%s), wanted '%s'" % [walk, i, tale[i][0], tale[i][1], alone[0], alone[1], expect])
+						break
+					trips += int(tale[i][1] and tale[i][0] == "C")
+					kept += int(alone[0] == "" and expect == "C")
+				own.release_focus()
+			told.append(tale)
+			h.free_all()
+	check(faults.is_empty(), "9: %d twin walks, with and without the keyboard's focus, take the same trips (%d differ: %s)" % [60, faults.size(), faults.slice(0, 3)])
+	check(trips > 200 and kept > 200, "9: the twin walks met what they are for (%d steps on the way from the focused row, %d with only the keyboard's card)" % [trips, kept])
 
 
 # Random walks (seeded, so the same every run): drifts, jumps, trips to the card, presses, rows that hide or scroll, and
