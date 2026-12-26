@@ -54,6 +54,8 @@ var quitting := false
 var quit_route := ""   # what started the quit ("menu" or "window"), for logs and the quit route check
 var _launch_battle_pending := false
 var _fx_common_prefetched := false
+var _asked := {}       # issue 4614: every path Main saw a request for, FxAtlasStock's too. At the end none may be left (_drop_reads)
+var _leaving := false   # issue 4614: Main is going out of the tree, so this is its end (_take_back)
 
 
 # issue 1434 (LOAD13 cold title_load_5s: the window hid 5.2 s after the close): the last frames before a close, each
@@ -147,6 +149,8 @@ func _ahead_quiet() -> bool:
 	for path in [BATTLE_SCENE, FX_SCRIPT, HOST_SCRIPT]:
 		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			return false
+	if not _campaign_reading.is_empty():
+		return false
 	if not _showcase_prefetches.is_empty() or (_fx_common_prefetched and FxAtlasStock.pending_count() > 0):
 		return false
 	if _title_up():
@@ -212,9 +216,12 @@ func _drop_ahead() -> void:
 
 func _process(_dt: float) -> void:
 	_reap_retired_prefetches()
+	_step_campaign_read()
 	_step_ahead()
-	if _fx_common_prefetched and not quitting and FxAtlasStock.pending_count() > 0:
-		FxAtlasStock.settle_ready(1000)
+	if not quitting and FxAtlasStock.pending_count() > 0:
+		_asked.merge(FxAtlasStock._pending)   # the stock forgets one that failed, but leaves it on the loader
+		if _fx_common_prefetched:
+			FxAtlasStock.settle_ready(1000)
 	var now := Time.get_ticks_usec()
 	if _frame_t > 0:
 		var parts := _frame_parts()
@@ -239,13 +246,12 @@ func quit_clean(code := 0, route := "menu") -> void:
 		return
 	quitting = true
 	quit_route = route
+	var tree := get_tree()   # still here if Main leaves it during the waits below
 	if is_instance_valid(campaign) and campaign.C != null:
 		campaign.C.flush_async_saves()
 	var t0 := Time.get_ticks_msec()
-	# Hide first, then prevent a last resize/minimize draw from submitting more pipelines.
-	if route == "window" and DisplayServer.get_name() != "headless":
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
-		RenderingServer.render_loop_enabled = false
+	if route == "window":
+		_hide_window()
 	print("[main] quit (%s) at %d ms" % [route, t0])
 	if _frame_t > 0:
 		_frames.append("%d ms so far (this frame; %s)" % [(Time.get_ticks_usec() - _frame_t) / 1000, _frame_parts()])
@@ -260,6 +266,8 @@ func quit_clean(code := 0, route := "menu") -> void:
 		loading.append("backdrop %s" % str(showcase.get("load_phase")))
 	elif is_instance_valid(_staging_showcase):
 		loading.append("backdrop staging")
+	if not _campaign_reading.is_empty():
+		loading.append("campaign scripts")
 	var svc := WORLD_BAKE._find_service(get_tree())
 	# a world bake still to run belongs to a load; the deferred write ("#save") runs once loads are over, so it is not
 	if svc != null:
@@ -276,6 +284,9 @@ func quit_clean(code := 0, route := "menu") -> void:
 				n.stop_build()   # issue 1518: a load under way stops at its next step and starts no more work
 			if "quitting" in n:
 				n.quitting = true   # issue 521: an awaiting command must not draw on the freed HUD
+			# Issue 4614: its effects wake once more before it is freed. Switched off, as in _retire_battle, they stop there.
+			# Else the warm-up would load each atlas it still waits for in that frame, since _drop_reads takes them all.
+			n.process_mode = Node.PROCESS_MODE_DISABLED
 			n.queue_free()
 	if campaign != null and is_instance_valid(campaign):
 		campaign.queue_free()
@@ -289,25 +300,21 @@ func quit_clean(code := 0, route := "menu") -> void:
 		_retired = null
 	if music != null and is_instance_valid(music) and music.has_method("release"):
 		music.release()
+	# Issue 4614: at its exit the engine cuts a running script read short by failing every script it still needs, which
+	# prints script errors. So the reads end first, with the window hidden.
+	_drop_reads()
+	if not _retired_prefetches.is_empty():
+		_hide_window()
+		var from := Time.get_ticks_msec()
+		while not _retired_prefetches.is_empty() and Time.get_ticks_msec() < _drain_until:
+			await tree.process_frame
+			_reap_retired_prefetches()
+		print("[main] quit waited %d ms for reads" % (Time.get_ticks_msec() - from))
+		_give_up_reads()
 	# The title can start the panorama before the battle scene is read.
 	Title.SKY_READ.clear_static()
-	if not _scene_reading and ResourceLoader.has_cached(BATTLE_SCRIPT):
+	if ResourceLoader.has_cached(BATTLE_SCRIPT):
 		load(BATTLE_SCRIPT).drop_sky_pending()
-	if _scene_reading and ResourceLoader.load_threaded_get_status(BATTLE_SCENE) == ResourceLoader.THREAD_LOAD_LOADED:
-		ResourceLoader.load_threaded_get(BATTLE_SCENE)
-		_scene_reading = false
-	if _fx_reading and ResourceLoader.load_threaded_get_status(FX_SCRIPT) == ResourceLoader.THREAD_LOAD_LOADED:
-		ResourceLoader.load_threaded_get(FX_SCRIPT)
-		_fx_reading = false
-	if _host_reading and ResourceLoader.load_threaded_get_status(HOST_SCRIPT) == ResourceLoader.THREAD_LOAD_LOADED:
-		_host_script = ResourceLoader.load_threaded_get(HOST_SCRIPT)
-		_host_reading = false
-	Sfx.drop_pending()
-	if _fx_common_prefetched:
-		_fx_common_prefetched = false
-		FxAtlasStock.drain_pending()
-	_drop_ahead()
-	_drain_retired_prefetches_blocking(2000)
 	# Issue 3107: a rules step a left battle handed off is joined before the engine exits (it may still be thinking)
 	if ResourceLoader.has_cached(BATTLE_SCRIPT):
 		var tq := Time.get_ticks_msec()
@@ -316,8 +323,8 @@ func quit_clean(code := 0, route := "menu") -> void:
 			load(BATTLE_SCRIPT).reap_thinks(true)
 			print("[main] quit joined %d handed-off rules steps in %d ms" % [left, Time.get_ticks_msec() - tq])
 	var t_queued := Time.get_ticks_msec()
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await tree.process_frame
+	await tree.process_frame
 	var t1 := Time.get_ticks_msec()
 	# issue 1204: every script with a GPU-holding static is on one list (render/static_caches.gd)
 	StaticCaches.trace = true
@@ -334,7 +341,46 @@ func quit_clean(code := 0, route := "menu") -> void:
 	print("[main] quit stages: scenes freed + 2 frames %d ms, statics and fx drain %d ms, engine exit from %d ms" % [t1 - t0, t2 - t1, t2])
 	print("[main] quit split: stop and queue %d ms, dispose scenes %d ms, engine handoff wall ms %d" % [
 		t_queued - t0, t1 - t_queued, int(Time.get_unix_time_from_system() * 1000.0)])
-	get_tree().quit(code)
+	tree.quit(code)
+
+
+# Hide first, then prevent a last resize/minimize draw from submitting more pipelines.
+func _hide_window() -> void:
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+		RenderingServer.render_loop_enabled = false
+
+
+# Hands back every read Main has on the loader. One still running is left in _retired_prefetches until it ends.
+func _drop_reads() -> void:
+	if _drain_until == 0:
+		_drain_until = Time.get_ticks_msec() + read_drain_limit_ms
+	_drop_ahead()
+	_drop_campaign_read()
+	# The launch's own reads, whatever their flags say: a failed one is let go in play but stays on the loader. The last is a
+	# timing job's.
+	for path in [HOST_SCRIPT, BATTLE_SCENE, FX_SCRIPT, "res://world/world_planet.gd", LOAD_CLOCK_DRIVE_SCRIPT]:
+		_retire_prefetch_path(path)
+	_host_reading = false
+	_scene_reading = false
+	_fx_reading = false
+	# The battle's sound clips. Sfx takes only the ones already read and forgets the rest, so its list is copied first.
+	var clips: Array = Sfx._pending.keys()
+	Sfx.drop_pending()
+	for path: String in clips:
+		_retire_prefetch_path(path)
+	# The effects atlases. Their stock's own drain waits with no limit and leaves the failed ones, so they go the same way.
+	_asked.merge(FxAtlasStock._pending)
+	# The effects keep a list of the same paths, and a battle left with it would load each one here, in its exit. Main holds no
+	# fx.gd when a battle began before the launch asked for it, so the cached one is used then.
+	var fx: Variant = _fx_script if _fx_script is Script else (load(FX_SCRIPT) if ResourceLoader.has_cached(FX_SCRIPT) else null)
+	if fx is Script and fx.can_instantiate():
+		fx.LW_BOOK._pending.clear()
+	FxAtlasStock._pending.clear()
+	_fx_common_prefetched = false
+	for path: String in _asked.keys():
+		_retire_prefetch_path(path)
+	_asked.clear()
 
 
 # Issue 3107: the quit takes a stray lambda off RenderingServer while the GDScript language still exists
@@ -351,18 +397,27 @@ func _notification(what: int) -> void:
 
 
 func _exit_tree() -> void:
+	_leaving = true
+	_title_wait += 1   # issue 4614: a wait for a screen ends here, as in _clear
+	_quick_request += 1
+	if is_instance_valid(title):
+		title.free()   # its own waits look at the window, so none may go on outside the tree
+	title = null
 	if playtest_notes != null and is_instance_valid(playtest_notes):
 		if playtest_notes.has_method("cancel_note"):
 			playtest_notes.cancel_note()
 		playtest_notes.queue_free()
 		playtest_notes = null
 	_cancel_showcase_staging()
-	if _fx_common_prefetched:
-		_fx_common_prefetched = false
-		FxAtlasStock.drain_pending()
-	_drop_ahead()
-	_drain_retired_prefetches_blocking(2000)
+	# Issue 4614: no read outlives Main. In the game Main leaves only at the end, by SceneTree.quit() with no frame to follow,
+	# so this waits here. After quit_clean nothing is left, and it returns at once.
+	_drop_reads()
+	_drain_retired_prefetches_blocking(maxi(_drain_until - Time.get_ticks_msec(), 0))
+	_give_up_reads()
+	_join_stray_reads()
 	_close_session()
+	_leaving = false
+	_drain_until = 0
 
 
 # Issue 4287: a small file in user:// marks an open session, and a clean exit takes it away. One still there at the next
@@ -512,11 +567,11 @@ func _starts_quick_battle() -> bool:
 # or starting resource reads. Give Windows another message turn before doing launch work, not inside the draw callback.
 func _launch_after_first_frame() -> void:
 	await RenderingServer.frame_post_draw
-	if quitting:
+	if quitting or not is_inside_tree():
 		return
 	print("[main] first window frame at %d ms after the engine started" % Time.get_ticks_msec())
 	await get_tree().process_frame
-	if not quitting:
+	if not quitting and is_inside_tree():
 		_finish_launch(true)
 
 
@@ -562,7 +617,7 @@ func _finish_launch(prefetch := false) -> void:
 	if prefetch:
 		# Let the display change run through a frame before the workers compete for the loader.
 		await get_tree().process_frame
-		if quitting:
+		if quitting or not is_inside_tree():
 			return
 		if title_launch:
 			_prefetch_host()
@@ -591,14 +646,18 @@ func _finish_launch(prefetch := false) -> void:
 			# First paint owns the loader. Do not compete with hundreds of audio
 			# requests and the battle script graph for the title's host and fonts.
 			await RenderingServer.frame_post_draw
+			if not is_inside_tree():
+				return
 			await get_tree().process_frame
-			if quitting:
+			if quitting or not is_inside_tree():
 				return
 			# Issue 4587: Godot compiles scripts behind one lock, so a load() here after _prefetch_battle waits for the
 			# whole battle script graph (3.2 to 3.6 s frozen). Mount the note box first, and never by call_deferred.
 			_mount_playtest_notes()
 			if not is_instance_valid(title):
 				return
+			# Issue 4614: Continue is the likeliest click, and the battle needs most of these scripts too, so they go first.
+			_prefetch_campaign()
 			_prefetch_battle()
 		else:
 			_mount_playtest_notes.call_deferred()   # may still be inside _ready, when the root takes no new child
@@ -615,7 +674,7 @@ func _start_load_clock_drive() -> void:
 		return
 	while ResourceLoader.load_threaded_get_status(LOAD_CLOCK_DRIVE_SCRIPT) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		await get_tree().process_frame
-		if quitting:
+		if quitting or not is_inside_tree():
 			return
 	var script := ResourceLoader.load_threaded_get(LOAD_CLOCK_DRIVE_SCRIPT) as Script
 	if script == null or not script.can_instantiate():
@@ -670,6 +729,96 @@ func _prefetch_battle() -> void:
 	# Issue 1542: prefetch common-bucket FX atlases in background behind the Title screen.
 	if FxAtlasStock.prefetch_common_fx() > 0 or FxAtlasStock.pending_count() > 0:
 		_fx_common_prefetched = true
+
+
+# Issue 4614: Continue, New run and Career read their scripts inside the click, 1.2 to 1.9 s with the window frozen. Workers
+# read them behind the title, and a click that beats them waits a frame at a time (_campaign_scripts_ready).
+const CAREER_READ_AHEAD := ["res://story/story.gd", "res://ui/career/career_screen.gd"]   # what the title's Career opens
+var campaign_ahead_headless := false   # a check drives this (the dummy renderer is not safe to load on a worker)
+var hold_campaign_read := false        # campaign_host_prefetch_burn6_check only: the reads count as still running
+var _campaign_reading: Array[String] = []
+var _campaign_kept := {}               # path -> the script, held so the next load() finds it cached
+
+
+# A bot run opens its campaign in one step, and the recorder looks for the campaign one second after its click. A picture job
+# such as front_end_shots.gd (C37) calls new_run itself and takes its picture 0.3 s later.
+func _campaign_threaded() -> bool:
+	return not bot_mode and player_path == null and not _driven_by_script() and (campaign_ahead_headless or DisplayServer.get_name() != "headless")
+
+
+# The player's game runs in Godot's own SceneTree. One with a script is a job that drives the game (godot --script).
+func _driven_by_script(loop := Engine.get_main_loop()) -> bool:
+	return loop.get_script() != null
+
+
+func _prefetch_campaign() -> void:
+	if _host_reading or _host_unavailable or not _campaign_threaded():
+		return
+	_ask_campaign_reads(CAREER_READ_AHEAD + load(HOST_SCRIPT).READ_AHEAD)
+
+
+# The only way to the loader for these scripts. A click can beat the launch to it, in the frame of the first title draw, so
+# the note box is mounted here: its own load() would wait for every script a worker is compiling (issue 4587).
+func _ask_campaign_reads(paths: Array) -> void:
+	if quitting or not is_inside_tree():
+		return
+	_mount_playtest_notes()
+	for path: String in paths:
+		_read_campaign_script(path)
+
+
+func _read_campaign_script(path: String) -> void:
+	if _campaign_kept.has(path) or path in _campaign_reading or not ResourceLoader.exists(path):
+		return
+	if ResourceLoader.has_cached(path):
+		_campaign_kept[path] = load(path)
+	elif ResourceLoader.load_threaded_request(path) == OK:
+		_campaign_reading.append(path)
+
+
+# Takes a finished read off the loader, one a frame. A failed one goes too, so the next click asks for it again.
+func _step_campaign_read() -> void:
+	for path in _campaign_reading:
+		var status := ResourceLoader.THREAD_LOAD_IN_PROGRESS if hold_campaign_read else ResourceLoader.load_threaded_get_status(path)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			continue
+		_campaign_reading.erase(path)
+		var script := _collect_prefetch(path, status) as Script
+		if script != null and script.can_instantiate():
+			_campaign_kept[path] = script
+		return
+
+
+func _drop_campaign_read() -> void:
+	for path in _campaign_reading:
+		_retire_prefetch_path(path)
+	_campaign_reading.clear()
+	_campaign_kept.clear()
+
+
+# True once every script is held. It never waits when they already are, or where nothing is read on a worker. A pick that
+# is no longer wanted ends the wait too, so the caller asks _title_pick_live before it acts on either answer.
+const CAMPAIGN_WAIT_SAID_MS := 250   # a click still waiting after this says so
+func _campaign_scripts_ready(paths: Array, pick: int) -> bool:
+	if not _campaign_threaded():
+		return true
+	_ask_campaign_reads(paths)
+	var from := Time.get_ticks_msec()
+	var said := false
+	while _title_pick_live(pick):
+		# An open F9 note pauses the tree. No screen changes under it, even when the last read ended before it opened.
+		if get_tree().paused:
+			from = Time.get_ticks_msec()   # nothing is collected while it is paused, so that time does not count
+		elif not paths.any(func(path: String) -> bool: return path in _campaign_reading):
+			return paths.all(func(path: String) -> bool: return _campaign_kept.has(path) or not ResourceLoader.exists(path))
+		var waited := Time.get_ticks_msec() - from
+		if waited >= prefetch_limit_ms:
+			return false   # a stalled worker is left alone, never joined
+		if waited >= CAMPAIGN_WAIT_SAID_MS and not said and is_instance_valid(title):
+			said = true
+			title.toast("Still loading")
+		await get_tree().process_frame
+	return false
 
 
 # --check-export (run on the exported build): no test trees in the package, and the real parts of the game are in it
@@ -1199,6 +1348,19 @@ func _unhandled_input(e: InputEvent) -> void:
 
 # ---------------------------------------------------------------- screens
 
+# Issue 4614: the title's Career link loads its scripts inside the click, so it goes through Main's wait like the others.
+class MainTitle extends Title:
+	# A resize builds the menu again. It is watched before anything else can open over it.
+	func _rebuild() -> void:
+		if main.quitting:
+			return   # hiding the window at a quit is a resize too
+		super()
+		main._watch_title()
+
+	func _menu_link(t: String, cb: Callable, role := "link") -> Button:
+		return super(t, main.career_from_title if t == "Career" else cb, role)
+
+
 var _visited_title := false
 
 
@@ -1239,7 +1401,7 @@ func show_title(music_after_draw := false, from_game := false) -> void:
 			_title_music_after_draw()   # issue 1519: the music starts after the title's first frame, not inside it
 		else:
 			music.play_title()
-	title = Title.new()
+	title = MainTitle.new()
 	title.main = self
 	title.returning = _visited_title or from_game or retire_pending()
 	_visited_title = true
@@ -1372,21 +1534,37 @@ func _showcase_alive(gen: int, t0_id: int) -> bool:
 func _collect_prefetch(path: String, status: ResourceLoader.ThreadLoadStatus) -> Resource:
 	if status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 		return null
+	_asked[path] = true
 	return ResourceLoader.load_threaded_get(path)
+
+
+# Issue 4614: takes a read off the loader. False while it still runs. Godot counts the requests for a path and wants one
+# collect for each. In play only Main's own goes, because ship_view.gd may share the read with a request of its own. At the
+# end every one goes: a battle that tries a broken atlas again adds a request each time.
+const TAKE_MOST := 1000   # requests for one path in one call; the drain comes back for the rest until its limit
+func _take_back(path: String) -> bool:
+	var ending := quitting or _leaving
+	_asked[path] = true
+	for i in (TAKE_MOST if ending else 1):
+		var st := ResourceLoader.load_threaded_get_status(path)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return false
+		if st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			return true
+		ResourceLoader.load_threaded_get(path)
+	return not ending
 
 
 func _retire_prefetch_path(path: String) -> void:
 	if path.is_empty():
 		return
-	var st := ResourceLoader.load_threaded_get_status(path)
 	var sv = _sv_if_cached()
-	if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	if not _take_back(path):
 		if not (path in _retired_prefetches):
 			_retired_prefetches.append(path)
 		if sv != null:
 			sv.track_external_load(path)
 		return
-	_collect_prefetch(path, st)
 	_retired_prefetches.erase(path)
 	if sv != null:
 		sv.untrack_external_load(path)
@@ -1398,25 +1576,79 @@ func _reap_retired_prefetches() -> void:
 	var sv = _sv_if_cached()
 	var still_loading: Array[String] = []
 	for p in _retired_prefetches:
-		var st := ResourceLoader.load_threaded_get_status(p)
-		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if not _take_back(p):
 			still_loading.append(p)
-		else:
-			_collect_prefetch(p, st)
-			if sv != null:
-				sv.untrack_external_load(p)
+		elif sv != null:
+			sv.untrack_external_load(p)
 	_retired_prefetches = still_loading
 
 
-func _drain_retired_prefetches_blocking(limit_ms := 2000) -> void:
-	if _retired_prefetches.is_empty():
-		return
+# Issue 4614: how long a quit, or Main's exit, waits for its reads. The whole battle takes up to 20 s on a busy PC.
+var read_drain_limit_ms := 60000
+var _drain_until := 0   # when that ends, in ticks. The quit and the exit after it share it, so nothing is waited for twice
+
+
+# Each status asked for again in the same frame syncs the rendering server, so a worker that makes a texture gets its turn.
+func _drain_retired_prefetches_blocking(limit_ms := read_drain_limit_ms) -> void:
 	var deadline := Time.get_ticks_msec() + limit_ms
 	while not _retired_prefetches.is_empty():
 		_reap_retired_prefetches()
 		if _retired_prefetches.is_empty() or Time.get_ticks_msec() >= deadline:
 			break
 		OS.delay_usec(1000)
+
+
+# Main waits no longer for a read that does not end. It is named in the log and left to the engine, whose own exit waits for it.
+func _give_up_reads() -> void:
+	if not _retired_prefetches.is_empty():
+		printerr("[main] exit: still reading after %d ms, left to the engine: %s" % [read_drain_limit_ms, ", ".join(_retired_prefetches)])
+		_retired_prefetches.clear()
+
+
+# Issue 4614: a worker that compiles a script reads each file the script preloads itself, and the worker task Godot queued
+# for that file is left over. It runs once a slot is free, after the script has been handed over, and no load status shows
+# it. Late ones are common on a pool of up to six threads, which has one slot for reads. The engine's exit frees the loader's
+# records first, so a left over task then works on freed memory: load errors, or an exit that never ends (Godot 4.7,
+# ResourceLoader::clear_thread_load_tasks). So one task goes into every slot, and none leaves before all have started. Tasks
+# start in order, so by then every task queued before them has ended.
+const STRAY_LIMIT_MS := 5000
+func _join_stray_reads() -> void:
+	var slots := read_slots()
+	var limit_ms := mini(STRAY_LIMIT_MS, read_drain_limit_ms)
+	var deadline := Time.get_ticks_msec() + limit_ms
+	var started := Semaphore.new()
+	var leave := Semaphore.new()
+	var tasks: Array[int] = []
+	for slot in slots:
+		tasks.append(WorkerThreadPool.add_task(_fill_slot.bind(started, leave), false, "stray read join"))
+	var missing := slots
+	while missing > 0 and Time.get_ticks_msec() < deadline:
+		if started.try_wait():
+			missing -= 1
+		else:
+			RenderingServer.force_sync()   # a worker that makes a material may be waiting for this thread
+			OS.delay_usec(500)
+	for slot in slots:
+		leave.post()
+	if missing > 0:
+		printerr("[main] exit: other worker tasks still ran after %d ms" % limit_ms)
+		return
+	for task in tasks:
+		WorkerThreadPool.wait_for_task_completion(task)
+
+
+static func _fill_slot(started: Semaphore, leave: Semaphore) -> void:
+	started.post()
+	leave.wait()
+
+
+# How many low-priority tasks, which every threaded read is, the pool runs at once: the engine's own sum. 0 with no pool.
+static func read_slots() -> int:
+	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if threads < 0:
+		threads = OS.get_processor_count()
+	var share := float(ProjectSettings.get_setting("threading/worker_pool/low_priority_thread_ratio", 0.3))
+	return 0 if threads == 0 else clampi(int(threads * share), 1, maxi(1, threads - 1))
 
 
 func retired_prefetch_count() -> int:
@@ -1466,15 +1698,15 @@ func _new_showcase_api(api_res: Script) -> Object:
 func _drain_showcase_prefetches(keep: bool) -> void:
 	var still_loading: Array[String] = []
 	for p in _showcase_prefetches:
+		if not keep:
+			_retire_prefetch_path(p)
+			continue
 		var st := ResourceLoader.load_threaded_get_status(p)
 		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			if keep:
-				still_loading.append(p)
-			else:
-				_retire_prefetch_path(p)
-		elif st == ResourceLoader.THREAD_LOAD_LOADED:
-			var res := ResourceLoader.load_threaded_get(p)
-			if keep and res != null:
+			still_loading.append(p)
+		else:
+			var res := _collect_prefetch(p, st)
+			if res != null:
 				_showcase_kept.append(res)
 	_showcase_prefetches = still_loading
 	if not keep:
@@ -1495,6 +1727,7 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 				if not (p in pending):
 					pending.append(p)
 				continue
+			_collect_prefetch(p, rst)   # a failed one goes first, or the request below would only join it
 		if p in _showcase_prefetches:
 			if not (p in pending):
 				pending.append(p)
@@ -1518,7 +1751,7 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 			var p: String = pending[i]
 			var st := ResourceLoader.load_threaded_get_status(p)
 			if st == ResourceLoader.THREAD_LOAD_LOADED:
-				var res := ResourceLoader.load_threaded_get(p)
+				var res := _collect_prefetch(p, st)
 				if res != null:
 					_showcase_kept.append(res)
 				pending.remove_at(i)
@@ -1530,6 +1763,7 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 			elif st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 				i += 1
 			else:
+				_collect_prefetch(p, st)
 				pending.remove_at(i)
 				_showcase_prefetches.erase(p)
 		if pending.is_empty():
@@ -1738,6 +1972,7 @@ func _host_still_reading() -> bool:
 
 func _clear() -> void:
 	_title_wait += 1   # a title still waiting on the host read is not shown over the new screen
+	_quick_request += 1   # issue 4614: nor does a pick still waiting on the old title open its screen
 	close_pause_menu()
 	_cancel_showcase_staging()
 	if title != null and is_instance_valid(title):
@@ -1762,6 +1997,18 @@ func new_run(opts := {}) -> void:
 	if host == null or not host.can_instantiate():
 		title.toast("The campaign could not load.")
 		return
+	if is_instance_valid(campaign):
+		return   # issue 4614: a second press in the frame that opened it
+	var pick := _title_pick()
+	var ready := true
+	if not opts.has("player_path_seed"):   # only a job gives one, and it looks for the campaign at once (load_clock_drive.gd)
+		ready = await _campaign_scripts_ready(host.READ_AHEAD, pick)
+	if not _title_pick_live(pick):
+		return
+	if not ready:
+		if is_instance_valid(title):
+			title.toast("The campaign could not load.")
+		return
 	campaign = host.new()
 	_clear()
 	add_child(campaign)
@@ -1776,6 +2023,18 @@ func new_run(opts := {}) -> void:
 		opts = opts.duplicate()
 		opts["player_path_seed"] = int(args["player-path-seed"])
 	campaign.start(self, opts)
+
+
+# Issue 4614: the title's Career, which opens over the title.
+func career_from_title() -> void:
+	var pick := _title_pick()
+	var ready := await _campaign_scripts_ready(CAREER_READ_AHEAD, pick)
+	if not _title_pick_live(pick) or not is_instance_valid(title):
+		return
+	if not ready:
+		title.toast("Career could not load.")
+		return
+	load(CAREER_READ_AHEAD[0]).open_standalone(title)
 
 
 static func campaign_has_save() -> bool:
@@ -1797,6 +2056,7 @@ var prefetch_limit_ms := 30000
 var _host_unavailable := false
 var _battle_notice := false
 var _quick_request := 0
+var _pick_title := 0   # the title the waiting pick was made on (_title_id)
 
 
 func battle_parts_ready() -> bool:
@@ -1821,7 +2081,7 @@ func battle_parts_ready() -> bool:
 		if Time.get_ticks_msec() >= deadline:
 			return false
 		await get_tree().process_frame
-	if quitting:
+	if quitting or not is_inside_tree():
 		return false
 	if _fx_reading:
 		_fx_script = ResourceLoader.load_threaded_get(FX_SCRIPT)
@@ -1848,15 +2108,15 @@ var _title_painted_said := false
 # issue 1518 (Artoo on PR 1445, 6784b6b1): the launch to the first painted title menu, on a line of its own, once per run
 func _say_title_painted(t: Node) -> void:
 	await RenderingServer.frame_post_draw
-	if is_instance_valid(t) and t == title:
+	if t == title and _title_up():
 		print("[main] title menu painted at %d ms after the engine started (first button: %s)" % [Time.get_ticks_msec(), str(t.get("first_label"))])
 		if DisplayServer.get_name() == "headless" or OS.has_environment("VS_NO_BAKE_WARM"): return
 		await get_tree().create_timer(2.0).timeout
 		# Issue 4107: wait until any in-flight title backdrop staging completes and load world_planet.gd
 		# on a background thread so warm_pipeline never contends with title frames.
-		while not quitting and is_instance_valid(t) and t == title and (_staging_showcase != null or (is_instance_valid(showcase) and showcase.get("showcase_ready") == false)):
+		while not quitting and t == title and _title_up() and (_staging_showcase != null or (is_instance_valid(showcase) and showcase.get("showcase_ready") == false)):
 			await get_tree().process_frame
-		if not quitting and is_instance_valid(t) and t == title:
+		if not quitting and t == title and _title_up():
 			const PLANET_SCRIPT := "res://world/world_planet.gd"
 			var pl: Variant = null
 			if ResourceLoader.has_cached(PLANET_SCRIPT):
@@ -1874,7 +2134,7 @@ func _say_title_painted(t: Node) -> void:
 						own_req = true
 				if own_req:
 					_planet_warmup_path = PLANET_SCRIPT
-					while not quitting and is_instance_valid(t) and t == title and _planet_warmup_path == PLANET_SCRIPT and ResourceLoader.load_threaded_get_status(PLANET_SCRIPT) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+					while not quitting and t == title and _title_up() and _planet_warmup_path == PLANET_SCRIPT and ResourceLoader.load_threaded_get_status(PLANET_SCRIPT) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 						await get_tree().process_frame
 					if _planet_warmup_path == PLANET_SCRIPT:
 						_planet_warmup_path = ""
@@ -1884,11 +2144,11 @@ func _say_title_painted(t: Node) -> void:
 						elif done_st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 							_retire_prefetch_path(PLANET_SCRIPT)
 				elif PLANET_SCRIPT in _showcase_prefetches:
-					while not quitting and is_instance_valid(t) and t == title and PLANET_SCRIPT in _showcase_prefetches:
+					while not quitting and t == title and _title_up() and PLANET_SCRIPT in _showcase_prefetches:
 						await get_tree().process_frame
 					if ResourceLoader.has_cached(PLANET_SCRIPT):
 						pl = load(PLANET_SCRIPT)
-			if pl != null and not quitting and is_instance_valid(t) and t == title:
+			if pl != null and not quitting and t == title and _title_up():
 				WORLD_BAKE.service(get_tree()).warm_pipeline(pl.bake_code(), pl.warm_params())
 
 
@@ -1921,7 +2181,7 @@ func _instantiate_battle(backdrop := false) -> Node:
 
 
 func _battle_load_failed() -> void:
-	if quitting:
+	if quitting or not is_inside_tree():
 		return
 	if not is_instance_valid(title):
 		await show_title()
@@ -1929,7 +2189,33 @@ func _battle_load_failed() -> void:
 		title.toast(BATTLE_LOAD_NOTICE)
 
 
-func _cancel_quick(_child: Node) -> void:
+# The title waits for one pick at a time. A newer pick ends the one still waiting, and so does anything opened over the
+# title (Career enters the title itself, Settings and Credits enter its root control) and leaving the title (_clear).
+func _title_pick() -> int:
+	_quick_request += 1
+	_pick_title = _title_id()
+	_watch_title()
+	return _quick_request
+
+
+func _title_id() -> int:
+	return title.get_instance_id() if _title_up() else 0
+
+
+func _watch_title() -> void:
+	if is_instance_valid(title):
+		for parent in [title, title.root]:
+			if not parent.child_entered_tree.is_connected(_cancel_quick):
+				parent.child_entered_tree.connect(_cancel_quick)
+
+
+func _title_pick_live(pick: int) -> bool:
+	return is_inside_tree() and not quitting and pick == _quick_request and _title_id() == _pick_title and battle == null
+
+
+func _cancel_quick(child: Node) -> void:
+	if is_instance_valid(title) and child == title.root:
+		return   # issue 4614: a resize builds the menu again, which is no pick (MainTitle._rebuild)
 	_quick_request += 1
 
 
@@ -1937,17 +2223,11 @@ func _cancel_quick(_child: Node) -> void:
 # a click while it is still read never holds the window; the title must still be the screen when it ends
 func quick_battle_from_title() -> void:
 	LoadClock.click("quick")
-	var t0 := title
-	if not is_instance_valid(t0):
+	if not is_instance_valid(title):
 		return
-	# Career enters the title itself. Settings and Credits enter its root control.
-	_quick_request += 1
-	var request := _quick_request
-	for parent in [t0, t0.root]:
-		if not parent.child_entered_tree.is_connected(_cancel_quick):
-			parent.child_entered_tree.connect(_cancel_quick)
+	var pick := _title_pick()
 	var ready := await battle_parts_ready()
-	if request != _quick_request or title != t0 or not is_instance_valid(title) or battle != null or quitting:
+	if not _title_pick_live(pick):
 		return
 	if not ready:
 		_battle_load_failed()
