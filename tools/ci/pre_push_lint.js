@@ -404,6 +404,7 @@ function run(options, tmp, report, pending) {
   const voiceLintTests = path.join(__dirname, 'ui_voice_lint_tests.js');
   if (fs.existsSync(voiceLint)) {
     const voiceSpecs = ['godot/ui', 'godot/campaign', 'godot/scenes/battle',
+      'godot/main', 'godot/rules/rules.gd',
       'godot/rules/data/tables.json', 'godot/campaign/data/campaign_tables.json',
       'tools/ci/ui_voice_lint.js', 'tools/ci/ui_voice_lint_baseline.json'];
     let voiceRoot = root;

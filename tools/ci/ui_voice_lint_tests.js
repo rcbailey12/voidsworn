@@ -21,8 +21,7 @@ function withFixture(contents) {
     touched.push(full);
   }
   try {
-    const { counts, samples } = scanOne(root);
-    return { counts, samples };
+    return scanOne(root);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -340,6 +339,31 @@ for (const [id, text, rule] of [
     got.every(c => JSON.stringify(c) === JSON.stringify({ [rule]: 1 })), JSON.stringify(got));
 }
 
+expectRuleFires('V14_number_word', 'Two [b]hexes[/b] from the station.');
+expectRuleFires('V14_number_word', 'Ten slots');
+expectRuleClean('V14_number_word', 'One ship and two pilots have 3 guns.');
+expectRuleFires('V15_vague_amount', 'Gain a further 5 credits.');
+expectRuleFires('V15_vague_amount', 'Repair some hull.');
+expectRuleClean('V15_vague_amount', 'Some captains prefer a light hull.');
+expectRuleFires('V16_hunt_timer', 'Hunt timer');
+expectRuleClean('V16_hunt_timer', 'Strike craft');
+{
+  const { counts, samples, warnings } = withFixture({
+    'godot/main/title.gd': 'var t = d.get("Accuracy", "Three wings")\nvar s = t.replace("Two guns", "Two perks")',
+    'godot/main/test/title.gd': 'var s = "Three guns"',
+    'godot/main/f1_trace.gd': 'var t = "Hunt timer"',
+    'godot/rules/rules.gd': 'log_line("Four ships! Accuracy")\nif t.contains("Five hexes"): pass',
+    'godot/rules/sim/trace.gd': 'var t = "Six guns"',
+    'godot/rules/data/tables.json': JSON.stringify({ prompt: 'Stop here. Hold fire.' }),
+  });
+  check('main counts fallback and replacement, skips keys, needles and tests',
+    counts['main.V14_number_word'] === 2 && counts['main.V11_noncanon'] === 0 && counts['main.V16_hunt_timer'] === 0);
+  check('battle log has separate counts, simulator stays out', counts['rules.V14_number_word'] === 1 &&
+    counts['rules.V11_noncanon'] === 1 && counts.V14_number_word === 0 &&
+    samples['rules.V06_exclaim'][0].file === 'godot/rules/rules.gd');
+  check('short runs in tables are advisory', warnings.length === 1 && warnings[0].includes('prompt'));
+}
+
 // --- JSON coverage (both tables must be scanned) ---------------------------------------------------------------------
 const jsonFixture = withFixture({
   'godot/rules/data/tables.json': JSON.stringify({
@@ -422,6 +446,11 @@ check('files in a test folder are skipped',
     const res = run(snapRoot);
     check('loadBaseline reads baseline from scanned root (snapshot mode)',
       res.ok, 'problems=' + JSON.stringify(res.problems));
+    fs.mkdirSync(path.join(snapRoot, 'godot/main'), { recursive: true });
+    fs.writeFileSync(path.join(snapRoot, 'godot/main/title.gd'), 'var t = "Hold the station!"');
+    const raised = run(snapRoot);
+    check('unused UI slack cannot cover a new main finding',
+      !raised.ok && raised.problems[0].startsWith('main.V06_exclaim'));
   } finally {
     fs.rmSync(snapRoot, { recursive: true, force: true });
   }

@@ -2,7 +2,7 @@
 // Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A, Refs 4366): the one Voidsworn voice gate.
 //
 // Scans every player-facing string in the live game (godot/ui/**, godot/campaign/**, godot/scenes/battle/**,
-// godot/rules/data/tables.json, godot/campaign/data/campaign_tables.json) for AI-slop patterns and non-canonical terms.
+// godot/main, godot/rules/rules.gd and the two game tables) for AI-slop patterns and non-canonical terms.
 // Test folders and comment-only lines are skipped (the rules apply to what the player reads, not to notes).
 //
 // Each rule has a ceiling in ui_voice_lint_baseline.json. A rule fires when the count exceeds its ceiling. ZERO-ceiling
@@ -41,6 +41,9 @@
 //   V11 Non-canonical term (accuracy, squadron, armour, "4 bear", raw decimal multiplier) . ceiling [any/prose mix]
 //   V12 Ship called "she" or "her" ................. ceiling    [prose]
 //   V13 Curly quote or apostrophe .................. ceiling    [any]
+//   V14 Number words before game units ............. ceiling    [any]
+//   V15 Vague amount ............................... ceiling    [any]
+//   V16 Hunt timer ................................. ceiling    [any]
 //
 // Usage: node tools/ci/ui_voice_lint.js [repo root]  (prints each finding and a summary)
 //        node tools/ci/ui_voice_lint.js --json       (JSON output for callers)
@@ -49,6 +52,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOTS = ['godot/ui', 'godot/campaign', 'godot/scenes/battle'];
+const BATTLE_LOG = 'godot/rules/rules.gd';
 const JSON_FILES = ['godot/campaign/data/campaign_tables.json', 'godot/rules/data/tables.json'];
 
 // V01 em dash, V09 unicode minus, V13 curly quotes: character-level, in any player-facing string.
@@ -78,6 +82,9 @@ const RE_FIELD_DOTS = /\S\s[\u00b7|]\s\S[^\n]*/g;
 // HUNTER_VOICE are tips the game gives the player, so V06 reads those.
 const RE_EXCLAIM = /!/g;
 const RE_HUNTER_SPEECH = /^tables\.(?:HUNTER_LINES|HUNTER_VOICE\.[^.]+\.(?!lessons\.)[^.]+)\./;
+
+// Short runs can be intentional character speech. Report them for review only.
+const RE_CLIPPED = /(?:^|[.!?]\s+)(?:[\w']+(?:\s+[\w']+){0,2}[.!?]\s+)[\w']+(?:\s+[\w']+){0,2}[.!?](?:\s|$)/;
 
 // V07 hype and essay words the bible bans. Case-insensitive, word-bound. Neon R1 adds "quietly", "whispers" and
 // includes multi-word "nothing happens" / "echoes of" patterns as a separate regex.
@@ -150,7 +157,17 @@ const RULES = {
   V11_decimal: { re: RE_RAW_DECIMAL, zero: false, tier: 'prose', label: 'raw decimal multiplier (write as percent)' },
   V12_ship_pronoun: { re: RE_SHIP_NEAR, zero: false, tier: 'prose', label: 'ship called she or her' },
   V13_curly: { re: RE_CURLY, zero: false, tier: 'any', label: 'curly quote or apostrophe' },
+  V14_number_word: { re: /\b(?:two|three|four|five|six|seven|eight|nine|ten)\s+(?:hex(?:es)?|rounds?|guns?|ships?|wings?|perks?|slots?)\b/gi,
+    tier: 'any', label: 'write game quantities in digits' },
+  V15_vague_amount: { re: /\b(?:a\s+further|some\s+(?:hull|shields?|armor|aim|damage|speed|movement|heat|power|energy|credits?|renown))\b/gi,
+    tier: 'any', label: 'give the amount' },
+  // Strike craft awaits a separate ruling on class names.
+  V16_hunt_timer: { re: /\bhunt\s+timers?\b/gi, tier: 'any', label: 'hunt timer' },
 };
+
+// Refs #4685. Keep separate budgets so a UI cleanup cannot mask a new battle-log violation.
+const BUCKETS = Object.fromEntries(['', 'main.', 'rules.'].flatMap(prefix =>
+  Object.entries(RULES).map(([id, rule]) => [prefix + id, rule])));
 
 // Walk a directory, return every .gd file outside a 'test' folder.
 function listGd(root, dir) {
@@ -237,8 +254,9 @@ function stringsFromGd(text) {
         if (text[j] === '\n') line++;
         s += text[j]; j++;
       }
-      const compared = line === startLine && isEqualityOperand(text, i, j);
-      if (!compared) out.push({ text: decodeGdEscapes(s), line: startLine });
+      // A lookup key or search needle is internal. Keep the fallback or replacement text.
+      const lookup = /\.(?:get|has|begins_with|contains|replace)\s*\(\s*$/.test(text.slice(Math.max(0, i - 80), i));
+      if (!lookup && !isEqualityOperand(text, i, j)) out.push({ text: decodeGdEscapes(s), line: startLine });
       i = j + 1;
       continue;
     }
@@ -337,17 +355,25 @@ function isProse(raw) {
 function scanOne(root) {
   const files = [];
   for (const dir of ROOTS) for (const rel of listGd(root, dir)) files.push({ path: rel, kind: 'gd' });
+  for (const rel of listGd(root, 'godot/main')) files.push({ path: rel, kind: 'gd', prefix: 'main.' });
+  if (fs.existsSync(path.join(root, BATTLE_LOG))) files.push({ path: BATTLE_LOG, kind: 'gd', prefix: 'rules.' });
   for (const rel of JSON_FILES) if (fs.existsSync(path.join(root, rel))) files.push({ path: rel, kind: 'json' });
-  const counts = Object.fromEntries(Object.keys(RULES).map(k => [k, 0]));
-  const samples = Object.fromEntries(Object.keys(RULES).map(k => [k, []]));
-  for (const { path: rel, kind } of files) {
+  const counts = Object.fromEntries(Object.keys(BUCKETS).map(k => [k, 0]));
+  const samples = Object.fromEntries(Object.keys(BUCKETS).map(k => [k, []]));
+  const warnings = [];
+  for (const { path: rel, kind, prefix = '' } of files) {
     const text = fs.readFileSync(path.join(root, rel), 'utf8');
     const strings = kind === 'gd' ? stringsFromGd(text) : stringsFromJson(text);
     for (const { text: raw, line, path: field = '' } of strings) {
       const anyGate = !isObviousCode(raw);
       const proseGate = isProse(raw);
       const s = visibleText(raw);
-      for (const [id, rule] of Object.entries(RULES)) {
+      if (kind === 'json' && proseGate && !RE_HUNTER_SPEECH.test(field) && RE_CLIPPED.test(s)) {
+        warnings.push(rel + ' ' + field + ': check short sentences ' + JSON.stringify(s.slice(0, 80)));
+      }
+      for (const [name, rule] of Object.entries(RULES)) {
+        if (name === 'V16_hunt_timer' && rel.endsWith('/f1_trace.gd')) continue;
+        const id = prefix + name;
         const gate = rule.tier === 'any' ? anyGate : proseGate;
         if (!gate || rule.skipPath?.test(field)) continue;
         if (rule.stringTest && !rule.stringTest(raw)) continue;  // raw: a lone dash inside tags is drawn on screen
@@ -360,7 +386,7 @@ function scanOne(root) {
       }
     }
   }
-  return { counts, samples };
+  return { counts, samples, warnings };
 }
 
 function snippet(s, index) {
@@ -382,10 +408,10 @@ function loadBaseline(root) {
 }
 
 function run(root) {
-  const { counts, samples } = scanOne(root);
+  const { counts, samples, warnings } = scanOne(root);
   const baseline = loadBaseline(root);
   const problems = [];
-  for (const [id, rule] of Object.entries(RULES)) {
+  for (const [id, rule] of Object.entries(BUCKETS)) {
     const ceiling = rule.zero ? 0 : (baseline.ceilings?.[id] ?? 0);
     const count = counts[id];
     if (count > ceiling) {
@@ -393,7 +419,7 @@ function run(root) {
       problems.push(`${id} ${rule.label}: ${count} found, ceiling ${ceiling}\n    ${examples}`);
     }
   }
-  return { ok: problems.length === 0, problems, counts };
+  return { ok: problems.length === 0, problems, counts, warnings };
 }
 
 module.exports = { RULES, scanOne, run, stringsFromGd, stringsFromJson, decodeGdEscapes, countMatches, loadBaseline, isProse, isObviousCode, visibleText };
@@ -406,15 +432,16 @@ if (require.main === module) {
   if (calibrate) {
     const { counts } = scanOne(root);
     const ceilings = {};
-    for (const id of Object.keys(RULES)) if (!RULES[id].zero) ceilings[id] = counts[id];
+    for (const id of Object.keys(BUCKETS)) if (!BUCKETS[id].zero) ceilings[id] = counts[id];
     console.log(JSON.stringify({ ceilings }, null, 2));
     process.exit(0);
   }
-  const { ok, problems, counts } = run(root);
+  const { ok, problems, counts, warnings } = run(root);
   if (jsonOut) {
-    console.log(JSON.stringify({ ok, problems, counts }, null, 2));
+    console.log(JSON.stringify({ ok, problems, counts, warnings }, null, 2));
   } else {
     for (const p of problems) console.log('  ' + p);
+    for (const warning of warnings) console.log('NOTE ' + warning);
     const summary = Object.entries(counts).map(([id, c]) => `${id}=${c}`).join(' ');
     console.log(`${ok ? 'PASS' : 'FAIL'}: ui_voice_lint, ${summary}`);
   }
