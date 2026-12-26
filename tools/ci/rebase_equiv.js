@@ -16,9 +16,9 @@ const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
 
 const ROOT = path.resolve(__dirname, '../..');
-// One independent row for each check script, in any order.
+// One independent row for each check script, in any order. The classes are the ones godot_registry.js accepts.
 const REGISTRY = 'godot/tools/ci/godot_checks.txt';
-const ROW = /^(?:headless|gpu|retired)\|([^|]+)\|/;
+const ROW = /^(?:headless|gpu|retired|removed)\|([^|]+)\|/;
 // 2: whole files. A receipt from version 1 allowed main to change other parts of a reviewed file.
 const VERSION = 2;
 const SHA = /^[0-9a-f]{40}$/;

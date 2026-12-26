@@ -163,12 +163,23 @@ for (const [name, reason, rows] of [
     ['main edited a comment', /main changed, moved or removed/, list().replace('# checks', '# all checks')],
     ['main added a comment', /not a check row/, list('# new part')],
     ['main listed the same script', /main added a row for a script this branch lists/, list(row('mine', 'gpu'))],
+    ['main marked the same script removed', /main added a row for a script this branch lists/, list(row('mine', 'removed'))],
   ]) { const to = base(text, name); check('check list: ' + name, 'CHANGED', old, on(to, name === 'main moved a row' ? text + mine + '\n' : add(text)), to, because(reason)); }
   const swapped = ['# checks', row('z'), row('a'), theirs, mine, ''].join('\n');
   check('check list: the branch moved other rows', 'CHANGED', old, on(main, swapped), main, because(/other rows were moved/));
   // The branch turns a row into another and main adds one.
-  const retire = text => text.replace(row('a'), row('a', 'retired'));
-  check('check list: a reviewed edit of a row', 'EQUIVALENT', commit(root, { [LIST]: retire(list()) }), commit(main, { [LIST]: retire(list(theirs)) }), main);
+  for (const kind of ['retired', 'removed']) {
+    const turn = text => text.replace(row('a'), row('a', kind));
+    check('check list: a reviewed row turned ' + kind, 'EQUIVALENT', commit(root, { [LIST]: turn(list()) }), commit(main, { [LIST]: turn(list(theirs)) }), main);
+  }
+  // Issue 4620: every class the reader of the list accepts is a check row here too.
+  const reader = fs.readFileSync(path.resolve(__dirname, '../../../tools/ci/godot_registry.js'), 'utf8');
+  const classes = /^const CLASSES = \[(.+)\];$/m.exec(reader)[1].match(/\w+/g);
+  assert.ok(classes.includes('headless') && classes.includes('removed'), 'classes in godot_registry.js: ' + classes);
+  for (const kind of classes) {
+    const other = row('other', kind), to = base(list(other), 'Main added a ' + kind + ' row');
+    check('check list: main added a ' + kind + ' row', 'EQUIVALENT', old, on(to, list(other, mine)), to);
+  }
 }
 
 // The head has to be on the base itself.
