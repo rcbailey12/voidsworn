@@ -629,7 +629,7 @@ func _group_hold() -> void:
 	battle._kill_hold("flag", ids)
 	var fired_t := -1.0
 	var capped_t := -1.0
-	var tail: float = BATTLE.KILL_CAPITAL_AFTER + float(fx.DEATH_SLOW_S)
+	var tail: float = BATTLE.KILL_FLAGSHIP_AFTER + float(fx.DEATH_SLOW_S)   # the focus is a flagship of cruiser size
 	var until: float = fx.now + 8.0
 	while fx.now < until and battle.kill_core_capped == 0:
 		fx.step(1.0 / 60.0)

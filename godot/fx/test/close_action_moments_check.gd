@@ -2,8 +2,9 @@ extends SceneTree
 # Issues 1524, 1461 and 2039: the close-action effects fire at their battle moment, with their approved sound, and keep the
 # moment's pace. The live battle scene (test battle s1) plays a ram (with a one-hex charge) and an admiral's
 # command through its own _play_event, with a recording fx stand-in and a recording sound layer:
-#   ram:     the move finishes first; the ram volley (weapon_id ram) lands on the same frame as evt_ram_impact (gain 0.8 at
-#            the target); the hold after it stays 500 ms of battle pace.
+#   ram:     the move finishes first; the ram volley (weapon_id ram) lands on the same frame as evt_ram_impact (at the
+#            target, louder by the share of its hull the ram took); with both ships alive the hold after it stays 500 ms of
+#            battle pace.
 #   command: the flagship pulse plays under the banner with the approved player cue ui_command_issue;
 #            the hold stays the banner pace plus 140 ms.
 # Headless:  godot --headless --path godot --script res://fx/test/close_action_moments_check.gd
@@ -184,11 +185,12 @@ func _run() -> void:
 	_check(not eng.is_empty(), "the ram's charge moved the ship (its drive was driven)")
 	_check(not v.is_empty() and not eng.is_empty() and int(v[0]) >= int(eng[0]), "the hit lands after the charge (volley frame %s, last drive frame %s)" % [str(v[0]) if not v.is_empty() else "-", str(eng[0]) if not eng.is_empty() else "-"])
 	var ram_opts: Dictionary = {} if ram.is_empty() else ram[4][0]
-	_check(is_equal_approx(float(ram_opts.get("gain", 0.0)), 0.8) and ram_opts.get("pos") == b._pos(foe),
-		"the ram's approved impact plays at the target at gain 0.8")
+	var share := 1.0 / float(b.VU[foe]["maxHp"])   # one point of damage
+	_check(share > 0.0 and share < 0.1 and is_equal_approx(float(ram_opts.get("gain", 0.0)), 0.8 + 0.4 * share) and ram_opts.get("pos") == b._pos(foe),
+		"the ram's approved impact plays at the target, at 0.8 and a little for its %.3f of the hull (%.4f)" % [share, float(ram_opts.get("gain", 0.0))])
 	_check(not ram.is_empty() and not v.is_empty() and int(ram[0]) == int(v[0]), "the impact and the crumple land on the same frame")
 	_check(_first("fx", "pop").is_empty(), "no placeholder pop")
-	_check(_held_ok(held, 500.0 * SPEED), "the ram keeps its 500 ms hold (%.1f game ms at pace %.2f, want %.0f to %.0f)" % [held, SPEED, 500.0 * SPEED, 500.0 * SPEED + 2.0 * clock.max_dt])
+	_check(_held_ok(held, 500.0 * SPEED), "a ram both ships survive keeps its 500 ms hold (%.1f game ms at pace %.2f, want %.0f to %.0f)" % [held, SPEED, 500.0 * SPEED, 500.0 * SPEED + 2.0 * clock.max_dt])
 	_check(_sounds() == ["evt_ram_impact"], "the ram plays only its approved impact (%s)" % str(_sounds()))
 	_check(not _first("sfx", "engine").is_empty(), "a forward ram still starts the main drive loop")
 

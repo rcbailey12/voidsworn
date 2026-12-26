@@ -247,8 +247,8 @@ func _late_cut(stall_through_deadline: bool, release_past_deadline := false, fla
 	_check(not battle.cine_saved.is_empty(), "camera holds on the real core birth")
 	await create_timer(1.0).timeout
 	if flagship or capital:
-		_check(not battle.cine_saved.is_empty() and is_equal_approx(battle.kill_hold_until - battle.game_t, 2.5 + beat),
-			"capital or flagship camera holds for a 2.5 s tail, plus the beat only when motion is on")
+		_check(not battle.cine_saved.is_empty() and is_equal_approx(battle.kill_hold_until - battle.game_t, (3.2 if flagship else 2.5) + beat),
+			"camera holds for %.1f s on a %s, plus the beat only when motion is on" % [3.2 if flagship else 2.5, "flagship" if flagship else "capital"])
 		battle.api = RefCounted.new()
 		var key := InputEventKey.new()
 		key.keycode = KEY_K

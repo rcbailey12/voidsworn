@@ -2,7 +2,8 @@ extends SceneTree
 # Issue 4471 (Playtest 9 notes 001 and 015). Headless.
 #   1. One size rule, by class (HT.fx_band), for the kill and volley cuts, the capital frame, the shockwave and the music:
 #      every hull in the rules tables, all six factions by four classes. No wing gets a kill camera.
-#   2. A small hull of every faction holds the kill camera until it breaks, then KILL_AFTER, with no slow motion (R73).
+#   2. A small hull of every faction holds the kill camera until it breaks, then 0.35 s (Chorus 0.80 s, issue 4765), with no
+#      slow motion (R73).
 #   3. A killing shot hands its cut to the kill cut: the camera goes back to the board once, after the wreck has broken.
 #      A wreck with no cut ready, the player's own camera, K and a hurried turn keep their old ways out.
 #   4. The last kill of a real battle: the top bar says "Battle over" with the result, never while the ship still breaks.
@@ -293,7 +294,8 @@ func _small_hold(faction: String) -> void:
 			"%s: its kill camera opens and waits on a break planned %.2f s in, with no slow beat armed" % [s.id, row["planned"]])
 		_check(row["held"] and row["broke"] and row["late"] >= 0.0 and row["late"] < 0.3 and b.kill_core_capped == 0,
 			"%s: the camera holds until the hull breaks (%.2f s after its plan), never capped" % [s.id, row["late"]])
-		_check(not row["slowed"] and absf(row["tail"] - BATTLE.KILL_AFTER) < 0.03 and row["released"],
+		var tail: float = BATTLE.kill_tail(s)
+		_check(is_equal_approx(tail, 0.80 if faction == "chorus" else 0.35) and not row["slowed"] and absf(row["tail"] - tail) < 0.03 and row["released"],
 			"%s: no slow motion, then %.2f s on the wreck and the board again" % [s.id, row["tail"]])
 	await _drop(b)
 
@@ -301,13 +303,15 @@ func _small_hold(faction: String) -> void:
 # The other side of the rule: a cruiser keeps its beat, and the hold covers it. Reduce motion has neither.
 func _big_beat() -> void:
 	var b := _stage()
-	var row: Dictionary = await _kill(b, _ship(b, "big", "hullbreakers", "Cruiser", 0.74))
-	var tail: float = BATTLE.KILL_AFTER + float(b.gfx.DEATH_SLOW_S)
-	_check(row["armed"] and row["slow_core"] and row["slowed"] and absf(row["tail"] - tail) < 0.03 and row["released"],
+	var s = _ship(b, "big", "hullbreakers", "Cruiser", 0.74)
+	var row: Dictionary = await _kill(b, s)
+	var tail: float = BATTLE.kill_tail(s) + float(b.gfx.DEATH_SLOW_S)
+	_check(is_equal_approx(BATTLE.kill_tail(s), 0.60) and row["armed"] and row["slow_core"] and row["slowed"] and absf(row["tail"] - tail) < 0.03 and row["released"],
 		"a cruiser still slows time, and its hold covers the beat (%.2f s)" % row["tail"])
 	b.reduce_motion = true
-	row = await _kill(b, _ship(b, "calm", "hullbreakers", "Cruiser", 0.74))
-	_check(not row["slowed"] and absf(row["tail"] - BATTLE.KILL_AFTER) < 0.03 and row["released"], "reduce motion takes the beat out of both (%.2f s)" % row["tail"])
+	s = _ship(b, "calm", "hullbreakers", "Cruiser", 0.74)
+	row = await _kill(b, s)
+	_check(not row["slowed"] and absf(row["tail"] - BATTLE.kill_tail(s)) < 0.03 and row["released"], "reduce motion takes the beat out of both (%.2f s)" % row["tail"])
 	await _drop(b)
 
 

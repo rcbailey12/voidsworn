@@ -239,15 +239,15 @@ func _playback_checks() -> void:
 	b.waits.clear()
 	await b._play_batch(batch)
 	b.shot_hold_started.disconnect(finish_lead)
-	_check(b._skipped_camera_kinds.has("volley") and b.waits.has(320.0) and b.waits.has(900.0),
-		"brisk off keeps the 900 ms tail after K ends the lead hold")
+	_check(b._skipped_camera_kinds.has("volley") and b.waits.has(320.0) and b.waits.has(520.0),
+		"brisk off keeps the 520 ms tail after K ends the lead hold")
 	b.waits.clear()
 	await b._play_batch(batch)
-	_check(not b.waits.has(320.0) and not b.waits.has(900.0), "the next routine volley of the same kind has no cut-in")
+	_check(not b.waits.has(320.0) and not b.waits.has(520.0), "the next routine volley of the same kind has no cut-in")
 	_check(b._cine_wants("torp", "escort", "cruiser") and not b.brisk_camera and not b.skip,
 		"the shortcut leaves other shot kinds, the preference and enemy hurry alone")
 	b._skipped_camera_kinds.erase("volley")
-	var finish_tail := _skip_hold.bind(900.0)
+	var finish_tail := _skip_hold.bind(520.0)
 	b.shot_hold_started.connect(finish_tail, CONNECT_DEFERRED)
 	await b._play_batch(batch)
 	b.shot_hold_started.disconnect(finish_tail)
