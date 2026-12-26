@@ -8,14 +8,21 @@ extends SceneTree
 ##   FLASHING  B17A: Reduce flashing changes nothing that is heard.
 ##   MUTED     B14A: with the death bus silent the score and the guns stay where they are.
 ##   TAIL      a destroyer gets one quiet tail of its own, never at the cost of a big hull's; a frigate stays short.
+##   BATTLE    the real battle, effects and observer together lift the score once per capital: on the core of a staged death, at
+##             the start of one with no core (a burnt-out hulk, no effects), and never both.
 ## Run: godot --headless --path godot --script res://audio/test/death_core_b7_check.gd
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const Sfx := preload("res://audio/sfx.gd")
 const DeathAudio := preload("res://audio/death_audio.gd")
 const FXDeath := preload("res://fx/fx_death.gd")
+const SV := preload("res://render/ship_view.gd")
+const FX := preload("res://fx/fx.gd")
+const Rig := preload("res://render/camera_rig.gd")
+const Hud := preload("res://ui/battle/hud.gd")
+const API := preload("res://rules/battle_api.gd")
 
 const DT := 1.0 / 60.0
-const SECTIONS := ["ONSET", "COVERED", "HOLDS", "ACCENT", "FLASHING", "MUTED", "TAIL"]
+const SECTIONS := ["ONSET", "COVERED", "HOLDS", "ACCENT", "FLASHING", "MUTED", "TAIL", "BATTLE"]
 const FACTIONS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 # The approved figures (BURN7-LOCK-1, Q1), written out here so that a changed constant fails: [rate, gain, the faction's own clip]
 const ONSET := {"hullbreakers": [0.76, 0.80, "boom_s_hullbreaker_waveh"], "eclipse": [0.80, 0.80, "boom_s_eclipse_waveh"],
@@ -72,6 +79,25 @@ class Ear extends "res://audio/sfx.gd":
 			dips.append({"kind": kind, "db": float(list[-1][0]), "least": float(list[-1][1]) - _now(), "most": float(list[-1][1]) - from, "t": fx.now})
 
 
+# The score, noting each lift on the effect clock.
+class Score extends Node:
+	var stage: Node
+	var lifts: Array = []
+
+	func accent(kind: String) -> void:
+		lifts.append([kind, stage.gfx.now if stage.gfx != null else -1.0])
+
+
+# The real battle, with no picture of its own. _stage() wires it and the check steps its clocks.
+class Stage extends "res://scenes/battle/battle.gd":
+	func _ready() -> void:
+		set_process(false)
+		cine = "off"
+
+	func _flash(_p: Vector3, _size: float, _col: Color, _dur := 0.35, _delay := 0.0, _light := true) -> void:
+		pass
+
+
 var fails := 0
 var finished: Array = []
 var accents: Array = []   # [kind, effect clock]
@@ -79,7 +105,7 @@ var s: Ear
 
 
 func _init() -> void:
-	GUARD.arm(self, "death_core_b7_check", 120.0)
+	GUARD.arm(self, "death_core_b7_check")
 	_run.call_deferred()
 
 
@@ -101,7 +127,8 @@ func _run() -> void:
 	await _flashing()
 	await _muted()
 	await _tail()
-	_check(finished == SECTIONS, "all seven parts ran to their end (%s)" % ", ".join(finished))
+	await _battle()
+	_check(finished == SECTIONS, "all eight parts ran to their end (%s)" % ", ".join(finished))
 	# let the fading voices end and the audio server release them before shutdown
 	s.stop_all()
 	await _wait(Sfx.STEAL_FADE_S + 0.2)
@@ -419,3 +446,119 @@ func _tail() -> void:
 		s.play("death_tail", due)
 		_check(held.size() == 2 and s.by_cue["death_tail"] == held, "TAIL: a destroyer's tail takes no voice from two big hulls' tails")
 	finished.append("TAIL")
+
+
+# The battle's death parts, wired as its _ready wires them: real effects, sound node (silent) and observer, and a noted score.
+# Built out here because inside Stage these names would mean the battle's own.
+func _stage() -> Stage:
+	var b := Stage.new()
+	b.V = {"round": 1, "units": []}
+	var api := API.new()
+	_check(api.load_rules() == "", "BATTLE: the rules load, for the battle's own pace table")
+	b.PACE = api.R.TB.PACE
+	root.add_child(b)
+	b.cam = Rig.new()
+	b.hud = Hud.new()
+	b.sfx = Sfx.new()
+	b.sfx.silent = true
+	b.sfx.battle_accent.connect(b._music_accent)
+	b.death_audio = DeathAudio.new()
+	b.death_audio.sfx = b.sfx
+	var score := Score.new()
+	score.stage = b
+	b.music = score
+	b.gfx = FX.new()
+	b.gfx.manual = true
+	for part: Node in [b.cam, b.hud, b.sfx, b.death_audio, score, b.gfx]:
+		b.add_child(part)
+	b.cam.set_process(false)
+	b.death_audio.set_process(false)
+	b.gfx.setup({"quality": "low"})
+	return b
+
+
+# One ship dies in the real battle. Options: flag (it is a flagship), ghost (the effects never knew it), no_fx (no effects at all).
+# Returns {start (lifts on the killing frame), lifts, split, core (-1 with no core), hulk}.
+func _killed(b: Stage, fac: String, cls: String, cause: String, o := {}) -> Dictionary:
+	var id := "%s %s %s %s" % [fac, cls, cause, "".join(o.keys())]
+	var flag := bool(o.get("flag", false))
+	var sv := SV.new()
+	b.add_child(sv)
+	sv.set_process(false)
+	sv.L = 12.0
+	sv._ring()
+	sv.hull = Node3D.new()
+	sv.add_child(sv.hull)
+	var mesh := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(12, 3, 4)
+	box.subdivide_width = 11
+	box.subdivide_height = 2
+	box.subdivide_depth = 3
+	mesh.mesh = box
+	mesh.material_override = StandardMaterial3D.new()
+	sv.hull.add_child(mesh)
+	sv.meshes = [mesh]
+	sv._remember_live_hull()
+	b.views[id] = sv
+	b.VU[id] = {"id": id, "name": id, "side": "enemy", "fac": fac, "cls": cls, "size": 1.0, "squadron": false,
+		"flagship": flag, "hp": 10.0, "maxHp": 100.0, "dead": false}
+	var fx: Node = b.gfx
+	var s = null
+	if o.has("no_fx"):
+		b.gfx = null
+	elif not o.has("ghost"):
+		fx.add_ship(id, sv, {"faction": fac, "cls": cls, "size": 1.0, "flagship": flag, "meshes": [mesh]})
+		s = fx.ship(id)
+		# the wreck's cut comes back from its worker before the kill, as it does in play
+		FXDeath.precompute(fx, s)
+		var limit := Time.get_ticks_msec() + 30000
+		while not FXDeath.finish_precompute(fx, s) and Time.get_ticks_msec() < limit:
+			await process_frame
+	b.music.lifts.clear()
+	var born: float = fx.now
+	b._start_death({"unit": id, "cause": cause}, {}, true)
+	var out := {"start": b.music.lifts.duplicate(true), "split": -1.0, "core": -1.0, "hulk": s != null and bool(s.get_meta("death_hulk", false))}
+	b.gfx = fx
+	var tl = s.get_meta("death_timeline", null) if s != null else null   # none on a hulk
+	var staged: bool = tl != null
+	while fx.now < (out.core + 0.5 if out.core >= 0.0 else born + (8.0 if staged else 3.0)):
+		fx.step(DT)
+		if staged and out.split < 0.0 and s.has_meta("death_hidden"):
+			out.split = fx.now
+			out.core = fx.now + float(tl.core_delay)
+		b.death_audio._process(DT)
+		await process_frame
+	out["lifts"] = b.music.lifts.duplicate(true)
+	b.death_audio.deaths.clear()
+	return out
+
+
+func _battle() -> void:
+	# The core's lift reaches the score by this one line of the battle's own _ready.
+	_check((Stage as GDScript).get_base_script().source_code.contains("sfx.battle_accent.connect(_music_accent)"), "BATTLE: the battle wires the sound node's lifts to the score")
+	var b := _stage()
+	await process_frame
+	# [faction, class, cause, options, where the one lift lands: "core", "start" or "" for none]
+	var rows := [["eclipse", "Battleship", "blast", {}, "core"], ["meridian", "Cruiser", "cut", {"flag": true}, "core"],
+		["sunward", "Battleship", "big", {}, "core"], ["chorus", "Battleship", "blast", {}, "core"],
+		["eclipse", "Battleship", "dark", {}, "start"], ["hullbreakers", "Battleship", "hulk", {}, "start"], ["glasswrights", "Cruiser", "dark", {"flag": true}, "start"],
+		["chorus", "Battleship", "dark", {}, "core"],   # a Chorus hull that burns out ruptures all the same
+		["meridian", "Cruiser", "blast", {}, ""], ["meridian", "Cruiser", "dark", {}, ""],
+		["eclipse", "Battleship", "blast", {"no_fx": true}, "start"], ["eclipse", "Battleship", "dark", {"no_fx": true}, "start"],
+		["eclipse", "Battleship", "blast", {"flag": true, "ghost": true}, "start"]]
+	for row in rows:
+		var run: Dictionary = await _killed(b, row[0], row[1], row[2], row[3])
+		var tag := "BATTLE: %s %s (%s%s)" % [row[0], row[1], row[2], "".join(row[3].keys().map(func(k): return ", " + k))]
+		var got: String = "score %s, core %.3f" % [str(run.lifts), run.core]
+		var lift: bool = run.lifts.size() == 1 and run.lifts[0][0] == "capital_death"
+		if row[4] == "core":
+			_check(lift and run.start.is_empty() and not run.hulk and run.core >= 0.0 and _on_core(run, run.lifts[0][1]), "%s lifts the score once, on its core and not at its start (%s)" % [tag, got])
+		elif row[4] == "start":
+			_check(lift and run.start == run.lifts and run.core < 0.0, "%s has no core, so it lifts the score once, at its start (%s)" % [tag, got])
+		else:
+			_check(run.lifts.is_empty(), "%s leaves the score alone (%s)" % [tag, got])
+	b._gen += 1
+	b.free()
+	await process_frame
+	finished.append("BATTLE")
