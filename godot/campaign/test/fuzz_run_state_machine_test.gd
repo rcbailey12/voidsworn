@@ -2,7 +2,8 @@ extends SceneTree
 # Issue 4745 (Burn 6, sprint E2, F4): a whole run as a state machine. Six factions by three seeds, up to 250 presses each, from the first
 # stop to the debrief. Battles are the campaign's stand-ins (stub_start, stub_resolve): 70% won, 15% left, 10% won in part, 5% lost.
 # After a retreat the fleet enters the same stop again four times in five. Every press is judged by the save's own keys, the tables
-# and a small model of what the run owes, kept here. Only R9 asks the game itself.
+# and a small model of what the run owes, kept here. Only R9 asks the game itself. A press that must be refused is a press like any
+# other: it has a step of its own, so it counts against the 250 and the 60 of R12.
 #   S1   no script or engine error
 #   R1   every screen has something to press, and the title offers the run it left
 #   R2   curNode is empty or equals pos. Each finished stop is in the first column or follows a finished one, and with no stop open
@@ -14,10 +15,12 @@ extends SceneTree
 #   R5   no ship id twice, none both alive and fallen, no captain both flying and fallen. The flag is on a living ship
 #   R6   the fleet is never empty on the map, in the yard or on the fleet screen
 #   R7   the run's stats and its sector only rise. A sector rises by one, after its boss, with three more command points
-#   R8   a reward pressed again once it is no longer offered changes nothing, at once or many presses later
+#   R8   a reward pressed again once it is no longer offered changes nothing, at once or many presses later: not the run, the profile,
+#        the save, the battle, the dice, the offers or the screen
 #   R9   each refit offered is in modulePool() at that moment, and never Impact Bracing beside the Iron Ram Charter
 #   R10  one end, one Renown rise, nothing to Continue, and ending the finished run again pays nothing
-#   R11  a promised follow-up is in the queue once or open on this stop until it is played. A due one opens the next stop
+#   R11  a promised follow-up is in the queue once or open on this stop until it is played. A due one opens the next stop. What a card
+#        promises for a won fight is read off the card before the press, kept through every retreat, and owed from the win on
 #   R12  the run is over, or finished a new stop in the last 60 presses. This is asked after every press
 # Now and then the window closes, and the run goes on from the save. Cases from 1000 on have a scripted start: two armed ambushes, the
 # Iron Ram Charter, a Hunter whose clock one retreat fills, a follow-up fight met with one ship left, and one for each follow-up that
@@ -37,6 +40,7 @@ const STRUCK := ["kind", "fac", "salvage"]   # what the Hunter changes when he t
 const CARRIED := ["kind", "fac", "seed"]   # what a follow-up fight takes along to another stop
 const STATS := ["battles", "elites", "bosses", "kills", "lost"]
 const REWARDS := ["takeSalvage", "fitWreckRefit", "takeMod", "fitRewardRefit", "takeBoon", "takeRelic", "takePerk", "repairStop", "eventChoice"]
+const KEPT := ["run", "profile", "save", "battle", "dice", "offers", "screen"]   # what _state() lists
 # How often each kind of button is pressed. Ten when it is not listed.
 const WEIGHT := {"enterNode": 100, "saveQuit": 8, "fleetScreen": 14, "factionVerb": 20, "leaveYard": 45, "yardFleet": 6, "backMap": 45, "backShipyard": 45,
 	"sellShip": 2, "unequip": 4, "setFlagship": 4, "boonReroll": 4}
@@ -50,6 +54,7 @@ var print_hash := 0
 var _scripted := false
 var _bare := false   # the enemies of the next win carry nothing that names a refit
 var _replaying := false
+var _longest := 0   # the most presses in one case since the last report
 
 func _init() -> void:
 	GUARD.arm(self, NAME + "_test", maxf(120.0, KIT.options(CASES)["cases"] * 6.0))
@@ -65,16 +70,26 @@ func _run() -> void:
 		quit(kit.finish({}, print_hash))
 		return
 	for i in opts["cases"]: _case(i, STEPS)
-	for i in SCRIPTS.size() + _fighting_follow_ups().size(): _case(SCRIPTED + i, SCRIPT_STEPS)
+	var random := _report("%d runs" % opts["cases"], STEPS, {})
+	var scripted: int = SCRIPTS.size() + _fighting_follow_ups().size()
+	for i in scripted: _case(SCRIPTED + i, SCRIPT_STEPS)
+	_report("%d scripted openings" % scripted, SCRIPT_STEPS, random)
 	var ms := Time.get_ticks_msec() - at
-	var presses: int = kit.seen.get("press", 1)
-	print("%s: %d runs, %d presses, %d ms, %.2f ms a press. %s" % [NAME, opts["cases"], presses, ms, float(ms) / presses, kit.seen])
+	print("%s: %d presses in all, %d ms, %.2f ms a press" % [NAME, kit.seen["press"], ms, float(ms) / kit.seen["press"]])
 	quit(kit.finish(_floors() if opts["cases"] >= CASES else {}, print_hash))
+
+# What these cases did, without what was seen before them.
+func _report(what: String, cap: int, before: Dictionary) -> Dictionary:
+	var did := {}
+	for k in kit.seen: if kit.seen[k] != before.get(k, 0): did[k] = kit.seen[k] - before.get(k, 0)
+	print("%s: %s, %d presses, the longest %d of at most %d. %s" % [NAME, what, did.get("press", 0), _longest, cap, did])
+	_longest = 0
+	return kit.seen.duplicate()
 
 func _floors() -> Dictionary:
 	var out := {"fight entered again": 12, "ambush": 2, "ambush fled": 2, "Hunter fight": 6, "sector jump": 3, "victory": 1, "defeat": 2, "follow-up played": 5,
-		"follow-up fight fled": 3, "fight taken over by a strike": 1, "bare wreck under the Charter": 1, "refits offered under the Charter": 1, "reward pressed again": 100, "old reward pressed": 50,
-		"window closed": 20, "window closed in a fight": 1}
+		"follow-up fight fled": 3, "follow-up promised by a won fight": 1, "fight taken over by a strike": 1, "bare wreck under the Charter": 1,
+		"refits offered under the Charter": 1, "reward pressed again": 100, "old reward pressed": 50, "refused in a battle": 5, "window closed": 20, "window closed in a fight": 1}
 	for fac in KIT.FACTIONS: out["stops of " + fac] = 6
 	return out
 
@@ -90,8 +105,8 @@ func _open(case_n: int) -> void:
 	var fac: String = KIT.FACTIONS[case_n % KIT.FACTIONS.size()]
 	if n >= 0: fac = "meridian" if n == 1 else "sunward"   # an ambush on the Directorate has another enemy
 	KIT.start(cam, fac, 4745 + case_n, 1, cam.LEGACY.keys() if n < 0 and k == 1 else [])
-	model = {"renown": float(cam.META["renown"]), "settled": _settled(), "ambush": false, "wins": 0, "bosses": 0, "owed": {}, "played": {}, "fights": {}, "fled": "", "battle": null,
-		"dead": {}, "ever": {}, "taken": [], "stocked": {}, "step": 0, "finished_at": 0, "last": {}}
+	model = {"renown": float(cam.META["renown"]), "settled": _settled(), "ambush": false, "wins": 0, "bosses": 0, "owed": {}, "prize": {}, "played": {}, "fights": {}, "fled": "", "battle": null,
+		"dead": {}, "ever": {}, "taken": [], "again": [], "stocked": {}, "step": 0, "finished_at": 0, "last": {}}
 	var first: Dictionary = cam.RUN["map"]["cols"][0][0]
 	if n < 0:
 		# Every third run has seen all the other cards, so its event stops open the chains and arm the ambushes.
@@ -140,9 +155,10 @@ func _case(case_n: int, last: int) -> void:
 	if said != "":
 		kit.fail(case_n, 0, said)
 		return
-	for step in range(1, last + 1):
+	for step in range(1, last + 1):   # one turn is one press
 		var before := KIT.canon(cam.RUN) if _replaying and step == last else ""
 		kit.count("press")
+		_longest = maxi(_longest, step)
 		model["step"] = step
 		said = _or_error(_press(_choose()))
 		if said == "" and not _ended() and step - model["finished_at"] > STALE:
@@ -151,7 +167,7 @@ func _case(case_n: int, last: int) -> void:
 		if said != "":
 			kit.fail(case_n, step, said)
 			break
-		if _ended(): break
+		if _ended() and model["again"].is_empty(): break   # the payoff that ends a run is pressed again as well
 	print_hash = hash([print_hash, KIT.canon(cam.RUN if cam.RUN != null else cam.META)])
 
 func _ended() -> bool: return cam.page["kind"] == "end"
@@ -163,6 +179,7 @@ func _or_error(said: String) -> String:   # an engine error comes first: what fo
 
 # ---------------- what to press ----------------
 func _choose() -> Array:
+	if not model["again"].is_empty(): return ["again", model["again"]]
 	var acts := KIT.enabled(cam)
 	var free: bool = cam.RUN != null and plan.is_empty()   # nothing comes between the presses of a scripted opening
 	if free and kit.rand(100) < 3: return ["window closes", ""]
@@ -232,9 +249,11 @@ func _offered(name: String, arg: String) -> bool:
 # ---------------- one press, and what it owes ----------------
 func _press(act: Array) -> String:
 	var name: String = act[0]
-	if name == "old reward":
-		kit.trail.append("old %s %s" % act[1])
-		kit.count("old reward pressed")
+	if name in ["again", "old reward"]:
+		model["again"] = []
+		kit.trail.append(("%s %s %s" % [name.get_slice(" ", 0), act[1][0], act[1][1]]).strip_edges())
+		kit.count("reward pressed again" if name == "again" else "old reward pressed")
+		if cam.B != null: kit.count("refused in a battle")   # only then can R8 see a battle move
 		return _refused(act[1][0], act[1][1])
 	var arg := str(act[1])
 	kit.trail.append(("%s %s" % [name, arg]).strip_edges())
@@ -256,7 +275,8 @@ func _press(act: Array) -> String:
 	if name in ["battle", "c3retreatYes"]: said = _fought(fight, units, name, arg, at)
 	if name == "enterNode": said = _entered(arg)
 	if said == "": said = _laws(name, arg)
-	return said if said != "" else _again(name, arg)
+	if said == "": _press_again(name, arg)
+	return said
 
 func _here() -> String:
 	return "" if cam.RUN == null or cam.RUN.get("curNode") == null else "%d:%s" % [int(cam.RUN["sector"]), cam.RUN["curNode"]]
@@ -270,7 +290,7 @@ func _stop(id) -> Variant:
 func _taken(name: String, arg: String) -> Dictionary:
 	if name != "eventChoice" or not _offered(name, arg): return {}
 	var r = cam.cur_event["o"][int(arg.get_slice(":", 0))].get("r")
-	if not (r is Dictionary): r = {}
+	r = r.duplicate(true) if r is Dictionary else {}
 	if r.get("payRelic") and cam.RUN["relics"].size() > 1 and not ":" in arg: return {}   # it only asks which piece
 	return {"id": cam.cur_event["id"], "r": r, "fights": r.has("fight") and not cam.cur_event.get("arc")}
 
@@ -279,7 +299,8 @@ func _chosen(taken: Dictionary, at: String) -> void:
 		model["ambush"] = true
 		kit.count("ambush armed by a card")
 	if taken["r"].get("queue") is Dictionary: _promise(taken["r"]["queue"], at)
-	if not taken["fights"]: _played(taken["id"])
+	if taken["fights"]: model["prize"][taken["id"]] = taken["r"].get("winQueue")   # after a retreat the fight comes back without its card
+	else: _played(taken["id"])
 
 func _promise(spec: Dictionary, at: String) -> void:
 	var id: String = spec["evId"]
@@ -318,7 +339,7 @@ func _fight() -> Dictionary:
 	elif cfg["kind"] == "elite" and stop["type"] == "battle": what = "ambush"
 	elif stop["type"] == "elite": what = "elite"
 	return {"at": _here(), "stop": stop["id"], "what": what, "event": event, "kind": cfg["kind"], "fac": cfg["fac"], "seed": cam.B["seed"], "obj": cam.B["obj"]["type"],
-		"shape": cam.B["shape"], "map": cam.B["map"]["map"], "mod": cfg.get("mod"), "salvage": cam.or_(stop.get("relicOffer"), []).duplicate(), "record": _record(stop), "next": cfg.get("winQueue")}
+		"shape": cam.B["shape"], "map": cam.B["map"]["map"], "mod": cfg.get("mod"), "salvage": cam.or_(stop.get("relicOffer"), []).duplicate(), "record": _record(stop)}
 
 func _record(stop: Dictionary) -> Array: return ["type", "seed", "enc", "shape", "map", "mod", "relicOffer"].map(func(k): return cam.clone(stop.get(k)))
 
@@ -340,7 +361,9 @@ func _fought(fight: Dictionary, units: Array, name: String, arg: String, at: Str
 	if fight["kind"] == "boss": model["bosses"] += 1
 	if fight["what"] == "ambush": model["ambush"] = false
 	if fight["what"] == "Hunter": kit.count("Hunter fight")
-	if fight["next"] is Dictionary: _promise(fight["next"], at)
+	if model["prize"].get(fight["event"]) is Dictionary:
+		_promise(model["prize"][fight["event"]], at)
+		kit.count("follow-up promised by a won fight")
 	_played(fight["event"])
 	return ""
 
@@ -469,21 +492,28 @@ func _queue_law() -> String:
 	return ""
 
 # ---------------- rewards pressed again ----------------
-func _again(name: String, arg: String) -> String:
+# The next step presses it once more.
+func _press_again(name: String, arg: String) -> void:
 	var claim := name == "rewardNext" and arg != ""   # the victory payoff. A plain Continue pays nothing
-	if not (name in REWARDS or claim) or _offered(name, arg): return ""
+	if not (name in REWARDS or claim) or _offered(name, arg): return
 	if not model["taken"].has([name, arg]): model["taken"].append([name, arg])
-	kit.count("reward pressed again")
-	return _refused(name, arg)
+	model["again"] = [name, arg]
 
+# All that a refused press must leave alone, in the order of KEPT.
+func _state() -> Array:
+	var page: Dictionary = cam.page.duplicate()
+	page.erase("confirmLateCp")   # a late command point asks twice, and any other press takes the first one back by design
+	return [cam.RUN, cam.META, [cam.SAVED_RUN, cam.saved_battle], cam.B, cam.rng.rng_s, [cam.W, cam.cur_event, cam.yard_node, cam.UID], [page, cam.modal_d]]
+
+# The game changes its battle and its run in place, so the state before the press is kept as bytes, which share nothing with it.
 func _refused(name: String, arg: String) -> String:
-	var run = cam.clone(cam.RUN)
-	var was := hash([cam.RUN, cam.META, KIT.screen(cam)])
-	var battle = cam.B
+	var was := _state().map(func(part): return var_to_bytes(part))
 	var on := KIT.screen(cam)
 	cam.act(name, arg)
-	if hash([cam.RUN, cam.META, KIT.screen(cam)]) == was and is_same(cam.B, battle): return ""
-	return "R8: %s %s is not offered on %s, and it still worked, %s" % [name, arg, on, KIT.parting(run, cam.RUN)]
+	var now := _state()
+	for i in KEPT.size():
+		if var_to_bytes(now[i]) != was[i]: return "R8: %s %s is not offered on %s, and it still worked, %s" % [name, arg, on, KIT.parting(bytes_to_var(was[i]), now[i], KEPT[i])]
+	return ""
 
 # ---------------- the end ----------------
 func _end_law(name: String, arg: String) -> String:
