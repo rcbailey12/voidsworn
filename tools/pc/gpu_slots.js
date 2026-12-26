@@ -141,17 +141,47 @@ function sameClaims(before, after) {
   return before.size === after.size && [...before].every(([name, entry]) => entry.raw === after.get(name)?.raw);
 }
 
-// Queue workers and direct watchdog launches share this log. Rotate by rename so
-// an open append still lands in one of the two generations. Retry busy files on the next write.
+// All writers take the same short, crash-released lock. PC status and the RAM
+// sampler both need recent evidence in this one file, even just after a trim.
 const admissionLogBytes = 8 * MiB;
-function appendAdmission(file, record) {
-  const prior = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (prior && !prior.isFile()) throw new Error('expected a plain GPU admission log');
-  if (prior && prior.size + Buffer.byteLength(record) > admissionLogBytes) {
-    try { fs.renameSync(file, file + '.1'); }
-    catch (e) { if (!['ENOENT', 'EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e; }
+async function appendAdmission(file, record) {
+  try {
+    await transaction(() => {
+      const prior = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (prior && !prior.isFile()) throw new Error('expected a plain GPU admission log');
+      if (prior && prior.size + Buffer.byteLength(record) > admissionLogBytes) {
+        try { return trimAdmission(file, prior.size, record); }
+        catch (e) {
+          // A Windows reader can temporarily deny replacement. Retry on the next append.
+          if (!['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e;
+        }
+      }
+      fs.appendFileSync(file, record);
+    });
+  } catch (e) {
+    if (!(e instanceof LockTimeout)) throw e;
+    console.warn('GPU admission log busy, skipped record: ' + record.trim());
   }
-  fs.appendFileSync(file, record);
+}
+
+function trimAdmission(file, size, record) {
+  // Read one extra byte so a line beginning exactly at the boundary survives.
+  const tail = Buffer.alloc(Math.min(size, admissionLogBytes / 2 + 1));
+  const fd = fs.openSync(file, 'r');
+  try {
+    for (let at = 0; at < tail.length;) {
+      const n = fs.readSync(fd, tail, at, tail.length - at, size - tail.length + at);
+      if (!n) throw new Error('short read trimming GPU admission log');
+      at += n;
+    }
+  } finally { fs.closeSync(fd); }
+  const start = size === tail.length ? 0 : tail.indexOf(10) + 1 || tail.length;
+  const complete = tail.subarray(start, tail.lastIndexOf(10) + 1);
+  const tmp = file + '.' + crypto.randomUUID() + '.tmp';
+  try {
+    fs.writeFileSync(tmp, Buffer.concat([complete, Buffer.from(record)]), { flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } finally { fs.rmSync(tmp, { force: true }); }
 }
 
 function diskFloor(root) {
@@ -1178,7 +1208,7 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '')
     return resource.endsWith('.tscn') && [...source.matchAll(/res:\/\/[^"'\s)]+\.(?:gd|tscn)/g)].some(m => measures(m[0]));
   }
   const resources = [...args.matchAll(/res:\/\/[^"'\s]+\.(?:gd|tscn)/g)].map(m => m[0]);
-  const script = /(?:^|\s)(?:--script|-s)\s+(?:"([^"]+)"|(\S+))/.exec(args);
+  const script = /(?:^|\s)(?:--script|-s)(?:=|\s+)(?:"([^"]+)"|(\S+))/.exec(args);
   if (script) resources.push(script[1] || script[2]);
   if (!resources.length) {
     try {
@@ -1252,6 +1282,9 @@ async function runDiskGuard(phase, reserve, { clock = realClock, log = console.l
 
 async function main() {
   const [action, root, issue, pid, mode, weight = '1'] = process.argv.slice(2);
+  if (action === 'admission-log') {
+    return appendAdmission(path.join(root, 'logs', 'gpu_admission.log'), issue + '\r\n');
+  }
   if (action === 'disk-release') {
     const ownerPid = Number(pid);
     const queued = !!process.env.PC_GPU_QUEUE_TOKEN;
@@ -1332,7 +1365,7 @@ async function main() {
   if (sharedWhy) {
     const logDir = path.join(root, 'queue', 'logs');
     fs.mkdirSync(logDir, { recursive: true });
-    appendAdmission(path.join(logDir, 'gpu_admission.log'),
+    await appendAdmission(path.join(logDir, 'gpu_admission.log'),
       `[${new Date().toISOString()}] GPU shared override ${JSON.stringify(label)}: ${JSON.stringify(sharedWhy)}\r\n`);
   }
   let cancelled = false;

@@ -888,23 +888,14 @@ function queueWorkload(root, name, source) {
   return { stem, shape: headShape(stem, body), body };
 }
 
-// Keep recent samples across rotation, with one shared byte budget for the two generations.
-function* peakEvents(log) {
-  const size = fs.lstatSync(log, { throwIfNoEntry: false })?.size || 0;
-  const previous = log + '.1';
-  if (size < admissionLogBytes && fs.lstatSync(previous, { throwIfNoEntry: false })?.isFile())
-    yield* peakTail(previous, admissionLogBytes - size);
-  if (size) yield* peakTail(log, Math.min(size, admissionLogBytes));
-}
-
 // Snapshot the end so retries cannot extend this scan. Ignore torn records at either edge.
-function* peakTail(log, bytes) {
+function* peakEvents(log) {
   const marker = Buffer.from('GPU peak_ram job=');
   const data = Buffer.allocUnsafe(256 * 1024);
   const fd = fs.openSync(log, 'r');
   try {
     const size = fs.fstatSync(fd).size;
-    let offset = Math.max(0, size - bytes - 1);
+    let offset = Math.max(0, size - admissionLogBytes - 1);
     let partial = offset > 0;
     while (offset < size) {
       const count = fs.readSync(fd, data, 0, Math.min(data.length, size - offset), offset);
@@ -952,8 +943,8 @@ function familyPeak(q, log, work) {
 
 function append(file, line) {
   const record = `[${new Date().toISOString()}] ${line}\r\n`;
-  if (path.basename(file) === 'gpu_admission.log') appendAdmission(file, record);
-  else fs.appendFileSync(file, record);
+  if (path.basename(file) === 'gpu_admission.log') return appendAdmission(file, record);
+  fs.appendFileSync(file, record);
 }
 function queueRecord(queue, name) {
   try { return JSON.parse(fs.readFileSync(path.join(queue, 'logs', `${name}.status.json`), 'utf8').replace(/^\uFEFF/, '')); }
@@ -1036,26 +1027,26 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   const log = path.join(q, 'logs', name + '.log');
   const source = fs.lstatSync(pending);
   const report = line => append(admissionLog, `GPU hold ${name}: ${line}`);
-  if (!source.isFile() || source.isSymbolicLink()) { report('queue entry is not a plain file'); return 4; }
+  if (!source.isFile() || source.isSymbolicLink()) { await report('queue entry is not a plain file'); return 4; }
   const batchSource = fs.readFileSync(pending, 'utf8');
   let spec;
   try { spec = queueSpec(batchSource, name); }
-  catch (e) { report(e.message); return 4; }
-  if (!spec) { report('missing rem PC_GPU_QUEUE mode mark'); return 4; }
+  catch (e) { await report(e.message); return 4; }
+  if (!spec) { await report('missing rem PC_GPU_QUEUE mode mark'); return 4; }
   if (fs.existsSync(running)) return 3;
   const priorRecord = queueRecord(q, name);
   if (isParked(priorRecord)) {
-    report('parked by stop_run; waiting for explicit resume');
+    await report('parked by stop_run; waiting for explicit resume');
     return 3;
   }
   if (spec.timingAfter && !fs.lstatSync(path.join(q, 'done', spec.timingAfter), { throwIfNoEntry: false })?.isFile()) {
-    report(`timing setup waits for ${spec.timingAfter} to finish`);
+    await report(`timing setup waits for ${spec.timingAfter} to finish`);
     return 3;
   }
   const current = toolStamp(root, 'tools_live/current.txt');
   const toolsVersion = process.env.PC_PREPARED_TOOLS_VERSION || current;
   if (current !== 'unknown' && current.toLowerCase() !== toolsVersion.toLowerCase()) {
-    report('tools_live changed before dispatch'); return 3;
+    await report('tools_live changed before dispatch'); return 3;
   }
   const holder = { ...spec, token: randomUUID(), toolsVersion, resume: requeued(priorRecord) };
   const work = queueWorkload(root, name, batchSource);
@@ -1070,25 +1061,25 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     try { ramAskWarning = checkStagedRamAsk(root, name, spec.needs.ram, { mode: spec.mode }); }
     catch { ramAskWarning = null; }
     if (ramAskWarning) {
-      append(admissionLog, ramAskWarning.warning);
+      await append(admissionLog, ramAskWarning.warning);
       warn(ramAskWarning.warning);
     }
   }
   // All three labels describe steps, not a booking for the batch. Setup needs host resources, never VRAM.
   const { ram, disk, diskFloor, readVolumes } = await slots.measure(root, { gpu: false });
   const why = !slots.cleared() ? 'gpu_go.txt' : !(ram >= slots.ramFloorGiB + holder.needs.ram) ? 'RAM' : '';
-  if (why) { report(`setup; ${why}`); return 3; }
+  if (why) { await report(`setup; ${why}`); return 3; }
   let fd, reserved;
   try {
     if (spec.ship) {
       const holdingShip = await shipQueueHolder(root, q, spec.ship);
-      if (holdingShip) { report(`recipe ${spec.ship} is held by ${holdingShip}`); return 3; }
+      if (holdingShip) { await report(`recipe ${spec.ship} is held by ${holdingShip}`); return 3; }
     }
     if (isTimingJob(spec) && await soloQueueBusy(q, slots, !!spec.timingAfter)) {
-      report('another solo step is preparing, waiting or measuring');
+      await report('another solo step is preparing, waiting or measuring');
       return 3;
     }
-    if (!slots.cleared()) { report('gpu_go.txt changed before launch'); return 3; }
+    if (!slots.cleared()) { await report('gpu_go.txt changed before launch'); return 3; }
     const reserve = () => reserveSetupDisk(root, {
       token: holder.token, job: name, ownerPid: process.pid, phase: 'setup',
       plan: setupPlan(name, batchSource, process.env, { root, body: work.body, token: holder.token, resume: holder.resume }),
@@ -1097,12 +1088,12 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
       // Injected single-volume resource probes in the queue fixtures report GiB.
       readVolumes: readVolumes || (() => new Map([['C:\\', disk * 2 ** 30]])) });
     reserved = await reserve();
-    if (!reserved.ok) { report(diskEvidence(reserved)); return 3; }
+    if (!reserved.ok) { await report(diskEvidence(reserved)); return 3; }
     // Use the same claim, retry count and verdict as the serial watcher.
     try { await operate('queue-start', q, name, 'gpu-warm', String(process.pid), holder.token); }
     catch (e) { if (e.code === 3) return 3; throw e; }
     if (!slots.cleared()) {
-      report('gpu_go.txt changed while claiming the batch');
+      await report('gpu_go.txt changed while claiming the batch');
       await operate('queue-defer', q, name);
       return 3;
     }
@@ -1111,7 +1102,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     // never launch a different wrapper on the previous wrapper's budget.
     const launchDisk = await reserve();
     if (!launchDisk.ok || claimed.toString('utf8') !== batchSource || queueWorkload(root, name, batchSource).body !== work.body) {
-      report(!launchDisk.ok ? diskEvidence(launchDisk) : 'wrapper changed while claiming the batch');
+      await report(!launchDisk.ok ? diskEvidence(launchDisk) : 'wrapper changed while claiming the batch');
       await operate('queue-defer', q, name);
       return 3;
     }
@@ -1123,7 +1114,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     if (holder.needs.ram < spec.needs.ram) {
       const note = 'GPU ' + name + ': admitted on measured peak ' + peakMb + ' MiB (declared ' +
         spec.needs.ram + ' GiB), RAM ask ' + holder.needs.ram.toFixed(3) + ' GiB';
-      append(admissionLog, note);
+      await append(admissionLog, note);
       append(log, note);
     }
     append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolsVersion}`);
@@ -1176,7 +1167,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
       const eventLine = formatPeakRamEvent(name, peak, durationSec) + (peak.measured ?
         ' result=' + (!willRequeue && code === 0 ? 'ok' : 'failed') +
         ' family=' + encodeURIComponent(work.stem + '|' + work.shape) : '');
-      append(admissionLog, eventLine);
+      await append(admissionLog, eventLine);
       append(log, eventLine);
       try {
         const outputPaths = Number.isFinite(outputStart) ? attemptPathsFromOutput(readOutputSince(log, outputStart)) : [];
@@ -1221,7 +1212,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     if (fd !== undefined) fs.closeSync(fd);
     if (reserved?.ok) {
       try { await releaseSetupDisk(root, holder.token); }
-      catch (e) { report('disk lease retained for recovery: ' + e.message); }
+      catch (e) { await report('disk lease retained for recovery: ' + e.message); }
     }
   }
 }
@@ -1343,7 +1334,7 @@ async function main([action, root, name]) {
       // A disconnected worker is independent. The watcher must never wait for its batch's process tree.
       process.exit(started ? 0 : 3);
     } catch (e) {
-      append(path.join(root, 'queue', 'logs', 'gpu_admission.log'), 'GPU scan failed: ' + e.message);
+      await append(path.join(root, 'queue', 'logs', 'gpu_admission.log'), 'GPU scan failed: ' + e.message);
       throw e;
     }
   } else if (action === 'dispatch' && name) {
@@ -1355,7 +1346,7 @@ async function main([action, root, name]) {
     };
     try { reply(await runNext(root, name, { launch: launchBatch, started: reply })); }
     catch (e) {
-      append(path.join(root, 'queue', 'logs', 'gpu_admission.log'), `GPU hold ${name}: ${e.message}`);
+      await append(path.join(root, 'queue', 'logs', 'gpu_admission.log'), `GPU hold ${name}: ${e.message}`);
       reply(1, e.message);
     }
   } else throw new Error('expected GPU queue dispatch');

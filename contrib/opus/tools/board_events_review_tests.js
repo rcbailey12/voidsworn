@@ -496,6 +496,21 @@ Write-Output 'PARSE_OK'
   assert(ghEventCalls.length >= 2 && ghEventCalls.every(a => a[0] === 'api'), 'board_events.ps1 must query PRs via gh api REST only');
   pass('board_events.ps1 ISO UTC date stamping, midnight rollover, event patterns, REST PR lookup, and guards');
 
+  // A standalone watcher must keep alerting even if a tools refresh omitted or damaged facts.json.
+  const standalone = put(path.join(fixture, 'standalone', 'board_events.ps1'), fs.readFileSync(boardEventsPs1));
+  for (const kind of ['missing', 'broken']) {
+    if (kind === 'broken') put(path.join(path.dirname(standalone), 'facts.json'), '{');
+    const root = path.join(fixture, kind);
+    put(path.join(root, 'board', 'queue_max_lanes.txt'), '4\n');
+    runPs(standalone, ['-PcRoot', root, '-GhExe', fakeGh, '-Once'], {
+      FAKE_GH_STATE: evGhState, FAKE_GH_LOG: evGhLog, PC_TEST_PROCESSES_JSON: procsFile,
+      PC_TEST_UTC_NOW: '2026-12-10T00:02:00Z', PC_TEST_FREE_RAM_GB: '24', PC_TEST_FREE_DISK_GB: '58.5',
+    });
+    const events = fs.readFileSync(path.join(root, 'board', 'board_events_1203.txt'), 'utf8');
+    assert.match(events, /DISK ALERT: C: 58.5 GB free, under 62 GB.*floor is 30 GB, 42 GB during setup/);
+  }
+  pass('board_events.ps1 preserves disk alerts with missing or broken facts');
+
   // 3. neon_review_lane.ps1 isolated TEMP fixtures
   const pcReview = path.join(fixture, 'pc_review');
   const revBoard = path.join(pcReview, 'board');

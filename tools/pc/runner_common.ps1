@@ -4207,7 +4207,7 @@ try {
         $hold = Get-QueueDispatchHold $root $job $args[4] $args[5]
         if ($hold) {
           $line = "[$([DateTime]::Now.ToString('s'))] GPU hold ${name}: $hold"
-          [IO.File]::AppendAllText((Join-Path $root 'logs/gpu_admission.log'), $line + [Environment]::NewLine)
+          & node (Join-Path $PSScriptRoot 'gpu_slots.js') admission-log $root $line
           exit 3
         }
       }

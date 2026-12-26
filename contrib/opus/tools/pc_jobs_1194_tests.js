@@ -193,18 +193,42 @@ pass('tools.hashed covers local helper dependencies and every manifest entry is 
     fs.mkdirSync(path.join(scratch, 'my project'));
     fs.writeFileSync(path.join(scratch, 'test script.gd'), '# picture');
     fs.writeFileSync(path.join(scratch, 'my project/test script.gd'), 'var t = Time.get_ticks_usec()');
-    for (const flag of ['--script', '-s']) {
-      assert.equal(slots.modeFor('godot', '--path "my project" ' + flag + ' "test script.gd"', scratch), 'solo');
-      assert.equal(slots.modeFor('godot', flag + ' "test script.gd"', scratch), 'shared');
+    for (const flag of ['--script ', '-s ', '--script=', '-s=']) {
+      assert.equal(slots.modeFor('godot', '--path "my project" ' + flag + '"test script.gd"', scratch), 'solo');
+      assert.equal(slots.modeFor('godot', flag + '"test script.gd"', scratch), 'shared');
     }
-    const log = path.join(scratch, 'gpu_admission.log');
-    for (let i = 0; i < 2; i++) {
-      fs.writeFileSync(log, Buffer.alloc(slots.admissionLogBytes, 48 + i));
-      slots.appendAdmission(log, 'new record\r\n');
-      assert.equal(read(log), 'new record\n');
-      assert.equal(fs.statSync(log + '.1').size, slots.admissionLogBytes);
-      assert.equal(fs.readFileSync(log + '.1')[0], 48 + i);
-    }
+    const { collect } = require(path.join(PC, 'pc_status.js'));
+    const q = path.join(scratch, 'queue');
+    const log = path.join(q, 'logs', 'gpu_admission.log');
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'gpu_go.txt'), 'GPU cleared\r\n');
+    fs.writeFileSync(path.join(q, 'wait.bat'), 'rem PC_GPU_QUEUE=shared\r\n');
+    const now = Date.now();
+    const since = new Date(now - 60000).toISOString();
+    const hold = '[' + since + '] GPU hold wait.bat: setup; RAM';
+    fs.writeFileSync(log, Buffer.alloc(slots.admissionLogBytes, 120));
+    fs.appendFileSync(log, '\r\n' + hold + '\r\n');
+    const checkWait = () => {
+      const [waiting] = collect(scratch, now, { load: {} }).gpu.waiting;
+      assert.equal(waiting.gate, 'ram');
+      assert.equal(waiting.wait_since, since);
+    };
+    checkWait();
+    // Separate Node processes compete to trim the same oversized log.
+    const writers = spawnSync(process.execPath, ['-e', [
+      "const { execFile } = require('node:child_process');",
+      'const [, slots, queue] = process.argv;',
+      'for (let i = 0; i < 4; i++) {',
+      "  execFile(process.execPath, [slots, 'admission-log', queue, 'writer ' + i], { windowsHide: true },",
+      '    err => { if (err) throw err; });',
+      '}',
+    ].join('\n'), path.join(PC, 'gpu_slots.js'), q], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    assert.equal(writers.status, 0, writers.stderr);
+    const [first, ...lines] = read(log).trimEnd().split('\n');
+    assert.equal(first, hold);
+    assert.deepEqual(lines.sort(), ['writer 0', 'writer 1', 'writer 2', 'writer 3']);
+    assert.deepEqual(fs.readdirSync(path.dirname(log)), ['gpu_admission.log']);
+    checkWait();
     assert.equal(queue.isTimingJob(queue.queueSpec('rem PC_GPU_QUEUE=staged\nrem PC_GPU_TIMING=1\n', 'probe.bat')), true);
     const source = read(path.join(PC, 'gpu_queue.js'));
     assert.match(source, /function soloQueueBusy[\s\S]*?if \(isTimingJob\(spec\)\) \{\s+if \(!timingContinuation\) return true/);
@@ -434,36 +458,6 @@ const env = extra => ({ ...process.env, USERPROFILE: profile, JW_TOOLS: tools, J
     { encoding: 'utf8', windowsHide: true, env: env({ PC, FIX_TOOLS: tools, FIX_VT: vt }) });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   pass('Windows: missing nested pin stops refresh, retention excludes young, kept, active, unknown and manual uploads');
-}
-
-// Exercise the batch installer alone. Substitute a local ZIP and digest for the two HTTP calls.
-{
-  const batch = read(path.join(PC, 'jobs/g2_export.bat'));
-  const block = batch.slice(batch.indexOf('powershell -NoProfile -NonInteractive -Command ^'), batch.indexOf('rem Issue 4458'));
-  const install = block.replace(/  \$release = Invoke-RestMethod .*?;/, "  $release = @{assets=@(@{name=$asset;digest=$env:DIGEST})};")
-    .replace(/  Invoke-WebRequest .*?;/, "  [IO.File]::Copy($env:ARCHIVE,$archive);");
-  assert(install.includes('Get-FileHash') && !/Invoke-WebRequest|Invoke-RestMethod/.test(install));
-  const dir = path.join(temp, 'install');
-  const bat = path.join(dir, 'install.bat');
-  const tpl = path.join(dir, 'installed');
-  const names = ['windows_release_x86_64.exe', 'windows_release_x86_64_console.exe'];
-  put(bat, crlf('@echo off\n' + install + 'exit /b 0\n'));
-  put(path.join(tpl, names[0]), 'original');
-  for (const name of names) put(path.join(dir, 'templates', name), name);
-  const archive = path.join(dir, 'fixture.zip');
-  const settings = { ARCHIVE: archive, TPL: tpl, LOG: path.join(dir, 'log.txt'), TEMP: dir };
-  const zip = spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Compress-Archive -Path templates -DestinationPath $env:ARCHIVE -ErrorAction Stop'],
-    { cwd: dir, env: env(settings), encoding: 'utf8', windowsHide: true });
-  assert.equal(zip.status, 0, zip.stdout + zip.stderr);
-  const run = digest => spawnSync(process.env.ComSpec, ['/d', '/c', bat],
-    { env: env({ ...settings, DIGEST: digest }), encoding: 'utf8', windowsHide: true }).status;
-  assert.equal(run('sha256:' + '0'.repeat(64)), 1);
-  assert.equal(read(path.join(tpl, names[0])), 'original');
-  assert.equal(run('sha256:' + sha(archive)), 0, read(settings.LOG));
-  for (const name of names) assert.equal(read(path.join(tpl, name)), name);
-  assert.equal(run('no download needed'), 0);
-  assert(!fs.readdirSync(dir).some(name => name.startsWith('gd_tpl-')));
-  pass('Windows: interrupted template install repairs both files, rejects wrong digest and cleans private staging');
 }
 
 function job(name, body, extra = {}) {

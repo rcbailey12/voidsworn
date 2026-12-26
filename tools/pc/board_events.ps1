@@ -23,8 +23,19 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$boardFacts = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'facts.json'))) -ErrorAction Stop
-$boardDisk = $boardFacts.disk
+try {
+  $boardFacts = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'facts.json'))) -ErrorAction Stop
+  $boardDisk = $boardFacts.disk
+  foreach ($key in 'floorGb','boardLowGb','boardAlertGb','boardBandGb','boardRecoveryGb') {
+    if ([double]$boardDisk.$key -le 0) { throw "Missing or invalid disk.$key" }
+  }
+  if ([double]$boardFacts.gpu.warmSlotGiB -le 0) { throw 'Missing or invalid gpu.warmSlotGiB' }
+} catch {
+  # A standalone Board copy must still warn about low disk during a broken tools refresh.
+  Write-Warning "Using fallback disk alerts: $($_.Exception.Message)"
+  $boardDisk = @{ floorGb = 30; boardLowGb = 80; boardAlertGb = 62; boardBandGb = 5; boardRecoveryGb = 2 }
+  $boardFacts = @{ gpu = @{ warmSlotGiB = 12 } }
+}
 $setupFloorGb = $boardDisk.floorGb + $boardFacts.gpu.warmSlotGiB
 
 function Get-BoardUtcNow {
