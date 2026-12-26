@@ -30,7 +30,9 @@ function lint(dir) {
         count += (value.match(contractions) || []).length;
         for (const [name, pattern] of bans) {
           const hit = pattern.exec(value);
-          if (hit) errors.push(field + ': [' + name + '] ' + JSON.stringify(hit[0]) + ' in ' + value.slice(0, 110));
+          if (!hit) continue;
+          const context = value.slice(Math.max(0, hit.index - 50), hit.index + hit[0].length + 50);
+          errors.push(field + ': [' + name + '] ' + JSON.stringify(hit[0]) + ' in ' + JSON.stringify(context));
         }
       } else if (value && typeof value === 'object') {
         for (const [key, child] of Object.entries(value)) if (key !== '_about') visit(child, field + '.' + key);
@@ -53,10 +55,12 @@ function selftest() {
   try {
     for (const file of files) write(file, ["We're ready. ".repeat(15), 'Eclipse', 'We saw the Eclipse return.']);
     assert.deepEqual(lint(dir), []);
-    write('titles.json', ['Hit\u2013run', 'Armoured', 'Below decks', 'Nova cannon', 'The Eclipse', 'The {flagship}',
+    const late = 'Hold position. '.repeat(12) + 'The Nova cannon fired into the dark.';
+    write('titles.json', ['Hit\u2013run', 'Armoured', 'Below decks', late, 'The Eclipse', 'The {flagship}',
       'It is not fire. It is dust.', 'This is a kind of fuel.', 'The keeper smiles.']);
     for (const file of dialogue) write(file, ["We're ready. ".repeat(14)]);
     const errors = lint(dir);
+    assert.ok(errors.some(e => e.includes('The Nova cannon fired into the dark.')), 'show context around a late hit');
     for (const [name] of bans) assert.ok(errors.some(e => e.includes('[' + name + ']')), name);
     for (const file of dialogue) assert.ok(errors.includes(file + ': only 14 contractions, expected >= 15'), file);
     assert.equal(errors.length, bans.length + dialogue.length);

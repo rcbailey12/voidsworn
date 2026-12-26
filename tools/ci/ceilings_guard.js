@@ -131,11 +131,11 @@ function check(root, { base, seed }) {
   for (const [file, old] of base) {
     try {
       const current = budgets(file, fs.readFileSync(path.join(root, file), 'utf8'));
-      // Removing a loader or allowlist entry revokes permission. Losing a required
-      // rule or override instead drops part of the check.
-      for (const key of old.keys()) {
-        if ((file === VOICE || (file === FONT && !key.startsWith('LOADERS.'))) && !current.has(key)) {
-          problems.push(file + ': missing ceiling ' + key);
+      // Voice and LOADERS default absent entries to zero. OVERRIDES keys define
+      // the scan itself, so keep them even when their ceilings reach zero.
+      if (file === FONT) {
+        for (const key of old.keys()) {
+          if (!key.startsWith('LOADERS.') && !current.has(key)) problems.push(file + ': missing ceiling ' + key);
         }
       }
       for (const [key, value] of current) {

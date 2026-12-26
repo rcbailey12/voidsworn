@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { files, readBase, check } = require('./ceilings_guard');
+const { lint: lintFonts } = require('./ui_font_lint');
 
 const root = path.resolve(__dirname, '../..');
 const env = { ...process.env };
@@ -23,7 +24,7 @@ function fixtures() {
   const fx = 'contrib/opus/tools/authored_fx_allow.json';
   const checks = 'contrib/opus/tools/checks_baseline.json';
   const seed = {
-    [voice]: JSON.stringify({ ceilings: { V02_semicolon: 4, 'rules.V02_semicolon': 1 } }),
+    [voice]: JSON.stringify({ ceilings: { V02_semicolon: 4, 'rules.V02_semicolon': 1, V16_hunt_timer: 0 } }),
     [font]: "const LOADERS = { 'a.gd': 1 };\nconst OVERRIDES = { size: 5 };\nconst MAX_FONT = 3;",
     [laws]: "const RAW_SCREENS = new Set(['a.gd']);\nconst SIGNALS = { 'b.gd': 'pressed' };",
     [big]: JSON.stringify({ limitBytes: 20, exemptPrefixes: ['art/'], files: { 'a.png': 50 } }),
@@ -41,8 +42,15 @@ function fixtures() {
     const trusted = readBase(tmp, 'main', env);
     assert.deepEqual(check(tmp, trusted), []);
     assert.throws(() => readBase(tmp, 'missing-base', env));
+    // The override keys choose which APIs are scanned. Only a present zero rejects the first call.
+    const planted = [{ file: 'screen.gd', text: 'label.add_theme_font_size_override("font_size", 20)' }];
+    assert.equal(lintFonts(planted, {}, { add_theme_font_size_override: 0 }).problems.length, 1);
+    assert.equal(lintFonts(planted, {}, {}).problems.length, 0);
     for (const [file, before, after, expected] of [
       [voice, ':4', ':3'],
+      [voice, '"V02_semicolon":4,', ''],
+      [voice, ',"V16_hunt_timer":0', ''],
+      [voice, '"ceilings"', '"other"', 'expected ceiling map'],
       [voice, ':4', ':5', 'V02_semicolon'],
       [voice, ':1', ':2', 'rules.V02_semicolon'],
       [voice, ':4', ':4,"new":1', 'new'],
@@ -50,6 +58,10 @@ function fixtures() {
       [voice, ':4', ':"4"', 'invalid'],
       [voice, ':4', ':-1', 'invalid'],
       [font, 'size: 5', 'size: 4'],
+      [font, 'size: 5', 'size: 0'],
+      [font, 'size: 5', '', 'missing ceiling OVERRIDES.size'],
+      [font, 'const OVERRIDES = { size: 5 };', '', 'missing or invalid OVERRIDES'],
+      [font, 'const MAX_FONT = 3;', '', 'missing ceiling MAX_FONT'],
       [font, 'size: 5', 'size: 6', 'OVERRIDES.size'],
       [font, 'size: 5', 'size: 5 + 1', 'OVERRIDES'],
       [font, 'MAX_FONT = 3', 'MAX_FONT = 4', 'MAX_FONT'],
@@ -65,6 +77,7 @@ function fixtures() {
       [fx, ':3', ':4', 'noise'],
       [fx, 'draw', 'paint', 'paint'],
       [checks, ':4', ':5', 'checksCeiling'],
+      [checks, '"checksCeiling":4,', '', 'invalid ceiling checksCeiling'],
       [checks, '"A"', '"B"', 'knownFindingsFailures'],
     ]) {
       assert.ok(seed[file].includes(before));
