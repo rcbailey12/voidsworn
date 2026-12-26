@@ -10474,6 +10474,11 @@ func _after_batches() -> void:
 		if tip_card_slot.get_slice(":", 0) != str(V.get("round", 1)) or not _usable(VU.get(tip_card_slot.get_slice(":", 2), {})):
 			_tip_turn_passed()
 		return
+	# A Command can finish while the card shows a spent ship. The ship up hasn't ended:
+	# include it in the search after up_idx, even when it is first in the fleet.
+	var up := _up_ship()
+	if up != "":
+		up_idx = _fleet_index(up) - 1
 	_hand_over()
 
 

@@ -15,14 +15,16 @@ const LET_GO := ["esc", "right", "cancel", "close"]
 const END := ["space", "g", "end"]
 const FLOORS := {"instant": 40, "doubleButton": 15, "doubleKey": 15, "playbackPick": 30, "aims": 40,
 	"disarmed": 20, "held": 60, "classic": 10, "menuLines": 15, "pairs": 13, "auto": 1, "answers": 1,
-	"guardButton": 1, "guardKey": 1, "queuedCommands": 1}
+	"guardButton": 1, "guardKey": 1, "queuedCommands": 1, "moveRests": 5, "aimRests": 5}
 
 var kit := KIT.new("fuzz_battle_input", SCRIPT)
 var coverage := {}
+var args := KIT.options()
+var wide: bool = args.get("case") == "wide"   # -- --case=wide for the 240-seed review run
 
 
 func _init() -> void:
-	GUARD.arm(self, "fuzz_battle_input_check", 60)
+	GUARD.arm(self, "fuzz_battle_input_check", 360 if wide else 60)
 	_run.call_deferred()
 
 
@@ -34,21 +36,32 @@ func _run() -> void:
 		kit.close()
 		quit(2)
 		return
-	var args := KIT.options()
-	if args.has("case") and args.case != "sweep":
+	if not wide and args.has("case") and args.case != "sweep":
 		var play := _line.bind(int(args.seed), args.case == "paired")
 		var said := kit.run(play, KIT.unpack(args.ops))
 		print("clean" if said == "" else "BROKEN " + said)
 		kit.close()
 		quit(int(said != ""))
 		return
-	for n in range(1, 41):
+	var seeds := 240 if wide else 40
+	for n in range(1, seeds + 1):
 		# Spread the paired lines over all three starting hulls and both turn modes.
 		var paired := n % 9 in [1, 5, 6]
 		if kit.hunt("paired" if paired else "single", n, _generate(n), _line.bind(n, paired)):
 			# Count each seed once, never its comparison run or the shrinker's probes.
 			for key in coverage:
 				kit.count(key, coverage[key])
+	# End the first or last ship, inspect it and open Command. The ship up must stay
+	# up, including after wrap to fleet slot zero. Keep these out of the random counts.
+	for line in ["late.0.0_end.0.0_pick.0.0_command.0.0_command.0.0",
+			"pick.2.0_late.0.0_end.0.0_pick.2.0_command.0.0_command.0.0"]:
+		kit.hunt("single", 1, KIT.unpack(line), _line.bind(1, false))
+	# Stop with live aims and moves, then switch ships before committing either.
+	for n in range(1, 7):
+		var ops := KIT.unpack("foe.0.0_settle.0.0_tab.0.0_settle.0.0_blue.0.0_settle.0.0_tab.0.0_settle.0.0")
+		if kit.hunt("single", n, ops, _line.bind(n, false)):
+			for key in ["moveRests", "aimRests"]:
+				kit.count(key, coverage.get(key, 0))
 	var floors := FLOORS.duplicate()
 	for kind in KEYS.keys() + CLICKS + BUTTONS + ["gun", "right", "hold", "free", "late", "frame", "settle"]:
 		floors["op " + kind] = 1
@@ -56,11 +69,11 @@ func _run() -> void:
 	var bad := not kit.fails.is_empty() or missing != ""
 	if missing != "" and kit.fails.is_empty():
 		printerr("FAIL coverage: ", missing)
-		printerr("  repro: godot --headless --path godot --script %s -- --case=sweep --seed=1 --ops=" % SCRIPT)
+		printerr("  repro: godot --headless --path godot --script %s -- --case=%s --seed=1 --ops=" % [SCRIPT, "wide" if wide else "sweep"])
 	var totals := {}
 	for key in FLOORS:
 		totals[key] = kit.seen.get(key, 0)
-	print("40 x 30 battle inputs: ", "FAIL " + str(kit.fails) if bad else "PASS P1-P9",
+	print(seeds, " x 30 battle inputs: ", "FAIL " + str(kit.fails) if bad else "PASS P1-P9",
 		" (%.2f s) " % ((Time.get_ticks_msec() - start) / 1000.0), totals)
 	kit.close()
 	quit(int(bad))
@@ -102,8 +115,8 @@ func _generate(n: int) -> Array:
 			ops[i - 1][0] = KIT.pick(order, ops[i - 1][2])
 		ops[i] = ops[i - 1].duplicate()
 	if n % 13 == 0:
-		ops[29][0] = ["leave", "title", "quit"][n / 13 - 1]
-		ops[28][0] = "retreat" if n == 13 else "menu"
+		ops[29][0] = KIT.pick(["leave", "title", "quit"], n / 13 - 1)
+		ops[28][0] = "retreat" if ops[29][0] == "leave" else "menu"
 	return ops
 
 
@@ -242,6 +255,14 @@ class Bare extends Battle:
 			or (not u.is_empty() and u.id == _pinned_uid and _fire_ready(u.id)))
 		super._on_click()
 
+	func _on_action(name: String, arg) -> void:
+		# Check at dispatch, including replay. A first press only arms Command.
+		var first := name == "command" and Time.get_ticks_msec() / 1000.0 - cmd_armed_t > 3.0
+		var calls := orders.size()
+		super._on_action(name, arg)
+		if first and orders.size() != calls:
+			fail("P2: Command on its first press")
+
 	func _end_ship(how: String) -> void:
 		end_kind = how
 		# The card is cleared inside _end_ship. A spent ship on it is only an inspection.
@@ -272,7 +293,8 @@ class Bare extends Battle:
 			count("queuedCommands")
 		if auto:
 			count("auto")
-			if not _nothing_left(_active_id()):
+			var ship = api.unit(_active_id())
+			if ship == null or api.R.canStillAct(ship):
 				fail("P2: automatic End on a ship with orders left")
 		elif cause.get("cancelled", false):
 			fail("P3: %s reached the rules after cancellation" % key)
@@ -313,11 +335,14 @@ class Bare extends Battle:
 			if ship.side == "player" and not api.R.jt(ship.get("isSq")):
 				fleet.append(ship.id)
 		var ready := unspent()
+		# A spent card can hide an open turn. A Command need not spend it.
+		var pending := plog.open_for()
+		var start := fleet.find(pending) if pending in ready else fleet.find(actor) + 1
 		super._hand_over()
 		if _classic() or ready.is_empty():
 			return
 		for i in fleet.size():
-			var id: String = fleet[(fleet.find(actor) + 1 + i) % fleet.size()]
+			var id: String = fleet[(start + i) % fleet.size()]
 			if id in ready:
 				if sel != id or plog.open_for() != id:
 					fail("P9: after %s expected %s, got '%s'" % [actor, id, sel])
@@ -351,8 +376,12 @@ class Bare extends Battle:
 			fail("P4: ending=%s, %d orders and %d presses at rest" % [ending, _threat_inputs.size(), _pressed.size()])
 		if plan != null:
 			var hex: String = board.key(plan.q, plan.r)
+			if hex != _own_hex():
+				count("moveRests")
 			if hex != plan_k or (not reach_map.has(hex) and not (plan.has("rot") and hex == _own_hex())):
 				fail("P5: unreachable plan " + plan_k)
+		if not aims.is_empty():
+			count("aimRests")
 		var used := []
 		for aim_entry in aims:
 			var victim = api.unit(aim_entry.tid)
