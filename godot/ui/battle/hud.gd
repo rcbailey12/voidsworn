@@ -54,7 +54,7 @@ const COL_W := 440.0     # the tip card's offset from the sheet's margin
 const LOG_W := 600.0     # the full log
 const LEGEND_MAX_SHARE := 0.6   # the terrain key's tallest, as a share of the window's height
 const LEGEND_READ := 190.0      # design px: a long encounter text and the first terrain row. The key covers the Log to keep this
-const LEGEND_MIN := 100.0       # design px: four lines, the least to scroll in. Only under this may it cover a panel you click
+const LEGEND_MIN := 100.0       # design px: four lines, the least to scroll in. Only under this may it cover the guns
 # The battle log view keeps the newest 200 entries, the browser's own cap (ui3d.js log(): while el.childNodes.length > 200
 # remove the first). Only the view is capped: the rules' own log array keeps every entry for saves, the debrief and parity.
 const LOG_VIEW_MAX := 200
@@ -3066,18 +3066,20 @@ func _seat_off(avoid: Array, at: Vector2, size: Vector2, also: Rect2) -> Vector2
 	return seat if seat.is_finite() else clear_tip_position(at.round(), size, window, avoid, 0.0)   # touching its neighbours
 
 
-# Issue 4741: what a part keeps off, best first. It starts with every panel and gives them up in turn. The key (also is empty)
-# gives up the Log, then the guns, then the rest, and never the round, the fleet or the Orders deck. A tip card gives up the
-# round and the fleet, then the rest, and never the open key or the Orders deck.
+# Issue 4741: what a part keeps off, best first. It starts with every panel and gives them up in turn, the Log first: its one
+# button is a setting too. The key (also is empty) then gives up the guns, then the rest, and never the round, the fleet or the
+# Orders deck. A tip card gives up the round and the fleet, but not the fleet's head, where Hide Fleet and Show Fleet stand. Then
+# the ship and the enemy, which take no clicks, then the rest, the head last. It never covers the open key or the Orders deck.
 func _keep_off(also: Rect2) -> Array[Array]:
-	var key := not also.has_area()
-	var never: Array = [ledger.orders_r, ledger.turn_r, ledger.rail_r] if key else [ledger.orders_r, also]
-	var panels: Array = (ledger.blockers + [also, target_card.pinned_rect()]).filter(func(r: Rect2) -> bool: return r.has_area())
-	var lists: Array[Array] = [panels]
-	for given_up: Array in [[ledger.log_r], [ledger.weapons_r]] if key else [[ledger.turn_r, ledger.rail_r]]:
-		lists.append(lists[-1].filter(func(r: Rect2) -> bool: return not r in given_up))
-	lists.append(panels.filter(func(r: Rect2) -> bool: return r in never))
-	return lists
+	var has_area := func(r: Rect2) -> bool: return r.has_area()
+	var panels: Array = (ledger.blockers + [also, target_card.pinned_rect()]).filter(has_area)
+	var off := func(gone: Array) -> Array: return panels.filter(func(r: Rect2) -> bool: return not r in gone)
+	if not also.has_area():
+		return [panels, off.call([ledger.log_r]), off.call([ledger.log_r, ledger.weapons_r]), [ledger.orders_r, ledger.turn_r, ledger.rail_r].filter(has_area)]
+	var left := [ledger.log_r, ledger.turn_r, ledger.rail_r]
+	var head := [Rect2(ledger.rail_r.position, Vector2(ledger.rail_r.size.x, minf(ledger.rail_r.size.y, s(44))))].filter(has_area)
+	var never := [ledger.orders_r, also].filter(has_area)
+	return [panels, off.call([ledger.log_r]), off.call(left) + head, off.call(left + [ledger.ship_r, ledger.foe_r]) + head, never + head, never]
 
 
 # Issue 4741: seats the terrain key. A long one at a large UI scale can be too tall for any clear spot, so it is cut to the
@@ -3112,6 +3114,7 @@ static func clear_height(width: float, bounds: Rect2, avoid: Array, room: float)
 	for x: float in xs:
 		if x < bounds.position.x or x + width > bounds.end.x: continue
 		for y: float in ys:
+			if y < bounds.position.y: continue
 			var foot := bounds.end.y
 			for pad: Rect2 in pads:
 				if pad.position.x < x + width and pad.end.x > x and pad.end.y > y:

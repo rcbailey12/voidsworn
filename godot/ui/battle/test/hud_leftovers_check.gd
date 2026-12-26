@@ -7,11 +7,12 @@ extends SceneTree
 ##   3. The Terrain key and a teaching tip card cover no panel, and not each other, wherever the screen has a clear spot for
 ##      them: 1280x720 to 3840x2160 at 1.3 UI scale with eight ships. A key too tall for any clear spot is cut short and its
 ##      rows scroll. Where that is too short to read it may rest on the Log, and on the guns only where nothing else is left.
-##      A tip card with no clear spot may rest on the round or the fleet, and never on the open key. The key still stands
-##      beside the deck where it fits.
+##      A tip card with no clear spot rests on the Log, then on the round or the fleet, and never on Hide Fleet's button or the
+##      open key. The key still stands beside the deck where it fits.
 ##   4. The layouts that broke that rule in review, with the game's own words, and the same with an enemy card pinned.
-##   5. The seven row key of a real Breakthrough battle at 1280x1024 and 1.3: Hide Fleet takes its click with the key open, the
-##      rows scroll to the last, and the key is whole again as soon as there is room. At 1.4 it still keeps off the fleet.
+##   5. The seven row key of a real Breakthrough battle at 1280x1024 and 1.3: Hide Fleet and Show Fleet take their clicks with
+##      the key open, and with a tip card up as well. The rows scroll to the last, and the key is whole again as soon as there
+##      is room. At 1.4 it still keeps off the fleet.
 ## Run: godot --headless --path godot --script res://ui/battle/test/hud_leftovers_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -254,7 +255,19 @@ func _check_key() -> void:
 					h.show_tipcard("move", "Moving and facing", TIP)
 					await _frames()
 					var card: Rect2 = h.tipcard.get_global_rect()
-					_keeps_clear(h, card, key, ["round", "fleet"], "%s, tip card %s" % [at, card])
+					_keeps_clear(h, card, key, ["log", "round", "fleet"], "%s, tip card %s" % [at, card])
+					_tip_gives_way(h, card, key, "%s, tip card %s" % [at, card])
+					if open:
+						L.fleet_collapsed = true
+						L.mark()
+						await _frames()
+						key = h.legend.get_global_rect()
+						card = h.tipcard.get_global_rect()
+						_keeps_clear(h, key, Rect2(), ["log"], at + ", fleet folded")
+						_keeps_clear(h, card, key, ["log", "ship", "enemy"], "%s, fleet folded, tip card %s" % [at, card])
+						_tip_gives_way(h, card, key, "%s, fleet folded, tip card %s" % [at, card])
+						L.fleet_collapsed = false
+						L.mark()
 					h.hide_tipcard()
 		h.queue_free()
 		await _frames()
@@ -266,22 +279,24 @@ func _check_key() -> void:
 func _panels(h: HUD, also: Rect2) -> Dictionary:
 	var L = h.ledger
 	var all := {"round": L.turn_r, "fleet": L.rail_r, "guns": L.weapons_r, "orders": L.orders_r, "log": L.log_r, "enemy": L.foe_r, "menu": L.menu_r,
-		"ship": L.ship_r, "target": h.target_card.pinned_rect(), "key": also}
+		"ship": L.ship_r, "target": h.target_card.pinned_rect(), "key": also, "fleet button": _fleet_button(h)}
 	for what: String in all.keys():
 		if not (all[what] as Rect2).has_area():
 			all.erase(what)
 	return all
 
 
-# Tries the part at every fourth pixel of the screen, so the answer owes nothing to the HUD's own search.
+# Tries the part on every fourth row of the screen, past one panel after another, so the answer owes nothing to the HUD's search.
 func _has_clear_spot(h: HUD, size: Vector2, also: Rect2, but: Array = []) -> bool:
 	var by_name := _panels(h, also)
 	var panels := by_name.keys().filter(func(what: String) -> bool: return not what in but).map(func(what: String) -> Rect2: return by_name[what])
 	for y in range(0, root.size.y - int(size.y) + 1, 4):
-		for x in range(0, root.size.x - int(size.x) + 1, 4):
-			var part := Rect2(Vector2(x, y), size)
-			if not panels.any(func(r: Rect2) -> bool: return r.intersects(part)):
+		var part := Rect2(Vector2(0, y), size)
+		while part.end.x <= root.size.x:
+			var hit := panels.filter(func(r: Rect2) -> bool: return r.intersects(part))
+			if hit.is_empty():
 				return true
+			part.position.x = (hit[0] as Rect2).end.x
 	return false
 
 
@@ -292,6 +307,17 @@ func _keeps_clear(h: HUD, part: Rect2, also: Rect2, may_cover: Array, what: Stri
 	check(under.all(func(panel: String) -> bool: return panel in may_cover), "%s: covers %s, and only %s may be covered" % [what, under, may_cover])
 	if not under.is_empty():
 		check(not _has_clear_spot(h, part.size, also), "%s: covers %s with a clear spot on the screen" % [what, under])
+
+
+# A tip card gives panels up in this order, and only when no spot clear of the rest is left.
+func _tip_gives_way(h: HUD, card: Rect2, key: Rect2, what: String) -> void:
+	var panels := _panels(h, key)
+	var under := panels.keys().filter(func(panel: String) -> bool: return (panels[panel] as Rect2).intersects(card))
+	var given: Array = []
+	for step: Array in [[], ["log"], ["round", "fleet"], ["ship", "enemy"], ["guns", "menu", "target"]]:
+		given = given + step
+		if under.any(func(panel: String) -> bool: return not panel in given):
+			check(not _has_clear_spot(h, card.size, key, given), "%s: covers %s with a spot that covers no more than %s" % [what, under, given])
 
 
 # The key is whole, or cut to scroll only where no clear spot could hold it whole. It rests on the Log only where no clear spot
@@ -327,8 +353,8 @@ func _check_tight() -> void:
 	await _tight(Vector2i(1440, 900), 1.3, 5, [NEBULA, STORM, DEBRIS, ASTEROIDS], true, [], [])
 	# Too little room for any of it: Fire, End ship, the round and the fleet stay in the open even so, and the tip card stays off the key.
 	await _tight(Vector2i(1024, 768), 1.4, 2, [NEBULA] + TERRAIN, true, ["guns", "log", "target"], ["round", "fleet", "target"])
-	# The Log step in _layout once put this tip card back on the open key.
-	await _tight(Vector2i(1280, 800), 1.4, 2, BREAK_ROWS, false, ["log"], ["log", "guns", "ship"])
+	# The Log step in _layout once put this tip card back on the open key. It leaves the guns and Hide Fleet's button in the open.
+	await _tight(Vector2i(1280, 800), 1.4, 2, BREAK_ROWS, false, ["log"], ["log", "enemy"])
 	finished += 1
 
 
@@ -350,6 +376,7 @@ func _tight(size: Vector2i, scale: float, guns: int, rows: Array, pinned: bool, 
 	_keeps_clear(h, key, Rect2(), key_may, "%s, key %s" % [at, key])
 	_key_reads(h, at)
 	_keeps_clear(h, card, key, tip_may, "%s, tip card %s" % [at, card])
+	_tip_gives_way(h, card, key, "%s, tip card %s" % [at, card])
 	await _frames(1)
 	check(h.legend.get_global_rect() == key and h.tipcard.get_global_rect() == card, at + ": both stay where they were a frame later")
 	h.queue_free()
@@ -371,11 +398,11 @@ func _click(at: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
 	await _frames(3)
 
 
-func _fleet_button(h: HUD) -> Vector2:
+func _fleet_button(h: HUD) -> Rect2:
 	for hit: Dictionary in h.ledger.hits:
 		if str(hit.act) == "fleet_collapse":
-			return Rect2(hit.r).get_center()
-	return Vector2.INF
+			return hit.r
+	return Rect2()
 
 
 # That battle's own HUD: six ships, a carrier up with two guns, three wing orders, a Command and no plan, and a Log whose last
@@ -410,6 +437,9 @@ func _feed_breakthrough(h: HUD, guns := 2) -> void:
 
 
 func _check_long_key() -> void:
+	# A panel that ends above the bounds does not lend its foot to the clear column under it.
+	var column: float = HUD.clear_height(40.0, Rect2(10, 10, 100, 100), [Rect2(0, -40, 60, 20)], 0.0)
+	check(column == 100.0, "the clear column stays inside its bounds (%.0f of 100 px)" % column)
 	var h := await _hud(Vector2i(1280, 1024), 1.3)
 	_feed_breakthrough(h)
 	await _frames(3)
@@ -437,10 +467,22 @@ func _check_long_key() -> void:
 	await _frames(3)
 	var card: Rect2 = h.tipcard.get_global_rect()
 	_keeps_clear(h, card, h.legend.get_global_rect(), ["round", "fleet"], "%s, tip card %s" % [at, card])
-	check(not card.has_point(_fleet_button(h)), "%s: the tip card %s leaves Hide Fleet in the open" % [at, card])
+	_tip_gives_way(h, card, h.legend.get_global_rect(), "%s, tip card %s" % [at, card])
 	var acts: Array = []
 	var listen := func(act: String, arg: Variant) -> void: acts.append([act, arg])
 	h.action.connect(listen)
+	# The clicks from review: with both up, one point folds the fleet and shows it again, and the tip card is still there.
+	var button := _fleet_button(h).get_center()
+	for folded: bool in [true, false, true, false]:
+		await _click(button)
+		var both := "%s, tip card up, %s Fleet clicked" % [at, "Hide" if folded else "Show"]
+		check(h.ledger.fleet_collapsed == folded and h.legend_open, both + ": one click does it and leaves the key open")
+		check(acts.is_empty() and h.tipcard != null and h.tipcard.visible, "%s: the tip card is still up (%s)" % [both, acts])
+		check(_fleet_button(h).has_point(button), both + ": the button stands where it did")
+		_keeps_clear(h, h.legend.get_global_rect(), Rect2(), ["log"], both + ", key")
+		_keeps_clear(h, h.tipcard.get_global_rect(), h.legend.get_global_rect(), ["log"] if folded else ["round", "fleet"], both + ", tip card")
+		_tip_gives_way(h, h.tipcard.get_global_rect(), h.legend.get_global_rect(), both)
+	check(h.legend.get_global_rect() == key and h.tipcard.get_global_rect() == card, at + ": both are back in their seats")
 	var got_it: Array = h.tipcard.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text.to_lower() == "got it")
 	check(got_it.size() == 1, at + ": the tip card has its button")
 	if got_it.size() == 1:
@@ -451,12 +493,12 @@ func _check_long_key() -> void:
 	await _frames(3)
 	# The click from review: one press folds the fleet, and the key stays open.
 	check(h.legend.get_global_rect() == key, "%s: back in its seat with the tip card gone (%s)" % [at, h.legend.get_global_rect()])
-	await _click(_fleet_button(h))
+	await _click(_fleet_button(h).get_center())
 	check(h.ledger.fleet_collapsed and h.legend_open, at + ": one click on Hide Fleet folds the fleet and leaves the key open")
 	# More room, so a taller key. Then fewer rows, and a bigger window: whole again each time.
 	check(h.legend.size.y > key.size.y + 1.0, "%s: it grows into the room the folded fleet leaves (%.0f px)" % [at, h.legend.size.y])
 	_key_reads(h, at + ", fleet folded")
-	await _click(_fleet_button(h))
+	await _click(_fleet_button(h).get_center())
 	check(not h.ledger.fleet_collapsed and h.legend.get_global_rect() == key, "%s: Show Fleet puts both back (%s)" % [at, h.legend.get_global_rect()])
 	h.set_legend("Engagement", AIM, [DEBRIS])
 	await _frames(3)
@@ -495,6 +537,18 @@ func _check_long_key() -> void:
 			var part := Vector2(60, 40)
 			var seat := Rect2(tight._clear_of_deck(left.get_center() - part * 0.5, part, Rect2()), part)
 			check(not [L.turn_r, L.rail_r, L.orders_r].any(func(r: Rect2) -> bool: return r.intersects(seat)), "%s: with no clear spot at all, a part asked onto %s goes elsewhere (%s)" % [at, left, seat])
+		# A tip card as well: off Orders, the open key and Hide Fleet's button.
+		var open_key: Rect2 = tight.legend.get_global_rect()
+		var keep: Array = [L.orders_r, open_key, _fleet_button(tight)]
+		for left: Rect2 in keep:
+			var part := Vector2(60, 40)
+			var seat := Rect2(tight._clear_of_deck(left.get_center() - part * 0.5, part, open_key), part)
+			check(not keep.any(func(r: Rect2) -> bool: return r.intersects(seat)), "%s: with no clear spot at all, a tip card asked onto %s goes elsewhere (%s)" % [at, left, seat])
+		# One as tall as the screen, with room for it over the fleet alone: it covers the button before the open key.
+		var beside := Rect2(Vector2(L.rail_r.end.x, 0), Vector2(root.size) - Vector2(L.rail_r.end.x, 0))
+		var tower := Vector2(200, root.size.y - 20)
+		var on_fleet := Rect2(tight._clear_of_deck(beside.get_center(), tower, beside), tower)
+		check(not on_fleet.intersects(beside) and Rect2(Vector2.ZERO, Vector2(root.size)).encloses(on_fleet), "%s: a tip card that fits over the fleet alone goes there (%s)" % [at, on_fleet])
 		L.blockers.pop_back()
 		tight.queue_free()
 		await _frames()
