@@ -4,6 +4,7 @@
 // Auto-discovered by contrib/opus/tools/run_all_checks.js (and included in FAST_AUTO).
 // Runs in isolated TEMP with PC_RUNNER_TEST=1, PC_GPU_MODE=none and ZERO GPU captures.
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -120,6 +121,23 @@ pass('AdvectScale monotonic guard for Sunward and Hullbreaker builders');
   assert.deepEqual(registry, baked, 'fx_death_vfx.gd peak_frame and hero_frame must match bake_manifest.json for every core');
 }
 pass('fx_death_vfx.gd peak and hero frames match bake_manifest.json for all 7 cores');
+
+// Issue 4631: a new bake must move its manifest entry with it, for every core.
+{
+  const dir = path.dirname(LIVE_MANIFEST);
+  let count = 0;
+  for (const [name, asset] of Object.entries(JSON.parse(fs.readFileSync(LIVE_MANIFEST, 'utf8')).assets)) {
+    for (const [channel, rec] of Object.entries(asset.files)) {
+      const png = fs.readFileSync(path.join(dir, rec.file));
+      const real = { width: png.readUInt32BE(16), height: png.readUInt32BE(20), bytes: png.length,
+        sha256: crypto.createHash('sha256').update(png).digest('hex') };
+      const { file, ...listed } = rec;
+      assert.deepEqual(listed, real, `bake_manifest.json is out of date for ${name} ${channel} (${file})`);
+      count++;
+    }
+  }
+  pass(`bake_manifest.json size and SHA-256 match all ${count} live death atlases`);
+}
 
 // 2. Validate NEON3562_DEATH_FLIPBOOKS.bat via job_bat_lint, solo_steps_lint, pc_ephemeral_lint, and GPU booking checks.
 assert.ok(fs.existsSync(BAT_PATH), `Missing staged GPU job bat: ${BAT_PATH}`);
@@ -1295,6 +1313,76 @@ try {
   assert.ok(specCheckRes.status === 0 && specCheckRes.stdout.includes('PY_SPEC_OK cases=17'),
     `spec predicate checks failed (exit ${specCheckRes.status}):\n${specCheckRes.stdout}\n${specCheckRes.stderr}`);
   pass('Baker carry-over and direct packer reject the same stale records (17 cases)');
+
+  // 3d. Issue 4631: Ryan rejected the first Meridian lightning as a white six-spoke snowflake with an empty middle.
+  // Each fault he named is one rule here, plus one for the heat the game reads from the thickness map. The shipped art
+  // passes them all. A drawn white snowflake with a cold thickness map fails them all.
+  const arcCheck = [
+    'import pathlib, sys',
+    'import numpy as np',
+    'from PIL import Image',
+    'def cells(path, step):',
+    '    with Image.open(path) as im:',
+    '        a = np.array(im.convert("RGBA"))',
+    '    t = a.shape[0] // 4',
+    '    return [a[(i // 4) * t:(i // 4 + 1) * t:step, (i % 4) * t:(i % 4 + 1) * t:step] for i in range(16)]',
+    'def widest_dark_sector(solid, band, angle):',
+    '    count = np.bincount((angle[solid & band] // 10).astype(int) % 36, minlength=36)',
+    '    if not count.any():',
+    '        return 360',
+    '    lit = "".join("1" if n > 0.10 * count.max() else "0" for n in count) * 2',
+    '    return 10 * max(len(run) for run in lit.split("1"))',
+    'def faults(color, thickness):',
+    '    n = color[0].shape[0]',
+    '    y, x = (np.indices((n, n)) - (n - 1) / 2) / (n / 2)',
+    '    radius, angle = np.hypot(x, y), np.degrees(np.arctan2(-y, x)) % 360',
+    '    solid = [f[:, :, 3] >= 250 for f in color]',
+    '    out = {}',
+    '    def rule(name, ok, seen):',
+    '        if not ok:',
+    '            out[name] = seen',
+    '    # The game keeps thin glow, so every pixel it can show counts.',
+    '    rgb = np.concatenate([f[f[:, :, 3] > 16][:, :3] for f in color]).astype(float)',
+    '    red, green, blue = rgb.mean(0)',
+    '    cyan, white = (rgb[:, 0] < 110).mean(), (rgb[:, 0] > 200).mean()',
+    '    rule("bleached", red < 100 and 130 < green < 215 and blue > 225 and cyan >= 0.70 and 0.01 < white < 0.15, [round(float(v), 3) for v in (red, green, blue, cyan, white)])',
+    '    band = (radius > 0.18) & (radius < 0.85)',
+    '    dark = [widest_dark_sector(solid[i], band, angle) for i in range(11)]',
+    '    rule("snowflake", min(dark) >= 60 and sum(dark) / 11 >= 100, dark)',
+    '    heart = radius < 0.05',
+    '    core = [round(float((f[heart][:, :3] @ (0.2126, 0.7152, 0.0722) * f[heart][:, 3]).mean() / 255 ** 2), 2) for f in color]',
+    '    rule("hollow or lingering flash", min(core[:4]) >= 0.70 and max(core[6:]) <= 0.50, core)',
+    '    k = n // 24',
+    '    coarse = [s[:k * 24, :k * 24].reshape(24, k, 24, k).mean((1, 3)) > 0.01 for s in solid]',
+    '    same = [round(float((coarse[a] & coarse[b]).sum() / max(1, (coarse[a] | coarse[b]).sum())), 2) for a, b in ((1, 8), (4, 8), (4, 10))]',
+    '    rule("frozen skeleton", max(same) <= 0.40, same)',
+    '    # fx_death_vfx heat: thickness red (depth) and blue (heat) keep the arcs lit through the smoke shader.',
+    '    t = np.concatenate([f[f[:, :, 3] >= 250] for f in thickness]).astype(float) / 255',
+    '    hot = (round(float(t[:, 0].mean()), 3), round(float(t[:, 2].mean()), 3)) if len(t) else (0.0, 0.0)',
+    '    rule("cold thickness", hot[0] >= 0.90 and hot[1] >= 0.60, hot)',
+    '    return out, dict(rgb=[round(float(v), 1) for v in (red, green, blue)], cyan=round(float(cyan), 3), white=round(float(white), 3), dark=dark, core=core, same=same, hot=hot)',
+    'src = pathlib.Path(sys.argv[1])',
+    'found, seen = faults(cells(src / "death_meridian_arc_blast_color.png", 2), cells(src / "death_meridian_arc_blast_thickness.png", 1))',
+    'assert not found, "the shipped Meridian atlas brought back: " + str(found)',
+    'n = 512',
+    'y, x = (np.indices((n, n)) - (n - 1) / 2) / (n / 2)',
+    'r, spoke = np.hypot(x, y), np.abs((np.degrees(np.arctan2(-y, x)) + 30) % 60 - 30)',
+    'flake = np.zeros((n, n, 4), np.uint8)',
+    'flake[(r > 0.10) & (r < 0.80) & (r * np.radians(spoke) < 0.02)] = (237, 243, 247, 255)',
+    'cold = flake.copy()',
+    'cold[:, :, :3] = 40',
+    'old, _ = faults([flake] * 16, [cold] * 16)',
+    'assert set(old) == {"bleached", "snowflake", "hollow or lingering flash", "frozen skeleton", "cold thickness"}, "the white snowflake must fail every rule: " + str(old)',
+    'print("PY_ARC_OK " + str(seen))',
+  ].join('\n');
+  const arcPy = path.join(tmpRoot, 'arc_check.py');
+  fs.writeFileSync(arcPy, arcCheck + '\n', 'utf8');
+  const arcRes = spawnSync(pyExe, ['-B', arcPy, path.join(path.dirname(LIVE_MANIFEST), 'death_meridian_arc_blast')], {
+    encoding: 'utf8', windowsHide: true, timeout: 120000,
+  });
+  assert.ok(arcRes.status === 0 && arcRes.stdout.includes('PY_ARC_OK'),
+    `Meridian lightning checks failed (exit ${arcRes.status}):\n${arcRes.stdout}\n${arcRes.stderr}`);
+  pass('Meridian lightning is cyan, uneven, hot at the breach and re-strikes; a white snowflake fails all five rules');
 
   // 4. Live Blender 4.5 CPU selftest when Blender is present on this host (Windows PC).
   const blenderExe = findBlender();
