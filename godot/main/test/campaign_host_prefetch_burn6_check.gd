@@ -15,20 +15,31 @@ extends SceneTree
 #   8. headless runs, bot runs and the recorder read nothing on a worker;
 #   9. freeing Main, or the real quit, in the middle of a wait opens nothing and leaves no read on the loader, not even one
 #      that is still running;
-#  10. the game ended while the real scripts are still being compiled, in the first title draw's own frame or with the battle,
-#      its sound clips and every other launch read running: by a window close, by a bare SceneTree.quit(), and with Main freed
-#      in the frame its quit began. Every read is off the loader after it, and no script error is printed. A script compiles
-#      once in a process, so each of these ends a second Godot, started by this check.
+#  10. each of the nine places Main keeps a read, over the five ways Main can leave, holds nothing after it. A read that never
+#      ends is given up after a limit, and named;
+#  11. a file that a script preloads is read by the worker that compiles the script, and the task Godot queued for it is left
+#      over. That has ended too when Main is gone. It is on no load status, and an engine that exits under it can hang.
+#      Machines with up to six threads run it late every time. The check fills all but one of the pool's slots, so that any
+#      machine does;
+#  12. the game ended while the real campaign and battle scripts, the battle's sound clips and every other launch read run: by
+#      a window close, by a bare SceneTree.quit(), and with Main freed in the frame of either kind of quit. Every read has
+#      ended after it, no script error is printed and the process exits 0. A script compiles once in a process, so each of
+#      these ends a second Godot, started first and run next to the rest. One that is stuck is ended and named.
 # Only the read in 2 depends on the machine, and it is never timed. Later cases hold a finished read as still running.
+# Every part prints how long it took. The whole check must stay well under the 300 s that run_checks.sh gives it.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const Main := preload("res://main/main.gd")
 const Host := preload("res://main/campaign_host.gd")
 const LOAD_NOTICE := "The campaign could not load."
 const UNREAD := "res://ui/career/rename_dialog.gd"   # a small script nothing here has loaded
-const LATE := "user://late_4614.held"                # HeldLoader ends this read when it is told to, or at its limit
+# HeldLoader's files. Each name starts with how many ms its read lasts.
+const LATE := "user://500_late.held"
+const STUCK := "user://0_stuck.held"                 # this one lasts until the check lets it go
+const NESTED := "user://150_nested.held"             # NEST preloads it
+const NEST := "user://nest_4614.gd"
 const COLD_END := "--cold-end-4614"                  # an argument for the second Godot: which end it runs
-const COLD_READ_MS := 6000                           # past the 2 s that Main's exit and an older quit each waited
+const COLD_LIMIT_MS := 110_000                       # a second Godot takes 15 to 25 s; one still there after this is stuck
 # The campaign screens preload these. Read here first: the dummy renderer is not safe to make a material on a worker.
 const MATERIALS := ["line_dot", "line_mark", "line_quad", "line_strip", "craft_trail", "squadron_craft_skin"]
 
@@ -83,33 +94,51 @@ class TestMain extends Main:
 		quick_battles += 1
 
 
-# A read that lasts until the check lets it go, however fast the machine is.
+# A read that lasts as long as its name says, however fast the machine is, and is counted.
 class HeldLoader extends ResourceFormatLoader:
-	var release := Semaphore.new()
-	var limit_ms := 60_000   # a broken check must not hold the engine at its exit
+	var lock := Mutex.new()
+	var begun := 0
+	var ended := 0
+	var let_go := Semaphore.new()
 
 	func _get_recognized_extensions() -> PackedStringArray:
 		return PackedStringArray(["held"])
 
 	func _exists(path: String) -> bool:
-		return path == LATE
+		return path.ends_with(".held")
 
-	func _load(_path: String, _original_path: String, _sub_threads: bool, _cache_mode: int) -> Variant:
-		var deadline := Time.get_ticks_msec() + limit_ms
-		while not release.try_wait() and Time.get_ticks_msec() < deadline:
-			OS.delay_msec(5)
+	func _load(path: String, _original_path: String, _sub_threads: bool, _cache_mode: int) -> Variant:
+		lock.lock()
+		begun += 1
+		lock.unlock()
+		OS.delay_msec(path.get_file().get_slice("_", 0).to_int())
+		var deadline := Time.get_ticks_msec() + 30_000   # a broken check must not hold the engine at its exit
+		while path == STUCK and not let_go.try_wait() and Time.get_ticks_msec() < deadline:
+			OS.delay_msec(2)
+		lock.lock()
+		ended += 1
+		lock.unlock()
 		# Not a script. Godot names what it read with the loader locked, and naming a script waits for the compile lock, so
 		# next to a worker that is compiling it deadlocks.
-		return Resource.new()
+		return ERR_FILE_CORRUPT if path.contains("broken") else Resource.new()
 
 
 var failures := 0
 var clips: Array = []   # in a second Godot: every sound clip its launch asked for
 var materials: Array[Resource] = []
+var held := HeldLoader.new()
+var cold_left := 0        # second Godots that have not reported yet
+var last_main: TestMain   # the one whose own quit ends the check
+var started := 0          # when the first part began, and the last
+var last_part := 0
 
 
 func _init() -> void:
-	GUARD.arm(self, "campaign_host_prefetch_burn6_check", 240.0 if _cold_end().is_empty() else 150.0)
+	if not _cold_end().is_empty():
+		var f := FileAccess.open(_cold_file(_cold_end(), "pid"), FileAccess.WRITE)
+		f.store_string(str(OS.get_process_id()))
+		f.close()
+	GUARD.arm(self, "campaign_host_prefetch_burn6_check", 240.0 if _cold_end().is_empty() else 100.0)
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 
 
@@ -132,24 +161,36 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	for file in MATERIALS:
 		materials.append(load("res://render/shaders/%s.tres" % file))
+	ResourceLoader.add_resource_format_loader(held)
 	if not _cold_end().is_empty():
 		await _run_cold_end(_cold_end())
 		return
+	var nest := FileAccess.open(NEST, FileAccess.WRITE)   # the second Godots read it too
+	nest.store_string("extends Node\nconst N := preload(\"%s\")\n" % NESTED)
+	nest.close()
+	root.tree_exiting.connect(_verdict)
 	for path in _paths():
 		check(not ResourceLoader.has_cached(path), "%s is not compiled with Main or the host" % path.get_file())
+	started = Time.get_ticks_msec()
+	_cold_ends()   # next to the rest of the check
 	var main := await _launch(true)
-	await _early_click(main)
-	await _warm_click(main)
-	await _double_click(main)
-	await _ended_waits(main)
-	await _held_waits(main)
-	await _bad_reads(main)
-	await _career(main)
-	await _nothing_threaded(main)
-	await _gone_title(main)
-	await _gone_main(main)
-	await _cold_ends()
+	_took(started, "launch")
+	for part: Callable in [_early_click, _warm_click, _double_click, _ended_waits, _held_waits, _bad_reads, _career, _nothing_threaded, _gone_title, _gone_main]:
+		await _timed(part, [main])
+	for part: Callable in [_every_owner, _stuck_reads, _stray_reads, _cold_ends_done]:
+		await _timed(part)
+	last_part = Time.get_ticks_msec()
 	await _real_quit(await _launch(false))
+
+
+func _timed(part: Callable, args := []) -> void:
+	var from := Time.get_ticks_msec()
+	await part.callv(args)
+	_took(from, part.get_method().trim_prefix("_"))
+
+
+func _took(from: int, what: String) -> void:
+	print("  time: %.1f s for %s" % [(Time.get_ticks_msec() - from) / 1000.0, what])
 
 
 # Main's launch up to the first draw of the title, which the caller emits.
@@ -200,6 +241,8 @@ func _early_click(main: TestMain) -> void:
 	await _frames(2)
 	check(_hosts(main) == 1 and main.campaign != null and main.campaign.ui != null and main.title == null, "early click: two clicks opened one campaign")
 	check(_kind(main) == "admiral", "early click: New run's own page is up (%s)" % _kind(main))
+	while not main._campaign_reading.is_empty():
+		await process_frame   # Career's scripts, which New run did not wait for
 	check(_loader_clear(), "early click: no read is left on the loader")
 	await _back_to_title(main)
 
@@ -415,9 +458,6 @@ func _gone_main(main: TestMain) -> void:
 		await _frames(2)
 		check(main.campaign == null and _hosts(main) == 0 and _stories(main) == 0, "%s does not open when Main is back either" % pick)
 	main.show_title()
-	var loader := HeldLoader.new()
-	loader.limit_ms = 3000   # past the 2 s an older exit waited
-	ResourceLoader.add_resource_format_loader(loader)
 	_hold(main)
 	_press(main, "New run")
 	await _frames(2)
@@ -426,7 +466,108 @@ func _gone_main(main: TestMain) -> void:
 	main.queue_free()
 	await _frames(2)
 	check(not is_instance_valid(main) and _unfinished().is_empty(), "freeing Main in the middle of a wait leaves no read on the loader %s" % str(_unfinished()))
-	ResourceLoader.remove_resource_format_loader(loader)
+
+
+# A new Main with no launch of its own.
+func _bare_main() -> TestMain:
+	var main := TestMain.new()
+	main.campaign_ahead_headless = true
+	root.add_child(main)
+	await process_frame
+	return main
+
+
+# One read, still running, in each place Main keeps them, and every way Main can leave.
+func _every_owner() -> void:
+	var routes := {
+		"freed": func(main: TestMain) -> void: main.free(),
+		"queued to be freed": func(main: TestMain) -> void: main.queue_free(),
+		"taken out of the tree": func(main: TestMain) -> void: root.remove_child(main),
+		"freed in the frame of quit_clean()": func(main: TestMain) -> void:
+			main.quit_clean()
+			main.queue_free(),
+		"freed in the frame of a window close": func(main: TestMain) -> void:
+			root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+			main.queue_free(),
+	}
+	for route: String in routes:
+		var main := await _bare_main()
+		var reads := {}
+		for owner: String in ["ahead", "showcase", "planet", "retired", "atlas", "campaign", "broken campaign", "clip", "broken clip"]:
+			var path := "user://40_%d_%s.held" % [routes.keys().find(route), owner.replace(" ", "_")]
+			ResourceLoader.load_threaded_request(path)
+			reads[path] = owner
+			match owner.trim_prefix("broken "):
+				"ahead": main._ahead_loading = path
+				"showcase": main._showcase_prefetches.append(path)
+				"planet": main._planet_warmup_path = path
+				"retired": main._retired_prefetches.append(path)
+				"atlas":
+					Main.FxAtlasStock._pending[path] = {"threaded": true, "buckets": {}}
+					main._fx_common_prefetched = true
+				"campaign": main._campaign_reading.append(path)
+				"clip": Main.Sfx._pending[path] = true
+		var left := func() -> Array: return reads.keys().filter(func(path: String) -> bool:
+			return ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE).map(func(path: String) -> String: return reads[path])
+		check(left.call().size() == 9, "Main %s: nine reads are on the loader before it" % route)
+		routes[route].call(main)
+		await _frames(3)
+		check(left.call().is_empty() and held.begun == held.ended, "Main %s: none is after it %s" % [route, str(left.call())])
+		if is_instance_valid(main):
+			main.free()
+
+
+# Main goes on after its limit, by its own exit and by quit_clean(), and says what it left.
+func _stuck_reads() -> void:
+	for how: String in ["its exit", "quit_clean()"]:
+		var main := await _bare_main()
+		main.read_drain_limit_ms = 150
+		main._read_campaign_script(STUCK)
+		var from := Time.get_ticks_msec()
+		if how == "its exit":
+			main.free()
+		else:
+			main.quit_clean()
+			while main.retired_prefetch_count() > 0 and Time.get_ticks_msec() - from < 5000:
+				await process_frame
+		var gone_on := not is_instance_valid(main) or main.retired_prefetch_count() == 0
+		var reading := ResourceLoader.load_threaded_get_status(STUCK) == ResourceLoader.THREAD_LOAD_IN_PROGRESS
+		check(gone_on and reading, "a read that does not end does not hold %s (%d ms)" % [how, Time.get_ticks_msec() - from])
+		if is_instance_valid(main):
+			main.queue_free()   # before quit_clean() ends the check
+		held.let_go.post()
+		while ResourceLoader.load_threaded_get_status(STUCK) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			await process_frame
+		ResourceLoader.load_threaded_get(STUCK)
+		await _frames(2)
+
+
+# Takes all but one of the slots that threaded reads run in, until the task left over from the nested read has begun.
+func _leave_one_slot(limit_ms: int) -> Array[int]:
+	var tasks: Array[int] = []
+	var from := held.begun
+	for i in Main.read_slots() - 1:
+		tasks.append(WorkerThreadPool.add_task(func() -> void:
+			var deadline := Time.get_ticks_msec() + limit_ms
+			while held.begun < from + 2 and Time.get_ticks_msec() < deadline:
+				OS.delay_msec(2)))
+	return tasks
+
+
+func _stray_reads() -> void:
+	var main := await _bare_main()
+	var before := held.begun
+	var tasks := _leave_one_slot(5000)
+	main._read_campaign_script(NEST)
+	main.free()
+	var begun := held.begun
+	var ended := held.ended
+	for task in tasks:
+		WorkerThreadPool.wait_for_task_completion(task)
+	await create_timer(0.3).timeout   # a stray that Main did not wait for begins by now
+	check(begun == ended and held.begun == begun, "no left over read is still to come, or running, once Main is gone (%d begun, %d ended, %d later)" % [begun, ended, held.begun - begun])
+	# If a new Godot reads it once, Main's _join_stray_reads has nothing left to do.
+	check(held.begun - before == 2, "Godot read the preloaded file twice, in place and again from the queue (%d)" % (held.begun - before))
 
 
 # Which end this process runs, in a second Godot. The first one gets "".
@@ -438,48 +579,49 @@ func _cold_end() -> String:
 # The second Godot. It prints what is on the loader before and after, and leaves the verdict to the first one, which reads
 # all it printed.
 func _run_cold_end(how: String) -> void:
-	var loader := HeldLoader.new()
-	loader.limit_ms = COLD_READ_MS
-	ResourceLoader.add_resource_format_loader(loader)
+	var tasks := _leave_one_slot(60_000)
 	var main := await _to_title()
-	main.reads_battle = how.begins_with("all")
+	main.reads_battle = true
 	RenderingServer.frame_post_draw.emit()
-	if how != "all_close":   # that one is the launch alone
+	if how != "close":   # that one is the launch alone
 		_press(main, "New run")
-	if main.reads_battle:
-		while not "battle" in main.order:
-			await process_frame
-		main._start_load_clock_drive()   # a timing job's own read
-		clips = main.clips
-	else:
-		main._read_campaign_script(LATE)   # the real scripts may compile in less time than the old waits took
+	while not "battle" in main.order:
+		await process_frame
+	main._start_load_clock_drive()   # a timing job's own read
+	main._read_campaign_script(NEST)
+	clips = main.clips
 	print("COLD_END before: %s" % str(_unfinished()))
 	var frames := [0]
 	process_frame.connect(func() -> void: frames[0] += 1)
-	if how.ends_with("quit"):
-		root.tree_exiting.connect(func() -> void: print("COLD_END after: %s" % str(_unfinished())))
-		quit()   # no frame follows this one
-	elif how.ends_with("freed"):
-		if how == "all_close_freed":
-			root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
-		else:
-			main.quit_clean()
-		main.queue_free()
-		await _frames(10)
-		check(not is_instance_valid(main), "Main is gone and the tree still runs")
+	root.tree_exiting.connect(func() -> void:
 		print("COLD_END after: %s" % str(_unfinished()))
-		quit()
-	else:
-		root.tree_exiting.connect(func() -> void:
-			print("COLD_END after: %s" % str(_unfinished()))
-			check(frames[0] >= 10, "the close waits a frame at a time (%d)" % frames[0]))
-		root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+		if how == "close":
+			check(frames[0] >= 10, "the close waits a frame at a time (%d)" % frames[0])
+		for task in tasks:
+			WorkerThreadPool.wait_for_task_completion(task))
+	match how:
+		"close":
+			root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+		"quit":
+			quit()   # no frame follows this one
+		"close_freed", "quit_freed":
+			if how == "close_freed":
+				root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+			else:
+				main.quit_clean()
+			main.queue_free()
+			await _frames(2)
+			check(not is_instance_valid(main) and _unfinished().is_empty(), "Main is gone, no read is left and the tree still runs %s" % str(_unfinished()))
+			quit()
 
 
 # What is still on the loader, running or not collected: the scripts and the battle scene by file name, the clips by count.
+# A nested read is on no status, so it is known by its own count.
 func _unfinished() -> PackedStringArray:
 	var out := PackedStringArray()
-	for path: String in _paths() + [LATE, Main.BATTLE_SCENE, Main.FX_SCRIPT, Main.LOAD_CLOCK_DRIVE_SCRIPT]:
+	if held.begun != held.ended:
+		out.append("a held read")
+	for path: String in _paths() + [LATE, NEST, Main.BATTLE_SCENE, Main.FX_SCRIPT, Main.LOAD_CLOCK_DRIVE_SCRIPT]:
 		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 			out.append(path.get_file())
 	var sounds := clips.filter(func(path: String) -> bool: return ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE)
@@ -488,45 +630,72 @@ func _unfinished() -> PackedStringArray:
 	return out
 
 
+# All four at once on a player's PC, two at a time on a small runner that has other checks to run.
+const COLD_ENDS := {
+	"close": "a window close behind the title",
+	"quit": "a bare SceneTree.quit() after New run",
+	"close_freed": "Main freed in the frame of a window close",
+	"quit_freed": "Main freed in the frame of quit_clean()",
+}
 func _cold_ends() -> void:
-	var ends := {
-		"click_close": "a close in the first title draw's frame, after New run",
-		"click_quit": "a bare SceneTree.quit() in the first title draw's frame, after New run",
-		"all_close": "a close behind the title, with every read running",
-		"all_quit": "a bare SceneTree.quit() with every read running",
-		"all_quit_freed": "Main freed in the frame of quit_clean(), with every read running",
-		"all_close_freed": "Main freed in the frame of a window close, with every read running",
-	}
-	var exe := OS.get_executable_path()
-	var threads := {}
-	for how: String in ends:
-		var args := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--log-file", _cold_log(how),
-			"--script", get_script().resource_path, "--", COLD_END, how]
-		threads[how] = Thread.new()
-		# The engine closes its log file before it ends the reads still running, so those errors are only in what it prints.
-		threads[how].start(func() -> Array:
-			var out := []
-			var code := OS.execute(exe, args, out, true)
-			return [code, "".join(out)])
-	for how: String in ends:
-		while threads[how].is_alive():
+	cold_left = COLD_ENDS.size()
+	var running := [0]
+	for how: String in COLD_ENDS:
+		while running[0] >= clampi(int(OS.get_processor_count() / 2.0), 1, 4):
 			await process_frame
-		var ended: Array = threads[how].wait_to_finish()
-		DirAccess.remove_absolute(_cold_log(how))
-		var lines := str(ended[1]).split("\n")
-		var before := _said(lines, "COLD_END before: ")
-		var after := _said(lines, "COLD_END after: ")
-		var faults := Array(lines).filter(func(line: String) -> bool:
-			return line.contains("SCRIPT ERROR") or line.contains("Parse Error") or line.begins_with("FAIL"))
-		var reading := [Host.UI_G3, LATE] if how.begins_with("click") else [Host.UI_G3, Main.BATTLE_SCENE, Main.LOAD_CLOCK_DRIVE_SCRIPT, "sound clips"]
-		check(reading.all(func(path: String) -> bool: return path.get_file() in before), "%s: the cold reads are still running (%s)" % [ends[how], before])
-		check(after == "[]", "%s: no read is left on the loader (%s)" % [ends[how], after])
-		check(faults.is_empty(), "%s: nothing it printed is a fault (%d) %s" % [ends[how], faults.size(), "" if faults.is_empty() else faults[0]])
-		check(int(ended[0]) == 0, "%s: the game exits 0 (%d)" % [ends[how], ended[0]])
+		running[0] += 1
+		_cold_child(how, running)
 
 
-func _cold_log(how: String) -> String:
-	return ProjectSettings.globalize_path("user://cold_end_4614_%s.log" % how)
+func _cold_child(how: String, running: Array) -> void:
+	var exe := OS.get_executable_path()
+	var args := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--log-file", _cold_file(how, "log"),
+		"--script", get_script().resource_path, "--", COLD_END, how]
+	var from := Time.get_ticks_msec()
+	var stuck := false
+	DirAccess.remove_absolute(_cold_file(how, "pid"))   # never one from an earlier run
+	var child := Thread.new()
+	# The engine closes its log file before it ends the reads still running, so those errors are only in what it prints.
+	child.start(func() -> Array:
+		var out := []
+		var code := OS.execute(exe, args, out, true)
+		return [code, "".join(out)])
+	while child.is_alive():
+		await process_frame
+		if not stuck and Time.get_ticks_msec() - from > COLD_LIMIT_MS:
+			stuck = true   # its own guard counts frames, and an exit that is stuck has none
+			var pid := FileAccess.get_file_as_string(_cold_file(how, "pid")).to_int()
+			if pid > 0:   # on Linux 0 would end this check and its runner
+				OS.kill(pid)
+	var ended: Array = child.wait_to_finish()
+	var lines := str(ended[1]).split("\n")
+	var before := _said(lines, "COLD_END before: ")
+	var after := _said(lines, "COLD_END after: ")
+	var faults := Array(lines).filter(func(line: String) -> bool:
+		return line.contains("SCRIPT ERROR") or line.contains("Parse Error") or line.begins_with("FAIL"))
+	var failed := failures
+	check(not stuck, "%s: the game ends (%.1f s)" % [COLD_ENDS[how], (Time.get_ticks_msec() - from) / 1000.0])
+	check([Host.UI_G3, Main.BATTLE_SCENE, Main.LOAD_CLOCK_DRIVE_SCRIPT, NEST, "sound clips"].all(func(path: String) -> bool: return path.get_file() in before),
+		"%s: the cold reads are still running (%s)" % [COLD_ENDS[how], before])
+	check(after == "[]", "%s: no read is left on the loader (%s)" % [COLD_ENDS[how], after])
+	check(faults.is_empty(), "%s: nothing it printed is a fault (%d) %s" % [COLD_ENDS[how], faults.size(), "" if faults.is_empty() else faults[0]])
+	check(int(ended[0]) == 0, "%s: the game exits 0 (%d)" % [COLD_ENDS[how], ended[0]])
+	if failures > failed:
+		print("  the last it printed:\n    " + "\n    ".join(lines.slice(-15)))
+	for file in ["log", "pid"]:
+		DirAccess.remove_absolute(_cold_file(how, file))
+	running[0] -= 1
+	cold_left -= 1
+
+
+func _cold_ends_done() -> void:
+	while cold_left > 0:
+		await process_frame
+	DirAccess.remove_absolute(NEST)
+
+
+func _cold_file(how: String, kind: String) -> String:
+	return ProjectSettings.globalize_path("user://cold_end_4614_%s.%s" % [how, kind])
 
 
 func _said(lines: PackedStringArray, what: String) -> String:
@@ -536,8 +705,9 @@ func _said(lines: PackedStringArray, what: String) -> String:
 	return "not said"
 
 
-# The real quit ends the process, so it comes last and the result is printed as the tree goes.
+# The real quit ends the process, so it comes last.
 func _real_quit(main: TestMain) -> void:
+	last_main = main
 	_hold(main)
 	_press(main, "New run")
 	await _frames(2)
@@ -547,10 +717,16 @@ func _real_quit(main: TestMain) -> void:
 	main.title._rebuild()
 	check(main.title.menu == menu, "a window resized by the quit builds no new menu")
 	main.hold_campaign_read = false
-	root.tree_exiting.connect(func() -> void:
-		check(main.campaign == null, "a New run still waiting at the quit opens nothing")
-		print("%s: campaign_host_prefetch_burn6_check (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
-		quit(1 if failures else 0))
+
+
+# Printed as the tree goes, whatever ended it. A quit_clean() that got away from an earlier part would end the check with 0.
+func _verdict() -> void:
+	check(last_main != null, "the check ran to its last part")
+	check(last_main != null and last_main.campaign == null, "a New run still waiting at the quit opens nothing")
+	_took(last_part, "real_quit")
+	_took(started, "the whole check")
+	print("%s: campaign_host_prefetch_burn6_check (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
+	quit(1 if failures else 0)
 
 
 # ---------------------------------------------------------------- helpers

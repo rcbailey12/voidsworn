@@ -294,16 +294,16 @@ func quit_clean(code := 0, route := "menu") -> void:
 	if music != null and is_instance_valid(music) and music.has_method("release"):
 		music.release()
 	# Issue 4614: at its exit the engine cuts a running script read short by failing every script it still needs, which
-	# prints script errors. So the reads end first, with the window hidden. This needs no time limit: the engine's own exit
-	# waits for the same reads.
+	# prints script errors. So the reads end first, with the window hidden.
 	_drop_reads()
 	if not _retired_prefetches.is_empty():
 		_hide_window()
 		var from := Time.get_ticks_msec()
-		while not _retired_prefetches.is_empty():
+		while not _retired_prefetches.is_empty() and Time.get_ticks_msec() - from < read_drain_limit_ms:
 			await tree.process_frame
 			_reap_retired_prefetches()
 		print("[main] quit waited %d ms for reads" % (Time.get_ticks_msec() - from))
+		_give_up_reads()
 	# The title can start the panorama before the battle scene is read.
 	Title.SKY_READ.clear_static()
 	if ResourceLoader.has_cached(BATTLE_SCRIPT):
@@ -400,6 +400,8 @@ func _exit_tree() -> void:
 	# so this waits here. After quit_clean nothing is left, and it returns at once.
 	_drop_reads()
 	_drain_retired_prefetches_blocking()
+	_give_up_reads()
+	_join_stray_reads()
 	_close_session()
 
 
@@ -1547,16 +1549,70 @@ func _reap_retired_prefetches() -> void:
 	_retired_prefetches = still_loading
 
 
-# Without a limit it waits until every read has ended.
-func _drain_retired_prefetches_blocking(limit_ms := 0) -> void:
-	if _retired_prefetches.is_empty():
-		return
+# Issue 4614: how long a quit, or Main's exit, waits for its reads. The whole battle takes up to 20 s on a busy PC.
+var read_drain_limit_ms := 60000
+
+
+func _drain_retired_prefetches_blocking(limit_ms := read_drain_limit_ms) -> void:
 	var deadline := Time.get_ticks_msec() + limit_ms
 	while not _retired_prefetches.is_empty():
 		_reap_retired_prefetches()
-		if _retired_prefetches.is_empty() or (limit_ms > 0 and Time.get_ticks_msec() >= deadline):
+		if _retired_prefetches.is_empty() or Time.get_ticks_msec() >= deadline:
 			break
 		OS.delay_usec(1000)
+
+
+# A read that never ends must not hold the game open. It is named in the log and left to the engine.
+func _give_up_reads() -> void:
+	if not _retired_prefetches.is_empty():
+		printerr("[main] exit: still reading after %d ms, left to the engine: %s" % [read_drain_limit_ms, ", ".join(_retired_prefetches)])
+		_retired_prefetches.clear()
+
+
+# Issue 4614: a worker that compiles a script reads each file the script preloads itself, and the worker task Godot queued
+# for that file is left over. It runs once a slot is free, after the script has been handed over, and no load status shows
+# it. Late ones are common on a pool of up to six threads, which has one slot for reads. The engine's exit frees the loader's
+# records first, so a left over task then works on freed memory: load errors, or an exit that never ends (Godot 4.7,
+# ResourceLoader::clear_thread_load_tasks). So one task goes into every slot, and none leaves before all have started. Tasks
+# start in order, so by then every task queued before them has ended.
+const STRAY_LIMIT_MS := 5000
+func _join_stray_reads() -> void:
+	var slots := read_slots()
+	var limit_ms := mini(STRAY_LIMIT_MS, read_drain_limit_ms)
+	var deadline := Time.get_ticks_msec() + limit_ms
+	var started := Semaphore.new()
+	var leave := Semaphore.new()
+	var tasks: Array[int] = []
+	for slot in slots:
+		tasks.append(WorkerThreadPool.add_task(_fill_slot.bind(started, leave), false, "stray read join"))
+	var missing := slots
+	while missing > 0 and Time.get_ticks_msec() < deadline:
+		if started.try_wait():
+			missing -= 1
+		else:
+			RenderingServer.force_sync()   # a worker that makes a material may be waiting for this thread
+			OS.delay_usec(500)
+	for slot in slots:
+		leave.post()
+	if missing > 0:
+		printerr("[main] exit: other worker tasks still ran after %d ms" % limit_ms)
+		return
+	for task in tasks:
+		WorkerThreadPool.wait_for_task_completion(task)
+
+
+static func _fill_slot(started: Semaphore, leave: Semaphore) -> void:
+	started.post()
+	leave.wait()
+
+
+# How many low-priority tasks, which every threaded read is, the pool runs at once: the engine's own sum. 0 with no pool.
+static func read_slots() -> int:
+	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if threads < 0:
+		threads = OS.get_processor_count()
+	var share := float(ProjectSettings.get_setting("threading/worker_pool/low_priority_thread_ratio", 0.3))
+	return 0 if threads == 0 else clampi(int(threads * share), 1, maxi(1, threads - 1))
 
 
 func retired_prefetch_count() -> int:
