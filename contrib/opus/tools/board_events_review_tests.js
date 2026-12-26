@@ -475,7 +475,9 @@ Write-Output 'PARSE_OK'
   assert(lines2.includes('2026-12-10T00:02Z RAM CRITICAL: 1.5 GB free'), 'missing RAM CRITICAL');
   assert(lines2.includes('2026-12-10T00:02Z ORPHAN: codex.exe pid 4242 under build_d agent chain with no live runner (1.5 GB); not killed'), 'missing ORPHAN event');
   assert(lines2.includes('2026-12-10T00:02Z DISK LOW: C: 58.5 GB free'), 'missing DISK LOW');
-  assert(lines2.includes('2026-12-10T00:02Z DISK ALERT: C: 58.5 GB free, under 62 GB; janitor processes running: 1; GPU queue stop line is 60 GB'), 'missing DISK ALERT');
+  const { disk, gpu } = require('../../../tools/pc/facts.json');
+  assert(lines2.includes(`2026-12-10T00:02Z DISK ALERT: C: 58.5 GB free, under ${disk.boardAlertGb} GB; janitor processes running: 1; ` +
+    `GPU queue default floor is ${disk.floorGb} GB, ${disk.floorGb + gpu.warmSlotGiB} GB during setup before reservations`), 'missing DISK ALERT');
 
   // Third -Once pass confirms Codex/GPU/log events are not duplicated once persisted in state JSON.
   const countBefore = lines2.length;

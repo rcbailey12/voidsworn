@@ -169,6 +169,8 @@ for (const file of pinned) {
   const dir = path.posix.dirname(file);
   for (const m of source.matchAll(/Join-Path\s+(\(Split-Path -Parent )?\$PSScriptRoot\)?\s+['"]([\w./\\-]+\.(?:ps1|js|bat))['"]/gi))
     check(m[1] ? path.posix.dirname(dir) : dir, m[2]);
+  for (const m of source.matchAll(/Join-Path .*?['"]pc[\\/]([\w./\\-]+\.(?:ps1|js|bat))['"]/gi))
+    check('.', m[1]);
   for (const m of source.matchAll(/(%~dp0|%JW_TOOLS%\\)([\w./\\-]+\.(?:ps1|js|bat))\b/gi))
     check(m[1] === '%~dp0' ? dir : '.', m[2]);
   for (const m of source.matchAll(/require\(['"](\.\/[\w./-]+)['"]\)/g))

@@ -434,8 +434,7 @@ function Move-LaneTools([string]$From, [string]$To) {
           const { createHash } = require('node:crypto');
           const version = 'd'.repeat(12);
           const live = path.join(root, 'tools_live', version);
-          const names = ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'gpu_queue.js', 'facts.json',
-            'runner_common.ps1', 'jobs/opus_job_head.ps1'];
+          const names = require('./facts.json').tools.hashed.map(name => name.replaceAll('\\', '/'));
           write(path.join(root, 'tools_live', 'current.txt'), version + '\n');
           const manifest = names.map(name => {
             const content = /^tmo\.bat$|^run_timeout\.ps1$/.test(name) ? name : fs.readFileSync(path.join(__dirname, name));
