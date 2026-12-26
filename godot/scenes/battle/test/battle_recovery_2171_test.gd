@@ -47,7 +47,7 @@ func _run() -> void:
 	b.args.erase("no-tips")
 
 	var api := API.new()
-	assert(api.load_rules() == "")
+	check(api.load_rules() == "", "battle rules load")
 	api.new_battle_scenario("s1")
 	api.hard_stop = true
 	b.api = api
@@ -61,6 +61,8 @@ func _run() -> void:
 		"the halt has a blocking message with the reason")
 	check(b.errors.size() == 1 and "2171 check reason" in b.errors[0] and not b.busy,
 		"the halt is reported once and the runner stops")
+	b.free()
+	_silent_halt(api)
 	# Issue 2161 follow-up: release builds halt too, and a table checksum error halts the next battle with its reason
 	# instead of playing on half-loaded tables.
 	check(API.new().hard_stop, "the hard stop is on by default, release builds included")
@@ -80,6 +82,40 @@ func _run() -> void:
 	check(bad.phase == "halted" and "checksum" in bad.halted, "a campaign battle after a failed table load halts too")
 	check(bad.restore_round(PackedByteArray(), 0, "") != "" and bad.phase == "halted", "a round restore after a failed table load halts too")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(bad_path))
-	b.free()
 	main.free()
 	quit(0 if failures == 0 else 1)
+
+
+func _silent_halt(api: API) -> void:
+	var b = BATTLE.instantiate()
+	b.external = true
+	b.args["quality"] = "low"
+	root.add_child(b)
+	b.set_process(false)
+	b.api = api
+	api.round_saves = true
+	api.new_battle_scenario("s1")
+	var id: String = api.R.caps("player")[0]["id"]
+	var writes := []
+	b.round_save_cb = func() -> bool:
+		writes.append(api.take_round_snapshot())
+		return true
+	check(api.round_snap_round == 1 and not api.take_round_snapshot().is_empty(), "a round save is waiting")
+	# Inject after a real order, inside the rules call. No VM diagnostic is involved.
+	var count := API._errors().count()
+	api.R.hook_cb = func(kind: String, ship: Variant) -> void:
+		if kind == "order": ship["shp"] = INF
+	api.order(id, "brace")
+	api.R.hook_cb = null
+	check(api.phase == "halted" and "shp" in api.halted and API._errors().count() == count,
+		"the order halts on a bad shield pool without a VM diagnostic")
+	b._runner()
+	b._runner()
+	var menu: Array = b.hud._last.get("show_menu", [])
+	check(menu.size() >= 3 and menu[0] == "Battle stopped" and api.halted in menu[2]
+			and b.errors.size() == 1 and api.halted in b.errors[0] and not b.busy,
+		"the silent fault shows the blocking menu once with the ship and reason")
+	b._submit_round_snapshot(true)
+	check(writes.is_empty() and api.take_round_snapshot().is_empty() and not b._can_act(),
+		"the stopped battle blocks input and even a forced save submission")
+	b.free()
