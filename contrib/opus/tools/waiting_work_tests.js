@@ -337,11 +337,12 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
 }
 
 // Issue 4619: CODE PASS is a review (RULEBOOK 2.10), in the forms live PRs use. Reviews are blind, so a pass settles only a
-// finding by the same named reviewer on that head. It never settles another reviewer, Artoo or a formal request for changes,
-// and a CODE PASS never settles a look. Only the Board's MERGE or APPROVE, or a formal approval, settles everything.
+// finding by the same named reviewer on that head: CODE PASS one on code, PASS one of a look. It never settles another
+// reviewer, Artoo or a formal request for changes. Only the Board's MERGE or APPROVE, or a formal approval, settles everything.
 {
   const at = 'abcdef12';
-  const tag = (name, verdict) => '\n\nNotes.\n\n<!-- vs-verdict reviewer=' + name + ' round=1 verdict=' + verdict + ' at=' + sha + ' -->';
+  const other = '12345678'.repeat(5);
+  const tag = (name, verdict, on = sha) => '\n\nNotes.\n\n<!-- vs-verdict reviewer=' + name + ' round=1 verdict=' + verdict + ' at=' + on + ' -->';
   const cases = [
     // [comments from oldest to newest, the finding still open (null: reviewed), formal reviews]
     [['Neon blind review R1: CODE PASS at ' + at], null],
@@ -374,6 +375,7 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     [['DeepSeek blind review R1: FIX FIRST at ' + at, 'CODE PASS at ' + at + ' (DeepSeek)'], null],
     [['FIX FIRST at ' + at + ' (Board)', 'CODE PASS at ' + at + ' (Neon)'], 'FIX FIRST'],
     [['FIX FIRST at ' + at + ' (Board)', 'CODE PASS at ' + at + ' (Board)'], null],
+    [['FIX FIRST at ' + at + ' (Codex)', 'Board (review): CODE PASS at ' + at], 'FIX FIRST'],
     [['FIX FIRST at ' + at + ' (Artoo)', 'CODE PASS at ' + at + ' (Neon)'], 'FIX FIRST'],
     [['Review\nHead: ' + at + '\nVerdict: FIX FIRST (Neon)', 'Review\nHead: ' + at + '\nVerdict: CODE PASS (Neon)'], null],
     [['Neon review\nCommit: ' + at + '\nVerdict: FIX FIRST', 'CODE PASS at ' + at + ' (Neon)'], null],
@@ -392,16 +394,51 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     [['FIX FIRST at ' + at + ' (Codex)', 'MERGE at ' + at], 'FIX FIRST'], // only the Board may say it (RULEBOOK 2.2)
     [['FIX FIRST at ' + at + ' (Codex)', 'Neon (review): APPROVE at ' + at], 'FIX FIRST'],
     [['FIX FIRST at ' + at + ' (Codex)'], null, [{ commit_id: sha, state: 'APPROVED', submitted_at: t(1), body: '' }]],
+    [['FIX FIRST at ' + at + ' (Codex)'], null, [{ commit_id: sha, state: 'APPROVED', submitted_at: t(1), body: 'The FIX FIRST is fixed.' }]],
+    [['Neon blind review R1: BLOCKING at ' + at], 'BLOCKING'],
     // A name that is not a signature, and names that disagree.
     [['FIX FIRST at ' + at + ' (Codex)', 'CODE PASS at ' + at + ' (Codex findings fixed)'], 'FIX FIRST'],
     [['FIX FIRST at ' + at + ' (Codex)', 'Codex findings fixed, review: CODE PASS at ' + at], 'FIX FIRST'],
     [['FIX FIRST at ' + at + ' (Codex)', 'CODE PASS at ' + at + ' (Neon) (Codex)'], 'FIX FIRST'],
     [['FIX FIRST at ' + at + ' (Codex)', 'CODE PASS at ' + at + ' (Codex) (Neon)'], 'FIX FIRST'],
     [['FIX FIRST at ' + at + ' (Codex)', 'Codex blind review R2: CODE PASS at ' + at + tag('neon', 'CODE_PASS')], 'FIX FIRST'],
-    // PASS is for looks (RULEBOOK 2.10), so it leaves code findings and other reviewers alone.
+    // A tag that disagrees with the text passes nothing, and a FIX_FIRST tag always holds (review round 2, item 1).
+    [['Neon blind review R1: FIX FIRST at ' + at, 'Neon blind review R2: CODE PASS at ' + at + tag('neon', 'FIX_FIRST')], 'FIX FIRST'],
+    [['Neon blind review R1: FIX FIRST at ' + at, 'Neon blind review R2: CODE PASS at ' + at + tag('neon', 'CODE_PASS', other)], 'FIX FIRST'],
+    [['Neon blind review R1: FIX FIRST at ' + at, 'Neon blind review R2: CODE PASS at ' + at + tag('neon', 'FIX_FIRST', other)], 'FIX FIRST'],
+    [['Neon blind review R1: FIX FIRST at ' + at, 'Neon blind review R2: CODE PASS at ' + at + tag('neon', 'PASS')], 'FIX FIRST'],
+    [['Neon blind review R1: FIX FIRST at ' + at, 'Neon blind review R2: CODE PASS at ' + at + tag('neon', 'CODE_PASS')], null],
+    [['Neon blind review R1: FIX FIRST at ' + at + tag('neon', 'FIX_FIRST'), 'Neon (review): CODE PASS at ' + at], null],
+    [['Neon blind review R1: CODE PASS at ' + at + tag('neon', 'FIX_FIRST')], 'FIX FIRST'],
+    [['Neon blind review R1: CODE PASS at ' + at + tag('neon', 'BLOCK')], 'BLOCK'],
+    [['Neon blind review R1: CODE PASS at ' + at + tag('nobody', 'FIX_FIRST')], 'FIX FIRST'], // a misspelled name still holds
+    [['Neon blind review R1: CODE PASS at ' + at + tag('neon', 'CODE_PASS', other)], undefined],
+    [['Neon blind review R1: CODE PASS at ' + at + tag('codex', 'CODE_PASS')], undefined],
+    [['Neon blind review R1: CODE PASS at ' + at + '\n\n<!-- vs-verdict reviewer=neon verdict=CODE_PASS -->'], undefined], // no commit
+    [['Neon blind review R1: CODE PASS at ' + at + tag('neon', 'FIX_FIRST') + '\n\nThe line above is an example.'], null], // not the last line
+    [['Neon blind review R1: CODE PASS at ' + at + tag('neon', 'FIX_FIRST'), 'Neon blind review R2: CODE PASS at ' + at], null],
+    [['Neon blind review R1: CODE PASS at ' + at + tag('codex', 'FIX_FIRST'), 'Neon blind review R2: CODE PASS at ' + at], 'FIX FIRST'],
+    [['Neon blind review R1: CODE PASS at ' + at + tag('codex', 'FIX_FIRST'), 'Astra blind review R2: CODE PASS at ' + at], null],
+    [['Fixed, please look again.' + tag('codex', 'FIX_FIRST')], 'FIX FIRST'], // the tag holds under any text
+    [['Neon blind review R1: CODE PASS at 12345678' + tag('neon', 'FIX_FIRST')], 'FIX FIRST'],
+    [['Neon blind review R1: FIX FIRST at 12345678' + tag('codex', 'FIX_FIRST'), 'Astra blind review R2: CODE PASS at ' + at], null],
+    [['Neon blind review R1: FIX FIRST at ' + at + tag('neon', 'CODE_PASS')], 'FIX FIRST'], // a hold in the text beats the tag
+    [['FIX FIRST at ' + at + ' (Codex)', 'Board (review): MERGE at ' + at + tag('neon', 'FIX_FIRST')], 'FIX FIRST'],
+    [[], 'FIX FIRST', [{ commit_id: sha, state: 'APPROVED', submitted_at: t(1), body: 'Fine.' + tag('neon', 'FIX_FIRST') }]],
+    // A hold or withdrawal in the text beats the pass beside it, and an older pass.
+    [['Neon blind review R1: FIX FIRST at ' + at, 'Neon blind review R2: CODE PASS withdrawn at ' + at], 'WITHDRAWN'],
+    [['Neon blind review R1: CODE PASS at ' + at, 'Neon blind review R2: CODE PASS withdrawn at ' + at + tag('neon', 'CODE_PASS')], 'WITHDRAWN'],
+    [['Neon blind review R1: CODE PASS withdrawn at ' + at, 'Neon blind review R2: CODE PASS at ' + at + ', nothing blocking'], null],
+    [['Neon blind review R1: CODE PASS at ' + at + ', but FIX FIRST on the docs'], 'FIX FIRST'],
+    // PASS is for looks and sound, never for code, with or without the word look (RULEBOOK 2.10; review round 2, item 2).
+    [['Opus blind review R1: FIX FIRST at ' + at, 'Claude blind review R2: PASS at ' + at], 'FIX FIRST'],
+    [['Neon look r1: FIX FIRST (head ' + at + ')', 'Neon (review): PASS at ' + at], null],
+    [['Neon look r1: FIX FIRST (head ' + at + ')', 'Astra blind review R1: PASS at ' + at], 'FIX FIRST'],
+    [['FIX FIRST at ' + at + ' (Neon)', 'Neon (review): MERGE at ' + at], 'FIX FIRST'],
     [['Astra blind review R1: FIX FIRST at ' + at, 'Neon look r1: PASS (head ' + at + ')'], 'FIX FIRST'],
     [['Neon blind review R1: FIX FIRST at ' + at, 'Neon look r1: PASS (head ' + at + ')'], 'FIX FIRST'],
-    [['Neon (review): FIX FIRST at ' + at, 'Neon (review): PASS at ' + at], null],
+    [['Neon (review): FIX FIRST at ' + at, 'Neon (review): PASS at ' + at], 'FIX FIRST'],
+    [['Neon (review): FIX FIRST at ' + at, 'Neon (review): PASS at ' + at, 'Neon (review): CODE PASS at ' + at], null],
   ];
   const result = analyzeWaiting({
     pulls: cases.map(([, , formal = []], i) => pr(200 + i, { head_reviews: formal })),
@@ -429,6 +466,33 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   }
   assert.equal(orders.length, 1000);
   assert.deepEqual(all.unreviewed, [], 'three verdicts are always a review');
+  // Every text beside every tag, alone and after each kind of finding, against RULEBOOK 2.10 read line by line.
+  const names = { neon: 'Neon blind review R2: ', codex: 'Astra (review): ' }, findings = [
+    null, ['neon', 'CODE PASS', 'Neon blind review R1: FIX FIRST at ' + at], ['codex', 'CODE PASS', 'FIX FIRST at ' + at + ' (Codex)'],
+    ['neon', 'PASS', 'Neon look r1: FIX FIRST (head ' + at + ')'], [null, 'CODE PASS', 'FIX FIRST at ' + at],
+  ];
+  const tags = [null, ...['neon', 'codex'].flatMap(by => ['CODE PASS', 'PASS', 'FIX FIRST'].flatMap(says => [sha, other].map(on => ({ by, says, on }))))];
+  const pairs = findings.flatMap(finding => [null, 'neon', 'codex'].flatMap(by =>
+    ['CODE PASS', 'PASS', 'FIX FIRST'].flatMap(says => tags.map(tagged => ({ finding, by, says, tagged })))));
+  const body = ({ by, says, tagged }) => (names[by] || '') + says + ' at ' + at + (tagged ? tag(tagged.by, tagged.says.replace(' ', '_'), tagged.on) : '');
+  const paired = analyzeWaiting({
+    pulls: pairs.map((_, i) => pr(5000 + i)),
+    comments: pairs.flatMap((pair, i) => [...(pair.finding ? [note(5000 + i, 5, pair.finding[2])] : []), note(5000 + i, 4, body(pair))]),
+  }, now);
+  const stillHeld = new Set(paired.needsFix.map(x => x.pr)), unread = new Set(paired.unreviewed.map(x => x.pr));
+  let settled = 0;
+  for (const [i, pair] of pairs.entries()) {
+    const { finding, by, says, tagged } = pair;
+    const holds = says === 'FIX FIRST' || (tagged?.says === 'FIX FIRST' && tagged.on === sha);
+    const passes = !holds && (!tagged || (tagged.says === says && tagged.on === sha && [null, tagged.by].includes(by)));
+    const by2 = by || tagged?.by, clears = passes && finding && by2 === finding[0] && says === finding[1];
+    if (clears) settled++;
+    const label = (finding?.[2] || 'no finding') + ' | ' + body(pair);
+    assert.equal(stillHeld.has(5000 + i), Boolean(holds || (finding && !clears)), label);
+    assert.equal(unread.has(5000 + i), !finding && !holds && !passes, label);
+  }
+  // Three findings with an owner, each settled three ways: signed text, signed text and tag, tag alone.
+  assert.deepEqual([pairs.length, settled], [585, 9]);
 }
 
 // Issue 4619: a heading with no year takes it from the update that followed it, across New Year too.

@@ -390,59 +390,77 @@ function reviewHeader(body) {
   return [lines[0], ...lines.slice(1).filter(l => /^(?:Verdict|Head|Commit|SHA)\s*:/i.test(l))].join(' ');
 }
 
-// Who signed a verdict, or null when it does not say. Two names of one model family are one reviewer, as in
-// tools/pc/review_verdict.js. A name signs in three places: at the start of the header, in brackets there ("CODE PASS at
-// <sha> (Neon)") and in the vs-verdict tag. Only review words may stand beside it, so "Codex findings fixed" is not Codex
-// signing. Names that disagree sign nothing.
+// Who signed a verdict, by model family. Two names of one family are one reviewer, as in tools/pc/review_verdict.js. A name signs
+// at the start of the header or in brackets there ("CODE PASS at <sha> (Neon)"). Only review words may stand beside it, so
+// "Codex findings fixed" is not Codex signing.
 const VERDICT_WORD = /\b(?:MERGE|APPROVE|CODE PASS|PASS|BLOCKING|REQUEST CHANGES|FIX FIRST)\b/i;
 const FAMILY = new Map([['opus', 'claude'], ['astra', 'codex'],
   ...['claude', 'codex', 'neon', 'deepseek', 'board', 'artoo', 'muse', 'duet'].map(name => [name, name])]);
 const REVIEW_WORD = /^(?:blind|code|technical|delta|review|look|follow-up|verdict|audit|head|commit|sha|at|on|of|r?\d[\d.]*|[0-9a-f]{8,40})$/;
-function signer(body) {
-  const header = reviewHeader(body);
-  const names = [...(body || '').matchAll(/^<!-- vs-verdict reviewer=(\w+) .*-->\s*$/gm)].map(m => m[1].toLowerCase());
+function signers(header) {
+  const families = new Set();
   for (const phrase of [header.split(VERDICT_WORD)[0], ...[...header.matchAll(/\(([^()]*)\)/g)].map(m => m[1])]) {
     const [name = '', ...rest] = phrase.toLowerCase().replace(/^(\w+)['’]s\b/, '$1').split(/[\s:(),|]+/).filter(Boolean);
-    if (FAMILY.has(name) && rest.every(word => REVIEW_WORD.test(word))) names.push(name);
+    if (FAMILY.has(name) && rest.every(word => REVIEW_WORD.test(word))) families.add(FAMILY.get(name));
   }
-  const families = new Set(names.map(name => FAMILY.get(name) || null));
-  return families.size === 1 ? [...families][0] : null;
+  return [...families];
 }
 
+// The vs-verdict tag on a comment's last line, or null. No signed pass agrees with an incomplete one, so that settles nothing.
+function verdictTag(body, sha) {
+  const inside = /^<!-- vs-verdict\b(.*)-->$/i.exec((body || '').trimEnd().split(/\r?\n/).at(-1))?.[1];
+  if (inside === undefined) return null;
+  const field = name => new RegExp('\\b' + name + '=([\\w-]+)', 'i').exec(inside)?.[1].toLowerCase() || '';
+  const verdict = field('verdict').replace(/[_-]/g, ' ').toUpperCase(), at = field('at');
+  const onHead = at.length >= 8 && Boolean(sha?.startsWith(at));
+  return { who: FAMILY.get(field('reviewer')) || null, verdict, onHead,
+    holds: onHead && ['FIX FIRST', 'BLOCK', 'BLOCKING', 'REQUEST CHANGES'].includes(verdict) };
+}
+
+// These words hold wherever they stand in a header, also beside a pass ("CODE PASS withdrawn at <sha>").
+const HOLD_WORD = /\b(?:FIX FIRST|REQUEST CHANGES|WITHDR\w+|RETRACT\w*|REVOK\w*|RESCIND\w*)\b/i;
 function headStatus(sha, reviews, comments, look) {
   const events = [];
+  // A tag that holds this head counts whatever stands above it. The text counts only where "reads" is true.
+  const add = (at, body, reads, state) => {
+    const header = reviewHeader(body), tag = verdictTag(body, sha), text = reads(header);
+    if (text || tag?.holds) events.push({ at, header, text, tag, state, names: signers(header) });
+  };
   for (const r of reviews) {
     if (!sha || r.commit_id !== sha || BOTS.test(r.user || '') || r.state === 'DISMISSED') continue;
-    events.push({ at: r.submitted_at, header: reviewHeader(r.body), who: signer(r.body), state: r.state });
+    add(r.submitted_at, r.body, () => true, r.state);
   }
   for (const c of comments) {
-    const header = reviewHeader(c.body);
-    const pin = /\b[0-9a-f]{8,40}\b/i.exec(header)?.[0].toLowerCase();
-    if (BOTS.test(c.user || '') || !REVIEW_OPENER.test(header) || !pin || !sha?.startsWith(pin)) continue;
-    events.push({ at: c.created_at, header, who: signer(c.body) });
+    if (BOTS.test(c.user || '')) continue;
+    add(c.created_at, c.body, header => {
+      const pin = /\b[0-9a-f]{8,40}\b/i.exec(header)?.[0].toLowerCase();
+      return REVIEW_OPENER.test(header) && Boolean(pin && sha?.startsWith(pin));
+    });
   }
-  if (look && look.pin && sha?.startsWith(look.pin)) events.push({ at: look.at, header: look.verdict, who: 'neon', look });
+  if (look && look.pin && sha?.startsWith(look.pin)) events.push({ at: look.at, header: look.verdict, text: true, names: ['neon'], look });
   events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   let open = [], reviewed = false; // open findings, newest last
-  for (const e of events) {
-    const line = e.header, isLook = Boolean(e.look) || /^[^:]*\blook\b/i.test(line);
-    const formal = e.state === 'CHANGES_REQUESTED';
-    const hold = fix => open.push({ ...fix, at: e.at, who: e.who, kind: formal ? 'formal' : isLook ? 'look' : 'code' });
+  for (const { at, header: line, text, tag, state, names, look: record } of events) {
+    // Names that disagree sign nothing. Where the text names nobody, the tag does.
+    const who = names.length > 1 ? null : names[0] || tag?.who || null;
+    const formal = state === 'CHANGES_REQUESTED';
+    const kind = formal ? 'formal' : record || /^[^:]*\blook\b/i.test(line) ? 'look' : 'code';
+    const hold = (by, reason) => open.push({ reason, at, look: record, who: by, kind });
+    if (tag?.holds) hold(tag.who, tag.verdict);
+    if (!text) continue;
     const reason = formal ? 'REQUEST CHANGES' : /^Artoo\b/i.test(line) ? 'Artoo' : null;
     const verdict = /(?:^|:\s*)(MERGE|APPROVE|CODE PASS|PASS|BLOCKING|REQUEST CHANGES|FIX FIRST)\b(?! WITH CHANGES)/i.exec(line)?.[1].toUpperCase();
-    if (reason) hold({ reason });
-    else if (e.state === 'APPROVED' || (e.who === 'board' && ['MERGE', 'APPROVE'].includes(verdict))) { // RULEBOOK 2.2
-      open = [];
+    const blocker = reason || (state !== 'APPROVED' && (verdict === 'BLOCKING' ? verdict : HOLD_WORD.exec(line)?.[0].toUpperCase()));
+    if (blocker) hold(who, blocker);
+    else if (state === 'APPROVED' || ['CODE PASS', 'PASS', 'MERGE', 'APPROVE'].includes(verdict)) {
+      // RULEBOOK 2.10: the text and the tag must agree on reviewer, verdict and commit, or nothing passes.
+      if (tag && (tag.holds || !tag.onHead || names.some(name => name !== tag.who) || (verdict && verdict !== tag.verdict))) continue;
       reviewed = true;
-    } else if (['CODE PASS', 'PASS', 'MERGE', 'APPROVE'].includes(verdict)) {
-      // Reviews are blind, so a pass settles only findings the same named reviewer raised, on what it passed: CODE PASS the
-      // code, a look PASS the look (RULEBOOK 2.10). An unsigned pass is a review but settles nothing.
-      const settles = verdict === 'CODE PASS' ? ['code'] : isLook ? ['look'] : ['code', 'look'];
-      open = open.filter(fix => !e.who || fix.who !== e.who || !settles.includes(fix.kind));
-      reviewed = true;
-    } else {
-      const blocker = verdict || /\b(FIX FIRST|REQUEST CHANGES)\b/i.exec(line)?.[1].toUpperCase();
-      if (blocker) hold({ reason: blocker, look: e.look });
+      // Only a formal approval or the Board's MERGE or APPROVE settles everything (RULEBOOK 2.2). Reviews are blind, so a pass
+      // settles only findings the same named reviewer raised: CODE PASS those on code, PASS those of a look, never on code.
+      const settles = { 'CODE PASS': 'code', PASS: 'look' }[verdict];
+      if (state === 'APPROVED' || (who === 'board' && !settles)) open = [];
+      else open = open.filter(fix => !who || fix.who !== who || fix.kind !== settles);
     }
   }
   const { reason, at, look: record } = open.at(-1) || {};
