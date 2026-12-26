@@ -19,7 +19,7 @@ const ASSETS := {
 		"calm_power": 0.68,
 		"alpha_gain": 1.0,
 		"peak_frame": 7,
-		"hero_frame": 5,
+		"hero_frame": 4,
 		"flow_range_uv": 0.030,
 	},
 	"death_hullbreaker_core": {
@@ -33,8 +33,8 @@ const ASSETS := {
 		"power": 1.40,
 		"calm_power": 0.68,
 		"alpha_gain": 1.0,
-		"peak_frame": 9,
-		"hero_frame": 5,
+		"peak_frame": 14,
+		"hero_frame": 6,
 		"flow_range_uv": 0.030,
 	},
 	"death_eclipse_void": {
@@ -108,8 +108,8 @@ const ASSETS := {
 		"power": 1.48,
 		"calm_power": 0.70,
 		"alpha_gain": 1.0,
-		"peak_frame": 11,
-		"hero_frame": 5,
+		"peak_frame": 10,
+		"hero_frame": 4,
 		"flow_range_uv": 0.0,
 	},
 }

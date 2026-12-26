@@ -135,14 +135,11 @@ set "OMP_NUM_THREADS=6"
 
 pushd "%OJ_REPO%"
 
-rem ---- Phase 1: CPU-only Mantaflow high-res res=192 noise=2x simulations (never hold the GPU)
+rem ---- Phase 1: CPU-only Mantaflow res=192 simulations (never hold the GPU), one per specs.py asset with requires_mantaflow
 call :sim_one death_sunward_core sunward voidsworn
 set "STEP_RC=%ERRORLEVEL%"
 if not "%STEP_RC%"=="0" (popd & exit /b %STEP_RC%)
 call :sim_one death_hullbreaker_core hullbreaker corsair
-set "STEP_RC=%ERRORLEVEL%"
-if not "%STEP_RC%"=="0" (popd & exit /b %STEP_RC%)
-call :sim_one death_meridian_arc_blast meridian hegemony
 set "STEP_RC=%ERRORLEVEL%"
 if not "%STEP_RC%"=="0" (popd & exit /b %STEP_RC%)
 

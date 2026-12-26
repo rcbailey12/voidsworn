@@ -468,15 +468,15 @@ def pack_all(
     dst_dir.mkdir(parents=True, exist_ok=True)
     source_commit, rev_short = _resolve_commit(commit, allow_cpu_selftest=allow_cpu_selftest)
 
-    bake_meta = json.loads((src_dir / "bake.json").read_text(encoding="utf-8"))
-    prov_errors = validate_manifest_provenance(bake_meta, allow_cpu_selftest=allow_cpu_selftest)
-    if prov_errors:
-        raise ValueError("Anti-stub provenance gate FAILED:\n  - " + "\n  - ".join(prov_errors))
-
     is_partial = bool(assets_arg and assets_arg.strip())
     selected = resolve_assets(assets_arg) if is_partial else list(ASSET_ORDER)
     if not selected:
         raise ValueError("No baked assets selected")
+
+    bake_meta = json.loads((src_dir / "bake.json").read_text(encoding="utf-8"))
+    prov_errors = validate_manifest_provenance(bake_meta, allow_cpu_selftest=allow_cpu_selftest, selected=selected)
+    if prov_errors:
+        raise ValueError("Anti-stub provenance gate FAILED:\n  - " + "\n  - ".join(prov_errors))
 
     atlases_root = dst_dir / "atlases"
     sheets_dir = dst_dir / "sheets"
