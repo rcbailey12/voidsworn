@@ -783,7 +783,7 @@ func _build_timeline(parent: VBoxContainer) -> void:
 		losses.name = "TimelineLossRecords"
 		losses.size_flags_vertical = SIZE_SHRINK_CENTER
 	else:
-		var tl_link := _link_in(footer_row, "Run timeline", open_detail.bind("losses"))
+		var tl_link := _link_in(footer_row, "Battle log", open_detail.bind("losses"))
 		tl_link.size_flags_vertical = SIZE_SHRINK_CENTER
 
 # One legend mark, drawn as the timeline draws it, in a 17 px box (the text floor).

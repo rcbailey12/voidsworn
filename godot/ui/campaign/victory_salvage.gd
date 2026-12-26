@@ -115,7 +115,14 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 		p.call("Lineage in action: " + ", ".join(PackedStringArray(tls)) + ".", VERD)
 	if d.get("flagName", "") != "": p.call("The admiral transfers the flag to " + C.ship_with_article(str(d["flagName"])) + ". Its refit goes with it.", VERD)
 	if not has_table:
-		for x in sm.get("xp", []): v.add_child(ui.rich("• " + ui.esc(x["cap"]["full_name"]) + " (" + ui.esc(x["ship"]) + "): +" + C.numstr(x["xp"]) + " experience" + ((" " + ui.c("promoted to " + str(C.RANKS[int(x["cap"]["rank"])]), VERD)) if x["up"] else ""), 18))
+		for x in sm.get("xp", []):
+			var cap: Dictionary = x["cap"]
+			var line := "• %s (%s): +%s experience" % [ui.esc(cap["full_name"]), ui.esc(x["ship"]), C.numstr(x["xp"])]
+			if x["up"]:
+				if not C.jt(cap.get("fac")) and R is Dictionary:
+					cap = {"fac": R.get("fac"), "rank": cap.get("rank")}
+				line += " " + ui.c("promoted to " + ui.esc(C.rankName(cap)), VERD)
+			v.add_child(ui.rich(line, 18))
 
 
 # Two facts on one line, each a quiet caps label with its answer beside it: who fought best and how many ships were lost.

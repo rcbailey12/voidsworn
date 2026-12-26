@@ -42,9 +42,12 @@ func fixture(state: String, fac := "sunward", admiral := "vex") -> void:
 		R["fleet"] = []
 	if state == "empty": R["fleet"] = []; ui._end_last_flagship = {}
 	R["fallen"] = C._migrate_fallen([{"name": "Ilse Marrow", "ship": "Last Light", "fac": fac, "rank": 1, "sector": 2}], fac, "test")
+	if state == "lossless":
+		R["stats"]["lost"] = 0
+		R["fallen"] = []
 	for i in 6:
 		R["sector"] = 1 + i / 2 if state in ["win", "rim_loss"] else 1 + i / 3
-		C.tel("battle_end", {"kind": "boss" if i == 3 else "battle", "result": "win", "lost": 1 if i in [2, 4] else 0})
+		C.tel("battle_end", {"kind": "boss" if i == 3 else "battle", "result": "win", "lost": 1 if state != "lossless" and i in [2, 4] else 0})
 	R["sector"] = 3 if state in ["win", "rim_loss"] else 2
 	var patrons = C.PATRONS.keys()
 	R["coreSync"] = {patrons[0]: 9.0}; C.META["favour"][patrons[0]] = 13.0
@@ -296,12 +299,51 @@ func _progression_guidance() -> void:
 	check(all_text(opts).contains("victory or defeat to unlock Threat"), "Threat explains both qualifying outcomes")
 	opts.free()
 
+func _check_timeline(state: String) -> void:
+	var ledger = ui.debrief
+	check(all_text(ledger).countn("Run timeline") == 1, state + ": one run timeline heading across labels and buttons")
+	var count: int = ledger.loss_records.size()
+	check(count > 1 if state == "first_battle" else count == 0, state + ": expected saved loss records")
+	var caption := "Loss records (%d)" % count if count else "Battle log"
+	var links: Array = ledger.find_children("*", "Button", true, false).filter(func(b): return b.is_visible_in_tree() and b.text == caption)
+	check(links.size() == 1, state + ": one visible " + caption + " link")
+	if links.size() != 1: return
+	links[0].pressed.emit()
+	await frames()
+	check(ledger.section == "losses" and is_instance_valid(ledger.overlay), state + ": link opens the detail sheet")
+	if not is_instance_valid(ledger.overlay): return
+	var detail := all_text(ledger.overlay)
+	for event in ledger.timeline:
+		check(detail.contains(ledger._event_line(event)), state + ": detail lists the battle")
+	for record in ledger.loss_records:
+		check(detail.contains(record.ship_name), state + ": detail lists the lost ship")
+	key(KEY_ESCAPE)
+	await frames()
+	check(not is_instance_valid(ledger.overlay), state + ": Escape returns to the ledger")
+
+func _salvage_promotions() -> void:
+	# Older battle summaries have XP but no ship rollups. Captains can differ from the run's faction.
+	C.newRun("vex", "sunward")
+	for fac in ["hullbreakers", "glasswrights", "chorus", "eclipse", "meridian", "sunward"]:
+		var cap: Dictionary = C.newCaptain(false, fac, fac)
+		# Meridian and Sunward share their lower ranks.
+		var xp = C.RANK_XP.back()
+		C.addXp({"cap": cap}, xp)
+		var summary := {"xp": [{"cap": cap, "ship": C.shipName(fac), "xp": xp, "up": true}]}
+		var data := {"kind": "battle", "credits": 0, "wrecks": [], "summary": summary}
+		var card := VBoxContainer.new()
+		UI.VictorySalvage.build(ui, card, {"kind": "victory", "data": data}, [], 900, "Modals")
+		var expected: String = C.CAPTAINS[fac]["ranks"].back()
+		check(all_text(card).contains("promoted to " + expected), fac + ": promotion without a ship table uses " + expected)
+		card.free()
+
 func _progression_checks() -> void:
 	root.size = Vector2i(1920, 1080)
 	UiScale.set_player(1.0)
 	fixture("first_battle")
 	C.act("closeModal")
 	await frames()
+	await _check_timeline("first_battle")
 	var run_data: Dictionary = C.page.data.run
 	check(run_data.stats.battles == 0 and run_data.stats.kills < 4 and C.META.renown == 8 and C.masteryXP("vex") == 2,
 		"an actual Battle 1 loss pays 8 Renown and 2 XP")
@@ -493,6 +535,10 @@ func run() -> void:
 	ui = UI.new(); root.add_child(ui); ui.bind(C)
 	await frames()
 	await _progression_guidance()
+	_salvage_promotions()
+	fixture("lossless")
+	await frames()
+	await _check_timeline("lossless")
 	for size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
 		root.size = size
 		for scale in [0.9, 1.0, 1.1, 1.2, 1.3]:
@@ -513,6 +559,7 @@ func run() -> void:
 		var before = C.save_text(); ui.render(); await frames()
 		check(C.save_text() == before, state + ": drawing does not write run, profile or log")
 		check(ui.debrief.timeline.size() == (0 if state == "zero" else 6), state + ": actual battle history, never invented")
+		if state == "win": await _check_timeline(state)
 		readability(state)
 		# Neon on PR 3931 (issue 3894): the whole DB1 page, flagship slot and exits included, fits one 1080 screen
 		var sc_max: float = ui.debrief.sheet_scroll.get_v_scroll_bar().max_value if ui.debrief.sheet_scroll != null else 0.0
