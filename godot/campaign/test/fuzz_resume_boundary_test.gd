@@ -9,6 +9,7 @@ extends SceneTree
 #   P3  the next press does the same on both copies: the run, the purse, the dice and the profile
 # By design some screens come back one press away (a closed card, the map under a fleet screen). _meet() walks both copies to the same
 # screen with the buttons a player has, so P3 holds for those too.
+# The first Continue of a case is judged against the run as it was played. Two loaded copies would both lack what every load loses.
 # The checkpoint does not hold the campaign's dice, so a relaunch hands them over, but never into a saved round: that save has its own.
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -18,11 +19,12 @@ const Snap := KIT.API.Snap
 const NAME := "fuzz_resume_boundary"
 const CASES := 18
 const STEPS := 70
-const RELOADS := 25   # a case. 18 cases make 450
-const KEPT := 8   # of those, for screens this case has not shown yet, and the last two for LAST
+const RELOADS := 25   # a case, and _relaunch() is the only door to Continue
+const MOST := 450   # in 18 cases, by the plan
+const KEPT := 8   # of those, for screens this case has not shown yet, and the last three for LAST
 const LATE := 45   # a fight may be lost from this step on, or most cases would end early
-const LAST := ["event fight", "finale", "defeat_report", "end"]   # a fight whose choice is final, and how the run ends
-const LEAVES := ["saveQuit", "title", "backToSetup"]
+const LAST := ["event fight", "eatCore", "finale", "defeat_report", "end"]   # what is rare or late: a final choice, the core, how a run ends
+const LEAVES := ["saveQuit", "title", "backToSetup", "continueRun"]
 const CORE := ["eatCore", "refuseCoreEat"]   # a Chorus run is asked once, in Sector 3: the runs take turns, and none is lost before that
 # How often, in a hundred, the button that leads on is pressed. The rest of the screen shares the other presses.
 const ON := {"enterNode": 75, "leaveYard": 25, "backMap": 40, "backShipyard": 40, "c3retreatYes": 70}
@@ -43,8 +45,9 @@ const DOORS := {
 	"retried after a retreat": "battle",   # with the choice made before it
 	"that waited behind a card": "battle",
 	"opened by Continue": "battle"}
-# These cards offer a fight to most factions. The runs that start in Sector 2 find them in the Hunter's column, behind him.
-const BEHIND := ["moon", "tomb", "haven"]
+# These cards offer a fight, the first choice, to most factions. The runs that start in Sector 2 find them in the Hunter's column, behind
+# him, and those that start in Sector 3 at the first event stops.
+const FIGHTS := ["moon", "tomb", "haven"]
 
 var kit: KIT
 var print_hash := 0
@@ -56,6 +59,7 @@ var _fp: String = KIT.API.snapshot_fingerprint()
 var _tried := {}
 var _met := {}
 var _left := 0
+var _played := true   # no load has touched this case's run yet. The first Continue is judged against it, and then it makes way for the loaded copy
 var _core := ""   # this case's answer
 var _fight := {}   # for each copy, how its fight was opened and the live run just before that
 var _choice := ""   # the last event choice
@@ -76,11 +80,15 @@ func _run() -> void:
 		return
 	for i in opts["cases"]: _case(i, STEPS)
 	var ms := Time.get_ticks_msec() - at
+	var most: int = MOST * opts["cases"] / CASES
+	if kit.seen.get("relaunch", 0) > most:
+		kit.fails += 1
+		print("FAIL  %s: %d relaunches, and %d is the most" % [NAME, kit.seen["relaunch"], most])
 	print("%s: %d cases, %d presses, %d relaunches, %d ms. %s" % [NAME, opts["cases"], kit.seen.get("press", 0), kit.seen.get("relaunch", 0), ms, kit.seen])
 	quit(kit.finish(_floors() if opts["cases"] >= CASES else {}, print_hash))
 
 func _floors() -> Dictionary:
-	var out := {"relaunch": 300, "same next press": 270, "Continue from a Hunter fight": 1, "sector jump": 1}
+	var out := {"relaunch": 300, "same next press": 270, "Continue from a Hunter fight": 1, "sector jump": 1, "Continue from a run as it was played": CASES}
 	for row in ROWS: out["Continue from " + row] = 1
 	for door in DOORS: out["Continue from a fight " + door] = 1
 	for answer in CORE: out["pressed " + answer] = 1
@@ -133,6 +141,8 @@ func _door(c, act: String, was) -> String:
 	return "chosen behind a beaten Hunter" if n.has("hunterCleared") else "chosen on an event card"
 
 func _relaunch(c) -> Variant:
+	_left -= 1
+	kit.count("relaunch")
 	var uid: int = c.UID
 	if c.B != null and c.saved_battle == null: c.UID = _uid   # what is on disk is older than the fight
 	var text: String = c.save_text()
@@ -158,7 +168,7 @@ func _open(case_n: int) -> Variant:
 		c.RUN = null
 		c.titleScreen()
 		for press in [["newRunScreen", ""], ["pickFaction", fac], ["pickAdmiral", KIT.ADMIRAL[fac]], ["startRun", ""]]: c.act(press[0], press[1])
-		return _relaunch(c)   # a loaded run has every default written out, so later ones can be compared key by key
+		return c
 	c.RUN["aspect"] = "bulwark"   # a run some way in, on the jump into its sector
 	c.RUN["inventory"] = ["prow", "spill"]
 	c.RUN[KIT.purse_key(c.RUN)] = 200.0 + kit.rand(600)
@@ -166,16 +176,17 @@ func _open(case_n: int) -> Variant:
 		for r in c.relicPool().slice(0, 2): c.addRelic(r))
 	c._queue_event({"evId": QUEUED[case_n % QUEUED.size()], "afterStops": 2, "state": {"tier": "low"}})
 	for s in c.RUN["fleet"]: c.addXp(s, 80.0 if s == c.RUN["fleet"][0] else 62.0 + kit.rand(15))   # one perk waits (80 is its rank), the others are near one
-	c.saveRun()
-	c = _relaunch(c)
+	c.mapScreen()
 	c._advance_sector()
-	if sector == 2:
-		var held: Array = c.RUN["map"]["cols"][-3]
-		for i in held.size():
-			held[i].merge({"type": "event", "evId": BEHIND[i % 3]}, true)
-			for key in ["enc", "shape", "rw", "arch", "mod", "relicOffer"]: held[i].erase(key)
-			c.RUN["seenEvents"].append(BEHIND[i % 3])
-		c.saveRun()
+	var cols: Array = c.RUN["map"]["cols"]
+	var stops: Array = cols[-3] if sector == 2 else []
+	if sector == 3:
+		for col in cols: stops.append_array(col.filter(func(n): return n["type"] == "event"))
+	for i in mini(stops.size(), FIGHTS.size()):
+		stops[i].merge({"type": "event", "evId": FIGHTS[i]}, true)
+		for key in ["enc", "shape", "rw", "arch", "mod", "relicOffer"]: stops[i].erase(key)
+		c.RUN["seenEvents"].append(FIGHTS[i])
+	c.saveRun()
 	return c
 
 # ---------------- one case ----------------
@@ -184,6 +195,7 @@ func _case(case_n: int, last: int) -> void:
 	_tried = {}
 	_met = {}
 	_left = RELOADS
+	_played = true
 	_fight = {}
 	_core = CORE[case_n / KIT.FACTIONS.size() % 2]
 	_choice = ""
@@ -195,21 +207,21 @@ func _case(case_n: int, last: int) -> void:
 		return
 	for step in range(1, last + 1):
 		var before := KIT.canon(c.RUN) if _replaying else ""
-		if c.B != null and c.modal_d == null and c.saved_battle == null and kit.rand(2) == 0: said = _save_round(c)
+		if c.B != null and c.modal_d == null and c.saved_battle == null and kit.rand(2) == 0 and not _rare(c): said = _save_round(c)
 		var row := _row(c)
 		var again := kit.rand(6) == 0 and _left > KEPT
 		var t: Variant = null
 		var on := false   # a card that _meet() closed was this step's press
-		if said == "" and (again or (_is_new(c) and _left > (0 if row in LAST else 2))):
+		if said == "" and (again or (_is_new(c) and _left > (0 if row in LAST else 3))):
 			_met[_pair(c)] = true
-			_left -= 1
 			kit.trail.append("relaunch on " + row)
-			kit.count("relaunch")
 			kit.count("Continue from " + row)
+			if _played: kit.count("Continue from a run as it was played")
 			if c.B != null and c.B["cfg"].has("hunter"): kit.count("Continue from a Hunter fight")
 			if c.B != null and c.saved_battle == null: kit.count("Continue from a fight " + _fight[c]["door"])
 			t = _relaunch(c)
 			said = _saved(t)   # before either copy presses anything, or that press could write over what Continue spoiled
+			if said == "" and row == "aspect": said = _offer(c, t)
 			if said == "": said = _lands_law(c, t, row)
 			if c.RUN == null: t = null   # the run is over, and the other copy is on the title
 			elif said == "":
@@ -225,11 +237,15 @@ func _case(case_n: int, last: int) -> void:
 		if step == last and _replaying: kit.replayed(before, KIT.canon(c.RUN))
 		if said != "": kit.fail(case_n, step, said)
 		if said != "" or row == "end": break
-		if t != null and kit.rand(2) == 0: c = t   # play on from the copy that was closed, or from the one that never was
+		if t != null and (_played or (t.B != null and _rare(t)) or kit.rand(2) == 0):   # play on from the closed copy, or from the other one
+			c = t
+			_played = false
 	print_hash = hash([print_hash, KIT.canon(c.RUN), KIT.canon(c.META)])
 
-func _pair(c) -> String: return "%s at %s" % [_row(c), _stop_type(c)]
+func _pair(c) -> String: return "%s at %s%s" % [_row(c), _stop_type(c), " " + _fight[c]["door"] if c.B != null and c.saved_battle == null else ""]
 func _is_new(c) -> bool: return not _met.has(_pair(c))
+# A fight opened in one of the ways that few fights are, and not closed yet in this case. A saved round would hide where it leads.
+func _rare(c) -> bool: return _is_new(c) and _fight[c]["door"] != "entered from the map"
 
 func _or_error(said: String) -> String:   # an engine error comes first: what follows it is noise
 	var errs := kit.sink.take()
@@ -259,11 +275,35 @@ func _saved(c) -> String:
 
 func _equal(a, b) -> bool: return a == b or KIT.canon(a) == KIT.canon(b)   # a save writes 1 as 1.0, which only canon() takes as one number
 
+# P1 for the flagship choice. The save holds its offer beside the run, so what was shown is compared with what comes back.
+func _offer(c, t) -> String:
+	if t.page["kind"] != "aspect" or (c.page["data"]["opts"] == t.page["data"]["opts"] and c.screen_acts() == t.screen_acts()): return ""
+	return "P1: aspect showed %s, and Continue brings back %s" % [c.page["data"]["opts"], t.page["data"]["opts"]]
+
+# Where the copy that came back parts from the one that was closed, or "". A run that was played and never loaded has not got every default
+# yet, so its first Continue may add keys, but only empty ones and the save's version. It may not lose or change one.
+func _parting(was, now, at := "run") -> String:
+	if _equal(was, now): return ""
+	return _first_parting(was, now, at) if _played else KIT.parting(was, now, at)
+
+func _first_parting(was, now, at: String) -> String:
+	if was is Dictionary and now is Dictionary:
+		for k in now:
+			if not was.has(k) and now[k] and k != "v": return "%s.%s is new, %s" % [at, k, str(now[k]).left(80)]
+	elif not (was is Array and now is Array and was.size() == now.size()):
+		return "" if KIT.canon([was]) == KIT.canon([now]) else KIT.parting(was, now, at)
+	for k in (was if was is Dictionary else was.size()):
+		var said := _first_parting(was[k], now.get(k), "%s.%s" % [at, k])
+		if said != "": return said
+	return ""
+
 func _same(c, t, what: String) -> String:
-	if not _equal(c.RUN, t.RUN): return "%s the run differs, %s" % [what, KIT.parting(c.RUN, t.RUN)]
+	var said := _parting(c.RUN, t.RUN)
+	if said != "": return "%s the run differs, %s" % [what, said]
 	if c.RUN != null and KIT.purse(c.RUN) != KIT.purse(t.RUN): return "%s the purse is %s, not %s" % [what, KIT.purse(t.RUN), KIT.purse(c.RUN)]
 	if c.rng.rng_s != t.rng.rng_s: return "%s the dice stand at %d, not %d" % [what, t.rng.rng_s, c.rng.rng_s]
-	return "" if _equal(c.META, t.META) else "%s the profile differs, %s" % [what, KIT.parting(c.META, t.META, "profile")]
+	said = _parting(c.META, t.META, "profile")
+	return "" if said == "" else "%s the profile differs, %s" % [what, said]
 
 # ---------------- which row of the table a screen is ----------------
 func _row(c) -> String:
@@ -333,7 +373,8 @@ func _lands_law(c, t, row: String) -> String:
 		var own: String = {"shipyard": "shipyard", "drydock": "map/repair_stop"}.get(_stop_type(c), "battle")
 		return "" if got in [own, "battle", "map/event"] else "Continue opened %s, not the waiting %s" % [got, _stop_type(c)]
 	var run = _fight[c]["run"] if c.B != null and got != "battle" else c.RUN
-	if not _equal(t.RUN, run): return "Continue changed the run, %s" % KIT.parting(run, t.RUN)
+	var said := _parting(run, t.RUN)
+	if said != "": return "Continue changed the run, %s" % said
 	if t.B == null or _equal(t.SAVED_RUN, c.SAVED_RUN): return ""
 	return "Continue changed the checkpoint under the fight, %s" % KIT.parting(c.SAVED_RUN, t.SAVED_RUN)   # P1 does not look into a fight
 
@@ -360,14 +401,15 @@ func _meet(c, t, row: String) -> String:
 		_act(t, "promote", c.modal_d["data"]["ships"][0]["uid"])
 	said = _same(c, t, "on the same screen")
 	if said != "": return said
-	if not _equal(_card(c), _card(t)): return "Continue shows other things on %s: %s" % [now, KIT.parting(_card(c), _card(t), "screen")]
-	return _saved(t)
+	said = _parting(_card(c), _card(t), "screen")
+	return _saved(t) if said == "" else "Continue shows other things on %s: %s" % [now, said]
 
 # What a screen offers. The hull a field patch gave back is only told once, on the first showing of the victory card (issue 4546).
 func _card(c) -> Dictionary:
 	var data: Dictionary = {"battle": c.B} if c.B != null else (c.page if c.modal_d == null else c.modal_d)["data"].duplicate()
 	data.erase("fieldPatch")
 	data.erase("extra")
+	if c.page["kind"] == "aspect": data["launch"] = c._launch_rng   # Back from here gives the next Launch these dice
 	return {"kind": "page" if c.modal_d == null else c.modal_d["kind"], "data": data, "buttons": c.screen_acts()}
 
 # A round of a fight goes by and is saved, as the battle scene does it. The dice have moved on from the ones the fight began with.
@@ -411,6 +453,11 @@ func _choose(c, step: int) -> Array:
 			else: names.erase(on)
 	var name: String = _rarest(names) if kit.rand(2) == 0 else kit.pick(names)
 	acts = acts.filter(func(a): return a[0] == name)
+	if name == "eventChoice":   # few cards offer a fight or a relic trade, so those mostly get one
+		var rare := acts.filter(func(a):
+			var r = c.modal_d["data"]["ev"]["o"][int(str(a[1]).get_slice(":", 0))].get("r")
+			return r is Dictionary and (r.has("fight") or r.has("payRelic")))
+		if not rare.is_empty() and kit.rand(3) > 0: acts = rare
 	if name == "enterNode":   # the kind of stop and prize this case has seen least
 		var kind := func(a):
 			var n: Dictionary = c.findNode(a[1])
