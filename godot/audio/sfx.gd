@@ -18,6 +18,7 @@ const BUSES := {"weapons": 1.0, "impacts": 1.0, "explosions": 1.0, "ui": 1.0, "a
 # compressor and the ladder are unchanged) and leaves the Tactical cues and the music alone. Measure before moving it:
 # tools/pc/mix_capture.bat, target effects about 3 to 6 LU over the music in combat.
 const EFFECTS_LIFT_DB := 6.0
+const LEVEL_FLOOR_DB := -200.0   # issue 4641: the mixer never writes a true zero, so it can tell a bus somebody else silenced
 const DIST_REF := 260.0         # camera distance at which a positional sound is at full 1.0 level (issue 3549 / #013)
 const DIST_CLOSE := 80.0        # close-zoom distance where gentle tactile lift reaches DIST_CLOSE_MAX
 const DIST_CLOSE_MAX := 1.15    # gentle +1.2 dB lift when zoomed close to ships
@@ -119,6 +120,7 @@ const DIP_KEEP := 16            # dips one channel remembers at most (the shallo
 static var _clock_lost := 0.0   # seconds the tree has spent paused
 static var _clock_held := -1.0  # wall time the current pause began, -1 while running
 static var _focus_muted := false
+static var _setting_muted := {}   # not GPU: the buses a volume setting muted, so it opens only those again (issue 4641)
 # Cues changed in issue 771, so the bake's legacy pass can render the old (main) sound:
 # the late tail layers and the small death pitch variation are left out.
 const PASS_BY_CUE := {
@@ -455,9 +457,7 @@ func _apply_mix() -> void:
 				return
 	# Issue 4641: the mutes go first, so a dip for a sound that was just muted lets go in this same pass.
 	for row in [["battle_sfx", effects_vol], ["death", effects_vol], ["ui", tactical_vol], ["sfx", vol if on else 0.0]]:
-		var bus := AudioServer.get_bus_index(row[0])
-		if bus >= 0:
-			AudioServer.set_bus_mute(bus, float(row[1]) <= 0.001)
+		_mute_by_setting(row[0], float(row[1]) <= 0.001)
 	var now := _now()
 	if now >= _duck_until:
 		_duck_db = 0.0
@@ -477,23 +477,37 @@ func _apply_mix() -> void:
 	var quiet_db := _slide("quiet", _quiet_db, now)
 	var eg := channel_gain(effects_vol)
 	var effects_db := linear_to_db(maxf(eg, 1e-5)) + EFFECTS_LIFT_DB
-	for b in ["battle_sfx", "music_duck"]:
-		var i := AudioServer.get_bus_index(b)
-		if i >= 0:
-			# The near-silence hold must take the music too; the music bus is not under sfx.
-			# Issue 2034: the Effects volume rides battle_sfx (the weapons, impacts, explosions and ambient buses sit under it).
-			AudioServer.set_bus_volume_db(i, music_db if b == "music_duck" else mix + effects_db)
+	# Issue 2034: the Effects volume rides battle_sfx (the weapons, impacts, explosions and ambient buses sit under it).
+	_set_level("battle_sfx", mix + effects_db)
+	# The near-silence hold must take the music too; the music bus is not under sfx.
+	_set_level("music_duck", music_db)
 	# The death bus bypasses battle_sfx and takes Effects and near-silence directly.
-	var death := AudioServer.get_bus_index("death")
-	if death >= 0:
-		AudioServer.set_bus_volume_db(death, effects_db + quiet_db)
+	_set_level("death", effects_db + quiet_db)
 	# Tactical cues: the ui bus keeps its own base level (BUSES) under the slider
-	var ui := AudioServer.get_bus_index("ui")
-	if ui >= 0:
-		AudioServer.set_bus_volume_db(ui, linear_to_db(maxf(float(BUSES["ui"]) * channel_gain(tactical_vol), 1e-5)))
-	var si := AudioServer.get_bus_index("sfx")
-	if si >= 0:
-		AudioServer.set_bus_volume_db(si, _base_sfx_db)
+	_set_level("ui", linear_to_db(maxf(float(BUSES["ui"]) * channel_gain(tactical_vol), 1e-5)))
+	_set_level("sfx", _base_sfx_db)
+
+
+# Issue 4641: the mix is written every frame, but a bus that somebody else silenced (a capture tool, a check) stays silent
+# until they open it again, the same rule _focus_mute keeps for Master. Undoing it here brought the dips back under it.
+# A mute is ours only when the bus was open before the setting closed it.
+static func _mute_by_setting(bus: String, muted: bool) -> void:
+	var i := AudioServer.get_bus_index(bus)
+	if i < 0:
+		return
+	if not muted:
+		if _setting_muted.erase(bus):
+			AudioServer.set_bus_mute(i, false)
+	elif not AudioServer.is_bus_mute(i):
+		_setting_muted[bus] = true
+		AudioServer.set_bus_mute(i, true)
+
+
+# The other half of the rule: every level written here has a floor above zero, so a bus at a true zero is somebody else's.
+static func _set_level(bus: String, db: float) -> void:
+	var i := AudioServer.get_bus_index(bus)
+	if i >= 0 and AudioServer.get_bus_volume_linear(i) > 0.0:
+		AudioServer.set_bus_volume_db(i, maxf(db, LEVEL_FLOOR_DB))
 
 
 # A parked stage (its process mode disabled) has given up the mix. A paused one has not: can_process() is false for both,
@@ -1249,9 +1263,7 @@ func _process(delta: float) -> void:
 		_follow_t = 0.0
 	if now >= _ambient_duck_until:
 		_ambient_duck = move_toward(_ambient_duck, 0.0, delta / MIX_RELEASE)
-	var i := AudioServer.get_bus_index("ambient")
-	if i >= 0:
-		AudioServer.set_bus_volume_db(i, linear_to_db(BUSES["ambient"] * (1.0 - _ambient_duck)))
+	_set_level("ambient", linear_to_db(BUSES["ambient"] * (1.0 - _ambient_duck)))
 
 
 # R73 hook. The picture owns its clock; audio remains at normal pitch/speed.
@@ -1342,9 +1354,7 @@ func stop_all(parking := false) -> void:
 	_ambient_duck = 0.0
 	_ambient_duck_until = 0.0
 	if not silent and only.is_empty():
-		var amb := AudioServer.get_bus_index("ambient")
-		if amb >= 0:
-			AudioServer.set_bus_volume_db(amb, linear_to_db(BUSES["ambient"]))
+		_set_level("ambient", linear_to_db(BUSES["ambient"]))
 	death_beat(false)
 	_cancelled_tags.clear()   # issue 1237 (Neon F7.5): the battle's cancelled death tags no longer pile up
 	for v in active + by_cue.get("engine", []):

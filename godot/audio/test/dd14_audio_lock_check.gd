@@ -79,11 +79,12 @@ func _short_frame() -> void:
 		await process_frame
 
 
-# Bus, how it goes silent, and the words for it. Every one of these is on an alarm's way to the player.
-const _HUSHES := [["Master", "mute", "Master muted outright"], ["Master", "zero", "Master at zero gain"], ["sfx", "zero", "the sfx bus at zero gain"], ["ui", "zero", "the ui bus at zero gain"]]
+# Every bus on the way from a sound that dips to the player, silenced both ways. An alarm goes ui, sfx, Master; a death goes
+# death, sfx, Master.
+const HUSHES := [["Master", "mute"], ["Master", "zero"], ["sfx", "mute"], ["sfx", "zero"], ["ui", "mute"], ["ui", "zero"], ["death", "mute"], ["death", "zero"]]
 
 
-# Silences one bus behind the game's back and returns the way back. The mixer writes sfx and ui again on its next pass.
+# Silences one bus behind the game's back, not through a setting, and returns the way back.
 func _hush(bus: String, how: String) -> Callable:
 	var i := AudioServer.get_bus_index(bus)
 	if how == "mute":
@@ -92,6 +93,11 @@ func _hush(bus: String, how: String) -> Callable:
 	var level := AudioServer.get_bus_volume_db(i)
 	AudioServer.set_bus_volume_linear(i, 0.0)
 	return func() -> void: AudioServer.set_bus_volume_db(i, level)
+
+
+func _hushed(bus: String) -> bool:
+	var i := AudioServer.get_bus_index(bus)
+	return AudioServer.is_bus_mute(i) or AudioServer.get_bus_volume_linear(i) <= 0.0
 
 
 func _settings(sound := true, volume := 0.8, effects := 1.0, tactical := 1.0) -> void:
@@ -177,24 +183,67 @@ func _muted_cues() -> void:
 		_check(accents == ["breach", "shield_break"], "A10: the score still hears a breach and a shield break (Sound %s, Effects %.0f)" % ["on" if mute[0] else "off", mute[1]])
 	s.battle_accent.disconnect(hear)
 
-	# Review of PR 4654: silence set on a bus itself, not through the game's sliders
-	for hush in _HUSHES:
+	# Reviews of PR 4654: silence set on a bus itself, not through a setting. The mixer passes every frame and must leave it be.
+	for hush in HUSHES:
+		var cut: bool = hush[0] != "death"
+		var label := "%s at zero gain" % hush[0] if hush[1] == "zero" else "%s muted" % hush[0]
+		for wait in [0, 3]:
+			_fresh()
+			var open_guns := _db("battle_sfx")
+			var undo := _hush(hush[0], hush[1])
+			for i in wait:
+				await process_frame
+			s.play("evt_hull_alarm")
+			low = await _lowest()
+			var stayed := _hushed(hush[0])
+			undo.call()
+			_check(_names().has("evt_hull_alarm") and stayed and is_equal_approx(low.music, 0.0 if cut else -8.0) and is_equal_approx(low.guns - open_guns, 0.0 if cut else -4.0),
+				"A10: with %s for %d frames an alarm %s (score %.1f dB, guns moved %.1f dB)" % [label, wait, "dips nothing" if cut else "still dips both", low.music, low.guns - open_guns])
 		_fresh()
-		var open_guns := _db("battle_sfx")
-		var undo := _hush(hush[0], hush[1])
-		s.play("evt_hull_alarm")
-		low = await _lowest()
-		undo.call()
-		_check(_names().has("evt_hull_alarm") and is_zero_approx(low.music) and is_equal_approx(low.guns, open_guns),
-			"A10: an alarm dips nothing with %s (score %.1f dB, guns moved %.1f dB)" % [hush[2], low.music, low.guns - open_guns])
-		_fresh()
+		var level := _db(hush[0])
 		s.play("evt_hull_alarm")
 		var before: Dictionary = await _lowest()
-		undo = _hush(hush[0], hush[1])
+		var undo := _hush(hush[0], hush[1])
 		await _lowest(Sfx.MIX_RELEASE + 0.1)
-		_check(before.music < -7.0 and is_zero_approx(_db("music_duck")), "A10: %s lets go of the alarm's running dip (%.1f to %.1f dB)" % [hush[2], before.music, _db("music_duck")])
+		_check(before.music < -7.0 and _hushed(hush[0]) and is_equal_approx(_db("music_duck"), 0.0 if cut else -8.0),
+			"A10: %s %s the alarm's running dip (%.1f to %.1f dB)" % [label, "lets go of" if cut else "leaves", before.music, _db("music_duck")])
 		undo.call()
+		await _lowest(0.05)
+		_check(not _hushed(hush[0]) and is_equal_approx(_db(hush[0]), level), "A10: %s and back again, the bus is at its own level" % label)
 	_check(s.has_method("_bus_audible") and not s.call("_bus_audible", "no_such_bus"), "A10: a bus that does not exist is not audible")
+
+	# a setting that goes to 0 and back opens only what it closed itself
+	for row in [["sfx", func(v: bool) -> void: s.set_on(v)], ["sfx", func(v: bool) -> void: s.set_volume(0.8 if v else 0.0)],
+			["ui", func(v: bool) -> void: s.set_tactical_volume(1.0 if v else 0.0)], ["death", func(v: bool) -> void: s.set_effects_volume(1.0 if v else 0.0)],
+			["battle_sfx", func(v: bool) -> void: s.set_effects_volume(1.0 if v else 0.0)]]:
+		_fresh()
+		row[1].call(false)
+		var closed := _hushed(row[0])
+		row[1].call(true)
+		_check(closed and not _hushed(row[0]), "A10: a setting at 0 mutes %s, and turning it up opens it" % row[0])
+		for how in ["mute", "zero"]:
+			var undo := _hush(row[0], how)
+			row[1].call(false)
+			row[1].call(true)
+			await process_frame
+			_check(_hushed(row[0]), "A10: a setting turned down and up does not open %s for somebody who silenced it (%s)" % [row[0], how])
+			undo.call()
+			await process_frame
+	# the ambient bus is written every frame as well, and a cue may duck it all the way
+	_fresh()
+	var ambient := _db("ambient")
+	var restore := _hush("ambient", "zero")
+	await _lowest()
+	s.stop_all()
+	_check(_hushed("ambient"), "A10: an ambient bus somebody turned to zero stays there")
+	restore.call()
+	s._ambient_duck = 1.0
+	s._ambient_duck_until = Sfx._now() + 0.1
+	await process_frame
+	await process_frame
+	var ducked := _db("ambient")
+	await _lowest(Sfx.MIX_RELEASE + 0.3)
+	_check(ducked < ambient - 6.0 and is_equal_approx(_db("ambient"), ambient), "A10: a full duck of the ambient bus is the mixer's own, and it comes back (%.1f, then %.1f dB)" % [ducked, _db("ambient")])
 
 	_check(not s.has_method("mix_level"), "A10: sfx.gd mix_level is gone")
 	var names: Array = (Music as Script).get_script_property_list().map(func(p: Dictionary) -> String: return p.name)
@@ -203,7 +252,8 @@ func _muted_cues() -> void:
 
 
 # A capital's whole death through the real observer: the slow beat, the core flash, then the near-silence. [beat, core, quiet]
-func _capital_death(reduce := false) -> Array:
+# With `hush` one bus is silenced right before the ship splits, the blast's own dip counts too, and each step is [score, guns].
+func _capital_death(reduce := false, hush := []) -> Array:
 	var fx := FakeFX.new()
 	fx.reduce_flashing = reduce
 	root.add_child(fx)
@@ -219,9 +269,18 @@ func _capital_death(reduce := false) -> Array:
 	d.watch(ship.id, Vector3.ZERO)
 	ship.set_meta("death_hidden", true)
 	var lows: Array = []
+	var guns := _db("battle_sfx")
+	var undo := Callable()
+	if not hush.is_empty():
+		undo = _hush(hush[0], hush[1])
 	for step in [[1.0, 0.4], [1.29, 0.0], [2.2, 0.0]]:
 		fx.now = step[0]
 		fx._death_slow_left = step[1]
+		if not hush.is_empty():
+			d._process(0.0)
+			var low: Dictionary = await _lowest()
+			lows.append_array([low.music, low.guns - guns])
+			continue
 		if step[1] > 0.0:
 			# the break's own blast dips the score deeper than the beat, so end that dip: the beat is measured alone
 			d._process(0.0)
@@ -231,6 +290,8 @@ func _capital_death(reduce := false) -> Array:
 		lows.append((await _lowest()).music)
 		if step[1] <= 0.0:
 			await _lowest(DeathAudio.CORE_DUCK_S + Sfx.MIX_RELEASE + 0.1)
+	if undo.is_valid():
+		undo.call()
 	d.free()
 	fx.free()
 	ship.root.free()
@@ -270,15 +331,18 @@ func _muted_deaths() -> void:
 	s.quiet(DeathAudio.QUIET_DB, 0.3)
 	_check(is_equal_approx((await _lowest()).music, DeathAudio.QUIET_DB), "B14A: Tactical cues at 0 leaves the capital's near-silence in place")
 
-	# Review of PR 4654: a Master or Sound effects bus silenced directly. Tactical cues is not on a death's way out.
-	for hush in _HUSHES:
-		var in_the_way: bool = hush[0] != "ui"
+	# Reviews of PR 4654: a bus silenced directly. Tactical cues is not on a death's way out.
+	for hush in HUSHES:
+		var cut: bool = hush[0] != "ui"
+		var want := 0.0 if cut else DeathAudio.QUIET_DB
+		var label := "%s at zero gain" % hush[0] if hush[1] == "zero" else "%s muted" % hush[0]
 		_fresh()
 		var undo := _hush(hush[0], hush[1])
+		await process_frame
 		s.quiet(DeathAudio.QUIET_DB, 2.5)
 		var low: Dictionary = await _lowest()
 		undo.call()
-		_check(is_equal_approx(low.music, 0.0 if in_the_way else DeathAudio.QUIET_DB), "B14A: with %s the near-silence %s (%.1f dB)" % [hush[2], "never starts" if in_the_way else "still comes", low.music])
+		_check(is_equal_approx(low.music, want), "B14A: with %s the near-silence %s (%.1f dB)" % [label, "never starts" if cut else "still comes", low.music])
 		_fresh()
 		s.quiet(DeathAudio.QUIET_DB, 2.5)
 		low = await _lowest()
@@ -287,9 +351,32 @@ func _muted_deaths() -> void:
 		var after := _db("music_duck")
 		undo.call()
 		var back: Dictionary = await _lowest()
-		var want := 0.0 if in_the_way else DeathAudio.QUIET_DB
 		_check(is_equal_approx(low.music, DeathAudio.QUIET_DB) and is_equal_approx(after, want) and is_equal_approx(back.music, want),
-			"B14A: %s %s a running near-silence, for good (%.1f, %.1f, then %.1f dB)" % [hush[2], "lets go of" if in_the_way else "leaves", low.music, after, back.music])
+			"B14A: %s %s a running near-silence, for good (%.1f, %.1f, then %.1f dB)" % [label, "lets go of" if cut else "leaves", low.music, after, back.music])
+		if cut:
+			_fresh()
+			lows = await _capital_death(false, hush)
+			_check(lows.size() == 6 and lows.all(is_zero_approx), "B14A: %s right before a capital splits, its death moves neither the score nor the guns (%s)" % [label, str(lows)])
+	# the same bus silenced while the observer is already holding the beat over the blast's dip, frame after frame
+	for hush in [["sfx", "mute"], ["sfx", "zero"], ["death", "mute"], ["death", "zero"]]:
+		_fresh()
+		var guns := _db("battle_sfx")
+		var fx := FakeFX.new()
+		fx._death_slow_left = 0.4
+		root.add_child(fx)
+		var d := DeathAudio.new()
+		d.sfx = s
+		d.fx = fx
+		root.add_child(d)
+		s.play("boom_l", {"death": true})
+		var low: Dictionary = await _lowest()
+		var undo := _hush(hush[0], hush[1])
+		await _lowest(Sfx.MIX_RELEASE + 0.1)
+		_check(is_equal_approx(low.music, -8.0) and is_equal_approx(low.guns - guns, -6.0) and is_zero_approx(_db("music_duck")) and is_equal_approx(_db("battle_sfx"), guns),
+			"B14A: %s (%s) in the middle of a death lets go of the blast and the beat (score %.1f, guns %.1f dB)" % [hush[0], hush[1], _db("music_duck"), _db("battle_sfx") - guns])
+		undo.call()
+		d.free()
+		fx.free()
 	# The death bus drops with its own near-silence. At a very low Effects setting that must not read as a muted bus.
 	_fresh()
 	s.set_effects_volume(0.01)
@@ -322,6 +409,12 @@ func _muted_deaths() -> void:
 	undo_zero.call()
 	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
 	_check(not AudioServer.is_bus_mute(0), "B14A: coming back opens Master again")
+	_fresh()
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	lows = await _capital_death()
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	_check(is_equal_approx(lows[0], -6.0) and is_equal_approx(lows[1], DeathAudio.CORE_DUCK_DB) and is_equal_approx(lows[2], DeathAudio.QUIET_DB),
+		"B14A: a whole death behind alt-tab dips as it always does (%s)" % str(lows))
 	# A Master the player muted before leaving is theirs: leaving does not turn it into alt-tab's mute.
 	_fresh()
 	unmute = _hush("Master", "mute")
@@ -330,7 +423,137 @@ func _muted_deaths() -> void:
 	_check(is_zero_approx((await _lowest()).music), "B14A: a Master muted before alt-tab still takes no dip")
 	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
 	unmute.call()
+	var walk: Variant = await _silence_walk()
+	_check(walk is String and walk == "", "B14A: in any order of settings, direct silences, alt-tab and dips the mix matches a plain model (%s)" % ("%d steps" % (WALKS.x * WALKS.y) if walk == "" else str(walk)))
 	finished.append("B14A")
+
+
+# Walks and steps in each.
+const WALKS := Vector2i(80, 40)
+
+
+# Every way to silence a bus and every way to ask for a dip, in random order, against a plain model of the rules:
+#   a bus is silent when its setting, or somebody else, silenced it, and only the one who did it opens it again;
+#   a dip is taken only while its way to the player is open, and it is gone for good once that way closes;
+#   alt-tab's mute on Master is not silence.
+# The clock is held, so no dip ends by itself, and the mixer is asked where it is heading, not where its slide has got to.
+# Returns "" or the first step that went wrong.
+func _silence_walk() -> String:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4641
+	var ways := {"ui": ["ui", "sfx", "Master"], "death": ["death", "sfx", "Master"]}
+	var buses := ["Master", "sfx", "ui", "death", "battle_sfx"]
+	var seen := {"dipping": 0, "let go": 0, "refused": 0, "held shut": 0, "away": 0}
+	var wrong := ""
+	for walk in WALKS.x:
+		_fresh()
+		await process_frame
+		Sfx._hold_clock(true)
+		var set_to := {"sound": true, "volume": 0.8, "effects": 1.0, "tactical": 1.0}
+		var muted := {}    # buses somebody else muted
+		var zeroed := {}   # and those they turned to zero gain
+		var away := false
+		var beat := false
+		var dips: Array = []   # [channel, dB, bus]
+		var said: Array = []
+		var shut := func(bus: String) -> bool:
+			var by_setting := {"sfx": not set_to.sound or set_to.volume == 0.0, "ui": set_to.tactical == 0.0, "death": set_to.effects == 0.0, "battle_sfx": set_to.effects == 0.0}
+			return by_setting.get(bus, false)
+		var open := func(from: String) -> bool:
+			return not ways[from].any(func(bus: String) -> bool: return shut.call(bus) or muted.has(bus) or zeroed.has(bus))
+		for step in WALKS.y:
+			var bus: String = buses[rng.randi() % buses.size()]
+			var i := AudioServer.get_bus_index(bus)
+			var asked: Array = []
+			var op := rng.randi() % 13
+			match op:
+				0:
+					set_to.sound = not set_to.sound
+					s.set_on(set_to.sound)
+				1:
+					set_to.volume = [0.0, 0.8, 0.8][rng.randi() % 3]
+					s.set_volume(set_to.volume)
+				2:
+					set_to.effects = [0.0, 0.01, 1.0][rng.randi() % 3]
+					s.set_effects_volume(set_to.effects)
+				3:
+					set_to.tactical = [0.0, 1.0][rng.randi() % 2]
+					s.set_tactical_volume(set_to.tactical)
+				4, 5:
+					if muted.erase(bus):
+						AudioServer.set_bus_mute(i, false)
+					elif not AudioServer.is_bus_mute(i):   # a mute on a bus that is muted already changes nothing
+						muted[bus] = true
+						AudioServer.set_bus_mute(i, true)
+				6:
+					if zeroed.erase(bus):
+						AudioServer.set_bus_volume_db(i, 0.0)
+					else:
+						zeroed[bus] = true
+						AudioServer.set_bus_volume_linear(i, 0.0)
+				7:
+					asked = [["quiet", DeathAudio.QUIET_DB, "death"]]
+				8:
+					asked = [["duck", DeathAudio.CORE_DUCK_DB, "death"]]
+				9:
+					asked = [["music", -5.0, "death"]]
+				10:
+					asked = [["music", -8.0, "ui"], ["duck", -4.0, "ui"]]
+				11:
+					beat = not beat
+					s.death_beat(beat)
+				12:
+					root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN if away else Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+					away = not away and not muted.has("Master")
+			said.append([op, bus])
+			if not asked.is_empty() and dips.size() < 12:
+				if op == 7:
+					s.quiet(asked[0][1], 9.0)
+				elif op == 8:
+					s.mix_duck(asked[0][1], 9.0)
+				elif op == 9:
+					s.music_duck(asked[0][1], 9.0)
+				else:
+					s._start("evt_hull_alarm", {}, [])
+				if open.call(asked[0][2]):
+					dips.append_array(asked)
+				else:
+					seen["refused"] += 1
+			s._apply_mix()
+			var had := dips.size()
+			dips = dips.filter(func(dip: Array) -> bool: return open.call(dip[2]))
+			var low := {"quiet": 0.0, "duck": -6.0 if beat and open.call("death") else 0.0, "music": 0.0}
+			for dip in dips:
+				low[dip[0]] = minf(low[dip[0]], dip[1])
+			var guns := minf(low.quiet, low.duck)
+			seen["dipping"] += int(guns < 0.0)
+			seen["let go"] += had - dips.size()
+			seen["held shut"] += int(not muted.is_empty() or not zeroed.is_empty())
+			seen["away"] += int(away and guns < 0.0)
+			var heading := [float(s._ramps.get("music", [0.0, 0.0])[1]), float(s._ramps.get("battle", [0.0, 0.0])[1])]
+			if not is_equal_approx(heading[0], minf(guns, low.music)) or not is_equal_approx(heading[1], guns):
+				wrong = "score and guns head for %s, not %s" % [heading, [minf(guns, low.music), guns]]
+			for b in buses:
+				var at := AudioServer.get_bus_index(b)
+				if AudioServer.is_bus_mute(at) != (muted.has(b) or shut.call(b) or (b == "Master" and away)):
+					wrong = "%s is %s" % [b, "muted" if AudioServer.is_bus_mute(at) else "open"]
+				if (AudioServer.get_bus_volume_linear(at) <= 0.0) != zeroed.has(b):
+					wrong = "%s is at %.1f dB" % [b, AudioServer.get_bus_volume_db(at)]
+			if wrong != "":
+				break
+		if away:
+			root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+		for b in muted:
+			AudioServer.set_bus_mute(AudioServer.get_bus_index(b), false)
+		for b in zeroed:
+			AudioServer.set_bus_volume_db(AudioServer.get_bus_index(b), 0.0)
+		Sfx._hold_clock(false)
+		if wrong != "":
+			return "walk %d: %s after %s" % [walk, wrong, str(said)]
+	for what in seen:
+		if seen[what] < 60:
+			return "only %d steps of '%s', too few to mean anything" % [seen[what], what]
+	return ""
 
 
 func _ask(cue: String, pos: Vector3, gain := 1.0, hull := "") -> void:
