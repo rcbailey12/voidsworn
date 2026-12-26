@@ -1807,8 +1807,8 @@ func _podium() -> Control:
 	podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	podium.offset_bottom = -px(120)
 	# Issue 4597 (P1-6): the picture bleeds to the window's left edge, so on a wide screen the hull stood left of its own
-	# name plate. Aim it over the plate's column. At 16:9 and narrower this is the middle of the stage, as before.
-	podium.aim_over(left + stage_w * 0.5 - minf(left, float(px(140))) * 0.5)
+	# name plate. Aim it over the plate's column there. Every other window keeps the middle of the stage, at any UI scale.
+	podium.aim_over(left + stage_w * 0.5 - minf(left, float(px(140))) * 0.5 if Shipyard.is_ultrawide(vs) else -1.0)
 	var plate = VBoxContainer.new(); plate.add_theme_constant_override("separation", px(4)); plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	plate.anchor_top = 1.0; plate.anchor_bottom = 1.0; plate.anchor_right = 1.0; plate.offset_left = left; plate.offset_top = -px(112); stage.add_child(plate)
 	plate.add_child(Kit.section("Your flagship", k))
@@ -3633,12 +3633,13 @@ func _end_hunter(v: VBoxContainer, R: Dictionary) -> void:
 	for N in R.get("hunters", {}).values():
 		if not N is Dictionary: continue
 		var met = float(N.get("met", 0)) > 0 or float(N.get("beaten", 0)) > 0 or float(N.get("scars", 0)) > 0
-		if not met: continue
 		var who = c(esc(_end_hunter_name(N)), GS.HUNTER)
+		var found = "Hunter lesson: you broke " if met else "Hunter intel: you never met "   # issue 4597: event intel, such as the Data broker's dossier
 		for w in N.get("revealed", []):
 			if lessons.any(func(l): return l.get("fac") == N.get("fac") and l.get("w") == w): continue
 			var entry = C.BattleAPI.hunter_entry(C.HUNTER_WEAK, w, N.get("fac"))
-			if entry != null: v.add_child(rich("Hunter lesson: you broke " + who + ". Weakness found: " + esc(entry["n"]) + ".", 18)); shown = true
+			if entry != null: v.add_child(rich(found + who + ". Weakness found: " + esc(entry["n"]) + ".", 18)); shown = true
+		if not met: continue
 		for ad in N.get("adapt", []):
 			v.add_child(rich("Hunter lesson: " + who + " adapted. " + esc(C.hunterAdaptName(ad, N["fac"])) + ": " + esc(C.hunterAdaptWhyLine(ad, N)) + ".", 18)); shown = true
 		if float(N.get("loot", 0)) > 0:
@@ -3805,8 +3806,8 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		var payoff: String = C.beat3Payoff(R)
 		if payoff != "": v.add_child(lbl(payoff, 18, GS.TEXT))
 		if C.jt(R.get("eatenCore")) and C.PATRONS.has(R["eatenCore"]): v.add_child(lbl("Our bio-fleet ate " + str(C.PATRONS[R["eatenCore"]]["n"]) + ". Its heat stays with us.", 18, GS.TEXT2))
-		if first:   # issue 4597: what the first lost run leaves you, in figures
-			v.add_child(lbl("Your next fleet keeps", 18, GS.TEXT)); v.add_child(Debrief.keeps(C, R, k))
+		if first:   # issue 4597: what the first lost run earned and found, in figures. Hunter weaknesses end with the run.
+			v.add_child(lbl("This fleet's run", 18, GS.TEXT)); v.add_child(Debrief.keeps(C, R, k))
 		if victory:
 			var wf = []
 			for f in C.or_(C.META["stats"].get("wonFacs"), []): wf.append(C.FACTIONS[f]["n"])

@@ -171,7 +171,8 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	set_process(installed and spin)
 
 
-# Stands the hull over `x` (px across the stage) instead of the stage's middle (issue 4597: ultrawide windows).
+# Stands the hull over `x` (px across the stage) instead of the stage's middle (issue 4597: ultrawide windows). Below 0 puts it
+# back in the middle, which a kept podium needs when its window stops being ultrawide.
 func aim_over(x: float) -> void:
 	_focus_x = x
 	if _camera != null:   # not built yet: the build fits the camera itself

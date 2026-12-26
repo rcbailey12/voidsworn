@@ -34,7 +34,11 @@ const RewardCard := preload("res://ui/campaign/reward_card.gd")
 
 const TRACK_W := 176.0           # design px: the compare tracks' column beside the 280 px arc diagram on the bench
 const TRACKS := ["hull", "shield", "volley", "speed"]
-const YARD_W := 2240.0        # design px: the widest page (issue 4597). A 16:9 window is 1920 at most, so only ultrawide meets it.
+# Issue 4597: the caps below are for ultrawide windows only, and the window's shape decides that. Design px cannot: at the
+# Small UI scale a 16:9 window already holds 2133 of them. 21:9 starts at 2.33, and a maximized window on a 16:9 screen
+# reaches about 1.92 once its title bar and the taskbar take their height.
+const ULTRAWIDE := 2.0        # window width over height
+const YARD_W := 2240.0        # design px: the widest page
 const INSPECTOR_MAX := {"drydock": 760.0, "offers": 860.0}   # design px: past this, gun names and their figures drift apart
 const HULL_OFFERS := ["buyHull", "restoreCore"]   # the orders that bring in a hull: each reads as a whole ship on the bench
 const LEAD_ORDERS := ["buyHull", "restoreCore", "buyFitMod"]   # the offer on the bench lights its order: the yard's one ember
@@ -148,6 +152,7 @@ var _narrow_specs := false
 var _available := 1888.0
 var _insp_w := 648.0
 var _pad := 16
+var _ultrawide := false
 var _side_pad := 16           # window px left and right of the page: _pad, plus the centring margin on an ultrawide window
 var _active_tab := "drydock"
 var _hover_card: PanelContainer = null
@@ -187,6 +192,10 @@ var _arm_auto_scrolled := false
 var _arm_scroll_before := 0
 
 
+static func is_ultrawide(view: Vector2) -> bool:
+	return view.x > view.y * ULTRAWIDE
+
+
 func setup(owner_ui, shared_state: Dictionary) -> void:
 	ui = owner_ui
 	C = ui.C
@@ -210,8 +219,10 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		_active_tab = "drydock"
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
-	var view_w: float = ui.get_viewport().get_visible_rect().size.x
-	var page_w := minf(view_w, float(px(YARD_W)))
+	var view: Vector2 = ui.get_viewport().get_visible_rect().size
+	var view_w := view.x
+	_ultrawide = is_ultrawide(view)
+	var page_w := minf(view_w, float(px(YARD_W))) if _ultrawide else view_w
 	var available: float = page_w / k - 32.0
 	_available = available
 	_compact = available < 1180.0
@@ -761,8 +772,9 @@ func _apply_tab(tab_id: String) -> void:
 		if is_instance_valid(_bottom_dock_host):
 			_bottom_dock_host.visible = not is_drydock
 		if is_instance_valid(_mid_area) and is_instance_valid(_inspector_panel):
-			# Issue 4597 (P1-10): the console keeps its share of a 16:9 page and stops growing on a wider one.
-			var share := minf(0.39 if is_drydock else 0.45, float(INSPECTOR_MAX["drydock" if is_drydock else "offers"]) / _available)
+			var share := 0.39 if is_drydock else 0.45
+			if _ultrawide:   # issue 4597 (P1-10): the console stops growing there
+				share = minf(share, float(INSPECTOR_MAX["drydock" if is_drydock else "offers"]) / _available)
 			_mid_area.size_flags_stretch_ratio = (1.0 - share) * 100.0
 			_inspector_panel.size_flags_horizontal = SIZE_EXPAND_FILL
 			_inspector_panel.size_flags_stretch_ratio = share * 100.0

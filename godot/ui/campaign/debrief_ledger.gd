@@ -296,8 +296,9 @@ func _first_loss() -> String:
 	if d["victory"] or d["abandoned"] or int(C.META["stats"].get("losses", 0)) != 1: return ""
 	return "FIRST %s LOST. YOU KEEP ITS RENOWN." % ("EXPEDITION" if R["fac"] == "sunward" else "RUN")
 
-# Issue 4597 (bible 4.4): what a lost run leaves you, as framed figures with the run's own numbers. The Defeat screen shows
-# them under its one lead line, and The record repeats them. A figure of 0 has no pill, except the Renown.
+# Issue 4597 (bible 4.4): what a lost run earned and found, as framed figures with its own numbers. The Defeat screen shows
+# them under its one lead line, and The record repeats them. A figure of 0 has no pill, except the Renown. Only the Renown and
+# the admiral XP outlast the run: the next one starts with no Hunter known, so no words here may promise otherwise.
 static func keeps(C, R: Dictionary, k: float) -> HFlowContainer:
 	var row := HFlowContainer.new()
 	row.name = "RunKeeps"
@@ -324,14 +325,14 @@ static func keeps(C, R: Dictionary, k: float) -> HFlowContainer:
 		row.add_child(found)
 	return row
 
-# The names of the Hunter weaknesses this run found, each once: the lessons they taught and the ones a fight revealed.
+# The names of the Hunter weaknesses this run found, each once: the lessons they taught and every one revealed. The
+# Data broker's dossier names the weakness of a Hunter this run may never meet, so a meeting is not asked for.
 static func weaknesses(C, R: Dictionary) -> Array:
 	var seen := {}
 	for l in C.or_(R["carry"]["inheritance"].get("hunter", {}).get("lessons"), []):
 		seen["%s|%s" % [l.get("fac"), l.get("w")]] = [l.get("w"), l.get("fac")]
 	for N in C.or_(R.get("hunters"), {}).values():
 		if not N is Dictionary: continue
-		if float(C.z0(N.get("met"))) <= 0.0 and float(C.z0(N.get("beaten"))) <= 0.0 and float(C.z0(N.get("scars"))) <= 0.0: continue
 		for w in C.or_(N.get("revealed"), []): seen["%s|%s" % [N.get("fac"), w]] = [w, N.get("fac")]
 	var names := []
 	for pair: Array in seen.values():

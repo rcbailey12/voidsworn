@@ -20,9 +20,14 @@ const StoryScript := preload("res://story/story.gd")
 const Career := preload("res://story/career.gd")
 
 const FULL_HD := Vector2i(1920, 1080)
-const SIZES := [Vector2i(1024, 768), Vector2i(1280, 1024), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3440, 1440), Vector2i(5120, 1440)]
-const SCALES := [1.0, 1.15, 1.3]
+# 1920x1017 is a maximized window on a 1080p screen: wider than 16:9, and still not an ultrawide.
+const SIZES := [Vector2i(1024, 768), Vector2i(1280, 1024), Vector2i(1920, 1080), Vector2i(1920, 1017), Vector2i(2560, 1440), Vector2i(3840, 2160),
+	Vector2i(3440, 1440), Vector2i(5120, 1440)]
+const SCALES := [0.9, 1.0, 1.15, 1.3]   # Small, Normal, Large and Larger, as Settings offers them
+# The inspector's width in window px before issue 4597, at 1080p and the Small scale.
+const SMALL_1080 := {"drydock": 733.0, "broker": 846.0}
 const COMFORT := ["lessons stay", "carries forward", "carries straight", "effort stays", "goes dark", "bio-ship falls silent", "run complete"]
+const CARRIED := ["next fleet", "you keep", "keeps"]
 
 var C := Campaign.new()
 var ui: CampaignUI
@@ -59,6 +64,7 @@ func _run() -> void:
 	await _vault_title()
 	await _debrief_copy()
 	await _debrief_pills()
+	await _bought_intel()
 	await _yard_pills()
 	for size: Vector2i in SIZES:
 		for scale: float in SCALES:
@@ -78,7 +84,7 @@ func _run() -> void:
 	if _orphans() > orphans: Node.print_orphan_nodes()
 	check(_orphans() <= orphans, "no orphan nodes are left behind (%d, was %d)" % [_orphans(), orphans])
 	# A script error ends its section early without failing the run, so every section counts itself once it reaches its end.
-	var due := 5 + SIZES.size() * SCALES.size() * 6
+	var due := 6 + SIZES.size() * SCALES.size() * 6
 	check(sections == due, "every section ran to its end (%d of %d)" % [sections, due])
 	print("ui_wave2b_bible_check: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)
@@ -99,7 +105,7 @@ func _window(size: Vector2i, scale: float) -> void:
 # ---------------------------------------------------------------- reading a page
 
 func _design() -> Vector2: return Vector2(root.size) / ui.k
-func _wide() -> bool: return float(root.size.x) / root.size.y > 1.8   # wider than 16:9
+func _wide() -> bool: return float(root.size.x) / root.size.y > 2.0   # 21:9 and up
 
 
 func _labels(n: Node) -> Array:
@@ -206,7 +212,12 @@ func _debrief_copy() -> void:
 		var all := _words(L).to_lower()
 		check(COMFORT.all(func(w): return not all.contains(w)), fac + ": no comfort line on the page or in The record")
 		var kept: Node = L.overlay.find_child("RunKeeps", true, false)
-		check(kept != null, fac + ": The record shows what the first loss leaves you as pills")
+		check(kept != null, fac + ": The record shows the first loss in pills")
+		var over: Label = kept.get_parent().get_child(kept.get_index() - 1) if kept != null else null
+		check(over != null and over.text == "This fleet's run", fac + ": the pills are headed as this run's own (%s)" % (over.text if over != null else "none"))
+		# The record's own carry-over line (Renown, core progress and the admiral's lessons) is true, so it stays. No Hunter in it.
+		var told := _words(L.overlay).to_lower()
+		check(CARRIED.all(func(w): return not told.contains(w)) and Array(told.split("\n")).all(func(line): return not line.contains("carry") or not (line.contains("hunter") or line.contains("weakness"))), fac + ": The record never says a Hunter weakness outlasts the run")
 		var story := str(C.runEnding(L.R, false))
 		check(not story.is_empty() and _words(L.overlay).contains(story), fac + ": The record tells the whole story ending")
 		if kept != null: _is_pill(kept.get_child(0), "money", fac + ": The record's Renown figure")
@@ -239,6 +250,9 @@ func _debrief_pills() -> void:
 	var bare: Control = none.find_child("KeepRenown", false, false)
 	check(_figure(bare) == "+0" and not bare.tooltip_text.contains("spend"), "no Renown reads +0 and offers nothing to spend (%s)" % bare.tooltip_text)
 	none.free()
+	# A replay starts with no Hunter known, so nothing on the page may say a weakness outlasts the run.
+	C.newRun(str(L.R["admiral"]), "meridian")
+	check(C.RUN["hunters"].values().all(func(n): return n["revealed"].is_empty()), "the next run starts with no Hunter weakness known")
 	L = await _lose("meridian", 3, false)
 	check(L.find_child("KeepWeakness", true, false) == null, "no weakness found shows no pill")
 	_new_run("sunward")
@@ -247,6 +261,36 @@ func _debrief_pills() -> void:
 	ui._dirty = true
 	await frames(3)
 	check(ui.debrief.find_child("RunKeeps", true, false) == null, "a victory keeps its own page")
+	sections += 1
+
+
+# The Data broker sells a weakness of a Hunter the run has not met. Bought through the event itself, then lost before the meeting.
+func _bought_intel() -> void:
+	_new_run("sunward")
+	C.RUN["credits"] = 100
+	C.show_event(C.EVENTS.filter(func(e): return e.get("id") == "broker")[0])
+	C.act("eventChoice", "0")
+	C.modal_d = null
+	var hunter: Dictionary = C.hunterRead()
+	check(int(C.RUN["credits"]) == 40 and hunter["revealed"].size() == 1 and float(C.z0(hunter["met"])) == 0.0, "the dossier costs 60 credits and names 1 weakness before any meeting")
+	var named := str(C.BattleAPI.hunter_entry(C.HUNTER_WEAK, hunter["revealed"][0], hunter["fac"])["n"])
+	C.RUN["fleet"] = []
+	C.endRun(false)
+	ui._dirty = true
+	await frames(3)
+	var pill: Control = ui.debrief.find_child("KeepWeakness", true, false)
+	_is_pill(pill, "neutral", "bought Hunter intel")
+	check(_figure(pill) == "1" and _caption(pill) == "Hunter weakness" and pill.tooltip_text.contains(named), "bought intel counts on the Defeat screen and its hover names it (%s)" % named)
+	ui.debrief.open_detail("hunter")
+	await frames(2)
+	var lesson := _words(ui.debrief.overlay)
+	check(lesson.contains(named) and lesson.contains("you never met") and not lesson.contains("No Hunter meeting"), "the Hunter lesson names the bought weakness too")
+	# A lesson and a reveal of one weakness are one entry. The same weakness of a second Hunter is its own.
+	var run: Dictionary = ui.debrief.R.duplicate(true)
+	run["carry"]["inheritance"]["hunter"]["lessons"] = [{"fac": hunter["fac"], "w": hunter["revealed"][0]}]
+	check(Debrief.weaknesses(C, run).size() == 1, "a weakness taught and bought counts once")
+	run["hunters"]["other"] = {"fac": "eclipse" if hunter["fac"] != "eclipse" else "chorus", "met": 0.0, "revealed": hunter["revealed"].duplicate()}
+	check(Debrief.weaknesses(C, run).size() == 2, "each Hunter's weakness counts on its own")
 	sections += 1
 
 
@@ -319,12 +363,15 @@ func _yard_layout(at: String) -> void:
 		var page: Control = yard.find_child("YardContentMargin", true, false).get_child(0)
 		var r := page.get_global_rect()
 		var said := "%s, %s" % [at, tab]
-		check(r.size.x <= ui.px(2240) + 1.0 and absf(r.get_center().x - root.size.x * 0.5) <= 1.5, "%s: the yard is centred and no wider than 2240 (%.0f)" % [said, r.size.x / ui.k])
+		check(absf(r.get_center().x - root.size.x * 0.5) <= 1.5 and (not _wide() or r.size.x <= ui.px(2240) + 1.0), "%s: the yard is centred, and no wider than 2240 on ultrawide (%.0f)" % [said, r.size.x / ui.k])
 		if yard._compact: continue
 		var panel: Control = yard._inspector_panel
 		var most := 760.0 if tab == "drydock" else 860.0
-		check(panel.size.x <= most * ui.k + 2.0, "%s: the inspector is no wider than %d (%.0f)" % [said, most, panel.size.x / ui.k])
-		if not _wide():
+		if _wide():
+			check(panel.size.x <= most * ui.k + 2.0, "%s: the inspector is no wider than %d (%.0f)" % [said, most, panel.size.x / ui.k])
+		else:
+			if root.size == FULL_HD and is_equal_approx(UiScale.player, 0.9):
+				check(absf(panel.size.x - SMALL_1080[tab]) <= 1.5, "%s: the inspector keeps its old width (%.0f, was %.0f)" % [said, panel.size.x, SMALL_1080[tab]])
 			check(is_equal_approx(r.position.x, float(yard._pad)), said + ": the page keeps its old edges")
 			check(is_equal_approx(panel.size_flags_stretch_ratio / yard._mid_area.size_flags_stretch_ratio, 39.0 / 61.0 if tab == "drydock" else 45.0 / 55.0), said + ": the inspector keeps its old share")
 		var broken := []
@@ -345,7 +392,7 @@ func _fleet_layout(at: String) -> void:
 	var page: Control = ui.fleet_manifest
 	var art: Control = page.workspace.find_child("ShipArt", true, false)
 	check(art.size.y <= (page.height - 330.0) * 0.58 * ui.k + 1.5, "%s: the ship art leaves the refits their room (%.0f)" % [at, art.size.y / ui.k])
-	if not _wide(): check(absf(art.size.y - page.middle_w * 0.54 * ui.k) <= 1.5, at + ": the art keeps its old height")
+	if root.size.x * 9 <= root.size.y * 16: check(absf(art.size.y - page.middle_w * 0.54 * ui.k) <= 1.5, at + ": the art keeps its old height")
 	var slots: Array = page.workspace.find_children("*", "Button", true, false).filter(func(b): return b.has_meta("slot"))
 	check(not slots.is_empty() and slots[0].get_global_rect().end.y <= page.workspace.get_global_rect().end.y + 1.0, at + ": the first refit slot shows without scrolling")
 	for l: Label in _labels(page.manifest_scroll).filter(func(l): return l.text == "Command points"):
