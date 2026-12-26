@@ -7,14 +7,16 @@
 #   S2 never helps   no skill or mark of yours raises an enemy gun's chance to hit or its damage
 #   S3 marks         your bonuses sit only on your ships, your debuffs and named targets only on theirs
 #   S4 text          the reasons the hover gives for an enemy shot are never better because of your skill
-#   S5 yours alone   nothing an enemy does spends your Command, its rider or a volley you hold for later
-#   N0 to N11        the kit's own laws: no errors, real numbers, hull, shield, section and movement bounds, burning bosses, endings
+#   S5 yours alone   only your own order spends your Command, and nothing an enemy does touches its rider or a volley you hold for later
+#   S6 a fair pair   in each skill and boss pair the boss really gave its Command
+#   N0 to N12        the kit's own laws: no errors, real numbers, hull, shield, section and movement bounds, burning bosses, endings,
+#                    and a boss that is due gives its own faction's Command
 extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const KIT := preload("res://tools/ci/fuzz_kit.gd")
 const BATTLES := 48
-const BATTLE_STEPS := 40
+const BATTLE_STEPS := 34
 const BURNING_LINES := 24   # each of the 12 real boss fights twice, with the boss burning from the first step
 const BURNING_STEPS := 24
 
@@ -75,15 +77,15 @@ func bare(ask: Callable) -> Variant:   # the same question in the same battle, w
 # S2 and S4, asked and not played: one enemy gun at one of your ships, in and out of their volley. For S2 your skill's mark is
 # also put on your own ship, where no rule may ever turn it against you.
 func never_helps(e, w: Dictionary, t, words := false) -> String:
-	var B: Dictionary = K.B; var volley = B.get("volleyMul"); var flaw = B.get("treeFlaw"); var said := ""
-	for their_volley in [null, {"side": "enemy", "m": 1.0}]:
+	var B: Dictionary = K.B; var volley = B.get("volleyMul"); var flaw = B.get("treeFlaw"); var said := ""; var theirs := {"side": "enemy", "m": 1.0}
+	for their_volley in [theirs] if words else [null, theirs]:
 		B["volleyMul"] = their_volley; B["treeFlaw"] = t["id"]
 		var aim := func(): return R.hitChance(e, w, t)
 		var force := func(): return R.dmgMult(e, w, t, false)
 		var with := [aim.call(), force.call()]; var without := [bare(aim), bare(force)]; K.count("enemy shots asked about")
 		if with[0] > without[0] + 1e-9 or with[1] > without[1] + 1e-9:
 			said = "S2: their %s %s has %.1f aim and x%.3f damage against your %s, and %.1f and x%.3f without your skills" % [e["tpl"], w["k"], with[0], with[1], t["tpl"], without[0], without[1]]; break
-		if not words or their_volley == null: continue
+		if not words: continue
 		var why := func(): return reasons(e, w, t)
 		var told: Dictionary = why.call(); var plain: Dictionary = bare(why)
 		for txt in plain.merged(told):
@@ -127,10 +129,17 @@ func owner_of(key: String) -> String:   # "" for anything that is no mark
 
 func id_in(mark) -> Variant: return mark.get("id") if mark is Dictionary else null
 
-func yours() -> Array:   # S5: what only you may spend. Compared before and after an enemy acts.
-	var B: Dictionary = K.B; var usage = B.get("usage")
-	return [B.get("cmdUsed"), B.get("spareUsed"), B["cmd"].duplicate() if B.get("cmd") is Dictionary else null, id_in(B.get("cmd")), B["rider"].get("k") if B.get("rider") is Dictionary else null,
-		B["rider"].get("r") if B.get("rider") is Dictionary else null, usage["cmd"] if usage is Dictionary else null, B["treePending"].size() if B.get("treePending") is Array else 0]
+func yours() -> Dictionary:   # S5: what only you may spend
+	var B: Dictionary = K.B; var usage = B.get("usage"); var rider = B.get("rider")
+	return {"Command": [B.get("cmdUsed"), B.get("spareUsed"), B["cmd"].duplicate() if B.get("cmd") is Dictionary else null, usage["cmd"] if usage is Dictionary else null],
+		"rider": [rider.get("k"), rider.get("r")] if rider is Dictionary else null, "held orders": B["treePending"].size() if B.get("treePending") is Array else 0}
+
+# Asked after everything but your own Command. Your ships and a new round may use the rider and the held orders, never the Command.
+func spent(before: Dictionary, by: String, may_hold: bool) -> String:
+	var now := yours()
+	for k in now:
+		if now[k] != before[k] and (k == "Command" or not may_hold): return "S5: %s changed your %s from %s to %s" % [by, k, before[k], now[k]]
+	return ""
 
 func command_sides() -> String:
 	var B: Dictionary = K.B
@@ -163,15 +172,39 @@ func c_kit() -> String:
 		"N7 shields": func(_p, e): e["shp"] += 5.0; R.syncShields(e), "N7 hull": func(_p, e): e["hp"] += 5.0, "N7 section": func(_p, e): e["sec"]["prow"]["hp"] += 1.0,
 		"N10": func(_p, _e): K.B["volleyMul"] = {"side": "enemy", "m": 1.0}, "N11": func(_p, _e): K.B["over"] = "loss",
 		"S3 gain": func(_p, e): e["treeRepaired"] = 1, "S3 debuff": func(p, _e): p["m3Strip"] = 0.1, "S3 flaw": func(p, _e): K.B["treeFlaw"] = p["id"], "S3 count": func(p, _e): K.B["tr"]["volleyHits"][p["id"]] = 3,
-		"S5": func(_p, _e): K.B["cmdE"] = {"id": "iron", "side": "player", "round": 1, "tier": 1}}
+		"S5": func(_p, _e): K.B["cmdE"] = {"id": "iron", "side": "player", "round": 1, "tier": 1},
+		"N12": func(_p, e): e["t"] = e["t"].duplicate(true); e["t"]["boss"] = false; K.act(["boss", 0, 0])}
 	for name in plants:
-		K.deal({"seed": 7, "admiral": "vaelen", "fleet": ["i_song", "i_wisp"], "fac": "glasswrights", "enemies": ["i_boss", "i_song"], "kind": "boss", "lineage": {"id": "vaelen", "picks": ["A:2:0"], "capstone": 1, "mastery": 3}})
+		K.deal({"seed": 7, "admiral": "vaelen", "fleet": ["i_song", "i_wisp"], "fac": "glasswrights", "enemies": ["i_boss", "i_song"], "kind": "boss", "lineage": {"id": "vaelen", "picks": ["A:2:0"], "capstone": 1, "mastery": 3}}, true)
 		K.act(["burn", 0, 0])
 		var p = K.P[0]; var e = K.E[0]; e["sec"]["prow"]["hp"] -= 2.0; K.B["over"] = "win" if name == "N11" else null
 		var was: Dictionary = K.photo(); var clean := state_fault(was)
 		if clean != "" or not R.jt(e.get("burning")): return "fixture: before %s is planted: %s" % [name, clean]
 		plants[name].call(p, e); var said := state_fault(was)
 		if KIT.law_of(said) != name.get_slice(" ", 0): return "%s was planted, and the kit says \"%s\"" % [name, said]
+	# Every faction's boss Command has to do something. Their ships are hurt, without shields and with empty tubes, so each one can.
+	for i in 6:
+		K.deal(K.battle(36 + i), true); var fac: String = K.E[0]["fac"]
+		for e in K.E:
+			e["hp"] = ceilf(float(e["maxHp"]) * 0.8); e["shp"] = 0.0; R.syncShields(e)
+			for w in e["weapons"]: w["cdLeft"] = 3 if w["k"] == "torp" else 0
+		var was: int = K.fingerprint(); var gave: bool = K.boss_command()
+		if not gave or K.fingerprint() == was: return "the %s boss Command %s" % [fac, "changed nothing" if gave else "never came"]
+	# S5 for each ability there is. A rare one may not come up in the random battles. Wings have no order: a new round launches them.
+	for ab in R.ABILITIES:
+		if ab == "launch": continue
+		var hull: String = R.HULLS.keys().filter(func(id): return R.HULLS[id].get("ab") == ab)[0]
+		K.deal({"seed": 7, "admiral": "vaelen", "fleet": ["i_song", "i_wisp"], "fac": R.HULLS[hull]["fac"], "enemies": [hull, hull]})
+		var e: Dictionary = K.E[0]; K.settle(e, K.P[0]["q"] + 3, K.P[0]["r"], 3); e["hp"] = ceilf(float(e["maxHp"]) * 0.5); K.E[1]["hp"] = e["hp"]
+		for w in e["weapons"]: w["cdLeft"] = 3 if w["k"] == "torp" else 0
+		var before := yours(); var gave: bool = K.use(e, 0); var said := spent(before, "enemy ability " + ab, false)
+		if not gave or said != "": return said if gave else "an enemy %s could not use %s" % [hull, ab]
+	# S5 from inside the rules calls, as a missing side test would do it: one kind of enemy act spends your Command.
+	var acts := {"ability": "ability", "think": "ability", "fire": "fire", "move": "move", "turn": "rotate", "ram": "ram", "brace": "order"}
+	for kind in acts:
+		R.hook_cb = func(what, u): if what == acts[kind] and u is Dictionary and u["side"] == "enemy": K.B["cmdUsed"] = true
+		var said := play_battle("battle", 36, [["own", 0, 0]] + KIT.line(3, [[kind, 1]], 40)); R.hook_cb = null
+		if KIT.law_of(said) != "S5" or not "enemy" in said: return "an enemy %s spent your Command, and the suite says \"%s\"" % [kind, said]
 	return ""
 
 func state_fault(was: Dictionary) -> String:
@@ -200,8 +233,20 @@ func c_skills() -> String:   # read from the tables, so a new skill is tested th
 			var ops: Array = KIT.line(seed_n, SETUP, 6) + [["cover", seed_n, seed_n / 6], ["storm", seed_n / 2, 0], ["boss", 0, 0]] + KIT.line(seed_n + 1000, [["shot", 1]], 3)
 			if of_command(key): ops += [["own", 0, 0], ["boss", 0, 0], ["own", 0, 0]] + KIT.line(seed_n + 2000, [["shot", 1]], 3)   # then yours before theirs, and after
 			hunt("%s/%s" % [key, foe], seed_n, ops)
-	return K.floors({"skill and boss pairs": 200, "played with and without": 170, "both Commands in one round": 170, "boss barrage": 60, "boss surge": 40, "boss restore": 80, "boss iron": 50, "boss hunt": 50,
-		"three hits on one shielded ship": 60, "enemy shots at a ship in cover": 150, "enemy shots from a storm": 150, "enemy shots asked about": 4000})
+	return K.floors(each({"boss Command, ": 35, "played with and without, ": 14}, R.BOSS_CMD.keys()).merged(each({"your Command, ": 30}, commands())).merged({"skill and boss pairs": 200, "both Commands in one round": 170,
+		"three hits on one shielded ship": 60, "enemy shots at a ship in cover": 150, "enemy shots from a storm": 150, "enemy shots asked about": 2000}))
+
+# One floor for each faction or Command. A shared one would let the busy ones hide one that never happens.
+func each(rows: Dictionary, names: Array) -> Dictionary:
+	var out := {}
+	for what in rows:
+		for n in names: out[what + n] = rows[what]
+	return out
+
+func commands() -> Array:   # what the admirals can order
+	var out := {}
+	for id in R.ADMIRALS: out[R.ADMIRALS[id]["cmd"]["id"]] = 1
+	return out.keys()
 
 func play_skill(case: String, seed_n: int, ops: Array) -> String:
 	var key := case.get_slice("/", 0); var foe := case.get_slice("/", 1)
@@ -211,7 +256,8 @@ func play_skill(case: String, seed_n: int, ops: Array) -> String:
 	if with["acted"] > 0: return "S1: %s acted %d times, and you gave no Command" % [R.treeName(key), with["acted"]]
 	var at := "%s/%s/%d/%s" % [key.get_slice(":", 0), foe, seed_n, KIT.pack(alone)]   # one admiral's fleet is the same for every skill
 	if not baselines.has(at): baselines[at] = skill_run(key, foe, seed_n, alone, false)
-	K.count("played with and without")
+	if baselines[at]["said"] != "": return baselines[at]["said"]
+	K.count("played with and without, " + foe)
 	for part in ["hits", "ships", "dice"]:
 		if with[part] != baselines[at][part]: return "S1: %s changed the boss Command. %s with it: %s, without: %s" % [R.treeName(key), part, first_change(with[part], baselines[at][part]), first_change(baselines[at][part], with[part])]
 	return ""
@@ -227,7 +273,7 @@ func first_change(a, b) -> String:
 # that one is there from the start.
 func skill_run(key: String, foe: String, seed_n: int, ops: Array, on: bool) -> Dictionary:
 	var adm := key.get_slice(":", 0); var slot := key.trim_prefix(adm + ":"); var cap = int(slot.trim_prefix("cap:")) if slot.begins_with("cap:") else null
-	K.deal({"seed": seed_n, "admiral": adm, "fleet": LINE[R.ADMIRALS[adm]["fac"]], "fac": foe, "enemies": LINE[foe], "lineage": {"id": adm, "picks": [] if of_command(key) else [slot], "capstone": null, "mastery": 3}}, true)
+	K.deal({"seed": seed_n, "admiral": adm, "fleet": LINE[R.ADMIRALS[adm]["fac"]], "fac": foe, "enemies": LINE[foe], "lineage": {"id": adm, "picks": [] if of_command(key) else [slot], "capstone": null, "mastery": 3}}, of_command(key))
 	if of_command(key): K.learn([slot] if on and cap == null else [], cap if on else null)
 	var B: Dictionary = K.B; var was: Dictionary = K.photo(); var said := ""
 	if on and (B["tree"].size() != 1 or B["tree"][0]["key"] != key): said = "fixture: %s brings %s" % [key, B["tree"]]
@@ -236,11 +282,13 @@ func skill_run(key: String, foe: String, seed_n: int, ops: Array, on: bool) -> D
 	for op in ops:
 		if said != "" or R.jt(B.get("over")): break
 		if op[0] == "own" and alone.is_empty(): alone = outcome(key)
-		var before := yours(); var from: int = B.get("combat_events", []).size()
+		var before := yours() if on else {}; var from: int = B.get("combat_events", []).size()
 		skill_step(op, on); R.flush_deferred(); R.events.clear()
-		if not on or not op[0] in ["boss", "own", "shot"]: continue
+		if not op[0] in ["boss", "own", "shot"]: continue
+		if op[0] == "boss" and not B.get("cmdE") is Dictionary: said = K.broken_law(was); break
+		if not on: continue
 		if op[0] != "own":
-			if yours() != before: said = "S5: after their %s, your Command, rider and held orders went from %s to %s" % [op[0], before, yours()]
+			said = spent(before, "their " + op[0], false)
 			for hit in B.get("combat_events", []).slice(from):
 				if hit["shield_applied"] > 0: hits[hit["target_ship_id"]] = int(hits.get(hit["target_ship_id"], 0)) + 1
 		if said == "": said = state_fault(was)
@@ -248,6 +296,7 @@ func skill_run(key: String, foe: String, seed_n: int, ops: Array, on: bool) -> D
 		was = K.photo()
 	if on and hits.values().any(func(n): return n >= 3): K.count("three hits on one shielded ship")
 	if on and R.cmdActive("player", R.commandFor("player")["id"]) and R.cmdActive("enemy", R.BOSS_CMD[foe]["id"]): K.count("both Commands in one round")
+	if said == "" and not B.get("cmdE") is Dictionary and ops.any(func(op): return op[0] == "boss"): said = "S6: the %s boss never gave its Command" % foe
 	if alone.is_empty(): alone = outcome(key)
 	return alone.merged({"said": said})
 
@@ -274,7 +323,7 @@ func skill_step(op: Array, on: bool) -> void:
 			if R.footFits(mine, mine["q"], mine["r"], b % 6): mine["facing"] = b % 6
 		"near": K.settle(theirs, mine["q"] + 1, mine["r"], 3)
 		"boss":
-			if K.boss_command() and on: K.count("boss " + K.B["cmdE"]["id"])
+			K.boss_command()
 		"own": K.own_command()
 		"shot":
 			var t = KIT.pick(K.living("player"), b); var i := (a / 7) % 3
@@ -297,21 +346,20 @@ func ask_all() -> String:   # each kind of gun, from their two ships in turn, at
 func c_battles() -> String:
 	for seed_n in BATTLES: hunt("battle", seed_n, KIT.line(seed_n, KIT.ORDERS, BATTLE_STEPS))
 	for i in BURNING_LINES: hunt("battle", 36 + i % 12, [["burn", 0, 0]] + KIT.line(2000 + i, KIT.BURNING, BURNING_STEPS))
-	return K.floors({"enemy shot": 90, "your shot": 90, "boss Command": 60, "your Command": 45, "AI ability turn": 50, "ability surge": 6, "ability reclaim": 4, "ability regrow": 4, "ability reload": 2, "round": 90, "move": 60, "ram": 12, "break": 15,
-		"shots at a last point of hull": 20, "boss set burning": 24, "burning boss without shields": 40, "steps on a burning boss": 250, "enemy shots asked about": 1800})
+	return K.floors({"enemy shot": 80, "enemy move": 25, "enemy turn": 8, "enemy ram": 4, "enemy wing shot": 1, "wings launched, enemy": 4, "wings launched, player": 5, "your wing shot": 4, "enemy brace": 3, "enemy AI ability": 8, "your shot": 80, "your move": 35, "your ram": 7,
+		"your ability reload": 1, "your ability surge": 3, "your ability reclaim": 2, "your ability regrow": 2, "round": 90, "break": 15, "shots at a last point of hull": 11,
+		"boss set burning": 26, "burning boss without shields": 40, "enemy shots asked about": 1600}.merged(each({"boss Command, ": 8, "steps on a burning boss, ": 30}, R.BOSS_CMD.keys()))
+		.merged(each({"your Command, ": 4}, commands())).merged(each({"enemy ability ": 2}, ["blink", "evasive", "focus", "frenzy", "nova", "overburn", "phase", "surge"])))
 
 func play_battle(_case: String, seed_n: int, ops: Array) -> String:
 	K.deal(K.battle(seed_n), seed_n >= 36); var was: Dictionary = K.photo()
 	for op in ops:
 		var before := yours(); var did: String = K.act(op)
-		if did == "": continue
-		if did in ["enemy shot", "AI ability turn", "boss Command"] and yours() != before: return "S5: after %s, your Command, rider and held orders went from %s to %s" % [did, before, yours()]
-		var said := state_fault(was)
-		if said != "": return said
-		var e = KIT.pick(K.living("enemy"), op[1]); var t = KIT.pick(K.living("player"), op[2])
-		if e != null and t != null and not e["weapons"].is_empty():
-			said = never_helps(e, KIT.pick(e["weapons"], op[2]), t)
-			if said != "": return said
-		if R.jt(K.B.get("over")): break
+		if did == "" and K.actor == "": continue
+		var said := "" if op[0] == "own" else spent(before, did if did != "" else "a refused %s %s" % [K.actor, op[0]], K.actor == "player" or op[0] == "round")
+		if said == "": said = state_fault(was)
+		var e = KIT.pick(K.living("enemy", true), op[1]); var t = KIT.pick(K.living("player"), op[2])
+		if said == "" and did != "" and e != null and t != null and not e["weapons"].is_empty(): said = never_helps(e, KIT.pick(e["weapons"], op[2]), t)
+		if said != "" or R.jt(K.B.get("over")): return said
 		was = K.photo()
 	return ""

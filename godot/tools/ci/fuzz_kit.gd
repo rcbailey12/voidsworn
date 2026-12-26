@@ -3,7 +3,7 @@ extends RefCounted
 # This file sits outside every test folder, so the check list never runs it by itself.
 #
 #   var kit := KIT.new("fuzz_name", "res://rules/test/fuzz_name_test.gd"); var err: String = kit.load_rules()
-#   kit.deal(kit.battle(seed_n)); kit.act(op)        one seeded battle, then one legal order at a time
+#   kit.deal(kit.battle(seed_n)); kit.act(op)        one seeded battle, then one legal order at a time. kit.actor is the side that acted
 #   var was = kit.photo(); ...; kit.broken_law(was)  "" or "N3: what went wrong"
 #   kit.hunt(name, seed_n, ops, play)                play a line; on a failure shrink it and print the command that replays it
 #
@@ -36,12 +36,14 @@ var R
 var B: Dictionary
 var P: Array   # your ships, without wings
 var E: Array   # theirs
+var actor := ""   # the side that made the last op's rules call. "" is a new round, a change to the board, or no call at all.
 var seen := {}   # what the lines really did, for the floors
 var fails := {}   # law -> how many lines broke it
 var _suite: String
 var _script: String
 var _faults := Faults.new()
 var _starts := {}   # spec -> the packed start of that battle
+var _silent := ""   # a boss that was due and gave no Command
 var _half_done := false   # an error stopped a rules call halfway, so the next battle needs fresh rules
 
 func _init(suite: String, script: String) -> void:
@@ -168,12 +170,14 @@ func deal(spec: Dictionary, keep := false) -> void:
 		api.round_saves = keep
 		api.new_battle_scenario({"fac_player": R.ADMIRALS[spec["admiral"]]["fac"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1}.merged(spec, true))
 		if keep: _starts[spec.duplicate(true)] = api.take_round_snapshot()
-	B = R.B; B["terrain"] = {}; B["cp0"] = null; R._tc = {}
+	B = R.B; B["terrain"] = {}; B["cp0"] = null; R._tc = {}; actor = ""; _silent = ""
 	P = B["units"].filter(func(u): return u["side"] == "player" and not R.jt(u.get("isSq")))
 	E = B["units"].filter(func(u): return u["side"] == "enemy" and not R.jt(u.get("isSq")))
-	for u in P + E: put(u, -99, -99)
+	for u in P + E + wings(): put(u, -99, -99)
 	for i in P.size(): settle(P[i], 7 + i % 2, 4 + 3 * i, 0)
 	for i in E.size(): settle(E[i], 12 + i % 2, 4 + 3 * i, 3)
+	var flown := wings()
+	for i in flown.size(): settle(flown[i], 10 + i % 2, 4 + 2 * i % 10, flown[i]["facing"])   # between the fleets, in reach of both
 	if not E.is_empty() and not R.jt(E[0].get("boss")): crown(E[0])
 	R.rng.rnd_seed(int(spec["seed"])); R.events_on = true; R.events.clear()
 
@@ -202,10 +206,11 @@ func boss() -> Variant:
 		if R.jt(u.get("boss")) and not R.jt(u.get("dead")): return u
 	return null
 
-func living(side := "") -> Array:   # warships on the board
-	return B["units"].filter(func(u): return (side == "" or u["side"] == side) and not R.jt(u.get("dead")) and not R.jt(u.get("isSq")) and not R.jt(u.get("treeOff")))
+func living(side := "", with_wings := false) -> Array:   # warships on the board
+	return B["units"].filter(func(u): return (side == "" or u["side"] == side) and not R.jt(u.get("dead")) and (with_wings or not R.jt(u.get("isSq"))) and not R.jt(u.get("treeOff")))
 
-func foes_of(u) -> Array: return living("enemy" if u["side"] == "player" else "player")
+func wings() -> Array: return living("", true).filter(func(u): return R.jt(u.get("isSq")))
+func foes_of(u, with_wings := false) -> Array: return living("enemy" if u["side"] == "player" else "player", with_wings)
 static func pick(list: Array, n: int) -> Variant: return null if list.is_empty() else list[n % list.size()]
 
 func ground(u, kind: String) -> void:
@@ -217,18 +222,27 @@ const ORDERS := [["move", 14], ["turn", 4], ["fire", 34], ["called", 6], ["kill"
 # For a line that starts with "burn": everything that could give a burning boss hull or shields back, and little else.
 const BURNING := [["burn", 6], ["round", 6], ["boss", 4], ["ability", 8], ["think", 4], ["kill", 5], ["fire", 5], ["own", 2]]
 
-# Plays one op through the real rules calls. Returns what it did, such as "ability surge", or "" when there was nothing to do.
+# Plays one op through the real rules calls. Returns who did what, such as "enemy ability surge", or "" when there was nothing to do
+# or the rules refused it. A refused call can still have changed something, so actor is set for every call that was made.
 func act(op: Array) -> String:
+	actor = ""
 	if R.jt(B.get("over")): return ""
 	var did := _act(op[0], op[1], op[2]); R.flush_deferred(); R.events.clear()
-	if did != "": count(did)
+	if did == "": return ""
+	did = {"player": "your ", "enemy": "enemy "}.get(actor, "") + did; count(did)
 	return did
 
 func _act(kind: String, a: int, b: int) -> String:
-	if kind == "own": return "your Command" if own_command() else ""
-	if kind == "boss": return "boss Command" if boss_command() else ""
+	if kind == "own":
+		actor = "player"; return "Command" if own_command() else ""
+	if kind == "boss":
+		if boss() == null: return ""
+		actor = "enemy"; return "Command" if boss_command() else ""
 	if kind == "round":
-		B["round"] += 1; R.roundStartBoth(); return "round"
+		var up := wings().map(func(x): return x["id"]); B["round"] += 1; R.roundStartBoth()
+		for x in wings():
+			if not x["id"] in up: count("wings launched, " + x["side"])
+		return "round"
 	var u = pick(living(), a)
 	if u == null: return ""
 	match kind:
@@ -236,44 +250,51 @@ func _act(kind: String, a: int, b: int) -> String:
 			var reach: Dictionary = R.computeReach(u, true, true)   # only the state it flies to needs its route
 			var goal = pick(reach.states.filter(func(s): return R.moveHexCount(s) > 0), b)
 			if goal == null: return ""
-			R.moveUnit(u, R.resolveReachRoute(reach, goal)); return "move"
+			actor = u["side"]; R.moveUnit(u, R.resolveReachRoute(reach, goal)); return "move"
 		"turn":
 			if not R.canRotate(u): return ""
-			R.rotateUnit(u, 1 if b % 2 == 0 else -1); return "turn"
+			actor = u["side"]; R.rotateUnit(u, 1 if b % 2 == 0 else -1); return "turn"
 		"fire", "called", "kill":
-			var shots := []
+			var shots := []; var free := kind == "fire"   # wings shoot and are shot at too
+			if free: u = pick(living("", true), a)
 			for i in u["weapons"].size():
-				for t in foes_of(u):
+				for t in foes_of(u, free):
 					if R.canFire(u, u["weapons"][i], t) and not (kind == "kill" and R.jt(t.get("boss"))): shots.append([i, t])
 			var shot = pick(shots, b)
-			if shot != null and kind == "kill":   # its target has one point of hull left. Never the boss, whose death ends the battle.
+			if shot == null: return ""
+			if kind == "kill":   # its target has one point of hull left. Never the boss, whose death ends the battle.
 				shot[1]["hp"] = 1.0; shot[1]["shp"] = 0.0; R.syncShields(shot[1]); count("shots at a last point of hull")
-			if shot == null or not R.fireWeapon(u, shot[0], shot[1], {"called": SECTIONS[b % 3]} if kind == "called" else {}): return ""
-			return "enemy shot" if u["side"] == "enemy" else "your shot"
+			actor = u["side"]; return ("wing shot" if R.jt(u.get("isSq")) else "shot") if R.fireWeapon(u, shot[0], shot[1], {"called": SECTIONS[b % 3]} if kind == "called" else {}) else ""
 		"ability":   # the ability first and then the ship, so a rare one comes up as often as a common one
-			var able := {}; var arg = null
+			var able := {}
 			for x in living():
 				if R.canAbility(x): able.get_or_add(x["ab"], []).append(x)
 			if able.is_empty(): return ""
 			var ab: String = pick(able.keys(), a); u = pick(able[ab], a / 7)
-			if ab == "nova": arg = {"hex": pick(R._nova_hits(u, foes_of(u)), b)}
-			if ab == "blink": arg = {"hex": pick(R.blinkHexes(u), b)}   # with no hex the rules search for the best one, which is slow
-			return "ability " + ab if R.useAbility(u, arg) else ""
+			actor = u["side"]; return "ability " + ab if use(u, b) else ""
 		"brace":
 			if not R.canOrder(u, "brace"): return ""
-			R.giveOrder(u, "brace"); return "brace"
+			actor = u["side"]; R.giveOrder(u, "brace"); return "brace"
 		"ram":   # turn the bow on a neighbour first, or rams are too rare
 			for f in 6:
 				if R.footFits(u, u["q"], u["r"], (b + f) % 6):
 					u["facing"] = (b + f) % 6
 					if R.ramInfo(u) != null: break
-			return "ram" if R.ramInfo(u) != null and R.ramUnit(u) else ""
-		"think":   # the enemy AI chooses an ability for itself
-			u = pick(living("enemy"), a)
-			if u == null: return ""
-			u["abCd"] = 0; R.aiAbilities(u, R.liveFrom(u), "pre"); return "AI ability turn"
+			if R.ramInfo(u) == null: return ""
+			actor = u["side"]; return "ram" if R.ramUnit(u) else ""
+		"think":   # the enemy AI decides for itself: a ship whose ability would help now, before its move and again before it fires
+			var foes := living("enemy"); var ready := false
+			for i in foes.size():
+				u = foes[(a + i) % foes.size()]; var wait = u["abCd"]; u["abCd"] = 0; ready = R.abilityUseful(u)
+				if ready: break
+				u["abCd"] = wait
+			if not ready: return ""
+			actor = "enemy"
+			for mode in ["pre", "aim"]:
+				if u["abCd"] == 0 and not R.jt(u.get("dead")): R.aiAbilities(u, R.liveFrom(u), mode)
+			return "AI ability" if u["abCd"] > 0 else "AI turn"
 		"status":
-			match b % 7:
+			match b % 8:
 				0: u["st"]["fire"] = 2
 				1: u["st"]["acid"] = 2
 				2: u["st"]["engine"] = 1
@@ -284,6 +305,10 @@ func _act(kind: String, a: int, b: int) -> String:
 					for x in living():
 						for w in x["weapons"]:
 							if w["k"] == "torp": w["cdLeft"] = 3
+				7:   # every wing is shot down and the bays are ready, so the next round launches new ones
+					for x in wings(): R.killUnit(x, pick(foes_of(x), a))
+					for x in living():
+						if x.get("ab") == "launch": x["abCd"] = 0
 			return "status"
 		"cover":
 			ground(u, COVER[b % 3]); return "cover"
@@ -303,15 +328,28 @@ func _act(kind: String, a: int, b: int) -> String:
 			return "boss set burning" if R.jt(u.get("burning")) else ""
 	return ""
 
-# Both Commands are once a battle. Here each can come again, so one battle meets many mixes.
-func own_command() -> bool:
-	B["cmdUsed"] = false
-	return R.useCommand("player")
+func use(u, b: int) -> bool:   # a ship's own ability
+	var arg = null
+	if u["ab"] == "nova": arg = {"hex": pick(R._nova_hits(u, foes_of(u)), b)}
+	if u["ab"] == "blink": arg = {"hex": pick(R.blinkHexes(u), b)}   # with no hex the rules search for the best one, which is slow
+	return R.useAbility(u, arg)
 
-func boss_command() -> bool:
-	if boss() == null: return false
-	B["cmdEUsed"] = false; B["cmdENext"] = B["round"]; R.bossCmdFire()
-	return R.jt(B.get("cmdEUsed"))
+# Both Commands are once a battle. Here each can come again, so one battle meets many mixes. Yours is ready again at once, so it
+# always shows when somebody else spends it.
+func own_command() -> bool:
+	var gave: bool = R.useCommand("player"); B["cmdUsed"] = false
+	if gave: count("your Command, " + R.commandFor("player")["id"])
+	return gave
+
+func boss_command() -> bool:   # counted for each faction, so one boss cannot stand in for another
+	var u = boss()
+	if u == null or R.jt(B.get("over")): return false
+	B["cmdEUsed"] = false; B["cmdENext"] = B["round"]; B["cmdE"] = null
+	R.bossCmdFire()
+	var gave = B.get("cmdE"); var due: String = R.BOSS_CMD[u["fac"]]["id"]
+	if not gave is Dictionary or gave["id"] != due:
+		_silent = "the %s boss was due to give %s and gave %s" % [u["fac"], due, gave]; return false
+	count("boss Command, " + u["fac"]); return true
 
 # ---------------- laws that hold in every battle ----------------
 func photo() -> Dictionary:   # what the laws compare with after a step
@@ -338,6 +376,8 @@ func broken_law(was: Dictionary) -> String:
 		var said := ship_fault(u, was["ships"].get(u["id"], {}))
 		if said != "": return said.insert(said.find(":") + 1, " %s %s %s:" % [u["side"], u["tpl"], u["id"]])
 	if R.jt(was["over"]) and B.get("over") != was["over"]: return "N11: the battle ended as %s and is now %s" % [was["over"], B.get("over")]
+	if _silent != "":
+		var said := _silent; _silent = ""; return "N12: " + said
 	if B.get("volleyMul") != null or R._end_hold: return "N10: a volley or a blow was left open: volleyMul %s, _end_hold %s" % [B.get("volleyMul"), R._end_hold]
 	if not R.jt(B.get("over")) and living("player").is_empty() and R.risers("player") == 0 and not R._has_reserve("player"): return "N11: your fleet is gone and the battle goes on"
 	return ""
@@ -367,7 +407,7 @@ func ship_fault(u, was: Dictionary) -> String:
 			if not is_finite(float(s["hp"])) or s["hp"] < 0 or s["hp"] > s["max"] or (s["hp"] <= 0) != R.jt(s.get("broken")): return "N6: its %s holds %s of %s, broken %s" % [k, s["hp"], s["max"], s.get("broken")]
 	if R.jt(u.get("_treePierce")): return "N10: _treePierce was left on it"
 	if was.get("burning", false) and not dead:
-		count("steps on a burning boss")
+		count("steps on a burning boss, " + u["fac"])
 		if hp > was["hp"] or shp > was["shp"] or _sections(u) > was["sec"] + 1e-6:
 			return "N7: a burning boss went from %s hull, %s shields and %s in its sections to %s, %s and %s" % [was["hp"], was["shp"], was["sec"], hp, shp, _sections(u)]
 	return ""
@@ -375,5 +415,5 @@ func ship_fault(u, was: Dictionary) -> String:
 # One number for the whole battle, to show that a seed always plays the same.
 func fingerprint() -> int:
 	var rows := [B["round"], B.get("over"), R.rng.rng_u32()]
-	for u in B["units"]: rows.append([u["id"], u["q"], u["r"], u["facing"], u["hp"], u.get("shp"), u["mp"], u["abCd"], u["dead"], _sections(u)])
+	for u in B["units"]: rows.append([u["id"], u["q"], u["r"], u["facing"], u["hp"], u.get("shp"), u["mp"], u["abCd"], u["dead"], _sections(u), u["weapons"].map(func(w): return w.get("cdLeft"))])
 	return hash(rows)
