@@ -6024,9 +6024,9 @@ func boonStep(p, minR) -> void:
 # B4 step 3 (v54): reroll a boon offer once per reward for a price that grows each time you reroll in a run. Issue 4049 Package 2A
 # cut the decline-for-credits order (0% of picks): a protocol offer is always taken, and a short offer still pays its 60.
 func boonRerollCost() -> float: return 25.0 + 15.0 * float(z0(RUN.get("boonRerolls") if RUN != null else null))
-# R1 (RWD-6): no reroll (and no charge) when the core has nothing beyond what is already on offer
+# R1 (RWD-6): no reroll (and no charge) when the core has nothing beyond what is already on offer. Issue 4755: nor with no offer open
 func boonRerollOk(p = null, minR = null) -> bool:
-	if not (RUN != null and RUN.get("reward") != null and not jt(RUN["reward"].get("rerolled")) and shopCan(boonRerollCost())): return false
+	if not (RUN != null and RUN.get("reward") != null and RUN["reward"].get("boonOffer") != null and not jt(RUN["reward"].get("rerolled")) and shopCan(boonRerollCost())): return false
 	if p == null: return true
 	var cur = _offer_ids(or_(RUN["reward"].get("boonOffer"), []))
 	return boonOfferCan(p, minR).any(func(id): return not cur.has(id))
@@ -6048,6 +6048,7 @@ func boonReroll(p, minR) -> Variant:
 		off = rollBoonOffer(p, minR); k += 1
 	RUN["reward"]["boonOffer"] = off; return off
 func ACT_boonReroll(a: String) -> void:
+	if modal_d == null or modal_d["kind"] != "boon": return
 	var parts = a.split(":"); var p = parts[0]; var m = (float(parts[1]) if parts.size() > 1 and parts[1].is_valid_float() else 0.0)
 	if boonReroll(p, m) == null: return
 	saveRun(); close_modal(); boonStep(p, m)
@@ -6251,9 +6252,13 @@ func battleScreen(cfg: Dictionary) -> void:
 		elif cfg.get("seed") != null and (jt(cfg.get("queuedFollowup")) or jt(cfg.get("eventRelic"))):
 			rng.rnd_seed((int(cfg["seed"]) ^ 0x5bd1e995) & 0xFFFFFFFF)
 	if RUN["fleet"].size() <= 1 and float(z0(RUN.get("reinf"))) < float(RUN["sector"]):
+		# Issue 4755: the relief ship comes once, so the stop's dice go back to where they were before her name and captain. Without
+		# that, the same fight has another objective and board when the fleet comes back after a retreat.
+		var stop_dice: int = rng.rng_s
 		RUN["reinf"] = RUN["sector"]; var sh = newShip(cheapHull(RUN["fac"])); RUN["fleet"].append(sh)
 		var r_line: String = str({"chorus": "The spores stayed warm. They grew a fresh " + ship_bare(str(sh["name"])) + ".", "eclipse": "An automated reserve berth dispatches " + ship_with_article(str(sh["name"])) + " to reinforce you.", "hullbreakers": "A straggling raider from the outer belt joins your pack: " + ship_with_article(str(sh["name"])) + ".", "glasswrights": "A distant picket answers your distress pulse: " + ship_with_article(str(sh["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh["name"])) + " to reinforce you."))
 		toast(r_line); tel("reinforced", {})
+		rng.rng_s = stop_dice
 	var nd = findNode(cfg["node"]) if jt(cfg.get("node")) else null
 	var is_qf := jt(cfg.get("queuedFollowup"))
 	var is_boss_grade: bool = cfg["kind"] == "boss" or str(cfg.get("fightGrade", "")) == "boss"
