@@ -99,6 +99,8 @@ class SettingsDrawer extends RefCounted:
 		panel = Kit.drawer(root, k, dw, false, bool(main.settings.get("reduce_motion", false)))
 		panel.add_theme_stylebox_override("panel", frame_for(k))
 		panel.set_meta("t3_style", T3.UTILITY)
+		# issue 4663: the title's scene, the battle or the map behind goes out of focus, also while Key bindings stands in
+		T3.stage_focus(panel, bool(main.settings.get("reduce_motion", false))).through_hide = true
 		if opening:
 			Kit.play(Kit.OPEN_CUE)
 		var v := VBoxContainer.new()
@@ -446,6 +448,7 @@ func _build() -> void:
 	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
 	scrim.gui_input.connect(_on_scrim)
 	root.add_child(scrim)
+	T3.stage_focus(self, _reduce_motion()).dim(scrim)   # on the menu itself, so a rebuild keeps the picture where it is
 
 
 # A new window size or UI scale: the same page again at the new size, the keyboard on the row it was on.
