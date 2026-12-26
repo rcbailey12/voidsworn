@@ -4708,11 +4708,19 @@ func hunterScar(cause) -> void:
 		N["epithet"] = pick(left); N["epithets"].append(N["epithet"])
 # after his battle: returns plain lines for the reward summary. fled = he withdrew (Corsair, Ithar); flagDead = his flagship was destroyed
 func hunterAfterBattle(result: String, flagDead: bool, o: Dictionary = {}) -> Array:
+	var out := []
+	if _settle_hunter_battle(result, flagDead, o, out): _warn_over_command_limit(out)
+	return out
+
+# Keep Hunter rolls and recovery in battle order. Report whether a ship came back so
+# finishBattle can check the cap after removing losses. Direct callers have no pending losses.
+func _settle_hunter_battle(result: String, flagDead: bool, o: Dictionary, out: Array) -> bool:
 	var N = hunterActive()
-	if not jt(N): return []
-	var out = []; var beh = hunterBeh(); var P = hunterPr(N)
+	if not jt(N): return false
+	var recovered_ship := false
+	var beh = hunterBeh(); var P = hunterPr(N)
 	if result == "retreat":   # issue 1480 (R381): a retreat is not the meeting
-		N["gloat"] = "retreat"; out.append(hunterSay("You pull back. " + hunterFull() + " holds the field, and the meeting still waits.", N)); return out
+		N["gloat"] = "retreat"; out.append(hunterSay("You pull back. " + hunterFull() + " holds the field, and the meeting still waits.", N)); return false
 	N["met"] = RUN["sector"]; RUN["hunterStrike"] = false; RUN["hunterClock"] = 0; var back = false   # #121: any meeting resets the run's clock and strike
 	if result == "win":
 		N["beaten"] = float(N["beaten"]) + 1; N["gloat"] = null
@@ -4746,7 +4754,7 @@ func hunterAfterBattle(result: String, flagDead: bool, o: Dictionary = {}) -> Ar
 			held["cap"] = CaptainData.migrate(held.get("cap"), "captain:" + str(held["uid"]), RUN["fac"], PERKS)
 			CaptainData.assign_portrait(held["cap"], CaptainData.used_portraits(RUN))
 			RUN["fleet"].append(held); out.append("You take back " + str(held["name"]) + "."); N["held"] = null
-			_warn_over_command_limit(out)
+			recovered_ship = true
 		if float(RUN["sector"]) >= 3 and not back:   # R41: the last meeting won (dead, fled or withdrawn) ends the arc
 			var u = arcComplete(RUN["fac"])
 			if u != "": out.append(u)
@@ -4781,7 +4789,7 @@ func hunterAfterBattle(result: String, flagDead: bool, o: Dictionary = {}) -> Ar
 			hunterSignature("fast_adapt", N); out.append(P["He"] + " learns from it at once: " + hunterAdaptName(a, N["fac"]) + " (" + hunterSay(hunterAdaptWhy(a, N["fac"]), N) + ").")
 			var al = hunterAdaptLine(N, a)
 			if al != "": out.append(al)
-	return out
+	return recovered_ship
 func _speak(out: Array, N, slot: String) -> void:
 	var l = hunterSpeak(N, slot)
 	if l != "": out.append(l)
@@ -6268,18 +6276,24 @@ func finishBattle(result: String) -> void:
 	for u in pl: evs += float(z0(u.get("ev")))
 	hunterLearn(B.get("usage"), 1 if evs / max(1.0, float(pl.size())) >= 20 else 0)
 	if B.get("cfg") is Dictionary and jt(B["cfg"].get("verb")): RUN["verbNext"] = null
+	var recovered_ship := false
 	if jt(cfg.get("hunter")):
 		var fl = null
 		for u in B["units"]:
 			if jt(u.get("hunterFlag")):
 				fl = u; break
 		var evasive = evs / max(1.0, float(pl.size())) >= 20
-		# Check before hunterAfterBattle reveals anything from the captured logs.
+		# Check before the captured logs reveal anything.
 		var exploited = B.get("hunterExploited")
 		var hunter = hunterActive()
 		if result == "win" and exploited != null and exploited != "slow" and hunter is Dictionary and hunter["revealed"].has(exploited) and hunter["weak"].has(exploited):
 			summary["hunterExploited"] = exploited
-		summary["hunter"] = hunterAfterBattle(result, fl != null and jt(fl.get("dead")) and not jt(fl.get("fled")), {"found": or_(B.get("hunterFound"), []), "fled": jt(B.get("hunterFled")), "beat": hunterBeatOf(B.get("usage"), evasive), "cause": fl.get("killCause") if fl != null else null, "myFlagDead": B["units"].any(func(u): return jt(u.get("pflag")) and jt(u.get("dead")))})
+		var flag_dead := fl != null and jt(fl.get("dead")) and not jt(fl.get("fled"))
+		var details := {"found": or_(B.get("hunterFound"), []), "fled": jt(B.get("hunterFled")),
+			"beat": hunterBeatOf(B.get("usage"), evasive), "cause": fl.get("killCause") if fl != null else null,
+			"myFlagDead": B["units"].any(func(u): return jt(u.get("pflag")) and jt(u.get("dead")))}
+		summary["hunter"] = []
+		recovered_ship = _settle_hunter_battle(result, flag_dead, details, summary["hunter"])
 	var lostN = 0   # R42: a Chorus Hunter grows from your losses
 	for u in B["units"]:
 		if u["side"] == "player" and u.get("ship") != null and jt(u.get("dead")) and not jt(u.get("exited")): lostN += 1
@@ -6342,6 +6356,7 @@ func finishBattle(result: String) -> void:
 			addXp(ship, xp)
 			CombatRecords.ship_rollup(B, u["id"])["captain_xp"] = float(ship["cap"]["xp"]) - xp_before
 			summary["xp"].append({"ship": ship["name"], "cap": ship["cap"].duplicate(true), "xp": xp, "up": float(ship["cap"]["rank"]) > float(rk)})
+	if recovered_ship: _warn_over_command_limit(summary["hunter"])
 	if result == "win":
 		summary["patchHull"] = _heal_fleet(PKG3A_PATCH)
 		summary["patched"] = true

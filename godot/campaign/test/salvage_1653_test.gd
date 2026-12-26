@@ -77,20 +77,64 @@ func check_founders_cache() -> void:
 	c.newRun("vex", "sunward", {}, false)
 	check(c.picks[0].pool.has("spotter") and not c.picks[0].pool.has("coolant"), "launch alone cannot use coolant")
 
+func start_raid(cap: int, ledger: bool) -> Dictionary:
+	C.seed_rng(4674)
+	C.META = C.defaultMeta()
+	C.newRun("vex", "sunward", {}, false)
+	C.RUN.hunter = null
+	C.RUN.hunterAssign = ["hullbreakers", "meridian", "meridian"]
+	C.RUN.cpCap = cap
+	if ledger: C.addRelic("ledger2")
+	var raider = C.hunterActive()
+	raider.held = C.RUN.fleet.pop_back()
+	return raider
+
 func check_raid_recovery(warning: String) -> void:
 	for ledger in [false, true]:
-		start("sunward")
-		C.RUN.hunter = null
-		C.RUN.hunterAssign = ["hullbreakers", "meridian", "meridian"]
-		var raider = C.hunterActive()
-		C.RUN.cpCap = C.fleetCP() - 1
-		if ledger: C.addRelic("ledger2")
-		var held = C.RUN.fleet.pop_back()
-		raider.held = held
+		var raider := start_raid(5, ledger)
+		var held = raider.held
 		var lines = C.hunterAfterBattle("win", false)
 		check(raider.held == null and C.RUN.fleet.count(held) == 1 and lines.has("You take back " + held.name + "."),
 			"last raid returns the held ship once")
 		check(lines.count(warning) == (0 if ledger else 1), "warn only over the effective cap, Ledger=%s" % ledger)
+
+	# Vex recovers the Warden (6 CP total). Losing the Harrow leaves 4 CP. A ship that jumped clear still counts.
+	for fate in ["lost", "exited", "survived"]:
+		for ledger in [false, true]:
+			for cap in [3, 4, 5, 6]:
+				check_raid_battle(warning, fate, cap, ledger)
+
+	var returning := start_raid(4, false)
+	C.RUN.hunterAssign[2] = returning.fac
+	var report := finish_raid(returning, "survived")
+	check(returning.held != null and C.fleetCP() > C.commandCap() and not report.contains(warning),
+		"no recovery warning when the raider keeps the ship for a later meeting")
+
+func finish_raid(raider: Dictionary, fate: String) -> String:
+	C.battleScreen({"kind": "elite", "fac": raider.fac, "hunter": C.hunterBattleCfg(), "node": null})
+	var escort = C.B.units.filter(func(u): return u.side == "player" and u.tpl == "harrow")[0]
+	if fate == "lost":
+		escort.dead = true
+		escort.hp = 0
+	elif fate == "exited":
+		escort.dead = true
+		escort.exited = true
+		escort.fled = true
+	C.toasts.clear()
+	C.finishBattle("win")
+	return " ".join(C.toasts)
+
+func check_raid_battle(warning: String, fate: String, cap: int, ledger: bool) -> void:
+	var raider := start_raid(cap, ledger)
+	var held = raider.held
+	var report := finish_raid(raider, fate)
+	var used := 4 if fate == "lost" else 6
+	var limit := cap + int(ledger)
+	var label := "Harrow %s, %d/%d CP, Ledger=%s" % [fate, used, limit, ledger]
+	check(C.fleetCP() == used and C.commandCap() == limit, label + " counts the surviving fleet")
+	check(raider.held == null and C.RUN.fleet.count(held) == 1 and report.count("You take back " + held.name + ".") == 1,
+		label + " returns and reports the held ship once")
+	check(report.count(warning) == int(used > limit), label + " warns exactly once when over the cap")
 
 func _initialize() -> void:
 	C = CampaignScript.new(); var err = C.load_tables()
