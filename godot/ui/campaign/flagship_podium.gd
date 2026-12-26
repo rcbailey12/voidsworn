@@ -353,6 +353,11 @@ func _stop_dof() -> void:
 
 
 func _exit_tree() -> void:
+	# The desk can detach and reuse this camera before the focus transition finishes.
+	if _dof_tween != null and _dof_tween.is_valid() and is_instance_valid(_camera):
+		var lens := _camera.attributes as CameraAttributesPractical
+		if lens != null and lens.dof_blur_far_enabled:
+			lens.dof_blur_amount = CameraRig.DOF_AMOUNT
 	_stop_dof()
 	if is_queued_for_deletion() and is_instance_valid(_softbox):
 		_softbox.queue_free()

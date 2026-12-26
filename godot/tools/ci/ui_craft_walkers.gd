@@ -7,6 +7,8 @@ static func check_pills(root: Node, issues: Array) -> void:
 
 
 static func _walk_pills(node: Node, issues: Array, inside: bool) -> void:
+	if node.is_queued_for_deletion():
+		return
 	var pill := bool(node.get_meta("t3_e3_pill", false))
 	if pill:
 		if inside:
@@ -35,7 +37,7 @@ static func _check_rows(node: Container, issues: Array) -> void:
 	var column := 0
 	var row_y := 0.0
 	for child in node.get_children():
-		if not (child is Control and child.visible):
+		if child.is_queued_for_deletion() or not (child is Control and child.visible):
 			continue
 		if node is GridContainer and column % node.columns == 0:
 			count = 0

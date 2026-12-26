@@ -61,6 +61,19 @@ func _pills() -> void:
 		caption.text = text
 		_expect(screen, walk, "PillCaption")
 	caption.text = "One  ship"
+	_expect(screen, walk)
+	# A rebuild leaves the previous row's children in the tree until the frame ends.
+	caption.text = "Retired."
+	pill.add_theme_stylebox_override("hover", StyleBoxFlat.new())
+	for old in row.get_children():
+		old.queue_free()
+	for i in 3:
+		row.add_child(Kit.stat_pill(str(i)))
+	_expect(screen, walk)
+	var extra := Kit.stat_pill("4")
+	row.add_child(extra)
+	_expect(screen, walk, "three pills")
+	extra.free()
 	var grid := GridContainer.new()
 	grid.columns = 3
 	screen.add_child(grid)

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
-const { lint, lintFile } = require('./ui_static_laws_lint');
+const { lint, lintFile, gitEnv } = require('./ui_static_laws_lint');
 
 const screen = 'godot/ui/new.gd';
 const engine = 'godot/rules/new.gd';
@@ -41,6 +41,10 @@ fails(lens, shader + '\n' + shader, 'hint_screen_texture');
 fails(lens, shader.replace('screen_tex :', 'new_tex :'), 'hint_screen_texture');
 fails(screen, shader, 'hint_screen_texture');
 fails(screen, 'var code = "' + uniform + '"', 'hint_screen_texture');
+for (const precision of ['lowp', 'mediump', 'highp']) {
+  const qualified = uniform.replace('sampler2D', precision + ' sampler2D');
+  fails(screen, 'var code = "' + qualified + '"', 'hint_screen_texture');
+}
 fails(screen, 'hint_screen_texture', 'hint_screen_texture');
 ok(screen, shader.replace(uniform, '// ' + uniform));
 ok(screen, 'var note = "A uniform with hint_screen_texture"');
@@ -96,7 +100,7 @@ assert.match(lintFile(screen, '# header\r\n\r\nset_loops()')[0], /:3:/);
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-laws-'));
 try {
-  const git = (...args) => execFileSync('git', args, { cwd: root, windowsHide: true });
+  const git = (...args) => execFileSync('git', args, { cwd: root, windowsHide: true, env: gitEnv() });
   git('init', '-q');
   fs.mkdirSync(path.join(root, 'godot/ui'), { recursive: true });
   fs.writeFileSync(path.join(root, project), '[display]\n');
@@ -110,6 +114,13 @@ try {
   assert.deepEqual(lint(root), []);
   git('add', '-f', duplicate);
   assert.deepEqual(lint(root), [duplicate + ': tracked .uid file']);
+  // Even under a hook with a different index, the CLI must find the duplicate in this fixture.
+  const redirected = spawnSync(process.execPath, [path.join(__dirname, 'ui_static_laws_lint.js'), root], {
+    encoding: 'utf8',
+    env: { ...gitEnv(), GIT_DIR: path.join(root, 'absent'), GIT_WORK_TREE: os.tmpdir(), GIT_INDEX_FILE: path.join(root, 'empty') },
+  });
+  assert.equal(redirected.status, 1);
+  assert.equal(redirected.stderr.trim(), duplicate + ': tracked .uid file');
   fs.writeFileSync(path.join(root, 'godot/ui/a.vsm'), '');
   fs.writeFileSync(path.join(root, screen), 'set_loops()');
   const problems = lint(root);

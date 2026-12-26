@@ -72,7 +72,7 @@ function lintFile(file, text) {
     for (const m of masked.matchAll(/("""|'''|"|')\s*?\1/g)) {
       const start = m.index + m[1].length;
       const literal = code.slice(start, m.index + m[0].length - m[1].length);
-      if (/\b(?:shader_type\s+\w+\s*;|uniform\s+\w+\s+\w+\s*:)/.test(literal)) shader(literal, start);
+      if (/\b(?:shader_type\s+\w+\s*;|uniform\s+(?:(?:lowp|mediump|highp)\s+)?\w+\s+\w+\s*:)/.test(literal)) shader(literal, start);
     }
   }
   if (ui || /^godot\/(?:main|scenes)\//.test(file)) {
@@ -114,6 +114,13 @@ function freesNode(rest) {
   return false;
 }
 
+// Hooks may point git at a different checkout or a temporary index. Use the requested root.
+function gitEnv() {
+  const env = { ...process.env };
+  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) delete env[key];
+  return env;
+}
+
 function lint(root) {
   const problems = [];
   function walk(dir) {
@@ -131,7 +138,7 @@ function lint(root) {
   problems.push(...lintFile(project, fs.readFileSync(path.join(root, project), 'utf8')));
   walk('godot');
   // Godot regenerates ignored sidecars locally. Only the index is authoritative.
-  const tracked = execFileSync('git', ['ls-files', '-z', '--', '*.uid'], { cwd: root, encoding: 'utf8' });
+  const tracked = execFileSync('git', ['ls-files', '-z', '--', '*.uid'], { cwd: root, encoding: 'utf8', env: gitEnv() });
   // where_ryan_plays_tests.js pins the capture driver's UID. No other sidecar belongs in git.
   for (const file of tracked.split('\0').filter(Boolean)) {
     if (file !== 'godot/bench/where_ryan_plays.gd.uid') problems.push(file + ': tracked .uid file');
@@ -139,7 +146,7 @@ function lint(root) {
   return problems;
 }
 
-module.exports = { lint, lintFile };
+module.exports = { lint, lintFile, gitEnv };
 
 if (require.main === module) {
   const problems = lint(path.resolve(process.argv[2] || path.join(__dirname, '../..')));
