@@ -34,6 +34,12 @@ const RewardCard := preload("res://ui/campaign/reward_card.gd")
 
 const TRACK_W := 176.0           # design px: the compare tracks' column beside the 280 px arc diagram on the bench
 const TRACKS := ["hull", "shield", "volley", "speed"]
+# Issue 4597: the caps below are for ultrawide windows only, and the window's shape decides that. Design px cannot: at the
+# Small UI scale a 16:9 window already holds 2133 of them. 21:9 starts at 2.33, and a maximized window on a 16:9 screen
+# reaches about 1.92 once its title bar and the taskbar take their height.
+const ULTRAWIDE := 2.0        # window width over height
+const YARD_W := 2240.0        # design px: the widest page
+const INSPECTOR_MAX := {"drydock": 760.0, "offers": 860.0}   # design px: past this, gun names and their figures drift apart
 const HULL_OFFERS := ["buyHull", "restoreCore"]   # the orders that bring in a hull: each reads as a whole ship on the bench
 const LEAD_ORDERS := ["buyHull", "restoreCore", "buyFitMod"]   # the offer on the bench lights its order: the yard's one ember
 const PURCHASES := LEAD_ORDERS + ["buyMod", "lateBuy"]   # all the yard sells: each is centred
@@ -146,6 +152,8 @@ var _narrow_specs := false
 var _available := 1888.0
 var _insp_w := 648.0
 var _pad := 16
+var _ultrawide := false
+var _side_pad := 16           # window px left and right of the page: _pad, plus the centring margin on an ultrawide window
 var _active_tab := "drydock"
 var _hover_card: PanelContainer = null
 var _hover_label: Label = null
@@ -184,6 +192,10 @@ var _arm_auto_scrolled := false
 var _arm_scroll_before := 0
 
 
+static func is_ultrawide(view: Vector2) -> bool:
+	return view.x > view.y * ULTRAWIDE
+
+
 func setup(owner_ui, shared_state: Dictionary) -> void:
 	ui = owner_ui
 	C = ui.C
@@ -207,7 +219,11 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		_active_tab = "drydock"
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
-	var available: float = ui.get_viewport().get_visible_rect().size.x / k - 32.0
+	var view: Vector2 = ui.get_viewport().get_visible_rect().size
+	var view_w := view.x
+	_ultrawide = is_ultrawide(view)
+	var page_w := minf(view_w, float(px(YARD_W))) if _ultrawide else view_w
+	var available: float = page_w / k - 32.0
 	_available = available
 	_compact = available < 1180.0
 	_narrow_specs = available < 1320.0
@@ -228,8 +244,11 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	content_margin.size_flags_vertical = SIZE_EXPAND_FILL
 	var pad := px(12 if _compact else 16)
 	_pad = pad
-	for side in ["top", "left", "right", "bottom"]:
+	_side_pad = pad + roundi((view_w - page_w) * 0.5)
+	for side in ["top", "bottom"]:
 		content_margin.add_theme_constant_override("margin_" + side, pad)
+	for side in ["left", "right"]:
+		content_margin.add_theme_constant_override("margin_" + side, _side_pad)
 	add_child(content_margin)
 
 	var page := _column(10)
@@ -431,7 +450,7 @@ func _sync_fleet_read_height() -> void:
 		return
 	var dock_w: float = _fleet_scroll.size.x
 	if dock_w <= 1.0:
-		dock_w = maxf(float(px(320)), ui.get_viewport().get_visible_rect().size.x - float(_pad * 2))
+		dock_w = maxf(float(px(320)), ui.get_viewport().get_visible_rect().size.x - float(_side_pad * 2))
 	var sum_h: float = _fleet_scroll.summary_min_height(dock_w)
 	var plate_pad_y := 0.0
 	if is_instance_valid(_summary_plate):
@@ -472,7 +491,8 @@ func _build_head(page: VBoxContainer) -> void:
 	var hull_word: String = "bio-ships" if is_ch else "hulls"
 	var service := "Regrowth costs" if is_ch else "Repairs cost"
 	var plating := "carapace" if is_ch else "hull"
-	Kit.append_text(_details_box, "%s %s %s per 2 %s, rounded up. A Mark upgrade adds 20%% %s, shields and damage. New %s come with a fresh %s." % [service, rate, unit, plating, plating, hull_word, rank], "Shipyard list", "detail", k)
+	var gains := "carapace and damage" if is_ch else "hull, shields and damage"   # issue 4597: no bio-ship has shields
+	Kit.append_text(_details_box, "%s %s %s per 2 %s, rounded up. A Mark upgrade adds 20%% %s. New %s come with a fresh %s." % [service, rate, unit, plating, gains, hull_word, rank], "Shipyard list", "detail", k)
 
 	# Top-center: DRY DOCK | HULL BROKER | REFIT MARKET tabs
 	var tab_col := _column(8)
@@ -595,7 +615,7 @@ func _sync_head_layout() -> void:
 			or not is_instance_valid(_head_tab_row):
 		return
 	var view_w: float = ui.get_viewport().get_visible_rect().size.x
-	var head_room: float = view_w - float(_pad * 2)
+	var head_room: float = view_w - float(_side_pad * 2)
 	var gap := float(_head_bar.get_theme_constant("separation"))
 	var single_row_w: float = _head_title.get_combined_minimum_size().x \
 		+ _head_tab_col.get_combined_minimum_size().x \
@@ -752,16 +772,13 @@ func _apply_tab(tab_id: String) -> void:
 		if is_instance_valid(_bottom_dock_host):
 			_bottom_dock_host.visible = not is_drydock
 		if is_instance_valid(_mid_area) and is_instance_valid(_inspector_panel):
-			if is_drydock:
-				_mid_area.size_flags_stretch_ratio = 61.0
-				_inspector_panel.size_flags_horizontal = SIZE_EXPAND_FILL
-				_inspector_panel.size_flags_stretch_ratio = 39.0
-				_inspector_panel.custom_minimum_size.x = px(_insp_w)
-			else:
-				_mid_area.size_flags_stretch_ratio = 55.0
-				_inspector_panel.size_flags_horizontal = SIZE_EXPAND_FILL
-				_inspector_panel.size_flags_stretch_ratio = 45.0
-				_inspector_panel.custom_minimum_size.x = px(_insp_w)
+			var share := 0.39 if is_drydock else 0.45
+			if _ultrawide:   # issue 4597 (P1-10): the console stops growing there
+				share = minf(share, float(INSPECTOR_MAX["drydock" if is_drydock else "offers"]) / _available)
+			_mid_area.size_flags_stretch_ratio = (1.0 - share) * 100.0
+			_inspector_panel.size_flags_horizontal = SIZE_EXPAND_FILL
+			_inspector_panel.size_flags_stretch_ratio = share * 100.0
+			_inspector_panel.custom_minimum_size.x = px(_insp_w)
 		if is_instance_valid(_fleet_dock):
 			_fleet_dock.add_theme_constant_override("separation", px(2 if is_drydock else 1))
 			if is_drydock:
@@ -1715,7 +1732,8 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	b = _campaign_button(mark_label, "upgradeMk", uid)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if mark["old"] < 3:
-		b.tooltip_text = "Upgrade %s to Mk %s (+20%% %s and shields, +20%% weapon damage) for %s" % ["bio-ship carapace" if is_ch else "ship hull", C.roman(mark["new"]), plating.to_lower(), mark_price]
+		b.tooltip_text = "Upgrade %s to Mk %s (+20%% %s, +20%% weapon damage) for %s" % ["bio-ship carapace" if is_ch else "ship hull", C.roman(mark["new"]),
+			"carapace" if is_ch else "hull and shields", mark_price]
 	item = _with_reason(action_col, b, str(mark["disabled_reason"]))
 	_wire_preview(b, "upgradeMk", uid, -1, plating + " to Mk " + C.roman(mark["new"]), item)
 
@@ -1866,7 +1884,7 @@ func _build_broker() -> void:
 		var head := _tipped(_section("Recovered mind-stamps (%d)" % cores.size()), CORE_WORDS)
 		_broker_box.add_child(head)
 		for i in cores.size():
-			var card := _hull_card(C.incoming_ship(cores[i]), "core:" + str(i), head)
+			var card := _hull_card(C.incoming_ship(cores[i]), "core:" + str(i), head, float(C.coreCost(cores[i])), "credits")
 			var b := _campaign_button("Rebuild %s cr" % C.numstr(C.coreCost(cores[i])), "restoreCore", i, cores[i])
 			b.tooltip_text = "Rebuild for %s cr\n%s" % [C.numstr(C.coreCost(cores[i])), CORE_WORDS]
 			_with_reason(card.foot, b, _core_block(cores[i]))
@@ -1923,6 +1941,7 @@ func _refit_for_sale(i: int, head: Control) -> void:
 		card.add_words("Grafted" if is_ch else "Bought")
 		return
 	var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
+	_cost_pills(card, 0.0, float(quote["cost"]), str(quote["currency"]), 1)   # under what it does, above its figures
 	var verb := "Grow & graft on " if is_ch else "Buy & fit on "
 	var b := _campaign_button(verb + str(selected["name"]), "buyFitMod", "%d:%s" % [i, uid], mod)
 	if str(fit["reason"]).is_empty():
@@ -1942,13 +1961,48 @@ func _add_offer(list: VBoxContainer, card: ShipOfferCard, head: Control) -> void
 	card.foot.set_meta("yard_group", head)
 
 
-func _hull_card(ship: Dictionary, key: String, head: Control) -> ShipOfferCard:
+# What an offer costs, as framed figures under its name: the command points it takes and its price (issue 4597). The meter
+# in the head and the bench still show what the purchase changes.
+func _cost_pills(card: ShipOfferCard, points: float, cost: float, currency: String, at := 0) -> void:
+	var pad := MarginContainer.new()
+	pad.name = "OfferCosts"
+	pad.mouse_filter = MOUSE_FILTER_IGNORE
+	pad.add_theme_constant_override("margin_top", px(4))
+	pad.add_theme_constant_override("margin_bottom", px(4))
+	var row := HFlowContainer.new()
+	row.mouse_filter = MOUSE_FILTER_IGNORE
+	pad.add_child(row)
+	row.add_theme_constant_override("h_separation", px(8))
+	row.add_theme_constant_override("v_separation", px(4))
+	if points > 0.0:
+		var used: float = C.fleetCP()
+		var cap: float = C.commandCap()
+		var fits := used + points <= cap
+		var tip := "%s takes %s command point%s. Your fleet uses %s of %s now." % ["This bio-ship" if C._is_chorus() else "This ship",
+			C.numstr(points), "" if points == 1.0 else "s", C.numstr(used), C.numstr(cap)]
+		if not fits:
+			tip += " It does not fit under your limit."
+		var cp := T3.stat_pill(C.numstr(points), "CP", &"neutral" if fits else &"bad", "cp_slot", k, tip)
+		cp.name = "CpPill"
+		row.add_child(cp)
+	var bio := currency == "bio"
+	var funds := float(C.or_(C.RUN.get("bio" if bio else "credits"), 0))
+	var unit := "biomass" if bio else "credits"
+	var price := T3.stat_pill(C.numstr(cost), "biomass" if bio else "cr", &"money", "bio_cost" if bio else "credit_cost", k,
+		"This costs %s %s. You have %s." % [C.numstr(cost), unit, C.numstr(funds)])
+	price.name = "PricePill"
+	row.add_child(price)
+	card.beside.add_child(pad)
+	card.beside.move_child(pad, at)
+
+
+func _hull_card(ship: Dictionary, key: String, head: Control, cost: float, currency: String) -> ShipOfferCard:
 	var card := ShipOfferCard.new()
 	card.setup_ship(C, k, ship, sy_theme, _get_offer_portrait(ship), _available < 520.0)
 	var hull: Dictionary = C.HULLS[ship["tpl"]]
-	var points: float = hull["cp"]
-	card.line.mouse_filter = MOUSE_FILTER_PASS
-	card.line.tooltip_text = "Takes %s command point%s of your fleet's limit (%s of %s used now)." % [C.numstr(points), "" if points == 1 else "s", C.numstr(C.fleetCP()), C.numstr(C.commandCap())]
+	var slots := int(hull.get("slots", 0))
+	card.line.text = "%s, %d %s slot%s" % [C.clsName(hull["cls"]), slots, "graft" if C._is_chorus() else "refit", "" if slots == 1 else "s"]
+	_cost_pills(card, float(hull["cp"]), cost, currency)
 	_add_offer(_broker_box, card, head)
 	_hull_cards.append(card)
 	# The facts the bench does not hold stay folded under the row: the variant's note, the ability's rule, the captain and
@@ -1965,7 +2019,7 @@ func _hull_card(ship: Dictionary, key: String, head: Control) -> ShipOfferCard:
 func _hull_for_sale(tpl: String, captured: bool, head: Control) -> void:
 	var offer := PreviewOp.plan(C, "buyHull", tpl, -1)
 	var quote: Dictionary = offer["rows"][0]
-	var card := _hull_card(offer["ship"], ("cap:" if captured else "yard:") + tpl, head)
+	var card := _hull_card(offer["ship"], ("cap:" if captured else "yard:") + tpl, head, float(quote["cost"]), str(quote["currency"]))
 	var verb := "Grow" if bool(C._is_chorus()) else "Buy"
 	var b := _campaign_button("%s %s %s" % [verb, C.numstr(quote["cost"]), "biomass" if quote["currency"] == "bio" else "cr"], "buyHull", tpl)
 	b.tooltip_text = "%s for %s" % [verb, _price(quote)]

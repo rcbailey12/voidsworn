@@ -734,13 +734,13 @@ func _debrief_and_wreck() -> void:
 		check(not tips.is_empty() and tips.all(func(t): return t.contains("while benched (25% share)")),
 			"B6: every bench card's hover names this run's 25%% share (%s)" % str(tips.map(func(t): return t.get_slice("\n", t.get_slice_count("\n") - 1))))
 		check(not texts.contains(".25") and not texts.contains(".75"), "A11: XP figures show at most one decimal place")
-	# B6 (review R2): the compact debrief (a window under 1200 x 700) gives its bench rows the same hover
-	root.size = Vector2i(1100, 680)
+	# B6 (review R2): the compact debrief (a page under 1000 x 700 design px) gives its bench rows the same hover
+	root.size = Vector2i(800, 1000)
 	var cui := _campaign_ui(C)
 	cui.bind(C)
 	await frames(6)
 	var cdb = cui.debrief
-	check(cdb != null and is_instance_valid(cdb) and cdb._compact, "B6 fixture: the debrief opens compact at 1100x680")
+	check(cdb != null and is_instance_valid(cdb) and cdb._compact, "B6 fixture: the debrief opens compact at 800x1000")
 	if cdb != null and is_instance_valid(cdb) and cdb._compact:
 		var rows: Array = cdb.find_children("Bench_*", "Control", true, false)
 		check(rows.size() == bench.size() and rows.all(func(r): return (r as Control).tooltip_text.contains("while benched (25% share)")),

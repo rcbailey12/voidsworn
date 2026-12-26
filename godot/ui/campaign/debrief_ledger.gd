@@ -19,6 +19,9 @@ const SYTheme = preload("res://ui/theme/shipyard_theme.gd")
 const TXT := UiF2.TEXT_PRIMARY     # T3 meaning "text"
 const TXT2 := UiF2.TEXT_SECONDARY  # T3 meaning "text_quiet"
 const TXT3 := UiF2.TEXT_MUTED      # T3 meaning "text_dim"
+# The smallest page, in design px, the full sheet reflows to. 1280x1024 at the Larger scale is 1038 x 831 (issue 3005 keeps the
+# full sheet there).
+const SHEET_MIN := Vector2(1000, 700)
 const LINK_KEYS := ["S", "L", "R", "P", "B", "V", "A", "F", "Esc"]
 const KEYS := {KEY_S: "cores", KEY_L: "hunter", KEY_R: "record", KEY_P: "spend", KEY_B: "renown", KEY_V: "hulls", KEY_A: "lineage", KEY_F: "fleet"}
 var ui
@@ -57,9 +60,10 @@ func setup(host, data: Dictionary) -> void:
 	# Issue #3005 (Astra UX07): keep the full debrief sheet intact at Large and Larger
 	# on 1080p and 1280x1024 without clamping ui.k; reflow through containers and scroll vertically when needed.
 	var vs: Vector2 = ui.get_viewport().get_visible_rect().size
-	_compact = vs.x < 1200 or vs.y < 700
 	k = ui.k
 	width = vs.x / k
+	# Issue 4597 (P2-9): design px, never raw window px. Raw px gave 1024x768 the short page although it holds 1440 design px.
+	_compact = width < SHEET_MIN.x or vs.y / k < SHEET_MIN.y
 	name = "DB1"; set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); theme = GS.ledger_theme(k)
 	var veil := TextureRect.new()
 	veil.texture = GS.ledger_veil()
@@ -219,6 +223,12 @@ func _flow(h_sep: float, v_sep := 4.0) -> HFlowContainer:
 	f.add_theme_constant_override("v_separation", px(v_sep))
 	return f
 
+func _gap(h: float) -> Control:
+	var g := Control.new()
+	g.mouse_filter = MOUSE_FILTER_IGNORE
+	g.custom_minimum_size.y = px(h)
+	return g
+
 func _hairline(vertical := false) -> ColorRect:
 	var rule := ColorRect.new()
 	rule.color = T3.colour(&"edge")
@@ -254,11 +264,13 @@ func _lossless_defeat() -> bool:
 func _empty_fleet() -> String:
 	return "No bio-ships survive." if R.get("fac") == "chorus" else "No ships still flying."
 
+func _defeat() -> bool:
+	return not d["victory"] and not d["abandoned"]
+
 func _outcome() -> String:
 	if d["victory"]: return "Flagship defeated. Sector " + C.roman(R["sector"]) + " secured."
 	if d["abandoned"]: return "The fleet stands down. Its deeds are recorded."
-	var killed := _killed_by(_last_loss())
-	return killed if killed != "" else _last_words()
+	return _last_words()
 
 # Issue 4299 (B6): a defeat names what ended it. The run's last lost ship, from her own saved record ({} without one).
 func _last_loss() -> Dictionary:
@@ -278,11 +290,55 @@ func _killed_by(record: Dictionary) -> String:
 
 func _last_words() -> String:
 	if _lossless_defeat(): return "The expedition ends in Sector " + C.roman(R["sector"]) + "."
-	return ("The last bio-ship falls silent in Sector " if R.get("fac") == "chorus" else "The last hull goes dark in Sector ") + C.roman(R["sector"]) + "."
+	return "Fleet lost in Sector " + C.roman(R["sector"]) + "."
 
 func _first_loss() -> String:
 	if d["victory"] or d["abandoned"] or int(C.META["stats"].get("losses", 0)) != 1: return ""
-	return "FIRST EXPEDITION LOST. THE LESSONS STAY." if R["fac"] == "sunward" else "FIRST RUN COMPLETE. KNOWLEDGE CARRIES FORWARD."
+	return "FIRST %s LOST. YOU KEEP ITS RENOWN." % ("EXPEDITION" if R["fac"] == "sunward" else "RUN")
+
+# Issue 4597 (bible 4.4): what a lost run earned and found, as framed figures with its own numbers. The Defeat screen shows
+# them under its one lead line, and The record repeats them. A figure of 0 has no pill, except the Renown. Only the Renown and
+# the admiral XP outlast the run: the next one starts with no Hunter known, so no words here may promise otherwise.
+static func keeps(C, R: Dictionary, k: float) -> HFlowContainer:
+	var row := HFlowContainer.new()
+	row.name = "RunKeeps"
+	row.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.mouse_filter = MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("h_separation", T3.px(8, k))
+	row.add_theme_constant_override("v_separation", T3.px(4, k))
+	var ren := C.numstr(R["carry"]["ren"]) as String
+	var renown := T3.stat_pill("+" + ren, "Renown", &"money", "renown", k,
+		"This run earned %s Renown." % ren + (" It is in your vault now, ready to spend on new unlocks." if float(R["carry"]["ren"]) > 0.0 else ""))
+	renown.name = "KeepRenown"
+	row.add_child(renown)
+	var gain := snappedf(float(C.z0(R["carry"].get("mxGain"))), 0.1)
+	if gain > 0.0:
+		var xp := T3.stat_pill("+" + C.numstr(gain), "Admiral XP", &"good", "xp_award", k,
+			"%s earned %s admiral XP this run. Levels unlock perks for later runs." % [str(C.ADMIRALS[R["admiral"]]["n"]), C.numstr(gain)])
+		xp.name = "KeepXp"
+		row.add_child(xp)
+	var weak := weaknesses(C, R)
+	if not weak.is_empty():
+		var found := T3.stat_pill(str(weak.size()), "Hunter weakness" + ("" if weak.size() == 1 else "es"), &"neutral", "focus", k,
+			"You found %s this run: %s." % ["1 Hunter weakness" if weak.size() == 1 else "%d Hunter weaknesses" % weak.size(), ", ".join(PackedStringArray(weak))])
+		found.name = "KeepWeakness"
+		row.add_child(found)
+	return row
+
+# The names of the Hunter weaknesses this run found, each once: the lessons they taught and every one revealed. The
+# Data broker's dossier names the weakness of a Hunter this run may never meet, so a meeting is not asked for.
+static func weaknesses(C, R: Dictionary) -> Array:
+	var seen := {}
+	for l in C.or_(R["carry"]["inheritance"].get("hunter", {}).get("lessons"), []):
+		seen["%s|%s" % [l.get("fac"), l.get("w")]] = [l.get("w"), l.get("fac")]
+	for N in C.or_(R.get("hunters"), {}).values():
+		if not N is Dictionary: continue
+		for w in C.or_(N.get("revealed"), []): seen["%s|%s" % [N.get("fac"), w]] = [w, N.get("fac")]
+	var names := []
+	for pair: Array in seen.values():
+		var entry = C.BattleAPI.hunter_entry(C.HUNTER_WEAK, pair[0], pair[1])
+		if entry != null: names.append(str(entry["n"]))
+	return names
 
 func _flagships_tip() -> String:
 	return "Flagships destroyed: %s." % C.numstr(R["stats"].get("bosses", 0))
@@ -374,8 +430,13 @@ func _build() -> void:
 		first_lbl.name = "FirstLossNotice"
 	var outcome := _words_in(header, _outcome(), 20, TXT)
 	Kit.set_text_role(outcome, "Run debrief", "outcome", k, "heading")
-	if outcome.text != _last_words() and not d["victory"] and not d["abandoned"]: hover(outcome, _last_words())
-	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
+	# A defeat reads one line, what ended it and what you keep. Its story ending is in The record (issue 4597).
+	var killed := _killed_by(_last_loss())
+	if killed != "": _words_in(header, killed, 17, TXT2).name = "KilledBy"
+	if _defeat():
+		header.add_child(_gap(2.0))
+		header.add_child(keeps(C, R, k))
+	var ending: String = "" if _defeat() else str(C.runEnding(R, d["victory"], bool(d["abandoned"])))
 	if ending != "":
 		var end_lbl := _words_in(header, ending, 17, TXT2)
 		Kit.set_text_role(end_lbl, "Run debrief", "ending", k, "body")
@@ -508,7 +569,10 @@ func _build_compact() -> void:
 	_compact_words(body, _headline().to_upper(), "title", TXT, GS.sheet_name())
 	if _first_loss() != "": _compact_words(body, _first_loss(), "hint")
 	_compact_words(body, _outcome(), "outcome")
-	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
+	var killed := _killed_by(_last_loss())
+	if killed != "": _compact_words(body, killed, "hint").name = "KilledBy"
+	if _defeat(): body.add_child(keeps(C, R, k))
+	var ending: String = "" if _defeat() else str(C.runEnding(R, d["victory"], bool(d["abandoned"])))
 	if ending != "": Kit.append_text(body, ending, "Run debrief", "ending", k)
 	_compact_words(body, "WHAT IT BOUGHT", "heading", TXT, GS.sheet_name(), "heading")
 	_compact_words(body, "Renown +" + C.numstr(R["carry"]["ren"]), "receipt", TXT)

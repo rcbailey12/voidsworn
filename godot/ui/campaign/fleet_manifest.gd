@@ -89,7 +89,8 @@ func meter(parent: Control, rect: Rect2, hp: float, total: float, col := GS.TEXT
 
 func picture(ship: Dictionary, rect: Rect2, parent: Control) -> void:
 	var tpl = str(ship["tpl"])
-	if not portraits.has(tpl): portraits[tpl] = Portrait.make(self, C, ship, Vector2i(ui.px(middle_w * 2), ui.px(middle_w)))
+	var render_w := minf(middle_w, 1000.0)   # issue 4597 (P1-9): an ultrawide column never asks for a 4000 px render
+	if not portraits.has(tpl): portraits[tpl] = Portrait.make(self, C, ship, Vector2i(ui.px(render_w * 2), ui.px(render_w)))
 	var art = portraits[tpl]
 	if art["texture"] == null:
 		words("Model unavailable", rect, 17, GS.TEXT2, null, parent); return
@@ -143,9 +144,10 @@ func build() -> void:
 	manifest_scroll.add_child(list)
 	for group in [damaged, C.RUN["fleet"].filter(func(s): return not damaged.has(s))]:
 		if group.is_empty(): continue
-		var heading = Control.new(); heading.custom_minimum_size.y = ui.px(40); list.add_child(heading)
+		var tight := manifest_w < 310.0   # issue 4597 (P1-11): a 5:4 or 4:3 column has no room for both on one line
+		var heading = Control.new(); heading.custom_minimum_size.y = ui.px(66 if tight else 40); list.add_child(heading)
 		head(("Damaged" if group == damaged else "Full hull") + "  " + str(group.size()), Rect2(22, 0, manifest_w, 36), 28, heading)
-		words("Command points", Rect2(manifest_w - 148, 4, 148, 28), 17, GS.TEXT2, null, heading)
+		words("Command points", Rect2(22.0 if tight else manifest_w - 148.0, 36.0 if tight else 4.0, 148, 28), 17, GS.TEXT2, null, heading)
 		for ship in group: row(ship, group == damaged, list)
 	if C.RUN["fleet"].is_empty():
 		var empty_lbl := words("No ships in the fleet.", Rect2(72, 216 + extra_y, manifest_w, 40))
@@ -181,7 +183,11 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 	var available := cp_x - start - 12
 	var wrap_class: bool = name_w + cls_w + 24 > available
 	var name_height := maxf(38, ceilf(GS.sheet_name().get_multiline_string_size(str(ship["name"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, available * k, ui.px(28)).y / k) + 4)
-	var rh := maxf(54, name_height + (24 if wrap_class else 0) + (28 if damaged else 0))
+	# issue 4597: in a narrow column a long class name takes two lines, and the row grows with it
+	var cls_font := GS.sheet_body()
+	var cls_lines := roundf(cls_font.get_multiline_string_size(hull["n"], HORIZONTAL_ALIGNMENT_LEFT, available * k, ui.px(17)).y / cls_font.get_height(ui.px(17)))
+	var cls_height := 24.0 * maxf(cls_lines, 1.0) if wrap_class else 0.0
+	var rh := maxf(54, name_height + cls_height + (28 if damaged else 0))
 	var b = Button.new(); b.text = ""; style_link(b)
 	b.custom_minimum_size.y = ui.px(rh); parent.add_child(b)
 	b.pressed.connect(func(): select_ship(str(ship["uid"])))
@@ -203,7 +209,7 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 	words(hull["n"], Rect2(start if wrap_class else start + 18 + name_w, name_height - 4 if wrap_class else 9, available if wrap_class else cls_w + 3, 26), 17, GS.TEXT2, null, b)
 	words(C.numstr(hull["cp"]), Rect2(cp_x, 9, 40, 28), 17, GS.TEXT2, GS.num(), b)
 	if damaged:
-		var y = name_height + (24 if wrap_class else 0)
+		var y = name_height + cls_height
 		var hull_col := GS.hull_tint(float(ship["hp"]), float(derived["maxHp"]), GS.TEXT2)   # issue 3352 run 4: the battle HUD's warning line
 		meter(b, Rect2(start, y + 9, available * 0.36, 5), ship["hp"], derived["maxHp"], hull_col)
 		words(C.hull_text(ship["hp"]) + " / " + C.hull_text(derived["maxHp"]), Rect2(start + available * 0.4, y - 2, available * 0.6, 28), 17, hull_col, GS.num(), b)
@@ -261,8 +267,10 @@ func refresh() -> void:
 		style_link(cancel)
 		cancel.pressed.connect(func(): mode(""))
 		v.add_child(cancel)
-	var art = Control.new(); art.custom_minimum_size.y = ui.px(middle_w * 0.54); v.add_child(art)
-	picture(ship, Rect2(0, 0, middle_w, middle_w * 0.54), art)
+	# Issue 4597 (P1-9): the art follows the column's width but never takes the refit slots' room. 16:9 is unchanged.
+	var art_h := minf(middle_w * 0.54, (height - 330.0) * 0.58)
+	var art = Control.new(); art.name = "ShipArt"; art.custom_minimum_size.y = ui.px(art_h); v.add_child(art)
+	picture(ship, Rect2(0, 0, middle_w, art_h), art)
 	v.add_child(ui.gap(16))
 	var hull = C.HULLS[ship["tpl"]]
 	v.add_child(body("REFITS", 17, GS.TEXT_DIM, GS.medium()))
@@ -317,7 +325,7 @@ func specification(ship: Dictionary) -> void:
 	# issue 4054 A10: the large hull bar takes the same low-hull warning colour as the figures above it
 	var hp = Control.new(); hp.name = "SpecHullMeter"; hp.custom_minimum_size.y = ui.px(10); v.add_child(hp)
 	meter(hp, Rect2(0, 0, sheet_w - 14 - SHEET_GUTTER, 8), ship["hp"], d["maxHp"], GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT2))
-	append_specs(v, C, ship, k)
+	append_specs(v, C, ship, k, sheet_w - SHEET_GUTTER < 290.0)   # issue 4597 (P1-12): four columns need about 284
 	var wing_honors: String = C.wingHonors(ship)
 	if not wing_honors.is_empty():
 		v.add_child(body("WING HONORS", 17, GS.TEXT_DIM, GS.medium()))

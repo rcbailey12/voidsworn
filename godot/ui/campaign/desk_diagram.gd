@@ -33,7 +33,7 @@ const MOVES := {
 	"glasswrights": "Fire and glide",
 	"eclipse": "Rise from the wreck",
 	"chorus": "Flank and swarm",
-	"meridian": "Shield wall",
+	"meridian": "Fire as one",
 }
 const TIPS := {
 	"sunward": "Move, then turn the whole line on one target. The flagship's bow lance and both broadsides converge, and side guns hit harder after moving at least 2 hexes.",
@@ -41,7 +41,7 @@ const TIPS := {
 	"glasswrights": "Shoot from range, then slip away before the reply. A ship that is not struck since its last turn refills its shields.",
 	"eclipse": "A broken hull comes back. A fallen ship reassembles from its wreck next round at 35% hull (never the flagship), and fold drives pass through ships and rocks.",
 	"chorus": "The bio-fleet swings round the flank while the swarm strikes from the front. Every kill lets the killer and nearby ships regrow.",
-	"meridian": "Hold the formation. Ships within 3 hexes of the command ship overlap their shields and fire together on the target another synced ship hit.",
+	"meridian": "Keep ships within 3 hexes of the command ship. A ship firing at a target another of them already fired on this round gets +6 aim and +12% damage.",
 }
 
 var fac := ""
@@ -183,7 +183,7 @@ static func _scene(f: String) -> Array:
 				foe,
 				{kind = "hit", c = Vector2(0.8, 0.52), at = 1.0},
 			]
-		"meridian":   # the formation holds, shields overlapping, and fires together on one target
+		"meridian":   # the formation holds close and fires together on one target (issue 4597: it gives aim, never shields)
 			return [
 				{kind = "vec", a = Vector2(0.22, 0.18), b = Vector2(0.22, 0.82), col = "edge", dashed = true, head = false, at = 0.0, to = 0.3},
 				{kind = "fire", a = Vector2(0.34, 0.18), b = Vector2(0.8, 0.46), at = 0.4, to = 1.0},
@@ -192,9 +192,6 @@ static func _scene(f: String) -> Array:
 				{kind = "pip", c = Vector2(0.22, 0.18), dir = Vector2.RIGHT, col = "own"},
 				{kind = "pip", c = Vector2(0.22, 0.5), dir = Vector2.RIGHT, col = "own", s = 1.25},
 				{kind = "pip", c = Vector2(0.22, 0.82), dir = Vector2.RIGHT, col = "own"},
-				{kind = "shield", c = Vector2(0.24, 0.18), at = 0.15},
-				{kind = "shield", c = Vector2(0.26, 0.5), at = 0.15},
-				{kind = "shield", c = Vector2(0.24, 0.82), at = 0.15},
 				foe,
 				{kind = "hit", c = Vector2(0.8, 0.5), at = 1.0},
 			]

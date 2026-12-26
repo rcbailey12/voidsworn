@@ -401,7 +401,7 @@ func _audit_debrief() -> void:
 				var lh: float = rects[0].size.y if not rects.is_empty() else 0.0
 				if str(item["text"]) == "THE FLEET IS LOST":
 					max_head = fs; head_lh = lh
-				if str(item["text"]).begins_with("The last hull"):
+				if str(item["text"]).begins_with("Fleet lost in Sector"):
 					body_fs = fs; body_lh = lh
 				if str(item["text"]) == "WHAT IT BOUGHT":
 					section_fs = fs; section_lh = lh

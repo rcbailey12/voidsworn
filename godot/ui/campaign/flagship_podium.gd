@@ -18,6 +18,7 @@ const DRIVE_LEVEL := 0.82
 const GANTRY_YAW := -23.0
 const GANTRY_TURN := 6.0
 const ORBIT_REST := 2.5
+const SILHOUETTE_INSET := 24.0
 var code := ""
 var installed := false
 var spin := true
@@ -26,6 +27,8 @@ var _vp: SubViewport
 var _camera: Camera3D
 var _fit_horizontal := 0.0
 var _fit_vertical := 0.0
+var _fit_depth := 0.0       # how far the hull's middle sits in front of the camera
+var _focus_x := -1.0        # px across the stage where the hull stands; below 0 is the stage's middle
 var _gantry := false
 var _bounds := AABB()
 var _pitch := 18.0
@@ -49,6 +52,7 @@ var _base_fill_energy := 0.0
 var _bay_fac := "sunward"
 var _bay_kit_id := "industrial"
 var _outline: TextureRect
+var _silhouette: TextureRect   # the podium's stand-in when no hull model is installed
 var _gantry_assets := {} # At most the selected hull and the last offer, held across a swap.
 
 
@@ -144,6 +148,7 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	var band_depth := -local_center.z - absf(camera_depth_axis.y) * half_height
 	var turn_depth := absf(camera_depth_axis.z) * footprint
 	_fit_horizontal = footprint / sqrt(band_depth * band_depth - turn_depth * turn_depth) / 0.94
+	_fit_depth = -local_center.z
 	_fit_vertical = tan(deg_to_rad(13.0))
 	for y in [-half_height, half_height]:
 		for z in [-footprint, footprint]:
@@ -166,10 +171,25 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	set_process(installed and spin)
 
 
+# Stands the hull over `x` (px across the stage) instead of the stage's middle (issue 4597: ultrawide windows). Below 0 puts it
+# back in the middle, which a kept podium needs when its window stops being ultrawide.
+func aim_over(x: float) -> void:
+	_focus_x = x
+	if _camera != null:   # not built yet: the build fits the camera itself
+		_fit_camera()
+
+
 func _fit_camera() -> void:
 	if size.x > 0.0 and size.y > 0.0:
-		var aspect := size.x / size.y
+		var at := clampf(_focus_x, 1.0, size.x - 1.0) if _focus_x >= 0.0 else size.x * 0.5
+		var shift := at - size.x * 0.5
+		# The turn must fit the nearer side of the stage, so a shifted hull never leaves it.
+		var aspect := 2.0 * minf(at, size.x - at) / size.y
 		_camera.fov = rad_to_deg(2.0 * atan(maxf(_fit_vertical, _fit_horizontal / aspect)))
+		_camera.h_offset = -shift / (size.y * 0.5) * _fit_depth * tan(deg_to_rad(_camera.fov) * 0.5)
+		if is_instance_valid(_silhouette):
+			_silhouette.offset_left = SILHOUETTE_INSET + maxf(0.0, shift * 2.0)
+			_silhouette.offset_right = -SILHOUETTE_INSET + minf(0.0, shift * 2.0)
 
 
 func _light_engines(view: Ship) -> void:
@@ -275,8 +295,9 @@ func _show_silhouette(hull_code: String, accent: Color) -> void:
 	tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	tr.anchor_top = 0.30
 	tr.anchor_bottom = 0.93
-	tr.offset_left = 24
-	tr.offset_right = -24
+	tr.offset_left = SILHOUETTE_INSET
+	tr.offset_right = -SILHOUETTE_INSET
+	_silhouette = tr
 
 
 func _apply_bay_quality(quality: String) -> void:

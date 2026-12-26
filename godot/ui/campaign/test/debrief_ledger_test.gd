@@ -594,7 +594,7 @@ func run() -> void:
 				var txt: String = node.text
 				if txt == "THE FLEET IS LOST": samples["headline"] = node
 				elif txt == "WHAT IT BOUGHT": samples["section"] = node
-				elif txt.begins_with("The last hull goes dark"): samples["outcome"] = node
+				elif txt == L._last_words(): samples["outcome"] = node
 				elif txt == "RUN TIMELINE": samples["caption"] = node
 			for key_name in samples:
 				var lbl_node: Label = samples[key_name]
@@ -640,8 +640,9 @@ func run() -> void:
 				check(L2.primary != null and vp2.grow(1.5).encloses(L2.primary.get_global_rect()),
 					tag2 + ": Next Run CTA visible above the fold (%s in %s)" % [str(L2.primary.get_global_rect()), str(vp2)])
 				readability(tag2)
-	# Issue 4388 R4: Flagships destroyed hover stays attached on BATTLES across both wide (1280x1024) and compact (1152x648) layouts, including 0 flagship kills.
-	for cfg_f in [[Vector2i(1280, 1024), false], [Vector2i(1152, 648), true]]:
+	# Issue 4388 R4: Flagships destroyed hover stays attached on BATTLES across both the full sheet and the compact page, including 0 flagship kills.
+	# Issue 4597 (P2-9): the page is chosen by design px. 1152x648 holds 1920 x 1080 of them, so it gets the full sheet; 800x1000 holds 864.
+	for cfg_f in [[Vector2i(1280, 1024), false], [Vector2i(1152, 648), false], [Vector2i(1024, 768), false], [Vector2i(800, 1000), true]]:
 		UiScale.set_player(1.0); root.size = cfg_f[0]
 		await frames(); ui._rescale()
 		fixture("win"); ui.render(); await frames()
@@ -737,7 +738,10 @@ func run() -> void:
 				fixture(state, fac, adm); await frames(); readability(str(sz) + " " + fac + " " + state)
 				var ending: String = C.runEnding({"fac": fac, "sector": 2 if state == "loss" else 3}, state == "win")
 				check(ending.count(". ") + 1 == 2 and ending.ends_with("."), fac + " " + state + " ending is two sentences")
-				check(all_text(ui).replace("\n", " ").contains(ending), fac + " " + state + " ending shows directly on the main debrief screen")
+				# Issue 4597: a win keeps its ending on the page. A defeat shows its lead line and what you keep, with the ending in The record.
+				check(all_text(ui).replace("\n", " ").contains(ending) == (state == "win"), fac + " " + state + " ending is on the page only after a win")
+				var kept: Control = ui.debrief.find_child("RunKeeps", true, false)
+				check((kept != null) == (state != "win"), fac + " " + state + " shows what you keep only on a defeat")
 				key(KEY_R); await frames()
 				check(all_text(ui.debrief.overlay).replace("\n", " ").contains(ending), fac + " " + state + " full ending in The record")
 				key(KEY_ESCAPE); await frames()

@@ -1806,6 +1806,9 @@ func _podium() -> Control:
 		podium.set_meta("podium_key", pkey)
 	podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	podium.offset_bottom = -px(120)
+	# Issue 4597 (P1-6): the picture bleeds to the window's left edge, so on a wide screen the hull stood left of its own
+	# name plate. Aim it over the plate's column there. Every other window keeps the middle of the stage, at any UI scale.
+	podium.aim_over(left + stage_w * 0.5 - minf(left, float(px(140))) * 0.5 if Shipyard.is_ultrawide(vs) else -1.0)
 	var plate = VBoxContainer.new(); plate.add_theme_constant_override("separation", px(4)); plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	plate.anchor_top = 1.0; plate.anchor_bottom = 1.0; plate.anchor_right = 1.0; plate.offset_left = left; plate.offset_top = -px(112); stage.add_child(plate)
 	plate.add_child(Kit.section("Your flagship", k))
@@ -1976,6 +1979,7 @@ func _map() -> Control:
 	var currency_cells = [["Biomass", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["bio"]), font_num_b, 28, GS.TEXT], [48]] if P.has("bio") else [["Credits", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["credits"]), font_num_b, 28, GS.TEXT], [48]]
 	var purse = _baseline_row(currency_cells + [
 		["Command points", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["cp"]), font_num_b, 28, GS.TEXT], [0], [" / " + C.numstr(P["cp_cap"]), font_num, 28, GS.TEXT2]], 32)
+	purse.name = "MapPurse"
 	purse.anchor_left = 1.0; purse.anchor_right = 1.0; purse.anchor_top = 1.0; purse.anchor_bottom = 1.0
 	purse.offset_right = -px(48); purse.offset_left = purse.offset_right - purse.custom_minimum_size.x; purse.offset_bottom = -px(40); purse.offset_top = purse.offset_bottom - purse.custom_minimum_size.y
 	wrap.add_child(purse)
@@ -2029,7 +2033,10 @@ func _map_chrome(wrap: Control, top: Control, purse: Control) -> void:
 		var tall := strip.get_combined_minimum_size()
 		strip.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 		strip.offset_left = left; strip.offset_right = left + tall.x
-		strip.offset_bottom = purse.offset_bottom + (tall.y - purse.custom_minimum_size.y) * 0.5; strip.offset_top = strip.offset_bottom - tall.y
+		# Issue 4597 (P1-7): on a 5:4 or 4:3 window even two badges can reach the purse, so the strip stands above it.
+		var lifted := left + tall.x > right - purse.custom_minimum_size.x
+		strip.offset_bottom = purse.offset_top - px(8) if lifted else purse.offset_bottom + (tall.y - purse.custom_minimum_size.y) * 0.5
+		strip.offset_top = strip.offset_bottom - tall.y
 	if map3d != null: map3d.chrome = [top, legend, purse, strip].filter(func(c): return c != null)
 # Issue 4299 (B4): what the stop icons and the Hunter's red diamond mean.
 func _stop_legend() -> Control:
@@ -2107,7 +2114,7 @@ func _approach_strip(H: Dictionary) -> Control:
 	return h
 
 func _condition_line(S: Dictionary) -> String:
-	var short = {"Ion season": "shields recharge 25% slower.", "Dark sector": "nebula hexes give -15 to hit.", "Wreck belt": "wreckage pays 15% more credits.", "War zone": "reinforcements arrive, +20% battle pay.", "Scarcity": "repairs restore 25% less."}
+	var short = {"Ion season": "shields recharge 25% slower.", "Dark sector": "Ships inside a nebula are 15 harder to hit.", "Wreck belt": "wreckage pays 15% more credits.", "War zone": "reinforcements arrive, +20% battle pay.", "Scarcity": "repairs restore 25% less."}
 	if C._is_chorus():
 		short["Scarcity"] = "regrowth restores 25% less."
 		short["Wreck belt"] = "wreckage yields 15% more biomass."
@@ -3567,6 +3574,7 @@ func _end_btn(text: String, act: String, arg = "", primary := false) -> Button:
 	return b
 
 func _end_style(n: Node) -> void:
+	if n.has_meta("t3_e3_pill"): return   # issue 4597: a pill keeps the kit's own faces
 	if n is Label and not (n.has_meta("end_number") and n.get_meta("end_number")): n.add_theme_font_override("font", GS.sheet_body())
 	if n is Button:
 		n.add_theme_stylebox_override("focus", UiF2.focus_box(k))
@@ -3625,17 +3633,18 @@ func _end_hunter(v: VBoxContainer, R: Dictionary) -> void:
 	for N in R.get("hunters", {}).values():
 		if not N is Dictionary: continue
 		var met = float(N.get("met", 0)) > 0 or float(N.get("beaten", 0)) > 0 or float(N.get("scars", 0)) > 0
-		if not met: continue
 		var who = c(esc(_end_hunter_name(N)), GS.HUNTER)
+		var found = "Hunter lesson: you broke " if met else "Hunter intel: you never met "   # issue 4597: event intel, such as the Data broker's dossier
 		for w in N.get("revealed", []):
 			if lessons.any(func(l): return l.get("fac") == N.get("fac") and l.get("w") == w): continue
 			var entry = C.BattleAPI.hunter_entry(C.HUNTER_WEAK, w, N.get("fac"))
-			if entry != null: v.add_child(rich("Hunter lesson: you broke " + who + ". Weakness found: " + esc(entry["n"]) + ".", 18)); shown = true
+			if entry != null: v.add_child(rich(found + who + ". Weakness found: " + esc(entry["n"]) + ".", 18)); shown = true
+		if not met: continue
 		for ad in N.get("adapt", []):
 			v.add_child(rich("Hunter lesson: " + who + " adapted. " + esc(C.hunterAdaptName(ad, N["fac"])) + ": " + esc(C.hunterAdaptWhyLine(ad, N)) + ".", 18)); shown = true
 		if float(N.get("loot", 0)) > 0:
 			v.add_child(rich("Raided: " + c(esc(N["name"]), GS.HUNTER) + "'s Hullbreakers took " + C.numstr(N["loot"]) + " " + C.hullWord() + " this run. One raider line crossed.", 18)); shown = true
-		if N.get("dead", false): v.add_child(rich("Hunter lesson: " + who + " is destroyed. Everything you learned fighting them carries forward.", 18)); shown = true
+		if N.get("dead", false): v.add_child(rich("Hunter lesson: " + who + " is destroyed.", 18)); shown = true
 	if not shown: v.add_child(lbl("No Hunter meeting this run." if int(nz.get("met", 0)) == 0 else "No weakness was taught this run.", 18, GS.TEXT2))
 
 func _end_rank_words() -> Array:
@@ -3695,7 +3704,6 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 	var R = d["run"]; var victory = d["victory"]; var s = R["stats"]; var cy = R["carry"]
 	var receipt = cy["inheritance"]; var flown = receipt["flown"]
 	var first = not victory and not d["abandoned"] and int(C.META["stats"].get("losses", 0)) == 1
-	var crusade = R["fac"] == "sunward"
 	var v = vbox(10)
 	if section == "renown":
 		var r1 = _end_row(v, "Doctrine and renown")
@@ -3798,7 +3806,8 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		var payoff: String = C.beat3Payoff(R)
 		if payoff != "": v.add_child(lbl(payoff, 18, GS.TEXT))
 		if C.jt(R.get("eatenCore")) and C.PATRONS.has(R["eatenCore"]): v.add_child(lbl("Our bio-fleet ate " + str(C.PATRONS[R["eatenCore"]]["n"]) + ". Its heat stays with us.", 18, GS.TEXT2))
-		if first: v.add_child(lbl("Your first expedition did not reach the rim, and Vesper always knew it might take more than one push. Every credit of renown, every admiral XP point, and every enemy weakness you exposed carries straight into the next fleet." if crusade else "Your fleet fell short, though the effort stays with you. Keep the renown you earned, the admiral XP you banked, and the tactical weaknesses you uncovered, and take a sharper build into the next run.", 18, GS.TEXT))
+		if first:   # issue 4597: what the first lost run earned and found, in figures. Hunter weaknesses end with the run.
+			v.add_child(lbl("This fleet's run", 18, GS.TEXT)); v.add_child(Debrief.keeps(C, R, k))
 		if victory:
 			var wf = []
 			for f in C.or_(C.META["stats"].get("wonFacs"), []): wf.append(C.FACTIONS[f]["n"])
@@ -4201,7 +4210,7 @@ func _modal(md: Dictionary) -> void:
 					"mark": RewardCard.badge("core", k, pc, str(P["glyph"])), "who": "Every bio-ship in the fleet.", "figure": ""}))
 			v.add_child(foot([abtn("Refuse", "refuseCoreEat", "", false, false, acts)]))
 		"relic":
-			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), quiet)
+			h2.call("The flagship's vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), quiet)
 			for r in d["opts"]:
 				add(v, reward_card("takeRelic", r, acts, RewardCard.dress(RewardCard.relic(C, r), k, HULL).merged({"name": C.relicName(r)})))
 			v.add_child(foot([]))
