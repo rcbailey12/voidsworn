@@ -38,7 +38,7 @@ func _run() -> void:
 		return
 	if not wide and args.has("case") and args.case != "sweep":
 		var play := _line.bind(int(args.seed), args.case == "paired")
-		var said := kit.run(play, KIT.unpack(args.ops))
+		var said := kit.run(play, KIT.unpack(args.get("ops", "")))
 		print("clean" if said == "" else "BROKEN " + said)
 		kit.close()
 		quit(int(said != ""))
@@ -56,6 +56,12 @@ func _run() -> void:
 	for line in ["late.0.0_end.0.0_pick.0.0_command.0.0_command.0.0",
 			"pick.2.0_late.0.0_end.0.0_pick.2.0_command.0.0_command.0.0"]:
 		kit.hunt("single", 1, KIT.unpack(line), _line.bind(1, false))
+	# Brace on the finished card must leave both End (the exit probe) and Command working.
+	for suffix in ["", "_command.0.0_command.0.0"]:
+		var line := KIT.unpack("late.0.0_end.0.0_pick.0.0_brace.0.0" + suffix)
+		kit.hunt("single", 15, line, _line.bind(15, false))
+	# Classic advances beyond the previous ship even if Command is pressed during playback.
+	kit.hunt("single", 24, KIT.unpack("space.0.0_command.0.0_command.0.0"), _line.bind(24, false))
 	# Stop with live aims and moves, then switch ships before committing either.
 	for n in range(1, 7):
 		var ops := KIT.unpack("foe.0.0_settle.0.0_tab.0.0_settle.0.0_blue.0.0_settle.0.0_tab.0.0_settle.0.0")
@@ -303,6 +309,7 @@ class Bare extends Battle:
 		if not auto and end_kind != "" and cause.get("early", false):
 			fail("P1: %s ended a ship inside the hand-over guard" % key)
 		var before := unspent()
+		var player_turn: bool = api.phase == "player"
 		var round_n := int(api.R.B.round)
 		actor = _active_id()
 		if actor == "":
@@ -311,7 +318,7 @@ class Bare extends Battle:
 		var ok := super._cmd(f)
 		check_classic()
 		if _classic():
-			if api.phase == "enemy" or int(api.R.B.round) != round_n:
+			if (player_turn and api.phase == "enemy") or int(api.R.B.round) != round_n:
 				count("classic")
 				if key not in END or cause.get("open", true):
 					fail("P8: %s ended a Classic turn" % key)
@@ -335,11 +342,13 @@ class Bare extends Battle:
 			if ship.side == "player" and not api.R.jt(ship.get("isSq")):
 				fleet.append(ship.id)
 		var ready := unspent()
-		# A spent card can hide an open turn. A Command need not spend it.
+		# A spent card can hide an open turn. In Classic the log stays open across End turn.
 		var pending := plog.open_for()
-		var start := fleet.find(pending) if pending in ready else fleet.find(actor) + 1
+		var start := fleet.find(actor) + 1
+		if pending in ready:
+			start = fleet.find(pending) + int(_classic())
 		super._hand_over()
-		if _classic() or ready.is_empty():
+		if ready.is_empty():
 			return
 		for i in fleet.size():
 			var id: String = fleet[(start + i) % fleet.size()]
@@ -479,7 +488,7 @@ class Bare extends Battle:
 	func press(key: String, a: int) -> void:
 		# No sleep: until a late op, every press is just inside the real half-second guard.
 		if handed_t >= 0.0:
-			handed_t = Time.get_ticks_msec() / 1000.0 - 0.45
+			handed_t = Time.get_ticks_msec() / 1000.0 - 0.40
 		var answer: bool = key == "gun" and hud.ask_panel != null
 		var cancelling := key in LET_GO and not _battle_modal_open() and not _cinematic_mode \
 			and (key != "close" or _pinned_uid != "")

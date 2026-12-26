@@ -9622,7 +9622,8 @@ func _alt_index(hk: String) -> int:
 func _order(o: String) -> void:
 	if _in_targeting_mode():
 		return
-	if sel == "" or not _can_act():
+	# canOrder checks Brace conditions but ignores activation. Reject a spent card before closing the ready ship's log.
+	if sel == "" or not _can_act() or not _usable(_sel_unit()):
 		return
 	var id := sel
 	if not bool(_ui(id).get("orders", {}).get(o, false)):
@@ -10474,10 +10475,10 @@ func _after_batches() -> void:
 		if tip_card_slot.get_slice(":", 0) != str(V.get("round", 1)) or not _usable(VU.get(tip_card_slot.get_slice(":", 2), {})):
 			_tip_turn_passed()
 		return
-	# A Command can finish while the card shows a spent ship. The ship up hasn't ended:
-	# include it in the search after up_idx, even when it is first in the fleet.
+	# A Command can finish while the card shows a spent ship. Include the ship still up,
+	# even in slot zero. Classic keeps the previous turn's log open and advances past it.
 	var up := _up_ship()
-	if up != "":
+	if up != "" and not _classic():
 		up_idx = _fleet_index(up) - 1
 	_hand_over()
 
