@@ -79,6 +79,21 @@ func _short_frame() -> void:
 		await process_frame
 
 
+# Bus, how it goes silent, and the words for it. Every one of these is on an alarm's way to the player.
+const _HUSHES := [["Master", "mute", "Master muted outright"], ["Master", "zero", "Master at zero gain"], ["sfx", "zero", "the sfx bus at zero gain"], ["ui", "zero", "the ui bus at zero gain"]]
+
+
+# Silences one bus behind the game's back and returns the way back. The mixer writes sfx and ui again on its next pass.
+func _hush(bus: String, how: String) -> Callable:
+	var i := AudioServer.get_bus_index(bus)
+	if how == "mute":
+		AudioServer.set_bus_mute(i, true)
+		return func() -> void: AudioServer.set_bus_mute(i, false)
+	var level := AudioServer.get_bus_volume_db(i)
+	AudioServer.set_bus_volume_linear(i, 0.0)
+	return func() -> void: AudioServer.set_bus_volume_db(i, level)
+
+
 func _settings(sound := true, volume := 0.8, effects := 1.0, tactical := 1.0) -> void:
 	s.set_on(sound)
 	s.set_volume(volume)
@@ -162,6 +177,25 @@ func _muted_cues() -> void:
 		_check(accents == ["breach", "shield_break"], "A10: the score still hears a breach and a shield break (Sound %s, Effects %.0f)" % ["on" if mute[0] else "off", mute[1]])
 	s.battle_accent.disconnect(hear)
 
+	# Review of PR 4654: silence set on a bus itself, not through the game's sliders
+	for hush in _HUSHES:
+		_fresh()
+		var open_guns := _db("battle_sfx")
+		var undo := _hush(hush[0], hush[1])
+		s.play("evt_hull_alarm")
+		low = await _lowest()
+		undo.call()
+		_check(_names().has("evt_hull_alarm") and is_zero_approx(low.music) and is_equal_approx(low.guns, open_guns),
+			"A10: an alarm dips nothing with %s (score %.1f dB, guns moved %.1f dB)" % [hush[2], low.music, low.guns - open_guns])
+		_fresh()
+		s.play("evt_hull_alarm")
+		var before: Dictionary = await _lowest()
+		undo = _hush(hush[0], hush[1])
+		await _lowest(Sfx.MIX_RELEASE + 0.1)
+		_check(before.music < -7.0 and is_zero_approx(_db("music_duck")), "A10: %s lets go of the alarm's running dip (%.1f to %.1f dB)" % [hush[2], before.music, _db("music_duck")])
+		undo.call()
+	_check(s.has_method("_bus_audible") and not s.call("_bus_audible", "no_such_bus"), "A10: a bus that does not exist is not audible")
+
 	_check(not s.has_method("mix_level"), "A10: sfx.gd mix_level is gone")
 	var names: Array = (Music as Script).get_script_property_list().map(func(p: Dictionary) -> String: return p.name)
 	_check(names.has("_boss") and not names.has("_after_sting"), "A10: music_player.gd _after_sting is gone")
@@ -235,12 +269,67 @@ func _muted_deaths() -> void:
 	s.set_tactical_volume(0.0)
 	s.quiet(DeathAudio.QUIET_DB, 0.3)
 	_check(is_equal_approx((await _lowest()).music, DeathAudio.QUIET_DB), "B14A: Tactical cues at 0 leaves the capital's near-silence in place")
+
+	# Review of PR 4654: a Master or Sound effects bus silenced directly. Tactical cues is not on a death's way out.
+	for hush in _HUSHES:
+		var in_the_way: bool = hush[0] != "ui"
+		_fresh()
+		var undo := _hush(hush[0], hush[1])
+		s.quiet(DeathAudio.QUIET_DB, 2.5)
+		var low: Dictionary = await _lowest()
+		undo.call()
+		_check(is_equal_approx(low.music, 0.0 if in_the_way else DeathAudio.QUIET_DB), "B14A: with %s the near-silence %s (%.1f dB)" % [hush[2], "never starts" if in_the_way else "still comes", low.music])
+		_fresh()
+		s.quiet(DeathAudio.QUIET_DB, 2.5)
+		low = await _lowest()
+		undo = _hush(hush[0], hush[1])
+		await _lowest(Sfx.MIX_RELEASE + 0.1)
+		var after := _db("music_duck")
+		undo.call()
+		var back: Dictionary = await _lowest()
+		var want := 0.0 if in_the_way else DeathAudio.QUIET_DB
+		_check(is_equal_approx(low.music, DeathAudio.QUIET_DB) and is_equal_approx(after, want) and is_equal_approx(back.music, want),
+			"B14A: %s %s a running near-silence, for good (%.1f, %.1f, then %.1f dB)" % [hush[2], "lets go of" if in_the_way else "leaves", low.music, after, back.music])
+	# The death bus drops with its own near-silence. At a very low Effects setting that must not read as a muted bus.
 	_fresh()
-	var was := AudioServer.is_bus_mute(0)
-	AudioServer.set_bus_mute(0, true)   # what alt-tab does
-	s.quiet(DeathAudio.QUIET_DB, 0.3)
-	_check(is_equal_approx((await _lowest()).music, DeathAudio.QUIET_DB), "B14A: alt-tab's mute on Master does not cancel a dip")
-	AudioServer.set_bus_mute(0, was)
+	s.set_effects_volume(0.01)
+	s.quiet(DeathAudio.QUIET_DB, 2.5)
+	await _lowest(0.4)
+	_check(is_equal_approx(_db("music_duck"), DeathAudio.QUIET_DB), "B14A: with Effects at 1%% the near-silence does not cancel itself (%.1f dB, death bus at %.0f dB)" % [_db("music_duck"), _db("death")])
+	_fresh()
+	s.death_beat(true)
+	await _lowest()
+	var unmute := _hush("Master", "mute")
+	await _lowest(Sfx.MIX_RELEASE + 0.1)
+	var held := _db("music_duck")
+	unmute.call()
+	_check(is_zero_approx(held) and is_equal_approx((await _lowest()).music, -6.0), "B14A: a muted Master lets go of the beat, and the beat is back while the picture still holds it (%.1f dB)" % held)
+
+	# Alt-tab mutes Master too, by the game's own hand. Its dips wait for the player to come back.
+	_fresh()
+	s.quiet(DeathAudio.QUIET_DB, 2.5)
+	await _lowest()
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	var away := AudioServer.is_bus_mute(0)
+	await _lowest(Sfx.MIX_RELEASE + 0.1)
+	_check(away and is_equal_approx(_db("music_duck"), DeathAudio.QUIET_DB), "B14A: alt-tab keeps a running dip for the way back (%.1f dB)" % _db("music_duck"))
+	s.stop_all()
+	s.quiet(DeathAudio.QUIET_DB, 2.5)
+	_check(is_equal_approx((await _lowest()).music, DeathAudio.QUIET_DB), "B14A: a capital that dies while the player is away still gets its near-silence")
+	var undo_zero := _hush("Master", "zero")
+	await _lowest(Sfx.MIX_RELEASE + 0.1)
+	_check(is_zero_approx(_db("music_duck")), "B14A: a Master at zero gain is silent, alt-tab or not (%.1f dB)" % _db("music_duck"))
+	undo_zero.call()
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	_check(not AudioServer.is_bus_mute(0), "B14A: coming back opens Master again")
+	# A Master the player muted before leaving is theirs: leaving does not turn it into alt-tab's mute.
+	_fresh()
+	unmute = _hush("Master", "mute")
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	s.quiet(DeathAudio.QUIET_DB, 2.5)
+	_check(is_zero_approx((await _lowest()).music), "B14A: a Master muted before alt-tab still takes no dip")
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	unmute.call()
 	finished.append("B14A")
 
 
@@ -412,6 +501,28 @@ func _torpedo_hits() -> void:
 	s.impact("torp", "meridian", FAR * 4.0, solid, at_once, "sunward", "torp")
 	_check(crits.size() == 3 and _voices("hit_heavy") == crits, "B18A: a solid torpedo hit takes no voice from a critical")
 	_check(_voices("hit").size() == 1, "B18A: with no heavy voice free it keeps the plain contact, never silence")
+	# Review of PR 4654: the same with the whole mix full, at the normal limit and with room for the criticals alone
+	var limit := int(s.max_voices)
+	for voices in [limit, 3]:
+		_fresh()
+		s.max_voices = voices
+		for i in 3:
+			s.impact("torp", "meridian", FAR * i, Weight.Severity.HEAVY, at_once, "sunward", "torp")
+		crits = _voices("hit_heavy").duplicate()
+		for cue in s.cues:
+			if int(s.cues[cue]["pri"]) > 1:
+				for i in int(s.cues[cue]["max"]):
+					if s.active.size() < voices:
+						s._start(cue, {}, [])
+		var full: Array = s.active.duplicate()
+		s.impact("torp", "meridian", FAR * 4.0, solid, at_once, "sunward", "torp")
+		_check(crits.size() == 3 and full.size() == voices and s.active == full,
+			"B18A: with all %d voices in use a solid torpedo hit cuts off nobody (%d of 3 criticals left)" % [voices, _voices("hit_heavy").size()])
+		s.max_voices = voices + 1
+		s.impact("torp", "meridian", FAR * 5.0, solid, at_once, "sunward", "torp")
+		_check(_voices("hit_heavy") == crits and _voices("hit").size() == 1 and s.active.size() == voices + 1,
+			"B18A: with one voice to spare after %d it is heard as the plain contact" % voices)
+	s.max_voices = limit
 	_fresh()
 	for i in 3:
 		s.impact("torp", "meridian", FAR * i, solid, at_once, "sunward", "torp")

@@ -521,15 +521,20 @@ static func _dipping(now: float) -> bool:
 	return _ramps.values().any(func(r: Array) -> bool: return float(r[1]) != 0.0 or now < float(r[2]) + float(r[3]) + 0.1)
 
 
-# Issue 4641 (A10, B14A): whether a voice on this bus reaches the player: neither it nor a bus it feeds is muted (Sound off,
-# or a slider at 0). Master is left out, since alt-tab mutes it and the dips must still be there on the way back.
+# Issue 4641 (A10, B14A): whether a voice on this bus reaches the player: neither it nor a bus it feeds, Master included, is
+# muted or at zero gain. Alt-tab's own mute on Master does not count: those dips must still be there on the way back.
+# Only a true zero is silence. battle_sfx and death carry the dips, so a floor such as -80 dB would let a dip at a low Effects
+# setting silence its own bus and cancel itself.
 static func _bus_audible(bus: String) -> bool:
 	var i := AudioServer.get_bus_index(bus)
-	while i > 0:
-		if AudioServer.is_bus_mute(i):
+	while i >= 0:
+		if AudioServer.get_bus_volume_linear(i) <= 0.0 or (AudioServer.is_bus_mute(i) and not (i == 0 and _focus_muted)):
 			return false
-		i = AudioServer.get_bus_index(AudioServer.get_bus_send(i))
-	return true
+		if i == 0:
+			return true
+		var send := AudioServer.get_bus_index(AudioServer.get_bus_send(i))
+		i = send if send >= 0 and send < i else 0   # like the engine, which plays a missing or later send into Master
+	return false   # no such bus
 
 
 func _cue_duck(cue: String, gain: float, bus: String) -> void:
@@ -1674,12 +1679,14 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 	elif name != "hit_acid" or bite.is_empty():
 		var contact := {"pos": pos, "weight": force, "body_fac": target_fac, "impact_volley": _impact_volley(name, pos), "impact_kill": is_kill}
 		# Issue 4641 (B18A): a solid torpedo hit borrows the critical's heavier recording, trimmed to a solid hit's level
-		# (take_gain_db). It never takes a voice from a real critical: with none free it keeps the plain contact it had before.
+		# (take_gain_db). It never takes a voice from a real critical: with none free it keeps the plain contact it had before,
+		# at the same low rank, so with the whole mix full (max_voices) that one gives way too.
 		var borrowed := name == "hit_heavy" and not Weight.has_heavy_contact(tier)
-		play(name, contact.merged({"pri": BORROWED_PRI}) if borrowed else contact)
+		if borrowed:
+			contact["pri"] = BORROWED_PRI
+		play(name, contact)
 		if borrowed and not _last_play_admitted:
-			contact["impact_volley"] = _impact_volley("hit", pos)
-			play("hit", contact)
+			play("hit", contact.merged({"impact_volley": _impact_volley("hit", pos)}, true))
 	# Issue 4399: the gun's bite sits under the material, so it plays only when the material did.
 	var gun_bite := impact_bite(fam, target_fac) if _last_play_admitted and not shield_only else ""
 	if not gun_bite.is_empty():
