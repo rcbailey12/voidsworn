@@ -443,10 +443,11 @@ func _can_use(u) -> bool: # ui3d.js canUse
 	if not R.jt(B.get("alt")) or R.jt(u.get("isSq")): return true
 	if R.jt(u.get("activated")): return false
 	return B.get("activeUnit") == null or is_same(B["activeUnit"], u)
+# Passing the guard is not yet an order: the rules can still refuse it. So each command below checks that its order will go ahead,
+# then calls R.huntStart, then acts. A refused order must leave the battle, and every ship's undo, as they were (issue 4743).
 func _guard(u) -> bool:
 	if phase != "player" or u == null or u["side"] != "player" or R.jt(u.get("dead")) or R.jt(R.B.get("busy")): return false
 	if _can_use(u):
-		R.huntStart(u)
 		if R.jt(R.B.get("alt")) and not R.jt(u.get("isSq")) and R.B.get("activeUnit") == null:
 			R.B["activeUnit"] = u; R.emit({"t": "activation", "unit": u["id"], "side": "player"})
 		return true
@@ -511,7 +512,7 @@ func _i_move(id: String, state: Dictionary, opts: Dictionary = {}) -> bool:
 	var live_state = _reachable(u, state)
 	if live_state == null or live_state.path.is_empty(): return false   # issue 4696: a second press of the same move. The ship is already there, and an empty path halted the battle
 	state = live_state
-	R.B["busy"] = true
+	R.huntStart(u); R.B["busy"] = true
 	var lf = opts.get("late_fire")
 	if lf != null:
 		var t = unit(lf.get("target")); var idx = lf.get("weapons", [])
@@ -571,7 +572,10 @@ func fire(id: String, wi: int, target_id: String, called_section = null) -> bool
 func _i_fire(id: String, wi: int, target_id: String, called_section = null) -> bool:
 	var u = unit(id); var t = unit(target_id)
 	if t == null or not _guard(u): return false
-	R.B["busy"] = true; var ok = R.fireWeapon(u, wi, t, {"called": called_section} if called_section != null else {}); _after_act(); return ok
+	var ok: bool = R.shotOk(u, u["weapons"][wi], t)   # asked first, because fireWeapon spends the undo before it refuses
+	R.B["busy"] = true
+	if ok: R.huntStart(u); ok = R.fireWeapon(u, wi, t, {"called": called_section} if called_section != null else {})
+	_after_act(); return ok
 func ability(id: String, arg = null) -> bool:
 	_enter()
 	if halted != "": var h = false; _leave(false); return h
@@ -579,6 +583,7 @@ func ability(id: String, arg = null) -> bool:
 func _i_ability(id: String, arg = null) -> bool:       # arg: {hex: {q, r}} for nova and blink; player wings launch automatically
 	var u = unit(id)
 	if not _guard(u): return false
+	if R.abilityOk(u, arg): R.huntStart(u)
 	R.B["busy"] = true; var ok = R.useAbility(u, arg); _after_act(); return ok
 func order(id: String, kind: String) -> bool:
 	_enter()
@@ -587,7 +592,7 @@ func order(id: String, kind: String) -> bool:
 func _i_order(id: String, kind: String) -> bool:       # "brace"
 	var u = unit(id)
 	if u == null or not R.canOrder(u, kind) or not _guard(u): return false
-	R.B["busy"] = true; R.giveOrder(u, kind); _after_act(); return true
+	R.huntStart(u); R.B["busy"] = true; R.giveOrder(u, kind); _after_act(); return true
 func ram(id: String) -> bool:
 	_enter()
 	if halted != "": var h = false; _leave(false); return h
@@ -595,6 +600,7 @@ func ram(id: String) -> bool:
 func _i_ram(id: String) -> bool:
 	var u = unit(id)
 	if not _guard(u): return false
+	if R.ramInfo(u) != null: R.huntStart(u)
 	R.B["busy"] = true; var ok = R.ramUnit(u); _after_act(); return ok
 # Issue 1450 (Ryan, Nov 21 2026): take back the ship's last move or turn, while nothing else has happened since (no shot, ram,
 # ability, order, Command, dice or other change: rules.gd canUndo). view().units[i].undo says when it is allowed.
@@ -626,7 +632,8 @@ func _i_rotate(id: String, dir: int) -> bool:          # +1 or -1: turn in place
 	var u = unit(id)
 	if not _guard(u): return false                  # as the game: the ship becomes the active one even if it cannot turn
 	var ok = R.canRotate(u) and R.turnRoom(u, dir)   # R497: a two-hex ship's turn is refused when its bow has no room
-	R.B["busy"] = true; R.rotateUnit(u, dir); _after_act(); return ok
+	if ok: R.huntStart(u)
+	R.B["busy"] = true; R.rotateUnit(u, dir); _after_act(); return ok   # called even when refused, to say there is no room
 # A standing order for one of your wings (ui3d.js wing select then tap): an enemy ship = strike it until it dies,
 # one of your own ships = guard it. Pass target_id = null to do nothing. Orders take effect in the wing's next swarm phase.
 func wing_order(wing_id: String, target_id: String) -> bool:
@@ -1167,7 +1174,8 @@ func _ai_activate(u) -> void:
 	if gone.call(): return
 	_bot_ability(u, false)
 	if gone.call(): return
-	if not R.jt(u.get("isSq")) and R.ramInfo(u) != null: _bot_act(u, func(): return R.tacticRam(u))
+	var hit = R.ramInfo(u) if not R.jt(u.get("isSq")) else null
+	if hit != null: _bot_act(u, R._ai_would_ram(u, hit), func(): return R.tacticRam(u))
 	if gone.call(): return
 	var foes = R.alive("enemy")
 	if foes.size() == 0: return
@@ -1211,7 +1219,8 @@ func _ai_activate(u) -> void:
 		if bt != null: fire(u["id"], i, bt["id"])
 		pass
 	if gone.call(): return
-	if not gone.call() and not R.jt(u.get("isSq")) and R.canFade(u): _bot_act(u, func(): return R.fadeMove(u))
+	if not gone.call() and not R.jt(u.get("isSq")) and R.canFade(u):
+		var route = R.fadeRoute(u); _bot_act(u, route != null, func(): return R.fadeTo(u, route))
 	if not gone.call(): end_activation(u["id"])
 
 func _bot_ability(u, after_move: bool) -> void:
@@ -1219,9 +1228,11 @@ func _bot_ability(u, after_move: bool) -> void:
 	var arg: Variant = R.botAbility(u, after_move)
 	if arg != null: ability(u["id"], arg)
 
-# A rules call run as one player action, with the same guard and auto end as the commands (ai_activate's rams).
-func _bot_act(u, fn: Callable) -> Variant:
+# A rules call run as one player action, with the same guard and auto end as the commands (ai_activate's rams and fades). goes says
+# whether the call will do anything.
+func _bot_act(u, goes: bool, fn: Callable) -> Variant:
 	if not _guard(u): return null
+	if goes: R.huntStart(u)
 	R.B["busy"] = true; var r = fn.call(); _after_act(); return r
 func hurry() -> void:
 	_enter()
@@ -1239,7 +1250,7 @@ func _i_end_activation(id = null) -> void:
 	var B = R.B
 	if not _alt or phase != "player" or R.jt(B.get("over")): return
 	if B.get("activeUnit") != null:
-		B["activeUnit"]["activated"] = true; B["activeUnit"] = null
+		R.huntStart(B["activeUnit"]); B["activeUnit"]["activated"] = true; B["activeUnit"] = null   # every order it gave may have been refused
 	elif id != null:
 		var u = unit(id)
 		if u != null and u["side"] == "player" and not R.jt(u.get("isSq")) and not R.jt(u.get("activated")):

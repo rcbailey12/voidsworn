@@ -6,6 +6,7 @@
 #   friend   a friend moves closer first          leave   the ship moves away before it fires
 #   undo     its first move is taken back and another ship goes first (then it moves again, or passes)
 #   kill     a friend falls during the activation  late    the Command comes after the ship's first order
+# An order the battle refuses starts nothing. It leaves the notes, the rest of the battle and every ship's undo as they were.
 extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -13,6 +14,9 @@ const API := preload("res://rules/battle_api.gd")
 const KEY := "malek:A:2:0"
 const BOARDS := 400
 const CASES := ["friend", "leave", "undo", "kill", "late"]
+const FIRSTS := ["move", "turn", "shot", "focus fire", "phase jump", "spinal shell", "brace", "ram", "attack run", "bot", "bot ram", "bot fade", "pass"]
+const REFUSALS := ["ram that has no way", "turn it cannot make", "turn with no room", "shot from a fired gun", "shot out of range", "shell at its own hex",
+	"shell with no hex", "jump onto a ship", "bot ram not worth it", "bot fade with no movement"]
 var api = API.new()
 var R
 var dice := RandomNumberGenerator.new()
@@ -35,7 +39,7 @@ func _init() -> void:
 	for n in BOARDS:
 		if one < 0 or n == one: play(n); played += 1
 	if one < 0:
-		check_untrained(); check_old_note(); check_floors()
+		check_untrained(); check_old_note(); check_stale_plan(); check_refusals(); check_firsts(); check_floors()
 	print("Issue 4743 The Debt Hunts: %d boards, %d FAIL, %.1f s" % [played, bad, (Time.get_ticks_msec() - from) / 1000.0])
 	print(seen)
 	quit(1 if bad else 0)
@@ -147,7 +151,7 @@ func setup(n: int, skill := KEY) -> void:
 			var h: Vector2i = board[dice.randi() % board.size()]; var f := dice.randi() % 6; var feet := hexes(u, h.x, h.y, f)
 			if feet.any(func(x): return taken.has(x) or not x in board): continue
 			for x in feet: taken[x] = 1
-			u.merge({"q": h.x, "r": h.y, "facing": f, "hp": 9999.0, "maxHp": 9999.0, "shp": 0, "shMax": 0, "sh": [0, 0, 0, 0], "sec": null, "weapons": []}, true); break
+			u.merge({"q": h.x, "r": h.y, "facing": f, "hp": 9999.0, "maxHp": 9999.0, "shp": 0, "shMax": 0, "sh": [0, 0, 0, 0], "sec": null, "weapons": [], "abCd": 9}, true); break
 		if u["side"] == "player":
 			var gun: Dictionary = R.mkWeapon("autocannon", "T", {})
 			gun.merge({"fired": false, "cdLeft": 0, "off": 0, "shots": 1, "acc": 999, "r": 40, "opt": 40}, true); u["weapons"] = [gun]
@@ -194,6 +198,7 @@ func play(n: int) -> void:
 	var friends: Array = ships.filter(func(x): return x["id"] != u["id"]); var friend = friends[0]
 	if case != "late": want(api.command(), "the Command was refused")
 	ask("at the start")
+	if not alt: refuse(u); ask("after orders it refused at the start")   # in Alternating they would make it the active ship, and no friend could go first
 	if case == "undo":
 		if not go(u, t, false, "before the undo"): return
 		ask("after its first move")
@@ -208,6 +213,7 @@ func play(n: int) -> void:
 		if case == "undo" and alt and n % 4 == 0:   # a pass is a whole activation
 			begin(u); api.end_activation(u["id"]); count("passes after an undo"); ask("after a pass")
 			enemy_turn(); return
+	if n % 8 < 5: refuse(u); ask("after orders it refused")   # before the target is turned by hand, which would end a friend's undo
 	var to = pose_near(u, t, case != "leave")
 	if to == null or R.jt(u.get("dead")): return
 	var target = t; now = photo()
@@ -261,9 +267,207 @@ func check_old_note() -> void:
 		ask("at the start")
 		if go(u, R.caps("enemy")[0], false, "an order"): ask("after an order")
 
+# ---------------- orders the battle refuses ----------------
+func print_now() -> String:   # the whole battle and its dice. A refused order may still make the ship the active one, as battle_api.gd says
+	var all: Dictionary = R.B.duplicate(); all.erase("activeUnit")
+	return str([all, R.rng.rng_u32(), api.phase])
+
+func undos() -> Array: return R.caps("player").map(func(x): return api.can_undo(x["id"]))
+
+func declined(what: String, order: Callable, was := print_now()) -> void:
+	var before := undos()
+	want(not order.call(), "the battle took a %s" % what)
+	want(print_now() == was, "a refused %s changed the battle" % what)
+	want(undos() == before, "after a refused %s these ships can undo: %s, and before it: %s" % [what, undos(), before])
+	count("refused orders"); count("refused while a move could be undone", int(true in before))
+
+func refuse(u) -> void:   # orders that no ship on any board can take
+	var id: String = u["id"]; var friend = R.caps("player").filter(func(x): return x["id"] != id)[0]; var was := print_now()
+	declined("move to a hex off the board", func(): return api.move(id, {"q": 99, "r": 99, "f": 0, "cost": 0}), was)
+	declined("move to its own place", func(): return api.move(id, {"q": u["q"], "r": u["r"], "f": u["facing"], "cost": 0}), was)
+	if not u["weapons"].is_empty(): declined("shot at a friend", func(): return api.fire(id, 0, friend["id"]), was)
+	if u["abCd"] > 0: declined("ability on cooldown", func(): return api.ability(id), was)
+	declined("made-up order", func(): return api.order(id, "made_up"), was)
+	declined("attack run at nobody", func(): return api.attack_move(id, "nobody"), was)
+	if R.ramInfo(u) == null: declined("ram at nothing", func(): return api.ram(id), was)
+
+func stand(u, q: int, r: int, f: int) -> void: u.merge({"q": q, "r": r, "facing": f}, true)
+
+func spots(t, taken: Array, away := 1) -> Array:   # the free hexes beside t, or further off
+	var here := hexes(t, t["q"], t["r"], t["facing"]); var out := []
+	for h in R.boardHexes():
+		var at_h := Vector2i(int(h.q), int(h.r))
+		if gap([at_h], here) == away and not at_h in taken: out.append(at_h)
+	return out
+
+func filled(but := {}) -> Array:   # every hex with something on it
+	var out := []
+	for x in R.B["units"]:
+		if not x.get("dead") and x["id"] != but.get("id"): out.append_array(hexes(x, x["q"], x["r"], x["facing"]))
+	return out
+
+func line_up(u, t, steps: int) -> bool:   # u faces t with this many open hexes between them
+	if u["cls"] == "Dreadnought": return false
+	var board: Array = R.boardHexes().map(func(h): return Vector2i(int(h.q), int(h.r))); var taken := filled(u); var from := Vector2i(int(t["q"]), int(t["r"]))
+	for f in 6:
+		var way: Vector2i = hexes({"cls": "Dreadnought"}, 0, 0, f)[1]; var run := range(1, steps + 2).map(func(k): return from - way * k)
+		if run.all(func(h): return h in board and not h in taken) and not from - way in hexes(t, t["q"], t["r"], t["facing"]):
+			stand(u, run[-1].x, run[-1].y, f); return true
+	return false
+
+func hunter() -> Array:   # a ship with prey, and that prey
+	for x in R.caps("player"):
+		var prey := hunted(x["id"], photo())
+		if not prey.is_empty(): return [x, api.unit(prey[0])]
+	return [R.caps("player")[0], R.caps("enemy")[0]]
+
+# The case from the review of PR 4756, in Classic, played with the refused order and without it. B moves onto the hex A planned to
+# take, so A's old plan is refused. B can still take its move back. Then B goes on to stand as close to the target as A.
+func check_stale_plan() -> void:
+	var dealt := []
+	for refused in [false, true]:
+		setup(3); at = "a stale plan in Classic, %s" % ("sent" if refused else "never sent")
+		var ships: Array = R.caps("player").filter(func(x): return x["cls"] != "Dreadnought"); var a = ships[0]; var b = ships[1]; var t = R.caps("enemy")[0]
+		var stage := [[a, 9, 6], [b, 7, 5], [t, 11, 6]]; var far: Array = R.boardHexes().filter(func(h): return gap([Vector2i(int(h.q), int(h.r))], [Vector2i(9, 6)]) > 6)
+		for x in R.B["units"]:
+			if not x in [a, b, t]: stage.append([x, int(far[4 * stage.size()].q), int(far[4 * stage.size()].r)])
+		for x in stage: stand(x[0], x[1], x[2], 0)
+		b.merge({"mp": 9, "turnsLeft": 9}, true)
+		want(api.command(), "the Command was refused")
+		var plan = to_hex(a, 9, 5); want(plan != null, "A has no way to (9,5)")
+		for lap in 2:
+			want(api.move(b["id"], to_hex(b, 9, 5)), "B could not move to (9,5)")
+			if refused: declined("stale plan", func(): return api.move(a["id"], plan))
+			want(a["treePreyRear"] == null, "A holds a note %s and has done nothing" % [a["treePreyRear"]])
+			want(api.can_undo(b["id"]), "B cannot take its move back")
+			if lap == 0: want(api.undo(b["id"]) and [b["q"], b["r"]] == [7, 5], "the undo left B on %s,%s" % [b["q"], b["r"]])
+		want(api.move(b["id"], to_hex(b, 10, 5)), "B could not move to (10,5)")
+		flank(a, t, a); want(R.shieldQuad(t, a) in [1, 3], "the shot is not on a flank")
+		var hp: float = t["hp"]; begin(a); shoot(a, t, {"quad": R.shieldQuad(t, a), "rear": false}, "with B as close as A")
+		dealt.append(hp - t["hp"])
+	want(dealt[0] > 0 and dealt[0] == dealt[1], "A's shot took %s hull after the refused order and %s without it" % [dealt[1], dealt[0]])
+
+func to_hex(u, q: int, r: int) -> Variant:
+	var ways: Array = api.reach(u["id"]).filter(func(s): return int(s.q) == q and int(s.r) == r)
+	return ways[0] if not ways.is_empty() else null
+
+# Every other way an order can fail. In Classic a friend has just moved, and can still take that back.
+func check_refusals() -> void:
+	for n in 8 * REFUSALS.size():
+		var what: String = REFUSALS[n % REFUSALS.size()]; var alt := n / REFUSALS.size() % 2 == 0
+		setup(1000 + 2 * n + int(not alt)); at = "board %d, a %s in %s" % [1000 + 2 * n + int(not alt), what, "Alternating" if alt else "Classic"]
+		want(api.command(), "the Command was refused")
+		var pair := hunter(); var u = pair[0]; var t = pair[1]; var gun: Dictionary = u["weapons"][0]; var order := Callable(); var id: String = u["id"]
+		match what:
+			"ram that has no way": u["rammed"] = true; order = func(): return api.ram(id)
+			"turn it cannot make": u["noTurn"] = true; order = func(): return api.rotate(id, 1)
+			"turn with no room":
+				u = R.caps("player").filter(func(x): return x["cls"] == "Dreadnought").pop_back()
+				if u == null: continue
+				id = u["id"]
+				for h in spots(u, filled()): R.B["terrain"][R.hkey(h.x, h.y)] = R.BLOCKING.keys()[0]
+				R._tc = {}; order = func(): return api.rotate(id, 1)
+				if R.turnRoom(u, 1): continue
+			"shot from a fired gun": gun["fired"] = true; order = func(): return api.fire(id, 0, t["id"])
+			"shot out of range":
+				gun["r"] = 1
+				if gap(photo()[id][1], photo()[t["id"]][1]) < 2: continue
+				order = func(): return api.fire(id, 0, t["id"])
+			"shell at its own hex": u.merge({"ab": "nova", "abCd": 0}, true); order = func(): return api.ability(id, {"hex": {"q": u["q"], "r": u["r"]}})
+			"shell with no hex": u.merge({"ab": "nova", "abCd": 0}, true); order = func(): return api.ability(id)
+			"jump onto a ship": u.merge({"ab": "blink", "abCd": 0}, true); order = func(): return api.ability(id, {"hex": {"q": t["q"], "r": t["r"]}})
+			_:   # a bot's turn in which the ship finds nothing worth doing. In Alternating that is a pass
+				if alt or not line_up(u, t, 1): continue
+				var other = R.caps("enemy").filter(func(x): return x["id"] != t["id"] and x["cls"] != "Dreadnought").pop_back(); var near := spots(u, filled())
+				if other == null or near.is_empty(): continue
+				stand(other, near[0].x, near[0].y, 0); u.merge({"weapons": [], "noTurn": true, "m3NoBrace": R.B["round"], "mp": 1}, true)
+				if what == "bot fade with no movement": u.merge({"fac": "glasswrights", "postFire": true, "postMp": 0}, true)
+				elif R.ramInfo(u) == null: continue
+				order = func(): api.ai_activate(id); return false
+		var friend = R.caps("player").filter(func(x): return x["id"] != id and x["cls"] != "Dreadnought")[0]
+		if not alt and not go(friend, t, true, "the friend's move"): continue
+		want(alt or api.can_undo(friend["id"]), "the friend cannot take its move back")
+		declined(what, order); count("refused: " + what); ask("after the refused order")
+		if not alt: want(api.undo(friend["id"]), "the friend's move could not be taken back"); ask("after the friend's undo")
+		elif go(u, t, false, "its own move"): declined(what, order); ask("after its move and one more refused order")
+
+# Each kind of order, taken as the ship's first. A friend is then set down beside its prey, and the prey must not change.
+func check_firsts() -> void:
+	for n in 12 * FIRSTS.size():
+		var what: String = FIRSTS[n % FIRSTS.size()]; var alt := n / FIRSTS.size() % 2 == 0
+		setup(3000 + 2 * n + int(not alt)); at = "board %d, a %s first in %s" % [3000 + 2 * n + int(not alt), what, "Alternating" if alt else "Classic"]
+		want(api.command(), "the Command was refused")
+		var pair := hunter(); var u = pair[0]; var t = pair[1]; var id: String = u["id"]; var order := Callable()
+		var friend = R.caps("player").filter(func(x): return x["id"] != id and x["cls"] != "Dreadnought")[0]
+		match what:
+			"move":
+				var to = pose_near(u, t, true)
+				if to == null: continue
+				order = func(): return api.move(id, to)
+			"turn":
+				if not R.turnRoom(u, 1): continue
+				order = func(): return api.rotate(id, 1)
+			"shot": order = func(): return api.fire(id, 0, t["id"])
+			"focus fire": u.merge({"ab": "focus", "abCd": 0}, true); order = func(): return api.ability(id)
+			"phase jump":
+				u.merge({"ab": "blink", "abCd": 0}, true); var to: Array = R.blinkHexes(u)
+				if to.is_empty(): continue
+				order = func(): return api.ability(id, {"hex": to[dice.randi() % to.size()]})
+			"spinal shell":
+				u.merge({"ab": "nova", "abCd": 0}, true); var to: Array = R.novaTargets(u)
+				if to.is_empty(): continue
+				order = func(): return api.ability(id, {"hex": to[dice.randi() % to.size()]})
+			"brace": order = func(): return api.order(id, "brace")
+			"ram":
+				if not line_up(u, t, 1) or not overtake(u, t, friend): continue
+				order = func(): return api.ram(id)
+			"attack run":
+				var plan = api.attack_plan(id, t["id"])
+				if plan == null or plan.state.path.is_empty(): continue
+				order = func(): return api.attack_move(id, t["id"])
+			"bot": order = bot_turn.bind(id)
+			"bot ram":
+				if not line_up(u, t, 2): continue
+				u["mp"] = 4; t.merge({"hp": 100.0, "maxHp": 400.0}, true); order = bot_turn.bind(id)   # weak enough to be worth it, and it lives
+				if not overtake(u, t, friend): continue
+			"bot fade":   # beside a gun, with rocks on the other hexes beside it. The bot's own move stays close, and then the ship fades back
+				if not line_up(u, t, 0): continue
+				for h in spots(t, filled()): R.B["terrain"][R.hkey(h.x, h.y)] = R.BLOCKING.keys()[0]
+				R._tc = {}
+				var gun: Dictionary = R.mkWeapon("autocannon", "T", {}); gun.merge({"fired": false, "cdLeft": 0, "off": 0, "opt": 1, "r": 2}, true); t["weapons"] = [gun]
+				u.merge({"fac": "glasswrights", "weapons": [], "postFire": true, "postMp": 2, "mp": 4, "noTurn": true, "m3NoBrace": R.B["round"]}, true); order = bot_turn.bind(id)
+			"pass":
+				if not alt: continue
+				order = func(): api.end_activation(); return true
+		if n / FIRSTS.size() % 4 < 2 or what == "pass": refuse(u)
+		begin(u); var runs: int = R.z0(R.B.get("prog"))
+		if not order.call():
+			want(what.begins_with("bot"), "the order was refused"); continue
+		if what in ["move", "turn"]: want(api.can_undo(id), "the ship cannot take its %s back" % what)
+		if what == "bot ram" and not R.jt(u.get("rammed")): continue   # it did something else first
+		if what == "bot fade" and (R.B["prog"] != runs + 1 or R.B.get("fstat", {}).get("glasswrights", {}).get("fade") != 1): continue
+		if R.jt(u.get("dead")) or R.jt(t.get("dead")): continue
+		var near := spots(t, filled())
+		if near.is_empty(): continue
+		if not what in ["ram", "bot ram"]: stand(friend, near[0].x, near[0].y, 0)
+		ask("after the order, with a friend set down by its prey")
+		count("started with a " + what, int((t["id"] in hunted(id, began[id])) != (t["id"] in hunted(id, photo()))))
+
+func overtake(u, t, friend) -> bool:   # a friend two hexes from t and out of the way. The ram takes u past it, and that must not win u the prey
+	var way: Vector2i = hexes({"cls": "Dreadnought"}, 0, 0, u["facing"])[1]; var run := range(1, 4).map(func(k): return Vector2i(int(u["q"]), int(u["r"])) + way * k)
+	var by := spots(t, filled() + run, 2)
+	if not by.is_empty(): stand(friend, by[0].x, by[0].y, 0)
+	return not by.is_empty()
+
+func bot_turn(id: String) -> bool:   # did the ship do anything
+	var was := print_now(); api.ai_activate(id)
+	return print_now() != was
+
 func check_floors() -> void:
 	at = "floors"
-	var floors := {"ties": 500, "two prey at once": 500, "flank shots on prey": 80, "flank shots on others": 80, "passes after an undo": 15, "second rounds": 30, "the enemy's move changes the answer": 30}
+	var floors := {"ties": 500, "two prey at once": 500, "flank shots on prey": 80, "flank shots on others": 80, "passes after an undo": 15, "second rounds": 30, "the enemy's move changes the answer": 30, "refused orders": 1500, "refused while a move could be undone": 300}
+	for what in FIRSTS: floors["started with a " + what] = 4
+	for what in REFUSALS: floors["refused: " + what] = 3
 	for case in CASES:
 		for order in ["Alternating", "Classic"]: floors[" %s in %s: the start and now differ" % [case, order]] = 10
 	for what in floors: want(int(seen.get(what, 0)) >= floors[what], "%s: %d, want %d or more" % [what, seen.get(what, 0), floors[what]])

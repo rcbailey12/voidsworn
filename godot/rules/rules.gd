@@ -2020,6 +2020,8 @@ func turnPlan(u, rot: int) -> TurnPlan:
 	return problem
 
 func rotateUnit(u, dir) -> void:
+	if not canRotate(u) or not turnRoom(u, dir):
+		_rotateUnit_raw(u, dir); return   # refused. It says when there is no room, and another ship's move can still be undone (issue 4743)
 	var um = undoMark(u); _rotateUnit_raw(u, dir); undoSeal(u, um)
 func _rotateUnit_raw(u, dir) -> void:
 	if not canRotate(u) or not inThisBattle(u): return
@@ -2107,7 +2109,9 @@ func undoMove(u) -> bool:
 		if e.keys[k] == null: u.erase(k)
 		else: u[k] = e.keys[k]
 	if B.get("usage") is Dictionary and e.moves != null: B["usage"]["moves"] = e.moves
-	if e.free and UNDO.stack.size() == 0 and B.get("activeUnit") != null and is_same(B["activeUnit"], u): B["activeUnit"] = null   # the first move undone: the ship has done nothing, so another may go first
+	if e.free and UNDO.stack.size() == 0 and B.get("activeUnit") != null and is_same(B["activeUnit"], u):
+		B["activeUnit"] = null   # the first move undone: the ship has done nothing, so another may go first
+		if u.get("treePreyRear") != null: u["treePreyRear"] = null   # its Debt Hunts note goes too. Without one, no key is added
 	emit({"t": "undo", "unit": u["id"], "q": int(u["q"]), "r": int(u["r"]), "f": int(u["facing"]), "active": B.get("activeUnit") != null})
 	hook("undo", u); return true
 # ======================= B3 faction identity, travelling torpedoes, B4 Hunter, verbs, wing doctrines, v54 doctrines =======================
@@ -2708,12 +2712,16 @@ func aiHurtW(u, prof) -> float:
 	elif f > 0.45: u["aiHurt"] = false
 	var k = 1.0 if jt(u.get("aiHurt")) else clamp_((0.6 - f) / 0.3, 0.0, 1.0); var x = k * k * (3.0 - 2.0 * k)
 	return 0.32 + (0.6 * prof["hurt"] - 0.32) * x
-func fadeMove(u) -> bool:
-	if u == null or not canFade(u) or jt(u.get("dead")) or jt(u.get("isSq")) or not jt(u.get("postFire")) or postFireMp(u) < 1: return false
+func fadeMove(u) -> bool: return fadeTo(u, fadeRoute(u))
+func fadeTo(u, route) -> bool:
+	if route == null: return false
+	moveUnit(u, route); fstat(u["fac"], "fade"); return true
+func fadeRoute(u) -> Variant:   # the way to safer ground after firing, or null when it stays
+	if u == null or not canFade(u) or jt(u.get("dead")) or jt(u.get("isSq")) or not jt(u.get("postFire")) or postFireMp(u) < 1: return null
 	var foes = alive("enemy" if u["side"] == "player" else "player")
-	if foes.size() == 0: return false
+	if foes.size() == 0: return null
 	var here = evalThreat(u, foes, true)
-	if here < 1.0: return false
+	if here < 1.0: return null
 	var best = null; var bv = here
 	eval_begin()
 	var reach := computeReach(u, true, true)
@@ -2723,8 +2731,8 @@ func fadeMove(u) -> bool:
 		if th < bv:
 			bv = th; best = st
 	eval_end()
-	if best == null or bv > here * 0.95: return false
-	moveUnit(u, resolveReachRoute(reach, best)); fstat(u["fac"], "fade"); return true
+	if best == null or bv > here * 0.95: return null
+	return resolveReachRoute(reach, best)
 func rocketDefense(w, t, shots: Array, res, mult = null) -> void:
 	if not jt(w.get("rockets")) or jt(t.get("isSq")): return
 	var im = 1.0 if mult == null else float(mult)
@@ -3976,6 +3984,7 @@ func systemDamage(t, forced = null, origin: Dictionary = {}) -> Variant:
 			var w = pick(ws); w["off"] = max(z0(w.get("off")), 2); return tv(w.get("n")) + " knocked out"   # B-20: a refit has no name ("undefined knocked out")
 	return _critical_fire(t, origin)
 
+func shotOk(u, w, t) -> bool: return canFire(u, w, t) or treeSecondVolleyOK(u, w, t)   # would fireWeapon take this shot as an order
 func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 	if not inThisBattle(u): return false
 	undoSpend()
@@ -6584,7 +6593,9 @@ func treeDeepBlocks(u, t) -> bool:
 	if t != null and B != null and t.get("m3Deep") != null and t["m3Deep"] == B["round"] and not jt(u.get("isSq")) and hdist(u, t) > 3: return true   # issue 1650 Unseen Copy
 	return s != null and t != null and t["side"] == "player" and jt(t.get("treeDeep")) and not jt(u.get("isSq")) and hdist(u, t) > float(s["n"])
 # Malek T3a, The Debt Hunts (issue 4743): in the salvo round, side hits count as rear hits on every enemy the ship was strictly
-# closer to than any friend when its activation started. battle_api.gd _guard notes those enemies before the ship's first order.
+# closer to than any friend when its activation started. battle_api.gd notes those enemies once the ship's first order is sure to go
+# ahead, and before it does. The note holds for the round, in Classic too. Undoing the first move takes the activation back, and the
+# note with it (undoMove). Classic has no activations, so there the note stays.
 func huntStart(u) -> void:
 	if treeSkill("debtHunts") == null or u["side"] != "player" or jt(u.get("isSq")) or _hunt_noted(u): return
 	u["treePreyRear"] = {"r": B["round"], "ids": _hunt_from(u)}
@@ -6597,12 +6608,9 @@ func _hunts(u, t) -> bool:
 	for v in caps("player"):
 		if v["id"] != u["id"] and hdist(v, t) <= d: return false
 	return true
-# Undoing its first move takes a ship's activation back, so its note counts only while it is active or has acted. Classic has no
-# activations: there the first order of the round notes the prey and the note holds for that round.
 func _hunt_noted(u) -> bool:
 	var note = u.get("treePreyRear")
-	if not note is Dictionary or note.get("r") != B["round"]: return false
-	return not jt(B.get("alt")) or jt(u.get("activated")) or (B.get("activeUnit") != null and B["activeUnit"]["id"] == u["id"])
+	return note is Dictionary and note.get("r") == B["round"]
 func treeIsRear(u, t, quad) -> bool:
 	if quad == 2: return true
 	if not (quad == 1 or quad == 3) or u == null or t == null or u["side"] != "player" or jt(u.get("isSq")): return false
@@ -8127,16 +8135,16 @@ func _novaHexOk(u, arg) -> bool:   # issue 1481 review: only a hex the nova can 
 	return false
 func useAbility(u, arg = null) -> bool:
 	var r = _useAbility_raw(u, arg); hook("ability", u); return r
-func _useAbility_raw(u, arg = null) -> bool:
+func _blink_to(u, arg) -> Variant: return arg["hex"] if (arg is Dictionary and jt(arg.get("hex"))) else autoBlink(u)
+# issue 1481: check the target hex first, so a bad blink or nova hex is refused before it counts, spends the undo
+# or plays the ability (twin: battle.js useAbility)
+func abilityOk(u, arg = null) -> bool:
 	if not inThisBattle(u) or not canAbility(u): return false
-	var a = u["ab"]
-	# issue 1481: check the target hex first, so a bad blink or nova hex is refused before it counts, spends the undo
-	# or plays the ability (twin: battle.js useAbility)
-	var blinkTo = null
-	if a == "blink":
-		blinkTo = arg["hex"] if (arg is Dictionary and jt(arg.get("hex"))) else autoBlink(u)
-		if not _blinkOk(u, blinkTo): return false
-	if a == "nova" and not _novaHexOk(u, arg): return false
+	if u["ab"] == "nova": return _novaHexOk(u, arg)
+	return u["ab"] != "blink" or _blinkOk(u, _blink_to(u, arg))
+func _useAbility_raw(u, arg = null) -> bool:
+	if not abilityOk(u, arg): return false
+	var a = u["ab"]; var blinkTo = _blink_to(u, arg) if a == "blink" else null
 	undoSpend()
 	if u["side"] == "player" and a != "launch" and rfx("coolant") > 0:   # issue 1653 Cracked Coolant Manifold: 3% hull per active use, never below 1
 		var loss := _hull_loss(u, max(1, JSM.jsround(u["maxHp"] * rfx("coolant"))), HullSource.NONLETHAL)
