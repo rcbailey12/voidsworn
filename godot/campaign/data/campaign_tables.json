@@ -1,5 +1,5 @@
 {
-  "sha256": "ff21b9561f16a5b682952afddbd58925677561d1caa1ed6713d7ba428d004660",
+  "sha256": "60455207274facda46aa7ba925ff2288fe49a4e7a2c0ec676567d4d541e251dd",
   "source": "repo root",
   "tables": {
     "WIN_TITLE": {
@@ -224,7 +224,7 @@
       "spotter": {"icon":"wings","fig":"+10% damage","short":"Wing hits expose targets this round."},
       "lastlight": {"icon":"relic_flame","fig":"+20% damage","short":"Starts below 30% flagship hull."},
       "coolant": {"icon":"coolant","fig":"-1 cooldown","fig2":"-3% hull per use","tone2":"bad","short":""},
-      "spare": {"icon":"command","fig":"+1 Command","short":"Give a second, weaker Command."},
+      "spare": {"icon":"command","fig":"+1 Command","short":"Second at Power 1"},
       "ledger2": {"icon":"fleet_slot","fig":"+1 fleet CP","fig2":"-10% battle pay","tone2":"bad","short":""},
       "ram": {"icon":"ram","fig":"+50% ram damage","fig2":"No recoil","short":""},
       "mirror": {"icon":"reflect","fig":"50% returned","short":"Reflects each ship's first hull hit."},
@@ -257,8 +257,8 @@
       "boon:r_mom": {"icon":"move","fig":{"k":"momPct","as":"pct+","u":"damage"},"short":"Per hex moved, up to 4"},
       "boon:r_jink": {"icon":"stat_evasion","on":"move","fig":{"k":"burnEv","as":"sub","u":"enemy aim"},"short":"After moving 3+ hexes"},
       "boon:r_shock": {"icon":"blast","on":"ram","fig":{"k":"ramSplash","as":"pct","u":"splash"},"short":"Rams also hit nearby enemies."},
-      "boon:e_war": {"icon":"torpedo","fig":{"k":"torpPct","as":"pct+","u":"torpedoes"},"short":""},
-      "boon:e_reload": {"icon":"reload","on":"torpedo","fig":{"k":"torpCd","as":"sub","u":"turn"},"short":"Torpedo reload","tier":{"1":{"fig2":{"k":"torpPct","as":"pct+","u":"torpedoes"}},"2":{"fig2":{"k":"torpPct","as":"pct+","u":"torpedoes"}}}},
+      "boon:e_war": {"icon":"torpedo","fig":{"k":"torpPct","as":"pct+","u":"torpedo damage"},"short":""},
+      "boon:e_reload": {"icon":"reload","on":"torpedo","fig":{"k":"torpCd","as":"sub","u":"turn"},"short":"Torpedo reload","tier":{"1":{"fig2":{"k":"torpPct","as":"pct+","u":"torpedo damage"}},"2":{"fig2":{"k":"torpPct","as":"pct+","u":"torpedo damage"}}}},
       "boon:e_kindle": {"icon":"flame","fig":{"k":"igniteCh","as":"pct","u":"fire chance"},"short":"Hull hits"},
       "boon:e_chain": {"icon":"blast","fig":{"k":"chainBoom","as":"flat","u":"damage"},"fig2":{"fix":"2 hexes"},"short":"Ships you destroy explode.","tier":{"2":{"short":"Ships you destroy explode in flame."}}},
       "boon:e_hunt": {"icon":"half_hull","fig":{"k":"huntPct","as":"pct+","u":"damage"},"short":"Targets below half hull"},
@@ -301,13 +301,13 @@
       "refit:regen": {"icon":"shield_mark","fig":{"k":"regenPct","as":"pct+","u":"recharge"},"tone":"shield","short":""},
       "refit:loaders": {"icon":"battery","fig":{"k":"battShots","as":"add","u":"shot|shots"},"short":"Batteries"},
       "refit:crystal": {"icon":"lance","fig":{"k":"lancePct","as":"pct+","u":"lance damage"},"short":""},
-      "refit:magazine": {"icon":"reload","on":"torpedo","fig":{"k":"torpCd","as":"sub","u":"reload turn"},"fig2":{"k":"torpPct","as":"pct+","u":"torpedoes"},"short":""},
+      "refit:magazine": {"icon":"reload","on":"torpedo","fig":{"k":"torpCd","as":"sub","u":"reload turn"},"fig2":{"k":"torpPct","as":"pct+","u":"torpedo damage"},"short":""},
       "refit:flakplus": {"icon":"flak","fig":{"k":"flakPlus","as":"add","x":2,"u":"shot|shots"},"fig2":{"k":"flakPlus","as":"add","u":"range"},"short":"Point defense"},
       "refit:damcon": {"icon":"repair","fig":{"k":"hullRegenPct","as":"pct+","u":"hull"},"short":"Every turn"},
       "refit:hangar": {"icon":"wings","fig":{"k":"hangar","as":"add","u":"wing|wings"},"fig2":{"k":"hangar","as":"add","u":"spare|spares"},"short":""},
       "refit:cogitator": {"icon":"crit","fig":{"k":"crit","as":"pts+","u":"critical"},"short":""},
       "refit:impact_bracing": {"icon":"ram","fig":{"k":"ramGuard","as":"pct-","u":"ram recoil"},"short":""},
-      "refit:chaser": {"icon":"arc_fore","fig":{"fix":"+30 degree arc"},"fig2":{"k":"chaser","as":"pct-","u":"in new arc"},"tone2":"bad","short":"Fixed guns"},
+      "refit:chaser": {"icon":"arc_fore","fig":{"fix":"+30 degree arc"},"fig2":{"k":"chaser","as":"pct-","u":"damage in new arc"},"tone2":"bad","short":"Fixed guns"},
       "refit:spill": {"icon":"bolt","on":"shield","fig":{"k":"spill","as":"pct+","u":"damage"},"short":"Losing shields charges the next gun."},
       "refit:relay": {"icon":"brace","on":"formation","fig":{"k":"relayCover","as":"pct-","u":"hull damage"},"short":"Brace also covers one damaged ally."}
     },

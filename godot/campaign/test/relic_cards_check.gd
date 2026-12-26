@@ -8,7 +8,7 @@ extends SceneTree
 ##             relic's own effect, the rest are played on the real rules. A cost is on a pill of its own, in the cost tone.
 ##   10 to 12. The Chorus never reads "credits", the hover is the rule and then one flavour sentence, and no text has a long
 ##             dash or a semicolon.
-## Then seventeen planted faults that must each be caught.
+## Then eighteen planted faults that must each be caught.
 ## Run: godot --headless --path godot --script res://campaign/test/relic_cards_check.gd
 @warning_ignore_start("untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 
@@ -65,8 +65,10 @@ func _run() -> void:
 			var bad := _faults(C.RELIC_CARDS)
 			check(bad.is_empty(), "all %d relic cards are whole and true for %s (faults: %s)" % [C.RELIC_CARDS.size(), run[1], bad])
 		_chorus_words()
-		var powers := _commands()
-		check(powers[0] > powers[1] and powers[1] > 0.0, "the Reserve Signal Key's Command is the weaker one, as its card says %s" % [powers])
+		# The card says "Second at Power 1", whenever the first one was given and however strong it was.
+		for given: Array in [[1, 1.0], [2, 2.0], [3, 3.0]]:
+			var powers := _commands(given[0])
+			check(powers == [given[1], 1.0], "a Command in round %d is Power %d, and the Reserve Signal Key's in the next round is Power 1 %s" % [given[0], given[1], powers])
 		_planted()
 	StaticCaches.clear_all()
 	print("%s: relic cards check (%d failed)" % ["PASS" if fails == 0 else "FAIL", fails])
@@ -231,7 +233,7 @@ func _live_numbers() -> Dictionary:
 		"spotter": [run.call("spotter", "spotter", 100.0)],
 		"lastlight": [run.call("lastlight", "lastlight", 100.0), _standard_burns()],
 		"coolant": [_cooldown([]) - _cooldown(["coolant"]), run.call("coolant", "coolant", 100.0)],
-		"spare": [run.call("spare", "spare")],
+		"spare": [run.call("spare", "spare"), _commands(1)[1]],
 		"ledger2": [_command_points(), run.call("ledger2", "credPct", -100.0)],
 		"ram": [run.call("ram", "ramCharter", 100.0)],
 		"mirror": [run.call("mirror", "mirror", 100.0)],
@@ -329,14 +331,13 @@ func _cooldown(relics: Array) -> float:
 	return R.abilityCd(_battle(relics)[0][0])
 
 
-# Reserve Signal Key: the Power the first Command shows in round 3, and the second one a round later.
-func _commands() -> Array:
-	_new_run("vex", "sunward")
+# Reserve Signal Key: the Power the first Command shows in this round, and the second one a round later.
+func _commands(first_round: int) -> Array:
 	_battle(["spare"])
-	R.B["round"] = 3
+	R.B["round"] = first_round
 	var first: float = R.cmdTier() + 1.0
 	if not R.useCommand("player"): return [first, -1.0]
-	R.B["round"] = 4
+	R.B["round"] = first_round + 1
 	return [first, R.cmdTier() + 1.0 if R.canCommand("player") else -1.0]
 
 
@@ -397,6 +398,7 @@ func _planted() -> void:
 		["a mark that does not exist", "mark mirror", func(t): t["mirror"]["icon"] = "mirrored", crusade],
 		["a second crate", "crate martyr", func(t): t["martyr"]["icon"] = "salvage", crusade],
 		["a figure off by one", "live gunnery", func(t): t["gunnery"]["fig"] = "+16% damage", crusade],
+		["a second Command with no Power", "live spare", func(t): t["spare"]["short"] = "Give a second, weaker Command.", crusade],
 		["a second figure off by one", "live armourweave", func(t): t["armourweave"]["fig2"] = "+11% brace block", crusade],
 		["a 7-word line", "length ram", func(t): t["ram"]["short"] = "Your rams hit harder with no recoil.", crusade],
 		["a 5-word line with no full stop", "length spore", func(t): t["spore"]["short"] = "Your ships repair each turn", crusade],

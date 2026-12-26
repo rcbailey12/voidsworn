@@ -4,10 +4,12 @@ extends SceneTree
 ##      fewer, and none of the words the bible retired.
 ##   2. Truth: real battle maps are generated and played. A wreck or a rock mass that a map starts with blocks fire and
 ##      movement. The only wreck a ship can cross is one left by a ship destroyed in battle (a small ship leaves none). It
-##      and a loose asteroid cost the price the briefing prints (nothing for a fleet with fold drives), and no ship ends its
-##      move on either.
+##      and a loose asteroid cost the price the briefing prints (nothing for a ship with a fold drive, in any fleet), and no
+##      ship ends its move on either. The gate fleet's hover says every clause of FAC_RULES that an enemy has, and how many
+##      Eclipse ships return.
 ##   3. Cards: all 102 faces, a protocol at all four rarities, at three windows by three UI scales. The digit stands in the
-##      left gutter before the mark, the words follow, the pills end the card, and no two pieces of a card touch.
+##      left gutter before the mark, the words follow, the pills end the card, and no two pieces of a card touch. The cards
+##      of a real offer stand as tall as its tallest.
 ##   4. Briefing: the six gate fleets with every condition, none at all, and every region, at the same nine sizes. Its rows
 ##      are pills with the rule on a hover the keys can reach, no piece touches another or leaves the frame, and the Enemy
 ##      Dossier moves neither the frame nor its own button.
@@ -38,6 +40,25 @@ const MAX_WORDS := 6
 const RETIRED := ["squadron", "accuracy", "armour", "of pool", "the rest repair", "hex reach", "transit repairs", "jump complete", "clear lanes"]
 const WRECKS := "Map wrecks block fire and movement. Only ships destroyed in battle leave wrecks you can cross."
 const MAP_SEEDS := 24
+# What FAC_RULES says of each faction, clause by clause, and the gate hover's words for it. "" is a bonus only a player earns.
+const GATE_FACTS := {
+	"sunward": [["After moving 2 or more hexes, flank guns deal 45% more damage.", "Flank guns deal 45% more damage after moving 2 or more hexes."],
+		["Brace covers one adjacent ally facing the same way.", "A ship that Braces covers 1 adjacent ally facing the same way."]],
+	"hullbreakers": [["Heavy rams hit harder with less recoil.", "Rams hit harder and take less recoil."], ["Rocket salvos replace torpedoes.", "Rocket salvos replace torpedoes"],
+		["No lances.", "They have no lances."], ["Win with wrecks for +20 cr.", ""], ["Tow hulls up to 2 CP.", ""]],
+	"glasswrights": [["Shields refill at turn start if the ship was not struck since its last turn.", "Shields refill at the start of a turn if the ship was not hit since its last one."],
+		["If struck, only normal regen.", "A ship that was hit gets only its normal recharge."],
+		["Ships can slip after firing (1 hex after a bonus for not moving)", "Ships can still move after firing (1 hex if holding still earned a bonus)"], [", but cannot Brace.", ", but cannot Brace."]],
+	"eclipse": [["An eligible fallen ship reassembles next round with 35% hull", "1 fallen ship returns the next round at 35% hull, or 2 when the flagship has 6 or more escorts."],
+		[", but never the flagship.", "The flagship never returns."], ["Eclipse hulls have no shields.", "They have no shields."],
+		["Fold drives pass through ships, rocks and wrecks at no extra cost.", "Fold drives cross ships, loose asteroids and battle wrecks at no extra cost."]],
+	"chorus": [["Living bio-ships regrow carapace each round", "Ships regrow hull each round."], [", and ship kills let the killer and nearby allies regrow more.", "A ship kill lets the killer and its nearby allies regrow more."],
+		["Their bio-hulls have no shields.", "They have no shields."]],
+	"meridian": [["Ships within 3 hexes of their command ship gain aim and damage against targets another synced ship fired on this round.",
+			"Ships within 3 hexes of the command ship gain aim and damage against a target another of them fired on this round."],
+		["They can also back away for 1 movement instead of 2.", "Backing away costs them 1 movement instead of 2."],
+		["Lose the command ship and sync is gone for the battle.", "Destroy the command ship and the sync is gone for the battle."]],
+}
 
 
 # Every error the engine or a script prints while the check runs. The placeholder hulls stand in for art a headless checkout
@@ -96,6 +117,7 @@ func _run() -> void:
 	C.arcs_on = true
 	_check_words()
 	_check_maps()
+	_check_gate_rules()
 	var orphans := _orphans()
 	ui = CampaignUI.new()
 	ui.use_3d_map = false
@@ -110,6 +132,7 @@ func _run() -> void:
 	ui.map3d.intel = MapIntel.new(C)
 	await _resize(WINDOWS[1], 1.0)
 	await _check_planted_cards()
+	await _check_planted_offer()
 	await _check_planted_briefings()
 	for i in WINDOWS.size() * SCALES.size():
 		var window: Vector2i = WINDOWS[i / SCALES.size()]
@@ -117,6 +140,7 @@ func _run() -> void:
 		await _resize(window, scale)
 		var tag := "at %dx%d, %.2f" % [window.x, window.y, scale]
 		await _check_cards(tag)
+		await _check_offer(tag)
 		await _check_briefings(tag, i)
 	C.modal_d = null
 	ui.queue_free()
@@ -285,8 +309,61 @@ func _check_maps() -> void:
 		for kind: String in ["rock", "hulk"]:
 			var got := _crossing(api, fac, ship, kind)
 			check(got == [clear[0] + price, false, true], "%s crosses a %s for %d extra, cannot stop on it, and cannot shoot through it (%s, clear %s)" % [fac, kind, price, got, clear])
+	# The drive is the ship's own: a captured ship crosses at its own maker's price in any fleet, and each hover says so.
+	for ship: Array in [["sunward", "d_scythe", 0.0, Briefing.HAZARDS["belt"], "costs 1 extra movement, or none with an Eclipse fold drive."],
+			["eclipse", "penitent", 1.0, Briefing.FOLD_BELT, "A captured ship without one pays 1 extra movement."]]:
+		var open := _crossing(api, ship[0], ship[1], null)
+		var rock := _crossing(api, ship[0], ship[1], "rock")
+		check(rock[0] == open[0] + ship[2] and ship[3]["rule"].contains(ship[4]), "a captured %s in a %s fleet crosses a rock for %d extra, and the hover says so (%s, clear %s)" % [ship[1], ship[0], ship[2], rock, open])
 	check(str(Briefing.HAZARDS["belt"]["pills"][1][1]) == "+1 movement to cross" and str(Briefing.FOLD_BELT["pills"][1][1]) == "Free to cross", "the briefing prints those prices")
 	check(Briefing.HAZARDS["graveyard"]["pills"].map(func(p): return p[1]) == ["Blocks fire", "Blocks movement"] and Briefing.HAZARDS["graveyard"]["rule"] == WRECKS, "and says that map wrecks are solid")
+
+
+# The clauses of a faction's rule that GATE_FACTS does not hold.
+func _unsaid(rule: String, facts: Array) -> String:
+	for fact: Array in facts:
+		if not rule.contains(fact[0]): return "\"%s\" is not its rule" % fact[0]
+		rule = rule.replace(fact[0], "")
+	return rule.strip_edges()
+
+
+# How many Eclipse ships come back when a gate fleet with this many escorts is destroyed ship by ship.
+func _returns(api: API, escorts: int) -> Array:
+	var foes: Array = range(escorts).map(func(_i): return "d_scythe") + ["d_boss"]
+	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "sunward", "fleet": ["penitent"], "fac": "eclipse", "enemies": foes,
+		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 2})
+	var R = api.R
+	var own: Dictionary = R.B["units"].filter(func(x): return x["side"] == "player")[0]
+	var fleet: Array = R.B["units"].filter(func(x): return x["side"] == "enemy" and not R.jt(x.get("isSq")))
+	for x: Dictionary in fleet: R.killUnit(x, own)
+	return [fleet.size() - 1, fleet.filter(func(x): return x.get("riseAt") != null).map(func(x): return x["t"]["n"])]
+
+
+func _check_gate_rules() -> void:
+	for fac: String in C.TB["FAC_RULES"]:
+		var left := _unsaid(C.TB["FAC_RULES"][fac]["d"], GATE_FACTS.get(fac, []))
+		check(left == "", "every clause of %s's rule has its words on the gate hover (%s)" % [fac, left])
+	check(_unsaid(C.TB["FAC_RULES"]["sunward"]["d"] + " Ships ram twice.", GATE_FACTS["sunward"]) != "", "planted: a new clause in a faction's rule is caught")
+	var api := API.new()
+	api.load_rules()
+	for escorts: int in [1, 3, 5, 6, 8]:
+		var got := _returns(api, escorts)
+		check(got[0] == escorts and got[1].size() == (2 if escorts >= 6 else 1) and not got[1].has(C.HULLS["d_boss"]["n"]), "%d of %d Eclipse escorts return, and the flagship never does (%s)" % [2 if escorts >= 6 else 1, escorts, got])
+	# A Sunward ship that Braces covers one of the two beside it, and only Glasswrights keep movement after firing.
+	_battle(api, "open", 7)
+	var R = api.R
+	R.B["terrain"] = {}
+	var row: Array = [R.B["units"].filter(func(x): return x["side"] == "player")[0]]
+	for i in 2:
+		row.append(row[0].duplicate(true))
+		row[-1]["id"] = "beside%d" % i
+		R.B["units"].append(row[-1])
+	for i in 3: row[i].merge({"q": 6 + int(R.DIRS[1][0]) * (i - 1), "r": 8 + int(R.DIRS[1][1]) * (i - 1), "facing": 0}, true)
+	check(R.braceCover(row[1]).size() == 1, "a braced Sunward ship covers 1 adjacent ally of 2")
+	row[0]["facing"] = 3
+	row[2]["facing"] = 3
+	check(R.braceCover(row[1]).is_empty(), "and none that faces another way")
+	check(C.TB["FAC_RULES"].keys().filter(func(fac): return R.canFade({"fac": fac})) == ["glasswrights"], "only a Glasswright ship moves after firing")
 
 
 # ---------------------------------------------------------------- 3: cards
@@ -370,10 +447,51 @@ func _check_cards(tag: String) -> void:
 		var bad := _card_faults(cards[i], faces[i][1], str(1 + i % 9))
 		check(bad.is_empty(), "%s %s: %s" % [faces[i][0], tag, bad])
 	check(shelf.size.x <= wide + 1.0, "no card is wider than the Vault gives it %s (%d in %d)" % [tag, shelf.size.x, wide])
-	var tall := {}   # how tall the cards stand -> on how many
-	for card: Control in cards: tall[card.size.y] = tall.get(card.size.y, 0) + 1
-	check(tall.size() == 1, "one pill or two, a line or none, the cards stand equally tall %s (%s)" % [tag, tall])
+	var tall := {}   # the height a card needs -> on how many
+	for card: Control in cards: tall[RewardCard.own_height(card)] = tall.get(RewardCard.own_height(card), 0) + 1
+	check(tall.size() == 1, "one pill or two, a line or none, the cards need one height %s (%s)" % [tag, tall])
 	shelf.free()
+
+
+# The Rare offer from Kovar that PR 4605's first review measured: the ships it helps are named on some cards and not others.
+func _open_offer() -> Array:
+	_new_run("sunward")
+	C.RUN["fleet"] = ["penitent", "harrow", "warden"].map(func(tpl): return C.newShip(tpl))
+	C.rng.rnd_seed(15)
+	C.RUN["reward"] = {"kind": "elite", "stage": "pick", "rw": {"k": "boon", "p": "iron"}, "boonOffer": C.rollBoonOffer("iron", 1)}
+	C.show_page("battle", {}, [])
+	C.resumeReward()
+	await _frames(6)
+	return _shown(ui.modal_box, "*", "PanelContainer").filter(func(c): return c.has_meta("reward_card"))
+
+
+func _offer_faults(cards: Array) -> Array:
+	var out := []
+	var tall: Array = cards.map(func(c): return c.size.y)
+	if cards.size() != 3 or tall.max() - tall.min() > 0.5: out.append("uneven: %s" % [tall])
+	if tall.max() > cards.map(RewardCard.own_height).max() + 0.5: out.append("loose: %s on %s" % [tall, cards.map(RewardCard.own_height)])
+	return out
+
+
+func _check_offer(tag: String) -> void:
+	var cards := await _open_offer()
+	check(_offer_faults(cards).is_empty(), "one offer's cards stand as tall as its tallest %s (%s)" % [tag, _offer_faults(cards)])
+	var bar: ScrollBar = ui._modal_scroll.get_v_scroll_bar()
+	check(bar.max_value <= bar.page + 1.0 and Rect2(Vector2.ZERO, Vector2(root.size)).encloses(_box().get_global_rect()), "and the offer fits its window with no scroll %s (%d in %d)" % [tag, bar.max_value, bar.page])
+	C.modal_d = null
+
+
+func _check_planted_offer() -> void:
+	var cards := await _open_offer()
+	var needs: Array = cards.map(RewardCard.own_height)
+	check(needs.max() - needs.min() > 8.0, "the offer's cards need different heights by themselves (%s)" % [needs])
+	for c: Control in cards: c.custom_minimum_size.y = 0.0
+	await _frames()
+	check(_offer_faults(cards).any(func(f): return f.begins_with("uneven")), "planted: cards left at their own heights are caught (%s)" % [_offer_faults(cards)])
+	cards[0].custom_minimum_size.y = needs.max() + 40.0
+	await _frames()
+	check(_offer_faults(cards).any(func(f): return f.begins_with("loose")), "planted: a card taller than any needs is caught (%s)" % [_offer_faults(cards)])
+	C.modal_d = null
 
 
 func _check_planted_cards() -> void:
@@ -474,6 +592,10 @@ func _briefing_faults(gate: String, cond, region: String) -> Array:
 	for p: Control in _pills(box):
 		var figure := _shown(p, "PillFigure")
 		if (p.get_meta("t3_pill_tone", &"") == &"money") != (not figure.is_empty() and figure[0].get_theme_color("font_color").is_equal_approx(UiF2.MONEY)): out.append("money: %s" % _says(p))
+	var said := _hover(_row("gate_fleet"))
+	if not said.begins_with(str(C.TB["FAC_RULES"][gate]["n"]) + ". "): out.append("gate: the hover starts \"%s\"" % said.left(40))
+	for fact: Array in GATE_FACTS[gate]:
+		if fact[1] != "" and not said.contains(fact[1]): out.append("gate: the hover leaves out \"%s\"" % fact[1])
 	if hazard["leg"] == "graveyard":
 		var wrecks := _row("route_hazard")
 		if wrecks == null or _pills(wrecks).map(_says) != ["Blocks fire", "Blocks movement"] or not _hover(wrecks).ends_with(" jumps. " + WRECKS): out.append("wrecks: %s" % ("no row" if wrecks == null else _says(wrecks) + " / " + _hover(wrecks)))
@@ -520,6 +642,9 @@ func _check_planted_briefings() -> void:
 		"money": func(): _shown(_pills(_row("sector_condition"))[-1], "PillFigure")[0].add_theme_color_override("font_color", Color.WHITE),
 		"row": func(): _pills(_row("gate_fleet"))[0].hide(),
 		"outside": func(): _shown(_box(), "RowMark")[0].top_level = true,
+		"gate": func():
+			var chip: Control = _shown(_row("gate_fleet"), "*", "PanelContainer").filter(func(p): return p is ExplainChip)[0]
+			chip.accessibility_description = chip.accessibility_description.replace(", or 2 when the flagship has 6 or more escorts", ""),
 	}
 	for fault: String in plants:
 		await _open("sunward", "eclipse", "scarce", region)

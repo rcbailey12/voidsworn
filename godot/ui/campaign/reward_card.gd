@@ -18,7 +18,7 @@ const RewardFace = preload("res://ui/campaign/reward_face.gd")
 
 # Design px. The key's gutter and the pills' rail are one width on every card, so names, tags and pills line up down a list.
 const GUTTER := 26.0
-const RAIL := 214.0   # the widest pill, a Rare "+52.5% lance damage"
+const RAIL := 232.0   # the widest pill, a Rare "+37.5% torpedo damage"
 const PILL_GAP := 6.0
 # Ryan's Look A, design px: one large mark in a well, and a small heavy one in its corner for what the reward works on.
 const BADGE := 48.0
@@ -207,9 +207,12 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 	b.set_meta("reward_card", true)
 	full_text(b, str(spec.get("tip", "")), k)
 	var row := HBoxContainer.new()
+	row.name = "RewardRow"
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", T3.px(16, k))
 	b.add_child(row)
+	b.tree_entered.connect(_level_soon.bind(b))
+	row.minimum_size_changed.connect(_level_soon.bind(b))   # its words have wrapped again
 	if spec.has("key"): row.add_child(_gutter(str(spec["key"]), k))
 	if spec.get("mark") is Control:
 		var mark: Control = spec["mark"]
@@ -253,7 +256,7 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 		rail.alignment = BoxContainer.ALIGNMENT_CENTER
 		rail.size_flags_horizontal = Control.SIZE_SHRINK_END
 		rail.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		# Room for two pills on every card that has one, so one offer's cards stand equally tall. Its text can round a pill up
+		# Room for two pills on every card that has one, so a card is no shorter for having one. Its text can round a pill up
 		# by a pixel.
 		rail.custom_minimum_size = Vector2(T3.px(RAIL, k), 2 * (T3.px(T3.PILL_HEIGHT, k) + 1) + T3.px(PILL_GAP, k))
 		row.add_child(rail)
@@ -262,6 +265,30 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 			one.size_flags_horizontal = Control.SIZE_SHRINK_END
 			rail.add_child(one)
 	return b
+
+
+# One offer's cards all stand as tall as its tallest, whatever each has to say, so no choice looks like the lesser one. A
+# card's own height is known only once its lines have wrapped, so every card asks again when that changes. The list answers
+# once for all of them, later in the same frame.
+static func _level_soon(card: Control) -> void:
+	var list := card.get_parent()
+	if list == null or list.has_meta("leveling"): return
+	list.set_meta("leveling", true)
+	_level.call_deferred(list)
+
+
+static func _level(list) -> void:   # untyped: the list may be gone by now
+	if not is_instance_valid(list): return
+	list.remove_meta("leveling")
+	var cards: Array = list.get_children().filter(func(c): return c.has_meta("reward_card") and not c.is_queued_for_deletion())
+	if cards.is_empty(): return
+	var tall: float = cards.map(own_height).max()
+	for c: Control in cards: c.custom_minimum_size.y = tall
+
+
+## What a card needs for its own words and pills.
+static func own_height(card: Control) -> float:
+	return card.get_node("RewardRow").get_combined_minimum_size().y + card.sb_normal.get_minimum_size().y
 
 
 ## Words as the kit's framed pill. A first word with a number in it is the figure ("+15%" of "+15% hull"). Words with none

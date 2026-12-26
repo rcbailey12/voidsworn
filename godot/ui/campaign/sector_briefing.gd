@@ -38,7 +38,7 @@ const HAZARDS := {
 		"rule": "A ship inside loses 10 shield each turn and aims 10 points worse."},
 	"belt": {"label": "Asteroids", "on": "Asteroid belts", "terrain": "rock", "emblem": "frontier",
 		"pills": [["no_fire", "Blocks fire", &"neutral"], ["move", "+1 movement to cross", &"bad"]],
-		"rule": "Loose asteroids block fire. Crossing one costs 1 extra movement, and no ship can stop on it. Solid asteroid masses block movement too."},
+		"rule": "Loose asteroids block fire, and no ship can stop on one. Crossing one costs 1 extra movement, or none with an Eclipse fold drive. Solid asteroid masses block movement too."},
 	"graveyard": {"label": "Wreck fields", "on": "Wreck fields", "terrain": "hulk", "emblem": "boneyard",
 		"pills": [["no_fire", "Blocks fire", &"neutral"], ["no_move", "Blocks movement", &"neutral"]],
 		"rule": "Map wrecks block fire and movement. Only ships destroyed in battle leave wrecks you can cross."},
@@ -49,30 +49,32 @@ const HAZARDS := {
 		"pills": [["no_fire", "Blocks fire", &"neutral"], ["no_move", "Blocks movement", &"neutral"]],
 		"rule": "A planet blocks fire and movement."},
 }
-# A fold drive crosses rocks for nothing (MOVE_RULES over 0), so a fleet that has one reads its own belt.
+# A fold drive crosses rocks for nothing (MOVE_RULES over 0), so an Eclipse fleet reads its own belt. The drive is the ship's,
+# not the fleet's: a captured ship keeps to its own maker's rule, and both hovers say so.
 const FOLD_BELT := {"pills": [["no_fire", "Blocks fire", &"neutral"], ["move", "Free to cross", &"good"]],
-	"rule": "Loose asteroids block fire. Your fold drives cross them at no extra cost, but no ship can stop on one. Solid asteroid masses block movement too."}
-# The gate fleet: how it fights in two or three pills, that rule in full, and its flagship's one Command. A flagship always
-# fires the second step of CMD_POW, so CMD_TEXT (the first step) would understate it. campaign_ui_pt9_check.gd holds every
-# figure to the rules.
+	"rule": "Loose asteroids block fire, and no ship can stop on one. Your fold drives cross them at no extra cost. A captured ship without one pays 1 extra movement. Solid asteroid masses block movement too."}
+# The gate fleet: how it fights in two or three pills, that rule in full, and its flagship's one Command. The rule says all
+# that FAC_RULES says of an enemy, plus how many Eclipse ships return (rules.gd setupFactionRules), and leaves out only what a
+# player's own Hullbreakers earn. A flagship always fires the second step of CMD_POW, so CMD_TEXT (the first step) would
+# understate it. campaign_ui_pt9_check.gd holds every figure to the rules, and ui_wave1_bible_check.gd every clause.
 const GATE_SAYS := {
 	"sunward": {"pills": [["flank", "+45% flank damage", &"bad"], ["move", "After 2 hexes", &"neutral"]],
-		"rule": "Line of battle. Flank guns deal 45% more damage after moving 2 or more hexes.",
+		"rule": "Line of battle. Flank guns deal 45% more damage after moving 2 or more hexes. A ship that Braces covers 1 adjacent ally facing the same way.",
 		"command": "Once: its whole fleet hits 45% harder for a round."},
 	"hullbreakers": {"pills": [["ram", "Heavy rams", &"bad"], ["torpedo", "Rocket salvos", &"bad"], ["lance", "No lances", &"good"]],
-		"rule": "Close in. Rams hit harder and take less recoil. Point defense can shoot rockets down.",
+		"rule": "Close in. Rams hit harder and take less recoil. Rocket salvos replace torpedoes, and point defense can shoot them down. They have no lances.",
 		"command": "Once: +3 movement, +1 turn, and your aim drops 20."},
 	"glasswrights": {"pills": [["shield", "Shields refill if unhit", &"bad"], ["brace", "Cannot Brace", &"good"]],
-		"rule": "Prism charge. Shields refill at the start of a turn if the ship was not hit since its last one.",
+		"rule": "Prism charge. Shields refill at the start of a turn if the ship was not hit since its last one. A ship that was hit gets only its normal recharge. Ships can still move after firing (1 hex if holding still earned a bonus), but cannot Brace.",
 		"command": "Once: shields refill, hull damage halves for a round."},
-	"eclipse": {"pills": [["restart", "Lost ships return", &"bad"], ["shield_break", "No shields", &"good"]],
-		"rule": "Archive restore. A fallen ship returns next round at 35% hull. The flagship never does.",
+	"eclipse": {"pills": [["restart", "1 lost ship returns", &"bad"], ["shield_break", "No shields", &"good"]],
+		"rule": "Archive restore. In a battle, 1 fallen ship returns the next round at 35% hull, or 2 when the flagship has 6 or more escorts. The flagship never returns. Fold drives cross ships, loose asteroids and battle wrecks at no extra cost. They have no shields.",
 		"command": "Once: every ship repairs 35% of its hull."},
 	"chorus": {"pills": [["repair", "Hull regrows each round", &"bad"], ["shield_break", "No shields", &"good"]],
-		"rule": "Thermal harvest. Ships regrow each round, and more after a kill.",
+		"rule": "Thermal harvest. Ships regrow hull each round. A ship kill lets the killer and its nearby allies regrow more. They have no shields.",
 		"command": "Once: every ship repairs 35% of its hull."},
 	"meridian": {"pills": [["formation", "Focus fire in formation", &"bad"], ["mark", "Kill the command ship", &"good"]],
-		"rule": "Synchronized fire. Ships within 3 hexes of the command ship hit harder on a shared target.",
+		"rule": "Synchronized fire. Ships within 3 hexes of the command ship gain aim and damage against a target another of them fired on this round. Backing away costs them 1 movement instead of 2. Destroy the command ship and the sync is gone for the battle.",
 		"command": "Once: the whole fleet fires a free volley, 25% stronger."},
 }
 # What a returning Hunter learned (HUNTER_ADAPT and each faction's own), as a pill. Its name and reason are on the hover.

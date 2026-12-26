@@ -36,7 +36,7 @@ const CARDS := 47 * 4 + 14 + 17 + 24   # at each window and scale
 const MAX_WORDS := 24
 const WHOLE := {"boon:i_line": "-12% hull damage", "boon:s_ion": "+22% vs shields", "boon:s_regen": "+18% recharge", "boon:a_long": "+1 hex",
 	"boon:r_prow": "+35% ram damage, Half recoil", "boon:i_wall": "-40% hull damage", "boon:L_iron": "1 hull left", "boon:L_star": "95% to hit",
-	"refit:chaser": "+30 degree arc, -20% in new arc", "relic:ledger2": "+1 fleet CP, -10% battle pay", "relic:quiet": "Hidden at 6+ hexes"}
+	"refit:chaser": "+30 degree arc, -20% damage in new arc", "relic:ledger2": "+1 fleet CP, -10% battle pay", "relic:quiet": "Hidden at 6+ hexes"}
 
 var C: Campaign
 var ui: CampaignUI

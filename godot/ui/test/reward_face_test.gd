@@ -4,7 +4,8 @@ extends SceneTree
 ##   1. The rows are the live protocols, perks and refits, none missing and none extra.
 ##   2. Every mark and corner mark is a real KEEL mark, and no two rewards of a family wear the same pair.
 ##   3. Every pill's figure is the live effect number, and that number stands in the full text on the hover. A drawback in
-##      the full text is on a red pill, and an effect that only a rarer copy has is on that copy's card.
+##      the full text is on a red pill, an effect that only a rarer copy has is on that copy's card, and a percent of damage
+##      says damage.
 ##   4. Every short line is blank, a label with no full stop, or one sentence, of at most 6 words and 48 characters.
 ##   5. The figures that are typed, not computed, match what the rules do when played.
 ## Then 500 random effect numbers against a second formatter written here, and planted faults that must each be caught.
@@ -27,7 +28,8 @@ const DASHES := [0x2014, 0x2013, 0x2212]   # em dash, en dash, true minus
 const MAX_WORDS := 6
 const MAX_LABEL := 4   # words in a line that is not a sentence, before any comma
 const MAX_CHARS := 48
-const MAX_UNIT := 12
+const MAX_UNIT := 17
+const DAMAGE := ["broadPct", "chaser", "huntPct", "lancePct", "lineGuard", "momPct", "ramPct", "rearPct", "relayCover", "spill", "sqPct", "stillPct", "torpPct"]   # percents of damage: "+25% torpedoes" would read as more torpedoes
 const TYPED := 12
 const TONE_WORDS := {"shield": ["shields", "recharge"], "money": ["credits", "biomass", "pay"]}   # what the two named colours may stand on
 const CASES := 500
@@ -175,6 +177,7 @@ func _fig_fault(key: String, fig: Dictionary, fx: Dictionary) -> String:
 	if not FORMATS.has(fig["as"]): return "format '%s'" % fig["as"]
 	for unit: String in str(fig["u"]).split("|"):
 		if unit == "" or unit.length() > MAX_UNIT: return "unit '%s'" % unit
+		if DAMAGE.has(fig["k"]) and not unit.contains("damage"): return "unit '%s' does not say damage" % unit
 	var want := _plain(fig, _whole(fig, float(fx[fig["k"]])) + int(more))
 	var got := RewardFace.figure(fig, fx)
 	return "" if got == want else "'%s', not '%s'" % [got, want]
@@ -218,7 +221,7 @@ func _reader() -> void:
 	# An old save reads its rarity back as a float.
 	var saved: Dictionary = JSON.parse_string('{"id": "e_reload", "r": 1}')
 	var rare := RewardFace.of(C, "boon", saved["id"], saved["r"])
-	check(rare == {"icon": "reload", "on": "torpedo", "figure": "-1 turn", "pills": [{"text": "-1 turn", "tone": &"good"}, {"text": "+10% torpedoes", "tone": &"good"}],
+	check(rare == {"icon": "reload", "on": "torpedo", "figure": "-1 turn", "pills": [{"text": "-1 turn", "tone": &"good"}, {"text": "+10% torpedo damage", "tone": &"good"}],
 		"short": "Torpedo reload", "hover": "Torpedo reload time -1 turn, to a minimum of 1. Torpedoes deal +10% damage."}, "Hot Tubes at Rare reads both its figures and its label (%s)" % rare)
 	var said := func(id: String, r: int) -> Array: return RewardFace.of(C, "boon", id, r)["pills"].map(func(p): return p["text"])
 	check(RewardFace.of(C, "boon", "e_reload")["pills"].size() == 1 and said.call("L_hunger", 3) == ["+2 wings", "99 spares"]
@@ -403,6 +406,7 @@ func _planted() -> void:
 		["a wrong effect", "effect perk:helm[0]", func(t): t["perk:helm"]["fig"]["k"] = "aim"],
 		["a figure the text denies", "figure refit:flakplus[0]", func(t): t["refit:flakplus"]["fig"]["x"] = 3],
 		["a typed figure the rules deny", "effect boon:L_iron[3]", func(t): t["boon:L_iron"]["fig"]["fix"] = "2 hull left"],
+		["a percent that does not say damage", "effect refit:magazine[0]", func(t): t["refit:magazine"]["fig2"]["u"] = "torpedoes"],
 		["a second pill the rules deny", "effect boon:L_ember[3]", func(t): t["boon:L_ember"]["fig2"]["fix"] = "2 hexes"],
 		["a second pill with no effect behind it", "effect boon:i_line[0]", func(t): t["boon:i_line"]["fig2"] = t["boon:i_line"]["tier"]["2"]["fig2"]],
 		["a rarer copy's effect left off its card", "unsaid boon:i_line[2]", func(t): t["boon:i_line"]["tier"].erase("2")],

@@ -28,7 +28,7 @@ const StaticCaches := preload("res://render/static_caches.gd")
 const FIGURES := {   # a reward, and what its card's pills say
 	"boon:a_lance": "+35% lance damage", "boon:i_line": "-12% hull damage", "boon:s_ion": "+22% vs shields",
 	"boon:h_hatch": "+1 wing, +1 spare", "boon:i_wall": "-40% hull damage", "perk:laststand": "1 hull left",
-	"perk:steady": "+2 hexes", "refit:chaser": "+30 degree arc, -20% in new arc",
+	"perk:steady": "+2 hexes", "refit:chaser": "+30 degree arc, -20% damage in new arc",
 }
 
 const WINDOWS := [Vector2i(1024, 768), Vector2i(1920, 1080), Vector2i(2560, 1440)]
