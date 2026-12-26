@@ -245,10 +245,8 @@ func quit_clean(code := 0, route := "menu") -> void:
 	if is_instance_valid(campaign) and campaign.C != null:
 		campaign.C.flush_async_saves()
 	var t0 := Time.get_ticks_msec()
-	# Hide first, then prevent a last resize/minimize draw from submitting more pipelines.
-	if route == "window" and DisplayServer.get_name() != "headless":
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
-		RenderingServer.render_loop_enabled = false
+	if route == "window":
+		_hide_window()
 	print("[main] quit (%s) at %d ms" % [route, t0])
 	if _frame_t > 0:
 		_frames.append("%d ms so far (this frame; %s)" % [(Time.get_ticks_usec() - _frame_t) / 1000, _frame_parts()])
@@ -294,6 +292,9 @@ func quit_clean(code := 0, route := "menu") -> void:
 		_retired = null
 	if music != null and is_instance_valid(music) and music.has_method("release"):
 		music.release()
+	_drop_ahead()
+	_drop_campaign_read()
+	await _finish_reads()
 	# The title can start the panorama before the battle scene is read.
 	Title.SKY_READ.clear_static()
 	if not _scene_reading and ResourceLoader.has_cached(BATTLE_SCRIPT):
@@ -311,9 +312,6 @@ func quit_clean(code := 0, route := "menu") -> void:
 	if _fx_common_prefetched:
 		_fx_common_prefetched = false
 		FxAtlasStock.drain_pending()
-	_drop_ahead()
-	_drop_campaign_read()
-	_drain_retired_prefetches_blocking(2000)
 	# Issue 3107: a rules step a left battle handed off is joined before the engine exits (it may still be thinking)
 	if ResourceLoader.has_cached(BATTLE_SCRIPT):
 		var tq := Time.get_ticks_msec()
@@ -343,6 +341,33 @@ func quit_clean(code := 0, route := "menu") -> void:
 	get_tree().quit(code)
 
 
+# Hide first, then prevent a last resize/minimize draw from submitting more pipelines.
+func _hide_window() -> void:
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+		RenderingServer.render_loop_enabled = false
+
+
+# Issue 4614: at its exit the engine cuts a running script read short by failing every script it still needs, which prints
+# script errors. So the quit lets the reads end first, with the window hidden. It returns at once when none is running. It
+# needs no time limit: the engine's own exit waits for the same reads.
+func _finish_reads() -> void:
+	if not _reads_running():
+		return
+	_hide_window()
+	var from := Time.get_ticks_msec()
+	while _reads_running():
+		await get_tree().process_frame
+	print("[main] quit waited %d ms for reads" % (Time.get_ticks_msec() - from))
+
+
+# The campaign's reads and any others already handed back, then the launch's own, which quit_clean collects itself.
+func _reads_running() -> bool:
+	_reap_retired_prefetches()
+	return not _retired_prefetches.is_empty() or [BATTLE_SCENE, FX_SCRIPT, HOST_SCRIPT].any(func(path: String) -> bool:
+		return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS)
+
+
 # Issue 3107: the quit takes a stray lambda off RenderingServer while the GDScript language still exists
 static func disconnect_lambda(sig: String, c: Callable) -> void:
 	push_warning("[main] quit: a lambda was still on RenderingServer.%s; taken off" % sig)
@@ -368,9 +393,10 @@ func _exit_tree() -> void:
 		FxAtlasStock.drain_pending()
 	_drop_ahead()
 	_drop_campaign_read()
-	_drain_retired_prefetches_blocking(2000)
-	_keep_late_reads(get_tree(), _retired_prefetches)
-	_retired_prefetches = []
+	if not quitting:   # quit_clean has already waited for them
+		_drain_retired_prefetches_blocking(2000)
+		_keep_late_reads(get_tree(), _retired_prefetches)
+		_retired_prefetches = []
 	_close_session()
 
 

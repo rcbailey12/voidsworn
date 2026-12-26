@@ -14,7 +14,10 @@ extends SceneTree
 #   7. Career waits the same way;
 #   8. headless runs, bot runs and the recorder read nothing on a worker;
 #   9. freeing Main, or the real quit, in the middle of a wait opens nothing and leaves no read on the loader. A read that
-#      outlasts Main is collected once it ends.
+#      outlasts Main is collected once it ends;
+#  10. a window closed in the first title draw's own frame, or with the battle read running too, while the real scripts are
+#      still being compiled: the quit collects every read before the engine exits, and no script error is printed. A
+#      script compiles once in a process, so each of these closes a second Godot, started by this check.
 # Only the read in 2 depends on the machine, and it is never timed. Later cases hold a finished read as still running.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -22,7 +25,9 @@ const Main := preload("res://main/main.gd")
 const Host := preload("res://main/campaign_host.gd")
 const LOAD_NOTICE := "The campaign could not load."
 const UNREAD := "res://ui/career/rename_dialog.gd"   # a small script nothing here has loaded
-const LATE := "user://late_4614.held"                # HeldLoader ends this read only when it is told to
+const LATE := "user://late_4614.held"                # HeldLoader ends this read when it is told to, or at its limit
+const COLD_CLOSE := "VS_COLD_CLOSE_4614"             # set for the second Godot: which close it runs
+const COLD_READ_MS := 6000                           # past the 2 s that Main's exit and an older quit each waited
 # The campaign screens preload these. Read here first: the dummy renderer is not safe to make a material on a worker.
 const MATERIALS := ["line_dot", "line_mark", "line_quad", "line_strip", "craft_trail", "squadron_craft_skin"]
 
@@ -32,6 +37,7 @@ class TestMain extends Main:
 	var notes_up := false           # the note box was in the tree at that first read
 	var asked := 0             # reads on the loader when the prefetch handed back
 	var quick_battles := 0
+	var reads_battle := false
 
 	func _wait_for_first_draw() -> bool:
 		return true
@@ -63,7 +69,9 @@ class TestMain extends Main:
 		asked = _campaign_reading.size()
 
 	func _prefetch_battle() -> void:
-		order.append("battle")   # noted, never started
+		order.append("battle")   # noted, and started only for a cold close
+		if reads_battle:
+			super()
 
 	func battle_parts_ready() -> bool:
 		return true
@@ -75,6 +83,7 @@ class TestMain extends Main:
 # A read that lasts until the check lets it go, however fast the machine is.
 class HeldLoader extends ResourceFormatLoader:
 	var release := Semaphore.new()
+	var limit_ms := 60_000   # a broken check must not hold the engine at its exit
 
 	func _get_recognized_extensions() -> PackedStringArray:
 		return PackedStringArray(["held"])
@@ -83,10 +92,12 @@ class HeldLoader extends ResourceFormatLoader:
 		return path == LATE
 
 	func _load(_path: String, _original_path: String, _sub_threads: bool, _cache_mode: int) -> Variant:
-		var deadline := Time.get_ticks_msec() + 60_000   # a broken check must not hold the engine at its exit
+		var deadline := Time.get_ticks_msec() + limit_ms
 		while not release.try_wait() and Time.get_ticks_msec() < deadline:
 			OS.delay_msec(5)
-		return GDScript.new()
+		# Not a script. Godot names what it read with the loader locked, and naming a script waits for the compile lock, so
+		# next to a worker that is compiling it deadlocks.
+		return Resource.new()
 
 
 var failures := 0
@@ -117,6 +128,9 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	for file in MATERIALS:
 		materials.append(load("res://render/shaders/%s.tres" % file))
+	if OS.has_environment(COLD_CLOSE):
+		await _cold_close(OS.get_environment(COLD_CLOSE))
+		return
 	for path in _paths():
 		check(not ResourceLoader.has_cached(path), "%s is not compiled with Main or the host" % path.get_file())
 	var main := await _launch(true)
@@ -129,11 +143,12 @@ func _run() -> void:
 	await _career(main)
 	await _nothing_threaded(main)
 	await _freed_main(main)
+	await _cold_closes()
 	await _real_quit(await _launch(false))
 
 
-# The title waits for a draw of its own. `click` presses New run in that draw's frame, before the launch goes on.
-func _launch(click: bool) -> TestMain:
+# Main's launch up to the first draw of the title, which the caller emits.
+func _to_title() -> TestMain:
 	RenderingServer.render_loop_enabled = false   # only this check emits a draw
 	var main := TestMain.new()
 	main.campaign_ahead_headless = true
@@ -142,6 +157,12 @@ func _launch(click: bool) -> TestMain:
 	await _draw()
 	while main.title == null:
 		await process_frame   # the title waits for the campaign host read
+	return main
+
+
+# The title waits for a draw of its own. `click` presses New run in that draw's frame, before the launch goes on.
+func _launch(click: bool) -> TestMain:
+	var main := await _to_title()
 	check(main.order.is_empty() and main._campaign_reading.is_empty(), "launch: nothing is read ahead before the title has painted")
 	RenderingServer.frame_post_draw.emit()
 	check(main.order.is_empty(), "launch: the frame of the first draw is left to the title")
@@ -375,6 +396,68 @@ func _freed_main(main: TestMain) -> void:
 	await _frames(1)
 	check(Main._late_reads.is_empty() and not process_frame.is_connected(Main._step_late_reads), "nothing goes on looking for late reads after that")
 	ResourceLoader.remove_resource_format_loader(loader)
+
+
+# The second Godot. It ends in the real quit, so it prints what the engine would find on the loader and leaves the verdict
+# to the first one, which reads all it printed.
+func _cold_close(how: String) -> void:
+	var loader := HeldLoader.new()
+	loader.limit_ms = COLD_READ_MS
+	ResourceLoader.add_resource_format_loader(loader)
+	var main := await _to_title()
+	main.reads_battle = true
+	RenderingServer.frame_post_draw.emit()
+	if how == "click":
+		_press(main, "New run")
+		main._read_campaign_script(LATE)   # the real scripts may compile in less time than the old waits took
+	else:
+		while not "battle" in main.order:
+			await process_frame
+	print("COLD_CLOSE at the close: %s" % str(_unfinished()))
+	root.tree_exiting.connect(func() -> void: print("COLD_CLOSE at the exit: %s" % str(_unfinished())))
+	root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+
+
+# The scripts and the battle scene still on the loader, by file name.
+func _unfinished() -> PackedStringArray:
+	var out := PackedStringArray()
+	for path: String in _paths() + [LATE, Main.BATTLE_SCENE, Main.FX_SCRIPT]:
+		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			out.append(path.get_file())
+	return out
+
+
+func _cold_closes() -> void:
+	var closes := {
+		"click": "a close in the first title draw's frame, after New run",
+		"launch": "a close behind the title, with every read running",
+	}
+	var reading := {"click": [Host.UI_G3, LATE], "launch": [Host.UI_G3, Main.BATTLE_SCENE]}
+	for how: String in closes:
+		var log := ProjectSettings.globalize_path("user://cold_close_4614_%s.log" % how)
+		var out := []
+		OS.set_environment(COLD_CLOSE, how)
+		# The engine closes its log file before it ends the reads still running, so those errors are only in what it prints.
+		var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"),
+			"--log-file", log, "--script", get_script().resource_path], out, true)
+		OS.unset_environment(COLD_CLOSE)
+		DirAccess.remove_absolute(log)
+		var lines := str(out[0]).split("\n") if not out.is_empty() else PackedStringArray()
+		var at_close := _said(lines, "COLD_CLOSE at the close: ")
+		var at_exit := _said(lines, "COLD_CLOSE at the exit: ")
+		var faults := Array(lines).filter(func(line: String) -> bool:
+			return line.contains("SCRIPT ERROR") or line.contains("Parse Error") or line.begins_with("FAIL"))
+		check(reading[how].all(func(path: String) -> bool: return path.get_file() in at_close), "%s: the cold reads are still running (%s)" % [closes[how], at_close])
+		check(at_exit == "[]", "%s: the quit collects every read before the engine exits (left: %s)" % [closes[how], at_exit])
+		check(faults.is_empty(), "%s: nothing it printed is a fault (%d) %s" % [closes[how], faults.size(), "" if faults.is_empty() else faults[0]])
+		check(code == 0, "%s: the game exits 0 (%d)" % [closes[how], code])
+
+
+func _said(lines: PackedStringArray, what: String) -> String:
+	for line in lines:
+		if line.begins_with(what):
+			return line.trim_prefix(what).strip_edges()
+	return "not said"
 
 
 # The real quit ends the process, so it comes last and the result is printed as the tree goes.
