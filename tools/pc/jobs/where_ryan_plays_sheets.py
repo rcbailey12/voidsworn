@@ -577,7 +577,7 @@ def rejoined(text):
                   r"(?=(?:first|not|merge|land|approve|changes|requested|ready|approved|fail(?:ed|s)?)(?![^\W_]))", r'\1 ', text)
 
 
-# R597: the verdict tag on a comment's last line, and the Board Chair's ruling on the round 4 gate, as tools/pc/review_verdict.js reads them.
+# R597: the verdict tag on a comment's last line, and the Board Chair's ruling on the Chair gate, as tools/pc/review_verdict.js reads them.
 TAG = re.compile(r'<!-- vs-verdict reviewer=(\w+) round=([1-9]\d*) verdict=(CODE_PASS|PASS|FIX_FIRST) at=([0-9a-f]{40}) -->\s*', re.A)
 KIN = {'Astra': 'Codex', 'Opus': 'Claude', 'Fable': 'Claude', 'Sonnet': 'Claude', 'Rey': 'Muse', 'Gemini': 'Neon'}   # one model family, one reviewer
 family = lambda seat: KIN.get(seat, seat)
@@ -595,8 +595,18 @@ NOT_RULED = re.compile(r"\?|\b(?:stop|wait|paus|await|request|draft|requir)\w*|\
 CHAIR_STOPS = re.compile(r"\W*(?i:stop|wait|paus)|.*?(?:\b(?:STOP|WAIT|PAUSE)|(?i:\b(?:not|never|\w+n['\u2019]t)\s+(?:\w+\s+){0,2}clear))")
 FIXES = r'\bFIX(?:ES)?[ -]?FIRST\b'
 EARLIER = re.compile(r"(?i)(\b(?:the|after|earlier|prior|previous|old|last)\s+(?:[\w'\u2019]+\s+)?R ?\d+\s+)" + FIXES)
+# Issue 4736, all of it as in review_verdict.js under the same names: the form the Chair really posts, whose brackets and one invariant
+# sentence describe the code, what still asks for something there, and the words of a note that say it holds nothing.
+DESCRIBED = re.compile(r'[^\w>]*(?:Board Chair|(?:Board )?Chair Gate)( ?\([^)]*\))? ?: ?cleared ?(\(R ?\d{1,2}\b(?:[^()]|\([^()]*\))*\))?\.?(?: Invariant: (.*))?', re.I)
+DENIED = (r"\?|\b(?:no|not|never|without|cannot|cant|dont|wont|\w+n['\u2019]t)\W+(?:\w+\W+){0,2}(?:clear|overrid|rul(?:ing|ed)|lift|approv|proceed|continu|invariant|fuzz|split)"
+          r'|\b(?:will|would|might|to be|before)\W+(?:\w+\W+){0,3}(?:clear|rul(?:ing|ed)|lift|approv|proceed|continu)')
+ASKS_FOR = re.compile(DENIED + r'|\b(?:wait\w*|await\w*|pending|until|unless|once|after|before|if|when|needs?|needed|requir\w*|request\w*|stop\w*|paus\w*|draft\w*|missing|lacks?|lacking|still|yet)\b'
+                      r'[^.;]{0,60}\b(?:Ryan|Board|Chair|CI|green|checks?|review\w*|merg\w*|approv\w*|sign-?off|Artoo|Neon|Opus|Astra|Codex|Claude|Gemini|fuzz\w*|ruling|clear\w*|PR)\b', re.I)
+ADVISORY = re.compile(r'\bnot[ \t*_]+an?[ \t*_]+(?:(?:new|separate|extra|further)[ \t*_]+)?merge[ \t-]+(?:gate|block|hold)\b'
+                      r'|\bnot[ \t*_]+(?:an?[ \t*_]+)?(?:(?:new|separate|extra|further)[ \t*_]+)?(?:merge[ \t-]+)?block(?:er|ing)\b|\bnon-?blocking\b', re.I)
 
 
+NAMELESS = 'a reviewer with no name'
 MARK = re.compile(r'((?:[ \t>*+-]|\d+[.)](?=[ \t]))*)(`{3,}(?=[^`]*$)|~{3,})(.*)')
 
 
@@ -640,6 +650,23 @@ def sampled(body):
     return any(len(line.strip()) > 5000 for line in lines) or not re.match(r'(?i)(?:#{1,6} )?[*_]*(?:<b>)?[a-z]', top) or bool(re.match(r'(?i)[^`<]*(?:</?(?:b|i|em|strong)>[^`<]*)*(?:`|<(?!/?(?:b|i|em|strong)>)).*\bPASS\b', top))
 
 
+def calm(line):
+    """A ruling may speak about earlier FIX FIRST rounds, and an invariant that holds is no hold."""
+    return re.sub(r'\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b', ' invariant ', re.sub('(?i)' + FIXES, ' ', line))
+
+
+def described(raw):
+    """True for "Chair Gate: cleared (R5 what it was about). Invariant: ... Fuzzer: ...". "stop clauses", "FX atlas request" and "unless it
+    is cached" describe the code there. A condition on people, checks or the merge still counts, and so does any word after that sentence:
+    False for a line of that form with one, and None for any other line."""
+    found = len(raw) <= 5000 and DESCRIBED.fullmatch(plain_marks(re.sub(r'(?a:[\w./]*_[\w./]*\w)', 'x', raw)).rstrip())
+    if not found:
+        return None
+    invariant, *more = re.split(r'(?<=[.!?]) (?=[A-Z])', found[3] or '')
+    stops = lambda part, *also: any(re.search(word, part) for word in ('(?i)' + ANY_HOLD, WITHDRAWN, WITHDRAWS, VOIDS, *also))
+    return not any(stops(calm(part), ASKS_FOR) for part in (found[1] or '', found[2] or '', invariant)) and all(part.startswith('Fuzzer: ') and not stops(part, NOT_RULED) for part in more)
+
+
 def chair_line(text):
     """(text, whether the Chair stops the PR). Where the first line is a genuine Chair ruling, the FIX FIRST it settles is taken out of
     the text, and everything else in it is still read, with its code marks. In "cleared, but FIX FIRST." it is the Chair's own word. A
@@ -650,12 +677,117 @@ def chair_line(text):
     chair = CHAIR.match(top)
     if not chair:
         return text, False
+    ruled = CHAIR_OPENS.match(raw) and described(raw)
+    if ruled:
+        top = 'Chair Gate: cleared'   # nothing in the rest of that line can deny it
+        chair = CHAIR.match(top)
+    elif ruled is False:
+        return text, True   # "Chair Gate (blocked): cleared (R5)." clears nothing, and review_verdict.js holds it
     own = lambda m: re.search(r'(?i)(?:\b(?:but|so|please)|[,.;!>-](?:\W*and)?)\W*$', kept[max(0, m.start() - 9):m.start()]) and re.match(r'\W*(?:$|[.;!])', kept[m.end():m.end() + 9])
     calm, settled = (re.sub(r'\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b', ' invariant ', line) for line in (re.sub('(?i)' + FIXES, ' ', top), re.sub('(?i)' + FIXES, lambda m: m[0] if own(m) else ' ', kept)))
     if STRUCK.search(raw) or not CHAIR_OPENS.match(raw) or not RULED.search(chair[1]) or re.search(r'(?i)(?:^|:)\W*FIX(?:ES)?[ -]?FIRST', chair[1]) \
             or any(re.search(word, calm) for word in ('(?i)' + ANY_HOLD, NOT_RULED, WITHDRAWN, WITHDRAWS, VOIDS)):
         return text, bool(CHAIR_STOPS.match(chair[1]))
     return settled + '\n' + '\n'.join(line if NOT_RULED.search(line) else EARLIER.sub(r'\1', line) for line in more.split('\n')), False
+
+
+# ---- Issue 4736: machine tags. A comment with a valid tag is read by its tags and nothing else. The rules and the names are those of
+# review_verdict.js, with the reasons there. Change both files together: where_ryan_plays_tests.js runs both on the same comments.
+VOICES = ('Neon', 'Opus', 'Claude', 'Astra', 'Codex', 'DeepSeek', 'Board', 'Gemini', 'Fable', 'Sonnet')   # the last three give no header
+seat_named = lambda name: next((seat for seat in VOICES if seat.lower() == name.lower()), None)
+CLEARS, STOPPED = re.compile(r'<!-- vs-chair action=clear round=[1-9]\d* at=[0-9a-f]{40} -->\s*', re.A), re.compile(r' {0,3}<!-- vs-(?:(hold)|chair action=hold)\b[^<>]*-->\s*', re.A)
+plain_marks = lambda line: re.sub(r'\s+', ' ', re.sub(r'(?i)[_*`]|</?[a-z]{1,6}>', ' ', line))
+HEADER = re.compile(r'\W*(\w+) (?:blind review R\d+|\(review\)) ?:(.*)', re.A)
+CLAUSES = (lambda some, main, refs: (lambda clause: '%s(?:,%s)*' % (clause, clause))('(?:' + '|'.join((
+    r'(?:(?:at|on) )?(?:(?:head|commit) )?[a-f0-9]{40}', r'delta (?:from )?(?:R\d+|(?:R\d+ )?%s(?:\.\.%s)?)(?:\+merge with %s %s)?' % (some, some, main, some),
+    'base (?:%s )?%s' % (main, some), 'merged with %s %s' % (main, some), refs)) + ')'))(r'(?:[a-f0-9]{40}|(?=[a-f]*\d)[a-f0-9]{7,39})', '(?:origin/)?main', r'(?:Refs|Issue|PR)#\d+')
+PASSED = re.compile(r' ?CODE PASS(?: for PR#\d+)?(?: %s)?(?:\(%s\))?(?:\.(?:Refs|Issue|PR)#\d+(?:,(?:Refs|Issue|PR)#\d+)*)?\.?' % (CLAUSES, CLAUSES), re.I | re.A)
+AGREES = re.compile(r' ?(?:CODE )?PASS(?: for PR#\d+)?(?:(?: (?:at|on))?(?: (?:head|commit))? [a-f0-9]{40})?(?:[.,;:(|]| [-\u2013\u2014]|$)', re.I | re.A)
+DEAD = re.compile(r'[.,;:(|\u2013\u2014-] ?(?:now |since )?(?:withdrawn|retracted|revoked|rescinded|superseded|void(?:ed)?)\b ?(?:$|[.,;:)]|(?:at|by|on|see)\b)', re.I | re.A)
+FIRST_PIN = re.compile(r'(?:^ ?CODE PASS(?: for PR#\d+)? |[(,])(?:(?:at|on) )?(?:(?:head|commit) )?([a-f0-9]{40})(?=[,).(]|$)', re.I | re.A)
+HEAD_LINE = re.compile(r'[*_]*(?:head|reviewed commit)[*_]*:[*_]* ?[*_`]*([a-f0-9]{40})(?![a-z0-9])', re.I)
+UNRULED = re.compile(r"(?:[^\w>]*(?:the )?(?:board(?: chair)?|(?:board )?chair(?: gate)?)(?: ?\([^)]*\))? ?[:|-])?\W*"
+                     r"(?:(?:is |was |still )?(?:no|not|never|do not|cannot|\w+n['\u2019]t)\b(?=\W*$|[.,;:!]|(?: \w+){0,2} (?:clear|approv|rul(?:ing|ed)|lift|merg|land|proceed|continu))"
+                     r"|(?:(?:on |still )?(?:hold|held)|stop(?:ped)?|wait(?:ing)?|paused?|pending|blocked|veto(?:ed)?|denied|refused|rejected|fix[ -]?first|withdrawn|retracted|revoked|rescinded|cancell?ed|unclear)\b(?=\W*$|[.,;:!(]| (?:at|for|until|it|off|this|pr|the (?:pr|merge|gate)|merg\w+)\b| \w* ?#\d))", re.I | re.A)
+A_FENCE = re.compile(r'(?:[\s>*+-]|\d+[.)]\s)*(?:`{3,}[^`]*|~{3,}.*)')
+struck = lambda line: re.search(r'(?i)~~|<(?:del|s|strike)\b[^>]*>', line)
+
+
+def signals(text):
+    """The vs-hold and vs-chair tags. A hold counts on any line of its own outside a code example, also with a slip in it. A clear counts
+    only in full, on the last line with text."""
+    lines, said = text.rstrip().split('\n'), []
+    for i, line in enumerate(lines):
+        last, stops = i == len(lines) - 1, not re.search(r'\bat=(?![a-f0-9]{7})', line) and STOPPED.fullmatch(line)
+        clears = last and CLEARS.fullmatch(line)
+        if not stops and not clears:
+            continue
+        above = '\n'.join(lines[:i])
+        still_open = unclosed(above), unclosed(uncommented(above, ''))
+        if stops and (last or not all(still_open)):
+            name = re.search(r'(?a:\breviewer=([\w-]+))', line)
+            seat = next(filter(None, map(seat_named, re.split('[^a-z]', name[1].lower()))), 'Board') if name else 'Board'
+            said.append((seat if stops[1] else 'Chair', 'code', 'hold', {''}))   # '' starts every commit, so it holds every head
+        elif clears and not any(still_open):
+            said.append(('Chair', 'code', 'cleared', set()))
+    return said
+
+
+def headline(raw):
+    """(reviewer, verdict, whether it fails the PR, the commit or None) of a documented header, or None for any other line."""
+    header = len(raw) <= 5000 and HEADER.fullmatch(plain_marks(raw).rstrip())
+    seat = header and seat_named(header[1])
+    if not seat or seat in VOICES[-3:]:
+        return None
+    sha = re.search(r'(?ai)\b[a-f0-9]{40}\b', header[2])
+    return seat, re.sub(r' ?([(),.;+#]) ?', r'\1', header[2]), bool(re.match(r'(?ai)\W*FIX(?:ES)?[ -]?FIRST\b', header[2])), sha and sha[0].lower()
+
+
+def first_words(lines):
+    """The number of the first line that shows words, below fences, tags and hidden comments."""
+    text = '\n'.join(lines)
+    end, blank = text.rfind('>') + 1, lambda m: re.sub(r'[^\n]', ' ', m[0])
+    text = re.sub(r'(?i)<!--[\s\S]*?-->|<[a-z/!?][^>]*>', blank, text[:end]) + text[end:]
+    text = re.sub(r'(?m)^[^\S\n]*\[[^\]\n]+\]:.*$|&#?\w{1,30};', blank, text)
+    return next((i for i, line in enumerate(text.split('\n')) if not A_FENCE.fullmatch(lines[i]) and re.search(r'(?ai)[a-z0-9]', line)), 0)
+
+
+def agrees(tag, lines, head):
+    """True while the plain first line says what the passing tag says: the same reviewer, verdict and commit, and nothing that ends it."""
+    raw, (name, _, word, at) = lines[0], tag
+    code = word == 'CODE_PASS'
+    if not head or family(head[0]) != family(name) or bool(re.match(r'(?ai) ?CODE PASS\b', head[1])) != code or struck(raw) or DEAD.search(head[1]):
+        return False
+    if not re.fullmatch(r'Board \(review\): CODE PASS at [a-f0-9]{40}\s*', raw) if code and family(name) == 'Board' else not (AGREES.match(head[1]) or PASSED.fullmatch(head[1])):
+        return False
+    if sampled(raw[:re.search(r'(?i)\bPASS\b|$', raw).end()]):
+        return False
+    first = PASSED.fullmatch(head[1]) and FIRST_PIN.search(head[1])
+    pin = (first[1].lower() if first else None) if PASSED.fullmatch(head[1]) else head[3]
+    below = HEAD_LINE.match(next((line for line in lines[1:] if line.strip()), ''))
+    return (pin or (below[1].lower() if below else None) or at) == at
+
+
+def read_tags(body):
+    """(what the valid tags of a comment say, whether its text is not read). A first line that fails the PR is still read beside a hold tag
+    that does not say the same: another reviewer's name, or another commit."""
+    text = re.sub(r'\A(?:[^\S\n]*\n)+', '', one_end(body))
+    (rest, tag), seen, head = split_tag(text), signals(text), headline(text.split('\n')[0])
+    tag = tag if tag and seat_named(tag[0]) else None
+    same = tag and head and family(tag[0]) == family(head[0])
+    who = head[0] if same else tag and tag[0]
+    fix = [(who, 'code', 'hold', {tag[3]})] if tag and tag[2] == 'FIX_FIRST' else []
+    stops = [said for said in seen if said[2] == 'hold'] + fix
+    if stops:
+        return stops, not (head and head[2]) or bool(fix and same and (head[3] or tag[3]) == tag[3])
+    lines = rest.split('\n')
+    first = first_words(lines)
+    if seen:
+        ruled = not (head and head[2]) and not UNRULED.match(plain_marks(lines[first])) and not struck(lines[first])
+        return (seen, True) if ruled else ([], False)
+    if tag and not first and agrees(tag, lines, head):
+        return [(who, 'code' if tag[2] == 'CODE_PASS' else 'visual', 'pass', {tag[3]})], True
+    return [], False
 
 
 def read_verdicts(body, own=()):
@@ -667,9 +799,18 @@ def read_verdicts(body, own=()):
 
 def read_strictest(body, own, elsewhere):
     """The verdict of the text and of its tag, the strictest first. A FIX_FIRST tag always holds its commit. Any other tag has to
-    say what the plain text says. It names the commit where the text names none. It passes nothing by itself, but a hold or a withdrawal in
-    the text above it is heard as that reviewer's (issue 4609)."""
-    text, tag = split_tag(body)
+    say what the plain text says. It names the commit where the text names none. It passes nothing by itself. While its first line agrees
+    with it, the rest of the text is not read (issue 4736). Otherwise a hold or a withdrawal there is heard as that reviewer's (issue 4609)."""
+    tagged, alone = read_tags(body)
+    if alone:
+        return tagged
+    said = read_text(body, own, elsewhere)
+    return [one for one in tagged if one not in said] + said
+
+
+def read_text(body, own, elsewhere):
+    """The verdict of a comment without a valid tag, or beside a hold tag that says something else."""
+    text, tag = split_tag(ADVISORY.sub('advisory', one_end(body)))
     text, stopped = chair_line(text)
     said = read_shown(text, own, elsewhere)
     if stopped and (not said or said[2] != 'hold'):
@@ -678,6 +819,8 @@ def read_strictest(body, own, elsewhere):
         return [said] if said else []
     name, turn, word, at = tag
     kin = lambda: said and family(said[0]) == family(name)
+    if said and said[2] == 'hold' and said[0] == NAMELESS:
+        said = (name, *said[1:])   # a hold without a name is of the reviewer whose tag stands below it
     if not said:
         titled = read_shown('%s blind review R%s\n\n%s' % (name, turn, text), own)
         said = titled if titled and titled[2] in ('hold', 'withdrawn') else None
@@ -868,7 +1011,7 @@ def read_lines(text, own=(), elsewhere=None, as_prose=False):
     if holds:
         look = all(picture_hold(where, first, lines) for _, where, _ in holds)   # a picture pass must not lift a code hold
         commits = set() if any(not c for *_, c in holds) else set().union(*(c for *_, c in holds))
-        return next((seat for seat, *_ in holds if seat), 'a reviewer with no name'), 'visual' if look else 'code', 'hold', commits
+        return next((seat for seat, *_ in holds if seat), NAMELESS), 'visual' if look else 'code', 'hold', commits
     return withdrawal(lines, given, own, top) or given and (given[0], given[1], 'pass' if given[2] else 'unclear', given[3])
 
 
@@ -888,7 +1031,7 @@ def standing_verdicts(sha, comments, reviews, own=()):
     for at, note, state in said:
         if (note.get('user') or {}).get('login') == OWNER and state not in ('PENDING', 'DISMISSED'):
             for verdict in read_verdicts(note.get('body'), own) or [None]:
-                stops = not verdict or verdict[2] != 'pass' or state == 'CHANGES_REQUESTED'
+                stops = not verdict or verdict[2] not in ('pass', 'cleared') or state == 'CHANGES_REQUESTED'
                 rows.append((max(at, note.get('updated_at') or '') if stops else at, stops, note, state, verdict))
     for *_, note, state, verdict in sorted(rows, key=lambda row: (row[0], row[1] and row[0] > '')):   # rows without a time keep their order
         on = note.get('commit_id')   # GitHub's own pin on a review; a comment has none
@@ -899,9 +1042,11 @@ def standing_verdicts(sha, comments, reviews, own=()):
         seat, kind, word, commits = verdict
         commits = commits or ({on} if on else set())
         about = not commits or any(sha.startswith(commit) for commit in commits)
-        if word == 'hold':
+        if word == 'cleared':
+            standing.pop((seat, kind), None)   # the Chair clears no code. Its tag only takes back the hold of its own tag (issue 4736)
+        elif word == 'hold':
             # A hold on another commit does not count here, unless its text or GitHub's own pin names this one after all.
-            if about or on == sha or sha[:7] in note['body'].lower():
+            if about or on == sha or not read_tags(note['body'])[1] and sha[:7] in note['body'].lower():
                 standing[seat, kind] = 'hold'
         elif word == 'elsewhere':
             if about:
@@ -914,6 +1059,8 @@ def standing_verdicts(sha, comments, reviews, own=()):
                              % (seat + "'s pass" if seat else 'every earlier pass'))
         elif about:
             if word == 'pass' and on in (None, sha):
+                for who in [who for who, had in standing.items() if had == 'hold' and family(seat) == family(who[0]) and kind == who[1]]:
+                    del standing[who]   # one model family is one reviewer, whichever of its names a hold tag has
                 standing[seat, kind] = 'pass'
                 if kind == 'visual':
                     notes.append('%s passed the pictures, not the code' % seat)

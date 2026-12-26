@@ -2,6 +2,7 @@
 // R594 (issue 4361): the machine gate to run before two blind reviewers are sent to a PR. It writes nothing on GitHub.
 //   node tools/ci/pr_preflight.js --pr 4362 [--issue 4361] [--sha <expected head>] [--json]
 // Exit 0 when every row passes. Exit 1 when any row fails or could not be read, so do not dispatch reviewers.
+// DISPATCH_SEATS names who looks next (R597): from round 2 only the seats that block, until they clear.
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
@@ -102,7 +103,8 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     need(SHA.test(info.head.sha), 'GitHub gave no head commit');
     return `${info.head.ref} into ${info.base.ref}`;
   });
-  const result = () => ({ ok: rows.every(r => r.ok), pr: Number(pr), sha: info?.head?.sha || '', base, rows });
+  let dispatch;
+  const result = () => ({ ok: rows.every(r => r.ok), pr: Number(pr), sha: info?.head?.sha || '', base, rows, ...dispatch && { dispatch } });
   if (!rows[0].ok) return result();
 
   // Where the two branches stand on GitHub right now, as [head, base].
@@ -149,12 +151,15 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
   });
   const chairGate = () => {
     // Loaded here because review_verdict.js loads this file.
-    const { round4ChairGate } = require('../pc/review_verdict');
+    const { round4ChairGate, dispatchSeats, CHAIR_ROUND } = require('../pc/review_verdict');
     const all = route => api(`repos/${REPO}/${route}?per_page=100`, ['--paginate', '--slurp']).flat();
-    const { round, blocked } = round4ChairGate(all(`issues/${pr}/comments`), all(`pulls/${pr}/reviews`));
-    need(!blocked, `ROUND 4 CHAIR GATE (R597): PR has reached round ${round} with FIX FIRST; Board Chair must enforce one root-cause invariant + fuzzer or split the PR before continuing. ` +
-      'To clear it, the Chair posts a new PR comment that starts "Chair Gate: cleared" and names the invariant and fuzzer, or the split');
-    return round < 4 ? `${round} round(s) ended in FIX FIRST` : `round ${round} ended in FIX FIRST, and the Board Chair has ruled since`;
+    const comments = all(`issues/${pr}/comments`), reviews = all(`pulls/${pr}/reviews`), { round, blocked } = round4ChairGate(comments, reviews);
+    dispatch = dispatchSeats({ comments, reviews, sha: info.head.sha, ref: info.head.ref, pr });
+    const clear = `<!-- vs-chair action=clear round=${Math.max(round, 1)} at=<head> -->`;
+    need(!blocked || round >= CHAIR_ROUND, `CHAIR HOLD (R597): the Board Chair holds this PR. The Chair lifts it with a new PR comment that ends with ${clear}`);
+    need(!blocked, `R${CHAIR_ROUND} SPLIT-FIRST CHAIR GATE (R597): PR has reached round ${round} with FIX FIRST; Board Chair must split the PR, or enforce one root-cause invariant + fuzzer, before continuing. ` +
+      `To clear it, the Chair posts a new PR comment that starts "Chair Gate: cleared", names the split or the invariant and fuzzer, and ends with ${clear}`);
+    return round < CHAIR_ROUND ? `${round} round(s) ended in FIX FIRST` : `round ${round} ended in FIX FIRST, and the Board Chair has ruled since`;
   };
   row('review rounds', chairGate);
   row('checks', () => {
@@ -185,6 +190,12 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
   return result();
 }
 
+// Who looks next. A failed row sends nobody, and then the names are for the time after it.
+function dispatchLines({ ok, dispatch: { seats, why } }) {
+  const names = seats === null ? 'every seat of the review tier' : seats.join(', ') || 'none';
+  return [`DISPATCH_SEATS: ${ok ? names : 'none'}`, (ok || names === 'none' ? '' : `After the failed rows are fixed: ${names}. `) + why];
+}
+
 function main(argv) {
   const json = argv.includes('--json');
   let result;
@@ -198,10 +209,11 @@ function main(argv) {
   else {
     for (const { name, ok, detail } of result.rows) console.log(`${ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`);
     console.log(result.ok ? `PASS pr_preflight: send reviewers to ${result.sha}` : 'FAIL pr_preflight: fix the rows above before any review');
+    if (result.dispatch) for (const line of dispatchLines(result)) console.log(line);
   }
   if (!result.ok) process.exitCode = 1;
 }
 
 // Exports come first: the review rounds row loads review_verdict.js, which loads this file again.
-module.exports = { REPO, cleanEnv, deliverTo, hostedChecks, inScope, preflight };
+module.exports = { REPO, cleanEnv, deliverTo, dispatchLines, hostedChecks, inScope, preflight };
 if (require.main === module) main(process.argv.slice(2));

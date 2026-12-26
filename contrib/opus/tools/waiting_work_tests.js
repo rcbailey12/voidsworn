@@ -207,6 +207,45 @@ assert.match(reportWaiting(reviews), /## Needs fix \(6\)/);
   assert.equal(result([next, fourth, { ...clear, created_at: t(6), updated_at: t(1) }]), 'held');
   assert.equal(result([next, fourth, clear, post(2, 'Board Chair: HOLD')]), 'held');
   assert.equal(result([next, fourth, post(4, 'Chair Gate: cleared for R5, but please delay the merge.')]), 'held');
+
+  // Issue 4736: the Chair gate stands at three failed rounds, and its tag clears or holds it. where_ryan_plays_tests.js runs this reader,
+  // review_verdict.js and the Python gate on one larger table.
+  const chairTag = (action, round, at = head) => '<!-- vs-chair action=' + action + ' round=' + round + ' at=' + at + ' -->';
+  const holdTag = (who, at = head) => '<!-- vs-hold reviewer=' + who + ' at=' + at + ' -->';
+  const second = post(5, fix.replace('R1', 'R2')), third = post(5, fix.replace('R1', 'R3')), passed = post(3, pass.replace('R1', 'R4'));
+  assert.equal(result([passed, second]), 'reviewed');
+  assert.equal(sweep([passed, third]).needsFix[0]?.reason, 'Chair Gate');
+  assert.equal(result([passed, third, post(4, 'Chair Gate: cleared (R4 stop clauses).')]), 'reviewed');
+  assert.equal(result([passed, third, post(4, 'The PR is split. Hold on to the queue, and never stop a request.\n\n' + chairTag('clear', 3, other))]), 'reviewed');
+  assert.equal(result([passed, third, post(4, 'Do not clear this.\n\n' + chairTag('clear', 3))]), 'held');
+  assert.equal(result([passed, third, post(4, chairTag('clear', 2))]), 'held');
+  assert.equal(result([passed, third, post(4, '> ' + chairTag('clear', 3))]), 'held');
+  assert.equal(result([passed, post(2, chairTag('hold', 1, other))]), 'held');
+  assert.equal(result([passed, post(2, chairTag('hold', 1)), post(1, chairTag('clear', 1))]), 'reviewed');
+  // A valid tag is all that is read, by the older words of this file too. The same words without one still count.
+  const loud = pass + '\n\nHold this PR (never passing `{}`). DO NOT MERGE unless R._end_hold is off.';
+  assert.equal(result([post(2, loud)]), 'held');
+  assert.equal(result([post(2, loud + '\n\n' + tag)]), 'reviewed');
+  for (const below of ['', '\n\n' + tag]) assert.equal(headReviewed(head, [], [post(2, pass), post(1, 'Board HOLD (the queue)' + below)]), false);
+  // A vs-hold holds every head until that reviewer passes this one.
+  assert.equal(result([passed, post(2, holdTag('neon', other))]), 'held');
+  assert.equal(result([post(4, holdTag('neon', other)), passed]), 'reviewed');
+  assert.equal(result([post(4, holdTag('astra')), passed]), 'held');
+  const held = review('Not yet.\n\n' + holdTag('neon', other), 'COMMENTED', other);   // two hours ago
+  assert.equal(result([passed], [held]), 'held');
+  assert.equal(result([post(1, pass)], [held]), 'reviewed');
+  // An Artoo note that calls itself no merge gate is nothing to fix (comment 8100199749 on PR 4731). A real stop in one still is.
+  const note4731 = '**Artoo\u2019s review:** Small remaining live sweep classification gap (not a new merge gate). At R2 `' + head + '`, every exact-head Artoo review opener is a standing fix. Please distinguish actionable holds.';
+  assert.equal(result([passed, post(2, note4731)]), 'reviewed');
+  assert.equal(result([post(2, note4731)]), 'waiting');
+  assert.equal(sweep([passed, post(2, note4731.replace(' (not a new merge gate)', ''))]).needsFix[0]?.reason, 'Artoo');
+  assert.equal(result([passed, post(2, note4731 + '\n\nDo not merge this PR.')]), 'held');
+  // On the account's own PR the merge order is a review that only comments. It counts at this head alone, and lifts no hold.
+  const order = 'Board (review): MERGE at ' + head + '\n\nAll checks are green.';
+  assert.equal(result([], [review(order)]), 'reviewed');
+  assert.equal(result([], [review(order.replace(head, other), 'COMMENTED', other)]), 'waiting');
+  assert.equal(result([], [review('Thanks.')]), 'waiting');
+  for (const h of [1, 5]) assert.equal(result([post(h, 'Board: HOLD')], [review(order)]), 'held');
 }
 // Artoo on PR 3905: Neon's delta-look opener at the head is a blocker; a plain look status note is not a review.
 const lookOpener = analyzeWaiting({ pulls: [pr(51), pr(52)], comments: [

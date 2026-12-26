@@ -167,17 +167,21 @@ const endedInTime = (run, landed) => !landed.length || Date.parse(run.updated_at
 // The times alone cannot tell a batch from two PRs that landed one by one: its first run can end green in the second before its last
 // PR lands. So review_verdict.js writes the main commit a batch started from and its PRs into the approval of each of them, on this line,
 // and no run after that commit is a base for them. The newest such approval counts, dismissed or not, because a merge can outrun a dismissal.
-const BATCH_ON = 'Batch (R598) on green main ';
-const BATCH_LINE = /^Batch \(R598\) on green main ([0-9a-f]{40}): (PR \d+ \([^()]*\)(?:, PR \d+ \([^()]*\)){1,2})\.$/;
+// Issue 4736: on the account's own PR that approval is a review that only comments, and it counts the same. A batch has up to 3 PRs, or up to
+// 6 when the line names every one of them tier 0 or tier 1.
+const BATCH_ON = 'Batch (R598) on green main ', BATCH_MAX = 6, TIER_2_MAX = 3;
+const BATCH_LINE = /^Batch \(R598\) on green main ([0-9a-f]{40}): (PR \d+ \([^()]*\)(?:, PR \d+ \([^()]*\))+)\.$/;
 // The batch that the reviews of a PR put it in, as { start, prs }, or null for none. A line that opens like the helper's and is not all
-// there (a short commit, a cut list, a list without this PR) could be any batch, so it throws, and everything is tested.
+// there (a short commit, a cut list, a list without this PR, more PRs than a batch may have) could be any batch, so it throws, and
+// everything is tested.
 function batchIn(reviews, owner, number) {
   const order = reviews.findLast(review => review.user?.login === owner && String(review.body || '').startsWith('Board (review): MERGE at '));
   // The notes stand above this line, so the last one is the helper's own.
   const line = order?.body.split(/\r\n?|\n/).findLast(text => /^\W*Batch \(R598\) on\b/i.test(text));
   if (line === undefined) return null;
-  const [, start, list = ''] = BATCH_LINE.exec(line.trimEnd()) ?? [], prs = [...list.matchAll(/PR (\d+) \(/g)].map(([, pr]) => Number(pr));
-  if (!prs.includes(Number(number))) throw new Error('The batch line in the approval of PR ' + number + ' could not be read.');
+  const [, start, list = ''] = BATCH_LINE.exec(line.trimEnd()) ?? [], rows = [...list.matchAll(/PR (\d+) \((tier [01], )?/g)], prs = rows.map(([, pr]) => Number(pr));
+  const most = rows.every(([, , low]) => low) ? BATCH_MAX : TIER_2_MAX;
+  if (!prs.includes(Number(number)) || prs.length > most || new Set(prs).size !== prs.length) throw new Error('The batch line in the approval of PR ' + number + ' could not be read.');
   return { start, prs };
 }
 // The PRs that this squash landed, each with its batch. Every commit that starts a run on main is the squash of a PR, so one with no PR
@@ -207,10 +211,11 @@ function compareMain(env) {
       if (!known.has(commit)) known.set(commit, landedBy(env.GITHUB_REPOSITORY, commit));
       return known.get(commit);
     };
-    // The squashes of a batch sit right on each other, so a batch around this run has one of the two commits after it. It is the
-    // second one when somebody else's merge slipped in, which stops the batch. Asking for two keeps this to a few calls. A PR that
-    // somebody else landed before the batch could approve it names no batch, so there the PR of the run is asked if its batch names it.
-    const inBatch = (run, landed) => landed.slice(-2).some(([commit]) => about(commit).some(({ number, batch }) => batch ? !isAncestor(run.head_sha, batch.start) :
+    // The squashes of a batch sit right on each other, so a batch around this run has one of the commits right after it. Somebody else's
+    // merge can slip in between, and an order by hand can be a different one, so as many are asked as a batch has PRs beside the one of
+    // this run. A PR that somebody else landed before the batch could approve it names no batch, so there the PR of the run is asked if
+    // its batch names it.
+    const inBatch = (run, landed) => landed.slice(1 - BATCH_MAX).some(([commit]) => about(commit).some(({ number, batch }) => batch ? !isAncestor(run.head_sha, batch.start) :
       about(run.head_sha).some(first => first.batch?.prs.includes(number))));
     const at = greens.findIndex(run => {
       git('merge-base', '--is-ancestor', run.head_sha, env.GITHUB_SHA);
@@ -383,4 +388,4 @@ if (require.main === module) cli(process.argv.slice(2), process.env).catch(error
   process.exitCode = 1;
 });
 
-module.exports = { JOBS, BRANCH_WORKFLOWS, MAIN_IGNORES, BATCH_ON, batchIn, balanceAreas, gameChecks, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };
+module.exports = { JOBS, BRANCH_WORKFLOWS, MAIN_IGNORES, BATCH_ON, BATCH_MAX, TIER_2_MAX, batchIn, balanceAreas, gameChecks, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };

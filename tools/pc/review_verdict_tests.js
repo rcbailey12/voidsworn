@@ -16,7 +16,7 @@ const greenJob = { name: 'All checks', head_sha: sha, status: 'completed', concl
 
 function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha], reviews = [],
   approval = { state: 'APPROVED', commit_id: sha }, mergeError, draft = false, base = 'main', source = repo,
-  state = 'open', auto_merge = null } = {}) {
+  state = 'open', auto_merge = null, author = 'someone-else', viewer = 'rcbailey12' } = {}) {
   const calls = [], main = 'd'.repeat(40);
   let read = 0;
   return {
@@ -29,7 +29,8 @@ function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha], reviews 
       }
       assert.deepEqual(args.slice(0, 3), ['api', '--hostname', 'github.com']);
       const route = args[3] === '-X' ? args[5] : args[3];
-      if (route === `${prefix}/pulls/42`) return JSON.stringify({ state, draft, auto_merge, head: {
+      if (route === 'user') return JSON.stringify({ login: viewer });
+      if (route === `${prefix}/pulls/42`) return JSON.stringify({ state, draft, auto_merge, user: { login: author }, head: {
         sha: heads[Math.min(read++, heads.length - 1)], ref: 'codex/issue-42', repo: { full_name: source },
       }, base: { ref: base } });
       if (route === `${prefix}/pulls/42/reviews`) return JSON.stringify(payload ? approval : [reviews]);
@@ -43,14 +44,14 @@ function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha], reviews 
   };
 }
 
-function assertApproval(f, verdict = 'MERGE', notes = input.notes) {
+function assertApproval(f, verdict = 'MERGE', notes = input.notes, event = 'APPROVE') {
   const writes = f.calls.filter(c => c.payload);
   assert.equal(writes.length, 1);
   // The helper marks each approval with its run.
   writes[0].payload.body = writes[0].payload.body.replace(/\n\n<!-- review_verdict run [0-9a-f-]{36} -->$/, '');
   assert.deepEqual(writes[0], {
     args: ['api', '--hostname', 'github.com', '-X', 'POST', `${prefix}/pulls/42/reviews`, '--input', '-'],
-    payload: { event: 'APPROVE', commit_id: sha, body: `Neon (review): ${verdict} at ${sha}\n\n${notes}` },
+    payload: { event, commit_id: sha, body: `Neon (review): ${verdict} at ${sha}\n\n${notes}` },
   });
   assert.deepEqual(f.calls.find(c => c.args[0] === 'pr').args, ['pr', 'merge', '42', '--repo', `github.com/${repo}`, '--auto', '--squash', '--match-head-commit', sha]);
   const checkRead = f.calls.findIndex(c => c.args[3]?.includes('/actions/workflows/checks.yml/'));
@@ -141,6 +142,22 @@ for (const heads of [[next], [sha, next], [sha, sha, next], [sha, sha, sha, next
   assert.throws(() => postVerdict(input, f.run), /head changed/);
   assert.equal(f.calls.filter(c => c.payload).length, heads.length === 4 ? 1 : 0);
   assert.ok(!f.calls.some(c => c.args[0] === 'pr'));
+}
+{
+  // Issue 4736: GitHub refuses an approval of one's own PR, so there the order is a review that only comments.
+  const own = { author: 'rcbailey12', approval: { state: 'COMMENTED', commit_id: sha } }, f = fixture(own);
+  assert.match(postVerdict(input, f.run), /own PR.*All checks green/s);
+  assertApproval(f, 'MERGE', input.notes, 'COMMENT');
+  for (const approval of [{ state: 'APPROVED', commit_id: sha }, { state: 'COMMENTED', commit_id: next }]) {
+    const g = fixture({ ...own, approval });
+    assert.throws(() => postVerdict(input, g.run), /did not confirm it at the reviewed commit/);
+    assert.ok(!g.calls.some(c => c.args[0] === 'pr'));
+  }
+  // Another account's PR takes no comment for an approval, and without a name nothing is posted.
+  assert.throws(() => postVerdict(input, fixture({ approval: own.approval }).run), /did not confirm it at the reviewed commit/);
+  const nobody = fixture({ viewer: null });
+  assert.throws(() => postVerdict(input, nobody.run), /which account is signed in/);
+  assert.ok(!nobody.calls.some(c => c.payload || c.args[0] === 'pr'));
 }
 {
   const f = fixture({ approval: { state: 'APPROVED', commit_id: next } });
