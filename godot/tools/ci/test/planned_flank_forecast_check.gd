@@ -100,11 +100,11 @@ func _forecast(b: Battle, ship: Dictionary, foe: Dictionary) -> bool:
 		if region.has("wrow"):   # the gun's own row (issue 4596: the return fire pill also says "to hit")
 			weapon_tip = region.tip
 	var footer := ""
-	for item in card.items:
-		if str(item.get("role", "")) == "volley":
-			footer = (footer + " " + str(item.t)).strip_edges()
+	for region in card.hits:   # issue 4742: the volley's total is on the hover over its guns
+		if str(region.tip).contains(" damage on average"):
+			footer = region.tip
 	print("Pinned: ", weapon_tip, " / ", footer)
 	_check(weapon_tip.contains("fires %d shot" % gun.shots) and weapon_tip.contains(" of %d at %d%% to hit, for about %d damage" % [roundi(per), roundi(hit), total])
-		and footer == "%d damage" % total, "pinned weapon and volley total")
+		and footer.begins_with("About %d damage on average" % total), "pinned weapon and volley total")
 	card.free()
 	return true
