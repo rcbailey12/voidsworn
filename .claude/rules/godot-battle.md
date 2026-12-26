@@ -56,15 +56,12 @@ staging table; the sizes and times are tuning values (0.4). Ids: deaths-03, deat
 docs/playbooks/deaths_and_hits.md. R367 (Ryan, Nov 20 2026, decision card: "Full faction deaths"): each metal faction dies in its
 own colours and break as deaths_and_hits.md "How each faction dies" describes, replacing the shared orange fire; the colours
 come from faction_looks.json, the one faction colour file (Eclipse violet-white and white-gold, not green). Built for the
-Glasswrights and Eclipse in issue 1399; the Crusade (drumbeat), Hegemony (arc) and Hullbreakers (patch) are also built, all
+Glasswrights and Eclipse in issue 1399; the Crusade (drumbeat), Meridian Directorate (arc) and Hullbreakers (patch) are also built, all
 five metal deaths in faction_looks.json.
 
 6.11 **Shields in space keep their faction colours; at rest the shield is clear; a hit lights only the struck side, and
 the break runs toward the killing blow** (R554, Ryan Dec 6 2026: a smoothed cage further out than the fitted shell, each
-faction with its own break; replaces Rim and Gap). SUPERSEDED by R554: "at rest, Rim and Gap: a faint rim in the faction
-edge colour on live sides, a dark gap where a side is open, nothing else" (R246, Nov 14). Why: his Oct 24 ruling (the cyan-only rule retired) and his
-Rim and Gap pick with Muse (R246). Set: Ryan (R3, R246). SUPERSEDED, kept so nobody follows it: "at rest invisible, a faint edge
-glow on zoom, hover or a recent hit" (R163, ended by R246). Ids: R3a, R163a, R246, effects-04.
+faction with its own break). Ids: R3a, R163a, R246, R554, effects-04.
 
 6.12 **Effects may spend the RTX 5080's headroom inside the scene gate, with a lower setting kept.** Set: Ryan (R88c). See
 3.9. Cinema Wave A (issue 4125, Refs #3978) ships battle-only sky `space_gain = 0.65` (visible pass only, cubemap IBL and
@@ -87,8 +84,7 @@ are starting values. Why: deaths now run 3.5 to over 10 seconds in three beats (
 
 6.17 **Turret guns turn to face their target when they fire; fixed side guns (casemates, flank batteries) stay fixed.**
 A turret traverses smoothly (never snaps, RULEBOOK 7.1), within its arc, and returns to rest; the gun's muzzle and its effects
-start at the turned barrel. Why: today every gun is a fixed mesh (no aim code in godot/render/ship_view.gd or
-godot/fx/fx_weapons.gd); turning turrets make a fight read and suit the detailed guns now being built (R217). Set: Ryan, Nov 11
+start at the turned barrel. Turning turrets show where each gun aims (R217). Set: Ryan, Nov 11
 (R219: "I agree with your design on turrets"). A turret may turn aft only to follow a target its rules arc lets it hit
 there; at rest no gun ever points backward (4.2). Set: Ryan, Nov 12 (R222: "yes agree on your turret facing rule"). Built (issue 560): a turret is its own node in the ship's glb
 (docs/ship_pipeline/HARDPOINTS.md "Turrets"; the kit marks it, tools/blender/kits/README.md); the attach point service in
