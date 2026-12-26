@@ -26,6 +26,8 @@ func _init() -> void:
 		["01.12 with two moves, both come back in order, and the same move again gives the same battle", c_undo_two],
 		["guard: Afterburn does not reopen undo for a move that drew dice, used a skill or changed another ship", c_undo_sealed],
 		["01.12 Afterburn or evasion that changes after the move still blocks undo", c_undo_after],
+		["property: 120 random runs of moves and turns come back step by step, and play the same again", c_undo_random],
+		["property: 120 random repairs show exactly the hull each ship gained", c_repairs_random],
 	]
 	var ok := 0; var bad := 0
 	for c in cases:
@@ -151,3 +153,63 @@ func c_undo_after() -> void:
 		if change == "evBuff": u["evBuff"] += 5
 		else: u.erase("afterburnOn")
 		want(not R.canUndo(u) and not R.undoMove(u), "%s changed after the move, and it still came back" % change)
+
+# ---------------- random proof for review tier 2 (RULEBOOK 2.10): fixed seeds, fixed counts, and floors so a case cannot go quiet ----------------
+var dice := RandomNumberGenerator.new()
+
+# A ship with Afterburn takes random moves and turns until its movement is gone. Without anything else, every step comes back in order
+# with every field as it was, and the same steps again end in the same battle. With one other change on the way, nothing comes back.
+func c_undo_random() -> void:
+	var lit := 0; var steps := 0; var sealed := 0
+	for n in 120:
+		dice.seed = 4651 + n; afterburn(); var u = P[0]
+		put(u, dice.randi_range(4, 8), dice.randi_range(6, 10), dice.randi_range(0, 5))
+		var had = [null, 0, 10, 20.0, 40, 45][dice.randi_range(0, 5)]
+		if had == null: u.erase("evBuff")
+		else: u["evBuff"] = had
+		var breaks: String = ["", "", "", "dice", "hull", "evasion", "log"][dice.randi_range(0, 6)]
+		var stops := [whole()]; var played := []
+		while u["mp"] > 0 and played.size() < 8:
+			var turns := [1, -1].filter(func(d): return R.canRotate(u) and R.turnRoom(u, d))
+			var states: Array = R.computeReach(u).states.filter(func(st): return st.path.size() > 0)
+			var step = turns[dice.randi_range(0, turns.size() - 1)] if not turns.is_empty() and (states.is_empty() or dice.randf() < 0.3) else (states[dice.randi_range(0, states.size() - 1)] if not states.is_empty() else null)
+			if step == null: break
+			play(u, step); played.append(step); stops.append(whole())
+		if played.is_empty(): continue
+		steps += played.size(); lit += int(R.jt(u.get("afterburnOn")))
+		want(R.undoDepth(u) == played.size(), "run %d: %d of %d steps can come back" % [n, R.undoDepth(u), played.size()])
+		if breaks != "":
+			match breaks:
+				"dice": R.rnd()
+				"hull": u["hp"] -= 1
+				"evasion": P[1]["evBuff"] = float(R.z0(P[1].get("evBuff"))) + 1.0
+				"log": R.logm("something else happened")
+			sealed += 1; want(not R.canUndo(u) and not R.undoMove(u), "run %d: a step came back after a change to the %s" % [n, breaks]); continue
+		for i in range(played.size() - 1, -1, -1):
+			want(R.undoMove(u), "run %d: step %d was refused" % [n, i])
+			if i == 0: B["activeUnit"] = u   # the first step undone frees the ship
+			want(whole() == stops[i], "run %d: step %d did not put everything back" % [n, i])
+		for i in played.size():
+			play(u, played[i]); want(whole() == stops[i + 1], "run %d: step %d played differently the second time" % [n, i])
+	want(lit >= 40 and steps >= 200 and sealed >= 30, "fixture: only %d runs with Afterburn, %d steps and %d changes" % [lit, steps, sealed])
+
+func play(u, step) -> void:
+	if step is int: R.rotateUnit(u, step)
+	else: R.moveUnit(u, step)
+
+func c_repairs_random() -> void:
+	var command: Dictionary = R.BOSS_CMD.values().filter(func(c): return c["id"] == "restore")[0]
+	var capped := 0; var whole_ships := 0
+	fresh(["reliquary"], ["c_reaver", "c_reaver", "c_reaver"])
+	for n in 40:
+		dice.seed = 4651 + n; var before := []
+		for u in E:
+			var most := float(dice.randi_range(20, 900)); var hull: float = most if dice.randf() < 0.2 else float(dice.randi_range(1, int(most)))
+			u.merge({"maxHp": most, "hp": hull, "sec": null}, true); before.append(hull)
+		R.events.clear(); R.runCommand("enemy", command, dice.randi_range(0, 2))
+		for i in E.size():
+			var gained: float = float(E[i]["hp"]) - before[i]
+			var shown := texts(E[i]).filter(func(t): return t.ends_with(" hull"))
+			capped += int(gained > 0 and E[i]["hp"] == E[i]["maxHp"]); whole_ships += int(gained == 0)
+			want(shown == (["+%d hull" % gained] if gained > 0 else []) and heals(E[i], "restore") == ([gained] if gained > 0 else []), "round %d: a ship that gained %d shows %s" % [n, gained, shown])
+	want(capped >= 15 and whole_ships >= 10, "fixture: only %d capped repairs and %d whole ships" % [capped, whole_ships])

@@ -48,7 +48,7 @@ func _init() -> void:
 			if JSM.canon(snap) != JSM.canon(want[i]):
 				printerr(q.note, ": step ", i, " ", (q.ops[i - 1] if i > 0 else "start"), ": got ", snap, ", expected ", want[i]); bad += 1; break
 	print("Shield pool: ", fx.cov.size(), " coverage rows and ", fx.seqs.size(), " sequences (", steps, " steps) against the saved cases; failures: ", bad)
-	var chain := chain_cases(api)
+	var chain := chain_cases(api) + chain_random(api)
 	quit(1 if bad + chain > 0 else 0)
 
 # ---------------- issue 4651: Chain Lightning's cut ----------------
@@ -91,8 +91,43 @@ func chain_cases(api) -> int:
 	print("Chain Lightning: ", CHAIN.size() + 1, " cases; failures: ", bad)
 	return bad
 
-func chain_target(api, tpl: String) -> Dictionary:   # an enemy with a broken shield that can hold 400
-	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "meridian", "fleet": ["h_picket"], "fac": "hullbreakers", "enemies": [tpl],
+# Review tier 2 (RULEBOOK 2.10): 60 random runs of 12 turns. Two equal ships lose their shields, are locked, knocked out and given Storm
+# Capacitors together, and only the first is ever cut. The second one shows which recharges really came that turn, so the rule needs no
+# second copy here: the cut ship gets each of those recharges less its cut, and the cut is used up on that turn and on no other.
+func chain_random(api) -> int:
+	var dice := RandomNumberGenerator.new(); var bad := 0; var waits := 0; var storm_only := 0; var both := 0
+	for run in 60:
+		dice.seed = 4651 + run
+		chain_target(api, "c_reaver", 2); var R = api.R
+		var pair: Array = R.B["units"].filter(func(u): return u["side"] == "enemy" and not R.jt(u.get("isSq")))
+		var regen := dice.randi_range(1, 60); var storm: float = [0.0, 0.18, 0.27][dice.randi_range(0, 2)]
+		R.B["condRegen"] = [1, 1, 0.5][dice.randi_range(0, 2)]
+		for u in pair:
+			u.merge({"shMax": 400, "shp": 0, "hp": 9999, "maxHp": 9999, "sec": null, "regen": regen, "fx": u["fx"].duplicate()}, true)
+			if storm > 0: u["fx"]["stormRegen"] = storm
+		for turn in 12:
+			if dice.randf() < 0.4: pair[0]["chainCut"] = maxf(float(R.z0(pair[0].get("chainCut"))), [1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0][dice.randi_range(0, 3)])
+			var lock := dice.randf() < 0.3; var off := dice.randi_range(1, 3) if dice.randf() < 0.25 else 0
+			for u in pair:
+				u["shp"] = 0; R.syncShields(u)   # broken again, so no recharge meets the top of the pool
+				if lock: u["regenLock"] = 1
+				u["st"]["shieldOff"] = maxi(u["st"]["shieldOff"], off)
+			var cut := float(R.z0(pair[0].get("chainCut"))); R.events_on = true; R.events.clear(); R.startSideTurn("enemy")
+			var came := {}
+			for e in R.events:
+				if e["t"] == "shield_regen" and e["unit"] == pair[1]["id"]: came[e["source"]] = e["amount"]
+			var due := 0.0
+			for k in came: due += JSM.jsround(came[k] * (1.0 - cut)) if cut > 0 else came[k]   # only a cut recharge is rounded
+			var left := cut if came.is_empty() else 0.0
+			waits += int(cut > 0 and came.is_empty()); storm_only += int(cut > 0 and came.keys() == ["storm_regen"]); both += int(cut > 0 and came.size() == 2)
+			if absf(float(pair[0]["shp"]) - due) > 1e-9 or absf(float(pair[0]["chainCut"]) - left) > 1e-9:
+				printerr("chain: random run ", run, " turn ", turn, ": cut ", cut, ", recharges ", came, ": gained ", pair[0]["shp"], ", expected ", due, "; cut left ", pair[0]["chainCut"], ", expected ", left); bad += 1; break
+	if waits < 60 or storm_only < 15 or both < 40: printerr("chain: random fixture: only ", waits, " waits, ", storm_only, " storm alone, ", both, " with both"); bad += 1
+	print("Chain Lightning, random: 60 runs, ", waits, " waits, ", storm_only, " cuts by storm alone, ", both, " by both; failures: ", bad)
+	return bad
+
+func chain_target(api, tpl: String, ships := 1) -> Dictionary:   # an enemy with a broken shield that can hold 400
+	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "meridian", "fleet": ["h_picket"], "fac": "hullbreakers", "enemies": [tpl, tpl].slice(0, ships),
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
 	api.R.B["terrain"] = {}
 	for u in api.R.B["units"]:
