@@ -14,7 +14,7 @@ const MIN_ORBIT_PITCH := 0.05
 const MAX_ORBIT_PITCH := 1.36
 const MAX_ZOOM_RADIUS := 900.0
 # Issue 4590: the mouse is measured in window pixels, so both of these follow the window's height from their 1080p figures.
-const DRAG_SLOP := 6.0   # px a press may wander and still be a click
+const DRAG_SLOP := 6.0   # px a press may wander at 1080p and still be a click (drag_slop scales it)
 
 var a := -PI / 2.0
 var b := 0.98
@@ -611,9 +611,9 @@ static func _view_height(vp: Viewport) -> float:
 	return maxf(1.0, vp.get_visible_rect().size.y) if vp != null else 1080.0
 
 
-# How far a press may wander and still be a click. It never shrinks: a hand shakes as many pixels in a small window.
+# How far a press may wander and still be a click: the same part of the screen at any window size (4 px at 720p, 12 px at 4K).
 static func drag_slop(vp: Viewport) -> float:
-	return DRAG_SLOP * maxf(1.0, _view_height(vp) / 1080.0)
+	return DRAG_SLOP * _view_height(vp) / 1080.0
 
 
 # Issue 4590 (Ryan's pick 10A): dragging across the same part of the screen moves the board as far at any window size as it did at 1080p.

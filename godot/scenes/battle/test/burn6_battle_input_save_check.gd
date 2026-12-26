@@ -16,6 +16,9 @@ const Campaign := preload("res://campaign/campaign.gd")
 const CamRig := preload("res://render/camera_rig.gd")
 const DIR := "user://burn6_battle_input_save_check"
 const SIZES: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
+# How far the pointer slips under a held button, as a part of the window height, and whether that is a drag. The answer is the
+# same at every size: at 1080p it turns at 6 px, so at 4, 8 and 12 px at 720p, 1440p and 4K.
+const SLIPS := {5.0 / 1080.0: false, 5.9 / 1080.0: false, 6.1 / 1080.0: true, 1.0 / 120.0: true}
 
 
 class ErrorSink extends Logger:
@@ -304,16 +307,17 @@ func _click_or_drag() -> void:
 	for size: Vector2i in SIZES:
 		var rig := _rig(size)
 		await process_frame
-		var k := size.y / 1080.0
-		var slop := 6.0 * maxf(1.0, k)
 		var start: Vector3 = rig.t
-		_check(not _gesture(rig, [Vector2(slop - 0.5, 0)]) and rig.t == start, "%d: %.1f px is a click" % [size.y, slop - 0.5])
+		for part: float in SLIPS:
+			rig.t = start
+			_check(_gesture(rig, [Vector2(size.y * part, 0)]) == SLIPS[part] and (rig.t != start) == SLIPS[part],
+				"%d: %.1f px is a %s" % [size.y, size.y * part, "drag" if SLIPS[part] else "click"])
+		rig.t = start
 		var shake := []
 		for i in 60:
-			shake.append(Vector2(slop * 0.4 * (1 if i % 2 else -1), 0))
+			shake.append(Vector2(size.y / 450.0 * (1 if i % 2 else -1), 0))
 		_check(not _gesture(rig, shake) and rig.t == start, "%d: a shaking hand never adds up to a drag" % size.y)
-		_check(_gesture(rig, [Vector2(slop + 0.5, 0)]), "%d: %.1f px is a drag" % [size.y, slop + 0.5])
-		_check(_gesture(rig, [Vector2(slop * 3.0, 0), Vector2.ZERO]), "%d: a drag that comes back is still a drag" % size.y)
+		_check(_gesture(rig, [Vector2(size.y / 60.0, 0), Vector2.ZERO]), "%d: a drag that comes back is still a drag" % size.y)
 		# A tenth of the screen height each way, from the same view.
 		for way: Vector2 in [Vector2.RIGHT, Vector2.DOWN]:
 			rig.t = start
@@ -331,24 +335,33 @@ func _click_or_drag() -> void:
 	for way: Vector2 in [Vector2.RIGHT, Vector2.DOWN]:
 		var got: Array = SIZES.map(func(s): return moved["%d %s" % [s.y, way]])
 		_check(got.max() - got.min() < 0.01 and got.min() > 1.0, "a tenth of the screen moves the board as far at every size (%s)" % [got])
-	# The right button in the battle: a small slip still cancels, by the same measure.
+	# Both buttons in the battle, by the same measure. A slip of the right one still cancels the plan and a drag keeps it. A slip
+	# of the left one never moves the board and a drag does.
 	var b := await _alone(2)
 	for size: Vector2i in SIZES:
 		root.size = size
 		await process_frame
 		_check(await _settle(b), "fixture: the battle settles at the new size")
-		var slop := 6.0 * maxf(1.0, size.y / 1080.0)
-		for px: float in [slop - 0.5, slop + 1.5]:
+		for part: float in SLIPS:
+			var at := Vector2(size) * 0.4
+			var to := at + Vector2(size.y * part, 0)
 			b._clear_board_hover()   # with the pointer on a hex, a turn is for that hex
 			b._rotate(1)
 			_check(b.plan != null, "fixture: a turn is planned")
-			var at := Vector2(size) * 0.4
 			_mouse(MOUSE_BUTTON_RIGHT, true, at)
-			root.push_input(_move(at, at + Vector2(px, 0), MOUSE_BUTTON_MASK_RIGHT))
-			_mouse(MOUSE_BUTTON_RIGHT, false, at + Vector2(px, 0))
-			_check((b.plan == null) == (px < slop), "%d: a right click that slips %.1f px %s the plan" % [size.y, px, "cancels" if px < slop else "keeps"])
+			root.push_input(_move(at, to, MOUSE_BUTTON_MASK_RIGHT))
+			_mouse(MOUSE_BUTTON_RIGHT, false, to)
+			_check((b.plan != null) == SLIPS[part], "%d: a right press that slips %.1f px %s the plan" % [size.y, to.x - at.x, "keeps" if SLIPS[part] else "cancels"])
 			b._cancel("esc")
 			await _settle(b)
+			var start: Vector3 = b.cam.t
+			_mouse(MOUSE_BUTTON_LEFT, true, at)
+			root.push_input(_move(at, to, MOUSE_BUTTON_MASK_LEFT))
+			_check((b.cam.t != start) == SLIPS[part], "%d: a left press that slips %.1f px %s the board" % [size.y, to.x - at.x, "moves" if SLIPS[part] else "leaves"])
+			_mouse(MOUSE_BUTTON_LEFT, false, to)
+			b._cancel("esc")
+			await _settle(b)
+			b.cam.t = start
 	root.size = Vector2i(1920, 1080)
 	b.free()
 	_item("DRAG", "clicks and drags feel the same at 720p, 1080p, 1440p and 4K")
