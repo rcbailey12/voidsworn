@@ -29,7 +29,7 @@ const Loading = preload("res://main/load_screen.gd")
 const SV = preload("res://render/ship_view.gd")
 const HT = preload("res://render/hull_table.gd")
 const REGIONS := ["boneyard", "nebula", "world", "frontier", "deep"]
-const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "S", "T", "E", "X", "D", "F"]
+const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "S", "T", "E", "X", "A", "Z", "D", "F"]
 
 
 class Errors extends Logger:   # every engine or script error, not only SCRIPT ERROR (check_guard.gd stops on those)
@@ -54,10 +54,31 @@ class Errors extends Logger:   # every engine or script error, not only SCRIPT E
 		pass
 
 
-class Windowed extends Map3D:   # asks workers for its files as a map in a window does; a headless one never does (issue 4485)
+class Windowed extends Map3D:   # workers read its files as for a map in a window; a headless one has none (issue 4485)
+	func _has_workers() -> bool:
+		return true
+
+
+class Hasty extends Map3D:   # as Windowed, and a read it starts for one file alone is over before the call returns
+	func _has_workers() -> bool:
+		return true
+
 	func _ask_workers(paths: Array, first := false) -> void:
-		if is_inside_tree():
-			_prefetched_fleet_scenes.append_array(SV.prefetch_ship_scenes(paths, first))
+		super._ask_workers(paths, first)
+		var until := Time.get_ticks_msec() + 5000
+		while paths.size() == 1 and SV.is_prefetch_pending(paths[0]) and Time.get_ticks_msec() < until:
+			OS.delay_msec(1)
+
+
+class Ledger extends Map3D:   # as Windowed, and it writes down each file its parts ask for
+	var asked := {}
+
+	func _has_workers() -> bool:
+		return true
+
+	func _without(path: String) -> bool:
+		asked[path] = true
+		return super._without(path)
 
 
 class SkyWait extends Map3D:   # headless skies are ready at once: this one waits for its sky until the check lets it go
@@ -338,9 +359,17 @@ func _whole_shot(shown := false) -> Array[String]:
 	map.sync()
 	await _settle(map)
 	await _frames(2)   # a shown map puts its patrols and drones in place on its first live frame
-	var out := shot(map)
+	var out := _shown_shot(map) if shown else shot(map)
 	await _drop(map)
 	return out
+
+
+# A shown map aims its patrols anew each frame, and the last digit of that depends on how many frames there were. Where they
+# fly is in the shot anyway.
+func _shown_shot(map: Control) -> Array[String]:
+	for p in map._patrols:
+		p[0].transform = Transform3D.IDENTITY
+	return shot(map)
 
 
 # ---------------------------------------------------------------- W: one go
@@ -416,7 +445,7 @@ func _parity() -> void:
 						moved.append("%s %d to %d" % [map.root3.get_path_to(v), layers[id], now])
 						layers[id] = now
 		await _frames(2)
-		var got := shot(map)
+		var got := _shown_shot(map)
 		_check(open > _stops() and grew > _stops(), "P %s: the sector grows over %d frames, %d of them with new parts" % [region, open, grew])
 		_check(covered and not live, "P %s: one cover stays up and nothing animates the half-built map, shown on an open page" % region)
 		_check(loose == 0, "P %s: no part is an orphan at any frame (%d)" % [region, loose])
@@ -666,6 +695,14 @@ func _drawn(map: Control, path: String) -> int:   # ships on the map made from t
 	return map.root3.find_children("*", "Node3D", true, false).filter(func(x): return x.get_script() == SV and x.hull_res == path).size()
 
 
+func _waits(map: Control) -> int:   # stops and markers still without a model
+	return map._nodes.values().filter(func(d): return not d["waits"].is_empty()).size() + map._token_waits.size()
+
+
+func _quiet_parts(map: Control) -> bool:   # no drone or blinking light is left of a stop that was made again
+	return (map._drones + map.props.blinkers).all(func(x): return is_instance_valid(x[0]) and map.root3.is_ancestor_of(x[0]))
+
+
 func _stop_of(map: Control, type: String) -> Node3D:
 	for id in map._nodes:
 		if map._nodes[id]["n"]["type"] == type:
@@ -706,7 +743,7 @@ func _stalled() -> void:
 		return path
 	var flagship: String = file.call("sunward", "Cruiser")   # the shipyard's docked ship too
 	var wreck: String = file.call("meridian", "Battleship")
-	var spare: String = file.call("meridian", "Frigate")   # not on the sector's list: the wrecks try it once that Battleship is missing
+	var spare: String = file.call("meridian", "Super-dreadnought")   # not on the sector's list: the wrecks try it once that Battleship is missing
 	var patrol: String = file.call(theirs, "Frigate")
 	var escort: String = file.call("sunward", "Frigate")
 	var kit: String = Map3D.Props.Podium.bay_kit_path_for("sunward")
@@ -777,12 +814,14 @@ func _stalled() -> void:
 	_check(await _reads_over(held), "S the late reads land and the reaper takes them all")
 	_check(await _until(func(): return not prism.call()) and map.token.find_children("*", "Node3D", true, false).any(func(x): return x.get_script() == SV and x.hull_res == flagship)
 		and reads.on_main.is_empty(), "S the marker then takes in its flagship by itself, read again on a worker")
+	_check(await _until(func(): return _waits(map) == 0) and _stop_of(map, "event").find_child("EventBeacon", true, false) != null
+		and _stop_of(map, "shipyard").find_child("MapShipyard", true, false) != null and reads.on_main.is_empty() and _quiet_parts(map), "S so do the event its beacon and the shipyard its dock")
 	var detail: String = ui.map_quality
 	ui.map_quality = "low" if detail != "low" else "high"
 	map.sync()   # the next build
 	await _settle(map)
 	await _frames(2)
-	var got := shot(map)
+	var got := _shown_shot(map)
 	var whole := await _whole_shot(true)
 	ui.map3d = map
 	_check(map._late_files.is_empty() and _drawn(map, flagship) >= 2 and _drawn(map, wreck) > 0 and map._jump_gate != null and got == whole,
@@ -794,7 +833,7 @@ func _stalled() -> void:
 	reads.release(reads.scenes.keys())
 	reads.open.erase(flagship)
 	reads.open.erase(Map3D.Props.JUMPGATE)
-	map = _map(0, true)
+	map = _map(0, true, Windowed)
 	_ask(map, held)
 	map.sync()
 	t0 = Time.get_ticks_msec()
@@ -811,12 +850,18 @@ func _stalled() -> void:
 	await _outlived(reads, file)
 	await _late_escort(reads, file)
 	await _broken_reads(reads, file)
+	for tpl in c.HULLS:   # from here on every ship that has a model has a file
+		var cls := str(c.HULLS[tpl].get("cls", "Frigate"))
+		if HT.code_for(c.factionOfTpl(tpl), cls) != "":
+			file.call(c.factionOfTpl(tpl), cls)
+	await _listed(reads)
+	await _any_order(reads)
 
 	ResourceLoader.remove_resource_format_loader(reads)
 	SV._prefetch_cap_override = -1
 	SV._manifest = manifest
 	Map3D.Props.Podium.clear_static()
-	_check(errors.lines.size() == errs and _loose() == base, "S, T, E, X no error and no orphan (%d) %s" % [_loose() - base, str(errors.lines.slice(errs, errs + 2))])
+	_check(errors.lines.size() == errs and _loose() == base, "S, T, E, X, A, Z no error and no orphan (%d) %s" % [_loose() - base, str(errors.lines.slice(errs, errs + 2))])
 
 
 # ---------------------------------------------------------------- T: a read that outlives its sector
@@ -867,6 +912,7 @@ func _outlived(reads: HeldReads, file: Callable) -> void:
 		if not risen.is_empty():
 			fight = risen[0]
 			break
+	var fresh := later.duplicate(true)
 	var foe := ""
 	for col in later["map"]["cols"]:
 		for n in col:
@@ -903,28 +949,83 @@ func _outlived(reads: HeldReads, file: Callable) -> void:
 	var took := Time.get_ticks_msec() - t0
 	_check(_guest_fights(map)[fight] > 2 and level <= 2 and map._nodes[fight]["obj"] != stop and _drawn(map, cruiser) == 0 and stuck.call() and reads.on_main.is_empty(),
 		"T a sale raises fight %s from danger %d to %d. The live map makes it again in %d ms without its cruiser, the read still held" % [fight, level, _guest_fights(map)[fight], took])
+	var waiting: Node3D = map._nodes[fight]["obj"]
 	await _frames(3)
 	var spots := await _hits(map)
 	_check(map.map_live() and spots.size() >= _stops() and stuck.call(), "T the live map goes on, its stops under the pointer")
+	_check(map._nodes[fight]["obj"] == waiting and _waits(map) == 1, "T the fight waits as it is and is not made again until its cruiser is here")
 
 	reads.release([cruiser])
-	_check(await _reads_over([cruiser]), "T the read lands and the reaper takes it")
+	var healed: bool = await _until(func(): return _drawn(map, cruiser) > 0)
+	_check(healed and _waits(map) == 0 and reads.on_main.is_empty() and not reads.here.has(cruiser),
+		"T the read lands with the reaper. A worker reads the file again and the fight takes in its cruiser by itself")
+	var parts := func(lines: Array[String]) -> Array[String]:   # in any order: a stop made again comes last. Not the view, which is still arriving
+		var out: Array[String] = lines.filter(func(x): return not x.begins_with("env ") and not x.begins_with("camera "))
+		out.sort()
+		return out
+	var mended: Array[String] = parts.call(_shown_shot(map))
+	var built: Array[String] = parts.call(await _whole_shot(true))
+	ui.map3d = map
+	_check(built.size() > 200 and mended == built, "T the map is then the same as one built with the cruiser %s" % first_change(built, mended))
 	var detail: String = ui.map_quality
 	ui.map_quality = "low" if detail != "low" else "high"
 	map.sync()
 	await _settle(map)
 	await _frames(2)
-	var got := shot(map)
+	var got := _shown_shot(map)
 	var whole := await _whole_shot(true)
 	ui.map3d = map
 	_check(_drawn(map, cruiser) > 0 and got == whole, "T the next build has the cruiser %s" % first_change(whole, got))
 	ui.map_quality = detail
 	await _drop(map)
 
-	# arriving asks for the fleet's files. One that is on its way because of that is not late: a marker made again then has its ship
+	# the run changes while the cruiser is being read, long before the map would give up on it. The read ends with nobody
+	# waiting for it, and the reaper takes it away. Then the same sale
+	for fails_now in [true, false]:
+		reads.open.erase(cruiser)
+		reads.on_main.clear()
+		reads.asked.clear()
+		reads.here.clear()
+		errors.failed = 0
+		for seed_value in range(1, 99):
+			_new_run(seed_value, 2, "world")
+			if c.RUN["map"]["fac"] == foe:
+				break
+		map = _map(0, true, Windowed)
+		map.sync()
+		_check(await _until(func(): return map._building and reads.asked.get(cruiser) == 1), "T a sector reads the cruiser")
+		c.RUN = fresh.duplicate(true)
+		c.mapScreen()
+		_check(await _until(func(): return SV.has_retired_load(cruiser)), "T another run takes its place at once")
+		if fails_now:
+			errors.broken = true
+			reads.broken[cruiser] = true
+		reads.release([cruiser])
+		_check(await _reads_over([cruiser]) and ResourceLoader.load_threaded_get_status(cruiser) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE and (errors.failed > 0) == fails_now,
+			"T the old read %s and the loader forgets it" % ("fails" if fails_now else "lands"))
+		await _settle(map)
+		await _frames(2)
+		_check(map._nodes[fight]["fac"] == foe and _guest_fights(map)[fight] <= 2 and reads.asked[cruiser] == 1, "T the new sector has no use for the file")
+		reads.open.erase(cruiser)   # so the next worker is still at it when the stop is made
+		_sell_best_escort()
+		map.sync()
+		_check(_guest_fights(map)[fight] > 2 and _drawn(map, cruiser) == 0 and not reads.here.has(cruiser), "T the sale raises the fight to danger %d and the main thread reads nothing" % _guest_fights(map)[fight])
+		reads.release([cruiser])
+		if fails_now:
+			_check(await _until(func(): return map._late_files.get(cruiser, false)), "T a worker tries the file and fails too")
+			for i in 4:
+				map.sync()
+				await _frames(2)
+			_check(reads.asked[cruiser] == 2 and not reads.here.has(cruiser) and _drawn(map, cruiser) == 0 and map._nodes[fight]["obj"].is_inside_tree(), "T the fight stays without it, and nobody tries again")
+		else:
+			_check(await _until(func(): return _drawn(map, cruiser) > 0) and reads.asked[cruiser] == 2 and not reads.here.has(cruiser) and _waits(map) == 0, "T a worker reads it once more and the fight takes it in")
+		reads.broken.clear()
+		errors.broken = false
+		await _drop(map)
+
+	# a ship that joins on arrival and was never read
 	_new_run(5)
 	var destroyer: String = file.call("sunward", "Destroyer")
-	reads.on_main.clear()
 	var joins: Array = c.RUN["fleet"].filter(func(x): return c.HULLS[x["tpl"]]["cls"] == "Destroyer")
 	c.RUN["fleet"] = c.RUN["fleet"].filter(func(x): return not joins.has(x))
 	map = _map(0, true, Windowed)
@@ -933,9 +1034,12 @@ func _outlived(reads: HeldReads, file: Callable) -> void:
 	c.RUN["fleet"].append_array(joins)
 	c.RUN["pos"] = map._avail()[0]
 	map.sync()
-	_check(joins.size() == 1 and _drawn(map, destroyer) == 1 and reads.on_main == [destroyer], "T a ship that joins on arrival is on the marker at once")
-	await _frames(2)
-	_check(not SV.is_prefetch_pending(destroyer) and map._fleet_files(c).has(destroyer), "T it is not read twice")
+	_check(joins.size() == 1 and SV.is_prefetch_pending(destroyer) and _drawn(map, destroyer) == 0, "T a ship joins on arrival and its file is on its way")
+	reads.release([destroyer])
+	var there: bool = await _until(func(): return _drawn(map, destroyer) == 1)
+	_check(there and not reads.here.has(destroyer) and reads.asked[destroyer] == 1, "T it is on the marker as soon as a worker has read it")
+	await _frames(3)
+	_check(not SV.is_prefetch_pending(destroyer) and reads.asked[destroyer] == 1, "T it is not read twice")
 	await _drop(map)
 	done.append("T")
 
@@ -1080,7 +1184,108 @@ func _late_escort(reads: HeldReads, file: Callable) -> void:
 	await _settle(shared)
 	_check(shared._late_files.is_empty() and shared._token_ships.size() == 3 and reads.here.is_empty(), "E they are read on workers all the same %s" % str(reads.here))
 	await _drop(shared)
+
+	# the same queue thrown away under a direct build: every file it needs was let go of
+	reads.open.erase(picket)
+	reads.here.clear()
+	_yard_run(["harrow", "h_picket"])
+	var direct := _map(0, true, Windowed)
+	_ask(direct, [picket])
+	direct.sync()
+	_check(await _until(func(): return direct._building and SV.prefetch_queued_count() >= 2), "E two files or more wait in the queue again")
+	SV.retire_prefetched_scenes(SV._queued_loads.duplicate())
+	direct._build(direct._sig)
+	_check(reads.here.is_empty() and direct._token_ships.is_empty() and direct._token_waits.size() == 3 and direct._nodes.size() == _stops(), "E a direct _build reads none of them itself: %s" % str(reads.here))
+	reads.release([picket])
+	await _settle(direct)
+	_check(await _until(func(): return _waits(direct) == 0) and direct._token_ships.size() == 3 and reads.here.is_empty() and _quiet_parts(direct), "E then its marker and its stops take in their ships, all read on workers")
+	await _drop(direct)
 	SV._prefetch_cap_override = cap
+
+	# the fourth ship's read is let go of, and then a Harrow is sold
+	for by in ["the map leaves the tree", "another page"]:
+		for fails_now in [false, true]:
+			reads.open.erase(picket)
+			reads.asked.clear()
+			reads.here.clear()
+			_yard_run(["harrow", "harrow", "h_picket"])
+			var map := _map(0, true, Windowed)
+			map.sync()
+			await _settle(map)
+			await _frames(2)
+			_check(SV.is_prefetch_pending(picket) and map._token_ships.size() == 3, "E the fourth ship's file is on its way")
+			if by == "another page":
+				SV.retire_prefetched_scenes([picket])
+			else:
+				ui.root.remove_child(map)
+			if fails_now:
+				errors.broken = true
+				reads.broken[picket] = true
+			reads.release([picket])
+			_check(await _reads_over([picket]) and ResourceLoader.load_threaded_get_status(picket) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "E %s: its read is let go of and %s" % [by, "fails" if fails_now else "lands"])
+			if by != "another page":
+				ui.root.add_child(map)
+			reads.open.erase(picket)   # so the next worker is still at it when the marker is made
+			_sell_best_escort()
+			map.sync()
+			_check(map._token_ships.size() == 2 and not reads.here.has(picket), "E the sale reads nothing on the main thread")
+			reads.release([picket])
+			if fails_now:
+				_check(await _until(func(): return map._late_files.get(picket, false)), "E a worker tries the file and fails too")
+				map.sync()
+				await _frames(3)
+				_check(map._token_ships.size() == 2 and reads.asked[picket] == 2 and not reads.here.has(picket), "E the marker stays at two ships, and nobody tries again")
+			else:
+				_check(await _until(func(): return map._token_ships.size() == 3) and _drawn(map, picket) == 1 and reads.asked[picket] == 2 and not reads.here.has(picket), "E a worker reads it once more and the marker takes it in")
+			reads.broken.clear()
+			errors.broken = false
+			await _drop(map)
+
+	# the fourth ship's read fails and nobody has looked at it when the next build begins
+	reads.open.erase(picket)
+	reads.asked.clear()
+	reads.here.clear()
+	_yard_run(["harrow", "harrow", "h_picket"])
+	var unseen := _map(0, true, Windowed)
+	unseen.sync()
+	await _settle(unseen)
+	errors.broken = true
+	reads.broken[picket] = true
+	reads.release([picket])
+	_check(await _until(func(): return ResourceLoader.load_threaded_get_status(picket) == ResourceLoader.THREAD_LOAD_FAILED) and unseen._late_files.is_empty(), "E the fourth ship's read fails unseen")
+	reads.broken.clear()
+	errors.broken = false
+	unseen._sig = ""
+	unseen.sync()
+	await _settle(unseen)
+	_check(await _reads_over([picket]) and unseen._late_files.is_empty() and reads.asked[picket] == 2, "E the next build lets go of it and has the file read again")
+	_sell_best_escort()
+	unseen.sync()
+	_check(unseen._token_ships.size() == 3 and _drawn(unseen, picket) == 1 and reads.here.is_empty(), "E a Harrow sold: the fourth ship is on the marker at once")
+	await _drop(unseen)
+
+	# another page takes a finished read away, and the one that replaces it has failed before the build can look
+	reads.open.erase(picket)
+	reads.asked.clear()
+	_yard_run(["harrow", "h_picket"])
+	var hasty := _map(0, true, Hasty)
+	others = _rest_in_memory(reads, picket)
+	reads.here.clear()
+	hasty.sync()
+	_check(await _until(func(): return hasty._building and reads.asked.get(picket) == 1), "E a build waits for the picket")
+	reads.release([picket])
+	while SV.is_prefetch_pending(picket):   # no frame goes by, so the build does not see it land
+		OS.delay_msec(1)
+	SV.retire_prefetched_scenes([picket])
+	errors.broken = true
+	reads.broken[picket] = true
+	_check(ResourceLoader.load_threaded_get_status(picket) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE and not ResourceLoader.has_cached(picket), "E another page takes the file away")
+	await _settle(hasty)
+	_check(reads.asked[picket] == 2 and reads.here.is_empty() and hasty._late_files == {picket: true} and hasty._token_ships.size() == 2, "E the replacement fails at once: the build does without, no main thread read %s" % str(reads.here))
+	reads.broken.clear()
+	errors.broken = false
+	others.clear()
+	await _drop(hasty)
 	done.append("E")
 
 
@@ -1122,13 +1327,16 @@ func _broken_reads(reads: HeldReads, file: Callable) -> void:
 	await _frames(3)
 	_check(fights.size() > 2 and fights.all(func(id): return map._nodes[id]["obj"] != old[id]) and prism.call() and reads.on_main.is_empty(), "X the live map makes its marker and %d fights again without a second try" % fights.size())
 	map._build(map._sig)
-	_check(prism.call() and map._late_files.is_empty() and reads.on_main.is_empty() and tried.call(1), "X nor does a direct _build try again")
+	_check(prism.call() and map._late_files.is_empty() and reads.on_main.is_empty() and tried.call(1), "X nor does a direct _build")
+	var again: bool = await _until(func(): return [flagship, patrol].all(func(p): return map._late_files.get(p, false)))
+	await _frames(3)
+	_check(again and reads.asked[flagship] == 2 and reads.asked[patrol] == 2 and reads.asked[wreck] == 1 and reads.on_main.is_empty(), "X that build forgot what failed, so a worker tries the ships once more, and only once")
 
 	var detail: String = ui.map_quality
 	ui.map_quality = "low" if detail != "low" else "high"
 	map.sync()   # the next build, the files still broken
 	await _settle(map)
-	_check(map._late_files.size() == 3 and tried.call(2) and reads.on_main.is_empty() and let_go.call(), "X the next build asks the workers once more, and only them")
+	_check(map._late_files.size() == 3 and reads.asked[flagship] == 3 and reads.asked[patrol] == 3 and reads.asked[wreck] == 2 and reads.on_main.is_empty() and let_go.call(), "X the next build asks the workers once more, and only them")
 	# a headless map reads its files on the main thread: it finds a broken one there once, and the stops do not try it again
 	reads.here.clear()
 	var plain := _map(0, true)
@@ -1144,13 +1352,134 @@ func _broken_reads(reads: HeldReads, file: Callable) -> void:
 	map.sync()
 	await _settle(map)
 	await _frames(2)
-	var got := shot(map)
+	var got := _shown_shot(map)
 	var whole := await _whole_shot(true)
 	ui.map3d = map
-	_check(map._late_files.is_empty() and map._bad_reads.is_empty() and _drawn(map, flagship) >= 2 and reads.on_main.is_empty() and got == whole,
+	_check(map._late_files.is_empty() and _drawn(map, flagship) >= 2 and reads.on_main.is_empty() and got == whole,
 		"X the files are good again: the next build has every real model %s" % first_change(whole, got))
 	await _drop(map)
 	done.append("X")
+
+
+# ---------------------------------------------------------------- A: the build asks for no file that it did not read first
+func _listed(reads: HeldReads) -> void:
+	reads.release(reads.scenes.keys())
+	var rest := _rest_in_memory(reads, "")
+	reads.here.clear()
+	var asked := 0
+	var off: Array[String] = []
+	for sector in [1, 2, 3]:
+		for region in REGIONS:
+			_new_run(20 + sector, sector, region)
+			var map := _map(-1, false, Ledger)
+			map.sync()
+			await _settle(map)
+			asked += map.asked.size()
+			for path in map.asked:
+				if not map._sector_files(SV).has(path):
+					off.append("sector %d %s: %s" % [sector, region, path])
+			if _waits(map) > 0 or not map._late_files.is_empty():
+				off.append("sector %d %s is not whole" % [sector, region])
+			await _drop(map)
+	_check(rest.size() > 20 and asked > 60 and off.is_empty() and reads.here.is_empty(), "A 15 sectors ask for %d files, each on the list the build reads first %s" % [asked, str(off.slice(0, 3))])
+	done.append("A")
+
+
+# ---------------------------------------------------------------- Z: anything, in any order
+# Sales, new ships, other runs, leaving, other pages, direct builds, slow and failed reads, dealt by a seed. The main thread
+# never reads a model, and the next build is whole whatever came before it.
+func _any_order(reads: HeldReads, seeds := 6, steps := 14, first := 4615) -> void:
+	var files: Array = reads.scenes.keys()
+	var kinds: Array = c.HULLS.keys().filter(func(tpl): return files.any(func(p): return p == SV.hull_path({"fac": c.factionOfTpl(tpl), "cls": c.HULLS[tpl].get("cls", "Frigate")})))
+	var bad: Array[String] = []
+	var dealt := {}
+	errors.broken = true
+	for deal in seeds:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = first + deal
+		reads.release(files)
+		_new_run(rng.randi_range(1, 60), 2, REGIONS[rng.randi() % REGIONS.size()])
+		var spares: Array = c.RUN["fleet"].duplicate(true)
+		var map := _map(0, true, Windowed)
+		reads.here.clear()
+		map.sync()
+		var trail: Array[String] = []
+		for step in steps:
+			var some: Array = files.filter(func(_p): return rng.randf() < 0.3)
+			var hulls: Array = some.filter(func(p): return p.contains("held_"))   # the engine would read a broken .glb itself, on a worker
+			var what: String = ["sell", "buy", "run", "leave", "page", "take", "hold", "land", "break", "direct", "detail", "danger", "wait"][rng.randi() % 13]
+			trail.append(what)
+			dealt[what] = true
+			match what:
+				"sell":
+					if c.RUN["fleet"].size() > 1:
+						c.RUN["fleet"].pop_back()
+				"buy":
+					var ship: Dictionary = spares.back().duplicate(true)
+					ship.merge({"uid": "deal%d" % step, "tpl": kinds[rng.randi() % kinds.size()]}, true)
+					c.RUN["fleet"].insert(1, ship)
+				"run":
+					_new_run(rng.randi_range(1, 60), 2, REGIONS[rng.randi() % REGIONS.size()])
+				"leave":
+					ui.root.remove_child(map)
+					await _frames(rng.randi() % 3)
+					ui.root.add_child(map)
+				"page":
+					SV.retire_prefetched_scenes(some if not some.is_empty() else [files[0]])
+				"take":
+					for path in some:
+						if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED:
+							SV.collect_prefetched(path)
+				"hold":
+					reads.lock.lock()
+					for path in some:
+						reads.open.erase(path)
+					reads.lock.unlock()
+				"land":
+					reads.release(files)
+				"break":
+					reads.lock.lock()
+					reads.broken.clear()
+					for path in hulls:
+						reads.broken[path] = true
+					reads.lock.unlock()
+				"direct":
+					if map.is_inside_tree():
+						map._build(map._sector_sig())
+				"detail":
+					ui.map_quality = "low" if ui.map_quality != "low" else "high"
+				"danger":
+					for d in map._nodes.values():
+						if d["obj"].has_node("EnemyFleet"):
+							d["obj"].get_node("EnemyFleet").set_meta("danger_level", -1)
+			if what != "wait" and rng.randf() < 0.8:
+				map.sync()
+			await _frames(rng.randi() % 4)
+			if not reads.here.is_empty():
+				bad.append("deal %d %s: read here %s" % [deal, str(trail), str(reads.here.keys())])
+				reads.here.clear()
+		reads.lock.lock()
+		reads.broken.clear()
+		reads.lock.unlock()
+		reads.release(files)
+		await _settle(map)
+		await _frames(3)
+		map._sig = ""
+		map.sync()
+		await _settle(map)
+		await _frames(2)
+		if not reads.here.is_empty() or not map._late_files.is_empty() or _waits(map) > 0 or map._jump_gate == null or not _quiet_parts(map):
+			bad.append("deal %d %s ends with read here %s, late %s" % [deal, str(trail), str(reads.here.keys()), str(map._late_files)])
+		var got := _shown_shot(map)
+		var whole := await _whole_shot(true)
+		ui.map3d = map
+		if got != whole:
+			bad.append("deal %d %s: %s" % [deal, str(trail), first_change(whole, got)])
+		await _drop(map)
+		await _reads_over(files)
+	errors.broken = false
+	_check(bad.is_empty() and dealt.size() == 13, "Z %d deals of %d steps, %d kinds: no model read on the main thread, every map ends whole %s" % [seeds, steps, dealt.size(), str(bad.slice(0, 2))])
+	done.append("Z")
 
 
 # ---------------------------------------------------------------- D: out of the tree under the cover
@@ -1232,6 +1561,19 @@ func _detached() -> void:
 		await _frames(5)
 		_check(_covers(map) == 0 and c.RUN.get("pos") == jump and not map._queued_jump, "D the cover goes and the queued Jump flies to %s" % jump)
 		await _drop(map)
+
+	# a direct _build while the load waits for the sky: the sky it waited for is gone
+	_new_run(7, 2, "world")
+	var other := _map(0, false, SkyWait)
+	other.hold = true
+	other.sync()
+	_check(await _until(func(): return other.sector_world != null and not other._building and other.loading), "D another sector waits for its sky")
+	var sky: Node = other.sector_world
+	other.hold = false
+	other._build(other._sig)
+	_check(other.loading and other.sector_world != sky, "D a direct _build puts another sky in its place")
+	_check(await _until(func(): return not other.loading) and _gone_well(other, want), "D the load goes on with that one and the cover goes")
+	await _drop(other)
 
 	# asked for while it is out of the tree, and freed there
 	_new_run(7, 2, "world")

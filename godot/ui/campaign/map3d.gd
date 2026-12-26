@@ -128,7 +128,7 @@ var _flight_heights := Vector2.ZERO
 var _arrival_tween: Tween
 var _engine_mounts: Array[Vector3] = []
 var _token_ships: Array[Node3D] = []
-var _token_waits: Array[String] = []   # files of the ships the marker was made without (_late)
+var _token_waits: Array[String] = []   # files of the ships the marker was made without; a stop keeps its own in "waits"
 var _token_glow: MeshInstance3D
 var _token_light: OmniLight3D
 var _token_rim: OmniLight3D   # issue 4054 B5: a soft key over the fleet, so the parked token reads against the dark
@@ -156,13 +156,14 @@ var loading := false:
 		# A Jump pressed under the loading cover runs once the cover clears (issue 1448).
 		if not v and _queued_jump: _run_queued_jump.call_deferred()
 # Issue 4615 (Burn 6, win 5): the covered load builds the sector a few milliseconds at a time, so the cover keeps moving.
-# It used to hold one frame for 3.7 to 4.9 s. Headless runs build in one go (-1), as the checks and bots expect.
+# It used to hold one frame for 3.7 to 4.9 s. Headless runs build in one go (-1), as the checks and bots expect. A map whose
+# files come from workers has to give frames back to receive them, so -1 there gives one back after every part.
 var slice_us := 6000 if DisplayServer.get_name() != "headless" else -1
 const WIDE_DIST := 260.0     # where the camera waits during a sliced build: far enough to see every stop
 const READ_WAIT_MS := 6000   # this long with no model file landing, and the build goes on without the late ones (_late)
 var _file_reads := {}        # path -> model file of the sector under construction, held so the build finds it loaded
-var _late_files := {}        # path -> true: the files this sector gave up on
-var _bad_reads := {}         # path -> true: its read failed, false: it was only too slow. Kept from sector to sector until a read delivers it
+var _late_files := {}        # path -> the files this sector does without. true: its read failed, so only the next build asks for it again
+var _missed: Array[String] = []   # the files the stop or marker being made went without (_without)
 var _slicing := false        # set by _load_sector for its own _build call; any other _build call runs in one go
 var _slice_t0 := 0
 var _building := false       # the sector is half built: nothing reads or animates it yet
@@ -353,7 +354,7 @@ func _load_sector(sig: String) -> void:
 	if gen != _load_gen or _cancel_sector_load(cover): return
 	await get_tree().process_frame
 	if gen != _load_gen or _cancel_sector_load(cover): return
-	_slicing = slice_us >= 0
+	_slicing = slice_us >= 0 or _has_workers()
 	await _build(sig)
 	if gen != _load_gen: return
 	_building = false   # a script error inside the build must not leave the map frozen
@@ -365,7 +366,11 @@ func _load_sector(sig: String) -> void:
 		return
 	_last_pos = _C().RUN.get("pos")
 	_refresh()
-	await sector_world.wait_ready()
+	# As sector_world.wait_ready(), cap and all, but asked anew each frame: a direct _build puts another sky in its place, and
+	# a wait inside the freed one would never wake.
+	var t0 := Time.get_ticks_msec()
+	while sector_world != null and sector_world.pending_bakes > 0 and not sector_world._parked() and Time.get_ticks_msec() - t0 < 20000:
+		await get_tree().process_frame
 	if gen != _load_gen or _cancel_sector_load(cover): return
 	await Loading.settle(get_tree())
 	if gen != _load_gen or _cancel_sector_load(cover): return
@@ -409,7 +414,7 @@ func _hull(fac: String, cls: String, length: float, code: String = "", asset: Re
 	var SV = load(SHIP_VIEW)
 	var u = {"fac": fac, "cls": cls, "facing": 0, "tpl": "", "id": "map"}
 	if code != "": u["code"] = code
-	if not asset is PackedScene and _late(SV.hull_path(u)): return null
+	if not asset is PackedScene and _without(SV.hull_path(u)): return null
 	var sv = SV.new()
 	sv.campaign_map = true
 	if asset is PackedScene: sv.pre_inst = asset.instantiate()
@@ -458,74 +463,78 @@ func _read_files(gen: int) -> bool:
 	if gen == 0 or not ResourceLoader.exists(SHIP_VIEW): return true
 	var SV = load(SHIP_VIEW)
 	var left := _sector_files(SV)
+	for p in left + _prefetched_fleet_scenes: _failed(p)   # lets go of reads that failed for the last sector: a build tries every file anew
+	_late_files.clear()
 	_ask_workers(left, true)
 	var until := Time.get_ticks_msec() + READ_WAIT_MS
 	while not left.is_empty():
 		var waiting := left.size()
 		for p in left.duplicate():
 			if SV.is_prefetch_pending(p): continue
-			var file: Resource = null
-			if not _failed(p):
-				if not _landed(p): _ask_workers([p], true)   # another page let go of the read
-				if SV.is_prefetch_pending(p): continue
-				file = SV.collect_prefetched(p)
+			var failed := _failed(p)
+			if not failed and not _landed(p) and _has_workers():
+				_ask_workers([p], true)   # another page let go of the read. How this one ends shows on the next pass, never here
+				continue
+			var file: Resource = null if failed else SV.collect_prefetched(p)
 			_prefetched_fleet_scenes.erase(p)
 			left.erase(p)
-			if file != null:
-				_file_reads[p] = file
-				_bad_reads.erase(p)
-			else:
-				_late_files[p] = true
-				_bad_reads[p] = true
+			if file != null: _file_reads[p] = file
+			else: _late_files[p] = true
 			if not await _breath(gen): return false
 		if left.size() < waiting:
 			until = Time.get_ticks_msec() + READ_WAIT_MS
 			continue
 		if Time.get_ticks_msec() >= until:
-			for p in left:
-				_late_files[p] = true
-				_bad_reads[p] = false
+			for p in left: _late_files[p] = false
 			_retire_fleet_prefetches()
 			push_warning("[load] the sector map goes on without %s: no model file landed for %d ms" % [", ".join(left), READ_WAIT_MS])
 			return true
 		if not await _give_frame(gen): return false
 	return true
 
-# Puts files on ship_view.gd's load queue. Never headless (issue 4485): that renderer has no lock, so a worker's mesh load would
+# Whether workers read this map's files. Never headless (issue 4485): that renderer has no lock, so a worker's mesh load would
 # race the map build (as in load_screen.gd), and this thread reads them instead.
-func _ask_workers(paths: Array, first := false) -> void:
-	if paths.is_empty() or DisplayServer.get_name() == "headless" or not is_inside_tree(): return
+func _has_workers() -> bool:
+	return DisplayServer.get_name() != "headless" and ResourceLoader.exists(SHIP_VIEW) and load(SHIP_VIEW).prefetch_cap() > 0
+
+func _ask_workers(paths: Array, first := false) -> void:   # puts files on ship_view.gd's load queue
+	if paths.is_empty() or not is_inside_tree() or not _has_workers(): return
 	for p in load(SHIP_VIEW).prefetch_ship_scenes(paths, first):
 		if not (p in _prefetched_fleet_scenes): _prefetched_fleet_scenes.append(p)
 
-# True when a worker could not read the file. Collecting that read would try the file again on this thread and hold it for the
-# whole retry, so it is let go of here and noted. Only the next build asks again (_read_files). Ask this once nothing is pending.
+# True when a worker could not read the file, now or earlier in this sector. The read is let go of here: collecting it would try
+# the file again on this thread.
 func _failed(path: String) -> bool:
-	if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_FAILED: return false
-	_bad_reads[path] = true
-	_prefetched_fleet_scenes.erase(path)
-	load(SHIP_VIEW).retire_prefetched_scenes([path])
-	return true
+	if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_FAILED:
+		_late_files[path] = true
+		_prefetched_fleet_scenes.erase(path)
+		load(SHIP_VIEW).retire_prefetched_scenes([path])
+	return _late_files.get(path, false)
 
-func _landed(path: String) -> bool:   # in memory: taking it costs no read
-	return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED or ResourceLoader.has_cached(path)
+func _landed(path: String) -> bool:   # in memory: taking it costs no read. A cached file whose last read failed is not taken yet
+	var status := ResourceLoader.load_threaded_get_status(path)
+	return status == ResourceLoader.THREAD_LOAD_LOADED or (status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE and ResourceLoader.has_cached(path))
 
-# True when a model must stay out for now: a worker still has its file, or could not read it. Asking the loader for it would
-# hold this thread until that worker returns, which may be never, or for a second try. It does not matter who started the read,
-# or in which sector, so every caller asks this right before it asks for the file, on the finished map too. ship_view.gd's
-# reaper takes a late read when it lands, and the next build has the model. A build that did without one file starts no other
-# read either: it uses what it has.
+# The one rule for every model on the map: this thread takes a file only when it is proven to be in memory. Anything else is
+# late and gets a stand-in, whether its read is under way, failed, was let go of by another page, went to the reaper or never
+# began. So nobody has to know what became of a read. Ask this right before each use. The live map then has a worker read a late
+# file, and does not ask again after a failure. A build asks for nothing here: _read_files did that for all of its files. Without
+# workers this thread is the one that reads.
 func _late(path: String) -> bool:
 	if path == "" or _file_reads.has(path) or not ResourceLoader.exists(SHIP_VIEW): return false
-	var SV = load(SHIP_VIEW)
-	if SV.is_prefetch_pending(path) or _failed(path): return true
+	if load(SHIP_VIEW).is_prefetch_pending(path): return true
 	if _landed(path):
-		_bad_reads.erase(path)
+		_late_files.erase(path)
 		return false
-	if _building and not _late_files.is_empty(): return true
-	if _bad_reads.get(path, false): return true
-	if _bad_reads.has(path): _ask_workers([path])   # it was only slow, and the reaper has it: a worker reads it again
-	return SV.is_prefetch_pending(path)
+	if _failed(path): return true
+	if not _has_workers() or not ResourceLoader.exists(path): return false   # no such file: ship_view.gd reads nothing and puts its placeholder there
+	if not _building: _ask_workers([path])
+	return true
+
+func _without(path: String) -> bool:   # _late, for a part being made: the stop or the marker notes what it has to take in later
+	if not _late(path): return false
+	_missed.append(path)
+	return true
 
 func _sector_files(SV) -> Array[String]:
 	var C = _C(); var m = C.RUN["map"]; var theirs = m.get("fac", "meridian")
@@ -550,14 +559,19 @@ func _sector_files(SV) -> Array[String]:
 						want.append([fac, _member_class(fac, member)])
 	for ship in want: out.append(SV.hull_path({"fac": ship[0], "cls": ship[1]}))
 	match str(m.get("region", "")):
-		"boneyard":   # as _boneyard_wreck_specs picks them: up to four fleets, the biggest hull and one other of each
+		"boneyard":   # as _boneyard_wreck_specs picks them: up to four fleets that have a hull, then nine wrecks among them
 			var pool: Array[String] = []
 			for fac in [theirs, "hullbreakers", "meridian", "sunward", "eclipse", "glasswrights", "chorus"]:
 				var biggest := "" if pool.has(fac) or pool.size() >= 4 else _wreck_path(SV, fac, 0)
 				if biggest == "": continue
 				out.append(biggest)
-				out.append(_wreck_path(SV, fac, pool.size()))
 				pool.append(fac)
+			for i in (0 if pool.is_empty() else 9):
+				for fac in [pool[i % pool.size()]] + pool:   # a fleet without a hull of that size leaves the slot to another
+					var wreck := _wreck_path(SV, fac, i % 4)
+					if wreck == "": continue
+					out.append(wreck)
+					break
 		"frontier": out.append(_wreck_path(SV, theirs, 2))
 		"deep":
 			for spec in FAR_DERELICTS: out.append(_wreck_path(SV, spec[0], spec[1]))
@@ -762,7 +776,7 @@ func _wreck_asset(fac: String, cls: String) -> Resource:
 		var path := str(man[kind][code].get("res", ""))
 		var key := [code, kind, path]
 		if _wreck_assets.has(key): return _wreck_assets[key]
-		if _late(path): return null
+		if _without(path): return null
 		var hint := "PackedScene" if kind == "ships" else "Mesh"
 		var asset: Resource
 		if not path.is_empty() and ResourceLoader.exists(path, hint):
@@ -1438,7 +1452,7 @@ func _add_jump_gate(m: Dictionary) -> void:
 		out_sun.y = 0.0
 		out_sun = out_sun.normalized() if out_sun.length_squared() > 1e-4 else Vector3(0.0, 0.0, -1.0)
 		gate_pos = Vector3(sys.sun_pos.x, gate_pos.y, sys.sun_pos.z) + out_sun * min_sun_dist
-	if not _late(Props.JUMPGATE):   # without its model the way out keeps its route and its mark
+	if not _without(Props.JUMPGATE):   # without its model the way out keeps its route and its mark
 		var built: Dictionary = props.jump_gate(root3)
 		_jump_gate = built["root"]
 		_jump_gate_inner = built["inner"]
@@ -1504,7 +1518,7 @@ func _shipyard(obj: Node3D, fac: String) -> Node3D:
 	var asset := _wreck_asset(fac, "Cruiser")
 	var hull := _hull(fac, "Cruiser", 5.2, "", asset) if asset != null else null
 	var yard: Node3D
-	if _late(Props.Podium.bay_kit_path_for(fac)):   # a plain dock frame, as at a drydock
+	if _without(Props.Podium.bay_kit_path_for(fac)):   # a plain dock frame, as at a drydock
 		yard = Node3D.new(); obj.add_child(yard)
 		props.dock_frame(yard, SHIPYARD_LEN, 2.2, 2.6, Color(0.44, 0.46, 0.5), Color("#5fb3a6")).position.y = 1.8
 	else: yard = props.shipyard(obj, fac, SHIPYARD_LEN, hull != null)
@@ -1516,6 +1530,7 @@ func _shipyard(obj: Node3D, fac: String) -> Node3D:
 	return yard
 
 func _add_node(n: Dictionary) -> void:
+	_missed.clear()
 	_rng.seed = hash(_base_sig + "|" + str(n["id"]))
 	var C = _C(); var pp = _polar(n); var p = _pos(n); var obj = Node3D.new(); obj.position = p; root3.add_child(obj)
 	var t = n["type"]; var mats = []; var top = 2.0
@@ -1545,7 +1560,7 @@ func _add_node(n: Dictionary) -> void:
 				top = 3.4
 			"event":
 				sys.clouds(obj, Color(0.25, 0.75, 1.0), Color(0.55, 0.3, 1.0), 6 if quality != "low" else 3, 1.0, Vector3(0, 1.8, 0), 0.6)
-				if not _late(Props.EVENT_BEACON): props.event_beacon(obj).position = Vector3(0, 1.8, 0)
+				if not _without(Props.EVENT_BEACON): props.event_beacon(obj).position = Vector3(0, 1.8, 0)
 				sys.glow(obj, cyan, 3.4, Vector3(0, 1.8, 0), 2.2, 0.8, 1.0)
 				top = 3.2
 	# a soft cool fill over built stops, so their plating reads on the side away from the Hollow Sun
@@ -1570,7 +1585,22 @@ func _add_node(n: Dictionary) -> void:
 		var spinner := obj.get_node_or_null(part[0]) as Node3D
 		if spinner != null: spinners.append([spinner, part[1]])
 	d["spinners"] = spinners
+	d["waits"] = _missed.duplicate()
 	_nodes[n["id"]] = d
+
+func _ready_stop() -> String:   # a stop made without a model whose file is here now
+	for id in _nodes:
+		if not _nodes[id]["waits"].all(_late): return id
+	return ""
+
+func _remake_stop(id: String) -> void:   # _refresh then gives it its tier, light and size
+	var old: Node3D = _nodes[id]["obj"]
+	var stays := func(part): return is_instance_valid(part[0]) and not old.is_ancestor_of(part[0])
+	_drones = _drones.filter(stays); props.blinkers = props.blinkers.filter(stays)
+	root3.remove_child(old); old.queue_free()
+	_add_node(_nodes[id]["n"])
+	_refresh()
+
 func _torus(r0: float, r1: float) -> TorusMesh:
 	var t = TorusMesh.new(); t.inner_radius = r0; t.outer_radius = r1; t.rings = 48; t.ring_segments = 8; return t
 # The chart is tone mapped (ACES, then the contrast and saturation set in _ready), which washes a saturated colour toward
@@ -1705,12 +1735,12 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	_wake_samples.clear()
 	_engine_mounts.clear()
 	_token_ships.clear()
-	_token_waits.clear()
+	_missed.clear()
 	var fleet := _token_fleet(); var fs = fleet.pop_front()
 	var h = null
 	# Issue 3755: each ship draws its own faction's model (a captured Meridian hull in a Sunward fleet is a Meridian
 	# hull); the run faction only drives the marker's glow and light below.
-	if fs != null: h = _token_hull(C.factionOfTpl(fs["tpl"]), str(C.HULLS[fs["tpl"]].get("cls", "Cruiser")), TOKEN_FLAGSHIP_LEN)
+	if fs != null: h = _hull(C.factionOfTpl(fs["tpl"]), str(C.HULLS[fs["tpl"]].get("cls", "Cruiser")), TOKEN_FLAGSHIP_LEN)
 	if h != null:
 		t.add_child(h)
 		_add_engine_mounts(h)
@@ -1722,10 +1752,11 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	for mount in _engine_mounts: stern += mount
 	stern /= max(1, _engine_mounts.size())
 	for i in fleet.size():
-		var e = _token_hull(C.factionOfTpl(fleet[i]["tpl"]), str(C.HULLS[fleet[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
+		var e = _hull(C.factionOfTpl(fleet[i]["tpl"]), str(C.HULLS[fleet[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
 		if e != null:
 			e.position = Vector3(-3.8, -0.4, 3.0 if i == 0 else -3.0); t.add_child(e)
 			_add_engine_mounts(e)
+	_token_waits = _missed.duplicate()
 	_token_glow = sys.glow(t, L["light"], 3.6, stern, 2.0, 0.6)
 	_token_light = OmniLight3D.new()
 	_token_light.light_color = L["light"]; _token_light.omni_range = 9.0; _token_light.position = stern
@@ -1741,11 +1772,6 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	t.add_child(_token_rim)
 	_set_token_drive(0.0)
 	return t
-
-func _token_hull(fac: String, cls: String, length: float) -> Node3D:
-	var h := _hull(fac, cls, length)
-	if h == null and ResourceLoader.exists(SHIP_VIEW): _token_waits.append(load(SHIP_VIEW).hull_path({"fac": fac, "cls": cls}))
-	return h
 
 # True when the marker was made without a ship whose file is here now. The fleet has not changed, so _token_sig cannot tell.
 func _token_ready() -> bool:
@@ -1990,7 +2016,7 @@ func _fleet_files(C) -> Array[String]:   # a late file stays with the reaper: as
 		var fac := str(C.factionOfTpl(tpl)) if not tpl.is_empty() else str(C.RUN.get("fac", "sunward"))
 		var unit := {"fac": fac, "cls": cls, "tpl": tpl}
 		var p: String = SV.hull_path(unit)
-		if not p.is_empty() and not seen.has(p) and not _late(p):
+		if not p.is_empty() and not seen.has(p) and not SV.is_prefetch_pending(p) and not _failed(p):
 			seen[p] = true
 			paths.append(p)
 	return paths
@@ -2008,7 +2034,7 @@ func _retire_fleet_prefetches() -> void:
 func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where the fleet is and settles back over the chart
 	var C = _C()
 	if C == null or C.RUN == null: return
-	_prefetch_fleet_scenes.call_deferred(C)   # after the refresh that follows: a hull asked for before it would look late
+	_prefetch_fleet_scenes(C)
 	_arrive_t = 0.0
 	_uz_t = 1.0; _pan_t = Vector3.ZERO
 	if _reduce_motion():
@@ -2117,7 +2143,9 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 		var nxt = pt[1] + Vector3(cos(a + 0.05) * pt[2], 0, sin(a + 0.05) * pt[2] * 0.6)
 		pt[0].position = p
 		if p.distance_to(nxt) > 0.001: pt[0].look_at(nxt, Vector3.UP); pt[0].rotate_object_local(Vector3.UP, PI * 0.5)
-	if _token_ready(): _remake_token(token.transform)
+	var ready := _ready_stop()   # one a frame: a stop can take 50 ms
+	if ready != "": _remake_stop(ready)
+	elif _token_ready(): _remake_token(token.transform)
 	if token != null and not _flying: token.position.y = _token_home().y + sin(_t * 1.4) * 0.2
 	_update_wake()
 	overlay.visible = not backdrop
