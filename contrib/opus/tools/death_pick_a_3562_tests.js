@@ -21,6 +21,8 @@ const BAT_PATH = path.join(ROOT, 'tools/pc/jobs/NEON3562_DEATH_FLIPBOOKS.bat');
 const VFX_DIR = path.join(ROOT, 'tools/blender/vfx/death_pick_a');
 const SELFTEST_PY = path.join(VFX_DIR, 'selftest_3562.py');
 const PACK_PY = path.join(VFX_DIR, 'pack_and_sheets.py');
+const REGISTRY_GD = path.join(ROOT, 'godot/fx/fx_death_vfx.gd');
+const LIVE_MANIFEST = path.join(ROOT, 'godot/fx/atlases/death_vfx/bake_manifest.json');
 
 const REQUIRED_PY_FILES = [
   '__init__.py',
@@ -111,6 +113,29 @@ for (const builder of ['build_sunward.py', 'build_hullbreaker.py']) {
 }
 pass('AdvectScale monotonic guard for Sunward and Hullbreaker builders');
 
+// Issue 4612: the game's registry repeats each core's peak and hero frame, so a new bake must move both copies.
+// flow_range_uv is left out on purpose. It is tuned by hand and differs from the encoder's range.
+{
+  const block = /^const ASSETS := \{\r?\n([\s\S]*?)^\}/m.exec(fs.readFileSync(REGISTRY_GD, 'utf8'));
+  assert.ok(block, 'fx_death_vfx.gd must declare const ASSETS := { ... }');
+  const registry = {};
+  for (const [, name, body] of block[1].matchAll(/^\t"(\w+)": \{\r?\n([\s\S]*?)^\t\},/gm)) {
+    registry[name] = {};
+    for (const key of ['peak_frame', 'hero_frame']) {
+      const found = [...body.matchAll(new RegExp(`^\\t\\t"${key}": (\\d+),`, 'gm'))];
+      assert.equal(found.length, 1, `fx_death_vfx.gd ${name} must set ${key} once`);
+      registry[name][key] = Number(found[0][1]);
+    }
+  }
+  const baked = {};
+  for (const [name, asset] of Object.entries(JSON.parse(fs.readFileSync(LIVE_MANIFEST, 'utf8')).assets)) {
+    baked[name] = { peak_frame: asset.peak_frame, hero_frame: asset.hero_frame };
+  }
+  assert.equal(Object.keys(baked).length, 7, 'bake_manifest.json must list all 7 death cores');
+  assert.deepEqual(registry, baked, 'fx_death_vfx.gd peak_frame and hero_frame must match bake_manifest.json for every core');
+}
+pass('fx_death_vfx.gd peak and hero frames match bake_manifest.json for all 7 cores');
+
 // 2. Validate NEON3562_DEATH_FLIPBOOKS.bat via job_bat_lint, solo_steps_lint, pc_ephemeral_lint, and GPU booking checks.
 assert.ok(fs.existsSync(BAT_PATH), `Missing staged GPU job bat: ${BAT_PATH}`);
 const batRaw = fs.readFileSync(BAT_PATH, 'utf8');
@@ -182,6 +207,24 @@ pass('NEON3562_DEATH_FLIPBOOKS.bat passed job_bat_lint, solo_steps_lint, pc_ephe
 // 3. Pure-Python + Windows cmd.exe launcher + Blender 4.5 verification in isolated TEMP.
 const pyExe = findPythonWithPilAndNumpy();
 assert.ok(pyExe, 'Python 3 with PIL and numpy is required for death_pick_a_3562_tests');
+
+// Issue 4612: specs.py decides which cores are simulated. A geometry-only core writes no mantaflow.json, so a sim
+// step for it stops a clean job before its first render.
+const specRes = spawnSync(pyExe, ['-B', '-c', [
+  'import json, sys',
+  'sys.path.insert(0, sys.argv[1])',
+  'import specs',
+  'print(json.dumps([[k, specs.ASSETS[k]["builder"], specs.ASSETS[k]["faction_id"], specs.ASSETS[k]["requires_mantaflow"]] for k in specs.ASSET_ORDER]))',
+].join('\n'), VFX_DIR], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+assert.equal(specRes.status, 0, 'specs.py must load: ' + specRes.stderr);
+const specRows = JSON.parse(specRes.stdout);
+const simRows = specRows.filter(row => row[3]);
+assert.deepEqual(simRows.map(row => row[1]), ['sunward', 'hullbreaker'], 'only the two fire cores are simulated');
+const batCalls = label => [...batNoRem.matchAll(new RegExp(`^call :${label} (\\S+) (\\S+) (\\S+)\\s*$`, 'gm'))].map(m => m.slice(1, 4));
+assert.deepEqual(batCalls('sim_one'), simRows.map(row => row.slice(0, 3)),
+  'the bat must simulate exactly the cores with requires_mantaflow in specs.py');
+assert.deepEqual(batCalls('render_one'), specRows.map(row => row.slice(0, 3)), 'the bat must render every core in specs.py ASSET_ORDER');
+pass('NEON3562_DEATH_FLIPBOOKS.bat sim and render steps match specs.py');
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'death3562-js-'));
 try {
@@ -331,6 +374,7 @@ try {
         ':jw_run',
         `>> "${jwLog}" echo STEP=%JW_STEP% B=%B% P=%P% GPU=%PC_GPU_MODE% WEIGHT=%PC_GPU_WEIGHT%`,
         'if defined FAKE_JW_SIM_EXIT if /i "%JW_STEP:~0,4%"=="sim " exit /b %FAKE_JW_SIM_EXIT%',
+        'if defined FAKE_JW_NO_SIM_MARKER if /i "%JW_STEP:~0,4%"=="sim " exit /b 0',
         'if defined FAKE_JW_RENDER_EXIT if /i "%JW_STEP:~0,7%"=="render " exit /b %FAKE_JW_RENDER_EXIT%',
         'if defined FAKE_JW_PACK_EXIT if /i "%JW_STEP%"=="pack verify and signoff sheets" exit /b %FAKE_JW_PACK_EXIT%',
         `"${process.execPath}" "${fakeJwHelper}" run`,
@@ -832,7 +876,50 @@ try {
     assert.equal(fs.existsSync(path.join(fakeOut, 'status.txt')), false,
       'tail exit 7 post-tail scratch cleanup must not mutate OJ_OUT\\status.txt');
 
-    pass('Windows cmd.exe launcher tests (CSV, preflight, blocked-log guards, copied manifest/sheet check, exit-code preservation, TEMP scratch isolation, atomic latest_run.txt)');
+    // (xi) Issue 4612: clean job plans. FAKE_JW_NO_SIM_MARKER makes a sim step exit 0 and write no mantaflow.json, which is
+    // what the geometry-only Meridian builder does. Meridian must still finish, and each fire core must still stop.
+    const runPlan = (leaf, filter, extraEnv = {}) => {
+      fs.unlinkSync(jwLog);
+      clearPackDir();
+      clearTempScratches();
+      const r = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} ${filter}"`],
+        {
+          cwd: batTestDir,
+          env: { ...testEnv, ...extraEnv, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead(leaf) },
+          encoding: 'utf8',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          timeout: 60000,
+        }
+      );
+      const log = fs.readFileSync(jwLog, 'utf8');
+      return { status: r.status, log, steps: [...log.matchAll(/^STEP=(.+?) B=/gm)].map(m => m[1]) };
+    };
+    const simStep = builder => `sim ${builder} Mantaflow 192`;
+    const renderStep = builder => `render ${builder} Cycles GPU 512`;
+    const packStep = 'pack verify and signoff sheets';
+
+    const fullPlan = runPlan('leaf_plan_full', '');
+    assert.equal(fullPlan.status, 0, 'a clean full job must pass:\n' + fullPlan.log);
+    assert.deepEqual(fullPlan.steps,
+      [...simRows.map(row => simStep(row[1])), ...specRows.map(row => renderStep(row[1])), packStep],
+      'a clean full job must simulate only the fire cores, render all 7 and pack');
+
+    const meridianPlan = runPlan('leaf_plan_meridian', 'meridian', { FAKE_JW_NO_SIM_MARKER: '1' });
+    assert.equal(meridianPlan.status, 0, 'a clean Meridian job must pass without mantaflow.json:\n' + meridianPlan.log);
+    assert.deepEqual(meridianPlan.steps, [renderStep('meridian'), packStep], 'a Meridian job must render and pack with no sim step');
+
+    for (const [, builder] of simRows) {
+      const noMarker = runPlan(`leaf_no_marker_${builder}`, builder, { FAKE_JW_NO_SIM_MARKER: '1' });
+      assert.notEqual(noMarker.status, 0, `${builder} without mantaflow.json must exit nonzero:\n` + noMarker.log);
+      assert.ok(noMarker.log.includes(`JW fail "sim ${builder} produced no mantaflow.json"`),
+        `${builder} must still require its cache marker:\n` + noMarker.log);
+      assert.deepEqual(noMarker.steps, [simStep(builder)], `${builder} without its cache marker must stop before render`);
+    }
+
+    pass('Windows cmd.exe launcher tests (CSV, preflight, blocked-log guards, copied manifest/sheet check, exit-code preservation, TEMP scratch isolation, atomic latest_run.txt, clean full and Meridian plans)');
   }
 
   // 3b. Pure-Python compile + specs + quality_gate (incl. hidden-RGB) + packer (incl. peak-15 512px + rev stamp).
@@ -859,7 +946,7 @@ try {
     'assert quality_gate.validate_manifest_provenance(bad1, allow_cpu_selftest=False)',
     'bad2 = dict(mode="optix-full", status="placeholder", records={"death_chorus_ichor": dict(mode="optix-full", status="placeholder", backend="OPTIX", device=["RTX 5080"], tile=512)})',
     'assert quality_gate.validate_manifest_provenance(bad2, allow_cpu_selftest=False)',
-    'good = dict(mode="optix-full", status="baked_gpu", records={"death_sunward_core": dict(mode="optix-full", status="baked_gpu", backend="OPTIX", device=["NVIDIA GeForce RTX 5080"], tile=512, resolution=192, noise_scale=2)})',
+    'good = dict(mode="optix-full", status="baked_gpu", records={"death_sunward_core": dict(mode="optix-full", status="baked_gpu", backend="OPTIX", device=["NVIDIA GeForce RTX 5080"], tile=512, resolution=192, noise_scale=0)})',
     'assert not quality_gate.validate_manifest_provenance(good, allow_cpu_selftest=False)',
     'tile = 64',
     'dot_frames = []',
@@ -1007,13 +1094,16 @@ try {
     '    arr[:, :, 2] = np.uint8(np.clip(85 * (al > 0.02), 0, 255))',
     '    arr[:, :, 3] = np.uint8(np.clip(al * 255, 0, 255))',
     '    Image.fromarray(arr, mode="RGBA").save(ad15 / f"lit_{i:02d}.png")',
+    '# The folder also holds the stale Dec 24 Meridian record (issue 4612). It is not selected, so it must not block this pack.',
     '(p15_src / "bake.json").write_text(json.dumps(dict(',
     '    mode="optix-full", status="baked_gpu",',
-    '    records={"death_sunward_core": dict(asset="death_sunward_core", mode="optix-full", status="baked_gpu", backend="OPTIX", device=["NVIDIA GeForce RTX 5080"], resolution=192, noise_scale=2, tile=t512, samples=48)}',
+    '    records={"death_sunward_core": dict(asset="death_sunward_core", mode="optix-full", status="baked_gpu", backend="OPTIX", device=["NVIDIA GeForce RTX 5080"], resolution=192, noise_scale=0, tile=t512, samples=48),',
+    '        "death_meridian_arc_blast": dict(asset="death_meridian_arc_blast", mode="optix-full", status="baked_gpu", backend="OPTIX", device=["NVIDIA GeForce RTX 5080"], resolution=192, noise_scale=2, tile=1024, samples=64)}',
     '), indent=2), encoding="utf-8")',
     `cli = subprocess.run([sys.executable, "-B", ${JSON.stringify(packPyPosix)}, str(p15_src), str(p15_dst), "--commit", sha_a, "--assets", "death_sunward_core"], capture_output=True, text=True)`,
     'assert cli.returncode == 0, f"peak-15 512px CLI pack failed ({cli.returncode}): {cli.stdout}\\n{cli.stderr}"',
     'm15 = json.loads((p15_dst / "bake_manifest.json").read_text(encoding="utf-8"))',
+    'assert list(m15["source"]["records"]) == ["death_sunward_core"], list(m15["source"]["records"])',
     'a15 = m15["assets"]["death_sunward_core"]',
     'assert a15["peak_frame"] == 15, a15["peak_frame"]',
     'assert 2 <= a15["hero_frame"] <= 11, a15["hero_frame"]',
@@ -1055,7 +1145,7 @@ try {
     'assert rep_faint_f00["frames"][6]["luma_p95"] == 255.0 and rep_faint_f00["frames"][6]["vis_luma_p95"] <= 25.0, rep_faint_f00["frames"][6]',
     '(faint_src / "bake.json").write_text(json.dumps(dict(',
     '    mode="optix-full", status="baked_gpu",',
-    '    records={"death_sunward_core": dict(asset="death_sunward_core", mode="optix-full", status="baked_gpu", backend="OPTIX", device=["NVIDIA GeForce RTX 5080"], resolution=192, noise_scale=2, tile=t512, samples=48)}',
+    '    records={"death_sunward_core": dict(asset="death_sunward_core", mode="optix-full", status="baked_gpu", backend="OPTIX", device=["NVIDIA GeForce RTX 5080"], resolution=192, noise_scale=0, tile=t512, samples=48)}',
     '), indent=2), encoding="utf-8")',
     'man_faint = pack_and_sheets.pack_all(faint_src, faint_dst, assets_arg="death_sunward_core", allow_cpu_selftest=False, commit=sha_a)',
     'a_faint = man_faint["assets"]["death_sunward_core"]',
@@ -1113,6 +1203,96 @@ try {
     throw new Error(`Python unit checks failed (exit ${pyRes.status})`);
   }
   pass('Python compile + specs + anti-stub/hidden-RGB gate + peak-15 512px CLI pack + rev-stamp checks');
+
+  // 3c. Issue 4612: the baker's carry-over and the direct packer refuse the same stale records. Both real paths run here.
+  // Blender and the asset builders are stubbed, so bake_all.main() still reads, prunes and writes a real bake.json.
+  const specCheck = [
+    'import json, pathlib, sys, types',
+    'vfx_dir, live_manifest, tmp = (pathlib.Path(a) for a in sys.argv[1:4])',
+    'sys.path.insert(0, str(vfx_dir))',
+    'import quality_gate, pack_and_sheets, specs',
+    'M, S, H, E, V = "death_meridian_arc_blast", "death_sunward_core", "death_hullbreaker_core", "death_eclipse_void", "damage_vent"',
+    'cases = [',
+    '    ("Dec 24 Meridian sim", M, dict(resolution=192, noise_scale=2), False),',
+    '    ("Meridian with a sim resolution", M, dict(resolution=192, noise_scale=0), False),',
+    '    ("Meridian with wavelet noise", M, dict(resolution=0, noise_scale=2), False),',
+    '    ("Meridian, zero fields", M, dict(resolution=0, noise_scale=0), True),',
+    '    ("Meridian, no fields", M, dict(), True),',
+    '    ("Eclipse, no fields", E, dict(), True),',
+    '    ("damage_vent, zero fields", V, dict(resolution=0, noise_scale=0), True),',
+    ']',
+    'for fire in (S, H):',
+    '    cases += [',
+    '        (f"{fire} now", fire, dict(resolution=192, noise_scale=0), True),',
+    '        (f"{fire} wavelet", fire, dict(resolution=192, noise_scale=2), False),',
+    '        (f"{fire} low resolution", fire, dict(resolution=96, noise_scale=0), False),',
+    '        (f"{fire} no noise_scale", fire, dict(resolution=192), False),',
+    '        (f"{fire} no fields", fire, dict(), False),',
+    '    ]',
+    'def gpu(asset, fields):',
+    '    return dict(asset=asset, mode="optix-full", status="baked_gpu", backend="OPTIX", device=["NVIDIA GeForce RTX 5080"], tile=1024, samples=64, **fields)',
+    'def bake_json(records):',
+    '    return dict(mode="optix-full", status="baked_gpu", records=records)',
+    '# Blender stand-ins. Each builder returns the record its real one writes for a geometry-only core.',
+    'sys.modules["bpy"] = types.SimpleNamespace(app=types.SimpleNamespace(version_string="stub"))',
+    'sys.modules["common"] = types.SimpleNamespace(LOOK_FILE=live_manifest)',
+    'for name in ("chorus", "damage_vent", "eclipse", "glasswright", "hullbreaker", "meridian", "sunward"):',
+    '    sys.modules["build_" + name] = types.SimpleNamespace(run=lambda *a, **k: gpu("death_glasswright_shatter", dict(resolution=0, noise_scale=0)))',
+    'import bake_all',
+    'assert bake_all.record_matches_live_spec is quality_gate.record_matches_live_spec, "the baker must use the shared predicate"',
+    'for n, (label, asset, fields, fresh) in enumerate(cases):',
+    '    rec = gpu(asset, fields)',
+    '    before = json.dumps(rec)',
+    '    assert quality_gate.record_matches_live_spec(asset, rec) is fresh, label',
+    '    errors = quality_gate.validate_manifest_provenance(bake_json({asset: rec}))',
+    '    assert (errors == []) if fresh else (len(errors) == 1 and "stale record" in errors[0] and asset in errors[0]), (label, errors)',
+    '    src = tmp / "spec_units" / str(n)',
+    '    src.mkdir(parents=True)',
+    '    (src / "bake.json").write_text(json.dumps(bake_json({asset: rec})), encoding="utf-8")',
+    '    # Direct pack: a stale record stops at the gate. A fresh one gets past it, to the frames this fixture leaves out.',
+    '    try:',
+    '        pack_and_sheets.pack_all(src, src / "pack", assets_arg=asset, commit="a" * 40)',
+    '        raise AssertionError(label + ": a pack with no frames must fail")',
+    '    except ValueError as exc:',
+    '        assert ("missing rendered frame" if fresh else "stale record") in str(exc), (label, str(exc))',
+    '        assert ("stale record" in str(exc)) is not fresh, (label, str(exc))',
+    '    # Bake something else into the same folder: the old record is carried over only when it is fresh.',
+    '    sys.argv = ["bake_all.py", "--", str(src), "--phase", "render", "--assets", "death_glasswright_shatter"]',
+    '    bake_all.main()',
+    '    kept = json.loads((src / "bake.json").read_text(encoding="utf-8"))["records"]',
+    '    assert set(kept) == ({asset, "death_glasswright_shatter"} if fresh else {"death_glasswright_shatter"}), (label, list(kept))',
+    '    assert json.dumps(rec) == before, label + ": the predicate must not change the record"',
+    'assert not quality_gate.record_matches_live_spec("death_unknown", {})',
+    '# A stale record blocks its own asset only. The packer leaves unselected records out of the manifest.',
+    'mixed = bake_json({S: gpu(S, dict(resolution=192, noise_scale=0)), M: gpu(M, dict(resolution=192, noise_scale=2))})',
+    'assert quality_gate.validate_manifest_provenance(mixed, selected=[S]) == []',
+    'assert len(quality_gate.validate_manifest_provenance(mixed, selected=[S, M])) == 1',
+    'assert len(quality_gate.validate_manifest_provenance(mixed)) == 1',
+    '# Every other provenance rule still covers unselected records.',
+    'mixed["records"][M]["backend"] = "CPU"',
+    'assert any("expected GPU backend" in e for e in quality_gate.validate_manifest_provenance(mixed, selected=[S]))',
+    '# The CPU self-test bakes at a tiny resolution, so it skips the live spec.',
+    'cpu = dict(mode="cpu-selftest", status="selftest_cpu", records={S: dict(mode="cpu-selftest", status="selftest_cpu", backend="CPU", device=["CPU"], resolution=24, noise_scale=0, tile=64)})',
+    'assert quality_gate.validate_manifest_provenance(cpu, allow_cpu_selftest=True) == []',
+    'assert quality_gate.validate_manifest_provenance(cpu)',
+    '# The records behind the art the game ships today are all fresh.',
+    'live = json.loads(live_manifest.read_text(encoding="utf-8"))["source"]',
+    'assert set(live["records"]) == set(specs.ASSET_ORDER)',
+    'assert quality_gate.validate_manifest_provenance(live) == []',
+    'print(f"PY_SPEC_OK cases={len(cases)}")',
+  ].join('\n');
+  const specPy = path.join(tmpRoot, 'spec_check.py');
+  fs.writeFileSync(specPy, specCheck + '\n', 'utf8');
+  const specCheckRes = spawnSync(pyExe, ['-B', specPy, VFX_DIR, LIVE_MANIFEST, tmpRoot], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none', PYTHONDONTWRITEBYTECODE: '1', TEMP: tmpRoot, TMP: tmpRoot },
+    timeout: 60000,
+  });
+  assert.ok(specCheckRes.status === 0 && specCheckRes.stdout.includes('PY_SPEC_OK cases=17'),
+    `spec predicate checks failed (exit ${specCheckRes.status}):\n${specCheckRes.stdout}\n${specCheckRes.stderr}`);
+  pass('Baker carry-over and direct packer reject the same stale records (17 cases)');
 
   // 4. Live Blender 4.5 CPU selftest when Blender is present on this host (Windows PC).
   const blenderExe = findBlender();

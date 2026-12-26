@@ -69,8 +69,34 @@ def measure_frame(rgba: np.ndarray, alpha_thresh: int = 16) -> dict:
     }
 
 
-def validate_manifest_provenance(manifest: dict, *, allow_cpu_selftest: bool = False) -> list[str]:
-    """Reject cpu-smoke, placeholder, or non-GPU records in production manifests."""
+def record_matches_live_spec(asset_key: str, rec: dict) -> bool:
+    """True when a bake record was made with the simulation settings specs.py asks for today.
+
+    The one rule for both users: bake_all.py drops carried-over records that fail it, and
+    validate_manifest_provenance refuses to pack them (issues 4580 and 4612). The match is exact, so a
+    Dec 24 wavelet bake (noise_scale 2) is as stale as one below the required resolution.
+    """
+    spec = ASSETS.get(asset_key)
+    if spec is None:
+        return False
+    if spec["requires_mantaflow"]:
+        # A simulated asset must state both settings. A missing one proves nothing.
+        return rec.get("resolution") == spec["mantaflow_res"] and rec.get("noise_scale") == spec["noise_scale"]
+    # A geometry-only asset has no simulation. It writes 0 or leaves the fields out.
+    return not rec.get("resolution") and not rec.get("noise_scale")
+
+
+def validate_manifest_provenance(
+    manifest: dict,
+    *,
+    allow_cpu_selftest: bool = False,
+    selected: list[str] | None = None,
+) -> list[str]:
+    """Reject cpu-smoke, placeholder, non-GPU or stale records in production manifests.
+
+    `selected` names the assets being packed. Only those must match the live spec, because the packer
+    leaves every other record out of its manifest. None checks them all.
+    """
     errors: list[str] = []
     mode = str(manifest.get("mode", "")).strip().lower()
     status = str(manifest.get("status", "")).strip().lower()
@@ -109,15 +135,11 @@ def validate_manifest_provenance(manifest: dict, *, allow_cpu_selftest: bool = F
                 errors.append(f"{asset_key}: missing real GPU device list: {devices}")
             if int(rec.get("tile", 0)) < DEFAULT_TILE:
                 errors.append(f"{asset_key}: tile {rec.get('tile')} < required {DEFAULT_TILE}px")
-            if spec["requires_mantaflow"]:
-                if int(rec.get("resolution", 0)) < spec["mantaflow_res"]:
-                    errors.append(
-                        f"{asset_key}: Mantaflow res {rec.get('resolution')} < required {spec['mantaflow_res']}"
-                    )
-                if int(rec.get("noise_scale", 0)) < spec["noise_scale"]:
-                    errors.append(
-                        f"{asset_key}: Mantaflow noise_scale {rec.get('noise_scale')} < required {spec['noise_scale']}"
-                    )
+            if (selected is None or asset_key in selected) and not record_matches_live_spec(asset_key, rec):
+                errors.append(
+                    f"{asset_key}: stale record, resolution={rec.get('resolution')} noise_scale={rec.get('noise_scale')} "
+                    f"but specs.py needs resolution={spec['mantaflow_res']} noise_scale={spec['noise_scale']}; bake it again"
+                )
     return errors
 
 
