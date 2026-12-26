@@ -3,6 +3,7 @@ extends SceneTree
 ## death observer. The effect clock is stepped by hand and each sound is noted when it is asked for, so a busy PC moves nothing.
 ##   ONSET     Hullbreakers, Eclipse, Meridian and Glasswrights: one small blast of their own on the core, never before it.
 ##   COVERED   Sunward, Chorus and a hull that ruptures play none: their core sits on the split's own blast.
+##   TOGETHER  hulls whose cores flash on one tick are all heard on that tick: this part listens for the mixer's real starts.
 ##   HOLDS     a flagship holds the core dip and the near-silence longer and drops lower; the depths never change.
 ##   ACCENT    the score swells once per capital, on the core, and never for a smaller hull.
 ##   FLASHING  B17A: Reduce flashing changes nothing that is heard.
@@ -22,7 +23,7 @@ const Hud := preload("res://ui/battle/hud.gd")
 const API := preload("res://rules/battle_api.gd")
 
 const DT := 1.0 / 60.0
-const SECTIONS := ["ONSET", "COVERED", "HOLDS", "ACCENT", "FLASHING", "MUTED", "TAIL", "BATTLE"]
+const SECTIONS := ["ONSET", "COVERED", "TOGETHER", "HOLDS", "ACCENT", "FLASHING", "MUTED", "TAIL", "BATTLE"]
 const FACTIONS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 # The approved figures (BURN7-LOCK-1, Q1), written out here so that a changed constant fails: [rate, gain, the faction's own clip]
 const ONSET := {"hullbreakers": [0.76, 0.80, "boom_s_hullbreaker_waveh"], "eclipse": [0.80, 0.80, "boom_s_eclipse_waveh"],
@@ -34,6 +35,7 @@ const KINDS := {"cruiser": ["cruiser", false, 1.0, 1.0, 0.6, 0.0], "capital": ["
 	"flagship": ["capital", true, 0.88, 0.86, 0.9, 0.55], "cruiser flagship": ["cruiser", true, 0.88, 0.86, 0.9, 0.55]}
 const CORE_DB := -9.0
 const QUIET_DB := -26.0
+const FRAME_MS := 16.0   # voices that belong together start inside one frame; the cue's own gap parts them by about 50 ms or more
 
 
 class FakeShip extends RefCounted:
@@ -122,13 +124,14 @@ func _run() -> void:
 	s.battle_accent.connect(func(kind: String) -> void: accents.append([kind, s.fx.now if s.fx != null else -1.0]))
 	await _onset()
 	await _covered()
+	await _together()
 	await _holds()
 	await _accent()
 	await _flashing()
 	await _muted()
 	await _tail()
 	await _battle()
-	_check(finished == SECTIONS, "all eight parts ran to their end (%s)" % ", ".join(finished))
+	_check(finished == SECTIONS, "all nine parts ran to their end (%s)" % ", ".join(finished))
 	# let the fading voices end and the audio server release them before shutdown
 	s.stop_all()
 	await _wait(Sfx.STEAL_FADE_S + 0.2)
@@ -267,6 +270,110 @@ func _covered() -> void:
 	var edge: Dictionary = await _death("eclipse", "cruiser", {"delay": 0.2})
 	_check(_cue(edge, "boom_s").size() == 1, "COVERED: a core exactly 0.2 s behind the split has its own blast")
 	finished.append("COVERED")
+
+
+# Hulls that die before one observer and one mixer, which is never cleared between them. Every big one splits on the same tick;
+# a "small" one breaks on the tick of their cores. Listens for what the mixer starts, on both clocks, and goes on listening long
+# enough to hear a start that was put off. Returns {core, starts (one row per boom_s voice), clips (of the voices on the core)}.
+func _flash_together(hulls: Array) -> Dictionary:
+	s.stop_all()
+	var fx := FakeFX.new()
+	root.add_child(fx)
+	s.fx = fx
+	var d := DeathAudio.new()
+	d.sfx = s
+	d.fx = fx
+	d.set_process(false)
+	root.add_child(d)
+	var ships: Array = []
+	var out := {"core": 0.0, "starts": [], "clips": []}
+	var splits_at := 0.0
+	for i in hulls.size():
+		var ship := FakeShip.new()
+		ship.id = "hull %d" % i
+		ship.faction = hulls[i][0]
+		ship.death_big = hulls[i][1] != "small"
+		ship.death_tier = KINDS[hulls[i][1]][0] if ship.death_big else "small"
+		ship.flagship = ship.death_big and KINDS[hulls[i][1]][1]
+		ship.set_meta("death_start", 0.0)
+		if ship.death_big:
+			var tl = FXDeath.DeathTimeline.new(true, 2 if ship.death_tier == "capital" else 1, ship.death_tier, "blast", false, false)
+			ship.set_meta("death_timeline", tl)
+			splits_at = maxf(splits_at, float(tl.cut))
+			out.core = maxf(out.core, float(tl.core_delay))
+		ships.append(ship)
+		fx.ships[ship.id] = ship
+		root.add_child(ship.root)
+		d.watch(ship.id, Vector3(i, 0, 0))   # its place tells its voice from the others
+	var note := func(cue: String, o: Dictionary) -> void:
+		if cue == "boom_s":
+			out.starts.append({"hull": int(o.pos.x), "t": fx.now, "ms": Time.get_ticks_usec() / 1000.0})
+	s.cue_started.connect(note)
+	fx.now = splits_at
+	out.core += splits_at
+	for ship: FakeShip in ships:
+		if ship.death_big:
+			ship.set_meta("death_hidden", true)
+	d._process(DT)
+	fx.now = out.core
+	for ship: FakeShip in ships:
+		ship.set_meta("death_hidden", true)
+	d._process(DT)
+	for v in s.by_cue.get("boom_s", []):
+		for p in v.players:
+			for key in s.clips:
+				if (s.clips[key] as Array).has(p.stream):
+					out.clips.append(key)
+	var until := Time.get_ticks_msec() + 250
+	while Time.get_ticks_msec() < until:
+		await process_frame
+		fx.now += DT
+		d._process(DT)
+	s.cue_started.disconnect(note)
+	d.free()
+	s.fx = null
+	fx.free()
+	for ship: FakeShip in ships:
+		ship.root.free()
+	return out
+
+
+func _together() -> void:
+	# [what, the hulls in the order they were hit, the clips that must sound]
+	var rows := [["an Eclipse capital and a Meridian cruiser", [["eclipse", "capital"], ["meridian", "cruiser"]], [ONSET.eclipse[2], ONSET.meridian[2]]],
+		["two Eclipse cruisers", [["eclipse", "cruiser"], ["eclipse", "cruiser"]], [ONSET.eclipse[2], ONSET.eclipse[2]]],
+		["three big hulls", [["hullbreakers", "flagship"], ["glasswrights", "cruiser"], ["meridian", "capital"]], [ONSET.hullbreakers[2], ONSET.glasswrights[2], ONSET.meridian[2]]],
+		["a frigate's burst and a Meridian cruiser's core", [["sunward", "small"], ["meridian", "cruiser"]], ["boom_s_sunward_waveh", ONSET.meridian[2]]]]
+	for row in rows:
+		var run := {}
+		var apart := INF
+		# A stalled PC can part two starts that belong together, so the closest of three tries counts. The cue's gap parts them every time.
+		for attempt in 3:
+			run = await _flash_together(row[1])
+			var at: Array = run.starts.map(func(r: Dictionary) -> float: return r.ms)
+			apart = minf(apart, at.max() - at.min() if at.size() == row[1].size() else INF)
+			if apart < FRAME_MS:
+				break
+		var hulls: Array = run.starts.map(func(r: Dictionary) -> int: return r.hull)
+		var got := "core %.3f, started %s" % [run.core, str(run.starts.map(func(r: Dictionary) -> String: return "hull %d at %.3f" % [r.hull, r.t]))]
+		_check(hulls.size() == row[1].size() and range(row[1].size()).all(func(i: int) -> bool: return hulls.count(i) == 1) and run.starts.all(func(r: Dictionary) -> bool: return _on_core(run, r.t)),
+			"TOGETHER: %s are each heard once, on the core (%s)" % [row[0], got])
+		_check(apart < FRAME_MS, "TOGETHER: %s start inside one frame of real time (%.2f ms apart)" % [row[0], apart])
+		run.clips.sort()
+		var want: Array = row[2].duplicate()
+		want.sort()
+		_check(run.clips == want, "TOGETHER: %s each sound their own clip at that moment (%s)" % [row[0], str(run.clips)])
+	# The slot is the death's own, not a free pass: the same death asking again at once still waits out the cue's gap.
+	var one: Dictionary = await _death("eclipse", "cruiser")
+	var asks := _cue(one, "boom_s")
+	_check(asks.size() == 1, "TOGETHER: one death asks for one core blast (%d)" % asks.size())
+	if not asks.is_empty():
+		s.stop_all()
+		s.play("boom_s", asks[0].o)
+		var first: bool = s._last_play_admitted
+		s.play("boom_s", asks[0].o)
+		_check(first and not s._last_play_admitted and s.by_cue["boom_s"].size() == 1, "TOGETHER: a second blast from the same death does not start on top of the first")
+	finished.append("TOGETHER")
 
 
 func _dip(run: Dictionary, kind: String) -> Array:
@@ -520,7 +627,7 @@ func _killed(b: Stage, fac: String, cls: String, cause: String, o := {}) -> Dict
 	b._start_death({"unit": id, "cause": cause}, {}, true)
 	var out := {"start": b.music.lifts.duplicate(true), "split": -1.0, "core": -1.0, "hulk": s != null and bool(s.get_meta("death_hulk", false))}
 	b.gfx = fx
-	var tl = s.get_meta("death_timeline", null) if s != null else null   # none on a hulk
+	var tl = s.get_meta("death_timeline") if s != null and s.has_meta("death_timeline") else null   # none on a hulk
 	var staged: bool = tl != null
 	while fx.now < (out.core + 0.5 if out.core >= 0.0 else born + (8.0 if staged else 3.0)):
 		fx.step(DT)

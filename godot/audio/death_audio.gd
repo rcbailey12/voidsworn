@@ -133,7 +133,8 @@ func _process(_delta: float) -> void:
 				if CORE_ONSET.has(d.fac) and float(d.core_delay) >= CORE_ONSET_GAP:
 					var on: Array = CORE_ONSET[d.fac]
 					var deep := 0.88 if d.flag else (0.94 if d.capital else 1.0)
-					sfx.play("boom_s", {"pos": d.pos, "death": true, "variant": d.fac, "rate": float(on[0]) * deep, "gain": on[1]})
+					# Its own gap slot per death: in the cue's shared one, a hull whose core flashes on the same tick is late or lost.
+					sfx.play("boom_s", {"pos": d.pos, "death": true, "variant": d.fac, "rate": float(on[0]) * deep, "gain": on[1], "gap_key": d.tag})
 				if d.capital:
 					sfx.battle_accent.emit("capital_death")   # the score swells out of the near-silence
 			if not d.tail and fx.now >= d.split + 0.35:
