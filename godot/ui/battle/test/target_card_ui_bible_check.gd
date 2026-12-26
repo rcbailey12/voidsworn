@@ -13,6 +13,8 @@ extends SceneTree
 ##      and on hits that round to a point, and no section label touches another on any hull at any window, scale or frame height.
 ##   -  Review round 3 of issue 4630: a Command that lets hits past a shield takes them out of the shield's forecast. A click on
 ##      any word of a section's label, or on the middle of its slice, aims at that section. The fold note is never cut.
+##   -  Review round 4 of issue 4630: a bonus that one gun or one hit spends counts for that one alone, and a hit that takes
+##      nothing still spends a mark. All three sections keep their HP on every card, called or not.
 ##   2. Nothing is clipped or touches at seven window sizes, and a row holds at most three pills.
 ##   3. Every hover is one or two plain ASCII sentences in the game's own terms, on made-up cards and on real battles.
 ##   4. The corner panels stand on one centred band on an ultrawide window, in ledger.gd and hud.gd alike. At 16:9 every panel
@@ -88,6 +90,7 @@ func _run() -> void:
 	await _check_true_odds(h)
 	await _check_live_odds(h)
 	await _check_marked_shield(h)
+	await _check_spent_bonuses(h)
 	await _check_slices(h)
 	await _check_clicks(h)
 	await _check_still_pointer(h)
@@ -252,7 +255,8 @@ func _check_card(h: HUD, tag: String) -> void:
 
 
 # Issue 4630: the ship is the readout. The shield figure crowns the arc over the hull, the hull figure and its bar run along
-# the frame's bottom lip, and PROW, MID and ENG stand on their own slices, in that order. Nothing says any of it again.
+# the frame's bottom lip, and PROW, MID and ENG stand on their own slices, in that order. Nothing says any of it again. In the
+# lowest frame the shield figure stands in the hull figure's row, so the section labels keep their two rows (review round 4).
 func _check_ship(h: HUD, tag: String) -> void:
 	var tc = h.target_card
 	var well: Rect2 = tc._well_rect
@@ -260,9 +264,10 @@ func _check_ship(h: HUD, tag: String) -> void:
 	var sh := _pill(h, "sh")
 	var hull := _pill(h, "hull")
 	var arc: Array = Array(tc.meters[0].get("curve", PackedVector2Array()))
-	check(well.encloses(ship) and sh.r.end.y < ship.position.y and hull.r.position.y > ship.end.y - 1.0 and arc.size() > 2
-		and arc.all(func(p: Vector2): return well.has_point(p) and p.y > sh.r.end.y) and arc[arc.size() / 2].y < ship.position.y and absf(arc[arc.size() / 2].x - ship.get_center().x) <= 1.0,
-		"%s: the shield figure crowns the arc, and the arc bows over the hull (%s, %s, %s)" % [tag, sh.r, ship, hull.r])
+	var crowns: bool = sh.r.end.y < ship.position.y and arc.all(func(p: Vector2): return p.y > sh.r.end.y)
+	var paired: bool = tc.squeeze == 2 and is_equal_approx(tc.meters[0].chip.position.y, tc.meters[1].chip.position.y) and sh.r.end.x < hull.r.position.x
+	check(well.encloses(ship) and (crowns or paired) and hull.r.position.y > ship.end.y - 1.0 and arc.size() > 2 and arc.all(func(p: Vector2): return well.has_point(p)) and arc[arc.size() / 2].y < ship.position.y and absf(arc[arc.size() / 2].x - ship.get_center().x) <= 1.0,
+		"%s: the shield figure crowns the arc or stands beside the hull's, and the arc bows over the hull (%s, %s, %s)" % [tag, sh.r, ship, hull.r])
 	var bar: Rect2 = tc.meters[1].bar
 	check(well.encloses(bar) and (bar.position.y >= hull.r.end.y or bar.position.x >= hull.r.end.x) and bar.encloses(tc.meters[1].loss) and tc.meters[1].loss.has_area(), "%s: the hull bar lies on the frame's bottom lip, with the volley's part of it" % tag)
 	var chips: Array = ["prow", "mid", "eng"].map(func(zk): return tc.section_chips.get(zk, Rect2()))
@@ -441,6 +446,11 @@ func _shown(R, ship: Dictionary, foe: Dictionary, guns: Array, shots: Dictionary
 		"shield_meets": TargetCard.meets_left(R.B, str(foe["id"])), "arm": HudModel.target_defenses(foe, R).arm, "bearing": guns.size(), "hp": float(foe["hp"]), "maxHp": float(foe["maxHp"]), "shp": float(R.z0(foe.get("shp"))), "shMax": float(R.z0(foe["shMax"])), "sh": foe["sh"], "quad": int(shots[guns[0]].quad), "weapon_odds": rows}
 
 
+# The same, with the rules' answers the card in a battle asks for.
+func _card(R, ship: Dictionary, foe: Dictionary, guns: Array) -> Dictionary:
+	return TargetCard.volley_of(_shown(R, ship, foe, guns, R.previewVolley(ship, guns, foe, null, [])), R, ship, foe)
+
+
 # The same volley fired for real, `times` over: how often the shield is gone and how often the ship is. A ship that dies takes
 # its shield with it. Also what an average volley takes from each. Everything is put back after each one.
 func _fired(R, ship: Dictionary, foe: Dictionary, guns: Array, times: int) -> Dictionary:
@@ -522,7 +532,7 @@ func _check_true_odds(h: HUD) -> void:
 						t["hp"] = float(scenario[2]) if pass_i == 0 and scenario[2] > 0 else float(rng.randi_range(1, 24))
 						R.syncShields(t)
 						var shots: Dictionary = R.previewVolley(from, guns, t, null, [])
-						var f := TargetCard.forecast_for(_shown(R, me, t, guns, shots))
+						var f := TargetCard.forecast_for(_card(R, from, t, guns))
 						for key: String in ["sh", "hull"]:
 							if str(f.get(key, {}).get("word", "")) != "EXPECTED":
 								continue
@@ -552,8 +562,7 @@ func _check_live_odds(h: HUD) -> void:
 	foe.merge({"q": 14, "r": 12, "facing": 2, "shp": 19.0, "shMax": 40.0, "hp": 135.0}, true)
 	R.syncShields(foe)
 	var guns: Array = range(me["weapons"].size()).filter(func(i): return me["weapons"][i]["id"] == "tendril")
-	var shown := _shown(R, me, foe, guns, R.previewVolley(me, guns, foe, null, []))
-	await _pin(h, _foe(shown))
+	await _pin(h, _foe(_card(R, me, foe, guns)))
 	R.rng.rnd_seed(4655)
 	var truth: float = _fired(R, me, foe, guns, 1000).sh
 	check(guns.size() == 2 and h.target_card.forecast.sh.after == 0.0 and truth > 0.3 and truth < 0.5 and _said(_pill(h, "outcome")) == "May break shields",
@@ -584,7 +593,7 @@ func _check_live_odds(h: HUD) -> void:
 			R.syncShields(foe)
 			guns = range(me["weapons"].size()).filter(func(i): return me["weapons"][i]["k"] != "flak" and R.canFire(me, me["weapons"][i], foe) and rng.randf() < 0.8)
 			if not guns.is_empty():
-				var f := TargetCard.forecast_for(_shown(R, me, foe, guns, R.previewVolley(me, guns, foe, null, [])))
+				var f := TargetCard.forecast_for(_card(R, me, foe, guns))
 				for key: String in ["sh", "hull"]:
 					if str(f.get(key, {}).get("word", "")) == "EXPECTED" and found[key] < 8:
 						var rate: float = _fired(R, me, foe, guns, 120)[key]
@@ -622,8 +631,7 @@ func _check_marked_shield(h: HUD) -> void:
 	check(guns.map(func(i): return me["weapons"][i]["id"]) == ["hbattery", "lance"] and snappedf(foe["shp"], 0.01) == 22.70 and foe["hp"] == 109.0, "the review's volley and target (%s, %.2f shield, %d hull)" % [guns, foe["shp"], foe["hp"]])
 	for step: Array in [["every hit passes", 0, 1], ["only the first hit is stopped", 1, 0], ["no mark", TargetCard.EVERY_HIT, 0]]:
 		R.B.tr.merge({"grandTarget": null if step[1] == TargetCard.EVERY_HIT else foe["id"], "grandFirstDone": step[2]}, true)
-		shown.erase("shield_meets")
-		await _pin(h, _foe(TargetCard.past_shield(shown, TargetCard.meets_left(R.B, foe["id"])).merged({"name": foe["name"]}, true)))
+		await _pin(h, _foe(_card(R, me, foe, guns).merged({"name": foe["name"]}, true)))
 		R.rng.rnd_seed(4655)
 		var real := _fired(R, me, foe, guns, 1000 if step[1] == 0 else 300)
 		var f: Dictionary = h.target_card.forecast
@@ -636,13 +644,24 @@ func _check_marked_shield(h: HUD) -> void:
 		check(tips.any(func(t): return "past this shield until the round ends" in t) == (step[1] == 0) and tips.any(func(t): return "only your first hit this round" in t) == (step[1] == 1) and tips.all(func(t): return _faults(t).is_empty()),
 			"%s: the hovers say why" % step[0])
 	# Nobody asked the battle, or a worker held the rules: no promise about the shield.
-	shown.erase("shield_meets")
-	check(TargetCard.forecast_for(shown).sh.word == "POSSIBLE" and TargetCard.forecast_for(TargetCard.past_shield(shown, TargetCard.NOT_KNOWN)).sh.word == "POSSIBLE", "a forecast that never asked for the mark does not say Likely")
+	for unasked: Dictionary in [shown.merged({"shield_meets": TargetCard.NOT_KNOWN}, true), _card(R, me, foe, guns).merged({"shield_meets": TargetCard.NOT_KNOWN}, true)]:
+		unasked["hp"] = 2.0
+		var f := TargetCard.forecast_for(unasked)
+		check(f.sh.word == "POSSIBLE" and f.hull.word == "POSSIBLE", "a forecast that never asked the battle does not say Likely (%s)" % f)
 	# Two sure guns of 10 break a shield of 10 on any damage roll. If it meets only the first, a low roll leaves it standing.
-	var pair := {"bearing": 2, "hp": 90.0, "maxHp": 90.0, "shp": 10.0, "shMax": 20.0, "sh": [10, 10, 10, 10], "quad": 0, 
-		"weapon_odds": [[10.0, 0.0], [1.0, 9.0]].map(func(take): return {"ready_fire": true, "hit": 100, "shots": 1, "dmg_mult": 10, "sh_mark": "stop", "sh_take": take[0], "hl_take": take[1]})}
-	var words := [TargetCard.EVERY_HIT, 1, 0].map(func(meets): return TargetCard.forecast_for(TargetCard.past_shield(pair, meets)).sh.word)
+	var pair := {"bearing": 2, "hp": 90.0, "maxHp": 90.0, "shp": 10.0, "shMax": 20.0, "sh": [10, 10, 10, 10], "quad": 0}
+	var ten := func(takes: float, more := {}) -> Dictionary: return {"ready_fire": true, "hit": 100, "shots": 1, "sh_take": takes, "hl_take": 10.0 - takes, "hits": [{"hit": 1.0, "hull": 10.0, "drain": 10.0, "saves": 1.0}]}.merged(more, true)
+	var words := [[TargetCard.EVERY_HIT, 10.0, 1.0], [1, 10.0, 0.0], [0, 0.0, 0.0]].map(func(at): return TargetCard.forecast_for(pair.merged({"shield_meets": at[0], "weapon_odds": [ten.call(at[1]), ten.call(at[2])]})).sh.word)
 	check(words == ["BREAKS", "EXPECTED", ""], "a shield that meets one hit needs that hit alone to break it (%s)" % [words])
+	# What lands before the gun that could break it: a sure hit that takes nothing, one that takes too little, and a torpedo that
+	# may take too little. Each may be the one hit the shield meets.
+	for first: Array in [["a hit that passes the shield", {"hits": [{"hit": 1.0, "hull": 10.0, "drain": 0.0, "saves": 0.0}]}], ["a weak hit", {"hits": [{"hit": 1.0, "hull": 5.0, "drain": 5.0, "saves": 1.0}]}],
+			["a weak torpedo", {"kind": "torp", "hits": [{"hit": 0.6, "hull": 5.0, "drain": 5.0, "saves": 1.0}]}]]:
+		var row: Dictionary = ten.call(9.5)
+		var before: Dictionary = ten.call(0.0, first[1])
+		var f := TargetCard.forecast_for(pair.merged({"shield_meets": 1, "weapon_odds": [before, row]}))
+		var plain := TargetCard.forecast_for(pair.merged({"shield_meets": 1, "weapon_odds": [row]}))
+		check(f.sh.word == "POSSIBLE" and plain.sh.word == "EXPECTED", "%s ahead of the gun that breaks the shield leaves it only possible (%s, alone %s)" % [first[0], f.sh.word, plain.sh.word])
 	# The marks by the names the rules know them, not the card's own list. Each must really let hits past a shield below.
 	var marks := {"grandTarget": "grandFirstDone", "sunTarget": "sunFirstDone", "firstStopTarget": "firstStopDone"}
 	var untouched := {}
@@ -678,8 +697,8 @@ func _check_marked_shield(h: HUD) -> void:
 			R.B.tr.merge({mark: foe["id"], marks[mark]: spent}, true)
 			guns = range(me["weapons"].size()).filter(func(i): return me["weapons"][i]["k"] != "flak" and R.canFire(me, me["weapons"][i], foe))
 			if not guns.is_empty():
-				var pd := _shown(R, me, foe, guns, R.previewVolley(me, guns, foe, null, []))
-				var f := TargetCard.forecast_for(TargetCard.past_shield(pd, pd.shield_meets))
+				var pd := _card(R, me, foe, guns)
+				var f := TargetCard.forecast_for(pd)
 				var real := _fired(R, me, foe, guns, 60)
 				seen["%s %d" % [mark, spent]] = int(seen.get("%s %d" % [mark, spent], 0)) + 1
 				if spent == 1 and real.sh_took == 0.0 and real.hull_took > 0.0:
@@ -700,6 +719,126 @@ func _check_marked_shield(h: HUD) -> void:
 				u.merge(kept[i])
 	check(wrong.is_empty() and seen.size() == 6 and seen.values().min() >= 5 and likely >= 10, "a marked shield is never promised to break, nor said to lose more than it does (%s cards, %d Likely, %d wrong: %s)" % [seen, likely, wrong.size(), wrong.slice(0, 3)])
 	check(untouched.size() == marks.size() and untouched.values().min() >= 3, "each of the three marks lets real volleys past a shield that is up (%s)" % untouched)
+
+
+# Review round 4, P1: the rules' preview gives a bonus to every gun, though the first shot spends it, and a hit that takes nothing
+# from a shield still spends a mark. The card fires its guns in their order, so "Likely" stays better than even. Every volley
+# here read "Likely" on the last card, or counted more than its later guns can do.
+func _check_spent_bonuses(h: HUD) -> void:
+	var api := API.new()
+	api.load_rules()
+	var duel := {"seed": 4630, "sector": 2, "obj": "rout", "map": "open", "shape": "open", "dep": "line", "kind": "battle", "rounds": 12}
+	# The review's first volley: Vaelen marks a Bastion on 1 shield from out of range, then an observatory fires a pulsar that
+	# passes shields whole and a turret. The mark lets the shield meet the first hit alone, so the turret needs the pulsar to miss.
+	api.new_battle_scenario(duel.merged({"fac_player": "glasswrights", "admiral": "vaelen", "fleet": ["i_carrier"], "fac": "sunward", "enemies": ["cathedral"], "boons": [{"id": "L_star", "r": 3}]}))
+	var R = api.R
+	var me: Dictionary = R.alive("player")[0]
+	var foe: Dictionary = R.alive("enemy")[0]
+	me.merge({"q": 6, "r": 10, "facing": 0}, true)
+	foe.merge({"q": 16, "r": 10, "facing": 3, "shp": 1.0}, true)
+	R.syncShields(foe)
+	R.B["tree"] = [{"k": "sunLens", "key": "vaelen:cap:0"}]
+	check(R.useCommand("player") and R.B.tr.sunTarget == foe["id"] and foe["shp"] == 1.0, "Sun Through One Lens marks the ship and leaves its last shield (%s)" % foe["shp"])
+	me["q"] = 13
+	var guns: Array = range(me["weapons"].size()).filter(func(i): return me["weapons"][i]["k"] != "flak" and R.canFire(me, me["weapons"][i], foe))
+	var card := _card(R, me, foe, guns)
+	await _pin(h, _foe(card))
+	R.rng.rnd_seed(4655)
+	var real := _fired(R, me, foe, guns, 1000)
+	check(guns.map(func(i): return me["weapons"][i]["id"]) == ["pulsar", "turret"] and card.shield_meets == 1 and card.weapon_odds[0].hits[0].drain == 0.0 and card.weapon_odds[1].hits[0].drain >= 1.0,
+		"the pulsar takes no shield and the turret could take the last point (%s, %s)" % [guns, card.weapon_odds.map(func(row): return row.hits)])
+	check(real.sh < 0.02 and h.target_card.forecast.sh.word == "POSSIBLE" and _said(_pill(h, "outcome")) == "May break shields",
+		"a sure pulsar spends the mark: %.1f%% of 1000 volleys break the shield, and the pill says %s" % [real.sh * 100.0, _said(_pill(h, "outcome"))])
+	# The review's second: a hit on Kassar's vanguard charges its Bleed-Off Capacitor. The charge is the first gun's alone.
+	api.new_battle_scenario(duel.merged({"fac_player": "meridian", "admiral": "kassar", "fleet": ["h_vanguard"], "fac": "sunward", "enemies": ["cathedral"], "mods": [["spill"]]}))
+	R = api.R
+	me = R.alive("player")[0]
+	foe = R.alive("enemy")[0]
+	me.merge({"q": 13, "r": 10, "facing": 0, "shp": 5.0}, true)
+	foe.merge({"q": 14, "r": 10, "facing": 3, "shp": 0.0, "hp": 62.0}, true)
+	R.syncShields(me)
+	R.syncShields(foe)
+	R.applyHit(foe, foe["weapons"][0], me, 8.0, 0)
+	guns = range(me["weapons"].size()).filter(func(i): return me["weapons"][i]["id"] in ["turbo", "ion"] and R.canFire(me, me["weapons"][i], foe))
+	var raw := _shown(R, me, foe, guns, R.previewVolley(me, guns, foe, null, []))
+	card = _card(R, me, foe, guns)
+	await _pin(h, _foe(card))
+	R.rng.rnd_seed(4655)
+	real = _fired(R, me, foe, guns, 1000)
+	check(R.jt(me.get("spillReady")) and guns.map(func(i): return me["weapons"][i]["id"]) == ["turbo", "turbo", "ion"] and TargetCard.forecast_for(raw).hull.word == "EXPECTED",
+		"the review's charged volley, which the preview calls a kill (%s)" % TargetCard.forecast_for(raw).hull)
+	check(real.hull < 0.2 and not h.target_card.forecast.hull.word in ["EXPECTED", "DESTROYED"] and not _said(_pill(h, "outcome")).begins_with("Likely") and absf(h.target_card.forecast.hull.take - real.hull_took) <= 3.0,
+		"the charge is spent once: %.1f%% of 1000 volleys destroy it and take %.1f hull, and the card says \"%s\" and %.1f" % [real.hull * 100.0, real.hull_took, _said(_pill(h, "outcome")), h.target_card.forecast.hull.take])
+	# Every other bonus that the preview gives to each gun and the first one spends, and a wreck that may rebuild itself:
+	# [what, admiral, skill, Command, ship, its stand, the target's facing, its hull, what the ship carries, whether the word was false].
+	for case: Array in [
+			["Iteration Fire", "anuket", "", "", "d_harvester", Vector3i(0, 1, 0), 0, 37.0, {"treeIterFire": 0.25}, true],
+			["Teeth at the Throat", "razormaw", "razormaw:A:0:1", "surge", "b_razor", Vector3i(-1, 0, 0), 0, 73.0, {}, true],
+			["Red to the Throat", "razormaw", "razormaw:cap:0", "surge", "b_razor", Vector3i(-1, 0, 0), 3, 54.0, {"treeRedFirst": 1}, true],
+			["a target nobody has hit yet", "anuket", "anuket:A:1:1", "hunt", "d_harvester", Vector3i(-1, 0, 0), 3, 92.0, {}, true],
+			["Knives in the Dark", "sable", "sable:cap:0", "hunt", "c_hulk", Vector3i(-2, 0, 0), 0, 87.0, {"treeHuntRearNext": {"n": 0.5}}, false],
+			["Scent in the Dark", "razormaw", "razormaw:A:1:1", "surge", "b_razor_e", Vector3i(-3, 0, 0), 3, 27.0, {"treeScent": {"from": "nobody"}}, false],
+			["The First Cut", "sable", "sable:A:2:0", "hunt", "c_hulk", Vector3i(-2, 0, 0), 0, 87.0, {"treeSmile": 1}, false],
+			["Stillness Counted", "khepra", "", "", "d_harvester", Vector3i(-3, 0, 0), 3, 68.0, {"treeAimNext": 20}, false]]:
+		var fac := str(R.ADMIRALS[case[1]]["fac"])
+		api.new_battle_scenario(duel.merged({"fac_player": fac, "admiral": case[1], "fleet": [case[4]], "fac": "sunward" if fac != "sunward" else "meridian", "enemies": ["cathedral" if fac != "sunward" else "h_vanguard"]}))
+		R = api.R
+		me = R.alive("player")[0]
+		foe = R.alive("enemy")[0]
+		R.B["tree"] = [R.TREE_FX[case[2]].merged({"key": case[2]})] if case[2] != "" else []
+		if case[3] != "":
+			R.B["cmd"] = {"id": case[3], "side": "player", "round": R.B["round"], "tier": 0}
+		for key: String in case[8]:
+			me[key] = case[8][key].merged({"r": R.B["round"]}) if case[8][key] is Dictionary else case[8][key]
+		me.merge({"q": 13 + case[5].x, "r": 10 + case[5].y, "facing": case[5].z, "hexMoved": 1}, true)
+		foe.merge({"q": 13, "r": 10, "facing": case[6], "shp": 0.0}, true)
+		R.syncShields(foe)
+		guns = range(me["weapons"].size()).filter(func(i): return me["weapons"][i]["k"] != "flak" and R.canFire(me, me["weapons"][i], foe))
+		raw = _shown(R, me, foe, guns, R.previewVolley(me, guns, foe, null, []))
+		card = _card(R, me, foe, guns)
+		foe["hp"] = case[7]
+		var word: String = TargetCard.forecast_for(card.merged({"hp": foe["hp"]}, true)).hull.word
+		var old: String = TargetCard.forecast_for(raw.merged({"hp": foe["hp"]}, true)).hull.word
+		R.rng.rnd_seed(4655)
+		real = _fired(R, me, foe, guns, 300)
+		foe["hp"] = foe["maxHp"]
+		if case[9]:
+			check(real.hull <= 0.5 and word != "EXPECTED" and word != "DESTROYED" and old == "EXPECTED", "%s: %.0f%% of real volleys destroy it, which the preview calls %s and the card %s" % [case[0], real.hull * 100.0, old, word])
+		# The first gun hits for real, then the rules say what the next one does now.
+		var kept := [me.duplicate(true), foe.duplicate(true)]
+		for _try in 40:
+			R.fireWeapon(me, guns[0], foe)
+			if foe["hp"] < foe["maxHp"]:
+				break
+			me.merge(kept[0].duplicate(true), true)
+		var now: Dictionary = R.previewVolley(me, [guns[1]], foe, null, [], true)[guns[1]]
+		var row: Dictionary = card.weapon_odds[1]
+		var first: Dictionary = card.weapon_odds[0]
+		check(foe["hp"] < foe["maxHp"] and row.dmg_mult == roundi(now.dmgMult) and row.hit == int(now.hit) and (row.dmg_mult < first.dmg_mult or row.hit < first.hit),
+			"%s: after a hit the next gun does %d at %d%%, and the card says %d at %d%% after %d at %d%%" % [case[0], roundi(now.dmgMult), int(now.hit), row.dmg_mult, row.hit, first.dmg_mult, first.hit])
+	# A wreck that may rebuild itself is not a sure kill: three penitent guns on a vanguard at 36 hull.
+	api.new_battle_scenario(duel.merged({"fac_player": "sunward", "admiral": "vex", "fleet": ["vs_penitent_g"], "fac": "meridian", "enemies": ["h_vanguard"]}))
+	R = api.R
+	me = R.alive("player")[0]
+	foe = R.alive("enemy")[0]
+	me.merge({"q": 13, "r": 12, "facing": 5, "hexMoved": 1}, true)
+	foe.merge({"q": 13, "r": 10, "facing": 0, "shp": 0.0, "hp": 36.0}, true)
+	R.syncShields(foe)
+	guns = range(me["weapons"].size()).filter(func(i): return me["weapons"][i]["k"] != "flak" and R.canFire(me, me["weapons"][i], foe))
+	var said := []
+	var rates := []
+	for rises: bool in [false, true]:
+		foe["reanimate"] = rises
+		said.append(TargetCard.forecast_for(_card(R, me, foe, guns)).hull.word)
+		R.rng.rnd_seed(4655)
+		rates.append(_fired(R, me, foe, guns, 300).hull)
+	check(said == ["EXPECTED", "POSSIBLE"] and rates[0] > 0.5 and rates[1] <= 0.5, "a ship that may rebuild itself dies in %.0f%% of volleys and not %.0f%%, so the word drops to May (%s)" % [rates[1] * 100.0, rates[0] * 100.0, said])
+	# With nothing to spend and no mark, the card's figures are the rules' own preview to the last digit.
+	foe.merge({"reanimate": false, "shp": 20.0, "hp": 90.0}, true)
+	R.syncShields(foe)
+	raw = _shown(R, me, foe, guns, R.previewVolley(me, guns, foe, null, []))
+	card = _card(R, me, foe, guns)
+	check(range(guns.size()).all(func(i): return ["hit", "dmg_mult", "sh_take", "hl_take"].all(func(part): return card.weapon_odds[i][part] == raw.weapon_odds[i][part])), "a plain volley reads as the rules preview it (%s)" % [card.weapon_odds.map(func(row): return [row.sh_take, row.hl_take])])
 
 
 # Review round 1, P1: with a section called, its label must not take the clicks meant for the sections beside it. Every hull the
@@ -753,7 +892,7 @@ func _check_slices(h: HUD) -> void:
 			var called: Dictionary = _foe().called.duplicate(true)
 			called.sec = sec
 			await _pin(low, _foe({"code": code, "called": called}))
-			beside += 1 if low.target_card.section_chips.values().all(func(r: Rect2): return r.position.x > low.target_card.paper_doll_hull_rect.end.x) else 0
+			beside += 1 if is_equal_approx(low.target_card.meters[0].chip.position.y, low.target_card.meters[1].chip.position.y) else 0
 			var fault := _click_fault(low.target_card, said)
 			if fault != "":
 				bad.append("800x1000 at 1.3, %s with %s called: %s" % [code, sec, fault])
@@ -761,7 +900,7 @@ func _check_slices(h: HUD) -> void:
 	UiScale.set_player(1.0)
 	root.size = Vector2i(1920, 1080)
 	await _frames()
-	check(beside >= 8, "the low window stands the labels beside the hull, never on it (%d of 16)" % beside)
+	check(beside == 16, "the low window seats the shield's figure beside the hull's, which leaves the labels two rows (%d of 16)" % beside)
 	check(bad.is_empty(), "the middle of each slice aims at its own section, whatever is called (%d wrong: %s)" % [bad.size(), bad.slice(0, 6)])
 	check(codes.size() >= 40 and codes.has("D20_23") and clicks == (codes.size() + 5) * 12 and narrow >= 40 and narrow < codes.size() * 4,
 		"%d hulls and %d clicks, %d of the cards too narrow for their labels" % [codes.size(), clicks, narrow])
@@ -841,6 +980,8 @@ func _label_fault(tc, sec: String) -> String:
 				return "\"%s\" and \"%s\" touch" % [words[i].t, words[j].t]
 	if words.filter(func(it): return it.role == "section").map(func(it): return it.t) != ["PROW", "MID", "ENG"]:
 		return "a name is missing"
+	if words.filter(func(it): return it.role == "section_hp" and str(it.t).get_slice("/", 0).is_valid_int()).size() != 3:
+		return "a section lost its HP"
 	if sec != "" and not (words.any(func(it): return it.role == "called_mod" and str(it.t).begins_with("+15%")) and tc.section_chips[sec].grow(1.0).encloses(tc.crit_badge)):
 		return "the crit bonus left the called label"
 	return ""
@@ -849,7 +990,10 @@ func _label_fault(tc, sec: String) -> String:
 # Clicks every corner and the middle of every word on the section labels, then the middle of every slice. "" when each one aims at the
 # section it stands for. `said` collects what the card emits.
 func _click_fault(tc, said: Array[String]) -> String:
-	for it: Dictionary in tc.items.filter(func(x): return x.role in ["section", "section_hp", "called_mod"]):
+	var words: Array = tc.items.filter(func(x): return x.role in ["section", "section_hp", "called_mod"])
+	if words.filter(func(it): return it.role == "section_hp").size() != 3:
+		return "a section has no HP to click"
+	for it: Dictionary in words:
 		var r := _rect(it)
 		var owner: Array = tc.section_chips.keys().filter(func(z): return tc.section_chips[z].grow(1.0).encloses(r))
 		if owner.size() != 1:
@@ -872,22 +1016,24 @@ func _click_fault(tc, said: Array[String]) -> String:
 
 # Review round 2, P0: no section label touches another one, whatever the frame has room for. Every hull at the reviews' two low
 # windows, with a regen tag wrapped under a long name and without, then at 720p to 4K from 90% to 140%, then frames of every
-# height. A frame too low for two rows of labels has one, beside the hull. Round 3: on all of them a click aims at what it lands on.
+# height. Round 3: on all of them a click aims at what it lands on. Round 4: every section keeps its HP on all of them, called or
+# not, so the lowest frames hold two rows of labels too.
 func _check_labels() -> void:
 	var codes := _hull_codes()
 	var bad: Array[String] = []
 	var said: Array[String] = []
 	var ear := func(sec: String) -> void: said.append(sec)
-	var seen := {"one strip": 0, "strip under a wrapped tag": 0, "two rows": 0, "on the hull": 0, "three figures in a section": 0, "cards": 0}
+	var seen := {"the lowest frame": 0, "the lowest frame under a wrapped tag": 0, "two rows": 0, "on the hull": 0, "three figures in a section": 0, "cards": 0}
 	var look := func(tc, d: Dictionary, sec: String, tag: String) -> void:
 		var mid := Vector2(root.size) * Vector2(0.5, 0.35)
 		var called: Dictionary = _foe().called.duplicate(true)
 		called.sec = sec
 		tc.set_pinned_ship(_foe(d.merged({"called": called})), mid, Rect2(mid, Vector2(80, 60)))
-		var low: bool = tc.section_lanes and is_equal_approx(tc.section_chips.prow.position.y, tc.section_chips.mid.position.y) and is_equal_approx(tc.section_chips.mid.position.y, tc.section_chips.eng.position.y)
+		var low: bool = tc.meters.size() == 2 and is_equal_approx(tc.meters[0].chip.position.y, tc.meters[1].chip.position.y)
 		seen.cards += 1
-		seen["one strip" if low else ("two rows" if tc.section_lanes else "on the hull")] += 1
-		seen["strip under a wrapped tag"] += 1 if low and tc.tag_row else 0
+		seen["two rows" if tc.section_lanes else "on the hull"] += 1
+		seen["the lowest frame"] += 1 if low else 0
+		seen["the lowest frame under a wrapped tag"] += 1 if low and tc.tag_row else 0
 		seen["three figures in a section"] += 1 if tc.items.any(func(it): return it.role == "section_hp" and str(it.t).get_slice("/", 0).length() >= 3) else 0
 		var fault := _label_fault(tc, sec)
 		if fault != "":
@@ -912,6 +1058,12 @@ func _check_labels() -> void:
 		var tc = h.target_card
 		tc.called_selected.connect(ear)
 		var tag := "%s at %.2f" % at
+		if at in tight:   # the review's own card: PROW 11, MID 17 and ENG 9, whichever is called
+			for sec: String in ["", "prow", "mid", "eng"]:
+				look.call(tc, plain.merged({"code": "I8_37"}).merged(small), sec, tag)
+				var hp: Array = tc.items.filter(func(it): return it.role == "section_hp").map(func(it): return it.t)
+				var want: Array = {"": ["11", "17", "9"], "prow": ["11/17", "17", "9"], "mid": ["11", "17/40", "9"], "eng": ["11", "17", "9/14"]}[sec]
+				check(hp == want and tc.crit_badge.has_area() == (sec != ""), "%s, Thorn with %s called: every section keeps its HP (%s)" % [tag, sec if sec != "" else "nothing", hp])
 		for i in codes.size():
 			for sec: String in ["", "prow", "mid", "eng"]:
 				for ship: Dictionary in [plain, wrapped] if at in tight else [[plain, wrapped][i % 2]]:
