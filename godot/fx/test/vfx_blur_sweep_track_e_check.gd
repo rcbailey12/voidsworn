@@ -16,6 +16,7 @@ const THRUST := preload("res://fx/thrust_profile.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const VERTEX := preload("res://tools/ci/vertex_probe.gd")
+const RIG := preload("res://render/camera_rig.gd")
 
 const CORE_ROWS := {
 	"sunward_hit": "death_sunward_core",
@@ -29,7 +30,7 @@ const DEATH_STOCK := "res://fx/atlases/death/"
 const FULL_CELL := Vector4(0.0, 0.0, 1.0, 1.0)
 const BURST_CROP := Vector4(0.38, 0.38, 0.24, 0.24)
 const CHANNELS := ["color", "flow", "thickness"]
-const PARTS := 6
+const PARTS := 7
 const SCREEN := Vector2(1280, 720)
 const LENS := 24.0
 const BATTLE_LENS := 45.0
@@ -41,12 +42,21 @@ const ALPHAS := [0.10, 0.50]   # the faint and the solid edge of the gas
 const VIEWS := [Vector2(-90, 0), Vector2(-90, 45), Vector2(-45, 0), Vector2(-135, 0), Vector2(30, 15), Vector2(150, 15),
 	Vector2(-15, 13), Vector2(90, 87.135211)]
 const DIRECTIONS := 72   # spread evenly over the whole sphere, on top of a ring close round the jet
-const RING := [0.6, 1.5, 4.0, 10.0]   # degrees off the jet. Nearer than 0.57 the hole has no outward side on screen
+const RING := [0.6, 1.5, 2.7, 4.0, 10.0]   # degrees off the jet
 const SPOTS := [Vector2.ZERO, Vector2(0.55, 0.2), Vector2(-0.3, -0.38), Vector2(-0.65, 0.35)]   # hole on screen, as tangents
 const HOLD := 40.0   # how far from its hole, in pixels at camera 26, a plume seen side on may start (the old picture: 30)
+# How much of a jet the camera sees, as a share of its length. Under END_ON it is seen from its end, where it draws as a
+# round puff sliding onto its hole, so up to half of that puff (END_SPILL, in pixels at camera 26) lies on the far side.
+const END_ON := 0.045
+const END_SPILL := 36.0
+const POLE := [0.0, 0.0001, 0.005, 0.01, 0.02, 0.05, 0.15]
+const STEP := 1.0 / 60.0
+const STEP_PX := 1.0   # the most a puff may move in one frame while the camera stands still and looks nearly down the jet
+const TURN_PX := 45.0   # and in one degree of camera travel past the jet's end, at camera 26. A flip is over 1,000
 
 var failures := 0
 var checks := 0
+var _gas := {}   # each picture is read once
 var done := 0   # a part that stops early leaves this short, so it can never read as a pass
 
 
@@ -84,6 +94,7 @@ func _run() -> void:
 	fx.release(false)
 	fx.free()
 	await _gun_vents(world, cam)
+	await _end_on(world, cam)
 	world.free()
 	FX.clear_static()
 	STATIC_CACHES.clear_all()
@@ -107,10 +118,10 @@ func _new_fx(world: Node3D, cam: Camera3D, director := false) -> FX:
 	return fx
 
 
-func _add_ship(fx: FX, world: Node3D, id: String, faction: String, at: Vector3):
+func _add_ship(fx: FX, world: Node3D, id: String, faction: String, at: Vector3, lean := Basis.IDENTITY):
 	var body := Node3D.new()
 	world.add_child(body)
-	body.position = at
+	body.transform = Transform3D(lean, at)
 	var mi := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = Vector3(12.0, 2.2, 4.4)
@@ -209,9 +220,11 @@ func _vents(fx: FX, ship) -> void:
 
 # ---------------------------------------------------------------- where a gun vent's gas is drawn
 
-# The highest and lowest row of gas in each frame of a flipbook, as shares of its cell: {alpha: [[top, bottom], ...]}.
-# Read from the PNG, since a headless run has no picture to ask the imported texture for.
+# The highest and lowest row of gas in each frame of a flipbook, as shares of its cell: {alpha: [[top, bottom], ...]}, and
+# "wide", how far the faint gas spreads across. Read from the PNG, since a headless run has no imported picture to ask.
 func _gas_rows(path: String) -> Dictionary:
+	if _gas.has(path):
+		return _gas[path]
 	var img := Image.new()
 	var out := {}
 	if img.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) != OK:
@@ -239,6 +252,25 @@ func _gas_rows(path: String) -> Dictionary:
 						break
 			rows.append(seen)
 		out[alpha] = rows
+	var wide: Array = []
+	for f in 16:
+		var ends := Vector2(1, 0)
+		for left in [true, false]:
+			for i in range(0, cell, 2):
+				var x: int = i if left else cell - 1 - i
+				var at: int = (f / 4 * cell * cell * 4 + f % 4 * cell + x) * 4 + 3
+				var hit := false
+				for y in range(0, cell, 4):
+					if data[at + y * cell * 16] >= ceili(ALPHAS[0] * 255.0):
+						hit = true
+						break
+				if hit:
+					if left: ends.x = float(x) / cell
+					else: ends.y = float(x + 1) / cell
+					break
+		wide.append(maxf(ends.y - ends.x, 0.0))
+	out["wide"] = wide
+	_gas[path] = out
 	return out
 
 
@@ -266,32 +298,46 @@ func _pixel(clip: Vector4) -> Vector2:
 	return Vector2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * SCREEN
 
 
-# A camera `far` from the hole, on its `from` side, with the hole at `spot` on screen: the matrices, the hole's pixel, and
-# the way the hole faces there.
+# What a camera standing at `eye` sees of a hole: the matrices, the hole's pixel, the way the jet points there on screen, how
+# much of the jet's length shows, and whether it comes towards the camera.
+func _view_from(eye: Transform3D, at: Vector3, out_dir: Vector3, lens: float) -> Dictionary:
+	var lens_in := Projection.create_perspective(lens, SCREEN.aspect(), 0.05, 400.0)
+	var hole := eye.affine_inverse() * at
+	var jet := eye.basis.inverse() * out_dir
+	var x := jet.x - jet.z * hole.x / hole.z
+	var y := jet.y - jet.z * hole.y / hole.z
+	var shown := sqrt(x * x + y * y)
+	return {"in": {"VIEW_MATRIX": Projection(eye.affine_inverse()), "PROJECTION_MATRIX": lens_in},
+		"hole": _pixel(lens_in * Vector4(hole.x, hole.y, hole.z, 1.0)), "shown": shown, "facing": jet.z > 0.0,
+		"away": Vector2(x / shown, -y / shown) if shown > 0.0 else Vector2.ZERO}
+
+
+# The same for a camera `far` from the hole, on its `from` side, with the hole at `spot` on screen.
 func _view(from: Vector3, at: Vector3, out_dir: Vector3, far: float, lens: float, spot := Vector2.ZERO) -> Dictionary:
 	var eye := Transform3D(Basis.looking_at(-from, Vector3.UP if absf(from.y) < 0.999 else Vector3.BACK), at)
 	eye.origin = at + eye.basis * Vector3(-spot.x * far, -spot.y * far, far)
-	var view := {"VIEW_MATRIX": Projection(eye.affine_inverse()),
-		"PROJECTION_MATRIX": Projection.create_perspective(lens, SCREEN.aspect(), 0.05, 400.0)}
-	var to_px := func(p: Vector3) -> Vector2:
-		return _pixel(view["PROJECTION_MATRIX"] * (view["VIEW_MATRIX"] * Vector4(p.x, p.y, p.z, 1.0)))
-	var hole_px: Vector2 = to_px.call(at)
-	return {"in": view, "hole": hole_px, "away": (to_px.call(at + out_dir * 0.05) - hole_px).normalized()}
+	return _view_from(eye, at, out_dir, lens)
 
 
-# Where a card draws the point `y` up its middle at `share` of its life, in pixels out from the hole. INF if it cannot say.
-func _out(card: Dictionary, view: Dictionary, share: float, y: float, trouble: Array) -> float:
+# Where a card draws one of its own points at `share` of its life, in pixels from the hole. INF if it cannot say.
+func _drawn(card: Dictionary, view: Dictionary, share: float, spot: Vector2, trouble: Array) -> Vector2:
 	if not card.has("probe"):   # one for the card's whole life: a run only writes its own inputs and results
 		card["probe"] = VERTEX.new(card["mat"], {"scene_t": 0.0, "fx_px": 1.0, "fx_calm": 0.0, "fx_gain": 1.0})
 	var probe: RefCounted = card["probe"]
 	var inputs: Dictionary = (card["in"] as Dictionary).merged(view["in"])
 	inputs["scene_t"] = float(card["born"]) + float(card["life"]) * share
-	inputs["VERTEX"] = Vector3(0, y, 0)
+	inputs["VERTEX"] = Vector3(spot.x, spot.y, 0)
 	var clip: Vector4 = probe.run(inputs).get("POSITION", Vector4.ZERO)
 	if not probe.trouble.is_empty():
 		trouble.append(probe.trouble)
-		return INF
-	return (_pixel(clip) - (view["hole"] as Vector2)).dot(view["away"])
+		return Vector2.INF
+	return _pixel(clip) - (view["hole"] as Vector2)
+
+
+# The same for the point `y` up the card's middle, counted out from the hole along the jet.
+func _out(card: Dictionary, view: Dictionary, share: float, y: float, trouble: Array) -> float:
+	var at := _drawn(card, view, share, Vector2(0.0, y), trouble)
+	return at.dot(view["away"]) if at.is_finite() else INF
 
 
 # How near the gas comes to the hole's own pixel, measured along the way the hole faces on screen, for each alpha edge over
@@ -323,10 +369,11 @@ func _gaps(cards: Array, gas: Dictionary, at: Vector3, out_dir: Vector3, far: fl
 
 
 # The rule behind it, for any frame: the line VENT_SEAT back from the card's middle, which no gas is ever behind, is never
-# drawn behind the hole, and neither is the card's far end. Seen from all over the sphere and from close round the jet, through both lenses, with the hole in
-# the middle of the screen and out near its edges. Returns [least pixels, where, how many places were measured].
+# drawn behind the hole, and neither is the card's far end. Seen from all over the sphere and from close round the jet,
+# through both lenses, with the hole in the middle of the screen and out near its edges. A jet seen from its end counts on
+# its own. Returns [least pixels, where, how many places were measured, least pixels end on, how many of those].
 func _seat_over_sphere(cards: Array, at: Vector3, out_dir: Vector3, trouble: Array) -> Array:
-	var least := [INF, "nothing seen", 0]
+	var least := [INF, "nothing seen", 0, INF, 0]
 	var froms: Array[Vector3] = []
 	for i in DIRECTIONS:
 		var y := 1.0 - 2.0 * (i + 0.5) / DIRECTIONS
@@ -342,13 +389,18 @@ func _seat_over_sphere(cards: Array, at: Vector3, out_dir: Vector3, trouble: Arr
 			var spot: Vector2 = SPOTS[1 + i % (SPOTS.size() - 1)] if lens == BATTLE_LENS and i % 2 == 1 else SPOTS[0]
 			var far: float = 26.0 if i % 4 < 3 else 170.0
 			var view := _view(froms[i], at, out_dir, far, lens, spot)
+			# Puffs flying away from the camera show less of the jet than the hole does, by a quarter at the most.
+			var end_on: bool = view["shown"] * (1.0 if view["facing"] else 0.7) < END_ON
 			for c in [0, cards.size() - 1]:
 				for share in [0.0, 0.5, 1.0]:
 					# Off the middle of the screen a jet drawn the wrong way swings its far end behind the hole, not its seat.
 					for y: float in ([-WEAP.VENT_SEAT] if spot == Vector2.ZERO else [-WEAP.VENT_SEAT, 0.5]):
 						var gap := _out(cards[c], view, share, y, trouble)
 						least[2] += 1
-						if gap < least[0]:
+						if end_on:
+							least[3] = minf(least[3], gap * far / 26.0)
+							least[4] += 1
+						elif gap < least[0]:
 							least[0] = gap
 							least[1] = "puff %d at %.1f of its life, %s end, from %s, lens %d, camera %d, hole at %s" % [c + 1, share,
 								"near" if y < 0.0 else "far", froms[i], lens, far, spot]
@@ -414,7 +466,10 @@ func _gun_vents(world: Node3D, cam: Camera3D) -> void:
 						var least := _seat_over_sphere(cards, hole["p"], hole["n"], trouble)
 						_check(trouble.is_empty() and least[0] >= -0.01 and least[2] == (DIRECTIONS + RING.size() * 4) * 15,
 							"%s: from %d places all over the sphere no gas can be behind its hole (nearest %.2f px out: %s)" % [
-								how, least[2], least[0], least[1]])
+								how, least[2] - least[4], least[0], least[1]])
+						_check(least[4] >= 36 and least[4] <= 200 and least[3] >= -END_SPILL,
+							"%s: seen from its end (%d places) it reaches no further back than half a round puff (%.1f px)" % [
+								how, least[4], least[3]])
 				_salvo(fx, false)
 				for i in 90:
 					fx.step(1.0 / 60.0)
@@ -423,6 +478,162 @@ func _gun_vents(world: Node3D, cam: Camera3D) -> void:
 	fx.free()
 	await process_frame
 	done += 1
+
+
+# Codex on PR 4608, round 4: with the camera still, the first puff of a gauss vent seen nearly from its end jumped 153 px
+# across its hole in one frame. Under a cutoff the card was turned to straight up, and the puff crossed that cutoff alone.
+# So all four puffs are followed frame by frame from Codex's own camera, and then the camera is walked past the jet's end.
+func _end_on(world: Node3D, cam: Camera3D) -> void:
+	var fx := _new_fx(world, cam, true)
+	var lean := Basis(Vector3.RIGHT, deg_to_rad(-11.0))
+	var ship = _add_ship(fx, world, "leaning", "sunward", Vector3.ZERO, lean)
+	var hatch := {"p": lean * Vector3(0.0, 1.1, 0.0), "n": lean * Vector3.UP}
+	var shots := {   # how it is fired, and where the game's camera stands
+		"a gauss exit": [func() -> Dictionary:
+			var shot := {"p": lean * Vector3(0.0, 0.0, -2.2), "n": lean * Vector3.FORWARD}
+			WEAP._gauss_punch(fx, ship, shot, fx.now - 0.2, lean * Vector3.BACK, Color(1.0, 0.7, 0.3), 1.0, 3)
+			fx._run_later()
+			return shot.get("exit", {}), lean * Vector3.BACK, [-PI / 2.0, deg_to_rad(77.0), 26.0, Vector3(0.0, 0.0, 3.39457)]],
+		"a deck hatch": [func() -> Dictionary:
+			WEAP._torp_hatch_fx(fx, hatch["p"], hatch["n"], lean * Vector3(-0.9, 0.3, 0.0), fx.now - 0.1, 1.0, "meridian", ship)
+			fx._run_later()
+			return hatch, hatch["n"], [PI / 2.0, deg_to_rad(11.0) - 0.0098, 26.0, hatch["p"]]],
+	}
+	var rig := RIG.new()
+	for shot_name: String in shots:
+		for batched in [false, true]:
+			var how: String = shot_name + (", in a salvo's batch" if batched else ", on its own")
+			_salvo(fx, batched)
+			(shots[shot_name][0] as Callable).call()
+			for i in 90:   # the round after this one comes out of the pool, as in a real battle
+				fx.step(STEP)
+			_salvo(fx, batched)
+			var hole: Dictionary = (shots[shot_name][0] as Callable).call()
+			var cards := _vent_cards(fx, batched)
+			var jet: Vector3 = shots[shot_name][1]
+			var found: bool = cards.size() == 4 and hole.has("p") and (hole["n"] as Vector3).is_equal_approx(jet)
+			_check(found, "%s: four puffs stand on a leaning hull (%d)" % [how, cards.size()])
+			if found:
+				for lens: float in [BATTLE_LENS, LENS]:
+					rig.callv("_set_pose", shots[shot_name][2])
+					_still_camera("%s, lens %d" % [how, lens], cards, _view_from(rig.transform, hole["p"], jet, lens))
+				_past_the_end(how, cards, hole["p"], jet)
+				_round_end_on(how, cards, hole["p"], jet)
+			_salvo(fx, false)
+			for i in 90:
+				fx.step(STEP)
+	rig.free()
+	fx.release(false)
+	fx.free()
+	await process_frame
+	done += 1
+
+
+# The plume's whole life at 60 frames a second under a camera that never moves.
+func _still_camera(how: String, cards: Array, view: Dictionary) -> void:
+	var trouble: Array = []
+	var seen := 0
+	var points := 1.0   # 1 when every puff points along the jet, -1 when one has flipped
+	var back := INF
+	var move := 0.0
+	var first := PackedStringArray()
+	for c in cards.size():
+		var card: Dictionary = cards[c]
+		var before := Vector2.INF
+		for i in 60:
+			var share: float = (cards[0]["born"] + i * STEP - card["born"]) / card["life"]
+			if share < 0.0 or share >= 1.0:
+				continue
+			var middle := _drawn(card, view, share, Vector2.ZERO, trouble)
+			points = minf(points, (_drawn(card, view, share, Vector2(0.0, 0.5), trouble) - middle).normalized().dot(view["away"]))
+			back = minf(back, middle.dot(view["away"]))
+			if before.is_finite():
+				move = maxf(move, middle.distance_to(before))
+			before = middle
+			seen += 1
+			if c == 0:
+				first.append("%.1f" % middle.dot(view["away"]))
+	print("  %s: the first puff's middle, frame by frame, in px out from the hole: %s" % [how, " ".join(first)])
+	_check(trouble.is_empty() and seen >= 50 and view["shown"] > 0.005 and view["shown"] < 0.01 and points > 0.999,
+		"%s: no puff ever flips under a still camera (%d puff frames, %.4f of the jet shows, pointing %.4f)" % [
+			how, seen, view["shown"], points])
+	_check(back >= 0.0 and move <= STEP_PX, "%s: every puff stays on its side of the hole (%.1f px out) and moves %.2f px a frame at most" % [
+		how, back, move])
+
+
+# The camera at random turns round the jet's end, from dead on out to POLE's widest, then walked across it and just past it.
+# Every other place takes the battle's wide lens. Speeds are given as the long lens would show them.
+func _past_the_end(how: String, cards: Array, at: Vector3, jet: Vector3) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4602
+	var trouble: Array = []
+	var side := jet.cross(Vector3.RIGHT).normalized()
+	var over := side.cross(jet)
+	var look := func(off: Vector2, lens: float) -> Dictionary:   # off: how far the camera leans off the jet, sideways and over
+		var from := (jet * sqrt(1.0 - off.length_squared()) + side * off.x + over * off.y).normalized()
+		return _view_from(Transform3D(Basis.looking_at(-from, side), at + from * 26.0), at, jet, lens)
+	var wider := tan(deg_to_rad(BATTLE_LENS * 0.5)) / tan(deg_to_rad(LENS * 0.5))
+	var points := 1.0
+	var dead_on := 0.0
+	var worst := [0.0, ""]
+	var views := 0
+	for shown: float in POLE:
+		for k in 12:
+			var view: Dictionary = look.call(Vector2.from_angle((k + rng.randf()) * TAU / 12.0) * shown, LENS if k % 2 else BATTLE_LENS)
+			for card: Dictionary in cards:
+				var share := rng.randf_range(0.0, 0.99)
+				var middle := _drawn(card, view, share, Vector2.ZERO, trouble)
+				views += 1
+				if shown == 0.0:
+					dead_on = maxf(dead_on, middle.length())
+					continue
+				points = minf(points, (_drawn(card, view, share, Vector2(0.0, 0.5), trouble) - middle).normalized().dot(view["away"]))
+				# It slides off the hole no faster than the jet turns.
+				var rate := middle.length() / rad_to_deg(asin(shown)) * (1.0 if k % 2 else wider)
+				if rate > worst[0]:
+					worst = [rate, "puff %d with %.4f of the jet showing" % [cards.find(card) + 1, shown]]
+	_check(trouble.is_empty() and views == POLE.size() * 48 and points > 0.999,
+		"%s: from %d places round the jet's end all four puffs point the way it flies (%.5f)" % [how, views, points])
+	_check(dead_on <= 0.05, "%s: dead on, every puff sits on its hole (%.3f px off)" % [how, dead_on])
+	var leaps := 0
+	for i in POLE.size() * 2:
+		var miss: float = POLE[i / 2]
+		var way := Vector2.from_angle(rng.randf() * TAU)
+		var share := rng.randf_range(0.0, 0.99)
+		var before: Array = []
+		var was := 0.0
+		for deg: float in [-9.0, -5.0, -2.5, -1.2, -0.5, -0.1, -0.01, 0.01, 0.1, 0.5, 1.2, 2.5, 5.0, 9.0]:
+			var view: Dictionary = look.call(way * sin(deg_to_rad(deg)) + way.orthogonal() * miss, LENS if i % 2 else BATTLE_LENS)
+			for c in cards.size():
+				var middle := _drawn(cards[c], view, share, Vector2.ZERO, trouble)
+				if before.size() == 4:
+					var rate: float = middle.distance_to(before[c]) / (deg - was) * (1.0 if i % 2 else wider)
+					leaps += 1
+					if rate > worst[0]:
+						worst = [rate, "puff %d walking %.4f past the end, at %.2f degrees" % [c + 1, miss, deg]]
+					before[c] = middle
+				else:
+					before.append(middle)
+			was = deg
+	_check(trouble.is_empty() and leaps == POLE.size() * 2 * 13 * 4 and worst[0] <= TURN_PX,
+		"%s: no puff leaps as the camera passes the jet's end (%d moves, at most %.1f px a degree: %s)" % [how, leaps, worst[0], worst[1]])
+
+
+# Dead on there is no way to point, so the open gas has to be as tall as it is wide.
+func _round_end_on(how: String, cards: Array, at: Vector3, jet: Vector3) -> void:
+	var gas := _gas_rows(_tex(cards[0]["mat"], "atlas").resource_path)
+	var view := _view(jet, at, jet, 26.0, LENS)
+	var trouble: Array = []
+	var span := Vector2(INF, 0.0)
+	for card: Dictionary in cards:
+		var tall := _drawn(card, view, 0.5, Vector2(0.0, 0.5), trouble).distance_to(_drawn(card, view, 0.5, Vector2(0.0, -0.5), trouble))
+		var wide := _drawn(card, view, 0.5, Vector2(0.5, 0.0), trouble).distance_to(_drawn(card, view, 0.5, Vector2(-0.5, 0.0), trouble))
+		for f in range(4, CARD_FRAMES):   # the gas has opened by the fifth frame
+			var rows: Vector2 = gas[ALPHAS[0]][f]
+			var ratio: float = tall * (rows.y - rows.x) / maxf(wide * gas["wide"][f], 0.001)
+			span = Vector2(minf(span.x, ratio), maxf(span.y, ratio))
+	_check(trouble.is_empty() and span.x >= 0.8 and span.y <= 1.25,
+		"%s: dead on, the open gas is a round puff (%.2f to %.2f as tall as wide)" % [how, span.x, span.y])
 
 
 # A crowded salvo is what sends vents to the batch: a key pair elsewhere, and four volleys in the air.
