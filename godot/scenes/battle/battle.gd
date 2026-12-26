@@ -6832,7 +6832,10 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 		death_audio.fx = gfx
 		death_audio.watch(str(id), p)
 		var sound_ship = gfx.ship(str(id)) if gfx.has_method("ship") else null
-		if bool(unit.get("flagship", false)) or (sound_ship != null and sound_ship.death_tier == "capital"):
+		# Issue 4746: the score lifts once per capital. A staged death lifts it on its core flash (death_audio.gd). A burnt-out
+		# hulk has no core, so it lifts here. The ship's own mark decides, not the cause: a Chorus hull that burns out ruptures.
+		var staged: bool = sound_ship != null and not bool(sound_ship.get_meta("death_hulk", false))
+		if not staged and (bool(unit.get("flagship", false)) or (sound_ship != null and sound_ship.death_tier == "capital")):
 			_music_accent("capital_death")
 		sv.start_board_mark_death_fade(game_t)
 		sv.dead = true
