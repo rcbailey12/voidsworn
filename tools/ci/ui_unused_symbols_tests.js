@@ -50,6 +50,8 @@ const METHOD := &"by_constant"
 var kit: Active
 func _initialize():
     Active.shared()
+    var loaded := preload("res://ui/theme/kit.gd")
+    loaded.shared()
     kit = Active.new()
     kit.by_type()
     kit.call(&"by_call")
@@ -67,6 +69,44 @@ func helper_only_in_test(): pass
   const clean = run(true, 0);
   assert.equal(clean.helpers, 14);
   assert.deepEqual(clean.candidates, []);
+
+  // A nested type belongs to a different script. A receiver name in a
+  // different scope can also refer to something other than its first owner.
+  write('godot/ui/layer.gd', `extends Node
+func set_ship_live(): pass
+func via_untyped(): pass
+func via_builtin(): pass
+func via_loop(): pass
+func via_param(): pass
+func via_lambda(): pass
+`);
+  write('godot/ui/hud.gd', 'extends Node\nconst PlateLayer := preload("res://ui/layer.gd")');
+  write('godot/test/owners.gd', `extends SceneTree
+const HUD := preload("res://ui/hud.gd")
+func first():
+    var row := HUD.new()
+    var child: HUD
+    var item := HUD.new()
+    var widget := HUD.new()
+    var target := HUD.new()
+func second(
+    layer: HUD.PlateLayer,
+    widget,
+    items: Array
+):
+    var plates: HUD.PlateLayer = layer
+    plates.set_ship_live()
+    var row = layer
+    row.via_untyped()
+    var child: Node = layer
+    child.call_deferred("via_builtin")
+    for item in items:
+        item.via_loop()
+    Callable(widget, &"via_param").call()
+    items.map(func(target): target.via_lambda())
+`);
+  assert.deepEqual(run(false, 0).candidates, []);
+  assert.equal(run(true, 0).unused, 0);
 
   // The active kit's calls must not mask these namesakes. Comments, string
   // examples and longer identifiers do not rescue the planted dead function.

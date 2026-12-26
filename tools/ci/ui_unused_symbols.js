@@ -28,6 +28,25 @@ function scriptPath(file, ref) {
   return ref.startsWith('res://') ? path.posix.join('godot', ref.slice(6)) : path.posix.join(path.posix.dirname(file), ref);
 }
 
+// Named functions and lambdas can span lines. Only commas at the outer
+// level separate parameters, since types and default values can nest.
+function* parameters(masked) {
+  for (const m of masked.matchAll(/\bfunc\b\s*\w*\s*\(/g)) {
+    let start = m.index + m[0].length;
+    let depth = 1;
+    for (let i = start; i < masked.length; i++) {
+      const ch = masked[i];
+      if (depth === 1 && (ch === ',' || ch === ')')) {
+        const name = /^\s*(\w+)/.exec(masked.slice(start, i))?.[1];
+        if (name) yield name;
+        if (ch === ')') break;
+        start = i + 1;
+      } else if ('([{'.includes(ch)) depth++;
+      else if (')]}'.includes(ch)) depth--;
+    }
+  }
+}
+
 // Recognize script aliases and instances such as SYTheme.new() and var sy_theme: SYTheme.
 // An unresolved receiver can keep several namesakes alive. Prefer that to a false alarm.
 function owners(file, { code, masked }, classes) {
@@ -37,15 +56,20 @@ function owners(file, { code, masked }, classes) {
     // Two functions can reuse a local name for different scripts.
     aliases.set(name, aliases.has(name) && aliases.get(name) !== target ? undefined : target);
   }
+  const loads = new Set();
   for (const m of masked.matchAll(/\b(?:const|var)\s+(\w+)[ \t]*(?::\s*\w*)?\s*=\s*(?:preload|load)\s*\(\s*(["'])/g)) {
     const ref = code.slice(m.index + m[0].length).split(m[2], 1)[0];
     if (!ref.endsWith('.gd')) continue;
+    loads.add(m.index);
     bind(m[1], scriptPath(file, ref));
   }
-  for (const m of masked.matchAll(/\bvar\s+(\w+)\s*(?::\s*(\w+)|:?=\s*(\w+)\s*\.\s*new\s*\()/g)) {
-    const type = m[2] || m[3];
-    if (aliases.has(type)) bind(m[1], aliases.get(type));
+  // Count every binding, including ones we cannot resolve. HUD.PlateLayer
+  // is not an instance of HUD, and an untyped local can shadow a known one.
+  for (const m of masked.matchAll(/\bvar\s+(\w+)(?:\s*:\s*(\w+)\b(?!\s*\.)|\s*:?=\s*(\w+)\s*\.\s*new\s*\()?/g)) {
+    if (!loads.has(m.index)) bind(m[1], aliases.get(m[2] || m[3]));
   }
+  for (const [, name] of masked.matchAll(/\bfor\s+(\w+)/g)) bind(name, undefined);
+  for (const name of parameters(masked)) bind(name, undefined);
   return aliases;
 }
 
