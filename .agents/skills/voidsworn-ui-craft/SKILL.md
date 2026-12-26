@@ -84,7 +84,7 @@ Any "no" sends it back.
 2. Can you rank the choices from the pills alone?
 3. Does each figure have a clear edge, a unit and space apart from the key?
 4. Do panels and cards fit their contents without half-empty fixed widths or spare dividers?
-5. Do nested corners share a centre, with the same gap on the bend as on the straight?
+5. Do nested rounded corners share a centre and kit frames keep their straight 60-degree cuts?
 6. Cover the figures and read aloud. Does each line make sense and sound natural?
 7. Does each fact appear once across pictures, bars, numbers and words?
 8. In greyscale, can you still tell good from bad?
@@ -140,9 +140,9 @@ in the same PR.
 - **Use the fewest borders possible.** Group by proximity and alignment before adding boxes or dividers. Shrink
   panels and cards to fit their contents. Never leave a fixed-width container half empty. Use the kit's bevels
   and wells for depth (R570). Add no borders, shadows or glows of your own.
-- **Keep corners concentric.** Where kit frames, cards and pills nest, use `outer_radius = inner_radius + padding`.
-- **Separate fields with space or columns.** Never join fields with `|` or a middle dot (V05). Only `Kit.icon_chip`
-  keeps its baked middle dot between the label and value of a single figure (9.20).
+- **Keep rounded corners concentric.** For nested rounded edges such as `StyleBoxFlat` corners, use
+  `outer_radius = inner_radius + padding`. Keep the kit's baked 60-degree chamfers unchanged.
+- **Separate fields with space or columns.** Never join fields with `|` or a middle dot (V05).
 - **An icon carries meaning a word cannot fit** (an arc glyph, the Brace shield glyph, a section on the silhouette), drawn
   at `Kit.ICON_STROKE`. A heading stands on its type alone.
 - **Copy is plain game words.** A live action panel holds the status line and the action; teaching lives in How to play,
@@ -182,8 +182,8 @@ in the same PR.
   old tween before starting the next on that node, so a fast second click or hover restarts cleanly from where it is.
 - **A tween dies with its node.** Create it from the node it animates (`node.create_tween()` binds it there); a tween made
   from the tree gets `.bind_node(node)`. A freed node then leaves no running tween and no warning.
-- **Motion answers an input or a state change, then stops.** A resting screen is still: no idle bob, pulse or loop, no
-  idle slide or fade (Tier 3 check 1), and nothing that holds input until it finishes.
+- **Motion answers an input or a state change, then stops.** A resting screen is still. No idle bob, pulse or loop.
+  Never enter with a soft slide-and-fade or leave with a lingering fade-out (Tier 3 check 1). Never delay input.
 
 ### Hover, focus and feedback
 
@@ -197,6 +197,7 @@ in the same PR.
   Use `GS.num()` tabular mono so digits stay aligned. Under Reduce Motion show the final value at once.
 - **Slide the tab indicator** in about 120 ms. In Shipyard and Career, collapse and expand rows smoothly.
   Keep hit targets aligned with visible rows on every frame. Only the indicator moves on tab selection.
+  Under Reduce Motion the indicator and rows snap to their final positions instantly.
 - **Signal a blocked or unaffordable click** with one horizontal shake of 3 to 4 px over about 150 ms.
   Under Reduce Motion show the blocked state without the shake.
 - **Hold to confirm.** For Abandon Run, Scrap Ship or Sell Ship, replace the second modal with a 1.0 to 1.5 s
@@ -217,7 +218,7 @@ or P1 is open, the checks pass with no `SCRIPT ERROR`, and the pictures you grad
      overflow, dots, or an overlap of panels, tips or the picked target; text under 17 px or 4.5 to 1; a readout that
      looks pressable or a control that looks inert; motion that runs under Reduce Motion or holds input.
    - **P1, high**: a vague verb; one fact in two places; ember off the next action, or two primaries; a colour outside
-     its meaning; a redundant frame; a modal over a modal; a layout that shifts; a transition that fights a second
+     its meaning; a frame inside a frame; a modal over a modal; a layout that shifts; a transition that fights a second
      click or keeps the player waiting.
    - **P2, medium**: uneven margins or edges; figures not right-aligned in the figure face; a size off the screen's
      scale or a stray weight; a decorative icon; a badge on a default state; a noisy secondary label.
