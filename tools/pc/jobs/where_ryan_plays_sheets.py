@@ -605,7 +605,7 @@ DENIED = (r"\?|\b(?:no|not|never|without|cannot|cant|dont|wont|\w+n['\u2019]t)\W
 ASKS_FOR = re.compile(DENIED + r'|\b(?:wait\w*|await\w*|pending|until|unless|once|after|before|if|when|needs?|needed|requir\w*|request\w*|stop\w*|paus\w*|draft\w*|missing|lacks?|lacking|still|yet)\b'
                       r'[^.;]{0,60}\b(?:Ryan|Board|Chair|CI|green|checks?|tests?|suites?|lints?|builds?|results?|review\w*|merg\w*|approv\w*|sign-?off|Artoo|Neon|Opus|Astra|Codex|Claude|Gemini|fuzz\w*|ruling|clear\w*|PR)\b|\bconditional(?:ly)? (?:on|upon)\b|\bsubject to\b', re.I)
 FOUND = re.compile(r'\bstop[ -]clauses?\b|\b[a-z]+-wait\b', re.I | re.A)
-LEFT_OPEN = re.compile(r'\b(?:to follow|later|soon|tomorrow|tb[cd])\b|\b(?:pending|missing|needed|wait(?:ing)?|until|unless|if|once|yet|still)\W*$', re.I)
+IN_CODE = re.compile(r'\batlas requests?\b|\bunless (?:it|the resource) is (?:already )?cached\b|\buntil swap\b', re.I | re.A)
 # Line 1 over a vs-chair clear: the ruling and nothing else, at most with its round (RULEBOOK 2.10).
 CLEARED = re.compile(r'(?:#{1,6} )?[*_]{0,3}(?:Board Chair|(?:Board )?Chair Gate)[*_]{0,3}:[*_]{0,3} ?[*_]{0,3}cleared(?: for R[0-9]{1,2}| \(R[0-9]{1,2}\))?[*_]{0,3}\.?[*_]{0,3}[ \t]*', re.I | re.A)
 # The words that stop a PR on a first line, as review_verdict.js has them under this name.
@@ -663,8 +663,9 @@ def sampled(body):
 
 
 def calm(line, fixes=' '):
-    """A ruling may speak about earlier FIX FIRST rounds, and an invariant that holds is no hold."""
-    return re.sub(r'\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b', ' invariant ', re.sub('(?i)' + FIXES, fixes, line))
+    """A ruling may speak about earlier FIX FIRST rounds, and an invariant that holds is no hold. "Invariant: hold for the rerun" is an order."""
+    order = re.compile(r'\w+ ?: ?(?:please )?(?:hold|wait|pending|pause|stop)\b', re.I | re.A)
+    return re.sub(r'\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b', lambda said: said[0] if order.match(said[0]) else ' invariant ', re.sub('(?i)' + FIXES, fixes, line))
 
 
 def unnamed(line):
@@ -674,17 +675,16 @@ def unnamed(line):
 
 def described(raw):
     """True for a ruling with no tag: "Chair Gate: cleared (R5 what it was about). Invariant: ... Fuzzer: ...". "FX atlas request" and "unless
-    it is cached" describe the code in that one sentence. A condition on people, tests or the merge still counts there. In the brackets only the
-    two finds in FOUND are let through."""
+    it is cached" describe the code in that one sentence. Only the finds in FOUND are let through in the brackets, and only those in IN_CODE in the
+    invariant. Every other word counts, however long the sentence is, as in "WAIT for the rerun"."""
     found = len(raw) <= 5000 and DESCRIBED.fullmatch(plain_marks(unnamed(raw)).rstrip())
     if not found:
         return False
     invariant, *more = re.split(r'(?<=[.!?]) (?=[A-Z])', found[3] or '')
     named, keep = (found[1] or '', found[2] or ''), lambda fix: fix[0]
-    plainly = named[0], FOUND.sub(' ', named[1]), invariant if len(invariant.split(' ')) < 7 else ''   # "Invariant: STOP." is no sentence about the code
-    return not any(HOLD.search(calm(part, keep)) or ASKS_FOR.search(part) for part in (*named, invariant)) and not LEFT_OPEN.search(invariant) \
-        and not any(map(NOT_RULED.search, plainly)) \
-        and all(part.startswith('Fuzzer: ') and not HOLD.search(part) and not NOT_RULED.search(part) for part in more)
+    rest = ' '.join([named[0], FOUND.sub(' ', named[1]), IN_CODE.sub(' ', invariant), *more])
+    return not any(HOLD.search(calm(part, keep)) or ASKS_FOR.search(part) for part in (*named, invariant)) \
+        and not NOT_RULED.search(rest) and all(part.startswith('Fuzzer: ') and not HOLD.search(part) for part in more)
 
 
 def chair_rules(lines, first):

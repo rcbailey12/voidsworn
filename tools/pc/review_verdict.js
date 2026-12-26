@@ -736,25 +736,24 @@ const NOT_RULED = new RegExp(DENIED + '|\\b(?:stop|wait|paus|await|request|draft
 // condition, whatever its words are. The reason goes below it.
 const CLEARED = /^(?:#{1,6} )?[*_]{0,3}(?:Board Chair|(?:Board )?Chair Gate)[*_]{0,3}:[*_]{0,3} ?[*_]{0,3}cleared(?: for R[0-9]{1,2}| \(R[0-9]{1,2}\))?[*_]{0,3}\.?[*_]{0,3}[ \t]*$/i;
 // Without a tag the Chair wrote "Chair Gate: cleared (R5 what it was about). Invariant: ... Fuzzer: ...". That one sentence describes the code,
-// so "FX atlas request" and "unless it is cached" ask for nothing there. A condition on people, tests or the merge still does. In the brackets
-// only the two finds in FOUND are let through, and every other word counts as anywhere else on the line.
+// so "FX atlas request" and "unless it is cached" ask for nothing there. Only the finds in FOUND are let through in the brackets, and only those
+// in IN_CODE in the invariant. Every other word counts as anywhere else on the line, however long the sentence is: "WAIT for the rerun."
 const DESCRIBED = /^[^\w>]*(?:Board Chair|(?:Board )?Chair Gate)( ?\([^)]*\))? ?: ?cleared(?: for R ?\d{1,2})? ?(\(R ?\d{1,2}\b(?:[^()]|\([^()]*\))*\))?\.?(?: (Invariant: .*))?$/i;
 const ASKS_FOR = new RegExp(DENIED + '|\\b(?:wait\\w*|await\\w*|pending|until|unless|once|after|before|if|when|needs?|needed|requir\\w*|request\\w*|stop\\w*|paus\\w*|draft\\w*|missing|lacks?|lacking|still|yet)\\b[^.;]{0,60}\\b(?:Ryan|Board|Chair|CI|green|checks?|tests?|suites?|lints?|builds?|results?|review\\w*|merg\\w*|approv\\w*|sign-?off|Artoo|Neon|Opus|Astra|Codex|Claude|Gemini|fuzz\\w*|ruling|clear\\w*|PR)\\b|\\bconditional(?:ly)? (?:on|upon)\\b|\\bsubject to\\b', 'i');
 const FOUND = /\bstop[ -]clauses?\b|\b[a-z]+-wait\b/gi;
-// An invariant that is not there yet: "Invariant: pending."
-const LEFT_OPEN = /\b(?:to follow|later|soon|tomorrow|tb[cd])\b|\b(?:pending|missing|needed|wait(?:ing)?|until|unless|if|once|yet|still)\W*$/i;
+const IN_CODE = /\batlas requests?\b|\bunless (?:it|the resource) is (?:already )?cached\b|\buntil swap\b/gi;
 // A name from the code, such as R._end_hold, is no word. "_pending_" and "__HOLD__" are words in italics and bold.
 const unnamed = line => line.replace(/[\w./]+/g, name => /[a-z0-9.]_+[a-z0-9]/i.test(name) && !/^_.*_[./]*$/.test(name) ? 'x' : name);
 function described(raw) {
   const [all, seat = '', label = '', text = ''] = raw.length <= 5000 && DESCRIBED.exec(plain(unnamed(raw)).trimEnd()) || [];
   if (!all) return false;
   const [invariant, ...more] = text.split(/(?<=[.!?]) (?=[A-Z])/), read = part => calm(part, fix => fix);
-  // Under six words it is no sentence about the code yet: "Invariant: STOP."
-  const plainly = [seat, label.replace(FOUND, ' '), invariant.split(' ').length < 7 ? invariant : ''];
-  return [seat, label, invariant].every(part => !HOLD.test(read(part)) && !ASKS_FOR.test(part)) && !LEFT_OPEN.test(invariant) && !plainly.some(part => NOT_RULED.test(part)) && more.every(part => /^Fuzzer: /.test(part) && !HOLD.test(part) && !NOT_RULED.test(part));
+  const rest = [seat, label.replace(FOUND, ' '), invariant.replace(IN_CODE, ' '), ...more].join(' ');
+  return [seat, label, invariant].every(part => !HOLD.test(read(part)) && !ASKS_FOR.test(part)) && !NOT_RULED.test(rest) && more.every(part => /^Fuzzer: /.test(part) && !HOLD.test(part));
 }
-// A ruling may speak about earlier FIX FIRST rounds, and an invariant that holds is no hold.
-const calm = (line, fixes = ' ') => line.replace(/\bFIX(?:ES)?[ -]?FIRST\b/gi, fixes).replace(/\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b/g, ' invariant ');
+// A ruling may speak about earlier FIX FIRST rounds, and an invariant that holds is no hold. "Invariant: hold for the rerun" is an order.
+const calm = (line, fixes = ' ') => line.replace(/\bFIX(?:ES)?[ -]?FIRST\b/gi, fixes).replace(/\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b/g,
+  said => /^\w+ ?: ?(?:please )?(?:hold|wait|pending|pause|stop)\b/i.test(said) ? said : ' invariant ');
 // The line of a ruling without the FIX FIRST it settles. Everything else in it is still read: "cleared for R5, but please delay the merge."
 // holds (R6 on PR 4629), and so does "cleared, but FIX FIRST." Its code marks stay, because an example in them stops nothing.
 const settled = line => calm(line.replace(/[_*]|<\/?[a-z]{1,6}>/gi, ' ').replace(/\s+/g, ' '), (all, at, text) =>
