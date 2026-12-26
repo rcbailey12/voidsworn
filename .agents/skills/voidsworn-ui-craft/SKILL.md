@@ -17,7 +17,7 @@ update their decision, or is it just there for the sake of being there?" Name th
 ## Verbs and affordance
 
 - **The label is the verb.** A button names what the press does to what, in the game's own figures: `Fire 3 guns`,
-  `Move and fire`, `Repair +165 hull · 83 cr`, `Buy & fit on <ship>`, a price button that names the purse paying. The
+  `Move and fire`, `Repair +165 hull (83 cr)`, `Buy & fit on <ship>`, a price button that names the purse paying. The
   label follows the plan as it changes. A dialog's buttons repeat the verbs its head offers (`Strip wreck`, `Keep in
   hold`), so the choice reads from the buttons alone. screens.md's `Kit.go` (Confirm plan) names the commit button's role;
   its words can still say what the commit plays. Relabel only screens inside your job's Deliver to.
@@ -82,11 +82,11 @@ Any "no" sends it back.
 
 1. Look for two seconds, then look away. Can you say what the screen asks you to choose?
 2. Can you rank the choices from the pills alone?
-3. Does every figure look finished, with an edge, a unit and clear space around it?
-4. Is the key clearly separate from the figure?
-5. Cover each figure. Does each line still make sense?
-6. Read every line aloud. Would a person say it?
-7. Is anything said twice?
+3. Does each figure have a clear edge, a unit and space apart from the key?
+4. Do panels and cards fit their contents without half-empty fixed widths or spare dividers?
+5. Do nested corners share a centre, with the same gap on the bend as on the straight?
+6. Cover the figures and read aloud. Does each line make sense and sound natural?
+7. Does each fact appear once across pictures, bars, numbers and words?
 8. In greyscale, can you still tell good from bad?
 9. Is orange only on the next action, and red only on the Hunter?
 10. Could this state happen in play?
@@ -131,19 +131,18 @@ in the same PR.
 
 ## Say less, show more
 
-- **One fact, one place.** When a picture already carries a state, the words and figures that repeat it go: issue 4030
-  hid the weapon strip while the target card is pinned, and moved raw armour and evasion to hover because hit % and
-  damage already bake them in. The rest is one hover or key away, and the PR lists every moved item and its route (9.3).
+- **One fact in one place per screen.** If the ship silhouette shows shields, hull or section damage, never repeat
+  that state beside it in bars, figures or text. Keep extra detail one hover or key away. List each moved item
+  and its route in the PR (9.3).
 - **A section shows only when it applies.** With nothing to report, the whole block hides, heading included.
-- **A badge marks an exception the player must notice** (`JumpWarn`, `HunterMark`, `PROMOTE`, `DAMAGED`, `Lost`). A default
-  state (`Up`, `Ready`) or plain metadata goes unmarked and stays on the hover.
-- **Type and space carry structure; a frame marks a control.** Strip bordered boxes first and bring a frame back only
-  where a discrete control needs one (Tier 3 check 4). Frames sit one deep: a card never holds a card. Depth comes from
-  the kit's baked bevels and recessed wells (R570, "never flat"), so a screen adds no shadows, glows or borders of its own.
-  Distinct fields in a table, card or detail row sit in aligned columns or apart by spacing, never joined by `|` or `·`.
-  Wave 1 PR A (UI-BIBLE-LOCK-1, 9.20) retires the middle-dot divider in prose; the voice lint fires on two or more
-  fields joined by `·` or `|`. The only `·` that stays is baked into `Kit.icon_chip` between its label and value,
-  because the chip is one atomic plate, not two fields.
+- **Reserve status badges and chips for exceptions** (`JumpWarn`, `HunterMark`, `DAMAGED`, `Lost`). Never dress
+  `Up`, `Ready` or plain metadata in a badge, pill, chip or glow. E3 plates carry figures for comparison.
+- **Use the fewest borders possible.** Group by proximity and alignment before adding boxes or dividers. Shrink
+  panels and cards to fit their contents. Never leave a fixed-width container half empty. Use the kit's bevels
+  and wells for depth (R570). Add no borders, shadows or glows of your own.
+- **Keep corners concentric.** Where kit frames, cards and pills nest, use `outer_radius = inner_radius + padding`.
+- **Separate fields with space or columns.** Never join fields with `|` or a middle dot (V05). Only `Kit.icon_chip`
+  keeps its baked middle dot between the label and value of a single figure (9.20).
 - **An icon carries meaning a word cannot fit** (an arc glyph, the Brace shield glyph, a section on the silhouette), drawn
   at `Kit.ICON_STROKE`. A heading stands on its type alone.
 - **Copy is plain game words.** A live action panel holds the status line and the action; teaching lives in How to play,
@@ -184,7 +183,27 @@ in the same PR.
 - **A tween dies with its node.** Create it from the node it animates (`node.create_tween()` binds it there); a tween made
   from the tree gets `.bind_node(node)`. A freed node then leaves no running tween and no warning.
 - **Motion answers an input or a state change, then stops.** A resting screen is still: no idle bob, pulse or loop, no
-  soft slide or fade (Tier 3 check 1), and nothing that holds input until it finishes.
+  idle slide or fade (Tier 3 check 1), and nothing that holds input until it finishes.
+
+### Hover, focus and feedback
+
+- **Instant tooltips.** Wait about 250 ms on first hover. Show neighbouring tips in 0 ms as the pointer sweeps
+  across them. Restore the delay after about 400 ms idle outside the group.
+- **Safe triangle.** Trace a triangle from the pointer's exit point on the trigger to both near corners of the
+  popup or submenu. Keep it open and ignore sibling triggers while the pointer moves diagonally through it.
+- **Stage the focus.** While Vault, Shipyard, Settings or Pause is open as a modal, gently dim and subtly blur
+  the 3D battle or map behind it. Keep modal controls sharp.
+- **Roll changed figures.** Interpolate credits, hull, CP and Renown over about 0.25 s with one light scale pulse.
+  Use `GS.num()` tabular mono so digits stay aligned. Under Reduce Motion show the final value at once.
+- **Slide the tab indicator** in about 120 ms. In Shipyard and Career, collapse and expand rows smoothly.
+  Keep hit targets aligned with visible rows on every frame. Only the indicator moves on tab selection.
+- **Signal a blocked or unaffordable click** with one horizontal shake of 3 to 4 px over about 150 ms.
+  Under Reduce Motion show the blocked state without the shake.
+- **Hold to confirm.** For Abandon Run, Scrap Ship or Sell Ship, replace the second modal with a 1.0 to 1.5 s
+  hold on the button or its key. Commit only on full fill. Early release cancels and drains the fill in 0.2 s.
+  Reduce Motion keeps the hold time and shows progress directly, with an instant reset.
+- **Stagger Vault and reward card reveals** by 40 to 60 ms per card. A click skips the sequence immediately.
+  Under Reduce Motion show all cards at once.
 
 ## Pre-PR audit and polish
 
@@ -198,7 +217,7 @@ or P1 is open, the checks pass with no `SCRIPT ERROR`, and the pictures you grad
      overflow, dots, or an overlap of panels, tips or the picked target; text under 17 px or 4.5 to 1; a readout that
      looks pressable or a control that looks inert; motion that runs under Reduce Motion or holds input.
    - **P1, high**: a vague verb; one fact in two places; ember off the next action, or two primaries; a colour outside
-     its meaning; a frame inside a frame; a modal over a modal; a layout that shifts; a transition that fights a second
+     its meaning; a redundant frame; a modal over a modal; a layout that shifts; a transition that fights a second
      click or keeps the player waiting.
    - **P2, medium**: uneven margins or edges; figures not right-aligned in the figure face; a size off the screen's
      scale or a stray weight; a decorative icon; a badge on a default state; a noisy secondary label.
