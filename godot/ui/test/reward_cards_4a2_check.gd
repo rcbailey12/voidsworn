@@ -1,12 +1,13 @@
 extends SceneTree
-## Issue 4545 (Refs 4366): the 78 rewards of REWARD_FACE and the 24 of RELIC_CARDS as the player meets them, on the real
-## screens, at four windows by three UI scales:
+## Issues 4545 and 4595 (Refs 4366): the 78 rewards of REWARD_FACE and the 24 of RELIC_CARDS as the player meets them, on
+## the real screens, at four windows by three UI scales:
 ##   1. Cards: every protocol (at all four rarities), perk, refit and piece of salvage wears its own marks (one large one,
-##      and a heavy small one in the corner when its row names one), with no letter in the well. Its figure stands whole over
-##      the whole of its unit ("+1" over "fleet CP"), its short line is one uncut line, its hover holds the whole rule, and
-##      it says 24 words or fewer. Marks, names, lines, figures and digits each stand on one column.
-##   2. Salvage off the cards: the payment pick and the late market say "figure. short line" with the rule on the hover, and
-##      the build strip wears the card's mark, heavy, with no letter.
+##      and a heavy small one in the corner when its row names one), with no letter in the well. Its digit stands alone in a
+##      gutter at the left. Its figures are one or two of the kit's framed pills at the right, whole, in their own tones and
+##      clear of everything. Its short line is one uncut line, or is not there. Its hover holds the whole rule, and it says 24
+##      words or fewer. Digits, marks, names, lines and pills each stand on one column.
+##   2. Salvage off the cards: the payment pick and the late market say the pills and the line in words, with the rule on the
+##      hover, and the build strip wears the card's mark, heavy, with no letter.
 ##   3. Keys: Tab and the digits put a card's whole rule in sight in every reward dialog and at the late market's Buy, inside
 ##      the window and clear of the card and of every button. A click, a hover, leaving the card or scrolling it out of
 ##      sight takes the rule away, and the next key brings it back.
@@ -24,6 +25,7 @@ const BuildStrip := preload("res://ui/campaign/build_strip.gd")
 const RewardPick := preload("res://ui/campaign/reward_pick.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
@@ -32,8 +34,9 @@ const SCALES := [1.0, 1.15, 1.3]
 const REWARDS := {"boon": 47, "perk": 14, "refit": 17, "relic": 24}
 const CARDS := 47 * 4 + 14 + 17 + 24   # at each window and scale
 const MAX_WORDS := 24
-const WHOLE := {"boon:i_line": "hull loss", "boon:s_ion": "to shields", "boon:s_regen": "of pool", "boon:a_long": "best range",
-	"boon:r_jink": "enemy aim", "boon:i_wall": "hex reach", "boon:L_iron": "hull left", "boon:L_star": "to hit", "relic:ledger2": "fleet CP"}
+const WHOLE := {"boon:i_line": "-12% hull damage", "boon:s_ion": "+22% vs shields", "boon:s_regen": "+18% recharge", "boon:a_long": "+1 hex",
+	"boon:r_prow": "+35% ram damage, Half recoil", "boon:i_wall": "-40% hull damage", "boon:L_iron": "1 hull left", "boon:L_star": "95% to hit",
+	"refit:chaser": "+30 degree arc, -20% damage in new arc", "relic:ledger2": "+1 fleet CP, -10% battle pay", "relic:quiet": "Hidden at 6+ hexes"}
 
 var C: Campaign
 var ui: CampaignUI
@@ -41,7 +44,7 @@ var k := 1.0
 var checks := 0
 var fails := 0
 var measured := 0
-var units := {}   # reward -> the unit its card prints (a protocol as a Common)
+var units := {}   # reward -> the pills its card prints (a protocol as a Common)
 
 
 func _init() -> void:
@@ -96,7 +99,7 @@ func _run() -> void:
 			check(measured - before == CARDS, "%s: %d of %d cards were measured" % [tag, measured - before, CARDS])
 			await _check_salvage(tag)
 			await _check_keys(tag)
-	for id: String in WHOLE: check(units.get(id, "") == WHOLE[id], "%s prints its whole unit, \"%s\" (got \"%s\")" % [id, WHOLE[id], units.get(id, "")])
+	for id: String in WHOLE: check(units.get(id, "") == WHOLE[id], "%s prints its pills whole, \"%s\" (got \"%s\")" % [id, WHOLE[id], units.get(id, "")])
 	check(C.relicFigure("ledger2") == "+1 fleet CP", "the Black Fleet Ledger is worth +1 fleet CP")
 	await _check_chorus()
 	await _check_planted_faults()
@@ -187,13 +190,24 @@ func _measure(ids: Array, rarity: int, tag: String) -> void:
 	for i in cards.size():
 		var bad := _card_problems(cards[i], _face(ids[i], rarity))
 		check(bad.is_empty(), "%s %s: %s" % [ids[i], tag, "; ".join(bad)])
-		if rarity == 0: units[ids[i]] = " ".join(_shown(cards[i].find_child("RewardStat", true, false), "*", "Label").slice(1).map(func(l): return l.text))
+		if rarity == 0: units[ids[i]] = ", ".join(_pills(cards[i]).map(_pill_says))
 		measured += 1
 	var left := func(c: Control) -> float: return c.global_position.x
 	var right := func(c: Control) -> float: return c.get_global_rect().end.x
-	for column: Array in [["RewardMark", left], ["RewardName", left], ["RewardEffect", left], ["RewardRail", left], ["RewardFigure", right], ["keycap", right]]:
-		var stack: Array = cards.slice(0, 9).map(func(c): return column[1].call(c.find_child(column[0], true, false)))   # nine cards have a digit, and no dialog in the game offers more
-		check(_same(stack), "%s %s: every %s stands on one line" % [ids[0], tag, column[0]])
+	for column: Array in [["RewardMark", left], ["RewardName", left], ["RewardEffect", left], ["RewardRail", left], ["RewardGutter", left], ["keycap", right]]:
+		# Nine cards have a one-figure digit, and no dialog in the game offers more. A card can have no line.
+		var stack: Array = cards.slice(0, 9).map(func(c): return c.find_child(column[0], true, false)).filter(func(c): return c != null)
+		check(_same(stack.map(column[1])), "%s %s: every %s stands on one line" % [ids[0], tag, column[0]])
+	check(_same(cards.reduce(func(all, c): return all + _pills(c).map(right), [])), "%s %s: every pill ends on one line" % [ids[0], tag])
+	check(cards.slice(0, 9).all(func(c): return c.find_child("keycap", true, false) != null), "%s %s: the first nine cards have their digits" % [ids[0], tag])
+
+
+func _pills(card: Control) -> Array:
+	return _shown(card, "*", "PanelContainer").filter(func(p): return p.has_meta("t3_e3_pill"))
+
+
+func _pill_says(pill: Control) -> String:
+	return " ".join(_shown(pill, "*", "Label").map(func(l): return l.text))
 
 
 # Everything wrong with one card, in words; empty when it is right. The planted faults below run through this too.
@@ -206,20 +220,37 @@ func _card_problems(card: Control, face: Dictionary) -> PackedStringArray:
 	if (marks.size() == 2) != (face["on"] != "") or marks.size() > 2: bad.append("%d marks, with \"%s\" in the corner" % [marks.size(), face["on"]])
 	elif marks.size() == 2 and (marks[1].get_meta("reward_mark", "") != face["on"] or marks[1].texture != Icons.glyph(face["on"], true) or not _mark_fits(marks[1], well, RewardCard.CORNER)):
 		bad.append("the corner mark is not a heavy %s" % face["on"])
-	var stat: Control = card.find_child("RewardStat", true, false)
-	var figure: Array = _shown(stat, "*", "Label")
-	if " ".join(figure.map(func(l): return l.text)) != face["figure"]: bad.append("the figure reads \"%s\", not \"%s\"" % [" ".join(figure.map(func(l): return l.text)), face["figure"]])
-	if not figure.all(_whole): bad.append("the figure is cut")
 	var rail: Control = card.find_child("RewardRail", true, false)
-	if rail.size.x > T3.px(RewardCard.RAIL, k) + 1.0 or not card.get_global_rect().encloses(rail.get_global_rect()): bad.append("the figure's column is %d px, over %d" % [rail.size.x, T3.px(RewardCard.RAIL, k)])
+	var pills := _pills(card)
+	var says := pills.map(func(p): return "%s (%s)" % [_pill_says(p), p.get_meta("t3_pill_tone", "")])
+	var want: Array = face["pills"].map(func(p): return "%s (%s)" % [p["text"], p["tone"]])
+	if says != want: bad.append("the pills read %s, not %s" % [says, want])
+	for p: Control in pills:
+		if not _shown(p, "*", "Label").all(_whole): bad.append("a pill is cut: %s" % _pill_says(p))
+		if not rail.is_ancestor_of(p) or not rail.get_global_rect().grow(1.0).encloses(p.get_global_rect()): bad.append("a pill is off the rail: %s" % _pill_says(p))
+		if pills.any(func(other): return other != p and other.get_global_rect().intersects(p.get_global_rect())): bad.append("two pills touch: %s" % _pill_says(p))
+	if rail.size.x > T3.px(RewardCard.RAIL, k) + 1.0 or not card.get_global_rect().encloses(rail.get_global_rect()): bad.append("the pills' column is %d px, over %d" % [rail.size.x, T3.px(RewardCard.RAIL, k)])
+	# Left to right: the digit's gutter, the mark, the words, the pills. The digit is in its gutter and over nothing.
+	var gutter: Control = card.find_child("RewardGutter", true, false)
+	var cap: Control = card.find_child("keycap", true, false)
+	var lanes: Array = [gutter, well, card.find_child("RewardName", true, false), rail].map(func(c): return c.get_global_rect())
+	for i in 3:
+		if lanes[i].end.x > lanes[i + 1].position.x: bad.append("lane %d runs into the next (%s, %s)" % [i + 1, lanes[i], lanes[i + 1]])
+	if cap != null:
+		if not gutter.get_global_rect().grow(1.0).encloses(cap.get_global_rect()): bad.append("the digit is out of its gutter")
+		if pills.any(func(p): return p.get_global_rect().intersects(cap.get_global_rect())): bad.append("the digit is on a pill")
 	var words: Control = card.find_child("RewardEffect", true, false)
-	if _said(words) != face["short"]: bad.append("the line reads \"%s\"" % _said(words))
-	if words.get_line_count() != 1 or not _whole(words): bad.append("the short line is not one whole line (%d)" % words.get_line_count())
+	if face["short"] == "":
+		if words != null: bad.append("a blank line takes a row")
+	elif words == null: bad.append("the line is missing")
+	else:
+		if _said(words) != face["short"]: bad.append("the line reads \"%s\"" % _said(words))
+		if words.get_line_count() != 1 or not _whole(words): bad.append("the short line is not one whole line (%d)" % words.get_line_count())
 	if _one_line(card.tooltip_text) != _one_line(face["hover"]): bad.append("the hover reads \"%s\"" % card.tooltip_text)
 	var count := 0
 	for l in _shown(card, "*", "Label") + _shown(card, "*", "RichTextLabel"):
 		if l.name != "RewardWho" and not l.get_parent().get_parent().has_meta("refit_changes") and (l is RichTextLabel or l.get_meta("text_role", "") != ""): count += _said(l).split(" ", false).size()
-	if count + figure.size() + 1 > MAX_WORDS: bad.append("%d words on the card" % count)
+	if count + says.reduce(func(sum, p): return sum + p.split(" ").size() - 1, 0) + 1 > MAX_WORDS: bad.append("%d words on the card" % count)
 	return bad
 
 
@@ -249,11 +280,11 @@ func _check_salvage(tag: String) -> void:
 	check(picks.size() == all.size(), "%s: every piece can be paid (%d)" % [tag, picks.size()])
 	for i in mini(picks.size(), all.size()):
 		var lines := _shown(picks[i], "*", "Label").filter(func(l): return l.get_meta("text_role", "") == "consequence")
-		check(lines.size() == 1 and lines[0].text == C.relicFigure(all[i]) + ". " + C.relicShort(all[i]), "%s: the payment pick says %s in one line (%s)" % [tag, all[i], lines.map(func(l): return l.text)])
+		check(lines.size() == 1 and lines[0].text == _in_words(all[i]), "%s: the payment pick says %s in one line (%s)" % [tag, all[i], lines.map(func(l): return l.text)])
 		check(lines.all(_whole) and _one_line(picks[i].tooltip_text) == _rule(all[i]), "%s: %s is whole, its rule on the hover" % [tag, all[i]])
 	var yard := await _open_market(all, [])
 	for id: String in all:
-		var says: Array = _shown(yard, "*", "Label").filter(func(l): return l.text == C.relicFigure(id) + ". " + C.relicShort(id))
+		var says: Array = _shown(yard, "*", "Label").filter(func(l): return l.text == _in_words(id))
 		check(says.size() == 1 and _one_line(says[0].tooltip_text) == _rule(id) and says[0].mouse_filter != Control.MOUSE_FILTER_IGNORE, "%s: the late market sells %s in one line, its rule on the hover" % [tag, id])
 	C.RUN["relics"] = all.duplicate()
 	var strip := BuildStrip.make(C, k, false, 99)
@@ -290,6 +321,10 @@ func _open_market(relics: Array, refits: Array, held := []) -> Control:
 
 func _rule(id: String) -> String:
 	return C.relicDesc(id) + " " + C.relicFlavour(id)
+
+
+func _in_words(id: String) -> String:
+	return RewardCard.line(RewardCard.relic(C, id))
 
 
 # ---------------------------------------------------------------- the keys
@@ -507,7 +542,7 @@ func _read_buys(yard: Control, pair: Array, tag: String) -> void:
 # From the first Buy, with the keys on it.
 func _check_yard_mouse(yard: Control, pair: Array, tag: String) -> void:
 	var buys := _tagged(yard, "lateBuy")
-	var says: Label = _shown(yard, "*", "Label").filter(func(l): return l.text == C.relicFigure(pair[0]) + ". " + C.relicShort(pair[0]))[0]
+	var says: Label = _shown(yard, "*", "Label").filter(func(l): return l.text == _in_words(pair[0]))[0]
 	yard.market_scroll.scroll_vertical = 0   # its line had gone out of sight over Buy
 	await _frames(2)
 	await _point(_in_sight(says).get_center())
@@ -542,36 +577,50 @@ func _check_chorus() -> void:
 	_new_run("chorus")
 	_offer_relics(["ledger", "salvage"])
 	await _measure(["relic:ledger", "relic:salvage"], 0, "as the Chorus")
-	check(units["relic:ledger"] == "biomass" and units["relic:salvage"] == "biomass", "the Chorus read biomass, whole")
+	check(units["relic:ledger"] == "+25% battle pay" and units["relic:salvage"] == "+15 biomass, +8% carapace", "the Chorus read biomass and carapace, whole (%s, %s)" % [units["relic:ledger"], units["relic:salvage"]])
+	check(_in_words("salvage") == "+15 biomass, +8% carapace. After every battle.", "and in words (%s)" % _in_words("salvage"))
 	_new_run("sunward")
 
 
 # ---------------------------------------------------------------- the check can fail
+
+func _lay_over(c: Control, on: Control) -> void:
+	c.top_level = true
+	c.global_position = on.global_position
+
 
 func _check_planted_faults() -> void:
 	C.modal_d = null
 	ui.render()
 	var row := VBoxContainer.new()
 	row.size.x = T3.px(820, k)
+	row.theme = UiF2.build_theme(k)   # the pills' fonts
 	root.add_child(row)
 	var ledger := _face("relic:ledger2")
 	var ion := _face("boon:s_ion")
+	var wide := ion.merged({"pills": [{"text": "+100% displacement rating", "tone": &"good"}]}, true)
 	# [the fault, the face the card should show, the spec it is built from, a change to the built card, the words that must come back]
 	var plants := [
-		["the old cut unit", ledger, {}, func(c): c.find_child("RewardStat", true, false).get_child(1).text = "fleet CP".get_slice(" ", 0), "the figure reads \"+1 fleet\""],
+		["the old cut unit", ledger, {}, func(c): c.find_child("PillCaption", true, false).text = "fleet CP".get_slice(" ", 0), "the pills read [\"+1 fleet (good)\""],
+		["a cost in the gain's colour", ledger, {"pills": [ledger["pills"][0], {"text": "-10% battle pay", "tone": &"good"}]}, Callable(), "the pills read"],
+		["a lost second pill", ledger, {"pills": [ledger["pills"][0]]}, Callable(), "the pills read"],
+		["the digit back among the pills", ledger, {}, func(c): c.find_child("keycap", true, false).reparent(c.find_child("RewardRail", true, false)), "the digit is out of its gutter"],
+		["the digit on a pill", ledger, {}, func(c): _lay_over(c.find_child("keycap", true, false), _pills(c)[0]), "the digit is on a pill"],
+		["a blank line that takes a row", ledger, {"effect": " "}, Callable(), "a blank line takes a row"],
 		["a letter for a mark", ion, {"mark": RewardCard.badge("core", k, Color.WHITE, "V")}, Callable(), "a letter stands"],
 		["a lost corner mark", ion, {"mark": RewardCard.badge(ion["icon"], k, Color.WHITE)}, Callable(), "1 marks, with \"bolt\""],
 		["a thin corner mark", ion, {}, func(c): c.find_child("RewardCorner", true, false).texture = Icons.glyph("bolt"), "not a heavy bolt"],
 		["another mark", ion, {"mark": RewardCard.badge("lance", k, Color.WHITE, "", "bolt")}, Callable(), "the large mark is not battery"],
 		["the whole rule on the card", ion, {"effect": ion["hover"] + " " + ion["hover"]}, Callable(), "not one whole line"],
 		["a hover with the short line", ion, {"tip": ion["short"]}, Callable(), "the hover reads"],
-		["a unit too wide for its column", ion.merged({"figure": "+100% displacement rating"}, true), {"figure": "+100% displacement rating"}, Callable(), "the figure's column is"],
+		["a pill too wide for its column", wide, {}, Callable(), "the pills' column is"],
 	]
 	for plant: Array in [["no fault", ion, {}, Callable(), ""], ["no fault", ledger, {}, Callable(), ""]] + plants:
 		var spec := RewardCard.dress(plant[1], k, Color.WHITE)
 		if plant[2].has("mark"): spec["mark"].free()
 		var card := RewardCard.make(k, spec.merged(plant[2], true).merged({"name": "Planted", "key": "1"}))
 		row.add_child(card)
+		await _frames(3)
 		if plant[3].is_valid(): plant[3].call(card)
 		await _frames(3)
 		var bad := "; ".join(_card_problems(card, plant[1]))

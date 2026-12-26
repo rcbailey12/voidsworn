@@ -1,14 +1,14 @@
 extends SceneTree
-## Issue 4525 (Refs 4366): the 24 rows of RELIC_CARDS and their readers in campaign.gd (relicIcon, relicFigure, relicShort,
-## relicFlavour), as the Sunward Crusade and as the Chorus.
+## Issues 4525 and 4595 (Refs 4366): the 24 rows of RELIC_CARDS as a card shows them (reward_card.gd relic(): the mark, one or
+## two pills, the short line and the hover), as the Sunward Crusade and as the Chorus.
 ##   1 to 5.   The rows are the 24 relics, each with a mark of its own that draws, no two marks draw alike, and only the
 ##             Scrap rig wears the crate.
-##   6 to 9.   A short line is one sentence of 8 words or fewer. Every number on a card stands in the rule text and is the
-##             number the game uses: most are read from the relic's own effect, the rest are played on the real rules. A cost
-##             is on the card.
+##   6 to 9.   A short line is blank, a label of 1 to 4 words with no full stop, or one sentence, and never over 6 words.
+##             Every number on a card stands in the rule text and is the number the game uses: most are read from the
+##             relic's own effect, the rest are played on the real rules. A cost is on a pill of its own, in the cost tone.
 ##   10 to 12. The Chorus never reads "credits", the hover is the rule and then one flavour sentence, and no text has a long
 ##             dash or a semicolon.
-## Then fourteen planted faults that must each be caught.
+## Then eighteen planted faults that must each be caught.
 ## Run: godot --headless --path godot --script res://campaign/test/relic_cards_check.gd
 @warning_ignore_start("untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 
@@ -22,11 +22,12 @@ const StaticCaches := preload("res://render/static_caches.gd")
 const COUNT := 24
 const CRATE := "salvage"
 const KIT := ["salvage", "perk"]   # drawn by t3_kit.gd with canvas calls. Nothing draws headless, so these two have no pixels to compare
-const MAX_WORDS := 8
+const MAX_WORDS := 6     # RULEBOOK 9.20
+const LABEL_WORDS := 4   # 9.21: a longer line is a sentence and ends in a full stop
 const MAX_CHARS := 48
 const CARD_PX := 28       # the size a card draws a mark at
 const MIN_APART := 0.03   # mean alpha difference, as in reward_marks_check.gd: the closest real pair there is 0.07
-const COSTS := {"coolant": "costs %s%% hull", "ledger2": "pay is %s%% lower"}   # what the relic takes, with its live number
+const COSTS := {"coolant": "-%s%% hull per use", "ledger2": "-%s%% battle pay"}   # the pill that says what the relic takes, with its live number
 const DASHES := [0x2014, 0x2013, 0x2212]   # em dash, en dash, true minus
 
 var fails := 0
@@ -64,6 +65,10 @@ func _run() -> void:
 			var bad := _faults(C.RELIC_CARDS)
 			check(bad.is_empty(), "all %d relic cards are whole and true for %s (faults: %s)" % [C.RELIC_CARDS.size(), run[1], bad])
 		_chorus_words()
+		# The card says "Second at Power 1", whenever the first one was given and however strong it was.
+		for given: Array in [[1, 1.0], [2, 2.0], [3, 3.0]]:
+			var powers := _commands(given[0])
+			check(powers == [given[1], 1.0], "a Command in round %d is Power %d, and the Reserve Signal Key's in the next round is Power 1 %s" % [given[0], given[1], powers])
 		_planted()
 	StaticCaches.clear_all()
 	print("%s: relic cards check (%d failed)" % ["PASS" if fails == 0 else "FAIL", fails])
@@ -99,7 +104,7 @@ func _faults(cards: Dictionary) -> Array[String]:
 			out.append("field %s: needs a mark, a figure and a line" % r)
 			continue
 		for field: String in cards[r]:
-			if not field in ["icon", "fig", "short", "fl"]: out.append("field %s: %s" % [r, field])
+			if not field in ["icon", "fig", "tone", "fig2", "tone2", "short", "fl"]: out.append("field %s: %s" % [r, field])
 		var icon: String = C.relicIcon(r)
 		if worn.has(icon): out.append("repeated mark %s: %s, as %s" % [r, icon, worn[icon]])
 		if (icon == CRATE) != (r == "salvage"): out.append("crate %s: %s" % [r, icon])
@@ -114,30 +119,33 @@ func _faults(cards: Dictionary) -> Array[String]:
 
 func _word_faults(r: String) -> Array[String]:
 	var out: Array[String] = []
-	var fig: String = C.relicFigure(r)
-	var short: String = C.relicShort(r)
+	var face := RewardCard.relic(C, r)
+	var figs: Array = face["pills"].map(func(p): return p["text"])
+	var short: String = face["short"]
 	var desc: String = C.relicDesc(r)
 	var flavour: String = C.relicFlavour(r)
-	var words := short.split(" ").size()
-	if short.strip_edges() == "" or words > MAX_WORDS or short.length() > MAX_CHARS or not short.ends_with("."):
+	var words := short.split(" ", false).size()
+	if words > MAX_WORDS or short.length() > MAX_CHARS or (words > LABEL_WORDS and not short.ends_with(".")):
 		out.append("length %s: %d words, %d characters '%s'" % [r, words, short.length(), short])
-	# The card splits the figure at its first space: the number above, what it moves below.
-	if fig.split(" ").size() < 2: out.append("figure %s: '%s' names nothing" % [r, fig])
+	# A pill sets its number and then what the number moves.
+	for fig: String in figs:
+		if fig.split(" ", false).size() < 2: out.append("figure %s: '%s' names nothing" % [r, fig])
 	var said: Array[String] = []
-	for m in RegEx.create_from_string("[0-9]+(\\.[0-9]+)?").search_all(fig + " " + short):
+	for m in RegEx.create_from_string("[0-9]+(\\.[0-9]+)?").search_all(" ".join(figs) + " " + short):
 		said.append(m.get_string())
 		if RegEx.create_from_string("(?<![0-9.])" + m.get_string().replace(".", "\\.") + "(?!\\.?[0-9])").search(desc) == null:
 			out.append("number %s: %s is not in '%s'" % [r, m.get_string(), desc])
 	var want: Array[String] = []
 	for v in live.get(r, []): want.append(_num(v))
 	if said != want: out.append("live %s: the card says %s, the game %s" % [r, said, want])
-	if COSTS.has(r) and not short.contains(COSTS[r] % want.back()): out.append("cost %s: '%s'" % [r, short])
+	var takes: Array = face["pills"].filter(func(p): return p["tone"] == &"bad").map(func(p): return p["text"])
+	if takes != ([COSTS[r] % want.back()] if COSTS.has(r) else []): out.append("cost %s: %s" % [r, takes])
 	var hover := _hover(r)
 	if C.jt(C.RELICS[r].get("fl")) and (hover != C.relicText(r) or C.RELIC_CARDS[r].has("fl")): out.append("hover %s: '%s'" % [r, hover])
 	if not hover.begins_with(desc + "\n") or flavour.contains("\n") or RegEx.create_from_string("^[A-Z][^.!?]*[.!?]$").search(flavour) == null:
 		out.append("flavour %s: '%s'" % [r, flavour])
-	if C.RUN["fac"] == "chorus" and (fig + short + hover).to_lower().contains("credit"): out.append("credits %s: '%s' '%s' '%s'" % [r, fig, short, hover])
-	for text: String in [fig, short, flavour]:
+	if C.RUN["fac"] == "chorus" and (" ".join(figs) + short + hover).to_lower().contains("credit"): out.append("credits %s: %s '%s' '%s'" % [r, figs, short, hover])
+	for text: String in figs + [short, flavour]:
 		if text.contains(";") or DASHES.any(func(code: int) -> bool: return text.contains(String.chr(code))): out.append("dash %s: '%s'" % [r, text])
 	return out
 
@@ -147,10 +155,10 @@ func _num(v: float) -> String:
 
 
 func _chorus_words() -> void:
-	check(C.relicFigure("ledger") == "+25% biomass" and C.relicFigure("salvage") == "+15 biomass" and C.relicShort("salvage") == "Regrows 8% carapace after each win.",
-		"the Chorus are paid in biomass and regrow carapace")
+	var rig := func() -> Array: return RewardCard.relic(C, "salvage")["pills"].map(func(p): return p["text"])
+	check(rig.call() == ["+15 biomass", "+8% carapace"], "the Chorus are paid in biomass and regrow carapace %s" % [rig.call()])
 	C.RUN = null
-	check(C.relicFigure("ledger") == "+25% credits" and C.relicShort("salvage") == "Repairs 8% hull after each win.", "with no run the cards read in credits and hull")
+	check(rig.call() == ["+15 credits", "+8% hull"], "with no run the cards read in credits and hull %s" % [rig.call()])
 
 
 # ---------------------------------------------------------------- the marks
@@ -205,6 +213,7 @@ func _live_numbers() -> Dictionary:
 	var slip := _slip()
 	var pay := _pay()
 	var dark := _dark()
+	# In the order a card says them: its pills, then its line.
 	return {
 		"martyr": [run.call("martyr", "avenge", 100.0)],
 		"cogitator": [_first_shot()],
@@ -212,7 +221,7 @@ func _live_numbers() -> Dictionary:
 		"spore": [fx.call("spore", "hullRegen")],
 		"phylactery": [_restart()],
 		"ledger": [run.call("ledger", "credPct", 100.0)],
-		"compass": [fx.call("compass", "turns"), crit["hexes"], fx.call("compass", "momCrit")],
+		"compass": [fx.call("compass", "turns"), fx.call("compass", "momCrit"), crit["hexes"]],
 		"banner": [kills[0], kills[3]],
 		"salvage": pay,
 		"coils": [crit["coils"], crit["plain"]],
@@ -224,7 +233,7 @@ func _live_numbers() -> Dictionary:
 		"spotter": [run.call("spotter", "spotter", 100.0)],
 		"lastlight": [run.call("lastlight", "lastlight", 100.0), _standard_burns()],
 		"coolant": [_cooldown([]) - _cooldown(["coolant"]), run.call("coolant", "coolant", 100.0)],
-		"spare": [run.call("spare", "spare"), _second_command()],
+		"spare": [run.call("spare", "spare"), _commands(1)[1]],
 		"ledger2": [_command_points(), run.call("ledger2", "credPct", -100.0)],
 		"ram": [run.call("ram", "ramCharter", 100.0)],
 		"mirror": [run.call("mirror", "mirror", 100.0)],
@@ -322,13 +331,14 @@ func _cooldown(relics: Array) -> float:
 	return R.abilityCd(_battle(relics)[0][0])
 
 
-# Reserve Signal Key: the Power the second Command shows, a round after the first.
-func _second_command() -> float:
+# Reserve Signal Key: the Power the first Command shows in this round, and the second one a round later.
+func _commands(first_round: int) -> Array:
 	_battle(["spare"])
-	R.B["round"] = 3
-	if not R.useCommand("player"): return -1.0
-	R.B["round"] = 4
-	return R.cmdTier() + 1.0 if R.canCommand("player") else -1.0
+	R.B["round"] = first_round
+	var first: float = R.cmdTier() + 1.0
+	if not R.useCommand("player"): return [first, -1.0]
+	R.B["round"] = first_round + 1
+	return [first, R.cmdTier() + 1.0 if R.canCommand("player") else -1.0]
 
 
 # Black Fleet Ledger: the command points it adds.
@@ -339,7 +349,7 @@ func _command_points() -> float:
 	return C.commandCap() - before
 
 
-# Jump-Slip Beacon: extra movement in round 1, the last round that has any, and extra turns in round 1.
+# Jump-Slip Beacon: extra movement and extra turns in round 1, and the last round that has any.
 func _slip() -> Array:
 	var got := []
 	for relics: Array in [[], ["beacon"]]:
@@ -353,7 +363,7 @@ func _slip() -> Array:
 	var last := 0
 	for n in 3:
 		if got[1][n] != got[0][n]: last = n + 1
-	return [got[1][0][0] - got[0][0][0], last, got[1][0][1] - got[0][0][1]]
+	return [got[1][0][0] - got[0][0][0], got[1][0][1] - got[0][0][1], last]
 
 
 # Cold-Hull Dampener: the nearest an enemy can stand and not target you, and the last round that holds.
@@ -388,8 +398,12 @@ func _planted() -> void:
 		["a mark that does not exist", "mark mirror", func(t): t["mirror"]["icon"] = "mirrored", crusade],
 		["a second crate", "crate martyr", func(t): t["martyr"]["icon"] = "salvage", crusade],
 		["a figure off by one", "live gunnery", func(t): t["gunnery"]["fig"] = "+16% damage", crusade],
-		["a 9-word line", "length ram", func(t): t["ram"]["short"] = "Your rams hit harder, with no recoil at all.", crusade],
-		["a hidden cost", "cost coolant", func(t): t["coolant"]["short"] = "Abilities are ready sooner.", crusade],
+		["a second Command with no Power", "live spare", func(t): t["spare"]["short"] = "Give a second, weaker Command.", crusade],
+		["a second figure off by one", "live armourweave", func(t): t["armourweave"]["fig2"] = "+11% brace block", crusade],
+		["a 7-word line", "length ram", func(t): t["ram"]["short"] = "Your rams hit harder with no recoil.", crusade],
+		["a 5-word line with no full stop", "length spore", func(t): t["spore"]["short"] = "Your ships repair each turn", crusade],
+		["a hidden cost", "cost coolant", func(t): t["coolant"].erase("fig2"), crusade],
+		["a cost in the gain tone", "cost ledger2", func(t): t["ledger2"].erase("tone2"), crusade],
 		["credits for the Chorus", "credits ledger", func(t): t["ledger"]["short"] = "More credits from battles you win.", ["matriarch", "chorus"]],
 		["two flavour sentences", "flavour martyr", func(t): t["martyr"]["fl"] = "They work harder. They remember.", crusade],
 		["a semicolon", "dash ram", func(t): t["ram"]["short"] = "Your rams; no recoil.", crusade],

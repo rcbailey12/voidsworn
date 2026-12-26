@@ -49,6 +49,11 @@ func _all_text(node: Node) -> String:
 	return "\n".join(parts)
 
 
+# The facts in the briefing's framed pills, each as it reads (issue 4595).
+func _pills(node: Node) -> Array:
+	return _find_meta(node, "t3_e3_pill").filter(func(p): return p.is_visible_in_tree()).map(func(p): return " ".join(_visible_labels(p).map(func(l): return l.text)))
+
+
 func _find_meta(root_node: Node, key: String) -> Array:
 	var out: Array = []
 	for ch in root_node.find_children("*", "Control", true, false):
@@ -160,8 +165,9 @@ func _run() -> void:
 			var c_txt := _all_text(strips[0])
 			check(_find_meta(strips[0], "tactical_chip").is_empty(), sz[0] + ": the intel rows carry no boxed chips (issue 4269)")
 			var gate_fac_name := str(c.FACTIONS[c.RUN["map"]["fac"]]["n"])
-			check(c_txt.contains("GATE FLEET") and c_txt.contains(gate_fac_name) and not c_txt.contains("holds the gate") and not c_txt.contains("hold the gate") and c_txt.contains("Shops +20% · Repairs -25% · Pay +25%"),
-				sz[0] + ": Scarcity groups all modifiers in one line")
+			check(c_txt.contains("GATE FLEET") and c_txt.contains(gate_fac_name) and not c_txt.contains("holds the gate") and not c_txt.contains("hold the gate")
+				and c_txt.contains("SCARCITY") and ["+20% shop prices", "-25% hull repaired", "+25% pay"].all(func(said): return _pills(strips[0]).has(said)),
+				"%s: Scarcity says each modifier in a pill of its own (%s)" % [sz[0], _pills(strips[0])])
 		var comms := _find_meta(dlg, "comms_box")
 		check(comms.size() >= 1, sz[0] + ": Sector Intro separates commander quote into comms_box")
 		if not comms.is_empty():
@@ -237,14 +243,14 @@ func _run() -> void:
 	c.RUN["bio"] = 500.0
 	c.RUN["map"]["cond"] = "scarce"
 
-	# 4a. Chorus Sector Intro shows Cradle costs +20% and Regrowth -25%, and b_drone avoids drone-spawn
+	# 4a. Chorus Sector Intro shows +20% cradle prices and -25% hull regrown, and b_drone avoids drone-spawn
 	check(str(c.HULLS.get("b_drone", {}).get("n", "")) == "Chorus bud-drone",
 		"Chorus frigate b_drone uses Chorus bud-drone (got '%s')" % str(c.HULLS.get("b_drone", {}).get("n", "")))
 	c.introModal()
 	await settle()
 	var ch_intro_txt := _all_text(ui.modal_box)
-	check(ch_intro_txt.contains("Cradle costs +20% · Regrowth -25% · Pay +25%"),
-		"Chorus Sector Intro uses Cradle costs / Regrowth terms")
+	check(["+20% cradle prices", "-25% hull regrown", "+25% pay"].all(func(said): return _pills(ui.modal_box).has(said)),
+		"Chorus Sector Intro uses cradle and regrowth terms (%s)" % [_pills(ui.modal_box)])
 	check(not ch_intro_txt.to_lower().contains("brood") and not ch_intro_txt.to_lower().contains("spawning dock"),
 		"Chorus Sector Intro contains zero brood or spawning dock")
 
@@ -382,12 +388,12 @@ func _run() -> void:
 		"Found deterministic seeds for normal (%d), Scarcity (%d), and Chorus Scarcity (%d) Sector II transitions" % [seed_vs_normal, seed_vs_scarce, seed_ch_scarce])
 
 	var transit_cases := [
-		["vs_normal", "sunward", "vex", seed_vs_normal, [], "Transit repairs +40%", "Transit repairs +30%"],
-		["vs_scarce", "sunward", "vex", seed_vs_scarce, [], "Transit repairs +30%", "Transit repairs +40%"],
-		["vs_normal_heat", "sunward", "vex", seed_vs_normal, ["h_repair"], "Transit repairs +20%", "Transit repairs +40%"],
-		["vs_scarce_heat", "sunward", "vex", seed_vs_scarce, ["h_repair"], "Transit repairs +15%", "Transit repairs +40%"],
-		["ch_scarce", "chorus", "matriarch", seed_ch_scarce, [], "Regrowth +30%", "Regrowth +40%"],
-		["ch_scarce_heat", "chorus", "matriarch", seed_ch_scarce, ["h_repair"], "Regrowth +15%", "Regrowth +40%"],
+		["vs_normal", "sunward", "vex", seed_vs_normal, [], "+40% hull", "+30% hull"],
+		["vs_scarce", "sunward", "vex", seed_vs_scarce, [], "+30% hull", "+40% hull"],
+		["vs_normal_heat", "sunward", "vex", seed_vs_normal, ["h_repair"], "+20% hull", "+40% hull"],
+		["vs_scarce_heat", "sunward", "vex", seed_vs_scarce, ["h_repair"], "+15% hull", "+40% hull"],
+		["ch_scarce", "chorus", "matriarch", seed_ch_scarce, [], "+30% carapace", "+40% carapace"],
+		["ch_scarce_heat", "chorus", "matriarch", seed_ch_scarce, ["h_repair"], "+15% carapace", "+40% carapace"],
 	]
 	for tc in transit_cases:
 		var t_tag: String = tc[0]
@@ -415,7 +421,7 @@ func _run() -> void:
 			await settle()
 			var expected_rate: float = 0.4 * c.repairMult()
 			var expected_pct: String = c.pct(expected_rate)
-			check(want_chip.ends_with("+" + expected_pct),
+			check(want_chip.begins_with("+%s " % expected_pct),
 				"%s %s: expected chip '%s' matches campaign.gd 0.4 * repairMult() (%s)" % [t_tag, t_sz[0], want_chip, expected_pct])
 			for sh in c.RUN["fleet"]:
 				var max_hp := float(c.derive(sh)["maxHp"])
@@ -428,11 +434,12 @@ func _run() -> void:
 			check(sec_strips.size() == 1, t_tag + " " + t_sz[0] + ": sector transition has conditions_strip")
 			if not sec_strips.is_empty():
 				var st_txt := _all_text(sec_strips[0])
-				check(st_txt.contains(want_chip) and not st_txt.contains(forbid_chip),
-					"%s %s: sector strip shows '%s' and not '%s' (got '%s')" % [t_tag, t_sz[0], want_chip, forbid_chip, st_txt.replace("\n", " | ")])
+				var st_pills := _pills(sec_strips[0])
+				check(st_pills.has(want_chip) and not st_pills.has(forbid_chip),
+					"%s %s: sector strip shows '%s' and not '%s' (got '%s')" % [t_tag, t_sz[0], want_chip, forbid_chip, " | ".join(st_pills)])
 				if t_fac == "chorus":
-					check(not st_txt.to_lower().contains("transit repairs") and not st_txt.to_lower().contains("credits"),
-						t_tag + " " + t_sz[0] + ": Chorus sector transition strip avoids transit repairs and credits")
+					check(not st_txt.to_lower().contains("repaired") and not st_txt.to_lower().contains("credits"),
+						t_tag + " " + t_sz[0] + ": Chorus sector transition strip avoids repairs and credits")
 
 	# 5b. Read-only preview of an incoming Scarcity sector never mutates live run state
 	root.size = Vector2i(1920, 1080)
@@ -452,8 +459,7 @@ func _run() -> void:
 	var preview_strip := ui._sector_conditions_strip("meridian", c.FACTIONS["meridian"], c.SECTOR_CONDS["scarce"], false, false)
 	host.add_child(preview_strip)
 	await settle()
-	var prev_txt := _all_text(preview_strip)
-	check(prev_txt.contains("Transit repairs +30%") and not prev_txt.contains("Transit repairs +40%"),
+	check(_pills(preview_strip).has("+30% hull") and not _pills(preview_strip).has("+40% hull"),
 		"Incoming Scarcity preview computes +30% without installing Scarcity on RUN.map")
 	check(c.RUN["map"].get("cond") == pre_cond and is_equal_approx(float(c.RUN["fleet"][0]["hp"]), pre_hp)
 		and is_equal_approx(float(c.RUN["credits"]), pre_cred) and is_equal_approx(float(c.RUN["cpCap"]), pre_cap),

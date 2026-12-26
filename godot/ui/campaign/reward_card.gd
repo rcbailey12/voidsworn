@@ -1,7 +1,8 @@
 extends RefCounted
-## Issues 4299 (A4) and 4545: the one card for a reward you choose: a protocol, a piece of salvage, a captain's perk, a
-## refit. What it is on the left (its mark), then its name, one short line and who it helps, with the figure that decides
-## it at the right beside its number key. The whole rule is on the hover, or beside the card a key has the focus on. It is
+## Issues 4299 (A4), 4545 and 4595: the one card for a reward you choose: a protocol, a piece of salvage, a captain's perk,
+## a refit. Its number key stands alone in a gutter at the left (Ryan's pick 1A), then its mark, its name, one short line and
+## who it helps. The figures that decide it are one or two framed pills at the right, so three cards compare down one column.
+## The whole rule is on the hover, or beside the card a key has the focus on. It is
 ## a choice_button.gd, so it selects by click, Tab or digit and never commits by itself (reward_pick.gd). The marks,
 ## figures and words are read from the campaign's tables: reward_face.gd, and relic() here. Checked by
 ## ui/test/reward_cards_4a2_check.gd.
@@ -13,8 +14,12 @@ const Kit = preload("res://ui/theme/orders_kit.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Icons = preload("res://ui/battle/icons/keel_icons.gd")
+const RewardFace = preload("res://ui/campaign/reward_face.gd")
 
-const RAIL := 126.0   # design px: the figure's column and the digit's, one width on every card, so the tags beside it line up
+# Design px. The key's gutter and the pills' rail are one width on every card, so names, tags and pills line up down a list.
+const GUTTER := 26.0
+const RAIL := 232.0   # the widest pill, a Rare "+37.5% torpedo damage"
+const PILL_GAP := 6.0
 # Ryan's Look A, design px: one large mark in a well, and a small heavy one in its corner for what the reward works on.
 const BADGE := 48.0
 const HERO := 34.0
@@ -167,23 +172,29 @@ static func tip_lines(text: String, width := 64) -> String:
 	return "\n".join(out)
 
 
-## A piece of salvage as reward_face.gd gives a protocol: {icon, on, figure, short, hover}.
+## A piece of salvage as reward_face.gd gives a protocol: {icon, on, figure, pills, short, hover}. The Chorus are paid in
+## biomass (relicFigure) and mend carapace, so what Scrap Rig repairs says so.
 static func relic(C, id) -> Dictionary:
-	return {"icon": C.relicIcon(id), "on": "", "figure": C.relicFigure(id), "short": C.relicShort(id), "hover": C.relicDesc(id) + "\n" + C.relicFlavour(id)}
+	var row: Dictionary = C.RELIC_CARDS[id].merged({"fig": C.relicFigure(id)}, true)
+	if id == "salvage" and C._is_chorus(): row["fig2"] = str(row["fig2"]).replace("hull", "carapace")
+	var pills: Array = RewardFace.pills(row, func(fig: String) -> String: return fig)
+	return {"icon": row["icon"], "on": "", "figure": pills[0]["text"], "pills": pills, "short": row["short"], "hover": C.relicDesc(id) + "\n" + C.relicFlavour(id)}
 
 
-## A reward's figure and short line as one sentence, where there is no card.
+## A reward's figures and short line in words, where there is no card: "+2 movement, +1 turn. Round 1 only."
 static func line(face: Dictionary) -> String:
-	return "%s. %s" % [face["figure"], face["short"]]
+	var parts := PackedStringArray([", ".join(face["pills"].map(func(p): return p["text"])), str(face["short"]).trim_suffix(".")])
+	return " ".join(Array(parts).filter(func(p): return p != "").map(func(p): return p + "."))
 
 
 ## The part of a make() spec that comes from a reward's face, in its core's or its kind's colour.
 static func dress(face: Dictionary, k: float, col: Color) -> Dictionary:
-	return {"mark": badge(face["icon"], k, col, "", face["on"]), "figure": face["figure"], "effect": face["short"], "role": "short", "tip": face["hover"]}
+	return {"mark": badge(face["icon"], k, col, "", face["on"]), "pills": face["pills"], "effect": face["short"], "role": "short", "tip": face["hover"]}
 
 
-## spec: name, effect, and optionally role (the effect's text role), tag, tag_col, who, mark (a Control for the badge), key
-## (the digit), figure ("" keeps no rail), extra (more rows), off and tip (the whole rule, see full_text()).
+## spec: name, effect ("" leaves no line), and optionally role (the effect's text role), tag, tag_col, who, mark (a Control
+## for the badge), key (the digit; "" still holds its gutter, so a card past the ninth lines up), pills ([{text, tone}]; none
+## keeps no rail), extra (more rows), off and tip (the whole rule, see full_text()).
 static func make(k: float, spec: Dictionary) -> PanelContainer:
 	var off := bool(spec.get("off", false))
 	var b := ChoiceScript.new()
@@ -196,13 +207,17 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 	b.set_meta("reward_card", true)
 	full_text(b, str(spec.get("tip", "")), k)
 	var row := HBoxContainer.new()
+	row.name = "RewardRow"
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", T3.px(16, k))
 	b.add_child(row)
+	b.tree_entered.connect(_level_soon.bind(b))
+	row.minimum_size_changed.connect(_level_soon.bind(b))   # its words have wrapped again
+	if spec.has("key"): row.add_child(_gutter(str(spec["key"]), k))
 	if spec.get("mark") is Control:
 		var mark: Control = spec["mark"]
 		mark.name = "RewardMark"
-		mark.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(mark)
 	var words := Dialog.column(3, k)
 	words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -222,40 +237,76 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 		tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		head.add_child(tag)
 	var said := str(spec["effect"])
-	var effect: Control = Dialog.effect(said, k, T3.colour(&"text")) if Dialog.has_drawback(said) \
-		else Kit.role_label(said, "Modals", str(spec.get("role", "detail")), k, T3.colour(&"text"), GS.sheet_body(), "detail")
-	effect.name = "RewardEffect"
-	effect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	words.add_child(effect)
+	if said != "":
+		var effect: Control = Dialog.effect(said, k, T3.colour(&"text")) if Dialog.has_drawback(said) \
+			else Kit.role_label(said, "Modals", str(spec.get("role", "detail")), k, T3.colour(&"text"), GS.sheet_body(), "detail")
+		effect.name = "RewardEffect"
+		effect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		words.add_child(effect)
 	if str(spec.get("who", "")) != "":
 		var who := Kit.role_label(str(spec["who"]), "Modals", "fleet fit", k, T3.colour(&"text_quiet"), GS.sheet_medium(), "hint")
 		who.name = "RewardWho"
 		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		words.add_child(who)
 	for extra in spec.get("extra", []): words.add_child(extra)
-	var fig := str(spec.get("figure", ""))
-	var side := HBoxContainer.new()
-	side.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	side.add_theme_constant_override("separation", T3.px(14, k))
-	side.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	side.name = "RewardRail"
-	side.alignment = BoxContainer.ALIGNMENT_END
-	row.add_child(side)
-	if fig != "":
-		side.custom_minimum_size.x = T3.px(RAIL, k)
-		var parts := fig.split(" ", true, 1)   # the number over the whole of its unit: "+1" over "fleet CP"
-		var chip := Dialog.column(0, k)
-		chip.name = "RewardStat"
-		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		side.add_child(chip)
-		var n := Kit.label(parts[0], 22, k, T3.colour(&"disabled") if off else UiF2.TEXT_BRIGHT, GS.num_bold(), false)
-		n.name = "RewardFigure"
-		chip.add_child(n)
-		if parts.size() > 1: chip.add_child(Kit.label(parts[1], 17, k, T3.colour(&"disabled" if off else &"text_quiet"), GS.sheet_medium(), false))
-		for l: Label in chip.get_children(): l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	if str(spec.get("key", "")) != "":
-		side.add_child(digit(str(spec["key"]), k))
+	var pills: Array = spec.get("pills", [])
+	if not pills.is_empty():
+		var rail := Dialog.column(int(PILL_GAP), k)
+		rail.name = "RewardRail"
+		rail.alignment = BoxContainer.ALIGNMENT_CENTER
+		rail.size_flags_horizontal = Control.SIZE_SHRINK_END
+		rail.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		# Room for two pills on every card that has one, so a card is no shorter for having one. Its text can round a pill up
+		# by a pixel.
+		rail.custom_minimum_size = Vector2(T3.px(RAIL, k), 2 * (T3.px(T3.PILL_HEIGHT, k) + 1) + T3.px(PILL_GAP, k))
+		row.add_child(rail)
+		for p: Dictionary in pills:
+			var one := pill(str(p["text"]), &"neutral" if off else StringName(p["tone"]), k)
+			one.size_flags_horizontal = Control.SIZE_SHRINK_END
+			rail.add_child(one)
 	return b
+
+
+# One offer's cards all stand as tall as its tallest, whatever each has to say, so no choice looks like the lesser one. A
+# card's own height is known only once its lines have wrapped, so every card asks again when that changes. The list answers
+# once for all of them, later in the same frame.
+static func _level_soon(card: Control) -> void:
+	var list := card.get_parent()
+	if list == null or list.has_meta("leveling"): return
+	list.set_meta("leveling", true)
+	_level.call_deferred(list)
+
+
+static func _level(list) -> void:   # untyped: the list may be gone by now
+	if not is_instance_valid(list): return
+	list.remove_meta("leveling")
+	var cards: Array = list.get_children().filter(func(c): return c.has_meta("reward_card") and not c.is_queued_for_deletion())
+	if cards.is_empty(): return
+	var tall: float = cards.map(own_height).max()
+	for c: Control in cards: c.custom_minimum_size.y = tall
+
+
+## What a card needs for its own words and pills.
+static func own_height(card: Control) -> float:
+	return card.get_node("RewardRow").get_combined_minimum_size().y + card.sb_normal.get_minimum_size().y
+
+
+## Words as the kit's framed pill. A first word with a number in it is the figure ("+15%" of "+15% hull"). Words with none
+## ("No recoil") are all caption.
+static func pill(text: String, tone: StringName, k: float, icon := "") -> PanelContainer:
+	var parts := text.split(" ", true, 1)
+	var counted := RegEx.create_from_string("[0-9]").search(parts[0]) != null
+	return T3.stat_pill(parts[0] if counted else "", parts[1] if counted and parts.size() > 1 else ("" if counted else text), tone, icon, k)
+
+
+# The number key's own column at the card's left, centred on its height, clear of everything the card says.
+static func _gutter(key: String, k: float) -> CenterContainer:
+	var lane := CenterContainer.new()
+	lane.name = "RewardGutter"
+	lane.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lane.custom_minimum_size.x = T3.px(GUTTER, k)
+	if key != "": lane.add_child(digit(key, k))
+	return lane
 
 
 # The number key as the kit's keycap, sized so one digit and the next line up down a column of cards.
