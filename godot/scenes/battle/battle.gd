@@ -10475,10 +10475,11 @@ func _after_batches() -> void:
 		if tip_card_slot.get_slice(":", 0) != str(V.get("round", 1)) or not _usable(VU.get(tip_card_slot.get_slice(":", 2), {})):
 			_tip_turn_passed()
 		return
-	# A Command can finish while the card shows a spent ship. Include the ship still up,
-	# even in slot zero. Classic keeps the previous turn's log open and advances past it.
+	# A Command can finish with a spent card open. Include the ready ship only if the
+	# cursor agrees. A mid-move look can leave the log on another ship after the mover dies.
+	# Classic keeps the previous turn's log open and advances past it.
 	var up := _up_ship()
-	if up != "" and not _classic():
+	if up != "" and not _classic() and _fleet_index(up) == up_idx:
 		up_idx = _fleet_index(up) - 1
 	_hand_over()
 

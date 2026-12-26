@@ -15,7 +15,7 @@ const LET_GO := ["esc", "right", "cancel", "close"]
 const END := ["space", "g", "end"]
 const FLOORS := {"instant": 40, "doubleButton": 15, "doubleKey": 15, "playbackPick": 30, "aims": 40,
 	"disarmed": 20, "held": 60, "classic": 10, "menuLines": 15, "pairs": 13, "auto": 1, "answers": 1,
-	"guardButton": 1, "guardKey": 1, "queuedCommands": 1, "moveRests": 5, "aimRests": 5}
+	"guardButton": 1, "guardKey": 1, "queuedCommands": 1, "moveRests": 5, "aimRests": 5, "recoil": 1}
 
 var kit := KIT.new("fuzz_battle_input", SCRIPT)
 var coverage := {}
@@ -37,7 +37,7 @@ func _run() -> void:
 		quit(2)
 		return
 	if not wide and args.has("case") and args.case != "sweep":
-		var play := _line.bind(int(args.seed), args.case == "paired")
+		var play := _line.bind(int(args.seed), args.case == "paired", args.case == "recoil")
 		var said := kit.run(play, KIT.unpack(args.get("ops", "")))
 		print("clean" if said == "" else "BROKEN " + said)
 		kit.close()
@@ -62,6 +62,10 @@ func _run() -> void:
 		kit.hunt("single", 15, line, _line.bind(15, false))
 	# Classic advances beyond the previous ship even if Command is pressed during playback.
 	kit.hunt("single", 24, KIT.unpack("space.0.0_command.0.0_command.0.0"), _line.bind(24, false))
+	# Move one hex, look two ships ahead during the glide, then lose the mover to ram recoil.
+	var recoil := KIT.unpack("blue.0.0_enter.0.0_pick.1.0_settle.0.0_ram.0.0_ram.0.0")
+	if kit.hunt("recoil", 3, recoil, _line.bind(3, false, true)):
+		kit.count("recoil", coverage.get("recoil", 0))
 	# Stop with live aims and moves, then switch ships before committing either.
 	for n in range(1, 7):
 		var ops := KIT.unpack("foe.0.0_settle.0.0_tab.0.0_settle.0.0_blue.0.0_settle.0.0_tab.0.0_settle.0.0")
@@ -152,9 +156,10 @@ class Bare extends Battle:
 	var cause := {}
 	var waiting := []
 	var actor := ""
+	var actor_round := 0
+	var chosen := ""
 	var last_pick := ""
 	var end_kind := ""
-	var end_ship_id := ""
 	var late_gen := 0
 	var menu_seen := false
 	var compare := false
@@ -269,10 +274,17 @@ class Bare extends Battle:
 		if first and orders.size() != calls:
 			fail("P2: Command on its first press")
 
+	func select(id: String, how := "pick") -> void:
+		# A spent card and a look during an activation do not choose a new ship.
+		if api.phase == "player" and api.R.B.get("activeUnit") == null and id in unspent():
+			chosen = id
+		super.select(id, how)
+
 	func _end_ship(how: String) -> void:
 		end_kind = how
-		# The card is cleared inside _end_ship. A spent ship on it is only an inspection.
-		end_ship_id = sel if _usable(_sel_unit()) else _up_ship()
+		# End clears the card before _cmd. A pick during playback may have become ready since.
+		if sel in unspent():
+			chosen = sel
 		var calls := orders.size()
 		super._end_ship(how)
 		# Check after the caller returns too: clearing the card after _cmd loses this pick.
@@ -311,9 +323,14 @@ class Bare extends Battle:
 		var before := unspent()
 		var player_turn: bool = api.phase == "player"
 		var round_n := int(api.R.B.round)
-		actor = _active_id()
-		if actor == "":
-			actor = sel if end_kind == "" else end_ship_id
+		# Snapshot the rules' actor before recoil or an exit removes it. A rejected
+		# press during playback must not replace the owner of the pending hand-over.
+		if player_turn and not busy:
+			var active = api.R.B.get("activeUnit")
+			if sel in before:
+				chosen = sel
+			actor = str(active.id) if active != null else chosen
+			actor_round = round_n
 		last_pick = ""
 		var ok := super._cmd(f)
 		check_classic()
@@ -342,11 +359,11 @@ class Bare extends Battle:
 			if ship.side == "player" and not api.R.jt(ship.get("isSq")):
 				fleet.append(ship.id)
 		var ready := unspent()
-		# A spent card can hide an open turn. In Classic the log stays open across End turn.
-		var pending := plog.open_for()
+		# Walk past a finished actor, including one that died or left the board.
+		# Command can leave it ready and allow a fresh pick while the answer plays.
 		var start := fleet.find(actor) + 1
-		if pending in ready:
-			start = fleet.find(pending) + int(_classic())
+		if actor in ready and int(api.R.B.round) == actor_round:
+			start = fleet.find(chosen if chosen in ready else actor)
 		super._hand_over()
 		if ready.is_empty():
 			return
@@ -553,7 +570,7 @@ class Bare extends Battle:
 			settle()
 
 
-func _deal(n: int) -> Bare:
+func _deal(n: int, recoil := false) -> Bare:
 	var fleet := []
 	var foes := ["h_picket", "h_picket"]
 	for i in 3 + (n + (n >> 2)) % 3:
@@ -564,6 +581,8 @@ func _deal(n: int) -> Bare:
 	for ship in kit.P:
 		ship.speed = 3
 		ship.mp = 2 + n % 2
+	if recoil:
+		kit.P[0].hp = 1
 	for i in kit.E.size():
 		var foe: Dictionary = kit.E[i]
 		foe.weapons = []
@@ -594,12 +613,14 @@ func _deal(n: int) -> Bare:
 	return b
 
 
-func _line(ops: Array, n: int, paired: bool) -> String:
+func _line(ops: Array, n: int, paired: bool, recoil := false) -> String:
 	var first := []
 	for held in [true, false] if paired else [true]:
-		var b := _deal(n)
+		var b := _deal(n, recoil)
 		b.compare = paired
 		b.play(ops, held)
+		if recoil and b.counts.get("playbackPick", 0) and kit.P[0].get("rammed") and kit.P[0].get("dead"):
+			b.count("recoil")
 		if b.fault == "" and paired:
 			b.rests.append(b.picture())
 			if held:
