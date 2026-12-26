@@ -264,7 +264,7 @@ static func concentric_box(inner: StyleBoxFlat, padding: float, k: float, face :
 	var pad := maxi(0, px(padding, k))
 	s.bg_color = face
 	s.border_color = edge
-	s.set_border_width_all(px(edge_w, k))
+	s.set_border_width_all(maxi(0, px(edge_w, k)))
 	s.set_content_margin_all(pad)
 	for corner in [CORNER_TOP_LEFT, CORNER_TOP_RIGHT, CORNER_BOTTOM_RIGHT, CORNER_BOTTOM_LEFT]:
 		var radius := inner.get_corner_radius(corner)

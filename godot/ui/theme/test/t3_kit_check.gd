@@ -14,8 +14,8 @@ extends SceneTree
 #   7. The scale caches stay bounded through a slow window resize, and a scale still in use is never dropped (issue 4478).
 #   8. The tooltip group (issue 4663), stepped by hand: the first card waits, the next opens at once, the group goes cold
 #      after its idle time, a press, a scrolled row, the keyboard and a teardown each close cleanly, and no row ever moves.
-#      When the window loses the pointer or the focus nothing opens until the mouse moves, but the keyboard's card stays. A
-#      row's callbacks run whole, whatever the engine re-sends from inside them.
+#      When the window loses the pointer or the focus nothing opens until the mouse moves, but the keyboard's card stays,
+#      also with the pointer on that very row. A row's callbacks run whole, whatever the engine re-sends from inside them.
 #   9. Its safe triangle: the near corners from every side, a diagonal to the card that wakes no row on the way, and a
 #      pointer that stops, turns away, clicks or comes back.
 #  10. Concentric corners share their centres at every UI scale; the baked hex chamfers are untouched.
@@ -77,6 +77,7 @@ func _run() -> void:
 	_check_tips()
 	await _check_tips_teardown()
 	_check_tips_lost()
+	_check_tips_keyboard()
 	_check_safe_triangle()
 	_check_tip_walks()
 	_check_concentric()
@@ -793,9 +794,9 @@ class Ear extends Node:
 
 
 func _lose_window(way: String) -> void:
-	if way == "focus":
-		root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
-		return
+	if way in ["focus", "focus, then note"]: root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+	if way == "focus": return
+	if way == "focus, then note": way = "note"
 	# Windows sends "exit": the rows' own exits, the window's signal, then the notification. Each half must do alone too.
 	if way != "note": root.notify_mouse_exited()
 	if way != "signal": root.propagate_notification(Node.NOTIFICATION_WM_MOUSE_EXIT)
@@ -922,6 +923,87 @@ func _check_tips_lost() -> void:
 		h.step(Kit.TIP_INITIAL_DELAY)
 		check(h.shown == "C", "8: and that row's card is the one that opens (%s: '%s')" % [step, h.shown])
 		h.free_all()
+
+
+# Tab opens a card and the pointer then comes onto that same control: the card is still the keyboard's. The two kinds are
+# wired as the Shipyard wires them.
+func _check_tips_keyboard() -> void:
+	for kind in ["gun row", "stat tile"]:
+		for way in ["focus", "note", "focus, then note", "signal", "exit"]:
+			var h := _focused_row(Callable() if kind == "stat tile" else func() -> void: pass)
+			h.move(h.rows[0].get_global_rect().get_center())
+			h.step(0.016)
+			h.said.clear()
+			_lose_window(way)
+			root.update_mouse_cursor_state()
+			for i in 60: h.step(0.016)
+			check(h.rows[0].has_focus() and h.shown == "A" and h.said.is_empty(), "8: a %s opened with Tab keeps its card with the pointer on it when the window is lost (%s: %s)" % [kind, way, h.said])
+			root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+			h.move(h.at + Vector2(1, 0))
+			h.move(Vector2(20, 230))
+			h.step(1.0)
+			check(h.shown == "A" and h.said.is_empty(), "8: and when the pointer moves off it afterwards (%s, %s: %s)" % [kind, way, h.said])
+			h.rows[0].release_focus()
+			check(h.shown == "" and h.said == ["close A"] and h.group.current() == null, "8: the card then goes with the focus, once (%s, %s: %s)" % [kind, way, h.said])
+			h.step(Kit.TIP_RESET_DELAY + 0.01)
+			check(not h.group.is_warm() and not h.group.is_processing(), "8: and the group cools (%s, %s)" % [kind, way])
+			h.free_all()
+	# the same card, met by the pointer in other ways
+	var back := _focused_row()
+	back.move(back.rows[1].get_global_rect().get_center())
+	check(back.shown == "B", "8: another row under the pointer takes the card from a focused one")
+	back.move(back.rows[0].get_global_rect().get_center())
+	_lose_window("focus")
+	check(back.shown == "A" and back.rows[0].has_focus(), "8: back on the focused row, its card is the keyboard's again and stays when the window is lost")
+	back.free_all()
+	var scrolled := _focused_row()
+	scrolled.move(scrolled.rows[0].get_global_rect().get_center())
+	scrolled.rows[0].position.y += 400.0
+	scrolled.step(0.016)
+	check(scrolled.shown == "A", "8: a focused row that scrolls out from under the pointer keeps its card")
+	scrolled.free_all()
+	for way in ["focus", "note"]:
+		var pressed := _focused_row(Callable(), true)
+		pressed.move(pressed.rows[0].get_global_rect().get_center())
+		pressed.press()
+		check(pressed.shown == "" and pressed.group.current() == pressed.rows[0], "8: a press on a focused row closes its card and leaves the row lit")
+		pressed.said.clear()
+		_lose_window(way)
+		check(pressed.said == ["close A", "disarm A"] and pressed.group.current() == null, "8: with its card closed the row's light has only the pointer, and goes with the window (%s: %s)" % [way, pressed.said])
+		pressed.move(pressed.at + Vector2(1, 0))
+		check(pressed.group.current() == pressed.rows[0], "8: and comes back when the mouse moves on the row again (%s)" % way)
+		pressed.press()
+		pressed.said.clear()
+		pressed.move(Vector2(20, 230))
+		check(pressed.said == ["close A", "disarm A"] and pressed.rows[0].has_focus(), "8: a pressed row goes out when the pointer leaves it, focused or not (%s)" % [pressed.said])
+		pressed.free_all()
+		# a row the keyboard could open but is not on (any gun row under the pointer): the pointer's alone
+		var hovered := _focused_row()
+		hovered.rows[0].release_focus()
+		hovered.rest_on(0)
+		check(hovered.shown == "A" and not hovered.rows[0].has_focus(), "8: the pointer opens a card the keyboard has left")
+		_lose_window(way)
+		check(hovered.shown == "" and hovered.group.current() == null, "8: which goes with the window (%s)" % way)
+		hovered.free_all()
+		# a control that has the focus but was not added with it (the map's route rows): its card is only ever the pointer's
+		var plain := Hover.new(stage)
+		plain.rows[0].focus_mode = Control.FOCUS_ALL
+		plain.rows[0].grab_focus()
+		plain.rest_on(0)
+		check(plain.shown == "A" and plain.rows[0].has_focus(), "8: the pointer opens the card of a focused control the keyboard does not open")
+		_lose_window(way)
+		check(plain.shown == "" and plain.group.current() == null, "8: and it goes with the window (%s)" % way)
+		plain.free_all()
+
+
+# Three rows with the keyboard on the first and its card open.
+func _focused_row(arm := Callable(), lights := false) -> Hover:
+	var h := Hover.new(stage)
+	h.rows[0].focus_mode = Control.FOCUS_ALL
+	h.group.add(h.rows[0], h._open.bind("A"), h._close.bind("A"), arm, h._say.bind("disarm A") if lights else Callable(), true)
+	h.rows[0].grab_focus()
+	check(h.shown == "A" and h.group.current() == h.rows[0], "8: the keyboard opens the first row's card")
+	return h
 
 
 func _check_safe_triangle() -> void:
@@ -1152,8 +1234,9 @@ func _check_concentric() -> void:
 			shared = shared and is_equal_approx(box.get_corner_radius(corner), box.get_margin(SIDE_LEFT) + inner.get_corner_radius(corner))
 		check(shared, "10: k %.1f: each outer arc shares its inner arc's centre" % k)
 		check(box.get_corner_radius(CORNER_BOTTOM_LEFT) == 0, "10: k %.1f: a square inner corner keeps a square outer one" % k)
-	var flush := Kit.concentric_box(inner, -4.0, 1.0)
+	var flush := Kit.concentric_box(inner, -4.0, 1.0, Color.BLACK, Color.WHITE, -3.0)
 	check(flush.get_margin(SIDE_LEFT) == 0.0 and flush.get_corner_radius(CORNER_TOP_LEFT) == 6, "10: a negative gap is no gap")
+	check(flush.border_width_left == 0 and flush.border_width_bottom == 0, "10: a negative edge is no edge (%d)" % flush.border_width_left)
 	check(inner.get_corner_radius(CORNER_TOP_LEFT) == 6 and inner.get_margin(SIDE_LEFT) == 0.0, "10: the inner box is read, never changed")
 	for name: String in Kit.ART_SPECS:
 		if not Kit.ART_SPECS[name].get("tile", false) and not Kit.art_box(name, 1.0) is StyleBoxTexture:

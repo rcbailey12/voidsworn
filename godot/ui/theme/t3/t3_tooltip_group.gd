@@ -11,7 +11,8 @@ extends Node
 ## pointer opens at once.
 ##
 ## Losing the window. When the pointer or the focus leaves it, whatever the pointer had waiting, open or queued goes, and
-## nothing opens for the pointer until the mouse really moves again. A card the keyboard holds stays.
+## nothing opens for the pointer until the mouse really moves again. An open card on the control with the keyboard's focus
+## is the keyboard's, whoever opened it and wherever the pointer is: it stays.
 ##
 ## A trigger has two layers, because a row's own light must never wait on a timer:
 ##   arm / disarm   at once on entering and leaving (light the row, preview its route)
@@ -45,7 +46,7 @@ var _triggers := {}         # instance id -> {"arm", "disarm", "open", "close", 
 var _over: Control = null   # the trigger whose card is open or on its way
 var _open := false
 var _wait := -1.0           # s until the card opens; below 0 nothing is due
-var _by_pointer := false
+var _by_pointer := false     # the pointer alone holds it up, not the keyboard and not a screen that opened it itself
 var _warm := false
 var _idle := 0.0
 var _apex := Vector2.ZERO   # the last point the pointer held on the trigger...
@@ -206,7 +207,7 @@ func _on_enter(trigger: Control) -> void:
 		_left = false   # back on its own trigger
 		_holding = false
 		_next = null
-		_by_pointer = _hovered(trigger)
+		_by_pointer = _hovered(trigger) and not _keyboard_holds(trigger)
 		return
 	if _left or _holding:
 		_next = trigger
@@ -221,8 +222,8 @@ func _on_exit(trigger: Control) -> void:
 	if trigger == _next:
 		_next = null
 	elif trigger == _over and not _holding:
-		if _triggers[trigger.get_instance_id()]["focus"] and trigger.has_focus() and _open:
-			_by_pointer = false   # the keyboard still holds it
+		if _keyboard_holds(trigger):
+			_by_pointer = false
 		elif _by_pointer and _open:
 			_left = true
 		else:
@@ -288,12 +289,13 @@ func _travel(at: Vector2, dt: float) -> void:
 # The pointer or the focus left the window: nothing the pointer had waiting, open or queued outlives it.
 func _window_left() -> void:
 	get_window().set_meta(LOST, true)   # first: the engine can put the pointer back on a trigger while this one lets go
+	var pointed := _over != null and (_by_pointer or not _open)   # with its card closed by a press, a row is lit for the pointer alone
 	if _next != null:
 		_owed = _next
-	elif _by_pointer and not is_holding():
+	elif pointed and not is_holding():
 		_owed = _over
 	_next = null
-	if _by_pointer:
+	if pointed:
 		_drop()
 
 
@@ -355,6 +357,7 @@ func _show() -> void:
 	_wait = -1.0
 	_open = true
 	_warm = true
+	_by_pointer = _by_pointer and not _keyboard_holds(_over)
 	_call(_over, ["open"])
 
 
@@ -421,6 +424,10 @@ func _hovered(trigger: Control) -> bool:
 		return false
 	var under := trigger.get_viewport().gui_get_hovered_control()
 	return under != null and (under == trigger or trigger.is_ancestor_of(under))
+
+
+func _keyboard_holds(trigger: Control) -> bool:
+	return trigger == _over and _open and _triggers[trigger.get_instance_id()]["focus"] and trigger.has_focus()
 
 
 func _on(trigger: Control, at: Vector2) -> bool:

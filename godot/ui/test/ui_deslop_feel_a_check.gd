@@ -8,7 +8,8 @@ extends SceneTree
 #      survives a diagonal across the row below, a stop met on the way takes over, a rebuilt page keeps no old card.
 #   D  a dialog over the map: the map softens, a redraw does not pulse, closing gives it back; the pause menu over it.
 #   Y  the Shipyard: a gun row and its cone light at once and the card waits, sweeping is instant, the trip to the card
-#      crosses a row, the stat tiles share the clock, a tab change drops the card, and a dialog softens the live bay.
+#      crosses a row, the stat tiles share the clock, a tab change drops the card, and a dialog softens the live bay. A
+#      card opened with Tab stays the keyboard's when the pointer comes onto the same row and the window is then lost.
 #   R  the four findings of the first review of PR 4676: a scene torn down under two open menus, a list rebuilt under the
 #      pointer, a trip to a card that turns back (720p to 4K), and a pointer that leaves the window from a card.
 #   W  the two of the second review: the focus or the pointer leaves the window while a card is waiting, open or queued, and
@@ -416,9 +417,9 @@ func _map_review() -> void:
 # The ways the group hears of it. "exit" is what Windows sends, in the engine's order: the rows' own exits, the window's
 # signal, then the notification. "signal" and "note" are its two halves, since each must do alone.
 func _lose(way: String) -> void:
-	if way == "focus":
-		root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
-		return
+	if way in ["focus", "focus, then note"]: root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+	if way == "focus": return
+	if way == "focus, then note": way = "note"
 	if way != "note": root.notify_mouse_exited()
 	if way != "signal": root.propagate_notification(Node.NOTIFICATION_WM_MOUSE_EXIT)
 
@@ -618,6 +619,32 @@ func _shipyard() -> void:
 	check(card.visible and yard._hover_head.text.begins_with("TURNS") and card.get_global_rect().position.y >= turns.get_global_rect().end.y - 1.0, "Y: a stat tile in the same sweep opens at once, under its row (%s)" % yard._hover_head.text)
 	point(OFF)
 	check(not card.visible and yard._hover_row == null, "Y: leaving puts it all out")
+	# Tab opens a card, then the pointer comes onto the same control, then the window is lost
+	for control: Control in [guns[0], turns]:
+		var what := "gun row" if control != turns else "stat tile"
+		for way in ["focus", "note", "focus, then note"]:
+			tips.advance(0.1)
+			control.find_prev_valid_focus().grab_focus()
+			press(KEY_TAB)
+			check(control.has_focus() and card.visible and yard._hover_row == control, "Y: Tab onto a %s opens its card" % what)
+			var words: String = yard._hover_head.text
+			point(centre(control))
+			tips.advance(0.016)
+			_lose(way)
+			var stayed := true
+			for i in 51:
+				if i % 10 == 5: root.update_mouse_cursor_state()
+				tips.advance(0.016)
+				stayed = stayed and card.visible and yard._hover_row == control
+			check(stayed and control.has_focus() and yard._hover_head.text == words, "Y: the %s keeps the card Tab opened, with the pointer on it, when the window is lost (%s)" % [what, way])
+			root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+			point(OFF)
+			tips.advance(0.016)
+			check(card.visible and yard._hover_row == control, "Y: and when the pointer moves to open space afterwards (%s, %s)" % [what, way])
+			control.release_focus()
+			check(not card.visible and yard._hover_row == null and yard._hover_weapon_idx == -1 and tips.current() == null, "Y: it goes when the keyboard leaves the %s (%s)" % [what, way])
+			for i in 5: tips.advance(0.1)
+			check(not tips.is_warm(), "Y: and the group cools (%s, %s)" % [what, way])
 	point(centre(guns[0]))
 	yard._set_tab("refits")
 	check(not card.visible and yard._hover_row == null and tips.current() == null, "Y: a tab change drops the card")
