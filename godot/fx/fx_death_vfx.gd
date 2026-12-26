@@ -248,12 +248,28 @@ static func _retire_anchored(ref: WeakRef) -> void:
 		node.queue_free()
 
 
+# Issue 4717 (R601): a card lives on the effect clock and the lens on real time, and a slow beat or a hit pause stretches the
+# card. Measured on the real clock at 30, 60 and 144 fps: one slow beat with the densest hit pauses costs 0.64 s, two beats
+# 0.88 s. A big death that starts a later beat brings its own cards, which ask again.
+const SHARP_MARGIN_S := 1.0
+
+
+# These cards write no depth, so any far blur would smear them with the sky behind. Benches pass a plain camera or none.
+static func hold_lens(fx, at: float, life: float) -> void:
+	if fx == null or not ("camera" in fx):
+		return
+	var cam = fx.camera
+	if is_instance_valid(cam) and cam.has_method("hold_lens_sharp"):
+		cam.hold_lens_sharp(maxf(0.0, at - float(fx.now)) + life + SHARP_MARGIN_S)
+
+
 static func _spawn_card(fx, src, asset: String, p: Vector3, at: float, life: float, world: float, floor_px: float,
 		node_name: String, soft: bool, power: float, frame, velocity: Vector3, anchor: Node3D,
 		pic_kind: String, role: String, directional := false, axis := Vector3.RIGHT,
 		seam_index := -1, max_extent := 0.0) -> MeshInstance3D:
 	if not p.is_finite() or world <= 0.0 or not ASSETS.has(asset):
 		return null
+	hold_lens(fx, at, life)
 	var core_mod = load("res://fx/layers/core.gd")
 	var mi: MeshInstance3D
 	if is_instance_valid(anchor) and anchor.is_inside_tree():

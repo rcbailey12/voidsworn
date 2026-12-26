@@ -580,7 +580,7 @@ wound, death, hulk, debris piece, station, planet, rock, sky and sound follows t
 5. The standard's anti-drift checks stay green.
 6. AAA exterior lighting, faction micro-detail, true paint and metal separation and engine hygiene, with no lossy `.jpg`
    normal or ORM maps. BattleLens shockwaves, SSR and close-up DoF go on after one look test each; gravity lensing and scorch
-   decals wait for Ryan's pick (R554).
+   decals wait for Ryan's pick (R554). A kill cut and the death cards of `fx_death_vfx.gd` are never blurred (R601).
 
 A fix for one faction is made at the shared root for all six. Why: silo patches kept drifting. Set: Ryan (R420). Still binding
 from the follow-up rulings:

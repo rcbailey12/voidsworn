@@ -34,6 +34,11 @@ var _ct := Vector3.ZERO
 var _drag := 0          # 0 none, 1 pan (left), 2 orbit (right)
 var _drag_moved := 0.0  # px: the farthest this press has been from where it started
 var _drag_from := Vector2.ZERO
+var _left_down := false
+var _right_down := false
+# This left press panned, was cut into by the right button, or was cancelled. Its release is never a click. Only the next
+# left press clears it, so a late, repeated or lost release stays safe (issue 4717).
+var _left_spent := false
 var input_enabled := true
 var keyboard_enabled := true
 var slow_until := 0.0
@@ -52,14 +57,13 @@ var _cut_return := Vector3.ZERO
 var _cut_return_target := Vector3.ZERO
 var _cut_return_elapsed := CUT_RETURN_S
 
-var _close_dof := false
-var _dof_room := 0.0
-var _dof_ease := DOF_RELEASE_S   # seconds into a close-up's eased release; DOF_RELEASE_S when none is running
-var _dof_ease_from := 0.0        # the blur it started from
+var _close_dof := false     # a kill cut is on screen
+var _sharp_left := 0.0      # real seconds a live death card still needs the lens sharp
+var _soft_k := 1.0          # 0 sharp, 1 the zoom's own blur; eases back over DOF_RELEASE_S
 var _nebula_today := OS.get_environment("VS_NEBULA_ROUTE") == "today"   # bench only; read once when the rig is made
 var cinema_zoom_dof := false
 var front_fill_distance := false
-const DOF_AMOUNT := 0.075
+const DOF_AMOUNT := 0.075   # this and the next are the flagship podium's close-up (ui/campaign/flagship_podium.gd)
 const DOF_ENTER_S := 0.55
 const DOF_RELEASE_S := 0.4
 const DOF_CLOSE_LIMIT := 105.0
@@ -94,77 +98,58 @@ func eased_radius() -> float:
 	return _cr
 
 
-# Off is instant, for a battle that is leaving. Issue 4283: ease_out lets the blur go over DOF_RELEASE_S instead, while the
-# kill cut-in's camera flies back to the board.
-func set_close_dof(active: bool, subject_length := 0.0, ease_out := false) -> void:
-	var was_close := _close_dof
+# Issue 4717 (R601): a death card writes no depth, so far blur would smear it with the sky behind it. The lens stays sharp
+# for the whole kill cut and while any death card plays. Off without ease_out is for a battle that is leaving: it drops
+# every hold at once.
+func set_close_dof(active: bool, _subject_length := 0.0, ease_out := false) -> void:
 	_close_dof = active
-	var lens := attributes as CameraAttributesPractical
 	if active:
-		_dof_ease = DOF_RELEASE_S
-		_dof_room = maxf(10.0, subject_length * 1.2)
-		if lens == null:
-			attributes = far_dof(_cr, _dof_room)
-		else:
-			lens.dof_blur_far_transition = far_transition(_dof_room)   # issue 4283: this ship's falloff, not the first kill's
+		_soft_k = 0.0
+	elif ease_out:
+		return   # _step_close_dof brings the zoom's own blur back
+	else:
+		_sharp_left = 0.0
+		_soft_k = 1.0
+	_lens_off()
+
+
+# A death card asks for this many real seconds of sharp lens (fx_death_vfx.gd hold_lens). A shorter ask never cuts a longer one.
+func hold_lens_sharp(seconds: float) -> void:
+	if not is_finite(seconds) or seconds <= 0.0:
 		return
-	if lens == null:
-		return
-	if ease_out and not was_close:
-		return   # a second release: the first one's ease, or the zoom blur, already owns the lens
-	if ease_out and lens.dof_blur_far_enabled:
-		_dof_ease = 0.0
-		_dof_ease_from = lens.dof_blur_amount
-		return
-	_dof_ease = DOF_RELEASE_S
-	lens.dof_blur_far_enabled = false
-	lens.dof_blur_amount = 0.0
+	_sharp_left = maxf(_sharp_left, seconds)
+	_soft_k = 0.0
+	_lens_off()
+
+
+# Change the lens in place. Never swap `attributes`: the menu blur (t3_stage_focus.gd) follows this same resource.
+func _lens_off() -> void:
+	var lens := attributes as CameraAttributesPractical
+	if lens != null:
+		lens.dof_blur_far_enabled = false
+		lens.dof_blur_amount = 0.0
 
 
 func _step_close_dof(dt: float) -> void:
-	if not _close_dof and _dof_ease < DOF_RELEASE_S and attributes is CameraAttributesPractical:
-		_step_dof_release(dt)
+	var sharp := _close_dof or _sharp_left > 0.0
+	_sharp_left = maxf(0.0, _sharp_left - dt)
+	if sharp:
+		_soft_k = 0.0
+		_lens_off()
 		return
-	if not _close_dof:
-		if not cinema_zoom_dof:
-			return
-		var amt := zoom_dof_amount(_cr)
-		if amt > 0.0001:
-			if attributes == null:
-				attributes = far_dof(_cr, ZOOM_DOF_ROOM)
-			var zoom_lens := attributes as CameraAttributesPractical
-			zoom_lens.dof_blur_near_enabled = false
-			zoom_lens.dof_blur_far_distance = _cr + ZOOM_DOF_ROOM
-			zoom_lens.dof_blur_far_transition = far_transition(ZOOM_DOF_ROOM)
-			zoom_lens.dof_blur_amount = amt
-			zoom_lens.dof_blur_far_enabled = true
-		elif attributes is CameraAttributesPractical:
-			attributes.dof_blur_far_enabled = false
-			attributes.dof_blur_amount = 0.0
+	_soft_k = minf(1.0, _soft_k + dt / DOF_RELEASE_S)
+	var amt := zoom_dof_amount(_cr) * smoothstep(0.0, 1.0, _soft_k) if cinema_zoom_dof else 0.0
+	if amt <= 0.0001:
+		_lens_off()
 		return
+	if attributes == null:
+		attributes = far_dof(_cr, ZOOM_DOF_ROOM)
 	var lens := attributes as CameraAttributesPractical
-	if r >= DOF_CLOSE_LIMIT:
-		lens.dof_blur_far_enabled = false
-		lens.dof_blur_amount = 0.0
-		return
-	# Wait for the shot to approach focus before fading in. Keep the target and nearby silhouettes sharp.
-	var near_shot := 1.0 - smoothstep(r * 1.15, r * 1.65, _cr)
-	lens.dof_blur_far_distance = _cr + _dof_room
-	lens.dof_blur_amount = move_toward(lens.dof_blur_amount, DOF_AMOUNT * near_shot, DOF_AMOUNT * dt / DOF_ENTER_S)
-	lens.dof_blur_far_enabled = lens.dof_blur_amount > 0.0001
-
-
-# The kill cut-in's blur going out while the camera pulls back. It lands on the zoom blur's own amount, room and falloff
-# (none past ZOOM_DOF_FAR_R), so the handover shows no step.
-func _step_dof_release(dt: float) -> void:
-	var lens := attributes as CameraAttributesPractical
-	_dof_ease = minf(_dof_ease + dt, DOF_RELEASE_S)
-	var k := smoothstep(0.0, DOF_RELEASE_S, _dof_ease)
-	var room := lerpf(_dof_room, ZOOM_DOF_ROOM, k) if cinema_zoom_dof else _dof_room
-	lens.dof_blur_far_distance = _cr + room
-	lens.dof_blur_far_transition = far_transition(room)
-	lens.dof_blur_amount = lerpf(_dof_ease_from, zoom_dof_amount(_cr) if cinema_zoom_dof else 0.0, k)
-	lens.dof_blur_far_enabled = lens.dof_blur_amount > 0.0001
+	lens.dof_blur_near_enabled = false
+	lens.dof_blur_far_distance = _cr + ZOOM_DOF_ROOM
+	lens.dof_blur_far_transition = far_transition(ZOOM_DOF_ROOM)
+	lens.dof_blur_amount = amt
+	lens.dof_blur_far_enabled = true
 
 
 # Issue 1264: the far plane follows the zoom and pan, so the backdrop system is never cut off. The worst case from the
@@ -205,9 +190,11 @@ static func far_for(radius: float, target: Vector3, board_bounds: Vector2) -> fl
 
 func reset_view(manual := false) -> void:
 	_move_subject = null
-	if manual:
-		_manual_camera()
 	a = -PI / 2.0
+	if manual:
+		_manual_camera()   # may let a kill cut go, which starts its flight back and sets the board's heading
+		_cancel_cut_return()
+		a = _ca + angle_difference(_ca, -PI / 2.0)   # the short way round from what is on screen
 	b = home_b
 	r = home_r
 	t = Vector3(home.x, 0.0, home.z)
@@ -364,7 +351,25 @@ func _manual_camera() -> void:
 # A held drag ends without its release: the window lost focus, or a modal took the mouse (issue 4283). Otherwise the drag
 # would hold off the camera follow until the pointer next moved over the board.
 func cancel_drag() -> void:
+	_left_spent = _left_spent or _left_down
+	_left_down = false
+	_right_down = false
 	_drag = 0
+	_drag_moved = 0.0
+
+
+# One button is up. The drag passes to the other if it is still held.
+func _drop_button(left: bool) -> void:
+	if left:
+		_left_down = false
+	else:
+		_right_down = false
+	if _drag != (1 if left else 2):
+		return
+	if left:
+		_drag = 2 if _right_down else 0
+	else:
+		_drag = 1 if _left_down else 0
 	_drag_moved = 0.0
 
 
@@ -626,13 +631,25 @@ func _note_drag(mm: InputEventMouseMotion) -> void:
 	_drag_moved = maxf(_drag_moved, maxf(mm.position.distance_to(_drag_from), mm.relative.length()))
 
 
-# returns true when the event was a drag the camera used (so a click is not fired at the end of it)
+# returns true when the camera used the event: a wheel step, or the release of a left press that is not a click
 func handle_input(e: InputEvent) -> bool:
-	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_RIGHT and not e.pressed:
-		if _drag == 2:
-			_drag = 0
-			_drag_moved = 0.0
-		return false
+	# What the buttons do is true whether or not input is on, so it is read first. Else a drag or the latch outlives its press.
+	if e is InputEventMouseButton and e.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		var left: bool = e.button_index == MOUSE_BUTTON_LEFT
+		if not e.pressed:
+			_drop_button(left)
+			return left and _left_spent
+		_drop_button(left)   # a new press proves that the last one ended, also when its release never came
+		_left_spent = not left and (_left_spent or _left_down)
+	elif e is InputEventMouseMotion:
+		# Issue 4283, the last resort behind cancel_drag: a release this rig never saw shows in the next motion, which no
+		# longer carries the held button. Let the drag go instead of following a free pointer. The battle sees that motion
+		# first and drops its pending clicks with the drag (battle.gd _press_lost).
+		if _left_down and not e.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			_left_spent = true
+			_drop_button(true)
+		if _right_down and not e.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+			_drop_button(false)
 	if not input_enabled:
 		return false
 	if e is InputEventMouseButton:
@@ -643,33 +660,24 @@ func handle_input(e: InputEvent) -> bool:
 		if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			zoom_at(mb.position, exp(120.0 * 0.0011))
 			return true
-		if mb.button_index == MOUSE_BUTTON_RIGHT:
-			_drag = 2
+		if mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_left_down = true
+				_drag = 1
+			else:
+				_right_down = true
+				_drag = 2
 			_drag_moved = 0.0
 			_drag_from = mb.position
-			return false
-		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed:
-				_drag = 1
-				_drag_moved = 0.0
-				_drag_from = mb.position
-			else:
-				var was := _drag_moved
-				_drag = 0
-				return was > drag_slop(get_viewport())
 	elif e is InputEventMouseMotion:
 		var mm := e as InputEventMouseMotion
-		# Issue 4283, the last resort behind cancel_drag: a release this rig never saw shows in the next motion, which no
-		# longer carries the held button. Let the drag go instead of following a free pointer. The battle sees that motion
-		# first and drops its pending clicks with the drag (battle.gd _press_lost).
-		if _drag != 0 and not mm.button_mask & (MOUSE_BUTTON_MASK_RIGHT if _drag == 2 else MOUSE_BUTTON_MASK_LEFT):
-			cancel_drag()
 		if _drag == 2:
 			orbit(mm.relative.x, mm.relative.y)
 			_note_drag(mm)
 		elif _drag == 1:
 			_note_drag(mm)
-			if _drag_moved > drag_slop(get_viewport()):
+			_left_spent = _left_spent or _drag_moved > drag_slop(get_viewport())
+			if _left_spent:
 				var k := drag_pan_scale(get_viewport())
 				pan_by(-mm.relative.x * k, mm.relative.y * k)
 	return false

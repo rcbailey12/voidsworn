@@ -85,6 +85,27 @@ func _run() -> void:
 	if not b.clicks.is_empty():
 		printerr("FAIL: a HUD gesture or camera drag became a board click")
 		ok = false
+	# Issue 4717: a left pan that the right button cuts into is never a click, whichever button comes up first.
+	for order: Array in [[MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT], [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_LEFT]]:
+		b.clicks.clear()
+		_mouse(p, true)
+		_motion(p + Vector2(20, 0), MOUSE_BUTTON_MASK_LEFT)
+		_mouse(p + Vector2(20, 0), true, MOUSE_BUTTON_RIGHT)
+		var orbiting: bool = b.cam._drag == 2
+		for button: MouseButton in order:
+			_mouse(p + Vector2(20, 0), false, button)
+		var after_pan := b.clicks.size()
+		var let_go: bool = b.cam._drag == 0
+		_mouse(p, true)
+		_mouse(p, false)
+		var name := "left" if order[0] == MOUSE_BUTTON_LEFT else "right"
+		if not orbiting or after_pan != 0 or not let_go or b.clicks.size() != 1:
+			printerr("FAIL A4: a pan and a right press, %s button up first: %d clicks, drag over %s, then a still click gives %d" % [
+				name, after_pan, let_go, b.clicks.size() - after_pan])
+			ok = false
+		else:
+			print("PASS A4: a pan and a right press, %s button up first, is no click, and the next still press is one" % name)
+	b.clicks.clear()
 	var sink := ClickSink.new()
 	sink.position = p - Vector2(4, 4)
 	sink.size = Vector2(8, 8)
