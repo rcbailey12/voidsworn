@@ -5,7 +5,8 @@
 //     godot-import-inputs-v2-<engine16>-<recipe16>-<importer16>-<inputs64>
 //     Prefix (restore-keys):
 //       godot-import-inputs-v2-<engine16>-<recipe16>-<importer16>-
-//     - Importer/prefix inputs: Godot binary sha256, CI recipe scripts, godot/project.godot, tracked .gdignore files,
+//     - Importer/prefix inputs: Godot binary sha256, CI recipe scripts, the settings in godot/project.godot that are not
+//       known to be runtime only (issue 4735, RUNTIME_SETTINGS), tracked .gdignore files,
 //       non-hidden files under godot/addons/ (plugin.cfg, *.gd, helpers; excluding .uid), and any .gd scripts
 //       referenced by tracked .import files or godot/addons/**/*.gd (followed transitively). Any change here invalidates
 //       both the primary key and the prefix so Godot runs a clean cold import.
@@ -53,7 +54,70 @@ const EXCLUDED = [/^godot\/\.godot\/uid_cache\.bin$/, /^godot\/\.godot\/editor\/
   /^godot\/(?!\.godot\/).+\.uid$/];
 const COMPARED_ROOT = 'godot/.godot/imported';
 
+const PROJECT = 'godot/project.godot';
+// Issue 4735: the project settings that no importer reads. A change to one keeps the import cache. Every other setting
+// counts as an import input, a section or key this list does not know included: [importer_defaults], [editor_plugins],
+// [autoload], [filesystem], [editor], config/features, renderer/, textures/ and rendering_device/driver among them.
+// A null entry covers the whole section. A key ending in '/' covers the keys below it, any other key its feature overrides
+// too (config/name.windows). config/project_settings_override stays out on purpose: it names a file with more settings.
+const RUNTIME_SETTINGS = {
+  application: ['config/name', 'config/description', 'config/version', 'config/icon', 'config/windows_native_icon',
+    'config/macos_native_icon', 'config/use_custom_user_dir', 'config/custom_user_dir_name', 'run/', 'boot_splash/'],
+  rendering: ['effects/', 'anti_aliasing/', 'environment/', 'limits/', 'scaling_3d/', 'viewport/',
+    'lights_and_shadows/directional_shadow/', 'lights_and_shadows/positional_shadow/',
+    'rendering_device/pipeline_cache/', 'rendering_device/staging_buffer/', 'rendering_device/vsync/'],
+  audio: null, debug: null, display: null, input: null, input_devices: null, layer_names: null, physics: null, shader_globals: null,
+};
+const isRuntimeSetting = (section, key) => Object.hasOwn(RUNTIME_SETTINGS, section) && (RUNTIME_SETTINGS[section] === null ||
+  RUNTIME_SETTINGS[section].some(known => known.endsWith('/') ? key.startsWith(known) : key === known || key.startsWith(known + '.')));
+
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
+
+// Every [section] key and value of a project.godot, or null when the text is not plain enough to be sure where each one
+// starts and ends. Godot reads the file as a stream of tokens, not lines: a second key or section may follow a value on the
+// same line, ';' starts a comment inside a value and a repeated key wins over the first. All of those give null, and so do
+// control characters, which Godot drops from a key, and bytes that are not UTF-8.
+function projectSettings(text) {
+  if (/[^\t\n\r -\ufffc\ufffe\uffff]/.test(text)) return null;
+  let at = 0;
+  const take = pattern => { pattern.lastIndex = at; const m = pattern.exec(text); if (m) at = pattern.lastIndex; return m; };
+  const block = () => {   // a dictionary, an array or a call such as Color(0, 0, 0, 1), up to its last bracket
+    const open = [];
+    do {
+      const [token] = take(/"(?:[^"\\]|\\[^])*"|[()[\]{}]|[^"()[\]{};=]+/y) ?? [];
+      if (!token) return false;
+      if ('([{'.includes(token)) open.push({ '(': ')', '[': ']', '{': '}' }[token]);
+      else if (')]}'.includes(token) && open.pop() !== token) return false;
+    } while (open.length);
+    return true;
+  };
+  const settings = new Map();
+  let section = '';
+  while (at < text.length) {
+    if (take(/[ \t\r\n]+|;[^\n]*/y)) continue;
+    const tag = take(/\[(\w+)\]/y);
+    if (tag) section = tag[1];
+    else {
+      const key = take(/([^\s"=;()[\]{}]+)[ \t]*=[ \t]*/y);
+      if (!key || settings.has(section + '\n' + key[1])) return null;
+      const value = at;
+      if (!take(/(?:true|false|null|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|[&^]?"(?:[^"\\]|\\[^])*")(?![^ \t\r\n])/y)) {
+        take(/[A-Za-z]\w*(?=\()/y);
+        if (!/[([{]/.test(text[at] ?? '') || !block()) return null;
+      }
+      settings.set(section + '\n' + key[1], { section, key: key[1], value: text.slice(value, at) });
+    }
+    if (!take(/[ \t]*(?:\r?\n|$)/y)) return null;
+  }
+  return [...settings.values()];
+}
+
+// What stands for project.godot in the key: its import settings, or its own blob when they cannot be told apart.
+function projectBlob(row, text) {
+  const settings = text ? projectSettings(text) : null;
+  if (!settings) return row.blob;
+  return 'settings-' + sha256(JSON.stringify(settings.filter(({ section, key }) => !isRuntimeSetting(section, key))));
+}
 
 // Parse `git ls-tree -r -z --full-tree HEAD -- godot` into { mode, type, blob, file } rows.
 function parseLsTree(text) {
@@ -119,7 +183,7 @@ function visibleContext(rows) {
 }
 
 // Importer-defining and global-config inputs that MUST invalidate the restore-keys prefix as well as the primary key:
-//   - godot/project.godot (global importer_defaults, enabled editor plugins, VRAM compression flags)
+//   - godot/project.godot (global importer_defaults, enabled editor plugins, VRAM compression flags; not its runtime settings)
 //   - tracked .gdignore markers (changes which directories are imported)
 //   - all non-hidden tracked files under godot/addons/ (plugin.cfg, *.gd, helpers; excluding .uid)
 //   - any .gd script referenced by a tracked .import file or addon script, followed transitively through preload/load/extends.
@@ -137,7 +201,11 @@ function selectImporterInputs(rows, fileTexts = new Map()) {
   for (const row of blobs) {
     const { file } = row;
     if (skipped(file)) continue;
-    if (file === 'godot/project.godot' || file.endsWith('/.gdignore')) {
+    if (file === PROJECT) {
+      picked.set(file, { ...row, blob: projectBlob(row, textFrom(fileTexts, file)) });
+      continue;
+    }
+    if (file.endsWith('/.gdignore')) {
       picked.set(file, row);
       continue;
     }
@@ -235,6 +303,7 @@ function collectHeadTexts(rows, cwd) {
   const fileTexts = new Map();
   const initial = blobs.filter(r => visible(r.file) &&
     (r.file.endsWith('.import') || (r.file.startsWith('godot/addons/') && r.file.endsWith('.gd')))).map(r => r.file);
+  if (byFile.has(PROJECT)) for (const [file, text] of headBlobs(cwd, [PROJECT])) fileTexts.set(file, text);
   const loaded = new Set();
   let wave = initial;
   while (wave.length) {
@@ -1036,7 +1105,7 @@ if (require.main === module) {
 }
 
 module.exports = { ARMS, WINNER, LOSER, TRACKED_META, baselineHit, IMPORT_EXTS, SKIP_DIRS, RECIPE_FILES, EXCLUDED, ENVELOPE_CLASSES,
-  parseLsTree, extractScriptRefs, selectImporterInputs, selectImportInputs, importerHash, inputsHash, recipeHash, cacheKeys, keysFromRepo,
+  parseLsTree, projectSettings, isRuntimeSetting, extractScriptRefs, selectImporterInputs, selectImportInputs, importerHash, inputsHash, recipeHash, cacheKeys, keysFromRepo,
   trackedImportHashes, writeTrackedMeta, importStemOf, prunePartial, scan, manifest, importParts, parseMd5Sidecar, rsccPayload,
   sceneNodeIds, sceneCheck, scenePayloadCheck, bptcBlocks, bptcCheck, importSettings, settingsReason, importFiles, headBlobs,
   settingsLookup, classifyDiff, compareManifests, compareTrees, armVerdict, verdictLines, summaryTable, excluded, main };

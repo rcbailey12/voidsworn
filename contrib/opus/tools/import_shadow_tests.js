@@ -14,11 +14,15 @@
 // percentages; a stale channel remap (.import [params]) and zeroed BC7 blocks read no; an asset named
 // filesystem_cache_patch.png is compared; within also needs outside_envelope_count 0; caches go through prepare_godot.sh
 // archive and restore, so a pre-manifest archive is refused.
+// Issue 4735: only the settings in project.godot that an importer may read name the import cache. Runtime settings keep it,
+// unknown ones count as import settings, and a file that cannot be read with certainty counts whole.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const { createHash } = require('node:crypto');
+const Module = require('node:module');
 const { spawnSync, execFileSync } = require('node:child_process');
 const shadow = require('../../../tools/ci/import_shadow.js');
 
@@ -986,8 +990,178 @@ function addonSidecarAndSpacesGit() {
   console.log('PASS addon sidecar + spaced res:///relative refs (real Git): both key and prefix invalidate');
 }
 
+// Issue 4735. Each law takes the tool under test, so the same laws can judge a copy with a planted fault.
+const PROJECT = 'godot/project.godot';
+const liveProject = fs.readFileSync(path.join(root, PROJECT), 'utf8').replace(/\r\n/g, '\n');
+// Put a line at the start of a section, or in a new section at the end.
+const withLine = (section, line) => liveProject.includes(`[${section}]\n`)
+  ? liveProject.replace(`[${section}]\n`, () => `[${section}]\n${line}\n`) : liveProject + `\n[${section}]\n\n${line}\n`;
+const change = (from, to) => {
+  assert.equal(liveProject.split(from).length, 2, 'the live project.godot no longer holds one: ' + from);
+  return liveProject.replace(from, () => to);
+};
+// The cache names of a tree whose project.godot holds this text. Its blob id follows the text, as in Git.
+function namesOf(tool, text) {
+  const id = createHash('sha1').update(text).digest('hex');
+  const rows = [[id, PROJECT], [blob('b'), 'godot/ships/hull.glb']].map(([b, file]) => ({ mode: '100644', type: 'blob', blob: b, file }));
+  const { winner_key: exact, winner_prefix: prefix } = tool.cacheKeys({ rows, projectTree: blob('9'), engine: ENGINE, recipeBlobs: RECIPE,
+    fileTexts: new Map([[PROJECT, text]]) });
+  assert(exact.startsWith(prefix));
+  return { exact, prefix };
+}
+const projectLaws = {
+  // Settings the game reads when it runs: a new value, a new setting or a lost one keeps the cache.
+  runtime(tool) {
+    const before = namesOf(tool, liveProject);
+    for (const [what, text] of Object.entries({
+      'the pipeline cache chunk (#4715)': change('pipeline_cache/save_chunk_size_mb=1024.0', 'pipeline_cache/save_chunk_size_mb=2048.0'),
+      'no pipeline cache chunk': change('rendering_device/pipeline_cache/save_chunk_size_mb=1024.0\n', ''),
+      'the version, with marks in the text': change('config/version="0.9.0"', 'config/version="1.0; [editor_plugins] = \\"beta\\""'),
+      'the main scene': change('run/main_scene="res://main/main.tscn"', 'run/main_scene="res://main/other.tscn"'),
+      'the shadow size': change('lights_and_shadows/directional_shadow/size=4096', 'lights_and_shadows/directional_shadow/size=8192'),
+      'a shader global': withLine('shader_globals', 'fx_new={\n"type": "float",\n"value": 1.0\n}'),
+      'an input action': withLine('input', 'fire={\n"deadzone": 0.5,\n"events": [Object(InputEventKey,"keycode":70)]\n}'),
+      'an audio setting': withLine('audio', 'buses/default_bus_layout="res://audio/other.tres"'),
+      'a warning level': withLine('debug', 'gdscript/warnings/unused_signal=1'),
+      'a window size': change('window/size/viewport_width=1920', 'window/size/viewport_width=2560'),
+      'a comment and blank lines': '; a note = [with] {marks}\n\n\n' + liveProject,
+    })) {
+      assert.notEqual(text, liveProject, what);
+      assert.deepEqual(namesOf(tool, text), before, what + ' must keep the import cache');
+    }
+  },
+  // Settings an importer reads, or might: the full name and the prefix both move, so the import starts cold.
+  importing(tool) {
+    const before = namesOf(tool, liveProject);
+    const seen = new Map([[before.exact, 'the live file']]);
+    for (const [what, text] of Object.entries({
+      'a texture default': change('"compress/high_quality": true', '"compress/high_quality": false'),
+      'a default for another importer': withLine('importer_defaults', 'scene={\n"meshes/ensure_tangents": false\n}'),
+      'no importer defaults': liveProject.slice(0, liveProject.indexOf('[importer_defaults]')),
+      'the enabled plugins': change('enabled=PackedStringArray("res://addons/ship_picture_export/plugin.cfg")', 'enabled=PackedStringArray()'),
+      'the engine features': change('PackedStringArray("4.7", "Forward Plus")', 'PackedStringArray("4.8", "Forward Plus")'),
+      'the texture formats': change('textures/vram_compression/import_s3tc_bptc=true', 'textures/vram_compression/import_s3tc_bptc=false'),
+      'another texture format': withLine('rendering', 'textures/vram_compression/import_etc2_astc=true'),
+      'lossless compression': withLine('rendering', 'textures/lossless_compression/force_png=true'),
+      'the renderer': change('renderer/rendering_method="forward_plus"', 'renderer/rendering_method="mobile"'),
+      'the renderer on one system': withLine('rendering', 'renderer/rendering_method.web="gl_compatibility"'),
+      'the graphics driver': change('rendering_device/driver.windows="vulkan"', 'rendering_device/driver.windows="d3d12"'),
+      'the project file version': change('config_version=5', 'config_version=6'),
+      'an autoload': withLine('autoload', 'Saver="*res://autoload/saver.gd"'),
+      'a file system rule': withLine('filesystem', 'import/blender/enabled=false'),
+      'an editor setting': withLine('editor', 'import/reimport_missing_imported_files=false'),
+      'an override file': withLine('application', 'config/project_settings_override="res://other.godot"'),
+      'an unknown section': withLine('brand_new', 'thing=1'),
+      'the same setting in another unknown section': withLine('brand_newer', 'thing=1'),
+      'an unknown rendering setting': withLine('rendering', 'brand_new/thing=1'),
+      'an unknown application setting': withLine('application', 'config/brand_new=1'),
+      'a setting that only starts like a runtime one': withLine('application', 'config/versioning=1'),
+      'a runtime setting in the wrong section': withLine('importer_defaults', 'config/version="1"'),
+      'a section named like a built-in': withLine('constructor', 'thing=1'),
+    })) {
+      const after = namesOf(tool, text);
+      assert.notEqual(after.prefix, before.prefix, what + ' must move the prefix');
+      assert(!seen.has(after.exact), what + ' gives the cache name of ' + seen.get(after.exact));
+      seen.set(after.exact, what);
+    }
+  },
+  // A file this tool cannot read as surely as Godot does counts whole: any change to it moves the cache name.
+  doubtful(tool) {
+    const live = tool.projectSettings(liveProject);
+    assert(live && live.length > 50, 'the live project.godot must be readable, or every edit starts a cold import');
+    const hashed = live.filter(({ section, key }) => !tool.isRuntimeSetting(section, key)).map(({ section, key }) => section + '/' + key);
+    for (const name of ['/config_version', 'application/config/features', 'editor_plugins/enabled', 'rendering/renderer/rendering_method',
+      'rendering/textures/vram_compression/import_s3tc_bptc', 'importer_defaults/texture']) assert(hashed.includes(name), name + ' is an import setting');
+    for (const [what, text] of Object.entries({
+      'two settings on one line': withLine('audio', 'a=1 textures/b=2'),
+      'a section after a value': withLine('audio', 'a=1 [importer_defaults]'),
+      'a section after a string, with its own settings': withLine('audio', 'a="x" [importer_defaults]\ntexture={}'),
+      'a comment inside a value': withLine('audio', 'a={\n; }\n"b": 1\n}'),
+      'a comment after a value': withLine('audio', 'a=1 ; note'),
+      'a repeated setting': withLine('audio', 'a=1\na=2'),
+      'an open bracket': withLine('audio', 'a={\n"b": 1\n'),
+      'crossed brackets': withLine('audio', 'a=[1, {2]}'),
+      'an open string': withLine('audio', 'a="b\n'),
+      'a number that runs into a setting': withLine('audio', 'a=1textures/b=2'),
+      'a bare word': withLine('audio', 'a=yes'),
+      'no value': withLine('audio', 'a='),
+      'a line that is no setting': withLine('audio', 'just words'),
+      'a quoted name': withLine('audio', '"a b"=1'),
+      'a section with a space': withLine('odd section', 'a=1'),
+      'a control character': withLine('audio', 'a\u0001b=1'),
+      'bytes that are not text': withLine('audio', 'a="\ufffd"'),
+      'a byte order mark': '\ufeff' + liveProject,
+    })) {
+      assert.equal(tool.projectSettings(text), null, what + ' must not be read as settings');
+      assert.notEqual(namesOf(tool, text).prefix, namesOf(tool, text + '\n; a note\n').prefix, what + ' must count the whole file');
+    }
+    const row = { mode: '100644', type: 'blob', blob: blob('7'), file: PROJECT };
+    for (const texts of [new Map(), new Map([[PROJECT, '']])]) {
+      assert.equal(tool.selectImporterInputs([row], texts)[0].blob, row.blob, 'without its text the file counts by its blob');
+    }
+  },
+  // The same through real commits: the tool reads HEAD, not the folder.
+  committed(tool) {
+    const dir = fs.mkdtempSync(path.join(tmp, 'project-repo-'));
+    const put = (rel, data) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), data); };
+    const g = (...args) => execFileSync('git', ['-c', 'user.name=CI Fixture', '-c', 'user.email=ci@example.invalid', '-c', 'commit.gpgsign=false',
+      '-c', 'core.autocrlf=false', ...args], { cwd: dir, encoding: 'utf8', timeout: 20000 });
+    const commit = text => { put(PROJECT, text); g('add', '-A'); g('commit', '-qm', 'fixture'); return tool.keysFromRepo(ENGINE, dir); };
+    g('init', '-q', '-b', 'main');
+    for (const file of Object.keys(RECIPE)) put(file, fs.readFileSync(path.join(root, file)));
+    put('godot/ships/hull.glb', 'glb');
+    const first = commit(liveProject);
+    const runtime = commit(change('save_chunk_size_mb=1024.0', 'save_chunk_size_mb=512.0'));
+    assert.deepEqual([runtime.winner_key, runtime.winner_prefix], [first.winner_key, first.winner_prefix], 'a committed runtime setting must keep the cache');
+    put(PROJECT, change('import_s3tc_bptc=true', 'import_s3tc_bptc=false'));
+    assert.equal(tool.keysFromRepo(ENGINE, dir).winner_key, first.winner_key, 'an edit that is not committed does not count');
+    const importing = commit(change('import_s3tc_bptc=true', 'import_s3tc_bptc=false'));
+    assert.notEqual(importing.winner_prefix, first.winner_prefix, 'a committed import setting must move the prefix');
+    assert.notEqual(commit(liveProject + 'a=1 b=2\n').winner_prefix, first.winner_prefix, 'a doubtful file must move the prefix');
+  },
+};
+
+function projectSettingsLaws() {
+  const file = path.join(root, 'tools/ci/import_shadow.js');
+  const source = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  const copyOf = (from, to) => {
+    if (from) assert.equal(source.split(from).length, 2, 'a planted fault must change exactly one place: ' + from);
+    const copy = new Module(file, module);
+    copy.filename = file;
+    copy.paths = module.paths;
+    copy._compile(from ? source.replace(from, () => to) : source, file);
+    return copy.exports;
+  };
+  const control = copyOf();   // unchanged, loaded the way the faults are
+  for (const law of Object.values(projectLaws)) { law(shadow); law(control); }
+  const kept = 'settings.filter(({ section, key }) => !isRuntimeSetting(section, key))';
+  const faults = [
+    ['runtime', 'the whole file counts again', 'if (!settings) return row.blob;', 'return row.blob;'],
+    ['runtime', 'the pipeline cache counts as an import setting', "'rendering_device/pipeline_cache/', ", ''],
+    ['runtime', 'shader globals count as import settings', ', shader_globals: null', ''],
+    ['importing', 'no setting counts', kept, '[]'],
+    ['importing', 'the section does not count', kept, kept + '.map(({ key, value }) => [key, value])'],
+    ['importing', 'an unknown section counts as runtime', 'Object.hasOwn(RUNTIME_SETTINGS, section) && (', '!Object.hasOwn(RUNTIME_SETTINGS, section) || ('],
+    ['importing', 'every rendering setting counts as runtime', "rendering: ['effects/', ", "rendering: ['effects/', 'textures/', 'renderer/', "],
+    ['importing', 'the graphics driver counts as runtime', "'rendering_device/pipeline_cache/', ", "'rendering_device/', "],
+    ['importing', 'an override file counts as runtime', "'config/version', ", "'config/version', 'config/project_settings_override', "],
+    ['importing', 'a longer name counts as a runtime one', "key.startsWith(known + '.')", 'key.startsWith(known)'],
+    ['doubtful', 'the rest of a line is ignored', String.raw`if (!take(/[ \t]*(?:\r?\n|$)/y)) return null;`, String.raw`take(/[^\n]*/y);`],
+    ['doubtful', 'a repeated setting is accepted', String.raw`if (!key || settings.has(section + '\n' + key[1])) return null;`, 'if (!key) return null;'],
+    ['doubtful', 'control characters are accepted', String.raw`if (/[^\t\n\r -\ufffc\ufffe\uffff]/.test(text)) return null;`, ''],
+    ['doubtful', 'a doubtful file does not count', 'if (!settings) return row.blob;', "if (!settings) return 'settings-none';"],
+    ['committed', 'the committed text is never read', 'if (byFile.has(PROJECT)) for', 'if (false) for'],
+  ];
+  for (const [law, what, from, to] of faults) {
+    const copy = copyOf(from, to);
+    assert.throws(() => projectLaws[law](copy), { code: 'ERR_ASSERTION' }, `planted fault not caught by ${law}: ${what}`);
+  }
+  console.log(`PASS project.godot: runtime settings keep the import cache, import and unknown settings move it, a doubtful file counts whole (${faults.length} planted faults)`);
+}
+
 try {
   keysPure();
+  projectSettingsLaws();
   addonSidecarAndSpacesGit();
   workflow();
   summary();

@@ -1,16 +1,20 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const Module = require('node:module');
+const os = require('node:os');
 const path = require('node:path');
 const { makePlan: hostedPlan, gameChecks } = require('../../../tools/ci/plan');
 const { select, WIDE_READ_CHECKS } = require('../../../tools/ci/select_checks');
 const { INVARIANT_ANCHORS, selectLocalChecks } = require('../../../tools/ci/select_local_checks');
-const { listText } = require('../../../tools/ci/godot_registry');
+const registry = require('../../../tools/ci/godot_registry');
 const { makePlan: localPlan } = require('./prepush_check');
+const { buildChecks } = require('./run_all_checks');
 
 // Refs #4083. Compare both planners to the full list: the rows plus the checks found by name (issue 4408).
 const root = path.resolve(__dirname, '../../..');
-const manifest = listText(path.join(root, 'godot'))
+const manifest = registry.listText(path.join(root, 'godot'))
   .split('\n').filter(line => line.startsWith('headless|')).map(line => line.split('|'));
 const distributed = manifest.filter(row => !row[2].startsWith('step:')).map(row => row[1]);
 const mainPlan = hostedPlan({ main: true, paths: ['godot/project.godot'], forceFull: true }).outputs;
@@ -93,3 +97,404 @@ for (const name of INVARIANT_ANCHORS.find(a => a.id === 'fx_shaders_bank').check
   assert(bank.selected.some(c => c.name === name), 'the shader bank manifest needs ' + name);
 }
 console.log('PASS issue 4620: documents, the profile helper and ' + INVARIANT_ANCHORS.length + ' anchors select the checks that read them');
+
+// Issue 4735: the five narrower plans. Each law below takes a selector and states what it must do from facts that are not the
+// selector's own: a written list, the files in Git, or a plain search of the sources. The faults at the end are planted in a
+// copy of the selector, and the named law must fail on each one. An unchanged copy goes first and must pass every law.
+const selectorFile = path.join(root, 'tools/ci/select_checks.js');
+const docsFile = path.join(root, 'tools/ci/docs_only.js');
+function copyOf(file, edits = [], swap = {}) {
+  let text = fs.readFileSync(file, 'utf8');
+  for (const [from, to] of edits) {
+    assert.equal(text.split(from).length, 2, 'a planted fault must change exactly one place: ' + from);
+    text = text.replace(from, () => to);
+  }
+  const copy = new Module(file, module);
+  copy.filename = file;
+  copy.paths = module.paths;
+  const load = Module.createRequire(file);
+  copy.require = id => swap[id] ?? load(id);
+  copy._compile(text, file);
+  return copy.exports;
+}
+const real = require(selectorFile);
+const godot = path.join(root, 'godot');
+const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
+const under = prefix => tracked.filter(file => file.startsWith(prefix));
+const textOf = file => fs.readFileSync(path.join(root, file), 'utf8');
+const nameOf = file => path.posix.basename(file, '.gd');
+const FULL = '1,2,3,4,5,6,7,8';
+// Every file counts as tracked, so a case can name one that does not exist. The list and times are the live ones.
+const live = { list: textOf('godot/tools/ci/godot_checks.txt'), times: textOf('godot/tools/ci/godot_check_times.txt') };
+const index = files => ({ tracked: files, ...live });
+const isNarrow = plan => plan.runGame && plan.gameMode === 'area' && plan.gameCoreShard === 0;
+const inLane = plan => isNarrow(plan) && plan.gameShards.join() === '1' && !plan.rules;
+const isFull = plan => plan.runGame && plan.gameMode === 'full' && plan.gameShards.join() === FULL && plan.gameCoreShard === 1;
+const runsAll = plan => isFull(plan) && plan.rules && plan.skipRows.every(row => real.BROWSER_ROWS.includes(row));
+const isArc = file => /^godot\/story\/data\/arcs\/[^/]+\.json$/.test(file);
+const ARC = 'godot/story/data/arcs/chorus.json', TEST = 'godot/fx/test/seam_4735_check.gd';
+const NODE_ONLY = ['audio_lint.js', 'audio_lint_tests.js', 'ceilings_guard.js', 'ceilings_guard_tests.js', 'date_near.js', 'pre_push_lint.js',
+  'rules_data_audit.js', 'rules_data_audit_tests.js', 'ui_font_lint.js', 'ui_font_lint_tests.js', 'ui_static_laws_lint.js',
+  'ui_static_laws_lint_tests.js', 'ui_unused_symbols.js', 'ui_unused_symbols_tests.js', 'ui_voice_lint.js', 'ui_voice_lint_tests.js']
+  .map(name => 'tools/ci/' + name);
+const CI_CORE = ['plan.js', 'select_checks.js', 'docs_only.js', 'pr_preflight.js', 'godot_registry.js', 'import_shadow.js', 'import_shadow.sh',
+  'prepare_godot.sh', 'prepare_tree.sh', 'campaign_checks.sh', 'late_pr_retry.js', 'select_local_checks.js', 'standing_seconds.json',
+  'ui_voice_lint_baseline.json', 'requirements.txt'].map(name => 'tools/ci/' + name);
+
+// Every file a script loads through a relative require, itself included, each with the file that loads it.
+function loads(file) {
+  const found = new Map([[path.join(root, file), null]]);
+  for (const from of found.keys()) {
+    if (!/\.c?js$/.test(from)) continue;
+    for (const [, id] of fs.readFileSync(from, 'utf8').matchAll(/\brequire\(\s*(?:path\.\w+\(\w+,\s*)?['"]([^'"]+)['"]/g)) {
+      for (const base of [path.dirname(from), root]) {
+        const to = ['', '.js'].map(end => path.resolve(base, id + end)).find(p => fs.statSync(p, { throwIfNoEntry: false })?.isFile());
+        if (to && !found.has(to)) found.set(to, from);
+      }
+    }
+  }
+  return [...found.keys()].map(p => path.relative(root, p).split(path.sep).join('/'));
+}
+
+const laws = {
+  // Fix 2: a linter starts no Godot job. The CI core, a new file and every workflow still start everything.
+  ciTools(s) {
+    for (const file of NODE_ONLY) {
+      assert(fs.existsSync(path.join(root, file)), 'missing tool: ' + file);
+      const plan = s.select([file], true, index);
+      assert(!plan.runGame && !plan.rules, file + ' starts a Godot job');
+    }
+    const core = [...CI_CORE, ...under('.github/'), 'contrib/opus/tools/run_all_checks.js', 'tools/ci/new_core.js', 'tools/ci/lib/x_lint.js',
+      'tools/ci/x_lint.sh', 'tools/ci/x_lint.json', 'tools/ci/date_near_plan.js', 'tools/ci/plan_ceilings_guard.js', '.github/workflows/x_lint.js'];
+    for (const file of core) {
+      assert(runsAll(s.select([file], true, index)), file + ' must run everything');
+      assert(runsAll(s.select([NODE_ONLY[0], ARC, file], true, index)), file + ' must run everything beside other files');
+    }
+  },
+  // Fix 2: a skippable row that loads a tool runs when the tool changes. The rest of the rows never skip.
+  toolReaders(s) {
+    const skippable = new Set(s.ROW_GROUPS.flatMap(group => group.rows));
+    let links = 0;
+    for (const { name, file } of buildChecks().filter(row => skippable.has(row.name))) {
+      for (const tool of loads(path.relative(root, path.resolve(root, file))).filter(to => NODE_ONLY.includes(to))) {
+        links++;
+        assert(!s.select([tool]).skipRows.includes(name), name + ' loads ' + tool + ' and must run');
+      }
+    }
+    assert(links >= 3, 'found only ' + links + ' rows that load a tool');
+    assert(!s.select(['tools/ci/pre_push_lint.js']).skipRows.includes('prepush_check_tests'), 'prepush_check_tests starts the pre-push lint');
+  },
+  // Fix 3: a tool beside a game file adds no shards and hides none.
+  mixedEdits(s) {
+    for (const tool of [...NODE_ONLY, 'tools/recipe/kit.py', 'tools/pc/runner.ps1', 'tools/blender/kits/shared/turrets.py',
+      'contrib/opus/tools/story_copy_tests.js', 'docs/a.md', '.claude/rules/ships.md']) {
+      for (const [file, areas, runners] of [['godot/ui/battle/hud.gd', '2,6', '1,2,3,4'], ['godot/audio/a.wav', '4', '1'],
+        ['godot/campaign/data/campaign_tables.json', '3', '1,2']]) {
+        const plan = s.select([file, tool], true, index);
+        assert(plan.runGame && plan.gameMode === 'area' && plan.gameAreas.join() === areas && plan.gameShards.join() === runners &&
+          plan.gameCoreShard === 1, file + ' with ' + tool + ' gave areas ' + plan.gameAreas + ' on ' + plan.gameShards);
+      }
+      assert(isFull(s.select(['godot/fx/fx.gd', tool], true, index)), 'an effects edit with ' + tool + ' runs every shard');
+    }
+    for (const file of ['tools/pc/godot_check_profile.js', 'contrib/opus/tools/authored_fx_allow.json', 'tools/ci/plan.js', 'new_folder/a.js',
+      'tools/blender/vfx/weapon_layers/a.json']) assert(isFull(s.select(['godot/ui/battle/hud.gd', file], true, index)), file + ' is a game input');
+  },
+  // Fix 1: rules and skills Markdown starts no Godot job. Its readers run, and anything else beside it is code.
+  documents(s) {
+    const rules = under('.claude/rules/'), skills = [...under('.claude/skills/').filter(f => f.endsWith('/SKILL.md')).slice(0, 2),
+      ...under('.agents/skills/').filter(f => f.endsWith('.md')).slice(0, 2)];
+    assert(rules.length >= 4 && skills.length === 4, 'missing rules or skills');
+    for (const files of [...[...rules, ...skills].map(file => [file]), [...rules, ...skills]]) {
+      const plan = s.select(files, true, index);
+      assert(!plan.runGame && !plan.rules, files + ' starts a Godot job');
+      assert(!plan.skipRows.includes('seat_facts_tests') && !plan.skipRows.includes('skills_mirror_tests'), files + ' skips its reader');
+    }
+    assert(!s.ROW_GROUPS.some(group => group.rows.includes('skills_mirror_tests')) && buildChecks().some(row => row.name === 'skills_mirror_tests'),
+      'the skills mirror check must run on every change');
+    for (const file of ['.claude/settings.json', '.claude/hooks/README.md', '.claude/rules/a.js', '.claude/rules/a.md.js', '.claude/rules/a.png',
+      '.claude/rules/deep/a.md', '.claude/rules/../settings.md', '.claude/skills/setup.bat', '.agents/skills/tool.js', '.claude/a.md']) {
+      assert(isFull(s.select([rules[0], file], true, index)), file + ' is code');
+    }
+  },
+  // Fix 4: story arc text runs every check of the story layer, on one runner, with no bot battle and no campaign reads.
+  storyLane(s) {
+    const arcs = under('godot/story/data/arcs/');
+    assert(arcs.length >= 6 && arcs.every(file => file.endsWith('.json')), 'the arcs folder holds only arcs');
+    for (const files of [...arcs.map(file => [file]), arcs, [...arcs, 'docs/a.md']]) {
+      const plan = s.select(files, true, index);
+      assert(inLane(plan) && plan.gameAreas.join() === String(s.STORY_LANE), files + ' must use the story lane');
+    }
+    const names = s.checksForShard(s.STORY_LANE);
+    const written = ['story_test', 'arc_hook_test', 'run_resume_test', 'beat3_paths_test', 'narrative_3616_test', 'story_beat3_test',
+      'story_buff_resume_test', 'faction_bridge_check', 'faction_name_check', 'pkg1a_4049_check', 'pkg2a_4049_check', 'wave3_save_migrate_test',
+      'save_test', 'narrative_modal_3649_test', 'career_honours_test'];
+    // The words that name the arcs, found in the check itself, and the story folder's own checks.
+    const found = distributed.filter(script => script.startsWith('story/') ||
+      /story\/data|load_arc|bind_story_arcs|story\/story\.gd|story\/arc\.gd/.test(textOf('godot/' + script))).map(nameOf);
+    assert(found.length >= 30, 'found only ' + found.length + ' story checks');
+    for (const name of new Set([...written, ...found])) assert(names.includes(name), 'the story lane lost ' + name);
+    assert.equal(new Set(names).size, names.length, 'a check runs twice');
+    assert(names.every(name => distributed.some(script => nameOf(script) === name)), 'the story lane names an unknown check');
+    for (const name of ['unlocked_bot_test', 'round_save_stress', 'map_travel_test']) assert(!names.includes(name), 'the story lane runs ' + name);
+    assert(names.length * 3 < s.checksForShard(3).length, 'the story lane is no smaller than the campaign area');
+  },
+  // Fix 4: each plain test script keeps its wider plan or runs in a lane with itself, its users and the source scans.
+  testLane(s) {
+    const refused = new Map([...manifest.filter(row => row[2].startsWith('step:')).map(row => [row[1], 'its own step']),
+      ...['rules/test/parity_main.gd', 'rules/test/thread_test.gd', 'rules/test/safety/ruled_numbers_test.gd', 'campaign/test/parity_campaign.gd',
+        'campaign/test/hunter_scenarios.gd', 'campaign/test/tree_handoff_test.gd'].map(script => [script, 'a rules job'])]);
+    const seen = new Map();
+    for (const script of tests.keys()) {
+      const plan = s.select(['godot/' + script], true, index);
+      if (!isNarrow(plan)) continue;
+      assert(inLane(plan), script + ' has half a lane');
+      assert(!refused.has(script), script + ' has ' + refused.get(script) + ' and must keep its wider plan');
+      assert(distributed.includes(script), script + ' is not a shard check, so a lane cannot run it');
+      assert.equal(plan.gameAreas.length, 1, script);
+      assert(!seen.has(plan.gameAreas[0]), script + ' shares a number with ' + seen.get(plan.gameAreas[0]));
+      seen.set(plan.gameAreas[0], script);
+    }
+    assert(seen.size >= 500, 'only ' + seen.size + ' tests use a lane');
+    // Two edited tests together: the plan carries both numbers, in the order the runner accepts.
+    const lanes = [...seen], [first, last] = [lanes[0], lanes.at(-1)];
+    const both = s.select(['godot/' + first[1], 'godot/' + last[1]], true, index);
+    assert(inLane(both) && both.gameAreas.join() === [first[0], last[0]].sort((a, b) => a - b).join(), 'two tests need two numbers');
+    // The runner's side: every script that another one names, those with the most users first, and every 60th of the rest.
+    const checked = lanes.filter(([, script], i) => i % 60 === 0 || named.has(script)).sort((a, b) => usersOf(b[1]).size - usersOf(a[1]).size);
+    assert(checked.some(([, script]) => usersOf(script).size > (named.get(script)?.length ?? 0)), 'no test with a user of a user was checked');
+    for (const [lane, script] of checked) {
+      const want = new Set([script, ...[...usersOf(script)].filter(user => distributed.includes(user)), ...READS_TESTS].map(nameOf));
+      assert.deepEqual([...s.checksForShard(lane)].sort(), [...want].sort(), script + ' must run itself, its users and the source scans');
+    }
+  },
+  // Fix 4: any shipped, saved or unknown file beside a story arc or a test ends the lane.
+  production(s) {
+    assert(inLane(s.select([ARC], true, index)) && inLane(s.select([TEST], true, index)), 'the two samples must use a lane');
+    const plain = file => /(?:^|\/)test\/(?:.*\/)?[\w-]+_(?:check|test)\.gd$/.test(file);
+    const others = ['data.js', 'bin/x.bat', 'package.json', 'tools/ci/plan.js', 'tools/ci/x_lint.json', 'contrib/opus/tools/run_all_checks.js',
+      '.github/workflows/checks.yml', '.claude/settings.json', 'tools/pc/godot_check_profile.js', 'contrib/opus/tools/authored_fx_allow.json',
+      'tools/blender/kits/hegemony_station/debris.py', 'tools/blender/vfx/weapon_layers/a.json', 'godot/story/data/arcs/deep/a.json',
+      'godot/story/data/arcs/a.json.import', 'godot/story/data/arcs/a.gd', 'godot/fx/check.gd', 'godot/new/a_check.gd', 'godot/a_test.gd',
+      'godot/rules/test/saved/a_check.gd', 'godot/campaign/test/fixtures/a_test.gd', 'godot/campaign/test/saves/a_test.gd', TEST + '.uid', TEST + '.import'];
+    let files = 0;
+    for (const file of [...under('godot/'), ...others]) {
+      files++;
+      if (!isArc(file)) assert(!isNarrow(s.select([ARC, file], true, index)), file + ' beside a story arc must end the lane');
+      if (!plain(file) || others.includes(file)) assert(!isNarrow(s.select([TEST, file], true, index)), file + ' beside a test must end the lane');
+      if (!isArc(file) && !plain(file)) assert(!isNarrow(s.select([file], true, index)), file + ' alone must not use a lane');
+    }
+    assert(files > 4000, 'read only ' + files + ' files');
+    assert(isFull(s.select(['godot/rules/test/saved/results.json', TEST], true, index)), 'a saved baseline runs everything');
+  },
+  // Fix 4: a lane needs proof. A plan with areas off, a deleted test, an unreadable index or a large change has none.
+  proof(s) {
+    const listed = extra => files => ({ tracked: files, list: live.list + extra, times: live.times });
+    for (const file of [ARC, TEST]) {
+      for (const plan of [s.select([file], false, index), s.select([file])]) assert(isFull(plan), file + ' with the areas off runs every shard');
+    }
+    const many = Array.from({ length: 41 }, (_, i) => `godot/ui/test/many_${i}_check.gd`);
+    for (const [what, files, read] of [
+      ['an unreadable index', [TEST], () => { throw new Error('no index'); }],
+      ['a deleted test', [TEST], () => ({ tracked: [], ...live })],
+      ['a test beside a deleted one', [TEST, 'godot/ui/test/gone_check.gd'], () => ({ tracked: [TEST], ...live })],
+      ['a gpu row', [TEST], listed('gpu|fx/test/seam_4735_check.gd|-|-|x\n')],
+      ['a retired row', [TEST], listed('retired|fx/test/seam_4735_check.gd|-|-|x\n')],
+      ['a step row', [TEST], listed('headless|fx/test/seam_4735_check.gd|step:its own|-|x\n')],
+      ['a name used twice', [TEST, 'godot/ui/test/seam_4735_check.gd'], index],
+      ['more than 40 tests', many, index],
+      ['more seconds than one runner has', [TEST], files => ({ tracked: files, list: live.list, times: 'seam_4735_check 1441\n' })],
+    ]) assert(!isNarrow(s.select(files, true, read)), what + ' must keep the wider plan');
+    // The live reader, with this checkout's own index.
+    const kept = 'godot/' + distributed.find(script => script.startsWith('ui/test/') && tracked.includes('godot/' + script));
+    assert(inLane(s.select([kept], true)) && !isNarrow(s.select([kept, 'godot/ui/test/never_tracked_4735_check.gd'], true)), 'the Git index decides');
+    for (const lane of [0, 7, 99, 101, 999, 1000, NaN]) {
+      assert.throws(() => s.checksForShard(lane), /unknown Godot area/, 'number ' + lane + ' must fail, not run nothing');
+    }
+  },
+};
+
+// The test scripts and, by plain search, which other test scripts hold each one's file name in a string.
+const tests = new Map(under('godot/').filter(file => /\/test\/(?:.*\/)?[^/]+\.gd$/.test(file)).map(file => [file.slice(6), textOf(file)]));
+const named = new Map();
+for (const [script, text] of tests) {
+  for (const base of new Set([...text.matchAll(/["'](?:[^"'\r\n]*\/)?([\w.-]+\.gd)["']/g)].map(m => m[1]))) {
+    for (const other of tests.keys()) if (other !== script && path.posix.basename(other) === base) named.set(other, [...(named.get(other) ?? []), script]);
+  }
+}
+function usersOf(script) {
+  const users = new Set(named.get(script));
+  for (const user of users) for (const next of named.get(user) ?? []) if (next !== script) users.add(next);
+  return users;
+}
+
+// Checks that list folders and look for .gd files. A new one lands here until someone says what it reads.
+const READS_TESTS = ['faction_colour_source_check.gd', 'hud_svg_keep_4297_check.gd'];
+const READS_NO_TESTS = {
+  'pkg1a_4049_check.gd': 'skips test folders', 'pixel_scale_check.gd': 'skips test folders', 'shared_spark_check.gd': 'skips test folders',
+  'faction_name_check.gd': 'skips test folders', 'wave6c_1542_perf_check.gd': 'copies no test folder', 'fx_kind_registry_check.gd': 'lists godot/fx only',
+  'substance_drives_4154_check.gd': 'lists four source folders', 'export_identity_4287_check.gd': 'reads packed files, and the package leaves tests out',
+  'runtime_imports_check.gd': 'follows links from shipped files', 'title_boot_order_burn6_check.gd': 'lists names and reads no text',
+};
+function staticFacts() {
+  const lists = [...tests].filter(([script, text]) => distributed.includes(script) &&
+    /get_files_at|\.get_files\(\)|list_dir_begin/.test(text) && /["']\.?gd["']/.test(text)).map(([script]) => path.posix.basename(script));
+  assert.deepEqual(lists.sort(), [...READS_TESTS, ...Object.keys(READS_NO_TESTS)].sort(),
+    'a check lists .gd files: add it to SOURCE_SCANS in select_checks.js if it reads test scripts, and to one of the two lists here');
+  // The runner finds a test's users by its file name, so no test may be reachable by a class name.
+  for (const [script, text] of tests) assert(!/^\s*class_name\s/m.test(text), script + ' has a class_name, so a check can use it without naming its file');
+  // No shipped scene, script or setting names a plain test, so no other check can reach one except through a test script.
+  const shipped = under('godot/').filter(file => /\.(?:gd|tscn|tres|cfg|godot|sh)$/.test(file) && !tests.has(file.slice(6)));
+  for (const file of shipped) {
+    for (const [, name] of textOf(file).replace(/^\s*[#;].*$/gm, '').matchAll(/["'](?:res:\/\/)?((?:[\w.-]+\/)*test\/[\w./-]+_(?:check|test)\.gd)["']/g)) {
+      assert(!isNarrow(real.select(['godot/' + name], true, index)), file + ' names ' + name + ', so that test may not use a lane');
+    }
+  }
+  // The planner and the Godot jobs load no tool from the narrow list, and no script of theirs names one.
+  const jobs = [...under('.github/').filter(file => !/stale_work\.yml$/.test(file)), ...under('tools/ci/').filter(file => /\.sh$/.test(file)),
+    ...under('godot/').filter(file => /\.(?:sh|js)$/.test(file))];
+  const started = new Set(jobs.flatMap(file => [...textOf(file).matchAll(/\btools\/ci\/[\w.-]+\.js\b/g)].map(m => m[0])).filter(file => tracked.includes(file)));
+  for (const file of ['tools/ci/plan.js', 'tools/ci/select_checks.js', 'tools/ci/godot_registry.js']) assert(started.has(file), 'no job starts ' + file);
+  for (const file of started) {
+    const tools = loads(file).filter(to => NODE_ONLY.includes(to));
+    assert.deepEqual(tools, [], file + ' runs in a CI job and loads a tool that starts no Godot job');
+  }
+  return lists.length;
+}
+
+const faults = [
+  ['ciTools', 'the planner counted as a linter', '|date_near|(?:', '|date_near|plan|(?:'],
+  ['ciTools', 'a linter in a new folder', `'(?:[^/]*_lint[^/]*|`, `'(?:.*_lint[^/]*|`],
+  ['ciTools', 'workflows no longer run everything', `['.github/', new RegExp`, '[new RegExp'],
+  ['ciTools', 'the standing runner no longer runs everything', `, 'contrib/opus/tools/run_all_checks.js'];\n\n// Keep`, '];\n\n// Keep'],
+  ['toolReaders', 'a row that loads the pre-push lint is skipped', 'board_events_review_tests: LINT_READER, ', ''],
+  ['toolReaders', 'the pre-push row is skipped', ', prepush_check_tests: LINT_READER', ''],
+  ['mixedEdits', 'a tool forces all shards again', 'if (isDoc(file) || isToolOnly(file)) continue;', 'if (isDoc(file)) continue;'],
+  ['mixedEdits', 'a game input counts as a tool', ' && !covers(GAME_TOOLS, p)', ''],
+  ['mixedEdits', 'an unknown path is ignored', 'if (!groups.length) return full(', 'if (!groups.length) continue; else if (0) return full('],
+  ['storyLane', 'the lane runs the bot battle', 'gameCoreShard: 0, why: [\n    story', 'gameCoreShard: 1, why: [\n    story'],
+  ['storyLane', 'the campaign story checks are dropped', `STORY_CHECKS = ['story_beat3_test', 'story_buff_resume_test']`, 'STORY_CHECKS = []'],
+  ['storyLane', 'the scan for story readers is dropped', '||\n    STORY_LAYER.test(readSource(script))', ''],
+  ['testLane', 'a check that reads every script is dropped', `, 'hud_svg_keep_4297_check'];`, '];'],
+  ['testLane', 'the users of a test are dropped', 'needed.has(script) || SOURCE_SCANS', 'script === changed[0] || SOURCE_SCANS'],
+  ['testLane', 'the users of a user are dropped', 'for (const script of needed) for (', 'for (const script of changed) for ('],
+  ['testLane', 'the numbers are out of order', 'scripts.map(testLane).sort((a, b) => a - b)', 'scripts.map(testLane).sort((a, b) => b - a)'],
+  ['production', 'any story file is arc text', '^godot\\/story\\/data\\/arcs\\/[\\w-]+\\.json$', '^godot\\/story\\/'],
+  ['production', 'a story arc folder below the first', 'arcs\\/[\\w-]+\\.json$', 'arcs\\/.+\\.json$'],
+  ['production', 'one arc is enough for the lane', 'game.every(file => STORY_ARCS', 'game.some(file => STORY_ARCS'],
+  ['production', 'saved battles count as tests', '(?:saves?|saved|fixtures)\\/', '(?:never)\\/'],
+  ['production', 'a CI file beside a lane', '|| list.some(file => covers(RUN_EVERYTHING, file))) return null', ') return null'],
+  ['proof', 'the area switch is ignored', 'if (!enabled || list.some(', 'if (list.some('],
+  ['proof', 'an unreadable index is trusted', '} catch { return null; }', '} catch {}'],
+  ['proof', 'a deleted test is trusted', 'if (!files.every(file => tracked.includes(file))) return null;', ''],
+  ['proof', 'a gpu row is trusted', 'if (!scripts.every(script => rows.has(script))) return null;', ''],
+  ['proof', 'one runner takes any amount of work', 'TEST_LANE_SECONDS = 1440', 'TEST_LANE_SECONDS = 14400'],
+  ['proof', 'one lane takes any number of tests', 'TEST_LANE_SCRIPTS = 40', 'TEST_LANE_SCRIPTS = 400'],
+  ['proof', 'an unknown number runs nothing', 'if (changed.length !== 1) throw new Error(', 'if (changed.length !== 1) return []; if (0) throw new Error('],
+];
+const docFaults = [
+  ['documents', 'the rules folder counts as code again', '|^\\.claude\\/rules\\/[^/]*$/', '/'],
+  ['documents', 'a folder below the rules counts as docs', 'rules\\/[^/]*$/', 'rules\\//'],
+  ['documents', 'a picture counts as a rule', `if (!path.endsWith('.md') || `, 'if ('],
+];
+const started4735 = Date.now();
+const scanners = staticFacts();
+// The copies share one answer per Git question and one walk of the unchanged godot folder, so the faults stay quick.
+const once = run => {
+  const answers = new Map();
+  return (...call) => {
+    const key = JSON.stringify(call);
+    if (!answers.has(key)) answers.set(key, run(...call));
+    return answers.get(key);
+  };
+};
+const git = { execFileSync: once(execFileSync) };
+const lists = { ...registry, listText: once(registry.listText), testScripts: once(registry.testScripts) };
+const parts = edits => ({ './docs_only': copyOf(docsFile, edits, { 'node:child_process': git }), './godot_registry': lists });
+// The same text as the live selector, loaded the way the faults are.
+const control = copyOf(selectorFile, [], parts());
+for (const law of Object.values(laws)) law(control);
+const planted = [...faults.map(([law, what, from, to]) => [law, what, () => copyOf(selectorFile, [[from, to]], parts())]),
+  ...docFaults.map(([law, what, from, to]) => [law, what, () => copyOf(selectorFile, [], parts([[from, to]]))])];
+for (const [law, what, load] of planted) {
+  const copy = load();
+  assert.throws(() => laws[law](copy), { code: 'ERR_ASSERTION' }, `planted fault not caught by ${law}: ${what}`);
+}
+console.log(`PASS issue 4735: ${Object.keys(laws).length} selection laws, ${planted.length} planted faults and ${scanners} checks that list scripts ` +
+  `(${((Date.now() - started4735) / 1000).toFixed(1)} s)`);
+
+// The hosted plan. A PR and a main push with a proved diff use a lane. plan.js asks for a full run for the nightly sweep, a hand
+// run and any diff it could not prove or that holds a CI input, and nothing narrows that one.
+const pr = paths => hostedPlan({ paths, prHead: 'b'.repeat(40), prepare: true }).outputs;
+const arcPlan = pr([ARC]);
+assert.equal([arcPlan.game_mode, arcPlan.game_shards, arcPlan.game_core_shard, arcPlan.game_shard_count].join(' '), 'area:100 [1] 0 1');
+const pushed = hostedPlan({ main: true, paths: [ARC], prepare: true }).outputs;
+assert.equal([pushed.game_mode, pushed.game_shards, pushed.game_core_shard].join(' '), 'area:100 [1] 0', 'a main push of arc text alone');
+assert(arcPlan.run_game && arcPlan.run_godot_prepare && arcPlan.run_standing && !arcPlan.run_parity && !arcPlan.run_rules_safety && !arcPlan.run_a16);
+for (const file of [NODE_ONLY[0], '.claude/rules/ships.md']) {
+  const plan = pr([file]);
+  assert(plan.run_standing && !plan.run_game && !plan.run_godot_prepare && !plan.run_parity && !plan.run_a16, file + ' needs the standing rows only');
+}
+for (const paths of [[], [ARC], ['.claude/rules/ships.md'], [NODE_ONLY[0]], ['godot/' + distributed[0]]]) {
+  for (const main of [true, false]) {
+    const plan = hostedPlan({ main, paths, branchPaths: null, prHead: 'b'.repeat(40), forceFull: true, prepare: true }).outputs;
+    assert(plan.game_mode === 'full' && plan.game_shards === `[${FULL}]` && plan.game_core_shard === 1 && plan.run_parity &&
+      plan.run_rules_safety && plan.run_a16 && plan.run_godot_prepare, 'a full run is never narrowed: ' + paths);
+    assert(plan.skip_rows.split(',').filter(Boolean).every(row => real.BROWSER_ROWS.includes(row)), 'a full run skips no live row');
+  }
+}
+// The rule plan.js uses for a main push, with the live list: a CI input beside an arc or a test asks for the full run.
+for (const file of [...CI_CORE, '.github/workflows/checks.yml', 'contrib/opus/tools/run_all_checks.js']) {
+  assert(real.covers(real.RUN_EVERYTHING, file), file + ' on main must ask for a full run');
+}
+console.log('PASS issue 4735: hosted plans, with nightly, hand and unproved runs always full');
+
+// The real runner on a small tree, with a stand-in for Godot. Planner and runner agree on a number only through the file's path.
+function runnerWiring() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lane-4735-'));
+  try {
+    const put = (rel, data) => { fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true }); fs.writeFileSync(path.join(tmp, rel), data); };
+    for (const file of ['tools/ci/godot_registry.js', 'godot/tools/ci/run_checks.sh', 'godot/tools/ci/check_scratch.js',
+      'godot/tools/ci/check_godot_log.sh']) put(file, fs.readFileSync(path.join(root, file)));
+    const scripts = { 'fx/test/seam_4735_check.gd': '', 'fx/test/user_4735_check.gd': 'extends "seam_4735_check.gd"', 'ui/test/other_4735_check.gd': '',
+      'ui/test/helper_4735.gd': 'const A = preload("res://fx/test/seam_4735_check.gd")', 'ui/test/last_4735_test.gd': 'const H = preload("helper_4735.gd")',
+      'story/test/tale_4735_test.gd': '', 'campaign/test/bot_4735_check.gd': '', 'render/test/faction_colour_source_check.gd': '',
+      'ui/test/hud_svg_keep_4297_check.gd': '' };
+    for (const [script, text] of Object.entries(scripts)) put('godot/' + script, 'extends SceneTree\n' + text + '\n');
+    const list = 'retired|ui/test/helper_4735.gd|-|-|loaded by a test\n';
+    put('godot/tools/ci/godot_checks.txt', list);
+    put('godot-stub', '#!/bin/sh\nexit 0\n');
+    fs.chmodSync(path.join(tmp, 'godot-stub'), 0o755);
+    const bin = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin') + path.delimiter : '';
+    const slash = p => p.split(path.sep).join('/');
+    const run = mode => {
+      const env = { ...process.env, PATH: bin + process.env.PATH, RUNNER_TEMP: slash(tmp), GODOT: slash(path.join(tmp, 'godot-stub')),
+        GAME_MODE: mode, GAME_SHARD: '1', GAME_SHARD_COUNT: '1' };
+      for (const name of ['GODOT_CI_TREE', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY', 'GODOT_CHECKS_TIMES']) delete env[name];
+      const r = spawnSync(process.execPath, [path.join(root, 'tools/ci/plan.js'), '--game'], { cwd: tmp, env, encoding: 'utf8', timeout: 60000, windowsHide: true });
+      assert.ifError(r.error);
+      return { status: r.status, log: r.stdout + r.stderr, ran: [...r.stdout.matchAll(/^\s*([\w-]+): PASS\b/gm)].map(m => m[1]).filter(name => name !== 'list').sort() };
+    };
+    const lane = 'area:' + real.testLane('fx/test/seam_4735_check.gd');
+    const test = run(lane);
+    assert.equal(test.status, 0, test.log);
+    assert.match(test.log, /list: PASS/, 'a test lane proves the check list');
+    assert.deepEqual(test.ran, ['faction_colour_source_check', 'hud_svg_keep_4297_check', 'last_4735_test', 'seam_4735_check', 'user_4735_check']);
+    const story = run('area:' + real.STORY_LANE);
+    assert.equal(story.status, 0, story.log);
+    assert.match(story.log, /list: PASS/, 'the story lane proves the check list');
+    assert.deepEqual(story.ran, ['tale_4735_test']);
+    // A lane whose test is gone from the merged tree, or that reaches a check with its own step, fails before anything runs.
+    const gone = run('area:' + real.testLane('fx/test/never_4735_check.gd'));
+    assert(gone.status !== 0 && !gone.ran.length && /unknown Godot area/.test(gone.log), gone.log);
+    put('godot/tools/ci/godot_checks.txt', list + 'headless|ui/test/last_4735_test.gd|step:its own|-|x\n');
+    const step = run(lane);
+    assert(step.status !== 0 && !step.ran.length && /last_4735_test\.gd, which runs in its own workflow step/.test(step.log), step.log);
+    // The registry check still fails the lane for a problem in a file the lane does not run.
+    put('godot/tools/ci/godot_checks.txt', list);
+    put('godot/audio/test/no row.gd', 'extends SceneTree\n');
+    const problem = run(lane);
+    assert(problem.status !== 0 && /list: FAIL/.test(problem.log), problem.log);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+}
+runnerWiring();
+console.log('PASS issue 4735: the real runner starts only the lane\'s checks, proves the list and refuses an unknown lane');
