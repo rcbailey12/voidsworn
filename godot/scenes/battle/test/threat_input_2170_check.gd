@@ -213,6 +213,10 @@ func _run() -> void:
 	await _check_empty_off_board_then_hex()
 	await _check_playback()
 	await _check_handoff()
+	await _check_paused_worker()
+	for route in ["G", "HUD"]:
+		for back in [false, true]:
+			await _check_end_after_pick(route, back)
 	_check_rules_halt()
 	for action: String in ["end", "undo", "confirm", "auto-end", "auto-end without worker", "end with prompt"]:
 		await _check_modal(action)
@@ -359,6 +363,43 @@ func _check_handoff() -> void:
 	await process_frame
 	_check(not b.busy and b.enemy_acted and b.sel != "" and b.sel != old, "End plays the enemy activation and hands over to another ship")
 	_check(b.commands == 1 and b._threat_inputs.is_empty(), "Brace queued for the previous ship is discarded")
+	_free_battle(b)
+
+
+func _check_paused_worker() -> void:
+	var b := _battle()
+	var gate := _hold_threat_worker(b)
+	b._on_hud_action("brace", null)
+	paused = true
+	await _release_threat_worker(b, gate)
+	_check(not b._threat_busy and not b._ready_for_input() and b.commands == 0 and b._threat_inputs.size() == 1,
+		"F9 lets the worker finish but keeps Brace waiting")
+	paused = false
+	b._replay_threat_inputs(b._gen)
+	b._replay_threat_inputs(b._gen)
+	_check(b.commands == 1 and b.sent_by == b.sel and b._threat_inputs.is_empty(), "Brace plays exactly once after F9 closes")
+	_free_battle(b)
+
+
+func _check_end_after_pick(route: String, back: bool) -> void:
+	var b := _preview_battle()
+	b.real_select = true
+	var gate := _hold_threat_worker(b)
+	_give(b, "click wing")
+	if back:
+		var original := b._sel_unit()
+		b.hover = Vector2i(original.q, original.r)
+		b._on_click()
+	if route == "G":
+		b._on_key(KEY_G)
+	else:
+		b._on_hud_action("end", null)
+	_check(b.sel == "x04" and b._threat_inputs.size() == (3 if back else 2), route + " waits behind the board picks")
+	await _release_threat_worker(b, gate)
+	await _settle(b)
+	var picked := "x04" if back else "x05"
+	_check(b.sel == picked and b.selects == (2 if back else 1) and b._usable(b._sel_unit()) and b.commands == 0 and b._threat_inputs.is_empty(),
+		route + " for x04 leaves the newly picked " + picked + " ready")
 	_free_battle(b)
 
 
