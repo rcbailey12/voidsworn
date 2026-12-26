@@ -8496,7 +8496,7 @@ func _hud_key_bindings_open() -> bool:
 
 
 func _battle_modal_open() -> bool:
-	return is_instance_valid(hud) and (is_instance_valid(hud.menu) or is_instance_valid(hud.ask_panel) or is_instance_valid(hud.get("endcard")) or _hud_key_bindings_open())
+	return is_instance_valid(hud) and (is_instance_valid(hud.get("menu")) or is_instance_valid(hud.get("ask_panel")) or is_instance_valid(hud.get("endcard")) or _hud_key_bindings_open())
 
 
 func _replay_threat_inputs(g: int) -> void:
