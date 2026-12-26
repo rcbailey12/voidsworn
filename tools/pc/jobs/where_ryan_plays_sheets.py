@@ -85,10 +85,10 @@ VISUAL = re.compile(r'\b(visuals?|look|pictures?|screenshots?|clips?|audio|sound
 # Hold words. Two or more words (TWO) hold in any case. The single ones (LOUD) and HOLD itself (PAUSE) are also everyday
 # English, so they hold in capitals, or in any case where a verdict is said.
 TWO = r"FIX[\s_-]+FIRST|REQUEST(?:ING)?[\s_-]+CHANGES|CHANGES[\s_-]+REQUESTED|APPROVE[\s_-]+WITH[\s_-]+CHANGES" \
-      r"|(?:DO[\s_-]+NOT|DON['\u2019]?T)[\s_-]+MERGE|COMBINE[\s_-]+FIRST|CODE[\s_-]+FAIL(?:ED|S)?"
+      r"|(?:DO[\s_-]+NOT|DON['\u2019]?T)[\s_-]+(?:(?:EVER|YET)[\s_-]+)*(?:(?:(?:ENABLE|ARM|USE|SET|QUEUE|REQUEST|START|ALLOW|TURN[\s_-]+ON)[\s_-]+)?AUTO[\s_-]*)?MERGE|COMBINE[\s_-]+FIRST|CODE[\s_-]+FAIL(?:ED|S)?"
 LOUD = r"BLOCK(?:ING|ED|S|ERS?)?|VETO(?:ED|ES)?|REJECT(?:ED|S|ING|ION)?|FIX(?:ES[\s_-]+FIRST|(?:ES)?[\s_-]+NEEDED)|NOT[\s_-]+(?:READY|APPROVED)" \
-       r"|NO[\s_-]+(?:AUTO[\s_-]+)?(?:MERGE|LAND|CARRY|GO)(?![\s_-]+CONFLICT)" \
-       r"|(?:NOT|DON['\u2019]?T|CAN['\u2019]?T|CANNOT|NEVER)(?:[\s_-]+\w+){0,2}[\s_-]+(?:MERGE|LAND|APPROVE|CARRY)"
+       r"|NO[\s_-]+(?:AUTO[\s_-]*)?(?:MERGE|LAND|CARRY|GO)(?![\s_-]+CONFLICT)" \
+       r"|(?:NOT|DON['\u2019]?T|CAN['\u2019]?T|CANNOT|NEVER)(?:[\s_-]+\w+){0,2}[\s_-]+(?:(?:AUTO)?MERGE|LAND|APPROVE|CARRY)"
 PAUSE = r'HOLD|HELD'
 ANY_HOLD = r'(?<!\w)(?:' + '|'.join((TWO, LOUD, PAUSE)) + r')\b'
 START = r'(?<!\w)(?<!\w\.)(?<![Nn][Oo][Nn][\s-])(?<!NOT\s)'   # not the table in "r.TB.BLOCKING[kind]", and not "NON-BLOCKING"
@@ -122,13 +122,13 @@ NOT = r"(?:(?:can|do|does|did|should|must|will|would|could)\s+not|cannot|(?:ca|d
 LEAD = r'(?:\W|\b(?:%s|chair|t3|so|then|final(?:ly)?|verdict|decision|result|status|outcome|overall|update|correction|edit|my|call|for|from|now|still|sorry' \
        r'|this|it|is|on|i|m|s|re|am|we|are|be|the|an?|review|r\d+|please|let|us|have|has|must|would|vote|pr|pull|request|merg(?:e|ing)|head|branch|commit|to|as|\d+)\b)*?(?<!\w)' % '|'.join(SEATS)
 MORE = r'(?:\s+(?:this|that|it|here|head|pr|commit|one|off|on|the|to|go|be|run|use|for|from|me|enough|review|before|a|r\d+|author|back' \
-       r'|merg(?:e|ed|ing)|land(?:ed|ing)?|captur(?:e|ing))\b)*'
+       r'|(?:auto[\s-]?)?merg(?:e|ed|ing)|land(?:ed|ing)?|captur(?:e|ing))\b)*'
 ENDS = r'\W*$|\s*[;|]|\s*:(?!\W*(?:none|nothing|no|n/?a|0|lifted|cleared|released|over|gone|done|fixed)\b)|\s+(?:yet|for\s+now|until|pending|because|please|again|at)\b'
 FIRM = '|'.join((   # also with a comma after it: "Not ready, the wake is off"
     r'hold(?:ing)?|held|stop(?:ped)?|unacceptable|incomplete|no\s*-?go|(?<=\bthis )blocks|(?:block|reject|veto)(?:ed|ing)?',
-    r'(?!not\s+(?:yet\s+)?(?:merg|land)ed)' + NOT + r'\s+(?:(?:yet|be|auto|safely|ever|now|still|an?|code|quite|going|to)\s+)*(?:merg(?:ed?|ing|eable)|land(?:ed|ing)?|approv(?:ed?|ing)'
+    r'(?!not\s+(?:yet\s+)?(?:merg|land)ed)' + NOT + r'\s+(?:(?:yet|be|auto|enable|arm|use|safely|ever|now|still|an?|code|quite|going|to)[\s-]+)*(?:(?:auto)?merg(?:ed?|ing|eable)|land(?:ed|ing)?|approv(?:ed?|ing)'
     r'|carry|pass(?:ed|ing)?|capture|ship|ready|acceptable|complete|good|ok(?:ay)?|done|finished|safe|clear(?:ed)?)',
-    r'no\s+(?:code\s+)?(?:approval|pass)|(?:code\s+)?(?:pass|approval|merge)\s+(?:is\s+|was\s+)?(?:denied|refused|withheld|not\s+given)|withholding\s+(?:(?:my|the|code)\s+)*(?:pass|approval)',
+    r'no\s+auto[\s-]*merge|(?:pause|disable|cancel|disarm|turn\s+off)\s+(?:the\s+)?auto[\s-]?merge|no\s+(?:code\s+)?(?:approval|pass)|(?:code\s+)?(?:pass|approval|merge)\s+(?:is\s+|was\s+)?(?:denied|refused|withheld|not\s+given)|withholding\s+(?:(?:my|the|code)\s+)*(?:pass|approval)',
     r'(?:[1-9]\d*|one|two|three|there(?:\s+(?:is|are))?)(?:\s+(?:an?|one|two|three|still|open|new|more))*\s+blockers?(?:\s+(?:left|open|remains?|remaining))?'))
 SOFT = '|'.join((
     r"fail(?:s|ed|ing)?|nack|not\s+yet|(?:do\s+not|don['\u2019]?t|(?:must|should)(?:\s+not|n['\u2019]?t)|never)\s+(?:run|use)|hold(?:ing)?\s+for\s[^,;]{0,60}?\bfix(?:es)?|want\s+changes",
@@ -166,14 +166,18 @@ OPENS = re.compile(r'\W*(?:(?:codex|t3)\s+)?(?:%s)\b[\s\d.]*(?:\([^)]*\))?\W*(?:
 PASS_WORDS = re.compile(r'\b(CODE PASS)\b|' + VERDICT_SPOT + r'(PASS)\b', re.I)
 # A pass taken back. In the comment that gives the pass, any word of the first row counts, unless its whole sentence is about a
 # hold. The others are also everyday English (ships withdraw, a tween is cancelled). The second row needs "I" before it, or the
-# pass or the review in its sentence, or to be all the line says. The third needs the pass, or the review right beside it.
-WITHDRAWN = re.compile(r'\b(' + TAKEN_BACK + r'|withdrew|taken\s+back|not\s+an?\s+(?:code\s+)?pass\s+any\s*(?:more|longer)|I\s+no\s+longer\s+(?:pass|stand|approve))\b', re.I)
+# pass or the review in its sentence, or to be all the line says. The third needs the pass, or the review right beside it. FIT is what a
+# verdict no longer is: "Verdict: no longer a pass", "This is no longer approved" (R2 on PR 4629).
+FIT = r'(?:(?:an?|my|the|our)\s+)?(?:(?:code|clean|clear|valid|plain|full|blind|technical)[\s_-]+)*(?:pass(?:es|ed|ing)?|stands?|approv(?:es?|ed|ing)|valid|ready|mergeable|good|ok(?:ay)?|safe|green|clean|clear(?:ed)?|accept(?:ed|able))'
+NO_PASS = r'no\s+longer\s+(?:an?|my|the|our)\s+(?:(?:code|clean|clear|valid|plain|full|blind|technical)[\s_-]+)*pass(?!\s+(?:of\s+its|over|through|per)\b)'
+WITHDRAWN = re.compile(r'\b(' + TAKEN_BACK + r'|withdrew|taken\s+back|not\s+an?\s+(?:code\s+)?pass\s+any\s*(?:more|longer)|' + NO_PASS +
+                       r"|(?:I|we)(?:['\u2019](?:m|d|ll|re))?\s+(?:(?:can|could|do|would|will|am|are)\s+)?no\s+longer\s+(?:(?:able|willing|happy|ready)\s+to\s+)?(?:pass|stand|approve|recommend|support|accept|sign|(?:consider|think|believe|call)\s+(?:(?:this|it|that|the|pr|head)\s+){1,2}(?:(?:is|to\s+be)\s+)?" + FIT + r'))\b', re.I)
 GIVEN = r'(?:pass(?:es)?|verdict|approval|review|sign-?\s?off)'
 NOUNS = r'withdrawal|retraction|revocation|rescission'
 WHOSE = r"\b(?:my|our|the|this|that|its|%s|\w+['\u2019]s)\s+" % '|'.join(SEATS)
 WITHDRAWS = re.compile(r'\b(' + NOUNS + r'|withdraw(?:s|ing|als)?|retract(?:s|ing|ions)?|rescind(?:s|ing)?|revok(?:es?|ing)|supersed(?:es?|ing)'
                        r'|t(?:akes?|aking|ook)\s+(?:(?:it|this|that|' + WHOSE + r'(?:[\w.-]+\s+){0,4}?(?:pass|verdict|approval|review|word)(?:\s+(?:of|on|for|at)\s+(?:\S+\s+){0,4}?\S+)?)\s+)?back)\b', re.I)
-VOIDS = re.compile(r'\b(cancel(?:s|l?ing)?|no\s+longer|(?<!->\s)void(?:s|ing)?|annul\w*|nullif\w+|invalid(?:at\w+)?|disregard|ignore|scrap(?:ped|ping)?|overturn\w*)\b', re.I)
+VOIDS = re.compile(r'\b(cancel(?:s|l?ing)?|no\s+longer(?:\s+' + FIT + r'\b)?|(?<!->\s)void(?:s|ing)?|annul\w*|nullif\w+|invalid(?:at\w+)?|disregard|ignore|scrap(?:ped|ping)?|overturn\w*)\b', re.I)
 # A pass taken back without any of these words: "I was wrong to pass this", "my pass was premature", "do not count my review"
 MINE = r"(?:my|our|(?:%s)['\u2019]s|the(?=\s+(?:(?:code|blind|review|last|earlier|above|previous|old|%s|R?\d+)\s+)*(?:pass|approval)\b))\s+(?:[\w.-]+\s+){0,4}?" % (2 * ('|'.join(SEATS),)) + "(?:" + GIVEN + "|comment)"
 REGRET = re.compile(r'(\b(?:' + '|'.join((
@@ -187,7 +191,10 @@ REGRET = re.compile(r'(\b(?:' + '|'.join((
     r'(?:^|(?<=[.;!?:]\s))\W*(?:(?:sorry|please|update|correction|edit)\b\W*)*(?:(?:I|we)\s+(?:was\s+wrong|made\s+a\s+mistake|spoke\s+too\s+soon|changed\s+my\s+mind|missed\s+(?:one|something))'
     r'|(?:disregard|ignore|scratch|strike|forget|never\s?mind)(?:\s+(?:that|this|it|all|the\s+above|(?:my|the|our)\s+(?:[\w.]+\s+){0,3}(?:above|comment|message|post|note|pass|review|verdict|approval)))?(?:\s+above)?'
     r'|no\s+(?:pass|review|verdict)(?:es|s)?\s+stands?)(?=\s*(?:$|[.,;!])))', re.I)
-PASS_NAMED = re.compile(r'\bcode[\s_-]+pass(?:es)?\b|\bthe\s+(?:(?:above|earlier|last|previous|old|blind|R\d+)\s+)*(?:pass|verdict|approval)\b'
+# "This is no longer a pass", "I can no longer approve" and "so I withdraw this." are about the verdict too. "The bloom is no longer a
+# pass" is about the bloom, and "I withdraw this finding" about a finding.
+PASS_NAMED = re.compile(r"(?:\b(?:this|that|it)(?:\s+(?:is|was)|['\u2019]s)\s+(?:now\s+)?|(?:^|[,;:.!(]|\bso\s)\s*)" + NO_PASS + r'\b|\b(?:I|we)\s+(?:(?:can|could|do|will)\s+)?no\s+longer\s+(?:pass|approve)\b|\b(?:I|we)\s+(?:withdraw|retract|revoke|rescind)\s+this(?=\s*(?:$|[.,;!]))|'
+                        r'\bcode[\s_-]+pass(?:es)?\b|\bthe\s+(?:(?:above|earlier|last|previous|old|blind|R\d+)\s+)*(?:pass|verdict|approval)\b'
                         r'|\b(?:my|this|that|our|\w+[\'\u2019]s)\s+(?:[\w.]+\s+){0,3}(?:pass|verdict|approval)\b|\b(?:all|both|every|each|no)\s+(?:(?:code|blind|earlier|previous|review|old|of|the)\s+)*(?:pass(?:es)?|verdicts?|approvals?)\b', re.I)
 # "my blind review", "the R6 review", and with a dead word right beside it for the third row: "ignore my review", "my review is void"
 REVIEW_NAMED = re.compile(WHOSE + r'(?:(?:above|earlier|last|previous|old|whole|full|own|blind|code|technical|independent|final|visual|R?\d+(?:\.\d+)*|%s)\s+)*reviews?(?:\s+above)?\b|\b(?:all|both|every|each)\s+(?:(?:code|blind|earlier|previous|old|of|the)\s+)*reviews?\b' % '|'.join(SEATS), re.I)
@@ -198,6 +205,7 @@ NEWER = re.compile(r'\W*(?:this|it)\s+(?:(?:pass|verdict|review|comment)\s+)?sup
 I_DO = re.compile(r'\b(?:I|we)(?:[\'\u2019](?:m|ve|ll|d|re))?\s+(?:\w+\s+){0,2}$', re.I)
 ASIDE = re.compile(r'</?\w+>|[][<>-]|\b(?:code[\s_-]+pass|pass(?:es)?|reviews?|above|all|both|every|each|that|those|these|please|are|earlier|previous|last|comment|approval|sign-?\s?off|verdict|update|status|correction|edit|(?:i|we)(?:[\'\u2019]\w+)?|am|must|have to|need to|hereby|my|this|it|the|is|was|now|has|been)\b', re.I)
 THIS_ONE = re.compile(r'\W*(?:$|[^\w\s]|(?:by|at|on|see|for|as|because|until|pending|it|this|pass)\b)', re.I)   # what may follow a word that is all a line says
+THIS_FIT = re.compile(r'\W*(?:$|[^\w\s]|(?:to|since|after|with|here|now|from|and|but|so|by|at|on|for|as|because|until|pending)\b)', re.I)   # or "no longer approved"
 # A short commit has a letter and a digit: a run number, a comment number or a date is never one.
 FULL, SHORT = re.compile(r'\b[0-9a-f]{40}\b'), re.compile(r'\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,39}\b')
 # All a passing header may hold besides the seat, one commit and the verdict. Anything else ("pending", "old", "base") and
@@ -208,6 +216,7 @@ PLAIN = re.compile(r'\b(?:pull request|pr|issue|refs?)\s*#?\d+\b|\b(blind|techni
 
 # A verdict that is a hold word or takes a pass back is read by those rules: "Verdict: the FIX FIRST stands", "My verdict is void"
 READ_ELSEWHERE = re.compile(r'(?:\b(?:my|the|this|it|is|now)\b\W+)*(?:' + '|'.join((ANY_HOLD, WITHDRAWN.pattern, VOIDS.pattern)) + ')', re.I)
+ABOUT_HOLD = re.compile(r'(?:\b(?:my|the|this|it|is|now)\b\W+)*(?:' + VOIDS.pattern + r'\s+(?:(?:an?|the|my|on)\s+)*)?' + ANY_HOLD, re.I)
 
 
 @lru_cache(maxsize=4)
@@ -221,9 +230,9 @@ def sentence(line, at):
     return breaks(line)[after - 1], breaks(line)[after]
 
 
-def decisions(line, own=(), heard=True):
+def decisions(line, own=(), heard=True, given=None):
     """The holds that are a whole sentence, or all that follows a plain label, and in a review the named verdicts that are no pass."""
-    ends = breaks(line)
+    ends, taken = breaks(line), None
     starts = [(start, min(end, start + 400, len(line))) for start, end in zip(ends, ends[1:])]   # a decision is short, and a long line slow
     for label in re.finditer(r'[:|]\s+', line[:400]):   # "Board, Dec 14 00:40 UTC: blocked", "Astra 5.6 blind review R5 (head X) | FAIL | ..."
         before = line[:label.start()]
@@ -235,13 +244,20 @@ def decisions(line, own=(), heard=True):
             yield hold
         named = heard and NAMED_VERDICT.match(line, start, end)
         at = named and named.start(1)   # only the verdict's own words count: "Verdict: pending. No blockers." is a hold
-        if named and not FINE.match(line, at) and not READ_ELSEWHERE.match(line, at) and not OVER.fullmatch(line, at, sentence(line, at)[1]):
-            yield named
+        if named and not FINE.match(line, at) and not OVER.fullmatch(line, at, sentence(line, at)[1]):
+            other = READ_ELSEWHERE.match(line, at)
+            # A dead word that takes nothing back here ("Verdict: void at SHA") still gives no pass, unless a hold is what is dead.
+            about_hold = other and ABOUT_HOLD.match(line, at)
+            if other and not about_hold and taken is None:
+                taken = any(True for _ in taken_back([line], given))
+            if not other or not (about_hold or taken):
+                yield named
 
 
-def live_holds(line, own=(), heard=False, alone=False):
+def live_holds(line, own=(), heard=False, alone=False, given=None):
     """The holds this line gives, as matches with the hold word in group 1. own are the numbers of this pull request and its issue:
-    a HOLD said of another number is that one's. Short sentences count in a comment that is heard, or that says nothing else."""
+    a HOLD said of another number is that one's. Short sentences count in a comment that is heard, or that says nothing else. given is
+    the pass the comment gives itself."""
     for pattern in HOLDS:
         for hold in pattern.finditer(line):
             start, end = sentence(line, hold.start(1))
@@ -252,7 +268,7 @@ def live_holds(line, own=(), heard=False, alone=False):
             if not OVER.fullmatch(line[start:end]):
                 yield hold
     if heard or alone:
-        for hold in decisions(line, own, heard):
+        for hold in decisions(line, own, heard, given):
             if not OVER.fullmatch(line[slice(*sentence(line, hold.start(1)))]):   # "| BLOCKING | none |"
                 yield hold
 
@@ -270,12 +286,15 @@ def taken_back(lines, given=None):
                 named[at] = (PASS_NAMED.search(said), REVIEW_NAMED.search(text), BESIDE.search(text), given or re.search(r'\bPASS(?:ED)?\b', said),
                              OVER.fullmatch(said) or given and given[2] and NEWER.match(said))
             passed, reviewed, beside, about, other = named[at]
-            alone = THIS_ONE.match(line[word.end():]) and len(bare[:word.start()].strip()) < 200 and not plain_rest(bare[:word.start()])
+            # "This is no longer approved" says it all in its own sentence. "The old test is no longer valid" is about the test.
+            fit = word.re is VOIDS and re.match(r'no\s+longer\s+\S', word[1], re.I)
+            before_it = bare[at[0] if fit else 0:word.start()]
+            alone = (THIS_FIT if fit else THIS_ONE).match(line[word.end():]) and len(before_it.strip()) < 200 and not plain_rest(before_it)
             headed = word.re is WITHDRAWS and re.fullmatch(NOUNS, word[1], re.I) and re.search(r'(?:^|[:|.])\W*$', before) and re.match(r'\W*(?:$|:)|\s*[-(,]', after)   # "Retraction: ..."
             if word.re is WITHDRAWS:
                 mine = headed or alone or I_DO.search(before) or passed or reviewed
             else:
-                mine = word.re in (WITHDRAWN, REGRET) or passed or beside or alone and re.match(r'\W*(?:$|(?:this|it)\b)', after, re.I)
+                mine = word.re in (WITHDRAWN, REGRET) or passed or beside or alone and (fit or re.match(r'\W*(?:$|(?:this|it)\b)', after, re.I))
             if mine and not other and (about or alone or passed or reviewed or headed or word.re is REGRET):
                 yield line, word, line[slice(*at)]
 
@@ -417,14 +436,23 @@ COMMENTED = re.compile(r'((?:^[ \t>*+-]*)(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n[\s
                        r'|^ {0,3}<!--(?:-?>|[\s\S]*?--!?>)|<!--(?:-?>|(?:(?!<!--)[^\n])*?--!?>)', re.M)
 
 
+def one_end(body):
+    """A comment with one kind of line end, before anything is read. A browser posts CR LF."""
+    return re.sub(r'\r\n?', '\n', body or '')
+
+
+def uncommented(text, mark, sure=True):
+    """The text with mark for every HTML comment, or only for those that Markdown surely hides. One that never closes hides nothing here."""
+    end = max(text.rfind('-->') + 3, text.rfind('--!>') + 4)
+    return (COMMENTED.sub(lambda m: m[1] or mark, text[:end]) if sure else re.sub(r'(?s)<!--(?:-?>|.*?--!?>)', mark, text[:end])) + text[end:]
+
+
 def visible(body, gap=''):
     """A comment as GitHub shows it: no HTML comments and no tags, "&nbsp;" and an escaped "_" as what they stand for, and no letters
     that cannot be seen. With no gap, one inside a word leaves the word whole, and struck-out words (<del>, <s>) keep their tag, so a
     struck-out pass is not a plain one. With a gap, every one of them parts the words beside it, and only what Markdown surely hides
     is gone. review_verdict.js has the same rules under the same names."""
-    text = body or ''
-    end = max(text.rfind('-->') + 3, text.rfind('--!>') + 4)   # one that never closes hides nothing here
-    text = (COMMENTED.sub(lambda m: m[1] or HID, text[:end]) if gap else re.sub(r'(?s)<!--(?:-?>|.*?--!?>)', HID, text[:end])) + text[end:]
+    text = uncommented(one_end(body), HID, bool(gap))   # one kind of line end before anything looks for one
     text = CELL.sub(' | ', BLOCK.sub('\n', text))
     text = (ANY_TAG.sub(gap, text) if gap else INLINE.sub('', text)).replace(HID, gap)
     text = re.sub(r'[\u00ad\u200b-\u200f\u2060\ufeff\r]', '', re.sub(r'\\(?=[!-/:-@\[-`{-~])', '', html.unescape(text))).replace('\u00a0', ' ')
@@ -435,7 +463,8 @@ def visible(body, gap=''):
 
 # R597: the verdict tag on a comment's last line, and the Board Chair's ruling on the round 4 gate, as tools/pc/review_verdict.js reads them.
 TAG = re.compile(r'<!-- vs-verdict reviewer=(\w+) round=([1-9]\d*) verdict=(CODE_PASS|PASS|FIX_FIRST) at=([0-9a-f]{40}) -->\s*', re.A)
-KIN = {'Astra': 'Codex', 'Opus': 'Claude', 'Fable': 'Claude', 'Sonnet': 'Claude', 'Rey': 'Muse'}   # one model family, one reviewer
+KIN = {'Astra': 'Codex', 'Opus': 'Claude', 'Fable': 'Claude', 'Sonnet': 'Claude', 'Rey': 'Muse', 'Gemini': 'Neon'}   # one model family, one reviewer
+family = lambda seat: KIN.get(seat, seat)
 STRUCK = re.compile(r'~~|<(?:del|s|strike)\b', re.I)
 BASE = re.compile(r'(?im)^(?:base|based on|merge[ -]base)[ :`]{1,4}[0-9a-f]{7,40}[`.]{0,2}[ \t]*$')
 NEAR_HEAD = re.compile(r'(?:\b(?:head|tip|commit|sha|against)\b|^[ >*+-]{0,9}(?:(?:or|aka|vs)\b|(?=[0-9a-f]{4,40}\W{0,3}$)))\W{0,9}(?:(?:is|was|at|now|sha|commit)\b\W{0,9}){0,2}([0-9a-f]{4,40})\b', re.I | re.M)   # "Head is X", and "or X" or X alone on a line
@@ -452,20 +481,52 @@ FIXES = r'\bFIX(?:ES)?[ -]?FIRST\b'
 EARLIER = re.compile(r"(?i)(\b(?:the|after|earlier|prior|previous|old|last)\s+(?:[\w'\u2019]+\s+)?R ?\d+\s+)" + FIXES)
 
 
-def split_tag(body):
-    """(the comment without its tag, the tag as (reviewer, round, verdict, commit) or None). Only the last line with text can be one,
-    and not inside a code fence. A reviewer nobody knows keeps the name, so a FIX_FIRST is never dropped over a misspelled one."""
-    lines, fence = re.split(r'\r?\n', (body or '').rstrip()), ''
-    found = TAG.fullmatch(lines[-1])
-    for line in lines[:-1] if found else ():
-        mark = re.match(r' {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)', line)
-        if mark and not fence:
-            fence = mark[1]
-        elif mark and mark[1].startswith(fence) and not mark[2].strip():
+MARK = re.compile(r'((?:[ \t>*+-]|\d+[.)](?=[ \t]))*)(`{3,}(?=[^`]*$)|~{3,})(.*)')
+
+
+def unclosed(text):
+    """True when a code fence may still be open after this text, so that what follows is part of an example. Only a mark right below the
+    opening one, in the same list or quote, surely closes it. Any other mark that could, and a line outside that list, leaves it in doubt."""
+    fence = lead = ''
+    for line in text.split('\n'):
+        mark = MARK.match(line)
+        if not fence:
+            if mark:
+                fence, lead = mark[2], re.sub(r'[^\s>]', ' ', mark[1])
+            continue
+        ends = mark and mark[2].startswith(fence) and not mark[3].strip(' \t')
+        if ends and mark[1] == lead:
             fence = ''
-    if not found or fence:
-        return body or '', None
-    return '\n'.join(lines[:-1]), (next((seat for seat in SEATS if seat.lower() == found[1].lower()), found[1]), *found.groups()[1:])
+        elif ends or line.strip() and not (line + ' ').startswith(lead):
+            return True
+    return bool(fence)
+
+
+def split_tag(body):
+    """(the comment without its tag, the tag as (reviewer, round, verdict, commit) or None). Only the last line with text can be one. In a
+    code fence only a FIX_FIRST is a tag: a hold always counts, and an example passes nothing. A fence can stand in a hidden comment, so
+    the text is read with those and without. A reviewer nobody knows keeps the name, so a FIX_FIRST is never dropped over a misspelled one."""
+    text = one_end(body)
+    above, _, last = text.rstrip().rpartition('\n')
+    found = TAG.fullmatch(last)
+    if not found or found[3] != 'FIX_FIRST' and (unclosed(above) or unclosed(uncommented(above, ''))):
+        return text, None
+    return above, (next((seat for seat in SEATS if seat.lower() == found[1].lower()), found[1]), *found.groups()[1:])
+
+
+CODE_TAG = r'(?:pre|code|samp|kbd|tt|xmp|listing|plaintext|textarea)\b'
+OPENS_CODE = re.compile(r'(?:[ \t>*+-]|\d+[.)][ \t])*(?:`{3,}[^`]*$|~{3,})| {0,3}(?: {4}|\t)[ \t]*\S|(?:[\s#>*_~+-]|<(?!/?' + CODE_TAG + r')[^>\n]*>)*(?:`|<' + CODE_TAG + ')', re.I)
+
+
+def sampled(body):
+    """True when the first words of a comment stand in code: in a fence, closed or not, under an indent, or in a code span or tag. They
+    show what a verdict looks like and pass nothing. review_verdict.js takes no pass from such a line either."""
+    for line in uncommented(one_end(body), '', False).split('\n'):
+        if OPENS_CODE.match(line):
+            return True
+        if re.search(r'\w', visible(line)):
+            break
+    return False
 
 
 def chair_line(text):
@@ -502,7 +563,7 @@ def read_strictest(body, own, elsewhere):
     if not tag:
         return [said] if said else []
     name, turn, word, at = tag
-    kin = lambda: said and KIN.get(said[0], said[0]) == KIN.get(name, name)
+    kin = lambda: said and family(said[0]) == family(name)
     if not said:
         titled = read_shown('%s blind review R%s\n\n%s' % (name, turn, text), own)
         said = titled if titled and titled[2] in ('hold', 'withdrawn') else None
@@ -532,7 +593,7 @@ def read_shown(body, own=(), elsewhere=None):
     joined = read_lines(visible(body), own, elsewhere)
     apart = read_lines(visible(body, ' '), own, elsewhere) if '<' in (body or '') else joined
     if joined == apart:
-        return joined
+        return joined[:2] + ('unclear', joined[3]) if joined and joined[2] == 'pass' and sampled(body) else joined
     for word in ('hold', 'withdrawn', 'unclear'):
         said = [one for one in (joined, apart) if one and one[2] == word]
         if said:   # the wider of the two: everyone's, about the code, and on every head unless both name a commit
@@ -545,8 +606,8 @@ def read_lines(text, own=(), elsewhere=None):
     comment is read: a hold on any line beats a pass on any other, so does a pass taken back, and doubt never passes. A hold with
     no commit has an empty set. A withdrawal with no reviewer takes back everyone's pass. A hold under a plain pass that is pinned to
     other commits goes to the list elsewhere."""
-    # bold, italics and code marks go, and every kind of hyphen is one
-    lines = [re.sub(r'^[#\s]+|[*`]|(?<!\w)_+|_+(?!\w)', '', re.sub(r'[\u2010-\u2015]', '-', line)).strip() for line in text.splitlines()]
+    # bold, italics and code marks go, every kind of hyphen is one, and so is every run of spaces
+    lines = [re.sub(r'\s+', ' ', re.sub(r'^[#\s]+|[*`]|(?<!\w)_+|_+(?!\w)', '', re.sub(r'[\u2010-\u2015]', '-', line))).strip() for line in text.splitlines()]
     lines = [re.sub(r'[\s:|(]{9,}', ' | ', line) for line in lines if line] or ['']   # a long run of separators is slow to search
     first = lines[0]
     named, plain = SEAT.search(first), not plain_rest(re.sub(ANY_HOLD, '', VISUAL.sub('', first)))
@@ -555,7 +616,7 @@ def read_lines(text, own=(), elsewhere=None):
     given = read_pass(lines, review and named and plain)   # below a heading a pass is read only when the heading is plain
     sure = given and given[1:3] == ('code', True)
     heard, holds = review or named and plain or OPENS.match(first) or given or re.search(r'\b(?:board|chair)\b', first, re.I), []
-    for line, hold in ((line, hold) for line in lines for hold in live_holds(line, own, heard, len(lines) == 1)):
+    for line, hold in ((line, hold) for line in lines for hold in live_holds(line, own, heard, len(lines) == 1, given)):
         before = I_SAY.sub('', line[max(0, hold.start(1) - 2000):hold.start(1)]).strip()
         # Any hold counts in a review, in a comment that gives a pass, below or after a seat's name, and where the first line has
         # the Board in it. Elsewhere it has to be the line's verdict ("Neon: FIX FIRST").
@@ -589,7 +650,8 @@ def standing_verdicts(sha, comments, reviews, own=()):
     A pass counts only when its header is plain and names this one commit. A hold that names no commit counts against every
     head until that reviewer passes this one. A visual verdict never stands for a code review, or lifts a code hold.
     GitHub's own approval passes nothing by itself: its text needs the same plain CODE PASS. Requested changes hold until
-    an approval that has it. Only the owner's account speaks for a reviewer (every seat posts through it)."""
+    an approval that has it. Only the owner's account speaks for a reviewer (every seat posts through it). A word that takes a pass back
+    takes those of its whole model family, whichever of its names it is signed with."""
     standing, notes = {}, []
     said = [(c.get('created_at') or '', c, None) for c in comments] + [(v.get('submitted_at') or '', v, v.get('state')) for v in reviews]
     rows = []
@@ -616,7 +678,7 @@ def standing_verdicts(sha, comments, reviews, own=()):
                 standing[seat, kind] = 'hold'
         elif word == 'withdrawn':
             if about:
-                for who in [who for who, had in standing.items() if had == 'pass' and seat in ('', who[0]) and kind in ('code', who[1])]:
+                for who in [who for who, had in standing.items() if had == 'pass' and family(seat) in ('', family(who[0])) and kind in ('code', who[1])]:
                     del standing[who]
                 notes.append('%s was taken back, or has a word like withdrawn or superseded in it. Post the plain line again by itself'
                              % (seat + "'s pass" if seat else 'every earlier pass'))
@@ -629,8 +691,8 @@ def standing_verdicts(sha, comments, reviews, own=()):
                     standing.pop(('GitHub review', 'code'), None)
             else:
                 # not a plain pass: it adds nothing, lifts no hold, and an older pass from the same reviewer no longer stands
-                if standing.get((seat, kind)) == 'pass':
-                    del standing[seat, kind]
+                for who in [who for who, had in standing.items() if had == 'pass' and family(seat) == family(who[0]) and kind == who[1]]:
+                    del standing[who]
                 notes.append("%s's pass does not name exactly this one commit in a plain first line" % seat)
     return standing, notes
 

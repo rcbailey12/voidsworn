@@ -15,6 +15,8 @@ const FAMILIES = new Map([['neon', 'neon'], ['opus', 'claude'], ['claude', 'clau
   ['astra', 'codex'], ['codex', 'codex'], ['deepseek', 'deepseek']]);
 // Board is a seat, and Neon, Claude or Codex can hold it. Its word can hold a PR, but it is never a family's pass.
 const SIGNERS = new Map([...FAMILIES, ['board', 'board']]);
+// Other names of the same families. They hold and take back like their family, and pass nothing here. Neon is Gemini (R516).
+const VOICES = new Map([...SIGNERS, ['gemini', 'neon'], ['fable', 'claude'], ['sonnet', 'claude']]);
 // Who can own a branch. Muse builds but does not review code. The API arms use OpenAI and Claude models.
 const BUILDERS = new Map([...FAMILIES, ['muse', 'muse'], ['openai', 'codex'], ['sonnet', 'claude']]);
 const CARRY = 'CARRY FORWARD';
@@ -70,10 +72,29 @@ const shown = line => line.replace(UNSEEN, '').replace(/<!--.*?-->|<\/?[a-z][^>]
 
 // R597: the exact verdict a reviewer may add as the last line of a comment. Any other spelling is only an HTML comment.
 const VERDICT_TAG = /^<!-- vs-verdict reviewer=(\w+) round=([1-9]\d*) verdict=(CODE_PASS|PASS|FIX_FIRST) at=([a-f0-9]{40}) -->\s*$/;
-// The lines without the tag, and what the tag says (null without one).
+// True when a code fence may still be open after this text, so that what follows is part of an example. Only a mark right below the
+// opening one, in the same list or quote, surely closes it. Any other mark that could, and a line outside that list, leaves it in doubt.
+const MARK = /^((?:[ \t>*+-]|\d+[.)](?=[ \t]))*)(`{3,}(?=[^`]*$)|~{3,})([^]*)$/;
+function unclosed(text) {
+  let fence;
+  for (const line of text.split('\n')) {
+    const [, lead, mark, more] = MARK.exec(line) ?? [];
+    if (!fence) {
+      if (mark) fence = { mark, lead: lead.replace(/[^\s>]/g, ' ') };
+      continue;
+    }
+    const ends = mark?.startsWith(fence.mark) && !/[^ \t]/.test(more);
+    if (ends && lead === fence.lead) fence = undefined;
+    else if (ends || (line.trim() && !`${line} `.startsWith(fence.lead))) return true;
+  }
+  return Boolean(fence);
+}
+// The lines without the tag, and what the tag says (null without one). In a code fence only a FIX_FIRST is a tag: a hold always counts,
+// and an example passes nothing. A fence can stand in a hidden comment, so the text is read with those and without.
 function splitTag(lines) {
-  const last = lines.findLastIndex(line => line.trim()), m = VERDICT_TAG.exec(lines[last] ?? ''), signer = SIGNERS.get(m?.[1].toLowerCase());
-  return signer ? { rest: lines.slice(0, last), tag: { signer, round: Number(m[2]), verdict: m[3].replace('_', ' '), sha: m[4], line: m[0] } } : { rest: lines, tag: null };
+  const last = lines.findLastIndex(line => line.trim()), m = VERDICT_TAG.exec(lines[last] ?? ''), signer = VOICES.get(m?.[1].toLowerCase()), above = lines.slice(0, last).join('\n');
+  if (!signer || (m[3] !== 'FIX_FIRST' && (unclosed(above) || unclosed(uncommented(above, ''))))) return { rest: lines, tag: null };
+  return { rest: lines.slice(0, last), tag: { signer, round: Number(m[2]), verdict: m[3].replace('_', ' '), sha: m[4], line: m[0] } };
 }
 
 // How a pass names commits. It pins one, and its top lines may name no other. Every word there made of 4 to 40 hex digits counts
@@ -208,16 +229,16 @@ function authorFamilies(branch, named) {
 // ("Withdrawing CODE PASS", "? CODE PASS") is a hold, because dropping it would leave that reviewer's earlier pass standing.
 const HEADER = /^(\W*)(\w+) (blind review R\d+|\(review\)) ?:(.*)$/;
 // "opus/issue-1" is a branch and "board.gd" a file.
-const NAMES = new RegExp(`\\b(${[...SIGNERS.keys()].join('|')})\\b(?!/\\w+-\\d|\\.[a-z]{2,4}\\b)`, 'gi');
+const NAMES = new RegExp(`\\b(${[...VOICES.keys()].join('|')})\\b(?!/\\w+-\\d|\\.[a-z]{2,4}\\b)`, 'gi');
 const OPENS = new RegExp(`^\\W*(${[...SIGNERS.keys()].join('|')})\\b.*\\bCODE PASS\\b`, 'i');
 const HOLD = new RegExp(['FIX(?:ES)?[ -]?FIRST', 'HOLD(?:S|ING)?', 'HELD', 'BLOCK(?:S|ED|ING)?', '(?<!\\b(?:no|zero|0|without) )BLOCKERS?(?! ?: ?(?:none|0))',
   'REQUEST(?:S|ED|ING)? CHANGES', 'CHANGES REQUESTED', 'WITH CHANGES', 'WITHDR(?:AW(?:ING|ALS?|N|S)?|EW)', 'RETRACT(?:ED|ING|IONS?|S)?', 'REVOK(?:E|ED|ING|ES)', 'REVOCATION',
   'RESCIND(?:S|ED|ING)?', 'VOID(?:S|ED|ING)?', 'CANCEL(?:S|L?ED|L?ING)?', 'SUPERSEDED', 'INVALID', 'NO LONGER', '(?<!\\b(?:no|zero|0|without) )VETO(?:E[SD]|ING)?', 'REJECT(?:S|ED|ING|ION)?',
-  '(?:NOT|DON.?T|CAN.?T|CANNOT|NEVER)(?: \\w+){0,2}[ -](?:MERGED?|LAND(?:ED)?|APPROVED?|CARR(?:Y|IED|YING))', 'NO[ -](?:AUTO[ -]?)?(?:MERG(?:E|ING)|LAND(?:ING)?|CARRY)(?![ -](?:tree|conflict|commit|problem|issue|error|blocker)s?\\b)', '(?:NO|NOT|NEVER)(?: \\w+){0,2} CODE PASS'].map(word => `\\b${word}\\b`).join('|'), 'i');
+  '(?:NOT|DON.?T|CAN.?T|CANNOT|NEVER)(?: \\w+){0,2}[ -](?:(?:AUTO)?MERGED?|LAND(?:ED)?|APPROVED?|CARR(?:Y|IED|YING))', 'NO[ -](?:AUTO[ -]?)?(?:MERG(?:E|ING)|LAND(?:ING)?|CARRY)(?![ -](?:tree|conflict|commit|problem|issue|error|blocker)s?\\b)', '(?:NO|NOT|NEVER)(?: \\w+){0,2} CODE PASS'].map(word => `\\b${word}\\b`).join('|'), 'i');
 // A line that says whose verdict it is: "Astra 6.3 blind review R2: ...", "Astra R2: ...", "FIX FIRST | Astra blind review R2 | ...".
 // "Astra's review: VETO" speaks about Astra, so it is not signed.
 const SIGNED = (() => {
-  const who = `(?:${[...SIGNERS.keys()].join('|')})(?: [\\d.]+)?(?: \\([^)]*\\))?`, round = '(?:(?: blind)? review(?: R\\d+)?| \\(review\\)| R\\d+)';
+  const who = `(?:${[...VOICES.keys()].join('|')})(?: [\\d.]+)?(?: \\([^)]*\\))?`, round = '(?:(?: blind)? review(?: R\\d+)?| \\(review\\)| R\\d+)';
   return new RegExp(`^\\W*(?:(?:FIX FIRST|BLOCKING|CODE PASS)(?: (?:at|on))?(?: [a-f0-9]{7,40})? ?[|(] ?)?${who}(?:${round}(?: \\([^)]*\\))? ?(?:[:|,)]|(?=FIX|BLOCK|HOLD|on hold))| ?:)`, 'i');
 })();
 const STRUCK = /~~|<(?:del|s|strike)\b[^>]*>/i;
@@ -238,8 +259,8 @@ const BY_BOARD = /^\W*(?:\d+[.)]\W*)?(?:(?:\w+\/)?board\b(?![\w./-]*\.(?:gd|c?js
 const BOARD_POSTS = new RegExp(`^Board \\(review\\): (?:${NOT_CODE.join('|')}) at [a-f0-9]{40}\\s*$`);
 // "alone" is false when something stands above the line. Then it is an example and no exact Board line.
 function verdictsIn(raw, alone) {
-  const line = plain(raw).trimEnd(), m = HEADER.exec(line), signed = SIGNERS.get(m?.[2].toLowerCase());
-  const holds = word => (signed ? [signed] : [...new Set([...line.matchAll(NAMES)].map(name => SIGNERS.get(name[1].toLowerCase())))]).map(signer => [signer, word]);
+  const line = plain(raw).trimEnd(), m = HEADER.exec(line), name = m?.[2].toLowerCase(), signed = SIGNERS.get(name), voice = VOICES.get(name);
+  const holds = word => (voice ? [voice] : [...new Set([...line.matchAll(NAMES)].map(found => VOICES.get(found[1].toLowerCase())))]).map(signer => [signer, word]);
   const word = HOLD.exec(line)?.[0].toUpperCase();
   // The account belongs to the Board, so a hold that no reviewer signed is the Board's too, whoever else it names.
   if (word) return SIGNED.test(line) ? holds(word) : [['board', word], ...holds(word).filter(([signer]) => signer !== 'board')];
@@ -271,8 +292,8 @@ function blanked(lines) {
 const tooLong = lines => lines.some(line => line.trim().length > 5000);
 // A comment's plain lines, its tag, and the number of the first plain line that shows words.
 function opening(body) {
-  // Keep the spaces before the first word: four of them make it code.
-  const { rest: lines, tag } = splitTag(String(body || '').replace(/^(?:[^\S\n]*\n)+/, '').split(/\r?\n/));
+  // Every kind of line end is one, before anything is read. Keep the spaces before the first word: four of them make it code.
+  const { rest: lines, tag } = splitTag(String(body || '').replace(/\r\n?/g, '\n').replace(/^(?:[^\S\n]*\n)+/, '').split('\n'));
   return { lines, tag, first: Math.max(0, blanked(lines).findIndex((line, i) => !FENCE.test(lines[i]) && /[a-z0-9]/i.test(line))) };
 }
 
@@ -308,18 +329,22 @@ function unescape(text, gap) {
     return old ? ENTITIES[old] + all.slice(1 + old.length) : all.endsWith(';') ? gap || all : all;
   });
 }
+// The text with "mark" for every HTML comment, or only for those that Markdown surely hides. One that never closes hides nothing here.
+function uncommented(text, mark, sure = true) {
+  const end = Math.max(text.lastIndexOf('-->') + 3, text.lastIndexOf('--!>') + 4), head = text.slice(0, end);
+  return (sure ? head.replace(COMMENTED, (all, code) => code ?? mark) : head.replace(/<!--(?:-?>|[^]*?--!?>)/g, mark)) + text.slice(end);
+}
 // The lines of a comment as the page shows them, read as visible() there does: joined, where a comment or a tag inside a word leaves the
 // word whole, and with a gap, where every one of them parts the words beside it and only what Markdown surely hides is gone.
 function visible(text, gap = '') {
-  const end = Math.max(text.lastIndexOf('-->') + 3, text.lastIndexOf('--!>') + 4), shown = text.slice(0, end);
-  const bare = ((gap ? shown.replace(COMMENTED, (all, code) => code ?? HID) : shown.replace(/<!--(?:-?>|[^]*?--!?>)/g, HID)) + text.slice(end)).replace(BLOCK, '\n').replace(CELL, ' | ');
+  const bare = uncommented(text, HID, Boolean(gap)).replace(BLOCK, '\n').replace(CELL, ' | ');
   return unescape((gap ? bare.replace(ANY_TAG, gap) : bare.replace(INLINE, '')).replaceAll(HID, gap), gap).replace(/\r/g, '').split(/[\n\v\f\x1c-\x1e\x85\u2028\u2029]/);
 }
 const SEATS = ['Artoo', 'Astra', 'Neon', 'Opus', 'Fable', 'Sonnet', 'Muse', 'Rey', 'DeepSeek', 'Gemini', 'Claude', 'Codex', 'Board'], ANY_SEAT = SEATS.join('|');
 const SEAT = words(raw`\b(${ANY_SEAT})\b`), REVIEW_WORD = /\b(?:re-?|cross-?)?(?:review(?:ed)?|verdict|look|audit)\b/i, LOOK = /\b(?:visuals?|look|pictures?|screenshots?|clips?|audio|sound)\b/gi;
-const TWO = raw`FIX[\s_-]+FIRST|REQUEST(?:ING)?[\s_-]+CHANGES|CHANGES[\s_-]+REQUESTED|APPROVE[\s_-]+WITH[\s_-]+CHANGES|(?:DO[\s_-]+NOT|DON['\u2019]?T)[\s_-]+MERGE|COMBINE[\s_-]+FIRST|CODE[\s_-]+FAIL(?:ED|S)?`;
-const LOUD = raw`BLOCK(?:ING|ED|S|ERS?)?|VETO(?:ED|ES)?|REJECT(?:ED|S|ING|ION)?|FIX(?:ES[\s_-]+FIRST|(?:ES)?[\s_-]+NEEDED)|NOT[\s_-]+(?:READY|APPROVED)|NO[\s_-]+(?:AUTO[\s_-]+)?(?:MERGE|LAND|CARRY|GO)(?![\s_-]+CONFLICT)` +
-  raw`|(?:NOT|DON['\u2019]?T|CAN['\u2019]?T|CANNOT|NEVER)(?:[\s_-]+\w+){0,2}[\s_-]+(?:MERGE|LAND|APPROVE|CARRY)`;
+const TWO = raw`FIX[\s_-]+FIRST|REQUEST(?:ING)?[\s_-]+CHANGES|CHANGES[\s_-]+REQUESTED|APPROVE[\s_-]+WITH[\s_-]+CHANGES|(?:DO[\s_-]+NOT|DON['\u2019]?T)[\s_-]+(?:(?:EVER|YET)[\s_-]+)*(?:(?:(?:ENABLE|ARM|USE|SET|QUEUE|REQUEST|START|ALLOW|TURN[\s_-]+ON)[\s_-]+)?AUTO[\s_-]*)?MERGE|COMBINE[\s_-]+FIRST|CODE[\s_-]+FAIL(?:ED|S)?`;
+const LOUD = raw`BLOCK(?:ING|ED|S|ERS?)?|VETO(?:ED|ES)?|REJECT(?:ED|S|ING|ION)?|FIX(?:ES[\s_-]+FIRST|(?:ES)?[\s_-]+NEEDED)|NOT[\s_-]+(?:READY|APPROVED)|NO[\s_-]+(?:AUTO[\s_-]*)?(?:MERGE|LAND|CARRY|GO)(?![\s_-]+CONFLICT)` +
+  raw`|(?:NOT|DON['\u2019]?T|CAN['\u2019]?T|CANNOT|NEVER)(?:[\s_-]+\w+){0,2}[\s_-]+(?:(?:AUTO)?MERGE|LAND|APPROVE|CARRY)`;
 const ANY_HOLD = raw`(?<!\w)(?:${TWO}|${LOUD}|HOLD|HELD)\b`, START = raw`(?<!\w)(?<!\w\.)(?<![Nn][Oo][Nn][\s-])(?<!NOT\s)`;
 const BOARD = raw`\W*(?:the\s+)?(?:board(?:\s+chair)?|chair)\b(?:\s*\([^)]*\))?`, POINT = raw`^\W*(?:\d+[.)]\W*)?(?:P\d\W+)?`, VERDICT_SPOT = raw`(?:^|[:|(]|\bverdict\b|\bstill\b)[\s:|(]*`;
 const SAID = raw`(?:\b(?:verdict|decision|outcome)\b(?:\s*\([^)]*\))?|\b(?:I|we|board|chair)\s+(?:(?:still|now)\s+)*(?:says?|votes?|recommends?)\b)(?:[\s:|="'(*-]|\b(?:I|we|say|vote|for|to|it|this|is|still|now|an?|the|my)\b){0,12}`;
@@ -335,11 +360,11 @@ const OTHER = /(?:#|\b(?:pr|pull\s+request|issue)\s+)(\d+)\)?(?:\s+(?:is|stays|g
 const NOT = raw`(?:(?:can|do|does|did|should|must|will|would|could)\s+not|cannot|(?:ca|do|does|did|should|must|wo|would|could|is|are|was)n['\u2019]?t|never|not)`;
 const LEAD = raw`(?:\W|\b(?:${ANY_SEAT}|chair|t3|so|then|final(?:ly)?|verdict|decision|result|status|outcome|overall|update|correction|edit|my|call|for|from|now|still|sorry` +
   raw`|this|it|is|on|i|m|s|re|am|we|are|be|the|an?|review|r\d+|please|let|us|have|has|must|would|vote|pr|pull|request|merg(?:e|ing)|head|branch|commit|to|as|\d+)\b)*?(?<!\w)`;
-const MORE = raw`(?:\s+(?:this|that|it|here|head|pr|commit|one|off|on|the|to|go|be|run|use|for|from|me|enough|review|before|a|r\d+|author|back|merg(?:e|ed|ing)|land(?:ed|ing)?|captur(?:e|ing))\b)*`;
+const MORE = raw`(?:\s+(?:this|that|it|here|head|pr|commit|one|off|on|the|to|go|be|run|use|for|from|me|enough|review|before|a|r\d+|author|back|(?:auto[\s-]?)?merg(?:e|ed|ing)|land(?:ed|ing)?|captur(?:e|ing))\b)*`;
 const ENDS = raw`\W*$|\s*[;|]|\s*:(?!\W*(?:none|nothing|no|n/?a|0|lifted|cleared|released|over|gone|done|fixed)\b)|\s+(?:yet|for\s+now|until|pending|because|please|again|at)\b`;
 const FIRM = [raw`hold(?:ing)?|held|stop(?:ped)?|unacceptable|incomplete|no\s*-?go|(?<=\bthis )blocks|(?:block|reject|veto)(?:ed|ing)?`,
-  raw`(?!not\s+(?:yet\s+)?(?:merg|land)ed)${NOT}\s+(?:(?:yet|be|auto|safely|ever|now|still|an?|code|quite|going|to)\s+)*(?:merg(?:ed?|ing|eable)|land(?:ed|ing)?|approv(?:ed?|ing)|carry|pass(?:ed|ing)?|capture|ship|ready|acceptable|complete|good|ok(?:ay)?|done|finished|safe|clear(?:ed)?)`,
-  raw`no\s+(?:code\s+)?(?:approval|pass)|(?:code\s+)?(?:pass|approval|merge)\s+(?:is\s+|was\s+)?(?:denied|refused|withheld|not\s+given)|withholding\s+(?:(?:my|the|code)\s+)*(?:pass|approval)`,
+  raw`(?!not\s+(?:yet\s+)?(?:merg|land)ed)${NOT}\s+(?:(?:yet|be|auto|enable|arm|use|safely|ever|now|still|an?|code|quite|going|to)[\s-]+)*(?:(?:auto)?merg(?:ed?|ing|eable)|land(?:ed|ing)?|approv(?:ed?|ing)|carry|pass(?:ed|ing)?|capture|ship|ready|acceptable|complete|good|ok(?:ay)?|done|finished|safe|clear(?:ed)?)`,
+  raw`no\s+auto[\s-]*merge|(?:pause|disable|cancel|disarm|turn\s+off)\s+(?:the\s+)?auto[\s-]?merge|no\s+(?:code\s+)?(?:approval|pass)|(?:code\s+)?(?:pass|approval|merge)\s+(?:is\s+|was\s+)?(?:denied|refused|withheld|not\s+given)|withholding\s+(?:(?:my|the|code)\s+)*(?:pass|approval)`,
   raw`(?:[1-9]\d*|one|two|three|there(?:\s+(?:is|are))?)(?:\s+(?:an?|one|two|three|still|open|new|more))*\s+blockers?(?:\s+(?:left|open|remains?|remaining))?`].join('|');
 const SOFT = [raw`fail(?:s|ed|ing)?|nack|not\s+yet|(?:do\s+not|don['\u2019]?t|(?:must|should)(?:\s+not|n['\u2019]?t)|never)\s+(?:run|use)|hold(?:ing)?\s+for\s[^,;]{0,60}?\bfix(?:es)?|want\s+changes`,
   raw`(?:send(?:ing)?|sent|return(?:ed|ing)?)\s+(?:(?:it|this)\s+)?(?:back|to\s+(?:the\s+)?author)|back\s+to\s+(?:the\s+)?author`,
@@ -361,11 +386,14 @@ const OVER = new RegExp(raw`^(?:(?:${BOARD}\s*:)?\W*(?:(?:[\w ]{0,30}[:|]\W*)?${
 const VERDICT_LABEL = /^[\W_]*(?:\d+[.)]\W*)?(?:P\d\W+)?(?:[\w .,&/()#'\u2019+-]{0,60}(?:[:|]|\b(?:verdict|decision|status|result)\b(?:\s+is)?)[\W_]*)?$/i;
 const I_SAY = /\b(?:I|we)\s+(?:(?:still|now)\s+)*(?:say|vote|recommend)\b|\b(?:this|it)\s+(?:is|stays|remains)\b|\bstill\b/gi;
 const SEAT_OPENS = new RegExp(raw`^\W*(?:(?:codex|t3)\s+)?(?:${ANY_SEAT})\b[\s\d.]*(?:\([^)]*\))?\W*(?:[:|,]|$)`, 'i');
-const WITHDRAWN = words(raw`\b(${TAKEN_BACK}|withdrew|taken\s+back|not\s+an?\s+(?:code\s+)?pass\s+any\s*(?:more|longer)|I\s+no\s+longer\s+(?:pass|stand|approve))\b`);
+const FIT = raw`(?:(?:an?|my|the|our)\s+)?(?:(?:code|clean|clear|valid|plain|full|blind|technical)[\s_-]+)*(?:pass(?:es|ed|ing)?|stands?|approv(?:es?|ed|ing)|valid|ready|mergeable|good|ok(?:ay)?|safe|green|clean|clear(?:ed)?|accept(?:ed|able))`;
+const NO_PASS = raw`no\s+longer\s+(?:an?|my|the|our)\s+(?:(?:code|clean|clear|valid|plain|full|blind|technical)[\s_-]+)*pass(?!\s+(?:of\s+its|over|through|per)\b)`;
+const WITHDRAWN = words(raw`\b(${TAKEN_BACK}|withdrew|taken\s+back|not\s+an?\s+(?:code\s+)?pass\s+any\s*(?:more|longer)|${NO_PASS}` +
+  raw`|(?:I|we)(?:['\u2019](?:m|d|ll|re))?\s+(?:(?:can|could|do|would|will|am|are)\s+)?no\s+longer\s+(?:(?:able|willing|happy|ready)\s+to\s+)?(?:pass|stand|approve|recommend|support|accept|sign|(?:consider|think|believe|call)\s+(?:(?:this|it|that|the|pr|head)\s+){1,2}(?:(?:is|to\s+be)\s+)?${FIT}))\b`);
 const NOUNS = 'withdrawal|retraction|revocation|rescission', WHOSE = raw`\b(?:my|our|the|this|that|its|${ANY_SEAT}|\w+['\u2019]s)\s+`;
 const WITHDRAWS = words(raw`\b(${NOUNS}|withdraw(?:s|ing|als)?|retract(?:s|ing|ions)?|rescind(?:s|ing)?|revok(?:es?|ing)|supersed(?:es?|ing)` +
   raw`|t(?:akes?|aking|ook)\s+(?:(?:it|this|that|${WHOSE}(?:[\w.-]+\s+){0,4}?(?:pass|verdict|approval|review|word)(?:\s+(?:of|on|for|at)\s+(?:\S+\s+){0,4}?\S+)?)\s+)?back)\b`);
-const VOID = raw`\b(cancel(?:s|l?ing)?|no\s+longer|(?<!->\s)void(?:s|ing)?|annul\w*|nullif\w+|invalid(?:at\w+)?|disregard|ignore|scrap(?:ped|ping)?|overturn\w*)\b`, VOIDS = words(VOID);
+const VOID = raw`\b(cancel(?:s|l?ing)?|no\s+longer(?:\s+${FIT}\b)?|(?<!->\s)void(?:s|ing)?|annul\w*|nullif\w+|invalid(?:at\w+)?|disregard|ignore|scrap(?:ped|ping)?|overturn\w*)\b`, VOIDS = words(VOID);
 const MINE = raw`(?:my|our|(?:${ANY_SEAT})['\u2019]s|the(?=\s+(?:(?:code|blind|review|last|earlier|above|previous|old|${ANY_SEAT}|R?\d+)\s+)*(?:pass|approval)\b))\s+(?:[\w.-]+\s+){0,4}?(?:pass(?:es)?|verdict|approval|review|sign-?\s?off|comment)`;
 const REGRET = words(raw`(\b(?:(?:I|we)\s+(?:was|were)\s+(?:wrong|mistaken|too\s+(?:quick|early|fast))\s+to\s+(?:pass|approve|sign)|(?:I|we)\s+should(?:\s+not|n['\u2019]?t)\s+have\s+(?:passed|approved|signed)` +
   raw`|(?:I|we)\s+un-?(?:pass|approve)|un-?(?:pass|approv)ing\s+(?:this|it)|t(?:ake|aking|ook)\s+back\s+(?:what|everything)\s+(?:I|we)\s+said|(?:remov|pull|drop|undo|never\s?mind|revers|delet|strik|discard)(?:e|es|ed|ing|ping|ped)?\s+${MINE}` +
@@ -373,16 +401,19 @@ const REGRET = words(raw`(\b(?:(?:I|we)\s+(?:was|were)\s+(?:wrong|mistaken|too\s
   raw`|${MINE}\s+(?:is|was)\s+(?:(?:now|also|an?)\s+)*(?:mistake|premature|(?:in\s+)?error|wrong|stale|out\s+of\s+date|outdated|not\s+valid|no\s+good|too\s+early|dead|off))\b` +
   raw`|(?:^|(?<=[.;!?:]\s))\W*(?:(?:sorry|please|update|correction|edit)\b\W*)*(?:(?:I|we)\s+(?:was\s+wrong|made\s+a\s+mistake|spoke\s+too\s+soon|changed\s+my\s+mind|missed\s+(?:one|something))` +
   raw`|(?:disregard|ignore|scratch|strike|forget|never\s?mind)(?:\s+(?:that|this|it|all|the\s+above|(?:my|the|our)\s+(?:[\w.]+\s+){0,3}(?:above|comment|message|post|note|pass|review|verdict|approval)))?(?:\s+above)?|no\s+(?:pass|review|verdict)(?:es|s)?\s+stands?)(?=\s*(?:$|[.,;!])))`);
-const PASS_NAMED = /\bcode[\s_-]+pass(?:es)?\b|\bthe\s+(?:(?:above|earlier|last|previous|old|blind|R\d+)\s+)*(?:pass|verdict|approval)\b|\b(?:my|this|that|our|\w+['\u2019]s)\s+(?:[\w.]+\s+){0,3}(?:pass|verdict|approval)\b|\b(?:all|both|every|each|no)\s+(?:(?:code|blind|earlier|previous|review|old|of|the)\s+)*(?:pass(?:es)?|verdicts?|approvals?)\b/i;
+// "This is no longer a pass", "I can no longer approve" and "so I withdraw this." are about the verdict too. "The bloom is no longer a
+// pass" is about the bloom, and "I withdraw this finding" about a finding.
+const PASS_NAMED = new RegExp(raw`(?:\b(?:this|that|it)(?:\s+(?:is|was)|['\u2019]s)\s+(?:now\s+)?|(?:^|[,;:.!(]|\bso\s)\s*)${NO_PASS}\b|\b(?:I|we)\s+(?:(?:can|could|do|will)\s+)?no\s+longer\s+(?:pass|approve)\b|\b(?:I|we)\s+(?:withdraw|retract|revoke|rescind)\s+this(?=\s*(?:$|[.,;!]))|` + /\bcode[\s_-]+pass(?:es)?\b|\bthe\s+(?:(?:above|earlier|last|previous|old|blind|R\d+)\s+)*(?:pass|verdict|approval)\b|\b(?:my|this|that|our|\w+['\u2019]s)\s+(?:[\w.]+\s+){0,3}(?:pass|verdict|approval)\b|\b(?:all|both|every|each|no)\s+(?:(?:code|blind|earlier|previous|review|old|of|the)\s+)*(?:pass(?:es)?|verdicts?|approvals?)\b/.source, 'i');
 const REVIEW_NAMED = raw`${WHOSE}(?:(?:above|earlier|last|previous|old|whole|full|own|blind|code|technical|independent|final|visual|R?\d+(?:\.\d+)*|${ANY_SEAT})\s+)*reviews?(?:\s+above)?\b|\b(?:all|both|every|each)\s+(?:(?:code|blind|earlier|previous|old|of|the)\s+)*reviews?\b`;
 const REVIEWED = new RegExp(REVIEW_NAMED, 'i'), BESIDE = new RegExp(raw`${VOID}\s+(?:${REVIEW_NAMED})|(?:${REVIEW_NAMED})\s+(?:(?:is|was|are|has|been|now|as|to|be)\s+)*${VOID}`, 'i');
 const HEADED = /^[^:|]{0,120}\breview\b[^:|]{0,60}[:|](?=\s)/i, NEWER = /^\W*(?:this|it)\s+(?:(?:pass|verdict|review|comment)\s+)?supersedes\b/i, I_DO = /\b(?:I|we)(?:['\u2019](?:m|ve|ll|d|re))?\s+(?:\w+\s+){0,2}$/i;
 const ASIDE = /<\/?\w+>|[\][<>-]|\b(?:code[\s_-]+pass|pass(?:es)?|reviews?|above|all|both|every|each|that|those|these|please|are|earlier|previous|last|comment|approval|sign-?\s?off|verdict|update|status|correction|edit|(?:i|we)(?:['\u2019]\w+)?|am|must|have to|need to|hereby|my|this|it|the|is|was|now|has|been)\b/gi;
-const THIS_ONE = /^\W*(?:$|[^\w\s]|(?:by|at|on|see|for|as|because|until|pending|it|this|pass)\b)/i;
+const THIS_ONE = /^\W*(?:$|[^\w\s]|(?:by|at|on|see|for|as|because|until|pending|it|this|pass)\b)/i, THIS_FIT = /^\W*(?:$|[^\w\s]|(?:to|since|after|with|here|now|from|and|but|so|by|at|on|for|as|because|until|pending)\b)/i;
 const FULL = /\b[0-9a-f]{40}\b/g, SHORT = raw`\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,39}\b`, SHORTS = new RegExp(SHORT, 'g');
 const PLAIN_WORDS = new RegExp(raw`\b(?:pull request|pr|issue|refs?)\s*#?\d+\b|\b(?:blind|technical|code|independent|final|(?:re-?|cross-?)?review(?:ed)?|verdict|via|antigravity|chair|r\d+|round|low|med|medium|high|xhigh|max|at|on|for|to|the|exact|head|commit|sha|pinned|pull request|pr|issue|refs?)\b` +
   raw`|['\u2019]s\b|#\d+|\b\d{1,2}(?:\.\d+)*\b|[\s()|,.:;]+`, 'gi');
 const READ_ELSEWHERE = new RegExp(raw`^(?:\b(?:my|the|this|it|is|now)\b\W+)*(?:${ANY_HOLD}|${WITHDRAWN.source}|${VOID})`, 'i');
+const ABOUT_HOLD = new RegExp(raw`^(?:\b(?:my|the|this|it|is|now)\b\W+)*(?:${VOID}\s+(?:(?:an?|the|my|on)\s+)*)?${ANY_HOLD}`, 'i');
 const EARLIER = /(\b(?:the|after|earlier|prior|previous|old|last)\s+(?:[\w'\u2019]+\s+)?R ?\d+\s+)\bFIX(?:ES)?[ -]?FIRST\b/gi;
 
 const plainRest = text => text.replace(FULL, '').replace(SEAT, '').replace(PLAIN_WORDS, '');
@@ -402,7 +433,7 @@ const sentence = (line, at) => { const ends = breaks(line), next = ends.findInde
 const sentenceAt = (line, at) => line.slice(...sentence(line, at));
 // The [start, end] of every hold this line gives. "own" are the numbers of this pull request and its issue. Short sentences count
 // in a comment that is heard as a review, or that says nothing else.
-function liveHolds(line, own, heard, alone) {
+function liveHolds(line, own, heard, alone, gives) {
   const holds = [];
   for (const pattern of HOLDS) for (const { 1: word, indices: { 1: at } } of line.matchAll(pattern)) {
     const [start, end] = sentence(line, at[0]), before = line.slice(start, at[0]), other = /^(?:HOLD|HELD)$/i.test(word) && OTHER.exec(before);
@@ -415,12 +446,15 @@ function liveHolds(line, own, heard, alone) {
     const before = line.slice(0, label.index), at = label.index + label[0].length;
     if (new RegExp('^' + BOARD, 'i').test(before) || SEAT_OPENS.test(before) || (REVIEW_WORD.test(before) && !plainRest(before))) starts.push([at, Math.min(at + 400, line.length)]);
   }
+  let taken;
   for (const [start, end] of starts) {
     const part = line.slice(start, end), hold = BARE.exec(part), named = heard && NAMED_VERDICT.exec(part), found = [];
     if (hold && [...hold[0].matchAll(/(?:#|\bpr |\brequest )(\d+)/gi)].every(([, number]) => own.includes(number))) found.push(hold.indices[1].map(at => at + start));
     if (named) {
-      const at = named.indices[1][0] + start, rest = line.slice(at);
-      if (!FINE.test(rest) && !READ_ELSEWHERE.test(rest) && !OVER.test(line.slice(at, sentence(line, at)[1]))) found.push([at, at + named[1].length]);
+      const at = named.indices[1][0] + start, rest = line.slice(at), other = READ_ELSEWHERE.exec(rest)?.[0];
+      // A dead word that takes nothing back here ("Verdict: void at SHA") still gives no pass, unless a hold is what is dead.
+      const read = other && (ABOUT_HOLD.test(rest) || (taken ??= takesBack(line, gives)));
+      if (!FINE.test(rest) && !read && !OVER.test(line.slice(at, sentence(line, at)[1]))) found.push([at, at + named[1].length]);
     }
     holds.push(...found.filter(([at]) => !OVER.test(sentenceAt(line, at))));
   }
@@ -433,15 +467,17 @@ function takesBack(line, gives) {
   for (const row of [WITHDRAWN, WITHDRAWS, VOIDS, REGRET]) for (const word of line.matchAll(row)) {
     const at = word.index, before = line.slice(Math.max(0, at - 60), at), after = line.slice(at + word[0].length), whole = sentenceAt(line, at), text = whole.replace(HEADED, '');
     const passed = PASS_NAMED.test(whole), reviewed = REVIEWED.test(text), regret = row === REGRET;
-    const alone = THIS_ONE.test(after) && bare.slice(0, at).trim().length < 200 && !plainRest(bare.slice(0, at));
+    // "This is no longer approved" says it all in its own sentence. "The old test is no longer valid" is about the test.
+    const fit = row === VOIDS && /^no\s+longer\s+\S/i.test(word[1]), said = bare.slice(fit ? sentence(line, at)[0] : 0, at);
+    const alone = (fit ? THIS_FIT : THIS_ONE).test(after) && said.trim().length < 200 && !plainRest(said);
     const headed = row === WITHDRAWS && new RegExp(`^(?:${NOUNS})$`, 'i').test(word[1]) && /(?:^|[:|.])\W*$/.test(before) && /^\W*(?:$|:)|^\s*[-(,]/.test(after.slice(0, 12));
     const mine = row === WITHDRAWS ? headed || alone || I_DO.test(before) || passed || reviewed
-      : row === WITHDRAWN || regret || passed || BESIDE.test(text) || (alone && /^\W*(?:$|(?:this|it)\b)/i.test(after.slice(0, 12)));
+      : row === WITHDRAWN || regret || passed || BESIDE.test(text) || (alone && (fit || /^\W*(?:$|(?:this|it)\b)/i.test(after.slice(0, 12))));
     if (mine && !OVER.test(whole) && !(gives && NEWER.test(whole)) && (gives || /\bPASS(?:ED)?\b/.test(whole) || alone || passed || reviewed || headed || regret)) return whole;
   }
   return '';
 }
-const seatIn = names => { const name = SEATS.find(seat => names.some(one => one.toLowerCase() === seat.toLowerCase())); return name && (SIGNERS.get(name.toLowerCase()) ?? 'board'); };
+const seatIn = names => { const name = SEATS.find(seat => names.some(one => one.toLowerCase() === seat.toLowerCase())); return name && (VOICES.get(name.toLowerCase()) ?? 'board'); };
 const seatsOf = text => text.match(SEAT) ?? [];
 // The holds and withdrawals in a comment whose first line holds nothing, as [signer, word]. "passed" is [signer, commit] of the pass
 // on that line, and "tagged" the signer of a verdict tag, which makes any comment a review. A hold nobody signed is the Board's, as
@@ -459,7 +495,7 @@ function heldUnder(shownLines, own, passed, ruled, tagged) {
   for (const [i, line] of lines.entries()) {
     if (!i && (passed || ruled)) continue;
     const text = ruled && !NOT_RULED.test(line) ? line.replace(EARLIER, '$1') : line;
-    for (const at of liveHolds(text, own, heard, lines.length === 1)) {
+    for (const at of liveHolds(text, own, heard, lines.length === 1, Boolean(passed))) {
       const before = text.slice(Math.max(0, at[0] - 2000), at[0]).replace(I_SAY, '').trim(), commits = pinnedTo(text, at, i ? first : '');
       if (!heard && !VERDICT_LABEL.test(before) && !(seatsOf(before).length && !plainRest(before)) && !(!i && titled)) continue;
       const hold = [passed?.[0] || who || (new RegExp(raw`^\W*(?:${ANY_SEAT})\b`, 'i').test(text) && seatIn(seatsOf(before))) || 'board', text.slice(...at).toUpperCase().replace(/[\s_-]+/g, ' ')];
@@ -666,6 +702,10 @@ function runsProblem(runs) {
       : newest.conclusion !== 'success' ? `main is red (${newest.conclusion} ${named})` : sweepProblem(runs) };
 }
 
+// A push or manual run that still waits or runs, however old it is: a rerun of an old one hides a result. A nightly on its way is
+// passed over, as above.
+const stillOpen = runs => { const open = runs.find(r => r.status !== 'completed' && r.event !== 'schedule'); return open ? `a main checks run has not finished (${open.status} at ${open.head_sha}, run ${open.id})` : ''; };
+
 // The current main commit, and why it is not proved green ('' when it is).
 function mainChecks(api) {
   const tip = mainTip(api), { newest, named, problem } = runsProblem(mainRuns(api));
@@ -689,7 +729,8 @@ const eligible = info => !info.draft && info.base?.ref === 'main' && info.head?.
 
 const postVerdict = (args, run = gh, compare = equiv.compare) => decide(args, run, compare);
 
-// "batch" comes only from postBatch: the main state it proved, and the check of this PR and of main to run again before each write.
+// "batch" comes only from postBatch: the main state it proved, and the check of this PR and of main to run again before each write. It
+// gets the tag of the approval back.
 function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMain = false, authorFamily = [] }, run, compare, batch) {
   if (!/^[1-9]\d*$/.test(pr) || !/^[a-f0-9]{40}$/i.test(sha) || !REVIEWERS.has(reviewer) ||
       !verdict?.trim() || /[\r\n]/.test(verdict) || !['no-ryan-signoff', 'hold-for-ryan'].includes(signoff)) {
@@ -799,6 +840,7 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
   // This tag finds the approval of this run again when GitHub stored it but the answer got lost.
   const tag = `<!-- review_verdict run ${randomUUID()} -->`;
   let approval;
+  if (batch) batch.tag = tag;
   // A live approval counts for GitHub, over the Board's own request for changes from this account. If the merge stops here, take it back.
   function takeBack() {
     try {
@@ -904,7 +946,11 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
   for (const [file, by] of touched) if (by.length > 1) problems.push(`${file} is changed by PRs ${by.join(' and ')}`);
   // Last, so it is fresh at the first merge. From there mainHolds watches it, because the batch's own first merge leaves main untested.
   let main;
-  attempt('main', () => { main = mainChecks(api); if (main.problem) throw new Error(main.problem); });
+  attempt('main', () => {
+    main = mainChecks(api);
+    const problem = main.problem || stillOpen(mainRuns(api));
+    if (problem) throw new Error(problem);
+  });
   // Every PR was tested against one main, the green one.
   if (main) for (const [pr, base] of bases) if (base !== main.tip) problems.push(`PR ${pr} preflight: it ran on main at ${base || 'no known commit'}, and main is at ${main.tip}. Run the batch again`);
   if (problems.length) throw new Error(`Batch refused. Nothing was posted or merged.\n- ${problems.join('\n- ')}`);
@@ -915,11 +961,16 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
   function mainHolds() {
     const runs = mainRuns(api), tip = mainTip(api), ours = runs.filter(r => r.event === 'push' && squashes.includes(r.head_sha));
     if (tip !== expected()) throw new Error(`main moved to ${tip} during this batch, and ${expected()} was expected`);
-    // Only this batch's own pushes may still wait or run. One that ended is no longer tested together with the next PR.
-    const ended = ours.find(r => (r.status === 'completed' || r.run_attempt > 1) && r.conclusion !== 'cancelled'), { problem } = runsProblem(runs.filter(r => !ours.includes(r)));
+    // Only this batch's own pushes may still wait or run. One that ended is no longer tested together with the next PR. A push run that
+    // was dropped from the queue on its first try never started, but a rerun hides a try that ended.
+    const ended = ours.find(r => r.run_attempt > 1 || (r.status === 'completed' && r.conclusion !== 'cancelled')), others = runs.filter(r => !ours.includes(r));
     if (ended) throw new Error(`the main checks run of this batch already ended (${ended.conclusion || ended.status} at ${ended.head_sha}, run ${ended.id}). Land the rest as a new batch on a green main`);
+    const problem = runsProblem(others).problem || stillOpen(others);
     if (problem) throw new Error(problem);
   }
+  // Whether this batch's own approval is on a merged PR, dismissed or not. plan.js reads from it that the PRs are tested together.
+  const approvedHere = (pr, tag) => Boolean(tag) && api(`repos/${REPO}/pulls/${pr}/reviews`, ['--paginate', '--slurp']).flat()
+    .some(review => review.user?.login === 'rcbailey12' && String(review.body || '').includes(tag));
   // The squash of a merged PR has to sit right on the commit this batch expected, and be the tip of main.
   function confirmSquash(pr) {
     let tip = mainTip(api);
@@ -933,15 +984,20 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
     squashes.push(squash);
   }
   for (const { pr, sha } of prs) {
+    const order = { main, recheck: () => { ready({ pr, sha }); mainHolds(); } };
     try {
       if (merged.length) wait();
-      decide({ pr, sha, reviewer: 'board', verdict: 'MERGE', signoff, notes: `${notes.trimEnd()}\n\n${BATCH_ON}${main.tip}: ${names.map(about).join(', ')}.`.trim() },
-        run, equiv.compare, { main, recheck: () => { ready({ pr, sha }); mainHolds(); } });
+      decide({ pr, sha, reviewer: 'board', verdict: 'MERGE', signoff, notes: `${notes.trimEnd()}\n\n${BATCH_ON}${main.tip}: ${names.map(about).join(', ')}.`.trim() }, run, equiv.compare, order);
     } catch (error) {
-      // An auto-merge that was already on can land the PR at the approval, and a request that timed out may have worked.
-      let now;
-      try { now = api(`repos/${REPO}/pulls/${pr}`); } catch { /* now stays unset, which counts as stopped */ }
-      if (!now?.merged || now.head?.sha !== sha) throw new Error(`Batch stopped at PR ${pr}: ${error.message}\nMerged: ${merged.join(', ') || 'none'}. Stopped: ${pr}. Not tried: ${names.slice(merged.length + 1).join(', ') || 'none'}.`);
+      // An auto-merge that was already on can land the PR at the approval, and a request that timed out may have worked. But a PR that
+      // somebody else landed first has no approval of this batch, so nothing says that it is part of it.
+      let now, ours = false, why = error.message;
+      try {
+        now = api(`repos/${REPO}/pulls/${pr}`);
+        if (now.merged) ours = now.head?.sha === sha && approvedHere(pr, order.tag);
+        if (now.merged && !ours) why = 'it landed without the approval of this batch. Look at main before another merge';
+      } catch (unread) { if (now?.merged) why = `it landed, and the approval of this batch could not be read (${unread.message}). Look at main before another merge`; }
+      if (!ours) throw new Error(`Batch stopped at PR ${pr}: ${why}\nMerged: ${merged.join(', ') || 'none'}. Stopped: ${pr}. Not tried: ${names.slice(merged.length + 1).join(', ') || 'none'}.`);
     }
     merged.push(pr);
     try { confirmSquash(pr); } catch (error) {
