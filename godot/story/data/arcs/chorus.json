@@ -2,7 +2,7 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "chorus",
   "arc": "Consume the Cores",
-  "charge": "We slept cold around Calyx. The Siphoning woke us. Five cores call.",
+  "charge": "Five Lattice cores burn at Ardent. The Siphoning woke us, and we mean to eat.",
   "prior_loss": "Our outer spores taste an earlier bio-fleet. It went cold here.",
   "prior_win": "",
   "beats": {
@@ -14,14 +14,14 @@
         "skim": "",
         "text": [
           "We slept cold around Calyx for millennia. The Siphoning woke us hungry. Memory recalls our makers at Ardent.",
-          "A Chorus growth pod drifts sliced open. {rival} cut it. {rival_deed}",
+          "A Chorus growth pod drifts ahead, cut open by {rival}. {rival_deed}",
           "Hunger wants the dead meat. Memory wants to taste the hot wake. Choose which voice leads."
         ],
         "options": [
           {
             "k": "ate",
             "l": "Consume the dead pod",
-            "s": "Acid vats drink the dead pod into biomass. Hunger grows louder.",
+            "s": "Its flesh becomes biomass, and Hunger grows louder.",
             "out": "Acid vats drink the frozen meat. Our biomass swells.",
             "r": {
               "cred": 40
@@ -31,8 +31,8 @@
           {
             "k": "smell",
             "l": "Sample the wake and leave the dead",
-            "s": "We slip past the hunter's scent. Memory grows sharper.",
-            "out": "We taste the hot drive trail. We slip onto the wake.",
+            "s": "We slip past the Hunter's scent, and Memory sharpens.",
+            "out": "We taste the hot drive trail and slip in behind it.",
             "r": {
               "hunterClock": -1
             },
@@ -48,7 +48,7 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Dormant Chorus buds pulse around a cracked sulfur moon's vents. {rival} seeded the vent belt with mines. The hunter waits above.",
+          "Dormant Chorus buds pulse around a cracked sulfur moon's vents. {rival} mined the vent belt and waits above it.",
           "{rival_line}",
           "Hunger wants to burn through the blasts and feed. Memory wants to grow fresh bio-ships.",
           {
@@ -89,7 +89,7 @@
           {
             "k": "hunt",
             "l": "Cut off {his} mine-laying pickets",
-            "s": "Acid tears through the picket screen and reveals weak seams.",
+            "s": "Acid tears through the pickets and bares a Hunter weakness.",
             "out": "We burst from the sulfur plumes behind {his} pickets. We taste weak seams.",
             "r": {
               "dmgAll": 0.08,
@@ -105,7 +105,7 @@
           {
             "k": "hunger",
             "l": "Give full control to Hunger",
-            "s": "Gorging scars our shells, floods the vats and sharpens our acid. Memory goes silent for this run.",
+            "s": "We scar our shells to flood the vats and sharpen our acid. Memory goes silent for this run.",
             "out": "We swallow mines, plasma, and buds. Our makers' voices fade under hunger.",
             "r": {
               "dmgAll": 0.1,
