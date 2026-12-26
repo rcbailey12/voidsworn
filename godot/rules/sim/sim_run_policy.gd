@@ -116,6 +116,9 @@ func _event_score(outcome, hp: float) -> float:
 	score += 150 if r.get("ship") or r.get("shipRaw") else 0
 	score += 100 if r.get("upgradeOne") else 0
 	score += 40 if r.get("hunterIntel") else 0
+	score -= r.get("hunterClock", 0) * 10
+	score += (25 if r.get("dmgPctUp") else 0) - (25 if r.get("dmgPctDown") else 0)
+	score += (20 if r.get("power") else 0) + (40 if r.get("wingPerk") else 0)
 	score -= r.get("cost", 0) + r.get("dmgAll", 0) * 400 + r.get("dmgOne", 0) * 150 + r.get("dmgBig", 0) * 200
 	score -= 130 if r.get("payRelic") else 0
 	score -= 50 if r.get("payXp") else 0

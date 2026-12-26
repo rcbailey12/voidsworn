@@ -146,6 +146,56 @@ func hire_and_trade() -> void:
 	c.applyOutcome({"loseMod": 1})
 	check(c.RUN.inventory.is_empty() and c.refitTradePreview().chip == "No cost", "empty trade is free")
 
+func paid_events() -> void:
+	for fac in campaign().RUN_FACTIONS:
+		var c = start(fac)
+		check(c.eventOptCost(event(c, "seer").o[0]) == 45.0, fac + " seer trade costs 45")
+		var spare = c.MODULES.keys()[0]
+		for ship in c.RUN.fleet: ship.mods.clear()
+		for refits in ["empty", "hold", "fitted"]:
+			c.RUN.inventory = [spare] if refits == "hold" else []
+			c.RUN.fleet[0].mods = [spare] if refits == "fitted" else []
+			for funds in [20, 100]:
+				c.RUN[c.hullKey()] = funds
+				check_paid_deck(c, refits)
+
+func check_paid_deck(c, refits: String) -> void:
+	for base in c.EVENTS:
+		var card: Dictionary = c._event_for_faction(base)
+		for i in card.o.size():
+			var option: Dictionary = card.o[i]
+			if c.eventOptCost(option) <= 0.0: continue
+			var tag := "%s/%s/%d %s %d" % [c.RUN.fac, card.id, i, refits, c.hullFunds()]
+			check_paid_choice(c, option, tag, card.id == "seer" and i == 0, refits)
+
+func check_paid_choice(c, option: Dictionary, tag: String, seer: bool, refits: String) -> void:
+	var text := ui._event_choice_text(option)
+	var chips := ui._event_outcome_chips(option)
+	var words := (str(text) + str(chips)).to_lower()
+	check("no cost" not in words and "for free" not in words and "gifts the hardware anyway" not in words, tag + " paid preview")
+	if seer:
+		var price := "45 " + str(c.hullWord())
+		var labels := chips.map(func(chip): return chip[0])
+		check(labels.count("-" + price) == 1 and "" not in labels, tag + " one price chip")
+		check("gift" not in words and c.eventOptOk(option) == (c.hullFunds() >= 45), tag + " paid trade")
+		check(("not enough" in text.detail) == (c.hullFunds() < 45), tag + " affordability")
+		match refits:
+			"empty": check(price in text.detail and labels.size() == 2, tag + " currency only")
+			"hold": check(c.modName(c.RUN.inventory[0]) in text.detail and "-1 from hold" in labels, tag + " named spare")
+			"fitted": check("random" in text.detail and text.label == option.display, tag + " fitted trade")
+	if not c.eventOptOk(option): return
+	var run: Dictionary = c.RUN
+	var uid: int = c.UID
+	c.RUN = run.duplicate(true)
+	var receipt := str(c.applyOutcome(option.r)).to_lower()
+	check("gifts the hardware anyway" not in receipt and "for free" not in receipt and "no cost" not in receipt, tag + " paid receipt")
+	if seer:
+		check(c.hullFunds() == run[c.hullKey()] - 45, tag + " charged once")
+		check(c.RUN.inventory.is_empty() and c.RUN.fleet[0].mods.is_empty(), tag + " traded the advertised refit")
+		if refits == "empty": check("45 " + c.hullWord() in receipt, tag + " receipt names payment")
+	c.RUN = run
+	c.UID = uid
+
 func receipts() -> void:
 	for fac in ["sunward", "chorus"]:
 		var c = start(fac)
@@ -293,6 +343,7 @@ func endings() -> void:
 func _init() -> void:
 	checkpoints()
 	hire_and_trade()
+	paid_events()
 	receipts()
 	projections()
 	chorus()

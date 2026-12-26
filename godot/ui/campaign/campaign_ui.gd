@@ -4124,28 +4124,9 @@ func _modal(md: Dictionary) -> void:
 			var choices := vbox(10); choices.set_meta("keep", true); choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			for i in C.eventChoiceIndices(ev):
 				var o = ev["o"][i]
-				var cost: float = C.eventOptCost(o)
-				var label := str(o.get("display", o.get("l", "")))   # l is also the saved campaign action identity
-				var detail: String = str(o.get("s", "")) + C.relicTradeNote(o)
-				var effect = o.get("r")
-				if effect is Dictionary and C.jt(effect.get("loseMod")):
-					var trade: Dictionary = C.refitTradePreview()
-					label = trade["label"]
-					detail = trade["detail"]
-				if effect is Dictionary and C.jt(effect.get("wingPerk")):
-					var carrier = C.wingPerkTarget()
-					if carrier != null: detail = str(carrier["name"]) + " gains a veteran wing perk."
-					elif C.fleetKit().get("carrier"): detail = "Every carrier already has three wing perks."
-					else: detail = "You need a carrier to train a wing."
-				if C.intelPurchaseBlocked(o.get("r")):
-					detail = C.INTEL_EXHAUSTED
-				else:
-					if effect is Dictionary and C.jt(effect.get("hunterIntel")) and C.hunterUnrevealed() == null:
-						detail = _exhausted_intel_detail(o)
-					if cost > C.hullFunds():
-						detail += " (not enough " + C.hullWord() + ")"
+				var text := _event_choice_text(o)
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
-				add(choices, choice(label, detail, "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, _taught_chips(o)))
+				add(choices, choice(text.label, text.detail, "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, _taught_chips(o)))
 			v.add_child(choices)
 			v.add_child(foot([]))
 		"relic_pick":   # issue 1449: the player picks which piece of salvage a trade takes
@@ -4428,6 +4409,29 @@ func _upgrade_one_gains_mk() -> bool:
 func _sector_conditions_strip(enemy_fac: String, F: Dictionary, cond, intro: bool, is_ch: bool) -> PanelContainer:
 	return SectorBriefing.conditions_strip(self, enemy_fac, F, cond, intro, is_ch)
 
+func _event_choice_text(o: Dictionary) -> Dictionary:
+	var cost: float = C.eventOptCost(o)
+	var label := str(o.get("display", o.get("l", "")))   # l is also the saved campaign action identity
+	var detail: String = str(o.get("s", "")) + C.relicTradeNote(o)
+	var effect = o.get("r")
+	if effect is Dictionary and C.jt(effect.get("loseMod")):
+		var trade: Dictionary = C.refitTradePreview(cost, o)
+		label = trade["label"]
+		detail = trade["detail"]
+	if effect is Dictionary and C.jt(effect.get("wingPerk")):
+		var carrier = C.wingPerkTarget()
+		if carrier != null: detail = str(carrier["name"]) + " gains a veteran wing perk."
+		elif C.fleetKit().get("carrier"): detail = "Every carrier already has three wing perks."
+		else: detail = "You need a carrier to train a wing."
+	if C.intelPurchaseBlocked(o.get("r")):
+		detail = C.INTEL_EXHAUSTED
+	else:
+		if effect is Dictionary and C.jt(effect.get("hunterIntel")) and C.hunterUnrevealed() == null:
+			detail = _exhausted_intel_detail(o)
+		if cost > C.hullFunds():
+			detail += " (not enough " + C.hullWord() + ")"
+	return {"label": label, "detail": detail}
+
 # Issue 4299 (B8): the Hunter clock is taught after the first battle. Until then a choice says what it means, with no figure.
 func _taught_chips(o) -> Array:
 	var chips := _event_outcome_chips(o)
@@ -4462,8 +4466,9 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		if C.jt(r.get("payMod")): out.append(["-1 Hold refit", EMBER, EMBER, "The first refit in your hold is used up."])
 		if C.jt(r.get("payRelic")): out.append(["Give up salvage", EMBER, EMBER, "You lose the fleet bonus from the salvage you trade."])
 		if C.jt(r.get("loseMod")):
-			var trade: Dictionary = C.refitTradePreview()
-			out.append([trade["chip"], EMBER, EMBER, trade["detail"]])
+			var trade: Dictionary = C.refitTradePreview(eff_cost, o)
+			if not trade["chip"].is_empty():
+				out.append([trade["chip"], EMBER, EMBER, trade["detail"]])
 		if C.jt(r.get("payXp")): out.append(["Flagship loses up to " + C.numstr(r["payXp"]) + " XP", BLOOD, BLOOD, "The flagship keeps its current rank."])
 		if C.jt(r.get("cred")): out.append(["+" + C.numstr(r["cred"]) + " " + cur, VERD, VERD, funds])
 		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + (" XP bio-fleet" if is_ch else " XP fleet"), VERD, VERD, "Every ship gains experience toward its next rank."])

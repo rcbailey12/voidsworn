@@ -1,3 +1,41 @@
+Issue 4691, Burn 6 random events compared with main 3c684663ec
+
+26 of 30 campaigns changed. c6, c10, c11, c13 and all 223 Hunter records are identical.
+Every preceding record and the random state at each first difference match the saved run.
+The parity bot uses fixed action weights. It does not call the balance simulator policy.
+
+14 runs first draw a different card. Each faction has one more card in its random pool.
+
+c2  step 115  154 -> 154 records  veterans -> haven
+c3  step 30  148 -> 148 records  moon -> shrine
+c4  step 15  137 -> 120 records  saboteur -> veterans
+c5  step 23  141 -> 161 records  squall -> broker
+c9  step 118  154 -> 154 records  seer -> wright
+c12  step 45  141 -> 123 records  scout -> defector
+c14  step 21  152 -> 187 records  auction -> saboteur
+c15  step 14  174 -> 149 records  auction -> saboteur
+c16  step 97  149 -> 158 records  chain_chart_1 -> chain_vault_1
+c17  step 27  166 -> 164 records  lament -> tomb
+c20  step 30  172 -> 132 records  auction -> saboteur
+c26  step 86  206 -> 185 records  lament -> tomb
+c29  step 73  156 -> 169 records  tithe -> pilot
+c30  step 73  84 -> 137 records  haven -> chain_tender_1
+
+12 runs first resolve the same choice with a different outcome.
+
+c1  step 69  145 -> 156 records  reactor/vent  Heaviest hull takes 30% damage instead of 20% (324 to 283 HP). Flagship gains 25% damage next battle.
+c7  step 28  142 -> 140 records  derelict/1  Salvage pays 65 instead of 35 credits (403 to 433).
+c8  step 33  173 -> 146 records  pilot/leave  Reveal a Hunter weakness and advance the clock from 2 to 4.
+c18  step 58  143 -> 140 records  derelict/1  Salvage pays 65 instead of 35 credits (59 to 89).
+c19  step 78  100 -> 100 records  wright/2  Repair up to 8% fleetwide (5 HP here) and lower the Hunter clock from 2 to 1.
+c21  step 16  109 -> 109 records  seer/2  Flagship gains 25% damage next battle.
+c22  step 80  178 -> 178 records  derelict/3  Lower the Hunter clock from 1 to 0. The 15% repair finds no damage.
+c23  step 94  180 -> 180 records  tithe/crack  The alarm adds 2 clock steps instead of 1. The clock ends at 2.5 instead of 2.
+c24  step 35  162 -> 132 records  haven/leave  Each ship gets 5 XP.
+c25  step 20  141 -> 176 records  reactor/pay  The same 45 credits now repair one ship (23 to 40 HP) and grant 10% fleet damage next battle.
+c27  step 76  157 -> 145 records  squall/round  The same 35 biomass now lower the Hunter clock from 1 to 0. The 20% regrowth finds no damage.
+c28  step 80  172 -> 178 records  convoy/escort  The 45-credit escort now advances the Hunter clock from 1 to 2.
+
 Issue 4674, Founders' cache compared with main a612acb3a3
 
 5 of 30 runs change. The other 25 and all 223 Hunter records are identical.
