@@ -70,7 +70,7 @@ const EMBER_DISABLED := Color("#5e4c3e")
 const HULL_FILL := Color("#e8e4dc")
 const HULL_LOW := Color("#ff5530")
 const SHIELD_GLACIER := Color("#92b8e8")
-const ALERT_HUNTER := Color("#ff6050")
+const ALERT_HUNTER := Color("#ff559e")
 const BAR_TRACK := Color("#1a1e24")
 
 # Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the money tone for credits, biomass, Renown and battle pay. A warm brass gold
