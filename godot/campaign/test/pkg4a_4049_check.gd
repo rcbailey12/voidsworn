@@ -298,14 +298,21 @@ func _salvage() -> void:
 	check(c.sumFx(stacked).spill == 0.45 and api.R.sumFx(stacked).spill == 0.45, "Lattice and Bleed-Off Capacitor share the spill cap")
 	var founder := _fresh()
 	founder.META.unlocked.founder = true
-	founder.rng.rnd_seed(21)
-	founder.newRun("vex", "sunward", {}, false)
-	check(founder.RUN.relics == ["ram"], "a Sunward founder can draw the Iron Ram Charter before ships are added")
+	# Seed 21 picked ram from the empty fleet's 16 pieces. Vex has three shielded ships
+	# with active abilities and no carrier, so the same draw picks ledger2 from 20 pieces.
+	for roll in [[21, "ledger2"], [19, "ram"], [2, "lattice"], [22, "martyr"], [9, "lastlight"], [4, "coolant"]]:
+		founder.seed_rng(roll[0])
+		founder.newRun("vex", "sunward", {}, false)
+		check(founder.RUN.relics == [roll[1]], "Vex cache seed %d gives %s, got %s" % [roll[0], roll[1], founder.RUN.relics])
+	founder.META.admirals.ashgrove = true
+	founder.seed_rng(129)
+	founder.newRun("ashgrove", "sunward", {}, false)
+	check(founder.RUN.relics == ["spotter"], "Ashgrove's starting carrier can draw Spotter")
 	founder.RUN.fleet = []
 	founder.RUN.relics = []
 	for fac in founder.RUN_FACTIONS:
 		founder.RUN.fac = fac
-		check(founder.relicPool().has("ram") == founder.TB.RAM_FAC.has(fac), fac + " founder roll uses faction ram eligibility")
+		check(founder.relicPool().has("ram") == founder.TB.RAM_FAC.has(fac), fac + " empty fleet keeps faction ram eligibility")
 	var pool := c.relicPool()
 	check(pool.has("ledger2") and RETIRED.all(func(id): return c.RELICS.has(id) and not pool.has(id)), "retired relics kept for saves and Black Fleet Ledger still drops")
 	c.RUN.relics = RETIRED.duplicate()

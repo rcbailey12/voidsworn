@@ -121,8 +121,8 @@ func tick_active_play(dt: float) -> void:
 	run_active_ms += clampf(dt, 0.0, 1.0) * 1000.0
 
 # ======================= setup =======================
-# Every table the campaign reads. load_tables refuses to start when one is missing, and export_campaign.js fails when the oracle
-# lacks one (it also scans the campaign scripts for every TB table they read, so a new table cannot slip past this list).
+# load_tables requires these keys in the merged Godot rules and campaign tables.
+# After editing either JSON file, run res://rules/tools/reseal_tables.gd.
 const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CMD_TEXT", "CORE_EAT_FX", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "HUNTER_ADAPT", "HUNTER_ADAPT_FAC", "HUNTER_BEAT_WORD", "HUNTER_CLOCK", "HUNTER_FAC", "HUNTER_LINES", "HUNTER_PERSONA", "HUNTER_TRAITS", "HUNTER_VOICE", "HUNTER_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_CARDS", "RELIC_NAMES", "REWARD_DEF", "REWARD_FACE", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
 func load_tables(path: String = TABLES_PATH, rules_path: String = TablesLoader.RULES_TABLES_PATH) -> String:
 	flush_async_saves()
@@ -1130,11 +1130,16 @@ func rollRarity(minR, s, p = null) -> int:
 	var r = 2 if x < epic else (1 if x < epic + rare else 0)
 	if ft >= 3: r = max(r, 1)
 	return max(int(z0(minR)), r)
-func fleetKit() -> Dictionary:
+func _fleet_or_empty() -> Array:
+	return RUN["fleet"] if RUN != null and RUN.get("fleet") is Array else []
+func fleetKit(fleet: Array = _fleet_or_empty()) -> Dictionary:
 	var k = {}
-	for sh in (RUN.get("fleet", []) if RUN != null else []):
+	for sh in fleet:
 		k.merge(_ship_kit(HULLS[sh["tpl"]], derive(sh)))
 	return k
+# Only the inputs derive needs for an unfitted hull. No IDs, names, captains or rolls.
+static func _bare_hull(tpl) -> Dictionary:
+	return {"tpl": tpl, "uid": null, "mods": [], "cap": {"perks": []}}
 const FIXED_ARCS := ["F", "P", "S"]   # the fore and flank mounts that Swivel Arc Mounts can turn
 func _ship_kit(hull: Dictionary, d: Dictionary) -> Dictionary:
 	var k := {}
@@ -1190,9 +1195,7 @@ func boonFleetRelevance(id: String, rarity: int) -> Dictionary:
 				return result
 	for tpl in HULLS:
 		if factionGate(RUN.get("fac"), tpl) != null: continue
-		# A hull the fleet could gain later, without rolling a name or using a reserve captain.
-		var hull := {"tpl": tpl, "uid": null, "mods": [], "cap": {"perks": []}}
-		if _boon_fits_ship(hull, need, fx):
+		if _boon_fits_ship(_bare_hull(tpl), need, fx):
 			result["hull"] = true
 			break
 	return result
@@ -1419,6 +1422,9 @@ func fleetCP() -> float:
 	var t = 0.0
 	for s in RUN["fleet"]: t += float(HULLS[s["tpl"]]["cp"])
 	return t
+func _warn_over_command_limit(out: Array) -> void:
+	if fleetCP() > commandCap():
+		out.append("Your fleet is over its command limit. You keep every ship, but need room before adding another.")
 func priceMult() -> float:
 	var c = sectorCond()
 	return (0.85 if jt(META["unlocked"].get("wrights")) else 1.0) * (1.25 if heatOn("h_coffers") else 1.0) * float(or_(c.get("price") if c != null else null, 1))
@@ -1507,29 +1513,25 @@ func _is_late_sector3() -> bool:
 	# Last two stops before the sector flagship, including the flagship column.
 	return node != null and int(node["col"]) >= RUN["map"]["cols"].size() - 3
 # Usefulness for existing saves is separate from eligibility for new drops.
-func relicUseful(r) -> bool:
-	var F = RUN["fleet"] if RUN != null and RUN.get("fleet") is Array else []
-	if r == "lattice": return jt(fleetKit().get("shields"))
+func relicUseful(r, fleet: Array = _fleet_or_empty()) -> bool:
+	if r == "lattice": return jt(fleetKit(fleet).get("shields"))
 	if r == "logbook":
 		if _is_late_sector3(): return false
-		return _logbook_ranks_open()
-	if r == "martyr": return F.size() > 1
+		return _logbook_ranks_open(fleet)
+	if r == "martyr" or r == "lastlight": return fleet.size() > 1
 	# issue 1653 offer gates for the new salvage: each needs the fleet shape it works with
-	if r == "spotter": return F.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "launch")
-	if r == "lastlight": return F.size() > 1
-	if r == "coolant": return F.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")) and HULLS[s["tpl"]].get("ab") != "launch")
+	if r == "spotter": return fleet.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "launch")
+	if r == "coolant": return fleet.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")) and HULLS[s["tpl"]].get("ab") != "launch")
 	if r == "ram":
-		# Founder rolls before newRun adds the starting ships.
-		if F.is_empty(): return RUN != null and jt(TB.RAM_FAC.get(RUN.get("fac")))
-		return jt(fleetKit().get("ram"))
+		if fleet.is_empty(): return RUN != null and jt(TB.RAM_FAC.get(RUN.get("fac")))
+		return jt(fleetKit(fleet).get("ram"))
 	if r == "armourweave":
-		if F.is_empty(): return RUN != null and not jt(FAC_GATES.get(RUN.get("fac"), {}).get("noBrace"))
-		return jt(fleetKit().get("brace"))
+		if fleet.is_empty(): return RUN != null and not jt(FAC_GATES.get(RUN.get("fac"), {}).get("noBrace"))
+		return jt(fleetKit(fleet).get("brace"))
 	return true
 # the Logbook can still teach a captain: one below the top rank
-func _logbook_ranks_open() -> bool:
-	var F = RUN["fleet"] if RUN != null and RUN.get("fleet") is Array else []
-	return F.any(func(s): return s.get("cap") is Dictionary and float(z0(s["cap"].get("rank"))) < RANKS.size() - 1)
+func _logbook_ranks_open(fleet: Array) -> bool:
+	return fleet.any(func(s): return s.get("cap") is Dictionary and float(z0(s["cap"].get("rank"))) < RANKS.size() - 1)
 const UNIQUE_REFITS := ["chaser", "impact_bracing", "relay"]
 # R1 (MOD-3, Codex PR #1): a refit fits only where it can do something: a free slot, the hull type it is for, the weapon or system it improves
 func canFitModule(sh, m) -> bool:
@@ -1594,10 +1596,10 @@ func fitBlock(sh, m) -> String:
 # The same three retired pieces stay readable on old fleets. Never roll them again,
 # even to refill an old preview or a Hunter's pair.
 const RETIRED_DROP_RELICS := ["ledger", "logbook", "salvage"]
-func relicPool() -> Array:
-	return RELICS.keys().filter(func(r): return not RETIRED_DROP_RELICS.has(r) and not RUN["relics"].has(r) and relicUseful(r))
-func randomRelic() -> Variant:
-	var pool := relicPool()
+func relicPool(fleet: Array = _fleet_or_empty()) -> Array:
+	return RELICS.keys().filter(func(r): return not RETIRED_DROP_RELICS.has(r) and not RUN["relics"].has(r) and relicUseful(r, fleet))
+func randomRelic(fleet: Array = _fleet_or_empty()) -> Variant:
+	var pool := relicPool(fleet)
 	return pick(pool) if pool.size() > 0 else null
 # Issue 4397: what a piece's "fit" tags are read against: the fleet's kit, "wide" for four or more ships and "active" for
 # three or more with an ability to use.
@@ -2427,9 +2429,6 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	if jt(META["unlocked"].get("chest1")): RUN["credits"] += WAR_CHEST   # issue 4049 Package 2A: one War chest (I to III folded in)
 	if fac == "chorus":   # issue 1178: the Chorus start with their purse as biomass
 		RUN["bio"] = RUN["credits"]; RUN["credits"] = 0.0
-	if jt(META["unlocked"].get("founder")):
-		var r = randomRelic()
-		if r != null: addRelic(r)
 	RUN["heat"] = or_(opt.get("heat"), []).filter(func(k): return HEAT.has(k)); RUN["mastery"] = masteryLevel(admiralId)
 	var plan = altFleetPlan(admiralId, fac) if (jt(opt.get("alt")) and RUN["mastery"] >= 1) else null
 	var start = []
@@ -2437,6 +2436,10 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	else:
 		for t in adm["start"]: start.append(equivHull(t, fac))
 	RUN["altFleet"] = plan != null
+	# Founders' cache sees the chosen roster but still draws before the first ship name.
+	if jt(META["unlocked"].get("founder")):
+		var r = randomRelic(start.map(_bare_hull))
+		if r != null: addRelic(r)
 	for t in start: RUN["fleet"].append(newShip(t, jt(META["unlocked"].get("vets"))))
 	if plan != null and plan["mod"] != null:
 		var c = null
@@ -4144,9 +4147,7 @@ func needText(nd) -> String:
 	if jt(nd.get("mod")): p.append("a refit in the hold")
 	if jt(nd.get("cred")): p.append(numstr(nd["cred"]) + " " + hullWord())
 	if jt(nd.get("vet")):
-		var fac = RUN["fac"]
-		var ranks = CAPTAINS[fac]["ranks"] if fac in ["chorus", "eclipse"] else RANKS
-		p.append("a " + str(ranks[int(nd["vet"])]) + " or better")
+		p.append("a " + rankName({"fac": RUN["fac"], "rank": nd["vet"]}) + " or better")
 	if jt(nd.get("flag")): p.append("an earlier choice")
 	if jt(nd.get("intel")): p.append(numstr(nd["intel"]) + " Hunter weakness" + ("es" if float(nd["intel"]) > 1 else "") + " known")
 	return "Needs " + ", ".join(PackedStringArray(p))
@@ -4744,7 +4745,8 @@ func hunterAfterBattle(result: String, flagDead: bool, o: Dictionary = {}) -> Ar
 			var held: Dictionary = N["held"]
 			held["cap"] = CaptainData.migrate(held.get("cap"), "captain:" + str(held["uid"]), RUN["fac"], PERKS)
 			CaptainData.assign_portrait(held["cap"], CaptainData.used_portraits(RUN))
-			RUN["fleet"].append(held); out.append("You take back " + str(N["held"]["name"]) + "."); N["held"] = null
+			RUN["fleet"].append(held); out.append("You take back " + str(held["name"]) + "."); N["held"] = null
+			_warn_over_command_limit(out)
 		if float(RUN["sector"]) >= 3 and not back:   # R41: the last meeting won (dead, fled or withdrawn) ends the arc
 			var u = arcComplete(RUN["fac"])
 			if u != "": out.append(u)
@@ -5169,8 +5171,7 @@ func applyOutcome(r) -> Array:
 			out.append(str(f["cap"]["full_name"]) + " loses " + numstr(before - float(f["cap"]["xp"])) + " experience.")
 	if payment >= 0:
 		var rl = RUN["relics"].pop_at(payment); changeFleet(_noop); out.append("You give up " + relicName(rl) + ".")
-		if rl == "ledger2" and fleetCP() > commandCap():
-			out.append("Your fleet is over its command limit. You keep every ship, but need room before adding another.")
+		if rl == "ledger2": _warn_over_command_limit(out)
 	if jt(r.get("repairOne")):
 		var cands = RUN["fleet"]
 		if jt(upgraded_uid) and cands.size() > 1: cands = cands.filter(func(sh): return sh.get("uid") != upgraded_uid)

@@ -169,6 +169,16 @@ func check_cards(c: CampaignScript, cards: Dictionary) -> void:
 		c.fixed_clock = true
 		c.seed_rng(1)
 		c.newRun("vex", faction)
+		var need := {"vet": 2}
+		var rank: String = c.CAPTAINS[faction].ranks[2]
+		check(c.needText(need) == "Needs a " + rank + " or better", faction + " names its own rank 2")
+		var captain: Dictionary = c.RUN.fleet[0].cap
+		var initial_rank = captain.rank
+		captain.rank = 1
+		check(not c.needMet(need), faction + " rank 1 falls short")
+		captain.rank = 2
+		check(c.needMet(need), faction + " rank 2 qualifies")
+		captain.rank = initial_rank
 		var eligible := {}
 		var queued_only := []
 		for id in cards:

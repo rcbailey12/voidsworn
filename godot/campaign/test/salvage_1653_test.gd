@@ -24,6 +24,74 @@ func start(fac: String) -> void:
 func ship(tpl: String) -> Dictionary:
 	return {"tpl": tpl, "mods": [], "uid": "t_" + tpl}
 
+# After the two opening shuffles, the first picks are the cache and the first ship's name.
+class CacheProbe extends CampaignScript:
+	var picks := []
+	func pick(a: Array) -> Variant:
+		if picks.size() < 2: picks.append({"pool": a.duplicate(), "rng": rng.rng_u32(), "uid": UID})
+		return super.pick(a)
+
+func check_founders_cache() -> void:
+	var c := CacheProbe.new()
+	check(c.load_tables() == "", "load cache probe tables")
+	c.fixed_clock = true
+	c.persist_on = false
+	for id in c.ADMIRALS:
+		var fac: String = c.ADMIRALS[id].fac
+		for alt in [false, true]:
+			c.META = c.defaultMeta()
+			c.META.admirals[id] = true
+			c.META.mastery[id] = c.masteryThresholds()[1]
+			c.META.unlocked.founder = true
+			c.picks.clear()
+			var uid := c.UID
+			c.seed_rng(4674)
+			c.newRun(id, fac, {"alt": alt}, false)
+			var label := "%s alt=%s" % [id, alt]
+			check(c.RUN.altFleet == alt and c.RUN.relics.size() == 1, label + " starts with one cache pick")
+			# Compare with the normal drop pool on the ships that actually joined, before owning the pick.
+			c.RUN.relics.clear()
+			check(c.picks[0].pool == c.relicPool(), label + " cache matches the assembled fleet")
+			if id == "razormaw":
+				check(not c.picks[0].pool.has("lattice") and not c.picks[0].pool.has("spotter"), label + " has neither shields nor a carrier")
+			c.seed_rng(4674)
+			c.shuffle(c.RUN_FACTIONS.filter(func(f): return f != fac))
+			c.shuffle(c.PATRONS.keys())
+			check(c.picks[0].rng == c.rng.rng_u32() and c.picks[0].uid == uid, label + " rolls before ship creation")
+			c.rnd()
+			check(c.picks[1].rng == c.rng.rng_u32() and c.UID == uid + c.RUN.fleet.size(), label + " spends one draw and no preview IDs")
+
+	# Merging two frigates into one destroyer changes eligibility on the alternate start.
+	c.ADMIRALS = c.ADMIRALS.duplicate(true)
+	c.META = c.defaultMeta()
+	c.META.unlocked.founder = true
+	c.META.admirals.vex = true
+	c.META.mastery.vex = c.masteryThresholds()[1]
+	c.ADMIRALS.vex.start = ["warden", "warden"]
+	c.picks.clear()
+	c.newRun("vex", "sunward", {"alt": true}, false)
+	check(c.RUN.fleet.size() == 1 and not c.picks[0].pool.has("martyr") and not c.picks[0].pool.has("lastlight"),
+		"one-ship alternate excludes both fleet-loss relics")
+	c.ADMIRALS.vex.start = ["reliquary"]
+	c.picks.clear()
+	c.newRun("vex", "sunward", {}, false)
+	check(c.picks[0].pool.has("spotter") and not c.picks[0].pool.has("coolant"), "launch alone cannot use coolant")
+
+func check_raid_recovery(warning: String) -> void:
+	for ledger in [false, true]:
+		start("sunward")
+		C.RUN.hunter = null
+		C.RUN.hunterAssign = ["hullbreakers", "meridian", "meridian"]
+		var raider = C.hunterActive()
+		C.RUN.cpCap = C.fleetCP() - 1
+		if ledger: C.addRelic("ledger2")
+		var held = C.RUN.fleet.pop_back()
+		raider.held = held
+		var lines = C.hunterAfterBattle("win", false)
+		check(raider.held == null and C.RUN.fleet.count(held) == 1 and lines.has("You take back " + held.name + "."),
+			"last raid returns the held ship once")
+		check(lines.count(warning) == (0 if ledger else 1), "warn only over the effective cap, Ledger=%s" % ledger)
+
 func _initialize() -> void:
 	C = CampaignScript.new(); var err = C.load_tables()
 	if err != "": printerr(err); quit(1); return
@@ -55,6 +123,7 @@ func _initialize() -> void:
 	check(relay_n > 0 and spill_n > 0 and chaser_n > 0 and bracing_n > 0, "each refit fits some hull: relay %d, spill %d, chaser %d, bracing %d" % [relay_n, spill_n, chaser_n, bracing_n])
 
 	# relic offer gates
+	check_founders_cache()
 	start("glasswrights")
 	check(not C.relicUseful("ram") or C.RUN["fleet"].any(func(x): return C.HULLS[x["tpl"]].get("ab") == "overburn"), "no ram charter for a Glasswright fleet that cannot ram")
 	start("sunward")
@@ -94,6 +163,7 @@ func _initialize() -> void:
 	check(C.commandCap() == used + C.HULLS.warden.cp and C.preview_op("buyHull", "warden")[0].disabled_reason.is_empty(),
 		"reacquiring the Ledger restores exactly one point and the hull fits")
 	check(C.TB["LATE_SHOP"]["skip"].has("ledger2"), "ledger2 stays out of the late shop")
+	check_raid_recovery(lines.back())
 
 	# the Ledger's cut also reaches the Chorus kill biomass (Artoo on PR 1744)
 	start("chorus")
