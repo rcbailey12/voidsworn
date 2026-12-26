@@ -152,7 +152,7 @@ func _row(hit: int, sh: float, hl: float) -> Dictionary:
 
 
 func _check_forecast_math() -> void:
-	var pd := {"bearing": 2, "hp": 26.0, "maxHp": 26.0, "shp": 9.0, "shMax": 9.0, "sh": [9, 6, 5, 6], "quad": 0,
+	var pd := {"bearing": 2, "hp": 26.0, "maxHp": 26.0, "shp": 9.0, "shMax": 9.0, "sh": [9, 6, 5, 6], "quad": 0, "shield_meets": TargetCard.EVERY_HIT,
 		"weapon_odds": [_row(82, 6.0, 8.0), _row(68, 3.0, 6.0), {"ready_fire": false, "hit": -1}]}
 	var f := TargetCard.forecast_for(pd)
 	check(f.sh.after == 0.0 and f.sh.word == "EXPECTED" and not bool(f.sure), "forecast: a pool expected to empty says EXPECTED when a gun can miss, never BREAKS")
@@ -1115,6 +1115,7 @@ func _check_live_battle() -> void:
 	check(view_same and int(b.api.R.rng.rng_s) == rng_before and int(b.api.version) == ver_before,
 		"live: none of it changed the rules state, the RNG or the version (RULEBOOK 9.9) (view %s, rng %d was %d, version %d was %d, phase %s, halted '%s')"
 			% ["same" if view_same else "changed", int(b.api.R.rng.rng_s), rng_before, int(b.api.version), ver_before, str(b.api.phase), str(b.api.halted)])
+	await _check_marked_ship(b, sid, foe_id)
 	_check_focused_edges(b)
 	await _check_entry_edges(b, pick)
 	await _check_switches(b, foe_id)
@@ -1123,6 +1124,47 @@ func _check_live_battle() -> void:
 	await _check_after_the_fight(b, foe_id)
 	b.queue_free()
 	await _frames(3)
+
+
+# Issue 4630, review round 3: a Command can mark one ship so that its shield stops only the first hit of the round. The card's data
+# does not carry the mark, so the card in the battle asks the battle for it at every refresh, and changes nothing there.
+func _check_marked_ship(b, sid: String, foe_id: String) -> void:
+	var tr: Dictionary = b.api.R.B["tr"] if b.api.R.B.get("tr") is Dictionary else {}
+	var had := tr.duplicate(true)
+	b.api.R.B["tr"] = tr
+	var foe: Dictionary = b.api.R.caps("enemy").filter(func(u): return str(u["id"]) == foe_id)[0]
+	var stood := {"shp": foe["shp"], "sh": foe["sh"].duplicate()}
+	foe["shp"] = 2.0
+	b.api.R.syncShields(foe)
+	var read := func() -> Array:
+		b.api.version += 1
+		b.V = b.api.view()
+		b._index_view()
+		b._sync(b.V)
+		await _wait_threat(b, 30000)
+		b._pinned_uid = foe_id
+		b._refresh_ui()
+		var f: Dictionary = b.hud.target_card.forecast.get("sh", {})
+		return [int(b.hud.target_card.pinned_data.get("shield_meets", -9)), float(f.get("take", -1.0)) > 0.0, str(f.get("word", "no forecast"))]
+	b.select(sid, "roster")
+	await _wait_battle_idle(b, 10000)
+	var plain: Array = await read.call()
+	tr.merge({"grandTarget": "somebody else", "grandFirstDone": 1}, true)
+	var other: Array = await read.call()
+	tr.merge({"grandTarget": foe_id, "grandFirstDone": 0}, true)
+	var fresh: Array = await read.call()
+	tr["grandFirstDone"] = 1
+	var kept := JSON.stringify(tr)
+	var spent: Array = await read.call()
+	check(plain[0] == TargetCard.EVERY_HIT and plain[1] and plain[2] != "" and other == plain, "live: with no mark on this ship every hit meets its shield (%s, %s)" % [plain, other])
+	check(fresh[0] == 1 and fresh[1] and spent == [0, false, ""] and JSON.stringify(tr) == kept,
+		"live: on a marked ship the shield counts for one hit, then for none, and the card only reads the mark (%s, %s)" % [fresh, spent])
+	tr.clear()
+	tr.merge(had)
+	foe["shp"] = stood.shp
+	foe["sh"] = stood.sh
+	await read.call()
+	b._cancel("esc")
 
 
 # ---------------------------------------------------------------- 9. issue 4407 in the live battle
