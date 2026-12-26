@@ -91,6 +91,32 @@ const md = report({ out }, now, ['codex/issue-2148']);
 assert.match(md, /codex\/issue-2148 \(a1, tip 2 h old\): sent back through auto-pr/);
 assert.ok(!md.includes(String.fromCharCode(0x2014)), 'no em dashes in the report');
 
+// API order is by update, not necessarily by posting time. A late edit cannot create a post-merge
+// finding, move it to the front, or restart the clock on a quiet PR.
+{
+  const pull = (number, hours, extra = {}) => ({ number, state: 'open', checks: 'success', updated_at: t(hours), ...extra });
+  const comment = (issue, hours, body) => ({ issue: String(issue), user: 'reviewer', body, created_at: t(hours), updated_at: t(1) });
+  const closed = number => ({ number, labels: ['opus'], state_reason: 'completed', closed_at: t(40) });
+  const sample = {
+    branches: ['opus/issue-102', 'opus/issue-101'].map(name => ({ name, sha: name, date: t(2) })),
+    pulls: [pull(6, 20), pull(4, 40), pull(5, 20), pull(7, 48, { green_at: t(2) }),
+      pull(8, 48), pull(9, 48, { checks: 'failure' }), pull(10, 60, { checks: 'failure' }),
+      pull(13, 48, { head_reviews: [{ submitted_at: t(3) }] }), pull(14, 48, { head_date: t(2) }),
+      { number: 11, state: 'closed', merged_at: t(200) }, { number: 12, state: 'closed', merged_at: t(50) }],
+    issues: [closed(202), closed(201)],
+    comments: [comment(8, 1, 'new'), comment(4, 25, 'last post'), comment(4, 35, 'older edit'),
+      comment(11, 180, 'outside seven days'), comment(12, 51, 'before merge'), comment(12, 40, 'older'),
+      comment(12, 3, 'second'), comment(11, 3, 'first')],
+  };
+  const rows = analyze(sample, patterns, now).out;
+  assert.deepEqual(rows.green.map(x => [x.pr, x.age]), [[4, 25], [5, 20], [6, 20]]);
+  assert.deepEqual(rows.red.map(x => x.pr), [10, 9]);
+  assert.deepEqual(rows.closedNoPr.map(x => x.issue), [201, 202]);
+  assert.deepEqual(rows.afterMerge.map(x => [x.first, x.at]), [['first', t(3)], ['second', t(3)], ['older', t(40)]]);
+  for (const list of Object.values(sample)) list.reverse();
+  assert.deepEqual(analyze(sample, patterns, now).out, rows);
+}
+
 // The live adapter must not let a PR with a shared tip or matching fork branch hide an orphan.
 // It must also never dispatch an orphan that is already contained in main.
 const calls = [];
@@ -139,6 +165,11 @@ const fake = args => {
   assert.fail('Unexpected REST endpoint ' + endpoint);
 };
 const live = fetchGithub('acme/game', now, fake);
+for (const route of ['/issues/comments?', '/issues/3505/comments?']) {
+  const query = calls.find(args => args[1].includes(route)).at(-1);
+  assert.match(query, /\bcreated_at\b/);
+  assert.match(query, /\bupdated_at\b/);
+}
 assert.ok(calls.every(args => args[0] === 'api' && args[1].startsWith('repos/acme/game')));
 assert.deepEqual(live.out.noPr.map(x => x.branch), ['codex/issue-2148', 'neon/issue-2966-chorus-interiors']);
 assert.equal(live.out.noPr[1].manual, true);

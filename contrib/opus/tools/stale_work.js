@@ -63,7 +63,7 @@ const age = (now, iso) => (now - Date.parse(iso)) / HOUR;
 const hrs = h => (h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
 
 // data: { branches: [{name, sha, date}], pulls: [{number, state, merged_at, updated_at, head, head_sha, title, checks}],
-//         issues: [{number, state_reason, closed_at, labels, title}], comments: [{issue, user, created_at, body}] }
+//         issues: [{number, state_reason, closed_at, labels, title}], comments: [{issue, user, created_at, updated_at, body}] }
 function analyze(data, patterns, now, containsPartial = () => false, defaultBranch = 'main') {
   const localPulls = data.pulls.filter(p => p.local_head !== false);
   // Head repo can be null after deletion. An identical commit merged into main under any ref is delivered.
@@ -92,9 +92,20 @@ function analyze(data, patterns, now, containsPartial = () => false, defaultBran
     // A seat's branch that auto_pr's patterns miss (neon/holistic-and-looks-1123 sat with no PR): listed, never sent.
     else if (SEAT_PREFIX.test(b.name) && !/^muse\/wip-|\/pin-/.test(b.name)) out.unseen.push({ branch: b.name, sha: b.sha, age: a });
   }
+  // GitHub's "since" feed includes edits. A new comment is activity even if it arrived after the
+  // pull list was read. An edit is not another post, either here or in the after-merge list.
+  const latestPost = new Map();
+  for (const c of data.comments) {
+    const number = Number(c.issue), time = Date.parse(c.created_at);
+    if (time > (latestPost.get(number) ?? -Infinity)) latestPost.set(number, time);
+  }
   for (const p of data.pulls) {
     if (p.state !== 'open') continue;
-    const a = age(now, p.updated_at);
+    const submissions = (p.head_reviews || []).map(review => review.submitted_at);
+    const activity = Math.max(latestPost.get(p.number) ?? -Infinity,
+      ...[p.updated_at, p.created_at, p.head_date, p.green_at, ...submissions].map(Date.parse).filter(Number.isFinite));
+    if (!Number.isFinite(activity)) continue;
+    const a = (now - activity) / HOUR;
     if (p.checks === 'success' && a > 12) out.green.push({ pr: p.number, title: p.title, age: a });
     if (p.checks === 'failure' && a > 24) out.red.push({ pr: p.number, title: p.title, age: a });
   }
@@ -115,7 +126,14 @@ function analyze(data, patterns, now, containsPartial = () => false, defaultBran
     if (!p || age(now, c.created_at) > 7 * 24) continue;
     if (Date.parse(c.created_at) > Date.parse(p.merged_at)) out.afterMerge.push({ pr: p.number, user: c.user, at: c.created_at, first: (c.body || '').split('\n')[0].slice(0, 120) });
   }
-  out.noPr.sort((x, y) => x.age - y.age);
+  // Keep the newest orphan tips first for the capped dispatch queue. Show the longest waits first.
+  const branchOrder = (x, y) => x.branch.localeCompare(y.branch);
+  out.noPr.sort((x, y) => x.age - y.age || branchOrder(x, y));
+  for (const rows of [out.unseen, out.partial]) rows.sort((x, y) => y.age - x.age || branchOrder(x, y));
+  for (const rows of [out.green, out.red]) rows.sort((x, y) => y.age - x.age || x.pr - y.pr);
+  out.closedNoPr.sort((x, y) => y.age - x.age || x.issue - y.issue);
+  out.afterMerge.sort((x, y) => Date.parse(y.at) - Date.parse(x.at) || x.pr - y.pr ||
+    String(x.user).localeCompare(String(y.user)) || x.first.localeCompare(y.first));
   return { out, branchCount: byName.size };
 }
 
@@ -173,7 +191,8 @@ function fetchGithub(repo, now, request = gh) {
   const issues = jsonLines(request(['api', `repos/${repo}/issues?state=closed&since=${since}&per_page=100`, '--paginate', '--jq',
     '.[] | select(.pull_request == null) | {number, title, state, state_reason, closed_at, labels: [.labels[].name]}']));
   const comments = jsonLines(request(['api', `repos/${repo}/issues/comments?since=${since}&per_page=100`, '--paginate', '--jq',
-    '.[] | {issue: (.issue_url | split("/") | last), user: .user.login, created_at, body}']));
+    '.[] | {issue: (.issue_url | split("/") | last), user: .user.login, created_at, updated_at, body}']));
+  const waitingData = waiting.fetchWaiting(repo, now, { pulls, issues, comments }, request);
   const r = analyze({ branches, pulls, issues, comments }, patterns, now, (partial, full) => {
     // Compare immutable SHAs in this order: an "ahead" full head contains the partial tip.
     // If the compare cannot establish that, keep the partial visible.
@@ -195,7 +214,7 @@ function fetchGithub(repo, now, request = gh) {
     return Number(raw) > 0;
   };
   r.out.noPr = r.out.noPr.filter(compare);
-  r.waiting = waiting.analyzeWaiting(waiting.fetchWaiting(repo, now, { pulls, issues, comments }, request), now);
+  r.waiting = waiting.analyzeWaiting(waitingData, now);
   // Issue 3230: what the PC is doing, from the status file it pushes to voidsworn-relay-2.
   const pc = pcStatus.fetchPc(process.env.PC_STATUS_TOKEN);
   r.pc = pcStatus.analyzePc(pc.status, now, pc.error);
