@@ -64,7 +64,7 @@ vec3 star_layer(vec3 d, float scale, float keep, float size, float gain) {
 	vec3 col = mix(vec3(0.62, 0.74, 1.0), vec3(1.0, 0.86, 0.66), t);
 	col = mix(col, vec3(1.0, 0.62, 0.45), step(0.92, t));
 	float tw = mh3(cell + 3.3);
-	return col * b * gain * (0.35 + 1.4 * pow(1.0 - h / keep, 3.0)) * (0.7 + 0.6 * tw);
+	return col * b * gain * (0.35 + 1.4 * pow(max(1.0 - h / keep, 0.0), 3.0)) * (0.7 + 0.6 * tw);
 }
 void sky() {
 	vec3 d = EYEDIR;

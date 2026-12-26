@@ -7,7 +7,7 @@ uniform float fade = 1.0;
 void fragment() {
 	// abs: the view mirrors most hulls in z, which can turn their normals inward; either side reads the same
 	float facing = abs(dot(normalize(NORMAL), normalize(VIEW)));
-	float edge = pow(1.0 - facing, 3.0);
+	float edge = pow(max(1.0 - facing, 0.0), 3.0);
 	// a fixed key light in view space, from above and to the left, so plates and decks keep their form
 	vec3 key = normalize(vec3(-0.45, 0.75, 0.5));
 	vec3 n = dot(NORMAL, VIEW) < 0.0 ? -NORMAL : NORMAL;

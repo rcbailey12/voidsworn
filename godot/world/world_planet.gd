@@ -385,7 +385,7 @@ void fragment() {
 	float spec_power = mix(90.0,7.0,roughness);
 	float sheen = pow(max(dot(bumped,normalize(l+v)),0.0),spec_power)*(1.0-roughness)*0.055*day;
 	colour += vec3(1.0,0.87,0.72)*sheen;
-	float rim = pow(1.0-max(dot(n,v),0.0),4.0)*day;
+	float rim = pow(max(1.0 - max(dot(n,v), 0.0), 0.0), 4.0)*day;
 	colour += vec3(0.32,0.13,0.045)*rim*0.16*step(0.001, shadow_strength);
 	ALBEDO = colour;
 }
