@@ -59,7 +59,7 @@ static func parse_and_verify_source(path: String, source: String, kind: String =
 	if require_required_list:
 		var req: Variant = doc.get("required")
 		if not (req is Array) or (req as Array).is_empty():
-			return {"ok": false, "error": "tables.json has no required-table list: re-export it with rules/test/node/export_data.js"}
+			return {"ok": false, "error": "tables.json has no required-table list. Restore the required array and run rules/tools/reseal_tables.gd"}
 		var missing := PackedStringArray()
 		for n in (req as Array):
 			if not (n is String):

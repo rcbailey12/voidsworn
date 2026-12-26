@@ -5,7 +5,7 @@ The rules of a whole run in Godot: the sector map, shipyards, drydocks, events, 
 ## Files
 
 - `campaign.gd`: the rules and the screen flow, one object.
-- `data/campaign_tables.json`: every table the campaign reads, exported from the pinned JS files (`test/node/export_campaign.js`). Nothing is copied by hand. Boon effects and texts, which are code in `data.js`, are evaluated once per rarity.
+- `data/campaign_tables.json` holds campaign-only tables. Shared and battle tables live in `../rules/data/tables.json`. Edit the Godot JSON files directly, then run `godot --headless --path godot --script res://rules/tools/reseal_tables.gd` from the repo root.
 - `test/`: the campaign parity test (below).
 
 ## How the screens work
@@ -69,7 +69,7 @@ The 3D map is a star system round the Hollow Sun (Ryan, R51: a Sins of a Solar E
 ## Rules access and tables
 
 - The campaign reaches the battle rules only through `res://rules/battle_api.gd` (its `JSM`, the shared JS maths and PRNG, and a table-free rules object for the weapon trait effects). No copy of rules code is kept here.
-- `load_tables` refuses to start when a table in `REQUIRED_TABLES` is missing, and `test/node/export_campaign.js` fails (exit 1, nothing written) when the oracle lacks any table the campaign scripts read.
+- `load_tables` refuses to start when the merged tables lack a key in `REQUIRED_TABLES`. The frozen browser exporter `test/node/export_campaign.js` requires an explicit scratch file for historical comparisons. Its output can omit current Godot data.
 
 ## Saves
 

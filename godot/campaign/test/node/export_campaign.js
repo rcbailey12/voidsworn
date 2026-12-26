@@ -1,13 +1,45 @@
-// G3 campaign: writes the 18 campaign-only overlay tables (CAMPAIGN_ONLY_KEYS) to godot/campaign/data/campaign_tables.json.
+// G3 campaign: export the frozen browser overlay for scratch comparisons only.
 // Shared and battle tables live exclusively in godot/rules/data/tables.json (issue 4099).
 // Same encoding as G1's godot/rules/test/node/export_data.js: non-integer numbers as "#d:" + IEEE hex, a SHA-256 of the canonical form.
 // Tables that hold code are evaluated here, once per rarity, so Godot gets plain data with nothing copied by hand:
 //   BOON_FX[id][r] = BOONS[id].fx(RARITY[r].m), BOON_D[id][r] = BOONS[id].d(RARITY[r].m)
 //   CMD_TEXT[cmd id][faction] = cmdDesc(cmd, 0, faction)   (the admiral screen's Command line)
-//   node export_campaign.js [out.json]
+//   node export_campaign.js <scratch.json>
 'use strict';
 const fs = require('fs'), path = require('path');
-const { CAMPAIGN_ONLY_KEYS, findOverlap, formatTables, seal } = require('../../../rules/tools/table_layout');
+const { TABLE_PATHS, CAMPAIGN_ONLY_KEYS, findOverlap, formatTables, seal } = require('../../../rules/tools/table_layout');
+const G = path.resolve(__dirname, '../../..');
+const campaignPath = path.join(G, 'campaign/data/campaign_tables.json');
+const rulesPath = path.join(G, 'rules/data/tables.json');
+
+function checkoutRoot() {
+  const root = path.dirname(G);
+  // saved/pilot.js runs a copied exporter inside F2/project from the original checkout.
+  if (root.endsWith(path.normalize('/F2/project')) && !fs.existsSync(path.join(root, '.git'))) {
+    return require('node:child_process').execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+  }
+  return root;
+}
+
+function isLive(target) {
+  const root = checkoutRoot();
+  const stat = file => fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  const output = stat(target);
+  return TABLE_PATHS.some(file => {
+    const live = path.resolve(root, file);
+    if (target.toLowerCase() === live.toLowerCase()) return true;
+    // stat follows directory junctions and file symlinks, and also catches hard links.
+    const source = stat(live);
+    return output && source && output.dev === source.dev && output.ino === source.ino;
+  });
+}
+
+const dest = process.argv[2] && path.resolve(process.argv[2]);
+if (!dest || isLive(dest)) {
+  console.error('export_campaign: specify a scratch destination outside the live tables');
+  process.exit(1);
+}
+
 const env = require('./env.js');
 env.load('globalThis.__E={cmdDesc,altCommand,RUN_FACTIONS};');
 const out = {}, skipped = [], dropped = [];
@@ -31,9 +63,7 @@ for (const id of Object.keys(BOONS)) { out.BOON_FX[id] = RARITY.map(R => enc(BOO
 out.CMD_TEXT = {};
 for (const id of Object.keys(ADMIRALS)) { const cs = [ADMIRALS[id].cmd, __E.altCommand(id)].filter(Boolean); for (const c of cs) { out.CMD_TEXT[c.id] = out.CMD_TEXT[c.id] || {}; for (const f of __E.RUN_FACTIONS) out.CMD_TEXT[c.id][f] = __E.cmdDesc(c, 0, f); } }
 // Issue 4099: write ONLY the 18 campaign-only overlay keys, and verify zero overlap with tables.json.
-const G = path.resolve(__dirname, '..', '..', '..');
-const defaultDest = path.resolve(__dirname, '..', '..', 'data', 'campaign_tables.json');
-const existingCamp = fs.existsSync(defaultDest) ? (JSON.parse(fs.readFileSync(defaultDest, 'utf8')).tables || {}) : {};
+const existingCamp = fs.existsSync(campaignPath) ? (JSON.parse(fs.readFileSync(campaignPath, 'utf8')).tables || {}) : {};
 const keepSet = new Set(CAMPAIGN_ONLY_KEYS);
 const overlay = {};
 for (const k of Object.keys(out)) {
@@ -47,7 +77,6 @@ if (missingOverlay.length) {
   console.error('export_campaign: FAIL, missing campaign-only overlay keys: ' + missingOverlay.join(', '));
   process.exit(1);
 }
-const rulesPath = path.resolve(G, 'rules', 'data', 'tables.json');
 const rulesTables = fs.existsSync(rulesPath) ? (JSON.parse(fs.readFileSync(rulesPath, 'utf8')).tables || {}) : {};
 const overlap = findOverlap(rulesTables, overlay);
 if (overlap.length) {
@@ -64,7 +93,6 @@ const missing = [...need].filter(n => !Object.hasOwn(rulesTables, n) && !Object.
 if (missing.length) { console.error('export_campaign: FAIL, neither tables.json nor the campaign overlay has a table for: ' + missing.join(', ') + ' (the campaign reads them; nothing written)'); process.exit(1); }
 const tables = JSON.parse(JSON.stringify(overlay));
 const sum = seal(tables);
-const dest = process.argv[2] || defaultDest;
 fs.writeFileSync(dest, formatTables({ sha256: sum, source: 'repo root', tables }));
 const fnFields = [...new Set(dropped.map(p => p.replace(/\[\d+\]/g, '[]').replace(/^(\w+)\.\w+\./, '$1.*.')))];
 console.log('exported', Object.keys(tables).length, 'campaign-only tables, sha256', sum.slice(0, 16));
