@@ -10,6 +10,8 @@ extends SceneTree
 # L  a map on show, with a finished sector and its fleet, loads the next sector while its real frames and redraws run;
 # J  a Jump confirmed under the cover outlives a rebuild of the same sector and flies once, and dies with its sector;
 # C  a run that ends half way drops the half-built sector and its cover, and the same run then loads again;
+# S  a model file whose worker read never lands holds up neither the cover nor the map: the build gives up on it, asks the
+#    loader for it no more and uses a stand-in, and the next build has the real model. A slow disk that still delivers waits;
 # F  freeing the map, or taking it out of the tree, at any depth of the build leaves no orphan and no error.
 #   godot --headless --path godot --script res://ui/campaign/test/map3d_slice_burn6_check.gd
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -17,8 +19,10 @@ const Campaign = preload("res://campaign/campaign.gd")
 const UI = preload("res://ui/campaign/campaign_ui.gd")
 const Map3D = preload("res://ui/campaign/map3d.gd")
 const Loading = preload("res://main/load_screen.gd")
+const SV = preload("res://render/ship_view.gd")
+const HT = preload("res://render/hull_table.gd")
 const REGIONS := ["boneyard", "nebula", "world", "frontier", "deep"]
-const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "F"]
+const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "S", "F"]
 
 
 class Errors extends Logger:   # every engine or script error, not only SCRIPT ERROR (check_guard.gd stops on those)
@@ -35,6 +39,51 @@ class Errors extends Logger:   # every engine or script error, not only SCRIPT E
 
 	func _log_message(_message: String, _error: bool) -> void:
 		pass
+
+
+class HeldReads extends ResourceFormatLoader:   # the chosen files stay on their worker until the check opens them
+	const LIMIT_MS := 40000   # then a read lands by itself, so a build that waits for it fails the check and does not hang it
+	var lock := Mutex.new()
+	var scenes := {}   # path -> the scene its read ends with
+	var open := {}     # path -> true: its read may land
+	var on_main: Array[String] = []   # asked for on the main thread while held
+
+	func _recognize_path(path: String, _type: StringName) -> bool:
+		return scenes.has(path)
+
+	func _handles_type(type: StringName) -> bool:
+		return type == &"PackedScene"
+
+	func _get_resource_type(_path: String) -> String:
+		return "PackedScene"
+
+	func _exists(path: String) -> bool:
+		return scenes.has(path)
+
+	func _load(path: String, _original: String, _sub_threads: bool, _cache_mode: int) -> Variant:
+		var until := Time.get_ticks_msec() + LIMIT_MS
+		while not is_open(path) and Time.get_ticks_msec() < until:
+			if OS.get_thread_caller_id() == OS.get_main_thread_id():
+				lock.lock()
+				on_main.append(path)
+				lock.unlock()
+				break
+			OS.delay_msec(5)
+		var scene := PackedScene.new()   # a fresh one each time, as from a disk
+		scene._bundled = scenes[path]._bundled
+		return scene
+
+	func is_open(path: String) -> bool:
+		lock.lock()
+		var yes := open.has(path)
+		lock.unlock()
+		return yes
+
+	func release(paths: Array) -> void:
+		lock.lock()
+		for path in paths:
+			open[path] = true
+		lock.unlock()
 
 
 var fails := 0
@@ -82,6 +131,7 @@ func _run() -> void:
 	await _live()
 	await _queued_jump()
 	await _cancel()
+	await _stalled()
 	await _free()
 	ui.queue_free()
 	await _frames(3)
@@ -530,6 +580,167 @@ func _cancel() -> void:
 		_one_sector(map, want, "C the same run loads again after frame %d" % depth)
 		await _drop(map)
 	done.append("C")
+
+
+# ---------------------------------------------------------------- S: a model file that does not land
+func _hull_file() -> PackedScene:
+	var box := BoxMesh.new()
+	box.size = Vector3(1.0, 0.25, 0.35)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	mesh.surface_set_material(0, StandardMaterial3D.new())
+	var top := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	top.add_child(mi)
+	mi.owner = top
+	var packed := PackedScene.new()
+	packed.pack(top)
+	top.free()
+	return packed
+
+
+# What a windowed map does with its own reads. A headless one starts none (issue 4485), but it waits for them all the same.
+func _ask(map: Control, paths: Array) -> void:
+	map._prefetched_fleet_scenes.append_array(SV.prefetch_ship_scenes(paths, true))
+
+
+func _reads_over(paths: Array) -> bool:
+	var until := Time.get_ticks_msec() + 30000
+	while Time.get_ticks_msec() < until:
+		if SV.retired_build_count() == 0 and not paths.any(func(p): return SV.is_prefetch_pending(p)):
+			return true
+		await process_frame
+	return false
+
+
+func _drawn(map: Control, path: String) -> int:   # ships on the map made from this file
+	return map.root3.find_children("*", "Node3D", true, false).filter(func(x): return x.get_script() == SV and x.hull_res == path).size()
+
+
+func _stop_of(map: Control, type: String) -> Node3D:
+	for id in map._nodes:
+		if map._nodes[id]["n"]["type"] == type:
+			return map._nodes[id]["obj"]
+	return null
+
+
+func _has_stop(type: String) -> bool:
+	return c.RUN["map"]["cols"].any(func(col): return col.any(func(n): return n["type"] == type))
+
+
+func _stalled() -> void:
+	for seed_value in range(1, 99):   # a sector with each stop that reads a file, a way out, and wrecks around it
+		_new_run(seed_value, 2, "boneyard")
+		if c.RUN["map"]["fac"] != "meridian" and ["event", "shipyard", "drydock"].all(_has_stop):
+			break
+	var theirs: String = c.RUN["map"]["fac"]
+	var reads := HeldReads.new()
+	var ships := {}
+	var file := func(fac: String, cls: String) -> String:
+		var code: String = HT.code_for(fac, cls)
+		var path := "res://render/held_%s.tscn" % code
+		ships[code] = {"res": path}
+		reads.scenes[path] = _hull_file()
+		return path
+	var flagship: String = file.call("sunward", "Cruiser")   # the shipyard's docked ship too
+	var wreck: String = file.call("meridian", "Battleship")
+	var spare: String = file.call("meridian", "Frigate")   # not on the sector's list: the wrecks try it once that Battleship is missing
+	var patrol: String = file.call(theirs, "Frigate")
+	var escort: String = file.call("sunward", "Frigate")
+	var kit: String = Map3D.Props.Podium.bay_kit_path_for("sunward")
+	for path in [kit, Map3D.Props.EVENT_BEACON, Map3D.Props.JUMPGATE]:
+		reads.scenes[path] = ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
+	var held := [flagship, kit, Map3D.Props.EVENT_BEACON, Map3D.Props.JUMPGATE, wreck]
+	var manifest: Variant = SV._manifest
+	SV._manifest = {"ships": ships}
+	Map3D.Props.Podium.clear_static()
+	ResourceLoader.add_resource_format_loader(reads, true)
+	var errs := errors.lines.size()
+	var base := _loose()
+
+	var map := _map(0, true)
+	reads.release([patrol, escort])
+	_ask(map, [patrol, escort])
+	_check(await _reads_over([patrol, escort]), "S two hull files land")
+	_ask(map, held)
+	_check(held.all(func(p): return SV.is_prefetch_pending(p)), "S five more are still on their way: %s" % str(held.map(func(p): return p.get_file())))
+	var t0 := Time.get_ticks_msec()
+	var last := t0
+	var longest := 0
+	map.sync()
+	while map.loading and Time.get_ticks_msec() - t0 < 60000:
+		await process_frame
+		longest = maxi(longest, Time.get_ticks_msec() - last)
+		last = Time.get_ticks_msec()
+	var took := last - t0
+	var stuck := func() -> bool: return ResourceLoader.load_threaded_get_status(flagship) == ResourceLoader.THREAD_LOAD_IN_PROGRESS and SV.has_retired_load(flagship)
+	_check(took >= Map3D.READ_WAIT_MS and not map.loading and _covers(map) == 0 and stuck.call() and reads.on_main.is_empty(),
+		"S the cover goes after %d ms with the flagship's read still held and handed to the reaper, longest frame %d ms, asked for on the main thread: %s" % [took, longest, str(reads.on_main)])
+	_check(held.all(func(p): return map._late_files.has(p)) and map._late_files.size() == 5 and map._nodes.size() == _stops()
+		and not map._sector_files(SV).has(spare), "S the sector is whole but for those five files")
+	_check(_drawn(map, patrol) > 0 and _drawn(map, escort) > 0 and _drawn(map, flagship) == 0 and _drawn(map, wreck) == 0,
+		"S the files that landed are used: %d enemy frigates, %d of ours" % [_drawn(map, patrol), _drawn(map, escort)])
+	var prism := func() -> bool: return map.token.get_children().any(func(x): return x is MeshInstance3D and x.mesh is PrismMesh)
+	_check(prism.call() and map._engine_mounts.size() > 0 and map._wake_node != null, "S the fleet has its plain marker and its wake")
+	_check(map._jump_gate == null and map.root3.get_node_or_null("GateExitSpur") != null and map._exit_gate_boss_id != "", "S the way out keeps its route and mark without its gate")
+	_check(_stop_of(map, "event").find_child("EventBeacon", true, false) == null and _stop_of(map, "shipyard").find_child("MapShipyard", true, false) == null
+		and _stop_of(map, "shipyard").find_children("*", "MeshInstance3D", true, false).size() > 5, "S the event has no beacon and the shipyard a plain dock")
+
+	var spots := await _hits(map)
+	var next := str(map._avail()[0])
+	var ev := InputEventMouseMotion.new()
+	ev.position = (map._caption_hits[next] as Rect2).get_center() if map._caption_hits.has(next) else Vector2.ZERO
+	map._gui_input(ev)
+	_check(spots.size() >= _stops() and map._hot == next, "S its stops answer the pointer")
+	map._set_hot("")
+	var old: Node3D = map.token
+	map._token_sig = ""   # as after a sale: the marker is made again on the live map
+	map._refresh()
+	_check(map.token != old and prism.call() and stuck.call() and reads.on_main.is_empty(), "S a marker made again on the live map does not wait for the flagship either")
+	var want := _confirm()
+	await _frames(5)
+	_check(c.RUN.get("pos") == want and stuck.call(), "S a Jump flies to %s, the read still held" % want)
+
+	reads.release(reads.scenes.keys())
+	_check(await _reads_over(held) and held.all(func(p): return ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE),
+		"S the late reads land and the reaper takes them all")
+	var detail: String = ui.map_quality
+	ui.map_quality = "low" if detail != "low" else "high"
+	map.sync()   # the next build
+	await _settle(map)
+	await _frames(2)
+	var got := shot(map)
+	var whole := await _whole_shot(true)
+	ui.map3d = map
+	_check(map._late_files.is_empty() and _drawn(map, flagship) >= 2 and _drawn(map, wreck) > 0 and map._jump_gate != null and got == whole,
+		"S the next build has every real model %s" % first_change(whole, got))
+	ui.map_quality = detail
+	await _drop(map)
+
+	# a slow disk that still delivers: one file after 4 s, the last 4 s later, so 8 s in all
+	reads.release(reads.scenes.keys())
+	reads.open.erase(flagship)
+	reads.open.erase(Map3D.Props.JUMPGATE)
+	map = _map(0, true)
+	_ask(map, held)
+	map.sync()
+	t0 = Time.get_ticks_msec()
+	while map.loading and Time.get_ticks_msec() - t0 < 60000:
+		await process_frame
+		if Time.get_ticks_msec() - t0 > 4000:
+			reads.release([flagship])
+		if Time.get_ticks_msec() - t0 > 8000:
+			reads.release([Map3D.Props.JUMPGATE])
+	_check(Time.get_ticks_msec() - t0 >= 8000 and map._late_files.is_empty() and _drawn(map, flagship) >= 2 and map._jump_gate != null and reads.on_main.is_empty(),
+		"S a slow disk that still delivers gets %d ms and leaves nothing out" % (Time.get_ticks_msec() - t0))
+	await _drop(map)
+
+	ResourceLoader.remove_resource_format_loader(reads)
+	SV._manifest = manifest
+	Map3D.Props.Podium.clear_static()
+	_check(errors.lines.size() == errs and _loose() == base, "S no error and no orphan (%d) %s" % [_loose() - base, str(errors.lines.slice(errs, errs + 2))])
+	done.append("S")
 
 
 # ---------------------------------------------------------------- F: freed half way

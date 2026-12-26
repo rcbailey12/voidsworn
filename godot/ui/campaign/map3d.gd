@@ -158,8 +158,9 @@ var loading := false:
 # It used to hold one frame for 3.7 to 4.9 s. Headless runs build in one go (-1), as the checks and bots expect.
 var slice_us := 6000 if DisplayServer.get_name() != "headless" else -1
 const WIDE_DIST := 260.0     # where the camera waits during a sliced build: far enough to see every stop
-const READ_WAIT_MS := 6000   # then the build loads the late files itself, as it always did
-var _file_reads: Array = []  # the model files of the sector under construction, held so the build finds them loaded
+const READ_WAIT_MS := 6000   # this long with no model file landing, and the build goes on without the late ones (_late)
+var _file_reads := {}        # path -> model file of the sector under construction, held so the build finds it loaded
+var _late_files := {}        # path -> true: the files this sector gave up on
 var _slicing := false        # set by _load_sector for its own _build call; any other _build call runs in one go
 var _slice_t0 := 0
 var _building := false       # the sector is half built: nothing reads or animates it yet
@@ -376,9 +377,10 @@ func _mat(col: Color, emit: float, metal: float = 0.3, rough: float = 0.5) -> St
 func _hull(fac: String, cls: String, length: float, code: String = "", asset: Resource = null) -> Node3D:
 	if not ResourceLoader.exists(SHIP_VIEW): return null
 	var SV = load(SHIP_VIEW)
-	var sv = SV.new()
 	var u = {"fac": fac, "cls": cls, "facing": 0, "tpl": "", "id": "map"}
 	if code != "": u["code"] = code
+	if not asset is PackedScene and _late(SV.hull_path(u)): return null
+	var sv = SV.new()
 	sv.campaign_map = true
 	if asset is PackedScene: sv.pre_inst = asset.instantiate()
 	sv.setup(u, Vector3.ZERO, false)
@@ -420,26 +422,40 @@ func _drop_build() -> void:
 	_sig = ""
 
 # Reads the sector's model files before the build draws them. A cold file takes 100 to 600 ms, a model made from it 4 to 50. They
-# go through ship_view.gd's capped load queue, or one a slice on this thread when headless (issue 4485). A file missed here is
-# loaded where the build needs it, as before.
+# go through ship_view.gd's capped load queue, or one a slice on this thread when headless (issue 4485). A slow disk that still
+# delivers gets all the time it needs: every file that lands starts the wait again.
 func _read_files(gen: int) -> bool:
 	if gen == 0 or not ResourceLoader.exists(SHIP_VIEW): return true
 	var SV = load(SHIP_VIEW)
-	var paths := _sector_files(SV)
+	var left := _sector_files(SV)
 	if DisplayServer.get_name() != "headless":
-		for p in SV.prefetch_ship_scenes(paths, true):
+		for p in SV.prefetch_ship_scenes(left, true):
 			if not (p in _prefetched_fleet_scenes): _prefetched_fleet_scenes.append(p)
 	var until := Time.get_ticks_msec() + READ_WAIT_MS
-	for p in paths:
-		while SV.is_prefetch_pending(p):
-			if Time.get_ticks_msec() >= until:
-				_retire_fleet_prefetches()
-				return true
-			if not await _give_frame(gen): return false
-		_file_reads.append(SV.collect_prefetched(p))
-		_prefetched_fleet_scenes.erase(p)
-		if not await _breath(gen): return false
+	while not left.is_empty():
+		var waiting := left.size()
+		for p in left.duplicate():
+			if SV.is_prefetch_pending(p): continue
+			_file_reads[p] = SV.collect_prefetched(p)
+			_prefetched_fleet_scenes.erase(p)
+			left.erase(p)
+			if not await _breath(gen): return false
+		if left.size() < waiting:
+			until = Time.get_ticks_msec() + READ_WAIT_MS
+			continue
+		if Time.get_ticks_msec() >= until:
+			for p in left: _late_files[p] = true
+			_retire_fleet_prefetches()
+			push_warning("[load] the sector map goes on without %s: no model file landed for %d ms" % [", ".join(left), READ_WAIT_MS])
+			return true
+		if not await _give_frame(gen): return false
 	return true
+
+# True for a file this sector gave up on. Its read is still on a worker, and asking the loader for it holds this thread until
+# that worker returns, which may be never. So the model stays out until the next sector asks again, and ship_view.gd's reaper
+# takes the late read. For the rest of that build every file it has not read counts as late, or a stand-in could block too.
+func _late(path: String) -> bool:
+	return _late_files.has(path) or (_building and path != "" and not _late_files.is_empty() and not _file_reads.has(path))
 
 func _sector_files(SV) -> Array[String]:
 	var C = _C(); var m = C.RUN["map"]; var theirs = m.get("fac", "meridian")
@@ -492,7 +508,7 @@ func _clear_sector() -> void:
 	token = null; _token_glow = null; _token_light = null; _token_rim = null; _wake_node = null
 	_token_ships.clear(); _engine_mounts.clear(); _drones.clear(); props = null
 	_nodes.clear(); _lanes.clear(); _patrols.clear(); _sync_lights.clear()
-	_wreck_assets.clear(); _caption_slot.clear(); _text_widths.clear()
+	_wreck_assets.clear(); _caption_slot.clear(); _text_widths.clear(); _late_files.clear()
 	_jump_gate = null; _jump_gate_inner = null
 	_exit_gate_boss_id = ""; _exit_gate_marker_pos = Vector2.ZERO; _exit_gate_marker_drawn = false
 
@@ -675,6 +691,7 @@ func _wreck_asset(fac: String, cls: String) -> Resource:
 		var path := str(man[kind][code].get("res", ""))
 		var key := [code, kind, path]
 		if _wreck_assets.has(key): return _wreck_assets[key]
+		if _late(path): return null
 		var hint := "PackedScene" if kind == "ships" else "Mesh"
 		var asset: Resource
 		if not path.is_empty() and ResourceLoader.exists(path, hint):
@@ -1350,17 +1367,18 @@ func _add_jump_gate(m: Dictionary) -> void:
 		out_sun.y = 0.0
 		out_sun = out_sun.normalized() if out_sun.length_squared() > 1e-4 else Vector3(0.0, 0.0, -1.0)
 		gate_pos = Vector3(sys.sun_pos.x, gate_pos.y, sys.sun_pos.z) + out_sun * min_sun_dist
-	var built: Dictionary = props.jump_gate(root3)
-	_jump_gate = built["root"]
-	_jump_gate_inner = built["inner"]
-	var approach_in := -away
-	var face_dir := (approach_in * 0.68 + Vector3(0.0, 0.36, 0.64)).normalized()
-	_jump_gate.position = gate_pos
-	_jump_gate.basis = Basis.looking_at(-face_dir, Vector3.UP)
-	_jump_gate.scale = Vector3.ONE * 0.92
-	_jump_gate.set_meta("sector", sector_num)
-	_jump_gate.set_meta("boss_id", boss_id)
-	_jump_gate.set_meta("boss_pos", bpos)
+	if not _late(Props.JUMPGATE):   # without its model the way out keeps its route and its mark
+		var built: Dictionary = props.jump_gate(root3)
+		_jump_gate = built["root"]
+		_jump_gate_inner = built["inner"]
+		var approach_in := -away
+		var face_dir := (approach_in * 0.68 + Vector3(0.0, 0.36, 0.64)).normalized()
+		_jump_gate.position = gate_pos
+		_jump_gate.basis = Basis.looking_at(-face_dir, Vector3.UP)
+		_jump_gate.scale = Vector3.ONE * 0.92
+		_jump_gate.set_meta("sector", sector_num)
+		_jump_gate.set_meta("boss_id", boss_id)
+		_jump_gate.set_meta("boss_pos", bpos)
 	var gate_ground := Vector3(gate_pos.x, 0.0, gate_pos.z)
 	var spur_curve: Curve3D = sys.lane_curve(bpos, gate_ground)
 	var boss_ring_r := float(_nodes[boss_id]["ring_r"]) if _nodes.has(boss_id) else RING_R * 1.55
@@ -1414,7 +1432,11 @@ func _shipyard(obj: Node3D, fac: String) -> Node3D:
 	# ShipView substitutes a placeholder on a missing asset. Leave that berth open.
 	var asset := _wreck_asset(fac, "Cruiser")
 	var hull := _hull(fac, "Cruiser", 5.2, "", asset) if asset != null else null
-	var yard: Node3D = props.shipyard(obj, fac, SHIPYARD_LEN, hull != null)
+	var yard: Node3D
+	if _late(Props.Podium.bay_kit_path_for(fac)):   # a plain dock frame, as at a drydock
+		yard = Node3D.new(); obj.add_child(yard)
+		props.dock_frame(yard, SHIPYARD_LEN, 2.2, 2.6, Color(0.44, 0.46, 0.5), Color("#5fb3a6")).position.y = 1.8
+	else: yard = props.shipyard(obj, fac, SHIPYARD_LEN, hull != null)
 	yard.position = Vector3(0, 0.6, 0)
 	yard.rotation_degrees = Vector3(0, -25, 0)
 	if hull != null:
@@ -1452,7 +1474,7 @@ func _add_node(n: Dictionary) -> void:
 				top = 3.4
 			"event":
 				sys.clouds(obj, Color(0.25, 0.75, 1.0), Color(0.55, 0.3, 1.0), 6 if quality != "low" else 3, 1.0, Vector3(0, 1.8, 0), 0.6)
-				props.event_beacon(obj).position = Vector3(0, 1.8, 0)
+				if not _late(Props.EVENT_BEACON): props.event_beacon(obj).position = Vector3(0, 1.8, 0)
 				sys.glow(obj, cyan, 3.4, Vector3(0, 1.8, 0), 2.2, 0.8, 1.0)
 				top = 3.2
 	# a soft cool fill over built stops, so their plating reads on the side away from the Hollow Sun
