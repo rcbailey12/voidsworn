@@ -773,7 +773,21 @@ function Write-StepRecord {
 }
 # Nov 1: a test job ran during Ryan's first Godot playtest and overwrote the game's log.
 function Test-RyanPlaying {
-  try { $ps = Get-CimInstance Win32_Process -Filter "Name LIKE 'Voidsworn%.exe' OR Name LIKE 'Godot%.exe'" } catch { return $false }
+  try {
+    $ps = Get-CimInstance Win32_Process -Filter "Name LIKE 'Voidsworn%.exe' OR Name LIKE 'Godot%.exe'" -ErrorAction Stop
+  } catch {
+    Write-Warning "Cannot check game command lines, checking process names instead: $($_.Exception.Message)"
+    # Without command lines a headless job is indistinguishable from play. Hold on either.
+    try {
+      foreach ($process in Get-Process -ErrorAction Stop) {
+        if ($process.ProcessName -match '^(Voidsworn|Godot)') { return $true }
+      }
+      return $false
+    } catch {
+      Write-Warning "Cannot rule out an open game, waiting: $($_.Exception.Message)"
+      return $true
+    }
+  }
   foreach ($q in $ps) {
     # Windows can retain an exited child as a process record with no threads and no command line.
     if ($q.ThreadCount -eq 0 -or $q.Name -like '*_console.exe') { continue }
@@ -810,7 +824,7 @@ $Exe = if ($m.Groups[3].Success) { $m.Groups[3].Value } else { $m.Groups[4].Valu
 $argLine = $m.Groups[5].Value
 $root = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
 $logDir = Join-Path $root 'queue\logs'
-if (-not (Test-Path $logDir)) { $logDir = $PSScriptRoot }
+if (-not (Test-Path -LiteralPath $logDir -PathType Container)) { $logDir = $env:TEMP }
 $log = Join-Path $logDir 'timeouts.log'
 if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_TIMEOUT_LOG) { $log = $env:PC_TEST_TIMEOUT_LOG }
 $watch = $env:TMO_REPO -and $env:TMO_OUT -and $env:TMO_LOG
