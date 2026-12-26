@@ -257,30 +257,34 @@ function reader(get) {
 
 async function live(get = ghGet, now = Date.now()) {
   const read = reader(get);
-  // Every row of a list that GitHub counts, over all its pages. It can count a row for a moment before it lists it, so a short list is
-  // read again. One that stays short is an error, because a slow job in the gap would look like a quiet queue.
+  // Every row of a list that GitHub counts, over all its pages. The largest count of any page holds: a row that joins between two pages
+  // pushes another one onto both, so the list repeats one and misses one. A short list is read once more. One that stays short is an
+  // error, because a slow job in the gap would look like a quiet queue.
   const every = async (route, key) => {
-    let rows, count;
-    for (let tries = 0; tries < 3; tries++) {
-      const pages = await read(route, true);
-      rows = new Map(pages.flatMap(page => page[key]).map(row => [row.id, row]));
-      count = Math.min(...pages.map(page => page.total_count));
-      if (rows.size >= count) return [...rows.values()];
+    for (let last = false; ; last = true) {
+      const pages = await read(route, true), rows = new Map(pages.flatMap(page => page[key]).map(row => [row.id, row]));
+      const count = Math.max(...pages.map(page => page.total_count));
+      if (Number.isInteger(count) && rows.size >= count) return [...rows.values()];
+      if (last) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
     }
-    throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
   };
-  // A rerun keeps the date of its first try, so these lists go back a day. Only a rerun of a still older run is missed. Every run that
-  // still goes, or that moved in the last two hours, can hold a job of those hours.
-  const day = new Date(now - 24 * HOUR).toISOString().replace(/\.\d+Z$/, 'Z');
-  const runsOf = workflow => every(`actions/workflows/${workflow}.yml/runs?created=%3E%3D${day}&per_page=100`, 'workflow_runs');
+  // A rerun keeps the date of its first try, and GitHub allows one for 30 days after that. So the lists go back 31 days. One list ends
+  // at 1,000 rows, so each covers one day. Two that meet share a second, and a run of that second counts once.
+  const edge = days => new Date(now - days * 24 * HOUR).toISOString().replace(/\.\d+Z$/, 'Z');
+  const runsOf = async workflow => {
+    const lists = await Promise.all(Array.from({ length: 31 }, (_, i) =>
+      every(`actions/workflows/${workflow}.yml/runs?created=${edge(i + 1)}..${edge(i)}&exclude_pull_requests=true&per_page=100`, 'workflow_runs')));
+    return [...new Map(lists.flat().map(run => [run.id, run])).values()];
+  };
+  // Every run that still goes, or that moved in the last two hours, can hold a job of those hours.
   const active = run => run.status !== 'completed' || now - time(run.updated_at) <= LIMITS.queueHours * HOUR;
   const mainRuns = query => read(`actions/workflows/main_checks.yml/runs?branch=main&${query}`).then(page => page.workflow_runs);
-  const [mainDay, branchDay, newest, nightly, manual, issues, open] = await Promise.all([runsOf('main_checks'), runsOf('checks'),
+  const [mainMonth, branchMonth, newest, nightly, manual, issues, open] = await Promise.all([runsOf('main_checks'), runsOf('checks'),
     // The full sweeps are asked for by themselves. On a busy day the last one is not among the newest 100 runs.
     mainRuns('per_page=100'), mainRuns('event=schedule&per_page=10'), mainRuns('event=workflow_dispatch&per_page=10'),
     read('issues?state=open&per_page=100', true), read('pulls?state=open&per_page=100', true)]);
   // Main and the PRs wait for the same runners.
-  const timed = [...mainDay, ...branchDay].filter(active);
+  const timed = [...mainMonth, ...branchMonth].filter(active);
   const names = labels => (labels || []).map(label => label.name);
   const [jobs, pulls] = await Promise.all([
     // All attempts: the newest one of a rerun does not say how long the first one waited.

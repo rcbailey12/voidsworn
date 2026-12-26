@@ -312,21 +312,25 @@ const waited = (count, wait, more) => Array.from({ length: count }, () => ({ ...
 const openPull = { number: 4801, draft: false, base: { ref: 'main' }, head: { ref: 'opus/issue-5801', sha: HEAD }, labels: [{ name: 'neon' }] };
 
 // Runs, jobs and one PR as GitHub answers for them: in pages, with a count, and with the filters of the address. A read that does not
-// ask for all pages gets the first one, which holds five rows here.
-function github({ main = [liveRun(1, 40)], branches = [], jobs = {}, info = diff(changed('docs/a.md')), comments = [[]], short = () => 0 }) {
+// ask for all pages gets the first one. `short` adds to the count of a list that has rows. `joins` is a run that gets into the list of
+// one workflow between its first page and its second, on every read or only on the first.
+function github({ main = [liveRun(1, 40)], branches = [], jobs = {}, info = diff(changed('docs/a.md')), comments = [[]], short = () => 0, size = 5, joins = {} }) {
   const asked = [];
   const get = async (route, pages) => {
     asked.push(route);
     const url = new URL(route, 'https://api.github.com/'), query = name => url.searchParams.get(name), at = url.pathname.replace('/repos/rcbailey12/voidsworn/', '');
-    const counted = (rows, key) => {
-      const total_count = rows.length + short(at), all = [rows.slice(0, 5), rows.slice(5)].map(page => ({ total_count, [key]: page }));
-      return pages ? all : all[0];
+    const counted = (rows, key, then = rows) => {
+      const more = rows.length && short(route), page = (list, ...part) => ({ total_count: list.length + more, [key]: list.slice(...part) });
+      return pages ? [page(rows, 0, size), page(then, size)] : page(rows, 0, size);
     };
     const [, workflow] = at.match(/^actions\/workflows\/(\w+)\.yml\/runs$/) || [], [, id] = at.match(/^actions\/runs\/(\d+)\/jobs$/) || [];
     if (workflow) {
-      const since = query('created');
-      assert.ok(since === null || /^>=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(since), since);
-      return counted({ main_checks: main, checks: branches }[workflow].filter(row => (!since || Date.parse(row.created_at) >= Date.parse(since.slice(2))) && [null, row.event].includes(query('event'))), 'workflow_runs');
+      const [from, to] = (query('created') ?? '..').split('..');
+      if (query('created') !== null) assert.match(query('created'), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\.\.\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+      const fits = rows => rows.filter(row => (!from || (Date.parse(row.created_at) >= Date.parse(from) && Date.parse(row.created_at) <= Date.parse(to))) && [null, row.event].includes(query('event')));
+      const rows = { main_checks: main, checks: branches }[workflow], grown = joins.workflow === workflow ? [joins.run, ...rows] : rows;
+      const whole = joins.once && asked.filter(earlier => earlier === route).length > 1;
+      return counted(fits(whole ? grown : rows), 'workflow_runs', fits(grown));
     }
     // Without filter=all GitHub lists the newest attempt alone.
     if (id) return counted((jobs[id] || []).filter(row => query('filter') === 'all' || !row.first), 'jobs');
@@ -357,17 +361,50 @@ async function liveLaws(probe) {
     assert.equal(calm.code, 0, calm.text);
     assert.match(calm.text, new RegExp(`runner wait p90 5s over ${count * 12} jobs`));
   }
-  // A list with a gap is no pass. One that is whole on a later read is.
-  for (const [route, says] of [[/main_checks/, /counts 2 workflow_runs and lists 1/], [/\/checks\.yml/, /counts 1 workflow_runs and lists 0/], [/jobs$/, /counts 13 jobs and lists 12/]]) {
-    const gap = await digest(github({ jobs: { 1: waited(12, 5) }, short: at => route.test(at) ? 1 : 0 }).get);
-    assert.equal(gap.code, 1, String(says));
+  // A list with a gap is no pass. One that is whole when it is read once more is.
+  for (const [route, says] of [[/main_checks/, /counts 2 workflow_runs and lists 1/], [/\/checks\.yml/, /counts 2 workflow_runs and lists 1/], [/\/jobs\?/, /counts 13 jobs and lists 12/]]) {
+    const state = { branches: [liveRun(9, 40)], jobs: { 1: waited(12, 5) } }, gap = await digest(github({ ...state, short: at => route.test(at) ? 1 : 0 }).get);
+    assert.equal(gap.code, 1, String(route));
     assert.match(gap.text, /^STATUS: UNKNOWN [^\n]*\n$/);
     assert.match(gap.text, says);
+    const seen = new Set(), late = await digest(github({ ...state, short: at => !route.test(at) || seen.has(at) ? 0 : (seen.add(at), 1) }).get);
+    assert.equal(late.code, 0, late.text);
   }
-  const seen = new Set(), late = await digest(github({ jobs: { 1: waited(12, 5) }, short: at => seen.has(at) ? 0 : (seen.add(at), 1) }).get);
-  assert.equal(late.code, 0, late.text);
+  const { get: whole } = github({}), none = await digest(async (route, pages) => /\/checks\.yml/.test(route) ? [] : whole(route, pages));
+  assert.equal(none.code, 1, 'a list without a page is no empty list');
 
-  // Run 2 is a rerun of an older run, run 3 still goes and has not moved for three hours, and run 4 ended before the two hours.
+  // A run gets into the list between two pages. They count 101 and then 102, and hold one run twice and the new one never. It has the
+  // two slow jobs out of 15.
+  for (const workflow of ['main_checks', 'checks']) {
+    const rows = [liveRun(1, 40), ...Array.from({ length: 100 }, (_, i) => liveRun(i + 2, 300 + i))], run = liveRun(102, 35);
+    const state = { size: 100, jobs: { 1: waited(13, 5), 102: waited(2, 180) }, ...workflow === 'checks' ? { main: [liveRun(900, 40)], branches: rows } : { main: rows } };
+    const once = github({ ...state, joins: { workflow, run, once: true } }), stays = github({ ...state, joins: { workflow, run } });
+    const pages = await github({ ...state, joins: { workflow, run } }).get(`repos/rcbailey12/voidsworn/actions/workflows/${workflow}.yml/runs`, true);
+    assert.deepEqual([pages.map(page => page.total_count), new Set(pages.flatMap(page => page.workflow_runs).map(row => row.id)).size], [[101, 102], 101], 'the pages of this case');
+    const healed = await digest(once.get), torn = await digest(stays.get);
+    assert.equal(healed.code, 2, workflow + ': ' + healed.text);
+    assert.match(healed.text, /\nQUEUE_STARVED: runner wait p90 180s over 15 jobs in 2h/);
+    assert.equal(torn.code, 1, workflow + ': ' + torn.text);
+    assert.match(torn.text, /^STATUS: UNKNOWN [^\n]*GitHub counts 102 workflow_runs and lists 101\n$/);
+    for (const { asked } of [once, stays]) assert.equal(asked.filter(route => route === asked.find(first => first.includes(`/${workflow}.yml/`))).length, 2, 'one more read and no third');
+  }
+
+  // The same rerun, five minutes old, with 15 jobs that waited 180 seconds. How long ago its first try was does not matter, up to the 30
+  // days that GitHub allows.
+  for (const hours of [23, 25, 40, 24 * 8, 24 * 30 - 1]) for (const name of ['main', 'branches']) {
+    const rerun = liveRun(2, hours * 60, { run_attempt: 2, updated_at: before(5) }), first = { first: true, created_at: before(hours * 60), started_at: before(hours * 60) };
+    const state = github({ main: [liveRun(1, 40)], ...{ [name]: name === 'main' ? [liveRun(1, 40), rerun] : [rerun] }, jobs: { 2: [...waited(15, 0, first), ...waited(15, 180)] } });
+    const again = await digest(state.get);
+    assert.equal(again.code, 2, `a rerun in ${name} of a run ${hours} hours old: ${again.text}`);
+    assert.match(again.text, /\nQUEUE_STARVED: runner wait p90 180s over 15 jobs in 2h/);
+    assert.ok(state.asked.filter(route => route.includes('/workflows/')).length <= 65, 'the lists of runs stay bounded');
+  }
+  // Between two lists there is no hole, and a run on the edge counts once.
+  const at = Math.floor(Date.now() / 1000) * 1000, edges = [-1, 0, 1].map((seconds, i) => liveRun(i + 2, 0, { created_at: new Date(at - 24 * 3600e3 + seconds * 1000).toISOString(), updated_at: before(5) }));
+  const met = await probe.live(github({ main: [liveRun(1, 40), ...edges], jobs: { 2: waited(2, 5), 3: waited(3, 5), 4: waited(4, 5) } }).get, at);
+  assert.equal(met.jobs.length, 9, 'three runs around the edge of a day');
+
+  // Run 2 is a rerun, run 3 still goes and has not moved for three hours, and run 4 ended before the two hours.
   const older = github({ main: [liveRun(1, 40), liveRun(2, 400, { updated_at: before(20) }), liveRun(3, 200, { ...going, updated_at: before(190) }), liveRun(4, 400, { updated_at: before(130) })], branches: [liveRun(5, 60, { conclusion: 'cancelled' })],
     jobs: { 1: waited(1, 5), 2: [...waited(2, 5, { first: true }), ...waited(3, 5)], 3: waited(4, 0, { status: 'queued', conclusion: null, runner_name: null, created_at: before(190) }), 4: waited(5, 5), 5: waited(6, 5) } });
   const data = await probe.live(older.get);
@@ -468,8 +505,11 @@ const PROBE_FAULTS = [
 ];
 // These sit in the live read. The first two are the cut lists that hid a slow run, which was the third blocker.
 const LIVE_FAULTS = [
-  ['[...mainDay, ...branchDay].filter(active)', '[...mainDay.filter(active).slice(0, 5), ...branchDay.filter(active)]'], ['[...mainDay, ...branchDay].filter(active)', '[...mainDay.filter(active), ...branchDay.filter(active).slice(0, 7)]'],
-  ['if (rows.size >= count) return', 'return'], ['tries < 3', 'tries < 1'], ['pages.flatMap(page => page[key])', 'pages[0][key]'], ['24 * HOUR', 'LIMITS.queueHours * HOUR'], ['[...mainDay, ...branchDay].filter(active)', '[...mainDay, ...branchDay]'],
+  ['[...mainMonth, ...branchMonth].filter(active)', '[...mainMonth.filter(active).slice(0, 5), ...branchMonth.filter(active)]'], ['[...mainMonth, ...branchMonth].filter(active)', '[...mainMonth.filter(active), ...branchMonth.filter(active).slice(0, 7)]'],
+  // Then the two of the second review: lists that go back one day, or not all the way, and the smallest count.
+  ['length: 31 }', 'length: 1 }'], ['length: 31 }', 'length: 7 }'], ['length: 31 }', 'length: 29 }'], ['Math.max(...pages', 'Math.min(...pages'], ['Math.max(...pages.map(page => page.total_count))', 'pages[0].total_count'],
+  ['if (last) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`)', 'if (last) return [...rows.values()]'], ['let last = false;', 'let last = true;'], ['Number.isInteger(count) && ', ''], ['Number.isInteger(count) && rows.size >= count', 'true'],
+  ['[...new Map(lists.flat().map(run => [run.id, run])).values()]', 'lists.flat()'], ['..${edge(i)}&', '..${edge(i + 0.0001)}&'], ['pages.flatMap(page => page[key])', 'pages[0][key]'], ['[...mainMonth, ...branchMonth].filter(active)', '[...mainMonth, ...branchMonth]'],
   ["run.status !== 'completed' || now", 'now'], ['now - time(run.updated_at)', 'now - time(run.created_at)'], ['jobs?filter=all&', 'jobs?'], ['[...newest, ...nightly, ...manual]', '[...newest, ...manual]'], ['[...newest, ...nightly, ...manual]', '[...newest, ...nightly]'],
   ['deletions, changed_files, mergeable, files,', 'deletions, mergeable, files,'], ['files?per_page=100`, true)', 'files?per_page=100`)'], ['small(info) ?', 'false ?'], ['issues.filter(issue => !issue.pull_request)', 'issues'],
   ["split(/\\r?\\n/)[0].slice(0, 160)", "split('\\n')[0].slice(0, 160)"], ['read().catch(read)', 'read()'], ['code = 1;\n  }\n  process', 'code = 0;\n  }\n  process'],
