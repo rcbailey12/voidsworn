@@ -14,6 +14,8 @@ extends SceneTree
 #   7. The scale caches stay bounded through a slow window resize, and a scale still in use is never dropped (issue 4478).
 #   8. The tooltip group (issue 4663), stepped by hand: the first card waits, the next opens at once, the group goes cold
 #      after its idle time, a press, a scrolled row, the keyboard and a teardown each close cleanly, and no row ever moves.
+#      When the window loses the pointer or the focus nothing opens until the mouse moves, but the keyboard's card stays. A
+#      row's callbacks run whole, whatever the engine re-sends from inside them.
 #   9. Its safe triangle: the near corners from every side, a diagonal to the card that wakes no row on the way, and a
 #      pointer that stops, turns away, clicks or comes back.
 #  10. Concentric corners share their centres at every UI scale; the baked hex chamfers are untouched.
@@ -74,6 +76,7 @@ func _run() -> void:
 	await _check_controls(2.0)
 	_check_tips()
 	await _check_tips_teardown()
+	_check_tips_lost()
 	_check_safe_triangle()
 	_check_tip_walks()
 	_check_concentric()
@@ -586,12 +589,15 @@ class Hover extends RefCounted:
 	var at := Vector2(2, 2)
 	var shown := ""
 
-	func _init(parent: Node, count := 3) -> void:
+	var echoes := false   # lighting a row and putting it out changes the cursor's shape, so the engine re-sends the mouse
+
+	func _init(parent: Node, count := 3, from := Vector2(2, 2)) -> void:
 		parent.add_child(host)
 		host.size = Vector2(800, 800)
 		group = Kit.tooltip_group(host, func() -> Rect2: return card if shown != "" else Rect2())
 		group.manual = true
-		move(at)
+		at = from
+		if from == Vector2(2, 2): move(at)
 		for i in count:
 			var row := Control.new()
 			row.name = "ABCDEFGH"[i]
@@ -601,7 +607,9 @@ class Hover extends RefCounted:
 			rows.append(row)
 			group.add(row, _open.bind(str(row.name)), _close.bind(str(row.name)), _say.bind("arm " + row.name), _say.bind("disarm " + row.name))
 
-	func _say(words: String) -> void: said.append(words)
+	func _say(words: String) -> void:
+		said.append(words)
+		if echoes: host.get_window().update_mouse_cursor_state()
 	func _open(id: String) -> void: shown = id; said.append("open " + id)
 	func _close(id: String) -> void:
 		if shown == id: shown = ""
@@ -776,6 +784,146 @@ func _check_tips_teardown() -> void:
 	r.free_all()
 
 
+# Counts the mouse events a script's _input hears.
+class Ear extends Node:
+	var heard := 0
+
+	func _input(event: InputEvent) -> void:
+		if event is InputEventMouse: heard += 1
+
+
+func _lose_window(way: String) -> void:
+	if way == "focus":
+		root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+		return
+	# Windows sends "exit": the rows' own exits, the window's signal, then the notification. Each half must do alone too.
+	if way != "note": root.notify_mouse_exited()
+	if way != "signal": root.propagate_notification(Node.NOTIFICATION_WM_MOUSE_EXIT)
+
+
+func _check_tips_lost() -> void:
+	var ear := Ear.new()
+	stage.add_child(ear)
+	var h := Hover.new(stage)
+	h.move(h.rows[0].get_global_rect().get_center())
+	ear.heard = 0
+	h.rows[0].hide()
+	h.rows[0].show()
+	h.said.clear()
+	root.update_mouse_cursor_state()
+	var echoed := h.said.duplicate()
+	check(echoed == ["arm A"] and ear.heard == 0, "8: the engine repeating the mouse's place enters a row, but no script's _input hears it (%s, %d)" % [echoed, ear.heard])
+	h.move(h.at + Vector2(1, 0))
+	check(ear.heard == 1, "8: a real move is heard (%d)" % ear.heard)
+	ear.free()
+	h.free_all()
+	for way in ["focus", "note", "signal", "exit"]:
+		# the keyboard's card stays, wherever the pointer was; the pointer's goes, and comes back when the mouse moves
+		for pointed in ["elsewhere", "on another row"]:
+			h = Hover.new(stage)
+			h.rows[0].focus_mode = Control.FOCUS_ALL
+			h.group.add(h.rows[0], h._open.bind("A"), h._close.bind("A"), h._say.bind("arm A"), h._say.bind("disarm A"), true)
+			if pointed == "on another row": h.rest_on(1)
+			h.rows[0].grab_focus()
+			_lose_window(way)
+			root.update_mouse_cursor_state()
+			for i in 60: h.step(0.016)
+			check(h.shown == "A" and h.group.current() == h.rows[0], "8: a card the keyboard holds stays when the window is lost (%s), the pointer %s" % [way, pointed])
+			h.move(h.at + Vector2(1, 0))
+			h.step(1.0)
+			check(h.shown == ("B" if way in ["signal", "exit"] and pointed == "on another row" else "A"), "8: and a pointer that moves on where it was does not take it (%s, %s)" % [way, pointed])
+			h.rows[0].release_focus()
+			h.free_all()
+		h = Hover.new(stage)
+		h.rest_on(0)
+		h.said.clear()
+		_lose_window(way)
+		_lose_window(way)   # and once more: the notification can follow the signal, or the focus follow the pointer
+		check(h.said == ["close A", "disarm A"], "8: a lost window closes the card and puts the row out once (%s: %s)" % [way, h.said])
+		h.group.show_now(h.rows[2])
+		check(h.shown == "C", "8: the keyboard still opens a card meanwhile (%s)" % way)
+		h.group.dismiss()
+		h.step(Kit.TIP_RESET_DELAY + 0.01)
+		h.move(h.at + Vector2(1, 0))
+		check(h.shown == "" and h.group.current() == h.rows[0], "8: the mouse moves again on the same row: it lights at once (%s)" % way)
+		h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+		check(h.shown == "A", "8: and its card waits as usual (%s)" % way)
+		# the page is rebuilt with the pointer away: its new group must not take the engine's word for a hover either
+		_lose_window(way)
+		h.free_all()
+		h = Hover.new(stage, 0)   # makes no rows yet, and moves the mouse to a corner
+		h.free_all()
+		h = Hover.new(stage)
+		h.rest_on(1)
+		var at := h.at
+		_lose_window(way)
+		h.free_all()
+		var page := Hover.new(stage, 3, at)
+		root.update_mouse_cursor_state()
+		for i in 60: page.step(0.016)
+		check(page.said.is_empty() and page.group.current() == null, "8: a page rebuilt while the window is lost opens nothing (%s: %s)" % [way, page.said])
+		page.move(at + Vector2(1, 0))
+		page.step(Kit.TIP_INITIAL_DELAY + 0.001)
+		check(page.shown == "B", "8: until the mouse moves on it (%s: %s)" % [way, page.shown])
+		page.free_all()
+	# a row crossed and left again while another says goodbye
+	h = Hover.new(stage)
+	h.group.add(h.rows[0], h._open.bind("A"), h._close.bind("A"), h._say.bind("arm A"), func() -> void:
+		h._say("disarm A")
+		h.move(h.rows[2].get_global_rect().get_center())
+		h.move(Vector2(20, 230)))
+	h.rest_on(0)
+	h.said.clear()
+	h.move(h.rows[1].get_global_rect().get_center())
+	h.step(0.016)
+	check(h.said == ["close A", "disarm A"] and h.shown == "", "8: a row the pointer has crossed and left by then never lights (%s)" % [h.said])
+	h.free_all()
+	# a callback that takes the whole page out, with the pointer moving on in the same breath
+	h = Hover.new(stage)
+	var page_host := h.host
+	h.group.add(h.rows[0], h._open.bind("A"), h._close.bind("A"), h._say.bind("arm A"), func() -> void:
+		h._say("disarm A")
+		h.move(h.rows[2].get_global_rect().get_center())
+		stage.remove_child(page_host))
+	h.rest_on(0)
+	h.said.clear()
+	h.move(h.rows[1].get_global_rect().get_center())
+	h.rows[1].mouse_entered.emit()
+	check(h.said == ["close A", "disarm A"] and h.group.current() == null, "8: a row whose goodbye takes the page out lights nothing after it (%s)" % [h.said])
+	h.free_all()
+	# hovered before the page is on the screen: a group with no window yet says nothing and breaks nothing
+	var early := Control.new()
+	var early_row := Control.new()
+	stage.add_child(early_row)
+	var early_group := Kit.tooltip_group(early)
+	early_group.add(early_row, Callable(), Callable())
+	early_row.mouse_entered.emit()
+	check(early_group.current() == null, "8: a group outside the tree takes no hover")
+	early.free()
+	early_row.free()
+	# the pointer moves on from inside each callback in turn: that callback ends before the next row hears a thing
+	for step in ["arm", "open", "close", "disarm"]:
+		h = Hover.new(stage)
+		var said := h.said
+		var calls := {}
+		for what in ["arm", "open", "close", "disarm"]:
+			calls[what] = func() -> void:
+				said.append(what + " A")
+				if what in ["open", "close"]: h.shown = "A" if what == "open" else ""
+				if what == step: h.move(h.rows[2].get_global_rect().get_center())
+				said.append(what + "ed A")
+		h.group.add(h.rows[0], calls["open"], calls["close"], calls["arm"], calls["disarm"])
+		h.rest_on(0)
+		h.move(h.rows[1].get_global_rect().get_center() if step in ["close", "disarm"] else h.at)
+		for i in 3: h.step(0.016)
+		var whole := range(0, said.size() - 1).all(func(i: int) -> bool: return not said[i].ends_with(" A") or said[i].get_slice(" ", 0).ends_with("ed") or said[i + 1] == said[i].replace(" ", "ed "))
+		whole = whole and said.find("arm C") > said.find("disarmed A")
+		check(whole and said.count("arm A") == said.count("disarm A") and h.group.current() == h.rows[2], "8: a pointer that moves on inside a row's %s waits for it to end, then lights its own row (%s)" % [step, said])
+		h.step(Kit.TIP_INITIAL_DELAY)
+		check(h.shown == "C", "8: and that row's card is the one that opens (%s: '%s')" % [step, h.shown])
+		h.free_all()
+
+
 func _check_safe_triangle() -> void:
 	const Tips := Kit.TooltipGroup
 	var card := Rect2(400, 200, 200, 100)
@@ -891,7 +1039,8 @@ func _check_safe_triangle() -> void:
 
 
 # Random walks (seeded, so the same every run): drifts, jumps, trips to the card, presses, rows that hide or scroll, and
-# a pointer that leaves the window. After every step at most one row is lit, at most one card is up, and the card belongs
+# a window that loses the pointer or the focus, in half of them with the engine re-sending the mouse from inside each row's
+# callbacks. While the window is lost nothing opens. After every step at most one row is lit, at most one card is up, and the card belongs
 # to the lit row. A pointer that comes to rest has the card of the row under it, or none. One that has turned back from
 # the card never stands on a row while another row's card is up.
 func _check_tip_walks() -> void:
@@ -902,10 +1051,12 @@ func _check_tip_walks() -> void:
 	var rests := 0
 	var up_at_rest := 0
 	var turns := 0
+	var lost := 0
 	for walk in 120:
 		dice.seed = hash("walk %d" % walk)
 		var h := Hover.new(stage, 5)
 		h.card = CARDS[walk % CARDS.size()]
+		h.echoes = walk % 2 == 1
 		var lit := ""
 		var up := ""
 		var pressed: Control = null   # its card stays away until the pointer leaves it
@@ -934,9 +1085,13 @@ func _check_tip_walks() -> void:
 					var by := dice.randf_range(-70.0, 70.0)
 					for row in h.rows: row.position.y += by
 				9:
-					if h.under() != null or h.shown != "":
-						root.notify_mouse_exited()
-						if h.shown != "" or h.group.current() != null: faults.append("walk %d turn %d: the card of '%s' outlived the pointer in the window" % [walk, turn, h.shown])
+					var way: String = ["focus", "note", "signal", "exit"][dice.randi() % 4]
+					lost += int(h.group.current() != null)
+					_lose_window(way)
+					for i in dice.randi_range(1, 40):
+						if h.shown != "" or h.group.current() != null: faults.append("walk %d turn %d: '%s' up in a lost window (%s)" % [walk, turn, h.shown, way])
+						if dice.randi() % 4 == 0: root.update_mouse_cursor_state()
+						h.step(1.0 / 60.0)
 			if path.is_empty(): path = [h.at]
 			for to in path:
 				var was := h.under()
@@ -979,7 +1134,7 @@ func _check_tip_walks() -> void:
 				faults.append("walk %d turn %d: '%s' up, '%s' lit, the group on %s" % [walk, turn, up, lit, h.group.current()])
 		h.free_all()
 	check(faults.is_empty(), "9: %d random walks keep one lit row and its one card (%d faults, first: %s)" % [120, faults.size(), faults.slice(0, 2)])
-	check(held > 500 and rests > 500 and up_at_rest > 100 and turns > 50, "9: the walks held a card %d times, turned back %d times and rested %d times, %d of them on a card" % [held, turns, rests, up_at_rest])
+	check(held > 500 and rests > 500 and up_at_rest > 100 and turns > 50 and lost > 100, "9: the walks held a card %d times, turned back %d times, lost the window with a row lit %d times and rested %d times, %d of them on a card" % [held, turns, lost, rests, up_at_rest])
 
 
 # ---------------------------------------------------------------- 10: concentric corners
@@ -1100,6 +1255,10 @@ func _check_stage() -> void:
 	own.exposure_multiplier = 0.7   # the owner's cut goes on under the menu
 	s.advance(0.016)
 	check(is_equal_approx(b.lens().exposure_multiplier, 0.7), "11: what the owner changes meanwhile shows the same frame")
+	b.camera.attributes = null   # and an owner that takes its lens off leaves nothing of it on the picture
+	s.advance(0.016)
+	check(is_equal_approx(b.lens().exposure_multiplier, 1.0) and not b.lens().dof_blur_near_enabled and b.lens().dof_blur_far_enabled, "11: an owner that takes its lens off meanwhile leaves none of its settings behind")
+	b.camera.attributes = own
 	own.exposure_multiplier = 1.4
 	panel.free()
 	check(b.camera.attributes == own and b.last() == own and _settings_of(own) == before, "11: closing hands back the owner's very lens with every setting as it was")

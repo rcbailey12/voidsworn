@@ -283,9 +283,8 @@ func _send(camera: Camera3D) -> void:
 	var lens := lens_on(camera)
 	var own := _own_lens(camera) as CameraAttributesPractical
 	var pull := _shape(_level_showing([camera]))
-	if own != null:
-		for property in CARRIED:
-			lens.set(property, own.get(property))
+	for property in CARRIED:   # an owner that takes its lens off meanwhile leaves the engine's own settings
+		lens.set(property, own.get(property) if own != null else ClassDB.class_get_property_default_value(&"CameraAttributesPractical", property))
 	var from_far := own != null and own.dof_blur_far_enabled   # the owner's own far blur is where the pull starts
 	lens.dof_blur_far_enabled = from_far or pull > 0.0
 	lens.dof_blur_far_distance = lerpf(own.dof_blur_far_distance, FOCUS_START, pull) if from_far else FOCUS_START

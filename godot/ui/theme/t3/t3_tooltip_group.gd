@@ -8,12 +8,17 @@ extends Node
 ## Safe triangle. A pointer leaving a trigger toward its open card is on its way to read it. While it stays inside the
 ## triangle from the last point it held on the trigger to the card's two near corners, the card stays and the triggers it
 ## crosses wait. Turning away, coming back toward the triggers, or resting for `dwell` ends the trip: the trigger under the
-## pointer opens at once. So does leaving the window, which leaves no more mouse events to say where the pointer went.
+## pointer opens at once.
+##
+## Losing the window. When the pointer or the focus leaves it, whatever the pointer had waiting, open or queued goes, and
+## nothing opens for the pointer until the mouse really moves again. A card the keyboard holds stays.
 ##
 ## A trigger has two layers, because a row's own light must never wait on a timer:
 ##   arm / disarm   at once on entering and leaving (light the row, preview its route)
 ##   open / close   the card, on the clock above
 ## Whatever was armed is disarmed, however it ends: the pointer leaves, the row goes, or the whole page is rebuilt.
+## A trigger's callbacks run whole. One that changes the cursor's shape makes the engine send the mouse's newest place at
+## once, from inside that call; a trigger the pointer reaches or leaves that way is taken up when the callbacks are done.
 ## A hover signal that did not come from the pointer (keyboard focus, a check that emits it) opens and closes at once.
 ##
 ## The pointer is read from the mouse events themselves, never by asking the window where the mouse is now: that answers for
@@ -25,6 +30,7 @@ extends Node
 const EDGE := 4.0           # px round a trigger that still count as on it (the kit lifts a hovered row by 1.5)
 const PROGRESS := 0.5       # px nearer the card that count as still travelling
 const STEP_MAX := 0.1       # s: a hitch never eats a whole delay
+const LOST := &"t3_pointer_lost"   # on the window, so the group of a page rebuilt meanwhile knows it too
 
 var initial_delay := 0.0
 var reset_delay := 0.0
@@ -50,6 +56,9 @@ var _holding := false
 var _best := 0.0            # the nearest the pointer has come to the card on this trip
 var _stall := 0.0
 var _next: Control = null   # the trigger under a travelling pointer, waiting its turn
+var _owed: Control = null   # the trigger the engine has the pointer on while the window has LOST it: it opens when the mouse moves
+var _calling := 0           # a trigger's callbacks are running...
+var _late: Array[Array] = []   # ...and the pointer moved: [trigger, whether it entered]
 var _tick := 0
 
 
@@ -71,7 +80,9 @@ func _exit_tree() -> void:
 	get_window().mouse_exited.disconnect(_window_left)
 	for id in _triggers:
 		_unwire(id)   # first: letting go can move the pointer onto another row of a page on its way out
+	_late.clear()
 	_next = null
+	_owed = null
 	_drop()
 	_warm = false
 	_triggers.clear()
@@ -169,6 +180,12 @@ func _input(event: InputEvent) -> void:
 	if not event is InputEventMouse:
 		return
 	_at = (event as InputEventMouse).position
+	# A hand on the mouse. When the engine itself repeats the mouse's last place it sends the enters and exits, never this.
+	get_window().remove_meta(LOST)
+	var under := _owed
+	_owed = null
+	if is_instance_valid(under) and _hovered(under):
+		_on_enter(under)
 	if _over != null and _left:
 		_judge(_pointer())
 	elif _over != null and _holding:
@@ -179,6 +196,12 @@ func _input(event: InputEvent) -> void:
 
 
 func _on_enter(trigger: Control) -> void:
+	if _calling > 0:
+		_late.append([trigger, true])
+		return
+	if _hovered(trigger) and get_window() != null and get_window().has_meta(LOST):
+		_owed = trigger
+		return
 	if trigger == _over and (_open or _wait >= 0.0):
 		_left = false   # back on its own trigger
 		_holding = false
@@ -192,6 +215,9 @@ func _on_enter(trigger: Control) -> void:
 
 
 func _on_exit(trigger: Control) -> void:
+	if _calling > 0:
+		_late.append([trigger, false])
+		return
 	if trigger == _next:
 		_next = null
 	elif trigger == _over and not _holding:
@@ -215,7 +241,7 @@ func _on_input(event: InputEvent, trigger: Control) -> void:
 		_next = null
 		_open = false
 		_wait = -1.0
-		_call(trigger, "close")
+		_call(trigger, ["close"])
 
 
 func _release(trigger: Control) -> void:
@@ -259,15 +285,21 @@ func _travel(at: Vector2, dt: float) -> void:
 			_end_trip()
 
 
-# The mouse or the focus left the window: nothing more will say where a trip is going.
+# The pointer or the focus left the window: nothing the pointer had waiting, open or queued outlives it.
 func _window_left() -> void:
-	if is_holding():
-		_end_trip()
+	get_window().set_meta(LOST, true)   # first: the engine can put the pointer back on a trigger while this one lets go
+	if _next != null:
+		_owed = _next
+	elif _by_pointer and not is_holding():
+		_owed = _over
+	_next = null
+	if _by_pointer:
+		_drop()
 
 
 # The trip is over. The trigger it stopped on opens in the same step; on open ground the card just closes.
 func _end_trip() -> void:
-	_drop()   # letting go can move the pointer on (see _commit), so who is next is read after it
+	_drop()   # letting go can move the pointer on (see _call), so who is next is read after it
 	var next := _next
 	_next = null
 	if _over == null and is_instance_valid(next) and next.is_visible_in_tree() and _hovered(next):
@@ -305,8 +337,7 @@ func _commit(trigger: Control, now: bool) -> void:
 		return   # a rebuilt list can still move the pointer over a row of the old one
 	var by_pointer := not now and _hovered(trigger)
 	_drop()
-	# A callback that changes the cursor's shape makes the engine send the mouse's newest place at once, from inside that
-	# call. If the pointer has moved on by then, this row has had its exit already and must not open after it.
+	# The pointer can move on while the last trigger lets go (see _call). This one has had its exit by then and must not open.
 	if _over != null or (by_pointer and not _hovered(trigger)):
 		return
 	_next = null
@@ -315,7 +346,7 @@ func _commit(trigger: Control, now: bool) -> void:
 	_by_pointer = by_pointer
 	_wait = initial_delay
 	_wake()
-	_call(trigger, "arm")
+	_call(trigger, ["arm"])
 	if _over == trigger and (_warm or not _by_pointer or initial_delay <= 0.0 or (at_once.is_valid() and at_once.call())):
 		_show()
 
@@ -324,7 +355,7 @@ func _show() -> void:
 	_wait = -1.0
 	_open = true
 	_warm = true
-	_call(_over, "open")
+	_call(_over, ["open"])
 
 
 # State clears before the callbacks run: a close that dismisses the group again finds nothing left to do.
@@ -339,8 +370,7 @@ func _drop() -> void:
 	_holding = false
 	_by_pointer = false
 	_idle = 0.0
-	_call(was, "close")
-	_call(was, "disarm")
+	_call(was, ["close", "disarm"])
 
 
 func _forget(trigger: Control) -> void:
@@ -359,13 +389,25 @@ func _unwire(id: int) -> void:
 				(wire[0] as Signal).disconnect(wire[1])
 
 
-func _call(trigger: Control, what: String) -> void:
+# The callbacks run to their end before the pointer is heard again: a row half put out must not light half way through.
+func _call(trigger: Control, steps: Array[String]) -> void:
 	if not is_instance_valid(trigger):
 		return
 	var entry: Dictionary = _triggers.get(trigger.get_instance_id(), {})
-	var fn: Callable = entry.get(what, Callable())
-	if fn.is_valid():
-		fn.call()
+	_calling += 1
+	for step in steps:
+		var fn: Callable = entry.get(step, Callable())
+		if fn.is_valid():
+			fn.call()
+	_calling -= 1
+	while _calling == 0 and not _late.is_empty():
+		var move: Array = _late.pop_front()
+		if not is_instance_valid(move[0]):
+			continue
+		if not move[1]:
+			_on_exit(move[0])
+		elif _hovered(move[0]):
+			_on_enter(move[0])
 
 
 # ---------------------------------------------------------------- where things are
@@ -375,6 +417,8 @@ func _pointer() -> Vector2:
 
 
 func _hovered(trigger: Control) -> bool:
+	if not trigger.is_inside_tree():
+		return false
 	var under := trigger.get_viewport().gui_get_hovered_control()
 	return under != null and (under == trigger or trigger.is_ancestor_of(under))
 

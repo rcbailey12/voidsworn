@@ -11,6 +11,8 @@ extends SceneTree
 #      crosses a row, the stat tiles share the clock, a tab change drops the card, and a dialog softens the live bay.
 #   R  the four findings of the first review of PR 4676: a scene torn down under two open menus, a list rebuilt under the
 #      pointer, a trip to a card that turns back (720p to 4K), and a pointer that leaves the window from a card.
+#   W  the two of the second review: the focus or the pointer leaves the window while a card is waiting, open or queued, and
+#      the engine puts the pointer back on a route from inside that route's own goodbye.
 #   S  hovering and staging change no byte of the run (RULEBOOK 9.9), and none of it reads the screen back (9.2).
 #   godot --headless --path godot --script res://ui/test/ui_deslop_feel_a_check.gd
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "unsafe_property_access", "unsafe_cast")
@@ -24,7 +26,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 const SCRATCH := "user://ui_deslop_feel_a.json"   # never the player's own map prefs
 const OFF := Vector2(2, 2)
-const SECTIONS := 7
+const SECTIONS := 8
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
 
 
@@ -106,6 +108,7 @@ func _run() -> void:
 	await _open_map()
 	await _map_hover()
 	await _map_review()
+	await _window_loss()
 	await _map_dialog()
 	await _shipyard()
 	_source_rules()
@@ -401,6 +404,106 @@ func _map_review() -> void:
 			check(not card.visible and tips.current() == null, "R4: at %s the card goes when the %s leaves the window" % [tag, way])
 			tips.advance(T3.TIP_RESET_DELAY + 0.01)
 			check(not tips.is_warm() and not tips.is_processing(), "R4: at %s the cooldown then runs out (%s)" % [tag, way])
+	root.size = Vector2i(1920, 1080)
+	await frames(8)
+	ui.render()
+	await frames(8)
+	point(OFF)
+	finished += 1
+
+
+# ---------------------------------------------------------------- W: the window loses the pointer or the focus
+# The ways the group hears of it. "exit" is what Windows sends, in the engine's order: the rows' own exits, the window's
+# signal, then the notification. "signal" and "note" are its two halves, since each must do alone.
+func _lose(way: String) -> void:
+	if way == "focus":
+		root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+		return
+	if way != "note": root.notify_mouse_exited()
+	if way != "signal": root.propagate_notification(Node.NOTIFICATION_WM_MOUSE_EXIT)
+
+
+# The cooldown and as long again, a frame at a time, with the engine's own echo of the mouse's last place in between.
+# True when nothing opened, lit or stayed warm.
+func _stays_shut(tips: T3.TooltipGroup) -> bool:
+	var shut := true
+	for i in 51:   # 0.816 s
+		if i % 10 == 5: root.update_mouse_cursor_state()
+		tips.advance(0.016)
+		shut = shut and tips.current() == null and not tips.is_open() and not _map_card().visible and ui.lit_route == ""
+	return shut and not tips.is_warm() and not tips.is_processing()
+
+
+func _window_loss() -> void:
+	for size: Vector2i in [SIZES[1], SIZES[0], SIZES[2], SIZES[3]]:
+		root.size = size
+		await frames(8)
+		ui.render()
+		await frames(8)
+		var k: float = size.y / 1080.0
+		var tag := "%dp" % size.y
+		var tips := ui._row_tips
+		tips.manual = true
+		var first := Vector2(293, 304) * k
+		var second := Vector2(466, 314) * k
+		for way in ["focus", "note", "signal", "exit"]:
+			point(OFF)
+			tips.advance(T3.TIP_RESET_DELAY + 0.01)
+			point(first)
+			tips.advance(0.1)
+			check(tips.current() == _fleet_rows()[0] and not tips.is_open() and not tips.is_warm(), "W: at %s the first ship's card is on its way" % tag)
+			_lose(way)
+			check(tips.current() == null and _stays_shut(tips), "W: at %s a card still waiting never opens after the window is lost (%s)" % [tag, way])
+			_first_ship_card(first)
+			check(_map_card().visible and tips.current() == _fleet_rows()[0], "W: at %s the pointer rests on the first ship and its card is open" % tag)
+			_lose(way)
+			check(not _map_card().visible and _stays_shut(tips), "W: at %s the card under a resting pointer goes with the window (%s)" % [tag, way])
+			_first_ship_card(first)
+			point(second)
+			check(_map_card().visible and tips.is_holding() and _fleet_rows()[1].get_global_rect().has_point(second), "W: at %s the second ship waits behind the first ship's card" % tag)
+			_lose(way)
+			check(not _map_card().visible and _stays_shut(tips), "W: at %s the ship that was waiting its turn does not open either (%s)" % [tag, way])
+			# the mouse moves again, still on that row: a hover like any other
+			point(second - Vector2(3, 0))
+			check(tips.current() == _fleet_rows()[1] and not tips.is_open(), "W: at %s the next real move is a new hover (%s)" % [tag, way])
+			tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
+			check(_map_card().visible and _map_card()._label.text.contains(str(C.RUN["fleet"][1]["name"])), "W: at %s it opens after the usual wait (%s)" % [tag, way])
+			# a route: its light and its stop on the map must go with the card, whatever the engine re-sends meanwhile
+			var id: String = ui._rows[1]["id"]
+			for held in ["waiting", "open"]:
+				for turn in 2:
+					point(OFF)
+					tips.advance(T3.TIP_RESET_DELAY + 0.01)
+					point(centre(ui._rows[1]["btn"]))
+					if held == "open": tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
+					check(ui.lit_route == id and ui.map3d._hot == id and tips.is_open() == (held == "open"), "W: at %s route 2 is lit with its card %s" % [tag, held])
+					_lose(way)
+					check(ui.lit_route == "" and ui.map3d._hot == "" and not _map_card().visible, "W: at %s losing the window puts route 2 out on the list ('%s') and the map ('%s') (%s, %s, turn %d)" % [tag, ui.lit_route, ui.map3d._hot, way, held, turn + 1])
+					check(_stays_shut(tips) and ui.map3d._hot == "", "W: at %s route 2 stays out and the group cools (%s, %s, turn %d)" % [tag, way, held, turn + 1])
+			await frames(2)
+			check(ui.lit_route == "" and ui.map3d._hot == "" and tips.current() == null, "W: at %s nothing the engine put off brings it back (%s)" % [tag, way])
+		if size != SIZES[1]: continue
+		# the keyboard goes on with the pointer away: every pick rebuilds the column under the mouse's last place
+		for way in ["focus", "note", "signal", "exit"]:
+			point(OFF)
+			ui.pick_route(ui._rows[0]["id"])
+			await frames()
+			ui.map3d.grab_focus()
+			ui._row_tips.manual = true
+			var resting := centre(ui._rows[1]["btn"])
+			point(resting)
+			ui._row_tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
+			_lose(way)
+			for key: Key in [KEY_RIGHT, KEY_RIGHT, KEY_LEFT, KEY_3]:
+				press(key)
+				await frames()
+				ui._row_tips.manual = true
+				root.update_mouse_cursor_state()
+				ui._row_tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
+				check(ui._row_tips.current() == null and not _map_card().visible and ui.lit_route == ui.map3d._hot, "W: with the window lost (%s) %s belongs to the keyboard alone: list '%s', map '%s'" % [way, OS.get_keycode_string(key), ui.lit_route, ui.map3d._hot])
+			check(ui.picked == ui._rows[2]["id"] and ui.lit_route == "", "W: and 3 leaves route 3 picked with no other route lit (%s)" % way)
+			point(resting + Vector2(1, 0))
+			check(ui.lit_route == ui._rows[1]["id"] and ui.map3d._hot == ui.lit_route, "W: the first real move lights the route under it again (%s)" % way)
 	root.size = Vector2i(1920, 1080)
 	await frames(8)
 	ui.render()
