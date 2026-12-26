@@ -32,9 +32,9 @@ class RecordingSfx extends "res://audio/sfx.gd":
 	var played: Array = []
 	var impact_weapons: Array[String] = []
 
-	func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: Callable, shooter := "", wid := "", shield_only := false) -> void:
+	func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: Callable, shooter := "", wid := "", shield_only := false, left := -1.0) -> void:
 		impact_weapons.append(wid)
-		super.impact(fam, target_fac, pos, tier, sched, shooter, wid, shield_only)
+		super.impact(fam, target_fac, pos, tier, sched, shooter, wid, shield_only, left)
 
 	func play(name: String, o := {}) -> void:
 		played.append([name, str(o.get("variant", "")), float(o.get("weight", 0.0))])
