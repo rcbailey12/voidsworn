@@ -897,26 +897,32 @@ func _test_bosses() -> void:
 			check(int(bmn["mp"]) == base_mp, "item 3: the extra move is round 1 only")
 			on.R.bossCmdFire()
 			check(on.R.jt(on.R.B.get("cmdEUsed")), "item 3: the boss Command fires in round 2")
-	# a full-hull Chorus boss repair: since the Dec 17 tune it banks no temporary hull, and says nothing about one
+	# a Chorus boss repair: since the Dec 17 tune it banks no temporary hull, and says nothing about one. Issue 4651: the Command
+	# event proves it ran, a whole boss shows no repair, and a hurt boss shows the hull it really gained.
 	for alt in [false, true]:
-		var api := _battle({"alt": alt, "sector": 2, "kind": "boss", "obj": "rout", "fac": "chorus", "enemies": ["b_boss", "b_drone"]})
-		var R = api.R
-		check(R.B.get("cmdENext") == null, "item 3: an undamaged Chorus fleet holds its repair")
-		R.B["round"] = 3
-		R.bossCmdTick()
-		check(R.B.get("cmdENext") == 4, "item 3: Chorus warns at the round cap")
-		R.B["round"] = 4
-		var bs = R.caps("enemy").filter(func(u): return R.jt(u.get("boss")))[0]
-		var full: bool = bs["hp"] == bs["maxHp"]
-		var log0: int = R.B["log"].size()
-		R.events_on = true; R.events.clear()   # the temporary hull lines are screen-only (flt, logShow), so watch the events
-		R.bossCmdFire()
-		var temp := float(R.z0(bs.get("tempHp")))
-		var repaired: bool = R.events.any(func(e): return e.get("t") == "float" and e.get("unit") == bs["id"] and str(e.get("text", "")).begins_with("+") and str(e.get("text", "")).ends_with(" hull"))
-		var said: bool = R.events.any(func(e): return str(e.get("text", "")).contains("temporary hull"))
-		var logged: bool = R.B["log"].slice(log0).any(func(e): return str(e.get("m", "")).contains("temporary hull"))
-		check(full and repaired and temp == 0.0 and not bs.has("pkg3aTempR") and not said and not logged,
-			"item 3: %s, a full-hull boss repair lands and adds no temporary hull, with no float or log line about one (%s)" % ["alternating" if alt else "classic", str(temp)])
+		for lost in [0.0, 7.0]:
+			var tag := "%s, a boss repair %s" % ["alternating" if alt else "classic", "at full hull" if lost == 0.0 else "7 hull short"]
+			var api := _battle({"alt": alt, "sector": 2, "kind": "boss", "obj": "rout", "fac": "chorus", "enemies": ["b_boss", "b_drone"]})
+			var R = api.R
+			check(R.B.get("cmdENext") == null, "item 3: an undamaged Chorus fleet holds its repair")
+			R.B["round"] = 3
+			R.bossCmdTick()
+			check(R.B.get("cmdENext") == 4, "item 3: Chorus warns at the round cap")
+			R.B["round"] = 4
+			var bs = R.caps("enemy").filter(func(u): return R.jt(u.get("boss")))[0]
+			bs["hp"] = float(bs["maxHp"]) - lost
+			var log0: int = R.B["log"].size()
+			R.events_on = true; R.events.clear()   # the temporary hull lines are screen-only (flt, logShow), so watch the events
+			R.bossCmdFire()
+			var ran: bool = R.events.any(func(e): return e.get("t") == "command" and e.get("id") == "restore" and e.get("unit") == bs["id"])
+			check(ran and R.jt(R.B.get("cmdEUsed")), "item 3: %s, the Command runs" % tag)
+			var shown: Array = R.events.filter(func(e): return e.get("t") == "float" and e.get("unit") == bs["id"] and str(e.get("text", "")).ends_with(" hull")).map(func(e): return e["text"])
+			check(bs["hp"] == bs["maxHp"] and shown == ([] if lost == 0.0 else ["+7 hull"]), "item 3: %s, it shows only the hull it gained (%s)" % [tag, str(shown)])
+			var temp := float(R.z0(bs.get("tempHp")))
+			var said: bool = R.events.any(func(e): return str(e.get("text", "")).contains("temporary hull"))
+			var logged: bool = R.B["log"].slice(log0).any(func(e): return str(e.get("m", "")).contains("temporary hull"))
+			check(temp == 0.0 and not bs.has("pkg3aTempR") and not said and not logged,
+				"item 3: %s, it adds no temporary hull, with no float or log line about one (%s)" % [tag, str(temp)])
 	_test_boss_temp_hull()
 
 

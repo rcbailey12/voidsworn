@@ -1434,11 +1434,13 @@ func startSideTurn(side) -> int:
 			if gt(w.get("off"), 0): w["off"] = w["off"] - 1
 		if u["abCd"] > 0: u["abCd"] = u["abCd"] - 1
 		autoReloadTorpedoes(u)
+		var cut := float(z0(u.get("chainCut"))); var cut_used := cut <= 0   # Chain Lightning (R246 pool): the broken shield's next recharge is cut. Issue 4651: it waits while the shield is locked or its generator is down.
 		if u["st"]["shieldOff"] > 0: u["st"]["shieldOff"] = u["st"]["shieldOff"] - 1
 		elif u["shMax"] > 0:
 			var rg = u["regen"] * (B["condRegen"] if B != null and jt(B.get("condRegen")) else 1)
-			if float(z0(u.get("chainCut"))) > 0: rg = JSM.jsround(rg * (1.0 - float(u["chainCut"])))   # Chain Lightning (R246 pool): the broken shield's next recharge is cut
+			if cut > 0: rg = JSM.jsround(rg * (1.0 - cut))
 			if not jt(u.get("regenLock")):
+				cut_used = true
 				if float(z0(u.get("shp"))) > float(u["shMax"]):
 					if side == "player" and capM3("flagshipStandard") and treeFlagUnit() != null and jt(treeFlagUnit().get("pflag")): m3Fx(u, "flagshipStandard", "the overshield holds while the flagship lives")   # issue 1650 Unbroken Standard
 					else: u["shp"] = u["shMax"]   # any other overshield ends here
@@ -1448,13 +1450,14 @@ func startSideTurn(side) -> int:
 		ithChargeTurn(u)
 		if jt(u.get("fx")) and jt(u["fx"].get("stormRegen")) and u["shMax"] > 0 and not (z0(u["st"].get("shieldOff")) > 0) and not jt(u.get("regenLock")):
 			var srg = JSM.jsround(u["shMax"] * u["fx"]["stormRegen"])
-			if float(z0(u.get("chainCut"))) > 0: srg = JSM.jsround(srg * (1.0 - float(u["chainCut"])))
+			if cut > 0: srg = JSM.jsround(srg * (1.0 - cut)); cut_used = true   # both recharges of one turn share the cut
 			if srg > 0:
 				var gained := _refill_shield(u, srg)
 				if gained > 0: _emit_shield_regen(u, gained, "storm_regen")
 		if jt(u.get("regenLock")):
 			emit({"t": "regen_unlock", "unit": u["id"]})
-		u["regenLock"] = null; u["chainCut"] = 0
+		u["regenLock"] = null
+		if cut_used: u["chainCut"] = 0
 		if jt(u.get("hullRegen")) and u["hp"] < u["maxHp"] and not jt(u.get("pyre")):
 			var hReg = min(u["maxHp"] - u["hp"], treeMend(u, u["hullRegen"]))
 			if hReg > 0:
@@ -2037,7 +2040,7 @@ func _rotateUnit_raw(u, dir) -> void:
 # UNDO_ON: set by battle_api new_battle (the game) and by parity fixtures with undo; the sims and the bot harness leave it off.
 var UNDO_ON := false
 var UNDO: Variant = null
-const UNDO_KEYS := ["q", "r", "facing", "mp", "postMp", "stillMp", "turnsLeft", "pivotUsed", "moved", "hexMoved", "treeFreeTurn", "treeWarlord"]
+const UNDO_KEYS := ["q", "r", "facing", "mp", "postMp", "stillMp", "turnsLeft", "pivotUsed", "moved", "hexMoved", "treeFreeTurn", "treeWarlord", "afterburnOn", "evBuff"]   # the last two: issue 4651, Afterburn on the last step
 const UNDO_SKIP_B := {"units": 1, "cfg": 1, "prog": 1, "sel": 1, "reach": 1, "armed": 1, "mode": 1, "inspect": 1, "busy": 1, "usage": 1, "log": 1}
 const UNDO_SKIP_U := {"t": 1, "ship": 1}
 func _undoPrintAll(u) -> String:
@@ -4808,8 +4811,9 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 			if x["id"] == by.get("parent") and not jt(x.get("dead")): p = x; break
 		if p != null and jt(p.get("fx")) and jt(p["fx"].get("feast")):
 			p["spare"] = z0(p.get("spare")) + 1; var hp_f0 = float(p["hp"]); var h = JSM.jsround(p["maxHp"] * p["fx"]["feast"]); p["hp"] = min(p["maxHp"], p["hp"] + h)
-			if float(p["hp"]) > hp_f0: _emit_heal(p, float(p["hp"]) - hp_f0, "feast")
-			boonFx(p, "h_feast", "+" + ns(h) + " hull, +1 wing", -30)
+			var fed: float = float(p["hp"]) - hp_f0   # issue 4651: a nearly whole carrier shows the hull it really gained
+			if fed > 0: _emit_heal(p, fed, "feast")
+			boonFx(p, "h_feast", "+" + ns(fed) + " hull, +1 wing", -30)
 	var death_event := {"t": "death", "unit": t["id"], "cause": t.get("killCause") if t.get("killCause") != null else "blast", "by": _uid(by)}
 	# Presentation only. Ticks and things like rams have no killing weapon from the weapon table.
 	var weapon: String = fatal.get("weapon_id", "")
@@ -7442,7 +7446,7 @@ func runCommand(side, c, tier) -> bool:
 				if gh != null and is_same(u, gh): gwList.append({"id": u["id"], "pour": amt})   # issue 4567: the poured regrowth is poured again, so a section it already filled wastes nothing
 				else:
 					for kGW in secFixed: gwList.append({"id": u["id"], "sec": kGW, "amt": amt})   # Mending T2b
-			var shown = heal if p else JSM.jsround(u["maxHp"] * rp)
+			var shown = heal if p else u["hp"] - hp0   # issue 4651: their ships show the hull they really gained
 			if shown > 0: flt(u, "+" + ns(shown) + " hull", "#8ff0a0", -20)
 			if not p and u["hp"] > hp0: logShow(String(u["name"]) + " (" + String(c["n"]) + ": +" + ns(u["hp"] - hp0) + " hull).", "e")
 			if not p and jt(u.get("boss")): _pkg3aBossOverhull(u, c, float(heal) - float(u["hp"] - hp0))   # issue 4049 Package 3A
