@@ -8,6 +8,7 @@ const path = require('path');
 const fs = require('fs'), os = require('os');
 const { spawnSync } = require('child_process');
 const { VERSION } = require('../../../tools/ci/rebase_equiv.js');
+const { batchStart } = require('../../../tools/ci/plan.js');
 const { postVerdict, postBatch, verdictsAt, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES } = require('../../../tools/pc/review_verdict.js');
 
 const SHA = 'a'.repeat(40);
@@ -858,11 +859,27 @@ for (const args of [carry, { ...merge, receipt }]) {
     for (const gap of ['\n', '\n\n', many + '\n\n']) expectRefusal(`${JSON.stringify(gap.slice(-9) + line)} edited into a pass${on}`, args, { comments: [passes[0], said(passing + gap + line)] }, new RegExp(`still holds this PR: codex ${word}$`), same);
     expectPost(`a new pass after ${JSON.stringify(line)}${on}`, args, { comments: [passes[0], said(passing + '\n\n' + line), said(passing.replace('R2', 'R3'))] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
   }
+  // R1 on PR 4629: "<" in a note is code as often as it is a tag, and tags and entities part lines or stand for letters.
+  // where_ryan_plays_tests.js runs many more of these through both readers.
+  for (const [above, below] of [['Checked `if i<n:` in battle.gd.', 'Checked `func apply() -> void:` in rules.gd.'], ['Checked `a<b` in plan.js.', 'Checked `runs.find(r => r.ok)`.'], ['Checked `<!--` handling in splitTag.', '> see line 71'], ['Checked `<!--` handling.', 'Then `-->` too.'], ['It is a <b and c there.', 'x -> y'], ['Checked `<!--` in i <n.', 'c > d and `-->`']]) {
+    for (const [line, word] of [['Withdrawn.', 'WITHDRAWN'], ['Verdict: FIX FIRST', 'FIX FIRST'], ['DO NOT MERGE', 'DO NOT MERGE'], ['Hold.', 'HOLD']]) {
+      expectRefusal(`${line} between ${above} and ${below}${on}`, args, { comments: [passes[0], said([passing, above, line, below].join('\n\n'))] }, new RegExp(`still holds this PR: codex ${word}$`), same);
+    }
+    expectPost(`nothing between ${above} and ${below}${on}`, args, { comments: [passes[0], said([passing, above, 'All fine.', below].join('\n\n'))] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  }
+  for (const [line, word] of [['Checked files<br>Hold.', 'HOLD'], ['<p>Checked files</p><p>Hold.</p>', 'HOLD'], ['<div>Checked</div><div>Hold.</div>', 'HOLD'], ['<ul><li>Checked</li><li>Hold.</li></ul>', 'HOLD'], ['Don&#39;t merge.', "DON'T MERGE"], ['Don&#x27;t merge.', "DON'T MERGE"], ['Don&apos;t merge.', "DON'T MERGE"], ['&#87;ithdrawn.', 'WITHDRAWN'], ['for i <n.\nFIX<!-- x -->FIRST\nwhile j> 0', 'FIX FIRST'], ['It is <b off<!-- x -->\nHold.\nc >', 'HOLD'], ['It is <b HO<!-- x -->LD c > there', 'HOLD'], ['It is <b FIX<!-- x -->FIRST c > there', 'FIX FIRST']]) {
+    expectRefusal(line + on, args, { comments: [passes[0], said(passing + '\n\n' + line)] }, new RegExp(`still holds this PR: codex ${word}$`), same);
+  }
+  // A pass stands on the first line. Below a heading it is none, with a tag or without.
+  for (const top of ['## Astra blind review R2', 'Notes of the review.']) for (const end of ['', '\n' + tagLine('astra', 2, 'CODE_PASS', OLD)]) {
+    expectRefusal(`a pass below ${JSON.stringify(top)}${end && ' with a tag'}${on}`, args, { comments: [passes[0], said(`${top}\n\n**Verdict: CODE PASS** at ${OLD}${end}`)] }, /Found: neon\./, same);
+  }
   // What it says about rounds that are over is no hold.
   for (const line of ['BLOCKING: none.', 'My R1 FIX FIRST is withdrawn.', 'All FIX FIRST items are fixed.', 'This supersedes my earlier FIX FIRST verdict.', 'R1: FIX FIRST at ' + MID + ', since fixed.', 'The 2 R1 FIX FIRST blockers are fixed.', 'The withdrawal banner shows.', 'HOLD label fits']) {
     expectPost(`${JSON.stringify(line.slice(0, 44))} under a pass${on}`, args, { comments: [passes[0], said(passing + many + '\n\n' + line)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
   }
   const posted = (minute, text) => ({ ...said(text), created_at: `2026-12-25T10:0${minute}:00Z` }), review = (minute, text, state = 'COMMENTED', commit_id = OLD) => ({ ...said(text), id: 9, state, commit_id, submitted_at: `2026-12-25T10:0${minute}:00Z` });
+  const edited = (from, to, text) => ({ ...posted(from, text), updated_at: `2026-12-25T10:0${to}:00Z` });
   const two = [posted(1, passes[0].body), posted(2, passes[1].body)], again = [posted(5, passes[1].body)], fails = 'Astra blind review R2: FIX FIRST at ' + OLD;
   for (const [name, reviews, message] of [
     ['a COMMENTED review with FIX FIRST at the same head after two passes', [review(3, fails)], /codex FIX FIRST$/], ['one with no commit in its text', [review(3, 'Astra blind review R2: FIX FIRST')], /codex FIX FIRST$/],
@@ -872,6 +889,17 @@ for (const args of [carry, { ...merge, receipt }]) {
   for (const [name, comments, reviews] of [
     ['a FIX FIRST review before the pass comment', [two[0], ...again], [review(3, fails)]], ['a review that is still a draft', two, [review(3, fails, 'PENDING')]], ['a dismissed review', two, [review(3, fails, 'DISMISSED')]],
     ['a pass given as a review on its commit', two.slice(0, 1), [review(3, passing)]], ['a pass review after a FIX FIRST comment', [two[0], posted(3, fails)], [review(4, passing)]],
+  ]) expectPost(name + on, args, { comments, reviews }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  // R1 on PR 4629: a word that stops counts from the last edit, and a pass from when it was posted. In one second the first one wins.
+  const held = 'Astra blind review R3: FIX FIRST at ' + OLD, late = 'Astra blind review R1: CODE PASS at ' + BASE + '\n\nNo blockers.\n\nR3: FIX FIRST at ' + OLD;
+  for (const [name, comments, reviews, message] of [
+    ['a comment edited into a hold after a passing review', [two[0], edited(1, 5, held)], [review(3, passing)], /codex FIX FIRST$/], ['a pass edited into a withdrawal after a passing review', [two[0], edited(1, 5, passing + '\n\nWithdrawn.')], [review(3, passing)], /codex WITHDRAWN$/],
+    ['a comment edited into a hold after a passing comment', [two[0], edited(1, 5, held), posted(3, passing)], [], /codex FIX FIRST$/], ['a hold edited in the second of a passing review', [two[0], edited(1, 3, held)], [review(3, passing)], /codex FIX FIRST$/],
+    ['a hold posted in the second of a passing review', [two[0], posted(3, held)], [review(3, passing)], /codex FIX FIRST$/], ['a typo mended in an old pass after a hold', [two[0], edited(2, 5, passing), posted(3, held)], [], /codex FIX FIRST$/],
+    ['an old pass elsewhere edited to hold this commit', [two[0], edited(1, 5, late), posted(3, passing)], [], /codex FIX FIRST$/],
+  ]) expectRefusal(name + on, args, { comments, reviews }, message, same);
+  for (const [name, comments, reviews] of [
+    ['a comment edited into a hold before a passing review', [two[0], edited(1, 2, held)], [review(3, passing)]], ['a hold edited into a pass', [two[0], edited(1, 5, passing)], []], ['a hold on this commit under an old pass, then a new pass', [two[0], edited(1, 2, late), posted(3, passing)], []],
   ]) expectPost(name + on, args, { comments, reviews }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
   expectRefusal('a FIX FIRST review on this commit that names another, then a pass elsewhere' + on, args, { comments: [...two, posted(4, 'Astra blind review R3: CODE PASS at ' + BASE)], reviews: [review(3, 'Astra blind review R2: FIX FIRST at ' + MID)] }, /codex FIX FIRST$/, same);
   expectRefusal('a pass review that GitHub took on another commit' + on, args, { comments: two.slice(0, 1), reviews: [review(3, passing, 'COMMENTED', MID)] }, /Found: neon\./, same);
@@ -1004,6 +1032,15 @@ for (const args of [carry, { ...merge, receipt }]) {
   const dated = (post, key, day) => ({ ...post, [key]: `2026-12-${day}T00:00:00Z` }), ruled = said('Chair Gate: cleared, split');
   check('a review after the ruling', round4ChairGate([dated(ruled, 'created_at', 20)], [dated(fix(4), 'submitted_at', 21)]), { round: 4, blocked: true });
   check('a review before the ruling', round4ChairGate([dated(ruled, 'created_at', 22)], [dated(fix(4), 'submitted_at', 21)]), { round: 4, blocked: false });
+  // R1 on PR 4629: only a submitted review counts here too, and a FIX FIRST or a ruling edited later is as new as its edit, or not.
+  for (const [state, blocked] of [['PENDING', false], ['DISMISSED', false], ['COMMENTED', true], ['CHANGES_REQUESTED', true]]) {
+    check('a round 4 review that is ' + state, round4ChairGate(three, [{ ...fix(4), state, commit_id: sha(4), submitted_at: '2026-12-21T00:00:00Z' }]), { round: blocked ? 4 : 3, blocked });
+  }
+  const again = (post, day) => dated(post, 'updated_at', day);
+  check('a comment edited to round 4 after the ruling', round4ChairGate([again(dated(fix(4), 'created_at', 19), 22), dated(ruled, 'created_at', 20)]), { round: 4, blocked: true });
+  check('one edited in the second of the ruling', round4ChairGate([again(dated(fix(4), 'created_at', 19), 20), dated(ruled, 'created_at', 20)]), { round: 4, blocked: true });
+  check('an old ruling edited after round 4', round4ChairGate([again(dated(ruled, 'created_at', 19), 22), dated(fix(4), 'created_at', 20)]), { round: 4, blocked: true });
+  check('an edit to an old round moves no round number', round4ChairGate([again(dated(bare(1), 'created_at', 18), 22), dated(fix(2), 'created_at', 19), dated(fix(3), 'created_at', 20)]), { round: 3, blocked: false });
   // The ruling is not a Board hold on a later carry-forward. A real hold in it still is.
   expectPost('a ruling does not stop a carry-forward', carry, { comments: [...passes, said('Board Chair: R4 ruling, the PR is split')] }, { merge: false, text: [proof] }, same);
   // R1 on PR 4428: a ruling that speaks of the FIX FIRST it settles became a Board FIX FIRST.
@@ -1087,6 +1124,8 @@ for (const args of [carry, { ...merge, receipt }]) {
   ]) batch('refuses ' + name, undefined, ids, want, options);
   const user = { login: 'rcbailey12' }, info = part => (w, pr) => Object.assign(pr.info, part), says = (...texts) => (w, pr) => { pr.comments = texts.map(text => said(text)); };
   const neon = 'Neon blind review R1: CODE PASS at ' + at(2), astra = 'Astra blind review R1: CODE PASS at ' + at(2);
+  const round4 = state => ({ ...said('Astra blind review R4: FIX FIRST at ' + at(3)), state, commit_id: at(3), submitted_at: '2026-12-25T10:00:00Z' });
+  for (const state of ['PENDING', 'DISMISSED']) batch('a round 4 review that is ' + state + ' stops nothing', (w, pr) => pr.reviews.push(round4(state)), [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
   for (const [name, change, want, options] of [
     ['a shared file', (w, pr) => pr.files.push({ filename: 'godot/f1.gd' }), /^threw Batch refused.*\n- godot\/f1\.gd is changed by PRs 1 and 2$/],
     ['a file one PR renames away', (w, pr) => pr.files.push({ filename: 'godot/new.gd', previous_filename: 'godot/f1.gd' }), /godot\/f1\.gd is changed by PRs 1 and 2$/],
@@ -1097,7 +1136,9 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['no review', says(), /PR 2: A batch needs CODE PASS from two.*Found: none/], ['one review', says(neon), /Found: neon\./], ['a review by the author', says(neon, 'Opus blind review R1: CODE PASS at ' + at(2)), /Found: neon\./],
     ['a stale review', says(neon, astra.replace(at(2), at(3))), /Found: neon\./], ['a standing FIX FIRST', says(neon, astra, 'Astra blind review R2: FIX FIRST at ' + at(2)), /PR 2: A review still holds this PR: codex FIX FIRST/],
     ['round 4 with no Chair ruling', says('Astra blind review R4: FIX FIRST at ' + at(3), neon, astra), /PR 2: round 4 ended in FIX FIRST/],
+    ['a round 4 review with no Chair ruling', (w, pr) => pr.reviews.push(round4('COMMENTED')), /PR 2: round 4 ended in FIX FIRST/],
     ['a Board request for changes', (w, pr) => pr.reviews.push({ user, state: 'CHANGES_REQUESTED' }), /PR 2: the Board has requested changes/],
+    ['a comment edited into a hold after the pass reviews', (w, pr) => { pr.comments = [{ ...said('Astra blind review R1: FIX FIRST at ' + at(2)), created_at: '2026-12-25T10:00:00Z', updated_at: '2026-12-25T12:00:00Z' }]; pr.reviews = [neon, astra].map(text => ({ ...said(text), state: 'COMMENTED', commit_id: at(2), submitted_at: '2026-12-25T11:00:00Z' })); }, /PR 2: A review still holds this PR: codex FIX FIRST$/],
     ['a FIX FIRST review after two pass comments', (w, pr) => pr.reviews.push({ ...said('Astra blind review R2: FIX FIRST at ' + at(2)), state: 'COMMENTED', commit_id: at(2), submitted_at: '2026-12-25T10:00:00Z' }), /PR 2: A review still holds this PR: codex FIX FIRST$/], ['a pass edited to withdrawn', says(neon, astra + '\n\nWithdrawn.'), /PR 2: A review still holds this PR: codex WITHDRAWN$/],
     ['a moved head', info({ head: { sha: at(3), ref: 'opus/issue-2', repo: { full_name: REPO } } }), /PR 2: it is closed or its head moved: open at c{40}, pinned at b{40}/], ['a closed PR', info({ state: 'closed' }), /head moved: closed/],
     ['a draft', info({ draft: true }), /PR 2: it is a draft/], ['another base', info({ base: { ref: 'x' } }), /not into main/], ['a fork', info({ head: { sha: at(2), ref: 'opus/issue-2', repo: { full_name: 'x/y' } } }), /from another repo/],
@@ -1123,9 +1164,22 @@ for (const args of [carry, { ...merge, receipt }]) {
   const red = (event, conclusion = 'failure') => w => { w.runs = [{ ...nightly(conclusion), id: 90, event }, ...w.runs]; }, ends = conclusion => w => Object.assign(w.runs.find(run => run.head_sha === '1'.repeat(40)), { status: 'completed', conclusion });
   for (const [name, change, why] of [['an unrelated squash', w => w.land('e'), 'main moved to e{40} during this batch, and 1{40} was expected'], ['a nightly that turns red', red('schedule'), 'main is red in its newest full sweep \\(schedule, failure at d{40}, run 90\\)'],
     ['a manual sweep that turns red', red('workflow_dispatch'), 'main is red \\(failure at d{40}, run 90\\)'], ['a waiting run of somebody else', w => { w.runs = [{ ...mainRun(null, 'queued'), event: 'push' }, ...w.runs]; }, 'has not finished \\(queued at e{40}'],
-    ['a first run that ends green', ends('success'), 'the main checks run of this batch already ended \\(success at 1{40}'], ['a first run that fails', ends('failure'), 'already ended \\(failure at 1{40}']]) {
+    ['a first run that ends green', ends('success'), 'the main checks run of this batch already ended \\(success at 1{40}'], ['a first run that fails', ends('failure'), 'already ended \\(failure at 1{40}'],
+    ['a first run that is rerun', w => Object.assign(w.runs.find(run => run.head_sha === '1'.repeat(40)), { run_attempt: 2 }), 'already ended \\(in_progress at 1{40}']]) {
     batch(name + ' before the second approval stops it', once('wait', (pr, w) => change(w)), [1, 2, 3], stopped(why), { writes: lands([1]) });
     batch(name + ' after the second approval stops it', once('reviews 2', (pr, w) => change(w)), [1, 2, 3], stopped(why), { writes: [...lands([1]), 'reviews 2', 'dismissals 2'] });
+  }
+  // R1 on PR 4629: the first run ends green after the last look at it, right before the last PR lands. The planner would take that run
+  // as the base of the last one, and test the first PR no more. So both approvals say where the batch started, and plan.js reads that.
+  {
+    const w = batch('a first run that ends green in the second before the last PR lands', once('merge 2', (pr, now) => ends('success')(now)), [1, 2], /^Batch merged: 1, 2\. The next main checks run tests them together/, { writes: lands([1, 2]) });
+    check('its approvals tell plan.js where the batch started', [1, 2].every(n => batchStart(w.prs[n].reviews, 'rcbailey12') === TIP && batchStart(w.prs[n].reviews, 'someone') === ''));
+    const late = batch('the same when the last merge request timed out', (now, pr) => { pr.refuse = 'timed out'; once('dismissals 2', () => { ends('success')(now); now.land('2'); })(now); }, [1, 2], /^Batch merged: 1, 2/, { writes: [...lands([1, 2]), 'dismissals 2'] });
+    check('a dismissed approval still tells it', late.prs[2].reviews[0].state === 'DISMISSED' && batchStart(late.prs[2].reviews, 'rcbailey12') === TIP);
+    const forged = batch('notes that name another start', undefined, [1, 2], /^Batch merged/, { notes: 'Batch (R598) on green main ' + 'f'.repeat(40) + ': PR 9', writes: lands([1, 2]) });
+    check('the helper\'s own line counts, not its notes', batchStart(forged.prs[2].reviews, 'rcbailey12') === TIP);
+    const alone = { user, state: 'APPROVED', body: 'Board (review): MERGE at ' + at(2) };
+    check('a later merge order outside a batch ends it', batchStart([...w.prs[2].reviews, alone], 'rcbailey12') === '' && batchStart([alone, ...w.prs[2].reviews], 'rcbailey12') === TIP);
   }
   batch('a first run that was dropped from the queue is fine', once('wait', (pr, w) => ends('cancelled')(w)), [1, 2, 3], /^Batch merged: 1, 2, 3/, { writes: lands([1, 2, 3]) });
   batch('a squash that lands between the last check and the merge', once('merge 1', (pr, w) => w.land('e')), [1, 2, 3], [/^threw Batch stopped after PR 1 merged: its squash 1{40} landed on e{40}, and d{40} was expected\./, /Merged: 1\. Not tried: 2, 3\.$/], { writes: lands([1]) });

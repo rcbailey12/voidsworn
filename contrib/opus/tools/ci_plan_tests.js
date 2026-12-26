@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
-const { JOBS, checkPlan, gameChecks, makePlan, verify } = require('../../../tools/ci/plan');
+const { JOBS, BATCH_ON, batchStart, checkPlan, gameChecks, makePlan, verify } = require('../../../tools/ci/plan');
 const { isDoc } = require('../../../tools/ci/docs_only');
 const { buildChecks, standingShards, selectionSkips, LINUX_CI_WINDOWS_HARNESS_SKIPS } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
@@ -386,6 +386,8 @@ function standingCoverage() {
 const mainRun = run => ({ event: 'push', head_branch: 'main', status: 'completed', conclusion: 'success', updated_at: '2000-01-01T00:00:00Z',
   ...typeof run === 'object' ? run : { head_sha: run } });
 const greenAt = (...runs) => ({ MAIN_RUNS: JSON.stringify({ workflow_runs: runs.map(mainRun) }) });
+// The reviews of the PRs that landed as these commits. Every other commit is the squash of a PR with no reviews.
+const reviewed = reviews => ({ MAIN_REVIEWS: JSON.stringify(reviews) });
 
 // Issue 4427: a push to main runs what changed since the last green run. No proved diff, or a CI change, runs everything.
 function mainPushes({ pin, pushes, batch, mainDocs, mainRules, mainA16, mainEnv, runChanges, land }) {
@@ -442,7 +444,7 @@ function mainPushes({ pin, pushes, batch, mainDocs, mainRules, mainA16, mainEnv,
 
   // Issue 4609: a rules PR and a docs PR landed five seconds apart. Whatever became of the first run, the last one covers both.
   const { rules, last, repair } = batch, before = { head_sha: pin, updated_at: '2030-01-01T09:50:00Z' }, ran = (head_sha, time, conclusion = 'success') => ({ head_sha, updated_at: `2030-01-01T${time}Z`, conclusion });
-  const docsOnly = [t, f, f, f, f, f, 'none', '[]', slim('retired_names_lint')], passedOver = /Passed over 1 newer green run\(s\) that ended after the next merge had landed/;
+  const docsOnly = [t, f, f, f, f, f, 'none', '[]', slim('retired_names_lint')], passedOver = /Passed over 1 newer green run\(s\) that ended after the next merge had landed, or stand inside a batch/;
   land(last);
   const both = shape(planned(last, pin));
   assert.deepEqual(both.slice(0, 8), [t, t, f, t, t, t, 'full', allShards], 'the batch has the rules PR in it');
@@ -458,10 +460,33 @@ function mainPushes({ pin, pushes, batch, mainDocs, mainRules, mainA16, mainEnv,
   const alone = plan(last, greenAt(ran(rules, '10:20:00')));
   assert.deepEqual(shape(alone.values), everything, 'no green run from before the batch');
   assert.match(alone.log, /Full sweep: .*Every green push run ended after the next merge had landed/);
+  // R1 on PR 4629: the helper looked at the first run one last time, that run ended green, and a second later the last PR landed. By the
+  // times alone that is an ordinary merge on a green main. The approval says it was a batch, so its PRs are still tested together.
+  const order = (start, more = {}) => ({ user: { login: 'fixture' }, state: 'APPROVED', body: 'Board (review): MERGE at ' + 'e'.repeat(40) + '\n\nNotes.\n\n' + (start && BATCH_ON + start + ': PR 1 (CODE PASS from codex and neon), PR 2 (CODE PASS from codex and neon).') + '\n\n<!-- review_verdict run x -->', ...more });
+  const early = greenAt(ran(rules, '10:00:04'), before), landedBy = (...reviews) => reviewed({ [rules]: [order(pin)], [last]: reviews });
+  const inBatch = plan(last, early, landedBy(order(pin)));
+  assert.deepEqual(shape(inBatch.values), both, 'a last PR approved in a batch');
+  assert.match(inBatch.log, new RegExp('Compared with the last green main commit ' + pin));
+  assert.match(inBatch.log, passedOver);
+  assert.deepEqual(shape(plan(last, early, landedBy(order(rules))).values), docsOnly, 'a last PR approved in a batch that started at the first one');
+  // Which approval says so. Without one, the plan above for two single merges holds.
+  for (const [label, want, ...reviews] of [
+    ['one', pin, order(pin)], ['one dismissed too late', pin, order(pin, { state: 'DISMISSED' })], ['one after a single merge order', pin, order(''), order(pin)], ['one before a look review', pin, order(pin), order(pin, { body: 'Neon (review): PASS' })],
+    ['none', ''], ['a single merge order', '', order('')], ['a batch that was stopped before a single merge order', '', order(pin), order('')], ['one by somebody else', '', order(pin, { user: { login: 'someone' } })], ['a plain comment', '', order(pin, { body: BATCH_ON + pin })], ['a short commit', '', order(pin.slice(1))],
+  ]) assert.equal(batchStart(reviews, 'fixture'), want, 'batch approval: ' + label);
+  // What cannot be known is no proof.
+  for (const [label, extra, why] of [['a commit with no PR', reviewed({ [last]: null }), /No merged PR was found for /], ['reviews that do not load', reviewed({ [last]: 'gone' }), /Full sweep/], ['a cut list of reviews', reviewed({ [last]: Array(100).fill(order('')) }), /could not be read whole/], ['a start nobody knows', landedBy(order('d'.repeat(40))), /or stands inside a batch/]]) {
+    const { values: plan1, log } = plan(last, early, extra);
+    assert.deepEqual(shape(plan1), everything, label);
+    assert.match(log, why, label);
+  }
   // The next docs PR, after a log-only commit that starts no run.
   land(repair);
   const all = shape(planned(repair, pin));
   assert.deepEqual(all.slice(0, 8), both.slice(0, 8));
+  assert.deepEqual(shape(plan(repair, greenAt(ran(last, '10:45:00', 'failure'), ran(rules, '10:00:04'), before), landedBy(order(pin))).values), all, 'a repair after a batch whose last run failed');
+  assert.deepEqual(shape(plan(repair, greenAt(ran(rules, '10:00:04'), before), reviewed({ [repair]: [order(pin)] })).values), all, 'a batch that another merge slipped into');
+  assert.deepEqual(shape(plan(repair, greenAt(before), reviewed({ [repair]: null })).values), all, 'only the two merges after the base are looked up');
   for (const [label, second] of [['failed', ran(last, '10:45:00', 'failure')], ['was dropped', ran(last, '10:45:00', 'cancelled')], ['turned green in a rerun after the repair landed', ran(last, '11:30:00')]]) {
     assert.deepEqual(shape(plan(repair, greenAt(second, ran(rules, '10:20:00'), before)).values), all, 'a repair after a last run that ' + label);
   }
@@ -477,7 +502,7 @@ function mainPushes({ pin, pushes, batch, mainDocs, mainRules, mainA16, mainEnv,
     'a merge push must not evict a waiting nightly sweep');
   console.log('PASS main pushes: docs, tool and one-area diffs stay slim; CI edits, nightly, manual, empty and unproved diffs run everything');
   console.log('PASS last green base: failed and dropped pushes stay in the diff; a failed, empty or unproved lookup runs the full sweep');
-  console.log('PASS batch coverage: a green, dropped or red first push never narrows the last push of a batch, or the repair after it');
+  console.log('PASS batch coverage: a green, dropped or red first push never narrows the last push of a batch, or the repair after it, also when it ended just before the last PR landed');
 }
 
 async function realGit() {
@@ -566,6 +591,9 @@ async function realGit() {
 const exec = cp.execFileSync;
 cp.execFileSync = (command, args, ...rest) => {
   if (command !== 'gh') return exec(command, args, ...rest);
+  const [, commit, pr] = /^repos\\/fixture\\/game\\/(?:commits\\/(\\w{40})\\/pulls|pulls\\/(\\w{40})\\/reviews)$/.exec(args[3]) || [], reviews = JSON.parse(process.env.MAIN_REVIEWS || '{}');
+  if (commit) return JSON.stringify([{ number: 1, merge_commit_sha: 'f'.repeat(40) }, ...reviews[commit] === null ? [] : [{ number: commit, merge_commit_sha: commit }]]);
+  if (pr && args.includes('per_page=100')) return JSON.stringify(reviews[pr] ?? []);
   if (!process.env.MAIN_RUNS || !args.includes('repos/fixture/game/actions/workflows/main_checks.yml/runs')) throw new Error('gh failed');
   for (const want of ['branch=main', 'event=push', 'status=success']) if (!args.includes(want)) throw new Error('missing ' + want);
   return process.env.MAIN_RUNS;

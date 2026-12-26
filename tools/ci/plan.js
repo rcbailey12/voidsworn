@@ -152,21 +152,41 @@ function packMerge(file, tree, head, pin) {
   }
 }
 
-function greenPushes(repo) {
-  return JSON.parse(execFileSync('gh', ['api', '--method', 'GET', `repos/${repo}/actions/workflows/main_checks.yml/runs`,
-    '-f', 'branch=main', '-f', 'event=push', '-f', 'status=success', '-f', 'per_page=20'],
-  { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'inherit'] })).workflow_runs;
-}
+const ask = (route, ...fields) => JSON.parse(execFileSync('gh', ['api', '--method', 'GET', route, ...fields.flatMap(field => ['-f', field])],
+  { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'inherit'] }));
+const greenPushes = repo => ask(`repos/${repo}/actions/workflows/main_checks.yml/runs`, 'branch=main', 'event=push', 'status=success', 'per_page=20').workflow_runs;
 // The paths main_checks.yml ignores. A push of only these starts no run. review_verdict_tests.js compares this list with the workflow.
 const MAIN_IGNORES = ['contrib/opus/LOOP.md', 'contrib/opus/FINDINGS.md', 'contrib/opus/loop/**', 'contrib/opus/findings/**', 'HANDOFF.md'];
 // Issue 4609: PRs merged together (R598, or by hand) land seconds apart, and the run of the first one ends green before the run of
 // the last one is planned. That green run proves the first PR without the others, so it is no base for the last. A run only is one
 // when it ended before the next commit that starts a run landed. Both times are GitHub's own.
-function endedInTime(run, sha) {
-  const landed = git('log', '--first-parent', '--format=%ct', `${run.head_sha}..${sha}`, '--', ':/', ...MAIN_IGNORES.map(rule => ':(top,exclude,glob)' + rule));
-  const next = landed.trim().split('\n').at(-1);
-  return !next || Date.parse(run.updated_at) < Number(next) * 1000;
+// "landed" is those commits after the run's own, the newest first, as "sha time" lines.
+const landedSince = (base, sha) => git('log', '--first-parent', '--format=%H %ct', `${base}..${sha}`, '--', ':/', ...MAIN_IGNORES.map(rule => ':(top,exclude,glob)' + rule))
+  .split('\n').filter(Boolean).map(line => line.split(' '));
+const endedInTime = (run, landed) => !landed.length || Date.parse(run.updated_at) < Number(landed.at(-1)[1]) * 1000;
+// The times alone cannot tell a batch from two PRs that landed one by one: its first run can end green in the second before its last
+// PR lands. So review_verdict.js writes the main commit a batch started from into the approval of each of its PRs, on this line, and
+// no run after that commit is a base for them. The newest such approval counts, dismissed or not, because a merge can outrun a dismissal.
+const BATCH_ON = 'Batch (R598) on green main ';
+function batchStart(reviews, owner) {
+  const order = reviews.findLast(review => review.user?.login === owner && String(review.body || '').startsWith('Board (review): MERGE at '));
+  // The notes stand above this line, so the last one is the helper's own.
+  const start = order?.body.split(/\r?\n/).findLast(line => line.startsWith(BATCH_ON))?.slice(BATCH_ON.length, BATCH_ON.length + 40) ?? '';
+  return SHA.test(start) ? start : '';
 }
+// The main commit that the batch of this squash started from, or '' when no batch landed it. Every commit that starts a run on main is
+// the squash of a PR, so one with no PR is an answer that came too early, and nothing is proved.
+function batchOf(repo, commit) {
+  const pulls = ask(`repos/${repo}/commits/${commit}/pulls`).filter(pr => pr.merge_commit_sha === commit);
+  if (!pulls.length) throw new Error('No merged PR was found for ' + commit + '.');
+  const starts = pulls.map(({ number }) => {
+    const reviews = ask(`repos/${repo}/pulls/${number}/reviews`, 'per_page=100');
+    if (!Array.isArray(reviews) || reviews.length >= 100) throw new Error('The reviews of PR ' + number + ' could not be read whole.');
+    return batchStart(reviews, repo.split('/')[0]);
+  });
+  return starts.find(Boolean) ?? '';
+}
+const isAncestor = (older, newer) => { try { git('merge-base', '--is-ancestor', older, newer); return true; } catch { return false; } };
 // Issue 4462: diff a push against the newest green push run, not the commit before it. The files of a run that failed or was
 // dropped from the queue then stay in the diff until a run passes. No proved base means no paths, which runs everything.
 function compareMain(env) {
@@ -178,14 +198,22 @@ function compareMain(env) {
     if (git('rev-parse', '--is-shallow-repository').trim() === 'true') {
       git('fetch', '-q', '--no-tags', '--filter=blob:none', '--unshallow', 'origin', greens[0].head_sha);
     }
+    const starts = new Map(), startOf = commit => {
+      if (!starts.has(commit)) starts.set(commit, batchOf(env.GITHUB_REPOSITORY, commit));
+      return starts.get(commit);
+    };
+    // The squashes of a batch sit right on each other, so a batch around this run has one of the two commits after it. It is the
+    // second one when somebody else's merge slipped in, which stops the batch. Asking for two keeps this to a few calls.
+    const inBatch = (run, landed) => landed.slice(-2).some(([commit]) => startOf(commit) && !isAncestor(run.head_sha, startOf(commit)));
     const at = greens.findIndex(run => {
       git('merge-base', '--is-ancestor', run.head_sha, env.GITHUB_SHA);
-      return endedInTime(run, env.GITHUB_SHA);
+      const landed = landedSince(run.head_sha, env.GITHUB_SHA);
+      return endedInTime(run, landed) && !inBatch(run, landed);
     });
-    if (at < 0) throw new Error('Every green push run ended after the next merge had landed.');
+    if (at < 0) throw new Error('Every green push run ended after the next merge had landed, or stands inside a batch.');
     const base = greens[at].head_sha;
     return { paths: diff(base, env.GITHUB_SHA), note: 'Compared with the last green main commit ' + base +
-      (at ? `. Passed over ${at} newer green run(s) that ended after the next merge had landed.` : '') };
+      (at ? `. Passed over ${at} newer green run(s) that ended after the next merge had landed, or stand inside a batch.` : '') };
   } catch (error) {
     return { paths: null, note: 'Full sweep: the last green main commit could not be proved. ' + error.message };
   }
@@ -348,4 +376,4 @@ if (require.main === module) cli(process.argv.slice(2), process.env).catch(error
   process.exitCode = 1;
 });
 
-module.exports = { JOBS, BRANCH_WORKFLOWS, MAIN_IGNORES, balanceAreas, gameChecks, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };
+module.exports = { JOBS, BRANCH_WORKFLOWS, MAIN_IGNORES, BATCH_ON, batchStart, balanceAreas, gameChecks, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };

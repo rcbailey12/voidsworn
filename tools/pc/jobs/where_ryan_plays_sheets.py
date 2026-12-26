@@ -384,8 +384,8 @@ def reviewer(before, line):
 
 
 def read_pass(lines, bare):
-    """(reviewer, kind, plain, commits) of the pass this comment gives, or None. Everything from the first line down to the
-    verdict has to be plain, so no line in between ("Lint: PASS", "Visual review only") can be skipped over."""
+    """(reviewer, kind, plain, commits) of the pass this comment gives, or None. Only one on the first line is plain, as in
+    review_verdict.js (issue 4609). One below a heading is read so that it can be named, and so that no older pass stands beside it."""
     end = 0
     if bare:
         end = next((i for i, line in enumerate(lines) if re.search(r'\bCODE PASS\b', line, re.I)),
@@ -400,19 +400,33 @@ def read_pass(lines, bare):
     at = word.span(1) if word[1] else word.span(2)
     rest, named = text[:at[0]] + ' ' + text[at[1]:], set(FULL.findall(text.lower()))
     look = VISUAL.search(text) or not word[1] or any(only_looked(line) for line in lines)   # a bare PASS is the visual verdict
-    plain = len(named) == 1 and not plain_rest(VISUAL.sub('', rest) if look else rest)
+    plain = not end and len(named) == 1 and not plain_rest(VISUAL.sub('', rest) if look else rest)
     return seat, 'visual' if look else 'code', plain, named
 
 
+# A tag as Markdown knows it, on one line. "i<n" and "a <b" in a review are no tags, whatever ">" comes further down (issue 4609).
+ATTR = r'''(?:[ \t]+[a-z_:][a-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'=<>`]+))?)*[ \t]*/?>'''
+BLOCK = re.compile(r'</?(?:br|p|div|li|[uo]l|d[ltd]|tr|h[1-6r]|table|thead|tbody|tfoot|caption|blockquote|pre|details|summary|section|article|header|footer|main|aside|nav|figure|figcaption|center)' + ATTR, re.I)
+CELL = re.compile('</?t[dh]' + ATTR, re.I)
+INLINE = re.compile('</?(?:b|i|u|em|strong|code|kbd|samp|span|font|small|big|mark|su[bp]|a|tt|q|cite|var|abbr|ins|time|dfn|wbr)' + ATTR, re.I)
+# Any other tag may run over several lines. HID stands where a comment was, so no tag is found around one.
+ANY_TAG, HID = re.compile(r'</?[a-z][a-z0-9-]*' + ATTR.replace(r'[ \t]', r'\s'), re.I), '<\0>'
+# An HTML comment hides text only where Markdown reads one: not in a fence or a code span, and over several lines only from the start
+# of a line. The first group is code, which the page shows.
+COMMENTED = re.compile(r'((?:^[ \t>*+-]*)(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n[\s\S]*?)??(?:^[ \t>]*\2[`~]*[ \t]*$|\Z)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\3(?!`))'
+                       r'|^ {0,3}<!--(?:-?>|[\s\S]*?--!?>)|<!--(?:-?>|(?:(?!<!--)[^\n])*?--!?>)', re.M)
+
+
 def visible(body, gap=''):
-    """A comment as GitHub shows it: each HTML comment cut out by itself with gap in its place, no tags, "&nbsp;" and an escaped
-    "_" as what they stand for, and no letters that cannot be seen. Struck-out words (<del>, <s>) keep their tag, so a struck-out
-    pass is not a plain one."""
+    """A comment as GitHub shows it: no HTML comments and no tags, "&nbsp;" and an escaped "_" as what they stand for, and no letters
+    that cannot be seen. With no gap, one inside a word leaves the word whole, and struck-out words (<del>, <s>) keep their tag, so a
+    struck-out pass is not a plain one. With a gap, every one of them parts the words beside it, and only what Markdown surely hides
+    is gone. review_verdict.js has the same rules under the same names."""
     text = body or ''
     end = max(text.rfind('-->') + 3, text.rfind('--!>') + 4)   # one that never closes hides nothing here
-    text = re.sub(r'(?s)<!--(?:-?>|.*?--!?>)', gap, text[:end]) + text[end:]
-    text = re.sub(r'(?i)</?(?:br|p|div|li|[uo]l|tr|h[1-6r]|table|blockquote|pre|details|summary)\b[^<>]*>', '\n', text)
-    text = re.sub(r'(?i)</?(?:b|i|u|em|strong|code|kbd|samp|span|font|small|big|mark|su[bp]|a|center)(?:\s[^<>]*)?/?>', '', re.sub(r'(?i)</?t[dh]\b[^<>]*>', ' | ', text))
+    text = (COMMENTED.sub(lambda m: m[1] or HID, text[:end]) if gap else re.sub(r'(?s)<!--(?:-?>|.*?--!?>)', HID, text[:end])) + text[end:]
+    text = CELL.sub(' | ', BLOCK.sub('\n', text))
+    text = (ANY_TAG.sub(gap, text) if gap else INLINE.sub('', text)).replace(HID, gap)
     text = re.sub(r'[\u00ad\u200b-\u200f\u2060\ufeff\r]', '', re.sub(r'\\(?=[!-/:-@\[-`{-~])', '', html.unescape(text))).replace('\u00a0', ' ')
     # "FIX" at the end of one line and "FIRST" on the next
     return re.sub(r"(?i)\b(fix|do|do\s+not|don['\u2019]?t|not|no|cannot|can['\u2019]?t|request(?:ing)?|changes|combine|code)[ \t]*\n[ \t]*"
@@ -470,12 +484,19 @@ def chair_line(text):
 
 
 def read_verdicts(body, own=()):
-    """Every verdict of a comment, its tag included, the strictest first. A FIX_FIRST tag always holds its commit. Any other tag has to
+    """Every verdict of a comment, the strictest first. A hold on another commit under a pass is no verdict on the commit that passed,
+    so it comes last, as 'elsewhere' (issue 4609)."""
+    elsewhere = []
+    return read_strictest(body, own, elsewhere) + [said for i, said in enumerate(elsewhere) if said not in elsewhere[:i]]
+
+
+def read_strictest(body, own, elsewhere):
+    """The verdict of the text and of its tag, the strictest first. A FIX_FIRST tag always holds its commit. Any other tag has to
     say what the plain text says. It names the commit where the text names none. It passes nothing by itself, but a hold or a withdrawal in
     the text above it is heard as that reviewer's (issue 4609)."""
     text, tag = split_tag(body)
     text, stopped = chair_line(text)
-    said = read_shown(text, own)
+    said = read_shown(text, own, elsewhere)
     if stopped and (not said or said[2] != 'hold'):
         said = 'Board', 'code', 'hold', set()
     if not tag:
@@ -505,21 +526,25 @@ def read_verdict(body, own=()):
     return next(iter(read_verdicts(body, own)), None)
 
 
-def read_shown(body, own=()):
-    """What read_lines says of a comment without its tag. Where an HTML comment is cut out, the words beside it are read joined ("HO<!-- x -->LD", as
+def read_shown(body, own=(), elsewhere=None):
+    """What read_lines says of a comment without its tag. Where HTML is cut out, the words beside it are read joined ("HO<!-- x -->LD", as
     GitHub shows it) and apart ("off.<!-- x -->HOLD"), and the stricter reading counts."""
-    joined = read_lines(visible(body), own)
-    apart = read_lines(visible(body, ' '), own) if '<!--' in (body or '') else joined
+    joined = read_lines(visible(body), own, elsewhere)
+    apart = read_lines(visible(body, ' '), own, elsewhere) if '<' in (body or '') else joined
     if joined == apart:
         return joined
-    strict = next((said for word in ('hold', 'withdrawn', 'unclear') for said in (joined, apart) if said and said[2] == word), None)
-    return strict or (joined or apart)[:2] + ('unclear', (joined or apart)[3])   # they do not agree on a pass
+    for word in ('hold', 'withdrawn', 'unclear'):
+        said = [one for one in (joined, apart) if one and one[2] == word]
+        if said:   # the wider of the two: everyone's, about the code, and on every head unless both name a commit
+            return '' if any(not one[0] for one in said) else said[0][0], 'code' if any(one[1] == 'code' for one in said) else 'visual', word, set().union(*(one[3] for one in said)) if all(one[3] for one in said) else set()
+    return (joined or apart)[:2] + ('unclear', (joined or apart)[3])   # they do not agree on a pass
 
 
-def read_lines(text, own=()):
+def read_lines(text, own=(), elsewhere=None):
     """(reviewer, 'code' or 'visual', 'hold', 'withdrawn', 'pass' or 'unclear', commits) for a review, else None. The whole
     comment is read: a hold on any line beats a pass on any other, so does a pass taken back, and doubt never passes. A hold with
-    no commit has an empty set. A withdrawal with no reviewer takes back everyone's pass."""
+    no commit has an empty set. A withdrawal with no reviewer takes back everyone's pass. A hold under a plain pass that is pinned to
+    other commits goes to the list elsewhere."""
     # bold, italics and code marks go, and every kind of hyphen is one
     lines = [re.sub(r'^[#\s]+|[*`]|(?<!\w)_+|_+(?!\w)', '', re.sub(r'[\u2010-\u2015]', '-', line)).strip() for line in text.splitlines()]
     lines = [re.sub(r'[\s:|(]{9,}', ' | ', line) for line in lines if line] or ['']   # a long run of separators is slow to search
@@ -539,9 +564,13 @@ def read_lines(text, own=()):
         commits = pinned_to(line, hold, '' if line is first else first)
         if line is first:
             holds.append((reviewer(before, first), before or first, commits))
-        elif not (sure and commits and not any(full.startswith(c) for c in commits for full in given[3])):   # else it is an older commit's
+        else:
             # A plain first line names the commit under review. One with more words may name an earlier round's.
             who = reviewer(first, first) or (reviewer(before, line) if re.match(r'\W*' + SEAT.pattern, line, re.I) else '')   # or the line's own
+            if sure and commits and not any(full.startswith(c) for c in commits for full in given[3]):
+                if elsewhere is not None:
+                    elsewhere.append((given[0], 'code', 'elsewhere', commits))
+                continue
             holds.append((who, first, commits or (commits_in(first) if plain and one_round(first) else set())))
         if holds and not holds[-1][2] and (holds[-1][0] or len(holds) > 50):
             break   # it holds every head already, and nothing further down changes that
@@ -553,7 +582,9 @@ def read_lines(text, own=()):
 
 
 def standing_verdicts(sha, comments, reviews, own=()):
-    """({(reviewer, kind): 'pass' or 'hold'}, [why a pass did not count]) at this commit. Each reviewer's newest word wins.
+    """({(reviewer, kind): 'pass' or 'hold'}, [why a pass did not count]) at this commit. Each reviewer's newest word wins. A plain
+    pass counts from when it was posted, and any other word from the last edit of its comment, after a pass in the same second (issue
+    4609): a hold edited into an old comment is newer than a pass given since, and a small edit to an old pass lifts no hold.
 
     A pass counts only when its header is plain and names this one commit. A hold that names no commit counts against every
     head until that reviewer passes this one. A visual verdict never stands for a code review, or lifts a code hold.
@@ -561,9 +592,13 @@ def standing_verdicts(sha, comments, reviews, own=()):
     an approval that has it. Only the owner's account speaks for a reviewer (every seat posts through it)."""
     standing, notes = {}, []
     said = [(c.get('created_at') or '', c, None) for c in comments] + [(v.get('submitted_at') or '', v, v.get('state')) for v in reviews]
-    rows = [(note, state) for _, note, state in sorted(said, key=lambda row: row[0])
-            if (note.get('user') or {}).get('login') == OWNER and state not in ('PENDING', 'DISMISSED')]
-    for note, state, verdict in ((*row, verdict) for row in rows for verdict in read_verdicts(row[0].get('body'), own) or [None]):
+    rows = []
+    for at, note, state in said:
+        if (note.get('user') or {}).get('login') == OWNER and state not in ('PENDING', 'DISMISSED'):
+            for verdict in read_verdicts(note.get('body'), own) or [None]:
+                stops = not verdict or verdict[2] != 'pass' or state == 'CHANGES_REQUESTED'
+                rows.append((max(at, note.get('updated_at') or '') if stops else at, stops, note, state, verdict))
+    for *_, note, state, verdict in sorted(rows, key=lambda row: (row[0], row[1] and row[0] > '')):   # rows without a time keep their order
         on = note.get('commit_id')   # GitHub's own pin on a review; a comment has none
         if state == 'CHANGES_REQUESTED':
             standing['GitHub review', 'code'] = 'hold'
@@ -575,6 +610,9 @@ def standing_verdicts(sha, comments, reviews, own=()):
         if word == 'hold':
             # A hold on another commit does not count here, unless its text or GitHub's own pin names this one after all.
             if about or on == sha or sha[:7] in note['body'].lower():
+                standing[seat, kind] = 'hold'
+        elif word == 'elsewhere':
+            if about:
                 standing[seat, kind] = 'hold'
         elif word == 'withdrawn':
             if about:
@@ -593,7 +631,7 @@ def standing_verdicts(sha, comments, reviews, own=()):
                 # not a plain pass: it adds nothing, lifts no hold, and an older pass from the same reviewer no longer stands
                 if standing.get((seat, kind)) == 'pass':
                     del standing[seat, kind]
-                notes.append("%s's pass does not name exactly this one commit in a plain header" % seat)
+                notes.append("%s's pass does not name exactly this one commit in a plain first line" % seat)
     return standing, notes
 
 

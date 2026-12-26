@@ -6,7 +6,7 @@ const { readFileSync } = require('node:fs');
 const { parseArgs } = require('node:util');
 const { hostedChecks, preflight: runPreflight } = require('../ci/pr_preflight');
 const equiv = require('../ci/rebase_equiv');
-const { MAIN_IGNORES } = require('../ci/plan');
+const { MAIN_IGNORES, BATCH_ON } = require('../ci/plan');
 
 const REPO = 'rcbailey12/voidsworn';
 const REVIEWERS = new Map([['neon', 'Neon'], ['board', 'Board'], ['codex', 'Codex']]);
@@ -258,11 +258,12 @@ function verdictsIn(raw, alone) {
   return NOT_CODE.includes(said) || (!said && m[3] === '(review)') ? [] : [[signed, said === 'CODE PASS' ? 'UNCLEAR CODE PASS' : said || 'UNCLEAR VERDICT']];
 }
 
-// What the page does not show, or not as words: comments, tags and link targets, also over several lines. Spaces stand in for it, or
-// nothing at all when "joined", which is how the page shows the words beside it.
+// What may stand above a verdict without being words on the page: comments, tags and link targets, also over several lines. This only
+// finds the first line that shows words, and it blanks too much on purpose: a pass under anything it blanked is an example. The rest of
+// a comment is read by visible() below, which must not lose a line.
 const HIDDEN = [/<!--[^]*?-->|<[a-z/!?][^>]*>/gi, /^[^\S\n]*\[[^\]\n]+\]:.*$|&#?\w{1,30};/gm];
-function visible(lines, joined = false) {
-  const text = lines.join('\n'), end = text.lastIndexOf('>') + 1, blank = hidden => joined ? '' : hidden.replace(/[^\n]/g, ' ');
+function blanked(lines) {
+  const text = lines.join('\n'), end = text.lastIndexOf('>') + 1, blank = hidden => hidden.replace(/[^\n]/g, ' ');
   return (text.slice(0, end).replace(HIDDEN[0], blank) + text.slice(end)).replace(HIDDEN[1], blank).split('\n');
 }
 // Nobody writes a line this long. Reading one could take minutes, so a pass with one pins nothing and a hold with one is on the
@@ -272,7 +273,7 @@ const tooLong = lines => lines.some(line => line.trim().length > 5000);
 function opening(body) {
   // Keep the spaces before the first word: four of them make it code.
   const { rest: lines, tag } = splitTag(String(body || '').replace(/^(?:[^\S\n]*\n)+/, '').split(/\r?\n/));
-  return { lines, tag, first: Math.max(0, visible(lines).findIndex((line, i) => !FENCE.test(lines[i]) && /[a-z0-9]/i.test(line))) };
+  return { lines, tag, first: Math.max(0, blanked(lines).findIndex((line, i) => !FENCE.test(lines[i]) && /[a-z0-9]/i.test(line))) };
 }
 
 // ---- What the rest of a comment says (issue 4609).
@@ -280,6 +281,40 @@ function opening(body) {
 // tools/pc/jobs/where_ryan_plays_sheets.py under the same names, with the reasons there. Change both files together:
 // where_ryan_plays_tests.js runs the two readers on the same lines.
 const { raw } = String, words = (source, flags = 'i') => new RegExp(source, flags + 'dg');
+// A tag as Markdown knows it, on one line. "i<n" and "a <b" in a review are no tags, whatever ">" comes further down.
+const ATTR = raw`(?:[ \t]+[a-z_:][a-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'=<>\x60]+))?)*[ \t]*/?>`, htmlTag = names => new RegExp(`</?(?:${names})${ATTR}`, 'gi');
+const BLOCK = htmlTag('br|p|div|li|[uo]l|d[ltd]|tr|h[1-6r]|table|thead|tbody|tfoot|caption|blockquote|pre|details|summary|section|article|header|footer|main|aside|nav|figure|figcaption|center'), CELL = htmlTag('t[dh]');
+const INLINE = htmlTag('b|i|u|em|strong|code|kbd|samp|span|font|small|big|mark|su[bp]|a|tt|q|cite|var|abbr|ins|time|dfn|wbr');
+// Any other tag may run over several lines. HID stands where a comment was, so no tag is found around one.
+const ANY_TAG = new RegExp(raw`</?[a-z][a-z0-9-]*` + ATTR.replaceAll(raw`[ \t]`, raw`\s`), 'gi'), HID = '<\0>';
+// An HTML comment hides text only where Markdown reads one: not in a fence or a code span, and over several lines only from the start
+// of a line. The first group is code, which the page shows.
+const COMMENTED = /((?:^[ \t>*+-]*)(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n[^]*?)??(?:^[ \t>]*\2[`~]*[ \t]*$|(?![^]))|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\3(?!`))|^ {0,3}<!--(?:-?>|[^]*?--!?>)|<!--(?:-?>|(?:(?!<!--)[^\n])*?--!?>)/gm;
+// The characters behind "&#39;" and the names that matter to these rules. A name that is not here may be a sign or plain text.
+const ENTITIES = { amp: '&', AMP: '&', lt: '<', LT: '<', gt: '>', GT: '>', quot: '"', QUOT: '"', apos: "'", nbsp: ' ', NonBreakingSpace: ' ', shy: '', Tab: '\t', NewLine: '\n', excl: '!', num: '#', dollar: '$', percnt: '%', lpar: '(', rpar: ')', ast: '*', midast: '*',
+  plus: '+', comma: ',', period: '.', sol: '/', colon: ':', semi: ';', equals: '=', quest: '?', commat: '@', lsqb: '[', lbrack: '[', bsol: '\\', rsqb: ']', rbrack: ']', Hat: '^', lowbar: '_', UnderBar: '_', grave: '`', DiacriticalGrave: '`', lcub: '{', lbrace: '{', rcub: '}', rbrace: '}',
+  verbar: '|', vert: '|', VerticalLine: '|', lsquo: '\u2018', OpenCurlyQuote: '\u2018', rsquo: '\u2019', rsquor: '\u2019', CloseCurlyQuote: '\u2019', ldquo: '\u201c', rdquo: '\u201d', hyphen: '-', dash: '-', ndash: '-', mdash: '-', horbar: '-', rarr: '\u2192',
+  ensp: ' ', emsp: ' ', emsp13: ' ', emsp14: ' ', numsp: ' ', puncsp: ' ', thinsp: ' ', ThinSpace: ' ', hairsp: ' ', VeryThinSpace: ' ', MediumSpace: ' ', ThickSpace: ' ', ZeroWidthSpace: '', NoBreak: '', zwj: '', zwnj: '', lrm: '', rlm: '' };
+function unescape(text, gap) {
+  return text.replace(/&(?:#(x[\da-f]+|\d+);?|([a-z][a-z0-9]{1,31});?)/gi, (all, number, name) => {
+    if (number) {
+      const code = Number(number.replace(/^x/i, '0x'));
+      if (code > 127 && code < 160) return new TextDecoder('windows-1252').decode(Uint8Array.of(code));
+      return code < 9 || code === 11 || (code > 13 && code < 32) || code === 127 ? '' : code > 0x10ffff || (code >= 0xd800 && code < 0xe000) ? '\ufffd' : String.fromCodePoint(code);
+    }
+    if (all.endsWith(';') && Object.hasOwn(ENTITIES, name)) return ENTITIES[name];
+    // A few old names need no ";" after them.
+    const old = /^(?:amp|AMP|lt|LT|gt|GT|quot|QUOT|nbsp|shy)/.exec(name)?.[0];
+    return old ? ENTITIES[old] + all.slice(1 + old.length) : all.endsWith(';') ? gap || all : all;
+  });
+}
+// The lines of a comment as the page shows them, read as visible() there does: joined, where a comment or a tag inside a word leaves the
+// word whole, and with a gap, where every one of them parts the words beside it and only what Markdown surely hides is gone.
+function visible(text, gap = '') {
+  const end = Math.max(text.lastIndexOf('-->') + 3, text.lastIndexOf('--!>') + 4), shown = text.slice(0, end);
+  const bare = ((gap ? shown.replace(COMMENTED, (all, code) => code ?? HID) : shown.replace(/<!--(?:-?>|[^]*?--!?>)/g, HID)) + text.slice(end)).replace(BLOCK, '\n').replace(CELL, ' | ');
+  return unescape((gap ? bare.replace(ANY_TAG, gap) : bare.replace(INLINE, '')).replaceAll(HID, gap), gap).replace(/\r/g, '').split(/[\n\v\f\x1c-\x1e\x85\u2028\u2029]/);
+}
 const SEATS = ['Artoo', 'Astra', 'Neon', 'Opus', 'Fable', 'Sonnet', 'Muse', 'Rey', 'DeepSeek', 'Gemini', 'Claude', 'Codex', 'Board'], ANY_SEAT = SEATS.join('|');
 const SEAT = words(raw`\b(${ANY_SEAT})\b`), REVIEW_WORD = /\b(?:re-?|cross-?)?(?:review(?:ed)?|verdict|look|audit)\b/i, LOOK = /\b(?:visuals?|look|pictures?|screenshots?|clips?|audio|sound)\b/gi;
 const TWO = raw`FIX[\s_-]+FIRST|REQUEST(?:ING)?[\s_-]+CHANGES|CHANGES[\s_-]+REQUESTED|APPROVE[\s_-]+WITH[\s_-]+CHANGES|(?:DO[\s_-]+NOT|DON['\u2019]?T)[\s_-]+MERGE|COMBINE[\s_-]+FIRST|CODE[\s_-]+FAIL(?:ED|S)?`;
@@ -410,14 +445,15 @@ const seatIn = names => { const name = SEATS.find(seat => names.some(one => one.
 const seatsOf = text => text.match(SEAT) ?? [];
 // The holds and withdrawals in a comment whose first line holds nothing, as [signer, word]. "passed" is [signer, commit] of the pass
 // on that line, and "tagged" the signer of a verdict tag, which makes any comment a review. A hold nobody signed is the Board's, as
-// everywhere here. Under a pass, a hold pinned to another commit is history.
+// everywhere here. Under a pass, a hold pinned to other commits is not about the commit that passed. It comes with them, as
+// [signer, word, commits], when nothing holds here.
 function heldUnder(shownLines, own, passed, ruled, tagged) {
   const lines = shownLines.map(line => line.replace(/\\(?=[!-/:-@[-`{-~])/g, '').replace(UNSEEN, '').replace(/[\u2010-\u2015]/g, '-').replace(/^[#\s]+|[*`]|(?<!\w)_+|_+(?!\w)/g, '').replace(/\s+/g, ' ').replace(/[\s:|(]{9,}/g, ' | ').trim()).join('\n')
     // "FIX" at the end of one line and "FIRST" on the next.
-    .replace(/\b(fix|do|do\s+not|don['\u2019]?t|not|no|cannot|can['\u2019]?t|request(?:ing)?|changes|combine|code) ?\n(?=(?:first|not|merge|land|approve|changes|requested|ready|approved|fail(?:ed|s)?)\b)/gi, '$1 ').split('\n').filter(line => line && line.length <= 5000);
+    .replace(/\b(fix|do|do\s+not|don['\u2019]?t|not|no|cannot|can['\u2019]?t|request(?:ing)?|changes|combine|code) ?\n(?=(?:first|not|merge|land|approve|changes|requested|ready|approved|fail(?:ed|s)?)\b)/gi, '$1 ').split('\n').filter(line => /[a-z0-9]/i.test(line) && line.length <= 5000);
   const [first = ''] = lines, board = new RegExp('^' + BOARD, 'i'), titled = REVIEW_WORD.test(first), named = seatsOf(first).length > 0;
   const plainly = !plainRest(first.replace(LOOK, '').replace(new RegExp(ANY_HOLD, 'gi'), '')), review = titled && (named || plainly);
-  const heard = Boolean(passed || tagged || review || (named && (plainly || PASS_NAMED.test(first))) || SEAT_OPENS.test(first) || /\b(?:board|chair)\b/i.test(first)), who = board.test(first) ? 'board' : seatIn(seatsOf(first)) || tagged;
+  const heard = Boolean(passed || tagged || review || (named && (plainly || PASS_NAMED.test(first))) || SEAT_OPENS.test(first) || /\b(?:board|chair)\b/i.test(first)), who = board.test(first) ? 'board' : seatIn(seatsOf(first)) || tagged, elsewhere = [];
   const reviewed = passed?.[1] ? [passed[1]] : passed ? commitsNamed(first) : [];
   // The first line of a pass and of a ruling is read above.
   for (const [i, line] of lines.entries()) {
@@ -426,8 +462,9 @@ function heldUnder(shownLines, own, passed, ruled, tagged) {
     for (const at of liveHolds(text, own, heard, lines.length === 1)) {
       const before = text.slice(Math.max(0, at[0] - 2000), at[0]).replace(I_SAY, '').trim(), commits = pinnedTo(text, at, i ? first : '');
       if (!heard && !VERDICT_LABEL.test(before) && !(seatsOf(before).length && !plainRest(before)) && !(!i && titled)) continue;
-      if (reviewed.length && commits.length && !commits.some(commit => reviewed.some(full => full.startsWith(commit)))) continue;
-      return [[passed?.[0] || who || (new RegExp(raw`^\W*(?:${ANY_SEAT})\b`, 'i').test(text) && seatIn(seatsOf(before))) || 'board', text.slice(...at).toUpperCase().replace(/[\s_-]+/g, ' ')]];
+      const hold = [passed?.[0] || who || (new RegExp(raw`^\W*(?:${ANY_SEAT})\b`, 'i').test(text) && seatIn(seatsOf(before))) || 'board', text.slice(...at).toUpperCase().replace(/[\s_-]+/g, ' ')];
+      if (!reviewed.length || !commits.length || commits.some(commit => reviewed.some(full => full.startsWith(commit)))) return [hold];
+      elsewhere.push([...hold, commits]);
     }
   }
   for (const line of lines.slice(passed || ruled ? 1 : 0)) {
@@ -437,7 +474,7 @@ function heldUnder(shownLines, own, passed, ruled, tagged) {
     const names = new Set(seatsOf(`${first} ${back}`.replace(/\bcodex\s+(?=astra\b)|(?<=\()board\b/gi, '')).map(name => name.toLowerCase()));
     return [[passed?.[0] || (names.size === 1 && seatIn([...names])) || (!names.size && tagged) || 'board', 'WITHDRAWN']];
   }
-  return [];
+  return elsewhere;
 }
 
 // R597: a PR that still fails at round 4 stops until the Board Chair rules. The ruling is the first line of a comment, "Board Chair: ..."
@@ -472,13 +509,13 @@ const roundIn = text => Math.max(0, ...[...text.matchAll(new RegExp(`\\b${ROUND}
 // The highest round that ended in FIX FIRST, and whether the newest FIX FIRST still waits for a ruling. Oldest first, a verdict with a
 // number sets the round. A FIX FIRST without one, as this helper posts it, is the next round, or the same one on a commit already seen.
 function round4ChairGate(comments, reviews = []) {
-  const seen = new Map();
-  let open = false, now = 0, round = 0;
-  for (const { body } of timeline(comments, reviews)) {
-    const { lines, tag, first } = opening(body), top = plain(lines[first] ?? ''), chair = CHAIR.test(top);
+  const seen = new Map(), said = [];
+  let now = 0, round = 0;
+  for (const post of timeline(comments, reviews)) {
+    const { body } = post, { lines, tag, first } = opening(body), top = plain(lines[first] ?? ''), chair = CHAIR.test(top);
     const find = verdict => chair ? undefined : lines.slice(0, first + 1).map(line => verdict.exec(plain(line))?.[0]).find(Boolean);
-    const failed = find(FAILED), fails = failed || tag?.verdict === 'FIX FIRST', said = failed ?? find(PASSED);
-    const numbered = Math.max(roundIn(said ?? ''), tag?.round ?? 0), head = tag?.sha ?? /\b[a-f0-9]{40}\b/i.exec(body)?.[0].toLowerCase();
+    const failed = find(FAILED), fails = failed || tag?.verdict === 'FIX FIRST', word = failed ?? find(PASSED);
+    const numbered = Math.max(roundIn(word ?? ''), tag?.round ?? 0), head = tag?.sha ?? /\b[a-f0-9]{40}\b/i.exec(body)?.[0].toLowerCase();
     if (fails || numbered) {
       const its = numbered || (seen.get(head) ?? now + 1);
       if (head) seen.set(head, Math.max(its, seen.get(head) ?? 0));
@@ -486,28 +523,32 @@ function round4ChairGate(comments, reviews = []) {
       if (fails) round = Math.max(round, its);
     }
     // A ruling the Chair takes back, or a Chair hold after it, closes the gate again.
-    if (fails || (chair && HOLD.test(calm(top)))) open = true;
-    else if (chairRules(lines, first)) open = false;
+    const stops = Boolean(fails || (chair && HOLD.test(calm(top))));
+    if (stops || chairRules(lines, first)) said.push({ at: saidAt(post, stops), stops });
   }
-  return { round, blocked: open && round >= 4 };
+  return { round, blocked: Boolean(inOrder(said).at(-1)?.stops) && round >= 4 };
 }
 
-// What the owner's account said on a PR, oldest first: its comments and its submitted GitHub reviews (issue 4609).
+// What the owner's account said on a PR, by the time it was posted: its comments and its submitted GitHub reviews (issue 4609).
 const when = post => post.created_at ?? post.submitted_at ?? '';
-const timeline = (comments, reviews = []) => [...comments, ...reviews].filter(post => post.user?.login === 'rcbailey12')
-  .sort((a, b) => when(a) < when(b) ? -1 : Number(when(a) > when(b)));
-const submitted = reviews => reviews.filter(({ state }) => !['PENDING', 'DISMISSED'].includes(state));
+const timeline = (comments, reviews = []) => [...comments, ...reviews.filter(({ state }) => !['PENDING', 'DISMISSED'].includes(state))]
+  .filter(post => post.user?.login === 'rcbailey12').sort((a, b) => when(a) < when(b) ? -1 : Number(when(a) > when(b)));
+// A word that stops a PR counts from the last edit of its post, and one that lets it through from when that was posted. So a hold
+// edited into an old comment is newer than a pass given since, and a small edit to an old pass lifts no hold. GitHub gives no edit
+// time for a review. In the same second the word that stops comes last. Posts without a time keep their order.
+const saidAt = (post, stops) => stops && post.updated_at > when(post) ? post.updated_at : when(post);
+const inOrder = said => said.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : a.at ? a.stops - b.stops : 0);
 // The Board's own request for changes, and the approval by hand that lifts it, are approvalHeld's to judge.
 const LIFTS = /\b(?:lift|clear|releas|remov|withdr|drop)\w*\b[^.;:]{0,40}\b(?:hold|veto|block|request|FIX FIRST)\b/i;
 const formal = (state, line) => state === 'CHANGES_REQUESTED' || (state === 'APPROVED' && LIFTS.test(line));
 // A merge order or a receipt from this helper. The notes under it are about other people's verdicts.
 const ORDER = new RegExp(`^(?:${[...REVIEWERS.values()].join('|')}) \\(review\\): (?:MERGE|APPROVE|${CARRY}) at [a-f0-9]{40}\\s*$`);
 
-// The newest verdict from each signer, out of the passes and holds that count. Comments come oldest first. "own" are the numbers of
-// this pull request and its issue.
+// The newest verdict from each signer, out of the passes and holds that count. "own" are the numbers of this pull request and its issue.
 function newest(comments, passCounts, holdCounts, own = []) {
-  const latest = new Map();
-  for (const { user, body, state, commit_id: on } of comments) {
+  const heard = [];
+  for (const post of comments) {
+    const { user, body, state, commit_id: on } = post, hear = (signer, verdict) => { const stops = verdict !== 'CODE PASS'; heard.push({ signer, verdict, stops, at: saidAt(post, stops) }); };
     if (user?.login !== 'rcbailey12') continue;
     // Under lines that show no words, such as a code fence with its language, a tag or a comment, a hold still holds and a pass is an
     // example. A hold in such a line holds too.
@@ -516,27 +557,32 @@ function newest(comments, passCounts, holdCounts, own = []) {
     const chair = CHAIR.test(top), ruled = chair && chairRules(lines, first);
     let verdicts = ruled ? [] : lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first));
     if (chair && !ruled && !verdicts.length) verdicts.push(['board', 'UNCLEAR VERDICT']);
+    let elsewhere = [];
     // A pass counts on the commit its text pins, and a review only on the commit GitHub took it on. A hold counts on both.
     const pin = long ? null : pinnedSha(tag ? [...lines, tag.line] : lines), at = held => holdCounts({ ...held, ids: on ? [...held.ids, on] : held.ids });
     if (verdicts.every(([, said]) => said === 'CODE PASS') && !(verdicts.length && first) && !ORDER.test(lines[first] ?? '')) {
-      // The words beside hidden HTML are read apart and joined, and a hold in either reading counts.
-      const under = [visible(lines).slice(first), ...body?.includes('<') ? [visible(lines.slice(first), true)] : []].map(shown =>
-        heldUnder(shown, own.map(String), verdicts.length ? [verdicts[0][0], pin] : null, ruled, tag?.signer)).find(found => found.length);
-      if (under) verdicts = under;
+      // A hold in either reading counts. The language of a fence above the first words is not one of them.
+      const text = lines.map((line, i) => i < first && FENCE.test(line) ? line.replace(/[^`~]/g, '') : line).join('\n');
+      const under = [visible(text), ...(/[<&]/.test(text) ? [visible(text, ' ')] : [])].map(shown =>
+        heldUnder(shown, own.map(String), verdicts.length ? [verdicts[0][0], pin] : null, ruled, tag?.signer)), here = under.find(([hold]) => hold && !hold[2]);
+      if (here) verdicts = here;
+      else elsewhere = under.flat();
     }
     if (formal(state, top)) verdicts = verdicts.filter(([signer, said]) => signer !== 'board' || said === 'CODE PASS');
     for (const [signer, said] of verdicts) {
       const verdict = first && said === 'CODE PASS' ? 'UNCLEAR CODE PASS' : said;
-      if (verdict === 'CODE PASS' ? passCounts(on && on !== pin ? null : pin) : at(long ? { ids: [], loose: true } : heldAt(lines, first))) latest.set(signer, verdict);
+      if (verdict === 'CODE PASS' ? passCounts(on && on !== pin ? null : pin) : at(long ? { ids: [], loose: true } : heldAt(lines, first))) hear(signer, verdict);
     }
+    for (const [signer, word, ids] of elsewhere) if (holdCounts({ ids, elsewhere: true })) hear(signer, word);
     // A tag passes nothing by itself, but a FIX FIRST in either place holds.
-    if (tag?.verdict === 'FIX FIRST' && at({ ids: [tag.sha], loose: false })) latest.set(tag.signer, tag.verdict);
+    if (tag?.verdict === 'FIX FIRST' && at({ ids: [tag.sha], loose: false })) hear(tag.signer, tag.verdict);
   }
-  return latest;
+  return new Map(inOrder(heard).map(({ signer, verdict }) => [signer, verdict]));
 }
-// On this exact commit, or (with no sha) on any. A pass that pins no commit proves nothing, so it lifts no hold either.
+// On this exact commit, or (with no sha) on any. A pass that pins no commit proves nothing, so it lifts no hold either. A hold on
+// another commit under a pass is no newer word than that pass, so it only counts where its own commit is asked for.
 const verdictsAt = (comments, sha, own) => sha ? newest(comments, pinned => pinned === sha, held => held.ids.some(id => sha.startsWith(id)), own) :
-  newest(comments, pinned => pinned, () => true, own);
+  newest(comments, pinned => pinned, held => !held.elsewhere, own);
 // A loose hold is on the whole PR. Only a pass on one of these commits lifts it, not one somewhere else.
 const looseAt = (comments, shas, own) => newest(comments, pinned => shas.includes(pinned), held => held.loose, own);
 
@@ -570,7 +616,7 @@ function checkCarry({ receipt, sha, pr, ref, authors, api, compare }) {
 function checkPasses({ receipt, sha, pr, ref, authors, api, need = 2, what = 'Carry-forward' }) {
   const all = route => api(`repos/${REPO}/${route}`, ['--paginate', '--slurp']).flat();
   // A reviewer can answer in either place, so the newest word is only known with both.
-  const posts = timeline(all(`issues/${pr}/comments`), submitted(all(`pulls/${pr}/reviews`)));
+  const posts = timeline(all(`issues/${pr}/comments`), all(`pulls/${pr}/reviews`));
   const own = [pr, ...[...String(ref).matchAll(/issue-(\d+)/g)].map(([, issue]) => issue)], before = verdictsAt(posts, receipt.old, own);
   // Nobody reviews their own work: a pass from a family that built the branch does not count. Neither does the Board seat's.
   const families = new Set(FAMILIES.values());
@@ -870,8 +916,8 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
     const runs = mainRuns(api), tip = mainTip(api), ours = runs.filter(r => r.event === 'push' && squashes.includes(r.head_sha));
     if (tip !== expected()) throw new Error(`main moved to ${tip} during this batch, and ${expected()} was expected`);
     // Only this batch's own pushes may still wait or run. One that ended is no longer tested together with the next PR.
-    const ended = ours.find(r => r.status === 'completed' && r.conclusion !== 'cancelled'), { problem } = runsProblem(runs.filter(r => !ours.includes(r)));
-    if (ended) throw new Error(`the main checks run of this batch already ended (${ended.conclusion} at ${ended.head_sha}, run ${ended.id}). Land the rest as a new batch on a green main`);
+    const ended = ours.find(r => (r.status === 'completed' || r.run_attempt > 1) && r.conclusion !== 'cancelled'), { problem } = runsProblem(runs.filter(r => !ours.includes(r)));
+    if (ended) throw new Error(`the main checks run of this batch already ended (${ended.conclusion || ended.status} at ${ended.head_sha}, run ${ended.id}). Land the rest as a new batch on a green main`);
     if (problem) throw new Error(problem);
   }
   // The squash of a merged PR has to sit right on the commit this batch expected, and be the tip of main.
@@ -889,7 +935,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
   for (const { pr, sha } of prs) {
     try {
       if (merged.length) wait();
-      decide({ pr, sha, reviewer: 'board', verdict: 'MERGE', signoff, notes: `${notes.trimEnd()}\n\nBatch (R598) on green main ${main.tip}: ${names.map(about).join(', ')}.`.trim() },
+      decide({ pr, sha, reviewer: 'board', verdict: 'MERGE', signoff, notes: `${notes.trimEnd()}\n\n${BATCH_ON}${main.tip}: ${names.map(about).join(', ')}.`.trim() },
         run, equiv.compare, { main, recheck: () => { ready({ pr, sha }); mainHolds(); } });
     } catch (error) {
       // An auto-merge that was already on can land the PR at the approval, and a request that timed out may have worked.
@@ -906,7 +952,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
 }
 
 // Exports come before the command line: the preflight loads this file again.
-module.exports = { postVerdict, postBatch, verdictsAt, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES };
+module.exports = { postVerdict, postBatch, verdictsAt, timeline, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES };
 
 if (require.main === module) {
   try {
