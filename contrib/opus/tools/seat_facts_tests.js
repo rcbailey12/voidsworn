@@ -435,6 +435,7 @@ if (require.main === module) {
     ['2027-01-05', 'until Jan 2', 'passed'], ['2027-01-05', 'until Dec 28', 'passed'], ['2026-12-31', 'until Dec 28', 'passed'],
     ['2026-12-25', 'until Dec 28', ''], ['2026-12-25', 'until Jan 2 2027', ''], ['2026-12-25', 'until Jan 2, 2026', 'passed'],
     ['2027-01-05', 'until the monthly refresh, about Jan 21', ''], ['2027-01-05', 'until Feb 31', 'no such date'],
+    ['2027-08-29', 'until Feb 29', ''], ['2028-03-01', 'until Feb 29', 'passed'],
   ].filter(([day, until, expected]) => {
     const found = checkSeatDates('LOOP.md', '- **Codex: paused** ' + until + '.', 0, new Date(day + 'T00:00:00Z'));
     return found.length !== (expected ? 1 : 0) || !(found[0] || '').includes(expected);
@@ -445,7 +446,8 @@ if (require.main === module) {
     ['December 28', '2026-12-25T23:59:00Z', undefined, '2026-12-28'], ['Jan 1', '2026-12-31T23:59:59Z', undefined, '2027-01-01'],
     ['Dec 10', '2027-08-20', undefined, '2027-12-10'], ['Dec 10', '2027-08-20', { aheadDays: 31 }, '2026-12-10'],
     ['Jan 2, 2020', '2026-12-25', undefined, '2020-01-02'], ['Feb 29', '2028-01-05', undefined, '2028-02-29'],
-    ['Feb 29', '2027-01-05', undefined, '2024-02-29'], ['Feb 31', '2027-01-05', undefined, undefined],
+    ['Feb 29', '2027-08-29', undefined, '2028-02-29'], ['Feb 29', '2025-03-05', undefined, '2024-02-29'],
+    ['Feb 29', '2027-08-29', { aheadDays: 31 }, '2024-02-29'], ['Feb 31', '2027-01-05', undefined, undefined],
     ['soon', '2027-01-05', undefined, undefined], ['Jan 2', 'not a date', undefined, undefined],
   ].filter(([text, day, options, expected]) => dateNear(text, day, options)?.toISOString().slice(0, 10) !== expected)
     .map(([text, day]) => text + ' from ' + day));
