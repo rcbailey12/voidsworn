@@ -141,7 +141,7 @@ fx.clear_wreck(id)                     # optional: remove the wreck pieces (e.g.
 
 ## 7. Feel: shake and hit pause
 
-- Shake is a trauma model (trauma squared, smooth noise, decays), positional only, applied to `cam.h_offset` and `cam.v_offset`. Battery light, lance and gauss medium, torpedo heavy, capital death heaviest, all inside the A5 ranges (0.15 to 0.30 s normally, 0.35 to 0.45 s only for capital deaths), and smaller with distance from the camera. `setup({"camera": null})` turns it off; then read `fx.shake_offset()` (a Vector2) and apply it yourself.
+- Shake is a trauma model (trauma squared, smooth noise, decays), positional only, applied to `cam.h_offset` and `cam.v_offset`. Its length stays inside the A5 ranges (0.15 to 0.30 s normally, 0.35 to 0.45 s only for cruiser, capital and flagship deaths), and it is smaller with distance from the camera. It runs on the effect clock, so a hit-stop holds the first displaced frame and the shake plays on release. The amounts are in the table under Zoom punch. `setup({"camera": null})` turns it off; then read `fx.shake_offset()` (a Vector2) and apply it yourself.
 - Hit pause never blocks input: fx slows its own clock for a few frames on heavy weapon hits. Deaths use a separate R73 beat only for cruiser class and above or flagships, independent of their draw scale. It runs at 0.35 speed for 0.48 real seconds, with a short recovery (measured under 0.64 s total at 30/60/144 Hz). Small kills add no pause. `fx.anim_speed()` reports the presentation speed; wreck velocities follow it without touching `Engine.time_scale`, input or rules.
 - `fx.hurry_death()` immediately clears the active beat and suppresses a queued death beat for three effect seconds. The only hook outside `fx/` is four lines in `scenes/battle/battle.gd`: the existing Enter/Space hurry branch calls it, and a death started while already hurrying calls it too. No rule or result logic changes.
 
@@ -153,7 +153,24 @@ A hit no longer just flashes: the ship reacts with its mass, in three beats (r5,
 2. **Arrest.** Attitude corrections oppose the spin and slide over 0.35 s for craft up to 1.2 s for capitals. Sunward and Meridian use cold gas, Ashfall uses warm grey jets, Glasswrights use gold glints and Eclipse uses violet shimmers. Chorus uses no mechanical jets.
 3. **Recovery.** The hull eases back onto its hex and returns to its resting angle, including the list of a crippled ship.
 
-**Zoom punch (F3).** `fx.punch(t, amount, pos)`: the camera's field of view narrows by `amount` (0.01 = 1%) over about 0.05 s and eases back over about 0.4 s; smaller far from the camera (amount / (1 + distance / 400)), never more than 6% at once. Reduce motion turns it off. fx plays it on heavy kinetic hull penetrations (0.4%, with a 1-frame hit-stop at most every 0.3 s), shield breaks and section breaks (0.8%, each with a 2-frame hit-stop), crits (0.6%), torpedo and ram hits (1.4%) and kills (1% for a light ship up to 3.4% for a capital, more for torpedo kills and flagships). fx writes `camera.fov` only while a punch plays and puts the camera's own value back after; if G2 or the camera rig changes the field of view meanwhile, fx takes the new value as the base. `fx.punch_now()` is the current punch (0 when none).
+**Zoom punch (F3).** `fx.punch(t, amount, pos)`: the camera's field of view narrows by `amount` (0.01 = 1%) over 0.05 s and eases back by 0.6 s; smaller far from the camera (amount / (1 + distance / 400)), never more than 6% at once. Reduce motion turns it off. It waits for `t` on the effect clock, then runs in real time (issue 4748), so it peaks inside its own hit-stop. fx writes `camera.fov` only while a punch plays and puts the camera's own value back after; if G2 or the camera rig changes the field of view meanwhile, fx takes the new value as the base. `fx.punch_now()` is the current punch (0 when none).
+
+What each moment asks for (issue 4748):
+
+| Moment | Hit-stop, frames | Punch | Shake |
+|---|---|---|---|
+| Heavy gun battery, null cannon or station shell penetration (`HIT_FEEL["heavy"]`) | 1, crit 3 | 0.4% | 0.24 on top of its own, punch and jolt only with the stop |
+| Ordinary gun battery penetration | 1, crit 3 | 0.4%, only with the stop | its own 0.08, no jolt |
+| Lance on the hull | none (Ryan's pick 1A) | none | 0.18 at weight 3 and up, else 0.10 |
+| Torpedo, rocket or star torpedo | 4, crit 6 | 1.2% | 0.40 |
+| Ram | 6 | 1.8% | 0.55, then 0.30 |
+| Critical, 0.12 s later (`CRIT_SHAKE`) | 2 if the gate is open | 0.6% | 0.22 |
+| Shield break, craft to capital (`BREAK_FEEL`) | 2 | 0.4, 0.6, 0.8, 1.0, 1.2% | 0.10, 0.16, 0.20, 0.24, 0.30 |
+| Hull section lost | 2 | 0.8% | 0.28, with a quiet `boom_m` |
+| Frigate or destroyer break | none (R73) | 0.6%, 0.9% | 0.22, 0.28 |
+| Cruiser, capital or flagship core (`BIG_KICK`) | slow beat | 1.4, 1.8, 2.4% | 0.42, 0.45, 0.55 |
+
+All hit-stops share one gate, 0.3 s wide, so a six-shell volley jolts once. When a collapsing shield closes, a low, quiet `shield` cue plays, unless the ship died first.
 
 Torpedoes and rams shove, shells and gauss slugs kick, and lances and ions carry little momentum. Shields pass through 12% of an absorbed impact's impulse. Hull damage, shield breaks, crits and ion hits stutter the drive. Heavy hull hits, crits, gauss punches, lances and ion hits briefly dim deck lights. Batteries, gauss and heavy ordnance kick the shooter back on the shot's fire time. `fx.section_break(id, section)` ("eng", "mid" or "prow", from the battle's section_down) blows out that hull third at its breach anchor with the authored heavy-hit breach plume, a kick and brownout from that spot, a 2-frame hit-stop and a punch; the stage 4 wound and its vents stay after it. A turret's barrel assembly retracts and recovers on that same clock.
 
