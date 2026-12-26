@@ -8,16 +8,17 @@ extends SceneTree
 #   2. a click while the real scripts are still being compiled keeps frames coming, then opens the campaign once;
 #   3. a click once they are read opens the campaign inside the click, as before;
 #   4. a second click, or another pick, opens one screen: the newest;
-#   5. Settings, a new title or a quick battle ends the wait. A resized menu does not, and an open F9 note holds it, even
-#      one opened after the last read ended;
+#   5. Settings, a new title or a quick battle ends the wait, and so does a title or a Main that is gone. A resized menu does
+#      not, and an open F9 note holds it, even one opened after the last read ended;
 #   6. a failed or stalled read keeps the title and says so, and the next click works;
 #   7. Career waits the same way;
 #   8. headless runs, bot runs and the recorder read nothing on a worker;
-#   9. freeing Main, or the real quit, in the middle of a wait opens nothing and leaves no read on the loader. A read that
-#      outlasts Main is collected once it ends;
-#  10. a window closed in the first title draw's own frame, or with the battle read running too, while the real scripts are
-#      still being compiled: the quit collects every read before the engine exits, and no script error is printed. A
-#      script compiles once in a process, so each of these closes a second Godot, started by this check.
+#   9. freeing Main, or the real quit, in the middle of a wait opens nothing and leaves no read on the loader, not even one
+#      that is still running;
+#  10. the game ended while the real scripts are still being compiled: a window closed in the first title draw's own frame or
+#      with the battle read running too, a Main freed in the frame its quit began, and a bare SceneTree.quit(). Every read
+#      is collected before the engine exits, and no script error is printed. A script compiles once in a process, so each of
+#      these ends a second Godot, started by this check.
 # Only the read in 2 depends on the machine, and it is never timed. Later cases hold a finished read as still running.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -26,7 +27,7 @@ const Host := preload("res://main/campaign_host.gd")
 const LOAD_NOTICE := "The campaign could not load."
 const UNREAD := "res://ui/career/rename_dialog.gd"   # a small script nothing here has loaded
 const LATE := "user://late_4614.held"                # HeldLoader ends this read when it is told to, or at its limit
-const COLD_CLOSE := "VS_COLD_CLOSE_4614"             # set for the second Godot: which close it runs
+const COLD_END := "--cold-end-4614"                  # an argument for the second Godot: which end it runs
 const COLD_READ_MS := 6000                           # past the 2 s that Main's exit and an older quit each waited
 # The campaign screens preload these. Read here first: the dummy renderer is not safe to make a material on a worker.
 const MATERIALS := ["line_dot", "line_mark", "line_quad", "line_strip", "craft_trail", "squadron_craft_skin"]
@@ -35,7 +36,7 @@ const MATERIALS := ["line_dot", "line_mark", "line_quad", "line_strip", "craft_t
 class TestMain extends Main:
 	var order: Array[String] = []   # "read" is the first script asked for, "notes" the frame box really mounted
 	var notes_up := false           # the note box was in the tree at that first read
-	var asked := 0             # reads on the loader when the prefetch handed back
+	var asked := 0                  # scripts on a worker, or already read, when the prefetch handed back
 	var quick_battles := 0
 	var reads_battle := false
 
@@ -66,7 +67,7 @@ class TestMain extends Main:
 	func _prefetch_campaign() -> void:
 		order.append("campaign")
 		super()
-		asked = _campaign_reading.size()
+		asked = _campaign_reading.size() + _campaign_kept.size()
 
 	func _prefetch_battle() -> void:
 		order.append("battle")   # noted, and started only for a cold close
@@ -105,7 +106,7 @@ var materials: Array[Resource] = []
 
 
 func _init() -> void:
-	GUARD.arm(self, "campaign_host_prefetch_burn6_check", 240.0)
+	GUARD.arm(self, "campaign_host_prefetch_burn6_check", 240.0 if _cold_end().is_empty() else 150.0)
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 
 
@@ -128,8 +129,8 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	for file in MATERIALS:
 		materials.append(load("res://render/shaders/%s.tres" % file))
-	if OS.has_environment(COLD_CLOSE):
-		await _cold_close(OS.get_environment(COLD_CLOSE))
+	if not _cold_end().is_empty():
+		await _run_cold_end(_cold_end())
 		return
 	for path in _paths():
 		check(not ResourceLoader.has_cached(path), "%s is not compiled with Main or the host" % path.get_file())
@@ -142,8 +143,9 @@ func _run() -> void:
 	await _bad_reads(main)
 	await _career(main)
 	await _nothing_threaded(main)
-	await _freed_main(main)
-	await _cold_closes()
+	await _gone_title(main)
+	await _gone_main(main)
+	await _cold_ends()
 	await _real_quit(await _launch(false))
 
 
@@ -177,7 +179,7 @@ func _launch(click: bool) -> TestMain:
 	var want := ["notes", "read", "campaign", "battle"] if click else ["notes", "campaign", "read", "battle"]
 	check(main.order == want and main.notes_up, "launch: the note box, then the campaign reads, then the battle read %s" % str(main.order))
 	if click:
-		check(main.asked == _paths().size(), "launch: every script is on a worker when the launch goes on (%d of %d)" % [main.asked, _paths().size()])
+		check(main.asked == _paths().size(), "launch: every script is on a worker or already read when the launch goes on (%d of %d)" % [main.asked, _paths().size()])
 	else:
 		check(main._campaign_kept.has_all(_paths()), "launch: scripts that are already cached are held at once")
 	return main
@@ -231,6 +233,10 @@ func _ended_waits(main: TestMain) -> void:
 		"Settings on a resized menu": func() -> void:
 			main.title._rebuild()
 			await _frames(2)
+			main.title._settings()
+			main.title._close_settings(),
+		"Settings in the step that resized the menu": func() -> void:
+			main.title._rebuild()
 			main.title._settings()
 			main.title._close_settings(),
 	}
@@ -376,81 +382,137 @@ func _nothing_threaded(main: TestMain) -> void:
 	main.campaign_ahead_headless = true
 
 
-func _freed_main(main: TestMain) -> void:
+# The title is freed under a waiting pick, with no word to Main.
+func _gone_title(main: TestMain) -> void:
+	for pick: String in ["New run", "Career"]:
+		_hold(main, Host.UI_G3 if pick == "New run" else Host.STORY)
+		_press(main, pick)
+		await _frames(2)
+		main.title.free()
+		await _release(main)
+		check(main.campaign == null and _hosts(main) == 0 and _stories(main) == 0, "%s opens nothing once its title is gone" % pick)
+		main.show_title()
+		await _frames(2)
+
+
+# Main leaves the tree under a waiting pick, in its title's first frames, as after a cold click. A wait that goes on then
+# has no tree to ask for a frame: that is a script error, which fails this check. Last, Main is freed.
+func _gone_main(main: TestMain) -> void:
+	for pick: String in ["New run", "Career"]:
+		main.show_title()
+		_hold(main, Host.UI_G3 if pick == "New run" else Host.STORY)
+		_press(main, pick)
+		await create_timer(0.0).timeout   # later in this same frame, with the title's own waits begun
+		root.remove_child(main)
+		check(_unfinished().is_empty() and main._campaign_reading.is_empty(), "%s: a Main taken out of the tree leaves no read on the loader %s" % [pick, str(_unfinished())])
+		await _release(main)
+		(main.new_run if pick == "New run" else main.career_from_title).call()
+		check(main.campaign == null and _hosts(main) == 0 and _stories(main) == 0, "%s opens nothing on a Main out of the tree, waiting or new" % pick)
+		root.add_child(main)
+		await _frames(2)
+		check(main.campaign == null and _hosts(main) == 0 and _stories(main) == 0, "%s does not open when Main is back either" % pick)
+	main.show_title()
 	var loader := HeldLoader.new()
+	loader.limit_ms = 3000   # past the 2 s an older exit waited
 	ResourceLoader.add_resource_format_loader(loader)
-	main._read_campaign_script(LATE)
-	check(LATE in main._campaign_reading, "a script nobody has compiled is being read")
 	_hold(main)
 	_press(main, "New run")
 	await _frames(2)
+	main._read_campaign_script(LATE)
+	check(LATE.get_file() in _unfinished(), "a script nobody has compiled is being read")
 	main.queue_free()
-	await _frames(3)
-	check(not is_instance_valid(main) and _loader_clear(), "freeing Main in the middle of a wait leaves no ended read on the loader")
-	check(ResourceLoader.load_threaded_get_status(LATE) == ResourceLoader.THREAD_LOAD_IN_PROGRESS, "the unread script is still being read with Main gone")
-	loader.release.post()
-	var until := Time.get_ticks_msec() + 20_000
-	while ResourceLoader.load_threaded_get_status(LATE) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE and Time.get_ticks_msec() < until:
-		await process_frame
-	check(ResourceLoader.load_threaded_get_status(LATE) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "a read that outlasts Main leaves the loader once it ends")
-	await _frames(1)
-	check(Main._late_reads.is_empty() and not process_frame.is_connected(Main._step_late_reads), "nothing goes on looking for late reads after that")
+	await _frames(2)
+	check(not is_instance_valid(main) and _unfinished().is_empty(), "freeing Main in the middle of a wait leaves no read on the loader %s" % str(_unfinished()))
 	ResourceLoader.remove_resource_format_loader(loader)
 
 
-# The second Godot. It ends in the real quit, so it prints what the engine would find on the loader and leaves the verdict
-# to the first one, which reads all it printed.
-func _cold_close(how: String) -> void:
+# Which end this process runs, in a second Godot. The first one gets "".
+func _cold_end() -> String:
+	var args := OS.get_cmdline_user_args()
+	return args[1] if args.size() == 2 and args[0] == COLD_END else ""
+
+
+# The second Godot. It prints what is on the loader before and after, and leaves the verdict to the first one, which reads
+# all it printed.
+func _run_cold_end(how: String) -> void:
 	var loader := HeldLoader.new()
 	loader.limit_ms = COLD_READ_MS
 	ResourceLoader.add_resource_format_loader(loader)
 	var main := await _to_title()
-	main.reads_battle = true
+	main.reads_battle = how == "launch"
 	RenderingServer.frame_post_draw.emit()
-	if how == "click":
-		_press(main, "New run")
-		main._read_campaign_script(LATE)   # the real scripts may compile in less time than the old waits took
-	else:
+	if how == "launch":
 		while not "battle" in main.order:
 			await process_frame
-	print("COLD_CLOSE at the close: %s" % str(_unfinished()))
-	root.tree_exiting.connect(func() -> void: print("COLD_CLOSE at the exit: %s" % str(_unfinished())))
+		main._start_load_clock_drive()   # a timing job's own read
+	else:
+		_press(main, "New run")
+		main._read_campaign_script(LATE)   # the real scripts may compile in less time than the old waits took
+	print("COLD_END before: %s" % str(_unfinished()))
+	if how == "freed":
+		main.quit_clean()
+		main.queue_free()
+		await _frames(10)
+		check(not is_instance_valid(main), "Main is gone and the tree still runs")
+		print("COLD_END after: %s" % str(_unfinished()))
+		quit()
+		return
+	root.tree_exiting.connect(func() -> void: print("COLD_END after: %s" % str(_unfinished())))
+	if how == "quit":
+		quit()   # no frame follows this one
+		return
+	var frames := [0]
+	process_frame.connect(func() -> void: frames[0] += 1)
+	root.tree_exiting.connect(func() -> void: check(frames[0] >= 10, "the close waits a frame at a time (%d)" % frames[0]))
 	root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 
 
 # The scripts and the battle scene still on the loader, by file name.
 func _unfinished() -> PackedStringArray:
 	var out := PackedStringArray()
-	for path: String in _paths() + [LATE, Main.BATTLE_SCENE, Main.FX_SCRIPT]:
+	for path: String in _paths() + [LATE, Main.BATTLE_SCENE, Main.FX_SCRIPT, Main.LOAD_CLOCK_DRIVE_SCRIPT]:
 		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 			out.append(path.get_file())
 	return out
 
 
-func _cold_closes() -> void:
-	var closes := {
+func _cold_ends() -> void:
+	var ends := {
 		"click": "a close in the first title draw's frame, after New run",
 		"launch": "a close behind the title, with every read running",
+		"freed": "Main freed in the frame its quit began, after New run",
+		"quit": "a bare SceneTree.quit() in the first title draw's frame, after New run",
 	}
-	var reading := {"click": [Host.UI_G3, LATE], "launch": [Host.UI_G3, Main.BATTLE_SCENE]}
-	for how: String in closes:
-		var log := ProjectSettings.globalize_path("user://cold_close_4614_%s.log" % how)
-		var out := []
-		OS.set_environment(COLD_CLOSE, how)
+	var exe := OS.get_executable_path()
+	var threads := {}
+	for how: String in ends:
+		var args := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--log-file", _cold_log(how),
+			"--script", get_script().resource_path, "--", COLD_END, how]
+		threads[how] = Thread.new()
 		# The engine closes its log file before it ends the reads still running, so those errors are only in what it prints.
-		var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"),
-			"--log-file", log, "--script", get_script().resource_path], out, true)
-		OS.unset_environment(COLD_CLOSE)
-		DirAccess.remove_absolute(log)
-		var lines := str(out[0]).split("\n") if not out.is_empty() else PackedStringArray()
-		var at_close := _said(lines, "COLD_CLOSE at the close: ")
-		var at_exit := _said(lines, "COLD_CLOSE at the exit: ")
+		threads[how].start(func() -> Array:
+			var out := []
+			var code := OS.execute(exe, args, out, true)
+			return [code, "".join(out)])
+	for how: String in ends:
+		while threads[how].is_alive():
+			await process_frame
+		var ended: Array = threads[how].wait_to_finish()
+		DirAccess.remove_absolute(_cold_log(how))
+		var lines := str(ended[1]).split("\n")
+		var before := _said(lines, "COLD_END before: ")
+		var after := _said(lines, "COLD_END after: ")
 		var faults := Array(lines).filter(func(line: String) -> bool:
 			return line.contains("SCRIPT ERROR") or line.contains("Parse Error") or line.begins_with("FAIL"))
-		check(reading[how].all(func(path: String) -> bool: return path.get_file() in at_close), "%s: the cold reads are still running (%s)" % [closes[how], at_close])
-		check(at_exit == "[]", "%s: the quit collects every read before the engine exits (left: %s)" % [closes[how], at_exit])
-		check(faults.is_empty(), "%s: nothing it printed is a fault (%d) %s" % [closes[how], faults.size(), "" if faults.is_empty() else faults[0]])
-		check(code == 0, "%s: the game exits 0 (%d)" % [closes[how], code])
+		var reading := [Host.UI_G3, LATE] if how != "launch" else [Host.UI_G3, Main.BATTLE_SCENE, Main.LOAD_CLOCK_DRIVE_SCRIPT]
+		check(reading.all(func(path: String) -> bool: return path.get_file() in before), "%s: the cold reads are still running (%s)" % [ends[how], before])
+		check(after == "[]", "%s: no read is left on the loader (%s)" % [ends[how], after])
+		check(faults.is_empty(), "%s: nothing it printed is a fault (%d) %s" % [ends[how], faults.size(), "" if faults.is_empty() else faults[0]])
+		check(int(ended[0]) == 0, "%s: the game exits 0 (%d)" % [ends[how], ended[0]])
+
+
+func _cold_log(how: String) -> String:
+	return ProjectSettings.globalize_path("user://cold_end_4614_%s.log" % how)
 
 
 func _said(lines: PackedStringArray, what: String) -> String:
@@ -510,7 +572,7 @@ func _hosts(main: TestMain) -> int:
 
 
 func _stories(main: TestMain) -> int:
-	return main.title.get_children().filter(func(n: Node) -> bool: return n.get_script() == load(Host.STORY)).size()
+	return main.find_children("*", "", true, false).filter(func(n: Node) -> bool: return n.get_script() == load(Host.STORY)).size()
 
 
 func _kind(main: TestMain) -> String:
