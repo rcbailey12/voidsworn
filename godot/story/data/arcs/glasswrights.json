@@ -14,15 +14,15 @@
         "skim": "",
         "text": [
           "Your ancestors recovered A-4 Astra in the long drift after Ardent fell. Now the Lens-keepers send you for the last primary lens.",
-          "Ahead, an ancient optical beacon flashes warning code. {rival} passed here first. {rival_deed}",
-          "Drain its stored starlight to trace the hunter's lane and leave it dark forever, or study its warning angles instead."
+          "An old beacon ahead is flashing a warning. {rival} passed here first. {rival_deed}",
+          "The beacon still holds a little starlight. You can take it to find the Hunter's lane, or leave it burning and study the warning."
         ],
         "options": [
           {
             "k": "song",
             "l": "Draw the beacon's stored light",
-            "s": "Pull the last starlight to trace your hunter's lane. The beacon goes dark forever.",
-            "out": "Your flagship drains the beacon's last starlight while your cataloger marks it irreplaceable in violet.",
+            "s": "Following its light shows you the Hunter's lane. The beacon goes dark for good.",
+            "out": "Your flagship takes the last of the light. Your cataloger writes the beacon down as lost, in violet.",
             "r": {
               "hunterClock": -1
             },
@@ -31,8 +31,8 @@
           {
             "k": "mercy",
             "l": "Leave the beacon lit",
-            "s": "Study its warning angles and sharpen your captains' plots without spending its light.",
-            "out": "The beacon settles onto its quiet orbit while your cataloger logs two stiff footnotes of protest.",
+            "s": "Your captains learn from its warning, and it keeps its light.",
+            "out": "The beacon stays lit. Your cataloger thanks you and adds two footnotes.",
             "r": {
               "xp": 15
             },
@@ -51,15 +51,15 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Your route crosses the Ringing Field, a drift of shattered Glasswright hulls. {rival} breaks wrecks ahead to blind your optics with glare.",
+          "Your route crosses the Ringing Field, where many Glasswright ships broke apart. {rival} is shattering wrecks ahead to blind you with the glare.",
           "{rival_line}",
-          "Your eldest Mirror can pulse one damping tone to quiet the shards, though holding station gives {rival} room to flank.",
+          "Your eldest Mirror can quiet the shards with one pulse. Stopping to do it gives {rival} time to close in.",
           {
-            "t": "The beacon's resonance maps which wrecks {rival} plans to shatter next.",
+            "t": "The beacon's light shows which wrecks {rival} will break next.",
             "if": "flag:it_song"
           },
           {
-            "t": "The spared beacon's angles mark a clear corridor around the glare.",
+            "t": "The beacon you spared showed you a way around the glare.",
             "if": "flag:it_mercy"
           }
         ],
@@ -67,8 +67,8 @@
           {
             "k": "lament",
             "l": "Pulse the damping tone",
-            "s": "Quiet the shards and log every dead hull. Pausing hands your bearing to the hunter.",
-            "out": "The fractured hulls absorb the tone and dim one by one as your cataloger logs each hull code.",
+            "s": "Your crews record every lost ship. The Hunter learns where you are.",
+            "out": "The wrecks dim one by one, and your cataloger writes down each name.",
             "r": {
               "xp": 20,
               "hunterClock": 1
@@ -78,8 +78,8 @@
           {
             "k": "dark",
             "l": "Cut emissions and burn blind",
-            "s": "Slip through the glare on inertial drift to catch your hunter mid-turn. Hulls take shard hits.",
-            "out": "You fly on inertial drift through blinding glass, emerging close enough to read their hull weaknesses.",
+            "s": "You come out close enough to study the Hunter. Shards damage every ship.",
+            "out": "You drift blind through the glass and come out close enough to see where their hulls are weak.",
             "r": {
               "dmgAll": 0.05,
               "hunterIntel": 1
@@ -92,8 +92,8 @@
           {
             "k": "vent",
             "l": "Vent the stored light across the field",
-            "s": "Spend the beacon's reserve to snuff the glare cleanly and throw off your hunter.",
-            "out": "The glare dies in half a second, and your cataloger strikes a neat line through the entry.",
+            "s": "This spends the beacon's light. The glare goes out, and the Hunter loses you.",
+            "out": "The glare goes out. Your cataloger rules a line through the beacon's entry.",
             "r": {
               "hunterClock": -1
             },
@@ -107,8 +107,8 @@
           {
             "k": "path",
             "l": "Thread the warned corridor",
-            "s": "Ride the spared beacon's lane past the glare with zero hull damage.",
-            "out": "The clear lane holds to the exact arc, earning a rare note of praise from your cataloger.",
+            "s": "The lane the beacon marked takes you past the glare without damage.",
+            "out": "The lane is exactly where the beacon said. Your cataloger calls that good work, in writing.",
             "r": {
               "xp": 10
             },
