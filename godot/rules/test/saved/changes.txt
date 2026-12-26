@@ -1,19 +1,19 @@
-Saved manifest before: 7ce09969fbfdb8fe1be6364cfef8be0d91282b64d228568d4ce10d440adfa087
-Saved manifest after: 5091a3c39d558305ae0ad3912994361154761117d37f0e8df0691bc2b6a0bc7e
+Saved manifest before: 5091a3c39d558305ae0ad3912994361154761117d37f0e8df0691bc2b6a0bc7e
+Saved manifest after: 15ff6c40b4179b95e25150421db46eb5ce7b4ac0fc6b4ccc46fb7ce73f398c0c
 
-Issue 4589, Burn 6 Tier 1 fixes 4 and 7 and decision 12A, compared with main 486912c8c2. 1 of 380 battles changes.
-  1: t7b_ecl_targetarchived. Spare frame link now counts as a repair for Seveth's skills, as Regrow and the relay field do,
-     so the mended ship (x05) carries the repair mark (treeRepaired, treeRepairedRound) from turn 30 on.
-     This fleet is Sekhmar's, so no skill reads the mark. With those two fields left out, all 46 records are the same as
-     before: state, dice and acting ship.
-The faster state printer (jsm.gd) moves no saved battle, and prints the same bytes. The player-side guards on burnFlaw,
-coronaShadow and flawForever, the refill ban on a burning boss or a burnt-out generator, and Evasive burn adding to evasion
-move none either: every saved battle that uses those plays as before. burn6_rules_tier1_test.gd covers them.
+Issue 4637, the danger map called hexes Safe that a spent enemy reaches next turn, compared with main 93b9ece1a5.
+0 of 380 battles change. One other file changes: threat_s4, the danger map of battle s4 as rounds 1, 2 and 3 open.
+  Why: in rounds 2 and 3 one enemy has already fired when the map is taken (x023 in round 2, x025 in round 3), so its mp is 0.
+     The old map read that 0 as next turn's movement too. The map now gives such a ship the movement its next turn starts with.
+  Round 1: no enemy is spent yet, all 332 hexes are the same.
+  Round 2: the same 347 hexes, 169 of them with a higher value.
+  Round 3: 324 -> 335 hexes. 227 have a higher value, and 11 that read Safe are now in danger.
+  No hex has a lower value and none leaves the map.
+threat_s19 and threat_s23 are the same bytes as before. No order, roll or enemy choice reads the map.
+threat_map_next_turn_check.gd and threat_map_prune_burn6_check.gd cover the change.
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle t7b_ecl_targetarchived
-  turn 30, round 1, after ability x08; unit x05 (player d_harvester)
-  state.units[0].treeRepaired: <missing> -> 1
-  later changed records: 15; total records: 46 -> 46
-FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 13.274 s
+FAIL file threat_s4.json
+  map.2.-1,11: "406a19999999999a" -> "40726a3d70a3d70a"
+FAIL: saved Godot results; 380 battles checked, 0 changed, 1 other files changed, 1 failures; 24.610 s

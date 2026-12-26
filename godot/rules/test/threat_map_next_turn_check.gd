@@ -244,12 +244,12 @@ func _walled_in() -> void:
 	_check(past == 0 and not threatened.is_empty(), "walled in by planets: nothing past the wall is threatened")
 
 
-## The map asked about one of your warships still gives what it can do with the movement it has.
+## The map asked about one of your warships still gives what it can do with the movement it has, also after its turn.
 func _own_ship() -> void:
 	_open_board(_fleet(["h_interdictor"]))
 	var ship: Dictionary = r.caps("player")[1]
 	_put(ship, 24, 14, WEST)
-	ship["mp"] = 0
+	ship.merge({"mp": 0, "activated": true}, true)
 	_ahead("your own ship, out of movement", ship, 0)
 
 
