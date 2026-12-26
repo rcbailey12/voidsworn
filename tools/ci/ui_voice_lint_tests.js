@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { RULES, scanOne, isProse, isObviousCode, stringsFromGd, stringsFromJson, decodeGdEscapes, run } = require('./ui_voice_lint');
+const { RULES, scanOne, isProse, isObviousCode, stringsFromGd, stringsFromJson, decodeGdEscapes, run, visibleText } = require('./ui_voice_lint');
 
 // Build a fixture tree under TMP/ui_voice_lint_test_<n>, set up ROOTS layout, run scanOne, return counts.
 function withFixture(contents) {
@@ -217,9 +217,14 @@ expectNoncanon("if cls == 'Squadron':", 0);
 // Assignments and every other operator still carry player text.
 expectNoncanon('label.text = "Squadron"', 1);
 expectNoncanon('label.text = "Select a squadron"', 1);
-// The V11 pattern matches the singular only, so a plural label is checked at the scanner: it must still be read.
-check('a plural squadrons label still reaches the scanner',
-  stringsFromGd('label.text = "Two squadrons"\n').some(l => l.text === 'Two squadrons'));
+// Plurals count once each (issue 4611). A compared plural and a bare lowercase key are still ids.
+expectNoncanon('label.text = "Two squadrons"', 1);
+expectNoncanon('label.text = "Squadrons"', 1);
+expectNoncanon('label.text = "Two armours"', 1);
+expectNoncanon('label.text = "Two Wings"', 0);
+expectNoncanon('if cls == "Squadrons":', 0);
+expectNoncanon('if "Squadrons" != cls:', 0);
+expectNoncanon('var key := "squadrons"', 0);
 expectNoncanon('label.text="Squadron"', 1);
 expectNoncanon('var title := "Squadron"', 1);
 expectNoncanon('label.text += "Squadron"', 1);
@@ -240,6 +245,100 @@ const afterCompare = stringsFromGd('if cls == "Squadron":\n\tlabel.text = "Wing 
 check('a skipped operand keeps later literals and line numbers',
   JSON.stringify(afterCompare) === JSON.stringify([{ text: 'Wing ready', line: 2 }]),
   'literals=' + JSON.stringify(afterCompare));
+
+// --- BBCode tags and {key} slots are player text, serialized data is not (issue 4611) ----------------------------------
+// The exact count matters: it proves the string was read once, with its tags gone, by the rule that should read it.
+function expectCount(ruleId, prose, expected, note = '') {
+  const { counts } = withFixture({ 'godot/ui/test_bucket.gd': 'label.text = ' + JSON.stringify(prose) + '\n' });
+  check(`${ruleId} counts ${expected} in: ${prose.slice(0, 60)}${note ? ' (' + note + ')' : ''}`,
+    counts[ruleId] === expected, `count=${counts[ruleId]}`);
+}
+expectCount('V11_noncanon', '[b]Accuracy[/b]', 1);
+expectCount('V11_noncanon', '[color=#ff8a3a]Accuracy[/color]', 1);
+expectCount('V11_noncanon', ' [color=%s][b]Accuracy[/b][/color]', 1, 'nested, format color');
+expectCount('V11_noncanon', 'Press {confirm} for Accuracy', 1);
+expectCount('V11_noncanon', '{confirm} for Accuracy', 1, 'slot first');
+expectCount('V11_noncanon', '[b]{confirm}[/b] sends two squadrons', 1, 'tag and slot');
+expectCount('V11_noncanon', '[color=#7c8674]squadrons[/color]', 1, 'one lowercase word in tags is a label');
+expectCount('V11_noncanon', '[Space] Accuracy', 1, 'a key hint is not JSON');
+expectCount('V11_noncanon', '[%s] Accuracy', 1, 'a key hint is not JSON');
+expectCount('V11_noncanon', '[cell]Two squadrons[/cell][cell]Ready[/cell]', 1, 'cells do not run together');
+expectCount('V11_noncanon', '[hint=Accuracy falls]Range[/hint]', 1, 'hover words are read');
+expectCount('V11_noncanon', '[img=32x32]res://ui/aim.png[/img]Accuracy', 1, 'picture path is dropped');
+expectCount('V11_noncanon', '[b]Aim[/b]', 0);
+expectCount('V11_noncanon', 'Press {confirm} for Aim', 0);
+expectCount('V01_em_dash', '[b]Range \u2014 close[/b]', 1);
+expectCount('V01_em_dash', 'Press {confirm} \u2014 now', 1);
+expectCount('V01_em_dash', '{a} \u2014 {b}', 1, 'slots only');
+expectCount('V01_em_dash', '[b]\u2014[/b]', 1, 'a dash in tags is drawn on screen');
+expectCount('V01_em_dash', '[b]Range - close[/b]', 0);
+expectCount('V02_semicolon', '[b]Shields[/b]: pool %d of %d; sides catch %d', 1);
+expectCount('V05_field_dots', '[b]YOUR TURN[/b] \u00b7 [color=#a7b09d]Round 2[/color]', 1, 'tags do not hide the joiner');
+expectCount('V11_bear', '{n} bear this round', 1);
+// Whole JSON, a piece of JSON, a console line, a shader and a regular expression all stay out of both tiers.
+for (const [note, text] of [
+  ['JSON object', '{"n":"Accuracy","d":"Two squadrons; ready \u2014 now"}'],
+  ['JSON array', '["Accuracy","Two squadrons; ready \u2014 now"]'],
+  ['indented JSON', '\n  [{"n": "Accuracy"}, {"n": "[b]Squadrons[/b]"}]\n'],
+  ['piece of JSON', '{"n":"Accuracy","d":'],
+  ['console line', '[load] Squadron ready in %d ms; Accuracy \u2014 done'],
+  ['console line', '[f1-trace] Squadron ready in %d ms; Accuracy \u2014 done'],
+  ['shader', 'void fragment() { float Accuracy = 1.0; }'],
+  ['regular expression', '[Aa]rmour{2}; Accuracy'],
+]) {
+  const { counts } = withFixture({ 'godot/ui/test_bucket.gd': 'var x := ' + JSON.stringify(text) + '\n' });
+  check(`${note} is not player text: ${JSON.stringify(text.slice(0, 40))}`,
+    Object.values(counts).every(n => n === 0), JSON.stringify(counts));
+}
+expectNoncanon('if text == "[b]Squadron[/b]":', 0);
+check('visibleText drops tags and fills slots',
+  visibleText('[b][color=#ff8a3a]Aim[/color][/b] with {confirm}') === 'Aim with %s');
+check('visibleText turns an escaped bracket back into a bracket', visibleText('[lb]b]') === '[b]');
+check('visibleText leaves unknown tags and plain braces alone', visibleText('[Space] { x }') === '[Space] { x }');
+check('a prose line keeps its tier inside tags', isProse('[b]Each ship lost repairs your fleet.[/b]'));
+
+// --- Burn 6 words Ryan locked: 1A, 2A, 3A (issue 4611) ----------------------------------------------------------------
+// Allowed: no rule at all may count these, in a script or in a table. A ban list that grows into one of them fails here.
+// Faulty: the same words beside a real fault count exactly that fault, so an allowed word never excuses its line.
+function decisionCounts(text) {
+  return ['godot/ui/test_bucket.gd', 'godot/rules/data/tables.json'].map(file => {
+    const body = file.endsWith('.gd') ? 'label.text = ' + JSON.stringify(text) + '\n'
+      : JSON.stringify({ EVENTS: [{ o: [{ k: 'leave', l: 'Leave it', s: text }] }] });
+    return Object.fromEntries(Object.entries(withFixture({ [file]: body }).counts).filter(([, n]) => n > 0));
+  });
+}
+for (const [id, text] of [
+  ['1A', 'Blood frenzy'],
+  ['1A', 'Blood frenzy adds 20% damage this turn.'],
+  ['1A', 'Thermal rush'],
+  ['1A', 'Red Wake opens the round with Thermal rush.'],
+  ['2A', ''],
+  ['2A', ' '],
+  ['2A', '[i][/i]'],
+  ['3A', 'Each bio-ship regrows 8% carapace.'],
+  ['3A', 'Carapace damage carries over.'],
+  ['3A', 'HULL'],
+  ['3A', '[b]HULL[/b]'],
+  ['3A', 'The Eclipse drains a star every week.'],
+  ['3A', 'Break the Eclipse guard and take the vault.'],
+  ['3A', 'Eclipse'],
+]) {
+  const got = decisionCounts(text);
+  check(`${id} allows: ${JSON.stringify(text)}`, got.every(c => Object.keys(c).length === 0), JSON.stringify(got));
+  if (/ .*\.$/.test(text)) check(`${id} is read as prose: ${JSON.stringify(text)}`, isProse(text));
+}
+for (const [id, text, rule] of [
+  ['1A', 'Blood frenzy raises Accuracy this turn.', 'V11_noncanon'],
+  ['1A', 'Thermal rush \u2014 every bio-ship gains 2 movement.', 'V01_em_dash'],
+  ['2A', 'Nothing happens.', 'V07_hype_phrase'],
+  ['2A', '[i]Nothing happens.[/i]', 'V07_hype_phrase'],
+  ['3A', 'Each bio-ship regrows its carapace and armour.', 'V11_noncanon'],
+  ['3A', 'The Eclipse launches two squadrons.', 'V11_noncanon'],
+]) {
+  const got = decisionCounts(text);
+  check(`${id} still counts only ${rule} in: ${JSON.stringify(text)}`,
+    got.every(c => JSON.stringify(c) === JSON.stringify({ [rule]: 1 })), JSON.stringify(got));
+}
 
 // --- JSON coverage (both tables must be scanned) ---------------------------------------------------------------------
 const jsonFixture = withFixture({
