@@ -19,6 +19,8 @@
 //     suggested action (release, replace or retain) for the Board. Report only: nothing is released, relabelled or edited.
 // Delivery counts against the current run only (issue 3927): a merged PR hides a job only if it lands the run that is
 // current now. A date-only heading ("run 2 (Board Dec 13 2026)") does not let a PR merged earlier that day count.
+const { dateNear } = require('../../../tools/ci/date_near');
+
 const HOUR = 3600e3;
 const FLAG_HOURS = 2;
 const JOB_LABELS = ['codex', 'opus', 'muse', 'neon', 'deepseek', 'sonnet'];
@@ -72,8 +74,12 @@ function runStart(i, section) {
   const stamp = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2},?(?: 20\d\d)?|20\d\d-\d\d-\d\d)(?:,? (?:at )?|T)?(\d\d?:\d\d(?::\d\d)?)?/i.exec(heading);
   if (stamp) {
     let date = stamp[1].replace(',', '');
-    if (!/20\d\d/.test(date)) date += ' ' + (i.updated_at || i.created_at || '').slice(0, 4);
-    const time = Date.parse(date + ' ' + (stamp[2] || '00:00') + ' UTC');
+    if (!/20\d\d/.test(date)) {
+      // The heading was written before the update, so "Dec 30" on an issue updated on Jan 2 is last year's (issue 4619).
+      // A month ahead leaves room for a run booked after New Year.
+      date = dateNear(date, i.updated_at || i.created_at, { aheadDays: 31 })?.toISOString().slice(0, 10);
+    }
+    const time = date ? Date.parse(date + ' ' + (stamp[2] || '00:00') + ' UTC') : NaN;
     if (Number.isFinite(time)) return { at: time, dayEnd: stamp[2] ? null : time + 24 * HOUR, run };
   }
   return { at: Date.parse(/\brun 1\b/i.test(heading) && i.created_at || i.updated_at || i.created_at), dayEnd: null, run };

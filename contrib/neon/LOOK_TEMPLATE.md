@@ -40,3 +40,7 @@ Stage relay downloads, scratch scripts and working crops in a `%TEMP%` folder ou
 
 - 13. <PASS or FAIL>
 - 15. <PASS or FAIL>
+- 16. <PASS or FAIL>
+- 17. <PASS or FAIL>
+- 18. <PASS or FAIL>
+- 19. <PASS or FAIL>

@@ -10,7 +10,7 @@
 //      not say SUPERSEDED (RULEBOOK 0.10). From R537 on, this also covers narrowing and qualified replacements;
 //   F. a workflow stops delegating push routing, a branch prefix is missing from RULEBOOK 2.4, or a seat label
 //      named in AGENTS.md is missing from the job template's Owner line;
-//   G. a live document's policy claim disagrees with facts.json.
+//   G. a live document's policy claim disagrees with facts.json, or no live document makes a claim that G checks.
 // A, B and the LOOP date check skip double-quoted text (Ryan's words are history, not a claim).
 // A and B do not scan LATEST files. Usage: node seat_facts_tests.js   (VS_ROOT=<repo> and VS_TODAY=YYYY-MM-DD optional)
 const fs = require('fs');
@@ -20,7 +20,6 @@ const path = require('path');
 const { FINDINGS, LOOP, RULINGS, LATEST, readRulings, readLatest, readLoopTemplate, renderLoop } = require('./board_logs');
 const OVERRIDE_FROM = 281;
 const EXPANDED_OVERRIDE_FROM = 537; // Do not reinterpret old rulings under the new check (issue 2789).
-const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 const FACTS = 'tools/pc/facts.json';
 const RULEBOOK = 'docs/RULEBOOK.md';
@@ -30,7 +29,7 @@ const TEMPLATE = '.github/ISSUE_TEMPLATE/job.md';
 const WORKFLOWS = { autoPr: '.github/workflows/auto_pr.yml', checks: '.github/workflows/checks.yml' };
 const inputGlobs = [...DOC_FILES, ...DOC_DIRS.map(dir => dir + '/'), '.claude/skills/', FACTS, TEMPLATE, ...Object.values(WORKFLOWS),
   FINDINGS, RULINGS + '/', LATEST + '/', 'contrib/opus/tools/board_logs.js',
-  'tools/pc/codex_issue.bat', 'contrib/opus/tools/seat_facts_tests.js'];
+  'tools/ci/date_near.js', 'tools/pc/codex_issue.bat', 'contrib/opus/tools/seat_facts_tests.js'];
 
 const readIf = (root, rel) => { const f = path.join(root, rel); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; };
 function listMd(root, dir) {
@@ -110,12 +109,15 @@ function loopSection(text, heading) {
 }
 
 function checkSeatDates(file, body, offset, today) {
+  // Loaded here because the CI planner reads this file's inputGlobs in places that have no other file.
+  const { dateNear } = require('../../../tools/ci/date_near');
   const fails = [];
   body.split('\n').forEach((line, i) => {
     if (!/\b(OFF|off|paused|pause)\b/.test(line)) return;
-    for (const m of line.matchAll(/\b(?:until|till|reset|refresh)\b[^.;]{0,60}?\b(?:about |around )?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2})\b/g)) {
-      const when = new Date(Date.UTC(today.getUTCFullYear(), MONTHS[m[1].toLowerCase()], Number(m[2])));
-      if (when < today) fails.push('D ' + file + ':' + (offset + i + 1) + ' holds a seat "' + m[0].slice(0, 60) + '"; that date has passed: rewrite the seat line from the live state');
+    for (const m of line.matchAll(/\b(?:until|till|reset|refresh)\b[^.;]{0,60}?\b(?:about |around )?((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}\b(?:,? 20\d\d\b)?)/g)) {
+      const when = dateNear(m[1], today);
+      const wrong = !when ? 'there is no such date' : when < today ? 'that date has passed' : '';
+      if (wrong) fails.push('D ' + file + ':' + (offset + i + 1) + ' holds a seat "' + m[0].slice(0, 60) + '"; ' + wrong + ': rewrite the seat line from the live state');
     }
   });
   return fails;
@@ -226,7 +228,7 @@ function checkPolicy(root, facts) {
   }
   const patterns = [
     ['ramFloorGb', /(\d+)\s*Gi?B (?:of )?(?:free (?:physical )?RAM|of RAM free)\b|\b(?:free RAM is under|(?:free )?RAM floor (?:is|of))\s*(\d+)\s*Gi?B\b/gi, facts.ramFloorGb, Number],
-    ['disk.floorGb', /\b(?:below (?:the )?|over (?:the )?|default )?(\d+)\s*GB (?:job|disk) floor\b/gi, facts.disk.floorGb, Number],
+    ['disk.floorGb', /\b(\d+)\s*Gi?B (?:(?:job|disk) floor|floor plus)\b/gi, facts.disk.floorGb, Number],
     ['disk.targetGb', /\b(?:janitor_free_gb\s*=\s*(\d+)|(?:aims? for|goes for) (?:about )?(\d+)\s*GB free|\(default (\d+) GB, R505\))/gi, facts.disk.targetGb, Number],
     ['gpu.warmSlots', /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+) warm slots\b[^\n]*\bfacts\.json\b/gi, (facts.gpu.warmSlots || []).length, number],
     ['gpu.directWaitSeconds', /\bdirect GPU admission defaults to (\d+) seconds\b/gi, facts.gpu.directWaitSeconds, Number],
@@ -234,17 +236,18 @@ function checkPolicy(root, facts) {
     ['gpu.jobWaitSeconds', /\b(\d+) (?:seconds in the shared ship runner|s for the GPU)\b|\bPC_GPU_WAIT_SECONDS=(\d+)\b/gi, facts.gpu.jobWaitSeconds, Number],
     ['lanes.waitForSolo', /\b([A-Z]) to ([A-Z]) also wait while a solo GPU bench\b/g, range(facts.lanes.waitForSolo), (a, b) => a + '-' + b],
     ['lanes.defaultActive', /\bdefaults to (\d+) active jobs\b/gi, facts.lanes.defaultActive, Number],
-    ['review.maxRounds', /\b(one|two|three|four|\d+) rounds at most\b/gi, facts.review.maxRounds, number],
-    ['review.defaultCount', /\b(one|two|three|four|\d+) reviewers? per (?:PR|pull request)\b/gi, facts.review.defaultCount, number],
+    ['review.maxRounds', /\bAfter round (one|two|three|four|\d+) only blockers hold the merge\b/gi, facts.review.maxRounds, number],
+    ['review.defaultCount', /\bEverything else \| (one|two|three|four|\d+) reviewers?\b|\btiers? 1 and 2 (?:PRs )?(?:need|get) (one|two|three|four|\d+)\b/gi, facts.review.defaultCount, number],
     ['review.codexAndDeepSeekCode', /(?:^|: )(.+?) for Codex and DeepSeek code\b/gi, facts.review.codexAndDeepSeekCode],
     ['review.visualAudioFx', /(?:^|, )([^,]+?) for visuals, audio and effects\b/gi, facts.review.visualAudioFx],
     ['review.boardCode', /(?:^|, )([^,]+?) for Board-built code\b/gi, facts.review.boardCode],
     ['review.visualFallback', /\bwhen Neon is out, the (.+?) reviews\b/gi, facts.review.visualFallback],
     ['merge.owner', /\bthe ([A-Za-z]+) reviews and merges\b/gi, facts.merge.owner],
-    ['merge.requiredApprovals', /\bneeds (one|two|three|\d+) approvals?\b/gi, facts.merge.requiredApprovals, number],
-    ['merge.autoOnGreen', /\bAuto-merge on green is (on|off)\b/gi, facts.merge.autoOnGreen, state => state.toLowerCase() === 'on'],
+    ['merge.requiredApprovals', /\bneeds a pull request\b[^.]*? (one|two|three|\d+) approvals?\b/gi, facts.merge.requiredApprovals, number],
+    ['merge.autoOnGreen', /\bmerge verdict (starts|does not start|never starts|no longer starts) auto-merge\b/gi, facts.merge.autoOnGreen, verb => verb.toLowerCase() === 'starts'],
     ['merge.method', /\b(squash|rebase|merge) auto-merge\b/gi, facts.merge.method],
   ];
+  const matched = new Set();
   for (const file of [...scannedDocs(root), TEMPLATE]) {
     const source = readIf(root, file);
     if (source === null) continue;
@@ -252,6 +255,7 @@ function checkPolicy(root, facts) {
       const at = file + ':' + (i + 1);
       for (const [key, re, expected, convert] of patterns) {
         for (const m of line.matchAll(re)) {
+          matched.add(key);
           const values = m.slice(1).filter(v => v !== undefined);
           same(at, key, convert ? convert(...values) : values[0], expected);
         }
@@ -264,6 +268,10 @@ function checkPolicy(root, facts) {
       }
     });
   }
+  // A row that matches nothing compares nothing, so a reworded rule would leave its number unguarded (issue 4619).
+  for (const [key] of patterns) {
+    if (!matched.has(key)) fails.push('G ' + key + ' matches 0 lines in the scanned documents: fit its pattern in seat_facts_tests.js to the live wording');
+  }
   return fails;
 }
 
@@ -275,13 +283,49 @@ function lint(root, today) {
 }
 
 // ---------- self-test on planted fixtures ----------
+const planted = [];
 function plant(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seatfacts-'));
+  planted.push(dir);
   for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
   return dir;
 }
 const BAT = 'if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.3-astra"\r\n';
 const AUTO = "on:\n  push:\n    branches-ignore: [main]\njobs: {}\n";
+const FIXTURE_FACTS = {
+  ramFloorGb: 7, disk: { floorGb: 50, watchCleanGb: 150, targetGb: 200 },
+  gpu: { warmSlotGiB: 12, warmSlots: ['slot_gpu_1', 'slot_gpu_2', 'slot_gpu_3'], directWaitSeconds: 80, agentWaitSeconds: 120, jobWaitSeconds: 600 },
+  lanes: { ids: 'ABCD', codeOnly: 'CD', waitForSolo: 'CD', defaultActive: 3 },
+  codexDefaultModel: 'gpt-6.3-astra', codexEffort: ['high', 'xhigh'],
+  review: { codexAndDeepSeekCode: 'Board (Opus)', visualAudioFx: 'Neon', boardCode: 'Codex Astra',
+    visualFallback: 'Board (Opus)', maxRounds: 2, defaultCount: 1 },
+  merge: { owner: 'Board', requiredApprovals: 1, autoOnGreen: true, method: 'squash' },
+  branches: { autoPr: ['codex/issue-*', 'neon/issue-*', '!neon/issue-*-partial'], checks: ['codex/issue-*', 'neon/issue-*', '!neon/issue-*-partial'] } };
+// Every G row, worded as the live documents word it: the row, a line that agrees with FIXTURE_FACTS and one that does not.
+const CLAIMS = [
+  ['ramFloorGb', 'The RAM floor is 7 GiB.', 'The RAM floor is 9 GiB.'],
+  ['disk.floorGb', 'Only below 62 GiB (the 50 GiB job floor plus the warm-slot budget).', 'It waits below 62 GiB (51 GiB floor plus the 12 GiB budget).'],
+  ['disk.targetGb', 'Every cleanup goes for about 200 GB free.', 'Every cleanup goes for about 210 GB free.'],
+  ['gpu.warmSlots', 'Three warm slots are in facts.json.', 'Four warm slots are in facts.json.'],
+  ['gpu.directWaitSeconds', 'Direct GPU admission defaults to 80 seconds.', 'Direct GPU admission defaults to 81 seconds.'],
+  ['gpu.agentWaitSeconds', 'It defaults to 120 seconds in the agent runners.', 'It defaults to 121 seconds in the agent runners.'],
+  ['gpu.jobWaitSeconds', 'It waits 600 seconds in the shared ship runner.', 'Set PC_GPU_WAIT_SECONDS=601.'],
+  ['lanes.waitForSolo', 'C to D also wait while a solo GPU bench runs.', 'B to D also wait while a solo GPU bench runs.'],
+  ['lanes.defaultActive', 'The queue defaults to 3 active jobs.', 'The queue defaults to 4 active jobs.'],
+  ['review.maxRounds', 'After round 2 only blockers hold the merge.', 'After round 3 only blockers hold the merge.'],
+  ['review.defaultCount', '| 1 | Everything else | One reviewer in round 1 |', 'Tier 1 and 2 PRs get two blind reviewers.'],
+  ['review.codexAndDeepSeekCode', 'Board (Opus) for Codex and DeepSeek code.', 'Muse for Codex and DeepSeek code.'],
+  ['review.visualAudioFx', 'Neon for visuals, audio and effects.', 'Muse for visuals, audio and effects.'],
+  ['review.boardCode', 'Codex Astra for Board-built code.', 'Muse for Board-built code.'],
+  ['review.visualFallback', 'When Neon is out, the Board (Opus) reviews.', 'When Neon is out, the desk reviews.'],
+  ['merge.owner', 'The Board reviews and merges.', 'The builder reviews and merges.'],
+  ['merge.requiredApprovals', 'Main needs a pull request, green "All checks" and one approval.', 'Main needs a pull request, green "All checks" and two approvals.'],
+  ['merge.autoOnGreen', 'The merge verdict starts auto-merge.', 'The merge verdict never starts auto-merge.'],
+  ['merge.method', 'It requests squash auto-merge.', 'It requests rebase auto-merge.'],
+];
+// The rows alone, so that no other fixture file can satisfy one.
+const policyFails = lines => checkPolicy(plant({ [FACTS]: JSON.stringify(FIXTURE_FACTS), 'docs/playbooks/claims.md': lines.join('\n') }), FIXTURE_FACTS)
+  .filter(f => !f.startsWith('G ' + RULEBOOK + ' 3.3 '));
 function fixture(bad, opts = {}) {
   const count = opts.count != null ? opts.count : (bad ? 30 : 10);
   const prefix = opts.unbulleted ? '' : '- ';
@@ -293,15 +337,8 @@ function fixture(bad, opts = {}) {
   if (opts.historyClaim) latest['contrib/opus/loop/2026-11-24T2300Z.md'] = prefix + 'LATEST Nov 24 23:00 UTC (Board): Codex runs GPT 6.1 Sol in seven lanes.\n';
   if (bad) latest['contrib/opus/loop/2026-11-31T1200Z.md'] = 'LATEST (invalid date)\n';
   return plant({
-    [FACTS]: JSON.stringify({
-      ramFloorGb: 7, disk: { floorGb: 50, watchCleanGb: 150, targetGb: 200 },
-      gpu: { warmSlotGiB: 12, warmSlots: ['slot_gpu_1', 'slot_gpu_2', 'slot_gpu_3'], directWaitSeconds: 80, agentWaitSeconds: 120, jobWaitSeconds: 600 },
-      lanes: { ids: 'ABCD', codeOnly: 'CD', waitForSolo: 'CD' },
-      codexDefaultModel: 'gpt-6.3-astra', codexEffort: ['high', 'xhigh'],
-      review: { codexAndDeepSeekCode: 'Board (Opus)', visualAudioFx: 'Neon', boardCode: 'Codex Astra',
-        visualFallback: 'Board (Opus)', maxRounds: 2, defaultCount: 1 },
-      merge: { owner: 'Board', requiredApprovals: 1, autoOnGreen: true, method: 'squash' },
-      branches: { autoPr: ['codex/issue-*', 'neon/issue-*', '!neon/issue-*-partial'], checks: ['codex/issue-*', 'neon/issue-*', '!neon/issue-*-partial'] } }),
+    [FACTS]: JSON.stringify(FIXTURE_FACTS),
+    'docs/playbooks/claims.md': CLAIMS.map(([, good]) => good + '\n').join(''),
     ...latest,
     'tools/pc/codex_issue.bat': BAT,
     '.github/workflows/auto_pr.yml': AUTO,
@@ -336,6 +373,7 @@ function fixture(bad, opts = {}) {
 }
 
 if (require.main === module) {
+  process.on('exit', () => { for (const dir of planted) fs.rmSync(dir, { recursive: true, force: true }); });
   const today = process.env.VS_TODAY ? new Date(process.env.VS_TODAY + 'T00:00:00Z') : new Date();
   const fixtureDay = new Date('2026-11-25T00:00:00Z');
   const bad = lint(fixture(true), fixtureDay), good = lint(fixture(false), fixtureDay);
@@ -375,6 +413,44 @@ if (require.main === module) {
   }
   console.log((good.length ? 'FAIL' : 'PASS') + ' fixture good tree stays quiet' + (good.length ? ': ' + good.join(' / ') : ''));
   ok = ok && !good.length;
+  // Issue 4619: a row fails when its number is wrong and when the wording it reads is gone.
+  const report = (label, wrong) => {
+    console.log((wrong.length ? 'FAIL' : 'PASS') + ' fixture ' + label + (wrong.length ? ': ' + wrong.join(' / ') : ''));
+    ok = ok && !wrong.length;
+  };
+  const claimLines = CLAIMS.map(([, line]) => line);
+  report('G rows all agree with the claims', policyFails(claimLines));
+  report('G has a claim for every row', policyFails([]).filter(f => !CLAIMS.some(([key]) => f.startsWith('G ' + key + ' matches 0 lines'))));
+  report('G names a row whose wording is gone', CLAIMS.filter(([key], i) => {
+    const found = policyFails(claimLines.filter((_, k) => k !== i));
+    return found.length !== 1 || !found[0].startsWith('G ' + key + ' matches 0 lines');
+  }).map(([key]) => key));
+  report('G catches a wrong value in every row', CLAIMS.filter(([key, , bad], i) => {
+    const found = policyFails(claimLines.map((line, k) => k === i ? bad : line));
+    return found.length !== 1 || !found[0].includes(' for ' + key + ', but ');
+  }).map(([key]) => key));
+  // Issue 4619: a date with no year belongs to the New Year nearest the day the check runs.
+  report('D reads seat dates across New Year', [
+    ['2026-12-25', 'until Jan 2', ''], ['2026-12-31', 'until Jan 2', ''], ['2027-01-02', 'until Jan 2', ''],
+    ['2027-01-05', 'until Jan 2', 'passed'], ['2027-01-05', 'until Dec 28', 'passed'], ['2026-12-31', 'until Dec 28', 'passed'],
+    ['2026-12-25', 'until Dec 28', ''], ['2026-12-25', 'until Jan 2 2027', ''], ['2026-12-25', 'until Jan 2, 2026', 'passed'],
+    ['2027-01-05', 'until the monthly refresh, about Jan 21', ''], ['2027-01-05', 'until Feb 31', 'no such date'],
+    ['2027-08-29', 'until Feb 29', ''], ['2028-03-01', 'until Feb 29', 'passed'],
+  ].filter(([day, until, expected]) => {
+    const found = checkSeatDates('LOOP.md', '- **Codex: paused** ' + until + '.', 0, new Date(day + 'T00:00:00Z'));
+    return found.length !== (expected ? 1 : 0) || !(found[0] || '').includes(expected);
+  }).map(([day, until]) => day + ' ' + until));
+  const { dateNear } = require('../../../tools/ci/date_near');
+  report('date_near picks the year', [
+    ['Jan 2', '2026-12-25', undefined, '2027-01-02'], ['Dec 28', '2027-01-05', undefined, '2026-12-28'],
+    ['December 28', '2026-12-25T23:59:00Z', undefined, '2026-12-28'], ['Jan 1', '2026-12-31T23:59:59Z', undefined, '2027-01-01'],
+    ['Dec 10', '2027-08-20', undefined, '2027-12-10'], ['Dec 10', '2027-08-20', { aheadDays: 31 }, '2026-12-10'],
+    ['Jan 2, 2020', '2026-12-25', undefined, '2020-01-02'], ['Feb 29', '2028-01-05', undefined, '2028-02-29'],
+    ['Feb 29', '2027-08-29', undefined, '2028-02-29'], ['Feb 29', '2025-03-05', undefined, '2024-02-29'],
+    ['Feb 29', '2027-08-29', { aheadDays: 31 }, '2024-02-29'], ['Feb 31', '2027-01-05', undefined, undefined],
+    ['soon', '2027-01-05', undefined, undefined], ['Jan 2', 'not a date', undefined, undefined],
+  ].filter(([text, day, options, expected]) => dateNear(text, day, options)?.toISOString().slice(0, 10) !== expected)
+    .map(([text, day]) => text + ' from ' + day));
   const fullView = renderLoop(fixture(false, { unbulleted: true, count: 30 }));
   const unbulletedQuiet = lint(fixture(false, { unbulleted: true, count: 10, historyClaim: true }), fixtureDay);
   const countedUnbulleted = [...fullView.matchAll(/^LATEST\b/gm)].length === 15

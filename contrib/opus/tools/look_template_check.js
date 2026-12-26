@@ -6,16 +6,34 @@ const { execFileSync } = require('node:child_process');
 const { pinIsHead, ensureCommit } = require('./ci_diff_base');
 const ROOT = path.resolve(__dirname, '../../..');
 const REVIEWS = 'contrib/neon/reviews/';
-const GROUPS = new Map([
-  ['All visuals', [1, 4, 5, 7, 12, 14]],
-  ['Ships', [8, 9, 10, 11]],
-  ['Effects', [2, 3, 6]],
-  ['Sound and screens', [13, 15]],
-]);
+const BAR = 'docs/RYANS_BAR.md';
 
 // The merge that landed this check (issue 3308, PR 3322). A main push checks every review changed since then, so
 // pushes whose main runs were cancelled are still covered (Artoo on PR 3391).
 const BAR_BASELINE = 'b0f0b85b71722270a86b6fd106f99a232190dfe0';
+
+// Ryan's card is the only list of groups and items (issue 4619): each "## " heading and the numbered lines under it.
+function barGroups(card) {
+  const groups = new Map(), seen = new Set();
+  let items;
+  for (const line of card.split(/\r?\n/)) {
+    const group = /^##\s+(.+?)\s*#*$/.exec(line)?.[1];
+    if (group) {
+      if (groups.has(group)) throw new Error(`${BAR} repeats the group ${group}`);
+      groups.set(group, items = []);
+      continue;
+    }
+    const number = Number(/^\s*(?:[-*+]\s+)?(\d+)[.)]\s/.exec(line)?.[1]);
+    if (!number) continue;
+    if (!items || seen.has(number)) throw new Error(`${BAR} item ${number} is ${items ? 'repeated' : 'outside a group'}`);
+    seen.add(number);
+    items.push(number);
+  }
+  const empty = [...groups].filter(([, numbers]) => !numbers.length).map(([group]) => group);
+  if (!groups.size || empty.length) throw new Error(`${BAR} has no items${empty.length ? ' under ' + empty.join(', ') : ''}`);
+  return groups;
+}
+const currentBar = root => barGroups(fs.readFileSync(path.join(root, BAR), 'utf8'));
 
 function legacyBlobs(root) {
   const file = path.join(root, 'contrib/opus/tools/look_template_legacy.json');
@@ -34,7 +52,31 @@ function changedReviews(root, pin, baseline = BAR_BASELINE) {
     .filter(file => !legacy.has(file) || git('hash-object', '--no-filters', '--', file).trim() !== legacy.get(file)).sort();
 }
 
-function reviewErrors(source) {
+// The card each review answers. A pull request answers the card in its own tree. A main push reads every review since the
+// baseline again, so there each one answers the card of the commit that last changed it, which is what its pull request was
+// checked against. A line Ryan adds is in force for the next review and never fails the older ones.
+function reviewBars(root, pin, files) {
+  const now = currentBar(root);
+  const bars = new Map(files.map(file => [file, now]));
+  if (!files.length || !pinIsHead(root, pin)) return bars;
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
+  const edited = new Set(git('diff', '--name-only', '-z', 'HEAD', '--', REVIEWS).split('\0'));
+  const landed = new Map(); // file -> newest commit that changed it
+  let commit;
+  for (const line of git('log', '--first-parent', '--no-renames', '--name-only', '--format=commit %H', 'HEAD', '--', REVIEWS).split('\n')) {
+    if (line.startsWith('commit ')) commit = line.slice(7);
+    else if (bars.has(line) && !edited.has(line) && !landed.has(line)) landed.set(line, commit);
+  }
+  if (!landed.size) return bars;
+  const commits = [...new Set(landed.values())];
+  const blobs = git('rev-parse', ...commits.map(sha => sha + ':' + BAR)).trim().split('\n');
+  const cards = new Map(); // The card changes rarely, so a blob-less checkout fetches only a few old copies.
+  for (const blob of blobs) if (!cards.has(blob)) cards.set(blob, barGroups(git('cat-file', 'blob', blob)));
+  for (const [file, sha] of landed) bars.set(file, cards.get(blobs[commits.indexOf(sha)]));
+  return bars;
+}
+
+function reviewErrors(source, groups = currentBar(ROOT)) {
   // Ignore fenced Markdown examples, not actual review lines.
   const lines = source.replace(/^ {0,3}(`{3,}|~{3,})[^\r\n]*\r?\n[\s\S]*?^ {0,3}\1[ \t]*$/gm, '')
     .split(/\r?\n/).map(line => line.trim().replace(/\*\*/g, ''));
@@ -51,7 +93,7 @@ function reviewErrors(source) {
     if (title && title[1].length <= level) break;
     if (title) {
       group = title[2];
-      if (!GROUPS.has(group) || seen.has(group)) errors.push(`unexpected or repeated group ${group}`);
+      if (!groups.has(group) || seen.has(group)) errors.push(`unexpected or repeated group ${group}`);
       if (!seen.has(group)) seen.set(group, new Set());
       continue;
     }
@@ -67,7 +109,7 @@ function reviewErrors(source) {
     items.add(number);
     if (item?.[2] === 'FAIL') failed = true;
   }
-  for (const [name, numbers] of GROUPS) {
+  for (const [name, numbers] of groups) {
     const items = seen.get(name);
     const notApplicable = items?.size === 1 && items.has('n/a');
     const complete = items?.size === numbers.length && numbers.every(n => items.has(n));
@@ -84,9 +126,10 @@ function reviewErrors(source) {
 
 if (require.main === module) {
   try {
-    const files = changedReviews(ROOT, process.env.CI_PLAN_MAIN);
-    for (const file of files) {
-      for (const error of reviewErrors(fs.readFileSync(path.join(ROOT, file), 'utf8'))) {
+    const pin = process.env.CI_PLAN_MAIN;
+    const files = changedReviews(ROOT, pin);
+    for (const [file, groups] of reviewBars(ROOT, pin, files)) {
+      for (const error of reviewErrors(fs.readFileSync(path.join(ROOT, file), 'utf8'), groups)) {
         console.error(`FAIL: ${file}: ${error}`);
         process.exitCode = 1;
       }
@@ -95,4 +138,4 @@ if (require.main === module) {
   } catch (error) { console.error(`FAIL: ${error.message}`); process.exitCode = 1; }
 }
 
-module.exports = { BAR_BASELINE, changedReviews, reviewErrors };
+module.exports = { BAR_BASELINE, barGroups, changedReviews, reviewBars, reviewErrors };

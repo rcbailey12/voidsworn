@@ -336,10 +336,51 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   assert.deepEqual(idle([{ ...run1, merged_at: '2026-12-13T23:20:00Z' }], at, timed), [], 'an unnamed PR merged after a timed start delivers');
 }
 
+// Issue 4619: a heading with no year takes it from the update that followed it, across New Year too.
+{
+  const start = (heading, updated_at) => new Date(runStart({ updated_at }, '## THIS IS THE JOB NOW (Board ' + heading + ': run 2)\n').at).toISOString();
+  for (const [heading, updated, expected] of [
+    ['Dec 30, 18:00 UTC', '2027-01-02T09:00:00Z', '2026-12-30T18:00:00.000Z'],
+    ['Dec 30', '2027-01-02T09:00:00Z', '2026-12-30T00:00:00.000Z'],
+    ['Dec 31 23:50 UTC', '2027-01-01T00:05:00Z', '2026-12-31T23:50:00.000Z'],
+    ['Jan 1, 00:05 UTC', '2027-01-01T00:05:00Z', '2027-01-01T00:05:00.000Z'],
+    ['Jan 2, 08:00 UTC', '2026-12-31T22:00:00Z', '2027-01-02T08:00:00.000Z'],
+    ['Dec 13 19:30 UTC', '2026-12-14T09:00:00Z', '2026-12-13T19:30:00.000Z'],
+    ['Dec 10, 18:00 UTC', '2027-08-20T09:00:00Z', '2026-12-10T18:00:00.000Z'], // an old heading is never in the future
+    ['Dec 30 2026, 18:00 UTC', '2027-01-02T09:00:00Z', '2026-12-30T18:00:00.000Z'],
+    ['2026-12-30 18:00', '2027-01-02T09:00:00Z', '2026-12-30T18:00:00.000Z'],
+    ['Feb 31', '2027-03-04T09:00:00Z', '2027-03-04T09:00:00.000Z'], // no such day: the update time stands in
+  ]) assert.equal(start(heading, updated), expected, heading + ' updated ' + updated);
+  // The effect on the report: work merged on New Year's Eve delivers the Dec 30 run instead of leaving it idle.
+  const issue = { ...job(4700, ['opus'], '## THIS IS THE JOB NOW (Board Dec 30, 18:00 UTC: run 1)\n'), updated_at: '2027-01-02T09:00:00Z' };
+  const landed = { number: 4701, state: 'closed', merged_at: '2026-12-31T12:00:00Z', head: 'opus/issue-4700', title: 'Issue 4700: x', body: '' };
+  const idle = pulls => analyzeWaiting({ openIssues: [issue], pulls }, Date.parse('2027-01-02T10:00:00Z')).idle.map(x => x.issue);
+  assert.deepEqual(idle([landed]), []);
+  assert.deepEqual(idle([{ ...landed, merged_at: '2026-12-29T12:00:00Z' }]), [4700], 'work from before the run does not deliver it');
+}
+
+// The hourly job checks out only the paths stale_work.yml lists. The year of a heading must come out right there too.
+{
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { execFileSync } = require('node:child_process');
+  const { removeTestDir } = require('./test_teardown');
+  const root = path.resolve(__dirname, '../../..'), workflow = fs.readFileSync(path.join(root, '.github/workflows/stale_work.yml'), 'utf8');
+  const listed = /sparse-checkout: \|\r?\n((?: {12}\S+\r?\n)+)/.exec(workflow)[1].trim().split(/\s+/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waiting-work-hourly-'));
+  try {
+    for (const file of listed) fs.cpSync(path.join(root, file), path.join(dir, file), { recursive: true });
+    const year = execFileSync(process.execPath, ['-e', `
+      require('./contrib/opus/tools/stale_work.js'); // what the job runs
+      const { runStart } = require('./contrib/opus/tools/waiting_work.js');
+      const { at } = runStart({ updated_at: '2027-01-02T09:00:00Z' }, '## THIS IS THE JOB NOW (Board Dec 30, 18:00 UTC: run 2)');
+      console.log(new Date(at).toISOString());`], { cwd: dir, encoding: 'utf8', windowsHide: true });
+    assert.equal(year.trim(), '2026-12-30T18:00:00.000Z', 'the hourly checkout reads the same year');
+  } finally { removeTestDir(dir); }
+}
+
 // An empty board says so.
 const quiet = reportWaiting(analyzeWaiting({ openIssues: [], issues: [], pulls: [], reviews: [] }, now));
 assert.match(quiet, /0 items, 0 over 2 hours/);
-console.log('waiting_work_tests: PASS (idle job, lifted holds, held jobs inspected, current-run delivery, Neon verdicts, unreviewed green, no checks, conflict)');
+console.log('waiting_work_tests: PASS (idle job, lifted holds, held jobs inspected, current-run delivery, New Year headings, Neon verdicts, unreviewed green, no checks, conflict)');
 
 // Optional: node contrib/opus/tools/waiting_work_tests.js --snapshot <unpacked snap directory>
 // The audit saved REST issues, not pulls. Join branch names from the PR bodies and pinned comments to

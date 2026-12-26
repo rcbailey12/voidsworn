@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, execFileSync, spawnSync } = require('node:child_process');
 const { promisify } = require('node:util');
-const { BAR_BASELINE, changedReviews, reviewErrors } = require('./look_template_check');
+const { BAR_BASELINE, barGroups, changedReviews, reviewBars, reviewErrors } = require('./look_template_check');
 
 // The legacy list names real records on main, pinned to their blobs.
 const legacyRows = JSON.parse(fs.readFileSync(path.join(__dirname, 'look_template_legacy.json'), 'utf8')).files;
@@ -29,6 +29,28 @@ assert.match(reviewErrors('```md\n' + pass + '\n```').join('\n'), /missing Ryan'
 assert.match(reviewErrors(fail.replace(/^.*Verdict: PASS.*$/m, '- **Overall verdict: `PASS`.** Ready.')).join('\n'), /Verdict: PASS conflicts/);
 assert.match(reviewErrors(fail.replace(/^.*Verdict: PASS.*$/m, 'Final verdict: PASS')).join('\n'), /Verdict: PASS conflicts/);
 
+// Issue 4619: the groups and items come from Ryan's card. The template must list exactly what the card lists, which the
+// passing case above proves, and items 16 to 19 are needed like any other.
+const BAR = 'docs/RYANS_BAR.md';
+const card = fs.readFileSync(path.join(__dirname, '../../..', BAR), 'utf8');
+const screens = 'Sound and screens';
+assert.deepEqual([13, 15, 16, 17, 18, 19].filter(n => !barGroups(card).get(screens).includes(n)), []);
+for (const n of [16, 17, 18, 19]) {
+  assert.match(reviewErrors(pass.replace(`- ${n}. PASS`, '')).join('\n'), /^Sound and screens needs items 13, 15, 16, 17, 18, 19/);
+  assert.match(reviewErrors(pass.replace(`- ${n}. PASS`, `- ${n}. FAIL`)).join('\n'), /Verdict: PASS conflicts/);
+}
+const beforeUiItems = review => review.replace(/^(?:- )?(?:1[6-9]|[2-9]\d)\. .*\r?\n?/gm, '');
+assert.match(reviewErrors(beforeUiItems(pass)).join('\n'), /Sound and screens needs items/);
+assert.deepEqual(reviewErrors(pass.replace(/(### Sound and screens\r?\n)[\s\S]*$/, '$1\n- n/a\n')), []);
+// A line or group Ryan adds later is asked for without a code change. A card the check cannot read fails loudly.
+const longer = card.trimEnd() + '\n99. "One more line." (R999)\n\n## Feel\n\n100. "Another." (R999)\n';
+assert.match(reviewErrors(pass, barGroups(longer)).join('\n'), /Sound and screens needs items [\d, ]*, 99 or one n\/a line\nFeel needs items 100/);
+assert.deepEqual(reviewErrors(pass.trimEnd() + '\n- 99. PASS\n\n### Feel\n\n- 100. PASS\n', barGroups(longer)), []);
+assert.throws(() => barGroups('# Ryan\'s bar\n'), /has no items/);
+assert.throws(() => barGroups(card + '\n## Feel\n'), /has no items under Feel/);
+assert.throws(() => barGroups(card + '\n13. "Again." (R999)\n'), /item 13 is repeated/);
+assert.throws(() => barGroups('1. "Too early." (R999)\n' + card), /item 1 is outside a group/);
+
 // Prove the standing runner fails a new bad look and a changed bad ear,
 // while leaving an unchanged legacy review alone.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'look-template-'));
@@ -37,7 +59,8 @@ const tools = 'contrib/opus/tools/';
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
 const write = (name, body) => fs.writeFileSync(path.join(root, reviews, name), body);
 try {
-  for (const folder of [reviews, tools]) fs.mkdirSync(path.join(root, folder), { recursive: true });
+  for (const folder of [reviews, tools, 'docs']) fs.mkdirSync(path.join(root, folder), { recursive: true });
+  fs.writeFileSync(path.join(root, BAR), card);
   for (const name of ['run_all_checks.js', 'look_template_check.js', 'ci_diff_base.js', 'checks_baseline.json']) {
     fs.copyFileSync(path.join(__dirname, name), path.join(root, tools, name));
   }
@@ -65,6 +88,9 @@ try {
   assert.match(failure, /look_new\.md: missing Ryan's bar heading/);
   assert.match(failure, /ear_changed\.md: Verdict: PASS conflicts/);
   assert.doesNotMatch(failure, /look_legacy\.md/);
+  write('look_new.md', beforeUiItems(pass));
+  write('ear_changed.md', ear);
+  assert.match(run(1), /look_new\.md: Sound and screens needs items 13, 15, 16, 17, 18, 19/);
   write('look_new.md', pass);
   write('ear_changed.md', ear.replace('13. PASS', '13. PASS checked'));
   assert.match(run(0), /2 changed look or ear reviews/);
@@ -97,6 +123,25 @@ try {
   fs.rmSync(legacyFile);
   // A baseline that cannot be proven fails loudly instead of checking nothing.
   assert.throws(() => changedReviews(root, head, 'f'.repeat(40)), /baseline f{40} could not be fetched/);
+  // Issue 4619: a main push reads old reviews again, so each answers the card it landed under. Otherwise the next line Ryan
+  // adds would pass its own pull request and then turn main red on every older review.
+  const land = (message, files) => {
+    for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(root, name), body);
+    git('add', '--', 'docs', reviews);
+    commit(message);
+    return git('rev-parse', 'HEAD').trim();
+  };
+  const old = reviews + 'look_old_card.md', fresh = reviews + 'look_new_card.md';
+  land('Review under the short card', { [BAR]: beforeUiItems(card), [old]: beforeUiItems(pass) });
+  let tip = land('Ryan adds four lines', { [BAR]: card, [fresh]: pass });
+  const problems = sha => Object.fromEntries([...reviewBars(root, sha, [old, fresh])]
+    .map(([file, groups]) => [file, reviewErrors(fs.readFileSync(path.join(root, file), 'utf8'), groups).length]));
+  assert.deepEqual(problems(tip), { [old]: 0, [fresh]: 0 }, 'a main push');
+  assert.deepEqual(problems(pin), { [old]: 1, [fresh]: 0 }, 'a pull request answers the card in its own tree');
+  fs.writeFileSync(path.join(root, old), 'Edited, not committed.\n\n' + beforeUiItems(pass));
+  assert.deepEqual(problems(tip), { [old]: 1, [fresh]: 0 }, 'an uncommitted edit answers the current card');
+  tip = land('Old review edited after the card grew', {});
+  assert.deepEqual(problems(tip), { [old]: 1, [fresh]: 0 }, 'a landed edit answers the card it landed under');
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
@@ -121,7 +166,9 @@ async function checkShallowCheckout() {
     fs.writeFileSync(path.join(origin, 'side.txt'), 'not on main'); run(origin, 'add', '.'); commit(origin, 'Side');
     const side = run(origin, 'rev-parse', 'HEAD');
     run(origin, 'checkout', '-q', '-');
-    for (const name of ['look_a.md', 'look_b.md']) {
+    fs.mkdirSync(path.join(origin, 'docs'));
+    for (const [name, bar] of [['look_a.md', beforeUiItems(card)], ['look_b.md', card]]) {
+      fs.writeFileSync(path.join(origin, BAR), bar);
       fs.writeFileSync(path.join(origin, reviews, name), pass); run(origin, 'add', '.'); commit(origin, 'Push ' + name);
     }
     run(tmp, 'clone', '-q', '--depth=1', '--no-local', '--', 'file://' + origin.replace(/\\/g, '/'), shallow);
@@ -171,6 +218,9 @@ async function checkShallowCheckout() {
     assert.equal(fs.existsSync(guard), false);
     assert.deepEqual(changedReviews(shallow, head, base), [reviews + 'look_a.md', reviews + 'look_b.md']);
     assert.throws(() => changedReviews(shallow, head, side), /is not an ancestor of HEAD/);
+    // The older card is not in this blob-less checkout until it is read (issue 4619).
+    assert.deepEqual([...reviewBars(shallow, head, [reviews + 'look_a.md', reviews + 'look_b.md'])]
+      .map(([file, groups]) => [file, groups.get(screens).includes(19)]), [[reviews + 'look_a.md', false], [reviews + 'look_b.md', true]]);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
