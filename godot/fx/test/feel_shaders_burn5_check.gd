@@ -272,8 +272,9 @@ func _ship(host: Node3D, fx: FX, id: String, faction: String, cls: String, size:
 
 
 func _kick() -> void:
-	for row: Array in [["meridian", "Cruiser", 1.0, true, 0.28], ["sunward", "Dreadnought", 1.18, true, 0.0],
-			["chorus", "Cruiser", 1.0, true, 0.1], ["meridian", "Destroyer", 0.6, false, 0.0]]:
+	# [faction, class, size, big, core delay, punch, shake] (issue 4748: each tier has its own kick)
+	for row: Array in [["meridian", "Cruiser", 1.0, true, 0.28, 0.014, 0.42], ["sunward", "Dreadnought", 1.18, true, 0.0, 0.018, 0.45],
+			["chorus", "Cruiser", 1.0, true, 0.1, 0.014, 0.42], ["meridian", "Destroyer", 0.6, false, 0.0, 0.009, 0.28]]:
 		var fx := RecFX.new()
 		var host := _stage(fx)
 		fx.kill_slowmo = true
@@ -297,14 +298,14 @@ func _kick() -> void:
 		var name := "%s %s" % [row[0], row[1]]
 		var big: bool = row[3]
 		var due := core if big else split
-		var kicks := fx.punches.filter(func(p: Array) -> bool: return is_equal_approx(p[1], 0.018 if big else 0.006))
-		var shakes := fx.shakes.filter(func(p: Array) -> bool: return is_equal_approx(p[1], 0.45 if big else 0.18))
+		var kicks := fx.punches.filter(func(p: Array) -> bool: return is_equal_approx(p[1], row[5]))
+		var shakes := fx.shakes.filter(func(p: Array) -> bool: return is_equal_approx(p[1], row[6]))
 		_check(split >= 0.0 and core >= split - 0.001 and absf(core - split - float(row[4])) < 0.05 and (slow >= 0.0) == big,
 			"%s: breaks at %.2f s and its core goes at %.2f s" % [name, split, core])
 		_check(kicks.size() == 1 and shakes.size() == 1 and absf(kicks[0][0] - due) < 0.001 and absf(shakes[0][0] - due) < 0.001
 			and (not big or absf(slow - due) < 0.001) and (kicks[0][2] as Vector3).distance_to(s.to_world(s.hull.c)) < float(s.hull.L),
 			"%s: one punch and one shake, on the %s: %s %s" % [name, "core flash and slow beat" if big else "break", kicks, shakes])
-		_check(big or not fx.shakes.any(func(p: Array) -> bool: return p[1] >= 0.45), "%s: only a big hull gets the big kick" % name)
+		_check(big or not fx.shakes.any(func(p: Array) -> bool: return p[1] >= 0.42), "%s: only a big hull gets the big kick" % name)
 		await _drop(host, fx)
 
 

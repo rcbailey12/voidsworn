@@ -2046,6 +2046,10 @@ static func _break_stop(fx, at: float, broke: float) -> void:
 			pause[1] = maxi(pause[1], BREAK_STOP)
 
 
+# Issue 4748: what a shield break asks of the camera by the hull's weight (craft, light, medium, heavy, capital): [punch, shake].
+const BREAK_FEEL := [[0.004, 0.10], [0.006, 0.16], [0.008, 0.20], [0.010, 0.24], [0.012, 0.30]]
+
+
 func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	if _shield_mat == null:
 		return
@@ -2054,7 +2058,7 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	hit_power(fx, true)
 	# Issue 4032: stripping the shield is a turning point: a 2-frame hit-stop and a small camera punch (every look).
 	_break_stop(fx, fx.now, fx.now)
-	fx.punch(fx.now, 0.008, root.global_position)
+	fx.punch(fx.now, BREAK_FEEL[clampi(weight, 0, 4)][0], root.global_position)
 	if _fail_look == 1:
 		_break_shear(fx, quad, hit_lp)
 		return
@@ -2217,7 +2221,7 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var k = scale_k()
 	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.12), 2.4 * k, 3.2, 0.14, true)
 	fx.light(wp + wn * 2.0, T, 0.4, 4.0, sc, 0, 0.0, booked)
-	fx.shake(T, 0.12, wp)
+	fx.shake(T, BREAK_FEEL[clampi(weight, 0, 4)][1], wp)
 	# the knot where the field closes, and its ring of sparks flat along the hull
 	var Tk: float = T + close
 	# the Glasswrights' pale field needs a bigger knot to read against their pale hulls (matches the shader's band)
@@ -2230,7 +2234,9 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 		fx.light(p + n * 1.5, Tk, 0.35, 5.0 * gk, sc, 0)
 		# Compact additive faction-tinted shatter ring and sparks at the closing knot (RULEBOOK 6.9a, issue 3323 r2).
 		SHIELD_LAYER.break_shock(fx, p, n, Tk, k * gk, sc, 2.8 * k * gk, 0.20, true, self)
-		SHIELD_LAYER.break_sparks(fx, p, n, Tk, k * gk, faction, 12, false, sc))
+		SHIELD_LAYER.break_sparks(fx, p, n, Tk, k * gk, faction, 12, false, sc)
+		if not dead:   # issue 4748: the field closing is heard, unless the ship died first
+			_cue(fx, "shield", p, 0.6, {"variant": faction, "rate": 0.72}))
 	if _cage:
 		_cage_break_bits(fx, qd, T, close)
 
@@ -4630,11 +4636,11 @@ func working_fleet_state() -> Dictionary:
 
 
 # Issue 1752: a damage sound through the battle's sound node (fx.sound(), as the missed-shot pass-by), if there is one.
-func _cue(fx, name: String, p: Vector3, gain := 1.0) -> void:
+func _cue(fx, name: String, p: Vector3, gain := 1.0, extra := {}) -> void:
 	_wlog(["sound", name, fx.now])
 	var sx = fx.sound() if fx.has_method("sound") else null
 	if sx != null:
-		sx.play(name, {"pos": p, "gain": gain})
+		sx.play(name, {"pos": p, "gain": gain}.merged(extra))
 
 
 # Issue 1752 (plan row 3): the stage 4 cutout opening. Every hull vents; metal hulls also shear (glass, bio and obsidian
@@ -4820,7 +4826,8 @@ func section_break(fx, i: int) -> void:
 	hit_power(fx, true, 0.62, 0.55)
 	_break_stop(fx, fx.now, fx.now)
 	fx.punch(fx.now, 0.008, p)
-	fx.shake(fx.now, 0.2, p)
+	fx.shake(fx.now, 0.28, p)
+	_cue(fx, "boom_m", p, 0.5, {"variant": faction, "rate": 0.9})
 	_wlog(["section_break", i, 1 if plume else 0, fx.now])
 
 

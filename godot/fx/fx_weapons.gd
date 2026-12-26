@@ -412,7 +412,9 @@ const SPECIAL_HITS := {"nova": ["torp", RAM_FORCE], "chain_boom": ["torp", RAM_F
 # Issue 4556 (audit F05, F08): what a hit asks of the clock and the camera: [frames stopped, frames on a crit, punch, shake].
 # The crit's frames are asked for at the contact, because its own beat comes 0.12 s later, while _hit_stop's gate is shut.
 # A ram is the hardest shove in REACT_IMPULSE, so it has its own row.
-const HIT_FEEL := {"ram": [6, 6, 0.018, 0.55], "ordnance": [4, 6, 0.012, 0.4], "heavy": [1, 3, 0.004]}
+# Issue 4748: a heavy shell's shake is a jolt that only comes with its stop, so a six-shell volley jolts once.
+const HIT_FEEL := {"ram": [6, 6, 0.018, 0.55], "ordnance": [4, 6, 0.012, 0.4], "heavy": [1, 3, 0.004, 0.24]}
+const CRIT_SHAKE := 0.22   # issue 4748: a crit's own beat, CRIT_BEAT after the contact
 # A ram's second, lighter jolt: [seconds after the contact, shake, world units further down the ram's line]
 const RAM_FOLLOW := [0.1, 0.3, 14.0]
 # Issue 4556 (audit F13): the zoom nudge of an area blast. It never stops the clock: each ship it strikes brings its own stop.
@@ -5501,11 +5503,11 @@ static func _contact_frame(target) -> Transform3D:
 
 # Issue 4283: every impact that stops the clock (a heavy shell, a torpedo, a rocket, a Chorus wound, a crit) goes through the
 # one gate issue 4032 gave heavy shells. The first one in PEN_STOP_GAP holds the frame, so eight rockets land as one beat
-# and never a stutter. Shake and punch stay with each hit; `kick` is a camera punch that only comes with the stop.
+# and never a stutter. Shake and punch stay with each hit; `kick` (a camera punch) and `jolt` (a shake) only come with the stop.
 # Every stop asks from the clock's own queue, in time order, so a crit's beat never holds the gate against a hit that lands
 # before it. fx.later would run a beat that is already due at once, ahead of an earlier hit still queued in the same long
 # frame. Queued, it still counts in this step, or in the next one when asked between steps: where hit_pause is read anyway.
-static func _hit_stop(fx, t: float, frames: int, kick := 0.0, at := Vector3.ZERO) -> void:
+static func _hit_stop(fx, t: float, frames: int, kick := 0.0, at := Vector3.ZERO, jolt := 0.0) -> void:
 	var ask := func l_hit_stop() -> void:
 		if t < float(fx.dstate.get("pen_stop_at", -INF)) + PEN_STOP_GAP:
 			return
@@ -5513,6 +5515,8 @@ static func _hit_stop(fx, t: float, frames: int, kick := 0.0, at := Vector3.ZERO
 		fx.hit_pause(t, frames)
 		if kick > 0.0:
 			fx.punch(t, kick, at)
+		if jolt > 0.0:
+			fx.shake(t, jolt, at)
 	fx._queue_later([t, ask, fx._later_serial])
 
 
@@ -5625,7 +5629,10 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				bio or Tg.faction == "glasswrights")
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
 	if heavy_pen and hull_present:
-		_hit_stop(fx, T, HIT_FEEL["heavy"][1 if crit else 0], HIT_FEEL["heavy"][2], p)
+		# An ordinary gun battery (force 6) shares the heavy one's weight class, so its force tells them apart: it keeps the
+		# stop, the punch and its own 0.08 shake, and a shell jolts the view only from the heavy battery's force (10) up.
+		var ordinary: bool = lk == "macro" and _struck_force(fx, hd) < WW.BAND_STARTS[1]
+		_hit_stop(fx, T, HIT_FEEL["heavy"][1 if crit else 0], HIT_FEEL["heavy"][2], p, 0.0 if ordinary else HIT_FEEL["heavy"][3])
 	part_us = fx.impact_part("impact:mark", part_us)
 	if not organic.is_empty():
 		if hull_damage or glance or bool(hd.get("killed", false)):
@@ -5633,9 +5640,9 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 			if torp:
 				_ordnance_feel(fx, lk, T, p, dir, hd)
 			elif beam:
-				fx.shake(T, 0.1, p)
+				fx.shake(T, 0.18 if w >= 3 else 0.1, p)
 			if crit:
-				fx.shake(T + CRIT_BEAT, 0.15, p)
+				fx.shake(T + CRIT_BEAT, CRIT_SHAKE, p)
 				_hit_stop(fx, T + CRIT_BEAT, 2)
 				fx.punch(T + CRIT_BEAT, 0.006, p)
 		fx.impact_part("impact:rupture", part_us)
@@ -5676,7 +5683,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	if crit:
 		if bio:
 			# Keep the critical beat without layering a generic hot impact over the wet splat.
-			fx.shake(T + CRIT_BEAT, 0.15, p)
+			fx.shake(T + CRIT_BEAT, CRIT_SHAKE, p)
 			_hit_stop(fx, T + CRIT_BEAT, 2)
 			fx.punch(T + CRIT_BEAT, 0.006, p)
 		elif surface:
@@ -6212,7 +6219,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 	_molten_light(fx, event, Tg, w)
 	if not beam_pose.is_empty():
 		beam_pose["lights"].append({"event": event, "site": tg, "lift": lift})
-	fx.shake(T,0.1,p)
+	fx.shake(T, 0.18 if w >= 3 else 0.1, p)   # issue 4748: a heavy lance hits harder, still with no stop (pick 1A)
 
 
 # Issue 1587: an ion hull hit crawls. 2 or 3 short (0.4 s) lightning threads jump from the contact across nearby plating
@@ -6687,7 +6694,7 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 		_throw_sparks(fx, p, n, n, T, k * 1.2, _spark_faction(Tg), 10, 18.0, 0.8, "shell")
 	_throw_debris(fx, p, n, n, T, k, 3, 8.0, 0.2, 0.8, "shell", Tg.faction if Tg != null else "metal", false, Tg, frame)
 	fx.light(p if ordnance else p + n * 2.0 * k, T, 0.12 if ordnance else 0.3, 1.3 if ordnance else 7.5, glow, 0, 0.0, false, false, fx.LIGHT_SPEC_BLAST)
-	fx.shake(T,0.15,p); _hit_stop(fx, T, 2); fx.punch(T,0.006,p)
+	fx.shake(T,CRIT_SHAKE,p); _hit_stop(fx, T, 2); fx.punch(T,0.006,p)
 
 
 const TURRET_LIGHT_KICK := 0.14   # a turreted gun outside SHOOTER_RECOIL: its barrel stroke (heavy guns 0.30 to 0.42)

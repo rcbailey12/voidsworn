@@ -8046,8 +8046,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	else:
 		_spawn_ship_debris(fx, s, break_origin, inherited, 4 + w * 3, h.L * 0.025, 0.0, false, xf)
 	if not s.death_big:   # issue 4540: a big hull's kick lands with its core flash (fx.gd resolve_death_core)
-		fx.punch(T, 0.006, center)
-		fx.shake(T, 0.18, center)
+		var destroyer: bool = s.death_tier == "destroyer"   # issue 4748: it breaks harder than a frigate, still with no stop (R73)
+		fx.punch(T, 0.009 if destroyer else 0.006, center)
+		fx.shake(T, 0.28 if destroyer else 0.22, center)
 	# the pieces: real parts of the hull, as rigid bodies that drift and burn
 	var wreck = {"id": s.id, "t0": T, "nodes": [], "mats": [], "lights": [], "fires": [], "speed": 1.0, "organic": organic, "heat_births": {}, "heat_life": {}, "cut_events": [], "settled": false}
 	_set_fate(fx, s, wreck)
