@@ -135,6 +135,7 @@ class Bare extends Battle:
 	var actor := ""
 	var last_pick := ""
 	var end_kind := ""
+	var end_ship_id := ""
 	var late_gen := 0
 	var menu_seen := false
 	var compare := false
@@ -244,8 +245,12 @@ class Bare extends Battle:
 	func _end_ship(how: String) -> void:
 		end_kind = how
 		# The card is cleared inside _end_ship. A spent ship on it is only an inspection.
-		actor = sel if _usable(_sel_unit()) else _up_ship()
+		end_ship_id = sel if _usable(_sel_unit()) else _up_ship()
+		var calls := orders.size()
 		super._end_ship(how)
+		# Check after the caller returns too: clearing the card after _cmd loses this pick.
+		if orders.size() != calls and last_pick != "" and sel != last_pick:
+			fail("P9: End lost the hand-over to " + last_pick)
 		end_kind = ""
 
 	func unspent() -> Array:
@@ -277,10 +282,9 @@ class Bare extends Battle:
 			fail("P1: %s ended a ship inside the hand-over guard" % key)
 		var before := unspent()
 		var round_n := int(api.R.B.round)
-		if _active_id() != "":
-			actor = _active_id()
-		elif end_kind == "":
-			actor = sel
+		actor = _active_id()
+		if actor == "":
+			actor = sel if end_kind == "" else end_ship_id
 		last_pick = ""
 		var ok := super._cmd(f)
 		check_classic()
