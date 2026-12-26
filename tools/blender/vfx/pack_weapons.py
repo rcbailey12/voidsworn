@@ -67,9 +67,16 @@ SIZE = args.size if args.size is not None else (2048 if base else 1024)
 if SIZE <= 0 or SIZE % 4:
     sys.exit('Atlas size must be a positive multiple of four')
 manifest = dst / ('bake_manifest.json' if base else 'bake_manifest_%s.json' % '_'.join(KINDS[0].split('_')[:2]))
-if manifest.exists():
-    previous = json.loads(manifest.read_text())
-    missing = previous.keys() - {'source', 'size_class'} - set(KINDS)
+# Mixed recipes can own sheets outside the first kind's naming prefix.
+for existing in dst.glob('bake_manifest*.json'):
+    previous = json.loads(existing.read_text())
+    owned = previous.keys() - {'source', 'size_class'}
+    if existing != manifest:
+        overlap = owned.intersection(KINDS)
+        if overlap:
+            sys.exit(f"Sheets tracked by {existing.name}: " + ', '.join(sorted(overlap)))
+        continue
+    missing = owned - set(KINDS)
     if missing:
         sys.exit('Refusing partial manifest overwrite, missing: ' + ', '.join(sorted(missing)))
     if base and SIZE < previous['size_class']:

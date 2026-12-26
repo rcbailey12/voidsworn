@@ -19,13 +19,30 @@ for (const [name, scratch, bake, pack] of [
   assert.equal(calls.length, name === 'rebake' ? 1 : 2);
   for (const call of calls) {
     assert.match(call, /--python-exit-code 1 -P /);
-    assert.ok(batch.includes(call + '\nif errorlevel 1 exit /b 1'));
+    assert.ok(batch.includes(call + '\nif not "%ERRORLEVEL%"=="0" exit /b 1'));
   }
   assert.ok(batch.indexOf(pack + '.py') > batch.indexOf(calls.at(-1)));
   assert.ok(batch.includes(pack + '.py "%' + scratch + '%" "%DEST%"'));
   if (name === 'rebake') {
     assert.ok(batch.includes('mkdir "%OUT%" || exit /b 1'));
     assert.ok(batch.includes('if not exist "%OUT%\\bake.json" exit /b 1'));
+    if (process.platform === 'win32') {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rebake stub '));
+      try {
+        // Leave a partial manifest behind, as a crashing Blender can.
+        const stub = batch.replace(calls[0], 'echo {} > "%OUT%\\bake.json"\ncmd /d /c exit /b -1073740791')
+          .replace(/^.*pack_routes\.py.*$/m, 'echo packed > packed.txt')
+          .replace(/^cd \/d .*$/m, 'cd /d "%~dp0"');
+        assert.doesNotMatch(stub, /blender\.exe|python\.exe/i);
+        fs.writeFileSync(path.join(dir, 'stub.bat'), stub.replace(/\n/g, '\r\n'));
+        const result = spawnSync('cmd.exe', ['/d', '/c', '.\\stub.bat', 'scratch'], { cwd: dir });
+        assert.equal(result.status, 1);
+        assert.ok(fs.existsSync(path.join(dir, 'scratch/bake.json')), String(result.stdout) + result.stderr);
+        assert.ok(!fs.existsSync(path.join(dir, 'packed.txt')));
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
   } else {
     assert.match(batch, /pack_weapons\.py "%BAKE%" "%DEST%" muzzle,impact --size 2048/);
   }
@@ -63,7 +80,7 @@ try {
     'from pathlib import Path',
     'for i in range(16):',
     '    np.save("field_%02d.npy" % i, np.ones((8,8,3), dtype=np.float16))',
-    '    for kind in ("muzzle", "impact", "lw_test_a", "lw_test_b"):',
+    '    for kind in ("muzzle", "impact", "lw_test_a", "lw_test_b", "lw_body_core_star"):',
     '        Path(kind).mkdir(exist_ok=True)',
     '        Image.new("RGBA", (8,8), (180,0,80,0)).save("%s/lit_%02d.png" % (kind,i))',
   ].join('\n')]);
@@ -79,6 +96,8 @@ try {
   const last = path.join(tmp, 'field_15.npy');
   fs.renameSync(last, last + '.hold');
   run(plume, /field_15/);
+  run(['-c', 'import numpy as np\nnp.save("field_15.npy", np.full((8,8,3), np.nan))']);
+  run(plume, /Invalid drive plume frame.*field_15/);
   assert.ok(!fs.existsSync(path.join(tmp, 'engines')));
   fs.renameSync(last + '.hold', last);
   run(plume);
@@ -91,6 +110,11 @@ try {
   bake('muzzle');
   run(weapons, /16-frame records/);
   bake('muzzle', 'impact');
+  const impact = path.join(tmp, 'impact/lit_15.png');
+  fs.renameSync(impact, impact + '.hold');
+  run(weapons, /lit_15\.png/);
+  assert.ok(!fs.existsSync(path.join(tmp, 'weapons/muzzle')));
+  fs.renameSync(impact + '.hold', impact);
   run(weapons);
   const pair = read('weapons/bake_manifest.json');
   assert.equal(pair.size_class, 2048);
@@ -105,6 +129,16 @@ try {
   assert.equal(layers.size_class, 1024);
   run([...weapons, 'lw_test_a'], /partial manifest overwrite/);
   assert.deepEqual(read('weapons/bake_manifest_lw_test.json'), layers);
+  const trail = { lw_trail_exhaust_torp: {}, lw_body_core_star: {}, size_class: 1024 };
+  write('weapons/bake_manifest_lw_trail.json', trail);
+  bake('lw_body_core_star');
+  fs.mkdirSync(path.join(tmp, 'weapons/lw_body_core_star'));
+  const sheet = path.join(tmp, 'weapons/lw_body_core_star/lw_body_core_star_color.png');
+  fs.writeFileSync(sheet, 'original');
+  run([...weapons, 'lw_body_core_star'], /bake_manifest_lw_trail\.json/);
+  assert.equal(fs.readFileSync(sheet, 'utf8'), 'original');
+  assert.deepEqual(read('weapons/bake_manifest_lw_trail.json'), trail);
+  assert.ok(!fs.existsSync(path.join(tmp, 'weapons/bake_manifest_lw_body.json')));
   // A zero fourth band must not erase data in RGB during filtering.
   run(['-c', [
     'from PIL import Image',

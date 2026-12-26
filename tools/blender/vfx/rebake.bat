@@ -11,7 +11,7 @@ set "DEST=%OUT%\atlases"
 if not "%~2"=="" set "DEST=%~f2"
 echo Packing to "%DEST%"
 "%VT%\blender\blender-4.5.14-windows-x64\blender.exe" -b -t 8 --python-exit-code 1 -P tools/blender/vfx/bake_route_b.py -- "%OUT%" --resolution 128 --tile 768 --seeds 3
-if errorlevel 1 exit /b 1
+if not "%ERRORLEVEL%"=="0" exit /b 1
 if not exist "%OUT%\bake.json" exit /b 1
 "%USERPROFILE%\Downloads\ComfyUI_windows_portable\python_embeded\python.exe" tools/blender/vfx/pack_routes.py "%OUT%" "%DEST%" --route b --production
 exit /b %ERRORLEVEL%
