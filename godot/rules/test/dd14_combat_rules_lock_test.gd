@@ -18,7 +18,8 @@ func _init() -> void:
 		quit(2)
 		return
 	r = api.R
-	for test in [_gun, _ticks, _blasts, _volley_extras, _nonlethal, _ram, _wall, _engines, _shield_turn, _rise]:
+	for test in [_gun, _ticks, _blasts, _volley_extras, _nonlethal, _ram, _wall, _engines,
+			_nothing_broken, _intact_engine, _shield_turn, _rise]:
 		var before := checks
 		test.call()
 		check(checks > before, "%s ran" % test.get_method())
@@ -246,6 +247,61 @@ func _engines() -> void:
 	r.repairSection(e, "eng", 1.0)
 	r.runCommand("enemy", r.BOSS_CMD["chorus"], 1)
 	check(not r.useAbility(e) and e.hp == 180 and eng.hp == eng.max - 1 and e.st.engine > 0, "burning boss refuses repairs")
+
+
+func _nothing_broken() -> void:
+	for source in ["gun", "ram"]:
+		fresh({"admiral": "vesh", "fac_player": "hullbreakers", "fleet": ["c_reaver"],
+			"lineage": {"id": "vesh", "picks": [], "capstone": 1}})
+		var eng: Dictionary = p.sec.eng
+		r.damageSection(p, "eng", eng.max - 1, e)
+		r.systemDamage(p, "eng")
+		check(eng.hp == 1 and p.st.engine == 1, source + " starts with a damaged, slowed engine")
+		p.facing = 3
+		r.rng.rnd_seed(1)   # The ram does not roll a fresh system hit after the repair.
+		if source == "ram":
+			check(r.ramUnit(e), "ram into the stern")
+		else:
+			r.applyHit(e, e.weapons[0], p, 10, 2)
+		check(r.B.tr.get("nothingSaved") == 1 and eng.hp == eng.max and not eng.get("broken"),
+			source + " triggers Nothing Stays Broken on the engine")
+		check(p.st.engine == 0, source + " capstone repair clears the engine critical")
+		r.startSideTurn("player")
+		check(p.mp == p.speed, source + " restores full movement next turn")
+
+
+func _intact_engine() -> void:
+	for repair in ["weldMatters", "growHurts", "regrow"]:
+		for quad in [0, 1]:
+			var adm := "vesh" if repair == "weldMatters" else "mending"
+			var key := adm + ":A:0:0"
+			fresh({"admiral": adm, "fac_player": r.ADMIRALS[adm].fac,
+				"fleet": ["c_reaver" if adm == "vesh" else "b_spitter"],
+				"lineage": {"id": adm, "picks": [] if repair == "regrow" else [key], "capstone": null}})
+			# A critical on a different section can still roll Engines hit.
+			var gun: Dictionary = r.mkWeapon("battery", "F", {})
+			var res := {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}
+			e.crit = 100
+			e.fx.critSys = 1
+			r.rng.rnd_seed(557)
+			r.landVolley(e, gun, p, {"quad": quad, "shBefore": 0, "shots": [true], "called": null, "res": res,
+				"per": func(_rear, _bonus): return 8.0})
+			var section: String = r.SEC_OF_QUAD[quad]
+			var label: String = repair + " after " + section + " critical"
+			check(res.sys == "Engines hit" and p.st.engine == 1 and p.sec.eng.hp == p.sec.eng.max
+				and p.sec[section].hp < p.sec[section].max, label + " leaves the engine at full HP")
+			p.burning = true
+			check(r._mend_worst_first(p, 1.0).is_empty(), label + " refuses a burning ship")
+			r._regrow_sections(p, 50)
+			check(p.st.engine == 1 and p.sec[section].hp < p.sec[section].max, label + " keeps the penalty while burning")
+			p.burning = false
+			if repair == "regrow":
+				check(r.useAbility(p), "Chorus Regrow")
+			else:
+				r.B.treeChoices = {"ship": p.id}
+				r.runCommand("player", r.ADMIRALS[adm].cmd, 1)
+				check(r.B.treeStats.get(key, 0) > 0, label + " uses the upgraded Restore")
+			check(p.hp == p.maxHp and p.sec[section].hp == p.sec[section].max and p.st.engine == 0, label + " repairs the ship and clears the penalty")
 
 
 func _shield_turn() -> void:

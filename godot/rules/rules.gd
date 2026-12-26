@@ -2317,7 +2317,7 @@ func legionRise(u, quiet = false) -> bool:
 	CombatRecords.ship_returned(B, RUN, u)
 	if jt(u.get("sec")):
 		for k in u["sec"].keys():
-			repairSection(u, k, TB.LEGION_HP); u["sec"][k]["hp"] = max(1, JSM.jsround(u["sec"][k]["max"] * TB.LEGION_HP))
+			_mend_section(u, k, max(1, JSM.jsround(u["sec"][k]["max"] * TB.LEGION_HP)))
 	u["risen"] = B["round"]; fstat("eclipse", "revive")
 	emit({"t": "risen", "unit": u["id"], "q": int(u["q"]), "r": int(u["r"])})
 	emit_structured({"t": "death_save", "unit": u["id"], "kind": "reanimate", "hp": u["hp"]})
@@ -3835,19 +3835,29 @@ func riderCrit(att) -> float:
 	if att.get("riderCritR") != null and att["riderCritR"] == B["round"]: a += riderN("anuket")
 	if jt(att.get("isSq")) and jt(att.get("extra")) and riderOn("mott"): a += riderN("mott")
 	return a
-# A partial patch keeps engine criticals. Rebuilding a broken section also restores its lost stats below.
-func _mend_section(t, sec, s: Dictionary, amount: float) -> void:
-	s["hp"] = min(s["max"], s["hp"] + amount)
-	if sec == "eng" and s["hp"] >= s["max"]: t["st"]["engine"] = 0
+# An uncalled critical can slow an intact engine. Fleet repairs may spend their whole budget elsewhere.
+func _clear_full_engine_crit(u) -> void:
+	var eng = u["sec"].get("eng")
+	if eng != null and not jt(eng.get("broken")) and eng["hp"] >= eng["max"]:
+		u["st"]["engine"] = 0
 
 func repairSection(t, sec, frac) -> bool:
-	if jt(t.get("burning")): return false
 	var s = g(t.get("sec"), sec)
 	if s == null: return false
+	var amount := JSM.jsround(s["max"] * frac)
+	if jt(s.get("broken")): return _mend_section(t, sec, max(1, amount))
+	if s["hp"] > 0: return _mend_section(t, sec, s["hp"] + amount)
+	return false
+
+# Every repair writes its target HP here. Only a rebuild restores the section's lost systems.
+func _mend_section(t, sec, target_hp: float) -> bool:
+	if jt(t.get("burning")): return false
+	var s: Dictionary = t["sec"][sec]
+	s["hp"] = min(s["max"], target_hp)
 	if not jt(s.get("broken")):
-		if s["hp"] > 0: _mend_section(t, sec, s, JSM.jsround(s["max"] * frac))
+		if sec == "eng": _clear_full_engine_crit(t)
 		return false
-	s["broken"] = false; s["hp"] = max(1, JSM.jsround(s["max"] * frac))
+	s["broken"] = false
 	if sec == "prow":
 		for w in t["weapons"]:
 			if w["arc"] == "F" and ge(w.get("off"), 99): w["off"] = 0
@@ -3872,6 +3882,7 @@ func _rider_patch(u) -> Variant:   # issue 1651 Vesh rider: the worst section, b
 # or not, and what is left over goes to the next, so the ship never mends less than an even spread would. A middle section
 # that carries no flank gun and no shield waits until last. Returns the sections it mended.
 func _mend_worst_first(u, share: float) -> Array:
+	if jt(u.get("burning")) or share <= 0.0: return []
 	var out := []; var pool := 0.0; var order := _sorted_keys(u["sec"])
 	for k in order: pool += float(u["sec"][k]["max"]) * share
 	var rank := func(k) -> float:
@@ -3884,20 +3895,22 @@ func _mend_worst_first(u, share: float) -> Array:
 		if give <= 0.0: continue
 		pool -= give; repairSection(u, k, give / float(s["max"]))
 		if float(s["hp"]) > had: out.append(k)   # a leftover under half a point mends nothing
+	_clear_full_engine_crit(u)
 	return out
 func _regrow_sections(u, healed) -> void:
-	if jt(u.get("burning")) or not (u.get("sec") is Dictionary): return
+	if jt(u.get("burning")) or healed <= 0 or not (u.get("sec") is Dictionary): return
 	# Overflow damages the hull independently. Spend only this heal, restoring disabled systems first.
 	for broken in [true, false]:
 		for k in u["sec"]:
-			if healed <= 0: return
+			if healed <= 0: break
 			var s = u["sec"][k]
 			if jt(s.get("broken")) != broken: continue
 			var add = min(healed, s["max"] - s["hp"])
 			if add <= 0: continue
 			if broken: repairSection(u, k, float(add) / s["max"])
-			else: _mend_section(u, k, s, add)
+			else: _mend_section(u, k, s["hp"] + add)
 			healed -= add
+	_clear_full_engine_crit(u)
 
 func damageSection(t, sec, dmg, by) -> void:
 	if not jt(t.get("sec")) or not jt(t["sec"].get(sec)) or dmg <= 0: return
@@ -3907,8 +3920,10 @@ func damageSection(t, sec, dmg, by) -> void:
 	s["hp"] = max(0, s["hp"] - dmg)
 	if s["hp"] > 0 or jt(s.get("broken")): return
 	var nb = treeSkill("nothingBroken")
-	if nb != null and t["side"] == "player" and z0(B["tr"].get("nothingSaved")) < (2 if capM3("nothingBroken") else 1):   # issue 1650 Scrap Never Quits: twice
-		B["tr"]["nothingSaved"] = z0(B["tr"].get("nothingSaved")) + 1; s["hp"] = s["max"]; treeFx(t, "nothingBroken", "the weld holds")   # Vesh capstone 2
+	if nb != null and t["side"] == "player" and not jt(t.get("burning")) and z0(B["tr"].get("nothingSaved")) < (2 if capM3("nothingBroken") else 1):   # issue 1650 Scrap Never Quits: twice
+		B["tr"]["nothingSaved"] = z0(B["tr"].get("nothingSaved")) + 1
+		_mend_section(t, sec, s["max"])
+		treeFx(t, "nothingBroken", "the weld holds")   # Vesh capstone 2
 		if B["tr"]["nothingSaved"] == 2: m3Fx(t, "nothingBroken", "the weld holds a second time")
 		return
 	s["broken"] = true
@@ -7494,7 +7509,7 @@ func runCommand(side, c, tier) -> bool:
 				for k in secFixed:
 					if jt(u["treeRebuilt"].get(k)): continue
 					u["treeRebuilt"][k] = 1; var sE = u["sec"][k]; var addB = JSM.jsround(sE["max"] * float(beyond["n"]))
-					sE["max"] = sE["max"] + addB; sE["hp"] = min(sE["max"], sE["hp"] + addB); treeFx(u, "restoredBeyond", "the section is rebuilt stronger")
+					sE["max"] += addB; _mend_section(u, k, sE["hp"] + addB); treeFx(u, "restoredBeyond", "the section is rebuilt stronger")
 			if p and ninth != null and is_same(u, chosen) and not firedNinth: firedNinth = true; treeFx(u, "restoreNinth", "the ninth frame is restored")
 			if p and tenth != null and is_same(u, chosen) and not firedTenth:
 				firedTenth = true; treeFx(u, "tenthFrame", "the tenth frame is restored")
@@ -7510,7 +7525,7 @@ func runCommand(side, c, tier) -> bool:
 				for kB in secFixed:
 					if jt(u["treeBolted"].get(kB)): continue
 					u["treeBolted"][kB] = 1; var sB = u["sec"][kB]; var addBl = JSM.jsround(sB["max"] * float(bolted["n"]))
-					sB["max"] = sB["max"] + addBl; sB["hp"] = min(sB["max"], sB["hp"] + addBl); treeFx(u, "doubleBolted", "the plate is double-bolted")   # Vesh T3a
+					sB["max"] += addBl; _mend_section(u, kB, sB["hp"] + addBl); treeFx(u, "doubleBolted", "the plate is double-bolted")   # Vesh T3a
 			if p and bites != null and hp0 < u["maxHp"] * 0.5 and u["hp"] >= u["maxHp"] * 0.5:
 				u["treeDmgCarry"] = {"r": B["round"] + 1, "n": bites["n"]}; treeFx(u, "packBites", "the pack bites on")   # Vesh T3b
 			if p and front != null and is_same(u, front) and (frontFlag == null or not is_same(u, frontFlag)): treeFx(u, "scrapFront", "the scrap goes to the front")   # Vesh T2a
