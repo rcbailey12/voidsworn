@@ -23,10 +23,6 @@ const SKIP_DIRS = new Set(['.godot', 'gen']);   // the editor cache and built sh
 // that reads the rules directly, so the missing function changes nothing today (issue 4084 review).
 const BASELINE = {
   'godot/scenes/battle/battle.gd|setup_from_api': 'probes story/battle_voice.gd for a battle_api.gd reader that was never written; falls back to setup_from_rules(api.R, V)',
-  'godot/scenes/battle/battle.gd|battle_kind': '_api_battle_kind probes battle_api.gd for a wrapper that never landed; falls back to api.R.B.cfg, read once in _begin',
-  'godot/scenes/battle/battle.gd|tables': '_api_tables probes battle_api.gd for tables(), which never landed; falls back to api.R.TB',
-  'godot/scenes/battle/battle.gd|run_info': '_api_admiral probes battle_api.gd for run_info(), which never landed; falls back to api.R.RUN.admiral',
-  'godot/scenes/battle/battle.gd|take_not_ported': '_api_not_ported probes battle_api.gd for take_not_ported(), which never landed; falls back to api.R.not_ported',
 };
 
 // Every function name a script defines, outside comments and strings (one file-level scan, gdscript_scan.js).

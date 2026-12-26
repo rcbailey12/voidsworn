@@ -223,7 +223,9 @@ func _check_watchdog() -> void:
 	b.busy = true
 	b.held = true
 	b.last_progress = 2000.0
-	_check(b._watch_progress(2061.0) and b.stopped.begins_with("softlock"), "a fight that stalls is caught with the window minimised too")
+	_check(not b._watch_progress(2061.0) and b.stopped == "", "a single sleep jump during a fight does not stop the battle")
+	_check(not b._watch_progress(2091.0) and b._watch_progress(2122.0) and b.stopped.begins_with("softlock"),
+		"a fight that stalls across frames is caught with the window minimised too")
 	b.free()
 	var plain := BattleScript.new()
 	_check(not DisplayServer.window_can_draw() and not plain._window_held(), "headless never draws and keeps its watchdog")
