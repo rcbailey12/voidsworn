@@ -19,6 +19,8 @@
 //     suggested action (release, replace or retain) for the Board. Report only: nothing is released, relabelled or edited.
 // Delivery counts against the current run only (issue 3927): a merged PR hides a job only if it lands the run that is
 // current now. A date-only heading ("run 2 (Board Dec 13 2026)") does not let a PR merged earlier that day count.
+const { dateNear } = require('../../../tools/ci/date_near');
+
 const HOUR = 3600e3;
 const FLAG_HOURS = 2;
 const JOB_LABELS = ['codex', 'opus', 'muse', 'neon', 'deepseek', 'sonnet'];
@@ -72,8 +74,12 @@ function runStart(i, section) {
   const stamp = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2},?(?: 20\d\d)?|20\d\d-\d\d-\d\d)(?:,? (?:at )?|T)?(\d\d?:\d\d(?::\d\d)?)?/i.exec(heading);
   if (stamp) {
     let date = stamp[1].replace(',', '');
-    if (!/20\d\d/.test(date)) date += ' ' + (i.updated_at || i.created_at || '').slice(0, 4);
-    const time = Date.parse(date + ' ' + (stamp[2] || '00:00') + ' UTC');
+    if (!/20\d\d/.test(date)) {
+      // The heading was written before the update, so "Dec 30" on an issue updated on Jan 2 is last year's (issue 4619).
+      // A month ahead leaves room for a run booked after New Year.
+      date = dateNear(date, i.updated_at || i.created_at, { aheadDays: 31 })?.toISOString().slice(0, 10);
+    }
+    const time = date ? Date.parse(date + ' ' + (stamp[2] || '00:00') + ' UTC') : NaN;
     if (Number.isFinite(time)) return { at: time, dayEnd: stamp[2] ? null : time + 24 * HOUR, run };
   }
   return { at: Date.parse(/\brun 1\b/i.test(heading) && i.created_at || i.updated_at || i.created_at), dayEnd: null, run };
@@ -378,10 +384,17 @@ function reportWaiting(w) {
 
 // A worker reply or a link to a different commit is not a review pin. Use the opener and explicit verdict/head lines.
 // Neon's delta looks open "Neon look r3 (delta): FIX FIRST (head <sha>)" (PR 3841, Dec 13); a look note with no verdict changes nothing.
-const REVIEW_OPENER = /^(?:(?:Artoo|Neon|Board|Muse|Duet|Opus|Codex|Astra)\b.{0,30}?\b(?:review|look|follow-up|verdict|audit)|Review\b|Verdict\b|MERGE\b|APPROVE\b|PASS\b|FIX FIRST\b|REQUEST CHANGES\b|BLOCKING\b)/i;
+const REVIEW_OPENER = /^(?:(?:Artoo|Neon|Board|Muse|Duet|Opus|Claude|Codex|Astra|DeepSeek)\b.{0,30}?\b(?:review|look|follow-up|verdict|audit)|Review\b|Verdict\b|MERGE\b|APPROVE\b|(?:CODE )?PASS\b|FIX FIRST\b|REQUEST CHANGES\b|BLOCKING\b)/i;
 function reviewHeader(body) {
   const lines = (body || '').trim().replace(/[*`]/g, '').split(/\r?\n/);
   return [lines[0], ...lines.slice(1).filter(l => /^(?:Verdict|Head|Commit|SHA)\s*:/i.test(l))].join(' ');
+}
+
+// Who signed a verdict. Two names of one model family are one reviewer, as in tools/pc/review_verdict.js.
+const FAMILY = { opus: 'claude', astra: 'codex' };
+function signer(header) {
+  const name = /^(?:Artoo|Neon|Board|Muse|Duet|Opus|Claude|Codex|Astra|DeepSeek)\b/i.exec(header)?.[0].toLowerCase() || 'unsigned';
+  return FAMILY[name] || name;
 }
 
 function headStatus(sha, reviews, comments, look) {
@@ -398,20 +411,29 @@ function headStatus(sha, reviews, comments, look) {
   }
   if (look && look.pin && sha?.startsWith(look.pin)) events.push({ at: look.at, header: look.verdict, look });
   events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  let fix = null, reviewed = false;
+  const fixes = new Map(); // open findings by who holds them, newest last
+  let reviewed = false;
   for (const e of events) {
     const line = e.header;
+    // A formal request for changes and a look have their own keys, because no CODE PASS settles them.
+    const key = e.state === 'CHANGES_REQUESTED' ? 'veto' : e.look || /^[^:]*\blook\b/i.test(line) ? 'look' : signer(line);
+    const hold = fix => { fixes.delete(key); fixes.set(key, fix); };
     const reason = e.state === 'CHANGES_REQUESTED' ? 'REQUEST CHANGES' : /^Artoo\b/i.test(line) ? 'Artoo' : null;
-    const verdict = /(?:^|:\s*)(MERGE|APPROVE|PASS|BLOCKING|REQUEST CHANGES|FIX FIRST)\b(?! WITH CHANGES)/i.exec(line)?.[1].toUpperCase();
-    if (reason) fix = { reason, at: e.at };
+    const verdict = /(?:^|:\s*)(MERGE|APPROVE|CODE PASS|PASS|BLOCKING|REQUEST CHANGES|FIX FIRST)\b(?! WITH CHANGES)/i.exec(line)?.[1].toUpperCase();
+    if (reason) hold({ reason, at: e.at });
     else if (e.state === 'APPROVED' || ['MERGE', 'APPROVE', 'PASS'].includes(verdict)) {
-      fix = null;
+      fixes.clear();
+      reviewed = true;
+    } else if (verdict === 'CODE PASS') {
+      // Reviews are blind, so this settles only the same reviewer's FIX FIRST. Anyone else's still stands (RULEBOOK 2.10).
+      fixes.delete(signer(line));
       reviewed = true;
     } else {
       const blocker = verdict || /\b(FIX FIRST|REQUEST CHANGES)\b/i.exec(line)?.[1].toUpperCase();
-      if (blocker) fix = { reason: blocker, at: e.at, look: e.look };
+      if (blocker) hold({ reason: blocker, at: e.at, look: e.look });
     }
   }
+  const fix = [...fixes.values()].at(-1) || null;
   return { reviewed: reviewed && !fix, fix };
 }
 function headReviewed(sha, reviews, comments) {

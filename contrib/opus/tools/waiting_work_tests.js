@@ -336,10 +336,69 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   assert.deepEqual(idle([{ ...run1, merged_at: '2026-12-13T23:20:00Z' }], at, timed), [], 'an unnamed PR merged after a timed start delivers');
 }
 
+// Issue 4619: CODE PASS is a review (RULEBOOK 2.10), in the forms live PRs use. Reviews are blind, so it settles only the same
+// reviewer's FIX FIRST on that head. It never settles another reviewer, a look, Artoo or a formal request for changes.
+{
+  const at = 'abcdef12';
+  const cases = [
+    // [comments from oldest to newest, the finding still open (null: reviewed), formal reviews]
+    [['Neon blind review R1: CODE PASS at ' + at], null],
+    [['**Claude blind review R2: CODE PASS** at `' + at + '`'], null], // PR 4607
+    [['Neon (review): CODE PASS at ' + at + '\n\nNo blockers.'], null], // the helper's form
+    [['CODE PASS at ' + at + ' (Neon)'], null],
+    [['Neon review\nHead: ' + at + '\nVerdict: CODE PASS'], null],
+    [['Astra blind review R1: CODE PASS at ' + at, 'Neon blind review R1: CODE PASS at ' + at], null],
+    [['Neon blind review R1: FIX FIRST at ' + at, 'Neon blind review R2: CODE PASS at ' + at], null],
+    [['Opus blind review R1: FIX FIRST at ' + at, 'Claude blind review R2: CODE PASS at ' + at], null], // one family
+    [['Astra blind review R1: FIX FIRST at ' + at, 'Neon blind review R1: CODE PASS at ' + at], 'FIX FIRST'],
+    [['Neon blind review R1: CODE PASS at ' + at, 'Astra blind review R1: FIX FIRST at ' + at], 'FIX FIRST'],
+    [['Astra blind review R1: FIX FIRST at ' + at, 'Neon blind review R1: FIX FIRST at ' + at,
+      'Neon blind review R2: CODE PASS at ' + at], 'FIX FIRST'],
+    [['Astra blind review R1: FIX FIRST at ' + at, 'Neon blind review R1: CODE PASS at ' + at, 'Board review at ' + at + ': MERGE'], null],
+    [['Neon look r1: FIX FIRST (head ' + at + ')', 'Neon blind review R1: CODE PASS at ' + at], 'FIX FIRST'],
+    [['Neon look r1: FIX FIRST (head ' + at + ')', 'Neon look r2: PASS (head ' + at + ')'], null],
+    [['Artoo’s review: ' + at + ' has two findings', 'Neon blind review R1: CODE PASS at ' + at], 'Artoo'],
+    [['CODE PASS at ' + at], 'REQUEST CHANGES', [{ commit_id: sha, state: 'CHANGES_REQUESTED', submitted_at: t(9), body: '' }]],
+    [['Neon blind review R1: CODE PASS at 12345678'], undefined], // another head: neither reviewed nor blocked
+    [['Neon blind review R1: CODE PASS WITH CHANGES at ' + at], undefined],
+  ];
+  const result = analyzeWaiting({
+    pulls: cases.map(([, , formal = []], i) => pr(200 + i, { head_reviews: formal })),
+    comments: cases.flatMap(([bodies], i) => bodies.map((body, k) => note(200 + i, 5 - k, body))),
+  }, now);
+  for (const [i, [bodies, open]] of cases.entries()) {
+    assert.equal(result.needsFix.find(x => x.pr === 200 + i)?.reason, open ?? undefined, bodies.join(' | '));
+    assert.equal(result.unreviewed.some(x => x.pr === 200 + i), open === undefined, bodies.join(' | '));
+  }
+}
+
+// Issue 4619: a heading with no year takes it from the update that followed it, across New Year too.
+{
+  const start = (heading, updated_at) => new Date(runStart({ updated_at }, '## THIS IS THE JOB NOW (Board ' + heading + ': run 2)\n').at).toISOString();
+  for (const [heading, updated, expected] of [
+    ['Dec 30, 18:00 UTC', '2027-01-02T09:00:00Z', '2026-12-30T18:00:00.000Z'],
+    ['Dec 30', '2027-01-02T09:00:00Z', '2026-12-30T00:00:00.000Z'],
+    ['Dec 31 23:50 UTC', '2027-01-01T00:05:00Z', '2026-12-31T23:50:00.000Z'],
+    ['Jan 1, 00:05 UTC', '2027-01-01T00:05:00Z', '2027-01-01T00:05:00.000Z'],
+    ['Jan 2, 08:00 UTC', '2026-12-31T22:00:00Z', '2027-01-02T08:00:00.000Z'],
+    ['Dec 13 19:30 UTC', '2026-12-14T09:00:00Z', '2026-12-13T19:30:00.000Z'],
+    ['Dec 10, 18:00 UTC', '2027-08-20T09:00:00Z', '2026-12-10T18:00:00.000Z'], // an old heading is never in the future
+    ['Dec 30 2026, 18:00 UTC', '2027-01-02T09:00:00Z', '2026-12-30T18:00:00.000Z'],
+    ['2026-12-30 18:00', '2027-01-02T09:00:00Z', '2026-12-30T18:00:00.000Z'],
+    ['Feb 31', '2027-03-04T09:00:00Z', '2027-03-04T09:00:00.000Z'], // no such day: the update time stands in
+  ]) assert.equal(start(heading, updated), expected, heading + ' updated ' + updated);
+  // The effect on the report: work merged on New Year's Eve delivers the Dec 30 run instead of leaving it idle.
+  const issue = { ...job(4700, ['opus'], '## THIS IS THE JOB NOW (Board Dec 30, 18:00 UTC: run 1)\n'), updated_at: '2027-01-02T09:00:00Z' };
+  const landed = { number: 4701, state: 'closed', merged_at: '2026-12-31T12:00:00Z', head: 'opus/issue-4700', title: 'Issue 4700: x', body: '' };
+  const idle = pulls => analyzeWaiting({ openIssues: [issue], pulls }, Date.parse('2027-01-02T10:00:00Z')).idle.map(x => x.issue);
+  assert.deepEqual(idle([landed]), []);
+  assert.deepEqual(idle([{ ...landed, merged_at: '2026-12-29T12:00:00Z' }]), [4700], 'work from before the run does not deliver it');
+}
+
 // An empty board says so.
 const quiet = reportWaiting(analyzeWaiting({ openIssues: [], issues: [], pulls: [], reviews: [] }, now));
 assert.match(quiet, /0 items, 0 over 2 hours/);
-console.log('waiting_work_tests: PASS (idle job, lifted holds, held jobs inspected, current-run delivery, Neon verdicts, unreviewed green, no checks, conflict)');
+console.log('waiting_work_tests: PASS (idle job, lifted holds, held jobs inspected, current-run delivery, New Year headings, Neon verdicts, CODE PASS, unreviewed green, no checks, conflict)');
 
 // Optional: node contrib/opus/tools/waiting_work_tests.js --snapshot <unpacked snap directory>
 // The audit saved REST issues, not pulls. Join branch names from the PR bodies and pinned comments to
