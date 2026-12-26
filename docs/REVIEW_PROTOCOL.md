@@ -63,8 +63,8 @@ does it too, file a follow-up unless this PR makes it worse.
   - Visual review (Neon on visuals, audio and effects, RULEBOOK 3.13): deliver `PASS` for a clean look or listen, or
     `FIX FIRST` to hold. `PASS` is comment-only: posted through `tools/pc/review_verdict.js` it never triggers a
     GitHub `APPROVE` and never requests auto-merge.
-  - Technical cross-review from any assigned non-author reviewer (Board (Opus) for Codex and DeepSeek code, Codex
-    Astra for Board-built code; Neon on code-only PRs that have no visual scope, R577): deliver `CODE PASS` for
+  - Technical cross-review follows RULEBOOK 2.10. Assign the active Board seat for Codex and DeepSeek code
+    and a non-author family for Board-built code. Only eligible non-author reviewers deliver `CODE PASS` for
     correctness and spec, or `FIX FIRST` to hold. `CODE PASS` is comment-only on the same terms as `PASS`.
   - Merge authorization: only the Board posts `MERGE` or `APPROVE`, after it has verified for itself that the
     reviews RULEBOOK 2.10 asks for at the PR's review tier are in on the current head, or carried forward from the reviewed

@@ -16,7 +16,7 @@ screen. The worked example is the campaign map's Briefing layout.
 Lime Tactical is retired (R191). Every screen moves to the orders sheet, the look Ryan passed on the campaign map's rail
 (R176, contrib/opus/briefs/campaign_rail_orders_sheet.md) and carried over to the battle screen. Build new screens from this
 section. The live battle HUD uses the Tier 3 kit (`godot/ui/theme/t3_kit.gd`). See RULEBOOK 9.5 and
-"The battle screen (H5 with H6-B)" below (R570).
+"The battle screen (H8-1 and H6-B)" below (R570).
 
 - **One accent, the ember (#ff8a3a, glass_shell.gd MAP_EMBER).** It marks the next action and what it acts on: the action
   box, the odds, "Your turn", the ship that is up (its name on the board and its ring), the hovered hex. Nothing else is
@@ -65,39 +65,29 @@ section. The live battle HUD uses the Tier 3 kit (`godot/ui/theme/t3_kit.gd`). S
 - Palette and faces come from godot/ui/theme/glass_shell.gd (MAP_EMBER, TEXT, TEXT2, TEXT3, HUNTER, GLACIER, sheet_name,
   sheet_body, sheet_medium, num). A screen adds what is missing to the theme, never loose numbers of its own.
 
-### The battle screen (H5 with H6-B, issue 3350, R570)
+### The battle screen (H8-1 and H6-B, issues 3370 and 3350, R570)
 
-Ryan picked it Dec 7 to 8 2026 (UI rounds 3224, 3275, 3282). References: docs/shots/issue-3282-neon/battle_hud_H5.png,
+Ryan chose the layout in UI rounds 3224, 3275 and 3282. Concept references: docs/shots/issue-3282-neon/battle_hud_H5.png,
 battle_hud_H6B.png and battle_hud_H6B_hover_pin.png; spec contrib/neon/reviews/ui_refine_1207.md. The battle screen is the
 one place panels are allowed: bevelled frames and recessed wells with real depth, authored icons, never flat (Ryan, Dec 7
 22:09 UTC). The bottom deck holds your active ship only: a top-down paper-doll from the ship's own silhouette with PROW,
 MID and ENG states inside the hull, the shared shield as a thin outline or bar (no circle, Ryan Dec 8 09:15 UTC), move pips,
-one row per weapon (arc glyph, big hit %, short bar and range on hover) and icon orders. KEEL remains in game.
-Ryan chose H8-1 with a button to collapse it to H8-5. Remember that choice (issue 3282 run 5, build 3370).
-3350 and 3370 run now (R580, Dec 13): they reach the playtest build once Ryan OKs the pictures, else they follow it; the UI
-never holds the playtest. The fleet rail stays on the left. Enemy detail in 3350 uses H6-B. Hovering a ship
-shows a small readout next to it (hull, shield, your best hit %). Clicking pins
-the full target card beside it (paper-doll with latest damage, armour and evasion chips, your hit % per weapon, called shot
-by clicking a section on the silhouette, no circle or ring round the target). One card at a time. Every number comes from godot/rules.
+one row per weapon (arc glyph, big hit %, short bar and range on hover) and icon orders.
+The deck defaults to H8-1. A button collapses it to H8-5. Remember the choice (issue 3370). The fleet rail stays
+on the left and pages when full. Hover a ship for hull, shield, best hit chance and the next click's action.
+Click to pin one H6-B target card between the Ship Card and Orders deck (issue 4269). Brackets mark the ship.
+Show current section damage, armor, evasion and each gun's hit chance. Let the player call a shot on the
+silhouette. Read the figures from godot/rules.
 
-In planning (issue 4073, Ryan's Playtest 4, Dec 17 2026), the hover readout changes from "Click to aim" to "Click again to fire".
-An aimed card ends in the deck's filled ember button. Both buttons name the whole plan, including every
-gun in a split volley. "Hull aimed · called shot optional" sits beside HULL until a section is called.
+In planning the hover changes from "Click to aim" to "Click again to fire" (issue 4073). The ember button on the
+Orders deck names the whole plan, including a split volley. See "Planning a ship's turn" for B12B fire controls.
 X, Esc or a click on empty space closes the card and keeps the aim. Clicking the aimed ship reopens the card.
 A second click on an enemy with no shot planned only closes its card.
 Both deck sizes show the armed weapon and how to aim it, even over a move plan with Teaching tips off. Click All guns
 or the same weapon row to reset. The first six rows also have number keys.
 
-### The battle screen before issue 3350 (KEEL, issue 1021)
-
-Use `contrib/muse/design/battle_hud_split_2026_11/mockups/keel_v5.png` as the layout reference. Turn and objective sit at
-top left, fleet and Heat, Hunter, and Menu at top right. The board is sharp and centred. The 248 px bottom shelf at 1080p
-reads left to right: ship, one shield pool and one hull bar, weapon checklist, target and damage in words, then the main
-action and orders. The fleet strip shows names, hull and shield bars, and each ship's own silhouette. It pages in a narrow
-window or when the whole fleet cannot fit. The floating log above the shelf is about half as dark as the shelf. It starts
-with three lines; click Log to show only the latest, or switch it off in Menu > Controls. The L key opens the full history.
-Shortcut labels stay off the shelf. Read the ship asset code from the same ShipView that draws the board. Rebuild icons from
-the reviewed GLBs with `godot/ui/battle/icons/make_silhouettes.gd` when the installed ship set changes.
+Read the ship asset code from the same ShipView that draws the board. Rebuild icons from the reviewed GLBs with
+`godot/ui/battle/icons/make_silhouettes.gd` when the installed ship set changes.
 
 What moved behind a hover or a key (all still reachable):
 
@@ -105,7 +95,7 @@ What moved behind a hover or a key (all still reachable):
 |---|---|
 | captain, armour, evasion, turns, sections, perks, the key list | hover the ship's name |
 | a gun's damage, cost, reload, arc words | hover the gun; click it or press its number to arm it alone |
-| the target's hull, shield pool and side coverage | hover the target's name |
+| the target's hull and shield pool | hover the ship or pin its card |
 | the Hunter block (aboard, flees when, adaptations, weakness) | hover the Hunter line |
 | Heat gauge | "Heat 3"; hover for the rules behind it |
 | the unacted set, who the enemy can reach first | the count in the top line; hover it |
@@ -133,10 +123,10 @@ The ship's turn is a plan on screen until the player commits it. Code: `battle.g
   turn the ghost in place: `plan` is then `{q, r, f, rot}`, checked with `_turns_ok` (canRotate on a copy, spending what a
   rotate spends: a skill's free turn, a free pivot, then movement and a turn charge), and the commit calls `api.rotate`
   once per step, as Q/E always did, so a free turn is spent at the commit and the move counter is not touched. A click on
-  the ghost on the ship's own hex commits it. Enemy with a red ring: every free gun that bears from the ghost aims at it. An enemy no gun reaches, with
+  the ghost on the ship's own hex commits it. Enemy in reach: every free gun that bears from the ghost aims at it. An enemy no gun reaches, with
   nothing planned yet, plans a Burn and fire (the ghost stands on its stop).
-- The ghost is the see-through hull with a bright outline (an inverted shell, `GHOST_EDGE`); picked enemies wear the lock
-  ring; the card lists the move, each pick with its expected damage from the ghost, and the free guns left.
+- The ghost is the see-through hull with a bright outline (an inverted shell, `GHOST_EDGE`); brackets mark the pinned
+  target. The card lists the move, each pick with its expected damage from the ghost, and the free guns left.
 - Moving or turning the ghost keeps the picks whose guns still bear and says which fell away.
 - Fire only from the bottom orders deck, with Enter or Space, or by clicking a picked, aimed enemy again while its card
   is open. The pinned Target Card has no Fire button (B12B, rule 9.17a). With no shots planned, a second click on the
@@ -146,7 +136,7 @@ The ship's turn is a plan on screen until the player commits it. Code: `battle.g
 - With nothing planned, Space or G ends the ship (issue 4320). Backspace pops one step. With no plan open it is the rules' undo of a played move (9.17). Esc closes the card first,
   then clears the whole plan. Any rules command clears the plan.
 - While a plan is open the card's status line says what the plan does, ahead of the ship's flags (they move to its tip).
-  Its keys are on the buttons' hovers (R593): Ryan wants every action clearly understood (Nov 22). Enemies a click would aim at wear the red ring; the target block shows each gun's hit chance from the ghost.
+  Its keys are on the buttons' hovers (R593): Ryan wants every action clearly understood (Nov 22). The target block shows each gun's hit chance from the ghost.
 - While any event plays (a commit, an enemy turn) the whole bottom sheet steps aside: ship, guns, odds, orders and the
   fleet strip (`hud.set_playing(busy)`, ledger `playing`); the log stays. It pops back when the event ends (issue 1708,
   Ryan Nov 22: "hide the card during the scene and then pop it back up").
@@ -241,13 +231,13 @@ battle rewards. See [the seeded check and picture list](../shots/after_win_1177/
 
 ### Pre-playtest Tier 1 and 2 UI polish (Dec 12 2026, PRs #3742, #3743, #3744, #3745)
 
-- **Battle HUD on KEEL (`#3737`, PR `#3744`):** committed-volley forecasts total the saved firing set consistently; Controls and ship details state mode-aware End ship wording (end ship in Alternating, end fleet turn in Classic); hover detail tooltips scroll via wheel while yielding wheel input over a multipage fleet strip and refit cleanly on width-only resizes.
+- **Battle HUD (`#3737`, PR `#3744`):** committed-volley forecasts total the saved firing set consistently; Controls and ship details state mode-aware End ship wording (end ship in Alternating, end fleet turn in Classic); hover detail tooltips scroll via wheel while yielding wheel input over a multipage fleet strip and refit cleanly on width-only resizes.
 - **Title, Loading and Career (`#3738`, PR `#3742`):** Continue suppresses broken or empty-fleet previews while keeping recovery reachable; Title ember accent tracks one active hovered or focused row; Career guards malformed or null profile and story fields across both Service Record and Medals at 90% to 130% scale.
 - **Core loop and Campaign screens (`#3733`, `#3739`, PRs `#3743`, `#3745`):** Sector 3 victory awards persistent meta progression (40 Renown, 12 Admiral Mastery XP, or 18 Shadow XP) instead of dead-end captain promotions; Debrief spotlights earned distinctions, unlock effects and targets; genuine combat defeats grant a participation floor (8 Renown / 2 XP, zero on Abandon); Admiral selection uses a dossier desk, and Fleet/Manifest/Event screens guard exhausted intel outcomes and 130% scale wrapping.
 
 ### Tier 3 UI checks (Ryan, Dec 12 2026, R578; hold lifted Dec 13, R580)
 
-Tier 3 runs now (R580): battle HUD (3350, 3370), shipyard R6 (3352), campaign map D2 (3809), the shared Tier 3 kit (3808),
+Tier 3 covers the battle HUD (3350, 3370), shipyard R6 (3352), campaign map D2 (3809), the shared Tier 3 kit (3808),
 debrief, admiral desk (AD-4, 3891) and Settings (ST-4, 3892). **It covers every screen, not only these (R585, Ryan Dec 13 20:38
 UTC: "Make sure that style of UI carries through across all UI, not just those screens"):** title and menus, between-fight
 cards, event modals, help, the rules page, key bindings, career and the market all move to the kit's frames, wells and one
@@ -261,7 +251,7 @@ playtest, and it never holds it. Every Tier 3 screen passes these five checks al
    readout ticks, and a brief hull or shield scar lag. Leave: a sharp shutter retract, never a lingering fade-out.
 2. **Three shared world motifs across all six factions, never per-faction UI chaos:** 60-degree hex corner chamfers, tick
    dividers and arc wedges that echo the hex grid; the same GLB ship silhouettes with PROW, MID and ENG section cutaways on the
-   battle HUD (H5 with H6-B), the shipyard (R6) and the debrief; restrained Hollow Sun calibration ticks on targeting, map jumps
+   battle HUD (H8-1 and H6-B), the shipyard (R6) and the debrief; restrained Hollow Sun calibration ticks on targeting, map jumps
    and loading.
 3. **Five-screen side-by-side sign-off, logos and titles removed:** battle HUD, campaign map, shipyard R6, admiral desk and
    Settings. They share one border, corner and bevel grammar, the same colour meanings and icon weights, and no one-off
@@ -474,8 +464,8 @@ One screen is one or two build runs and one or two capture runs, plus one Ryan l
 
 ## 8. Current battle screen
 
-The battle HUD uses the orders sheet in the KEEL layout (issue 1021, RULEBOOK 9.5). The enemy's violet markers, the acting
-enemy's lavender ring and the mint ring under your other ships are board colours this rollout did not change.
+The H8-1 orders deck collapses to H8-5. The H6-B target card docks beside it (section 2, RULEBOOK 9.5).
+Keep the enemy's violet markers, the acting enemy's lavender ring and the mint ring under your other ships.
 
 ## 9. Seat
 

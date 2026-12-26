@@ -16,7 +16,8 @@ hegemony). Use `godot/rules/faction_ids.gd` to translate.
    live in `.claude/rules/` for every seat (pc-harness, ships, godot-battle, godot-ui).
 3. Read the relevant heading in `docs/playbooks/`. For dispatch, check "The seats" in `contrib/opus/LOOP.md`.
 4. For visual, sound or feel work, answer the applicable groups in `docs/RYANS_BAR.md` on every review.
-5. For ruling history, look up the R number in `contrib/opus/findings/`. Never follow `docs/archive/`.
+5. Look up rulings by R number in `contrib/opus/findings/`, then `contrib/opus/findings_archive/` and
+   `docs/archive/findings/`. Use the archives for history only. Follow the live rule.
 
 Read `.agents/skills/README.md` before using skills. Its house notes win. See `docs/agents/issue-tracker.md` for tickets,
 `GLOSSARY.md` and `docs/agents/domain.md` for terms and decisions. Use rulings instead of ADRs.

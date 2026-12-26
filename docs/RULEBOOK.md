@@ -19,8 +19,8 @@ RECIPE.md, AGENTS.md). Why: filed rulings never reached the documents builders r
 rules.
 
 0.3 **Which document wins.** This book, then the playbook for the area, then AGENTS.md, then briefs. HANDOFF.md and LOOP.md
-win for current status only. Between two of Ryan's rulings the later one wins, and the entry here is edited, never only a new
-ruling row. Why: old wording was left reading as the rule (R183). Set: Board. The numbered rules in the path-scoped files
+win for current status only. Between two of Ryan's rulings the later one wins, and the Board updates the live rule and its ruling
+file together (2.15). Why: old wording was left reading as the rule (R183). Set: Board. The numbered rules in the path-scoped files
 linked below are part of this book with the same priority.
 
 0.4 **A number in a document is a starting point judged by eye, unless it protects comfort, frame rate, saves, crashes or

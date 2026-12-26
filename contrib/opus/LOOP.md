@@ -1,15 +1,8 @@
 # Board loop state (LOOP.md)
 
 **The Board owns merge decisions (RULEBOOK 2.1).** See HANDOFF.md section 0 for the current occupant. Workers never merge their own PRs.
-On Nov 8 2026 Ryan gave the role to the Claude Code Project thread (R119, 06:39 CST, "you're the owner now").
 
-
-
-## Timers (every scheduled reminder; a fired reminder re-reads this file and the newest rulings before acting)
-
-- None open. None recurring. Earlier one-off reminders of Nov 14 and 15 have all fired; the 07:30 CST one (end the GPU window) was void because Ryan extended the GPU go at 06:51 (the F2 case in contrib/opus/reviews/repo_memory_788.md).
-
-## The Board's standing duties (Ryan, Nov 11 2026, FINDINGS R194)
+## The Board's standing duties (Ryan, Nov 11 2026, R194)
 
 Ryan: "there's a ton still open so I don't want to lose that context and track as we go through. Can we ensure the new board has the required instruction and responsibilities to look through everything and merge, clean, audit, review as needed? The station is a good example of something we already aligned on but is still sitting there. I don't want to lose prior work because of everything else going on."
 
@@ -58,9 +51,9 @@ Seat history: Nov 13 to Nov 28 in `docs/archive/LOOP_history_2026-11-30.md`; Dec
 
 1. Read HANDOFF.md section 0, then only the part of this file the run needs (The seats when dispatching).
 2. Board check: open PRs, open issues and labels (gh api REST, never GraphQL). PC queue folders only when a PC job is running.
-3. Check each new PR's size and review tier against RULEBOOK 2.10 (R597). Review it yourself, by diff, never by title, then sweep its impact (R129): every caller of each changed function, save and old-profile behaviour, the Godot rules and their saved results, every UI path that shows it, which tests actually ran in CI. Check claims against the done-when, look at the shots. Read the PR's Artoo comments on its current head commit and settle each (verify against live main; evidence, not rulings; R295). Merge if good; hold what Holds lists; file a follow-up for anything the sweep finds. Outside-check conditions still open at merge become issues (the PR 680 form) or a line in the PR's FINDINGS row, so none rides on memory (Muse audit 706 finding 10).
+3. Check each new PR's size and review tier against RULEBOOK 2.10 (R597). Review it yourself, by diff, never by title, then sweep its impact (R129): every caller of each changed function, save and old-profile behaviour, the Godot rules and their saved results, every UI path that shows it, which tests actually ran in CI. Check claims against the done-when, look at the shots. Read the PR's Artoo comments on its current head commit and settle each (verify against live main; evidence, not rulings; R295). Merge if good; hold what Holds lists; file a follow-up for anything the sweep finds. Record outstanding checks in the issue body or a follow-up issue (Muse audit 706 finding 10).
 4. Release the next job only to a live seat, one at a time. Before releasing, check it is not already queued or running.
-5. Anything for Ryan goes under "Waiting on Ryan" with a pick and plain trade-offs. In an unattended run use one PushNotification, never AskUserQuestion.
+5. Mark open questions under RULEBOOK 2.4. Batch non-urgent decisions in chat with a pick and picture (1.8).
 6. Tell Ryan only when something lands or needs him: two lines and one image.
 7. Add the batch's LATEST file and commit it to main under RULEBOOK 2.4. Push with timeout 90. Stop.
 8. One send_later check only when a job or a limit reset lands well before the next look. Never chain them.
@@ -83,14 +76,15 @@ Live items waiting on Ryan live in `HANDOFF.md` section 0. Older answered items 
 - A two-ship PC job runs one cmd per ship (stage 3 kept the first ship's CAMJ). A `q_` file that waits blocks the serial queue: wait inside the started window instead. Never merge on a wait loop that timed out.
 - Fresh checkouts include tracked files under `godot/assets/ships` (manifest, props and detail assets) but can lack generated hull GLBs and maps. Use the staged slot or private fleet procedure in `docs/playbooks/pc.md`. Name the fleet source in the brief and preserve tracked inputs. If the probe shows placeholder blocks, stop and report.
 - Ryan may want the GPU while a job is queued: write the job to wait for a go file (`opus207\go.txt` in the #207 job) and commit the file when he says go.
-- For auto_pr refreshes put current results in the push message and durable evidence below this exact line in the PR body:
+- Start the PR body with this exact line and keep the evidence below it (R281):
   `<!-- kept on refresh: notes and evidence below -->`
-  Check the refreshed body, including current results above the marker. Use only `Refs #N`. Merge commits keep the body and existing `opus/` bodies are hand-written.
-- List every GDScript test under `godot/**/test/` in `godot/tools/ci/godot_checks.txt` (headless or gpu). For stale workflows follow RULEBOOK 12.3. The damage look question about the shipped fire caps stays with issue 405 (R80).
+  Check the refreshed body. Use only `Refs #N`.
+- Plain `*_check.gd` and `*_test.gd` files under Godot test folders are discovered by name. List exceptions in
+  `godot/tools/ci/godot_checks.txt` under RULEBOOK 12.3 (R595).
 - Helper PC jobs and ship build runs: see `docs/playbooks/pc.md` (proof jobs, GPU queue, relay-2 in `voidsworn-relay-2`) and `docs/ship_pipeline/ship_job/README.md` (`ship_job.bat`).
 - The docs README is not rewritten by later runs: read the newest run's own last.md before judging what a run did.
 - Braking thruster puffs (fx_ship.gd _rcs) sit at bounding box corners, so on thin or towered hulls they float in empty space (R153). Any capture of a hit shows them about a quarter second after impact. Do not mistake them for weapon gas.
-- GitHub closing words in any commit that lands on main (fix, fixes, close, closes, resolve, resolves followed by #N) close that issue or PR, even inside a LOOP or FINDINGS message: the board's own commit 1429ca3 ('runner model id fix #320') closed PR #320 on Nov 9. Write 'PR #N' or 'see #N' instead.
+- Cite issues as `Refs #N` even in Board bookkeeping commits (RULEBOOK 2.5).
 - Standing issue #256 (Muse outside check) gets closed by any PR that says 'Closes #256'; reopen it and ask for 'Refs #256'.
 - Never list queue\logs, queue_b\logs, queue\done or big shots folders recursively; they are huge. Stage the one file you need.
 - Computer use (R126): File Explorer at click tier; double-click a .bat in Downloads\voidsworn_test, then computer_release_lock straight away (it hides Ryan's other windows while held). Never while he is gaming. Take a screenshot before EVERY click (never chain clicks blind; a vanished window put a double-click on the desktop). Access lapses after 30 idle minutes (re-request). Explorer opens on the 27GL850 monitor.
