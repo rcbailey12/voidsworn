@@ -128,6 +128,7 @@ var _flight_heights := Vector2.ZERO
 var _arrival_tween: Tween
 var _engine_mounts: Array[Vector3] = []
 var _token_ships: Array[Node3D] = []
+var _token_waits: Array[String] = []   # files of the ships the marker was made without (_late)
 var _token_glow: MeshInstance3D
 var _token_light: OmniLight3D
 var _token_rim: OmniLight3D   # issue 4054 B5: a soft key over the fleet, so the parked token reads against the dark
@@ -161,11 +162,15 @@ const WIDE_DIST := 260.0     # where the camera waits during a sliced build: far
 const READ_WAIT_MS := 6000   # this long with no model file landing, and the build goes on without the late ones (_late)
 var _file_reads := {}        # path -> model file of the sector under construction, held so the build finds it loaded
 var _late_files := {}        # path -> true: the files this sector gave up on
+var _bad_reads := {}         # path -> true: its read failed, false: it was only too slow. Kept from sector to sector until a read delivers it
 var _slicing := false        # set by _load_sector for its own _build call; any other _build call runs in one go
 var _slice_t0 := 0
 var _building := false       # the sector is half built: nothing reads or animates it yet
 var _build_gen := 0          # goes up when a build starts or is dropped, so an older build that wakes up stops
 var _build_run: Dictionary   # the run the build reads; a different one makes the build stale
+var _load_gen := 0           # goes up when a covered load starts or is left, so an older load that wakes up stops
+var _cover: CanvasLayer
+var _resume := false         # the map left the tree under its cover: it loads again when it is back
 var _queued_jump := false   # a Jump pressed during loading; it jumps to the confirmed pick when loading clears (a new pick cancels it)
 var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
 var _queued_map: Dictionary # the sector it was confirmed in: stop ids repeat in the next one (issue 4615)
@@ -183,8 +188,16 @@ var _exit_gate_boss_id := ""
 var _exit_gate_marker_pos := Vector2.ZERO
 var _exit_gate_marker_drawn := false
 
+func _enter_tree() -> void:
+	if _resume: _resume_load.call_deferred()
+
+func _resume_load() -> void:
+	if _resume:   # out of the tree again, the load only asks for the next return
+		_resume = false
+		sync()
+
 func _exit_tree() -> void:
-	if _building: _drop_build()
+	if loading or _building: _leave_load()
 	_retire_fleet_prefetches()
 	_dead_hull_shaders.clear()
 	_wreck_assets.clear()
@@ -327,35 +340,52 @@ func _sector_sig() -> String:
 	return str(C.RUN["sector"]) + "|" + FactionIds.stem(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + quality
 
 func _load_sector(sig: String) -> void:
+	_resume = not is_inside_tree()
+	if _resume: return
+	_load_gen += 1
+	var gen := _load_gen
 	loading = true
-	var cover := Loading.new()
+	var cover := Loading.new(); _cover = cover
 	if ui != null and ui.has_method("cover_confirm"): cover.on_confirm = ui.cover_confirm
 	add_child(cover)
 	# Paint the cover before building models or uploading textures.
 	await get_tree().process_frame
-	if _cancel_sector_load(cover): return
+	if gen != _load_gen or _cancel_sector_load(cover): return
 	await get_tree().process_frame
-	if _cancel_sector_load(cover): return
+	if gen != _load_gen or _cancel_sector_load(cover): return
 	_slicing = slice_us >= 0
 	await _build(sig)
+	if gen != _load_gen: return
 	_building = false   # a script error inside the build must not leave the map frozen
 	if _cancel_sector_load(cover): return
 	if root3 == null:   # the build was dropped as stale: load what the run shows now
 		cover.queue_free()
 		loading = false
-		if is_inside_tree(): sync()
+		sync()
 		return
 	_last_pos = _C().RUN.get("pos")
 	_refresh()
 	await sector_world.wait_ready()
-	if _cancel_sector_load(cover): return
+	if gen != _load_gen or _cancel_sector_load(cover): return
 	await Loading.settle(get_tree())
-	if _cancel_sector_load(cover): return
+	if gen != _load_gen or _cancel_sector_load(cover): return
 	_arrive(true)
 	cover.queue_free()
 	loading = false
 	# Changes made during loading get their own covered rebuild.
 	sync()
+
+# The map left the tree under its cover. All of it goes now, not when a wait ends: a wait that wakes finds another number and
+# stops, so it never asks a map without a tree for its next frame. A queued Jump stays queued for the load that follows.
+func _leave_load() -> void:
+	_load_gen += 1
+	_drop_build()
+	if is_instance_valid(_cover): _cover.queue_free()
+	var jump := _queued_jump
+	_queued_jump = false   # or `loading` would try it on the empty map
+	loading = false
+	_queued_jump = jump
+	_resume = true
 
 func _cancel_sector_load(cover: CanvasLayer) -> bool:
 	var C = _C()
@@ -428,37 +458,74 @@ func _read_files(gen: int) -> bool:
 	if gen == 0 or not ResourceLoader.exists(SHIP_VIEW): return true
 	var SV = load(SHIP_VIEW)
 	var left := _sector_files(SV)
-	if DisplayServer.get_name() != "headless":
-		for p in SV.prefetch_ship_scenes(left, true):
-			if not (p in _prefetched_fleet_scenes): _prefetched_fleet_scenes.append(p)
+	_ask_workers(left, true)
 	var until := Time.get_ticks_msec() + READ_WAIT_MS
 	while not left.is_empty():
 		var waiting := left.size()
 		for p in left.duplicate():
 			if SV.is_prefetch_pending(p): continue
-			_file_reads[p] = SV.collect_prefetched(p)
+			var file: Resource = null
+			if not _failed(p):
+				if not _landed(p): _ask_workers([p], true)   # another page let go of the read
+				if SV.is_prefetch_pending(p): continue
+				file = SV.collect_prefetched(p)
 			_prefetched_fleet_scenes.erase(p)
 			left.erase(p)
+			if file != null:
+				_file_reads[p] = file
+				_bad_reads.erase(p)
+			else:
+				_late_files[p] = true
+				_bad_reads[p] = true
 			if not await _breath(gen): return false
 		if left.size() < waiting:
 			until = Time.get_ticks_msec() + READ_WAIT_MS
 			continue
 		if Time.get_ticks_msec() >= until:
-			for p in left: _late_files[p] = true
+			for p in left:
+				_late_files[p] = true
+				_bad_reads[p] = false
 			_retire_fleet_prefetches()
 			push_warning("[load] the sector map goes on without %s: no model file landed for %d ms" % [", ".join(left), READ_WAIT_MS])
 			return true
 		if not await _give_frame(gen): return false
 	return true
 
-# True when a model must stay out for now: a worker still has its file. Asking the loader for it would hold this thread until
-# that worker returns, which may be never. It does not matter who started the read, or in which sector, so every caller asks
-# this right before it asks for the file, on the finished map too. ship_view.gd's reaper takes a late read when it lands, and
-# the next build has the model. A build that gave up on one file starts no other read either: it uses what it has.
+# Puts files on ship_view.gd's load queue. Never headless (issue 4485): that renderer has no lock, so a worker's mesh load would
+# race the map build (as in load_screen.gd), and this thread reads them instead.
+func _ask_workers(paths: Array, first := false) -> void:
+	if paths.is_empty() or DisplayServer.get_name() == "headless" or not is_inside_tree(): return
+	for p in load(SHIP_VIEW).prefetch_ship_scenes(paths, first):
+		if not (p in _prefetched_fleet_scenes): _prefetched_fleet_scenes.append(p)
+
+# True when a worker could not read the file. Collecting that read would try the file again on this thread and hold it for the
+# whole retry, so it is let go of here and noted. Only the next build asks again (_read_files). Ask this once nothing is pending.
+func _failed(path: String) -> bool:
+	if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_FAILED: return false
+	_bad_reads[path] = true
+	_prefetched_fleet_scenes.erase(path)
+	load(SHIP_VIEW).retire_prefetched_scenes([path])
+	return true
+
+func _landed(path: String) -> bool:   # in memory: taking it costs no read
+	return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED or ResourceLoader.has_cached(path)
+
+# True when a model must stay out for now: a worker still has its file, or could not read it. Asking the loader for it would
+# hold this thread until that worker returns, which may be never, or for a second try. It does not matter who started the read,
+# or in which sector, so every caller asks this right before it asks for the file, on the finished map too. ship_view.gd's
+# reaper takes a late read when it lands, and the next build has the model. A build that did without one file starts no other
+# read either: it uses what it has.
 func _late(path: String) -> bool:
-	if path == "" or _file_reads.has(path): return false
-	if _late_files.has(path) or (_building and not _late_files.is_empty()): return true
-	return ResourceLoader.exists(SHIP_VIEW) and load(SHIP_VIEW).is_prefetch_pending(path)
+	if path == "" or _file_reads.has(path) or not ResourceLoader.exists(SHIP_VIEW): return false
+	var SV = load(SHIP_VIEW)
+	if SV.is_prefetch_pending(path) or _failed(path): return true
+	if _landed(path):
+		_bad_reads.erase(path)
+		return false
+	if _building and not _late_files.is_empty(): return true
+	if _bad_reads.get(path, false): return true
+	if _bad_reads.has(path): _ask_workers([path])   # it was only slow, and the reaper has it: a worker reads it again
+	return SV.is_prefetch_pending(path)
 
 func _sector_files(SV) -> Array[String]:
 	var C = _C(); var m = C.RUN["map"]; var theirs = m.get("fac", "meridian")
@@ -509,13 +576,14 @@ func _clear_sector() -> void:
 	if root3 != null: root3.queue_free()
 	root3 = null; sector_world = null; region_scenery = null; _debris = null; _sun_body = {}
 	token = null; _token_glow = null; _token_light = null; _token_rim = null; _wake_node = null
-	_token_ships.clear(); _engine_mounts.clear(); _drones.clear(); props = null
+	_token_ships.clear(); _token_waits.clear(); _engine_mounts.clear(); _drones.clear(); props = null
 	_nodes.clear(); _lanes.clear(); _patrols.clear(); _sync_lights.clear()
 	_wreck_assets.clear(); _caption_slot.clear(); _text_widths.clear(); _late_files.clear()
 	_jump_gate = null; _jump_gate_inner = null
 	_exit_gate_boss_id = ""; _exit_gate_marker_pos = Vector2.ZERO; _exit_gate_marker_drawn = false
 
 func _build(sig: String) -> void:
+	if _building: _retire_fleet_prefetches()   # a direct call takes over from a sliced build: its reads go to the reaper
 	_build_gen += 1
 	var gen := _build_gen if _slicing else 0
 	_slicing = false; _building = true; _slice_t0 = Time.get_ticks_usec()
@@ -537,7 +605,7 @@ func _build(sig: String) -> void:
 	props = Props.new(sys)
 	if gen != 0: _aim_wide(m)
 	sector_world = World.new(); root3.add_child(sector_world)
-	var shell := get_tree().root.get_node_or_null("Main")
+	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
 	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell and shell.settings is Dictionary else ("low" if quality == "low" else "max")
 	var r_motion := _reduce_motion()
 	var r_flashing := _reduce_flashing()
@@ -1637,11 +1705,12 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	_wake_samples.clear()
 	_engine_mounts.clear()
 	_token_ships.clear()
+	_token_waits.clear()
 	var fleet := _token_fleet(); var fs = fleet.pop_front()
 	var h = null
 	# Issue 3755: each ship draws its own faction's model (a captured Meridian hull in a Sunward fleet is a Meridian
 	# hull); the run faction only drives the marker's glow and light below.
-	if fs != null: h = _hull(C.factionOfTpl(fs["tpl"]), str(C.HULLS[fs["tpl"]].get("cls", "Cruiser")), TOKEN_FLAGSHIP_LEN)
+	if fs != null: h = _token_hull(C.factionOfTpl(fs["tpl"]), str(C.HULLS[fs["tpl"]].get("cls", "Cruiser")), TOKEN_FLAGSHIP_LEN)
 	if h != null:
 		t.add_child(h)
 		_add_engine_mounts(h)
@@ -1653,7 +1722,7 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	for mount in _engine_mounts: stern += mount
 	stern /= max(1, _engine_mounts.size())
 	for i in fleet.size():
-		var e = _hull(C.factionOfTpl(fleet[i]["tpl"]), str(C.HULLS[fleet[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
+		var e = _token_hull(C.factionOfTpl(fleet[i]["tpl"]), str(C.HULLS[fleet[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
 		if e != null:
 			e.position = Vector3(-3.8, -0.4, 3.0 if i == 0 else -3.0); t.add_child(e)
 			_add_engine_mounts(e)
@@ -1672,6 +1741,19 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	t.add_child(_token_rim)
 	_set_token_drive(0.0)
 	return t
+
+func _token_hull(fac: String, cls: String, length: float) -> Node3D:
+	var h := _hull(fac, cls, length)
+	if h == null and ResourceLoader.exists(SHIP_VIEW): _token_waits.append(load(SHIP_VIEW).hull_path({"fac": fac, "cls": cls}))
+	return h
+
+# True when the marker was made without a ship whose file is here now. The fleet has not changed, so _token_sig cannot tell.
+func _token_ready() -> bool:
+	return token != null and not _flying and not _token_waits.all(_late)
+
+func _remake_token(at: Transform3D) -> void:
+	token.queue_free()
+	token = _make_token(); root3.add_child(token); token.transform = at
 
 func _add_engine_mounts(h: Node3D) -> void:
 	# _hull wraps the ship view at map scale. Read its actual engine sprites
@@ -1746,7 +1828,8 @@ func _refresh() -> void:
 	_paint_lanes()
 	var fsig = _fleet_sig()
 	if token != null and fsig != _token_sig and not _flying:   # the fleet changed (a hull bought, sold or lost): redraw the token
-		_token_sig = fsig; var p0 = token.position; token.queue_free(); token = _make_token(); root3.add_child(token); token.position = p0
+		_token_sig = fsig; _remake_token(Transform3D(Basis.IDENTITY, token.position))
+	elif _token_ready(): _remake_token(token.transform)
 	if not _flying and token != null: token.position = _token_home()
 	# Tier changes write the base gain. Restore steady lighting before the first visible frame.
 	if props != null and _reduce_flashing(): props.update_blinkers(_t, true)
@@ -1887,15 +1970,7 @@ func _paint_lanes() -> void:
 		L["mat"].set_shader_parameter("col", col); L["mat"].set_shader_parameter("px", w * kk)
 
 func _prefetch_fleet_scenes(C) -> void:
-	# Issue 4485: the headless renderer has no lock, so a worker's mesh load would race the map build (as in load_screen.gd).
-	if DisplayServer.get_name() == "headless" or not is_inside_tree():
-		return
-	var paths := _fleet_files(C)
-	if paths.is_empty():
-		return
-	for p in load(SHIP_VIEW).prefetch_ship_scenes(paths):
-		if not (p in _prefetched_fleet_scenes):
-			_prefetched_fleet_scenes.append(p)
+	_ask_workers(_fleet_files(C))
 
 
 func _fleet_files(C) -> Array[String]:   # a late file stays with the reaper: asking again would take its read back
@@ -2042,6 +2117,7 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 		var nxt = pt[1] + Vector3(cos(a + 0.05) * pt[2], 0, sin(a + 0.05) * pt[2] * 0.6)
 		pt[0].position = p
 		if p.distance_to(nxt) > 0.001: pt[0].look_at(nxt, Vector3.UP); pt[0].rotate_object_local(Vector3.UP, PI * 0.5)
+	if _token_ready(): _remake_token(token.transform)
 	if token != null and not _flying: token.position.y = _token_home().y + sin(_t * 1.4) * 0.2
 	_update_wake()
 	overlay.visible = not backdrop
