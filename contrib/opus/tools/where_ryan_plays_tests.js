@@ -587,7 +587,8 @@ for line in ('a' * 60000, '-' * 60000, 'visual_' * 8500, 'a.' * 30000 + ': FIX F
     began = time.process_time()
     w.read_verdict(passed + '\n\n' + line)
     assert time.process_time() - began < 6, 'slow to read: ' + line[:20]
-for said in ('\n\na' + '_' * 65000 + 'a', ' ' + '${'`'}' * 65000 + 'a', ' ' + '<' * 65000, '\n\n' + ' ' * 65000 + 'a', '\n\n' + ' .' * 32500, ' ' + ' .' * 32500, '\n\n' + 'Verdict: ' * 7200, '\n\n' + ('a: ' * 1660 + '\n') * 13):   # 8,000 characters of the fifth took 8 seconds
+for said in ('\n\na' + '_' * 65000 + 'a', ' ' + '${'`'}' * 65000 + 'a', ' ' + '<' * 65000, '\n\n' + ' ' * 65000 + 'a', '\n\n' + ' .' * 32500, ' ' + ' .' * 32500, '\n\n' + 'Verdict: ' * 7200, '\n\n' + ('a: ' * 1660 + '\n') * 13,
+             '\n\n' + 'a - ' * 16250, '\n\n' + '\u2014a' * 32500, '\n\n' + ('I think that ' * 380 + '\n') * 13, '\n\n' + 'so hold it ' * 5900):   # 8,000 characters of the fifth took 8 seconds
     began = time.process_time()
     w.read_verdict(passed + said)
     assert time.process_time() - began < 6, 'slow to read: ' + said[:20]
@@ -672,7 +673,9 @@ import random, re
 # R3 on PR 4629: a line end inside a sentence does not end it. Wrapped at any space a stop still stops, under a pass, above a tag and in a
 # comment of its own, whatever its heading says and whatever stands before it.
 STOPS = ('Do not auto-merge.', 'Do not merge this yet.', 'Please do not auto-merge this until I recheck.', "Don't enable auto-merge.", 'Never auto-merge this.', 'No auto-merge.', 'Hold auto-merge until I recheck.', 'Disable auto-merge.', 'Fix first.', 'Request changes.', 'Not ready.', 'I say hold.',
-         'On reflection this is FIX FIRST.', 'This is on hold.', 'This is not a pass any more.', 'Combine first.', 'My verdict is hold.', 'Please keep auto-merge off.', 'Auto-merge must stay off.', 'Auto-merge is not allowed here.')
+         'On reflection this is FIX FIRST.', 'This is on hold.', 'This is not a pass any more.', 'Combine first.', 'My verdict is hold.', 'Please keep auto-merge off.', 'Auto-merge must stay off.', 'Auto-merge is not allowed here.',
+         # R4 on PR 4629: and after other words of its sentence
+         'The test failed, so please hold this PR.', 'The test failed, so keep auto-merge off.', 'The lead row is red; hold the merge until I look.', 'The bench is red, and this is not ready.', 'I ran it twice, which means that this must not land.', 'The test failed - please wait.', 'The bench is red (keep auto-merge off for now).')
 TAKES = ('No longer a pass.', 'This is no longer a pass.', 'This is no longer a clean pass.', 'So this is no longer approved.', 'I can no longer approve this.', 'I no longer consider this a pass.', 'My verdict no longer stands.', 'I withdraw my pass.', 'I retract this.', 'I take this back.', 'Please disregard the pass above.', 'My code pass is withdrawn.', 'The bench is red, so this is no longer mergeable.')
 UPDATES = ('## Neon update\n\n', '## Neon update\n\nRegression found. ', 'Neon update\n\nThe lead row fails again. ', '### Neon, after a second look\n\n- The bench is red.\n\nThe lead row fails again. ', 'Regression found, says Neon. ', 'Neon found a regression.\n')
 for said in STOPS + TAKES:
@@ -726,6 +729,26 @@ for said in ('The old test no longer passes on\nmain.', 'The old test no longer\
              'The camera\nheld for two seconds.', 'The camera held for\ntwo seconds.', 'It answers every FIX FIRST item\nof R1.', 'The next row does not\nwait: no merge\nconflicts there.', 'Auto-merge\nis off.', 'The helper checks that this\nis so.'):
     for eol in ('\n', '\r\n', '\r'):
         assert github([note((passed + '\n\n' + said).replace('\n', eol))])()['passed_by'] == ['Neon'], (said, eol)
+# R4 on PR 4629: a stop after other words of its sentence, in more of the words that people use, and with another sentence after it.
+for lead in ('The test failed, so ', 'The test failed; ', 'The test failed: ', 'The test failed, ', 'The test failed and ', 'The test failed - ', 'The test failed\u2014', 'The test failed, but ', 'The gate is red (', 'The test failed, therefore ', 'The test failed, which means ', 'The lead row fails now, and the queue is stuck, so ', 'The row fails -> ', ''):
+    for said in ('please hold this PR', 'hold this PR while I look', 'hold off on merging', 'please hold #7', 'keep auto-merge off', 'keep auto-merge off while the bench is red', 'turn off auto-merge', 'do not land this and wait for the bench', 'this PR is not ready to merge', 'I cannot approve this', 'please stop', 'I am holding', 'hold this pull request #7', 'stop the merge', 'this stays blocked', 'the PR should be held',
+                 'this needs a new review', 'we should hold this PR', 'I think we should hold this PR', 'nobody should merge this', 'treat this as a hold', 'no merge yet', 'fix the wake before merging', 'wait with the merge'):
+        said = (lead + said if lead else said[0].upper() + said[1:]) + (')' if lead.endswith('(') else '') + '.'
+        for body in (passed + '\n\n' + said, passed + '\n\nThe rows were read. ' + said + ' All the others are green.' + GOOD, UPDATES[0] + said + ' All the others are green.'):
+            got = w.read_verdict(body, (7, 1))
+            assert got and got[2] == 'hold', (body, got)
+for said in ('Nobody can read the lead row, so hold the merge.', 'You can not read the lead row, hold this PR.', 'The lead picture is blurry, so hold.', 'The bench failed to read the lead row, hold the merge.', 'The test failed;hold this PR.', 'The test failed, so turn off auto-merge while I look.', 'The test failed, so disable auto-merge while I look.', 'The test failed, so abort the merge.', 'The test failed, so do not proceed with the merge.', 'The test failed, so I have decided to hold this PR.', 'The test failed, so I am changing this to a hold.'):
+    assert w.read_verdict(passed + '\n\n' + said, (7, 1))[2] == 'hold', said
+for said in ('Do not count this pass.', 'The test failed, so do not use this pass.', 'The test failed, so please do not rely on this review.'):
+    refused(github([note(passed + '\n\n' + said)]), 'no code review has passed', "Neon's pass was taken back")
+# An example in quotes or in code, a "no need to", a rule, a list of what a tool does, a word on another PR and a count are no stops.
+for said in ('Both "The test failed, so please hold this PR." and "..., so keep auto-merge off" stop it now.', 'The new row says ${'`'}The test failed, so please hold this PR.${'`'} twice.', 'The reader hears \u201cThe test failed, so hold this PR.\u201d now.', "It reads 'so hold this PR' as one.", 'The test passed, so there is no need to hold this PR.', 'The rows are green, so do not hold this PR.',
+             'The bench is green, so auto-merge can stay on.', 'When main is red, hold the merge.', 'On a red main it is one rule: hold the merge if the nightly is red.', 'The helper can approve, turn off auto-merge and post.', 'PR #99 is red, so hold that one.', 'The wake is off, so hold PR #99 for now.', "The wake is off, so hold PR #99's merge.", 'The new rule stops merge conflicts, so stop merge conflicts there too.', 'PR #99 is not ready, so it must wait.', 'All 380 battles ran, 0 failed.', 'It reads fight, hold, and break.', 'The fixture has no tag, so it is refused.',
+             'The PC was busy, so I stopped.', 'Two nits, not blocking.', 'No tag there is a gap, not a pass.', 'The old rule was: hold the merge button for two seconds.', 'The card holds, and the wake is clean.', 'The lane is queued, but not finished.', 'The batch stopped, so it does not proceed.', 'Both battles had gone, and drain_build() did not clear it.', 'The old flag was set, and it did not clear.', 'It seeds a cache fixture, not a capture.', 'The checkout should reserve it again or stop, not proceed without it.', 'The old hold is gone, so please go ahead.'):
+    for body in (passed + '\n\n' + said, passed + '\n\nAll rows were read. ' + said + ' No blockers.' + GOOD):
+        for eol in ('\n', '\r\n', '\r'):
+            assert w.read_verdict(body.replace('\n', eol), (7, 1))[2] == 'pass', (said, eol)
+    assert github([note(passed)], [review('COMMENTED', '## Neon update\n\n' + said)])()['passed_by'] == ['Neon'], said
 # Notes that only quote the words, or tell of a hold that is over, stop nothing.
 for body in ('## Builder notes\n\nBoth readers hear ${'`'}Do not auto-merge.${'`'} now, and ${'`'}No longer a pass.${'`'} too.', 'R3 pushed. It answers every FIX FIRST item of R2.', '## Neon update\n\nThe rows for ${'`'}FIX FIRST${'`'} and ${'`'}HOLD${'`'} are in.', '## Notes\n\nThe reader says ${'`'}Do not auto-merge.${'`'} is a stop, and that ${'``'}Withdrawn.${'``'} is one.'):
     assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body

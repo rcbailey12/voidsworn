@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 import hashlib
 import html
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -118,9 +119,10 @@ OTHER = re.compile(r'(?:#|\b(?:pr|pull\s+request|issue)\s+)(\d+)\)?(?:\s+(?:is|s
 # One of these is a decision in any case when it is all a sentence says ("Hold.", "Board: Cannot merge", "This PR is not ready yet.").
 # In the middle of a sentence it is everyday English, and only a comment that decides something is read for them. "It holds" is
 # not here: it says that something is true. "Not merged" is not either: a status note says it.
-NOT = r"(?:(?:can|do|does|did|should|must|will|would|could)\s+not|cannot|(?:ca|do|does|did|should|must|wo|would|could|is|are|was)n['\u2019]?t|never|not)"
-LEAD = r'(?:\W|\b(?:%s|chair|t3|so|then|final(?:ly)?|verdict|decision|result|status|outcome|overall|update|correction|edit|my|call|for|from|now|still|sorry' \
-       r'|this|it|is|on|i|m|s|re|am|we|are|be|the|an?|review|r\d+|please|let|us|have|has|must|would|vote|pr|pull|request|merg(?:e|ing)|head|branch|commit|to|as|\d+)\b)*?(?<!\w)' % '|'.join(SEATS)
+NOT = r"(?:(?:can|do|does|did|should|must|will|would|could)\s+not|cannot|(?:ca|ai|do|does|did|should|must|wo|would|could|is|are|was)n['\u2019]?t|never|not)"
+FILLER = r'%s|chair|t3|final(?:ly)?|verdict|decision|result|status|outcome|overall|update|correction|edit|my|call|for|from|now|still|sorry' \
+         r'|this|it|is|on|i|m|s|re|am|we|are|be|the|an?|review|r\d+|let|us|have|has|must|would|vote|pr|pull|request|merg(?:e|ing)|head|branch|commit|to|as|stays?|remains?|should(?=\s+(?:be|wait)\b)|\d+' % '|'.join(SEATS)
+LEAD = r'(?:\W|\b(?:' + FILLER + r'|so|then|please)\b)*?(?<!\w)'
 MORE = r'(?:\s+(?:this|that|it|here|head|pr|commit|one|off|on|the|to|go|be|run|use|for|from|me|enough|review|before|a|r\d+|author|back' \
        r'|(?:auto[\s-]?)?merg(?:e|ed|ing)|land(?:ed|ing)?|captur(?:e|ing))\b)*'
 ENDS = r'\W*$|\s*[;|]|\s*:(?!\W*(?:none|nothing|no|n/?a|0|lifted|cleared|released|over|gone|done|fixed)\b)|\s+(?:yet|for\s+now|until|pending|because|please|again|at)\b'
@@ -138,7 +140,30 @@ SOFT = '|'.join((
     r'needs?\s+(?:an?\s+)?(?:(?:new|fresh|another|full)\s+|re-?\s?)review|review\s+again|(?:(?:all|both|the)\s+)*reviews?\s+(?:(?:is|are)\s+)?reset|reset(?:ting)?\s+(?:(?:all|both|the)\s+)*reviews?'))
 LAST = '|'.join((   # and nothing after it
     r'denied|declined?|refused?|nope|no(?:\s+from\s+me)?|wait(?:\s+(?:for|until)(?:\s+[^\s,;]+){1,4}?)?', r'(?:open|new|remaining)\s+blockers?\b(?!\W*(?:none|no|0)\b).{0,80}'))
-BARE = re.compile(LEAD + '((?:' + FIRM + ')' + MORE + r'(?=,\s|' + ENDS + ')|(?:' + SOFT + ')' + MORE + '(?=' + ENDS + ')|(?:' + LAST + r')(?=\W*$))', re.I)
+STOP = '(?:' + FIRM + ')' + MORE + r'(?=,\s|' + ENDS + ')|(?:' + SOFT + ')' + MORE + '(?=' + ENDS + ')|(?:' + LAST + r')(?=\W*$)'
+BARE = re.compile(LEAD + '(' + STOP + ')', re.I)
+# The same stops after other words of their sentence: "The test failed, so please hold this PR." (R4 on PR 4629). Each starts after a mark
+# or a joining word, and no filler here is one of those, so no word is read twice. An order that names what it stops may follow "I think
+# we should" too, and anything may follow it ("Hold this PR while I look").
+TARGET = r'(?:this(?=\s*(?:$|[^\w\s]|(?:yet|and|until|till|before|while|as|now|because|since|so|for|if|or|again|please)\b))|(?:(?:this|the|your)\s+)?(?:(?:pr|pull\s+request)(?:\s+#?\d+)?|auto[\s-]?merge|merg(?:e|ing)|landing|batch)\b|this\s+(?:head|branch|commit|change|one)\b|#\d+\b)' \
+         r"(?!['\u2019]s|\s+#?\d|\s+(?:to|up|button|queue|order|commits?|conflicts?|base|helper|step|rows?|rule|gate|tool|check|list|lock)\b)"
+ORDERED = '|'.join((
+    r'(?:hold|stop|wait|block|pause|delay|postpone|reject|veto|abort|halt)(?:p?ing)?\s+(?:(?:off|back|up)\s+)?(?:(?:on|with)\s+)?' + TARGET,
+    r'(?:disable|cancel|disarm|(?:turn|switch)\s+off)\s+(?:the\s+)?auto[\s-]?merge\b|(?:turn|switch|keep|leave)\s+(?:the\s+)?auto[\s-]?merge\s+(?:(?:turned|switched)\s+)?(?:off|disabled|paused)\b',
+    '(?:' + NOT + r'|(?:nobody|no\s+one)\s+(?:can|may|must|should))\s+(?:(?:yet|auto|ever|now|to)[\s-]+)*(?:(?:push|press|click|hit)\s+(?:the\s+)?(?:auto[\s-]?)?merge\b|(?:(?:auto)?merge|land|approve|pass|carry|ship)\s+' + TARGET + ')',
+    r"no\s+merg(?:e|ing)\s+(?:yet|for\s+now|until|before|please)\b|(?:(?:do|should|must|can)\s+not|cannot|(?:do|should|must|ca)n['\u2019]?t)\s+(?:proceed|go\s+ahead)\b|(?:consider|treat|count|mark|chang(?:e|ing))\s+(?:this|it)\s+(?:pr\s+)?(?:(?:as|an?|on|still|to)\s+)*(?:hold|held|blocked|failed|fail|no-?go|veto)\b|fix\s+(?:[\w'-]+\s+){1,8}?before\s+(?:(?:the|we|you|any|it|this)\s+)?(?:merg(?:e|ing)|land(?:s|ing)?)\b"))
+ASKS = r'%s|chair|i|we|you|us|let|am|are|is|m|s|re|d|ll|ve|must|should|shall|would|will|need|have|has|had|ought|better|ask|want|decided|going|recommend|suggest|propose|vote|my|the|verdict|decision|review(?:ers?)?|to|that|now|still|also|just|again|kindly|sorry|update|correction|r\d+' % '|'.join(SEATS)
+NEAR = r'(?:[^\w,;:|(.!?\u2192-]|(?<=\w)-(?=\w))'
+CLAUSE = re.compile(r'(?:^|[,;:|(\u2192]|[-=]>|(?<!-)-{2,}|(?<!\S)-(?=\s)|\b(?:(so|therefore|thus|hence|please|means(?:\s+that)?|(?:i|we)\s+(?:(?:still|also|now|do)\s+)?(?:think|believe|say)(?:\s+that)?)|and|but|then)\b)'
+                    '(?:(?:' + NEAR + r'|\b(?:' + FILLER + r')\b)*?(?<!\w)(' + STOP + ')|(?:' + NEAR + r'|\b(?:' + ASKS + r')\b)*?(?<!\w)(' + ORDERED + '))', re.I)
+# A bare word such as "failed" can be said of anything ("1545 passed, 0 failed"), so there it has to be about this PR.
+STATUS = re.compile(r"(?:h[eo]ld(?:ing)?|stop(?:ped)?|unacceptable|incomplete|(?:block|reject|veto)(?:ed|ing)?|fail(?:s|ed|ing)?|nack|no(?:pe)?|denied|declined?|refused?|wait|(?:(?:do|does|did)\s+not|(?:do|does|did|is|are|was)n['\u2019]?t|not)\s+(?:yet\s+)?(?:(?:an?\s+)?(?:(?:code\s+)?pass|capture|merge)|\w+ed|passing|complete|good|ok(?:ay)?|done|safe|clear|acceptable|ready)"
+                    r'|(?:\d+|one|two|three)\s+blockers?)(?:\s+(?:it|here|back|off|on|up|to|now|the|a|one))*', re.I)
+# What makes an order without "this" or "please" a rule or a list of what a tool can do: "If main is red, hold the merge."
+RULE = re.compile(r'(?:^|[,;:|(.]\s*|\b(?:so|and|but)\s+)\W*(?:if|when|whenever|once|where|in\s+case)\b[^,;:]*$', re.I)
+LISTED = re.compile(r"\b(?:can|could|may|might|will|would|to|lets?|helps?)\s+(?:[\w'-]+\s+){0,6}[\w'-]+\W*$", re.I)
+BAD = re.compile(r'\b(?:fail\w*|red|br[eo]ak\w*|broken?|regress\w*|wrong|crash\w*|bugs?|errors?|missing|missed|stuck|stale|stops?|holds?|blocks?)\b', re.I)
+IN_QUOTES = re.compile(r'''(?<![\w"])"(?=\S)[^"]*"(?!\w)|\u201c[^\u201c\u201d]*\u201d|(?<![\w'])'(?=\S)[^']*'(?!\w)''')
 # A line of a review that gives its verdict by name is a hold unless it plainly gives a pass ("Verdict: needs another look").
 NAMED_VERDICT = re.compile(r"\W*(?:[\w.'\u2019/-]+\s+){0,4}?(?:verdict|(?:final|review|code)\s+decision)\b(?!\s*\(\W*(?:code\s+)?pass\b)(?:\s*\([^)]*\))?\s*(?:is\b|[:=|-])\W*(\w[^\s.;:,]*)", re.I)
 FINE = re.compile(r'(?:(?:I|we|say|vote|it|this|is|an?|the|still|now|both|all|code|visual|technical|blind|clean|clear)\b[\s:_-]*)*'
@@ -185,7 +210,7 @@ REGRET = re.compile(r'(\b(?:' + '|'.join((
     r"(?:I|we)\s+(?:was|were)\s+(?:wrong|mistaken|too\s+(?:quick|early|fast))\s+to\s+(?:pass|approve|sign)|(?:I|we)\s+should(?:\s+not|n['\u2019]?t)\s+have\s+(?:passed|approved|signed)",
     r'(?:I|we)\s+un-?(?:pass|approve)|un-?(?:pass|approv)ing\s+(?:this|it)|t(?:ake|aking|ook)\s+back\s+(?:what|everything)\s+(?:I|we)\s+said',
     r'(?:remov|pull|drop|undo|never\s?mind|revers|delet|strik|discard)(?:e|es|ed|ing|ping|ped)?\s+' + MINE,
-    r"(?:do\s+not|don['\u2019]?t|never|stop)\s+(?:us(?:e|ing)|count(?:ing)?|trust(?:ing)?|(?:rely(?:ing)?|merge|act)\s+on)\s+" + MINE,
+    r"(?:do\s+not|don['\u2019]?t|never|stop)\s+(?:us(?:e|ing)|count(?:ing)?|trust(?:ing)?|(?:rely(?:ing)?|merge|act)\s+on)\s+(?:" + MINE + r'|this\s+(?:(?:code|blind|review)\s+)*(?:pass|verdict|approval|review))',
     MINE + r"\s+(?:(?:does|should|must)(?:\s+not|n['\u2019]?t)|can\s?not|can['\u2019]?t)\s+(?:be\s+)?(?:count(?:ed)?|stand|apply|hold|used|trusted)",
     MINE + r'\s+(?:is|was)\s+(?:(?:now|also|an?)\s+)*(?:mistake|premature|(?:in\s+)?error|wrong|stale|out\s+of\s+date|outdated|not\s+valid|no\s+good|too\s+early|dead|off)')) + r')\b|'
     # and these when they are all a sentence says: "I was wrong.", "Please disregard my last comment."
@@ -255,7 +280,30 @@ def decisions(line, own=(), heard=True, given=None):
                 yield named
 
 
-def live_holds(line, own=(), heard=False, alone=False, given=None):
+def clause_stops(line, own=()):
+    """Every stop that opens a clause, as a match with it in group 1. An example in quotes is none, nor is a rule, nor what is said of another PR."""
+    ends, quotes = breaks(line), None
+    numbers = lambda text: {int(n) for n in re.findall(r'(?i)(?:#|\bpr |\bissue |\brequest )(\d+)', text)}
+    for start, hold in ((start, hold) for start, end in zip(ends, ends[1:]) for hold in CLAUSE.finditer(line[start:end])):
+        said, strong, stop = hold[0], hold[1], hold[2]
+        opens, at, to = (start + place for place in (hold.start(), *hold.span(2 if stop else 3)))
+        lead, before, this = line[opens:at], line[max(start, opens - 300):opens], re.search(r'\bthis\b', said, re.I)
+        others = numbers(before)
+        if quotes is None:
+            quotes = [quote.span() for quote in IN_QUOTES.finditer(line)]
+        if any(first <= at and to <= last for first, last in quotes) or not numbers(said) <= set(own):
+            continue
+        if others and not others & set(own) and re.search(r'\b(?:it|that)\b', said, re.I) and not this:
+            continue
+        mine = strong and not re.search(r'\bit\b', lead, re.I) and not (re.search(r'\b(?:i|we)\b', lead, re.I) and re.search(r'(?:ed|held)\b', stop or '', re.I))   # "so I stopped" is about the reviewer
+        if stop and STATUS.fullmatch(stop) and not mine and not re.search(r'\b(?:this|pr|request|head)\b', said, re.I) \
+                and not (re.match(r'(?:hold(?:ing)?|stop|wait|not\s+ready)\b', stop, re.I) and BAD.search(before)):
+            continue
+        if strong or this or not (RULE.search(before) or re.match(r'\s+(?:if|when|whenever|once)\b', line[to:to + 12], re.I) or LISTED.search(before) and not BAD.search(before)):
+            yield re.compile(r'(.+)').match(line, at, to)
+
+
+def live_holds(line, own=(), heard=False, alone=False, given=None, in_prose=False):
     """The holds this line gives, as matches with the hold word in group 1. own are the numbers of this pull request and its issue:
     a HOLD said of another number is that one's. Short sentences count in a comment that is heard, or that says nothing else. given is
     the pass the comment gives itself."""
@@ -269,7 +317,7 @@ def live_holds(line, own=(), heard=False, alone=False, given=None):
             if not OVER.fullmatch(line[start:end]):
                 yield hold
     if heard or alone:
-        for hold in decisions(line, own, heard, given):
+        for hold in chain(clause_stops(line, own) if in_prose else (), decisions(line, own, heard, given)):
             if not OVER.fullmatch(line[slice(*sentence(line, hold.start(1)))]):   # "| BLOCKING | none |"
                 yield hold
 
@@ -587,7 +635,7 @@ def read_verdict(body, own=()):
 # blank line, a heading, a list item, a quote, a table row or a fence starts a new paragraph. Pages here also have lines with one
 # statement each, so a capital word starts one too, unless the line above still hangs, and so does a sentence that says there is no hold.
 NEW_BLOCK, ONE_LINE, CAPITAL = re.compile(r'#{1,6}\s|[-+*]\s|\d+[.)]\s|\|'), re.compile(r'#{1,6}\s|\|'), re.compile(r'[^A-Za-z0-9]*(?:[A-Z][a-z]|I(?:\s|$))')
-HANGS = re.compile(r"(?:(?<![^\W_])(?:an?|the|no|not|never|longer|my|our|this|that|it|to|is|be|of|for|on|at|by|with|from|and|or|but|so|if|i|we|do|does|can|cannot|must|should|will|please|enable|still|now|code|fix|request(?:ing)?|changes|combine|needs?|turn|switch|keep|leave|pause|disable|cancel|disarm|auto[\s-]?merge|take|withdraw|retract|revoke|rescind|withholding|consider|want|stay|remain|off|one|two|three|open)|n['\u2019]t|[,(])[*_]*$", re.I)
+HANGS = re.compile(r"(?:(?<![^\W_])(?:an?|the|no|not|never|longer|my|our|this|that|it|to|is|be|of|for|on|at|by|with|from|and|or|but|so|if|i|we|do|does|can|cannot|must|should|will|please|enable|still|now|code|fix|request(?:ing)?|changes|combine|needs?|turn|switch|keep|leave|pause|disable|cancel|disarm|auto[\s-]?merge|take|withdraw|retract|revoke|rescind|withholding|consider|want|stay|remain|off|one|two|three|open|another|new|before|hold(?:ing)?|stop|wait|count|send|means)|n['\u2019]t|[,(])[*_]*$", re.I)
 SPAN = re.compile(r'(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)')
 
 
@@ -634,7 +682,7 @@ def prose(lines, own=()):
         open_, quoted = not ONE_LINE.match(line), quote
     # A code span that stops something by itself is a quotation. Any other one is a word of its sentence ("Do not `auto-merge`").
     under = '', 'code', True   # as if a pass stood above it
-    stops = lambda said: any(True for _ in live_holds(said, own, True, True, under)) or any(True for _ in taken_back([said], under))
+    stops = lambda said: any(True for _ in live_holds(said, own, True, True, under, True)) or any(True for _ in taken_back([said], under))
     return [SPAN.sub(lambda m: ' x ' if stops(m[2]) else m[0], line) for whole in out for line in in_pieces(few_marks(whole))]
 
 
@@ -664,7 +712,7 @@ def read_lines(text, own=(), elsewhere=None, as_prose=False):
     no commit has an empty set. A withdrawal with no reviewer takes back everyone's pass. A hold under a plain pass that is pinned to
     other commits goes to the list elsewhere. In prose every sentence is heard, whatever the comment calls itself."""
     # bold, italics and code marks go, every kind of hyphen is one, and so is every run of spaces
-    lines = [re.sub(r'\s+', ' ', re.sub(r'^[#\s]+|[*`]|(?<!\w)_+|(?<!_)_+(?!\w)', '', re.sub(r'[\u2010-\u2015]', '-', line))).strip() for line in text.splitlines()]
+    lines = [re.sub(r'\s+', ' ', re.sub(r'^[#\s]+|[*`]|(?<!\w)_+|(?<!_)_+(?!\w)', '', re.sub(r'[\u2010-\u2015]', '-', re.sub(r'(?i)(?<=\w)[\u2014\u2015](?=[a-z])', ' - ', line)))).strip() for line in text.splitlines()]
     lines = [few_marks(re.sub(r'[\s:|(]{9,}', ' | ', line)) for line in lines if line]   # a long run of separators is slow to search
     lines = [line for line in lines if len(line) <= 5000] or ['']   # prose() has a longer one in pieces
     first = lines[0]
@@ -674,7 +722,7 @@ def read_lines(text, own=(), elsewhere=None, as_prose=False):
     given = read_pass(lines, review and named and plain)   # below a heading a pass is read only when the heading is plain
     sure = given and given[1:3] == ('code', True)
     heard, holds = as_prose or review or named and plain or OPENS.match(first) or given or re.search(r'\b(?:board|chair)\b', first, re.I), []
-    for line, hold in ((line, hold) for line in lines for hold in live_holds(line, own, heard, len(lines) == 1, given)):
+    for line, hold in ((line, hold) for line in lines for hold in live_holds(line, own, heard, len(lines) == 1, given, as_prose)):
         before = I_SAY.sub('', line[max(0, hold.start(1) - 2000):hold.start(1)]).strip()
         # Any hold counts in a review, in a comment that gives a pass, below or after a seat's name, and where the first line has
         # the Board in it. Elsewhere it has to be the line's verdict ("Neon: FIX FIRST").
