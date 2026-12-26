@@ -3025,6 +3025,8 @@ func _think_batch(collect: Callable, detachable := false) -> Variant:
 	var np := _api_not_ported()
 	if np != "" and api.phase != "halted":
 		_error("NOT PORTED: " + np)
+	if _decided():
+		_submit_outcome()
 	_live_cpu_end(live_us, "rules_handoff")
 	return out[0]
 
@@ -3041,6 +3043,8 @@ func _cmd(f: Callable) -> bool:
 		_error("NOT PORTED: " + np)
 	if ev.is_empty() and not ok:
 		return false
+	if _decided():
+		_submit_outcome()
 	_play_command_batch({"events": ev, "view": api.view()})
 	return bool(ok)
 
@@ -11396,6 +11400,9 @@ signal option_changed(key: String, value: Variant)
 
 
 func _close_round_writer() -> void:
+	# Every way out comes through here, also one taken after a worker's last step and before the frame that reads it.
+	if round_save_cb.is_valid() and _decided():
+		_submit_outcome()
 	if round_status_cb.is_valid():
 		round_on_disk = round_status_cb.call(true)
 	round_status_cb = Callable()
@@ -11403,11 +11410,21 @@ func _close_round_writer() -> void:
 	_round_pending = false
 
 
-# Issue 4590 (RULEBOOK 9.18): a decided fight is saved at once, before its last shots, the kill camera and the result card, so
-# Save and Quit, a closed window or a crash from here on settles this result at Continue. It counts as one round past the last
-# round start, as in campaign.gd save_battle_round. force: the menu is opening, so a write that failed is tried again.
+# Issue 4590: do the rules have a result? A lethal hit sets it at once, but their phase stays "enemy" while orders are queued
+# behind it: the next step only drops them. A worker still using the rules has not handed over yet, and a halted battle has no
+# result to keep.
+func _decided() -> bool:
+	if api == null or api.phase == "halted":
+		return false
+	return api.phase == "over" or (_r_owner() == "" and api.battle_result() in ["win", "loss", "retreat"])
+
+
+# Issue 4590 (RULEBOOK 9.18): a decided fight is saved as soon as the order or the enemy's step that decided it returns, before
+# its last shots, the kill camera and the result card, so Save and Quit, a closed window or a crash from here on settles this
+# result at Continue. It counts as one round past the last round start, as in campaign.gd save_battle_round. force: the menu is
+# opening, so a write that failed is tried again.
 func _submit_outcome(force := false) -> void:
-	if not round_save_cb.is_valid() or api == null or quitting:
+	if not round_save_cb.is_valid() or api == null:
 		return
 	var decided := int(api.round_snap_round) + 1
 	if round_saved >= decided and not (force and not _round_pending and round_on_disk < decided):
@@ -11423,7 +11440,7 @@ func _submit_outcome(force := false) -> void:
 func _submit_round_snapshot(force := false) -> void:
 	if not round_save_cb.is_valid() or api == null or quitting:
 		return
-	if api.phase == "over":
+	if _decided():
 		_submit_outcome(force)
 		return
 	if ended:
@@ -11431,6 +11448,12 @@ func _submit_round_snapshot(force := false) -> void:
 	if not force and not _can_act():
 		return
 	if int(api.round_snap_round) <= round_saved:
+		return
+	# The rules lock makes this wait for the enemy's step either way, and that step may decide the fight.
+	while force and _r_owner() != "":
+		OS.delay_msec(1)
+	if _decided():
+		_submit_outcome(force)
 		return
 	_submit_save(int(api.round_snap_round))
 
@@ -11442,7 +11465,7 @@ func _submit_save(number: int) -> void:
 			_round_pending = true
 		else:
 			round_on_disk = round_saved # synchronous callback
-	elif hud != null:
+	elif hud != null and not quitting:
 		hud.toast("This computer could not save the game (is the disk full?).")
 
 

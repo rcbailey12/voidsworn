@@ -3350,6 +3350,7 @@ func _unpack_outcome(sb: Dictionary) -> Dictionary:
 	if not (root is Dictionary and root.get("B") is Dictionary and root.get("run") is Dictionary and root["B"].get("cfg") is Dictionary
 			and root["B"].get("units") is Array and saneRun(root["run"])): return {"error": "the snapshot has the wrong shape"}
 	if sb["fp"] != BattleAPI.snapshot_fingerprint(): root["run"] = migrateRun(root["run"], last_load_renamed)
+	root["B"]["busy"] = false   # decided with enemy orders still queued, it was saved in the middle of their turn
 	return root
 
 static func _round_restore_message(why: String) -> String:
@@ -3387,7 +3388,9 @@ func save_battle_round(snap: Dictionary) -> bool:
 			push_error("campaign: the battle's result could not be saved (%s)" % packed["error"])
 			return false
 		snap = {"round": int(snap.get("round", 0)) + 1, "fp": BattleAPI.snapshot_fingerprint(), "size": packed["size"], "bytes": packed["bytes"]}
-	else: _pin_hunter_reinforcements()
+	else:
+		_pin_hunter_reinforcements()
+		snap = _pin_packed_round(snap)
 	if snap.is_empty(): return false
 	var round_data := {"campaignRng": rng.rng_s, "node": RUN["curNode"], "t0": str(RUN.get("t0")), "round": snap["round"], "fp": snap["fp"], "size": snap["size"], "data": Marshalls.raw_to_base64(snap["bytes"])}
 	if outcome != "": round_data["outcome"] = outcome
@@ -6164,10 +6167,19 @@ func _hunter_reinforce(c) -> bool:
 	return jt(nm) and HUNTER_FAC.has(nm.get("fac")) and HUNTER_FAC[nm["fac"]]["beh"].get("strike") == "reinforce"
 # Issue 4590: the rules roll round 3 or 4 for any mid-battle event, and his always comes in round 3 (as sim_battle.gd). With a
 # deployment skill to aim they roll it only after the pick, so this also runs on a restore and at each round save.
-func _pin_hunter_reinforcements() -> void:
-	if not (B is Dictionary) or not (B.get("event") is Dictionary) or not (B.get("cfg") is Dictionary): return
-	var ev: Dictionary = B["event"]
-	if ev.get("k") == "reinf_enemy" and not jt(ev.get("done")) and float(B["round"]) < 3.0 and _hunter_reinforce(B["cfg"]): ev["r"] = 3
+func _pin_hunter_reinforcements(battle = B) -> void:
+	if not (battle is Dictionary) or not (battle.get("event") is Dictionary) or not (battle.get("cfg") is Dictionary): return
+	var ev: Dictionary = battle["event"]
+	if ev.get("k") == "reinf_enemy" and not jt(ev.get("done")) and float(battle["round"]) < 3.0 and _hunter_reinforce(battle["cfg"]): ev["r"] = 3
+# The rules pack a round as it starts, before the campaign can reach the event they rolled with it. Round 1 goes to disk with
+# his reinforcements in the round they really come.
+func _pin_packed_round(snap: Dictionary) -> Dictionary:
+	if snap.is_empty() or int(snap["round"]) >= 3 or not (B.get("cfg") is Dictionary) or not _hunter_reinforce(B["cfg"]): return snap
+	var root = Snap.unpack(snap["bytes"], int(snap["size"])).get("root")
+	if not (root is Dictionary): return snap
+	_pin_hunter_reinforcements(root.get("B"))
+	var packed := Snap.pack(root)
+	return snap if packed.has("error") else snap.merged({"bytes": packed["bytes"], "size": packed["size"]}, true)
 # The one place a battle starts. External mode: battle_setup(run, cfg) builds the real battle (the rules' startBattle, which reseeds
 # its PRNG from cfg.seed) and returns its B; the battle scene then plays it and calls finish_battle(result).
 var battle_setup: Callable = Callable()

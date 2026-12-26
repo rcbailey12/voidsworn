@@ -4,7 +4,8 @@
 #  3. Salvage offers Impact Bracing only to a fleet that gets something from it.
 #  4. The Meridian Hunter's reinforcements come in round 3 of a real battle, as they do in the simulator.
 #  5. Strip, fight and refit never adds hull, however often it is done (pick 12A).
-#  6. A decided battle is settled by a cold Continue exactly as it is on the spot, and only once.
+#  6. A decided battle is settled by a cold Continue exactly as it is on the spot, and only once, also when it was decided with
+#     enemy orders still queued.
 #   godot --headless --path godot --script res://campaign/test/burn6_campaign_tier1_test.gd
 extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
@@ -12,6 +13,7 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const API := preload("res://rules/battle_api.gd")
 const Campaign := preload("res://campaign/campaign.gd")
+const Snap := preload("res://rules/battle_snapshot.gd")
 const HUNTER_SEEDS := 8   # the rules roll round 3 or 4, so one seed proves nothing
 
 class ErrorSink extends Logger:
@@ -46,7 +48,7 @@ func check(ok: bool, what: String) -> void:
 
 func _run() -> void:
 	for part in [_ambush_waits, _ambush_only, _promotion_from_event, _promotion_from_drill, _promotion_from_map, _bracing, _hunter_round_3,
-			_hunter_after_skill, _hunter_stand_in, _debt_loop, _outcome_settles, _outcome_refused]:
+			_hunter_after_skill, _hunter_stand_in, _debt_loop, _outcome_settles, _outcome_in_the_queue, _outcome_refused]:
 		var before := fails
 		var t0 := Time.get_ticks_msec()
 		part.call()
@@ -331,7 +333,23 @@ func _is_his(event) -> bool:
 	return event is Dictionary and event["k"] == "reinf_enemy" and float(event["r"]) == 3.0
 
 
+# Round 1 as it goes to disk: his event in round 3, and every other byte as the rules packed it.
+func _saved_round_is_his(what: String) -> void:
+	var packed: Dictionary = api.take_round_snapshot()
+	check(C.save_battle_round(packed), what + ": round 1 saves")
+	var root: Dictionary = Snap.unpack(Marshalls.base64_to_raw(C.saved_battle["data"]), C.saved_battle["size"])["root"]
+	check(_is_his(root["B"]["event"]), "%s: and holds round 3 (%s)" % [what, root["B"]["event"]])
+	var rolled = Snap.unpack(packed["bytes"], packed["size"])["root"]["B"]["event"]["r"]
+	rolls[int(rolled)] = true
+	root["B"]["event"]["r"] = rolled
+	check(Snap.pack(root)["bytes"] == packed["bytes"], what + ": and nothing else in it moved")
+
+
+var rolls := {}
+
+
 func _hunter_round_3() -> void:
+	rolls.clear()
 	for war in [false, true]:
 		var bad := []
 		for dice in HUNTER_SEEDS:
@@ -341,12 +359,17 @@ func _hunter_round_3() -> void:
 			_hunter_fight("meridian", dice)
 			if not _is_his(C.B.get("event")):
 				bad.append(C.B.get("event"))
+			_saved_round_is_his("seed %d%s" % [dice, " at war" if war else ""])
 		check(bad.is_empty(), "reinforcements in round 3 %s, for every seed (%s)" % ["in a war zone" if war else "of his battle", bad])
+	check(rolls.has(3) and rolls.has(4), "fixture: the rules rolled both rounds (%s)" % [rolls.keys()])
 	# They arrive, and a round saved by an older build comes back with them on time.
 	_start(true)
 	_hunter_fight("meridian", 0)
-	C.B["event"]["r"] = 4
 	check(C.save_battle_round(api.take_round_snapshot()), "round 1 saves")
+	var old: Dictionary = Snap.unpack(Marshalls.base64_to_raw(C.saved_battle["data"]), C.saved_battle["size"])["root"]
+	old["B"]["event"]["r"] = 4
+	var bytes := Snap.pack(old)
+	C.saved_battle.merge({"data": Marshalls.raw_to_base64(bytes["bytes"]), "size": bytes["size"]}, true)
 	C.leave_battle_saved()
 	_relaunch(3, true)
 	check(C.pending_battle != null and _is_his(C.B["event"]), "a resumed battle brings them in round 3 (%s)" % [C.B.get("event") if C.B is Dictionary else null])
@@ -367,8 +390,9 @@ func _hunter_round_3() -> void:
 			if event is Dictionary:
 				others["%s %s" % [event["k"], event["r"]]] = true
 				event = event.duplicate()
-				C._pin_hunter_reinforcements()
-				check(C.B["event"] == event, "%s: another Hunter's event keeps its round" % fac)
+				var packed: Dictionary = api.take_round_snapshot()
+				check(C.save_battle_round(packed) and C.B["event"] == event and Marshalls.base64_to_raw(C.saved_battle["data"]) == packed["bytes"],
+					"%s: another Hunter's event keeps its round, in the save too" % fac)
 	check(others.keys().any(func(k): return k.ends_with("4") or k.ends_with("4.0")), "fixture: other Hunters do meet events in round 4 (%s)" % [others.keys()])
 	_start(true)
 	_hunter_fight("meridian", 0, "boss")
@@ -388,7 +412,8 @@ func _hunter_after_skill() -> void:
 		check(api.phase == "deployment" and C.B.get("event") == null, "fixture: the battle waits for the skill (%s)" % api.phase)
 		api.pick_skill_target("")
 		late += int(float(C.B["event"]["r"]) == 4.0)
-		check(C.save_battle_round(api.take_round_snapshot()) and _is_his(C.B.get("event")), "seed %d: still round 3 after the skill (%s)" % [dice, C.B.get("event")])
+		_saved_round_is_his("seed %d after the skill" % dice)
+		check(_is_his(C.B.get("event")), "seed %d: still round 3 after the skill (%s)" % [dice, C.B.get("event")])
 	aim_skill = false
 	check(late > 0, "fixture: some of those rolled round 4")
 
@@ -520,6 +545,58 @@ func _outcome_settles() -> void:
 		else:
 			check(C.SAVED_RUN == null, "loss: the run is over")
 		print("      %s saved in %.1f ms, %d KB" % [result, took, text.length() / 1024])
+
+
+# Your last ship, at 1 hull and no shields, with every enemy two hexes away and ready to act.
+func _corner() -> Dictionary:
+	var ours: Array = api.R.alive("player")
+	for ship in ours.slice(1):
+		ship["hp"] = 0.0
+		ship["dead"] = true
+	var last: Dictionary = ours[0]
+	last["hp"] = 1.0
+	last["shp"] = 0.0
+	var foes: Array = api.R.alive("enemy")
+	for q in range(-2, 3):
+		for r in range(-2, 3):
+			var at := {"q": last["q"] + q, "r": last["r"] + r}
+			if not foes.is_empty() and api.R.hdist(last, at) == 2.0 and api.R.footFits(foes[0], at["q"], at["r"], 0):
+				foes.pop_front().merge(at, true)
+	return last
+
+
+# Your last ship falls to the first of three enemies. The rules call it lost there and drop the other two orders a step later,
+# after the attack has played. The save is taken before that, in the middle of the enemy's turn.
+func _outcome_in_the_queue() -> void:
+	_start(true)
+	C.RUN["fleet"] = [C.newShip("warden")]
+	C.RUN["flagUid"] = C.RUN["fleet"][0]["uid"]
+	var stop: Dictionary = _patrols()[0]
+	C.RUN["pos"] = stop["id"]
+	C.RUN["curNode"] = stop["id"]
+	C.battleScreen({"kind": "battle", "fac": "meridian", "col": 0, "node": stop["id"], "seed": 4590, "obj": "rout", "enemies": range(3).map(func(_i): return {"tpl": "h_picket"})})
+	check(C.save_battle_round(api.take_round_snapshot()), "round 1 is saved")
+	api.end_activation(_corner()["id"])
+	api.step()
+	check(api.phase == "enemy" and api._queue.size() == 2 and api.battle_result() == "loss" and C.jt(C.B.get("busy")),
+		"fixture: lost, with two enemies queued (%s, %d, %s)" % [api.phase, api._queue.size(), api.battle_result()])
+	check(C.save_battle_round(api.take_round_snapshot()) and C.saved_battle.get("outcome") == "loss", "the defeat saves (%s)" % C.saved_battle.get("outcome"))
+	check(C.jt(C.B.get("busy")), "and the live battle is left as it was")
+	var text: String = C.save_text()
+	api.step()
+	check(api.phase == "over", "fixture: the next step drops the queue (%s)" % api.phase)
+	C.finish_battle(api.battle_result())
+	var live := _settled()
+	C = _fresh(true)
+	C.load_save_text(text)
+	C.seed_rng(1234)
+	C.titleScreen()
+	api = null
+	C.act("continueRun")
+	check(C.pending_battle == null and api == null and C.saved_battle == null and C.SAVED_RUN == null, "Continue ends the run without a replay (page %s)" % C.page["kind"])
+	var cold := _settled()
+	for part in live:
+		check(_text(cold[part]) == _text(live[part]), "%s is what it would have been (%s)" % [part, _first_change(live[part], cold[part])])
 
 
 func _first_change(a, b, at := "") -> String:

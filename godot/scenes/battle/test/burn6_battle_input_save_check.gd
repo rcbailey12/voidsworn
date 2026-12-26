@@ -5,6 +5,7 @@ extends SceneTree
 #   I2     the right button never skips a deployment skill. Esc, 1 and the Skip button do
 #   DRAG   what counts as a click, and how far the board moves under a drag, feel the same from 720p to 4K
 #   SAVE   a decided battle is on disk before its last shots play, so leaving by any door settles it at Continue
+#   QUEUE  so is a defeat with more enemies still queued to act, and any result left behind before the next frame
 # Run: godot --headless --path godot --script res://scenes/battle/test/burn6_battle_input_save_check.gd
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 
@@ -63,6 +64,7 @@ func _run() -> void:
 	await _deployment_skill()
 	await _click_or_drag()
 	await _outcome_saves()
+	await _outcome_in_the_gap()
 	_check(sink.errors.is_empty(), "%s" % [sink.errors.slice(0, 3)])
 	_item("LOG", "no engine or script errors")
 	print("burn6 battle input and save check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
@@ -406,8 +408,8 @@ func _cold(path: String) -> Campaign:
 	return c
 
 
-# A campaign fight in the battle scene, wired as main.play_api wires it, with round 1 on disk.
-func _fight(path: String) -> Array:
+# A campaign fight in the battle scene, wired as main.play_api wires it, with round 1 on disk. last_stand: one ship against three.
+func _fight(path: String, last_stand := false) -> Array:
 	var c := _campaign(path)
 	c.rng.rnd_seed(11)
 	c.META = c.defaultMeta()
@@ -415,9 +417,18 @@ func _fight(path: String) -> Array:
 	c.newRun("vex", "sunward", {}, false)
 	var stop: Dictionary = c.RUN["map"]["cols"][0][0]
 	stop["type"] = "battle"
+	if last_stand:
+		c.RUN["fleet"] = [c.newShip("warden")]
+		c.RUN["flagUid"] = c.RUN["fleet"][0]["uid"]
 	c.mapScreen()
 	c.saveRun()
-	c.act("enterNode", stop["id"])
+	if last_stand:
+		c.RUN["pos"] = stop["id"]
+		c.RUN["curNode"] = stop["id"]
+		c.battleScreen({"kind": "battle", "fac": "meridian", "col": 0, "node": stop["id"], "seed": 4590, "obj": "rout",
+			"enemies": range(3).map(func(_i): return {"tpl": "h_picket"})})
+	else:
+		c.act("enterNode", stop["id"])
 	var b := Battle.new()
 	b.in_campaign = true
 	b.external = true
@@ -459,6 +470,38 @@ func _battles(c: Campaign) -> int:
 	return int((c.RUN if c.RUN != null else {"stats": {}})["stats"].get("battles", 0))
 
 
+# Leave as the player does. The window: main.gd quit_clean writes what it was handed, then the battle goes.
+func _leave(c: Campaign, b: Battle, door: String, tag: String) -> void:
+	if door == "Save and Quit":
+		var left := {}
+		b.finished.connect(func(r): left.merge(r), CONNECT_ONE_SHOT)
+		if b.hud.menu == null:
+			_key(KEY_ESCAPE)
+		var rows: Array = b.hud._last.get("show_menu", ["", []])[1]
+		_check(b.hud.menu != null and rows.any(func(row): return str(row[1]) == "save_quit"), "%s: Esc opens the menu and it offers it" % tag)
+		b._on_action("save_quit", null)
+		_check(left.get("result") == "save_quit", "%s: it leaves (%s)" % [tag, left.get("result")])
+		c.leave_battle_saved()
+	else:
+		c.flush_async_saves()
+		b.quitting = true
+	b.queue_free()
+	await process_frame
+
+
+# A cold Continue has the result, and the launch after that does not pay it again.
+func _continue_settles(path: String, result: String, tag: String) -> void:
+	var d := _cold(path)
+	_check(d.pending_battle == null and api == null, "%s: Continue replays nothing" % tag)
+	if result == "win":
+		_check(_battles(d) == 1 and d.RUN.get("reward") != null, "%s: Continue has the win and its rewards (%d battles)" % [tag, _battles(d)])
+	else:
+		_check(d.SAVED_RUN == null and d.page["kind"] not in ["map", "battle"], "%s: Continue has the defeat (page %s)" % [tag, d.page["kind"]])
+	d.flush_async_saves()
+	var e := _cold(path)
+	_check(e.pending_battle == null and _battles(e) == (1 if result == "win" else 0), "%s: once (%d battles)" % [tag, _battles(e)])
+
+
 func _outcome_saves() -> void:
 	_empty(DIR)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
@@ -479,30 +522,112 @@ func _outcome_saves() -> void:
 				await process_frame
 			_check(b.round_on_disk == 2 and not card and b.hud.endcard == null, "%s: the result is on disk before its card (%d frames)" % [tag, frames])
 			_check(_battles(c) == 0 and c.saved_battle.get("outcome") == result, "%s: and nothing is paid yet (%s)" % [tag, c.saved_battle.get("outcome")])
-			var left := {}
-			if door == "Save and Quit":
-				b.finished.connect(func(r): left.merge(r), CONNECT_ONE_SHOT)
-				b._open_menu()
-				_check(b._exit_kind() == "save_quit", "%s: the menu offers it (%s)" % [tag, b._exit_kind()])
-				b._on_action("save_quit", null)
-				_check(left.get("result") == "save_quit", "%s: it leaves (%s)" % [tag, left.get("result")])
-				c.leave_battle_saved()
-			b.queue_free()
-			await process_frame
-			var d := _cold(path)
-			_check(d.pending_battle == null and api == null, "%s: Continue replays nothing" % tag)
-			if result == "win":
-				_check(_battles(d) == 1 and d.RUN.get("reward") != null, "%s: Continue has the win and its rewards (%d battles)" % [tag, _battles(d)])
-			else:
-				_check(d.SAVED_RUN == null and d.page["kind"] not in ["map", "battle"], "%s: Continue has the defeat (page %s)" % [tag, d.page["kind"]])
-			# and the launch after that
-			d.flush_async_saves()
-			var e := _cold(path)
-			_check(e.pending_battle == null and _battles(e) == (1 if result == "win" else 0), "%s: once (%d battles)" % [tag, _battles(e)])
+			await _leave(c, b, door, tag)
+			await _continue_settles(path, result, tag)
 	await _failed_write()
 	_empty(DIR)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(DIR))
 	_item("SAVE", "a decided battle is saved at once, and settled once")
+
+
+# ---------------------------------------------------------------- QUEUE
+
+# Your last ship, at 1 hull and no shields, with every enemy two hexes away and ready to act.
+func _corner() -> Dictionary:
+	var ours: Array = api.R.alive("player")
+	for ship in ours.slice(1):
+		ship["hp"] = 0.0
+		ship["dead"] = true
+	var last: Dictionary = ours[0]
+	last["hp"] = 1.0
+	last["shp"] = 0.0
+	var foes: Array = api.R.alive("enemy")
+	for q in range(-2, 3):
+		for r in range(-2, 3):
+			var at := {"q": last["q"] + q, "r": last["r"] + r}
+			if not foes.is_empty() and api.R.hdist(last, at) == 2.0 and api.R.footFits(foes[0], at["q"], at["r"], 0):
+				foes.pop_front().merge(at, true)
+	return last
+
+
+# It ends its turn, and the first of the three destroys it. The rules keep the phase "enemy" and the other two in the queue until
+# the next step, which waits for the whole of that attack to play.
+func _last_stand(b: Battle, tag: String) -> void:
+	_check(b.sel == str(_corner()["id"]), tag + ": fixture: the last ship is up")
+	b.handed_t = -1.0
+	_check(_click(b, "end"), tag + ": fixture: End ship is on the deck")
+	var frames := 0
+	while b._think_tid < 0 and frames < 600:
+		frames += 1
+		await process_frame
+	_check(b._think_tid >= 0, tag + ": fixture: the enemy starts to act")
+
+
+# The same ship's guns destroy the last enemy. The shots still have to play when the order returns.
+func _last_kill(b: Battle, tag: String) -> void:
+	var up := str(_corner()["id"])
+	var guns: Array = range(api.unit(up)["weapons"].size())
+	var shot := false
+	for foe in api.R.alive("enemy"):
+		if not shot and guns.any(func(i): return api.can_fire(up, i, foe["id"])):
+			shot = true
+			foe["hp"] = 1.0
+			foe["shp"] = 0.0
+		else:
+			foe["hp"] = 0.0
+			foe["dead"] = true
+	var foe := str(api.R.alive("enemy")[0]["id"])
+	b._cmd(func():
+		for i in guns:
+			if api.can_fire(up, i, foe):
+				api.fire(up, i, foe)
+		return true)
+	_check(api.battle_result() == "win" and b.busy and not b.ended, "%s: fixture: won, with the shots still to play (%s)" % [tag, api.battle_result()])
+
+
+func _outcome_in_the_gap() -> void:
+	_empty(DIR)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
+	for moment: String in ["while the hit plays", "before a frame reads the hit", "with the menu open already", "with round 1 not saved yet"]:
+		for door: String in ["the window", "Save and Quit"]:
+			var tag := "defeat %s, by %s" % [moment, door]
+			var path := DIR.path_join("%s_%s.json" % [moment.md5_text().left(6), door.substr(0, 3)])
+			var got: Array = await _fight(path, true)
+			var c: Campaign = got[0]
+			var b: Battle = got[1]
+			await _last_stand(b, tag)
+			match moment:
+				"before a frame reads the hit":
+					while not WorkerThreadPool.is_task_completed(b._think_tid):
+						OS.delay_msec(1)
+				"with the menu open already":
+					_key(KEY_ESCAPE)
+					paused = true   # as the game's pause menu does
+				"with round 1 not saved yet":
+					b.round_saved = 0
+					b.round_on_disk = 0
+					_key(KEY_ESCAPE)
+			if moment != "before a frame reads the hit":
+				while b._think_tid >= 0:
+					await process_frame
+				# Nothing else has run since the enemy's step came back.
+				_check(b.round_saved == 2, "%s: the step that decides it saves it (%d)" % [tag, b.round_saved])
+			_check(api.phase == "enemy" and api._queue.size() == 2 and api.battle_result() == "loss" and not b.ended,
+				"%s: fixture: lost, with two enemies queued (%s, %d, %s)" % [tag, api.phase, api._queue.size(), api.battle_result()])
+			await _leave(c, b, door, tag)
+			paused = false
+			await _continue_settles(path, "loss", tag)
+	for door: String in ["the window", "Save and Quit"]:
+		var tag := "win in the same frame, by " + door
+		var path := DIR.path_join("now_%s.json" % door.substr(0, 3))
+		var got: Array = await _fight(path, true)
+		_last_kill(got[1], tag)
+		_check(got[1].round_saved == 2, "%s: the order that decides it saves it (%d)" % [tag, got[1].round_saved])
+		await _leave(got[0], got[1], door, tag)
+		await _continue_settles(path, "win", tag)
+	_empty(DIR)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(DIR))
+	_item("QUEUE", "a result is kept from the moment the rules have it")
 
 
 # The disk refuses the result: the menu says what Continue will load, and tries again each time it opens.
