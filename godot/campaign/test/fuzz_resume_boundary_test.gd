@@ -3,7 +3,8 @@ extends SceneTree
 # at most 450 relaunches. A relaunch happens whenever this case shows a screen at a kind of stop for the first time, and one step in six
 # otherwise. Only the save text survives it.
 #   S1  no script or engine error
-#   P1  shown means saved: after every press outside a battle, the run and its checkpoint are the same. There are no exceptions
+#   P1  shown means saved: after every press and every Continue outside a battle, the run and its checkpoint are the same. There are no
+#       exceptions
 #   P2  Continue opens the screen in _lands(), on the same run, with the same offer and the same buttons
 #   P3  the next press does the same on both copies: the run, the purse, the dice and the profile
 # By design some screens come back one press away (a closed card, the map under a fleet screen). _meet() walks both copies to the same
@@ -18,12 +19,13 @@ const NAME := "fuzz_resume_boundary"
 const CASES := 18
 const STEPS := 70
 const RELOADS := 25   # a case. 18 cases make 450
-const KEPT := 8   # of those, for screens this case has not shown yet, and the last two for how the run ends
+const KEPT := 8   # of those, for screens this case has not shown yet, and the last two for LAST
 const LATE := 45   # a fight may be lost from this step on, or most cases would end early
-const ENDS := ["finale", "defeat_report", "end"]
+const LAST := ["event fight", "finale", "defeat_report", "end"]   # a fight whose choice is final, and how the run ends
 const LEAVES := ["saveQuit", "title", "backToSetup"]
+const CORE := ["eatCore", "refuseCoreEat"]   # a Chorus run is asked once, in Sector 3: the runs take turns, and none is lost before that
 # How often, in a hundred, the button that leads on is pressed. The rest of the screen shares the other presses.
-const ON := {"enterNode": 75, "leaveYard": 25, "backMap": 40, "backShipyard": 40}
+const ON := {"enterNode": 75, "leaveYard": 25, "backMap": 40, "backShipyard": 40, "c3retreatYes": 70}
 # Queued for a later stop, so the runs that start further in meet a card in front of a stop, a fight out of an event and a relic trade.
 const QUEUED := ["chain_factor_2", "chain_chart_2", "lament", "chain_vault_2", "auction", "chain_factor_2"]
 # Every screen of the plan's table by name. "stop waiting" is a card with its stop still behind it. "card before a stop" is the Sector 3 story
@@ -31,6 +33,18 @@ const QUEUED := ["chain_factor_2", "chain_chart_2", "lament", "chain_vault_2", "
 const ROWS := ["aspect", "map", "intro", "sector", "story card", "event", "relic_pick", "event_result", "event_result, stop waiting", "shipyard", "sell",
 	"fleet at the yard", "bought_refit", "fleet on the map", "repair_stop", "promotions in a prize", "promotions elsewhere", "victory", "mod", "boon", "relic",
 	"eatCore", "card before a stop", "battle", "event fight", "retreat", "saved round", "finale", "defeat_report", "end"]
+# How a fight was opened, and where Continue must lead while it is unfinished. _door() tells it from the press and the live run just before
+# that press, never from the checkpoint: a save too many or too few would then change what is expected along with it.
+const DOORS := {
+	"entered from the map": "map",
+	"chosen on an event card": "map/event",   # to choose again. The next two are final
+	"chosen on a queued card": "battle",
+	"chosen behind a beaten Hunter": "battle",
+	"retried after a retreat": "battle",   # with the choice made before it
+	"that waited behind a card": "battle",
+	"opened by Continue": "battle"}
+# These cards offer a fight to most factions. The runs that start in Sector 2 find them in the Hunter's column, behind him.
+const BEHIND := ["moon", "tomb", "haven"]
 
 var kit: KIT
 var print_hash := 0
@@ -42,6 +56,8 @@ var _fp: String = KIT.API.snapshot_fingerprint()
 var _tried := {}
 var _met := {}
 var _left := 0
+var _core := ""   # this case's answer
+var _fight := {}   # for each copy, how its fight was opened and the live run just before that
 var _choice := ""   # the last event choice
 var _uid := 1   # the next ship number before the fight, as the checkpoint has it: a fight can bring a relief ship
 
@@ -66,6 +82,8 @@ func _run() -> void:
 func _floors() -> Dictionary:
 	var out := {"relaunch": 300, "same next press": 270, "Continue from a Hunter fight": 1, "sector jump": 1}
 	for row in ROWS: out["Continue from " + row] = 1
+	for door in DOORS: out["Continue from a fight " + door] = 1
+	for answer in CORE: out["pressed " + answer] = 1
 	out["Continue from saved round"] = 6
 	return out
 
@@ -101,8 +119,18 @@ func _act(c, act: String, arg: String) -> void:
 	_host = c
 	if c.B == null: _uid = c.UID
 	if act == "eventChoice": _choice = arg
+	var was = null if c.B != null or not act in ["enterNode", "eventChoice"] else c.RUN.duplicate(true)
+	var fighting: bool = c.B != null
 	if act == "buyMod" and arg.ends_with("?"): c.ACT_buyMod(arg.trim_suffix("?"), true)   # as the yard screen buys: the card asks where it goes
 	else: c.act(act, arg)
+	if c.B != null and not fighting: _fight[c] = {"door": _door(c, act, was), "run": was}
+
+func _door(c, act: String, was) -> String:
+	if act == "enterNode": return "retried after a retreat" if c.B["cfg"].has("eventRelic") else "entered from the map"
+	if act != "eventChoice": return "that waited behind a card"
+	var n: Dictionary = _stop(was)
+	if n.has("queuedEv"): return "chosen on a queued card"
+	return "chosen behind a beaten Hunter" if n.has("hunterCleared") else "chosen on an event card"
 
 func _relaunch(c) -> Variant:
 	var uid: int = c.UID
@@ -116,6 +144,7 @@ func _relaunch(c) -> Variant:
 	t.rng.rnd_seed(4744)   # every launch has dice of its own
 	if c.saved_battle == null: t.rng.rng_s = c.rng.rng_s
 	t.act("continueRun")
+	_fight[t] = _fight[c] if c.B != null else {"door": "opened by Continue"}
 	return t
 
 # ---------------- the start of a case ----------------
@@ -140,6 +169,13 @@ func _open(case_n: int) -> Variant:
 	c.saveRun()
 	c = _relaunch(c)
 	c._advance_sector()
+	if sector == 2:
+		var held: Array = c.RUN["map"]["cols"][-3]
+		for i in held.size():
+			held[i].merge({"type": "event", "evId": BEHIND[i % 3]}, true)
+			for key in ["enc", "shape", "rw", "arch", "mod", "relicOffer"]: held[i].erase(key)
+			c.RUN["seenEvents"].append(BEHIND[i % 3])
+		c.saveRun()
 	return c
 
 # ---------------- one case ----------------
@@ -148,6 +184,8 @@ func _case(case_n: int, last: int) -> void:
 	_tried = {}
 	_met = {}
 	_left = RELOADS
+	_fight = {}
+	_core = CORE[case_n / KIT.FACTIONS.size() % 2]
 	_choice = ""
 	var c = _open(case_n)
 	kit.trail = ["%s from sector %d" % [c.RUN["fac"], int(c.RUN["sector"])]]
@@ -162,15 +200,17 @@ func _case(case_n: int, last: int) -> void:
 		var again := kit.rand(6) == 0 and _left > KEPT
 		var t: Variant = null
 		var on := false   # a card that _meet() closed was this step's press
-		if said == "" and (again or (_is_new(c) and _left > (0 if row in ENDS else 2))):
+		if said == "" and (again or (_is_new(c) and _left > (0 if row in LAST else 2))):
 			_met[_pair(c)] = true
 			_left -= 1
 			kit.trail.append("relaunch on " + row)
 			kit.count("relaunch")
 			kit.count("Continue from " + row)
 			if c.B != null and c.B["cfg"].has("hunter"): kit.count("Continue from a Hunter fight")
+			if c.B != null and c.saved_battle == null: kit.count("Continue from a fight " + _fight[c]["door"])
 			t = _relaunch(c)
-			said = _lands_law(c, t, row)
+			said = _saved(t)   # before either copy presses anything, or that press could write over what Continue spoiled
+			if said == "": said = _lands_law(c, t, row)
 			if c.RUN == null: t = null   # the run is over, and the other copy is on the title
 			elif said == "":
 				said = _meet(c, t, row)
@@ -202,6 +242,7 @@ func _press(c, t, step: int) -> String:
 	_tried[act[0]] = int(_tried.get(act[0], 0)) + 1
 	kit.trail.append("%s %s" % [act[0], act[1]])
 	kit.count("press")
+	if act[0] in CORE: kit.count("pressed " + act[0])
 	_act(c, act[0], act[1])
 	if c.RUN != null and float(c.RUN["sector"]) > sector: kit.count("sector jump")
 	var said := _saved(c)
@@ -231,7 +272,7 @@ func _row(c) -> String:
 	if c.B != null:
 		if modal == "retreat": return "retreat"
 		if c.saved_battle != null: return "saved round"
-		return "event fight" if _checkpoint(c) == "battle" else "battle"
+		return "event fight" if _way_back(c) == "battle" else "battle"
 	match modal:
 		"":
 			if page == "fleet": return "fleet at the yard" if c.page["data"]["back"] == "shipyard" else "fleet on the map"
@@ -255,15 +296,7 @@ func _stop_type(c) -> String:
 	var n = _stop(c.RUN)
 	return "no stop" if n == null else n["type"]
 
-# Where the checkpoint of an unfinished fight leads: to the map or the card in front of it. A fight chosen on a queued card, or on the card
-# behind a beaten Hunter, is final, so the checkpoint must hold it and Continue goes back in, as it does once the card is closed.
-func _checkpoint(c) -> String:
-	var run: Dictionary = c.SAVED_RUN
-	var n = _stop(run)
-	if n == null or run.get("curNode") != n["id"]: return "map"
-	var live: Dictionary = _stop(c.RUN)
-	if n.has("queuedEv"): return "battle" if live["queuedEv"].has("evFight") else "map/event"
-	return "battle" if n.has("queuedPendingStop") or n.has("evFight") or (live.has("evFight") and live.has("hunterCleared")) else "map/event"
+func _way_back(c) -> String: return DOORS[_fight[c]["door"]]
 
 # The table: where Continue must land. "" is the stop that waits behind a card, which _meet() compares with the one the card gives way to.
 func _lands(c, row: String) -> String:
@@ -283,8 +316,8 @@ func _lands(c, row: String) -> String:
 			return "" if n != null and n.has("queuedPendingStop") else "map"
 		"repair_stop", "victory", "mod", "boon", "relic": return "map/" + row
 		"finale": return "map/victory"
-		"battle", "event fight": return _checkpoint(c)
-		"retreat": return _checkpoint(c) if c.saved_battle == null else "battle"
+		"battle", "event fight": return _way_back(c)
+		"retreat": return _way_back(c) if c.saved_battle == null else "battle"
 		"saved round": return "battle"
 		"defeat_report", "end": return "title"
 	return ""
@@ -299,8 +332,10 @@ func _lands_law(c, t, row: String) -> String:
 	if want == "":   # its own screen, or his fight or a second queued card in front of it
 		var own: String = {"shipyard": "shipyard", "drydock": "map/repair_stop"}.get(_stop_type(c), "battle")
 		return "" if got in [own, "battle", "map/event"] else "Continue opened %s, not the waiting %s" % [got, _stop_type(c)]
-	var run = c.SAVED_RUN if c.B != null and got != "battle" else c.RUN
-	return "" if _equal(t.RUN, run) else "Continue changed the run, %s" % KIT.parting(run, t.RUN)
+	var run = _fight[c]["run"] if c.B != null and got != "battle" else c.RUN
+	if not _equal(t.RUN, run): return "Continue changed the run, %s" % KIT.parting(run, t.RUN)
+	if t.B == null or _equal(t.SAVED_RUN, c.SAVED_RUN): return ""
+	return "Continue changed the checkpoint under the fight, %s" % KIT.parting(c.SAVED_RUN, t.SAVED_RUN)   # P1 does not look into a fight
 
 # ---------------- from Continue to the same screen ----------------
 # Both copies press what leads to the screen they share, then everything on it must match. "apart" when a captain's promotion came between
@@ -326,7 +361,7 @@ func _meet(c, t, row: String) -> String:
 	said = _same(c, t, "on the same screen")
 	if said != "": return said
 	if not _equal(_card(c), _card(t)): return "Continue shows other things on %s: %s" % [now, KIT.parting(_card(c), _card(t), "screen")]
-	return ""
+	return _saved(t)
 
 # What a screen offers. The hull a field patch gave back is only told once, on the first showing of the victory card (issue 4546).
 func _card(c) -> Dictionary:
@@ -352,7 +387,8 @@ func _choose(c, step: int) -> Array:
 	if c.B != null and c.modal_d == null:
 		var roll := kit.rand(20)
 		if roll < 3 and acts.any(func(a): return a[0] == "c3retreat"): return ["c3retreat", ""]
-		if roll < 7 and step >= LATE: return ["battle", "loss"]
+		if roll < 7 and step >= LATE and (c.RUN["fac"] != "chorus" or c.RUN["eatCoreSeen"]): return ["battle", "loss"]
+		if roll < 10 and c.B["cfg"].has("eventRelic"): return ["c3retreat", ""]   # more often, for the retry it leaves behind
 		return ["battle", "partial" if roll > 17 else "win"]
 	var ships: Array = [] if c.RUN == null else c.RUN["fleet"]
 	if c.modal_d != null:   # the ship cards on these three are the screen's own, not in the list of buttons
@@ -368,6 +404,7 @@ func _choose(c, step: int) -> Array:
 					for s in ships: if c.jt(m) and c.canFitModule(s, m): acts.append(["fitWreckRefit", "%d:%s" % [i, s["uid"]], 1])
 	var names := []   # a kind of button first, then one of them, so six repair buttons do not drown the one core
 	for a in acts: if not names.has(a[0]): names.append(a[0])
+	if names.has(_core): names = [_core]
 	for on in ON:
 		if names.has(on) and names.size() > 1:
 			if kit.rand(100) < ON[on]: names = [on]
