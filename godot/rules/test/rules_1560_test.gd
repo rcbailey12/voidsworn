@@ -41,7 +41,7 @@ func _init() -> void:
 		["R396: a tree free turn (Cut and Turn) still turns a fired ship with no post-fire move left", c_r396_token],
 		["R396: no ram after firing (non-Glasswright)", c_r396_ram],
 		["1: a hit never heals a shieldless ship (damage taken stays at least 5%)", c_1],
-		["2: a torpedo rear hit gives the real ship its Cut and Turn free turn", c_2],
+		["2: a torpedo rear hit gives the real ship its Cut and Turn free turn only during Hunt", c_2],
 		["3: escorts that flee are not raised again by the legion", c_3],
 		["5: Fleet drill keeps a wider tree sync radius", c_5],
 		["6: a ship that broke through does not charge the Command as a loss", c_6],
@@ -112,10 +112,13 @@ func c_2() -> Array:
 	for x in E: x["weapons"] = []
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 8; t["r"] = 5; t["facing"] = 0; t["hp"] = 9999; t["maxHp"] = 9999
 	u["weapons"] = [wpn("torp", "F")]; B["tree"] = [{"k": "cutTurn", "key": "t1560:cutTurn"}]; u["treeFreeTurn"] = 0
-	var i := 0
-	while i < 20 and R.z0(u.get("treeFreeTurn")) != 1:
-		u["weapons"][0]["fired"] = false; u["weapons"][0]["cdLeft"] = 0; u["postFire"] = false; R.fireWeapon(u, 0, t); i += 1
-	return [R.z0(u.get("treeFreeTurn")) == 1, "treeFreeTurn on the real ship " + str(u.get("treeFreeTurn"))]
+	for active in [false, true]:
+		if active: B["cmd"] = {"id": "hunt", "side": "player", "round": B["round"], "tier": 0}
+		u["weapons"][0]["fired"] = false; u["weapons"][0]["cdLeft"] = 0; u["postFire"] = false
+		var hp = t["hp"]; R.rng.rnd_seed(7)
+		if not R.fireWeapon(u, 0, t) or t["hp"] >= hp: return [false, "fixture: torpedo did not hit hull"]
+		if R.z0(u.get("treeFreeTurn")) != int(active): return [false, "Hunt %s, real ship free turns %s" % [active, u.get("treeFreeTurn")]]
+	return [true, ""]
 func c_3() -> Array:
 	fresh(["penitent"], "eclipse", ["d_harvester", "d_jackal", "d_scythe"])
 	B["cfg"]["kind"] = "boss"; var boss = E[0]; boss["boss"] = true; boss["hp"] = floor(boss["maxHp"] * 0.4)

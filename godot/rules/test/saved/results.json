@@ -1179,18 +1179,18 @@
       "scenario_sha256": "b48f074faeab532e9c9c900f294774183a9114808f65f64bfef61a84bb6eb440"
     },
     "t_hb_cutturn": {
-      "sha256": "5f78d60f189e83b51489a77c7c4decffb8c70c3e2951a275660a838ab1a77aab",
-      "bytes": 678949,
+      "sha256": "3b0fb93548bc4d4daaa15ee1e1f8fbcfefd365fc0d98b1e5cfd4b71b4d2950c1",
+      "bytes": 628707,
       "archive": "t_hb_cutturn.jsonl.br",
-      "records": 31,
-      "scenario_sha256": "2e2b17697e7f12e635c5e9ccdf7076a3ab9c34d14eaae181d9b2124d15c88ac8"
+      "records": 29,
+      "scenario_sha256": "0f6d518ac583dad1e5257902d81b8f917e0318f7d64c7469c3b0182233bf4041"
     },
     "t_hb_secondknife": {
-      "sha256": "208d3bafedbcf1ffc6a72b838d89173c2a04b9497d68b402fb8c9bd79ef12477",
-      "bytes": 1413807,
+      "sha256": "8693da07c6f5dde7ac5c6be0fa501a17c1a50d7afbf22e85c2e89558d61a400f",
+      "bytes": 1984816,
       "archive": "t_hb_secondknife.jsonl.br",
-      "records": 52,
-      "scenario_sha256": "375a5ef9291033fbd80116023ca92817b647b1d26b796b32cfe890fee28921f1"
+      "records": 71,
+      "scenario_sha256": "b6e4e18a6ee1fd083c9a3acc3b614d8b3e03f8f75d94bebb23ae6e019c56e5f4"
     },
     "t_hb_smilecut": {
       "sha256": "438555ce1827f3db8c9b652d6b4d99d5f6f606a96ef5cd3d7aa78f70cbf2223f",

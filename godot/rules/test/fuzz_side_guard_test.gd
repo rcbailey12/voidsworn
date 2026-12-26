@@ -31,14 +31,12 @@ const PASSIVE := {
 	"fleetElsewhere": "the first enemy shot at your fleet moves it", "nothingBroken": "the first section you would lose is restored",
 	"refuseHoles": "your worst ship regrows each round", "wideNet": "a wider sync radius", "secondVolley": "one more synced ship may fire",
 	"sharedSolution": "synced ships share their aim", "coldDrill": "a synced ship that held still aims better",
-	"rollingFire": "a synced kill hands on a shot", "ironTempo": "a new sync hub steps up", "livingRelay": "the flagship is a sync hub",
-	"cutTurn": "a rear hit of yours earns a free turn, in any round"}
+	"rollingFire": "a synced kill hands on a shot", "ironTempo": "a new sync hub steps up", "livingRelay": "the flagship is a sync hub"}
 # What your skills and riders put on an enemy ship to hurt it. Every other tree, m3 and rider mark is a gain, so it is yours alone.
 const DEBUFFS := ["treeAcidAim", "treeAimDebuff", "treeFlakDown", "treeHitBattle", "treeKnifeRound", "treeWardOnce", "m3NoBrace", "m3PdOff", "m3Pin", "m3Strip", "m3StripR", "m3WardR",
 	"riderAimDown", "riderEvDown", "riderStripR"]
 const ANSWERS := ["falseHulls", "sevenBreach"]   # named over their ship by its card: their shot goes wide, or your blow breaches it
 const FLAK_TOO := ["crossFire", "totalInterdiction"]   # named over what you hit, and your flak hits their wings
-const NO_LOAN := ["flightCast"]   # it has no side test (rules.gd, the flak loop in fireWeapon), and no boss gives its Command, so their ships do not borrow it
 const NOTES := ["treePreyRear", "treeBigStart", "bigId", "lightTgt", "m3LastTgt", "rearShips"]   # what a skill notes about your own ships and shots, Command or not
 const BOOKS := ["treeStats", "treePending", "treeReserve", "treeChoices"]   # lists the rules keep for all your skills. Everything else a battle holds under "tree" is a note of one skill
 const SHELTER := ["maren", "nekhet"]   # these riders act when your ship is hit
@@ -397,7 +395,7 @@ func asleep(id: String) -> bool: return not ":" in id or (of_command(id) and not
 
 func slots(id: String) -> Array:   # one skill, or for an admiral every Command skill that sleeps until the Command
 	if ":" in id: return [id.substr(id.find(":") + 1)]
-	return R.TREE_FX.keys().filter(func(key): return key.get_slice(":", 0) == id and of_command(key) and asleep(key) and not R.TREE_FX[key]["k"] in NO_LOAN).map(func(key): return key.substr(key.find(":") + 1))
+	return R.TREE_FX.keys().filter(func(key): return key.get_slice(":", 0) == id and of_command(key) and asleep(key)).map(func(key): return key.substr(key.find(":") + 1))
 
 # Chance never decides where the ships stand or what they do: many skills ask for a ship beside another, one behind it, one that held
 # still, a torpedo, a gun on the side, a wing, a ram, or a ship that falls to a volley.
@@ -415,10 +413,12 @@ func c_skills() -> String:   # read from the tables, so a new skill is tested th
 		turn += 1; K.count("skill and boss pairs")
 		var foe: String = boss_for(adm) if of_command(key) else KIT.FACTIONS[turn % 6]
 		var seed_n: int = at * 6 + KIT.FACTIONS.find(foe)   # each admiral and boss meet in a spot of their own
-		var lent := [["lent", 0, 0]] if of_command(key) and borrowed(adm) and not skill in NO_LOAN else []
+		var lent := [["lent", 0, 0]] if of_command(key) and borrowed(adm) else []
 		if of_command(key) and not asked.has(adm):
 			asked[adm] = 1; hunt("%s/%s" % [adm, foe], seed_n, scene(seed_n, [["lent", 0, 0]] if borrowed(adm) else []) + ANSWER + [["fell", 1, 0]])
-		if asleep(key) and skill in NO_LOAN: hunt("%s/%s" % [key, foe], seed_n, scene(seed_n, []) + ANSWER + [["fell", 1, 0]])
+		# S1 compares only lines without "own". Give your guns a marked flank and a stern on such a line.
+		if skill in ["debtHunts", "cutTurn"]:
+			hunt("%s/%s" % [key, foe], seed_n, [["near", 1, 0], ["round", 0, 0], ["boss", 0, 0], ["yours", 1, 0], ["far", 0, 0], ["yours", 0, 0]])
 		var ops := [["cover", seed_n, seed_n / 6], ["hurt", 0, 30], ["hurt", 4, 30]] if asleep(key) else scene(seed_n, lent)
 		if of_command(key): ops += [["round", 0, 0], ["near", 1, 0], ["flown", 0, 0], ["yours", 1, 0], ["own", 0, 0], ["boss", 0, 0]] + lent + [["cover", 0, 0], ["cover", 1, 1], ["ask", 0, 0]]
 		hunt("%s/%s" % [key, foe], seed_n, ops + ANSWER + [["fell", 1, 0]])

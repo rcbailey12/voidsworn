@@ -27,6 +27,7 @@ func _init() -> void:
 		["guard: a stronger fire keeps its own name, damage and turns", c_fire_stronger],
 		["guard: a critical fire that kills gives no ship a kill, a killer's name or captain pay", c_fire_kill],
 		["guard: a fleet loss names fire as the cause and keeps the source on the hit", c_fire_loss],
+		["guard: Eclipse reassembly reverses a direct kill, preserves earlier kills after fire and clears the fleet loss", c_fire_reassembly],
 		["property: 60 burns after a critical count the remaining hull once and give no ship a kill", c_fire_credit],
 		["01.4 Feast shows the hull the carrier really gained, with its wing", c_feast],
 		["01.4 their Restore shows the hull each ship really gained, and nothing on a whole ship", c_restore],
@@ -165,6 +166,45 @@ func c_fire_loss() -> void:
 	var loss: Dictionary = report["lost_ship_records"][0]
 	want(loss["hazard_name"] == "Fire" and loss["killer_ship_id"] == "" and loss["killer_ship_name"] == "" and loss["killer_ship_class"] == "", "the loss names a ship as killer")
 	want(loss["fatal_event"] == hit and hit.get("attacker_ship_id") == E[0]["id"] and loss["final_damage"] == 3, "the loss lost its hit or damage")
+
+func c_fire_reassembly() -> void:
+	for side in ["enemy", "player"]:
+		for direct in [false, true]:
+			# Leave another ship standing. The player's flagship cannot reassemble.
+			if side == "enemy": fresh(["warden"], ["d_harvester", "d_harvester"], {"fac": "eclipse"})
+			else: fresh(["d_jackal", "d_harvester"], ["c_reaver"], {"fac_player": "eclipse"})
+			var u = P[0] if side == "enemy" else E[0]
+			var t = E[0] if side == "enemy" else P[1]
+			var at := "%s %s: " % [side, "direct" if direct else "fire"]
+			tough(t); B["legion"][side] = {"max": 1, "used": 0}; R.RUN["timeline"] = []
+			# This earlier kill must survive even when the fatal fire names its source.
+			u["kills"] = 1; R.CombatRecords.ship_rollup(B, u["id"])["kills"] = 1
+			if direct:
+				t["hp"] = 1.0; u["weapons"] = [gun()]; R.rng.rnd_seed(7)
+				want(R.fireWeapon(u, 0, t), at + "fixture could not fire")
+			else:
+				crit_shot(u, t); t["hp"] = 3.0
+				var hit := burn(side)
+				want(hit.get("hazard_name") == "Fire" and hit.get("attacker_ship_id") == u["id"], at + "fatal fire lost its source")
+			R.flush_deferred()
+			var before: Dictionary = api.combat_report()
+			var earned := 2 if direct else 1
+			want(u["kills"] == earned and before["ship_rollups"][u["id"]]["kills"] == earned, at + "wrong kill credit before the rise")
+			want(R.jt(t.get("dead")) and t.get("riseAt") != null, at + "no wreck due to rise")
+			if t.get("riseAt") == null: continue
+			var fatal: Dictionary = B["combat_events"].back()
+			want(fatal["target_ship_id"] == t["id"] and fatal["is_killing_blow"], at + "missing killing blow")
+			if side == "player":
+				var losses: Array = before["lost_ship_records"]
+				want(losses.size() == 1 and losses[0]["battle_unit_id"] == t["id"] and losses == R.RUN["timeline"], at + "missing fleet loss")
+			B["round"] = int(t["riseAt"]); R.legionTurn(side)
+			var after: Dictionary = api.combat_report()
+			var kills = after["ship_rollups"][u["id"]]["kills"]
+			want(not R.jt(t.get("dead")) and not after["ship_rollups"][t["id"]]["lost"], at + "wreck did not rise")
+			want(u["kills"] == 1 and kills == 1, at + "kills after rise on ship %s, in report %s" % [u["kills"], kills])
+			want(not t.has("killedBy") and not t.has("killCause"), at + "risen ship still names a killer")
+			want(not after["combat_events"].any(func(e): return e["target_ship_id"] == t["id"] and e["is_killing_blow"]), at + "killing blow on a living ship")
+			want(after["lost_ship_records"].is_empty() and R.RUN["timeline"].is_empty(), at + "fleet loss survived reassembly")
 
 func c_fire_credit() -> void:
 	for turns in 5:
