@@ -13,6 +13,8 @@ const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const MIN_ORBIT_PITCH := 0.05
 const MAX_ORBIT_PITCH := 1.36
 const MAX_ZOOM_RADIUS := 900.0
+# Issue 4590: the mouse is measured in window pixels, so both of these follow the window's height from their 1080p figures.
+const DRAG_SLOP := 6.0   # px a press may wander at 1080p and still be a click (drag_slop scales it)
 
 var a := -PI / 2.0
 var b := 0.98
@@ -30,7 +32,8 @@ var _cb := 0.86
 var _cr := 215.0
 var _ct := Vector3.ZERO
 var _drag := 0          # 0 none, 1 pan (left), 2 orbit (right)
-var _drag_moved := 0.0
+var _drag_moved := 0.0  # px: the farthest this press has been from where it started
+var _drag_from := Vector2.ZERO
 var input_enabled := true
 var keyboard_enabled := true
 var slow_until := 0.0
@@ -604,6 +607,25 @@ func _plane_hit(screen_pos: Vector2, pa: float, pb: float, pr: float, pt: Vector
 	return hit
 
 
+static func _view_height(vp: Viewport) -> float:
+	return maxf(1.0, vp.get_visible_rect().size.y) if vp != null else 1080.0
+
+
+# How far a press may wander and still be a click: the same part of the screen at any window size (4 px at 720p, 12 px at 4K).
+static func drag_slop(vp: Viewport) -> float:
+	return DRAG_SLOP * _view_height(vp) / 1080.0
+
+
+# Issue 4590 (Ryan's pick 10A): dragging across the same part of the screen moves the board as far at any window size as it did at 1080p.
+static func drag_pan_scale(vp: Viewport) -> float:
+	return 1080.0 / _view_height(vp)
+
+
+# One quick move over the limit is a drag by itself, wherever the pointer ends up. Small ones back and forth never add up.
+func _note_drag(mm: InputEventMouseMotion) -> void:
+	_drag_moved = maxf(_drag_moved, maxf(mm.position.distance_to(_drag_from), mm.relative.length()))
+
+
 # returns true when the event was a drag the camera used (so a click is not fired at the end of it)
 func handle_input(e: InputEvent) -> bool:
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_RIGHT and not e.pressed:
@@ -624,15 +646,17 @@ func handle_input(e: InputEvent) -> bool:
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			_drag = 2
 			_drag_moved = 0.0
+			_drag_from = mb.position
 			return false
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				_drag = 1
 				_drag_moved = 0.0
+				_drag_from = mb.position
 			else:
 				var was := _drag_moved
 				_drag = 0
-				return was > 6.0
+				return was > drag_slop(get_viewport())
 	elif e is InputEventMouseMotion:
 		var mm := e as InputEventMouseMotion
 		# Issue 4283, the last resort behind cancel_drag: a release this rig never saw shows in the next motion, which no
@@ -642,11 +666,12 @@ func handle_input(e: InputEvent) -> bool:
 			cancel_drag()
 		if _drag == 2:
 			orbit(mm.relative.x, mm.relative.y)
-			_drag_moved += mm.relative.length()
+			_note_drag(mm)
 		elif _drag == 1:
-			_drag_moved += mm.relative.length()
-			if _drag_moved > 6.0:
-				pan_by(-mm.relative.x, mm.relative.y)
+			_note_drag(mm)
+			if _drag_moved > drag_slop(get_viewport()):
+				var k := drag_pan_scale(get_viewport())
+				pan_by(-mm.relative.x * k, mm.relative.y * k)
 	return false
 
 

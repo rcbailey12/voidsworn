@@ -385,7 +385,7 @@ func _ready() -> void:
 	board.grid_layer_changed.connect(_set_overlay.bind("ov_grid"))   # Z brought a hidden grid back
 	_apply_overlays()
 	rp["hud"] = Time.get_ticks_usec() - t_p
-	hud.action.connect(_on_action)
+	hud.action.connect(_on_hud_action)
 	hud.weapon_hover.connect(_on_weapon_hover)   # issue 3999: a look, never an action (no click sound, nothing changes)
 	hud.ui_hover_entered.connect(_clear_board_hover)   # issue 4128: entering HUD panels clears stale board move hover
 	hud.rescaled.connect(_refresh_ui)   # UI pass: the HUD was rebuilt for a new window size
@@ -3025,6 +3025,8 @@ func _think_batch(collect: Callable, detachable := false) -> Variant:
 	var np := _api_not_ported()
 	if np != "" and api.phase != "halted":
 		_error("NOT PORTED: " + np)
+	if _decided():
+		_submit_outcome()
 	_live_cpu_end(live_us, "rules_handoff")
 	return out[0]
 
@@ -3041,6 +3043,8 @@ func _cmd(f: Callable) -> bool:
 		_error("NOT PORTED: " + np)
 	if ev.is_empty() and not ok:
 		return false
+	if _decided():
+		_submit_outcome()
 	_play_command_batch({"events": ev, "view": api.view()})
 	return bool(ok)
 
@@ -7106,6 +7110,7 @@ func _continue_label(outcome: String) -> String:
 
 func _end_flow() -> void:
 	ended = true
+	_submit_outcome()
 	_set_cinematic(false, false)   # issue 4407: the result needs its card, and lights nothing on the board
 	_clear_comms()
 	inspect = ""
@@ -8848,7 +8853,6 @@ func _unit_at(q: int, r: int) -> Dictionary:
 
 # ---------------------------------------------------------------- input
 
-const RMB_CANCEL_PX := 6.0
 var _board_press := false
 var _board_release := false
 var _rmb_press := false
@@ -8967,9 +8971,8 @@ func _input(e: InputEvent) -> void:
 		_ptr_pos = e.position   # before the HUD can take the event, so a pointer at rest on a panel is known to be there
 	if _deployment_api != null:
 		# Keep keys away from focused controls and board shortcuts before Godot dispatches them.
-		var skip_key: bool = e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_ESCAPE, KEY_1, KEY_KP_1]
-		var skip_click: bool = e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_RIGHT and e.pressed
-		if skip_key or skip_click:
+		# Issue 4590: the right button skips nothing. It turns the camera in battle, and a skipped skill cannot be taken back.
+		if e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_ESCAPE, KEY_1, KEY_KP_1]:
 			get_viewport().set_input_as_handled()
 			_pick_skill_target("")
 		elif e is InputEventMouseMotion and is_instance_valid(_deploy_grid):
@@ -9007,7 +9010,7 @@ func _input(e: InputEvent) -> void:
 			var drag := maxf(_rmb_max_drag, e.position.distance_to(_rmb_start))
 			_rmb_press = false
 			_rmb_max_drag = 0.0
-			if was_rmb and drag <= RMB_CANCEL_PX and api != null and not ended and not _rules_halt_shown \
+			if was_rmb and drag <= CamRig.drag_slop(get_viewport()) and api != null and not ended and not _rules_halt_shown \
 					and not warming and kill_hold_until <= 0.0 and is_instance_valid(hud) \
 					and hud.get("endcard") == null and not is_instance_valid(hud.get("menu")) \
 					and not is_instance_valid(hud.get("ask_panel")) and hud.get("load_cover") == null \
@@ -9261,7 +9264,7 @@ func _on_battle_action(action: StringName, turn = null) -> void:
 			cmd_armed_t = -9.0   # issue 4328: another order since, so the next Space is about this ship again
 		# Keep the handover guard and open-plan guard at keypress time, so an early or blocked End ship never queues or replays.
 		if action == &"vs_end_ship":
-			if not _replaying_inputs and Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
+			if not _replaying_inputs and _just_handed():
 				return
 			if _blocked_by_open_plan():
 				return
@@ -9667,6 +9670,11 @@ func _end_ship(how: String) -> void:
 
 func _end_activation() -> void:
 	_end_ship("button")
+
+
+# A ship cannot be ended in its first half second: that press was a double tap or a double click meant for the ship before it.
+func _just_handed() -> bool:
+	return Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5
 
 
 # issue 3141: the ship that is up when the card shows another one: the play log's open entry. With none, no ship is up.
@@ -10374,6 +10382,7 @@ func _after_batches() -> void:
 	if active != "":
 		if sel != active:
 			sel = active
+			up_idx = _fleet_index(active)   # issue 4590: Tab or a pick while its first move played must not make the hand-over skip a ship
 			_update_reach()
 		if _nothing_left(active):
 			_auto_end(active)
@@ -11026,6 +11035,14 @@ func _press_click() -> void:
 		sfx.play("ui_click")
 
 
+# Issue 4590: what a person clicks comes in here, so the End ship button has the same guard as its keys. With no enemy left to act
+# the next ship is up before the first click returns. Scripted play calls _on_action, which has never waited.
+func _on_hud_action(name: String, arg) -> void:
+	if name == "end" and _just_handed():
+		return
+	_on_action(name, arg)
+
+
 func _on_action(name: String, arg) -> void:
 	if _rules_halt_shown and name not in ["halt_exit", "report"]:
 		return
@@ -11326,7 +11343,7 @@ func _show_skill_picker() -> void:
 	hud.set_roster(rows)
 	hud.show_ask({"kind": "skill_target", "key": picker["key"], "id": first, "n": picker["n"],
 		"q": picker["q"] if picker.has("hexes") else picker["q"] + " Choose from your fleet below.",
-		"opts": [{"id": "skip_skill_target", "n": "Skip", "d": "Skip this skill with Esc or right-click."}]})
+		"opts": [{"id": "skip_skill_target", "n": "Skip", "d": "Skip this skill with Esc."}]})
 
 
 func _pick_skill_target(id: String) -> void:
@@ -11383,6 +11400,9 @@ signal option_changed(key: String, value: Variant)
 
 
 func _close_round_writer() -> void:
+	# Every way out comes through here, also one taken after a worker's last step and before the frame that reads it.
+	if round_save_cb.is_valid() and _decided():
+		_submit_outcome()
 	if round_status_cb.is_valid():
 		round_on_disk = round_status_cb.call(true)
 	round_status_cb = Callable()
@@ -11390,20 +11410,64 @@ func _close_round_writer() -> void:
 	_round_pending = false
 
 
+# Issue 4590: do the rules have a result? A lethal hit sets it at once, but their phase stays "enemy" while orders are queued
+# behind it: the next step only drops them. A worker still using the rules has not handed over yet, and a halted battle has no
+# result to keep. A test's stand-in rules may have no battle_result.
+func _decided() -> bool:
+	if api == null or api.phase == "halted":
+		return false
+	if api.phase == "over":
+		return true
+	return _r_owner() == "" and api.has_method("battle_result") and api.battle_result() in ["win", "loss", "retreat"]
+
+
+# Issue 4590 (RULEBOOK 9.18): a decided fight is saved as soon as the order or the enemy's step that decided it returns, before
+# its last shots, the kill camera and the result card, so Save and Quit, a closed window or a crash from here on settles this
+# result at Continue. It counts as one round past the last round start, as in campaign.gd save_battle_round. force: the menu is
+# opening, so a write that failed is tried again.
+func _submit_outcome(force := false) -> void:
+	if not round_save_cb.is_valid() or api == null:
+		return
+	var decided := int(api.round_snap_round) + 1
+	if round_saved >= decided and not (force and not _round_pending and round_on_disk < decided):
+		return
+	# The rules say "over" from inside the enemy's step, a moment before the worker is done with the battle.
+	while _r_owner() != "":
+		if not force:
+			return
+		OS.delay_msec(1)
+	_submit_save(decided)
+
+
 func _submit_round_snapshot(force := false) -> void:
-	if not round_save_cb.is_valid() or api == null or ended or quitting:
+	if not round_save_cb.is_valid() or api == null or quitting:
+		return
+	if _decided():
+		_submit_outcome(force)
+		return
+	if ended:
 		return
 	if not force and not _can_act():
 		return
 	if int(api.round_snap_round) <= round_saved:
 		return
-	round_saved = int(api.round_snap_round)
+	# The rules lock makes this wait for the enemy's step either way, and that step may decide the fight.
+	while force and _r_owner() != "":
+		OS.delay_msec(1)
+	if _decided():
+		_submit_outcome(force)
+		return
+	_submit_save(int(api.round_snap_round))
+
+
+func _submit_save(number: int) -> void:
+	round_saved = number
 	if bool(round_save_cb.call()):
 		if round_status_cb.is_valid():
 			_round_pending = true
 		else:
 			round_on_disk = round_saved # synchronous callback
-	elif hud != null:
+	elif hud != null and not quitting:
 		hud.toast("This computer could not save the game (is the disk full?).")
 
 

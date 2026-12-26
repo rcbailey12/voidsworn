@@ -25,6 +25,7 @@ signal battle_requested   # a battle page is up (external mode): the battle side
 signal fleet_results(lost: bool, ranked_up: bool)  # one report per settled battle, never on a reopened reward panel
 
 const BattleAPI = preload("res://rules/battle_api.gd")   # the rules are reached only through the battle API (rules/API.md)
+const Snap = BattleAPI.Snap   # packs a battle with its run, keeping every ship shared between the two
 const JSM = BattleAPI.JSM   # shared JS maths and PRNG algorithm, with a separate stream per campaign
 const MK_STEP: float = BattleAPI.RulesScript.MK_STEP   # issue 4049 Package 2A: one Mark step for hull, shields and damage (rules.gd owns it)
 const TABLES_PATH := "res://campaign/data/campaign_tables.json"
@@ -50,6 +51,7 @@ var _aspect_setup: Dictionary = {}   # the offer and launch RNG while the flagsh
 # Issue 1451 (R378): the battle in progress, saved at the start of its newest round: {"node", "round", "fp", "size", "data"} (data:
 # the rules snapshot, base64), or null. It belongs with SAVED_RUN (the last checkpoint, usually the map before the stop; kept as the fallback) and clears
 # when the battle is settled. Continue resumes that round when the snapshot fits the game's rules (battle_restore).
+# Issue 4590: once the fight is decided it holds the finished battle and an "outcome" instead, and Continue settles that result.
 var saved_battle = null
 # R589: what the Wave 3 Hunter key rename moved on the last load (SaveRename); empty for any save written since.
 # A round snapshot from an older build is refused by its fingerprint, so only the checkpoint run needs the rename.
@@ -1374,8 +1376,8 @@ func derive(ship: Dictionary) -> Dictionary:
 	return Derive.derive(ship, RUN, TB, HULLS, FACTIONS, MODULES, PERKS, ASPECTS, RELICS, ADMIRALS, W_, FAC_WNAMES, FAC_WTRAIT, RARITY)
 # Issues 1556, 4212 and 4564: hull debt. A change that would take the hull under 1 records what it could not take, and any
 # later gain in max hull pays that back first, so stripping a refit or the flag, repairing and putting it back never adds
-# hull. It stays through paid repairs, repair stops, partial heals and damage. A battle ends it, and so does a free full
-# restore, which would have filled the unstripped ship too.
+# hull. It stays through battles, paid repairs, repair stops, partial heals and damage. Only a free full restore ends it: that
+# would have filled the unstripped ship too. Issue 4590: a battle used to end it, so strip, fight and refit was free hull.
 # One hull adjustment for every max-hull change, one ship (changeShip) or the fleet (changeFleet: relics, protocols, the Aspect).
 func changeShip(ship: Dictionary, fn: Callable) -> void:
 	var before = derive(ship)["maxHp"]; fn.call(ship); adjustHull(ship, before, derive(ship)["maxHp"])
@@ -3293,7 +3295,7 @@ func _enter_battle_node(n: Dictionary) -> void:
 		if fa != null and ARCHETYPES.has(fa): nc["arch"] = fa
 		battleScreen(nc); return
 	if n["type"] == "battle" and kind == "elite":
-		fac = RUN["map"]["fac"] if RUN["fac"] == "meridian" else "meridian"; RUN["ambush"] = false
+		fac = RUN["map"]["fac"] if RUN["fac"] == "meridian" else "meridian"; RUN["ambush"] = false   # a retreat puts it back (finishBattle)
 		var ambush_who: String = str({"sunward": "A Sunward Crusade ambush", "meridian": "A Meridian Directorate ambush", "hullbreakers": "An Ashfall Hullbreaker ambush", "chorus": "A Chorus ambush bio-fleet", "glasswrights": "A Glasswright ambush wing", "eclipse": "An Eclipse ambush wing"}.get(fac, "An enemy ambush"))
 		toast(ambush_who + " has tracked your fleet down.")
 	battleScreen({"kind": kind, "fac": fac, "col": n["col"], "node": n["id"]})
@@ -3303,7 +3305,8 @@ func _enter_battle_node(n: Dictionary) -> void:
 func _resume_saved_battle() -> bool:
 	var sb = saved_battle
 	var why = ""
-	if battle_mode != "external" or not battle_restore.is_valid(): why = "no battle scene"
+	var decided: bool = sb.get("outcome") is String   # issue 4590: a finished fight only has to be settled, so it needs no battle scene
+	if not decided and (battle_mode != "external" or not battle_restore.is_valid()): why = "no battle scene"
 	# The snapshot carries its own run (taken at the round start), so it does not need the checkpoint to point at the fight: the
 	# checkpoint is usually the map before the stop was entered (Artoo on PR 1486). It must belong to the same run, and any newer
 	# checkpoint outside a battle has already dropped it (saveRun).
@@ -3311,7 +3314,7 @@ func _resume_saved_battle() -> bool:
 	elif SAVED_RUN.get("reward") != null: why = "the run has already reached its reward"
 	var res = {}
 	if why == "":
-		res = battle_restore.call(sb)
+		res = _unpack_outcome(sb) if decided else battle_restore.call(sb)
 		if res is Dictionary and res.has("launch_error"): return true   # the host is returning to title, keep the checkpoint untouched
 		if not (res is Dictionary) or res.has("error") or not (res.get("B") is Dictionary) or not (res.get("run") is Dictionary): why = str(res.get("error", "restore failed")) if res is Dictionary else "restore failed"
 	if why != "":
@@ -3325,12 +3328,30 @@ func _resume_saved_battle() -> bool:
 		rng.rng_s = int(sb["campaignRng"])
 	var c = B["cfg"]
 	tel("battle_resume", {"round": B["round"], "kind": c.get("kind"), "fac": c.get("fac")})
+	if decided:   # straight on to the prizes, the debrief or the map, as when the result card closes
+		show_page("battle", {"cfg": c}, [])
+		finish_battle(sb["outcome"])
+		return true
+	_pin_hunter_reinforcements()
 	var acts = []
 	A(acts, "battle", "win"); A(acts, "battle", "partial"); A(acts, "battle", "loss")
 	if c.get("kind") != "boss": A(acts, "c3retreat")
 	show_page("battle", {"cfg": c}, acts)
 	pending_battle = c; battle_requested.emit()
 	return true
+
+# Issue 4590: the finished battle and its run out of a decided save. Nothing is replayed, so a game update since then does not
+# void the result as it does a round: the run only goes through the same repairs as a loaded checkpoint.
+func _unpack_outcome(sb: Dictionary) -> Dictionary:
+	if not (sb["outcome"] in ["win", "loss", "retreat"]): return {"error": "the snapshot has the wrong shape"}
+	var u := Snap.unpack(Marshalls.base64_to_raw(sb["data"]), int(z0(sb.get("size"))))
+	if u.has("error"): return u
+	var root = u["root"]
+	if not (root is Dictionary and root.get("B") is Dictionary and root.get("run") is Dictionary and root["B"].get("cfg") is Dictionary
+			and root["B"].get("units") is Array and saneRun(root["run"])): return {"error": "the snapshot has the wrong shape"}
+	if sb["fp"] != BattleAPI.snapshot_fingerprint(): root["run"] = migrateRun(root["run"], last_load_renamed)
+	root["B"]["busy"] = false   # decided with enemy orders still queued, it was saved in the middle of their turn
+	return root
 
 static func _round_restore_message(why: String) -> String:
 	match why:
@@ -3354,11 +3375,25 @@ static func _round_restore_message(why: String) -> String:
 		return "The round save is damaged. Loaded the last checkpoint."
 	return "Could not restore the saved round. Loaded the last checkpoint."
 # Issue 1451: the battle scene's round start has settled; write the round's snapshot beside the last checkpoint.
+# Issue 4590: once the fight is decided, what is saved is the finished battle and its result, not the round it ended in. It counts
+# as one round past the last round start, so it never passes for that round's own save.
 # True means accepted. Only a successful completion advances saved_battle.
 func save_battle_round(snap: Dictionary) -> bool:
 	_collect_rounds()
-	if save_failure_open() or snap.is_empty() or RUN == null or B == null or SAVED_RUN == null or jt(B.get("over")) or jt(B.get("finished")) or not jt(RUN.get("curNode")): return false
+	if save_failure_open() or RUN == null or B == null or SAVED_RUN == null or jt(B.get("finished")) or not jt(RUN.get("curNode")): return false
+	var outcome := BattleAPI.settled_result(str(B["over"]), B) if jt(B.get("over")) else ""
+	if outcome != "":
+		var packed := Snap.pack({"B": B, "run": RUN})
+		if packed.has("error"):
+			push_error("campaign: the battle's result could not be saved (%s)" % packed["error"])
+			return false
+		snap = {"round": int(snap.get("round", 0)) + 1, "fp": BattleAPI.snapshot_fingerprint(), "size": packed["size"], "bytes": packed["bytes"]}
+	else:
+		_pin_hunter_reinforcements()
+		snap = _pin_packed_round(snap)
+	if snap.is_empty(): return false
 	var round_data := {"campaignRng": rng.rng_s, "node": RUN["curNode"], "t0": str(RUN.get("t0")), "round": snap["round"], "fp": snap["fp"], "size": snap["size"], "data": Marshalls.raw_to_base64(snap["bytes"])}
+	if outcome != "": round_data["outcome"] = outcome
 	_stamp_save(false)
 	if not persist_on:
 		flush_async_saves()
@@ -3505,11 +3540,14 @@ func ACT_unequip(arg: String) -> void:
 func _promotion_ships() -> Array:
 	var ships := []
 	if RUN == null: return ships
+	var dealt := false
 	for s in RUN["fleet"]:
 		if float(z0(s["cap"].get("pending"))) <= 0: continue
-		_offer_perks(s)
+		if _offer_perks(s): dealt = true
 		if or_(s["cap"].get("offer"), []).is_empty(): continue
 		ships.append(s)
+	# Issue 4590: a dealt pair is a roll, so it is saved before it is read. A prize flow saves with its own next step.
+	if dealt and RUN.get("reward") == null: saveRun()
 	return ships
 func _show_promotions(ships: Array) -> void:
 	var acts := []
@@ -3548,14 +3586,16 @@ func _roll_captain_perk(ship: Dictionary) -> void:
 
 # issue 3786: an empty pool would leave the promotion modal with no action and no Esc. Like _roll_captain_perk, skip it:
 # the captain keeps the rank, the promotion step is dropped and the offer stays empty, so callers move on.
-func _offer_perks(s: Dictionary) -> void:
+# Returns true when it dealt a new pair.
+func _offer_perks(s: Dictionary) -> bool:
 	var pool := _captain_perk_pool(s)
 	if pool.is_empty():
 		s["cap"]["offer"] = []; s["cap"]["pending"] = 0.0
-		return
+		return false
 	var offer: Array = or_(s["cap"].get("offer"), [])
-	if offer.is_empty() or offer.any(func(perk): return not pool.has(perk)):
-		s["cap"]["offer"] = shuffle(pool).slice(0, 2)
+	if not offer.is_empty() and offer.all(func(perk): return pool.has(perk)): return false
+	s["cap"]["offer"] = shuffle(pool).slice(0, 2)
+	return true
 func _take_perk(sh, perk) -> void:
 	sh["cap"]["perks"].append(perk); sh["cap"]["pending"] = float(sh["cap"]["pending"]) - 1; sh["cap"]["offer"] = null
 	CaptainData.update_trait(sh["cap"], PERKS)
@@ -3566,6 +3606,7 @@ func ACT_takePerk(arg: String) -> void:
 	if RUN.get("reward") != null and RUN["reward"]["stage"] == "promo":
 		promotionsStep()
 		return
+	saveRun()   # issue 4590: the pick is final. Outside the prize flow nothing else saved it before the next stop.
 	var left := _promotion_ships()
 	if not left.is_empty():
 		_show_promotions(left); return
@@ -4859,13 +4900,15 @@ func hunterDebrief(run0 = null) -> Dictionary:
 			lessons.append({"fac": fac, "name": nm, "title": ti, "w": e["w"], "text": txt, "sector": e["sector"], "taught": taught})
 		rows.append(row)
 	return {"met": met, "lessons": lessons, "rows": rows}
-# R41: finishing a faction's story arc (its Hunter's last fight, beat 3) unlocks that faction's arc hull variant for every later run
+# R41: finishing a faction's story arc (its Hunter's last fight, beat 3) unlocks that faction's arc hull variant for every later run.
+# Issue 4590: no save of its own. It comes in the middle of settling a win, and a write there drops the saved result before the
+# prizes are saved. The prize save that ends the settlement carries the unlock.
 func arcComplete(fac) -> String:
 	var id = ARC_VARIANT.get(fac) if fac != null else null
 	if not jt(id): return ""
 	META["variants"] = or_(META.get("variants"), {})
 	if jt(META["variants"].get(id)): return ""
-	META["variants"][id] = true; tel("arc_unlock", {"fac": fac, "id": id}); persist_save(true)
+	META["variants"][id] = true; tel("arc_unlock", {"fac": fac, "id": id})
 	return "Story complete: the " + str(HULL_VARIANTS[id]["n"]) + " is now sold in your shipyards."
 # the way you beat him last time, from that battle's usage (what he remembers and says)
 func hunterBeatOf(usage, evasive: bool) -> Variant:
@@ -5686,6 +5729,11 @@ func _heavy_wreck_cause(unit: Dictionary, log: Array) -> String:
 			return "Torpedo strike" if weapon.contains("torpedo") else ""
 	return ""
 
+# Issue 4590: Impact Bracing stands in when a wreck has no refit of its own. A fleet with no ship left to put it on, or no recoil
+# left to cut, is offered the scrap alone. A full slot does not count against it: the yard can clear one.
+func _bracing_helps() -> bool:
+	if RUN == null: return true
+	return RUN["fleet"].any(func(s): return not s["mods"].has("impact_bracing") and _refit_adds(s, "impact_bracing"))
 func salvageYield(w: Dictionary) -> Dictionary:
 	var pool = modulePool(); var wk = or_(w.get("wk"), [])
 	var cand = []
@@ -5699,7 +5747,7 @@ func salvageYield(w: Dictionary) -> Dictionary:
 	if float(z0(w.get("sh"))) >= 20: cand.append("capacitor")
 	if wk.has("turret") or wk.has("autocannon"): cand.append("auspex")
 	var pickM = cand.filter(func(m): return pool.has(m) and MODULES.has(m))
-	var m = pickM[0] if not pickM.is_empty() else "impact_bracing"
+	var m = pickM[0] if not pickM.is_empty() else ("impact_bracing" if _bracing_helps() else null)
 	var cred = jsround(10.0 + 9.0 * float(w["cp"]))
 	var tow = RUN != null and RUN["fac"] == "hullbreakers" and float(w["cp"]) <= 2 and HULLS.has(w.get("tpl")) and factionGate(RUN["fac"], w["tpl"]) == null and fleetCP() + float(or_(HULLS[w["tpl"]].get("cp"), 1)) <= commandCap()
 	return {"mod": m, "cred": cred, "tow": tow}
@@ -6025,8 +6073,12 @@ func node_teaching_battle(node: Dictionary, kind: String) -> int:
 	return _teaching_battle_number(numstr(RUN["sector"]) + ":" + str(node["id"]))
 # Issue 4564: an event, the Hunter or an ambush has already named its enemy, so a lesson fight keeps that one.
 func _enemy_promised(cfg: Dictionary) -> bool:
-	if jt(cfg.get("eventRelic")) or jt(cfg.get("queuedFollowup")) or jt(cfg.get("hunter")): return true
-	if cfg.get("kind") != "elite" or not jt(cfg.get("node")): return false
+	return _event_or_hunter_fight(cfg) or _is_ambush(cfg)
+# These can be elite on a plain fight's stop too, and they leave a waiting ambush alone.
+func _event_or_hunter_fight(cfg: Dictionary) -> bool:
+	return jt(cfg.get("eventRelic")) or jt(cfg.get("queuedFollowup")) or jt(cfg.get("hunter"))
+func _is_ambush(cfg: Dictionary) -> bool:
+	if cfg.get("kind") != "elite" or not jt(cfg.get("node")) or _event_or_hunter_fight(cfg): return false
 	var stop = findNode(cfg["node"])
 	return stop != null and stop["type"] == "battle"   # an ambush makes a plain fight elite
 func teachingBattle(cfg: Dictionary) -> Dictionary:
@@ -6101,7 +6153,7 @@ func battleScreen(cfg: Dictionary) -> void:
 		var sc = sectorCond()
 		var force = null
 		if _hunter_reinforce(c):   # R42: a Hegemony Hunter always brings reinforcements in round 3
-			var ev = rollBattleEvent(c, "reinf_enemy"); ev["r"] = 3; B["event"] = ev
+			B["event"] = rollBattleEvent(c, "reinf_enemy"); _pin_hunter_reinforcements()
 		else:
 			if sc != null and jt(sc.get("war")) and c["kind"] != "boss": force = "reinf_enemy" if rnd() < 0.6 else "reinf_ally"
 			B["event"] = rollBattleEvent(c, force)
@@ -6115,6 +6167,21 @@ func battleScreen(cfg: Dictionary) -> void:
 func _hunter_reinforce(c) -> bool:
 	var nm = c.get("hunter")
 	return jt(nm) and HUNTER_FAC.has(nm.get("fac")) and HUNTER_FAC[nm["fac"]]["beh"].get("strike") == "reinforce"
+# Issue 4590: the rules roll round 3 or 4 for any mid-battle event, and his always comes in round 3 (as sim_battle.gd). With a
+# deployment skill to aim they roll it only after the pick, so this also runs on a restore and at each round save.
+func _pin_hunter_reinforcements(battle = B) -> void:
+	if not (battle is Dictionary) or not (battle.get("event") is Dictionary) or not (battle.get("cfg") is Dictionary): return
+	var ev: Dictionary = battle["event"]
+	if ev.get("k") == "reinf_enemy" and not jt(ev.get("done")) and float(battle["round"]) < 3.0 and _hunter_reinforce(battle["cfg"]): ev["r"] = 3
+# The rules pack a round as it starts, before the campaign can reach the event they rolled with it. Round 1 goes to disk with
+# his reinforcements in the round they really come.
+func _pin_packed_round(snap: Dictionary) -> Dictionary:
+	if snap.is_empty() or int(snap["round"]) >= 3 or not (B.get("cfg") is Dictionary) or not _hunter_reinforce(B["cfg"]): return snap
+	var root = Snap.unpack(snap["bytes"], int(snap["size"])).get("root")
+	if not (root is Dictionary): return snap
+	_pin_hunter_reinforcements(root.get("B"))
+	var packed := Snap.pack(root)
+	return snap if packed.has("error") else snap.merged({"bytes": packed["bytes"], "size": packed["size"]}, true)
 # The one place a battle starts. External mode: battle_setup(run, cfg) builds the real battle (the rules' startBattle, which reseeds
 # its PRNG from cfg.seed) and returns its B; the battle scene then plays it and calls finish_battle(result).
 var battle_setup: Callable = Callable()
@@ -6122,9 +6189,11 @@ func start_battle(c: Dictionary) -> void:
 	if battle_mode == "external" and battle_setup.is_valid():
 		var c2 = c.duplicate(); c2["campaign"] = true   # the rules roll the mid-battle event right after setup, as campaign3d.js does
 		var sc = sectorCond()
-		if sc != null and jt(sc.get("war")) and c["kind"] != "boss": c2["event_war"] = true   # sectors at war force reinforcements (G1: draw it after setup)
+		if _hunter_reinforce(c): c2["event_force"] = "reinf_enemy"   # his own come instead of the war's draw, as in the stand-in fight
+		elif sc != null and jt(sc.get("war")) and c["kind"] != "boss": c2["event_war"] = true   # sectors at war force reinforcements (G1: draw it after setup)
 		if c2.get("seed") == null: c2["seed"] = int(floor(rnd() * 4294967296.0))
 		B = battle_setup.call(RUN, c2)
+		_pin_hunter_reinforcements()
 	else: stub_start(c)
 # External mode: the battle scene reports the end. result is "win", "loss" or "retreat"; battle is the rules' B (units with the JS field names).
 func finish_battle(result: String, battle = null) -> void:
@@ -6257,8 +6326,9 @@ func finishBattle(result: String) -> void:
 					fallen["loss"] = killmail_by_unit[u["id"]].duplicate(true)
 				RUN["fallen"].append(fallen)
 			continue
+		var owed := _hull_debt(ship)   # read before the hull moves: an older record counts only while its hull still matches
 		ship["hp"] = clampv(jsround(float(u["hp"])), 1, derive(ship)["maxHp"])
-		_set_hull_debt(ship, 0.0)   # issues 4212 and 4564: a battle sets the hull outright, so any old hull debt ends here
+		_set_hull_debt(ship, owed)
 		# Cosmetic last-battle damage for the yard, never an input to battle setup or derived stats.
 		ship.erase("yard_sections")
 		if u.get("sec") is Dictionary and u["sec"].values().any(func(sec): return jt(sec.get("broken"))):
@@ -6334,6 +6404,8 @@ func finishBattle(result: String) -> void:
 		return
 	if result == "retreat":
 		changeFleet(func(): ensureFlagship(true))
+		# Issue 4590 (RULEBOOK 11.8): the event's pay was the price of this ambush, so it still waits on the next ordinary patrol.
+		if _is_ambush(cfg): RUN["ambush"] = true
 		retreatBack(); mapScreen(); toast("The fleet jumps clear, back to the last stop. The fight is still on the map."); return   # issue 1480 (R381)
 	rewardFlow(summary)
 
