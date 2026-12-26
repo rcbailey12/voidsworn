@@ -20,7 +20,7 @@ section. The live battle HUD uses the Tier 3 kit (`godot/ui/theme/t3_kit.gd`). S
 
 - **One accent, the ember (#ff8a3a, glass_shell.gd MAP_EMBER).** It marks the next action and what it acts on: the action
   box, the odds, "Your turn", the ship that is up (its name on the board and its ring), the hovered hex. Nothing else is
-  orange. HUNTER (#ff6050) is the Hunter only (internal constant `HUNTER`, named `NEM` before R589). **Glacier (#92b8e8, GLACIER) is shield readouts only** (R210); the shields drawn
+  orange. HUNTER (#ff2e88) is the Hunter only (internal constant `HUNTER`, named `NEM` before R589). **Glacier (#92b8e8, GLACIER) is shield readouts only** (R210); the shields drawn
   around ships in space keep their faction colours. A damaged hull figure takes the game's damage colour (HULL_LOW).
 - **Three text strengths**: TEXT for what the player must read, TEXT2 for supporting sentences, TEXT3 for joining words only
   ("Hull", "Target", "Heat", "Dossier"), never a sentence.

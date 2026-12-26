@@ -218,7 +218,7 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   check(/const COL_W := 540\.0/.test(sec) && /const COL_PAD := 40\.0/.test(sec) && /MarginContainer.new/.test(fn('_briefing_column')) && /Frames\.SCRIM/.test(fn('_briefing_column')) &&
     /"FleetBlock"[\s\S]*Frames\.panel\(k/.test(fn('_briefing_column')) && /"RouteBlock"[\s\S]*Frames\.panel\(k/.test(fn('_briefing_column')) && !/GS\.column/.test(fn('_briefing_column')), 'D2 column: 40 px margins, unboxed sector header on a scrim, kit frames on the fleet and route blocks');
   check(/sheet_veil\.anchor_right = 0\.43/.test(m3) && /GS\.sheet_veil/.test(m3) && /0\.96/.test(gsh2), 'a smooth dark veil reaches 43 percent of the map, below its words');
-  check(/#ff8a3a/.test(gsh2) && /#f0eade/.test(gsh2) && /#c4beb0/.test(gsh2) && /#969084/.test(gsh2) && /#ff6050/.test(gsh2), 'orders sheet palette matches the approved ember, text and Nemesis colors');
+  check(/#ff8a3a/.test(gsh2) && /#f0eade/.test(gsh2) && /#c4beb0/.test(gsh2) && /#969084/.test(gsh2) && /#ff2e88/.test(gsh2), 'orders sheet palette matches the approved ember, text and Nemesis colors');
   check(!/\bGILT\b|\bGILT2\b|GS\.jump_boxes|GS\.keycap_flat|GS\.thin_bar/.test(orders + m3), 'no lime, key badges or hull bars on the orders sheet or map');
   // Issue 3809 (Neon r1, Board approved Dec 14): the map's go action is the Tier 3 kit's filled ember button (R585).
   check(/Frames\.T3\.go\(b, k/.test(fn('_jump_button')) && /px\(56\)/.test(fn('_jump_button')) && /focus/.test(fn('_jump_button')) && !/sheet_jump_boxes/.test(fn('_jump_button')), 'the jump action is the kit go button (filled ember, 56 px, its own focus ring)');
