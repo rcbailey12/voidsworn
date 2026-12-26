@@ -423,12 +423,16 @@ static func atlas_crop(kind: String) -> Vector4:
 	return Vector4(0.0, 0.0, 1.0, 1.0) if kind == "vent" else Vector4(0.38, 0.38, 0.24, 0.24)
 
 
-# Load once per FX session. No image decode or shader compilation on a death frame.
+# Load once per FX session. No image decode or shader compilation on a death frame. A vent takes the weapon shader, which every
+# battle has ready: it alone knows how to draw a jet seen from its end (issue 4602).
 static func flipbook_material(fx, kind: String, band := "capital") -> ShaderMaterial:
 	var rel := "death/" + band + "/" + kind + "_"
+	var weapons: GDScript = load("res://fx/fx_weapons.gd")
 	if route_texture(fx, rel + "color.png") != null:
-		return route_material(fx, SH.DEATH_FLIPBOOK, rel)
+		return route_material(fx, weapons._weapon_shader_code(fx) if kind == "vent" else SH.DEATH_FLIPBOOK, rel)
 	var m: ShaderMaterial = fx.mat(SH.DEATH_FLIPBOOK, 2, "#define COMPAT\n" if fx.compat else "", "flipbook " + band + "/" + kind)
+	if kind == "vent":
+		m.shader = weapons._weapon_shader(fx)
 	for key in ["color", "flow", "thickness"]:
 		var path := atlas_path(kind, band, key)
 		var textures: Dictionary = fx.dstate.get("death_atlases", {})
@@ -621,6 +625,9 @@ static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life
 	m.set_shader_parameter("intensity", strength)
 	m.set_shader_parameter("plasma", 1.0 if kind == "flash" else 0.0)
 	m.set_shader_parameter("directional", 1.0 if kind == "vent" else 0.0)
+	if kind == "vent":   # the weapon shader draws its cards 1.45 times the size it is told, and this picture never was
+		m.set_shader_parameter("flame", 1.0)
+		m.set_shader_parameter("size_divisor", 1.45)
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route") else atlas_crop(kind))
 	# A death vent is rooted on the real plating: the gas leaves the ship outward, so the picture is turned to put its
 	# measured root on the hull and its plume along +n. Weapons keep the old tip-on-the-surface offset.

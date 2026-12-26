@@ -2135,7 +2135,7 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 static func _weapon_shader(fx, routed := false) -> Shader:
 	if not fx.dstate.has("weapon_flipbook_shader"):
 		var code: String = SH.patch(SH.DEATH_FLIPBOOK, "uniform float intensity = 1.0;",
-			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float stretch_seat = 0.0;\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);\nvarying flat vec2 v_end_mix;   // x: 1 draws the picture along its jet, 0 draws it square to the screen (a gun vent seen from its end). y: the card's size")
+			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float stretch_seat = 0.0;\nuniform float flame = 0.0;   // 1 for a burning tick's flame (fx_death.gd flipbook)\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);\nvarying flat vec2 v_end_mix;   // x: 1 draws the picture along its jet, 0 draws it square to the screen (a gun vent or a flame seen from its end). y: the card's size\nvarying flat float v_tall;   // how much of the picture a flame's card spans, 1 for the whole of it")
 		code = SH.patch(code, "vec2 up = mix(vec2(0.0, 1.0), axis, directional);",
 			"vec2 up = mix(vec2(sin(spin), cos(spin)), axis, directional);")
 		# Issue 1558 item 1: DEATH_FLIPBOOK builds the quad from `local` (pic_shape, pic_spin) since Nov 17, so the old
@@ -2150,7 +2150,12 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		# to the end. A cutoff that turned the last of them to "up" threw one puff 153 px across the hole in a single frame.
 		# The first cells hold their gas off the middle, so a card that turns round still throws it across the hole. Near the end
 		# `v_end_mix` therefore hands over to the same picture drawn square to the screen, which stays put however the card turns:
-		# all of it to 0.04 shown (2.3 degrees), none from 0.18 (10.4 degrees). Every other card only draws along its jet.
+		# all of it to 0.04 shown (2.3 degrees), none from 0.18 (10.4 degrees).
+		# A burning tick's flame has the same end view (its card was thrown 152 px across the ship). Its root never leaves the
+		# plating, so the picture folds down onto the root (`v_tall`), and near the end the card grows about it until it holds the
+		# whole end view. That rests on the root end on, and `climb` takes it out to the middle of the plume as the camera swings
+		# off, so the two pictures lie on each other as one hands over. From 0.45 shown (26.7 degrees) it is drawn as it always was.
+		# Every other card only draws along its jet.
 		code = SH.patch(code, "	axis = length(axis) > 0.01 ? normalize(axis) : vec2(0.0, 1.0);", """	bool gun_vent = stretch_seat > 0.0 && aspect > 1.0;
 	float towards = PROJECTION_MATRIX[3][3] > 0.5 ? 0.0 : (VIEW_MATRIX * vec4(tear_normal, 0.0)).z;
 	float away = max(-view_c.z, 0.01);
@@ -2158,9 +2163,19 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		axis += towards * view_c.xy / away;
 	}
 	float shown = length(axis);   // how much of a step along the jet the camera sees
-	axis = shown > (gun_vent ? 0.000001 : 0.01) ? normalize(axis) : vec2(0.0, 1.0);
+	axis = shown > (gun_vent || flame > 0.5 ? 0.000001 : 0.01) ? normalize(axis) : vec2(0.0, 1.0);
 	float shorten = gun_vent ? mix(0.35 / aspect, 1.0, smoothstep(0.0, 0.25, shown)) : 1.0;
-	v_end_mix = vec2(gun_vent ? smoothstep(0.04, 0.18, shown) : 1.0, size);""")
+	v_end_mix = vec2(gun_vent ? smoothstep(0.04, 0.18, shown) : 1.0, size);
+	v_tall = 1.0;
+	float grow = 1.0;
+	float climb = 0.0;
+	if (flame > 0.5) {
+		float fold = mix(0.35, 1.0, smoothstep(0.0, 0.45, shown));
+		v_end_mix.x = smoothstep(0.10, 0.30, shown);
+		grow = v_end_mix.x < 1.0 ? max(0.18 / (0.5 - abs(root_shift)), 1.0) : 1.0;
+		v_tall = grow / fold;
+		climb = 0.4 * fold * smoothstep(0.0, 0.15, shown);
+	}""")
 		code = SH.patch(code, "float root_slide = root_shift * directional * size;", """float root_slide = root_shift * directional * size;
 	if (gun_vent) {
 		float whole = stretch_seat * aspect * shorten * size;
@@ -2170,14 +2185,28 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		seen *= 1.0 - min(whole * max(towards, 0.0) / away, 0.5);   // the lift below brings the card nearer, so it draws larger
 		root_slide = (whole - clamp(seen, 0.0, (stretch_seat - root_shift) * size)) * smoothstep(0.0, 0.045, shown);
 	}""")
+		code = SH.patch(code, "	offset += up * root_slide;", """	offset += up * root_slide;
+	if (flame > 0.5) {
+		offset += up * (local.y + root_shift) * (grow - 1.0) * size;
+		card_spot = offset + up * climb * size;   // a flame's up points back at the hull
+	}""")
+		code = SH.patch(code, "vec2 uv = atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw;",
+			"""vec2 uv = atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw;
+	vec2 pic = UV;   // where in its picture a card is, however far that is folded
+	if (flame > 0.5) {
+		pic.y = 0.5 + root_shift - (0.5 - UV.y + root_shift) * v_tall;
+		uv = atlas_rect.xy + vec2(pic.x, 1.0 - pic.y) * atlas_rect.zw;
+	}""")
 		# The end view (RULEBOOK 6.9a: authored gas, never a drawn disc). `card_spot` is where a pixel sits on the screen, so the way
 		# the card points has no part in it. Each pixel is the mean of two places in the cell, straight across the gas's own middle
 		# from each other, which rests the picture's weight on the hole exactly. `heart` is how high that middle sits in the cell
-		# through its life (fitted to damage_vent). At 0.6 by 0.35, the folded card's own size, all the gas fits inside the card.
+		# through its life (fitted to damage_vent, by cell). At 0.6 by 0.35, the folded card's own size, all the gas fits inside the
+		# card. `pic` goes with it, since a crystal flame's rainbow edge would turn with the card otherwise.
 		code = SH.patch(code, "	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 26.0, 0.5));", """	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 26.0, 0.5));
 	if (v_end_mix.x < 1.0) {
-		vec2 across = card_spot / v_end_mix.y * vec2(1.0 / 0.6, -1.0 / 0.35);
-		vec2 heart = vec2(0.5, 0.71 + age * (0.73 * age - 0.84));
+		vec2 across = card_spot / max(v_end_mix.y, 0.0001) * vec2(1.0 / 0.6, -1.0 / 0.35);
+		float cell = frame / 15.0;
+		vec2 heart = vec2(0.5, 0.71 + cell * (0.73 * cell - 0.84));
 		vec4 end_gas = vec4(0.0);
 		vec3 end_thick = vec3(0.0);
 		vec3 end_normal = vec3(0.0);
@@ -2199,8 +2228,11 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		float share = gas.a * v_end_mix.x / max(whole, 0.0001);   // how much of the gas here is drawn along the jet
 		gas = vec4(mix(end_gas.rgb / both, gas.rgb, share), whole);
 		thick = mix(end_thick / both, thick, share);
-		normal = mix(end_normal / both, normal, share);
+		normal = snorm(mix(end_normal / both, normal, share));
+		pic = mix(vec2(0.5) + across, pic, v_end_mix.x);
 	}""")
+		code = SH.patch(code, "vec3(0.3, 0.55, 0.15)), UV);", "vec3(0.3, 0.55, 0.15)), pic);")
+		code = SH.patch(code, "ramp = prism_edge(ramp, lum, UV);", "ramp = prism_edge(ramp, lum, pic);")
 		# Issue 281 run 5: the baked muzzle/impact gas plays all 16 frames in order (bright core at birth, then it cools
 		# and thins) instead of the death flash's skip-the-first-three-frames ramp.
 		code = SH.patch(code, "float frame = mix(age * 15.0, 3.0 + sqrt(age) * 12.0, plasma);",
@@ -2211,7 +2243,8 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		# exhaust instead of a flat pale blob. The flash keeps its own palette (vent is 0 for every other kind).
 		code = SH.patch(code, "vec3 smoke = mix(vec3(0.12, 0.085, 0.18), vec3(0.42, 0.36, 0.50), lit);",
 			"vec3 smoke = mix(vec3(0.12, 0.085, 0.18), vec3(0.42, 0.36, 0.50), lit);\n\tif (vent > 0.5 && vent_cone > 0.5) {\n\t\tvec3 tinted = smoke * clamp(0.35 + 1.25 * weapon_tint, 0.0, 1.10);\n\t\tsmoke = mix(smoke, tinted, 0.65) * mix(0.85, 0.50, age);\n\t}")
-		code = SH.patch(code, "ALPHA = gas.a * fade * soft", "ALPHA = gas.a * fade * soft * opacity * mix(1.0, 0.55, fx_calm)")
+		# Reduce Flashing thins a weapon's gas. A flame dims by its `calm_intensity` instead, so it takes that thinning off again.
+		code = SH.patch(code, "ALPHA = gas.a * fade * soft", "ALPHA = gas.a * fade * soft * opacity * mix(1.0, 0.55, fx_calm) / mix(1.0, 0.55, fx_calm * flame)")
 		# The atlas_rect above already frames the gas inside the baked cell. An extra UV crop (0.36 x 0.48) sampled only
 		# the gas CORE, so every muzzle and impact burst lost its soft edge and drew as a pale translucent square (#232).
 		# Sample the whole framed cell instead and grow the quad by the same 1/0.46, so the gas keeps the on-screen size

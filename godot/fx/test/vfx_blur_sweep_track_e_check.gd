@@ -17,6 +17,7 @@ const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const VERTEX := preload("res://tools/ci/vertex_probe.gd")
 const RIG := preload("res://render/camera_rig.gd")
+const SH := preload("res://fx/fx_shaders.gd")
 
 const CORE_ROWS := {
 	"sunward_hit": "death_sunward_core",
@@ -30,7 +31,7 @@ const DEATH_STOCK := "res://fx/atlases/death/"
 const FULL_CELL := Vector4(0.0, 0.0, 1.0, 1.0)
 const BURST_CROP := Vector4(0.38, 0.38, 0.24, 0.24)
 const CHANNELS := ["color", "flow", "thickness"]
-const PARTS := 8
+const PARTS := 10
 const SCREEN := Vector2(1280, 720)
 const LENS := 24.0
 const BATTLE_LENS := 45.0
@@ -60,6 +61,80 @@ const ALL_JET := 0.18   # from here the picture is only drawn along its jet. Und
 const SPREAD := [0.07, 0.09]   # how far the end view's gas may lie from its hole on average, in card sizes: in the first cell,
 # which would be 0.096 drawn as two halves, and in any
 const ART_SHOWS := 0.02   # the least a change to the art may change the end view, out of 1
+# The burning tick, as Astra measured it in round 7: a deck leaning 11 degrees, 211 ms in, and a camera pitching across the end.
+const TICK_LEAN := 11.0
+const TICK_AGE := 0.211
+const TICK_PITCH := [0.19973, 0.20423]
+const TICK_PX := {26.0: 2.0, 170.0: 1.0}   # the most its gas may move, by camera
+const ALONG := 0.45   # from here a flame is drawn exactly as the shared flipbook shader draws one
+
+# The vertex probe for one card. Most runs only ask for another point of a card that is otherwise as it was, so those run just
+# the statements VERTEX has a part in, over what the last run left. Every 40th is held against the whole step.
+class Card extends "res://tools/ci/vertex_probe.gd":
+	var _whole := PackedStringArray()
+	var _few := PackedStringArray()
+	var _last := {}
+	var _short := 0
+
+	func run(inputs: Dictionary) -> Dictionary:
+		if _whole.is_empty():
+			_whole = _body
+			_few = _touched_by("VERTEX")
+		var rest := inputs.duplicate()
+		rest.erase("VERTEX")
+		var again := rest == _last
+		_last = rest
+		_body = _few if again else _whole
+		super({"VERTEX": inputs["VERTEX"]} if again else inputs)
+		_short += int(again)
+		if again and _short % 40 == 1 and trouble.is_empty():
+			var was := env.duplicate(true)
+			_body = _whole
+			super(inputs)
+			if was != env:
+				trouble = "a short run of the vertex step differs from the whole of it"
+		return env
+
+	func _touched_by(name: String) -> PackedStringArray:
+		var parts: Array[PackedStringArray] = []
+		var writes: Array[PackedStringArray] = []
+		var from := 0
+		var depth := 0
+		for i in _body.size():
+			depth += int(_body[i] in ["(", "{", "["]) - int(_body[i] in [")", "}", "]"])
+			if depth == 0 and _body[i] in [";", "}"] and (i + 1 == _body.size() or _body[i + 1] != "else"):
+				parts.append(_body.slice(from, i + 1))
+				from = i + 1
+		for part in parts:
+			var to := PackedStringArray()
+			for i in part.size():
+				if part[i] in ["=", "+=", "-=", "*=", "/="]:
+					var at := i - 1
+					if part[at] == "]":
+						at = part.rfind("[", at) - 1
+					elif at >= 2 and part[at - 1] == ".":
+						at -= 2
+					to.append(part[at])
+			writes.append(to)
+		var moved := {name: true}
+		var hit := func(part: PackedStringArray) -> bool: return Array(part).any(func(word: String) -> bool: return moved.has(word))
+		var count := 0
+		while count != moved.size():
+			count = moved.size()
+			for i in parts.size():
+				if hit.call(parts[i]):
+					for made in writes[i]:
+						moved[made] = true
+					for j in range(i + 1, parts.size()):   # what it read then must not have changed since
+						for made in writes[j]:
+							if made in parts[i]:
+								moved[made] = true
+		var out := PackedStringArray()
+		for part in parts:
+			if hit.call(part):
+				out.append_array(part)
+		return out
+
 
 # The vertex probe, taught to read pictures, so the fragment's own lines can be run on the real art as well. A picture is what
 # _bytes returns, a {"flat": Vector4} of one colour, one turned over ("negative"), or a {"lump": true}: in every cell, thickest
@@ -71,6 +146,7 @@ class Lines extends "res://tools/ci/vertex_probe.gd":
 		match name:
 			"texture": return _read(a[0], a[1])
 			"floor": return floorf(a[0])
+			"sqrt": return sqrt(a[0])
 			"mod": return fposmod(a[0], a[1])
 			"clamp" when a[0] is Vector2: return (a[0] as Vector2).clamp(a[1], a[2])
 		return super(name, a)
@@ -104,6 +180,7 @@ var _bakes := {}   # where the gas lies in the picture, and in the view from its
 var _ends := {}
 var _edges := {}   # how far out the end view's faint edge reaches
 var _handovers := {}   # the shader lines that draw a card's end view, ready to run
+var _pieces := {}   # and any other of its lines a check has asked for
 var done := 0   # a part that stops early leaves this short, so it can never read as a pass
 
 
@@ -143,6 +220,8 @@ func _run() -> void:
 	await _gun_vents(world, cam)
 	await _end_on(world, cam, false)
 	await _end_on(world, cam, true)
+	await _tick_end_on(world, cam, false)
+	await _tick_end_on(world, cam, true)
 	world.free()
 	FX.clear_static()
 	STATIC_CACHES.clear_all()
@@ -166,13 +245,13 @@ func _new_fx(world: Node3D, cam: Camera3D, director := false) -> FX:
 	return fx
 
 
-func _add_ship(fx: FX, world: Node3D, id: String, faction: String, at: Vector3, lean := Basis.IDENTITY):
+func _add_ship(fx: FX, world: Node3D, id: String, faction: String, at: Vector3, lean := Basis.IDENTITY, size := Vector3(12.0, 2.2, 4.4)):
 	var body := Node3D.new()
 	world.add_child(body)
 	body.transform = Transform3D(lean, at)
 	var mi := MeshInstance3D.new()
 	var box := BoxMesh.new()
-	box.size = Vector3(12.0, 2.2, 4.4)
+	box.size = size
 	mi.mesh = box
 	mi.set_surface_override_material(0, StandardMaterial3D.new())
 	body.add_child(mi)
@@ -370,7 +449,7 @@ func _view(from: Vector3, at: Vector3, out_dir: Vector3, far: float, lens: float
 # Where a card draws one of its own points at `share` of its life, in pixels from the hole. INF if it cannot say.
 func _drawn(card: Dictionary, view: Dictionary, share: float, spot: Vector2, trouble: Array) -> Vector2:
 	if not card.has("probe"):   # one for the card's whole life: a run only writes its own inputs and results
-		card["probe"] = VERTEX.new(card["mat"], {"scene_t": 0.0, "fx_px": 1.0, "fx_calm": 0.0, "fx_gain": 1.0})
+		card["probe"] = Card.new(card["mat"], {"scene_t": 0.0, "fx_px": 1.0, "fx_calm": 0.0, "fx_gain": 1.0})
 	var probe: RefCounted = card["probe"]
 	var inputs: Dictionary = (card["in"] as Dictionary).merged(view["in"])
 	inputs["scene_t"] = float(card["born"]) + float(card["life"]) * share
@@ -836,7 +915,7 @@ func _round_end_on(how: String, cards: Array, at: Vector3, jet: Vector3) -> void
 # RULEBOOK 6.9a, and Codex on PR 4608, round 6: what shows from the end has to be the authored picture, never a disc drawn by
 # code. So the art is changed under the live lines. A picture with no gas in it leaves nothing at all on screen, and a change to
 # the gas, its thickness, its shading or its flow shows, at every age.
-func _art_at_the_end(how: String, card: Dictionary) -> void:
+func _art_at_the_end(how: String, card: Dictionary, first_cell := 0.0) -> void:
 	var trouble: Array = []
 	var end := Vector2(0.0, card["left"]["v_end_mix"].y)
 	var thick: Dictionary = _art(card)["thickness"]
@@ -846,7 +925,7 @@ func _art_at_the_end(how: String, card: Dictionary) -> void:
 	var empty := 0.0
 	var solid := INF
 	var least := {}   # how much each swap changes what is drawn, at the age where it shows least
-	for f: float in [0.5, 2.5, 4.5, 7.5, 10.5, 13.5]:
+	for f: float in [0.5, 2.5, 4.5, 7.5, 10.5, 13.5].filter(func(cell: float) -> bool: return cell >= first_cell):
 		var change := {}
 		var drawn := 0.0
 		for i in 12:
@@ -915,7 +994,7 @@ func _mixed(card: Dictionary, age: float, much: Vector2, spot: Vector2, along: D
 		_handovers[shader] = made
 	var probe: RefCounted = _handovers[shader]
 	var frame := minf(age, 1.0) * 15.0
-	var inputs := {"card_spot": spot, "v_end_mix": much, "age": age, "a": floorf(frame), "b": minf(floorf(frame) + 1.0, 15.0),
+	var inputs := {"card_spot": spot, "v_end_mix": much, "frame": frame, "pic": Vector2(0.5, 0.5), "a": floorf(frame), "b": minf(floorf(frame) + 1.0, 15.0),
 		"blend": frame - floorf(frame), "e": Vector2(1.0 / 2048.0, 0.0), "UV": Vector2(0.5, 0.5), "gas": Vector4(0.3, 0.3, 0.3, 0.0),
 		"thick": Vector3(0.3, 0.5, 0.3), "normal": Vector3(0.6, 0.0, 0.8)}
 	inputs.merge(_art(card))
@@ -1033,6 +1112,271 @@ func _end_edge(card: Dictionary, view: Dictionary, age: float, trouble: Array) -
 	var middle := _drawn(card, view, age, Vector2.ZERO, trouble)
 	var size := _drawn(card, view, age, Vector2(0.5, 0.0), trouble).distance_to(middle) / 0.3
 	return middle.dot(view["away"]) - _edges[key] * size
+
+
+# ---------------------------------------------------------------- the burning tick's flame
+
+# Astra on PR 4608, round 7: a burning tick's flame was thrown 152 px across the ship as the camera passed its end, since its
+# card still turned round under a cutoff. Followed here from the real tick, through the live vertex and picture lines.
+func _tick_end_on(world: Node3D, cam: Camera3D, compat: bool) -> void:
+	var fx := _new_fx(world, cam)
+	fx.compat = compat
+	var ship = _add_ship(fx, world, "T", "sunward", Vector3.ZERO, Basis(Vector3.RIGHT, deg_to_rad(TICK_LEAN)), Vector3(24.0, 2.2, 8.0))
+	var how := "a burning tick" + (", Compatibility" if compat else "")
+	var card := {}
+	for pass_i in 2:   # the second one comes out of the pool, as in a real battle
+		fx.tick("T", "fire")
+		fx._run_later()
+		var flame := fx.find_child("fx_tick_flame*", true, false) as MeshInstance3D
+		if pass_i == 1 and flame != null:
+			card = _card_of(flame)
+		for i in (90 if pass_i == 0 else 0):
+			fx.step(STEP)
+	var found := not card.is_empty()
+	if found:
+		var mat: ShaderMaterial = card["mat"]
+		_check(mat.shader == WEAP._weapon_shader(fx) and mat.shader.code.contains("#define COMPAT\n") == compat,
+			"%s: its flame draws with the gun vents' own shader, so it adds none" % how)
+		_flame_steps(how, card)
+		_flame_turned(how, card)
+		_art_at_the_end(how, card, 3.0)   # a hot flame starts at the fourth cell
+		if not compat:
+			_flame_along(how, card)
+	_check(found and ship != null, "%s: a flame stands on the leaning deck" % how)
+	fx.release(false)
+	fx.free()
+	await process_frame
+	done += 1
+
+
+func _card_of(mi: MeshInstance3D) -> Dictionary:
+	var m := mi.material_override as ShaderMaterial
+	return {"mat": m, "born": m.get_shader_parameter("born"), "life": m.get_shader_parameter("lifetime"),
+		"in": {"MODEL_MATRIX": Projection(mi.global_transform)}, "root": -float(m.get_shader_parameter("root_shift")),
+		"at": mi.global_position, "jet": -(m.get_shader_parameter("tear_normal") as Vector3), "drift": m.get_shader_parameter("velocity")}
+
+
+# Where a card's root is by then: it drifts off the plating a little as it burns.
+func _root_at(card: Dictionary, share: float) -> Vector3:
+	return card["at"] + card["drift"] * (share * float(card["life"]))
+
+
+# The lines of a card's fragment step between two marks, run on `inputs`. Returns every name they left behind.
+func _lines(card: Dictionary, from_mark: String, to_mark: String, inputs: Dictionary, trouble: Array) -> Dictionary:
+	var shader: Shader = (card["mat"] as ShaderMaterial).shader
+	var at := [shader, from_mark]
+	if not _pieces.has(at):
+		var code := RegEx.create_from_string("//[^\\n]*").sub(shader.code, "", true)
+		var from := code.find(from_mark, code.find("void fragment()"))
+		var to := code.find(to_mark, from)
+		_pieces[at] = VERTEX._tokens(code.substr(from, to - from)) if from >= 0 and to > from else PackedStringArray()
+	var probes: Dictionary = card.get_or_add("lines", {})
+	if not probes.has(from_mark):
+		probes[from_mark] = Lines.new(card["mat"], {"fx_calm": 0.0})
+		probes[from_mark]._body = _pieces[at]
+	var probe: Lines = probes[from_mark]
+	var left := probe.run(inputs)
+	if (_pieces[at] as PackedStringArray).is_empty():
+		trouble.append("no such lines: " + from_mark)
+	if not probe.trouble.is_empty():
+		trouble.append(probe.trouble)
+	return left
+
+
+# Which cell a card shows, as a share of the sixteen.
+func _cell(card: Dictionary, share: float, trouble: Array) -> float:
+	var cells: Dictionary = card.get_or_add("cells", {})
+	if not cells.has(share):
+		cells[share] = float(_lines(card, "float frame = ", "\n", {"age": share}, trouble)["frame"]) / 15.0
+	return cells[share]
+
+
+# Where a flame's gas is drawn, from the live lines alone: {"root": the pixel its root is on, "off": the middle of its gas from
+# there, "end": how much of it is the end view, "apart": how far that lies from the picture along the jet, in card sizes, while
+# both show}. Each part counts by its light.
+func _flame_at(card: Dictionary, view: Dictionary, share: float, trouble: Array) -> Dictionary:
+	var root_at := _drawn(card, view, share, Vector2(0.0, card["root"]), trouble)
+	var spot_off: Vector2 = card["left"]["card_spot"]
+	var tip := _drawn(card, view, share, Vector2(0.5, 0.0), trouble)
+	var low := _drawn(card, view, share, Vector2(0.0, -0.5), trouble)
+	var left: Dictionary = card["left"]
+	var mid := low.lerp(root_at, 0.5 / (0.5 + card["root"]))
+	var across := (tip - mid) * 2.0
+	var along := (mid - low) * 2.0   # up the card, for its whole height
+	var rows: Array[float] = []
+	for y: float in [0.0, 1.0]:   # the picture's row at the top and the bottom of the card
+		rows.append(_lines(card, "vec2 uv = atlas_rect", "vec2 spot_x", {"UV": Vector2(0.5, y), "v_tall": left.get("v_tall", 1.0)}, trouble)["uv"].y)
+	var gas := _bake_gas(card, _cell(card, share, trouble))
+	var px := across.length() / 0.6   # one card size
+	var fold := along.length() / px / absf(rows[1] - rows[0])
+	var much: float = (left["v_end_mix"] as Vector2).x
+	var of_jet := gas.z * 0.6 * fold * much
+	var jet_mid: Vector2 = mid + across * gas.x + along * (0.5 - (0.5 + gas.y - rows[0]) / (rows[1] - rows[0]))
+	var end := _end_gas(card, _cell(card, share, trouble), trouble) if much < 1.0 else Vector4.ZERO
+	var of_end := end.z * (1.0 - much)
+	var end_mid: Vector2 = root_at + (Vector2(end.x, -end.y) - Vector2(spot_off.x, -spot_off.y) / (left["v_end_mix"] as Vector2).y) * px
+	var light := maxf(of_jet + of_end, 0.000001)
+	return {"root": root_at, "off": (jet_mid * of_jet + end_mid * of_end) / light - root_at, "end": 1.0 - much, "along": along,
+		"apart": jet_mid.distance_to(end_mid) / px if minf(of_jet, of_end) > 0.15 * light else 0.0}
+
+
+# The camera pitching past the flame's end: across Astra's own step, in steps of 0.00001 on either side of the old cutoff and
+# right over the end, then all the way round it.
+func _flame_steps(how: String, card: Dictionary) -> void:
+	var rig := RIG.new()
+	var share: float = TICK_AGE / card["life"]
+	var look := func(pitch: float, far: float, yaw := -PI / 2.0, age := share) -> Dictionary:
+		rig.callv("_set_pose", [yaw, pitch, far, Vector3.ZERO])
+		return _view_from(rig.transform, _root_at(card, age), card["jet"], BATTLE_LENS)
+	var end := deg_to_rad(TICK_LEAN)
+	var trouble: Array = []
+	for far: float in TICK_PX:
+		var steps := {"Astra's step": TICK_PITCH, "a hair over the old cutoff": [end + 0.009995, end + 0.010005],
+			"a hair over the other one": [end - 0.010005, end - 0.009995], "a hair over the end": [end - 0.000005, end + 0.000005]}
+		var told := PackedStringArray()
+		var worst := 0.0
+		for step: String in steps:
+			var gas: Array[Vector2] = []
+			for pitch: float in steps[step]:
+				var view: Dictionary = look.call(pitch, far)
+				var now := _flame_at(card, view, share, trouble)
+				gas.append(view["hole"] + now["root"] + now["off"])
+			var move := gas[0].distance_to(gas[1])   # on the whole screen, with the ship's own small slide
+			worst = maxf(worst, move)
+			told.append("%s %.3f" % [step, move])
+		_check(trouble.is_empty() and worst <= TICK_PX[far], "%s: at camera %d its gas never leaps over its end (px: %s)%s" % [
+			how, far, ", ".join(told), "".join(trouble.slice(0, 1))])
+		if card["mat"].shader.code.contains("#define COMPAT\n"):
+			continue   # the vertex step is the same text there
+		var most := 0.0
+		var where := ""
+		var pinned := 0.0
+		var apart := 0.0
+		var seen := 0
+		var ends := 0
+		for age: float in ([0.1, share, 0.7] if far == 26.0 else [share]):
+			for yaw: float in [-PI / 2.0, -PI / 2.0 + 0.012]:   # straight over its end, and just past it
+				var before := {}
+				for i in range(-45, 100):
+					var now := _flame_at(card, look.call(end + (i + 0.5) * 0.0045, far, yaw, age), age, trouble)
+					pinned = maxf(pinned, (now["root"] as Vector2).length())
+					apart = maxf(apart, now["apart"])
+					if not before.is_empty():
+						var move: float = (now["off"] as Vector2).distance_to(before["off"])
+						seen += 1
+						if move > most:
+							most = move
+							where = "%.4f past it, %.2f of its life" % [(i + 0.5) * 0.0045, age]
+					ends += int(now["end"] == 1.0)
+					before = now
+		_check(trouble.is_empty() and seen == (864 if far == 26.0 else 288) and ends >= 10 and most <= TICK_PX[far],
+			"%s: at camera %d no step of the orbit moves its gas more than %.2f px against its root (%s; %d steps, %d views all end on)" % [
+				how, far, most, where, seen, ends])
+		_check(pinned <= 0.05, "%s: at camera %d its root stays on the plating throughout (%.4f px off)" % [how, far, pinned])
+		_check(apart > 0.0 and apart <= 0.10, "%s: at camera %d its two pictures lie on each other as one hands over (%.3f of a card apart)" % [
+			how, far, apart])
+	rig.free()
+
+
+# Seen from its end the flame has to be the same at every pixel whichever way its card is turned, half turns included, and the
+# card has to be under all of it. Then a crystal flame's rainbow edge, which is laid out by `pic`.
+func _flame_turned(how: String, card: Dictionary) -> void:
+	var trouble: Array = []
+	var jet: Vector3 = card["jet"]
+	var side := jet.cross(Vector3.RIGHT).normalized()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4602
+	var turns := []
+	for k in 8:
+		var view := _view((jet + side.rotated(jet, k * TAU / 8.0) * 0.00002).normalized(), _root_at(card, 0.4), jet, 26.0, BATTLE_LENS)
+		var seen := _flame_at(card, view, 0.4, trouble)
+		var corners := []
+		for corner: Vector2 in [Vector2.ZERO, Vector2(0.5, 0.0), Vector2(0.0, 0.5)]:
+			corners.append([_drawn(card, view, 0.4, corner, trouble), card["left"]["card_spot"]])
+		turns.append([seen, corners, card["left"]["v_end_mix"], card["left"].get("v_tall", 1.0)])
+	var flips := -1.0
+	for k in 4:
+		flips = maxf(flips, (turns[k][0]["along"] as Vector2).normalized().dot((turns[k + 4][0]["along"] as Vector2).normalized()))
+	var px: float = (turns[0][1][1][0] as Vector2).distance_to(turns[0][1][0][0]) / 0.3
+	var uneven := 0.0
+	var short := 0.0   # how far past the edge of its card any of the end view lies, in card sizes
+	var most := 0.0
+	for f in range(3, CARD_FRAMES):
+		for r: float in [0.0, 0.05, 0.10, 0.15, 0.175]:
+			var pixel := Vector2.from_angle(f * 1.7 + r * 40.0) * r * px
+			var first := []
+			for turn: Array in turns:
+				var at: Vector2 = turn[1][0][0]
+				var x: Vector2 = (turn[1][1][0] - at) * 2.0
+				var y: Vector2 = (turn[1][2][0] - at) * 2.0
+				var local := Vector2((pixel - at).dot(x) / x.length_squared(), (pixel - at).dot(y) / y.length_squared())
+				short = maxf(short, maxf((absf(local.x) - 0.5) * x.length(), (absf(local.y) - 0.5) * y.length()) / px)
+				var middle: Vector2 = turn[1][0][1]
+				var spot: Vector2 = middle + (turn[1][1][1] - middle) * 2.0 * local.x + (turn[1][2][1] - middle) * 2.0 * local.y
+				var pic: Vector2 = _lines(card, "vec2 uv = atlas_rect", "vec2 spot_x", {"UV": Vector2(0.5 + local.x, 0.5 - local.y), "v_tall": turn[3]}, trouble).get("pic", Vector2.ZERO)
+				var left := _mixed(card, f / 15.0, turn[2], spot, {"pic": pic, "gas": Vector4(rng.randf(), rng.randf(), rng.randf(), rng.randf()),
+					"thick": Vector3(rng.randf(), rng.randf(), rng.randf()), "normal": Vector3(rng.randfn(), rng.randfn(), 1.0).normalized()}, trouble)
+				most = maxf(most, (turn[2] as Vector2).x)
+				var seen := [left["gas"], left["thick"], left["normal"], left["pic"]]
+				if first.is_empty():
+					first = seen
+				for part in 4:   # by how much of it shows
+					uneven = maxf(uneven, (seen[part] - first[part]).length() * (1.0 if part == 0 else first[0].w))
+	_check(trouble.is_empty() and flips < -0.999 and most == 0.0 and uneven <= 0.01 and short <= 0.0,
+		"%s: seen from its end it draws the same at every pixel, however its card is turned (8 turns, %.3f, uneven by %.6f), and its card is under all of it (%.3f past)%s" % [
+			how, flips, uneven, short, "".join(trouble.slice(0, 1))])
+	_check(turns.all(func(turn: Array) -> bool: return (turn[0]["off"] as Vector2).length() <= 0.1),
+		"%s: and its gas rests on its root (%.3f px off)" % [how, (turns[0][0]["off"] as Vector2).length()])
+	var used := RegEx.create_from_string("prism_edge\\([^;]*, pic\\);").search_all((card["mat"] as ShaderMaterial).shader.code).size()
+	_check(used == 2, "%s: the rainbow edge of a crystal flame is laid out the same way (%d uses)" % [how, used])
+
+
+# Anywhere but near its end a flame has to look as it did: the live lines against the shared flipbook shader's own, on a copy of
+# its settings, at the card's corners. Its lift off the plating, which sets how it fades into the hull, holds at every angle.
+func _flame_along(how: String, card: Dictionary) -> void:
+	var trouble: Array = []
+	var plain := card.duplicate()
+	for own in ["probe", "cells", "lines"]:
+		plain.erase(own)
+	var mat: ShaderMaterial = card["mat"]
+	var stock := ShaderMaterial.new()
+	stock.shader = Shader.new()
+	stock.shader.code = SH.DEATH_FLIPBOOK
+	for row: Dictionary in stock.shader.get_shader_uniform_list():
+		stock.set_shader_parameter(row["name"], mat.get_shader_parameter(row["name"]))
+	stock.set_shader_parameter("size_divisor", 1.0)
+	plain["mat"] = stock
+	var off := [0.0, 0.0, 0.0]   # in pixels, in the picture, in depth
+	var seen := 0
+	for shown: float in [0.0, 0.05, 0.2, 0.3, ALONG + 0.001, 0.6, 0.8, 1.0]:
+		for k in 5:
+			var side: Vector3 = (card["jet"] as Vector3).cross(Vector3.RIGHT).normalized().rotated(card["jet"], k * 1.3)
+			for way: float in [1.0, -1.0]:   # towards the camera, and away
+				var view := _view((card["jet"] * sqrt(maxf(1.0 - shown * shown, 0.0)) * way + side * shown).normalized(), card["at"], card["jet"],
+					26.0 if k % 2 else 170.0, BATTLE_LENS)
+				for corner: Vector2 in [Vector2(-0.5, -0.5), Vector2(0.5, 0.5)]:
+					var share := k / 5.0
+					var here := _drawn(card, view, share, corner, trouble)
+					var now: Dictionary = card["left"].duplicate()
+					var was := _drawn(plain, view, share, corner, trouble)
+					off[2] = maxf(off[2], absf(now["particle_depth"] - plain["left"]["particle_depth"]))
+					if shown < ALONG:
+						continue
+					seen += 1
+					off[0] = maxf(off[0], here.distance_to(was))
+					var at := {"UV": Vector2(corner.x + 0.5, 0.5 - corner.y), "v_tall": now.get("v_tall", 1.0)}
+					off[1] = maxf(off[1], (_lines(card, "vec2 uv = atlas_rect", "vec2 spot_x", at, trouble)["uv"] as Vector2).distance_to(
+						_lines(plain, "vec2 uv = atlas_rect", "vec2 spot_x", at, trouble)["uv"]))
+					off[1] = maxf(off[1], absf(_cell(card, share, trouble) - _cell(plain, share, trouble)) + 1.0 - now["v_end_mix"].x)
+	_check(trouble.is_empty() and seen == 80 and off[0] <= 0.01 and off[1] <= 0.0001,
+		"%s: from %.1f degrees off its end it is drawn as the shared shader draws it (%d corners, %.5f px and %.6f of the picture off)%s" % [
+			how, rad_to_deg(asin(ALONG)), seen, off[0], off[1], "".join(trouble.slice(0, 1))])
+	var calm := {"fx_calm": 1.0, "gas": Vector4.ONE * 0.6, "fade": 0.8, "soft": 0.9, "elapsed": 0.1}
+	var shows: float = _lines(card, "ALPHA = gas.a", "if (fade_soft_opacity)", calm, trouble).get("ALPHA", -1.0)
+	var showed: float = _lines(plain, "ALPHA = gas.a", "if (fade_soft_opacity)", calm, trouble).get("ALPHA", -2.0)
+	_check(trouble.is_empty() and is_equal_approx(shows, showed), "%s: and it is no fainter than it was under Reduce Flashing (%.4f, was %.4f)" % [
+		how, shows, showed])
+	_check(off[2] <= 0.001, "%s: it stands as far off the plating as it always did, from every side (%.6f)" % [how, off[2]])
 
 
 # A crowded salvo is what sends vents to the batch: a key pair elsewhere, and four volleys in the air.
