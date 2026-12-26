@@ -840,27 +840,34 @@ func _i_forecast_at(id: String, target_id: String, state: Dictionary) -> Diction
 	var v = R.stateView(u, state)
 	var quad = R.shieldQuad(t, v)
 	return {"range": R.hdist(v, t), "quad": quad, "rear": R.treeIsRear(v, t, quad), "blockers": line_blockers(v, t)}
+# Issue 4613: a hex keeps the most damage one enemy can bring to it, so a step, facing or gun that cannot beat what the hex
+# already holds is never tried. The answer is the full search's, to the last bit and in the same key order: poses go in reach
+# order, hexes in board order, and guns add up in the ship's order.
 func _threat_map_raw(only_id = null, both := false) -> Variant:
 	var out := {}
 	var cnt := {}
 	var attackers := {}
-	var hexes = R.boardHexes()
+	var hexes: Array = R.boardHexes()
 	var list = []
 	if only_id != null:
 		var o = unit(only_id)
 		if o != null: list = [o]
 	else: list = R.alive("enemy")
 	R.eval_begin()
-	var losC := {}
+	var keys: Array[String] = []
+	var place := PackedInt32Array()   # row * BW + column -> its number in hexes, or -1 off the board
+	place.resize(int(R.BW) * int(R.BH)); place.fill(-1)
+	for h in hexes:
+		place[int(h.r) * int(R.BW) + int(h.q) + (int(h.r) >> 1)] = keys.size()
+		keys.append(R.hkey(h.q, h.r))
 	for e in list:
 		var ws = []
 		for w in e["weapons"]:
 			if w["k"] != "flak" and R.le(w.get("off"), 1) and R.le(w.get("cdLeft"), 1): ws.append(w)   # JS: undefined <= 1 is false (B-20 refits never count)
 		if ws.size() == 0: continue
-		var seen := {}; var states = []
 		var all = [{"q": e["q"], "r": e["r"], "f": e["facing"], "cost": 0, "path": []}]
 		var mover = e
-		var turret_wing := false
+		var turrets: bool = ws.all(func(gun): return gun["arc"] == "T")
 		var leash := Callable()
 		if R.jt(e.get("isSq")):
 			# Wings can already have spent this round's movement in swarmPhase.
@@ -868,42 +875,77 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 			mover["mp"] = max(1, e["speed"] - e["st"]["engine"])
 			mover["postFire"] = false
 			leash = R.sqLeash(mover, R.sqOrder(mover)).allows
-			turret_wing = ws.all(func(gun): return gun["arc"] == "T")
 		all += R.computeReach(mover, true).states
+		var two: bool = R.hx2(e)   # R497: a two-hex ship's reach and sight depend on its facing
+		var maxR = 0.0
+		for w in ws: maxR = max(maxR, w["r"])
+		var span := int(maxR) + 1
+		var dmg := _threat_table(ws, e["dmg"] if R.jt(e.get("dmg")) else 1, span)
+		var best := PackedFloat64Array()   # by hex number: the most damage any pose so far brings to it
+		best.resize(hexes.size()); best.fill(0.0)
+		var hit := PackedInt32Array()      # hex numbers in the order they were first hit
+		var seen := {}; var cells := {}    # poses tried; stopping hex -> what a further facing there could still raise
 		for st in all:
 			if leash.is_valid() and not leash.call(st): continue
-			var k = Vector3i(int(st.q), int(st.r), 0 if turret_wing else int(st.f))
-			if seen.has(k): continue
-			seen[k] = true; states.append(st)
-		var per := {}; var maxR = 0.0; var mul = e["dmg"] if R.jt(e.get("dmg")) else 1
-		for w in ws: maxR = max(maxR, w["r"])
-		for st in states:
-			var v = R.stateView(e, st); var fk = str(int(st.q)) + "," + str(int(st.r)) + "|" + str(maxR) + ("|" + str(int(st.f)) if R.hx2(e) else "")   # R497: a two-hex ship's reach depends on its facing
-			var lc = losC.get(fk)
-			if lc == null:
-				lc = {"near": [], "los": {}}
-				for h in hexes:
-					var d = R.hdist(v, h)
-					if d <= maxR: lc["near"].append({"h": h, "d": d, "k": R.hkey(h.q, h.r)})
-				losC[fk] = lc
-			for n in lc["near"]:
-				var val = 0.0
-				for w in ws:
-					if n.d < 1 or n.d > w["r"] or not R.inArc(v, n.h, w["arc"]): continue
-					val += w["shots"] * w["dmg"] * mul
-				if val == 0.0: continue
-				var l = lc["los"].get(n.k)
-				if l == null:
-					l = R.los(v, n.h); lc["los"][n.k] = l
-				if l and val > float(per.get(n.k, 0.0)): per[n.k] = val
-		for k in per.keys():
-			out[k] = float(out.get(k, 0.0)) + per[k]
+			var cell := Vector3i(int(st.q), int(st.r), int(st.f))
+			if seen.has(cell): continue
+			seen[cell] = true
+			if not two: cell.z = 0
+			var known: bool = cells.has(cell)
+			if known and cells[cell].is_empty(): continue
+			var at: Dictionary = R.posView(e, st.q, st.r, st.f)
+			var open: PackedInt32Array = cells[cell] if known else _threat_near(at, span, dmg, best, place)
+			var still := PackedInt32Array()
+			for n in open:
+				var i := n >> 8; var d := n & 255; var had := best[i]
+				var val := dmg[d]
+				if val <= had: continue
+				if not turrets:
+					val = dmg[R._arc_bits(R._relative_bearing(R.angTo(at, hexes[i]), float(st.f))) * span + d]
+					if val <= had: still.append(n); continue
+				if not R.los(at, hexes[i]): continue   # blocked from here whichever way a one-hex ship turns
+				if had == 0.0: hit.append(i)
+				best[i] = val
+				if val < dmg[d]: still.append(n)
+			cells[cell] = still
+		for i in hit:
+			var k := keys[i]
+			out[k] = float(out.get(k, 0.0)) + best[i]
 			if both:
 				if not attackers.has(k): attackers[k] = []
 				attackers[k].append(e["id"])
 				cnt[k] = attackers[k].size()
 	R.eval_end()
 	return {"dmg": out, "n": cnt, "attackers": attackers} if both else out
+# The raw damage of guns ws at each distance under span: [bits * span + distance] for the arcs that bear (rules.gd _arc_bits),
+# and [distance] for the most any facing brings.
+func _threat_table(ws: Array, mul, span: int) -> PackedFloat64Array:
+	var dmg := PackedFloat64Array()
+	dmg.resize(12 * span); dmg.fill(0.0)
+	for bits: int in [1, 3, 5, 7, 9, 11]:   # every answer _arc_bits gives: T always bears, and S never with P
+		for d in range(1, span):
+			var val := 0.0
+			for w in ws:
+				if d <= w["r"] and bits & int(R.ARC_BIT.get(w["arc"], 0)): val += w["shots"] * w["dmg"] * mul
+			dmg[bits * span + d] = val
+			dmg[d] = maxf(dmg[d], val)
+	return dmg
+# The board hexes a ship standing at `at` could still raise, in board order, each as its number * 256 + distance.
+func _threat_near(at: Dictionary, span: int, dmg: PackedFloat64Array, best: PackedFloat64Array, place: PackedInt32Array) -> PackedInt32Array:
+	var near := PackedInt32Array()
+	var foot: Array = R.footOf(at); var wide := int(R.BW); var far := span - 1
+	var q0 := int(foot[0].q); var r0 := int(foot[0].r); var q1 := int(foot[-1].q); var r1 := int(foot[-1].r)
+	for r in range(maxi(0, mini(r0, r1) - far), mini(int(R.BH) - 1, maxi(r0, r1) + far) + 1):
+		var a := r - r0; var b := r - r1; var col := r >> 1
+		var lo := maxi(-col, mini(q0 + maxi(-far, -far - a), q1 + maxi(-far, -far - b)))
+		var hi := mini(wide - 1 - col, maxi(q0 + mini(far, far - a), q1 + mini(far, far - b)))
+		for q in range(lo, hi + 1):
+			var i := place[r * wide + col + q]
+			if i < 0: continue
+			var d := (absi(q - q0) + absi(a) + absi(q - q0 + a)) >> 1
+			if foot.size() > 1: d = mini(d, (absi(q - q1) + absi(b) + absi(q - q1 + b)) >> 1)
+			if d > 0 and d < span and dmg[d] > best[i]: near.append(i << 8 | d)
+	return near
 # world_info(): what the scene needs to build the battlefield beyond view(): the biome (rock kind, planet, station look) and the battle seed.
 # issue 1444: the nova forecast for a centre hex: every live ship within 1 hex, with the raw damage the shell would deal it
 # (rules.gd novaDamage, the same call the hit makes: centre or ring, x1.5 on craft, the player's story damage modifier)
