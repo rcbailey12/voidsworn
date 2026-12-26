@@ -17,7 +17,13 @@ var layout_passes := 0
 var skipped_passes := 0
 var _layout_dirty := true
 var _last_vs := Vector2(-1.0, -1.0)
-var _last_k := -1.0
+# HUD.PlatePack has its own place() but both layers store the scale before updating the target.
+var _last_k := -1.0:
+	set(value):
+		if value != _last_k:
+			_last_k = value
+			if _target.has_area():
+				queue_redraw()
 var _last_target_box := Rect2()
 var _last_blockers: Array[Rect2] = []
 var _last_blockers_ref: Variant = null
@@ -343,7 +349,13 @@ func _slide(r: Rect2, taken: Array[Rect2], extra_hulls: Array[Rect2], extra_sing
 
 
 func target_bracket_rect() -> Rect2:
-	return _target
+	if not _target.has_area():
+		return _target
+	var minimum := 32.0 * maxf(1.0, _last_k)
+	if _target.size.x >= minimum and _target.size.y >= minimum:
+		return _target
+	var sz := _target.size.max(Vector2.ONE * minimum)
+	return Rect2(_target.get_center() - sz * 0.5, sz)
 
 
 func is_target_bracket_firing() -> bool:
@@ -353,8 +365,5 @@ func is_target_bracket_firing() -> bool:
 func _draw() -> void:
 	if not _target.has_area():
 		return
-	var box := _target
-	if box.size.x < 32.0 or box.size.y < 32.0:
-		var sz := Vector2(maxf(32.0, box.size.x), maxf(32.0, box.size.y))
-		box = Rect2(box.get_center() - sz * 0.5, sz)
-	draw_style_box(H5.target_brackets_box(_target_firing), box)
+	var k := maxf(1.0, _last_k)
+	draw_style_box(H5.target_brackets_box(_target_firing, k), target_bracket_rect())
