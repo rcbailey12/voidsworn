@@ -16,7 +16,21 @@ const BOW_SCREEN_RAD := 0.0
 ## Issue 4000 (Wave 2B, Option B): hovering a cone names its gun (the screen lights that armament row).
 signal weapon_hovered(idx: int)
 
+# The plan bay (issue 4760), sizes at scale 1.
+const BAY_PAD := 12.0                 # bay edge to card, and card to card
+const BAY_STEP := 6.0                 # between leaders that turn side by side
+const BAY_LANE := 14.0                # between leaders that run side by side over the hull
+const CARD_SIZE := Vector2(296.0, 112.0)
+const CARD_SHORT := 52.0              # a card's height without its range strip
+# The middle of each arc on the stand-in hull's outline, 0..1 on the picture. An all-round gun has no one side: amidships.
+const ARC_PIN := {"F": Vector2(0.95, 0.5), "P": Vector2(0.5, 0.18), "S": Vector2(0.5, 0.82), "T": Vector2(0.5, 0.5)}
+
 var k := 1.0
+## Issue 4760: the big plan bay. The ship fills it and no words are drawn: pin_layout() gives each gun a card and pins instead.
+var bay := false:
+	set(v):
+		bay = v
+		queue_redraw()
 var _rules = null
 var _weapons: Array = []          # Array of normalized cone/ring records built from rules + derive()
 var _overlaps: Array = []         # Array of computed Fore + Flank overlap wedges
@@ -420,6 +434,10 @@ func _compute_layout() -> Dictionary:
 	var r_max := minf(avail_h * 0.49, avail_w * 0.49)
 	var cx := left_pad + avail_w * 0.52
 	var cy := top_pad + avail_h * 0.50
+	if bay:
+		cx = _bay_rect(w, h).get_center().x
+		cy = h * 0.5
+		r_max = maxf(30.0, minf(cx, cy) - float(Kit.px(BAY_PAD, k)))
 	var px_per_hex := r_max / float(maxi(1, _scale_hex()))
 	return {
 		"width": w,
@@ -431,7 +449,14 @@ func _compute_layout() -> Dictionary:
 	}
 
 
+func _bay_rect(w: float, h: float) -> Rect2:
+	return bay_ship(Vector2(w, h), _weapons.any(func(g: Dictionary) -> bool: return not g["arc"] in ["P", "S"]), k)
+
+
 func _compute_ship_box(px_per_hex: float, r_max: float) -> Vector2:
+	if bay:
+		var lay := _compute_layout()
+		return _bay_rect(lay["width"], lay["height"]).size
 	# Match Shipyard R6 concept proportions (~60x26 px at 1080p) while staying framed inside any 2-hex flak ring.
 	var target_w := clampf(r_max * (0.58 if _is_two_hex else 0.54), float(Kit.px(54.0, k)), float(Kit.px(70.0, k)))
 	for w: Dictionary in _weapons:
@@ -542,6 +567,8 @@ func _draw() -> void:
 	var ship_h: float = ship_box.y
 	if (_proposed_shield if _proposal else _has_shield) and _shield_tex != null:
 		var ring_sz := Vector2(ship_len * 1.18, ship_h * 1.24)
+		if bay:
+			ring_sz.x = minf(ring_sz.x, (center.x - float(Kit.px(BAY_PAD, k))) * 2.0)   # inside the bay, clear of the cards
 		draw_texture_rect(_shield_tex, Rect2(center - ring_sz * 0.5, ring_sz), false, Color.WHITE)
 	if _proposal and _proposed_tex != null:
 		# Hull to hull: the current hull stays as a dim ghost under the offer, both on one facing.
@@ -550,6 +577,9 @@ func _draw() -> void:
 		_draw_ship_center(center, ship_len, ship_h, _proposed_tex, _proposed_flat)
 	else:
 		_draw_ship_center(center, ship_len, ship_h, _ship_tex, _ship_tex_flat)
+
+	if bay:
+		return   # the cards name the guns and their ranges
 
 	# 6. Hex range labels astern, out along the left horizontal axis (e.g. 7  5  2)
 	var mono := Kit.mono_font()
@@ -818,3 +848,206 @@ static func _short_weapon_name(full: String, arc: String, kind: String) -> Strin
 	if arc == "P":
 		return clean + " Port"
 	return clean
+
+
+# ---------------------------------------------------------------- the plan bay's pins and cards (issue 4760)
+
+## The picture of the ship in the plan bay: up to 760 px and 0.66 of the bay wide. With a card column off the bow it stands left of
+## the middle, and it is smaller where that lets the whole column stand clear of the bow.
+static func bay_ship(bay_size: Vector2, column: bool, k: float) -> Rect2:
+	var cx := bay_size.x * (0.36 if column else 0.5)
+	var w := minf(minf(float(Kit.px(760.0, k)), bay_size.x * 0.66), bay_size.y)
+	var clear := 2.0 * (bay_size.x - float(Kit.px(CARD_SIZE.x + BAY_PAD + BAY_STEP * 7.0, k)) - cx)
+	if column and clear >= bay_size.x * 0.36:
+		w = minf(w, clear)
+	return Rect2(cx - w * 0.5, bay_size.y * 0.5 - w * 0.25, w, w * 0.5)
+
+
+## The ship's name and class, top left in the plan bay. No card comes here.
+static func title_rect(box: Rect2, k: float) -> Rect2:
+	return Rect2(box.position + Vector2(Kit.px(16.0, k), Kit.px(BAY_PAD, k)), Vector2(Kit.px(256.0, k), Kit.px(96.0, k)))
+
+
+## Every gun has a pin: one without a mount on the picture gets the middle of its arc, and a second such gun steps aft.
+static func fill_pins(guns: Array, pins: Dictionary) -> Dictionary:
+	var out := pins.duplicate(true)
+	var used := {}
+	for i in guns.size():
+		if (out.get(i, []) as Array).is_empty():
+			var arc := str(guns[i]["arc"])
+			out[i] = [ARC_PIN[arc if ARC_PIN.has(arc) else "T"] - Vector2(0.1 * int(used.get(arc, 0)), 0.0)] as Array[Vector2]
+			used[arc] = int(used.get(arc, 0)) + 1
+	return out
+
+
+## Card, leader and pin places for a gun list, one row a gun in slot order: {"slot", "card": Rect2, "leader": one line from the card
+## through a comb to each mount, "pins", "short": the card has no range strip}. Pure. pins is make_topdown's, box is the bay and
+## ship is the picture on it. Port guns stand along the top, starboard along the bottom, fore and turret guns down the right.
+static func pin_layout(guns: Array, pins: Dictionary, box: Rect2, ship: Rect2, k: float) -> Array:
+	var all := fill_pins(guns, pins)
+	var rows: Array = []
+	var by := [[], [], []]
+	for i in guns.size():
+		var at := PackedVector2Array(all[i].map(func(uv: Vector2) -> Vector2: return ship.position + uv * ship.size))
+		var span: Rect2 = Array(at).reduce(func(r: Rect2, p: Vector2) -> Rect2: return r.expand(p), Rect2(at[0], Vector2.ZERO))
+		rows.append({"slot": i, "pins": at, "span": span})
+		by[["P", "S"].find(str(guns[i]["arc"]))].append(rows[i])   # not found is -1, the last list: the right side
+	# Full cards first, then a short column, then short edges, then both. The last stands even if it has to touch the ship.
+	var tall := [float(Kit.px(CARD_SIZE.y, k)), float(Kit.px(CARD_SHORT, k))]
+	for form in 4:
+		if _place(by, box, ship, tall[form / 2], tall[form % 2], k):
+			break
+	return rows.map(func(g: Dictionary) -> Dictionary: return {"slot": g["slot"], "card": g["card"], "leader": g["leader"],
+		"pins": g["pins"], "short": g["card"].size.y < tall[0]})
+
+
+# One try at the whole bay. False when the side cards did not fit clear of the ship. Each side leader runs over the hull in its own
+# lane, above or below all of these mounts, with the gun nearest the stern outermost, so no comb crosses another's lane.
+static func _place(by: Array, box: Rect2, ship: Rect2, edge_h: float, h: float, k: float) -> bool:
+	var gap := float(Kit.px(BAY_PAD, k))
+	var step := float(Kit.px(BAY_STEP, k))
+	var w := float(Kit.px(CARD_SIZE.x, k))
+	var area := box.grow(-gap)
+	var side: Array = by[2]
+	# Beside the bow when there is room to turn there. Else over and under the ship, with the leaders round the column's right side.
+	var edge: float = side.reduce(func(at: float, g: Dictionary) -> float: return maxf(at, g["span"].end.x), ship.end.x)
+	var beside := side.is_empty() or area.end.x - w - edge >= step * float(side.size() + 1)
+	var x := area.end.x - w - (0.0 if beside else step * float(side.size()))
+	var title := title_rect(box, k)
+	var y0 := title.end.y + gap if title.end.x + gap > x else area.position.y
+	var y1 := area.end.y
+	for s in 2:
+		var ground := _edge_cards(by[s], s, area, title, area.end.x if beside else x - step, edge_h, k)
+		if ground.end.x + gap > x:
+			y0 = maxf(y0, ground.end.y + gap) if s == 0 else y0
+			y1 = ground.position.y - gap if s == 1 else y1
+	if side.is_empty():
+		return true
+	var room := [y1 - y0, y1 - y0] if beside else [ship.position.y - gap - y0, y1 - ship.end.y - gap]
+	var fits := room.map(func(r: float) -> int: return maxi(0, floori((r + gap) / (h + gap))))
+	var split := _split(side, ship, fits)
+	for s in 2:
+		var dir := -1.0 if s == 0 else 1.0
+		var near := _face(_merged(side), 1 - s)
+		var walls: Array = by[s].map(func(g: Dictionary) -> float: return _face(g["span"], s))
+		for i in split[s].size():
+			split[s][i]["card"] = Rect2(x, y0 + (h + gap) * i if s == 0 else y1 - h - (h + gap) * i, w, h)
+			if not beside:
+				walls.append(_face(split[s][i]["card"], s))
+		var free: float = walls.reduce(func(least: float, y: float) -> float: return minf(least, dir * (y - near)), INF)
+		var lane := clampf(free / float(split[s].size() + 1), 1.0, float(Kit.px(BAY_LANE, k)))
+		for i in split[s].size():
+			var g: Dictionary = split[s][i]
+			g["lane"] = g["span"].get_center().y if g["ahead"] else near + dir * lane * float(i + 1)
+			g["from"] = Vector2(x + w, g["card"].get_center().y)
+			g["turn"] = x + w + step * float(split[s].size() - i)
+	if beside:
+		var order: Array = split[0].duplicate()
+		order.reverse()
+		order.append_array(split[1])
+		var lanes := order.map(func(g: Dictionary) -> float: return g["lane"])
+		var tall := float(order.size()) * (h + gap) - gap
+		var y := clampf((lanes.min() + lanes.max() - tall) * 0.5, y0, maxf(y0, y1 - tall))
+		for i in order.size():
+			order[i]["card"] = Rect2(x, y + float(i) * (h + gap), w, h)
+			order[i]["from"] = Vector2(x, clampf(lanes[i], order[i]["card"].position.y + gap, order[i]["card"].end.y - gap))
+		var turn := _nest(lanes, order.map(func(g: Dictionary) -> float: return g["from"].y))
+		for i in order.size():
+			order[i]["turn"] = edge + step * float(turn[i] + 1)
+	for row: Array in split:
+		var wall := INF
+		for g: Dictionary in row:
+			g["leader"] = _comb(PackedVector2Array([g["from"], Vector2(g["turn"], g["from"].y)]), g["lane"], g["pins"], wall)
+			wall = minf(wall, g["span"].position.x)
+	return side.size() <= fits[0] if beside else split[0].size() <= fits[0] and split[1].size() <= fits[1]
+
+
+# Cards along the top (s 0) or the bottom (s 1) in the order of their pins, and the ground they take. They stand beside the ship's
+# name, or clear of it where the bay is too narrow. Too many for one line stand short and two or more deep.
+static func _edge_cards(row: Array, s: int, area: Rect2, title: Rect2, wall: float, h: float, k: float) -> Rect2:
+	var ground := Rect2(area.position, Vector2.ZERO)
+	if row.is_empty():
+		return ground
+	row.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["span"].get_center().x < b["span"].get_center().x)
+	var gap := float(Kit.px(BAY_PAD, k))
+	var w := float(Kit.px(CARD_SIZE.x, k))
+	var beside := title.end.x + gap + w <= area.end.x and title.end.x + gap * 2.0 <= wall
+	var x0 := title.end.x + gap if beside else area.position.x
+	var deep := ceili(row.size() / maxf(1.0, floorf((area.end.x - x0 + gap) / (w + gap))))
+	h = h if deep == 1 else float(Kit.px(CARD_SHORT, k))
+	var wide := ceilf(row.size() / float(deep)) * (w + gap) - gap
+	var pins := _merged(row)
+	var x := clampf(pins.get_center().x - wide * 0.5, x0, maxf(x0, minf(area.end.x - wide, wall - gap)))
+	var y := area.end.y - h if s == 1 else (area.position.y if beside else title.end.y + gap)
+	var stems := []
+	for i in row.size():
+		var card := Rect2(x + float(i / deep) * (w + gap), y + float(i % deep) * (h + gap) * (1.0 if s == 0 else -1.0), w, h)
+		row[i]["card"] = card
+		ground = card if i == 0 else ground.merge(card)
+		# A card with others between it and the ship sends its leader down their left side.
+		var behind := mini(deep, row.size() - i + i % deep) - 1 - i % deep
+		stems.append(card.position.x - gap * float(behind) / float(deep) if behind > 0
+			else clampf(row[i]["span"].get_center().x, card.position.x + gap, maxf(card.position.x + gap, minf(card.end.x - gap, wall))))
+	var near := _face(pins, 1 - s)
+	var lane := clampf(absf(near - _face(ground, s)) / float(row.size() + 1), 1.0, float(Kit.px(BAY_LANE, k)))
+	var turn := _nest(row.map(func(g: Dictionary) -> float: return g["span"].get_center().x), stems)
+	for i in row.size():
+		var card: Rect2 = row[i]["card"]
+		var line := PackedVector2Array([Vector2(stems[i], _face(card, s))])
+		if stems[i] < card.position.x:
+			line = PackedVector2Array([Vector2(card.position.x, card.get_center().y), Vector2(stems[i], card.get_center().y)])
+		row[i]["leader"] = _comb(line, near + lane * float(turn[i] + 1) * (-1.0 if s == 0 else 1.0), row[i]["pins"], INF)
+	return ground
+
+
+# The side guns whose leaders run above the mounts, and those whose run below, each from the inside out (bow to stern). A mount well
+# off the middle goes round its own side. The rest go where they meet no other comb, then where there is room, then evenly.
+static func _split(side: Array, ship: Rect2, fits: Array) -> Array:
+	var out := [[], []]
+	var off := func(g: Dictionary) -> float: return snappedf((g["span"].get_center().y - ship.get_center().y) / ship.size.y, 0.08)
+	var order := side.duplicate()
+	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return [-absf(off.call(a)), -a["span"].end.x, a["slot"]] < [-absf(off.call(b)), -b["span"].end.x, b["slot"]])
+	for g: Dictionary in order:
+		var span: Rect2 = g["span"]
+		g["ahead"] = side.all(func(o: Dictionary) -> bool: return o == g or o["span"].end.x < span.position.x)
+		var meets := func(row: Array) -> bool: return row.any(func(o: Dictionary) -> bool:
+			return o["span"].position.x <= span.end.x and span.position.x <= o["span"].end.x)
+		var s := int(out[0].size() > out[1].size()) if off.call(g) == 0.0 else int(off.call(g) > 0.0)
+		if (meets.call(out[s]) and not meets.call(out[1 - s])) or (out[s].size() >= fits[s] and out[1 - s].size() < fits[1 - s]):
+			s = 1 - s
+		out[s].append(g)
+	for row: Array in out:
+		row.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return [-a["span"].position.x, a["slot"]] < [-b["span"].position.x, b["slot"]])
+	return out
+
+
+# Which leader turns first when several, already in order, move from one set of places to another. This nesting never crosses.
+static func _nest(from: Array, to: Array) -> Array:
+	var out := from.duplicate()
+	var back := range(from.size()).filter(func(i: int) -> bool: return to[i] < from[i])
+	var on := range(from.size() - 1, -1, -1).filter(func(i: int) -> bool: return to[i] >= from[i])
+	for list: Array in [back, on]:
+		for n in list.size():
+			out[list[n]] = n
+	return out
+
+
+# The leader so far, then along its lane with a tooth to each mount, ending on one. A tooth past wall would cross a lane, so it stops.
+static func _comb(line: PackedVector2Array, lane: float, pins: PackedVector2Array, wall: float) -> PackedVector2Array:
+	var teeth := Array(pins)
+	teeth.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x > b.x or (a.x == b.x and a.y < b.y))
+	line.append(Vector2(line[-1].x, lane))
+	for i in teeth.size():
+		if teeth[i].x < wall or i == teeth.size() - 1:
+			line.append_array([Vector2(teeth[i].x, lane), teeth[i], Vector2(teeth[i].x, lane)])
+	return line.slice(0, -1)
+
+
+# The edge of a box toward the ship, for a box above it (s 0) or below it (s 1).
+static func _face(r: Rect2, s: int) -> float:
+	return r.end.y if s == 0 else r.position.y
+
+
+static func _merged(row: Array) -> Rect2:
+	return row.reduce(func(sum: Rect2, g: Dictionary) -> Rect2: return sum.merge(g["span"]), row[0]["span"])
