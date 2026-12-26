@@ -379,7 +379,7 @@ var _later: Array = []      # min-heap of [t, callable, insertion order]
 var _later_serial := 0
 var _soft_due: Array[Callable] = []   # issue 4171: due cosmetic callbacks waiting for frame time, oldest first (later_soft)
 var _shake_off = Vector2.ZERO
-var _punches: Array = []    # [t, amount] (F3 zoom punch)
+var _punches: Array = []    # [t, amount, real age (-1 while it waits)] (F3 zoom punch)
 var _kick = 0.0             # the zoom punch now (share of the field of view taken off)
 var _fov_base = -1.0        # the camera's own field of view, under the punch
 var _fov_set = -1.0         # what the punch last wrote
@@ -1530,7 +1530,7 @@ func step(delta: float) -> void:
 		_step_opening_cuts()
 	_gate_physics()
 	t0 = pend("later", t0)
-	_update_feel()
+	_update_feel(real)
 	_update_dim()
 	for id in ships:
 		(ships[id] as SHIP).update(self, dt)
@@ -4212,9 +4212,12 @@ func shake(t: float, amount: float, pos: Vector3) -> void:
 
 
 # The one heavy beat of a big kill (F03): the zoom punch and the longest shake, on the core flash and the slow beat.
-func _big_death_kick(p: Vector3) -> void:
-	punch(now, 0.018, p)
-	shake(now, 0.45, p)
+# Issue 4748: a boss or flagship kicks hardest, a cruiser a little less than a capital.
+const BIG_KICK := {"cruiser": [0.014, 0.42], "capital": [0.018, 0.45], "flagship": [0.024, 0.55]}   # [punch, shake]
+func _big_death_kick(p: Vector3, tier := "capital") -> void:
+	var row: Array = BIG_KICK[tier if BIG_KICK.has(tier) else "capital"]
+	punch(now, row[0], p)
+	shake(now, row[1], p)
 	_shakes.back()[3] = _eased(_speed, DEATH_SLOW_SPEED, SHAKE_BIG_S) if _death_slow_left > 0.0 else SHAKE_BIG_S
 
 
@@ -4268,7 +4271,8 @@ func resolve_death_core(s: SHIP, flashed: bool, p := Vector3.INF, piece: Node3D 
 		if kill_slowmo and s.slow_core:
 			death_slowmo()
 		if s.death_big and (p.is_finite() or is_instance_valid(s.root)):
-			_big_death_kick(p if p.is_finite() else s.to_world(s.hull.c))   # a Chorus rupture beat names no point
+			_big_death_kick(p if p.is_finite() else s.to_world(s.hull.c),   # a Chorus rupture beat names no point
+				"flagship" if s.flagship else str(s.death_tier))
 	else:
 		_core_at.erase(s.id)
 		_core_pts.erase(s.id)
@@ -4302,13 +4306,14 @@ func shake_offset() -> Vector2:
 # halved with reduce flashing, scaled by the shake setting (off with shake off), smaller far from the camera, and never
 # more than 6% at once. Applied to camera.fov (fx owns only the punch; it puts the camera's own value back after).
 # Issue 4032: none under reduce motion (RULEBOOK 6.2).
+# Issue 4748: it waits for `t` on the effect clock, then runs in real time, so a hit-stop never holds back its own punch.
 func punch(t: float, amount: float, pos := Vector3.INF) -> void:
 	if reduce_motion:
 		return
 	var a := amount
 	if pos != Vector3.INF and camera != null and is_instance_valid(camera):
 		a /= 1.0 + pos.distance_to(camera.global_position) / (400.0 * unit)
-	_punches.append([t, a])
+	_punches.append([t, a, -1.0])
 
 
 func punch_now() -> float:
@@ -4345,7 +4350,7 @@ func _shake_now() -> float:
 	return reach * minf(sum, maxf(top, SHAKE_TOP)) / sum if sum > 0.0 and not reduce_motion else 0.0
 
 
-func _update_feel() -> void:
+func _update_feel(real := 0.0) -> void:
 	var k := 0.0
 	if not _shakes.is_empty():
 		k = _shake_now() * shake_scale * (0.5 if reduce_flashing else 1.0)
@@ -4359,7 +4364,7 @@ func _update_feel() -> void:
 			else:
 				keep.append(p)
 		_pauses = keep
-	_update_punch()
+	_update_punch(real)
 	var T = now
 	var amp = 0.06 * k
 	_shake_off = Vector2(amp * (sin(T * 37.0) * 0.6 + sin(T * 61.0 + 1.0) * 0.4), amp * (sin(T * 43.0 + 2.0) * 0.6 + sin(T * 71.0) * 0.4))
@@ -4374,17 +4379,18 @@ func _update_feel() -> void:
 			camera.v_offset = off.y
 
 
-func _update_punch() -> void:
+func _update_punch(real := 0.0) -> void:
 	var k := 0.0
 	if not _punches.is_empty():
 		var keep: Array = []
 		for p in _punches:
-			var a: float = now - float(p[0])
+			var a: float = float(p[2]) + real if float(p[2]) >= 0.0 else now - float(p[0])
 			if a > 0.6:
 				continue
 			keep.append(p)
 			if a < 0.0:
 				continue
+			p[2] = a
 			var env: float = smoothstep(0.0, 0.05, a) * (1.0 - smoothstep(0.05, 0.6, a))
 			k += float(p[1]) * env
 		_punches = keep
