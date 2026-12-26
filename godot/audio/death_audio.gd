@@ -9,6 +9,8 @@ extends Node
 # the faction too (no variants yet; a later faction sound lands in cues.json alone).
 # Issue 4489: the bed carries the death's tag and outlasts its picture, so a finished big death stays in `deaths` with a
 # null ship (battle.gd then sees nothing pending) until its hull rises, which stops the bed, or is retired for good.
+# Issue 4746: the core flash of the four factions that burst after the split has its own blast, a flagship falls lower and
+# holds its dips longer (never deeper), the score swells on a capital's core, and a destroyer gets a short tail.
 var sfx: Node
 var fx: Node
 var deaths: Array = []
@@ -17,6 +19,12 @@ const CORE_DUCK_DB := -9.0
 const CORE_DUCK_S := 0.6
 const QUIET_DB := -26.0
 const QUIET_S := 0.35
+# The blast that belongs to the core flash: the ship's own small explosion, slowed. [rate, gain]
+const CORE_ONSET := {"hullbreakers": [0.76, 0.80], "eclipse": [0.80, 0.80], "meridian": [0.84, 0.80], "glasswrights": [0.88, 0.70]}
+const CORE_ONSET_GAP := 0.2   # a core this close behind the split is already covered by the split's own blast
+const FLAG_BASS_RATE := 0.86
+const FLAG_DUCK_S := 0.9
+const FLAG_QUIET_S := 0.55
 
 
 func watch(id: String, pos: Vector3) -> void:
@@ -28,7 +36,8 @@ func watch(id: String, pos: Vector3) -> void:
 	var d := {"ship": ship, "pos": pos, "tag": "death_run_%d" % serial, "fac": fac, "crack_at": 0.4,
 		"vent": false, "crack": false, "split": -1.0, "bass": false,
 		"core": -1.0, "core_delay": 0.28, "tail": false, "wreck": false,
-		"duck": false, "quiet": false, "quiet_at": -1.0, "capital": false, "cleanup": -1.0}
+		"duck": false, "quiet": false, "quiet_at": -1.0, "capital": false, "cleanup": -1.0,
+		"flag": ship.get("flagship") == true}   # bool() has no form for the null a ship without the field gives
 	if bool(ship.get_meta("death_hulk", false)):
 		sfx.play("hulk_vent", {"pos": pos, "variant": fac})
 		return
@@ -104,6 +113,9 @@ func _process(_delta: float) -> void:
 			sfx.play("boom_l" if ship.death_big else burst, {"pos": d.pos, "death": true, "variant": d.fac})
 			if not ship.death_big:
 				sfx.play("chunk_cool", {"pos": d.pos, "delay": 0.12, "variant": d.fac})
+				if ship.get("death_tier") == "destroyer":   # a frigate stays short
+					# Its own gap slot and a lower rank: the wait it books must never cost a big hull's tail its start or its voice.
+					sfx.play("death_tail", {"pos": d.pos, "death": true, "delay": 0.35, "gain": 0.45, "variant": d.fac, "gap_key": "destroyer", "pri": 1})
 				deaths.erase(d)
 		if ship.death_big and d.split >= 0.0:
 			# The one capital core flash follows the actual split by .28 FX seconds.
@@ -111,11 +123,19 @@ func _process(_delta: float) -> void:
 			if not d.bass and fx.now >= d.core and float(fx.get("_death_slow_left")) <= 0.0:
 				d.bass = true
 				# Issue 4641 (B17A): Reduce flashing softens light only, so the bass and the core duck play with it on too.
-				sfx.play("bass_drop", {"pos": d.pos, "death": true, "variant": d.fac})
+				sfx.play("bass_drop", {"pos": d.pos, "death": true, "variant": d.fac, "rate": FLAG_BASS_RATE if d.flag else 1.0})
 			# The rest of the mix ducks under the core flash; the death bus stays out of it.
 			if not d.duck and fx.now >= d.core:
 				d.duck = true
-				sfx.mix_duck(CORE_DUCK_DB, CORE_DUCK_S)
+				sfx.mix_duck(CORE_DUCK_DB, FLAG_DUCK_S if d.flag else CORE_DUCK_S)
+				# The flash's own blast plays on the flash, slow beat or not; the bass above still waits for the beat to end.
+				# Like the bass and the dip it ignores Reduce flashing, which softens light only (B17A).
+				if CORE_ONSET.has(d.fac) and float(d.core_delay) >= CORE_ONSET_GAP:
+					var on: Array = CORE_ONSET[d.fac]
+					var deep := 0.88 if d.flag else (0.94 if d.capital else 1.0)
+					sfx.play("boom_s", {"pos": d.pos, "death": true, "variant": d.fac, "rate": float(on[0]) * deep, "gain": on[1]})
+				if d.capital:
+					sfx.battle_accent.emit("capital_death")   # the score swells out of the near-silence
 			if not d.tail and fx.now >= d.split + 0.35:
 				d.tail = true
 				sfx.death_tail(d.pos, d.fac)
@@ -124,7 +144,7 @@ func _process(_delta: float) -> void:
 				sfx.play("wreck", {"pos": d.pos, "death": true, "variant": d.fac})
 			if not d.quiet and d.capital and fx.now >= d.quiet_at:
 				d.quiet = true
-				sfx.quiet(QUIET_DB, QUIET_S)
+				sfx.quiet(QUIET_DB, FLAG_QUIET_S if d.flag else QUIET_S)
 			if d.wreck and fx.now >= d.cleanup:
 				d.hull = ship
 				d.ship = null
