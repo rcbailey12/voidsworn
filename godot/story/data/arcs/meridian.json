@@ -21,7 +21,7 @@
           {
             "k": "offbook",
             "l": "Recover the black box off-book",
-            "s": "Pull a refit from M-14's locker. The detour trips local relays and alerts your hunter.",
+            "s": "Pull a refit from M-14's locker. The detour trips local relays and alerts the Hunter.",
             "out": "The black box arrives in a supply crate, taped beside fourteen handwritten names.",
             "r": {
               "mod": 1,
@@ -95,7 +95,7 @@
           {
             "k": "gap",
             "l": "Slip through the relay blind spot",
-            "s": "Thread the ridge blind to rescue the picket without tripping enemy trackers. Hulls scrape the rocks.",
+            "s": "No enemy tracker sees you. Hulls scrape the rocks on the way through.",
             "out": "You thread the ridge past manual limits. The junior lieutenant calls it the cleanest flying she has seen.",
             "r": {
               "ship": "h_picket",
