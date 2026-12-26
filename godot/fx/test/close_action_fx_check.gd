@@ -35,6 +35,8 @@ class TestSfx extends Node:
 		pass
 	func boom(_k: float, _p: Vector3) -> void:
 		pass
+	func ram(_pos, _band := "small", _share := 0.0) -> void:
+		pass
 
 # The real fx layer, with each close-action call and each fallback pop written down.
 class RecFX extends "res://fx/fx.gd":

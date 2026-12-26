@@ -77,6 +77,8 @@ class TestSfx extends Node:
 		plays.append([cue, opts.get("pos", Vector3.INF)])
 	func boom(_k: float, _p: Vector3) -> void:
 		pass
+	func ram(_pos, _band := "small", _share := 0.0) -> void:
+		pass
 	func move_engine(_tag: String, _anchor: Callable, _fac: String, _size: float, _jets: bool, _wing := false) -> void:
 		pass
 	func stop_tag(_tag: String, _now := true) -> void:
