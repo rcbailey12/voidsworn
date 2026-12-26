@@ -5152,14 +5152,26 @@ func _pop_rand_mod(sh, got: Array) -> void: got.append(sh["mods"].pop_at(int(flo
 func _fitted_ships() -> Array:
 	return RUN["fleet"].filter(func(s): return s["mods"].size() > 0)
 
-func refitTradePreview() -> Dictionary:
+func refitTradePreview(cost := 0.0, option: Dictionary = {}) -> Dictionary:
+	var price := numstr(cost) + " " + hullWord()
 	if not _fitted_ships().is_empty():
+		var chip := "-1 fitted graft" if _is_chorus() else "-1 fitted refit"
+		if cost > 0.0:
+			# The card describes the fitted trade. Only a spare or an empty hold changes its terms.
+			return {"label": option.get("display", "Trade biomass and a graft" if _is_chorus() else "Trade credits and a refit"),
+				"detail": option.get("s", "Shed " + price + " and one random fitted graft." if _is_chorus() else "Pay " + price + " and give up one random fitted refit."), "chip": chip}
 		return {"label": "Drop a graft to snag the decoy" if _is_chorus() else "Trade a fitted refit for salvage",
-			"detail": "One random fitted graft tears free." if _is_chorus() else "Give up one random fitted refit.", "chip": "-1 fitted graft" if _is_chorus() else "-1 fitted refit"}
+			"detail": "One random fitted graft tears free." if _is_chorus() else "Give up one random fitted refit.", "chip": chip}
 	if not RUN["inventory"].is_empty():
 		var item := modName(RUN["inventory"][0])
+		if cost > 0.0:
+			return {"label": "Shed biomass and a spare graft" if _is_chorus() else "Trade credits and a spare refit",
+				"detail": (("Shed " + price + " and ") if _is_chorus() else ("Pay " + price + " and give up ")) + item + " from the hold.", "chip": "-1 from hold"}
 		return {"label": "Drop a spare graft to snag the decoy" if _is_chorus() else "Trade a spare refit for salvage",
 			"detail": ("Shed " if _is_chorus() else "Give up ") + item + " from the hold.", "chip": "-1 from hold"}
+	if cost > 0.0:
+		return {"label": "Spend biomass to catch the pod" if _is_chorus() else "Buy the keeper's salvage",
+			"detail": "Spend " + price + " to reel in the pod." if _is_chorus() else "The keeper will take " + price + " for the salvage.", "chip": ""}
 	return {"label": "Recover the decoy" if _is_chorus() else "Accept the keeper's gift",
 		"detail": "Catch the pod without shedding a graft." if _is_chorus() else "The keeper offers the salvage for free.", "chip": "No cost"}
 
@@ -5238,6 +5250,8 @@ func applyOutcome(r) -> Array:
 			out.append(ship_with_article(s["name"], true) + " gives up its " + modName(got[0]) + ".")
 		elif RUN["inventory"].size() > 0:
 			var m = RUN["inventory"].pop_at(0); out.append("You hand over the " + modName(m) + " from the hold.")
+		elif eff_cost > 0.0:
+			out.append("We spend " + numstr(eff_cost) + " biomass to catch the pod." if _is_chorus() else "You pay " + numstr(eff_cost) + " credits for the keeper's salvage.")
 		elif _is_chorus(): out.append("We pull the decoy pod into our sacs without losing a graft.")
 		else: out.append("You have no refits to give. The Glasswright keeper pulses warm amber and gifts the hardware anyway.")
 	if jt(r.get("relic")):

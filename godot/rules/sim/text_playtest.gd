@@ -2175,12 +2175,12 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 				var o: Dictionary = ev["o"][i]
 				var label := str(o.get("display", o.get("l", "Choice %d" % i)))
 				var detail: String = str(o.get("s", "")) + str(C.relicTradeNote(o))
+				var cost: float = C.eventOptCost(o)
 				var eff = o.get("r")
 				if eff is Dictionary and C.jt(eff.get("loseMod")):
-					var tr: Dictionary = C.refitTradePreview()
+					var tr: Dictionary = C.refitTradePreview(cost, o)
 					label = str(tr["label"])
 					detail = str(tr["detail"])
-				var cost: float = float(C.eventOptCost(o))
 				var cost_s := (" [Costs %d %s]" % [int(round(cost)), C.hullWord()]) if cost > 0.0 else ""
 				var need_s: String = (" [" + str(C.needText(o["need"])) + "]") if C.jt(o.get("need")) else ""
 				var chips_s := _event_outcome_summary(o)
