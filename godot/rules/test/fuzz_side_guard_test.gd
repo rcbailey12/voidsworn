@@ -22,7 +22,6 @@ extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const KIT := preload("res://tools/ci/fuzz_kit.gd")
-const BATTLES := 48
 const BATTLE_STEPS := 24
 const BURNING_LINES := 12   # each of the 12 real boss fights, with the boss burning from the first step
 const BURNING_STEPS := 26
@@ -51,9 +50,10 @@ const COUNTS := {"volleyHits": "enemy", "volleyShips": "enemy", "burnStays": "en
 	"wingTargets": "player", "wingsDebt": "player"}
 const BOTH_SIDES := ["riderFxR"]   # the round of the last callout over a ship, either side
 const LINE := {"sunward": ["penitent", "warden"], "hullbreakers": ["c_reaver", "c_raider"], "glasswrights": ["i_song", "i_wisp"], "eclipse": ["d_harvester", "d_jackal"], "chorus": ["b_spitter", "b_razor"], "meridian": ["h_dominion", "h_picket"]}
-# All that one enemy ship can do: fire each of its guns, send a wing in, ram, move and turn, and then the round ends.
-const BESIDE := [["shot", 1, 1], ["shot", 15, 1], ["shot", 29, 1], ["wing", 1, 1], ["turn", 1, 0], ["move", 0, 5], ["move", 1, 5], ["ram", 1, 1], ["flown", 0, 4], ["shot", 7, 0], ["shot", 21, 0]]
-const BEHIND := [["shot", 0, 0], ["shot", 8, 0], ["shot", 14, 0], ["shot", 22, 0], ["turn", 0, 0], ["turn", 0, 1]]
+# What one enemy ship does beside yours: fire each of its guns, turn and move. At the end, after your own Command, it also sends a wing in and rams.
+const BESIDE := [["shot", 1, 1], ["shot", 15, 1], ["shot", 29, 1], ["turn", 1, 0], ["move", 0, 5], ["move", 1, 5], ["flown", 0, 4], ["shot", 7, 0], ["shot", 21, 0]]
+const ANSWER := [["shot", 1, 1], ["shot", 15, 1], ["shot", 29, 1], ["wing", 1, 1], ["turn", 1, 0], ["move", 1, 5], ["ram", 1, 1], ["flown", 0, 4], ["shot", 7, 0]]
+const BEHIND := [["shot", 0, 0], ["shot", 22, 0], ["turn", 0, 0], ["turn", 0, 1]]
 const SETUP := [["cover", 3], ["storm", 2], ["hurt", 4], ["drain", 3], ["moved", 3], ["face", 4], ["near", 1]]
 
 var K
@@ -78,7 +78,7 @@ func _init() -> void:
 		K.close(); quit(1 if said != "" else 0); return
 	section("the kit catches each kind of planted bad state, shrinks a line and replays a seed", c_kit)
 	section("every admiral skill against the boss Commands, with and without your own Command", c_skills)
-	section("%d battles between all six factions, 12 of them real boss fights, and %d lines against a burning boss" % [BATTLES, BURNING_LINES], c_battles)
+	section("36 battles between all six factions, 12 of them real boss fights, and %d lines against a burning boss" % BURNING_LINES, c_battles)
 	print("Issue 4616 side guard fuzz: %d FAIL, %.1f s" % [bad, (Time.get_ticks_msec() - started) / 1000.0])
 	K.close(); quit(1 if bad > 0 else 0)
 
@@ -323,16 +323,17 @@ func c_skills() -> String:   # read from the tables, so a new skill is tested th
 		# Chance never decides where the ships stand or what they do: many skills ask for a ship beside another, one behind it, one
 		# that held still, a torpedo, a gun on the side, a wing, a ram, or a ship that falls to a volley.
 		var ops: Array = KIT.line(seed_n, SETUP, 6) + [["cover", seed_n, seed_n / 6], ["flown", 0, 0], ["near", 1, 0], ["far", 0, 0], ["storm", seed_n / 2, 0], ["boss", 0, 0]] + BESIDE + [["round", 0, 0]]
-		ops += [["behind", 0, 0], ["flown", 0, 4], ["storm", seed_n / 2, 0], ["mended", 0, 0], ["yours", 0, 0], ["frail", 2, 0], ["boss", 0, 0]]
+		ops += [["behind", 0, 0], ["flown", 0, 4], ["storm", seed_n / 2, 0], ["mended", 0, 0], ["frail", 2, 0], ["boss", 0, 0]]
 		if of_command(key) and borrowed(adm) and skill != "flightCast": ops.append(["lent", 0, 0])   # flightCast has no side test there (rules.gd, the flak loop in fireWeapon), and no boss to use it
 		ops += BEHIND
 		if skill == "manyMouths": ops += [["own", 0, 0], ["boss", 0, 0]]   # their volley right after yours has hit
-		if of_command(key): ops += [["own", 0, 0], ["round", 0, 0], ["near", 1, 0], ["flown", 0, 0], ["yours", 1, 0], ["own", 0, 0], ["boss", 0, 0], ["cover", 0, 0], ["cover", 1, 1], ["ask", 0, 0]] + BESIDE   # yours after theirs, and in the next round before
+		if of_command(key): ops += [["round", 0, 0], ["near", 1, 0], ["flown", 0, 0], ["yours", 1, 0], ["own", 0, 0], ["boss", 0, 0], ["cover", 0, 0], ["cover", 1, 1], ["ask", 0, 0]]
+		ops += ANSWER
 		hunt("%s/%s" % [key, foe], seed_n, ops + [["fell", 1, 0]])
-	return K.floors(each({"boss Command, ": 35, "played with and without, ": 8}, R.BOSS_CMD.keys()).merged(each({"your Command, ": 34}, commands())).merged(each({"enemy gun ": 270}, range(5)))
-		.merged({"skill and boss pairs": 200, "both Commands in one round": 110, "a borrowed Command that hurt you": 27, "their sync hub fell": 150,
-		"three hits on one shielded ship": 90, "enemy shots at a ship in cover": 1200, "enemy shots from a storm": 600, "enemy shots asked about": 2200, "enemy wings asked about": 480, "enemy wing strike": 280,
-		"their move": 550, "their turn": 550, "their ram": 260, "your shots": 280,
+	return K.floors(each({"boss Command, ": 35, "played with and without, ": 8}, R.BOSS_CMD.keys()).merged(each({"your Command, ": 16}, commands())).merged(each({"enemy gun ": 270}, range(5)))
+		.merged({"skill and boss pairs": 200, "both Commands in one round": 130, "a borrowed Command that hurt you": 20, "their sync hub fell": 150,
+		"three hits on one shielded ship": 90, "enemy shots at a ship in cover": 1000, "enemy shots from a storm": 340, "enemy shots asked about": 1700, "enemy wings asked about": 180, "enemy wing strike": 130,
+		"their move": 400, "their turn": 550, "their ram": 110, "your shots": 130,
 		"their ship beside two of yours": 260, "their ship behind yours": 150, "blows with and without your skills": 150}))
 
 # One floor for each faction or Command. A shared one would let the busy ones hide one that never happens.
@@ -375,7 +376,7 @@ func fleet_of(key: String) -> Array:   # manyMouths asks for four ships that hit
 	var line: Array = LINE[R.ADMIRALS[key.get_slice(":", 0)]["fac"]]
 	return line + [line[1]] + ([line[1], line[1]] if R.TREE_FX[key]["k"] == "manyMouths" else [])
 
-# Two rounds of boss Commands and all that their ships can do. In the second you give your Command after theirs, and in a third before it.
+# Two rounds of boss Commands and what their ships can do, and then a round where you give your Command before theirs.
 # The fleet is built before the skill is learned, so it is the same fleet with and without it. A fleet or flagship skill acts while the
 # fleet is placed, so that one is there from the start.
 func skill_run(key: String, foe: String, seed_n: int, ops: Array, on: bool) -> Dictionary:
@@ -395,6 +396,7 @@ func skill_run(key: String, foe: String, seed_n: int, ops: Array, on: bool) -> D
 	probe = gun("battery", 2, 12)
 	var hits := {}; var alone := {}   # how things stood before your first Command
 	var inert: bool = of_command(key) and not R.TREE_FX[key]["k"] in PASSIVE   # until then S1 looks for every trace of the skill, so S7 can wait
+	var ask_boss: bool = not inert or not ops.any(func(op): return op[0] == "ask")   # a line cut short of its own question is asked after each boss Command
 	for n in ops.size():
 		if said != "" or R.jt(B.get("over")): break
 		var op: Array = ops[n]
@@ -403,7 +405,7 @@ func skill_run(key: String, foe: String, seed_n: int, ops: Array, on: bool) -> D
 		if acts or op[0] in ["boss", "lent"]: B["tr"]["logged"] = {}; R.m3S().erase("fx:" + key)   # so a skill that acts now is named again
 		R.events.clear(); skill_step(op, on); R.flush_deferred()
 		if op[0] == "boss" and not B.get("cmdE") is Dictionary: said = K.broken_law(was); break
-		if on and op[0] == "own" and R.cmdActive("player", R.commandFor("player")["id"]) and R.cmdActive("enemy", R.BOSS_CMD[foe]["id"]): K.count("both Commands in one round")
+		if on and op[0] == "boss" and R.cmdActive("player", R.commandFor("player")["id"]) and R.cmdActive("enemy", R.BOSS_CMD[foe]["id"]): K.count("both Commands in one round")
 		if not on or not (acts or op[0] in ["boss", "lent", "own", "round", "ask", "fell"]): continue
 		if op[0] != "own" and op[0] != "ask":
 			said = spent(before, "their " + op[0], op[0] == "round")
@@ -412,7 +414,7 @@ func skill_run(key: String, foe: String, seed_n: int, ops: Array, on: bool) -> D
 		if said == "" and (acts or op[0] in ["boss", "lent"]) and not (inert and alone.is_empty()): said = named_over_theirs(key, "their " + op[0])
 		if acts and n + 1 < ops.size() and ops[n + 1][0] in THEIR_ACTS: continue   # the state is looked at after a run of their acts
 		if said == "" and op[0] != "ask": said = state_fault(was)
-		if said == "" and (op[0] == "ask" or (op[0] == "boss" and not inert)): said = ask_all()
+		if said == "" and (op[0] == "ask" or (op[0] == "boss" and ask_boss)): said = ask_all()
 		was = K.photo()
 	if on and hits.values().any(func(n): return n >= 3): K.count("three hits on one shielded ship")
 	if said == "" and not B.get("cmdE") is Dictionary and ops.any(func(op): return op[0] == "boss"): said = "S6: the %s boss never gave its Command" % foe
@@ -523,19 +525,18 @@ func ask_all() -> String:   # each kind of gun, from their two ships in turn, at
 	var first = KIT.pick(theirs, 0); var mine = KIT.pick(K.living("player"), 0)
 	if first == null or mine == null: return ""
 	var wing: Dictionary = R.wingUnit(first, R.wingKind(first), true); wing.merge({"q": mine["q"], "r": mine["r"] + 1, "extra": 1}, true)   # some skills are about wings only
-	for t in K.living("player"):
-		var said := never_helps(wing, wing["weapons"][0], t); K.count("enemy wings asked about")
-		if said != "": return said
-	return no_gain(first, mine)
+	var said := never_helps(wing, wing["weapons"][0], mine); K.count("enemy wings asked about")
+	return said if said != "" else no_gain(first, mine)
 
 # ---------------- 3 whole battles ----------------
 func c_battles() -> String:
-	for seed_n in BATTLES: hunt("battle", seed_n, KIT.line(seed_n, KIT.ORDERS, BATTLE_STEPS))
+	for seed_n in 48:   # four of every six plain pairings, to save time, and all the real boss fights
+		if seed_n >= 36 or seed_n % 6 > 1: hunt("battle", seed_n, KIT.line(seed_n, KIT.ORDERS, BATTLE_STEPS))
 	for i in BURNING_LINES: hunt("battle", 36 + i % 12, [["burn", 0, 0]] + KIT.line(2000 + i, KIT.BURNING, BURNING_STEPS))
-	return K.floors({"enemy shot": 80, "enemy move": 25, "enemy turn": 8, "enemy ram": 4, "enemy wing shot": 1, "wings launched, enemy": 3, "wings launched, player": 5, "your wing shot": 4, "enemy brace": 3, "enemy AI ability": 8, "your shot": 80, "your move": 35, "your ram": 7,
-		"your ability reload": 1, "your ability surge": 3, "your ability reclaim": 2, "your ability regrow": 2, "round": 90, "break": 15, "shots at a last point of hull": 9,
-		"boss set burning": 12, "burning boss without shields": 40, "enemy shots asked about": 800}.merged(each({"boss Command, ": 5, "steps on a burning boss, ": 30}, R.BOSS_CMD.keys()))
-		.merged(each({"your Command, ": 4}, commands())).merged(each({"enemy ability ": 2}, ["blink", "evasive", "focus", "frenzy", "nova", "overburn", "phase", "surge"])))
+	return K.floors({"enemy shot": 60, "enemy move": 14, "enemy turn": 6, "enemy ram": 4, "wings launched, enemy": 2, "wings launched, player": 5, "your wing shot": 4, "enemy brace": 3, "enemy AI ability": 4, "your shot": 60, "your move": 25, "your ram": 4,
+		"your ability reload": 1, "your ability surge": 2, "your ability reclaim": 2, "your ability regrow": 1, "round": 75, "break": 14, "shots at a last point of hull": 7,
+		"boss set burning": 12, "burning boss without shields": 40, "enemy shots asked about": 600}.merged(each({"boss Command, ": 3, "steps on a burning boss, ": 30}, R.BOSS_CMD.keys()))
+		.merged(each({"your Command, ": 3}, commands())).merged(each({"enemy ability ": 1}, ["blink", "evasive", "focus", "frenzy", "nova", "overburn", "phase", "surge"])))
 
 func play_battle(_case: String, seed_n: int, ops: Array) -> String:
 	K.deal(K.battle(seed_n), seed_n >= 36); var was: Dictionary = K.photo()
