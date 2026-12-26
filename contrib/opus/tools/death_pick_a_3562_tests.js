@@ -10,7 +10,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = process.env.VS_ROOT || path.resolve(__dirname, '../../..');
-const { findPython } = require('./find_python');
+const { findPackerPython, runPackerMath } = require('../../../tools/ci/vfx_packer_math_test');
 const jobBatLint = require('./job_bat_lint');
 const pcEphemeralLint = require('./pc_ephemeral_lint');
 const soloStepsLint = require(path.join(ROOT, 'tools/pc/solo_steps_lint.js'));
@@ -57,21 +57,6 @@ function findBlender() {
   }
   for (const c of candidates) {
     if (c && fs.existsSync(c)) return c;
-  }
-  return null;
-}
-
-function findPythonWithPilAndNumpy() {
-  const found = findPython(['PIL', 'numpy']);
-  if (found) return found;
-  const blender = findBlender();
-  if (blender) {
-    const bpyExe = path.join(path.dirname(blender), '4.5', 'python', 'bin',
-      process.platform === 'win32' ? 'python.exe' : 'python3');
-    if (fs.existsSync(bpyExe)) {
-      const r = spawnSync(bpyExe, ['-c', 'import PIL, numpy; print(3)'], { encoding: 'utf8', windowsHide: true });
-      if (!r.error && r.status === 0 && (r.stdout || '').trim() === '3') return bpyExe;
-    }
   }
   return null;
 }
@@ -205,8 +190,9 @@ assert.deepEqual(ephemeralWarnings, [], 'pc_ephemeral_lint warnings: ' + ephemer
 pass('NEON3562_DEATH_FLIPBOOKS.bat passed job_bat_lint, solo_steps_lint, pc_ephemeral_lint, GPU booking, and contract checks');
 
 // 3. Pure-Python + Windows cmd.exe launcher + Blender 4.5 verification in isolated TEMP.
-const pyExe = findPythonWithPilAndNumpy();
-assert.ok(pyExe, 'Python 3 with PIL and numpy is required for death_pick_a_3562_tests');
+const pyExe = findPackerPython(findBlender());
+runPackerMath(pyExe, path.dirname(VFX_DIR));
+pass('VFX packer motion and independent data channels');
 
 // Issue 4612: specs.py decides which cores are simulated. A geometry-only core writes no mantaflow.json, so a sim
 // step for it stops a clean job before its first render.
@@ -1015,7 +1001,7 @@ try {
     '        arr[:, :, 3] = np.uint8(np.clip(al * 255, 0, 255))',
     '        Image.fromarray(arr, mode="RGBA").save(ad / f"lit_{i:02d}.png")',
     '        if asset_key == "death_chorus_ichor":',
-    '            n_arr = np.full((tile, tile, 4), (128, 128, 255, 0), dtype=np.uint8)',
+    '            n_arr = np.full((tile, tile, 4), (120, 140, 250, 0), dtype=np.uint8)',
     '            n_arr[:, :, 3] = arr[:, :, 3]',
     '            Image.fromarray(n_arr, mode="RGBA").save(ad / f"normal_{i:02d}.png")',
     '            r_arr = np.full((tile, tile, 4), (40, 40, 40, 0), dtype=np.uint8)',
@@ -1035,6 +1021,18 @@ try {
     '    assert "Invalid --commit" in str(exc), str(exc)',
     'sha_a = "aaaa111122223333444455556666777788889999"',
     'sha_b = "bbbb999988887777666655554444333322221111"',
+    '# A late missing channel on the second asset must stop the entire batch before any writes.',
+    'for channel in ("normal", "roughness"):',
+    '    frame = src / "death_chorus_ichor" / f"{channel}_15.png"',
+    '    hidden = frame.rename(frame.with_suffix(".held"))',
+    '    failed_dst = base / f"missing_{channel}"',
+    '    try:',
+    '        cli = subprocess.run([sys.executable, "-B", str(vfx_dir / "pack_and_sheets.py"), str(src), str(failed_dst),',
+    '            "--commit", sha_a, "--assets", "death_sunward_core,death_chorus_ichor", "--allow-cpu-selftest"], capture_output=True, text=True)',
+    '        assert cli.returncode != 0 and frame.name in cli.stderr and "death_chorus_ichor" in cli.stderr, (cli.stdout, cli.stderr)',
+    '        assert not failed_dst.exists() or not any(failed_dst.iterdir()), list(failed_dst.iterdir())',
+    '    finally:',
+    '        hidden.rename(frame)',
     'man = pack_and_sheets.pack_all(src, dst, assets_arg="death_sunward_core,death_chorus_ichor", allow_cpu_selftest=True, commit=sha_a)',
     'man_b = pack_and_sheets.pack_all(src, base / "pack_b", assets_arg="death_sunward_core,death_chorus_ichor", allow_cpu_selftest=True, commit=sha_b)',
     'assert man["scope"] == "partial"',
@@ -1048,6 +1046,10 @@ try {
     'assert "RAW STAGE 1" in man["overview_sheet"]["heading"] and f"rev {sha_a[:10]}" in man["overview_sheet"]["heading"]',
     'assert man["overview_sheet"]["height"] <= 720',
     'assert set(man["assets"]["death_chorus_ichor"]["files"].keys()) == {"color", "flow", "thickness", "normal", "roughness"}',
+    'for channel, neutral, solid in (("normal", (128, 128, 255), (120, 140, 250)), ("roughness", (153, 153, 153), (40, 40, 40))):',
+    '    with Image.open(dst / man["assets"]["death_chorus_ichor"]["files"][channel]["file"]) as aux:',
+    '        assert aux.getpixel((0, 0)) == (*neutral, 255)',
+    '        assert aux.getpixel((tile // 2, tile // 2)) == (*solid, 255)',
     'for k, info in man["assets"].items():',
     '    assert info["contact_strip"]["height"] <= 720',
     '    assert "RAW STAGE 1" in info["contact_strip"]["title"] and f"rev {sha_a[:10]}" in info["contact_strip"]["title"]',

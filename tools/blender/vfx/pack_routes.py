@@ -18,9 +18,13 @@ backward, +/- .125 per frame, Horn-Schunck on the alpha), thickness (R optical d
 A alpha). The colour is not cut to six levels (today's grade) and the gas is framed to fill about four fifths of the cell.
 Writes DEST/route_manifest.json (fill, sizes, bake seconds) and DEST/preview_<kind>_<amount>.png strips.
 """
-import argparse, json, math, pathlib, random
+import argparse, json, math, pathlib, random, sys
 import numpy as np
 from PIL import Image, ImageFilter
+
+# Embedded Python may omit the script directory from its search path.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from pack_death import resize_atlas
 
 p = argparse.ArgumentParser(); p.add_argument('src'); p.add_argument('dst'); p.add_argument('--route', required=True, choices=['a', 'b'])
 p.add_argument('--fire', default='fire')   # route A: which fire render to pack (fire, or firelo / firehi: 0.4 / 2.8 times the strength)
@@ -159,7 +163,8 @@ def write_set(kind, cells, folder_root, bands=None, prefix=None):
         folder = folder_root / rel; folder.mkdir(parents=True, exist_ok=True); total = 0
         for arr, suffix in zip(atl, ['color', 'flow', 'thickness']):
             target = folder / ((prefix or kind) + '_' + suffix + '.png')
-            Image.fromarray(arr).resize((pixels, pixels), Image.Resampling.BILINEAR).save(target, optimize=True); total += target.stat().st_size
+            resize_atlas(Image.fromarray(arr), pixels, suffix).save(target, optimize=True)
+            total += target.stat().st_size
         sizes[rel] = total
     return sizes
 
