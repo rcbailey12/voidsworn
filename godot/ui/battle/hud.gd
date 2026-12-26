@@ -53,6 +53,8 @@ const M := 12.0          # screen margin
 const COL_W := 440.0     # the tip card's offset from the sheet's margin
 const LOG_W := 600.0     # the full log
 const LEGEND_MAX_SHARE := 0.6   # the terrain key's tallest, as a share of the window's height
+const LEGEND_READ := 190.0      # design px: a long encounter text and the first terrain row. The key covers the Log to keep this
+const LEGEND_MIN := 100.0       # design px: four lines, the least to scroll in. Only under this may it cover a panel you click
 # The battle log view keeps the newest 200 entries, the browser's own cap (ui3d.js log(): while el.childNodes.length > 200
 # remove the first). Only the view is capped: the rules' own log array keeps every entry for saves, the debrief and parity.
 const LOG_VIEW_MAX := 200
@@ -1853,16 +1855,26 @@ func _seat_legend(rows: Control) -> void:
 	_fit_legend()
 
 
+# The key's size at no more than this height. Rows that do not fit scroll, with room for the bar beside them.
+func _legend_size(most := INF) -> Vector2:
+	var scroll: ScrollContainer = legend.get_child(0)
+	var frame := legend.get_theme_stylebox("panel").get_minimum_size()
+	var want := (scroll.get_child(0) as Control).get_combined_minimum_size()
+	var room := minf(most, floorf(root.get_viewport_rect().size.y * LEGEND_MAX_SHARE)) - frame.y
+	if want.y > room + 0.5:   # half a pixel, so rounding never cuts a key that fits
+		want = Vector2(want.x + scroll.get_v_scroll_bar().get_combined_minimum_size().x, room)
+	return want + frame
+
+
 # Run on every layout as well: a wrapped line reports its real height only once its width has settled.
-func _fit_legend() -> void:
+func _fit_legend(most := INF) -> void:
 	if legend.get_child_count() > 0:
 		var scroll: ScrollContainer = legend.get_child(0)
-		var want: Vector2 = (scroll.get_child(0) as Control).get_combined_minimum_size()
-		var room := floorf(root.get_viewport_rect().size.y * LEGEND_MAX_SHARE) - legend.get_theme_stylebox("panel").get_minimum_size().y
-		var tall := want.y > room
+		var view := _legend_size(most) - legend.get_theme_stylebox("panel").get_minimum_size()
+		var tall := (scroll.get_child(0) as Control).get_combined_minimum_size().y > view.y + 0.5
 		scroll.mouse_filter = Control.MOUSE_FILTER_PASS if tall else Control.MOUSE_FILTER_IGNORE
 		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if tall else ScrollContainer.SCROLL_MODE_DISABLED
-		scroll.custom_minimum_size = Vector2(want.x + scroll.get_v_scroll_bar().get_combined_minimum_size().x, room) if tall else want
+		scroll.custom_minimum_size = view
 	_refit(legend)
 
 
@@ -3022,17 +3034,23 @@ func _process(dt: float) -> void:
 # and a card too tall for that stands left of the deck, at the top, where the ship you picked seldom is. The full Log,
 # while open, covers that whole side by design.
 # Issue 4741: none of those three seats may cover any other panel. With all three taken it goes to the nearest clear spot on
-# the screen. Only when there is none may the key rest on the guns or the Log, and a tip card on the round or the fleet. The
-# key stays off the fleet, a tip card off the open key, and both off Fire and End ship to the last.
+# the screen, and only when there is none may it cover something (see _keep_off).
 func _clear_of_deck(at: Vector2, size: Vector2, also: Rect2) -> Vector2:
 	if _full_log_visible():
 		return at.round()
-	# deck is what a part may stand beside, panels what it may not cover. The round and the fleet are at the far left, so in deck
-	# they would put the seat beside it off the screen.
-	var has_area := func(r: Rect2) -> bool: return r.has_area()
-	var deck: Array = [ledger.weapons_r, ledger.orders_r, ledger.log_r, also].filter(has_area)
-	var panels: Array = (ledger.blockers + [also, target_card.pinned_rect()]).filter(has_area)
-	var may_cover: Array = [ledger.turn_r, ledger.rail_r] if also.has_area() else [ledger.weapons_r, ledger.log_r]
+	for avoid: Array in _keep_off(also):
+		var seat := _seat_off(avoid, at, size, also)
+		if seat.is_finite():
+			return seat
+	# Issue 4596 (P2-11): a part too big for all that still stays whole on screen, its bottom edge included.
+	return at.clamp(Vector2.ZERO, (root.get_viewport_rect().size - size).max(Vector2.ZERO)).round()
+
+
+# A seat clear of these panels: one of the three beside the deck, or else the nearest there is. INF when there is none.
+func _seat_off(avoid: Array, at: Vector2, size: Vector2, also: Rect2) -> Vector2:
+	# deck is what a part may stand beside. The round and the fleet are at the far left, so in deck they would put the seat
+	# beside it off the screen.
+	var deck: Array = [ledger.weapons_r, ledger.orders_r, ledger.log_r, also].filter(func(r: Rect2) -> bool: return r.has_area())
 	var corner := minf(ledger.foe_r.position.x if ledger.foe_r.has_area() else at.x + size.x,
 		ledger.menu_r.position.x if ledger.menu_r.has_area() else at.x + size.x)
 	var side := corner
@@ -3041,16 +3059,65 @@ func _clear_of_deck(at: Vector2, size: Vector2, also: Rect2) -> Vector2:
 	var gap := float(s(10))
 	var window := Rect2(Vector2.ZERO, root.get_viewport_rect().size)
 	var spots: Array[Vector2] = [at, Vector2(corner - size.x - gap, ledger.menu_r.position.y), Vector2(side - size.x - gap, ledger.menu_r.position.y)]
-	for avoid: Array in [panels, panels.filter(func(r: Rect2) -> bool: return not r in may_cover), [ledger.orders_r]]:
-		for spot in spots:
-			if window.encloses(Rect2(spot, size)) and not avoid.any(func(r: Rect2) -> bool: return r.intersects(Rect2(spot, size))):
-				return spot.round()
-		for room: float in [gap, 0.0]:   # with air round it, or else touching its neighbours
-			var seat := clear_tip_position(at.round(), size, window.grow(-room), avoid, room)
-			if seat.is_finite():
-				return seat
-	# Issue 4596 (P2-11): a part too big for all that still stays whole on screen, its bottom edge included.
-	return at.clamp(Vector2.ZERO, (window.size - size).max(Vector2.ZERO)).round()
+	for spot in spots:
+		if window.encloses(Rect2(spot, size)) and not avoid.any(func(r: Rect2) -> bool: return r.intersects(Rect2(spot, size))):
+			return spot.round()
+	var seat := clear_tip_position(at.round(), size, window.grow(-gap), avoid, gap)
+	return seat if seat.is_finite() else clear_tip_position(at.round(), size, window, avoid, 0.0)   # touching its neighbours
+
+
+# Issue 4741: what a part keeps off, best first. It starts with every panel and gives them up in turn. The key (also is empty)
+# gives up the Log, then the guns, then the rest, and never the round, the fleet or the Orders deck. A tip card gives up the
+# round and the fleet, then the rest, and never the open key or the Orders deck.
+func _keep_off(also: Rect2) -> Array[Array]:
+	var key := not also.has_area()
+	var never: Array = [ledger.orders_r, ledger.turn_r, ledger.rail_r] if key else [ledger.orders_r, also]
+	var panels: Array = (ledger.blockers + [also, target_card.pinned_rect()]).filter(func(r: Rect2) -> bool: return r.has_area())
+	var lists: Array[Array] = [panels]
+	for given_up: Array in [[ledger.log_r], [ledger.weapons_r]] if key else [[ledger.turn_r, ledger.rail_r]]:
+		lists.append(lists[-1].filter(func(r: Rect2) -> bool: return not r in given_up))
+	lists.append(panels.filter(func(r: Rect2) -> bool: return r in never))
+	return lists
+
+
+# Issue 4741: seats the terrain key. A long one at a large UI scale can be too tall for any clear spot, so it is cut to the
+# tallest clear column and its rows scroll. Its rows are measured afresh each time, so it is whole again as soon as it fits.
+func _seat_key(right: float, below: float) -> void:
+	var size := _legend_size()
+	if not _full_log_visible():
+		var least := _legend_size(float(s(LEGEND_READ)))
+		var gap := float(s(10))
+		var bounds := Rect2(Vector2.ZERO, root.get_viewport_rect().size).grow(-gap)
+		for avoid: Array in _keep_off(Rect2()):
+			if _seat_off(avoid, Vector2(right - size.x, below), size, Rect2()).is_finite():
+				break
+			var tallest := minf(size.y, clear_height(least.x, bounds, avoid, gap))
+			if tallest >= least.y:
+				size = Vector2(least.x, tallest)
+				break
+			least = _legend_size(float(s(LEGEND_MIN)))
+	_fit_legend(size.y)
+	legend.position = _clear_of_deck(Vector2(right - size.x, below), size, Rect2())
+
+
+# The height of the tallest clear column this wide. Its top touches the bounds or the foot of a panel, and its side a panel's side.
+static func clear_height(width: float, bounds: Rect2, avoid: Array, room: float) -> float:
+	var pads := avoid.map(func(r: Rect2) -> Rect2: return r.grow(room))
+	var xs := [bounds.position.x, bounds.end.x - width]
+	var ys := [bounds.position.y]
+	for pad: Rect2 in pads:
+		xs.append_array([floorf(pad.position.x - width), ceilf(pad.end.x)])
+		ys.append(ceilf(pad.end.y))
+	var best := 0.0
+	for x: float in xs:
+		if x < bounds.position.x or x + width > bounds.end.x: continue
+		for y: float in ys:
+			var foot := bounds.end.y
+			for pad: Rect2 in pads:
+				if pad.position.x < x + width and pad.end.x > x and pad.end.y > y:
+					foot = minf(foot, pad.position.y)
+			best = maxf(best, floorf(foot - y))
+	return best
 
 
 # Every frame: keep each part in its region (see the top of this file). Cheap: a handful of rects.
@@ -3071,8 +3138,7 @@ func _layout() -> void:
 	var right := _safe_band().y - s(Ledger.MARGIN)
 	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
 	if legend != null and legend.visible:
-		_fit_legend()
-		legend.position = _clear_of_deck(Vector2(right - legend.size.x, below), legend.size, Rect2())
+		_seat_key(right, below)
 		if legend.position.y >= below - 1.0:
 			below = legend.position.y + legend.size.y + s(10)
 	if aichip.visible:
@@ -3084,8 +3150,6 @@ func _layout() -> void:
 			Rect2(legend.position, legend.size) if legend != null and legend.visible else Rect2())
 		if _full_log_visible() and log_panel != null and tipcard.get_global_rect().intersects(log_panel.get_global_rect()):
 			tipcard.position.x = roundf(maxf(col.x, log_panel.get_global_rect().position.x - tipcard.size.x - s(16)))   # item 10
-		elif not _full_log_visible() and ledger != null and ledger.log_r.has_area() and tipcard.get_global_rect().intersects(ledger.log_r):
-			tipcard.position.x = roundf(maxf(col.x, ledger.log_r.position.x - tipcard.size.x - s(16)))
 	# toasts: centred in the clear part, near the top, below the tip card if they would meet
 	# the big banner: centred in the clear part
 	var banner_up := banner_lbl.visible and banner_lbl.modulate.a > 0.0 and banner_lbl.text != ""
