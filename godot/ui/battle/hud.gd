@@ -593,6 +593,7 @@ func _rebuild() -> void:
 		"tip": tip_text.text if tip != null and tip.visible else ""}
 	var fleet_page: int = ledger.fleet_page
 	var fleet_id: String = ledger._fleet_id
+	var fleet_folded: bool = ledger.fleet_collapsed
 	var keep_pin := target_card.pinned_data.duplicate(true) if target_card != null and target_card.is_pinned() else {}
 	var keep_pin_at := target_card.pinned_anchor if target_card != null else Vector2.ZERO
 	var keep_pin_box := target_card.pinned_ship_rect if target_card != null else Rect2()
@@ -635,6 +636,7 @@ func _rebuild() -> void:
 	move_child(root, root_index)
 	ledger.fleet_page = fleet_page
 	ledger._fleet_id = fleet_id
+	ledger.fleet_collapsed = fleet_folded
 	for key in ["set_crest", "set_info", "set_command", "set_top", "set_roster", "set_hunter", "set_panel", "set_target", "set_legend", "set_chip", "set_phase", "set_card", "set_retreat", "set_playing"]:
 		if _last.has(key):
 			callv(key, _last[key])
@@ -1421,7 +1423,7 @@ func _build_tip() -> void:
 
 # Keep detail tips off the controls and off any pinned H6-B target card. Shelf tips open upward; corner tips face the board.
 func _ledger_tip(t: String, at: Vector2) -> void:
-	if t == "" or bool(_last.get("letterbox", false)) or cinematic:
+	if t == "" or bool(_last.get("letterbox", false)) or cinematic or _menu_up():
 		dtip.visible = false
 		return
 	var vs := root.get_viewport_rect().size
@@ -1523,7 +1525,7 @@ static func clear_tip_position(preferred: Vector2, size: Vector2, bounds: Rect2,
 
 
 func show_tip(bb: String, at: Vector2) -> void:
-	if bb == "" or bool(_last.get("letterbox", false)) or cinematic or is_instance_valid(endcard):
+	if bb == "" or bool(_last.get("letterbox", false)) or cinematic or is_instance_valid(endcard) or _menu_up():
 		tip.visible = false
 		return
 	var vs := root.get_viewport_rect().size
@@ -2675,6 +2677,7 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 			refocus = maxi(0, fo.get_index() - 1)   # row 0 is the title label
 	hide_menu()
 	clear_hover_ship()   # issue 4357: no hover readout behind the menu; set_hover_ship stays quiet until hide_menu
+	_hide_tips()
 	menu_tag = tag
 	_last["show_menu"] = [title, items, body, tag]
 	# issue 1559 item 1: the menu is modal. A clear sheet under it eats every click (the board, the sheet, the log), the
@@ -2928,12 +2931,20 @@ func hold_menu(host: CanvasLayer) -> void:
 		return
 	hide_menu()
 	clear_hover_ship()   # issue 4357: as show_menu does
+	_hide_tips()
 	menu_host = host
 	menu = host.card
 	host.closed.connect(hide_menu, CONNECT_ONE_SHOT)
 	host.rebuilt.connect(_hold_card)
 	if plates_root != null and is_instance_valid(plates_root):
 		plates_root.visible = false
+
+
+# Issue 4741: a menu over the battle hides the pointer's words, and show_tip and _ledger_tip stay quiet until it closes. The
+# next move of the pointer after Resume asks for them again.
+func _hide_tips() -> void:
+	tip.visible = false
+	dtip.visible = false
 
 
 func _hold_card() -> void:
@@ -3015,6 +3026,9 @@ func _clear_of_deck(at: Vector2, size: Vector2, also: Rect2) -> Vector2:
 		return at.round()
 	var deck: Array[Rect2] = [ledger.weapons_r, ledger.orders_r, ledger.log_r, also]
 	deck = deck.filter(func(r: Rect2) -> bool: return r.has_area())
+	# Issue 4741: the round and the fleet rail are kept clear too, but never stood beside. They are at the far left, so in deck
+	# they would put the spot beside it off the screen.
+	var keep_off: Array[Rect2] = deck + ([ledger.turn_r, ledger.rail_r] as Array[Rect2]).filter(func(r: Rect2) -> bool: return r.has_area())
 	var corner := minf(ledger.foe_r.position.x if ledger.foe_r.has_area() else at.x + size.x,
 		ledger.menu_r.position.x if ledger.menu_r.has_area() else at.x + size.x)
 	var side := corner
@@ -3022,9 +3036,13 @@ func _clear_of_deck(at: Vector2, size: Vector2, also: Rect2) -> Vector2:
 		side = minf(side, r.position.x)
 	var gap := float(s(10))
 	var window := Rect2(Vector2.ZERO, root.get_viewport_rect().size)
-	for spot: Vector2 in [at, Vector2(corner - size.x - gap, ledger.menu_r.position.y), Vector2(side - size.x - gap, ledger.menu_r.position.y)]:
-		if window.encloses(Rect2(spot, size)) and not deck.any(func(r: Rect2) -> bool: return r.intersects(Rect2(spot, size))):
-			return spot.round()
+	var spots: Array[Vector2] = [at, Vector2(corner - size.x - gap, ledger.menu_r.position.y), Vector2(side - size.x - gap, ledger.menu_r.position.y),
+		Vector2(also.end.x - size.x, also.end.y + gap)]   # the last is for a tip card: under the key
+	# With no spot clear of all that, the first one off the Orders deck will do: Fire and End ship are never covered.
+	for avoid: Array in [keep_off, [ledger.orders_r]]:
+		for spot in spots:
+			if window.encloses(Rect2(spot, size)) and not avoid.any(func(r: Rect2) -> bool: return r.intersects(Rect2(spot, size))):
+				return spot.round()
 	# Issue 4596 (P2-11): with no clear spot left the part still stays whole on screen, its bottom edge included.
 	return at.clamp(Vector2.ZERO, (window.size - size).max(Vector2.ZERO)).round()
 
