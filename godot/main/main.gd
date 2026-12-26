@@ -54,6 +54,7 @@ var quitting := false
 var quit_route := ""   # what started the quit ("menu" or "window"), for logs and the quit route check
 var _launch_battle_pending := false
 var _fx_common_prefetched := false
+var _atlases_asked := {}   # issue 4614: every path seen on FxAtlasStock's list. It forgets a failed one but leaves it on the loader
 
 
 # issue 1434 (LOAD13 cold title_load_5s: the window hid 5.2 s after the close): the last frames before a close, each
@@ -217,6 +218,7 @@ func _process(_dt: float) -> void:
 	_step_campaign_read()
 	_step_ahead()
 	if _fx_common_prefetched and not quitting and FxAtlasStock.pending_count() > 0:
+		_atlases_asked.merge(FxAtlasStock._pending)
 		FxAtlasStock.settle_ready(1000)
 	var now := Time.get_ticks_usec()
 	if _frame_t > 0:
@@ -308,9 +310,6 @@ func quit_clean(code := 0, route := "menu") -> void:
 	Title.SKY_READ.clear_static()
 	if ResourceLoader.has_cached(BATTLE_SCRIPT):
 		load(BATTLE_SCRIPT).drop_sky_pending()
-	if _fx_common_prefetched:
-		_fx_common_prefetched = false
-		FxAtlasStock.drain_pending()
 	# Issue 3107: a rules step a left battle handed off is joined before the engine exits (it may still be thinking)
 	if ResourceLoader.has_cached(BATTLE_SCRIPT):
 		var tq := Time.get_ticks_msec()
@@ -351,13 +350,10 @@ func _hide_window() -> void:
 func _drop_reads() -> void:
 	_drop_ahead()
 	_drop_campaign_read()
-	_retire_prefetch_path(LOAD_CLOCK_DRIVE_SCRIPT)   # a timing job's own read, asked for nowhere else
-	if _host_reading:
-		_retire_prefetch_path(HOST_SCRIPT)
-	if _scene_reading:
-		_retire_prefetch_path(BATTLE_SCENE)
-	if _fx_reading:
-		_retire_prefetch_path(FX_SCRIPT)
+	# The launch's own reads, whatever their flags say: a failed one is let go in play but stays on the loader. The last is a
+	# timing job's.
+	for path in [HOST_SCRIPT, BATTLE_SCENE, FX_SCRIPT, "res://world/world_planet.gd", LOAD_CLOCK_DRIVE_SCRIPT]:
+		_retire_prefetch_path(path)
 	_host_reading = false
 	_scene_reading = false
 	_fx_reading = false
@@ -366,6 +362,15 @@ func _drop_reads() -> void:
 	Sfx.drop_pending()
 	for path: String in clips:
 		_retire_prefetch_path(path)
+	# The effects atlases. Their stock's own drain waits with no limit and leaves the failed ones, so they go the same way.
+	_atlases_asked.merge(FxAtlasStock._pending)
+	FxAtlasStock._pending.clear()
+	_fx_common_prefetched = false
+	if _fx_script is Script and _fx_script.can_instantiate():
+		_fx_script.LW_BOOK._pending.clear()   # the same paths. A battle left with them would load each one here, in its exit
+	for path: String in _atlases_asked:
+		_retire_prefetch_path(path)
+	_atlases_asked.clear()
 
 
 # Issue 3107: the quit takes a stray lambda off RenderingServer while the GDScript language still exists
@@ -393,9 +398,6 @@ func _exit_tree() -> void:
 		playtest_notes.queue_free()
 		playtest_notes = null
 	_cancel_showcase_staging()
-	if _fx_common_prefetched:
-		_fx_common_prefetched = false
-		FxAtlasStock.drain_pending()
 	# Issue 4614: no read outlives Main. In the game Main leaves only at the end, by SceneTree.quit() with no frame to follow,
 	# so this waits here. After quit_clean nothing is left, and it returns at once.
 	_drop_reads()
@@ -725,9 +727,15 @@ var _campaign_reading: Array[String] = []
 var _campaign_kept := {}               # path -> the script, held so the next load() finds it cached
 
 
-# A bot run opens its campaign in one step, and the recorder looks for the campaign one second after its click.
+# A bot run opens its campaign in one step, and the recorder looks for the campaign one second after its click. A picture job
+# such as front_end_shots.gd (C37) calls new_run itself and takes its picture 0.3 s later.
 func _campaign_threaded() -> bool:
-	return not bot_mode and player_path == null and (campaign_ahead_headless or DisplayServer.get_name() != "headless")
+	return not bot_mode and player_path == null and not _driven_by_script() and (campaign_ahead_headless or DisplayServer.get_name() != "headless")
+
+
+# The player's game runs in Godot's own SceneTree. One with a script is a job that drives the game (godot --script).
+func _driven_by_script(loop := Engine.get_main_loop()) -> bool:
+	return loop.get_script() != null
 
 
 func _prefetch_campaign() -> void:
@@ -1553,6 +1561,7 @@ func _reap_retired_prefetches() -> void:
 var read_drain_limit_ms := 60000
 
 
+# Each status asked for again in the same frame syncs the rendering server, so a worker that makes a texture gets its turn.
 func _drain_retired_prefetches_blocking(limit_ms := read_drain_limit_ms) -> void:
 	var deadline := Time.get_ticks_msec() + limit_ms
 	while not _retired_prefetches.is_empty():
@@ -1562,7 +1571,7 @@ func _drain_retired_prefetches_blocking(limit_ms := read_drain_limit_ms) -> void
 		OS.delay_usec(1000)
 
 
-# A read that never ends must not hold the game open. It is named in the log and left to the engine.
+# Main waits no longer for a read that does not end. It is named in the log and left to the engine, whose own exit waits for it.
 func _give_up_reads() -> void:
 	if not _retired_prefetches.is_empty():
 		printerr("[main] exit: still reading after %d ms, left to the engine: %s" % [read_drain_limit_ms, ", ".join(_retired_prefetches)])
@@ -1668,8 +1677,8 @@ func _drain_showcase_prefetches(keep: bool) -> void:
 				still_loading.append(p)
 			else:
 				_retire_prefetch_path(p)
-		elif st == ResourceLoader.THREAD_LOAD_LOADED:
-			var res := ResourceLoader.load_threaded_get(p)
+		else:
+			var res := _collect_prefetch(p, st)
 			if keep and res != null:
 				_showcase_kept.append(res)
 	_showcase_prefetches = still_loading
@@ -1691,6 +1700,7 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 				if not (p in pending):
 					pending.append(p)
 				continue
+			_collect_prefetch(p, rst)   # a failed one goes first, or the request below would only join it
 		if p in _showcase_prefetches:
 			if not (p in pending):
 				pending.append(p)
@@ -1726,6 +1736,7 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 			elif st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 				i += 1
 			else:
+				_collect_prefetch(p, st)
 				pending.remove_at(i)
 				_showcase_prefetches.erase(p)
 		if pending.is_empty():
@@ -1962,7 +1973,9 @@ func new_run(opts := {}) -> void:
 	if is_instance_valid(campaign):
 		return   # issue 4614: a second press in the frame that opened it
 	var pick := _title_pick()
-	var ready := await _campaign_scripts_ready(host.READ_AHEAD, pick)
+	var ready := true
+	if not opts.has("player_path_seed"):   # only a job gives one, and it looks for the campaign at once (load_clock_drive.gd)
+		ready = await _campaign_scripts_ready(host.READ_AHEAD, pick)
 	if not _title_pick_live(pick):
 		return
 	if not ready:

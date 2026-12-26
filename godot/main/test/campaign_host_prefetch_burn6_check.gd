@@ -12,11 +12,13 @@ extends SceneTree
 #      not, and an open F9 note holds it, even one opened after the last read ended;
 #   6. a failed or stalled read keeps the title and says so, and the next click works;
 #   7. Career waits the same way;
-#   8. headless runs, bot runs and the recorder read nothing on a worker;
+#   8. headless runs, bot runs, the recorder and a script that runs the game itself (front_end_shots.gd C37) read nothing on a
+#      worker. New run from such a script, or with a job's seed, is open when the call returns, even before the title is up;
 #   9. freeing Main, or the real quit, in the middle of a wait opens nothing and leaves no read on the loader, not even one
 #      that is still running;
-#  10. each of the nine places Main keeps a read, over the five ways Main can leave, holds nothing after it. A read that never
-#      ends is given up after a limit, and named;
+#  10. each of the nine places Main keeps a read, over the five ways Main can leave, holds nothing after it, and nor does a
+#      read that had failed before Main left. A script, an effects atlas or a backdrop read that never ends is given up after
+#      a limit, and named. A backdrop read that fails in play is off the loader at once, so a new request reads it again;
 #  11. a file that a script preloads is read by the worker that compiles the script, and the task Godot queued for it is left
 #      over. That has ended too when Main is gone. It is on no load status, and an engine that exits under it can hang.
 #      Machines with up to six threads run it late every time. The check fills all but one of the pool's slots, so that any
@@ -38,6 +40,8 @@ const LATE := "user://500_late.held"
 const STUCK := "user://0_stuck.held"                 # this one lasts until the check lets it go
 const NESTED := "user://150_nested.held"             # NEST preloads it
 const NEST := "user://nest_4614.gd"
+const BOOK := "user://book_4614.gd"                  # stands in for fx/layers/book.gd, which fx.gd preloads as LW_BOOK
+const FX := "user://fx_4614.gd"
 const COLD_END := "--cold-end-4614"                  # an argument for the second Godot: which end it runs
 const COLD_LIMIT_MS := 110_000                       # a second Godot takes 15 to 25 s; one still there after this is stuck
 # The campaign screens preload these. Read here first: the dummy renderer is not safe to make a material on a worker.
@@ -51,6 +55,14 @@ class TestMain extends Main:
 	var quick_battles := 0
 	var reads_battle := false
 	var clips: Array = []           # the sound clips the real battle read asked for
+	var driven := false             # this check runs the game from a script; Main is told so only where that is checked
+	var backdrop := false           # a backdrop battle is wanted, so its reads go on
+
+	func _driven_by_script(_loop := Engine.get_main_loop()) -> bool:
+		return driven
+
+	func really_driven(loop: MainLoop) -> bool:
+		return super._driven_by_script(loop)
 
 	func _wait_for_first_draw() -> bool:
 		return true
@@ -62,7 +74,7 @@ class TestMain extends Main:
 		pass
 
 	func _showcase_wanted() -> bool:
-		return false
+		return backdrop
 
 	func _mount_playtest_notes() -> void:
 		var had := is_instance_valid(playtest_notes)
@@ -120,7 +132,8 @@ class HeldLoader extends ResourceFormatLoader:
 		lock.unlock()
 		# Not a script. Godot names what it read with the loader locked, and naming a script waits for the compile lock, so
 		# next to a worker that is compiling it deadlocks.
-		return ERR_FILE_CORRUPT if path.contains("broken") else Resource.new()
+		return ERR_FILE_CORRUPT if path.contains("broken") or path.contains("failed") else Resource.new()
+
 
 
 var failures := 0
@@ -140,6 +153,12 @@ func _init() -> void:
 		f.close()
 	GUARD.arm(self, "campaign_host_prefetch_burn6_check", 240.0 if _cold_end().is_empty() else 100.0)
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _write(to: String, text: String) -> void:
+	var f := FileAccess.open(to, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
 
 
 func check(ok: bool, why: String) -> void:
@@ -165,9 +184,9 @@ func _run() -> void:
 	if not _cold_end().is_empty():
 		await _run_cold_end(_cold_end())
 		return
-	var nest := FileAccess.open(NEST, FileAccess.WRITE)   # the second Godots read it too
-	nest.store_string("extends Node\nconst N := preload(\"%s\")\n" % NESTED)
-	nest.close()
+	_write(NEST, "extends Node\nconst N := preload(\"%s\")\n" % NESTED)   # the second Godots read it too
+	_write(BOOK, "static var _pending := []\n")
+	_write(FX, "const LW_BOOK := preload(\"%s\")\n" % BOOK)
 	root.tree_exiting.connect(_verdict)
 	for path in _paths():
 		check(not ResourceLoader.has_cached(path), "%s is not compiled with Main or the host" % path.get_file())
@@ -175,9 +194,9 @@ func _run() -> void:
 	_cold_ends()   # next to the rest of the check
 	var main := await _launch(true)
 	_took(started, "launch")
-	for part: Callable in [_early_click, _warm_click, _double_click, _ended_waits, _held_waits, _bad_reads, _career, _nothing_threaded, _gone_title, _gone_main]:
+	for part: Callable in [_early_click, _warm_click, _double_click, _ended_waits, _held_waits, _bad_reads, _career, _nothing_threaded, _driven_calls, _gone_title, _gone_main]:
 		await _timed(part, [main])
-	for part: Callable in [_every_owner, _stuck_reads, _stray_reads, _cold_ends_done]:
+	for part: Callable in [_every_owner, _stuck_reads, _lost_reads, _stray_reads, _cold_ends_done]:
 		await _timed(part)
 	last_part = Time.get_ticks_msec()
 	await _real_quit(await _launch(false))
@@ -374,6 +393,20 @@ func _bad_reads(main: TestMain) -> void:
 	check(not await main._campaign_scripts_ready([broken], main._title_pick()), "a file the loader refuses is not ready")
 	check(ResourceLoader.load_threaded_get_status(broken) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "a refused file is taken off the loader")
 	DirAccess.remove_absolute(broken)
+	# A backdrop read that fails goes off the loader too, in a build of its own and when an earlier build left it. Left there,
+	# every later load() of that file would get the same failure.
+	main.backdrop = true
+	for left: bool in [false, true]:
+		var bad := "user://0_broken_backdrop_%s.held" % left
+		if left:
+			ResourceLoader.load_threaded_request(bad)
+			main._retired_prefetches.append(bad)
+			_until_failed([bad])
+		var tries := held.begun
+		check(await main._prefetch_showcase_resources([bad] as Array[String], main._showcase_gen, main.title.get_instance_id()), "a backdrop goes on without a file that failed")
+		check(ResourceLoader.load_threaded_get_status(bad) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE and main._showcase_prefetches.is_empty(), "a failed backdrop read is taken off the loader")
+		check(held.begun == tries + 1, "it was read anew (%d)" % (held.begun - tries))
+	main.backdrop = false
 	# a click with nothing asked for beforehand
 	check(not ResourceLoader.has_cached(UNREAD), "the unread script is still unread")
 	var got := []
@@ -412,20 +445,55 @@ func _career(main: TestMain) -> void:
 
 func _nothing_threaded(main: TestMain) -> void:
 	main._campaign_kept.clear()
-	for why: String in ["a headless run", "a bot run", "the recorder"]:
+	for why: String in ["a headless run", "a bot run", "the recorder", "a script that runs the game"]:
 		main.campaign_ahead_headless = why != "a headless run"
 		main.bot_mode = why == "a bot run"
 		main.player_path = main if why == "the recorder" else null
+		main.driven = why == "a script that runs the game"
 		main._prefetch_campaign()
 		check(main._campaign_reading.is_empty() and main._campaign_kept.is_empty() and main.asked == 0, "%s asks for no campaign read" % why)
 		check(await main._campaign_scripts_ready([UNREAD], main._title_pick()), "%s opens the campaign without a wait" % why)
 	main.bot_mode = false
 	main.player_path = null
+	main.driven = false
 	main.campaign_ahead_headless = false
 	_press(main, "New run")
 	check(_hosts(main) == 1, "a headless New run opens inside the click")
 	await _back_to_title(main)
 	main.campaign_ahead_headless = true
+
+
+# Jobs that call new_run themselves and look for the campaign a moment later. UI_G3 is held as still being read, so a wait
+# would leave the title up.
+func _driven_calls(main: TestMain) -> void:
+	var plain := MainLoop.new()
+	check(main.really_driven(self) and not main.really_driven(plain), "Main knows a script that runs the game from Godot's own loop")
+	plain.free()
+	for how: String in ["a script that runs the game", "a job that gives a seed"]:
+		_hold(main)
+		main.driven = how == "a script that runs the game"
+		main.new_run({} if main.driven else {"player_path_seed": 31})
+		check(_hosts(main) == 1 and _kind(main) == "admiral" and main.campaign.ui != null and main.title == null, "%s has its campaign when new_run returns (%d, %s)" % [how, _hosts(main), _kind(main)])
+		await _release(main)
+		check(_hosts(main) == 1, "%s keeps the one campaign (%d)" % [how, _hosts(main)])
+		main.driven = false
+		await _back_to_title(main)
+	# before the title is up
+	RenderingServer.render_loop_enabled = false
+	var early := TestMain.new()
+	early.campaign_ahead_headless = true
+	early.driven = true
+	root.add_child(early)
+	await process_frame
+	check(early.title == null, "the second game has no title yet")
+	early.new_run({})
+	check(_hosts(early) == 1 and _kind(early) == "admiral", "a script that calls new_run before the title is up has its campaign too")
+	await _draw()
+	await _draw()
+	RenderingServer.render_loop_enabled = true
+	await _frames(3)
+	check(_hosts(early) == 1 and early.title != null, "the title that was on its way does not close it (%d)" % _hosts(early))
+	early.free()
 
 
 # The title is freed under a waiting pick, with no word to Main.
@@ -477,7 +545,15 @@ func _bare_main() -> TestMain:
 	return main
 
 
-# One read, still running, in each place Main keeps them, and every way Main can leave.
+# Waits with no frame, so that Main does not collect them.
+func _until_failed(paths: Array) -> void:
+	var deadline := Time.get_ticks_msec() + 20_000
+	while paths.any(func(path: String) -> bool: return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS) and Time.get_ticks_msec() < deadline:
+		OS.delay_msec(1)
+
+
+# One read in each place Main keeps them, and every way Main can leave: once with the reads still running, and once with
+# every one of them failed before Main leaves.
 func _every_owner() -> void:
 	var routes := {
 		"freed": func(main: TestMain) -> void: main.free(),
@@ -490,21 +566,29 @@ func _every_owner() -> void:
 			root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 			main.queue_free(),
 	}
-	for route: String in routes:
+	for i in routes.size() * 2:
+		var route: String = routes.keys()[i % routes.size()]
+		var failed := i >= routes.size()
 		var main := await _bare_main()
+		var book: GDScript = load(BOOK)   # the weapon atlases that the effects still wait for
+		book._pending.assign(["one"])
+		main._fx_script = load(FX)
 		var reads := {}
 		for owner: String in ["ahead", "showcase", "planet", "retired", "atlas", "campaign", "broken campaign", "clip", "broken clip"]:
-			var path := "user://40_%d_%s.held" % [routes.keys().find(route), owner.replace(" ", "_")]
+			var path := "user://%d_%d_%s.held" % [0 if failed else 40, i, ("failed " if failed else "") + owner]
 			ResourceLoader.load_threaded_request(path)
 			reads[path] = owner
+		if failed:
+			_until_failed(reads.keys())
+			check(reads.keys().all(func(path: String) -> bool: return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_FAILED), "Main %s: every read had failed before it" % route)
+		for path: String in reads:
+			var owner: String = reads[path]
 			match owner.trim_prefix("broken "):
 				"ahead": main._ahead_loading = path
 				"showcase": main._showcase_prefetches.append(path)
 				"planet": main._planet_warmup_path = path
 				"retired": main._retired_prefetches.append(path)
-				"atlas":
-					Main.FxAtlasStock._pending[path] = {"threaded": true, "buckets": {}}
-					main._fx_common_prefetched = true
+				"atlas": Main.FxAtlasStock._pending[path] = {"threaded": true, "buckets": {}}
 				"campaign": main._campaign_reading.append(path)
 				"clip": Main.Sfx._pending[path] = true
 		var left := func() -> Array: return reads.keys().filter(func(path: String) -> bool:
@@ -512,17 +596,29 @@ func _every_owner() -> void:
 		check(left.call().size() == 9, "Main %s: nine reads are on the loader before it" % route)
 		routes[route].call(main)
 		await _frames(3)
-		check(left.call().is_empty() and held.begun == held.ended, "Main %s: none is after it %s" % [route, str(left.call())])
+		check(left.call().is_empty() and held.begun == held.ended, "Main %s: none is after it%s %s" % [route, ", failed ones too" if failed else "", str(left.call())])
+		check(book._pending.is_empty() and Main.FxAtlasStock._pending.is_empty(), "Main %s: the effects wait for no atlas it took" % route)
 		if is_instance_valid(main):
 			main.free()
 
 
-# Main goes on after its limit, by its own exit and by quit_clean(), and says what it left.
+# Main goes on after its limit, by its own exit and by quit_clean(), and says what it left. Nothing may wait past the limit:
+# the read is still running once Main has gone on.
 func _stuck_reads() -> void:
-	for how: String in ["its exit", "quit_clean()"]:
+	for i in 6:
+		var what: String = ["a script", "an effects atlas", "a backdrop read"][i % 3]
+		var how: String = ["its exit", "quit_clean()"][i / 3]
 		var main := await _bare_main()
 		main.read_drain_limit_ms = 150
-		main._read_campaign_script(STUCK)
+		match what:
+			"a script": main._read_campaign_script(STUCK)
+			"an effects atlas":
+				ResourceLoader.load_threaded_request(STUCK)
+				Main.FxAtlasStock._pending[STUCK] = {"threaded": true, "buckets": {}}
+				main._fx_common_prefetched = true   # as every launch that asks for them sets it
+			"a backdrop read":
+				ResourceLoader.load_threaded_request(STUCK)
+				main._showcase_prefetches.append(STUCK)
 		var from := Time.get_ticks_msec()
 		if how == "its exit":
 			main.free()
@@ -532,7 +628,7 @@ func _stuck_reads() -> void:
 				await process_frame
 		var gone_on := not is_instance_valid(main) or main.retired_prefetch_count() == 0
 		var reading := ResourceLoader.load_threaded_get_status(STUCK) == ResourceLoader.THREAD_LOAD_IN_PROGRESS
-		check(gone_on and reading, "a read that does not end does not hold %s (%d ms)" % [how, Time.get_ticks_msec() - from])
+		check(gone_on and reading, "%s that does not end does not hold %s (%d ms)" % [what, how, Time.get_ticks_msec() - from])
 		if is_instance_valid(main):
 			main.queue_free()   # before quit_clean() ends the check
 		held.let_go.post()
@@ -540,6 +636,23 @@ func _stuck_reads() -> void:
 			await process_frame
 		ResourceLoader.load_threaded_get(STUCK)
 		await _frames(2)
+
+
+# Reads on no list any more when Main goes. FxAtlasStock lets an atlas that fails in play off its list and leaves it on the
+# loader, and Main's own flag for the host goes down when that read fails.
+func _lost_reads() -> void:
+	var main := await _bare_main()
+	var bad := "user://0_broken_atlas_in_play.held"
+	ResourceLoader.load_threaded_request(Main.HOST_SCRIPT)
+	ResourceLoader.load_threaded_request(bad)
+	Main.FxAtlasStock._pending[bad] = {"threaded": true, "buckets": {}}
+	main._fx_common_prefetched = true
+	_until_failed([bad])
+	await _frames(3)
+	check(Main.FxAtlasStock._pending.is_empty(), "an atlas that failed in play is on the stock's list no more")
+	main.free()
+	for path: String in [bad, Main.HOST_SCRIPT]:
+		check(ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "%s is off the loader once Main is gone" % path.get_file())
 
 
 # Takes all but one of the slots that threaded reads run in, until the task left over from the nested read has begun.
@@ -691,7 +804,8 @@ func _cold_child(how: String, running: Array) -> void:
 func _cold_ends_done() -> void:
 	while cold_left > 0:
 		await process_frame
-	DirAccess.remove_absolute(NEST)
+	for file in [NEST, BOOK, FX]:
+		DirAccess.remove_absolute(file)
 
 
 func _cold_file(how: String, kind: String) -> String:
