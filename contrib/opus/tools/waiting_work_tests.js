@@ -92,10 +92,10 @@ assert.match(md, /Held and still waiting \(not counted\): #2925 on #3400, #3221 
 
 // Artoo case 2: only a review of the current head counts; a status note or an old review does not.
 const sha = 'abcdef1234567890';
-assert.equal(headReviewed(sha, [], [{ user: 'board', body: 'GPU queued for this PR' }]), false);
-assert.equal(headReviewed(sha, [{ commit_id: 'old0000000000000', user: 'board' }], []), false);
+assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'GPU queued for this PR' }]), false);
+assert.equal(headReviewed(sha, [{ commit_id: 'old0000000000000', user: 'rcbailey12' }], []), false);
 assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'github-actions[bot]' }], []), false);
-assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'board', state: 'APPROVED' }], []), true);
+assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'rcbailey12', state: 'APPROVED' }], []), true);
 assert.equal(headReviewed(sha, [], [{ user: 'artoo', body: 'Artoo (technical review) at abcdef12: no blockers' }]), false);
 // A worker's status reply that names the new head (the real #3126 reply shape) is not a review.
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'Reply to Artoo (https://github.com/x), fixed in abcdef12 (capture script only):\nlauncher pin abcdef12' }]), false);
@@ -103,12 +103,12 @@ assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: '**Issue 3120 ru
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: "Artoo\u2019s review (`abcdef1234567890`): two findings" }]), false);
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'Board review at abcdef12: MERGE' }]), true);
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'FIX FIRST on abcdef12: the picture is stale' }]), false);
-assert.equal(headReviewed(sha, [], [{ body: 'Neon review\nHead: abcdef12\nVerdict: PASS' }]), true);
+assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'Neon review\nHead: abcdef12\nVerdict: PASS' }]), true);
 assert.equal(headReviewed(sha, [], [{ body: 'Board review at 12345678: MERGE\nPrevious: abcdef12' }]), false);
 
 const pr = (number, extra = {}) => ({ number, state: 'open', head_sha: sha, head_date: t(6), checks: 'success', ...extra });
 const note = (issue, h, body) => ({ issue, created_at: t(h), body, user: 'rcbailey12' });
-const approval = { commit_id: sha, state: 'APPROVED', submitted_at: t(2) };
+const approval = { user: 'rcbailey12', commit_id: sha, state: 'APPROVED', submitted_at: t(2) };
 const reviews = analyzeWaiting({
   pulls: [
     pr(41), pr(42), pr(43, { checks: 'failure' }), pr(44, { head_reviews: [approval] }),
@@ -126,9 +126,88 @@ const reviews = analyzeWaiting({
     note(50, 1, 'Board verdict at abcdef12: MERGE'), note(50, 3, 'Artoo review at abcdef12'),
   ],
 }, now);
-assert.deepEqual(reviews.needsFix.map(x => x.pr), [41, 43, 45, 42, 46]);
-assert.deepEqual(reviews.unreviewed.map(x => x.pr), [47, 49]);
-assert.match(reportWaiting(reviews), /## Needs fix \(5\)/);
+// The canonical reader treats #47's unsigned short-pin stop as a loose hold on the PR.
+assert.deepEqual(reviews.needsFix.map(x => x.pr), [41, 43, 45, 47, 42, 46]);
+assert.deepEqual(reviews.unreviewed.map(x => x.pr), [49]);
+assert.match(reportWaiting(reviews), /## Needs fix \(6\)/);
+
+// The same full GitHub bodies reach the code reader in a snapshot and in the hourly job.
+{
+  const head = 'a1'.repeat(20), other = 'b2'.repeat(20);
+  const pass = 'Neon blind review R1: CODE PASS at ' + head;
+  const fix = 'Neon blind review R1: FIX FIRST at ' + head;
+  const post = (h, body, edit = h) => ({ ...note(80, h, body), updated_at: t(edit) });
+  const review = (body, state = 'COMMENTED', commit_id = head) =>
+    ({ body, state, commit_id, user: { login: 'rcbailey12' }, submitted_at: t(2) });
+  const sweep = (comments, head_reviews = []) => analyzeWaiting({
+    pulls: [pr(80, { head_sha: head, head: 'opus/issue-123', head_reviews })], comments,
+  }, now);
+  const result = (...args) => {
+    const w = sweep(...args);
+    return w.needsFix.length ? 'held' : w.unreviewed.length ? 'waiting' : 'reviewed';
+  };
+  assert.equal(result([post(2, pass)]), 'reviewed');
+  assert.equal(headReviewed(head, [], [post(2, pass)]), true);
+  assert.equal(result([post(2, pass.replace(head, other))]), 'waiting');
+  // A push retires an exact finding, including a submitted review. A rebase must not bring it back.
+  const oldFix = post(5, fix.replace(head, other));
+  const middle = 'c3'.repeat(20);
+  const cleared = [oldFix, post(4, pass.replace('R1', 'R2').replace(head, middle))];
+  const another = post(3, pass.replace('Neon', 'Claude').replace('R1', 'R3'));
+  assert.equal(result([oldFix]), 'waiting');
+  assert.equal(result([], [review(oldFix.body, 'COMMENTED', other)]), 'waiting');
+  assert.equal(result([oldFix, another]), 'reviewed');
+  assert.equal(result(cleared), 'waiting');
+  assert.equal(result([...cleared, another]), 'reviewed');
+  assert.equal(result([post(2, fix)]), 'held');
+  assert.equal(sweep([post(4, fix), post(1, oldFix.body)]).needsFix[0]?.age, 4);
+  const amended = post(5, pass.replace(head, other) + '\n\nNo blockers.\n\nR3: FIX FIRST at ' + head, 1);
+  assert.equal(sweep([amended, post(3, pass)]).needsFix[0]?.age, 1);
+  // Short pins, Board stops and withdrawals are not exact one-commit findings.
+  assert.equal(result([post(4, fix.replace(head, other.slice(0, 8))), another]), 'held');
+  const board = post(5, 'Board: HOLD');
+  assert.equal(result([board, ...cleared, another]), 'held');
+  assert.equal(result([board, post(3, 'Board (review): CODE PASS at ' + other)]), 'held');
+  assert.equal(result([board, post(3, 'Board (review): CODE PASS at ' + head)]), 'reviewed');
+  assert.equal(result([post(4, pass.replace(head, other)), post(3, 'Neon: I withdraw my CODE PASS.')]), 'held');
+  assert.equal(result([post(2, pass + '\nHead: ' + other)]), 'waiting');
+  const tag = '<!-- vs-verdict reviewer=Neon round=1 verdict=CODE_PASS at=' + head + ' -->';
+  assert.equal(result([post(2, 'Neon (review): CODE PASS\n' + tag)]), 'reviewed');
+  assert.equal(result([post(2, pass + '\n' + tag.replace(head, other))]), 'waiting');
+  assert.equal(result([post(2, tag)]), 'waiting');
+  assert.equal(result([post(2, pass + '\n' + tag.replace('CODE_PASS', 'FIX_FIRST'))]), 'held');
+  assert.equal(result([{ ...post(2, pass), user: 'outsider' }]), 'waiting');
+  assert.equal(result([], [review(pass)]), 'reviewed');
+  assert.equal(result([], [review(pass, 'COMMENTED', other)]), 'waiting');
+  for (const state of ['PENDING', 'DISMISSED']) assert.equal(result([post(3, pass)], [review(fix, state)]), 'reviewed');
+  assert.equal(result([post(3, pass)], [review(fix)]), 'held');
+  assert.equal(result([post(1, pass)], [review(fix)]), 'reviewed');
+  assert.equal(result([post(3, fix), post(2, pass.replace('Neon', 'Claude'))]), 'held');
+  assert.equal(result([post(3, fix), post(2, 'Neon (review): PASS at ' + head)]), 'held');
+  assert.equal(result([post(3, fix)], [review('', 'APPROVED')]), 'held');
+  assert.equal(result([post(2, pass), post(3, fix, 1)]), 'held');
+  assert.equal(result([post(3, pass, 1), post(2, fix)]), 'held');
+  for (const pair of [[pass, fix], [fix, pass]]) assert.equal(result(pair.map(body => post(2, body))), 'held');
+  assert.equal(result([post(2, pass + '\n\nI no longer stand by this pass.')]), 'held');
+  assert.equal(result([post(2, pass + '\n\nThe fixture failed, so please hold this PR.')]), 'held');
+  assert.equal(result([post(2, pass + '\n\nFor PR #999, do not merge.')]), 'reviewed');
+  assert.equal(result([post(2, pass + '\n\nFor PR #80, do not merge.')]), 'held');
+  assert.equal(result([post(2, pass), post(1, 'Board: HOLD')]), 'held');
+  assert.equal(result([post(2, pass), post(1, 'Board HOLD lifted, but FIX FIRST')]), 'held');
+  assert.equal(headReviewed(head, [], [post(2, pass), post(1, 'Board HOLD')]), false);
+  const withdrawn = post(200, 'Neon: I withdraw my CODE PASS.', 1);
+  assert.equal(sweep([post(2, pass), withdrawn]).needsFix[0]?.age, 1);
+  assert.equal(result([post(3, pass), withdrawn, post(0.5, pass.replace(head, other))]), 'held');
+  assert.equal(result([post(0.5, pass), withdrawn]), 'reviewed');
+  const fourth = post(5, fix.replace('R1', 'R4')), next = post(3, pass.replace('R1', 'R5'));
+  const clear = post(4, 'Chair Gate: cleared, proceed to R5.');
+  assert.equal(sweep([next, fourth]).needsFix[0]?.reason, 'Chair Gate');
+  assert.equal(sweep([post(5, fourth.body.replace(head, other)), next]).needsFix[0]?.age, 5);
+  assert.equal(result([next, fourth, clear]), 'reviewed');
+  assert.equal(result([next, fourth, { ...clear, created_at: t(6), updated_at: t(1) }]), 'held');
+  assert.equal(result([next, fourth, clear, post(2, 'Board Chair: HOLD')]), 'held');
+  assert.equal(result([next, fourth, post(4, 'Chair Gate: cleared for R5, but please delay the merge.')]), 'held');
+}
 // Artoo on PR 3905: Neon's delta-look opener at the head is a blocker; a plain look status note is not a review.
 const lookOpener = analyzeWaiting({ pulls: [pr(51), pr(52)], comments: [
   note(51, 1, 'Neon look r3 (delta): **FIX FIRST** (head `abcdef12`, code `e652805d`)'),
@@ -365,15 +444,25 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   const { removeTestDir } = require('./test_teardown');
   const root = path.resolve(__dirname, '../../..'), workflow = fs.readFileSync(path.join(root, '.github/workflows/stale_work.yml'), 'utf8');
   const listed = /sparse-checkout: \|\r?\n((?: {12}\S+\r?\n)+)/.exec(workflow)[1].trim().split(/\s+/);
+  const parser = 'tools/pc/review_verdict.js';
+  assert.ok(listed.includes(parser), 'stale_work.yml must check out ' + parser);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waiting-work-hourly-'));
   try {
     for (const file of listed) fs.cpSync(path.join(root, file), path.join(dir, file), { recursive: true });
     const year = execFileSync(process.execPath, ['-e', `
       require('./contrib/opus/tools/stale_work.js'); // what the job runs
-      const { runStart } = require('./contrib/opus/tools/waiting_work.js');
+      const { runStart, headReviewed } = require('./contrib/opus/tools/waiting_work.js');
+      const head = 'a1'.repeat(20), pass = { user: 'rcbailey12', body: 'Neon (review): CODE PASS at ' + head };
+      if (!headReviewed(head, [], [pass]) || headReviewed(head, [], [{ ...pass, body: pass.body + '\\nWithdrawn.' }])) throw Error('sparse verdict');
       const { at } = runStart({ updated_at: '2027-01-02T09:00:00Z' }, '## THIS IS THE JOB NOW (Board Dec 30, 18:00 UTC: run 2)');
       console.log(new Date(at).toISOString());`], { cwd: dir, encoding: 'utf8', windowsHide: true });
     assert.equal(year.trim(), '2026-12-30T18:00:00.000Z', 'the hourly checkout reads the same year');
+    fs.unlinkSync(path.join(dir, parser));
+    const missing = require('node:child_process').spawnSync(process.execPath, ['contrib/opus/tools/stale_work.js', '--data', 'unused.json'],
+      { cwd: dir, encoding: 'utf8', windowsHide: true });
+    assert.equal(missing.status, 1);
+    assert.equal(missing.stdout, '');
+    assert.match(missing.stderr, /Cannot load tools\/pc\/review_verdict\.js.*stale_work\.yml sparse checkout/);
   } finally { removeTestDir(dir); }
 }
 
@@ -403,7 +492,7 @@ function replay(dir) {
   const comments = [];
   const pulls = [...open, ...closed].filter(i => i.pull_request).map(p => {
     const cm = p.state === 'open' && p.comments ? read('comments/' + p.number) : [];
-    for (const c of cm) comments.push({ issue: p.number, user: c.user.login, body: c.body, created_at: c.created_at });
+    for (const c of cm) comments.push({ issue: p.number, user: c.user.login, body: c.body, created_at: c.created_at, updated_at: c.updated_at });
     const evidence = [p.body, ...cm.map(c => c.body)].join('\n');
     const branch = /(?:from|to) branch ([\w/-]+)\./.exec(p.body)?.[1] ||
       (p.state === 'open' && checks.find(r => evidence.includes(r.head_branch) || evidence.includes(r.head_sha.slice(0, 8)))?.head_branch);

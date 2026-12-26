@@ -1215,7 +1215,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
 }
 
 // Exports come before the command line: the preflight loads this file again.
-module.exports = { postVerdict, postBatch, verdictsAt, timeline, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES, CLAUSE_PARTS: { OPENER, NEAR, FILLER, ASKS } };
+module.exports = { postVerdict, postBatch, verdictsAt, looseAt, timeline, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES, CLAUSE_PARTS: { OPENER, NEAR, FILLER, ASKS } };
 
 if (require.main === module) {
   try {

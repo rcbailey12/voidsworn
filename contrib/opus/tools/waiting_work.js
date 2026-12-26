@@ -21,11 +21,20 @@
 // current now. A date-only heading ("run 2 (Board Dec 13 2026)") does not let a PR merged earlier that day count.
 const { dateNear } = require('../../../tools/ci/date_near');
 
+function loadVerdicts() {
+  try {
+    return require('../../../tools/pc/review_verdict.js');
+  } catch (cause) {
+    throw new Error('Cannot load tools/pc/review_verdict.js. Restore the parser and its dependencies in the stale_work.yml sparse checkout before running the sweep.', { cause });
+  }
+}
+const { timeline, verdictsAt, looseAt, round4ChairGate } = loadVerdicts();
+
 const HOUR = 3600e3;
 const FLAG_HOURS = 2;
 const JOB_LABELS = ['codex', 'opus', 'muse', 'neon', 'deepseek', 'sonnet'];
 const QUIET_LABELS = ['running', 'ryan', 'blocked'];
-const BOTS = /\[bot\]$|^github-actions$/;
+const BOARD_USERS = ['rcbailey12', 'rcbailey12fortnite-stack'];
 
 const age = (now, iso) => (now - Date.parse(iso)) / HOUR;
 const hrs = h => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
@@ -213,20 +222,23 @@ function holdAdvice(deps, later, { lines = [], boardNote = null } = {}) {
   return { action: 'retain', why: 'no prerequisite named; a person lifts it' };
 }
 
-// Only the explicit verdict counts. Ryan's bar can have many individual PASS rows in a failed look.
+// Neon review files have a dedicated Verdict: field. Ryan's bar can have individual PASS rows in a failed look.
 function verdictLine(text) {
   return (text || '').split('\n').map(l => l.replace(/[*_`]/g, '').trim())
     .find(l => /^(?:#+\s*|[-+]\s*)?(?:overall )?verdict\s*:/i.test(l)) || '';
 }
 function verdictOf(text) {
-  const m = /:\s*(FIX FIRST|BLOCKING|REQUEST CHANGES|PASS)\b/i.exec(verdictLine(text));
-  return m ? (m[1].toUpperCase() === 'PASS' ? 'PASS' : 'FIX FIRST') : 'see file';
+  const value = verdictLine(text).split(':')[1]?.trim().toUpperCase() || '';
+  const words = value.split(/\W+/);
+  if (words[0] === 'PASS') return 'PASS';
+  if (words[0] === 'BLOCKING' || ['FIX FIRST', 'REQUEST CHANGES'].includes(words.slice(0, 2).join(' '))) return 'FIX FIRST';
+  return 'see file';
 }
 
 // data: { openIssues: [{number, title, labels, body, created_at, updated_at}],
 //         issues: closed issues [{number, state:'closed', state_reason, closed_at}],
 //         pulls: [{number, state, merged_at, updated_at, created_at, head, head_sha, title, body, checks,
-//                  mergeable_state, head_date, head_reviews, draft}], comments: [{issue, user, created_at, body}],
+//                  mergeable_state, head_date, head_reviews, draft}], comments: [{issue, user, created_at, updated_at, body}],
 //         reviews: [{pr, file, at, verdict, target}] }   (Neon reviews)
 function analyzeWaiting(data, now) {
   const pulls = data.pulls || [];
@@ -327,7 +339,7 @@ function analyzeWaiting(data, now) {
     if (p.state !== 'open') continue;
     if (onHold(p)) { out.heldPrs.push(p.number); continue; }
     const since = p.head_date || p.created_at || p.updated_at;
-    const status = headStatus(p.head_sha, p.head_reviews || [], commentsFor(p), looks.get(p.number));
+    const status = headStatus(p.head_sha, p.head_reviews || [], commentsFor(p), looks.get(p.number), [p.number, ...prIssues(p)]);
     if (status.fix) {
       out.needsFix.push({ pr: p.number, title: p.title, draft: p.draft, ...status.fix, age: age(now, status.fix.at || since) });
       continue;
@@ -382,54 +394,105 @@ function reportWaiting(w) {
   return L.join('\n');
 }
 
-// A worker reply or a link to a different commit is not a review pin. Use the opener and explicit verdict/head lines.
-// Neon's delta looks open "Neon look r3 (delta): FIX FIRST (head <sha>)" (PR 3841, Dec 13); a look note with no verdict changes nothing.
-const REVIEW_OPENER = /^(?:(?:Artoo|Neon|Board|Muse|Duet|Opus|Codex|Astra)\b.{0,30}?\b(?:review|look|follow-up|verdict|audit)|Review\b|Verdict\b|MERGE\b|APPROVE\b|PASS\b|FIX FIRST\b|REQUEST CHANGES\b|BLOCKING\b)/i;
-function reviewHeader(body) {
-  const lines = (body || '').trim().replace(/[*`]/g, '').split(/\r?\n/);
-  return [lines[0], ...lines.slice(1).filter(l => /^(?:Verdict|Head|Commit|SHA)\s*:/i.test(l))].join(' ');
+// REST snapshots store login strings. Give the parser GitHub's shape and all original dates and bodies.
+const githubPost = post => typeof post.user === 'string' ? { ...post, user: { login: post.user } } : post;
+const posted = post => post.created_at ?? post.submitted_at;
+const changed = post => Date.parse(post.updated_at) > Date.parse(posted(post)) ? post.updated_at : posted(post);
+
+// Legacy job parking commands (PR 3381) predate the issue's Hold: field. They park the whole job.
+function parking(post) {
+  const line = (post.body || '').split(/[\r\n]/, 1)[0].replaceAll('**', '').trim().toUpperCase();
+  if (!BOARD_USERS.includes(githubPost(post).user?.login)) return null;
+  if (['BOARD UNHOLD', 'BOARD HOLD LIFTED', 'BOARD HOLD RELEASED'].includes(line.replace(/\.$/, ''))) return false;
+  return line === 'BOARD HOLD' || line.startsWith('BOARD HOLD (') || line.startsWith('BOARD HOLD:') ? true : null;
+}
+function boardHold(comments) {
+  const commands = comments.map(c => {
+    const hold = parking(c);
+    return { hold, at: Date.parse(hold ? changed(c) : posted(c)) };
+  }).filter(c => c.hold !== null);
+  return commands.sort((a, b) => a.at - b.at || a.hold - b.hold).at(-1)?.hold;
 }
 
-function headStatus(sha, reviews, comments, look) {
-  const events = [];
-  for (const r of reviews) {
-    if (!sha || r.commit_id !== sha || BOTS.test(r.user || '') || r.state === 'DISMISSED') continue;
-    events.push({ at: r.submitted_at, header: reviewHeader(r.body), state: r.state });
+// Administrative and look records are separate from code reviews. Only these old report formats use short pins.
+function legacyRecord(post, sha) {
+  const text = (post.body || '').trim();
+  const command = /^Board (?:review|verdict) at ([a-f0-9]{8,40}): (?:MERGE|APPROVE)$/i.exec(text);
+  if (command) return sha?.startsWith(command[1].toLowerCase()) ? 'approval' : 'old';
+  const visual = /^Neon review\r?\nHead: ([a-f0-9]{8,40})\r?\nVerdict: PASS$/i.exec(text);
+  if (visual && sha?.startsWith(visual[1].toLowerCase())) return 'look';
+  if (/^Artoo\b.{0,30}?\breview\b/i.test(text.replace(/^[*]+/, ''))) {
+    const pin = /\b[a-f0-9]{8,40}\b/i.exec(text.split(/[\r\n]/, 1)[0])?.[0];
+    if (pin && sha?.startsWith(pin.toLowerCase())) return 'Artoo';
   }
-  for (const c of comments) {
-    const header = reviewHeader(c.body);
-    const pin = /\b[0-9a-f]{8,40}\b/i.exec(header)?.[0].toLowerCase();
-    if (BOTS.test(c.user || '') || !REVIEW_OPENER.test(header) || !pin || !sha?.startsWith(pin)) continue;
-    events.push({ at: c.created_at, header });
-  }
-  if (look && look.pin && sha?.startsWith(look.pin)) events.push({ at: look.at, header: look.verdict, look });
-  events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  let fix = null, reviewed = false;
-  for (const e of events) {
-    const line = e.header;
-    const reason = e.state === 'CHANGES_REQUESTED' ? 'REQUEST CHANGES' : /^Artoo\b/i.test(line) ? 'Artoo' : null;
-    const verdict = /(?:^|:\s*)(MERGE|APPROVE|PASS|BLOCKING|REQUEST CHANGES|FIX FIRST)\b(?! WITH CHANGES)/i.exec(line)?.[1].toUpperCase();
-    if (reason) fix = { reason, at: e.at };
-    else if (e.state === 'APPROVED' || ['MERGE', 'APPROVE', 'PASS'].includes(verdict)) {
-      fix = null;
-      reviewed = true;
-    } else {
-      const blocker = verdict || /\b(FIX FIRST|REQUEST CHANGES)\b/i.exec(line)?.[1].toUpperCase();
-      if (blocker) fix = { reason: blocker, at: e.at, look: e.look };
+  const first = text.split(/[\r\n]/, 1)[0];
+  if (sha && ['Board', 'Neon', 'Codex'].some(name => first === name + ' (review): PASS at ' + sha)) return 'look';
+  if (sha && ['MERGE', 'APPROVE'].some(word => first === 'Board (review): ' + word + ' at ' + sha)) return 'order';
+  return null;
+}
+
+function headStatus(sha, reviews, comments, look, own = []) {
+  const posts = timeline(comments.map(githubPost), reviews.map(githubPost));
+  const events = [], code = [];
+  for (const post of posts) {
+    const record = legacyRecord(post, sha);
+    if (post.state && sha && post.commit_id === sha) {
+      if (post.state === 'CHANGES_REQUESTED') events.push({ at: posted(post), reason: 'REQUEST CHANGES' });
+      if (post.state === 'APPROVED') events.push({ at: posted(post), approval: true });
+    }
+    if (!post.state && record === 'Artoo') events.push({ at: changed(post), reason: record });
+    if (!post.state && ['approval', 'order', 'look'].includes(record)) events.push({ at: posted(post), approval: record !== 'look' });
+    if (record === 'approval' || record === 'old') continue;
+    if (parking(post) === null) code.push(post);
+    else {
+      // The first line parks a job. Any separate findings below it still count.
+      const body = post.body.split(/\r\n?|\n/).slice(1).join('\n');
+      if (body) code.push({ ...post, body: 'Job note.\n' + body });
     }
   }
-  return { reviewed: reviewed && !fix, fix };
-}
-function headReviewed(sha, reviews, comments) {
-  return headStatus(sha, reviews, comments).reviewed;
+  if (look?.pin && sha?.startsWith(look.pin)) events.push({ at: look.at, reason: look.verdict === 'PASS' ? null : look.verdict, look });
+  events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || Boolean(a.reason) - Boolean(b.reason));
+  let fix = null, lookFix = null, reviewed = false;
+  for (const e of events) {
+    if (e.reason && e.look) lookFix = e;
+    else if (e.reason) fix = e;
+    else {
+      if (e.approval) fix = null;
+      lookFix = null;
+      reviewed = true;
+    }
+  }
+
+  // The Chair gate can outlast the head that failed. Look across commits only to date that stop.
+  if (round4ChairGate(posts).blocked) {
+    const last = newestEdits(code).find(post => [...verdictsAt([post], undefined, own).values()].some(word => word !== 'CODE PASS'));
+    return { reviewed: false, fix: { reason: 'Chair Gate', at: last && changed(last) } };
+  }
+  const status = codeStatus(code, sha, own);
+  fix ??= status.fix ?? lookFix;
+  return { reviewed: !fix && (reviewed || status.reviewed), fix };
 }
 
-// Legacy Board holds (e.g. PR 3381) predate the Hold: field. Never accept a hold from an outside account.
-const BOARD_USERS = ['rcbailey12', 'rcbailey12fortnite-stack'];
-function boardHold(comments) {
-  const last = comments.filter(c => BOARD_USERS.includes(c.user) &&
-    /^\s*(?:\*\*)?Board (?:HOLD|UNHOLD)\b/i.test(c.body)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).at(-1);
-  return last && !/\b(?:unhold|hold lifted|hold released)\b/i.test(last.body.split('\n')[0]);
+const newestEdits = posts => [...posts].sort((a, b) => Date.parse(changed(b)) - Date.parse(changed(a)));
+function codeStatus(posts, sha, own) {
+  // Read the full timeline in both scopes. Only loose holds follow a push (REVIEW_PROTOCOL section 5).
+  const atHead = rows => sha ? verdictsAt(rows, sha, own) : new Map();
+  const loose = rows => looseAt(rows, sha ? [sha] : [], own);
+  const head = atHead(posts), wide = loose(posts);
+  const stops = ([, word]) => word !== 'CODE PASS';
+  const held = [...head, ...wide].find(stops);
+  if (!held) return { reviewed: [...head.values()].includes('CODE PASS') };
+
+  // Date the standing finding in its own scope, so an old head's edit cannot reset its age.
+  const match = (words, standing) => [...words].find(([who, word]) => word !== 'CODE PASS' && standing.get(who) === word);
+  for (const post of newestEdits(posts)) {
+    const hold = match(atHead([post]), head) || match(loose([post]), wide);
+    if (hold) return { fix: { reason: hold[1], at: changed(post) } };
+  }
+  return { fix: { reason: held[1] } };
+}
+function headReviewed(sha, reviews, comments) {
+  return !boardHold(comments) && headStatus(sha, reviews, comments).reviewed;
 }
 
 // ---- live data, REST only (RULEBOOK 2.5). `request(args)` runs gh and returns stdout.
@@ -449,7 +512,7 @@ function fetchWaiting(repo, now, base, request) {
     const recent = base.comments.filter(c => Number(c.issue) === p.number);
     if (recent.length < d.comments) {
       comments.push(...jsonLines(request(['api', `repos/${repo}/issues/${p.number}/comments?per_page=100`, '--paginate', '--jq',
-        '.[] | {user: .user.login, created_at, body}'])).map(c => ({ ...c, issue: p.number })));
+        '.[] | {user: .user.login, created_at, updated_at, body}'])).map(c => ({ ...c, issue: p.number })));
     } else comments.push(...recent);
   }
   // Read older Neon records only if they could review a still-open head.
