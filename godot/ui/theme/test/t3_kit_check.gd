@@ -12,6 +12,18 @@ extends SceneTree
 #      row has its hairline and dims its words when the control is disabled; the key hint's keycap fits and a click runs it.
 #   6. The level gauge (issue 3891 run 2): steel-rimmed recessed cells that stand off the identity face, VERD fill.
 #   7. The scale caches stay bounded through a slow window resize, and a scale still in use is never dropped (issue 4478).
+#   8. The tooltip group (issue 4663), stepped by hand: the first card waits, the next opens at once, the group goes cold
+#      after its idle time, a press, a scrolled row, the keyboard and a teardown each close cleanly, and no row ever moves.
+#      When the window loses the pointer or the focus nothing opens until the mouse moves, but the keyboard's card stays,
+#      also with the pointer on that very row. A row's callbacks run whole, whatever the engine re-sends from inside them.
+#      A row, its parent or the whole page moved in the tree keeps its cards; one that is freed is forgotten.
+#   9. Its safe triangle: the near corners from every side, a diagonal to the card that wakes no row on the way, and a
+#      pointer that stops, turns away, clicks or comes back. All of it with and without the keyboard's focus on the row.
+#  10. Concentric corners share their centres at every UI scale; the baked hex chamfers are untouched.
+#  11. The staged focus: the lens on the render server rises with the dim, starts from the owner's own blur, is shared by
+#      stacked overlays and is handed back exactly; the camera node is never written to; Reduce Motion is instant; no
+#      camera, an orthographic one, physical attributes and the Compatibility renderer get the dim alone; only live views
+#      behind the overlay are touched.
 # Run: godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -63,6 +75,19 @@ func _run() -> void:
 	await _check_controls(1.0)
 	await _check_controls(1.3)
 	await _check_controls(2.0)
+	_check_tips()
+	await _check_tips_teardown()
+	_check_tips_lost()
+	_check_tips_keyboard()
+	await _check_tips_moved()
+	_check_safe_triangle()
+	_check_far_edge()
+	_check_trips()
+	_check_twin_walks()
+	_check_tip_walks()
+	_check_concentric()
+	await _check_stage()
+	_check_stage_views()
 	print("t3_kit_check: %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
 
@@ -556,3 +581,1303 @@ func _check_controls(k: float) -> void:
 	check((head.get_child(1) as Control).custom_minimum_size.y >= UiScale.px(8, k) - 1, "the section head carries its fine tick rule at k %.0f" % k)
 	screen.queue_free()
 	await process_frame
+
+
+# ---------------------------------------------------------------- 8 and 9: the tooltip group and its safe triangle
+# Three rows in a column with a card to their right. `move` pushes one mouse motion through the window, so the engine
+# itself sends the rows their signals; `step` is one frame of the group's clock.
+class Hover extends RefCounted:
+	var host := Control.new()
+	var rows: Array[Control] = []
+	var card := Rect2(420, 200, 200, 120)
+	var group: Kit.TooltipGroup
+	var said: Array[String] = []
+	var at := Vector2(2, 2)
+	var shown := ""
+
+	var echoes := false   # lighting a row and putting it out changes the cursor's shape, so the engine re-sends the mouse
+
+	func _init(parent: Node, count := 3, from := Vector2(2, 2)) -> void:
+		parent.add_child(host)
+		host.size = Vector2(800, 800)
+		group = Kit.tooltip_group(host, func() -> Rect2: return card if shown != "" else Rect2())
+		group.manual = true
+		at = from
+		if from == Vector2(2, 2): move(at)
+		for i in count:
+			var row := Control.new()
+			row.name = "ABCDEFGH"[i]
+			row.position = Vector2(100, 200 + i * 60)
+			row.size = Vector2(300, 52)
+			host.add_child(row)
+			rows.append(row)
+			group.add(row, _open.bind(str(row.name)), _close.bind(str(row.name)), _say.bind("arm " + row.name), _say.bind("disarm " + row.name))
+
+	func _say(words: String) -> void:
+		said.append(words)
+		if echoes: host.get_window().update_mouse_cursor_state()
+	func _open(id: String) -> void: shown = id; said.append("open " + id)
+	func _close(id: String) -> void:
+		if shown == id: shown = ""
+		said.append("close " + id)
+
+	func move(to: Vector2) -> void:
+		at = to
+		var motion := InputEventMouseMotion.new()
+		motion.position = to
+		motion.global_position = to
+		Input.parse_input_event(motion)   # through the whole input path, so the engine's own idea of the mouse agrees
+		Input.flush_buffered_events()
+
+	func step(sec: float) -> void: group.advance(sec)
+
+	func press() -> void:
+		for down in [true, false]:
+			var click := InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = down
+			click.position = at
+			click.global_position = at
+			Input.parse_input_event(click)
+			Input.flush_buffered_events()
+
+	func under() -> Control:
+		for row in rows:
+			if row.is_visible_in_tree() and row.get_global_rect().has_point(at): return row
+		return null
+
+	# A straight sweep at `speed` px a second, one 60 Hz frame at a time; returns every card shown on the way.
+	func sweep(to: Vector2, speed := 900.0) -> Array[String]:
+		var seen: Array[String] = []
+		while at != to:
+			move(at.move_toward(to, speed / 60.0))
+			step(1.0 / 60.0)
+			if seen.is_empty() or seen.back() != shown: seen.append(shown)
+		return seen
+
+	func rest_on(i: int) -> void:
+		move(rows[i].get_global_rect().get_center())
+		step(Kit.TIP_INITIAL_DELAY + 0.001)
+
+	func free_all() -> void: host.free()
+
+
+func _check_tips() -> void:
+	root.size = Vector2i(1920, 1080)
+	var h := Hover.new(stage)
+	var places := h.rows.map(func(r: Control) -> Rect2: return r.get_global_rect())
+	h.move(h.rows[0].get_global_rect().get_center())
+	check(h.said == ["arm A"] and h.shown == "", "8: a row lights as the pointer arrives, before any card (%s)" % [h.said])
+	h.step(Kit.TIP_INITIAL_DELAY - 0.01)
+	check(h.shown == "" and not h.group.is_warm(), "8: the first card in a group waits out the delay")
+	h.step(0.02)
+	check(h.shown == "A" and h.group.is_warm(), "8: the first card opens after %.2f s" % Kit.TIP_INITIAL_DELAY)
+	h.said.clear()
+	h.move(h.rows[1].get_global_rect().get_center())
+	check(h.shown == "B" and h.said == ["close A", "disarm A", "arm B", "open B"], "8: the next row's card opens on the pointer's own event, after the last one closed (%s)" % [h.said])
+	h.move(Vector2(20, 230))
+	check(h.shown == "" and h.group.current() == null, "8: leaving the rows for open ground closes the card")
+	h.step(Kit.TIP_RESET_DELAY - 0.01)
+	h.move(h.rows[2].get_global_rect().get_center())
+	check(h.shown == "C", "8: back inside %.2f s, the group is still warm" % Kit.TIP_RESET_DELAY)
+	h.move(Vector2(20, 230))
+	h.step(Kit.TIP_RESET_DELAY + 0.01)
+	check(not h.group.is_warm() and not h.group.is_processing(), "8: %.2f s on no row and the group is cold, with nothing left running" % Kit.TIP_RESET_DELAY)
+	h.move(h.rows[0].get_global_rect().get_center())
+	check(h.shown == "", "8: a cold group waits again")
+	h.step(0.1)
+	h.move(Vector2(20, 230))
+	h.step(0.3)
+	h.move(h.rows[1].get_global_rect().get_center())
+	check(h.shown == "" and not h.said.slice(-3).has("open A"), "8: a row crossed too fast opens nothing and warms nothing")
+	# a press gets the card out of the way; the row keeps its light until the pointer goes
+	h.step(0.3)
+	h.said.clear()
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	h.rows[1].gui_input.emit(press)
+	h.step(1.0)
+	check(h.shown == "" and h.said == ["close B"] and h.group.current() == h.rows[1], "8: a press closes the card, keeps the row lit and does not bring it back (%s)" % [h.said])
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(h.rows[1].get_global_rect().get_center())
+	check(h.shown == "B", "8: the card opens again when the pointer comes back")
+	# a row that slides out from under a still pointer sends no exit
+	h.rows[1].position.y += 400.0
+	h.step(0.016)
+	check(h.shown == "", "8: a row that scrolls away takes its card along")
+	h.rows[1].position.y -= 400.0
+	check(h.rows.map(func(r: Control) -> Rect2: return r.get_global_rect()) == places, "8: no row moved or grew at any step")
+	# signals with no pointer behind them: the keyboard, or a screen showing a row itself
+	h.move(Vector2(20, 230))
+	h.step(1.0)
+	h.rows[2].mouse_entered.emit()
+	check(h.shown == "C", "8: a hover that did not come from the pointer opens at once")
+	h.rows[2].mouse_exited.emit()
+	check(h.shown == "", "8: and closes at once")
+	h.rows[2].hide()
+	h.group.show_now(h.rows[0])
+	h.rows[0].hide()
+	h.step(0.016)
+	check(h.shown == "", "8: a hidden row drops its card")
+	# another card is being read elsewhere on the screen: this one swaps with it
+	h.rows[2].show()
+	h.step(1.0)
+	var elsewhere := [true]
+	h.group.at_once = func() -> bool: return elsewhere[0]
+	h.move(h.rows[2].get_global_rect().get_center())
+	check(h.shown == "C", "8: a cold group with another card already up on the screen does not wait")
+	h.move(Vector2(20, 230))
+	h.step(1.0)
+	elsewhere[0] = false
+	h.move(h.rows[2].get_global_rect().get_center())
+	check(h.shown == "", "8: and waits as usual once that card is gone")
+	h.free_all()
+
+
+func _check_tips_teardown() -> void:
+	var h := Hover.new(stage)
+	h.rest_on(0)
+	h.said.clear()
+	var kept := h.rows[0]
+	h.host.remove_child(kept)
+	check(h.shown == "" and h.said == ["close A", "disarm A"], "8: a row leaving the tree takes its card and its light with it (%s)" % [h.said])
+	h.step(1.0)
+	h.rest_on(1)
+	h.said.clear()
+	var outside := Control.new()
+	stage.add_child(outside)
+	h.group.add(outside, h._open.bind("X"), h._close.bind("X"))
+	h.group.free()
+	check(h.shown == "" and h.said == ["close B", "disarm B"], "8: the group puts out its card and the row's light on the way out (%s)" % [h.said])
+	check([outside, h.rows[1], kept].all(func(row: Control) -> bool: return row.mouse_entered.get_connections().is_empty() and row.gui_input.get_connections().is_empty() and row.tree_exiting.get_connections().is_empty()), "8: a freed group leaves no wire on any row, in the tree or out of it")
+	outside.free()
+	# letting go of a row can move the pointer on from inside the callback (the engine re-sends the mouse on a cursor change)
+	var n := Hover.new(stage)
+	n.group.add(n.rows[0], n._open.bind("A"), n._close.bind("A"), Callable(), n.move.bind(Vector2(20, 230)))
+	n.rest_on(0)
+	n.move(n.rows[1].get_global_rect().get_center())
+	n.step(0.016)
+	check(n.shown == "" and n.group.current() == null, "8: a row the pointer has already left by the time its turn comes never opens (%s)" % n.shown)
+	n.free_all()
+	kept.free()
+	h.host.free()
+	# keyboard focus holds a card the pointer leaves
+	var f := Hover.new(stage, 1)
+	f.rows[0].focus_mode = Control.FOCUS_ALL
+	f.group.add(f.rows[0], f._open.bind("A"), f._close.bind("A"), Callable(), Callable(), true)
+	f.rows[0].grab_focus()
+	check(f.shown == "A", "8: keyboard focus opens the card with no wait")
+	f.move(f.rows[0].get_global_rect().get_center())
+	f.move(Vector2(20, 230))
+	f.step(0.5)
+	check(f.shown == "A", "8: the pointer passing over a focused row does not take its card")
+	f.rows[0].release_focus()
+	check(f.shown == "", "8: the card goes with the focus")
+	f.free_all()
+	# the game's own clock: real seconds, whatever the battle's time scale
+	var r := Hover.new(stage)
+	r.group.manual = false
+	Engine.time_scale = 0.1
+	var began := Time.get_ticks_msec()
+	r.move(r.rows[0].get_global_rect().get_center())
+	while r.shown == "" and Time.get_ticks_msec() - began < 4000:
+		await process_frame
+	var took := (Time.get_ticks_msec() - began) / 1000.0
+	Engine.time_scale = 1.0
+	check(r.shown == "A" and took >= Kit.TIP_INITIAL_DELAY - 0.02 and took < 2.0, "8: slowed time does not slow a hover (%.2f s at a tenth of the speed)" % took)
+	r.free_all()
+
+
+# A row or a whole page that is only moved keeps its cards. One that is freed, in whatever way, is forgotten.
+func _moved_rows() -> Hover:
+	var h := Hover.new(stage)
+	var box := Control.new()
+	h.host.add_child(box)
+	box.size = h.host.size
+	for row in h.rows:
+		row.focus_mode = Control.FOCUS_ALL
+		var id := str(row.name)
+		h.group.add(row, h._open.bind(id), h._close.bind(id), h._say.bind("arm " + id), h._say.bind("disarm " + id), true)
+		row.reparent(box)
+	return h
+
+
+# The rows whose own card opens, with the pointer and then with the keyboard's focus.
+func _answering(h: Hover) -> String:
+	var got := ""
+	for by in ["pointer", "focus"]:
+		for row in h.rows:
+			if not is_instance_valid(row) or not row.is_inside_tree(): continue
+			h.move(Vector2(20, 230))
+			h.step(Kit.TIP_RESET_DELAY + 0.01)
+			if by == "pointer": h.move(row.get_global_rect().get_center())
+			else: row.grab_focus()
+			h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+			got += h.shown
+			if h.shown != row.name: got += "?"
+			row.release_focus()
+	h.move(Vector2(20, 230))
+	h.step(Kit.TIP_RESET_DELAY + 0.01)
+	h.said.clear()
+	return got
+
+
+func _check_tips_moved() -> void:
+	for what in ["one row", "their parent", "their parent, put back later", "the whole page", "the whole page, put back later"]:
+		for state in ["idle", "waiting", "open", "open with the focus", "on the way to its card"]:
+			var h := _moved_rows()
+			var box: Control = h.rows[0].get_parent()
+			check(_answering(h) == "ABCABC", "8: every row answers before the move")
+			if state == "open with the focus": h.rows[0].grab_focus()
+			elif state != "idle": h.move(Vector2(330, 250))
+			if state.begins_with("o"): h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+			if state == "on the way to its card": h.move(Vector2(345, 262))
+			check(h.shown == ("A" if state.begins_with("o") else "") and h.group.is_holding() == (state == "on the way to its card"), "8: the first row is %s" % state)
+			h.said.clear()
+			var place := Control.new()
+			stage.add_child(place)
+			var moving: Control = h.rows[0] if what == "one row" else (box if what.begins_with("their") else h.host)
+			var home := moving.get_parent()
+			if what.ends_with("later"):
+				home.remove_child(moving)
+				check(h.shown == "" and h.group.current() == null, "8: %s out of the tree, no card is up (%s)" % [what, state])
+				await process_frame
+				await process_frame
+				home.add_child(moving)
+			else: moving.reparent(place)
+			var closed := h.said.duplicate()
+			check(closed.count("close A") == int(state != "idle") and closed.count("disarm A") == int(state != "idle") and not closed.has("open A"), "8: moving %s closes the card once (%s: %s)" % [what, state, closed])
+			await process_frame
+			h.move(Vector2(20, 230))
+			check(_answering(h) == "ABCABC" and h.group._triggers.size() == 3, "8: every row still answers the pointer and the focus after %s moved (%s)" % [what, state])
+			h.rest_on(0)
+			h.press()
+			check(h.shown == "", "8: and a press still closes it (%s, %s)" % [what, state])
+			h.move(Vector2(20, 230))
+			h.rest_on(1)
+			h.said.clear()
+			root.notify_mouse_exited()
+			check(h.said == ["close B", "disarm B"], "8: and so does a lost window, once (%s, %s: %s)" % [what, state, h.said])
+			if moving != h.host: moving.free()
+			h.free_all()
+			place.free()
+	for way in ["queue_free", "free", "parent queue_free", "parent free", "taken out, then free", "moved, then queue_free"]:
+		for state in ["idle", "open", "waiting its turn", "waiting its turn behind the focus"]:
+			var h := _moved_rows()
+			var parent := Control.new()
+			h.host.add_child(parent)
+			h.rows[1].reparent(parent)
+			await process_frame
+			var ears := h.group.get_incoming_connections().size()
+			if state == "open": h.rest_on(1)
+			if state.begins_with("waiting"):
+				if state.ends_with("focus"): h.rows[0].grab_focus()
+				h.card = Rect2(420, 200, 200, 300)
+				h.move(Vector2(330, 250))
+				h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+				h.move(Vector2(345, 268))
+				check(h.shown == "A" and h.group.is_holding() and h.under() == h.rows[1], "8: the second row waits its turn")
+			var row := h.rows[1]
+			var id := row.get_instance_id()
+			match way:
+				"queue_free":
+					row.queue_free()
+					parent.remove_child(row)
+					check(not h.group._triggers.has(id) and row.mouse_entered.get_connections().is_empty() and row.tree_exiting.get_connections().is_empty(), "8: a row on its way to be freed is forgotten as it leaves the tree (%s)" % state)
+				"free": row.free()
+				"parent queue_free": parent.queue_free()
+				"parent free": parent.free()
+				"taken out, then free":
+					parent.remove_child(row)
+					await process_frame
+					row.free()
+				"moved, then queue_free":
+					row.reparent(h.host)
+					row.queue_free()
+			for i in 3: await process_frame
+			check(way == "taken out, then free" or not h.group._triggers.has(id), "8: and one freed any other way a frame later, with no hover to remind the group (%s, %s)" % [way, state])
+			h.rows.remove_at(1)
+			if state.begins_with("waiting"):
+				h.step(Kit.TIP_DWELL + 0.01)
+				check(h.shown == ("A" if state.ends_with("focus") else ""), "8: the trip it was waiting on ends, and only the keyboard's card stays (%s, %s: '%s')" % [way, state, h.shown])
+				h.rows[0].release_focus()
+			h.move(Vector2(20, 230))
+			h.step(Kit.TIP_DWELL + 0.01)
+			h.step(Kit.TIP_RESET_DELAY + 0.01)
+			check(not is_instance_id_valid(id) and h.shown == "" and h.group.current() == null and not h.group.is_processing(), "8: a freed row leaves no card up and nothing running (%s, %s)" % [way, state])
+			check(h.group._triggers.size() == 2 and not h.group._triggers.has(id) and h.group.get_incoming_connections().size() == ears - 6, "8: and the group has forgotten it (%s, %s: %d rows, %d ears of %d)" % [way, state, h.group._triggers.size(), h.group.get_incoming_connections().size(), ears])
+			check(_answering(h) == "ACAC", "8: its neighbours still answer (%s, %s)" % [way, state])
+			h.free_all()
+	# a row on its way out whose goodbye moves the pointer off it and back: it does not light again
+	for way in ["moved", "freed"]:
+		var h := _moved_rows()
+		var a := h.rows[0]
+		h.group.add(a, h._open.bind("A"), h._close.bind("A"), h._say.bind("arm A"), func() -> void:
+			h._say("disarm A")
+			h.move(Vector2(20, 230))
+			h.move(a.get_global_rect().get_center()))
+		h.rest_on(0)
+		h.said.clear()
+		if way == "moved": a.reparent(h.host)
+		else: a.queue_free()
+		await process_frame
+		check(h.said == ["close A", "disarm A"] and h.shown == "" and h.group.current() == null, "8: a row on its way out never lights again (%s: %s)" % [way, h.said])
+		h.free_all()
+	# a row freed while its page is out of the tree
+	var out := _moved_rows()
+	stage.remove_child(out.host)
+	out.rows[1].free()
+	out.rows.remove_at(1)
+	stage.add_child(out.host)
+	check(out.group._triggers.size() == 2 and _answering(out) == "ACAC", "8: a page put back without one of its rows forgets that row and keeps the others")
+	out.free_all()
+
+
+# Counts the mouse events a script's _input hears.
+class Ear extends Node:
+	var heard := 0
+
+	func _input(event: InputEvent) -> void:
+		if event is InputEventMouse: heard += 1
+
+
+func _lose_window(way: String) -> void:
+	if way in ["focus", "focus, then note"]: root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+	if way == "focus": return
+	if way == "focus, then note": way = "note"
+	# Windows sends "exit": the rows' own exits, the window's signal, then the notification. Each half must do alone too.
+	if way != "note": root.notify_mouse_exited()
+	if way != "signal": root.propagate_notification(Node.NOTIFICATION_WM_MOUSE_EXIT)
+
+
+func _check_tips_lost() -> void:
+	var ear := Ear.new()
+	stage.add_child(ear)
+	var h := Hover.new(stage)
+	h.move(h.rows[0].get_global_rect().get_center())
+	ear.heard = 0
+	h.rows[0].hide()
+	h.rows[0].show()
+	h.said.clear()
+	root.update_mouse_cursor_state()
+	var echoed := h.said.duplicate()
+	check(echoed == ["arm A"] and ear.heard == 0, "8: the engine repeating the mouse's place enters a row, but no script's _input hears it (%s, %d)" % [echoed, ear.heard])
+	h.move(h.at + Vector2(1, 0))
+	check(ear.heard == 1, "8: a real move is heard (%d)" % ear.heard)
+	ear.free()
+	h.free_all()
+	for way in ["focus", "note", "signal", "exit"]:
+		# the keyboard's card stays, wherever the pointer was; the pointer's goes, and comes back when the mouse moves
+		for pointed in ["elsewhere", "on another row"]:
+			h = Hover.new(stage)
+			h.rows[0].focus_mode = Control.FOCUS_ALL
+			h.group.add(h.rows[0], h._open.bind("A"), h._close.bind("A"), h._say.bind("arm A"), h._say.bind("disarm A"), true)
+			if pointed == "on another row": h.rest_on(1)
+			h.rows[0].grab_focus()
+			_lose_window(way)
+			root.update_mouse_cursor_state()
+			for i in 60: h.step(0.016)
+			check(h.shown == "A" and h.group.current() == h.rows[0], "8: a card the keyboard holds stays when the window is lost (%s), the pointer %s" % [way, pointed])
+			h.move(h.at + Vector2(1, 0))
+			h.step(1.0)
+			check(h.shown == ("B" if way in ["signal", "exit"] and pointed == "on another row" else "A"), "8: and a pointer that moves on where it was does not take it (%s, %s)" % [way, pointed])
+			h.rows[0].release_focus()
+			h.free_all()
+		h = Hover.new(stage)
+		h.rest_on(0)
+		h.said.clear()
+		_lose_window(way)
+		_lose_window(way)   # and once more: the notification can follow the signal, or the focus follow the pointer
+		check(h.said == ["close A", "disarm A"], "8: a lost window closes the card and puts the row out once (%s: %s)" % [way, h.said])
+		h.group.show_now(h.rows[2])
+		check(h.shown == "C", "8: the keyboard still opens a card meanwhile (%s)" % way)
+		h.group.dismiss()
+		h.step(Kit.TIP_RESET_DELAY + 0.01)
+		h.move(h.at + Vector2(1, 0))
+		check(h.shown == "" and h.group.current() == h.rows[0], "8: the mouse moves again on the same row: it lights at once (%s)" % way)
+		h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+		check(h.shown == "A", "8: and its card waits as usual (%s)" % way)
+		# the page is rebuilt with the pointer away: its new group must not take the engine's word for a hover either
+		_lose_window(way)
+		h.free_all()
+		h = Hover.new(stage, 0)   # makes no rows yet, and moves the mouse to a corner
+		h.free_all()
+		h = Hover.new(stage)
+		h.rest_on(1)
+		var at := h.at
+		_lose_window(way)
+		h.free_all()
+		var page := Hover.new(stage, 3, at)
+		root.update_mouse_cursor_state()
+		for i in 60: page.step(0.016)
+		check(page.said.is_empty() and page.group.current() == null, "8: a page rebuilt while the window is lost opens nothing (%s: %s)" % [way, page.said])
+		page.move(at + Vector2(1, 0))
+		page.step(Kit.TIP_INITIAL_DELAY + 0.001)
+		check(page.shown == "B", "8: until the mouse moves on it (%s: %s)" % [way, page.shown])
+		page.free_all()
+	# a row crossed and left again while another says goodbye
+	h = Hover.new(stage)
+	h.group.add(h.rows[0], h._open.bind("A"), h._close.bind("A"), h._say.bind("arm A"), func() -> void:
+		h._say("disarm A")
+		h.move(h.rows[2].get_global_rect().get_center())
+		h.move(Vector2(20, 230)))
+	h.rest_on(0)
+	h.said.clear()
+	h.move(h.rows[1].get_global_rect().get_center())
+	h.step(0.016)
+	check(h.said == ["close A", "disarm A"] and h.shown == "", "8: a row the pointer has crossed and left by then never lights (%s)" % [h.said])
+	h.free_all()
+	# a callback that takes the whole page out, with the pointer moving on in the same breath
+	h = Hover.new(stage)
+	var page_host := h.host
+	h.group.add(h.rows[0], h._open.bind("A"), h._close.bind("A"), h._say.bind("arm A"), func() -> void:
+		h._say("disarm A")
+		h.move(h.rows[2].get_global_rect().get_center())
+		stage.remove_child(page_host))
+	h.rest_on(0)
+	h.said.clear()
+	h.move(h.rows[1].get_global_rect().get_center())
+	h.rows[1].mouse_entered.emit()
+	check(h.said == ["close A", "disarm A"] and h.group.current() == null, "8: a row whose goodbye takes the page out lights nothing after it (%s)" % [h.said])
+	h.free_all()
+	# hovered before the page is on the screen: a group with no window yet says nothing and breaks nothing
+	var early := Control.new()
+	var early_row := Control.new()
+	stage.add_child(early_row)
+	var early_group := Kit.tooltip_group(early)
+	early_group.add(early_row, Callable(), Callable())
+	early_row.mouse_entered.emit()
+	check(early_group.current() == null, "8: a group outside the tree takes no hover")
+	early.free()
+	early_row.free()
+	# the pointer moves on from inside each callback in turn: that callback ends before the next row hears a thing
+	for step in ["arm", "open", "close", "disarm"]:
+		h = Hover.new(stage)
+		var said := h.said
+		var calls := {}
+		for what in ["arm", "open", "close", "disarm"]:
+			calls[what] = func() -> void:
+				said.append(what + " A")
+				if what in ["open", "close"]: h.shown = "A" if what == "open" else ""
+				if what == step: h.move(h.rows[2].get_global_rect().get_center())
+				said.append(what + "ed A")
+		h.group.add(h.rows[0], calls["open"], calls["close"], calls["arm"], calls["disarm"])
+		h.rest_on(0)
+		h.move(h.rows[1].get_global_rect().get_center() if step in ["close", "disarm"] else h.at)
+		for i in 3: h.step(0.016)
+		var whole := range(0, said.size() - 1).all(func(i: int) -> bool: return not said[i].ends_with(" A") or said[i].get_slice(" ", 0).ends_with("ed") or said[i + 1] == said[i].replace(" ", "ed "))
+		whole = whole and said.find("arm C") > said.find("disarmed A")
+		check(whole and said.count("arm A") == said.count("disarm A") and h.group.current() == h.rows[2], "8: a pointer that moves on inside a row's %s waits for it to end, then lights its own row (%s)" % [step, said])
+		h.step(Kit.TIP_INITIAL_DELAY)
+		check(h.shown == "C", "8: and that row's card is the one that opens (%s: '%s')" % [step, h.shown])
+		h.free_all()
+
+
+# Tab opens a card and the pointer then comes onto that same control: the card is still the keyboard's. The two kinds are
+# wired as the Shipyard wires them.
+func _check_tips_keyboard() -> void:
+	for kind in ["gun row", "stat tile"]:
+		for way in ["focus", "note", "focus, then note", "signal", "exit"]:
+			var h := _focused_row(Callable() if kind == "stat tile" else func() -> void: pass)
+			h.move(h.rows[0].get_global_rect().get_center())
+			h.step(0.016)
+			h.said.clear()
+			_lose_window(way)
+			var on_its_way := h.group.is_holding()
+			root.update_mouse_cursor_state()
+			for i in 60: h.step(0.016)
+			check(h.rows[0].has_focus() and h.shown == "A" and h.said.is_empty() and not on_its_way, "8: a %s opened with Tab keeps its card with the pointer on it when the window is lost (%s: %s)" % [kind, way, h.said])
+			root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+			h.move(h.at + Vector2(1, 0))
+			h.move(Vector2(20, 230))
+			h.step(1.0)
+			check(h.shown == "A" and h.said.is_empty(), "8: and when the pointer moves off it afterwards (%s, %s: %s)" % [kind, way, h.said])
+			h.rows[0].release_focus()
+			check(h.shown == "" and h.said == ["close A"] and h.group.current() == null, "8: the card then goes with the focus, once (%s, %s: %s)" % [kind, way, h.said])
+			h.step(Kit.TIP_RESET_DELAY + 0.01)
+			check(not h.group.is_warm() and not h.group.is_processing(), "8: and the group cools (%s, %s)" % [kind, way])
+			h.free_all()
+	# the same card, met by the pointer in other ways
+	var back := _focused_row()
+	back.move(back.rows[1].get_global_rect().get_center())
+	check(back.shown == "B", "8: another row under the pointer takes the card from a focused one")
+	back.move(back.rows[0].get_global_rect().get_center())
+	_lose_window("focus")
+	check(back.shown == "A" and back.rows[0].has_focus(), "8: back on the focused row, its card is the keyboard's again and stays when the window is lost")
+	back.free_all()
+	var scrolled := _focused_row()
+	scrolled.move(scrolled.rows[0].get_global_rect().get_center())
+	scrolled.rows[0].position.y += 400.0
+	scrolled.step(0.016)
+	check(scrolled.shown == "A", "8: a focused row that scrolls out from under the pointer keeps its card")
+	scrolled.free_all()
+	for way in ["focus", "note"]:
+		var pressed := _focused_row(Callable(), true)
+		pressed.move(pressed.rows[0].get_global_rect().get_center())
+		pressed.press()
+		check(pressed.shown == "" and pressed.group.current() == pressed.rows[0], "8: a press on a focused row closes its card and leaves the row lit")
+		pressed.said.clear()
+		_lose_window(way)
+		check(pressed.said == ["close A", "disarm A"] and pressed.group.current() == null, "8: with its card closed the row's light has only the pointer, and goes with the window (%s: %s)" % [way, pressed.said])
+		pressed.move(pressed.at + Vector2(1, 0))
+		check(pressed.group.current() == pressed.rows[0], "8: and comes back when the mouse moves on the row again (%s)" % way)
+		pressed.press()
+		pressed.said.clear()
+		pressed.move(Vector2(20, 230))
+		check(pressed.said == ["close A", "disarm A"] and pressed.rows[0].has_focus(), "8: a pressed row goes out when the pointer leaves it, focused or not (%s)" % [pressed.said])
+		pressed.free_all()
+		# a row the keyboard could open but is not on (any gun row under the pointer): the pointer's alone
+		var hovered := _focused_row()
+		hovered.rows[0].release_focus()
+		hovered.rest_on(0)
+		check(hovered.shown == "A" and not hovered.rows[0].has_focus(), "8: the pointer opens a card the keyboard has left")
+		_lose_window(way)
+		check(hovered.shown == "" and hovered.group.current() == null, "8: which goes with the window (%s)" % way)
+		hovered.free_all()
+		# a control that has the focus but was not added with it (the map's route rows): its card is only ever the pointer's
+		var plain := Hover.new(stage)
+		plain.rows[0].focus_mode = Control.FOCUS_ALL
+		plain.rows[0].grab_focus()
+		plain.rest_on(0)
+		check(plain.shown == "A" and plain.rows[0].has_focus(), "8: the pointer opens the card of a focused control the keyboard does not open")
+		_lose_window(way)
+		check(plain.shown == "" and plain.group.current() == null, "8: and it goes with the window (%s)" % way)
+		plain.free_all()
+
+
+# Three rows with the keyboard on the first and its card open.
+func _focused_row(arm := Callable(), lights := false) -> Hover:
+	var h := Hover.new(stage)
+	h.rows[0].focus_mode = Control.FOCUS_ALL
+	h.group.add(h.rows[0], h._open.bind("A"), h._close.bind("A"), arm, h._say.bind("disarm A") if lights else Callable(), true)
+	h.rows[0].grab_focus()
+	check(h.shown == "A" and h.group.current() == h.rows[0], "8: the keyboard opens the first row's card")
+	return h
+
+
+func _check_safe_triangle() -> void:
+	const Tips := Kit.TooltipGroup
+	var card := Rect2(400, 200, 200, 100)
+	for row: Array in [
+		["left of it", Vector2(100, 250), Vector2(400, 200), Vector2(400, 300)],
+		["right of it", Vector2(900, 250), Vector2(600, 200), Vector2(600, 300)],
+		["above it", Vector2(500, 50), Vector2(400, 200), Vector2(600, 200)],
+		["below it", Vector2(500, 700), Vector2(400, 300), Vector2(600, 300)],
+		["off its upper left corner", Vector2(100, 50), Vector2(600, 200), Vector2(400, 300)],
+		["off its lower right corner", Vector2(900, 700), Vector2(400, 300), Vector2(600, 200)],
+	]:
+		var got := Tips.near_corners(row[1], card)
+		check(got.has(row[2]) and got.has(row[3]), "9: the near corners seen from %s are the two its outline ends at (%s)" % [row[0], got])
+	var apex := Vector2(100, 250)
+	check(Tips.in_safe_triangle(Vector2(250, 250), apex, card) and Tips.in_safe_triangle(Vector2(250, 226), apex, card) and Tips.in_safe_triangle(Vector2(250, 274), apex, card), "9: points between the apex and both corners are safe")
+	check(not Tips.in_safe_triangle(Vector2(250, 220), apex, card) and not Tips.in_safe_triangle(Vector2(250, 280), apex, card) and not Tips.in_safe_triangle(Vector2(60, 250), apex, card), "9: points past either edge or behind the apex are not")
+	check(Tips.in_safe_triangle(Vector2(550, 290), apex, card), "9: the card itself is safe")
+	# the trip: from row A down and right across B to a card that hangs low
+	var h := Hover.new(stage)
+	h.card = Rect2(420, 200, 200, 300)
+	h.rest_on(0)
+	h.move(Vector2(330, 250))
+	h.step(0.016)
+	h.said.clear()
+	var seen := h.sweep(Vector2(500, 380))
+	check(seen == ["A"] and h.said.is_empty(), "9: a diagonal to the card keeps it open and wakes no row on the way (%s, %s)" % [seen, h.said])
+	h.step(2.0)
+	check(h.shown == "A", "9: resting on the card keeps it open")
+	h.move(Vector2(500, 700))
+	h.step(0.016)
+	check(h.shown == "", "9: leaving the card for open ground closes it")
+	# straight down the list: every row in turn, none held back
+	h.rest_on(0)
+	seen = h.sweep(h.rows[2].get_global_rect().get_center())
+	check(seen.filter(func(s: String) -> bool: return s != "") == ["A", "B", "C"], "9: straight down the list opens each row in turn (%s)" % [seen])
+	h.move(h.rows[1].get_global_rect().get_center())
+	h.step(0.016)
+	check(h.shown == "B", "9: a jump from row to row is never taken for a trip to the card")
+	# changing one's mind on the way
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(Vector2(330, 250))
+	h.step(0.016)
+	h.move(Vector2(345, 268))
+	h.step(0.016)
+	check(h.shown == "A" and h.group.is_holding(h.rows[0]), "9: on row B, still travelling, A's card stays")
+	h.step(Kit.TIP_DWELL - 0.03)
+	check(h.shown == "A", "9: a short pause on the way is not a change of mind")
+	h.step(0.05)
+	check(h.shown == "B" and not h.group.is_holding(), "9: stopping on B for %.2f s opens B with no further wait" % Kit.TIP_DWELL)
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(Vector2(330, 250))
+	h.step(0.016)
+	h.move(Vector2(345, 268))
+	h.step(0.016)
+	h.move(Vector2(300, 285))
+	h.step(0.016)
+	check(h.shown == "B", "9: turning away from the card opens the row under the pointer at once")
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(Vector2(330, 250))
+	h.step(0.016)
+	h.move(Vector2(345, 268))
+	h.move(Vector2(330, 245))
+	h.step(1.0)
+	check(h.shown == "A" and not h.group.is_holding(), "9: back on its own row, the card simply stays")
+	h.move(Vector2(345, 268))
+	h.shown = ""   # the screen took the card away under the pointer
+	h.step(0.016)
+	check(h.shown == "B", "9: with no card left to reach, the row under the pointer has its turn")
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(Vector2(330, 250))
+	h.step(0.016)
+	h.move(Vector2(345, 268))
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	h.rows[1].gui_input.emit(press)
+	h.step(0.5)
+	check(h.shown == "" and h.group.current() == null, "9: a click on a row crossed on the way ends the trip with no card in its way")
+	for way in ["hidden", "taken out"]:
+		h.rest_on(0)
+		h.move(Vector2(330, 250))
+		h.step(0.016)
+		h.move(Vector2(345, 268))
+		var held := h.shown == "A" and h.group.is_holding()
+		if way == "hidden": h.rows[0].hide()
+		else: h.host.remove_child(h.rows[0])
+		h.step(0.016)
+		check(held and h.shown == "B", "9: when the open card's row is %s, the row under the pointer has its turn (%s)" % [way, h.shown])
+		h.rows[0].show()
+	h.rows[0].free()
+	h.free_all()
+	# turning round on the way, and leaving the window: both end the trip on the mouse's own event
+	h = Hover.new(stage)
+	h.rest_on(0)
+	h.move(Vector2(330, 250))
+	h.move(Vector2(390, 262))
+	h.move(Vector2(390 - Kit.TIP_SLOP * 0.5, 262))
+	check(h.shown == "A" and h.group.is_holding(), "9: a tremble of the hand is not a turn")
+	h.move(Vector2(360, 262))
+	check(h.shown == "B" and not h.group.is_holding(), "9: turning back onto B opens B on the pointer's own event (%s)" % h.shown)
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(h.card.position + Vector2(30, 30))
+	h.step(1.0)
+	h.move(Vector2(h.card.position.x - Kit.TIP_SLOP * 2.0, 230))
+	check(h.shown == "A", "9: from the card back over open ground to its own row, the card does not blink")
+	h.move(h.card.position + Vector2(30, 30))
+	h.step(1.0)
+	root.notify_mouse_exited()
+	check(h.shown == "" and h.group.current() == null, "9: a pointer that leaves the window from the card takes the card with it")
+	h.step(Kit.TIP_RESET_DELAY + 0.01)
+	check(not h.group.is_warm() and not h.group.is_processing(), "9: and the group cools down")
+	h.free_all()
+
+
+# A row's far edges are not part of it. A pointer that came by an event nobody else heard and leaves on that very pixel has
+# still come nearer the card.
+func _check_far_edge() -> void:
+	for scrap in [Vector2(300, 52), Vector2(0.5, 0.5)]:
+		var h := Hover.new(stage)
+		h.rows[0].size = scrap
+		h.group.set_process_input(false)
+		h.move(h.rows[0].position + scrap * 0.5)
+		h.group.set_process_input(true)
+		h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+		check(h.shown == "A", "9: the row opens (%s)" % scrap)
+		h.move(Vector2(h.rows[0].position.x + scrap.x, 226) if scrap.x > 1.0 else h.rows[0].position + Vector2(1, 1))
+		h.step(0.016)
+		check(h.under() == null and h.shown == "A" and h.group.is_holding(), "9: leaving a row on its far edge's own pixel is a trip to the card (%s: '%s')" % [scrap, h.shown])
+		check(h.rows[0].get_global_rect().has_point(h.group._apex), "9: and the trip is measured from a point on the row (%s in %s)" % [h.group._apex, h.rows[0].get_global_rect()])
+		h.free_all()
+
+
+# The trip from a row to its card belongs to the pointer, whoever opened the card: the same paths with the pointer alone and
+# with the keyboard's focus on the row, however the two came together there.
+const MET := ["the pointer alone", "Tab, then the pointer", "Tab, then the pointer at rest", "the pointer, then Tab", "Tab before the card opens", "another row and back",
+	"a click, away and back", "Tab, the focus lost and back", "Tab, the window left and back"]
+
+
+func _met(how: String) -> Hover:
+	var h := Hover.new(stage)
+	h.card = Rect2(420, 200, 200, 300)
+	h.rows[0].focus_mode = Control.FOCUS_ALL
+	h.group.add(h.rows[0], h._open.bind("A"), h._close.bind("A"), h._say.bind("arm A"), h._say.bind("disarm A"), true)
+	if how.begins_with("Tab") and how != "Tab before the card opens" or how == "another row and back": h.rows[0].grab_focus()
+	if how == "another row and back": h.move(h.rows[1].get_global_rect().get_center())
+	if how == "a click, away and back":
+		h.rest_on(0)
+		h.press()
+		check(h.shown == "" and h.group.current() == h.rows[0] and h.rows[0].has_focus(), "9: a click on a row takes the focus and closes its card")
+		h.move(Vector2(20, 230))
+	if how.ends_with("lost and back") or how.ends_with("left and back"):
+		h.move(Vector2(200, 230))
+		_lose_window("focus" if how.contains("focus") else "exit")
+	h.move(Vector2(330, 250))   # one event on the row, and no more
+	if not how in ["Tab, then the pointer", "Tab before the card opens"]: h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+	if how in ["the pointer, then Tab", "Tab before the card opens"]: h.rows[0].grab_focus()
+	check(h.shown == "A" and h.rows[0].has_focus() == (how != MET[0]), "9: the first row's card is open (%s)" % how)
+	h.said.clear()
+	return h
+
+
+func _check_trips() -> void:
+	for how: String in MET:
+		var focused := how != MET[0]
+		var h := _met(how)
+		h.move(Vector2(345, 268))
+		h.step(0.016)
+		check(h.shown == "A" and h.group.is_holding(h.rows[0]) and h.under() == h.rows[1], "9: on row B, on the way to A's card, the card stays (%s: '%s')" % [how, h.shown])
+		var seen := h.sweep(Vector2(500, 300))
+		h.step(2.0)
+		check(seen == ["A"] and h.said.is_empty() and h.shown == "A", "9: the whole way there and while it is read, no other row wakes (%s: %s, %s)" % [how, seen, h.said])
+		h.move(Vector2(700, 30))
+		h.step(0.016)
+		check(h.shown == ("A" if focused else "") and not h.group.is_holding(), "9: off the card onto open ground it stays for the keyboard alone (%s: '%s')" % [how, h.shown])
+		h.move(h.rows[2].get_global_rect().get_center())
+		check(h.shown == "C", "9: and with the trip over the next row opens at once (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		# each way a trip can end on the row it is crossing
+		h = _met(how)
+		h.move(Vector2(345, 268))
+		h.step(Kit.TIP_DWELL - 0.03)
+		check(h.shown == "A", "9: a short pause on the way keeps the card (%s)" % how)
+		h.step(0.05)
+		check(h.shown == "B" and not h.group.is_holding(), "9: stopping on B opens B (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		h = _met(how)
+		h.move(Vector2(345, 268))
+		h.move(Vector2(300, 285))
+		check(h.shown == "B", "9: turning away opens the row under the pointer on that event (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		h = _met(how)
+		h.move(Vector2(390, 262))
+		h.move(Vector2(360, 262))
+		check(h.shown == "B", "9: and so does turning back (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		h = _met(how)
+		h.move(Vector2(345, 268))
+		h.move(Vector2(330, 245))
+		h.step(1.0)
+		check(h.shown == "A" and h.said.is_empty() and not h.group.is_holding(), "9: back on its own row the card never blinked (%s: %s)" % [how, h.said])
+		h.move(Vector2(345, 268))
+		h.step(0.016)
+		check(h.shown == "A" and h.group.is_holding(), "9: and it can set out again (%s: '%s')" % [how, h.shown])
+		h.press()
+		h.step(0.5)
+		check(h.shown == "" and h.group.current() == null, "9: a click on the row it crosses ends the trip with no card in its way (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		h = _met(how)
+		h.move(Vector2(410, 262))   # open ground between the rows and the card
+		h.step(0.016)
+		check(h.shown == "A" and h.group.is_holding(), "9: open ground on the way is part of it (%s)" % how)
+		h.step(Kit.TIP_DWELL + 0.01)
+		check(h.shown == ("A" if focused else "") and not h.group.is_holding(), "9: resting there ends the trip, and only the keyboard's card stays (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		# a screen uses up the event that brings the pointer back onto its row: the way out from there is still a trip
+		h = _met(how)
+		h.move(Vector2(20, 230))
+		h.step(0.016)
+		h.group.set_process_input(false)
+		h.move(Vector2(390, 240))
+		h.group.set_process_input(true)
+		h.step(0.016)
+		h.move(Vector2(410, 262))
+		h.step(0.016)
+		check(h.shown == "A" and h.group.is_holding(), "9: a trip that sets out after an event nobody else heard is as safe (%s: '%s')" % [how, h.shown])
+		h.free_all()
+		# the focus goes while the pointer is on its way: the card goes with it, and the row under the pointer has its turn
+		if focused:
+			h = _met(how)
+			h.move(Vector2(345, 268))
+			h.rows[0].release_focus()
+			h.step(0.016)
+			check(h.shown == "B", "9: when the focus leaves on the way, the row under the pointer has its turn (%s: '%s')" % [how, h.shown])
+			h.free_all()
+		else:   # and the focus arrives on the way
+			for to: Vector2 in [Vector2(345, 268), Vector2(500, 260)]:
+				h = _met(how)
+				h.move(Vector2(345, 268))
+				h.move(to)
+				h.rows[0].grab_focus()
+				h.step(0.016)
+				check(h.shown == "A" and h.said.is_empty() and h.group.is_holding(), "9: Tab onto the row whose card the pointer is going to changes nothing (%s)" % [h.said])
+				h.move(Vector2(700, 30))
+				h.step(0.016)
+				check(h.shown == "A", "9: but the card is the keyboard's when the pointer leaves it ('%s')" % h.shown)
+				h.free_all()
+			h = _met(how)
+			h.shown = ""   # the screen took its card away and told nobody
+			h.rows[0].grab_focus()
+			check(h.shown == "A", "9: the focus brings back a card the screen had hidden ('%s')" % h.shown)
+			h.free_all()
+		# the window is lost on the way: the trip is over, and what the keyboard holds stays
+		for way in ["focus", "note", "focus, then note", "signal", "exit"]:
+			for to: Vector2 in [Vector2(345, 268), Vector2(500, 260)]:
+				h = _met(how)
+				h.move(Vector2(345, 268))
+				h.move(to)
+				h.step(0.016)
+				check(h.shown == "A" and h.group.is_holding(), "9: on the way when the window is lost (%s, %s)" % [how, way])
+				_lose_window(way)
+				root.update_mouse_cursor_state()
+				for i in 60: h.step(0.016)
+				check(h.shown == ("A" if focused else "") and not h.group.is_holding() and not h.said.has("arm B"), "9: a window lost on the way to the card leaves only the keyboard's (%s, %s: '%s' %s)" % [how, way, h.shown, h.said])
+				root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+				h.free_all()
+
+
+# The same random path twice, once with the pointer alone and once with the keyboard's focus on the third of five rows. With no
+# waits the two must agree on every step: the same row's card, and the same answer to "is the pointer on its way to it".
+# They may differ in one way: where the pointer alone would have no card, the focused row keeps the one it has open.
+func _check_twin_walks() -> void:
+	var dice := RandomNumberGenerator.new()
+	var faults: Array[String] = []
+	var trips := 0
+	var kept := 0
+	for walk in 60:
+		var told: Array[Array] = []
+		for focused in [false, true]:
+			dice.seed = hash("twin %d" % walk)
+			var h := Hover.new(stage, 5)
+			h.card = Rect2(420, 260, 200, 200) if walk % 2 == 0 else Rect2(10, 180, 80, 300)
+			h.group.initial_delay = 0.0
+			var own := h.rows[2]
+			if focused: own.focus_mode = Control.FOCUS_ALL
+			h.group.add(own, h._open.bind("C"), h._close.bind("C"), Callable(), Callable(), true)
+			if focused: own.grab_focus()
+			var tale: Array = []
+			var expect := "C"   # what the focused walk has to show, told from the pointer's own walk
+			for turn in 40:
+				var path: Array[Vector2] = []
+				var does := dice.randi() % 12
+				if does < 3: path = [own.get_global_rect().position + Vector2(dice.randf_range(5.0, 295.0), dice.randf_range(2.0, 50.0))]
+				elif does < 8:
+					var to := h.card.position + h.card.size * Vector2(dice.randf(), dice.randf())
+					var from := h.at
+					for i in dice.randi_range(1, 12):
+						from = from.move_toward(to, dice.randf_range(3.0, 40.0))
+						path.append(from)
+				elif does < 10: path = [Vector2(dice.randf_range(2.0, 780.0), dice.randf_range(150.0, 560.0))]
+				elif does == 10: path = [h.at]
+				else: path = [h.at, h.at]   # the window is lost, then the mouse moves again where it was
+				var way: String = ["focus", "note", "signal", "exit"][dice.randi() % 4]
+				for i in path.size():
+					var closes: bool = does == 10 and (h.shown != "" or h.under() == own)
+					if does == 10: h.press()
+					elif does == 11 and i == 0: _lose_window(way)
+					else: h.move(path[i])
+					h.step(dice.randf_range(0.0, 0.04))
+					tale.append([h.shown, h.group.is_holding(), closes])
+			if focused:
+				for i in tale.size():
+					var alone: Array = told[0][i]
+					if alone[0] != "": expect = alone[0]
+					elif alone[2] or expect != "C": expect = ""   # a press closed it, or it was another row's and went with the pointer
+					if tale[i][0] != expect or (alone[0] != "" and tale[i][1] != alone[1]):
+						faults.append("walk %d step %d: '%s' (on its way %s), the pointer alone '%s' (%s), wanted '%s'" % [walk, i, tale[i][0], tale[i][1], alone[0], alone[1], expect])
+						break
+					trips += int(tale[i][1] and tale[i][0] == "C")
+					kept += int(alone[0] == "" and expect == "C")
+				own.release_focus()
+			told.append(tale)
+			h.free_all()
+	check(faults.is_empty(), "9: %d twin walks, with and without the keyboard's focus, take the same trips (%d differ: %s)" % [60, faults.size(), faults.slice(0, 3)])
+	check(trips > 200 and kept > 200, "9: the twin walks met what they are for (%d steps on the way from the focused row, %d with only the keyboard's card)" % [trips, kept])
+
+
+# Random walks (seeded, so the same every run): drifts, jumps, trips to the card, presses, rows that hide or scroll, and
+# a window that loses the pointer or the focus, in half of them with the engine re-sending the mouse from inside each row's
+# callbacks. While the window is lost nothing opens. After every step at most one row is lit, at most one card is up, and the card belongs
+# to the lit row. A pointer that comes to rest has the card of the row under it, or none. One that has turned back from
+# the card never stands on a row while another row's card is up.
+func _check_tip_walks() -> void:
+	const CARDS := [Rect2(420, 200, 200, 120), Rect2(420, 420, 240, 160), Rect2(10, 180, 80, 200), Rect2(150, 40, 220, 120), Rect2(420, 60, 180, 90)]
+	var dice := RandomNumberGenerator.new()
+	var faults: Array[String] = []
+	var held := 0
+	var rests := 0
+	var up_at_rest := 0
+	var turns := 0
+	var lost := 0
+	for walk in 120:
+		dice.seed = hash("walk %d" % walk)
+		var h := Hover.new(stage, 5)
+		h.card = CARDS[walk % CARDS.size()]
+		h.echoes = walk % 2 == 1
+		var lit := ""
+		var up := ""
+		var pressed: Control = null   # its card stays away until the pointer leaves it
+		var from_row: Control = null   # the row whose card the pointer has left, and the nearest it has come to it since
+		var nearest := INF
+		for turn in 60:
+			var path: Array[Vector2] = []
+			var does := dice.randi() % 10
+			match does:
+				0: path = [h.at + Vector2.from_angle(dice.randf() * TAU) * dice.randf_range(1.0, 40.0)]
+				1, 2: path = [h.rows[dice.randi() % 5].get_global_rect().get_center() + Vector2(dice.randf_range(-160.0, 160.0), dice.randf_range(-30.0, 30.0))]
+				3, 4, 5:
+					var to := h.card.position + h.card.size * Vector2(dice.randf(), dice.randf())
+					var from := h.at
+					for i in dice.randi_range(1, 14):
+						from = from.move_toward(to, dice.randf_range(3.0, 40.0))
+						path.append(from)
+					if dice.randi() % 2 == 0: path.append(from.lerp(h.at, dice.randf_range(0.2, 0.9)))   # and part of the way back
+				6:
+					h.press()
+					pressed = h.under()
+				7:
+					if h.group.current() != null and dice.randi() % 2 == 0: h.group.current().hide()
+					else: for row in h.rows: row.show()
+				8:
+					var by := dice.randf_range(-70.0, 70.0)
+					for row in h.rows: row.position.y += by
+				9:
+					var way: String = ["focus", "note", "signal", "exit"][dice.randi() % 4]
+					lost += int(h.group.current() != null)
+					_lose_window(way)
+					for i in dice.randi_range(1, 40):
+						if h.shown != "" or h.group.current() != null: faults.append("walk %d turn %d: '%s' up in a lost window (%s)" % [walk, turn, h.shown, way])
+						if dice.randi() % 4 == 0: root.update_mouse_cursor_state()
+						h.step(1.0 / 60.0)
+			if path.is_empty(): path = [h.at]
+			for to in path:
+				var was := h.under()
+				var held_by := h.group.current()
+				if held_by != from_row or was == held_by: nearest = INF
+				from_row = held_by
+				h.move(to.clamp(Vector2.ONE, Vector2(790, 790)))
+				if h.under() != was or was == null or does >= 7: pressed = null
+				var on := h.under()
+				if held_by != null and on != held_by:
+					var gap := h.at.distance_to(h.at.clamp(h.card.position, h.card.end))
+					if on != null and gap > nearest + Kit.TIP_SLOP + 1.0:
+						turns += 1
+						if h.group.current() != on: faults.append("walk %d turn %d: back on '%s' with the card of '%s'" % [walk, turn, on.name, h.shown])
+					nearest = minf(nearest, gap)
+				h.step(dice.randf_range(0.0, 0.03))
+				held += int(h.group.is_holding())
+			if does >= 7:   # whatever moved under the pointer, start the next turn from open ground
+				h.move(Vector2(795, 795))
+			if dice.randi() % 3 == 0:
+				for i in 30: h.step(1.0 / 60.0)
+				rests += 1
+				up_at_rest += int(h.shown != "")
+				var want := "" if h.under() == null or h.under() == pressed else str(h.under().name)
+				if h.shown != want and not (h.shown != "" and h.card.has_point(h.at)):
+					faults.append("walk %d turn %d: at rest on '%s' with the card of '%s'" % [walk, turn, want, h.shown])
+			for words in h.said:
+				var id := words.get_slice(" ", 1)
+				match words.get_slice(" ", 0):
+					"arm":
+						if lit != "": faults.append("walk %d turn %d: %s lit over %s" % [walk, turn, id, lit])
+						lit = id
+					"disarm": lit = "" if lit == id else lit
+					"open":
+						if up != "" or lit != id: faults.append("walk %d turn %d: %s opened over '%s' with '%s' lit" % [walk, turn, id, up, lit])
+						up = id
+					"close": up = "" if up == id else up
+			h.said.clear()
+			if up != h.shown or h.group.is_open() != (up != "") or (h.group.current() == null and lit != ""):
+				faults.append("walk %d turn %d: '%s' up, '%s' lit, the group on %s" % [walk, turn, up, lit, h.group.current()])
+		h.free_all()
+	check(faults.is_empty(), "9: %d random walks keep one lit row and its one card (%d faults, first: %s)" % [120, faults.size(), faults.slice(0, 2)])
+	check(held > 500 and rests > 500 and up_at_rest > 100 and turns > 50 and lost > 100, "9: the walks held a card %d times, turned back %d times, lost the window with a row lit %d times and rested %d times, %d of them on a card" % [held, turns, lost, rests, up_at_rest])
+
+
+# ---------------------------------------------------------------- 10: concentric corners
+func _check_concentric() -> void:
+	check(Kit.concentric_radius(6.0, 10.0) == 16.0 and Kit.concentric_radius(16.0, -10.0) == 6.0 and Kit.concentric_radius(4.0, -10.0) == 0.0, "10: the outer radius is the inner radius plus the gap, inward too, and never below a sharp corner")
+	var inner := StyleBoxFlat.new()
+	inner.set_corner_radius(CORNER_TOP_LEFT, 6)
+	inner.set_corner_radius(CORNER_TOP_RIGHT, 12)
+	inner.set_corner_radius(CORNER_BOTTOM_RIGHT, 3)
+	for k: float in [0.6, 0.9, 1.0, 1.3, 1.5, 2.2]:
+		var box := Kit.concentric_box(inner, 9.0, k, Color.BLACK, Color.WHITE, 1.0)
+		var shared := true
+		for corner: int in [CORNER_TOP_LEFT, CORNER_TOP_RIGHT, CORNER_BOTTOM_RIGHT]:
+			# the distance from the outer edge to the arc's centre, seen from the outer box and through the inner one
+			shared = shared and is_equal_approx(box.get_corner_radius(corner), box.get_margin(SIDE_LEFT) + inner.get_corner_radius(corner))
+		check(shared, "10: k %.1f: each outer arc shares its inner arc's centre" % k)
+		check(box.get_corner_radius(CORNER_BOTTOM_LEFT) == 0, "10: k %.1f: a square inner corner keeps a square outer one" % k)
+	var flush := Kit.concentric_box(inner, -4.0, 1.0, Color.BLACK, Color.WHITE, -3.0)
+	check(flush.get_margin(SIDE_LEFT) == 0.0 and flush.get_corner_radius(CORNER_TOP_LEFT) == 6, "10: a negative gap is no gap")
+	check(flush.border_width_left == 0 and flush.border_width_bottom == 0, "10: a negative edge is no edge (%d)" % flush.border_width_left)
+	check(inner.get_corner_radius(CORNER_TOP_LEFT) == 6 and inner.get_margin(SIDE_LEFT) == 0.0, "10: the inner box is read, never changed")
+	for name: String in Kit.ART_SPECS:
+		if not Kit.ART_SPECS[name].get("tile", false) and not Kit.art_box(name, 1.0) is StyleBoxTexture:
+			check(false, "10: %s is still the baked hex-chamfer art" % name)
+	check(Kit.frame_box(Kit.IDENTITY, 1.0) is StyleBoxTexture and Kit.frame_box(Kit.UTILITY, 1.0) is StyleBoxTexture, "10: the kit's frames keep their baked 60-degree chamfers")
+
+
+# ---------------------------------------------------------------- 11: stage the focus
+class Backdrop extends RefCounted:
+	var box := Node.new()
+	var world := Node3D.new()
+	var camera := Camera3D.new()
+	var sent := {}   # camera instance id -> the attributes the render server was last given
+
+	func _init(parent: Node) -> void:
+		parent.add_child(box)
+		box.add_child(world)
+		world.add_child(camera)
+		camera.current = true
+
+	func overlay(rm: Variant = false) -> Control:
+		var panel := Control.new()
+		panel.size = Vector2(1920, 1080)
+		box.add_child(panel)
+		stage_on(panel, rm)
+		return panel
+
+	func stage_on(panel: Node, rm: Variant = false) -> Kit.StageFocus:
+		var s := Kit.stage_focus(panel, rm)
+		s.manual = true
+		s.renderer = "forward_plus"
+		s.lens_sent.connect(func(cam: Camera3D, attributes: CameraAttributes) -> void: sent[cam.get_instance_id()] = attributes)
+		s.advance(0.0)
+		return s
+
+	func last(cam: Camera3D = null) -> CameraAttributes: return sent.get((cam if cam != null else camera).get_instance_id())
+	func lens(cam: Camera3D = null) -> CameraAttributesPractical: return Kit.StageFocus.lens_on(cam if cam != null else camera)
+
+	func view(parent: Node, area: Rect2, mode := SubViewport.UPDATE_ALWAYS) -> Camera3D:
+		var holder := SubViewportContainer.new()
+		holder.stretch = true
+		holder.position = area.position
+		holder.size = area.size
+		var vp := SubViewport.new()
+		vp.own_world_3d = true
+		var cam := Camera3D.new()
+		vp.add_child(cam)
+		holder.add_child(vp)
+		parent.add_child(holder)
+		vp.render_target_update_mode = mode   # after entering: the container switches its viewport on as it appears
+		cam.current = true
+		return cam
+
+
+func _settings_of(lens: CameraAttributes) -> Dictionary:
+	var out := {}
+	for p in lens.get_property_list():
+		if int(p["usage"]) & PROPERTY_USAGE_STORAGE:
+			out[p["name"]] = lens.get(p["name"])
+	return out
+
+
+func _check_stage() -> void:
+	var b := Backdrop.new(root)
+	var panel := b.overlay()
+	var s := Kit.stage_focus(panel)
+	check(panel.get_child_count() == 0 and panel.get_child_count(true) == 1 and Kit.stage_focus(panel) == s, "11: one stage per overlay, out of the way of its own children")
+	var scrim := ColorRect.new()
+	scrim.color = Color(0, 0, 0, 0.55)
+	panel.add_child(scrim)
+	s.dim(scrim)
+	check(scrim.self_modulate.a == 0.0 and s.level() == 0.0, "11: the dim starts from nothing")
+	s.advance(Kit.STAGE_TIME * 0.5)
+	var half := b.lens().dof_blur_amount
+	var whole := Kit.StageFocus.amount_for(b.camera, Kit.STAGE_BLUR)
+	check(half > 0.0 and half < whole and scrim.self_modulate.a > 0.0 and scrim.self_modulate.a < 1.0, "11: blur and dim rise together (%.3f, %.2f)" % [half, scrim.self_modulate.a])
+	s.advance(Kit.STAGE_TIME)
+	check(b.last() == b.lens() and b.lens().dof_blur_far_enabled and is_equal_approx(b.lens().dof_blur_amount, whole) and scrim.self_modulate.a == 1.0, "11: %.2f s later the picture is out of focus" % Kit.STAGE_TIME)
+	check(b.camera.attributes == null and scrim.color == Color(0, 0, 0, 0.55), "11: the camera node and the scrim's colour are never written to")
+	panel.free()
+	check(b.sent.has(b.camera.get_instance_id()) and b.last() == null and not b.camera.has_meta(Kit.StageFocus.LENS), "11: closing gives the camera back with no attributes, as it was")
+
+	# a camera whose owner already drives a lens
+	var own := CameraAttributesPractical.new()
+	own.exposure_multiplier = 1.4
+	own.dof_blur_far_enabled = true
+	own.dof_blur_far_distance = 90.0
+	own.dof_blur_far_transition = 40.0
+	own.dof_blur_amount = 0.075
+	own.dof_blur_near_enabled = true
+	own.dof_blur_near_distance = 3.0
+	b.camera.attributes = own
+	var before := _settings_of(own)
+	panel = b.overlay()
+	s = Kit.stage_focus(panel)
+	check(b.lens() != own and is_equal_approx(b.lens().dof_blur_far_distance, 90.0) and is_equal_approx(b.lens().dof_blur_amount, 0.075), "11: the pull starts from the owner's own blur, so nothing jumps")
+	s.advance(1.0)
+	check(is_equal_approx(b.lens().exposure_multiplier, 1.4) and b.lens().dof_blur_near_enabled and is_equal_approx(b.lens().dof_blur_near_distance, 3.0) and is_equal_approx(b.lens().dof_blur_amount, 0.075) and b.lens().dof_blur_far_distance < 1.0, "11: staged, the picture keeps the owner's exposure and near blur and never gets sharper than it was")
+	own.exposure_multiplier = 0.7   # the owner's cut goes on under the menu
+	s.advance(0.016)
+	check(is_equal_approx(b.lens().exposure_multiplier, 0.7), "11: what the owner changes meanwhile shows the same frame")
+	b.camera.attributes = null   # and an owner that takes its lens off leaves nothing of it on the picture
+	s.advance(0.016)
+	check(is_equal_approx(b.lens().exposure_multiplier, 1.0) and not b.lens().dof_blur_near_enabled and b.lens().dof_blur_far_enabled, "11: an owner that takes its lens off meanwhile leaves none of its settings behind")
+	b.camera.attributes = own
+	own.exposure_multiplier = 1.4
+	panel.free()
+	check(b.camera.attributes == own and b.last() == own and _settings_of(own) == before, "11: closing hands back the owner's very lens with every setting as it was")
+
+	# Settings over Pause, closed in either order
+	for first_out in [0, 1]:
+		var panels := [b.overlay(), null]
+		Kit.stage_focus(panels[0]).advance(1.0)
+		var full := b.lens().dof_blur_far_distance
+		panels[1] = b.overlay()
+		check(is_equal_approx(b.lens().dof_blur_far_distance, full) and Kit.stage_focus(panels[1]).level() == 1.0, "11: a second overlay starts at the blur already up")
+		panels[first_out].free()
+		check(b.last() == b.lens() and b.lens() != null and is_equal_approx(b.lens().dof_blur_far_distance, full), "11: with one of the two gone (%d) the picture holds" % first_out)
+		panels[1 - first_out].free()
+		check(b.last() == own and b.lens() == null, "11: the last one out gives the lens back")
+
+	# the scene leaves the tree while two overlays share its lens
+	var pair := [b.overlay(), b.overlay()]
+	for panel_n: Node in pair: Kit.stage_focus(panel_n).advance(1.0)
+	var home := b.camera.get_parent()
+	home.remove_child(b.camera)
+	b.sent.clear()
+	pair[0].free()
+	check(b.sent.is_empty() and Kit.StageFocus.amount_for(b.camera, 1.0) == 0.0 and b.lens() != null, "11: a camera out of the tree is sent no new lens, and the overlay still up keeps its hold")
+	pair[1].free()
+	check(b.last() == own and b.lens() == null and b.camera.attributes == own, "11: the last one out gives a detached camera its lens back too")
+	home.add_child(b.camera)
+	b.camera.current = true
+
+	# a host that starts with nothing open
+	panel = Control.new()
+	panel.size = Vector2(1920, 1080)
+	b.box.add_child(panel)
+	s = Kit.stage_focus(panel, false, false)
+	check(not s.on and b.lens() == null and s._views.is_empty(), "11: a stage that starts off looks for no picture and touches no camera")
+	b.stage_on(panel)
+	s.on = true
+	s.advance(1.0)
+	check(b.lens() != null, "11: and works once it is switched on")
+	panel.free()
+
+	# hidden, shown, switched off
+	panel = b.overlay()
+	s = Kit.stage_focus(panel)
+	s.advance(1.0)
+	panel.hide()
+	s.advance(0.016)
+	check(b.last() == own and s.level() == 0.0, "11: a hidden overlay lets go")
+	s.through_hide = true
+	s.advance(1.0)
+	check(b.last() == b.lens() and b.lens() != null, "11: unless another panel is standing in for it")
+	s.on = false
+	s.advance(0.016)
+	check(b.last() == own and not s.is_processing() and not node_added.is_connected(s._on_node_added), "11: a stage switched off runs nothing")
+	s.on = true
+	s.advance(1.0)
+	check(b.last() == b.lens() and b.lens() != null, "11: and comes back when switched on")
+
+	# the camera changes hands, and goes, while staged
+	var other := Camera3D.new()
+	b.world.add_child(other)
+	other.current = true
+	s.advance(0.016)
+	check(b.last() == own and b.lens() == null and b.last(other) == b.lens(other) and b.lens(other) != null, "11: the blur follows the camera in use and frees the last one")
+	other.free()
+	b.camera.current = true
+	s.advance(0.016)
+	check(b.last() == b.lens() and b.lens() != null, "11: a camera freed under the menu is no trouble")
+	panel.free()
+	check(b.last() == own, "11: and its successor comes back whole")
+
+	# Reduce Motion
+	panel = b.overlay(true)
+	check(Kit.stage_focus(panel).level() == 1.0, "11: Reduce Motion has it all in the opening frame")
+	panel.free()
+	Kit.force_reduce_motion = true
+	panel = b.overlay(null)
+	check(Kit.stage_focus(panel).level() == 1.0, "11: also when it is read from the player's setting")
+	Kit.force_reduce_motion = null
+	panel.free()
+
+	# where the blur has no place, the dim still does its work
+	var physical := CameraAttributesPhysical.new()
+	for why: String in ["the Compatibility renderer", "an orthographic camera", "physical attributes", "no camera"]:
+		b.sent.clear()
+		panel = Control.new()
+		b.box.add_child(panel)
+		if why == "an orthographic camera": b.camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		if why == "physical attributes": b.camera.attributes = physical
+		if why == "no camera": b.camera.current = false
+		scrim = ColorRect.new()
+		panel.add_child(scrim)
+		s = Kit.stage_focus(panel, false)
+		s.manual = true
+		s.renderer = "gl_compatibility" if why == "the Compatibility renderer" else "forward_plus"
+		s.advance(0.0)   # the opening step ran before the renderer had its stand-in name
+		s.lens_sent.connect(func(cam: Camera3D, attributes: CameraAttributes) -> void: b.sent[cam.get_instance_id()] = attributes)
+		s.dim(scrim)
+		s.advance(1.0)
+		check(b.sent.is_empty() and b.lens() == null and scrim.self_modulate.a == 1.0, "11: %s: dim only, no lens" % why)
+		panel.free()
+		b.camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+		b.camera.attributes = own
+		b.camera.current = true
+
+	# a CanvasLayer overlay with the game paused, on its own clock
+	var menu := CanvasLayer.new()
+	menu.layer = 60
+	b.box.add_child(menu)
+	s = b.stage_on(menu)
+	s.manual = false
+	paused = true
+	var began := Time.get_ticks_msec()
+	while s.level() < 1.0 and Time.get_ticks_msec() - began < 4000:
+		await process_frame
+	check(s.level() == 1.0, "11: the pull finishes while the game is paused")
+	paused = false
+	menu.visible = false
+	await process_frame
+	await process_frame
+	check(b.last() == own, "11: a menu layer that is put away lets go")
+	menu.free()
+	b.box.free()
+
+
+# The other pictures: 3D views drawn inside the interface (the sector map, the shipyard's bay).
+func _check_stage_views() -> void:
+	root.size = Vector2i(1920, 1080)
+	var b := Backdrop.new(root)
+	var layer := CanvasLayer.new()
+	layer.layer = 20
+	b.box.add_child(layer)
+	var page := Control.new()
+	page.size = root.get_visible_rect().size
+	layer.add_child(page)
+	var all := Rect2(Vector2.ZERO, page.size)
+	var map := b.view(page, all)
+	var portrait := b.view(page, Rect2(0, 0, 120, 90))
+	var still := b.view(page, all, SubViewport.UPDATE_ONCE)
+	var parked := b.view(page, all, SubViewport.UPDATE_DISABLED)
+	var dialog := Control.new()
+	dialog.size = page.size
+	layer.add_child(dialog)
+	var inside := b.view(dialog, all)
+	var after := Control.new()
+	layer.add_child(after)
+	var in_front := b.view(after, all)
+	var above := CanvasLayer.new()
+	above.layer = 40
+	b.box.add_child(above)
+	var over := b.view(above, all)
+	var s := b.stage_on(dialog)
+	s.advance(1.0)
+	check(b.lens(map) != null and b.lens() != null, "11: the live view behind a dialog goes out of focus with the main picture")
+	var at_1080 := b.lens().dof_blur_amount
+	root.size = Vector2i(3840, 2160)
+	s.advance(0.016)
+	check(is_equal_approx(at_1080, Kit.STAGE_BLUR) and is_equal_approx(b.lens().dof_blur_amount, at_1080 * 2.0), "11: a 4K picture is blurred over twice the pixels, so it looks as soft as at 1080 (%.3f, %.3f)" % [at_1080, b.lens().dof_blur_amount])
+	root.size = Vector2i(1920, 1080)
+	check(b.lens(portrait) == null and b.lens(still) == null and b.lens(parked) == null, "11: a small portrait, a one-shot picture and a parked view are left alone")
+	check(b.lens(inside) == null and b.lens(in_front) == null and b.lens(over) == null, "11: a view inside the dialog, after it or on a higher layer stays sharp")
+	var late := b.view(page, all)
+	s.advance(0.016)
+	check(b.lens(late) != null, "11: a view that arrives while the dialog is up joins in")
+	var holder := map.get_viewport().get_parent()
+	var watched: int = s._views.size()
+	for i in 3: holder.reparent(b.box if i % 2 == 0 else page)
+	holder.reparent(page)
+	page.move_child(holder, 0)
+	s.advance(0.016)
+	check(s._views.size() == watched and b.lens(map) != null, "11: a view that moves to another parent is watched once (%d, %d)" % [watched, s._views.size()])
+	holder.hide()
+	s.advance(0.016)
+	check(b.lens(map) == null and b.lens(late) != null, "11: a view that is put away is let go")
+	dialog.free()
+	check([map, late, b.camera].all(func(c: Camera3D) -> bool: return b.lens(c) == null and b.last(c) == null), "11: closing the dialog gives every picture back")
+	b.box.free()
