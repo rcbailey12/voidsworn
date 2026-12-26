@@ -15,13 +15,13 @@
         "text": [
           "Dock radio across the Ashfall dens says core R-5 Rook is pinging from the Hollow Sun wrecks. Half the belt is already warming up drives.",
           "Before your pack clears the rocks, {rival} hits your fuel depot. {rival_deed}",
-          "Ship {rival} a rigged trophy crate to settle the score tonight, or throw a pit brawl and feast to sharpen every captain before the jump."
+          "You can answer {rival} tonight, or you can feed your captains first."
         ],
         "options": [
           {
             "k": "rigged",
             "l": "Send a rigged trophy back",
-            "s": "Collect the dock bets and put your name on the blast. The noise pulls your hunter closer.",
+            "s": "The docks take bets on the blast. Your Hunter hears about it too.",
             "out": "The charge ships inside a stolen hull plate, and Rattlehold posts steep odds on your survival.",
             "r": {
               "cred": 40,
@@ -35,8 +35,8 @@
           {
             "k": "feast",
             "l": "Throw a pre-hunt pit feast",
-            "s": "Let the crews brawl, brag, and sharpen their edge before breaking orbit.",
-            "out": "Two days of pit bouts. Your howler brags over his eighth win and lets slip a Rattlehold broker's name.",
+            "s": "The crews fight it out before the jump, and every captain learns something.",
+            "out": "The pit runs for two days. Your howler brags over an eighth win and lets slip a Rattlehold broker's name.",
             "r": {
               "xp": 15
             },
@@ -54,7 +54,7 @@
         "text": [
           "A Rattlehold broker has Rook's wake-log up for bids. Armed clans crowd the docks while {rival} lurks outside waiting to jump the winner.",
           "{rival_line}",
-          "Smash the docking clamps and run dark in the fire, or pay the broker's price to dodge a three-way war.",
+          "Only one pack leaves with the log. Decide how you get it.",
           {
             "t": "Your howler knows this broker from the pit circuits and goes tight-jawed at the name.",
             "if": "flag:cs_party"
@@ -83,8 +83,8 @@
           {
             "k": "pay",
             "l": "Pay the asking price (80 credits)",
-            "s": "Paying square turns heads across the hall. An impressed Hullbreaker raider signs onto your flank.",
-            "out": "Your scrap-master dumps counted alloy on the counter, and an impressed raider captain signs onto your flank.",
+            "s": "A Hullbreaker raider sees you pay square and joins your pack.",
+            "out": "Your scrap-master counts the alloy out on the counter. The raider captain falls in behind you before the hall empties.",
             "r": {
               "cost": 80,
               "ship": "c_raider"
@@ -94,8 +94,8 @@
           {
             "k": "howler",
             "l": "Send your howler at the broker (30 credits)",
-            "s": "He pries a hunter weakness out of the broker after clearing an old pit debt.",
-            "out": "Old belt rivals. The broker forces your flag captain into the pit to clear the pack's blood-debt.",
+            "s": "Your howler settles an old pit debt and comes back with one of your Hunter's weaknesses.",
+            "out": "They are old belt rivals. The broker makes your flag captain fight a pit bout to clear the debt.",
             "r": {
               "cost": 30,
               "hunterIntel": 1,
@@ -111,7 +111,7 @@
           {
             "k": "fear",
             "l": "Remind the hall of the rigged crate",
-            "s": "No rival bids against you. The boast carries wide and draws your hunter closer.",
+            "s": "Nobody bids against you. Your Hunter hears about that too.",
             "out": "You drop one scorched rivet on the table, and every rival warlord remembers an urgent hull repair.",
             "r": {
               "hunterClock": 1
