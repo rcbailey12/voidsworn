@@ -4,7 +4,8 @@
 // Usage: node tools/ci/select_checks.js <file with one changed path per line>
 //   prints rules=true|false, skip_rows=<comma list of run_all_checks.js rows> and one "why:" line per decision.
 //   Also prints run_game, game_mode=none|full|area, game_areas=<JSON array of area groups>, game_shards=<JSON array of
-//   runners> and game_core_shard=<first runner>, which also runs the seeded bot battle and the fallback campaign reads.
+//   runners> and game_core_shard=<first runner>, which also runs the seeded bot battle and the fallback campaign reads
+//   (0 in a narrow lane, which runs neither).
 //   This standalone CLI uses the area plan only with GODOT_CHANGED_AREA_CHECKS=1. The live workflow plan (plan.js
 //   areaEnabled) is the other way round: area mode is on unless the variable is 0, false or full (case ignored), and a
 //   forced full run (main pushes, a hand dispatch without a base) is never area-scoped. Full mode keeps the timing-based shards.
@@ -16,12 +17,17 @@
 // Never weakens what a check tests; it only chooses when a check runs. A path ending in '/' covers that whole folder.
 const fs = require('fs');
 const path = require('path');
+const { createHash } = require('crypto');
 const { execFileSync } = require('child_process');
 const { isDoc } = require('./docs_only');
-const { listText } = require('./godot_registry');
+const { build, listText, testScripts } = require('./godot_registry');
 
-// Any of these runs every check, whatever else changed.
-const RUN_EVERYTHING = ['.github/', 'tools/ci/', 'contrib/opus/tools/run_all_checks.js'];
+// Issue 4735: linters and helpers in tools/ci/ that only Node code loads. The planner, the Godot jobs and the Godot checks
+// never do (select_checks_4083_tests proves it), so a change needs the standing rows and no Godot job.
+const NODE_TOOL_NAMES = '(?:[^/]*_lint[^/]*|date_near|(?:ceilings_guard|check_em_dashes|rules_data_audit|ui_unused_symbols)[^/]*)\\.js$';
+const NODE_TOOLS = new RegExp('^tools/ci/' + NODE_TOOL_NAMES);
+// Any of these runs every check, whatever else changed. The rest of tools/ci/ stays here, so a new file there does too.
+const RUN_EVERYTHING = ['.github/', new RegExp('^tools/ci/(?!' + NODE_TOOL_NAMES + ')'), 'contrib/opus/tools/run_all_checks.js'];
 
 // Keep the hashed paths in sync with sheet_fixture_hash.py --files. The planner's trusted sparse
 // checkout has only tools/ci, so it cannot read Python or the fixture record when planning a run.
@@ -73,7 +79,7 @@ const TOOL_DIRS = ['tools/pc/', 'tools/colab/', 'tools/blender/', 'tools/recipe/
 const STATION_INPUTS = ['tools/blender/kits/hegemony_station/debris.py', 'tools/blender/kits/hegemony_station/production_finish.py'];
 const GAME_TOOLS = ['tools/blender/vfx/weapon_layers/', 'tools/pc/godot_check_profile.js',
   'contrib/opus/tools/authored_fx_allow.json', ...STATION_INPUTS];
-const isToolOnly = p => covers(TOOL_DIRS, p) && !covers(GAME_TOOLS, p);
+const isToolOnly = p => covers([...TOOL_DIRS, NODE_TOOLS], p) && !covers(GAME_TOOLS, p);
 const docsOrToolsOnly = list => list.every(p => isDoc(p) || isToolOnly(p));
 
 // Sources shared by the whole game, including campaign, round and career save owners.
@@ -129,7 +135,7 @@ function gamePlan(list, enabled, balance = true) {
   if (core) return full(`${core} is a core or CI input, so all Godot shards run`);
   const hits = new Map();
   for (const file of list) {
-    if (isDoc(file)) continue;
+    if (isDoc(file) || isToolOnly(file)) continue;
     const groups = GAME_GROUPS.filter(g => covers(g.inputs, file));
     if (!groups.length) return full(`${file} is not mapped to a game area, so all Godot shards run`);
     for (const group of groups) if (!hits.has(group.shard)) hits.set(group.shard, file);
@@ -151,6 +157,70 @@ function gamePlan(list, enabled, balance = true) {
       : `Godot ${name} group skipped: no changed path matches its inputs`),
   };
 }
+
+// Issue 4735: two kinds of change need one runner with a few named checks, not an area. Each lane travels in the area plan's
+// own numbers, which plan.js hands to the runner. The runner asks checksForShard for the checks behind each number.
+//   Story arcs: only godot/story/data/arcs/*.json changed. STORY_LANE runs every check that loads the story layer.
+//   Tests: only plain test scripts changed, so no shipped file did. Each script has its own number, made from its path. The
+//   runner adds the checks that load the script and the ones that read every script in the game.
+// A lane runs the list proof (runner 1 always does), but not the bot battle, the campaign reads or the rules jobs.
+// Anything a lane cannot prove, such as a deleted test or one with its own workflow step, keeps the plan it had.
+const STORY_ARCS = /^godot\/story\/data\/arcs\/[\w-]+\.json$/;
+const STORY_LANE = 100;
+// The text playtest binds the arcs itself, so a check that starts it counts as naming them.
+const STORY_LAYER = /story\/(?:data\b|arc\.gd|story\.gd)|\b(?:arc_beat|arc_source|bind_story_arcs|load_arc)\b|\btext_playtest\.gd\b/;
+// Checks that reach the layer and do not name it: two through the campaign, two through a run that the real Main starts or
+// continues, whose host attaches the story. select_checks_4083_tests fails on a new check of that kind until it is placed.
+const STORY_CHECKS = ['story_beat3_test', 'story_buff_resume_test', 'pause_menu_4302_check', 'title_continue_test'];
+const PLAIN_TEST = /^godot\/(?!(?:.*\/)?(?:saves?|saved|fixtures)\/)(?:[\w.-]+\/)*test\/(?:[\w.-]+\/)*[\w-]+_(?:check|test)\.gd$/;
+const TEST_LANE = 1000;
+const testLane = script => TEST_LANE + parseInt(createHash('sha256').update(script).digest('hex').slice(0, 12), 16);
+// Three checks run at a time, so this is 480 s on the runner: the limit ci_plan_tests sets for an area runner too.
+const TEST_LANE_SECONDS = 1440, TEST_LANE_SCRIPTS = 40;
+// These checks read the text of every .gd file under godot/, test scripts included (select_checks_4083_tests looks for more).
+const SOURCE_SCANS = ['faction_colour_source_check', 'hud_svg_keep_4297_check'];
+
+// The current checkout's index, read as data: which of these files are plain tracked files, the check list and its times.
+// In the workflow that is the candidate commit. The runner looks again in the merged tree.
+function readIndex(files) {
+  const git = (...args) => execFileSync('git', args,
+    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  return {
+    tracked: git('ls-files', '--full-name', '--stage', '-z', '--', ...files.map(file => ':(top,literal)' + file)).split('\0')
+      .map(entry => /^100644 [a-f0-9]+ 0\t([^\0]+)$/.exec(entry)?.[1]),
+    list: git('show', ':godot/tools/ci/godot_checks.txt'),
+    times: git('show', ':godot/tools/ci/godot_check_times.txt'),
+  };
+}
+
+// The numbers of these test scripts, or null when one runner cannot stand in for the wider plan.
+function testLanes(files, read) {
+  const scripts = files.map(file => file.slice('godot/'.length));
+  if (scripts.length > TEST_LANE_SCRIPTS || scripts.some(script => RULES_ENTRY_SCRIPTS.includes(script))) return null;
+  try {
+    const { tracked, list, times } = read(files);
+    if (!files.every(file => tracked.includes(file))) return null;
+    // A step row, a gpu row and a retired row are not in here, so a change to one of those scripts keeps its wider plan.
+    const rows = new Map([...headlessRows(build({ text: list, files: scripts }).lines.join('\n'))].map(row => [row.script, row.name]));
+    if (!scripts.every(script => rows.has(script))) return null;
+    const seconds = new Map(times.split(/\r?\n/).map(line => line.split(' ')));
+    const total = scripts.reduce((sum, script) => sum + Number(seconds.get(rows.get(script)) ?? 10), 0);
+    if (!Number.isFinite(total) || total > TEST_LANE_SECONDS) return null;   // a time that is not a number proves nothing
+  } catch { return null; }
+  return scripts.map(testLane).sort((a, b) => a - b);
+}
+
+function narrowLane(list, enabled, read = readIndex) {
+  if (!enabled || list.some(file => covers(RUN_EVERYTHING, file))) return null;
+  const game = [...new Set(list)].filter(file => !isDoc(file) && !isToolOnly(file));
+  if (!game.length) return null;
+  const story = game.every(file => STORY_ARCS.test(file));
+  const gameAreas = story ? [STORY_LANE] : game.every(file => PLAIN_TEST.test(file)) ? testLanes(game, read) : null;
+  return gameAreas && { gameMode: 'area', gameAreas, gameShards: [1], gameCoreShard: 0, why: [
+    story ? `Godot story lane: only story arc text changed (${named(game)}), so one runner runs the checks that load the story layer`
+      : `Godot test lane: only test scripts changed (${named(game)}), so one runner runs them and the checks that read them`] };
+}
+const hostedGamePlan = (list, enabled, read) => narrowLane(list, enabled, read) ?? gamePlan(list, enabled);
 
 // Read literal GDScript links, including nested-class extends. Skip comments and unrelated strings.
 const INPUT_TOKENS = new RegExp([
@@ -204,8 +274,42 @@ function groupChecks(list, shard, readSource = readGodotSource) {
   return selected;
 }
 
-const checksForShard = (shard, dir = GODOT_DIR) =>
-  groupChecks(listText(dir), shard, script => readGodotSource(script, dir));
+function storyChecks(list, readSource) {
+  const names = [...headlessRows(list)].filter(({ name, script }) => script.startsWith('story/') || STORY_CHECKS.includes(name) ||
+    STORY_LAYER.test(readSource(script))).map(({ name }) => name);
+  if (!names.length) throw new Error('no named checks for the story lane');
+  return names;
+}
+
+// The checks behind one changed test script: itself, every check that names it, directly or through another test script,
+// and the checks that read every script. An unknown number or a check this lane cannot run must fail, never run nothing.
+function changedTestChecks(lane, list, scripts, readSource) {
+  const changed = scripts.filter(script => PLAIN_TEST.test('godot/' + script) && testLane(script) === lane);
+  if (changed.length !== 1) throw new Error(`unknown Godot area: ${lane}`);
+  const users = new Map(scripts.map(script => [script, []]));
+  for (const script of scripts) {
+    for (const [, ref] of readSource(script).matchAll(/["']([^"'\r\n]+\.gd)["']/g)) {
+      for (const file of new Set([path.posix.normalize(ref.replace(/^res:\/\//, '')), path.posix.join(path.posix.dirname(script), ref)])) {
+        users.get(file)?.push(script);
+      }
+    }
+  }
+  const needed = new Set(changed);
+  for (const script of needed) for (const user of users.get(script)) needed.add(user);   // visits what it adds
+  const step = list.split(/\r?\n/).map(line => line.split('|')).find(([kind, script, setup]) =>
+    kind === 'headless' && needed.has(script) && setup?.startsWith('step:'));
+  if (step) throw new Error(`${changed[0]} reaches ${step[1]}, which runs in its own workflow step. Dispatch the full checks`);
+  const rows = [...headlessRows(list)];
+  if (!rows.some(({ script }) => script === changed[0])) throw new Error(`${changed[0]} is not a headless check in this tree. Dispatch the full checks`);
+  return rows.filter(({ name, script }) => needed.has(script) || SOURCE_SCANS.includes(name)).map(({ name }) => name);
+}
+
+function checksForShard(shard, dir = GODOT_DIR) {
+  const list = listText(dir), readSource = script => readGodotSource(script, dir);
+  if (shard === STORY_LANE) return storyChecks(list, readSource);
+  if (shard >= TEST_LANE) return changedTestChecks(shard, list, testScripts(dir), readSource);
+  return groupChecks(list, shard, readSource);
+}
 
 // Local runs target changed game areas. Keep the battle/fx group intact here:
 // spreading its work over hosted runners is a scheduling decision.
@@ -245,12 +349,12 @@ function replay(ref, makePlan) {
       if (!pr || seen.has(pr) || !paths.some(file => file.startsWith('godot/'))) continue;
       seen.add(pr);
       const files = paths.filter(Boolean);
-      const plan = gamePlan(files, true);
+      const plan = hostedGamePlan(files, true);
       const { outputs } = makePlan({ paths: files, prHead: sha, prepare: true, area: true });
       if (!outputs.run_game || !outputs.run_godot_prepare || outputs.game_shards !== JSON.stringify(plan.gameShards) ||
           outputs.game_core_shard !== plan.gameCoreShard) throw new Error(`lost Godot coverage for PR #${pr}`);
       const skip = GAME_GROUPS.filter(g => plan.gameMode === 'area' && !plan.gameAreas.includes(g.shard)).map(g => g.name);
-      const reason = plan.gameMode === 'full' ? plan.why[0] : 'no changed path matches the skipped groups';
+      const reason = plan.gameMode === 'full' || !plan.gameCoreShard ? plan.why[0] : 'no changed path matches the skipped groups';
       rows.push(`| #${pr} | ${sha.slice(0, 9)} | ${skip.join(', ') || 'None'} | ${reason.replace(/\|/g, '\\|')} |`);
       if (rows.length === 30) break;
     }
@@ -401,7 +505,7 @@ const ROW_GROUPS = [
       ...opusFiles(['test_teardown', 'job_bat_lint', 'gpu_test_fixture']),
       'contrib/opus/pc/2533/capture_pilots.bat', 'contrib/opus/pc/2827/capture_rows.json']),
   // Issue 4532: the job reads its shot list and the bench, builds its packet with the picture tools, and names hulls
-  // from the hull table. tools/ci/ changes run every row already.
+  // from the hull table. pre_push_lint.js, which it loads, has its own entry in ROW_INPUTS.
   opusGroup('Where Ryan Plays', ['where_ryan_plays_tests'], ['tools/pc/', 'godot/bench/', 'godot/render/hull_table.gd',
     'tools/picture_provenance.py', 'tools/picture_font.json', ...opusFiles(['find_python'])]),
   // The cleanup fixture also asserts the wording of RULEBOOK 3.3. A change to the
@@ -444,17 +548,20 @@ const ROW_GROUPS = [
     .map(([row, inputs]) => ({ what: row, inputs, rows: [row] })),
 ];
 
-// ci_false_red_3050_tests also holds the claude/ PR wording of these two documents. An edit there needs that row only,
-// not the slower CI fixtures in its group.
-const ROW_INPUTS = { ci_false_red_3050_tests: ['docs/RULEBOOK.md', 'CLAUDE.md'] };
+// ci_false_red_3050_tests also holds the claude/ PR wording of these two documents. Issue 4735: prepush_check_tests starts
+// the pre-push lint, and the other two load it through review_verdict.js. An edit there needs these rows, not their groups.
+const LINT_READER = ['tools/ci/pre_push_lint.js'];
+const ROW_INPUTS = { ci_false_red_3050_tests: ['docs/RULEBOOK.md', 'CLAUDE.md'], prepush_check_tests: LINT_READER,
+  board_events_review_tests: LINT_READER, where_ryan_plays_tests: LINT_READER };
 
 const covers = (list, file) => list.some(entry => entry instanceof RegExp ? entry.test(file) :
   entry.endsWith('/') ? file.startsWith(entry) : file === entry);
 const named = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' + (list.length - 3) + ' more' : '');
 
-function select(paths, areaEnabled = false) {
+// read replaces the Git index in tests.
+function select(paths, areaEnabled = false, read = readIndex) {
   const list = paths.map(p => p.trim()).filter(Boolean);
-  const { why: gameWhy, ...game } = gamePlan(list, areaEnabled);
+  const { why: gameWhy, ...game } = hostedGamePlan(list, areaEnabled, read);
   const browserSkips = list.length && !list.some(p => covers(BROWSER_INPUTS, p)) ? BROWSER_ROWS : [];
   const browserWhy = browserSkips.length ? ['Frozen browser rows skipped: none of their inputs changed.'] : [];
   const everything = why => ({ rules: true, runGame: true, skipRows: browserSkips, browserSkips, ...game,
@@ -463,8 +570,11 @@ function select(paths, areaEnabled = false) {
   const trigger = list.find(p => covers(RUN_EVERYTHING, p));
   if (trigger) return everything(`${trigger} changes the workflow or the check selection, so every check runs`);
   const why = [];
-  const rulesHit = list.find(p => covers(RULES_INPUTS, p));
+  // A narrow lane holds no rules input: story arcs are not one, and it refuses the test scripts the rules jobs start.
+  const lane = game.gameMode === 'area' && !game.gameCoreShard;
+  const rulesHit = !lane && list.find(p => covers(RULES_INPUTS, p));
   why.push(rulesHit ? `rules jobs run: ${rulesHit} is a rules input`
+    : lane ? 'rules jobs skipped: this change runs in one narrow Godot lane'
     : `rules jobs skipped: none of the ${list.length} changed file(s) is under ${named(RULES_INPUTS)}`);
   const skipRows = [];
   for (const group of ROW_GROUPS) {
@@ -535,6 +645,11 @@ function selfTest() {
     [['docs/a.md', '.github/workflows/checks.yml'], true],
     [['.github/actions/setup-godot/action.yml'], true],
     [['tools/ci/select_checks.js'], true],
+    [['tools/ci/ui_voice_lint_baseline.json'], true],
+    [['tools/ci/ui_voice_lint.js', 'tools/ci/plan.js'], true],
+    [['tools/ci/ui_voice_lint.js', 'tools/ci/ceilings_guard_tests.js'], false, []],
+    [['tools/ci/date_near.js'], false, [seat]],
+    [['tools/ci/pre_push_lint.js'], false, ['prepush_check_tests', 'board_events_review_tests', 'where_ryan_plays_tests']],
     [['contrib/opus/tools/run_all_checks.js'], true],
     [[], true],
     [['docs/examples/AGENTS.md'], false, [retired]],
@@ -573,7 +688,9 @@ function selfTest() {
     [['godot/audio/a.wav', 'godot/music/b.ogg', 'docs/a.md'], [1], [4]],
     [['godot/portraits/a.webp'], [1], [5]],
     [['godot/ui/battle/hud.gd'], [1, 2, 3, 4], [2, 6]],
-    [['godot/ui/battle/hud.gd', 'tools/recipe/kit.py'], FULL_GAME_SHARDS],
+    [['godot/ui/battle/hud.gd', 'tools/recipe/kit.py', 'tools/ci/ui_voice_lint.js'], [1, 2, 3, 4], [2, 6]],
+    [['godot/ui/battle/hud.gd', 'tools/pc/godot_check_profile.js'], FULL_GAME_SHARDS],
+    [['godot/ui/battle/hud.gd', 'contrib/opus/tools/run_all_checks.js'], FULL_GAME_SHARDS],
     [['godot/ui/battle/hud.gd', 'godot/scenes/battle/test/hud_test.gd'], FULL_GAME_SHARDS],
     [['godot/ui/battle/hud.gd', 'godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], [1, 2, 3, 4], [2, 3, 4, 6]],
     [['godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], [1, 2, 3], [2, 3, 4]],
@@ -586,9 +703,11 @@ function selfTest() {
     ...['godot/main/main.gd.uid', 'godot/campaign/round_save.gd', 'godot/campaign/test/saved/a.json',
       'godot/scenes/battle/save_quit_handoff.gd'].map(p => [[p], FULL_GAME_SHARDS]),
   ];
+  // No index: a test script keeps its area plan when the check list cannot be read.
+  const noIndex = () => { throw new Error('no index'); };
   for (const [paths, want, areas = []] of areaCases) {
     const off = select(paths);
-    const on = select(paths, true);
+    const on = select(paths, true, noIndex);
     const mode = areas.length ? 'area' : 'full';
     const skipped = GAME_GROUPS.filter(g => areas.length && !areas.includes(g.shard));
     if (off.gameMode !== 'full' || off.gameShards.join() !== FULL_GAME_SHARDS.join() || off.gameCoreShard !== 1 ||
@@ -598,6 +717,29 @@ function selfTest() {
         skipped.some(g => !on.why.some(line => line.startsWith(`Godot ${g.name} group skipped: `)))) {
       bad++;
       console.log(`FAIL: ${JSON.stringify(paths)} gave game_mode=${on.gameMode} game_shards=${on.gameShards} areas=${on.gameAreas}, want ${mode} ${want} areas=${areas}`);
+    }
+  }
+  // Issue 4735: the narrow lanes, with a made-up index.
+  const arc = 'godot/story/data/arcs/chorus.json', test = 'godot/fx/test/a_check.gd', other = 'godot/rules/test/b_test.gd';
+  const index = files => ({ tracked: files.filter(file => !file.includes('gone')), times: 'slow_check 1441\na_check 20\n',
+    list: 'headless|fx/test/seam_check.gd|step:its own step|-|x\ngpu|fx/test/window_check.gd|-|-|x\n' });
+  const lanes = [
+    [[arc, 'godot/story/data/arcs/new_one.json', 'docs/a.md', 'tools/pc/runner.ps1'], [STORY_LANE]],
+    [[test, 'contrib/opus/tools/story_copy_tests.js'], [testLane('fx/test/a_check.gd')]],
+    [[test, other, test], [testLane('fx/test/a_check.gd'), testLane('rules/test/b_test.gd')].sort((a, b) => a - b)],
+    ...[[arc, test], [arc, 'godot/story/data/arcs.json'], [arc, 'godot/story/arc.gd'], [arc, '.github/a.yml'], [test, 'godot/fx/fx.gd'],
+      [test, 'godot/fx/test/helper.gd'], [test, 'godot/tools/ci/godot_checks.txt'], [test, 'tools/ci/plan.js'],
+      ['godot/fx/test/gone_check.gd'], ['godot/fx/test/seam_check.gd'], ['godot/fx/test/window_check.gd'], ['godot/fx/test/slow_check.gd'],
+      ['godot/rules/test/saved/a_check.gd'], ['godot/rules/test/safety/ruled_numbers_test.gd'], ['godot/fx/a_check.gd'],
+      ['godot/fx/test/a_check.gd.uid'], ['godot/rules/test/saved/results.json'], [], ['docs/a.md'],
+      Array.from({ length: TEST_LANE_SCRIPTS + 1 }, (_, i) => `godot/ui/test/n${i}_check.gd`)].map(paths => [paths, null]),
+  ];
+  for (const [paths, want] of lanes) {
+    const on = select(paths, true, index), off = select(paths, false, index), narrow = on.gameMode === 'area' && !on.gameCoreShard;
+    if (narrow !== Boolean(want) || off.gameMode !== 'full' || on.skipRows.join() !== off.skipRows.join() ||
+        (want ? on.gameAreas.join() !== want.join() || on.gameShards.join() !== '1' || on.rules || !on.runGame : on.rules !== off.rules)) {
+      bad++;
+      console.log(`FAIL: lane for ${JSON.stringify(paths)} gave areas=${on.gameAreas} shards=${on.gameShards} rules=${on.rules}, want ${want}`);
     }
   }
   // The existing changes job has a sparse checkout without the Godot list.
@@ -639,13 +781,13 @@ function selfTest() {
     console.log('FAIL: area groups did not cover the runnable list or dropped a cross-area check');
   }
   console.log(bad ? `FAIL: ${bad} selection or group checks` :
-    `PASS: ${cases.length} existing selection cases, ${areaCases.length} area cases, ${names.size} headless checks covered\n` +
+    `PASS: ${cases.length} existing selection cases, ${areaCases.length} area cases, ${lanes.length} lane cases, ${names.size} headless checks covered\n` +
     `PASS: audio-only fixture runs named checks ${audioRuns.join(', ')} with the core on shard ${audio.gameCoreShard} and rules jobs off`);
   return bad ? 1 : 0;
 }
 
 // Export before the replay CLI loads the planner, which uses this module.
-module.exports = { select, checksForShard, localGameChecks, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
+module.exports = { select, checksForShard, testLane, STORY_LANE, SOURCE_SCANS, NODE_TOOLS, localGameChecks, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
   RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS, headlessRows };
 
 if (require.main === module) {
