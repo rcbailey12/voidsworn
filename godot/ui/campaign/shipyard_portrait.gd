@@ -298,6 +298,7 @@ static func _pins_for(key: String) -> Dictionary:
 ## Reads the hull's hp_w<slot>_<gun>_<arc>_<n> points (docs/ship_pipeline/HARDPOINTS.md) along the camera's axes: +X (bow) is right
 ## and +Z (starboard) is down. guns is derive(ship)["weapons"]. A point counts only when its name holds that slot's gun, since a
 ## variant can wear its class hull, and a gun left without one gets an outline pin. With no guns: every point, as named.
+## A muzzle past the edge of the picture has its pin just inside that edge.
 static func pins_of(root: Node3D, center: Vector3, span: float, aspect: float = 0.5, guns: Array = []) -> Dictionary:
 	var out := {}
 	var pattern := RegEx.create_from_string("^hp_w(\\d+)_([A-Za-z0-9_]+)_[FTPS]_\\d+$")   # fx_hull.gd HP_RE "gun"
@@ -317,7 +318,7 @@ static func pins_of(root: Node3D, center: Vector3, span: float, aspect: float = 
 			up = up.get_parent_node_3d()
 		if not out.has(slot):
 			out[slot] = [] as Array[Vector2]
-		out[slot].append(Vector2(0.5 + (at.origin.x - center.x) / span, 0.5 + (at.origin.z - center.z) / (span * aspect)))
+		out[slot].append(Vector2(0.5 + (at.origin.x - center.x) / span, 0.5 + (at.origin.z - center.z) / (span * aspect)).clampf(0.01, 0.99))
 	return ShipyardDiagram.fill_pins(guns, out)
 
 

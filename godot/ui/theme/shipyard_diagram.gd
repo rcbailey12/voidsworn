@@ -853,11 +853,14 @@ static func _short_weapon_name(full: String, arc: String, kind: String) -> Strin
 # ---------------------------------------------------------------- the plan bay's pins and cards (issue 4760)
 
 ## The picture of the ship in the plan bay: up to 760 px and 0.66 of the bay wide. With a card column off the bow it stands left of
-## the middle, and it is smaller where that lets the whole column stand clear of the bow.
+## the middle, and it is smaller where that lets the whole column stand clear of the bow, or two short cards fit over a ship too
+## wide for that.
 static func bay_ship(bay_size: Vector2, column: bool, k: float) -> Rect2:
 	var cx := bay_size.x * (0.36 if column else 0.5)
 	var w := minf(minf(float(Kit.px(760.0, k)), bay_size.x * 0.66), bay_size.y)
 	var clear := 2.0 * (bay_size.x - float(Kit.px(CARD_SIZE.x + BAY_PAD + BAY_STEP * 7.0, k)) - cx)
+	if clear < bay_size.x * 0.36:
+		clear = 4.0 * (bay_size.y * 0.5 - title_rect(Rect2(), k).end.y - float(Kit.px(BAY_PAD, k) * 3 + Kit.px(CARD_SHORT, k) * 2 + 1))
 	if column and clear >= bay_size.x * 0.36:
 		w = minf(w, clear)
 	return Rect2(cx - w * 0.5, bay_size.y * 0.5 - w * 0.25, w, w * 0.5)
@@ -892,7 +895,8 @@ static func pin_layout(guns: Array, pins: Dictionary, box: Rect2, ship: Rect2, k
 		var span: Rect2 = Array(at).reduce(func(r: Rect2, p: Vector2) -> Rect2: return r.expand(p), Rect2(at[0], Vector2.ZERO))
 		rows.append({"slot": i, "pins": at, "span": span})
 		by[["P", "S"].find(str(guns[i]["arc"]))].append(rows[i])   # not found is -1, the last list: the right side
-	# Full cards first, then a short column, then short edges, then both. The last stands even if it has to touch the ship.
+	# Full cards first, then a short column, then short edges, then both, until the cards fit and no comb crosses a lane. The last
+	# stands even in a bay too small for that, and still reaches every mount.
 	var tall := [float(Kit.px(CARD_SIZE.y, k)), float(Kit.px(CARD_SHORT, k))]
 	for form in 4:
 		if _place(by, box, ship, tall[form / 2], tall[form % 2], k):
@@ -901,8 +905,8 @@ static func pin_layout(guns: Array, pins: Dictionary, box: Rect2, ship: Rect2, k
 		"pins": g["pins"], "short": g["card"].size.y < tall[0]})
 
 
-# One try at the whole bay. False when the side cards did not fit clear of the ship. Each side leader runs over the hull in its own
-# lane, above or below all of these mounts, with the gun nearest the stern outermost, so no comb crosses another's lane.
+# One try at the whole bay. False when the side cards did not fit clear of the ship, or when two of their combs meet. Each side
+# leader runs over the hull in its own lane, above or below all of these mounts, with the gun nearest the stern outermost.
 static func _place(by: Array, box: Rect2, ship: Rect2, edge_h: float, h: float, k: float) -> bool:
 	var gap := float(Kit.px(BAY_PAD, k))
 	var step := float(Kit.px(BAY_STEP, k))
@@ -954,12 +958,14 @@ static func _place(by: Array, box: Rect2, ship: Rect2, edge_h: float, h: float, 
 		var turn := _nest(lanes, order.map(func(g: Dictionary) -> float: return g["from"].y))
 		for i in order.size():
 			order[i]["turn"] = edge + step * float(turn[i] + 1)
+	var apart := true
 	for row: Array in split:
 		var wall := INF
 		for g: Dictionary in row:
-			g["leader"] = _comb(PackedVector2Array([g["from"], Vector2(g["turn"], g["from"].y)]), g["lane"], g["pins"], wall)
+			g["leader"] = _comb(PackedVector2Array([g["from"], Vector2(g["turn"], g["from"].y)]), g["lane"], g["pins"])
+			apart = apart and g["span"].end.x < wall   # a tooth level with a mount nearer the bow would cross that gun's lane
 			wall = minf(wall, g["span"].position.x)
-	return side.size() <= fits[0] if beside else split[0].size() <= fits[0] and split[1].size() <= fits[1]
+	return apart and (side.size() <= fits[0] if beside else split[0].size() <= fits[0] and split[1].size() <= fits[1])
 
 
 # Cards along the top (s 0) or the bottom (s 1) in the order of their pins, and the ground they take. They stand beside the ship's
@@ -996,7 +1002,7 @@ static func _edge_cards(row: Array, s: int, area: Rect2, title: Rect2, wall: flo
 		var line := PackedVector2Array([Vector2(stems[i], _face(card, s))])
 		if stems[i] < card.position.x:
 			line = PackedVector2Array([Vector2(card.position.x, card.get_center().y), Vector2(stems[i], card.get_center().y)])
-		row[i]["leader"] = _comb(line, near + lane * float(turn[i] + 1) * (-1.0 if s == 0 else 1.0), row[i]["pins"], INF)
+		row[i]["leader"] = _comb(line, near + lane * float(turn[i] + 1) * (-1.0 if s == 0 else 1.0), row[i]["pins"])
 	return ground
 
 
@@ -1033,14 +1039,13 @@ static func _nest(from: Array, to: Array) -> Array:
 	return out
 
 
-# The leader so far, then along its lane with a tooth to each mount, ending on one. A tooth past wall would cross a lane, so it stops.
-static func _comb(line: PackedVector2Array, lane: float, pins: PackedVector2Array, wall: float) -> PackedVector2Array:
+# The leader so far, then along its lane with a tooth to every mount, ending on one.
+static func _comb(line: PackedVector2Array, lane: float, pins: PackedVector2Array) -> PackedVector2Array:
 	var teeth := Array(pins)
 	teeth.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x > b.x or (a.x == b.x and a.y < b.y))
 	line.append(Vector2(line[-1].x, lane))
-	for i in teeth.size():
-		if teeth[i].x < wall or i == teeth.size() - 1:
-			line.append_array([Vector2(teeth[i].x, lane), teeth[i], Vector2(teeth[i].x, lane)])
+	for tooth: Vector2 in teeth:
+		line.append_array([Vector2(tooth.x, lane), tooth, Vector2(tooth.x, lane)])
 	return line.slice(0, -1)
 
 

@@ -3,10 +3,12 @@ extends SceneTree
 ##   1. Mounts: a hand-built hull gives exact places, port above starboard, through a turned turret and a scaled hull.
 ##   2. Gun ids: a point named for another gun is not used. That gun gets an outline pin on its own side.
 ##   3. Cache: a fresh, a cached and a still-drawing picture carry the same pins, and nobody can edit the kept ones.
-##   4. Layout: all 52 hulls at three bay sizes and two text sizes. No card meets a card, the ship's name, the ship or the edge,
-##      and no leader touches another leader or another gun's card. The hardest hulls run again with their real mounts.
-##   5. Bay off: the arc diagram's geometry is main's (8788f6507c) for every hull, and turning the bay on and off leaves it so.
-##   6. None of it changes the run or the save.
+##   4. Bounds: no pin leaves the picture, with every installed model's mounts and with muzzles past each edge.
+##   5. Layout: all 52 hulls at three bay sizes and four text sizes, and the scales between them, with outline pins and with real
+##      mounts. No card meets a card, the ship's name, the ship or the edge, every leader reaches every mount of its gun, and no
+##      leader touches another leader or another gun's card.
+##   6. Bay off: the arc diagram's geometry is main's (8788f6507c) for every hull, and turning the bay on and off leaves it so.
+##   7. None of it changes the run or the save.
 
 const CheckGuard := preload("res://tools/ci/check_guard.gd")
 const Campaign := preload("res://campaign/campaign.gd")
@@ -18,20 +20,65 @@ const Kit := preload("res://ui/theme/orders_kit.gd")
 
 const PIXELS := Vector2i(1024, 512)
 const BAYS := [Vector2(1148, 972), Vector2(1021, 760), Vector2(705, 900)]
-const SCALES := [1.0, 1.3]
-## Real mounts read from the installed hull files on Dec 26 2026, for the hulls whose guns sit among each other.
-const REAL := {
-	"cathedral": {0: [[0.65, 0.15], [0.58, 0.14], [0.51, 0.13], [0.44, 0.13], [0.37, 0.12]], 1: [[0.65, 0.85], [0.58, 0.86], [0.51, 0.87], [0.44, 0.87], [0.37, 0.88]],
-		2: [[0.92, 0.5]], 3: [[0.55, 0.38], [0.55, 0.37], [0.55, 0.63], [0.55, 0.62]]},
-	"h_interdictor": {0: [[0.94, 0.5]], 1: [[0.87, 0.53], [0.87, 0.47]], 2: [[0.98, 0.3], [0.98, 0.7]]},
-	"h_dominion": {0: [[0.65, 0.11], [0.64, 0.09]], 1: [[0.64, 0.91], [0.65, 0.89]], 2: [[0.96, 0.5]], 3: [[0.71, 0.34], [0.72, 0.35], [0.72, 0.65], [0.71, 0.66]]},
-	"h_boss": {0: [[0.43, 0.14], [0.41, 0.13]], 1: [[0.41, 0.87], [0.43, 0.86]], 2: [[0.44, 0.51], [0.44, 0.49]], 3: [[0.95, 0.5]], 4: [[0.24, 0.51], [0.24, 0.49]]},
-	"c_boss": {0: [[0.83, 0.21], [0.82, 0.18], [0.69, 0.2], [0.68, 0.16], [0.56, 0.18], [0.54, 0.15]], 1: [[0.82, 0.82], [0.83, 0.79], [0.68, 0.84], [0.54, 0.85]],
-		2: [[0.62, 0.57], [0.62, 0.54], [0.62, 0.5], [0.62, 0.46], [0.62, 0.43]], 3: [[0.73, 0.48], [0.73, 0.52], [0.32, 0.52], [0.32, 0.48]]},
-	"b_razor": {0: [[0.66, 0.06], [0.66, 0.94], [0.47, 0.13], [0.47, 0.9], [0.3, 0.22], [0.3, 0.8]], 1: [[0.92, 0.34]], 2: [[0.92, 0.67]]},
-	"i_boss": {0: [[1.01, 0.32]], 1: [[1.01, 0.67]], 2: [[0.29, 0.5]], 3: [[0.52, 0.5]], 4: [[0.75, 0.5]]},
-	"d_harvester": {0: [[0.76, 0.51], [0.76, 0.49]], 1: [[0.46, 0.51], [0.46, 0.49]], 2: [[0.91, 0.5]], 3: [[0.18, 0.51], [0.18, 0.49]]},
-	"d_totality": {0: [[0.43, 0.32]], 1: [[0.43, 0.67]], 2: [[0.87, 0.4]], 3: [[0.87, 0.59]], 4: [[0.66, 0.5], [0.66, 0.49]]},
+const SCALES := [0.9, 1.0, 1.15, 1.3]   # the four text sizes in Settings
+## Every installed model a hull wears and all of its gun points, as ShipView fits them on the picture, read on Dec 26 2026:
+## {model: {"<slot>_<gun>_<arc>": [[x, y], ...]}}. The three strike craft are left out: each craft of a wing carries its own.
+const MODELS := {
+	"B16_23": {"0_bioplasma_F": [[0.919, 0.404]], "1_bioplasma_F": [[0.919, 0.602]], "2_tendril_T": [[0.577, 0.513], [0.573, 0.498], [0.582, 0.499]],
+		"3_spores_T": [[0.689, 0.507], [0.529, 0.507], [0.348, 0.507]]},
+	"B19_11": {"0_bioplasma_F": [[0.883, 0.478]], "1_tendril_T": [[0.512, 0.497], [0.513, 0.459]]},
+	"B20_11": {"0_bioplasma_T": [[0.659, 0.489], [0.483, 0.564]], "1_bioplasma_F": [[0.914, 0.515]], "2_torp_F": [[0.966, 0.519]]},
+	"B21_11": {"0_tendril_T": [[0.661, 0.059], [0.661, 0.941], [0.474, 0.135], [0.473, 0.9], [0.304, 0.218], [0.304, 0.797]],
+		"1_tendril_F": [[0.917, 0.341]], "2_bioplasma_F": [[0.917, 0.668]]},
+	"B22_11": {"0_bioplasma_F": [[0.938, 0.495]], "1_spores_T": [[0.584, 0.56], [0.575, 0.56], [0.606, 0.525]]},
+	"C13s_23": {"0_autocannon_T": [[0.706, 0.545], [0.706, 0.489]]},
+	"C14s_23": {"0_torp_F": [[0.963, 0.591], [0.963, 0.557], [0.963, 0.574]],
+		"1_scatter_T": [[0.696, 0.66], [0.709, 0.622], [0.378, 0.669], [0.393, 0.634]]},
+	"C15s_23": {"0_scatter_P": [[0.795, 0.218], [0.782, 0.189], [0.492, 0.149], [0.481, 0.118]],
+		"1_scatter_S": [[0.782, 0.811], [0.795, 0.782], [0.481, 0.856], [0.492, 0.824]],
+		"2_torp_F": [[0.627, 0.544], [0.627, 0.5], [0.627, 0.456], [0.623, 0.544], [0.623, 0.5], [0.623, 0.456]],
+		"3_flak_T": [[0.3, 0.522], [0.3, 0.478], [0.527, 0.481], [0.527, 0.519]]},
+	"C16s_23": {"0_turret_T": [[0.817, 0.604], [0.817, 0.562]], "1_turret_T": [[0.313, 0.509], [0.313, 0.469]]},
+	"C19_51": {"0_scatter_P": [[0.825, 0.211], [0.816, 0.179], [0.691, 0.195], [0.68, 0.165], [0.556, 0.18], [0.544, 0.151]],
+		"1_scatter_S": [[0.816, 0.822], [0.825, 0.79], [0.68, 0.837], [0.691, 0.806], [0.544, 0.85], [0.556, 0.821]],
+		"2_htorp_F": [[0.62, 0.575], [0.62, 0.538], [0.62, 0.501], [0.62, 0.464], [0.62, 0.426], [0.617, 0.575], [0.617, 0.538], [0.617, 0.501], [0.617, 0.464], [0.617, 0.426]],
+		"3_flak_T": [[0.732, 0.482], [0.732, 0.519], [0.32, 0.522], [0.32, 0.479]]},
+	"D20_23": {"0_nlance_F": [[0.958, 0.5]], "1_torp_F": [[0.826, 0.531], [0.826, 0.469]]},
+	"D21_23": {"0_gauss_T": [[0.76, 0.512], [0.76, 0.488]], "1_gauss_T": [[0.456, 0.512], [0.456, 0.488]], "2_doom_F": [[0.914, 0.5]],
+		"3_gsentry_T": [[0.185, 0.508], [0.185, 0.492]]},
+	"D22_23": {"0_gauss_T": [[0.621, 0.51], [0.621, 0.49]], "1_gauss_T": [[0.462, 0.51], [0.462, 0.49]], "2_doom_F": [[0.917, 0.5]],
+		"3_flak_T": [[0.291, 0.517], [0.293, 0.508], [0.294, 0.5], [0.293, 0.492], [0.291, 0.483]]},
+	"D9_23": {"0_gauss_T": [[0.254, 0.514], [0.254, 0.486]]},
+	"E15": {"0_gauss_T": [[0.435, 0.323]], "1_gauss_T": [[0.435, 0.673]], "2_doom_F": [[0.872, 0.401]], "3_doom_F": [[0.872, 0.595]],
+		"4_gsentry_T": [[0.657, 0.502], [0.657, 0.493]]},
+	"H10_23": {"0_hturbo_P": [[0.651, 0.113], [0.635, 0.091]], "1_hturbo_S": [[0.635, 0.909], [0.651, 0.887]], "2_ion_F": [[0.957, 0.5]],
+		"3_flak_T": [[0.711, 0.335], [0.716, 0.347], [0.716, 0.653], [0.711, 0.665]]},
+	"H4_11": {"0_hturbo_P": [[0.427, 0.143], [0.414, 0.129]], "1_hturbo_S": [[0.414, 0.871], [0.427, 0.857]],
+		"2_turbo_T": [[0.436, 0.511], [0.436, 0.489]], "3_ion_F": [[0.948, 0.5]], "4_flak_T": [[0.239, 0.506], [0.239, 0.494]]},
+	"H7_23": {"0_laser_F": [[0.984, 0.528], [0.984, 0.472]], "1_flak_T": [[0.449, 0.531], [0.449, 0.5], [0.449, 0.469]]},
+	"H8_23": {"0_ion_F": [[0.945, 0.5]], "1_turbo_T": [[0.871, 0.53], [0.871, 0.47]], "2_torp_F": [[0.984, 0.298], [0.984, 0.702]]},
+	"H9_23": {"0_turbo_T": [[0.717, 0.262], [0.717, 0.223]], "1_turbo_T": [[0.717, 0.777], [0.717, 0.738]], "2_ion_F": [[0.961, 0.5]]},
+	"I11_37": {"0_shard_F": [[0.984, 0.497], [0.984, 0.514], [0.984, 0.481]], "1_startorp_F": [[0.702, 0.497]]},
+	"I14_23": {"0_shard_F": [[0.984, 0.5], [0.984, 0.52], [0.984, 0.48]]},
+	"I15_11": {"0_pulsar_F": [[0.985, 0.269]], "1_pulsar_F": [[0.985, 0.73]], "2_turret_T": [[0.639, 0.5]]},
+	"I16_11": {"0_pulsar_F": [[0.985, 0.5]], "1_turret_T": [[0.37, 0.5]]},
+	"I8_37": {"0_pulsar_F": [[0.985, 0.324]], "1_pulsar_F": [[0.985, 0.669]], "2_pulsar_T": [[0.282, 0.496]], "3_turret_T": [[0.507, 0.496]],
+		"4_flak_T": [[0.733, 0.496]]},
+	"V14_23": {"0_autocannon_F": [[0.908, 0.5], [0.908, 0.508], [0.908, 0.492]],
+		"1_flak_T": [[0.439, 0.295], [0.434, 0.274], [0.434, 0.726], [0.439, 0.705]]},
+	"V15_37": {"0_torp_F": [[0.774, 0.459], [0.774, 0.541]], "1_turret_T": [[0.579, 0.316], [0.579, 0.684]]},
+	"V16_37": {"0_battery_P": [[0.604, 0.226], [0.518, 0.222], [0.432, 0.217], [0.346, 0.211]],
+		"1_battery_S": [[0.604, 0.774], [0.518, 0.778], [0.432, 0.783], [0.346, 0.789]], "2_lance_F": [[0.915, 0.5]]},
+	"V17_37": {"0_hbattery_P": [[0.646, 0.146], [0.578, 0.139], [0.51, 0.133], [0.442, 0.126], [0.374, 0.12]],
+		"1_hbattery_S": [[0.646, 0.854], [0.578, 0.861], [0.51, 0.867], [0.442, 0.874], [0.374, 0.88]], "2_lance_F": [[0.919, 0.5]],
+		"3_flak_T": [[0.551, 0.384], [0.551, 0.367], [0.551, 0.633], [0.551, 0.616]]},
+	"V18_51": {"0_turret_T": [[0.741, 0.397], [0.741, 0.603]], "1_flak_T": [[0.513, 0.36], [0.513, 0.339], [0.513, 0.661], [0.513, 0.64]]},
+	"V1b_r_23": {"0_hbattery_P": [[0.628, 0.253], [0.579, 0.253], [0.531, 0.251], [0.482, 0.249], [0.433, 0.244]],
+		"1_hbattery_S": [[0.628, 0.747], [0.579, 0.747], [0.531, 0.749], [0.482, 0.751], [0.433, 0.756]], "2_turret_T": [[0.665, 0.398], [0.665, 0.602]],
+		"3_flak_T": [[0.546, 0.381], [0.541, 0.364], [0.541, 0.636], [0.546, 0.619]]},
+	"d_harvester_t": {"0_gauss_T": [[0.456, 0.512], [0.456, 0.488]], "1_doom_T": [[0.733, 0.5]], "2_gsentry_T": [[0.185, 0.508], [0.185, 0.492]]},
+	"d_jackal_h": {"0_nlance_F": [[0.958, 0.5]], "1_torp_F": [[0.826, 0.531], [0.826, 0.469]], "2_gsentry_T": [[0.215, 0.509], [0.215, 0.491]]},
+	"d_scythe_s": {"0_gauss_T": [[0.254, 0.514], [0.254, 0.486]], "1_gsentry_T": [[0.231, 0.492], [0.231, 0.508]]},
 }
 
 var C := Campaign.new()
@@ -68,12 +115,13 @@ func _run() -> void:
 	_check_gun_ids(ships)
 	_check_ship_view(C.derive(ships["h_dominion"])["weapons"])
 	_check_cache(ships)
-	_check_layouts(ships)
+	var real := _check_bounds(ships)
+	_check_layouts(ships, real)
 	_check_many_guns()
 	await _check_bay_off(ships)
 
 	check(JSON.stringify(C.RUN) + JSON.stringify(C.META) == before, "the run and the save are as they were")
-	check(done == ["mounts", "ids", "view", "cache", "layouts", "many", "off"], "every section ran to its end %s" % [done])
+	check(done == ["mounts", "ids", "view", "cache", "bounds", "layouts", "many", "off"], "every section ran to its end %s" % [done])
 	StaticCaches.clear_all()
 	print("Yard pins 4760: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)
@@ -229,26 +277,88 @@ func _check_cache(ships: Dictionary) -> void:
 	done.append("cache")
 
 
-func _check_layouts(ships: Dictionary) -> void:
-	var bad := {}
-	var n := 0
+## A hull with these named points, on a picture 20 wide and 10 tall around the origin.
+func _model(points: Dictionary) -> Node3D:
+	var hull := Node3D.new()
+	for label: String in points:
+		for i in points[label].size():
+			_point(hull, "hp_w%s_%d" % [label, i], Vector3((points[label][i][0] - 0.5) * 20.0, 1, (points[label][i][1] - 0.5) * 10.0))
+	return hull
+
+
+## Reads every hull's mounts as the game does, off the model it wears, and gives {hull: pins} for the hulls that have any.
+func _check_bounds(ships: Dictionary) -> Dictionary:
+	var real := {}
+	var mounts := 0
+	var off := []
 	for tpl: String in ships:
 		var guns: Array = C.derive(ships[tpl])["weapons"]
-		var sets := [{}]
-		if REAL.has(tpl):
-			var mounts := {}
-			for slot: int in REAL[tpl]: mounts[slot] = REAL[tpl][slot].map(func(p: Array) -> Vector2: return Vector2(p[0], p[1]))
-			sets.append(mounts)
-		for size: Vector2 in BAYS:
-			for k: float in SCALES:
-				for pins: Dictionary in sets:
+		var model: String = tpl if MODELS.has(tpl) else str(Yard._resolve_code(C, ships[tpl])["code"])
+		var points: Dictionary = MODELS.get(model, {})
+		var hull := _model(points)
+		var pins := Yard.pins_of(hull, Vector3.ZERO, 20.0, 0.5, guns)
+		hull.free()
+		for label: String in points:
+			var slot := label.to_int()
+			if slot >= guns.size() or label != "%d_%s_%s" % [slot, guns[slot]["id"], label.right(1)]: continue
+			real[tpl] = pins
+			mounts += points[label].size()
+			if not _same(pins[slot], points[label].map(func(p: Array) -> Vector2: return Vector2(p[0], p[1]))): off.append("%s gun %d moved" % [tpl, slot])
+		for slot: int in pins:
+			for p: Vector2 in pins[slot]:
+				if not _inside(p): off.append("%s gun %d at %s" % [tpl, slot, p])
+	check(real.size() == 45 and mounts == 288 and off.is_empty(), "%d hulls keep all %d real mounts, inside the picture (%s)" % [real.size(), mounts, off])
+	# The Ark's two fore pulsars stand past the bow when it is measured without its saved fit bounds.
+	var points: Dictionary = MODELS["I8_37"].duplicate(true)
+	points["0_pulsar_F"] = [[1.01, 0.32]]
+	points["1_pulsar_F"] = [[1.01, 0.67]]
+	var ark := _model(points)
+	var guns: Array = C.derive(ships["i_boss"])["weapons"]
+	var pins := Yard.pins_of(ark, Vector3.ZERO, 20.0, 0.5, guns)
+	ark.free()
+	for slot in 2:
+		var y: float = [0.32, 0.67][slot]
+		check(pins[slot].size() == 1 and _inside(pins[slot][0]) and pins[slot][0].x > 0.97 and absf(pins[slot][0].y - y) < 0.001, "i_boss gun %d past the bow is just inside the picture (%s)" % [slot, pins[slot]])
+	for size: Vector2 in BAYS:
+		for k: float in SCALES:
+			var fault := _fault(guns, pins, Rect2(Vector2.ZERO, size), Diagram.bay_ship(size, true, k), k)
+			check(fault.is_empty(), "i_boss past the bow is clear at %s @%.2f (%s)" % [size, k, fault])
+	var wide := _model({"0_flak_T": [[-0.2, 0.5], [0.5, -0.4], [0.5, 1.4], [1.0, 0.0]]})
+	var edges: Array = Yard.pins_of(wide, Vector3.ZERO, 20.0, 0.5)[0]
+	wide.free()
+	check(edges.size() == 4 and edges.all(_inside), "a muzzle past any edge keeps its pin inside it (%s)" % [edges])
+	done.append("bounds")
+	return real
+
+
+func _inside(p: Vector2) -> bool:
+	return p.x > 0.0 and p.y > 0.0 and p.x < 1.0 and p.y < 1.0
+
+
+func _check_layouts(ships: Dictionary, real: Dictionary) -> void:
+	var bad := {}
+	var n := 0
+	var steps := range(55, 135, 5).map(func(pc: int) -> float: return pc / 100.0)   # 0.55 is Small text in the smallest window
+	check(SCALES.all(func(k: float) -> bool: return k in steps), "every text size is in the sweep")
+	for tpl: String in ships:
+		var guns: Array = C.derive(ships[tpl])["weapons"]
+		for pins: Dictionary in [{}, real[tpl]] if real.has(tpl) else [{}]:
+			for size: Vector2 in BAYS + [Vector2(780, 900)]:   # wide enough for a big ship, too narrow to stand cards beside it
+				for k: float in steps:
 					n += 1
 					var box := Rect2(Vector2(345, 93), size)
 					var ship := Diagram.bay_ship(size, guns.any(func(g: Dictionary) -> bool: return not str(g["arc"]) in ["P", "S"]), k)
 					ship.position += box.position
 					var fault := _fault(guns, pins, box, ship, k)
-					if not fault.is_empty(): bad["%s %s @%.1f%s" % [tpl, size, k, "" if pins.is_empty() else " real"]] = fault
-	check(n == (52 + REAL.size()) * 6 and bad.is_empty(), "%d layouts are clear (%d are not: %s)" % [n, bad.size(), str(bad).left(600)])
+					if not fault.is_empty(): bad["%s %s @%.2f%s" % [tpl, size, k, "" if pins.is_empty() else " real"]] = fault
+	check(n == (52 + 45) * 4 * 16 and bad.is_empty(), "%d layouts are clear (%d are not: %s)" % [n, bad.size(), str(bad).left(600)])
+	# Two combs want the same space here. A leader once left out the mounts that would cross the other gun's lane.
+	for row in [["c_boss", 3, 4, 1.15], ["b_spitter_s", 0, 2, 1.2]]:
+		var guns: Array = C.derive(ships[row[0]])["weapons"]
+		var ship := Diagram.bay_ship(BAYS[2], true, row[3])
+		var got: Dictionary = Diagram.pin_layout(guns, real[row[0]], Rect2(Vector2.ZERO, BAYS[2]), ship, row[3])[row[1]]
+		var hit: int = real[row[0]][row[1]].filter(func(uv: Vector2) -> bool: return ship.position + uv * ship.size in got["leader"]).size()
+		check(hit == row[2] and got["pins"].size() == row[2], "%s at %s @%.2f: gun %d's leader reaches %d of %d mounts" % [row[0], BAYS[2], row[3], row[1], hit, row[2]])
 	done.append("layouts")
 
 
@@ -271,6 +381,7 @@ func _fault(guns: Array, pins: Dictionary, box: Rect2, ship: Rect2, k: float) ->
 		if not card.grow(0.5).has_point(line[0]): return "leader %d does not start on its card" % i
 		if rows[i]["pins"].size() != (pins[i].size() if pins.has(i) else 1): return "gun %d lost a pin" % i
 		for p: Vector2 in rows[i]["pins"]:
+			if not ship.has_point(p): return "mount %s is off the picture" % p
 			if not p in line: return "leader %d misses the mount at %s" % [i, p]
 			if rows.any(func(o: Dictionary) -> bool: return o["card"].has_point(p)): return "mount %s is under a card" % p
 		for part in _parts(line):
@@ -328,8 +439,8 @@ func _check_bay_off(ships: Dictionary) -> void:
 				if _is_mains(off, spy, size, k) and spy.get_diagram_geometry() == off: same += 1
 				var wide: Vector2 = on["ship_draw_size"]
 				if absf(on["center"].x - size.x * 0.36) < 0.01 and wide.x <= minf(size.x * 0.66, Kit.px(760.0, k)) + 0.01 and is_equal_approx(wide.y * 2.0, wide.x) and wide.x > off["ship_draw_size"].x * 2.0: bay_ok += 1
-	check(same == 52 * 8, "bay off: main's geometry for every hull and size (%d of %d)" % [same, 52 * 8])
-	check(bay_ok == 52 * 8, "bay on: the ship is big and stands at 0.36 of the width (%d of %d)" % [bay_ok, 52 * 8])
+	check(same == 52 * 16, "bay off: main's geometry for every hull and size (%d of %d)" % [same, 52 * 16])
+	check(bay_ok == 52 * 16, "bay on: the ship is big and stands at 0.36 of the width (%d of %d)" % [bay_ok, 52 * 16])
 	await process_frame
 	await process_frame
 	var words := spy.words
