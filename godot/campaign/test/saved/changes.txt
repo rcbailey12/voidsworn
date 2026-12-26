@@ -1,3 +1,19 @@
+Issue 4674, Founders' cache compared with main a612acb3a3
+
+5 of 30 runs change. The other 25 and all 223 Hunter records are identical.
+The cache now checks the selected starting hulls before it rolls. Checking an empty fleet had excluded
+lattice, martyr, spotter, lastlight and coolant even when the fleet could use them. The same draw now
+picks from a larger pool. Each run first differs at startRun, with the same random state at launch.
+
+c3   step 5,  afterburn -> flankmark, 148 records
+c5   step 10, compass -> phylactery, 141 records
+c7   step 12, spare -> coolant, 142 records
+c19  step 10, mirror -> ledger2, 168 -> 100 records. The Ledger also sets ledgerBaseCap to true.
+c23  step 8,  cogitator -> martyr, 190 -> 180 records
+
+Elite offers exclude owned salvage, so the opening map offers also change in c3, c5 and c7.
+In c19 and c23 the bot first takes a different action at step 53, before the random states diverge.
+
 Issue 4590, Burn 6 Tier 1 compared with main 3630984ad7
 
 9 of the 30 runs change. The other 21 and all 223 Hunter records are identical. Each fix was also replayed on
