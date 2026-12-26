@@ -346,6 +346,39 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   const formal = (state, body = '') => [{ user: 'rcbailey12', commit_id: sha, state, submitted_at: t(state === 'APPROVED' ? 1 : 9), body }];
   const neonFix = 'Neon blind review R1: FIX FIRST at ' + at, codexFix = 'Codex blind review R1: FIX FIRST at ' + at;
   const neonPass = 'Neon blind review R2: CODE PASS at ' + at, lookFix = 'Neon look r1: FIX FIRST (head ' + at + ')';
+  // What the verdict reader says of one comment. It alone grants a CODE PASS, and it may word a hold in its own way, so rows ask it.
+  const told = body => [...verdictsAt([{ user: { login: 'rcbailey12' }, body }], sha).values()];
+  const nameless = 'CODE PASS at ' + at + tag('neon', 'CODE_PASS'), lineThree = 'Review\nHead: ' + at + '\nVerdict: FIX FIRST (Neon)';
+  const codexPass = 'Codex blind review R2: CODE PASS at ' + at, far = '\n\n' + 'I read this file.\n'.repeat(14) + '\n';
+  // Lines that hold, under the word the report shows.
+  const holds = Object.entries({
+    HOLD: ['Verdict: HOLD', '**Verdict:** hold', '> Verdict: HOLD', '- Verdict: `HOLD`', '| Verdict | HOLD |', '## Verdict\n\nHOLD', 'Verdict: HO<!-- x -->LD', 'Decision: hold until #4629 lands',
+      'HOLD', 'On hold pending Ryan', '```\ncode\n```\nHOLD\n```\ncode\n```', '```\nnever closed\n\nVerdict: HOLD'],
+    SUPERSEDED: ['Verdict: superseded', 'Superseded by the R3 review.'],
+    WITHDRAWN: ['Status: WITHDRAWN', 'This pass is withdrawn.', 'Tests pass, WITHDRAWN all the same', 'Verdict: CODE PASS on the wake code (withdrawn)'],
+    'FIX FIRST': ['Verdict: Fix\nfirst', 'The R1 FIX FIRST is not fixed'],
+    BLOCKED: ['Codex R2 verdict: blocked'],
+    'REQUEST CHANGES': ['Verdict: request changes'],
+    'DO NOT MERGE': ['All good. Do not merge.'],
+    'DO NOT AUTO-MERGE': ['Verdict: do not auto-merge'],
+    'NO LONGER VALID': ['Verdict: no longer valid'],
+    'NO LONGER STANDS': ['After the rebase my CODE PASS no longer stands'],
+    'RETRACT MY': ['I retract my CODE PASS.'],
+    'ONE BLOCKER': ['One blocker, in the new check'],
+    BLOCKERS: ['## Blockers\n\n1. the wake leaks', '## P1, blocking: the seed key breaks 30 saved runs', '**Blocking (INFERRED)** A hull keeps its old mips'],
+    'UNCLEAR VERDICT': ['Verdict: needs another look', 'R4/verdict: needs another look', 'Verdict: CODE PASS once the wake is fixed', 'Status: ~~CODE PASS~~', 'Verdict: <del>CODE PASS</del>'],
+  }).flatMap(([says, lines]) => lines.map(line => [line, says]));
+  // A line that pins another commit.
+  const pins = ['Commit reviewed: ' + other, 'Head:\n' + other, // the two from review round 4
+    '**Commit reviewed:** `' + other + '`', 'Commit reviewed:\n\n`' + other + '`', 'Commit: ' + other, 'Pinned: ' + other, 'R4/Head: ' + other, 'Pinned head:\n> ' + other, 'Head (R2): ' + other, '| Head | ' + other + ' |',
+    'Head: ' + at + ' -> ' + other, 'Reviewed at ' + other.slice(0, 9), 'Verdict: CODE PASS at ' + other, 'This branch gets its CODE PASS at ' + other, tag('codex', 'CODE_PASS', other) + '\n\nMore notes.'];
+  // Lines of honest passes, most of them from real ones, that hold nothing and pin nothing else. A line the reader holds counts for it.
+  const lines = ['Verdict: **CODE PASS** on `' + at + '` (Refs #4276). No blockers found.', 'Blockers: none.', '## Blockers\n\nNone.', 'Status: clean', 'Nits (non-blocking): one word.', '### Not blocking',
+    'This supersedes my earlier FIX FIRST verdict.', 'Both round 3 blockers are fixed.', 'R2 blocker: an old battle cancelled the new reads. Fixed.', '- Blocker 1 (the ambush strip): `_ends()` splits the fleet.', '- **Superseded read-ahead probe:** it drops E2.', 'Shreds use held velocity.', 'The bloom pass no longer reads depth.',
+    'Lines like `Astra R2: FIX FIRST` would not match.', 'The label "JUMP TO HOLD THE STATION" fits.', 'Unsigned vetoes (VETO, Do not merge, Never merge) always hold.', '```\nVerdict: HOLD\nHead: ' + other + '\n```',
+    'Head:\n' + at, 'Commit reviewed: `' + at + '`', 'Base: ' + other, 'Base commit: ' + other, 'Head: ' + at + ' (main at ' + other + ')', 'Clean merge with origin/main ' + other + '.', 'Zero overlap since merge-base `' + other + '`.', 'Tree `' + other + '`, delta from R1 ' + other];
+  const honest = lines.filter(line => told(codexPass + far + line + tag('codex', 'CODE_PASS')).every(says => says === 'CODE PASS'));
+  assert.ok(honest.length > lines.length * 0.7, 'the verdict reader takes most honest passes');
   const cases = [
     // [comments from oldest to newest, the finding still open (null: reviewed, undefined: no review counts), formal reviews]
     [['Neon blind review R1: CODE PASS at ' + at], null],
@@ -358,7 +391,7 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     [[neonFix, 'Neon blind review R2: CODE PASS at ' + at + ' (delta from R1 ' + other + ')' + tag('neon', 'CODE_PASS')], null],
     [['Opus blind review R1: FIX FIRST at ' + at, 'Claude blind review R2: CODE PASS at ' + at], null], // one family
     [['Astra blind review R1: FIX FIRST at ' + at, 'Codex blind review R2: CODE PASS at ' + at + tag('Codex', 'CODE_PASS')], null],
-    [[neonFix, 'CODE PASS at ' + at + tag('neon', 'CODE_PASS')], null], // the tag speaks for a line that names nobody
+    [[neonFix, nameless], told(nameless)[0] === 'CODE PASS' ? null : 'FIX FIRST'], // a tag under a line that names nobody: the reader decides
     [['Board (review): FIX FIRST at ' + at, 'Board (review): CODE PASS at ' + at], null],
     [[codexFix, neonPass], 'FIX FIRST'],
     [[neonPass, codexFix], 'FIX FIRST'],
@@ -400,6 +433,25 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     ]),
     [[neonFix, neonPass + '\n\nHead: ' + at + tag('neon', 'CODE_PASS')], null],
     [[neonPass + '\n\nHead: ' + other], undefined],
+    // Round 4: the whole comment is read. A hold on any line beats the pass above it, and so does another commit on any line.
+    ...holds.flatMap(([line, says]) => ['\n\n', far].flatMap(gap => {
+      const shows = says.startsWith('UNCLEAR') ? 'FIX FIRST' : says; // the older finding is the plainer one
+      return [
+        [[codexPass, codexPass + gap + line], says],
+        [[codexFix, codexPass + gap + line + tag('codex', 'CODE_PASS')], shows],
+        [[lookFix, 'Neon look r2: PASS (head ' + at + ')' + gap + line], shows],
+        [[codexFix, 'Board (review): MERGE at ' + at + gap + line], shows],
+        [[codexFix], shows, formal('APPROVED', 'Fine.' + gap + line)],
+      ];
+    })),
+    ...pins.flatMap(line => ['\n\n', far].flatMap(gap => [
+      [[codexFix, codexPass + gap + line + tag('codex', 'CODE_PASS')], 'FIX FIRST'],
+      [[lookFix, 'Neon look r2: PASS (head ' + at + ')' + gap + line], 'FIX FIRST'],
+      [[codexFix, 'Board (review): MERGE at ' + at + gap + line], 'FIX FIRST'],
+      [[codexFix], 'FIX FIRST', formal('APPROVED', 'Fine.' + gap + line)],
+    ])),
+    ...honest.map(line => [[codexFix, codexPass + far + line + tag('codex', 'CODE_PASS')], null]),
+    [[codexFix, codexPass + '\n\nVerdict: HOLD', codexPass], null], // the reviewer's next clean pass settles it
     // The verdict reader takes no pass in these forms, so none settles or counts here.
     [['CODE PASS at ' + at], undefined],
     [['CODE PASS at ' + at + ' (Neon)'], undefined],
@@ -415,7 +467,7 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     [['FIX FIRST at ' + at + tag('codex', 'FIX_FIRST'), 'Codex blind review R2: CODE PASS at ' + at], 'FIX FIRST'],
     [['FIX FIRST at ' + at + ' (Codex)', 'Codex blind review R2: CODE PASS at ' + at, 'Board (review): CODE PASS at ' + at], null],
     [['FIX FIRST at ' + at, neonPass], 'FIX FIRST'],
-    [['Review\nHead: ' + at + '\nVerdict: FIX FIRST (Neon)', neonPass], null], // only the sweep reads this one
+    [[lineThree, neonPass], told(lineThree).length ? 'FIX FIRST' : null], // Neon's own, unless the reader books it to the Board too
     // A tag that disagrees with the text passes nothing, and a FIX_FIRST tag always holds (review round 2).
     ...[tag('neon', 'FIX_FIRST'), tag('neon', 'CODE_PASS', other), tag('neon', 'FIX_FIRST', other), tag('neon', 'PASS'), tag('constructor', 'CODE_PASS')]
       .map(wrong => [[neonFix, neonPass + wrong], 'FIX FIRST']),
@@ -450,7 +502,7 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     [['Neon blind review R1: CODE PASS at ' + at, 'Neon look r1: CODE PASS withdrawn at ' + at, 'Neon look r2: PASS (head ' + at + ')'], 'WITHDRAWN'],
     ...[' (HOLD)', ' (superseded)', ' withdrawn', tag('codex', 'PASS'), tag('neon', 'CODE_PASS'), tag('neon', 'PASS', other)]
       .map(wrong => [[lookFix, 'Neon look r2: PASS at ' + at + wrong], wrong[0] === '\n' ? 'FIX FIRST' : wrong.replace(/\W/g, '').toUpperCase()]),
-    [[lookFix, 'Neon look r2: PASS (HOLD)' + '\n\nI read it all.'.repeat(20) + '\n\nHead: ' + at], 'FIX FIRST'],
+    [[lookFix, 'Neon look r2: PASS (HOLD)' + '\n\nI read it all.'.repeat(20) + '\n\nHead: ' + at], 'HOLD'],
     [[lookFix, 'Neon look r2: PASS at ' + at + ', first at ' + other], 'FIX FIRST'],
     [[lookFix + tag('codex', 'PASS'), 'PASS at ' + at], 'FIX FIRST'], // two names on a finding are nobody's to settle
     [['Neon look r1: BLOCKING (head ' + at + ')', 'Neon look r2: PASS (head ' + at + ')'], null],
@@ -487,13 +539,17 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     return threads.map((_, i) => fixes.get(200 + i) ?? (unreviewed.has(200 + i) ? undefined : null));
   };
   const got = run(cases.map(([bodies, , reviews]) => [bodies, reviews]));
-  for (const [i, [bodies, open]] of cases.entries()) assert.equal(got[i], open, bodies.join(' | '));
+  for (const [i, [bodies, open]] of cases.entries()) {
+    if (open && got[i] && told(bodies.at(-1) || '').includes(got[i])) continue; // still open, under the reader's own word
+    assert.equal(got[i], open, bodies.join(' | '));
+  }
 
   // The repository is public. A stranger settles nothing and is no review, whatever they sign.
   for (const pass of [neonPass, neonPass + tag('neon', 'CODE_PASS'), 'Board (review): MERGE at ' + at, 'Neon look r2: PASS (head ' + at + ')']) {
     for (const stranger of ['someone', undefined]) {
       assert.deepEqual(run([[[neonFix, pass]], [[lookFix, pass]]], k => k ? stranger : 'rcbailey12'), ['FIX FIRST', 'FIX FIRST'], pass);
       assert.deepEqual(run([[[pass]]], () => stranger), [undefined], pass);
+      assert.deepEqual(run([[[neonPass, pass + '\n\nVerdict: HOLD']]], k => k ? stranger : 'rcbailey12'), [null], pass);
     }
   }
   assert.deepEqual(run([[[codexFix], [{ ...formal('APPROVED')[0], user: 'someone' }]]]), ['FIX FIRST']);
@@ -511,20 +567,22 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     (head, says) => head + ': ' + says + pick([' (HOLD)', ' (superseded)', ' withdrawn', ' (on hold)', ', FIX FIRST on the docs', ' pending checks', ' (revoked)']),
     (head, says) => head + ': ' + says + pick(['\n', '\n\n', '\n\nAll read.\n\n']) + pick(['Head: ', '**Head:** ', 'Reviewed commit: ', '- Head: ', 'Commit: ']) + other,
     (head, says) => pick(['> ', '- ', '~~']) + head + ': ' + says,
+    (head, says) => head + ': ' + says + pick(['\n\n', far]) + pick(pins),
   ];
   function comment(pair) {
     const [name, who] = pick(pair), head = name + pick([' blind review R' + (1 + rnd(3)), ' (review)']);
-    const kind = pick(['fix', 'fix', 'pass', 'pass', 'spoiled', 'spoiled', 'tagged', 'merge', 'badMerge', 'elsewhere']);
+    const kind = pick(['fix', 'fix', 'pass', 'pass', 'spoiled', 'spoiled', 'late', 'tagged', 'merge', 'badMerge', 'elsewhere']);
     const own = verdict => rnd(2) ? tag(who, verdict) : '';
     if (kind === 'fix') return { kind, who, body: head + ': FIX FIRST at ' + at + own('FIX_FIRST') };
-    if (kind === 'pass') return { kind, who, body: head + ': CODE PASS at ' + at + own('CODE_PASS') };
+    if (kind === 'pass') return { kind, who, body: head + ': CODE PASS at ' + at + (rnd(2) ? far + pick(honest) : '') + own('CODE_PASS') };
+    if (kind === 'late') return { kind, who, body: head + ': CODE PASS at ' + at + pick(['\n\n', far]) + pick(holds)[0] + own('CODE_PASS') };
     if (kind === 'spoiled') return { kind, who, body: pick(spoil)(head, 'CODE PASS at ' + at) + (rnd(3) ? tag(rnd(2) ? who : pick(people)[1], 'CODE_PASS') : '') };
     if (kind === 'tagged') {
       const [by, says, on] = pick([[pick(people.filter(p => p[1] !== who))[1], 'CODE_PASS', at], [who, 'PASS', at], [who, 'CODE_PASS', other], [who, 'FIX_FIRST', at]]);
       return { kind, who, body: head + ': CODE PASS at ' + at + tag(by, says, on) };
     }
     if (kind === 'merge') return { kind, body: 'Board (review): MERGE at ' + at };
-    if (kind === 'badMerge') return { kind, body: 'Board (review): MERGE at ' + at + pick([' (HOLD)', ' (superseded)', ' once Codex passes', '\n\nHead: ' + other, tag('neon', 'FIX_FIRST')]) };
+    if (kind === 'badMerge') return { kind, body: 'Board (review): MERGE at ' + at + pick([' (HOLD)', ' (superseded)', ' once Codex passes', '\n\nHead: ' + other, tag('neon', 'FIX_FIRST'), far + pick(holds)[0], far + pick(pins)]) };
     return { kind, who, body: head + ': ' + pick(['FIX FIRST', 'CODE PASS']) + ' at ' + other };
   }
   // Two reviewers a thread, as on a real pull request, so that one often answers their own finding.
@@ -537,7 +595,7 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   for (const [i, thread] of threads.entries()) {
     const text = thread.map(c => c.body).join(' | '), clear = thread.findLastIndex(c => c.kind === 'merge');
     const counts = thread.slice(clear + 1), read = verdictsAt(counts.map(c => ({ user: { login: 'rcbailey12' }, body: c.body })), sha);
-    const open = counts.some((c, k) => c.kind === 'fix' && !counts.slice(k + 1).some(later => later.kind === 'pass' && later.who === c.who));
+    const open = counts.some((c, k) => ['fix', 'late'].includes(c.kind) && !counts.slice(k + 1).some(later => later.kind === 'pass' && later.who === c.who));
     if (open) assert.ok(answers[i], 'a finding was cleared without its reviewer: ' + text);
     if ([...read.values()].some(says => says !== 'CODE PASS')) { count.held++; assert.ok(answers[i], 'the verdict reader still holds: ' + text); }
     if (answers[i] === null) { count.reviewed++; assert.ok(clear >= 0 || read.size, 'the verdict reader sees no pass: ' + text); }
@@ -547,6 +605,18 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   assert.ok(count.held > 1500 && count.settled > 100 && count.reviewed > 400, JSON.stringify(count));
 }
 
+// Anyone can comment here, so the longest comment GitHub takes must not stall the hourly run, whatever it repeats. Each takes under a
+// second. They are read in a process that can be stopped, because a pattern that tries every split of "no-no-no-" never comes back.
+{
+  const parts = ['no-', 'a.', 'a/', 'a: ', '```a\n', '```\n', '<!--', '<!--\n', 'Head:\n', 'Head: abcdef1 or ', 'my pass ', '(', 'abcdef1\n'];
+  const read = require('node:child_process').spawnSync(process.execPath, ['-e', `
+    const { headReviewed } = require(process.argv[1]), [sha, parts] = JSON.parse(process.argv[2]);
+    for (const part of parts) headReviewed(sha, [], [{ user: 'rcbailey12', created_at: '${t(5)}',
+      body: ('Codex blind review R2: CODE PASS at ' + sha + '\\n\\n').padEnd(65536, part) }]);
+    console.log('read ' + parts.length);`, require.resolve('./waiting_work.js'), JSON.stringify([sha, parts])], { encoding: 'utf8', timeout: 120e3, windowsHide: true });
+  assert.equal(read.stdout, 'read ' + parts.length + '\n', 'full-size comments are read in time: ' + (read.error || read.stderr));
+}
+
 // The hourly job checks out a few files only (stale_work.yml), without the verdict reader. Git still has it there.
 {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { execFileSync } = require('node:child_process');
@@ -554,6 +624,10 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   const root = path.resolve(__dirname, '../../..'), reader = 'tools/pc/review_verdict.js';
   const listed = /sparse-checkout: \|\n((?: {12}\S+\n)+)/.exec(fs.readFileSync(path.join(root, '.github/workflows/stale_work.yml'), 'utf8').replace(/\r/g, ''))[1].trim().split(/\s+/);
   assert.ok(listed.includes('contrib/opus/tools/waiting_work.js') && listed.includes('tools/ci'), listed.join(' '));
+  // Pull requests 4 to 8 are the two holes of review round 4: a hold or another commit below the header of a pass with its own tag.
+  const other = '12345678'.repeat(5), notes = 'I read this file.\n'.repeat(14);
+  const round4 = ['Verdict: HOLD', 'Verdict: superseded', 'Status: WITHDRAWN', notes + 'Commit reviewed: ' + other, notes + 'Head:\n' + other]
+    .map(line => 'Codex blind review R2: CODE PASS at ' + sha + '\n\n' + line + '\n\n<!-- vs-verdict reviewer=codex round=2 verdict=CODE_PASS at=' + sha + ' -->');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waiting-work-hourly-'));
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
@@ -562,26 +636,28 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
     const sweep = () => JSON.parse(execFileSync(process.execPath, ['-e', `
       const { analyzeWaiting, reportWaiting } = require('./contrib/opus/tools/waiting_work.js');
       const pr = number => ({ number, state: 'open', head_sha: '${sha}', head_date: '${t(6)}', checks: 'success' });
-      const note = (issue, created_at, body) => ({ issue, created_at, body: body + ' at ${sha}', user: 'rcbailey12' });
-      const out = analyzeWaiting({ pulls: [pr(1), pr(2), pr(3)], comments: [
-        note(1, '${t(5)}', 'Neon blind review R1: FIX FIRST'), note(1, '${t(4)}', 'Neon blind review R2: CODE PASS'),
-        note(2, '${t(5)}', 'Neon blind review R1: FIX FIRST'), note(2, '${t(4)}', 'Codex blind review R1: CODE PASS'),
-        note(3, '${t(5)}', 'Board (review): MERGE')] }, ${now});
-      console.log(JSON.stringify([out.needsFix.map(x => x.pr), out.unreviewed.map(x => x.pr), reportWaiting(out).split('\\n')[0]]));`],
+      const note = (issue, created_at, body) => ({ issue, created_at, body, user: 'rcbailey12' }), round4 = ${JSON.stringify(round4)};
+      const out = analyzeWaiting({ pulls: [1, 2, 3, ...round4.map((_, i) => i + 4)].map(pr), comments: [
+        note(1, '${t(5)}', 'Neon blind review R1: FIX FIRST at ${sha}'), note(1, '${t(4)}', 'Neon blind review R2: CODE PASS at ${sha}'),
+        note(2, '${t(5)}', 'Neon blind review R1: FIX FIRST at ${sha}'), note(2, '${t(4)}', 'Codex blind review R1: CODE PASS at ${sha}'),
+        note(3, '${t(5)}', 'Board (review): MERGE at ${sha}'),
+        ...round4.flatMap((body, i) => [note(i + 4, '${t(5)}', 'Codex blind review R1: FIX FIRST at ${sha}'), note(i + 4, '${t(4)}', body)])] }, ${now});
+      console.log(JSON.stringify([out.needsFix.map(x => x.pr).sort(), out.unreviewed.map(x => x.pr), reportWaiting(out).split('\\n')[0]]));`],
     { cwd: dir, env, encoding: 'utf8', windowsHide: true }));
     // With the reader on disk but not the tools it loads, then with neither.
-    assert.deepEqual(sweep().slice(0, 2), [[2], []], 'the same answers from the reader alone');
+    const held = [2, 4, 5, 6, 7, 8];
+    assert.deepEqual(sweep().slice(0, 2), [held, []], 'the same answers from the reader alone');
     git('init', '-q');
     git('add', reader);
     fs.rmSync(path.join(dir, reader));
     assert.throws(() => execFileSync(process.execPath, ['-e', `require('./${reader}')`], { cwd: dir, env, stdio: 'pipe', windowsHide: true }), /Cannot find module/);
     const [fix, unreviewed, top] = sweep();
-    assert.deepEqual([fix, unreviewed], [[2], []], 'the same answers from the hourly checkout');
+    assert.deepEqual([fix, unreviewed], [held, []], 'the same answers from the hourly checkout');
     assert.match(top, /^\*\*Waiting with nobody moving it/);
     // With no reader at all nothing passes, and the first line of the report says so.
     git('rm', '-q', '--cached', reader);
     const [stillOpen, noReview, warning] = sweep();
-    assert.deepEqual([stillOpen, noReview], [[1, 2], [3]]);
+    assert.deepEqual([stillOpen, noReview], [[1, ...held], [3]]);
     assert.match(warning, /^\*\*The verdict reader did not load \(.+\), so no comment counts as a pass here\./);
   } finally { removeTestDir(dir); }
 }
