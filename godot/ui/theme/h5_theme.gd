@@ -117,11 +117,6 @@ static func wire_button_offset(b: BaseButton, k := 1.0) -> BaseButton:
 	return T3.wire_hover_offset(b, k)
 
 
-## Clears any visual-only offset transform on a HUD control.
-static func reset_offset(node: Control) -> void:
-	T3.reset_offset_transform(node)
-
-
 static func _box(name: String, margin := 8.0, pad_x := 0.0, pad_y := 0.0, svg_scale := 2.0, draw_center := true) -> StyleBoxTexture:
 	var key := "%s:%.1f:%.1f:%.1f:%.1f:%d" % [name, margin, pad_x, pad_y, svg_scale, 1 if draw_center else 0]
 	if _boxes.has(key):
@@ -173,10 +168,6 @@ static func ember_box(state := "normal") -> StyleBoxTexture:
 			return _box("btn_ember_pressed", 10.0)
 		_:
 			return _box("btn_ember", 10.0)
-
-
-static func los_box() -> StyleBoxTexture:
-	return _box("badge_los", 8.0)
 
 
 static func fleet_slot_box(active: bool) -> StyleBoxTexture:

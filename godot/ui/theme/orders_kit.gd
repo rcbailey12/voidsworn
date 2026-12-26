@@ -563,15 +563,6 @@ static func row(text: String, control: Control, k: float, control_w: float) -> H
 	return r
 
 
-# The width (in pixels) that fits the widest of these button texts, so a column of choice buttons is one width.
-static func fit_width(texts: Array, k: float, size := 18.0, f: Font = null) -> float:
-	var ff := f if f != null else medium_font()
-	var w := 0.0
-	for t in texts:
-		w = maxf(w, ff.get_string_size(str(t), HORIZONTAL_ALIGNMENT_LEFT, -1, px(size, k)).x)
-	return ceilf(w) + px(16, k) * 2 + px(8, k)
-
-
 # A card on the locked UI-F2 obsidian kit (active cards use the full thin warm-orange outline).
 # Returns [panel, body, foot]: words go in body, actions in foot.
 static func card(k: float, width: float, picked := false, _bar := Color(0, 0, 0, 0)) -> Array:
@@ -624,17 +615,6 @@ static func card_grid(cards: Array, width: float, k: float, gap := 14.0) -> Grid
 # A tab in a strip of tabs: UI-F2 active tab carries the full thin warm-orange outline; inactive stays muted steel obsidian.
 static func tab_button(text: String, k: float, picked: bool, _accent: Color, cb := Callable()) -> Button:
 	return button(text, k, "tab_active" if picked else "tab_inactive", cb, 18.0)
-
-
-# Gives every card in the list the height of the tallest, so their bottoms (and their foot actions) line up.
-static func equal_heights(cards: Array) -> void:
-	var h := 0.0
-	for c in cards:
-		if c is Control:
-			h = maxf(h, (c as Control).get_combined_minimum_size().y)
-	for c in cards:
-		if c is Control:
-			(c as Control).custom_minimum_size.y = h
 
 
 # The bottom bar: Back (or anything quiet) on the left, an optional middle, the screen's one primary at the right edge.
