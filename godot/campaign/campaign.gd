@@ -1530,7 +1530,7 @@ func relicUseful(r, fleet: Array = _fleet_or_empty()) -> bool:
 		return jt(fleetKit(fleet).get("brace"))
 	return true
 # the Logbook can still teach a captain: one below the top rank
-func _logbook_ranks_open(fleet: Array) -> bool:
+func _logbook_ranks_open(fleet: Array = _fleet_or_empty()) -> bool:
 	return fleet.any(func(s): return s.get("cap") is Dictionary and float(z0(s["cap"].get("rank"))) < RANKS.size() - 1)
 const UNIQUE_REFITS := ["chaser", "impact_bracing", "relay"]
 # R1 (MOD-3, Codex PR #1): a refit fits only where it can do something: a free slot, the hull type it is for, the weapon or system it improves
