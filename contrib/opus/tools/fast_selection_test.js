@@ -8,6 +8,7 @@
 // A plain run still runs every row; that is proven by the delivery run of the
 // suite itself, not inside this test (a nested full run would take minutes).
 const fs = require('fs');
+const Module = require('module');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -144,7 +145,7 @@ const browserRows = [
 const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skip-row-plan-'));
 const changedFile = path.join(fixtureDir, 'changed.txt');
 try {
-  for (const [label, changed, expected] of [
+  const rowCases = [
     ['docs only', 'docs/fixture.md', [...tools, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
     ['live plan', 'docs/plans/pc/guard.md', [...tools, 'r1_tests', 'naming_lint_game', ...browserRows]],
     ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, ...windowsRows, ...whereRows, 'janitor_ephemeral_tests', ...ciRows, 'build_manifest_tests', ...shipRows,
@@ -156,7 +157,23 @@ try {
     ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['build_manifest_tests', ...exportRows, ...hullDecimateRows,
       'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
     ['browser rules', 'battle.js', [...tools, ...bookkeepingRows]],
-  ]) {
+    // Issue 4735: a linter or helper in tools/ci/ runs its own readers. The CI core still runs every live row.
+    ['CI linter only', 'tools/ci/ui_voice_lint.js', [...tools, 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['CI date helper', 'tools/ci/date_near.js', [...tools, 'r1_tests', 'naming_lint_game', 'retired_names_lint', ...browserRows]],
+    ['pre-push lint', 'tools/ci/pre_push_lint.js', [...tools.filter(row => !['prepush_check_tests', 'board_events_review_tests', 'where_ryan_plays_tests'].includes(row)), 'r1_tests',
+      'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['CI core', 'tools/ci/plan.js', browserRows],
+    ['CI core with a linter', 'tools/ci/ui_voice_lint.js\ntools/ci/docs_only.js', browserRows],
+    ['a new CI file', 'tools/ci/brand_new_helper.js', browserRows],
+    ['a workflow', '.github/workflows/checks.yml', browserRows],
+    ['Claude rules', '.claude/rules/ships.md', [...tools, 'r1_tests', 'naming_lint_game', ...browserRows]],
+    ['a skill', '.agents/skills/ship-kit/SKILL.md', [...tools, 'r1_tests', 'naming_lint_game', ...browserRows]],
+    ['a skill copy', '.claude/skills/ship-kit/SKILL.md', [...tools, 'r1_tests', 'naming_lint_game', 'retired_names_lint', ...browserRows]],
+    ['a story arc', 'godot/story/data/arcs/chorus.json', [...tools, 'r1_tests', ...bookkeepingRows, ...browserRows]],
+    ['a Godot test', 'godot/fx/test/death_seam_check.gd', [...pcRows, ...windowsRows, ...whereRows, 'janitor_ephemeral_tests', ...ciRows,
+      'build_manifest_tests', ...shipRows, ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
+  ];
+  for (const [label, changed, expected] of rowCases) {
     fs.writeFileSync(changedFile, changed + '\n');
     const plan = cliRun([changedFile], branch, path.join(ROOT, 'tools/ci/select_checks.js'));
     const skipRows = /^skip_rows=(.*)$/m.exec(plan.output)?.[1];
@@ -165,8 +182,50 @@ try {
     const dry = cliRun(['--dry-run', '--skip-rows', skipRows], branch);
     const skipped = [...dry.output.matchAll(/^([^\r\n]+) \| SKIP \| SKIP: /gm)].map(m => m[1]);
     check('standing CLI: ' + label + ' dry-run skips exactly those rows and starts none',
-      dry.status === 0 && skipped.sort().join(',') === expected.sort().join(',') &&
+      dry.status === 0 && skipped.sort().join(',') === [...expected].sort().join(',') &&
       /^fast_selection_test \| RUN$/m.test(dry.output) && !/^Running /m.test(dry.output));
+    // Issue 4735: no selection may skip the check that compares the two skills trees.
+    check('standing CLI: ' + label + ' still compares the skills trees', /^skills_mirror_tests \| RUN$/m.test(dry.output));
+  }
+  // Issue 4735: the Godot half of the same CLI. Each row is the changed files, then run_game, rules, areas, runners and core.
+  const area = { ...branch, GODOT_CHANGED_AREA_CHECKS: '1' };
+  const all = '[1,2,3,4,5,6,7,8]';
+  for (const [changed, ...want] of [
+    ['tools/ci/ui_voice_lint.js', 'false', 'false', '[]', '[]', '0'],
+    ['tools/ci/date_near.js\ntools/ci/pre_push_lint.js\ntools/ci/rules_data_audit.js', 'false', 'false', '[]', '[]', '0'],
+    ['.claude/rules/ships.md\n.claude/skills/ship-kit/SKILL.md', 'false', 'false', '[]', '[]', '0'],
+    ['tools/ci/plan.js', 'true', 'true', '[]', all, '1'],
+    ['tools/ci/brand_new_helper.js', 'true', 'true', '[]', all, '1'],
+    ['.claude/settings.json', 'true', 'false', '[]', all, '1'],
+    ['godot/ui/battle/hud.gd\ntools/ci/ui_voice_lint.js', 'true', 'false', '[2,6]', '[1,2,3,4]', '1'],
+    ['godot/story/data/arcs/chorus.json', 'true', 'false', '[100]', '[1]', '0'],
+    ['godot/story/data/arcs/chorus.json\ngodot/story/arc.gd', 'true', 'false', '[3]', '[1,2]', '1'],
+    ['godot/story/data/arcs/chorus.json\n.github/workflows/checks.yml', 'true', 'true', '[]', all, '1'],
+  ]) {
+    fs.writeFileSync(changedFile, changed + '\n');
+    const plan = cliRun([changedFile], area, path.join(ROOT, 'tools/ci/select_checks.js'));
+    const got = ['run_game', 'rules', 'game_areas', 'game_shards', 'game_core_shard'].map(name => new RegExp('^' + name + '=(.*)$', 'm').exec(plan.output)?.[1]);
+    check('selector CLI: Godot plan for ' + changed.replace(/\n/g, ' + '), plan.status === 0 && got.join(' ') === want.join(' '));
+  }
+  // The fixed lists above must notice a wrong selector. The unchanged copy shows that loading a copy is not what they notice.
+  const selector = path.join(ROOT, 'tools/ci/select_checks.js');
+  const source = fs.readFileSync(selector, 'utf8');
+  for (const [fault, from, to] of [
+    [''],
+    ['a linter runs everything again', "'(?:[^/]*_lint[^/]*|", "'(?:"],
+    ['the planner counts as a linter', '|date_near|(?:', '|date_near|plan|(?:'],
+    ['workflows count as ordinary files', "['.github/', new RegExp", '[new RegExp'],
+    ['a row that starts the pre-push lint is lost', ', prepush_check_tests: LINT_READER', ''],
+    ['a row that loads the pre-push lint is lost', ', where_ryan_plays_tests: LINT_READER', ''],
+    ['the skills trees may go unchecked', "rows: ['guard.test.cjs']", "rows: ['guard.test.cjs', 'skills_mirror_tests']"],
+  ]) {
+    if (fault) check('planted fault changes one place: ' + fault, source.split(from).length === 2);
+    const copy = new Module(selector, module);
+    copy.filename = selector;
+    copy.paths = module.paths;
+    copy._compile(fault ? source.replace(from, () => to) : source, selector);
+    const wrong = rowCases.filter(([, changed, expected]) => copy.exports.select(changed.split('\n')).skipRows.join() !== expected.join());
+    check(fault ? 'planted fault is noticed: ' + fault : 'an unchanged copy gives every fixed list', fault ? wrong.length > 0 : !wrong.length);
   }
 } finally {
   fs.rmSync(changedFile, { force: true });

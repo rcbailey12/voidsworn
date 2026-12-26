@@ -5,7 +5,8 @@
 // Self-test: node tools/ci/docs_only.js --self-test
 // Kept narrow on purpose: when in doubt a path counts as code and every check runs.
 //   Docs: a .md file or a picture, video or PDF, at the repo root or under docs/ or contrib/.
-//   Only Markdown qualifies in the two skills trees. Their mirror and seat checks still run.
+//   Only Markdown qualifies in the two skills trees and directly in .claude/rules/ (issue 4735). The mirror, seat and
+//   retired-name checks that read them still run.
 //   Code: everything else, including every file under godot/ (godot/story/outlines.md is read by a test), any .json
 //   (docs/ship_pipeline/build_sheets/*/checks.json is read by formation_check.gd), .js under contrib/ (the Godot checks run
 //   contrib/opus/tools and contrib/codex scripts) and anything in .github/.
@@ -16,7 +17,7 @@ const DOC_EXT = /\.(?:md|png|jpe?g|webp|gif|mp4|webm|pdf)$/i;
 
 function isDoc(path) {
   if (!DOC_EXT.test(path)) return false;
-  if (/^\.(?:agents|claude)\/skills\//.test(path)) {
+  if (/^\.(?:agents|claude)\/skills\/|^\.claude\/rules\/[^/]*$/.test(path)) {
     if (!path.endsWith('.md') || path.includes('\\') || path.split('/').some(p => !p || p === '.' || p === '..')) return false;
     // The candidate index sees executable bits and symlinks even on Windows and in the sparse planner.
     // A deleted document (or a sample path) has no entry. Unreadable metadata cannot waive checks.
@@ -48,8 +49,12 @@ function selfTest() {
     [skills4078, true],
     [['.agents/skills/ship-kit/references/plan.md'], true],
     [['.claude/skills/ship-kit/SKILL.md'], true],
+    [['.claude/rules/ships.md'], true],
+    [['.claude/rules/x.md', '.claude/skills/ship-kit/SKILL.md', 'docs/a.md'], true],
     ...['.agents/skills/ship-kit/tool.ps1', '.claude/skills/ship-kit/SKILL.md.js',
-      '.agents/skills/ship-kit/a.png', '.claude/skills/agents/openai.yaml', '.claude/rules/x.md',
+      '.agents/skills/ship-kit/a.png', '.claude/skills/agents/openai.yaml', '.claude/rules/x.js', '.claude/rules/x.md.js',
+      '.claude/rules/a.png', '.claude/rules/../settings.md', '.claude/rules/deep/x.md', '.claude/rulesx/x.md', '.claude/x.md',
+      '.claude/settings.json', '.claude/hooks/README.md',
       '.claude/hooks/guard.test.cjs', '.agents/other.md', '.claude/skills/../hooks/readme.md',
       'godot/ui/test/front_end_test.gd'].map(file => [[...skills4078, file], false]),
     [['contrib/muse/reviews/x/PACK.md', 'docs/shots/a.jpg', 'HANDOFF.md'], true],
