@@ -5,6 +5,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 const Layer := preload("res://ui/battle/ship_plate_layer.gd")
+const HUD := preload("res://ui/battle/hud.gd")
 const RING := "res://ui/theme/ui_f2/focus_ring.png"
 
 var fails := 0
@@ -82,22 +83,44 @@ func _resize() -> void:
 	check(rebuilt != last and rebuilt.texture != last.texture, "brackets rebuilt after clear")
 
 
-func _layer() -> void:
-	var layer := Layer.new()
+func _layer(layer: Layer, label: String) -> void:
 	root.add_child(layer)
 	layer.draw.connect(func() -> void: draws += 1)
 	var target := Rect2(1, 1, 10, 10)
 	var viewport := Vector2(1920, 1080)
+	layer.place([], viewport, 1.0)
+	await process_frame
+	var before := draws
+	layer.place([], viewport, 2.0)
+	await process_frame
+	check(draws == before, label + " scale change without a target skips redraw")
+	before = draws
+	H5.clear_static()
 	layer.place([], viewport, 1.0, target)
 	await process_frame
-	check(draws > 0 and H5._brackets_k == 1.0, "initial draw uses default brackets")
+	check(draws == before + 1 and H5._brackets_k == 1.0, label + " new target draws at the new scale")
 	check(layer.target_bracket_rect() == Rect2(-10, -10, 32, 32), "32 px centered on a tiny target")
-	var before := draws
+	before = draws
 	layer.place([], viewport, 2.0, target)
 	await process_frame
-	check(draws == before + 1, "scale alone redraws a still target")
-	check(H5._brackets_k == 2.0, "draw uses the new scale")
+	check(draws == before + 1, label + " scale alone redraws a still target at 4K")
+	check(H5._brackets_k == 2.0, label + " draw uses 4K brackets")
 	check(layer.target_bracket_rect() == Rect2(-26, -26, 64, 64), "64 px centered on a tiny target at 4K")
+	before = draws
+	layer.place([], viewport, 1.0, target)
+	await process_frame
+	check(draws == before + 1, label + " scale alone redraws back at 1080p")
+	check(H5._brackets_k == 1.0, label + " draw restores 1080p brackets")
+	before = draws
+	layer.place([], viewport, 1.0, target)
+	await process_frame
+	check(draws == before, label + " unchanged target and scale skip redraw")
+	before = draws
+	layer.place([], viewport, 2.0)
+	await process_frame
+	check(draws == before + 1 and not layer.target_bracket_rect().has_area(), label + " resize clears a lost target")
+	layer.place([], viewport, 2.0, target)
+	await process_frame
 	layer.place([], viewport, 2.0, target, true)
 	await process_frame
 	check(H5._brackets.has(true), "firing alone redraws with firing art")
@@ -115,7 +138,11 @@ func _run() -> void:
 	_rings()
 	_brackets()
 	_resize()
-	await _layer()
+	await _layer(Layer.new(), "ShipPlateLayer")
+	for off in [false, true]:
+		var pack := HUD.PlatePack.new()
+		pack.plates_off = off
+		await _layer(pack, "HUD.PlatePack plates_off=%s" % off)
 	H5.clear_static()
 	print("frame_scale_dd14_check: %d failures" % fails)
 	quit(1 if fails else 0)

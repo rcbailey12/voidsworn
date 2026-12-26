@@ -17,7 +17,13 @@ var layout_passes := 0
 var skipped_passes := 0
 var _layout_dirty := true
 var _last_vs := Vector2(-1.0, -1.0)
-var _last_k := -1.0
+# HUD.PlatePack has its own place() but both layers store the scale before updating the target.
+var _last_k := -1.0:
+	set(value):
+		if value != _last_k:
+			_last_k = value
+			if _target.has_area():
+				queue_redraw()
 var _last_target_box := Rect2()
 var _last_blockers: Array[Rect2] = []
 var _last_blockers_ref: Variant = null
@@ -239,7 +245,6 @@ func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect
 	layout_passes += 1
 	_layout_dirty = false
 	_last_vs = viewport_size
-	var rescaled := k != _last_k
 	_last_k = k
 	_last_target_box = target_box
 	_copy_blockers(blockers)
@@ -278,7 +283,7 @@ func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect
 		else:
 			p.hide()
 			hidden_count += 1
-	if rescaled or _target != target_box or _target_firing != target_firing:
+	if _target != target_box or _target_firing != target_firing:
 		_target = target_box
 		_target_firing = target_firing
 		queue_redraw()
