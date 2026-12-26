@@ -142,6 +142,9 @@ function gpuProgress(root, source, start, now) {
 }
 
 function failureReason(evidence) {
+  // A step name can contain "idle". Read the reason after the step, before the common (ceiling N s) suffix.
+  const stop = /\b(?:TIMEOUT|STOPPING)[ \t]+(?:[^\r\n]*?:[ \t]+)?(FATAL\b|(?:IDLE|SOLO CAP|STALLED)(?= (?:after|at)\b|$))/im.exec(evidence);
+  if (stop) return stop[1].toLowerCase().replace(' ', '_');
   if (/^\s*CEILING\s*$|\b(?:TIMEOUT|STOPPING)\b[^\r\n]*\bCEILING\b|^\s*(?:reason:\s*)?CEILING (?:at|after)\b/im.test(evidence)) return 'ceiling';
   if (/^\s*(?:stopped|cancelled|canceled|killed)\b|\breboot_orphan\b|interrupted: no live job process|\b(?:stopped|killed) by (?:the |an? )?(?:operator|board|user)\b/im.test(evidence)) return 'stopped';
   if (/\b(?:failed_preflight|preflight_timeout)\b|(?:failed|refused)[^\r\n]*\bpreflight\b|\bpreflight\b[^\r\n]*(?:failed|refused)|FAILED: (?:no watchdog|no tools_live|tools hashcheck)/i.test(evidence)) return 'failed_preflight';

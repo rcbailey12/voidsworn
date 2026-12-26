@@ -888,21 +888,25 @@ function queueWorkload(root, name, source) {
   return { stem, shape: headShape(stem, body), body };
 }
 
-// The admission log grows with every retry. Bound memory and skip the hold
-// lines without decoding them. Ignore an incomplete final record.
+// Match the tail retained by Clear-QueueLogs even before the next janitor pass.
+// Snapshot the end so retries cannot extend this scan. Ignore torn records at either edge.
 function* peakEvents(log) {
   const marker = Buffer.from('GPU peak_ram job=');
   const data = Buffer.allocUnsafe(256 * 1024);
   const fd = fs.openSync(log, 'r');
   try {
-    let offset = 0;
-    for (;;) {
-      const count = fs.readSync(fd, data, 0, data.length, offset);
+    const size = fs.fstatSync(fd).size;
+    let offset = Math.max(0, size - 8 * MiB - 1);
+    let partial = offset > 0;
+    while (offset < size) {
+      const count = fs.readSync(fd, data, 0, Math.min(data.length, size - offset), offset);
       if (!count) break;
-      const end = data.lastIndexOf(10, count - 1) + 1;
-      if (!end && count < data.length) break;
-      offset += end || count;
-      const block = data.subarray(0, end);
+      const chunk = data.subarray(0, count);
+      const end = chunk.lastIndexOf(10) + 1;
+      if (!end) { offset += count; partial = true; continue; }
+      offset += end;
+      const block = chunk.subarray(partial ? chunk.indexOf(10) + 1 : 0, end);
+      partial = false;
       for (let at = block.indexOf(marker); at !== -1; at = block.indexOf(marker, at + marker.length)) {
         yield block.toString('utf8', at + marker.length, block.indexOf(10, at)).trim();
       }
@@ -976,7 +980,7 @@ async function soloQueueBusy(queue, slots, timingContinuation) {
     // Use the running entry so finish, defer and startup recovery clear the hold as usual.
     try {
       const spec = queueSpec(source, entry.name);
-      if (spec?.mode === 'solo' || spec?.timingAfter) {
+      if (isTimingJob(spec)) {
         if (!timingContinuation) return true;
         timing.push(entry.name.toLowerCase());
       }
@@ -1070,7 +1074,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
       const holdingShip = await shipQueueHolder(root, q, spec.ship);
       if (holdingShip) { report(`recipe ${spec.ship} is held by ${holdingShip}`); return 3; }
     }
-    if ((spec.mode === 'solo' || spec.timingAfter) && await soloQueueBusy(q, slots, !!spec.timingAfter)) {
+    if (isTimingJob(spec) && await soloQueueBusy(q, slots, !!spec.timingAfter)) {
       report('another solo step is preparing, waiting or measuring');
       return 3;
     }

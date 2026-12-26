@@ -3037,6 +3037,42 @@ function Clear-SlotBoundedRetention($dryRun, $mirror, $limit) {
   # 3. Unified slots\shared_godot retention runs via Clear-SharedGodotCache (preserving mirror main, all queue/queue_b pins,
   # active fleet identity, and active slot locks with atomic rename-before-delete).
 }
+function Trim-AdmissionLog($file, $dryRun, $processes) {
+  # Keep the same 8 MiB tail that gpu_queue.js reads, with room between trims.
+  if ($file.Length -le 16MB -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+  if (Get-BoardKeepReason $file.FullName) { return }
+  Assert-NoProcessUses $file $processes
+  $path = $file.FullName
+  $identity = Get-FileIdentity $path
+  if (-not $identity -or $identity.Links -ne 1) { return }
+  $reader = [IO.BinaryReader]::new($file.Open([IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite))
+  try {
+    $size = $reader.BaseStream.Length
+    if ($size -le 16MB) { return }
+    $reader.BaseStream.Position = $size - 8MB - 1
+    $tail = $reader.ReadBytes(8MB + 1)
+  } finally { $reader.Dispose() }
+  $start = [Array]::IndexOf($tail, [byte]10) + 1
+  if (-not $start -or $tail.Length -ne 8MB + 1) { return }
+  $keep = $tail.Length - $start
+  if (-not $dryRun) {
+    if (Cleanup-Paused) { return }
+    $tmp = "$path.$([guid]::NewGuid()).tmp"
+    $out = [IO.File]::Open($tmp, 'CreateNew', 'Write', 'None')
+    try {
+      try { $out.Write($tail, $start, $keep) } finally { $out.Dispose() }
+      # Allow appends during the copy. Exclude writers only for the final check and atomic swap.
+      $guard = $file.Open([IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'Read, Delete')
+      try {
+        $current = Get-FileIdentity $path
+        if ($guard.Length -ne $size -or $current.Id -ne $identity.Id -or $current.Links -ne 1) { return }
+        [IO.File]::Replace($tmp, $path, [NullString]::Value)
+      } finally { $guard.Dispose() }
+    } finally { [IO.File]::Delete($tmp) }
+  }
+  Add-WouldFree @{ FreeBytes = $size - $keep }
+  Log "queue admission log $(if ($dryRun) { 'would trim' } else { 'trimmed' }): $path ($size to $keep bytes)"
+}
 function Clear-QueueLogs($dryRun, $limit) {
   $processes = Get-CommandLines
   $terminalStatuses = @('done', 'failed', 'job_error', 'canceled', 'cancelled', 'stopped', 'timeout', 'timed_out', 'passed', 'completed')
@@ -3059,6 +3095,13 @@ function Clear-QueueLogs($dryRun, $limit) {
       $groups = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
       foreach ($file in $dirInfo.EnumerateFiles()) {
         if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        if ($file.Name -eq 'gpu_admission.log') {
+          Step-JanitorGpu
+          if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
+          try { Trim-AdmissionLog $file $dryRun $processes }
+          catch { Log "kept $($file.FullName) ($($_.Exception.Message))" }
+          continue
+        }
         if ($file.Name -cmatch '\A(.+\.bat)\.(log|status\.json)\z') {
           $jobBat = $Matches[1]
           $kind = $Matches[2]

@@ -144,6 +144,14 @@ function Test-PauseJob($Job, $Deadline) {
   } catch { $reason = $_.Exception.Message }
   return [pscustomobject]@{ Word = $word; Reason = $reason; State = $s; Commit = $commit }
 }
+function Test-WaitingWindow($p, $id, $written) {
+  # Match the batch token, including a quoted full path, never a longer chain or its .txt log.
+  $pattern = '(?:^|[\\/"\s])' + [regex]::Escape($id) + '(?:\.bat)?(?=["\s]|$)'
+  if ($p.CommandLine -notmatch $pattern -or $p.ProcessId -le 0 -or $p.ProcessId -eq $PID) { return $false }
+  if ($null -eq $p.CreationDate) { return $true }
+  # A new window cannot own a waiting line from before it started.
+  return $p.CreationDate -is [datetime] -and $p.CreationDate.ToUniversalTime() -le $written
+}
 function Invoke-Pause($V, $At, $Minutes) {
 $L = Join-Path $V 'pc_pause.txt'
 function Log($m) { Add-Content -LiteralPath $L -Value ("{0:HH:mm:ss} {1}" -f (Get-Date), $m) }
@@ -163,13 +171,38 @@ foreach ($f in Get-ChildItem -LiteralPath $V -Filter '*.txt' | Where-Object { $_
   $last = (Get-Content -LiteralPath $f.FullName -Tail 1)
   if ($last -match '^waiting') {
     $id = $f.BaseName; $found = $false
-    foreach ($p in Get-CimInstance Win32_Process -Filter "Name='cmd.exe'") {
-      # -match is case-insensitive: codex_chain_15h.txt belongs to the window running CODEX_CHAIN_15H.bat
-      if ($p.CommandLine -match [regex]::Escape($id)) {
-        Log ("closing waiting window for {0} (pid {1})" -f $id, $p.ProcessId)
-        & taskkill /F /T /PID $p.ProcessId | Out-Null; $found = $true
-      }
+    $written = $f.LastWriteTimeUtc
+    $windows = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object {
+      Test-WaitingWindow $_ $id $written
+    })
+    if ($windows.Count -gt 1) {
+      Log ("kept {0}: {1} matching windows (pids {2}), cannot identify the waiting window" -f $id, $windows.Count, ($windows.ProcessId -join ', '))
+      continue
     }
+    if (-not $windows.Count) { continue }
+    $p = $windows[0]
+    try {
+      if ($null -ne $p.CreationDate) {
+        $live = Get-Process -Id $p.ProcessId -ErrorAction Stop
+        # CIM creation times have microsecond precision. Refuse a recycled PID or a changed lane.
+        if ($live.ProcessName -ne 'cmd' -or
+            [Math]::Abs($live.StartTime.ToFileTimeUtc() - $p.CreationDate.ToFileTimeUtc()) -ge 10) { continue }
+      } else {
+        # Without a start time, recheck that the same PID and command still own the unique token.
+        $again = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction Stop | Where-Object {
+          Test-WaitingWindow $_ $id $written
+        })
+        if ($again.Count -ne 1 -or $again[0].ProcessId -ne $p.ProcessId -or $again[0].CommandLine -cne $p.CommandLine) {
+          Log "kept $($id): waiting window changed or became ambiguous"
+          continue
+        }
+      }
+      $f.Refresh()
+      if ($f.LastWriteTimeUtc -ne $written -or (Get-Content -LiteralPath $f.FullName -Tail 1 -ErrorAction Stop) -ne $last) { continue }
+      & taskkill /F /T /PID $p.ProcessId | Out-Null
+      $found = $LASTEXITCODE -eq 0
+      if ($found) { Log ("closed waiting window for {0} (pid {1})" -f $id, $p.ProcessId) }
+    } catch { Log "kept window for $id ($($_.Exception.Message))" }
     if ($found) { Add-Content -LiteralPath $f.FullName -Value ("paused by the Board {0:HH:mm}: not started, nothing to save" -f (Get-Date)) }
   }
 }
