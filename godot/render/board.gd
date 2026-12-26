@@ -170,6 +170,7 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	WI = api.world_info() if api.has_method("world_info") else {}
 	for c in get_children():
 		c.queue_free()
+	_clear_strips()
 	cells = []
 	for h in VW.get("hexes", []):
 		cells.append({"q": int(h["q"]) if h is Dictionary else int(h.q), "r": int(h["r"]) if h is Dictionary else int(h.r)})
@@ -195,7 +196,6 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	outline.material_override = om
 	outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(outline)
-	outline_key = ""
 	props = Node3D.new()
 	props.name = "Terrain"
 	add_child(props)
@@ -485,6 +485,7 @@ func _evict_ephemeral_planet() -> void:
 
 
 func reset_encounter() -> void:
+	_clear_strips()
 	_evict_ephemeral_planet()
 	_terrain_local.clear()
 	for station in _station_pending:
@@ -502,6 +503,7 @@ func reset_encounter() -> void:
 
 
 func _exit_tree() -> void:
+	_clear_strips()
 	_evict_ephemeral_planet()
 	_terrain_local.clear()
 	for station in _station_pending:
@@ -2616,9 +2618,24 @@ var pursuit_edge: MeshInstance3D
 var pursuit_key := ""
 
 
+# Issue 4632: build queues the old children, while a kept stage frees them before reset.
+# Continue can ask for exactly the same strips on this same board.
+func _clear_strips() -> void:
+	set_arrival({})
+	set_pursuit({})
+	set_reach({})
+	outline_key = ""
+
+
+# Untyped so a reference to a freed child can reach is_instance_valid().
+func _strip_live(edge) -> bool:
+	return is_instance_valid(edge) and not edge.is_queued_for_deletion() and edge.get_parent() == self and edge.mesh != null
+
+
 func set_pursuit(keys: Dictionary) -> void:
 	var next := ",".join(PackedStringArray(keys.keys()))
-	if pursuit_key == next: return
+	if pursuit_key == next and (keys.is_empty() or _strip_live(pursuit_edge)):
+		return
 	pursuit_key = next
 	if is_instance_valid(pursuit_edge): pursuit_edge.queue_free()
 	pursuit_edge = null
@@ -2632,7 +2649,7 @@ func set_arrival(keys: Dictionary, side := "enemy") -> void:
 	var k := side + "|" + ",".join(PackedStringArray(keys.keys()))
 	if keys.is_empty():
 		k = ""
-	if k == arrival_key:
+	if k == arrival_key and (keys.is_empty() or _strip_live(arrival_edge)):
 		return
 	arrival_key = k
 	if is_instance_valid(arrival_edge):
@@ -2653,7 +2670,7 @@ var reach_key := ""
 
 func set_reach(keys: Dictionary) -> void:
 	var k := ",".join(PackedStringArray(keys.keys())) if not keys.is_empty() else ""
-	if k == reach_key:
+	if k == reach_key and (keys.is_empty() or _strip_live(reach_edge)):
 		return
 	reach_key = k
 	if is_instance_valid(reach_edge):
