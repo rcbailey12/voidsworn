@@ -253,10 +253,15 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 		"%s: an enemy's repair reads as a warning, not friendly green" % tag)
 	var names := _of(tc.items, "name")
 	check(not names.is_empty() and names.all(func(n) -> bool: return not Rect2(n.x, n.y, n.w, n.h).grow(-1.0).intersects(tc.regen_badge)), "%s: the tag keeps off the name" % tag)
+	# Issue 4742: a section's hull is on its slice's hover, and what the volley takes from it on its plate.
 	var sum := 0
-	for it in _of(tc.items, "section_hp"):
-		sum += str(it.t).get_slice("/", 0).to_int()
-	check(sum == 88, "%s: the section figures add up to the hull beside them (%d of 88)" % [tag, sum])
+	for sec in ["prow", "mid", "eng"]:
+		var tip := str(tc.hits.filter(func(x): return str(x.arg) == sec)[0].tip)
+		sum += tip.get_slice(": ", 1).get_slice(" ", 0).to_int()
+	var lost := 0
+	for it in _of(tc.items, "loss"):
+		lost -= str(it.t).to_int()
+	check(sum == 88 and lost == tc.impact.take, "%s: the section figures add up to the hull they share (%d of 88), and the plates to what it loses (%d of %d)" % [tag, sum, lost, tc.impact.take])
 
 	# the corner plates
 	var words := _words(L.items)

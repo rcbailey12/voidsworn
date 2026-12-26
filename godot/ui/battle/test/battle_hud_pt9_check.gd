@@ -227,19 +227,18 @@ func _enemy() -> Dictionary:
 		"returns": {"wi": 0, "gun": "Prism lance", "hit": 57, "dmg": 6, "guns": 1}, "fire": {"verb": "Fire 2 guns"}}
 
 
-# What T3.draw_forecast really paints for each bar's pin, caps and ink halo included, against everything else on the card.
+# Where the picture says what the hull loses (issue 4742): the stripes stand inside the hull, each section's on its own slice, under
+# one plate a section, and no other word, pill or badge lies on a plate.
 func _check_pins(h: HUD, tag: String) -> void:
 	var tc = h.target_card
 	forms[("wide" if tc.wide else "stacked") + (", tag row" if tc.tag_row else "")] = true
-	var ink: float = Kit._halo(h.k) * 0.5
-	var pad := Vector2(Kit.PIN_CAP * h.k + ink, maxf((Kit.PIN_OVERHANG + 2.0) * h.k, Kit.PIN_OVERHANG * h.k + ink))
-	# Issue 4630: the hull alone has a bar; the shield's loss is the dashed part of its arc.
-	var bars: Array = tc.meters.filter(func(m): return m.key == "hull")
-	var pins: Array = bars.map(func(m): return Rect2(roundf(m.loss.position.x) - pad.x, m.bar.position.y - pad.y, pad.x * 2.0, m.bar.size.y + pad.y * 2.0))
-	var others: Array = _rects(tc.items) + tc.pills.map(func(p): return p.r) + tc.section_chips.values() + [tc.close_rect, tc.regen_badge]
-	var hit: Array = others.filter(func(other: Rect2) -> bool: return pins.any(func(pin: Rect2) -> bool: return pin.grow(-0.01).intersects(other)))
-	check(pins.size() == 1 and bars[0].loss.has_area() and tc._well_rect.grow(1.0).encloses(pins[0]) and hit.is_empty(),
-		"%s: the hull's forecast pin stands inside the frame, clear of every word and pill (%s, %s)" % [tag, pins, hit])
+	var stripes: Array = tc.impact.parts.filter(func(part): return part.loss > 0)
+	var plates: Array = tc.impact.tags.map(func(t): return t.r)
+	var others: Array = _rects(tc.items.filter(func(it): return it.role != "loss")) + tc.pills.map(func(p): return p.r) + [tc.close_rect, tc.regen_badge]
+	var hit: Array = others.filter(func(other: Rect2) -> bool: return plates.any(func(r: Rect2) -> bool: return r.grow(-0.01).intersects(other)))
+	check(stripes.size() > 0 and stripes.size() == plates.size() and stripes.all(func(part): return part.dense.merge(part.sparse).has_area() and part.zone.grow(0.01).encloses(part.dense.merge(part.sparse)) and tc.paper_doll_hull_rect.grow(1.0).encloses(part.zone))
+		and plates.all(func(r): return tc._well_rect.encloses(r)) and hit.is_empty(),
+		"%s: the hull's loss is striped inside the hull, and its plates stand in the frame clear of every other word and pill (%s, %s)" % [tag, plates, hit])
 
 
 # Every icon that leads a pill or a gun's row (issue 4596), in the card's own space.
@@ -264,19 +263,20 @@ func _check_card(h: HUD, tag: String) -> void:
 		"%s: the card %s covers no panel (%s)" % [tag, card, L.blockers.filter(func(b): return b.grow(-0.5).intersects(card.grow(-0.5)))])
 	var arc: Dictionary = tc.meters[0]
 	var hull: Dictionary = tc.meters[1]
-	var bar: Rect2 = hull.bar
-	check(tc.meters.size() == 2 and inside.encloses(bar) and bar.encloses(hull.loss) and absf(hull.loss.size.x - bar.size.x * 18.0 / 71.0) <= 1.5
-		and absf(hull.loss.end.x - bar.position.x - bar.size.x * hull.now) <= 1.5 and bar.size.y >= 6.0 * h.k and bar.size.x >= 200.0 * h.k
-		and not _rects(tc.items).any(func(r): return r.grow(-1.0).intersects(bar.grow(-1.0))), "%s: HULL is a bar, marked with what the volley takes (%s)" % [tag, hull])
-	check(arc.key == "sh" and arc.curve.size() > 2 and is_equal_approx(arc.now, 13.0 / 20.0) and is_equal_approx(arc.after, 7.0 / 20.0)
-		and tc._curve_part(arc.curve, arc.after, arc.now).size() >= 2, "%s: SH is the arc over the ship, dashed for what the volley takes (%s to %s)" % [tag, arc.now, arc.after])
+	# Issue 4742: the ship itself is the hull's meter. Of each section the lost part is hollow and the volley's part is striped, 18 of 71 in all.
+	var striped: float = tc.impact.parts.reduce(func(sum, part): return sum + (part.dense.size.x / part.zone.size.x * part.max), 0.0)
+	check(tc.meters.size() == 2 and inside.encloses(tc.paper_doll_hull_rect) and tc.paper_doll_hull_rect.size.x >= 80.0 * h.k and absf(striped - 18.0) <= 0.01 and tc.impact.parts.reduce(func(sum, part): return sum + part.loss, 0) == 18
+		and tc.impact.parts.all(func(part): return absf(part.gone.size.x / part.zone.size.x - 1.0 + float(part.hp) / part.max) <= 0.01) and is_equal_approx(hull.now, 37.0 / 71.0) and is_equal_approx(hull.after, 19.0 / 71.0)
+		and tc.items.any(func(it): return it.role == "hull_left" and it.t == "19"), "%s: the hull is striped for what the volley takes, 18 of 71, and says the 19 it leaves (%.2f, %s)" % [tag, striped, hull])
+	check(arc.key == "sh" and arc.curve.size() > 2 and is_equal_approx(arc.now, 13.0 / 20.0) and is_equal_approx(arc.after, 7.0 / 20.0) and is_equal_approx(arc.shown, arc.after)
+		and arc.halves.all(func(half): return tc._curve_part(half, arc.shown, arc.now).size() >= 2), "%s: SH is the bow before the ship, dashed for what the volley takes (%s to %s)" % [tag, arc.now, arc.after])
 	_check_pins(h, tag)
 	# Issue 4630: a section's condition is the tint of its own plating, so no strip repeats it.
 	var tints: Array = tc.pinned_data.sections.map(func(sec): return tc._section_tint(sec))
 	check(tints[0] == H5.SEC_INTACT and tints[1] != H5.SEC_INTACT and tc.pinned_data.sections[2].lost and tc.section_rects.size() == 3, "%s: each section wears its condition (%s)" % [tag, tints])
 	var shapes := _icons(tc)
-	check(tc.pills.filter(func(p): return p.kind in ["volley", "returns"] and p.icon != "").size() == 2 and shapes.size() == tc.pills.size() + tc.gun_icons.size() and _overlaps(_rects(tc.items) + shapes) == 0 and (_rects(tc.items) + shapes).all(func(r): return inside.grow(1.0).encloses(r)),
-		tag + ": the volley and the return fire lead with icons, clear of every word")
+	check(tc.pills.filter(func(p): return p.kind == "returns" and p.icon != "").size() == 1 and tc.impact.marks.map(func(m): return m.id) == ["shield_break", "hull"] and shapes.size() == tc.pills.size() + tc.gun_icons.size() and _overlaps(_rects(tc.items) + shapes) == 0 and (_rects(tc.items) + shapes).all(func(r): return inside.grow(1.0).encloses(r)),
+		tag + ": the shield, the hull and the return fire lead with icons, clear of every word")
 	check(_mono_words(tc.items).is_empty() and "".join(tc.items.filter(func(it): return it.role == "regen_badge").map(func(it): return it.t)).replace(" ", "") == "+3/rd·RISES"
 		and tc.items.all(func(it): return float(it.size) >= 17.0 and not str(it.t).contains("|")), "%s: no word is in mono (%s)" % [tag, _mono_words(tc.items)])
 	h.unpin_target()

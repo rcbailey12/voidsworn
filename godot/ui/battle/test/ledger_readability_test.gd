@@ -319,15 +319,15 @@ func _run() -> void:
 		var pt := target()
 		pt["id"] = "e0"
 		pt["side"] = "enemy"
+		# In play a gun in arc always has its row (hud_model.gd target_info), and the picture draws the volley from the rows.
+		pt["weapon_odds"] = [{"i": 2, "name": "Oath lance", "kind": "lance", "arc": "F", "ready_fire": true, "hit": 92, "dmg": 16, "shots": 1, "dmg_mult": 17, "best": true, "sh_take": 7.0, "hl_take": 9.0}]
 		h.pin_target(pt, Vector2(sz.x * 0.65, sz.y * 0.42))
-		var card_words := " ".join(h.target_card.items.map(func(it): return str(it.t)))
-		# Issue 3999 (R177): the footer says the total; its split moved to the footer's tip and onto the SH and HULL meters
-		# (shield pool 46 -> 39 after 7, hull 120 -> 111 after 9).
+		# Issue 4742 (Ryan's pick TC-A): the picture says what the shield loses (7) and the hull left (120 less 9), and the total with
+		# its split is on its hovers.
 		var card_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
 		var card_list: Array = h.target_card.items.map(func(it): return str(it.t))
-		# Issue 4269: with no gun rows of its own (this fixture) the card stacks and says "16 damage" on its volley pill (issue 4596).
-		check("damage" in card_list and "16" in card_list and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
-			and "73 / 80" in words, "%s: H6-B card shows the volley total, its split on the meters and in the tip, and H8 deck shows actual shield pool" % tag)
+		check("About 16 damage on average: 7 to shields, 9 to hull." in card_tips and "-7" in card_list and "-9" in card_list and "111" in card_list
+			and "73 / 80" in words, "%s: H6-B card shows what the volley takes and leaves, its total and split in the tip, and H8 deck shows actual shield pool (%s, %s)" % [tag, card_list, card_tips])
 		if sz.y == 1080:
 			check("Fire for Effect" in words, "1080p: Command keeps its full standing name, in Title Case as every order")
 		h.unpin_target()   # issue 4030: a pinned card hides the deck's weapon strip and folds the Log, checked below unpinned
@@ -342,11 +342,12 @@ func _run() -> void:
 		bare["side"] = "enemy"
 		bare.exp_shields = 0
 		bare.exp_hull = 16
+		bare["weapon_odds"] = [{"i": 2, "name": "Oath lance", "kind": "lance", "arc": "F", "ready_fire": true, "hit": 92, "dmg": 16, "shots": 1, "dmg_mult": 17, "best": true, "sh_take": 0.0, "hl_take": 16.0}]
 		h.set_target(bare)
 		h.pin_target(bare, Vector2(sz.x * 0.65, sz.y * 0.42))
 		var hull_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
 		var hull_list: Array = h.target_card.items.map(func(it): return str(it.t))
-		check("damage" in hull_list and "16" in hull_list and "About 16 damage on average, all to hull." in hull_tips, "%s: unshielded preview says all to hull" % tag)
+		check("-16" in hull_list and "104" in hull_list and "About 16 damage on average, all to hull." in hull_tips, "%s: unshielded preview says all to hull (%s, %s)" % [tag, hull_list, hull_tips])
 		h.unpin_target()
 		h.set_target(target())
 		h.ledger.ensure_layout()
@@ -1034,13 +1035,13 @@ func _called_states(h, tag: String) -> void:
 	measure(h, tag + " called shot")
 	var tc = h.target_card
 	var words := " ".join(tc.items.map(func(it): return str(it.t)))
-	# Issue 4030 R2: once a section is picked (here ENG) one line shows its current HP ("ENG 12/22") and its crit
-	# ("+15% crit"); the aim cost is already in every hit chance, so it is that line's tip (no "CALLED" or "BROKEN").
+	# Issue 4030 R2: once a section is picked (here ENG) one line on it shows its crit ("+15% crit"); the aim cost is already in every
+	# hit chance, so it is that line's tip (no "CALLED" or "BROKEN"). Its hull is on its own hover (issue 4742).
 	var c_tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
-	check("82%" in words and "ENG 12/22" in words and "+15% crit" in words and c_tips.contains("-10% aim is already in every hit chance")
+	check("82%" in words and "12 of 22 hull" in c_tips and "+15% crit" in words and c_tips.contains("-10% aim is already in every hit chance")
 		and not words.contains("CALLED") and not words.contains("called:")
 		and not tc.items.any(func(it): return str(it.t).contains("BROKEN")),
-		"%s: the picked section HP and crit read without a hover; the aim cost is its tip; no CALLED or BROKEN repeat" % tag)
+		"%s: the picked section's crit reads without a hover; its HP and the aim cost are tips; no CALLED or BROKEN repeat (%s, %s)" % [tag, words, c_tips])
 	var picks: Array = []
 	var on_action := func(act: String, arg: Variant) -> void:
 		if act == "called":
@@ -1052,12 +1053,13 @@ func _called_states(h, tag: String) -> void:
 			tc._on_pinned_gui_input(_click(sr.get_center()))
 	h.action.disconnect(on_action)
 	check(picks == ["prow", "eng"], "%s: PROW and ENG can be clicked on the H6-B silhouette, but destroyed MID cannot (%s)" % [tag, str(picks)])
-	check(tc.items.any(func(it): return str(it.t) == "ENG" and it.col == GS.MAP_EMBER), "%s: ENG is marked as selected" % tag)
+	check(tc.call_bracket.grow(1.0).encloses(tc.section_rects.eng) and tc.crit_badge.has_area() and tc.items.any(func(it): return it.role == "called_mod" and it.col == GS.MAP_EMBER)
+		and not tc.call_bracket.has_point(tc.section_rects.prow.get_center()), "%s: ENG is marked as selected, by its brackets and the crit under it" % tag)
 	if tag == "1152x1024":
 		var scale: float = tc.k
 		tc.set_scale_k(1.3)
 		var scaled_words := " ".join(tc.items.map(func(it): return str(it.t)))
-		check("ENG 12/22" in scaled_words and "+15% crit" in scaled_words,
+		check(tc.hits.any(func(x): return str(x.arg) == "eng" and str(x.tip).contains("12 of 22 hull")) and "+15% crit" in scaled_words,
 			"%s: Larger keeps the called section HP and crit whole" % tag)
 		tc.set_scale_k(scale)
 	h.unpin_target()
