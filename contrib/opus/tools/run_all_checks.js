@@ -238,7 +238,7 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
     'look_template_check_tests', 'private_details_check_tests', 'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
     'paint_sheet_camera_tests', 'prepush_check_tests', 'relic_trade_1449_tests', 'repo_media_warn_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
     'seat_facts_tests', 'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
-    'ui_spec_tests', 'vfx_bake_quality_lint_tests', 'wave3_rename_guard_tests', 'weapon_match_tests', 'workflow_config_tests',
+    'story_copy_tests', 'ui_spec_tests', 'vfx_bake_quality_lint_tests', 'wave3_rename_guard_tests', 'weapon_match_tests', 'workflow_config_tests',
   ]);
   // Every *_tests.js here runs as a row, among them build_manifest_tests.js (#550, R214: each build sheet manifest's routes,
   // library entries and break-piece interiors held against its sheet; docs/ship_pipeline/build_sheets/manifest_schema.md)
@@ -322,6 +322,8 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   add('tools/ci/ui_font_lint_tests.js', [], 'normal', 300, false, true); // #4446: planted loader and override fixtures
   add('tools/ci/ui_voice_lint.js', [], 'normal', 300, false, true); // #4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): one Voidsworn voice gate; ratcheting baseline in ui_voice_lint_baseline.json
   add('tools/ci/ui_voice_lint_tests.js', [], 'normal', 300, false, true); // #4581: planted positive and negative fixtures for every voice rule
+  add('tools/ci/ceilings_guard_tests.js', [], 'normal', 300, false, true); // #4685: fixtures and the live tree against pinned main
+  add(OPUS + 'music_loudness.js', ['--selftest'], 'normal', 300, false, true);
   add(OPUS + 'vfx_bake_quality_lint.js', [], 'normal', 300, true, true); // #3563: anti-stub VFX atlas and manifest lint with SHA-256 burn-down allowlist
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
   // R466: the frozen browser sweeps, hunter enumeration and drift guard are not Godot gates.
