@@ -32,8 +32,9 @@ var _c_order: Array = []; var _c_i := 0; var _c_g := 0; var _c_done: Array = [] 
 # worker thread while the scene calls view(), ui_info() or anything else: the other caller waits for the lock instead of reading
 # half-changed state. A runtime error inside the rules returns from the failing function with a default value and execution goes
 # on (GDScript has no exceptions), so the wrapper always reaches its unlock; the error itself is caught by a Logger that counts
-# script errors raised in res://rules/ during the call.
-# Hard stop (on by default in debug builds and for bot runs: set hard_stop = true): a rules script error or a NOT PORTED rule
+# script errors raised in res://rules/ during the call. Release builds can omit VM diagnostics, so the outermost mutation
+# also checks the resulting battle while it still holds the lock.
+# Hard stop (on by default in every build): an impossible battle state, a rules script error or a NOT PORTED rule
 # (rules.gd np() or an unported maths branch in jsm.gd) during any call halts the battle: phase becomes "halted", view().halt says
 # why, an event {t: "halt", why} is emitted, and every command and step() does nothing until the next new_battle. With hard_stop
 # off the error is still logged and counted, and play goes on.
@@ -99,18 +100,50 @@ func _enter() -> void:
 	_depth += 1
 	if _depth == 1:
 		_err0 = _errors().count(); _errors().first_msg()   # forget an older error's text
-func _leave(changes: bool) -> void:
+# Return the result under the lock so restore_round can report a failed handoff to the host.
+func _leave(changes: bool) -> String:
 	if _depth == 1:
 		if changes: version += 1
 		if halted == "" and R != null:
 			var why := ""
 			if _errors().count() > _err0: why = "rules script error: " + _errors().first_msg()
 			elif R.not_ported != "": why = "NOT PORTED: " + R.not_ported
+			elif changes and hard_stop: why = _battle_fault()
 			if why != "" and hard_stop: _halt(why)
+	var fault := halted
 	_depth -= 1
 	_mutex.unlock()
+	return fault
+
+# Only settled turns have live ships. No board bounds, HP floor or shield ceiling:
+# deployment, overkill, off-board positions and overshields all have legitimate uses.
+const _SHIP_NUMBERS := ["hp", "maxHp", "shp", "shMax", "maxSh", "q", "r", "facing", "turnsLeft"]
+func _battle_fault() -> String:
+	if R.B == null or phase not in ["player", "enemy"]: return ""
+	if not R.B is Dictionary or not R.B.get("units") is Array: return "invalid battle roster"
+	var battle: Dictionary = R.B
+	var turn = battle.get("round")
+	if not (turn is int or turn is float) or not is_finite(turn) or turn < 1 or turn != floor(turn):
+		return "invalid battle round"
+	if battle.get("side") not in ["player", "enemy"]: return "invalid battle side"
+	for u in battle["units"]:
+		if not u is Dictionary: return "invalid battle unit"
+		if R.jt(u.get("dead")) or R.jt(u.get("treeOff")) or R.jt(u.get("fled")) or R.jt(u.get("isSq")): continue
+		for key in _SHIP_NUMBERS:
+			var value = u.get(key)
+			if not (value is int or value is float): continue
+			if not is_finite(value) or (key == "maxHp" and value < 0):
+				return "invalid %s on ship %s" % [key, u.get("id")]
+		# sh holds the four facing values derived from the shield pool (shp).
+		if not u.get("sh") is Array: return "invalid sh on ship %s" % u.get("id")
+		for shield in u["sh"]:
+			if shield is float and not is_finite(shield): return "invalid sh on ship %s" % u.get("id")
+	return ""
+
 func _halt(why: String) -> void:
 	halted = why; phase = "halted"; _queue.clear(); version += 1
+	# _player_handoff may already have packed this turn. Leave the last checkpoint on disk untouched.
+	round_snap = PackedByteArray(); round_snap_size = 0; round_snap_round = 0
 	if R != null: R.emit({"t": "halt", "why": why})
 	printerr("BATTLE HALTED (hard stop): ", why)
 
@@ -1432,8 +1465,8 @@ func restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	if load_error != "":
 		_halt("rules tables are broken: " + load_error); _leave(true); return "rules tables are broken: " + load_error
 	var e := _i_restore_round(bytes, size, fp)
-	_leave(e.is_empty())
-	return e
+	var fault := _leave(e.is_empty())
+	return fault if e.is_empty() else e
 func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	if R == null: return "rules not loaded"
 	if fp != snapshot_fingerprint(): return "the snapshot is from other rules"
