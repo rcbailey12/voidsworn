@@ -4056,7 +4056,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 			if u["side"] == "player" and treeFlakBlind(d):
 				treeFx(d, "flakSkip", "point defense tracks wide"); continue
 			var fcF = treeSkill("flightCast")
-			if fcF != null and cmdActive(u["side"], "scramble") and jt(u.get("isSq")) and jt(u.get("extra")) and is_same(d, t): treeFx(d, "flightCast", "the flak cannot see the strike"); continue   # Tamsa capstone 1
+			if fcF != null and u["side"] == "player" and cmdActive("player", "scramble") and jt(u.get("isSq")) and jt(u.get("extra")) and is_same(d, t): treeFx(d, "flightCast", "the flak cannot see the strike"); continue   # Tamsa capstone 1
 			var fi = -1
 			for k in range(d["weapons"].size()):
 				if d["weapons"][k]["k"] == "flak" and eqn(d["weapons"][k].get("off"), 0):
@@ -4332,7 +4332,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		var kbL = treeSkill("knifeBack")
 		if kbL != null and rq and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "hunt"): treeFx(u, "knifeBack", "the knife finds the back")   # Sable T1a
 		var ctL = treeSkill("cutTurn")
-		if ctL != null and rq and u["side"] == "player" and not jt(u.get("isSq")): u["treeFreeTurn"] = 1; treeFx(u, "cutTurn", "cut and turn")   # Sable T2a
+		if ctL != null and rq and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive("player", "hunt"): u["treeFreeTurn"] = 1; treeFx(u, "cutTurn", "cut and turn")   # Sable T2a
 		var ekL = treeSkill("everyKnife")
 		if ekL != null and rq and u["side"] == "player" and not jt(u.get("isSq")):
 			if B["tr"].get("rearShips") == null: B["tr"]["rearShips"] = {}
@@ -5520,7 +5520,7 @@ func treeMarkRepair(u) -> void:
 # Hullbreakers (issue #305 job 5): H2 a missed torpedo reloads one turn sooner than normal
 func treeSecondKnife(real, wi: int = -1) -> bool:
 	if real == null or jt(real.get("dead")) or real["side"] != "player": return false
-	if treeSkill("secondKnife") == null: return false
+	if treeSkill("secondKnife") == null or not cmdActive("player", "hunt"): return false
 	if wi >= 0 and wi < real["weapons"].size():
 		var rw = real["weapons"][wi]
 		if rw["k"] == "torp":
@@ -6599,7 +6599,7 @@ func treeDeepBlocks(u, t) -> bool:
 func treeIsRear(u, t, quad) -> bool:   # Malek T3a: side hits on the hunted target count as rear hits
 	if quad == 2: return true
 	var s = treeSkill("debtHunts")
-	return s != null and u != null and t != null and u["side"] == "player" and u.get("treePreyRear") == t.get("id") and (quad == 1 or quad == 3)
+	return s != null and u != null and t != null and u["side"] == "player" and u.get("treePreyRear") == t.get("id") and (quad == 1 or quad == 3) and cmdActive("player", "hunt")
 func _can_bonus_shot(u, w, t) -> bool:
 	return not jt(u.get("dead")) and not jt(t.get("dead")) and u["side"] != t["side"] and not jt(u.get("braced")) and not unitDisarmed(u) and w["k"] != "flak" and not jt(w.get("off")) and inReach(u, w, t)
 func treeExtraShot(u, wi, t, opts) -> bool:   # H4: one weapon fired again, then the gun is put back

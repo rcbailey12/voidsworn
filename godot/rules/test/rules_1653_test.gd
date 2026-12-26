@@ -314,8 +314,9 @@ func c_4126_action_economy() -> Array:
 	ally["weapons"] = [R.mkWeapon("torp", "F", {}), R.mkWeapon("torp", "F", {})]
 	ally["weapons"][0]["cdLeft"] = 2; ally["weapons"][1]["cdLeft"] = 2
 	B["tree"] = [{"k": "secondKnife", "key": "sable:A:1:1", "n": 1}]
-	R.treeSecondKnife(ally, 1)
-	var knife_ok = int(ally["weapons"][0]["cdLeft"]) == 2 and int(ally["weapons"][1]["cdLeft"]) == 1
+	var knife_ok = not R.treeSecondKnife(ally, 1) and ally["weapons"][0]["cdLeft"] == 2 and ally["weapons"][1]["cdLeft"] == 2
+	B["cmd"] = {"id": "hunt", "side": "player", "round": B["round"], "tier": 0}
+	knife_ok = knife_ok and R.treeSecondKnife(ally, 1) and ally["weapons"][0]["cdLeft"] == 2 and ally["weapons"][1]["cdLeft"] == 1
 	var ok = fired_ok and no_double and no_brace and coolant_reload_ok and next_turn_ready and hunt_ok and extra_ok and risen_ok and knife_ok
 	return [ok, "fired=%s nodbl=%s nobrace=%s cool=%s next=%s hunt=%s extra=%s ris=%s knife=%s" % [fired_ok, no_double, no_brace, coolant_reload_ok, next_turn_ready, hunt_ok, extra_ok, risen_ok, knife_ok]]
 

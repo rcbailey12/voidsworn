@@ -5398,7 +5398,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "cmdRound": 99,
+  "cmdRound": 1,
   "treeChoices": {},
   "lineage": {
    "id": "sable",
@@ -5430,7 +5430,7 @@
   "enemies": [
    "h_dominion"
   ],
-  "cmdRound": 99,
+  "cmdRound": 1,
   "treeChoices": {},
   "lineage": {
    "id": "sable",
