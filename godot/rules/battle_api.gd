@@ -115,15 +115,19 @@ func _leave(changes: bool) -> String:
 	_mutex.unlock()
 	return fault
 
-# Only settled turns have live ships. No board bounds, HP floor or shield ceiling:
-# deployment, overkill, off-board positions and overshields all have legitimate uses.
-const _SHIP_NUMBERS := ["hp", "maxHp", "shp", "shMax", "maxSh", "q", "r", "facing", "turnsLeft"]
+const _SHIP_NUMBERS := ["hp", "maxHp", "shp", "shMax", "q", "r", "facing", "turnsLeft"]
+static func _finite_number(value: Variant) -> bool:
+	# A release VM can leave null behind without logging the failed operation.
+	return value is int or (value is float and is_finite(value))
+
+# Check survivors through the final blow, before campaign settlement. Deployment,
+# overkill, off-board positions and overshields all have legitimate uses.
 func _battle_fault() -> String:
-	if R.B == null or phase not in ["player", "enemy"]: return ""
+	if R.B == null or phase not in ["player", "enemy", "over"]: return ""
 	if not R.B is Dictionary or not R.B.get("units") is Array: return "invalid battle roster"
 	var battle: Dictionary = R.B
 	var turn = battle.get("round")
-	if not (turn is int or turn is float) or not is_finite(turn) or turn < 1 or turn != floor(turn):
+	if not _finite_number(turn) or turn < 1 or turn != floor(turn):
 		return "invalid battle round"
 	if battle.get("side") not in ["player", "enemy"]: return "invalid battle side"
 	for u in battle["units"]:
@@ -131,13 +135,13 @@ func _battle_fault() -> String:
 		if R.jt(u.get("dead")) or R.jt(u.get("treeOff")) or R.jt(u.get("fled")) or R.jt(u.get("isSq")): continue
 		for key in _SHIP_NUMBERS:
 			var value = u.get(key)
-			if not (value is int or value is float): continue
-			if not is_finite(value) or (key == "maxHp" and value < 0):
+			if not _finite_number(value) or (key == "maxHp" and value < 0):
 				return "invalid %s on ship %s" % [key, u.get("id")]
 		# sh holds the four facing values derived from the shield pool (shp).
-		if not u.get("sh") is Array: return "invalid sh on ship %s" % u.get("id")
-		for shield in u["sh"]:
-			if shield is float and not is_finite(shield): return "invalid sh on ship %s" % u.get("id")
+		var shields = u.get("sh")
+		if not shields is Array or shields.size() != 4: return "invalid sh on ship %s" % u.get("id")
+		for shield in shields:
+			if not _finite_number(shield): return "invalid sh on ship %s" % u.get("id")
 	return ""
 
 func _halt(why: String) -> void:
@@ -338,6 +342,12 @@ func combat_report() -> Dictionary:
 	return out
 
 func _i_view() -> Dictionary:
+	# Recovery can request a view even when the roster or round itself is broken.
+	if halted != "":
+		return {"phase": phase, "halt": halted, "round": 0, "side": "", "over": null, "units": [],
+			"ask": null, "skill_target": {}, "terrain": {}, "map": {}, "obj": null, "focus": null,
+			"arena": "", "cut": [], "hexes": [], "zones": {}, "enemy_cp": 0, "enemy_start_cp": 0,
+			"no_rout": false, "endCause": ""}
 	var B = R.B; var us := []
 	for u in B["units"]:
 		if R.jt(u.get("treeOff")): continue   # issue #305: a reserve held off the field is not drawn or listed until it arrives
@@ -1516,10 +1526,8 @@ func _round_snapshot_has_shape(s: Variant) -> bool:
 		if R.jt(u.get("dead")) or R.jt(u.get("treeOff")): continue
 		if not u.get("id") is String: return false
 		for axis in ["q", "r"]:
-			if not (u.get(axis) is int or u.get(axis) is float): return false
-		if R.hx2(u):
-			var f = u.get("facing")
-			if not (f == null or f is int or f is float): return false
+			if not _finite_number(u.get(axis)): return false
+		if R.hx2(u) and not _finite_number(u.get("facing")): return false
 	return true
 
 # Presentation queries use the same hex line and blocker predicates as combat.

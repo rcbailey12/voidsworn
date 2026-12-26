@@ -20,6 +20,9 @@ func _init() -> void:
 	api.round_saves = true
 	_bad_numbers()
 	_bad_round_start()
+	_null_round_save()
+	_bad_footprint()
+	_winning_blow()
 	_enemy_step()
 	_exemptions()
 	_clean_replays()
@@ -33,23 +36,29 @@ func _check(ok: bool, label: String) -> void:
 
 
 func _bad_numbers() -> void:
-	for fault: Array in [["hp", NAN], ["maxHp", INF], ["maxHp", -1], ["shp", -INF],
-			["shMax", NAN], ["maxSh", INF], ["sh", INF], ["q", NAN], ["r", -INF],
+	var faults := [["hp", NAN], ["maxHp", INF], ["maxHp", -1], ["shp", -INF],
+			["shMax", NAN], ["shMax", INF], ["q", NAN], ["r", -INF],
 			["facing", INF], ["turnsLeft", NAN], ["round", NAN], ["round", INF],
-			["round", 0], ["round", 1.5], ["side", "unknown"]]:
+			["round", 0], ["round", 1.5], ["round", null], ["side", "unknown"],
+			["sh"], ["sh", null], ["sh", "1234"], ["sh", []], ["sh", [1, 2, 3]], ["sh", [1, 2, 3, 4, 5]],
+			["sh", [null, 2, 3, 4]], ["sh", [1, "2", 3, 4]], ["sh", [1, 2, NAN, 4]], ["sh", [1, 2, 3, INF]]]
+	for field in ["hp", "maxHp", "shp", "shMax", "q", "r", "facing", "turnsLeft"]:
+		faults.append_array([[field], [field, null], [field, "1"]])
+	for fault: Array in faults:
 		api.new_battle_scenario("s1")
 		var unit: Dictionary = rules.caps("enemy").back()
 		var field: String = fault[0]
 		var count := API._errors().count()
-		match field:
-			"round", "side": rules.B[field] = fault[1]
-			"sh": unit["sh"][3] = fault[1]
-			_: unit[field] = fault[1]
+		if fault.size() == 1: unit.erase(field)
+		elif field in ["round", "side"]: rules.B[field] = fault[1]
+		else: unit[field] = fault[1]
 		# A read must not run the postcondition. Use a mutation that won't consume the fault.
 		var read_ok := is_same(api.unit(unit["id"]), unit) and api.phase == "player"
 		api.set_undo(true)
-		_check(read_ok and api.phase == "halted" and field in api.halted and API._errors().count() == count,
-			"%s = %s halts on the first mutation without a logged error" % [field, fault[1]])
+		var view := api.view()
+		_check(read_ok and api.phase == "halted" and field in api.halted and view.get("halt") == api.halted
+				and view.get("phase") == "halted" and api.take_round_snapshot().is_empty() and API._errors().count() == count,
+			"%s = %s halts and reports the reason without a logged error" % [field, var_to_str(fault[1]) if fault.size() > 1 else "missing"])
 
 
 func _bad_round_start() -> void:
@@ -85,6 +94,66 @@ func _bad_round_start() -> void:
 	var why := api.restore_round(bad["bytes"], bad["size"], snap["fp"])
 	_check(why != "" and why == api.halted and api.phase == "halted" and api.take_round_snapshot().is_empty()
 			and API._errors().count() == count, "a corrupt restore reports failure and cannot be saved again")
+
+
+func _null_round_save() -> void:
+	# End the last activation so the round hook writes a null just before capture.
+	api.new_battle_scenario("s1")
+	var ship: Dictionary = rules.caps("player")[0]
+	for u in rules.alive(): u["activated"] = not is_same(u, ship)
+	var count := API._errors().count()
+	rules.hook_cb = func(kind: String, _u: Variant) -> void:
+		if kind == "round": ship["hp"] = null
+	api.end_activation(ship["id"])
+	rules.hook_cb = null
+	_check(rules.B["round"] == 2 and ship["hp"] == null and api.phase == "halted" and "hp" in api.halted
+			and not api.order(ship["id"], "brace") and api.take_round_snapshot().is_empty()
+			and API._errors().count() == count, "null HP blocks the round two save and further orders without a logged error")
+
+
+func _bad_footprint() -> void:
+	api.new_battle_scenario("s9")
+	var snap := api.take_round_snapshot()
+	var board: Dictionary = rules.B
+	var version := api.version
+	var count := API._errors().count()
+	for axis in ["q", "r", "facing"]:
+		var state: Dictionary = API.Snap.unpack(snap["bytes"], snap["size"])["root"]
+		var ship: Dictionary = state["B"]["units"][0]
+		ship[axis] = INF if axis == "facing" else NAN
+		var bad := API.Snap.pack(state)
+		var why := api.restore_round(bad["bytes"], bad["size"], snap["fp"])
+		_check(rules.hx2(ship) and why.contains("wrong shape") and is_same(board, rules.B)
+				and api.version == version and api.phase == "player" and api.take_round_snapshot() == snap
+				and API._errors().count() == count, "reject non-finite " + axis + " before relocating a two-hex ship")
+
+
+func _winning_blow() -> void:
+	# A lethal ram sets phase to over before the outer mutation returns.
+	for fault in [1, null, NAN]:
+		api.new_battle_scenario({"seed": 4667, "sector": 1, "kind": "battle", "fac": "meridian",
+			"admiral": "vex", "fleet": ["harrow", "warden"], "enemies": ["h_picket"],
+			"obj": "rout", "shape": "open", "map": "open", "dep": "line", "campaign": true})
+		rules.B["terrain"].clear()
+		var rammer: Dictionary = rules.caps("player")[0]
+		var survivor: Dictionary = rules.caps("player")[1]
+		var target: Dictionary = rules.caps("enemy")[0]
+		rammer.merge({"q": 8, "r": 8, "facing": 0}, true)
+		target.merge({"q": 10, "r": 8, "hp": 1, "shp": 0}, true)
+		rules.syncShields(target)
+		var count := API._errors().count()
+		rules.hook_cb = func(kind: String, wreck: Variant) -> void:
+			if kind == "death":
+				wreck["turnsLeft"] = null
+				survivor["hp"] = fault
+		var won: bool = api.ram(rammer["id"]) and target["dead"] and rules.B["over"] == "win"
+		rules.hook_cb = null
+		if fault is int:
+			_check(won and api.phase == "over" and survivor["hp"] == 1, "a winning ram exempts the wreck")
+		else:
+			_check(won and api.phase == "halted" and "hp" in api.halted and survivor["id"] in api.halted and api.view()["over"] == null
+					and api.take_round_snapshot().is_empty() and API._errors().count() == count,
+				"survivor hp = %s on the winning blow halts before settlement" % fault)
 
 
 func _enemy_step() -> void:
