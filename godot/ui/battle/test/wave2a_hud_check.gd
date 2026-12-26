@@ -432,12 +432,11 @@ func _check_card(h) -> void:
 		"card R3: each section prints its own HP, hp/max on the called one (%s)" % str(hp_items.map(func(it): return str(it.t))))
 	var badge: Rect2 = tc.crit_badge
 	var label: Rect2 = tc.section_chips.mid
-	var tied: bool = label.grow(0.5).encloses(badge) and badge.position.y >= label.get_center().y - 1.0 and tc.call_bracket.encloses(label) \
-		and tc.call_bracket.grow(1.0).encloses(tc.section_rects.mid) and tc._well_rect.encloses(tc.call_bracket)
+	var tied: bool = label.grow(0.5).encloses(badge) and _bracketed(tc, "mid") and tc._well_rect.encloses(tc.call_bracket)
 	var badge_words: Array = tc.items.filter(func(it): return str(it.role) == "called_mod")
 	check(badge.has_area() and tied and " ".join(badge_words.map(func(it): return str(it.t))) == "+15% crit"
 		and _text_rects(badge_words).all(func(r): return badge.encloses(r)),
-		"card R3: the crit bonus is the called section's own second line, and the brackets close round both and the slice (%s in %s in %s)" % [str(badge), str(label), str(tc.call_bracket)])
+		"card R3: the crit bonus is part of the called section's own label, and the brackets hold the slice and its label together (%s in %s in %s)" % [str(badge), str(label), str(tc.call_bracket)])
 	check(_overlaps(_text_rects(tc.items)) == 0 and tc.hits.any(func(x): return str(x.get("tip", "")).contains("Hull hits aim at MID (30 of 54 hull) for +15% crit.")),
 		"card R3: zero word overlaps in the frame and the full aim and crit detail on the badge's tip")
 	var bare_sh := _card(false)
@@ -447,9 +446,10 @@ func _check_card(h) -> void:
 	await _frames(1)
 	check(tc.meters.size() == 1 and str(tc.meters[0].get("key")) == "hull" and _said(tc, "sh") == "",
 		"card R3: no shield curve or shield pill when the enemy has no shield")
-	# Issue 4030 R3 (slim hull regression): Eclipse destroyer D20_23 has a MID slice far narrower than its label. The labels spread
-	# apart along the frame, bow first, and the called one keeps its crit line, its brackets and its link to its slice.
+	# Issue 4030 R3 (slim hull regression): Eclipse destroyer D20_23 has a MID slice far narrower than its label. The labels stay
+	# apart and bow first, and the called one keeps its crit line, its brackets and its link to its slice.
 	var slim_bad := PackedStringArray()
+	var lanes := 0
 	for kk in [0.9, 1.0, 1.3]:
 		tc.set_scale_k(kk)
 		for sh_on in [true, false]:
@@ -475,18 +475,35 @@ func _check_card(h) -> void:
 					return Rect2(float(it.x), float(it.y), float(it.w), float(it.h)).intersects(s_badge))
 				var hits_pill: bool = tc.meters.any(func(m): return Rect2(m.pill).intersects(s_badge))
 				var cells: Array = ["prow", "mid", "eng"].map(func(z): return tc.section_chips[z])
-				var spread: bool = cells.all(func(c): return tc._well_rect.encloses(c)) and cells[0].end.x < cells[1].position.x and cells[1].end.x < cells[2].position.x
-				var bound: bool = tc.call_bracket.encloses(tc.section_chips[sec_id]) and tc.call_bracket.grow(1.0).encloses(tc.section_rects[sec_id])
+				var row: Array = cells if not tc.section_lanes else ["prow", "mid", "eng"].filter(func(z): return z != sec_id).map(func(z): return tc.section_chips[z])
+				var spread: bool = cells.all(func(c): return tc._well_rect.encloses(c)) and range(1, row.size()).all(func(i): return row[i - 1].end.x < row[i].position.x)
+				var bound: bool = _bracketed(tc, sec_id)
+				lanes += 1 if tc.section_lanes else 0
 				if not s_badge.has_area() or not tc.section_chips[sec_id].grow(0.5).encloses(s_badge) or hits_text or hits_pill \
 						or _overlaps(_text_rects(tc.items)) > 0 or not spread or not bound:
 					slim_bad.append("k=%.1f sh=%s %s badge=%s cells=%s bracket=%s" % [kk, str(sh_on), sec_id, str(s_badge), str(cells), str(tc.call_bracket)])
 	tc.set_scale_k(1.0)
-	check(slim_bad.is_empty(), "card R3 slim D20_23: three labels in order, and the called one's crit line clear of every word and pill at every section and scale (%s)" % [
+	check(slim_bad.is_empty() and lanes >= 9, "card R3 slim D20_23: three labels in order, and the called one's crit line clear of every word and pill at every section and scale (%s)" % [
 		", ".join(slim_bad) if not slim_bad.is_empty() else "18 of 18 clean"])
 	h.unpin_target()
 	h.ledger.ensure_layout()
 	check(not h.ledger.target_pinned and h.ledger.log_r.size.y > 31.0 * h.k + 1.0,
 		"card: unpinning restores the weapon strip and the full Log")
+
+
+# The called section's brackets hold its slice and its label. On a hull narrower than its labels (issue 4630) the label stands
+# under the hull's centre line, on one line with its crit bonus, so the brackets end on it, and the other labels stand over the
+# line: all three slices stay open to a click.
+func _bracketed(tc, sec: String) -> bool:
+	var slice: Rect2 = tc.section_rects[sec]
+	var label: Rect2 = tc.section_chips[sec]
+	var box: Rect2 = tc.call_bracket
+	if not tc.section_lanes:
+		return box.encloses(label) and box.grow(1.0).encloses(slice) and tc.crit_badge.end.y >= label.end.y - 0.5 and tc.crit_badge.size.y < label.size.y * 0.6
+	var middle := slice.get_center().y
+	return absf(box.end.y - label.position.y) <= 1.0 and box.position.y <= slice.position.y and box.position.x <= slice.position.x and box.end.x >= slice.end.x \
+		and label.position.x < box.end.x and label.end.x > box.position.x and label.position.y > middle \
+		and tc.section_chips.keys().all(func(z): return z == sec or tc.section_chips[z].end.y < middle)
 
 
 # ---------------------------------------------------------------- 4. the H8 deck
