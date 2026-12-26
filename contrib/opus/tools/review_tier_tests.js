@@ -220,6 +220,21 @@ function battery({ classifyDiff, TIERS }) {
   ]) for (const change of [line(name, before, after), ...(before.length === after.length || kind.includes('new') ? [] : [line(name, after, before)])]) {
     is('a broken value: ' + kind, [change], '2', { why: /is not a number or a colour/ });
   }
+  // Astra again: a colour may stand in either quotes, with or without its #, and Godot reads only 3, 4, 6 or 8 digits.
+  const swap = (before, after) => line(THEME, before + '\n', after + '\n');
+  for (const quote of ['"', "'"]) for (const sign of ['#', '']) for (const digits of ['111611', 'facade']) for (let n = 0; n < 11; n++) {
+    const colour = text => `const A := Color(${quote}${sign}${text}${quote}, 0.5)`, good = colour(digits), next = colour(digits.repeat(2).slice(1, n + 1));
+    for (const [before, after] of [[good, next], [next, good]]) is(`${before} to ${after}`, [swap(before, after)], [3, 4, 6, 8].includes(n) ? '0B' : '2');
+  }
+  for (const [before, after, tier] of [
+    ['const A := Color("101c29")', 'const A := Color("101c2")', '2'], ["const A := Color('#111611')", "const A := Color('#11161')", '2'],
+    ['var a := Color("101c29")', 'var a := Color("101c2")', '2'], ['\tdraw(Color ( "101c29" ))', '\tdraw(Color ( "101c2" ))', '2'],
+    ['const A := Color.html("101c29")', 'const A := Color.html("101c2")', '2'], ['const A := [Color("fff"), Color("101c29")]', 'const A := [Color("fff"), Color("101c2")]', '2'],
+    ['const A := Color("101c29")', 'const A := Color("101c2g")', '2'], ['const A := Color("red")', 'const A := Color("#red")', '2'],
+    ['const A := Color("red")', 'const A := Color("dark_blue")', '1'], ['const A := "101c29"', 'const A := "101c2"', '1'], ['const A := MyColor("101c29")', 'const A := MyColor("101c2")', '1'],
+    ['\treturn a.begins_with("#")', '\treturn a.begins_with("#x")', '1'], ["const A := 1 # it's one", "const A := 2 # it's one", '0B'], ['var a := 1 # 3rd', 'var a := 1 # 4th', '1'],
+  ]) is(`${before} to ${after}`, [swap(before, after)], tier);
+  is('a new line with a broken colour', [swap('const A := 1', "const A := 1\nconst B := Color('11161')")], '2', { why: /'11161' is not a number or a colour/ });
   is('two different constants', [hunter, glow], '1', { why: /more than one constant/ });
   for (const [name, change, tier] of [
     ['a variable', line(THEME, 'var glow := 0.4\n', 'var glow := 0.5\n'), '1'],
@@ -319,7 +334,8 @@ function commit(parents, files) {
 }
 const rows = n => Array.from({ length: n }, (_, i) => `row ${i}\n`).join('');
 
-const root = commit([], { 'docs/a.md': rows(40), 'docs/b.md': 'b\n', 'godot/ui/a.gd': rows(20), 'godot/ui/theme/glass_shell.gd': 'const HUNTER := Color("#ff6050")\n',
+const GLASS = 'godot/render/squadron_craft.gd', DARK = 'godot/ui/theme/dark.gd';
+const root = commit([], { [GLASS]: 'const COCKPIT_GLASS := Color("101c29")\n', [DARK]: "const DARK := Color('#111611')\n", 'docs/a.md': rows(40), 'docs/b.md': 'b\n', 'godot/ui/a.gd': rows(20), 'godot/ui/theme/glass_shell.gd': 'const HUNTER := Color("#ff6050")\n',
   'godot/fx/test/a_check.gd': 'a\n', 'tools/ci/campaign_checks.sh': 'bad=1\n', 'godot/audio/cues.json': '{\n  "gain": 0.42\n}\n', 'tools/pc/facts.json': '{\n  "a": 1\n}\n', [ARC]: arc });
 const main = commit([root], { 'godot/rules/rules.gd': 'main moved\n' });
 const from = (name, files, tier, why) => ({ name, head: commit([root], files), start: root, tier, why });
@@ -332,6 +348,10 @@ const REPO = [
   from('story words', { [ARC]: edited((d, a) => { a.title = 'The Second Frame'; }) }, '0A', /only words changed/),
   from('a story flag', { [ARC]: edited((d, a) => { a.title = 'The Second Frame'; a.options[0].flag = 'x'; }) }, '2', /flag/),
   from('one constant', { 'godot/ui/theme/glass_shell.gd': 'const HUNTER := Color("#ff559e")\n' }, '0B', /one constant/),
+  from('a colour in single quotes', { [DARK]: "const DARK := Color('#111612')\n" }, '0B', /one constant/),
+  from('a broken colour in single quotes', { [DARK]: "const DARK := Color('#11161')\n" }, '2', /'#11161' is not a number or a colour/),
+  from('a colour without its #', { [GLASS]: 'const COCKPIT_GLASS := Color("101c2a")\n' }, '0B', /one constant/),
+  from('a broken colour without its #', { [GLASS]: 'const COCKPIT_GLASS := Color("101c2")\n' }, '2', /"101c2" is not a number or a colour/),
   from('a CI shell runner', { 'tools/ci/campaign_checks.sh': 'bad=0\n' }, '2', /a script the hosted checks run/),
   from('a sound level', { 'godot/audio/cues.json': '{\n  "gain": 0.43\n}\n' }, '0B', /one constant/),
   from('a broken sound level', { 'godot/audio/cues.json': '{\n  "gain": 0.42.0\n}\n' }, '2', /could not be read/),
@@ -402,7 +422,11 @@ const FAULTS = [
   ['a constant of another kind', 'type.test(x) && type.test(y)', 'type.test(x) || type.test(y)'],
   ['JSON is not parsed', 'JSON.parse(decode(content));\n    const', 'decode(content);\n    const'],
   ['only the new JSON is parsed', '[file.before, file.after]) JSON', '[file.after]) JSON'],
-  ['a broken value is a constant', "throw new Error(value + ' is not a number or a colour')", 'return'],
+  ['a broken value is a constant', "throw new Error(token + ' is not a number or a colour')", 'return token'],
+  ['only double quotes hold text', "|'(?:\\\\.|[^'\\\\])*'", ''],
+  ['a colour needs its #', '(call || sign)', 'sign'],
+  ['a colour of any length', '[3, 4, 6, 8].includes(text.length)', 'true'],
+  ['any text is a colour name', '!/^[a-z][a-z _-]*$/i.test(text)', 'false'],
   ['any digits are a number', 'const NUMBER = /^\\d+(?:\\.\\d*)?(?:e[+-]?\\d+)?$/i', 'const NUMBER = /^\\d[\\w.]*$/'],
   ['a dotted heading is no heading', '/^\\[[^\\]]+\\]$/.test(line)', '/^\\[\\w+\\]$/.test(line)'],
   ['a test outside a test folder', '/^godot\\/(?:.+\\/)?test\\/(?:.+\\/)?[^/]+_(?:check|test)\\.gd$|', '/^godot\\/.*_(?:check|test)\\.gd$|'],

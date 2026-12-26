@@ -111,19 +111,29 @@ function storyProblem(before, after) {
 
 // ---------- one constant ----------
 
-// Only code may write 0xff, 0b11 or 1_000. Godot reads a colour of 3, 4, 6 or 8 digits.
+// Only code may write 0xff, 0b11 or 1_000.
 const NUMBER = /^\d+(?:\.\d*)?(?:e[+-]?\d+)?$/i;
 const CODE_NUMBER = /^(?:0x[0-9a-f]+(?:_[0-9a-f]+)*|0b[01]+(?:_[01]+)*|\d+(?:_\d+)*(?:\.(?:\d+(?:_\d+)*)?)?(?:e[+-]?\d+)?)$/i;
-const SWITCH = /^(?:true|false)$/, COLOUR = /^"#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})"$/i;
-const TOKENS = /"(?:\\.|[^"\\])*"|[A-Za-z_]\w*|\d(?:[eE][+-](?=\d)|[\w.])*|\s+|[^]/g;
+const SWITCH = /^(?:true|false)$/, COLOUR = /^"#[0-9a-f]+"$/i;
+const TOKENS = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[#;].*|[A-Za-z_]\w*|\d(?:[eE][+-](?=\d)|[\w.])*|\s+|[^]/g;
 const SETTING = /^[\w./]+ ?= ?/;
 const CONSTANT = { gd: /^const \w+ *(?:: *\w+ *)?:?= */, json: /^\s*"[^"\\]+" *: */, tres: SETTING, cfg: SETTING, godot: SETTING };
 const PROJECT = 'godot/project.godot';
 
-// "old > new" when a file changes one constant on one line and nothing else, otherwise ''. It throws on a value such as 0.42.0.
+// The tokens of a value, with a colour written as text always as "#hex". It throws on 0.42.0 and on a colour Godot cannot read.
+function words(value, number) {
+  return (value.match(TOKENS) || []).map((token, i, all) => {
+    const call = /(?:^|\W)Color\s*(?:\.\s*\w+\s*)?\(\s*$/.test(all.slice(Math.max(0, i - 8), i).join(''));
+    const [, sign, text] = /^["'](#?)([^]*)["']$/.exec(token) || [], hex = /^[0-9a-f]+$/i.test(text) && (call || sign);
+    if (hex && [3, 4, 6, 8].includes(text.length)) return `"#${text}"`;
+    if (hex || (call && text !== undefined && (sign || !/^[a-z][a-z _-]*$/i.test(text))) || (/^\d/.test(token) && !number.test(token))) throw new Error(token + ' is not a number or a colour');
+    return token;
+  });
+}
+
+// "old > new" when a file changes one constant on one line and nothing else, otherwise ''. It throws when that line does not read.
 function oneConstant({ path: file, before, after }) {
-  const kind = file.split('.').pop(), shape = CONSTANT[kind], plain = [kind === 'gd' ? CODE_NUMBER : NUMBER, SWITCH], literal = [...plain, COLOUR];
-  const check = value => { if (/^(?:\d|"#[0-9a-f]*"$)/i.test(value) && !literal.some(type => type.test(value))) throw new Error(value + ' is not a number or a colour'); };
+  const kind = file.split('.').pop(), shape = CONSTANT[kind], number = kind === 'gd' ? CODE_NUMBER : NUMBER;
   if (!shape || before === undefined || after === undefined) return '';
   const [was, now] = [before, after].map(content => decode(content).split('\n'));
   let at = 0;
@@ -132,21 +142,17 @@ function oneConstant({ path: file, before, after }) {
   if (now[at] === undefined || !(added === 0 || added === 1) || was.slice(at + 1 - added).join('\n') !== now.slice(at + 1).join('\n')) return '';
   // Save folders, the autoloads and the input map live in the project file too.
   if (file === PROJECT && !['[rendering]', '[display]'].includes(now.slice(0, at).findLast(line => /^\[[^\]]+\]$/.test(line)))) return '';
-  const head = shape.exec(now[at])?.[0];
+  const head = shape.exec(now[at])?.[0], [a, b] = [added ? '' : was[at], now[at]].map(line => words(line.replace(shape, ''), number));
   if (!head) return '';
   if (added) {
     // A new setting line, with a plain value and a name the file does not hold yet.
-    const value = now[at].slice(head.length);
-    check(value);
-    const isNew = shape === SETTING && plain.some(type => type.test(value)) &&
+    const isNew = shape === SETTING && b.length === 1 && [number, SWITCH].some(type => type.test(b[0])) &&
       !was.some(line => shape.exec(line)?.[0].split('=')[0].trim() === head.split('=')[0].trim());
     return isNew ? 'nothing > ' + now[at] : '';
   }
   if (shape.exec(was[at])?.[0] !== head) return '';
-  const [a, b] = [was[at], now[at]].map(line => line.slice(head.length).match(TOKENS) || []);
   const moved = a.map((token, i) => [token, b[i]]).filter(([x, y]) => x !== y);
-  moved.flat().forEach(check);
-  if (a.length !== b.length || !moved.every(([x, y]) => literal.some(type => type.test(x) && type.test(y)))) return '';
+  if (a.length !== b.length || !moved.every(([x, y]) => [number, SWITCH, COLOUR].some(type => type.test(x) && type.test(y)))) return '';
   return moved.map(([x, y]) => `${x} > ${y}`.toLowerCase()).join(', ');
 }
 
