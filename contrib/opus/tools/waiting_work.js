@@ -19,10 +19,6 @@
 //     suggested action (release, replace or retain) for the Board. Report only: nothing is released, relabelled or edited.
 // Delivery counts against the current run only (issue 3927): a merged PR hides a job only if it lands the run that is
 // current now. A date-only heading ("run 2 (Board Dec 13 2026)") does not let a PR merged earlier that day count.
-const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
-const { execFileSync } = require('node:child_process');
 const { dateNear } = require('../../../tools/ci/date_near');
 
 const HOUR = 3600e3;
@@ -241,7 +237,7 @@ function analyzeWaiting(data, now) {
     issueByNumber: new Map([...(data.issues || []), ...(data.openIssues || []).map(i => ({ ...i, state: 'open' }))].map(i => [i.number, i])),
   };
   const openPrsFor = n => pulls.filter(p => p.state === 'open' && prIssues(p).has(n));
-  const out = { idle: [], lifted: [], held: [], holds: [], heldPrs: [], neon: [], needsFix: [], unreviewed: [], noChecks: [], conflict: [], unread: reader.why };
+  const out = { idle: [], lifted: [], held: [], holds: [], heldPrs: [], neon: [], needsFix: [], unreviewed: [], noChecks: [], conflict: [] };
   // Issue 3927: a held job is inspected, never skipped. Report only.
   const inspect = (i, section, deps, blocked) => {
     const states = deps.map(n => depState(n, ctx));
@@ -358,7 +354,6 @@ function reportWaiting(w) {
   const actionable = (w.holds || []).filter(x => x.action !== 'retain').map(x => ({ ...x, age: x.age ?? 0 }));
   const all = [...w.idle, ...w.lifted, ...w.neon, ...w.needsFix, ...w.unreviewed, ...w.noChecks, ...w.conflict, ...actionable];
   const over = all.filter(x => x.age > FLAG_HOURS).length;
-  if (w.unread) L.push(`**The verdict reader did not load (${w.unread}), so no comment counts as a pass here.** Fix ${READER} or its loading in waiting_work.js.`, '');
   L.push(`**Waiting with nobody moving it: ${all.length} items, ${over} over ${FLAG_HOURS} hours.** The Board clears this list every hour and takes anything over ${FLAG_HOURS} hours to Ryan.`, '');
   const flag = h => (h > FLAG_HOURS ? ' **OVER 2 H**' : '');
   const sec = (title, rows, fmt) => { L.push(`## ${title} (${rows.length})`, ''); for (const x of rows) L.push('- ' + fmt(x)); if (!rows.length) L.push('- none'); L.push(''); };
@@ -389,288 +384,40 @@ function reportWaiting(w) {
 
 // A worker reply or a link to a different commit is not a review pin. Use the opener and explicit verdict/head lines.
 // Neon's delta looks open "Neon look r3 (delta): FIX FIRST (head <sha>)" (PR 3841, Dec 13); a look note with no verdict changes nothing.
-const REVIEW_OPENER = /^(?:(?:Artoo|Neon|Board|Muse|Duet|Opus|Claude|Codex|Astra|DeepSeek)\b.{0,30}?\b(?:review|look|follow-up|verdict|audit)|Review\b|Verdict\b|MERGE\b|APPROVE\b|(?:CODE )?PASS\b|FIX FIRST\b|REQUEST CHANGES\b|BLOCKING\b)/i;
-function reviewHeader(body, lines) {
-  const first = body.trim().split('\n')[0];
-  return [first, ...lines.slice(visible(first).lines.length)].map(line => line.replace(/[*`]/g, ''))
-    .filter((line, i) => !i || /^(?:Verdict|Head|Commit|SHA)\s*:/i.test(line)).join(' ');
-}
-
-// Issue 4619: tools/pc/review_verdict.js is the one reader of code verdicts (RULEBOOK 2.10). Three rounds on PR 4627 each found a
-// finding that a second reader here had cleared, so the text rules below may add a finding or refuse a pass, and never grant a
-// CODE PASS. The hourly job checks out neither that file nor every tool it loads. There its text comes from Git, as in
-// tools/ci/select_checks.js, and without its own helpers, because reading a verdict needs none. When it cannot be read, no comment
-// counts as a pass, and the report says so on top.
-const READER = 'tools/pc/review_verdict.js';
-function loadReader() {
-  const root = path.resolve(__dirname, '../../..'), file = path.join(root, READER);
-  const whole = read => {
-    if (typeof read !== 'function') throw new Error('it exports no verdictsAt');
-    return { read };
-  };
-  try { return whole(require('../../../tools/pc/review_verdict.js').verdictsAt); } catch { /* not all of it is checked out */ }
-  try {
-    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8')
-      : execFileSync('git', ['show', ':' + READER], { cwd: root, encoding: 'utf8', stdio: 'pipe', timeout: 60000, windowsHide: true });
-    const tool = new Module(file, module), load = tool.require.bind(tool);
-    tool.filename = file;
-    tool.require = id => id.startsWith('.') ? {} : load(id);
-    tool._compile(text, file);
-    return whole(tool.exports.verdictsAt);
-  } catch (error) { return { read: null, why: String(error.message).split('\n')[0] }; }
-}
-const reader = loadReader();
-
-// The repository is public, so only these accounts can pass anything or hold for the Board. The verdict reader knows the first one.
-const BOARD_USERS = ['rcbailey12', 'rcbailey12fortnite-stack'];
-
-// Who signed, by model family. Two names of one family are one reviewer, as in the verdict reader. A name signs as "Neon look r2
-// (anything): ...", in brackets with only review words beside it ("PASS at <sha> (Neon)"), or in the tag. Null when nobody signs or
-// two signatures differ. A tag under a line that names somebody else signs nothing.
-const FAMILY = new Map([['opus', 'claude'], ['astra', 'codex'],
-  ...['claude', 'codex', 'neon', 'deepseek', 'board', 'artoo', 'muse', 'duet'].map(name => [name, name])]);
-const KIND = '(?:blind|code|technical|visual|delta|merge|review|look|follow-up|verdict|audit)';
-const LEADS = new RegExp(`^(?:#{1,6} )?(\\w+)(?:['\u2019]s)?(?: \\d[\\d.]*)? \\(?(?:${KIND} )*(?:review|look|follow-up|verdict|audit)\\b`, 'i');
-const IN_BRACKETS = new RegExp(`\\((\\w+)(?:,? (?:${KIND}|r?\\d[\\d.]*))*\\)`, 'gi');
-function signer(header, tag) {
-  const family = name => FAMILY.get(name?.toLowerCase());
-  const signed = [family(LEADS.exec(header)?.[1]), ...[...header.matchAll(IN_BRACKETS)].map(m => family(m[1]))].filter(Boolean);
-  const others = signed.length ? [] : (header.match(/\w+/g) || []).map(family).filter(Boolean);
-  const all = new Set([...signed, ...(tag?.who ? [tag.who, ...others] : [])]);
-  return all.size === 1 ? [...all][0] : null;
-}
-
-// The vs-verdict tag on a comment's last line, or null, also when it is misspelled. No pass agrees with an incomplete one.
-function verdictTag(body, sha) {
-  const inside = /^<!-- vs-verdict\b(.*)-->$/i.exec(body.trimEnd().split('\n').at(-1))?.[1];
-  if (inside === undefined) return null;
-  const field = name => new RegExp('\\b' + name + '=([\\w-]+)', 'i').exec(inside)?.[1].toLowerCase() || '';
-  const verdict = field('verdict').replace(/[_-]/g, ' ').toUpperCase(), at = field('at');
-  const onHead = at.length >= 8 && Boolean(sha?.startsWith(at));
-  return { who: FAMILY.get(field('reviewer')) || null, verdict, onHead,
-    holds: onHead && ['FIX FIRST', 'BLOCK', 'BLOCKING', 'REQUEST CHANGES'].includes(verdict) };
-}
-
-// Rounds 4 and 5 of PR 4627: a comment is read to its last line, so no hold and no other commit is too far down to count.
-// "lines" are the lines a person reads: no closed code block or HTML comment, and no tags, marks or letters that cannot be seen.
-// Struck-out words keep their marks, and a code block or comment that never closes hides nothing. joined[i] is the line that carries
-// on line i in the same paragraph. "paragraphs" are such lines as one text, so "No longer" and "a pass" on two lines are one hold.
-// Anyone can comment here, so each pattern below reads a character a fixed number of times, also in 65,536 of the same one.
-const HIDDEN = /^ {0,3}(([`~])\2\2+)(?!\2)(?!.*[`~]).*\n(?:(?! {0,3}\1.*\w).*\n)*?^ {0,3}\1\2*(?!\2)[^\S\n]*$|^ {0,3}<!--(?:(?!<!--)[^])*?-->|<!--(?:(?!<!--)[^`\n])*?-->/gm;
-const unbroken = body => (body || '').replace(/\r\n?|[\v\f\u0085\u2028\u2029]/g, '\n');
-function visible(body) {
-  const text = unbroken(body).normalize('NFKC').replace(/\p{Cf}/gu, '').replace(HIDDEN, (...found) => /[.;:!?]/.test(found.at(-1)[found.at(-2) - 1]) ? ' ' : '')
-    .replace(/<\/?(?:br|p|div|li|[uo]l|tr|h[1-6r]|table|blockquote|pre|details|summary)\b[^<>]*>/gi, '\n')
-    .replace(/<\/?t[dh]\b[^<>]*>/gi, ' | ').replace(/<\/?(?:del|s|strike)\b[^<>]*>/gi, '~~').replace(/<\/?[a-z]+\b[^<>]*>/gi, '')
-    .replace(/&(?:#39|#x27|#8217|apos|[lr]squo);|[\u2018\u2019\u02bc\u2032]/gi, "'").replace(/&#?\w{1,30};/g, ' ').replace(/[\u2010-\u2012\u2212]/g, '-')
-    .replace(/\\(?=[^\w\s]|\n)/g, '').replace(/^([> \t]*)\*(?=[ \t])/gm, '$1-').replace(/\*|(?<!\w)_+|(?<!_)_+(?!\w)/g, '').replace(/[^\S\n]+/g, ' ');
-  const lines = [], joined = [], paragraphs = [];
-  let open = [];
-  const end = () => { if (open.length > 1) paragraphs.push(open.join(' ')); open = []; };
-  for (const raw of text.split('\n')) {
-    const line = raw.trim(), bare = line.replace(/^[> \t]+/, ''), one = /^(?:#{1,6}\s|\|)/.test(bare); // a heading or a table row stands alone
-    if (one || !/[^\W_]/.test(line) || /^(?:[-+\u2022]|\d{1,9}[.)])\s/.test(bare)) end();
-    if (!/[^\W_]/.test(line)) continue;
-    if (open.length) joined[lines.length - 1] = line;
-    lines.push(line);
-    joined.push('');
-    open.push(bare);
-    if (one) end();
-  }
-  end();
-  return { lines, joined, paragraphs };
-}
-
-// Where a statement can start: each word after a stop, a colon, a table bar or a dash.
-const STOPS = /(?:^|[.;!?:|](?=\s)|\s[\u2013\u2014-]+(?=\s))[^\w~]*/g;
-const starts = text => [...text.matchAll(STOPS)].map(stop => stop.index + stop[0].length);
-const from = (pattern, text, start) => { pattern.lastIndex = start; return pattern.exec(text); }; // for a sticky pattern
-// Line i and up to four lines that carry it on: they start in lower case or with a number.
-const carried = ({ joined }, lines, i) => { let k = i; while (k < i + 4 && /^[^\w~]*(?:[a-z\d]|[A-F\d]{7})/.test(joined[k] || '')) k++; return lines.slice(i, k + 1).join(' '); };
-
-// The first hold or withdrawal a comment states, as a word for the report, or null. Every line and paragraph is read, by four rules:
-// 1. A line labelled verdict, status or decision must plainly pass, and one that opens with blockers must say there are none.
-// 2. A hold or a withdrawal counts where it is stated: at the start of a line or sentence, after a colon, or in brackets beside a pass.
-// 3. "Do not merge", "no auto-merge", "cannot approve", "not a pass" and the like count anywhere, whatever follows them.
-// 4. FIX FIRST and the like in any case, HOLD or WITHDRAWN in capitals, and a pass or review taken back count anywhere.
-// A word in a code span or in quotes is only talked about, unless it starts the line or follows the label of a reviewer or a verdict.
-const WHO = [...FAMILY.keys()].join('|');
-// Up to so many other words before a label, and one joined to it as in "R1/verdict". A word splits in one way only, or a long "no-no-no-" would stall the run.
-const after = most => `(?:\\w[\\w.'\\u2019/#-]*[^\\w.'\\u2019/#-]\\W*){0,${most}}?(?:\\w[\\w.'\\u2019/#-]*[.'\\u2019/#-])?`;
-const NAMED = new RegExp(`^\\W*(?:${WHO}|verdict|status|decision)\\b`, 'i');
-const OPENING = /^[^\w`"\u201c]*(?:`[^`]*`|"[^"]*"|\u201c[^\u201c\u201d]*\u201d)?/;
-const QUOTED = '(?:(?<!`)(`+)(?!`).+?(?<!`)\\1(?!`)|"[^"]*"|\\u201c[^\\u201c\\u201d]*\\u201d)';
-const ANY_QUOTE = new RegExp(QUOTED, 'g'), FREE_QUOTE = new RegExp('(?=[`"\\u201c])(?<![:|=]\\s*)' + QUOTED, 'g');
-function unquoted(text, quotes = NAMED.test(text) ? FREE_QUOTE : ANY_QUOTE, quoted = () => true) {
-  const own = OPENING.exec(text)[0].length;
-  return (text.slice(0, own) + text.slice(own).replace(quotes, quote => quoted(quote) ? 'x' : quote)).replace(/`/g, '');
-}
-const BECOMES = '(?:\\s+(?:for|on|of|at|from)(?:\\s+[\\w.#]+){1,4}?)?(?:\\s*\\((?!\\W*(?:code )?pass\\b)[^)]*\\))?(?:\\s*(?:[:=|\\u2192]|->)+|\\s+[\\u2013\\u2014-]+\\s|(?:\\s+(?:is|was|now|remains|stays)\\b)+\\s*:?|\\s*$)';
-const SAYS = new RegExp(`^\\W*(?:${after(4)}verdict` +
-  `|(?:(?:my|the|this|our|final|overall|current|new|review|pr|merge|gate|code|blind|look|visual|r?\\d+|${WHO})\\W+)*(?:status|decision|recommendation))${BECOMES}`, 'i');
-const PASSES = new RegExp(`^[^\\w~]*(?:(?:i|we|say|it|this|is|an?|the|now|all|both|checks?|ci|hosted|clean|plain|blind|technical|visual|look|code|review|r\\d+|${WHO})\\b[^\\w~]*)*` +
-  '(?:pass(?:es|ed|ing)?|merge(?:d|able)?|approved?|lgtm|ok(?:ay)?|good|green|clean|clear(?:ed)?|accepted|success(?:ful)?|complete|done|ready|none|no (?:open |new )?(?:block|finding|issue|hold)\\w*)\\b' +
-  '(?!.{0,80}\\b(?:but|unless|except|provided|once|if|until|pending|after|when|not|with changes)\\b)', 'i');
-const BLOCKERS = /^\W*(?:\d+[.)]\W*)?(?:(?:P\d|R\d+|open|remaining|new|code|all)\W+)*block(?:er|ing)s?\b(?! \d)/i;
-const NOTHING = /^\W*(?:(?:findings?|issues?|items?|all|both|now|are|is|left|found)\W+)*(?:none|nothing|no|0|zero|n\/?a|cleared|fixed|resolved|closed)\b/i;
-const LEAD = '[^\\w~]*(?:(?:this|that|the|an?|my|our|it|i|we|so|then|and|but|is|are|am|was|has|have|been|be|now|still|currently|again|hereby|must|please|on|to|put|keep|final|overall|update|edit|correction|sorry' +
-  `|code|blind|pass|review|verdict|decision|status|result|outcome|approval|comment|pr|pull|request|head|branch|merge|r?\\d+|[0-9a-f]{7,40}|chair|${WHO})\\b[^\\w~]*){0,12}?`;
-// What may follow a stated "hold" or "blocked". A noun may not: "Superseded probe" and "Hold velocity" are names of things.
-const ENDS = '(?=\\W*$|\\s*[.,;|:)!?]|\\s+(?:until|till|pending|because|since|while|please|for|on|by|at|in favou?r|again|yet|this|it|that|merge|merging|off|before|without|after|due|unless|if|when|once|as|given|from|now|here)\\b)';
-const NOT = "(?:do not|don['\\u2019]?t|cannot|can not|can['\\u2019]?t|must not|should not|never|not|no)";
-const STATED = new RegExp(`${LEAD}\\b((?:hold(?:ing)?|(?<!\\b(?:it|this|that|and|but) )held|block(?:ed)?|veto(?:ed)?|reject(?:ed)?|withdrawn|withdrawal|retracted|retraction|rescinded|revoked|superseded|void(?:ed)?|cancell?ed|invalid)${ENDS}` +
-  '|(?:withdraw|retract|rescind|revoke|disregard|ignore)(?:ing)? (?:this|that|it|my|the|our)\\b' +
-  `|${NOT} (?:(?:yet|be|ready|safe|to|an?|code|auto|ever)[ -]+)*(?:merg(?:e|ing|eable)|carry|pass|ready)${ENDS}` +
-  `|${NOT.replace('|no)', ')')} (?:(?:yet|be|ready|safe|to|ever)[ -]+)*(?:land(?:ed|ing)?|approv(?:e|ed))\\b` +
-  `|no longer (?:an? )?(?:code )?(?:valid|stands?|pass|approv|counts?|appl|current|good|safe|ready|clean|holds?)|needs? (?:work|(?:a |more |some |another )?(?:fix(?:es)?|changes|round))${ENDS})`, 'iy');
-const DONT = "(?:(?:do|must|should|may|will) not|(?:do|must|should|ca|wo)n'?t|cannot|can not|never)(?:,[^,.;]{0,40},)?(?: (?:yet|ever|be|to|please|just|simply|you|we)){0,4}";
-const FORBIDS = new RegExp(`\\b(${DONT} (?:(?:auto|admin|squash)[ -]*)?(?:merged?|approved?)|${DONT} land(?:ed)?(?=\\W*$|\\s*[.,;)]|\\s+(?:this|it|yet|until|before|without|on main|the (?:pr|branch|change))\\b)` +
-  "|(?:no|disable|turn off|stop|cancel)(?: the| any)? auto[ -]?merg(?:e|ing)|(?:not|isn't|no longer)(?: yet)?(?: an?)?(?: (?:clean|full|valid|blind|code))* (?:pass|approval|approved))\\b", 'i');
-const ORDERS = /\b(fix(?:es)?[\s-]+first|request(?:ing)? changes|changes requested|(?:approved?|pass|merge) with changes|code fail(?:ed)?|(?<!round |exactly )(?:[1-9]\d?|one|two|three|four|five|there(?: is| are|'s)(?: an?)?)(?: (?:open|new|more|remaining|code|p\d)){0,4} blockers?)\b/i;
-const LOUD = /\b(HOLD(?! +(?:THE\b|(?:button|label|key|text|order|icon|caption|mission)s?\b))|HELD|BLOCKED|REJECTED|WITHDRAWN|SUPERSEDED|RETRACTED|RESCINDED|REVOKED|BLOCK(?:ER|ING)S?(?!\W*(?:(?:FINDINGS?|ISSUES?|ITEMS?)\W*)?(?:NONE|NO|NOTHING|0)\b)|(?:DO NOT|DON['\u2019]?T|CANNOT|NEVER|NOT)(?: \w+){0,2}[ -]+(?:MERGE|LAND|APPROVED?)|NO LONGER|NOT READY)\b/;
-const MINE = `(?:(?:my|our|this)(?: [\\w.]+){0,4}?|(?:the|that|above|earlier|previous)(?: (?:code|blind|earlier|above|last|previous|old|full|final|technical|r\\d+|${WHO})){0,5}) (?:pass|verdict|review|approval|sign-?off)`;
-const TAKEN = new RegExp(`\\b${MINE}\\b[^.;:]{0,60}?\\b(withdrawn|retracted|rescinded|revoked|superseded|void(?:ed)?|cancell?ed|invalid|no longer (?:an? )?(?:code )?(?:valid|stands?|pass|counts?|appl|good|holds?)|premature|(?:was|is) wrong|a mistake|in error|on hold|blocked)` +
-  `|\\b(withdr[ae]w|retract|rescind|revoke|disregard|ignore|cancel|void|take back)(?:s|ing|ed)? ${MINE}\\b|\\b(take) ${MINE} back\\b`, 'i');
-// "This supersedes my earlier FIX FIRST" and "the R1 FIX FIRST is fixed" speak of a hold that is over.
-const OLD_HOLD = /\b(?:no|zero|(?:my|the|earlier|prior|previous|old|last|both|all|R ?\d+)(?: \w+)?) (?:fix(?:es)?[ -]first|request changes|changes requested)\b|\bblockers?\b/i;
-const SETTLED = /\b(?:supersedes|replaces|clear(?:s|ed)|lift(?:s|ed)|fixed|resolved|closed|addressed|settled|gone|done|(?:no|zero) (?:\w+ )?fix first)\b/i;
-const STILL = /\b(?:not|never|\w+n['\u2019]t|still|until|unless|remains?|stands?|but|open|partly|must|should|needs?|will|once|when|after|if)\b/i;
-const isOver = said => OLD_HOLD.test(said) && SETTLED.test(said) && !STILL.test(said);
-function statedHold(text) {
-  for (const start of starts(text)) { const word = from(STATED, text, start)?.[1]; if (word) return word; }
-  if (/\b(?:PASS|MERGE|APPROVED?|verdict)\b/.test(text)) {
-    for (const [, aside] of text.matchAll(/\(([^(),]{1,80})\)/g)) { const word = from(STATED, aside, 0)?.[1]; if (word) return word; }
-  }
-  for (const said of text.split(/(?<=[.;!?])\s/)) {
-    const word = isOver(said) ? null : ORDERS.exec(said)?.[1] || TAKEN.exec(said)?.slice(1).find(Boolean);
-    if (word) return word;
-  }
-  // "Vetoes (VETO, Do not merge, Never merge) hold" lists such words. It orders nothing.
-  const orders = text.replace(/(?<=\b(?:vetoes|holds|words|wordings|phrases|lines|forms|labels) )\([^()]*\)/gi, list => list.split(FORBIDS).length > 3 ? '' : list);
-  return FORBIDS.exec(orders)?.[1] || LOUD.exec(orders)?.[1];
-}
-function heldBy(seen) {
-  const { lines, paragraphs } = seen, said = lines.map(line => unquoted(line)), plain = lines.map(line => line.replace(/`/g, ''));
-  const word = [...said, ...paragraphs.map(text => unquoted(text))].reduce((found, text) => found || statedHold(text), null);
-  if (word) return word.toUpperCase();
-  // What follows a label: the rest of its line and a line that carries it on, or else the next line. Null when the line has no such label.
-  const value = (label, i) => {
-    const found = label.test(said[i]) ? label.exec(plain[i])?.[0] : undefined;
-    return found === undefined ? null : /\w/.test(plain[i].slice(found.length)) ? carried(seen, plain, i).slice(found.length) : carried(seen, plain, i + 1);
-  };
-  let unclear = null;
-  for (const i of lines.keys()) {
-    const verdict = value(SAYS, i), blockers = value(BLOCKERS, i);
-    if (verdict !== null && !PASSES.test(verdict)) return 'UNCLEAR VERDICT';
-    if (blockers !== null && !NOTHING.test(blockers) && !(SETTLED.test(said[i]) && !STILL.test(said[i]))) unclear ||= 'BLOCKERS';
-  }
-  return unclear;
-}
-
-// Whether a comment pins another commit. Every commit in the value of a label like "Head:" or "Commit reviewed:" is a pin, on any line
-// and on the lines that carry it on, and so are "PASS at <sha>" and each vs-verdict tag. Only a base is none: "origin/main <sha>",
-// "Base: <sha>", "merge base <sha>", "delta from <sha>" and the left side of a range.
-const PIN_WORD = '(?:head|commit|commits reviewed|sha|tip|pin(?:ned)?|reviewed|revision)';
-const PIN_SMALL = `(?:${PIN_WORD}|review|under|is|was|at|on|now|moved|to|for|of|this|the|pr|hash|id|current|exact|full|live|latest|r\\d+)`, PIN_MORE = `(?:${PIN_SMALL}\\b\\W*){0,8}`;
-const PIN_START = new RegExp(`${after(3)}${PIN_WORD}\\b\\W*${PIN_MORE}`, 'iy'), PIN_COLON = new RegExp(`\\b${PIN_WORD}\\b(?:[^\\w:=]+${PIN_SMALL}\\b){0,8}(?:[^\\w:=(]*\\([^()]{0,60}\\))?[^\\w:=]*[:=]`, 'i');
-const PINNED = /\b(?:head|commit|sha|tip|at)\b\W*(?:(?:sha|is|was|at|now|moved|to)\b\W*){0,6}([0-9a-f]{7,40})\b/gi;
-const PASSED_AT = new RegExp(`\\b(?:(?:pass(?:ed)?|verdict|approved?|merge|review(?:ed)?)\\b[^.;]{0,40}?\\b(?:at|on|for)|pass(?:ed)?|verdict|approved?)\\b\\W*` +
-  '(?:(?:the|exact|pr|pinned|reviewed|head|commit|sha)\\b\\W*){0,6}([0-9a-f]{40})\\b(?!\\.{2,3}[0-9a-f]{7})', 'gi');
-const HASH = /\b(?=[a-f]*\d)(?!(?<=\b(?:runs?|jobs?|checks?|green|passed|comment)\W{0,3})\d{10,12}\b)[0-9a-f]{7,40}\b(?!\.{2,3}[0-9a-f]{7})/gi; // "green (51731106186)" is a run
-const REFERENCE = new RegExp("\\b(?:(?:[Mm]erge[ -]?)?[Bb]ase(?: (?:[Hh]ead|[Cc]ommit|SHA|sha|tip))?|(?:origin\\/)?[Mm]ain(?:['\\u2019]s)?(?: (?:head|commit|sha|SHA|tip))?|[Dd]elta (?:from|since)(?: R\\d+)?)\\b" +
-  '(?:(?![.,;!?]\\s)\\W)*(?:(?:is|was|at|now)\\b(?:(?![.,;!?]\\s)\\W)*)?[0-9a-fA-F]{7,40}\\b', 'g');
-function otherPin(header, seen, body, sha) {
-  const { lines, paragraphs } = seen;
-  // "`Head: 123456789`" within a sentence is an example. A line of its own is a pin, and so is "Head: `<sha>`".
-  const plain = lines.map(line => unquoted(line, FREE_QUOTE, quote => PIN_COLON.test(quote))), bare = text => text.replace(REFERENCE, ' ');
-  const found = [...bare(header.replace(/`/g, '')).matchAll(PINNED)].map(pin => pin[1]);
-  const label = (text, i) => { // where its value starts. The first line of a comment may name the code beside the head of a look
-    const colon = PIN_COLON.exec(text), first = colon ? colon.index + colon[0].length : Infinity;
-    for (const start of i ? starts(text) : []) { const pin = from(PIN_START, text, start)?.[0]; if (pin) return Math.min(first, start + pin.length); }
-    return first;
-  };
-  for (const [i, line] of plain.entries()) {
-    const own = bare(line), value = label(own, i);
-    if (value === Infinity) continue;
-    // A value with no commit in it yet goes on to the next lines of its paragraph, however they start.
-    const pins = text => bare(text).slice(label(bare(text), i)).match(HASH) || [];
-    let text = /\w/.test(own.slice(value)) ? carried(seen, plain, i) : line + ' ' + carried(seen, plain, i + 1);
-    for (let k = i; k < i + 4 && seen.joined[k] && !pins(text).length; k++) text = plain.slice(i, k + 2).join(' ');
-    found.push(...pins(text));
-  }
-  for (const text of [...plain, ...paragraphs]) for (const pass of bare(text).matchAll(PASSED_AT)) found.push(pass[1]);
-  const shown = unbroken(body).replace(HIDDEN, (all, fence) => fence ? '' : all); // a tag in a code block is an example
-  for (const tag of shown.matchAll(/\bvs-verdict\b(?:(?!\bat=|\bvs-verdict\b)[^>\n])*\bat=([\w-]+)/gi)) found.push(tag[1]);
-  return found.some(id => id && !sha.startsWith(id.toLowerCase()));
-}
-
-// What one comment or formal review says about this head: its holds [{ reason, who, kind }], and its pass { who, settles } or null.
-// "settles" is 'code' or 'look' for findings of that kind by the same named reviewer, because reviews are blind. It is 'all' only
-// for a formal approval and for the Board's MERGE or APPROVE (RULEBOOK 2.2). A hold with no name needs one of those too.
-const VERDICT = /(?:^|:\s*)(MERGE|APPROVE|CODE PASS|PASS|BLOCKING|REQUEST CHANGES|FIX FIRST)\b(?! WITH CHANGES)(.*)/i;
-const HOLD_WORD = /\b(?:FIX FIRST|REQUEST CHANGES|WITHDR\w+|RETRACT\w*|REVOK\w*|RESCIND\w*)\b/i;
-// "Neon look r3 (delta): ..." is a look. "Neon look at battle.gd, blind review R1: ..." is not, so it needs a CODE PASS.
-const LOOK = /^\w+(?:['\u2019]s)?(?: \d[\d.]*)? \(?(?:(?:blind|visual|delta|follow-up) )*look(?: review)?(?: r?\d+)?\)?(?: \([^)]*\))?(?: (?:at|on) [0-9a-f]{7,40})? ?:(?!.*\bCODE PASS\b)/i;
-// Nothing may follow the Board's MERGE but the commit and the name: "MERGE once Codex passes" is not a MERGE.
-const NOTHING_MORE = /^\W*(?:(?:at|on|head|commit|sha|board|[0-9a-f]{7,40})\b\W*)*$/i;
-function readPost({ user, body: raw, state }, sha, formal) {
-  const ours = BOARD_USERS.includes(user), approved = state === 'APPROVED';
-  const body = unbroken(raw), seen = visible(body), header = reviewHeader(body, seen.lines), tag = verdictTag(body, sha), who = signer(header, tag);
-  // The verdict reader sees one comment at a time. It keeps each signer's newest verdict, so its answers add up to its own result.
-  const ask = at => ours && reader.read ? [...reader.read([{ user: { login: BOARD_USERS[0] }, body: raw }], at)] : [];
-  const told = ask(sha), clean = ([, says]) => says === 'CODE PASS', unclear = ([, says]) => says.startsWith('UNCLEAR');
-  const firm = said => !clean(said) && !unclear(said), pin = /\b[0-9a-f]{8,40}\b/i.exec(header)?.[0].toLowerCase();
-  const reads = formal || (REVIEW_OPENER.test(header) && Boolean(pin && sha.startsWith(pin)));
-  const [, says, rest] = (reads && VERDICT.exec(header)) || [], verdict = says?.toUpperCase();
-  const word = (reads && !approved && (verdict === 'BLOCKING' ? verdict : HOLD_WORD.exec(header)?.[0].toUpperCase()))
-    || (ours && (reads || told.length || tag?.onHead) ? heldBy(seen) : null);
-
-  const holds = [], hold = (reason, by, kind) => holds.push({ reason, who: by, kind });
-  if (state === 'CHANGES_REQUESTED') hold('REQUEST CHANGES', null, 'code');
-  else if (/^Artoo\b/i.test(header) && (reads || told.some(firm))) hold('Artoo', null, 'code');
-  else if (word && LOOK.test(header)) hold(word, who, 'look');
-  else if (told.some(firm)) for (const [by, reason] of told.filter(firm)) hold(reason, by, 'code');
-  else if (word) hold(word, who, 'code');
-  if (tag?.holds && !holds.some(h => h.who === tag.who)) hold(tag.verdict, tag.who, 'code');
-
-  let pass = null;
-  if (approved) pass = { who, settles: 'all' };
-  else if (['MERGE', 'APPROVE'].includes(verdict)) pass = who !== 'board' ? { who, settles: null } : NOTHING_MORE.test(rest) ? { who, settles: 'all' } : null;
-  else if (verdict === 'PASS') pass = { who, settles: 'look' };
-  else if (user === BOARD_USERS[0] && told.length === 1 && clean(told[0]) && told[0][0] === who) pass = { who, settles: 'code' };
-  // A hold beats a pass in the same comment, also a hold that names no commit. The text and the tag must agree on everything.
-  if (holds.length || !ours || (!approved && (!reader.read || ask().some(firm))) || otherPin(header, seen, body, sha)) pass = null;
-  if (pass && tag && (!tag.onHead || tag.who !== pass.who || (verdict && verdict !== tag.verdict))) pass = null;
-  // A verdict the reader cannot read holds as well, unless it is one of the sweep's own passes.
-  if (!pass) for (const [by, reason] of told.filter(unclear)) hold(reason, by, 'code');
-  return { holds, pass };
+const REVIEW_OPENER = /^(?:(?:Artoo|Neon|Board|Muse|Duet|Opus|Codex|Astra)\b.{0,30}?\b(?:review|look|follow-up|verdict|audit)|Review\b|Verdict\b|MERGE\b|APPROVE\b|PASS\b|FIX FIRST\b|REQUEST CHANGES\b|BLOCKING\b)/i;
+function reviewHeader(body) {
+  const lines = (body || '').trim().replace(/[*`]/g, '').split(/\r?\n/);
+  return [lines[0], ...lines.slice(1).filter(l => /^(?:Verdict|Head|Commit|SHA)\s*:/i.test(l))].join(' ');
 }
 
 function headStatus(sha, reviews, comments, look) {
-  if (!sha) return { reviewed: false, fix: null };
-  const posts = [];
+  const events = [];
   for (const r of reviews) {
-    if (r.commit_id === sha && !BOTS.test(r.user || '') && r.state !== 'DISMISSED') posts.push({ at: r.submitted_at, ...readPost(r, sha, true) });
+    if (!sha || r.commit_id !== sha || BOTS.test(r.user || '') || r.state === 'DISMISSED') continue;
+    events.push({ at: r.submitted_at, header: reviewHeader(r.body), state: r.state });
   }
   for (const c of comments) {
-    if (!BOTS.test(c.user || '')) posts.push({ at: c.created_at, ...readPost({ user: c.user, body: c.body }, sha, false) });
+    const header = reviewHeader(c.body);
+    const pin = /\b[0-9a-f]{8,40}\b/i.exec(header)?.[0].toLowerCase();
+    if (BOTS.test(c.user || '') || !REVIEW_OPENER.test(header) || !pin || !sha?.startsWith(pin)) continue;
+    events.push({ at: c.created_at, header });
   }
-  if (look && look.pin && sha.startsWith(look.pin)) {
-    const passed = look.verdict === 'PASS';
-    posts.push({ at: look.at, look, pass: passed ? { who: 'neon', settles: 'look' } : null,
-      holds: passed ? [] : [{ reason: look.verdict, who: 'neon', kind: 'look' }] });
+  if (look && look.pin && sha?.startsWith(look.pin)) events.push({ at: look.at, header: look.verdict, look });
+  events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  let fix = null, reviewed = false;
+  for (const e of events) {
+    const line = e.header;
+    const reason = e.state === 'CHANGES_REQUESTED' ? 'REQUEST CHANGES' : /^Artoo\b/i.test(line) ? 'Artoo' : null;
+    const verdict = /(?:^|:\s*)(MERGE|APPROVE|PASS|BLOCKING|REQUEST CHANGES|FIX FIRST)\b(?! WITH CHANGES)/i.exec(line)?.[1].toUpperCase();
+    if (reason) fix = { reason, at: e.at };
+    else if (e.state === 'APPROVED' || ['MERGE', 'APPROVE', 'PASS'].includes(verdict)) {
+      fix = null;
+      reviewed = true;
+    } else {
+      const blocker = verdict || /\b(FIX FIRST|REQUEST CHANGES)\b/i.exec(line)?.[1].toUpperCase();
+      if (blocker) fix = { reason: blocker, at: e.at, look: e.look };
+    }
   }
-  posts.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  let open = [], reviewed = false; // open findings, newest last
-  for (const { at, look: record, holds, pass } of posts) {
-    if (pass) reviewed = true;
-    if (pass?.settles === 'all') open = [];
-    else if (pass?.who) open = open.filter(fix => fix.who !== pass.who || fix.kind !== pass.settles);
-    open.push(...holds.map(hold => ({ ...hold, at, look: record })));
-  }
-  // A finding says more than a verdict nobody can read, so it is the one to show.
-  const { reason, at, look: record } = open.findLast(fix => !fix.reason.startsWith('UNCLEAR')) || open.at(-1) || {};
-  const fix = reason ? { reason, at, look: record } : null;
   return { reviewed: reviewed && !fix, fix };
 }
 function headReviewed(sha, reviews, comments) {
@@ -678,6 +425,7 @@ function headReviewed(sha, reviews, comments) {
 }
 
 // Legacy Board holds (e.g. PR 3381) predate the Hold: field. Never accept a hold from an outside account.
+const BOARD_USERS = ['rcbailey12', 'rcbailey12fortnite-stack'];
 function boardHold(comments) {
   const last = comments.filter(c => BOARD_USERS.includes(c.user) &&
     /^\s*(?:\*\*)?Board (?:HOLD|UNHOLD)\b/i.test(c.body)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).at(-1);

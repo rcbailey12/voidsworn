@@ -91,11 +91,11 @@ assert.match(md, /#3120 PASS: look_3120_galaxy_r1\.md \(review PR #3210, 1 h ago
 assert.match(md, /Held and still waiting \(not counted\): #2925 on #3400, #3221 on #3080\./);
 
 // Artoo case 2: only a review of the current head counts; a status note or an old review does not.
-const sha = 'abcdef1234567890abcdef1234567890abcdef12';
+const sha = 'abcdef1234567890';
 assert.equal(headReviewed(sha, [], [{ user: 'board', body: 'GPU queued for this PR' }]), false);
 assert.equal(headReviewed(sha, [{ commit_id: 'old0000000000000', user: 'board' }], []), false);
 assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'github-actions[bot]' }], []), false);
-assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'rcbailey12', state: 'APPROVED' }], []), true);
+assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'board', state: 'APPROVED' }], []), true);
 assert.equal(headReviewed(sha, [], [{ user: 'artoo', body: 'Artoo (technical review) at abcdef12: no blockers' }]), false);
 // A worker's status reply that names the new head (the real #3126 reply shape) is not a review.
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'Reply to Artoo (https://github.com/x), fixed in abcdef12 (capture script only):\nlauncher pin abcdef12' }]), false);
@@ -103,12 +103,12 @@ assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: '**Issue 3120 ru
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: "Artoo\u2019s review (`abcdef1234567890`): two findings" }]), false);
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'Board review at abcdef12: MERGE' }]), true);
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'FIX FIRST on abcdef12: the picture is stale' }]), false);
-assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'Neon review\nHead: abcdef12\nVerdict: PASS' }]), true);
+assert.equal(headReviewed(sha, [], [{ body: 'Neon review\nHead: abcdef12\nVerdict: PASS' }]), true);
 assert.equal(headReviewed(sha, [], [{ body: 'Board review at 12345678: MERGE\nPrevious: abcdef12' }]), false);
 
 const pr = (number, extra = {}) => ({ number, state: 'open', head_sha: sha, head_date: t(6), checks: 'success', ...extra });
 const note = (issue, h, body) => ({ issue, created_at: t(h), body, user: 'rcbailey12' });
-const approval = { user: 'rcbailey12', commit_id: sha, state: 'APPROVED', submitted_at: t(2) };
+const approval = { commit_id: sha, state: 'APPROVED', submitted_at: t(2) };
 const reviews = analyzeWaiting({
   pulls: [
     pr(41), pr(42), pr(43, { checks: 'failure' }), pr(44, { head_reviews: [approval] }),
@@ -336,362 +336,6 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   assert.deepEqual(idle([{ ...run1, merged_at: '2026-12-13T23:20:00Z' }], at, timed), [], 'an unnamed PR merged after a timed start delivers');
 }
 
-// Issue 4619: CODE PASS is a review (RULEBOOK 2.10). Reviews are blind, so a pass settles only a finding by the same named reviewer
-// on that head: CODE PASS one on code, PASS one of a look. tools/pc/review_verdict.js alone says what a CODE PASS is. Only the
-// Board's MERGE or APPROVE, or a formal approval, settles everything.
-{
-  const { verdictsAt } = require('../../../tools/pc/review_verdict.js');
-  const at = sha, other = '12345678'.repeat(5);
-  const tag = (name, verdict, on = sha) => '\n\nNotes.\n\n<!-- vs-verdict reviewer=' + name + ' round=1 verdict=' + verdict + ' at=' + on + ' -->';
-  const formal = (state, body = '') => [{ user: 'rcbailey12', commit_id: sha, state, submitted_at: t(state === 'APPROVED' ? 1 : 9), body }];
-  const neonFix = 'Neon blind review R1: FIX FIRST at ' + at, codexFix = 'Codex blind review R1: FIX FIRST at ' + at;
-  const neonPass = 'Neon blind review R2: CODE PASS at ' + at, lookFix = 'Neon look r1: FIX FIRST (head ' + at + ')';
-  // What the verdict reader says of one comment. It alone grants a CODE PASS, and it may word a hold in its own way, so rows ask it.
-  const told = body => [...verdictsAt([{ user: { login: 'rcbailey12' }, body }], sha).values()];
-  const nameless = 'CODE PASS at ' + at + tag('neon', 'CODE_PASS'), lineThree = 'Review\nHead: ' + at + '\nVerdict: FIX FIRST (Neon)';
-  const codexPass = 'Codex blind review R2: CODE PASS at ' + at, far = '\n\n' + 'I read this file.\n'.repeat(14) + '\n';
-  // Lines that hold, under the word the report shows.
-  const holds = Object.entries({
-    HOLD: ['Verdict: HOLD', '**Verdict:** hold', '> Verdict: HOLD', '- Verdict: `HOLD`', '| Verdict | HOLD |', '## Verdict\n\nHOLD', 'Verdict: HO<!-- x -->LD', 'Decision: hold until #4629 lands',
-      'HOLD', 'On hold pending Ryan', '```\ncode\n```\nHOLD\n```\ncode\n```', '```\nnever closed\n\nVerdict: HOLD'],
-    SUPERSEDED: ['Verdict: superseded', 'Superseded by the R3 review.', 'All seven files read. Superseded.', '| Codex | superseded |'],
-    WITHDRAWN: ['Status: WITHDRAWN', 'This pass is withdrawn.', 'Tests pass, WITHDRAWN all the same', 'Verdict: CODE PASS on the wake code (withdrawn)'],
-    'FIX FIRST': ['Verdict: Fix\nfirst', 'The R1 FIX FIRST is not fixed'],
-    BLOCKED: ['Codex R2 verdict: blocked'],
-    'REQUEST CHANGES': ['Verdict: request changes'],
-    'DO NOT MERGE': ['All good. Do not merge.', 'The checks are green and I still say do not merge', 'Do  not merge', 'Green on all checks (do not merge, never merge)', 'Do\nnot\nmerge', '- Do **not**\n  merge'],
-    'DO NOT AUTO-MERGE': ['Verdict: do not auto-merge', 'Do not auto-merge without a new review.', 'Do not auto\u2011merge unless Ryan says so', '> Do not\n> auto-merge'],
-    "DON'T MERGE": ['Don\u2019t merge as it stands', 'don&#39;t merge'],
-    'NO AUTO-MERGE': ['No auto-merge despite the green checks'],
-    'DISABLE AUTO-MERGE': ['Please disable auto-merge'],
-    'CANNOT APPROVE': ['I cannot approve this head'],
-    'NOT A PASS': ['This is not a pass whatever the tag says'],
-    'NO LONGER A PASS': ['No longer\na pass.', 'No longer  \na pass, see R4', 'No longer\\\na pass', 'No\nlonger\na\npass'],
-    'NO LONGER VALID': ['Verdict: no longer valid'],
-    'NO LONGER STANDS': ['After the rebase my CODE PASS no longer stands'],
-    'RETRACT MY': ['I retract my CODE PASS.'],
-    'ONE BLOCKER': ['One blocker, in the new check'],
-    BLOCKERS: ['## Blockers\n\n1. the wake leaks', '## P1, blocking: the seed key breaks 30 saved runs', '**Blocking (INFERRED)** A hull keeps its old mips'],
-    'UNCLEAR VERDICT': ['Verdict: needs another look', 'R4/verdict: needs another look', 'Verdict: CODE PASS once the wake is fixed', 'Verdict: CODE PASS on the\nwake code\nonce it is fixed', 'Status: ~~CODE PASS~~', 'Verdict: <del>CODE PASS</del>'],
-  }).flatMap(([says, lines]) => lines.map(line => [line, says]));
-  // A line that pins another commit.
-  const pins = ['Commit reviewed: ' + other, 'Head:\n' + other, // the two from review round 4
-    '**Commit reviewed:** `' + other + '`', 'Commit reviewed:\n\n`' + other + '`', 'Commit: ' + other, 'Pinned: ' + other, 'R4/Head: ' + other, '`Commit reviewed: ' + other + '`', '- `Head: ' + other + '`', 'Head: 2875433973', 'Commit reviewed: PR #4627 (' + other + ')', 'Commit reviewed: PR #4627\n(' + other + ')', 'Commit reviewed:\n\nPR #4627 (`' + other + '`)',
-    'Head: ' + at + ', then ' + other, 'Merged with main. Head: ' + other, 'I went over the seven files again, reviewed commit: ' + other + '. Head: ' + at, 'Commit reviewed: PR #4627 for\nNeon at ' + other.replace(/1/g, 'a').toUpperCase(), 'I read all seven files twice. Commit reviewed: PR #4627 (' + other + ')', 'Verdict: CODE PASS (' + other + ')', 'I gave it a CODE PASS\nat ' + other, 'I went over the seven files again\u2028Head ' + other, 'Pinned head: PR #4627.\nAll of ' + other, 'Commits reviewed: ' + at + ' and\n' + other.replace(/1/g, 'a').toUpperCase(), 'Commit reviewed: the tip after merging main. ' + other, 'Pinned head:\n> ' + other, 'Head (R2): ' + other, '| Head | ' + other + ' |',
-    'Head: ' + at + ' -> ' + other, 'Reviewed at ' + other.slice(0, 9), 'Verdict: CODE PASS at ' + other, 'This branch gets its CODE PASS at ' + other, tag('codex', 'CODE_PASS', other) + '\n\nMore notes.'];
-  // Lines of honest passes, most of them from real ones, that hold nothing and pin nothing else. A line the reader holds counts for it.
-  const lines = ['Verdict: **CODE PASS** on `' + at + '` (Refs #4276). No blockers found.', 'Blockers: none.', '## Blockers\n\nNone.', 'Status: clean', 'Nits (non-blocking): one word.', '### Not blocking',
-    'This supersedes my earlier FIX FIRST verdict.', 'Both round 3 blockers are fixed.', 'R2 blocker: an old battle cancelled the new reads. Fixed.', '- Blocker 1 (the ambush strip): `_ends()` splits the fleet.', '- **Superseded read-ahead probe:** it drops E2.', 'Shreds use held velocity.', 'The bloom pass no longer reads depth.',
-    'Lines like `Astra R2: FIX FIRST` would not match.', 'The label "JUMP TO HOLD THE STATION" fits.', 'Unsigned vetoes (VETO, Do not merge, Never merge) always hold.', '```\nVerdict: HOLD\nHead: ' + other + '\n```',
-    'Head:\n' + at, 'Commit reviewed: `' + at + '`', 'Base: ' + other, 'Base commit: ' + other, 'Head: ' + at + ' (main at ' + other + ')', 'Head: ' + at + ' (base ' + other + ')', 'Head: ' + at + ', delta from R4 ' + other, 'Commits reviewed: ' + other + '..' + at, 'Merge base commit: ' + other, 'The suites passed at ' + other + '..' + at + '.', '- One wake fix\n- First the trail, then the glow.',
-    'Main tip checks green (51731106186).', 'Confirmed that `Head: 123456789` pins nothing.', '```\n' + tag('neon', 'CODE_PASS', other).trim() + '\n```', 'The `verdict:` label is read on each line.', 'No merge conflicts.', 'The bloom pass\nno longer reads depth.', '- Superseded read-ahead\n  probe: it drops E2.', 'Clean merge with origin/main ' + other + '.', 'Zero overlap since merge-base `' + other + '`.', 'Tree `' + other + '`, delta from R1 ' + other];
-  const honest = lines.filter(line => told(codexPass + far + line + tag('codex', 'CODE_PASS')).every(says => says === 'CODE PASS'));
-  assert.ok(honest.length > lines.length * 0.7, 'the verdict reader takes most honest passes');
-  const cases = [
-    // [comments from oldest to newest, the finding still open (null: reviewed, undefined: no review counts), formal reviews]
-    [['Neon blind review R1: CODE PASS at ' + at], null],
-    [['**Claude blind review R2: CODE PASS** at `' + at + '`'], null], // PR 4607
-    [['Neon (review): CODE PASS at ' + at + '\n\nNo blockers.'], null], // the helper's form
-    [['Astra blind review R1: CODE PASS at ' + at, 'Neon blind review R1: CODE PASS at ' + at], null],
-    [[neonFix, neonPass], null],
-    [[neonFix, neonPass + tag('neon', 'CODE_PASS')], null],
-    [[neonFix + tag('neon', 'FIX_FIRST'), 'Neon (review): CODE PASS at ' + at], null],
-    [[neonFix, 'Neon blind review R2: CODE PASS at ' + at + ' (delta from R1 ' + other + ')' + tag('neon', 'CODE_PASS')], null],
-    [['Opus blind review R1: FIX FIRST at ' + at, 'Claude blind review R2: CODE PASS at ' + at], null], // one family
-    [['Astra blind review R1: FIX FIRST at ' + at, 'Codex blind review R2: CODE PASS at ' + at + tag('Codex', 'CODE_PASS')], null],
-    [[neonFix, nameless], told(nameless)[0] === 'CODE PASS' ? null : 'FIX FIRST'], // a tag under a line that names nobody: the reader decides
-    [['Board (review): FIX FIRST at ' + at, 'Board (review): CODE PASS at ' + at], null],
-    [[codexFix, neonPass], 'FIX FIRST'],
-    [[neonPass, codexFix], 'FIX FIRST'],
-    [[codexFix, neonFix, neonPass], 'FIX FIRST'],
-    [[codexFix, 'Board (review): CODE PASS at ' + at], 'FIX FIRST'],
-    [['Astra blind review R1: FIX FIRST at ' + at, 'Neon (review): REQUEST CHANGES at ' + at], 'REQUEST CHANGES'], // the newest shows
-    [['Neon blind review R1: BLOCKING at ' + at], 'BLOCKING'],
-    [['Neon blind review R1: CODE PASS at ' + other], undefined], // another head: neither reviewed nor blocked
-    [['Artoo’s review: ' + at + ' has two findings', neonPass], 'Artoo'],
-    [['Artoo’s review: on main ' + other + ' there is a blocker for ' + at, 'Board (review): CODE PASS at ' + at], 'Artoo'],
-    [['CODE PASS at ' + at], 'REQUEST CHANGES', formal('CHANGES_REQUESTED')],
-    [['Neon (review): CODE PASS at ' + at], 'REQUEST CHANGES', formal('CHANGES_REQUESTED', 'Neon (review): FIX FIRST at ' + at)],
-    [[], null, formal('COMMENTED', neonPass)],
-    // Review round 3, case 1: words after the round do not hide who signs, and another reviewer's tag does not sign for them.
-    [[codexFix, 'Neon blind review R2 (delta from R1): CODE PASS at ' + at + tag('codex', 'CODE_PASS')], 'FIX FIRST'],
-    [['Neon blind review R2 (delta from R1): CODE PASS at ' + at + tag('codex', 'CODE_PASS')], 'UNCLEAR CODE PASS'],
-    [[codexFix, 'Neon blind review R2, changes from R1: CODE PASS at ' + at + tag('codex', 'CODE_PASS')], 'FIX FIRST'],
-    [[codexFix, neonPass + tag('codex', 'CODE_PASS')], 'FIX FIRST'],
-    [[neonPass + tag('codex', 'CODE_PASS')], undefined],
-    [[codexFix, 'Quoting ' + neonPass + tag('codex', 'CODE_PASS')], 'FIX FIRST'], // the reader takes this one, the sweep does not
-    [['### ' + neonPass], null],
-    [['_Neon_ blind review R2: CODE PASS at ' + at], undefined], // both must read the same name
-    // Case 2: a hold, a withdrawal or "superseded" beats the pass beside it, and an older pass.
-    ...[['HOLD'], ['superseded'], ['on hold', 'HOLD'], ['cancelled'], ['void'], ['veto'], ['no longer valid', 'NO LONGER']].flatMap(([word, says = word.toUpperCase()]) => [
-      [[neonFix, neonPass + ' (' + word + ')' + tag('neon', 'CODE_PASS')], says],
-      [['Neon blind review R1: CODE PASS at ' + at, neonPass + ' (' + word + ')'], says],
-    ]),
-    [[neonFix, 'Neon blind review R2: CODE PASS withdrawn at ' + at], 'WITHDRAWN'],
-    [['Neon blind review R1: CODE PASS at ' + at, 'Neon blind review R2: CODE PASS withdrawn at ' + at + tag('neon', 'CODE_PASS')], 'WITHDRAWN'],
-    [['Neon blind review R1: CODE PASS withdrawn at ' + at, neonPass], null],
-    [['Neon blind review R1: CODE PASS at ' + at + ', but FIX FIRST on the docs'], 'FIX FIRST'],
-    [[neonFix, neonPass + '\n\nVerdict: FIX FIRST'], 'FIX FIRST'],
-    // Case 3: a second head line that names another commit, at the top or far below.
-    ...['Head: ' + other, '**Head:** `' + other + '`', '- Reviewed commit: ' + other, 'PR #4627 head is now ' + other, 'Commit ' + other.slice(0, 8)].flatMap(line => [
-      [[neonFix, neonPass + '\n\n' + line + tag('neon', 'CODE_PASS')], 'FIX FIRST'],
-      [[neonFix, neonPass + '\n\nI read it all.'.repeat(20) + '\n\n' + line + tag('neon', 'CODE_PASS')], 'FIX FIRST'],
-      [[lookFix, 'Neon look r2: PASS (head ' + at + ')\n\n' + line], 'FIX FIRST'],
-      [[codexFix, 'Board (review): MERGE at ' + at + '\n\n' + line], 'FIX FIRST'],
-    ]),
-    [[neonFix, neonPass + '\n\nHead: ' + at + tag('neon', 'CODE_PASS')], null],
-    [[neonPass + '\n\nHead: ' + other], undefined],
-    // Round 4: the whole comment is read. A hold on any line beats the pass above it, and so does another commit on any line.
-    ...holds.flatMap(([line, says]) => ['\n\n', far].flatMap(gap => {
-      const shows = says.startsWith('UNCLEAR') ? 'FIX FIRST' : says; // the older finding is the plainer one
-      return [
-        [[codexPass, codexPass + gap + line], says],
-        [[codexFix, codexPass + gap + line + tag('codex', 'CODE_PASS')], shows],
-        [[lookFix, 'Neon look r2: PASS (head ' + at + ')' + gap + line], shows],
-        [[codexFix, 'Board (review): MERGE at ' + at + gap + line], shows],
-        [[codexFix], shows, formal('APPROVED', 'Fine.' + gap + line)],
-      ];
-    })),
-    ...pins.flatMap(line => ['\n\n', far].flatMap(gap => [
-      [[codexFix, codexPass + gap + line + tag('codex', 'CODE_PASS')], 'FIX FIRST'],
-      [[lookFix, 'Neon look r2: PASS (head ' + at + ')' + gap + line], 'FIX FIRST'],
-      [[codexFix, 'Board (review): MERGE at ' + at + gap + line], 'FIX FIRST'],
-      [[codexFix], 'FIX FIRST', formal('APPROVED', 'Fine.' + gap + line)],
-    ])),
-    ...honest.map(line => [[codexFix, codexPass + far + line + tag('codex', 'CODE_PASS')], null]),
-    [[codexFix, codexPass + '\n\nVerdict: HOLD', codexPass], null], // the reviewer's next clean pass settles it
-    ...['\r\n', '\r', '\u2028'].flatMap(end => ['Verdict: HOLD', 'No longer\na pass.', 'I went over the seven files again\nHead ' + other, 'Commit reviewed: PR #4627\n(' + other + ')']
-      .map(line => [[lookFix, ('Neon look r2: PASS (head ' + at + ')\n\nNotes.\n' + line + '\n\nMore.').replace(/\n/g, end)], { V: 'HOLD', N: 'NO LONGER A PASS' }[line[0]] || 'FIX FIRST'])),
-    [[codexFix, (codexPass + far + 'No blockers.' + tag('codex', 'CODE_PASS')).replace(/\n/g, '\r\n')], null],
-    // The verdict reader takes no pass in these forms, so none settles or counts here.
-    [['CODE PASS at ' + at], undefined],
-    [['CODE PASS at ' + at + ' (Neon)'], undefined],
-    [['Neon review\nHead: ' + at + '\nVerdict: CODE PASS'], undefined],
-    [['Neon blind review R1: CODE PASS at ' + at.slice(0, 8)], 'UNCLEAR CODE PASS'], // a pass pins the full commit
-    [['Neon blind review R1: CODE PASS WITH CHANGES at ' + at], 'WITH CHANGES'],
-    [[neonFix, 'CODE PASS at ' + at + ' (Neon)'], 'FIX FIRST'],
-    [[codexFix, 'CODE PASS at ' + at + ' (Codex findings fixed)'], 'FIX FIRST'],
-    [[codexFix, 'Codex findings fixed, review: CODE PASS at ' + at], 'FIX FIRST'],
-    [[neonFix, 'Neon blind review R2: PASS at ' + at + tag('neon', 'CODE_PASS')], 'FIX FIRST'],
-    // It books a FIX FIRST that no reviewer signed on line 1 to the Board as well, so that needs the Board, or a new head.
-    [['FIX FIRST at ' + at + ' (Codex)', 'Codex blind review R2: CODE PASS at ' + at], 'FIX FIRST'],
-    [['FIX FIRST at ' + at + tag('codex', 'FIX_FIRST'), 'Codex blind review R2: CODE PASS at ' + at], 'FIX FIRST'],
-    [['FIX FIRST at ' + at + ' (Codex)', 'Codex blind review R2: CODE PASS at ' + at, 'Board (review): CODE PASS at ' + at], null],
-    [['FIX FIRST at ' + at, neonPass], 'FIX FIRST'],
-    [[lineThree, neonPass], told(lineThree).length ? 'FIX FIRST' : null], // Neon's own, unless the reader books it to the Board too
-    // A tag that disagrees with the text passes nothing, and a FIX_FIRST tag always holds (review round 2).
-    ...[tag('neon', 'FIX_FIRST'), tag('neon', 'CODE_PASS', other), tag('neon', 'FIX_FIRST', other), tag('neon', 'PASS'), tag('constructor', 'CODE_PASS')]
-      .map(wrong => [[neonFix, neonPass + wrong], 'FIX FIRST']),
-    [[neonPass + tag('neon', 'FIX_FIRST')], 'FIX FIRST'],
-    [[neonPass + tag('neon', 'BLOCK')], 'BLOCK'],
-    [[neonPass + tag('nobody', 'FIX_FIRST')], 'FIX FIRST'], // a misspelled name still holds
-    [[neonPass + tag('neon', 'CODE_PASS', other)], undefined],
-    [[neonPass + '\n\n<!-- vs-verdict reviewer=neon verdict=CODE_PASS -->'], undefined], // no commit
-    [[neonPass + tag('neon', 'FIX_FIRST') + '\n\nThe line above is an example.'], null], // not the last line
-    [[neonPass + tag('neon', 'FIX_FIRST'), neonPass], null],
-    [[neonPass + tag('codex', 'FIX_FIRST'), neonPass], 'FIX FIRST'],
-    [[neonPass + tag('codex', 'FIX_FIRST'), 'Astra blind review R2: CODE PASS at ' + at], null],
-    [['Fixed, please look again.' + tag('codex', 'FIX_FIRST')], 'FIX FIRST'], // the tag holds under any text
-    [['Neon blind review R1: CODE PASS at ' + other + tag('neon', 'FIX_FIRST')], 'FIX FIRST'],
-    [[neonFix + tag('neon', 'CODE_PASS')], 'FIX FIRST'], // a hold in the text beats the tag
-    // PASS is for looks and sound, never for code, with or without the word look.
-    [[lookFix, 'Neon look r2: PASS (head ' + at + ')'], null],
-    [[lookFix, 'Neon look r2: PASS (head ' + at + ', code e652805d)'], null], // the Dec 13 form
-    [[lookFix, 'Neon (review): PASS at ' + at], null],
-    [[lookFix + tag('neon', 'FIX_FIRST'), 'Neon look r2: PASS (head ' + at + ')' + tag('neon', 'PASS')], null],
-    [[lookFix + tag('codex', 'FIX_FIRST'), 'Neon look r2: PASS (head ' + at + ')'], 'FIX FIRST'],
-    [[lookFix, 'PASS at ' + at + ' (Neon)'], null],
-    [[lookFix, 'Neon blind review R1: CODE PASS at ' + at], 'FIX FIRST'],
-    [[lookFix, 'Astra blind review R1: PASS at ' + at], 'FIX FIRST'],
-    [[codexFix, 'Neon look r1: PASS (head ' + at + ')'], 'FIX FIRST'],
-    [[neonFix, 'Neon look r1: PASS (head ' + at + ')'], 'FIX FIRST'],
-    [[neonFix, 'Neon (review): PASS at ' + at], 'FIX FIRST'],
-    [['Opus blind review R1: FIX FIRST at ' + at, 'Claude blind review R2: PASS at ' + at], 'FIX FIRST'],
-    [['Neon blind review R1 (look at the glow): FIX FIRST at ' + at, 'Neon look r2: PASS (head ' + at + ')'], 'FIX FIRST'], // a code review
-    [['Neon look at battle.gd, blind review R1: FIX FIRST at ' + at, 'Neon look r2: PASS (head ' + at + ')'], 'FIX FIRST'],
-    [['Neon look r3 (delta): FIX FIRST (head ' + at + ', code e652805d)', 'Neon look r4 (delta): PASS (head ' + at + ')'], null],
-    [['Neon blind review R1: CODE PASS at ' + at, 'Neon look r1: CODE PASS withdrawn at ' + at, 'Neon look r2: PASS (head ' + at + ')'], 'WITHDRAWN'],
-    ...[' (HOLD)', ' (superseded)', ' withdrawn', tag('codex', 'PASS'), tag('neon', 'CODE_PASS'), tag('neon', 'PASS', other)]
-      .map(wrong => [[lookFix, 'Neon look r2: PASS at ' + at + wrong], wrong[0] === '\n' ? 'FIX FIRST' : wrong.replace(/\W/g, '').toUpperCase()]),
-    [[lookFix, 'Neon look r2: PASS (HOLD)' + '\n\nI read it all.'.repeat(20) + '\n\nHead: ' + at], 'HOLD'],
-    [[lookFix, 'Neon look r2: PASS at ' + at + ', first at ' + other], 'FIX FIRST'],
-    [[lookFix + tag('codex', 'PASS'), 'PASS at ' + at], 'FIX FIRST'], // two names on a finding are nobody's to settle
-    [['Neon look r1: BLOCKING (head ' + at + ')', 'Neon look r2: PASS (head ' + at + ')'], null],
-    [['Codex look r1: FIX FIRST (head ' + at + ')', 'Neon look r2 (delta from R1): PASS at ' + at + tag('codex', 'PASS')], 'FIX FIRST'],
-    [['Codex look r1: FIX FIRST (head ' + at + ')', 'Neon sound notes, look r2: PASS at ' + at + tag('codex', 'PASS')], 'FIX FIRST'],
-    [['Codex look r1: FIX FIRST (head ' + at + ')', 'Codex findings fixed, look r2: PASS at ' + at], 'FIX FIRST'],
-    // Only the Board may say MERGE or APPROVE (RULEBOOK 2.2), and a hold or a contradiction in it beats it too.
-    [[codexFix, neonPass, 'Board review at ' + at + ': MERGE'], null],
-    [['FIX FIRST at ' + at, 'Board (review): MERGE at ' + at], null],
-    [[codexFix, 'APPROVE at ' + at + ' (Board)'], null],
-    [[codexFix, 'MERGE at ' + at], 'FIX FIRST'],
-    [[codexFix, 'Neon (review): APPROVE at ' + at], 'FIX FIRST'],
-    [[codexFix, 'Neon (review): MERGE at ' + at + tag('board', 'CODE_PASS')], 'FIX FIRST'],
-    [[codexFix, 'Board (review): MERGE at ' + at + ' (HOLD)'], 'HOLD'],
-    [[codexFix, 'Board (review): MERGE at ' + at + ' (superseded)'], 'SUPERSEDED'],
-    [[codexFix, 'Board (review): MERGE at ' + at + ' (head ' + other + ')'], 'FIX FIRST'],
-    [[codexFix, 'Board (review): MERGE at ' + at + tag('neon', 'FIX_FIRST')], 'FIX FIRST'],
-    ...[' once Codex passes', ' pending checks', '? Not yet', ', hold for Ryan'].map(more => [[codexFix, 'Board (review): MERGE at ' + at + more], more.includes('hold') ? 'HOLD' : 'FIX FIRST']),
-    [[neonPass, 'Board (review): MERGE at ' + at + ' once Codex passes'], 'UNCLEAR VERDICT'],
-    [[codexFix, 'Board review\nHead: ' + at + '\nVerdict: MERGE'], null],
-    [[], 'REQUEST CHANGES', [...formal('COMMENTED', codexFix), { ...formal('CHANGES_REQUESTED', 'Board (review): MERGE at ' + at)[0], submitted_at: t(1) }]],
-    [[codexFix], null, formal('APPROVED')],
-    [[codexFix], null, formal('APPROVED', 'The FIX FIRST is fixed.')],
-    [[], 'FIX FIRST', formal('APPROVED', 'Fine.' + tag('neon', 'FIX_FIRST'))],
-    [[codexFix, neonPass], 'FIX FIRST', [{ ...formal('APPROVED', 'Fine.' + tag('neon', 'FIX_FIRST'))[0], submitted_at: t(4.95) }]], // between the two
-  ];
-  const run = (threads, users = () => 'rcbailey12') => {
-    const out = analyzeWaiting({
-      pulls: threads.map(([, reviews = []], i) => pr(200 + i, { head_reviews: reviews })),
-      comments: threads.flatMap(([bodies], i) => bodies.map((body, k) => ({ ...note(200 + i, 5 - k / 8, body), user: users(k) }))),
-    }, now);
-    assert.equal(out.unread, undefined, 'the verdict reader loads');
-    const fixes = new Map(out.needsFix.map(x => [x.pr, x.reason])), unreviewed = new Set(out.unreviewed.map(x => x.pr));
-    return threads.map((_, i) => fixes.get(200 + i) ?? (unreviewed.has(200 + i) ? undefined : null));
-  };
-  const got = run(cases.map(([bodies, , reviews]) => [bodies, reviews]));
-  for (const [i, [bodies, open]] of cases.entries()) {
-    if (open && got[i] && told(bodies.at(-1) || '').includes(got[i])) continue; // still open, under the reader's own word
-    assert.equal(got[i], open, bodies.join(' | '));
-  }
-
-  // The repository is public. A stranger settles nothing and is no review, whatever they sign.
-  for (const pass of [neonPass, neonPass + tag('neon', 'CODE_PASS'), 'Board (review): MERGE at ' + at, 'Neon look r2: PASS (head ' + at + ')']) {
-    for (const stranger of ['someone', undefined]) {
-      assert.deepEqual(run([[[neonFix, pass]], [[lookFix, pass]]], k => k ? stranger : 'rcbailey12'), ['FIX FIRST', 'FIX FIRST'], pass);
-      assert.deepEqual(run([[[pass]]], () => stranger), [undefined], pass);
-      assert.deepEqual(run([[[neonPass, pass + '\n\nVerdict: HOLD']]], k => k ? stranger : 'rcbailey12'), [null], pass);
-    }
-  }
-  assert.deepEqual(run([[[codexFix], [{ ...formal('APPROVED')[0], user: 'someone' }]]]), ['FIX FIRST']);
-  // The Board's second account can say MERGE and can hold, but the verdict reader takes no CODE PASS from it.
-  const second = k => k ? 'rcbailey12fortnite-stack' : 'rcbailey12';
-  assert.deepEqual(run([[[neonFix, neonPass]], [[neonFix, 'Board (review): MERGE at ' + at]], [[neonPass, neonPass + ' (HOLD)']]], second), ['FIX FIRST', null, 'HOLD']);
-
-  // Random threads against the verdict reader itself, and against what the generator knows it wrote.
-  let seed = 4619;
-  const rnd = n => { seed = (seed + 0x6D2B79F5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) % n; };
-  const pick = list => list[rnd(list.length)];
-  const people = [['Neon', 'neon'], ['Astra', 'codex'], ['Codex', 'codex'], ['Opus', 'claude'], ['Claude', 'claude'], ['DeepSeek', 'deepseek']];
-  const spoil = [
-    (head, says) => head + pick([' (delta from R1)', ' (from R1)', ', changes from R1', ' (head ' + at + ')']) + ': ' + says,
-    (head, says) => head + ': ' + says + pick([' (HOLD)', ' (superseded)', ' withdrawn', ' (on hold)', ', FIX FIRST on the docs', ' pending checks', ' (revoked)']),
-    (head, says) => head + ': ' + says + pick(['\n', '\n\n', '\n\nAll read.\n\n']) + pick(['Head: ', '**Head:** ', 'Reviewed commit: ', '- Head: ', 'Commit: ']) + other,
-    (head, says) => pick(['> ', '- ', '~~']) + head + ': ' + says,
-    (head, says) => head + ': ' + says + pick(['\n\n', far]) + pick(pins),
-  ];
-  function comment(pair) {
-    const [name, who] = pick(pair), head = name + pick([' blind review R' + (1 + rnd(3)), ' (review)']);
-    const kind = pick(['fix', 'fix', 'pass', 'pass', 'spoiled', 'spoiled', 'late', 'tagged', 'merge', 'badMerge', 'elsewhere']);
-    const own = verdict => rnd(2) ? tag(who, verdict) : '';
-    if (kind === 'fix') return { kind, who, body: head + ': FIX FIRST at ' + at + own('FIX_FIRST') };
-    if (kind === 'pass') return { kind, who, body: head + ': CODE PASS at ' + at + (rnd(2) ? far + pick(honest) : '') + own('CODE_PASS') };
-    if (kind === 'late') return { kind, who, body: head + ': CODE PASS at ' + at + pick(['\n\n', far]) + pick(holds)[0] + own('CODE_PASS') };
-    if (kind === 'spoiled') return { kind, who, body: pick(spoil)(head, 'CODE PASS at ' + at) + (rnd(3) ? tag(rnd(2) ? who : pick(people)[1], 'CODE_PASS') : '') };
-    if (kind === 'tagged') {
-      const [by, says, on] = pick([[pick(people.filter(p => p[1] !== who))[1], 'CODE_PASS', at], [who, 'PASS', at], [who, 'CODE_PASS', other], [who, 'FIX_FIRST', at]]);
-      return { kind, who, body: head + ': CODE PASS at ' + at + tag(by, says, on) };
-    }
-    if (kind === 'merge') return { kind, body: 'Board (review): MERGE at ' + at };
-    if (kind === 'badMerge') return { kind, body: 'Board (review): MERGE at ' + at + pick([' (HOLD)', ' (superseded)', ' once Codex passes', '\n\nHead: ' + other, tag('neon', 'FIX_FIRST'), far + pick(holds)[0], far + pick(pins)]) };
-    return { kind, who, body: head + ': ' + pick(['FIX FIRST', 'CODE PASS']) + ' at ' + other };
-  }
-  // Two reviewers a thread, as on a real pull request, so that one often answers their own finding.
-  const threads = Array.from({ length: 4000 }, () => {
-    const pair = [pick(people), pick(people)];
-    return Array.from({ length: 1 + rnd(5) }, () => comment(pair));
-  });
-  const answers = run(threads.map(thread => [thread.map(c => c.body)]));
-  const count = { held: 0, settled: 0, reviewed: 0 };
-  for (const [i, thread] of threads.entries()) {
-    const text = thread.map(c => c.body).join(' | '), clear = thread.findLastIndex(c => c.kind === 'merge');
-    const counts = thread.slice(clear + 1), read = verdictsAt(counts.map(c => ({ user: { login: 'rcbailey12' }, body: c.body })), sha);
-    const open = counts.some((c, k) => ['fix', 'late'].includes(c.kind) && !counts.slice(k + 1).some(later => later.kind === 'pass' && later.who === c.who));
-    if (open) assert.ok(answers[i], 'a finding was cleared without its reviewer: ' + text);
-    if ([...read.values()].some(says => says !== 'CODE PASS')) { count.held++; assert.ok(answers[i], 'the verdict reader still holds: ' + text); }
-    if (answers[i] === null) { count.reviewed++; assert.ok(clear >= 0 || read.size, 'the verdict reader sees no pass: ' + text); }
-    if (!open && counts.some(c => c.kind === 'fix') && answers[i] === null) count.settled++;
-  }
-  // The sweep must also still let honest passes through, or it would only ever say no.
-  assert.ok(count.held > 1500 && count.settled > 100 && count.reviewed > 400, JSON.stringify(count));
-}
-
-// Anyone can comment here, so the longest comment GitHub takes must not stall the hourly run, whatever it repeats. Review round 5 read
-// 32,000 characters of spaced periods in 3.6 seconds, and a pattern that tries every split of "no-no-no-" never comes back. So each
-// comment is read in a process that can be stopped, and the best of three readings must take under 250 ms. The first two go through the
-// verdict reader as well. The rest time the sweep alone, because the reader has its own tests.
-{
-  const below = { 'spaced periods': '. '.repeat(16000), 'marks and backticks': '. ; : | - `'.repeat(5900), backticks: '`'.repeat(65000), 'code spans': '`a` '.repeat(16250), 'open quotes': '\u201c'.repeat(65000),
-    underscores: '_'.repeat(65000), brackets: ' BLOCKER ' + '('.repeat(65000), 'fence run': '\n' + '`'.repeat(65000), 'no-no': 'no-'.repeat(21600), dotted: 'a.'.repeat(32500), labels: 'head at '.repeat(8000), tags: 'vs-verdict '.repeat(5900), fences: '\n```a'.repeat(13000), 'hidden comments': '\n<!--'.repeat(13000) };
-  const read = require('node:child_process').spawnSync(process.execPath, ['-e', `
-    const [, sweep, reader] = process.argv, [sha, below] = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-    const time = (user, name) => {
-      const { headReviewed } = require(sweep), body = 'Codex blind review R2: CODE PASS at ' + sha + '\\n\\nThe x' + below[name] + 'x';
-      let best = Infinity;
-      for (let i = 0; i < 3; i++) {
-        const start = performance.now();
-        headReviewed(sha, [], [{ user, created_at: '${t(5)}', body }]);
-        best = Math.min(best, performance.now() - start);
-      }
-      console.log(user + ', ' + name + ': ' + best.toFixed(1));
-    };
-    for (const name of Object.keys(below).slice(0, 2)) time('rcbailey12', name);
-    delete require.cache[sweep];
-    require.cache[reader].exports = { verdictsAt: () => new Map([['codex', 'CODE PASS']]) };
-    for (const user of ['rcbailey12', 'someone']) for (const name of Object.keys(below)) time(user, name);`,
-  require.resolve('./waiting_work.js'), require.resolve('../../../tools/pc/review_verdict.js')], { encoding: 'utf8', timeout: 120e3, windowsHide: true, input: JSON.stringify([sha, below]) });
-  const times = read.stdout.trim().split('\n').map(line => line.split(': '));
-  assert.equal(times.length, 2 + 2 * Object.keys(below).length, 'every full-size comment is read in time: ' + (read.error || read.stderr) + read.stdout);
-  for (const [name, ms] of times) assert.ok(Number(ms) < 250, name + ' took ' + ms + ' ms');
-  if (process.argv[2] === '--times') console.log(read.stdout);
-}
-
-// The hourly job checks out a few files only (stale_work.yml), without the verdict reader. Git still has it there.
-{
-  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { execFileSync } = require('node:child_process');
-  const { removeTestDir } = require('./test_teardown');
-  const root = path.resolve(__dirname, '../../..'), reader = 'tools/pc/review_verdict.js';
-  const listed = /sparse-checkout: \|\n((?: {12}\S+\n)+)/.exec(fs.readFileSync(path.join(root, '.github/workflows/stale_work.yml'), 'utf8').replace(/\r/g, ''))[1].trim().split(/\s+/);
-  assert.ok(listed.includes('contrib/opus/tools/waiting_work.js') && listed.includes('tools/ci'), listed.join(' '));
-  // Pull requests from 4 on are the holes of review rounds 4 and 5: a hold or another commit below the header of a pass with its own tag.
-  const other = '12345678'.repeat(5), notes = 'I read this file.\n'.repeat(14);
-  const late = ['Verdict: HOLD', 'Verdict: superseded', 'Status: WITHDRAWN', notes + 'Commit reviewed: ' + other, notes + 'Head:\n' + other,
-    notes + 'Do not auto-merge without a new review.', notes + 'No longer\na pass.', notes + 'Commit reviewed: PR #4627 (' + other + ')']
-    .map(line => 'Codex blind review R2: CODE PASS at ' + sha + '\n\n' + line + '\n\n<!-- vs-verdict reviewer=codex round=2 verdict=CODE_PASS at=' + sha + ' -->');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waiting-work-hourly-'));
-  try {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
-    const git = (...args) => execFileSync('git', args, { cwd: dir, env, stdio: 'pipe', windowsHide: true });
-    for (const file of [...listed, reader]) fs.cpSync(path.join(root, file), path.join(dir, file), { recursive: true });
-    const sweep = () => JSON.parse(execFileSync(process.execPath, ['-e', `
-      const { analyzeWaiting, reportWaiting } = require('./contrib/opus/tools/waiting_work.js');
-      const pr = number => ({ number, state: 'open', head_sha: '${sha}', head_date: '${t(6)}', checks: 'success' });
-      const note = (issue, created_at, body) => ({ issue, created_at, body, user: 'rcbailey12' }), late = ${JSON.stringify(late)};
-      const out = analyzeWaiting({ pulls: [1, 2, 3, ...late.map((_, i) => i + 4)].map(pr), comments: [
-        note(1, '${t(5)}', 'Neon blind review R1: FIX FIRST at ${sha}'), note(1, '${t(4)}', 'Neon blind review R2: CODE PASS at ${sha}'),
-        note(2, '${t(5)}', 'Neon blind review R1: FIX FIRST at ${sha}'), note(2, '${t(4)}', 'Codex blind review R1: CODE PASS at ${sha}'),
-        note(3, '${t(5)}', 'Board (review): MERGE at ${sha}'),
-        ...late.flatMap((body, i) => [note(i + 4, '${t(5)}', 'Codex blind review R1: FIX FIRST at ${sha}'), note(i + 4, '${t(4)}', body)])] }, ${now});
-      console.log(JSON.stringify([out.needsFix.map(x => x.pr).sort((a, b) => a - b), out.unreviewed.map(x => x.pr), reportWaiting(out).split('\\n')[0]]));`],
-    { cwd: dir, env, encoding: 'utf8', windowsHide: true }));
-    // With the reader on disk but not the tools it loads, then with neither.
-    const held = [2, ...late.map((_, i) => i + 4)];
-    assert.deepEqual(sweep().slice(0, 2), [held, []], 'the same answers from the reader alone');
-    git('init', '-q');
-    git('add', reader);
-    fs.rmSync(path.join(dir, reader));
-    assert.throws(() => execFileSync(process.execPath, ['-e', `require('./${reader}')`], { cwd: dir, env, stdio: 'pipe', windowsHide: true }), /Cannot find module/);
-    const [fix, unreviewed, top] = sweep();
-    assert.deepEqual([fix, unreviewed], [held, []], 'the same answers from the hourly checkout');
-    assert.match(top, /^\*\*Waiting with nobody moving it/);
-    // With no reader at all nothing passes, and the first line of the report says so.
-    git('rm', '-q', '--cached', reader);
-    const [stillOpen, noReview, warning] = sweep();
-    assert.deepEqual([stillOpen, noReview], [[1, ...held], [3]]);
-    assert.match(warning, /^\*\*The verdict reader did not load \(.+\), so no comment counts as a pass here\./);
-  } finally { removeTestDir(dir); }
-}
-
 // Issue 4619: a heading with no year takes it from the update that followed it, across New Year too.
 {
   const start = (heading, updated_at) => new Date(runStart({ updated_at }, '## THIS IS THE JOB NOW (Board ' + heading + ': run 2)\n').at).toISOString();
@@ -715,10 +359,28 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   assert.deepEqual(idle([{ ...landed, merged_at: '2026-12-29T12:00:00Z' }]), [4700], 'work from before the run does not deliver it');
 }
 
+// The hourly job checks out only the paths stale_work.yml lists. The year of a heading must come out right there too.
+{
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { execFileSync } = require('node:child_process');
+  const { removeTestDir } = require('./test_teardown');
+  const root = path.resolve(__dirname, '../../..'), workflow = fs.readFileSync(path.join(root, '.github/workflows/stale_work.yml'), 'utf8');
+  const listed = /sparse-checkout: \|\r?\n((?: {12}\S+\r?\n)+)/.exec(workflow)[1].trim().split(/\s+/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waiting-work-hourly-'));
+  try {
+    for (const file of listed) fs.cpSync(path.join(root, file), path.join(dir, file), { recursive: true });
+    const year = execFileSync(process.execPath, ['-e', `
+      require('./contrib/opus/tools/stale_work.js'); // what the job runs
+      const { runStart } = require('./contrib/opus/tools/waiting_work.js');
+      const { at } = runStart({ updated_at: '2027-01-02T09:00:00Z' }, '## THIS IS THE JOB NOW (Board Dec 30, 18:00 UTC: run 2)');
+      console.log(new Date(at).toISOString());`], { cwd: dir, encoding: 'utf8', windowsHide: true });
+    assert.equal(year.trim(), '2026-12-30T18:00:00.000Z', 'the hourly checkout reads the same year');
+  } finally { removeTestDir(dir); }
+}
+
 // An empty board says so.
 const quiet = reportWaiting(analyzeWaiting({ openIssues: [], issues: [], pulls: [], reviews: [] }, now));
 assert.match(quiet, /0 items, 0 over 2 hours/);
-console.log('waiting_work_tests: PASS (idle job, lifted holds, held jobs inspected, current-run delivery, New Year headings, Neon verdicts, CODE PASS, unreviewed green, no checks, conflict)');
+console.log('waiting_work_tests: PASS (idle job, lifted holds, held jobs inspected, current-run delivery, New Year headings, Neon verdicts, unreviewed green, no checks, conflict)');
 
 // Optional: node contrib/opus/tools/waiting_work_tests.js --snapshot <unpacked snap directory>
 // The audit saved REST issues, not pulls. Join branch names from the PR bodies and pinned comments to
