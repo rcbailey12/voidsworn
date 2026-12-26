@@ -6110,13 +6110,10 @@ func _roster_scope(only_factions: Array = [], only_loadout: Array = []) -> Dicti
 func _common_fx_atlas_paths() -> Dictionary:
 	var out := {}
 	var common := ATLAS_STOCK.COMMON_BUCKET
-	for band in ["small", "cruiser", "capital"]:
-		for kind in ["flash", "vent", "cool"]:
-			for ch in ["color", "flow", "thickness"]:
-				out[DEATH.ATLAS_DIR + band + "/" + kind + "_" + ch + ".png"] = common
+	for p in ATLAS_STOCK.live_death_paths():
+		out[p] = common
 	var variants := 1 if DEATH.DEATH_VFX.lossless_perf2() else 3
-	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_",
-			"death/small/flash_", "death/cruiser/flash_", "death/capital/flash_"]:
+	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_"]:
 		for variant in variants:
 			if variant > 0 and not ResourceLoader.exists(("res://fx/atlases/rebake/s%d/" % variant) + rel + "color.png"):
 				continue
@@ -6335,19 +6332,19 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	if not compat:
 		mats.append(mat(SH.SPRITE, 1, "#define SOFT\n"))
 	var death_cards := {}
-	for band in ["small", "cruiser", "capital"]:
-		for kind in ["flash", "vent", "cool"]:
-			var baked := DEATH.flipbook_material(self, kind, band)
-			baked.set_shader_parameter("born", now)
-			baked.set_shader_parameter("intensity", 0.01)
-			mats.append(baked)
-			death_cards[baked] = true
-		if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
-			await get_tree().process_frame
-			if _parked():
-				_free_warm_parked()
-				return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
-			slice_t0 = Time.get_ticks_usec()
+	# Issue 4602: the small band only. The larger bands share its shader, so their pictures add no cover, only video memory.
+	for kind in ["flash", "vent", "cool"]:
+		var baked := DEATH.flipbook_material(self, kind, "small")
+		baked.set_shader_parameter("born", now)
+		baked.set_shader_parameter("intensity", 0.01)
+		mats.append(baked)
+		death_cards[baked] = true
+	if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
+		await get_tree().process_frame
+		if _parked():
+			_free_warm_parked()
+			return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+		slice_t0 = Time.get_ticks_usec()
 	mats.append(mat(SH.TEAR, 1))   # issue 462: the dying hull's tear overlay
 	var shared_core = load("res://fx/layers/core.gd")
 	var shared_debris = load("res://fx/layers/debris.gd")
@@ -6412,14 +6409,13 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 				_free_warm_parked()
 				return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 			slice_t0 = Time.get_ticks_usec()
-	# Gameplay uses seed zero for all seven production routes.
+	# Gameplay uses seed zero for all four production routes.
 	var variants := 1 if DEATH.DEATH_VFX.lossless_perf2() else 3
-	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_", "death/small/flash_", "death/cruiser/flash_", "death/capital/flash_"]:
-		if rel.begins_with("weapons/"):
-			var hit := WEAP.hull_impact_material(self, rel)
-			hit.set_shader_parameter("born", now)
-			hit.set_shader_parameter("intensity", 0.01)
-			mats.append(hit)
+	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_"]:
+		var hit := WEAP.hull_impact_material(self, rel)
+		hit.set_shader_parameter("born", now)
+		hit.set_shader_parameter("intensity", 0.01)
+		mats.append(hit)
 		for variant in variants:
 			if variant > 0 and not ResourceLoader.exists(("res://fx/atlases/rebake/s%d/" % variant) + rel + "color.png"):
 				continue
@@ -6427,8 +6423,6 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			production.set_shader_parameter("born", now)
 			production.set_shader_parameter("intensity", 0.01)
 			mats.append(production)
-			if rel.begins_with("death/"):
-				death_cards[production] = true
 		if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
 			await get_tree().process_frame
 			if _parked():

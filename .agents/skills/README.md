@@ -17,7 +17,7 @@ standing check `skills_mirror_tests.js` fails when the two differ. Edit here, th
 | to-spec, to-tickets | mattpocock/skills | turn a talk into a spec or issues on the job board |
 | pocock-code-review | mattpocock/skills (renamed from code-review) | two-axis review: standards and spec |
 | pr | mattpocock/skills | PR body: summary, evidence, merge danger |
-| writing-for-agents | mattpocock/skills | improve the agents' setup after a session |
+| writing-for-agents | mattpocock/skills | write skills, agent guides and the docs they point to |
 | godot-4-api-pitfalls, godot-control-layout, godot-signals, godot-scene-organization, godot-verify | ziva-sh/godot-skills (MIT) | Godot 4 code, UI layout, signals, scenes, and checking from the command line |
 
 Ryan named the Pocock skills kept here and the five Godot skills. grilling, domain-modeling, codebase-design and
@@ -31,8 +31,10 @@ and `improve-codebase-architecture` as unused for this repo's loop.
 
 - **to-spec and to-tickets** use `docs/agents/issue-tracker.md`. Before publishing, put the fixed job block first,
   including one Tier and a branch matching the owner. Use the owner label and skip upstream triage labels.
-- **domain-modeling** uses `GLOSSARY.md` and `docs/agents/domain.md`. Propose decisions in RULEBOOK or the relevant
-  playbook with a FINDINGS row (R214). These guides replace `/setup-matt-pocock-skills`. Skip glossary maps and ADRs.
+- **domain-modeling** uses `GLOSSARY.md` and `docs/agents/domain.md`. Skip glossary maps and ADRs.
+  For all skills, including **playtest-and-balance**, keep one-off decisions in the issue body. Propose standing
+  rulings with the live rule or playbook edit and `contrib/opus/findings/R<n>.md` in the same PR (R214, 2.15).
+  For tracker setup in **pocock-code-review**, go straight to `docs/agents/issue-tracker.md`.
 - **Only Ryan rules.** A skill that says "decide", "record a decision" or "apply" means: propose it. The Board merges.
 - **Ryan is not a coder.** Anything he runs is a double-click .bat (RULEBOOK 1.4). The wizard skill was removed Dec 20 2026
   (issue 4227 option 2A): its upstream bash template (reads .env, sets GitHub secrets) was never installed, and a wizard for
@@ -46,9 +48,13 @@ and `improve-codebase-architecture` as unused for this repo's loop.
 - **godot-verify** is the habit behind the CI rule that a Godot check greps for `SCRIPT ERROR` instead of trusting exit
   code 0. On the PC run `tools/ci/run_local_godot_check.ps1 -Worktree . -Checks res://<path>`, which keeps Ryan's own
   profile out of it. Elsewhere run `godot --headless --path godot ...` from the repo root.
+- **godot-scene-organization** yields to `godot/.gitignore`. Godot regenerates `*.uid` files. Leave new ones ignored.
+- **godot-control-layout** yields to RULEBOOK 9.7. Only `godot/ui/ui_scale.gd` scales the UI. Leave window stretch
+  disabled. Route fonts and sizes through the theme helpers. Check `tools/ci/ui_font_lint.js` before adding overrides.
 - **godot-control-layout** suggests `OVERRUN_TRIM_ELLIPSIS` and `clip_text` for tight labels. Words a player reads wrap
   across the container or step down a size instead (voidsworn-ui-craft, "Edges line up at every scale").
-- No em dashes in anything written for this repo (the vendored skill files are copied unchanged).
+- Use no em or en dashes. Each imported skill's `SOURCE.md` records its original revision. Local edits include
+  the PR template, tracker instructions and domain rules. Sync from here after editing.
 
 ## Vetting (Nov 22 2026)
 

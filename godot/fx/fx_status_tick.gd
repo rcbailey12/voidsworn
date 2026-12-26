@@ -38,7 +38,7 @@ static func _anchor(ship) -> Node3D:
 	return ship._dmg_root if is_instance_valid(ship._dmg_root) else ship.root
 
 
-static func _fire(fx, ship, p: Vector3, n: Vector3, k: float) -> void:
+static func _fire(fx, ship, p: Vector3, n: Vector3, k: float, plume_on := true) -> void:
 	var t: float = fx.now
 	var col: Color = ship.fac.damage_glow
 	var hot := col.lerp(Color.WHITE, 0.48)
@@ -56,7 +56,7 @@ static func _fire(fx, ship, p: Vector3, n: Vector3, k: float) -> void:
 	mat.set_shader_parameter("fac_smoke", 0.12 if sooty else 0.0)
 	mat.set_shader_parameter("calm_intensity", 1.2)
 	var rng_keep: int = fx.rng.state
-	if sooty:
+	if sooty and plume_on:
 		COMBAT_VFX.draw(fx, "heavy_hit_breach_plume", p + n * 0.12 * k * fx.unit, n, t + 0.07, 3.1 * k, 1.1,
 			col, 0.95, n * 0.6 * k * fx.unit, 0.62, 14.0, _anchor(ship), false)
 	fx.motes(p, n, t + 0.02, ship.faction, 2.6 * k, 0.9, 1.0, col)
@@ -289,13 +289,14 @@ static func status_apply_cue(fx, ship, status_kind: String) -> void:
 			fx.rng.randf()   # the retired ring's draw
 			fx.light(p + n * 1.0 * k, t, 0.54, 2.6 * calm, pyre_col, 0, 12.0 * k)
 		"burning", "fire":   # issue 4554: the rules name one status both ways
-			_fire(fx, ship, p, n, k * 1.25)
-			var plume_lo := 1.6 * k
-			var plume_hi := maxf(float(ship.hull.L) * 0.36, plume_lo)
-			var plume_sz := clampf(3.6 * k, plume_lo, plume_hi)
+			_fire(fx, ship, p, n, k * 1.25, false)   # B21A: the application supplies its own plume.
 			if FLOOK.smoke(fac_id) > 0.0:   # a Glasswright hull never smokes (deaths_and_hits.md)
-				COMBAT_VFX.draw(fx, "heavy_hit_breach_plume", p + n * 0.14 * k, n, t + 0.05, plume_sz, 1.15,
-					ship.fac.damage_glow, 1.15 * calm, n * 0.65 * k * fx.unit, 0.85, 14.0, anchor, false)
+				var sooty := fac_id in ["sunward", "hullbreakers"]
+				# Even on tiny hulls the catch must be at least 1.25 times the normal burn tick.
+				var lo := 3.1 * 1.25 * k if sooty else 1.6 * k
+				var size := clampf((4.6 if sooty else 3.6) * k, lo, maxf(float(ship.hull.L) * 0.36, lo))
+				COMBAT_VFX.draw(fx, "heavy_hit_breach_plume", p + n * 0.14 * k, n, t + 0.05, size, 1.25 if sooty else 1.15,
+					ship.fac.damage_glow, 1.15 * calm, n * 0.65 * k * fx.unit, 0.92 if sooty else 0.85, 14.0, anchor, false)
 			fx.rng.randf()   # the retired ring's draw
 			fx.light(p + n * 0.9 * k, t, 0.56, 2.5 * calm, ship.fac.damage_glow, 1, 11.0 * k)
 		_:

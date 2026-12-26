@@ -201,7 +201,7 @@ func _drive(fx: FX, s) -> void:
 		var warm := THRUST.warm_paths_for([faction])
 		_check(ResourceLoader.exists(burst, "Texture2D") and warm == {path: faction, burst: faction},
 			faction + " drive and thruster atlases load with its fleet")
-		_check((load(burst) as Texture2D).get_size() == Vector2(1024, 1024), burst.get_file() + " is a 1024 atlas")
+		_check((load(burst) as Texture2D).get_size() == Vector2(2048, 2048), burst.get_file() + " is a 2048 atlas")
 	# parked: a lit throat with a floor, and nothing outside the bell
 	fx.set_engine(faction, 0.3)
 	for i in 30:

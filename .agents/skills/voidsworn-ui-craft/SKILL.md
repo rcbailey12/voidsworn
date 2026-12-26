@@ -6,7 +6,7 @@ description: Game-UI craft and anti-slop pass for Voidsworn's Godot screens. Use
 # Voidsworn UI craft
 
 The craft lens on top of the Tier 3 kit (`godot/ui/theme/t3_kit.gd`, preloaded as `Kit`). The rules it serves win over
-it: RULEBOOK section 9 (`.claude/rules/godot-ui.md`), `docs/playbooks/screens.md` and `docs/RYANS_BAR.md` line 15. It
+it: RULEBOOK section 9 (`.claude/rules/godot-ui.md`), `docs/playbooks/screens.md` and `docs/RYANS_BAR.md` items 15 to 19. It
 polishes inside a picked design: a new layout, frame or look goes to Ryan as two or three options first (9.10).
 
 **The decision test** (Ryan, issue 4030): "Does the information presented give the user a meaningful ability to change or
@@ -195,11 +195,15 @@ in the same PR.
   the 3D battle or map behind it. Keep modal controls sharp.
 - **Roll changed figures.** Interpolate credits, hull, CP and Renown over about 0.25 s with one light scale pulse.
   Use `GS.num()` tabular mono so digits stay aligned. Under Reduce Motion show the final value at once.
+  Call `T3.roll(label, seen, key, value, say)` and keep `seen` on the page that outlives a redraw.
 - **Slide the tab indicator** in about 120 ms. In Shipyard and Career, collapse and expand rows smoothly.
   Keep hit targets aligned with visible rows on every frame. Only the indicator moves on tab selection.
   Under Reduce Motion the indicator and rows snap to their final positions instantly.
+  Call `T3.tab_slide(strip, k)` then `.to(tab)`, and `T3.fold(parent, block)` with `T3.set_fold(block, open)`.
 - **Signal a blocked or unaffordable click** with one horizontal shake of 3 to 4 px over about 150 ms.
   Under Reduce Motion show the blocked state without the shake.
+  Call `T3.wire_refuse(button)` on an order that can be blocked. It answers clicks. A page that did not use an Enter
+  or Space hands it to `T3.refused(button, event)`.
 - **Hold to confirm.** For Abandon Run, Scrap Ship or Sell Ship, replace the second modal with a 1.0 to 1.5 s
   hold on the button or its key. Commit only on full fill. Early release cancels and drains the fill in 0.2 s.
   Reduce Motion keeps the hold time and shows progress directly, with an instant reset.
@@ -255,4 +259,6 @@ or P1 is open, the checks pass with no `SCRIPT ERROR`, and the pictures you grad
    grade it with the step 2 list: a headless pass alone never clears a UI change.
 7. **PR body.** The decision sentence, what each P level found and fixed, every moved item with its route (9.3), the
    checks run with their scales, the pictures (one per item with its code name, no taller than 720 px, plus full-size
-   crops, R556), and a PASS or FAIL line for each `docs/RYANS_BAR.md` item that applies (line 15 on every screen).
+   crops, R556), and a PASS or FAIL line for each `docs/RYANS_BAR.md` item that applies (item 15 on every screen).
+   Check visual clarity (16), sentence flow (17), word choice (18) and icon and font consistency (19) against
+   rules 9.20 and 9.21 and [Ryan's picks in issue 4581](https://github.com/rcbailey12/voidsworn/issues/4581).

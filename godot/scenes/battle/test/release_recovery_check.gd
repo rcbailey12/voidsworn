@@ -80,7 +80,9 @@ func _run() -> void:
 	b.hud.show_menu("Pause", [["Close", "menu_close"]])
 	check(not b._watch_progress(2000.0), "an open player menu is not a stall")
 	b.hud.hide_menu()
-	check(not b._watch_progress(2001.0) and b._watch_progress(2100.0), "stuck automatic playback stops for a player")
+	check(not b._watch_progress(2020.0) and not b._watch_progress(3020.0) and b.last_progress == 3000.0,
+		"one sleep gap keeps the first 20 seconds of automatic playback")
+	check(not b._watch_progress(3060.0) and b._watch_progress(3061.0), "stuck automatic playback stops after 61 awake seconds")
 	var menu: Array = b.hud._last.get("show_menu", [])
 	check(menu.size() >= 3 and menu[0] == "Battle stopped" and "last saved checkpoint" in menu[2], "the blocking HUD explains the safe exit")
 	var results := []

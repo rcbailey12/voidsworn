@@ -1,69 +1,624 @@
-Saved manifest before: 15ff6c40b4179b95e25150421db46eb5ce7b4ac0fc6b4ccc46fb7ce73f398c0c
-Saved manifest after: 28ddece2e3e53b24c065c9b16fbd54908fe8b90a0ce3b8cb9c46a8eac8ae46e0
+Saved manifest before: 28ddece2e3e53b24c065c9b16fbd54908fe8b90a0ce3b8cb9c46a8eac8ae46e0
+Saved manifest after: 9d77af4b977ab0f62e8c147ef8d99cb3f07e71da3abab425a182171a33498bdd
 
-Issue 4678, B2A. Rams use remaining armor, Brace and the shared Iron Wall cap.
-11 of 380 saved battles change against main a1fb1a99b3. No other saved files change.
-Brace changes ten battles. Stripped armor changes s40. Two outcomes change.
-Ram recoil keeps its original report source and bypasses temporary hull and Iron Wall.
+Rules change: Refs #4673. DD14 row 01.3 records critical fire sources. Of 380 battles, 149 changed, with 144 combat_status changes, 91 combat_events changes and 83 damage_dealt changes. Seven formerly anonymous fatal fires now name their source with 0 new kills. Burn 6 Decision 3A removes one erroneous ship_rollups kill each in s1, s1450_undo, s25, t529_may_debt_no, t_hb_screaming, t_namedprey, t_twosalvos, r1651_kassar and r1653_beacon. Across 32,115 steps, 0 changes to gameplay, dice, turns, actors, rounds, hull, outcomes, record counts, unit kills, killedBy or captain credit. All 30 campaigns, 223 Hunter records and 8 auxiliary files are byte-identical.
 
-s12 (seed 12012, turn 98, round 3), win unchanged. Brace. The raider fires its Autocannon instead of ramming Edge of Winter for 34.
-s25 (seed 25025, turn 420, round 8), loss unchanged. Brace. The destroyer fires at Forty Captains instead of ramming No Quarter for 45.
-s29 (seed 29029, turn 84, round 2), win unchanged. Brace. The picket fires at Bright Censure instead of ramming its fore for 36.
-s35 (seed 2, turn 170, round 3), loss unchanged. Brace. The gutship fires at Relentless Ember instead of ramming its core for 51.
-s40 (seed 1, turn 251, round 5), loss unchanged. Stripped armor. Oath Flame has 0.30 armor with 0.15 shredded. The ram rises from 40 to 44.
-s49 (seed 47047, turn 37, round 2), loss unchanged. Brace. The ram drops from 34 to 20. The core survives the hit, while the ship still loses its last 17 HP.
-t_ecl_tenthousand (seed 31822, turn 102, round 3), none unchanged. Brace. The cruiser fires at Cold Memory instead of ramming for 51. Iron Wall had expired after round 2.
-r1653_gunnery (seed 165301, turn 51, round 2), loss unchanged. Brace. The cruiser fires at Cold Reckoning instead of ramming for 45.
-r1653_afterburn (seed 165302, turn 73, round 2), win unchanged. Brace. The picket switches its ram from Debt Paid (33) to Merciless Frost (20).
-r1653_coolant (seed 165306, turn 44, round 2), loss -> win. Brace. The cruiser fires at Shrieker instead of ramming for 52. The player wins.
-r1653_quiet (seed 165311, turn 67, round 2), none -> loss. Brace. The picket fires at Pale Sentinel instead of ramming for 33. The player loses.
+The Board approved the nine report corrections after the full comparison against 44ae62307d.
+231 battles match byte for byte, 140 change only fire attribution and 9 lose one report kill each.
+These groups do not overlap. Four of the nine also have a combat_status change.
+A named fire keeps its ship, weapon and applied damage on the hit. Fire is the cause of the loss.
+The report counts damage against the hull left. A burn gives no ship a kill or captain pay.
 
-The checker below compares the updated rules with the previous archives.
+Battle                Turn  Round  Event  Source  Target  Weapon          Report kills
+s1                      44      3     26  x04     x07     torp            1 to 0
+s1450_undo              75      3     26  x04     x07     torp            1 to 0
+s25                    266      5    115  x07     x014    bombs           1 to 0
+t529_may_debt_no        37      3     15  x04     x06     torp            1 to 0
+t_hb_screaming          69      4     62  x03     x05     bombs           1 to 0
+t_namedprey             55      4     24  x03     x05     torp            1 to 0
+t_twosalvos             65      5     29  x04     x05     torp to turret  1 to 0
+r1651_kassar            89      5     52  x06     x04     torp            2 to 1
+r1653_beacon            76      3     41  x06     x09     torp            2 to 1
+
+The seven newly named fatal fires are in s15, s29, s42, s55, t_hb_weldmatters, t_hb_weldedwhole_m3 and r1653_ram.
+The checker below gives the first changed field and record counts for each changed battle.
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
+FAIL battle s1
+  turn 44, round 3, after death x07; unit none (battle state)
+  state.b.combat_events[25].hazard_name: "" -> "Fire"
+  later changed records: 117; total records: 162 -> 162
+FAIL battle s2
+  turn 61, round 3, after fire x010; unit none (battle state)
+  state.b.combat_status.x05: <missing> -> {"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x010","attacker_side":"enemy","hazard_name":"","source_unit_id":"x010","weapon_id":"...
+  later changed records: 31; total records: 93 -> 93
+FAIL battle s3
+  turn 53, round 3, after fire x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x06":{"fire":{"attacker_class":"Cruiser","attacker_name":"Hullbreaker wrecker","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x07","weapon...
+  later changed records: 21; total records: 75 -> 75
+FAIL battle s4
+  turn 148, round 3, after fire x022; unit none (battle state)
+  state.b.combat_status.x013: <missing> -> {"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x022","attacker_side":"enemy","hazard_name":"","source_unit_id":"x022","weapon_id":"...
+  later changed records: 163; total records: 312 -> 312
+FAIL battle s5
+  turn 131, round 2, after activation x029; unit none (battle state)
+  state.b.combat_status.x020: <missing> -> {"fire":{"attacker_class":"Frigate","attacker_name":"Hullbreaker raider","attacker_ship_id":"x029","attacker_side":"enemy","hazard_name":"","source_unit_id":"x029","weapon_id":"...
+  later changed records: 174; total records: 306 -> 306
+FAIL battle s7
+  turn 303, round 7, after move x027; unit none (battle state)
+  state.b.combat_status.x011: <missing> -> {"fire":{"attacker_class":"Carrier","attacker_name":"Vigilant Ash","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x026","weapon_id":"bombs"...
+  later changed records: 78; total records: 382 -> 382
+FAIL battle s8
+  turn 7, round 1, after fire x05; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x012":{"fire":{"attacker_class":"Battleship","attacker_name":"Relentless Ember","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weap...
+  later changed records: 27; total records: 105 -> 105
+FAIL battle s9
+  turn 68, round 2, after fire x011; unit none (battle state)
+  state.b.combat_status.x05: <missing> -> {"fire":{"attacker_class":"Battleship","attacker_name":"Eclipse totality","attacker_ship_id":"x011","attacker_side":"enemy","hazard_name":"","source_unit_id":"x011","weapon_id":...
+  later changed records: 156; total records: 225 -> 225
+FAIL battle s10
+  turn 221, round 5, after death x013; unit none (battle state)
+  state.b.combat_status.x013: <missing> -> {"fire":{"attacker_class":"Carrier","attacker_name":"Pale Sentinel","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x023","weapon_id":"bombs...
+  later changed records: 2; total records: 224 -> 224
 FAIL battle s12
-  turn 98, round 3, after fire x013; unit x013 (enemy c_raider)
-  state.units[8].aiLastT: "@x07" -> "@x06"
-  later changed records: 52; total records: 151 -> 151
+  turn 21, round 1, after fire x010; unit none (battle state)
+  state.b.combat_status.x08: <missing> -> {"fire":{"attacker_class":"Cruiser","attacker_name":"Hullbreaker wrecker","attacker_ship_id":"x010","attacker_side":"enemy","hazard_name":"","source_unit_id":"x010","weapon_id":...
+  later changed records: 129; total records: 151 -> 151
+FAIL battle s13
+  turn 75, round 2, after activation x012; unit none (battle state)
+  state.b.combat_status.x05.fire: <missing> -> {"attacker_class":"Frigate","attacker_name":"Chorus bud-drone","attacker_ship_id":"x012","attacker_side":"enemy","hazard_name":"","source_unit_id":"x012","weapon_id":"tendril","...
+  later changed records: 102; total records: 178 -> 178
+FAIL battle s14
+  turn 16, round 1, after command player; unit none (battle state)
+  state.b.combat_status.x010.fire.attacker_class: "Destroyer" -> "Frigate"
+  later changed records: 121; total records: 138 -> 138
+FAIL battle s15
+  turn 138, round 5, after fire x010; unit none (battle state)
+  state.b.combat_status.x05: <missing> -> {"fire":{"attacker_class":"Destroyer","attacker_name":"Eclipse flare","attacker_ship_id":"x010","attacker_side":"enemy","hazard_name":"","source_unit_id":"x010","weapon_id":"nla...
+  later changed records: 9; total records: 148 -> 148
+FAIL battle s16
+  turn 60, round 2, after round; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Carrier","attacker_name":"Ashen Vigil","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x017","weapon_id":"...
+  later changed records: 199; total records: 260 -> 260
+FAIL battle s18
+  turn 58, round 2, after fire x09; unit none (battle state)
+  state.b.combat_status.x07: <missing> -> {"fire":{"attacker_class":"Cruiser","attacker_name":"Vector cruiser","attacker_ship_id":"x09","attacker_side":"enemy","hazard_name":"","source_unit_id":"x09","weapon_id":"turbo"...
+  later changed records: 141; total records: 200 -> 200
+FAIL battle s19
+  turn 88, round 3, after end activation; unit none (battle state)
+  state.b.combat_status.x011: <missing> -> {"fire":{"attacker_class":"Cruiser","attacker_name":"Iron Dusk","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_id":"battery","...
+  later changed records: 41; total records: 130 -> 130
+FAIL battle s23
+  turn 271, round 3, after activation x027; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x018":{"fire":{"attacker_class":"Frigate","attacker_name":"Directorate picket","attacker_ship_id":"x027","attacker_side":"enemy","hazard_name":"","source_unit_id":"x027","weap...
+  later changed records: 381; total records: 653 -> 653
 FAIL battle s25
-  turn 420, round 8, after fire x013; unit x013 (enemy h_interdictor)
-  state.units[7].aiLastT: "@x07" -> "@x06"
-  later changed records: 33; total records: 448 -> 454
+  turn 176, round 3, after death x010; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x010":{"fire":{"attacker_class":"Frigate","attacker_name":"Directorate picket","attacker_ship_id":"x015","attacker_side":"enemy","hazard_name":"","source_unit_id":"x015","weap...
+  later changed records: 277; total records: 454 -> 454
+FAIL battle s26
+  turn 148, round 4, after activation x013; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x08":{"fire":{"attacker_class":"Frigate","attacker_name":"Directorate picket","attacker_ship_id":"x013","attacker_side":"enemy","hazard_name":"","source_unit_id":"x013","weapo...
+  later changed records: 37; total records: 186 -> 186
+FAIL battle s27
+  turn 81, round 2, after fire x07; unit none (battle state)
+  state.b.combat_status.x015: <missing> -> {"fire":{"attacker_class":"Cruiser","attacker_name":"Quiet Wing","attacker_ship_id":"x07","attacker_side":"player","hazard_name":"","source_unit_id":"x07","weapon_id":"pulsar","...
+  later changed records: 270; total records: 352 -> 352
+FAIL battle s28
+  turn 68, round 2, after activation x015; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x08":{"fire":{"attacker_class":"Destroyer","attacker_name":"Eclipse flare","attacker_ship_id":"x015","attacker_side":"enemy","hazard_name":"","source_unit_id":"x015","weapon_i...
+  later changed records: 110; total records: 179 -> 179
 FAIL battle s29
-  turn 84, round 2, after fire x014; unit x014 (enemy h_picket)
-  state.units[8].facing: 4 -> 3
-  later changed records: 26; total records: 109 -> 111
+  turn 23, round 1, after fire x013; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x06":{"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x013","attacker_side":"enemy","hazard_name":"","source_unit_id":"x013","weapo...
+  later changed records: 87; total records: 111 -> 111
+FAIL battle s30
+  turn 134, round 3, after death x014; unit none (battle state)
+  state.b.combat_status.x014: <missing> -> {"fire":{"attacker_class":"Carrier","attacker_name":"Dawn of Cinders","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x018","weapon_id":"bom...
+  later changed records: 104; total records: 239 -> 239
+FAIL battle s34
+  turn 100, round 2, after activation x015; unit none (battle state)
+  state.b.combat_status.x07: <missing> -> {"fire":{"attacker_class":"Destroyer","attacker_name":"Chorus spitter","attacker_ship_id":"x015","attacker_side":"enemy","hazard_name":"","source_unit_id":"x015","weapon_id":"to...
+  later changed records: 118; total records: 219 -> 219
 FAIL battle s35
-  turn 170, round 3, after fire x016; unit x016 (enemy c_reaver)
-  state.units[10].facing: 1 -> 0
-  later changed records: 122; total records: 263 -> 293
+  turn 148, round 3, after activation x015; unit none (battle state)
+  state.b.combat_status.x08: <missing> -> {"fire":{"attacker_class":"Destroyer","attacker_name":"Hullbreaker gutship","attacker_ship_id":"x015","attacker_side":"enemy","hazard_name":"","source_unit_id":"x015","weapon_id...
+  later changed records: 144; total records: 293 -> 293
+FAIL battle s36
+  turn 385, round 9, after round; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x010":{"fire":{"attacker_class":"Carrier","attacker_name":"Seraph Aelwyn","attacker_ship_id":"x013","attacker_side":"enemy","hazard_name":"","source_unit_id":"x021","weapon_id...
+  later changed records: 90; total records: 476 -> 476
+FAIL battle s39
+  turn 135, round 3, after death x010; unit none (battle state)
+  state.b.combat_status.x010: <missing> -> {"fire":{"attacker_class":"Cruiser","attacker_name":"Eclipse zenith","attacker_ship_id":"x019","attacker_side":"enemy","hazard_name":"","source_unit_id":"x019","weapon_id":"gaus...
+  later changed records: 232; total records: 368 -> 368
 FAIL battle s40
-  turn 251, round 5, after fire x014; unit x05 (player cathedral)
-  state.units[0].hp: 80 -> 76
-  later changed records: 20; total records: 272 -> 271
-FAIL battle s49
-  turn 37, round 2, after death x03; unit x03 (player harrow)
-  state.units[0].sec.mid.broken: true -> <missing>
-  later changed records: 76; total records: 114 -> 114
-FAIL battle t_ecl_tenthousand
-  turn 102, round 3, after fire x09; unit x09 (enemy h_vanguard)
-  state.units[4].hexMoved: 1 -> 0
-  later changed records: 60; total records: 156 -> 163
-FAIL battle r1653_gunnery
-  turn 51, round 2, after fire x010; unit x010 (enemy h_vanguard)
-  state.units[5].hexMoved: 1 -> 0
-  later changed records: 101; total records: 135 -> 153
+  turn 116, round 3, after death x015; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x015":{"fire":{"attacker_class":"Carrier","attacker_name":"Vigilant Ash","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x016","weapon_id"...
+  later changed records: 154; total records: 271 -> 271
+FAIL battle s41
+  turn 155, round 4, after activation x012; unit none (battle state)
+  state.b.combat_status.x07: <missing> -> {"fire":{"attacker_class":"Battleship","attacker_name":"Dominion dreadnought","attacker_ship_id":"x012","attacker_side":"enemy","hazard_name":"","source_unit_id":"x012","weapon_...
+  later changed records: 46; total records: 202 -> 202
+FAIL battle s42
+  turn 69, round 2, after activation x09; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x06":{"fire":{"attacker_class":"Destroyer","attacker_name":"Hullbreaker gutship","attacker_ship_id":"x09","attacker_side":"enemy","hazard_name":"","source_unit_id":"x09","weap...
+  later changed records: 26; total records: 96 -> 96
+FAIL battle s44
+  turn 22, round 1, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Frigate","attacker_name":"No Quarter","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_id":"au...
+  later changed records: 67; total records: 90 -> 90
+FAIL battle s45
+  turn 120, round 4, after round; unit none (battle state)
+  state.b.combat_status.x05: <missing> -> {"fire":{"attacker_class":"Carrier","attacker_name":"Ringing aperture","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x019","weapon_id":"bom...
+  later changed records: 77; total records: 198 -> 198
+FAIL battle s47
+  turn 84, round 5, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x06":{"fire":{"attacker_class":"Frigate","attacker_name":"Iron Dusk","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"aut...
+  later changed records: 59; total records: 144 -> 144
+FAIL battle s51
+  turn 63, round 4, after death x07; unit none (battle state)
+  state.b.combat_status.x07: <missing> -> {"fire":{"attacker_class":"Frigate","attacker_name":"Ashen Vigil","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_id":"autocann...
+  later changed records: 1; total records: 65 -> 65
+FAIL battle s55
+  turn 137, round 5, after round; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Carrier","attacker_name":"Silver Lament","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x016","weapon_id"...
+  later changed records: 35; total records: 173 -> 173
+FAIL battle s56
+  turn 62, round 2, after death x06; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x06":{"fire":{"attacker_class":"Cruiser","attacker_name":"Vector cruiser","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x07","weapon_id":...
+  later changed records: 79; total records: 142 -> 142
+FAIL battle s57
+  turn 66, round 3, after death x05; unit none (battle state)
+  state.b.combat_status.x05: <missing> -> {"fire":{"attacker_class":"Frigate","attacker_name":"Directorate picket","attacker_ship_id":"x012","attacker_side":"enemy","hazard_name":"","source_unit_id":"x012","weapon_id":"...
+  later changed records: 25; total records: 92 -> 92
+FAIL battle t_casttwice
+  turn 68, round 3, after move x04; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Frigate","attacker_name":"Morningveil","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"s...
+  later changed records: 18; total records: 87 -> 87
+FAIL battle t_flakskip
+  turn 30, round 2, after move x08; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Carrier","attacker_name":"Far Focus","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x07","weapon_id":"bom...
+  later changed records: 50; total records: 81 -> 81
+FAIL battle t_lensaloft
+  turn 21, round 2, after move x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Carrier","attacker_name":"Glass Heron","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_id":"b...
+  later changed records: 14; total records: 36 -> 36
+FAIL battle t_longfocus
+  turn 37, round 2, after death x08; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x08":{"fire":{"attacker_class":"Cruiser","attacker_name":"Quiet Wing","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_id":"tu...
+  later changed records: 2; total records: 40 -> 40
+FAIL battle t_recordedangle
+  turn 5, round 1, after fire x04; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Cruiser","attacker_name":"Pale Current","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"...
+  later changed records: 52; total records: 58 -> 58
+FAIL battle t_longlight
+  turn 6, round 1, after fire x03; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Pale Current","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"...
+  later changed records: 44; total records: 51 -> 51
+FAIL battle t_twoimages
+  turn 70, round 5, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Moonsorrow","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"tu...
+  later changed records: 7; total records: 78 -> 78
+FAIL battle t_angles
+  turn 37, round 2, after move x05; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Frigate","attacker_name":"Held Spectrum","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_id":...
+  later changed records: 38; total records: 76 -> 76
+FAIL battle t_hardlight
+  turn 7, round 1, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Clear Whisper","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":...
+  later changed records: 86; total records: 94 -> 94
+FAIL battle t_wardglass
+  turn 24, round 2, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Far Focus","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"tur...
+  later changed records: 58; total records: 83 -> 83
+FAIL battle t_flagshiplens
+  turn 7, round 1, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Far Focus","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"tur...
+  later changed records: 19; total records: 27 -> 27
+FAIL battle t_heldaccount
+  turn 38, round 3, after command player; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x06":{"fire":{"attacker_class":"Destroyer","attacker_name":"Debt of Vesper","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_i...
+  later changed records: 31; total records: 70 -> 70
+FAIL battle t_everygun
+  turn 30, round 2, after fire x04; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Cold Fury","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"bat...
+  later changed records: 37; total records: 68 -> 68
+FAIL battle t_salvotwohands
+  turn 21, round 2, after round; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x03":{"fire":{"attacker_class":"Cruiser","attacker_name":"Vector cruiser","attacker_ship_id":"x05","attacker_side":"enemy","hazard_name":"","source_unit_id":"x06","weapon_id":...
+  later changed records: 43; total records: 65 -> 65
+FAIL battle t_twosalvos
+  turn 59, round 4, after end activation; unit none (battle state)
+  state.b.combat_status.x05.fire.weapon_id: "torp" -> "turret"
+  later changed records: 8; total records: 68 -> 68
+FAIL battle t_namedprey
+  turn 23, round 2, after round; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x03":{"fire":{"attacker_class":"Cruiser","attacker_name":"Vector cruiser","attacker_ship_id":"x05","attacker_side":"enemy","hazard_name":"","source_unit_id":"x06","weapon_id":...
+  later changed records: 34; total records: 58 -> 58
+FAIL battle t_ecl_restoredbeyond
+  turn 67, round 3, after death x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Cruiser","attacker_name":"Never-Ending","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"...
+  later changed records: 26; total records: 94 -> 94
+FAIL battle t_ecl_copiescontribute
+  turn 29, round 1, after death x09; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Destroyer","attacker_name":"Long Night","attacker_ship_id":"x08","attacker_side":"player","hazard_name":"","source_unit_id":"x08","weapon_id":"...
+  later changed records: 11; total records: 41 -> 41
+FAIL battle t_ecl_arcswarm
+  turn 16, round 1, after fire x010; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Frigate","attacker_name":"Hullbreaker raider","attacker_ship_id":"x010","attacker_side":"enemy","hazard_name":"","source_unit_id":"x010","weapo...
+  later changed records: 40; total records: 57 -> 57
+FAIL battle t_ecl_noonchoice
+  turn 7, round 1, after fire x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x07","weapon_...
+  later changed records: 53; total records: 61 -> 61
+FAIL battle t_ecl_coronashadow
+  turn 24, round 2, after fire x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x07","weapon_...
+  later changed records: 30; total records: 55 -> 55
+FAIL battle t_ecl_everyframe
+  turn 7, round 1, after fire x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x07","weapon_...
+  later changed records: 52; total records: 60 -> 60
+FAIL battle t_ecl_noonrepeat
+  turn 8, round 1, after fire x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x07","weapon_...
+  later changed records: 49; total records: 58 -> 58
+FAIL battle t_ecl_onesuncopy
+  turn 36, round 2, after death x08; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x08":{"fire":{"attacker_class":"Destroyer","attacker_name":"Warmth Recalled","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_...
+  later changed records: 2; total records: 39 -> 39
+FAIL battle t_ecl_platesshadow
+  turn 48, round 2, after activation x08; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Frigate","attacker_name":"Directorate picket","attacker_ship_id":"x08","attacker_side":"enemy","hazard_name":"","source_unit_id":"x08","weapon_...
+  later changed records: 44; total records: 93 -> 93
+FAIL battle t_ecl_framezero
+  turn 31, round 2, after order x04; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Frigate","attacker_name":"Cold Archive","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"...
+  later changed records: 23; total records: 55 -> 55
+FAIL battle t_secondthroat
+  turn 37, round 2, after fire x04; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Frigate","attacker_name":"Mawling","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"biopl...
+  later changed records: 64; total records: 102 -> 102
+FAIL battle t_rundown
+  turn 68, round 5, after activation x05; unit none (battle state)
+  state.b.combat_status.x03: <missing> -> {"fire":{"attacker_class":"Battleship","attacker_name":"Dominion dreadnought","attacker_ship_id":"x05","attacker_side":"enemy","hazard_name":"","source_unit_id":"x05","weapon_id...
+  later changed records: 22; total records: 91 -> 91
+FAIL battle t_breathbite
+  turn 25, round 1, after fire x010; unit none (battle state)
+  state.b.combat_status.x015.fire: <missing> -> {"attacker_class":"Cruiser","attacker_name":"Spine Gullet","attacker_ship_id":"x010","attacker_side":"player","hazard_name":"","source_unit_id":"x010","weapon_id":"tendril","wea...
+  later changed records: 95; total records: 121 -> 121
+FAIL battle t_skinthick
+  turn 24, round 2, after fire x03; unit none (battle state)
+  state.b.combat_status.x05.fire: <missing> -> {"attacker_class":"Cruiser","attacker_name":"Crawling Gut","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"tendril","weapo...
+  later changed records: 9; total records: 34 -> 34
+FAIL battle t_fleshknit
+  turn 10, round 1, after fire x05; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x03":{"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x05","attacker_side":"enemy","hazard_name":"","source_unit_id":"x05","weapon_...
+  later changed records: 14; total records: 25 -> 25
+FAIL battle t_tornback
+  turn 58, round 3, after end activation; unit none (battle state)
+  state.b.combat_status.x07.fire: <missing> -> {"attacker_class":"Destroyer","attacker_name":"Sac-mother","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_id":"torp","weapon_n...
+  later changed records: 8; total records: 67 -> 67
+FAIL battle t_throatspits
+  turn 79, round 5, after activation x03; unit none (battle state)
+  state.b.combat_status.x02: <missing> -> {"fire":{"attacker_class":"Battleship","attacker_name":"Dominion dreadnought","attacker_ship_id":"x03","attacker_side":"enemy","hazard_name":"","source_unit_id":"x03","weapon_id...
+  later changed records: 13; total records: 93 -> 93
+FAIL battle t_manymouths
+  turn 59, round 3, after move x011; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Battle-barge","attacker_name":"The First Claim","attacker_ship_id":"x09","attacker_side":"enemy","hazard_name":"","source_unit_id":"x010","weap...
+  later changed records: 33; total records: 93 -> 93
+FAIL battle t_hb_secondknife
+  turn 36, round 2, after fire x06; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Destroyer","attacker_name":"Cinder Wolf","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_id":...
+  later changed records: 15; total records: 52 -> 52
+FAIL battle t_hb_everyknife
+  turn 37, round 2, after death x09; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Frigate","attacker_name":"Gut Hook","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_id":"auto...
+  later changed records: 1; total records: 39 -> 39
+FAIL battle t_hb_screaming
+  turn 24, round 2, after move x08; unit none (battle state)
+  state.b.combat_status.x05.fire.source_unit_id: "x06" -> "x07"
+  later changed records: 6; total records: 72 -> 72
+FAIL battle t_hb_weldmatters
+  turn 36, round 2, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Destroyer","attacker_name":"Bad Omen","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"sc...
+  later changed records: 60; total records: 97 -> 97
+FAIL battle t_hb_patchguns
+  turn 18, round 1, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Frigate","attacker_name":"Gutter Queen","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_id":"...
+  later changed records: 87; total records: 106 -> 106
+FAIL battle t_hb_scrapfront
+  turn 66, round 4, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Carrier","attacker_name":"Cold Trail","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"tu...
+  later changed records: 29; total records: 96 -> 96
+FAIL battle t_hb_doublebolted
+  turn 54, round 3, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Destroyer","attacker_name":"Scrapjaw","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"sc...
+  later changed records: 50; total records: 105 -> 105
+FAIL battle t_hb_weldedwhole
+  turn 56, round 4, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Destroyer","attacker_name":"Scrapjaw","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"sc...
+  later changed records: 28; total records: 85 -> 85
+FAIL battle t_hb_preyscent
+  turn 21, round 1, after fire x06; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Destroyer","attacker_name":"Chain of Teeth","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_i...
+  later changed records: 8; total records: 30 -> 30
+FAIL battle t_hb_trophystandard
+  turn 7, round 1, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x03":{"fire":{"attacker_class":"Cruiser","attacker_name":"Gut Hook","attacker_ship_id":"x02","attacker_side":"player","hazard_name":"","source_unit_id":"x02","weapon_id":"torp...
+  later changed records: 10; total records: 18 -> 18
+FAIL battle t_heg_widenet
+  turn 25, round 1, after fire x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x011":{"fire":{"attacker_class":"Destroyer","attacker_name":"MDV Relentless","attacker_ship_id":"x07","attacker_side":"player","hazard_name":"","source_unit_id":"x07","weapon_...
+  later changed records: 2; total records: 28 -> 28
+FAIL battle t_heg_sharedsolution
+  turn 9, round 1, after fire x011; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Destroyer","attacker_name":"Hullbreaker gutship","attacker_ship_id":"x011","attacker_side":"enemy","hazard_name":"","source_unit_id":"x011","we...
+  later changed records: 33; total records: 43 -> 43
+FAIL battle t_heg_irontempo
+  turn 119, round 6, after round; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Vector cruiser","attacker_ship_id":"x08","attacker_side":"enemy","hazard_name":"","source_unit_id":"x011","weapon_id"...
+  later changed records: 13; total records: 133 -> 133
+FAIL battle t_heg_stdforward
+  turn 35, round 2, after round; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x010":{"fire":{"attacker_class":"Cruiser","attacker_name":"MDV Steadfast","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x012","weapon_id...
+  later changed records: 4; total records: 40 -> 40
+FAIL battle t_heg_filedtriplicate
+  turn 42, round 2, after death x011; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x011":{"fire":{"attacker_class":"Battleship","attacker_name":"MDV Forecast","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_i...
+  later changed records: 1; total records: 44 -> 44
+FAIL battle t_heg_filedbefore
+  turn 14, round 1, after death x010; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x010":{"fire":{"attacker_class":"Destroyer","attacker_name":"MDV Consensus","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_i...
+  later changed records: 44; total records: 59 -> 59
+FAIL battle t_heg_totalinterdiction
+  turn 21, round 1, after fire x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Destroyer","attacker_name":"MDV Consensus","attacker_ship_id":"x07","attacker_side":"player","hazard_name":"","source_unit_id":"x07","weapon_id...
+  later changed records: 32; total records: 54 -> 54
+FAIL battle t_heg_sevenbreach
+  turn 22, round 1, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Destroyer","attacker_name":"MDV Adjudicator","attacker_ship_id":"x07","attacker_side":"player","hazard_name":"","source_unit_id":"x07","weapon_...
+  later changed records: 23; total records: 46 -> 46
+FAIL battle t_heg_cruisers
+  turn 41, round 2, after death x08; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x08":{"fire":{"attacker_class":"Cruiser","attacker_name":"MDV Resolute","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x011","weapon_id":...
+  later changed records: 2; total records: 44 -> 44
+FAIL battle t_heg_onetarget
+  turn 42, round 2, after death x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Cruiser","attacker_name":"MDV Optimal","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"t...
+  later changed records: 1; total records: 44 -> 44
+FAIL battle t_heg_filedarmor
+  turn 71, round 3, after round; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Cruiser","attacker_name":"MDV Paragon","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x012","weapon_id":"...
+  later changed records: 4; total records: 76 -> 76
+FAIL battle t_heg_flagshipstandard
+  turn 83, round 3, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Frigate","attacker_name":"MDV Vigilance","attacker_ship_id":"x08","attacker_side":"player","hazard_name":"","source_unit_id":"x08","weapon_id":...
+  later changed records: 9; total records: 93 -> 93
+FAIL battle t7a_flightpaths
+  turn 12, round 1, after fire x03; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Carrier","attacker_name":"What We Built","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":...
+  later changed records: 73; total records: 86 -> 86
+FAIL battle t7a_starlings
+  turn 69, round 4, after round; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Carrier","attacker_name":"Silverthorn","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x09","weapon_id":"b...
+  later changed records: 21; total records: 91 -> 91
+FAIL battle t7a_flightcast
+  turn 9, round 1, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Carrier","attacker_name":"Quiet Prism","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"t...
+  later changed records: 71; total records: 81 -> 81
+FAIL battle t7a_onelens
+  turn 32, round 2, after death x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Cruiser","attacker_name":"Quiet Wing","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_id":"pu...
+  later changed records: 6; total records: 39 -> 39
+FAIL battle t7a_mirroraside
+  turn 34, round 2, after move x04; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Frigate","attacker_name":"Held Spectrum","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":...
+  later changed records: 41; total records: 76 -> 76
+FAIL battle t7a_splitthree
+  turn 32, round 2, after move x04; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Frigate","attacker_name":"Starfall","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"shar...
+  later changed records: 43; total records: 76 -> 76
+FAIL battle t7a_prismsface
+  turn 23, round 2, after death x05; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Pale Current","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"...
+  later changed records: 2; total records: 26 -> 26
+FAIL battle t7a_debtdue
+  turn 49, round 4, after death x06; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x06":{"fire":{"attacker_class":"Cruiser","attacker_name":"Dawn of Cinders","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id...
+  later changed records: 1; total records: 51 -> 51
+FAIL battle t7b_ecl_wall
+  turn 51, round 2, after activation x09; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Frigate","attacker_name":"Directorate picket","attacker_ship_id":"x09","attacker_side":"enemy","hazard_name":"","source_unit_id":"x09","weapon_...
+  later changed records: 51; total records: 103 -> 103
+FAIL battle t7b_ecl_archive
+  turn 10, round 1, after activation x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x04":{"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x07","weapon_...
+  later changed records: 48; total records: 59 -> 59
+FAIL battle r1423_totality_escort
+  turn 83, round 2, after order x010; unit none (battle state)
+  state.b.combat_status.x016: <missing> -> {"fire":{"attacker_class":"Destroyer","attacker_name":"Banked Fire","attacker_ship_id":"x010","attacker_side":"player","hazard_name":"","source_unit_id":"x010","weapon_id":"ram"...
+  later changed records: 97; total records: 181 -> 181
+FAIL battle t7b_ecl_triage
+  turn 28, round 1, after fire x08; unit none (battle state)
+  state.b.combat_status.x05.fire: <missing> -> {"attacker_class":"Cruiser","attacker_name":"Chorus bladeback","attacker_ship_id":"x08","attacker_side":"enemy","hazard_name":"","source_unit_id":"x08","weapon_id":"tendril","we...
+  later changed records: 83; total records: 112 -> 112
+FAIL battle t529_roles_strike
+  turn 34, round 2, after fire x05; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x03":{"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x05","attacker_side":"enemy","hazard_name":"","source_unit_id":"x05","weapon_...
+  later changed records: 41; total records: 76 -> 76
+FAIL battle t529_roles_change
+  turn 35, round 2, after fire x07; unit none (battle state)
+  state.b.combat_status.x06: <missing> -> {"fire":{"attacker_class":"Battleship","attacker_name":"Dominion dreadnought","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x07","weapon_id...
+  later changed records: 47; total records: 83 -> 83
+FAIL battle t529_may_debt_no
+  turn 37, round 3, after death x06; unit none (battle state)
+  state.b.combat_events[14].hazard_name: "" -> "Fire"
+  later changed records: 6; total records: 44 -> 44
+FAIL battle t529_may_grow_no
+  turn 32, round 2, after fire x04; unit none (battle state)
+  state.b.combat_status.x05.fire: <missing> -> {"attacker_class":"Destroyer","attacker_name":"Shrieker","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"bioplasma","weapo...
+  later changed records: 47; total records: 80 -> 80
+FAIL battle s983_teaching_station_defend
+  turn 55, round 3, after death x07; unit none (battle state)
+  state.b.combat_status.x07.fire: <missing> -> {"attacker_class":"Frigate","attacker_name":"Cold Fury","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_id":"autocannon","weapo...
+  later changed records: 45; total records: 101 -> 101
+FAIL battle s1450_undo
+  turn 75, round 3, after death x07; unit none (battle state)
+  state.b.combat_events[25].hazard_name: "" -> "Fire"
+  later changed records: 164; total records: 240 -> 240
+FAIL battle s1450_undo_classic
+  turn 186, round 4, after death x06; unit none (battle state)
+  state.b.combat_status.x06: <missing> -> {"fire":{"attacker_class":"Frigate","attacker_name":"Directorate picket","attacker_ship_id":"x011","attacker_side":"enemy","hazard_name":"","source_unit_id":"x011","weapon_id":"...
+  later changed records: 138; total records: 325 -> 325
+FAIL battle s1480
+  turn 128, round 2, after activation x015; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x06":{"fire":{"attacker_class":"Frigate","attacker_name":"Directorate picket","attacker_ship_id":"x015","attacker_side":"enemy","hazard_name":"","source_unit_id":"x015","weapo...
+  later changed records: 106; total records: 235 -> 235
 FAIL battle r1653_afterburn
-  turn 73, round 2, after move x012; unit x012 (enemy h_picket)
-  state.units[7].facing: 2 -> 1
-  later changed records: 70; total records: 143 -> 144
+  turn 62, round 2, after end activation; unit none (battle state)
+  state.b.combat_status.x011: <missing> -> {"fire":{"attacker_class":"Destroyer","attacker_name":"Cold Fury","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_id":"turret",...
+  later changed records: 81; total records: 144 -> 144
+FAIL battle r1653_flankmark
+  turn 22, round 1, after death x011; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x011":{"fire":{"attacker_class":"Destroyer","attacker_name":"Salvage Right","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_i...
+  later changed records: 99; total records: 122 -> 122
+FAIL battle r1653_spotter
+  turn 53, round 2, after death x09; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Carrier","attacker_name":"Debt Paid","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x016","weapon_id":"bo...
+  later changed records: 46; total records: 100 -> 100
 FAIL battle r1653_coolant
-  turn 44, round 2, after fire x08; unit x08 (enemy h_vanguard)
-  state.units[4].hexMoved: 1 -> 0
-  later changed records: 93; total records: 138 -> 118
+  turn 56, round 2, after activation x07; unit none (battle state)
+  state.b.combat_status.x04: <missing> -> {"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x07","weapon_id":"io...
+  later changed records: 61; total records: 118 -> 118
+FAIL battle r1653_spare
+  turn 85, round 3, after death x05; unit none (battle state)
+  state.b.combat_status.x05: <missing> -> {"fire":{"attacker_class":"Frigate","attacker_name":"Directorate picket","attacker_ship_id":"x011","attacker_side":"enemy","hazard_name":"","source_unit_id":"x011","weapon_id":"...
+  later changed records: 12; total records: 98 -> 98
+FAIL battle r1653_ram
+  turn 59, round 2, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Carrier","attacker_name":"Long Howl","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_id":"tur...
+  later changed records: 69; total records: 129 -> 129
+FAIL battle r1653_mirror
+  turn 85, round 3, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Frigate","attacker_name":"Unyielding Oath","attacker_ship_id":"x08","attacker_side":"player","hazard_name":"","source_unit_id":"x08","weapon_id...
+  later changed records: 44; total records: 130 -> 130
+FAIL battle r1653_beacon
+  turn 76, round 3, after death x09; unit none (battle state)
+  state.b.combat_events[40].hazard_name: "" -> "Fire"
+  later changed records: 2; total records: 79 -> 79
 FAIL battle r1653_quiet
-  turn 67, round 2, after fire x012; unit x012 (enemy h_picket)
-  state.units[7].facing: 3 -> 0
-  later changed records: 113; total records: 181 -> 164
-FAIL: saved Godot results; 380 battles checked, 11 changed, 0 other files changed, 11 failures; 145.443 s
+  turn 136, round 5, after fire x010; unit none (battle state)
+  state.b.combat_status.x06: <missing> -> {"fire":{"attacker_class":"Cruiser","attacker_name":"Vector cruiser","attacker_ship_id":"x010","attacker_side":"enemy","hazard_name":"","source_unit_id":"x010","weapon_id":"turb...
+  later changed records: 27; total records: 164 -> 164
+FAIL battle r1653_relay
+  turn 83, round 3, after death x07; unit none (battle state)
+  state.b.combat_status.x07: <missing> -> {"fire":{"attacker_class":"Battleship","attacker_name":"Dominion dreadnought","attacker_ship_id":"x09","attacker_side":"enemy","hazard_name":"","source_unit_id":"x09","weapon_id...
+  later changed records: 44; total records: 128 -> 128
+FAIL battle s1649_fold
+  turn 68, round 3, after death x05; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Destroyer","attacker_name":"Eclipse flare","attacker_ship_id":"x012","attacker_side":"enemy","hazard_name":"","source_unit_id":"x012","weapon_i...
+  later changed records: 93; total records: 162 -> 162
+FAIL battle s1649_frenzy
+  turn 41, round 2, after fire x05; unit none (battle state)
+  state.b.combat_status.x09.fire: <missing> -> {"attacker_class":"Cruiser","attacker_name":"Cloud of Teeth","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_id":"tendril","wea...
+  later changed records: 50; total records: 92 -> 92
+FAIL battle t7a_flightcast_m3
+  turn 9, round 1, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Carrier","attacker_name":"Quiet Prism","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"t...
+  later changed records: 71; total records: 81 -> 81
+FAIL battle t_ecl_tenthousand_m3
+  turn 119, round 4, after fire x010; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Vector cruiser","attacker_ship_id":"x010","attacker_side":"enemy","hazard_name":"","source_unit_id":"x010","weapon_id...
+  later changed records: 34; total records: 154 -> 154
+FAIL battle t7a_salvoend_m3
+  turn 43, round 2, after activation x05; unit none (battle state)
+  state.b.combat_status.x03: <missing> -> {"fire":{"attacker_class":"Cruiser","attacker_name":"Vector cruiser","attacker_ship_id":"x05","attacker_side":"enemy","hazard_name":"","source_unit_id":"x05","weapon_id":"turbo"...
+  later changed records: 54; total records: 98 -> 98
+FAIL battle t_namedprey_m3
+  turn 23, round 2, after round; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x03":{"fire":{"attacker_class":"Cruiser","attacker_name":"Vector cruiser","attacker_ship_id":"x05","attacker_side":"enemy","hazard_name":"","source_unit_id":"x06","weapon_id":...
+  later changed records: 31; total records: 55 -> 55
+FAIL battle t529_nostop_m3
+  turn 17, round 1, after ability x06; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x08":{"fire":{"attacker_class":"Frigate","attacker_name":"Crawling Maw","attacker_ship_id":"x06","attacker_side":"player","hazard_name":"","source_unit_id":"x06","weapon_id":"...
+  later changed records: 39; total records: 57 -> 57
+FAIL battle t_tideend_m3
+  turn 25, round 2, after death x05; unit none (battle state)
+  state.b.combat_status.x05.fire: <missing> -> {"attacker_class":"Cruiser","attacker_name":"Node Vesk","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"bioplasma","weapon...
+  later changed records: 1; total records: 27 -> 27
+FAIL battle t_tornback_m3
+  turn 34, round 2, after fire x05; unit none (battle state)
+  state.b.combat_status.x07.fire: <missing> -> {"attacker_class":"Frigate","attacker_name":"Node Vesk","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_id":"bioplasma","weapon...
+  later changed records: 48; total records: 83 -> 83
+FAIL battle t_wardglass_m3
+  turn 24, round 2, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Far Focus","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"tur...
+  later changed records: 58; total records: 83 -> 83
+FAIL battle t_hb_privatewing_m3
+  turn 45, round 2, after death x07; unit none (battle state)
+  state.b.combat_status.x07.fire.source_unit_id: "x011" -> "x012"
+  later changed records: 15; total records: 61 -> 61
+FAIL battle t_throatred_m3
+  turn 29, round 2, after fire x04; unit none (battle state)
+  state.b.combat_status.x07.fire: <missing> -> {"attacker_class":"Cruiser","attacker_name":"Heathunger","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"tendril","weapon_...
+  later changed records: 2; total records: 32 -> 32
+FAIL battle t_preyeverymouth_m3
+  turn 35, round 1, after fire x09; unit none (battle state)
+  state.b.combat_status.x011.fire: <missing> -> {"attacker_class":"Frigate","attacker_name":"Mawling","attacker_ship_id":"x09","attacker_side":"player","hazard_name":"","source_unit_id":"x09","weapon_id":"bioplasma","weapon_n...
+  later changed records: 7; total records: 43 -> 43
+FAIL battle t_ecl_noonrepeat_m3
+  turn 8, round 1, after fire x07; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Destroyer","attacker_name":"Cordon destroyer","attacker_ship_id":"x07","attacker_side":"enemy","hazard_name":"","source_unit_id":"x07","weapon_...
+  later changed records: 50; total records: 59 -> 59
+FAIL battle t7a_fleetelsewhere_m3
+  turn 24, round 2, after fire x03; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Cruiser","attacker_name":"Farlight","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"puls...
+  later changed records: 53; total records: 78 -> 78
+FAIL battle t_hb_weldedwhole_m3
+  turn 13, round 1, after fire x04; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Destroyer","attacker_name":"Red Tally","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"t...
+  later changed records: 73; total records: 87 -> 87
+FAIL battle t7a_grandledger_m3
+  turn 22, round 2, after death x06; unit none (battle state)
+  state.b.combat_status.x06: <missing> -> {"fire":{"attacker_class":"Cruiser","attacker_name":"Vigilant Ash","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x03","weapon_id":"lance",...
+  later changed records: 1; total records: 24 -> 24
+FAIL battle r1651_vex
+  turn 34, round 2, after fire x04; unit none (battle state)
+  state.b.combat_status.x09: <missing> -> {"fire":{"attacker_class":"Cruiser","attacker_name":"Pale Sentinel","attacker_ship_id":"x04","attacker_side":"player","hazard_name":"","source_unit_id":"x04","weapon_id":"batter...
+  later changed records: 21; total records: 56 -> 56
+FAIL battle r1651_kassar
+  turn 89, round 5, after death x04; unit none (battle state)
+  state.b.combat_events[51].hazard_name: "" -> "Fire"
+  later changed records: 19; total records: 109 -> 109
+FAIL battle r1651_sable
+  turn 22, round 1, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Frigate","attacker_name":"Cold Trail","attacker_ship_id":"x07","attacker_side":"player","hazard_name":"","source_unit_id":"x07","weapon_id":"au...
+  later changed records: 23; total records: 46 -> 46
+FAIL battle r1651_mott
+  turn 71, round 3, after fire x05; unit none (battle state)
+  state.b.combat_status.x03: <missing> -> {"fire":{"attacker_class":"Cruiser","attacker_name":"Vector cruiser","attacker_ship_id":"x05","attacker_side":"enemy","hazard_name":"","source_unit_id":"x05","weapon_id":"turbo"...
+  later changed records: 22; total records: 94 -> 94
+FAIL battle r1651_vesh
+  turn 30, round 2, after move x09; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Carrier","attacker_name":"Salvage Right","attacker_ship_id":"x03","attacker_side":"player","hazard_name":"","source_unit_id":"x08","weapon_id":...
+  later changed records: 100; total records: 131 -> 131
+FAIL battle r1651_razormaw
+  turn 21, round 1, after fire x09; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x05":{"fire":{"attacker_class":"Frigate","attacker_name":"Warden-class frigate","attacker_ship_id":"x09","attacker_side":"enemy","hazard_name":"","source_unit_id":"x09","weapo...
+  later changed records: 70; total records: 92 -> 92
+FAIL battle r1651_voice
+  turn 16, round 1, after end activation; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x07":{"fire":{"attacker_class":"Destroyer","attacker_name":"Open Maw","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_id":"to...
+  later changed records: 34; total records: 51 -> 51
+FAIL battle r1651_vaelen
+  turn 37, round 2, after activation x06; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x03":{"fire":{"attacker_class":"Destroyer","attacker_name":"Hullbreaker gutship","attacker_ship_id":"x06","attacker_side":"enemy","hazard_name":"","source_unit_id":"x06","weap...
+  later changed records: 63; total records: 101 -> 101
+FAIL battle r1651_thorne
+  turn 72, round 3, after death x09; unit none (battle state)
+  state.b.combat_status: <missing> -> {"x09":{"fire":{"attacker_class":"Destroyer","attacker_name":"Silver Lament","attacker_ship_id":"x05","attacker_side":"player","hazard_name":"","source_unit_id":"x05","weapon_id...
+  later changed records: 1; total records: 74 -> 74
+FAIL: saved Godot results; 380 battles checked, 149 changed, 0 other files changed, 149 failures; 110.417 s

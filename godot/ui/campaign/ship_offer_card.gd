@@ -120,9 +120,9 @@ func setup_ship(campaign, scale_k: float, ship: Dictionary, yard_theme: SYTheme,
 	details = Kit.disclosure(body, "Offer details", "Shipyard list", k)
 	opener = body.get_child(0)
 	body.remove_child(opener)
-	details.set_meta("opener", opener)
 	opener.set_meta("offer_details", true)
-	opener.pressed.connect(func(): body.visible = details.visible)
+	var clip := details.get_parent() as Control   # the body stays until the room has shut (issue 4721)
+	clip.visibility_changed.connect(func(): body.visible = clip.visible)
 	if tight:
 		opener.size_flags_vertical = SIZE_SHRINK_CENTER
 		foot.alignment = BoxContainer.ALIGNMENT_END

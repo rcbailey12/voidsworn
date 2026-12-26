@@ -47,7 +47,7 @@ Most GDScript in tutorials, forum answers and model training data is Godot 3. Go
 | `Color.red`, `Color.white` | `Color.RED`, `Color.WHITE` |
 | `PoolStringArray`, `PoolVector2Array`, `PoolIntArray`, `PoolRealArray` | `PackedStringArray`, `PackedVector2Array`, `PackedInt32Array`, `PackedFloat32Array` |
 | `update()` (redraw a CanvasItem) | `queue_redraw()` |
-| `TileMap.set_cellv(pos, id)`, `world_to_map` | `TileMapLayer.set_cell(coords, source_id, atlas_coords)`, `local_to_map` (see the godot-tilemaplayer skill) |
+| `TileMap.set_cellv(pos, id)`, `world_to_map` | `TileMapLayer.set_cell(coords, source_id, atlas_coords)`, `local_to_map` |
 | `BUTTON_LEFT`, `BUTTON_WHEEL_UP` | `MOUSE_BUTTON_LEFT`, `MOUSE_BUTTON_WHEEL_UP` |
 | `event.scancode`, `event.control` | `event.keycode` (or `physical_keycode`), `event.ctrl_pressed` |
 | `array.empty()`, `array.remove(i)`, `array.invert()` | `is_empty()`, `remove_at(i)`, `reverse()` |
@@ -211,20 +211,27 @@ Behaviour changes that no parser catches:
 
 ## Self-check
 
-1. Search the scripts you wrote or changed for Godot 3 names (GNU grep; add `-P` or adapt for other greps):
+1. From the repo root in PowerShell, pass the changed scripts to Node in place of the example path.
+   Use the repo's scanner to ignore strings and comments, then look for old calls, members and declarations.
 
-   ```bash
-   grep -rnE --include='*.gd' \
-     -e '\b(KinematicBody2D|KinematicBody|Spatial|Position2D|Particles2D|TextureProgress)\b' \
-     -e '\b(yield|setget|rand_range|stepify|deg2rad|rad2deg|range_lerp|to_json|parse_json|funcref)\b' \
-     -e '\b(idle_frame|pause_mode|Reference|Quat)\b|\bPAUSE_MODE_' \
-     -e '^(export|onready|tool)\b|^(remote|master|puppet)(sync)? func' \
-     -e '\.instance\(|change_scene(_to)?\(|\b(File|Directory)\.new\(|OS\.(get_ticks|get_unix_time|get_datetime|window_)' \
-     -e '\brect_[a-z_]+\b|(^|[^"])\bmargin_(left|right|top|bottom)\b|add_(color|font|stylebox|constant|icon)_override' \
-     -e '\bPool[A-Za-z0-9]+Array\b|\bBUTTON_(LEFT|RIGHT|MIDDLE|WHEEL)|\.scancode\b|set_cellv|world_to_map|map_to_world' \
-     -e 'connect\("[^"]+", *self|interpolate_property|\bextends +Sprite *$' .
-   ```
+```powershell
+@'
+const { scanGdScript } = require('./tools/ci/gd_graph')
+const calls = /\b(yield|rand_range|stepify|deg2rad|rad2deg|range_lerp|to_json|parse_json|funcref|set_cellv|world_to_map|map_to_world|interpolate_property)\s*\(/
+const members = /\.(instance|change_scene(_to)?|add_(color|font|stylebox|constant|icon)_override)\s*\(|\.(idle_frame|pause_mode|scancode|rect_\w+|margin_(left|right|top|bottom))\b/
+const types = /\b(KinematicBody2D|KinematicBody|Spatial|Position2D|Particles2D|TextureProgress|Quat|Pool\w+Array|PAUSE_MODE_\w+|BUTTON_(LEFT|RIGHT|MIDDLE|WHEEL_\w+))\b|(?:\b(?:extends|is|as)\s+|:\s*)Reference\b|\bReference\.new\(/
+const legacy = /\b(File|Directory)\.new\(|\bOS\.(get_ticks|get_unix_time|get_datetime|window_)|\.connect\("[ ]+",\s*self\b/
+const syntax = /^\s*((export|onready|tool)\b|(remote|master|puppet)(sync)? func|extends +Sprite\b)|\bsetget\b/
+for (const file of process.argv.slice(2)) {
+  const { masked } = scanGdScript(require('node:fs').readFileSync(file, 'utf8'))
+  masked.split('\n').forEach((line, i) => {
+    if ([calls, members, types, legacy, syntax].some(re => re.test(line))) console.log(file, i + 1, line.trim())
+  })
+}
+'@ | node - godot/ui/battle/target_card.gd
+```
 
-   Rewrite each match with the table above. The quoted `"margin_left"` theme constants of `MarginContainer` are Godot 4 names and are not matched. No match does not prove the code is Godot 4: the list is the common subset.
-2. Parse each changed script from the project root: `godot --headless --path . --check-only --script res://path/to/script.gd`. Read the output, not only the exit code. With the temporary `override.cfg` above, renamed members on typed objects fail here too.
+Review each hit against the table and the receiver type. A clean search covers only these patterns.
+
+2. Parse each changed script. From the repo root use `godot --headless --path godot --check-only --script res://path/to/script.gd` in an isolated profile. Read the output, not only the exit code. With the temporary `override.cfg` above, renamed members on typed objects fail here too.
 3. Run the scene that uses the script and read its output, because runtime errors do not change the exit code. The godot-verify skill has the commands.

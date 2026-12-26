@@ -26,6 +26,8 @@ const LOS_BG := Color("#46231e")
 
 static var _tex := {}
 static var _boxes := {}
+static var _brackets := {}  # Normal and firing at the current scale only.
+static var _brackets_k := 0.0
 static var _dolls := {}
 static var _hatch_img: Image = null
 
@@ -33,6 +35,8 @@ static var _hatch_img: Image = null
 static func clear_static() -> void:
 	_tex.clear()
 	_boxes.clear()
+	_brackets.clear()
+	_brackets_k = 0.0
 	_dolls.clear()
 	_hatch_img = null
 
@@ -64,8 +68,12 @@ static func arc_icon(arc: String) -> Texture2D:
 # Issue 4302: the theme parts pass through gunmetal() on the way, so the art files stay as authored.
 static func _load_svg(path: String, svg_scale := 2.0, mipmaps := true) -> Texture2D:
 	var key := "%s@%.1f%s" % [path, svg_scale, "" if mipmaps else ":nomip"]
-	if _tex.has(key):
-		return _tex[key]
+	if not _tex.has(key):
+		_tex[key] = _raster_svg(path, svg_scale, mipmaps)
+	return _tex[key]
+
+
+static func _raster_svg(path: String, svg_scale: float, mipmaps: bool) -> Texture2D:
 	var tex: Texture2D = null
 	if FileAccess.file_exists(path):
 		var im := Image.new()
@@ -76,7 +84,6 @@ static func _load_svg(path: String, svg_scale := 2.0, mipmaps := true) -> Textur
 			if mipmaps:
 				im.generate_mipmaps()
 			tex = ImageTexture.create_from_image(im)
-	_tex[key] = tex
 	return tex
 
 
@@ -174,8 +181,21 @@ static func fleet_slot_box(active: bool) -> StyleBoxTexture:
 	return _box("fleet_slot_active" if active else "fleet_slot", 10.0)
 
 
-static func target_brackets_box(firing := false) -> StyleBoxTexture:
-	return _box("target_brackets_fire" if firing else "target_brackets", 15.0, 0.0, 0.0, 1.0, false)
+static func target_brackets_box(firing := false, k := 1.0) -> StyleBoxTexture:
+	# Window drags need finer steps than the general SVG cache's tenths.
+	var kq := maxf(1.0, snappedf(k, 0.01))
+	if kq != _brackets_k:
+		_brackets.clear()
+		_brackets_k = kq
+	if not _brackets.has(firing):
+		var stem := "target_brackets_fire" if firing else "target_brackets"
+		var sb := StyleBoxTexture.new()
+		sb.texture = _raster_svg(THEME_DIR + stem + ".svg", kq, false)
+		sb.draw_center = false
+		sb.set_texture_margin_all(roundf(15.0 * kq))
+		sb.set_content_margin_all(0.0)
+		_brackets[firing] = sb
+	return _brackets[firing]
 
 
 static func shield_bar_track_box() -> StyleBoxTexture:

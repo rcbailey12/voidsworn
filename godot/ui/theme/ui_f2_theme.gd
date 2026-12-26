@@ -70,7 +70,7 @@ const EMBER_DISABLED := Color("#5e4c3e")
 const HULL_FILL := Color("#e8e4dc")
 const HULL_LOW := Color("#ff5530")
 const SHIELD_GLACIER := Color("#92b8e8")
-const ALERT_HUNTER := Color("#ff6050")
+const ALERT_HUNTER := Color("#ff559e")
 const BAR_TRACK := Color("#1a1e24")
 
 # Issue 4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): the money tone for credits, biomass, Renown and battle pay. A warm brass gold
@@ -260,6 +260,8 @@ const ROLE_VARIATION := {
 	"tab_inactive": VAR_TAB_INACTIVE,
 }
 
+static var _rings := {}  # not GPU: weak references only, live styleboxes own the scaled textures
+
 # Instance-owned cache for callers that create a screen-scoped UiF2Theme instance.
 var _textures := {}
 
@@ -362,8 +364,34 @@ static func modal_box(k := 1.0, pad_x := -1.0, pad_y := -1.0, cache: Dictionary 
 	return make_stylebox("modal_frame.png", k, pad_x, pad_y, cache)
 
 
+static func _ring_texture(base: Texture2D, key: int) -> Texture2D:
+	var held: WeakRef = _rings.get(key)
+	var tex: Texture2D = held.get_ref() if held != null else null
+	if tex != null:
+		return tex
+	var img := base.get_image()
+	if img == null or img.is_empty():
+		return null
+	var scaled := ImageTexture.create_from_image(img)
+	scaled.set_size_override(Vector2i((base.get_size() * key / 100.0).round()))
+	for old in _rings.keys():
+		if _rings[old].get_ref() == null:
+			_rings.erase(old)
+	_rings[key] = weakref(scaled)
+	return scaled
+
+
 static func focus_box(k := 1.0, cache: Dictionary = {}) -> StyleBoxTexture:
-	return make_stylebox("focus_ring.png", k, 0.0, 0.0, cache)
+	var sb := make_stylebox("focus_ring.png", k, 0.0, 0.0, cache)
+	var key := roundi(maxf(k, 1.0) * 100.0)
+	if key == 100 or sb.texture == null:
+		return sb  # Keep the original import and margins from ui_f2_theme.tres.
+	var tex := _ring_texture(sb.texture, key)
+	if tex != null:
+		sb.texture = tex
+		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			sb.set_texture_margin(side, roundf(sb.get_texture_margin(side) * key / 100.0))
+	return sb
 
 
 static func button_boxes(role: String, k := 1.0, pad_x := -1.0, pad_y := -1.0, cache: Dictionary = {}) -> Dictionary:

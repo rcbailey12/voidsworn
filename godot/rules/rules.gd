@@ -3671,6 +3671,8 @@ func _combat_tick(t: Dictionary, kind: String, name: String, damage: float) -> D
 	if origin.is_empty(): origin = _combat_source(null, {}, name)
 	var loss := _hull_loss(t, damage)
 	var hit := _take_hull(t, loss, origin)
+	# Burn 6, decision 3A. A fatal fire names both the hazard and the source of its damage.
+	if kind == "fire" and t["hp"] <= 0 and not hit.is_empty(): hit["hazard_name"] = name
 	emit({"t": "tick", "unit": t["id"], "kind": kind, "hull": loss.hull})
 	if not jt(t["st"].get(kind)): B.get("combat_status", {}).get(t["id"], {}).erase(kind)
 	return hit
@@ -3940,7 +3942,16 @@ func damageSection(t, sec, dmg, by) -> void:
 		t["secSave"] = {"turns": t["turns"], "ev": t["ev"]}; t["st"]["engine"] = max(0, t["speed"] - 1); t["turns"] = min(t["turns"], 1); t["ev"] = 0
 	flt(t, String(SEC_NAME[sec]).substr(0, 1).to_upper() + String(SEC_NAME[sec]).substr(1) + " destroyed", "#f0b35a", -36)
 	logm(String(t["name"]) + ": " + String(SEC_NAME[sec]) + " destroyed. " + ("Forward weapons silenced." if sec == "prow" else ("Flank guns and shield generator gone." if sec == "mid" else "Engines crippled.")), pe(t))
-func systemDamage(t, forced = null) -> Variant:
+
+# A critical starts a plain six-damage fire. A stronger fire keeps its source.
+func _critical_fire(t, origin: Dictionary) -> String:
+	if not origin.is_empty() and (not jt(t["st"].get("fire")) or 6 >= z0(t["st"].get("fireDmg"))):
+		_combat_status(t, "fire", origin)
+	t["st"]["fire"] = max(z0(t["st"].get("fire")), 2)
+	_emit_status_apply(t, "fire", int(t["st"]["fire"]), float(t["st"]["fireDmg"] if jt(t["st"].get("fireDmg")) else 6))
+	return "Fire on deck"
+
+func systemDamage(t, forced = null, origin: Dictionary = {}) -> Variant:
 	if jt(t.get("isSq")) or jt(t.get("dead")): return null
 	var mp = {"engines": "engine", "shields": "shields", "weapons": "weapon", "eng": "engine", "mid": "shields", "prow": "weapon"}
 	var r = mp[forced] if jt(forced) and mp.has(forced) else pick(["engine", "shields", "weapon", "fire"])
@@ -3963,13 +3974,7 @@ func systemDamage(t, forced = null) -> Variant:
 			if z0(w.get("off")) < 99: ws.append(w)
 		if ws.size() > 0:
 			var w = pick(ws); w["off"] = max(z0(w.get("off")), 2); return tv(w.get("n")) + " knocked out"   # B-20: a refit has no name ("undefined knocked out")
-	if r == "shields" and z0(t["st"].get("shieldOff")) >= 99:
-		t["st"]["fire"] = max(z0(t["st"].get("fire")), 2)
-		_emit_status_apply(t, "fire", int(t["st"]["fire"]), float(t["st"]["fireDmg"] if jt(t["st"].get("fireDmg")) else 6))
-		return "Fire on deck"
-	t["st"]["fire"] = max(z0(t["st"].get("fire")), 2)
-	_emit_status_apply(t, "fire", int(t["st"]["fire"]), float(t["st"]["fireDmg"] if jt(t["st"].get("fireDmg")) else 6))
-	return "Fire on deck"
+	return _critical_fire(t, origin)
 
 func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 	if not inThisBattle(u): return false
@@ -4497,7 +4502,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if r.crit:
 			res.crits += 1; var cs = ownerFx(u).get("critSys")
 			if not jt(res.sys) and (jt(called) or jt(cs) or rnd() < 0.4):
-				res.sys = systemDamage(t, called)
+				res.sys = systemDamage(t, called, origin)
 				if res.sys != null: emit({"t": "system", "unit": t["id"], "text": res.sys})
 				if jt(cs) and jt(res.sys): boonFx(t, "a_crit", res.sys, -48)
 	if knives_hit: u["treeHuntRearNext"] = null   # Sable capstone 1: spent on the first volley from the rear
@@ -4676,7 +4681,8 @@ func ramUnit(u) -> bool:
 		shieldDrained(t, shR, qd)
 	if t["fac"] == "glasswrights" and e.loss.impact > 0: _mark_shield_strike(t, qd)
 	var ram := {"id": "ram", "n": "Ram"}
-	var ram_hit := _take_hull(t, e.loss, _combat_source(u, ram), true, shield_applied)
+	var ram_origin := _combat_source(u, ram)
+	var ram_hit := _take_hull(t, e.loss, ram_origin, true, shield_applied)
 	u["dealt"] += e.dmg; damageSection(t, e.sec, e.dmg, u)
 	var recoil := _spend_hull(u, e.recoil, _combat_source(t, {"id": "ram_recoil", "n": "Ram recoil"})) if e.recoil > 0 else {}
 	# Presentation only: link each hull's contact to its own combat record.
@@ -4686,7 +4692,7 @@ func ramUnit(u) -> bool:
 	flt(t, "−" + ns(e.dmg), "#f0b35a", 0); flt(u, "−" + ns(e.recoil), "#ff7a6e", 0)
 	logm(String(u["name"]) + " rams " + String(t["name"]) + " at full speed: " + ns(e.dmg) + " to its " + String(SEC_NAME[e.sec]) + ", " + ns(e.recoil) + " back to the ram.", pp(u))
 	if rnd() < 0.35 and e.dmg > 0:
-		var sy = systemDamage(t, e.sec)
+		var sy = systemDamage(t, e.sec, ram_origin)
 		if jt(sy): logm(String(t["name"]) + ": " + String(sy) + ".", pp(u))
 	# Issues 3796 (R579) and 4552: a ram that also wrecks the rammer is one blow. The end check waits for the shock, both ships and their blasts.
 	var held := _end_hold
@@ -5769,7 +5775,7 @@ func treeAnswer(opt) -> bool:   # the player's answer to the open prompt
 		B["treeMay"][a["key"]] = (opt == "yes"); logm("Lineage: " + str(a["n"]) + ". " + str(o["n"]) + ".", "p"); return true
 	if opt == "keep": return true
 	for u in B["units"]:
-		if u["id"] == a["id"]: return treeSetRole(u, opt, a["kind"] == "rolechange")
+		if u["id"] == a["id"]: treeSetRole(u, opt, a["kind"] == "rolechange"); return true   # issue 4696: the prompt is closed even if its ship has fallen since, and then the next ship is asked
 	return true
 func treeScentAim(u, t) -> float:   # Razormaw T2b: a kill in the frenzy points the ship's next shot at a new target
 	var sd = treeSkill("scentDark")
@@ -9401,6 +9407,7 @@ func aiUnit(u) -> void:
 	if jt(u.get("isSq")):
 		if not jt(B.get("over")) and not jt(u.get("dead")) and u["side"] == "enemy": sqAct(u)
 		return
+	if jt(u.get("dead")): return   # issue 4696: before a wreck can use up The First Throat Opens
 	# H17 The First Throat Opens: in Alternating mode the enemy's paired activation after the flagship is skipped once
 	if u["side"] == "enemy" and treeSkill("firstThroat") != null and B.get("alt") != false and B.get("tr") != null and not jt(B["tr"].get("firstThroatUsed")):
 		var fg = null

@@ -10,7 +10,7 @@ extends SceneTree
 # 4. A ram throws the rammer back off its own bow, and the target's shield soak reaches the hit.
 # 5. The strained shield pulse stays under WCAG 2.3.1's three a second in both shield shaders.
 # 6. A near miss draws no shield glint on a shield that broke in the same volley.
-# 7. Each close-up sets its own blur falloff, and the kill cut-in's blur eases out; every other release stays instant.
+# 7. The kill cut-in stays sharp (R601), and the zoom's own blur eases back after it; every other release stays instant.
 # 8. Lost focus, a pause, a modal or motion without the held button ends a camera drag and any half-finished board click,
 #    so a late release never clicks a hex or cancels an order.
 
@@ -335,27 +335,24 @@ func _camera() -> void:
 	var rig = Rig.new()
 	root.add_child(rig)
 	rig.set_process(false)
-	rig.r = 60.0
+	rig.r = 30.0   # close enough for the zoom's own blur in full
 	rig.snap()
-	rig.set_close_dof(true, 10.0)
-	var lens := rig.attributes as CameraAttributesPractical
-	_check(is_equal_approx(lens.dof_blur_far_transition, 40.0), "a small ship's close-up takes the 40 unit falloff")
-	rig.set_close_dof(false)
 	rig.set_close_dof(true, 60.0)
-	_check(is_equal_approx(lens.dof_blur_far_transition, 144.0), "the next close-up takes its own ship's falloff (%.0f)" % lens.dof_blur_far_transition)
 	for i in 60:
 		rig._step_close_dof(DT)
-	var full := lens.dof_blur_amount
-	_check(lens.dof_blur_far_enabled and is_equal_approx(full, Rig.DOF_AMOUNT), "the close-up reaches its full blur")
+	_check(rig.attributes == null, "a close-up makes no blur of its own")
 	rig.set_close_dof(false)
-	_check(not lens.dof_blur_far_enabled and lens.dof_blur_amount == 0.0, "a plain release is still instant")
-
-	rig.r = 40.0   # close enough for the zoom's own blur
-	rig.snap()
+	rig.cinema_zoom_dof = true
+	rig._step_close_dof(DT)
+	var lens := rig.attributes as CameraAttributesPractical
+	var full := lens.dof_blur_amount
+	_check(lens.dof_blur_far_enabled and is_equal_approx(full, 0.045), "the zoom's own blur is up (%.4f)" % full)
 	for zoom_blur in [false, true]:
 		rig.cinema_zoom_dof = zoom_blur
 		rig.set_close_dof(true, 60.0)
+		var sharp := true
 		for i in 60:
+			sharp = sharp and not lens.dof_blur_far_enabled and lens.dof_blur_amount == 0.0
 			rig._step_close_dof(DT)
 		rig.set_close_dof(false, 0.0, true)
 		var last := lens.dof_blur_amount
@@ -363,12 +360,14 @@ func _camera() -> void:
 		var most := 0.0
 		for i in 12:
 			rig._step_close_dof(DT)
-			most = maxf(most, last - lens.dof_blur_amount)
-			least = minf(least, last - lens.dof_blur_amount)
+			most = maxf(most, lens.dof_blur_amount - last)
+			least = minf(least, lens.dof_blur_amount - last)
 			last = lens.dof_blur_amount
-		var target: float = Rig.zoom_dof_amount(40.0) if zoom_blur else 0.0
+		var target: float = full if zoom_blur else 0.0
 		var label := "with the zoom blur" if zoom_blur else "without the zoom blur"
-		_check(least > 0.0 and most < full * 0.12 and last > target and last < full, "an eased release fades a little each frame (%s: %.4f at 0.2 s)" % [label, last])
+		_check(sharp, "the close-up is sharp from its first frame to its last (%s)" % label)
+		_check((least > 0.0 and most < full * 0.12 and last > 0.0 and last < full) if zoom_blur else (least == 0.0 and most == 0.0),
+			"an eased release brings back only the zoom's blur, a little each frame (%s: %.4f at 0.2 s)" % [label, last])
 		rig.set_close_dof(false, 0.0, true)
 		_check(lens.dof_blur_amount == last, "a second release leaves the fade running (%s)" % label)
 		for i in 13:
@@ -377,14 +376,14 @@ func _camera() -> void:
 		rig._step_close_dof(DT)
 		_check(is_equal_approx(landed, target) and is_equal_approx(lens.dof_blur_amount, target) and lens.dof_blur_far_enabled == (target > 0.0001),
 			"after 0.4 s only the zoom's own blur is left (%s: %.4f)" % [label, landed])
-	rig.cinema_zoom_dof = false
 	rig.set_close_dof(true, 60.0)
-	for i in 60:
-		rig._step_close_dof(DT)
 	rig.set_close_dof(false, 0.0, true)
-	rig._step_close_dof(DT)
+	for i in 12:
+		rig._step_close_dof(DT)
+	var fading := lens.dof_blur_amount
 	rig.set_close_dof(false)
-	_check(not lens.dof_blur_far_enabled and lens.dof_blur_amount == 0.0, "leaving the battle mid-fade clears the blur at once")
+	_check(fading > 0.0 and not lens.dof_blur_far_enabled and lens.dof_blur_amount == 0.0, "leaving the battle mid-fade clears the blur at once")
+	rig.cinema_zoom_dof = false
 
 	print("-- 8 camera drag")
 	for drag in [[MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MASK_RIGHT, "right"], [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MASK_LEFT, "left"]]:
@@ -505,17 +504,20 @@ func _battle() -> void:
 
 	print("-- 7 kill cut-in release")
 	battle._death_dof = true
-	battle.cam.r = 60.0
+	battle.cam.cinema_zoom_dof = true
+	battle.cam.r = 40.0
 	battle.cam.snap()
+	battle.cam._step_close_dof(DT)
+	var lens := battle.cam.attributes as CameraAttributesPractical
+	var full := lens.dof_blur_amount
 	battle.cam.set_close_dof(true, 24.0)
 	for i in 60:
 		battle.cam._step_close_dof(DT)
 	battle._cine_release()
-	var lens := battle.cam.attributes as CameraAttributesPractical
-	_check(lens.dof_blur_far_enabled and lens.dof_blur_amount > 0.0, "the cut-in's release starts from the full blur")
+	_check(full > 0.0 and not lens.dof_blur_far_enabled and lens.dof_blur_amount == 0.0, "the cut-in's release starts sharp")
 	for i in 25:
 		battle.cam._step_close_dof(DT)
-	_check(not lens.dof_blur_far_enabled and lens.dof_blur_amount == 0.0, "and is clear within 0.42 s")
+	_check(lens.dof_blur_far_enabled and is_equal_approx(lens.dof_blur_amount, full), "and the zoom's blur is back within 0.42 s")
 
 	fx.release()
 	battle.queue_free()

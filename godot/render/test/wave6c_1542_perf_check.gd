@@ -1167,6 +1167,12 @@ func _test_prefetch_clean_drain() -> void:
 				has_retired = true
 				break
 	_check(not has_retired, "FxAtlasStock.common_fx_paths() contains zero RETIRED_KINDS paths")
+	# Issue 4602: the title screen loads only the stock death pictures a live effect draws.
+	var live_death := FX_ATLAS_STOCK.live_death_paths()
+	var death_paths := common.filter(func(p: String) -> bool: return p.contains("/death"))
+	_check(live_death.size() == 11 and death_paths == live_death
+		and live_death.all(func(p: String) -> bool: return ResourceLoader.exists(p)),
+		"FxAtlasStock.common_fx_paths() holds the 11 live death atlases and no other death picture (got %d)" % death_paths.size())
 	var existing_common := 0
 	for p in common:
 		if ResourceLoader.exists(p):

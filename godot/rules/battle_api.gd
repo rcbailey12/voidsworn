@@ -508,7 +508,7 @@ func _i_move(id: String, state: Dictionary, opts: Dictionary = {}) -> bool:
 	var u = unit(id)
 	if not _guard(u): return false
 	var live_state = _reachable(u, state)
-	if live_state == null: return false
+	if live_state == null or live_state.path.is_empty(): return false   # issue 4696: a second press of the same move. The ship is already there, and an empty path halted the battle
 	state = live_state
 	R.B["busy"] = true
 	var lf = opts.get("late_fire")
@@ -1262,8 +1262,12 @@ func _i_step() -> Array:
 		if R.jt(B.get("over")):
 			_queue.clear()
 		else:
-			R.emit({"t": "activation", "unit": u["id"], "side": "enemy"})
-			R.aiUnit(u); u["activated"] = true; R.hook("activation", u)
+			# Issue 4696: a ship can fall to one that acted earlier in this batch. A wreck takes no turn, so no event names it.
+			# The hook still runs, because the saved battles hold one record for each queued ship.
+			if not R.jt(u.get("dead")):
+				R.emit({"t": "activation", "unit": u["id"], "side": "enemy"})
+				R.aiUnit(u)
+			u["activated"] = true; R.hook("activation", u)
 		if _queue.size() == 0: _end_batch()
 	var e = take_events()
 	return e

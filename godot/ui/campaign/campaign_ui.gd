@@ -81,6 +81,7 @@ var _modal_kind := ""
 var _shown_modal
 var _page_scroll: ScrollContainer
 var _page_key: Array = []
+var _figures := {}   # what this page's counting figures last said (issue 4721)
 var _page_focus_key := ""
 var _page_focus_point := Vector2.INF
 var _dirty := false
@@ -362,6 +363,7 @@ func abtn(text: String, act: String, arg = "", primary: bool = false, small: boo
 		if act == "fitRewardRefit" and (not b.is_inside_tree() or not is_same(_shown_modal, C.modal_d)): return
 		_campaign_action(act, aa))
 	Kit.wire_sound(b, cue_role(act, "primary" if primary and not act in ["pickFaction", "pickAdmiral", "progTab"] else "quiet"))
+	T3.wire_refuse(b)
 	return b
 
 # The screen's finishing action (Continue, Confirm, Plot a Course, Done, Leave Shipyard): the filled ember button.
@@ -382,6 +384,7 @@ func fin(text: String, act: String, arg = "", list = null) -> Button:
 	press_tag(b, act, aa)
 	b.pressed.connect(func(): _campaign_action(act, aa))
 	Kit.wire_sound(b, cue_role(act, "primary"))
+	T3.wire_refuse(b)
 	return b
 const SAFE_FIRST := ["abandon", "brokenRun", "sell", "lineagePick", "lineageRespec", "retreat"]   # these open on their safe answer
 # A footer row: the other buttons on the left of the finishing action, the finishing action last, at the right edge.
@@ -520,6 +523,7 @@ func render() -> void:
 	_focus_hidden = focus == null or not focus.has_focus(true)   # a mouse pick keeps its ring hidden through the redraw
 	var page_scroll := 0
 	if page_key != _page_key:
+		_figures = {}   # a new store: the old page's last count still writes to its own until that page is freed
 		_page_focus_key = ""
 		_page_focus_point = Vector2.INF
 	else:
@@ -546,6 +550,7 @@ func render() -> void:
 	_modal_scroll = null
 	_hunter_strip = null
 	_legend = null
+	if is_instance_valid(_row_tips): _row_tips.dismiss()   # issue 4663: the old page puts out its route before the new one is drawn
 	for ch in page_box.get_children(): ch.queue_free()
 	for ch in modal_box.get_children(): ch.queue_free()
 	_acts = pg["acts"]
@@ -582,6 +587,8 @@ func render() -> void:
 	page_box.add_child(body)
 	_page_finish(str(pg["kind"]))
 	if C.modal_d != null: _modal(C.modal_d)
+	var in_dialog := C.modal_d != null
+	T3.stage_focus(modal_box, null, in_dialog).on = in_dialog   # issue 4663: the map, the bay or the battle behind a dialog softens
 	_teaching_screen()
 	var in_modal := not modal_kind.is_empty()
 	_restore_view.call_deferred(body, page_scroll, modal_scroll, _modal_scroll if in_modal else _page_scroll,
@@ -907,6 +914,7 @@ func kbtn(text: String, act: String, arg = "", role: String = "quiet", size: flo
 	press_tag(b, act, aa)
 	b.pressed.connect(func(): _campaign_action(act, aa))
 	Kit.wire_sound(b, cue_role(act, "primary" if role == "cta" else role))
+	T3.wire_refuse(b)
 	return b
 func _music():
 	var m = get_node_or_null("/root/Main")
@@ -1885,6 +1893,7 @@ var picked := ""                 # the next jump picked in the route list (a sto
 var _overlay := ""               # "", "dossier" or "key"
 var _routes: Array = []          # View.routes(C), each with its danger (map_intel.gd)
 var _rows: Array = []            # [{id, btn, num}] the route rows of the last render
+var _row_tips: T3.TooltipGroup   # issue 4663: the one hover clock of the map column's fleet and route rows
 var _jump_btn: Button = null
 var _jump_lbl: Label = null
 var _rail_host: Control
@@ -2303,9 +2312,10 @@ func _briefing_column() -> Control:
 	var hover := RowHover.new()
 	hover.column = col
 	hover.gap = px(12)
-	for row in _rows:
-		hover.watch(row["btn"])
 	host.add_child(hover)
+	_row_tips = T3.tooltip_group(host, func() -> Rect2: return hover.get_global_rect() if hover.visible else Rect2(), k)
+	for line in list.get_children(): _wire_row_card(hover, line)
+	for row in _rows: _wire_row_card(hover, row["btn"], _preview_route.bind(row["id"]), _unpreview_route.bind(row["id"]))
 	# Enter motion once per map page arrival (a new pick rebuilds the column without it); none under Reduce Motion.
 	var ek := str(H["sector"]) + "|" + str(H["jump"]) + "|" + View.here_name(C)
 	if ek != _col_entered_key and not _reduce_motion():
@@ -2406,9 +2416,9 @@ func _route_row(r: Dictionary) -> Control:
 	b.pressed.connect(func():
 		map3d.clear_keyboard_preview()
 		pick_route(id))
-	# issue 4012: pointing at or focusing a row lights its stop, lane and ways on on the map; leaving lets go (read only)
-	b.mouse_entered.connect(_preview_route.bind(id)); b.focus_entered.connect(_preview_route.bind(id))
-	b.mouse_exited.connect(_unpreview_route.bind(id)); b.focus_exited.connect(_unpreview_route.bind(id))
+	# issue 4012: pointing at or focusing a row lights its stop, lane and ways on on the map; leaving lets go (read only).
+	# The pointer's half is wired with the row's card (_wire_row_card).
+	b.focus_entered.connect(_preview_route.bind(id)); b.focus_exited.connect(_unpreview_route.bind(id))
 	Kit.wire_sound(b, "quiet")
 	b.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
@@ -2432,6 +2442,19 @@ func _route_row(r: Dictionary) -> Control:
 	b.tooltip_text = _wrap_words(row_tip)
 	_rows.append({"id": id, "btn": b, "num": numw})
 	return b
+# Issue 4663: a row's hover words on the shared card. The row's own preview starts at once; the card keeps the column's
+# clock in place of its own timer, so sweeping down the rows reads them one after another.
+func _wire_row_card(hover: RowHover, row: Control, preview := Callable(), unpreview := Callable()) -> void:
+	var words := row.tooltip_text
+	row.tooltip_text = ""
+	var arm := func():
+		hover._start(row, words)
+		hover._timer.stop()
+		if preview.is_valid(): preview.call()
+	var open := func():
+		hover.set_process(true)
+		hover._process(0.0)   # placed and shown on this frame
+	_row_tips.add(row, open, hover._stop.bind(row), arm, unpreview)
 # Issue 4012 (Wave 2C, D2 Option B): two-way hover between a route row and its stop on the map.
 func _preview_route(id: String) -> void:
 	_set_lit(id)
@@ -2442,6 +2465,9 @@ func _unpreview_route(id: String) -> void:
 	if map3d != null and map3d.has_method("preview_route"): map3d.preview_route("")
 # the map's pointer moved onto (or off) a stop: its row lights when it is a next jump
 func map_hot_changed(h: String) -> void:
+	if is_instance_valid(_row_tips) and _row_tips.is_holding():   # the pointer is crossing the map to a row's open card
+		if h == "": return
+		_row_tips.dismiss()   # it met a stop on the way, and that stop has a card of its own
 	_set_lit(h if route_num(h) > 0 else "")
 func _set_lit(id: String) -> void:
 	if id == lit_route: return
@@ -2736,6 +2762,7 @@ func _rebuild_rail() -> void:
 	for scroll_name in ["OrdersScroll", "FleetScroll"]:
 		var sc := _rail_host.find_child(scroll_name, true, false) as ScrollContainer
 		if sc != null: scrolls[scroll_name] = sc.scroll_vertical
+	if is_instance_valid(_row_tips): _row_tips.dismiss()
 	for child in _rail_host.get_children(): _rail_host.remove_child(child); child.queue_free()
 	var rail := _briefing_column()
 	_rail_host.add_child(rail)
@@ -3235,7 +3262,11 @@ func _legacy() -> Control:
 	for r in [["Runs launched", C.numstr(st["runs"]), BONE], ["Deepest sector", C.numstr(C.z0(st.get("best"))), BONE], ["Runs won", C.numstr(st["wins"]), BONE], ["Renown", C.numstr(C.z0(M.get("renown"))), GS.MAP_EMBER]]:
 		var cell := MarginContainer.new()
 		var readout := vbox(0)
-		readout.add_child(_plain(r[1], "Progression", "value", r[2], font_num_b))
+		var figure := _plain(r[1], "Progression", "value", r[2], font_num_b)
+		readout.add_child(figure)
+		if r[0] == "Renown":   # a fixed five-digit column, so the head never moves while it counts
+			figure.custom_minimum_size.x = ceilf(font_num_b.get_string_size("88888", HORIZONTAL_ALIGNMENT_LEFT, -1, figure.get_theme_font_size("font_size")).x)
+			T3.roll(figure, _figures, "renown", float(C.z0(M.get("renown"))), C.numstr)
 		var name_line := _plain(r[0], "Progression", "label", BONE2)
 		name_line.autowrap_mode = TextServer.AUTOWRAP_OFF
 		readout.add_child(name_line)
@@ -3747,7 +3778,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 			else:
 				var buy = Button.new(); buy.text = "Unlock for " + C.numstr(adm["cost"]) + " Renown"
 				buy.disabled = float(C.META.get("renown", 0)) < float(adm["cost"])
-				buy.pressed.connect(func(): _campaign_action("buyAdmiral", id)); v.add_child(buy)
+				buy.pressed.connect(func(): _campaign_action("buyAdmiral", id)); v.add_child(buy); T3.wire_refuse(buy)
 	if section == "lineage":
 		var r2 = _end_row(v, "Lineage")
 		r2.add_child(lbl(str(C.ADMIRALS[flown["id"]]["n"]) + ": +" + C.numstr(snapped(float(cy["mxGain"]), 0.01)) + " XP. Level " + str(flown["level"]) + ".", 18, GS.TEXT))
@@ -3849,6 +3880,7 @@ func _lineage_node(n, waits := "") -> Control:
 	var b = ChoiceScript.new(); b.name = "LineageSkill"; b.custom_minimum_size.x = px(300)
 	var plain := Dialog.pick_boxes(false, k, 16.0, 12.0)
 	b.setup(plain["normal"], plain["hover"], plain["pressed"], not open)
+	b.taken = state == "chosen"
 	b.ring = GS.focus_ring(k)
 	b.set_meta("lineage_state", state)
 	var col := vbox(6); col.mouse_filter = Control.MOUSE_FILTER_IGNORE; b.add_child(col)
@@ -4017,6 +4049,7 @@ func _modal(md: Dictionary) -> void:
 		VictorySalvage.prune_tow_acts(self, d, acts)
 	var dim = ColorRect.new(); dim.color = UiF2.BACKDROP_SHADE; dim.set_anchors_preset(Control.PRESET_FULL_RECT); modal_box.add_child(dim)
 	dim.mouse_force_pass_scroll_events = false
+	T3.stage_focus(modal_box).dim(dim)
 	var cc = CenterContainer.new(); cc.set_anchors_preset(Control.PRESET_FULL_RECT); modal_box.add_child(cc)
 	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var box = shell_panel(20)   # a dialog: one matte panel (chamfers, scanline, bevel, brackets); its words sit on wells (_well_text)
@@ -4758,6 +4791,9 @@ func _unhandled_input(e: InputEvent) -> void:
 				var finish := _dialog_finish(modal_box)
 				if finish != null: finish.pressed.emit()
 			get_viewport().set_input_as_handled()
+	else:   # issue 4721: nothing on the page wanted this key, so a blocked order that holds the focus answers Enter or Space
+		var held := get_viewport().gui_get_focus_owner()
+		if held is BaseButton and held.disabled and held.has_meta("t3_refuse_wired"): T3.refused(held, e)
 
 # The open dialog's own commit button, wherever its footer put it.
 func _dialog_finish(n: Node) -> Button:

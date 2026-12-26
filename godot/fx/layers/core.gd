@@ -11,10 +11,9 @@ const FactionIds := preload("res://rules/faction_ids.gd")
 # optical-flow motion and thickness maps) on the shared picture pool (fx.picture). No procedural noise ball or
 # Voronoi orb remains. Faction colours come from damage_glow in faction_looks.json (R546), graded on the
 # baked heat and coverage, or from a Stage 2 sheet baked in the faction's own colours. Every death draws its faction's
-# Stage 2 sheet (fx_death_vfx.gd). Issue 4444: so do Sunward, default, Meridian and Glasswright hits, whose old hit
-# sheets held about 45 px of art and went soft at the kill camera; Eclipse and Hullbreaker hits use core_eclipse (no
-# flame) and core_hullbreaker. The Chorus and acid melts draw no hit core; a Chorus kind still resolves to its own tissue
-# sheet, never to fire. Its own random seed (a hash of the point), so it never moves fx.rng.
+# Stage 2 sheet (fx_death_vfx.gd), and so does every hit (issues 4444 and 4602): the old hit sheets went soft at the kill
+# camera. An Eclipse hit draws the void sheet, never flame. The Chorus and acid melts draw no hit core; a Chorus kind still
+# resolves to its own tissue sheet, never to fire. Its own random seed (a hash of the point), so it never moves fx.rng.
 # Reduce flashing: lower peak, slower rise (live through fx_calm, and at spawn).
 
 const SH := preload("res://fx/fx_shaders.gd")
@@ -37,37 +36,15 @@ const DEATH_SCALE := {"wing": 0.22, "small": 0.78, "destroyer": 1.05, "cruiser":
 # (times the beat for a follow-on pop).
 const DEATH_BODY_MAX_L := 0.5
 
-# Authored Blender 4x4 flipbooks used by the shared core layer.
-# Each entry: prefix (relative to res://fx/atlases/, without _<channel>.png), cell crop rect, active [first, last] cells,
-# and grade Vector2(heat_scale, alpha_scale) normalizing optical-depth heat and coverage across bake families.
-# Issue 4444: a "stage2" row draws that fx_death_vfx.gd sheet instead. It keeps its own name, so hits still take the
-# "sunward_hit" pictures fx.gd makes ready before the fight.
+# The Stage 2 sheet (fx_death_vfx.gd ASSETS, a 4096 px 4x4 flipbook) each core kind draws. Issue 4444 moved the Sunward hit
+# here and issue 4602 the last four, whose own 1024 px sheets went soft beside the 4K hulls. A kind keeps its own name, so
+# hits still take the pictures fx.gd makes ready before the fight.
 const CORE_ATLASES := {
 	"sunward_hit": {"stage2": "death_sunward_core"},
-	"core_hullbreaker": {
-		"prefix": "cores/core_hullbreaker/core_hullbreaker",
-		"rect": Vector4(0.0, 0.0, 1.0, 1.0),
-		"frames": Vector2(0.0, 15.0),
-		"grade": Vector2(1.0, 1.0),
-	},
-	"core_eclipse": {
-		"prefix": "cores/core_eclipse/core_eclipse",
-		"rect": Vector4(0.0, 0.0, 1.0, 1.0),
-		"frames": Vector2(0.0, 15.0),
-		"grade": Vector2(1.0, 1.0),
-	},
-	"core_wing": {
-		"prefix": "cores/core_wing/core_wing",
-		"rect": Vector4(0.0, 0.0, 1.0, 1.0),
-		"frames": Vector2(0.0, 15.0),
-		"grade": Vector2(1.15, 1.0),
-	},
-	"core_station": {
-		"prefix": "cores/core_station/core_station",
-		"rect": Vector4(0.0, 0.0, 1.0, 1.0),
-		"frames": Vector2(0.0, 15.0),
-		"grade": Vector2(0.92, 0.95),
-	},
+	"core_hullbreaker": {"stage2": "death_hullbreaker_core"},
+	"core_eclipse": {"stage2": "death_eclipse_void"},
+	"core_wing": {"stage2": "death_sunward_core"},
+	"core_station": {"stage2": "death_sunward_core"},
 }
 
 const CORE_FLIPBOOK := """
@@ -349,17 +326,13 @@ static func _row(kind: String) -> Dictionary:
 	return CORE_ATLASES[kind if CORE_ATLASES.has(kind) else "sunward_hit"]
 
 
-# The Stage 2 sheet a kind draws, or "" for a kind with its own atlas row.
+# The Stage 2 sheet a kind draws.
 static func _stage2(kind: String) -> String:
-	return kind if DEATH_VFX.has_asset(kind) else str(_row(kind).get("stage2", ""))
+	return kind if DEATH_VFX.has_asset(kind) else str(_row(kind)["stage2"])
 
 
 static func _tex_path(kind: String, channel: String) -> String:
-	var sheet := _stage2(kind)
-	if not sheet.is_empty():
-		return DEATH_VFX.tex_path(sheet, channel)
-	var row := _row(kind)
-	return "res://fx/atlases/" + str(row["prefix"]) + "_" + channel + ".png"
+	return DEATH_VFX.tex_path(_stage2(kind), channel)
 
 
 static func _kind_bucket(kind: String) -> String:
@@ -384,24 +357,7 @@ static func _load_tex(fx, path: String, bucket := ATLAS_STOCK.COMMON_BUCKET) -> 
 
 
 static func _bind_atlas(fx, m: ShaderMaterial, kind: String) -> void:
-	var sheet := _stage2(kind)
-	if not sheet.is_empty():
-		DEATH_VFX.bind_asset(fx, m, sheet)
-		m.set_meta("core_bound_kind", kind)
-		return
-	var row := _row(kind)
-	var bucket := _kind_bucket(kind)
-	m.set_shader_parameter("atlas", _load_tex(fx, _tex_path(kind, "color"), bucket))
-	m.set_shader_parameter("motion", _load_tex(fx, _tex_path(kind, "flow"), bucket))
-	m.set_shader_parameter("thickness", _load_tex(fx, _tex_path(kind, "thickness"), bucket))
-	m.set_shader_parameter("use_normal_map", false)
-	m.set_shader_parameter("baked_palette", false)
-	m.set_shader_parameter("organic_mode", 0.0)
-	m.set_shader_parameter("flow_range_uv", 0.125)
-	m.set_shader_parameter("oriented_axis", false)
-	m.set_shader_parameter("atlas_rect", row["rect"])
-	m.set_shader_parameter("frame_range", row["frames"])
-	m.set_shader_parameter("atlas_grade", row.get("grade", Vector2.ONE))
+	DEATH_VFX.bind_asset(fx, m, _stage2(kind))
 	m.set_meta("core_bound_kind", kind)
 
 
@@ -580,11 +536,10 @@ static func rupture_tear(fx, look: Dictionary, p: Vector3, axis: Vector3, length
 
 static func _material(fx, kind := "sunward_hit") -> ShaderMaterial:
 	var m: ShaderMaterial = fx.mat(CORE_FLIPBOOK, 1, "#define COMPAT\n" if fx.compat else "", "mat core flipbook")
-	if _stage2(kind).is_empty():
-		var bucket := _kind_bucket(kind)
-		m.set_shader_parameter("atlas", _load_tex(fx, _tex_path(kind, "color"), bucket))
-		m.set_shader_parameter("motion", _load_tex(fx, _tex_path(kind, "flow"), bucket))
-		m.set_shader_parameter("thickness", _load_tex(fx, _tex_path(kind, "thickness"), bucket))
+	# _bind_atlas sets these three again with the sheet's grade. Named here so authored_fx_lint can see the baked art.
+	m.set_shader_parameter("atlas", DEATH_VFX.load_tex(fx, _tex_path(kind, "color")))
+	m.set_shader_parameter("motion", DEATH_VFX.load_tex(fx, _tex_path(kind, "flow")))
+	m.set_shader_parameter("thickness", DEATH_VFX.load_tex(fx, _tex_path(kind, "thickness")))
 	_bind_atlas(fx, m, kind)
 	return m
 

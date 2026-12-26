@@ -432,6 +432,21 @@ static func collect_queue_slice(queue: Array, budget_usec: int, allow_blocking :
 	return queue.is_empty()
 
 
+# The only stock death atlases a live effect draws (issue 4602), for this list and fx.gd's warm-up: the small flash and cool
+# bursts, the vent bake that every vent, wound and status fire plays, and the cruiser vent the metal hulls' thruster jets
+# read (ship_view.gd _rcs_jet_mat, which has no use for its flow map). The capital band, the rest of the cruiser band and the
+# rebaked death flashes stay on disk: only benches and checks ask for them.
+static func live_death_paths() -> Array[String]:
+	var out: Array[String] = []
+	for ch in ["color", "flow", "thickness"]:
+		for kind in ["flash", "cool"]:
+			out.append("res://fx/atlases/death/small/%s_%s.png" % [kind, ch])
+		out.append("res://fx/atlases/death_vfx/damage_vent/damage_vent_%s.png" % ch)
+	for ch in ["color", "thickness"]:
+		out.append("res://fx/atlases/death/cruiser/vent_%s.png" % ch)
+	return out
+
+
 static func common_fx_paths() -> Array[String]:
 	var out: Array[String] = []
 	var combat_dir := "res://fx/atlases/combat/"
@@ -439,14 +454,9 @@ static func common_fx_paths() -> Array[String]:
 			"wpn_impact_energy_core", "wpn_impact_kinetic_core", "wpn_muzzle_flash_heavy", "wpn_trail_exhaust_plume"]:
 		for ch in ["color", "flow", "thickness", "normal"]:
 			out.append(combat_dir + "%s/%s_%s.png" % [cid, cid, ch])
-	var death_dir := "res://fx/atlases/death/"
-	for band in ["small", "cruiser", "capital"]:
-		for kind in ["flash", "vent", "cool"]:
-			for ch in ["color", "flow", "thickness"]:
-				out.append(death_dir + "%s/%s_%s.png" % [band, kind, ch])
+	out.append_array(live_death_paths())
 	var rebake_dir := "res://fx/atlases/rebake/s0/"
-	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_",
-			"death/small/flash_", "death/cruiser/flash_", "death/capital/flash_"]:
+	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_"]:
 		for ch in ["color", "flow", "thickness"]:
 			out.append(rebake_dir + "%s%s.png" % [rel, ch])
 	var weapons_dir := "res://fx/atlases/weapons/"

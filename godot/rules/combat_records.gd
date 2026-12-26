@@ -48,10 +48,15 @@ static func hit(battle: Dictionary, origin: Dictionary, target: Dictionary, shie
 	return event
 
 
+# A fire can name the ship that lit it. Only a direct kill earns a ship credit to reverse on reassembly.
+static func _killer_id(event: Dictionary) -> String:
+	return event["attacker_ship_id"] if event["hazard_name"].is_empty() else ""
+
+
 static func kill(battle: Dictionary, run, target: Dictionary, fatal: Dictionary) -> void:
 	if fatal.is_empty(): return
 	fatal["is_killing_blow"] = true
-	var killer: String = fatal["attacker_ship_id"]
+	var killer := _killer_id(fatal)
 	if not killer.is_empty(): ship_rollup(battle, killer)["kills"] += 1
 	if not (target.get("ship") is Dictionary and run is Dictionary and run.get("timeline") is Array): return
 	var named := {}
@@ -76,7 +81,8 @@ static func kill(battle: Dictionary, run, target: Dictionary, fatal: Dictionary)
 		"kind": "lost_ship", "ship_id": ship["uid"], "battle_unit_id": target["id"],
 		"ship_name": target["name"], "ship_class": target["cls"],
 		"ship_template": target["tpl"], "captain": ship["cap"].duplicate(true),
-		"killer_ship_id": killer, "killer_ship_name": fatal["attacker_name"], "killer_ship_class": fatal["attacker_class"],
+		"killer_ship_id": killer, "killer_ship_name": "" if killer.is_empty() else fatal["attacker_name"],
+		"killer_ship_class": "" if killer.is_empty() else fatal["attacker_class"],
 		"weapon_id": fatal["weapon_id"], "weapon_name": fatal["weapon_name"], "hazard_name": fatal["hazard_name"],
 		"round": fatal["round"], "battle": int(run.get("stats", {}).get("battles", 0)) + 1,
 		"battle_seed": battle["seed"], "battle_node": battle.get("cfg", {}).get("node"), "sector": run["sector"],
@@ -103,7 +109,7 @@ static func ship_returned(battle: Dictionary, run, unit: Dictionary) -> void:
 		var event: Dictionary = events[i]
 		if event["target_ship_id"] != id or not event["is_killing_blow"]: continue
 		event["is_killing_blow"] = false
-		var killer: String = event["attacker_ship_id"]
+		var killer := _killer_id(event)
 		if not killer.is_empty():
 			ship_rollup(battle, killer)["kills"] -= 1
 			if unit_credit and credited.is_empty(): credited = event.get("source_unit_id", killer)

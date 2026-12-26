@@ -10,6 +10,8 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
   files unchanged and main to have touched none of them, except for new rows in `godot_checks.txt`. If main and the PR both
   changed a file, anywhere in it, the answer is `CHANGED`. `CHANGED` or `ERROR` means new blind reviews under RULEBOOK 2.10, except that a
   head behind main is rebased and compared again. The `changes` list shows the exact lines to read first.
+- On a non-trivial PR the builder runs a read-only pre-audit of the diff before the push (R600, RULEBOOK 2.10). It is not a
+  review. Do your own full blind review and never pass a PR because a pre-audit was clean.
 
 ## Where to look first (R599)
 Blind means you have not read another reviewer's comments or verdicts. Hosted check results are machine evidence, so read
@@ -25,6 +27,15 @@ the Board and post no verdict, so it uses no review round. Attack in this order:
 
 Before you call it a blocker, reach it with steps a player or one of our own jobs takes, then repeat them on main. If main
 does it too, file a follow-up unless this PR makes it worse.
+
+## Blocker or nit (R600)
+Sort every finding before you choose a verdict. RULEBOOK 2.10 has the full rule.
+- **Blocker, `FIX FIRST`:** a bug, a crash, data or save corruption, a broken core invariant, a wrong game rule or a visible
+  regression. An edge case counts when ordinary steps reach it and it causes one of these.
+- **Not a blocker:** a polish nit, cosmetic polish, or a secondary or theoretical edge case. Put it in the one closing line
+  (section 5) as a follow-up for the Board to log.
+- If no blocker is left and the PR is green, post `CODE PASS`. Never hold it in round 3, 4, 5 or later over the second list,
+  and do not dig for ever-deeper theoretical cases to keep it open.
 
 ## 1. Prove you read it
 - Read files at the commit under review. In T3 Code, Neon reads the local checkout pinned to that commit. Outside T3, use raw GitHub URLs with the commit in the path, not the normal GitHub page (it folds long lines and loads in chunks).
@@ -63,8 +74,8 @@ does it too, file a follow-up unless this PR makes it worse.
   - Visual review (Neon on visuals, audio and effects, RULEBOOK 3.13): deliver `PASS` for a clean look or listen, or
     `FIX FIRST` to hold. `PASS` is comment-only: posted through `tools/pc/review_verdict.js` it never triggers a
     GitHub `APPROVE` and never requests auto-merge.
-  - Technical cross-review from any assigned non-author reviewer (Board (Opus) for Codex and DeepSeek code, Codex
-    Astra for Board-built code; Neon on code-only PRs that have no visual scope, R577): deliver `CODE PASS` for
+  - Technical cross-review follows RULEBOOK 2.10. Assign the active Board seat for Codex and DeepSeek code
+    and a non-author family for Board-built code. Only eligible non-author reviewers deliver `CODE PASS` for
     correctness and spec, or `FIX FIRST` to hold. `CODE PASS` is comment-only on the same terms as `PASS`.
   - Merge authorization: only the Board posts `MERGE` or `APPROVE`, after it has verified for itself that the
     reviews RULEBOOK 2.10 asks for at the PR's review tier are in on the current head, or carried forward from the reviewed
@@ -114,7 +125,7 @@ does it too, file a follow-up unless this PR makes it worse.
   other bases, a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
 - End a verdict comment with the `<!-- vs-verdict ... -->` tag (preferred), outside any code fence. The plain first line stays
   mandatory and must say the same. RULEBOOK 2.10 has the format and what happens when the two disagree.
-- Reviewer counts, convergent re-review and the round 4 gate are in RULEBOOK 2.10 (R597). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
+- Reviewer counts, convergent re-review and the round 4 gate are in RULEBOOK 2.10 (R597, R600). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
   `tools/pc/review_verdict.js` counts passes only on a carry-forward, because many reviews reach the Board through T3.
 
 ## 6. Single-owner PC threat model (R597)

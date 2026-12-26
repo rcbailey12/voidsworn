@@ -76,6 +76,24 @@ func _lw_cached_paths(fx_node) -> Array:
 	return out
 
 
+# Issue 4602: the stock death pictures no live effect draws: 27 band atlases less the 8 still in use, and 9 rebaked flashes.
+func _unused_death_paths() -> Array:
+	var out: Array = []
+	for ch in ["color", "flow", "thickness"]:
+		for band in ["small", "cruiser", "capital"]:
+			out.append("res://fx/atlases/rebake/s0/death/%s/flash_%s.png" % [band, ch])
+			for kind in ["flash", "vent", "cool"]:
+				var burst: bool = band == "small" and kind != "vent"
+				var metal_jet: bool = band == "cruiser" and kind == "vent" and ch != "flow"
+				if not burst and not metal_jet:
+					out.append("res://fx/atlases/death/%s/%s_%s.png" % [band, kind, ch])
+	return out
+
+
+func _retired_core_paths(cache: Dictionary) -> Array:
+	return cache.keys().filter(func(p) -> bool: return str(p).contains("/atlases/cores/"))
+
+
 func _new_fx(world: Node3D, cam: Camera3D, batch := 0):
 	HULL.pause_late_watch()
 	HULL.reset_late()
@@ -134,9 +152,11 @@ func _test_residency_across_teardown(world: Node3D, cam: Camera3D) -> void:
 		"battle 1 tags active faction buckets in stock")
 
 	var sample_paths := [
-		"res://fx/atlases/cores/core_hullbreaker/core_hullbreaker_color.png",
+		DEATH_VFX.tex_path("death_hullbreaker_core", "color"),
 		DEATH_VFX.tex_path("death_sunward_core", "color"),
-		"res://fx/atlases/rebake/s0/death/capital/flash_color.png",
+		"res://fx/atlases/rebake/s0/weapons/impact/flash_color.png",
+		"res://fx/atlases/death_vfx/damage_vent/damage_vent_color.png",
+		"res://fx/atlases/death/cruiser/vent_color.png",
 		"res://fx/atlases/weapons/lw_muzzle_embers_macro/lw_muzzle_embers_macro_color.png",
 		COMBAT_VFX.atlas_path("shield_impact_ripple", "color"),
 		CAGE.map_path(0, "field"),
@@ -146,6 +166,11 @@ func _test_residency_across_teardown(world: Node3D, cam: Camera3D) -> void:
 	for p in sample_paths:
 		_check(ATLAS_STOCK.has_cached(p), "battle 1 stock cached sample atlas: %s" % p.get_file())
 		refs_b1[p] = ATLAS_STOCK.fetch(p, ATLAS_STOCK.COMMON_BUCKET)
+	# Issue 4602: a warmed battle holds none of the stock death pictures that no live effect draws.
+	var unused := _unused_death_paths()
+	var held := unused.filter(func(p: String) -> bool: return ATLAS_STOCK.has_cached(p))
+	_check(unused.size() == 28 and held.is_empty(),
+		"battle 1 keeps all %d unused stock death atlases on disk (held: %s)" % [unused.size(), str(held)])
 
 	# Issue 4149: a battle loads the shield maps of the factions in it, and no others.
 	for fi in CAGE.FACTIONS.size():
@@ -204,12 +229,14 @@ func _test_faction_and_loadout_scoping(world: Node3D, cam: Camera3D) -> void:
 	var core_atlases: Dictionary = fx_sh.dstate.get("core_atlases", {})
 	var death_vfx_atlases: Dictionary = fx_sh.dstate.get("death_vfx_atlases", {})
 	var lw_atlases: Dictionary = fx_sh.dstate.get("weapon_atlases", {})
-	_check(core_atlases.has("res://fx/atlases/cores/core_hullbreaker/core_hullbreaker_color.png"),
-		"sunward+hullbreakers battle warms hullbreaker core")
-	_check(not core_atlases.has("res://fx/atlases/cores/core_eclipse/core_eclipse_color.png")
-		and not core_atlases.has("res://fx/atlases/layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death_color.png")
-		and not core_atlases.has("res://fx/atlases/cores/core_station/core_station_color.png"),
-		"sunward+hullbreakers battle skips absent eclipse, glasswright and station cores")
+	_check(core_atlases.has(DEATH_VFX.tex_path("death_hullbreaker_core", "color"))
+		and core_atlases.has(DEATH_VFX.tex_path("death_sunward_core", "color")),
+		"sunward+hullbreakers battle warms the Stage 2 sheets its hits draw")
+	_check(not core_atlases.has(DEATH_VFX.tex_path("death_eclipse_void", "color"))
+		and not core_atlases.has(DEATH_VFX.tex_path("death_glasswright_shatter", "color"))
+		and not core_atlases.has("res://fx/atlases/layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death_color.png"),
+		"sunward+hullbreakers battle skips absent eclipse and glasswright cores")
+	_check(_retired_core_paths(core_atlases).is_empty(), "sunward+hullbreakers battle binds no retired 1024 px core sheet")
 	_check(death_vfx_atlases.has(DEATH_VFX.tex_path("death_sunward_core", "color"))
 		and death_vfx_atlases.has(DEATH_VFX.tex_path("death_hullbreaker_core", "color"))
 		and not death_vfx_atlases.has(DEATH_VFX.tex_path("death_chorus_rupture", "color"))
@@ -241,9 +268,7 @@ func _test_faction_and_loadout_scoping(world: Node3D, cam: Camera3D) -> void:
 	_check(lw_refit.has("res://fx/atlases/weapons/lw_muzzle_core_lance/lw_muzzle_core_lance_color.png")
 		and lw_refit.has("res://fx/atlases/weapons/lw_impact_threads_lance/lw_impact_threads_lance_color.png"),
 		"weapon-only warmup_delta warms requested refit weapon atlases")
-	_check(not ATLAS_STOCK.has_cached("res://fx/atlases/cores/core_eclipse/core_eclipse_color.png")
-		and not ATLAS_STOCK.has_cached("res://fx/atlases/layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death_color.png")
-		and not ATLAS_STOCK.has_cached("res://fx/atlases/cores/core_station/core_station_color.png")
+	_check(not ATLAS_STOCK.has_cached("res://fx/atlases/layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death_color.png")
 		and not ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/tissue_tear_color.png")
 		and not ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/ichor_jet_color.png")
 		and not ATLAS_STOCK.has_cached(DEATH_VFX.tex_path("death_chorus_rupture", "color"))
@@ -303,7 +328,7 @@ func _test_faction_and_loadout_scoping(world: Node3D, cam: Camera3D) -> void:
 	fx_ce.free()
 	h_ce.free()
 
-	# Empty-roster gallery fallback loads all 9 core atlases, all 25 combat VFX textures, and all lw_* books.
+	# Empty-roster gallery fallback loads the Stage 2 sheet of every core kind, all 25 combat VFX textures, and all lw_* books.
 	STATIC_CACHES.clear_all()
 	var fx_gal = _new_fx(world, cam, 0)
 	await fx_gal.warmup(cam, 0)
@@ -313,10 +338,11 @@ func _test_faction_and_loadout_scoping(world: Node3D, cam: Camera3D) -> void:
 	_check(cv_gal.size() == 25, "empty-roster fallback warms all 25 combat VFX textures (got %d)" % cv_gal.size())
 	_check(lw_gal.size() == LW_BOOK.warm_paths(fx_gal).size(),
 		"empty-roster fallback warms all %d lw_* weapon atlases (got %d)" % [LW_BOOK.warm_paths(fx_gal).size(), lw_gal.size()])
-	_check(core_gal.has("res://fx/atlases/cores/core_station/core_station_color.png")
-		and core_gal.has("res://fx/atlases/cores/core_wing/core_wing_color.png")
-		and core_gal.has("res://fx/atlases/cores/core_eclipse/core_eclipse_color.png"),
-		"empty-roster fallback warms all authored core atlases")
+	_check(core_gal.has(DEATH_VFX.tex_path("death_sunward_core", "color"))
+		and core_gal.has(DEATH_VFX.tex_path("death_hullbreaker_core", "color"))
+		and core_gal.has(DEATH_VFX.tex_path("death_eclipse_void", "color")),
+		"empty-roster fallback warms the Stage 2 sheet of every core kind")
+	_check(_retired_core_paths(core_gal).is_empty(), "empty-roster fallback binds no retired 1024 px core sheet")
 	fx_gal.release(false)
 	fx_gal.free()
 

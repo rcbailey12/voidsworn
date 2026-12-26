@@ -21,6 +21,7 @@ func _initialize() -> void:
 	_case(api, 3, 36.0, true)
 	_routing_case(api)
 	_split_aim_case(api)
+	_planned_rejections(api)
 	if failures == 0:
 		print("PASS: target preview matches seeded 1-, 2- and 3-gun volleys (bare, shielded and planned) and low-odds routing")
 	quit(0 if failures == 0 else 1)
@@ -99,6 +100,57 @@ func _split_aim_case(api: API) -> void:
 		_fail("The bearing gun must explain Fold and remain selectable")
 	if API.JSM.canon([ship, a, b], "", {}, true) != before or api.R.rng.rng_s != rng:
 		_fail("Fold preview changed live units or RNG")
+	scene.free()
+
+
+func _planned_rejections(api: API) -> void:
+	api.new_battle_scenario("s1")
+	var scene := Battle.new()
+	scene.api = api
+	scene.TBL = scene._api_tables()
+	scene.hud = Battle.HUD.new()
+	scene.add_child(scene.hud)
+	var ship: Dictionary = api.R.alive("player")[1]
+	var foe: Dictionary = api.R.alive("enemy")[0]
+	var other: Dictionary = api.R.alive("enemy")[1]
+	ship.merge({"q": 2, "r": 6, "facing": 0}, true)
+	foe.merge({"q": 6, "r": 6}, true)
+	other.merge({"q": 6, "r": 5}, true)
+	var gun: Dictionary = ship.weapons[0].duplicate()
+	gun.merge({"k": "beam", "r": 5, "arc": "F"}, true)
+	ship.weapons = [gun, gun.duplicate()]
+	scene.sel = ship.id
+	scene.target = foe.id
+	for burn in [false, true]:
+		for reason in ["out of range", "out of arc", "line blocked", "braced", "aimed elsewhere", "excluded"]:
+			if burn and reason == "aimed elsewhere":
+				continue # A Burn and fire has a single target.
+			var state := {"q": 3, "r": 6, "f": 3 if reason == "out of arc" else 0, "cost": 1}
+			gun.r = 1 if reason == "out of range" else 5
+			ship.braced = reason == "braced"
+			api.R.B.terrain.clear()
+			if reason == "line blocked":
+				api.R.B.terrain["4,6"] = "rock"
+			scene.aims.clear()
+			scene.atk = null
+			scene.plan = null
+			if burn:
+				scene.atk = {"st": state, "weapons": [1] if reason == "excluded" else null}
+			else:
+				scene.plan = state
+				if reason == "aimed elsewhere":
+					scene.aims.append({"tid": other.id, "guns": [0]})
+				if reason in ["aimed elsewhere", "excluded"]:
+					scene.aims.append({"tid": foe.id, "guns": [1]})
+			scene.V = api.view()
+			scene._index_view()
+			var before := API.JSM.canon([ship, foe, other])
+			var rng: int = api.R.rng.rng_s
+			var row: Dictionary = scene._panel_info().weapons[0]
+			if row.why != reason or row.hit >= 0 or row.excluded != (reason == "excluded" and not burn):
+				_fail("Planned %s (burn %s) gave %s" % [reason, burn, row])
+			if before != API.JSM.canon([ship, foe, other]) or rng != api.R.rng.rng_s:
+				_fail("Planned rejection changed the live battle")
 	scene.free()
 
 

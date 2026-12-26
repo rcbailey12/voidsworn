@@ -19,8 +19,8 @@ RECIPE.md, AGENTS.md). Why: filed rulings never reached the documents builders r
 rules.
 
 0.3 **Which document wins.** This book, then the playbook for the area, then AGENTS.md, then briefs. HANDOFF.md and LOOP.md
-win for current status only. Between two of Ryan's rulings the later one wins, and the entry here is edited, never only a new
-ruling row. Why: old wording was left reading as the rule (R183). Set: Board. The numbered rules in the path-scoped files
+win for current status only. Between two of Ryan's rulings the later one wins, and the Board updates the live rule and its ruling
+file together (2.15). Why: old wording was left reading as the rule (R183). Set: Board. The numbered rules in the path-scoped files
 linked below are part of this book with the same priority.
 
 0.4 **A number in a document is a starting point judged by eye, unless it protects comfort, frame rate, saves, crashes or
@@ -258,6 +258,17 @@ plus an automatic check), and the one shared place the fix goes (2.17). The revi
 **One delivery owner through acceptance (issue 3991).** Keep one builder accountable across fix rounds. Reuse the builder's
 thread for round 2 when practical. Before every push, the builder runs the affected area's checks or self-test locally.
 
+**Pre-audit before the push (R600).** Before pushing a non-trivial PR, the builder must run a fresh, read-only adversarial
+pre-audit on its local `git diff origin/main...HEAD`. Use a fresh read-only subagent or an isolated pass over the diff. It
+hunts for edge cases, broken caller assumptions and gaps in the tests, and the builder settles what it finds before the push.
+- **Needed when** the PR touches `rules.gd`, `battle.gd`, `battle_api.gd`, `campaign.gd`, `fx*.gd`, `t3_kit.gd`, `map3d.gd`,
+  `review_verdict.js`, `main.gd` or `campaign_host.gd`, or is review tier 1 or 2, or its issue says `Tier: heavy`.
+- **Skip it on** tiny tier 0, pure-docs and single-file lint PRs.
+- It adds to the blind cross-model review after the push and never replaces it. It posts no verdict and counts as no review.
+
+Why: a trap found locally costs no hosted run and no review round. This is a written rule: no tool enforces it. Set: Ryan
+(SPEEDUP-PREAUDIT-1, issue 4698).
+
 **Small pull requests (R597).** One feature or subsystem per PR, with about 300 added source lines as a soft cap. Never bundle
 several UI or input features. Tests, saved results and generated files do not count. A PR that must be larger says why in its
 body.
@@ -289,6 +300,17 @@ the work listed in 3.13.
 **Rounds and the round 4 Chair gate (R597).** After round 2 only blockers hold the merge, and everything else goes to a
 follow-up issue. A PR that still fails at round 4 stops. Round 5 starts only after the Board Chair has done one of two things:
 named the one root cause as an invariant, with a differential or property fuzzer that proves it, or split the PR.
+
+**Blockers hold, nits do not: split and merge (R600).** In every round, blind reviewers must strictly separate the two.
+- **Real blockers:** bugs, crashes, data or save corruption, broken core invariants, wrong game rules and visible regressions.
+  An edge case that ordinary steps reach and that causes one of these is a blocker.
+- **Not blockers:** polish nits, cosmetic polish, and secondary or theoretical edge cases.
+- **Never hold a green PR in round 3, 4, 5 or later** over what is not a blocker. The reviewer lists it in the closing line and
+  posts `CODE PASS`. The Board logs what is worth doing as a follow-up note or issue, and the core PR merges.
+- **At the round 4 Chair gate and after,** the Chair prefers to split secondary edge polish into a small follow-up issue and
+  merge the verified core PR. A real blocker still needs one of the two Chair steps above.
+
+The review counts, green All checks and the visual `PASS` still apply. Set: Ryan (SPEEDUP-PREAUDIT-1, issue 4698).
 
 **One owner, one PC (R597).** Reviews protect Ryan's own Windows PC from accidents, crashes, stale files and lost work. An
 attacker who already has an account on it is not a threat here. Hostile symlinks or junctions, crafted glTF files and HTML
@@ -558,7 +580,7 @@ wound, death, hulk, debris piece, station, planet, rock, sky and sound follows t
 5. The standard's anti-drift checks stay green.
 6. AAA exterior lighting, faction micro-detail, true paint and metal separation and engine hygiene, with no lossy `.jpg`
    normal or ORM maps. BattleLens shockwaves, SSR and close-up DoF go on after one look test each; gravity lensing and scorch
-   decals wait for Ryan's pick (R554).
+   decals wait for Ryan's pick (R554). A kill cut and the death cards of `fx_death_vfx.gd` are never blurred (R601).
 
 A fix for one faction is made at the shared root for all six. Why: silo patches kept drifting. Set: Ryan (R420). Still binding
 from the follow-up rulings:

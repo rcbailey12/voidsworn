@@ -2,7 +2,7 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "sunward",
   "arc": "The Oath at the Hollow Sun",
-  "charge": "Cross three contested sectors and shatter the Eclipse siphon at the Hollow Sun before Vesper freezes.",
+  "charge": "Cross three sectors and break the Eclipse siphon at the Hollow Sun before Vesper freezes.",
   "prior_loss": "Two captains add {fallen_name} to the chalk list beside the dorsal hatch.",
   "prior_win": "",
   "beats": {
@@ -21,7 +21,7 @@
           {
             "k": "carry",
             "l": "Carry Seren's shard sunward",
-            "s": "Keep the shard for later and take their vault salvage. Its core signal pulls your hunter closer.",
+            "s": "You take a crate of vault salvage. The shard's signal moves the Hunter clock.",
             "out": "The wardens seal Seren's glowing fragment in a lead quench-box aboard your flagship and load a crate of vault salvage beside it.",
             "r": {
               "relic": 1,
@@ -54,7 +54,7 @@
         "text": [
           "A frozen Bastion wreck from an earlier crusade drifts dead across your lane. Its beacon still broadcasts jump routes toward the Hollow Sun, and {rival} is waiting behind it.",
           "{rival_line}",
-          "Pulling the route codes buys safer lanes ahead, though holding station gives {rival} room to close the trap. Your captains want to burn in now.",
+          "The route codes mean safer lanes ahead. Pulling them gives {rival} time to close the trap. Your captains want to burn in now.",
           {
             "t": "Seren's shard runs hot beside the beacon, pulling {rival} straight onto your bearing.",
             "if": "flag:vs_hand"
@@ -68,7 +68,7 @@
           {
             "k": "codes",
             "l": "Hold position and pull the route codes",
-            "s": "Download clean jump tables before the batteries die. Holding still gives your hunter time.",
+            "s": "The jump tables are worth credits. Holding still moves the Hunter clock.",
             "out": "The jump tables finish downloading right as the frozen bastion's last battery dies.",
             "r": {
               "cred": 50,
@@ -82,8 +82,8 @@
           {
             "k": "burn",
             "l": "Skip the codes and burn in now",
-            "s": "Leave the wreck dark and hit their vanguard while they are still turning.",
-            "out": "Your fleet slashes into {rival}'s vanguard mid-turn while the frozen wreck drifts dark behind you.",
+            "s": "Your captains hit the vanguard mid-turn and learn from it.",
+            "out": "Your fleet hits {rival}'s vanguard mid-turn. The frozen wreck goes dark behind you.",
             "r": {
               "xp": 15
             },
@@ -95,8 +95,8 @@
           {
             "k": "ring",
             "l": "Overcharge the beacon with Seren's shard",
-            "s": "Crack the shard through the relay to blind enemy trackers and broadcast clean routes.",
-            "out": "The core surge blasts clean route data across the sector and blinds {rival}'s trackers before Seren's shard splits cold.",
+            "s": "The pulse blinds the Hunter's trackers and burns out the shard.",
+            "out": "The surge sends route data across the sector and blinds {rival}'s trackers. Then Seren's shard splits and goes cold.",
             "r": {
               "payRelic": 1,
               "hunterClock": -2,
