@@ -10,6 +10,9 @@ extends RefCounted
 ##   scar_bar(...)            a hull or shield bar whose lost part stays as a bright scar for a moment, then drops.
 #
 ##   calibrate(ring)          Hollow Sun calibration ticks light in mechanical steps (targeting lock, map jump, loading).
+##   tooltip_group(host, card) one hover clock for rows that share a card (issue 4663): a short wait on the first, none on
+##                            the next, and a safe triangle for a pointer on its way from a row to its card.
+##   stage_focus(host)        the live 3D picture behind a menu or dialog goes slightly out of focus while it is up.
 ##
 ## Motifs (check 2), all on one grammar (check 3): 60-degree hex chamfers (the slant of a board hex), one bevel profile,
 ## one colour meaning table, two icon weights.
@@ -33,6 +36,8 @@ extends RefCounted
 ##   console_backdrop(k)      the opaque room behind a full-page console: a pool of gunmetal light over engraved hexes.
 ##   hex_floor(k)             a dark floor of engraved board hexes, repeating, to lay inside a recess.
 ##   calibration_edge(k, h)   a short vertical ladder of calibration ticks for the inner edge of a recess.
+##   concentric_box(inner, padding, k)   the box round a rounded StyleBoxFlat whose corners share the inner one's centres
+##                            (concentric_radius). Rounded flats only: the baked hex chamfers have no radius to nest.
 ##
 ## Utility versus identity (check 5): UTILITY for Settings, key hints, save and load, accessibility and raw hit % tables;
 ## IDENTITY for the active ship deck, the pinned target card, the shipyard arc bench and the sector jump map.
@@ -48,6 +53,8 @@ const Divider := preload("res://ui/theme/t3/t3_divider.gd")
 const ArcWedge := preload("res://ui/theme/t3/t3_arc_wedge.gd")
 const CalibRing := preload("res://ui/theme/t3/t3_calibration_ring.gd")
 const CalibEdge := preload("res://ui/theme/t3/t3_calibration_edge.gd")
+const TooltipGroup := preload("res://ui/theme/t3/t3_tooltip_group.gd")
+const StageFocus := preload("res://ui/theme/t3/t3_stage_focus.gd")
 
 const ART_DIR := "res://ui/theme/t3/"
 const ART_SCALE := 3.0   # the baked PNGs are 3x the design size
@@ -77,6 +84,13 @@ const PRESS_NUDGE := 1.5         # design px visual downward press detent
 const PRESS_SCALE := 0.985       # crisp centered micro-compression on press
 const HOVER_TIME := 0.055        # hover poise settle time
 const PRESS_RETURN := 0.06       # mechanical rebound after PRESS_HOLD
+# Issue 4663: hover cards and the focus pull behind a menu.
+const TIP_INITIAL_DELAY := 0.25  # the first hover in a group waits this long, so crossing a list flashes nothing...
+const TIP_RESET_DELAY := 0.40    # ...and the next opens at once, until the pointer has been on none of them for this long
+const TIP_DWELL := 0.15          # a pointer travelling to a card that stops nearing it for this long has changed its mind
+const TIP_SLOP := 6.0            # design px of slack round the safe triangle
+const STAGE_TIME := 0.18         # the picture behind a menu goes out of focus, and its dim rises, in this long
+const STAGE_BLUR := 0.03         # the engine's DOF amount in a 1080 picture: every shape still reads, only softer
 
 # ---------------------------------------------------------------- the corner, border and bevel grammar (check 3)
 const CHAMFER_SLOPE := 0.57735   # tan(30 deg): every cut rises this per unit of run, a pointy-top board hex's side
@@ -234,6 +248,32 @@ static func px(v: float, k: float) -> int:
 	return UiScale.px(v, k)
 
 
+# ---------------------------------------------------------------- concentric corners (issue 4663)
+# Two rounded corners read as one shape when their arcs share a centre: the outer radius is the inner radius plus the gap
+# between them. The same radius on both leaves the gap fat at the corner. This is for StyleBoxFlat corners alone; the
+# kit's own frames, wells and pills are cut on the 60-degree hex slant and nest by their art's margins.
+static func concentric_radius(inner_radius: float, padding: float) -> float:
+	return maxf(0.0, inner_radius + padding)
+
+
+# The box that wraps `inner` with `padding` design px all round. Each corner follows its own inner corner, and a square
+# inner corner stays square: a sharp point has no arc to share. Radius and margin round once, together, so the centres
+# still agree at a fractional UI scale.
+static func concentric_box(inner: StyleBoxFlat, padding: float, k: float, face := UiF2.OBSIDIAN_BG, edge := Color.TRANSPARENT, edge_w := 0.0) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	var pad := px(padding, k)
+	s.bg_color = face
+	s.border_color = edge
+	s.set_border_width_all(px(edge_w, k))
+	s.set_content_margin_all(pad)
+	for corner in [CORNER_TOP_LEFT, CORNER_TOP_RIGHT, CORNER_BOTTOM_RIGHT, CORNER_BOTTOM_LEFT]:
+		var radius := inner.get_corner_radius(corner)
+		s.set_corner_radius(corner, int(concentric_radius(radius, pad)) if radius > 0 else 0)
+	s.corner_detail = maxi(inner.corner_detail, 8)
+	s.anti_aliasing = inner.anti_aliasing
+	return s
+
+
 # ---------------------------------------------------------------- Reduce Motion
 # The player's setting (Settings > Reduce motion, main.settings["reduce_motion"]). Every motion call takes rm: true or
 # false forces it (tests, previews); null reads the setting through the node's tree.
@@ -256,6 +296,37 @@ static func _kill(node: Node, key: String) -> void:
 		if tw is Tween and tw.is_valid():
 			tw.kill()
 		node.remove_meta(key)
+
+
+# ---------------------------------------------------------------- hover cards and the picture behind (issue 4663)
+# One clock for triggers that share a card. popup_rect returns the open card's global rect (an empty one when it is hidden).
+# Then group.add(trigger, open, close, arm, disarm, focus) for each trigger. The group goes with its host.
+static func tooltip_group(host: Node, popup_rect := Callable(), k := 1.0, initial_delay := TIP_INITIAL_DELAY) -> TooltipGroup:
+	var group := TooltipGroup.new()
+	group.name = "TooltipGroup"
+	group.popup_rect = popup_rect
+	group.initial_delay = initial_delay
+	group.reset_delay = TIP_RESET_DELAY
+	group.dwell = TIP_DWELL
+	group.slop = float(px(TIP_SLOP, k))
+	host.add_child(group, false, Node.INTERNAL_MODE_BACK)
+	return group
+
+
+# Puts the live 3D picture behind `host` (a Control, or a CanvasLayer) out of focus for as long as the host shows. A second
+# call on the same host returns the stage it already has. Pass the overlay's scrim to stage.dim() so both rise together.
+static func stage_focus(host: Node, rm = null) -> StageFocus:
+	for child in host.get_children(true):
+		if child is StageFocus and not child.is_queued_for_deletion():
+			return child
+	var stage := StageFocus.new()
+	stage.name = "StageFocus"
+	stage.host = host
+	stage.rm = rm
+	stage.time = STAGE_TIME
+	stage.strength = STAGE_BLUR
+	host.add_child(stage, false, Node.INTERNAL_MODE_BACK)
+	return stage
 
 
 # ---------------------------------------------------------------- art loading (exact at every UI scale)

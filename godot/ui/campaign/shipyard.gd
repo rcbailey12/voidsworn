@@ -160,7 +160,7 @@ var _hover_label: Label = null
 var _hover_head: Label = null   # issue 4054 B3: the weapon's name and key stats, in the medium face, above the detail
 var _hover_row: Control = null
 var _hover_weapon_idx := -1
-var _hover_by_pointer := false
+var _tips: T3.TooltipGroup = null   # issue 4663: one hover clock for the gun rows and the stat tiles, which share the card
 var _hover_width_limit := -1.0
 var _hover_measured_size := Vector2.ZERO
 var _hover_place_below := false   # issue 4054 B3: a stat tile's card sits under the stat row, clear of ARMOR and the captain
@@ -1577,10 +1577,7 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		row_wrap.draw.connect(func():
 			if not row_wrap.has_focus() and row_wrap.get_meta("lit", false):
 				T3.draw_brackets(row_wrap, Rect2(Vector2.ZERO, row_wrap.size), T3.colour(&"edge_lit"), k, 10.0))
-		_wire_inspection(row_wrap, _show_weapon_hover.bind(row_wrap, info, i))
-		row_wrap.gui_input.connect(func(ev: InputEvent):
-			if ev is InputEventMouseButton:
-				_hide_weapon_hover(row_wrap))
+		_wire_inspection(row_wrap, _show_weapon_hover.bind(row_wrap, info, i), _point_at_weapon.bind(row_wrap, i))
 
 		var hrow := _row(10)
 		hrow.mouse_filter = MOUSE_FILTER_IGNORE
@@ -2513,34 +2510,47 @@ func _build_hover_card() -> void:
 	add_child(_hover_card)
 
 
+func _hover_card_rect() -> Rect2:
+	return _hover_card.get_global_rect() if is_instance_valid(_hover_card) and _hover_card.visible else Rect2()
+
+
+# The keys are on a button whose whole rule stands beside it (RewardCard.for_keys). That rule leaves when a card of the
+# yard's own opens, so a pointer on a row swaps one for the other instead of leaving the wrong one up for the wait.
+func _rule_open() -> bool:
+	return find_children("RewardFull*", "PanelContainer", true, false).any(func(rule): return rule.is_processing())
+
+
 # Tab exposes the same details as pointing. The inspector already scrolls to its focused child.
-func _wire_inspection(row: Control, reveal: Callable) -> void:
+# Issue 4663: `point` runs as the pointer arrives (a gun row lights its cone); `reveal` opens the card on the group's clock.
+func _wire_inspection(row: Control, reveal: Callable, point := Callable()) -> void:
 	row.focus_mode = FOCUS_ALL
 	var ring := GS.focus_ring(k)
 	row.draw.connect(func():
 		if row.has_focus(): row.draw_style_box(ring, Rect2(Vector2.ZERO, row.size)))
-	row.mouse_entered.connect(reveal)
-	row.mouse_exited.connect(func():
-		if not row.has_focus(): _hide_weapon_hover(row))
-	row.focus_entered.connect(func():
-		row.queue_redraw()
-		reveal.call())
-	row.focus_exited.connect(func():
-		row.queue_redraw()
-		_hide_weapon_hover(row))
-	row.tree_exiting.connect(_hide_weapon_hover.bind(row))
+	row.focus_entered.connect(row.queue_redraw)
+	row.focus_exited.connect(row.queue_redraw)
+	if _tips == null:
+		_tips = T3.tooltip_group(self, _hover_card_rect, k)
+		_tips.at_once = _rule_open
+	_tips.add(row, reveal, _hide_weapon_hover.bind(row), point, Callable(), true)
+
+
+# The row and its cone on the diagram light together, before any card.
+func _point_at_weapon(row: Control, weapon_idx: int) -> void:
+	if C.modal_d != null:
+		return
+	_hover_row = row
+	_hover_weapon_idx = weapon_idx
+	_hover_place_below = false
+	_light_row(weapon_idx)
+	if is_instance_valid(diagram):
+		diagram.set_highlight_weapon(weapon_idx)
 
 
 func _show_weapon_hover(row: Control, info: Dictionary, weapon_idx: int) -> void:
 	if not is_instance_valid(_hover_card) or not is_instance_valid(_hover_label) or C.modal_d != null:
 		return
-	_hover_row = row
-	_hover_weapon_idx = weapon_idx
-	_hover_place_below = false
-	_hover_by_pointer = row.get_global_rect().grow(4.0).has_point(get_global_mouse_position())
-	_light_row(weapon_idx)
-	if is_instance_valid(diagram):
-		diagram.set_highlight_weapon(weapon_idx)
+	_point_at_weapon(row, weapon_idx)
 	var tip_text := str(info.get("tooltip", ""))
 	if tip_text.is_empty():
 		_hover_card.hide()
@@ -2570,7 +2580,6 @@ func _show_tile_hover(tile: Control, caption: String) -> void:
 	_hover_row = tile
 	_hover_weapon_idx = -1
 	_hover_place_below = true
-	_hover_by_pointer = tile.get_global_rect().grow(4.0).has_point(get_global_mouse_position())
 	_light_row(-1)
 	if is_instance_valid(diagram):
 		diagram.set_highlight_weapon(-1)
@@ -2592,20 +2601,18 @@ func _hide_weapon_hover(row: Control = null) -> void:
 	_hover_row = null
 	_hover_weapon_idx = -1
 	_hover_place_below = false
-	_hover_by_pointer = false
 	if is_instance_valid(_hover_card):
 		_hover_card.hide()
 	_light_row(-1)
 	if is_instance_valid(diagram):
 		diagram.set_highlight_weapon(-1)
 	set_process(false)
+	if row == null and is_instance_valid(_tips):   # the yard changed under the pointer: the group lets go too
+		_tips.dismiss()
 
 
 func _process(_delta: float) -> void:
 	if not is_instance_valid(_hover_row) or not _hover_row.is_visible_in_tree() or C.modal_d != null:
-		_hide_weapon_hover()
-		return
-	if _hover_by_pointer and not _hover_row.has_focus() and not _hover_row.get_global_rect().grow(3.0).has_point(get_global_mouse_position()):
 		_hide_weapon_hover()
 		return
 	_position_hover_card()

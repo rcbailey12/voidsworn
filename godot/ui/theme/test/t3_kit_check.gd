@@ -12,6 +12,15 @@ extends SceneTree
 #      row has its hairline and dims its words when the control is disabled; the key hint's keycap fits and a click runs it.
 #   6. The level gauge (issue 3891 run 2): steel-rimmed recessed cells that stand off the identity face, VERD fill.
 #   7. The scale caches stay bounded through a slow window resize, and a scale still in use is never dropped (issue 4478).
+#   8. The tooltip group (issue 4663), stepped by hand: the first card waits, the next opens at once, the group goes cold
+#      after its idle time, a press, a scrolled row, the keyboard and a teardown each close cleanly, and no row ever moves.
+#   9. Its safe triangle: the near corners from every side, a diagonal to the card that wakes no row on the way, and a
+#      pointer that stops, turns away, clicks or comes back.
+#  10. Concentric corners share their centres at every UI scale; the baked hex chamfers are untouched.
+#  11. The staged focus: the lens on the render server rises with the dim, starts from the owner's own blur, is shared by
+#      stacked overlays and is handed back exactly; the camera node is never written to; Reduce Motion is instant; no
+#      camera, an orthographic one, physical attributes and the Compatibility renderer get the dim alone; only live views
+#      behind the overlay are touched.
 # Run: godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -63,6 +72,13 @@ func _run() -> void:
 	await _check_controls(1.0)
 	await _check_controls(1.3)
 	await _check_controls(2.0)
+	_check_tips()
+	await _check_tips_teardown()
+	_check_safe_triangle()
+	_check_tip_walks()
+	_check_concentric()
+	await _check_stage()
+	_check_stage_views()
 	print("t3_kit_check: %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
 
@@ -556,3 +572,634 @@ func _check_controls(k: float) -> void:
 	check((head.get_child(1) as Control).custom_minimum_size.y >= UiScale.px(8, k) - 1, "the section head carries its fine tick rule at k %.0f" % k)
 	screen.queue_free()
 	await process_frame
+
+
+# ---------------------------------------------------------------- 8 and 9: the tooltip group and its safe triangle
+# Three rows in a column with a card to their right. `move` pushes one mouse motion through the window, so the engine
+# itself sends the rows their signals; `step` is one frame of the group's clock.
+class Hover extends RefCounted:
+	var host := Control.new()
+	var rows: Array[Control] = []
+	var card := Rect2(420, 200, 200, 120)
+	var group: Kit.TooltipGroup
+	var said: Array[String] = []
+	var at := Vector2(2, 2)
+	var shown := ""
+
+	func _init(parent: Node, count := 3) -> void:
+		parent.add_child(host)
+		host.size = Vector2(800, 800)
+		group = Kit.tooltip_group(host, func() -> Rect2: return card if shown != "" else Rect2())
+		group.manual = true
+		move(at)
+		for i in count:
+			var row := Control.new()
+			row.name = "ABCDEFGH"[i]
+			row.position = Vector2(100, 200 + i * 60)
+			row.size = Vector2(300, 52)
+			host.add_child(row)
+			rows.append(row)
+			group.add(row, _open.bind(str(row.name)), _close.bind(str(row.name)), _say.bind("arm " + row.name), _say.bind("disarm " + row.name))
+
+	func _say(words: String) -> void: said.append(words)
+	func _open(id: String) -> void: shown = id; said.append("open " + id)
+	func _close(id: String) -> void:
+		if shown == id: shown = ""
+		said.append("close " + id)
+
+	func move(to: Vector2) -> void:
+		at = to
+		var motion := InputEventMouseMotion.new()
+		motion.position = to
+		motion.global_position = to
+		Input.parse_input_event(motion)   # through the whole input path, so the engine's own idea of the mouse agrees
+		Input.flush_buffered_events()
+
+	func step(sec: float) -> void: group.advance(sec)
+
+	func press() -> void:
+		for down in [true, false]:
+			var click := InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = down
+			click.position = at
+			click.global_position = at
+			Input.parse_input_event(click)
+			Input.flush_buffered_events()
+
+	func under() -> Control:
+		for row in rows:
+			if row.is_visible_in_tree() and row.get_global_rect().has_point(at): return row
+		return null
+
+	# A straight sweep at `speed` px a second, one 60 Hz frame at a time; returns every card shown on the way.
+	func sweep(to: Vector2, speed := 900.0) -> Array[String]:
+		var seen: Array[String] = []
+		while at != to:
+			move(at.move_toward(to, speed / 60.0))
+			step(1.0 / 60.0)
+			if seen.is_empty() or seen.back() != shown: seen.append(shown)
+		return seen
+
+	func rest_on(i: int) -> void:
+		move(rows[i].get_global_rect().get_center())
+		step(Kit.TIP_INITIAL_DELAY + 0.001)
+
+	func free_all() -> void: host.free()
+
+
+func _check_tips() -> void:
+	root.size = Vector2i(1920, 1080)
+	var h := Hover.new(stage)
+	var places := h.rows.map(func(r: Control) -> Rect2: return r.get_global_rect())
+	h.move(h.rows[0].get_global_rect().get_center())
+	check(h.said == ["arm A"] and h.shown == "", "8: a row lights as the pointer arrives, before any card (%s)" % [h.said])
+	h.step(Kit.TIP_INITIAL_DELAY - 0.01)
+	check(h.shown == "" and not h.group.is_warm(), "8: the first card in a group waits out the delay")
+	h.step(0.02)
+	check(h.shown == "A" and h.group.is_warm(), "8: the first card opens after %.2f s" % Kit.TIP_INITIAL_DELAY)
+	h.said.clear()
+	h.move(h.rows[1].get_global_rect().get_center())
+	check(h.shown == "B" and h.said == ["close A", "disarm A", "arm B", "open B"], "8: the next row's card opens on the pointer's own event, after the last one closed (%s)" % [h.said])
+	h.move(Vector2(20, 230))
+	check(h.shown == "" and h.group.current() == null, "8: leaving the rows for open ground closes the card")
+	h.step(Kit.TIP_RESET_DELAY - 0.01)
+	h.move(h.rows[2].get_global_rect().get_center())
+	check(h.shown == "C", "8: back inside %.2f s, the group is still warm" % Kit.TIP_RESET_DELAY)
+	h.move(Vector2(20, 230))
+	h.step(Kit.TIP_RESET_DELAY + 0.01)
+	check(not h.group.is_warm() and not h.group.is_processing(), "8: %.2f s on no row and the group is cold, with nothing left running" % Kit.TIP_RESET_DELAY)
+	h.move(h.rows[0].get_global_rect().get_center())
+	check(h.shown == "", "8: a cold group waits again")
+	h.step(0.1)
+	h.move(Vector2(20, 230))
+	h.step(0.3)
+	h.move(h.rows[1].get_global_rect().get_center())
+	check(h.shown == "" and not h.said.slice(-3).has("open A"), "8: a row crossed too fast opens nothing and warms nothing")
+	# a press gets the card out of the way; the row keeps its light until the pointer goes
+	h.step(0.3)
+	h.said.clear()
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	h.rows[1].gui_input.emit(press)
+	h.step(1.0)
+	check(h.shown == "" and h.said == ["close B"] and h.group.current() == h.rows[1], "8: a press closes the card, keeps the row lit and does not bring it back (%s)" % [h.said])
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(h.rows[1].get_global_rect().get_center())
+	check(h.shown == "B", "8: the card opens again when the pointer comes back")
+	# a row that slides out from under a still pointer sends no exit
+	h.rows[1].position.y += 400.0
+	h.step(0.016)
+	check(h.shown == "", "8: a row that scrolls away takes its card along")
+	h.rows[1].position.y -= 400.0
+	check(h.rows.map(func(r: Control) -> Rect2: return r.get_global_rect()) == places, "8: no row moved or grew at any step")
+	# signals with no pointer behind them: the keyboard, or a screen showing a row itself
+	h.move(Vector2(20, 230))
+	h.step(1.0)
+	h.rows[2].mouse_entered.emit()
+	check(h.shown == "C", "8: a hover that did not come from the pointer opens at once")
+	h.rows[2].mouse_exited.emit()
+	check(h.shown == "", "8: and closes at once")
+	h.rows[2].hide()
+	h.group.show_now(h.rows[0])
+	h.rows[0].hide()
+	h.step(0.016)
+	check(h.shown == "", "8: a hidden row drops its card")
+	# another card is being read elsewhere on the screen: this one swaps with it
+	h.rows[2].show()
+	h.step(1.0)
+	var elsewhere := [true]
+	h.group.at_once = func() -> bool: return elsewhere[0]
+	h.move(h.rows[2].get_global_rect().get_center())
+	check(h.shown == "C", "8: a cold group with another card already up on the screen does not wait")
+	h.move(Vector2(20, 230))
+	h.step(1.0)
+	elsewhere[0] = false
+	h.move(h.rows[2].get_global_rect().get_center())
+	check(h.shown == "", "8: and waits as usual once that card is gone")
+	h.free_all()
+
+
+func _check_tips_teardown() -> void:
+	var h := Hover.new(stage)
+	h.rest_on(0)
+	h.said.clear()
+	var kept := h.rows[0]
+	kept.reparent(stage)   # moving a row out of its list is the row leaving the tree
+	check(h.shown == "" and h.said == ["close A"], "8: a row leaving the tree closes its card and leaves its preview to the next page (%s)" % [h.said])
+	check(kept.mouse_entered.get_connections().is_empty() and kept.gui_input.get_connections().is_empty() and kept.tree_exiting.get_connections().is_empty(), "8: a row that left keeps no wire to the group")
+	h.step(1.0)
+	h.rest_on(1)
+	h.said.clear()
+	var outside := Control.new()
+	stage.add_child(outside)
+	h.group.add(outside, h._open.bind("X"), h._close.bind("X"))
+	h.group.free()
+	check(h.shown == "" and h.said == ["close B"], "8: the group closes its card on the way out (%s)" % [h.said])
+	check(outside.mouse_entered.get_connections().is_empty() and h.rows[1].mouse_entered.get_connections().is_empty(), "8: a freed group leaves no wire on any row")
+	outside.free()
+	# letting go of a row can move the pointer on from inside the callback (the engine re-sends the mouse on a cursor change)
+	var n := Hover.new(stage)
+	n.group.add(n.rows[0], n._open.bind("A"), n._close.bind("A"), Callable(), n.move.bind(Vector2(20, 230)))
+	n.rest_on(0)
+	n.move(n.rows[1].get_global_rect().get_center())
+	n.step(0.016)
+	check(n.shown == "" and n.group.current() == null, "8: a row the pointer has already left by the time its turn comes never opens (%s)" % n.shown)
+	n.free_all()
+	kept.free()
+	h.host.free()
+	# keyboard focus holds a card the pointer leaves
+	var f := Hover.new(stage, 1)
+	f.rows[0].focus_mode = Control.FOCUS_ALL
+	f.group.add(f.rows[0], f._open.bind("A"), f._close.bind("A"), Callable(), Callable(), true)
+	f.rows[0].grab_focus()
+	check(f.shown == "A", "8: keyboard focus opens the card with no wait")
+	f.move(f.rows[0].get_global_rect().get_center())
+	f.move(Vector2(20, 230))
+	f.step(0.5)
+	check(f.shown == "A", "8: the pointer passing over a focused row does not take its card")
+	f.rows[0].release_focus()
+	check(f.shown == "", "8: the card goes with the focus")
+	f.free_all()
+	# the game's own clock: real seconds, whatever the battle's time scale
+	var r := Hover.new(stage)
+	r.group.manual = false
+	Engine.time_scale = 0.1
+	var began := Time.get_ticks_msec()
+	r.move(r.rows[0].get_global_rect().get_center())
+	while r.shown == "" and Time.get_ticks_msec() - began < 4000:
+		await process_frame
+	var took := (Time.get_ticks_msec() - began) / 1000.0
+	Engine.time_scale = 1.0
+	check(r.shown == "A" and took >= Kit.TIP_INITIAL_DELAY - 0.02 and took < 2.0, "8: slowed time does not slow a hover (%.2f s at a tenth of the speed)" % took)
+	r.free_all()
+
+
+func _check_safe_triangle() -> void:
+	const Tips := Kit.TooltipGroup
+	var card := Rect2(400, 200, 200, 100)
+	for row: Array in [
+		["left of it", Vector2(100, 250), Vector2(400, 200), Vector2(400, 300)],
+		["right of it", Vector2(900, 250), Vector2(600, 200), Vector2(600, 300)],
+		["above it", Vector2(500, 50), Vector2(400, 200), Vector2(600, 200)],
+		["below it", Vector2(500, 700), Vector2(400, 300), Vector2(600, 300)],
+		["off its upper left corner", Vector2(100, 50), Vector2(600, 200), Vector2(400, 300)],
+		["off its lower right corner", Vector2(900, 700), Vector2(400, 300), Vector2(600, 200)],
+	]:
+		var got := Tips.near_corners(row[1], card)
+		check(got.has(row[2]) and got.has(row[3]), "9: the near corners seen from %s are the two its outline ends at (%s)" % [row[0], got])
+	var apex := Vector2(100, 250)
+	check(Tips.in_safe_triangle(Vector2(250, 250), apex, card) and Tips.in_safe_triangle(Vector2(250, 226), apex, card) and Tips.in_safe_triangle(Vector2(250, 274), apex, card), "9: points between the apex and both corners are safe")
+	check(not Tips.in_safe_triangle(Vector2(250, 220), apex, card) and not Tips.in_safe_triangle(Vector2(250, 280), apex, card) and not Tips.in_safe_triangle(Vector2(60, 250), apex, card), "9: points past either edge or behind the apex are not")
+	check(Tips.in_safe_triangle(Vector2(550, 290), apex, card), "9: the card itself is safe")
+	# the trip: from row A down and right across B to a card that hangs low
+	var h := Hover.new(stage)
+	h.card = Rect2(420, 200, 200, 300)
+	h.rest_on(0)
+	h.move(Vector2(330, 250))
+	h.step(0.016)
+	h.said.clear()
+	var seen := h.sweep(Vector2(500, 380))
+	check(seen == ["A"] and h.said.is_empty(), "9: a diagonal to the card keeps it open and wakes no row on the way (%s, %s)" % [seen, h.said])
+	h.step(2.0)
+	check(h.shown == "A", "9: resting on the card keeps it open")
+	h.move(Vector2(500, 700))
+	h.step(0.016)
+	check(h.shown == "", "9: leaving the card for open ground closes it")
+	# straight down the list: every row in turn, none held back
+	h.rest_on(0)
+	seen = h.sweep(h.rows[2].get_global_rect().get_center())
+	check(seen.filter(func(s: String) -> bool: return s != "") == ["A", "B", "C"], "9: straight down the list opens each row in turn (%s)" % [seen])
+	h.move(h.rows[1].get_global_rect().get_center())
+	h.step(0.016)
+	check(h.shown == "B", "9: a jump from row to row is never taken for a trip to the card")
+	# changing one's mind on the way
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(Vector2(330, 250))
+	h.step(0.016)
+	h.move(Vector2(345, 268))
+	h.step(0.016)
+	check(h.shown == "A" and h.group.is_holding(h.rows[0]), "9: on row B, still travelling, A's card stays")
+	h.step(Kit.TIP_DWELL - 0.03)
+	check(h.shown == "A", "9: a short pause on the way is not a change of mind")
+	h.step(0.05)
+	check(h.shown == "B" and not h.group.is_holding(), "9: stopping on B for %.2f s opens B with no further wait" % Kit.TIP_DWELL)
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(Vector2(330, 250))
+	h.step(0.016)
+	h.move(Vector2(345, 268))
+	h.step(0.016)
+	h.move(Vector2(300, 285))
+	h.step(0.016)
+	check(h.shown == "B", "9: turning away from the card opens the row under the pointer at once")
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(Vector2(330, 250))
+	h.step(0.016)
+	h.move(Vector2(345, 268))
+	h.move(Vector2(330, 245))
+	h.step(1.0)
+	check(h.shown == "A" and not h.group.is_holding(), "9: back on its own row, the card simply stays")
+	h.move(Vector2(345, 268))
+	h.shown = ""   # the screen took the card away under the pointer
+	h.step(0.016)
+	check(h.shown == "B", "9: with no card left to reach, the row under the pointer has its turn")
+	h.move(h.rows[0].get_global_rect().get_center())
+	h.move(Vector2(330, 250))
+	h.step(0.016)
+	h.move(Vector2(345, 268))
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	h.rows[1].gui_input.emit(press)
+	h.step(0.5)
+	check(h.shown == "" and h.group.current() == null, "9: a click on a row crossed on the way ends the trip with no card in its way")
+	for way in ["hidden", "taken out"]:
+		h.rest_on(0)
+		h.move(Vector2(330, 250))
+		h.step(0.016)
+		h.move(Vector2(345, 268))
+		var held := h.shown == "A" and h.group.is_holding()
+		if way == "hidden": h.rows[0].hide()
+		else: h.host.remove_child(h.rows[0])
+		h.step(0.016)
+		check(held and h.shown == "B", "9: when the open card's row is %s, the row under the pointer has its turn (%s)" % [way, h.shown])
+		h.rows[0].show()
+	h.rows[0].free()
+	h.free_all()
+
+
+# Random walks (seeded, so the same every run): drifts, jumps, trips to the card, presses, and rows that hide or scroll.
+# After every step at most one row is lit, at most one card is up, and the card belongs to the lit row. A pointer that
+# comes to rest has the card of the row under it, or none.
+func _check_tip_walks() -> void:
+	const CARDS := [Rect2(420, 200, 200, 120), Rect2(420, 420, 240, 160), Rect2(10, 180, 80, 200), Rect2(150, 40, 220, 120), Rect2(420, 60, 180, 90)]
+	var dice := RandomNumberGenerator.new()
+	var faults: Array[String] = []
+	var held := 0
+	var rests := 0
+	var up_at_rest := 0
+	for walk in 120:
+		dice.seed = hash("walk %d" % walk)
+		var h := Hover.new(stage, 5)
+		h.card = CARDS[walk % CARDS.size()]
+		var lit := ""
+		var up := ""
+		var pressed: Control = null   # its card stays away until the pointer leaves it
+		for turn in 60:
+			var path: Array[Vector2] = []
+			var does := dice.randi() % 9
+			match does:
+				0: path = [h.at + Vector2.from_angle(dice.randf() * TAU) * dice.randf_range(1.0, 40.0)]
+				1, 2: path = [h.rows[dice.randi() % 5].get_global_rect().get_center() + Vector2(dice.randf_range(-160.0, 160.0), dice.randf_range(-30.0, 30.0))]
+				3, 4, 5:
+					var to := h.card.position + h.card.size * Vector2(dice.randf(), dice.randf())
+					var from := h.at
+					for i in dice.randi_range(1, 14):
+						from = from.move_toward(to, dice.randf_range(3.0, 40.0))
+						path.append(from)
+				6:
+					h.press()
+					pressed = h.under()
+				7:
+					if h.group.current() != null and dice.randi() % 2 == 0: h.group.current().hide()
+					else: for row in h.rows: row.show()
+				8:
+					var by := dice.randf_range(-70.0, 70.0)
+					for row in h.rows: row.position.y += by
+			if path.is_empty(): path = [h.at]
+			for to in path:
+				var was := h.under()
+				h.move(to.clamp(Vector2.ONE, Vector2(790, 790)))
+				if h.under() != was or was == null or does >= 7: pressed = null
+				h.step(dice.randf_range(0.0, 0.03))
+				held += int(h.group.is_holding())
+			if does >= 7:   # whatever moved under the pointer, start the next turn from open ground
+				h.move(Vector2(795, 795))
+			if dice.randi() % 3 == 0:
+				for i in 30: h.step(1.0 / 60.0)
+				rests += 1
+				up_at_rest += int(h.shown != "")
+				var want := "" if h.under() == null or h.under() == pressed else str(h.under().name)
+				if h.shown != want and not (h.shown != "" and h.card.has_point(h.at)):
+					faults.append("walk %d turn %d: at rest on '%s' with the card of '%s'" % [walk, turn, want, h.shown])
+			for words in h.said:
+				var id := words.get_slice(" ", 1)
+				match words.get_slice(" ", 0):
+					"arm":
+						if lit != "": faults.append("walk %d turn %d: %s lit over %s" % [walk, turn, id, lit])
+						lit = id
+					"disarm": lit = "" if lit == id else lit
+					"open":
+						if up != "" or lit != id: faults.append("walk %d turn %d: %s opened over '%s' with '%s' lit" % [walk, turn, id, up, lit])
+						up = id
+					"close": up = "" if up == id else up
+			h.said.clear()
+			if up != h.shown or h.group.is_open() != (up != "") or (h.group.current() == null and lit != ""):
+				faults.append("walk %d turn %d: '%s' up, '%s' lit, the group on %s" % [walk, turn, up, lit, h.group.current()])
+		h.free_all()
+	check(faults.is_empty(), "9: %d random walks keep one lit row and its one card (%d faults, first: %s)" % [120, faults.size(), faults.slice(0, 2)])
+	check(held > 500 and rests > 500 and up_at_rest > 100, "9: the walks held a card %d times and rested %d times, %d of them on a card" % [held, rests, up_at_rest])
+
+
+# ---------------------------------------------------------------- 10: concentric corners
+func _check_concentric() -> void:
+	check(Kit.concentric_radius(6.0, 10.0) == 16.0 and Kit.concentric_radius(16.0, -10.0) == 6.0 and Kit.concentric_radius(4.0, -10.0) == 0.0, "10: the outer radius is the inner radius plus the gap, inward too, and never below a sharp corner")
+	var inner := StyleBoxFlat.new()
+	inner.set_corner_radius(CORNER_TOP_LEFT, 6)
+	inner.set_corner_radius(CORNER_TOP_RIGHT, 12)
+	inner.set_corner_radius(CORNER_BOTTOM_RIGHT, 3)
+	for k: float in [0.6, 0.9, 1.0, 1.3, 1.5, 2.2]:
+		var box := Kit.concentric_box(inner, 9.0, k, Color.BLACK, Color.WHITE, 1.0)
+		var shared := true
+		for corner: int in [CORNER_TOP_LEFT, CORNER_TOP_RIGHT, CORNER_BOTTOM_RIGHT]:
+			# the distance from the outer edge to the arc's centre, seen from the outer box and through the inner one
+			shared = shared and is_equal_approx(box.get_corner_radius(corner), box.get_margin(SIDE_LEFT) + inner.get_corner_radius(corner))
+		check(shared, "10: k %.1f: each outer arc shares its inner arc's centre" % k)
+		check(box.get_corner_radius(CORNER_BOTTOM_LEFT) == 0, "10: k %.1f: a square inner corner keeps a square outer one" % k)
+	check(inner.get_corner_radius(CORNER_TOP_LEFT) == 6 and inner.get_margin(SIDE_LEFT) == 0.0, "10: the inner box is read, never changed")
+	for name: String in Kit.ART_SPECS:
+		if not Kit.ART_SPECS[name].get("tile", false) and not Kit.art_box(name, 1.0) is StyleBoxTexture:
+			check(false, "10: %s is still the baked hex-chamfer art" % name)
+	check(Kit.frame_box(Kit.IDENTITY, 1.0) is StyleBoxTexture and Kit.frame_box(Kit.UTILITY, 1.0) is StyleBoxTexture, "10: the kit's frames keep their baked 60-degree chamfers")
+
+
+# ---------------------------------------------------------------- 11: stage the focus
+class Backdrop extends RefCounted:
+	var box := Node.new()
+	var world := Node3D.new()
+	var camera := Camera3D.new()
+	var sent := {}   # camera instance id -> the attributes the render server was last given
+
+	func _init(parent: Node) -> void:
+		parent.add_child(box)
+		box.add_child(world)
+		world.add_child(camera)
+		camera.current = true
+
+	func overlay(rm: Variant = false) -> Control:
+		var panel := Control.new()
+		panel.size = Vector2(1920, 1080)
+		box.add_child(panel)
+		stage_on(panel, rm)
+		return panel
+
+	func stage_on(panel: Node, rm: Variant = false) -> Kit.StageFocus:
+		var s := Kit.stage_focus(panel, rm)
+		s.manual = true
+		s.renderer = "forward_plus"
+		s.lens_sent.connect(func(cam: Camera3D, attributes: CameraAttributes) -> void: sent[cam.get_instance_id()] = attributes)
+		s.advance(0.0)
+		return s
+
+	func last(cam: Camera3D = null) -> CameraAttributes: return sent.get((cam if cam != null else camera).get_instance_id())
+	func lens(cam: Camera3D = null) -> CameraAttributesPractical: return Kit.StageFocus.lens_on(cam if cam != null else camera)
+
+	func view(parent: Node, area: Rect2, mode := SubViewport.UPDATE_ALWAYS) -> Camera3D:
+		var holder := SubViewportContainer.new()
+		holder.stretch = true
+		holder.position = area.position
+		holder.size = area.size
+		var vp := SubViewport.new()
+		vp.own_world_3d = true
+		var cam := Camera3D.new()
+		vp.add_child(cam)
+		holder.add_child(vp)
+		parent.add_child(holder)
+		vp.render_target_update_mode = mode   # after entering: the container switches its viewport on as it appears
+		cam.current = true
+		return cam
+
+
+func _settings_of(lens: CameraAttributes) -> Dictionary:
+	var out := {}
+	for p in lens.get_property_list():
+		if int(p["usage"]) & PROPERTY_USAGE_STORAGE:
+			out[p["name"]] = lens.get(p["name"])
+	return out
+
+
+func _check_stage() -> void:
+	var b := Backdrop.new(root)
+	var panel := b.overlay()
+	var s := Kit.stage_focus(panel)
+	check(panel.get_child_count() == 0 and panel.get_child_count(true) == 1 and Kit.stage_focus(panel) == s, "11: one stage per overlay, out of the way of its own children")
+	var scrim := ColorRect.new()
+	scrim.color = Color(0, 0, 0, 0.55)
+	panel.add_child(scrim)
+	s.dim(scrim)
+	check(scrim.self_modulate.a == 0.0 and s.level() == 0.0, "11: the dim starts from nothing")
+	s.advance(Kit.STAGE_TIME * 0.5)
+	var half := b.lens().dof_blur_amount
+	var whole := Kit.StageFocus.amount_for(b.camera, Kit.STAGE_BLUR)
+	check(half > 0.0 and half < whole and scrim.self_modulate.a > 0.0 and scrim.self_modulate.a < 1.0, "11: blur and dim rise together (%.3f, %.2f)" % [half, scrim.self_modulate.a])
+	s.advance(Kit.STAGE_TIME)
+	check(b.last() == b.lens() and b.lens().dof_blur_far_enabled and is_equal_approx(b.lens().dof_blur_amount, whole) and scrim.self_modulate.a == 1.0, "11: %.2f s later the picture is out of focus" % Kit.STAGE_TIME)
+	check(b.camera.attributes == null and scrim.color == Color(0, 0, 0, 0.55), "11: the camera node and the scrim's colour are never written to")
+	panel.free()
+	check(b.sent.has(b.camera.get_instance_id()) and b.last() == null and not b.camera.has_meta(Kit.StageFocus.LENS), "11: closing gives the camera back with no attributes, as it was")
+
+	# a camera whose owner already drives a lens
+	var own := CameraAttributesPractical.new()
+	own.exposure_multiplier = 1.4
+	own.dof_blur_far_enabled = true
+	own.dof_blur_far_distance = 90.0
+	own.dof_blur_far_transition = 40.0
+	own.dof_blur_amount = 0.075
+	own.dof_blur_near_enabled = true
+	own.dof_blur_near_distance = 3.0
+	b.camera.attributes = own
+	var before := _settings_of(own)
+	panel = b.overlay()
+	s = Kit.stage_focus(panel)
+	check(b.lens() != own and is_equal_approx(b.lens().dof_blur_far_distance, 90.0) and is_equal_approx(b.lens().dof_blur_amount, 0.075), "11: the pull starts from the owner's own blur, so nothing jumps")
+	s.advance(1.0)
+	check(is_equal_approx(b.lens().exposure_multiplier, 1.4) and b.lens().dof_blur_near_enabled and is_equal_approx(b.lens().dof_blur_near_distance, 3.0) and is_equal_approx(b.lens().dof_blur_amount, 0.075) and b.lens().dof_blur_far_distance < 1.0, "11: staged, the picture keeps the owner's exposure and near blur and never gets sharper than it was")
+	own.exposure_multiplier = 0.7   # the owner's cut goes on under the menu
+	s.advance(0.016)
+	check(is_equal_approx(b.lens().exposure_multiplier, 0.7), "11: what the owner changes meanwhile shows the same frame")
+	own.exposure_multiplier = 1.4
+	panel.free()
+	check(b.camera.attributes == own and b.last() == own and _settings_of(own) == before, "11: closing hands back the owner's very lens with every setting as it was")
+
+	# Settings over Pause, closed in either order
+	for first_out in [0, 1]:
+		var panels := [b.overlay(), null]
+		Kit.stage_focus(panels[0]).advance(1.0)
+		var full := b.lens().dof_blur_far_distance
+		panels[1] = b.overlay()
+		check(is_equal_approx(b.lens().dof_blur_far_distance, full) and Kit.stage_focus(panels[1]).level() == 1.0, "11: a second overlay starts at the blur already up")
+		panels[first_out].free()
+		check(b.last() == b.lens() and b.lens() != null and is_equal_approx(b.lens().dof_blur_far_distance, full), "11: with one of the two gone (%d) the picture holds" % first_out)
+		panels[1 - first_out].free()
+		check(b.last() == own and b.lens() == null, "11: the last one out gives the lens back")
+
+	# hidden, shown, switched off
+	panel = b.overlay()
+	s = Kit.stage_focus(panel)
+	s.advance(1.0)
+	panel.hide()
+	s.advance(0.016)
+	check(b.last() == own and s.level() == 0.0, "11: a hidden overlay lets go")
+	s.through_hide = true
+	s.advance(1.0)
+	check(b.last() == b.lens() and b.lens() != null, "11: unless another panel is standing in for it")
+	s.on = false
+	s.advance(0.016)
+	check(b.last() == own and not s.is_processing() and not node_added.is_connected(s._on_node_added), "11: a stage switched off runs nothing")
+	s.on = true
+	s.advance(1.0)
+	check(b.last() == b.lens() and b.lens() != null, "11: and comes back when switched on")
+
+	# the camera changes hands, and goes, while staged
+	var other := Camera3D.new()
+	b.world.add_child(other)
+	other.current = true
+	s.advance(0.016)
+	check(b.last() == own and b.lens() == null and b.last(other) == b.lens(other) and b.lens(other) != null, "11: the blur follows the camera in use and frees the last one")
+	other.free()
+	b.camera.current = true
+	s.advance(0.016)
+	check(b.last() == b.lens() and b.lens() != null, "11: a camera freed under the menu is no trouble")
+	panel.free()
+	check(b.last() == own, "11: and its successor comes back whole")
+
+	# Reduce Motion
+	panel = b.overlay(true)
+	check(Kit.stage_focus(panel).level() == 1.0, "11: Reduce Motion has it all in the opening frame")
+	panel.free()
+	Kit.force_reduce_motion = true
+	panel = b.overlay(null)
+	check(Kit.stage_focus(panel).level() == 1.0, "11: also when it is read from the player's setting")
+	Kit.force_reduce_motion = null
+	panel.free()
+
+	# where the blur has no place, the dim still does its work
+	var physical := CameraAttributesPhysical.new()
+	for why: String in ["the Compatibility renderer", "an orthographic camera", "physical attributes", "no camera"]:
+		b.sent.clear()
+		panel = Control.new()
+		b.box.add_child(panel)
+		if why == "an orthographic camera": b.camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		if why == "physical attributes": b.camera.attributes = physical
+		if why == "no camera": b.camera.current = false
+		scrim = ColorRect.new()
+		panel.add_child(scrim)
+		s = Kit.stage_focus(panel, false)
+		s.manual = true
+		s.renderer = "gl_compatibility" if why == "the Compatibility renderer" else "forward_plus"
+		s.advance(0.0)   # the opening step ran before the renderer had its stand-in name
+		s.lens_sent.connect(func(cam: Camera3D, attributes: CameraAttributes) -> void: b.sent[cam.get_instance_id()] = attributes)
+		s.dim(scrim)
+		s.advance(1.0)
+		check(b.sent.is_empty() and b.lens() == null and scrim.self_modulate.a == 1.0, "11: %s: dim only, no lens" % why)
+		panel.free()
+		b.camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+		b.camera.attributes = own
+		b.camera.current = true
+
+	# a CanvasLayer overlay with the game paused, on its own clock
+	var menu := CanvasLayer.new()
+	menu.layer = 60
+	b.box.add_child(menu)
+	s = b.stage_on(menu)
+	s.manual = false
+	paused = true
+	var began := Time.get_ticks_msec()
+	while s.level() < 1.0 and Time.get_ticks_msec() - began < 4000:
+		await process_frame
+	check(s.level() == 1.0, "11: the pull finishes while the game is paused")
+	paused = false
+	menu.visible = false
+	await process_frame
+	await process_frame
+	check(b.last() == own, "11: a menu layer that is put away lets go")
+	menu.free()
+	b.box.free()
+
+
+# The other pictures: 3D views drawn inside the interface (the sector map, the shipyard's bay).
+func _check_stage_views() -> void:
+	root.size = Vector2i(1920, 1080)
+	var b := Backdrop.new(root)
+	var layer := CanvasLayer.new()
+	layer.layer = 20
+	b.box.add_child(layer)
+	var page := Control.new()
+	page.size = root.get_visible_rect().size
+	layer.add_child(page)
+	var all := Rect2(Vector2.ZERO, page.size)
+	var map := b.view(page, all)
+	var portrait := b.view(page, Rect2(0, 0, 120, 90))
+	var still := b.view(page, all, SubViewport.UPDATE_ONCE)
+	var parked := b.view(page, all, SubViewport.UPDATE_DISABLED)
+	var dialog := Control.new()
+	dialog.size = page.size
+	layer.add_child(dialog)
+	var inside := b.view(dialog, all)
+	var after := Control.new()
+	layer.add_child(after)
+	var in_front := b.view(after, all)
+	var above := CanvasLayer.new()
+	above.layer = 40
+	b.box.add_child(above)
+	var over := b.view(above, all)
+	var s := b.stage_on(dialog)
+	s.advance(1.0)
+	check(b.lens(map) != null and b.lens() != null, "11: the live view behind a dialog goes out of focus with the main picture")
+	var at_1080 := b.lens().dof_blur_amount
+	root.size = Vector2i(3840, 2160)
+	s.advance(0.016)
+	check(is_equal_approx(at_1080, Kit.STAGE_BLUR) and is_equal_approx(b.lens().dof_blur_amount, at_1080 * 2.0), "11: a 4K picture is blurred over twice the pixels, so it looks as soft as at 1080 (%.3f, %.3f)" % [at_1080, b.lens().dof_blur_amount])
+	root.size = Vector2i(1920, 1080)
+	check(b.lens(portrait) == null and b.lens(still) == null and b.lens(parked) == null, "11: a small portrait, a one-shot picture and a parked view are left alone")
+	check(b.lens(inside) == null and b.lens(in_front) == null and b.lens(over) == null, "11: a view inside the dialog, after it or on a higher layer stays sharp")
+	var late := b.view(page, all)
+	s.advance(0.016)
+	check(b.lens(late) != null, "11: a view that arrives while the dialog is up joins in")
+	map.get_viewport().get_parent().hide()
+	s.advance(0.016)
+	check(b.lens(map) == null and b.lens(late) != null, "11: a view that is put away is let go")
+	dialog.free()
+	check([map, late, b.camera].all(func(c: Camera3D) -> bool: return b.lens(c) == null and b.last(c) == null), "11: closing the dialog gives every picture back")
+	b.box.free()
