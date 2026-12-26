@@ -88,6 +88,12 @@ geometry such as board hexes and selection rings. Match the mastered cues to the
   fractures on `max` (always on under the separate `cinema` boolean alongside 512 sky radiance, far-only zoom DOF and 60/68
   Meridian SSR), hull wounds carry a thin metallic-weighted temper ring (`fx_hull.gd`), and torn debris plates join
   `FRONT_LAYER` plus their source hull's rim layer (skipping Glasswrights; warm rim tail `3.0 s`).
+- **Kills are sharp (R601, issue 4717):** `DOF` drives the Cinema zoom blur only. A death card writes no depth, so far blur
+  would smear it with the sky behind it. The lens is sharp for the whole kill cut and while any card from `fx_death_vfx.gd`
+  plays, then the zoom blur eases back over 0.4 s. `hold_lens` asks for the card's life plus `SHARP_MARGIN_S`, because slow
+  beats and hit pauses stretch a card in real time. Not built yet: the shared core card in `layers/core.gd` does not ask. A
+  Hullbreaker, Eclipse or Glasswright main blast seen zoomed in without a kill cut still blurs. Check:
+  `godot/render/test/kill_cam_sharp_a4_check.gd`.
 - Directions researched for the remaining options sheets (contrib/muse/design/look_references_2026_11/synthesis.md): sky
   Regional Colour Calmed, True Dark One Band, Planet Limb. Trails and beams are being built (issues 367, 800, 815).
 

@@ -177,27 +177,36 @@ func _run() -> void:
 		"the headless battle starts without a grade, SSR or compositor")
 	var rig := b.cam as Camera3D
 	_check(rig.attributes == null, "tactical camera has no DoF resource on entry")
+	# Issue 4717 (R601): the zoom's own blur is the only one in battle. A kill cut takes it off and gives it back.
 	rig.r = 170.0
 	rig.snap()
-	rig.r = 60.0
 	rig.set_close_dof(true, 20.0)
 	rig._step_close_dof(0.1)
-	var attributes := rig.attributes as CameraAttributesPractical
-	_check(not attributes.dof_blur_far_enabled, "the far blur waits as the camera leaves c170")
+	rig.set_close_dof(false)
+	_check(rig.attributes == null, "a kill cut without the zoom blur makes no DoF resource")
+	rig.cinema_zoom_dof = true
+	rig.r = 30.0
 	rig.snap()
 	rig._step_close_dof(0.1)
-	_check(attributes.dof_blur_far_enabled and not attributes.dof_blur_near_enabled and
-		attributes.dof_blur_far_distance > 80.0 and attributes.dof_blur_amount < Rig.DOF_AMOUNT,
-		"the approach eases in a far-only kernel past the subject")
+	var attributes := rig.attributes as CameraAttributesPractical
+	var full := attributes.dof_blur_amount
+	_check(attributes.dof_blur_far_enabled and not attributes.dof_blur_near_enabled and is_equal_approx(full, 0.045)
+		and attributes.dof_blur_far_distance > 30.0, "zoomed in, a far-only kernel starts past the subject")
+	rig.set_close_dof(true, 20.0)
+	var sharp := not attributes.dof_blur_far_enabled and attributes.dof_blur_amount == 0.0
+	for i in 20:
+		rig._step_close_dof(0.1)
+		sharp = sharp and not attributes.dof_blur_far_enabled and attributes.dof_blur_amount == 0.0
+	_check(sharp, "the kill cut is sharp at once and stays sharp")
 	b.cine_saved = {"a": rig.a, "b": rig.b, "r": 170.0, "t": rig.t}
 	b._death_dof = true
-	var held := attributes.dof_blur_amount
 	b._kill_let_go()
+	_check(rig.r == 170.0 and not attributes.dof_blur_far_enabled, "the camera leaves the kill still sharp")
 	rig._step_close_dof(0.2)
-	_check(rig.r == 170.0 and attributes.dof_blur_far_enabled and attributes.dof_blur_amount > 0.0 and attributes.dof_blur_amount < held,
-		"release eases DoF out while the camera flies back (issue 4283)")
+	_check(attributes.dof_blur_far_enabled and attributes.dof_blur_amount > 0.0 and attributes.dof_blur_amount < full,
+		"release eases the zoom blur back in while the camera flies back (issue 4283)")
 	rig._step_close_dof(0.21)
-	_check(not attributes.dof_blur_far_enabled and attributes.dof_blur_amount == 0.0, "and clears it within 0.41 s")
+	_check(is_equal_approx(attributes.dof_blur_amount, full) and rig.attributes == attributes, "and it is whole within 0.41 s, on the same lens")
 	b.queue_free()
 	await process_frame
 	print("Battle post-FX headless check: %d failure(s)" % failures)
