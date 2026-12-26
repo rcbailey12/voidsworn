@@ -82,7 +82,7 @@ var intel
 var sys                       # map3d_system.gd
 var props                     # map3d_props.gd (stations, gantries, dock frames, drones, asteroids at full finish)
 var _wreck_assets := {}       # code, manifest section and path -> validated resource or null
-var _prefetched_fleet_scenes: Array[String] = []   # issue 1542: speculative player fleet scene prefetches
+var _prefetched_fleet_scenes: Array[String] = []   # issue 1542: speculative player fleet scene prefetches (and _read_files)
 var _text_widths := {}
 var _drones: Array = []       # [node, center, radius, speed, phase, height]
 var vpc: SubViewportContainer
@@ -154,6 +154,17 @@ var loading := false:
 		if v: _drag = false
 		# A Jump pressed under the loading cover runs once the cover clears (issue 1448).
 		if not v and _queued_jump: _run_queued_jump.call_deferred()
+# Issue 4615 (Burn 6, win 5): the covered load builds the sector a few milliseconds at a time, so the cover keeps moving.
+# It used to hold one frame for 3.7 to 4.9 s. Headless runs build in one go (-1), as the checks and bots expect.
+var slice_us := 6000 if DisplayServer.get_name() != "headless" else -1
+const WIDE_DIST := 260.0     # where the camera waits during a sliced build: far enough to see every stop
+const READ_WAIT_MS := 6000   # then the build loads the late files itself, as it always did
+var _file_reads: Array = []  # the model files of the sector under construction, held so the build finds them loaded
+var _slicing := false        # set by _load_sector for its own _build call; any other _build call runs in one go
+var _slice_t0 := 0
+var _building := false       # the sector is half built: nothing reads or animates it yet
+var _build_gen := 0          # goes up when a build starts or is dropped, so an older build that wakes up stops
+var _build_run: Dictionary   # the run the build reads; a different one makes the build stale
 var _queued_jump := false   # a Jump pressed during loading; it jumps to the confirmed pick when loading clears (a new pick cancels it)
 var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
 var sector_world: Node3D
@@ -171,6 +182,7 @@ var _exit_gate_marker_pos := Vector2.ZERO
 var _exit_gate_marker_drawn := false
 
 func _exit_tree() -> void:
+	if _building: _drop_build()
 	_retire_fleet_prefetches()
 	_dead_hull_shaders.clear()
 	_wreck_assets.clear()
@@ -298,15 +310,19 @@ func sync() -> void:
 	intel.ai_level = ui.ai_level
 	if ui.get("map_quality") != null and str(ui.map_quality) != quality:
 		quality = str(ui.map_quality); _sig = ""
-	var m = C.RUN["map"]
-	var sig = str(C.RUN["sector"]) + "|" + FactionIds.stem(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + quality
+	var sig := _sector_sig()
 	if sig != _sig:
 		if not loading: _load_sector(sig)
 		return
-	elif token != null and C.RUN.get("pos") != _last_pos and not _flying:
+	if _building: return   # the load refreshes the whole sector once it is built
+	if token != null and C.RUN.get("pos") != _last_pos and not _flying:
 		_last_pos = C.RUN.get("pos"); _arrive(false)
 	_sync_accessibility()
 	_refresh()
+
+func _sector_sig() -> String:
+	var run: Dictionary = _C().RUN; var m = run["map"]
+	return str(run["sector"]) + "|" + FactionIds.stem(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + quality
 
 func _load_sector(sig: String) -> void:
 	loading = true
@@ -318,7 +334,15 @@ func _load_sector(sig: String) -> void:
 	if _cancel_sector_load(cover): return
 	await get_tree().process_frame
 	if _cancel_sector_load(cover): return
-	_build(sig)
+	_slicing = slice_us >= 0
+	await _build(sig)
+	_building = false   # a script error inside the build must not leave the map frozen
+	if _cancel_sector_load(cover): return
+	if root3 == null:   # the build was dropped as stale: load what the run shows now
+		cover.queue_free()
+		loading = false
+		if is_inside_tree(): sync()
+		return
 	_last_pos = _C().RUN.get("pos")
 	_refresh()
 	await sector_world.wait_ready()
@@ -368,18 +392,121 @@ func _hull_fill(parent: Node3D, at: Vector3, rng: float) -> void:
 func _code_for(fac: String, cls: String) -> String:
 	if not ResourceLoader.exists(HT_PATH): return ""
 	return load(HT_PATH).code_for(fac, cls)
+# Ends a slice: gives a frame back once slice_us is spent, then says whether the build is still wanted. gen 0 never waits.
+# Two rules for a new call. Everything built so far must hang under root3, so freeing the map frees it too. It must also have
+# its final layers and light masks: the engine pairs lights with models by mask when it draws, and a mask changed later
+# leaves that pair behind (_set_tier).
+func _breath(gen: int) -> bool:
+	if gen == 0 or Time.get_ticks_usec() - _slice_t0 < slice_us: return true
+	return await _give_frame(gen)
+
+func _give_frame(gen: int) -> bool:
+	await get_tree().process_frame
+	if gen != _build_gen: return false
+	var C = _C()
+	if C == null or not is_same(C.RUN, _build_run) or _sector_sig() != _sig:
+		_drop_build()
+		return false
+	_slice_t0 = Time.get_ticks_usec()
+	return true
+
+func _drop_build() -> void:
+	_build_gen += 1
+	_building = false
+	_file_reads.clear()
+	_retire_fleet_prefetches()
+	_clear_sector()
+	_sig = ""
+
+# Reads the sector's model files before the build draws them. A cold file takes 100 to 600 ms, a model made from it 4 to 50. They
+# go through ship_view.gd's capped load queue, or one a slice on this thread when headless (issue 4485). A file missed here is
+# loaded where the build needs it, as before.
+func _read_files(gen: int) -> bool:
+	if gen == 0 or not ResourceLoader.exists(SHIP_VIEW): return true
+	var SV = load(SHIP_VIEW)
+	var paths := _sector_files(SV)
+	if DisplayServer.get_name() != "headless":
+		for p in SV.prefetch_ship_scenes(paths, true):
+			if not (p in _prefetched_fleet_scenes): _prefetched_fleet_scenes.append(p)
+	var until := Time.get_ticks_msec() + READ_WAIT_MS
+	for p in paths:
+		while SV.is_prefetch_pending(p):
+			if Time.get_ticks_msec() >= until:
+				_retire_fleet_prefetches()
+				return true
+			if not await _give_frame(gen): return false
+		_file_reads.append(SV.collect_prefetched(p))
+		_prefetched_fleet_scenes.erase(p)
+		if not await _breath(gen): return false
+	return true
+
+func _sector_files(SV) -> Array[String]:
+	var C = _C(); var m = C.RUN["map"]; var theirs = m.get("fac", "meridian")
+	var out: Array[String] = []
+	var want := [[theirs, "Frigate"]]   # faction and class; the sector's patrols
+	if int(C.RUN.get("sector", 1)) < 3: out.append(Props.JUMPGATE)
+	for ship in _token_fleet():
+		if ship != null: want.append([C.factionOfTpl(ship["tpl"]), str(C.HULLS[ship["tpl"]].get("cls", "Frigate"))])
+	for col in m["cols"]:
+		for n in col:
+			match n["type"]:
+				"event": out.append(Props.EVENT_BEACON)
+				"shipyard":
+					want.append([C.RUN["fac"], "Cruiser"])
+					out.append(Props.Podium.bay_kit_path_for(C.RUN["fac"]))
+				"drydock": want.append([C.RUN["fac"], "Frigate"])
+				"battle", "elite", "boss":
+					var fac = C.nodeFaction(n)
+					if fac == "": fac = theirs
+					want.append([fac, "Frigate"])
+					for member in System.fight_group(n, int(C.RUN["sector"]), int(intel.danger(n).get("level", 1))):
+						want.append([fac, _member_class(fac, member)])
+	for ship in want: out.append(SV.hull_path({"fac": ship[0], "cls": ship[1]}))
+	match str(m.get("region", "")):
+		"boneyard":   # as _boneyard_wreck_specs picks them: up to four fleets, the biggest hull and one other of each
+			var pool: Array[String] = []
+			for fac in [theirs, "hullbreakers", "meridian", "sunward", "eclipse", "glasswrights", "chorus"]:
+				var biggest := "" if pool.has(fac) or pool.size() >= 4 else _wreck_path(SV, fac, 0)
+				if biggest == "": continue
+				out.append(biggest)
+				out.append(_wreck_path(SV, fac, pool.size()))
+				pool.append(fac)
+		"frontier": out.append(_wreck_path(SV, theirs, 2))
+		"deep":
+			for spec in FAR_DERELICTS: out.append(_wreck_path(SV, spec[0], spec[1]))
+	var once: Array[String] = []
+	for p in out:
+		if p != "" and not once.has(p) and ResourceLoader.exists(p): once.append(p)
+	return once
+
+func _wreck_path(SV, fac: String, tier: int) -> String:   # the file behind _resolve_wreck_class
+	for cls in WRECK_TIER_CLASSES[posmod(tier, WRECK_TIER_CLASSES.size())]:
+		var p: String = SV.hull_path({"fac": fac, "cls": cls})
+		if p != "" and ResourceLoader.exists(p): return p
+	return ""
+
+func _clear_sector() -> void:
+	if root3 != null: root3.queue_free()
+	root3 = null; sector_world = null; region_scenery = null; _debris = null; _sun_body = {}
+	token = null; _token_glow = null; _token_light = null; _token_rim = null; _wake_node = null
+	_token_ships.clear(); _engine_mounts.clear(); _drones.clear(); props = null
+	_nodes.clear(); _lanes.clear(); _patrols.clear(); _sync_lights.clear()
+	_wreck_assets.clear(); _caption_slot.clear(); _text_widths.clear()
+	_jump_gate = null; _jump_gate_inner = null
+	_exit_gate_boss_id = ""; _exit_gate_marker_pos = Vector2.ZERO; _exit_gate_marker_drawn = false
+
 func _build(sig: String) -> void:
+	_build_gen += 1
+	var gen := _build_gen if _slicing else 0
+	_slicing = false; _building = true; _slice_t0 = Time.get_ticks_usec()
 	_sig = sig
 	_cancel_arrival_tween()
 	_flying = false; _flight_id = ""; _wake_samples.clear()
 	_apply_quality()
 	var C = _C(); var m = C.RUN["map"]; var fac = m.get("fac", "meridian")
-	if root3 != null: root3.queue_free()
+	_build_run = C.RUN
+	_clear_sector()
 	root3 = Node3D.new(); vp.add_child(root3)
-	_nodes.clear(); _lanes.clear(); _patrols.clear(); _sync_lights.clear()
-	_wreck_assets.clear(); _caption_slot.clear(); _text_widths.clear()
-	_jump_gate = null; _jump_gate_inner = null
-	_exit_gate_boss_id = ""; _exit_gate_marker_pos = Vector2.ZERO; _exit_gate_marker_drawn = false
 	var base_sig = str(C.RUN["sector"]) + "|" + FactionIds.stem(fac) + "|" + str(m["edges"].hash())   # preserve each stop's existing seed (R590: stem)
 	_base_sig = base_sig; _rng.seed = hash(base_sig)
 	sys = System.new(); sys.rng = _rng; sys.q = 1.0 if quality != "low" else 0.0; sys.backdrop_k = BACKDROP_K
@@ -387,7 +514,8 @@ func _build(sig: String) -> void:
 	sys.region = str(m.get("region", ""))
 	env.ambient_light_energy = maxf(AMBIENT_FLOOR, float(sys.approach["ambient"]) * LIGHT_LIFT)
 	_fill.light_energy = maxf(FILL_FLOOR, float(sys.approach["fill"]) * LIGHT_LIFT)
-	props = Props.new(sys); _drones.clear()
+	props = Props.new(sys)
+	if gen != 0: _aim_wide(m)
 	sector_world = World.new(); root3.add_child(sector_world)
 	var shell := get_tree().root.get_node_or_null("Main")
 	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell and shell.settings is Dictionary else ("low" if quality == "low" else "max")
@@ -415,6 +543,7 @@ func _build(sig: String) -> void:
 	if env.sky != null and env.sky.sky_material is ShaderMaterial and is_instance_valid(cam) and cam.fov > 0.0:
 		(env.sky.sky_material as ShaderMaterial).set_shader_parameter("px", deg_to_rad(cam.fov) / 1080.0)
 	sys.sector_world = sector_world
+	if not await _breath(gen): return
 	var hs = sys.hollow_sun(root3, SUN_R, {
 		"quality": quality,
 		"stage": int(C.RUN["sector"]),
@@ -425,18 +554,29 @@ func _build(sig: String) -> void:
 	_debris = hs["debris"]
 	_sun_body = hs.get("body", {})
 	_tier_lights(hs.get("light"))
+	if not await _breath(gen): return
+	if not await _read_files(gen): return
 	_rng.seed = hash(base_sig) + 7
+	_find_reachable()
+	var av := _avail()
 	for col in m["cols"]:
-		for n in col: _add_node(n)
+		for n in col:
+			_add_node(n)
+			_set_tier(_nodes[n["id"]], _tier_of(n, av))
+			if not await _breath(gen): return
 	# the enemy's light over the far end of the system, where its flagship waits
 	var L = System.look(fac); var bpos = _pos(m["cols"][m["cols"].size() - 1][0])
 	root3.add_child(sys.mi(sys.flat(44, 44), sys.mat("TERR", {"col": Color(L["main"], 0.18 * BACKDROP_K)}), bpos + Vector3(0, -0.3, 0)))
-	for e in m["edges"]: _add_lane(e[0], e[1])
+	for e in m["edges"]:
+		_add_lane(e[0], e[1])
+		if not await _breath(gen): return
 	_add_entry_lanes()
 	if int(C.RUN.get("sector", 1)) < 3:
 		_add_jump_gate(m)
-	_add_patrols()
-	_build_region()
+		if not await _breath(gen): return
+	if not await _add_patrols(gen): return
+	if not await _build_region(gen): return
+	if not await _breath(gen): return
 	token = _make_token(); root3.add_child(token); _token_sig = _fleet_sig()
 	token.position = _token_home()
 	_make_wake()
@@ -446,6 +586,15 @@ func _build(sig: String) -> void:
 	if is_instance_valid(cam) and cam.is_inside_tree() and vp != null and vp.size.x > 2 and vp.size.y > 2 and size.x > 0.0 and size.y > 0.0:
 		_fit(_free_rect())
 		_sync_sky_direction()
+	_file_reads.clear()
+	_building = false
+
+# A sliced build is drawn under the cover as it grows. Looking at the whole chart from the start spreads the first draws of
+# its models over the slices too. The last step of the build sets the real frame.
+func _aim_wide(m: Dictionary) -> void:
+	var mid: Vector3 = (_pos(m["cols"][0][0]) + _pos(m["cols"].back()[0])) * 0.5
+	cam.position = mid + CAM_DIR * WIDE_DIST
+	cam.look_at(mid, Vector3.UP)
 
 # The Hollow Sun lights the stops in three tiers. A light cannot be dimmer for one model than for the next, so each tier has
 # its own render layer and its own copy of the sun's light: the full one (with the shadows) for your stop and the next jumps,
@@ -889,10 +1038,17 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 	})
 	return body
 
-func _build_region() -> void:
+func _region_breath(gen: int) -> bool:
+	if gen != 0:   # before its first draw (_breath)
+		for v in region_scenery.find_children("*", "VisualInstance3D", true, false):
+			if v is Light3D: v.light_cull_mask = LAYER_SCENERY
+			else: v.layers = LAYER_SCENERY
+	return await _breath(gen)
+
+func _build_region(gen := 0) -> bool:   # false: the build was dropped
 	region_scenery = Node3D.new(); region_scenery.name = "RegionScenery"; root3.add_child(region_scenery)
 	region_scenery.set_meta("region", sys.region)
-	if not System.REGION_SCENERY.has(sys.region): return
+	if not System.REGION_SCENERY.has(sys.region): return true
 	region_scenery.set_meta("scenery", System.REGION_SCENERY[sys.region])
 	_rng.seed = hash(_base_sig + "|region|" + sys.region)
 	var landmark = Node3D.new(); landmark.name = "Landmark"; region_scenery.add_child(landmark)
@@ -928,6 +1084,7 @@ func _build_region() -> void:
 				placed.append({"pos": at, "radius": float(spec["radius"])})
 				sys.wreck_scraps(field, 8 if quality != "low" else 4, clampf(length_v * 0.40, 2.0, 3.6), _wreck_scorch_tint(wfac), null, wfac)
 				_cool_scraps(field, wfac)
+				if not await _region_breath(gen): return false
 			if not placed.is_empty():
 				var sun_rim_light := DirectionalLight3D.new()
 				sun_rim_light.name = "BoneyardSunRim"
@@ -947,6 +1104,7 @@ func _build_region() -> void:
 				var bank = sys.clouds(region_scenery, Color(0.32, 0.16, 0.65), Color(0.08, 0.32, 0.65), 3 if quality != "low" else 2, REGION_NEBULA_SPREAD, _region_point(float(i) / 10.0, 1, 4), 0.55, 0.12)
 				bank.position.y = -13
 				for cloud in bank.get_children(): cloud.material_override.set_shader_parameter("storm_rate", 0.45)
+				if not await _region_breath(gen): return false
 			sys.clouds(landmark, Color(0.3, 0.2, 0.7), Color(0.12, 0.42, 0.8), 8 if quality != "low" else 4, REGION_NEBULA_LANDMARK_SPREAD, Vector3.ZERO, 0.6, 0.22)
 			sys.glow(landmark, Color(0.28, 0.45, 0.85), 13, Vector3.ZERO, 3.5, 0.38, 0.1)
 			props.storm_core(landmark)
@@ -1016,6 +1174,7 @@ func _build_region() -> void:
 			for i in 3:
 				var station = props.station(landmark, grey, lamp); station.scale = Vector3.ONE * 0.22
 				station.position = Vector3(-9.0 + i * 8.0, -0.6, 5.4 if i == 1 else -5.4)
+				if not await _region_breath(gen): return false
 		"frontier":
 			# Issue 3633: break up the old evenly-spaced fence row and repeating mining rigs into an organic,
 			# asymmetric deep-space belt with hero monolith anchors, irregular elongated rock pockets, sweeping
@@ -1030,6 +1189,7 @@ func _build_region() -> void:
 			props.hollow_asteroid(landmark)
 			hero_placed.append({"pos": lm_pos, "radius": 8.5})
 			drift_anchors.append(lm_pos)
+			if not await _region_breath(gen): return false
 			# Hero Monolith 2: massive dark scanned rock monolith on the upper-left opposite flank.
 			var m2_pos := _frontier_clear_pos(0.20, -1.0, 21.5, -9.8, 7.0, hero_placed, sun_r_fr)
 			var m2 := Node3D.new(); m2.name = "HeroMonolithA"; region_scenery.add_child(m2); m2.position = m2_pos
@@ -1040,6 +1200,7 @@ func _build_region() -> void:
 			})
 			hero_placed.append({"pos": m2_pos, "radius": 7.0})
 			drift_anchors.append(m2_pos)
+			if not await _region_breath(gen): return false
 			# Hero Monolith 3: deep lower-right fractured slab monolith balancing the asymmetric triangle.
 			var m3_pos := _frontier_clear_pos(0.77, 1.0, 28.0, -11.6, 6.8, hero_placed, sun_r_fr)
 			var m3 := Node3D.new(); m3.name = "HeroMonolithB"; region_scenery.add_child(m3); m3.position = m3_pos
@@ -1050,6 +1211,7 @@ func _build_region() -> void:
 			})
 			hero_placed.append({"pos": m3_pos, "radius": 6.8})
 			drift_anchors.append(m3_pos)
+			if not await _region_breath(gen): return false
 			# Irregular asymmetric mid-size rock pockets sweeping organically across depth, side and angle.
 			var pocket_specs := [
 				{"t": 0.09, "side": 1.0, "gap": 13.5, "y": -5.2, "sx": 8.4, "sz": 4.2, "sy": 2.4, "yaw": 0.48, "b": 2, "m": 6, "p": 14, "bmin": 1.8, "bmax": 3.1},
@@ -1083,9 +1245,11 @@ func _build_region() -> void:
 					"boulder_max": float(ps["bmax"]),
 				})
 				drift_anchors.append(ppos)
+				if not await _region_breath(gen): return false
 			# Organic tumbling pebble drift sweeping across the cluster pockets for dramatic scale contrast.
 			var drift := Node3D.new(); drift.name = "FrontierDrift"; region_scenery.add_child(drift)
 			props.frontier_drift(drift, drift_anchors, 96 if quality != "low" else 36, 3633)
+			if not await _region_breath(gen): return false
 			# At most one weathered derelict anchor tucked asymmetrically in the lee of Hero Monolith B (never a row).
 			var fr_fac := str(_C().RUN["map"].get("fac", "hullbreakers"))
 			var fr_cls := _resolve_wreck_class(fr_fac, 2)
@@ -1116,6 +1280,7 @@ func _build_region() -> void:
 				if i == 1:
 					var beacon = props.light(dead, Vector3(0, 0.6, 0), lamp, 0.6, true)
 					props.blinkers.back()[2] = 7.0
+				if not await _region_breath(gen): return false
 	var parts = _parts(region_scenery)
 	var fill = DirectionalLight3D.new(); fill.rotation_degrees = Vector3(-48, -28, 0); fill.light_color = Color(0.65, 0.72, 0.8)
 	fill.light_energy = 0.8; fill.light_cull_mask = LAYER_SCENERY; region_scenery.add_child(fill)
@@ -1123,6 +1288,7 @@ func _build_region() -> void:
 	for light in parts["lights"]: light[0].light_energy *= 0.4; light[0].light_cull_mask = LAYER_SCENERY
 	for gain in parts["gains"]: gain[0].set_shader_parameter(gain[1], gain[2] * 0.4); gain[0].set_meta("dimk", 0.4)
 	for material in parts["std"]: material[0].emission_energy_multiplier = material[1] * 0.4
+	return true
 
 func _frontier_pos_clear(pos: Vector3, radius: float, placed: Array, sun_r: float) -> bool:
 	for prev in placed:
@@ -1217,9 +1383,8 @@ func _enemy_fleet(obj: Node3D, n: Dictionary, fac: String) -> float:
 	formation.set_meta("danger_level", level)
 	var group = System.fight_group(n, int(_C().RUN["sector"]), level)
 	for i in group.size():
-		var member = group[i]; var cls = member["cls"]
-		if cls == "capital": cls = str(_C().HULLS[_C().FACTIONS[fac]["boss"]]["cls"])
-		var ship = _hull(fac, cls, member["length"])
+		var member = group[i]
+		var ship = _hull(fac, _member_class(fac, member), member["length"])
 		if ship == null: continue
 		ship.name = "Leader" if i == 0 else "Escort%d" % i
 		ship.position = member["at"]; ship.rotation.y = member["yaw"]
@@ -1229,6 +1394,9 @@ func _enemy_fleet(obj: Node3D, n: Dictionary, fac: String) -> float:
 	fill.light_energy = 8.0; fill.omni_range = 16.0; fill.omni_attenuation = 0.5
 	fill.position = Vector3(-2, 5, 6); fill.shadow_enabled = false; obj.add_child(fill)
 	return 4.0 if t == "boss" else 3.2
+
+func _member_class(fac: String, member: Dictionary) -> String:
+	return str(_C().HULLS[_C().FACTIONS[fac]["boss"]]["cls"]) if member["cls"] == "capital" else str(member["cls"])
 
 func _map_ship_rim(hull: Node3D) -> void:
 	for mesh in hull.find_children("*", "MeshInstance3D", true, false):
@@ -1403,16 +1571,21 @@ func _add_entry_lanes() -> void:
 		var mi = sys.mi(sys.route_ribbon(curve, 1.6, 2.0, _nodes[n["id"]]["ring_r"] * 1.05), mat, Vector3(0, 0.12, 0)); mi.extra_cull_margin = L
 		root3.add_child(mi)
 		_lanes["@>" + str(n["id"])] = {"a": "@", "b": str(n["id"]), "mi": mi, "mat": mat}
-func _add_patrols() -> void:   # enemy patrols: one round each rival raider stop, two of the sector's own fleet in the far half
+# Enemy patrols: one round each rival raider stop, two of the sector's own fleet in the far half. False: the build was dropped.
+func _add_patrols(gen := 0) -> bool:
 	var C = _C(); var fac = C.RUN["map"]["fac"]
 	for id in _nodes:
 		var d = _nodes[id]
 		if d["rival"] != null and not C.jt(d["n"].get("done")):
 			_patrol(d["rival"], d["pos"], 4.2, 0.35)
+			if not await _breath(gen): return false
 	var far = []
 	for id in _nodes:
 		if float(_nodes[id]["n"]["col"]) >= 4 and _nodes[id]["n"]["type"] != "boss": far.append(_nodes[id]["pos"])
-	for i in min(2, far.size()): _patrol(fac, far[_rng.randi() % far.size()] + Vector3(0, 0, _rng.randf_range(-4, 4)), _rng.randf_range(5.5, 7.5), _rng.randf_range(0.15, 0.25))
+	for i in min(2, far.size()):
+		_patrol(fac, far[_rng.randi() % far.size()] + Vector3(0, 0, _rng.randf_range(-4, 4)), _rng.randf_range(5.5, 7.5), _rng.randf_range(0.15, 0.25))
+		if not await _breath(gen): return false
+	return true
 func _patrol(fac: String, c: Vector3, r: float, sp: float) -> void:
 	var L = System.look(fac)
 	var node = _hull(fac, "Frigate", 3.0)
@@ -1428,12 +1601,17 @@ func _patrol(fac: String, c: Vector3, r: float, sp: float) -> void:
 	if int(L["look"]) == 1: _sync_lights.append([lt, 0.3])
 	root3.add_child(node)
 	_patrols.append([node, c + Vector3(0, 2.6, 0), r, sp, _rng.randf() * TAU])
+func _token_fleet() -> Array:   # the ships the marker shows: the flagship (null without one), then the two biggest others
+	var C = _C(); var fs = C.flagshipOf()
+	var esc = C.RUN["fleet"].filter(func(x): return fs == null or x["uid"] != fs["uid"])
+	esc = C.ssort(esc, func(a, b): return float(C.or_(C.HULLS[b["tpl"]].get("cp"), 1)) - float(C.or_(C.HULLS[a["tpl"]].get("cp"), 1)))
+	return [fs] + esc.slice(0, 2)
 func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real hull (A4's kit ship when it is in the build) and up to two escorts
 	var C = _C(); var t = Node3D.new(); var L = System.look(C.RUN["fac"])
 	_wake_samples.clear()
 	_engine_mounts.clear()
 	_token_ships.clear()
-	var fs = C.flagshipOf()
+	var fleet := _token_fleet(); var fs = fleet.pop_front()
 	var h = null
 	# Issue 3755: each ship draws its own faction's model (a captured Meridian hull in a Sunward fleet is a Meridian
 	# hull); the run faction only drives the marker's glow and light below.
@@ -1448,10 +1626,8 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	var stern := Vector3.ZERO
 	for mount in _engine_mounts: stern += mount
 	stern /= max(1, _engine_mounts.size())
-	var esc = C.RUN["fleet"].filter(func(x): return fs == null or x["uid"] != fs["uid"])
-	esc = C.ssort(esc, func(a, b): return float(C.or_(C.HULLS[b["tpl"]].get("cp"), 1)) - float(C.or_(C.HULLS[a["tpl"]].get("cp"), 1)))
-	for i in range(min(2, esc.size())):
-		var e = _hull(C.factionOfTpl(esc[i]["tpl"]), str(C.HULLS[esc[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
+	for i in fleet.size():
+		var e = _hull(C.factionOfTpl(fleet[i]["tpl"]), str(C.HULLS[fleet[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
 		if e != null:
 			e.position = Vector3(-3.8, -0.4, 3.0 if i == 0 else -3.0); t.add_child(e)
 			_add_engine_mounts(e)
@@ -1529,9 +1705,7 @@ func _refresh() -> void:
 			root3.remove_child(d["obj"]); d["obj"].queue_free()
 			_add_node(n); d = _nodes[id]
 		var current = C.RUN.get("pos") == id
-		var bypassed = not current and not done and not _reachable.has(id)
-		# your stop and the next jumps keep full models; stops further on are smaller and darker; behind you or cut off, dimmer still
-		_set_tier(d, 0 if (current or av.has(id)) else (2 if (done or bypassed) else 1))
+		_set_tier(d, _tier_of(n, av))
 		if not done: _danger[id] = intel.danger(n)
 		var h_cert := "" if done else View.hunter_node_certainty(C, n)
 		d["hunter"] = h_cert != ""   # issue 1175: rest and event stops in column 4 too
@@ -1552,6 +1726,11 @@ func _refresh() -> void:
 	if props != null and _reduce_flashing(): props.update_blinkers(_t, true)
 	overlay.queue_redraw()
 var _kb_order: Array = []     # the stops the arrow keys walk, by column then height
+# your stop and the next jumps keep full models; stops further on are smaller and darker; behind you or cut off, dimmer still
+func _tier_of(n: Dictionary, av: Array) -> int:
+	var id = n["id"]
+	if _C().RUN.get("pos") == id or av.has(id): return 0
+	return 1 if not _C().jt(n.get("done")) and _reachable.has(id) else 2
 # One stop's tier: its render layer (which copy of the sun's light reaches it), its own lights, glows and lit windows, and the
 # size it eases to (_process). The parts are gathered once per stop.
 func _set_tier(d: Dictionary, tier: int) -> void:
@@ -1765,7 +1944,7 @@ func _cancel_arrival_tween() -> void:
 # issue 1437 (Astra W1): the host hides its whole UI for a battle, which leaves this Control's own `visible` true, so
 # the map kept flying, drifting, blinking and patrolling behind combat. Its SubViewport already stops drawing then.
 func map_live() -> bool:
-	return is_visible_in_tree() and _C() != null and _C().RUN != null and root3 != null
+	return is_visible_in_tree() and _C() != null and _C().RUN != null and root3 != null and not _building
 
 func _process(delta: float) -> void:
 	var live := map_live()
@@ -2096,7 +2275,7 @@ func _draw_overlay() -> void:
 	_exit_gate_marker_drawn = false
 	_exit_gate_marker_pos = Vector2.ZERO
 	var C = _C()
-	if C == null or C.RUN == null or root3 == null or cam.position.length_squared() < 1.0: return
+	if C == null or C.RUN == null or root3 == null or _building or cam.position.length_squared() < 1.0: return
 	var av = _avail(); var s: float = ui.k; var pos = C.RUN.get("pos")
 	var left = float(ui.px(COL_W)) + 8.0 * s
 	_words.clear()

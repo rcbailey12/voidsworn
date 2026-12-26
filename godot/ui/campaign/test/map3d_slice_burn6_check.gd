@@ -1,0 +1,482 @@
+extends SceneTree
+# Issue 4615 (Burn 6, win 5) headless check: map3d.gd builds a sector in slices, so its cover never holds one long frame.
+# Every sliced build here gives a frame back at every chance it gets (slice_us 0), so the result does not hang on PC speed.
+# W  a plain _build call, and every headless load, still finishes before it returns;
+# P  in all five regions a sliced sector is the same as one built in one go: every node, material, light, lane, stop and
+#    the camera. The cover stays up, nothing is an orphan at any frame, and no model or light changes its render layer after
+#    a frame could draw it (the engine cannot undo a light pairing made under another mask);
+# H  the finished map answers the pointer: the same stops under the same pixels, and hovering a next jump lights it;
+# R  a rebuild half way (a direct _build, another run, another detail level) leaves one sector, whole and right;
+# C  a run that ends half way drops the half-built sector and its cover, and the same run then loads again;
+# F  freeing the map, or taking it out of the tree, at any depth of the build leaves no orphan and no error.
+#   godot --headless --path godot --script res://ui/campaign/test/map3d_slice_burn6_check.gd
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const Campaign = preload("res://campaign/campaign.gd")
+const UI = preload("res://ui/campaign/campaign_ui.gd")
+const Map3D = preload("res://ui/campaign/map3d.gd")
+const Loading = preload("res://main/load_screen.gd")
+const REGIONS := ["boneyard", "nebula", "world", "frontier", "deep"]
+const SECTIONS := ["W", "P", "H", "R", "C", "F"]
+
+
+class Errors extends Logger:   # every engine or script error, not only SCRIPT ERROR (check_guard.gd stops on those)
+	var lock := Mutex.new()
+	var lines: Array[String] = []
+
+	func _log_error(_function: String, file: String, line: int, code: String, rationale: String, _editor_notify: bool,
+			error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_WARNING or (code + rationale).contains("placeholder hull"):
+			return   # a checkout holds no built hulls, so ship_view.gd says so for every ship
+		lock.lock()
+		lines.append("%s at %s:%d" % [rationale if rationale != "" else code, file, line])
+		lock.unlock()
+
+	func _log_message(_message: String, _error: bool) -> void:
+		pass
+
+
+var fails := 0
+var done: Array[String] = []
+var errors := Errors.new()
+var c
+var ui
+
+
+func _initialize() -> void:
+	GUARD.arm(self, "map3d_slice_burn6_check", 300.0)
+	OS.add_logger(errors)
+	_run.call_deferred()
+
+
+func _check(ok: bool, message: String) -> void:
+	print(("PASS " if ok else "FAIL ") + message)
+	if not ok:
+		fails += 1
+
+
+func _run() -> void:
+	root.size = Vector2i(1920, 1080)
+	c = Campaign.new()
+	var err: String = c.load_tables()
+	if err != "":
+		_check(false, err)
+		quit(1)
+		return
+	c.persist_on = false
+	c.fixed_clock = true
+	c.teaching_tips = false
+	_new_run(3)
+	ui = UI.new()
+	root.add_child(ui)
+	ui.bind(c)
+	ui.set_process(false)   # no page redraw: each section makes and loads its own map
+	ui.map3d.queue_free()
+	ui.map3d = null
+	await _frames(3)
+	await _whole()
+	await _parity()
+	await _pointer()
+	await _rebuild()
+	await _cancel()
+	await _free()
+	ui.queue_free()
+	await _frames(3)
+	_check(done == Array(SECTIONS, TYPE_STRING, "", null), "every section ran to its end %s" % str(done))
+	_check(errors.lines.is_empty(), "no engine or script error in the whole check %s" % str(errors.lines.slice(0, 3)))
+	print("MAP3D_SLICE fails=%d" % fails)
+	quit(1 if fails else 0)
+
+
+# ---------------------------------------------------------------- set up
+func _new_run(seed_value: int, sector := 1, region := "") -> void:
+	c.rng.rnd_seed(seed_value)
+	c.newRun("vex", "sunward")
+	c.RUN["sector"] = sector
+	if region != "":
+		c.RUN["map"]["region"] = region
+	c.mapScreen()
+
+
+func _map(slice_us := -1, shown := false) -> Control:
+	var map := Map3D.new()
+	map.ui = ui
+	map.reduce_motion = true   # the clock stands still, so two finished maps can be compared
+	map.visible = shown
+	ui.root.add_child(map)
+	ui.map3d = map
+	map.slice_us = slice_us
+	return map
+
+
+func _drop(map: Control) -> void:
+	ui.map3d = null
+	map.queue_free()
+	await _frames(2)
+
+
+func _frames(n := 1) -> void:
+	for i in n:
+		await process_frame
+
+
+func _covers(map: Control) -> int:
+	return map.get_children().filter(func(x): return x is Loading and not x.is_queued_for_deletion()).size()
+
+
+func _orphans() -> int:
+	return int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+
+func _loose() -> int:   # orphans nobody is freeing: a real hull's skeleton drops an engine helper node the frame it is made
+	return Node.get_orphan_node_ids().filter(func(id): return is_instance_id_valid(id) and not instance_from_id(id).is_queued_for_deletion()).size()
+
+
+# Runs a load to its end. Returns how many frames the build itself was open.
+func _settle(map: Control) -> int:
+	var open := 0
+	var until := Time.get_ticks_msec() + 60000
+	while map.loading and Time.get_ticks_msec() < until:
+		await process_frame
+		if map._building:
+			open += 1
+	return open
+
+
+# Starts a sliced load and stops after `depth` frames inside its build. False when the build was over sooner.
+func _into(map: Control, depth: int) -> bool:
+	map.sync()
+	var until := Time.get_ticks_msec() + 60000
+	var seen := 0
+	while map.loading and Time.get_ticks_msec() < until:
+		await process_frame
+		if map._building:
+			seen += 1
+			if seen >= depth:
+				return true
+	return false
+
+
+# ---------------------------------------------------------------- the finished sector, as text lines in tree order
+static func shot(map: Control) -> Array[String]:
+	var out: Array[String] = []
+	var seen := {}
+	_walk(map.root3, "", out, seen)
+	for id in map._nodes:
+		var d: Dictionary = map._nodes[id]
+		out.append("stop %s %s top %s ring %s tier %s sc %s layer %s fac %s rival %s hunter %s %s spin %d box %s" % [id, d["pos"], d["top"],
+			d["ring_r"], d["tier"], d["sc"], d["layer"], d["fac"], d["rival"], d["hunter"], d["hunter_certain"], d["spinners"].size(), d["parts"]["aabb"]])
+	for key in map._lanes:
+		var lane: Dictionary = map._lanes[key]
+		out.append("lane %s %s %s" % [key, lane["mi"].visible, _look(lane["mat"], seen)])
+	for p in map._patrols:
+		out.append("patrol %s" % str(p.slice(1)))
+	for dr in map._drones:
+		out.append("drone %s" % str(dr.slice(1)))
+	for b in map.props.blinkers:
+		out.append("blinker %s" % str(b.slice(1)))
+	out.append("keys %s" % str(map._kb_order))
+	out.append("gate %s wake %s mounts %s" % [map._exit_gate_boss_id, map._wake_node != null, map._engine_mounts])
+	out.append("camera %s fit %s %s" % [map.cam.transform, map._fit_target, map._fit_dist])
+	out.append("env %s %s fill %s sky %s" % [map.env.ambient_light_energy, map.env.background_mode, map._fill.light_energy, _look(map.env.sky.sky_material, seen)])
+	return out
+
+
+static func _walk(node: Node, at: String, out: Array[String], seen: Dictionary) -> void:
+	var nm := str(node.name)
+	var line := at + "/" + (node.get_class() if nm.begins_with("@") else nm)
+	if node is Node3D:
+		var xf: Transform3D = node.transform
+		if nm == "hull" and str(node.get_parent().name) == "hull_pivot":
+			xf.origin.y = 0.0   # ship_view.gd's idle bob: a random phase and its own clock, different in any two builds
+		line += " %s %s" % [xf, node.visible]
+	if node is Light3D:
+		line += " light %s %s mask %d shadow %s" % [node.light_color, node.light_energy, node.light_cull_mask, node.shadow_enabled]
+	elif node is VisualInstance3D:
+		line += " layers %d" % node.layers
+	if node is GeometryInstance3D:
+		line += " over " + _look(node.material_override, seen)
+	if node is MeshInstance3D and node.mesh != null:
+		line += " mesh %s %d %s" % [node.mesh.get_class(), node.mesh.get_surface_count(), node.mesh.get_aabb()]
+		for s in node.mesh.get_surface_count():
+			line += " | " + _look(node.get_active_material(s), seen)
+	elif node is MultiMeshInstance3D and node.multimesh != null:
+		line += " multi %d %s" % [node.multimesh.instance_count, hash(node.multimesh.buffer)]
+	out.append(line)
+	var path := at + "/" + (node.get_class() if nm.begins_with("@") else nm)
+	for child in node.get_children():
+		_walk(child, path, out, seen)
+
+
+static func _look(mat: Material, seen: Dictionary) -> String:
+	if mat == null:
+		return "-"
+	if seen.has(mat):
+		return seen[mat]
+	var text := mat.get_class()
+	if mat is ShaderMaterial and mat.shader != null:
+		var key: Shader = mat.shader
+		if not seen.has(key):
+			seen[key] = key.get_shader_uniform_list().map(func(u): return str(u["name"]))
+		text += " %d" % hash(key.code)
+		for u in seen[key]:
+			var v: Variant = mat.get_shader_parameter(u)
+			text += " %s=%s" % [u, (v.resource_path if v.resource_path != "" else v.get_class()) if v is Resource else str(v)]
+	elif mat is BaseMaterial3D:
+		text += " %s %s %s %s %s" % [mat.albedo_color, mat.emission_enabled, mat.emission, mat.emission_energy_multiplier, mat.rim_enabled]
+	seen[mat] = text
+	return text
+
+
+static func first_change(a: Array[String], b: Array[String]) -> String:
+	for i in mini(a.size(), b.size()):
+		if a[i] != b[i]:
+			var j := 0
+			while j < mini(a[i].length(), b[i].length()) and a[i][j] == b[i][j]:
+				j += 1
+			return "line %d: %s ... %s <> %s" % [i, a[i].left(70), a[i].substr(maxi(0, j - 20), 80), b[i].substr(maxi(0, j - 20), 80)]
+	return "" if a.size() == b.size() else "%d lines, not %d" % [b.size(), a.size()]
+
+
+func _whole_shot(shown := false) -> Array[String]:
+	var map := _map(-1, shown)
+	map.sync()
+	await _settle(map)
+	await _frames(2)   # a shown map puts its patrols and drones in place on its first live frame
+	var out := shot(map)
+	await _drop(map)
+	return out
+
+
+# ---------------------------------------------------------------- W: one go
+func _whole() -> void:
+	var plain := Map3D.new()
+	_check(plain.slice_us == -1, "W a headless map builds in one go")
+	plain.free()
+	var map := _map()
+	map.sync()
+	await _settle(map)
+	var frame := Engine.get_process_frames()
+	map.slice_us = 0
+	map._build(map._sig)
+	_check(Engine.get_process_frames() == frame and not map._building and map.token != null and map._wake_node != null
+		and map._nodes.size() == _stops() and map._lanes.size() >= c.RUN["map"]["edges"].size(),
+		"W a direct _build call is complete when it returns, even on a map that slices its loads")
+	await _drop(map)
+	done.append("W")
+
+
+func _stops() -> int:
+	var n := 0
+	for col in c.RUN["map"]["cols"]:
+		n += col.size()
+	return n
+
+
+# ---------------------------------------------------------------- P: the same sector, in slices
+func _parity() -> void:
+	var sector := 0
+	for region in REGIONS:
+		sector = sector % 3 + 1
+		_new_run(10 + sector, sector, region)
+		var want := await _whole_shot(true)
+		var map := _map(0, true)
+		var base := _loose()
+		map.sync()
+		var layers := {}      # instance id -> the layer or light mask a frame could first draw it with
+		var moved: Array[String] = []
+		var open := 0
+		var grew := 0
+		var most := 0
+		var covered := true
+		var loose := 0
+		var live := false
+		var unseen := {}
+		var until := Time.get_ticks_msec() + 60000
+		while map.loading and Time.get_ticks_msec() < until:
+			await process_frame
+			loose = maxi(loose, _loose() - base)
+			if map.loading:
+				covered = covered and _covers(map) == 1
+			if map._building:
+				open += 1
+				live = live or map.map_live()
+				map.overlay.queue_redraw()   # what an open page does to its map at any time
+				map._sync_accessibility()
+				map.sync()
+				for id in map._nodes:
+					if not map.cam.is_position_in_frustum(map._nodes[id]["pos"]):
+						unseen[id] = true
+				var count: int = map.root3.find_children("*", "", true, false).size()
+				if count > most:
+					grew += 1
+				most = count
+			if map.root3 != null:
+				for v in map.root3.find_children("*", "VisualInstance3D", true, false):
+					var now: int = v.light_cull_mask if v is Light3D else v.layers
+					var id: int = v.get_instance_id()
+					if not layers.has(id):
+						layers[id] = now
+					elif layers[id] != now:
+						moved.append("%s %d to %d" % [map.root3.get_path_to(v), layers[id], now])
+						layers[id] = now
+		await _frames(2)
+		var got := shot(map)
+		_check(open > _stops() and grew > _stops(), "P %s: the sector grows over %d frames, %d of them with new parts" % [region, open, grew])
+		_check(covered and not live, "P %s: one cover stays up and nothing animates the half-built map, shown on an open page" % region)
+		_check(loose == 0, "P %s: no part is an orphan at any frame (%d)" % [region, loose])
+		_check(moved.is_empty() and layers.size() > 100, "P %s: all %d models and lights have their final layer before a frame draws them %s" % [region, layers.size(), str(moved.slice(0, 2))])
+		_check(unseen.is_empty(), "P %s: the waiting camera sees every stop, so each is drawn in the slice that made it %s" % [region, str(unseen.keys())])
+		_check(want.size() > 200 and got == want, "P %s: the finished sector matches one built in one go, %d lines %s" % [region, want.size(), first_change(want, got)])
+		await _drop(map)
+	done.append("P")
+
+
+# ---------------------------------------------------------------- H: pointer and stops on the finished map
+func _hits(map: Control) -> Dictionary:
+	map._settle_arrival()
+	map._live_frame(0.5)
+	map.overlay.queue_redraw()
+	await _frames(3)
+	var at := {}
+	for spots in [map._icon_hits, map._body_hits, map._caption_hits]:
+		for id in spots:
+			at["%s %s" % [id, spots[id]]] = map._node_at((spots[id] as Rect2).get_center())
+	return at
+
+
+func _pointer() -> void:
+	_new_run(5)
+	var maps: Array[Dictionary] = []
+	for slice_us in [-1, 0]:
+		var map := _map(slice_us, true)
+		map.sync()
+		await _settle(map)
+		maps.append(await _hits(map))
+		if slice_us == 0:
+			var next := str(map._avail()[0])
+			var ev := InputEventMouseMotion.new()
+			ev.position = (map._caption_hits[next] as Rect2).get_center() if map._caption_hits.has(next) else Vector2.ZERO
+			map._gui_input(ev)
+			_check(map._hot == next and map._routes.is_empty() and not map._look.is_empty(), "H pointing at next jump %s lights it (%s)" % [next, map._hot])
+			map._set_hot("")
+			map.fly_to(next)
+			_check(map._flying and map._flight_id == next, "H the fleet flies to %s" % next)
+		await _drop(map)
+	_check(maps[0].size() >= _stops() and maps[0] == maps[1], "H the same stops sit under the same %d spots" % maps[0].size())
+	done.append("H")
+
+
+# ---------------------------------------------------------------- R: rebuilt half way
+func _one_sector(map: Control, want: Array[String], what: String) -> void:
+	var roots: int = map.vp.get_children().filter(func(x): return x.get_class() == "Node3D" and not x.is_queued_for_deletion()).size()
+	var got := shot(map)
+	_check(not map.loading and not map._building and _covers(map) == 0 and roots == 1, "%s: one finished sector, no cover left (%d)" % [what, roots])
+	_check(got == want, "%s: it is the right sector %s" % [what, first_change(want, got)])
+
+
+# The page redraws, and the old build must stop there: run on, it would mix the stops of one run with the ships of another.
+func _dropped(map: Control, what: String) -> void:
+	var half := weakref(map.root3)
+	map.sync()
+	await _frames(3)
+	_check(half.get_ref() == null, "%s: the half-built sector goes at once, not after it is finished" % what)
+
+
+func _rebuild() -> void:
+	_new_run(7, 2, "boneyard")
+	var want := await _whole_shot()
+	for depth in [1, 12, 30]:
+		var map := _map(0)
+		if not await _into(map, depth):
+			_check(false, "R the build is still open after %d frames" % depth)
+		var half: Node3D = map.root3
+		map._build(map._sig)
+		_check(map.root3 != half and map._nodes.size() == _stops(), "R a direct rebuild at frame %d takes over at once" % depth)
+		await _settle(map)
+		await _frames(2)
+		_one_sector(map, want, "R direct rebuild at frame %d" % depth)
+		await _drop(map)
+
+	# another run arrives under the cover, then the player's detail setting changes
+	_new_run(8, 3, "frontier")
+	var other := await _whole_shot()
+	_new_run(7, 2, "boneyard")
+	var swapped := _map(0)
+	_check(await _into(swapped, 20), "R the first run is half built")
+	_new_run(8, 3, "frontier")
+	await _dropped(swapped, "R another run")
+	await _settle(swapped)
+	await _frames(2)
+	_one_sector(swapped, other, "R another run")
+	await _drop(swapped)
+
+	var detail: String = ui.map_quality
+	ui.map_quality = "low" if detail != "low" else "high"
+	var low := await _whole_shot()
+	ui.map_quality = detail
+	var tuned := _map(0)
+	_check(await _into(tuned, 20), "R the first detail level is half built")
+	ui.map_quality = "low" if detail != "low" else "high"
+	await _dropped(tuned, "R another detail level")
+	await _settle(tuned)
+	await _frames(2)
+	_one_sector(tuned, low, "R another detail level")
+	_check(low != other, "R the two detail levels differ")
+	ui.map_quality = detail
+	await _drop(tuned)
+	done.append("R")
+
+
+# ---------------------------------------------------------------- C: the run ends half way
+func _cancel() -> void:
+	_new_run(9, 1, "nebula")
+	var want := await _whole_shot()
+	for depth in [1, 30]:
+		var map := _map(0)
+		_check(await _into(map, depth), "C the build is open at frame %d" % depth)
+		var run = c.RUN
+		c.RUN = null
+		await _frames(3)
+		_check(not map.loading and not map._building and map.root3 == null and map._nodes.is_empty() and map.token == null and _covers(map) == 0,
+			"C ending the run at frame %d drops the half-built sector and the cover" % depth)
+		c.RUN = run
+		map.sync()
+		await _settle(map)
+		await _frames(2)
+		_one_sector(map, want, "C the same run loads again after frame %d" % depth)
+		await _drop(map)
+	done.append("C")
+
+
+# ---------------------------------------------------------------- F: freed half way
+func _free() -> void:
+	for region in REGIONS:
+		_new_run(11, 2, region)
+		var depth := 1
+		var tries := 0
+		var loose: Array[String] = []
+		var before := errors.lines.size()
+		while true:
+			var base := _orphans()
+			var map := _map(0)
+			if not await _into(map, depth):
+				await _drop(map)
+				break
+			tries += 1
+			ui.map3d = null
+			match tries % 3:
+				0: map.free()
+				1: map.queue_free()
+				2:   # taken out of the tree first, as a page swap would
+					ui.root.remove_child(map)
+					await _frames(2)
+					if map._building or map.loading:
+						loose.append("frame %d: still loading out of the tree" % depth)
+					map.free()
+			await _frames(3)
+			if _orphans() != base:
+				loose.append("frame %d: %d orphans" % [depth, _orphans() - base])
+			depth += 9
+		_check(tries >= 4 and loose.is_empty(), "F %s: freed at %d depths, no orphan %s" % [region, tries, str(loose.slice(0, 3))])
+		_check(errors.lines.size() == before, "F %s: no error from a freed map %s" % [region, str(errors.lines.slice(before, before + 2))])
+	done.append("F")
