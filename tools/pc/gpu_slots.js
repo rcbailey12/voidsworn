@@ -141,6 +141,19 @@ function sameClaims(before, after) {
   return before.size === after.size && [...before].every(([name, entry]) => entry.raw === after.get(name)?.raw);
 }
 
+// Queue workers and direct watchdog launches share this log. Rotate by rename so
+// an open append still lands in one of the two generations. Retry busy files on the next write.
+const admissionLogBytes = 8 * MiB;
+function appendAdmission(file, record) {
+  const prior = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (prior && !prior.isFile()) throw new Error('expected a plain GPU admission log');
+  if (prior && prior.size + Buffer.byteLength(record) > admissionLogBytes) {
+    try { fs.renameSync(file, file + '.1'); }
+    catch (e) { if (!['ENOENT', 'EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e; }
+  }
+  fs.appendFileSync(file, record);
+}
+
 function diskFloor(root) {
   let floor = positiveInteger(facts.disk.floorGb, 'facts.json disk floor');
   try {
@@ -174,14 +187,15 @@ async function measureResources(root, { gpu = true } = {}) {
   return result;
 }
 
-// Setup and GPU steps share disk headroom. Leave at least 42 GiB while setup is reserved.
+// Setup and GPU steps share disk headroom. Keep the default floor plus one warm slot free while setup is reserved.
 // Use the full cold budget even on a donor hit. The head documents 22 GiB checkouts,
 // the EXE job 7 GiB packages and the Dec 11 audit a 6.55 GiB fleet snapshot.
 const setupLedger = path.join('queue', 'logs', 'setup_disk.json');
 const warmGiB = positiveInteger(policy.warmSlotGiB, 'warm slot disk allowance');
-const exportGiB = 2 * 7 + 2; // package plus export temporary copy and profile/log headroom
-const sideGiB = 24 + warmGiB + exportGiB; // checkout with fleet, cold import, export
-const pairGiB = 8 + 2 * sideGiB;
+const setupFloorGiB = positiveInteger(facts.disk.floorGb, 'facts.json disk floor') + warmGiB;
+const exportGiB = positiveInteger(facts.disk.exportScratchGb, 'export and temporary copy allowance');
+const sideGiB = positiveInteger(facts.disk.fleetCheckoutGb, 'checkout with fleet allowance') + warmGiB + exportGiB;
+const pairGiB = positiveInteger(facts.disk.pairOverheadGb, 'paired export overhead') + 2 * sideGiB;
 const diskJob = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
 
 function verifiedWarmSlot({ root, token, resume }) {
@@ -295,7 +309,7 @@ function stageDemand(plan, phase, size = '', control = false, renderBytes) {
       if (plan === 'exe-pair') throw new Error('bench progress cannot lower an export pair');
       if (renderBytes !== undefined && (!Number.isSafeInteger(renderBytes) || renderBytes < 0))
         throw new Error('invalid render growth');
-      // A zero-growth receipt still needs a positive ledger entry to retain the 42 GiB floor.
+      // A zero-growth receipt still needs a positive ledger entry to retain the setup floor.
       estimate = renderBytes === undefined ? warmGiB : Math.max(1, renderBytes) / GiB;
       break;
     default: estimate = pin ? sideGiB + next : 0;
@@ -440,7 +454,7 @@ async function reserveSetupDisk(root, request, { identify = processIdentities, r
           : [prior?.plan, plan].includes('cold') ? 'cold' : plan;
         const control = !!prior?.control || phase === 'before_control';
         const { need, pin } = stageDemand(effective, phase, size, control, request.renderBytes);
-        const minimum = Math.max(42, floor ?? diskFloor(root)) * GiB;
+        const minimum = Math.max(setupFloorGiB, floor ?? diskFloor(root)) * GiB;
         Object.assign(details, { need, pin, minimum });
         if (progress) {
           // Lower only, per volume, and only the verified owner's own lease. Lowering frees headroom, so it
@@ -758,7 +772,7 @@ class Slots {
   diskResources(snapshot, identities, resources) {
     const leases = liveSetupLeases(this, snapshot.leases, identities);
     return { ...resources, leases, disk: resources.readDisk ? resources.readDisk() : resources.disk,
-      diskFloor: leases.length ? Math.max(42, resources.diskFloor) : resources.diskFloor };
+      diskFloor: leases.length ? Math.max(setupFloorGiB, resources.diskFloor) : resources.diskFloor };
   }
   async lookup(pids, legacyPids = []) {
     if (!pids.length && !legacyPids.length) return new Map();
@@ -1155,7 +1169,7 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '')
     visited.add(resource);
     if (visited.size > 256) throw new Error('GPU resource scan too large; use PC_GPU_MODE=solo');
     let source;
-    try { source = fs.readFileSync(resource.startsWith('res://') ? path.join(base, resource.slice(6)) : path.resolve(cwd, resource), 'utf8'); }
+    try { source = fs.readFileSync(resource.startsWith('res://') ? path.join(base, resource.slice(6)) : path.resolve(base, resource), 'utf8'); }
     catch (e) { if (e.code === 'ENOENT') return false; throw e; }
     source = source.replace(/^\s*#.*$/gm, '');
     if (/TIME_(?:PROCESS|FPS)|get_frame_setup_time_cpu|get_ticks_usec|frame[_ ]?(?:ms|times?)|gpu_ms|percentile|median/i.test(source)) return true;
@@ -1164,7 +1178,7 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '')
     return resource.endsWith('.tscn') && [...source.matchAll(/res:\/\/[^"'\s)]+\.(?:gd|tscn)/g)].some(m => measures(m[0]));
   }
   const resources = [...args.matchAll(/res:\/\/[^"'\s]+\.(?:gd|tscn)/g)].map(m => m[0]);
-  const script = /--script\s+(?:"([^"]+)"|(\S+))/.exec(args);
+  const script = /(?:^|\s)(?:--script|-s)\s+(?:"([^"]+)"|(\S+))/.exec(args);
   if (script) resources.push(script[1] || script[2]);
   if (!resources.length) {
     try {
@@ -1318,7 +1332,7 @@ async function main() {
   if (sharedWhy) {
     const logDir = path.join(root, 'queue', 'logs');
     fs.mkdirSync(logDir, { recursive: true });
-    fs.appendFileSync(path.join(logDir, 'gpu_admission.log'),
+    appendAdmission(path.join(logDir, 'gpu_admission.log'),
       `[${new Date().toISOString()}] GPU shared override ${JSON.stringify(label)}: ${JSON.stringify(sharedWhy)}\r\n`);
   }
   let cancelled = false;
@@ -1402,7 +1416,7 @@ if (require.main === module) main().catch(e => {
     process.exitCode = process.argv[2] !== 'acquire' ? 1 : e instanceof LockTimeout ? 127 : e instanceof AdmissionTimeout ? 126 : 1;
   }
 });
-module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
+module.exports = { appendAdmission, admissionLogBytes, Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
   setupPlan, stageDemand, reserveSetupDisk, releaseSetupDisk, diskEvidence, runDiskGuard,
   processIdentities, validPid, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT,
   PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory, readPeakHistory, recordPeakHistory,

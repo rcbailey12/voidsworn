@@ -150,8 +150,71 @@ assert(/if \(\$missing\.Count\) \{ exit 2 \}/.test(pre), 'preflight exits 2 on a
 assert(pre.includes('-c "import PIL"'), 'pil means a Python that imports Pillow');
 assert(pre.includes("'tools.cmd'") && pre.includes("'set \"JW_' + $name.ToUpperInvariant()"), 'preflight hands the found paths to the job');
 const hc = common.slice(common.indexOf("elseif ($mode -eq 'hashcheck')"), common.indexOf("elseif ($mode -eq 'preflight-tools')"));
-assert(hc.includes("$guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'facts.json')"));
-assert(/if \(\$args\[4\] -eq 'strict' -and \$stop\.Count\) \{[\s\S]*?exit 14/.test(hc), 'strict hashcheck stops on a watchdog or slot file');
+const facts = JSON.parse(read(path.join(PC, 'facts.json')));
+const pins = facts.tools.hashed;
+const localPin = n => n.replaceAll('\\', '/');
+const pinned = new Set(pins.map(localPin));
+assert.equal(pinned.size, pins.length);
+for (const name of ['tmo.bat', 'run_timeout.ps1', 'job_wrap.bat', 'gpu_slots.js', 'gpu_queue.js',
+  'runner_common.ps1', 'facts.json', 'jobs/opus_job_head.bat', 'jobs/opus_job_head.ps1', 'jobs/slot_payloads.ps1',
+  'shared_godot_import.ps1', 'shared_godot_disk.ps1', 'lane_processes.ps1', 'disk_space.ps1', 'capture_preflight.ps1', 'relay_push.ps1'])
+  assert(pinned.has(name), 'missing pin ' + name);
+// Walk every pin, including the helpers discovered below. Check local script assignments as well as direct calls.
+for (const file of pinned) {
+  const source = read(path.join(PC, file)).replace(/^\s*(?:#|rem\s|\/\/).*$/gmi, '');
+  function check(base, relative) {
+    const name = path.posix.join(base, localPin(relative));
+    if (!name.startsWith('../')) assert(pinned.has(name), file + ' loads unpinned ' + name);
+  }
+  const dir = path.posix.dirname(file);
+  for (const m of source.matchAll(/Join-Path\s+(\(Split-Path -Parent )?\$PSScriptRoot\)?\s+['"]([\w./\\-]+\.(?:ps1|js|bat))['"]/gi))
+    check(m[1] ? path.posix.dirname(dir) : dir, m[2]);
+  for (const m of source.matchAll(/(%~dp0|%JW_TOOLS%\\)([\w./\\-]+\.(?:ps1|js|bat))\b/gi))
+    check(m[1] === '%~dp0' ? dir : '.', m[2]);
+  for (const m of source.matchAll(/require\(['"](\.\/[\w./-]+)['"]\)/g))
+    check(dir, path.extname(m[1]) ? m[1] : m[1] + '.js');
+  for (const m of source.matchAll(/path\.join\(__dirname, ((?:'[\w.-]+', )*'[\w.-]+\.(?:ps1|js|bat)')\)/g))
+    check(dir, m[1].replaceAll("'", '').replaceAll(', ', '/'));
+}
+assert.match(hc, /\$required = @\(.*\.tools\.hashed\)/);
+assert.match(hc, /if \(\$strict -and \$bad\.Count\) \{ Stop-Strict/, 'every strict mismatch stops');
+const refresh = read(path.join(PC, 'lane_tools_refresh.ps1'));
+assert.match(refresh, /function Write-Hashes[\s\S]*?-PathType Leaf\)\) \{\s+throw "tools copy has no/);
+assert.match(refresh, /foreach \(\$name in \(Get-HashedFiles \$Version\)\) \{\s+if \(\$listed -notcontains \$name\) \{ return \$false/);
+pass('tools.hashed covers local helper dependencies and every manifest entry is mandatory');
+
+{
+  const slots = require(path.join(PC, 'gpu_slots.js'));
+  const queue = require(path.join(PC, 'gpu_queue.js'));
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pc4664-'));
+  try {
+    fs.mkdirSync(path.join(scratch, 'my project'));
+    fs.writeFileSync(path.join(scratch, 'test script.gd'), '# picture');
+    fs.writeFileSync(path.join(scratch, 'my project/test script.gd'), 'var t = Time.get_ticks_usec()');
+    for (const flag of ['--script', '-s']) {
+      assert.equal(slots.modeFor('godot', '--path "my project" ' + flag + ' "test script.gd"', scratch), 'solo');
+      assert.equal(slots.modeFor('godot', flag + ' "test script.gd"', scratch), 'shared');
+    }
+    const log = path.join(scratch, 'gpu_admission.log');
+    for (let i = 0; i < 2; i++) {
+      fs.writeFileSync(log, Buffer.alloc(slots.admissionLogBytes, 48 + i));
+      slots.appendAdmission(log, 'new record\r\n');
+      assert.equal(read(log), 'new record\n');
+      assert.equal(fs.statSync(log + '.1').size, slots.admissionLogBytes);
+      assert.equal(fs.readFileSync(log + '.1')[0], 48 + i);
+    }
+    assert.equal(queue.isTimingJob(queue.queueSpec('rem PC_GPU_QUEUE=staged\nrem PC_GPU_TIMING=1\n', 'probe.bat')), true);
+    const source = read(path.join(PC, 'gpu_queue.js'));
+    assert.match(source, /function soloQueueBusy[\s\S]*?if \(isTimingJob\(spec\)\) \{\s+if \(!timingContinuation\) return true/);
+    assert.match(source, /if \(isTimingJob\(spec\) && await soloQueueBusy/);
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+  const board = read(path.join(PC, 'board_events.ps1'));
+  assert.match(board, /\$boardDisk\.floorGb \+ \$boardFacts\.gpu\.warmSlotGiB/);
+  assert.match(board, /DISK ALERT:.*\$boardDisk\.boardAlertGb.*\$boardDisk\.floorGb.*\$setupFloorGb/);
+  assert.match(read(path.join(PC, 'overnight_export.ps1')), /\(Get-PcFacts\)\.disk\.overnightExportGb/);
+  assert.deepEqual([facts.disk.floorGb, facts.disk.floorGb + facts.gpu.warmSlotGiB, facts.disk.overnightExportGb], [30, 42, 75]);
+  pass('project-relative timing scripts, both timing gates, bounded admission history and disk defaults');
+}
 assert(/if \(\$strict -and -not \(Test-Path -LiteralPath \$hashf\)\) \{ Stop-Strict/.test(hc), 'strict stops on a missing manifest');
 assert(/leaves out: [\s\S]*?\n    \}\n    if \(\$want\.Count -eq 0\)/.test(hc), 'strict stops on a partial or empty manifest before the empty-file warning');
 for (const [name, root] of [['codex_issue.bat', '%ROOT%'], ['work_issue.bat', '%VT%']]) {
@@ -257,12 +320,12 @@ if (hasPwsh) {
   fs.mkdirSync(hashOut);
   const good = path.join(temp, 'good.txt');
   const sum = n => crypto.createHash('sha256').update(fs.readFileSync(path.join(PC, n))).digest('hex');
-  fs.writeFileSync(good, ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'facts.json'].map(n => sum(n) + '  ' + n).join('\n') + '\n');
+  fs.writeFileSync(good, pins.map(n => sum(localPin(n)) + '  ' + n).join('\n') + '\n');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, good, 'strict']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const bad = path.join(temp, 'bad.txt');
   // every guarded file listed (a partial manifest stops earlier), run_timeout.ps1 with a wrong hash
-  fs.writeFileSync(bad, ['tmo.bat', 'gpu_slots.js', 'job_wrap.bat', 'facts.json'].map(n => sum(n) + '  ' + n).join('\n') + '\n' + '0'.repeat(64) + '  run_timeout.ps1\n' + '0'.repeat(64) + '  runner_common.ps1\n');
+  fs.writeFileSync(bad, pins.map(n => (n === 'run_timeout.ps1' ? '0'.repeat(64) : sum(localPin(n))) + '  ' + n).join('\n') + '\n');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, bad, 'strict']);
   assert.equal(r.status, 14, r.stdout + r.stderr);
   assert(read(path.join(hashOut, 'result.txt')).includes('STOPPED: the watchdog or slot files differ from ' + bad + ': run_timeout.ps1'), read(path.join(hashOut, 'result.txt')));
@@ -274,7 +337,7 @@ if (hasPwsh) {
   fs.writeFileSync(partial, sum('tmo.bat') + '  tmo.bat\n');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, partial, 'strict']);
   assert.equal(r.status, 14, 'strict: a partial manifest stops');
-  assert(read(path.join(hashOut, 'result.txt')).includes('leaves out: run_timeout.ps1, gpu_slots.js, job_wrap.bat, facts.json'), read(path.join(hashOut, 'result.txt')));
+  assert(read(path.join(hashOut, 'result.txt')).includes('leaves out: ' + pins.slice(1).join(', ')), read(path.join(hashOut, 'result.txt')));
   const empty = path.join(temp, 'empty.txt');
   fs.writeFileSync(empty, '');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, empty, 'strict']);
@@ -321,14 +384,86 @@ put(path.join(tools, 'tmo.bat'), crlf('@echo off\ncall %2 %3 %4 %5 %6\nexit /b %
 fs.copyFileSync(path.join(PC, 'runner_common.ps1'), path.join(tools, 'runner_common.ps1'));
 const hashes = path.join(temp, 'fake tools', 'hashes.txt');
 put(path.join(tools, 'run_timeout.ps1'), 'exit 0\n');
-for (const file of ['gpu_slots.js', 'facts.json']) fs.copyFileSync(path.join(PC, file), path.join(tools, file));
-put(hashes, ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'facts.json'].map(n => sha(path.join(tools, n)) + '  ' + n).join('\n') + '\n');
+for (const name of pinned) {
+  const dest = path.join(tools, name);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  if (!fs.existsSync(dest)) fs.copyFileSync(path.join(PC, name), dest);
+}
+put(hashes, pins.map(n => sha(path.join(tools, n)) + '  ' + n).join('\n') + '\n');
 const step = path.join(temp, 'step.bat');
 put(step, crlf('@echo off\nif not "%~2"=="" if "%~3"=="empty" type nul > "%~2"\nif not "%~2"=="" if not "%~3"=="empty" echo made> "%~2"\nexit /b %~1\n'));
 const godot = path.join(temp, 'godot.exe');
 put(godot, 'fake');
-const env = extra => ({ ...process.env, USERPROFILE: profile, JW_TOOLS: tools, JW_HASHES: hashes, JW_NO_REFRESH: '1', PC_GPU_ISSUE: '',
+const env = extra => ({ ...process.env, USERPROFILE: profile, JW_TOOLS: tools, JW_HASHES: hashes, JW_NO_REFRESH: '1', JW_NO_JANITOR: '1', PC_GPU_ISSUE: '',
   GODOT_EXE: godot, JW: path.join(PC, 'job_wrap.bat'), STEP: step, ...extra });
+// Real hash writer/reader and retention planner, with no network, processes or live tools.
+{
+  const probe = path.join(temp, 't5.ps1');
+  put(probe, [
+    "$ErrorActionPreference = 'Stop'",
+    ". (Join-Path $env:PC 'lane_tools_refresh.ps1') -Build build -BackupLibrary",
+    '$version = Split-Path -Parent $env:FIX_TOOLS',
+    'Write-Hashes $version',
+    'if (!(Test-Hashes $version)) { throw "complete manifest rejected" }',
+    "$file = Join-Path $env:FIX_TOOLS 'relay_cleanup_manifest.ps1'",
+    '[IO.File]::Move($file, $file + ".saved")',
+    'try {',
+    '  if (Test-Hashes $version) { throw "accepted missing helper" }',
+    '  try { Write-Hashes $version; throw "wrote partial manifest" } catch { if ($_ -notlike "*tools copy has no*") { throw } }',
+    '} finally { [IO.File]::Move($file + ".saved", $file) }',
+    ". (Join-Path $env:PC 'janitor_relay2_retention.ps1')",
+    "function Get-OriginRelayUrl { 'fixture' }",
+    "function Invoke-BoundedMirrorGit {",
+    "  $rows = foreach ($c in 'a','b','c','d','e') { ($c * 40) + [char]9 + 'refs/heads/relay-staging-' + ($c * 32) }",
+    "  $rows += ('f' * 40) + [char]9 + 'refs/heads/relay-staging-manual'",
+    '  @{ Code=0; Lines=@($rows -join [char]10) }',
+    '}',
+    'function Read-Relay2GitHubCommitTimes($mirror,$tips,$dry) {',
+    '  if (!$dry -or $tips.Count -ne 5) { throw "unsafe staging selection" }',
+    "  @{ ('a'*40)=1; ('b'*40)=$limit; ('c'*40)=1; ('d'*40)=1 }",
+    '}',
+    "$now = [datetime]::UtcNow; $limit = [DateTimeOffset]::new($now).AddDays(-$relay2KeepDays).ToUnixTimeSeconds()",
+    "$drop = @(Get-Relay2StaleUploads $env:FIX_VT 'fixture' $now $true)",
+    "if ($drop.Count -ne 1 -or $drop[0].Name -cne ('relay-staging-' + 'a'*32)) { throw 'wrong staging retention' }"
+  ].join('\r\n'));
+  put(path.join(vt, 'relay2_keep.txt'), 'relay-staging-' + 'c'.repeat(32));
+  put(path.join(vt, 'queue', 'running', 'upload.bat'), 'relay-staging-' + 'd'.repeat(32));
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', probe],
+    { encoding: 'utf8', windowsHide: true, env: env({ PC, FIX_TOOLS: tools, FIX_VT: vt }) });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  pass('Windows: missing nested pin stops refresh, retention excludes young, kept, active, unknown and manual uploads');
+}
+
+// Exercise the batch installer alone. Substitute a local ZIP and digest for the two HTTP calls.
+{
+  const batch = read(path.join(PC, 'jobs/g2_export.bat'));
+  const block = batch.slice(batch.indexOf('powershell -NoProfile -NonInteractive -Command ^'), batch.indexOf('rem Issue 4458'));
+  const install = block.replace(/  \$release = Invoke-RestMethod .*?;/, "  $release = @{assets=@(@{name=$asset;digest=$env:DIGEST})};")
+    .replace(/  Invoke-WebRequest .*?;/, "  [IO.File]::Copy($env:ARCHIVE,$archive);");
+  assert(install.includes('Get-FileHash') && !/Invoke-WebRequest|Invoke-RestMethod/.test(install));
+  const dir = path.join(temp, 'install');
+  const bat = path.join(dir, 'install.bat');
+  const tpl = path.join(dir, 'installed');
+  const names = ['windows_release_x86_64.exe', 'windows_release_x86_64_console.exe'];
+  put(bat, crlf('@echo off\n' + install + 'exit /b 0\n'));
+  put(path.join(tpl, names[0]), 'original');
+  for (const name of names) put(path.join(dir, 'templates', name), name);
+  const archive = path.join(dir, 'fixture.zip');
+  const settings = { ARCHIVE: archive, TPL: tpl, LOG: path.join(dir, 'log.txt'), TEMP: dir };
+  const zip = spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Compress-Archive -Path templates -DestinationPath $env:ARCHIVE -ErrorAction Stop'],
+    { cwd: dir, env: env(settings), encoding: 'utf8', windowsHide: true });
+  assert.equal(zip.status, 0, zip.stdout + zip.stderr);
+  const run = digest => spawnSync(process.env.ComSpec, ['/d', '/c', bat],
+    { env: env({ ...settings, DIGEST: digest }), encoding: 'utf8', windowsHide: true }).status;
+  assert.equal(run('sha256:' + '0'.repeat(64)), 1);
+  assert.equal(read(path.join(tpl, names[0])), 'original');
+  assert.equal(run('sha256:' + sha(archive)), 0, read(settings.LOG));
+  for (const name of names) assert.equal(read(path.join(tpl, name)), name);
+  assert.equal(run('no download needed'), 0);
+  assert(!fs.readdirSync(dir).some(name => name.startsWith('gd_tpl-')));
+  pass('Windows: interrupted template install repairs both files, rejects wrong digest and cleans private staging');
+}
+
 function job(name, body, extra = {}) {
   const out = path.join(temp, name);
   const bat = path.join(temp, name + '.bat');
@@ -516,7 +651,7 @@ put(partialHashes, sha(path.join(tools, 'tmo.bat')) + '  tmo.bat\n');
 const partialRun = job('partial', ['call "%JW%" init "%OUT%" "test1194" ""', 'exit /b %ERRORLEVEL%'].join('\n'), { JW_HASHES: partialHashes });
 assert.equal(partialRun.code, 1, partialRun.text + partialRun.st);
 assert.equal(partialRun.done, 'FAILED: tools hashcheck');
-assert(partialRun.st.includes('leaves out: run_timeout.ps1, gpu_slots.js, facts.json'), partialRun.st);
+assert(partialRun.st.includes('leaves out: ' + pins.slice(1).join(', ')), partialRun.st);
 // The look bench shape: init, then one marked call around every step; a failed bench inside it ends FAILED, exit 1.
 const bench = job('bench', [
   'call "%JW%" init "%OUT%" "test1194" "godot"',
@@ -548,6 +683,11 @@ assert(!fs.existsSync(path.join(bench.out, 'after_bench.txt')), 'nothing runs af
 fs.unlinkSync(path.join(bench.out, '.run-active'));
 pass('Windows: the look bench marker stays held through end, and a failed bench exits 1 (the watcher files it under failed)');
 
+fs.appendFileSync(path.join(tools, 'relay_cleanup_manifest.ps1'), '# changed\r\n');
+const nested = job('nested', ['call "%JW%" init "%OUT%" "test1194" ""', 'exit /b %ERRORLEVEL%'].join('\n'));
+assert.equal(nested.code, 1, nested.text + nested.st);
+assert.match(nested.st, /STOPPED: .*relay_cleanup_manifest\.ps1/);
+fs.copyFileSync(path.join(PC, 'relay_cleanup_manifest.ps1'), path.join(tools, 'relay_cleanup_manifest.ps1'));
 fs.appendFileSync(path.join(tools, 'tmo.bat'), 'rem changed\r\n');
 const tampered = job('tampered', ['call "%JW%" init "%OUT%" "test1194" ""', 'exit /b %ERRORLEVEL%'].join('\n'));
 assert.equal(tampered.code, 1, tampered.text + tampered.st);

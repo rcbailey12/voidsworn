@@ -26,8 +26,6 @@ $seat = @{ build_b = 'board'; build_c = 'board_b'; build_d = 'board_c'; build_e 
 $liveTools = Join-Path $root "$Build\tools"
 $liveRoot = Join-Path $root 'tools_live'
 $keepBackups = 3
-# The watchdog, slot and step helper files a job runs; hashcheck strict stops a job when one differs (issue 1194).
-$hashedFiles = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'facts.json', 'gpu_queue.js', 'job_wrap.bat', 'runner_common.ps1', 'jobs\opus_job_head.bat', 'jobs\opus_job_head.ps1', 'jobs\slot_payloads.ps1')
 $logPath = Join-Path $root 'lane_tools_refresh.txt'
 $sourceRoot = Join-Path $root 'lane_tools_source'
 $sourceRepo = Join-Path $sourceRoot 'main.git'
@@ -138,19 +136,16 @@ function Test-ToolsMatch([string]$Target, [string]$Source, $SourceFiles, [switch
 # a manifest that leaves out a file the new version's hashcheck requires (Dec 3 2026: facts.json was missed that way).
 function Get-HashedFiles([string]$Version) {
   $facts = Join-Path $Version 'pc\facts.json'
-  if (Test-Path -LiteralPath $facts -PathType Leaf) {
-    $list = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($facts)) -ErrorAction Stop).tools.hashed)
-    if ($list.Count) { return $list }
-  }
-  return $hashedFiles
+  $list = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($facts)) -ErrorAction Stop).tools.hashed)
+  if ($list -notcontains 'facts.json') { throw "invalid tools.hashed in $facts" }
+  return $list
 }
 
 function Write-Hashes([string]$Version) {
   $lines = foreach ($name in (Get-HashedFiles $Version)) {
     $file = Join-Path $Version "pc\$name"
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-      if ($name -in @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js')) { throw "tools copy has no pc\$name" }
-      continue
+      throw "tools copy has no pc\$name"
     }
     (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() + "  $name"
   }
@@ -172,9 +167,10 @@ function Test-Hashes([string]$Version) {
     $count++
     $listed += $name
   }
-  # Every guarded file the version holds must be listed (a partial manifest is not a pass).
+  # Every guarded file the version names must be listed (a partial manifest is not a pass).
+  if ($listed -notcontains 'facts.json') { return $false }
   foreach ($name in (Get-HashedFiles $Version)) {
-    if ((Test-Path -LiteralPath (Join-Path $Version "pc\$name") -PathType Leaf) -and $listed -notcontains $name) { return $false }
+    if ($listed -notcontains $name) { return $false }
   }
   return $count -ge 3
 }

@@ -7,7 +7,7 @@ const { execFile, spawn } = require('child_process');
 const { createHash, randomUUID } = require('crypto');
 const { once } = require('events');
 const { promisify } = require('util');
-const { Slots, needsFor, transaction, validPid, recordPeakHistory, checkStagedRamAsk, MIN_PEAK_SAMPLES,
+const { appendAdmission, admissionLogBytes, Slots, needsFor, transaction, validPid, recordPeakHistory, checkStagedRamAsk, MIN_PEAK_SAMPLES,
   timingClaimPresent, setupPlan, reserveSetupDisk, releaseSetupDisk, diskEvidence, batStem, measuredRamAsk } = require('./gpu_slots');
 const warmSlots = [...require('./facts.json').gpu.warmSlots, 'slot_cpu'];
 const exec = promisify(execFile);
@@ -888,15 +888,23 @@ function queueWorkload(root, name, source) {
   return { stem, shape: headShape(stem, body), body };
 }
 
-// Match the tail retained by Clear-QueueLogs even before the next janitor pass.
-// Snapshot the end so retries cannot extend this scan. Ignore torn records at either edge.
+// Keep recent samples across rotation, with one shared byte budget for the two generations.
 function* peakEvents(log) {
+  const size = fs.lstatSync(log, { throwIfNoEntry: false })?.size || 0;
+  const previous = log + '.1';
+  if (size < admissionLogBytes && fs.lstatSync(previous, { throwIfNoEntry: false })?.isFile())
+    yield* peakTail(previous, admissionLogBytes - size);
+  if (size) yield* peakTail(log, Math.min(size, admissionLogBytes));
+}
+
+// Snapshot the end so retries cannot extend this scan. Ignore torn records at either edge.
+function* peakTail(log, bytes) {
   const marker = Buffer.from('GPU peak_ram job=');
   const data = Buffer.allocUnsafe(256 * 1024);
   const fd = fs.openSync(log, 'r');
   try {
     const size = fs.fstatSync(fd).size;
-    let offset = Math.max(0, size - 8 * MiB - 1);
+    let offset = Math.max(0, size - bytes - 1);
     let partial = offset > 0;
     while (offset < size) {
       const count = fs.readSync(fd, data, 0, Math.min(data.length, size - offset), offset);
@@ -943,7 +951,9 @@ function familyPeak(q, log, work) {
 }
 
 function append(file, line) {
-  fs.appendFileSync(file, `[${new Date().toISOString()}] ${line}\r\n`);
+  const record = `[${new Date().toISOString()}] ${line}\r\n`;
+  if (path.basename(file) === 'gpu_admission.log') appendAdmission(file, record);
+  else fs.appendFileSync(file, record);
 }
 function queueRecord(queue, name) {
   try { return JSON.parse(fs.readFileSync(path.join(queue, 'logs', `${name}.status.json`), 'utf8').replace(/^\uFEFF/, '')); }

@@ -5299,10 +5299,14 @@ try {
       if ($m.Success) { $want[$m.Groups[2].Value] = $m.Groups[1].Value.ToLower() }
     }
     if ($strict) {
-      $required = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js')
       if ($strictRunner) { $required = Runner-HashFiles }
-      elseif (Test-Path -LiteralPath (Join-Path $tools 'job_wrap.bat')) { $required += 'job_wrap.bat' }
-      if (-not $strictRunner -and (Test-Path -LiteralPath (Join-Path $tools 'facts.json'))) { $required += 'facts.json' }
+      else {
+        # A lane may check a different tools version. Use the facts shipped in that copy.
+        $factsFile = Join-Path $tools 'facts.json'
+        try { $required = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($factsFile)) -ErrorAction Stop).tools.hashed) }
+        catch { Stop-Strict "cannot read $($factsFile): $($_.Exception.Message)" }
+        if ($required -notcontains 'facts.json') { Stop-Strict "invalid tools.hashed in $factsFile" }
+      }
       $absent = @($required | Where-Object { -not $want.ContainsKey($_) })
       if ($absent.Count) { Stop-Strict "the hashes file $hashf leaves out: $($absent -join ', ')" }
     }
@@ -5316,15 +5320,7 @@ try {
     if ($bad.Count) { Log "WARNING: these runner files differ from the Board-copied hashes: $($bad -join ', ')" }
     else { Log "runner files match the Board hashes ($($want.Count) checked)" }
     if ($strictRunner -and $bad.Count) { Stop-Strict "lane runner files differ from $($hashf): $($bad -join ', ')" }
-    # Issue 1194: a job must not run a watchdog or slot reader other than the one the hashes name.
-    $guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'facts.json')
-    $stop = @($bad | Where-Object { $guarded -contains ($_ -replace ' \(missing\)$', '') })
-    if ($args[4] -eq 'strict' -and $stop.Count) {
-      $why = "STOPPED: the watchdog or slot files differ from $($hashf): $($stop -join ', ')"
-      Log $why
-      if (Test-Path -LiteralPath (Join-Path $script:out 'status.json')) { Report-RunnerFailure 'hashcheck' 14 $why }
-      exit 14
-    }
+    if ($strict -and $bad.Count) { Stop-Strict "the watchdog or slot files differ from $($hashf): $($bad -join ', ')" }
   }
   elseif ($mode -eq 'preflight-tools') {
     # Issue 1194: jobs found a missing ffmpeg or Pillow only after an hour on the GPU. Each tool: an explicit setting
