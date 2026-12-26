@@ -1,3 +1,20 @@
+Issue 4755, relief ship and stop dice compared with main 89f5fb933b
+
+8 of 30 campaigns changed. The other 22 and all 223 Hunter records are identical.
+A relief ship joins a last ship on its way into a fight. Her name and captain used to use up the stop's dice before
+the fight was rolled, so the same fight came back different after a retreat. The dice now go back to where they were.
+Each run first differs at a relief ship's fight. Every press, offered button, run state and random state is the same,
+and no run has more or fewer records. Seven runs change only the enemy deployment line, and one changes an objective.
+
+c3   step 75  Hunter stop 4-2, hold -> hunt
+c4   step 97  flank -> line
+c7   step 33  flank -> line
+c16  step 36  flank -> line
+c17  step 48  flank -> line
+c19  step 74  line -> flank
+c28  step 36  flank -> line
+c30  step 83  line -> flank
+
 Issue 4691, Burn 6 random events compared with main 3c684663ec
 
 26 of 30 campaigns changed. c6, c10, c11, c13 and all 223 Hunter records are identical.
