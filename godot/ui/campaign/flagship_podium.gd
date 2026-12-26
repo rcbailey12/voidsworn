@@ -25,6 +25,7 @@ var spin := true
 var _pivot: Node3D
 var _vp: SubViewport
 var _camera: Camera3D
+var _dof_tween: Tween
 var _fit_horizontal := 0.0
 var _fit_vertical := 0.0
 var _fit_depth := 0.0       # how far the hull's middle sits in front of the camera
@@ -67,6 +68,7 @@ func setup(C, ship: Dictionary, accent: Color, still := false, gantry := false) 
 
 
 func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
+	_stop_dof()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clip_contents = true
 	spin = not still
@@ -154,7 +156,8 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 		for z in [-footprint, footprint]:
 			var extent := _camera.to_local(center + Vector3(0.0, y, z))
 			_fit_vertical = maxf(_fit_vertical, absf(extent.y / extent.z) / 0.94)
-	resized.connect(_fit_camera)
+	if not resized.is_connected(_fit_camera):
+		resized.connect(_fit_camera)
 	_fit_camera()
 	# Frame the hole above and past the ship. Its disc may bleed out of the stage, but not into the refit column.
 	var star_center := _camera.to_global(length * Vector3(0.69, 0.93, -8.0))
@@ -167,7 +170,8 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 		if still:
 			lens.dof_blur_amount = CameraRig.DOF_AMOUNT
 		else:
-			create_tween().tween_property(lens, "dof_blur_amount", CameraRig.DOF_AMOUNT, CameraRig.DOF_ENTER_S)
+			_dof_tween = create_tween()
+			_dof_tween.tween_property(lens, "dof_blur_amount", CameraRig.DOF_AMOUNT, CameraRig.DOF_ENTER_S)
 	set_process(installed and spin)
 
 
@@ -342,13 +346,26 @@ func softbox_light() -> AreaLight3D:
 	return _softbox if is_instance_valid(_softbox) else null
 
 
+func _stop_dof() -> void:
+	if _dof_tween != null and _dof_tween.is_valid():
+		_dof_tween.kill()
+	_dof_tween = null
+
+
 func _exit_tree() -> void:
+	# The desk can detach and reuse this camera before the focus transition finishes.
+	if _dof_tween != null and _dof_tween.is_valid() and is_instance_valid(_camera):
+		var lens := _camera.attributes as CameraAttributesPractical
+		if lens != null and lens.dof_blur_far_enabled:
+			lens.dof_blur_amount = CameraRig.DOF_AMOUNT
+	_stop_dof()
 	if is_queued_for_deletion() and is_instance_valid(_softbox):
 		_softbox.queue_free()
 		_softbox = null
 
 
 func _init_bay(run: Dictionary, quality: String) -> void:
+	_stop_dof()
 	_gantry = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true

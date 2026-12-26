@@ -1,6 +1,6 @@
 'use strict';
 // Issue 4446 (Refs 4366, R436): the UI has one font loader, godot/ui/theme/glass_shell.gd, and hand-set fonts may only go down.
-// Scans the .gd files under godot/ui and godot/scenes, test folders left out. Comments and strings do not count.
+// Scans the .gd files under ROOTS, test folders left out. Comments and strings do not count.
 //   1. FontFile.new( is allowed only in the files of LOADERS, up to the count given there.
 //   2. All add_theme_font_override( and add_theme_font_size_override( calls together stay at or under the baselines.
 // Take fonts from glass_shell.gd or orders_kit.gd, and sizes from a theme type variation or OrdersKit.set_text_role.
@@ -10,12 +10,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { scanGdScript } = require('./gd_graph');
 
-const ROOTS = ['godot/ui', 'godot/scenes'];
+const ROOTS = ['godot/ui', 'godot/scenes', 'godot/main', 'godot/render'];
 const LOADERS = {
   'godot/ui/theme/glass_shell.gd': 1,
   'godot/ui/campaign/campaign_ui.gd': 1,   // until slice 4a-2b removes it
 };
-const OVERRIDES = { add_theme_font_override: 48, add_theme_font_size_override: 65 };
+const OVERRIDES = { add_theme_font_override: 51, add_theme_font_size_override: 70 };
 
 function sources(root) {
   return ROOTS.flatMap(dir => fs.readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true })
