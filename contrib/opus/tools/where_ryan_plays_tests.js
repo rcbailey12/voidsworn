@@ -149,11 +149,13 @@ check('the packet expects the names and sizes look_bench really writes', () => {
 // ------------------------------------------------------------------ the gate, in Python with a made-up GitHub
 const py = require('./find_python').findPython(['PIL']);
 // Issue 4736: one table of pull requests for every reader: review_verdict.js, the hourly sweep in waiting_work.js, and the gate of this job.
-// "want" is each family's word at HEAD: "pass", "hold", or "gone" for a pass taken back, which review_verdict.js counts as a hold and this job
-// as no pass. "gate" says if the Chair gate stops the PR. The texts of the first rows are real comments, by their number.
-const HEAD = 'a1'.repeat(20), PAST = 'b2'.repeat(20);
+// "want" is each family's word at HEAD: "pass", "hold", or "gone" for a pass with more words on its line, which review_verdict.js counts as a
+// hold. Neither lets the PR through with it, whoever else passed. "gate" says if the Chair gate stops the PR. The texts of the first rows are real comments, by their number. Every reader also has to
+// give the same last answer on each row, let it through or not, and here that is what the job's own gate says with green checks.
+const HEAD = 'a1'.repeat(20), PAST = 'b2'.repeat(20), OLDER = 'c3'.repeat(20);
 const verdictTag = (who, word, at = HEAD, round = 2) => `<!-- vs-verdict reviewer=${who} round=${round} verdict=${word} at=${at} -->`;
 const holdTag = (who, at = HEAD) => `<!-- vs-hold reviewer=${who} at=${at} -->`, chairTag = (action, round, at = HEAD) => `<!-- vs-chair action=${action} round=${round} at=${at} -->`;
+const cleared = (round, at = HEAD, top = 'Chair Gate: cleared', notes = '') => [top, notes, chairTag('clear', round, at)].filter(Boolean).join('\n\n');
 const passLine = (who, at = HEAD) => `${who} blind review R2: CODE PASS at ${at}`, tagged = (who, notes = '', at = HEAD) => [passLine(who, at), ...notes ? [notes] : [], verdictTag(who, 'CODE_PASS', at)].join('\n\n');
 const ARTOO = '**Artoo’s review:** Small remaining live sweep classification gap (not a new merge gate). The 18:13 UTC [#3222](https://github.com/rcbailey12/voidsworn/issues/3222) report puts #4697 in `Needs fix (Artoo)` even though its exact R4 [All checks](https://github.com/rcbailey12/voidsworn/actions/runs/51981530057/job/160733446919) passed on rerun. I\'ve marked the [original CI observation](https://github.com/rcbailey12/voidsworn/pull/4697#issuecomment-8099281242) RESOLVED, explicitly not a code verdict. At R2 `' + HEAD + '`, `contrib/opus/tools/waiting_work.js:424-426,443,458,472` still treats every exact-head Artoo review opener as a standing fix, regardless of its actual text; the resolved comment still matches. Please retain real Artoo technical findings but distinguish explicitly resolved CI observations (and informational notes) from actionable holds. A fixture with the actual #4697 comment, successful rerun and outstanding independent review would prevent sending another fix job when a review is needed. If deliberately outside this parser consolidation, keep as a narrow follow-up rather than adding review rounds.';
 const CHAIR = {
@@ -164,15 +166,15 @@ const CHAIR = {
   8089617430: 'Chair Gate: cleared (R4 map3d failed-read, escort-token refresh, and cover-wait detach invariants).\n\nRound 3 blind review returned Neon Seat 2 `CODE PASS` (112/112 slice checks, 9/9 adjacent checks) and Astra Seat 1 `FIX FIRST` on 2 blockers + 1 teardown edge.',
 };
 const SHARED = (() => {
-  const failed = (round, who = 'Astra') => `${who} blind review R${round}: FIX FIRST at ${PAST}`, LOUD = 'It returns `[]` (never passing `{}`).\n\nStop. This is a request: DO NOT MERGE unless R._end_hold is off (not a new merge gate).\n\nWithdrawn.\n\nVerdict: FIX FIRST';
+  const failed = (round, who = 'Astra', at = PAST) => `${who} blind review R${round}: FIX FIRST at ${at}`, LOUD = 'It returns `[]` (never passing `{}`).\n\nStop. This is a request: DO NOT MERGE unless R._end_hold is off (not a new merge gate).\n\nWithdrawn.\n\nVerdict: FIX FIRST';
   const row = (name, want, posts, gate = false) => ({ name, want, gate, posts: posts.map((post, i) => ({ body: post, minute: 10 * (i + 1), ...typeof post === 'string' ? {} : post })) });
   return [
     ...Object.entries(CHAIR).flatMap(([id, text]) => [row('Chair ruling ' + id, {}, [failed(6), text]), row('Chair ruling ' + id + ' before the last failed round', {}, [text, failed(6)], true), row('Chair ruling ' + id + ' beside two passes', { neon: 'pass', codex: 'pass' }, [failed(4), text, passLine('Neon'), tagged('Astra')])]),
     row('Neon review 8097406045', { neon: 'pass' }, [tagged('Neon', 'It takes the `kit_override is Array` branch and returns `[]` without invoking `LIVING.wreck_pieces_strict()` (never passing `{}`). All three call sites pass it.')]),
     row('Artoo note 8100199749', {}, [ARTOO]), row('Artoo note 8100199749 after two passes', { neon: 'pass', codex: 'pass' }, [passLine('Neon'), passLine('Astra'), ARTOO]),
     // The label only takes away its own words. A real stop beside it still holds.
-    ...['Do not merge this PR.', 'Verdict: FIX FIRST', 'Hold this PR.', 'Please keep auto-merge off.'].map(stop => row('an Artoo note under that label with ' + stop, { board: 'hold' }, ['**Artoo’s review:** A small gap (not a new merge gate). ' + stop])),
-    ...['a clean note, non-blocking.', 'one gap, not a merge blocker.', 'one gap, NOT A BLOCKER.'].map(text => row('an Artoo note: ' + text, {}, ['**Artoo’s review:** ' + text])),
+    ...['Do not merge this PR.', 'Verdict: FIX FIRST', 'Hold this PR.', 'Please keep auto-merge off.', 'DO NOT MERGE - blocker: the shield row crashes.', 'Do not merge. Blocker in row 4.'].map(stop => row('an Artoo note under that label with ' + stop, { board: 'hold' }, ['**Artoo’s review:** A small gap (not a new merge gate). ' + stop])),
+    ...['a clean note, non-blocking.', 'one gap, not merge-blocking.', 'one gap, not a merge blocker.', 'one gap, NOT A BLOCKER.'].map(text => row('an Artoo note: ' + text, {}, ['**Artoo’s review:** ' + text])),
     // A valid tag is all that is read, and the same words with no tag still count.
     row('a tagged pass over loud words', { neon: 'pass' }, [tagged('Neon', LOUD)]), row('the same words with no tag', { neon: 'hold' }, [passLine('Neon') + '\n\n' + LOUD]),
     row('a tagged pass with a second commit below', { neon: 'pass' }, [`Neon blind review R2: CODE PASS\n\nHead: ${HEAD}\nBase: ${PAST}\n\n${verdictTag('neon', 'CODE_PASS')}`]),
@@ -199,16 +201,42 @@ const SHARED = (() => {
     ...[['a short commit', holdTag('neon', HEAD.slice(1))], ['eight digits', holdTag('neon', HEAD.slice(0, 8))], ['no commit', holdTag('neon').replace(/ at=\w+/, '')], ['a word more', holdTag('neon').replace(' at=', ' soon at=')], ['a longer name', holdTag('gemini-neon')]].map(([name, text]) => row('a vs-hold with ' + name, { neon: 'hold' }, [passLine('Neon'), 'Notes.\n\n' + text])),
     row('a vs-chair hold with no commit', { chair: 'hold' }, ['<!-- vs-chair action=hold round=2 -->'], true), row('a vs-chair clear with a short commit', {}, [failed(3), 'Split.\n\n' + chairTag('clear', 3, HEAD.slice(1))], true),
     // vs-chair: only its own clear lifts its hold, and it lifts nothing else.
-    row('a vs-chair clear', {}, [failed(3), LOUD + '\n\n' + chairTag('clear', 3)].map((body, i) => i ? body.replace('Verdict: FIX FIRST', 'The split is done.') : body)), row('a vs-chair clear of an older round', {}, [failed(3), failed(4), chairTag('clear', 3)], true),
-    row('a vs-chair hold', { chair: 'hold' }, [chairTag('hold', 1)], true), row('a vs-chair hold and a pass', { chair: 'hold', neon: 'pass' }, [chairTag('hold', 1, PAST), tagged('Neon')], true), row('a vs-chair hold and its clear', { neon: 'pass' }, [chairTag('hold', 1), tagged('Neon'), chairTag('clear', 1)]),
-    row('a vs-chair hold and a ruling in words', { chair: 'hold' }, [chairTag('hold', 1), CHAIR[8089617430]], true), row('a vs-chair clear and a Board veto', { board: 'hold' }, ['Board: VETO', chairTag('clear', 9)]),
+    row('a vs-chair clear', {}, [failed(3), cleared(3, HEAD, undefined, LOUD)]), row('a vs-chair clear of an older round', {}, [failed(3), failed(4), cleared(3)], true),
+    row('a vs-chair clear with loud words above it', { board: 'hold' }, [failed(3), LOUD + '\n\n' + chairTag('clear', 3)], true),
+    row('a vs-chair hold', { chair: 'hold' }, [chairTag('hold', 1)], true), row('a vs-chair hold and a pass', { chair: 'hold', neon: 'pass' }, [chairTag('hold', 1, PAST), tagged('Neon')], true), row('a vs-chair hold and its clear', { neon: 'pass' }, [chairTag('hold', 1), tagged('Neon'), cleared(1)]),
+    row('a vs-chair hold and a ruling in words', { chair: 'hold' }, [chairTag('hold', 1), CHAIR[8089617430]], true), row('a vs-chair clear and a Board veto', { board: 'hold' }, ['Board: VETO', cleared(9)]),
     row('a vs-chair clear under words that stop', { board: 'hold' }, [failed(3), 'Chair Gate: NOT cleared\n\n' + chairTag('clear', 3)], true), row('a vs-chair clear above other words', {}, [failed(3), chairTag('clear', 3) + '\n\nMore.'], true),
-    // The first line of a clear may be about stops and holds. Only one that says the opposite is no ruling.
-    ...['Stop-clause parser split into #4800.', 'Hold lifted.', 'No blockers left, the PR is split.', 'Chair Gate: stop clauses and the hold flag are split out.', 'Chair Gate: cleared, not a new merge gate.', 'Pending rows moved to #4801.', 'Not one row is left. Split.', 'Rejected hits are one invariant now.'].map(text => row('a vs-chair clear under ' + text, {}, [failed(3), text + '\n\n' + chairTag('clear', 3)])),
-    ...['HOLD', 'Chair Gate: hold.', 'Chair Gate: hold until CI is green', 'Not cleared.', 'Chair Gate: not yet cleared', 'Do not merge this.', 'Board Chair: stop the merge', 'Wait for Ryan.', 'Pending.', 'Withdrawn'].map(text => ({ ...row('no vs-chair clear under ' + text, {}, [failed(3), text + '\n\n' + chairTag('clear', 3)], true), any: true })),
+    // Line 1 of a clear is the plain ruling, as the Chair posts it. With any other first line, or none, the tag clears nothing.
+    ...['Chair Gate: cleared', 'Chair Gate: cleared.', 'Chair Gate: cleared for R4.', 'Board Chair: cleared (R4 stop clauses and R._end_hold).', '**Chair Gate: cleared.** Invariant: it returns `null` unless it is cached. Fuzzer: x.gd.'].map(top => row('a vs-chair clear under ' + top, {}, [failed(3), cleared(3, HEAD, top)])),
+    ...['', 'Stop-clause parser split into #4800.', 'Hold lifted.', 'No blockers left, the PR is split.', 'Chair Gate: stop clauses and the hold flag are split out.', 'Chair Gate: cleared, not a new merge gate.', 'The PR is split.', 'Chair Gate: cleared (R4 pending).', 'Chair Gate: cleared (R4 provisional).', 'Chair Gate: cleared (R4). Invariant: DO NOT MERGE - blocker in row 4.', 'Chair Gate: ~~cleared~~', '> Chair Gate: cleared', 'Notes.\n\nChair Gate: cleared',
+      'HOLD', 'Chair Gate: hold.', 'Chair Gate: hold until CI is green', 'Not cleared.', 'Chair Gate: not yet cleared', 'Do not merge this.', 'Board Chair: stop the merge', 'Wait for Ryan.', 'Pending.', 'Withdrawn',
+      // Neon's repros on 4757: a second word on the line takes the ruling back.
+      'Chair Gate: cleared, but DO NOT MERGE.', 'Chair Gate: cleared, but FIX FIRST.', 'Chair Gate: cleared (R4 the queue). FIX FIRST.', 'Chair Gate: cleared conditionally', 'Chair Gate: cleared subject to CI', 'Chair Gate: cleared (conditional on green checks)', 'Chair Gate: not a new merge gate.', 'Not a merge blocker.\n\nDo not merge.',
+      'Chair Gate: cleared (R4 the queue). Invariant: it is final subject to a second look.'].map(top => ({ ...row('no vs-chair clear under ' + top, {}, [failed(3), passLine('Neon'), passLine('Astra'), cleared(3, HEAD, top)], true), any: true })),
+    // A clear is for one stop: of its round or a later one, at the commit that failed or this head. An older commit clears nothing.
+    ...[[3, HEAD, false], [3, PAST, false], [4, HEAD, false], [3, OLDER, true], [2, HEAD, true], [2, PAST, true], [9, OLDER, true]].map(([round, at, gate]) => row(`round 3 failed, two passes and a vs-chair clear of round ${round} at ${at.slice(0, 2)}`, { neon: 'pass', codex: 'pass' }, [failed(3), tagged('Neon'), tagged('Astra'), cleared(round, at)], gate)),
+    row('a round 3 that failed here and a clear of an older commit', { neon: 'pass', codex: 'pass' }, [failed(3, 'Astra', HEAD), tagged('Neon'), tagged('Astra'), cleared(3, OLDER)], true), row('the newer commit of one failed round', {}, [failed(3, 'Neon', OLDER), failed(3), cleared(3, OLDER)], true),
+    row('a tagged round 3 that failed and the clear of its commit', { codex: 'pass' }, [`${failed(3)}\n\n${verdictTag('astra', 'FIX_FIRST', PAST, 3)}`, cleared(3, PAST), tagged('Astra')]),
+    ...[[3, HEAD, 1, HEAD, true], [2, HEAD, 1, HEAD, true], [3, HEAD, 3, OLDER, true], [3, PAST, 3, PAST, false], [3, PAST, 5, HEAD, false], [3, HEAD.slice(1), 3, HEAD, false], [3, HEAD.slice(1), 3, PAST, true]].map(([on, held, round, at, gate]) => row(`a vs-chair hold of round ${on} at ${held.slice(0, 2)}, ${held.length} long, and a clear of round ${round} at ${at.slice(0, 2)}`, gate ? { chair: 'hold', neon: 'pass' } : { neon: 'pass' }, [tagged('Neon'), chairTag('hold', on, held), cleared(round, at)], gate)),
+    row('a newer hold of an older round', { chair: 'hold' }, [chairTag('hold', 3), chairTag('hold', 1), cleared(2)], true), row('a hold with no round and a clear of round 1', {}, [chairTag('hold', 1).replace(' round=1', ''), cleared(1)]),
+    // R597: passes do not open the gate of round 3. Only the Chair does.
+    row('three failed rounds and two passes with no ruling', { neon: 'pass', codex: 'pass' }, [failed(1), failed(2), failed(3), tagged('Neon'), tagged('Astra')], true), row('the same without tags', { neon: 'pass', codex: 'pass' }, [failed(1), failed(2), failed(3), passLine('Neon'), passLine('Astra')], true),
+    row('the same with a ruling', { neon: 'pass', codex: 'pass' }, [failed(1), failed(2), failed(3), CHAIR[8089617430], tagged('Neon'), tagged('Astra')]), row('two failed rounds and two passes', { neon: 'pass', codex: 'pass' }, [failed(1), failed(2), tagged('Neon'), tagged('Astra')]),
+    // Line 1 of a tagged pass is the plain verdict. The first nine are Neon's repros on 4757. None of them is one, and each stops the PR that
+    // another seat has passed.
+    ...[' - FIX FIRST', ', FIX FIRST', ' (DO NOT MERGE)', ' (HOLD)', ' (conditional on fixing crash)', ': no longer a pass', ' - VETO', '|FIX FIRST', ', or ' + PAST, ' once CI is green', ', provisionally', ' and ' + PAST, '. Not final', ' (for the first half)', ', see below'].map(tail => ({ ...row('no tagged pass with a first line that ends in "' + tail + '"', {}, [passLine('Opus'), `Neon blind review R2: CODE PASS at ${HEAD}${tail}\n\n${verdictTag('neon', 'CODE_PASS')}`]), any: true })),
+    ...['', '.', ` (base main ${PAST})`, ` (delta ${PAST}..${HEAD})`, ` (delta from R1 ${PAST}, Refs #1)`].map(tail => row('a tagged pass with a first line that ends in "' + tail + '"', { neon: 'pass' }, [`Neon blind review R2: CODE PASS at ${HEAD}${tail}\n\n${verdictTag('neon', 'CODE_PASS')}`])),
+    // Its own clauses can name a second commit too. That is a pass for neither, and it stops no other seat, as on main before the tags.
+    ...[', ' + PAST, ', commit ' + PAST, ' (' + PAST + ')', `, delta ${OLDER}..${PAST}`].map(tail => row('a tagged pass that also names a second commit: "' + tail + '"', {}, [`Neon blind review R2: CODE PASS at ${HEAD}${tail}\n\n${verdictTag('neon', 'CODE_PASS')}`])),
+    row('a pass with more words and then the plain one', { neon: 'pass', claude: 'pass' }, [passLine('Opus'), passLine('Neon') + ' (HOLD)', tagged('Neon')]), row('the plain one and then more words', { neon: 'gone', claude: 'pass' }, [passLine('Opus'), tagged('Neon'), passLine('Neon') + ', provisionally']),
+    // A header with a version is one too, so its FIX FIRST is not lost beside a tag that clears.
+    ...['Astra 6.3', 'Opus 5.6', 'Neon'].map(who => ({ ...row('a FIX FIRST of ' + who + ' beside a vs-chair clear', {}, [passLine('Neon'), passLine('Opus'), `${who} blind review R3: FIX FIRST at ${HEAD}\n\n${chairTag('clear', 3)}`], true), any: true })), row('a tagged pass of Astra 6.3', { codex: 'pass' }, [tagged('Astra').replace('Astra', 'Astra 6.3')]),
+    row('Neon on a hold beside a clear that says it is no gate', { chair: 'hold', neon: 'pass', board: 'hold' }, [chairTag('hold', 1), tagged('Neon'), cleared(1, HEAD, 'Chair Gate: not a new merge gate.')], true), row('Neon on round 3 beside a clear that says do not merge', { neon: 'pass', board: 'hold' }, [failed(3), tagged('Neon'), cleared(3, HEAD, 'Not a merge blocker.\n\nDo not merge.')], true),
+    // An invariant describes the code, so a hold or a "not ready" in it is about the code. The first three cleared before issue 4736 too.
+    ...['stale entries ignore the old key.', 'workers that are not ready return early.', 'the cache path hold entries cleanly.', 'the render pass holds the target until swap. Fuzzer: test.gd.'].map(text => row('a ruling with the invariant ' + text, { neon: 'pass' }, [failed(4), 'Chair Gate: cleared (R4). Invariant: ' + text, passLine('Neon')])),
     row('an Artoo note whose next line blocks', { board: 'hold' }, ['**Artoo’s review:** Rows 1 to 3 pass and row 4 does not\n\nBlocking: the shield row crashes.\n\nVerdict: FIX FIRST']),
     // An edit makes a word that stops newer, and one that lets through not.
-    row('a pass and an older comment edited into a vs-hold', { neon: 'hold' }, [{ body: holdTag('neon'), minute: 5, edited: 30 }, tagged('Neon')]), row('a vs-chair hold and an older clear with a later edit', { chair: 'hold' }, [{ body: chairTag('clear', 1), minute: 5, edited: 30 }, chairTag('hold', 1)], true),
+    row('a pass and an older comment edited into a vs-hold', { neon: 'hold' }, [{ body: holdTag('neon'), minute: 5, edited: 30 }, tagged('Neon')]), row('a vs-chair hold and an older clear with a later edit', { chair: 'hold' }, [{ body: cleared(1), minute: 5, edited: 30 }, chairTag('hold', 1)], true),
     row('tags from an outside account', {}, [tagged('Neon'), holdTag('neon'), chairTag('hold', 1)].map(body => ({ body, who: 'someone' }))),
     ...['Board Chair (HOLD): cleared.', 'Chair Gate (blocked): cleared (R5 the queue).', 'Chair Gate: cleared (R5 the queue), but hold this PR.', 'Chair Gate: cleared (R5 the queue). Invariant: it retires once Ryan approves. Fuzzer: x.gd.', 'Chair Gate: cleared (R5 the queue). Invariant: it retires cleanly. Do not merge yet.'].map(text => row('no ruling: ' + text, { board: 'hold' }, [failed(5), text], true)),
   ];
@@ -222,26 +250,48 @@ const RANDOM = (() => {
   const NOISE = ['', 'No blockers.', 'DO NOT MERGE.', 'Withdrawn.', 'Verdict: FIX FIRST', 'It is never passing `{}`, and R._end_hold stops it.', 'Hold this PR unless the request is pending.', '```js\ncode\n```', '<!-- a note -->', '> Neon blind review R1: FIX FIRST at ' + PAST, 'Chair Gate: HOLD', '- [ ] hold\n- [x] stop', 'Head: ' + PAST, 'This is no longer a pass.'];
   return Array.from({ length: 1500 }, (none, n) => {
     const posts = Array.from({ length: 1 + Math.floor(next() * 7) }, (_, i) => {
-      const [name, family] = pick(SEATS), at = pick([HEAD, HEAD, PAST]), round = 1 + Math.floor(next() * 5), noise = () => pick(NOISE), kind = pick(['pass', 'pass', 'pass', 'fix', 'fix', 'hold', 'chair hold', 'chair clear', 'chair clear']);
+      const [name, family] = pick(SEATS), at = pick([HEAD, HEAD, PAST, OLDER]), round = 1 + Math.floor(next() * 5), noise = () => pick(NOISE), kind = pick(['pass', 'pass', 'pass', 'fix', 'fix', 'hold', 'chair hold', 'chair clear', 'chair clear', 'chair clear', 'chair says']);
       const head = `${name} blind review R${round}: ${kind === 'pass' ? 'CODE PASS' : 'FIX FIRST'} at ${at}`;
-      const tag = kind === 'pass' ? verdictTag(name.toLowerCase(), 'CODE_PASS', at, round) : kind === 'fix' ? verdictTag(name.toLowerCase(), 'FIX_FIRST', at, round) : kind === 'hold' ? holdTag(name.toLowerCase(), at) : chairTag(kind.slice(6), round, at);
-      const top = kind === 'pass' || (kind === 'fix' && next() < 0.7) ? head : kind === 'chair clear' ? pick(['The PR is split.', 'Chair Gate: cleared (R4 stop clauses).']) : pick(['Notes.', 'All fine here.', 'CODE PASS soon.']);
-      const minute = 10 * (i + 1), edited = next() < 0.2 ? minute + 1 + Math.floor(next() * 60) : undefined, stops = !['pass', 'chair clear'].includes(kind);
-      return { body: [top, noise(), noise(), tag].filter(Boolean).join('\n\n').replace(/\n/g, pick(['\n', '\n', '\r\n'])), minute, edited, said: { family: kind.startsWith('chair') ? 'chair' : family, kind, at, round, stops, time: (stops ? edited ?? minute : minute) + (stops ? 0.5 : 0) } };
+      const tag = kind === 'pass' ? verdictTag(name.toLowerCase(), 'CODE_PASS', at, round) : kind === 'fix' ? verdictTag(name.toLowerCase(), 'FIX_FIRST', at, round) : kind === 'hold' ? holdTag(name.toLowerCase(), at) : chairTag(kind === 'chair hold' ? 'hold' : 'clear', round, at);
+      const top = kind === 'pass' || (kind === 'fix' && next() < 0.7) ? head : kind === 'chair clear' ? pick(['Chair Gate: cleared', 'Chair Gate: cleared for R4.', 'Chair Gate: cleared (R4 stop clauses).']) : kind === 'chair says' ? pick(['The PR is split.', '', 'Cleared by the Chair.']) : pick(['Notes.', 'All fine here.', 'CODE PASS soon.']);
+      const minute = 10 * (i + 1), edited = next() < 0.2 ? minute + 1 + Math.floor(next() * 60) : undefined, stops = !['pass', 'chair clear', 'chair says'].includes(kind);
+      // With no valid first line the tag says nothing, and the text would count. So that one has no other words.
+      return { body: [top, ...kind === 'chair says' ? [] : [noise(), noise()], tag].filter(Boolean).join('\n\n').replace(/\n/g, pick(['\n', '\n', '\r\n'])), minute, edited, said: { family: kind.startsWith('chair') ? 'chair' : family, kind, at, round, stops, time: (stops ? edited ?? minute : minute) + (stops ? 0.5 : 0) } };
     });
     const want = {};
-    let failed = 0, last = 0, open = false, held = false;
+    let failed = null, open = false, held = null;
     for (const { family, kind, at, round } of posts.map(({ said }) => said).sort((a, b) => a.time - b.time)) {
-      if (kind === 'chair clear') { delete want.chair; held = false; if (round >= last) open = false; }
-      else if (kind === 'chair hold') { want.chair = 'hold'; held = true; }
+      const lifts = stop => stop && round >= stop.round && [stop.at, HEAD].includes(at);
+      if (kind === 'chair clear') { if (lifts(held)) held = null; if (lifts(failed)) open = false; }
+      else if (kind === 'chair hold') held = { round: Math.max(round, held?.round ?? 0), at };
+      else if (kind === 'chair says') continue;
       else if (kind === 'hold') want[family] = 'hold';
       else if (at === HEAD) want[family] = kind === 'pass' ? 'pass' : 'hold';
-      if (kind === 'fix') { failed = Math.max(failed, round); last = Math.max(last, round); open = true; }
+      if (kind === 'fix') { open = true; if (round >= (failed?.round ?? 0)) failed = { round, at }; }
     }
+    if (held) want.chair = 'hold';
     // Two events in one minute have no order that the model could know.
     const times = posts.map(({ said }) => Math.floor(said.time));
-    return { name: 'random ' + n, want, gate: held || (open && failed >= 3), posts, tie: new Set(times).size !== times.length };
+    return { name: 'random ' + n, want, gate: Boolean(held) || (open && failed.round >= 3), posts, tie: new Set(times).size !== times.length };
   }).filter(({ tie }) => !tie).map(({ tie, posts, ...row }) => ({ ...row, posts: posts.map(({ said, ...post }) => post) }));
+})();
+// First lines of a pass and of a clear, and invariants, put together at random. No model says what each one means. The readers have to give the
+// same answer to all of them, and none of them lets a PR through with a word on line 1 that is no part of the plain verdict.
+const LOOSE = (() => {
+  let seed = 4757;
+  const pick = list => list[(seed = Math.imul(seed ^ seed >>> 13, 0x5bd1e995) + 0x6D2B79F5 | 0, seed >>> 4) % list.length];
+  const WORDS = ['hold', 'HOLD', 'holds', 'FIX FIRST', 'fixed first', 'not', 'no', 'never', 'cleared', 'merge', 'DO NOT MERGE', 'veto', 'blocked', 'no blockers', 'blocker', 'pending', 'until', 'unless', 'once', 'CI', 'green', 'Ryan', 'the queue', 'stale entries', 'ignore', 'ready', 'withdrawn', 'void', 'cancel', 'a merge gate', 'not a merge blocker', 'request', 'stop', 'stops', 'wait', 'R4', 'PR #4757', 'conditional on', 'subject to', 'invariant', 'cached', 'it returns `null`', 'the hold flag', 'R._end_hold', PAST, OLDER.slice(0, 8), 'provisional', 'later', 'superseded', 'no longer', 'a pass', 'look', 'review'];
+  // After two failed rounds the gate is open, so there the words alone decide.
+  const JOINS = [' ', ' ', ' ', ', ', '. ', ' - ', ': ', '; ', ' (', ') ', '|', ', but '], phrase = most => Array.from({ length: 1 + (pick([0, 1, 2, 3, 4, 5]) % most) }, () => pick(WORDS)).reduce((text, word) => text + pick(JOINS) + word);
+  const thread = (name, body, extra = {}, last = pick([2, 4])) => ({ name, loose: true, ...extra, posts: [`Astra blind review R${last}: FIX FIRST at ${PAST}`, passLine('Opus'), pick(['', '', '<!-- a note -->\n']) + body].map((body, i) => ({ body, minute: 10 * (i + 1) })) });
+  return Array.from({ length: 700 }, (none, n) => {
+    const said = phrase(5), end = pick(['', '.', ')', '. Fuzzer: x.gd.']), kind = n % 5, top = kind === 0 ? `Neon blind review R5: CODE PASS at ${HEAD}` : `Chair Gate: cleared`;
+    if (kind === 0) return { ...thread('a pass, ' + n, `${top}${pick(JOINS)}${said}${end}\n\n${verdictTag('neon', 'CODE_PASS', HEAD, 5)}`, {}, 2), gate: false };
+    if (kind === 1) return thread('a clear, ' + n, cleared(4, HEAD, `${top}${pick(JOINS)}${said}${end}`));
+    if (kind === 2) return thread('a clear and an invariant, ' + n, cleared(4, HEAD, `${top} (R4 ${phrase(2)}). Invariant: ${said}${end}`));
+    if (kind === 3) return thread('a ruling and an invariant, ' + n, `${top}. Invariant: ${said}${end}`);
+    return thread('a ruling, ' + n, `${pick(['Chair Gate: cleared', 'Board Chair: cleared', 'Chair Gate: not a new merge gate', 'Board Chair (T3):'])}${pick(JOINS)}${said}${end}\n\n${pick(['', 'Do not merge.', 'chair_override=true', 'Not a merge blocker.'])}`);
+  });
 })();
 const stamp = minute => `2026-12-26T${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00Z`;
 // The posts of a row as GitHub gives them: [comments, reviews].
@@ -384,8 +434,9 @@ refused(github([note(passed), note('Neon blind review R4: CODE PASS at ' + SHA +
 refused(github([note(passed)], [review('CHANGES_REQUESTED', on=OLD)]), 'GitHub review')
 # a visual pass lifts a visual hold and never a technical one
 astra = lambda body: note('Astra ' + body + ' at ' + SHA)
+early = passed.replace('R3', 'R1')   # in the first rounds a FIX FIRST beside it is no matter for the Chair gate yet (R597)
 refused(github([note(passed), astra('blind review R1: FIX FIRST'), astra('(visual review): PASS')]), 'Astra (code')
-assert github([note(passed), astra('(visual review): FIX FIRST'), astra('(visual review): PASS')])()['passed_by'] == ['Neon']
+assert github([note(early), astra('(visual review): FIX FIRST'), astra('(visual review): PASS')])()['passed_by'] == ['Neon']
 # and what does not hold: an old commit's hold, a lifted one, and a comment that only talks about one
 for comments in ([note('Astra blind review R1: FIX FIRST at ' + OLD), note(passed)], [astra('blind review R1: FIX FIRST'), astra('blind review R2: CODE PASS'), note(passed)],
                  [note(passed), note('**Artoo\u2019s review:** the immediate blocking timeout is gone at ' + SHA)], [note(passed), note('R2 pushed. All FIX FIRST items are done.')]):
@@ -479,9 +530,10 @@ for more in ('R1: FIX FIRST at ' + OLD + '. BLOCKING: the wake', 'FIX FIRST at '
 for old in (OLD, OLD[:9]):   # and these are pinned to an old round, so they hold only that
     for body in ('Astra blind review R1: FIX FIRST at ' + old, 'Astra blind review R1: FIX FIRST (head ' + old + ')', 'Astra blind review R1 | FIX FIRST | ' + old, 'Astra (review): FIX FIRST on ${'`'}opus/issue-1${'`'} at ' + old,
                  'Astra (review): FIX FIRST (2 small items) at ' + old + ' (relay 1145ee25)', 'Astra blind review R1 (head ' + old + '): FIX FIRST', 'Astra review on ${'`'}opus/issue-1 @ ' + old + '${'`'}: **FIX FIRST**. The wake is gone.',
-                 'Board Chair: DO NOT MERGE at ' + old, 'Neon (Board PC hardware gate): HOLD / DO NOT MERGE at ' + old):
-        assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
+                 'Neon (Board PC hardware gate): HOLD / DO NOT MERGE at ' + old):
+        assert github([note(early), note(body)])()['passed_by'] == ['Neon'], body
         hold_on('at ' + SHA, body.replace(old, SHA[:len(old)]))
+    hold_on('Board (code', 'Board Chair: DO NOT MERGE at ' + old)   # the Chair's word holds every head, as its tag does
 # R5 item 2: the Board's hold is read however its comment opens, and a seat's own pass does not lift it
 CHAIR = ('Board', 'Board Chair', 'The Board', 'Board (T3 Neon)', 'Board Chair (T3 Neon)', 'Board Chair (T3 Opus)', 'Board, Dec 14 00:40 UTC', '**Board Chair (T3 Neon)**')
 for word in HOLDS + ('VETO', 'HOLD'):
@@ -490,7 +542,7 @@ for word in HOLDS + ('VETO', 'HOLD'):
             hold_on('Board (code', body)
             refused(github([note(body), note(passed)]), 'held at', 'Board (code')
 for body in ('## Board\n\nI say DO NOT MERGE.', 'Board hold (Dec 13, main b2b2b2b2): do not merge this before the playtest.', 'Board hold at ' + SHA + ': the wake is gone', 'Board review at a1a1a1a1a: HOLD. Artoo is right.', 'Board Chair (T3 Neon): on reflection, FIX FIRST', 'Board Chair: on hold', 'Board: hold this until the playtest',
-             'Chair (T3 Neon): DO NOT MERGE at ' + SHA, 'Board Chair (T3 Neon) at ' + SHA + '\n\nThis pull request is on HOLD.'):
+             'Board Chair (T3 Neon): CODE PASS withdrawn', 'Board Chair: waiting for a second look', 'Chair Gate: not a new merge gate.', 'Chair Gate: NOT cleared', 'Chair (T3 Neon): DO NOT MERGE at ' + SHA, 'Board Chair (T3 Neon) at ' + SHA + '\n\nThis pull request is on HOLD.'):
     hold_on('Board (code', body)
 for body in ('T3 Neon, Board Chair\n\nI say DO NOT MERGE', 'Neon (T3): FIX FIRST at ' + SHA, '## Neon\n\nVerdict: FIX FIRST at ' + SHA, '## Neon\n\nI say FIX FIRST', 'R5, Neon\n\nOn reflection, FIX FIRST.', 'Neon FIX FIRST at ' + SHA, 'Neon (Board PC hardware gate): HOLD / FIX NEEDED at ' + SHA):
     hold_on('Neon (code', body)
@@ -644,7 +696,7 @@ for body in ('Codex on the PC: delivered. No merge.', 'Opus worker: delivered. W
     assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
 # R7 item 4: the Board takes back every pass, also where its comment names the pass it takes back. So does one that names two seats.
 both = lambda: [astra('blind review R3: CODE PASS'), note(passed)]
-for body in ('Board review: CODE PASS withdrawn', '## Board review\n\nCODE PASS withdrawn', 'Board review R7: CODE PASS withdrawn at ' + SHA, 'Board Chair (T3 Neon): CODE PASS withdrawn', 'Board (review): CODE PASS at ' + SHA + ' withdrawn', 'Board review: CODE PASS at ' + SHA + '\n\nWithdrawn.',
+for body in ('Board review: CODE PASS withdrawn', '## Board review\n\nCODE PASS withdrawn', 'Board review R7: CODE PASS withdrawn at ' + SHA, 'Board (review): CODE PASS at ' + SHA + ' withdrawn', 'Board review: CODE PASS at ' + SHA + '\n\nWithdrawn.',
              'Neon and Astra: CODE PASS withdrawn', 'CODE PASS withdrawn', 'All code passes are withdrawn.', 'Board: I withdraw the review above.'):
     refused(github(both() + [note(body)]), 'no code review has passed', 'every earlier pass')
     assert github(both() + [note(body), note(passed)])()['passed_by'] == ['Neon'], body   # and one plain line gives it again
@@ -673,15 +725,15 @@ for scope in ('Scope: look_check_only', 'Scope: look check only', 'Scope: look-c
 for more in ('Ran look_bench only as a rehearsal.', 'look_bench_import.bat only runs on the CPU', 'The guard skipped the code path for links.', 'Code review: no blockers', 'Scope: look_bench.gd and the gate code', 'Scope: 7 files'):
     assert github([note(passed + '\n\n' + more)])()['passed_by'] == ['Neon'], more
 # R7 item 6: a code review of something with "visual" or "picture" in its name holds the code. A look does not lift that, a code pass does.
-SEEN, READ = '(visual review): PASS', 'blind review R7: CODE PASS'
+SEEN, READ = '(visual review): PASS', 'blind review R2: CODE PASS'
 for topic in ('(visual gate)', '(picture gate)', '(audio)', '(sound)', '(clip)', '(visual review gate)', 'of the look bench'):
-    for body in ('## Astra blind review R6 ' + topic + '\n\nVerdict: FIX FIRST at ' + SHA, 'Astra blind review R6 ' + topic + ': FIX FIRST at ' + SHA, '## Astra code review R6 ' + topic + '\n\nFIX FIRST'):
+    for body in ('## Astra blind review R1 ' + topic + '\n\nVerdict: FIX FIRST at ' + SHA, 'Astra blind review R1 ' + topic + ': FIX FIRST at ' + SHA, '## Astra code review R1 ' + topic + '\n\nFIX FIRST'):
         hold_on('Astra (code', body)
         refused(github([note(passed), note(body), astra(SEEN)]), 'held at', 'Astra (code')
-        assert github([note(passed), note(body), astra(READ)])()['passed_by'] == ['Astra', 'Neon'], body
-for body in ('Astra (visual review): FIX FIRST at ' + SHA, 'Astra look r3 (delta): FIX FIRST (head ' + SHA + ')', '## Astra review R6\n\nScope: visual_only\n\nVerdict: FIX FIRST at ' + SHA, '## Astra review R6\n\nVisual review only\n\nFIX FIRST'):
+        assert github([note(early), note(body), astra(READ)])()['passed_by'] == ['Astra', 'Neon'], body
+for body in ('Astra (visual review): FIX FIRST at ' + SHA, 'Astra look r2 (delta): FIX FIRST (head ' + SHA + ')', '## Astra review R6\n\nScope: visual_only\n\nVerdict: FIX FIRST at ' + SHA, '## Astra review R6\n\nVisual review only\n\nFIX FIRST'):
     hold_on('Astra (visual', body)
-    assert github([note(passed), note(body), astra(SEEN)])()['passed_by'] == ['Neon'], body
+    assert github([note(early), note(body), astra(SEEN)])()['passed_by'] == ['Neon'], body
     refused(github([note(passed), note(body), astra(READ)]), 'Astra (visual')
 # no line may be slow to read, however long it is
 import time
@@ -724,7 +776,7 @@ for top in ('', 'All fine here.', passed, 'Neon look R3: PASS at ' + SHA, 'Neon 
     assert w.read_verdict(top + tag('neon', 'FIX_FIRST')) == ('Neon', 'code', 'hold', {SHA}), top
     hold_on('Neon (code', top + tag('neon', 'FIX_FIRST'))
 refused(github([note('Neon blind review R3: FIX FIRST at ' + SHA + tag('astra', 'FIX_FIRST'))]), 'Astra (code', 'Neon (code')
-assert github([note(tag('neon', 'FIX_FIRST', OLD).strip()), note(passed)])()['passed_by'] == ['Neon']
+assert github([note(tag('neon', 'FIX_FIRST', OLD).strip().replace('round=3', 'round=2')), note(passed)])()['passed_by'] == ['Neon']
 # a hold or a withdrawal in the text beats a tag that its first line does not agree with, and is not read under one it agrees with (issue 4736)
 for said in ('Neon blind review R3: FIX FIRST at ' + SHA, 'Board: VETO', 'DO NOT MERGE', 'Notes.\n\nOn reflection, FIX FIRST.', passed.replace(SHA, OLD) + '\n\nVerdict: FIX FIRST'):
     refused(github([note(passed), note(said + GOOD)]), 'held at')
@@ -989,10 +1041,11 @@ for body in ('Chair Gate: cleared for R7.', 'Board Chair: the R4 FIX FIRST. Clea
     assert w.read_verdict(body, (7, 1)) is None, body
 for more in (', but please delay the merge.', '. Please delay the merge.', '\nPlease delay the merge.', '\n\nBut please delay the merge.', ', but please\ndelay the merge.'):
     refused(github([note(passed + more)]), 'held at')
-for unit in ('invariant ', 'Invariant holds ', 'but FIX FIRST. ', 'FIX FIRST ', 'to R5, ', 'to the next ', '${'`'}delay the merge${'`'} ', '. '):
+for unit in ('invariant ', 'Invariant holds ', 'but FIX FIRST. ', 'FIX FIRST ', 'to R5, ', 'to the next ', '${'`'}delay the merge${'`'} ', '. ', '.:(', '/,:* '):
     for long in (unit * (65000 // len(unit)), unit * (4900 // len(unit))):
         began = time.process_time()
         w.read_verdict('Board Chair: cleared for R5, ' + long, (7, 1))
+        w.chair_gate(SHA, [note('Board Chair: cleared for R5, ' + long)], [])
         assert time.process_time() - began < 3, 'slow to read on a ruling line: ' + unit
 for body in ('> %s', '~~%s~~', FENCE + '\n%s\n' + FENCE, '    %s', '${'`'}%s${'`'}'):
     refused(github([note(passed), note(body % 'Chair Gate: cleared after the R4 FIX FIRST, split PR')]), 'held at')
@@ -1127,9 +1180,22 @@ assert w.packet_folder(job) == job / 'desk'
 # Issue 4736: the shared table, as this gate hears it. The test asks the other readers the same.
 families = {'Neon': 'neon', 'Codex': 'codex', 'Claude': 'claude', 'Board': 'board', 'Artoo': 'board', 'Chair': 'chair', 'a reviewer with no name': 'board'}
 w.read_verdicts, shared = reads, []   # two names of one family can both stand here, and any hold refuses
+kept = {}
+def keep(name):
+    real = getattr(w, name)
+    def call(*a):
+        kept[name] = real(*a)
+        return kept[name]
+    setattr(w, name, call)
+keep('standing_verdicts')
+keep('chair_gate')
 for comments, reviews in json.loads((temp / 'shared.json').read_text(encoding='utf-8')):
-    standing, _ = w.standing_verdicts(SHA, comments, reviews, (7, 1))
-    shared.append({families[w.family(seat)]: word for (seat, kind), word in sorted(standing.items(), key=lambda had: had[1] == 'hold') if kind == 'code'})
+    try:
+        allowed = bool(github(comments, reviews)())
+    except w.Refused:
+        allowed = False
+    words = {families[w.family(seat)]: word for (seat, kind), word in sorted(kept['standing_verdicts'][0].items(), key=lambda had: had[1] == 'hold') if kind == 'code'}
+    shared.append([words, kept['chair_gate'][1], allowed])
 (temp / 'shared_said.json').write_text(json.dumps(shared), encoding='utf-8')
 (temp / 'heard.json').write_text(json.dumps([[body, own, said] for (body, own), said in heard.items()]), encoding='utf-8')
 print('PROBE_OK')
@@ -1566,23 +1632,28 @@ const probe = (dir, name, text, root = ROOT) => {
 async function pythonChecks() {
   await inScratch(async dir => {
     fs.mkdirSync(path.join(dir, 'work'));
-    const rows = [...SHARED.flatMap(row => ['\n', '\r\n', '\r'].map(eol => ({ ...row, name: row.name + ' ' + JSON.stringify(eol), posts: row.posts.map(post => ({ ...post, body: post.body.replace(/\n/g, eol) })) }))), ...RANDOM], table = rows.map(asPosted);
+    const rows = [...SHARED.flatMap(row => ['\n', '\r\n', '\r'].map(eol => ({ ...row, name: row.name + ' ' + JSON.stringify(eol), posts: row.posts.map(post => ({ ...post, body: post.body.replace(/\n/g, eol) })) }))), ...RANDOM, ...LOOSE], table = rows.map(asPosted);
     fs.writeFileSync(path.join(dir, 'work', 'shared.json'), JSON.stringify(table));
     const got = await probe(dir, 'gate.py', GATE_PROBE);
     check('the gate takes one plain code pass of one commit, and every hold word stops it', () => passes(got, /PROBE_OK/));
     // Issue 4736: a tag means the same to every reader, and so does an old comment with none.
     check('the three readers agree on the shared table and on random threads of tags', () => {
-      const said = JSON.parse(fs.readFileSync(path.join(dir, 'work', 'shared_said.json'), 'utf8')), apart = [], sorted = words => JSON.stringify(Object.entries(words).sort());
-      for (const [i, { name, want, gate, any }] of rows.entries()) {
-        const [comments, reviews] = table[i], posts = timeline(comments, reviews), stops = ([, word]) => word !== 'CODE PASS';
+      const said = JSON.parse(fs.readFileSync(path.join(dir, 'work', 'shared_said.json'), 'utf8')), apart = [], sorted = words => JSON.stringify(Object.entries(words).sort()), let_ = { through: 0, not: 0 };
+      assert.equal(said.length, rows.length);
+      for (const [i, { name, want = {}, gate, any, loose }] of rows.entries()) {
+        const [comments, reviews] = table[i], posts = timeline(comments, reviews), stops = ([, word]) => word !== 'CODE PASS', [heard, stopped, allowed] = said[i];
         const js = Object.fromEntries([...verdictsAt(posts, HEAD, ['7', '1']), ...[...looseAt(posts, [HEAD], ['7', '1'])].filter(stops)].map(([who, word]) => [who, word === 'CODE PASS' ? 'pass' : 'hold']));
-        const mapped = word => Object.fromEntries(Object.entries(want).flatMap(([who, is]) => is !== 'gone' ? [[who, is]] : word ? [[who, word]] : [])), words = Object.values(want), ready = words.includes('pass') && words.every(word => word === 'pass') && !gate;
-        const got = [sorted(js), sorted(said[i]), round4ChairGate(comments, reviews).blocked, headReviewed(HEAD, reviews, comments)], right = [sorted(mapped('hold')), sorted(mapped()), gate, ready];
-        if (any) got.splice(0, 2, ...right.slice(0, 2));   // here only the gate is asked: what such a line holds by its words is an older rule
-        if (JSON.stringify(got) !== JSON.stringify(right)) apart.push({ name, got, right, posts: posts.map(({ body }) => body.slice(0, 300)) });
+        const mapped = word => Object.fromEntries(Object.entries(want).map(([who, is]) => [who, is === 'gone' ? word : is])), ready = (words, blocked) => words.includes('pass') && words.every(word => word === 'pass') && !blocked;
+        const blocked = round4ChairGate(comments, reviews, HEAD).blocked, helper = ready(Object.values(js), blocked), lets = any ? false : loose ? helper : ready(Object.values(want), gate), closed = gate ?? blocked;
+        // The gates and the last answers of the helper that merges, the hourly sweep and this job.
+        const got = [blocked, stopped, helper, headReviewed(HEAD, reviews, comments), allowed], right = [closed, closed, lets, lets, lets];
+        // What a loose first line holds by its words is an older rule, and not the same word everywhere. That it lets nothing through is.
+        if (!any && !loose) { got.push(sorted(js), sorted(heard)); right.push(sorted(mapped('hold')), sorted(want)); }
+        if (JSON.stringify(got) !== JSON.stringify(right)) apart.push({ name, got, right, js: sorted(js), heard: sorted(heard), posts: posts.map(({ body }) => body.slice(0, 300)) });
+        if (loose) let_[lets ? 'through' : 'not']++;
       }
       assert.deepEqual(apart.slice(0, 4), [], apart.length + ' apart');
-      assert.ok(SHARED.length > 75 && RANDOM.length > 1000 && RANDOM.filter(({ gate }) => gate).length > 200 && RANDOM.filter(({ want }) => Object.values(want).join() === 'pass').length > 50, 'too few rows');
+      assert.ok(SHARED.length > 150 && RANDOM.length > 1000 && RANDOM.filter(({ gate }) => gate).length > 200 && RANDOM.filter(({ want }) => Object.values(want).join() === 'pass').length > 50 && let_.through > 40 && let_.not > 300, 'too few rows ' + JSON.stringify(let_));
     });
     // Issue 4609: the helper that merges reads the same comments by the same rules. It credits no pass that this gate hears a hold or a
     // withdrawal in, and hears no hold under a plain pass that stands here.

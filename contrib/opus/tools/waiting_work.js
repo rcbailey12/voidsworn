@@ -470,7 +470,7 @@ function headStatus(sha, reviews, comments, look, own = []) {
   }
 
   // The Chair gate can outlast the head that failed. Look across commits only to date that stop.
-  if (round4ChairGate(posts).blocked) {
+  if (round4ChairGate(posts, [], sha).blocked) {
     const last = newestEdits(code).find(post => [...verdictsAt([post], undefined, own).values()].some(word => word !== 'CODE PASS'));
     return { reviewed: false, fix: { reason: 'Chair Gate', at: last && changed(last) } };
   }

@@ -136,22 +136,26 @@ try {
   const post = (body, at, date = 'created_at') => ({ user: { login: 'rcbailey12' }, body, [date]: `2026-12-24T${at}:00:00Z` });
   const fix = (round, date) => post(`Astra blind review R${round}: FIX FIRST at ${String(round).repeat(40)}`, '0' + round, date), rounds = [fix(1), fix(2)];
   for (let n = 0; n < 3; n++) assert.ok(run({ comments: rounds.slice(0, n) }).ok, 'round ' + n);
-  const chairTag = (action, round) => `<!-- vs-chair action=${action} round=${round} at=${head} -->`;
-  for (const options of [{ comments: [...rounds, fix(3)] }, { comments: rounds, reviews: [fix(3, 'submitted_at')] }, { comments: [...rounds, fix(3), fix(4)] }, { comments: [post('Chair Gate: cleared, split', '03'), fix(4)] }, { comments: [...rounds, fix(3), post('Split.\n\n' + chairTag('clear', 3), '03'), fix(4)] },
+  const chairTag = (action, round, at = head) => `<!-- vs-chair action=${action} round=${round} at=${at} -->`;
+  for (const [n, options] of [{ comments: [...rounds, fix(3)] }, { comments: rounds, reviews: [fix(3, 'submitted_at')] }, { comments: [...rounds, fix(3), fix(4)] }, { comments: [post('Chair Gate: cleared, split', '03'), fix(4)] }, { comments: [...rounds, fix(3), post('Chair Gate: cleared\n\n' + chairTag('clear', 3), '03'), fix(4)] },
     // R1 on PR 4428: rounds the gate missed, and comments that cleared it but were no ruling.
     { comments: [fix(2), fix(3), post('Neon (review): FIX FIRST at ' + '4'.repeat(40), '04')] }, { comments: [post('Astra blind review Round 4: FIX FIRST', '04')] },
-    ...['> Board Chair: R3 ruling, split', '~~Board Chair: cleared, split~~', 'Board Chair: waiting on invariant and fuzzer', 'Chair Gate: STOP, split this PR'].map(text => ({ comments: [fix(4), post(text, '04')] }))]) {
+    ...['> Board Chair: R3 ruling, split', '~~Board Chair: cleared, split~~', 'Board Chair: waiting on invariant and fuzzer', 'Chair Gate: STOP, split this PR'].map(text => ({ comments: [fix(4), post(text, '04')] }))].entries()) {
     const gated = run(options);
     assert.deepEqual([gated.ok, gated.failed], [false, ['review rounds']], gated.text);
-    assert.match(gated.text, /R3 SPLIT-FIRST CHAIR GATE \(R597\): PR has reached round [34] with FIX FIRST; Board Chair must split the PR, or enforce one root-cause invariant \+ fuzzer, before continuing\. .*<!-- vs-chair action=clear round=[34] at=<head> -->$/m);
+    assert.match(gated.text, /R3 SPLIT-FIRST CHAIR GATE \(R597\): PR has reached round [34] with FIX FIRST; Board Chair must split the PR, or enforce one root-cause invariant \+ fuzzer, before continuing\. To clear it, .*<!-- vs-chair action=clear round=[34] at=[0-9a-f]{40} -->$/m);
+    assert.doesNotMatch(gated.text, /CHAIR HOLD/);
+    const printed = /<!-- vs-chair .*-->$/m.exec(gated.text)[0];
     assert.deepEqual([gated.dispatch.seats, dispatchLines(gated)[0]], [[], 'DISPATCH_SEATS: none']);
-    for (const ruling of ['Chair Gate: cleared after the R4 FIX FIRST, one invariant with a fuzzer', 'Split into two, never unless it stops.\n\n' + chairTag('clear', 4)]) {
+    for (const ruling of ['Chair Gate: cleared after the R4 FIX FIRST, one invariant with a fuzzer', 'Chair Gate: cleared\n\nSplit into two, never unless it stops.\n\n' + chairTag('clear', 4), ...n < 3 ? ['Chair Gate: cleared\n\n' + printed] : []]) {
       const cleared = run({ ...options, comments: [...options.comments, post(ruling, '05')] });
       assert.ok(cleared.ok, 'cleared by ' + ruling);
       assert.match(cleared.text, /round [34] ended in FIX FIRST, and the Board Chair has ruled since/);
     }
-    // A clear of an older round is not about the last one.
-    assert.deepEqual(run({ ...options, comments: [...options.comments, post('Split.\n\n' + chairTag('clear', 2), '05')] }).failed, ['review rounds']);
+    // A clear of an older round or of another commit is not about the last one, and one without its plain first line is none.
+    for (const [what, other] of [['an older round', 'Chair Gate: cleared\n\n' + chairTag('clear', 2)], ['another commit', 'Chair Gate: cleared\n\n' + chairTag('clear', 4, '9'.repeat(40))], ['another first line', 'Split.\n\n' + chairTag('clear', 4)], ['a second word', 'Chair Gate: cleared, but FIX FIRST.\n\n' + chairTag('clear', 4)], ['no first line', chairTag('clear', 4)]].slice(0, n ? 1 : 5)) {
+      assert.ok(run({ ...options, comments: [...options.comments, post(other, '05')] }).failed.includes('review rounds'), 'a clear with ' + what);
+    }
   }
   {
     const comments = [...rounds], result = run({ comments, checks: { status: 'queued' }, lint: () => { comments.push(fix(3)); return ''; } });
@@ -162,9 +166,21 @@ try {
   {
     const hold = post('Wait for the other PR.\n\n' + chairTag('hold', 1), '02'), held = run({ comments: [fix(1), hold] });
     assert.deepEqual([held.failed, dispatchLines(held)[0]], [['review rounds'], 'DISPATCH_SEATS: none']);
-    assert.match(held.text, /CHAIR HOLD \(R597\): the Board Chair holds this PR\. .*<!-- vs-chair action=clear round=1 at=<head> -->$/m);
+    assert.match(held.text, new RegExp('CHAIR HOLD \\(R597\\): the Board Chair holds this PR\\. .*<!-- vs-chair action=clear round=1 at=' + head + ' -->$', 'm'));
     assert.deepEqual(run({ comments: [fix(1), hold, post('Chair Gate: cleared, split', '03')] }).failed, ['review rounds']);
-    assert.ok(run({ comments: [fix(1), hold, post(chairTag('clear', 1), '03')] }).ok);
+    assert.deepEqual(run({ comments: [fix(1), hold, post(chairTag('clear', 1), '03')] }).failed, ['review rounds']);
+    assert.ok(run({ comments: [fix(1), hold, post('Chair Gate: cleared\n\n' + chairTag('clear', 1), '03')] }).ok);
+    // Neon on 4757: a hold after round 3 was cleared is a hold, and not the split again. The tag that it prints lifts it.
+    const cleared3 = post('Chair Gate: cleared\n\n' + chairTag('clear', 3), '04'), later = [...rounds, fix(3), cleared3, post('Wait.\n\n' + chairTag('hold', 3, '7'.repeat(40)), '05')], again = run({ comments: later });
+    assert.deepEqual(again.failed, ['review rounds']);
+    assert.match(again.text, /CHAIR HOLD \(R597\): the Board Chair holds this PR\. .* round=3 at=7{40} -->$/m);
+    assert.doesNotMatch(again.text, /SPLIT-FIRST/);
+    assert.deepEqual(run({ comments: [...later, post('Chair Gate: cleared\n\n' + chairTag('clear', 1), '06')] }).failed, ['review rounds'], 'a clear of round 1 on a hold of round 3');
+    assert.ok(run({ comments: [...later, post('Chair Gate: cleared\n\n' + /<!-- vs-chair .*-->$/m.exec(again.text)[0], '06')] }).ok);
+    // Both stops at once: the split comes first, and one tag lifts both.
+    const both = [...rounds, fix(3), post(chairTag('hold', 4, '7'.repeat(40)), '04')], two = run({ comments: both });
+    assert.match(two.text, new RegExp('SPLIT-FIRST CHAIR GATE .*The Chair also holds it with a vs-chair tag\\. To clear it, .* round=4 at=' + head + ' -->$', 'm'));
+    assert.ok(run({ comments: [...both, post('Chair Gate: cleared\n\n' + /<!-- vs-chair .*-->$/m.exec(two.text)[0], '05')] }).ok);
   }
   // From round 2 it names only the seats that block. One that passed is named again when no block is left, for the final head.
   {

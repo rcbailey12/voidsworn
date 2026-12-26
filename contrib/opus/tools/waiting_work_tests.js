@@ -216,12 +216,24 @@ assert.match(reportWaiting(reviews), /## Needs fix \(6\)/);
   assert.equal(result([passed, second]), 'reviewed');
   assert.equal(sweep([passed, third]).needsFix[0]?.reason, 'Chair Gate');
   assert.equal(result([passed, third, post(4, 'Chair Gate: cleared (R4 stop clauses).')]), 'reviewed');
-  assert.equal(result([passed, third, post(4, 'The PR is split. Hold on to the queue, and never stop a request.\n\n' + chairTag('clear', 3, other))]), 'reviewed');
+  const ruling = (round, at, top = 'Chair Gate: cleared') => post(1, top + '\n\n' + chairTag('clear', round, at));
+  assert.equal(result([passed, third, post(4, 'Chair Gate: cleared\n\nHold on to the queue, and never stop a request.\n\n' + chairTag('clear', 3))]), 'reviewed');
   assert.equal(result([passed, third, post(4, 'Do not clear this.\n\n' + chairTag('clear', 3))]), 'held');
-  assert.equal(result([passed, third, post(4, chairTag('clear', 2))]), 'held');
+  // A clear is for one stop, of its round or an earlier one, at the commit that failed or this head (Astra and Neon on 4757).
+  for (const [round, at, want] of [[3, head, 'reviewed'], [4, head, 'reviewed'], [2, head, 'held'], [3, other, 'held'], [9, other, 'held']]) assert.equal(result([passed, third, ruling(round, at)]), want, 'round 3 and a clear of round ' + round + ' at ' + at.slice(0, 4));
+  const before = post(5, third.body.replace(head, other));   // round 3 failed on the commit before this head
+  for (const [at, want] of [[head, 'reviewed'], [other, 'reviewed'], ['c'.repeat(40), 'held']]) assert.equal(result([passed, before, ruling(3, at)]), want, 'round 3 failed on an older commit, and a clear at ' + at.slice(0, 4));
+  for (const [on, round, at, want] of [[3, 1, head, 'held'], [2, 1, head, 'held'], [3, 3, other, 'held'], [3, 3, head, 'reviewed']]) assert.equal(result([passed, post(2, chairTag('hold', on)), ruling(round, at)]), want, 'a hold of round ' + on + ' and a clear of round ' + round);
+  // Line 1 of a clear is the plain ruling, and line 1 of a pass the plain verdict. Any more words there take it back (Neon's repros on 4757).
+  for (const top of ['Chair Gate: cleared, but DO NOT MERGE.', 'Chair Gate: cleared, but FIX FIRST.', 'Astra 6.3 blind review R3: FIX FIRST at ' + head, 'Chair Gate: not a new merge gate.', 'Not a merge blocker.\n\nDo not merge.', 'The PR is split.']) assert.equal(result([passed, third, ruling(3, head, top)]), 'held', top);
+  for (const tail of [' - FIX FIRST', ', FIX FIRST', ' (DO NOT MERGE)', ' (HOLD)', ' (conditional on fixing crash)', ': no longer a pass', ' - VETO', '|FIX FIRST', ', or ' + other]) for (const beside of [[], [passed]]) {
+    assert.notEqual(result([...beside, post(1, pass + tail + '\n\n' + tag)]), 'reviewed', pass + tail);
+  }
+  for (const tail of [', ' + other, ' (' + other + ')']) assert.notEqual(result([post(1, pass + tail + '\n\n' + tag)]), 'reviewed', 'a second commit: ' + tail);
   assert.equal(result([passed, third, post(4, '> ' + chairTag('clear', 3))]), 'held');
   assert.equal(result([passed, post(2, chairTag('hold', 1, other))]), 'held');
-  assert.equal(result([passed, post(2, chairTag('hold', 1)), post(1, chairTag('clear', 1))]), 'reviewed');
+  assert.equal(result([passed, post(2, chairTag('hold', 1)), post(1, chairTag('clear', 1))]), 'held');
+  assert.equal(result([passed, post(2, chairTag('hold', 1)), ruling(1, head)]), 'reviewed');
   // A valid tag is all that is read, by the older words of this file too. The same words without one still count.
   const loud = pass + '\n\nHold this PR (never passing `{}`). DO NOT MERGE unless R._end_hold is off.';
   assert.equal(result([post(2, loud)]), 'held');

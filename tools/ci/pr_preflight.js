@@ -153,12 +153,13 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     // Loaded here because review_verdict.js loads this file.
     const { round4ChairGate, dispatchSeats, CHAIR_ROUND } = require('../pc/review_verdict');
     const all = route => api(`repos/${REPO}/${route}?per_page=100`, ['--paginate', '--slurp']).flat();
-    const comments = all(`issues/${pr}/comments`), reviews = all(`pulls/${pr}/reviews`), { round, blocked } = round4ChairGate(comments, reviews);
+    const comments = all(`issues/${pr}/comments`), reviews = all(`pulls/${pr}/reviews`), { round, held, failing, asks } = round4ChairGate(comments, reviews, info.head.sha);
     dispatch = dispatchSeats({ comments, reviews, sha: info.head.sha, ref: info.head.ref, pr });
-    const clear = `<!-- vs-chair action=clear round=${Math.max(round, 1)} at=<head> -->`;
-    need(!blocked || round >= CHAIR_ROUND, `CHAIR HOLD (R597): the Board Chair holds this PR. The Chair lifts it with a new PR comment: "Chair Gate: cleared" alone on line 1, the reason below it, and last ${clear}`);
-    need(!blocked, `R${CHAIR_ROUND} SPLIT-FIRST CHAIR GATE (R597): PR has reached round ${round} with FIX FIRST; Board Chair must split the PR, or enforce one root-cause invariant + fuzzer, before continuing. ` +
-      `To clear it, the Chair posts a new PR comment: "Chair Gate: cleared" alone on line 1, the split or the invariant and fuzzer below it, and last ${clear}`);
+    // The commit it stopped at, because a clear that names that one still counts after the next push.
+    const clear = `<!-- vs-chair action=clear round=${asks.round} at=${asks.sha ?? info.head.sha} -->`;
+    need(!failing, `R${CHAIR_ROUND} SPLIT-FIRST CHAIR GATE (R597): PR has reached round ${round} with FIX FIRST; Board Chair must split the PR, or enforce one root-cause invariant + fuzzer, before continuing. ` +
+      `${held ? 'The Chair also holds it with a vs-chair tag. ' : ''}To clear it, the Chair posts a new PR comment: "Chair Gate: cleared" alone on line 1, the split or the invariant and fuzzer below it, and last ${clear}`);
+    need(!held, `CHAIR HOLD (R597): the Board Chair holds this PR. The Chair lifts it with a new PR comment: "Chair Gate: cleared" alone on line 1, the reason below it, and last ${clear}`);
     return round < CHAIR_ROUND ? `${round} round(s) ended in FIX FIRST` : `round ${round} ended in FIX FIRST, and the Board Chair has ruled since`;
   };
   row('review rounds', chairGate);

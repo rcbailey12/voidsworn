@@ -179,8 +179,9 @@ function batchIn(reviews, owner, number) {
   // The notes stand above this line, so the last one is the helper's own.
   const line = order?.body.split(/\r\n?|\n/).findLast(text => /^\W*Batch \(R598\) on\b/i.test(text));
   if (line === undefined) return null;
-  const [, start, list = ''] = BATCH_LINE.exec(line.trimEnd()) ?? [], rows = [...list.matchAll(/PR (\d+) \((tier [01], )?/g)], prs = rows.map(([, pr]) => Number(pr));
-  const most = rows.every(([, , low]) => low) ? BATCH_MAX : TIER_2_MAX;
+  const [, start, list = ''] = BATCH_LINE.exec(line.trimEnd()) ?? [], rows = [...list.matchAll(/PR (\d+) \(([^()]*)\)/g)], prs = rows.map(([, pr]) => Number(pr));
+  // A PR with two tiers on it is no low one.
+  const most = rows.every(([, , about]) => /^tier [01], (?!.*\btier\b)/i.test(about)) ? BATCH_MAX : TIER_2_MAX;
   if (!prs.includes(Number(number)) || prs.length > most || new Set(prs).size !== prs.length) throw new Error('The batch line in the approval of PR ' + number + ' could not be read.');
   return { start, prs };
 }

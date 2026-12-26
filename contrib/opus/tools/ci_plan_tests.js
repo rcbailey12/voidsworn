@@ -521,13 +521,18 @@ function mainPushes({ pin, pushes, batch, six, mainDocs, mainRules, mainA16, mai
   assert.deepEqual(batchIn([one({ state: 'COMMENTED' })], 'fixture', 2), found, 'batch order that only comments');
   // Up to 6 PRs, and more than 3 only when the line gives each of them tier 0 or 1.
   assert.deepEqual([BATCH_MAX, TIER_2_MAX], [6, 3]);
-  const tiered = (prs, plain = []) => prs.map((pr, i) => `PR ${pr} (${plain.includes(pr) ? '' : `tier ${i % 2}, `}CODE PASS from codex and neon)`).join(', ') + '.';
-  const wide = (prs, { start = pin, plain, ...more } = {}) => ({ ...receipt(''), body: 'Board (review): MERGE at ' + 'e'.repeat(40) + '\n\nNotes.\n\n' + BATCH_ON + start + ': ' + tiered(prs, plain) + '\n\n<!-- review_verdict run x -->', ...more });
+  const tiered = (prs, plain = [], named = {}) => prs.map((pr, i) => `PR ${pr} (${named[pr] ?? (plain.includes(pr) ? '' : `tier ${i % 2}, `)}CODE PASS from codex and neon)`).join(', ') + '.';
+  const wide = (prs, { start = pin, plain, named, ...more } = {}) => ({ ...receipt(''), body: 'Board (review): MERGE at ' + 'e'.repeat(40) + '\n\nNotes.\n\n' + BATCH_ON + start + ': ' + tiered(prs, plain, named) + '\n\n<!-- review_verdict run x -->', ...more });
   for (const count of [2, 3, 4, 5, 6]) {
     const prs = [1, 2, 3, 4, 5, 6].slice(0, count);
     for (const state of ['COMMENTED', 'APPROVED', 'DISMISSED']) for (const pr of prs) assert.deepEqual(batchIn([wide(prs, { state })], 'fixture', pr), { start: pin, prs }, count + ' PRs, ' + state + ', PR ' + pr);
     const oneHigh = () => batchIn([wide(prs, { plain: [2] })], 'fixture', 1);
     if (count > 3) assert.throws(oneHigh, /could not be read/, count + ' PRs with one of tier 2'); else assert.deepEqual(oneHigh(), { start: pin, prs });
+    // Two tiers on one PR prove no low one, whichever comes first.
+    for (const label of ['tier 1, tier 2, ', 'tier 2, tier 1, ', 'tier 0, Tier 2, ', 'tier 1, tier 1, ', 'tier 1, no tier 2 seat, ', 'tier 2, ', 'tier 10, ', 'tier 3, ']) {
+      const two = () => batchIn([wide(prs, { named: { 2: label } })], 'fixture', 1);
+      if (count > 3) assert.throws(two, /could not be read/, count + ' PRs with one of ' + label); else assert.deepEqual(two(), { start: pin, prs }, label);
+    }
   }
   for (const [label, prs, options] of [['7 PRs', [1, 2, 3, 4, 5, 6, 7]], ['a PR twice', [1, 2, 2]], ['4 PRs with no tier', [1, 2, 3, 4], { plain: [1, 2, 3, 4] }]]) assert.throws(() => batchIn([wide(prs, options)], 'fixture', 1), /could not be read/, label);
   {
