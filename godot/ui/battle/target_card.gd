@@ -2230,7 +2230,7 @@ func _hull_part(key: String, zone: Rect2, mask: Texture2D, hp: int, top: int, lo
 func _section_loss(secs: Array, take: int) -> PackedInt32Array:
 	var sec := str(pinned_data.get("called_sec", pinned_data.get("called", {}).get("sec", "")))
 	if sec == "":
-		sec = str(pinned_data.get("face_sec", ["prow", "mid", "eng", "mid"][clampi(int(pinned_data.get("quad", 1)), 0, 3)]))
+		sec = str(pinned_data.face_sec if pinned_data.has("face_sec") else ["prow", "mid", "eng", "mid"][clampi(int(pinned_data.get("quad", 1)), 0, 3)])
 	var out := PackedInt32Array([0, 0, 0])
 	var struck := Sections.KEYS.find(sec)
 	var rest := PackedFloat64Array()
