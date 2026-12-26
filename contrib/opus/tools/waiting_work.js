@@ -28,7 +28,7 @@ function loadVerdicts() {
     throw new Error('Cannot load tools/pc/review_verdict.js. Restore the parser and its dependencies in the stale_work.yml sparse checkout before running the sweep.', { cause });
   }
 }
-const { timeline, verdictsAt, round4ChairGate } = loadVerdicts();
+const { timeline, verdictsAt, looseAt, round4ChairGate } = loadVerdicts();
 
 const HOUR = 3600e3;
 const FLAG_HOURS = 2;
@@ -463,31 +463,33 @@ function headStatus(sha, reviews, comments, look, own = []) {
     }
   }
 
+  // The Chair gate can outlast the head that failed. Look across commits only to date that stop.
+  if (round4ChairGate(posts).blocked) {
+    const last = newestEdits(code).find(post => [...verdictsAt([post], undefined, own).values()].some(word => word !== 'CODE PASS'));
+    return { reviewed: false, fix: { reason: 'Chair Gate', at: last && changed(last) } };
+  }
   const status = codeStatus(code, sha, own);
-  const gate = round4ChairGate(posts);
   fix ??= status.fix ?? lookFix;
-  if (gate.blocked) fix = { at: fix?.at || status.lastStop, reason: 'Chair Gate' };
   return { reviewed: !fix && (reviewed || status.reviewed), fix };
 }
 
+const newestEdits = posts => [...posts].sort((a, b) => Date.parse(changed(b)) - Date.parse(changed(a)));
 function codeStatus(posts, sha, own) {
-  // Only a pass on this head counts. The PR-wide reading also hears unpinned holds and withdrawals.
-  const head = sha ? verdictsAt(posts, sha, own) : new Map();
-  const relevant = [], stops = [];
-  for (const post of posts) {
-    const any = verdictsAt([post], undefined, own);
-    if (!any.size) continue;
-    const held = [...any].filter(([, word]) => word !== 'CODE PASS');
-    // A stale pass cannot release a loose hold. Keep every stop, even under an old pass.
-    if (held.length || (sha && verdictsAt([post], sha, own).size)) relevant.push(post);
-    for (const [who, reason] of held) stops.push({ who, reason, at: changed(post) });
+  // Read the full timeline in both scopes. Only loose holds follow a push (REVIEW_PROTOCOL section 5).
+  const atHead = rows => sha ? verdictsAt(rows, sha, own) : new Map();
+  const loose = rows => looseAt(rows, sha ? [sha] : [], own);
+  const head = atHead(posts), wide = loose(posts);
+  const stops = ([, word]) => word !== 'CODE PASS';
+  const held = [...head, ...wide].find(stops);
+  if (!held) return { reviewed: [...head.values()].includes('CODE PASS') };
+
+  // Date the standing finding in its own scope, so an old head's edit cannot reset its age.
+  const match = (words, standing) => [...words].find(([who, word]) => word !== 'CODE PASS' && standing.get(who) === word);
+  for (const post of newestEdits(posts)) {
+    const hold = match(atHead([post]), head) || match(loose([post]), wide);
+    if (hold) return { fix: { reason: hold[1], at: changed(post) } };
   }
-  const all = verdictsAt(relevant, undefined, own);
-  // Let the parser settle each family. The sweep only needs to put a date on the standing finding.
-  stops.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  const latest = stops.find(s => head.get(s.who) === s.reason || all.get(s.who) === s.reason);
-  const reason = latest?.reason ?? [...head.values(), ...all.values()].find(word => word !== 'CODE PASS');
-  return { reviewed: [...head.values()].includes('CODE PASS'), fix: reason ? { at: latest?.at, reason } : null, lastStop: stops[0]?.at };
+  return { fix: { reason: held[1] } };
 }
 function headReviewed(sha, reviews, comments) {
   return !boardHold(comments) && headStatus(sha, reviews, comments).reviewed;
