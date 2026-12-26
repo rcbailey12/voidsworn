@@ -120,7 +120,6 @@ const FRAME_W := 300.0        # design px: the ship's frame, and the least it na
 const FRAME_MIN := 236.0
 const CARD_H := Ledger.DOCK_SHIP_MAX_H   # design px: level with the Ship Card at its tallest; only a taller column goes past it
 const FRAME_LOW := 112.0      # design px: the frame on a raised slot with no height to spare
-const HULL_LOW := 40.0        # design px: a hull band shorter than this takes the hull bar's row as well
 const COL_GAP := 16.0         # design px: the frame to the guns and pills
 const WIDE_MIN := 600.0       # design px: a narrower slot leaves the guns to the Orders deck's rows
 const NOTE_W := 220.0         # design px: a note line may not widen its column past this
@@ -142,6 +141,7 @@ const PILL_PAD := 8.0         # design px: a badge's side room
 const CELL_PAD := Vector2(4.0, 1.0)   # design px: a section label to the edge of its cell
 const CELL_GAP := 4.0         # design px: one section label to the next
 const CENTRE_CLEAR := 4.0     # design px: a label keeps this far off the middle of another section's slice, where a click aims
+const LANE_GAP := 2.0         # design px: the labels above the hull's centre line to the one below it, at the least
 const LANES_PAST := 1.5       # a row of labels this many times as long as the hull would hide it, so they leave its centre line
 const CRIT_GAP := 2.0         # design px: the called section's HP line to its crit line
 const ARC_CLEAR := 7.0        # design px: the shield arc to the hull, above it and past both ends
@@ -150,8 +150,12 @@ const STAT_BAR_H := 7.0       # design px: the hull bar
 const FIGURE_CHARS := "0123456789+-−%/."   # what a mixed label prints in the number face
 const SHIELD_STEPS := 40      # points along the shield curve
 const SURE_HIT := 100        # a hit chance that makes an outcome certain; the rules cap every hit at HIT_CAP 95 today, so in play BREAKS waits on a rules-certain hit
+const HIT_CAP := 95.0        # the rules' cap, where a hit chance has no fraction to lose
 const LIKELY := 0.5          # issue 4630: "Likely" needs better odds than this, never only an average that reaches 0
+const CERTAIN := 0.999999    # all of a volley's odds, less what adding them up loses
 const DAMAGE_SWING := 0.15   # the rules roll every hit this far either way of its average (rules.gd fireWeapon)
+const ODDS_ROLLS := 8        # the damage rolls the odds are counted at
+const ODDS_STEPS := 10       # the parts of a point the odds are counted in
 const INK_CONTRAST := 4.5    # RULEBOOK 9.4: dark ink stays on the hull only where its damage tint is this bright against it
 # Issue 3999 (hybrid, from Arm B): the planned spot on screen (hud.wave_ghost_box), Rect2() when none. The hover readout
 # keeps off it with the hovered ship's priority; when nothing clears everything at a large UI scale, a HUD panel gives way
@@ -842,18 +846,17 @@ func _compute_doll_layout(band: Rect2, code: String) -> Dictionary:
 # Issue 3999: the pinned card's post-volley forecast, read from the card data alone (never a rules call, so opening or
 # hovering the card cannot touch the battle). Where the shield pool and the hull end after the shown volley on average, and
 # the honest word for each:
-#   BREAKS / DESTROYED  the end point is 0 and every bearing gun is sure to hit (the rules cap most chances at 95%, so
-#                       these are rare by design; they never guess);
+#   BREAKS / DESTROYED  the end point is 0 however the damage rolls, and every bearing gun is sure to hit (the rules cap
+#                       most chances at 95%, so these are rare by design; they never guess);
 #   EXPECTED            the average end point is 0, and so is the end point of more than half of all volleys (issue 4630).
-#                       The card cannot replay the rules shot by shot, so it says this only where a lower bound on the odds is
-#                       already past half: a shield still up counts as extra hull to get through, since a hit that meets it
-#                       may lose that much, and a shield must have under half a point left on average;
+#                       The card says this only where the least the odds can be (_least_odds) is already past half;
 #   POSSIBLE            it reaches 0 if every shot lands (each gun's average damage divided by its hit chance), at even
 #                       odds or worse. An average of 0 alone never says more: one 40% shot of 20 averages 8, and still
 #                       leaves a ship on 5 hull alive six times in ten;
 #   ""                  no word.
 # Empty when no gun bears. Each row's sh_take and hl_take are the gun's average shield drain and hull damage (battle.gd
-# _target_info); without them the card's exp_shields and exp_hull stand in, and no odds can be counted.
+# _target_info); without them the card's exp_shields and exp_hull stand in, and no odds can be counted. Nor can a shield's
+# without `sh` and `quad`, what each side catches and the side the volley meets.
 static func forecast_for(pd: Dictionary) -> Dictionary:
 	if int(pd.get("bearing", 0)) <= 0:
 		return {}
@@ -894,7 +897,8 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 		after = 0.0 if after < 1.0 else roundf(after)
 		var word := ""
 		if shp > 0.0 and after <= 0.0:
-			word = "BREAKS" if sure else ("EXPECTED" if shp - es < 0.5 and _zero_odds(firing, "sh_take", shp) > LIKELY else "POSSIBLE")
+			var odds := _break_odds(firing, shp, pd.get("sh", []), int(pd.get("quad", -1)))
+			word = "BREAKS" if sure and odds >= CERTAIN else ("EXPECTED" if odds > LIKELY else "POSSIBLE")
 		elif shp > 0.0 and sh_all >= shp:
 			word = "POSSIBLE"
 		out["sh"] = {"now": shp, "max": sh_max, "after": minf(after, shp), "take": es, "word": word}
@@ -902,40 +906,84 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 	h_after = 0.0 if h_after < 1.0 else roundf(h_after)
 	var h_word := ""
 	if hp > 0.0 and h_after <= 0.0:
-		h_word = "DESTROYED" if sure else ("EXPECTED" if _zero_odds(firing, "hl_take", hp + (shp if es > 0.0 else 0.0)) > LIKELY else "POSSIBLE")
+		var odds := _kill_odds(firing, hp, shp if es > 0.0 else 0.0)
+		h_word = "DESTROYED" if sure and odds >= CERTAIN else ("EXPECTED" if odds > LIKELY else "POSSIBLE")
 	elif hp > 0.0 and hl_all >= hp:
 		h_word = "POSSIBLE"
 	out["hull"] = {"now": hp, "max": maxf(1.0, float(pd.get("maxHp", 1))), "after": minf(h_after, hp), "take": eh, "word": h_word}
 	return out
 
 
-# Issue 4630: the chance that these guns together deal at least `pool`, and never more than the true one. Every shot rolls on
-# its own (rules.gd), and a shot that hits does its gun's average take shared over the shots that land. The damage roll can
-# still pull a total that only just reaches the pool back under it, so that total counts half, and one past the whole swing
-# counts in full. A torpedo counts for nothing: point defense and wings can stop it, and its hit chance leaves that out. So
-# does a gun that averages under half a point a hit, which the rules may round to 0. Damage is counted in hundredths.
-static func _zero_odds(guns: Array[Dictionary], take: String, pool: float) -> float:
-	var need := pool * 100.0
-	var full := ceili(need / (1.0 - DAMAGE_SWING))   # everything at or past this is one bucket
-	var odds := {0: 1.0}   # damage so far -> its chance
+# Issue 4630: the least chance that this volley breaks a shield of `pool`. A hit drains its own damage, or what the side it
+# meets still catches if that is less, so every hit depends on the ones before it. A gun's average already holds that catch,
+# which makes it the least its hits drain with the shield whole, and a gun the shield fully stops drains all of its damage.
+static func _break_odds(guns: Array[Dictionary], pool: float, sides: Array, quad: int) -> float:
+	if quad < 0 or quad >= sides.size():
+		return 0.0
+	var shots := []
 	for wo in guns:
-		var p := clampf(float(wo.get("hit", 0)) / 100.0, 0.0, 1.0)
-		var shots := maxi(1, int(wo.get("shots", 1)))
-		var each := floori(float(wo[take]) * 100.0 / (shots * p)) if p > 0.0 else 0
-		if each < 50 or str(wo.get("kind", "")) == "torp":
-			continue
-		for _shot in shots:
-			var next := {}
-			for done: int in odds:
-				var landed := mini(done + each, full)
-				next[landed] = float(next.get(landed, 0.0)) + float(odds[done]) * p
-				next[done] = float(next.get(done, 0.0)) + float(odds[done]) * (1.0 - p)
-			odds = next
-	var chance := 0.0
-	for done: int in odds:
-		if done >= need:
-			chance += float(odds[done]) * minf(1.0, 0.5 + (1.0 - need / done) / (DAMAGE_SWING * 2.0))
-	return chance
+		var each := _per_hit(wo, "sh_take")
+		if each > 0.0 and str(wo.get("sh_mark", "")) == "stop":
+			each = maxf(each, float(wo.get("dmg_mult", 0)) - 0.5)
+		_add_shots(shots, wo, func(roll: float) -> int: return floori(each * roll * ODDS_STEPS))
+	# a side's catch is a whole number, so its share of the pool is only known to half a point
+	return _least_odds(shots, ceili(pool * ODDS_STEPS), ODDS_STEPS, maxf(0.0, float(sides[quad]) - 0.5) / pool)
+
+
+# Issue 4630: the least chance that this volley takes `hull`. The rules round every hit's hull damage, so six hits of 1.3 can
+# do 6 and never 7. Behind a shield of `shield` no hit is known to land whole: together they may lose that much on top, and
+# half a point each to rounding. A critical only adds.
+static func _kill_odds(guns: Array[Dictionary], hull: float, shield: float) -> float:
+	var shots := []
+	var steps := ODDS_STEPS if shield > 0.0 else 1
+	for wo in guns:
+		var each := _per_hit(wo, "hl_take")
+		_add_shots(shots, wo, func(roll: float) -> int: return floori((each * roll - 0.5) * steps) if shield > 0.0 else floori(each * roll + 0.5))
+	return _least_odds(shots, ceili((hull + shield) * steps), 1, INF)
+
+
+# What one hit of this gun takes, from its average over every shot, hit or miss. The card's hit chance has lost its fraction,
+# so the true one may be up to a point higher and the hit that much weaker.
+static func _per_hit(wo: Dictionary, take: String) -> float:
+	var hit := clampf(float(wo.get("hit", 0)), 0.0, 100.0)
+	return maxf(0.0, float(wo.get(take, 0.0))) * 100.0 / (maxi(1, int(wo.get("shots", 1))) * (hit if hit >= HIT_CAP else hit + 1.0))
+
+
+# Every shot of a gun as [its chance to hit, what a hit takes at each damage roll]. A torpedo has none: point defense and wings
+# can stop it, and its hit chance leaves that out. Nor has a gun whose hits may take nothing.
+static func _add_shots(shots: Array, wo: Dictionary, takes_at: Callable) -> void:
+	if str(wo.get("kind", "")) == "torp":
+		return
+	var takes := PackedInt32Array()
+	for r in ODDS_ROLLS:   # the bottom of each share of the swing
+		takes.append(maxi(0, takes_at.call(1.0 - DAMAGE_SWING + DAMAGE_SWING * 2.0 * r / ODDS_ROLLS)))
+	if takes[-1] > 0:
+		for _shot in maxi(1, int(wo.get("shots", 1))):
+			shots.append([clampf(float(wo.get("hit", 0)) / 100.0, 0.0, 1.0), takes])
+
+
+# The least chance that these shots, in this order, bring a meter of `left` steps under `empty`. `side` is the share of the
+# meter one hit can reach, a whole number of points as the rules round it (INF: all of it). Read from the last shot back:
+# odds[i] is the chance with i steps left. Everything unknown is rounded the wrong way for the volley, and a fuller meter never
+# reads better odds than an emptier one, so a hit that takes more than its shot says can only do better.
+static func _least_odds(shots: Array, left: int, empty: int, side: float) -> float:
+	var odds := PackedFloat64Array()
+	odds.resize(maxi(left + 1, empty))
+	odds.fill(0.0)
+	for i in empty:
+		odds[i] = 1.0
+	for s in range(shots.size() - 1, -1, -1):
+		var p: float = shots[s][0]
+		var takes: PackedInt32Array = shots[s][1]
+		var next := odds.duplicate()
+		for i in range(empty, left + 1):
+			var most := i if side == INF else mini(i, roundi(side * i / ODDS_STEPS) * ODDS_STEPS)
+			var landed := 0.0
+			for take in takes:
+				landed += odds[i - mini(take, most)]
+			next[i] = minf(next[i - 1], odds[i] * (1.0 - p) + landed * p / takes.size())
+		odds = next
+	return odds[left]
 
 
 # Issue 4596: one figure in the ship's frame, the kit's shield or hull chip, `align` of its width left of `at`. With a volley shown the forecast
@@ -1028,12 +1076,12 @@ func _meter_tip(key: String, now: float, top: float) -> String:
 func _forecast_tip(key: String, fk: Dictionary) -> String:
 	var hull := key == "hull"
 	if str(fk.word) == "POSSIBLE" and float(fk.after) <= 0.0:
-		return "This volley can %s, but misses can save it." % ("destroy the ship" if hull else "break the shield")
+		return "This volley can %s, but misses or low damage can save it." % ("destroy the ship" if hull else "break the shield")
 	var leaves := "An average volley leaves %d %s" % [int(fk.after), "hull" if hull else "shield"]
 	match str(fk.word):
 		"BREAKS": return "This volley breaks the shield. Every gun is sure to hit."
 		"DESTROYED": return "This volley destroys the ship. Every gun is sure to hit."
-		"EXPECTED": return "An average volley is enough to %s. Misses can save it." % ("destroy it" if hull else "break the shield")
+		"EXPECTED": return "An average volley is enough to %s. Misses or low damage can save it." % ("destroy it" if hull else "break the shield")
 		"POSSIBLE": return "%s. %s if every shot hits." % [leaves, "The ship is destroyed" if hull else "The shield breaks"]
 	if roundi(float(fk.take)) <= 0:
 		return "This volley does under 1 damage to the %s." % ("hull" if hull else "shield")
@@ -1359,13 +1407,13 @@ func _layout_frame(well: Rect2, is_enemy: bool) -> void:
 	var bar := Rect2(well.position.x + side, well.end.y - px(1) - pin - px(STAT_BAR_H), well.size.x - side * 2.0, px(STAT_BAR_H))
 	var row_y := bar.position.y - pin - _pill_h()
 	var hull_r: Rect2
-	if row_y - px(1) - top >= px(HULL_LOW):
+	if row_y - px(1) - top >= _lanes_h():
 		hull_r = _layout_figure("hull", Vector2(mid, row_y), 0.5, bar.size.x)
 	else:
-		# a low frame: the bar runs on from the figure in the same row, and the hull takes the row it leaves
+		# a frame too low for two rows of labels: the bar runs on from the figure in the same row, and the hull takes the row it leaves
 		row_y = well.end.y - px(3) - _pill_h()
 		hull_r = _layout_figure("hull", Vector2(bar.position.x, row_y), 0.0, bar.size.x - px(40))
-		bar = Rect2(hull_r.end.x + px(12), roundf(hull_r.get_center().y - bar.size.y * 0.5), bar.end.x - hull_r.end.x - px(12), bar.size.y)
+		bar = Rect2(hull_r.end.x + px(12), roundf(hull_r.get_center().y - bar.size.y * 0.5), maxf(0.0, bar.end.x - hull_r.end.x - px(12)), bar.size.y)
 	var hull: Dictionary = meters[-1]
 	hull.bar = bar
 	hull.pill = Rect2(bar.position.x, hull_r.position.y, bar.size.x, bar.end.y + pin - hull_r.position.y) if bar.position.y > hull_r.end.y else hull_r.merge(bar.grow(1.0))
@@ -1400,7 +1448,7 @@ func _layout_frame(well: Rect2, is_enemy: bool) -> void:
 func _layout_sections(fit: Dictionary, zones: Dictionary, secs: Array, called: Dictionary, can_call: bool, picked: String) -> void:
 	var ship: Rect2 = fit.hull_r
 	var band := Rect2(_well_rect.position.x + px(6), _doll_rect.position.y, _well_rect.size.x - px(12), _doll_rect.size.y)
-	var line := ceilf(maxf(_text_h(f_med, 17.0), _text_h(f_num, 17.0)))
+	var line := _line_h()
 	var rise := f_num.get_ascent(_fpx(17.0))   # a line of words and figures shares one baseline, so it is as tall as both faces
 	var crit_up := ceilf(maxf(0.0, f_med.get_ascent(_fpx(17.0)) - rise))
 	var crit_h := px(CRIT_GAP) + crit_up + ceilf(rise + maxf(f_med.get_descent(_fpx(17.0)), f_num.get_descent(_fpx(17.0))))
@@ -1418,31 +1466,22 @@ func _layout_sections(fit: Dictionary, zones: Dictionary, secs: Array, called: D
 			num = "%d/%d" % [int(info.hp), int(info.max)] if on else "%d" % (0 if lost else int(info.hp))
 		var tint := _section_tint(info)
 		var bare: bool = (fit.doll as Dictionary).get("zone_solid", {}).get(zk, false) and not lost and not on and T3.contrast(H5.SEC_INK, tint) >= INK_CONTRAST
-		var name_w := ceilf(_width(zk.to_upper(), f_med, 17.0))
-		var num_w := ceilf(_width(num, f_num, 17.0))
-		var one := name_w + (px(5) + num_w if num != "" else 0.0)
 		var crit := "+%d%% crit" % int(called.get("crit", 0)) if on else ""
-		var sizes := [Vector2(one, line), Vector2(maxf(name_w, num_w), line * 2.0) if num != "" else Vector2(one, line)]
-		var crit_w := ceilf(_runs_w(crit))
-		if on:
-			sizes = [Vector2(maxf(one, crit_w), line + crit_h), Vector2(maxf(one, crit_w), line + crit_h)]
-		sizes.append(Vector2(one + (px(8) + crit_w if on else 0.0), line))   # all on one line, for a hull narrower than its labels
-		for s in 3:
-			sizes[s] += Vector2(px(CELL_PAD.x), px(CELL_PAD.y)) * 2.0
 		var at: Vector2 = zones[zk].get_center()
 		if (fit.doll as Dictionary).get("zone_centers", {}).has(zk):
 			at = fit.img_r.position + fit.img_r.size * (fit.doll.zone_centers[zk] as Vector2)
 		if absf(at.y - ship.get_center().y) <= line * 0.5:
 			at.y = ship.get_center().y   # one line across the hull
 		var ok := bool(calls.get(zk, not lost))
-		cells.append({"k": zk, "info": info, "lost": lost, "act": "called" if can_call and ok and not lost else "", "tip": _section_tip(zk, info, called, ok), "on": on, "num": num, "crit": crit, "crit_w": crit_w, "one": one, "name_w": name_w, "num_w": num_w,
-			"sizes": sizes, "bare": bare, "tint": tint, "zone": zones[zk], "at": at})
+		cells.append({"k": zk, "info": info, "lost": lost, "act": "called" if can_call and ok and not lost else "", "tip": _section_tip(zk, info, called, ok), "on": on, "num": num, "crit": crit,
+			"bare": bare, "tint": tint, "zone": zones[zk], "at": at})
+		_measure_cell(cells[-1], line, crit_h)
 
 	# One line a section. The name goes over its HP only where that puts every sound section's label on its own plating, or where
 	# three single lines are too long for the frame.
 	var sound := cells.filter(func(c: Dictionary) -> bool: return c.bare).size()
 	var stack := 1 if _cells_on_hull(cells, 0) < sound and _cells_on_hull(cells, 1) == sound else 0
-	if stack == 0 and cells.reduce(func(sum: float, c: Dictionary) -> float: return sum + c.sizes[0].x + px(CELL_GAP), -px(CELL_GAP)) > band.size.x:
+	if stack == 0 and _row_w(cells, 0) > band.size.x:
 		stack = 1
 	for c in cells:
 		var sz: Vector2 = c.sizes[stack]
@@ -1450,11 +1489,13 @@ func _layout_sections(fit: Dictionary, zones: Dictionary, secs: Array, called: D
 		var y: float = clampf(c.at.y - sz.y * 0.5, ship.position.y, ship.end.y - sz.y) if sz.y <= ship.size.y else ship.get_center().y - sz.y * 0.5
 		c["r"] = Rect2(x, clampf(y, band.position.y, maxf(band.position.y, band.end.y - sz.y)), sz.x, sz.y)
 	_spread_cells(cells, band)
-	var row_w: float = cells.reduce(func(sum: float, c: Dictionary) -> float: return sum + c.r.size.x + px(CELL_GAP), -px(CELL_GAP))
-	section_lanes = row_w > ship.size.x * LANES_PAST or cells.any(func(c: Dictionary) -> bool: return cells.any(func(o: Dictionary) -> bool: return _covers_centre(c, o)))
+	section_lanes = _row_w(cells, stack) > ship.size.x * LANES_PAST or cells.any(func(c: Dictionary) -> bool: return c.r.size.y > band.size.y or cells.any(func(o: Dictionary) -> bool: return _covers_centre(c, o)))
 	if section_lanes:
 		stack = 0
-		_lane_cells(cells, band)
+		if band.size.y < _lanes_h():
+			_strip_cells(cells, band, line, crit_h)
+		else:
+			_lane_cells(cells, band, line, crit_h)
 
 	for c in cells:
 		section_rects[c.k] = c.zone
@@ -1501,29 +1542,86 @@ func _covers_centre(c: Dictionary, o: Dictionary) -> bool:
 	return c.k != o.k and Rect2(c.r).grow(px(CENTRE_CLEAR)).has_point(Rect2(o.zone).get_center())
 
 
+func _line_h() -> float:
+	return ceilf(maxf(_text_h(f_med, 17.0), _text_h(f_num, 17.0)))
+
+
+# The least height that holds two rows of section labels, one above the hull's centre line and one below it.
+func _lanes_h() -> float:
+	return (_line_h() + px(CELL_PAD.y) * 2.0) * 2.0 + px(LANE_GAP)
+
+
+# What a section's label takes: on its own line (the called one with its crit line under it), with the HP under the name, and
+# all on one line for a hull narrower than its labels.
+func _measure_cell(c: Dictionary, line: float, crit_h: float) -> void:
+	c["name_w"] = ceilf(_width(c.k.to_upper(), f_med, 17.0))
+	c["num_w"] = ceilf(_width(c.num, f_num, 17.0))
+	c["crit_w"] = ceilf(_runs_w(c.crit))
+	c["one"] = c.name_w + (px(5) + c.num_w if c.num != "" else 0.0)
+	var sizes := [Vector2(c.one, line), Vector2(maxf(c.name_w, c.num_w), line * 2.0) if c.num != "" else Vector2(c.one, line), Vector2(c.one, line)]
+	if c.on:
+		sizes = [Vector2(maxf(c.one, c.crit_w), line + crit_h), Vector2(maxf(c.one, c.crit_w), line + crit_h), Vector2(c.one + px(8) + c.crit_w, line)]
+	c["sizes"] = sizes.map(func(sz: Vector2) -> Vector2: return sz + Vector2(px(CELL_PAD.x), px(CELL_PAD.y)) * 2.0)
+
+
+# These labels side by side, in one of their sizes.
+func _row_w(cells: Array[Dictionary], form: int) -> float:
+	return cells.reduce(func(sum: float, c: Dictionary) -> float: return sum + c.sizes[form].x + px(CELL_GAP), -px(CELL_GAP))
+
+
 # Issue 4630: the labels of a hull too narrow for them, off its centre line so all three slices stay in the open. The called
 # section's stands under the line, on one line of its own; the others stand over it, clear of the called slice when there is room.
-func _lane_cells(cells: Array[Dictionary], band: Rect2) -> void:
+func _lane_cells(cells: Array[Dictionary], band: Rect2, line: float, crit_h: float) -> void:
+	var over: Array[Dictionary] = cells.filter(func(c: Dictionary) -> bool: return not c.on)
+	var under: Array[Dictionary] = cells.filter(func(c: Dictionary) -> bool: return c.on)
+	_fit_row(over, band.size.x, line, crit_h)
+	_fit_row(under, band.size.x, line, crit_h)
 	var high := INF
 	var low := -INF
-	var called: Array[Dictionary] = []
-	var others: Array[Dictionary] = []
 	for c in cells:
 		high = minf(high, Rect2(c.zone).get_center().y)
 		low = maxf(low, Rect2(c.zone).get_center().y)
-		(called if c.on else others).append(c)
+	var h: float = cells[0].sizes[2].y
+	var over_y := clampf(floorf(high - px(CENTRE_CLEAR) - h) - 1.0, band.position.y, maxf(band.position.y, band.end.y - h))
+	var under_y := maxf(over_y + h + px(LANE_GAP), minf(ceilf(low + px(CENTRE_CLEAR)) + 1.0, band.end.y - h))
 	for c in cells:
-		var sz: Vector2 = c.sizes[2]
-		var y := ceilf(low + px(CENTRE_CLEAR)) + 1.0 if c.on else floorf(high - px(CENTRE_CLEAR) - sz.y) - 1.0
-		c["r"] = Rect2(clampf(c.at.x - sz.x * 0.5, band.position.x, maxf(band.position.x, band.end.x - sz.x)), clampf(y, band.position.y, maxf(band.position.y, band.end.y - sz.y)), sz.x, sz.y)
-	if not called.is_empty():
-		var keep := Rect2(called[0].zone).grow(px(3) + px(CELL_GAP))
-		for c in others:
+		c["r"] = Rect2(Vector2(c.at.x - c.sizes[2].x * 0.5, under_y if c.on else over_y), c.sizes[2])
+	for called in under:
+		var keep := Rect2(called.zone).grow(px(3) + px(CELL_GAP))
+		for c in over:
 			if c.at.x < keep.get_center().x:
 				c.r.position.x = minf(c.r.position.x, keep.position.x - c.r.size.x)
 			else:
 				c.r.position.x = maxf(c.r.position.x, keep.end.x)
-	_spread_cells(others, band)
+	_spread_cells(over, band)
+	_spread_cells(under, band)
+
+
+# Issue 4630, review round 2: a frame too low for two rows of labels has one, along its lower edge, so no label meets another
+# and none moves up or down when its section is called.
+func _strip_cells(cells: Array[Dictionary], band: Rect2, line: float, crit_h: float) -> void:
+	_fit_row(cells, band.size.x, line, crit_h)
+	for c in cells:
+		c["r"] = Rect2(Vector2(c.at.x - c.sizes[2].x * 0.5, band.end.y - c.sizes[2].y), c.sizes[2])
+	_spread_cells(cells, band)
+
+
+# Makes a row of one-line labels fit `width`. What does not fit goes, the least needed first: the HP of the sections not called,
+# then the called one's own maximum, its HP and the word crit. Every hover keeps them all.
+func _fit_row(cells: Array[Dictionary], width: float, line: float, crit_h: float) -> void:
+	for shed in 4:
+		if _row_w(cells, 2) <= width:
+			return
+		for c in cells:
+			if shed == 0 and not c.on:
+				c.num = ""
+			elif shed == 1 and c.on:
+				c.num = c.num.get_slice("/", 0)
+			elif shed == 2 and c.on:
+				c.num = ""
+			elif shed == 3 and c.on:
+				c.crit = c.crit.get_slice(" ", 0)
+			_measure_cell(c, line, crit_h)
 
 
 # The corner brackets of a slice whose label stands under it: they end where the label starts.
@@ -1561,8 +1659,10 @@ func _spread_cells(cells: Array[Dictionary], band: Rect2) -> void:
 				cells[i].r.position.x += over * 0.5
 		for c in cells:
 			c.r.position.x = clampf(c.r.position.x, band.position.x, maxf(band.position.x, band.end.x - c.r.size.x))
-	for i in range(1, cells.size()):   # what is left of a touch goes to the right
-		cells[i].r.position.x = maxf(cells[i].r.position.x, cells[i - 1].r.end.x + gap)
+	var edge := band.end.x
+	for i in range(cells.size() - 1, -1, -1):   # what is left of a touch goes to the left, never past the frame's edge
+		cells[i].r.position.x = minf(cells[i].r.position.x, edge - cells[i].r.size.x)
+		edge = cells[i].r.position.x - gap
 
 
 # ---------------------------------------------------------------- the guns and what comes of them

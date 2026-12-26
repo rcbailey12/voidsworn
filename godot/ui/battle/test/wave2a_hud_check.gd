@@ -152,16 +152,22 @@ func _row(hit: int, sh: float, hl: float) -> Dictionary:
 
 
 func _check_forecast_math() -> void:
-	var pd := {"bearing": 2, "hp": 26.0, "maxHp": 26.0, "shp": 9.0, "shMax": 9.0,
+	var pd := {"bearing": 2, "hp": 26.0, "maxHp": 26.0, "shp": 9.0, "shMax": 9.0, "sh": [9, 6, 5, 6], "quad": 0,
 		"weapon_odds": [_row(82, 6.0, 8.0), _row(68, 3.0, 6.0), {"ready_fire": false, "hit": -1}]}
 	var f := TargetCard.forecast_for(pd)
 	check(f.sh.after == 0.0 and f.sh.word == "EXPECTED" and not bool(f.sure), "forecast: a pool expected to empty says EXPECTED when a gun can miss, never BREAKS")
 	check(f.hull.after == 12.0 and f.hull.word == "", "forecast: hull 26 after 14 expected ends at 12 with no word (every hit lands: about 19)")
 	var sure := pd.duplicate(true)
-	sure.weapon_odds = [_row(100, 6.0, 18.0), _row(100, 3.0, 9.0)]
+	sure.weapon_odds = [_row(100, 8.0, 24.0), _row(100, 5.0, 20.0)]
 	var fs := TargetCard.forecast_for(sure)
 	check(bool(fs.sure) and fs.sh.word == "BREAKS" and fs.hull.word == "DESTROYED" and fs.hull.after == 0.0,
 		"forecast: BREAKS and DESTROYED only when every bearing gun is sure to hit")
+	sure.weapon_odds = [_row(100, 6.0, 18.0), _row(100, 3.0, 9.0)]
+	fs = TargetCard.forecast_for(sure)
+	check(bool(fs.sure) and fs.sh.after == 0.0 and fs.sh.word != "BREAKS" and fs.hull.after == 0.0 and fs.hull.word != "DESTROYED",
+		"forecast: sure hits that a low damage roll leaves short promise neither (%s, %s)" % [fs.sh.word, fs.hull.word])
+	sure.erase("sh")
+	check(TargetCard.forecast_for(sure).sh.word == "POSSIBLE", "forecast: with no word on what each side catches, a break is only possible")
 	var maybe := pd.duplicate(true)
 	maybe.shp = 20.0
 	maybe.shMax = 20.0
@@ -205,10 +211,10 @@ func _card(returns := true, sure := false) -> Dictionary:
 		"damage_summary": "", "called": {}, "quad": 0,
 		"weapon_odds": [
 			{"i": 0, "name": "Oath lance", "arc": "F", "ready_fire": true, "hit": hit_a, "dmg": 14, "shots": 1, "dmg_mult": 14,
-				"why": "", "armed": false, "best": true, "sh_take": 6.0, "hl_take": 8.0 if not sure else 18.0,
+				"why": "", "armed": false, "best": true, "sh_take": 6.0 if not sure else 8.0, "hl_take": 8.0 if not sure else 26.0,
 				"sh_mark": &"full", "arm_mark": &"full", "sh_tip": "60% of its damage passes the shield", "arm_tip": "armor cuts 5% of each hull hit"},
 			{"i": 1, "name": "Heavy sear battery", "arc": "P", "ready_fire": true, "hit": hit_b, "dmg": 9, "shots": 3, "dmg_mult": 3,
-				"why": "", "armed": false, "best": false, "sh_take": 3.0, "hl_take": 6.0 if not sure else 9.0,
+				"why": "", "armed": false, "best": false, "sh_take": 3.0 if not sure else 5.0, "hl_take": 6.0 if not sure else 22.0,
 				"sh_mark": &"part", "arm_mark": &"stop", "sh_tip": "30% of its damage passes the shield", "arm_tip": "armor cuts 28% of each hull hit"},
 			{"i": 2, "name": "Spark flak", "arc": "T", "ready_fire": false, "hit": -1, "dmg": 0, "why": "", "reason": "Point defense",
 				"armed": false, "best": false}],
@@ -328,7 +334,7 @@ func _check_card(h) -> void:
 		"card: the trimmed words are gone from the surface (R177)")
 	var tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
 	check(tips.contains("9 to shields, 14 to hull.") and tips.contains("Oath lance fires forward.") and tips.contains("Oath lance ignores armor: armor cuts 5% of each hull hit.")
-		and tips.contains("your shot meets the prow side. Its sides catch prow 9, ") and tips.contains("An average volley is enough to break the shield. Misses can save it.")
+		and tips.contains("your shot meets the prow side. Its sides catch prow 9, ") and tips.contains("An average volley is enough to break the shield. Misses or low damage can save it.")
 		and tips.contains("Oath lance pierces shields: 60% of its damage passes the shield.") and tips.contains("Spark flak is point defense."),
 		"card: every moved explanation is in a hover tip (%s)" % tips)
 	for kk in [0.9, 1.0, 1.3, 1.6]:   # issue 4630: the hugging card keeps its gun rows in this slot up to 1.3
