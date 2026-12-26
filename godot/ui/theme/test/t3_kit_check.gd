@@ -16,6 +16,7 @@ extends SceneTree
 #      after its idle time, a press, a scrolled row, the keyboard and a teardown each close cleanly, and no row ever moves.
 #      When the window loses the pointer or the focus nothing opens until the mouse moves, but the keyboard's card stays,
 #      also with the pointer on that very row. A row's callbacks run whole, whatever the engine re-sends from inside them.
+#      A row, its parent or the whole page moved in the tree keeps its cards; one that is freed is forgotten.
 #   9. Its safe triangle: the near corners from every side, a diagonal to the card that wakes no row on the way, and a
 #      pointer that stops, turns away, clicks or comes back. All of it with and without the keyboard's focus on the row.
 #  10. Concentric corners share their centres at every UI scale; the baked hex chamfers are untouched.
@@ -78,7 +79,9 @@ func _run() -> void:
 	await _check_tips_teardown()
 	_check_tips_lost()
 	_check_tips_keyboard()
+	await _check_tips_moved()
 	_check_safe_triangle()
+	_check_far_edge()
 	_check_trips()
 	_check_twin_walks()
 	_check_tip_walks()
@@ -737,9 +740,8 @@ func _check_tips_teardown() -> void:
 	h.rest_on(0)
 	h.said.clear()
 	var kept := h.rows[0]
-	kept.reparent(stage)   # moving a row out of its list is the row leaving the tree
+	h.host.remove_child(kept)
 	check(h.shown == "" and h.said == ["close A", "disarm A"], "8: a row leaving the tree takes its card and its light with it (%s)" % [h.said])
-	check(kept.mouse_entered.get_connections().is_empty() and kept.gui_input.get_connections().is_empty() and kept.tree_exiting.get_connections().is_empty(), "8: a row that left keeps no wire to the group")
 	h.step(1.0)
 	h.rest_on(1)
 	h.said.clear()
@@ -748,7 +750,7 @@ func _check_tips_teardown() -> void:
 	h.group.add(outside, h._open.bind("X"), h._close.bind("X"))
 	h.group.free()
 	check(h.shown == "" and h.said == ["close B", "disarm B"], "8: the group puts out its card and the row's light on the way out (%s)" % [h.said])
-	check(outside.mouse_entered.get_connections().is_empty() and h.rows[1].mouse_entered.get_connections().is_empty(), "8: a freed group leaves no wire on any row")
+	check([outside, h.rows[1], kept].all(func(row: Control) -> bool: return row.mouse_entered.get_connections().is_empty() and row.gui_input.get_connections().is_empty() and row.tree_exiting.get_connections().is_empty()), "8: a freed group leaves no wire on any row, in the tree or out of it")
 	outside.free()
 	# letting go of a row can move the pointer on from inside the callback (the engine re-sends the mouse on a cursor change)
 	var n := Hover.new(stage)
@@ -785,6 +787,151 @@ func _check_tips_teardown() -> void:
 	Engine.time_scale = 1.0
 	check(r.shown == "A" and took >= Kit.TIP_INITIAL_DELAY - 0.02 and took < 2.0, "8: slowed time does not slow a hover (%.2f s at a tenth of the speed)" % took)
 	r.free_all()
+
+
+# A row or a whole page that is only moved keeps its cards. One that is freed, in whatever way, is forgotten.
+func _moved_rows() -> Hover:
+	var h := Hover.new(stage)
+	var box := Control.new()
+	h.host.add_child(box)
+	box.size = h.host.size
+	for row in h.rows:
+		row.focus_mode = Control.FOCUS_ALL
+		var id := str(row.name)
+		h.group.add(row, h._open.bind(id), h._close.bind(id), h._say.bind("arm " + id), h._say.bind("disarm " + id), true)
+		row.reparent(box)
+	return h
+
+
+# The rows whose own card opens, with the pointer and then with the keyboard's focus.
+func _answering(h: Hover) -> String:
+	var got := ""
+	for by in ["pointer", "focus"]:
+		for row in h.rows:
+			if not is_instance_valid(row) or not row.is_inside_tree(): continue
+			h.move(Vector2(20, 230))
+			h.step(Kit.TIP_RESET_DELAY + 0.01)
+			if by == "pointer": h.move(row.get_global_rect().get_center())
+			else: row.grab_focus()
+			h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+			got += h.shown
+			if h.shown != row.name: got += "?"
+			row.release_focus()
+	h.move(Vector2(20, 230))
+	h.step(Kit.TIP_RESET_DELAY + 0.01)
+	h.said.clear()
+	return got
+
+
+func _check_tips_moved() -> void:
+	for what in ["one row", "their parent", "their parent, put back later", "the whole page", "the whole page, put back later"]:
+		for state in ["idle", "waiting", "open", "open with the focus", "on the way to its card"]:
+			var h := _moved_rows()
+			var box: Control = h.rows[0].get_parent()
+			check(_answering(h) == "ABCABC", "8: every row answers before the move")
+			if state == "open with the focus": h.rows[0].grab_focus()
+			elif state != "idle": h.move(Vector2(330, 250))
+			if state.begins_with("o"): h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+			if state == "on the way to its card": h.move(Vector2(345, 262))
+			check(h.shown == ("A" if state.begins_with("o") else "") and h.group.is_holding() == (state == "on the way to its card"), "8: the first row is %s" % state)
+			h.said.clear()
+			var place := Control.new()
+			stage.add_child(place)
+			var moving: Control = h.rows[0] if what == "one row" else (box if what.begins_with("their") else h.host)
+			var home := moving.get_parent()
+			if what.ends_with("later"):
+				home.remove_child(moving)
+				check(h.shown == "" and h.group.current() == null, "8: %s out of the tree, no card is up (%s)" % [what, state])
+				await process_frame
+				await process_frame
+				home.add_child(moving)
+			else: moving.reparent(place)
+			var closed := h.said.duplicate()
+			check(closed.count("close A") == int(state != "idle") and closed.count("disarm A") == int(state != "idle") and not closed.has("open A"), "8: moving %s closes the card once (%s: %s)" % [what, state, closed])
+			await process_frame
+			h.move(Vector2(20, 230))
+			check(_answering(h) == "ABCABC" and h.group._triggers.size() == 3, "8: every row still answers the pointer and the focus after %s moved (%s)" % [what, state])
+			h.rest_on(0)
+			h.press()
+			check(h.shown == "", "8: and a press still closes it (%s, %s)" % [what, state])
+			h.move(Vector2(20, 230))
+			h.rest_on(1)
+			h.said.clear()
+			root.notify_mouse_exited()
+			check(h.said == ["close B", "disarm B"], "8: and so does a lost window, once (%s, %s: %s)" % [what, state, h.said])
+			if moving != h.host: moving.free()
+			h.free_all()
+			place.free()
+	for way in ["queue_free", "free", "parent queue_free", "parent free", "taken out, then free", "moved, then queue_free"]:
+		for state in ["idle", "open", "waiting its turn", "waiting its turn behind the focus"]:
+			var h := _moved_rows()
+			var parent := Control.new()
+			h.host.add_child(parent)
+			h.rows[1].reparent(parent)
+			await process_frame
+			var ears := h.group.get_incoming_connections().size()
+			if state == "open": h.rest_on(1)
+			if state.begins_with("waiting"):
+				if state.ends_with("focus"): h.rows[0].grab_focus()
+				h.card = Rect2(420, 200, 200, 300)
+				h.move(Vector2(330, 250))
+				h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+				h.move(Vector2(345, 268))
+				check(h.shown == "A" and h.group.is_holding() and h.under() == h.rows[1], "8: the second row waits its turn")
+			var row := h.rows[1]
+			var id := row.get_instance_id()
+			match way:
+				"queue_free":
+					row.queue_free()
+					parent.remove_child(row)
+					check(not h.group._triggers.has(id) and row.mouse_entered.get_connections().is_empty() and row.tree_exiting.get_connections().is_empty(), "8: a row on its way to be freed is forgotten as it leaves the tree (%s)" % state)
+				"free": row.free()
+				"parent queue_free": parent.queue_free()
+				"parent free": parent.free()
+				"taken out, then free":
+					parent.remove_child(row)
+					await process_frame
+					row.free()
+				"moved, then queue_free":
+					row.reparent(h.host)
+					row.queue_free()
+			for i in 3: await process_frame
+			check(way == "taken out, then free" or not h.group._triggers.has(id), "8: and one freed any other way a frame later, with no hover to remind the group (%s, %s)" % [way, state])
+			h.rows.remove_at(1)
+			if state.begins_with("waiting"):
+				h.step(Kit.TIP_DWELL + 0.01)
+				check(h.shown == ("A" if state.ends_with("focus") else ""), "8: the trip it was waiting on ends, and only the keyboard's card stays (%s, %s: '%s')" % [way, state, h.shown])
+				h.rows[0].release_focus()
+			h.move(Vector2(20, 230))
+			h.step(Kit.TIP_DWELL + 0.01)
+			h.step(Kit.TIP_RESET_DELAY + 0.01)
+			check(not is_instance_id_valid(id) and h.shown == "" and h.group.current() == null and not h.group.is_processing(), "8: a freed row leaves no card up and nothing running (%s, %s)" % [way, state])
+			check(h.group._triggers.size() == 2 and not h.group._triggers.has(id) and h.group.get_incoming_connections().size() == ears - 6, "8: and the group has forgotten it (%s, %s: %d rows, %d ears of %d)" % [way, state, h.group._triggers.size(), h.group.get_incoming_connections().size(), ears])
+			check(_answering(h) == "ACAC", "8: its neighbours still answer (%s, %s)" % [way, state])
+			h.free_all()
+	# a row on its way out whose goodbye moves the pointer off it and back: it does not light again
+	for way in ["moved", "freed"]:
+		var h := _moved_rows()
+		var a := h.rows[0]
+		h.group.add(a, h._open.bind("A"), h._close.bind("A"), h._say.bind("arm A"), func() -> void:
+			h._say("disarm A")
+			h.move(Vector2(20, 230))
+			h.move(a.get_global_rect().get_center()))
+		h.rest_on(0)
+		h.said.clear()
+		if way == "moved": a.reparent(h.host)
+		else: a.queue_free()
+		await process_frame
+		check(h.said == ["close A", "disarm A"] and h.shown == "" and h.group.current() == null, "8: a row on its way out never lights again (%s: %s)" % [way, h.said])
+		h.free_all()
+	# a row freed while its page is out of the tree
+	var out := _moved_rows()
+	stage.remove_child(out.host)
+	out.rows[1].free()
+	out.rows.remove_at(1)
+	stage.add_child(out.host)
+	check(out.group._triggers.size() == 2 and _answering(out) == "ACAC", "8: a page put back without one of its rows forgets that row and keeps the others")
+	out.free_all()
 
 
 # Counts the mouse events a script's _input hears.
@@ -1121,6 +1268,24 @@ func _check_safe_triangle() -> void:
 	h.step(Kit.TIP_RESET_DELAY + 0.01)
 	check(not h.group.is_warm() and not h.group.is_processing(), "9: and the group cools down")
 	h.free_all()
+
+
+# A row's far edges are not part of it. A pointer that came by an event nobody else heard and leaves on that very pixel has
+# still come nearer the card.
+func _check_far_edge() -> void:
+	for scrap in [Vector2(300, 52), Vector2(0.5, 0.5)]:
+		var h := Hover.new(stage)
+		h.rows[0].size = scrap
+		h.group.set_process_input(false)
+		h.move(h.rows[0].position + scrap * 0.5)
+		h.group.set_process_input(true)
+		h.step(Kit.TIP_INITIAL_DELAY + 0.001)
+		check(h.shown == "A", "9: the row opens (%s)" % scrap)
+		h.move(Vector2(h.rows[0].position.x + scrap.x, 226) if scrap.x > 1.0 else h.rows[0].position + Vector2(1, 1))
+		h.step(0.016)
+		check(h.under() == null and h.shown == "A" and h.group.is_holding(), "9: leaving a row on its far edge's own pixel is a trip to the card (%s: '%s')" % [scrap, h.shown])
+		check(h.rows[0].get_global_rect().has_point(h.group._apex), "9: and the trip is measured from a point on the row (%s in %s)" % [h.group._apex, h.rows[0].get_global_rect()])
+		h.free_all()
 
 
 # The trip from a row to its card belongs to the pointer, whoever opened the card: the same paths with the pointer alone and

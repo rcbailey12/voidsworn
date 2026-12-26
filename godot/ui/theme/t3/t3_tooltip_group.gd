@@ -21,6 +21,7 @@ extends Node
 ##   arm / disarm   at once on entering and leaving (light the row, preview its route)
 ##   open / close   the card, on the clock above
 ## Whatever was armed is disarmed, however it ends: the pointer leaves, the row goes, or the whole page is rebuilt.
+## A trigger or a whole page that is only moved in the tree keeps its cards; one that is freed is forgotten.
 ## A trigger's callbacks run whole. One that changes the cursor's shape makes the engine send the mouse's newest place at
 ## once, from inside that call; a trigger the pointer reaches or leaves that way is taken up when the callbacks are done.
 ## A hover signal that did not come from the pointer (keyboard focus, a check that emits it) opens and closes at once.
@@ -73,6 +74,9 @@ func _ready() -> void:
 
 func _enter_tree() -> void:
 	get_window().mouse_exited.connect(_window_left)
+	_prune()
+	for id in _triggers:
+		_wire(id)   # the page was moved
 
 
 func _notification(what: int) -> void:
@@ -89,7 +93,6 @@ func _exit_tree() -> void:
 	_owed = null
 	_drop()
 	_warm = false
-	_triggers.clear()
 
 
 ## arm and disarm may be left out. With `focus`, keyboard focus opens the card at once and holds it open.
@@ -101,14 +104,13 @@ func add(trigger: Control, open: Callable, close: Callable, arm := Callable(), d
 		[trigger.mouse_entered, _on_enter.bind(trigger)],
 		[trigger.mouse_exited, _on_exit.bind(trigger)],
 		[trigger.gui_input, _on_input.bind(trigger)],
-		[trigger.tree_exiting, _forget.bind(trigger)],
+		[trigger.tree_exiting, _leaving.bind(trigger)],
 	]
 	if focus:
 		wires.append([trigger.focus_entered, show_now.bind(trigger)])
 		wires.append([trigger.focus_exited, _release.bind(trigger)])
-	for wire in wires:
-		(wire[0] as Signal).connect(wire[1])
 	_triggers[id] = {"arm": arm, "disarm": disarm, "open": open, "close": close, "focus": focus, "wires": wires}
+	_wire(id)
 
 
 ## The card for this trigger, with no wait: keyboard focus, or a screen that points at a row itself.
@@ -158,6 +160,7 @@ func advance(dt: float) -> void:
 	if _over == null:
 		_idle += dt
 		if _idle >= reset_delay:
+			_prune()
 			_warm = false
 			set_process(false)
 		return
@@ -258,7 +261,8 @@ func _judge(at: Vector2) -> void:
 	_left = false
 	if not _seen:
 		var row := _over.get_global_rect()
-		_apex = at.clamp(row.position, row.end)   # it came and went between two events: take the edge it left by
+		# It came and went between two events: take the edge it left by, inside the row, whose far edges are not part of it.
+		_apex = at.clamp(row.position, (row.end - Vector2.ONE).max(row.position))
 	var card := _card()
 	if card.has_area() and _gap(at, card) < _gap(_apex, card) and in_safe_triangle(at, _apex, card, slop):
 		_holding = true
@@ -401,13 +405,33 @@ func _drop() -> void:
 	_call(was, ["close", "disarm"])
 
 
-func _forget(trigger: Control) -> void:
-	_unwire(trigger.get_instance_id())
+# A trigger leaves the tree. Its card goes, whether it is freed or only moved to another place on the page, as the Shipyard
+# moves its stat tiles between tabs. One freed along with its parent cannot say so yet: _prune asks when it is done.
+func _leaving(trigger: Control) -> void:
+	var id := trigger.get_instance_id()
+	_unwire(id)   # first: letting go can move the pointer, and this trigger must not light again on its way out
 	if trigger == _next:
 		_next = null
 	if trigger == _over:
 		_drop()
-	_triggers.erase(trigger.get_instance_id())
+	if trigger.is_queued_for_deletion():
+		_triggers.erase(id)
+	else:
+		_wire(id)
+		_prune.call_deferred()
+
+
+# Triggers freed since the last look. Their signals went with them.
+func _prune() -> void:
+	for id in _triggers.keys():
+		if not is_instance_id_valid(id):
+			_triggers.erase(id)
+
+
+func _wire(id: int) -> void:
+	for wire in _triggers[id]["wires"]:
+		if not (wire[0] as Signal).is_connected(wire[1]):
+			(wire[0] as Signal).connect(wire[1])
 
 
 func _unwire(id: int) -> void:

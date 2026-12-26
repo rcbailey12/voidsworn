@@ -14,6 +14,8 @@ extends SceneTree
 #      pointer, a trip to a card that turns back (720p to 4K), and a pointer that leaves the window from a card.
 #   W  the two of the second review: the focus or the pointer leaves the window while a card is waiting, open or queued, and
 #      the engine puts the pointer back on a route from inside that route's own goodbye.
+#   T  the Shipyard's own layout: its stat tiles and gun rows still answer the pointer and Tab after a real click through the
+#      other tabs and back, and the first card of a new yard is its settled size from its first frame.
 #   S  hovering and staging change no byte of the run (RULEBOOK 9.9), and none of it reads the screen back (9.2).
 #   godot --headless --path godot --script res://ui/test/ui_deslop_feel_a_check.gd
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "unsafe_property_access", "unsafe_cast")
@@ -27,7 +29,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 const SCRATCH := "user://ui_deslop_feel_a.json"   # never the player's own map prefs
 const OFF := Vector2(2, 2)
-const SECTIONS := 8
+const SECTIONS := 9
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
 
 
@@ -112,6 +114,7 @@ func _run() -> void:
 	await _window_loss()
 	await _map_dialog()
 	await _shipyard()
+	await _yard_layout()
 	_source_rules()
 	check(finished == SECTIONS, "every section ran to its end (%d of %d)" % [finished, SECTIONS])
 	ui.free()
@@ -708,6 +711,114 @@ func _shipyard() -> void:
 	ui.render()
 	stage.advance(0.0)
 	check(lens(bay) == null, "Y: closing it brings the bay back into focus")
+	finished += 1
+
+
+# ---------------------------------------------------------------- T: the Shipyard moves its tiles, and lays out its first card
+func click(at: Vector2) -> void:
+	point(at)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		event.position = at
+		event.global_position = at
+		Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func _new_yard(size: Vector2i, scale: float) -> Yard:
+	UiScale.set_player(scale)
+	root.size = size
+	await frames(6)
+	ui.render()
+	await frames(10)
+	var yard := _yard()
+	yard._tips.manual = true
+	point(OFF)
+	yard._tips.advance(1.0)
+	return yard
+
+
+# Which of these controls open their own card, with the pointer and with a real Tab.
+func _answering(yard: Yard, controls: Array) -> Array:
+	var got := [0, 0]
+	for control: Control in controls:
+		for by in 2:
+			point(OFF)
+			if root.gui_get_focus_owner() != null: root.gui_get_focus_owner().release_focus()
+			yard._tips.advance(1.0)
+			if by == 0: point(centre(control))
+			else: _tab_to(control)
+			yard._tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
+			got[by] += int(yard._hover_card.visible and yard._tips.current() == control and yard._hover_row == control and yard._hover_head.text != "")
+	point(OFF)
+	if root.gui_get_focus_owner() != null: root.gui_get_focus_owner().release_focus()
+	yard._tips.advance(1.0)
+	return got
+
+
+func _yard_layout() -> void:
+	var before := JSON.stringify(C.RUN)
+	for row: Array in [[SIZES[1], 1.0], [SIZES[1], 1.3], [SIZES[2], 1.0], [SIZES[0], 1.0]]:
+		var tag := "%dp at %.1fx" % [row[0].y, row[1]]
+		var yard := await _new_yard(row[0], row[1])
+		var tiles: Array = ["ARMOR", "TURNS", "COMMAND"].map(func(caption: String): return yard._tiles[caption]["tile"])
+		var guns: Array = yard._row_by_weapon.values().filter(func(gun: Control): return row[1] == 1.0 or gun == yard._row_by_weapon[0])   # at 1.3x the lower ones start under the fold
+		var home: Node = yard._cap_tiles_row.get_parent()
+		check(_answering(yard, tiles) == [3, 3] and _answering(yard, guns) == [guns.size(), guns.size()], "T: at %s every stat tile and gun row opens its card with the pointer and with Tab" % tag)
+		for tab in ["broker", "market", "broker"]:
+			click(centre(yard._tab_buttons[tab]))
+			await frames(4)
+			check(yard._active_tab == tab and not yard._hover_card.visible and yard._tips.current() == null, "T: at %s a click opens the %s tab with no card up" % [tag, tab])
+			var there := _answering(yard, tiles)
+			check(yard._cap_tiles_row.get_parent() != home and there == [3, 3], "T: at %s the stat tiles have moved and answer on the %s tab too (%s of 3)" % [tag, tab, there])
+			click(centre(yard._tab_buttons["drydock"]))
+			await frames(4)
+			var back := _answering(yard, tiles)
+			check(yard._active_tab == "drydock" and yard._cap_tiles_row.get_parent() == home and back == [3, 3], "T: at %s ARMOR, TURNS and COMMAND answer after %s and back (%s of 3)" % [tag, tab, back])
+			check(_answering(yard, guns) == [guns.size(), guns.size()], "T: at %s so do the gun rows after %s and back" % [tag, tab])
+	# the first card of a new yard, before anything has been laid out for it
+	for row: Array in [[SIZES[0], 1.0], [SIZES[1], 1.0], [SIZES[1], 1.3], [SIZES[2], 1.0], [SIZES[3], 1.0]]:
+		var tag := "%dp at %.1fx" % [row[0].y, row[1]]
+		for what in ["gun row", "stat tile"]:
+			var yard := await _new_yard(row[0], row[1])
+			var control: Control = yard._row_by_weapon.values()[1 if row[1] == 1.0 else 0] if what == "gun row" else yard._tiles["TURNS"]["tile"]
+			point(centre(control))
+			yard._tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
+			var first := yard._hover_card_rect()
+			await frames(5)
+			var settled := yard._hover_card_rect()
+			check(first.has_area() and first == settled and first.size == yard._hover_measured_size and first.size.y < 0.6 * row[0].y, "T: at %s the first %s card is where and what it settles to (%s, then %s)" % [tag, what, first, settled])
+	# down from the middle gun to the one below, on the frame the first card opens and once it has settled
+	for settle in [0, 5]:
+		var yard := await _new_yard(SIZES[1], 1.0)
+		var guns: Array = yard._row_by_weapon.values()
+		var from := centre(guns[1])
+		point(from)
+		yard._tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
+		await frames(settle)
+		check(yard._tips.current() == guns[1] and yard._tips.is_open(), "T: the middle gun's card is open")
+		point(Vector2(from.x - 2.0, centre(guns[2]).y))
+		check(yard._tips.current() == guns[2] and yard._hover_weapon_idx == 2, "T: straight down to the next gun shows that gun, %d frames after the first card opens" % settle)
+	# on the game's own clock, every size the card is drawn at
+	for gun in 2:
+		var yard := await _new_yard(SIZES[1], 1.0)
+		yard._tips.manual = false
+		var drawn: Array = []
+		var card: Control = yard._hover_card
+		card.draw.connect(func(): drawn.append(card.size))
+		point(centre(yard._row_by_weapon.values()[gun]))
+		var began := Time.get_ticks_msec()
+		while not card.visible and Time.get_ticks_msec() - began < 4000: await process_frame
+		await frames(4)
+		check(card.visible and not drawn.is_empty() and drawn.all(func(size: Vector2): return size == card.size), "T: the first card is never drawn at any size but its own (%s, %s)" % [drawn, card.size])
+	UiScale.set_player(1.0)
+	root.size = Vector2i(1920, 1080)
+	await frames(6)
+	ui.render()
+	await frames(6)
+	check(JSON.stringify(C.RUN) == before, "S: going through the yard's tabs changed nothing in the run")
 	finished += 1
 
 

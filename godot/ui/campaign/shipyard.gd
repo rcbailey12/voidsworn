@@ -2644,6 +2644,10 @@ func _measure_hover_card(width_limit: float) -> void:
 		var line_count := maxi(1, roundi(h / maxf(1.0, font.get_height(fs))))
 		text_h += h + float(maxi(0, line_count - 1) * line_sp)
 		lbl.custom_minimum_size = Vector2(text_w, 0.0)
+		# A wrapping label counts its lines by the width it has, and the card keeps the old count until it is told. Without
+		# this the first card of a new yard opens thousands of px tall for one frame.
+		lbl.size = Vector2(text_w, 0.0)
+		lbl.update_minimum_size()
 		shown += 1
 	text_h += float(maxi(0, shown - 1) * px(4))
 	var card_h := ceilf(text_h + pad.y + 4.0)
