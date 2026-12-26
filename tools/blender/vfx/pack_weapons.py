@@ -79,8 +79,16 @@ for existing in dst.glob('bake_manifest*.json'):
     missing = owned - set(KINDS)
     if missing:
         sys.exit('Refusing partial manifest overwrite, missing: ' + ', '.join(sorted(missing)))
-    if base and SIZE < previous['size_class']:
-        sys.exit('Refusing to downgrade the existing weapon pair')
+
+# A family can contain upgraded sheets larger than its recorded size_class.
+suffixes = ('color', 'flow', 'thickness')
+for kind in KINDS:
+    for suffix in suffixes:
+        target = dst / kind / (kind + '_' + suffix + '.png')
+        if target.exists():
+            with Image.open(target) as sheet:
+                if SIZE < max(sheet.size):
+                    sys.exit(f'Refusing to downgrade {target} from {sheet.size} to {SIZE} square')
 
 # Check every kind before replacing even the first sheet.
 for kind in KINDS:
@@ -112,7 +120,7 @@ for kind in KINDS:
         xy=((i%4)*tile,(i//4)*tile)
         for atlas,cell in zip(atlases,[color,motion,thick]): atlas.paste(cell,xy)
     folder=dst/kind; folder.mkdir(parents=True,exist_ok=True)
-    for atlas,suffix in zip(atlases,['color','flow','thickness']):
+    for atlas,suffix in zip(atlases, suffixes):
         target=folder/(kind+'_'+suffix+'.png')
         resize_atlas(atlas, suffix, SIZE).save(target)
         if suffix != 'color':

@@ -26,11 +26,14 @@ for (const [name, scratch, bake, pack] of [
   if (name === 'rebake') {
     assert.ok(batch.includes('mkdir "%OUT%" || exit /b 1'));
     assert.ok(batch.includes('if not exist "%OUT%\\bake.json" exit /b 1'));
+    assert.match(batch, /"%PY%" -B -c .* "%~f0" "%OUT%"\nif not "%ERRORLEVEL%"=="0" exit \/b 1\n"%PY%" tools\/blender\/vfx\/pack_routes\.py/);
     if (process.platform === 'win32') {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rebake stub '));
       try {
         // Leave a partial manifest behind, as a crashing Blender can.
         const stub = batch.replace(calls[0], 'echo {} > "%OUT%\\bake.json"\ncmd /d /c exit /b -1073740791')
+          .replace(/^set "PY=.*$/m, '')
+          .replace(/^"%PY%" -B .*$/m, 'cmd /d /c exit /b 0')
           .replace(/^.*pack_routes\.py.*$/m, 'echo packed > packed.txt')
           .replace(/^cd \/d .*$/m, 'cd /d "%~dp0"');
         assert.doesNotMatch(stub, /blender\.exe|python\.exe/i);
@@ -44,6 +47,8 @@ for (const [name, scratch, bake, pack] of [
       }
     }
   } else {
+    assert.match(batch, /if exist "%BAKE%" \(\n  echo .*\n  exit \/b 1\n\)/);
+    assert.ok(batch.indexOf('if exist "%BAKE%"') < batch.indexOf(calls[0]));
     assert.match(batch, /pack_weapons\.py "%BAKE%" "%DEST%" muzzle,impact --size 2048/);
   }
 }
@@ -74,6 +79,31 @@ const read = file => JSON.parse(fs.readFileSync(path.join(tmp, file), 'utf8'));
 const plume = [path.join(vfx, 'drive_plume_3904/pack_drive_plume.py'), '.', 'engines'];
 const weapons = [path.join(vfx, 'pack_weapons.py'), '.', 'weapons'];
 try {
+  // Execute the launcher's actual inline command, including its script extraction.
+  const launcher = path.join(vfx, 'rebake.bat');
+  const command = fs.readFileSync(launcher, 'utf8').match(/-B -c "([^"]+)"/)[1];
+  const validate = ['-c', command, launcher, '.'];
+  const records = [];
+  run(['-c', 'from PIL import Image\nImage.new("RGBA",(768,768)).save("smoke.png")']);
+  for (const kind of ['impact', 'flash']) {
+    for (const seed of [0, 1, 2]) {
+      records.push({ kind, seed, route: 'b', frames: 16 });
+      const folder = path.join(tmp, kind, 's' + seed);
+      fs.mkdirSync(folder, { recursive: true });
+      for (let i = 0; i < 16; i++) {
+        fs.copyFileSync(path.join(tmp, 'smoke.png'), path.join(folder, 'smoke_' + String(i).padStart(2, '0') + '.png'));
+      }
+    }
+  }
+  write('bake.json', { route: 'b', records: records.slice(0, 1) });
+  run(validate, /six complete route B records/);
+  write('bake.json', { route: 'b', records });
+  run(validate);
+  fs.unlinkSync(path.join(tmp, 'flash/s2/smoke_15.png'));
+  run(validate, /smoke_15\.png/);
+  fs.unlinkSync(path.join(tmp, 'bake.json'));
+  assert.ok(!fs.existsSync(path.join(tmp, 'atlases')));
+
   run(['-c', [
     'import numpy as np',
     'from PIL import Image',
@@ -94,6 +124,10 @@ try {
   }
   write('bake.json', shared);
   const last = path.join(tmp, 'field_15.npy');
+  const extra = path.join(tmp, 'field_16.npy');
+  fs.copyFileSync(last, extra);
+  run(plume, /Expected exactly/);
+  fs.unlinkSync(extra);
   fs.renameSync(last, last + '.hold');
   run(plume, /field_15/);
   run(['-c', 'import numpy as np\nnp.save("field_15.npy", np.full((8,8,3), np.nan))']);
@@ -128,6 +162,16 @@ try {
   const layers = read('weapons/bake_manifest_lw_test.json');
   assert.equal(layers.size_class, 1024);
   run([...weapons, 'lw_test_a'], /partial manifest overwrite/);
+  assert.deepEqual(read('weapons/bake_manifest_lw_test.json'), layers);
+  // A late upgraded sheet must stop the whole family before the first write.
+  const upgraded = 'weapons/lw_test_b/lw_test_b_thickness.png';
+  run(['-c', 'from PIL import Image\nImage.new("RGBA",(2048,2048)).save("' + upgraded + '")']);
+  const first = path.join(tmp, 'weapons/lw_test_a/lw_test_a_color.png');
+  fs.unlinkSync(first);
+  const original = fs.readFileSync(path.join(tmp, upgraded));
+  run([...weapons, '@bake', '--size', '1024'], /downgrade.*lw_test_b_thickness/);
+  assert.ok(!fs.existsSync(first));
+  assert.deepEqual(fs.readFileSync(path.join(tmp, upgraded)), original);
   assert.deepEqual(read('weapons/bake_manifest_lw_test.json'), layers);
   const trail = { lw_trail_exhaust_torp: {}, lw_body_core_star: {}, size_class: 1024 };
   write('weapons/bake_manifest_lw_trail.json', trail);
