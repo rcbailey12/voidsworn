@@ -10,27 +10,29 @@ if not exist "%JOB%\build" mkdir "%JOB%\build"
 setlocal
 set "PC_GPU_MODE=none"
 set "TMO_STEP=recipe 4 parts build"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_PARTS_CAP% "%B%" -b -P "%R%\%HULL%.py" -- "%JOB%\build" %CELL% > "%JOB%\log_build.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_PARTS_CAP% "%B%" -b --python-exit-code 1 -P "%R%\%HULL%.py" -- "%JOB%\build" %CELL% > "%JOB%\log_build.txt" 2>&1
 if errorlevel 1 (echo Stage 4 FAILED: the parts build exited %ERRORLEVEL%. See %JOB%\log_build.txt & goto bad)
 findstr /L /c:"[209] {" "%JOB%\log_build.txt" > nul || (echo Stage 4 FAILED: the build did not write %JOB%\build\%CELL%.blend. See %JOB%\log_build.txt & goto bad)
 rem issue 592: a ship built from a build sheet proves its contract first (the sheet's seams, mounts, turrets, engines, insides
 rem and length reach the recipe unchanged but for units)
 if "%SHEET%"=="" goto audit
 set "TMO_STEP=recipe 4 sheet contract"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_CONTRACT_CAP% "%B%" -b -P "%RC%\sheet_contract_selftest.py" -- "%R209_SHIP%" "%JOB%\build" > "%JOB%\log_sheet_contract.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_CONTRACT_CAP% "%B%" -b --python-exit-code 1 -P "%RC%\sheet_contract_selftest.py" -- "%R209_SHIP%" "%JOB%\build" > "%JOB%\log_sheet_contract.txt" 2>&1
 if errorlevel 1 (type "%JOB%\log_sheet_contract.txt" & echo Stage 4 FAILED: the build sheet contract lost or changed a datum. See %JOB%\log_sheet_contract.txt & goto bad)
 :audit
 set "TMO_STEP=recipe 4 parts audit"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b "%JOB%\build\%CELL%.blend" -P "%RC%\audit.py" -- "%JOB%\audit.json" > "%JOB%\log_audit.txt" 2>&1
+if exist "%JOB%\audit.json" del /q "%JOB%\audit.json"
+if exist "%JOB%\audit.json" (echo Stage 4 FAILED: could not clear the previous audit.json. & goto bad)
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b "%JOB%\build\%CELL%.blend" --python-exit-code 1 -P "%RC%\audit.py" -- "%JOB%\audit.json" > "%JOB%\log_audit.txt" 2>&1
 set AUD=%errorlevel%
 if not exist "%JOB%\audit.json" (echo Stage 4 FAILED: the audit did not run. See %JOB%\log_audit.txt & goto bad)
 type "%JOB%\audit.json"
 if not "%AUD%"=="0" (echo Stage 4 FAILED: the audit found problems ^(audit.json^). & goto bad)
 set "TMO_STEP=recipe 4 audit self-test"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b "%JOB%\build\%CELL%.blend" -P "%RC%\audit_selftest.py" -- "%JOB%\audit_selftest" > "%JOB%\log_audit_selftest.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b "%JOB%\build\%CELL%.blend" --python-exit-code 1 -P "%RC%\audit_selftest.py" -- "%JOB%\audit_selftest" > "%JOB%\log_audit_selftest.txt" 2>&1
 if errorlevel 1 (echo Stage 4 FAILED: the audit did not refuse a broken build. See %JOB%\log_audit_selftest.txt & goto bad)
 set "TMO_STEP=recipe 4 parts silhouette"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_PARTS_CAP% "%B%" -b -P "%R%\sil_dump.py" -- "%JOB%\%CELL%.npz" build %HULL% %CELL% > "%JOB%\log_sildump.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_PARTS_CAP% "%B%" -b --python-exit-code 1 -P "%R%\sil_dump.py" -- "%JOB%\%CELL%.npz" build %HULL% %CELL% > "%JOB%\log_sildump.txt" 2>&1
 if errorlevel 1 (echo Stage 4 FAILED: the parts silhouette exited %ERRORLEVEL%. See %JOB%\log_sildump.txt & goto bad)
 findstr /L /c:"[sil] dumped" "%JOB%\log_sildump.txt" > nul || (echo Stage 4 FAILED: the outline dump failed. See %JOB%\log_sildump.txt & goto bad)
 endlocal
@@ -61,7 +63,7 @@ if errorlevel 1 (type "%JOB%\log_standing_battle.txt" & echo Stage 4 FAILED: the
 type "%JOB%\log_standing_battle.txt"
 if defined SHEET goto skip_clay
 set "TMO_STEP=recipe 4 clay renders"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_PARTS_CAP% "%B%" -b "%JOB%\build\%CELL%.blend" -P "%R%\close6.py" -- "%JOB%\clay" %CELL% 32 > "%JOB%\log_clay.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_PARTS_CAP% "%B%" -b "%JOB%\build\%CELL%.blend" --python-exit-code 1 -P "%R%\close6.py" -- "%JOB%\clay" %CELL% 32 > "%JOB%\log_clay.txt" 2>&1
 if errorlevel 1 (echo Stage 4 FAILED: the clay renders exited %ERRORLEVEL%. See %JOB%\log_clay.txt & goto bad)
 echo Close-ups in %JOB%\clay
 goto clay_done
