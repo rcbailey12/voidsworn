@@ -33,14 +33,15 @@ const TIER_2 = ['godot/rules/rules.gd', 'godot/rules/battle_api.gd', 'godot/rule
   'godot/ui/theme/old_migration.gd', 'tools/pc/migrate_slots.js', '.github/workflows/checks.yml', '.github/workflows/new.yml', 'tools/ci/plan.js',
   'tools/ci/select_checks.js', 'tools/ci/pr_preflight.js', 'tools/ci/rebase_equiv.js', 'tools/ci/docs_only.js', 'tools/ci/import_shadow.js',
   'tools/ci/review_tier.js', 'tools/pc/review_verdict.js', 'tools/pc/janitor.ps1', 'tools/pc/janitor_relay2_retention.ps1'];
-// Gates of the same kind, then files that no rule places.
+// Gates of the same kind and what they run or read, then files that no rule places.
 const GATES = ['tools/ci/pre_push_lint.js', 'tools/ci/pr_checks.js', 'tools/ci/tier_floor.js', 'tools/ci/godot_registry.js', 'tools/ci/select_local_checks.js',
-  'contrib/opus/tools/run_all_checks.js'];
-const UNKNOWN = ['godot/tools/ci/godot_checks.txt', 'godot/project.godot', 'godot/campaign/campaign_view.gd', 'godot/scenes/battle/hud_host.gd',
+  'contrib/opus/tools/run_all_checks.js', 'contrib/opus/tools/ci_diff_base.js', 'contrib/opus/tools/sparse_check_inputs.js', 'tools/ci/campaign_checks.sh',
+  'tools/ci/import_shadow.sh', 'tools/ci/prepare_godot.sh', 'tools/ci/prepare_tree.sh', 'tools/ci/new/runner.sh', 'tools/pc/jobs/where_ryan_plays_sheets.py'];
+const UNKNOWN = ['godot/tools/ci/godot_checks.txt', 'godot/tools/ci/run_checks.sh', 'godot/campaign/test/run_campaign_checks.sh', 'godot/project.godot', 'godot/campaign/campaign_view.gd', 'godot/scenes/battle/hud_host.gd',
   'godot/main/export_ship_check.gd', 'godot/story/data/voices.json', 'godot/rules/sim/run.gd', 'battle.js', '.gitattributes', '.claude/hooks/guard.cjs',
   'contrib/muse/tool.js', 'godot/ui/thing.exe', 'godot/ui/noextension', 'docs/ship_pipeline/build_sheets/a/checks.json', 'docs/a\\b.md', 'docs/a\nb.md'];
 const TIER_1 = ['godot/ui/battle/ledger.gd', 'godot/fx/fx.gd', 'godot/fx/glow.gdshader', 'godot/audio/sfx.gd', 'godot/music/mixer.gd', 'godot/render/board.gd',
-  'godot/world/sky.gd', 'tools/blender/kit.py', 'tools/pc/facts.json', 'tools/ci/gd_graph.js', 'contrib/opus/tools/waiting_work.js', 'godot/fx/test/pilot_checks.gd',
+  'godot/world/sky.gd', 'tools/blender/kit.py', 'tools/pc/pcsync.sh', 'tools/pc/jobs/eclipse_642d_proof.py', 'tools/ci/gd_graph.js', 'contrib/opus/tools/waiting_work.js', 'godot/fx/test/pilot_checks.gd',
   'AGENTS.md', 'contrib/opus/LOOP.md', 'contrib/neon/reviews/look.md'];
 const TIER_0B = ['godot/fx/test/plume_check.gd', 'godot/rules/test/odds_test.gd', 'godot/ui/campaign/test/desk_check.gd', 'contrib/opus/tools/ui_spec_tests.js',
   'tools/pc/review_verdict_tests.js', 'tools/ci/ui_font_lint.js', 'tools/ci/date_near.js', 'tools/ci/ceilings_guard.js', 'tools/ci/rules_data_audit.js',
@@ -191,11 +192,34 @@ function battery({ classifyDiff, TIERS }) {
     ['a typed switch', line('godot/audio/sfx.gd', 'const LOUD : bool = true\n', 'const LOUD : bool = false\n')],
     ['a colour of three numbers', line(THEME, 'const A := Color(0.1, 0.2, 0.3)\n', 'const A := Color(0.2, 0.2, 0.4)\n')],
     ['a value in a JSON table', line('godot/audio/cues.json', '{\n  "db": 6\n}\n', '{\n  "db": 4\n}\n')],
+    ['a small number', line('godot/fx/fx.gd', 'const EPS := 1e-5\n', 'const EPS := 2.5e-6\n')],
+    ['a number only code may write', line('godot/fx/fx.gd', 'const MASK := 0xff\n', 'const MASK := 0b11\n')],
     ['a theme resource', line('godot/ui/theme/a.tres', '[resource]\nglow = 1.0\n', '[resource]\nglow = 1.5\n')],
     ['a render setting', line(PROJECT, project('rendering'), project('rendering').replace('msaa=2', 'msaa=3'))],
     ['a new render setting (PR 4715)', line(PROJECT, project('rendering'), project('rendering', 'pipeline_cache/save_chunk_size_mb=1024.0\n'))],
   ]) is('one constant: ' + name, [change], '0B', { why: /one constant/ });
   is('one constant mirrored, with its test and page (PR 4716)', [hunter, { ...hunter, path: 'godot/ui/theme/ui_f2_theme.gd' }, file('contrib/opus/tools/ui_spec_tests.js'), file('docs/playbooks/screens.md')], '0B');
+  // Astra on PR 4740: a value that no longer reads as one made the file unreadable and still counted as one constant.
+  const CUES = 'godot/audio/cues.json', cues = '{\n "gun_shell": {\n  "bus": "weapons",\n  "g": 0.42,\n  "max": 6\n }\n}\n';
+  const cue = value => line(CUES, cues, cues.replace('0.42', () => value));
+  is('a sound level', [cue('0.43')], '0B', { why: /one constant: 0\.42 > 0\.43/ });
+  for (const value of ['0.42.0', '042', '0.', '0x2a', '0.4_2', '0.42,', '"0.42', 'True']) is('broken JSON: ' + value, [cue(value)], '2', { why: /could not be read/ });
+  is('JSON that was broken before', [line(CUES, cue('0.42.0').after, cues)], '2', { why: /could not be read/ });
+  const facts = extra => file('tools/pc/facts.json', { before: '{"a": 1}\n', after: '{"a": 2}\n', added: 9, deleted: 9, ...extra });
+  is('a tool table', [facts()], '1');
+  is('a new tool table', [facts({ status: 'A', oldMode: '000000', before: undefined })], '1');
+  for (const extra of [{ before: '{' }, { after: '{"a": 2\n' }, { after: '' }, { after: Buffer.from('{"a": "\xff"}', 'latin1') }, { before: undefined }, { after: undefined },
+    { status: 'A', before: undefined, after: '{' }]) is('an unreadable tool table: ' + JSON.stringify(extra), [facts(extra)], '2', { why: /could not be read/ });
+  for (const [kind, name, before, after] of [
+    ['a number in code', THEME, 'const A := 0.42\n', 'const A := 0.42.0\n'],
+    ['a hex number', THEME, 'const A := 0xff\n', 'const A := 0xfg\n'],
+    ['a colour of five digits', THEME, 'const A := Color("#ff6050")\n', 'const A := Color("#ff605")\n'],
+    ['a number in a resource', 'godot/ui/theme/a.tres', '[resource]\nglow = 1.0\n', '[resource]\nglow = 1.0.0\n'],
+    ['a code number in a resource', 'godot/ui/theme/a.tres', '[resource]\nglow = 1.0\n', '[resource]\nglow = 1_0\n'],
+    ['a new number in a resource', 'godot/ui/theme/a.tres', '[resource]\n', '[resource]\nglow = 1.0.0\n'],
+  ]) for (const change of [line(name, before, after), ...(before.length === after.length || kind.includes('new') ? [] : [line(name, after, before)])]) {
+    is('a broken value: ' + kind, [change], '2', { why: /is not a number or a colour/ });
+  }
   is('two different constants', [hunter, glow], '1', { why: /more than one constant/ });
   for (const [name, change, tier] of [
     ['a variable', line(THEME, 'var glow := 0.4\n', 'var glow := 0.5\n'), '1'],
@@ -208,6 +232,7 @@ function battery({ classifyDiff, TIERS }) {
     ['a new constant in code', line(THEME, 'const A := 1\n', 'const A := 1\nconst B := 1\n'), '1'],
     ['the kit', line('godot/ui/theme/t3_kit.gd', 'const A := 1\n', 'const A := 2\n'), '2'],
     ['a PC tool limit', line('tools/pc/facts.json', '{\n  "floorGb": 30\n}\n', '{\n  "floorGb": 3\n}\n'), '1'],
+    ['a setting under a dotted heading', line(PROJECT, project('rendering') + '[my.plugin]\n\nsize=1\n', project('rendering') + '[my.plugin]\n\nsize=2\n'), '2'],
     ['a campaign constant', line('godot/campaign/campaign_view.gd', 'const A := 1\n', 'const A := 2\n'), '2'],
     ['the save folder switch', line(PROJECT, project('rendering'), project('rendering').replace('dir=true', 'dir=false')), '2'],
     ['an autoload', line(PROJECT, project('autoload'), project('autoload').replace('msaa=2', 'msaa=3')), '2'],
@@ -295,7 +320,7 @@ function commit(parents, files) {
 const rows = n => Array.from({ length: n }, (_, i) => `row ${i}\n`).join('');
 
 const root = commit([], { 'docs/a.md': rows(40), 'docs/b.md': 'b\n', 'godot/ui/a.gd': rows(20), 'godot/ui/theme/glass_shell.gd': 'const HUNTER := Color("#ff6050")\n',
-  'godot/fx/test/a_check.gd': 'a\n', [ARC]: arc });
+  'godot/fx/test/a_check.gd': 'a\n', 'tools/ci/campaign_checks.sh': 'bad=1\n', 'godot/audio/cues.json': '{\n  "gain": 0.42\n}\n', 'tools/pc/facts.json': '{\n  "a": 1\n}\n', [ARC]: arc });
 const main = commit([root], { 'godot/rules/rules.gd': 'main moved\n' });
 const from = (name, files, tier, why) => ({ name, head: commit([root], files), start: root, tier, why });
 const branch = commit([root], { 'docs/a.md': rows(41) }), alone = commit([], { 'docs/a.md': 'x\n' });
@@ -307,6 +332,12 @@ const REPO = [
   from('story words', { [ARC]: edited((d, a) => { a.title = 'The Second Frame'; }) }, '0A', /only words changed/),
   from('a story flag', { [ARC]: edited((d, a) => { a.title = 'The Second Frame'; a.options[0].flag = 'x'; }) }, '2', /flag/),
   from('one constant', { 'godot/ui/theme/glass_shell.gd': 'const HUNTER := Color("#ff559e")\n' }, '0B', /one constant/),
+  from('a CI shell runner', { 'tools/ci/campaign_checks.sh': 'bad=0\n' }, '2', /a script the hosted checks run/),
+  from('a sound level', { 'godot/audio/cues.json': '{\n  "gain": 0.43\n}\n' }, '0B', /one constant/),
+  from('a broken sound level', { 'godot/audio/cues.json': '{\n  "gain": 0.42.0\n}\n' }, '2', /could not be read/),
+  from('a tool table', { 'tools/pc/facts.json': '{\n  "a": 1,\n  "b": 2\n}\n', 'tools/pc/new.json': '{}\n' }, '1'),
+  from('a tool table without its last bracket', { 'tools/pc/facts.json': '{\n  "a": 1\n' }, '2', /could not be read/),
+  from('a new broken table', { 'tools/pc/new.json': '{\n' }, '2', /could not be read/),
   from('tests, one with an unusual name', { 'godot/fx/test/a_check.gd': 'b\n', 'godot/fx/test/\u00fc ber_check.gd': 'b\n' }, '0B'),
   from('300 source lines', { 'godot/ui/b.gd': rows(300) }, '1'),
   from('301 source lines', { 'godot/ui/b.gd': rows(301) }, '2', /301 added source lines/),
@@ -316,13 +347,13 @@ const REPO = [
   { name: 'main merged into the branch', head: commit([branch, main], { 'godot/rules/rules.gd': 'main moved\n' }), start: main, tier: '0A' },
 ];
 
-function onGit({ reviewTier }) {
-  for (const { name, head, start, tier, why } of REPO) {
+function onGit({ reviewTier }, rows = REPO) {
+  for (const { name, head, start, tier, why } of rows) {
     const got = reviewTier({ base: id(main), head: id(head), issue: 4737, cwd });
     assert.deepEqual([got.error, got.tier, got.base, got.head, got.merge_base], [undefined, tier, id(main), id(head), id(start)], name + ' ' + got.reasons);
     if (why) assert.match(got.reasons.join('\n'), why, name);
   }
-  return REPO.length;
+  return rows.length;
 }
 function unread({ reviewTier }) {
   const list = [['no head', { head: undefined }, /each name one commit/], ['an option as a ref', { head: '--all' }, /each name one commit/],
@@ -350,7 +381,7 @@ const FAULTS = [
   ['paths are not folded', 'low = name.toLowerCase()', 'low = name'],
   ['151 small lines', 'MAX_SMALL = 150', 'MAX_SMALL = 151'],
   ['301 source lines', 'MAX_SOURCE = 300', 'MAX_SOURCE = 301'],
-  ['the lowest tier wins', '.at(-1);\n    let reasons', '.at(0);\n    let reasons'],
+  ['the lowest tier wins', '.at(-1);\n    const reasons', '.at(0);\n    const reasons'],
   ['an unknown file is tier 1', "return ['2', 'no rule places this file']", "return ['1', 'no rule places this file']"],
   ['an unknown kind of file is fine', 'if (!(binary ? BINARY : TEXT).test(low))', 'if (false)'],
   ['an error is tier 1', "return answer('2', { error", "return answer('1', { error"],
@@ -368,14 +399,21 @@ const FAULTS = [
   ['story text may break the line', 'if (/[\\x00-\\x1f\\x7f]/.test(b))', 'if (false)'],
   ['two constants are one', '.size > 1', '.size > 2'],
   ['any project setting', 'if (file === PROJECT && !', 'if (false && !'],
-  ['a constant of another kind', 'kind.test(x) && kind.test(y)', 'kind.test(x) || kind.test(y)'],
+  ['a constant of another kind', 'type.test(x) && type.test(y)', 'type.test(x) || type.test(y)'],
+  ['JSON is not parsed', 'JSON.parse(decode(content));\n    const', 'decode(content);\n    const'],
+  ['only the new JSON is parsed', '[file.before, file.after]) JSON', '[file.after]) JSON'],
+  ['a broken value is a constant', "throw new Error(value + ' is not a number or a colour')", 'return'],
+  ['any digits are a number', 'const NUMBER = /^\\d+(?:\\.\\d*)?(?:e[+-]?\\d+)?$/i', 'const NUMBER = /^\\d[\\w.]*$/'],
+  ['a dotted heading is no heading', '/^\\[[^\\]]+\\]$/.test(line)', '/^\\[\\w+\\]$/.test(line)'],
   ['a test outside a test folder', '/^godot\\/(?:.+\\/)?test\\/(?:.+\\/)?[^/]+_(?:check|test)\\.gd$|', '/^godot\\/.*_(?:check|test)\\.gd$|'],
   ['documents are source', '\\.(?:md|svg|import|uid)$', '\\.(?:svg|import|uid)$'],
 ];
+// Each with the branch that shows it, because every read starts several Git processes.
 const GIT_FAULTS = [
-  ['Git follows renames', "'--no-renames'", "'--find-renames'"],
-  ['the diff starts at the base', 'starts[0], headSha])', 'baseSha, headSha])'],
-  ['counts for the wrong file', 'file = found.get(name);\n    if (!file || file.added !== undefined)', 'file = found.values().next().value;\n    if (!file)'],
+  ['Git follows renames', "'--no-renames'", "'--find-renames'", 'a renamed document'],
+  ['the diff starts at the base', 'starts[0], headSha])', 'baseSha, headSha])', 'a document'],
+  ['a new JSON file is not read', "if (!text || !['A', 'M']", "if (!text || !['M']", 'a tool table'],
+  ['counts for the wrong file', 'file = found.get(name);\n    if (!file || file.added !== undefined)', 'file = found.values().next().value;\n    if (!file)', 'a tool table'],
 ];
 
 try {
@@ -386,9 +424,11 @@ try {
 
   const real = require(CLI), cases = battery(real) + everyStoryValue(real), reads = onGit(real) + unread(real);
   battery(load(source)); // a copy without a fault passes, so the fault is what fails each copy below
-  assert.equal(RULES.length, 9, 'every high risk rule is dropped once');
-  for (const [name, right, wrong] of FAULTS) assert.throws(() => battery(plant(right, wrong)), { name: 'AssertionError' }, 'planted fault not caught: ' + name);
-  for (const [name, right, wrong] of GIT_FAULTS) assert.throws(() => onGit(plant(right, wrong)), { name: 'AssertionError' }, 'planted fault not caught: ' + name);
+  assert.equal(RULES.length, 10, 'every high risk rule is dropped once');
+  // Every copy is made first, outside assert.throws, so a fault that no longer fits the script stops the run and is never counted.
+  const copies = [...FAULTS, ...GIT_FAULTS].map(([name, right, wrong, row]) => [name, plant(right, wrong), row && REPO.filter(at => at.name === row)]);
+  assert(copies.every(([, , rows]) => !rows || rows.length === 1), 'each Git fault names one branch');
+  for (const [name, faulty, rows] of copies) assert.throws(() => rows ? onGit(faulty, rows) : battery(faulty), { name: 'AssertionError' }, 'planted fault not caught: ' + name);
 
   // The command line reads the repository it stands in, so a copy inside the fixture has known commits.
   const copy = path.join(cwd, 'tools/ci/review_tier.js');
@@ -407,7 +447,7 @@ try {
     const [status, out] = run(...args, '--json'), { tier, error } = JSON.parse(out);
     assert.deepEqual([status, tier, Boolean(error)], [2, '2', true], args.join(' '));
   }
-  console.log(`PASS review_tier_tests: ${cases} diffs, ${reads} real Git reads, 7 command lines, ${FAULTS.length + GIT_FAULTS.length} planted faults caught`);
+  console.log(`PASS review_tier_tests: ${cases} diffs, ${reads} real Git reads, 7 command lines, ${copies.length} planted faults caught`);
 } finally {
   fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
 }

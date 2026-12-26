@@ -4,7 +4,7 @@
 // Exit 0 with a tier. Exit 2 when the arguments or the diff could not be read, and the tier printed is then 2.
 // Run it from a checkout of main, so a branch that changes this file does not grade itself.
 //
-// Every changed file gets a tier and the highest one is the PR's. Anything this file cannot place is Tier 2.
+// Every changed file gets a tier and the highest one is the PR's. Anything this file cannot place or read is Tier 2.
 //   2   rules, saves, shared state, CI and merge gates, any deleted file, or over 300 added source lines
 //   1   isolated screens, effects, sound, render, world and tools. One in ten, by issue number, gets a second seat
 //   0B  up to 150 changed lines of tests, one constant or a linter
@@ -34,9 +34,10 @@ const HIGH_RISK = [
   [/save|migrat/, 'a save or migration file'],
   [/^\.github\/workflows\//, 'a CI workflow'],
   [/^tools\/ci\/(?:plan|select_checks|pr_preflight|rebase_equiv|docs_only|import_shadow|review_tier)\.js$/, 'a CI or merge gate'],
-  [/^tools\/pc\/(?:review_verdict\.js|janitor[^/]*\.ps1)$/, 'the merge helper or the cleanup scripts'],
-  // The same kind of file as the gates above: each one decides which checks run or whether a PR counts as green.
-  [/^(?:tools\/ci\/(?:pre_push_lint|pr_checks|tier_floor|godot_registry|select_local_checks)|contrib\/opus\/tools\/run_all_checks)\.js$/, 'a check runner or gate'],
+  [/^tools\/pc\/(?:review_verdict\.js|jobs\/where_ryan_plays_sheets\.py|janitor[^/]*\.ps1)$/, 'a verdict reader or the cleanup scripts'],
+  [/^tools\/ci\/.+\.sh$/, 'a script the hosted checks run'],
+  // The same kind of file as the gates above: each one decides which checks run, what they read or whether a PR counts as green.
+  [/^(?:tools\/ci\/(?:pre_push_lint|pr_checks|tier_floor|godot_registry|select_local_checks)|contrib\/opus\/tools\/(?:run_all_checks|ci_diff_base|sparse_check_inputs))\.js$/, 'a check runner or gate'],
 ];
 const DOCUMENT = /^(?:docs|\.claude\/rules|\.agents\/skills|\.claude\/skills|contrib\/opus\/(?:findings|loop))\/.+\.md$/;
 const STORY = /^godot\/story\/data\/arcs\/[a-z]+\.json$/;
@@ -110,15 +111,19 @@ function storyProblem(before, after) {
 
 // ---------- one constant ----------
 
-const LITERAL = [/^\d[\w.]*$/, /^(?:true|false)$/, /^"#[0-9a-f]{3,8}"$/i];
-const TOKENS = /"(?:\\.|[^"\\])*"|[A-Za-z_]\w*|\d[\w.]*|\s+|[^]/g;
+// Only code may write 0xff, 0b11 or 1_000. Godot reads a colour of 3, 4, 6 or 8 digits.
+const NUMBER = /^\d+(?:\.\d*)?(?:e[+-]?\d+)?$/i;
+const CODE_NUMBER = /^(?:0x[0-9a-f]+(?:_[0-9a-f]+)*|0b[01]+(?:_[01]+)*|\d+(?:_\d+)*(?:\.(?:\d+(?:_\d+)*)?)?(?:e[+-]?\d+)?)$/i;
+const SWITCH = /^(?:true|false)$/, COLOUR = /^"#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})"$/i;
+const TOKENS = /"(?:\\.|[^"\\])*"|[A-Za-z_]\w*|\d(?:[eE][+-](?=\d)|[\w.])*|\s+|[^]/g;
 const SETTING = /^[\w./]+ ?= ?/;
 const CONSTANT = { gd: /^const \w+ *(?:: *\w+ *)?:?= */, json: /^\s*"[^"\\]+" *: */, tres: SETTING, cfg: SETTING, godot: SETTING };
 const PROJECT = 'godot/project.godot';
 
-// "old > new" when a file changes one constant on one line and nothing else, otherwise ''.
+// "old > new" when a file changes one constant on one line and nothing else, otherwise ''. It throws on a value such as 0.42.0.
 function oneConstant({ path: file, before, after }) {
-  const shape = CONSTANT[file.split('.').pop()];
+  const kind = file.split('.').pop(), shape = CONSTANT[kind], plain = [kind === 'gd' ? CODE_NUMBER : NUMBER, SWITCH], literal = [...plain, COLOUR];
+  const check = value => { if (/^(?:\d|"#[0-9a-f]*"$)/i.test(value) && !literal.some(type => type.test(value))) throw new Error(value + ' is not a number or a colour'); };
   if (!shape || before === undefined || after === undefined) return '';
   const [was, now] = [before, after].map(content => decode(content).split('\n'));
   let at = 0;
@@ -126,26 +131,29 @@ function oneConstant({ path: file, before, after }) {
   const added = now.length - was.length;
   if (now[at] === undefined || !(added === 0 || added === 1) || was.slice(at + 1 - added).join('\n') !== now.slice(at + 1).join('\n')) return '';
   // Save folders, the autoloads and the input map live in the project file too.
-  if (file === PROJECT && !['[rendering]', '[display]'].includes(now.slice(0, at).findLast(line => /^\[\w+\]$/.test(line)))) return '';
+  if (file === PROJECT && !['[rendering]', '[display]'].includes(now.slice(0, at).findLast(line => /^\[[^\]]+\]$/.test(line)))) return '';
   const head = shape.exec(now[at])?.[0];
   if (!head) return '';
   if (added) {
     // A new setting line, with a plain value and a name the file does not hold yet.
-    const isNew = shape === SETTING && LITERAL.slice(0, 2).some(kind => kind.test(now[at].slice(head.length))) &&
+    const value = now[at].slice(head.length);
+    check(value);
+    const isNew = shape === SETTING && plain.some(type => type.test(value)) &&
       !was.some(line => shape.exec(line)?.[0].split('=')[0].trim() === head.split('=')[0].trim());
     return isNew ? 'nothing > ' + now[at] : '';
   }
   if (shape.exec(was[at])?.[0] !== head) return '';
   const [a, b] = [was[at], now[at]].map(line => line.slice(head.length).match(TOKENS) || []);
   const moved = a.map((token, i) => [token, b[i]]).filter(([x, y]) => x !== y);
-  if (a.length !== b.length || !moved.every(([x, y]) => LITERAL.some(kind => kind.test(x) && kind.test(y)))) return '';
+  moved.flat().forEach(check);
+  if (a.length !== b.length || !moved.every(([x, y]) => literal.some(type => type.test(x) && type.test(y)))) return '';
   return moved.map(([x, y]) => `${x} > ${y}`.toLowerCase()).join(', ');
 }
 
 // ---------- the tier ----------
 
 // One changed file: { path, status, oldMode, newMode, added, deleted, before, after }. "added" and "deleted" are null when Git
-// calls the file binary. Only story files and one-line changes need "before" and "after".
+// calls the file binary. JSON files and one-line changes need "before" and "after", and a new file only "after".
 function fileTier(file) {
   const { path: name, status, oldMode, newMode, added, deleted } = file, low = name.toLowerCase();
   if (/[\\\x00-\x1f\x7f\ufffd]/.test(name)) return ['2', 'its path has unusual characters'];
@@ -164,10 +172,11 @@ function fileTier(file) {
   if (TEST.test(name)) return ['0B', 'a test file'];
   if (LINTER.test(name)) return ['0B', 'a linter'];
   const isolated = ISOLATED.test(name);
-  if (status === 'M' && added === 1 && deleted <= 1 && (name === PROJECT || (isolated && name.startsWith('godot/')))) {
-    const constant = oneConstant(file);
+  try {
+    if (isolated && /\.json$/.test(low)) for (const content of status === 'A' ? [file.after] : [file.before, file.after]) JSON.parse(decode(content));
+    const constant = status === 'M' && added === 1 && deleted <= 1 && (name === PROJECT || (isolated && name.startsWith('godot/'))) && oneConstant(file);
     if (constant) return ['0B', 'one constant: ' + constant, constant];
-  }
+  } catch (error) { return ['2', 'could not be read: ' + error.message]; }
   if (isolated) return ['1', 'an isolated part of the game or its tools'];
   if (OTHER_WRITING.test(name)) return ['1', 'a document or picture outside the tier 0 folders'];
   return ['2', 'no rule places this file'];
@@ -245,8 +254,11 @@ function readDiff({ base, head, cwd = ROOT }) {
   const files = [...found.values()];
   if (files.some(({ added }) => added === undefined)) throw new Error('A changed file has no line counts');
   for (const file of files) {
-    if (file.status !== 'M' || !(STORY.test(file.path) || (file.added === 1 && file.deleted <= 1))) continue;
-    [file.before, file.after] = [file.oldOid, file.newOid].map(oid => git(['cat-file', 'blob', oid]));
+    const text = /\.json$/i.test(file.path) ? STORY.test(file.path) || ISOLATED.test(file.path) : file.added === 1 && file.deleted <= 1;
+    if (!text || !['A', 'M'].includes(file.status) || !file.newMode.startsWith('100')) continue;
+    const read = oid => git(['cat-file', 'blob', oid]);
+    if (file.status === 'M') file.before = read(file.oldOid);
+    file.after = read(file.newOid);
   }
   return { base: baseSha, head: headSha, merge_base: starts[0], files };
 }
