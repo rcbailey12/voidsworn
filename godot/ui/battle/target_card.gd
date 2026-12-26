@@ -856,17 +856,19 @@ func _compute_doll_layout(band: Rect2, code: String) -> Dictionary:
 # Issue 3999: the pinned card's post-volley forecast, read from the card data alone (never a rules call, so opening or
 # hovering the card cannot touch the battle). Where the shield pool and the hull end after the shown volley on average, and
 # the honest word for each:
-#   BREAKS / DESTROYED  the end point is 0 however the damage rolls, and every bearing gun is sure to hit (the rules cap
-#                       most chances at 95%, so these are rare by design; they never guess);
-#   EXPECTED            the average end point is 0, and so is the end point of more than half of all volleys (issue 4630).
-#                       The card says this only where the least the odds can be (_least_odds) is already past half;
-#   POSSIBLE            it reaches 0 if every shot lands (each gun's average damage divided by its hit chance), at even
-#                       odds or worse. An average of 0 alone never says more: one 40% shot of 20 averages 8, and still
-#                       leaves a ship on 5 hull alive six times in ten;
+#   BREAKS / DESTROYED  it ends at 0 however the damage rolls, and every bearing gun is sure to hit (the rules cap most
+#                       chances at 95%, so these are rare by design; they never guess);
+#   EXPECTED            it ends at 0 in more than half of all volleys (issue 4630). The card says this only where the least
+#                       the odds can be (_least_odds, _follow) is already past half, never for an average alone: one 40%
+#                       shot of 20 averages 8, and still leaves a ship on 5 hull alive six times in ten;
+#   POSSIBLE            it can end at 0, at even odds or worse: the best the volley can do to the shield (_can_break, _follow),
+#                       or to the hull if every shot lands with a high damage roll;
 #   ""                  no word.
-# Empty when no gun bears. Each row's sh_take and hl_take are the gun's average shield drain and hull damage (battle.gd
-# _target_info); without them the card's exp_shields and exp_hull stand in, and no odds can be counted. Nor can they while
-# `shield_meets` is NOT_KNOWN. `hits`, one entry a shot (volley_of), is what the odds are counted on.
+# "must": a POSSIBLE end is certain once every shot hits, down to the lowest damage roll. "by_mid": the shield falls with the MID section.
+# The shield's average is over the shield each volley leaves (_follow), so a chance to break it never rounds a full pool to 0.
+# Empty when no gun bears. What a volley does is followed on `hits`, one entry a shot (volley_of). Without them, or while
+# `shield_meets` is NOT_KNOWN, each row's sh_take and hl_take stand in (the gun's average shield drain and hull damage, battle.gd
+# _target_info), and without those the card's exp_shields and exp_hull, on which no odds can be counted.
 static func forecast_for(pd: Dictionary) -> Dictionary:
 	if int(pd.get("bearing", 0)) <= 0:
 		return {}
@@ -875,6 +877,7 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 	var sh_max := maxf(0.0, float(pd.get("shMax", 0)))
 	var sure := true
 	var firing: Array[Dictionary] = []
+	var every: Array[Dictionary] = []   # the same guns if all their shots hit
 	var have_take := true
 	var es := 0.0
 	var eh := 0.0
@@ -890,6 +893,7 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 		if not _gun_ready(wo):
 			continue
 		firing.append(wo)
+		every.append({"hits": _shots_of(wo).map(func(shot: Dictionary) -> Dictionary: return shot.merged({"hit": ceilf(shot.hit)}, true))})
 		var hit := clampi(int(wo.get("hit", 0)), 0, 100)
 		sure = sure and hit >= SURE_HIT
 		if not (wo.has("sh_take") and wo.has("hl_take")):
@@ -898,39 +902,45 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 		es += maxf(0.0, float(wo.sh_take))
 		eh += maxf(0.0, float(wo.hl_take))
 		if hit > 0:
-			if meets == 1:
-				for shot in _shots_of(wo):   # one hit is all this shield will meet
-					sh_all = maxf(sh_all, minf(shot.drain, catches))
-			else:
-				sh_all += maxf(0.0, float(wo.sh_take)) * 100.0 / hit
+			sh_all += maxf(0.0, float(wo.sh_take)) * 100.0 / hit
 			hl_all += maxf(0.0, float(wo.hl_take)) * 100.0 / hit
 	if firing.is_empty() or not have_take:
 		es = maxf(0.0, float(pd.get("exp_shields", 0)))
 		eh = maxf(0.0, float(pd.get("exp_hull", 0)))
-		sh_all = 0.0
-		hl_all = 0.0
+		sh_all = es
+		hl_all = eh
 		sure = sure and not firing.is_empty()
 		firing.clear()
+		every.clear()
 	var out := {"sure": sure}
 	if sh_max > 0.0:
-		var after := shp - es
-		after = 0.0 if after < 1.0 else roundf(after)
+		var spec := pd.merged({"share": maxf(0.0, catches - 0.5) / maxf(1.0, shp)})
+		var left := maxf(0.0, shp - es)
+		var can := shp > 0.0 and sh_all >= shp
+		var falls := false   # the MID section may go
+		if shp > 0.0 and meets != NOT_KNOWN and not firing.is_empty() and firing.all(func(wo: Dictionary) -> bool: return wo.has("hits")):
+			var way := _follow(firing, spec)
+			left = way.left
+			can = _can_break(firing, shp, float(spec.share), meets)
+			falls = way.mid > 0.0
+		var broken := _break_odds(firing, shp, float(spec.share), meets) if can else 0.0
+		var odds := maxf(broken, _follow(firing, spec, true).mid) if falls else broken
 		var word := ""
-		if shp > 0.0 and after <= 0.0:
-			var odds := _break_odds(firing, shp, float(pd.get("share", maxf(0.0, catches - 0.5) / shp)), meets)
+		if can or falls:
 			word = "BREAKS" if sure and odds >= CERTAIN else ("EXPECTED" if odds > LIKELY else "POSSIBLE")
-		elif shp > 0.0 and sh_all >= shp:
-			word = "POSSIBLE"
-		out["sh"] = {"now": shp, "max": sh_max, "after": minf(after, shp), "take": es, "word": word}
-	var h_after := hp - eh
-	h_after = 0.0 if h_after < 1.0 else roundf(h_after)
+		out["sh"] = {"now": shp, "max": sh_max, "after": roundf(left), "take": shp - left, "word": word,
+			"must": word == "POSSIBLE" and ((falls and _follow(every, spec, true).mid >= CERTAIN) or (can and _break_odds(every, shp, float(spec.share), meets) >= CERTAIN)),
+			"by_mid": falls and (broken <= LIKELY if word == "EXPECTED" else not can)}
+	var plating := float(pd.get("plating", 0.0))   # hull damage meets this before the hull
+	eh = maxf(0.0, eh - plating)
 	var h_word := ""
-	if hp > 0.0 and h_after <= 0.0:
-		var odds := _kill_odds(firing, hp, shp if es > 0.0 else 0.0) * (1.0 - float(pd.get("rebuilds", 0.0))) if meets != NOT_KNOWN else 0.0
+	var h_must := false
+	if hp > 0.0 and hl_all * (1.0 + DAMAGE_SWING) >= hp + plating:
+		var stays := 1.0 - float(pd.get("rebuilds", 0.0))
+		var odds := _kill_odds(firing, hp + plating, shp if es > 0.0 else 0.0) * stays if meets != NOT_KNOWN else 0.0
 		h_word = "DESTROYED" if sure and odds >= CERTAIN else ("EXPECTED" if odds > LIKELY else "POSSIBLE")
-	elif hp > 0.0 and hl_all >= hp:
-		h_word = "POSSIBLE"
-	out["hull"] = {"now": hp, "max": maxf(1.0, float(pd.get("maxHp", 1))), "after": minf(h_after, hp), "take": eh, "word": h_word}
+		h_must = meets != NOT_KNOWN and h_word == "POSSIBLE" and _kill_odds(every, hp + plating, shp if es > 0.0 else 0.0) * stays >= CERTAIN
+	out["hull"] = {"now": hp, "max": maxf(1.0, float(pd.get("maxHp", 1))), "after": maxf(0.0, roundf(hp - eh)), "take": eh, "word": h_word, "must": h_must, "by_mid": false}
 	return out
 
 
@@ -972,68 +982,111 @@ func _asked(pd: Dictionary) -> Dictionary:
 # Issue 4630, review round 4: this volley as the rules will fire it, gun by gun and hit by hit. The rules' preview gives every gun the
 # ship as it stands now. In the fight the first gun, or its first hit, spends some bonuses for good (_spend_gun, _spend_hit),
 # and a marked shield stops only the first hit. So each shot is read alone, off copies that have already spent what the shots
-# before it spend, and the volley is then followed through the shield as the preview follows it (rules.gd _estimate_gun).
+# before it spend, and the volley is then followed through the shield and the section it strikes (_follow).
 #   `ship`   the shooter's rules unit, where it will stand; `foe` the target's
 #   `called`, `prior` and `fold_spent`   as rules.gd previewVolley takes them
-# Writes `hits` to each firing row, its new averages and words, and to the card `shield_meets`, `share` (the part of the shield
-# this side catches) and `rebuilds`.
+# Writes `hits`, `loose` and `stopped_by` to each firing row, its new averages and words, and to the card what
+# forecast_for follows: `shield_meets`, `share` (the part of the shield this side catches), the sections this volley can destroy
+# (_in_reach), `plating` and `rebuilds`.
 static func volley_of(pd: Dictionary, R: Object, ship: Dictionary, foe: Dictionary, called: Variant = null, prior: Array = [], fold_spent := false) -> Dictionary:
 	var out := pd.duplicate()
 	var rows: Array = pd.get("weapon_odds", []).map(func(wo: Dictionary) -> Dictionary: return wo.duplicate())
+	var firing: Array[Dictionary] = []
+	firing.assign(rows.filter(_gun_ready))
 	var cov: Array = foe["cov"] if R.jt(foe.get("cov")) else R.shieldCov(foe["fac"], foe["cls"])
-	var share := minf(float(R.TB.SHIELD_COV_MAX), float(cov[R.shieldQuad(foe, ship)]))
+	var quad: int = R.shieldQuad(foe, ship)
 	var meets := meets_left(R.B, str(foe["id"]))
+	if called != null and not R.calledOk(foe, called):
+		called = null
+	_read_guns(R, ship, foe, firing, called, prior, fold_spent, "hits")
+	for row in firing:
+		row["stopped_by"] = _stopped_by(R, ship["weapons"][int(row.i)], foe)
+		if meets == 0 and float(pd.get("shp", 0)) > 0.0:
+			row.merge({"sh_mark": T3.MARK_FULL, "sh_tip": "your Command sends it past the shield"}, true)
+		elif meets == 1 and float(pd.get("shp", 0)) > 0.0 and row.hits[0].drain > 0.0:   # a gun that passes shields anyway keeps its own words
+			row.merge({"sh_mark": T3.MARK_PART, "sh_tip": "the shield stops only your first hit this round"}, true)
+	out.merge({"weapon_odds": rows, "shield_meets": meets, "share": minf(float(R.TB.SHIELD_COV_MAX), float(cov[quad])),
+		"plating": float(R.z0(foe.get("overfeedHp"))) + float(R.z0(foe.get("tempHp")))}, true)
+	out.merge(_in_reach(firing, foe, "" if called == null else str(called), str(R.SEC_OF_QUAD[quad]), out.plating), true)
+	if called != null and firing.size() > 1 and float(out.mid_hp if called == "mid" else out.called_hp) < INF:
+		_read_guns(R, ship, foe, firing, null, prior, fold_spent, "loose")
+	# The rules' preview rounds the shield to whole points after every hit. Where that is all that sets the two apart, its own
+	# figures stay, so this card and the Orders deck agree.
+	var takes: Array = _follow(firing, out, false, true).takes
+	if range(firing.size()).any(func(n: int) -> bool: return not takes[n].is_equal_approx(Vector2(float(firing[n].get("sh_take", -9.0)), float(firing[n].get("hl_take", -9.0))))):
+		takes = _follow(firing, out).takes
+		for n in firing.size():
+			firing[n].merge({"sh_take": takes[n].x, "hl_take": takes[n].y}, true)
+	for row in firing:
+		row["dmg"] = roundi(row.sh_take + row.hl_take)
+	out["exp_shields"] = roundi(firing.reduce(func(sum: float, row: Dictionary) -> float: return sum + row.sh_take, 0.0))
+	out["exp_hull"] = roundi(firing.reduce(func(sum: float, row: Dictionary) -> float: return sum + row.hl_take, 0.0))
+	if R.jt(foe.get("reanimate")) and not R.jt(foe.get("reanimated")) and not R.jt(foe.get("pyre")) and not (foe.get("fac") == "eclipse" and R.jt(foe["t"].get("reanimate"))):
+		out["rebuilds"] = REBUILDS
+	return out
+
+
+# Every shot of these guns, read in firing order, into `key` of each row. "loose" is the volley with nothing called: how the later
+# guns fire once an earlier one has destroyed the called section (rules.gd fireWeapon drops the call).
+static func _read_guns(R: Object, ship: Dictionary, foe: Dictionary, firing: Array[Dictionary], called: Variant, prior: Array, fold_spent: bool, key: String) -> void:
 	var u := ship.duplicate()
 	var t := foe.duplicate()
 	var fired := prior.duplicate()
 	for i in prior:
 		_spend_hit(u, t if fold_spent else {})
 		_spend_gun(R, u, u["weapons"][i])
-	var ways := {Vector2(float(pd.get("shp", 0)), meets): 1.0}   # [the shield left, how many hits it still meets] -> its chance
-	var shield := 0.0
-	var hull := 0.0
-	for row: Dictionary in rows.filter(_gun_ready):
+	for row in firing:
 		var gun: Dictionary = u["weapons"][int(row.i)]
-		var first := _read_hit(R, u, int(row.i), t, called, fired, fold_spent)
+		var hits := [_read_hit(R, u, int(row.i), t, called, fired, fold_spent)]
 		_spend_hit(u, t)
-		var later := _read_hit(R, u, int(row.i), t, called, fired, fold_spent) if int(gun["shots"]) > 1 else first
-		var hits := [first]
-		for _shot in range(1, int(gun["shots"])):
-			hits.append(later)
-		var stopped := 0.0
-		var dealt := 0.0
-		for shot: Dictionary in hits:
-			var next := {}
-			for at: Vector2 in ways:
-				var p: float = ways[at]
-				var took: float = minf(shot.drain, roundf(at.x * share)) if at.y > 0.0 else 0.0
-				var left := roundf(at.x - took)
-				var after := Vector2(left if at.x - took >= 1.0 else 0.0, at.y if meets == EVERY_HIT else 0.0)
-				stopped += p * shot.hit * took
-				dealt += p * shot.hit * (shot.hull - took * shot.saves)
-				next[at] = float(next.get(at, 0.0)) + p * (1.0 - shot.hit)
-				next[after] = float(next.get(after, 0.0)) + p * shot.hit
-			ways = next
+		if int(gun["shots"]) > 1:
+			var later := _read_hit(R, u, int(row.i), t, called, fired, fold_spent)
+			for _shot in range(1, int(gun["shots"])):
+				hits.append(later)
+		row[key] = hits
+		if key == "hits":
+			var read: Dictionary = hits[0].read
+			if int(read.hit) != int(row.hit):
+				row.merge({"hit": int(read.hit), "why": R.hitWhyText(u, gun, foe, float(int(read.hit)))}, true)
+			row.merge({"dmg_mult": roundi(read.dmgMult), "equation": HudModel.damage_equation(read)}, true)
 		_spend_gun(R, u, gun)
 		fired.append(int(row.i))
 		fold_spent = true
-		var read: Dictionary = first.read
-		if int(read.hit) != int(row.hit):
-			row.merge({"hit": int(read.hit), "why": R.hitWhyText(u, gun, foe, float(int(read.hit)))}, true)
-		row.merge({"hits": hits, "dmg_mult": roundi(read.dmgMult), "equation": HudModel.damage_equation(read)}, true)
-		for take: Array in [["sh_take", stopped], ["hl_take", dealt]]:
-			if absf(float(row.get(take[0], -1.0)) - take[1]) > 0.000001:
-				row[take[0]] = take[1]
-		row["dmg"] = roundi(row.sh_take + row.hl_take)
-		if meets < EVERY_HIT and float(pd.get("shp", 0)) > 0.0:
-			row.merge({"sh_mark": T3.MARK_PART if meets > 0 else T3.MARK_FULL,
-				"sh_tip": "the shield stops only your first hit this round" if meets > 0 else "your Command sends it past the shield"}, true)
-		shield += row.sh_take
-		hull += row.hl_take
-	out.merge({"weapon_odds": rows, "exp_shields": roundi(shield), "exp_hull": roundi(hull), "shield_meets": meets, "share": share}, true)
-	if R.jt(foe.get("reanimate")) and not R.jt(foe.get("reanimated")) and not R.jt(foe.get("pyre")) and not (foe.get("fac") == "eclipse" and R.jt(foe["t"].get("reanimate"))):
-		out["rebuilds"] = REBUILDS
-	return out
+
+
+# What can stop this shot after its hit roll, which leaves it out: a ship with flak in reach shoots rockets down (rules.gd
+# rocketDefense) and a wing on Screen takes a torpedo (screenTorps). "" when nothing can.
+static func _stopped_by(R: Object, gun: Dictionary, foe: Dictionary) -> String:
+	var torp := str(gun.get("k", "")) == "torp"
+	if (torp and R.riderOn("malek")) or R.jt(foe.get("isSq")):
+		return ""
+	var by := ""
+	for near: Dictionary in R.alive(foe["side"]):
+		if R.jt(near.get("isSq")):
+			if torp and R.wingStance(near) == "screen" and R.hdist(near, foe) <= R.TB.WING_SCREEN_R:
+				by = "screening wings"
+		elif R.jt(gun.get("rockets")) and float(R.z0(near.get("intercepts"))) > 0.0 and (near.get("m3PdOff") == null or near["m3PdOff"] != R.B["round"]):
+			var flak: Array = near["weapons"].filter(func(w: Dictionary) -> bool: return w["k"] == "flak" and not float(R.z0(w.get("off"))) > 0.0)
+			if not flak.is_empty() and R.hdist(near, foe) <= flak[0]["r"]:
+				return "point defense"
+	return by
+
+
+# The sections this volley can destroy that change the rest of it: the called one, since the call ends with it, and MID, which
+# holds the shield generator (rules.gd damageSection). With nothing called, a hit damages the section it faces (`face_sec`).
+# `called_hp` and `mid_hp` are the hull damage that takes, INF when this volley cannot do it.
+static func _in_reach(firing: Array[Dictionary], foe: Dictionary, called: String, faces: String, plating: float) -> Dictionary:
+	var most := 0.0
+	for row in firing:
+		for shot: Dictionary in row.hits:
+			most += ceilf(shot.hit) * roundf(shot.hull * (1.0 + DAMAGE_SWING) * (shot.crit.y if shot.crit.x > 0.0 else 1.0))
+	var left := func(sec: String) -> float:
+		var part: Variant = foe["sec"].get(sec) if foe.get("sec") is Dictionary else null
+		if not part is Dictionary or HudModel._jt(part.get("broken")) or HudModel._jt(part.get("treeLock")) or float(part["hp"]) <= 0.0 or float(part["hp"]) > most:
+			return INF
+		return float(part["hp"])
+	return {"called_sec": called, "face_sec": faces, "called_hp": left.call(called) + plating if called != "mid" else INF,
+		"mid_hp": left.call("mid") + (plating if called in ["", "mid"] else 0.0) if "mid" in [called, faces] else INF}
 
 
 # What the first hit of a volley spends (rules.gd _landVolley_raw): The First Cut and Iteration Fire, Teeth at the Throat on a rear
@@ -1063,9 +1116,159 @@ static func _read_hit(R: Object, ship: Dictionary, i: int, foe: Dictionary, call
 	var bare: Dictionary = R.previewVolley(one, [i], foe.merged({"shp": 0.0}, true), called, fired, fold_spent)[i]
 	var hit := float(bare.hit) / 100.0
 	if hit <= 0.0:
-		return {"hit": 0.0, "hull": 0.0, "drain": 0.0, "saves": 0.0, "read": bare}
+		return {"hit": 0.0, "hull": 0.0, "drain": 0.0, "saves": 0.0, "crit": Vector2(0.0, 1.0), "read": bare}
 	var kept: Dictionary = R.previewVolley(one, [i], foe.merged({"shp": PLENTY}, true), called, fired, fold_spent)[i]
-	return {"hit": hit, "hull": bare.hull / hit, "drain": kept.shield / hit, "saves": (bare.hull - kept.hull) / kept.shield if kept.shield > 0.0 else 0.0, "read": bare}
+	return {"hit": hit, "hull": bare.hull / hit, "drain": kept.shield / hit, "saves": (bare.hull - kept.hull) / kept.shield if kept.shield > 0.0 else 0.0,
+		"crit": _critical(R, ship, ship["weapons"][i], bare.rear, called != null), "read": bare}
+
+
+# The chance that a hit on the hull is a critical, and how much more it does (rules.gd applyHit). No average on this card counts one
+# in, as the rules' preview does not. A section breaks on the whole blow, so _follow does count them there.
+static func _critical(R: Object, ship: Dictionary, gun: Dictionary, rear: bool, called: bool) -> Vector2:
+	var fx: Dictionary = R.ownerFx(ship)
+	var odds := float(R.z0(gun.get("crit"))) + float(R.z0(ship.get("crit"))) + float(R.riderCrit(ship))
+	odds += (15.0 if rear else 0.0) + (float(R.calledCrit()) if called else 0.0)
+	odds += float(R.z0(fx.get("momCrit"))) if float(R.z0(ship.get("hexMoved"))) >= 3.0 else 0.0
+	odds += 10.0 if R.capM3("outShadow") and (R.cmdActive("player", "hunt") or R.jt(ship.get("treeHuntCarry"))) else 0.0
+	if R.capM3("darkKnives") and R.darkKnivesReady(ship, rear):
+		odds = 100.0
+	return Vector2(clampf(odds / 100.0, 0.0, 1.0), 1.5 + float(R.z0(fx.get("critMul"))))
+
+
+# Issue 4630, review round 5: this volley followed hit by hit, as rules.gd applyHit spends it. A hit drains its own damage, or what
+# the side it meets still catches (the rules round that share of the pool to whole points) if that is less, and a pool left
+# under 1 point is empty. All its hull damage also goes to one section, and the MID section takes the shield generator with it:
+# the pool is empty, and the later hits meet no shield.
+#   `pd`     what volley_of writes to the card
+#   `least`  the least the volley can do: no shot that can be stopped, no critical, and the shield drained at the lowest roll
+#   `whole`  the shield rounded after every hit, as the rules' preview has it and the fight does not
+# Returns "takes" (the average shield drain and hull damage of each gun, as Vector2), "left" (the average shield left) and "mid"
+# (the chance that the MID section goes).
+static func _follow(guns: Array[Dictionary], pd: Dictionary, least := false, whole := false) -> Dictionary:
+	var share := float(pd.get("share", 0.0))
+	var meets := int(pd.get("shield_meets", EVERY_HIT))
+	var called := str(pd.get("called_sec", ""))
+	var faces := str(pd.get("face_sec", ""))
+	# [the shield left, how many hits it still meets, hull left in the called section, and in MID] -> its chance
+	var ways := {Vector4(float(pd.get("shp", 0)), meets, float(pd.get("called_hp", INF)), float(pd.get("mid_hp", INF))): 1.0}
+	var takes := []
+	for wo in guns:
+		var take := Vector2.ZERO
+		var fired := {}
+		for loose: bool in [false, true]:
+			var going := {}
+			for at: Vector4 in ways:
+				if (called != "" and (at.w if called == "mid" else at.z) <= 0.0) == loose:
+					going[at] = ways[at]
+			if going.is_empty():
+				continue
+			var struck := faces if called == "" or loose else called
+			for shot: Dictionary in (wo.get("loose", wo.hits) if loose else wo.hits):
+				var lands: float = 0.0 if least and _can_be_stopped(wo) else shot.hit
+				var blows := {}   # what the shield catches -> the hull damage a hit may still do
+				var next := {}
+				for at: Vector4 in going:
+					var p: float = going[at]
+					if lands < 1.0:
+						next[at] = float(next.get(at, 0.0)) + p * (1.0 - lands)
+					if lands <= 0.0:
+						continue
+					p *= lands
+					var catches := roundf(at.x * share) if at.y > 0.0 else 0.0
+					var took := minf(shot.drain * (1.0 - DAMAGE_SWING if least else 1.0), catches)
+					take += Vector2(took, shot.hull - took * shot.saves) * p
+					var to := Vector4(at.x - took if at.x - took >= 1.0 else 0.0, at.y if meets == EVERY_HIT else 0.0, at.z, at.w)
+					if whole:
+						to.x = roundf(to.x)
+					var part := at.w if struck == "mid" else (at.z if struck == called else INF)
+					if part <= 0.0 or part == INF:
+						next[to] = float(next.get(to, 0.0)) + p
+						continue
+					if not blows.has(catches):
+						blows[catches] = _blows(shot, catches, not least)
+					for blow: float in blows[catches]:
+						var after := to
+						if struck == "mid":
+							after.w = maxf(0.0, part - blow)
+							after.x = to.x if after.w > 0.0 else 0.0
+						else:
+							after.z = maxf(0.0, part - blow)
+						next[after] = float(next.get(after, 0.0)) + p * blows[catches][blow]
+				going = next
+			for at: Vector4 in going:
+				fired[at] = float(fired.get(at, 0.0)) + going[at]
+		ways = fired
+		takes.append(take)
+	var left := 0.0
+	var mid := 0.0
+	for at: Vector4 in ways:
+		left += at.x * ways[at]
+		mid += ways[at] if at.w <= 0.0 else 0.0
+	return {"takes": takes, "left": left, "mid": mid}
+
+
+# The hull damage of one hit behind a shield that catches `catches`, in the rules' whole points, each with its chance: the damage
+# rolls evenly across its swing, and a critical does more.
+static func _blows(shot: Dictionary, catches: float, critical: bool) -> Dictionary:
+	var past := func(roll: float) -> float: return shot.hull * roll - minf(shot.drain * roll, catches) * shot.saves
+	var out := {}
+	var crit: Vector2 = shot.get("crit", Vector2.ZERO) if critical else Vector2.ZERO
+	for kind: Vector2 in [Vector2(1.0 - crit.x, 1.0), crit]:
+		if kind.x <= 0.0:
+			continue
+		var low: float = past.call(1.0 - DAMAGE_SWING) * kind.y
+		var high: float = past.call(1.0 + DAMAGE_SWING) * kind.y
+		for blow in range(roundi(low), roundi(high) + 1):
+			var part := 1.0 if high - low < 0.0001 else (_roll_for(shot, catches, (blow + 0.5) / kind.y) - _roll_for(shot, catches, (blow - 0.5) / kind.y)) / (DAMAGE_SWING * 2.0)
+			if part > 0.0:
+				out[float(blow)] = float(out.get(float(blow), 0.0)) + part * kind.x
+	return out
+
+
+# The damage roll at which a hit does `hull` past a shield that catches `catches`, kept inside the swing.
+static func _roll_for(shot: Dictionary, catches: float, hull: float) -> float:
+	var free: float = shot.hull - shot.drain * shot.saves   # while the shield can take all it stops
+	var roll := hull / free if free > 0.0 else INF
+	if shot.drain > 0.0 and shot.drain * roll > catches:
+		roll = (hull + catches * shot.saves) / shot.hull
+	return clampf(roll, 1.0 - DAMAGE_SWING, 1.0 + DAMAGE_SWING)
+
+
+# Point defense or a wing may stop this shot after it is sure to hit. A torpedo on a card that has not asked the battle may be stopped too.
+static func _can_be_stopped(wo: Dictionary) -> bool:
+	return str(wo.get("kind", "")) == "torp" or str(wo.get("stopped_by", "")) != ""
+
+
+# Whether any run of hits and misses, at any damage roll, empties a shield of `pool`. The pools a volley can leave are spans: a hit
+# takes what the side catches if that is less than its lowest roll, or anywhere up to its highest.
+static func _can_break(guns: Array[Dictionary], pool: float, share: float, meets: int) -> bool:
+	if pool <= 0.0 or meets < 1 or share <= 0.0:
+		return false
+	var spans: Array[Vector2] = [Vector2(pool, pool)]
+	for wo in guns:
+		for shot: Dictionary in _shots_of(wo):
+			if shot.hit <= 0.0:
+				continue
+			var next: Array[Vector2] = []
+			if shot.hit < 1.0:
+				next.append_array(spans)
+			for span in spans:
+				for catches in range(roundi(span.x * share), roundi(span.y * share) + 1):
+					var low := maxf(span.x, (catches - 0.5) / share)
+					var high := minf(span.y, (catches + 0.5) / share - 0.0001)   # a pool right there is rounded up
+					low -= minf(shot.drain * (1.0 + DAMAGE_SWING), catches)
+					if low < 1.0:
+						return true
+					if meets != 1:   # a marked shield meets no other hit
+						next.append(Vector2(low, high - minf(shot.drain * (1.0 - DAMAGE_SWING), catches)))
+			next.sort()
+			spans.clear()
+			for span in next:
+				if not spans.is_empty() and span.x <= spans[-1].y:
+					spans[-1].y = maxf(spans[-1].y, span.y)
+				else:
+					spans.append(span)
+	return false
 
 
 # Issue 4630: the least chance that this volley breaks a shield of `pool`. A hit drains its own damage, or what the side it meets
@@ -1120,7 +1323,7 @@ static func _add_shots(shots: Array, wo: Dictionary, takes_at: Callable) -> void
 		var takes := PackedInt32Array()
 		for r in ODDS_ROLLS:   # the bottom of each share of the swing
 			takes.append(maxi(0, takes_at.call(shot, 1.0 - DAMAGE_SWING + DAMAGE_SWING * 2.0 * r / ODDS_ROLLS)))
-		shots.append([0.0 if str(wo.get("kind", "")) == "torp" else float(shot.hit), takes])
+		shots.append([0.0 if _can_be_stopped(wo) else float(shot.hit), takes])
 
 
 # The least chance that these shots, in this order, bring a meter of `left` steps under `empty`. `share` is the part of the
@@ -1245,16 +1448,21 @@ func _meter_tip(key: String, now: float, top: float) -> String:
 # What the volley leaves of one meter, for its bar and for the outcome pill.
 func _forecast_tip(key: String, fk: Dictionary) -> String:
 	var hull := key == "hull"
-	if not hull and int(pinned_data.get("shield_meets", EVERY_HIT)) == 0:
+	if not hull and int(pinned_data.get("shield_meets", EVERY_HIT)) == 0 and str(fk.word) == "":
 		return "Your Command sends every hit past this shield until the round ends."
+	var ends := "destroy the ship" if hull else "break the shield"
 	if str(fk.word) == "POSSIBLE" and float(fk.after) <= 0.0:
-		return "This volley can %s, but misses or low damage can save it." % ("destroy the ship" if hull else "break the shield")
-	var leaves := "An average volley leaves %d %s" % [int(fk.after), "hull" if hull else "shield"]
+		return "This volley can %s, but misses or low damage can save it." % ends
+	var before := _before_stopped()
+	var leaves := "%s average volley leaves %d %s" % [_sentence(before.trim_prefix(" ")).trim_suffix(".") + ", an" if before != "" else "An", int(fk.after), "hull" if hull else "shield"]
 	match str(fk.word):
 		"BREAKS": return "This volley breaks the shield. Every gun is sure to hit."
 		"DESTROYED": return "This volley destroys the ship. Every gun is sure to hit."
-		"EXPECTED": return "An average volley is enough to %s. Misses or low damage can save it." % ("destroy it" if hull else "break the shield")
-		"POSSIBLE": return "%s. %s if every shot hits." % [leaves, "The ship is destroyed" if hull else "The shield breaks"]
+		"EXPECTED": return "Most volleys %s. Misses or low damage can save it." % ("destroy the MID section, and the shield goes down with it" if fk.by_mid else ends)
+		"POSSIBLE":
+			if fk.must:
+				return "%s. %s if every shot hits." % [leaves, "The ship is destroyed" if hull else "The shield breaks"]
+			return "%s. %s" % [leaves, "The shield goes down if the MID section is destroyed." if fk.by_mid else "A lucky volley can still %s." % ends]
 	if roundi(float(fk.take)) <= 0:
 		return "This volley does under 1 damage to the %s." % ("hull" if hull else "shield")
 	return "%s, about %d less than now." % [leaves, roundi(float(fk.take))]
@@ -1275,6 +1483,14 @@ func _mark_tip(wo: Dictionary) -> String:
 # "armor 20% and evasion 10", from the rules' own defense words (hud_model.gd target_defenses).
 func _defense_words() -> String:
 	return str(pinned_data.get("defenses", "")).trim_suffix(".").replace("Armor", "armor").replace(", evasion", " and evasion")
+
+
+# Issue 4630, review round 5: no average counts a shot that is shot down on its way, so a volley with such a shot says so.
+func _before_stopped() -> String:
+	for wo: Dictionary in pinned_data.get("weapon_odds", []):
+		if _gun_ready(wo) and str(wo.get("stopped_by", "")) != "":
+			return " before " + str(wo.stopped_by)
+	return ""
 
 
 # A rounded average in words: a figure of 0 may still be a small chance of damage.
@@ -1999,11 +2215,12 @@ func _gun_tip(wo: Dictionary) -> String:
 	var nm := str(wo.get("name", ""))
 	if _gun_excluded(wo):
 		return "%s is out of this volley. Click to add it back." % nm
-	var s := "%s has %d%% to hit, for %s." % [nm, int(wo.get("hit", 0)), _about(int(wo.get("dmg", 0)))]
+	var does := _about(int(wo.get("dmg", 0))) + (" before " + str(wo.stopped_by) if str(wo.get("stopped_by", "")) != "" else "")
+	var s := "%s has %d%% to hit, for %s." % [nm, int(wo.get("hit", 0)), does]
 	if wo.get("folded", false):
 		s = "%s misses, because the target folds away from it%s." % [nm, ", though its spread can still splash" if str(wo.get("why", "")).contains("splash") else ""]
 	elif wo.has("shots") and wo.has("dmg_mult"):
-		s = "%s fires %d shot%s of %d at %d%% to hit, for %s." % [nm, int(wo.shots), "" if int(wo.shots) == 1 else "s", int(wo.dmg_mult), int(wo.get("hit", 0)), _about(int(wo.get("dmg", 0)))]
+		s = "%s fires %d shot%s of %d at %d%% to hit, for %s." % [nm, int(wo.shots), "" if int(wo.shots) == 1 else "s", int(wo.dmg_mult), int(wo.get("hit", 0)), does]
 	return s + (" Click to remove it from this volley." if _can_toggle() and int(wo.get("i", -1)) >= 0 else "")
 
 
@@ -2044,7 +2261,7 @@ func _volley_tip() -> String:
 	var hl := int(pinned_data.get("exp_hull", 0))
 	if sh + hl <= 0:
 		return "This volley does no direct damage."
-	return "About %d damage on average%s%s" % [sh + hl, " from the planned hex" if pinned_data.get("planned", false) else "",
+	return "About %d damage on average%s%s%s" % [sh + hl, " from the planned hex" if pinned_data.get("planned", false) else "", _before_stopped(),
 		(": %d to shields, %d to hull." % [sh, hl]) if sh > 0 else ", all to hull."]
 
 

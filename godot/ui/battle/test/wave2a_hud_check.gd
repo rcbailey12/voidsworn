@@ -334,7 +334,7 @@ func _check_card(h) -> void:
 		"card: the trimmed words are gone from the surface (R177)")
 	var tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
 	check(tips.contains("9 to shields, 14 to hull.") and tips.contains("Oath lance fires forward.") and tips.contains("Oath lance ignores armor: armor cuts 5% of each hull hit.")
-		and tips.contains("your shot meets the prow side. Its sides catch prow 9, ") and tips.contains("An average volley is enough to break the shield. Misses or low damage can save it.")
+		and tips.contains("your shot meets the prow side. Its sides catch prow 9, ") and tips.contains("Most volleys break the shield. Misses or low damage can save it.")
 		and tips.contains("Oath lance pierces shields: 60% of its damage passes the shield.") and tips.contains("Spark flak is point defense."),
 		"card: every moved explanation is in a hover tip (%s)" % tips)
 	for kk in [0.9, 1.0, 1.3, 1.6]:   # issue 4630: the hugging card keeps its gun rows in this slot up to 1.3
