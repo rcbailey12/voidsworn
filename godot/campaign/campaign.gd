@@ -155,7 +155,8 @@ const TEXT_MARK := "#[text]"
 static func _dec(v):
 	if v is Dictionary:
 		var o := {}
-		for k in v: o[k] = _dec(v[k])
+		for k in v:
+			if v[k] != null: o[k] = _dec(v[k])   # _enc never writes an empty key, so one in a file is damage (issue 4690)
 		return o
 	if v is Array:
 		var a := []
@@ -340,6 +341,7 @@ func _migrate_package_2a_meta(m: Dictionary) -> void:
 func migrateMeta(m: Dictionary, log: Array = [], renamed: Array = []) -> Dictionary:
 	SaveRename.faction_meta(m, renamed)   # R590 first: unlocked, heatBest, stats.wonFacs, fallen captains, opts, telemetry
 	SaveRename.hunter_meta(m, renamed)   # R589: the Wave 3 key rename (META holds no Hunter key today)
+	_mend(m, META_SHAPE)
 	var d = defaultMeta()
 	for k in d.keys():
 		if k != "v" and m.get(k) == null: m[k] = d[k]
@@ -413,9 +415,43 @@ func _settle_old_prizes(run: Dictionary, reward: Dictionary) -> void:
 	reward.erase("prizes")
 	reward.erase("prizeSel")
 
+# Issue 4690: a damaged save can hold any kind of value anywhere. These shapes are what the campaign reads without asking first:
+# 0.0 a number (not NaN or infinite), "" a text, false a flag, [] any list, {} any record, [x] a list of x, {"key": x} a record whose
+# named keys hold x, with "*" for every key. What does not fit is dropped on load, before anything reads it, and the usual default
+# stands in. The map's stops and lines are the exception: saneRun has judged them, and a run without them goes to the recovery window.
+const HUNTER_SHAPE := {"fac": "", "name": "", "title": "", "persona": "", "traits": [""], "weak": [""], "revealed": [""], "adapt": [""], "scarKinds": [""],
+	"epithets": [""], "signatures": [""], "lessons": [], "seen": {"*": 0.0}, "adaptSector": 0.0, "met": 0.0, "beaten": 0.0, "scars": 0.0, "fed": 0.0,
+	"riches": 0.0, "loot": 0.0, "honed": 0.0, "clock": 0.0}
+const STOP_SHAPE := {"col": 0.0, "row": 0.0, "n": 0.0, "y": 0.0, "seed": 0.0, "enc": "", "shape": "", "map": "", "arch": "", "mod": "", "evId": "", "hunterEvent": "",
+	"evState": {}, "evSeed": 0.0, "queuedEv": {"evId": "", "state": {}, "seed": 0.0}, "relicOffer": [""], "rw": {"k": "", "p": "", "min": 0.0},
+	"stock": {"hulls": [""], "mods": [], "sold": [0.0], "cap": [""], "late": {"relics": [""], "bought": [""]}}}
+const RUN_SHAPE := {"v": 0.0, "t0": 0.0, "cpCap": 0.0, "mastery": 0.0, "reinf": 0.0, "verbUsed": 0.0, "verbNext": "", "boonRerolls": 0.0, "lateCp": 0.0,
+	"encounterCurve": 0.0, "teachingGate": false, "teachingBattleBase": 0.0, "mapTrial": false, "storyLegacy": false, "flagUid": "", "inYard": "", "eatenCore": "",
+	"stats": {"battles": 0.0, "elites": 0.0, "bosses": 0.0, "kills": 0.0, "lost": 0.0}, "flags": {}, "storyNext": {"overfeed": 0.0}, "coreSync": {"*": 0.0},
+	"cores": [""], "fleet": [{"uid": "", "tpl": "", "mk": 0.0, "corePaid": 0.0, "purchasePaid": 0.0}], "boons": [{"r": 0.0}], "eventQueue": [{"afterStops": 0.0}],
+	"hunterAssign": [], "hunterClock": 0.0, "hunterEscapes": 0.0, "hunter": HUNTER_SHAPE, "hunters": {"*": HUNTER_SHAPE},
+	"lineage": {"id": "", "picks": [""], "mastery": 0.0}, "map": {"region": "", "cond": "", "biome": {}, "cols": [[STOP_SHAPE]]},
+	"reward": {"kind": "", "stage": "", "node": "", "rw": {"k": "", "p": "", "min": 0.0, "hunter": false}, "boonOffer": [{"r": 0.0}],
+		"wrecks": [{"tpl": "", "name": "", "yield": {"cred": 0.0}}], "victory": {"summary": {}, "credits": 0.0, "extra": ""}, "summary": {}}}
+const META_SHAPE := {"v": 0.0, "renown": 0.0, "mastery": {"*": 0.0}, "favour": {"*": 0.0}, "heatBest": {"*": 0.0},
+	"stats": {"runs": 0.0, "best": 0.0, "wins": 0.0, "losses": 0.0, "finishedRuns": 0.0, "wonFacs": [""]}}
+const SAVE_SHAPE := {"storyGuard": false, "yard": false, "uid": 0.0, "tel": [{"ev": "", "t": 0.0, "sector": 0.0, "result": ""}],
+	"battle": {"round": 0.0, "size": 0.0}, "aspectSetup": {"offer": [], "launchRng": 0.0}}
+static func _mend(v, shape) -> bool:   # false: v itself does not fit
+	if shape is float: return (v is float or v is int) and is_finite(float(v))
+	if typeof(v) != typeof(shape): return false
+	if v is Array and not shape.is_empty():
+		for i in range(v.size() - 1, -1, -1):
+			if not _mend(v[i], shape[0]): v.remove_at(i)
+	elif v is Dictionary:
+		for key in (v.keys() if shape.has("*") else shape.keys()):
+			if v.has(key) and not _mend(v[key], shape.get("*", shape.get(key))): v.erase(key)
+	return true
+
 func migrateRun(r, renamed: Array = []) -> Variant:
 	if r is Dictionary: SaveRename.faction_run(r, renamed)   # R590 first: repairRunIds below would reset an old fac it cannot find
 	if r is Dictionary: SaveRename.hunter_run(r, renamed)   # R589: the defaults below would add an empty "hunter" beside an old "nem"
+	_mend(r, RUN_SHAPE)
 	if r != null and not jt(r.get("fac")): r["fac"] = "sunward"
 	if r != null and (not jt(r.get("v")) or float(r["v"]) < 2):
 		r["v"] = 2; r["stats"] = or_(r.get("stats"), {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}); r["fallen"] = or_(r.get("fallen"), [])
@@ -454,13 +490,20 @@ func normalizeRun(r) -> Variant:
 	for k in d["stats"].keys():
 		var v = r["stats"].get(k)
 		if not (v is int or v is float): r["stats"][k] = 0
-	var fl = []
+	var fl = []; var taken := {}
 	for s in r["fleet"]:
-		if s is Dictionary: fl.append(s)
+		if not s is Dictionary: continue
+		if s.has("uid"):   # issue 4690: every order names a ship by its uid. A ship listed twice is one ship, another ship gets a uid of its own
+			var first = taken.get(s["uid"])
+			if first != null and str(first.get("tpl")) == str(s.get("tpl")) and str(first.get("name")) == str(s.get("name")): continue
+			while taken.has(s["uid"]): s["uid"] += "b"
+			taken[s["uid"]] = s
+		fl.append(s)
 	r["fleet"] = fl
 	for s in r["fleet"]:
 		if not (s.get("mods") is Array): s["mods"] = []
-		if not jt(s.get("mk")): s["mk"] = 1
+		var mk := float(z0(s.get("mk")))
+		if mk != clampf(floorf(mk), 1.0, 3.0): s["mk"] = clampf(floorf(mk), 1.0, 3.0)
 	_migrate_class_tracks(r)
 	return repairRunIds(r)
 # Issue 4049 Package 2A: class refit tracks are merged into Mk. An older run's levels are refunded at list price (60, 110, 160)
@@ -523,6 +566,8 @@ func repairRunIds(r) -> Variant:
 	if r.get("foes") is Array:
 		for f in r["foes"]:
 			if not FACTIONS.has(f): rep.append("sector foes"); r["foes"] = null; break
+	if r.has("cores"): r["cores"] = _keep(r["cores"], HULLS, "core", rep)
+	_repair_hunters(r)
 	r["relics"] = _keep(r["relics"], RELICS, "relic", rep); r["inventory"] = _keep(r["inventory"], MODULES, "refit", rep); r["heat"] = _keep(r["heat"], HEAT, "heat", rep)
 	var ev_ids := {}
 	for e in EVENTS:
@@ -547,11 +592,18 @@ func repairRunIds(r) -> Variant:
 		q_clean.append(clean_item)
 	r["eventQueue"] = q_clean
 	if r.get("map") is Dictionary and r["map"].get("cols") is Array:
-		for col_nodes in r["map"]["cols"]:
+		for i in r["map"]["cols"].size():
+			var col_nodes = r["map"]["cols"][i]
 			if not (col_nodes is Array): continue
-			for nd in col_nodes:
+			for j in col_nodes.size():
+				var nd = col_nodes[j]
 				if not (nd is Dictionary): continue
+				# Issue 4690: a stop's place is its place in the lists, so a lost figure is not a lost stop.
+				nd.merge({"col": float(i), "row": float(j), "n": float(col_nodes.size()), "y": (j + 0.5) / col_nodes.size()})
 				if nd.get("type") == "field": nd["type"] = "drydock"   # issue 4049 Package 2A: one repair stop type now
+				if nd.has("stock"): _repair_stock(nd, rep)
+				for key in ["evId", "hunterEvent"]:
+					if nd.has(key) and not ev_ids.has(nd[key]): rep.append("event " + str(nd[key]).substr(0, 40)); nd.erase(key)
 				if nd.get("queuedEv") is Dictionary:
 					var nqid = nd["queuedEv"].get("evId")
 					if not (nqid is String) or not ev_ids.has(nqid):
@@ -560,9 +612,11 @@ func repairRunIds(r) -> Variant:
 	for b in r["boons"]:
 		if b is Dictionary: bs.append(b)
 	r["boons"] = _keep(bs, BOONS, "boon", rep, func(b): return b.get("id"))
+	_repair_rarities(r["boons"])
 	var reward = r.get("reward")
 	if reward is Dictionary and reward.get("boonOffer") is Array:
 		reward["boonOffer"] = reward["boonOffer"].filter(func(o): return o is Dictionary and BOONS.has(o.get("id")))
+		_repair_rarities(reward["boonOffer"])
 	r["patrons"] = _keep(r["patrons"], PATRONS, "patron", rep)
 	if r.get("aspect") != null and not ASPECTS.has(r["aspect"]): rep.append("aspect " + str(r["aspect"])); r["aspect"] = null
 	if r.get("giftBoon") != null and not BOONS.has(r["giftBoon"]): r["giftBoon"] = null
@@ -639,15 +693,67 @@ func repairRunIds(r) -> Variant:
 						if not MODULES.has(m): bad2 = true
 				if bad2: R["modOffer"] = null
 	if r["fleet"].size() < before: r["_shipsDropped"] = float(z0(r.get("_shipsDropped"))) + (before - r["fleet"].size())
-	if jt(r.get("_trackRefund")):   # issue 4049 Package 2A: a refunded class refit track no longer lifts max hull
-		var keep = RUN
-		RUN = r
-		for s in r["fleet"]: s["hp"] = clampf(float(s["hp"]), 1.0, maxf(1.0, float(derive(s)["maxHp"])))
-		RUN = keep
+	# No ship holds more hull than its maximum. A refunded class refit track no longer lifts it (issue 4049 Package 2A), nor does a refit
+	# the game dropped, and a damaged save can hold any figure (issue 4690), so every load is trimmed.
+	var keep = RUN
+	RUN = r
+	for s in r["fleet"]:
+		if not s.has("uid"): continue   # that run goes to the recovery window
+		var hp := clampf(float(s["hp"]), 1.0, maxf(1.0, float(derive(s)["maxHp"])))
+		if hp != float(s["hp"]): s["hp"] = hp
+	RUN = keep
 	if rep.size() > 0:
 		var all = (r["_repairs"] if r.get("_repairs") is Array else []) + rep
 		r["_repairs"] = all.slice(max(0, all.size() - 20))
 	return r
+# Issue 4690: a yard's shelf. A refit the game no longer has leaves it, and the places marked sold move up with the rest. A shelf
+# that lost its lists is dealt again when the yard opens. Hulls are checked there too (shipyardStock).
+func _repair_stock(stop: Dictionary, rep: Array) -> void:
+	var stock = stop["stock"]
+	if not (stock is Dictionary and stock.get("hulls") is Array and stock.get("mods") is Array):
+		stop.erase("stock"); return
+	if not (stock.get("sold") is Array): stock["sold"] = []
+	var mods: Array = _keep(stock["mods"], MODULES, "yard refit", rep)
+	if mods.size() < stock["mods"].size():
+		var sold := []
+		var place := 0.0
+		for i in stock["mods"].size():
+			if not MODULES.has(stock["mods"][i]): continue
+			if _has_num(stock["sold"], i): sold.append(place)
+			place += 1.0
+		stock["mods"] = mods; stock["sold"] = sold
+	var late = stock.get("late")
+	if not (late is Dictionary): return
+	if not (late.get("relics") is Array): stock.erase("late"); return
+	late["relics"] = _keep(late["relics"], RELICS, "yard relic", rep)
+	if not (late.get("bought") is Array): late["bought"] = []
+	late["cp"] = jt(late.get("cp"))
+# Issue 4690: a rarity picks its row of the table.
+func _repair_rarities(boons: Array) -> void:
+	for b in boons:
+		var rarity := float(z0(b.get("r")))
+		var fair := clampf(floorf(rarity), 0.0, RARITY.size() - 1.0)
+		if rarity != fair: b["r"] = fair
+# Issue 4690: a commander of no known faction cannot be met, so the run draws another when it needs one. A known one keeps what is left of
+# his record, under the faction the run looks him up by. A run from before the registry holds one commander with no persona, and
+# hunterMigrate gives him his.
+const HUNTER_BLANK := {"name": "", "title": "", "traits": [], "weak": [], "revealed": [], "adapt": [], "seen": {}, "adaptSector": 0, "met": 0, "beaten": 0,
+	"scars": 0, "fed": 0, "riches": 0, "loot": 0, "honed": 0}
+func _repair_hunters(r: Dictionary) -> void:
+	if r.get("hunterAssign") is Array:
+		if r["hunterAssign"].is_empty(): r.erase("hunterAssign")
+		else: r["hunterAssign"] = r["hunterAssign"].map(func(f): return f if HUNTER_FAC.has(f) else null)
+	var known := func(N: Dictionary, fac) -> bool:
+		if not HUNTER_FAC.has(fac): return false
+		N["fac"] = fac
+		if not jt(N.get("persona")): N["persona"] = HUNTER_FAC[fac]["personas"][0]
+		N.merge(HUNTER_BLANK.duplicate(true))
+		return true
+	var met: Dictionary = r["hunters"] if r.get("hunters") is Dictionary else {}
+	var old: bool = met.is_empty() and r.get("hunter") is Dictionary and not jt(r["hunter"].get("persona"))
+	if r.get("hunter") is Dictionary and not old and not known.call(r["hunter"], r["hunter"].get("fac")): r["hunter"] = null
+	for fac in met.keys():
+		if not known.call(met[fac], fac): met.erase(fac)
 static func saneMeta(m) -> bool:
 	if not (m is Dictionary): return false
 	for k in ["unlocked", "admirals", "stats", "opts", "mastery", "lineage", "heirs", "shadowPool", "favour", "variants", "heatBest"]:
@@ -691,7 +797,7 @@ static func saneRun(r) -> bool:
 		var cur: Dictionary = nodes[r["pos"]]
 		if cur["type"] == "boss":
 			var rw = r.get("reward")
-			return jt(cur.get("done")) or r.get("curNode") == r["pos"] or (rw is Dictionary and rw.get("kind") == "boss")
+			return jt(cur.get("done")) or r.get("curNode") == r["pos"] or (rw is Dictionary and str(rw.get("kind")) == "boss")
 		return reachable.has(r["pos"])
 	return m["cols"][0].any(func(n): return reachable.has(n["id"]))
 static func saneSave(o) -> bool:
@@ -939,6 +1045,7 @@ static func has_saved_run(path: String = SAVE_PATH) -> bool:
 
 func _apply_save(o: Dictionary) -> void:
 	last_load_renamed = []
+	_mend(o, SAVE_SHAPE)
 	tel_log = o["tel"] if o.get("tel") is Array else []
 	if o.get("meta") is Dictionary:
 		var m = defaultMeta()
@@ -2695,7 +2802,7 @@ func titleScreen() -> void:
 	show_page("title", {"saved": saved, "renown_dot": float(z0(META.get("renown"))) >= 15, "best": META["stats"].get("best"), "wins": META["stats"].get("wins")}, acts)
 func _unplayable_run(run) -> bool:
 	return run != null and (not saneRun(run) or run["fleet"].is_empty()
-		or not FACTIONS.has(run["map"].get("fac")) or not (run["sector"] is int or run["sector"] is float)
+		or not FACTIONS.has(run["map"].get("fac")) or _sector_no(run) == 0
 		or not run["fleet"].all(func(s): return s is Dictionary and s.has("uid")))
 func _needs_run_recovery() -> bool:
 	return _broken_run or _unplayable_run(SAVED_RUN)
@@ -2718,7 +2825,7 @@ func ACT_discardBrokenRun() -> void:
 	_run_active_state = ""
 	admiralScreen()
 func _aspect_pending(run) -> bool:
-	if not (run is Dictionary) or jt(run.get("aspect")) or run.get("sector") != 1 or run.get("pos") != null \
+	if not (run is Dictionary) or jt(run.get("aspect")) or _sector_no(run) != 1 or run.get("pos") != null \
 			or run.get("curNode") != null or run.get("reward") != null or not (run.get("stats") is Dictionary) \
 			or z0(run["stats"].get("battles")) != 0 or not saneRun(run):
 		return false
@@ -5542,8 +5649,14 @@ const VICTORY_REWARDS := {
 }
 
 static func _is_finale(run) -> bool:
-	return run is Dictionary and run.get("sector") == 3 and run.get("reward") is Dictionary \
-		and run.reward.get("kind") == "boss" and run.reward.get("stage") == "finale"
+	return run is Dictionary and _sector_no(run) == 3 and run.get("reward") is Dictionary \
+		and str(run.reward.get("kind")) == "boss" and str(run.reward.get("stage")) == "finale"
+
+# Issue 4690: 1, 2 or 3, or 0 when the save holds no such sector. The title asks this of a save nothing has repaired yet.
+static func _sector_no(run: Dictionary) -> int:
+	var sector = run.get("sector")
+	if not (sector is int or sector is float): return 0
+	return int(sector) if float(sector) in [1.0, 2.0, 3.0] else 0
 
 # The loader drops a finale its profile was already paid for, so the title must not offer to continue it (issue 4477).
 static func _finale_paid(run, meta) -> bool:

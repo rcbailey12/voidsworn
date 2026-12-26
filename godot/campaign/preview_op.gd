@@ -35,7 +35,7 @@ static func plan(c, action: String, key: String, slot: int, baseline_uid := "") 
 				var after: Dictionary = sh.duplicate(true)
 				var full: float = c.derive(sh)["maxHp"]
 				var miss := full - float(sh["hp"])
-				missing += miss
+				missing += maxf(0.0, miss)   # issue 4690: a ship over its maximum must not pay for the others
 				if action == "repair":
 					var points: float = c.repairPoints(miss, pm, c.hullFunds())
 					after["hp"] = full if points >= miss else float(sh["hp"]) + points
@@ -71,7 +71,7 @@ static func plan(c, action: String, key: String, slot: int, baseline_uid := "") 
 			if p["reason"].is_empty(): c.adjustHull(after, c.derive(ship)["maxHp"], c.derive(after)["maxHp"])
 			_entry(p, c, ship, after)
 		"buyHull":
-			if not c.HULLS.has(key):
+			if not c.HULLS.has(key) or c.HULLS[key].get("cost") == null:   # a craft that only battles launch has no price (issue 4690)
 				p["reason"] = "Unknown hull."
 				return _finish(p)
 			var captured: Array = stock["cap"] if stock.get("cap") is Array else []
@@ -106,14 +106,15 @@ static func plan(c, action: String, key: String, slot: int, baseline_uid := "") 
 				p["reason"] = "That unique hull is already in the fleet."
 			elif c.fleetCP() + float(t["cp"]) > c.commandCap(): p["reason"] = "Not enough command points."
 		"buyMod":
-			var mods: Array = stock.get("mods", [])
-			if slot < 0 or slot >= mods.size():
+			# Issue 4690: a damaged yard can hold a refit the game does not have, or no list of what it has sold.
+			var mods: Array = stock["mods"] if stock.get("mods") is Array else []
+			if slot < 0 or slot >= mods.size() or not c.MODULES.has(mods[slot]):
 				p["reason"] = "Refit unavailable."
 				return _finish(p)
 			p["key"] = mods[slot]
 			p["price"] = c.jsround(float(c.MODULES[p["key"]]["cost"]) * c.priceMult())
 			p["purse"] = c.shopKey(p["price"])
-			p["sold"] = c._has_num(stock["sold"], slot)
+			p["sold"] = stock.get("sold") is Array and c._has_num(stock["sold"], slot)
 			if p["sold"]: p["reason"] = "Refit already sold."
 			_row(p, "refits_in_hold", run["inventory"].size(), run["inventory"].size() + 1)
 		"buyFitMod":
