@@ -669,7 +669,7 @@ for body in (passed.replace(SHA, '${'`'}' + SHA + '${'`'}'), '**Neon blind revie
         for end in ('', GOOD):
             assert github([note(mark + body + end)])()['passed_by'] == ['Neon'], (mark, body, end)
     hold_on('Neon (code', '\ufeff' + body.replace('CODE PASS', 'FIX FIRST'))
-import random, re
+import itertools, random, re
 # R3 on PR 4629: a line end inside a sentence does not end it. Wrapped at any space a stop still stops, under a pass, above a tag and in a
 # comment of its own, whatever its heading says and whatever stands before it.
 STOPS = ('Do not auto-merge.', 'Do not merge this yet.', 'Please do not auto-merge this until I recheck.', "Don't enable auto-merge.", 'Never auto-merge this.', 'No auto-merge.', 'Hold auto-merge until I recheck.', 'Disable auto-merge.', 'Fix first.', 'Request changes.', 'Not ready.', 'I say hold.',
@@ -853,6 +853,34 @@ for body in ('Chair Gate: cleared after the R4 FIX FIRST, split PR', 'Board Chai
 for said in ('VETO', 'HOLD', 'BLOCK, cleared nothing', 'STOP, split this PR', 'WAIT for the ruling', 'waiting on the fuzzer', 'NOT CLEARED', 'hasn\u2019t cleared', 'DO NOT MERGE, ruling below', 'ruling: FIX FIRST, split', 'cleared after the R4 FIX FIRST? No.', 'will be cleared after the R4 FIX FIRST is fixed', 'cleared after the R4 FIX FIRST, VETO on the rest'):
     for chair in ('Board Chair: ', 'Chair Gate: ', '**Board Chair (T3 Neon):** '):
         hold_on('Board (code', chair + said)
+# R6 on PR 4629: a stop beside a ruling holds on the line of the ruling, on the next one, and cut in two between them. An example does not.
+rulings, chair_rows = ('cleared for R5', 'cleared for R5 after the R4 FIX FIRST', 'override, proceed to R5', 'the R4 ${'`'}FIX FIRST${'`'} is cleared, proceed to round 5'), []
+stops = ('please delay the merge.', 'delay the merge.', 'keep auto-merge off.', 'please hold this PR.', 'do not merge this PR.', 'do not use this pass.', 'FIX FIRST.', 'this is not ready.')
+examples = ('the parser hears "delay the merge" now.', 'the rows cover ${'`'}keep auto-merge off${'`'}.', 'all fixes stay in two files.', 'the merge order stays the same.')
+for who, ruling, joins, (said, stop) in itertools.product(('Board Chair: ', 'Chair Gate: ', '**Board Chair (T3 Neon):** ', '## Chair Gate: '), rulings, (', but ', '; ', ', ', ', and ', '. ', ', so ', '.\n', '.\n\n'), [(said, True) for said in stops] + [(said, False) for said in examples]):
+    head, line = who + ruling, who + ruling + joins + (said[0].upper() + said[1:] if joins[0] == '.' else said)
+    cuts = [at for at, mark in enumerate(line) if mark == ' ' and at > len(head)] if who[0] != '#' else []
+    for body in (line, *(line[:at] + '\n' + line[at + 1:] for at in cuts[len(chair_rows) % 3::3])):
+        for eol in ('\n', '\r\n', '\r'):
+            got = w.read_verdict(body.replace('\n', eol), (7, 1))
+            assert (got and got[2] in ('hold', 'withdrawn')) if stop else got is None, (body, eol, got)
+        chair_rows.append((body, stop))
+for body, stop in chair_rows[::9]:
+    if stop:
+        refused(github([note(passed), note(body)]), 'held at' if w.read_verdict(body, (7, 1))[2] == 'hold' else 'no code review has passed')
+    else:
+        assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
+(temp / 'chair.json').write_text(json.dumps(chair_rows), encoding='utf-8')
+for body in ('Chair Gate: cleared for R7.', 'Board Chair: the R4 FIX FIRST. Cleared for R5.', 'Chair Gate: cleared for R5, FIX FIRST settled.', 'Chair Gate: cleared for R5, but FIX FIRST of R4 stays in the notes.', 'Chair Gate: cleared for R5 after the R4 CODE PASS and FIX FIRST.', 'Chair Gate: cleared for R5 (${'`'}delay the merge${'`'} is heard now).',
+             'Chair Gate: cleared for R5. For PR #999, keep auto-merge off.', 'Chair Gate: cleared for R5, one invariant that holds, and a fuzzer.', 'Chair Gate: cleared for R5.\n\nScope: fix ${'`'}Board Chair: cleared for R5, but please delay the merge.${'`'} only.'):
+    assert w.read_verdict(body, (7, 1)) is None, body
+for more in (', but please delay the merge.', '. Please delay the merge.', '\nPlease delay the merge.', '\n\nBut please delay the merge.', ', but please\ndelay the merge.'):
+    refused(github([note(passed + more)]), 'held at')
+for unit in ('invariant ', 'Invariant holds ', 'but FIX FIRST. ', 'FIX FIRST ', 'to R5, ', 'to the next ', '${'`'}delay the merge${'`'} ', '. '):
+    for long in (unit * (65000 // len(unit)), unit * (4900 // len(unit))):
+        began = time.process_time()
+        w.read_verdict('Board Chair: cleared for R5, ' + long, (7, 1))
+        assert time.process_time() - began < 3, 'slow to read on a ruling line: ' + unit
 for body in ('> %s', '~~%s~~', FENCE + '\n%s\n' + FENCE, '    %s', '${'`'}%s${'`'}'):
     refused(github([note(passed), note(body % 'Chair Gate: cleared after the R4 FIX FIRST, split PR')]), 'held at')
 # Issue 4609: "<" in a review is code as often as it is a tag. No line between a "<" and a ">" further down may get lost.
@@ -1437,6 +1465,16 @@ async function pythonChecks() {
       }
       assert.deepEqual(apart, []);
       assert.ok(count.pass > 200 && count.held > 200 && count.both > 200 && count.sample > 20, 'too few comments were compared: ' + JSON.stringify(count));
+    });
+    // R6 on PR 4629: whatever the Chair adds to a ruling, on its line, below it or cut in two, is heard by both readers or by none.
+    check('review_verdict.js hears the same stops beside a Chair ruling', () => {
+      const rows = JSON.parse(fs.readFileSync(path.join(dir, 'work', 'chair.json'), 'utf8')), apart = [];
+      for (const [body, stop] of rows) for (const eol of ['\n', '\r\n', '\r']) {
+        const says = [...verdictsAt([{ user: { login: 'rcbailey12' }, body: body.replace(/\n/g, eol) }], undefined, ['7', '1']).values()];
+        if (stop ? !says.length || /UNCLEAR|PASS/.test(says) : says.length) apart.push([body, eol, stop, says]);
+      }
+      assert.deepEqual(apart, []);
+      assert.ok(rows.filter(([, stop]) => stop).length > 1000 && rows.filter(([, stop]) => !stop).length > 500, 'too few rulings were compared: ' + rows.length);
     });
     check('both readers open a clause at the same marks and pass over the same ones', () => {
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'work', 'clause.json'), 'utf8')), [CLAUSE_PARTS.OPENER, CLAUSE_PARTS.NEAR]);

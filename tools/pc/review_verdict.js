@@ -394,7 +394,7 @@ const NEAR = raw`(?:[^\w,;:|(.!?\u2192>-]|(?<=\w)-(?=\w))`, OPENER = raw`(?:^|[,
 // A bare word such as "failed" can be said of anything ("1545 passed, 0 failed"), so there it has to be about this PR.
 const STATUS = /^(?:h[eo]ld(?:ing)?|stop(?:ped)?|unacceptable|incomplete|(?:block|reject|veto)(?:ed|ing)?|fail(?:s|ed|ing)?|nack|no(?:pe)?|denied|declined?|refused?|wait|(?:(?:do|does|did)\s+not|(?:do|does|did|is|are|was)n['\u2019]?t|not)\s+(?:yet\s+)?(?:(?:an?\s+)?(?:(?:code\s+)?pass|capture|merge)|\w+ed|passing|complete|good|ok(?:ay)?|done|safe|clear|acceptable|ready)|(?:\d+|one|two|three)\s+blockers?)(?:\s+(?:it|here|back|off|on|up|to|now|the|a|one))*$/i;
 // What makes an order without "this" or "please" a rule or a list of what a tool can do: "If main is red, hold the merge."
-const RULE = /(?:^|[,;:|(.]\s*|\b(?:so|and|but)\s+)\W*(?:if|when|whenever|once|where|in\s+case)\b[^,;:]*$/i, LISTED = /\b(?:can|could|may|might|will|would|to|lets?|helps?)\s+(?:[\w'-]+\s+){0,6}[\w'-]+\W*$/i;
+const RULE = /(?:^|[,;:|(.]\s*|\b(?:so|and|but)\s+)\W*(?:if|when|whenever|once|where|in\s+case)\b[^,;:]*$/i, LISTED = /\b(?:can|could|may|might|will|would|to(?!\s+(?:the\s+)?(?:next\s+)?r(?:ound\b|\s?\d))|lets?|helps?)\s+(?:[\w'-]+\s+){0,6}[\w'-]+\W*$/i;
 const BAD = /\b(?:fail\w*|red|br[eo]ak\w*|broken?|regress\w*|wrong|crash\w*|bugs?|errors?|missing|missed|stuck|stale|stops?|holds?|blocks?)\b/i, IN_QUOTES = /(?<![\w"])"(?=\S)[^"]*"(?!\w)|\u201c[^\u201c\u201d]*\u201d|\u2018(?:[^\u2018\u2019]|(?<=\w)\u2019(?=\w))*\u2019|(?<![\w'])'(?=\S)[^']*'(?!\w)/g;
 const NAMED_VERDICT = /^\W*(?:[\w.'\u2019/-]+\s+){0,4}?(?:verdict|(?:final|review|code)\s+decision)\b(?!\s*\(\W*(?:code\s+)?pass\b)(?:\s*\([^)]*\))?\s*(?:is\b|[:=|-])\W*(\w[^\s.;:,]*)/id;
 const FINE = new RegExp(raw`^(?:(?:I|we|say|vote|it|this|is|an?|the|still|now|both|all|code|visual|technical|blind|clean|clear)\b[\s:_-]*)*(?:pass(?:es|ed)?\b(?!.{0,80}\b(?:but|unless|except|provided|once|if)\b)|merged?|approved?|lands?|landed|lgtm|ok(?:ay)?|good|green|clean` +
@@ -640,9 +640,7 @@ function heldUnder(shownLines, own, passed, ruled, tagged, asProse = false) {
   const plainly = !plainRest(first.replace(LOOK, '').replace(new RegExp(ANY_HOLD, 'gi'), '')), review = titled && (named || plainly);
   const heard = Boolean(asProse || passed || tagged || review || (named && (plainly || PASS_NAMED.test(first))) || SEAT_OPENS.test(first) || /\b(?:board|chair)\b/i.test(first)), who = board.test(first) ? 'board' : seatIn(seatsOf(first)) || tagged, elsewhere = [];
   const reviewed = passed?.[1] ? [passed[1]] : passed ? commitsNamed(first) : [];
-  // The first line of a pass and of a ruling is read above.
   for (const [i, line] of lines.entries()) {
-    if (!i && (passed || ruled)) continue;
     const text = ruled && !NOT_RULED.test(line) ? line.replace(EARLIER, '$1') : line;
     for (const at of liveHolds(text, own, heard, lines.length === 1, Boolean(passed), asProse)) {
       const before = text.slice(Math.max(0, at[0] - 2000), at[0]).replace(I_SAY, '').trim(), commits = pinnedTo(text, at, i ? first : '');
@@ -652,7 +650,7 @@ function heldUnder(shownLines, own, passed, ruled, tagged, asProse = false) {
       elsewhere.push([...hold, commits]);
     }
   }
-  for (const line of lines.slice(passed || ruled ? 1 : 0)) {
+  for (const line of lines) {
     const back = takesBack(line, Boolean(passed), own);
     if (!back) continue;
     // One reviewer takes back their own pass. The Board, several or nobody take back everyone's.
@@ -672,7 +670,11 @@ const NOT_RULED = new RegExp(['\\?', '\\b(?:stop|wait|paus|await|request|draft|r
   "\\b(?:no|not|never|without|cannot|cant|dont|wont|\\w+n['\\u2019]t)\\W+(?:\\w+\\W+){0,2}(?:clear|overrid|rul(?:ing|ed)|lift|approv|proceed|continu|invariant|fuzz|split)",
   '\\b(?:will|would|might|to be|before)\\W+(?:\\w+\\W+){0,3}(?:clear|rul(?:ing|ed)|lift|approv|proceed|continu)'].join('|'), 'i');
 // A ruling may speak about earlier FIX FIRST rounds, and an invariant that holds is no hold.
-const calm = line => line.replace(/\bFIX(?:ES)?[ -]?FIRST\b/gi, ' ').replace(/\b[Ii]nvariants?\b[^.,;]*? holds?\b/g, ' invariant ');
+const calm = (line, fixes = ' ') => line.replace(/\bFIX(?:ES)?[ -]?FIRST\b/gi, fixes).replace(/\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b/g, ' invariant ');
+// The line of a ruling without the FIX FIRST it settles. Everything else in it is still read: "cleared for R5, but please delay the merge."
+// holds (R6 on PR 4629), and so does "cleared, but FIX FIRST." Its code marks stay, because an example in them stops nothing.
+const settled = line => calm(line.replace(/[_*]|<\/?[a-z]{1,6}>/gi, ' ').replace(/\s+/g, ' '), (all, at, text) =>
+  /(?:\b(?:but|so|please)|[,.;!>-](?:\W*and)?)\W*$/i.test(text.slice(Math.max(0, at - 9), at)) && /^\W*(?:$|[.;!])/.test(text.slice(at + all.length, at + all.length + 9)) ? all : ' ');
 function chairRules(lines, first) {
   const raw = lines[first] ?? '', top = plain(raw), said = CHAIR.exec(top)?.[1] ?? '', over = lines.findIndex(line => OVERRIDE.test(line));
   if (STRUCK.test(raw) || HOLD.test(calm(top)) || NOT_RULED.test(calm(top)) || /(?:^|:)\W*FIX[ -]?FIRST/i.test(said)) return false;
@@ -747,11 +749,11 @@ function newest(comments, passCounts, holdCounts, own = []) {
     const pin = long ? null : pinnedSha(tag ? [...lines, tag.line] : lines), at = held => holdCounts({ ...held, ids: on ? [...held.ids, on] : held.ids });
     if (verdicts.every(([, said]) => said === 'CODE PASS') && !(verdicts.length && first) && !ORDER.test(lines[first] ?? '')) {
       // A hold in either reading counts. The language of a fence above the first words is not one of them.
-      const text = lines.map((line, i) => i < first && FENCE.test(line) ? line.replace(/[^`~]/g, '') : line).join('\n');
+      const text = lines.map((line, i) => i < first && FENCE.test(line) ? line.replace(/[^`~]/g, '') : ruled && i === first ? settled(line) : line).join('\n');
       const under = [visible(text), ...(/[<&]/.test(text) ? [visible(text, ' ')] : [])].flatMap(shown => {
         const top = shown.findIndex(line => /[a-z0-9]/i.test(line)) + 1, ours = own.map(String);
-        // The line of a pass or a ruling stands by itself. Any other first line can run on.
-        const paragraphs = prose(verdicts.length || ruled ? [...shown.slice(0, top), '', ...shown.slice(top)] : shown, ours);
+        // The line of a pass stands by itself. Any other first line can run on.
+        const paragraphs = prose(verdicts.length ? [...shown.slice(0, top), '', ...shown.slice(top)] : shown, ours);
         return [unwrapped(shown, ours), paragraphs].map(lines => heldUnder(lines, ours, verdicts.length ? [verdicts[0][0], pin] : null, ruled, tag?.signer, lines === paragraphs));
       }), here = under.find(([hold]) => hold && !hold[2]);
       if (here) verdicts = here;

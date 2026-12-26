@@ -1188,6 +1188,37 @@ for (const args of [carry, { ...merge, receipt }]) {
     check('cleared by ' + JSON.stringify(text), gate(...four, said(text)), [4, false]);
     for (const args of [carry, { ...merge, receipt }]) expectPost(`${JSON.stringify(text)} on ${args.verdict}`, args, { comments: [...passes, said(text)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
   }
+  // R6 on PR 4629: the line of a ruling was skipped, so "cleared for R5, but please delay the merge." let the PR through. A stop holds on that
+  // line, on the next one, and cut in two between them. The ruling itself still clears the gate, and an example stops nothing.
+  for (const args of [carry, { ...merge, receipt }]) {
+    const wraps = text => [text, ...[...text.matchAll(/ /g)].filter(({ index }) => index > text.indexOf('R5')).map(({ index }) => text.slice(0, index) + '\n' + text.slice(index + 1))];
+    const stops = ['Board Chair: cleared for R5, but please delay the merge.', 'Board Chair: cleared for R5.\nBut please delay the merge.', 'Chair Gate: cleared for R5.\n\nPlease delay the merge.', 'Board Chair: cleared for R5 after the R4 FIX FIRST, so keep auto-merge off.', '**Board Chair (T3 Neon):** cleared for R5; do not use this pass.',
+      'Board Chair: override, proceed to R5, but delay the merge.', 'Chair Gate: cleared for R5, but FIX FIRST.', 'Chair Gate: cleared for R5. **FIX FIRST**', 'Chair Gate: cleared for R5, and `FIX FIRST`.', 'Chair Gate: cleared for R5 (`delay the merge` is heard), but this is not ready.', '## Chair Gate: cleared for R5, but turn off auto-merge.\n\nThe rows are green.'];
+    for (const eol of ['\n', '\r\n', '\r']) for (const text of stops.flatMap(line => /^#/.test(line) ? [line] : wraps(line))) {
+      expectRefusal(`${JSON.stringify(text)} with ${JSON.stringify(eol)} on ${args.verdict}`, args, { comments: [...passes, said(text.replace(/\n/g, eol))] }, /still holds this PR: board (?!UNCLEAR)[A-Z]/, same);
+    }
+    for (const text of ['Chair Gate: cleared for R7.', 'Board Chair: cleared for R5.', 'Board Chair: override, proceed to R5.', 'Board Chair: the R4 FIX FIRST. Cleared for R5.', 'Chair Gate: cleared for R5, FIX FIRST settled.', 'Chair Gate: cleared for R5, but FIX FIRST of R4 stays in the notes.', 'Chair Gate: cleared for R5 after the R4 CODE PASS and FIX FIRST.', 'Chair Gate: cleared for R5 after the R4 `FIX FIRST`.',
+      'Chair Gate: cleared for R5 (`delay the merge` is heard now).', 'Chair Gate: cleared for R5. The rows cover "delay the merge" and `keep auto-merge off`.', 'Chair Gate: cleared for R5. For PR #999, keep auto-merge off.', 'Chair Gate: cleared for R5.\nSo do not\nhold this PR.', 'Chair Gate: cleared for R5, one invariant that holds, and a fuzzer.', 'Chair Gate: cleared for R5.\n\nScope: fix `Board Chair: cleared for R5, but please delay the merge.` only.']) {
+      check('cleared by ' + JSON.stringify(text), gate(...four, said(text)), [4, false]);
+      expectPost(`${JSON.stringify(text)} on ${args.verdict}`, args, { comments: [...passes, said(text)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+    }
+    for (const text of ['Chair Gate: cleared for R5, but please delay the merge.', 'Chair Gate: cleared for R5.\nBut please delay the merge.']) check('the round is cleared by ' + JSON.stringify(text), gate(...four, said(text)), [4, false]);
+    expectRefusal('a stop beside a chair_override line on ' + args.verdict, args, { comments: [...passes, said('<!-- chair_override=true -->\nBoard Chair: go on, but please delay the merge.')] }, /still holds this PR: board DELAY THE MERGE/, same);
+  }
+  // A pass line has no room for more words. With a stop on it or below it, it passes nothing.
+  for (const more of [', but please delay the merge.', '. Please delay the merge.', '\nPlease delay the merge.', '\n\nBut please delay the merge.', ', but please\ndelay the merge.']) for (const args of [carry, { ...merge, receipt }]) {
+    expectRefusal(`a pass line with ${JSON.stringify(more)} on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + more)] }, /still holds this PR: codex (?:UNCLEAR CODE PASS|DELAY THE MERGE)/, same);
+  }
+  {
+    const long = unit => ['Board Chair: cleared for R5, ' + unit.repeat(65000 / unit.length), 'Board Chair: cleared for R5, ' + unit.repeat(4900 / unit.length)];
+    for (const unit of ['invariant ', 'Invariant holds ', 'but FIX FIRST. ', 'FIX FIRST ', 'to R5, ', 'to the next ', '`delay the merge` ', '. ']) for (const text of long(unit)) {
+      const began = process.cpuUsage().user;
+      verdictsAt([said(text)], undefined, ['1']);
+      round4ChairGate([said(text)]);
+      const took = (process.cpuUsage().user - began) / 1000;
+      check(`${text.length} characters of ${JSON.stringify(unit)} on a ruling line are read in time`, took < 4000 || took + ' ms', true);
+    }
+  }
   expectRefusal('a Chair veto still stops one', carry, { comments: [...passes, said('Board Chair: VETO, split this PR')] }, /still holds this PR: board VETO/, same);
 }
 
@@ -1277,6 +1308,13 @@ for (const args of [carry, { ...merge, receipt }]) {
   const older = event => w => { w.runs = [...w.runs, { ...mainRun(null, 'in_progress', 'e'.repeat(40)), id: 40, event, run_attempt: 2 }]; };
   const STOPPED = /PR 2: A review still holds this PR: codex (?:DO NOT AUTO MERGE|WITHDRAWN|HOLD THIS PR|KEEP AUTO MERGE OFF)$/;
   const later = (line, eol = '\n') => ({ ...said(('## Astra update\n\n' + line).replace(/\n/g, eol)), state: 'COMMENTED', commit_id: at(2), submitted_at: '2026-12-25T10:00:00Z' });
+  // R6 on PR 4629: Astra failed round 4, the Chair cleared round 5, and both seats passed. Then the Chair edits that ruling.
+  const chaired = (text, edited = true) => pr => {
+    const at9 = minute => `2026-12-25T09:${minute}:00Z`;
+    pr.comments = [{ ...said('Astra blind review R4: FIX FIRST at ' + at(3)), created_at: at9(10) }, { ...said(text), created_at: at9(20), updated_at: at9(edited ? 50 : 20) }, { ...said('Neon blind review R5: CODE PASS at ' + at(2)), created_at: at9(30) }];
+    pr.reviews = [{ ...said('Astra blind review R5: CODE PASS at ' + at(2)), state: 'COMMENTED', commit_id: at(2), submitted_at: at9(40) }];
+  };
+  const CHAIRED = ['Board Chair: cleared for R5, but please delay the merge.', 'Board Chair: cleared for R5.\nBut please delay the merge.', 'Board Chair: cleared for R5, but please delay\nthe merge.', 'Board Chair: override, proceed to R5, but delay the merge.'];
   const round4 = state => ({ ...said('Astra blind review R4: FIX FIRST at ' + at(3)), state, commit_id: at(3), submitted_at: '2026-12-25T10:00:00Z' });
   for (const state of ['PENDING', 'DISMISSED']) batch('a round 4 review that is ' + state + ' stops nothing', (w, pr) => pr.reviews.push(round4(state)), [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
   for (const [name, change, want, options] of [
@@ -1300,6 +1338,8 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['a preflight on an older main', w => { w.preflight = ({ pr }) => ({ ok: true, rows: [], base: pr === '2' ? 'f'.repeat(40) : TIP }); }, /\n- PR 2 preflight: it ran on main at f{40}, and main is at d{40}\. Run the batch again$/], ['a preflight that names no main', w => { w.preflight = () => ({ ok: true, rows: [] }); }, /PR 1 preflight: it ran on main at no known commit/],
     ['a tier 0 PR of 150 lines', info({ additions: 149 }), /tier 0 is under 150/, { tier0: ['2'] }], ['an unknown author', info({ head: { sha: at(2), ref: 'work/x', repo: { full_name: REPO } } }), /Pass --author-family/],
     ['every problem at once', (w, pr) => { pr.checks = null; w.prs[1].info.draft = true; w.runs = []; }, [/PR 1: it is a draft/, /PR 2: All checks is pending/, /main: no main checks run/]],
+    ...CHAIRED.flatMap(text => ['\n', '\r\n', '\r'].map(eol => [`the ruling ${JSON.stringify(text)} with ${JSON.stringify(eol)}`, (w, pr) => chaired(text.replace(/\n/g, eol))(pr), /PR 2: A review still holds this PR: board DELAY THE MERGE$/])),
+    ['a ruling edited to take the passes back', (w, pr) => chaired('Board Chair: cleared for R5, but do not use this pass.')(pr), /PR 2: A review still holds this PR: board WITHDRAWN$/],
     ...['\n', '\r\n', '\r'].flatMap(eol => ['Do not\nauto-merge.', 'No longer a\npass.', 'Do not auto-merge\nuntil the bench\nrow is green.', 'The test failed, so please hold this PR.', 'The test failed, so keep auto-merge\noff.'].flatMap(line => [
       [`${JSON.stringify(line)} with ${JSON.stringify(eol)} edited in above the tag of a pass`, says(neon, `${astra}\n\n${line}\n\n${tagLine('astra', 1, 'CODE_PASS', at(2))}`.replace(/\n/g, eol)), STOPPED],
       [`${JSON.stringify(line)} with ${JSON.stringify(eol)} under a heading that names no review`, says(neon, astra, ('## Astra update\n\nRegression found. ' + line).replace(/\n/g, eol)), STOPPED],
@@ -1319,6 +1359,14 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['edited into the tagged pass', pr => { pr.comments[1] = said(`${astra}\n\n${line}\n\n${tagLine('astra', 1, 'CODE_PASS', at(2))}`); }], ['in a later review', pr => pr.reviews.push(later(line))]]) {
     batch(`${JSON.stringify(line)} ${name} after the first merge stops it`, once('merge 1', change), [1, 2, 3], stopped('still holds'), { writes: lands([1]) });
     batch(`${JSON.stringify(line)} ${name} after the approval stops it`, once('reviews 2', change), [1, 2, 3], stopped('still holds'), { writes: [...lands([1]), 'reviews 2', 'dismissals 2'] });
+  }
+  for (const text of ['Board Chair: cleared for R5.', 'Chair Gate: cleared for R7.', 'Board Chair: cleared for R5 after the R4 FIX FIRST.', 'Chair Gate: cleared for R5 (`delay the merge` is heard now).']) for (const edited of [false, true]) {
+    batch(`the ruling ${JSON.stringify(text)}${edited ? ', edited,' : ''} lets both PRs land`, (w, pr) => chaired(text, edited)(pr), [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
+  }
+  for (const text of CHAIRED) {
+    const cleared = change => w => { chaired('Board Chair: cleared for R5.', false)(w.prs[2]); change(w); }, edit = chaired(text);
+    batch(`the ruling edited to ${JSON.stringify(text)} after the first merge stops it`, cleared(once('merge 1', edit)), [1, 2, 3], stopped('still holds'), { writes: lands([1]) });
+    batch(`the ruling edited to ${JSON.stringify(text)} after the approval stops it`, cleared(once('reviews 2', pr => { const [approval] = pr.reviews.splice(-1); edit(pr); pr.reviews.push(approval); })), [1, 2, 3], stopped('still holds'), { writes: [...lands([1]), 'reviews 2', 'dismissals 2'] });
   }
   batch('a merge that lands after its request timed out counts', (w, pr) => { pr.refuse = 'timed out'; once('dismissals 2', () => w.land('2'))(w); }, [1, 2, 3], /^Batch merged: 1, 2, 3/, { writes: [...lands([1, 2]), 'dismissals 2', ...lands([3])] });
   // R2 on PR 4629: somebody else lands PR 2 while the batch waits after PR 1. It has no approval of this batch, so nothing would say that

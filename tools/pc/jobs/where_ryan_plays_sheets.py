@@ -161,7 +161,7 @@ STATUS = re.compile(r"(?:h[eo]ld(?:ing)?|stop(?:ped)?|unacceptable|incomplete|(?
                     r'|(?:\d+|one|two|three)\s+blockers?)(?:\s+(?:it|here|back|off|on|up|to|now|the|a|one))*', re.I)
 # What makes an order without "this" or "please" a rule or a list of what a tool can do: "If main is red, hold the merge."
 RULE = re.compile(r'(?:^|[,;:|(.]\s*|\b(?:so|and|but)\s+)\W*(?:if|when|whenever|once|where|in\s+case)\b[^,;:]*$', re.I)
-LISTED = re.compile(r"\b(?:can|could|may|might|will|would|to|lets?|helps?)\s+(?:[\w'-]+\s+){0,6}[\w'-]+\W*$", re.I)
+LISTED = re.compile(r"\b(?:can|could|may|might|will|would|to(?!\s+(?:the\s+)?(?:next\s+)?r(?:ound\b|\s?\d))|lets?|helps?)\s+(?:[\w'-]+\s+){0,6}[\w'-]+\W*$", re.I)
 BAD = re.compile(r'\b(?:fail\w*|red|br[eo]ak\w*|broken?|regress\w*|wrong|crash\w*|bugs?|errors?|missing|missed|stuck|stale|stops?|holds?|blocks?)\b', re.I)
 IN_QUOTES = re.compile(r'''(?<![\w"])"(?=\S)[^"]*"(?!\w)|\u201c[^\u201c\u201d]*\u201d|\u2018(?:[^\u2018\u2019]|(?<=\w)\u2019(?=\w))*\u2019|(?<![\w'])'(?=\S)[^']*'(?!\w)''')
 # A line of a review that gives its verdict by name is a hold unless it plainly gives a pass ("Verdict: needs another look").
@@ -642,17 +642,20 @@ def sampled(body):
 
 def chair_line(text):
     """(text, whether the Chair stops the PR). Where the first line is a genuine Chair ruling, the FIX FIRST it settles is taken out of
-    the text, and everything else in it is still read. A quoted, struck out or fenced ruling, or one with a hold in it, stays whole."""
+    the text, and everything else in it is still read, with its code marks. In "cleared, but FIX FIRST." it is the Chair's own word. A
+    quoted, struck out or fenced ruling, or one with a hold in it, stays whole."""
     raw, _, more = re.sub(r'\A(?:[^\S\n]*\n)+', '', text).partition('\n')
-    top = re.sub(r'\s+', ' ', re.sub(r'(?i)[_*`]|</?[a-z]{1,6}>', ' ', raw))
+    kept = re.sub(r'\s+', ' ', re.sub(r'(?i)[_*]|</?[a-z]{1,6}>', ' ', raw))
+    top = re.sub(r'\s+', ' ', kept.replace('`', ' '))
     chair = CHAIR.match(top)
     if not chair:
         return text, False
-    calm = re.sub(r'\b[Ii]nvariants?\b[^.,;]*? holds?\b', ' invariant ', re.sub('(?i)' + FIXES, ' ', top))
+    own = lambda m: re.search(r'(?i)(?:\b(?:but|so|please)|[,.;!>-](?:\W*and)?)\W*$', kept[max(0, m.start() - 9):m.start()]) and re.match(r'\W*(?:$|[.;!])', kept[m.end():m.end() + 9])
+    calm, settled = (re.sub(r'\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b', ' invariant ', line) for line in (re.sub('(?i)' + FIXES, ' ', top), re.sub('(?i)' + FIXES, lambda m: m[0] if own(m) else ' ', kept)))
     if STRUCK.search(raw) or not CHAIR_OPENS.match(raw) or not RULED.search(chair[1]) or re.search(r'(?i)(?:^|:)\W*FIX(?:ES)?[ -]?FIRST', chair[1]) \
             or any(re.search(word, calm) for word in ('(?i)' + ANY_HOLD, NOT_RULED, WITHDRAWN, WITHDRAWS, VOIDS)):
         return text, bool(CHAIR_STOPS.match(chair[1]))
-    return calm + '\n' + '\n'.join(line if NOT_RULED.search(line) else EARLIER.sub(r'\1', line) for line in more.split('\n')), False
+    return settled + '\n' + '\n'.join(line if NOT_RULED.search(line) else EARLIER.sub(r'\1', line) for line in more.split('\n')), False
 
 
 def read_verdicts(body, own=()):
