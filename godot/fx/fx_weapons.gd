@@ -1640,9 +1640,9 @@ const TRACKED_ROUNDS := ["macro", "auto", "junk", "las", "plasma_cannon", "plasm
 const TRACK_STEP := 0.005   # world units the contact must move before a round is sent to the GPU again
 
 
-static func _track_rounds(fx, Tg, tg: Dictionary, from: Vector3, until: float) -> void:
-	if not _surface_hull_present(Tg) or (fx.round_log as Array).is_empty():
-		return
+static func _track_rounds(fx, Tg, tg: Dictionary, from: Vector3, until: float) -> Dictionary:
+	if not _surface_hull_present(Tg) or fx.round_log == null or (fx.round_log as Array).is_empty():
+		return {}
 	# Its own copy: _impact reads from the caller's contact whether it was booked.
 	var aim := tg.duplicate()
 	_capture_world_contact(Tg, aim)
@@ -1650,6 +1650,7 @@ static func _track_rounds(fx, Tg, tg: Dictionary, from: Vector3, until: float) -
 	for part: Dictionary in fx.round_log:
 		_track_part(track, part, from, tg["p"], until)
 	(fx.dstate.get_or_add("round_tracks", []) as Array).append(track)
+	return aim
 
 
 # `end` is the contact this part was aimed at. A body that arrives there swings about its birth point; a sample parked
@@ -5176,6 +5177,37 @@ const STATION_BEAT := 0.07   # from one gun to the next
 const STATION_WAKE := 6
 
 
+static func _station_live_point(ship, aim: Dictionary, fallback: Vector3, refresh: bool) -> Vector3:
+	if aim.is_empty():
+		return fallback
+	if refresh:
+		_refresh_surface_contact(ship if is_instance_valid(ship) else null, aim)
+	var p: Variant = aim.get("p")
+	return p if p is Vector3 and (p as Vector3).is_finite() else fallback
+
+
+static func _station_wake_card(fx, ship, aim: Dictionary, muzzle: Vector3, to: Vector3, axis: Vector3,
+		fire: float, flight: float, at: float, size: float, col: Color, calm: float) -> void:
+	var rng_keep: int = fx.rng.state
+	var live := _station_live_point(ship, aim, to, true)
+	var u := clampf((at - fire) / flight, 0.0, 1.0) if flight > 0.0 else 0.0
+	var way := live - muzzle
+	var dir := way.normalized() if way.length_squared() > 1e-6 else axis
+	COMBAT_VFX.draw(fx, "wpn_trail_exhaust_plume", muzzle + way * u, -dir, at, size * 1.25, 0.34, col, 1.05 * calm,
+		-dir * 1.6, 0.84, 14.0, null, true)
+	fx.rng.state = rng_keep
+
+
+static func _station_hit_card(fx, ship, aim: Dictionary, muzzle: Vector3, to: Vector3, axis: Vector3,
+		land: float, core: String, col: Color, calm: float) -> void:
+	var rng_keep: int = fx.rng.state
+	var live := _station_live_point(ship, aim, to, true)
+	var way := live - muzzle
+	var dir := way.normalized() if way.length_squared() > 1e-6 else axis
+	COMBAT_VFX.draw(fx, core, live, -dir, land, 3.4, 0.40, col, 1.2 * calm, Vector3.ZERO, 0.90, 15.0)
+	fx.rng.state = rng_keep
+
+
 static func _station_volley(fx, origin: Vector3, pts: Array[Vector3], owners: Array, t0: float, faction: String, col: Color,
 		core: String, calm: float) -> void:
 	var book = load("res://fx/layers/book.gd")
@@ -5205,13 +5237,13 @@ static func _station_volley(fx, origin: Vector3, pts: Array[Vector3], owners: Ar
 		fx.round_log = []
 		_spawn_w2_round(fx, "macro", faction, muzzle, vel, fire, flight, land, size * 0.36)
 		_round_light(fx, "macro", muzzle, vel, fire, flight, land, col)
-		_track_rounds(fx, owners[i] if owners[i] != null else _ship_at(fx, to), {"p": to, "n": -axis}, muzzle, land)
+		var ship = owners[i] if owners[i] != null else _ship_at(fx, to)
+		var aim := _track_rounds(fx, ship, {"p": to, "n": -axis}, muzzle, land)
 		fx.round_log = null
 		for j in STATION_WAKE:
 			var at := fire + flight * float(j + 1) / float(STATION_WAKE + 1)
-			COMBAT_VFX.draw(fx, "wpn_trail_exhaust_plume", muzzle + vel * (at - fire), -axis, at, size * 1.25, 0.34, col, 1.05 * calm,
-				-axis * 1.6, 0.84, 14.0, null, true)
-		COMBAT_VFX.draw(fx, core, to, -axis, land, 3.4, 0.40, col, 1.2 * calm, Vector3.ZERO, 0.90, 15.0)
+			fx.later(at, _station_wake_card.bind(fx, ship, aim, muzzle, to, axis, fire, flight, at, size, col, calm))
+		fx.later(land, _station_hit_card.bind(fx, ship, aim, muzzle, to, axis, land, core, col, calm))
 	fx.dstate["lw_force"] = noted
 	fx.rng.state = rng_keep
 

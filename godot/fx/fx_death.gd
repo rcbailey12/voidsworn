@@ -5538,7 +5538,7 @@ static func _station_boom(fx, p: Vector3, faction: String, first: bool) -> void:
 	var sx = fx.sound()
 	if sx == null: return
 	sx.play("boom_l" if first else "boom_m", {"pos": p, "death": true, "variant": faction})
-	if first and not fx.reduce_flashing and sx.has_method("mix_duck"):
+	if first and sx.has_method("mix_duck"):
 		sx.mix_duck(DEATH_AUDIO.CORE_DUCK_DB, DEATH_AUDIO.CORE_DUCK_S)
 
 

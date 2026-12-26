@@ -12,6 +12,8 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const API := preload("res://rules/battle_api.gd")
 const FX := preload("res://fx/fx.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+const SUBSTANCE := preload("res://fx/fx_substance.gd")
 const WW := preload("res://fx/weapon_weight.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const DT := 1.0 / 60.0
@@ -43,6 +45,8 @@ class RecFX extends "res://fx/fx.gd":
 	var stops: Array = []
 	var punches: Array = []
 	var shakes: Array = []
+	var probe_rng_in_picture := false
+	var picture_probes := 0
 	func hit_pause(t: float, frames: int) -> void:
 		stops.append([t, frames])
 		super.hit_pause(t, frames)
@@ -52,6 +56,11 @@ class RecFX extends "res://fx/fx.gd":
 	func shake(t: float, amount: float, pos: Vector3) -> void:
 		shakes.append([t, amount, pos])
 		super.shake(t, amount, pos)
+	func picture(key: String, make: Callable, node_name: String) -> MeshInstance3D:
+		if probe_rng_in_picture:
+			picture_probes += 1
+			rng.randf()
+		return super.picture(key, make, node_name)
 
 
 func _init() -> void:
@@ -353,6 +362,47 @@ func _routing() -> void:
 
 # ---------------------------------------------------------------- 2
 
+func _collect_cards(seen_ids: Dictionary, cards: Array) -> void:
+	for node: Node in fx.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if not mi.visible:
+			continue
+		var asset := str(mi.get_meta("combat_vfx_asset", ""))
+		if asset.is_empty():
+			continue
+		var key := "%d:%d" % [mi.get_instance_id(), int(mi.get_meta("pic_gen", -1))]
+		if seen_ids.has(key):
+			continue
+		seen_ids[key] = true
+		var mat := mi.material_override as ShaderMaterial
+		var born_v: Variant = mat.get_shader_parameter("born") if mat != null else null
+		cards.append({
+			"asset": asset,
+			"pos": mi.global_position,
+			"born": float(born_v) if born_v != null else NAN,
+			"step_now": fx.now,
+		})
+
+
+func _take_card(cards: Array, used: Dictionary, asset: String, want_born: float, want_pos: Vector3) -> Dictionary:
+	var best := -1
+	var best_dist := INF
+	for i in cards.size():
+		if used.has(i):
+			continue
+		var c: Dictionary = cards[i]
+		if str(c["asset"]) != asset or absf(float(c["born"]) - want_born) > 1e-4:
+			continue
+		var d := (c["pos"] as Vector3).distance_to(want_pos)
+		if d < best_dist:
+			best_dist = d
+			best = i
+	if best < 0:
+		return {}
+	used[best] = true
+	return cards[best]
+
+
 func _station() -> void:
 	if not blasts.has("station_fire"):
 		return
@@ -368,10 +418,12 @@ func _station() -> void:
 			points.append(WEAP.facing_point(ship, origin))
 		fx.dstate["hit_log"] = []
 		fx.rng.seed = 77
+		var rng_before: int = fx.rng.state
 		var drawn := _drawn()
 		var from_t: float = fx.now
 		WEAP.aoe_blast(fx, origin, points, str(event["kind"]), faction)
 		streams[faction] = fx.rng.state
+		_check(fx.rng.state == rng_before, "%s: aoe_blast leaves fx.rng.state unchanged" % faction)
 		var rounds: Array = fx.dstate.get("w2_rounds", []).duplicate()
 		_check(rounds.size() == (event["targets"] as Array).size(), "%s: one authored round for every ship hit (got %d)" % [faction, rounds.size()])
 		for i in rounds.size():
@@ -385,22 +437,60 @@ func _station() -> void:
 			_check(flight >= 0.08 and float(shell["t1"]) - from_t <= 0.6, "%s: round %d is seen and lands with the volley (%.2f s)" % [faction, i, flight])
 		_check(_drawn() == drawn, "%s: nothing drawn by code (%s to %s)" % [faction, str(drawn), str(_drawn())])
 		var seen := {}
-		# The struck ship moves while the shell flies: the round bends on to it.
-		ships[0].root.position += Vector3(0, 0, 3)
+		var seen_cards := {}
+		var cards: Array = []
+		# The struck ship moves while the shell flies: the round, wake cards, and hit card bend on to it.
+		var shift := Vector3(0, 0, 3)
+		ships[0].root.position += shift
 		for i in 36:
 			fx.step(DT)
+			_collect_cards(seen_cards, cards)
 			for node: Node in fx.find_children("*", "MeshInstance3D", true, false):
 				if (node as MeshInstance3D).visible:
 					seen[str(node.get_meta("combat_vfx_asset", node.get_meta("pic_key", "")))] = true
 		_check(_drawn() == drawn, "%s: nothing drawn by code while the shells fly" % faction)
+		_check(fx.rng.state == rng_before, "%s: deferred station wake and hit callbacks keep fx.rng.state unchanged" % faction)
 		if rounds.size() == 2:
-			_check(_lands(rounds[0]).distance_to(points[0] + Vector3(0, 0, 3)) < 0.6, "%s: the round follows a ship that moves (%.2f away)"
-				% [faction, _lands(rounds[0]).distance_to(points[0] + Vector3(0, 0, 3))])
+			var core_id := "wpn_impact_kinetic_core" if bool(SUBSTANCE.of(faction)["kinetic_core"]) else "wpn_impact_energy_core"
+			var live_targets := [points[0] + shift, points[1]]
+			_check(_lands(rounds[0]).distance_to(live_targets[0]) < 0.6, "%s: the round follows a ship that moves (%.2f away)"
+				% [faction, _lands(rounds[0]).distance_to(live_targets[0])])
+			var used := {}
+			for g in 2:
+				var shell: Dictionary = rounds[g]
+				var muzzle: Vector3 = shell["from"]
+				var fire: float = float(shell["t0"])
+				var land: float = float(shell["t1"])
+				var flight: float = land - fire
+				var live_p: Vector3 = live_targets[g]
+				var hit_card := _take_card(cards, used, core_id, land, live_p)
+				_check(not hit_card.is_empty() and (hit_card["pos"] as Vector3).distance_to(live_p) < 0.05,
+					"%s: gun %d hit card lands on live contact at booked land time (card=%s, want=%s)" % [faction, g, str(hit_card), str(live_p)])
+				if g == 0 and not hit_card.is_empty():
+					_check((hit_card["pos"] as Vector3).distance_to(points[0]) > 2.5,
+						"%s: gun 0 hit card tracks away from booked static point" % faction)
+				var wakes_ok := true
+				var worst_wake := 0.0
+				for j in WEAP.STATION_WAKE:
+					var u := float(j + 1) / float(WEAP.STATION_WAKE + 1)
+					var at := fire + flight * u
+					var want_wake := muzzle + (live_p - muzzle) * u
+					var wc := _take_card(cards, used, "wpn_trail_exhaust_plume", at, want_wake)
+					if wc.is_empty():
+						wakes_ok = false
+						worst_wake = INF
+					else:
+						var err := (wc["pos"] as Vector3).distance_to(want_wake)
+						worst_wake = maxf(worst_wake, err)
+						wakes_ok = wakes_ok and err < 0.05
+				_check(wakes_ok, "%s: gun %d all %d wake cards lie on muzzle-to-live line at booked times (worst=%.4f)"
+					% [faction, g, WEAP.STATION_WAKE, worst_wake])
 		_check(seen.has("wpn_muzzle_flash_heavy"), "%s: the station's guns flash (%s)" % [faction, str(seen.keys())])
 		_check(fx.stops.is_empty(), "%s: a station volley never stops the clock" % faction)
 		_check(fx.dstate["hit_log"].any(func(n): return n["what"] == "aoe_blast" and n["fam"] == "station" and n["targets"] == 2), "%s: logged as a station volley" % faction)
 		_close()
 	_check(streams.values().all(func(state): return state == streams["sunward"]), "the station's volley costs every faction the same draws")
+	_station_tracking_edge_cases()
 	# No live ship at the point, a point on the station itself, and none at all: no error, and no shell into nowhere.
 	_open()
 	WEAP.aoe_blast(fx, Vector3.ZERO, [], "station_fire", "sunward")
@@ -408,6 +498,217 @@ func _station() -> void:
 	WEAP.aoe_blast(fx, Vector3.ZERO, [Vector3.ZERO, Vector3.INF, Vector3(40, 0, 0)], "station_fire", "sunward")
 	_step(0.5)
 	_check(fx.round_log == null, "the round log is closed after a volley")
+	_close()
+
+
+func _station_tracking_edge_cases() -> void:
+	var origin := Vector3(0, 1.6, 0)
+
+	# 1. Landing-frame ship move + callback rng isolation: _update_round_tracks drops tracks at now >= until, so the
+	# hit callback must refresh surface contact itself and preserve booked birth time and fx.rng.state.
+	_open("high")
+	var ship = _ship("L", "meridian", Vector3(60, 0, -12))
+	_step(0.1)
+	var pt0: Vector3 = WEAP.facing_point(ship, origin)
+	fx.rng.seed = 901
+	var rng_before: int = fx.rng.state
+	WEAP.aoe_blast(fx, origin, [pt0], "station_fire", "sunward")
+	_check(fx.rng.state == rng_before, "landing-frame case: aoe_blast preserves fx.rng.state")
+	var round0: Dictionary = fx.dstate["w2_rounds"][0]
+	var land0: float = float(round0["t1"])
+	var seen_cards := {}
+	var cards: Array = []
+	fx.probe_rng_in_picture = true
+	while fx.now + DT < land0:
+		fx.step(DT)
+		_collect_cards(seen_cards, cards)
+	var late_shift := Vector3(0, 0, 4.0)
+	ship.root.position += late_shift
+	for i in 4:
+		fx.step(DT)
+		_collect_cards(seen_cards, cards)
+	var used := {}
+	var hit_late := _take_card(cards, used, "wpn_impact_kinetic_core", land0, pt0 + late_shift)
+	_check(not hit_late.is_empty() and (hit_late["pos"] as Vector3).distance_to(pt0 + late_shift) < 0.05,
+		"landing-frame move: hit card refreshes surface contact on landing step (card=%s, want=%s)" % [str(hit_late), str(pt0 + late_shift)])
+	_check(not hit_late.is_empty() and absf(float(hit_late["born"]) - land0) < 1e-4 and absf(float(hit_late["step_now"]) - land0) > 0.0005,
+		"landing-frame move: hit card keeps booked land birth time instead of fx.now (%s)" % str(hit_late))
+	_check(fx.picture_probes >= WEAP.STATION_WAKE + 1 and fx.rng.state == rng_before,
+		"deferred wake and hit callbacks save and restore fx.rng.state (probes=%d)" % fx.picture_probes)
+	_close()
+
+	# 2. Ship dying mid-flight: hit and post-death wake cards seat on last_displayed_contact_frame.
+	_open("high")
+	var dying = _ship("D", "meridian", Vector3(60, 0, -12))
+	_step(0.1)
+	var pt_d: Vector3 = WEAP.facing_point(dying, origin)
+	fx.rng.seed = 902
+	rng_before = fx.rng.state
+	WEAP.aoe_blast(fx, origin, [dying], "station_fire", "sunward")
+	var rd: Dictionary = fx.dstate["w2_rounds"][0]
+	var muzzle_d: Vector3 = rd["from"]
+	var fire_d: float = float(rd["t0"])
+	var land_d: float = float(rd["t1"])
+	var flight_d: float = land_d - fire_d
+	var alive_shift := Vector3(0, 0, 3.5)
+	dying.root.position += alive_shift
+	seen_cards = {}
+	cards = []
+	for i in 2:
+		fx.step(DT)
+		_collect_cards(seen_cards, cards)
+	DEATH._hide_ship(fx, dying)
+	dying.root.position += Vector3(0, 0, 50.0)   # hidden root drifts away; last_displayed_contact_frame must win
+	for i in 34:
+		fx.step(DT)
+		_collect_cards(seen_cards, cards)
+	used = {}
+	var want_dead := pt_d + alive_shift
+	var hit_dead := _take_card(cards, used, "wpn_impact_kinetic_core", land_d, want_dead)
+	var last_wake_u := float(WEAP.STATION_WAKE) / float(WEAP.STATION_WAKE + 1)
+	var last_wake_at := fire_d + flight_d * last_wake_u
+	var want_dead_wake := muzzle_d + (want_dead - muzzle_d) * last_wake_u
+	var wake_dead := _take_card(cards, used, "wpn_trail_exhaust_plume", last_wake_at, want_dead_wake)
+	_check(not hit_dead.is_empty() and (hit_dead["pos"] as Vector3).distance_to(want_dead) < 0.05,
+		"mid-flight death: hit card seats on last_displayed_contact_frame (card=%s, want=%s)" % [str(hit_dead), str(want_dead)])
+	_check(not wake_dead.is_empty() and (wake_dead["pos"] as Vector3).distance_to(want_dead_wake) < 0.05,
+		"mid-flight death: post-death wake card tracks last_displayed_contact_frame (card=%s, want=%s)" % [str(wake_dead), str(want_dead_wake)])
+	_check(fx.rng.state == rng_before, "mid-flight death: fx.rng.state unchanged")
+	_close()
+
+	# 3. Freed ship node mid-flight (both after a displayed frame and before any displayed frame): zero errors, finite pose.
+	for had_frame in [true, false]:
+		_open("high")
+		var doomed = _ship("F", "meridian", Vector3(60, 0, -12))
+		if had_frame:
+			_step(0.1)
+		var pt_f: Vector3 = WEAP.facing_point(doomed, origin)
+		fx.rng.seed = 903
+		rng_before = fx.rng.state
+		WEAP.aoe_blast(fx, origin, [doomed], "station_fire", "sunward")
+		var rf: Dictionary = fx.dstate["w2_rounds"][0]
+		var land_f: float = float(rf["t1"])
+		var shift_f := Vector3(0, 0, 2.5) if had_frame else Vector3.ZERO
+		seen_cards = {}
+		cards = []
+		if had_frame:
+			doomed.root.position += shift_f
+			for i in 2:
+				fx.step(DT)
+				_collect_cards(seen_cards, cards)
+		doomed.root.free()
+		for i in 36:
+			fx.step(DT)
+			_collect_cards(seen_cards, cards)
+		used = {}
+		var want_f := pt_f + shift_f
+		var hit_f := _take_card(cards, used, "wpn_impact_kinetic_core", land_f, want_f)
+		_check(not hit_f.is_empty() and (hit_f["pos"] as Vector3).is_finite() and (hit_f["pos"] as Vector3).distance_to(want_f) < 0.05,
+			"freed ship node (displayed=%s): hit card lands safely at last finite contact (%s, want=%s)" % [had_frame, str(hit_f), str(want_f)])
+		_check(fx.rng.state == rng_before, "freed ship node (displayed=%s): fx.rng.state unchanged" % had_frame)
+		_close()
+
+	# 4. No ship on hex / empty aim fallback + non-finite aim fallback + _track_rounds early return.
+	_open("high")
+	var bare_pt := Vector3(45, 0, 12)
+	fx.rng.seed = 904
+	rng_before = fx.rng.state
+	WEAP.aoe_blast(fx, origin, [bare_pt], "station_fire", "sunward")
+	_check((fx.dstate.get("round_tracks", []) as Array).is_empty(), "no ship on hex: _track_rounds skips tracking and returns empty aim")
+	var rb: Dictionary = fx.dstate["w2_rounds"][0]
+	var muzzle_b: Vector3 = rb["from"]
+	var fire_b: float = float(rb["t0"])
+	var land_b: float = float(rb["t1"])
+	var flight_b: float = land_b - fire_b
+	seen_cards = {}
+	cards = []
+	for i in 36:
+		fx.step(DT)
+		_collect_cards(seen_cards, cards)
+	used = {}
+	var hit_bare := _take_card(cards, used, "wpn_impact_kinetic_core", land_b, bare_pt)
+	var bare_wakes_ok := true
+	for j in WEAP.STATION_WAKE:
+		var u := float(j + 1) / float(WEAP.STATION_WAKE + 1)
+		var at := fire_b + flight_b * u
+		var want_w := muzzle_b + (bare_pt - muzzle_b) * u
+		var wc := _take_card(cards, used, "wpn_trail_exhaust_plume", at, want_w)
+		bare_wakes_ok = bare_wakes_ok and not wc.is_empty() and (wc["pos"] as Vector3).distance_to(want_w) < 0.05
+	_check(not hit_bare.is_empty() and (hit_bare["pos"] as Vector3).distance_to(bare_pt) < 0.05 and bare_wakes_ok,
+		"no ship on hex: wake and hit cards fall back cleanly to booked static point")
+	_check(fx.rng.state == rng_before, "no ship on hex: fx.rng.state unchanged")
+	fx.round_log = [{"round": {}}]
+	_check(WEAP._track_rounds(fx, null, {"p": bare_pt, "n": Vector3.UP}, origin, 1.0).is_empty(),
+		"_track_rounds returns empty Dictionary when no ship is present")
+	fx.round_log = []
+	var temp_ship = _ship("E", "meridian", Vector3(30, 0, 0))
+	_check(WEAP._track_rounds(fx, temp_ship, {"p": bare_pt, "n": Vector3.UP}, origin, 1.0).is_empty(),
+		"_track_rounds returns empty Dictionary when round_log is empty")
+	fx.round_log = null
+	_check(WEAP._station_live_point(null, {}, bare_pt, true) == bare_pt
+		and WEAP._station_live_point(null, {"p": Vector3.INF}, bare_pt, false) == bare_pt
+		and WEAP._station_live_point(null, {"p": Vector3(NAN, 0, 0)}, bare_pt, false) == bare_pt,
+		"non-finite or empty aim falls back cleanly to booked static point")
+	_close()
+
+	# 5. Multi-gun volley with 3 distinct moving targets: zero loop aliasing across guns.
+	_open("high")
+	var fleet := [
+		_ship("M0", "meridian", Vector3(55, 0, -15)),
+		_ship("M1", "meridian", Vector3(-25, 0, 52)),
+		_ship("M2", "meridian", Vector3(-48, 0, -30)),
+	]
+	_step(0.1)
+	var pts_m: Array[Vector3] = []
+	for sh in fleet:
+		pts_m.append(WEAP.facing_point(sh, origin))
+	fx.rng.seed = 905
+	rng_before = fx.rng.state
+	WEAP.aoe_blast(fx, origin, fleet, "station_fire", "sunward")
+	var rounds_m: Array = fx.dstate.get("w2_rounds", []).duplicate()
+	var shifts := [Vector3(0, 0, 4.0), Vector3(-3.5, 0, -2.0), Vector3(2.5, 1.5, 3.0)]
+	for g in 3:
+		fleet[g].root.position += shifts[g]
+	seen_cards = {}
+	cards = []
+	for i in 45:
+		fx.step(DT)
+		_collect_cards(seen_cards, cards)
+	used = {}
+	var multi_ok := rounds_m.size() == 3
+	for g in 3:
+		var rm: Dictionary = rounds_m[g]
+		var muzzle_m: Vector3 = rm["from"]
+		var fire_m: float = float(rm["t0"])
+		var land_m: float = float(rm["t1"])
+		var flight_m: float = land_m - fire_m
+		var live_m: Vector3 = pts_m[g] + shifts[g]
+		var hm := _take_card(cards, used, "wpn_impact_kinetic_core", land_m, live_m)
+		multi_ok = multi_ok and not hm.is_empty() and (hm["pos"] as Vector3).distance_to(live_m) < 0.05 \
+			and (hm["pos"] as Vector3).distance_to(pts_m[g]) > 2.0
+		for j in WEAP.STATION_WAKE:
+			var u := float(j + 1) / float(WEAP.STATION_WAKE + 1)
+			var at := fire_m + flight_m * u
+			var want_wm := muzzle_m + (live_m - muzzle_m) * u
+			var wm := _take_card(cards, used, "wpn_trail_exhaust_plume", at, want_wm)
+			multi_ok = multi_ok and not wm.is_empty() and (wm["pos"] as Vector3).distance_to(want_wm) < 0.05
+	_check(multi_ok, "multi-gun volley tracks all 3 distinct moving targets without aliasing aims or wakes")
+	_check(fx.rng.state == rng_before, "multi-gun volley preserves fx.rng.state")
+	_close()
+
+	# 6. Encounter reset mid-flight drops queued wake and hit callbacks cleanly.
+	_open("high")
+	var reset_ship = _ship("R", "meridian", Vector3(60, 0, -12))
+	_step(0.1)
+	WEAP.aoe_blast(fx, origin, [reset_ship], "station_fire", "sunward")
+	fx.step(DT)
+	fx.reset_encounter()
+	seen_cards = {}
+	cards = []
+	for i in 36:
+		fx.step(DT)
+		_collect_cards(seen_cards, cards)
+	_check(cards.is_empty(), "reset_encounter mid-flight drops queued station wake and hit callbacks cleanly (%d)" % cards.size())
 	_close()
 
 

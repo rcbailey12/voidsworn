@@ -11,6 +11,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const Sfx := preload("res://audio/sfx.gd")
 const Music := preload("res://music/music_player.gd")
 const DeathAudio := preload("res://audio/death_audio.gd")
+const DeathFx := preload("res://fx/fx_death.gd")
 const Weight := preload("res://fx/weapon_weight.gd")
 const WeaponMix := preload("res://audio/weapon_mix.gd")
 const Hulls := preload("res://render/hull_table.gd")
@@ -34,6 +35,9 @@ class FakeFX extends Node:
 	var ships := {}
 	var _death_slow_left := 0.0
 	var reduce_flashing := false
+	var _sfx: Node = null
+	func sound() -> Node:
+		return _sfx
 
 var fails := 0
 var finished: Array = []
@@ -670,6 +674,27 @@ func _hull_cooldowns() -> void:
 	finished.append("B16A")
 
 
+func _station_death(reduce := false, hush := [], first := true) -> Dictionary:
+	var fx := FakeFX.new()
+	fx.reduce_flashing = reduce
+	fx._sfx = s
+	root.add_child(fx)
+	var guns := _db("battle_sfx")
+	var undo := Callable()
+	if not hush.is_empty():
+		undo = _hush(hush[0], hush[1])
+		await process_frame
+	var t0 := Sfx._now()
+	DeathFx._station_boom(fx, Vector3.ZERO, "sunward", first)
+	var t1 := Sfx._now()
+	var ducks: Array = (s._dips.get("duck", []) as Array).duplicate(true)
+	var low: Dictionary = await _lowest()
+	if undo.is_valid():
+		undo.call()
+	fx.free()
+	return {"music": low.music, "guns": low.guns - guns, "ducks": ducks, "t0": t0, "t1": t1, "names": _names()}
+
+
 func _reduce_flashing() -> void:
 	var runs: Array = []
 	for reduce in [false, true]:
@@ -679,6 +704,46 @@ func _reduce_flashing() -> void:
 		_check(_names().count("bass_drop") == 1, "B17A: the core flash has its bass with Reduce flashing %s" % ("on" if reduce else "off"))
 		_check(is_equal_approx(lows[1], DeathAudio.CORE_DUCK_DB), "B17A: the mix ducks under the core flash with Reduce flashing %s (%.1f dB)" % ["on" if reduce else "off", lows[1]])
 	_check(runs[0] == runs[1], "B17A: the whole death sounds the same either way")
+
+	# Issue 4728 (B17A station gap): Reduce flashing softens light only, so a station death keeps boom_l and mix_duck.
+	var station_runs: Array = []
+	for reduce in [false, true]:
+		_fresh()
+		var res: Dictionary = await _station_death(reduce)
+		station_runs.append([res.music, res.guns, res.names])
+		var tag := "on" if reduce else "off"
+		_check(res.names == ["boom_l"], "B17A: station first blast plays boom_l with Reduce flashing %s (%s)" % [tag, str(res.names)])
+		var duck_ok: bool = res.ducks.size() == 1 \
+			and is_equal_approx(float(res.ducks[0][0]), DeathAudio.CORE_DUCK_DB) \
+			and float(res.ducks[0][1]) >= float(res.t0) + DeathAudio.CORE_DUCK_S - 0.05 \
+			and float(res.ducks[0][1]) <= float(res.t1) + DeathAudio.CORE_DUCK_S + 0.05
+		_check(duck_ok and is_equal_approx(float(res.music), DeathAudio.CORE_DUCK_DB) and is_equal_approx(float(res.guns), DeathAudio.CORE_DUCK_DB),
+			"B17A: station first blast calls mix_duck(CORE_DUCK_DB, CORE_DUCK_S) with Reduce flashing %s (music %.1f, guns %.1f dB, ducks %s)"
+			% [tag, res.music, res.guns, str(res.ducks)])
+	_check(station_runs[0] == station_runs[1], "B17A: station death sounds and ducks the same with Reduce flashing on or off")
+
+	_fresh()
+	var second: Dictionary = await _station_death(true, [], false)
+	_check(second.names == ["boom_m"] and (second.ducks as Array).is_empty() and is_zero_approx(float(second.guns)),
+		"B17A: station follow-up blast plays boom_m without a second mix_duck (names=%s, guns=%.1f dB)" % [str(second.names), second.guns])
+
+	for mute in [["Sound off", false, 0.8, 1.0], ["Effects at 0", true, 0.8, 0.0], ["Volume at 0", true, 0.0, 1.0]]:
+		_fresh()
+		_settings(mute[1], mute[2], mute[3])
+		var muted: Dictionary = await _station_death(true)
+		_check((muted.ducks as Array).is_empty() and is_zero_approx(float(muted.music)) and is_zero_approx(float(muted.guns)),
+			"B17A+B14A: station death under Reduce flashing with %s suppresses mix_duck (music %.1f, guns %.1f dB)" % [mute[0], muted.music, muted.guns])
+
+	for hush in HUSHES:
+		var cut: bool = hush[0] != "ui"
+		var want := 0.0 if cut else DeathAudio.CORE_DUCK_DB
+		var label := "%s at zero gain" % hush[0] if hush[1] == "zero" else "%s muted" % hush[0]
+		_fresh()
+		var res_h: Dictionary = await _station_death(true, hush)
+		_check(((res_h.ducks as Array).is_empty() if cut else (res_h.ducks as Array).size() == 1)
+			and is_equal_approx(float(res_h.music), want) and is_equal_approx(float(res_h.guns), want),
+			"B17A+B14A: station death under Reduce flashing with %s %s (music %.1f, guns %.1f dB)"
+			% [label, "suppresses mix_duck" if cut else "still ducks", res_h.music, res_h.guns])
 	finished.append("B17A")
 
 

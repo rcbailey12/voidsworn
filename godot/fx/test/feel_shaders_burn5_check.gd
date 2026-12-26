@@ -346,7 +346,8 @@ func _station() -> void:
 	await _drop(run[1], fx)
 	run = _fall(true, true)
 	for i in 60: run[0].step(1.0 / FPS)
-	_check(run[2].plays.size() == 3 and run[2].ducks.is_empty(), "Reduce Flashing keeps the sound and drops the dip, as on a ship's core")
+	_check(run[2].plays.size() == 3 and run[2].ducks.size() == 1 and is_equal_approx(run[2].ducks[0][0], run[4]) and run[2].ducks[0][1] < 0.0,
+		"Reduce Flashing keeps the sound and the dip, as on a ship's core")
 	await _drop(run[1], run[0])
 	run = _fall(true)
 	run[0].reset_encounter()
