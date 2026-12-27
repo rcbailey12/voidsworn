@@ -168,7 +168,7 @@ func _faults() -> Array:
 	var ship: Rect2 = tc.paper_doll_hull_rect
 	var words: Array = tc.items.map(_rect)
 	var loose: Array = tc.items.filter(func(it): return not it.get("pill", false)).map(_rect)   # a pill's own words lie on it
-	var marks: Array = tc.impact.marks.map(func(m): return m.r).filter(func(r): return r.has_area()) + tc.gun_icons.map(func(g): return g.r) + tc.trait_icons.map(func(t): return t.r) + [tc.close_rect] + tc.pills.map(func(p): return p.r)
+	var marks: Array = tc.impact.marks.map(func(m): return m.r) + tc.gun_icons.map(func(g): return g.r) + tc.trait_icons.map(func(t): return t.r) + [tc.close_rect] + tc.pills.map(func(p): return p.r)
 	for i in words.size():
 		if not card.encloses(words[i]) or float(tc.items[i].size) < 17.0 or str(tc.items[i].t).ends_with("..."):
 			bad.append("%s is cut, small or off the card" % tc.items[i].t)
@@ -183,6 +183,16 @@ func _faults() -> Array:
 		for j in range(i + 1, marks.size()):
 			if marks[i].grow(-0.5).intersects(marks[j].grow(-0.5)):
 				bad.append("mark %s touches %s" % [marks[i], marks[j]])
+	# No mark is left out, however low the well. The result wears one, the hull or a skull, and a skull stands in a ring filled by its odds.
+	for m: Dictionary in tc.impact.marks:
+		if minf(m.r.size.x, m.r.size.y) < 15.0 * tc.k:
+			bad.append("the %s mark is missing or tiny (%s)" % [m.id, m.r])
+	var signs: Array = tc.impact.marks.filter(func(m): return m.id in ["hull", "skull"])
+	var kill_rings: Array = tc.impact.rings.filter(func(r): return not r.has("sight"))
+	if signs.size() != 1 or signs[0].id != ("skull" if tc.impact.kill else "hull") or kill_rings.size() != (1 if tc.impact.kill else 0):
+		bad.append("the result wears %s and %d rings" % [signs, kill_rings.size()])
+	elif tc.impact.kill and (absf(kill_rings[0].part - int(" ".join(_words("kill_odds"))) / 100.0) > 0.001 or not kill_rings[0].c.is_equal_approx(signs[0].r.get_center()) or kill_rings[0].r - kill_rings[0].w * 0.5 < signs[0].r.size.x * 0.5):
+		bad.append("the ring %s does not stand round the skull %s with its odds" % [kill_rings[0], signs[0].r])
 	for ring: Dictionary in tc.impact.rings:
 		var box := Rect2(ring.c, Vector2.ZERO).grow(ring.r + ring.w * 0.5)
 		if not well.grow(1.0).encloses(box) or box.grow(-0.5).intersects(ship) or loose.any(func(w): return w.grow(-0.5).intersects(box.grow(-1.0))):
@@ -716,6 +726,15 @@ func _attacks() -> void:
 	for returns: Dictionary in [{}, {"gun": "Ion lance", "hit": 50, "dmg": 9, "guns": 1}]:
 		_pin(_foe({"hp": 5.0, "shp": 6.0, "burn_line": "2-hex burn: 1 of 1 guns", "returns": returns, "weapon_odds": [_gun(4, 90, 1, 20, 2.0, 18.0)]}), 1.3, 345.0, 190.0)
 		check(tc.squeeze == 1 and _words("best") == ["90%", "to hit"] and _words("kill_word") == ["MAY KILL"] and _faults().is_empty(), "a squeezed burn card keeps its hit chance (%s, %s)" % [tc.items.map(func(it): return it.t), _faults()])
+	# The same rehearsal on a ship with no shield, which has odds to show: the skull and its ring stand in the lowest well, with both pills.
+	for k: float in [0.9, 1.0, 1.15, 1.3]:
+		for room: float in [190.0, 100.0]:   # the second is less than any card needs, so this is as low as the picture goes
+			for more: Dictionary in [{}, {"regen_tag": "+3/rd · RISES", "name": "Silent Procession", "hp": 5.0, "sections": _secs([[2, 10], [0, 11], [3, 9]])}]:
+				_pin(_foe({"hp": 5.0, "shp": 0.0, "shMax": 0.0, "burn_line": "2-hex burn: 1 of 1 guns", "returns": {"gun": "Ion lance", "hit": 50, "dmg": 18, "guns": 1}, "weapon_odds": [_gun(0, 90, 1, 20, 0.0, 18.0)]}.merged(more, true)), k, 345.0, room)
+				var skull: Array = tc.impact.marks.filter(func(m): return m.id == "skull" and m.r.has_area())
+				var ring: Array = tc.impact.rings.filter(func(r): return is_equal_approx(r.part, 0.9))
+				check(tc.squeeze == 1 and skull.size() == 1 and ring.size() == 1 and _words("kill_odds") == ["90%"] and _words("kill_word") == ["MAY KILL"] and _words("best") == ["90%", "to hit"] and _words("returns") == ["18", "return fire"] and _faults().is_empty(),
+					"scale %.2f, room %d, %s: a squeezed kill keeps its skull, its ring and both pills (%s, %s, %s)" % [k, int(room), tc.pinned_data.name, skull, ring, _faults()])
 	# With no guns in the well, the skull and its words fill the column, and what the hull has and the volley's total are still in it.
 	for case: Array in [[0.0, 190.0], [6.0, 190.0], [0.0, 0.0]]:
 		_pin(_foe({"hp": 5.0, "shp": case[0], "weapon_odds": [_gun(0, 90, 1, 20, 2.0, 18.0)]}), 1.3, 345.0, case[1])

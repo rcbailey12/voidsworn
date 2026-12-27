@@ -2236,7 +2236,7 @@ func _section_loss(secs: Array, take: int) -> PackedInt32Array:
 
 
 # What is left: the hull after an average volley, or the skull with the least odds of a kill round it. The words stand under their
-# mark, which gives up its size first in a low well.
+# mark. In a low well the mark gives up size first, down to 30 px for a skull in its ring, and then the words do, the lower first.
 func _layout_result(r: Rect2) -> void:
 	var fk: Dictionary = forecast.hull
 	var sure: bool = fk.word == "DESTROYED"
@@ -2254,17 +2254,15 @@ func _layout_result(r: Rect2) -> void:
 		tip = _forecast_tip("hull", fk)
 	if not wide and _idle_line() != "":   # with no guns in the well, the one that stays out says why here
 		tip = "%s. %s" % [tip.get_slice(". ", 0).trim_suffix("."), _idle_line()]
-	var words := 0.0
-	for s: Array in said:
-		while s[2] > 17.0 and _width(s[0], s[1], s[2]) > r.size.x:
+	var words := func() -> float: return said.reduce(func(sum: float, s: Array) -> float: return sum + (_text_h(s[1], s[2]) if s[0] != "" else 0.0), 0.0)
+	for s: Array in [said[1], said[0]]:
+		while s[2] > 17.0 and (_width(s[0], s[1], s[2]) > r.size.x or words.call() > r.size.y - px(30 if impact.kill else 20)):
 			s[2] -= 1.0
-		words += _text_h(s[1], s[2]) if s[0] != "" else 0.0
-	var mark := minf(px(78 if impact.kill else 34), r.size.y - words)
-	mark = mark if mark >= px(20) else 0.0
-	var y := roundf(r.position.y + (r.size.y - words - mark) * 0.5)
+	var mark := minf(px(78 if impact.kill else 34), r.size.y - words.call())
+	var y := roundf(r.position.y + (r.size.y - words.call() - mark) * 0.5)
 	var c := Vector2(roundf(r.get_center().x), y + mark * 0.5)
 	var sz := mark * (0.59 if impact.kill else 1.0)
-	if impact.kill and mark > 0.0:
+	if impact.kill:
 		impact.rings.append({"c": c, "r": mark * 0.46, "w": mark * 0.077, "part": bound / 100.0, "col": LOSS_INK})
 	impact.marks.append({"id": "skull" if impact.kill else "hull", "r": Rect2(c - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), "col": TEXT})
 	_add_meter("hull", r)
