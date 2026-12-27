@@ -12,7 +12,8 @@ const HullTable := preload("res://render/hull_table.gd")
 const Derive := preload("res://rules/derive.gd")
 const COMMAND_ICONS := {"barrage": "fire_effect", "hunt": "torpedo", "surge": "ram", "iron": "shield", "restore": "repair", "scramble": "wings"}
 const PAD := 12
-const MASTERY_ROOM := 324   # design px. "Mastery 11/11" and "Next: Seasoned Command" on one line
+const RING := 1.35   # a shield ring is drawn round a hull this much larger, so it passes outside the corners of its box
+const MASTERY_ROOM := 340   # design px. "Mastery 10/11" and "Next: Seasoned Command" on one line, with room for rounded font sizes
 
 static func build(ui, L: Dictionary) -> Control:
 	var right: VBoxContainer = ui.vbox(16)
@@ -78,8 +79,8 @@ static func _fleet(ui, width: float) -> Control:
 	var well := _padded(T3.recess(PanelContainer.new(), k), "StartingFleet", k)
 	well.set_meta("flag_hid", flag_hid)
 	well.set_meta("roster", fleet)
-	well.tooltip_text = "%s %s, %d ships: %s." % ["Alternate starting" if roster.alt else "Starting", "bio-fleet" if str(C.picked_faction) == "chorus" else "fleet",
-		fleet.size(), ", ".join(PackedStringArray(fleet.map(func(hid): return str(C.HULLS[hid].n))))]
+	well.tooltip_text = "{0} {1}fleet, {2} {1}ships: {3}.".format(["Alternate starting" if roster.alt else "Starting", "bio-" if str(C.picked_faction) == "chorus" else "",
+		fleet.size(), ", ".join(PackedStringArray(fleet.map(func(hid): return str(C.HULLS[hid].n))))])
 	if C.MODULES.has(roster.mod): well.tooltip_text += "\nThe carrier starts with a " + str(C.MODULES[roster.mod].n).to_lower() + "."
 	well.tooltip_text += "\nFlagship: " + str(C.HULLS[flag_hid].n) + "."
 	well.add_child(T3.hex_floor(k))
@@ -99,10 +100,11 @@ static func _fleet(ui, width: float) -> Control:
 	label.size_flags_vertical = Control.SIZE_SHRINK_END
 	lane.add_child(label)
 	var figures := built(ui, roster)
-	var hulls := fleet.map(func(hid):
-		var code: String = HullTable.code_for(str(C.HULLS[hid].get("fac", C.picked_faction)), str(C.HULLS[hid].cls))
+	var hulls := range(fleet.size()).map(func(i):
+		var code: String = HullTable.code_for(str(C.HULLS[fleet[i]].get("fac", C.picked_faction)), str(C.HULLS[fleet[i]].cls))
 		var art: Texture2D = Kit.silhouette(code)
-		return {"art": art, "long": HullTable.drawn_length(code, str(C.HULLS[hid].cls)), "thin": art.get_size().aspect() if art != null else 3.0})
+		var size: Vector2 = Vector2(1.0, 1.0 / art.get_size().aspect() if art != null else 0.33) * HullTable.drawn_length(code, str(C.HULLS[fleet[i]].cls))
+		return {"art": art, "size": size, "room": size * (RING if figures[i].shMax > 0 else 1.0)})
 	var first := fleet.find(flag_hid)   # the flagship stands under its flag
 	for i: int in [first] + range(fleet.size()).filter(func(n): return n != first): lane.add_child(_ship(ui, i, fleet[i], figures[i], hulls, column))
 	body.add_child(lane)
@@ -115,7 +117,7 @@ static func _ship(ui, i: int, hid: String, figures: Dictionary, hulls: Array, co
 	var box: VBoxContainer = ui.vbox(6)
 	box.name = "ShipColumn%d" % i
 	box.tooltip_text = "%s\n%sHull %s." % [C.HULLS[hid].n, "Shields %s. " % C.numstr(figures.shMax) if figures.shMax > 0 else "", C.numstr(figures.maxHp)]
-	var cell := _area("Hull", Vector2(0, Kit.px(56, k)))
+	var cell := _area("Hull", Vector2(0, Kit.px(56, k)), func(at): DeckParts._paint(at, at.get_meta("ring", [])))
 	cell.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(cell)
 	var hull := TextureRect.new()
@@ -124,16 +126,13 @@ static func _ship(ui, i: int, hid: String, figures: Dictionary, hulls: Array, co
 	hull.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	hull.modulate = T3.colour(&"text")
 	cell.add_child(hull)
-	if figures.shMax > 0:
-		var ring := _area("ShieldRing", Vector2.ZERO, func(at): DeckParts._paint(at, DeckParts.ring_marks(cell.size * 0.5, DeckParts.ring_radii(hull.size, k), 1.0, k)))
-		ring.set_anchors_preset(Control.PRESET_FULL_RECT)
-		cell.add_child(ring)
 	# One scale for the whole fleet: as large as the longest and the tallest hull allow, with room for the rings.
 	cell.resized.connect(func():
-		var scale := 16.0 * k
-		for each: Dictionary in hulls: scale = minf(scale, minf((cell.size.x - 34 * k) / each.long, (cell.size.y - 24 * k) / each.long * each.thin))
-		hull.size = (Vector2(1.0, 1.0 / hulls[i].thin) * hulls[i].long * maxf(scale, 0.0)).round()
-		hull.position = ((cell.size - hull.size) * 0.5).round())
+		var scale := Vector2.ONE * 16 * k
+		for each: Dictionary in hulls: scale = scale.min((cell.size - Vector2(26, 24) * k) / each.room)
+		hull.size = (hulls[i].size * maxf(minf(scale.x, scale.y), 0.0)).round()
+		hull.position = ((cell.size - hull.size) * 0.5).round()
+		if figures.shMax > 0: cell.set_meta("ring", DeckParts.ring_marks(cell.size * 0.5, DeckParts.ring_radii(hull.size * RING, k), 1.0, k)))
 	var row: BoxContainer = ui.vbox(0) if column < Kit.px(136, k) else ui.hbox(16)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row)

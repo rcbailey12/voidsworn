@@ -8,11 +8,15 @@ const MATRIARCH := "THE MATRIARCH OF NINE THROATS"
 # The strip's form for three ships and for five, at each of WINDOWS.
 const STRIPS := [["numbered", "numbered"], ["numbered", "numbered"], ["numbered", "numbered"], ["numbered", "compact"],
 	["numbered", "compact"], ["numbered", "single"], ["compact", "single"], ["numbered", "numbered"]]
-const LEVELS := [1, 4, 11, 4, 11, 1, 4, 11]   # Mastery at each window: a flagship at Mk I, at Mk II, and with a capstone
+const LEVELS := [1, 3, 4, 9, 10, 11]   # Mastery, another for each admiral and window: a flagship at Mk I, at Mk II, and with a capstone
+const SUNWARD := ["vex", "malek", "ashgrove", "thale"]
 const PARTS := ["StartingFleet", "AdmiralBand", "DeskFoot"]
 const ROWS := 9
 
 var oracle
+var rings := 0
+var tightest := INF
+var outlines := {}   # a silhouette's texture to its outermost opaque pixels
 
 func run() -> void:
 	root.content_scale_size = Vector2i.ZERO
@@ -84,6 +88,31 @@ func strip_form(column: Control) -> String:
 func lineage_links() -> Array:
 	return part("DeskRight").find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "lineage")
 
+# The corners of a silhouette's opaque pixels, from its middle, as shares of its size. Only the outermost: a ring round them
+# is round every pixel.
+func outline(art: Texture2D) -> PackedVector2Array:
+	if not outlines.has(art):
+		var image := art.get_image()
+		var corners := PackedVector2Array()
+		for y in image.get_height():
+			var solid := range(image.get_width()).filter(func(x): return image.get_pixel(x, y).a > 0.05)
+			if solid.is_empty(): continue
+			for x: int in [solid[0], solid[-1] + 1]:
+				for edge in 2: corners.append(Vector2(x, y + edge) / Vector2(image.get_size()) - Vector2.ONE * 0.5)
+		outlines[art] = Geometry2D.convex_hull(corners)
+	return outlines[art]
+
+# How far the painted ring's inner edge clears the nearest opaque pixel. Below 0 it is drawn on the ship.
+func ring_gap(cell: Control) -> float:
+	var hull: TextureRect = cell.get_child(0)
+	var middle := hull.position + hull.size * 0.5
+	var least := INF
+	for line: Dictionary in cell.get_meta("ring", []):
+		for i in range(1, line.points.size()):
+			var out: Vector2 = (line.points[i] - line.points[i - 1]).orthogonal().normalized()   # the ring runs clockwise, so this points away from the ship
+			for pixel in outline(hull.texture): least = minf(least, out.dot(line.points[i] - middle - pixel * hull.size) - line.w * 0.5)
+	return least
+
 func right_places() -> Array:
 	return (["DeskSplit", "DeskLeft", "DeskRight", "DeskHero", "LaunchButton"] + PARTS).map(rect)
 
@@ -110,7 +139,7 @@ func check_fleet(tag: String, id: String, alt: bool) -> void:
 	var plan: Array = C.altFleetPlan(id, C.ADMIRALS[id].fac).fleet if alt else C.ADMIRALS[id].start.map(func(hid): return C.equivHull(hid, C.ADMIRALS[id].fac))
 	var ships := columns()
 	check(ships.size() == plan.size() and well.get_meta("roster", []) == plan, "%s: a column for each ship of this fleet (%s, %s)" % [tag, well.get_meta("roster", []), plan])
-	check(well.tooltip_text.begins_with("Alternate starting " if alt else "Starting "), "%s: the hover says which fleet this is" % tag)
+	check(well.tooltip_text.begins_with(("Alternate starting " if alt else "Starting ") + ("bio-fleet, %d bio-ships: " if C.picked_faction == "chorus" else "fleet, %d ships: ") % plan.size()), "%s: the hover says which fleet this is (%s)" % [tag, well.tooltip_text])
 	check(part("FlagshipFlag") != null and part("RangeLabel") != null, tag + ": the Flagship flag and the RANGE label are there")
 	if part("FlagshipFlag") == null or part("RangeLabel") == null: return
 	var flag := rect("FlagshipFlag")
@@ -122,15 +151,29 @@ func check_fleet(tag: String, id: String, alt: bool) -> void:
 	check(label.size() == 1 and label[0].text == "RANGE" and rect("RangeLabel").end.x <= first.global_position.x + 1, "%s: RANGE names the strips" % tag)
 	check(near(rect("RangeLabel").get_center().y, first.find_child("RangeStrip", true, false).get_global_rect().get_center().y, 2.0), tag + ": RANGE is on the strips' row")
 	var past := well.global_position.x
+	var spare := INF
+	var longest := 0.0
 	for column: Control in ships:
 		var at := column.get_global_rect()
 		var cell: Control = column.find_child("Hull", true, false)
 		var hull: TextureRect = cell.get_child(0)
-		var ring := column.find_child("ShieldRing", true, false)
+		var ring: Array = cell.get_meta("ring", [])
 		check(at.position.x >= past - 1 and well.get_global_rect().encloses(at), "%s: %s stands in line inside the fleet" % [tag, column.name])
 		check(hull.texture != null and hull.size.x >= 20 * ui.k and cell.get_global_rect().encloses(hull.get_global_rect()), "%s: %s has its whole hull (%s in %s)" % [tag, column.name, hull.size, cell.size])
 		check(near(hull.size.y, hull.size.x / hull.texture.get_size().aspect(), 1.0), "%s: %s keeps its shape (%s)" % [tag, column.name, hull.size])
-		check((ring != null) == (figure(column, "ShieldFigure") > 0) and (ring == null or not C.picked_faction in ["chorus", "eclipse"]), "%s: %s has a shield ring only with a shield" % [tag, column.name])
+		check(ring.is_empty() == (figure(column, "ShieldFigure") == 0) and (ring.is_empty() or not C.picked_faction in ["chorus", "eclipse"]), "%s: %s has a shield ring only with a shield" % [tag, column.name])
+		var taken := hull.size
+		longest = maxf(longest, hull.size.x / ui.k)
+		if not ring.is_empty():
+			var gap := ring_gap(cell)
+			tightest = minf(tightest, gap / ui.k); rings += 1
+			check(gap >= ui.k, "%s: %s has its ring clear of every pixel of its %s (%.1f px)" % [tag, column.name, C.HULLS[well.get_meta("roster", [])[str(column.name).to_int()]].cls, gap])
+			for line: Dictionary in ring:
+				var bounds := Rect2(line.points[0], Vector2.ZERO)
+				for spot in line.points: bounds = bounds.expand(spot)
+				check(Rect2(Vector2.ZERO, cell.size).encloses(bounds.grow(line.w * 0.5)), "%s: %s has its whole ring in its place (%s in %s)" % [tag, column.name, bounds, cell.size])
+				taken = taken.max(bounds.grow(line.w * 0.5).size)
+		spare = minf(spare, minf(cell.size.x - taken.x, cell.size.y - taken.y) / ui.k)
 		for n in words_on(column): check(at.grow(1).encloses(n.get_global_rect()), "%s: \"%s\" stays in its column" % [tag, n.text])
 		var strip: Rect2 = column.find_child("RangeStrip", true, false).get_global_rect()
 		var edge := 0.0
@@ -139,6 +182,7 @@ func check_fleet(tag: String, id: String, alt: bool) -> void:
 			check(word.at.x >= edge - 0.5 and word.at.x + wide <= strip.size.x + 0.5 and word.size >= roundi(17 * ui.k), "%s: the strip's %s is whole and clear" % [tag, word.words])
 			edge = word.at.x + wide
 		past = at.end.x
+	check(spare <= 30 or longest >= 270, "%s: the fleet is drawn as large as its place allows, or two ships at full size (%.1f design px to spare, longest %.0f)" % [tag, spare, longest])
 
 # The page against newRun: every ship's shield and hull, on the page and on its hover, and the flagship.
 func check_ships(tag: String, want: Array) -> void:
@@ -155,7 +199,7 @@ func check_right() -> void:
 	var fleets := {}
 	for w in WINDOWS.size():
 		await window(WINDOWS[w][0], WINDOWS[w][1])
-		for id: String in C.ADMIRALS: master(id, LEVELS[w])
+		for n in C.ADMIRALS.size(): master(C.ADMIRALS.keys()[n], LEVELS[(n + w) % LEVELS.size()])
 		var stood := []
 		for id: String in C.ADMIRALS:
 			for alt: bool in [false, true]:
@@ -163,9 +207,10 @@ func check_right() -> void:
 				var tag := "%dx%d %.2f %s%s" % [root.size.x, root.size.y, WINDOWS[w][1], id, " alternate" if alt else ""]
 				check_right_fit(tag, id)
 				check_fleet(tag, id, alt)
-				var key_of := "%s %s %d" % [id, alt, LEVELS[w]]
+				var level: int = LEVELS[(C.ADMIRALS.keys().find(id) + w) % LEVELS.size()]
+				var key_of := "%s %s %d" % [id, alt, level]
 				if not fleets.has(key_of): fleets[key_of] = launched(id, alt)
-				check((C.lineageBuild(id).capstone != null) == (LEVELS[w] > 8), tag + ": the capstone is chosen past level 8")
+				check(C.masteryLevel(id) == level and (C.lineageBuild(id).capstone != null) == (level > 8), tag + ": the capstone is chosen past level 8")
 				check_ships(tag, fleets[key_of])
 				for ship: Array in fleets[key_of][0]:
 					changed += int(ship[2] != int(C.HULLS[ship[0]].hp))
@@ -180,7 +225,9 @@ func check_right() -> void:
 					var title: Label = words_on(part("SelectedAdmiral").get_parent()).filter(func(n): return n.text == MATRIARCH)[0]
 					check(title.get_line_count() == 1, tag + ": the longest name keeps one line")
 				seen += 1
-	check(seen == 384 and fleets.size() == 144, "24 admirals, two fleets, eight windows, three levels of Mastery (%d, %d)" % [seen, fleets.size()])
+	check(seen == 384 and fleets.size() == 288, "24 admirals, two fleets, eight windows, six levels of Mastery (%d, %d)" % [seen, fleets.size()])
+	print("  the closest any of %d shield rings comes to its ship is %.1f design px" % [rings, tightest])
+	check(rings > 700, "the shielded fleets were all measured (%d)" % rings)
 	check(changed > 300 and bare > 60, "the built figures differ from the table's often enough to tell them apart (%d), and some ships have no shield (%d)" % [changed, bare])
 
 func check_figures() -> void:
@@ -222,6 +269,18 @@ func check_mastery() -> void:
 			check((await tip(rect("Mastery").get_center())).begins_with("Benched admirals earn 25% XP.\n"), tag + ": what a benched admiral earns is on the hover")
 			check_right_fit(tag, "thale")
 			check(right_places() == stood, tag + ": Mastery moves nothing")
+	# Clicks on admirals at every level, whose words are longer and shorter.
+	for row: Array in WINDOWS + OTHERS:
+		await window(row[0], row[1])
+		var stood := []
+		for levels: Array in [[3, 9, 10, 11], [0, 1, 2, 4], [5, 6, 7, 8]]:
+			for n in 4: master(SUNWARD[n], levels[n])
+			for n in 4:
+				await click(card_of(SUNWARD[n]).get_global_rect().get_center())
+				var now := right_places() + places()
+				if stood.is_empty(): stood = now
+				check(C.picked_admiral == SUNWARD[n] and words_on(part("Mastery"))[0].text == "Mastery %d/11" % levels[n], "a click picks %s at Mastery %d" % [SUNWARD[n], levels[n]])
+				check(now == stood, "%s %.2f: a click on %s at Mastery %d moves nothing (%s, %s)" % [row[0], row[1], SUNWARD[n], levels[n], now, stood])
 
 func check_command() -> void:
 	var swapped := 0

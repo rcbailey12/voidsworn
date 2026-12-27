@@ -239,7 +239,7 @@ func check_cards(tag: String, icon: Variant = null) -> void:
 
 # Where the parts below the summary stand. Nothing here may depend on the faction.
 func places() -> Array:
-	return cards().map(func(c): return c.get_global_rect()) + [rect("FactionTabs"), rect("RunOptionsButton"), rect("DeskRight")]
+	return cards().map(func(c): return c.get_global_rect()) + ["FactionTabs", "RunOptionsButton", "DeskRight", "LaunchButton"].map(rect)
 
 # ---------------------------------------------------------------- sections
 func check_windows() -> void:
@@ -380,14 +380,20 @@ func check_keys() -> void:
 	check(C.picked_admiral == "vex", "Space on an owned card picks it")
 
 # The longest summary the options can make, then the drawer over the page.
+# The summary's words change on a pick, and no part of the page moves with them. Only the split of the footer's own row may.
 func check_options() -> void:
 	var heat: Array = C.HEAT.keys()
-	for row: Array in WINDOWS:
+	var held := func(): return places().filter(func(at): return at != rect("RunOptionsButton")) + [Vector2(rect("RunOptionsButton").position.y, rect("RunOptionsButton").end.y)]
+	C.META.admirals.merge({"malek": true}, true)
+	C.META.mastery.merge({"vex": float(C.TB.LINEAGE_XP[3]), "malek": float(C.TB.LINEAGE_XP[3])}, true)
+	for row: Array in WINDOWS + OTHERS:
 		await window(row[0], row[1])
+		C.act("pickFaction", "sunward"); C.act("pickAdmiral", "vex")
 		C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}; C.map_trial_choice = false; ui._dirty = true
 		await frames()
 		var tag := "%s %.2f" % [row[0], row[1]]
 		check(part("RunOptionsButton").text == "Run options", tag + ": no summary with nothing chosen")
+		var stood: Array = held.call()
 		C.run_opt = {"alt": true, "cmdAlt": true, "heat": heat}; C.map_trial_choice = true; ui._dirty = true
 		await frames()
 		var button: Button = part("RunOptionsButton")
@@ -399,6 +405,16 @@ func check_options() -> void:
 		check(need.y <= button.size.y - 4 and need.x <= room.x + 1, "%s: the whole summary fits its button (%s in %s)" % [tag, need, button.size])
 		var back: Button = button.get_parent().get_child(0)
 		check(back.size.x >= 100 * ui.k and back.get_global_rect().end.x <= button.global_position.x, tag + ": Back keeps its room")
+		check(held.call() == stood, "%s: the longest options move nothing (%s, %s)" % [tag, held.call(), stood])
+		# Another admiral starts from their own fleet and Command, so two of the options go.
+		for chosen: Array in [[heat, true], [heat.slice(0, 1), true], [[], true], [[], false]]:
+			C.act("pickAdmiral", "vex"); C.act("optAlt", "1"); C.act("optCmd", "1")
+			C.run_opt.heat = chosen[0].duplicate(); C.map_trial_choice = chosen[1]; ui._dirty = true
+			await frames()
+			check(C.run_opt.alt and C.run_opt.cmdAlt and part("RunOptionsButton").text.contains("alternate fleet, alternate Command") and held.call() == stood, "%s: Vex's own options move nothing (%s)" % [tag, part("RunOptionsButton").text])
+			await click(card_of("malek").get_global_rect().get_center())
+			check(C.picked_admiral == "malek" and not C.run_opt.alt and not C.run_opt.cmdAlt and not part("RunOptionsButton").text.contains("alternate"), "%s: a click on Hark drops the two (%s)" % [tag, part("RunOptionsButton").text])
+			check(held.call() == stood, "%s: and moves nothing (%s, %s)" % [tag, held.call(), stood])
 	C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}; C.map_trial_choice = false
 
 func check_drawer() -> void:
@@ -436,8 +452,17 @@ func check_title() -> void:
 				check(full.length() > str(C.ADMIRALS[id].n).length() and (await tip(name_at.get_center())).begins_with(full + "\n"), "%s: the earned title leads the hover (%s)" % [id, full])
 			check_fit("%s titled" % fac)
 			check_cards("%s titled" % fac)
-			# In the tightest window a title that wraps gives the page one more line, the same for every pick (desk_hero_check.gd).
-			check(places() == stood or row[0] == TALL, fac + ": an earned title moves nothing")
+			check(places() == stood, "%s %.2f %s: an earned title moves nothing (%s, %s)" % [row[0], row[1], fac, places(), stood])
+		# With every admiral titled, no pick moves the page either.
+		for id: String in C.ADMIRALS: story.career.P.admirals[id] = {"last_title": earned}
+		var titled := []
+		for fac: String in C.RUN_FACTIONS:
+			await pick_faction(fac)
+			for id: String in C.page.data.mine:
+				if not C.admiralOwned(id): continue
+				await click(card_of(id).get_global_rect().get_center())
+				if titled.is_empty(): titled = places()
+				check(C.picked_admiral == id and places() == titled, "%s %.2f %s titled: a click on them moves nothing (%s, %s)" % [row[0], row[1], id, places(), titled])
 	story.career.P.admirals = {}
 
 func check_profiles() -> void:

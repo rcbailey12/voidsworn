@@ -229,7 +229,7 @@ func well_matches(tag: String, want: Array, alt: bool) -> void:
 	for t in want[1]: names.append(str(C.HULLS[t]["n"]))
 	var tip_ok := fleet != null and fleet.tooltip_text.contains(", ".join(PackedStringArray(names))) and fleet.tooltip_text.contains("Flagship: " + str(C.HULLS[want[0]]["n"]) + ".")
 	check(fleet != null and str(fleet.get_meta("flag_hid", "")) == want[0] and fleet.get_meta("roster", []) == want[1], tag + ": the well's roster and flagship are the ones newRun launches (%s, %s)" % [want[0], str(want[1])])
-	check(ships.size() == want[1].size() and fleet.tooltip_text.contains(", %d ships: " % want[1].size()), tag + ": one silhouette per ship and the hover says %d" % want[1].size())
+	check(ships.size() == want[1].size() and fleet.tooltip_text.contains((", %d bio-ships: " if str(C.picked_faction) == "chorus" else ", %d ships: ") % want[1].size()), tag + ": one silhouette per ship and the hover says %d" % want[1].size())
 	check(fleet.tooltip_text.begins_with("Alternate starting " if alt else "Starting "), tag + ": the hover says which fleet this is")
 	check(tip_ok, tag + ": the hover names every ship and the flagship")
 	var columns: Array = fleet.find_children("ShipColumn*", "Control", true, false)

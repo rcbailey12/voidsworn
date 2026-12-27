@@ -237,7 +237,7 @@ static func _footer(ui, L: Dictionary) -> Control:
 	var font := options.get_theme_font("font")
 	var size := options.get_theme_font_size("font_size")
 	var wide := clampf(font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + pad, ceilf(room * 0.5), room - Kit.px(112, ui.k))
-	var tall := maxf(Kit.px(60, ui.k), font.get_multiline_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, wide - pad, size).y + Kit.px(16, ui.k))
+	var tall := maxf(Kit.px(60, ui.k), font.get_multiline_string_size("Run Options: Alternate Fleet, Alternate Command, Threat 99, Experimental", HORIZONTAL_ALIGNMENT_LEFT, room - Kit.px(112, ui.k) - pad, size).y + Kit.px(16, ui.k))   # the longest summary, so a pick that drops an option moves nothing
 	options.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	back.custom_minimum_size = Vector2(room - wide, tall)
 	options.custom_minimum_size = Vector2(wide, tall)
