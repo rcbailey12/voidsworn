@@ -29,9 +29,14 @@ These hold in every thread until Ryan changes them.
   (such as `PLAYTEST10-OPTION-B-OVERNIGHT`), the proofs wait for the morning check-in.
 - **NO-EARLY-EXPORT-8.** Make no in-between Export 8. Keep landing the backlog on main. Then make one clean, final staged export
   and run the 8 of 8 Visual Gate on it. The same holds for Playtest 10: no in-between exports, one clean final staged export.
-- **Disk.** Keep more than 120 GB free on C:. Below that, clean up under RULEBOOK 3.3 before adding
-  worktrees or builds. The runners' own floor is lower and stays as it is. On an overnight burn, prune merged worktrees early
-  to keep more than 160 GB free.
+  The warm preview in `build\latest-playable\` is no milestone and does not count (R603, "Playtest builds" below).
+- **Disk (R603).** Free space on C: has four floors, and RULEBOOK 3.3 has the table: 160 GB for an overnight burn, 120 GB to
+  launch a lane, 75 GB is the emergency stop, and 30 GB is the runners' own job floor. Below 120 GB clean up under RULEBOOK 3.3
+  before adding worktrees or builds.
+- **Process freeze until Jan 3 2027 (R603).** No PR for a new workflow, pipeline or governance rule, except an emergency fix of
+  a broken gate. At least 90% of agent runs go to game work.
+- **Review debt (R603).** Read `review_debt` in the probe's digest before you launch. At 16 start no new Tier 2 job, at 20 start
+  nothing new, and start again at 10 or fewer. Reviews, fixes and merges go on (RULEBOOK 2.10).
 - **Lanes.** Run at most 8 to 10 builder lanes at once, on files that do not overlap. Only one lane at a time may write each of
   `tables.json`, `rules.gd`, `battle.gd`, `campaign_ui.gd` and `shipyard.gd`.
 - **Local Godot.** A 4-slot semaphore: at most four headless Godot check runs at once on the PC, over all seats together.
@@ -40,7 +45,8 @@ These hold in every thread until Ryan changes them.
 - **Blind reviews.** Start each one with `isolation: "shared"`, so it reads the pinned commit with `git show` in the
   checkout that is already there and makes no new worktree. It stays read-only.
 - **Friction.** When a task lost two minutes or more to the pipeline, log one line in `desk/telemetry/friction.jsonl` (tool and
-  probe: issue 4738). The probe wakes an Accelerator only when a limit is really broken, and the Accelerator is strictly
+  probe: issue 4738). `pr_preflight.js`, `run_local_godot_check.ps1` and `review_verdict.js` log their own stops, so do not repeat
+  those (R603). The probe wakes an Accelerator only when a limit is really broken, and the Accelerator is strictly
   read-only (RULEBOOK 2.10).
 
 ## The Board's standing duties (Ryan, Nov 11 2026, R194)
@@ -72,13 +78,16 @@ drifts in four places. Standing seat rules and model pins live in RULEBOOK 2.6 a
 builds and reviews are governed by R577 (Dec 12 2026, superseding R563 and R574). Full cross-family PR review is active
 (R501, R532, R577): nobody reviews their own work, and Codex Astra builds are reviewed by Claude/Opus or Neon.
 
-**Hybrid seat routing (R597, Dec 24 2026):** Opus is the primary coder. Astra reviews code, math and tooling. Neon reviews visuals,
-UI and docs, and chairs the Board while HANDOFF.md section 0 names it.
+**Hybrid seat routing (R597, Dec 24 2026; R603, Dec 27 2026):** Opus is the primary coder. The one Tier 1 review of code, math or
+tooling goes to Opus or Astra, never to the author's family, so Astra reads what Opus built. Neon reviews visuals, UI look and
+docs, and chairs the Board while HANDOFF.md section 0 names it.
 
 **Review tiers and rounds (R602, Dec 26 2026).** `docs/RULEBOOK.md` section 2.10 has the full rule. In short:
 - **Tier.** From a checkout of main run `node tools/ci/review_tier.js --base origin/main --head <SHA> --issue <N>`. 0A needs no
   seat, 0B one light pass, Tier 1 the pre-audit and one focused blind review, Tier 2 the pre-audit, a differential or property
   test and two blind families.
+- **Size (R603).** More than 300 added source lines fails `pr_preflight.js`. Split the PR. If it cannot be split, the Chair allows
+  that one commit with a PR comment: the reason, then `<!-- vs-chair action=allow_size at=<full SHA> -->` as the last line.
 - **Coverage.** One of the two Tier 2 seats is always Opus or Astra, whichever did not build it. A Tier 1 PR whose issue number
   divides by 10 gets a second blind seat, the 10% audit sample.
 - **Rounds** (R1, R2 and R3 are review rounds here, not rulings). R1 Reach Sweep: every reviewer lists the other callers and
@@ -157,12 +166,15 @@ Live items waiting on Ryan live in `HANDOFF.md` section 0. Older answered items 
 - Questions for Ryan go in chat or this file, never as GitHub tags. Plain words, no em dashes, no human-hour estimates (R99).
 - New ships only (R323, Ryan Nov 18): replace every old A4 hull with its newer recipe build as fast as the lanes allow, and brief no paint, finish, effect or fix work on an old A4 hull that has a replacement. Old hulls without one stay as they are until their build exists. Each brief names which hull it touches.
 
-## Playtest exe recipe (lane A)
+## Playtest builds (R603)
 
-Build one only when Ryan asks for it (R319); a merge is not a reason to build.
+RULEBOOK 3.12 has the table of the three build folders. In short:
 
-Tell Ryan to start the game with Play_Voidsworn.bat or Voidsworn.exe (full graphics). Play_Voidsworn_Safe.bat is the low graphics fallback (gl_compatibility: no sky, glow or planet bakes); on Nov 30 he played it by mistake because it was the only .bat in the folder, and judged the look from it.
+- **`build\export`** is the official milestone: 8 of 8 on the Visual Gate and Ryan's pick.
+- **`build\export-<N>-staged`** is the candidate for milestone N. Make one only when the backlog for it is on main (NO-EARLY-EXPORT-8).
+- **`build\latest-playable\`** is the warm preview of work in progress. `tools\pc\jobs\refresh_latest_playable.ps1` builds it from
+  green main and the newest built ships and swaps it in. It changes nothing unless `gpu_go.txt` is cleared, the game is closed and
+  120 GB is free on C:.
+  Ryan starts it with `Play_Latest_WIP.bat`, and it keeps its own saves in `wip_profile`. Never judge a milestone by it.
 
-Captures (PR 1042, issue 1037): pin origin/main once and use that full SHA for every archive; the tools zip includes tools/picture_font.json. After the sync, run tools\pc\jobs\g2_playtest_capture.bat prepare <full SHA> <git %cI date> and go on to g2_export.bat only on exit 0. After the export passes, run g2_playtest_capture.bat capture "%S%" in a fresh shots folder and pass on its exit code. The stamps then read "built from <commit>" with no git or Python in the build.
-
-Check ship files are unchanged first (git diff --stat <last build hash> origin/main -- godot/assets/ships). Zips from origin/main with `git -c core.autocrlf=false archive` (RULEBOOK 3.7; a CRLF zip broke the Nov 26 build: the fx_shaders.gd tear_strain patch target ends in "\n" and never matched): src1 = godot portraits; src2 = godot audio world; src3 = godot campaign fx main render rules scenes story ui; tools = tools/pc (prefix kept). Copy manifest and mcheck from the last build (build\g2_pt_<hash>_*). Copy the last bat (queue\done\g2_pt_<hash>.bat), replace the hash, rewrite line 2, CRLF. Zips to Downloads\voidsworn_test\build\, bat to Downloads\voidsworn_test\queue\. Results in shots\g2_pt_<hash>\result.txt (expect MANIFEST OK, export exit 0, title and battle exits 0). About 20 minutes.
+Tell Ryan to start a milestone with Play_Voidsworn.bat or Voidsworn.exe (full graphics). Play_Voidsworn_Safe.bat is the low graphics fallback (gl_compatibility: no sky, glow or planet bakes); on Nov 30 he played it by mistake because it was the only .bat in the folder, and judged the look from it.

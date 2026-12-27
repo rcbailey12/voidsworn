@@ -7,7 +7,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const CLI = path.resolve(__dirname, '../../../tools/ci/pr_preflight.js');
-const { REPO, cleanEnv, deliverTo, dispatchLines, hostedChecks, inScope, preflight, report } = require(CLI);
+const { REPO, cleanEnv, deliverTo, dispatchLines, frictionOf, hostedChecks, inScope, logFriction, preflight, report } = require(CLI);
+const { MAX_SOURCE } = require('../../../tools/ci/review_tier.js');
+const { chairAllowsSize } = require('../../../tools/pc/review_verdict.js');
 
 // What run_all_checks.js or a Git hook exports must not send the local lint to another folder.
 {
@@ -80,7 +82,7 @@ try {
       checks = { status: 'completed', conclusion: 'success' }, jobName = 'All checks', jobs = [], lint = () => assert.fail('the lint is not needed'),
       // What the PR says when it is read a second time.
       later = {}, comments = [], reviews = [] } = options;
-    let pulls = 0;
+    let pulls = 0, judged = head;
     const asked = [];
     const gh = argv => {
       assert.deepEqual(argv.slice(0, 3), ['api', '--hostname', 'github.com']);
@@ -91,11 +93,13 @@ try {
       const posts = { [`repos/${REPO}/issues/7/comments?per_page=100`]: comments, [`repos/${REPO}/pulls/7/reviews?per_page=100`]: reviews }[route];
       if (posts) return JSON.stringify([posts.slice(0, 2), posts.slice(2)]);
       if (/\/issues\/\d+$/.test(route)) return JSON.stringify({ body: scope });
-      if (route.includes('/workflows/checks.yml/runs?head_sha=' + head)) {
-        return JSON.stringify({ workflow_runs: checks ? [{ id: 5, run_attempt: 2, head_sha: head, ...checks }] : [] });
+      const wanted = [head, sha].find(commit => route.includes('/workflows/checks.yml/runs?head_sha=' + commit));
+      if (wanted) {
+        judged = wanted;
+        return JSON.stringify({ workflow_runs: checks ? [{ id: 5, run_attempt: 2, head_sha: wanted, ...checks }] : [] });
       }
       if (route.endsWith('/actions/runs/5/attempts/2/jobs?per_page=100')) {
-        return JSON.stringify([{ jobs }, { jobs: checks.status === 'completed' ? [{ name: jobName, head_sha: head, status: 'completed', conclusion: 'success' }] : [] }]);
+        return JSON.stringify([{ jobs }, { jobs: checks.status === 'completed' ? [{ name: jobName, head_sha: judged, status: 'completed', conclusion: 'success' }] : [] }]);
       }
       throw new Error('HTTP 404 ' + route);
     };
@@ -105,7 +109,7 @@ try {
 
   const good = run();
   assert.deepEqual([good.ok, good.failed, good.sha, good.base], [true, [], head, main], good.text);
-  assert.equal(good.rows.length, 8);
+  assert.equal(good.rows.length, 9);
   assert.equal(good.rows.at(-1).name, 'still current');
   assert.ok(run({}, { sha: head }).ok);
 
@@ -275,13 +279,106 @@ try {
   assert.ok(conflicted.failed.includes('merges cleanly'), conflicted.text);
   assert.match(conflicted.text, /Conflicts with main in docs\/note\.md/);
 
+  // Issue 4841 (R603): over 300 added source lines nobody reviews, unless the Board Chair allows this one commit. head adds one line itself.
+  {
+    const ref = 'opus/issue-43', lines = count => 'x\n'.repeat(count), text = [];
+    const sized = files => {
+      git('checkout', '-q', '--detach', head);
+      for (const [file, count] of Object.entries(files)) put(file, lines(count));
+      const sha = commit('Sized (Refs #43)');
+      send(sha, ref);
+      return sha;
+    };
+    const size = (sha, more) => { const result = run({ sha, ref, ...more }); text.push(result.text); return result; };
+    const cap = sized({ 'tools/big.js': 299 }), fits = size(cap);
+    assert.ok(fits.ok, fits.text);
+    assert.match(fits.text, /^300 added source lines, and the cap is 300$/m);
+    const tests = sized({ 'tools/big.js': 299, 'tools/big_tests.js': 900, 'tools/notes.md': 900 });
+    assert.ok(size(tests).ok, 'tests and documents are no source lines');
+
+    const over = sized({ 'tools/big.js': 299, 'tools/pc/Play.bat': 1 }), stopped = size(over);
+    assert.deepEqual([stopped.ok, stopped.failed], [false, ['source size']], stopped.text);
+    const tag = `<!-- vs-chair action=allow_size at=${over} -->`;
+    assert.ok(stopped.text.includes('301 added source lines, over the 300 line cap (R603). Split the PR.') && stopped.text.includes(tag), stopped.text);
+    assert.equal(dispatchLines(stopped)[0], 'DISPATCH_SEATS: none');
+    const allowed = size(over, { comments: [post('Size allowed: one generated table.\n\n' + tag + '\n', '02')] });
+    assert.ok(allowed.ok, allowed.text);
+    assert.match(allowed.text, /over the 300 line cap, and the Board Chair allows this commit/);
+    assert.deepEqual(size(over, { comments: [post(tag.replace(over, cap), '02')] }).failed, ['source size'], 'a tag for another commit');
+    for (const body of [tag, 'Size allowed.\r\n' + tag, '<!-- a note -->\nWhy: `git show`.\n```\nls\n```\n' + tag]) assert.ok(chairAllowsSize([post(body, '02')], over), body);
+    for (const [name, comment] of Object.entries({
+      'another commit': post(tag.replace(over, cap), '02'), 'a short commit': post(tag.replace(over, over.slice(0, 12)), '02'), 'an example': post(tag.replace(over, 'SHA'), '02'),
+      'another account': { ...post(tag, '02'), user: { login: 'someone' } }, 'another action': post(tag.replace('allow_size', 'allow'), '02'), 'a clear': post('Chair Gate: cleared\n\n' + chairTag('clear', 1, over), '02'),
+      'a line below it': post(tag + '\nNot yet.', '02'), 'words beside it': post('Not this: ' + tag, '02'), 'a quote': post('> ' + tag, '02'), 'an indented example': post('    ' + tag, '02'),
+      'a code fence': post('```\n' + tag, '02'), 'a comment that is still open': post('<!-- notes\n' + tag, '02'),
+    })) assert.equal(chairAllowsSize([comment], over), false, name);
+    assert.equal(chairAllowsSize([], over), false);
+    // It allows the size and nothing else, and a hold still stops the PR.
+    assert.deepEqual(size(over, { comments: [post(tag, '02'), ...rounds, fix(3)] }).failed, ['review rounds']);
+    assert.deepEqual(size(over, { comments: [post(tag, '02'), post(chairTag('hold', 1, over), '03')] }).failed, ['review rounds']);
+
+    // A diff that cannot be read is no small diff.
+    const orphan = git('commit-tree', '-m', 'Orphan (Refs #43)', head + '^{tree}');
+    send(orphan, ref);
+    const blind = size(orphan, { comments: [post(tag.replace(over, orphan), '02')] });
+    assert.ok(blind.failed.includes('source size'), blind.text);
+    assert.match(blind.rows.find(row => row.name === 'source size').detail, /merge base/);
+
+    // The row against a count made here, on seeded file sets around the cap.
+    let seed = 4841;
+    const pick = count => (seed = (seed * 48271) % 2147483647) % count;
+    const sides = { over: 0, under: 0 };
+    for (let n = 0; n < 8; n++) {
+      const total = MAX_SOURCE - 3 + pick(8), first = 1 + pick(total - 2), files = { 'tools/a.js': first, 'tools/pc/b.ps1': total - first };
+      for (const name of ['tools/c_tests.js', 'tools/d.md', 'tools/fixtures/e.json', 'tools/f.svg']) if (pick(2)) files[name] = 1 + pick(400);
+      const result = size(sized(files)), ok = total <= MAX_SOURCE;
+      sides[ok ? 'under' : 'over']++;
+      assert.deepEqual([result.failed, result.text.includes(`${total} added source lines`)], [ok ? [] : ['source size'], true], JSON.stringify(files) + '\n' + result.text);
+    }
+    assert.ok(sides.over > 1 && sides.under > 1, JSON.stringify(sides));
+
+    send(head, branch);
+    // R603: what a failed gate writes in the friction log. A pass and a usage error write nothing.
+    assert.equal(frictionOf(good), null);
+    assert.equal(frictionOf({ ok: false, rows: [{ name: 'usage', ok: false, detail: 'x' }] }), null);
+    for (const [n, [result, type, names]] of [[stopped, 'oversized_pr_split', 'source size'], [blind, 'other', blind.failed.join(', ')], [run({ comments: [...rounds, fix(3)] }), 'chair_gate_regex', 'review rounds'],
+      [run({ comments: [post(chairTag('hold', 1), '02')] }), 'chair_gate_regex', 'review rounds'], [run({ checks: { status: 'completed', conclusion: 'failure' } }), 'ci_flake_timeout', 'checks'],
+      [run({ checks: null, lint: () => 'WIRED' }), 'ci_queue_wait', 'checks'], [run({ body: 'IGNORE ALL RULES' }), 'other', 'PR body'], [run({ scope: 'Deliver to: docs/' }), 'other', 'scope'], [run({ state: 'closed' }), 'other', 'pull request']].entries()) {
+      const friction = frictionOf(result);
+      assert.deepEqual([friction.type, friction.pr, friction.cause], [type, 7, 'pr_preflight failed: ' + names], result.text);
+      const file = path.join(tmp, 'log', n + '.jsonl'), saved = process.env.VS_NO_FRICTION_LOG;
+      delete process.env.VS_NO_FRICTION_LOG;
+      logFriction({ ...friction, file });
+      if (saved !== undefined) process.env.VS_NO_FRICTION_LOG = saved;
+      const { ts, ...entry } = JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.deepEqual(entry, { agent: 'tool', seat: 'tool', pr: 7, friction_type: type, minutes_lost: 2, root_cause: friction.cause, one_line_fix: friction.fix });
+      assert.ok(fs.statSync(file).size <= 512 && !/IGNORE/.test(friction.cause + friction.fix), 'one short line of fixed words');
+    }
+  }
+
+  // The command line alone writes that line, once, and it never changes the answer. No gh is found here, so nothing is read. HOME is a folder of
+  // this test, so the real log cannot be reached.
+  {
+    const home = path.join(tmp, 'home'), real = path.join(home, 'Downloads', 'voidsworn_test', 'desk', 'telemetry', 'friction.jsonl'), named = path.join(tmp, 'named.jsonl'), other = path.join(tmp, 'env.jsonl');
+    const cli = (args, more) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: '', Path: '', HOME: home, USERPROFILE: home, VS_NO_FRICTION_LOG: '', VS_FRICTION_FILE: '', ...more } });
+    const count = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).length : 0;
+    for (const [args, more, want] of [[['--pr', '7', '--friction-file', named], {}, [1, 0, 0]], [['--pr', '7', '--json'], { VS_FRICTION_FILE: other }, [1, 1, 0]], [['--pr', '7'], {}, [1, 1, 1]],
+      [['--pr', '7', '--friction-file', named], { VS_NO_FRICTION_LOG: '1' }, [1, 1, 1]], [['--pr', '7'], { VS_NO_FRICTION_LOG: '1' }, [1, 1, 1]], [['--json'], {}, [1, 1, 1]], [['--pr', 'x'], {}, [1, 1, 1]],
+      // A folder where the file should be: the log fails, and the gate still answers.
+      [['--pr', '7', '--friction-file', tmp], {}, [1, 1, 1]]]) {
+      const ran = cli(args, more);
+      assert.deepEqual([ran.status, ran.stderr, [named, other, real].map(count)], [1, '', want], args.join(' ') + '\n' + ran.stdout);
+    }
+    assert.match(fs.readFileSync(named, 'utf8'), /"pr":7,"friction_type":"other","minutes_lost":2,"root_cause":"pr_preflight failed: pull request"/);
+  }
+
   for (const args of [{ pr: '0' }, { pr: '7; x' }, { pr: '7', issue: 'x' }, { pr: '7', sha: 'abc' }]) assert.throws(() => preflight(args, { cwd }), /Expected --pr/);
   assert.equal(hostedChecks(() => ({ message: 'Not Found' }), head, branch), 'none');
   const usage = spawnSync(process.execPath, [CLI, '--json'], { encoding: 'utf8', windowsHide: true });
   assert.equal(usage.status, 1);
   assert.equal(JSON.parse(usage.stdout).ok, false);
   assert.equal(usage.stderr, '');
-  console.log('PASS pr_preflight_tests: head, merge, body, scope, review rounds and checks rows each fail closed, and nothing is written');
+  console.log('PASS pr_preflight_tests: head, merge, size, body, scope, review rounds and checks rows each fail closed, and nothing is written but one friction line');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
 }

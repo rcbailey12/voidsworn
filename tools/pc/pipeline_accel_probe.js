@@ -16,6 +16,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { REPO } = require('../ci/pr_preflight');
+const { classifyDiff } = require('../ci/review_tier');
 const { verdictsAt, looseAt, timeline, round4ChairGate } = require('./review_verdict');
 const { TELEMETRY, FRICTION_FILE, TYPES } = require('./log_friction');
 
@@ -25,7 +26,8 @@ const LIMITS = {
   readyMany: 2, readyManyMinutes: 20, readyOneMinutes: 30,
   queueSeconds: 120, queueJobs: 15, queueHours: 2,
   frictionTimes: 3, frictionMinutes: 15, frictionHours: 6,
-  loopRound: 3, loopMinutes: 15,
+  loopMinutes: 15,
+  debtStopTier2: 16, debtStopAll: 20, debtResume: 10,
 };
 const OWNER = 'rcbailey12';
 const LINE = 320;
@@ -53,57 +55,38 @@ const ownNumbers = pr => [pr.number, ...jobIssues(pr)].map(String);
 const BUILDERS = { opus: 'claude', claude: 'claude', sonnet: 'claude', codex: 'codex', astra: 'codex', openai: 'codex', neon: 'neon', muse: 'muse', deepseek: 'deepseek' };
 const builders = pr => new Set(pr.head.ref.toLowerCase().split(/[^a-z]+/).map(word => BUILDERS[word]).filter(Boolean));
 
-// One pass is enough for tier 0 (RULEBOOK 2.10), and only where the file list proves it: under 150 lines of documents, tests or story
-// text. Everything else needs two, also a setting or a constant that may be tier 0. A late alert is better than code called ready too
-// early. These rules mirror tools/ci/review_tier.js (issue 4737), which should answer here once it is on main.
-const DOCUMENT = /^(?:docs|\.claude\/rules|\.(?:agents|claude)\/skills|contrib\/opus\/(?:findings|loop))\/.+\.md$/;
-const TEST = /^godot\/(?:.+\/)?test\/(?:.+\/)?[^/]+_(?:check|test)\.gd$|^(?:.+\/)?[^/]+_tests\.js$/;
-const STORY = /^godot\/story\/data\/arcs\/[a-z]+\.json$/;
-// One line of a story file that holds words a player reads: what stands before the text, the text, and the comma.
-const WORDS = /^(\s*(?:"(?:charge|prior_loss|prior_win|title|skim|l|s|out|t|say)": )?)("(?:[^"\\]|\\.)*")(,?)$/;
-const PLACEHOLDER = /\{[^{}]*\}|\[[^[\]]*\]|%[\d.]*[a-z]/g;
-function sameButWords(before, after) {
-  const [was, now] = [before, after].map(line => WORDS.exec(line));
-  if (!was || !now || was[1] !== now[1] || was[3] !== now[3]) return false;
-  let texts;
-  try { texts = [was[2], now[2]].map(token => JSON.parse(token)); } catch { return false; }
-  const [a, b] = texts.map(text => (text.match(PLACEHOLDER) || []).sort().join(' '));
-  return a === b && texts.every(text => text.trim() && !/[\x00-\x1f\x7f]/.test(text)) && !/[{}[\]]/.test(texts[1].replace(PLACEHOLDER, ''));
+// R603: tools/ci/review_tier.js says how many seats a PR needs. GitHub's file list holds no whole file text, so a story, JSON or project file is not
+// proved harmless here and gets two seats, and so does a list that was cut. A late alert is better than code called ready too early.
+const STATUS = { added: 'A', modified: 'M' };
+function tierOf(pr) {
+  const files = (pr.files?.length === pr.changed_files && pr.files || []).map(({ filename, status, additions, deletions, patch }) => {
+    const text = additions + deletions > 0 || patch !== undefined;
+    return { path: filename, status: STATUS[status], oldMode: '100644', newMode: '100644', added: text ? additions : null, deleted: text ? deletions : null };
+  });
+  return classifyDiff(files, { issue: jobIssues(pr)[0] });
 }
-// Each removed line comes back in its place with other words. The counts show that GitHub did not cut the patch.
-function onlyWords({ patch, additions, deletions }) {
-  const blocks = String(patch ?? '').split(/^(?![-+]).*$/m).map(block => ['-', '+'].map(sign => block.split('\n').filter(line => line[0] === sign).map(line => line.slice(1))));
-  const count = side => blocks.reduce((sum, block) => sum + block[side].length, 0);
-  return additions > 0 && count(0) === deletions && count(1) === additions &&
-    blocks.every(([before, after]) => before.length === after.length && before.every((line, i) => sameButWords(line, after[i])));
-}
-const small = pr => pr.additions + pr.deletions < 150;
-const tier0 = pr => small(pr) && pr.files?.length > 0 && pr.files.length === pr.changed_files && pr.files.every(file =>
-  ['added', 'modified'].includes(file.status) && !/save|migrat/i.test(file.filename) &&
-  (DOCUMENT.test(file.filename) || TEST.test(file.filename) || (STORY.test(file.filename) && file.status === 'modified' && onlyWords(file))));
-const seatsNeeded = pr => tier0(pr) ? 1 : 2;
 
-// The same questions review_verdict.js asks before a merge, on these posts.
-function passed(pr, posts) {
+// The Chair gate at the head, as the merge tool asks it: a clear may name the commit that failed or the head (R597).
+const gate = (pr, posts) => round4ChairGate(posts, [], pr.head.sha);
+// What Neon may pass alone on a Tier 1 PR: documents, pictures, models and sounds. All else is code and needs Opus or Astra (R603).
+const NO_CODE = /\.(?:md|png|jpe?g|webp|gif|svg|mp4|webm|pdf|glb|ogg|wav|mp3|ttf|otf|import|uid)$/i;
+
+// How many passes this PR still lacks, or null while a finding, a hold or the Chair gate stands. The same questions review_verdict.js asks
+// before a merge, on these posts.
+function owed(pr, posts) {
   const own = ownNumbers(pr), here = verdictsAt(posts, pr.head.sha, own);
-  const said = [...here, ...looseAt(posts, [pr.head.sha], own), ...verdictsAt(posts, undefined, own)];
+  const said = [...here, ...looseAt(posts, [pr.head.sha], own), ...verdictsAt(posts, undefined, own, [pr.head.sha])];
   const asked = posts.findLast(({ state }) => ['APPROVED', 'CHANGES_REQUESTED'].includes(state));
-  if (said.some(([, word]) => word !== 'CODE PASS') || asked?.state === 'CHANGES_REQUESTED' || round4ChairGate(posts).blocked) return false;
-  const authors = builders(pr);
-  return [...here.keys()].filter(family => family !== 'board' && !authors.has(family)).length >= seatsNeeded(pr);
+  if (said.some(([, word]) => word !== 'CODE PASS') || asked?.state === 'CHANGES_REQUESTED' || gate(pr, posts).blocked) return null;
+  const authors = builders(pr), passes = [...here.keys()].filter(family => family !== 'board' && !authors.has(family));
+  const { tier, seats, files } = pr.review, coder = tier === '2' || (tier === '1' && files.some(file => !NO_CODE.test(file.path)));
+  return Math.max(seats - passes.length, coder && !passes.some(family => ['claude', 'codex'].includes(family)) ? 1 : 0);
 }
 
-// The gate closes from its own round on, which is 4 today. An older FIX FIRST of a high round put in front makes it answer the same
-// question for round 3: has the Chair ruled since the newest FIX FIRST? Where the gate itself closes, its word stands.
+// A FIX FIRST of round 3, where the gate must close.
 const NONE = '0'.repeat(40);
 const GATED = { user: { login: OWNER }, created_at: '2000-01-01T00:00:00Z',
-  body: `Claude blind review R9: FIX FIRST at ${NONE}\n\n<!-- vs-verdict reviewer=claude round=9 verdict=FIX_FIRST at=${NONE} -->` };
-function looping(pr, posts) {
-  const { round, blocked } = round4ChairGate(posts), own = ownNumbers(pr);
-  if (round < LIMITS.loopRound || blocked) return blocked;
-  return round4ChairGate([GATED, ...posts]).blocked &&
-    [...verdictsAt(posts, pr.head.sha, own), ...looseAt(posts, [pr.head.sha], own)].some(([, word]) => /^FIX/.test(word));
-}
+  body: `Claude blind review R3: FIX FIRST at ${NONE}\n\n<!-- vs-verdict reviewer=claude round=3 verdict=FIX_FIRST at=${NONE} -->` };
 
 // The post that made this true, when it has been true ever since.
 function madeTrue(posts, test) {
@@ -113,16 +96,24 @@ function madeTrue(posts, test) {
   return posts[count - 1] ?? null;
 }
 
-// When this PR became ready to merge, or null. Conflicts, red or running checks, drafts and jobs parked for Ryan are not ready.
-function readyAt(pr, labels) {
-  const parked = [...(pr.labels || []), ...jobIssues(pr).flatMap(issue => labels.get(issue) || [])].some(label => ['ryan', 'blocked'].includes(label));
-  if (pr.draft || pr.base.ref !== 'main' || pr.mergeable === false || parked) return null;
-  // A check that still waits has no start, and is the newest.
+// The newest All checks. One that still waits has no start, and is the newest.
+function latestCheck(pr) {
   const start = check => check.started_at ? time(check.started_at) : Infinity;
-  const [checks] = [...pr.checks].sort((a, b) => start(b) - start(a) || b.id - a.id);
-  if (checks?.status !== 'completed' || checks.conclusion !== 'success') return null;
-  const post = madeTrue(pr.posts, posts => passed(pr, posts));
-  return post && Math.max(time(checks.completed_at), time(post.created_at ?? post.submitted_at));
+  return [...pr.checks].sort((a, b) => start(b) - start(a) || b.id - a.id)[0];
+}
+// Whether this PR only waits for checks, seats or the Chair. A draft, a conflict, red checks and a job parked for Ryan wait for something else.
+function actionable(pr, labels) {
+  const parked = [...(pr.labels || []), ...jobIssues(pr).flatMap(issue => labels.get(issue) || [])].some(label => ['ryan', 'blocked'].includes(label));
+  const checks = latestCheck(pr), red = checks?.status === 'completed' && checks.conclusion !== 'success';
+  return !(pr.draft || pr.base.ref !== 'main' || pr.mergeable === false || parked || red);
+}
+// When this PR became ready to merge, or null.
+function readyAt(pr, labels) {
+  const checks = latestCheck(pr), free = posts => owed(pr, posts) === 0;
+  if (!actionable(pr, labels) || checks?.status !== 'completed' || !free(pr.posts)) return null;
+  // Tier 0A needs no seat, so no post made it ready and its checks alone start the clock.
+  const post = madeTrue(pr.posts, free);
+  return Math.max(time(checks.completed_at), post ? time(post.created_at ?? post.submitted_at) : 0);
 }
 
 // ---- the runner queue
@@ -154,7 +145,7 @@ function readFriction(text, now) {
   return { rows, broken };
 }
 
-// ---- the five limits, most urgent first
+// ---- the six limits, most urgent first
 
 function evaluate(data) {
   const now = time(data.now);
@@ -165,7 +156,7 @@ function evaluate(data) {
   // If that reader changes, say so. A round 3 loop would otherwise just never show.
   if (!round4ChairGate([GATED]).blocked) throw new Error('the Chair gate in review_verdict.js no longer reads a FIX FIRST');
   const labels = new Map(data.issues.map(issue => [issue.number, issue.labels]));
-  const pulls = data.pulls.map(pr => ({ ...pr, posts: timeline(pr.comments, pr.reviews) }));
+  const pulls = data.pulls.map(pr => ({ ...pr, posts: timeline(pr.comments, pr.reviews), review: tierOf(pr) }));
   const alerts = [], alert = (id, text) => alerts.push({ id, text });
 
   if (main.red) {
@@ -184,7 +175,7 @@ function evaluate(data) {
   }
 
   const loops = pulls.flatMap(pr => {
-    const post = madeTrue(pr.posts, posts => looping(pr, posts));
+    const post = madeTrue(pr.posts, posts => gate(pr, posts).blocked);
     // A FIX FIRST counts from the last edit of its post, as in review_verdict.js.
     const age = post && now - Math.max(time(post.created_at ?? post.submitted_at), time(post.updated_at) || 0);
     return age > LIMITS.loopMinutes * MINUTE ? [{ pr, age }] : [];
@@ -192,6 +183,12 @@ function evaluate(data) {
   if (loops.length) {
     alert('R3_LOOP', `${loops.slice(0, 4).map(({ pr, age }) => `#${pr.number} R${round4ChairGate(pr.posts).round} FIX FIRST ${minutes(age)}m`).join(', ')}` +
       `${loops.length > 4 ? ` and ${loops.length - 4} more` : ''} with no Chair ruling. Chair: rule or split.`);
+  }
+
+  // R603: the seats that open PRs still owe. The Chair stops launches on this number, so every digest shows it.
+  const waiting = pulls.filter(pr => actionable(pr, labels)).map(pr => owed(pr, pr.posts) ?? 0), debt = waiting.reduce((sum, seats) => sum + seats, 0);
+  if (debt >= LIMITS.debtStopTier2) {
+    alert('REVIEW_DEBT', `${debt} reviews owed on ${waiting.filter(Boolean).length} PRs. Chair: stop ${debt >= LIMITS.debtStopAll ? 'all new' : 'new Tier 2'} launches until it is ${LIMITS.debtResume} or less.`);
   }
 
   const waits = queueWaits(data.jobs, now), slow = p90(waits);
@@ -209,17 +206,17 @@ function evaluate(data) {
     alert('FRICTION_SPIKE', `${spikes.slice(0, 3).map(({ type, times, lost }) => `${type} ${times}x ${Math.round(lost / 100)}m`).join(', ')} in ${LIMITS.frictionHours}h. Propose one fix.`);
   }
 
-  const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, ` +
+  const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}${debt > LIMITS.debtResume ? ` (a running brake holds until ${LIMITS.debtResume})` : ''}, ` +
     `runner wait p90 ${waits.length ? `${Math.round(slow)}s` : 'none'} over ${waits.length} jobs, ${friction.rows.length} friction entries in ${LIMITS.frictionHours}h` +
     (friction.broken ? `, ${friction.broken} broken lines` : '');
-  return { alerts, summary };
+  return { alerts, summary, debt };
 }
 
 // At most three lines. Line 1 names every limit that broke, so a cut in line 3 hides none. Only numbers and fixed words get in: no
 // PR title or logged sentence can speak to the agent that reads this.
-function digest({ alerts, summary }, now) {
+function digest({ alerts, summary, debt }, now) {
   const at = now.replace(/:\d\d(?:\.\d+)?Z$/, 'Z'), [first, ...rest] = alerts.map(({ id, text }) => `${id}: ${text}`);
-  const lines = first ? [`STATUS: ALERT ${at} | ${alerts.map(({ id }) => id).join(', ')} | read only: propose to the Chair, change nothing`, first, rest.join(' | ')]
+  const lines = first ? [`STATUS: ALERT ${at} | ${alerts.map(({ id }) => id).join(', ')} | review_debt=${debt} | read only: propose to the Chair, change nothing`, first, rest.join(' | ')]
     : [`STATUS: GREEN ${at} | ${summary}`];
   return lines.filter(Boolean).map(line => line.length > LINE ? line.slice(0, LINE - 3) + '...' : line).join('\n') + '\n';
 }
@@ -269,34 +266,30 @@ async function live(get = ghGet, now = Date.now()) {
       if (last) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
     }
   };
-  // A rerun keeps the date of its first try, and GitHub allows one for 30 days after that. So the lists go back 31 days. One list ends
-  // at 1,000 rows, so each covers one day. Two that meet share a second, and a run of that second counts once.
-  const edge = days => new Date(now - days * 24 * HOUR).toISOString().replace(/\.\d+Z$/, 'Z');
+  // R603: a job of the last two hours is in a run made since, or in one that still goes. Three short lists find both, where there were 31 for each
+  // workflow. A rerun keeps the date of its first try, so one of an older run counts while it goes and no longer.
+  const since = new Date(now - LIMITS.queueHours * HOUR).toISOString().replace(/\.\d+Z$/, 'Z');
   const runsOf = async workflow => {
-    const lists = await Promise.all(Array.from({ length: 31 }, (_, i) =>
-      every(`actions/workflows/${workflow}.yml/runs?created=${edge(i + 1)}..${edge(i)}&exclude_pull_requests=true&per_page=100`, 'workflow_runs')));
+    const lists = await Promise.all([`created=%3E%3D${since}`, 'status=in_progress', 'status=queued'].map(query =>
+      every(`actions/workflows/${workflow}.yml/runs?${query}&exclude_pull_requests=true&per_page=100`, 'workflow_runs')));
     return [...new Map(lists.flat().map(run => [run.id, run])).values()];
   };
-  // Every run that still goes, or that moved in the last two hours, can hold a job of those hours.
-  const active = run => run.status !== 'completed' || now - time(run.updated_at) <= LIMITS.queueHours * HOUR;
   const mainRuns = query => read(`actions/workflows/main_checks.yml/runs?branch=main&${query}`).then(page => page.workflow_runs);
-  const [mainMonth, branchMonth, newest, nightly, manual, issues, open] = await Promise.all([runsOf('main_checks'), runsOf('checks'),
+  const [mainTimed, branchTimed, newest, nightly, manual, issues, open] = await Promise.all([runsOf('main_checks'), runsOf('checks'),
     // The full sweeps are asked for by themselves. On a busy day the last one is not among the newest 100 runs.
     mainRuns('per_page=100'), mainRuns('event=schedule&per_page=10'), mainRuns('event=workflow_dispatch&per_page=10'),
     read('issues?state=open&per_page=100', true), read('pulls?state=open&per_page=100', true)]);
-  // Main and the PRs wait for the same runners.
-  const timed = [...mainMonth, ...branchMonth].filter(active);
   const names = labels => (labels || []).map(label => label.name);
   const [jobs, pulls] = await Promise.all([
-    // All attempts: the newest one of a rerun does not say how long the first one waited.
-    Promise.all(timed.map(run => every(`actions/runs/${run.id}/jobs?filter=all&per_page=100`, 'jobs'))),
-    Promise.all(open.map(async ({ number, draft, base, head, labels }) => {
-      const [info, checks, comments, reviews] = await Promise.all([read(`pulls/${number}`),
+    // Main and the PRs wait for the same runners. All attempts: the newest one of a rerun does not say how long the first one waited.
+    Promise.all([...mainTimed, ...branchTimed].map(run => every(`actions/runs/${run.id}/jobs?filter=all&per_page=100`, 'jobs'))),
+    // A PR from another repo cannot merge here, so it owes nothing.
+    Promise.all(open.filter(({ head }) => head.repo?.full_name === REPO).map(async ({ number, draft, base, head, labels }) => {
+      const [info, files, checks, comments, reviews] = await Promise.all([read(`pulls/${number}`), read(`pulls/${number}/files?per_page=100`, true),
         read(`commits/${head.sha}/check-runs?check_name=All%20checks&per_page=100`),
         read(`issues/${number}/comments?per_page=100`, true), read(`pulls/${number}/reviews?per_page=100`, true)]);
-      const { additions, deletions, changed_files, mergeable } = info;
-      const files = small(info) ? await read(`pulls/${number}/files?per_page=100`, true) : [];
-      return { number, draft, base: { ref: base.ref }, head: { ref: head.ref, sha: head.sha }, labels: names(labels), additions, deletions, changed_files, mergeable, files,
+      const { changed_files, mergeable } = info;
+      return { number, draft, base: { ref: base.ref }, head: { ref: head.ref, sha: head.sha }, labels: names(labels), changed_files, mergeable, files,
         checks: checks.check_runs, comments, reviews };
     }))]);
   return { now: new Date(now).toISOString(), main_runs: [...newest, ...nightly, ...manual], jobs: jobs.flat(), pulls,

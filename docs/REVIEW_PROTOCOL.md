@@ -4,9 +4,14 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 
 ## 0. Before a reviewer starts (R594)
 - The Board runs `node tools/ci/pr_preflight.js --pr N` and sends reviewers only when every row passes: head commit, clean
-  merge, PR body, "Deliver to" scope and checks. Reviewers judge the code. They do not spend a round on what a machine can see.
+  merge, source size, PR body, "Deliver to" scope and checks. Reviewers judge the code. They do not spend a round on what a machine can see.
+- **Size (R603).** More than 300 added source lines fails the `source size` row and goes back to be split. Only the Board Chair can
+  allow it, for one commit (section 5).
 - The Board reads the review tier with `node tools/ci/review_tier.js` (R602). RULEBOOK 2.10 says what each tier needs. A Tier
   0A PR has no reviewer. A Tier 0B pass is light: read the diff and trust the green hosted checks.
+- **Who (R603).** The one Tier 1 seat on code is Opus or Astra, whichever did not build it. Neon takes visuals, UI look and docs. When the
+  issue number divides by 10, a second blind seat reads it too.
+- **When reviews pile up (R603).** The brake on new jobs at 16 and 20 missing reviews is in RULEBOOK 2.10.
 - After a rebase onto the current main commit the Board runs `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main`.
   `EQUIVALENT` carries a pair of `CODE PASS` verdicts to the new head once All checks is green (section 5). It needs the reviewed
   files unchanged and main to have touched none of them, except for new rows in `godot_checks.txt`. If main and the PR both
@@ -90,7 +95,8 @@ Here R1, R2 and R3 are review rounds, not rulings. RULEBOOK 2.10 has the full ru
     `FIX FIRST` to hold. `PASS` is comment-only: posted through `tools/pc/review_verdict.js` it never triggers a
     GitHub `APPROVE` and never requests auto-merge.
   - Technical cross-review follows RULEBOOK 2.10. Assign the active Board seat for Codex and DeepSeek code
-    and a non-author family for Board-built code. Only eligible non-author reviewers deliver `CODE PASS` for
+    and a non-author family for Board-built code. The one Tier 1 code seat is always Opus or Astra, never the author's
+    family (R603). Only eligible non-author reviewers deliver `CODE PASS` for
     correctness and spec, or `FIX FIRST` to hold. `CODE PASS` is comment-only on the same terms as `PASS`.
   - Merge authorization: only the Board posts `MERGE` or `APPROVE`, after it has verified for itself that the
     reviews RULEBOOK 2.10 asks for at the PR's review tier are in on the current head, or carried forward from the reviewed
@@ -141,7 +147,9 @@ Here R1, R2 and R3 are review rounds, not rulings. RULEBOOK 2.10 has the full ru
 - Plain first, tag last (R602). Line 1 is the plain verdict and stays mandatory. The `<!-- vs-verdict ... -->` tag is the last
   line, outside any code fence, and must say the same. RULEBOOK 2.10 has the format and what happens when the two disagree.
 - Only the Board Chair ends a comment with `<!-- vs-chair ... -->`. Line 1 is then `Chair Gate: cleared` or `Chair Gate: hold`.
-- Reviewer counts and batch sizes are in RULEBOOK 2.10 (R597, R600, R602). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
+  One other form allows a commit over the 300 line cap (R603): the reason, then
+  `<!-- vs-chair action=allow_size at=<full SHA> -->` alone on the last line. It rules on no round and lifts no hold.
+- Reviewer counts and batch sizes are in RULEBOOK 2.10 (R597, R600, R602, R603). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
   `tools/pc/review_verdict.js` counts passes only in a batch or on a carry-forward, because many reviews reach the Board through T3.
 
 ## 6. Single-owner PC threat model (R597)

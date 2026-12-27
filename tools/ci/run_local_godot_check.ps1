@@ -2,7 +2,7 @@
 # .\tools\ci\run_local_godot_check.ps1 -Worktree . -Checks res://fx/test/smoke_lighting_check.gd
 # Issue 4409: imports come as hard links from the write-protected donors in <PcRoot>\slots\shared_godot when one matches,
 # and as a full copy of a warm .godot otherwise. -DonorCache names one cache to copy and skips the donors. -VerifyDonor
-# also hashes every linked output (about 9 GB) against the donor's own list.
+# also hashes every linked output (about 9 GB) against the donor's own list. -NoFrictionLog writes no friction line.
 [CmdletBinding(DefaultParameterSetName='Worker')]
 param(
     [Parameter(Mandatory,ParameterSetName='Review')]
@@ -16,6 +16,7 @@ param(
     [ValidateRange(0,3600)][int]$PoolLockSec = 30,
     [switch]$VerifyDonor,
     [switch]$UseManifest,
+    [switch]$NoFrictionLog,
     [ValidateRange(1,64)][int]$Jobs = 1,
     [ValidateRange(1,86400)][int]$TimeoutSec = 180
 )
@@ -104,6 +105,15 @@ function Test-WarmCache([string]$Path, [string]$Project, [string[]]$Assets) {
 function Copy-CheckTree([string]$Source, [string]$Destination) {
     & robocopy.exe $Source $Destination /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD .git .godot | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Copy failed ($LASTEXITCODE) from $Source" }
+}
+
+function Write-DonorFriction {
+    # R603: a run on this PC that finds no donor to link leaves one line in the friction log. It never fails the run.
+    if ($NoFrictionLog -or $env:VS_NO_FRICTION_LOG -eq '1' -or ![IO.Directory]::Exists($PcRoot)) { return }
+    $entry = @((Join-Path $repo 'tools/pc/log_friction.js'), '--agent', 'tool', '--seat', 'tool', '--type', 'bare_worktree_imports', '--min', '2',
+        '--cause', 'no shared Godot donor could be linked', '--fix', 'let a passing export publish a donor', '--force')
+    if ($env:VS_FRICTION_FILE) { $entry += '--file', $env:VS_FRICTION_FILE }
+    try { & node @entry *> $null } catch { Write-Host 'The friction log could not be written' }
 }
 
 function Resolve-ReviewPin {
@@ -253,11 +263,13 @@ function Import-PoolDonor([string]$Imported) {
     # The helpers expect a missing JSON property to read as null.
     Set-StrictMode -Off
     if (Test-GlobalClass) { throw 'the project declares a class_name' }
-    # The key counts every byte of project.godot, and donors come from LF clones.
+    # The key counts every byte of project.godot, and a donor comes from an LF clone or from a CRLF checkout.
     $settings = Join-Path $scratch 'project.lf'
     [IO.File]::WriteAllBytes($settings, (Get-LfBytes (Join-Path $project 'project.godot')))
-    $compat = Get-SharedImportCompat (Get-SharedGodotEngineHash $GodotExe) (Get-SharedProjectHash $settings) '--headless --import'
-    $donors = @([IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$compat") | Where-Object {
+    $latin = [Text.Encoding]::GetEncoding(28591)
+    [IO.File]::WriteAllText("$settings.crlf", $latin.GetString([IO.File]::ReadAllBytes($settings)).Replace("`n", "`r`n"), $latin)
+    $compat = foreach ($file in $settings, "$settings.crlf") { Get-SharedImportCompat (Get-SharedGodotEngineHash $GodotExe) (Get-SharedProjectHash $file) '--headless --import' }
+    $donors = @($compat | ForEach-Object { [IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$_") } | Where-Object {
         $_.Name -cmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
     } | Sort-Object LastWriteTimeUtc -Descending)
     if (!$donors.Count) { throw "no donor for key $compat" }
@@ -460,6 +472,7 @@ try {
         }
     }
     if (!$linked) {
+        if ($usePool) { Write-DonorFriction }
         $DonorCache = Find-WarmCache $candidates $assets
         if (!$DonorCache) { throw 'Missing or stale warm donor cache. Supply a fresh -DonorCache or VS_DONOR_CACHE.' }
         Copy-ImportSidecars
