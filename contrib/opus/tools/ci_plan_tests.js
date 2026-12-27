@@ -60,8 +60,8 @@ function samples() {
     ['audio', 'godot/audio/cues.json', 'area:4', '[1]', 1, false, skippedExcept('naming lint')],
     ['portraits', 'godot/portraits/a.webp', 'area:5', '[1]', 1, true, skippedExcept('naming lint')],
     ['campaign', 'godot/campaign/data/shop.json', 'area:3', '[1,2]', 1, true, skippedExcept('naming lint')],
-    ['theme', 'godot/ui/theme/tokens.gd', 'area:2', '[1,2,3]', 1, false, skippedExcept('GPU slots', 'naming lint')],
-    ['campaign screens', 'godot/ui/campaign/map_intel.gd', 'area:2,3', '[1,2,3]', 1, false, skippedExcept('GPU slots', 'naming lint')],
+    ['theme', 'godot/ui/theme/tokens.gd', 'area:2', '[1,2,3,4]', 1, false, skippedExcept('GPU slots', 'naming lint')],
+    ['campaign screens', 'godot/ui/campaign/map_intel.gd', 'area:2,3', '[1,2,3,4]', 1, false, skippedExcept('GPU slots', 'naming lint')],
     ['battle screens', 'godot/ui/battle/hud.gd', 'area:2,6', '[1,2,3,4]', 1, false, skippedExcept('GPU slots', 'naming lint')],
     ['recipe', 'tools/recipe/check_export.py', 'none', '[]', 0, false,
       skippedExcept('PC Windows fixtures', 'ship export tests', 'ship job tests')],
@@ -966,14 +966,14 @@ function areaUnions() {
   const map = ['godot/ui/campaign/map3d.gd'];
   const hud = ['godot/ui/battle/hud.gd'];
   for (const [label, paths, areas, runners, audited] of [
-    ['#4074', music, [2, 4], 3, 18],
-    ['campaign map', map, [2, 3], 3, 88],
-    ['theme', ['godot/ui/theme/tokens.gd'], [2], 3, 0],
+    ['#4074', music, [2, 4], 4, 18],
+    ['campaign map', map, [2, 3], 4, 88],
+    ['theme', ['godot/ui/theme/tokens.gd'], [2], 4, 0],
     ['campaign', ['godot/campaign/data/shop.json'], [3], 2, 0],
     ['audio', ['godot/audio/cues.json'], [4], 1, 0],
     ['portraits', ['godot/portraits/portrait.gd'], [5], 1, 0],
     ['battle screens', hud, [2, 6], 4, 50],
-    ['four areas', [...music, ...map, 'godot/portraits/portrait.gd'], [2, 3, 4, 5], 3, 0],
+    ['four areas', [...music, ...map, 'godot/portraits/portrait.gd'], [2, 3, 4, 5], 4, 0],
     ['five areas', [...music, ...map, ...hud, 'godot/portraits/portrait.gd'], [2, 3, 4, 5, 6], 4, 0],
   ]) {
     const plan = makePlan({ paths, prHead: 'b'.repeat(40) }).outputs;
@@ -1011,7 +1011,7 @@ function areaUnions() {
   for (const mode of ['area', 'area:', 'area:0', 'area:2,2', 'area:3,2', 'area:2,']) {
     assert.throws(() => gameChecks(mode, 2, 3, dir), /Invalid Godot/, mode);
   }
-  assert.throws(() => gameChecks('area:2', 4, 3, dir), /Invalid Godot/, 'a runner past the count');
+  assert.throws(() => gameChecks('area:2', 5, 4, dir), /Invalid Godot/, 'a runner past the count');
   assert.throws(() => gameChecks('area:2,9', 1, 3, dir), /unknown Godot area/);
   const workflow = prepareTexts().get('checks.yml');
   assert.match(workflow, /Bot battle from a real campaign start[^\n]*\n +if: .*matrix.shard == fromJSON\(needs.changes.outputs.game_core_shard\)/);
