@@ -30,13 +30,13 @@ class Mark extends Control:
 		custom_minimum_size = Vector2(Kit.px(BOX[kind].x, k), Kit.px(BOX[kind].y, k))
 
 	# A box with its left or right corners cut to a point: half a diamond, or a hex when it is drawn narrow.
-	func _point(box: Rect2, col: Color, left := 99, right := 99) -> void:
+	static func point(on: Control, box: Rect2, col: Color, left := 99, right := 99) -> void:
 		var style := StyleBoxFlat.new()
 		style.bg_color = col
 		style.corner_detail = 1
 		style.corner_radius_top_left = left; style.corner_radius_bottom_left = left
 		style.corner_radius_top_right = right; style.corner_radius_bottom_right = right
-		draw_style_box(style, box)
+		on.draw_style_box(style, box)
 
 	func _draw() -> void:
 		var c := size * 0.5
@@ -44,8 +44,8 @@ class Mark extends Control:
 			"hunter", "flag":
 				for coat: Array in [[0.0, INK], [1.4, ink]]: T3.draw_diamond(self, c, c.x - coat[0] * k, coat[1], k)
 			"bracket":
-				_point(Rect2(Vector2.ZERO, size), ink, 0, 0)
-				_point(Rect2(0, 2 * k, size.x - 2 * k, size.y - 4 * k), face, 0, 0)
+				point(self, Rect2(Vector2.ZERO, size), ink, 0, 0)
+				point(self, Rect2(0, 2 * k, size.x - 2 * k, size.y - 4 * k), face, 0, 0)
 			"pips":   # what stays is quiet, what this choice adds is bright, and what it takes away is a bright empty diamond
 				var low: float = minf(pips[0], pips[1]); var high: float = maxf(pips[0], pips[1])
 				for i in int(pips[2]):
@@ -54,11 +54,11 @@ class Mark extends Control:
 					T3.draw_diamond(self, at, 3.5 * k, face, k)
 					for half in 2:   # some commanders' clocks move by half a step
 						var col := face.lerp(ink, 0.5) if low > i + half * 0.5 else (ink if pips[1] > i + half * 0.5 else face)
-						if col != face: _point(Rect2(at + Vector2((half - 1) * 5.5, -5.5) * k, Vector2(5.5, 11) * k), col, 0 if half else 99, 99 if half else 0)
+						if col != face: point(self, Rect2(at + Vector2((half - 1) * 5.5, -5.5) * k, Vector2(5.5, 11) * k), col, 0 if half else 99, 99 if half else 0)
 			"next":   # two stops on the way, then the lit one
 				for i in 3:
 					draw_set_transform(Vector2((9 + i * 20) * k, c.y), 0.0, Vector2(0.577, 1))
-					for r: float in [9.0] if i == 2 else [8.0, 6.4]: _point(Rect2(-r * k / 0.577, -r * k * 0.866, 2 * r * k / 0.577, r * k * 1.732), face if r == 6.4 else ink)
+					for r: float in [9.0] if i == 2 else [8.0, 6.4]: point(self, Rect2(-r * k / 0.577, -r * k * 0.866, 2 * r * k / 0.577, r * k * 1.732), face if r == 6.4 else ink)
 				draw_set_transform(Vector2.ZERO)
 				var font: Font = T3.GS.num(); var tall := Kit.px(17, k)
 				draw_string(font, Vector2(39 * k, c.y + (font.get_ascent(tall) - font.get_descent(tall)) * 0.5), "?", HORIZONTAL_ALIGNMENT_CENTER, 20 * k, tall, face)
@@ -186,9 +186,5 @@ static func _pill(ui, chip: Array, off: bool) -> Control:
 
 # The light face, over the dark one of the kit's pill and inside its rim. It is drawn narrow and stretched, so its corners cut at 60 degrees.
 static func _ivory(shell: Control, k: float) -> void:
-	var face := StyleBoxFlat.new()
-	face.bg_color = IVORY
-	face.corner_detail = 1
-	face.set_corner_radius_all(Kit.px(2.4, k))
 	shell.draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.7, 1))
-	shell.draw_style_box(face, Rect2(Vector2(2 / 1.7, 2) * k, (shell.size - Vector2(4, 4) * k) / Vector2(1.7, 1)))
+	Mark.point(shell, Rect2(Vector2(2 / 1.7, 2) * k, (shell.size - Vector2(4, 4) * k) / Vector2(1.7, 1)), IVORY, Kit.px(2.4, k), Kit.px(2.4, k))

@@ -11,6 +11,7 @@ extends SceneTree
 #   7. A label is never cut, takes two lines at most and never breaks a word.
 #   8. Before the first battle the Hunter's pill is his diamond alone.
 #   9. The way it is used: Tab through the pills, Enter, the piece of salvage to give up, the hovers and the contrast.
+#  10. A hover never hides its own choice, a figure of another choice or the confirm button, on every event, by mouse and by Tab.
 # Showing, hovering and picking change nothing in the run or in the profile, and from the first line to the last the engine logs no error.
 # Run: godot --headless --path godot --script res://ui/campaign/test/event_equation_check.gd
 
@@ -232,13 +233,14 @@ func _run() -> void:
 	await _safe()
 	await _before_the_first_battle()
 	await _by_hand()
+	await _tips()
 	await _sweep()
 	ui.queue_free()
 	story.queue_free()
 	await settle()
 	Scale.set_player(1.0)
 	preload("res://render/static_caches.gd").clear_all()
-	check(sections == 9, "all 9 sections ran to their end (%d)" % sections)
+	check(sections == 10, "all 10 sections ran to their end (%d)" % sections)
 	check(errors.lines.is_empty(), "no engine error: " + "; ".join(errors.lines.slice(0, 4)))
 	print("event_equation_check: %s, %d checks, %d failed" % ["PASS" if fails == 0 else "FAIL", passed + fails, fails])
 	quit(1 if fails else 0)
@@ -283,9 +285,13 @@ func _start(fac: String, rich := true, ships := 0) -> void:
 # Every choice this faction can be shown: the table's, its own wording of it and the story's three beats.
 func _events() -> Array:
 	var out: Array = c.EVENTS.map(func(ev: Dictionary) -> Dictionary: return c._event_for_faction(ev))
+	var run: Dictionary = c.RUN
+	c.RUN = run.duplicate(true)   # the last beat is told in Sector 3 only, and the game sends another Hunter there. So it is read from a copy.
 	for beat: int in [1, 2, 3]:
-		var card: Dictionary = story.arc_beat(beat)
-		if not card.get("o", []).is_empty(): out.append(card)
+		if beat == 3: c.RUN["sector"] = 3.0
+		out.append(story.arc_beat(beat))
+		check(out[-1].get("o", []).size() > 1, "%s: story beat %d has its choices" % [run["fac"], beat])
+	c.RUN = run
 	return out
 
 
@@ -650,6 +656,103 @@ func _by_hand() -> void:
 	sections += 1
 
 
+# ---------- 10: what a hover may not hide ----------
+
+func _chips(row: Node) -> Array:
+	return row.find_children("*", "PanelContainer", true, false).filter(func(item: Node) -> bool: return item is Chip)
+
+
+# The hover of this chip is in the window. It covers nothing that its choice shows, no pill of another choice and no confirm button.
+func _hover_clear(row: Control, chip: Control, at: String) -> void:
+	var tip := chip.get_node("Explanation") as Control
+	var area := (ui._modal_scroll as Control).get_global_rect()
+	var box := tip.get_global_rect()
+	var shows := row.get_global_rect().intersection(area)
+	seen["hover"] = seen.get("hover", 0) + 1
+	var side := "above" if box.end.y <= shows.position.y else ("below" if box.position.y >= shows.end.y else "beside")
+	seen["hover " + side] = seen.get("hover " + side, 0) + 1
+	check(Rect2(Vector2.ZERO, root.size).encloses(box), at + "the hover is in the window: %s" % box)
+	var hidden := _pills(row).filter(func(pill: Control) -> bool: return box.intersects(pill.get_global_rect().intersection(area))).map(func(pill: Control) -> String: return pill.get_meta("outcome_words", ""))
+	check(hidden.is_empty(), at + "the hover hides %s" % [hidden])
+	for other: Control in _rows().filter(func(one: Control) -> bool: return one != row):
+		hidden = _pills(other).filter(func(pill: Control) -> bool: return box.intersects(pill.get_global_rect().intersection(area))).map(func(pill: Control) -> String: return pill.get_meta("outcome_words", ""))
+		check(hidden.is_empty(), at + "the hover hides %s of another choice" % [hidden])
+	check(not box.intersects(ui._pick.commit.get_global_rect()), at + "the hover %s is clear of the confirm button %s" % [box, ui._pick.commit.get_global_rect()])
+	check(not box.intersects(shows), at + "the hover %s is clear of its choice %s" % [box, shows])
+
+
+# Every hover of the dialog that is open, at the top of its list and at the end. The choice with the longest name is picked first, because
+# the confirm button carries that name and grows with it.
+func _hovers(tag: String) -> void:
+	var scroll: ScrollContainer = ui._modal_scroll
+	var open := _rows().filter(func(row: Control) -> bool: return row.find_child("keycap", true, false) != null)
+	open.sort_custom(func(a: Control, b: Control) -> bool: return _word(a, "choice").text.length() > _word(b, "choice").text.length())
+	if not open.is_empty():
+		open[0].grab_focus()
+		await settle(1)
+		check(open[0].selected, tag + "the choice with the longest name is picked")
+	for end: bool in [false, true]:
+		if end:
+			if scroll.get_v_scroll_bar().max_value <= scroll.get_v_scroll_bar().page + 1.0: continue
+			scroll.scroll_vertical = int(scroll.get_v_scroll_bar().max_value)
+			await settle(1)
+		var all := _rows().map(_chips)
+		for chips: Array in all:
+			for chip: Control in chips: chip._set_hover(true)
+		await settle(2)
+		for i in all.size():
+			for chip: Control in all[i]:
+				if (chip.get_node("Explanation") as Control).is_visible_in_tree(): _hover_clear(_rows()[i], chip, tag + "'%s' " % chip.accessibility_description.left(40))
+				chip._set_hover(false)
+
+
+# The salvage bid with a strike due and the derelict probe, on small windows with Larger text, by mouse and by Tab.
+func _tips() -> void:
+	for window: int in [3, 1]:
+		_view(window, 1.3)
+		_start("chorus")   # the longest name on a confirm button in the game, over the last choice of its list
+		c.mapScreen()
+		c.show_event(c._event_for_faction(c.EVENTS.filter(func(ev: Dictionary) -> bool: return ev["id"] == "storm")[0]))
+		await settle()
+		await _hovers("storm in %s, " % WINDOWS[window])
+		check(_rows()[1].selected and (ui._pick.commit as Control).size.x >= 400.0 * ui.k, "the longest name is on the confirm button")
+		for id: String in ["auction", "derelict"]:
+			_start("sunward")
+			c.mapScreen()
+			c.RUN["hunterClock"] = 3.0
+			c.ensureHunter()["met"] = 0.0
+			c.RUN["sector"] = 2.0
+			c.show_event(c.EVENTS.filter(func(ev: Dictionary) -> bool: return ev["id"] == id)[0])
+			await settle()
+			for i in _rows().size():
+				var row: Control = _rows()[i]
+				var tag := "%s, choice %d in %s, " % [id, i + 1, WINDOWS[window]]
+				if i == 0 and id == "auction": check(_pills(row).any(func(pill: Control) -> bool: return pill.get_meta("outcome_words", "") == "Hunter strike"), "a strike is due on the bid")
+				row.grab_focus()
+				await settle(2)
+				for chip: Control in _chips(row):
+					await _press(KEY_TAB)
+					await settle(2)
+					check(chip.has_focus() and chip.get_node("Explanation").is_visible_in_tree(), tag + "Tab shows the hover")
+					_hover_clear(row, chip, tag + "by Tab, '%s' " % chip.accessibility_description.left(40))
+				row.grab_focus()
+				await settle(2)
+				for chip: Control in _chips(row):
+					var move := InputEventMouseMotion.new()
+					move.position = chip.get_global_rect().intersection((ui._modal_scroll as Control).get_global_rect()).get_center()
+					move.global_position = move.position
+					root.push_input(move, true)
+					await settle(3)
+					check(chip.get_node("Explanation").is_visible_in_tree() and not chip.has_focus(), tag + "the mouse shows the hover")
+					_hover_clear(row, chip, tag + "by mouse, '%s' " % chip.accessibility_description.left(40))
+				var away := InputEventMouseMotion.new()
+				away.position = Vector2(2, 2)
+				away.global_position = away.position
+				root.push_input(away, true)
+				await settle(2)
+	sections += 1
+
+
 # ---------- 1, 2 and 7: the law, on every event ----------
 
 func _sweep() -> void:
@@ -676,13 +779,15 @@ func _sweep() -> void:
 					runs[fac] = [c.RUN, c.META]
 				c.RUN = runs[fac][0]
 				c.META = runs[fac][1]
+				if i == c.EVENTS.size() + 2: c.RUN["sector"] = 3.0   # the last card of this run is the story's last beat, told in Sector 3 only
 				var ev: Dictionary = c._event_for_faction(c.EVENTS[i]) if i < c.EVENTS.size() else story.arc_beat(i - c.EVENTS.size() + 1)
-				if ev.get("o", []).is_empty(): continue
+				if i >= c.EVENTS.size(): seen["beat %d" % (i - c.EVENTS.size() + 1)] = seen.get("beat %d" % (i - c.EVENTS.size() + 1), 0) + int(ev.get("o", []).size() > 1)
 				var before := [JSON.stringify(c.RUN), JSON.stringify(c.META)]
 				c.show_event(ev)
 				await settle()
 				var tag := "%s %s in %s at %.1f, %s: " % [ev.get("id", "beat"), fac, WINDOWS[view % 4], Scale.player, "met" if rich else "unmet"]
 				_law(ev, tag)
+				await _hovers(tag)
 				check(before == [JSON.stringify(c.RUN), JSON.stringify(c.META)], tag + "showing it changes nothing")
 	# The longest label there is, against two costs and two gains.
 	var labels := []
@@ -696,9 +801,11 @@ func _sweep() -> void:
 			var ev := _made_all([{"cost": 120, "relic": 1, "mod": 1, "hunterClock": 1}, "derelictProbe", {"dmgOne": 0.15, "dmgPctDown": 1, "cred": 40, "mod": 1}, {"cost": 120, "relic": 1, "mod": 1, "hunterClock": 1}, {"cost": 9999, "relic": 1}, {"cred": 40}])
 			ev["o"][3]["need"] = {"fac": c.RUN["fac"]}
 			for o: Dictionary in ev["o"]: o["l"] = text
+			ev["o"][5]["s"] = "A hover too tall for the room under the last choice stands over it. ".repeat(6)
 			c.show_event(ev)
 			await settle()
 			_law(ev, "%s at %.1f: " % [WINDOWS[view % 4], Scale.player])
+			await _hovers("%s at %.1f, the longest label: " % [WINDOWS[view % 4], Scale.player])
 			_rows()[3].grab_focus()   # the blue choice, picked: its frame changes and its edge does not
 			await settle(2)
 			check(_rows()[3].selected, "the blue choice is picked")
@@ -712,6 +819,8 @@ func _sweep() -> void:
 			check(seen.has("%s %d open" % [ev["id"], i]), "%s, choice %d was seen open" % [ev["id"], i])
 			if c.jt(o.get("need")) or c.eventOptCost(o) > 0.0: check(seen.has("%s %d locked" % [ev["id"], i]), "%s, choice %d was seen locked" % [ev["id"], i])
 	check(table == 147, "all 147 choices were counted")
+	for beat: int in [1, 2, 3]: check(seen.get("beat %d" % beat, 0) == 16, "story beat %d was seen in every view, rich and poor (%d)" % [beat, seen.get("beat %d" % beat, 0)])
+	check(seen.get("hover", 0) >= 6000 and seen.get("hover above", 0) >= 10 and seen.get("hover below", 0) >= 3000 and seen.get("hover beside", 0) >= 3000, "hovers were read above, below and beside their choice: %s" % [["hover", "hover above", "hover below", "hover beside"].map(func(what: String) -> int: return seen.get(what, 0))])
 	for what: String in ["arrow", "wrapped", "locked", "blue", "two lines", "no pill"]: check(seen.get(what, 0) >= 20, "the sweep met '%s' (%d times)" % [what, seen.get(what, 0)])
 	sections += 1
 
