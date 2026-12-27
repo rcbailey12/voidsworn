@@ -400,7 +400,7 @@ func _screen() -> void:
 			_point_at(OFF)
 			yard._tips.advance(1.0)
 			var guns: Array = yard._row_by_weapon.values()
-			var tile: Control = yard._tiles["TURNS"]["tile"]
+			var tile: Control = yard._tiles["ARMOR" if yard._plan_on else "TURNS"]["tile"]
 			var at := "%s at %.1f by %s" % [view[0], view[1], "Tab" if tab else "pointer"]
 			_check(guns.size() == 4 and not yard._hover_gun.visible, "%s: %d guns" % [at, guns.size()])
 			if view[1] > 1.0 and not tab:   # the lower rows start under the fold, where only Tab brings them up

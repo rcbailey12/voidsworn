@@ -810,7 +810,7 @@ func _fit(yard: Yard, slot: int) -> Button:
 
 
 func _order(yard: Yard, act: String) -> Button:
-	return yard._inspector.find_children("*", "Button", true, false).filter(func(b): return b.has_meta("press_act") and b.get_meta("press_act") == act)[0]
+	return yard._action_well.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == act)[0]
 
 
 func _figure(card: ShipOfferCard, kind: String, key: String) -> String:

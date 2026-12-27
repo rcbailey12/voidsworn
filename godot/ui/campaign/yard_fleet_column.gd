@@ -105,7 +105,7 @@ func _card(ship: Dictionary, picked: bool, flag: bool, tall: bool) -> Button:
 	_place(card, gauge, box)
 	if shielded:
 		_shield(card, c.numstr(stats.shMax), box)
-	var value := Kit.label("%s/%s" % [c.hull_text(hp), c.hull_text(full)], 18, k, T3.colour(tone), GS.num(), false)
+	var value := Kit.label("%s/%s" % [c.hull_text(hp), c.hull_text(full)], 18, k, T3.colour(&"text"), GS.num(), false)
 	value.name = "HullLeft"
 	value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_place(card, value, Rect2(16, height - 45, 96, 36))

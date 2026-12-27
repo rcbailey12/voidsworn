@@ -260,7 +260,7 @@ func _sale() -> void:
 		_mouse(sell.get_global_rect().get_center(), true)
 		var h := T3.hold_of(sell)
 		check(sell.disabled and not h._on and ear.cues.count("ui_cancel") == 1, tag + ": the last ship refuses a click")
-		var reason := sell.get_parent().get_child(0) as Label
+		var reason := sell.get_parent().get_child(1) as Label
 		check(reason != null and reason.text == "Keep at least one ship.", tag + ": the last ship still shows the reason")
 		_advance(h, 60)
 		_mouse(sell.get_global_rect().get_center(), false)
@@ -300,8 +300,7 @@ func _contrast(b: Button, tag: String) -> void:
 		check(is_finite(lowest) and lowest >= 4.5, "H3: %s %s reads %.2f:1 under the wash" % [tag, state, lowest])
 
 
-# At 60 credits or biomass, measure the bottom of the order before the player scrolls.
-# Main (01439c08d3) clips only the damaged Chorus case here, by 25 and 34 pixels.
+# At 60 credits or biomass the whole sale must fit in the bay, with no scrolling.
 func _sale_fit() -> void:
 	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(2560, 1440)]:
 		root.size = size
@@ -310,11 +309,9 @@ func _sale_fit() -> void:
 			for hp: float in [1.0, 0.7]:
 				C.seed_rng(4766)
 				var b := await _yard(fac, 60, hp)
-				var sc := b.find_parent("InspectorOuterScroll") as ScrollContainer
-				var cut := maxf(0.0, b.get_global_rect().end.y - sc.get_global_rect().end.y)
-				var limit := (25 if size.y == 1080 else 34) if fac == "chorus" and hp < 1.0 else 0
-				check(sc.scroll_vertical == 0 and cut <= limit and (limit > 0 or not sc.get_v_scroll_bar().visible),
-					"H3: %dp %s at %.0f%% hull cuts %.0f of %.0f pixels, main cut %d" % [size.y, fac, hp * 100, cut, b.size.y, limit])
+				var bay := b.find_parent("GantryBay") as Control
+				check(bay != null and bay.get_global_rect().encloses(b.get_global_rect()) and root.get_visible_rect().encloses(b.get_global_rect()),
+					"H3: %dp %s at %.0f%% hull shows the whole order" % [size.y, fac, hp * 100])
 	root.size = Vector2i(1920, 1080)
 	await frames()
 
@@ -325,8 +322,8 @@ func _skins() -> void:
 	for fac in ["chorus", "eclipse"]:
 		var b := await _yard(fac)
 		var ship: Dictionary = C.flagshipOf()
-		var verb := "Reabsorb" if fac == "chorus" else "Decommission"
-		var how := "Hold to " + verb.to_lower() + "."
+		var verb := "Hold to reabsorb" if fac == "chorus" else "Hold to scrap"
+		var how := verb + "."
 		var words := "Its refits return to the hold and you recover " if fac == "chorus" else "Its mind-core returns to the Archive and its refits return to the hold. You recover "
 		words += C.numstr(C.sellValue(ship)) + " " + C.hullWord() + "."
 		check(b.text.begins_with(verb) and b.tooltip_text == words + "\n" + how and b.get_parent().get_child_count() == 1, "H3: %s keeps the hold hint and full sale terms on hover" % fac)

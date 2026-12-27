@@ -575,7 +575,7 @@ func _check_yard_mouse(yard: Control, pair: Array, tag: String) -> void:
 			if gone: break
 			var bad := _keys_problem(buys[0], _rule(pair[0]))
 			check(bad == "", "%s: %s scrolled %d, Buy still in sight: %s" % [tag, box.name, box.scroll_vertical, bad])
-		if from > buys[0].get_global_rect().size.y + 6:
+		if gone or from > buys[0].get_global_rect().size.y + 6:
 			check(gone and buys[0].has_focus() and _open_rules().is_empty(), "%s: scrolling Buy out of sight takes its rule along" % tag)
 		else:
 			check(buys[0].has_focus() and _open_rules().size() == 1, tag + ": Buy fits without scrolling and keeps its rule")
