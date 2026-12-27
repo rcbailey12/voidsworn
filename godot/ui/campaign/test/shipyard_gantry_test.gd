@@ -14,6 +14,7 @@ const HullTable := preload("res://render/hull_table.gd")
 const PreviewOp := preload("res://campaign/preview_op.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 const Picture := preload("res://tools/picture_provenance.gd")
 const Age := preload("res://render/hull_age.gd")
 const WorldBake := preload("res://world/world_bake.gd")
@@ -282,13 +283,25 @@ func _check_flagship_sale(uid: String) -> void:
 	check(not sell.disabled, "the flagship may be decommissioned with other ships in the fleet")
 	if sell.disabled: return
 	var previous_count: int = C.RUN["fleet"].size()
-	_check_press(sell, "ui_purchase")
-	await _resize(Vector2i(1920, 1080), 1.0)
-	check(C.modal_d != null and C.modal_d["kind"] == "sell" and C.RUN["fleet"].size() == previous_count, "Decommission asks before selling the flagship")
-	var confirm := _action_button(ui.modal_box, "sellConfirm", uid)
-	check(confirm != null, "the sale modal offers a confirmation for the selected flagship")
-	if confirm == null: return
-	_check_press(confirm, "ui_purchase")
+	var hold := T3.hold_of(sell)
+	hold.manual = true
+	sell.grab_focus()
+	var ear := CueEar.new()
+	var old_sound = Kit.sound
+	Kit.sound = ear
+	for down in [true, false]:
+		var key := InputEventKey.new()
+		key.keycode = KEY_ENTER
+		key.pressed = down
+		Input.parse_input_event(key)
+		Input.flush_buffered_events()
+		if down:
+			for i in 49: hold.advance(0.02)
+			check(hold.fill > 0.9 and C.modal_d == null and C.RUN["fleet"].size() == previous_count and ear.heard.is_empty(), "a partial hold sells nothing")
+			hold.advance(0.02)
+	Kit.sound = old_sound
+	check(C.modal_d == null and ear.heard.count("ui_purchase") == 1, "one purchase cue and no second dialog on a full hold")
+	ear.free()
 	var replacement = C.flagshipOf()
 	check(C._ship(uid) == null and C.RUN["fleet"].size() == previous_count - 1, "the confirmed sale removes the old flagship")
 	check(replacement != null and replacement["uid"] != uid, "Campaign hands the flag to a remaining ship")

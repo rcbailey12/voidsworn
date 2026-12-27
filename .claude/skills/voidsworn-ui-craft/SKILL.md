@@ -221,10 +221,11 @@ in the same PR.
   Under Reduce Motion show the blocked state without the shake.
   Call `T3.wire_refuse(button)` on an order that can be blocked. It answers clicks. A page that did not use an Enter
   or Space hands it to `T3.refused(button, event)`.
-- **Hold to confirm.** For Abandon Run, Scrap Ship or Sell Ship, replace the second modal with a 1.0 to 1.5 s
-  hold on the button or its key. Commit only on full fill. Early release cancels and drains the fill in 0.2 s.
+- **Hold to confirm.** For Abandon Run, Decommission and Reabsorb, connect the order only to `T3.hold(button, k).filled`.
+  Hold the button or its key for 1 second. Early release cancels and drains the fill in 0.2 s.
   Reduce Motion keeps the hold time and shows progress directly, with an instant reset.
-- **Stagger Vault and reward card reveals** by 40 to 60 ms per card. A click skips the sequence immediately.
+- **Stagger Vault and reward card reveals** with `T3.deal(host, cards, k)` once per offer, 50 ms apart.
+  A click lands all the cards. Only a click on a card already shown can pick it. A skip never spends or confirms.
   Under Reduce Motion show all cards at once.
 
 ## Pre-PR audit and polish

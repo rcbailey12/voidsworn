@@ -332,6 +332,8 @@ func _key_for(list, act: String, arg) -> String:
 	for i in range(min(9, on.size())):
 		if on[i][0] == act and on[i][1] == a0: return str(i + 1)
 	return ""
+const HOLD_ACTS := ["abandonRun", "sellConfirm"]
+
 # A highlighted button either confirms an action (ember) or shows the current selection (bone).
 func abtn(text: String, act: String, arg = "", primary: bool = false, small: bool = false, list = null) -> Button:
 	var found = _find(list if list != null else _acts, act, arg)
@@ -358,20 +360,29 @@ func abtn(text: String, act: String, arg = "", primary: bool = false, small: boo
 		b.custom_minimum_size.x = maxf(b.custom_minimum_size.x, ceil(tw) + cw + px(44))
 	var aa = found[1]
 	press_tag(b, act, aa)
-	b.pressed.connect(func():
+	var go := func() -> void:
 		# A selection can retire this row before the end of the input frame.
 		if act == "fitRewardRefit" and (not b.is_inside_tree() or not is_same(_shown_modal, C.modal_d)): return
-		_campaign_action(act, aa))
-	Kit.wire_sound(b, cue_role(act, "primary" if primary and not act in ["pickFaction", "pickAdmiral", "progTab"] else "quiet"))
+		_campaign_action(act, aa)
+	var role := cue_role(act, "primary" if primary and not act in ["pickFaction", "pickAdmiral", "progTab"] else "quiet")
+	if act in HOLD_ACTS:
+		Kit.wire_sound(b, "quiet")
+		T3.hold(b, k).filled.connect(func() -> void:
+			if not is_same(_shown_modal, C.modal_d): return
+			Kit.play(Kit.press_cue(role))
+			go.call())
+	else:
+		b.pressed.connect(go)
+		Kit.wire_sound(b, role)
 	T3.wire_refuse(b)
 	return b
 
 # The screen's finishing action (Continue, Confirm, Plot a Course, Done, Leave Shipyard): the filled ember button.
 # It sits at the bottom right of its screen or dialog.
 func fin(text: String, act: String, arg = "", list = null) -> Button:
-	if act in ["abandonRun", "sellConfirm"]:
+	if act in HOLD_ACTS:
 		var danger := abtn(text, act, arg, false, false, list)
-		if danger != null: UiF2.style_button(danger, "destructive", k, 18, cue_role(act, "quiet"))
+		if danger != null: UiF2.style_button(danger, "destructive", k, 18, "quiet")
 		return danger
 	var found = _find(list if list != null else _acts, act, arg)
 	if found.is_empty(): return null
@@ -4035,6 +4046,15 @@ const T3_DIALOGS := ["intro", "sector", "mod", "victory", "defeat_report", "line
 	"brokenRun", "sell", "repair_stop", "event", "relic_pick", "event_result", "bought_refit", "boon", "eatCore", "relic", "promote",
 	"promotions", "retreat"]
 
+func sale_words(ship: Dictionary, value, word: String) -> String:
+	var fac := str(C.RUN.get("fac", ""))
+	var parts := "Its crew stands down and its refits return to the hold. You recover "
+	if fac == "chorus": parts = "Its refits return to the hold and you recover "
+	elif fac == "eclipse": parts = "Its mind-core returns to the Archive and its refits return to the hold. You recover "
+	var said := "%s%s %s." % [parts, C.numstr(value), word]
+	if not ship.get("regrown"): return said
+	return said + (" A regrown bio-ship has nothing to harvest until it has fought." if fac == "chorus" else " A rebuilt ship has nothing to strip until it has fought.")
+
 func _modal(md: Dictionary) -> void:
 	_modal_acts = md["acts"].duplicate(); var acts = _modal_acts; var d = md["data"]
 	_pick = null; _pick_cards = []; _dialog_keys = null
@@ -4096,6 +4116,7 @@ func _modal(md: Dictionary) -> void:
 				abtn("Quit without saving", "quitWithoutSaving", "", false, false, acts), fin("Retry save", "retrySave", "", acts)]))
 		"abandon":
 			h2.call("Abandon the current run?"); p.call("This ends the run. You keep the Renown and mastery it earned.", BONE2)
+			p.call("Hold Abandon Run to confirm.", quiet)
 			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Abandon Run", "abandonRun", "", acts)]))
 		"brokenRun":
 			h2.call("This run cannot continue"); p.call("The saved run could not be loaded. You can discard it and start again. Any recoverable profile progress stays.", BONE2)
@@ -4103,8 +4124,7 @@ func _modal(md: Dictionary) -> void:
 		"sell":
 			var _s_fac := str(R.get("fac", "")); var _s_nm := str(d["ship"]["name"])
 			h2.call(("Reabsorb " if _s_fac == "chorus" else "Decommission ") + _s_nm + "?")
-			var _s_body: String = ("Its refits return to the hold and you recover " if _s_fac == "chorus" else ("Its mind-core returns to the Archive and its refits return to the hold. You recover " if _s_fac == "eclipse" else "Its crew stands down and its refits return to the hold. You recover ")) + C.numstr(d["value"]) + " " + str(d.get("word", "credits")) + "." + ((" A regrown bio-ship has nothing to harvest until it has fought." if _s_fac == "chorus" else " A rebuilt ship has nothing to strip until it has fought.") if d["ship"].get("regrown") else "")
-			p.call(_s_body, BONE2)
+			p.call(sale_words(d["ship"], d["value"], str(d.get("word", "credits"))), BONE2)
 			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Reabsorb" if _s_fac == "chorus" else "Decommission", "sellConfirm", d["ship"]["uid"], acts)]))
 		"repair_stop":
 			var is_ch_rep: bool = str(R.get("fac", "")) == "chorus"
@@ -4289,9 +4309,25 @@ func _modal(md: Dictionary) -> void:
 	if _pick != null: first = _pick.commit   # nothing is selected yet, so the keyboard starts on the button that says so
 	elif is_instance_valid(_dialog_keys) and _dialog_keys.has_method("first_focus"): first = _dialog_keys.first_focus()
 	ModalFocus.attach(box, first)
+	if not is_same(_dealt, C.modal_d):
+		_dealt = C.modal_d
+		var deal := T3.deal(box, _offer_cards(str(md["kind"])), k)
+		if deal != null: deal.can_select_first = _can_select_first.bind(box)
 
+var _dealt = null   # a rebuild of the same offer shows all its cards immediately
 const REWARD_DIALOGS := ["boon", "relic", "promote", "promotions", "eatCore"]   # wide enough for a mark, the words and the figure
 var _dialog_keys: Node = null   # a dialog with keys of its own (the refit picker): handle_key(e) gets them first
+
+# The first confirm may select, never take a pick or press a different button such as Reroll.
+func _can_select_first(box: Control) -> bool:
+	if not is_same(_shown_modal, C.modal_d) or ModalFocus.top_panel() != box: return false
+	var focus := get_viewport().gui_get_focus_owner()
+	if is_instance_valid(_pick): return _pick.at < 0 and (focus == null or focus == _pick.commit)
+	return is_instance_valid(_dialog_keys) and _dialog_keys.module == "" and (focus == null or focus == _dialog_keys.fit)
+
+func _offer_cards(kind: String) -> Array:
+	if is_instance_valid(_dialog_keys) and "cards" in _dialog_keys: return _dialog_keys.cards.values()
+	return _pick_cards.map(func(p): return p[0]) if kind in REWARD_DIALOGS else []
 
 # The select-then-confirm button joins the dialog's footer, last, where every commit sits.
 func _offer_commit(box: Control, v: VBoxContainer) -> void:
