@@ -82,7 +82,7 @@ static func _variants(ui, column: Control, _career) -> void:
 	var C = ui.C
 	var ids: Array = C.HULL_VARIANTS.keys()
 	_section(ui, column, "Hull variants", "%d/%d" % [ids.filter(C.variantOwned).size(), ids.size()])
-	var facts := func(h): return "\n%s: %s Guns: %s." % [h.n, ui._hull_facts(h, h.hp, h.sh, h.sp), ", ".join(h.w.map(func(w): return "%s (%s)" % [C.W_[w[0]].n, C.ARC_NAME.get(w[1], w[1])]))]
+	var facts := func(h): return "\n%s: %s Guns: %s." % [h.n, ui._hull_facts(h, h.hp, h.sh, h.sp), ", ".join(h.w.map(func(w): return "%s (%s)" % [C.W_[w[0]].n, C.ARC_NAME[w[1]]]))]
 	for f in C.favFirst():
 		_faction(ui, column, f)
 		for id in ids.filter(func(x): return C.HULLS[C.HULL_VARIANTS[x].base].fac == f):
