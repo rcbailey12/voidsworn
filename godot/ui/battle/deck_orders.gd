@@ -136,7 +136,7 @@ static func _rail(ledger, seats: Dictionary, primary: Dictionary, by_slot: Dicti
 	var rail: Rect2 = ledger.end_r
 	var line := _seat(ledger, rail, seats.next)
 	ledger._text(rail.position.x, line.position.y, "ROUND %d" % int(ledger.top.get("round", 1)), ledger.f_name, 26, ledger.TEXT, "deck_round", true)
-	var count: Array = ledger._to_act()
+	var count: Array = ledger._to_act() if ledger.mine_turn() else ["", ""]
 	if count[0] != "":
 		# With no ship up, the next ship is the next action, so the line itself turns ember.
 		var act: String = "next" if by_slot.has("next") or primary.get("act") == "next" else ""

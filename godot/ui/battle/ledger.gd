@@ -1872,7 +1872,7 @@ func _armed_row(r: Rect2, a: Dictionary) -> void:
 # button here (issue 4269) and leaves the icon row; H8-1 keeps it in the grid. What firing costs ("Ends movement. Can't undo
 # fire.") left the deck for Confirm's hover (issue 4407, _action).
 func _undo_in_commit(primary: Dictionary) -> bool:
-	return deck_collapsed and str(primary.get("act", "")) == "confirm" and bool(_button_data("undo").get("on", false))
+	return deck_collapsed and not range_deck and str(primary.get("act", "")) == "confirm" and bool(_button_data("undo").get("on", false))
 
 
 func _undo_row(r: Rect2, undo: Dictionary) -> void:

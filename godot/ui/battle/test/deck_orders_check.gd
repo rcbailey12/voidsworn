@@ -195,6 +195,13 @@ func _words(role: String, deck := led) -> Array:
 	return deck.items.filter(func(it: Dictionary) -> bool: return it.role == role).map(func(it: Dictionary) -> String: return it.t)
 
 
+# Everything the two groups put on the screen: each button with what it sends, and each word.
+func _group() -> Array:
+	return [_buttons().map(func(m: Dictionary) -> Array: return [m.shape, m.c, m.at, m.icon, m.look, m.words, _hit_of(m)]),
+		led.items.filter(func(it: Dictionary) -> bool: return it.role.begins_with("deck_")).map(func(it: Dictionary) -> Array: return [it.role, it.t, it.x, it.y, it.col]),
+		led.hits.filter(func(h: Dictionary) -> bool: return led.orders_r.has_point(h.r.get_center()) or led.end_r.has_point(h.r.get_center()))]
+
+
 func _ember(deck := led) -> Array:
 	return _buttons(deck).filter(func(m: Dictionary) -> bool: return Parts.button_marks(m.shape, m.c, m.at, m.icon, m.look, deck.k)[0].cols[0].is_equal_approx(Color("#ffa050")))
 
@@ -378,6 +385,22 @@ func _states() -> void:
 		expect(_acts("undo").size() == int("Undo" in want[5]) and _acts("cancel").size() == int(want[5].size() == 2) + int(want[1] == "cancel"), "each chip sends its order")
 		expect(_acts("next").size() == 1 and _words("deck_count") == ["4 / 4 to act"] and _words("deck_round") == ["ROUND 3"], "round and count")
 		expect(_tip_of("next") == "4 of 4 ships to act.\nStill to act: Vigil 0, Vigil 1, Vigil 2, Vigil 3. Tab jumps to the next.\nThe enemy can reach these first: Vigil 1.", "today's tip: " + _tip_of("next"))
+		# The old deck's small form is a saved choice, and a tight Battle Plan borrows it. Neither may touch this deck.
+		var full := _group()
+		led.deck_collapsed = true
+		led.layout()
+		expect(_group() == full, "the small deck setting changes nothing here: %s" % [_words("deck_chip")])
+		led.deck_collapsed = false
+		led.plan_bottom = 5000.0
+		led.layout()
+		expect(led.plan_compact and _group() == full, "an open Battle Plan changes nothing here: %s" % [_words("deck_chip")])
+		led.plan_bottom = 0.0
+	where = "battle over"
+	_lay("none")
+	led.top.merge({"turn": "Battle over", "end_on": false}, true)
+	led.layout()
+	expect(_words("deck_round") == ["ROUND 3"] and _words("deck_count").is_empty() and _acts("next").is_empty() and _ember().is_empty() and _disc().look == &"off",
+		"the last screen asks nobody to act: %s" % [_words("deck_count")])
 	where = "brood carrier"
 	_lay("none", "brood")
 	for slot: String in ["strike", "screen", "hunt"]:
