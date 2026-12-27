@@ -78,6 +78,7 @@ except (OSError, ValueError) as e:
     die(str(e), record=not PREVIEW)  # An invalid preview path must not get even a status file.
 if not UNBAKED:
     from PIL import Image
+    from paint_stack import triangulate_for_tangents
 if not GAME: die('the ship json has no "game_ship" (the ship id in data.js)')
 import gamedata
 import export_map_policy
@@ -540,6 +541,7 @@ for fid, source in IRIS_SRC.items():
     obj = prep(source)
     obj.name = 'iris_' + fid
     delta = [v.vector.copy() for v in obj.data.attributes['gw_iris_open'].data]
+    if not UNBAKED: triangulate_for_tangents(obj)  # before the morph keys
     obj.shape_key_add(name='Basis')
     key = obj.shape_key_add(name='IrisOpen')
     for v, d in zip(key.data, delta):
@@ -638,7 +640,7 @@ else:
         role = {'base': bs.inputs['Base Color'].links[0].from_node.image, 'orm': sep.inputs[0].links[0].from_node.image}
         nm = next((n for n in nt.nodes if n.type == 'NORMAL_MAP'), None)
         if nm is not None: role['normal'] = nm.inputs['Color'].links[0].from_node.image
-        em = bs.inputs['Emission Color'].links      # issue 1183: a stack's hull emission atlas goes to the same map size
+        em = bs.inputs['Emission Color'].links
         if em and em[0].from_node.type == 'TEX_IMAGE': role['emission'] = em[0].from_node.image
         export_map_policy.apply_map_cap(role.items(), MAP_POLICY, resize_atlas)
         for r, im in role.items():
@@ -833,14 +835,17 @@ tmp = os.path.join(OUT, '_gltf_source'); os.makedirs(tmp, exist_ok=True)      # 
 bpy.ops.object.select_all(action='DESELECT'); J.select_set(True)
 for c in J.children_recursive: c.select_set(True)      # turret meshes and turret muzzles sit one level down
 for c in [J, *J.children_recursive]:
-    if c.type == 'MESH': micro_id_on_paint(c.data)
+    if c.type == 'MESH':
+        if not UNBAKED and c.data.uv_layers and not c.data.shape_keys: triangulate_for_tangents(c)
+        micro_id_on_paint(c.data)
 # the exporter's own default writes a colour only when a material's nodes read one, and none of a ship's do
-COLOURS = dict(export_vertex_color='NAME', export_vertex_color_name='micro_id', export_all_vertex_colors=False) if MICRO else {}
+mesh_options = dict(export_tangents=False) if UNBAKED else dict(export_tangents=True)
+if MICRO: mesh_options.update(export_vertex_color='NAME', export_vertex_color_name='micro_id', export_all_vertex_colors=False)
 bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True,
                           export_apply=not (SAC_SKINS or GW_FLEX or IRIS_OBJS),
                           export_yup=True, export_extras=True, export_image_format='NONE' if UNBAKED else 'AUTO', export_jpeg_quality=92, export_image_quality=92,
                           export_image_add_webp=False, export_image_webp_fallback=False,
-                          export_attributes=CONTACT, export_tangents=False, export_cameras=False, export_lights=False, export_animations=False, **COLOURS)
+                          export_attributes=CONTACT, export_cameras=False, export_lights=False, export_animations=False, **mesh_options)
 # AUTO lets Blender gather the packed channels without JPEG compression. The
 # ship material roles below decide which of the gathered images become JPEG.
 g = json.load(open(os.path.join(tmp, CODE + '.gltf')))
@@ -879,10 +884,15 @@ def use(mat, slot, tex):
     if mat['name'] in destruction['interior_materials'] and i in role: return  # authored trim maps may be shared
     if i in role and role[i][0] != nm: die(f'one image does two jobs ({role[i][0]} and {nm}): the ORM map must hold occlusion, roughness and metal together')
     role[i] = (nm, slot)
-def stack_hull_emission(mat):
-    """issue 1183: a stack that bakes the hull's own glow (EMISSIVE_ATLAS, the Glasswright mosaic) writes <CODE>_emission"""
-    if mat.get('name') == CODE + '_hull' and mat.get('emissiveTexture'):
-        use(mat, 'emission', mat.get('emissiveTexture'))
+def atlas_emission_slot(sizes, code):
+    """Keep the original hull-only emission JPEG. Paired self-light maps are lossless."""
+    if code + '_parts_emission' not in sizes: return 'emission'
+    for prefix in (code, code + '_parts'):
+        if prefix + '_emission' in sizes:
+            sizes[prefix + '_emissive'] = sizes.pop(prefix + '_emission')
+    return 'emissive'
+
+emission_slot = atlas_emission_slot(MAP_SIZES, CODE)
 for mat in sorted(g.get('materials', []), key=lambda m: m.get('name') in destruction['interior_materials']):
     if mat.get('name') not in [CODE + '_hull', CODE + '_parts', CODE + '_glow'] + destruction['interior_materials']: continue
     if mat.get('name') == CODE + '_glow':      # issue 601: the engine glow's own emission map (graded throat, hot spots, soot)
@@ -900,12 +910,11 @@ for mat in sorted(g.get('materials', []), key=lambda m: m.get('name') in destruc
             die(f'{mat["name"]} must use the same ORM image for occlusion, roughness and metal')
     use(mat, 'base', pbr.get('baseColorTexture')); use(mat, 'orm', pbr.get('metallicRoughnessTexture')); use(mat, 'orm', mat.get('occlusionTexture'))
     use(mat, 'normal', mat.get('normalTexture'))
-    stack_hull_emission(mat)
-    if mat.get('name') in destruction['interior_materials']: use(mat, 'emission', mat.get('emissiveTexture'))
+    use(mat, 'emission' if mat['name'] in destruction['interior_materials'] else emission_slot, mat.get('emissiveTexture'))
 for i, im in enumerate(g.get('images', [])):
     if i not in role: die(f'the exporter wrote an image no ship material uses: {im.get("uri")}')
     image_name, slot = role[i]
-    lossless = slot in ('base', 'normal', 'orm')
+    lossless = slot in ('base', 'normal', 'orm', 'emissive')
     new = image_name + ('.png' if lossless else '.jpg')
     src, dst = os.path.join(tmp, im['uri']), os.path.join(OUT, new)
     with Image.open(src) as image:
@@ -935,6 +944,7 @@ if not UNBAKED:
     need = {CODE + '_base', CODE + '_orm', CODE + '_normal', CODE + '_parts_base', CODE + '_parts_orm'}
     if ship.get('bake') == 'stack':
         need.add(CODE + '_parts_normal')
+    need.update(name for name in MAP_SIZES if name.endswith('_emissive'))
     written = {name for name, _ in role.values()}
     if not need.issubset(written): die(f'the map set is not the format\'s: wrote {sorted(written)}, need {sorted(need)}')
 V2_SUMMARY = None
@@ -942,12 +952,56 @@ if DESTRUCT_V2:
     import destruct_v2
     try: blob, v2 = destruct_v2.apply(g, blob, CODE, ROOMS)
     except ValueError as e: die(f'destruct v2: {e}')
+    if not UNBAKED and v2['cut_triangles']:
+        # Seam cuts interpolate all attributes. Restore unit XYZ and handedness on v2's packed float4 tangents.
+        blob = bytearray(blob)
+        root = next(n for n in g['nodes'] if n.get('name') == CODE)
+        for prim in g['meshes'][root['mesh']]['primitives']:
+            if 'TANGENT' not in prim['attributes']: continue
+            acc = g['accessors'][prim['attributes']['TANGENT']]
+            t = np.ndarray((acc['count'], 4), '<f4', blob, g['bufferViews'][acc['bufferView']]['byteOffset'])
+            t[~t[:, :3].any(axis=1), 0] = 1  # split exactly between opposing directions
+            t[:, :3] /= np.linalg.norm(t[:, :3], axis=1, keepdims=True)
+            t[:, 3] = np.copysign(1, t[:, 3])
+        blob = bytes(blob)
     destruction['v2'] = v2
     open(os.path.join(OUT, CODE + '_destruct_v2.json'), 'w').write(destruct_v2.sidecar(v2, CODE))
     V2_SUMMARY = dict(segments=len(v2['segments']), joints=len(v2['joints']), joint_faces=len(v2['joint_faces']), rooms=len(v2['rooms']),
                       legal=v2['legal'], sidecar=CODE + '_destruct_v2.json')
     print('[export7] destruct v2:', json.dumps(V2_SUMMARY), flush=True)
 del g['buffers'][0]['uri']; g['buffers'][0]['byteLength'] = len(blob)
+
+def pad_atlases(doc, blob, folder, code):
+    """Use final glTF UVs before hashing. Only the ship's own PNG atlases, never shared trim or engine glow."""
+    from pathlib import Path
+    import pad_gutters as pad
+    for index, mat in enumerate(doc.get('materials', [])):
+        if mat.get('name') not in (code + '_hull', code + '_parts'): continue
+        groups = {}
+        for role, ref in pad.slots(mat):
+            if role not in ('base', 'orm', 'emission'): continue
+            tex = doc['textures'][ref['index']]
+            path = Path(folder) / doc['images'][tex['source']]['uri']
+            if path.suffix == '.png':
+                groups.setdefault((pad.placement(doc, tex, ref), pad.load_size(path, {}, [])), {})[path] = role
+        for (place, shape), maps in groups.items():
+            uses = [(0, m, p, place) for m, mesh in enumerate(doc['meshes']) for p, prim in enumerate(mesh['primitives'])
+                    if prim.get('material') == index]
+            parts = pad.uv_triangles([(None, doc, blob)], uses)
+            island, slivers = pad.coverage(parts, shape)
+            if not island.any() or island.all(): continue
+            loop = tuple(mode == pad.REPEAT for mode in reversed(place[-1]))
+            near = pad.nearest(island, island, pad.PAD, loop)
+            for path, role in maps.items():
+                pixels, fmt, icc = pad.load_map(path, {}, [])
+                # Black on a self-lit island is real darkness. Copy it exactly, even on its rim.
+                seed = island if role == 'emission' else pad.seeds(island, slivers, pixels, loop)
+                at, source, _ = pad.paint_for(near, seed, island, pad.PAD, loop)
+                result = pad.padded(pixels, role, pad.BLACK, island, at, source)
+                if not np.array_equal(result, pixels): path.write_bytes(pad.encode(result, fmt, icc))
+
+if not UNBAKED:
+    pad_atlases(g, blob, OUT, CODE)
 g.setdefault('asset', {}).setdefault('extras', {}).update(recipe='tools/recipe/7_export.bat', ship=ship['ship'], cell=ship.get('cell'), game_ship=GAME,
                                                          unbaked=UNBAKED, turrets_marked=TURRETS_MARKED)
 if PAINT_VARIANT:

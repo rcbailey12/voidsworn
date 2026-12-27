@@ -95,6 +95,15 @@ goto bad
 :detail_pass
 findstr /b /c:"PASS detail check" /c:"OPT-OUT detail check" "%JOB%\log_detail.txt" || (echo Stage 5 FAILED: the surface-detail check wrote no PASS line. See %JOB%\log_detail.txt & goto bad)
 :detail_done
+if not "%R209_BENT_NORMAL%"=="1" goto bent_done
+setlocal
+set "PC_GPU_MODE=none"
+set "TMO_STEP=recipe 5 bent normals"
+set "TMO_EXPECT=%JOB%\%CODE%_bent_normal.png;%JOB%\%CODE%_bent_normal_report.json"
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_BAKE_CAP% "%B%" -b --python-exit-code 1 -P "%RC%\bent_normal_bake.py" -- --input "%JOB%\%CELL%.blend" --out "%JOB%" --code "%CODE%" --device CPU > "%JOB%\log_bent_normal.txt" 2>&1
+if not "%ERRORLEVEL%"=="0" (echo Stage 5 FAILED: bent normal bake. See %JOB%\log_bent_normal.txt & goto bad)
+endlocal
+:bent_done
 if /i "%BAKE%"=="bake_sheet.py" if exist "%JOB%\density.json" "%BPY%" -c "import json,sys;d=json.load(open(sys.argv[1]))['summary'];print('Stage 5 R224 density (reported, not a pass bar): paint flags',len(d['paint_flags']),'mesh flags',len(d['mesh_flags']));[print('  ',f) for f in d['paint_flags']+d['mesh_flags']]" "%JOB%\density.json"
 :baked
 rem the ship's own fitted concept camera (stage 3), so the concept side still belongs to this ship and not to C15s_23
