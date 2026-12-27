@@ -85,10 +85,25 @@ const PATHS := {
 	"credit_cost": '<circle cx="16" cy="16" r="10"/><path d="M20 12a5 5 0 0 0-8 4 5 5 0 0 0 8 4"/><path d="M14 10v12"/>',
 	"bio_cost": '<ellipse cx="16" cy="17" rx="7" ry="9"/><ellipse cx="16" cy="17" rx="2.5" ry="3.5" fill="white" stroke="none"/>',
 	"fleet_pill": '<path d="M11 8 L22 8 L24 11 L22 14 L11 14 Z"/><path d="M6 18 L13 18 L15 20 L13 22 L6 22 Z"/><path d="M19 18 L23 18 L25 20 L23 22 L19 22 Z"/>',
-	"renown": '<path d="M14 7 L18 7 L19 13 L25 14 L25 18 L19 19 L18 25 L14 25 L13 19 L7 18 L7 14 L13 13 Z"/>',
+	"renown": '<path d="M16 5.15L18.93 13.12L27.41 13.44L20.74 18.69L23.05 26.86L16 22.13L8.95 26.86L11.26 18.69L4.59 13.44L13.07 13.12Z" fill="white" stroke="none"/>',
 	"xp_award": '<path d="M8 6h16v4l-6 8v6h4v2H10v-2h4v-6L8 10z"/>',
 	"cp_slot": '<rect x="6" y="6" width="20" height="20" rx="1"/><path d="M11 11h10v10H11z" fill="white" stroke="none"/>',
 	"skull": '<path fill="white" stroke="none" fill-rule="evenodd" d="M11 4H21L27 10V18L23.5 21V28H20.4V24H17.6V28H14.4V24H11.6V28H8.5V21L5 18V10ZM9 12.5V16.5L11 18.5H14V14ZM23 12.5V16.5L21 18.5H18V14ZM16 18.5L18 22H14Z"/>',
+	# Issue 4773 (Pack 2): the victory, event, map and refit marks, then the orders deck's. torp_intercept is the torpedo that flak
+	# can shoot down: its hull stops short of the slash on both sides, so the two never fuse at 18 px.
+	"lock": '<path d="M8 15h16v12H8z" fill="white" stroke="none"/><path d="M11 15v-4a5 5 0 0 1 10 0v4"/>',
+	"check": '<path d="M7.5 16.5l6 6L24.5 10"/>',
+	"exit": '<path d="M14 6H7v20h7M13 16h11M19 10l6 6-6 6"/>',
+	"crate": '<path d="M16 6l9 5v10l-9 5-9-5V11zM7 11l9 5 9-5M16 16v10"/>',
+	"refit": '<path d="M16 6l9 5v10l-9 5-9-5V11zM16 12v8M12 16h8"/>',
+	"lost": '<path d="M7 12H20L25 16L20 20H7Z"/><path d="M10 25L22 7"/>',
+	"nebula": '<path d="M10.5 22h11a4 4 0 0 0 .5-8 6.5 6.5 0 0 0-12.3-1.5A4.8 4.8 0 0 0 10.5 22z"/>',
+	"reticle": '<path d="M16 8a8 8 0 1 0 0 16a8 8 0 1 0 0-16M16 5.6V12M16 20v6.4M5.6 16H12M20 16h6.4"/>',
+	"crown": '<path d="M6 23V10l5.5 5L16 8l4.5 7 5.5-5v13z" fill="white" stroke="none"/>',
+	"volley": '<path d="M5.6 16H26M12 16l8-8h6M12 16l8 8h6"/>',
+	"rear": '<path d="M15.6 11h5.2l5 5-5 5h-5.2zM5.6 16h4M7.4 12.6l3.4 3.4-3.4 3.4"/>',
+	"evade": '<path d="M5.7 20.5c4.3 0 3.6-9.5 7.6-9.5s3.3 9.5 7.6 9.5h3.1M21.5 16.5l4 4-4 4"/>',
+	"torp_intercept": '<path d="M7.4 19.7L4.2 19.1L6 17.2L10.6 16.4L12 15.1L16.9 20L15.6 21.4L14.8 26L12.9 27.8L12.3 24.6ZM15.5 11.6L19.1 8L23.7 5.8L26.5 5.5L26.2 8.3L24 12.9L20.4 16.5Z" fill="white" stroke="none"/><path d="M9.2 8.8L23.2 22.8"/>',
 }
 # Names that draw another row, some of them mirrored
 const ALIASES := {"turn_left": "turn", "turn_right": "turn", "back": "next", "expand": "collapse"}
