@@ -376,9 +376,10 @@ func _map_review() -> void:
 		var fleet := _fleet_rows()
 		var tag := "%dp" % size.y
 		# R3: 173 px toward the card, then 66 px back, all on the way across the second ship's row
-		var out := Vector2(466, 314) * k
-		var back := Vector2(400, 314) * k
-		var words := _first_ship_card(Vector2(293, 304) * k)
+		var first := Vector2(293 * k, fleet[0].get_global_rect().end.y - 3.0 * k)
+		var out := Vector2(466 * k, fleet[1].get_global_rect().position.y + 7.0 * k)
+		var back := Vector2(400 * k, out.y)
+		var words := _first_ship_card(first)
 		card = _map_card()
 		check(words.contains(str(C.RUN["fleet"][0]["name"])) and fleet[1].get_global_rect().has_point(out) and fleet[1].get_global_rect().has_point(back), "R3: at %s the trip starts on the first ship and crosses the second" % tag)
 		point(out)
@@ -390,7 +391,7 @@ func _map_review() -> void:
 		point(back)
 		check(card.visible and card._label.text != words and not tips.is_holding(), "R3: at %s turning back opens the second ship's card on the pointer's own event" % tag)
 		# from a card that was read, back to a row below its own: the same rule
-		_first_ship_card(Vector2(293, 304) * k)
+		_first_ship_card(first)
 		point(centre(card))
 		tips.advance(0.016)
 		tips.advance(1.0)
@@ -399,7 +400,7 @@ func _map_review() -> void:
 		check(card.visible and card._label.text != words, "R3: at %s coming off the card onto the second ship opens its card at once" % tag)
 		# R4: the pointer leaves the window from the card
 		for way in ["pointer", "focus"]:
-			_first_ship_card(Vector2(293, 304) * k)
+			_first_ship_card(first)
 			point(centre(card))
 			tips.advance(0.016)
 			check(card.visible and tips.is_warm(), "R4: at %s the pointer is on the card" % tag)
@@ -448,8 +449,9 @@ func _window_loss() -> void:
 		var tag := "%dp" % size.y
 		var tips := ui._row_tips
 		tips.manual = true
-		var first := Vector2(293, 304) * k
-		var second := Vector2(466, 314) * k
+		var fleet := _fleet_rows()
+		var first := Vector2(293 * k, fleet[0].get_global_rect().end.y - 3.0 * k)
+		var second := Vector2(466 * k, fleet[1].get_global_rect().position.y + 7.0 * k)
 		for way in ["focus", "note", "signal", "exit"]:
 			point(OFF)
 			tips.advance(T3.TIP_RESET_DELAY + 0.01)

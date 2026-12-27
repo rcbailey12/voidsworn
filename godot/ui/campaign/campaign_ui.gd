@@ -559,7 +559,7 @@ func render() -> void:
 	_shown_modal = C.modal_d
 	_page_scroll = null
 	_modal_scroll = null
-	_hunter_strip = null
+	_hunter_clock = null
 	_legend = null
 	if is_instance_valid(_row_tips): _row_tips.dismiss()   # issue 4663: the old page puts out its route before the new one is drawn
 	for ch in page_box.get_children(): ch.queue_free()
@@ -1987,23 +1987,12 @@ func _map() -> Control:
 	_routes = View.routes(C)
 	for r in _routes: r["danger"] = danger_of(C.findNode(r["id"]))
 	if not _routes.any(func(r): return r["id"] == picked): picked = str(_routes[0]["id"]) if _routes.size() > 0 else ""
-	# the right side (the chart itself is map3d.gd, under this page): the legend and the page's own buttons across the top,
-	# what the run has built and the purse across the foot
 	var top = row0(10); top.name = "MapLinks"; top.anchor_left = 1.0; top.anchor_right = 1.0; top.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	top.offset_right = -px(MAP_EDGE); top.offset_top = px(32)
+	top.offset_right = -px(MAP_EDGE); top.offset_top = px(20)
 	top.add_child(_chrome_button("Map Key", func(): _open_overlay("key"), "What the marks mean, this sector, your run, the controls."))
 	if not _find(_acts, "saveQuit", "").is_empty(): top.add_child(_chrome_button("Save and Quit", func(): C.act("saveQuit", ""), "Your run is saved. Continue it from the title."))
 	wrap.add_child(top)
-	var P = View.purse(C)
-	# Issue 4049 hides the Chorus credits (it trades in biomass); issue 4054 A6 writes "a / b" everywhere.
-	var currency_cells = [["Biomass", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["bio"]), font_num_b, 28, GS.TEXT], [48]] if P.has("bio") else [["Credits", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["credits"]), font_num_b, 28, GS.TEXT], [48]]
-	var purse = _baseline_row(currency_cells + [
-		["Command points", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["cp"]), font_num_b, 28, GS.TEXT], [0], [" / " + C.numstr(P["cp_cap"]), font_num, 28, GS.TEXT2]], 32)
-	purse.name = "MapPurse"
-	purse.anchor_left = 1.0; purse.anchor_right = 1.0; purse.anchor_top = 1.0; purse.anchor_bottom = 1.0
-	purse.offset_right = -px(48); purse.offset_left = purse.offset_right - purse.custom_minimum_size.x; purse.offset_bottom = -px(40); purse.offset_top = purse.offset_bottom - purse.custom_minimum_size.y
-	wrap.add_child(purse)
-	wrap.ready.connect(_map_chrome.bind(wrap, top, purse), CONNECT_ONE_SHOT)
+	_map_links = top
 	_rail_host = Control.new(); _rail_host.set_anchors_preset(Control.PRESET_FULL_RECT); _rail_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wrap.add_child(_rail_host); _rail_host.add_child(_briefing_column())
 	_map_overlay_panel = null
@@ -2013,6 +2002,8 @@ func _map() -> Control:
 	wrap.add_child(_map_overlay_host)
 	_show_map_overlay()
 	return wrap
+const MapStatusBar := preload("res://ui/campaign/map_status_bar.gd")
+var _map_links: Control
 const BuildStrip = preload("res://ui/campaign/build_strip.gd")
 const MAP_EDGE := 48.0   # design px between the map page's controls and the window's right edge
 # A page control over the chart (issue 4299): the kit's quiet command button, so it reads over a bright star or black space.
@@ -2023,23 +2014,22 @@ func _chrome_button(text: String, cb: Callable, tip_t := "") -> Button:
 	return b
 # The legend along the top of the chart and the build strip along its foot, each in the room its neighbour leaves. Built
 # once the page is in the tree, because words have no true size before that.
-func _map_chrome(wrap: Control, top: Control, purse: Control) -> void:
-	var left := float(px(COL_W + 24))   # clear of the briefing column
-	var right := get_viewport().get_visible_rect().size.x - px(MAP_EDGE) - px(24)
+func _map_chrome(wrap: Control, bar: Control, col: Control) -> void:
+	var left := float(px(COL_W + 24))
+	var right := get_viewport().get_visible_rect().size.x - px(MAP_EDGE)
+	var top := _map_links
+	var limit := right - top.get_combined_minimum_size().x - px(16)
+	MapStatusBar.fit(self, bar, limit - bar.position.x)
+	col.offset_top = bar.get_rect().end.y + px(12)
 	var legend := _stop_legend(); wrap.add_child(legend); wrap.move_child(legend, 0)
 	_legend = legend
-	legend.position = Vector2(left, px(32))
-	if left + legend.get_combined_minimum_size().x > right - top.get_combined_minimum_size().x:   # too narrow for one line
-		var row: Container = legend.get_child(0); var grid := GridContainer.new(); grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		grid.columns = ceili(row.get_child_count() * 0.5)
-		grid.add_theme_constant_override("h_separation", px(16)); grid.add_theme_constant_override("v_separation", 0)
-		legend.remove_child(row); legend.add_child(grid)
-		for cell in row.get_children(): cell.reparent(grid, false)
-		row.free()
-		legend.position.y = px(16)
-		if left + legend.get_combined_minimum_size().x > right - top.get_combined_minimum_size().x:   # issue 4565: nor for two lines, so it goes under the links
-			legend.position.y = top.offset_top + top.get_combined_minimum_size().y + px(8)
-			while grid.columns > 2 and left + legend.get_combined_minimum_size().x > right + px(24): grid.columns -= 1
+	var grid: GridContainer = legend.get_child(0)
+	legend.position = Vector2(bar.get_rect().end.x + px(16), bar.position.y)
+	if legend.position.x + legend.get_combined_minimum_size().x > limit:
+		grid.columns = ceili(grid.get_child_count() * 0.5)
+		if legend.position.x + legend.get_combined_minimum_size().x > limit:
+			legend.position = Vector2(left, maxf(col.offset_top, top.offset_top + top.get_combined_minimum_size().y + px(8)))
+			while grid.columns > 1 and left + legend.get_combined_minimum_size().x > right: grid.columns -= 1
 	legend.reset_size()
 	# Issue 4299 (B2): the protocols and salvage the run carries, always in sight; fewer badges show where the foot is short.
 	var strip: Control = null
@@ -2048,21 +2038,21 @@ func _map_chrome(wrap: Control, top: Control, purse: Control) -> void:
 		strip = BuildStrip.make(C, k, true, shown)
 		if strip == null: break
 		wrap.add_child(strip); wrap.move_child(strip, 1)
-		if left + strip.get_combined_minimum_size().x <= right - purse.custom_minimum_size.x: break
+		if left + strip.get_combined_minimum_size().x <= right: break
 	if strip != null:
 		var tall := strip.get_combined_minimum_size()
-		strip.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-		strip.offset_left = left; strip.offset_right = left + tall.x
-		# Issue 4597 (P1-7): on a 5:4 or 4:3 window even two badges can reach the purse, so the strip stands above it.
-		var lifted := left + tall.x > right - purse.custom_minimum_size.x
-		strip.offset_bottom = purse.offset_top - px(8) if lifted else purse.offset_bottom + (tall.y - purse.custom_minimum_size.y) * 0.5
-		strip.offset_top = strip.offset_bottom - tall.y
-	if map3d != null: map3d.chrome = [top, legend, purse, strip].filter(func(c): return c != null)
+		strip.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+		strip.offset_right = -px(MAP_EDGE); strip.offset_left = strip.offset_right - tall.x
+		strip.offset_bottom = -px(32); strip.offset_top = strip.offset_bottom - tall.y
+	if map3d != null: map3d.chrome = [top, legend, bar, strip].filter(func(c): return c != null)
 # Issue 4299 (B4): what the stop icons and the Hunter's red diamond mean.
 func _stop_legend() -> Control:
 	var plate := PanelContainer.new(); plate.name = "StopLegend"; plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	plate.add_theme_stylebox_override("panel", T3.scrim_box(k, 10.0, 4.0))
-	var row := row0(16); plate.add_child(row)
+	var row := GridContainer.new(); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.columns = GS.STOP_WORDS.size() + 1
+	row.add_theme_constant_override("h_separation", px(16)); row.add_theme_constant_override("v_separation", 0)
+	plate.add_child(row)
 	for kind in GS.STOP_WORDS:
 		var said := str(GS.STOP_WORDS[kind])
 		if C._is_chorus(): said = str(View.CHORUS_STOPS.get(kind, said))
@@ -2119,27 +2109,6 @@ func _sheet_rule() -> Control:
 	var line = ColorRect.new(); line.color = GS.SHEET_HAIR; line.custom_minimum_size.y = px(1); line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return line
 
-func _approach_strip(H: Dictionary) -> Control:
-	var h = row0(16)
-	for i in 3:
-		var v = vbox(4); var on = i + 1 == H["sector"]
-		var slot = Control.new(); slot.custom_minimum_size = Vector2(px(52), px(4)); slot.mouse_filter = Control.MOUSE_FILTER_IGNORE   # one height, so I, II and III share a line
-		var bar = ColorRect.new(); bar.color = GS.TEXT if on else GS.TEXT3; bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; slot.add_child(bar)
-		bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE); bar.offset_top = -px(4 if on else 1)
-		v.add_child(slot); v.add_child(tl(["I", "II", "III"][i], 17, 22, GS.TEXT if on else GS.TEXT2, font_num))
-		h.add_child(v)
-	h.add_child(spacer())
-	var jl = _plain(("Jump %d of %d" % [H["jump"], H["jumps"]]).to_upper(), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
-	jl.autowrap_mode = TextServer.AUTOWRAP_OFF; jl.name = "JumpOf"; h.add_child(jl)
-	return h
-
-func _condition_line(S: Dictionary) -> String:
-	var short = {"Ion season": "shields recharge 25% slower.", "Dark sector": "Ships inside a nebula are 15 harder to hit.", "Wreck belt": "wreckage pays 15% more credits.", "War zone": "reinforcements arrive, +20% battle pay.", "Scarcity": "repairs restore 25% less."}
-	if C._is_chorus():
-		short["Scarcity"] = "regrowth restores 25% less."
-		short["Wreck belt"] = "wreckage yields 15% more biomass."
-	return str(S["cond_n"]) + ": " + str(short.get(S["cond_n"], S["cond_d"])) if S["cond_n"] != "" else ""
-
 # Issue 3809: the campaign map's left column, built to Ryan's D2 pick (docs/shots/issue-3275-codex/campaign_map_D2*.png):
 # the sector header on a soft scrim (no card: R578 "remove every card"), a compact recessed YOUR FLEET well that can be
 # hidden (remembered in MAP_PREFS), clear map between them, then the route list anchored lower left (name, fight and
@@ -2162,10 +2131,10 @@ func set_fleet_hidden(on: bool) -> void:
 func _show_pick_now() -> void:   # rebuild the column at once (Hide fleet is a shutter, not a fade)
 	if is_instance_valid(_rail_host): _rebuild_rail()
 
-# Issue 4565 (3A #2): the clock's teaching card waits for this strip, the one place on the map that shows the clock.
-var _hunter_strip: Control = null
+# The teaching card follows the visible clock, even when the Hunter's name appeared earlier.
+var _hunter_clock: Control
 func hunter_strip_shown() -> bool:
-	return is_instance_valid(_hunter_strip) and _hunter_strip.is_visible_in_tree()
+	return is_instance_valid(_hunter_clock) and _hunter_clock.is_visible_in_tree()
 
 # Where the chart's legend is now, empty when the page has none. The map's teaching cards open below it (issue 4565).
 var _legend: Control = null
@@ -2179,21 +2148,24 @@ func _hunter_matters(N: Dictionary) -> bool:
 func _briefing_column() -> Control:
 	var H = View.header(C); var S = View.sector_notes(C); var N = View.hunter(C); var fleet = View.fleet_rows(C)
 	_look_cache.clear(); _look_ui = {}
-	var cw = COL_W - COL_PAD * 2.0
+	var hidden := _fleet_hidden_pref()
+	var matters := _hunter_matters(N)
+	var bar := MapStatusBar.build(self, C, hidden, matters)
+	bar.position = Vector2(px(COL_PAD), px(20))
+	_hunter_clock = bar.find_child("HunterClock", true, false)
 	var col = MarginContainer.new(); col.name = "OrdersSheet"; col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.mouse_force_pass_scroll_events = false
 	col.anchor_bottom = 1.0; col.offset_right = px(COL_W)
 	for side in ["left", "right"]: col.add_theme_constant_override("margin_" + side, px(COL_PAD))
-	col.add_theme_constant_override("margin_top", px(32)); col.add_theme_constant_override("margin_bottom", px(32))
+	col.add_theme_constant_override("margin_top", 0); col.add_theme_constant_override("margin_bottom", px(32))
 	var v = vbox(0); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; col.add_child(v)
 	# the sector header: words on a soft scrim, no frame
 	var head = PanelContainer.new(); head.name = "SectorHeader"; head.mouse_filter = Control.MOUSE_FILTER_STOP
 	var hs = StyleBoxFlat.new(); hs.bg_color = Frames.SCRIM; hs.content_margin_left = px(16); hs.content_margin_right = px(16); hs.content_margin_top = px(12); hs.content_margin_bottom = px(14)
 	head.add_theme_stylebox_override("panel", hs)
 	var upper = vbox(0); upper.mouse_filter = Control.MOUSE_FILTER_IGNORE; head.add_child(upper)
-	upper.add_child(_approach_strip(H)); upper.add_child(gap(6))
 	var region_line = row0(12)
-	var region_name = _plain(H["region"].to_upper() if H["region"] != "" else "SECTOR " + str(H["sector_roman"]), "Campaign map", "display", GS.TEXT, GS.sheet_name(), "title")
+	var region_name = _plain(H["region"].to_upper(), "Campaign map", "display", GS.TEXT, GS.sheet_name(), "title")
 	region_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL; region_line.add_child(region_name)
 	region_line.add_child(GS.region_emblem(_region_key(H["region"]), k, _region_tip(_region_key(H["region"])))); upper.add_child(region_line)
 	var _holder := str(S["holder"])
@@ -2202,15 +2174,8 @@ func _briefing_column() -> Control:
 		var trial_status := _sheet_words("Test map package on", 17, GS.TEXT2)
 		trial_status.name = "MapTrialStatus"
 		upper.add_child(trial_status)
-	var cond_t := _condition_line(S)
-	if cond_t != "":   # D2: "This sector: <effect>"; the condition's name and full rule are in the tooltip
-		var eff := cond_t.substr(cond_t.find(": ") + 2) if cond_t.find(": ") >= 0 else cond_t
-		var cond_words := "This sector: " + eff if ("This sector: " + eff).length() <= 52 else cond_t
-		upper.add_child(gap(2))
-		upper.add_child(_condition_chip(_plain(cond_words, "Campaign map", "condition", GS.TEXT2), str(S["cond_n"]) + ": " + str(S["cond_d"])))
 	v.add_child(head); v.add_child(gap(14))
 	# YOUR FLEET: a recessed well; hidden it keeps only its header (and the count)
-	var hidden := _fleet_hidden_pref()
 	var fw = PanelContainer.new(); fw.name = "FleetBlock"; fw.mouse_filter = Control.MOUSE_FILTER_STOP
 	# folded it is one short bar: the quiet UTILITY well, whose corners fit that height (the IDENTITY frame needs 72 px)
 	if hidden: fw.add_theme_stylebox_override("panel", Frames.well(k, 14, 8)); Frames.framed(fw, Frames.T3.UTILITY)
@@ -2258,8 +2223,12 @@ func _briefing_column() -> Control:
 	# open map between the fleet and the routes
 	var open = Control.new(); open.name = "OpenMap"; open.size_flags_vertical = Control.SIZE_EXPAND_FILL; open.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	open.custom_minimum_size.y = px(12); v.add_child(open)
-	_hunter_strip = _hunter_block(N, cw)[0] if _hunter_matters(N) else null
-	if _hunter_strip != null: v.add_child(_hunter_strip); v.add_child(gap(10))
+	if matters:
+		v.add_child(_hunter_block(N)); v.add_child(gap(10))
+		# Keep the route forecast for hover only. No second clock in the Hunter strip.
+		var forecast := _look_hunt_line()
+		forecast.hide()
+		bar.add_child(forecast)
 	# the route list, anchored lower left
 	var rh = row0(8); rh.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var next_l = _plain("NEXT JUMP", "Campaign map", "label", Frames.ASH, GS.sheet_medium(), "label")
@@ -2293,14 +2262,14 @@ func _briefing_column() -> Control:
 	var host := Control.new()
 	# The fit reads its nodes through one Dictionary: a deferred fit that lands after the column was rebuilt finds them
 	# freed and returns, instead of calling a lambda whose captured nodes are gone.
-	var n := {"v": v, "host": host, "routes_v": routes_v, "rb": rb, "fw": fw, "open": open, "sc": sc, "fleet_scroll": fleet_scroll}
+	var n := {"v": v, "host": host, "routes_v": routes_v, "rb": rb, "fw": fw, "open": open, "sc": sc, "fleet_scroll": fleet_scroll, "col": col}
 	var fit = func():
 		for key in n:
 			if not is_instance_valid(n[key]): return
 		# The room comes from the screen (the host), never from the column's own size, so a column that outgrows the
 		# screen cannot feed its growth back into the next fit (a deferred loop that never settles).
 		if n.host.size.y <= 0: return
-		var avail_h = n.host.size.y - px(64)
+		var avail_h = n.host.size.y - n.col.offset_top - px(32)
 		var want_routes = n.routes_v.get_combined_minimum_size().y
 		var fixed = 0.0
 		for child in n.v.get_children():
@@ -2319,7 +2288,9 @@ func _briefing_column() -> Control:
 	fit.call_deferred()
 	host.set_anchors_preset(Control.PRESET_FULL_RECT)
 	host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	host.add_child(bar)
 	host.add_child(col)
+	host.ready.connect(_map_chrome.bind(host, bar, col), CONNECT_ONE_SHOT)
 	var hover := RowHover.new()
 	hover.column = col
 	hover.gap = px(12)
@@ -2521,10 +2492,10 @@ func _lookahead_strip() -> Control:
 		rep.add_child(rm); rep.add_child(rwds); route.add_child(rep)
 		_look_ui["repair"] = rep; _look_ui["repair_mark"] = rm; _look_ui["repair_words"] = rwds
 	var N = View.hunter(C)
-	if not N.is_empty() and not N["dead"] and not _look_ui.has("hunt"): v.add_child(_look_hunt_line())   # else it is in his strip
+	if not N.is_empty() and not N["dead"] and not _look_ui.has("hunt"): v.add_child(_look_hunt_line())
 	_update_lookahead()
 	return v
-# The Hunter line: in his strip when the column shows it (it is that strip's clock row), else under the routes.
+# The hidden route forecast supplies the clock hover.
 func _look_hunt_line() -> HBoxContainer:
 	var hunt := _look_line("LookHunt")
 	var parts := {"mark": Frames.mark(k), "word": _look_word("", GS.TEXT), "now": _look_word("", GS.TEXT, font_num),
@@ -2591,9 +2562,11 @@ func _update_lookahead() -> void:
 		Frames.set_mark(P["warn"], &"warn" if bool(L.get("arms", false)) else &"")
 		hunt.set_meta("arms", bool(L.get("arms", false)))
 		var tip: Array = []
+		_look_ui["meeting"] = ""
 		var boss_only := bool(C.hunterBossOnly(View.hunter_read(C)))
 		if not L.is_empty():
-			tip.append("Hunt clock %s of %s now, %s after %s." % [C.numstr(now), C.numstr(float(L["clock_max"])), C.numstr(after), here])
+			tip.append("Hunter clock %s of %s now, %s after %s." % [C.numstr(now), C.numstr(float(L["clock_max"])), C.numstr(after), here])
+			var meeting_start := tip.size()
 			if L["arms"]: tip.append("This jump fills the clock and arms his strike: your next fight is his.")
 			if L["hunter_here"]:
 				if boss_only:
@@ -2606,6 +2579,8 @@ func _update_lookahead() -> void:
 					tip.append("The Hunter waits at %s for a flagship rematch, jump %d on the safest way (%s)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"]), h_mark])
 				else:
 					tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (%s)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"]), h_mark])
+			# Keep the strike warning and meeting on Route details when the clock is absent.
+			_look_ui["meeting"] = _wrap_words(" ".join(PackedStringArray(tip.slice(meeting_start))))
 		var NN = View.hunter(C)
 		if not NN.is_empty() and NN["strike"]: tip.append("Strike incoming: his fleet is coming, and your next fight is his.")
 		if boss_only:
@@ -2613,6 +2588,7 @@ func _update_lookahead() -> void:
 		else:
 			tip.append(CampaignTips.CLOCK_MORE)
 		hunt.tooltip_text = _wrap_words(" ".join(PackedStringArray(tip)))
+		if is_instance_valid(_hunter_clock) and not L.is_empty(): _hunter_clock.tooltip_text = hunt.tooltip_text
 	# a hurt fleet and the repair before the flagship
 	if _look_ui.has("repair"):
 		var warn := bool(L.get("warn_repair", false))
@@ -2632,17 +2608,17 @@ func _update_lookahead() -> void:
 
 
 # Issue 4030 R3: the hidden look-ahead lines' sentences, gathered on the Route details button's hover: the ways on, the
-# repair warning for a hurt fleet, and the Hunter's clock when his own strip is not showing it.
+# repair warning for a hurt fleet and any strike warning or later meeting when the bar has no clock.
 func _details_tip() -> void:
 	var det = _look_ui.get("details")
 	if det == null or not is_instance_valid(det): return
 	var parts := PackedStringArray()
-	for key in ["route", "repair", "hunt"]:
+	for key in ["route", "repair"]:
 		var line = _look_ui.get(key)
 		if line == null or not is_instance_valid(line): continue
-		if key == "hunt" and not (_look_ui["box"] as Control).is_ancestor_of(line): continue   # his strip shows the clock
 		var tip := str((line as Control).tooltip_text)
 		if tip != "": parts.append(tip)
+	if not is_instance_valid(_hunter_clock) and _look_ui.get("meeting", "") != "": parts.append(_look_ui["meeting"])
 	var text := "\n\n".join(parts) if not parts.is_empty() else "Open the route details for the picked stop."
 	det.tooltip_text = text
 	var btn = (det.get_meta("button") if det.has_meta("button") else null)
@@ -2816,26 +2792,18 @@ func _jump() -> void:
 	if _overlay != "": _close_overlay()   # issue 1559 item 25: Jump on the rail works with a slide-over open
 	if map3d != null and map3d.visible and not map3d.backdrop: map3d.fly_to(picked)   # the fleet flies the route, then the campaign enters the stop
 	else: C.act("enterNode", picked)
-# The Hunter block: [control, its height at 1080]
-# Issue 3809: the Hunter in the column only when he matters (_hunter_matters): one compact recessed strip with his red bar,
-# his name, the hunt clock and the Dossier.
-func _hunter_block(N: Dictionary, cw: float) -> Array:
+# The Hunter's identity and Dossier stay beside the route choices.
+func _hunter_block(N: Dictionary) -> Control:
 	var p = PanelContainer.new(); p.name = "HunterStrip"; p.mouse_filter = Control.MOUSE_FILTER_STOP
 	p.add_theme_stylebox_override("panel", Frames.well(k, 14, 8)); Frames.bevel(p, k, true)
 	var h = row0(12); p.add_child(h)
 	var bar = ColorRect.new(); bar.color = GS.HUNTER; bar.custom_minimum_size = Vector2(px(3), 0); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(bar)
-	var tv = vbox(0); tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tv.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(tv)
-	var hd = row0(8); hd.add_child(_sheet_words("Hunter", 17, GS.HUNTER, true))
+	var hd = row0(8); hd.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(hd)
+	hd.add_child(_sheet_words("Hunter", 17, GS.HUNTER, true))
 	var nm = _sheet_words(str(N["full"]), 17, GS.TEXT, true); nm.autowrap_mode = TextServer.AUTOWRAP_OFF; nm.clip_text = true
 	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hd.add_child(nm)
-	# issue 4012: the clock's pips sit in the header row; the clock row is the look-ahead's Hunter line (the clock now,
-	# after the jump pointed at or picked, and full; Strike incoming and the clock's rules are its hover, R177)
-	var pips = GS.sheet_pips(k, float(N["clock"]), GS.HUNTER, 10); pips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	pips.tooltip_text = "Hunt clock %s of %s" % [C.numstr(N["clock"]), C.numstr(N["clock_max"])]; pips.mouse_filter = Control.MOUSE_FILTER_PASS
-	hd.add_child(pips)
-	hd.add_child(tbtn("Dossier", 17, 24, func(): _open_overlay("dossier"))); tv.add_child(hd)
-	tv.add_child(_look_hunt_line())
-	return [p, p.get_combined_minimum_size().y / k]
+	hd.add_child(tbtn("Dossier", 17, 24, func(): _open_overlay("dossier")))
+	return p
 
 # One fleet row (D2): the ship's silhouette, its name, a thin hull bar and the hull figures.
 func _fleet_line(s: Dictionary, rh: float, fig_w := 0.0) -> Control:
