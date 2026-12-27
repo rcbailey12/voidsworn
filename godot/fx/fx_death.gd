@@ -2601,6 +2601,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		return
 	if not is_instance_valid(s.root) or not s.root.is_inside_tree():
 		return   # F3: the ship's node was freed before its staggered cut came round
+	if under_cover and s.faction == "glasswrights" and _glass_shard_death(s):
+		_prepare_glass_break(fx, s)
 	var urgent: bool = s.dead or s.has_meta("lethal_precut")   # issue 4382: a killing shot is already in the air
 	var has_labels: bool = _uses_label_split(s)
 	if has_labels and not s.dead:
@@ -5953,10 +5955,7 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	var box: AABB = s.hull.box
 	if s.has_meta("glass_tell_origin"):
 		mat.set_shader_parameter("glass_web_span", Vector2(box.position.x, maxf(box.size.x, 0.01)))
-		var gtex: Texture2D = fx.dstate.get("glass_crack_tex") as Texture2D
-		if gtex == null and ResourceLoader.exists(GLASS_CRACK, "Texture2D"):
-			gtex = load(GLASS_CRACK) as Texture2D
-			fx.dstate["glass_crack_tex"] = gtex
+		var gtex := _glass_crack_texture(fx)
 		if gtex != null:
 			mat.set_shader_parameter("glass_crack", gtex)
 		mat.set_shader_parameter("glass_web_gain", 0.55 if fx.reduce_flashing else 1.0)
@@ -5988,6 +5987,19 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	if not s.has_meta("death_power_cache"):
 		s.set_meta("death_power_cache", cache)
 	return mat
+
+
+# The glass split always uses the companion hull test. Do the 27 hull
+# rays and first web texture read with the opening cut, under cover.
+static func _prepare_glass_break(fx, s) -> void:
+	_glass_crack_texture(fx)
+	twin_hull(s)
+
+
+static func _glass_crack_texture(fx) -> Texture2D:
+	if not fx.dstate.has("glass_crack_tex"):
+		fx.dstate["glass_crack_tex"] = load(GLASS_CRACK) if ResourceLoader.exists(GLASS_CRACK, "Texture2D") else null
+	return fx.dstate["glass_crack_tex"]
 
 
 static func _split_vent(fx, s, lp: Vector3, ln: Vector3) -> void:
@@ -8186,7 +8198,11 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		wreck["nodes"].append(node)
 		var face_view := Vector3(0, 1, 1).normalized()
 		if is_instance_valid(fx.camera): face_view = node.to_local(fx.camera.global_position).normalized()
-		var tear_site := _edge_sites(pc, cen, face_view, 1)[0]   # (the piece centre when no cut edge was kept)
+		# The tear and the later arcs share the same first site. Sample and
+		# filter the piece once, including the empty-lip centre fallback.
+		var arc := boom_style(s) == "arc"
+		var face_sites := _edge_sites(pc, cen, face_view, 8 if arc else (2 if organic else 6), organic)
+		var tear_site := Vector3.ZERO if face_sites.is_empty() else face_sites[0]
 		if _pilot_surface_death(s):
 			var skin: Dictionary = h.contact_surface(cen + tear_site, face_view, true)
 			if not skin.is_empty(): tear_site = skin.p - cen
@@ -8194,11 +8210,11 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			tear_site += face_view * h.L * 0.02
 		node.set_meta("tear_site", tear_site)
 		# R367 round 2: a Hegemony break's arcs are pinned to points on each piece's own torn face (Artoo on PR 1418)
-		if boom_style(s) == "arc": node.set_meta("arc_sites", _edge_sites(pc, cen, face_view, 8, false))
+		if arc: node.set_meta("arc_sites", face_sites)
 		# Issue 3887 (Ryan's Dec 9 late-aftermath rule 3): every piece keeps real points on its own torn face, so a late
 		# cable, arc or spark burst (fx_death_beats.gd) anchors on bulkhead edge sites, never in the gap between pieces. A
 		# piece with no kept cut edge gets none (never its centre), and the beats fall back to its tear_site.
-		elif not organic: node.set_meta("face_sites", _edge_sites(pc, cen, face_view, 6, false))
+		elif not organic: node.set_meta("face_sites", face_sites)
 		# Issue 3887 (Neon on PR 3970): a labelled (v2) piece between two open joints has one torn face per joint, and its
 		# face_sites above spread over both. The Hullbreaker tether seats on the face toward its partner only: the sites of
 		# this piece's lip on each neighbouring piece, keyed by that piece's plan index (fx_death_beats.gd gap_sites).
@@ -8294,7 +8310,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			if pc.has("cap_mat"):
 				(pc["cap_mat"] as ShaderMaterial).set_shader_parameter("heat", 0.0)
 			if _has_rupture_face(pc):
-				var sites := _edge_sites(pc, cen, face_view, 2)
+				var sites := face_sites
 				var site := sites[0]
 				var axis := Vector3.RIGHT
 				var ax_v: Variant = pc.get("split_axis", Vector3.RIGHT)
@@ -9380,13 +9396,20 @@ static func _edge_sites(pc: Dictionary, cen: Vector3, view: Vector3, count: int,
 	if candidates.is_empty():
 		if fill: sites.resize(count)
 		return sites
+	# Keep the nearest distance as each site joins. Six sites used to
+	# rescan 1+2+3+4+5 distances per candidate on the split frame.
+	var nearest_site := PackedFloat64Array()
+	nearest_site.resize(candidates.size())
+	nearest_site.fill(INF)
 	for j in count:
 		var best := candidates[0]
 		var score := -INF
-		for p in candidates:
-			var spread := INF
-			for other in sites: spread = minf(spread, p.distance_to(other))
-			var rank := p.dot(view) * (1.0 if j == 0 else 0.35) + (0.0 if j == 0 else spread)
+		for i in candidates.size():
+			var p := candidates[i]
+			var rank := p.dot(view)
+			if j > 0:
+				nearest_site[i] = minf(nearest_site[i], p.distance_to(sites[j - 1]))
+				rank = rank * 0.35 + nearest_site[i]
 			if rank > score:
 				score = rank
 				best = p

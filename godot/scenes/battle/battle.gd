@@ -8088,6 +8088,7 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 		ring.name = "fx_ghost_ring"
 		# R497: a two-hex ship's ghost wears the same two-hex footprint as the ship (stern hex at the ghost's root)
 		ring.mesh = sv._two_hex_marker(true) if sv.foot_shift.x > 0.0 else Board.LS.mark_ring(sv._footprint_radius() - 0.25, 48)   # the same footprint as the ship's own
+		if is_instance_valid(sv.marker): ring.scale = sv.marker.scale
 		ring.material_override = Board.LS.mark_material(Board.LS.col("ghost_ring"))
 		ring.position = Vector3(sv.foot_shift.x, -0.3, 0.0)
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -13467,7 +13468,7 @@ func _wave_marks(vs: Vector2) -> void:
 			var box := _project_hull(views[sel], vs, xf.origin, xf.basis, xf.basis.x.length())
 			if box.has_area(): m["ghost_box"] = box.merge(m.ghost_box) if m.has("ghost_box") else box
 		var actor: String = hud.phase_actor_id()
-		if actor != "" and is_instance_valid(views.get(actor)) and not views[actor].dead and views[actor].visible:
+		if actor != "" and is_instance_valid(views.get(actor)) and not views[actor].dead and views[actor].visible and not views[actor].busy():
 			var br := _ship_target_box(views[actor], vs)
 			if br.has_area():
 				m["bracket"] = br
@@ -13582,7 +13583,7 @@ func _board_marks(show_up: bool) -> void:
 			continue
 		if steady and count < _mark_inputs.size():
 			var kept := _mark_inputs[count]
-			if kept.view == sv and kept.drawn == sv.marker and not kept.highlight and kept.picked == sv._drop_sel \
+			if kept.view == sv and kept.drawn == sv.marker and not kept.highlight and kept.picked == sv.has_highlight() \
 					and kept.shift == sv.foot_shift and kept.length == sv.L and sv.global_transform == kept.root:
 				count += 1
 				continue
