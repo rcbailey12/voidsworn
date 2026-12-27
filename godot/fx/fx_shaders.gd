@@ -4499,6 +4499,11 @@ const TEAR := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
+uniform bool molten = false;
+uniform bool edge_strip = false;
+uniform vec3 centre = vec3(0.0);
+uniform float lift = 0.0;
+uniform float lift_px = 0.35;
 uniform mat4 frame;
 uniform vec2 open_a = vec2(0.3, 1.33);
 uniform vec3 cut_at = vec3(0.0);
@@ -4518,14 +4523,39 @@ uniform vec3 ember = vec3(1.0, 0.36, 0.07);
 uniform sampler2D seam_art : hint_default_transparent, filter_linear_mipmap, repeat_enable;
 varying vec3 cut_p;
 varying float view_d;
+// Both passes sample the same point on the mask when the exact cut replaces the plan.
+float seam_u(vec3 point) {
+	return clamp(0.5 + dot(point - centre, grow) / (2.0 * half_span), 0.0, 1.0) * 6.0;
+}
 void vertex() {
 	cut_p = (frame * vec4(VERTEX, 1.0)).xyz;
 	view_d = -(MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).z;
+	if (edge_strip) {
+		// PILOT.seam_arrays supplies the welded points and edge tangent. Expand only the width in view space.
+		vec2 tangent = (MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xy;
+		vec2 dir = tangent / max(length(tangent), 0.00001);
+		float pixel = px_world(1.0, max(view_d, 0.01), PROJECTION_MATRIX);
+		vec2 offset = pixel * (vec2(-dir.y, dir.x) * UV.y * 1.65 + dir * UV.x * 0.55);
+		UV = vec2(seam_u(VERTEX), 0.5 + UV.y * 0.5);
+		VERTEX += inverse(mat3(MODELVIEW_MATRIX)) * vec3(offset, min(pixel * lift_px, lift));
+	}
+}
+vec3 molten_seam(vec2 uv, vec2 span) {
+	vec4 art = texture(seam_art, uv);
+	float heat = smoothstep(span.x, max(span.y, span.x + 0.001), scene_t);
+	float pulse = 1.0 + 0.035 * (1.0 - fx_calm) * sin(scene_t * 14.0);
+	float core = art.r * art.a;
+	vec3 metal = mix(ember * vec3(0.8, 0.35, 0.12), ember, heat);
+	return mix(metal, tip * 1.65, core * heat) * (0.35 + core) * art.a * pulse * heat * mix(1.0, 0.60, fx_calm);
 }
 vec3 tear_line(vec3 at, vec3 axis, vec2 open, float pxw) {
 	float u = (scene_t - open.x) / max(open.y - open.x, 0.0001);
 	if (u <= 0.0) { return vec3(0.0); }
 	float w = max(width, pxw * 3.2);
+	if (molten) {
+		vec2 uv = vec2(seam_u(cut_p), clamp(0.5 + dot(cut_p - at, axis) / (w * 8.0), 0.0, 1.0));
+		return molten_seam(uv, open);
+	}
 	float wig = (1.0 - straight) * (sin(dot(cut_p, vec3(1.7, 8.3, 5.1))) * 0.6 + sin(dot(cut_p, vec3(5.3, 2.9, 11.7))) * 0.4);
 	float sd = dot(cut_p - at, axis) + wig * w * 0.9;
 	float s = dot(cut_p - at, grow) / max(half_span, 0.001);
@@ -4544,7 +4574,7 @@ vec3 tear_line(vec3 at, vec3 axis, vec2 open, float pxw) {
 }
 void fragment() {
 	float pxw = px_world(1.0, view_d, PROJECTION_MATRIX);
-	vec3 col = tear_line(cut_at, cut_axis, open_a, pxw);
+	vec3 col = edge_strip ? molten_seam(UV, open_a) : tear_line(cut_at, cut_axis, open_a, pxw);
 	if (open_b.x >= 0.0) { col += tear_line(cut_at_b, cut_axis_b, open_b, pxw); }
 	col *= tear_gain;
 	if (dot(col, col) < 1e-6) { discard; }
@@ -4614,7 +4644,7 @@ static func tear_strain_code() -> String:
 		"\tcut_p = (frame * vec4(VERTEX, 1.0)).xyz;\n\tvec3 sn = normalize(mat3(frame) * NORMAL);\n\tvec3 so = fx_strain_offset(cut_p, sn, scene_t);\n\tVERTEX += inverse(mat3(frame)) * (so * 1.08 + sn * fx_strain_k.x * 0.04 * fx_strain_amount(scene_t));\n")
 	c = patch(c, "\tif (dot(col, col) < 1e-6) { discard; }",
 		"""\tfloat amt = fx_strain_amount(scene_t);
-	if (amt > 0.0) {
+	if (amt > 0.0 && !molten) {
 		float hw = max(fx_hair.x, pxw * 1.3);
 		for (int i = 0; i < 3; i++) {
 			if (fx_strain_at[i].w <= 0.0) { continue; }
