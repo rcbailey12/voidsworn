@@ -905,7 +905,7 @@ def main():
         target = target or HP_CONTRACT.map_size(cls, ship.get('length_world'))
         sizes = {}
         for u in imgs:
-            if u and os.path.exists(os.path.join(out, u)) and re.fullmatch(re.escape(code) + r'(_parts)?_(base|orm|normal|emission)\.\w+', u):
+            if u and os.path.exists(os.path.join(out, u)) and re.fullmatch(re.escape(code) + r'(_parts)?_(base|orm|normal|emission|emissive)\.\w+', u):
                 wh = image_size(os.path.join(out, u))
                 # Artoo on PR 1724: a map whose size cannot be read fails loudly, never skipped
                 if wh: sizes[u] = tuple(wh)

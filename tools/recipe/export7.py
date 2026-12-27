@@ -959,7 +959,8 @@ if DESTRUCT_V2:
         for prim in g['meshes'][root['mesh']]['primitives']:
             if 'TANGENT' not in prim['attributes']: continue
             acc = g['accessors'][prim['attributes']['TANGENT']]
-            t = np.ndarray((acc['count'], 4), '<f4', blob, g['bufferViews'][acc['bufferView']]['byteOffset'])
+            offset = g['bufferViews'][acc['bufferView']].get('byteOffset', 0) + acc.get('byteOffset', 0)
+            t = np.ndarray((acc['count'], 4), '<f4', blob, offset)
             t[~t[:, :3].any(axis=1), 0] = 1  # split exactly between opposing directions
             t[:, :3] /= np.linalg.norm(t[:, :3], axis=1, keepdims=True)
             t[:, 3] = np.copysign(1, t[:, 3])

@@ -67,11 +67,14 @@ class Plumbing(unittest.TestCase):
         self.assertTrue(enabled(NS(EMISSIVE_ATLAS=True, SELF_LIGHTS=lamps)))
         bpy = self.ps['bpy']
         world = bpy.context.scene.world
+        settings = bpy.context.scene.render.bake
+        settings.margin, settings.margin_type = 4, 'ADJACENT_FACES'
         bpy.ops.object.bake.side_effect = RuntimeError('abort')
         with self.assertRaisesRegex(RuntimeError, 'abort'):
             self.ps['bake_self_light'](MagicMock(), [], None, lamps, [], 8)
         bpy.ops.object.bake.assert_called_once_with(type='COMBINED', pass_filter={'DIRECT', 'INDIRECT', 'DIFFUSE', 'EMIT'})
         self.assertIs(bpy.context.scene.world, world)
+        self.assertEqual((settings.margin, settings.margin_type), (4, 'ADJACENT_FACES'))
         bpy.data.lights.remove.assert_called_once()
         bpy.data.objects.remove.assert_called_once()
 

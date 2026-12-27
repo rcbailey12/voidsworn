@@ -938,6 +938,8 @@ def parts_emissive(S):
 def bake_self_light(obj, mats, albedo, sources, glow, margin):
     """Add reflected ship light to each zone's EMIT. SELF_LIGHTS use ship lengths, linear RGB and watts."""
     scene = bpy.context.scene
+    settings = scene.render.bake
+    old_margin = settings.margin, settings.margin_type
     world, lamps = scene.world, []
     hidden = {o: o.hide_render for o in scene.objects if o.type == 'LIGHT'}
     if sources:  # explicit lamps replace the sheet's placeholder glow, whose brightness is for blockout
@@ -965,6 +967,7 @@ def bake_self_light(obj, mats, albedo, sources, glow, margin):
             nt.nodes.active = next(n for n in nt.nodes if n.label == 'BAKE_TARGET')
         return bake(obj, 'COMBINED', margin, True)
     finally:
+        settings.margin, settings.margin_type = old_margin
         for lamp, light in lamps:
             bpy.data.objects.remove(lamp, do_unlink=True)
             bpy.data.lights.remove(light)
