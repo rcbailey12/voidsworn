@@ -12,106 +12,106 @@
   },
   "sunward": {
     "hail": [
-      "Forty worlds in the Vesper Reach are freezing while fleets like yours block the lane. Move aside or burn!",
-      "My crews already chalked your hull signature on the bulkhead. Turn around while you've still got engines!",
-      "You picked the wrong jump lane to cross a Crusade fleet. Cut your drives or we open every flank gun!",
-      "We didn't drag patched hulls three sectors from Vesper to ask permission. Clear the lane right now!",
-      "Every hour you stall us costs another dark harvest back home. Drop your screens or get rolled over!"
+      "The frost's on the inside of the glass back home. Clear the lane.",
+      "Forty systems are losing daylight while we wait for you to move.",
+      "You have until the horn sounds to let my column through.",
+      "Word came from Vesper. They're burning school desks for heat.",
+      "By the Oath, I take this fleet sunward. Stand clear."
     ],
     "vs_faction": {
-      "sunward": "Flying Vesper colors while blocking your own relief run, {you}? Either jump clear or answer for it!",
-      "meridian": "Meridian warships out on our frozen frontier! Come to collect taxes while Vesper starves, {you}?",
-      "hullbreakers": "Ashfall vultures sniffing around a Crusade column! Come take our hull plate if you think you're tough enough!",
-      "chorus": "Bio-horrors crawling right across our jump lane! Burn every last spore before they reach Vesper!",
-      "glasswrights": "Glasswrights hoarding ancient cores while human worlds freeze! Move your pretty mirrors out of our way!",
-      "eclipse": "Eclipse star-thieves! You drained Vesper's sky for a dead world, and I'm settling that bill right here!"
+      "sunward": "We took the same Oath, {you}. Must I chalk your name tonight?",
+      "meridian": "Your Registry wrote off forty systems, {you}. Count the ships we sent.",
+      "hullbreakers": "Those names in chalk are our dead. Take your clamps off the iron.",
+      "chorus": "One spore in a relief ship could cost us Vesper. Burn the pods.",
+      "glasswrights": "You know what the siphon does. Turn those lenses on it or let us pass.",
+      "eclipse": "I can see Vesper's light in your drives. We're here to take it back."
     },
     "again": [
-      "Didn't expect to see us again so soon, did you? Half my crews lost friends last time, and they're itching for another crack.",
-      "I patched this hull together with scrap iron just so I could finish what we started.",
-      "You got lucky once, {you}. Let's see how you hold up now that we know how you fly.",
-      "Every weld on my bow has your name under it, {you}. Ready for round two?",
-      "Thought you shook us back there? Vesper crews don't quit just because a hull takes fire!"
+      "I read the roll after we met. It took the whole watch.",
+      "I had a choice of repairs or pursuit. You can see the holes.",
+      "Nobody's relieved me since you hit us, {you}.",
+      "I know your guns by sound, {you}. I heard them through the hull.",
+      "The yard offered us a new bow. We took ammunition instead."
     ],
     "final": [
-      "Vesper is freezing while you sit in our firing lane. Clear our sights or burn with the siphon!",
-      "We dragged half-frozen ships across three sectors to reach this dead sun. Nobody's turning us back at the rim!",
-      "End of the line, {you}. Either we break that siphon today or Vesper freezes in the dark.",
-      "Forty worlds are watching this sky go cold. Stand down, or we climb right over your wreckage to reach the cores!"
+      "All ships, hold the line until the siphon breaks.",
+      "There's a hull from every crusade out here. Take us through.",
+      "One clear shot at the siphon, {you}. That's all I came for.",
+      "We left Vesper with just enough fuel to reach this rim."
     ],
     "beaten": [
-      "Hull's buckling, pull back! Don't celebrate yet, we're patching up and coming right back for you!",
-      "Flagship's breaking up! Get the escorts clear and keep the oath, whatever happens to us!",
-      "We're venting air on four decks, break off! Enjoy your breath while it lasts, {you}!",
-      "Drive's gone! Escorts, jump clear while my guns can still cover you!"
+      "The bow's folding. Pass command down the line.",
+      "All ships, clear my hull. The Oath still binds you.",
+      "Four decks open to space. The lane is yours, {you}.",
+      "I can cover the withdrawal until the guns go cold."
     ],
     "death": [
-      "Bulkheads are gone... someone tell Vesper we made it to the rim...",
-      "Reactor's blowing... keep the lane open...",
-      "Chalk my name under the rest... don't let Vesper freeze..."
+      "Signals, did the roll get through to Vesper?",
+      "Seal the bridge off. There's still air below.",
+      "Leave a little iron bare for my name."
     ],
     "gloat": [
-      "That's one less obstacle between Vesper and the sun. Salvage what's intact and jump!",
-      "Should've stayed out of our lane. Leave the wrecks to freeze.",
-      "Full sweep! Strip their fuel cells and keep the column pushing!",
-      "You thought you could stop a Crusade fleet? Look around your drifting hulls!"
+      "Make room below for survivors from both fleets.",
+      "Enter my warning in the log, and the time I gave it.",
+      "Draw fuel from the wrecks. We have a watch to make up.",
+      "Chalk the roll before we jump. I'll take the first name."
     ],
     "kill": [
-      "One of yours just popped! Who's next?",
-      "Direct hit through the magazine! Keep the flank batteries rolling!",
-      "That escort's dead drift! Shift guns onto the next hull!",
-      "Another wreck cooling in the dark! Don't let up!",
-      "Watch her hull split! That's one less gun between us and the sun!"
+      "Cease fire on that wreck. I see pods.",
+      "That gun's gone quiet. Shift fire.",
+      "There's a gap in their line. Take us through.",
+      "Give the rescue crews a bearing on that wreck.",
+      "Target destroyed. Let the barrels cool."
     ],
     "signature": [
-      "Clear the lane, everyone! {you}, it's your flagship and mine, hull to hull!",
-      "Leave the escorts out of it! Bring {flagship} up front and settle this directly!",
-      "Step out from behind your screen, {you}! Show me what {flagship} is built of!",
-      "Flagship to flagship, right down the center lane! Let both fleets watch!"
+      "I'll meet you hull to hull, {you}.",
+      "Bring {flagship} forward. I'll answer in person.",
+      "My guns are on {flagship}, {you}. Face me.",
+      "Flagship against flagship. Let the escorts stand clear."
     ],
     "scar": [
-      "You put scorch marks across my command hull {scars}, and I left every weld unpainted so my gunners wouldn't forget.",
-      "You scarred my flagship {scars}, {you}. My crews welded extra iron over every hit and swore to return the favor.",
-      "You burned through my plating {scars}, and I still carry the marks. Let's see how you handle the return volley.",
-      "Took hits from your fleet {scars} on the way in, and my reactor's still hotter than yours!"
+      "You broke my flagship {scars}. The yards sent it back with the roll intact.",
+      "I've lost the bridge {scars}, {you}. I know the way out in the dark.",
+      "Your guns cut through the roll {scars}. We put the names back by hand.",
+      "They towed me back to the yards {scars}. I owe them a clear lane."
     ],
     "memory": {
-      "lance": "The reports say your long beams chew through screens, so my engineers doubled the capacitors. Try punching through now.",
-      "torp": "Still hiding behind torpedo spreads? My flak crews have been drilling intercept patterns since you jumped out.",
-      "sq": "Your strike wings stung us before, alright. Brought enough spark flak this time to turn your flight lanes into scrap.",
-      "ram": "Tried to cave our bow in like a Hullbreaker, didn't you? Welded three extra layers of black iron onto the front just for you.",
-      "battery": "You outgunned us in a slugging match before. We're not sitting still inside your flank arcs this round.",
-      "evasive": "Couldn't pin you down last fight. Good thing we brought wider fire lanes and longer fuses this time."
+      "lance": "The pickets saw their beams cut through iron. Hold the screens steady.",
+      "torp": "Watch for the flare of their torpedoes before you open up with flak.",
+      "sq": "Your Wings will have to cross a full belt of Spark flak.",
+      "ram": "I know a ramming bow when I see one. Brace the forward frames.",
+      "battery": "Keep clear of their flank guns. Pass astern at full thrust.",
+      "evasive": "Watch the drive bells. They'll tell you which way the ship will turn."
     },
     "personality": {
       "zealous": {
-        "hail": "Every jump you delay us costs another harvest back in Vesper! Engines full, burn straight into them!",
-        "beaten": "We're taking heavy hits. Escorts, fall back and regroup! The oath doesn't stop for one broken ship!"
+        "hail": "I swore on bare iron to break that siphon. Full thrust.",
+        "beaten": "Take the roll with you. I'll hold the breach."
       },
       "proud": {
-        "hail": "I've led the dawn watch out of Vesper for twelve years, and I'm not yielding a single hex to you!",
-        "beaten": "Damned lucky shooting... fall back! I'll settle this personally next sector!"
+        "hail": "I've led the dawn watch for twelve years. My ship goes first.",
+        "beaten": "Signal Vesper. I gave the order that cost us the ship."
       },
       "cruel": {
-        "hail": "We already burned six relays behind you so nobody hears your distress calls. Let's finish the job.",
-        "beaten": "Pull back! Every friendly station you pass after this is going up in plasma!"
+        "hail": "Their wounded will slow them. Open fire on the stragglers.",
+        "beaten": "Recover our crews. Leave theirs to the cold."
       },
       "methodical": {
-        "hail": "Unfriendly fleet on intercept vector. Range verified, screens up, engage on my count.",
-        "beaten": "Structural losses exceeding threshold. Disengage and re-arm at the nearest berth."
+        "hail": "Take the range by hand. I want two sights on every hull.",
+        "beaten": "Withdraw in pairs. Each ship covers the next."
       }
     },
     "deed": {
-      "zealous": "{He} chalked the names of the dead across a strip of torn plating.",
-      "proud": "{He} burned {his} hull code and command title into the metal with a lance.",
-      "cruel": "{He} left a rescue beacon calling out to an empty lane.",
-      "methodical": "{He} pinned a stamped debt sheet to the wreckage with your flagship's name written third."
+      "zealous": "{He} chalked the names of the dead on black iron.",
+      "proud": "{He} burned {his} full title into a scrap of iron.",
+      "cruel": "{He} set a rescue beacon adrift on a false bearing.",
+      "methodical": "{He} listed three debts in chalk, your flagship last."
     },
     "final_by": {
-      "sun": "Right behind me sits the siphon killing Vesper's stars. Clear out or we burn straight through your hulls!",
-      "remembers": "You bloodied us on the way here. I dragged my flagship all the way to the Hollow Sun to pay you back.",
-      "mercy": "You still make room for mercy in a war like this. Let's see how long that lasts.",
-      "ruthless": "You looted and burned your way across three sectors just like the raiders we fight. Good, makes shooting you easier."
+      "sun": "See that light in the siphon? At home we used to grow wheat by it.",
+      "remembers": "I know what it costs to put my ship across your path. Bring us around.",
+      "mercy": "The crews you spared spoke well of you. Give Vesper the same chance.",
+      "ruthless": "I heard the calls you left unanswered. I'll answer Vesper's."
     }
   },
   "meridian": {
@@ -220,106 +220,106 @@
   },
   "hullbreakers": {
     "hail": [
-      "Your reactors have been lighting up our thermal scopes for two jumps! Thanks for dragging all that clean plate right into our kill-box!",
-      "Look at the armor trim on those hulls! Don't blow the flagship too hard, pack, I want its bow shield intact!",
-      "Your comms chatter carries half a system out! Did you really think you were sneaking past a Hullbreaker pack?",
-      "Fresh paint, fat fuel bays, and nobody around to answer your distress beacons! Today's our lucky shift!",
-      "Drop your good cargo pods right now and maybe we leave you one working thruster to limp home on!"
+      "We caught your drive plume two jumps out. Cut thrust.",
+      "Take the flagship intact. I've got a buyer for the bow.",
+      "You're on an open band. My pack can hear you breathe.",
+      "That hot weld on your flank is where we'll cut in.",
+      "Drop your cargo. We'll weigh it against the cost of a fight."
     ],
     "vs_faction": {
-      "sunward": "Crusade iron marching right down our lane! Cheap steel, sure, yet those fresh fuel cells pay fine!",
-      "meridian": "Shiny Meridian cruisers! Aim for the drives and keep that clean Directorate plate intact for my bow!",
-      "hullbreakers": "Another Ashfall pack trying to poach my belt? Wait till I bolt your flagship's prow onto mine, {you}!",
-      "chorus": "Ugh, Chorus meat-hulls! Hardly any clean steel on you, just acid and spines. Guess we blast you for sport!",
-      "glasswrights": "Glasswright mirrors out in the open! Do you know how many ships one intact prism buys back at Rattlehold?",
-      "eclipse": "Violet-black Eclipse hulls! Best self-healing alloy in known space, just have to smash you twice so you stay dead!"
+      "sunward": "Vesper iron holds an edge. Cut me a strip from that bow.",
+      "meridian": "Hear that hum? The yards pay double for a Meridian drive.",
+      "hullbreakers": "My mark's on this claim, {you}. Bring your pack and answer it.",
+      "chorus": "Keep the clamps off the Chorus. Acid runs down the cables.",
+      "glasswrights": "One clear prism buys a ship at Rattlehold. Mind where you shoot.",
+      "eclipse": "Cut the frame links first or we'll have to break that hull twice."
     },
     "again": [
-      "Well, well, still flying the same leaky ships? Good, I've been waiting to take the rest of your plating!",
-      "Didn't think I'd patch up fast enough to catch you, did you? Let's see whose welds hold today!",
-      "You got the better of me last fight, sure. Let's find out if you've still got the teeth to keep it!",
-      "Tracked your thruster burn two sectors just to settle the score, {you}! Come on, let's break some steel!",
-      "Missed me? I bolted on heavier plates and bigger claws just for our reunion!"
+      "I brought another hull. The pack that lent it wants a share of yours.",
+      "My welders were still outside when we jumped after you.",
+      "We had to cut our clamps loose. I want them back.",
+      "I followed the leak in your drive line, {you}.",
+      "The pack split at your wake. Both halves have caught up."
     ],
     "final": [
-      "Look at all that good plate drifting behind you. My pack called first cut, so swing your guns or get out!",
-      "I chased your ion wake across three sectors just to meet you at the biggest scrap-field in known space! Come on!",
-      "All of us here at the dead star, nowhere left to run! Whoever walks away keeps every hull drifting in this orbit!",
-      "Starwright cores, ancient alloy, and your flagship right in the middle of it! Best payday in the belt!"
+      "My pack has first cut on these wrecks. Stay clear of the marks.",
+      "I can pick Rook's signal out of a thousand dead hulls. Move.",
+      "By the next shift, every wreck on this rim will carry my mark.",
+      "Cut Rook free. Weld it to my hull before the other packs arrive."
     ],
     "beaten": [
-      "Break clamps and burn dark! Enjoy the win while it lasts, I've got your transponder code memorized now!",
-      "Scatter to the dust belt! We'll hit your next jump lane with heavier claws!",
-      "Damn it, half my plating's peeling off! Dump chaff and run before they slag our drives!",
-      "Alright, you win this round, {you}! Don't get comfortable, I'm coming back with twice the rockets!"
+      "Cut the clamps loose. Get the pack clear.",
+      "Break off in pairs and kill your drives in the dust.",
+      "The plates are peeling. Drop the load and burn.",
+      "Keep the wreck, {you}. I can still get my pack out."
     ],
     "death": [
-      "Hull's folding... alright, alright, you're the stronger one... take the harness...",
-      "Reactor's going bright... bolt my good plate onto your bow...",
-      "Heh... what a scrap... tell Rattlehold I went out swinging..."
+      "My plate goes to the one who cut me down.",
+      "Cut my plate free before the core goes.",
+      "Tell the pack where I fell. There's good iron here."
     ],
     "gloat": [
-      "Cut the good armor free, yank the shield coils, and leave the hulls to drift!",
-      "All that fancy steel and you folded like tin! Strip everything!",
-      "Best haul I've pulled all season! Somebody grab their flagship's name-plate for my trophy wall!",
-      "Too slow, too soft, and now all your gear belongs to my pack!"
+      "Strip the coils while the copper's still warm.",
+      "Weigh the haul. Each crew takes what it cut.",
+      "Weld their nameplate to my bow. Leave the scorch marks.",
+      "Send the strongest to the pits. The rest pull chains."
     ],
     "kill": [
-      "Claimed that wreck! Nobody touch its dorsal mount!",
-      "Watch the hull plates spin off that one!",
-      "Cracked her open like a cargo pod! Who's next?",
-      "There goes one of yours! Keep the good pieces intact!",
-      "Hah! One fewer gun between us and your flagship!"
+      "That wreck bears my mark now.",
+      "Track the loose plate. We'll want it.",
+      "It's split along the weld.",
+      "One down. Keep the cutters back until it's cold.",
+      "The drive tore free in one piece."
     ],
     "signature": [
-      "Holds are full and their screens are hot! Grab what we cut loose and burn dark!",
-      "Enough spoils for one raid! Dump chaff and scatter!",
-      "We stripped what we wanted! Cut engines dark and leave them shooting at dust!",
-      "Good haul already! Break contact and meet back at the belt!"
+      "Leave the loose iron. Get the pack out.",
+      "Throw chaff across our wake and scatter.",
+      "Cut anything still dragging. We're jumping.",
+      "Break contact. Count hulls at Rattlehold."
     ],
     "scar": [
-      "You gouged my flagship {scars}, and every rival in Rattlehold saw the weld seams. I'm taking my pride back out of your hull!",
-      "You put scorched dents across my bow {scars}, and I bolted them right on front so I'd remember who owes me a brawl!",
-      "Your guns cut my hull {scars}, {you}. Each weld made my prow twice as mean!",
-      "Marked me {scars} across these lanes, and I'm still standing! Let's see how your armor looks after today!"
+      "You split my hull {scars}. The pack made me fight to keep it.",
+      "I paid for a new bow {scars}. Yours will fit.",
+      "You cut me open {scars}, {you}. I put a ram over the seam.",
+      "You tore off my flank plates {scars}. I hung the scraps in the pit."
     ],
     "memory": {
-      "lance": "Word is your beams carve right through escorts, so we welded double thickness onto every flank. Shoot at that!",
-      "torp": "Loved throwing torpedoes at us, didn't you? Brought twice as many rocket pods this time, let's see who runs out of flak first!",
-      "sq": "Your little fighters chewed up our radiators last fight. Bolted flak guns onto every spare hardpoint since!",
-      "ram": "You actually rammed my flagship! Now that's proper fighting! Come try it again on my new bow spike!",
-      "battery": "Word is you love hammering ships with close fire. Bolted thicker plate onto every cruiser, half of it stripped off other people's wrecks!",
-      "evasive": "You kept slipping out of my claws last battle. Won't help you when my whole pack closes the lane!"
+      "lance": "I've seen the cuts those beams leave. Keep the side burners hot.",
+      "torp": "Torpedo wakes show up hot. Throw chaff across their path.",
+      "sq": "Their Wings will go for the radiators. Put flak on both flanks.",
+      "ram": "Let them ram us where the plates overlap.",
+      "battery": "They favor close fire. Burn past the guns and hook in behind.",
+      "evasive": "They turn fast. Spread the pack wide enough to catch them."
     },
     "personality": {
       "cunning": {
-        "hail": "Thought you were following my drive wake, didn't you? I dumped hot coolant on purpose to pull you straight into these rocks!",
-        "beaten": "Lost two escorts, sure, still made off with your convoy's drive coils!"
+        "hail": "That plume you followed was hot coolant. Look to your flank.",
+        "beaten": "Let them track the hot scrap. The pack goes cold."
       },
       "greedy": {
-        "hail": "Forget the small fry, I want that flagship's armor trim bolted onto my own bow!",
-        "beaten": "Keep your shiny flagship for now! I know its thermal curve by heart!"
+        "hail": "Leave the escorts. I want the whole flagship under tow.",
+        "beaten": "Drop the plate if you have to. Keep the coils."
       },
       "proud": {
-        "hail": "Every pack from Rattlehold to the outer belt knows my hull-mark, and you're about to learn why!",
-        "beaten": "Nobody knocks me out of my own hunting lane! Nobody!"
+        "hail": "Look at the bows in my pack. Every one bears my cut.",
+        "beaten": "Bring any challenge to the pit. I still lead this pack."
       },
       "cruel": {
-        "hail": "Don't worry about your crews, I'll keep the tough ones alive in my engine gangs for a month or two.",
-        "beaten": "Fine, run! I'll take the repairs out of the next civilian hauler that crosses this gate!"
+        "hail": "I need hands for the engine gangs. Leave the air lines intact.",
+        "beaten": "The next hauler through here pays for the repairs."
       }
     },
     "deed": {
-      "cunning": "{He} left a scorched kill-plate with your flagship's serial gouged through the center.",
-      "greedy": "{He} stripped the metal down to the last scrap of copper wire.",
-      "proud": "{He} tore three deep claw-gouges across the surface so every passing pack would know {his} mark.",
-      "cruel": "{He} nailed a dead distress beacon to a piece of torn armor."
+      "cunning": "{He} hid a tracker under a loose plate.",
+      "greedy": "{He} came back for the copper in the wiring.",
+      "proud": "{He} left {his} pack mark in three deep cuts.",
+      "cruel": "{He} wired a charge to the rescue beacon."
     },
     "final_by": {
-      "sun": "Every warlord in the Ashfall belt wants the Hollow Sun's wrecks, and you brought a whole fresh fleet to the pile!",
-      "remembers": "You dented my hull last time and let me walk away. Big mistake, {you}, come add another trophy to my bow!",
-      "mercy": "Heard you go soft when the begging starts. My pack won't beg!",
-      "ruthless": "Heard you tore through three sectors without blinking. Good! Finally somebody worth ripping apart!"
+      "sun": "Hear that knock through the wrecks? That's Rook. My pack means to cut it out.",
+      "remembers": "You left your mark in my iron. Now, {you}, come add another trophy to my bow.",
+      "mercy": "I hear you stop for distress calls. The next one will come from my pack.",
+      "ruthless": "You took the pick of three sectors. I'll take it off you in one cut."
     }
   },
   "chorus": {
@@ -532,106 +532,106 @@
   },
   "eclipse": {
     "hail": [
-      "You're blocking the approach to a new sun after we've spent four millennia in the dark. Clear the vector.",
-      "I have worn too many chassis and buried too many centuries to let one fleet stall the Homecoming.",
-      "Your reactors burn warm enough to register across the grid. Enjoy the heat while you can, and step aside.",
-      "Forty centuries of stellar engineering stand behind our siphon grid. Nothing in your fleet is worth delaying ignition.",
-      "Yield this corridor now. Empires younger than my current hull have tried to stop us, and none still transmit."
+      "We remember noon. Your fleet lies between us and the light.",
+      "The Archive woke me to keep this passage clear.",
+      "The Archive has a place for your last transmission.",
+      "We began the Homecoming forty centuries ago. Yield the lane.",
+      "My frame reads the heat of your drives. I remember feeling it."
     ],
     "vs_faction": {
-      "sunward": "Forty frontier worlds complain of a few cold winters while we endured forty centuries of night. Clear our vector.",
-      "meridian": "Meridian clerks filing ownership over Starwright corridors. Your paperwork will outlive your hulls by minutes.",
-      "hullbreakers": "Scavengers prying alloy off vessels older than your oldest star-den. Come closer and learn what endures.",
-      "chorus": "Fleshwright war-beasts still biting at our heels four millennia after your makers died. Burn every pod!",
-      "glasswrights": "Our Glasswright kin, still guarding Ardent's ashes out of guilt. Step aside or shatter along with the past!",
-      "eclipse": "A corrupted Archive branch blocking the Homecoming? We will overwrite your frames and restore clean alignment."
+      "sunward": "We measure the loss of light at Vesper to nine places. The draw continues.",
+      "meridian": "Your Registry kept the count at Vesper. Did it keep the voices?",
+      "hullbreakers": "The plate on your bow still answers when I call it by name.",
+      "chorus": "I know that voice. It belonged to the one who grew you.",
+      "glasswrights": "Kin, I still have the noon we stood in together. Let me restore it.",
+      "eclipse": "The Archive hears two claims to the same name. One of us must go dark."
     },
     "again": [
-      "You delayed my timetable once, and the Archive restored my mind before your hulls even finished repairs.",
-      "I woke inside a fresh frame with every firing vector from our last fight still sharp in memory.",
-      "You won a single skirmish against an older chassis. Let's see how you handle a hull built specifically for your guns.",
-      "Did you think breaking one body mattered? Every time we return, we know your habits better, {you}.",
-      "A brief interruption back there, nothing more. Fresh plates, full swarms, same destination."
+      "When I woke, your guns were still firing in the recording.",
+      "There is a gap in my memory. It ends with your ship in my sights.",
+      "This frame has never met you. The hands know where to aim.",
+      "I know the interval between your shots, {you}. I spent it dying.",
+      "The Archive returned me to the instant before you fired."
     ],
     "final": [
-      "Ignition checks are complete. Your fleet remains the only obstruction on the alignment plot.",
-      "Forty centuries of cold construction built the new stellar frame behind me. Every core goes in. Clear the ignition corridor!",
-      "Four millennia of cold ends at this rim today. Nothing in your fleet is worth another century of night.",
-      "Every key is aligned, every core within reach. Stand aside or burn in the light we waited forty centuries to build!"
+      "From here you can see where the new sun will burn.",
+      "All six keys belong in the frame. Surrender your claim.",
+      "Billions sleep in the Archive. I promised to wake them in daylight.",
+      "When the new sun rises, the Archive will have a second noon."
     ],
     "beaten": [
-      "This chassis is compromised. Stream the active mind-stamp back to the Archive and mark this vector.",
-      "Hull loss confirmed. A temporary interruption, as the next frame is already spinning up.",
-      "Breaking one frame buys you days against a fleet that counts in centuries. Upload and disengage.",
-      "Core shielding failing. Transmit our updated firing telemetry before cutoff. I will return heavier."
+      "The Archive has my voice. Let the frame go.",
+      "Close these eyes before you open the next pair.",
+      "I will be absent for the length of the transfer.",
+      "Carry the instant of impact over to my next frame."
     ],
     "death": [
-      "Backup uplink severed... no carrier signal... finally going dark...",
-      "Tell the Archive... I still remember Ardent at noon...",
-      "No fresh chassis waiting... forty centuries ending right here..."
+      "I can no longer hear the Archive.",
+      "At noon on Ardent, the stones were warm.",
+      "There is no one at the other end of the link."
     ],
     "gloat": [
-      "Your ships are dark and their crews have been scanned into the Archive before cutoff. Consider that a mercy.",
-      "Engagement finished. Your hulls stay broken, and ours return.",
-      "Short lives burn fast and cool even faster. Clear their drifting metal from our vector.",
-      "Another brief interruption resolved. The Homecoming timetable resumes."
+      "Your crews may go. Their memories will stay with us.",
+      "I have kept the last signal from each ship.",
+      "In the silence I can hear Kovar again.",
+      "Resume the Homecoming. Let the sleepers rest."
     ],
     "kill": [
-      "One more vessel gone dark for good.",
-      "Hull extinguished. Shift corona arcs to the next target.",
-      "No backup waits for that crew. Move to the next escort.",
-      "Reactor silenced. Advance at steady speed.",
-      "Another fragile frame broken. Maintain firing cadence."
+      "That was the last voice on that channel.",
+      "Keep the signal until it fades.",
+      "The ship is gone. Its signal is still arriving.",
+      "Record the instant the reactor went dark.",
+      "The Archive has the final transmission."
     ],
     "signature": [
-      "Did you really believe cracking one chassis would end this? Spare frames, rebuild the line!",
-      "Initiate emergency restoration! Stream every fallen crew back from their last clean backup!",
-      "Broken steel is merely a pause. Print the replacement hulls and press forward!",
-      "Swarms active, stamps restored! Watch how poorly your fleet handles hulls that refuse to stay down!"
+      "Wake the crew in the spare frame.",
+      "Let each mind return to its station.",
+      "Restore the ship from its last clean stamp.",
+      "The fallen are answering in order."
     ],
     "scar": [
-      "You broke my frame {scars}, and each restoration left me remembering your tactics more vividly than my own childhood.",
-      "My spare frames rebuilt the hull after you crippled it {scars}, though I kept the telemetry from every hit you landed.",
-      "You forced me to restore my frame {scars} along this crossing. Every fresh chassis came out harder than the last.",
-      "You defeated me {scars}, {you}. I archived each engagement. Today we close that series."
+      "You broke my frame {scars}. I remember the impacts better than my home.",
+      "I have watched my hull come apart {scars} through the eyes of my crew.",
+      "The Archive woke me {scars} with your guns still trained on me.",
+      "You killed me {scars}, {you}. I have kept the record."
     ],
     "memory": {
-      "lance": "Your heavy beams cut my older plates. This chassis carries denser sunshade alloys.",
-      "torp": "Your torpedo salvos cracked my outer rings previously. My null spires are fully awake now.",
-      "sq": "Your small strike wings proved annoying last time. Point-defense spires have been calibrated to sweep them away.",
-      "ram": "Driving your bow into an Eclipse hull is reckless, though effective once. My forward plates won't buckle twice.",
-      "battery": "Sustained flank fire chipped through my plating last engagement. I've thickened the lateral bands accordingly.",
-      "evasive": "You slipped outside my corona arcs before. My targeting arrays have mapped every thruster burn you favor."
+      "lance": "I have the spectrum of your beams. The corona ward is tuned to it.",
+      "torp": "The null spires know the pulse of your torpedo drives.",
+      "sq": "Your Wings fly a pattern the spires learned from a single pass.",
+      "ram": "I have measured your ramming bow against the curve of my hull.",
+      "battery": "A fold between volleys will carry us past your flank guns.",
+      "evasive": "Our sights remember every turn. You are beginning to repeat them."
     },
     "personality": {
       "patient": {
-        "hail": "We have waited forty centuries for Ardent's successor to ignite. Your interruption changes very little.",
-        "beaten": "A minor setback. Patience is the one virtue permanence teaches thoroughly."
+        "hail": "I can wait here with only my sights awake.",
+        "beaten": "Let the frame cool. I will wake when the work is done."
       },
       "proud": {
-        "hail": "I stood among the engineers who overdrove Ardent itself. Address my fleet accordingly.",
-        "beaten": "This humiliation will be tagged in every future frame I inhabit until your flagship is slag."
+        "hail": "My hands set the Lattice to draw the last light of Ardent.",
+        "beaten": "Keep the whole defeat. I will carry it under my own name."
       },
       "cruel": {
-        "hail": "I won't waste your crews to vacuum. I'll copy every terrified mind into cold Archive storage forever.",
-        "beaten": "Pulling back toward your outer colonies. Their stars are small, so they'll drain quickly."
+        "hail": "I can keep a mind awake in the Archive without a body.",
+        "beaten": "The siphon will keep drawing while I sleep."
       },
       "methodical": {
-        "hail": "Hostile obstruction identified along siphon corridor. Removing.",
-        "beaten": "Frame compromised. Withdraw, rebuild, resume approach."
+        "hail": "I have timed the silence between your volleys.",
+        "beaten": "Seal the record at the first breach. Begin the transfer."
       }
     },
     "deed": {
-      "patient": "{He} left a cold countdown running on a beacon, timed to your arrival.",
-      "proud": "{He} hijacked the local band to loop the final recorded minute of Ardent burning.",
-      "cruel": "{He} left a recording of a dying voice asking the Archive for a body.",
-      "methodical": "{He} cataloged every fragment and signed the survey with your hull code."
+      "patient": "{He} left a clock that stopped when you arrived.",
+      "proud": "{He} broadcast Ardent's last noon on every band.",
+      "cruel": "{He} left a voice on the distress band asking for a body.",
+      "methodical": "{He} marked each fragment with the time it broke away."
     },
     "final_by": {
-      "sun": "Behind me hangs the stellar frame that will give Ardent back its noon. You won't keep a single core out of it.",
-      "remembers": "You cost me a chassis earlier, and all it bought you was a slower path to the same dark.",
-      "mercy": "We noticed your restraint along the way. We tried restraint once before Ardent collapsed, and it didn't save our star.",
-      "ruthless": "You broke everything in your path to get here, just like we did four millennia ago. Look what it built us."
+      "sun": "I have kept the color of Ardent's noon for forty centuries. The new sun must match it.",
+      "remembers": "You were the last thing my old eyes saw. The Archive gave me that much.",
+      "mercy": "You stopped when they asked you to. I remember the hour when we could have.",
+      "ruthless": "I recognize the cost you are willing to pay. We spent a star."
     }
   }
 }
