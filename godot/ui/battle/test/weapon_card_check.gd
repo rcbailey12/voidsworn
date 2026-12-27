@@ -507,7 +507,7 @@ func _card_is(h: HUD, ru: Dictionary, wi: int, what: String) -> void:
 	var spec: Dictionary = h.dtip_gun.spec
 	var room: float = h.dtip_gun.art.size.x / h.k
 	_sound(spec, h.dtip_gun.art, h.k, ceilf(room), what)
-	_check(spec.name == w.n and spec.range == int(w.r) and spec.cd == int(w.get("cd", 0)) and _tags(h.dtip_gun.art.items) == _facts(w.id, str(ru.get("fac", ""))), "%s: the card shows %s for %s" % [what, spec, w.n])
+	_check(str(spec.name).trim_suffix(", Port").trim_suffix(", Stbd") == w.n and spec.range == int(w.r) and spec.cd == int(w.get("cd", 0)) and _tags(h.dtip_gun.art.items) == _facts(w.id, str(ru.get("fac", ""))), "%s: the card shows %s for %s" % [what, spec, w.n])
 	_check(_bright(h.dtip_gun.art.items) == _best(rules, ru, w), "%s: %s is bright to hex %d, the rules say %d" % [what, w.n, _bright(h.dtip_gun.art.items), _best(rules, ru, w)])
 	_check(h.dtip_text.text != "" and h.dtip_gun.accessibility_description.begins_with("%s, %dx%d, range %d" % [spec.name, spec.shots, spec.dmg, spec.range]), what + ": its words stay ready behind it")
 	_check(absf(room - 312.0) < 1.5 or absf(room - 260.0) < 1.5, "%s: the card is %.0f wide" % [what, room])

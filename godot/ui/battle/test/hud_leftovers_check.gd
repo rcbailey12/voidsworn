@@ -17,6 +17,7 @@ extends SceneTree
 
 const Guard := preload("res://tools/ci/check_guard.gd")
 const HUD := preload("res://ui/battle/hud.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 const PauseMenu := preload("res://ui/pause_menu.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 
@@ -108,8 +109,8 @@ func _feed(h: HUD, guns: int) -> void:
 		"hp": 56, "maxHp": 56, "shMax": 55, "shp": 43, "status": "Up", "sel": i == 0, "done": false, "flag": i == 0, "new": false, "danger": 0}))
 	h.set_panel({"name": "Noon Kept 0", "cls": "Eclipse cruiser", "side": "player", "flag": true, "hp": 56, "maxHp": 56, "sh": [12, 15, 20, 11],
 		"shMax": 80, "shp": 73, "code": "C14s_23", "sections": [], "stats": "", "captain": "", "move": [1, 4], "arm": 20, "turns": 1, "tag": "ACTING",
-		"danger": 1, "flags": "", "weapons": range(guns).map(func(i: int) -> Dictionary: return {"i": i, "name": "Sear lance %d" % i, "arc": "F",
-			"hit": -1, "kind": "lance", "range": 5, "distance": 4, "why": "fired", "ready": false, "dmg": 0, "cost": "CD 2", "desc": "x"}),
+		"danger": 1, "flags": "", "weapons": Deck.with_specs(range(guns).map(func(i: int) -> Dictionary: return {"i": i, "name": "Sear lance %d" % i, "arc": "F",
+			"hit": -1, "kind": "lance", "range": 5, "distance": 4, "why": "fired", "ready": false, "dmg": 0, "cost": "CD 2", "desc": "x"})),
 		"orders": [{"text": "Brace (B)", "act": "brace", "on": true, "tip": "x"}, {"text": "Turn left (Q)", "act": "rotl", "on": true},
 			{"text": "Turn right (E)", "act": "rotr", "on": true}]})
 	h.set_card({"name": "Noon Kept 0", "cls": "x", "flag": true, "tag": "ACTING", "more": "", "steps": [], "hint": "x", "say": "x", "planned": true,
@@ -184,9 +185,24 @@ func _check_menus() -> void:
 
 # ---------------------------------------------------------------- 2. Hide Fleet
 
+# Issue 4830: Hide Fleet belongs to the old deck, which stays until D6. A new HUD starts on the live one.
+func _old_deck(h: HUD) -> void:
+	h.ledger.range_deck = false
+	h.ledger.mark()
+	h.ledger.ensure_layout()
+
+
 func _check_fold() -> void:
 	for folded: bool in [true, false]:
 		var h := await _hud(Vector2i(1920, 1080), 1.0)
+		var strip: Rect2 = h.ledger.rail_r
+		h.ledger.fleet_collapsed = true   # a fold saved with the old deck
+		h.ledger.mark()
+		h.ledger.ensure_layout()
+		check(h.ledger.rail_r == strip and strip.has_area() and not h.ledger.hits.any(func(hit: Dictionary) -> bool: return str(hit.act) == "fleet_collapse"),
+			"the live strip has no fold, and a saved one changes nothing (%s)" % h.ledger.rail_r)
+		h.ledger.fleet_collapsed = false
+		_old_deck(h)
 		var what := "Hide Fleet" if folded else "an open rail"
 		if folded:
 			var button: Array = h.ledger.hits.filter(func(hit: Dictionary) -> bool: return str(hit.act) == "fleet_collapse")
@@ -203,6 +219,7 @@ func _check_fold() -> void:
 		UiScale.set_player(1.3)
 		h._rebuild()
 		check(h.ledger != old, what + ": a new UI scale built the deck again")
+		_old_deck(h)
 		_rail_is(h, folded, what + " after a new UI scale")
 		# A window change comes through the HUD's own frame clock, a moment after the size settles.
 		old = h.ledger
@@ -211,6 +228,7 @@ func _check_fold() -> void:
 		while h.ledger == old and Time.get_ticks_msec() < until:
 			await process_frame
 		check(h.ledger != old, what + ": a new window size built the deck again")
+		_old_deck(h)
 		_rail_is(h, folded, what + " after a new window size")
 		h.queue_free()
 		await _frames()
@@ -228,8 +246,11 @@ func _rail_is(h: HUD, folded: bool, what: String) -> void:
 
 func _check_key() -> void:
 	var beside := 0
-	for size: Vector2i in WINDOWS:
+	for case: Array in WINDOWS.map(func(size: Vector2i) -> Array: return [size, true]) + WINDOWS.map(func(size: Vector2i) -> Array: return [size, false]):
+		var size: Vector2i = case[0]
 		var h := await _hud(size, 1.3)
+		if not case[1]:
+			_old_deck(h)
 		var L = h.ledger
 		var screen := Rect2(Vector2.ZERO, Vector2(size))
 		h.set_legend("Relay", "Hold it to win.", TERRAIN)
@@ -239,25 +260,25 @@ func _check_key() -> void:
 			check(screen.encloses(Rect2(seat, small_card)) and not left.intersects(Rect2(seat, small_card)), "%s: a card asked onto %s goes elsewhere (%s)" % [size, left, seat])
 		for guns: int in [0, 2, 5]:
 			_feed(h, guns)
-			for small: bool in [false, true]:
+			for small: bool in [false, true] if not case[1] else [false]:
 				h.set_deck_collapsed(small)
 				for open: bool in [false, true]:
 					h.legend_open = open
 					h._draw_legend()
 					await _frames()
 					var key: Rect2 = h.legend.get_global_rect()
-					var at := "%dx%d, %d guns, %s deck, %s key %s" % [size.x, size.y, guns, "icon" if small else "full", "open" if open else "short", key]
+					var at := "%dx%d, %d guns, %s deck, %s key %s" % [size.x, size.y, guns, "live" if case[1] else ("icon" if small else "full"), "open" if open else "short", key]
 					check(L.fleet_fit.total == SHIPS and L.rail_r.has_area() and L.turn_r.has_area() and h.legend.visible, at + ": the round, the fleet and the key are up")
 					_keeps_clear(h, key, Rect2(), ["log"], at)
 					_key_reads(h, at)
-					if [L.weapons_r, L.orders_r, L.log_r].any(func(r: Rect2) -> bool: return r.has_area() and key.end.x <= r.position.x and key.end.y > r.position.y):
+					if not case[1] and [L.weapons_r, L.orders_r, L.log_r].any(func(r: Rect2) -> bool: return r.has_area() and key.end.x <= r.position.x and key.end.y > r.position.y):
 						beside += 1
 					h.show_tipcard("move", "Moving and facing", TIP)
 					await _frames()
 					var card: Rect2 = h.tipcard.get_global_rect()
 					_keeps_clear(h, card, key, ["log", "round", "fleet"], "%s, tip card %s" % [at, card])
 					_tip_gives_way(h, card, key, "%s, tip card %s" % [at, card])
-					if open:
+					if open and not case[1]:
 						L.fleet_collapsed = true
 						L.mark()
 						await _frames()
@@ -279,7 +300,7 @@ func _check_key() -> void:
 func _panels(h: HUD, also: Rect2) -> Dictionary:
 	var L = h.ledger
 	var all := {"round": L.turn_r, "fleet": L.rail_r, "guns": L.weapons_r, "orders": L.orders_r, "log": L.log_r, "enemy": L.foe_r, "menu": L.menu_r,
-		"ship": L.ship_r, "target": h.target_card.pinned_rect(), "key": also, "fleet button": _fleet_button(h)}
+		"ship": L.ship_r if not L.range_deck else Rect2(), "right rail": L.end_r, "target": h.target_card.pinned_rect(), "key": also, "fleet button": _fleet_button(h)}
 	for what: String in all.keys():
 		if not (all[what] as Rect2).has_area():
 			all.erase(what)
@@ -355,12 +376,20 @@ func _check_tight() -> void:
 	await _tight(Vector2i(1024, 768), 1.4, 2, [NEBULA] + TERRAIN, true, ["guns", "log", "target"], ["round", "fleet", "target"])
 	# The Log step in _layout once put this tip card back on the open key. It leaves the guns and Hide Fleet's button in the open.
 	await _tight(Vector2i(1280, 800), 1.4, 2, BREAK_ROWS, false, ["log"], ["log", "enemy"])
+	# Issue 4830: the same windows over the live deck. The key and the tip card may rest on the Log there, and never on the fleet,
+	# the guns, the orders or the right rail. The tip card crosses a pinned card before any of them, as it may beside the old deck.
+	for case: Array in [[Vector2i(1280, 1024), 1.3, 5, [DEBRIS, ASTEROIDS], false], [Vector2i(1920, 1200), 1.3, 2, [STORM, DEBRIS, ASTEROIDS], false],
+			[Vector2i(1440, 900), 1.3, 5, [NEBULA, STORM, DEBRIS, ASTEROIDS], true], [Vector2i(1024, 768), 1.4, 2, [NEBULA] + TERRAIN, true],
+			[Vector2i(1280, 800), 1.4, 2, BREAK_ROWS, false]]:
+		await _tight(case[0], case[1], case[2], case[3], case[4], ["log"], ["log", "round", "enemy", "target"], true)
 	finished += 1
 
 
 # Seats the key and the tip card, then reads both where the whole layout pass left them, its Log step included.
-func _tight(size: Vector2i, scale: float, guns: int, rows: Array, pinned: bool, key_may: Array, tip_may: Array) -> Array[Rect2]:
+func _tight(size: Vector2i, scale: float, guns: int, rows: Array, pinned: bool, key_may: Array, tip_may: Array, live := false) -> Array[Rect2]:
 	var h := await _hud(size, scale)
+	if not live:
+		_old_deck(h)
 	_feed(h, guns)
 	h.set_deck_collapsed(false)
 	if pinned:
@@ -371,7 +400,7 @@ func _tight(size: Vector2i, scale: float, guns: int, rows: Array, pinned: bool, 
 	await _frames(4)
 	var key: Rect2 = h.legend.get_global_rect()
 	var card: Rect2 = h.tipcard.get_global_rect()
-	var at := "%dx%d at %.1f, %d guns, %d rows%s" % [size.x, size.y, scale, guns, rows.size(), ", enemy card pinned" if pinned else ""]
+	var at := "%dx%d at %.1f, %d guns, %d rows%s" % [size.x, size.y, scale, guns, rows.size(), ", enemy card pinned" if pinned else ""] + (", live deck" if live else "")
 	check(h.legend.visible and h.tipcard.visible and h.target_card.pinned_rect().has_area() == pinned, at + ": the key, the tip card and the pin are as asked")
 	_keeps_clear(h, key, Rect2(), key_may, "%s, key %s" % [at, key])
 	_key_reads(h, at)
@@ -441,6 +470,7 @@ func _check_long_key() -> void:
 	var column: float = HUD.clear_height(40.0, Rect2(10, 10, 100, 100), [Rect2(0, -40, 60, 20)], 0.0)
 	check(column == 100.0, "the clear column stays inside its bounds (%.0f of 100 px)" % column)
 	var h := await _hud(Vector2i(1280, 1024), 1.3)
+	_old_deck(h)   # PANELS and Hide Fleet are the old deck's
 	_feed_breakthrough(h)
 	await _frames(3)
 	var panels := _panels(h, Rect2())

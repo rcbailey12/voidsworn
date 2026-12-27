@@ -3,6 +3,7 @@ extends SceneTree
 ## Run: godot --headless --path godot --script res://ui/battle/test/readability_3540_check.gd
 
 const HUD := preload("res://ui/battle/hud.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 const Plate := preload("res://ui/battle/ship_plate.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
 const CamRig := preload("res://render/camera_rig.gd")
@@ -34,7 +35,7 @@ func _run() -> void:
 			"shMax": 40, "shp": 40, "status": "Up", "sel": true, "done": false, "flag": true, "new": false, "danger": 0}])
 		h.set_panel({"name": "Dawn of Cinders", "cls": "Vigil-class cruiser", "side": "player", "flag": true, "hp": 135,
 			"maxHp": 135, "sh": [10, 10, 10, 10], "shMax": 40, "shp": 40, "code": "V15_37", "move": [4, 4],
-			"weapons": [{"i": 0, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 5, "hit": 68, "ready": true}],
+			"weapons": Deck.with_specs([{"i": 0, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 5, "hit": 68, "ready": true}]),
 			"orders": [{"text": "Brace (B)", "act": "brace", "on": true}, {"text": "Focus fire", "act": "ability", "ability": "focus", "on": true},
 				{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}]})
 		h.set_target({"name": "Cordon destroyer", "bearing": 1, "hit": 68, "exp_shields": 5, "exp_hull": 7, "gun": "Oath lance", "kind": "lance", "gun_index": 0})

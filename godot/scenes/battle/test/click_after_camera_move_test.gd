@@ -137,9 +137,10 @@ func _run() -> void:
 	b.hud = Battle.HUD.new()
 	b.add_child(b.hud)
 	await process_frame
+	b.hud.ledger.ensure_layout()
+	var shelf: Vector2 = b.hud.ledger.orders_r.get_center()   # the open board between the deck's groups always takes clicks
 	b.hud.set_playing(true)
 	b.hud.ledger.ensure_layout()
-	var shelf: Vector2 = b.hud.ledger.sheet_r.get_center()
 	var radius: float = b.cam.r
 	b.clicks.clear()
 	_mouse(shelf, true)

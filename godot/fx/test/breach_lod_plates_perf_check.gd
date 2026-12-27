@@ -16,6 +16,7 @@ const BREACH := preload("res://fx/fx_breach.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const HUD := preload("res://ui/battle/hud.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 const Plate := preload("res://ui/battle/ship_plate.gd")
 const PlateLayer := preload("res://ui/battle/ship_plate_layer.gd")
 
@@ -818,7 +819,7 @@ func _test_plate_layer_20_ships() -> void:
 		"shMax": 100, "shp": 60, "status": "Up", "sel": true, "done": false, "flag": true, "new": false, "danger": 0}])
 	hud.set_panel({"name": "Ship 00", "cls": "Cruiser", "side": "player", "flag": true, "hp": 100,
 		"maxHp": 100, "sh": [15, 15, 15, 15], "shMax": 100, "shp": 60, "routed": [], "code": "V15_37", "move": [4, 4],
-		"weapons": [{"i": 0, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 5, "hit": 68, "ready": true}],
+		"weapons": Deck.with_specs([{"i": 0, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 5, "hit": 68, "ready": true}]),
 		"orders": [{"text": "Brace (B)", "act": "brace", "on": true}]})
 	hud.ledger.layout()
 

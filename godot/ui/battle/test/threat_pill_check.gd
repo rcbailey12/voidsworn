@@ -21,6 +21,7 @@ const KIT := preload("res://tools/ci/fuzz_kit.gd")
 const API := preload("res://rules/battle_api.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
 const Hud := preload("res://ui/battle/hud.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 const Pill := preload("res://ui/battle/threat_pill.gd")
 const Watch := preload("res://ui/battle/threat_watch.gd")
 const Keel := preload("res://ui/battle/icons/keel_icons.gd")
@@ -321,8 +322,8 @@ func _feed(h: Hud, tall: bool, guns: int) -> void:
 		"hp": 56, "maxHp": 56, "shMax": 55, "shp": 43, "status": "Up", "sel": i == 0, "done": false, "flag": i == 0, "new": false, "danger": 0}))
 	h.set_panel({"name": "Noon Kept 0", "cls": "Eclipse cruiser", "side": "player", "flag": true, "hp": 56, "maxHp": 56, "sh": [12, 15, 20, 11],
 		"shMax": 80, "shp": 73, "code": "C14s_23", "sections": [], "stats": "", "captain": "", "move": [1, 4], "arm": 20, "turns": 1, "tag": "ACTING",
-		"danger": 1, "flags": "", "weapons": range(guns).map(func(i: int) -> Dictionary: return {"i": i, "name": "Sear lance %d" % i, "arc": "F",
-			"hit": -1, "kind": "lance", "range": 5, "distance": 4, "why": "fired", "ready": false, "dmg": 0, "cost": "CD 2", "desc": "x"}),
+		"danger": 1, "flags": "", "weapons": Deck.with_specs(range(guns).map(func(i: int) -> Dictionary: return {"i": i, "name": "Sear lance %d" % i, "arc": "F",
+			"hit": -1, "kind": "lance", "range": 5, "distance": 4, "why": "fired", "ready": false, "dmg": 0, "cost": "CD 2", "desc": "x"})),
 		"orders": [{"text": "Brace (B)", "act": "brace", "on": true, "tip": "x"}, {"text": "Turn left (Q)", "act": "rotl", "on": true},
 			{"text": "Turn right (E)", "act": "rotr", "on": true}]})
 	h.set_phase("player", "", -1.0, {})
@@ -405,10 +406,11 @@ func _seats() -> void:
 						for what: String in others:
 							_check(not r.intersects(others[what]), "%s: off the %s (%s, %s)" % [at, what, r, others[what]])
 						# In the small square window a tip card or the key may then rest on the Log (issue 4741), and there is no room for
-						# every part at once.
+						# every part at once. Issue 4830: the live deck stands higher there, so the chip and the round's name may cross the
+						# Log for their moment, and in a crowd they may meet one another but never the deck.
 						var tight := size == Vector2i(1280, 1024) and sc > 1.15
 						for pair: Array in _clashes(others):
-							_check(pair in _clashes(before) or (tight and (mode == "all" or pair in [["log_r", "tip card"], ["log_r", "key"]])), "%s: it pushes the %s and the %s together" % [at, pair[0], pair[1]])
+							_check(pair in _clashes(before) or (tight and (mode == "all" or (mode == "crowd" and not pair.any(func(part: String) -> bool: return part in ["rail_r", "ship_r", "weapons_r", "orders_r", "panel 6"])) or pair in [["log_r", "tip card"], ["log_r", "key"], ["log_r", "chip"], ["log_r", "round banner"]])), "%s: it pushes the %s and the %s together" % [at, pair[0], pair[1]])
 						for what: String in DECKS[mode]:
 							what = what.trim_prefix("open ")
 							_check(others.has(what) and Rect2(Vector2.ZERO, Vector2(size)).encloses(others[what]), "%s: the %s still shows, whole" % [at, what])

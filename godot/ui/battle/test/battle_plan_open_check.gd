@@ -162,10 +162,12 @@ func _pinned_log(b: Bare) -> void:
 		_check(l.pin_log_open == already_open and (l.log_r.size.y > folded) == already_open, "starting pinned log state")
 		_click(h.watch_rect().get_center())
 		await _settled_hud()
-		_check(h.plan_card.visible and not l.plan_compact and l.plan_folds_log == already_open and l.log_r.size.y == folded, "pin or plan folds the log without compacting the deck")
-		_click(l.log_r.get_center())
-		await _settled_hud()
-		_check(not h.plan_card.visible and h.is_target_pinned() and l.pin_log_open and l.log_r.size.y > folded, "one click expands the pinned log, previously open %s" % already_open)
+		# Issue 4830: over the live deck the plan and the open log both fit, so neither one folds or closes the other.
+		_check(h.plan_card.visible and not l.plan_compact and not l.plan_folds_log and (l.log_r.size.y > folded) == already_open, "the plan opens beside the log without compacting the deck")
+		if not already_open:
+			_click(l.log_r.get_center())
+			await _settled_hud()
+		_check(h.is_target_pinned() and l.pin_log_open and l.log_r.size.y > folded and not (h.plan_card.visible and h._plan_rect().intersects(l.log_r)), "one click expands the pinned log, previously open %s" % already_open)
 		_check(not l.log_collapsed and not h.log_collapsed, "saved log setting unchanged")
 		if h.plan_card.visible: h._close_plan()
 		h.unpin_target()
@@ -264,7 +266,7 @@ func _matrix(b: Bare) -> void:
 			for r: Rect2 in obstacles:
 				if r.has_area() and r.intersects(card):
 					_check(false, where + " plan %s overlaps %s" % [card, r])
-			if pill.position.y > l.foe_r.end.y:
+			if pill.position.y > l.turn_r.end.y:
 				second_row = true
 				var fitted := h.threat_pill.spec
 				h._layout()
@@ -339,7 +341,7 @@ func _stack_case(h: Hud, opened: bool, where: String) -> void:
 	_check(rect.has_area() == opened and l.log_r.has_area(), where + " plan and log visibility")
 	_check(l.log_r.end.y <= l.right_deck_top_raw() and not l.log_r.intersects(l.foe_r), where + " log between foe and guns")
 	for obstacle: Rect2 in l.blockers + [h.target_card.pinned_rect()]:
-		if not obstacle.has_area(): continue
+		if not obstacle.has_area() or (obstacle == l.log_r and l.plan_compact and rect.encloses(obstacle)): continue   # the open plan may hide the log's one line
 		_check(not pill.intersects(obstacle), where + " pill overlaps " + str(obstacle))
 		_check(not rect.intersects(obstacle), where + " plan overlaps " + str(obstacle))
 	if opened:
