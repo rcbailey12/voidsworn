@@ -228,7 +228,7 @@ static func _row(ui, column: Control, title: String, note: String, side: Control
 	var words: Control = ui.vbox(0)
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL; words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var row := side.get_parent(); var label: Label = row.get_child(0)
-	label.reparent(words, false)
+	label.custom_minimum_size.x = minf(label.custom_minimum_size.x, ui.px(120)); label.reparent(words, false)   # or two columns outgrow a narrow window
 	_put(row, [lead, _put(words, [Kit.label(note, 17, ui.k, T3.colour(&"text_dim"), GS.sheet_body(), true, 120) if note != "" else null])]).move_child(side, -1)
 	var box: StyleBoxFlat = frame.get_theme_stylebox("panel")
 	box.set_content_margin_all(ui.px(6)); box.draw_center = glow.a > 0.0; box.bg_color = Color(glow, 0.1)
