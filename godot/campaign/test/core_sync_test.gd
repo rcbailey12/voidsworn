@@ -23,6 +23,7 @@ func _initialize() -> void:
 func _offer_rarity() -> void:
 	c.seed_rng(3730)
 	c.newRun("vex", "sunward")
+	c.RUN.relics = ["ram"]   # The Iron Ram Charter makes the Juggernaut duo eligible for Vex.
 	c.RUN.patrons = ["iron", "rook"]
 	c.RUN.boons = [{"id": "i_plate", "r": 0}]
 	c.META.favour = {"iron": 100}

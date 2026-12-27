@@ -1,3 +1,28 @@
+Issue 4775, Sunward relic offers compared with main 080a80062d
+
+Eight of 30 campaigns changed (4,314 -> 4,302 records). The other 22 are identical.
+Each first difference is a Sunward relic offer. Removing Iron Ram Charter from a fleet without
+a ram part changes the sorted pool before the side stream shuffles it. The main dice and fleet
+still match at that step. Seven first differ at startRun, c22 when entering Hunter stop 4-2.
+Each row gives the first step, old and new record counts, and all changed pairs at that step.
+
+c2   step 10  154 -> 154   4-3 ledger2+flankmark -> coolant+lattice
+c8   step  9  146 -> 173   2-1 lattice+armourweave -> lastlight+cogitator
+                           4-1 lastlight+flankmark -> spore+coolant
+                           4-3 mirror+martyr -> beacon+gunnery
+c12  step  5  123 -> 123   4-1 lastlight+spore -> spore+gunnery
+c18  step  6  140 -> 137   2-2 cogitator+spare -> spare+flankmark
+                           4-0 armourweave+beacon -> ledger2+banner
+c22  step 45  178 -> 161   4-2 flankmark+coils -> coolant+martyr
+c24  step 10  132 -> 137   4-3 coolant+mirror -> cogitator+beacon
+c26  step 18  185 -> 167   2-1 ram+spare -> quiet+cogitator
+                           4-0 armourweave+coolant -> phylactery+armourweave
+c29  step 13  169 -> 163   4-1 lattice+ram -> lastlight+compass
+
+Hunter roll and replay rr1 and rr2 (lines 220 and 222 of 223) change the same two pairs.
+2-1 ram+lattice -> mirror+quiet and 4-1 mirror+spore -> beacon+ledger2.
+The other 221 records, including the check that both rolls match, are identical.
+
 Issue 4776, Burn 7 Chorus choices compared with main 7a35026e22
 
 3 of 30 campaigns changed. The other 27 and all 223 Hunter records are identical.

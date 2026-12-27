@@ -171,23 +171,23 @@ func _ram() -> void:
 	var stripped := r.ramRunEstimate(p, r.ramInfo(p))
 	e.braced = true
 	var braced := r.ramRunEstimate(p, r.ramInfo(p))
-	# Two hexes head on. 72 raw, half of 50% then 20% armor, then Brace takes 40% off.
-	check(plain.dmg == 54 and stripped.dmg == 65 and braced.dmg == 39, "strips and Brace %s/%s/%s" % [plain.dmg, stripped.dmg, braced.dmg])
+	# Two hexes head on. Sunward has 60 raw, half of 50% then 20% armor, then Brace takes 40% off.
+	check(plain.dmg == 45 and stripped.dmg == 54 and braced.dmg == 32, "strips and Brace %s/%s/%s" % [plain.dmg, stripped.dmg, braced.dmg])
 	var near: Dictionary = r.caps("enemy")[1]
 	near.merge({"q": 9, "r": 5}, true)
-	layers(near, 5, 12)
+	layers(near, 5, 8)
 	layers(p, 40, 50)
 	layers(e, 8, 10)
 	var guess := r.ramRunEstimate(p, r.ramInfo(p))
-	check(guess.dmg == 21 and e.overfeedHp == 8 and e.tempHp == 10, "forecast leaves layers intact")
+	check(guess.dmg == 14 and e.overfeedHp == 8 and e.tempHp == 10, "forecast leaves layers intact")
 	check(r.ramUnit(p) and e.hp == 200 - guess.dmg and p.dealt == guess.dmg, "ram forecast matches real hull")
-	record(e, 39, 21, "ram")
+	record(e, 32, 14, "ram")
 	check(guess.recoil > 0 and p.hp == 200 - guess.recoil and p.overfeedHp == 40 and p.tempHp == 50, "recoil bypasses layers")
 	var recoil: Dictionary = r.B.combat_events[1]
 	check(e.dealt == 0 and recoil.weapon_id == "ram_recoil" and recoil.attacker_ship_id == e.id, "recoil keeps its source without dealt credit")
 	record(p, guess.recoil, 0, "recoil")
 	check(near.hp == 197 and near.overfeedHp == 0 and near.tempHp == 0, "shockwave uses its own target's layers")
-	record(near, 20, 0, "ram shockwave")
+	record(near, 16, 0, "ram shockwave")
 
 
 func _wall() -> void:

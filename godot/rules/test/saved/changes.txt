@@ -1,104 +1,190 @@
-Saved manifest before: b61258f42d73379ad5e14e8a5d0245332dfc873843c1545fb1ec44f9130f701b
-Saved manifest after: 76dd2595857e0a9b2ed29fac144bf575cf035bc50decf56da869b24985f7bd31
+Saved manifest before: 76dd2595857e0a9b2ed29fac144bf575cf035bc50decf56da869b24985f7bd31
+Saved manifest after: 5cb92d85cff8f694ff3b876a0c9c769c14aaad4ce4324e647e6777d3b89cb0f2
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
 FAIL battle s7
-  turn 0, round 1, after tick player; unit x021 (enemy fighter)
-  state.units[16].ev: 25 -> 35
-  later changed records: 381; total records: 382 -> 367
+  turn 209, round 5, after fire x07; unit x07 (player harrow)
+  state.units[2].postFire: false -> true
+  later changed records: 186; total records: 367 -> 396
+FAIL battle s14
+  turn 30, round 1, after death x010; unit x07 (player warden)
+  state.units[2].hp: 33 -> 30
+  later changed records: 107; total records: 138 -> 138
+FAIL battle s16
+  turn 75, round 2, after fire x06; unit x06 (player reliquary)
+  state.units[1].hp: 118 -> 116
+  later changed records: 210; total records: 260 -> 286
+FAIL battle s20
+  turn 65, round 3, after fire x05; unit x05 (player warden)
+  state.units[1].hexMoved: 5 -> 4
+  later changed records: 28; total records: 80 -> 94
 FAIL battle s21
-  turn 0, round 1, after tick player; unit x016 (enemy fighter)
-  state.units[11].ev: 25 -> 35
-  later changed records: 212; total records: 213 -> 134
+  turn 56, round 3, after ability x06; unit x06 (player penitent)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 127; total records: 134 -> 184
 FAIL battle s23
-  turn 0, round 1, after tick player; unit x040 (enemy fighter)
-  state.units[29].ev: 25 -> 35
-  later changed records: 652; total records: 653 -> 564
+  turn 327, round 4, after ability x015; unit x015 (player penitent)
+  state.units[4].abCd: 0 -> 3
+  later changed records: 291; total records: 564 -> 619
 FAIL battle s25
-  turn 0, round 1, after tick player; unit x027 (enemy fighter)
-  state.units[21].ev: 25 -> 35
-  later changed records: 453; total records: 454 -> 423
-FAIL battle s44
-  turn 0, round 1, after tick player; unit x07 (enemy d_jackal_h)
-  state.units[3].hp: 95 -> 75
-  later changed records: 89; total records: 90 -> 90
-FAIL battle s55
-  turn 0, round 1, after tick player; unit x014 (enemy fighter)
-  state.units[10].ev: 25 -> 35
-  later changed records: 172; total records: 173 -> 165
-FAIL battle s56
-  turn 0, round 1, after tick player; unit x014 (enemy fighter)
-  state.units[10].ev: 25 -> 35
-  later changed records: 141; total records: 142 -> 97
-FAIL battle t_wingsdebt
-  turn 0, round 1, after tick player; unit x09 (enemy fighter)
-  state.units[6].ev: 25 -> 35
-  later changed records: 55; total records: 56 -> 55
-FAIL battle t_rollwings
-  turn 0, round 1, after tick player; unit x09 (enemy fighter)
-  state.units[6].ev: 25 -> 35
-  later changed records: 56; total records: 48 -> 57
-FAIL battle t_wallanswers
-  turn 0, round 1, after tick player; unit x04 (player warden)
-  state.units[1].name: "Debt Paid" -> "Judgment Bell"
-  later changed records: 73; total records: 74 -> 72
-FAIL battle t_ecl_copyfires
-  turn 46, round 2, after fire x05; unit x05 (player d_harvester)
-  state.units[0].weapons[0].fired: true -> false
-  later changed records: 4; total records: 51 -> 50
-FAIL battle t_hb_retasked
-  turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 3
-  later changed records: 139; total records: 138 -> 140
-FAIL battle s1450_undo_classic
-  turn 0, round 1, after tick player; unit x016 (enemy fighter)
-  state.units[11].ev: 25 -> 35
-  later changed records: 408; total records: 325 -> 409
-FAIL battle r1653_spotter
-  turn 0, round 1, after tick player; unit x019 (enemy fighter)
-  state.units[14].ev: 25 -> 35
-  later changed records: 103; total records: 100 -> 104
-FAIL battle r1653_ram
-  turn 0, round 1, after tick player; unit x013 (enemy fighter)
-  state.units[9].ev: 25 -> 35
-  later changed records: 136; total records: 129 -> 137
+  turn 340, round 7, after fire x07; unit x018 (enemy h_picket)
+  state.units[12].hp: 26 -> 16
+  later changed records: 82; total records: 423 -> 423
+FAIL battle s33
+  turn 83, round 3, after fire x05; unit x05 (player cathedral)
+  state.units[0].facing: 1 -> 0
+  later changed records: 183; total records: 162 -> 267
+FAIL battle s34
+  turn 120, round 3, after fire x06; unit x06 (player penitent)
+  state.units[1].facing: 5 -> 4
+  later changed records: 98; total records: 219 -> 194
+FAIL battle s35
+  turn 131, round 3, after order x06; unit x06 (player cathedral)
+  state.units[0].hp: 133 -> 130
+  later changed records: 161; total records: 293 -> 283
+FAIL battle s37
+  turn 35, round 1, after fire x012; unit x012 (enemy warden)
+  state.units[7].aiLastT: <missing> -> "@x07"
+  later changed records: 221; total records: 198 -> 257
+FAIL battle s39
+  turn 128, round 3, after fire x010; unit x010 (player harrow)
+  state.units[3].facing: 4 -> 0
+  later changed records: 264; total records: 368 -> 393
+FAIL battle s41
+  turn 110, round 3, after fire x06; unit x06 (player penitent)
+  state.units[1].facing: 4 -> 0
+  later changed records: 91; total records: 202 -> 176
+FAIL battle s49
+  turn 45, round 3, after fire x04; unit x04 (player warden)
+  state.units[1].hp: 32 -> 29
+  later changed records: 68; total records: 114 -> 114
+FAIL battle s57
+  turn 29, round 2, after fire x07; unit x07 (player warden)
+  state.units[2].hexMoved: 5 -> 3
+  later changed records: 88; total records: 92 -> 118
+FAIL battle t_salvotwohands
+  turn 33, round 2, after fire x04; unit x04 (player penitent)
+  state.units[1].facing: 0 -> 5
+  later changed records: 31; total records: 65 -> 63
+FAIL battle t_oathstillness
+  turn 23, round 2, after fire x03; unit x03 (player cathedral)
+  state.units[0].hp: 220 -> 217
+  later changed records: 15; total records: 39 -> 39
+FAIL battle t_irontestament
+  turn 23, round 2, after fire x03; unit x03 (player cathedral)
+  state.units[0].hp: 220 -> 217
+  later changed records: 15; total records: 39 -> 39
+FAIL battle t_hb_darktorps
+  turn 23, round 1, after death x08; unit x06 (player c_raider)
+  state.units[2].kills: 0 -> 1
+  later changed records: 10; total records: 33 -> 34
+FAIL battle t7a_debtdue
+  turn 11, round 1, after fire x04; unit x04 (player harrow)
+  state.units[1].moved: false -> true
+  later changed records: 39; total records: 51 -> 42
+FAIL battle t7a_lastaccount
+  turn 29, round 2, after fire x03; unit x03 (player penitent)
+  state.units[0].hexMoved: 2 -> 3
+  later changed records: 49; total records: 76 -> 79
+FAIL battle r1423_totality_escort
+  turn 82, round 2, after fire x010; unit x010 (player harrow)
+  state.units[4].facing: 0 -> 4
+  later changed records: 98; total records: 181 -> 175
+FAIL battle s1447_ion_pulse
+  turn 16, round 1, after fire x06; unit x06 (player warden)
+  state.units[1].facing: 0 -> 4
+  later changed records: 137; total records: 72 -> 154
+FAIL battle r1653_gunnery
+  turn 24, round 1, after fire x07; unit x07 (player warden)
+  state.units[2].hexMoved: 6 -> 5
+  later changed records: 133; total records: 153 -> 158
+FAIL battle r1653_lastlight
+  turn 14, round 1, after fire x06; unit x06 (player harrow)
+  state.units[1].hexMoved: 4 -> 3
+  later changed records: 133; total records: 116 -> 148
 FAIL battle r1653_impact_bracing
-  turn 0, round 1, after tick player; unit x013 (enemy fighter)
-  state.units[9].ev: 25 -> 35
-  later changed records: 164; total records: 165 -> 133
-FAIL battle t_rollwings_m3
-  turn 0, round 1, after tick player; unit x09 (enemy fighter)
-  state.units[6].ev: 25 -> 35
-  later changed records: 51; total records: 40 -> 52
-FAIL battle r1651_mott
-  turn 0, round 1, after tick player; unit x011 (enemy fighter)
-  state.units[8].ev: 25 -> 35
-  later changed records: 93; total records: 94 -> 85
-FAIL battle r1651_vesh
-  turn 0, round 1, after tick player; unit x010 (enemy fighter)
-  state.units[7].ev: 25 -> 35
-  later changed records: 130; total records: 131 -> 108
-FAIL file threat_s23.json
-  map.1.1,17: "4077beb851eb851e" -> "40775eb851eb851e"
-FAIL: saved Godot results; 380 battles checked, 19 changed, 1 other files changed, 20 failures; 19.136 s
+  turn 74, round 3, after fire x04; unit x08 (enemy h_vanguard)
+  state.units[4].hp: 140 -> 84
+  later changed records: 58; total records: 133 -> 114
+FAIL battle t_falsehulls_m3
+  turn 18, round 1, after move x05; unit x05 (enemy harrow)
+  state.units[2].aiHurt: <missing> -> false
+  later changed records: 52; total records: 56 -> 71
+FAIL battle r1651_vex
+  turn 15, round 1, after fire x05; unit x05 (player harrow)
+  state.units[1].moved: false -> true
+  later changed records: 55; total records: 56 -> 71
+FAIL battle r1651_malek
+  turn 21, round 1, after fire x07; unit x07 (player warden)
+  state.units[2].facing: 0 -> 5
+  later changed records: 41; total records: 63 -> 55
+FAIL battle r1651_ashgrove
+  turn 16, round 1, after fire x06; unit x06 (player harrow)
+  state.units[1].moved: false -> true
+  later changed records: 60; total records: 51 -> 77
+FAIL battle r1651_thale
+  turn 22, round 1, after fire x06; unit x06 (player warden)
+  state.units[2].facing: 0 -> 1
+  later changed records: 99; total records: 122 -> 116
+FAIL battle r1651_kassar
+  turn 106, round 5, after death x03; unit x03 (player h_vanguard)
+  state.units[0].sec.mid.hp: 13 -> 22
+  later changed records: 2; total records: 109 -> 109
+FAIL battle r1651_vorn
+  turn 22, round 1, after fire x011; unit x011 (enemy warden)
+  state.units[6].hp: 32 -> 29
+  later changed records: 20; total records: 43 -> 42
+FAIL battle r1651_reyes
+  turn 27, round 1, after move x09; unit x09 (enemy warden)
+  state.units[5].aiHurt: <missing> -> false
+  later changed records: 48; total records: 76 -> 63
+FAIL battle r1651_maren
+  turn 61, round 3, after fire x07; unit x07 (enemy warden)
+  state.units[4].facing: 0 -> 5
+  later changed records: 58; total records: 110 -> 120
+FAIL battle r1651_razormaw
+  turn 19, round 1, after fire x09; unit x09 (enemy warden)
+  state.units[5].aiLastT: <missing> -> "@x04"
+  later changed records: 72; total records: 92 -> 80
+FAIL battle r1651_mending
+  turn 46, round 2, after fire x07; unit x03 (player b_razor)
+  state.units[0].hp: 36 -> 44
+  later changed records: 45; total records: 84 -> 92
+FAIL battle r1651_voice
+  turn 7, round 1, after move x07; unit x07 (enemy penitent)
+  state.units[3].aiHurt: <missing> -> false
+  later changed records: 43; total records: 51 -> 45
+FAIL: saved Godot results; 380 battles checked, 38 changed, 0 other files changed, 38 failures; 24.261 s
 
-Issue 4767. Why the 19 battles and one threat map changed
+Issue 4775 against 080a80062d. First differences in all 38 changed battles
+342 battles and all eight other files match. The only changed fixture input is t7a_debtdue.
+Sunward fired instead of ramming in round 1 and won in round 3 before the delayed volley.
+Moving Command from round 3 to round 2 lets Debt Comes Due fire in round 3 on the same seed and fleets.
 
-The Vector launches a fighter first against hostile air. At the original seeds,
-the first difference in each fight below was a Vector bomber becoming a fighter.
-  s7, s21, s23, s25, s55, s56, t_wingsdebt, t_rollwings, t_hb_retasked,
-  s1450_undo_classic, r1653_spotter, r1653_ram, r1653_impact_bracing,
-  t_rollwings_m3, r1651_mott, r1651_vesh
-Both Vectors in s23 change wings, which also changes threat_s23.json.
-In t_hb_retasked the new screen prevented Mott's retask on seed 33354.
-Seed 33355 keeps the fighter and exercises the retask once.
+Sunward changed its choice or approach in 26 battles.
+Ram to fire (17)  s20, s33, s34, s39, s41, s57, t_salvotwohands, t7a_debtdue, t7a_lastaccount,
+                  r1423_totality_escort, s1447_ion_pulse, r1653_gunnery, r1653_lastlight,
+                  r1651_vex, r1651_malek, r1651_ashgrove, r1651_thale
+Ram to ability    s21, s23
+Setup to fire     s7, s37, r1651_maren, r1651_razormaw
+Different move    t_falsehulls_m3, r1651_reyes, r1651_voice
 
-s44 starts the Archive guard frame at 75 scaled hull instead of 95.
-Its base hull is now 67, fifteen below the Eclipse flare.
+Nine Sunward rams changed their logged hit/recoil. Overkill counts only remaining hull in the combat record.
+s14               36/17 -> 36/20 (26 hull applied both times)
+s16               20/12 -> 20/14
+s35               20/15 -> 20/18
+s49               13/18 -> 13/21
+t_oathstillness   26/15 -> 26/18
+t_irontestament   26/15 -> 26/18
+r1651_kassar      41/26 -> 32/32 (27 hull applied both times)
+r1651_vorn        26/18 -> 26/21
+r1651_mending     47/22 -> 39/27
 
-t_ecl_copyfires uses the Zenith's Corona arc for the follow-up on turn 46.
-The arc kills picket x011 without the extra shot x07 had to take after the Null cannon.
+Three player Hullbreaker rams kept their primary hit/recoil and hit a neighbor.
+s25                   10/14   x018 lost 10 hull (26 -> 16)
+t_hb_darktorps        26/21   x08 lost its last 15 hull
+r1653_impact_bracing  16/9    x08 lost 56 hull (140 -> 84). The adjacent fighter x013 keeps its 18 hull.
 
-t_wallanswers could answer on seed 37122 only by reusing a spent gun.
-Seed 37129 gives the Warden a ready gun to fire back once in Iron wall.
+End results changed for seven. s21 and s23 went from win to loss, s39 from none to loss,
+s1447_ion_pulse from win to none, and t_falsehulls_m3, r1653_gunnery and r1651_maren from loss to win.

@@ -236,7 +236,8 @@ func _tags() -> void:
 
 
 func _vault_odds() -> void:
-	const TRIALS := 300
+	# The smaller Sunward pool needs more draws to cover every open slot against Eclipse.
+	const TRIALS := 600
 	for admiral in ["ashgrove", "thorne", "khepra"]:
 		var c := _fresh(admiral)
 		var pool := c.relicPool()
@@ -279,6 +280,7 @@ func _vault_reward() -> void:
 		check(offer.size() == 3 and offer.any(func(r): return c.RELICS[r]["src"].has(foe)), "a %s flagship's vault holds one of its own pieces %s" % [foe, offer])
 	for left in [["ram", "spore"], ["mirror"], []]:
 		var c := _fresh()
+		if left.has("ram"): c.RUN["boons"].append({"id": "r_prow", "r": 0})   # Give Ashgrove a ram part so both pieces are eligible.
 		c.RUN["relics"] = _live(c).filter(func(r): return not left.has(r))
 		var offer := _win_flagship(c, "glasswrights")
 		offer.sort()
