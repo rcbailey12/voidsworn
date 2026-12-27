@@ -2659,8 +2659,15 @@
     "layers": [
      {
       "s": "ship_engine_eclipse_waveh",
-      "g": 1.208,
+      "g": 1.04,
       "r": 1,
+      "d": 0,
+      "pj": null
+     },
+     {
+      "s": "craft_engine_eclipse_waveh",
+      "g": 0.61,
+      "r": 0.9,
       "d": 0,
       "pj": null
      }
@@ -2672,8 +2679,15 @@
     "layers": [
      {
       "s": "ship_engine_chorus_waveh",
-      "g": 1.206,
+      "g": 1,
       "r": 1,
+      "d": 0,
+      "pj": null
+     },
+     {
+      "s": "craft_engine_chorus_waveh",
+      "g": 0.68,
+      "r": 1.22,
       "d": 0,
       "pj": null
      }

@@ -683,6 +683,10 @@ func _layers(name: String, cue: Dictionary, variant := "", take := -1) -> Array:
 			else:
 				var a: Array = clips.get(L["s"], [])
 				if a.is_empty():
+					# PT10: the first engine layer owns the burn. Never play a craft accent
+					# by itself while the ship recording is still loading.
+					if base == "engine" and out.is_empty():
+						return []
 					continue
 				layer["st"] = _pick(a, L["s"])
 			if L.has("end_rate"):

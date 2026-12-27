@@ -217,6 +217,7 @@ headless|audio/test/audio_check.gd|-|-|sound data, real player starts, variants 
 headless|audio/test/music_reward_burn5_check.gd|-|-|issue 4534: a won battle's reward screens keep the sector map bed under the victory sting, once, into the map or next sector, as a resumed save does; the run-end page plays a real bed
 headless|audio/test/gate3_check.gd|-|-|issue 2039: every Wave F, F2 and F3 keeper and Wave A extra loads, round robin and live cue starts, terrain loops and front-end catalog
 headless|audio/test/wave_hi_mix_check.gd|-|-|issue 3549: Wave H Dec 2 and PR 2744 baseline, all 23 Wave I / J1 and 5 issue 3125 routes, take_gain_db variant coverage, 6-faction ship and craft engine loops, weapon body families, 2485 music stems, 3115 stings, and bus priority / ducking under heavy fire
+headless|audio/test/pt10_engine_audibility_check.gd|-|-|issue 4863: Eclipse and Chorus engine midrange at battle distance, approach and stop fades, unchanged ship and craft mixes
 headless|audio/test/battle_sfx_cache_check.gd|-|-|issue 1995: a silent node leaves the catalog and buses alone, and the second battle uses the first battle's catalog with fresh playback state
 headless|audio/test/sfx_parse_once_2161_check.gd|-|-|issue 2161: cues.json and clips/index.json are parsed once at startup, prefetch() and the first catalog load share the read
 headless|audio/test/salvo_check.gd|-|-|salvo sounds: counts real player starts and keeps the caps
