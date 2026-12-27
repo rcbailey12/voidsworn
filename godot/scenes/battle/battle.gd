@@ -11965,7 +11965,8 @@ func _refresh_ui() -> void:
 		var status := "Lost" if u["dead"] else ("Acting" if u["active"] else ("Done" if u["activated"] else ("Up" if u["id"] == sel and mine else "Ready")))
 		var view: ShipView = views.get(u["id"])
 		rows.append({"id": u["id"], "name": u["name"], "cls": _class_label(u["cls"]), "code": view.code if is_instance_valid(view) else "", "hp": d["hp"], "maxHp": u["maxHp"], "sh": d["sh"], "shMax": u["shMax"], "shp": _z0(u.get("shp")), "status": status, "sel": u["id"] == sel, "done": u["activated"] or u["dead"], "flag": u["flagship"],
-			"new": arrived.has(str(u["id"])) and int(arrived[str(u["id"])]) >= int(V.get("round", 0)) - 1, "danger": 0 if u["dead"] else _danger_at(u)})
+			"new": arrived.has(str(u["id"])) and int(arrived[str(u["id"])]) >= int(V.get("round", 0)) - 1, "danger": 0 if u["dead"] else _danger_at(u),
+			"burn": int(_z0(u.get("fire"))), "move": int(u["moveLeft"]) if u.get("moveLeft") != null else int(u["mp"])})   # issue 4774: rounds of fire left, and moves left as _panel_info counts them
 	hud.set_roster(rows)
 	# Rebuilding or unpinning the target card clears its pill. Remember an active readout
 	# before that happens, never just the last hull the pointer crossed.
@@ -12466,6 +12467,10 @@ func _panel_info(player_only := false) -> Dictionary:
 	var burn_volley := _volley_preview(id, _shown_set(tgt), tgt, pst, _aim_sec(tgt)) if mine_up and atk != null and target == tgt else {}
 	var from = _R().posView(ru, pst["q"], pst["r"], pst.get("f")) if (pst != null and ru != null) else u   # R497: the planned pose keeps a two-hex footprint
 	var distance := int(_R().hdist(from, VU[tgt])) if VU.has(tgt) else -1
+	# Issue 4774: degrees off the planned bow to the target, starboard positive. Null means no target, because 0 is dead ahead.
+	if pst != null and ru != null:
+		from["facing"] = pst["f"] if pst.get("f") != null else ru["facing"]   # posView gives a one-hex ship no facing
+	var bearing = _R().relAng(from, VU[tgt]) if VU.has(tgt) else null
 	for w in u["weapons"]:
 		var wi := int(w["i"])
 		var rw = ru["weapons"][wi]
@@ -12525,7 +12530,7 @@ func _panel_info(player_only := false) -> Dictionary:
 		var target_aimed_now: bool = mine_up and atk == null and tgt != "" and _aimed(tgt)
 		var in_volley_now: bool = target_aimed_now and wi in _shown_set(tgt)
 		var excluded_now: bool = target_aimed_now and not in_volley_now and not _gun_aimed(wi) and (hit >= 0 or why == "excluded")
-		ws.append({"i": w["i"], "name": str(w["name"]), "kind": w["kind"], "range": int(rw["r"]), "distance": distance, "desc": _weapon_desc(ru, rw, str(arc_name)), "right": right, "ready": w["ready"], "armed": wi == armed and id == sel,
+		ws.append({"i": w["i"], "name": str(w["name"]), "kind": w["kind"], "range": int(rw["r"]), "distance": distance, "bearing": bearing, "desc": _weapon_desc(ru, rw, str(arc_name)), "right": right, "ready": w["ready"], "armed": wi == armed and id == sel,
 			"in_volley": in_volley_now, "excluded": excluded_now,
 			"arc": str(w["arc"]), "rng": "1-%d" % int(rw["r"]), "arc_tip": "%s, range 1 to %d hexes. Turn with %s / %s to bring it to bear." % [str(arc_name), int(rw["r"]), KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")],
 			"hit": hit, "dmg": dmg, "why": why, "cost": ("CD %d" % cdv) if cdv > 0 else "free"})
