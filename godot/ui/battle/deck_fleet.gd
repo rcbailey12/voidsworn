@@ -7,7 +7,7 @@ const Campaign := preload("res://campaign/campaign.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const PITCH := 100.0
 const ARROWS := 34.0
-const LENGTH := {"Frigate": 54, "Wing": 54, "Destroyer": 66, "Cruiser": 72, "Carrier": 72, "Battleship": 88}
+const LENGTH := {"Frigate": 54, "Wing": 54, "Destroyer": 66, "Cruiser": 72, "Carrier": 72, "Battleship": 88, "Dreadnought": 88.0}
 
 
 static func width(count: int) -> float:
@@ -92,7 +92,7 @@ static func _figures(ledger, box: Rect2, figures: Array, cy: float) -> void:
 		total += ledger._width(figure[1], ledger.f_num, 17)
 		if figure[0] != "":
 			total += icon
-	var gap := minf(5.0 * ledger.k, (box.size.x - total - 4.0) / maxi(1, figures.size() - 1))
+	var gap := clampf((box.size.x - total - 4.0 * ledger.k) / maxi(1, figures.size() - 1), 0.0, 5.0 * ledger.k)
 	var x := box.get_center().x - (total + gap * (figures.size() - 1)) * 0.5
 	for figure: Array in figures:
 		if figure[0] != "":
@@ -108,9 +108,9 @@ static func _hull(ledger, box: Rect2, row: Dictionary, share: float, done: bool,
 	var code := Icons.silhouette_id(str(row.get("code", "")))
 	var length := float(LENGTH.get(row.get("cls", ""), 72))
 	var full := float(row.get("shMax", 0))
-	# A battleship has its full 88 px in the wide seat. Leave the ring clear of its bow in a narrow one.
+	# Reserve 15 design px at each end for the ring, its stroke and the tile rim.
 	if full > 0:
-		length = minf(length, box.size.x / k - 26.0)
+		length = minf(length, box.size.x / k - 30.0)
 	var gauge := T3HullGauge.new()
 	gauge.k = k
 	gauge.spec = {"code": code, "left": 0.0 if lost else share, "gone": 0.0 if lost else 1.0 - share,
@@ -120,12 +120,18 @@ static func _hull(ledger, box: Rect2, row: Dictionary, share: float, done: bool,
 	var shift := Transform2D(0.0, c - gauge.size * 0.5)
 	var pieces := gauge.pieces()
 	gauge.free()
+	var hull_size := Vector2(length, 1.0) * k
 	# Keep the gauge's area cuts and UVs. DeckParts paints these polygons with one colour per piece.
 	for piece: Dictionary in pieces:
+		if piece.kind == "hollow":   # The gauge fits the whole silhouette inside its box.
+			var bounds := Rect2(piece.points[0], Vector2.ZERO)
+			for point: Vector2 in piece.points:
+				bounds = bounds.expand(point)
+			hull_size = bounds.size
 		piece.points = shift * piece.points
 		piece.cols = PackedColorArray([piece.col])
 	ledger.marks.append({"k": "part", "fn": DeckParts._paint, "args": [pieces]})
 	if not lost and full > 0:
-		var radii := DeckParts.ring_radii(Vector2(length, 26) * k, k)
+		var radii := DeckParts.ring_radii(hull_size, k)
 		ledger.marks.append({"k": "part", "fn": DeckParts.ring,
 			"args": [c, radii, float(row.get("shp", 0)) / full, k, done]})

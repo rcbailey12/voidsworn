@@ -117,7 +117,49 @@ func _matrix() -> void:
 		ledger.queue_redraw()
 		await process_frame
 		await process_frame
+		_ring_fit(entry)
 	print("Matrix: ", WINDOWS.size(), " windows x 6 fleets x 5 gun counts")
+
+
+func _bounds(points: PackedVector2Array) -> Rect2:
+	var box := Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		box = box.expand(point)
+	return box
+
+
+# Include the soft edge of each stroke on both the picked and the narrow tiles.
+func _ring_fit(window: Array) -> void:
+	for picked in [1, 2]:
+		ledger.rows = _roster(4, picked)
+		if picked == 2:
+			ledger.rows[0].merge({"cls": "Carrier", "code": "V18_51"}, true)
+			ledger.rows[2].merge({"cls": "Dreadnought", "code": "V1b_r_23"}, true)
+			ledger.rows[3].code = ""   # chamfered fallback
+		for pool in [40, 8, 0]:
+			for row: Dictionary in ledger.rows:
+				row.shp = pool
+			ledger.layout()
+			var tiles := _tiles()
+			var hulls := _parts(Parts._paint)
+			var rings := _parts(Parts.ring)
+			where = "%s picked %d shield %d" % [window, picked, pool]
+			check(rings.size() == 4 and hulls.size() == 4 and tiles.size() == 4, "four shielded tiles")
+			for i in rings.size():
+				var hollow: Dictionary = hulls[i].args[0].filter(func(p): return p.kind == "hollow")[0]
+				var hull := _bounds(hollow.points)
+				var args: Array = rings[i].args
+				check(args[0].is_equal_approx(hull.get_center()), "ring centred on hull")
+				check(args[1].is_equal_approx(Parts.ring_radii(hull.size, ledger.k)), "ring fits rendered hull")
+				if i == picked:
+					check(is_equal_approx(hull.size.x, 88 * ledger.k), "picked capital length")
+				var inner: Rect2 = tiles[i].r.grow(-2.0 * ledger.k)
+				var strokes := Parts.ring_marks.callv(args)
+				var kind := "shard" if pool == 0 else ("crack" if pool == 8 else "lit")
+				check(strokes.any(func(s): return s.kind == kind), "shield shows " + kind)
+				for stroke: Dictionary in strokes:
+					var ink := _bounds(stroke.points).grow(stroke.w * 0.5 + Parts.SOFT)
+					check(inner.encloses(ink), "%s %s inside rim %s, ink %s" % [ledger.rows[i].cls, stroke.kind, inner, ink])
 
 
 func _geometry(plan: Dictionary, room: Vector2, count: int, guns: int) -> void:
@@ -226,7 +268,7 @@ func _states() -> void:
 		var solid: Dictionary = pieces.filter(func(p): return p.kind == "left")[0]
 		check(solid.tex != null and solid.col == Kit.colour(&"edge_lit" if i == 3 else &"hull"), "real silhouette and tone")
 		var hull: PackedVector2Array = pieces.filter(func(p): return p.kind == "hollow")[0].points
-		check(is_equal_approx(hull[1].x - hull[0].x, [72, 88, 66, 54][i]), "class length")
+		check(is_equal_approx(hull[1].x - hull[0].x, [68, 88, 66, 54][i]), "class length")
 		check(not pieces.any(func(p): return p.kind == "flag"), "no fifth mark")
 		check(pieces.any(func(p): return p.kind == "gone_ink") == (i in [0, 1, 2]), "missing hull stripes")
 	var rings := _parts(Parts.ring)
