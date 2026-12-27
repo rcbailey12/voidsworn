@@ -232,7 +232,6 @@ static func _row(ui, column: Control, title: String, note: String, side: Control
 	_put(row, [lead, _put(words, [Kit.label(note, 17, ui.k, T3.colour(&"text_dim"), GS.sheet_body(), true, 120) if note != "" else null])]).move_child(side, -1)
 	var box: StyleBoxFlat = frame.get_theme_stylebox("panel")
 	box.set_content_margin_all(ui.px(6)); box.draw_center = glow.a > 0.0; box.bg_color = Color(glow, 0.1)
-	frame.mouse_filter = Control.MOUSE_FILTER_PASS   # so a row can answer a hover
 	column.add_child(frame); return frame
 static func _section(ui, column: Control, title: String, side := "", tone := &"text_quiet") -> void:
 	var words := _say(ui, title.to_upper(), &"text_quiet", false)

@@ -11,6 +11,7 @@ const Caches := preload("res://render/static_caches.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(1280, 1024)]
 const ROUTES := {"variants": "Armory", "legacy": "Armory", "mastery": "Doctrine", "favour": "Doctrine", "heat": "Doctrine", "fallen": "Triumphs"}
 const TABS := {"Armory": "variants", "Doctrine": "mastery", "Triumphs": "fallen"}
+const COLUMNS := {"Armory": ["LEGACY UPGRADES", "HULL VARIANTS"], "Doctrine": ["ADMIRAL MASTERY", "CORE SYNC"], "Triumphs": ["6-FACTION MASTERY", "TRIUMPH CHECKLIST"]}
 const FACTIONS := ["Sunward Crusade", "Meridian Directorate", "Ashfall Hullbreakers", "The Chorus", "The Glasswrights", "Eclipse"]
 
 var C := Campaign.new()
@@ -142,7 +143,7 @@ func _row(title: String) -> Control:
 # [the four seals, the three feat pips] of a faction row, as lit or not.
 func _marks(faction: String) -> Array:
 	var row := _row(faction)
-	if row == null: return []
+	if row == null: return [[], []]
 	var seals := _shown("TextureRect", row).filter(func(t): return t.has_meta("seal")).map(func(t): return t.get_meta("seal", []))
 	check(seals.map(func(s): return s[0]) == [0, 3, 6, 9], "%s has the seals 0, 3, 6 and 9 (%s)" % [faction, seals])
 	var pips := _shown("ColorRect", row).filter(func(p): return p.tooltip_text != "")
@@ -167,6 +168,8 @@ func _routes() -> void:
 					var tag := "%s %s at %s x%s" % ["veteran" if veteran else "fresh", tab, window, scale_k]
 					check(_tabs().map(func(b): return [b.text, b.get_meta("press_arg", "")]) == TABS.keys().map(func(n): return [n, TABS[n]]), "%s: three tabs (%s)" % [tag, _tabs().map(func(b): return b.text)])
 					check(C.prog_tab == tab and _lit() == ROUTES[tab], "%s: opens %s, shows %s" % [tag, ROUTES[tab], _lit()])
+					var heads := _shown("Label").filter(func(l): return l.text in COLUMNS[ROUTES[tab]])
+					check(heads.size() == 2 and absf(heads[0].global_position.y - heads[1].global_position.y) <= 1 and heads[0].global_position.x + 200 < heads[1].global_position.x, "%s: two columns stand side by side" % tag)
 					_fits(tag)
 	root.size = SIZES[1]
 	Scale.set_player(1.0)
@@ -247,6 +250,7 @@ func _older_wins() -> void:
 	check(_marks("Ashfall Hullbreakers")[0] == [true, true, true, false] and _marks("The Chorus")[0] == [true, false, false, false], "older wins keep the campaign's own best Threat")
 	check(words.has("Threat 6 won") and words.has("Won before fleets were recorded.") and words.has("Beat Threat 3"), "older wins say what is known (%s)" % [words])
 	check(not words.any(func(t): return t.ends_with(" kills") or (t.begins_with("Threat ") and t.ends_with(" clear"))) and _row("Quitter") == null, "and guess nothing")
+	check(_words(_row("Winning fleet")) == ["Winning fleet", "Victor. The Chorus"], "an older winner's hall row names only its faction (%s)" % [_words(_row("Winning fleet"))])
 	_fly(5, "nekhet", ["h_flag", "h_hunted"], [_ship("a", "d_harvester", "Cold Archive")], "veteran")
 	await _open("fallen")
 	words = _words()
