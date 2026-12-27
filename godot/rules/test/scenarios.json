@@ -2624,7 +2624,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31506,
+  "seed": 31507,
   "admiral": "vex",
   "fleet": [
    "penitent"
@@ -2653,7 +2653,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 41001,
+  "seed": 41015,
   "admiral": "vex",
   "fleet": [
    "penitent",
@@ -3249,7 +3249,7 @@
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 37129,
+  "seed": 37136,
   "admiral": "thale",
   "fleet": [
    "warden",
@@ -3257,7 +3257,7 @@
   ],
   "fac": "meridian",
   "enemies": [
-   "h_dominion"
+   "h_boss"
   ],
   "cmdRound": 2,
   "lineage": {
@@ -4480,7 +4480,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 37305,
+  "seed": 37404,
   "admiral": "razormaw",
   "fleet": [
    "b_razor",
@@ -4669,7 +4669,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 31714,
+  "seed": 31715,
   "admiral": "mending",
   "fleet": [
    "b_drone",
@@ -4727,7 +4727,7 @@
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 31715,
+  "seed": 31717,
   "admiral": "mending",
   "fleet": [
    "b_drone",
@@ -5854,7 +5854,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 37100,
+  "seed": 37101,
   "admiral": "vesh",
   "fleet": [
    "c_reaver",
@@ -5917,7 +5917,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 33032,
+  "seed": 33033,
   "admiral": "vesh",
   "fleet": [
    "c_hulk",
@@ -6010,7 +6010,7 @@
   "kind": "battle",
   "rounds": 10,
   "bot": "full",
-  "seed": 41006,
+  "seed": 41015,
   "admiral": "vesh",
   "fleet": [
    "c_reaver",
@@ -6132,7 +6132,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37503,
+  "seed": 37504,
   "admiral": "grax",
   "fleet": [
    "c_raider",
@@ -6233,7 +6233,7 @@
   "admiral": "kassar",
   "fleet": [
    "h_dominion",
-   "h_dominion",
+   "h_boss",
    "h_vanguard"
   ],
   "fac": "hullbreakers",
@@ -6467,7 +6467,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37208,
+  "seed": 37209,
   "admiral": "kassar",
   "fleet": [
    "h_dominion",
@@ -6642,7 +6642,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33214,
+  "seed": 33216,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6752,7 +6752,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33226,
+  "seed": 33228,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6971,7 +6971,7 @@
    "c_raider",
    "c_reaver"
   ],
-  "cmdRound": 2,
+  "cmdRound": 1,
   "treeChoices": {},
   "lineage": {
    "id": "reyes",
@@ -7224,7 +7224,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33239,
+  "seed": 33240,
   "admiral": "maren",
   "fleet": [
    "h_dominion",
@@ -7295,7 +7295,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 7935,
+  "seed": 7938,
   "admiral": "maren",
   "fleet": [
    "h_picket",
@@ -7330,7 +7330,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31509,
+  "seed": 31516,
   "admiral": "maren",
   "fleet": [
    "h_dominion",

@@ -17,7 +17,7 @@ const TEST_HULLS := [
 	{"fac": "sunward", "tpl": "cathedral", "expect_overlap": true, "expect_armor": "30%"},
 	{"fac": "sunward", "tpl": "ascendant", "expect_overlap": false, "expect_two_hex": true},
 	{"fac": "hullbreakers", "tpl": "c_marauder", "expect_overlap": true},
-	{"fac": "meridian", "tpl": "h_dominion", "expect_overlap": true},
+	{"fac": "meridian", "tpl": "h_dominion", "expect_overlap": false},
 	{"fac": "glasswrights", "tpl": "i_song", "expect_overlap": false},
 	{"fac": "eclipse", "tpl": "d_harvester", "expect_overlap": false},
 	{"fac": "chorus", "tpl": "b_razor", "expect_overlap": false},

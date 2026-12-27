@@ -3612,6 +3612,10 @@ func _bears(pt: Dictionary, target_local: Vector3, d: Vector3) -> bool:
 			# A rules-approved shot can use either flank on the centreline. The sac
 			# clamps its visual aim, even outside the idle tracking cone.
 			return side * d.z >= -0.001
+		# Across the bow, the far shoulder can reach its clearance stop before the edge
+		# of the firing cone. Let turret_aim stop there and keep this gun's own muzzle.
+		if turrets[k].get("dominion_bow", false) and absf(bearing_of(d)) <= 60.5:
+			return true
 		return turret_reaches(k, target_local)
 	return maxf((pt["f"] as Vector3).dot(d), (pt["n"] as Vector3).dot(d)) > 0.2
 
@@ -3959,6 +3963,11 @@ func _read_turrets(root: Node3D) -> void:
 			"xf": inv * n3.global_transform, "lo": float(ex.get("arc_lo", -180.0)), "hi": float(ex.get("arc_hi", 180.0)),
 			"muzzles": [], "ymin": -180.0, "ymax": 180.0, "full": true, "blocked": [], "segs": [], "yaw": 0.0, "aims": 0})
 		(turrets[-1] as Dictionary).merge(skin, true)
+		# The installed Dominion still tags its two shoulder mounts with the old broadside limits.
+		if code == "H10_23" and ex.get("socket") in ["HP", "HS"] and ex.get("weapon") == "hturbo":
+			turrets[-1]["dominion_bow"] = true
+			turrets[-1]["lo"] = -60.0
+			turrets[-1]["hi"] = 60.0
 
 
 # The turret a node hangs under (its nearest turret ancestor below the root), or -1.
