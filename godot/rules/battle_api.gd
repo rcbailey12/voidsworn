@@ -583,7 +583,6 @@ func ability(id: String, arg = null) -> bool:
 func _i_ability(id: String, arg = null) -> bool:       # arg: {hex: {q, r}} for nova and blink; player wings launch automatically
 	var u = unit(id)
 	if not _guard(u): return false
-	if R.abilityOk(u, arg): R.huntStart(u)
 	R.B["busy"] = true; var ok = R.useAbility(u, arg); _after_act(); return ok
 func order(id: String, kind: String) -> bool:
 	_enter()
