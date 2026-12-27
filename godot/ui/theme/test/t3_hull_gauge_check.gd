@@ -325,6 +325,8 @@ func _draws() -> void:
 	Kit.force_reduce_motion = false
 	var g := _build(spec)
 	stage.add_child(g)
+	check(g.mouse_filter == Control.MOUSE_FILTER_IGNORE, "a gauge never takes a click meant for the card under it")
+	g.mouse_filter = Control.MOUSE_FILTER_PASS   # a screen that puts a hover on it
 	var before := str(g.pieces())
 	await process_frame
 	await process_frame
@@ -336,6 +338,7 @@ func _draws() -> void:
 	Kit.force_reduce_motion = null
 	g.setup(1.0, {"code": WEDGE, "left": 0.5}, Vector2(170, 61))
 	check(str(g.pieces()) != before, "new facts are a new drawing")
+	check(g.mouse_filter == Control.MOUSE_FILTER_PASS, "an update keeps the hover a screen gave it")
 	stage.free()
 	sections += 1
 

@@ -28,11 +28,14 @@ var k := 1.0
 var spec := {}
 
 
+func _init() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE   # here and not in setup(), so a screen that wants a hover keeps it through every update
+
+
 func setup(k_: float, spec_: Dictionary, box: Vector2) -> void:
 	k = maxf(0.1, k_)   # never zero: the stripes step by it
 	spec = spec_.duplicate()
 	custom_minimum_size = Vector2(Kit.px(box.x, k), Kit.px(box.y, k))
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	queue_redraw()
 
 
