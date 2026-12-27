@@ -6,7 +6,8 @@ const { readFileSync } = require('node:fs');
 const { parseArgs } = require('node:util');
 const { hostedChecks, preflight: runPreflight } = require('../ci/pr_preflight');
 const equiv = require('../ci/rebase_equiv');
-const { MAIN_IGNORES, BATCH_ON } = require('../ci/plan');
+const { MAIN_IGNORES, BATCH_ON, BATCH_MAX, TIER_2_MAX } = require('../ci/plan');
+const { TIERS, reviewTier } = require('../ci/review_tier');
 
 const REPO = 'rcbailey12/voidsworn';
 const REVIEWERS = new Map([['neon', 'Neon'], ['board', 'Board'], ['codex', 'Codex']]);
@@ -184,7 +185,7 @@ function textOf(rows, look, sha) {
 // Null when the first line is no exact pass, or the top lines name another commit that is not the start of this one.
 // A tag must agree with a plain pass, and it names the commit when the plain lines name none. A tag with no plain pass on the first
 // line passes nothing: the reviewer has to say it where people read it (issue 4609).
-const HEAD_LINE = /^[*_]*(?:head|reviewed commit)[*_]*:[*_]* ?[*_`]*([a-f0-9]{40})(?![a-z0-9])/i;
+const HEAD_LINE = /^[*_]{0,3}(?:head|reviewed commit)[*_]{0,3}:[*_]{0,3} ?[*_`]{0,4}([a-f0-9]{40})(?![a-z0-9])/i;
 const FIRST_PIN = /(?:^ ?CODE PASS(?: for PR#\d+)? |[(,])(?:(?:at|on) )?(?:(?:head|commit) )?([a-f0-9]{40})(?=[,).(]|$)/i;
 function pinnedSha(all) {
   const { rest: body, tag } = splitTag(all);
@@ -241,6 +242,8 @@ const SIGNED = (() => {
   const who = `(?:${[...VOICES.keys()].join('|')})(?: [\\d.]+)?(?: \\([^)]*\\))?`, round = '(?:(?: blind)? review(?: R\\d+)?| \\(review\\)| R\\d+)';
   return new RegExp(`^\\W*(?:(?:FIX FIRST|BLOCKING|CODE PASS)(?: (?:at|on))?(?: [a-f0-9]{7,40})? ?[|(] ?)?${who}(?:${round}(?: \\([^)]*\\))? ?(?:[:|,)]|(?=FIX|BLOCK|HOLD|on hold))| ?:)`, 'i');
 })();
+// Only a heading and bold or italic marks stand before the name of who signs.
+const SIGNATURE = /^(?:#{1,6} )?[*_]*(?:<b>)?[a-z]/i;
 // The first code mark or other tag of a line, with PASS somewhere after it. It looks once, from the start, so a long run of marks is quick.
 const MARKED = /^[^`<]*(?:<\/?(?:b|i|em|strong)>[^`<]*)*(?:`|<(?!\/?(?:b|i|em|strong)>))[^]*\bPASS\b/i;
 const STRUCK = /~~|<(?:del|s|strike)\b[^>]*>/i;
@@ -273,7 +276,7 @@ function verdictsIn(raw, alone) {
   const opens = OPENS.exec(line), rest = m?.[4] ?? '';
   // Only a heading and bold or italic marks may stand before the name, and nothing before CODE PASS. A quote ("> Astra ..."), a
   // list item or a line of code repeats someone's verdict and is not a signature.
-  if (signed && /^(?:#{1,6} )?[*_]*(?:<b>)?[a-z]/i.test(raw) &&
+  if (signed && SIGNATURE.test(raw) &&
     !MARKED.test(raw) && PASS.test(clauses(rest))) return [[signed, 'CODE PASS']];
   if (opens) return [[SIGNERS.get(opens[1].toLowerCase()), 'UNCLEAR CODE PASS']];
   if (!signed) return [];
@@ -293,12 +296,71 @@ function blanked(lines) {
 // Nobody writes a line this long. Reading one could take minutes, so a pass with one pins nothing and a hold with one is on the
 // whole PR.
 const tooLong = lines => lines.some(line => line.trim().length > 5000);
-// A comment's plain lines, its tag, and the number of the first plain line that shows words.
+// Issue 4736: a note that says it is "not a new merge gate" or "non-blocking" holds nothing with those words. Any other stop in it still holds.
+const ADVISORY = /\bnot[ \t*_]+an?[ \t*_]+(?:(?:new|separate|extra|further)[ \t*_]+)?merge[ \t-]+(?:gate|block|hold)\b|\bnot[ \t*_]+(?:an?[ \t*_]+(?:(?:new|separate|extra|further)[ \t*_]+)?(?:merge[ \t-]+)?|merge-)?block(?:er|ing)\b|\bnon-?blocking\b/gi;
+// Artoo's own note under that label is evidence. Its first line is a whole paragraph, so it is read sentence by sentence, never by single words.
+const advisoryNote = line => /^[^\w>]*Artoo\b/i.test(line) && /\badvisory\b/i.test(line = line.replace(ADVISORY, 'advisory')) && !/\b(?:is|are|remains?) (?:still |now )?(?:an? )?(?:\w+ )?blockers?\b/i.test(line);
+// A comment's plain lines, its tag, the number of the first plain line that shows words, and what its machine tags say.
 function opening(body) {
   // Every kind of line end is one and a byte order mark is none, before anything is read. Keep the spaces before the first word: four of
   // them make it code.
-  const { rest: lines, tag } = splitTag(String(body || '').replace(/^\ufeff+/, '').replace(/\r\n?/g, '\n').replace(/^(?:[^\S\n]*\n)+/, '').split('\n'));
-  return { lines, tag, first: Math.max(0, blanked(lines).findIndex((line, i) => !FENCE.test(lines[i]) && /[a-z0-9]/i.test(line))) };
+  const all = String(body || '').replace(/^\ufeff+/, '').replace(/\r\n?/g, '\n').replace(/^(?:[^\S\n]*\n)+/, '').replace(ADVISORY, 'advisory').split('\n'), { rest: lines, tag } = splitTag(all);
+  const first = Math.max(0, blanked(lines).findIndex((line, i) => !FENCE.test(lines[i]) && /[a-z0-9]/i.test(line)));
+  return { lines, tag, first, ...tagged(all, lines, tag, first) };
+}
+
+// ---- Issue 4736: machine tags. A comment with a valid tag is read by its tags and nothing else, so a review can write "stop", "request"
+// or "never passing" and hold nothing. Every other comment is read as text, further down. where_ryan_plays_sheets.py has the same rules.
+//
+//   <!-- vs-chair action=clear round=N at=SHA -->   the Board Chair clears the Chair gate, or stops the PR with action=hold
+//   <!-- vs-hold reviewer=NAME at=SHA -->           this reviewer holds the PR, at every head, until they pass it
+//
+// A hold is valid on any line of its own outside a code example, also with a slip in it: a short or missing commit, or a name like
+// codex-astra. A placeholder (at=SHA) is an example. What lets a PR through is valid only in full, on the last line with text, and only
+// while line 1 is the plain verdict and nothing more (RULEBOOK 2.10): "Neon blind review R2: CODE PASS at SHA", "Chair Gate: cleared". Any
+// other word there, whatever it says, makes the tag say nothing. So no list of words has to know every way to take a pass back. The
+// comment is then read as text, and one with a vs-chair tag in it is no ruling in words either.
+const CLEARS = /^<!-- vs-chair action=clear round=([1-9]\d*) at=([a-f0-9]{40}) -->\s*$/, STOPS = /^ {0,3}<!-- vs-(?:(hold)|chair action=hold)\b[^<>]*-->\s*$/, SAMPLE = /\bat=(?![a-f0-9]{7})/;
+function signals(lines) {
+  const last = lines.findLastIndex(line => line.trim());
+  return lines.flatMap((line, i) => {
+    const stops = !SAMPLE.test(line) && STOPS.exec(line), clears = i === last && CLEARS.exec(line);
+    if (!stops && !clears) return [];
+    const above = lines.slice(0, i).join('\n'), open = [above, uncommented(above, '')].map(unclosed);
+    if (stops ? i !== last && open.every(Boolean) : open.some(Boolean)) return [];
+    if (clears) return [{ signer: 'chair', round: Number(clears[1]), verdict: 'CLEAR', sha: clears[2], all: false }];
+    // A hold signed with a name that no family has is the Board's, as everywhere here.
+    const name = /\breviewer=([\w-]+)/.exec(line)?.[1].toLowerCase().split(/[^a-z]/).find(word => VOICES.has(word));
+    return [{ signer: stops[1] ? VOICES.get(name) ?? 'board' : 'chair', round: Number(/\bround=(\d+)/.exec(line)?.[1] ?? 0), verdict: 'HOLD', sha: /\bat=([a-f0-9]{40})\b/.exec(line)?.[1], all: true }];
+  });
+}
+// The verdict that line 1 gives: its reviewer, the words after the header, whether it holds the PR, and the first commit on it. The header may
+// have a version ("Astra 6.3 blind review R3: ..."). A FIX FIRST counts in every form that the Chair gate reads. Null for any other line.
+function headline(raw = '') {
+  if (raw.length > 5000) return null;
+  const line = plain(raw).trimEnd(), header = HEADER.exec(line.replace(/^(\W*\w+) \d[\d.]*(?= (?:blind review|\(review\)))/, '$1')), failed = FAILED.exec(line)?.[0];
+  const signer = (header && SIGNERS.get(header[2].toLowerCase())) ?? (failed && VOICES.get(failed.match(NAMES)?.[0].toLowerCase()));
+  return signer ? { signer, fails: Boolean(failed) || HOLD.test(line), sha: /\b[a-f0-9]{40}\b/i.exec(line)?.[0].toLowerCase(), verdict: clauses(header?.[4] ?? '') } : null;
+}
+// "said" are the valid tags, and "alone" is true when the text is not read. A first line that holds the PR is still read beside a hold tag
+// that does not say the same: another reviewer's name, or another commit.
+function tagged(all, lines, tag, first) {
+  const seen = signals(all), head = headline(lines[0]), fix = tag?.verdict === 'FIX FIRST' ? [tag] : [], stops = [...seen.filter(({ all }) => all), ...fix], chaired = all.some(line => /^ {0,3}<!-- vs-chair\b/.test(line));
+  if (stops.length) return { said: stops, chaired, alone: !head?.fails || fix.some(({ signer, sha }) => signer === head.signer && (head.sha ?? sha) === sha) };
+  const pass = seen.find(({ verdict }) => verdict === 'CLEAR') ?? tag, valid = Boolean(pass) && !first && (pass === tag ? agrees(tag, lines, head) : CLEARED.test(lines[0]));
+  return { said: valid ? [pass] : [], chaired, alone: valid };
+}
+// The commits that a plain verdict gives its word on. A base, the start of a delta and the main that was merged are none.
+const judged = verdict => [...verdict.replace(/\b(?:base (?:(?:origin\/)?main )?|merged? with (?:origin\/)?main )[a-f0-9]{7,40}/gi, '')
+  .replace(/\bdelta (?:from )?(?:R\d+ )?[a-f0-9]{7,40}(?:\.\.([a-f0-9]{7,40}))?/gi, (all, to = '') => ' ' + to).matchAll(/\b[a-f0-9]{7,40}\b/gi)].map(([id]) => id.toLowerCase());
+// Whether line 1 is the plain verdict of this tag: the same reviewer, verdict and commit, in the clauses of PASS and with nothing after them.
+function agrees({ signer, verdict, sha }, lines, head) {
+  const raw = lines[0], code = verdict === 'CODE PASS', said = head?.verdict.replace(/^ ?(?:CODE )?PASS\b/i, ' CODE PASS');
+  if (head?.signer !== signer || /^ ?CODE PASS\b/i.test(head.verdict) !== code || STRUCK.test(raw)) return false;
+  // The Board's pass lifts a veto, so it keeps its one exact form.
+  if (code && signer === 'board' ? !BOARD_PASS.test(raw) : !PASS.test(said)) return false;
+  if (!SIGNATURE.test(raw) || MARKED.test(raw.slice(0, raw.search(/\bPASS\b/i) + 4)) || !judged(said).every(id => sha.startsWith(id))) return false;
+  return ((FIRST_PIN.exec(said) ?? HEAD_LINE.exec(lines.slice(1).find(line => line.trim()) ?? ''))?.[1].toLowerCase() ?? sha) === sha;
 }
 
 // ---- What the rest of a comment says (issue 4609).
@@ -660,24 +722,47 @@ function heldUnder(shownLines, own, passed, ruled, tagged, asProse = false) {
   return elsewhere;
 }
 
-// R597: a PR that still fails at round 4 stops until the Board Chair rules. The ruling is the first line of a comment, "Board Chair: ..."
-// or "Chair Gate: ...", with a word that decides (cleared, ruling, override, proceed to R5), or a line that starts with
-// chair_override=true. A quote, struck out text, and any word that stops, waits, asks or denies is no ruling.
+// R597: a PR that still fails at the Chair gate stops until the Board Chair rules, with a vs-chair tag (issue 4736). Without one, the ruling
+// is the first line of a comment, "Board Chair: ..." or "Chair Gate: ...", with a word that decides (cleared, ruling, override, proceed to
+// R5), or a line that starts with chair_override=true. A quote, struck out text, and any word that stops, waits, asks or denies is no ruling.
 const CHAIR = /^[^\w>]*(?:Board Chair|(?:Board )?Chair Gate)(?: ?\([^)]*\))? ?:(.*)$/i, CHAIR_OPENS = /^\ufeff?(?:#{1,6} )?[*_]*(?:<b>)?(?:Board|Chair)\b/i;
 const OVERRIDE = /^(?:<!-- )?chair_override=true\b/;
 const RULED = /\b(?:clear(?:s|ed)|clear(?= ?(?:$|[.,;!(]))|overrid(?:e|es|den)|rul(?:ing|ed)|lift(?:s|ed)|approve[sd]?|(?:proceed|continue)s? (?:to|with) (?:R ?\d+|round))\b/i;
-const NOT_RULED = new RegExp(['\\?', '\\b(?:stop|wait|paus|await|request|draft|requir)\\w*', '\\b(?:pending|until|unless|if|once|later|soon|tomorrow|to follow|still|yet|needs?|needed|missing|lacks?|lacking)\\b',
-  "\\b(?:no|not|never|without|cannot|cant|dont|wont|\\w+n['\\u2019]t)\\W+(?:\\w+\\W+){0,2}(?:clear|overrid|rul(?:ing|ed)|lift|approv|proceed|continu|invariant|fuzz|split)",
-  '\\b(?:will|would|might|to be|before)\\W+(?:\\w+\\W+){0,3}(?:clear|rul(?:ing|ed)|lift|approv|proceed|continu)'].join('|'), 'i');
-// A ruling may speak about earlier FIX FIRST rounds, and an invariant that holds is no hold.
-const calm = (line, fixes = ' ') => line.replace(/\bFIX(?:ES)?[ -]?FIRST\b/gi, fixes).replace(/\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b/g, ' invariant ');
+const DENIED = ['\\?', "\\b(?:no|not|never|without|cannot|cant|dont|wont|\\w+n['\\u2019]t)\\W+(?:\\w+\\W+){0,2}(?:clear|overrid|rul(?:ing|ed)|lift|approv|proceed|continu|invariant|fuzz|split)",
+  '\\b(?:will|would|might|to be|before)\\W+(?:\\w+\\W+){0,3}(?:clear|rul(?:ing|ed)|lift|approv|proceed|continu)'].join('|');
+const NOT_RULED = new RegExp(DENIED + '|\\b(?:stop|wait|paus|await|request|draft|requir)\\w*|\\b(?:pending|until|unless|if|once|later|soon|tomorrow|to follow|still|yet|needs?|needed|missing|lacks?|lacking|' +
+  'conditional(?:ly)?|provisional(?:ly)?|tentative(?:ly)?|provided|assuming|subject to|for now|in principle|tb[cd]|only (?:when|after|with))\\b', 'i');
+// Issue 4736: line 1 over a vs-chair clear (RULEBOOK 2.10): the ruling and nothing else, at most with its round. There is no room on it for a
+// condition, whatever its words are. The reason goes below it.
+const CLEARED = /^(?:#{1,6} )?[*_]{0,3}(?:Board Chair|(?:Board )?Chair Gate)[*_]{0,3}:[*_]{0,3} ?[*_]{0,3}cleared(?: for R[0-9]{1,2}| \(R[0-9]{1,2}\))?[*_]{0,3}\.?[*_]{0,3}[ \t]*$/i;
+// Without a tag the Chair wrote "Chair Gate: cleared (R5 what it was about). Invariant: ... Fuzzer: ...". That one sentence describes the code,
+// so "FX atlas request" and "unless it is cached" ask for nothing there. Only the finds in FOUND are let through in the brackets, and only those
+// in IN_CODE in the invariant. Every other word counts as anywhere else on the line, however long the sentence is: "WAIT for the rerun."
+const DESCRIBED = /^[^\w>]*(?:Board Chair|(?:Board )?Chair Gate)( ?\([^)]*\))? ?: ?cleared(?: for R ?\d{1,2})? ?(\(R ?\d{1,2}\b(?:[^()]|\([^()]*\))*\))?\.?(?: (Invariant: .*))?$/i;
+const ASKS_FOR = new RegExp(DENIED + '|\\b(?:wait\\w*|await\\w*|pending|until|unless|once|after|before|if|when|needs?|needed|requir\\w*|request\\w*|stop\\w*|paus\\w*|draft\\w*|missing|lacks?|lacking|still|yet)\\b[^.;]{0,60}\\b(?:Ryan|Board|Chair|CI|green|checks?|tests?|suites?|lints?|builds?|results?|review\\w*|merg\\w*|approv\\w*|sign-?off|Artoo|Neon|Opus|Astra|Codex|Claude|Gemini|fuzz\\w*|ruling|clear\\w*|PR)\\b|\\bconditional(?:ly)? (?:on|upon)\\b|\\bsubject to\\b', 'i');
+const FOUND = /\bstop[ -]clauses?\b|\b[a-z]+-wait\b/gi;
+const IN_CODE = /\batlas requests?\b|\bunless (?:it|the resource) is (?:already )?cached\b|\buntil swap\b/gi;
+// A name from the code, such as R._end_hold, is no word. "_pending_" and "__HOLD__" are words in italics and bold.
+const unnamed = line => line.replace(/[\w./]+/g, name => /[a-z0-9.]_+[a-z0-9]/i.test(name) && !/^_.*_[./]*$/.test(name) ? 'x' : name);
+function described(raw) {
+  const [all, seat = '', label = '', text = ''] = raw.length <= 5000 && DESCRIBED.exec(plain(unnamed(raw)).trimEnd()) || [];
+  if (!all) return false;
+  const [invariant, ...more] = text.split(/(?<=[.!?]) (?=[A-Z])/), read = part => calm(part, fix => fix);
+  const rest = [seat, label.replace(FOUND, ' '), invariant.replace(IN_CODE, ' '), ...more].join(' ');
+  return [seat, label, invariant].every(part => !HOLD.test(read(part)) && !ASKS_FOR.test(part)) && !NOT_RULED.test(rest) && more.every(part => /^Fuzzer: /.test(part) && !HOLD.test(part));
+}
+// A ruling may speak about earlier FIX FIRST rounds, and an invariant that holds is no hold. "Invariant: hold for the rerun" is an order.
+const calm = (line, fixes = ' ') => line.replace(/\bFIX(?:ES)?[ -]?FIRST\b/gi, fixes).replace(/\b[Ii]nvariants?\b(?:(?!\b[Ii]nvariant)[^.,;])*? holds?\b/g,
+  said => /^\w+ ?: ?(?:please )?(?:hold|wait|pending|pause|stop)\b/i.test(said) ? said : ' invariant ');
 // The line of a ruling without the FIX FIRST it settles. Everything else in it is still read: "cleared for R5, but please delay the merge."
 // holds (R6 on PR 4629), and so does "cleared, but FIX FIRST." Its code marks stay, because an example in them stops nothing.
 const settled = line => calm(line.replace(/[_*]|<\/?[a-z]{1,6}>/gi, ' ').replace(/\s+/g, ' '), (all, at, text) =>
   /(?:\b(?:but|so|please)|[,.;!>-](?:\W*and)?)\W*$/i.test(text.slice(Math.max(0, at - 9), at)) && /^\W*(?:$|[.;!])/.test(text.slice(at + all.length, at + all.length + 9)) ? all : ' ');
 function chairRules(lines, first) {
   const raw = lines[first] ?? '', top = plain(raw), said = CHAIR.exec(top)?.[1] ?? '', over = lines.findIndex(line => OVERRIDE.test(line));
-  if (STRUCK.test(raw) || HOLD.test(calm(top)) || NOT_RULED.test(calm(top)) || /(?:^|:)\W*FIX[ -]?FIRST/i.test(said)) return false;
+  if (raw.length > 5000 || STRUCK.test(raw) || /(?:^|:)\W*FIX[ -]?FIRST/i.test(said)) return false;   // and nobody writes a ruling that long
+  if (!first && CHAIR_OPENS.test(raw) && described(raw)) return true;
+  if (HOLD.test(calm(top)) || NOT_RULED.test(calm(top))) return false;
   return (over >= 0 && !lines.slice(0, over).some(line => FENCE.test(line))) || (!first && CHAIR_OPENS.test(raw) && RULED.test(said));
 }
 // A line that gives a reviewer's own verdict, in the forms used on PRs: "Astra blind review R4: FIX FIRST", "Astra | FIX FIRST | ...",
@@ -692,28 +777,80 @@ const verdictLine = word => {
     `(?:${ROUND}\\W*)?${word}(?: (?:at|on))?(?: [a-f0-9]{7,40})? ?[|(,] ?(?:by |from )?${who}[^|]*)`, 'i');
 };
 const FAILED = verdictLine('FIX(?:ES)?[ -]?FIRST'), PASSED = verdictLine('(?:CODE )?PASS');
+const FAILED_AT = /\bFIX(?:ES)?[ -]?FIRST\W{0,3}(?:(?:at|on|for) \W?)?(?:(?:head|commit) \W?)?([a-f0-9]{40})\b/i;
+// The commit that a comment gives its verdict on, for the Chair gate. A plain FIX FIRST names it, whatever tag stands below: a tag that names
+// another one, or that its first line has made void, moves no stop (Astra on 4757). Then a tag that counts, then a "Head:" line, then the
+// text where it names just one. Nothing hidden names a commit. With none, only a ruling on the head will do.
+function commitOf(lines, failed, tag) {
+  const shown = lines.map(line => line.replace(/<!--[^\n]*?(?:-->|$)/g, ' ')), one = text => { const all = new Set(judged(plain(text)).filter(id => id.length === 40)); return all.size === 1 ? [...all][0] : undefined; };
+  const line = failed === undefined ? '' : shown[failed];
+  return FAILED_AT.exec(plain(line))?.[1].toLowerCase() ?? one(line) ?? tag?.sha ?? shown.map(text => HEAD_LINE.exec(text)?.[1].toLowerCase()).find(Boolean) ?? one(shown.join('\n'));
+}
 const roundIn = text => Math.max(0, ...[...text.matchAll(new RegExp(`\\b${ROUND}`, 'gi'))].map(([round]) => Number(/\d+/.exec(round))));
 // The highest round that ended in FIX FIRST, and whether the newest FIX FIRST still waits for a ruling. Oldest first, a verdict with a
 // number sets the round. A FIX FIRST without one, as this helper posts it, is the next round, or the same one on a commit already seen.
-function round4ChairGate(comments, reviews = []) {
+// Issue 4736: the gate stands at round 3, where the Chair splits the PR first. The name is from when it stood at round 4. "heads" is the commit
+// that is asked about, or more than one where they are proved to be the same change.
+const CHAIR_ROUND = 3;
+// What still stands of a PR's stops, oldest first: the last failed round, and the Chair's own vs-chair hold, which stops a PR in any round. Each
+// has its round and commit. A vs-chair clear lifts one only from that round on, and only when it names that commit or the head. So a clear of
+// an older round, or of a commit that the PR has left behind, lifts nothing. A ruling in words lifts the failed round, and never the hold.
+function stands(said, heads) {
+  let failed = null, open = false, held = null;
+  for (const { stops, chair, turn, sha } of inOrder(said)) {
+    const lifts = had => had && turn >= had.turn && (sha === had.sha || heads.includes(sha));
+    if (stops && chair) held = { turn: Math.max(turn, held?.turn ?? 0), sha };
+    else if (stops) { open = true; if (turn >= (failed?.turn ?? 0)) failed = { turn, sha }; }
+    else if (!chair) open = false;
+    else { if (lifts(held)) held = null; if (lifts(failed)) open = false; }
+  }
+  return { failed: open ? failed : null, held };
+}
+const chairSaid = (post, { verdict, round, sha }) => ({ at: saidAt(post, verdict === 'HOLD'), stops: verdict === 'HOLD', chair: true, turn: round, sha });
+// "held" is true for a vs-chair hold and "failing" for a failed round at the gate. "asks" is the round and the commit for the tag that lifts
+// both, with no commit where only the head will do.
+function round4ChairGate(comments, reviews = [], heads = []) {
   const seen = new Map(), said = [];
   let now = 0, round = 0;
   for (const post of timeline(comments, reviews)) {
-    const { body } = post, { lines, tag, first } = opening(body), top = plain(lines[first] ?? ''), chair = CHAIR.test(top);
-    const find = verdict => chair ? undefined : lines.slice(0, first + 1).map(line => verdict.exec(plain(line))?.[0]).find(Boolean);
-    const failed = find(FAILED), fails = failed || tag?.verdict === 'FIX FIRST', word = failed ?? find(PASSED);
-    const numbered = Math.max(roundIn(word ?? ''), tag?.round ?? 0), head = tag?.sha ?? /\b[a-f0-9]{40}\b/i.exec(body)?.[0].toLowerCase();
+    const { body } = post, { lines, tag, first, said: tags, alone, chaired } = opening(body), top = plain(lines[first] ?? ''), chair = !alone && CHAIR.test(top);
+    const find = verdict => chair ? undefined : lines.slice(0, first + 1).map((line, i) => [verdict.exec(plain(line))?.[0], i]).find(([word]) => word);
+    const failed = find(FAILED), fails = failed || tag?.verdict === 'FIX FIRST', [word] = failed ?? find(PASSED) ?? [];
+    for (const tag of tags) if (tag.signer === 'chair') said.push(chairSaid(post, tag));
+    const numbered = Math.max(roundIn(word ?? ''), tag?.round ?? 0), head = commitOf(lines, failed?.[1], tags.includes(tag) ? tag : null);
+    let its = 0;
     if (fails || numbered) {
-      const its = numbered || (seen.get(head) ?? now + 1);
+      its = numbered || (seen.get(head) ?? now + 1);
       if (head) seen.set(head, Math.max(its, seen.get(head) ?? 0));
       now = Math.max(now, its);
       if (fails) round = Math.max(round, its);
     }
-    // A ruling the Chair takes back, or a Chair hold after it, closes the gate again.
-    const stops = Boolean(fails || (chair && HOLD.test(calm(top))));
-    if (stops || chairRules(lines, first)) said.push({ at: saidAt(post, stops), stops });
+    // A ruling the Chair takes back, or a Chair hold after it, closes the gate again. Beside a vs-chair tag that says nothing, the words of a
+    // ruling name no round and no commit, so they clear nothing either.
+    const ruled = !alone && chairRules(lines, first), stops = Boolean(fails || (chair && !ruled && HOLD.test(calm(top))));
+    if (stops || (ruled && !chaired)) said.push({ at: saidAt(post, stops), stops, turn: its, sha: head ?? post.commit_id });
   }
-  return { round, blocked: Boolean(inOrder(said).at(-1)?.stops) && round >= 4 };
+  const { failed, held } = stands(said, [heads].flat()), failing = Boolean(failed) && round >= CHAIR_ROUND, left = [held, failing && failed].filter(Boolean);
+  return { round, blocked: left.length > 0, held: Boolean(held), failing, asks: { round: Math.max(1, ...left.map(({ turn }) => turn)), sha: left.every(({ sha }) => sha === left[0].sha) ? left[0]?.sha : undefined } };
+}
+
+// Issue 4736: who looks at a PR next, for pr_preflight.js. From round 2 only the seats that block look at the fixes. A seat that passed looks
+// once more at the final head, when no block is left (R597, RULEBOOK 2.10). "seats" is null in round 1, where the review tier decides.
+function dispatchSeats({ comments, reviews = [], sha, ref = '', pr }) {
+  const posts = timeline(comments, reviews), own = ownNumbers(pr, ref), latest = verdictsAt(posts, undefined, own, [sha]), here = verdictsAt(posts, sha, own);
+  const holds = new Map([...looseAt(posts, [sha], own), ...here, ...latest].filter(([, word]) => word !== 'CODE PASS')), families = new Set(FAMILIES.values());
+  let authors = new Set();
+  try { authors = authorFamilies(ref, []); } catch { /* the branch does not say who built it, so nobody is left out */ }
+  const reviewer = name => families.has(name) && !authors.has(name), blocking = [...holds.keys()].filter(reviewer).sort();
+  const others = [...holds].filter(([name]) => !reviewer(name)).map(([name, word]) => `${name} ${word}`).join(' and '), also = others && ` Also held by ${others}, and only its own word lifts that.`;
+  const passed = [...new Set([...latest, ...here].filter(([name, word]) => word === 'CODE PASS' && reviewer(name) && !holds.has(name)).map(([name]) => name))].sort(), older = passed.filter(name => here.get(name) !== 'CODE PASS');
+  const { round, blocked } = round4ChairGate(comments, reviews, sha);
+  if (blocked) return { seats: [], why: 'Nobody looks again until the Board Chair has split the PR or named its one root cause (R597).' + also };
+  if (blocking.length) return { seats: blocking, why: `R${round + 1}: only a seat that blocks looks at the fixes.${passed.length ? ` Do not send ${passed.join(' or ')} again before that block is cleared.` : ''}${also}` };
+  if (others) return { seats: [], why: `Held by ${others}, and only its own word lifts that.` };
+  if (older.length) return { seats: older, why: 'No block is left. A seat that passed an older commit looks once more at this head, unless rebase_equiv.js proves a pure rebase (R594).' };
+  if (passed.length) return { seats: [], why: `Passed at this head by ${passed.join(' and ')}.${passed.length < 2 ? ' That is enough for one-seat work. Any other PR still needs a second model family.' : ''}` };
+  return { seats: null, why: 'R1: send every seat its review tier asks for (tools/ci/review_tier.js reads it from the diff), none from the model family that built it.' };
 }
 
 // What the owner's account said on a PR, by the time it was posted: its comments and its submitted GitHub reviews (issue 4609).
@@ -732,17 +869,23 @@ const formal = (state, line) => state === 'CHANGES_REQUESTED' || (state === 'APP
 const ORDER = new RegExp(`^(?:${[...REVIEWERS.values()].join('|')}) \\(review\\): (?:MERGE|APPROVE|${CARRY}) at [a-f0-9]{40}\\s*$`);
 
 // The newest verdict from each signer, out of the passes and holds that count. "own" are the numbers of this pull request and its issue.
-function newest(comments, passCounts, holdCounts, own = []) {
-  const heard = [];
+function newest(comments, passCounts, holdCounts, own, heads) {
+  const heard = [], chairs = [];
   for (const post of comments) {
     const { user, body, state, commit_id: on } = post, hear = (signer, verdict) => { const stops = verdict !== 'CODE PASS'; heard.push({ signer, verdict, stops, at: saidAt(post, stops) }); };
     if (user?.login !== 'rcbailey12') continue;
     // Under lines that show no words, such as a code fence with its language, a tag or a comment, a hold still holds and a pass is an
     // example. A hold in such a line holds too.
-    const { lines, tag, first } = opening(body), long = tooLong(lines), top = plain(lines[first] ?? '');
-    // A Chair ruling on the round 4 gate is no Board hold. Anything else the Chair says there is one.
+    const { lines, tag, first, said: tags, alone } = opening(body), long = tooLong(lines), top = plain(lines[first] ?? '');
+    for (const said of tags) {
+      const { signer, verdict, sha, all } = said;
+      if (signer === 'chair') chairs.push(chairSaid(post, said));
+      else if (verdict === 'CODE PASS' ? passCounts(on && on !== sha ? null : sha) : verdict !== 'PASS' && holdCounts({ ids: [sha, on].filter(Boolean), loose: Boolean(all) })) hear(signer, verdict);
+    }
+    if (alone) continue;
+    // A Chair ruling on the Chair gate is no Board hold. Anything else the Chair says there is one.
     const chair = CHAIR.test(top), ruled = chair && chairRules(lines, first);
-    let verdicts = ruled ? [] : lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first));
+    let verdicts = ruled || advisoryNote(lines[first] ?? '') ? [] : lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first));
     if (chair && !ruled && !verdicts.length) verdicts.push(['board', 'UNCLEAR VERDICT']);
     let elsewhere = [];
     // A pass counts on the commit its text pins, and a review only on the commit GitHub took it on. A hold counts on both.
@@ -760,22 +903,25 @@ function newest(comments, passCounts, holdCounts, own = []) {
       else elsewhere = under.flat();
     }
     if (formal(state, top)) verdicts = verdicts.filter(([signer, said]) => signer !== 'board' || said === 'CODE PASS');
+    // A pass tag that its first line made void lifts nothing, and a hold over one is on the commit that it names too.
+    const named = tag && !tags.includes(tag) ? [...lines, tag.line] : lines;
     for (const [signer, said] of verdicts) {
       const verdict = first && said === 'CODE PASS' ? 'UNCLEAR CODE PASS' : said;
-      if (verdict === 'CODE PASS' ? passCounts(on && on !== pin ? null : pin) : at(long ? { ids: [], loose: true } : heldAt(lines, first))) hear(signer, verdict);
+      if (verdict === 'CODE PASS' ? passCounts(on && on !== pin ? null : pin) : at(long ? { ids: [], loose: true } : heldAt(named, first))) hear(signer, verdict);
     }
     for (const [signer, word, ids] of elsewhere) if (holdCounts({ ids, elsewhere: true })) hear(signer, word);
-    // A tag passes nothing by itself, but a FIX FIRST in either place holds.
-    if (tag?.verdict === 'FIX FIRST' && at({ ids: [tag.sha], loose: false })) hear(tag.signer, tag.verdict);
   }
-  return new Map(inOrder(heard).map(({ signer, verdict }) => [signer, verdict]));
+  // The Chair clears no code. Its tag holds every head, and only its clear takes that back.
+  const words = new Map(inOrder(heard).map(({ signer, verdict }) => [signer, verdict]));
+  return stands(chairs, heads).held ? words.set('chair', 'HOLD') : words;
 }
 // On this exact commit, or (with no sha) on any. A pass that pins no commit proves nothing, so it lifts no hold either. A hold on
 // another commit under a pass is no newer word than that pass, so it only counts where its own commit is asked for.
-const verdictsAt = (comments, sha, own) => sha ? newest(comments, pinned => pinned === sha, held => held.ids.some(id => sha.startsWith(id)), own) :
-  newest(comments, pinned => pinned, held => !held.elsewhere, own);
+// "heads" are the commits that a vs-chair clear may name beside the one of the hold.
+const verdictsAt = (comments, sha, own = [], heads = [sha]) => sha ? newest(comments, pinned => pinned === sha, held => held.ids.some(id => sha.startsWith(id)), own, heads) :
+  newest(comments, pinned => pinned, held => !held.elsewhere, own, heads);
 // A loose hold is on the whole PR. Only a pass on one of these commits lifts it, not one somewhere else.
-const looseAt = (comments, shas, own) => newest(comments, pinned => shas.includes(pinned), held => held.loose, own);
+const looseAt = (comments, shas, own = []) => newest(comments, pinned => shas.includes(pinned), held => held.loose, own, shas);
 
 // R594: a rebase that changed nothing but its base keeps the two CODE PASS verdicts of the commit they were given on.
 // The receipt only says what to prove. The proof is run again here, on this PC's own Git objects.
@@ -803,18 +949,20 @@ function checkCarry({ receipt, sha, pr, ref, authors, api, compare }) {
     `rebase_equiv.js ran again: the new head is main at ${receipt.base} with the reviewed files unchanged.`;
 }
 
+// The numbers that mean this PR in a comment: its own and its issue's.
+const ownNumbers = (pr, ref) => [String(pr), ...[...String(ref).matchAll(/issue-(\d+)/g)].map(([, issue]) => issue)];
 // The families whose passes count at the receipt's old commit. Throws when anyone holds the PR or there are fewer than it needs.
 function checkPasses({ receipt, sha, pr, ref, authors, api, need = 2, what = 'Carry-forward' }) {
   const all = route => api(`repos/${REPO}/${route}`, ['--paginate', '--slurp']).flat();
   // A reviewer can answer in either place, so the newest word is only known with both.
   const posts = timeline(all(`issues/${pr}/comments`), all(`pulls/${pr}/reviews`));
-  const own = [pr, ...[...String(ref).matchAll(/issue-(\d+)/g)].map(([, issue]) => issue)], before = verdictsAt(posts, receipt.old, own);
+  const own = ownNumbers(pr, ref), heads = [receipt.old, sha], before = verdictsAt(posts, receipt.old, own, heads);
   // Nobody reviews their own work: a pass from a family that built the branch does not count. Neither does the Board seat's.
   const families = new Set(FAMILIES.values());
   const passed = [...before].filter(([signer, verdict]) => verdict === 'CODE PASS' && families.has(signer) && !authors.has(signer))
     .map(([signer]) => signer).sort();
   // Any other word is a hold, at the old commit, at this one, with no commit, or as a signer's newest word on a commit in between.
-  const held = [...before, ...verdictsAt(posts, sha, own), ...looseAt(posts, [receipt.old, sha], own), ...verdictsAt(posts, undefined, own)].filter(([, verdict]) => verdict !== 'CODE PASS');
+  const held = [...before, ...verdictsAt(posts, sha, own, heads), ...looseAt(posts, heads, own), ...verdictsAt(posts, undefined, own, heads)].filter(([, verdict]) => verdict !== 'CODE PASS');
   if (held.length) throw new Error('A review still holds this PR: ' + [...new Set(held.map(hold => hold.join(' ')))].join(', '));
   if (passed.length < need) {
     throw new Error(`${what} needs CODE PASS from ${need === 1 ? 'one non-author model family' : 'two non-author model families'} on this PR at ${receipt.old}. Found: ${passed.join(', ') || 'none'}.`);
@@ -932,6 +1080,13 @@ const refuseMethod = ({ auto_merge: auto }) => {
     throw new Error(`Not merging: auto-merge is already on with the method "${auto.merge_method}", not squash. Turn it off and run this again. Nothing was posted.`);
   }
 };
+// Who this helper posts as. Without that name nobody can say if a PR is an own one, so nothing is posted.
+const isLogin = login => typeof login === 'string' && login !== '';
+function viewerLogin(api) {
+  const { login } = api('user');
+  if (!isLogin(login)) throw new Error('GitHub did not say which account is signed in, so an own PR cannot be told from another one. Nothing was posted.');
+  return login;
+}
 const eligible = info => !info.draft && info.base?.ref === 'main' && info.head?.repo?.full_name === REPO;
 
 const postVerdict = (args, run = gh, compare = equiv.compare) => decide(args, run, compare);
@@ -1044,12 +1199,18 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
   if (approvalHeld(reviews)) return comment('Verdict posted without approval. The Board has requested changes.');
   recheck();
 
+  // Issue 4736: GitHub refuses an approval of one's own PR with a 422, and every seat here posts from one account. So the order goes on an
+  // own PR as a review that only comments, and an approval stays for everybody else's. Both logins have to be there: two that are missing are not the same one.
+  const author = before.user?.login, own = isLogin(author) && author === (batch ? batch.viewer : viewerLogin(api));
+  const [event, state, what] = own ? ['COMMENT', 'COMMENTED', 'receipt'] : ['APPROVE', 'APPROVED', 'approval'], What = own ? 'Receipt' : 'Approval';
   // This tag finds the approval of this run again when GitHub stored it but the answer got lost.
   const tag = `<!-- review_verdict run ${randomUUID()} -->`;
   let approval;
   if (batch) batch.tag = tag;
   // A live approval counts for GitHub, over the Board's own request for changes from this account. If the merge stops here, take it back.
   function takeBack() {
+    // GitHub dismisses no comment, and there is nothing to dismiss: a receipt approves nothing.
+    if (own) return 'The receipt is only a comment, so it approves nothing.';
     try {
       const ids = approval?.id ? [approval.id] : api(`${pull}/reviews`, ['--paginate', '--slurp']).flat()
         .filter(review => review.user?.login === 'rcbailey12' && review.state === 'APPROVED' && String(review.body || '').includes(tag)).map(review => review.id);
@@ -1061,19 +1222,19 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
     } catch (error) { return `The approval could NOT be dismissed, so dismiss it by hand (${error.message}).`; }
   }
   function stop(reason) {
-    throw new Error(`Approval posted, but this PR may no longer merge. Auto-merge was not requested. ${takeBack()} Reason: ${reason.replace(' Nothing was posted.', '')}`);
+    throw new Error(`${What} posted, but this PR may no longer merge. Auto-merge was not requested. ${takeBack()} Reason: ${reason.replace(' Nothing was posted.', '')}`);
   }
-  try { approval = post(`${pull}/reviews`, { event: 'APPROVE', commit_id: sha, body: `${body}\n\n${tag}` }); }
-  catch (error) { throw new Error(`The approval request failed: ${error.message}. Auto-merge was not requested. ${takeBack()}`); }
-  if (approval?.state !== 'APPROVED' || approval.commit_id !== sha) stop('GitHub did not confirm it at the reviewed commit.');
+  try { approval = post(`${pull}/reviews`, { event, commit_id: sha, body: `${body}\n\n${tag}` }); }
+  catch (error) { throw new Error(`The ${what} request failed: ${error.message}. Auto-merge was not requested. ${takeBack()}`); }
+  if (approval?.state !== state || approval.commit_id !== sha) stop('GitHub did not confirm it at the reviewed commit.');
   // How the PR stood at the last read before the merge request.
   let last;
   try {
     const after = api(pull);
-    if (after.merged && after.head?.sha === sha) return 'Approved and already merged at the reviewed commit.';
+    if (after.merged && after.head?.sha === sha) return `${own ? 'Receipt posted' : 'Approved'} and already merged at the reviewed commit.`;
     last = recheck();
   } catch (error) { stop(error.message); }
-  const done = `Approved at ${sha}. ${green ? 'All checks green.' : 'All checks not green; GitHub enforces the required check.'}`;
+  const done = `${own ? 'Receipt posted on an own PR' : 'Approved'} at ${sha}. ${green ? 'All checks green.' : 'All checks not green; GitHub enforces the required check.'}`;
   try {
     // A batch needs the answer now, so it merges at the pinned head and never leaves an auto-merge behind.
     if (batch) {
@@ -1092,12 +1253,12 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
     if (now?.head?.sha === sha && (now.merged || (!batch && currentHead(now) && eligible(now) && !last.auto_merge && String(now.auto_merge?.merge_method).toLowerCase() === 'squash'))) {
       return `${done}\nThe merge request ended with an error, but GitHub shows this PR ${now.merged ? 'merged' : 'with auto-merge on'}: ${error.message}`;
     }
-    throw new Error(`Approval posted at ${sha}, but squash auto-merge failed: ${error.message}. ${now ? 'GitHub shows no merge and no new squash auto-merge.' : 'The PR could not be read again.'} ${takeBack()}`);
+    throw new Error(`${What} posted at ${sha}, but squash auto-merge failed: ${error.message}. ${now ? 'GitHub shows no merge and no new squash auto-merge.' : 'The PR could not be read again.'} ${takeBack()}`);
   }
 }
 
 // Everything R598 asks of one PR in a batch but its files and preflight, read fresh each time. Throws at the first thing missing.
-function batchReady({ pr, sha, tier0, authorFamily, api, wait }) {
+function batchReady({ pr, sha, tierFor, authorFamily, api, wait }) {
   const pull = `repos/${REPO}/pulls/${pr}`;
   let info = api(pull);
   // GitHub works out "mergeable" in the background, and starts over after every merge.
@@ -1110,10 +1271,11 @@ function batchReady({ pr, sha, tier0, authorFamily, api, wait }) {
   if (checks !== 'green') throw new Error(`All checks is ${checks} at ${sha}`);
   const all = route => api(`repos/${REPO}/${route}`, ['--paginate', '--slurp']).flat(), reviews = all(`pulls/${pr}/reviews`);
   if (approvalHeld(reviews)) throw new Error('the Board has requested changes');
-  const { round, blocked } = round4ChairGate(all(`issues/${pr}/comments`), reviews);
-  if (blocked) throw new Error(`round ${round} ended in FIX FIRST and the Board Chair has not ruled (R597)`);
-  if (tier0 && !(info.additions + info.deletions < 150)) throw new Error('tier 0 is under 150 changed lines (RULEBOOK 2.10)');
-  const passed = checkPasses({ receipt: { old: sha }, sha, pr, ref: info.head.ref, authors: authorFamilies(info.head.ref, authorFamily), api, need: tier0 ? 1 : 2, what: tier0 ? 'Tier 0' : 'A batch' });
+  const { round, held, failing } = round4ChairGate(all(`issues/${pr}/comments`), reviews, sha);
+  if (failing) throw new Error(`round ${round} ended in FIX FIRST and the Board Chair has not ruled (R597)`);
+  if (held) throw new Error('the Board Chair holds it with a vs-chair tag (R597)');
+  const { level, seats } = tierFor(info.head.ref), passed = checkPasses({ receipt: { old: sha }, sha, pr, ref: info.head.ref, authors: authorFamilies(info.head.ref, authorFamily), api, need: seats, what: `Tier ${level}` });
+  if (level === 2 && !passed.some(name => ['claude', 'codex'].includes(name))) throw new Error(`Tier 2 needs Opus or Astra as one of its two reviewers (RULEBOOK 2.10). Found: ${passed.join(', ')}`);
   return { info, passed };
 }
 
@@ -1125,32 +1287,59 @@ function changedFiles(api, pr, count) {
   return new Set(files.flatMap(f => f.previous_filename === undefined ? [f.filename] : [f.filename, f.previous_filename]));
 }
 
-// R598: 2 or 3 ready PRs that share no file land on one green main run. Nothing is written until every PR and main have passed.
+// R598: ready PRs that share no file land on one green main run. Nothing is written until every PR and main have passed.
+// Issue 4736: a batch is up to 3 PRs, or up to 6 when none of them is tier 2. review_tier.js reads the tier from the diff, and with it how many
+// passes the PR needs (RULEBOOK 2.10, R602). A tier named on the command line can only raise that.
 const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
-function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOnly = false }, run = gh, { preflight = runPreflight, wait = pause } = {}) {
-  if (prs.length < 2 || prs.length > 3) throw new Error(`A batch is 2 or 3 PRs (R598), not ${prs.length}. Nothing was posted.`);
+function postBatch({ prs, signoff, notes, tier0 = [], tier1 = [], tier2 = [], maxTier = 2, authorFamily = [], checkOnly = false }, run = gh, { preflight = runPreflight, tier = reviewTier, wait = pause } = {}) {
+  if (prs.length < 2 || prs.length > BATCH_MAX) throw new Error(`A batch is 2 to ${BATCH_MAX} PRs (R598), not ${prs.length}. Nothing was posted.`);
   if (!prs.every(({ pr, sha }) => /^[1-9]\d*$/.test(pr) && /^[a-f0-9]{40}$/.test(sha))) throw new Error('Every PR in a batch needs its number and full reviewed SHA, as PR@SHA. Nothing was posted.');
-  const names = prs.map(({ pr }) => pr), twice = names.find((pr, i) => names.indexOf(pr) !== i), stray = tier0.find(pr => !names.includes(pr));
-  if (twice || stray) throw new Error(`PR ${twice ? twice + ' is in the batch twice' : stray + ' is named tier 0 but is not in the batch'}. Nothing was posted.`);
+  const names = prs.map(({ pr }) => pr), twice = names.find((pr, i) => names.indexOf(pr) !== i), named = new Map();
+  if (twice) throw new Error(`PR ${twice} is in the batch twice. Nothing was posted.`);
+  if (![0, 1, 2].includes(maxTier)) throw new Error('--max-tier is 0, 1 or 2. Nothing was posted.');
+  for (const [level, list] of [tier0, tier1, tier2].entries()) for (const pr of list) {
+    if (!names.includes(pr)) throw new Error(`PR ${pr} is named tier ${level} but is not in the batch. Nothing was posted.`);
+    if ((named.get(pr) ?? level) !== level) throw new Error(`PR ${pr} is named tier ${named.get(pr)} and tier ${level}. Nothing was posted.`);
+    named.set(pr, level);
+  }
   if (signoff !== 'no-ryan-signoff') throw new Error('A batch only takes PRs with no-ryan-signoff. Nothing was posted.');
   const api = (route, flags = []) => JSON.parse(run(['api', '--hostname', 'github.com', route, ...flags]));
-  const ready = ({ pr, sha }) => batchReady({ pr, sha, tier0: tier0.includes(pr), authorFamily, api, wait });
-  const problems = [], touched = new Map(), passes = new Map(), bases = new Map();
+  const problems = [], touched = new Map(), passes = new Map(), bases = new Map(), tiers = new Map();
+  // The tier of a PR, read once: its head is pinned. Without a base from its preflight the diff cannot be read, and that is tier 2.
+  const tierFor = (pr, sha, ref) => {
+    if (tiers.has(pr)) return tiers.get(pr);
+    const issue = /issue-(\d+)/.exec(ref)?.[1], found = tier({ base: bases.get(pr), head: sha, issue });
+    // An answer that names no tier of the table is tier 2.
+    const read = typeof found?.tier === 'string' && Object.hasOwn(TIERS, found.tier) ? found : { tier: '2', reasons: [`review_tier.js gave no tier it knows: ${found?.tier}`] }, own = Number(read.tier[0]), level = Math.max(own, named.get(pr) ?? 0), raised = level > own;
+    const says = `its diff is tier ${read.tier} (${read.reasons?.[0] ?? 'no reason given'})`;
+    if (named.get(pr) < own) throw new Error(`it is named tier ${named.get(pr)}, and ${says}`);
+    if (level > maxTier) throw new Error(`--max-tier is ${maxTier}, and ${raised ? 'it is named tier ' + level : says}`);
+    // The 10% audit sample (RULEBOOK 2.10) is of every tier 1 PR, so a PR that was raised to it is asked the same.
+    const sample = level === 1 && /0$/.test(issue ?? '') ? 2 : 0, known = { level, seats: Math.max(TIERS[raised ? level : read.tier].seats, read.seats ?? 0, sample), says: raised ? 'it is named tier ' + level : says };
+    if (bases.has(pr)) tiers.set(pr, known);
+    return known;
+  };
+  const ready = ({ pr, sha }) => batchReady({ pr, sha, tierFor: ref => tierFor(pr, sha, ref), authorFamily, api, wait });
   // One run shows every problem.
   const attempt = (name, test) => { try { test(); } catch (error) { problems.push(`${name}: ${error.message.replace(' Nothing was posted.', '')}`); } };
   for (const { pr, sha } of prs) {
+    // First, because it fetches the commits that the tier is read from.
+    attempt(`PR ${pr} preflight`, () => {
+      const { ok, rows, base } = preflight({ pr, sha }, { gh: run });
+      if (ok || base) bases.set(pr, base);
+      if (!ok) throw new Error(rows.filter(r => !r.ok).map(r => `${r.name}: ${r.detail}`).join('; '));
+    });
     attempt(`PR ${pr}`, () => {
       const { info, passed } = ready({ pr, sha });
       passes.set(pr, passed.join(' and '));
       for (const file of changedFiles(api, pr, info.changed_files)) touched.set(file, [...touched.get(file) ?? [], pr]);
     });
-    attempt(`PR ${pr} preflight`, () => {
-      const { ok, rows, base } = preflight({ pr, sha }, { gh: run });
-      if (!ok) throw new Error(rows.filter(row => !row.ok).map(row => `${row.name}: ${row.detail}`).join('; ') || 'failed');
-      bases.set(pr, base);
-    });
   }
+  const high = names.filter(pr => tiers.get(pr)?.level === 2);
+  if (prs.length > TIER_2_MAX && high.length) problems.push(`A batch of ${prs.length} takes only tier 0 and tier 1 PRs (at most ${TIER_2_MAX} with a tier 2 one, R598), and ${high.map(pr => `PR ${pr}: ${tiers.get(pr).says}`).join('; ')}`);
   for (const [file, by] of touched) if (by.length > 1) problems.push(`${file} is changed by PRs ${by.join(' and ')}`);
+  let viewer;
+  attempt('GitHub account', () => { viewer = viewerLogin(api); });
   // Last, so it is fresh at the first merge. From there mainHolds watches it, because the batch's own first merge leaves main untested.
   let main;
   attempt('main', () => {
@@ -1161,7 +1350,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
   // Every PR was tested against one main, the green one.
   if (main) for (const [pr, base] of bases) if (base !== main.tip) problems.push(`PR ${pr} preflight: it ran on main at ${base || 'no known commit'}, and main is at ${main.tip}. Run the batch again`);
   if (problems.length) throw new Error(`Batch refused. Nothing was posted or merged.\n- ${problems.join('\n- ')}`);
-  const about = pr => `PR ${pr} (${tier0.includes(pr) ? 'tier 0, ' : ''}CODE PASS from ${passes.get(pr)})`;
+  const about = pr => `PR ${pr} (${tiers.get(pr).level < 2 ? `tier ${tiers.get(pr).level}, ` : ''}${passes.get(pr) ? 'CODE PASS from ' + passes.get(pr) : 'no review seat'})`;
   if (checkOnly) return `Batch check passed on green main ${main.tip}: ${names.map(about).join(', ')}. No file is shared. Nothing was posted or merged.`;
   // Issue 4609: the squash commits this batch put on main. Nothing else may land between them, and nothing outside may turn red.
   const merged = [], squashes = [], expected = () => squashes.at(-1) ?? main.tip;
@@ -1191,7 +1380,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
     squashes.push(squash);
   }
   for (const { pr, sha } of prs) {
-    const order = { main, recheck: () => { ready({ pr, sha }); mainHolds(); } };
+    const order = { main, viewer, recheck: () => { ready({ pr, sha }); mainHolds(); } };
     try {
       if (merged.length) wait();
       decide({ pr, sha, reviewer: 'board', verdict: 'MERGE', signoff, notes: `${notes.trimEnd()}\n\n${BATCH_ON}${main.tip}: ${names.map(about).join(', ')}.`.trim() }, run, equiv.compare, order);
@@ -1211,25 +1400,52 @@ function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOn
       throw new Error(`Batch stopped after PR ${pr} merged: ${error.message}. Look at main before another merge.\nMerged: ${merged.join(', ')}. Not tried: ${names.slice(merged.length).join(', ') || 'none'}.`);
     }
   }
-  return `Batch merged: ${names.join(', ')}. The next main checks run tests them together, so wait for it before another merge.`;
+  return `Batch merged: ${names.join(', ')}. The next main checks run tests them together, so wait for it before another merge. ${cancelEarlier(squashes, run, wait)}`;
+}
+
+// Issue 4736: the run of the last squash tests the whole batch, because plan.js compares it with the green main from before the batch. It
+// waits in the queue for a run of an earlier squash, and that one only proves a part. So the runs of this batch's own earlier squashes are
+// cancelled, and no other run ever is (R536): not the last one, no other push, no nightly and no manual run. The batch has landed by now, so
+// a problem here is told and never thrown.
+function cancelEarlier(squashes, run, wait) {
+  const tip = squashes.at(-1), route = `repos/${REPO}/actions`, stopped = [], failed = [];
+  const pushes = sha => (JSON.parse(run(['api', '--hostname', 'github.com', `${route}/workflows/main_checks.yml/runs?branch=main&event=push&head_sha=${sha}&per_page=100`])).workflow_runs || [])
+    .filter(r => r.head_sha === sha && r.event === 'push' && r.head_branch === 'main');
+  try {
+    // A squash of files that main_checks.yml ignores starts no run. Then the run of an earlier one is the only test there is, and it stays.
+    let last = pushes(tip);
+    for (let i = 0; i < 5 && !last.length; i++) { wait(); last = pushes(tip); }
+    if (!last.some(r => ACTIVE.includes(r.status) || r.conclusion === 'success')) return `No earlier run was cancelled: GitHub shows no main checks run for ${tip} that waits, runs or is green.`;
+    // The newest first: with the oldest gone, one that still waits would start and block the last run after all.
+    for (const sha of squashes.slice(0, -1).reverse()) for (const { id, status } of pushes(sha)) {
+      if (!ACTIVE.includes(status) || !Number.isInteger(id)) continue;
+      // GitHub answers with 202 and an empty body, so there is nothing to read.
+      try { run(['api', '--hostname', 'github.com', '-X', 'POST', `${route}/runs/${id}/cancel`]); stopped.push(`${id} at ${sha}`); } catch (error) { failed.push(`${id} at ${sha} (${error.message})`); }
+    }
+  } catch (error) { failed.push(`the runs could not be read (${error.message})`); }
+  return [stopped.length ? `Cancelled the earlier main checks of this batch: ${stopped.join(', ')}.` : 'No earlier main checks run of this batch was open.',
+    ...failed.length ? [`NOT cancelled, so the last run may wait longer: ${failed.join(', ')}.`] : []].join(' ');
 }
 
 // Exports come before the command line: the preflight loads this file again.
-module.exports = { postVerdict, postBatch, verdictsAt, looseAt, timeline, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES, CLAUSE_PARTS: { OPENER, NEAR, FILLER, ASKS } };
+module.exports = { postVerdict, postBatch, verdictsAt, looseAt, timeline, pinnedSha, splitTag, opening, advisoryNote, round4ChairGate, dispatchSeats, CHAIR_ROUND, MAIN_IGNORES, CLAUSE_PARTS: { OPENER, NEAR, FILLER, ASKS } };
 
 if (require.main === module) {
   try {
     const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'carry-forward': { type: 'string' }, 'repair-main': { type: 'boolean' },
-      'author-family': { type: 'string', multiple: true }, 'check-only': { type: 'boolean' }, tier0: { type: 'string', multiple: true } } });
+      'author-family': { type: 'string', multiple: true }, 'check-only': { type: 'boolean' }, tier0: { type: 'string', multiple: true },
+      tier1: { type: 'string', multiple: true }, tier2: { type: 'string', multiple: true }, 'max-tier': { type: 'string' } } });
     const batch = positionals[0] === 'batch';
-    if (batch ? values['carry-forward'] !== undefined || values['repair-main'] : values['check-only'] || values.tier0) {
-      throw new Error('--check-only and --tier0 only go with batch. --carry-forward and --repair-main never do. Nothing was posted.');
+    if (batch ? values['carry-forward'] !== undefined || values['repair-main'] : values['check-only'] || values.tier0 || values.tier1 || values.tier2 || values['max-tier'] !== undefined) {
+      throw new Error('--check-only, --tier0, --tier1, --tier2 and --max-tier only go with batch. --carry-forward and --repair-main never do. Nothing was posted.');
     }
     if (batch) {
       const [signoff, notesFile] = positionals.slice(-2);
-      if (positionals.length < 4) throw new Error('Usage: node tools/pc/review_verdict.js batch PR@SHA PR@SHA [PR@SHA] no-ryan-signoff NOTES_FILE [--check-only] [--tier0 PR]... [--author-family NAME]...');
+      if (positionals.length < 4) throw new Error('Usage: node tools/pc/review_verdict.js batch PR@SHA PR@SHA [PR@SHA]... no-ryan-signoff NOTES_FILE [--check-only] [--tier0 PR]... [--tier1 PR]... [--tier2 PR]... [--max-tier 0|1|2] [--author-family NAME]... ' +
+        `(at most ${TIER_2_MAX} PRs, or ${BATCH_MAX} when all of them are tier 0 or 1. The diff names the tier, and a name here can only raise it)`);
       const prs = positionals.slice(1, -2).map(pin => { const [pr, sha = ''] = pin.split('@'); return { pr, sha: sha.toLowerCase() }; });
-      console.log(postBatch({ prs, signoff, notes: readFileSync(notesFile, 'utf8'), tier0: values.tier0, authorFamily: values['author-family'], checkOnly: values['check-only'] }));
+      console.log(postBatch({ prs, signoff, notes: readFileSync(notesFile, 'utf8'), tier0: values.tier0, tier1: values.tier1, tier2: values.tier2, maxTier: /^[012]$/.test(values['max-tier'] ?? '2') ? Number(values['max-tier'] ?? 2) : NaN,
+        authorFamily: values['author-family'], checkOnly: values['check-only'] }));
       return;
     }
     const [pr, sha, reviewer, verdict, signoff, notesFile] = positionals;

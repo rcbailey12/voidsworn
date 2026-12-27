@@ -8,8 +8,9 @@ const path = require('path');
 const fs = require('fs'), os = require('os');
 const { spawnSync } = require('child_process');
 const { VERSION } = require('../../../tools/ci/rebase_equiv.js');
+const { classifyDiff, reviewTier } = require('../../../tools/ci/review_tier.js');
 const { batchIn } = require('../../../tools/ci/plan.js');
-const { postVerdict, postBatch, verdictsAt, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES, CLAUSE_PARTS } = require('../../../tools/pc/review_verdict.js');
+const { postVerdict, postBatch, verdictsAt, pinnedSha, splitTag, round4ChairGate, dispatchSeats, MAIN_IGNORES, CLAUSE_PARTS } = require('../../../tools/pc/review_verdict.js');
 
 const SHA = 'a'.repeat(40);
 const REPO = 'rcbailey12/voidsworn';
@@ -21,8 +22,8 @@ function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'mai
   mainTips = [TIP], mainReads = [mainRuns], greens = [green], sinceGreen = { status: 'ahead', files: [] },
   // Read on every call, so a case can move main or the PR while Git compares.
   live = {},
-  comments = [], baseStatus = 'identical', ref = 'opus/issue-4227' } = {}) {
-  const info = () => ({ state, draft, head: { sha: headSha, ref, repo: { full_name: REPO } }, base: { ref: baseRef }, auto_merge: autoMerge, merged: false, ...live.pull });
+  author, viewer = 'rcbailey12', comments = [], baseStatus = 'identical', ref = 'opus/issue-4227' } = {}) {
+  const info = () => ({ ...author === undefined ? {} : { user: { login: author } }, state, draft, head: { sha: headSha, ref, repo: { full_name: REPO } }, base: { ref: baseRef }, auto_merge: autoMerge, merged: false, ...live.pull });
   const calls = [], approved = [];
   const next = list => list.length > 1 ? list.shift() : list[0];
   mainTips = [...mainTips];
@@ -31,9 +32,13 @@ function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'mai
   function shim(args, input) {
     calls.push({ args, input });
     const route = args.find(a => typeof a === 'string' && a.startsWith('repos/'));
+    if (args[0] === 'api' && args.at(-1) === 'user') return JSON.stringify({ login: viewer });
     if (args[0] === 'api' && args.includes('-X') && route?.endsWith('/comments')) return '{}';
     if (args[0] === 'api' && args.includes('-X') && /\/reviews$/.test(route || '')) {
-      approved.push({ id: 500 + approved.length, user: { login: 'rcbailey12' }, state: approvalState, body: JSON.parse(input).body });
+      const { body, event } = JSON.parse(input);
+      if (event === 'APPROVE' && author === viewer && viewer) throw new Error('gh: Unprocessable Entity (HTTP 422)');
+      if (event === 'COMMENT' && approvalState === 'APPROVED') approvalState = 'COMMENTED';
+      approved.push({ id: 500 + approved.length, user: { login: 'rcbailey12' }, state: approvalState, body, event });
       if (live.lost === 'before') approved.pop();
       if (live.lost) throw new Error('read timed out');
       return JSON.stringify({ id: approved.at(-1).id, state: approvalState, commit_id: headSha });
@@ -137,6 +142,31 @@ function run(c) {
   else console.log('PASS ' + c.name);
 }
 for (const c of CASES) run(c);
+
+// Issue 4736: every seat posts from one account, and GitHub refuses an approval of one's own PR with a 422. There the order is a review that
+// only comments, and it still asks for the merge. An approval stays for everybody else's PR, and nobody is guessed to be the same one.
+{
+  const order = { pr: '1', sha: SHA, reviewer: 'board', verdict: 'MERGE', signoff: 'no-ryan-signoff', notes: 'ok' };
+  const same = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) failed++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ': ' + JSON.stringify(got) + ' is not ' + JSON.stringify(want))); };
+  const post = (options, args = order) => { const shim = makeShim(options); let said; try { said = postVerdict(args, shim); } catch (error) { said = 'threw ' + error.message; } return { shim, said, events: shim.approved.map(({ event, state }) => event + ' ' + state), merge: shim.mergeInvoked() }; };
+  for (const verdict of ['MERGE', 'APPROVE']) {
+    const own = post({ author: 'rcbailey12' }, { ...order, verdict });
+    same(verdict + ' on an own PR is a comment that asks for the merge', [own.events, own.merge, own.said.split('.')[0]], [['COMMENT COMMENTED'], true, 'Receipt posted on an own PR at ' + SHA]);
+    same(verdict + ' on an own PR starts with the plain order', own.shim.approved[0].body.split('\n')[0], `Board (review): ${verdict} at ${SHA}`);
+    for (const author of ['someone', 'Rcbailey12', undefined, '']) {
+      const other = post({ author }, { ...order, verdict });
+      same(verdict + ' on a PR by ' + JSON.stringify(author) + ' is an approval', [other.events, other.merge, /^Approved at/.test(other.said)], [['APPROVE APPROVED'], true, true]);
+    }
+  }
+  for (const viewer of ['', null, 7]) {
+    const unknown = post({ author: 'rcbailey12', viewer });
+    same('an account named ' + JSON.stringify(viewer) + ' posts nothing', [unknown.events, unknown.merge, /^threw GitHub did not say which account is signed in/.test(unknown.said)], [[], false, true]);
+  }
+  for (const [name, options, why] of [['an answer in another state', { approvalState: 'PENDING' }, /did not confirm it at the reviewed commit/], ['a refused merge', { mergeOk: false }, /^threw Receipt posted at a{40}, but squash auto-merge failed: merge refused/]]) {
+    const { shim, said, merge } = post({ author: 'rcbailey12', ...options });
+    same('an own PR with ' + name + ' dismisses nothing', [why.test(said) && /The receipt is only a comment, so it approves nothing/.test(said), shim.calls.some(({ args }) => args.some(arg => /dismissals$/.test(arg))), merge], [true, false, name === 'a refused merge']);
+  }
+}
 
 // Argument validation: bad reviewer and bad verdict must throw, and they must never invoke merge.
 for (const [label, args] of [
@@ -890,18 +920,20 @@ for (const args of [carry, { ...merge, receipt }]) {
     for (const eol of ['\n', '\r\n', '\r']) for (const wrap of wraps) {
       const typed = text => said(text.replace(/\n/g, eol)), end = `, ${JSON.stringify(wrap)} with ${JSON.stringify(eol)}${on}`, held = new RegExp(`still holds this PR: codex (?:${word}|NO)$`);
       expectRefusal('a wrapped stop under a pass' + end, args, { comments: [passes[0], typed(passing + '\n\n' + wrap)] }, held, same);
-      expectRefusal('a wrapped stop above a tag' + end, args, { comments: [passes[0], typed(passing + '\n\n' + wrap + '\n\n' + tagLine('astra', 2, 'CODE_PASS', OLD))] }, held, same);
+      // Issue 4736: a tag that agrees with its first line is all that is read.
+      expectOnePost('a wrapped stop above a valid tag' + end, args, { comments: [passes[0], typed(passing + '\n\n' + wrap + '\n\n' + tagLine('astra', 2, 'CODE_PASS', OLD))] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
       expectRefusal('a wrapped stop under another heading' + end, args, { comments: [...passes, typed('## Astra update\n\nRegression found. ' + wrap)] }, held, same);
       expectRefusal('a wrapped stop in a review' + end, args, { comments: passes, reviews: [{ ...typed('## Astra update\n\nRegression found. ' + wrap), id: 9, state: 'COMMENTED', commit_id: OLD, submitted_at: '2026-12-25T10:03:00Z' }] }, held, same);
     }
   }
   // R4 on PR 4629: a stop can come after other words of its sentence. "The test failed, so please hold this PR." is one, just as "The test
-  // failed. Please hold this PR." is, edited into a tagged pass or said in a later review, and wherever the line is wrapped.
+  // failed. Please hold this PR." is, edited into a pass without a tag or said in a later review, and wherever the line is wrapped.
   for (const line of ['The test failed, so please hold this PR.', 'The test failed, so keep auto-merge off.', 'The lead row is red; hold the merge until I look.', 'The bench is red, and this is not ready.', 'I ran it twice, which means that this must not land.', 'The bench is red, so I think we should hold this PR while I look.', 'The test failed - please wait.', 'The test failed, so I am holding.', 'The bench is red (keep auto-merge off for now).']) {
     const wraps = [line, line + ' All the other rows are green.', line.replaceAll(' ', '\n'), ...[...line.matchAll(/ /g)].map(({ index }) => line.slice(0, index) + '\n' + line.slice(index + 1))];
     for (const eol of ['\n', '\r\n', '\r']) for (const wrap of wraps) {
       const typed = text => said(text.replace(/\n/g, eol)), end = `, ${JSON.stringify(wrap)} with ${JSON.stringify(eol)}${on}`, held = /still holds this PR: codex (?:[A-Z]|AUTO )/;
-      expectRefusal('a stop after other words above a tag' + end, args, { comments: [passes[0], typed(passing + '\n\n' + wrap + '\n\n' + tagLine('astra', 2, 'CODE_PASS', OLD))] }, held, same);
+      expectRefusal('a stop after other words under a pass' + end, args, { comments: [passes[0], typed(passing + '\n\n' + wrap)] }, held, same);
+      expectRefusal('a stop after other words above a tag that says another commit' + end, args, { comments: [passes[0], typed(passing + '\n\n' + wrap + '\n\n' + tagLine('astra', 2, 'CODE_PASS', SHA))] }, held, same);
       expectRefusal('a stop after other words under another heading' + end, args, { comments: [...passes, typed('## Astra update\n\n' + wrap)] }, held, same);
       expectRefusal('a stop after other words in a review' + end, args, { comments: passes, reviews: [{ ...typed('## Astra update\n\n' + wrap), id: 9, state: 'COMMENTED', commit_id: OLD, submitted_at: '2026-12-25T10:03:00Z' }] }, held, same);
     }
@@ -913,8 +945,9 @@ for (const args of [carry, { ...merge, receipt }]) {
     expectPost(`${JSON.stringify(line)} in a later review${on}`, args, { comments: passes, reviews: [{ ...said('## Astra update\n\n' + line), id: 9, state: 'COMMENTED', commit_id: OLD, submitted_at: '2026-12-25T10:03:00Z' }] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
   }
   // R5 on PR 4629: words that are only shown in quotes or in code, a sentence that opens with another PR, and "do not" above "hold this PR."
-  // stop nothing, edited into a tagged pass or said in a later review. Each one counts when it is the writer's own word or about this PR.
-  const both = (line, eol) => [['edited into a tagged pass', { comments: [passes[0], said((passing + '\n\nThe rows were read.\n\n' + line + '\n\n' + tagLine('astra', 2, 'CODE_PASS', OLD)).replace(/\n/g, eol))] }],
+  // stop nothing, edited into a pass or said in a later review. Each one counts when it is the writer's own word or about this PR. Above a tag
+  // that agrees with the pass none of them is read (issue 4736).
+  const both = (line, eol) => [['edited into a pass', { comments: [passes[0], said((passing + '\n\nThe rows were read.\n\n' + line).replace(/\n/g, eol))] }],
     ['in a later review', { comments: passes, reviews: [{ ...said(('## Results\n\n' + line).replace(/\n/g, eol)), id: 9, state: 'COMMENTED', commit_id: OLD, submitted_at: '2026-12-25T10:03:00Z' }] }]].map(([where, world]) => [`${JSON.stringify(line)} ${where}, with ${JSON.stringify(eol)}${on}`, world]);
   for (const line of [
     ...['The parser handles "do not use this pass".', 'The parser handles "I withdraw my pass" and "my pass is withdrawn".', 'The parser handles \u201cthis is no longer a pass\u201d.', 'The parser handles \'do not use this pass\'.', 'The parser handles `do not use this pass`.', 'The rows cover `FIX FIRST`, "HOLD" and "do not merge".', '"FIX FIRST" and "HOLD" stop a pass.', 'Both "I was wrong." and "Do not count my pass." are heard.', '`Do not merge` is read as a stop.', 'I removed "keep auto-merge off" from the list.', 'Row 4: "do not use this pass" is refused.', '| `do not use this pass` | refused |', 'A line such as "do not merge" holds.', 'The parser handles "do not\nuse this pass".', 'The parser handles `I withdraw\nmy pass` now.', 'Tests read "do not merge" as a hold.', '- Tested: "do not merge", "FIX FIRST" and "HOLD".', 'The parser handles \u2018do not use this pass\u2019.'],
@@ -926,7 +959,11 @@ for (const args of [carry, { ...merge, receipt }]) {
     ...['For PR #99, the row fails, so keep auto-merge off for PR #1.', 'On hold for PR #99.', 'For PR #99, the row fails, so keep auto-merge off for https://github.com/rcbailey12/voidsworn/pull/1.', 'BLOCKING on PR #99.', 'Hold the merge for PR #99.', 'Do not merge PR #99.', 'Keep auto-merge off for PRs #99 and 1.', 'Keep auto-merge off for PR #99 and this one.', 'This is on hold for PR #99.', 'For PR #1, keep auto-merge off.', 'For this PR, keep auto-merge off.', 'For PR #99 and this one, keep auto-merge off.', 'For PR #99 and #1, keep auto-merge off.', 'For PR #99, keep auto-merge off here too.', 'For PR #99, the row fails, so hold this PR.', 'For PR #99, keep auto-merge off. Hold this PR as well.', 'For PR #99, keep auto-merge off; do not merge this PR.', 'Do not merge PR #1.', 'Do not merge PR #99 or this one.', 'Keep auto-merge off for PR #1.', 'Do not merge before PR #99.', 'Keep auto-merge off until PR #99 lands.', 'Because of PR #99, keep auto-merge off.', 'PR #99 is red, so keep auto-merge off.', 'For 2 reasons, hold this PR.', 'For PR #99, keep auto-merge off.\nHold this PR.', 'In PR #99, the same row fails, so do not use this pass.'],
     ...['Please do\nnot merge this PR.', 'The row fails, so\nhold this PR.', 'My verdict is\nFIX FIRST.', 'My pass is\nwithdrawn.', 'Do not\nuse this pass.', 'The row is red and\nHold this PR.', 'It ends with not\n\nhold this PR', 'It ends with not\n- hold this PR', 'It ends with not\n## Hold this PR', 'The gap is 5" wide\nHold this PR.', 'There are 3 of\nthem. Hold this PR.'],
     'The row fails => hold this PR.', 'The row fails -> hold this PR.', 'failed => hold', 'failed -> hold',
-  ]) for (const eol of ['\n', '\r\n', '\r']) for (const [name, world] of both(line, eol)) expectRefusal(name, args, world, /still holds this PR: (?:codex|board) /, same);
+  ]) for (const eol of ['\n', '\r\n', '\r']) {
+    for (const [name, world] of both(line, eol)) expectRefusal(name, args, world, /still holds this PR: (?:codex|board) /, same);
+    const [, { comments: [first, pass] }] = both(line, eol)[0];
+    expectOnePost(`${JSON.stringify(line)} above a valid tag, with ${JSON.stringify(eol)}${on}`, args, { comments: [first, said(pass.body + eol + eol + tagLine('astra', 2, 'CODE_PASS', OLD))] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  }
   // The first line is the verdict of its comment, so there a stop counts in doubt: with another number, or in quotes.
   for (const line of ['PR #99: Neon blind review R2: FIX FIRST at ' + OLD, 'For PR #99, do not merge.', 'Neon blind review R2: FIX FIRST on PR #99 at ' + OLD, 'Neon blind review R2: DO NOT MERGE PR #99', 'PR #99: HOLD', 'Neon: "FIX FIRST" and "HOLD" are in.', 'For PR #99: Neon withdraws the pass.']) expectRefusal(JSON.stringify(line) + ' as the first line' + on, args, { comments: [...passes, said(line)] }, /still holds this PR: (?:board|neon) /, same);
   expectPost('an example of a withdrawal as the first line' + on, args, { comments: [...passes, said('The parser handles "do not use this pass".')] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
@@ -1079,13 +1116,16 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['FIX_FIRST under a pass', `${header} at ${OLD}\n${tagLine('astra', 2, 'FIX_FIRST', OLD)}`, [['codex', 'FIX FIRST']]],
     ['CODE_PASS under a hold', `Astra blind review R2: FIX FIRST at ${OLD}\n${good}`, [['codex', 'FIX FIRST']]],
     ['CODE_PASS under a Board veto', `Board: VETO at ${OLD}\n${tagLine('board', 2, 'CODE_PASS', OLD)}`, [['board', 'VETO']]],
-    ['CODE_PASS over a second commit in the text', `${header}\n\nHead: ${OLD} or 5308\n${good}`, []],
+    ['CODE_PASS over a second commit in the text', `${header}\n\nHead: ${OLD} or 5308\n${good}`, [['codex', 'CODE PASS']]],
+    ['CODE_PASS over a second commit on the first line', `${header} at ${OLD} or ${SHA}\n${good}`, [['codex', 'UNCLEAR CODE PASS']]],
+    ...[`, ${SHA}`, `, commit ${SHA}`, ` (${SHA})`, `, delta ${BASE}..${SHA}`].map(tail => ['CODE_PASS over a pass that also names ' + tail, `${header} at ${OLD}${tail}\n${good}`, []]),
     // R1 on PR 4428: a tag under notes skipped the checks a plain pass gets.
     ...['Neon look R2: PASS at ' + OLD, 'Neon look R2 (delta): **PASS**', '## Visual review\n\nNeon look R2: PASS at ' + OLD, 'Neon look R2 | PASS | ' + OLD, 'Visual PASS at ' + OLD, 'Neon visual review R2: looks right', 'Head: ' + SHA, 'Notes.\n\nHead: ' + SHA,
       'Head: 5308', 'Verified against cafe.', 'The head moved after this.', 'Notes.\n' + 'x '.repeat(4000)].map(text => ['CODE_PASS under ' + JSON.stringify(text.slice(0, 40)), text + '\n' + tagLine('neon', 2, 'CODE_PASS', OLD), []]),
     ['PASS under a code pass by its look header', `Neon look R2: CODE PASS at ${OLD}\n${tagLine('neon', 2, 'PASS', OLD)}`, [['neon', 'UNCLEAR CODE PASS']]],
     ['CODE_PASS under a header that names another head', `${header}\n\nHead: ${SHA}\n${good}`, []],
-    ['CODE_PASS under a pass with a very long line', `${header} at ${OLD}\n${'x '.repeat(4000)}\n${good}`, []],
+    ['CODE_PASS under a pass with a very long line', `${header} at ${OLD}\n${'x '.repeat(4000)}\n${good}`, [['codex', 'CODE PASS']]],
+    ['CODE_PASS under a pass that is a very long line', `${header} at ${OLD}, ${'x '.repeat(4000)}\n${good}`, []],
     ['CODE_PASS under notes on the same head', `Notes.\n\nHead: ${OLD}\nBase: ${BASE}\n${good}`, []],
   ]) check('a tag that says ' + name, at(text), want);
   expectRefusal('a FIX_FIRST tag stops a carry-forward', carry, { comments: [...passes, said(tagLine('neon', 3, 'FIX_FIRST', OLD))] }, /still holds this PR: neon FIX FIRST/, same);
@@ -1093,15 +1133,19 @@ for (const args of [carry, { ...merge, receipt }]) {
   expectRefusal('a lone tag beside a real pass', carry, { comments: [passes[0], said('Notes of the review.\n\n' + good)] }, /Found: neon\./, same);
 
   const sha = n => String(n).repeat(40), fix = (n, who = 'Astra') => said(`${who} blind review R${n}: FIX FIRST at ${sha(n)}`);
-  const gate = (...posts) => { const { round, blocked } = round4ChairGate(posts); return [round, blocked]; };
+  const gateAt = (head, ...posts) => { const { round, blocked } = round4ChairGate(posts, [], head); return [round, blocked]; }, gate = (...posts) => gateAt(undefined, ...posts);
   const three = [fix(1), fix(1, 'Neon'), fix(2), fix(3), fix(3, 'Neon')], four = [...three, fix(4)];
   check('no reviews', gate(), [0, false]);
-  check('three rounds with five verdicts', gate(...three), [3, false]);
-  check('a round 4 pass that speaks of a FIX FIRST', gate(...three, said(`Neon blind review R4: CODE PASS at ${sha(4)}\n\nAstra's R3 FIX FIRST is settled.`)), [3, false]);
+  // Issue 4736: the third failed round is the one the Chair splits.
+  check('one round', gate(fix(1), fix(1, 'Neon')), [1, false]);
+  check('two rounds with three verdicts', gate(...three.slice(0, 3)), [2, false]);
+  check('three rounds with five verdicts', gate(...three), [3, true]);
+  check('a round 3 pass that speaks of a FIX FIRST', gate(fix(1), fix(2), said(`Neon blind review R3: CODE PASS at ${sha(3)}\n\nAstra's R2 FIX FIRST is settled.`)), [2, false]);
+  check('a round 4 pass that speaks of a FIX FIRST', gate(...three, said(`Neon blind review R4: CODE PASS at ${sha(4)}\n\nAstra's R3 FIX FIRST is settled.`)), [3, true]);
   check('round 4', gate(...four), [4, true]);
   check('round 4 with the rounds before it missing', gate(fix(4)), [4, true]);
   check('a pass after round 4 is no ruling', gate(...four, said('Neon blind review R5: CODE PASS at ' + sha(5))), [4, true]);
-  check('an outside account does not count', gate(...three, said('Astra blind review R4: FIX FIRST', 'someone')), [3, false]);
+  check('an outside account does not count', gate(fix(1), fix(2), said('Astra blind review R3: FIX FIRST', 'someone')), [2, false]);
   // Wordings from real PRs.
   for (const text of ['**Opus 5.6 blind review R4: FIX FIRST** at `HEAD40`', 'FIX FIRST | Astra 6.3 blind review R4 | HEAD40', '**Astra 6.3 blind review R4 | FIX FIRST | HEAD40**', 'Astra 6.3 (cross-family R4 review): FIX FIRST at HEAD40', 'Neon look r4 (delta): **FIX FIRST** (head `HEAD40`)',
     '\ufeffNeon blind review R4: FIX FIRST', 'Notes.\n' + tagLine('neon', 4, 'FIX_FIRST', OLD), 'Neon (review): FIX FIRST at HEAD40\n' + tagLine('neon', 4, 'FIX_FIRST', OLD)]) check('round 4 as ' + JSON.stringify(text.slice(0, 60)), gate(said(text.replace('HEAD40', OLD))), [4, true]);
@@ -1115,16 +1159,18 @@ for (const args of [carry, { ...merge, receipt }]) {
   for (const text of ['Artoo\u2019s review: R4 still FIX FIRST', '> Astra blind review R4: FIX FIRST\n\nFixed.', "Status: Neon's R4 FIX FIRST is fixed."]) check('no verdict: ' + JSON.stringify(text), gate(said(text)), [0, false]);
   // The helper posts no round number. Then each commit is a round, once.
   const bare = n => said(`Neon (review): FIX FIRST at ${sha(n)}`);
-  check('three commits without round numbers', gate(bare(1), bare(1), bare(2), bare(3)), [3, false]);
+  check('two commits without round numbers', gate(bare(1), bare(1), bare(2)), [2, false]);
+  check('three commits without round numbers', gate(bare(1), bare(1), bare(2), bare(3)), [3, true]);
   check('four commits without round numbers', gate(bare(1), bare(2), bare(3), bare(4)), [4, true]);
-  check('the same commits with and without', gate(...three, bare(1), bare(2), bare(3)), [3, false]);
+  check('the same commits with and without', gate(fix(1), fix(1, 'Neon'), fix(2), bare(1), bare(2)), [2, false]);
   // R1 on PR 4428: rounds without a number after rounds with one, and rounds before them that passed or stayed in T3.
   check('R2, R3 and a bare round 4', gate(fix(2), fix(3), bare(4)), [4, true]);
   check('a lone R3 and a bare round 4', gate(fix(3), bare(4)), [4, true]);
   check('R3 and two bare rounds', gate(fix(3), bare(4), bare(5)), [5, true]);
   check('a passed R3 and a bare round 4', gate(said('Neon blind review R3: CODE PASS at ' + sha(3)), bare(4)), [4, true]);
-  check('a bare round 1 and R2, R3', gate(bare(1), fix(2), fix(3)), [3, false]);
-  check('both reviewers on one commit', gate(fix(3), bare(3), bare(3), fix(3, 'Neon')), [3, false]);
+  check('a bare round 1 and R2, R3', gate(bare(1), fix(2), fix(3)), [3, true]);
+  check('a bare round 1 and R2', gate(bare(1), fix(2)), [2, false]);
+  check('both reviewers on one commit', gate(fix(2), bare(2), bare(2), fix(2, 'Neon')), [2, false]);
   // Whole reviews at random: each round has a new commit and one or two reviewers, who pass or fail with or without a round number and
   // sometimes repeat themselves. The gate must know the last failed round, and whether a ruling came after it.
   {
@@ -1145,7 +1191,7 @@ for (const args of [carry, { ...merge, receipt }]) {
         else if (!roll(3)) posts.push(said(['> Chair Gate: cleared, split', '~~Chair Gate: cleared~~', 'Board Chair: waiting on the invariant', 'Artoo\u2019s review: R9 still FIX FIRST'][roll(4)]));
       }
       reached.add(failedAt);
-      const got = gate(...posts), want = [failedAt, !ruledSince && failedAt >= 4];
+      const got = gate(...posts), want = [failedAt, !ruledSince && failedAt >= 3];
       if (JSON.stringify(got) !== JSON.stringify(want)) wrong = `${JSON.stringify(got)} is not ${JSON.stringify(want)} after ${JSON.stringify(posts.map(post => post.body))}`;
     }
     check('3000 random reviews', wrong, '');
@@ -1154,13 +1200,15 @@ for (const args of [carry, { ...merge, receipt }]) {
   // Only a ruling newer than the last FIX FIRST lifts the gate.
   for (const text of ['Board Chair: R4 ruling. One invariant, proved by a fuzzer.', 'Chair Gate: cleared after the R4 FIX FIRST, the PR is split', '**Board Chair (T3 Neon):** proceed to R5', 'chair_override=true', 'R4 is settled.\n\n<!-- chair_override=true -->']) {
     check('cleared by ' + JSON.stringify(text), gate(...four, said(text)), [4, false]);
+    check('round 3 cleared by ' + JSON.stringify(text), gate(...three, said(text)), [3, false]);
     check('not by an earlier ' + JSON.stringify(text), gate(...three, said(text), fix(4)), [4, true]);
     check('not by an outside ' + JSON.stringify(text), gate(...four, said(text, 'someone')), [4, true]);
   }
   // R1 on PR 4428: a quoted or struck ruling, and a Chair line that stops, waits or denies, clears nothing. Each one still holds a carry.
   for (const text of ['> Board Chair: R4 ruling. One invariant, proved by a fuzzer.', '~~Board Chair: cleared, split~~', '~~Chair Gate: cleared~~', 'Board Chair: ~~cleared~~', '`Chair Gate: cleared`', '```\nChair Gate: cleared\n```', 'Board Chair: waiting on invariant and fuzzer', 'Board Chair: WAIT for the ruling',
     'Board Chair: no invariant or fuzzer yet', 'Chair Gate: NO INVARIANT, not cleared', 'Board Chair: STOP, split this PR before R5', 'Chair Gate: STOP, the ruling was wrong', 'Board Chair: paused, ruling to follow', 'Chair Gate: VETO', 'Chair Gate: HOLD, not cleared', 'Board Chair (HOLD): cleared', 'Chair Gate: BLOCK, cleared nothing',
-    'Chair Gate: NOT CLEARED', 'Chair Gate: hasn\u2019t cleared', 'Board Chair: DO NOT MERGE, ruling below', 'Board Chair: is this cleared?', 'Board Chair: will be cleared when the fuzzer lands', 'Board Chair: ruling: FIX FIRST, split', 'Chair Gate: STOP\nchair_override=true']) {
+    'Chair Gate: NOT CLEARED', 'Chair Gate: hasn\u2019t cleared', 'Board Chair: DO NOT MERGE, ruling below', 'Board Chair: is this cleared?', 'Board Chair: will be cleared when the fuzzer lands', 'Board Chair: ruling: FIX FIRST, split', 'Chair Gate: STOP\nchair_override=true',
+    'Chair Gate: cleared (R4 only if tests pass)', 'Chair Gate: cleared (R4 pending test results)', 'Chair Gate: cleared (R4 _pending_)', 'Chair Gate: cleared (R4 __HOLD__)', 'Chair Gate: cleared (R4 awaiting tests)', 'Chair Gate: cleared (R4). Invariant: pending.', 'Chair Gate: cleared (R4). Invariant: WAIT for the rerun before starting R5.', 'Chair Gate: cleared (R4). Invariant: hold for the rerun before starting R5.']) {
     check('not cleared by ' + JSON.stringify(text), gate(...four, said(text)), [4, true]);
     for (const args of [carry, { ...merge, receipt }]) expectRefusal(`${JSON.stringify(text)} on ${args.verdict}`, args, { comments: [...passes, said(text)] }, /still holds this PR: board /, same);
   }
@@ -1168,19 +1216,91 @@ for (const args of [carry, { ...merge, receipt }]) {
   check('a ruling the Chair takes back', gate(...four, said('Chair Gate: cleared, split'), said('Chair Gate: ruling withdrawn')), [4, true]);
   check('a Chair note after the ruling', gate(...four, said('Chair Gate: cleared, split'), said('Board Chair: waiting on Astra R5')), [4, false]);
   for (const text of ['Board Chair: looking at this now', 'Chair Gate: NOT cleared, split it', 'Chair Gate: HOLD until it is split', 'Board Chair: FIX FIRST, split this PR', 'Board Chair scope update: split the docs out', 'Use chair_override=true to clear this', 'Neon blind review R4: FIX FIRST\nchair_override=true']) check('not cleared by ' + JSON.stringify(text), gate(...four, said(text))[1], true);
+  // Issue 4736: the Chair's own tag. Line 1 is the plain ruling, and then no word below it is read.
+  const chairTag = (action, round, at = sha(round)) => `<!-- vs-chair action=${action} round=${round} at=${at} -->`, clear = (round, top = 'Chair Gate: cleared', at) => said(top + '\n\n' + chairTag('clear', round, at));
+  for (const top of ['Chair Gate: cleared', 'Chair Gate: cleared.', 'Chair Gate: cleared for R5.', '**Board Chair: cleared**', 'Chair Gate: cleared (R4).', 'Chair Gate: cleared\n\nDO NOT MERGE is what the old text said. No request, no draft, never pending unless R._end_hold says stop.\n\nVerdict: FIX FIRST']) {
+    check('a vs-chair clear under ' + JSON.stringify(top.slice(0, 60)), [gate(...four, clear(4, top)), [...verdictsAt([clear(4, top)])]], [[4, false], []]);
+  }
+  // It is for one stop: of its round or an earlier one, at the commit it stopped or at the head. Astra and Neon on 4757: a clear of round 3 on an
+  // old commit opened a round 3 that failed on a newer one, and a clear of round 1 lifted a hold of round 3.
+  for (const [name, head, posts, want] of [
+    ['the commit that failed', undefined, [...three, clear(3)], [3, false]], ['that commit, after the next push', sha(4), [...three, clear(3)], [3, false]], ['the head', sha(4), [...three, clear(3, undefined, sha(4))], [3, false]], ['a round to come at the head', sha(5), [...three, clear(5)], [3, false]],
+    ['a commit from before', sha(3), [...three, clear(3, undefined, sha(2))], [3, true]], ['a commit from before, with two passes since', sha(3), [...three, said('Neon blind review R4: CODE PASS at ' + sha(3)), said('Astra blind review R4: CODE PASS at ' + sha(3)), clear(3, undefined, sha(2))], [3, true]],
+    ['a round to come at a commit from before', sha(4), [...three, clear(9, undefined, sha(2))], [3, true]], ['a head that is not one any more', sha(5), [...three, clear(3, undefined, sha(4))], [3, true]], ['an older round at the head', sha(3), [...three, clear(2, undefined, sha(3))], [3, true]],
+    ['round 1, of a hold of round 3', sha(4), [said(chairTag('hold', 3)), clear(1, undefined, sha(4))], [0, true]], ['round 1, of a hold of round 2', sha(4), [said(chairTag('hold', 2)), clear(1, undefined, sha(4))], [0, true]], ['round 3, of a hold of round 3', sha(4), [said(chairTag('hold', 3)), clear(3)], [0, false]],
+    ['round 3, of a hold on another commit', sha(4), [said(chairTag('hold', 3)), clear(3, undefined, sha(2))], [0, true]], ['round 2, of the newer of two holds', sha(4), [said(chairTag('hold', 3)), said(chairTag('hold', 1)), clear(2, undefined, sha(4))], [0, true]],
+    ['a hold but not of the failed round', sha(4), [...three, said(chairTag('hold', 1)), clear(1)], [3, true]],
+  ]) check('a vs-chair clear of ' + name, gateAt(head, ...posts), want);
+  for (const top of ['', 'The PR is split.', 'Stop clauses split into #9.', 'Board Chair: the split waits for no one.', 'Notes.\n\nChair Gate: cleared', '<!-- a note -->\nChair Gate: cleared', 'Chair Gate: not a new merge gate.', 'Not a merge blocker.\n\nDo not merge.', 'Chair Gate: cleared, but DO NOT MERGE.', 'Chair Gate: cleared, but FIX FIRST.',
+    // Astra on 4757: what stands beside the ruling can take it back in any words, so nothing may stand there.
+    'Chair Gate: cleared (R4 only if tests pass)', 'Chair Gate: cleared (R4 pending test results)', 'Chair Gate: cleared (R4 _pending_)', 'Chair Gate: cleared (R4 __HOLD__)', 'Chair Gate: cleared (R4 mid-sentence stop clauses, if any).', 'Chair Gate: cleared (R4). Invariant: the cache drops old keys.',
+    'Chair Gate: cleared. FIX FIRST', 'Chair Gate: cleared, FIX FIRST settled.', 'Chair Gate: cleared once CI is green', 'Chair Gate: cleared (R4 conditional)', 'Astra 6.3 blind review R4: FIX FIRST at ' + sha(4)]) check('no vs-chair clear under ' + JSON.stringify(top.slice(0, 60)), gate(...four, clear(4, top)), [4, true]);
+  // Astra on 4757: a pass tag of round 2 was left under a plain FIX FIRST of round 3. The commit that failed is the one on that line, sha(3).
+  for (const [name, line, tag] of [['a leftover pass tag', ' at ' + sha(3), 'round=2 verdict=CODE_PASS'], ['a FIX_FIRST tag of another commit', ' at ' + sha(3), 'round=3 verdict=FIX_FIRST'], ['a Head line and a leftover tag', '\n\nHead: ' + sha(3), 'round=2 verdict=CODE_PASS']]) {
+    const stop = said(`Astra blind review R3: FIX FIRST${line}\n\n<!-- vs-verdict reviewer=astra ${tag} at=${sha(1)} -->`), since = ['Astra', 'Neon'].map(who => said(`${who} blind review R4: CODE PASS at ${sha(5)}`));
+    for (const [what, at, shut] of [['that commit', sha(3), false], ['the one of the tag', sha(1), true], ['the head', sha(5), false], ['another one', sha(2), true]]) check(`${name}: a clear of ${what}`, gateAt(sha(5), stop, ...since, clear(3, undefined, at)), [3, shut]);
+    check(name + ': the commit it asks a ruling for', round4ChairGate([stop, ...since], [], sha(5)).asks, { round: 3, sha: sha(3) });
+  }
+  check('a FIX FIRST with no commit over a leftover tag asks for a ruling on the head', round4ChairGate([said(`Astra blind review R3: FIX FIRST\n\n<!-- vs-verdict reviewer=astra round=2 verdict=CODE_PASS at=${sha(1)} -->`)], [], sha(5)).asks, { round: 3 });
+  check('a FIX FIRST of an older commit over a pass tag of this one holds it', [...verdictsAt([said(`Astra blind review R3: FIX FIRST at ${sha(3)}\n\n<!-- vs-verdict reviewer=astra round=2 verdict=CODE_PASS at=${sha(5)} -->`)], sha(5))], [['codex', 'FIX FIRST']]);
+  // What it says about a stop, so that the preflight can print the tag that lifts it.
+  const says = ({ round, ...rest }) => rest;
+  check('a failed round and the commit it asks a ruling for', says(round4ChairGate(three, [], sha(4))), { blocked: true, held: false, failing: true, asks: { round: 3, sha: sha(3) } });
+  check('a hold and its commit', says(round4ChairGate([...three, clear(3), said(chairTag('hold', 4))], [], sha(5))), { blocked: true, held: true, failing: false, asks: { round: 4, sha: sha(4) } });
+  check('a failed round and a hold on two commits', says(round4ChairGate([...three, said(chairTag('hold', 4))], [], sha(5))), { blocked: true, held: true, failing: true, asks: { round: 4 } });
+  check('a vs-chair clear of an older round', gate(...four, clear(3)), [4, true]);
+  check('a vs-chair clear before the next failed round', gate(...three, clear(3), fix(4)), [4, true]);
+  check('a vs-chair clear from an outside account', gate(...three, { ...clear(3), user: { login: 'someone' } }), [3, true]);
+  for (const top of ['Chair Gate: NOT cleared', 'Board Chair: STOP, split it first.', 'Chair Gate: ~~cleared~~', 'Pending.', 'Neon blind review R4: FIX FIRST at ' + sha(4), 'Chair Gate: hasn’t cleared']) check('a vs-chair clear under ' + JSON.stringify(top), gate(...four, clear(4, top))[1], true);
+  for (const [name, body] of [['in a quote', '> ' + chairTag('clear', 4)], ['in a code span', '`' + chairTag('clear', 4) + '`'], ['in an open fence', '```\n' + chairTag('clear', 4)], ['above more text', chairTag('clear', 4) + '\n\nMore.'], ['with a short commit', chairTag('clear', 4, sha(4).slice(1))], ['of round 0', chairTag('clear', 0)], ['with another word', chairTag('cleared', 4)], ['with no round', chairTag('clear', 4).replace(/ round=\d/, '')]]) {
+    check('no ruling: a vs-chair clear ' + name, gate(...four, said('Notes.\n\n' + body)), [4, true]);
+  }
+  check('a vs-chair hold stops a PR in any round', [gate(said('Wait.\n\n' + chairTag('hold', 1))), gate(fix(1), said(chairTag('hold', 1) + '\n\nMore.'))], [[0, true], [1, true]]);
+  check('only a vs-chair clear lifts it', [gate(fix(1), said(chairTag('hold', 1)), said('Chair Gate: cleared, split')), gate(fix(1), said(chairTag('hold', 1)), said(chairTag('clear', 1))), gate(fix(1), said(chairTag('hold', 1)), clear(1))], [[1, true], [1, true], [1, false]]);
+  check('a vs-chair hold after a clear', gate(...three, clear(3), said(chairTag('hold', 3))), [3, true]);
+  for (const args of [carry, { ...merge, receipt }]) {
+    expectRefusal('a vs-chair hold on ' + args.verdict, args, { comments: [...passes, said(chairTag('hold', 1, SHA))] }, /still holds this PR: chair HOLD$/, same);
+    expectPost('a vs-chair hold that is cleared, on ' + args.verdict, args, { comments: [...passes, said(chairTag('hold', 1, sha(7))), clear(1, undefined, SHA)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+    expectRefusal('a vs-chair hold and a clear of another commit, on ' + args.verdict, args, { comments: [...passes, said(chairTag('hold', 1, SHA)), clear(1, undefined, sha(7))] }, /still holds this PR: chair HOLD$/, same);
+    expectRefusal('a vs-chair clear lifts no other hold, on ' + args.verdict, args, { comments: [...passes, said('Board: VETO'), clear(9, undefined, SHA)] }, /still holds this PR: board VETO$/, same);
+    // A vs-hold is on every head until that reviewer passes one of these.
+    expectRefusal('a vs-hold on ' + args.verdict, args, { comments: [...passes, said('Looks fine. CODE PASS soon.\n\n<!-- vs-hold reviewer=astra at=' + sha(7) + ' -->')] }, /still holds this PR: codex HOLD$/, same);
+    expectPost('a vs-hold and then a pass by the same family, on ' + args.verdict, args, { comments: [passes[0], said('<!-- vs-hold reviewer=codex at=' + sha(7) + ' -->'), passes[1]] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+    expectRefusal('a vs-hold and then a pass by another family, on ' + args.verdict, args, { comments: [passes[1], said('<!-- vs-hold reviewer=codex at=' + sha(7) + ' -->'), passes[0]] }, /still holds this PR: codex HOLD$/, same);
+  }
+  // From round 2 only a seat that blocks looks at the fixes. One that passed looks once more at the last head, when no block is left.
+  {
+    const pass = (n, who = 'Neon') => said(`${who} blind review R${n}: CODE PASS at ${sha(n)}`), seats = (head, ...comments) => dispatchSeats({ comments, sha: sha(head), ref: 'opus/issue-9', pr: 10 });
+    for (const [name, got, want, why] of [
+      ['a new PR', seats(1), null, /^R1: send every seat/],
+      ['a PR where one seat blocks and one passed', seats(2, fix(1), pass(1)), ['codex'], /^R2: only a seat that blocks.*Do not send neon again/],
+      ['a PR where both block', seats(2, fix(1), fix(1, 'Neon')), ['codex', 'neon'], /^R2: only a seat that blocks/],
+      ['a PR where one of two cleared its block', seats(3, fix(1), fix(1, 'Neon'), pass(2)), ['codex'], /Do not send neon again/],
+      ['a PR where the last block is gone', seats(2, pass(1), fix(1), pass(2, 'Astra')), ['neon'], /looks once more at this head/],
+      ['a PR that both passed at the head', seats(2, pass(2), pass(2, 'Astra')), [], /^Passed at this head by codex and neon\.$/],
+      ['a PR that one seat passed at the head', seats(1, pass(1)), [], /^Passed at this head by neon\. That is enough for one-seat work/],
+      ['a PR at the Chair gate', seats(4, ...three), [], /Nobody looks again until the Board Chair/],
+      ['a PR past the Chair gate', seats(4, ...three, clear(3)), ['codex', 'neon'], /^R4: only a seat that blocks/],
+      ['a PR the Chair holds', seats(1, said(chairTag('hold', 1))), [], /Nobody looks again until the Board Chair.*Also held by chair HOLD/],
+      ['a PR the Board holds', seats(1, pass(1), said('Board: VETO')), [], /^Held by board VETO, and only its own word lifts that\.$/],
+      ['a hold by the builder\'s own family', seats(2, said('Opus blind review R1: FIX FIRST at ' + sha(1)), pass(1)), [], /^Held by claude FIX FIRST/],
+      ['a vs-hold', seats(2, pass(2), said('<!-- vs-hold reviewer=astra at=' + sha(1) + ' -->')), ['codex'], /^R1: only a seat that blocks/],
+    ]) { check('DISPATCH_SEATS of ' + name, got.seats, want); check('why, of ' + name, why.test(got.why) || got.why, true); }
+  }
   // GitHub lists comments and reviews apart, so the dates decide.
   const dated = (post, key, day) => ({ ...post, [key]: `2026-12-${day}T00:00:00Z` }), ruled = said('Chair Gate: cleared, split');
-  check('a review after the ruling', round4ChairGate([dated(ruled, 'created_at', 20)], [dated(fix(4), 'submitted_at', 21)]), { round: 4, blocked: true });
-  check('a review before the ruling', round4ChairGate([dated(ruled, 'created_at', 22)], [dated(fix(4), 'submitted_at', 21)]), { round: 4, blocked: false });
+  const dates = (...all) => { const { round, blocked } = round4ChairGate(...all); return [round, blocked]; };
+  check('a review after the ruling', dates([dated(ruled, 'created_at', 20)], [dated(fix(4), 'submitted_at', 21)]), [4, true]);
+  check('a review before the ruling', dates([dated(ruled, 'created_at', 22)], [dated(fix(4), 'submitted_at', 21)]), [4, false]);
   // R1 on PR 4629: only a submitted review counts here too, and a FIX FIRST or a ruling edited later is as new as its edit, or not.
   for (const [state, blocked] of [['PENDING', false], ['DISMISSED', false], ['COMMENTED', true], ['CHANGES_REQUESTED', true]]) {
-    check('a round 4 review that is ' + state, round4ChairGate(three, [{ ...fix(4), state, commit_id: sha(4), submitted_at: '2026-12-21T00:00:00Z' }]), { round: blocked ? 4 : 3, blocked });
+    check('a round 3 review that is ' + state, dates([fix(1), fix(2)], [{ ...fix(3), state, commit_id: sha(3), submitted_at: '2026-12-21T00:00:00Z' }]), [blocked ? 3 : 2, blocked]);
   }
   const again = (post, day) => dated(post, 'updated_at', day);
-  check('a comment edited to round 4 after the ruling', round4ChairGate([again(dated(fix(4), 'created_at', 19), 22), dated(ruled, 'created_at', 20)]), { round: 4, blocked: true });
-  check('one edited in the second of the ruling', round4ChairGate([again(dated(fix(4), 'created_at', 19), 20), dated(ruled, 'created_at', 20)]), { round: 4, blocked: true });
-  check('an old ruling edited after round 4', round4ChairGate([again(dated(ruled, 'created_at', 19), 22), dated(fix(4), 'created_at', 20)]), { round: 4, blocked: true });
-  check('an edit to an old round moves no round number', round4ChairGate([again(dated(bare(1), 'created_at', 18), 22), dated(fix(2), 'created_at', 19), dated(fix(3), 'created_at', 20)]), { round: 3, blocked: false });
+  check('a comment edited to round 4 after the ruling', dates([again(dated(fix(4), 'created_at', 19), 22), dated(ruled, 'created_at', 20)]), [4, true]);
+  check('one edited in the second of the ruling', dates([again(dated(fix(4), 'created_at', 19), 20), dated(ruled, 'created_at', 20)]), [4, true]);
+  check('an old ruling edited after round 4', dates([again(dated(ruled, 'created_at', 19), 22), dated(fix(4), 'created_at', 20)]), [4, true]);
+  check('an edit to an old round moves no round number', dates([again(dated(bare(1), 'created_at', 18), 22), dated(fix(2), 'created_at', 19)]), [2, false]);
   // The ruling is not a Board hold on a later carry-forward. A real hold in it still is.
   expectPost('a ruling does not stop a carry-forward', carry, { comments: [...passes, said('Board Chair: R4 ruling, the PR is split')] }, { merge: false, text: [proof] }, same);
   // R1 on PR 4428: a ruling that speaks of the FIX FIRST it settles became a Board FIX FIRST.
@@ -1211,12 +1331,19 @@ for (const args of [carry, { ...merge, receipt }]) {
   }
   {
     const long = unit => ['Board Chair: cleared for R5, ' + unit.repeat(65000 / unit.length), 'Board Chair: cleared for R5, ' + unit.repeat(4900 / unit.length)];
-    for (const unit of ['invariant ', 'Invariant holds ', 'but FIX FIRST. ', 'FIX FIRST ', 'to R5, ', 'to the next ', '`delay the merge` ', '. ']) for (const text of long(unit)) {
+    for (const unit of ['invariant ', 'Invariant holds ', 'but FIX FIRST. ', 'FIX FIRST ', 'to R5, ', 'to the next ', '`delay the merge` ', '. ', '.:(', '/,:* ']) for (const text of long(unit)) {
       const began = process.cpuUsage().user;
       verdictsAt([said(text)], undefined, ['1']);
       round4ChairGate([said(text)]);
       const took = (process.cpuUsage().user - began) / 1000;
       check(`${text.length} characters of ${JSON.stringify(unit)} on a ruling line are read in time`, took < 4000 || took + ' ms', true);
+    }
+    // The gate looks for the commit of a failed round on every line of its text.
+    for (const text of ['Head:' + '*'.repeat(65000), ('Head:' + '*'.repeat(4900) + '\n').repeat(13), '<!--'.repeat(16000)]) {
+      const began = process.cpuUsage().user;
+      round4ChairGate([said('Astra blind review R3: FIX FIRST\n\n' + text)]);
+      const took = (process.cpuUsage().user - began) / 1000;
+      check(`${text.length} characters of ${text.slice(0, 7)} under a failed round are read in time`, took < 4000 || took + ' ms', true);
     }
   }
   expectRefusal('a Chair veto still stops one', carry, { comments: [...passes, said('Board Chair: VETO, split this PR')] }, /still holds this PR: board VETO/, same);
@@ -1224,12 +1351,12 @@ for (const args of [carry, { ...merge, receipt }]) {
 
 // Issue 4495 (R598): batch mode, against a small GitHub that really merges, moves main and starts its next checks run.
 {
-  const at = n => ' abc'[n].repeat(40), pin = n => ({ pr: String(n), sha: at(n) }), nightly = conclusion => ({ ...mainRun(conclusion, 'completed', TIP), id: 60, event: 'schedule' });
+  const at = n => ' abc789'[n].repeat(40), pin = n => ({ pr: String(n), sha: at(n) }), nightly = conclusion => ({ ...mainRun(conclusion, 'completed', TIP), id: 60, event: 'schedule' });
   const world = change => {
     // "lag" is how often GitHub still shows the old tip after a merge.
-    const w = { tip: TIP, parents: {}, lag: 0, stale: [], runs: [green, nightly('success')], prs: {}, writes: [], unchecked: [], fresh: false, waits: 0, on: () => {}, preflight: () => ({ ok: true, rows: [], base: TIP }) };
-    for (const n of [1, 2, 3]) {
-      w.prs[n] = { files: [{ filename: 'godot/f' + n + '.gd' }], reviews: [], checks: 'success', comments: [said('Neon blind review R1: CODE PASS at ' + at(n)), said('Astra blind review R1: CODE PASS at ' + at(n))],
+    const w = { tip: TIP, parents: {}, lag: 0, stale: [], runs: [green, nightly('success')], prs: {}, writes: [], cancelled: [], unchecked: [], fresh: false, waits: 0, on: () => {}, preflight: () => ({ ok: true, rows: [], base: TIP }) };
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      w.prs[n] = { files: [{ filename: 'godot/f' + n + '.gd', status: 'modified', additions: 5 }], reviews: [], checks: 'success', comments: [said('Neon blind review R1: CODE PASS at ' + at(n)), said('Astra blind review R1: CODE PASS at ' + at(n))],
         info: { state: 'open', merged: false, draft: false, mergeable: true, auto_merge: null, additions: 5, deletions: 1, base: { ref: 'main' }, head: { sha: at(n), ref: 'opus/issue-' + n, repo: { full_name: REPO } } } };
     }
     // Any commit that lands on main starts a run. "n" is a PR of the batch, or a letter for somebody else's.
@@ -1243,15 +1370,25 @@ for (const args of [carry, { ...merge, receipt }]) {
     };
     change?.(w, w.prs[2]);
     w.gh = (args, input) => {
+      if (args.at(-1) === 'user') return JSON.stringify({ login: 'rcbailey12', ...w.viewer });
       const route = args.find(a => a.startsWith('repos/')).replace('repos/' + REPO + '/', ''), n = /^(?:pulls|issues)\/(\d)/.exec(route)?.[1], pr = w.prs[n], data = input && JSON.parse(input);
       const reply = value => JSON.stringify(value);
       if (args.includes('-X')) {
+        const id = Number(/^actions\/runs\/(\d+)\/cancel$/.exec(route)?.[1]);
+        if (id) {
+          if (w.uncancelled) throw new Error(w.uncancelled);
+          w.cancelled.push(id);
+          Object.assign(w.runs.find(run => run.id === id), { status: 'completed', conclusion: 'cancelled' });
+          return '';
+        }
         const kind = /(merge|reviews|dismissals)$/.exec(route)?.[1] ?? route;
         w.writes.push(kind + ' ' + n);
         if (kind !== 'dismissals' && !w.fresh) w.unchecked.push(kind + ' ' + n);
         w.fresh = false;
         w.on(kind + ' ' + n, w);
-        if (kind === 'reviews') { pr.reviews.push({ id: 7, user: { login: 'rcbailey12' }, state: 'APPROVED', body: data.body }); return reply({ id: 7, state: 'APPROVED', commit_id: data.commit_id }); }
+        // GitHub takes no approval of one's own PR, and dismisses no comment.
+        if ((kind === 'reviews' && data.event === 'APPROVE' && pr.info.user?.login === 'rcbailey12') || (kind === 'dismissals' && pr.reviews.at(-1).state === 'COMMENTED')) throw new Error('gh: Unprocessable Entity (HTTP 422)');
+        if (kind === 'reviews') { const state = { APPROVE: 'APPROVED', COMMENT: 'COMMENTED' }[data.event]; pr.reviews.push({ id: 7, user: { login: 'rcbailey12' }, state, body: data.body }); return reply({ id: 7, state, commit_id: data.commit_id }); }
         if (kind === 'dismissals') { pr.reviews.at(-1).state = 'DISMISSED'; return reply({ state: 'DISMISSED' }); }
         if (kind !== 'merge' || data.merge_method !== 'squash' || data.sha !== pr.info.head.sha) throw new Error('Unexpected write ' + route);
         if (pr.refuse) throw new Error(pr.refuse);
@@ -1264,7 +1401,8 @@ for (const args of [carry, { ...merge, receipt }]) {
         // As GitHub does: 100 runs on a page, and the later pages only for a call that asks for them. "asked" runs before each answer.
         const asks = /[?&](?:status|event)=(\w+)/.exec(route)?.[1] ?? '';
         w.asked?.(asks, w);
-        const runs = asks ? w.runs.filter(run => [run.status, run.event].includes(asks)) : w.runs, count = runs.length + (w.unlisted?.[asks] > 0 ? w.unlisted[asks]-- && 1 : 0);
+        const pushed = /[?&]head_sha=(\w+)/.exec(route)?.[1];
+        const runs = asks ? w.runs.filter(run => [run.status, run.event].includes(asks) && (!pushed || run.head_sha === pushed)) : w.runs, count = runs.length + (w.unlisted?.[asks] > 0 ? w.unlisted[asks]-- && 1 : 0);
         const answer = page => { const got = w.answer?.(asks, page); return reply(got === undefined ? page : got); };
         if (!args.includes('--slurp')) return answer({ total_count: count, workflow_runs: runs.slice(0, 100) });
         const pages = Array.from({ length: args.includes('--paginate') ? Math.max(1, Math.ceil(runs.length / 100)) : 1 }, (none, page) => ({ total_count: count, workflow_runs: runs.slice(page * 100, page * 100 + 100) }));
@@ -1281,10 +1419,15 @@ for (const args of [carry, { ...merge, receipt }]) {
     };
     return w;
   };
+  // The real tier reader, on the files of this small GitHub. Its own tests read real Git diffs. Without a base it reads nothing, as there.
+  const tierOf = w => ({ base, head, issue }) => classifyDiff(base === undefined ? [] : Object.values(w.prs).find(({ info }) => info.head.sha === head).files.flatMap(({ filename: path, previous_filename: from, status, additions, deletions = 0 }) => [
+    ...from ? [{ path: from, status: 'D' }] : [], { path, status: { added: 'A', renamed: 'A', removed: 'D' }[status] ?? 'M', oldMode: '100644', newMode: '100644', added: additions, deleted: deletions }]), { issue });
+  // Tier 1, 0B and 0A files. The files of any other PR here are no part of the game that review_tier.js knows, so it is tier 2.
+  const kinds = { 1: 'godot/fx/f#.gd', '0B': 'godot/fx/test/f#_check.gd', '0A': 'docs/f#.md' }, all = (...tiers) => w => { for (const [i, pr] of Object.values(w.prs).entries()) { const kind = kinds[tiers[i % tiers.length]]; if (kind) pr.files = [{ filename: kind.replace('#', i + 1), additions: 5 }]; } };
   const batch = (name, change, ids, want, { writes = [], ...options } = {}) => {
     const w = world(change);
     let result;
-    try { result = postBatch({ prs: ids.map(n => typeof n === 'number' ? pin(n) : n), signoff: 'no-ryan-signoff', notes: 'Batch.', ...options }, w.gh, { preflight: w.preflight, wait: () => { w.waits++; w.on('wait', w); } }); } catch (error) { result = 'threw ' + error.message; }
+    try { result = postBatch({ prs: ids.map(n => typeof n === 'number' ? pin(n) : n), signoff: 'no-ryan-signoff', notes: 'Batch.', ...options }, w.gh, { preflight: w.preflight, wait: () => { w.waits++; w.on('wait', w); }, tier: w.tier ?? tierOf(w) }); } catch (error) { result = 'threw ' + error.message; }
     const ok = [want].flat().every(part => part.test(result)) && w.writes.join() === writes.join();
     if (!ok) failed++;
     console.log((ok ? 'PASS batch: ' : 'FAIL batch: ') + name + (ok ? '' : ' [' + w.writes + '] ' + result));
@@ -1292,15 +1435,102 @@ for (const args of [carry, { ...merge, receipt }]) {
   };
   const check = (name, ok) => { if (!ok) failed++; console.log((ok ? 'PASS batch: ' : 'FAIL batch: ') + name); };
   const lands = ids => ids.flatMap(n => ['reviews ' + n, 'merge ' + n]);
+  const once = (event, change) => w => { w.on = now => { if (now === event) change(w.prs[2], w); }; };
   for (const ids of [[1, 2], [1, 2, 3]]) {
     const w = batch(ids.length + ' PRs land on one green main', undefined, ids, new RegExp('^Batch merged: ' + ids.join(', ')), { writes: lands(ids) });
     check('main is read right before every approval and merge of ' + ids.length + ' PRs', w.unchecked.length === 0);
     check('each approval names the batch and its passes', ids.every(n => w.prs[n].reviews[0].body.includes('Batch (R598) on green main ' + TIP + ': PR 1 (CODE PASS from codex and neon), PR 2')));
     batch('check only writes nothing for ' + ids.length + ' PRs', undefined, ids, /^Batch check passed on green main d{40}: PR 1 /, { checkOnly: true });
   }
+  // Issue 4736: up to 6 PRs of tier 0 and 1, on somebody else's PRs and on the account's own, which GitHub lets nobody approve.
+  const mine = w => { for (const pr of Object.values(w.prs)) pr.info.user = { login: 'rcbailey12' }; }, six = [1, 2, 3, 4, 5, 6], low = all(1, '0B', '0A');
+  for (const [whose, own, state] of [['other people\'s', () => {}, 'APPROVED'], ['the account\'s own', mine, 'COMMENTED']]) for (const [ids, files, named] of [[[1, 2], () => {}, {}], [[1, 2, 3], () => {}, {}], [[1, 2, 3, 4], low, {}], [six, low, {}], [six, all(1), { maxTier: 1 }], [six, all('0B'), { maxTier: 0 }], [six, low, { tier0: ['2'], tier1: ['1', '3', '5'] }]]) {
+    const change = w => { own(w); files(w); }, name = `${ids.length} of ${whose} PRs, ${files === low ? 'tier 1, 0B and 0A' : ids.length < 4 ? 'tier 2' : 'one tier'}, with ${JSON.stringify(named)}`;
+    const w = batch(name + ' land', change, ids, [new RegExp('^Batch merged: ' + ids.join(', ')), /Cancelled the earlier main checks of this batch: /], { writes: lands(ids), ...named });
+    check(name + ': each order is ' + state, ids.every(n => w.prs[n].reviews.length === 1 && w.prs[n].reviews[0].state === state && w.prs[n].reviews[0].body.startsWith('Board (review): MERGE at ' + at(n))));
+    check(name + ': plan.js reads the whole batch from every one of them', ids.every(n => JSON.stringify(batchIn(w.prs[n].reviews, 'rcbailey12', n)) === JSON.stringify({ start: TIP, prs: ids })));
+    // The runs of the earlier squashes, newest first. Never the last one, and never one of somebody else.
+    const run = n => w.runs.find(r => r.head_sha === String(n).repeat(40));
+    check(name + ': only the runs of its earlier squashes are cancelled', w.cancelled.join() === ids.slice(0, -1).reverse().map(n => run(n).id).join() && run(ids.at(-1)).status === 'in_progress' && w.runs.filter(r => r.status === 'completed' && r.conclusion === 'cancelled').length === ids.length - 1);
+    batch(name + ', check only', change, ids, /^Batch check passed on green main d{40}: PR 1 /, { checkOnly: true, ...named });
+  }
+  // Nothing outside the batch is ever cancelled (R536), whatever stands beside its runs.
+  {
+    const beside = [{ id: 501, event: 'schedule', head_sha: '1'.repeat(40) }, { id: 502, event: 'workflow_dispatch', head_sha: '1'.repeat(40) }, { id: 503, event: 'push', head_sha: '1'.repeat(40), head_branch: 'x' }, { id: 504, event: 'push', head_sha: 'e'.repeat(40) }, { id: 505, event: 'push', head_sha: '3'.repeat(40) }];
+    const w = batch('open runs of other pushes and events stay', once('merge 3', (pr, now) => { const land = now.land; now.land = n => { land(n); now.runs.unshift(...beside.map(part => ({ ...mainRun(null, 'queued'), run_attempt: 1, ...part }))); }; }), [1, 2, 3], /^Batch merged: 1, 2, 3/, { writes: lands([1, 2, 3]) });
+    check('not one of them was cancelled', beside.every(({ id }) => !w.cancelled.includes(id)) && w.cancelled.length === 2);
+    const loose = batch('an answer that lists other commits is filtered again', once('merge 2', (pr, now) => { now.answer = (asks, page) => asks === 'push' && page.workflow_runs ? { ...page, workflow_runs: [...page.workflow_runs, ...beside.map(part => ({ ...mainRun(null, 'queued'), ...part }))] } : undefined; }), [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
+    check('and nothing else goes', loose.cancelled.length === 1 && !beside.some(({ id }) => loose.cancelled.includes(id)));
+    const late = (name, change, want, cancelled = 0) => check(name + ', and cancels ' + cancelled, batch(name, once('merge 3', (pr, now) => { const land = now.land; now.land = n => { land(n); change(now); }; }), [1, 2, 3], [/^Batch merged: 1, 2, 3/, want], { writes: lands([1, 2, 3]) }).cancelled.length === cancelled);
+    late('no run for the last squash keeps the earlier ones', now => now.runs.splice(0, 1), /No earlier run was cancelled: GitHub shows no main checks run for 3{40}/);
+    late('a last run that failed keeps the earlier ones', now => Object.assign(now.runs[0], { status: 'completed', conclusion: 'failure' }), /No earlier run was cancelled/);
+    late('a last run that is dropped keeps the earlier ones', now => Object.assign(now.runs[0], { status: 'completed', conclusion: 'cancelled' }), /No earlier run was cancelled/);
+    late('a last run that waits is enough', now => Object.assign(now.runs[0], { status: 'pending' }), /Cancelled the earlier main checks of this batch: \d+ at 2{40}, \d+ at 1{40}\./, 2);
+    late('earlier runs that are over already', now => now.runs.slice(1, 3).forEach(run => Object.assign(run, { status: 'completed', conclusion: 'cancelled' })), /No earlier main checks run of this batch was open\.$/);
+    late('a cancel that GitHub refuses is only told', now => { now.uncancelled = 'HTTP 409'; }, /NOT cancelled, so the last run may wait longer: \d+ at 2{40} \(HTTP 409\), \d+ at 1{40} \(HTTP 409\)\.$/);
+    late('a list that cannot be read is only told', now => { now.answer = asks => { if (asks === 'push') throw new Error('HTTP 502'); }; }, /NOT cancelled, .*the runs could not be read \(HTTP 502\)/);
+    check('the last run may take a moment to show', batch('a run that arrives late', once('merge 2', (pr, now) => { const land = now.land; now.land = n => { land(n); const [run] = now.runs.splice(0, 1); let left = 2; now.on = event => { if (event === 'wait' && !--left) now.runs.unshift(run); }; }; }), [1, 2], /Cancelled the earlier/, { writes: lands([1, 2]) }).cancelled.length === 1);
+    check('a batch that stops cancels nothing', batch('a batch that stops', (w, pr) => { pr.refuse = 'HTTP 405'; }, [1, 2, 3], /^threw Batch stopped at PR 2/, { writes: [...lands([1, 2]), 'dismissals 2'] }).cancelled.length === 0);
+  }
+  // An own PR that stops halfway leaves a comment behind. There is no approval to dismiss, and the next batch is not held by it.
+  batch('an own PR whose merge fails stops the batch and dismisses nothing', (w, pr) => { mine(w); pr.refuse = 'HTTP 405'; }, [1, 2, 3], [/^threw Batch stopped at PR 2: Receipt posted at b{40}, but squash auto-merge failed: HTTP 405\. .*The receipt is only a comment, so it approves nothing\./, /Merged: 1\. Stopped: 2\. Not tried: 3\.$/], { writes: lands([1, 2]) });
+  for (const [name, login] of [['no name', undefined], ['an empty name', '']]) batch('refuses an account with ' + name, w => { mine(w); w.viewer = { login }; }, [1, 2], /- GitHub account: GitHub did not say which account is signed in/);
+  {
+    const w = batch('one own PR beside somebody else\'s', (w, pr) => { pr.info.user = { login: 'rcbailey12' }; w.prs[1].info.user = { login: 'someone' }; }, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
+    check('each one gets the review that GitHub takes', w.prs[1].reviews[0].state === 'APPROVED' && w.prs[2].reviews[0].state === 'COMMENTED');
+  }
+  // Issue 4736: the diff names the tier. A name from the Board can only raise it, and the tier says how many passes a PR needs (RULEBOOK 2.10).
+  const only = (...who) => (w, pr) => { pr.comments = who.map(name => said(name + ' blind review R1: CODE PASS at ' + at(2))); }, both = (...changes) => (w, pr) => { for (const change of changes) change(w, pr); };
+  for (const [name, files, why] of [['the rules', [{ filename: 'godot/rules/rules.gd', additions: 1 }], 'tier 2 \\(godot/rules/rules\\.gd: battle rules\\)'], ['a verdict reader', [{ filename: 'tools/pc/jobs/where_ryan_plays_sheets.py', additions: 1 }], 'tier 2 \\(tools/pc/jobs/where_ryan_plays_sheets\\.py: a verdict reader'],
+    ['a deleted file', [{ filename: 'docs/a.md', status: 'removed', additions: 0 }], 'tier 2 \\(docs/a\\.md: a deleted file'], ['a renamed file', [{ filename: 'docs/b.md', previous_filename: 'docs/a.md', status: 'renamed', additions: 0 }], 'tier 2 \\(docs/a\\.md: a deleted file'],
+    ['301 source lines', [{ filename: 'godot/fx/a.gd', additions: 200 }, { filename: 'godot/fx/b.gd', additions: 101 }], 'tier 2 \\(301 added source lines'], ['lines that were not counted', [{ filename: 'godot/fx/a.gd' }], 'tier 2 \\(this diff could not be judged: No line counts']]) {
+    const change = both(all(1), (w, pr) => { pr.files = files; });
+    for (const tiers of [{ tier1: ['2'] }, { tier0: ['2'] }]) batch('refuses ' + name + ' under ' + JSON.stringify(tiers), change, [1, 2], new RegExp('- PR 2: it is named tier [01], and its diff is ' + why), tiers);
+    batch('refuses ' + name + ' under a top tier', change, [1, 2], new RegExp('- PR 2: --max-tier is 1, and its diff is ' + why), { maxTier: 1 });
+    batch('refuses four PRs with ' + name, change, [1, 2, 3, 4], new RegExp('^threw Batch refused\\. Nothing was posted or merged\\.\\n- A batch of 4 takes only tier 0 and tier 1 PRs \\(at most 3 with a tier 2 one, R598\\), and PR 2: its diff is ' + why));
+    batch(name + ' beside two others', change, [1, 2, 3], /^Batch merged: 1, 2, 3/, { writes: lands([1, 2, 3]) });
+    batch('refuses ' + name + ' with one pass', both(change, only('Astra')), [1, 2], /- PR 2: Tier 2 needs CODE PASS from two non-author model families on this PR at b{40}\. Found: codex\.$/);
+  }
+  for (const [name, kind, who, need, about] of [['a tier 1 PR', 1, ['Neon'], 'Tier 1 needs CODE PASS from one', 'tier 1, CODE PASS from neon'], ['a tier 0B PR', '0B', ['Astra'], 'Tier 0 needs CODE PASS from one', 'tier 0, CODE PASS from codex'], ['a tier 0A PR', '0A', [], '', 'tier 0, no review seat']]) {
+    const w = batch(name + ' lands with ' + (who.join() || 'no review'), both(all(kind), only(...who)), [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
+    check(name + ' says so in every order, and plan.js reads it', [1, 2].every(n => w.prs[n].reviews[0].body.includes(', PR 2 (' + about + ').') && batchIn(w.prs[n].reviews, 'rcbailey12', n).prs.join() === '1,2'));
+    if (need) for (const [what, comments, why] of [['no pass', []], ['only its author\'s pass', ['Opus']], ['only the Board\'s pass', ['Board'], 'A review still holds this PR: board UNCLEAR CODE PASS$']]) batch('refuses ' + name + ' with ' + what, both(all(kind), only(...comments)), [1, 2], new RegExp('- PR 2: ' + (why ?? need + ' non-author model family')));
+    batch('refuses ' + name + ' that somebody holds', both(all(kind), only(...who), (w, pr) => pr.comments.push(said('Astra blind review R2: FIX FIRST at ' + at(2)))), [1, 2], /- PR 2: A review still holds this PR: codex FIX FIRST$/);
+    // Raised by hand it needs what the higher tier asks for.
+    batch('refuses ' + name + ' that is named tier 2, with ' + (who.join() || 'no review'), both(all(kind), only(...who)), [1, 2], /- PR 2: Tier 2 needs CODE PASS from two/, { tier2: ['2'] });
+    batch('refuses ' + name + ' that is named tier 2 among four', all(kind), [1, 2, 3, 4], /- A batch of 4 takes only tier 0 and tier 1 PRs .*, and PR 2: it is named tier 2$/, { tier2: ['2'] });
+  }
+  batch('refuses a tier 0A PR that is named tier 1 and has no pass', both(all('0A'), only()), [1, 2], /- PR 2: Tier 1 needs CODE PASS from one/, { tier1: ['2'] });
+  batch('refuses a tier 1 PR in the 10% sample with one pass', both(all(1), only('Neon'), (w, pr) => { pr.info.head.ref = 'opus/issue-20'; }), [1, 2], /- PR 2: Tier 1 needs CODE PASS from two/);
+  // Astra and Neon on 4757: a PR that is raised to tier 1 is one of the PRs that the 10% sample is taken from.
+  const issued = (n, ...more) => both(...more, (w, pr) => { pr.info.head.ref = 'opus/issue-' + n; });
+  batch('refuses a tier 0B PR in the sample that is named tier 1 and has one pass', issued(20, all('0B'), only('Neon')), [1, 2], /- PR 2: Tier 1 needs CODE PASS from two non-author model families on this PR at b{40}\. Found: neon\.$/, { tier1: ['2'] });
+  batch('the same PR with two passes', issued(20, all('0B'), only('Neon', 'Astra')), [1, 2], /^Batch check passed .*PR 2 \(tier 1, CODE PASS from codex and neon\)/, { tier1: ['2'], checkOnly: true });
+  batch('the same PR at its own tier', issued(20, all('0B'), only('Neon')), [1, 2], /^Batch check passed .*PR 2 \(tier 0, CODE PASS from neon\)/, { checkOnly: true });
+  for (const n of [1, 7, 10, 19, 20, 21, 30, 100, 101, 4736, 4740]) for (const who of [[], ['Neon'], ['Neon', 'Astra']]) {
+    const lets = (kind, named) => { const w = world(issued(n, all(kind), only(...who))); try { postBatch({ prs: [1, 2].map(pin), signoff: 'no-ryan-signoff', notes: 'Batch.', checkOnly: true, ...named }, w.gh, { preflight: w.preflight, wait: () => {}, tier: tierOf(w) }); return true; } catch { return false; } };
+    check(`issue ${n} with ${who.length} passes: raised to tier 1 or found there, the same`, lets('0B', { tier1: ['2'] }) === lets(1, {}) && lets('0A', { tier1: ['2'] }) === lets(1, {}) && lets(1, {}) === who.length >= (n % 10 ? 1 : 2));
+  }
+  // A tier that nobody knows is tier 2, whatever else the answer says.
+  for (const answer of [undefined, null, {}, { tier: '3', seats: 1, reasons: ['new'] }, { tier: 1, seats: 1, reasons: ['a number'] }, { tier: '', seats: 0 }, { tier: 'toString', seats: 0, reasons: [] }, { tier: '1 ', seats: 1, reasons: ['a space'] }]) {
+    const odd = more => both(all(1), more, w => { w.tier = () => answer; });
+    batch('refuses one pass on a PR with the tier ' + JSON.stringify(answer), odd(only('Astra')), [1, 2], /- PR 2: Tier 2 needs CODE PASS from two/);
+    batch('refuses four PRs with the tier ' + JSON.stringify(answer), odd(() => {}), [1, 2, 3, 4], /- A batch of 4 takes only tier 0 and tier 1 PRs .*its diff is tier 2 \(review_tier\.js gave no tier it knows/);
+    batch('refuses the tier ' + JSON.stringify(answer) + ' under a lower name', odd(() => {}), [1, 2], /- PR 2: it is named tier 1, and its diff is tier 2/, { tier1: ['2'] });
+  }
+  batch('fewer seats than the table asks for change nothing', both(all(1), only(), w => { w.tier = () => ({ tier: '1', seats: 0 }); }), [1, 2], /- PR 2: Tier 1 needs CODE PASS from one/);
+  batch('refuses a tier 2 PR that neither Opus nor Astra passed', only('Neon', 'DeepSeek'), [1, 2], /- PR 2: Tier 2 needs Opus or Astra as one of its two reviewers \(RULEBOOK 2\.10\)\. Found: deepseek, neon$/);
+  // A failed preflight that knows its base still gets the real tier, so its PR is not asked for a second pass it does not need.
+  const failing = base => w => { w.preflight = ({ pr }) => ({ ok: pr !== '2', rows: [{ name: 'scope', ok: pr !== '2', detail: 'Outside' }], base: pr === '2' ? base : TIP }); };
+  batch('a failed preflight is the only problem of a tier 1 PR', both(all(1), only('Neon'), failing(TIP)), [1, 2], /^threw Batch refused\. Nothing was posted or merged\.\n- PR 2 preflight: scope: Outside$/);
+  batch('a failed preflight with no base leaves the tier at 2', both(all(1), only('Neon'), failing('')), [1, 2], /- PR 2 preflight: scope: Outside\n- PR 2: Tier 2 needs CODE PASS from two/);
+  // With no wiring by a test it is review_tier.js itself, which takes a commit it cannot find for tier 2.
+  check('the tier comes from review_tier.js', reviewTier({ base: TIP, head: at(2) }).tier === '2' && /tier = reviewTier\b/.test(postBatch.toString()));
   // Every refusal below names the PR or path, and writes nothing at all, for the healthy PR 1 either.
   for (const [name, ids, want, options] of [
-    ['no PR', [], /2 or 3 PRs \(R598\), not 0/], ['one PR', [1], /not 1/], ['four PRs', [1, 2, 3, { pr: '4', sha: at(1) }], /not 4/], ['a PR twice', [1, 2, 1], /PR 1 is in the batch twice/], ['a short SHA', [1, { pr: '2', sha: 'bbbbbbb' }], /full reviewed SHA/],
+    ['no PR', [], /2 to 6 PRs \(R598\), not 0/], ['one PR', [1], /not 1/], ['seven PRs', [1, 2, 3, 4, 5, 6, { pr: '7', sha: at(1) }], /not 7/, { maxTier: 0 }],
+    ['six PRs of tier 2', [1, 2, 3, 4, 5, 6], /- A batch of 6 takes only tier 0 and tier 1 PRs .*PR 1: its diff is tier 2 \(godot\/f1\.gd: no rule places this file\); .*PR 6: its diff is tier 2/],
+    ['four PRs with a wrong top tier', [1, 2, 3, 4], /--max-tier is 0, 1 or 2/, { maxTier: 3 }], ['a PR of two tiers', [1, 2], /PR 2 is named tier 0 and tier 1/, { tier0: ['2'], tier1: ['1', '2'] }], ['a PR of two higher tiers', [1, 2], /PR 1 is named tier 1 and tier 2/, { tier1: ['1'], tier2: ['1'] }], ['tier 2 for a PR outside it', [1, 2], /PR 3 is named tier 2 but/, { tier2: ['3'] }], ['tier 1 for a PR outside it', [1, 2], /PR 3 is named tier 1 but/, { tier1: ['3'] }], ['a PR twice', [1, 2, 1], /PR 1 is in the batch twice/], ['a short SHA', [1, { pr: '2', sha: 'bbbbbbb' }], /full reviewed SHA/],
     ['a hold for Ryan', [1, 2], /only takes PRs with no-ryan-signoff/, { signoff: 'hold-for-ryan' }], ['tier 0 for a PR outside it', [1, 2], /PR 3 is named tier 0 but/, { tier0: ['3'] }],
   ]) batch('refuses ' + name, undefined, ids, want, options);
   const user = { login: 'rcbailey12' }, info = part => (w, pr) => Object.assign(pr.info, part), says = (...texts) => (w, pr) => { pr.comments = texts.map(text => said(text)); };
@@ -1324,8 +1554,20 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['a red main', w => { w.runs = [mainRun('failure'), nightly('success')]; }, /- main: main is red \(failure/], ['a red nightly', w => { w.runs = [green, nightly('failure')]; }, /- main: main is red in its newest full sweep \(schedule, failure/],
     ['a running main', w => { w.runs = [mainRun(null, 'in_progress'), nightly('success')]; }, /- main: .*has not finished/], ['an older push run that runs again', older('push'), /- main: a main checks run has not finished \(in_progress at e{40}, run 40\)$/], ['an older manual run that runs again', older('workflow_dispatch'), /- main: a main checks run has not finished \(in_progress at e{40}, run 40\)$/], ['an untested main', w => { w.tip = 'f'.repeat(40); }, /- main: main at f{40} is untested/],
     ['red checks', (w, pr) => { pr.checks = 'failure'; }, /PR 2: All checks is red/], ['pending checks', (w, pr) => { pr.checks = null; }, /PR 2: All checks is pending/],
-    ['no review', says(), /PR 2: A batch needs CODE PASS from two.*Found: none/], ['one review', says(neon), /Found: neon\./], ['a review by the author', says(neon, 'Opus blind review R1: CODE PASS at ' + at(2)), /Found: neon\./],
+    ['no review', says(), /PR 2: Tier 2 needs CODE PASS from two.*Found: none/], ['one review', says(neon), /Found: neon\./], ['a review by the author', says(neon, 'Opus blind review R1: CODE PASS at ' + at(2)), /Found: neon\./],
     ['a stale review', says(neon, astra.replace(at(2), at(3))), /Found: neon\./], ['a standing FIX FIRST', says(neon, astra, 'Astra blind review R2: FIX FIRST at ' + at(2)), /PR 2: A review still holds this PR: codex FIX FIRST/],
+    ['round 3 with no Chair ruling', says('Astra blind review R3: FIX FIRST at ' + at(3), neon, astra), /PR 2: round 3 ended in FIX FIRST and the Board Chair has not ruled/],
+    ...['hold reviewer=neon', 'hold reviewer=artoo', 'chair action=hold round=1'].map(tag => ['the tag vs-' + tag, says(neon, astra, `Looks fine.\n\n<!-- vs-${tag} at=${at(3)} -->`), tag.startsWith('chair') ? /PR 2: the Board Chair holds it with a vs-chair tag \(R597\)$/ : new RegExp('PR 2: A review still holds this PR: ' + (tag.endsWith('neon') ? 'neon' : 'board') + ' HOLD$')]),
+    // Astra on 4757: round 3 failed at this head, both seats passed it since, and the clear names an older commit. Then the same with the head.
+    ['round 3 and a Chair clear of an older commit', says('Astra blind review R3: FIX FIRST at ' + at(2), neon, astra, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=3 at=${at(3)} -->`), /PR 2: round 3 ended in FIX FIRST and the Board Chair has not ruled/],
+    ['round 3 and a Chair clear of round 2', says('Astra blind review R3: FIX FIRST at ' + at(2), neon, astra, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=2 at=${at(2)} -->`), /PR 2: round 3 ended in FIX FIRST and the Board Chair has not ruled/],
+    ['a Chair hold of round 3 and a clear of round 1', says(neon, astra, `<!-- vs-chair action=hold round=3 at=${at(2)} -->`, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=1 at=${at(2)} -->`), /PR 2: the Board Chair holds it with a vs-chair tag \(R597\)$/],
+    // Astra on 4757, round 2: a leftover pass tag moved the stop to its own commit, and two rulings with a condition in them.
+    ['round 3 and a Chair clear of the commit in a leftover tag', says(`Astra blind review R3: FIX FIRST at ${at(3)}\n\n<!-- vs-verdict reviewer=astra round=2 verdict=CODE_PASS at=${at(4)} -->`, neon, astra, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=3 at=${at(4)} -->`), /PR 2: round 3 ended in FIX FIRST and the Board Chair has not ruled/],
+    ...['(R4 only if tests pass)', '(R4 pending test results)', '(R4 _pending_)', '(R4 __HOLD__)'].map(words => ['round 3 and the ruling "cleared ' + words + '"', says('Astra blind review R3: FIX FIRST at ' + at(3), neon, astra, `Chair Gate: cleared ${words}\n\n<!-- vs-chair action=clear round=3 at=${at(3)} -->`), /PR 2: (?:A review still holds this PR: board|round 3 ended in FIX FIRST and the Board Chair has not ruled)/]),
+    // Neon on 4757: nine first lines that take the pass back, or give it to two commits, over a valid tag.
+    ...[' - FIX FIRST', ', FIX FIRST', ' (DO NOT MERGE)', ' (HOLD)', ' (conditional on fixing crash)', ': no longer a pass', ' - VETO', '|FIX FIRST', ', or ' + at(3)].map(tail => ['a tagged pass with a first line that ends in "' + tail + '"', says(astra, `Neon blind review R2: CODE PASS at ${at(2)}${tail}\n\n<!-- vs-verdict reviewer=neon round=2 verdict=CODE_PASS at=${at(2)} -->`), /PR 2: A review still holds this PR: /]),
+    ...[', ' + at(3), ' (' + at(3) + ')'].map(tail => ['a tagged pass that also names a second commit: "' + tail + '"', says(astra, `Neon blind review R2: CODE PASS at ${at(2)}${tail}\n\n<!-- vs-verdict reviewer=neon round=2 verdict=CODE_PASS at=${at(2)} -->`), /PR 2: Tier 2 needs CODE PASS from two.*Found: codex\./]),
     ['round 4 with no Chair ruling', says('Astra blind review R4: FIX FIRST at ' + at(3), neon, astra), /PR 2: round 4 ended in FIX FIRST/],
     ['a round 4 review with no Chair ruling', (w, pr) => pr.reviews.push(round4('COMMENTED')), /PR 2: round 4 ended in FIX FIRST/],
     ['a Board request for changes', (w, pr) => pr.reviews.push({ user, state: 'CHANGES_REQUESTED' }), /PR 2: the Board has requested changes/],
@@ -1336,19 +1578,18 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['a conflict', info({ mergeable: false }), /PR 2: it conflicts/], ['unknown mergeability', info({ mergeable: null }), /has not worked out/], ['an auto-merge that is no squash', info({ auto_merge: { merge_method: 'rebase' } }), /not squash/],
     ['a failed preflight', w => { w.preflight = ({ pr }) => ({ ok: pr !== '2', rows: [{ name: 'scope', ok: pr !== '2', detail: 'Outside' }] }); }, /PR 2 preflight: scope: Outside/],
     ['a preflight on an older main', w => { w.preflight = ({ pr }) => ({ ok: true, rows: [], base: pr === '2' ? 'f'.repeat(40) : TIP }); }, /\n- PR 2 preflight: it ran on main at f{40}, and main is at d{40}\. Run the batch again$/], ['a preflight that names no main', w => { w.preflight = () => ({ ok: true, rows: [] }); }, /PR 1 preflight: it ran on main at no known commit/],
-    ['a tier 0 PR of 150 lines', info({ additions: 149 }), /tier 0 is under 150/, { tier0: ['2'] }], ['an unknown author', info({ head: { sha: at(2), ref: 'work/x', repo: { full_name: REPO } } }), /Pass --author-family/],
+    ['a tier 0 PR of 151 lines', (w, pr) => { pr.files = [{ filename: 'docs/a.md', additions: 151 }]; }, /PR 2: it is named tier 0, and its diff is tier 1 \(151 changed lines, over the 150 of tier 0\)/, { tier0: ['2'] }], ['an unknown author', info({ head: { sha: at(2), ref: 'work/x', repo: { full_name: REPO } } }), /Pass --author-family/],
     ['every problem at once', (w, pr) => { pr.checks = null; w.prs[1].info.draft = true; w.runs = []; }, [/PR 1: it is a draft/, /PR 2: All checks is pending/, /main: no main checks run/]],
     ...CHAIRED.flatMap(text => ['\n', '\r\n', '\r'].map(eol => [`the ruling ${JSON.stringify(text)} with ${JSON.stringify(eol)}`, (w, pr) => chaired(text.replace(/\n/g, eol))(pr), /PR 2: A review still holds this PR: board DELAY THE MERGE$/])),
     ['a ruling edited to take the passes back', (w, pr) => chaired('Board Chair: cleared for R5, but do not use this pass.')(pr), /PR 2: A review still holds this PR: board WITHDRAWN$/],
     ...['\n', '\r\n', '\r'].flatMap(eol => ['Do not\nauto-merge.', 'No longer a\npass.', 'Do not auto-merge\nuntil the bench\nrow is green.', 'The test failed, so please hold this PR.', 'The test failed, so keep auto-merge\noff.'].flatMap(line => [
-      [`${JSON.stringify(line)} with ${JSON.stringify(eol)} edited in above the tag of a pass`, says(neon, `${astra}\n\n${line}\n\n${tagLine('astra', 1, 'CODE_PASS', at(2))}`.replace(/\n/g, eol)), STOPPED],
+      [`${JSON.stringify(line)} with ${JSON.stringify(eol)} edited into a pass`, says(neon, `${astra}\n\n${line}`.replace(/\n/g, eol)), STOPPED],
+      [`${JSON.stringify(line)} with ${JSON.stringify(eol)} edited in above a tag of another commit`, says(neon, `${astra}\n\n${line}\n\n${tagLine('astra', 1, 'CODE_PASS', at(3))}`.replace(/\n/g, eol)), STOPPED],
       [`${JSON.stringify(line)} with ${JSON.stringify(eol)} under a heading that names no review`, says(neon, astra, ('## Astra update\n\nRegression found. ' + line).replace(/\n/g, eol)), STOPPED],
       [`${JSON.stringify(line)} with ${JSON.stringify(eol)} in a later review`, (w, pr) => pr.reviews.push(later(line, eol)), STOPPED]])),
   ]) for (const checkOnly of [false, true]) batch('refuses ' + name + (checkOnly ? ', check only' : ''), change, [1, 2], want, { ...options, checkOnly });
-  batch('one pass is enough for a named tier 0 PR', says(neon), [1, 2], /^Batch merged: 1, 2/, { tier0: ['2'], writes: lands([1, 2]) });
   check('waits while GitHub works out mergeability', batch('mergeability that arrives late', (w, pr) => { pr.info.mergeable = null; w.on = () => { if (w.waits === 3) pr.info.mergeable = true; }; }, [1, 2], /^Batch merged/, { writes: lands([1, 2]) }).waits === 4);
   // A stop halfway says what landed, takes its approval back and never touches PR 3.
-  const once = (event, change) => w => { w.on = now => { if (now === event) change(w.prs[2], w); }; };
   const stopped = why => [new RegExp('Batch stopped at PR 2: .*' + why), /Merged: 1\. Stopped: 2\. Not tried: 3\.$/];
   batch('a failed merge stops it', (w, pr) => { pr.refuse = 'HTTP 405'; }, [1, 2, 3], stopped('HTTP 405.*approval was dismissed'), { writes: [...lands([1, 2]), 'dismissals 2'] });
   for (const [name, change, why] of [['a push', pr => { pr.info.head.sha = at(3); }, 'head changed'], ['a hold', pr => pr.comments.push(said('Astra blind review R2: FIX FIRST at ' + at(2))), 'still holds'], ['checks that turned red', pr => { pr.checks = 'failure'; }, 'All checks is red'], ['a veto', pr => pr.reviews.push({ user, state: 'CHANGES_REQUESTED' }), 'requested changes']]) {
@@ -1356,7 +1597,7 @@ for (const args of [carry, { ...merge, receipt }]) {
     if (name !== 'a push') batch(name + ' after the approval stops it', once('reviews 2', change), [1, 2, 3], stopped(why), { writes: [...lands([1]), 'reviews 2', 'dismissals 2'] });
   }
   for (const line of ['The test failed, so please hold this PR.', 'The test failed, so keep auto-merge\noff.']) for (const [name, change] of [
-    ['edited into the tagged pass', pr => { pr.comments[1] = said(`${astra}\n\n${line}\n\n${tagLine('astra', 1, 'CODE_PASS', at(2))}`); }], ['in a later review', pr => pr.reviews.push(later(line))]]) {
+    ['edited into the pass', pr => { pr.comments[1] = said(`${astra}\n\n${line}`); }], ['in a later review', pr => pr.reviews.push(later(line))]]) {
     batch(`${JSON.stringify(line)} ${name} after the first merge stops it`, once('merge 1', change), [1, 2, 3], stopped('still holds'), { writes: lands([1]) });
     batch(`${JSON.stringify(line)} ${name} after the approval stops it`, once('reviews 2', change), [1, 2, 3], stopped('still holds'), { writes: [...lands([1]), 'reviews 2', 'dismissals 2'] });
   }
@@ -1404,7 +1645,7 @@ for (const args of [carry, { ...merge, receipt }]) {
     const w = batch('a first run that ends green in the second before the last PR lands', once('merge 2', (pr, now) => ends('success')(now)), [1, 2], /^Batch merged: 1, 2\. The next main checks run tests them together/, { writes: lands([1, 2]) });
     const tells = (reviews, number) => { const got = batchIn(reviews, 'rcbailey12', number); return got?.start === TIP && got.prs.join() === '1,2'; };
     check('its approvals tell plan.js where the batch started, and with which PRs', [1, 2].every(n => tells(w.prs[n].reviews, n) && batchIn(w.prs[n].reviews, 'someone', n) === null));
-    const small = batch('a batch with a tier 0 PR', says(neon), [1, 2], /^Batch merged: 1, 2/, { tier0: ['2'], writes: lands([1, 2]) });
+    const small = batch('a batch with a tier 0 PR', both(all('0B'), says(neon)), [1, 2], /^Batch merged: 1, 2/, { tier0: ['2'], writes: lands([1, 2]) });
     check('its approvals tell the same', [1, 2].every(n => tells(small.prs[n].reviews, n)));
     const late = batch('the same when the last merge request timed out', (now, pr) => { pr.refuse = 'timed out'; once('dismissals 2', () => { ends('success')(now); now.land('2'); })(now); }, [1, 2], /^Batch merged: 1, 2/, { writes: [...lands([1, 2]), 'dismissals 2'] });
     check('a dismissed approval still tells it', late.prs[2].reviews[0].state === 'DISMISSED' && tells(late.prs[2].reviews, 2));
@@ -1545,11 +1786,13 @@ for (const args of [carry, { ...merge, receipt }]) {
   batch('a tip that never arrives', w => { w.lag = 99; }, [1, 2], /^threw Batch stopped after PR 1 merged: main is at d{40}, not at its squash 1{40}/, { writes: lands([1]) });
   batch('a merge with no squash commit', w => { const land = w.land; w.land = n => { land(n); w.prs[1].info.merge_commit_sha = null; }; }, [1, 2], /stopped after PR 1 merged: GitHub gave no squash commit for it/, { writes: lands([1]) });
   const cli = (...args) => spawnSync(process.execPath, [path.join(__dirname, '../../../tools/pc/review_verdict.js'), ...args], { encoding: 'utf8', env: { ...process.env, PATH: '', Path: '' } });
-  for (const [name, args, want] of [['--check-only outside a batch is refused', ['1', SHA, 'board', 'MERGE', 'no-ryan-signoff', __filename, '--check-only'], /only go with batch/], ['--repair-main in a batch is refused', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--repair-main'], /never do/],
+  for (const [name, args, want] of [['--check-only outside a batch is refused', ['1', SHA, 'board', 'MERGE', 'no-ryan-signoff', __filename, '--check-only'], /only go with batch/],
+    ...[['--tier1', '1'], ['--tier2', '1'], ['--max-tier', '1']].map(flag => [flag[0] + ' outside a batch is refused', ['1', SHA, 'board', 'MERGE', 'no-ryan-signoff', __filename, ...flag], /only go with batch/]),
+    ['the command line reads the top tier', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--max-tier', '3'], /--max-tier is 0, 1 or 2/], ['the command line reads the tier 1 names', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--tier1', '3'], /PR 3 is named tier 1 but is not in the batch/], ['the command line reads the tier 2 names', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--tier2', '3'], /PR 3 is named tier 2 but is not in the batch/], ['--repair-main in a batch is refused', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--repair-main'], /never do/],
     ['the command line reads its pins', ['batch', '1@' + at(1), '1@' + at(1).toUpperCase(), 'no-ryan-signoff', __filename], /PR 1 is in the batch twice/]]) { const r = cli(...args); check(name, r.status === 1 && want.test(r.stderr)); }
 }
 
 if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }
 console.log('PASS: only MERGE and APPROVE invoke `gh pr merge --auto --squash`; PASS, CODE PASS, FIX FIRST and BLOCKING stay comment-only; R594 red-main lock and carry-forward fail closed');
 
-module.exports = { inputGlobs: ['tools/pc/review_verdict.js', '.github/workflows/main_checks.yml', 'tools/ci/plan.js', 'tools/ci/pr_preflight.js', 'tools/ci/rebase_equiv.js', 'tools/ci/pre_push_lint.js', 'tools/pc/facts.json', 'contrib/opus/tools/review_verdict_tests.js'] };
+module.exports = { inputGlobs: ['tools/pc/review_verdict.js', '.github/workflows/main_checks.yml', 'tools/ci/plan.js', 'tools/ci/pr_preflight.js', 'tools/ci/review_tier.js', 'tools/ci/rebase_equiv.js', 'tools/ci/pre_push_lint.js', 'tools/pc/facts.json', 'contrib/opus/tools/review_verdict_tests.js'] };

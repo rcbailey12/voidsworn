@@ -207,6 +207,64 @@ assert.match(reportWaiting(reviews), /## Needs fix \(6\)/);
   assert.equal(result([next, fourth, { ...clear, created_at: t(6), updated_at: t(1) }]), 'held');
   assert.equal(result([next, fourth, clear, post(2, 'Board Chair: HOLD')]), 'held');
   assert.equal(result([next, fourth, post(4, 'Chair Gate: cleared for R5, but please delay the merge.')]), 'held');
+
+  // Issue 4736: the Chair gate stands at three failed rounds, and its tag clears or holds it. where_ryan_plays_tests.js runs this reader,
+  // review_verdict.js and the Python gate on one larger table.
+  const chairTag = (action, round, at = head) => '<!-- vs-chair action=' + action + ' round=' + round + ' at=' + at + ' -->';
+  const holdTag = (who, at = head) => '<!-- vs-hold reviewer=' + who + ' at=' + at + ' -->';
+  const second = post(5, fix.replace('R1', 'R2')), third = post(5, fix.replace('R1', 'R3')), passed = post(3, pass.replace('R1', 'R4'));
+  assert.equal(result([passed, second]), 'reviewed');
+  assert.equal(sweep([passed, third]).needsFix[0]?.reason, 'Chair Gate');
+  assert.equal(result([passed, third, post(4, 'Chair Gate: cleared (R4 stop clauses).')]), 'reviewed');
+  const ruling = (round, at, top = 'Chair Gate: cleared') => post(1, top + '\n\n' + chairTag('clear', round, at));
+  assert.equal(result([passed, third, post(4, 'Chair Gate: cleared\n\nHold on to the queue, and never stop a request.\n\n' + chairTag('clear', 3))]), 'reviewed');
+  assert.equal(result([passed, third, post(4, 'Do not clear this.\n\n' + chairTag('clear', 3))]), 'held');
+  // A clear is for one stop, of its round or an earlier one, at the commit that failed or this head (Astra and Neon on 4757).
+  for (const [round, at, want] of [[3, head, 'reviewed'], [4, head, 'reviewed'], [2, head, 'held'], [3, other, 'held'], [9, other, 'held']]) assert.equal(result([passed, third, ruling(round, at)]), want, 'round 3 and a clear of round ' + round + ' at ' + at.slice(0, 4));
+  const before = post(5, third.body.replace(head, other));   // round 3 failed on the commit before this head
+  for (const [at, want] of [[head, 'reviewed'], [other, 'reviewed'], ['c'.repeat(40), 'held']]) assert.equal(result([passed, before, ruling(3, at)]), want, 'round 3 failed on an older commit, and a clear at ' + at.slice(0, 4));
+  for (const [on, round, at, want] of [[3, 1, head, 'held'], [2, 1, head, 'held'], [3, 3, other, 'held'], [3, 3, head, 'reviewed']]) assert.equal(result([passed, post(2, chairTag('hold', on)), ruling(round, at)]), want, 'a hold of round ' + on + ' and a clear of round ' + round);
+  // Astra on 4757: a pass tag of round 2 was left under a plain FIX FIRST of round 3. The commit on that line failed, not the one of the tag.
+  const older = 'c'.repeat(40), leftover = post(5, third.body.replace(head, other) + '\n\n' + tag.replace(head, older).replace('round=1', 'round=2'));
+  for (const [at, want] of [[other, 'reviewed'], [older, 'held'], [head, 'reviewed']]) assert.equal(result([passed, leftover, ruling(3, at)]), want, 'round 3 over a leftover tag, and a clear at ' + at.slice(0, 4));
+  for (const words of ['(R4 only if tests pass)', '(R4 pending test results)', '(R4 _pending_)', '(R4 __HOLD__)']) {
+    assert.equal(result([passed, third, ruling(3, head, 'Chair Gate: cleared ' + words)]), 'held', words);
+    assert.equal(result([passed, third, post(1, 'Chair Gate: cleared ' + words)]), 'held', words + ' with no tag');
+  }
+  // Line 1 of a clear is the plain ruling, and line 1 of a pass the plain verdict. Any more words there take it back (Neon's repros on 4757).
+  for (const top of ['Chair Gate: cleared, but DO NOT MERGE.', 'Chair Gate: cleared, but FIX FIRST.', 'Astra 6.3 blind review R3: FIX FIRST at ' + head, 'Chair Gate: not a new merge gate.', 'Not a merge blocker.\n\nDo not merge.', 'The PR is split.']) assert.equal(result([passed, third, ruling(3, head, top)]), 'held', top);
+  for (const tail of [' - FIX FIRST', ', FIX FIRST', ' (DO NOT MERGE)', ' (HOLD)', ' (conditional on fixing crash)', ': no longer a pass', ' - VETO', '|FIX FIRST', ', or ' + other]) for (const beside of [[], [passed]]) {
+    assert.notEqual(result([...beside, post(1, pass + tail + '\n\n' + tag)]), 'reviewed', pass + tail);
+  }
+  for (const tail of [', ' + other, ' (' + other + ')']) assert.notEqual(result([post(1, pass + tail + '\n\n' + tag)]), 'reviewed', 'a second commit: ' + tail);
+  assert.equal(result([passed, third, post(4, '> ' + chairTag('clear', 3))]), 'held');
+  assert.equal(result([passed, post(2, chairTag('hold', 1, other))]), 'held');
+  assert.equal(result([passed, post(2, chairTag('hold', 1)), post(1, chairTag('clear', 1))]), 'held');
+  assert.equal(result([passed, post(2, chairTag('hold', 1)), ruling(1, head)]), 'reviewed');
+  // A valid tag is all that is read, by the older words of this file too. The same words without one still count.
+  const loud = pass + '\n\nHold this PR (never passing `{}`). DO NOT MERGE unless R._end_hold is off.';
+  assert.equal(result([post(2, loud)]), 'held');
+  assert.equal(result([post(2, loud + '\n\n' + tag)]), 'reviewed');
+  for (const below of ['', '\n\n' + tag]) assert.equal(headReviewed(head, [], [post(2, pass), post(1, 'Board HOLD (the queue)' + below)]), false);
+  // A vs-hold holds every head until that reviewer passes this one.
+  assert.equal(result([passed, post(2, holdTag('neon', other))]), 'held');
+  assert.equal(result([post(4, holdTag('neon', other)), passed]), 'reviewed');
+  assert.equal(result([post(4, holdTag('astra')), passed]), 'held');
+  const held = review('Not yet.\n\n' + holdTag('neon', other), 'COMMENTED', other);   // two hours ago
+  assert.equal(result([passed], [held]), 'held');
+  assert.equal(result([post(1, pass)], [held]), 'reviewed');
+  // An Artoo note that calls itself no merge gate is nothing to fix (comment 8100199749 on PR 4731). A real stop in one still is.
+  const note4731 = '**Artoo\u2019s review:** Small remaining live sweep classification gap (not a new merge gate). At R2 `' + head + '`, every exact-head Artoo review opener is a standing fix. Please distinguish actionable holds.';
+  assert.equal(result([passed, post(2, note4731)]), 'reviewed');
+  assert.equal(result([post(2, note4731)]), 'waiting');
+  assert.equal(sweep([passed, post(2, note4731.replace(' (not a new merge gate)', ''))]).needsFix[0]?.reason, 'Artoo');
+  assert.equal(result([passed, post(2, note4731 + '\n\nDo not merge this PR.')]), 'held');
+  // On the account's own PR the merge order is a review that only comments. It counts at this head alone, and lifts no hold.
+  const order = 'Board (review): MERGE at ' + head + '\n\nAll checks are green.';
+  assert.equal(result([], [review(order)]), 'reviewed');
+  assert.equal(result([], [review(order.replace(head, other), 'COMMENTED', other)]), 'waiting');
+  assert.equal(result([], [review('Thanks.')]), 'waiting');
+  for (const h of [1, 5]) assert.equal(result([post(h, 'Board: HOLD')], [review(order)]), 'held');
 }
 // Artoo on PR 3905: Neon's delta-look opener at the head is a blocker; a plain look status note is not a review.
 const lookOpener = analyzeWaiting({ pulls: [pr(51), pr(52)], comments: [

@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
-const { JOBS, BATCH_ON, batchIn, checkPlan, gameChecks, makePlan, verify } = require('../../../tools/ci/plan');
+const { JOBS, BATCH_ON, BATCH_MAX, TIER_2_MAX, batchIn, checkPlan, gameChecks, makePlan, verify } = require('../../../tools/ci/plan');
 const { isDoc } = require('../../../tools/ci/docs_only');
 const { buildChecks, standingShards, selectionSkips, LINUX_CI_WINDOWS_HARNESS_SKIPS } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
@@ -392,7 +392,7 @@ const reviewed = reviews => ({ MAIN_REVIEWS: JSON.stringify(reviews) });
 const prOf = commit => parseInt(commit.slice(0, 8), 16);
 
 // Issue 4427: a push to main runs what changed since the last green run. No proved diff, or a CI change, runs everything.
-function mainPushes({ pin, pushes, batch, mainDocs, mainRules, mainA16, mainEnv, runChanges, land }) {
+function mainPushes({ pin, pushes, batch, six, mainDocs, mainRules, mainA16, mainEnv, runChanges, land }) {
   const plan = (sha, runs, extra = {}) => runChanges({ ...mainEnv, CI_PREPARE: '1', GITHUB_SHA: sha, ...runs, ...extra });
   const planned = (sha, green, extra) => plan(sha, greenAt(green), extra).values;
   const shape = p => [p.run_standing, p.run_game, p.run_a16, p.run_parity, p.run_rules_safety, p.run_godot_prepare, p.game_mode, p.game_shards, p.skip_rows];
@@ -507,13 +507,71 @@ function mainPushes({ pin, pushes, batch, mainDocs, mainRules, mainA16, mainEnv,
   assert.deepEqual(shape(plan(repair, greenAt(ran(last, '10:45:00', 'failure'), ran(rules, '10:00:04'), before), landedBy(order(pin))).values), all, 'a repair after a batch whose last run failed');
   assert.deepEqual(shape(plan(repair, greenAt(ran(rules, '10:00:04'), before), reviewed({ [repair]: [order(pin, {}, [rules, repair].map(prOf))] })).values), all, 'a batch that another merge slipped into');
   assert.deepEqual(shape(plan(repair, greenAt(ran(rules, '10:00:04'), before), reviewed({ [rules]: [order(pin, {}, [rules, repair].map(prOf))] })).values), all, 'the same when somebody else landed its last PR');
-  assert.deepEqual(shape(plan(repair, greenAt(before), reviewed({ [repair]: null })).values), all, 'only the two merges after the base are looked up');
   for (const [label, second] of [['failed', ran(last, '10:45:00', 'failure')], ['was dropped', ran(last, '10:45:00', 'cancelled')], ['turned green in a rerun after the repair landed', ran(last, '11:30:00')]]) {
     assert.deepEqual(shape(plan(repair, greenAt(second, ran(rules, '10:20:00'), before)).values), all, 'a repair after a last run that ' + label);
   }
   const settled = plan(repair, greenAt(ran(last, '10:45:00'), ran(rules, '10:20:00'), before));
   assert.deepEqual(shape(settled.values).slice(0, 8), docsOnly.slice(0, 8), 'a log-only commit does not end the green base');
   assert.match(settled.log, new RegExp('Compared with the last green main commit ' + last + '$', 'm'));
+  // Issue 4736: on the account's own PR the merge order is a review that only comments, and it says the same.
+  land(last);
+  const receipt = (...rest) => ({ ...order(...rest), state: 'COMMENTED' });
+  assert.deepEqual(shape(plan(last, early, reviewed({ [rules]: [receipt(pin)], [last]: [receipt(pin)] })).values), both, 'a last PR with a COMMENTED order in a batch');
+  assert.deepEqual(shape(plan(last, early, reviewed({ [rules]: [receipt(pin)], [last]: [receipt('')] })).values), both, 'a last PR with a COMMENTED order of its own that the first one names');
+  assert.deepEqual(batchIn([one({ state: 'COMMENTED' })], 'fixture', 2), found, 'batch order that only comments');
+  // Up to 6 PRs, and more than 3 only when the line gives each of them tier 0 or 1.
+  assert.deepEqual([BATCH_MAX, TIER_2_MAX], [6, 3]);
+  const tiered = (prs, plain = [], named = {}) => prs.map((pr, i) => `PR ${pr} (${named[pr] ?? (plain.includes(pr) ? '' : `tier ${i % 2}, `)}CODE PASS from codex and neon)`).join(', ') + '.';
+  const wide = (prs, { start = pin, plain, named, ...more } = {}) => ({ ...receipt(''), body: 'Board (review): MERGE at ' + 'e'.repeat(40) + '\n\nNotes.\n\n' + BATCH_ON + start + ': ' + tiered(prs, plain, named) + '\n\n<!-- review_verdict run x -->', ...more });
+  for (const count of [2, 3, 4, 5, 6]) {
+    const prs = [1, 2, 3, 4, 5, 6].slice(0, count);
+    for (const state of ['COMMENTED', 'APPROVED', 'DISMISSED']) for (const pr of prs) assert.deepEqual(batchIn([wide(prs, { state })], 'fixture', pr), { start: pin, prs }, count + ' PRs, ' + state + ', PR ' + pr);
+    const oneHigh = () => batchIn([wide(prs, { plain: [2] })], 'fixture', 1);
+    if (count > 3) assert.throws(oneHigh, /could not be read/, count + ' PRs with one of tier 2'); else assert.deepEqual(oneHigh(), { start: pin, prs });
+    // Two tiers on one PR prove no low one, whichever comes first.
+    for (const label of ['tier 1, tier 2, ', 'tier 2, tier 1, ', 'tier 0, Tier 2, ', 'tier 1, tier 1, ', 'tier 1, no tier 2 seat, ', 'tier 2, ', 'tier 10, ', 'tier 3, ']) {
+      const two = () => batchIn([wide(prs, { named: { 2: label } })], 'fixture', 1);
+      if (count > 3) assert.throws(two, /could not be read/, count + ' PRs with one of ' + label); else assert.deepEqual(two(), { start: pin, prs }, label);
+    }
+  }
+  for (const [label, prs, options] of [['7 PRs', [1, 2, 3, 4, 5, 6, 7]], ['a PR twice', [1, 2, 2]], ['4 PRs with no tier', [1, 2, 3, 4], { plain: [1, 2, 3, 4] }]]) assert.throws(() => batchIn([wide(prs, options)], 'fixture', 1), /could not be read/, label);
+  {
+    const [, , third, fourth, fifth, sixth, after] = six, names = six.slice(0, 6).map(prOf), start6 = { head_sha: pin, updated_at: '2030-01-01T11:50:00Z' };
+    // Every run of the batch ended green one second before the next PR landed, so no time gives the batch away.
+    const quick = count => greenAt(...six.slice(0, count).map((sha, n) => ({ head_sha: sha, updated_at: `2030-01-01T12:00:${String(n * 5 + 4).padStart(2, '0')}Z` })).reverse(), start6);
+    const orders = (landed, said) => reviewed(Object.fromEntries(landed.map(n => [six[n], [said]])));
+    land(sixth);
+    const whole = shape(planned(sixth, pin)), last6 = shape(planned(sixth, fifth));
+    assert.deepEqual([whole.slice(0, 8), last6.slice(0, 8)], [both.slice(0, 8), docsOnly.slice(0, 8)], 'the batch of 6 has the rules PR in it, and its last PR is docs only');
+    assert.deepEqual(shape(plan(sixth, quick(5)).values), last6, '6 single merges, each on a green main');
+    for (const [label, extra] of [['every order', orders([0, 1, 2, 3, 4, 5], wide(names))], ['every order, landed in another sequence', orders([0, 1, 2, 3, 4, 5], wide([...names].reverse()))], ['the last order alone', orders([5], wide(names))], ['approvals', orders([0, 1, 2, 3, 4, 5], wide(names, { state: 'APPROVED' }))]]) {
+      const { values, log } = plan(sixth, quick(5), extra);
+      assert.deepEqual(shape(values), whole, 'a batch of 6 with ' + label);
+      assert.match(log, new RegExp('Compared with the last green main commit ' + pin + '\\. Passed over 5 newer green'), label);
+    }
+    assert.deepEqual(shape(plan(sixth, quick(1), orders([0], wide(names))).values), whole, 'the first run of a batch whose other PRs somebody else landed');
+    // What cannot be right proves nothing: a tier 2 PR among 6, too many PRs, a start nobody knows, and one from before the last green run.
+    for (const [label, bad] of [['one PR of tier 2', wide(names, { plain: [names[3]] })], ['7 PRs', wide([...names, 7])], ['an unknown start', wide(names, { start: 'd'.repeat(40) })], ['a start older than the green main', wide(names, { start: mainDocs })]]) {
+      const { values, log } = plan(sixth, quick(5), orders([0, 1, 2, 3, 4, 5], bad));
+      assert.deepEqual(shape(values), everything, 'a batch of 6 with ' + label);
+      assert.match(log, /Full sweep: /, label);
+    }
+    // A second batch, on the green main that the third PR left.
+    assert.deepEqual(shape(plan(sixth, quick(3), orders([3, 4, 5], wide(names.slice(3), { start: third }))).values).slice(0, 8), docsOnly.slice(0, 8), 'a batch that starts at the newest green run');
+    // It stopped after 3 of its 6. The third PR is the tip then, and the one after that lands by itself.
+    land(third);
+    assert.deepEqual(shape(plan(third, quick(2), orders([0, 1, 2], wide(names))).values), shape(planned(third, pin)), 'a batch of 6 that stopped after 3');
+    land(fourth);
+    const stopped = orders([0, 1, 2], wide([...names.slice(0, 3), 7, 8, 9]));
+    assert.deepEqual(shape(plan(fourth, quick(3), stopped).values).slice(0, 8), docsOnly.slice(0, 8), 'another PR after a green stopped batch');
+    assert.deepEqual(shape(plan(fourth, quick(2), stopped).values), shape(planned(fourth, pin)), 'another PR after a stopped batch whose last run is not green');
+    // A base is asked about the 5 merges after it, which is every other PR of a batch, and about no more.
+    land(after);
+    const later = shape(planned(after, pin));
+    assert.deepEqual(shape(plan(after, greenAt(start6), reviewed({ [sixth]: null, [after]: null })).values), later, 'the sixth merge after the base is not looked up');
+    assert.deepEqual(shape(plan(after, greenAt(start6), reviewed({ [fifth]: null })).values), everything, 'the fifth one is');
+    assert.deepEqual(shape(plan(after, quick(1), orders([5], wide(names))).values), later, 'a merge after a batch whose first run is the newest green one');
+  }
   land(pin);
   assert.deepEqual(shape(planned(pin, mainA16)), everything, 'a push with no changed files');
   const workflow = prepareTexts().get('main_checks.yml');
@@ -596,6 +654,11 @@ async function realGit() {
   landAt('10:30:00', 'HANDOFF.md', 'a Board log');
   batch.repair = landAt('11:00:00', 'docs/repair.md', 'a repair');
   git('branch', 'push-batch', batch.repair);
+  // Issue 4736: the 6 PRs of a batch, five seconds apart, and one more merge after it.
+  git('checkout', '-q', '--detach', pin);
+  const six = [0, 1, 2, 3, 4, 5].map(n => landAt(`12:00:${String(n * 5).padStart(2, '0')}`, n ? `docs/six_${n}.md` : 'godot/rules/rules.gd', 'PR ' + (n + 1) + ' of 6'));
+  six.push(landAt('12:30:00', 'docs/after_six.md', 'after the batch'));
+  git('branch', 'push-six', six.at(-1));
   git('checkout', '-q', 'main');
   git('remote', 'add', 'origin', '.');
   git('clone', '-q', cwd, trusted);
@@ -647,7 +710,7 @@ cp.execFileSync = (command, args, ...rest) => {
   git('checkout', '-q', '--detach', pin);
   trust(pin);
   assert.equal(runChanges({ ...env, GITHUB_SHA: pin, ...greenAt(mainDocs) }).values.run_parity, 'true');
-  mainPushes({ pin, pushes, batch, mainDocs, mainRules, mainA16, mainEnv, runChanges, land: sha => { git('checkout', '-q', '--detach', sha); trust(sha); } });
+  mainPushes({ pin, pushes, batch, six, mainDocs, mainRules, mainA16, mainEnv, runChanges, land: sha => { git('checkout', '-q', '--detach', sha); trust(sha); } });
   git('checkout', '-q', '--detach', pin);
   const shallow = path.join(tmp, 'shallow');
   git('branch', 'main-docs', mainDocs);

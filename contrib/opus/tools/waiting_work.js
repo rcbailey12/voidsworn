@@ -28,7 +28,7 @@ function loadVerdicts() {
     throw new Error('Cannot load tools/pc/review_verdict.js. Restore the parser and its dependencies in the stale_work.yml sparse checkout before running the sweep.', { cause });
   }
 }
-const { timeline, verdictsAt, looseAt, round4ChairGate } = loadVerdicts();
+const { timeline, verdictsAt, looseAt, round4ChairGate, opening, advisoryNote } = loadVerdicts();
 
 const HOUR = 3600e3;
 const FLAG_HOURS = 2;
@@ -399,10 +399,13 @@ const githubPost = post => typeof post.user === 'string' ? { ...post, user: { lo
 const posted = post => post.created_at ?? post.submitted_at;
 const changed = post => Date.parse(post.updated_at) > Date.parse(posted(post)) ? post.updated_at : posted(post);
 
+// Issue 4736: a comment with a valid machine tag is read by review_verdict.js alone, never by the older words below.
+const tagsOf = post => { const { said, alone } = opening(post.body); return alone ? said : null; };
+
 // Legacy job parking commands (PR 3381) predate the issue's Hold: field. They park the whole job.
 function parking(post) {
   const line = (post.body || '').split(/[\r\n]/, 1)[0].replaceAll('**', '').trim().toUpperCase();
-  if (!BOARD_USERS.includes(githubPost(post).user?.login)) return null;
+  if (!BOARD_USERS.includes(githubPost(post).user?.login) || tagsOf(post)) return null;
   if (['BOARD UNHOLD', 'BOARD HOLD LIFTED', 'BOARD HOLD RELEASED'].includes(line.replace(/\.$/, ''))) return false;
   return line === 'BOARD HOLD' || line.startsWith('BOARD HOLD (') || line.startsWith('BOARD HOLD:') ? true : null;
 }
@@ -416,12 +419,14 @@ function boardHold(comments) {
 
 // Administrative and look records are separate from code reviews. Only these old report formats use short pins.
 function legacyRecord(post, sha) {
-  const text = (post.body || '').trim();
+  const text = (post.body || '').trim(), tags = tagsOf(post);
+  if (tags) return tags.some(({ verdict, sha: at }) => verdict === 'PASS' && at === sha) ? 'look' : null;
   const command = /^Board (?:review|verdict) at ([a-f0-9]{8,40}): (?:MERGE|APPROVE)$/i.exec(text);
   if (command) return sha?.startsWith(command[1].toLowerCase()) ? 'approval' : 'old';
   const visual = /^Neon review\r?\nHead: ([a-f0-9]{8,40})\r?\nVerdict: PASS$/i.exec(text);
   if (visual && sha?.startsWith(visual[1].toLowerCase())) return 'look';
-  if (/^Artoo\b.{0,30}?\breview\b/i.test(text.replace(/^[*]+/, ''))) {
+  // An Artoo note that says it is no merge gate, or non-blocking, is no finding to fix. A real stop in it is still heard as code words.
+  if (/^Artoo\b.{0,30}?\breview\b/i.test(text.replace(/^[*]+/, '')) && !advisoryNote(text.split(/[\r\n]/, 1)[0])) {
     const pin = /\b[a-f0-9]{8,40}\b/i.exec(text.split(/[\r\n]/, 1)[0])?.[0];
     if (pin && sha?.startsWith(pin.toLowerCase())) return 'Artoo';
   }
@@ -438,7 +443,8 @@ function headStatus(sha, reviews, comments, look, own = []) {
     const record = legacyRecord(post, sha);
     if (post.state && sha && post.commit_id === sha) {
       if (post.state === 'CHANGES_REQUESTED') events.push({ at: posted(post), reason: 'REQUEST CHANGES' });
-      if (post.state === 'APPROVED') events.push({ at: posted(post), approval: true });
+      // On the account's own PR the merge order is a review that only comments (issue 4736).
+      if (post.state === 'APPROVED' || (post.state === 'COMMENTED' && record === 'order')) events.push({ at: posted(post), approval: true });
     }
     if (!post.state && record === 'Artoo') events.push({ at: changed(post), reason: record });
     if (!post.state && ['approval', 'order', 'look'].includes(record)) events.push({ at: posted(post), approval: record !== 'look' });
@@ -464,7 +470,7 @@ function headStatus(sha, reviews, comments, look, own = []) {
   }
 
   // The Chair gate can outlast the head that failed. Look across commits only to date that stop.
-  if (round4ChairGate(posts).blocked) {
+  if (round4ChairGate(posts, [], sha).blocked) {
     const last = newestEdits(code).find(post => [...verdictsAt([post], undefined, own).values()].some(word => word !== 'CODE PASS'));
     return { reviewed: false, fix: { reason: 'Chair Gate', at: last && changed(last) } };
   }
