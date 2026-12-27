@@ -247,6 +247,11 @@ func _older_wins() -> void:
 	check(_marks("Ashfall Hullbreakers")[0] == [true, true, true, false] and _marks("The Chorus")[0] == [true, false, false, false], "older wins keep the campaign's own best Threat")
 	check(words.has("Threat 6 won") and words.has("Won before fleets were recorded.") and words.has("Beat Threat 3"), "older wins say what is known (%s)" % [words])
 	check(not words.any(func(t): return t.ends_with(" kills") or (t.begins_with("Threat ") and t.ends_with(" clear"))) and _row("Quitter") == null, "and guess nothing")
+	_fly(5, "nekhet", ["h_flag", "h_hunted"], [_ship("a", "d_harvester", "Cold Archive")], "veteran")
+	await _open("fallen")
+	words = _words()
+	check(words.has("Threat 3 clear") and words.has("Veteran Threat 3") and not words.has("Won before fleets were recorded."), "a recorded win after the older ones is the last fleet (%s)" % [words])
+	check(_row("Cold Archive") != null and _row("Winning fleet") != null and _marks("The Chorus")[0] == [true, false, false, false], "and the older winner keeps its own row and seal")
 
 
 func _goals() -> void:
@@ -302,6 +307,14 @@ func _orders() -> void:
 			check(C.META[order[2]].get(order[1], false) and paid[1] == paid[0] - float((C.LEGACY if order[0] == "buyLegacy" else C.HULL_VARIANTS)[order[1]].cost), "%s: %s is bought once for its price %s" % [tab, order[1], paid])
 			check(C.prog_tab == tab and absi(ui._page_scroll.scroll_vertical - at) <= 1, "%s: buying %s keeps the page where it was" % [tab, order[1]])
 		check(_asks("buyLegacy").any(func(b): return b.get_meta("press_arg", "") == "cmd2"), "%s: Command authority I opens II" % tab)
+	for owned in [false, true]:
+		_reset()
+		C.META.renown = 500.0
+		if owned: C.META.variants["d_jackal_h"] = true   # what finishing the Eclipse story records
+		await _open("variants")
+		var told := _words(_row(C.HULL_VARIANTS.d_jackal_h.n))
+		check(told.has("In your shipyards") == owned and told.any(func(t): return t.ends_with("Finish the Eclipse story to unlock it.")) != owned, "a story variant %s (%s)" % ["is owned once its story ends" if owned else "names its story", told])
+		check(not _asks("buyVariant").any(func(b): return b.get_meta("press_arg", "") == "d_jackal_h"), "and it is never for sale")
 	_reset()
 	C.META.renown = 15.0
 	await _open("variants")
@@ -348,13 +361,14 @@ func _hovers() -> void:
 
 func _exits() -> void:
 	_veteran_profile(true)
-	await _open("mastery")
-	for ask in _asks("lineage").filter(func(b): return b.get_meta("press_arg", "") == "vex"): ask.pressed.emit()
-	for i in 4: await process_frame
-	check(C.page.kind == "lineage" and C.page.data.id == "vex", "View lineage tree opens Vex's tree")
-	ui.esc_back()
-	for i in 4: await process_frame
-	check(C.page.kind == "legacy" and _lit() == "Doctrine", "and Back returns to Doctrine")
+	for tab in ["mastery", "favour", "heat"]:
+		await _open(tab)
+		for ask in _asks("lineage").filter(func(b): return b.get_meta("press_arg", "") == "vex"): ask.pressed.emit()
+		for i in 4: await process_frame
+		check(C.page.kind == "lineage" and C.page.data.id == "vex", "%s: View lineage tree opens Vex's tree" % tab)
+		ui.esc_back()
+		for i in 4: await process_frame
+		check(C.page.kind == "legacy" and _lit() == "Doctrine", "%s: and Back returns to Doctrine" % tab)
 	for ask in _tabs().filter(func(b): return b.text == "Triumphs"): ask.pressed.emit()
 	for i in 4: await process_frame
 	check(C.prog_tab == "fallen", "a tab press opens its pillar")
