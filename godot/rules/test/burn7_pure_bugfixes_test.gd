@@ -37,6 +37,7 @@ func _init() -> void:
 	wall()
 	wall_mounts()
 	reserve()
+	growth()
 	feast()
 	armor()
 	vector()
@@ -170,6 +171,32 @@ func reserve() -> void:
 	B["terrain"] = {}; B["round"] = 3; R.treeRoundStart()
 	want(u.treeOff == 0 and u.hp == u.maxHp and u.sec.values().all(func(s): return s.hp == s.max and not s.get("broken")) and forward.off == 0,
 		"reserve enters with every section and its prow gun restored")
+	fresh("thale", ["warden", "ascendant"], ["c_raider"], ["B:0:1"])
+	u = api.unit(B.treeReserve[0])
+	R.damageSection(u, "prow", u.sec.prow.max, E[0])
+	var edge = R.edgeHex("player")
+	for h in R.boardHexes():
+		if h.q != edge.q or h.r != edge.r: B.terrain[R.hkey(h.q, h.r)] = "rock"
+	want(R.hx2(u) and R.edgeHex("player") != null, "one empty hex for a two-hex reserve")
+	B["round"] = 2; R.treeRoundStart()
+	want(u.treeOff == 1 and B.treeReserve.has(u.id) and u.sec.prow.broken, "no room for the bow, no reserve repair")
+
+func growth() -> void:
+	fresh("mending", ["b_brood", "b_brood", "b_brood"], ["c_raider"], ["A:0:0", "A:1:1"])
+	var plain = P[0]; var chosen = P[1]; var deep = P[2].sec.prow
+	B["treeChoices"] = {"ship": chosen.id}
+	for u in [plain, chosen]: R.damageSection(u, "prow", 1, E[0])
+	R.damageSection(P[2], "prow", deep.max - 1, E[0])
+	want(R.useCommand("player") and plain.sec.prow.hp == plain.sec.prow.max and chosen.sec.prow.hp == chosen.sec.prow.max, "surge fills both prows")
+	var first = deep.hp - 1
+	# Only the prows were damaged during the surge. Both ships take the same new wound before the repeat.
+	for u in [plain, chosen]:
+		R.damageSection(u, "mid", 5, E[0])
+		want(u.sec.mid.hp == u.sec.mid.max - 5, "new midships damage before the repeat")
+	B["round"] += 1; R.treeRoundStart()
+	want(chosen.sec.mid.hp == chosen.sec.mid.max, "Grow Where It Hurts redirects the repeat to the new wound")
+	want(plain.sec.mid.hp == plain.sec.mid.max - 5, "a whole prow on an unchosen ship cannot pass its repair to midships")
+	want(first > 0 and deep.hp == 1 + 2 * first, "a still damaged section gets the same repair twice")
 
 func feast() -> void:
 	for missing in [50, 2]:
@@ -208,7 +235,8 @@ func cards() -> void:
 		Array(lines).any(func(line): return line.contains("d_jackal_h") and line.contains("15 less hull (67)")), "Archive guard hull and unlock text")
 	var trees = R.LINEAGE_TREES
 	want(trees.matriarch.branches.A.tiers[0][0].d == "Your largest pod releases one more spore wing than the others.", "largest pod card")
-	want(trees.mending.branches.A.tiers[1][1].d.contains("another damaged section"), "Growth Holds the Wound fallback")
+	var repeat: String = trees.mending.branches.A.tiers[1][1].d
+	want(repeat.contains("same amount at the start of the next round") and repeat.contains("Only the ship chosen for Grow Where It Hurts can heal another damaged section"), "Growth Holds the Wound fallback")
 	var answer: String = trees.thale.branches.A.tiers[2][1].d.to_lower()
 	want(answer.contains("strongest") and answer.contains("braced") and answer.contains("once per ship per battle"), "Wall Answers card")
 
