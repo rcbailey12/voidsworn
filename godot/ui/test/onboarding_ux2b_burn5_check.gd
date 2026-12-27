@@ -506,10 +506,7 @@ func _card(n: Dictionary) -> String:
 
 # ---------------------------------------------------------------- 6: the map page
 
-func _check_map(tag: String) -> void:
-	_new_run()
-	await _map(true, 1)
-	var legend: Control = ui.page_box.find_child("StopLegend", true, false)
+func _check_marks(legend: Control, tag: String) -> void:
 	var said := _labels(legend).map(func(l: Label) -> String: return l.text)
 	check(said.slice(-2) == ["Hunter", "Maybe"], "%s: the legend ends with both Hunter marks (%s)" % [tag, said])
 	check(GS.STOP_WORDS.values().all(func(w: String) -> bool: return w in said) and said.size() == GS.STOP_WORDS.size() + 2, "%s: and still names every stop once" % tag)
@@ -524,13 +521,23 @@ func _check_map(tag: String) -> void:
 		for i in range(1, row.size()):
 			check(row[i].get_global_rect().position.x >= row[i - 1].get_global_rect().end.x and absf(row[i].get_global_rect().get_center().y - row[0].get_global_rect().get_center().y) <= 2.0,
 				"%s: solid, Hunter, hollow, Maybe stand in one line (%d)" % [tag, i])
+
+func _check_map(tag: String) -> void:
+	_new_run()
+	await _map(true, 1)
 	var links: Control = ui.page_box.find_child("MapLinks", true, false)
+	var key := links.find_child("MapKey", true, false) as Button
+	var legend := key.get_node("StopLegend") as Control
+	_fits(key, tag + ": the key")
+	if legend.is_visible_in_tree():
+		_check_marks(legend, tag)
+		check(key.get_global_rect().encloses(legend.get_global_rect()), tag + ": the marks belong to the key")
+	else:
+		check(key.text == "Map Key" and key.focus_mode == Control.FOCUS_ALL, tag + ": compact key")
 	var column: Control = ui.page_box.find_child("OrdersSheet", true, false)
 	var bar: Control = ui.page_box.find_child("MapStatusBar", true, false)
 	_fits(bar, tag + ": the status bar")
-	check(not bar.get_global_rect().intersects(legend.get_global_rect()) and not bar.get_global_rect().intersects(links.get_global_rect()), tag + ": the bar clears the legend and links")
-	check(not legend.get_global_rect().intersects(links.get_global_rect()) and not legend.get_global_rect().intersects(column.get_global_rect()),
-		"%s: the legend keeps clear of the links and the column (%s, %s)" % [tag, legend.get_global_rect(), links.get_global_rect()])
+	check(not bar.get_global_rect().intersects(links.get_global_rect()) and not key.get_global_rect().intersects(column.get_global_rect()), tag + ": the links clear the bar and column")
 	var quits := links.find_children("SaveandQuit", "Button", true, false)
 	check(quits.size() == 1 and quits[0].tooltip_text == "Your run is saved. Continue it from the title.", tag + ": Save and Quit says the run is kept")
 	# The clock card and the strip it points at are both whole.
@@ -568,7 +575,7 @@ func _check_card(id: String, tag: String) -> void:
 	check(ui.teaching.current == id, "%s: %s is up (%s)" % [tag, id, ui.teaching.current])
 	if ui.teaching.current != id: return
 	var card: Control = ui.teaching.hud.tipcard
-	var legend: Control = ui.page_box.find_child("StopLegend", true, false)
+	var legend: Control = ui.page_box.find_child("MapKey", true, false)
 	_fits(card, "%s: %s" % [tag, id])
 	check(legend.is_visible_in_tree() and not card.get_global_rect().intersects(legend.get_global_rect()),
 		"%s: %s keeps clear of the legend (%s, %s)" % [tag, id, card.get_global_rect(), legend.get_global_rect()])

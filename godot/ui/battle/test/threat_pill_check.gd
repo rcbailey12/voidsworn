@@ -55,9 +55,9 @@ const CASES := {
 		"Every enemy ship fires a free extra volley at the best target in range, with +25% damage."],
 	"volley, Seveth": ["meridian", "khepra", 3, "REGISTRY VOLLEY", "ALL SHIPS FIRE", "FIRES IN", "1 ROUND", "COUNTER", "BRACE -55%",
 		"Every enemy ship fires a free extra volley at the best target in range, with +25% damage.\n" + BRACE_NEXT],
-	"cannon, sunward": ["sunward", "vex", 0, "SPINAL CANNON", "38 DMG", "READY IN", "2 ROUNDS", "COUNTER", "FLANK REAR", CANNON],
-	"cannon, meridian": ["meridian", "vex", 0, "SPINAL CANNON", "38 DMG", "READY IN", "1 ROUND", "COUNTER", "FLANK REAR", CANNON],
-	"cannon, eclipse": ["eclipse", "vex", 0, "SPINAL CANNON", "38 DMG", "READY", "NOW", "COUNTER", "FLANK REAR", CANNON]}
+	"cannon, sunward": ["sunward", "vex", 0, "SPINAL CANNON", "38 DMG   3-9 HEXES FORWARD", "READY IN", "2 ROUNDS", "COUNTER", "FLANK REAR", CANNON],
+	"cannon, meridian": ["meridian", "vex", 0, "SPINAL CANNON", "38 DMG   3-9 HEXES FORWARD", "READY IN", "1 ROUND", "COUNTER", "FLANK REAR", CANNON],
+	"cannon, eclipse": ["eclipse", "vex", 0, "SPINAL CANNON", "38 DMG   3-9 HEXES FORWARD", "CAN FIRE", "ON ACTIVATION", "COUNTER", "FLANK REAR", CANNON]}
 const FLEETS := {"sunward": ["penitent", "harrow"], "glasswrights": ["i_song", "i_blade"], "eclipse": ["d_harvester", "d_jackal"]}
 const ESCORT := {"sunward": "harrow", "hullbreakers": "c_raider", "glasswrights": "i_blade", "eclipse": "d_jackal", "chorus": "b_spitter", "meridian": "h_interdictor"}
 const BANNED := ["\u2013", "\u2014"]
@@ -207,11 +207,16 @@ func _read(id: String) -> Dictionary:
 	K.deal(_boss_spec(row[0], row[1]))
 	if row[2] == 0:   # no Command to announce, so the cannon is the threat. Its three clocks: two rounds, one, and loaded
 		K.R.B["cmdENext"] = null
-		K.boss()["abCd"] = {"READY IN": int(str(row[6]).left(1)), "READY": 0}[row[5]]
+		K.boss()["abCd"] = int(row[6].get_slice(" ", 0)) if row[5] == "READY IN" else 0
 	else:
 		_warn(K.R)
 		K.R.B["round"] = row[2]
 	return Watch.read(K.R, "", true)
+
+
+func _hover(id: String) -> String:
+	var row: Array = CASES[id]
+	return row[9] + ("\nSpinal cannon   CAN FIRE ON ACTIVATION\n3-9 hexes forward" if row[2] and row[0] in ["sunward", "meridian", "eclipse"] else "")
 
 
 # ---------------------------------------------------------------- WORDS
@@ -245,7 +250,13 @@ func _words() -> void:
 				var at := "%s, k %.3f, room %.0f" % [id, k, room]
 				var spec := Pill.layout(info, k, room)
 				_check(spec == Pill.layout(info, k, room), "%s: the same answer twice" % at)
-				_check(spec["size"].y == roundf(56.0 * k) and spec["segments"].map(func(s): return s["id"]) == [&"threat", &"when", &"counter"], "%s: 56 tall, red, black, green" % at)
+				var ids := [&"threat", &"when", &"counter"]
+				if info.has("cannon"):
+					ids.append(&"cannon")
+					var extra: Dictionary = spec.segments.back()
+					_segment(extra, ["", ""], k, at)
+					_check(extra.lines[0].text == "SPINAL CANNON" and extra.lines[1].text == "CAN FIRE ON ACTIVATION", at + ": separate cannon")
+				_check(spec["size"].y == roundf(56.0 * k) and spec["segments"].map(func(s): return s["id"]) == ids, "%s: all threats in one line" % at)
 				var said := []
 				for i in 3:
 					_segment(spec["segments"][i], [["#ff5530", "#170805"], ["", ""], ["#59d6a8", "#07120e"]][i], k, at)
@@ -254,10 +265,12 @@ func _words() -> void:
 				if room < free["size"].x and room != INF:
 					_check(spec["size"].x < free["size"].x, "%s: a tight line draws the words smaller" % at)
 				var icons: Array = spec["segments"].map(func(s): return s["icons"].map(func(i): return i["id"]))
-				_check(icons[0].size() == 2 and icons[0][0] == "crown" and icons[1] == [] and icons[2].size() == 1, "%s: crown and threat, none, counter (%s)" % [at, icons])
+				var want := [["crown", info.icon], [], [info.counter_icon]]
+				if info.has("cannon"): want.append(["nova"])
+				_check(icons == want or (info.has("cannon") and room < free.size.x and icons == [[], [], [], []]), "%s: glyphs or compact pair (%s)" % [at, icons])
 		var pill := Pill.new()
 		pill.info = info
-		_check(pill.words() == row[9], "%s: the hover says '%s'" % [id, pill.words()])
+		_check(pill.words() == _hover(id), "%s: the hover says '%s'" % [id, pill.words()])
 		for dash: String in BANNED:
 			_check(not (str(info) + pill.words()).contains(dash), "%s: no long dash" % id)
 		pill.free()
@@ -489,13 +502,13 @@ func _mouse() -> void:
 				h.show_tip("The board's own words.", Vector2(size) * 0.5)
 				await _point(r.get_center())
 				var says := h.dtip_text.get_parsed_text()
-				_check(h.dtip.visible and says == CASES["volley, Seveth"][9], "%s: the hover says '%s'" % [at, says])
+				_check(h.dtip.visible and says == _hover("volley, Seveth"), "%s: the hover says '%s'" % [at, says])
 				_check(not h.tip.visible, "%s: the board's hover goes" % at)
 				var box := h.dtip.get_global_rect()
 				_check(Rect2(Vector2.ZERO, Vector2(size)).encloses(box) and not box.intersects(r), "%s: the hover is whole and off the pill (%s, %s)" % [at, box, r])
 				_check(not pinned or (h.target_card.is_pinned() and not box.intersects(h.target_card.pinned_rect())), "%s: the hover is off the pinned card" % at)
 				h.set_watch(infos["volley now"])   # the round turned under the pointer
-				_check(h.dtip.visible and h.dtip_text.get_parsed_text() == CASES["volley now"][9], "%s: a new round changes the words in place" % at)
+				_check(h.dtip.visible and h.dtip_text.get_parsed_text() == _hover("volley now"), "%s: a new round changes the words in place" % at)
 				h.set_watch(infos["volley, Seveth"])
 				await _point(Vector2(r.get_center().x, r.end.y + 90.0 * h.k))
 				_check(not h.dtip.visible, "%s: the hover goes with the pointer" % at)
@@ -717,10 +730,10 @@ func _battle() -> void:
 		while b.sfx.asked.is_empty() and Time.get_ticks_msec() < limit:
 			await process_frame
 		_check(b.sfx.asked == [true], "%s: one ui_alert, with the pill already up (%s)" % [id, b.sfx.asked])
-		_check(b.hud.threat_pill.words() == row[9] and b.hud.watch_rect().has_area(), "%s: the battle's own pill says '%s'" % [id, b.hud.threat_pill.words()])
+		_check(b.hud.threat_pill.words() == _hover(id) and b.hud.watch_rect().has_area(), "%s: the battle's own pill says '%s'" % [id, b.hud.threat_pill.words()])
 		_check(b.hud.banner_lbl.text in ["", "ROUND 3"] and b.hud.toast_lbl.text == "", "%s: no banner and no toast repeat it ('%s', '%s')" % [id, b.hud.banner_lbl.text, b.hud.toast_lbl.text])
 		_check(b.hud.log_text.get_parsed_text().count("is preparing") == 1, "%s: the log has its line once ('%s')" % [id, b.hud.log_text.get_parsed_text()])
-		_check(await _settle(b) and b.hud.threat_pill.words() == row[9], "%s: the pill stays when the warning's beat is over" % id)
+		_check(await _settle(b) and b.hud.threat_pill.words() == _hover(id), "%s: the pill stays when the warning's beat is over" % id)
 		_check(b.sfx.asked.size() == 1, "%s: and still one alert" % id)
 		b._refresh_ui()
 		_check([R.B.hash(), R.rng.rng_s, R.events.size()] == held, "%s: none of it changes the battle" % id)

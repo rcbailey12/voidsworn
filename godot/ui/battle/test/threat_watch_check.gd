@@ -129,10 +129,13 @@ func note(where: String, events := []) -> void:
 		check(fired.is_empty(), "%s: the Command is used, but the pill still shows it" % where)
 		check(strike == 0 or strike == now + pill["rounds"], "%s: the Command moved from round %d to %d" % [where, strike, now + pill["rounds"]])
 		strike = now + pill["rounds"]
-		return
-	check(R.B.get("cmdENext") == null or R.jt(R.B.get("cmdEUsed")), "%s: a warned Command comes before the cannon" % where)
-	check(now + pill["rounds"] >= loads, "%s: the pill had said the cannon loads by round %d, and now it says round %d" % [where, loads, now + pill["rounds"]])
-	loads = now + pill["rounds"]
+		check(pill.has("cannon") == (boss.get("ab") == "nova"), where + ": a Command keeps the cannon clock")
+		if not pill.has("cannon"): return
+	else:
+		check(R.B.get("cmdENext") == null or R.jt(R.B.get("cmdEUsed")), where + ": the announced Command stays visible")
+	var cannon: Dictionary = pill.get("cannon", pill)
+	check(now + cannon.rounds >= loads, "%s: the cannon moved from round %d to %d" % [where, loads, now + cannon.rounds])
+	loads = now + cannon.rounds
 
 
 # The pill must not be late either: once the enemy's turn has begun in the promised round, the cannon can fire.
@@ -193,6 +196,7 @@ func c_words() -> void:
 		var cannon: bool = R.HULLS[boss_of(fac)]["ab"] == "nova"
 		R.B["cmdEUsed"] = true
 		var after: Dictionary = facts("read")
+		check(o.get("cannon", {}) == after, fac + ": spending the Command leaves the same cannon")
 		check(after.is_empty() != cannon, "after the Command only a ship with a cannon is a threat: %s" % after)
 		if cannon:
 			check(after["fact"] == "%d DMG" % after["raw"] and after["counter"] == "FLANK REAR" and after["cut"] == 0 and after["say"] == "Before shields and armor. Ships next to the target take half.", "the cannon: %s" % after)
@@ -311,6 +315,19 @@ func c_brace() -> void:
 # ---------------------------------------------------------------- 5. edges
 
 func c_edges() -> void:
+	for alt in [true, false]:
+		deal("sunward", "sunward", 3, {"alt": alt})
+		warn()
+		var foe: Dictionary = K.boss()
+		foe.abCd = 1
+		var both := facts("read")
+		check(both.rounds == 1 and both.cannon.rounds == int(alt), "only Classic ticks before the next activation")
+		foe.abCd = 0
+		foe.braced = true
+		R.B.side = "enemy"
+		check(facts("read").cannon.rounds == 1 and facts("read").when == &"in", "Brace delays only the cannon")
+		foe.dead = true
+		check(facts("read").is_empty(), "death clears both clocks")
 	K.deal({"seed": 3, "admiral": admiral_of("sunward"), "fleet": FLEETS["sunward"], "fac": "meridian", "enemies": FLEETS["meridian"]}); uncrown()
 	check(facts("read").is_empty() and facts("plan").is_empty(), "no boss and no Hunter, no threat")
 	var held = R.B; R.B = null

@@ -995,17 +995,16 @@ func _draw_plan_ink() -> void:
 		WeaponCard.draw_leader(_plan_ink, gun, Color(ink, 1.0), SYTheme.WELL_BG, k)
 
 
-# A pin's hover stands in the bay beside, under or over its pin, where it hides the least of the ship and the other pins.
-func _beside_pin(size: Vector2, gap: float) -> Vector2:
+# Expand over the pin, towards whichever edge leaves more of the other mounts and the ship visible.
+func _over_pin(size: Vector2) -> Vector2:
 	var from := _plan_field.global_position
-	var bay := Rect2(_stage.global_position - from, _stage.size - size)
+	var bay := Rect2(Vector2.ZERO, (_plan_field.size - size).max(Vector2.ZERO))
 	var pin := _hover_row.get_rect()
-	var mid := pin.get_center() - size * 0.5
-	var taken: Array = _plan_lay.map(func(gun: Dictionary) -> Rect2: return gun["card"]) + [_plan_ship]
+	var taken: Array = _plan_lay.map(func(gun: Dictionary) -> Rect2: return gun["card"]) + [_plan_ship, _bay3d.get_global_rect() * Transform2D(0, from)]
 	var hides := func(at: Vector2) -> float: return taken.reduce(func(sum: float, r: Rect2) -> float:
-		return sum + Rect2(at, size).intersection(r).get_area(), 1e9 if Rect2(at, size).intersects(pin) else 0.0)
-	var spots := [Vector2(pin.end.x + gap, mid.y), Vector2(mid.x, pin.end.y + gap), Vector2(mid.x, pin.position.y - gap - size.y),
-		Vector2(pin.position.x - gap - size.x, mid.y)].map(func(at: Vector2) -> Vector2: return at.clamp(bay.position, bay.end))
+		return sum + Rect2(at, size).intersection(r).get_area(), 0.0)
+	var spots := [pin.position, pin.end - size, Vector2(pin.position.x, pin.end.y - size.y),
+		Vector2(pin.end.x - size.x, pin.position.y)].map(func(at: Vector2) -> Vector2: return at.clamp(bay.position, bay.end))
 	return from + spots.reduce(func(best: Vector2, at: Vector2) -> Vector2: return at if hides.call(at) < hides.call(best) else best)
 
 
@@ -2747,6 +2746,9 @@ func _build_hover_card() -> void:
 	_hover_label.add_theme_color_override("font_color", SYTheme.TEXT2)
 	stack.add_child(_hover_label)
 	_hover_gun = WeaponCard.new()
+	_hover_gun.draw.connect(func():
+		if _hover_row is WeaponCard and _hover_row.has_focus():
+			_hover_gun.draw_style_box(GS.focus_ring(k), Rect2(Vector2.ZERO, _hover_gun.size)))
 	_hover_gun.hide()
 	stack.add_child(_hover_gun)
 	_hover_card.hide()
@@ -2824,6 +2826,7 @@ func _show_weapon_hover(row: Control, info: Dictionary, weapon_idx: int) -> void
 	if not is_instance_valid(_hover_card) or not is_instance_valid(_hover_label) or C.modal_d != null:
 		return
 	_point_at_weapon(row, weapon_idx)
+	if row is WeaponCard: info = row.get_meta("shown", info)
 	var tip_text := str(info.get("tooltip", ""))
 	if tip_text.is_empty():
 		_hover_card.hide()
@@ -2834,6 +2837,8 @@ func _show_weapon_hover(row: Control, info: Dictionary, weapon_idx: int) -> void
 	_hover_head.text = "\n".join(tip_lines.slice(0, head_n))
 	_hover_label.text = "\n".join(tip_lines.slice(head_n))
 	_show_gun(info.merged({"arc_art": sy_theme.arc_icon(info["arc"])}))
+	# Keep the original hit area and focus. Only the expanded card paints this gun.
+	if row is WeaponCard: row.self_modulate.a = 0.0
 	_position_hover_card()
 	_hover_card.show()
 	set_process(true)
@@ -2869,6 +2874,7 @@ func _show_tile_hover(tile: Control, caption: String) -> void:
 func _hide_weapon_hover(row: Control = null) -> void:
 	if row != null and row != _hover_row:
 		return
+	if is_instance_valid(_hover_row) and _hover_row is WeaponCard: _hover_row.self_modulate.a = 1.0
 	_hover_row = null
 	_hover_weapon_idx = -1
 	_hover_place_below = false
@@ -2968,7 +2974,7 @@ func _position_hover_card() -> void:
 	var row_rect := _hover_row.get_global_rect()
 	var pos := Vector2.ZERO
 	if _hover_row is WeaponCard:
-		pos = _beside_pin(_hover_measured_size, gap)
+		pos = _over_pin(_hover_measured_size)
 	elif place_left:
 		# Anchor cleanly beside the Inspector Console over the open right bay edge (never overlaps rows, buttons, or diagram).
 		pos.x = insp_rect.position.x - card_w - gap
