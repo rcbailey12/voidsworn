@@ -81,7 +81,8 @@ static func plan(c, action: String, key: String, slot: int, baseline_uid := "") 
 				return _finish(p)
 			p["captured"] = captured.has(key)
 			p["purse"] = c.hullKey()
-			p["price"] = c.capturedHullPrice(t) if p["captured"] else c.jsround(float(t["cost"]) * c.priceMult())
+			p["full_price"] = c.capturedHullPrice(t) if p["captured"] else c.jsround(float(t["cost"]) * c.priceMult())
+			p["price"] = maxf(0.0, p["full_price"] - c.hullDiscount())
 			var after: Dictionary = c.incoming_ship(key, p["captured"])
 			var base = c._ship(baseline_uid) if not baseline_uid.is_empty() else null
 			if base is Dictionary:

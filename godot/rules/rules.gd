@@ -2982,8 +2982,10 @@ func shooterAimHit(u) -> float:
 	if u == null or jt(u.get("isSq")) or u.get("hexMoved") == null: return 0.0
 	return 6.0 if int(u["hexMoved"]) == 0 else 0.0
 func rakeBonus(u, w) -> float:
-	if u == null or jt(u.get("isSq")) or not (w["arc"] == "P" or w["arc"] == "S") or z0(u.get("hexMoved")) < 2: return 0.0
-	return moveRules(u)["rake"]
+	if u == null or jt(u.get("isSq")) or w["arc"] not in ["P", "S"]: return 0.0
+	var moved = z0(u.get("hexMoved"))
+	var held: bool = moved == 0 and jt(u.get("fx")) and jt(u["fx"].get("stillPct"))
+	return moveRules(u)["rake"] if held or moved >= 2 else 0.0
 func hitChance(u, w, t, intercept := false) -> float:
 	var chance := _baseHitChance(u, w, t)
 	# Turn of the Knife follows the base clamp and Surge, on direct fire only.

@@ -1,3 +1,26 @@
+Issue 4794, Sunward hull discount compared with bb2424de85
+
+Eight Sunward campaigns changed (4,302 -> 4,295 records across all 30 runs).
+The other 22 runs and all 223 Hunter records are byte-identical. Each first change
+is a won battle with losses. The run banks the names and reports the discount on
+the victory card. The next hull uses the accumulated discount once. Different
+affordable actions then change the bot's choices and the rest of each run.
+
+Run  Records     First reward and losses         First discounted hull (step, price in credits)  First different action
+c2   154 ->  70  17 Warden, 30                   31 vs_penitent_g 119 -> 59                    43 upgradeMk
+c8   173 -> 171  13 Vigil, 30                    51 harrow 108 -> 78                            49 sellShip
+c12  123 -> 141   9 Harrow, 30                   51 harrow 90 -> 30                             86 buyHull
+c18  137 -> 155  18 Harrow and Warden, 60        22 vs_harrow_t 77 -> 17                        23 sellShip
+c22  161 -> 167  32 Harrow and Warden, 60        70 vs_penitent_g 119 -> 29                    77 buyMod
+c24  137 -> 151  39 Warden, 30                   59 penitent 140 -> 110                         60 buyMod
+c26  167 -> 192  52 Warden, 30                   79 vs_penitent_g 143 -> 83                    82 sellShip
+c29  163 -> 161  55 Hearth and Warden, 60        64 harrow 90 -> 30                             69 upgradeMk
+
+c2, c12, c22 and c26 bank another loss at steps 25, 23, 59 and 56 respectively
+before buying. In c8 the Vigil becomes affordable at step 48, changing the next
+choice before the first purchase. Its Harrow price compares list and paid prices
+in the new run. The other seven pairs compare the same purchase in both runs.
+
 Issue 4775, Sunward relic offers compared with main 080a80062d
 
 Eight of 30 campaigns changed (4,314 -> 4,302 records). The other 22 are identical.

@@ -1,5 +1,5 @@
 {
-  "sha256": "60455207274facda46aa7ba925ff2288fe49a4e7a2c0ec676567d4d541e251dd",
+  "sha256": "011cc273eaef98bc0e22896127c0382fa134eb088741d56a4b3abfdecdd308c3",
   "source": "repo root",
   "tables": {
     "WIN_TITLE": {
@@ -150,7 +150,7 @@
     },
     "BOON_D": {
       "i_broad": ["Flank guns deal +20% damage.","Flank guns deal +30% damage.","Flank guns deal +40% damage.","Flank guns deal +20% damage."],
-      "i_still": ["Ships that have not moved deal +25% damage with flank guns and batteries. Turning in place still counts as not moved. Uses the larger of this and synchronized fire.","Ships that have not moved deal +37.5% damage with flank guns and batteries. Turning in place still counts as not moved. Uses the larger of this and synchronized fire.","Ships that have not moved deal +50% damage with flank guns and batteries. Turning in place still counts as not moved. Uses the larger of this and synchronized fire.","Ships that have not moved deal +25% damage with flank guns and batteries. Turning in place still counts as not moved. Uses the larger of this and synchronized fire."],
+      "i_still": ["Ships that have not moved deal +25% damage with flank guns and batteries. They keep the flank bonus, even if they turn in place. Uses the larger of this and synchronized fire.","Ships that have not moved deal +37.5% damage with flank guns and batteries. They keep the flank bonus, even if they turn in place. Uses the larger of this and synchronized fire.","Ships that have not moved deal +50% damage with flank guns and batteries. They keep the flank bonus, even if they turn in place. Uses the larger of this and synchronized fire.","Ships that have not moved deal +25% damage with flank guns and batteries. They keep the flank bonus, even if they turn in place. Uses the larger of this and synchronized fire."],
       "i_plate": ["Every ship gains +8% armor, so 20% becomes 28%. Wings gain none.","Every ship gains +12% armor, so 20% becomes 32%. Wings gain none.","Every ship gains +16% armor, so 20% becomes 36%. Wings gain none.","Every ship gains +8% armor, so 20% becomes 28%. Wings gain none."],
       "i_brace": ["Bracing blocks an extra 10% of hull damage from hits, 50% in all. Direct volleys that hit it deal 18 damage back, while torpedoes do not.","Bracing blocks an extra 15% of hull damage from hits, 55% in all. Direct volleys that hit it deal 27 damage back, while torpedoes do not.","Bracing blocks an extra 20% of hull damage from hits, 60% in all. Direct volleys that hit it deal 36 damage back, while torpedoes do not.","Bracing blocks an extra 10% of hull damage from hits, 50% in all. Direct volleys that hit it deal 18 damage back, while torpedoes do not."],
       "i_line": ["Ships next to another of your ships lose 12% less hull to weapon hits. Wings do not count.","Ships next to another of your ships lose 18% less hull to weapon hits. Wings do not count.","Ships next to another of your ships lose 24% less hull to weapon hits. Wings do not count. Epic: these ships are also 5 harder to hit.","Ships next to another of your ships lose 12% less hull to weapon hits. Wings do not count."],
@@ -233,7 +233,7 @@
     },
     "REWARD_FACE": {
       "boon:i_broad": {"icon":"flank","fig":{"k":"broadPct","as":"pct+","u":"flank damage"},"short":""},
-      "boon:i_still": {"icon":"fire_effect","fig":{"k":"stillPct","as":"pct+","u":"damage"},"short":"Standing still boosts flanks and batteries."},
+      "boon:i_still": {"icon":"fire_effect","fig":{"k":"stillPct","as":"pct+","u":"damage"},"short":"Still ships boost flank guns and batteries and keep the flank bonus."},
       "boon:i_plate": {"icon":"stat_armor","fig":{"k":"armor","as":"pct+","u":"armor"},"short":"All ships"},
       "boon:i_brace": {"icon":"brace","fig":{"k":"bracePlus","as":"pct+","u":"brace block"},"short":"Brace also returns direct fire."},
       "boon:i_line": {"icon":"formation","fig":{"k":"lineGuard","as":"pct-","u":"hull damage"},"short":"Adjacent ships cover each other.","tier":{"2":{"fig2":{"k":"lineEv","as":"add","u":"evasion"}}}},

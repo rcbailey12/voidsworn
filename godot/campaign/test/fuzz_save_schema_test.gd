@@ -66,6 +66,7 @@ func _run() -> void:
 	var opts := KIT.options(CASES)
 	cam = KIT.fresh()
 	for i in BASES.size(): bases.append(_base(i))
+	_old_refit()
 	var at := Time.get_ticks_msec()
 	if opts["case"] >= 0:
 		_replaying = true
@@ -91,6 +92,25 @@ func _floors() -> Dictionary:
 	for list in [HULLS, TEXTS, BACKUPS, OLDS]:
 		for what in list: out[what] = 2
 	return out
+
+# A Vigil cannot launch wings. Keep the plating fitted and return each expansion to the hold exactly once.
+func _old_refit() -> void:
+	var data: Dictionary = bases[BASES.find("yard")]["enc"].duplicate(true)
+	data.run.fleet[0].mods = ["hangar", "prow", "hangar"]
+	data.run.inventory = ["spill"]
+	var c = KIT.fresh()
+	c.load_save_text(JSON.stringify(data))
+	var run = c.SAVED_RUN
+	if run == null or run.fleet[0].mods != ["prow"] or run.inventory != ["spill", "hangar", "hangar"]:
+		kit.fail(0, 1, "S7: incompatible refits must move to the hold once each")
+		return
+	if run.get("_repairs", []).count("unfit refit hangar") != 2:
+		kit.fail(0, 1, "S7: report both returned refits")
+	run.erase("_repairs")   # Continue consumes the notice.
+	var once := _flat(run)
+	c.load_save_text(c.save_text())
+	if _flat(c.SAVED_RUN) != once or c.SAVED_RUN.has("_repairs"):
+		kit.fail(0, 3, "S8: a second load moved or reported a refit again")
 
 # ---------------- the eight good saves ----------------
 func _stage(name: String) -> Variant:

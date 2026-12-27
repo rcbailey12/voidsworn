@@ -556,6 +556,13 @@ func _migrate_report(summary: Dictionary, r: Dictionary) -> void:
 func repairRunIds(r) -> Variant:
 	if not (r is Dictionary) or jt(r.get("none")): return r
 	var rep = []
+	if r.has("sunwardNames"):
+		var raw = r["sunwardNames"]
+		var valid: bool = (raw is int or raw is float) and is_finite(float(raw)) and r.get("fac") == "sunward"
+		var names := int(clampf(float(raw), 0.0, 3.0)) if valid else 0
+		if names == 0: r.erase("sunwardNames")
+		else: r["sunwardNames"] = names
+		if names == 0 or names != raw: rep.append("sunwardNames")
 	if not FACTIONS.has(r["fac"]): rep.append("faction " + str(r["fac"])); r["fac"] = "sunward"
 	if not ADMIRALS.has(r["admiral"]):
 		var a = "vex"
@@ -628,6 +635,13 @@ func repairRunIds(r) -> Variant:
 		s["cap"] = CaptainData.migrate(s.get("cap"), "captain:" + str(s.get("uid", i)), r["fac"], PERKS)
 		active_captains.append(s["cap"])
 		s["mods"] = _keep(s["mods"], MODULES, "refit", rep)
+		var fitted := []
+		for m in s["mods"]:
+			if _refit_suits(s, m): fitted.append(m)
+			else:
+				r["inventory"].append(m)
+				rep.append("unfit refit " + m)
+		s["mods"] = fitted
 		if not (s.get("name") is String): s["name"] = HULLS[s["tpl"]]["n"]
 		if not (s.get("hp") is int or s.get("hp") is float) or not (float(s["hp"]) > 0): s["hp"] = 1
 		if s.has("hpOwed") or s.has("flagOwed"): _set_hull_debt(s, _hull_debt(s))   # issue 4564: settle an older save's record now, so a stale one never wakes at the same hull
@@ -1535,6 +1549,9 @@ func _warn_over_command_limit(out: Array) -> void:
 func priceMult() -> float:
 	var c = sectorCond()
 	return (0.85 if jt(META["unlocked"].get("wrights")) else 1.0) * (1.25 if heatOn("h_coffers") else 1.0) * float(or_(c.get("price") if c != null else null, 1))
+func hullDiscount() -> float:
+	if RUN == null or RUN.get("fac") != "sunward": return 0.0
+	return float(clampi(int(z0(RUN.get("sunwardNames"))), 0, 3) * 30)
 func heatOn(k) -> bool: return RUN != null and RUN.get("heat") is Array and RUN["heat"].has(k)
 const PKG3A_PATCH := 0.11           # the free hull patch after a win
 const PKG3A_EXTRACT_BONUS := 0.4    # a Breakthrough won by getting ships out pays this much more...
@@ -2475,8 +2492,12 @@ func _by(ros: Array, c: float) -> Variant:
 		if not _car(h) and _cp(h) == c: return h
 	return null
 func altFleetPlan(admiralId, fac) -> Dictionary:
+	var adm: Dictionary = ADMIRALS[admiralId]
+	var alt = adm.get("alt")
+	if alt is Array and fac == or_(adm.get("fac"), "sunward") and not alt.is_empty() and alt.all(func(t): return HULLS.has(t)):
+		return {"fleet": alt.duplicate(), "mod": null}
 	var base = []
-	for t in ADMIRALS[admiralId]["start"]: base.append(equivHull(t, fac))
+	for t in adm["start"]: base.append(equivHull(t, fac))
 	var ros = FACTIONS[fac]["roster"].filter(func(h): return HULLS.has(h) and not jt(HULLS[h].get("boss")) and not jt(HULLS[h].get("unique")))
 	var need = base.filter(func(t): return _car(t)).size(); var total = _sum(base)
 	var nc = ssort(base.filter(func(t): return not _car(t)), func(x, y): return _cp(y) - _cp(x))
@@ -3804,16 +3825,19 @@ func _late_cp_warning(cost: float) -> String:
 	for id in stock.get("hulls", []) + or_(stock.get("cap"), []):
 		var offer := PreviewOp.plan(self, "buyHull", id, -1)
 		if offer.reason not in ["", "Not enough command points."]: continue
-		choices.append([HULLS[id].cp, offer.price, jt(HULLS[id].get("unique")) and not offer.captured])
+		choices.append([HULLS[id].cp, offer.price, jt(HULLS[id].get("unique")) and not offer.captured, offer.full_price])
 	for id in or_(RUN.get("cores"), []):
-		if HULLS.has(id): choices.append([HULLS[id].cp, coreCost(id), true])
+		if HULLS.has(id): choices.append([HULLS[id].cp, coreCost(id), true, coreCost(id)])
 	var cheapest := {0: 0.0}
+	var full := {0: 0.0}   # The next hull alone gets the discount. It can be any one of the hulls in the plan.
 	for choice in choices:
 		var cp := int(choice[0])
 		var slots := range(cp, room + 1)
 		if choice[2]: slots.reverse()   # each unique hull or core only once
 		for i in slots:
-			cheapest[i] = minf(cheapest.get(i, INF), cheapest.get(i - cp, INF) + choice[1])
+			var use_now: float = full.get(i - cp, INF) + choice[1]
+			cheapest[i] = minf(cheapest.get(i, INF), minf(use_now, cheapest.get(i - cp, INF) + choice[3]))
+			full[i] = minf(full.get(i, INF), full.get(i - cp, INF) + choice[3])
 	if room > 0 and cheapest.get(room, INF) <= funds: return ""
 	return "Last Shipyard. You can't use +1 CP with this fleet and budget. Press again to buy anyway."
 
@@ -4015,6 +4039,7 @@ func _apply_preview_op(action: String, key := "", slot := -1) -> Dictionary:
 			var recovered: Dictionary = RUN["reserve"].pop_front()
 			toast(str(recovered["cap"]["full_name"]) + " recovers and takes command of " + ship_with_article(ship["name"]) + ".")
 		RUN["fleet"].append(ship)
+		if hullDiscount() > 0.0: RUN.erase("sunwardNames")
 	elif action == "buyMod":
 		yard_node["stock"]["sold"].append(slot)
 		RUN["inventory"].append(p["key"])
@@ -5644,7 +5669,7 @@ func applyBeat3Outcome(r: Dictionary) -> Array:
 	return out
 
 # ---------------- rewards ----------------
-# issue 1178 faction economies (twin of campaign_run.js factionWinEcon): Chorus biomass, Glasswright cullet, Eclipse core recovery
+# Faction rewards for a win, including the next hull discount for Sunward losses.
 func factionWinEcon(credits: float, summary: Dictionary) -> Dictionary:
 	var lost = or_(summary.get("lost"), []).filter(func(l): return l is Dictionary and HULLS.has(l.get("tpl")))
 	var out = {}
@@ -5653,6 +5678,9 @@ func factionWinEcon(credits: float, summary: Dictionary) -> Dictionary:
 		if RUN["relics"].has("ledger2"): killBio = jsround(killBio * (1.0 + float(z0(RELICS["ledger2"]["run"].get("credPct")))))   # issue 1653: the Ledger's 10% also cuts kill biomass
 		out["bio"] = credits + killBio; RUN["bio"] = float(z0(RUN.get("bio"))) + out["bio"]
 	else: RUN["credits"] = float(RUN["credits"]) + credits
+	if RUN["fac"] == "sunward" and not lost.is_empty():
+		RUN["sunwardNames"] = clampi(int(z0(RUN.get("sunwardNames"))) + lost.size(), 0, 3)
+		out["hullDiscount"] = hullDiscount()
 	if RUN["fac"] == "glasswrights" and lost.size() > 0:
 		var CU = TB["CULLET"]; var sum = 0.0
 		for l in lost: sum += float(or_(CU.get(HULLS[l["tpl"]].get("cls")), 20))
@@ -5790,6 +5818,8 @@ func rewardFlow(summary: Dictionary) -> void:
 	if RUN["fac"] == "hullbreakers" and not jt(cfg.get("sim")) and cfg.get("kind") != "sim" and not or_(summary.get("wrecks"), []).is_empty():
 		_add_currency(20)
 		extra = (extra + " Wreck scrap: +20 credits.").strip_edges()
+	if econ.has("hullDiscount"):
+		extra = (extra + " Your next hull costs " + numstr(econ["hullDiscount"]) + " credits less.").strip_edges()
 	W["rewardCfg"] = cfg; W["rw"] = rw; W["boonOffer"] = null; W["modOffer"] = null
 	if cfg["kind"] == "elite" and node != null and node.get("relicOffer") is Array and not jt(cfg.get("queuedFollowup")):
 		W["relicChoice"] = eliteRelicOffer(node)   # issue 4049 Package 3A: the pair the map showed
