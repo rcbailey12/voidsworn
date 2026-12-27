@@ -1393,6 +1393,11 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 			break
 	var forced_sun: Vector3 = preview["hs_dir_world"] if preview.get("hs_dir_world") is Vector3 else Vector3.ZERO
 	var forced_gal: Vector3 = preview["gal_dir_world"] if preview.get("gal_dir_world") is Vector3 else Vector3.ZERO
+	var turned := rad_to_deg(LOOK.sun_azimuth())
+	if forced_sun.is_zero_approx() and not is_nan(turned):
+		# Issue 4843: the seeded Sun stands where the side key comes from and the galaxy goes opposite, each at its own height.
+		forced_sun = _dir_from_az_el(turned, rad_to_deg(asin(hs_world.y)))
+		gal_world = _dir_from_az_el(turned + 180.0, rad_to_deg(asin(gal_world.y)))
 	if not forced_sun.is_zero_approx():
 		hs_world = forced_sun.normalized()
 	if not forced_gal.is_zero_approx():

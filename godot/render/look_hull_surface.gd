@@ -120,6 +120,83 @@ if (hull_pilot > 0.5 && fx_impact_count > 0 && scene_t < fx_impact_until) { EMIS
 """
 
 
+# ------------------------------------------------------------------ Stage 1 living surfaces (issue 4843, off by default)
+# VS_STAGE1_LIGHT=1 (render/look.gd STAGE1) gives two factions a surface of their own. fx/fx_hull.gd _stage_code() lays the text into
+# EXTERIOR, so the intact hull and the wounded one wear the same skin. The bands come from area samples of B16_23, I15_11 and I16_11.
+#   chorus        a quarter of the hull bakes AO under 0.24: those folds take a wet coat, the open ridges go dry and chalky, and thin
+#                 edges let warm light through (scatter, backlight and a faint glow that the ship's power puts out)
+#   glasswrights  the smoked glass bakes no metal and the pearl ribs 0.65, so metal tells them apart. Under the glass lies a second
+#                 layer of cut stones, read where the bent view ray lands, so it slides as the camera moves. Always opaque: it never
+#                 writes ALPHA or reads the screen, so no beam or shield can sort wrongly against it. The rainbow is a tinted
+#                 mirror at grazing view, not a glow, so a dead hull keeps none.
+# Each entry: declarations, lines after BACKLIGHT, lines after EMISSION. Every name starts with stage_, because the damage text shares
+# their scope. Tuning values, to be judged on the PC (RULEBOOK 0.4).
+const ENV_STAGE1 := "VS_STAGE1_LIGHT"
+const STAGE_OPEN := """
+float stage_open(float ao) { return clamp((ao - hull_grain.w) / max(1.0 - hull_grain.w, 0.001), 0.0, 1.0); }   // the baked AO, 0 to 1
+"""
+const STAGE := {
+	"chorus": [STAGE_OPEN + """
+uniform vec3 stage_warm : source_color = vec3(1.0, 0.62, 0.42);
+""", """
+	float stage_wet = 1.0 - smoothstep(0.15, 0.55, stage_open(AO));
+	float stage_thin = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.5) * smoothstep(0.35, 0.80, stage_open(AO));
+	ROUGHNESS = mix(ROUGHNESS, 0.85, 0.92 * (1.0 - stage_wet));
+	CLEARCOAT = 0.9 * stage_wet;
+	CLEARCOAT_ROUGHNESS = mix(0.85, 0.10, stage_wet);
+	SSS_STRENGTH = 0.35 + 0.45 * stage_thin;
+	BACKLIGHT += stage_warm * 0.5 * stage_thin;
+""", "\tEMISSION += stage_warm * 0.06 * stage_thin;\n"],
+	"glasswrights": [STAGE_OPEN + """
+uniform vec2 stage_cut = vec2(4.0, 0.06);   // inner facets a grain tile, and how deep they lie in tiles (one tile is 4 game units)
+// Three skewed waves fold space into flat stones. xyz: the way this one faces, w: 0 on a cut line, 1 in the middle.
+vec4 stage_stone(vec3 p) {
+	vec3 u = vec3(0.83, 0.34, -0.44);
+	vec3 v = vec3(-0.29, 0.88, 0.38);
+	vec3 w = vec3(0.47, -0.33, 0.82);
+	vec3 q = vec3(dot(p, u), dot(p, v), dot(p, w));
+	q += abs(fract(q.yzx * 0.43 + vec3(0.2)) - vec3(0.5)) * 0.7;   // uneven sizes, still flat
+	vec3 f = fract(q) - vec3(0.5);
+	vec3 side = step(vec3(0.0), f) * 2.0 - vec3(1.0);
+	vec3 line = min(abs(f), vec3(0.5) - abs(f));
+	return vec4(normalize(u * side.x + v * side.y + w * side.z), 4.0 * min(line.x, min(line.y, line.z)));
+}
+""", """
+	float stage_face = clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
+	float stage_rim = pow(max(1.0 - stage_face, 0.0), 2.5);
+	float stage_skin = (1.0 - smoothstep(0.26, 0.40, ROUGHNESS)) * smoothstep(0.40, 0.75, stage_open(AO));
+	float stage_glass = stage_skin * (1.0 - smoothstep(0.10, 0.30, METALLIC));
+	// The view ray bends into the glass in tangent space, then runs one depth down and so far sideways.
+	vec3 stage_ray = refract(-normalize(vec3(dot(VIEW, TANGENT), dot(VIEW, BINORMAL), max(stage_face, 0.05))), vec3(0.0, 0.0, 1.0), 0.66);
+	stage_ray = stage_ray / -stage_ray.z;
+	vec3 stage_way = (hull_tp_t * stage_ray.x + hull_tp_b * stage_ray.y + hull_tp_n * stage_ray.z) * vec3(1.0, -1.0, 1.0);
+	vec4 stage_gem = stage_stone((hull_tp_pos + stage_way * stage_cut.y) * stage_cut.x);
+	// Stones near a pixel wide fade to their mean, so a far hull never shimmers.
+	float stage_step = length(vec2(length(dFdx(hull_tp_pos)), length(dFdy(hull_tp_pos))));
+	float stage_far = clamp(stage_step * stage_cut.x * 2.0, 0.0, 1.0);
+	float stage_glint = mix(pow(abs(dot(stage_gem.xyz, normalize(stage_way + vec3(1e-5)))), 3.0), 0.25, stage_far);
+	// The pane's dye is baked in the glow map. It is read below the skin too, and used as paint, never as light.
+	float stage_texel = length(vec2(length(dFdx(UV)), length(dFdy(UV)))) / max(stage_step, 1e-6);
+	vec2 stage_slide = clamp(vec2(stage_ray.x, -stage_ray.y) * stage_cut.y * stage_texel, vec2(-0.02), vec2(0.02));
+	vec3 stage_jewel = (ALBEDO + texture(hull_emission, UV + stage_slide).rgb * 0.6) * (0.35 + 2.2 * stage_glint);
+	vec3 stage_deep = mix(ALBEDO * vec3(0.30, 0.38, 0.44), stage_jewel, mix(smoothstep(0.0, 0.18, stage_gem.w), 0.9, stage_far));
+	ALBEDO = mix(ALBEDO, min(stage_deep, vec3(0.9)), stage_glass * 0.85 * (1.0 - stage_rim));
+	vec3 stage_film = vec3(0.5) + cos((vec3(0.0, 0.33, 0.67) + vec3(2.5 * stage_face + 0.3 * stage_glint)) * 6.2831853) * 0.5;
+	ALBEDO = mix(ALBEDO, stage_film, 0.55 * stage_skin * stage_rim);
+	METALLIC = mix(METALLIC, 0.9, 0.55 * stage_skin * stage_rim);
+	// Two highlights: a wide one the stones bend, and a sharp one from the thin coat on the skin.
+	ROUGHNESS = max(ROUGHNESS, 0.20 * stage_glass);
+	NORMAL_MAP += vec3(dot(stage_gem.xyz, hull_tp_t), dot(stage_gem.xyz, hull_tp_b), 0.0) * 0.06 * stage_glass * (1.0 - stage_far);
+	CLEARCOAT = max(CLEARCOAT, 0.85 * stage_skin);
+	CLEARCOAT_ROUGHNESS = 0.05;
+""", ""],
+}
+
+
+static func stage1() -> bool:
+	return OS.get_environment(ENV_STAGE1) == "1"
+
+
 static func enabled() -> bool:
 	return OS.get_environment(ENV_TOGGLE) != "0"
 
@@ -264,7 +341,7 @@ static func refit(worn: Material, src: BaseMaterial3D) -> void:
 # wrapped with it on or off, and the two are not the same material.
 static func _stamp(m: BaseMaterial3D) -> int:
 	var micro := _micro(m) if _opts_in(m) else []
-	return hash([enabled(), m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
+	return hash([enabled(), stage1(), m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
 		m.albedo_color, m.emission_enabled, m.emission_energy_multiplier, m.emission,
 		m.bent_normal_texture.get_instance_id() if m.bent_normal_enabled and m.bent_normal_texture != null else 0,
 		m.get_meta("look_ao_floor", 0.0), _extras(m).get("coat"), _extras(m).get("coat_rough"),
