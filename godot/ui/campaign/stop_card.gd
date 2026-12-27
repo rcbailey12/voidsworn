@@ -29,7 +29,7 @@ static func fill(box: Container, ui, n: Dictionary, facts: Dictionary) -> void:
 		old.free()
 	var C = ui.C
 	var stop := View.stop(C, n)
-	var card := _column(ui.k, 8)
+	var card := _spaced(VBoxContainer.new(), ui.k, 8)
 	card.name = "StopCard"
 	card.custom_minimum_size.x = ui.px(WIDTH)
 	box.add_child(card)
@@ -38,15 +38,21 @@ static func fill(box: Container, ui, n: Dictionary, facts: Dictionary) -> void:
 	card.add_child(_head(ui, stop, facts["danger"]))
 	if stop["done"]:
 		return
+	var pays := marks(C, n, stop)
 	if stop["fight"]:
-		card.add_child(_well(ui, facts["ships"], marks(C, n, stop), stop))
+		card.add_child(_well(ui, facts["ships"], pays, stop))
+	var later: bool = stop["fight"] and not facts["next"]   # a next jump's route says who, where and how good. Further off only this card can
 	if stop["hunter"]:
 		add.call(str(C.hunterFull(View.hunter_read(C))), GS.HUNTER, GS.sheet_medium(), 19)
 		add.call(hunter_line(C, stop, facts["next"]), GS.TEXT)
+	elif later:
+		add.call("Against " + str(stop["what"]).get_slice(" against ", 1), GS.TEXT)
 	if stop["kind"] == "boss":
 		add.call(View.NO_RETREAT, GS.TEXT)
-	if stop["mod"] != "":
-		add.call(stop["mod"], GS.TEXT2)
+	var grade := "rare or better signal" if later and stop["reward_min"] and not pays.is_empty() else ""
+	var about := ", ".join(PackedStringArray([stop["mod"], stop["place"] if later else "", grade].filter(func(fact: String) -> bool: return fact != "")))
+	if about != "":
+		add.call(_capital(about), GS.TEXT2)
 	var offer: Array = stop.get("salvage_offer", [])
 	if not offer.is_empty():   # the names stay in sight: this card goes when the pointer leaves the stop, so nothing on it can have a hover
 		add.call(("You pick one: " if offer.size() > 1 else "Salvage: ") + " or ".join(PackedStringArray(offer)), GS.TEXT)
@@ -58,7 +64,7 @@ static func fill(box: Container, ui, n: Dictionary, facts: Dictionary) -> void:
 	for way: Dictionary in facts["routes"]:
 		add.call(way_line(ui, way), GS.TEXT2)
 		if facts["no_repair"] != "" and not way["st"]["repair_before_boss"]:   # issue 4012 (R177): the warning shape and a few words
-			var warn := _row(ui.k, 8)
+			var warn := _spaced(HBoxContainer.new(), ui.k, 8)
 			warn.name = "NoRepair"
 			warn.add_child(Frames.mark(ui.k, &"warn"))
 			warn.add_child(ui.tl(facts["no_repair"], 17, 24, GS.TEXT))
@@ -68,7 +74,7 @@ static func fill(box: Container, ui, n: Dictionary, facts: Dictionary) -> void:
 ## What the stop pays, as [mark, word]: the facts that View.stop puts in words. The word is a core's name, which no mark can say.
 static func marks(C, n: Dictionary, stop: Dictionary) -> Array:
 	var out := []
-	if stop["done"]:
+	if stop["done"] or stop["kind"] == "boss" and C.RUN["sector"] >= 3:   # the last flagship wins the run, and no signal follows it
 		return out
 	var rw = n.get("rw")
 	if stop["hunter"] and not stop["kind"] in ["battle", "elite", "boss"]:
@@ -107,25 +113,29 @@ static func way_line(ui, way: Dictionary) -> String:
 	return "%s way on: %s" % [way["name"], ", ".join(PackedStringArray(parts))]
 
 
+static func _capital(text: String) -> String:
+	return text.left(1).to_upper() + text.substr(1)
+
+
 static func _count(n: int, word: String) -> String:
 	return "%d %s%s" % [n, word, "" if n == 1 else "s"]
 
 
 # The stop's sign, its name, then its danger, its note or that it is behind you. The Hunter's diamond closes the row.
 static func _head(ui, stop: Dictionary, danger: Dictionary) -> Control:
-	var head := _row(ui.k, GAP)
+	var head := _spaced(HBoxContainer.new(), ui.k, GAP)
 	head.add_child(_hex(ui.k, stop["kind"], stop["hunter"]))
 	var wide := WIDTH - HEX - GAP - 4.0   # the parts round one by one, so leave them room: the card never grows past WIDTH
 	if stop["hunter"]:
 		wide -= T3.MARK_SIZE + GAP
-	var words := _column(ui.k, 2)
+	var words := _spaced(VBoxContainer.new(), ui.k, 2)
 	words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(words)
 	words.add_child(ui.para(stop["name"], 21, 26, GS.TEXT, wide, 2, GS.sheet_medium())[0])
 	if stop["done"]:
 		words.add_child(ui.para("Passed", 17, 24, GS.TEXT2, wide)[0])
 	elif stop["fight"] and not danger.is_empty():
-		var threat := _row(ui.k, 8)
+		var threat := _spaced(HBoxContainer.new(), ui.k, 8)
 		var squares := GS.sheet_pips(ui.k, float(danger["level"]), GS.TEXT)
 		squares.name = "Threat"
 		squares.set_meta("lit", float(danger["level"]))
@@ -133,7 +143,7 @@ static func _head(ui, stop: Dictionary, danger: Dictionary) -> Control:
 		threat.add_child(ui.tl("%s (estimate)" % danger["band"], 17, 24, GS.TEXT))
 		words.add_child(threat)
 	elif stop["note"] != "":
-		words.add_child(ui.para(str(stop["note"]).left(1).to_upper() + str(stop["note"]).substr(1), 17, 24, GS.TEXT2, wide)[0])
+		words.add_child(ui.para(_capital(stop["note"]), 17, 24, GS.TEXT2, wide)[0])
 	if stop["hunter"]:
 		head.add_child(_diamond(ui.k, stop))
 	return head
@@ -152,7 +162,7 @@ static func _well(ui, ships: Array, pays: Array, stop: Dictionary) -> Control:
 	well.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	well.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # the outlines are drawn at a third of their size and less
 	well.add_theme_stylebox_override("panel", Frames.well(ui.k, 10, 10))
-	var row := _row(ui.k, 6)
+	var row := _spaced(HBoxContainer.new(), ui.k, 6)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	well.add_child(row)
 	for ship: Dictionary in ships:
@@ -176,7 +186,7 @@ static func _well(ui, ships: Array, pays: Array, stop: Dictionary) -> Control:
 
 static func _reward(k: float, id: String) -> Control:
 	var mark := TextureRect.new()
-	mark.texture = Keel.glyph(id)
+	mark.texture = Keel.glyph(id, T3.px(MARK, k) <= 18)
 	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	mark.custom_minimum_size = Vector2.ONE * T3.px(MARK, k)
@@ -205,15 +215,7 @@ static func _hex(k: float, kind: String, his: bool) -> Control:
 	return hex
 
 
-static func _row(k: float, gap: float) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", T3.px(gap, k))
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return row
-
-
-static func _column(k: float, gap: float) -> VBoxContainer:
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", T3.px(gap, k))
-	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return column
+static func _spaced(box: BoxContainer, k: float, gap: float) -> BoxContainer:
+	box.add_theme_constant_override("separation", T3.px(gap, k))
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return box

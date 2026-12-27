@@ -2,11 +2,14 @@ extends SceneTree
 # Issue 4781 (Pack 2 M2): the one hover card on the sector map, headless on the real campaign UI and 3D map at 1920x1080.
 # K  for every stop on the map in each Hunter state (met, possible, certain, a yard or an event he holds, his rematch, the story cards off,
 #    a hurt fleet): one box at most, inside the window and clear of the left column. The outlines are the group the map drew, the squares are
-#    the map's danger, the marks are what View.stop says the stop pays, and the words that must stay are words on the card;
+#    the map's danger, the marks are what the real victory pays (rewardFlow, played on a copy of the run), and the words that must stay are
+#    words on the card. A fight further off than one jump also says who holds it, where it is and a rare or better signal;
 # D  a stop that is done, a stop from an old save with no reward, a Chorus fleet's biomass and a card filled before the map has its stops;
-# O  a pointer on a route row, the picked jump, the arrow keys and a fleet in flight: never a second box;
+# O  a pointer on a route row, the picked jump, the arrow keys (beside a row's open card too) and a fleet in flight: never a second box, and a
+#    next jump's row and Route details hold the words its card leaves out;
 # E  a stop at each edge and corner of the map still has its whole card on screen;
 # B  two hovers in one frame build one card, a resting pointer builds no more, and the old card is freed at once;
+# P  in a wide, a small and a square window with larger text, no card hides under the legend or the buttons, which are drawn over it;
 # W  every faction's ships and every core's name fit the card at 90, 100 and 130 percent.
 # RULEBOOK 9.9: after each part the run, the profile and the random numbers are what they were.
 #   godot --headless --path godot --script res://ui/campaign/test/stop_card_check.gd
@@ -24,15 +27,18 @@ const SCRATCH := "user://stop_card_check.json"   # never the player's own map pr
 const FIGHTS := ["battle", "elite", "boss"]
 const KINDS := ["battle", "elite", "boss", "event", "shipyard", "drydock"]
 const WINDOW := Vector2(1920, 1080)
-const PARTS := 6
+const PARTS := 7
 
 var fails := 0
 var passed := 0
 var finished := 0
+var facts_seen := {}   # the words of distant fights that some card said
+var flagships := {}   # "<state>": the marks its flagship card showed
 var seen := {}   # what the walk met: "<state>: <kind>, <hunter>"
 var c
 var ui
 var chart
+var probe   # a second campaign, for playing a victory without touching this one
 
 
 func _initialize() -> void:
@@ -63,6 +69,9 @@ func _run() -> void:
 	c.persist_on = false
 	c.fixed_clock = true
 	c.teaching_tips = false
+	probe = Campaign.new()
+	probe.load_tables()
+	probe.persist_on = false
 	for seed_value in range(1, 400):   # a map with every kind of stop and at least two next jumps
 		c.rng.rnd_seed(seed_value)
 		c.newRun("vex", "sunward")
@@ -89,10 +98,17 @@ func _run() -> void:
 	await _one_box()
 	await _edges()
 	await _builds()
+	await _places()
 	await _fits()
 	for want in ["battle, ", "elite, ", "boss, ", "event, ", "shipyard, ", "drydock, ", "battle, possible", "battle, certain", "event, certain", "shipyard, certain",
 			"drydock, certain", "boss, certain"]:
 		_check(seen.keys().any(func(k): return k.ends_with(": " + want)), "the walk met a stop of this kind and Hunter state: " + want)
+	for want in ["Rare or better signal", "rival raiders"]: _check(facts_seen.has(want), "some distant fight said: " + want)
+	_check(c.MAP_NAME.values().any(func(place): return facts_seen.has(place)) and c.FACTIONS.values().any(func(f): return facts_seen.has(f["n"].trim_prefix("The "))),
+		"some distant fight named its place and who holds it")
+	_check(seen.has("next fight") and seen.has("distant fight"), "both distances were read")
+	for tag in ["rematch far off", "rematch next", "the last flagship without him", "the second flagship", "his second flagship"]:   # a card that never opened is a gap, not a pass
+		_check(flagships.get(tag) == (["command"] if tag.contains("second") else []), "a flagship pays a signal in Sector 2 and none in Sector 3: %s (%s)" % [tag, flagships.get(tag)])
 	_check(finished == PARTS, "every part ran to its end (%d of %d)" % [finished, PARTS])
 	_check(passed > 1500, "the check did its work (%d)" % passed)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SCRATCH))
@@ -171,10 +187,35 @@ func _paid(stop: Dictionary) -> Array:
 	return out
 
 
+# What winning at this stop really pays: the marks, the core of its signal and whether that is rare or better.
+func _earned(id: String) -> Dictionary:
+	var out := {"marks": [], "core": "", "grade": false}
+	probe.RUN = c.RUN.duplicate(true)
+	probe.META = c.META.duplicate(true)
+	var n = probe.findNode(id)
+	var his: bool = View.stop(c, c.findNode(id)).get("hunter", false)   # the map's own word: a strike is spent on the first fight he takes
+	if c.jt(n.get("done")) or not (n["type"] in FIGHTS or his): return out
+	var cfg := {"kind": probe.battle_node_kind(n, his), "fac": probe.nodeFaction(n), "col": n["col"], "node": id}
+	if his: cfg["hunter"] = probe.hunterBattleCfg()
+	if cfg["kind"] == "elite": n["relicOffer"] = probe.eliteRelicOffer(n)   # as _enter_battle_node locks it
+	probe.rewardFlow({"cfg": cfg, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
+	var won: Dictionary = probe.RUN["reward"]
+	if won.get("stage") == "finale": return out   # the run is won: no signal follows
+	var rw: Dictionary = won["rw"]
+	out["marks"].append({"boon": "command", "mod": "refit", "repair": "repair", "cred": "bio_cost" if c.RUN["fac"] == "chorus" else "coins"}[rw["k"]])
+	if rw["k"] == "boon" and n["type"] in FIGHTS: out["core"] = c.PATRONS[rw["p"]]["short"]
+	out["grade"] = c.jt(rw.get("min"))
+	if cfg["kind"] == "elite":
+		for relic in won["relics"]: out["marks"].append("crate")
+	return out
+
+
 # Everything one open card must hold, whatever the stop.
 func _card(id: String, tag: String) -> void:
 	var n = c.findNode(id)
 	var stop := View.stop(c, n)
+	var next: bool = c.availableNodes().has(id)
+	var earned := _earned(id)
 	var words := _words()
 	var text := "\n".join(PackedStringArray(words))
 	var box := Rect2(chart.card.position, chart.card.size)
@@ -189,6 +230,7 @@ func _card(id: String, tag: String) -> void:
 	var rim: Color = GS.HUNTER if stop["hunter"] else T3.colour(&"edge_lit")
 	_check(hex.size == Vector2.ONE * ui.px(56) and hex.texture.get_size() == hex.size and _near(hex.texture.get_image().get_pixel(int(hex.size.x) / 2, 1), rim),
 		where + ": a 56 px hex, its rim in the Hunter's colour at his stops only (%s, %s)" % [hex.size, hex.texture.get_size()])
+	_check(([chart.card, chart.card_box] + _on_card(Control)).all(func(x): return x.mouse_filter == Control.MOUSE_FILTER_IGNORE), where + ": the card takes no pointer, so it may lie over its stop")
 	for l: Label in _on_card(Label):
 		_check(l.get_theme_font_size("font_size") >= ui.px(17) and (l.max_lines_visible < 0 or l.get_line_count() <= l.max_lines_visible), where + ": every word is whole and 17 px or more: " + l.text)
 	# the picture
@@ -200,14 +242,16 @@ func _card(id: String, tag: String) -> void:
 			where + ": %d of 4 squares and the band's word (%s)" % [danger["level"], text])
 	_check(_outlines() == ([] if stop["done"] else _group(id)), where + ": the outlines are the ships on the map (%s, %s)" % [_outlines(), _group(id)])
 	_check(n["type"] in FIGHTS or _outlines().is_empty(), where + ": no ships where the map has none")
-	_check(_marks() == _paid(stop), where + ": the marks are what it pays (%s, %s)" % [_marks(), stop["reward"]])
+	if n["type"] == "boss": flagships[tag] = _marks()
+	_check(_marks() == earned["marks"], where + ": the marks are what the victory pays (%s, %s)" % [_marks(), earned["marks"]])
 	_check(words.count("/") == maxi(0, _marks().count("crate") - 1), where + ": a slash between the two of a pair")
 	var diamonds: Array = _on_card(Control).map(func(x): return x.get_meta("mark", &"")).filter(func(m): return m in [&"hunter", &"hunter_hollow"])
 	var sure: StringName = &"hunter" if stop["hunter_certain"] else &"hunter_hollow"
 	_check(diamonds == ([] if not stop["hunter"] else ([sure] if n["type"] in FIGHTS else [sure, sure])), where + ": every diamond is filled for certain and hollow for possible (%s)" % [diamonds])
 	# the words
-	var named := str(stop["reward"]).get_slice("Signal of ", 1).get_slice(" ", 0) if str(stop["reward"]).begins_with("Signal of ") else ""
-	_check(named == "" or words.has(named), where + ": the core has its name: " + named)
+	var cores: Array = c.PATRONS.values().map(func(p): return p["short"])
+	_check(words.filter(func(w): return cores.has(w)) == ([] if earned["core"] == "" else [earned["core"]]), where + ": the core that pays has its name, and no other (%s, %s)" % [earned["core"], text])
+	_facts_ahead(stop, next, earned["grade"], where, text)
 	for salvage in stop.get("salvage_offer", []): _check(text.contains(salvage), where + ": the salvage is named: " + str(salvage))
 	_check(text.contains("You pick one: ") == (stop.get("salvage_offer", []).size() == 2), where + ": a pair says you pick one")
 	_check(words.has("You cannot retreat.") == (n["type"] == "boss" and not stop["done"]), where + ": no retreat, on a flagship stop only")
@@ -222,8 +266,23 @@ func _card(id: String, tag: String) -> void:
 	_check(lines == his, where + ": one Hunter line, and the right one (%s, %s)" % [lines, his])
 	var ways: Array = chart._routes.map(func(r): return "%s way on" % r["name"]) if not stop["done"] and chart._reachable.has(id) else []
 	_check(words.filter(func(w): return w.contains(" way on: ")).map(func(w): return w.get_slice(":", 0)) == ways, where + ": the ways on are words (%s)" % text)
-	for gone in ["Reward", " against ", " board", "Fight:", "rival raiders", str(stop["place"]) if stop["place"] != "" else "Reward"]:
+	for gone in ["Reward", "Fight:"]:
 		_check(not text.contains(gone), where + ": this moved off the card: " + gone)
+
+
+# Who holds a fight, where it is and how good its signal is. Route details has them for a next jump, and for no other stop, so the card says
+# them at every fight further off and never twice.
+func _facts_ahead(stop: Dictionary, next: bool, grade: bool, where: String, text: String) -> void:
+	var fight: bool = stop["fight"] and not stop["done"]
+	var foe: String = str(stop["fac_name"]).trim_prefix("The ")
+	var kept := {foe: fight and not next and not stop["hunter"], str(stop["arch"]).to_lower(): fight and not next and not stop["hunter"],
+		"rival raiders": stop["rival"] and fight and not next and not stop["hunter"],
+		stop["place"]: fight and not next, "Rare or better signal": fight and not next and grade}
+	for fact: String in kept:
+		if fact == "": continue
+		_check(text.to_lower().contains(fact.to_lower()) == kept[fact], where + ": %s \"%s\" (%s)" % ["the card says" if kept[fact] else "the card leaves out", fact, text])
+		if kept[fact]: facts_seen[fact] = true
+	if fight: seen["%s fight" % ("next" if next else "distant")] = true
 
 
 # ---------------------------------------------------------------- K: every stop in every Hunter state
@@ -261,10 +320,13 @@ func _states() -> void:
 	var kind: String = held["type"]
 	for edge in c.RUN["map"]["edges"]:
 		if edge[1] == held["id"]: c.RUN["pos"] = edge[0]
+	var held_pay = held["rw"]
+	held.erase("rw")   # only a fight has a reward of its own
 	for yard in ["shipyard", "drydock", "event"]:
 		held["type"] = yard
 		await _walk("his " + yard)
 	held["type"] = kind
+	held["rw"] = held_pay
 	# the revived Eclipse Hunter waits at the last flagship, from afar and from the next stop
 	var keep := {}
 	for key in ["sector", "hunterAssign", "hunters", "hunter"]: keep[key] = c.RUN.get(key)
@@ -275,6 +337,13 @@ func _states() -> void:
 	await _walk("rematch far off")
 	c.RUN["pos"] = cols[-2][0]["id"]
 	await _walk("rematch next")
+	_hunter(0.0, false, 3.0)
+	c.RUN["pos"] = start   # one jump away the flagship is the only pick, and a plain pick opens no card
+	await _walk("the last flagship without him")
+	c.RUN["sector"] = 2
+	await _walk("the second flagship")
+	_hunter(0.0, false)
+	await _walk("his second flagship")
 	for key in keep: c.RUN[key] = keep[key]
 	c.RUN["pos"] = start
 	# a hurt fleet and no repair on the way
@@ -361,6 +430,22 @@ func _boxes() -> int:
 	return int(chart.card.visible) + int(row_card != null and row_card.is_visible_in_tree()) + int(chart.hunter_callout_rect.has_area() and chart.hunter_callout_rect != Rect2(chart.card.position, chart.card.size))
 
 
+# What a next jump's card leaves out is on its row's hover (who) and in Route details (where, and how good the signal is).
+func _next_jump_words(id: String) -> void:
+	var stop: Dictionary = ui._routes.filter(func(r): return r["id"] == id)[0]
+	if not stop["fight"]: return
+	var tip: String = ui.find_child("RowHoverCard", true, false)._label.text.replace("\n", " ")
+	var pick = ui.picked
+	ui.picked = id
+	var details: Control = ui._route_details()
+	ui.picked = pick
+	var said := " ".join(PackedStringArray(details.find_children("*", "Label", true, false).map(func(l): return l.text)))
+	details.free()
+	_check(stop["hunter"] or tip.contains(stop["fac_name"].trim_prefix("The ")), "next jump %s: the row's hover names who holds it (%s)" % [id, tip])
+	for fact: String in [stop["place"], "rare or better" if stop["reward_min"] else ""]:
+		_check(fact == "" or said.to_lower().contains(fact.to_lower()), "next jump %s: Route details says %s (%s)" % [id, fact, said])
+
+
 func _one_box() -> void:
 	_hunter(1.0, true)
 	await _refresh()
@@ -378,6 +463,7 @@ func _one_box() -> void:
 		ui._row_tips.show_now(row["btn"])
 		await _frames()
 		_check(chart._hot == id and _boxes() == 1 and not chart.card.visible, "row %s: its own card is the only box (%d)" % [id, _boxes()])
+		_next_jump_words(id)
 		ui._row_tips.dismiss()
 		await _frames()
 		_check(_boxes() == 0, "row %s: leaving it leaves no box" % id)
@@ -388,6 +474,27 @@ func _one_box() -> void:
 		await _hover(id)
 		_check(chart.card.visible == (his or id != str(ui.picked)) and _boxes() == int(chart.card.visible), "the pointer on next jump %s opens one box" % id)
 	_check(tried > 0, "a next jump is his")
+	# the arrow keys while the pointer rests on a row and its card is open
+	var pick = ui.picked
+	var opened := 0
+	for i in ui._rows.size():
+		for key: Key in [KEY_RIGHT, KEY_LEFT]:
+			ui._row_tips.show_now(ui._rows[i]["btn"])
+			await _frames()
+			_check(_boxes() == 1 and not chart.card.visible, "row %d: its card is open" % i)
+			for step in 3:
+				var press := InputEventKey.new()
+				press.keycode = key
+				press.pressed = true
+				chart._gui_input(press)
+				await _frames()
+				var id: String = chart._hot
+				opened += int(chart.card.visible)
+				_check(_boxes() <= 1 and (chart.card.visible or c.availableNodes().has(id) or id == c.RUN["pos"]), "arrow key from row %d to %s: the stop's card is the one box (%d)" % [i, id, _boxes()])
+	_check(opened > 3, "the arrow keys opened the cards further on (%d)" % opened)
+	ui._row_tips.dismiss()
+	ui.pick_route(pick)
+	await _hover("")
 	var his_id: String = chart._nodes.keys().filter(func(id): return chart._nodes[id]["hunter"])[0]
 	await _hover(his_id)
 	_check(chart.card.visible and _boxes() == 1, "his stop is open")
@@ -461,6 +568,33 @@ func _builds() -> void:
 	finished += 1
 
 
+# ---------------------------------------------------------------- P: clear of the page's own controls
+func _places() -> void:
+	_hunter(0.0, false)
+	for at: Array in [[Vector2i(1920, 1080), 1.3], [Vector2i(1280, 720), 1.4], [Vector2i(1280, 1024), 1.3]]:
+		root.size = at[0]
+		UiScale.set_player(at[1])
+		ui._rescale()
+		await _refresh()
+		chart._live_frame(5.0)   # the camera settles
+		await _frames(4)
+		var opened := 0
+		for id: String in chart._nodes:
+			await _hover(id)
+			if not chart.card.visible: continue
+			opened += 1
+			var box := Rect2(chart.card.position, chart.card.size)
+			var over: Array = chart.chrome.filter(func(bar): return is_instance_valid(bar) and bar.is_visible_in_tree() and box.intersects(bar.get_global_rect()))
+			_check(over.is_empty() and Rect2(Vector2.ZERO, at[0]).encloses(box) and box.position.x >= ui.px(UI.COL_W), "%s at %d%%: the card of %s is clear of the page's controls (%s, %s)" % [at[0], int(at[1] * 100), id, box, over])
+			_check(at[0].x < at[0].y * 1.5 or not box.has_point(chart._screen(chart._nodes[id]["pos"])), "%s at %d%%: and it leaves %s itself in sight" % [at[0], int(at[1] * 100), id])
+		_check(opened > 10 and chart.chrome.size() >= 3, "%s: the cards opened beside the page's controls (%d)" % [at[0], opened])
+	root.size = Vector2i(WINDOW)
+	UiScale.set_player(1.0)
+	ui._rescale()
+	await _refresh()
+	finished += 1
+
+
 # ---------------------------------------------------------------- W: every fleet and every core fits
 func _fits() -> void:
 	var before := _facts()
@@ -487,6 +621,7 @@ func _fits() -> void:
 					n["rw"] = {"k": "boon", "p": core}
 					chart._fill_card(n)
 					tried += 1
+					_check(chart.card.get_combined_minimum_size().y <= WINDOW.y - 2 * ui.px(8), "%d%%: the card of a %s is not taller than the window (%s)" % [int(scale * 100), kind, chart.card.get_combined_minimum_size().y])
 					_check(chart.card_box.get_combined_minimum_size().x == ui.px(372) and _outlines() == _group(n["id"]) and _outlines().all(func(o): return o[0] != ""),
 						"%d%%: a %s %s for %s fits the card (%s of %d, %s)" % [int(scale * 100), theirs, kind, core, chart.card_box.get_combined_minimum_size().x, ui.px(372), _outlines()])
 			chart._nodes[n["id"]]["fac"] = fac

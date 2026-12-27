@@ -2679,18 +2679,20 @@ func _update_card() -> void:
 	if _card_layout_dirty:
 		card.reset_size()
 		_card_layout_dirty = false
-	# beside the stop: right and below it first (as the mockup's), else whichever corner covers the least of the map's words
-	var base = _screen(_nodes[_hot]["pos"]); var dx = float(ui.px(24)); var dy = float(ui.px(20)); var cs = card.size
-	var at = base + Vector2(dx, dy); var best = 1e12
-	for c in [base + Vector2(dx, dy), base + Vector2(dx, -dy - cs.y), base + Vector2(-dx - cs.x, dy), base + Vector2(-dx - cs.x, -dy - cs.y)]:
-		var r = Rect2(c, cs); var cost = 0.0
-		if r.position.x < float(ui.px(COL_W + 8.0)) or r.end.x > size.x - ui.px(16) or r.position.y < ui.px(8) or r.end.y > size.y - ui.px(8): cost += 1e9
-		for w in _words:
-			var ov = r.intersection(w); cost += ov.size.x * ov.size.y
-		if cost < best: best = cost; at = c
-	at.x = clamp(at.x, float(ui.px(COL_W + 8.0)), size.x - cs.x - float(ui.px(8)))
-	at.y = clamp(at.y, float(ui.px(8)), size.y - cs.y - float(ui.px(8)))
-	card.position = at.round()
+	# beside the stop: right and below it first (as the mockup's), else where it covers the least of the map's words, or slid to the edge of the
+	# legend or the buttons. Those are drawn over it, so they count for the most, and where no spot is left it covers its own stop.
+	var base = _screen(_nodes[_hot]["pos"]); var cs = card.size; var dy = float(ui.px(20)); var gap = float(ui.px(8)); var best = INF
+	var bars = chrome.filter(func(bar): return is_instance_valid(bar) and bar.is_visible_in_tree()).map(func(bar): return bar.get_global_rect())
+	var low = Vector2(ui.px(COL_W + 8.0), gap); var high = low.max(size - cs - Vector2.ONE * gap)
+	var ys = [base.y + dy, base.y - dy - cs.y]
+	for bar in bars: ys.append_array([bar.end.y + gap, bar.position.y - gap - cs.y])
+	for x in [base.x + ui.px(24), base.x - ui.px(24) - cs.x]:
+		for y in ys:
+			var r = Rect2(Vector2(x, y).clamp(low, high).round(), cs); var cost = 1e5 if r.has_point(base) else 0.0
+			for bar in bars: cost += 50.0 * r.intersection(bar).get_area()
+			if cost >= best: continue
+			for w in _words: cost += r.intersection(w).get_area()
+			if cost < best: best = cost; card.position = r.position
 	hunter_callout_rect = Rect2(card.position, cs) if his else Rect2()
 func _hide_card() -> void:
 	card.visible = false; hunter_callout_rect = Rect2()
@@ -2698,11 +2700,12 @@ func _fill_card(n: Dictionary) -> void:
 	var id := str(n["id"])
 	card.add_theme_stylebox_override("panel", GS.tip(ui.k))
 	StopCard.fill(card_box, ui, n, {"danger": _danger.get(id, {}), "ships": _card_ships(n), "next": _avail().has(id),
-		"cut_off": not _reachable.has(id), "routes": _routes, "no_repair": NO_REPAIR if intel.fleet_condition()["hurt"] else ""})
+		"cut_off": not _reachable.has(id), "routes": _routes, "no_repair": NO_REPAIR if intel != null and intel.fleet_condition()["hurt"] else ""})
 # The ships _enemy_fleet put at this stop: the same seeded group, classes and hull codes, so the card and the map always agree.
 func _card_ships(n: Dictionary) -> Array:
-	if not n["type"] in ["battle", "elite", "boss"]: return []
-	var C = _C(); var fac = C.or_(C.nodeFaction(n), C.RUN["map"]["fac"])
+	var C = _C()
+	if C.jt(n.get("done")) or not n["type"] in ["battle", "elite", "boss"]: return []
+	var fac = C.or_(C.nodeFaction(n), C.RUN["map"]["fac"])
 	return System.fight_group(n, int(C.RUN["sector"]), int(_danger.get(n["id"], {}).get("level", 1))).map(func(member):
 		return {"code": _code_for(fac, _member_class(fac, member)), "length": member["length"]})
 
@@ -2815,7 +2818,9 @@ func _gui_input(e: InputEvent) -> void:
 				cur = _kb_order.find(p0)
 				_kb = max(0, cur)
 			else: _kb = (cur + (1 if e.keycode in [KEY_RIGHT, KEY_DOWN] else -1) + _kb_order.size()) % _kb_order.size()
-			_hot_by_key = true; _set_hot(_kb_order[_kb]); accept_event()
+			_hot_by_key = true; _hot_by_row = false
+			if is_instance_valid(ui.get("_row_tips")): ui._row_tips.dismiss()   # a route row's open card goes: only one box may show
+			_set_hot(_kb_order[_kb]); accept_event()
 			if _avail().has(_hot) and ui.has_method("pick_route"): ui.pick_route(_hot)
 		elif e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			accept_event()
