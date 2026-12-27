@@ -413,7 +413,7 @@ func t_builds() -> void:
 	var run := {"t0": 4857, "admiral": "vex", "fac": "sunward", "sector": 3, "flagUid": "a", "aspect": "storm", "relics": ["compass"], "heat": ["h_flag", "h_hunted"],
 		"boons": [{"id": "s_arc", "r": 2}, {"id": "i_brace", "r": 0}], "fleet": [lead, lost]}
 	c.note_level(run, "veteran")
-	c.record_battle(run, _fight({"boonStats": {"s_arc": 3, "i_brace": 4, "gone": 90}}, [{"ship": lead}, {"ship": lost}]), "win")
+	c.record_battle(run, _fight({"boonStats": {"s_arc": 3, "i_brace": 4, "gone": 90}}, [{"ship": lead}, {"ship": lost}, {"ship": _ship("early"), "dead": true}]), "win")
 	run["fleet"] = [lead]   # the campaign strikes a lost ship before the story layer hears of the battle
 	c.note_level(run, "veteran")
 	c.record_battle(run, _fight({"boonStats": {"s_arc": 2.0}}, [{"ship": lead}, {"ship": lost, "dead": true}, {"dead": true, "reinf": true, "ship": _ship("ally")}]), "win")
@@ -438,7 +438,7 @@ func t_builds() -> void:
 	_wipe(c.save_path)
 	# a defeat: the campaign has emptied the fleet, and the build still says who fought
 	var d = _career()
-	var fall := {"t0": 1, "admiral": "vex", "fac": "sunward", "sector": 2, "fleet": []}
+	var fall := {"t0": 1, "admiral": "vex", "fac": "sunward", "sector": 2, "fleet": [], "boons": [{"id": "s_arc", "r": 0}]}
 	d.record_battle(fall, _fight({}, [{"ship": lead, "dead": true}, {"ship": lost, "dead": true}, {"ship": _ship("c"), "dead": true, "fled": true}]), "loss")
 	var fb: Dictionary = d.record_run_end(fall, false)["build"]
 	ok(fb["fleet"].map(func(x): return [x["name"], x["survived"]]) == [["Cold Watch", false], ["Ship b", false]] and fb["top_boon"] == {} and fb["aspect"] == "" and fb["difficulty"] == "",
@@ -956,6 +956,7 @@ func t_campaign(runs: int) -> void:
 				return
 			C.fixed_clock = true
 			C.META = C.defaultMeta()
+			C.playtest_default = i % 2 == 0   # the game plays with it on, the saved results with it off
 			C.META["admirals"] = {}
 			for id in C.ADMIRALS:
 				C.META["admirals"][id] = true
