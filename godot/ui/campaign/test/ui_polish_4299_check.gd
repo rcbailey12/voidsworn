@@ -355,6 +355,13 @@ func _check_yard(tag: String) -> void:
 			if yard._fleet_scroll is Yard.FleetCardStrip:
 				_check_strip(yard, at)
 				_check_scrims(yard, at)
+				if yard._fleet_scroll._dock_compact:
+					yard._bay3d.pressed.emit()
+					await _frames(4)
+					check(not yard._fleet_scroll._dock_compact, at + ": 3D restores tall cards")
+					_check_strip(yard, at + ", 3D")
+					yard._bay3d.pressed.emit()
+					await _frames(4)
 			else:
 				_check_column(yard, at)
 			_check_build_strip(yard, at)
@@ -687,7 +694,8 @@ func _check_strip(yard: Yard, at: String) -> void:
 	for l: Label in names:
 		check(l.get_visible_line_count() == l.get_line_count() and l.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING, "%s: \"%s\" shows whole" % [at, l.text])
 	var face: Font = names[1].get_theme_font("font")
-	check(names.all(func(l): return l.size.y >= face.get_height(names[1].get_theme_font_size("font_size")) * 2.0 - 1.0), at + ": every header has room for two lines")
+	var lines := 1 if strip._dock_compact else 2
+	check(names.all(func(l): return l.size.y >= face.get_height(names[1].get_theme_font_size("font_size")) * lines - 1.0), "%s: every header has room for %d lines" % [at, lines])
 	for part: String in ["ShipName", "ShipClass", "SlotRow"]:
 		var tops: Array = cards.map(func(c): return _named(c, part).global_position.y)
 		check(_same(tops), "%s: %s starts on one line across the cards (%s)" % [at, part, str(tops)])

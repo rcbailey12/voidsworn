@@ -32,6 +32,7 @@ const FactionCatalog := preload("res://ui/campaign/faction_catalog.gd")
 const Dialog := preload("res://ui/campaign/t3_dialog.gd")
 const BuildStrip := preload("res://ui/campaign/build_strip.gd")
 const YardOffers := preload("res://ui/campaign/yard_offers.gd")
+const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 
 const TRACK_W := 176.0           # design px: the compare tracks' column beside the 280 px arc diagram on the bench
 const TRACKS := ["hull", "shield", "volley", "speed"]
@@ -110,6 +111,7 @@ var _insp_outer_scroll: ScrollContainer
 var _insp_body_host: VBoxContainer
 var _head_v: VBoxContainer
 var _head_h: HBoxContainer
+var _name_row: HBoxContainer
 var _ship_name_lbl: Label
 var _ship_sub_lbl: Label
 var _cap_wide_row: HBoxContainer
@@ -126,6 +128,7 @@ var _funds_slot: Control
 var _arm_well: PanelContainer
 var _arm_col: VBoxContainer
 var _action_well: PanelContainer
+var _rail_host: VBoxContainer
 var _full_specs_btn: Button = null
 var _leave_slot: VBoxContainer
 var _docked_leave: Button = null
@@ -161,6 +164,7 @@ var _hover_label: Label = null
 var _hover_head: Label = null   # issue 4054 B3: the weapon's name and key stats, in the medium face, above the detail
 var _hover_gun: WeaponCard = null   # issue 4801: a gun's hover, drawn. Its words stay in the two labels, hidden behind it
 var _hover_row: Control = null
+var _hover_crew: HBoxContainer
 var _hover_weapon_idx := -1
 var _tips: T3.TooltipGroup = null   # issue 4663: one hover clock for the gun rows and the stat tiles, which share the card
 var _hover_width_limit := -1.0
@@ -817,7 +821,8 @@ func _apply_tab(tab_id: String) -> void:
 				_fleet_dock.offset_right = -px(8)
 				_fleet_dock.offset_top = -px(8)
 				_fleet_dock.offset_bottom = -px(8)
-				_fleet_scroll.set_dock_compact(false)
+				# On shorter plans the low strip leaves room for the full set of weapon callouts.
+				_fleet_scroll.set_dock_compact(_plan_up() and ui.get_viewport().get_visible_rect().size.y < px(1000))
 				_sync_fleet_read_height()
 				_settle_dock.call_deferred()
 			else:
@@ -871,11 +876,10 @@ func _mount_plan(on: bool) -> void:
 	if is_instance_valid(_damage_pill):
 		_damage_pill.free()
 		_add_damage_pill(diagram)
-	# With the plan up the tracks stand beside the orders, and Full specs opens under both, so no order moves.
-	var lower: Control = _action_well.get_parent()
+	var lower: Control = _plan_stack.get_parent()
+	_mount_orders(lower, on)
 	lower.size_flags_vertical = SIZE_FILL if on else SIZE_EXPAND_FILL
 	_plan_stack.visible = on
-	_action_well.size_flags_vertical = SIZE_SHRINK_BEGIN if on else SIZE_EXPAND_FILL
 	_reparent(_bench_well, _plan_stack if on else _insp_body_host, 0 if on else _strip.get_index() + 1)
 	_reparent(_arm_well, _insp_body_host if on else lower, -1 if on else 0)
 	if _active_tab == "drydock" and _offers == null:
@@ -916,10 +920,33 @@ func _draw_pin(card: WeaponCard, info: Dictionary) -> void:
 	card.size = card.art.size
 
 
-# The plan bay ends above the fleet strip and its pager. The strip's read-out opens over the bay and moves nothing.
+# Keep the orders clear of the fleet strip, including its hover readout.
 func _seat_plan() -> void:
-	if _plan_on and not _fleet_column:
-		_plan_bay.offset_bottom = -_fleet_scroll.size.y - px(14) - (_pager_plate.get_combined_minimum_size().y + px(2) if _pager_plate.visible else 0.0)
+	if not _plan_on: return
+	var dock := 0.0
+	if not _fleet_column:
+		var words: float = _fleet_scroll.summary_min_height(_fleet_scroll.size.x) + px(8)
+		var pager := _pager_plate.get_combined_minimum_size().y if _pager_plate.visible else 0.0
+		dock = _fleet_scroll.size.y + px(16) + maxf(words, pager)
+	var height := maxf(px(94), _rail_host.get_combined_minimum_size().y)
+	_rail_host.offset_bottom = -dock
+	_rail_host.offset_top = -dock - height
+	_plan_bay.offset_bottom = _rail_host.offset_top - px(6)
+	_seat_toasts(_plan_bay.offset_bottom - _pad)
+
+
+# A purchase message at the foot of the window would swallow clicks on the next order.
+func _seat_toasts(bottom := 0.0) -> void:
+	if not is_inside_tree() or not is_instance_valid(ui.toast_box): return
+	ui.toast_box.offset_bottom = bottom
+	ui.toast_box.offset_top = bottom
+	ui.toast_box.set_meta("yard_owner", get_instance_id())
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(ui.toast_box) and ui.toast_box.get_meta("yard_owner", 0) == get_instance_id():
+		_seat_toasts()
+		ui.toast_box.remove_meta("yard_owner")
 
 
 # Seats the ship, its pins and the gun cards. Where a card would meet the ship or the 3D view button the ship is drawn a little smaller,
@@ -1035,6 +1062,12 @@ func _build_bay() -> Control:
 	_plan_bay.name = "PlanBay"
 	_plan_bay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_stage.add_child(_plan_bay)
+	_rail_host = _column(0)
+	_rail_host.set_anchors_and_offsets_preset(PRESET_BOTTOM_WIDE)
+	_rail_host.grow_vertical = GROW_DIRECTION_BEGIN
+	_rail_host.minimum_size_changed.connect(_seat_plan)
+	_rail_host.ready.connect(_seat_plan)
+	_stage.add_child(_rail_host)
 	_plan_field = ColorRect.new()
 	_plan_field.color = SYTheme.WELL_BG
 	_plan_field.mouse_filter = MOUSE_FILTER_IGNORE
@@ -1165,6 +1198,9 @@ func _get_topdown_portrait(ship: Dictionary) -> Dictionary:
 
 func _build_inspector() -> void:
 	_offers = null
+	_clear(_hover_crew)
+	_clear(_rail_host)
+	_action_well = null
 	_clear(_plan_field)   # with the old ship's diagram, pins and cards
 	_plan_lay = []
 	_plan_ink = Control.new()
@@ -1203,7 +1239,7 @@ func _build_inspector() -> void:
 	# the broker's orders outlive an inspector rebuild; only the buttons being freed leave the map
 	for id in _preview_buttons.keys():
 		var b = _preview_buttons[id]
-		if not is_instance_valid(b) or b.is_queued_for_deletion() or _inspector.is_ancestor_of(b):
+		if not is_instance_valid(b) or not is_ancestor_of(b) or _inspector.is_ancestor_of(b):
 			_preview_buttons.erase(id)
 	_clear(_inspector)
 	_inspected = null
@@ -1223,7 +1259,10 @@ func _build_inspector() -> void:
 	var ship_name := Kit.role_label(str(selected["name"]).to_upper(), "Shipyard summary", "name", k, SYTheme.TEXT, Kit.head_font(), "display")
 	ship_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_ship_name_lbl = ship_name
-	_head_v.add_child(ship_name)
+	_name_row = _row(10)
+	_head_v.add_child(_name_row)
+	_name_row.add_child(ship_name)
+	_wire_inspection(ship_name, _show_captain)
 	var sub_text := "%s · Mk %s · %s" % [str(t["n"]), C.roman(selected["mk"]), SYTheme.faction_display_name(C, fac)]
 	var sub_lbl := Kit.role_label(sub_text, "Shipyard summary", "stats", k, SYTheme.TEXT2)
 	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1306,7 +1345,7 @@ func _build_inspector() -> void:
 	arm_body.add_child(_live_stats)
 	_build_armament_rows(_live_stats, d)
 
-	# Full Specs container (toggled by the FULL SPECS button in the right action stack)
+	# Full specs opens below the tracks without moving the orders.
 	_full_specs_box = _column(4)
 	_full_specs_box.hide()
 	T3.fold(_live_stats, _full_specs_box).settled.connect(func(open: bool) -> void:
@@ -1315,31 +1354,13 @@ func _build_inspector() -> void:
 			inspector_scroll.ensure_control_visible.call_deferred(_full_specs_box))
 	_populate_full_specs(_full_specs_box, t)
 
-	var action_well := _panel(sy_theme.well_box(k, 10.0, 8.0))
-	action_well.name = "ActionWell"
-	action_well.size_flags_horizontal = SIZE_FILL
-	action_well.size_flags_vertical = SIZE_EXPAND_FILL
-	action_well.visible = (_active_tab == "drydock")
-	_action_well = action_well
-	lower.add_child(action_well)
-
-	var action_rail := _column(6)
-	action_rail.name = "ActionRail"
-	action_rail.custom_minimum_size.x = px(182 if not (_compact or _narrow_specs) else 164)
-	action_rail.size_flags_horizontal = SIZE_EXPAND_FILL
-	action_rail.size_flags_vertical = SIZE_EXPAND_FILL
-	action_well.add_child(action_rail)
-
-	var rail_title := Kit.label("SHIP ORDERS", 22, k, SYTheme.TEXT, Kit.head_font(), false)
-	rail_title.name = "ActionRailTitle"
-	action_rail.add_child(rail_title)
-	action_rail.add_child(_divider())
-
-	var action_col := _column(6)
-	action_col.size_flags_horizontal = SIZE_EXPAND_FILL
-	action_col.size_flags_vertical = SIZE_EXPAND_FILL
-	action_rail.add_child(action_col)
-	_build_actions(action_col)
+	_full_specs_btn = _order_button("Full specs", func():
+		if is_instance_valid(_full_specs_box):
+			_arm_well.show()
+			T3.set_fold(_full_specs_box, not _full_specs_box.visible)
+			_show_picked_offer())
+	_full_specs_btn.toggle_mode = true
+	_full_specs_btn.set_meta("disclosure", "Full specs")
 
 	# Bottom full-width Leave Shipyard bar lives in _leave_slot (docked by CampaignUI._page_finish)
 	if not is_instance_valid(_docked_leave):
@@ -1391,10 +1412,22 @@ func _sync_inspector_density() -> void:
 			_ship_name_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 			_ship_sub_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 			_ship_sub_lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-			_reparent(_ship_name_lbl, _head_v)
+			_reparent(_ship_name_lbl, _name_row)
 			_reparent(_ship_sub_lbl, _head_v)
+		_ship_name_lbl.mouse_filter = MOUSE_FILTER_STOP if _plan_on else MOUSE_FILTER_IGNORE
+		_ship_name_lbl.focus_mode = FOCUS_ALL if _plan_on else FOCUS_NONE
 	if is_instance_valid(_cap_face_ctrl):
 		_cap_face_ctrl.custom_minimum_size = Vector2.ONE * px(50 if wide_tiles else 76)
+		_reparent(_cap_face_ctrl.get_parent(), _hover_crew if _plan_on else _cap_wide_row, 0)
+		for key in ["TURNS", "COMMAND"]:
+			var tile: Control = _tiles[key].tile
+			_reparent(tile, _hover_crew if _plan_on else _cap_tiles_row)
+			tile.focus_mode = FOCUS_NONE if _plan_on else FOCUS_ALL
+			tile.mouse_filter = MOUSE_FILTER_IGNORE if _plan_on else MOUSE_FILTER_PASS
+		var armor: Control = _tiles.ARMOR.tile
+		_reparent(armor, _cap_wide_row if _plan_on else _cap_tiles_row, -1 if _plan_on else 0)
+		armor.size_flags_horizontal = SIZE_SHRINK_END if _plan_on else SIZE_EXPAND_FILL
+		_cap_tiles_row.visible = not _plan_on
 	if is_instance_valid(_cap_chips_col) and is_instance_valid(_cap_tiles_row) and is_instance_valid(_cap_wide_row) and is_instance_valid(_cap_right_col):
 		if wide_tiles:
 			_cap_tiles_row.add_theme_constant_override("separation", px(12))
@@ -1937,7 +1970,43 @@ func _populate_full_specs(specs: VBoxContainer, t: Dictionary) -> void:
 		Kit.append_text(specs, wing_line, "Full specs", "refit_d", k)
 
 
-func _build_actions(action_col: VBoxContainer) -> void:
+func _mount_orders(lower: Control, on: bool) -> void:
+	_rail_host.visible = on
+	if not on: _seat_toasts()
+	var host: Control = _rail_host if on else lower
+	if _action_well and _action_well.get_parent() == host: return
+	_reparent(_full_specs_btn, _name_row)
+	_full_specs_btn.custom_minimum_size.x = px(110) if on else 0
+	_full_specs_btn.size_flags_vertical = SIZE_SHRINK_CENTER if on else SIZE_FILL
+	if _action_well:
+		for id in _preview_buttons.keys():
+			if is_instance_valid(_preview_buttons[id]) and _action_well.is_ancestor_of(_preview_buttons[id]):
+				_preview_buttons.erase(id)
+		_action_well.get_parent().remove_child(_action_well)
+		_action_well.queue_free()
+	_action_well = _panel(sy_theme.well_box(k, 10.0, 8.0))
+	_action_well.name = "ActionWell"
+	_action_well.visible = _active_tab == "drydock"
+	_action_well.size_flags_vertical = SIZE_EXPAND_FILL
+	host.add_child(_action_well)
+	var rail: BoxContainer = _row(8) if on else _column(6)
+	rail.name = "ActionRail"
+	rail.size_flags_vertical = SIZE_EXPAND_FILL
+	_action_well.add_child(rail)
+	if not on:
+		rail.custom_minimum_size.x = px(182 if not (_compact or _narrow_specs) else 164)
+		var title := Kit.label("SHIP ORDERS", 22, k, SYTheme.TEXT, Kit.head_font(), false)
+		title.name = "ActionRailTitle"
+		rail.add_child(title)
+		rail.add_child(_divider())
+		var orders := _column(6)
+		orders.size_flags_vertical = SIZE_EXPAND_FILL
+		rail.add_child(orders)
+		rail = orders
+	_build_actions(rail)
+
+
+func _build_actions(action_col: BoxContainer) -> void:
 	var uid: String = selected["uid"]
 	var repairs: Array = C.preview_op("repair", uid)
 	var mark: Dictionary = ui._preview_row(C.preview_op("upgradeMk", uid), "mark")
@@ -1949,7 +2018,14 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	var repair_label: String = _repair_words(repairs)
 	var b := _campaign_button(repair_label, "repair", uid)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var hull: Dictionary = ui._preview_row(repairs, "hull")
+	if _plan_on and hull.cost > 0:
+		var gain: String = " +" + C.hull_text(hull.delta) if hull.delta > 0 else ""
+		b.text = "%s%s\n%s" % ["Regrow" if is_ch else "Repair", gain, _price(hull)]
 	var item := _with_reason(action_col, b, str(repairs[0]["disabled_reason"]), repair_label not in ["Fully repaired", "Fully regrown"])
+	if _plan_on:
+		var full: float = ui._preview_row(repairs, "max_hull").old
+		item.add_child(T3.smooth_gauge(k, hull.old / full, hull.new / full, 10))
 	_wire_preview(b, "repair", uid, -1, "Regrow" if is_ch else "Repair", item)
 
 	b = _campaign_button(mark_label, "upgradeMk", uid)
@@ -1958,6 +2034,15 @@ func _build_actions(action_col: VBoxContainer) -> void:
 		b.tooltip_text = "Upgrade %s to Mk %s (+20%% %s, +20%% weapon damage) for %s" % ["bio-ship carapace" if is_ch else "ship hull", C.roman(mark["new"]),
 			"carapace" if is_ch else "hull and shields", mark_price]
 	item = _with_reason(action_col, b, str(mark["disabled_reason"]))
+	if _plan_on:
+		var ranks := _row(3)
+		ranks.name = "MarkChevrons"
+		ranks.alignment = BoxContainer.ALIGNMENT_CENTER
+		for level in range(1, 4):
+			var chevron := T3.glyph(k, &"chevron")
+			chevron.modulate.a = 1.0 if level <= mark.old else (0.7 if level == mark.new else 0.3)
+			ranks.add_child(chevron)
+		item.add_child(ranks)
 	_wire_preview(b, "upgradeMk", uid, -1, plating + " to Mk " + C.roman(mark["new"]), item)
 
 	var fit: Array = []
@@ -1969,6 +2054,8 @@ func _build_actions(action_col: VBoxContainer) -> void:
 		if not fit.is_empty() and is_instance_valid(_offers): _offers.show_hold(fit[0]))
 	b.disabled = not refit_reason.is_empty()
 	item = _with_reason(action_col, b, refit_reason, not C.RUN["inventory"].is_empty())
+	item.visible = not _plan_on or not C.RUN.inventory.is_empty()
+	if _plan_on: item.size_flags_stretch_ratio = 0.7
 	if fit.size() == 1:
 		_wire_preview(b, "refit", uid, fit[0], ("Graft " if is_ch else "Fit ") + T3.title_case(C.modName(C.RUN["inventory"][fit[0]])), item)
 
@@ -1977,32 +2064,31 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	b = _campaign_button("Make flagship" if not is_flag else ("Keep as flagship" if C.jt(C.RUN.get("flagFallback")) else "Flagship"), "setFlagship", uid)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.tooltip_text = _flag_tip(is_flag)
+	if _plan_on:
+		b.icon = Icons.glyph("war_banner")
+		b.expand_icon = true
+		b.add_theme_constant_override("icon_max_width", px(26))
 	_with_reason(action_col, b, "")
 
-	var specs_btn := _order_button("Full specs", func():
-		if is_instance_valid(_full_specs_box):
-			_arm_well.show()
-			T3.set_fold(_full_specs_box, not _full_specs_box.visible)
-			_show_picked_offer())
-	specs_btn.toggle_mode = true
-	specs_btn.set_meta("disclosure", "Full specs")
-	_full_specs_btn = specs_btn
-	action_col.add_child(specs_btn)
-
-	# Decommission stays apart from the work orders because its confirmation cannot be undone (issue #2029).
-	var gap := Control.new()
-	gap.custom_minimum_size.y = px(12)
-	gap.size_flags_vertical = SIZE_EXPAND_FILL
-	gap.mouse_filter = MOUSE_FILTER_IGNORE
-	action_col.add_child(gap)
-	action_col.add_child(_divider())
+	if not _plan_on:
+		_reparent(_full_specs_btn, action_col)
+		var gap := Control.new()
+		gap.custom_minimum_size.y = px(12)
+		gap.size_flags_vertical = SIZE_EXPAND_FILL
+		gap.mouse_filter = MOUSE_FILTER_IGNORE
+		action_col.add_child(gap)
+		action_col.add_child(_divider())
 	var cash := _price({"cost": C.sellValue(selected), "currency": C.hullKey()})
 	b = _campaign_button(("Reabsorb\n+" if is_ch else "Decommission\n+") + cash, "sellShip", uid)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.tooltip_text = ui.sale_words(selected, C.sellValue(selected), C.hullWord())
 	var how := "Hold to reabsorb." if is_ch else "Hold to decommission."
+	if _plan_on:
+		how = "Hold to reabsorb." if is_ch else "Hold to scrap."
+		b.text = how.trim_suffix(".") + "\n+" + cash
 	var apart := _with_reason(action_col, b, ("Keep at least one bio-ship." if is_ch else "Keep at least one ship.") if b.disabled else how, b.disabled)
 	apart.name = "ApartRow"
+	if _plan_on: apart.size_flags_stretch_ratio = 1.2
 
 
 # The flagship carries the run's aspect (rules/derive.gd), so the order says what moves with the flag.
@@ -2553,31 +2639,39 @@ static func dev_codes() -> bool:
 	return "--dev" in OS.get_cmdline_user_args()
 
 
-# A disabled reason prints once per group (the buttons under one section heading); the repeats keep it on hover.
+# The rail puts each reason under its order. Elsewhere repeated reasons in a group stay on hover.
 # show_line false keeps it on hover only, for a button whose own words already say it (issue 3225 item 6).
 func _with_reason(parent: Container, button: Button, reason: String, show_line := true) -> VBoxContainer:
 	# Disabled buttons get pointer input but never emit the kit's pressed signal.
 	if button.disabled:
 		T3.wire_refuse(button)
 	var item := _column(1)
-	if parent is HFlowContainer or parent is HBoxContainer:
+	var rail := parent is HBoxContainer and parent.name == "ActionRail"
+	if rail:
+		button.custom_minimum_size.y = px(56)
+		item.add_child(button)
+	elif parent is HFlowContainer or parent is HBoxContainer:
 		item.custom_minimum_size.x = minf(px(310), Kit.medium_font().get_string_size(button.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(44))
 		item.size_flags_horizontal = SIZE_FILL
 	else:
 		item.size_flags_horizontal = SIZE_EXPAND_FILL
 	if not reason.is_empty():
 		var said: Dictionary = _said_in(parent)
-		if show_line and not said.has(reason):
+		if show_line and (rail or not said.has(reason)):
 			var why := Kit.role_label(reason, "Shipyard list", "hint", k, SYTheme.TEXT2)
 			if reason in FUNDS_SHORT:
 				_warn_prefix(why)   # issue 4000: shape plus colour, never the warm-red ink alone (GS.BLOOD retired here)
-			if parent is HFlowContainer or parent is HBoxContainer:
+			if rail:
+				# Give a wrapping reason room before the row's first sort, even on a same-frame ship pick.
+				why.size.x = px(120)
+				why.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			elif parent is HFlowContainer or parent is HBoxContainer:
 				item.custom_minimum_size.x = minf(px(310), maxf(item.custom_minimum_size.x, Kit.body_font().get_string_size(reason, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(4)))
 			item.add_child(why)
 			said[reason] = true
 		var base_tip := button.tooltip_text if not button.tooltip_text.is_empty() else button.text
 		button.tooltip_text = base_tip + "\n" + reason
-	item.add_child(button)
+	if not rail: item.add_child(button)
 	parent.add_child(item)
 	return item
 
@@ -2618,6 +2712,10 @@ func _build_hover_card() -> void:
 	stack.mouse_filter = MOUSE_FILTER_IGNORE
 	stack.add_theme_constant_override("separation", px(4))
 	_hover_card.add_child(stack)
+	_hover_crew = _row(12)
+	_hover_crew.mouse_filter = MOUSE_FILTER_IGNORE
+	_hover_crew.hide()
+	stack.add_child(_hover_crew)
 	_hover_head = Label.new()
 	_hover_head.name = "HoverHead"
 	_hover_head.mouse_filter = MOUSE_FILTER_IGNORE
@@ -2640,8 +2738,9 @@ func _build_hover_card() -> void:
 	add_child(_hover_card)
 
 
-# Which of its two forms the hover shows: this gun, drawn in margins of its own, or with none the words. It is measured again either way.
+# The shared card shows a gun with its own margins, a stat, or the captain and crew.
 func _show_gun(gun: Dictionary) -> void:
+	_hover_crew.visible = _hover_row == _ship_name_lbl
 	_hover_gun.spec = gun
 	_hover_gun.visible = not gun.is_empty()
 	_hover_head.visible = gun.is_empty()
@@ -2651,6 +2750,22 @@ func _show_gun(gun: Dictionary) -> void:
 		box.set_content_margin_all(0.0)
 	_hover_card.add_theme_stylebox_override("panel", box)
 	_hover_width_limit = -1.0
+
+
+func _show_captain() -> void:
+	if not _plan_on or C.modal_d != null: return
+	_hover_row = _ship_name_lbl
+	_hover_weapon_idx = -1
+	_hover_place_below = true
+	var details: PackedStringArray = _cap_face_ctrl.get_parent().tooltip_text.split("\n")
+	_hover_head.text = details[0]
+	_hover_label.text = "\n".join(details.slice(1))
+	for key in ["TURNS", "COMMAND"]:
+		_hover_label.text += "\n" + _tiles[key].tile.get_meta("tile_tip", "")
+	_show_gun({})
+	_position_hover_card()
+	_hover_card.show()
+	set_process(true)
 
 
 func _hover_card_rect() -> Rect2:
@@ -2775,6 +2890,7 @@ func _measure_hover_card(width_limit: float) -> void:
 		for line in lbl.text.split("\n"):
 			nat_w = maxf(nat_w, ceilf(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x))
 	var card_w := minf(nat_w + pad.x + 2.0, width_limit)
+	if _hover_crew.visible: card_w = width_limit
 	var text_w := maxf(float(px(160)), card_w - pad.x)
 	var wrap_flags := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
 	var text_h := 0.0
@@ -2796,6 +2912,7 @@ func _measure_hover_card(width_limit: float) -> void:
 		shown += 1
 	text_h += float(maxi(0, shown - 1) * px(4))
 	var card_h := ceilf(text_h + pad.y + 4.0)
+	if _hover_crew.visible: card_h += _hover_crew.get_combined_minimum_size().y + px(4)
 	_hover_measured_size = Vector2(card_w, card_h)
 
 

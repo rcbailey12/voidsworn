@@ -776,6 +776,14 @@ func _yard_layout() -> void:
 		var tag := "%dp at %.1fx" % [row[0].y, row[1]]
 		var yard := await _new_yard(row[0], row[1])
 		var tiles: Array = ["ARMOR", "TURNS", "COMMAND"].map(func(caption: String): return yard._tiles[caption]["tile"])
+		var plan := yard._plan_on
+		if plan:
+			var pins := yard._row_by_weapon.values()
+			check(_answering(yard, [yard._ship_name_lbl, tiles[0]]) == [2, 2] and _answering(yard, pins) == [pins.size(), pins.size()],
+				"T: at %s the ship name, armor and each plan gun answer the pointer and Tab" % tag)
+			click(centre(yard._bay3d))
+			await frames(4)
+			check(not yard._plan_on, "T: at %s all three tiles return in 3D" % tag)
 		var guns: Array = yard._row_by_weapon.values().filter(func(gun: Control): return row[1] == 1.0 or gun == yard._row_by_weapon[0])   # at 1.3x the lower ones start under the fold
 		var home: Node = yard._cap_tiles_row.get_parent()
 		check(_answering(yard, tiles) == [3, 3] and _answering(yard, guns) == [guns.size(), guns.size()], "T: at %s every stat tile and gun row opens its card with the pointer and with Tab" % tag)
@@ -791,12 +799,16 @@ func _yard_layout() -> void:
 			var back := _answering(yard, tiles)
 			check(yard._active_tab == "drydock" and yard._cap_tiles_row.get_parent() == home and back == [3, 3], "T: at %s ARMOR, TURNS and COMMAND answer after %s and back (%s of 3)" % [tag, tab, back])
 			check(_answering(yard, guns) == [guns.size(), guns.size()], "T: at %s so do the gun rows after %s and back" % [tag, tab])
+		if plan:
+			click(centre(yard._bay3d))
+			await frames(4)
+			check(yard._plan_on and _answering(yard, [yard._ship_name_lbl]) == [1, 1], "T: at %s the captain answers again on the plan" % tag)
 	# the first card of a new yard, before anything has been laid out for it
 	for row: Array in [[SIZES[0], 1.0], [SIZES[1], 1.0], [SIZES[1], 1.3], [SIZES[2], 1.0], [SIZES[3], 1.0]]:
 		var tag := "%dp at %.1fx" % [row[0].y, row[1]]
 		for what in ["gun row", "stat tile"]:
 			var yard := await _new_yard(row[0], row[1])
-			var control: Control = yard._row_by_weapon.values()[1 if row[1] == 1.0 else 0] if what == "gun row" else yard._tiles["TURNS"]["tile"]
+			var control: Control = yard._row_by_weapon.values()[1 if row[1] == 1.0 else 0] if what == "gun row" else yard._tiles["ARMOR" if yard._plan_on else "TURNS"]["tile"]
 			point(centre(control))
 			yard._tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
 			var first := yard._hover_card_rect()

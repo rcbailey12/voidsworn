@@ -302,7 +302,12 @@ func _mount() -> void:
 	# The first frame of a new page already stands where the page settles, with a short strip and with one that needs its pager.
 	var pager := {}
 	var extras := ["warden", "ascendant", "cathedral"]
-	# The three starters fit the strip at Larger text. Six ships now need its pager there.
+	# Two compact cards fit under the order rail at Larger text. Three or more need the pager.
+	_start([])
+	C.RUN.fleet.resize(2)
+	C.shipyardScreen(C.yard_node)
+	await _view([Vector2i(1920, 1080), 1.3])
+	pager[_yard()._pager_plate.is_visible_in_tree()] = true
 	for more: Array in [[], extras + ["harrow", "penitent", "reliquary", "warden", "warden"], extras]:
 		_start(more)
 		for view: Array in [FULL_HD, [Vector2i(1920, 1080), 1.3], [Vector2i(1280, 720), 1.0]]:
@@ -480,13 +485,13 @@ func _bench() -> void:
 	tip.free()
 	await frames(3)
 	check(_cards_of(yard).map(func(card: Control) -> Rect2: return card.get_global_rect()) == rest, "the cards do not come back after a tip")
-	# Full specs opens under the orders and moves none of them.
+	# Full specs opens under the header and moves no order.
 	var orders: Array = [_button("repair", yard.selected["uid"]), _button("upgradeMk", yard.selected["uid"]), yard._full_specs_btn]
 	var at: Array = orders.map(func(b: Control) -> Rect2: return b.get_global_rect())
 	check(not yard._arm_well.is_visible_in_tree(), "the gun list is up beside the cards")
 	yard._full_specs_btn.pressed.emit()
 	await frames(30)
-	check(yard._full_specs_box.is_visible_in_tree() and yard._full_specs_box.get_global_rect().position.y >= yard._full_specs_btn.get_global_rect().end.y and orders.map(func(b: Control) -> Rect2: return b.get_global_rect()) == at, "Full specs did not open under the orders, or moved them")
+	check(yard._full_specs_box.is_visible_in_tree() and yard._full_specs_box.get_global_rect().position.y >= yard._full_specs_btn.get_global_rect().end.y and orders.map(func(b: Control) -> Rect2: return b.get_global_rect()) == at, "Full specs did not open under the header, or moved the orders")
 	yard._full_specs_btn.pressed.emit()
 	await frames(30)
 	check(not yard._arm_well.is_visible_in_tree() and orders.map(func(b: Control) -> Rect2: return b.get_global_rect()) == at, "Full specs did not close")
