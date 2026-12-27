@@ -1,5 +1,5 @@
 {
-  "sha256": "011cc273eaef98bc0e22896127c0382fa134eb088741d56a4b3abfdecdd308c3",
+  "sha256": "3547ceae6a146456f73cd0d2dd394b1498e68c80cb674be8c781b5837509535b",
   "source": "repo root",
   "tables": {
     "WIN_TITLE": {
@@ -233,7 +233,7 @@
     },
     "REWARD_FACE": {
       "boon:i_broad": {"icon":"flank","fig":{"k":"broadPct","as":"pct+","u":"flank damage"},"short":""},
-      "boon:i_still": {"icon":"fire_effect","fig":{"k":"stillPct","as":"pct+","u":"damage"},"short":"Still ships boost flank guns and batteries and keep the flank bonus."},
+      "boon:i_still": {"icon":"fire_effect","fig":{"k":"stillPct","as":"pct+","u":"damage"},"short":"Still ships keep the flank bonus."},
       "boon:i_plate": {"icon":"stat_armor","fig":{"k":"armor","as":"pct+","u":"armor"},"short":"All ships"},
       "boon:i_brace": {"icon":"brace","fig":{"k":"bracePlus","as":"pct+","u":"brace block"},"short":"Brace also returns direct fire."},
       "boon:i_line": {"icon":"formation","fig":{"k":"lineGuard","as":"pct-","u":"hull damage"},"short":"Adjacent ships cover each other.","tier":{"2":{"fig2":{"k":"lineEv","as":"add","u":"evasion"}}}},

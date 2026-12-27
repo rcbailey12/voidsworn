@@ -166,6 +166,13 @@ func _discount() -> void:
 
 func _repairs() -> void:
 	var c = _yard()
+	for fac in [9, [], true]:
+		var damaged: Dictionary = c.RUN.duplicate(true)
+		damaged.fac = fac
+		damaged.sunwardNames = 2
+		c.normalizeRun(damaged)
+		check(damaged.fac is String and damaged.fac == "sunward" and damaged.get("sunwardNames") == 2
+			and damaged.get("_repairs", []).has("faction " + str(fac)), "repair faction before names " + str(fac))
 	for raw in ["3", [], {}, true, null, NAN, INF, -1, 0, 1.9, 4, 1e30]:
 		var run: Dictionary = c.RUN.duplicate(true)
 		run.sunwardNames = raw

@@ -556,6 +556,7 @@ func _migrate_report(summary: Dictionary, r: Dictionary) -> void:
 func repairRunIds(r) -> Variant:
 	if not (r is Dictionary) or jt(r.get("none")): return r
 	var rep = []
+	if not FACTIONS.has(r["fac"]): rep.append("faction " + str(r["fac"])); r["fac"] = "sunward"
 	if r.has("sunwardNames"):
 		var raw = r["sunwardNames"]
 		var valid: bool = (raw is int or raw is float) and is_finite(float(raw)) and r.get("fac") == "sunward"
@@ -563,7 +564,6 @@ func repairRunIds(r) -> Variant:
 		if names == 0: r.erase("sunwardNames")
 		else: r["sunwardNames"] = names
 		if names == 0 or names != raw: rep.append("sunwardNames")
-	if not FACTIONS.has(r["fac"]): rep.append("faction " + str(r["fac"])); r["fac"] = "sunward"
 	if not ADMIRALS.has(r["admiral"]):
 		var a = "vex"
 		for k in ADMIRALS.keys():
