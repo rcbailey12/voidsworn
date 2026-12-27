@@ -196,6 +196,7 @@ class Rail extends Gauge:
 	var total: float
 
 	func _init(scale_k: float, paid: float, earned: float, goal: float, tone: StringName) -> void:
+		super()  # Gauge sets MOUSE_FILTER_IGNORE so the whole bar shows the row's tooltip.
 		setup(scale_k, {}, Vector2(80, 12))
 		ink = T3.colour(tone)
 		bank = clampf(paid / goal, 0, 1)

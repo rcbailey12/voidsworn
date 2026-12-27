@@ -59,6 +59,8 @@ func _run() -> void:
 				root.size = window
 				Scale.set_player(scale_k)
 				for mode in MODES.size(): await _layout(mode)
+				if window == Vector2i(1280, 1024) and scale_k == 1.3:
+					for mode in [0, 1]: await _layout(mode, "matriarch")
 	Scale.set_player(1.0)
 	ui.queue_free()
 	await _frames()
@@ -76,9 +78,9 @@ func _reset(playtest := false) -> void:
 	C.picked_admiral = "vex"
 
 
-func _start(playtest := false) -> void:
+func _start(playtest := false, admiral := "vex") -> void:
 	_reset(playtest)
-	C.newRun("vex", "sunward")
+	C.newRun(admiral, C.ADMIRALS[admiral].fac)
 	C.mapScreen()
 
 
@@ -253,11 +255,16 @@ func _track(victory: bool) -> Control:
 	return (ui.modal_box if victory else ui.page_box).find_child("UnlockTrack", true, false)
 
 
-func _show(mode: int) -> void:
+func _show(mode: int, admiral := "vex") -> void:
 	if mode < 2:
-		_start(true)
+		_start(admiral != "matriarch", admiral)
+		if admiral == "matriarch":
+			_own_all()
+			C.META.variants.erase("vs_harrow_t")
+			C.META.admirals.erase("sekhmar")
+			C.META.admirals.erase("reyes")
 		C.META.renown = 24 if mode == 0 else 35
-		C.META.mastery.vex = 16.5
+		C.META.mastery[admiral] = 16.5
 		C.RUN.stats.battles = 3 if mode == 0 else 2
 		C.RUN.stats.elites = 1 if mode == 0 else 0
 		C.RUN.stats.kills = 5
@@ -274,11 +281,11 @@ func _show(mode: int) -> void:
 	C.act("progTab", "legacy")
 
 
-func _layout(mode: int) -> void:
-	_show(mode)
+func _layout(mode: int, admiral := "vex") -> void:
+	_show(mode, admiral)
 	var before := _state()
 	await _frames()
-	var tag := "%s %s at %s" % [MODES[mode], root.size, Scale.player]
+	var tag := "%s %s %s at %s" % [MODES[mode], admiral, root.size, Scale.player]
 	var track := _track(mode == 0)
 	check(track != null and track.is_visible_in_tree(), tag + " track visible")
 	if track == null: return
@@ -303,6 +310,16 @@ func _layout(mode: int) -> void:
 		check(rail.bank == clampf(f.banked / f.nodes[-1].cost, 0, 1) and rail.total == clampf((f.banked + f.pending) / f.nodes[-1].cost, 0, 1), tag + " last cost, clamped")
 		var xp: Track.Rail = line.get_child(2)
 		check(xp.bank == f.line.xp / f.line.next and xp.total == minf(1, (f.line.xp + f.line.credit) / f.line.next), tag + " XP stripes")
+		var renown_tip := "18 Renown to spend."
+		var xp_tip := "Admiral Roderic Vex has 27.25 mastery XP. Level 4 grants Flag captain."
+		if mode < 2:
+			renown_tip = "%d Renown is banked. This run has earned %d so far. It is paid when the run ends." % [[24, 35][mode], [13, 5][mode]]
+			xp_tip = "%s has 16.5 mastery XP. This run adds %d XP when it ends. Level 3 grants Second Command." % [C.ADMIRALS[admiral].n, [5, 2][mode]]
+		_check_bar_hover(rail, renown_tip, tag + " Renown")
+		_check_bar_hover(xp, xp_tip, tag + " Lineage")
+		if admiral == "matriarch":
+			check(line.get_child(1).text == "The Matriarch of Nine Throats", tag + " longest admiral")
+			check(f.nodes.slice(1).map(func(n): return n.n) == [C.HULL_VARIANTS.vs_harrow_t.n, C.ADMIRALS.sekhmar.n, C.ADMIRALS.reyes.n], tag + " long unlock names")
 		_check_ink(rail, tag + " Renown")
 		_check_ink(xp, tag + " XP")
 		check(steps.get_child_count() == f.nodes.size(), tag + " exact step count")
@@ -350,10 +367,24 @@ func _check_ink(rail: Track.Rail, tag: String) -> void:
 	check(valid and paid == (bank > 0) and pending == (total > bank) and (stripes > 0) == pending, tag + " actual fill and stripes stay in their own spans")
 
 
-func _hover(control: Control) -> void:
+func _hover(control: Control) -> Vector2:
 	var motion := InputEventMouseMotion.new()
-	motion.position = control.get_global_rect().get_center()
+	motion.position = control.get_global_transform_with_canvas() * (control.size * 0.5)
+	motion.global_position = motion.position
 	root.push_input(motion, true)
+	return motion.position
+
+
+func _check_bar_hover(bar: Track.Rail, expected: String, tag: String) -> void:
+	var center := _hover(bar)
+	# Start with Godot's hit at the bar midpoint. A STOP control blocks the row's tooltip.
+	var hit := root.gui_get_hovered_control()
+	var tip := ""
+	while hit != null:
+		tip = hit.get_tooltip(hit.get_global_transform_with_canvas().affine_inverse() * center)
+		if not tip.is_empty() or hit.mouse_filter == Control.MOUSE_FILTER_STOP or hit.top_level: break
+		hit = hit.get_parent_control()
+	check(tip == expected, "%s bar center expected '%s', got '%s'" % [tag, expected, tip])
 
 
 # --shots <directory> on the software adapter. Crop the hosts at native scale with no resampling.
