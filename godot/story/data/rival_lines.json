@@ -116,106 +116,106 @@
   },
   "meridian": {
     "hail": [
-      "Unregistered vessels, you are operating inside a closed Directorate security corridor. Power down your weapons or be cleared from the grid.",
-      "Attention hostile commander. Your fleet has been added to Registry Priority List Four. Compliance will reduce casualties.",
-      "This jump lane is under Meridian administration. Power down your reactors or we will disable them by force.",
-      "Your transit profile lacks sector clearance. Cease forward burn immediately or face full column engagement.",
-      "Meridian Command has authorized lethal containment along this vector. Power down weapons while survival remains feasible."
+      "Please transmit your crew count. It saves us opening every pod.",
+      "The Registry requires proof you heard my warning. That course change will do.",
+      "Cut thrust. I have a seizure order for every hull on this lane.",
+      "You have eight seconds to comply. The relay took two.",
+      "As a courtesy, I've sent the surrender terms to your second in command."
     ],
     "vs_faction": {
-      "sunward": "Vesper Crusade insurgent fleet verified. Your unpaid fuel tariffs and border violations conclude in this corridor.",
-      "meridian": "Unauthorized Meridian transponder confirmed. Relinquish command to Registry oversight or be treated as mutinous.",
-      "hullbreakers": "Ashfall salvage raiders operating inside regulated space. Prepare to have your stolen hulls reclaimed by force.",
-      "chorus": "Bio-quarantine breach verified on scopes. Full thermal sterilization authorized across this engagement zone.",
-      "glasswrights": "Unlicensed Starwright vessels obstructing a Meridian lane. Surrender your optical hardware for inspection or withdraw.",
-      "eclipse": "Priority-One Eclipse targets confirmed. Meridian has authorized permanent severance of your uplink nodes."
+      "sunward": "Your appeal for evacuation is still on file, Vesper. The ruling stands.",
+      "meridian": "Two commands on one link. Check which of us still draws pay.",
+      "hullbreakers": "Three yards claim the plates on your bow. I'll return them separately.",
+      "chorus": "Category one exposure. Any ship that takes a spore stays here.",
+      "glasswrights": "The Registry needs one lens intact. You may choose which one.",
+      "eclipse": "Your Archive lists billions of citizens. Who signed for the power?"
     },
     "again": [
-      "Telemetry from our prior engagement has been processed at Meridian. Tactical adjustments are already active across my column.",
-      "Your combat profile now fills four thousand entries in my briefing packet. Let us test whether you have learned any new tricks.",
-      "Our previous encounter fell outside normal variance. Today's firing projection has been corrected accordingly.",
-      "My gunnery officers have reviewed every maneuver you made in our last clash. You will find far fewer openings today.",
-      "Contact re-established with a flagged hostile. Updated counter-doctrine is now active across every ship in my line."
+      "I had the inquiry moved up. My gunners needed the findings.",
+      "The Registry ran our engagement again without me. I kept my command.",
+      "We've cut the interval between your first shot and our reply in half.",
+      "The Registry doubled my ammunition allowance. It cites you by name.",
+      "Your escape is now a required exercise at Meridian Yards."
     ],
     "final": [
-      "This perimeter is under Meridian fire control. Power down or be logged as a hostile contact.",
-      "Final formal warning: vacate the Hollow Sun perimeter or be removed from active tactical projections.",
-      "No unlinked fleet will be permitted near the remaining Lattice cores. Engage on my mark.",
-      "Meridian claims sole custody of all stellar hardware in this system. Clear the orbit or be dismantled."
+      "Sixty seconds are up. Restore your links and hold the perimeter.",
+      "My orders require six intact cores. Everything else here is expendable.",
+      "Vyre alone paid for this expedition. Calculate what we'll spend for five more.",
+      "Any ship crossing that orbit passes into Directorate custody."
     ],
     "beaten": [
-      "Flagship hull approaching critical threshold. Execute tactical withdrawal and transmit telemetry.",
-      "Disengage in good order. We will re-establish contact once fresh escorts join the column.",
-      "Structural integrity below threshold. Break contact along vector three and log hostile weapon signatures.",
-      "This exchange is no longer cost-effective. Withdraw to secondary staging and prepare updated refits."
+      "Break contact. I want the loss ledger signed before we jump.",
+      "Column, reverse thrust. The flagship can still carry the wounded.",
+      "The Registry has withdrawn my authority to spend another hull.",
+      "All ships, fall back on the relay. I'll account for the delay."
     ],
     "death": [
-      "Command bridge breached... log exact failure time for Meridian...",
-      "Flagship offline. Transferring residual command authority to... zero responders.",
-      "Primary hull failing... transmit full engagement packet before power drops..."
+      "My link is still live. Amend the time of death.",
+      "Strike one more name from the payroll.",
+      "Lieutenant, cut the link. I'd like a word with my crew."
     ],
     "gloat": [
-      "Hostile fleet neutralized within projected ammunition expenditure. Log the coordinates and move on.",
-      "Engagement resolved within margin. Salvage teams, secure any intact data cores.",
-      "Grid cleared without exceeding budget. Mark this corridor secure and advance.",
-      "Hostile resistance terminated. File the casualty summary and resume patrol."
+      "The Registry projected fewer survivors. Send a second transport.",
+      "Issue the salvage permits. The lane reopens at 0600.",
+      "Give the prisoners their assignments before you fit the links.",
+      "Our losses came in under the limit. Record my objection to the limit."
     ],
     "kill": [
-      "One hostile vessel removed from the plot. Shift fire to the next priority hull.",
-      "Confirmed hull destruction. Maintain column spacing.",
-      "Target eliminated within projected salvo count. Acquire next escort.",
-      "Reactor loss verified on enemy flank. Press the advantage steadily.",
-      "Another hostile signature cleared from the net. Continue disciplined fire."
+      "One loss confirmed. Cancel the second salvo.",
+      "Strike that hull from the target list.",
+      "No drive, no pressure. Mark the wreck.",
+      "Two batteries claimed that kill. Credit the column.",
+      "Open a salvage claim on that wreck in the name of the Directorate."
     ],
     "signature": [
-      "Reserve squadrons are clear of jump cooldown. Bring them in on the enemy flank now.",
-      "Reinforcement wing, execute jump-in on my beacon. Seal their escape lane.",
-      "Second echelon reporting ready. Drop them across the enemy rear and close the pocket.",
-      "Summon the standby picket vessels. Overwhelm their firing arcs on my mark."
+      "Reserve captains, jump on my signal. Your places are marked in blue.",
+      "Tighten the column. Leave one interval for the reserve.",
+      "Second column, take your bearings from my link and jump.",
+      "Pickets, hold your stations. Reinforcements have your exact coordinates."
     ],
     "scar": [
-      "You forced structural refits on my command hull {scars}. Each time, Meridian authorized heavier plating and cleaner optics.",
-      "You damaged my flagship {scars}, and every breach is cataloged in my service dossier with a corresponding refit.",
-      "Your fleet cost me a refit {scars}. Meridian assigned my column priority ammunition and fresh armor.",
-      "My hull needed structural work {scars} after facing your fleet. Today we balance the discrepancy."
+      "You broke my flagship {scars}. My crew drew hazard pay retroactively.",
+      "Meridian rebuilt my bridge {scars}. The yard has an estimate for yours.",
+      "The Registry declared me dead {scars}. Reinstatement takes six weeks.",
+      "You put my ship in the yard {scars}. They keep a berth for me now."
     ],
     "memory": {
-      "lance": "Your lance fire stressed my deflectors previously. Meridian issued reinforced capacitors for this deployment.",
-      "torp": "You leaned heavily on torpedoes in our last engagement. My point-defense officers have been replaced and re-drilled.",
-      "sq": "Your dossier says your strike wings exploit any gap in a fighter screen. I had mine audited, and no gap remains.",
-      "ram": "Ramming a Directorate column is crude, though effective once. My bows now carry reinforced impact bulkheads.",
-      "battery": "Your dossier favors close-range battery fire. We intend to control engagement distance today.",
-      "evasive": "Your erratic maneuvering degraded our gunnery solution previously. My crews have run four hundred tracking drills since."
+      "lance": "Deflector crews, you've drilled on beams of this frequency.",
+      "torp": "Their torpedoes run hot. Pickets, engage at first ignition.",
+      "sq": "Your strike wings need a gap of four seconds. My pickets allow two.",
+      "ram": "Flag that bow for ramming. Present the heaviest plate.",
+      "battery": "Hold just outside battery range. Let them pay for every shot in fuel.",
+      "evasive": "Gunnery, use the second projection. The first assumes a straight course."
     },
     "personality": {
       "methodical": {
-        "hail": "All ships, confirm sensor synchronization and open fire on my mark.",
-        "beaten": "Loss threshold reached. Disengage along planned vector."
+        "hail": "Set your clocks by my link. I want one entry in the firing log.",
+        "beaten": "Withdraw by number. Acknowledge when the ship behind you is clear."
       },
       "proud": {
-        "hail": "I command a First-Line Meridian column, and you are flying an uncertified salvage fleet. Do try to make this instructional.",
-        "beaten": "Withdraw. Have the bridge clerk flag this telemetry as a reconnaissance probe."
+        "hail": "My command code opens every gate between here and Meridian. Stand aside.",
+        "beaten": "Leave my name at the head of the report. I'll sign it."
       },
       "patient": {
-        "hail": "We have held this jump gate for six days awaiting your arrival. You are nineteen minutes behind our estimate.",
-        "beaten": "Withdrawing to secondary orbit. The schedule accommodates a second engagement."
+        "hail": "At 0310 the Registry gave you an hour. I gave you two.",
+        "beaten": "Break contact. We have another firing window in eleven hours."
       },
       "cunning": {
-        "hail": "We projected your jump lane six days ago and pre-sighted every asteroid corridor. Welcome.",
-        "beaten": "Acceptable attrition. We now have a complete map of your weapons doctrine."
+        "hail": "That gap in my column is exactly one flagship wide.",
+        "beaten": "Let them have the beacon. It still reports to me."
       }
     },
     "deed": {
-      "methodical": "{He} left an itemized seizure receipt on a beacon, complete with an inspection date.",
-      "proud": "{He} stamped the wreckage with a Directorate seizure notice and {his} personal seal.",
-      "patient": "{He} broadcast a timetable naming the exact hour your fleet would arrive.",
-      "cunning": "{He} left an open beacon aimed straight into an unmapped minefield and signed it with a polite compliance notice."
+      "methodical": "{He} numbered the fragments in the order they broke off.",
+      "proud": "{He} signed the seizure order with {his} full list of decorations.",
+      "patient": "{He} left a transit permit that expired a minute before you arrived.",
+      "cunning": "{He} sent you safe coordinates and copied them to the gunners."
     },
     "final_by": {
-      "sun": "Registry Order 41 assigns sole orbital control of the Hollow Sun to the Meridian Directorate. Stand down now.",
-      "remembers": "Meridian completed its review of our earlier engagement. The conclusion recommends permanent removal of your fleet.",
-      "mercy": "Your record shows a preference for restraint. Meridian can offer you one last chance to stand down.",
-      "ruthless": "Even the Registry considers your record excessive. We came prepared."
+      "sun": "Under Registry Order 41, I accept custody of the Hollow Sun and all six cores.",
+      "remembers": "I read the names at my inquiry. This time I'll read yours.",
+      "mercy": "The crews you spared filed statements on your behalf. You have one minute to withdraw.",
+      "ruthless": "Even the Registry considers your record excessive. It asked me to check the figures."
     }
   },
   "hullbreakers": {
@@ -231,7 +231,7 @@
       "meridian": "Hear that hum? The yards pay double for a Meridian drive.",
       "hullbreakers": "My mark's on this claim, {you}. Bring your pack and answer it.",
       "chorus": "Keep the clamps off the Chorus. Acid runs down the cables.",
-      "glasswrights": "One clear prism buys a ship at Rattlehold. Mind where you shoot.",
+      "glasswrights": "One intact prism buys a ship at Rattlehold. Mind where you shoot.",
       "eclipse": "Cut the frame links first or we'll have to break that hull twice."
     },
     "again": [
@@ -324,210 +324,210 @@
   },
   "chorus": {
     "hail": [
-      "We tasted your drives across three cold lanes. Now we can crack your shells.",
-      "Hot cores. Thin alloy. Tight rows. Memory knows how you build them. Hunger wants what's inside.",
-      "We taste your humming shields. Come closer. Our acid will eat the seam.",
-      "Hot metal writes a trail in cold space. We woke early for your drives.",
-      "Fuel. Alloy. Heat. Open your hulls to us. Or we'll peel them ourselves."
+      "Our young turn in their sacs when your drives burn.",
+      "We tasted you before we opened our mouths.",
+      "You keep such warmth in the narrow spaces between your guns.",
+      "We followed a thread of warmth. It ends inside your hull.",
+      "Hunger wakes us one mouth at a time."
     ],
     "vs_faction": {
-      "sunward": "Loud iron hulls. Rich frontier fuel. Your thick steel slows your flight from our spores.",
-      "meridian": "Polished rows. Rigid clocks. Crack one hull. The rest taste just as warm.",
-      "hullbreakers": "Noisy shells of stolen plate. Bring your iron claws close. Feed our acid.",
-      "chorus": "Foreign flesh on our heat trail. One bio-fleet feeds here. We'll swallow your spores.",
-      "glasswrights": "Our dead makers' kin hide behind thin glass. Memory knows your lights. Hunger cracks glass.",
-      "eclipse": "Cold Eclipse shells. Your cold signal wakes our oldest code. Grind those frames to dust!"
+      "sunward": "Your iron tastes of cold. Under it we find hot blood.",
+      "meridian": "All your hulls pulse together. We can feed by that pulse.",
+      "hullbreakers": "Fur caught in a weld. We know what wore it.",
+      "chorus": "We taste Calyx in your flesh. Come back inside us.",
+      "glasswrights": "Memory calls you kin. We remember how kin taste.",
+      "eclipse": "Our makers gave us teeth for you. Even Memory hungers."
     },
     "again": [
-      "We know the taste of your alloy now. We grew shells for those guns.",
-      "You cut pieces out of us. The warm flesh grew back thicker. Meaner.",
-      "Every spore kept the taste of your drives. We waited for your heat to return.",
-      "Your guns taught our vats what to harden. Test the new hide, {you}.",
-      "You burned one cluster. What you left grew back hungry."
+      "We grew this mouth around a piece of your hull.",
+      "Our young know your taste before they hatch.",
+      "We kept one nerve alive where your fire touched us.",
+      "We taste your name in the wound, {you}.",
+      "The flesh you cut away has found us again."
     ],
     "final": [
-      "Heat behind you. Hunger ahead. We'll eat through your wall.",
-      "Memory knows Ardent's broken ring. Hunger crossed twenty light-years to drink those cores dry.",
-      "Those cores fed our makers' vats. Then we ate our makers. You can't keep their food.",
-      "So much heat around one dead star. We'll crack your hulls. Drink the cores dry together."
+      "We feel five cores pulling at the roots of our teeth.",
+      "Memory keeps calling for Ardent. Why is it so cold?",
+      "Our makers stir in us. We taste their grief again.",
+      "We slept curled around Calyx. Here we can feed the whole brood."
     ],
     "beaten": [
-      "Torn open. Not finished. Hide the warm flesh in dust. Grow around what cut us.",
-      "Too much heat at once. Scatter the carrier pods. Come back heavier.",
-      "Outer shells cracked. Slip into the cold lane. Feed on stray metal until we harden.",
-      "We remember the taste of every weapon you fired. The next clutch hatches ready."
+      "Draw the young under our ribs. We go cold.",
+      "We shed the burning hide. Let them follow its heat.",
+      "Curl around the tear. We can still keep the brood warm.",
+      "We slip between the wrecks and feed until we knit."
     ],
     "death": [
-      "The main nerve cluster splits. Memory goes cold.",
-      "This bio-fleet goes quiet. Other spores will taste the cores.",
-      "Our chitin breaks. Heat slips into the dark."
+      "We feel the outer mouths go numb, one by one.",
+      "Hunger has gone quiet. Memory is calling for the makers.",
+      "We are cooling. Take us back while we are soft."
     ],
     "gloat": [
-      "Armor cracked. Heat fading. Alloy in our sacs. The next clutch hatches stronger.",
-      "Nothing moves. Strip the cooling metal to bare wire. Move on.",
-      "Warm hulls broke. We drank their fuel. Hunger rests until the next lane.",
-      "Every plate you brought feeds our vats. Rich food."
+      "We pass your warmth from mouth to mouth.",
+      "Your crews are in us now. Some still ask for home.",
+      "The smallest of us feeds first. There is enough.",
+      "Our eggs grow heavy with the iron from your hulls."
     ],
     "kill": [
-      "One shell cracked. We ate it.",
-      "Another reactor cools inside our bio-fleet.",
-      "Thin alloy split open. Pull the warm scraps into our wake.",
-      "One warm hull went quiet. Close on the next.",
-      "Acid found the core. Feed and advance."
+      "We feel the shell give.",
+      "One more warm place for the young.",
+      "We taste the core through the split.",
+      "That pulse has joined ours.",
+      "Acid in the seam. We can drink now."
     ],
     "signature": [
-      "Every lost hull fed our spores. Taste your own dead.",
-      "Your wrecks thickened our shells. Feed us two more. We'll swallow your flagship.",
-      "Your discarded alloy filled our sacs. Now taste what grew from it!",
-      "Your fallen escorts fed our shells. We wasted nothing."
+      "The ships you lost are bone in us now.",
+      "We fed your dead to our young. Feel how they kick.",
+      "Each hull you left behind put flesh on these ribs.",
+      "We taste your fleet on both sides of our skin."
     ],
     "scar": [
-      "You burned our hide {scars}. Each scar set into thicker bone.",
-      "Your fire burned us {scars}. Our cells know its taste. Cut this new hide.",
-      "You cut us {scars}. Each ridge grew denser than the flesh you burned.",
-      "Your guns split our shells {scars}. Every hot wound taught us an answer."
+      "You split our hide {scars}. The edges have grown teeth.",
+      "We felt your fire {scars}. The scars feel you coming.",
+      "You tore us open {scars}. Our young shelter in the folds.",
+      "Your guns broke our shell {scars}. We grew the pieces together."
     ],
     "memory": {
-      "lance": "Your beams seared our sacs. Between jumps, we grew chitin that throws back heat.",
-      "torp": "Your heavy warheads pierced our shells. Thicker spores will burst them early.",
-      "sq": "Your interceptors stung our carrier pods. We grew thicker spores to choke their intakes.",
-      "ram": "Your prows tore our flesh. Our ribs grew thicker. Now taste the bone.",
-      "battery": "Your flank guns shredded our lighter shells. We shifted our steering vents. Now we turn between burns.",
-      "evasive": "You kept slipping past our caustic filaments. Our thruster sacs grew. Now we burn closer."
+      "lance": "We taste the heat of your beams. Thicken the membrane.",
+      "torp": "Your torpedoes burn a narrow trail. Breathe spores across it.",
+      "sq": "Little wings hunt our young. Wrap the sacs in spores.",
+      "ram": "We feel the weight of that ramming bow. Fold the ribs.",
+      "battery": "Your flank guns warm together. Turn as the heat peaks.",
+      "evasive": "We taste the little burns you make before you turn."
     },
     "personality": {
       "ravenous": {
-        "hail": "Close heat. Rich fuel. Break formation. Rush the nearest hull!",
-        "beaten": "Too much fire on the lead bio-ship. Pull back. Eat the debris. Return!"
+        "hail": "That nearest hull is warm enough to hatch us.",
+        "beaten": "We feed as we flee. Even our torn flesh will do."
       },
       "cruel": {
-        "hail": "We'll crack the wounded escorts first. Your flagship can watch their heat spill.",
-        "beaten": "Back to the cold lanes. Your bare mining moons will feed our wounds."
+        "hail": "The wounded leak heat. We start where it hurts.",
+        "beaten": "We take your wounded. They stay warm longer if we feed them."
       },
       "cunning": {
-        "hail": "We slept in cold dust. Your drives warmed the lane. Now it closes.",
-        "beaten": "We lost an outer cluster. We tasted your firing rhythm. Fair trade."
+        "hail": "We left a warm skin in your path. You passed over us.",
+        "beaten": "Draw back through the gap. We know where their fire thins."
       },
       "patient": {
-        "hail": "We drifted cold for weeks as you grew heavy with salvage. Now we feed.",
-        "beaten": "Sleep again. The cold keeps us longer than your fuel keeps you."
+        "hail": "We lay cold in your path until the eggs stirred.",
+        "beaten": "We can sleep longer than your fuel will burn."
       }
     },
     "deed": {
-      "ravenous": "{He} dissolved the metal to a thin lace of scorched ribs.",
-      "cruel": "{He} left a living nerve strand pulsing a distress call.",
-      "cunning": "{He} left cold spore-sacs tucked behind every loose scrap of plating.",
-      "patient": "{He} left a trail of acid pits leading back into the shadows."
+      "ravenous": "{He} left rows of tooth marks around the hottest cuts.",
+      "cruel": "{He} grew a throat that could repeat the distress call.",
+      "cunning": "{He} pressed dormant spores into the seams of the wreckage.",
+      "patient": "{He} left a clutch waiting for the heat of a drive."
     },
     "final_by": {
-      "sun": "Five other cores pour heat behind your ships. Move aside. Or we'll digest you with them.",
-      "remembers": "We grew new flesh from your burns. Let's taste those guns again.",
-      "mercy": "You let prey slip away. That waste won't live in the cold.",
-      "ruthless": "You stripped and burned your way to the cores. Hunger knows the taste of its own."
+      "sun": "Calyx fed us in the dark. Five more beat against our mouths.",
+      "remembers": "We know that burn. Our smallest mouths were born inside it.",
+      "mercy": "You let the wounded go. We followed the warmth they shed.",
+      "ruthless": "We tasted the wrecks you left. Why are you still hungry?"
     }
   },
   "glasswrights": {
     "hail": [
-      "We tracked your jump signatures across three systems hoping you'd turn back. You didn't, so we won't waste another cycle warning you.",
-      "You're reaching for Starwright hardware you barely understand, built by ancestors who paid for their arrogance with a star. Stand down.",
-      "Clear this jump lane while your hulls are still intact. We take no pleasure in burning crews who don't even know what they're fighting over.",
-      "Every power that tries to pry open Ardent's ruins leaves a fresh belt of wrecks behind. Turn around before yours joins them.",
-      "Your ships carry too much fire and too little memory for these corridors. Yield the lane now."
+      "The light on your bow is for ranging. Forgive me for what follows.",
+      "Please turn while I can still draw a line between your ships.",
+      "I have a clear view of your bridge. A quarter turn would spare it.",
+      "Our ancestors' tool marks are still on the Lattice. We've come to dismantle it.",
+      "Your ship fills the aperture now. I had hoped you'd turn away."
     ],
     "vs_faction": {
-      "sunward": "Desperate crews from Vesper charging toward a ruin that killed a far older world. Turn back before you burn twice.",
-      "meridian": "Meridian clerks waving seizure orders over Starwright hardware. Your statutes mean nothing out here.",
-      "hullbreakers": "Ashfall scavengers who would shatter three-century lenses for scrap iron. You will not pass this lane.",
-      "chorus": "Our dead cousins' war-beasts still crawling through the dark. Every mirror in my line is tuned to burn you out.",
-      "glasswrights": "Another Glasswright line reaching for the cores we agreed to seal? Lower your mirrors before we spill more ancient glass across the void.",
-      "eclipse": "Estranged siblings who traded living worlds for cold metal and still refuse to let Ardent rest. We stop you here."
+      "sunward": "Vesper, the mirrors draining your star follow a design by my family.",
+      "meridian": "You took Vyre apart. Did you find the setting that killed our sun?",
+      "hullbreakers": "One tooth of that clamp will spoil a century's polish. Take it away.",
+      "chorus": "Those are our cousins' voices. Must we burn them out of you?",
+      "glasswrights": "Kin, your mosaic carries my family's mark. Tilt your mirrors away.",
+      "eclipse": "Kin, did you keep the part where our ancestors begged you to stop?"
     },
     "again": [
-      "We meet again, and I have spent every jump since studying how your ships broke our alignment. That opening won't exist today.",
-      "You caught us out of focus once. Three centuries of optical discipline does not repeat the same error twice.",
-      "A costly lesson last time, though an instructive one. Let's see how your fleet fares against a corrected firing solution.",
-      "Our lenses have been re-ground specifically for your hull profiles, {you}. Let us measure the difference.",
-      "You slipped past our first guard line. We won't give your escorts the same angle twice."
+      "The gap you slipped through was one degree wide. Measure it now.",
+      "The lens you scored still holds an image of your ship.",
+      "It took six days at the wheel to grind your victory out of my lens.",
+      "Hold that angle, {you}. I owe it a better cut.",
+      "Your first shot took my rangefinder. I can judge the distance now."
     ],
     "final": [
-      "Our scopes can read every fracture in the Lattice from here. I will add your fleet to that record if you press on.",
-      "Every surviving Glasswright family carries the guilt of what sits behind me. We came to shut the remaining cores down for good.",
-      "The Lattice broke here four millennia ago, and we will not let another impatient fleet pry its power loose.",
-      "No more stolen stars, no more burning skies. End your approach here or shatter against our mirrors."
+      "From here I can read the maker's mark on the last primary lens.",
+      "Our ancestors left six cores burning. We'll put Astra out last.",
+      "The wrecks still ring when the light strikes them. Listen before you fire.",
+      "I can see the empty socket from here. It must stay empty."
     ],
     "beaten": [
-      "Outer mirrors cracked. Pull the formation back before we lose an irreplaceable hull. We can afford to wait.",
-      "Withdraw along the glare line. A tactical setback means little when your ships outlive empires.",
-      "Disengage now before another clumsy volley mars the primary lens. We will meet on clearer terms.",
-      "Enough damage for one clash. Slip out of range and re-tune the mirrors."
+      "The bone-pearl has split along the cane. Turn the wound away.",
+      "Break contact. Get the cracked lens to the kiln before it cools.",
+      "Shutters down. Let the glare cover our turn.",
+      "Give the shields room to recover. The next shot will reach the pearl."
     ],
     "death": [
-      "Primary lens shattering... dim the inlays... turn the fragments toward Ardent...",
-      "Another century of craft gone dark... let the escorts jump clear...",
-      "Mirrors cooling... tell the Lens-keepers we held the rim as long as we could..."
+      "Put my casket at the common focus.",
+      "I can feel the fracture running through the inlays.",
+      "Give the unfinished lens to my apprentice."
     ],
     "gloat": [
-      "Your ships are dark, and the lanes are quieter for it. Remember who warned you to turn around.",
-      "Another fleet spent chasing power it couldn't govern. Collect the distress beacons and move on.",
-      "Precision outlasts haste, every century without fail. Clear the lane and continue.",
-      "Had you listened at the first hail, those crews would still have working hulls."
+      "Give the survivors a viewing of Ardent's last day. Then release them.",
+      "Turn our mirrors toward the caskets. I'll set the focus by hand.",
+      "Look at the cut. Both halves still turn at the same rate.",
+      "Send the survivors their bearings. They've seen enough of our work."
     ],
     "kill": [
-      "True shear through the reactor bulkhead. Shift focus to the next vessel.",
-      "One fewer hull threatening the cores.",
-      "Alignment held. That escort is dark drift.",
-      "Glass answers steel. Re-center mirrors on the next hull.",
-      "Reactor extinguished. Maintain true optical distance."
+      "A clean cut along the axis.",
+      "The halves have drifted out of register.",
+      "One brief flare where the drive was.",
+      "The last light went out at the bow.",
+      "That hull came apart on the guide mark."
     ],
     "signature": [
-      "Hold the escorts back. Your flagship and mine, clean optical range, let's see whose craft holds.",
-      "We have measured everything we needed from your formation. Break contact and slip into the glare.",
-      "Step forward with {flagship} alone, {you}. Let precision decide this without wasting escorts.",
-      "Your firing profile is clear now. Bend out of arc and disengage."
+      "Bring your flagship to the point where the beams cross. I'll meet you there.",
+      "A single pair of hulls will do. Fold the outer mirrors.",
+      "Take {flagship} out of formation, {you}. My mirrors will follow.",
+      "I can narrow the field to two hulls. Call your escorts back."
     ],
     "scar": [
-      "You fractured my primary hull {scars}, the first real combat scars this vessel has carried in three centuries.",
-      "You chipped my mirrors {scars}, leaving seams that still split light at an ugly angle. Today we settle that flaw.",
-      "No commander had marred this frame in three hundred years until you cut me {scars}. I have been studying your angles since.",
-      "You damaged my bow {scars}. I left the seams visible so my crews never underestimate reckless fleets again."
+      "You cut through bone-pearl {scars}. I can find the seams by touch.",
+      "You broke my mirror {scars}. I kept the pieces that held your image.",
+      "This bow survived three centuries in the kiln-flocks. You split it {scars}.",
+      "I've reheated the bow {scars}. The white has taken on a rose tint."
     ],
     "memory": {
-      "lance": "Your crude beams found our shield harmonics previously. We have re-tuned every prism matrix to disperse them.",
-      "torp": "Your torpedo salvos caught our vanes unangled once. That surprise won't work a second time.",
-      "sq": "Your strike craft overwhelmed our outer screens before, so I brought starling wings of my own to clear the flight lanes.",
-      "ram": "Throwing metal bows into pearl-and-glass hulls is barbaric, though effective if we sit still. We won't sit still today.",
-      "battery": "Massed battery fire saturated our arcs before. We've adjusted our burn vectors to stay outside your flank cones.",
-      "evasive": "You kept slipping past our targeting locks last battle. Our interferometers have mapped your thrust profile now."
+      "lance": "Your beams spread at the edges. Turn the prism matrix into them.",
+      "torp": "A torpedo leaves a bright thread. Lay the mirror veil across it.",
+      "sq": "Starlings, cut across their wings at the top of the turn.",
+      "ram": "A ram commits to a straight line. Let the bow pass, then fire.",
+      "battery": "Stay a hand's breadth outside their battery arc.",
+      "evasive": "Even your smallest turn shifts the fringes in my interferometer."
     },
     "personality": {
       "cunning": {
-        "hail": "Look closely at the dust reflections around you. I chose this engagement field two cycles before you jumped in.",
-        "beaten": "Angle compromised. Bend out of range and reset the trap."
+        "hail": "That second ship on your flank is a reflection. The third is mine.",
+        "beaten": "Hold the afterimage until we're out of range."
       },
       "proud": {
-        "hail": "My family line polished Ardent's primary collectors forty centuries ago. Few fleets out here remember what those ruins cost.",
-        "beaten": "Withdraw before another clumsy volley mars the hull. You won't live long enough to boast of this."
+        "hail": "My family signed the first collector. I still make the same cut.",
+        "beaten": "Take us home. I'll show the kiln-flock where my work failed."
       },
       "patient": {
-        "hail": "We have watched whole administrations rise and fracture along these lanes. Waiting out one fleet takes very little effort.",
-        "beaten": "Disengage now. Time still favors the longer-lived fleet."
+        "hail": "In time your hull will turn. I need only see the seam.",
+        "beaten": "Withdraw. A lens this fine must cool in its own time."
       },
       "cruel": {
-        "hail": "I intend to leave one of your frigates intact with its comms working, so your command learns exactly how cleanly the rest fell.",
-        "beaten": "Run back to your fragile frontier worlds. We know every relay feeding them light."
+        "hail": "I can cut the controls from under your pilot's hands.",
+        "beaten": "Draw back. Leave their rescue crews just enough light to see the cut."
       }
     },
     "deed": {
-      "cunning": "{He} stole an optical relay so cleanly the empty socket still shines.",
-      "proud": "{He} left a flawless hand-ground prism that no outer yard can match.",
-      "patient": "{He} aligned the fragments to point toward the Hollow Sun.",
-      "cruel": "{He} fused the debris into a glass likeness of Ardent going dark."
+      "cunning": "{He} set a sliver of mirror to show an empty lane.",
+      "proud": "{He} cut a signature so fine it shows only in violet light.",
+      "patient": "{He} arranged the splinters to cast a single shadow once each orbit.",
+      "cruel": "{He} polished the edges of the breach."
     },
     "final_by": {
-      "sun": "Our ancestors built the Lattice forty centuries ago, and our optical archives still hold the day it killed Ardent. Neither the Eclipse nor you will steal another core.",
-      "remembers": "No commander had scarred my hull in three centuries until you crossed my lane. I've been replaying that fight ever since.",
-      "mercy": "Your restraint has reached our ears. It won't earn you passage through this rim.",
-      "ruthless": "You smashed everything in your path to reach this dead star. That's exactly how Ardent died the first time."
+      "sun": "Our ancestors left us six cores and a record of Ardent's last hour. Shall I show you?",
+      "remembers": "I keep the piece you cut from my bow beside the sight.",
+      "mercy": "You know when to lift your hand. Please do it once more.",
+      "ruthless": "Our archives show the hands that opened the Lattice to full power. They were as steady as yours."
     }
   },
   "eclipse": {
