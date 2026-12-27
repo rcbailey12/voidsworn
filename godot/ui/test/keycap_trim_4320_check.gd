@@ -609,22 +609,35 @@ func _step() -> Vector2i:
 
 
 func _check_console(tag: String) -> void:
-	for small: bool in [false, true]:
-		b.hud.set_deck_collapsed(small)
-		b.hud.ledger.ensure_layout()
-		await _frames(1)
+	# Issue 4830: the live deck, then the old one in both its forms until D6.
+	for form: String in ["live", "full", "compact"]:
 		var L = b.hud.ledger
-		var at := "battle, %s, %s deck" % [tag, "compact" if small else "full"]
+		var live := form == "live"
+		L.range_deck = live
+		b.hud.set_deck_collapsed(form == "compact")
+		L.mark()
+		L.ensure_layout()
+		await _frames(1)
+		var at := "battle, %s, %s deck" % [tag, form]
 		var worn: Array = L.items.filter(func(it): return str(it.t).to_lower().strip_edges() in NAMED or str(it.role) in ["key", "keys", "menu_key"] and not str(it.t).is_valid_int()).map(func(it): return it.t)
 		check(worn.is_empty() and not L.items.any(func(it): return str(it.role) == "action" and _is_key(str(it.t))), "%s: no letter or named key on any button (%s)" % [at, str(worn)])
-		for pair: Array in [["end", "(Space or G)"], ["next", "(Tab)"], ["brace", "(B)"], ["confirm", "(Enter or Space)"], ["undo", "(Backspace)"], ["cancel", "(Esc)"]]:
+		for pair: Array in [["end", "(Space or G)"], ["next", "Tab"], ["brace", "(B)"], ["confirm", "(Enter or Space)"], ["undo", "(Backspace)"], ["cancel", "(Esc)"]]:
 			for hit: Dictionary in L.hits.filter(func(x): return x.act == pair[0]):
 				check(str(hit.tip).contains(pair[1]), "%s: %s keeps its key on the hover (%s)" % [at, pair[0], hit.tip])
 		var pills: Array = L.items.filter(func(it): return str(it.role) == "key").map(func(it): return str(it.t))
 		check(pills == ([str(b.armed + 1)] if b.armed >= 0 and b._card_info().get("armed", {}) != {} else []), "%s: an armed gun shows its number, and only that (%s)" % [at, str(pills)])
-		if not small:
+		if live:
+			var digits: Array = L.items.filter(func(it): return str(it.role) == "gun_key").map(func(it): return str(it.t))
+			check(digits == range(1, digits.size() + 1).map(func(i): return str(i)) and digits.size() == mini(6, L.ship.weapons.size()), "%s: the guns wear 1 to 6 and nothing else (%s)" % [at, digits])
+			check(L.items.all(func(it): return str(it.t).length() != 1 or str(it.t).is_valid_int()), at + ": no word on the deck is one letter")
+			var turns: Array = L.marks.filter(func(m): return m.k == "order" and str(m.icon) in ["turn_left", "turn_right"])
+			check(b.VU[b.sel].get("squadron", false) or turns.size() == 2 and turns.all(func(m): return str(L.hits[m.hit].tip).begins_with("Turn ")) and L.items.any(func(it): return it.t == "Turn" and str(it.role) == "deck_word"),
+				"%s: two arrows with the word Turn between them, each one's whole order on its hover (%d)" % [at, turns.size()])
+		elif form == "full":
 			check(["Turn Left", "Turn Right"].all(func(w): return L.items.any(func(it): return str(it.t) == w)) or b.VU[b.sel].get("squadron", false), at + ": the turn orders read as whole words, never as a letter")
 	b.hud.set_deck_collapsed(false)
+	b.hud.ledger.range_deck = true
+	b.hud.ledger.mark()
 
 
 func _check_battle() -> void:

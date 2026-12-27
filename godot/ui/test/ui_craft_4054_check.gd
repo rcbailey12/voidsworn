@@ -338,14 +338,23 @@ func _live_battle() -> void:
 	b.hud.hide_menu()
 	await frames(2)
 	check(b.hud.plates_root.visible, "B4: closing the pause menu brings the plates back")
-	# A8: the turn panel keeps its height on the enemy turn; a long log line keeps its result
-	b.hud.ledger.ensure_layout()
-	var top_player := (b.hud.ledger.blockers[0] as Rect2).size.y if not b.hud.ledger.blockers.is_empty() else -1.0
-	b.hud.set_phase("enemy", "[b]ENEMY TURN[/b]  ·  Meridian  ·  ship 1 of 2", 0.5, {"name": "Cordon", "cls": "Destroyer", "weapons": PackedStringArray()})
-	b.hud.ledger.ensure_layout()
-	var top_enemy := (b.hud.ledger.blockers[0] as Rect2).size.y if not b.hud.ledger.blockers.is_empty() else -2.0
-	check(top_player > 0.0 and absf(top_player - top_enemy) < 1.0,
-		"A8: the turn panel keeps one height on the player and enemy turns (%.1f vs %.1f)" % [top_player, top_enemy])
+	# A8: nothing under the turn panel moves when the turn changes hands; a long log line keeps its result
+	# Issue 4830: on the live deck the round and the count stand on the right rail on your turn, so the enemy's turn has two lines more.
+	# The fleet no longer hangs from that panel. The old deck keeps one height until D6.
+	for live: bool in [true, false]:
+		var L = b.hud.ledger
+		L.range_deck = live
+		b.hud.set_phase("player", "", -1.0, {})
+		L.layout()
+		var on_player := [L.turn_r, L.rail_r, L.foe_r]
+		b.hud.set_phase("enemy", "[b]ENEMY TURN[/b]  \u00b7  Meridian  \u00b7  ship 1 of 2", 0.5, {"name": "Cordon", "cls": "Destroyer", "weapons": PackedStringArray()})
+		L.layout()
+		var on_enemy := [L.turn_r, L.rail_r, L.foe_r]
+		check(on_player[0].has_area() and on_player[1].has_area() and on_player.slice(1) == on_enemy.slice(1) and on_player[0].position == on_enemy[0].position and on_player[0].size.x == on_enemy[0].size.x,
+			"A8: the fleet and both corners keep their places on the player and enemy turns, %s deck (%s vs %s)" % ["live" if live else "old", on_player, on_enemy])
+		check(live or absf(on_player[0].size.y - on_enemy[0].size.y) < 1.0, "A8: the old deck's turn panel keeps one height on the player and enemy turns (%s vs %s)" % [on_player[0], on_enemy[0]])
+	b.hud.ledger.range_deck = true
+	b.hud.ledger.layout()
 	var trimmed: String = b.hud.ledger._trim_keep_tail("Meridian Dreadnought fires Heavy Macro Battery at Reliant: 24 hull, critical.", b.hud.ledger.f_body, 17.0, 260.0)
 	check(trimmed.ends_with("24 hull, critical."), "A8: a long log line trims the names and keeps its result (%s)" % trimmed)
 	# B4 (review): a point-defense result too long for 72% of the row still ends on its damage and criticals

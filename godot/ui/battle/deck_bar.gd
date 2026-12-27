@@ -6,17 +6,31 @@ const DeckGuns := preload("res://ui/battle/deck_guns.gd")
 const DeckOrders := preload("res://ui/battle/deck_orders.gd")
 const GAP := 18.0
 const ACTIONS := 486.0 + GAP + 234.0 + GAP + 206.0
+const LEAST_W := ACTIONS + 2.0 * GAP   # the least room the ruler, the orders and the right rail fit in
+const CARD_W := 704.0     # the pinned enemy card's seat
+const STRIPS_W := 420.0   # the lost sections and the ship's flags, over the fleet strip
 
 
-static func seats(room: Vector2, ships: int, guns: int, armed_h := 0.0) -> Dictionary:
+static func row_height(guns: int) -> float:
+	return 48.0 if guns <= 3 else (44.0 if guns == 4 else 38.0)
+
+
+static func ruler_height(guns: int) -> float:
+	return 22.0 + guns * row_height(guns) + maxi(0, guns - 1) * 2.0
+
+
+## most: the most guns any ship you picked in this battle has. The band is as tall as that ship's ruler from then on, so a pick moves
+## neither the camera's edge nor what stands on the band.
+static func seats(room: Vector2, ships: int, guns: int, armed_h := 0.0, most := 0) -> Dictionary:
 	var bottom := room.y - 14.0
-	var row := 48.0 if guns <= 3 else (44.0 if guns == 4 else 38.0)
-	var ruler_h := 22.0 + guns * row + maxi(0, guns - 1) * 2.0
+	var row := row_height(guns)
+	var ruler_h := ruler_height(guns)
 	var x := room.x - GAP - ACTIONS
 	var ruler := Rect2(x, bottom - ruler_h, 486, ruler_h)
 	var orders := Rect2(ruler.end.x + GAP, bottom - 174, 234, 174)
 	var rail := Rect2(orders.end.x + GAP, bottom - 174, 206, 174)
-	var top := minf(ruler.position.y, orders.position.y)
+	var top := minf(bottom - ruler_height(maxi(guns, most)), orders.position.y)
+	var clear := top   # over the guns and orders, whether or not a gun is armed
 	var prompt := Rect2()
 	if armed_h > 0:
 		prompt = Rect2(x, ruler.position.y - armed_h - 4, ruler.size.x, armed_h)
@@ -41,7 +55,7 @@ static func seats(room: Vector2, ships: int, guns: int, armed_h := 0.0) -> Dicti
 		groups.append(prompt)
 	return {"rail_r": fleet, "ship_r": fleet, "weapons_r": ruler, "orders_r": orders, "end_r": rail,
 		"sheet_r": Rect2(0, top, room.x, room.y - top), "per_page": count, "stacked": stacked,
-		"row_h": row, "dial_r": row * 0.5 - 2.5, "blockers": groups, "prompt": prompt}
+		"row_h": row, "dial_r": row * 0.5 - 2.5, "blockers": groups, "prompt": prompt, "clear": clear}
 
 
 static func lay(ledger, vs: Vector2, left: float, right: float) -> void:
@@ -50,39 +64,59 @@ static func lay(ledger, vs: Vector2, left: float, right: float) -> void:
 	var safe: Vector2 = ledger.safe_band(vs, k)
 	var room := Vector2(safe.y - safe.x, vs.y) / k
 	var armed: Dictionary = ledger._armed()
-	var plan := seats(room, ledger.rows.size(), ledger.ship.get("weapons", []).size(),
-		0.0 if armed.is_empty() else ledger.ARMED_H)
+	var guns: int = ledger.ship.get("weapons", []).size()
+	if ledger.ship.get("side") == "player":
+		ledger.most_guns = maxi(ledger.most_guns, guns)
+	var plan := seats(room, ledger.rows.size(), guns, 0.0 if armed.is_empty() else ledger.ARMED_H, ledger.most_guns)
 	var place := Transform2D(0.0, Vector2.ONE * k, 0.0, Vector2(safe.x, 0))
 	ledger.sheet_r = place * plan.sheet_r
-	# Seat the banner while the left column is clear, before the rail moves to the foot.
-	ledger._place_comms_slot(safe, left - safe.x, ledger.turn_r.position.y, ledger.turn_r.size.x, ledger.sheet_r.position.y)
-	if ledger.playing and not ledger.enemy_turn():
-		ledger.ship_r = Rect2()
-		ledger._log(right, ledger.sheet_r.position.y - ledger.px(ledger.LOG_GAP), minf(ledger.px(480), (right - left) * 0.52))
-		return
-	ledger.rail_r = place * plan.rail_r
+	var strips := _seat_card(ledger, room, plan, place)
+	# The seats hold still from the click to the volley and through the enemy's turn. Only what stands in them comes and goes.
+	var card: Rect2 = ledger._raised_card()
+	ledger._place_comms_slot(safe, left - safe.x, ledger.turn_r.position.y, ledger.turn_r.size.x,
+		card.position.y if card.has_area() else strips.end.y)
+	var quiet: bool = ledger.playing and not ledger.enemy_turn()
+	ledger.rail_r = Rect2() if quiet else place * plan.rail_r
 	ledger.ship_r = ledger.rail_r
-	DeckFleet.build(ledger, plan.per_page)
 	if ledger.enemy_turn():
+		DeckFleet.build(ledger, plan.per_page)
 		if ledger.rail_r.has_area():
 			ledger.blockers.append(ledger.rail_r)
 		var w: float = ledger.px(ledger.H8_1_RIGHT_W)
 		ledger._layout_enemy_right_stack(right - w, vs.y - ledger.px(14), w)
-		var top: float = ledger.orders_r.position.y
-		if ledger.rail_r.has_area():
-			top = minf(top, ledger.rail_r.position.y)
-		ledger.sheet_r = Rect2(safe.x, top, safe.y - safe.x, vs.y - top)
+	elif not quiet:
+		DeckFleet.build(ledger, plan.per_page)
+		ledger.weapons_r = place * plan.weapons_r
+		ledger.orders_r = place * plan.orders_r
+		ledger.end_r = place * plan.end_r
+		if plan.prompt.has_area():
+			ledger._armed_row(place * plan.prompt, armed)
+		DeckGuns.build(ledger, plan.row_h, plan.dial_r)
+		DeckOrders.build(ledger)
+		for group: Rect2 in plan.blockers:
+			ledger.blockers.append(place * group)
+	ledger._log(right, ledger.sheet_r.position.y - ledger.px(ledger.LOG_GAP), minf(ledger.px(480), (right - left) * 0.52))
+	if quiet or ledger.rows.is_empty():
 		return
-	ledger.weapons_r = place * plan.weapons_r
-	ledger.orders_r = place * plan.orders_r
-	ledger.end_r = place * plan.end_r
-	# Keep the current card's seat clear of the ruler and the fleet above it until D5 replaces the dock.
-	var slot: Rect2 = ledger.dock_slot
-	slot.position.y = minf(slot.position.y, ledger.sheet_r.position.y - ledger.px(ledger.DOCK_RAISED_GAP) - slot.size.y)
-	ledger.dock_slot = slot
-	if plan.prompt.has_area():
-		ledger._armed_row(place * plan.prompt, armed)
-	DeckGuns.build(ledger, plan.row_h, plan.dial_r)
-	DeckOrders.build(ledger)
-	for group: Rect2 in plan.blockers:
-		ledger.blockers.append(place * group)
+	ledger._ship_losses(strips.position.x, strips.end.y, strips.size.x, strips.size.x)
+	if not ledger.enemy_turn():
+		ledger._status_strip(strips.position.x, strips.end.y, strips.size.x)
+
+
+# The pinned enemy card stands over the ruler from the deck's left margin. The lost sections and the flags stand between it and the
+# fleet strip, and it moves up only when there is no room for them there. Returns their place. Its foot is what they stand on.
+static func _seat_card(ledger, room: Vector2, plan: Dictionary, place: Transform2D) -> Rect2:
+	var fleet: Rect2 = plan.rail_r
+	var width := minf(STRIPS_W, room.x - 2.0 * GAP)
+	var foot: float = fleet.position.y if fleet.has_area() else room.y - 14.0
+	if GAP + width > plan.weapons_r.position.x:
+		foot = minf(foot, plan.sheet_r.position.y)
+	var strips := Rect2(GAP, foot - ledger._left_strip_reserve(width * ledger.k) / ledger.k, width, 0.0)
+	strips.end.y = foot
+	var card := minf(CARD_W, room.x - 2.0 * GAP)
+	var over: float = plan.sheet_r.position.y if plan.stacked or GAP + card > plan.weapons_r.position.x else plan.clear
+	var top: float = minf(over, strips.position.y) - ledger.DOCK_RAISED_GAP
+	ledger.dock_raised = true
+	ledger.dock_slot = place * Rect2(GAP, top - ledger.H8_1_SHIP_H, card, ledger.H8_1_SHIP_H)
+	ledger._dock_top = ledger.turn_r.end.y + ledger.px(8)
+	return place * strips

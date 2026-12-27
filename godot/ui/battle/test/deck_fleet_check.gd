@@ -49,6 +49,41 @@ func check(ok: bool, what: String) -> void:
 			print("FAIL ", where, " ", what)
 
 
+## Gives each gun row of a fixture the spec the battle hands the deck (HudModel.gun_spec), from the row's own name, arc and reach.
+## For the older HUD checks, whose rows were written before the ruler read one.
+static func with_specs(guns: Array) -> Array:
+	for gun: Dictionary in guns:
+		var kind := str(gun.get("kind", "battery"))
+		var reach := int(gun.get("range", 5))
+		gun["spec"] = {"name": str(gun.get("name", "Gun")), "kind": kind, "arc": str(gun.get("arc", "T")), "shots": int(gun.get("shots", 1)),
+			"dmg": int(gun.get("dmg", 6)), "range": reach, "best": maxi(1, reach - 2), "cd": 0, "pierce": 10, "plate": 0, "ion": 0.0,
+			"burn": false, "acid": false, "stop": kind == "torp", "guard": 10 if kind == "flak" else 0}
+	return guns
+
+
+## The lightest pixel of a kit frame's face, the hardest ground for the pale words the deck writes on it.
+static func lightest(frame: String) -> Color:
+	var art := Kit.art_texture(frame, 1.0).get_image()
+	var face := Color.BLACK
+	var margin := Vector2i(Kit.ART_SPECS[frame].margins[0], Kit.ART_SPECS[frame].margins[1]) * int(Kit.ART_SCALE)
+	for x in range(margin.x, art.get_width() - margin.x):
+		for y in range(margin.y, art.get_height() - margin.y):
+			var pixel := Color.WHITE.blend(art.get_pixel(x, y))
+			if pixel.srgb_to_linear().get_luminance() > face.srgb_to_linear().get_luminance():
+				face = pixel
+	return face
+
+
+## The one big round button that plays the plan: its mark, its hit and the words under it. Empty when the deck does not show it.
+static func big_hex(led) -> Dictionary:
+	var hexes: Array = led.marks.filter(func(m): return m.k == "order" and m.shape == &"hex" and is_equal_approx(m.at, 38.0 * led.k))
+	if hexes.size() != 1 or hexes[0].hit < 0:
+		return {}
+	var hit: Dictionary = led.hits[hexes[0].hit]
+	var seat := Rect2(hit.r).grow(6.0 * led.k)
+	return {"mark": hexes[0], "hit": hit, "words": led.items.filter(func(it): return it.role == "deck_word" and seat.encloses(led.item_rect(it))).map(func(it): return it.t)}
+
+
 func _roster(count: int, picked := 1) -> Array:
 	var rows := []
 	for i in count:
@@ -65,8 +100,7 @@ func _roster(count: int, picked := 1) -> Array:
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	root.add_child(ledger)
-	check(not ledger.range_deck, "existing deck remains the default")
-	ledger.range_deck = true
+	check(ledger.range_deck, "the range deck is the one the game uses")
 	ledger.top = {"turn": "Your turn", "round": 3}
 	ledger.info = {"foe_name": "Meridian Directorate", "foe_ships": 5}
 	ledger.log_enabled = false
@@ -386,7 +420,6 @@ func _battle() -> void:
 		await process_frame
 	var live: Ledger = b.hud.ledger
 	var before := JSON.stringify([b.api.view(), b.api.version, b.api.R.rng.rng_s, b.api.R.events])
-	live.range_deck = true
 	live.layout()
 	check(live.fleet_fit.shown == 3 and b._can_act(), "three ships from the battle")
 	var picks := []

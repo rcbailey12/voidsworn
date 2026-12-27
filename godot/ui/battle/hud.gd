@@ -578,7 +578,11 @@ func _build_ledger() -> void:
 		if (ledger.plan_compact and n == "deck_collapse") or (ledger.plan_folds_log and n == "log_collapse"):
 			_close_plan()
 			if not (deck_collapsed if n == "deck_collapse" else log_collapsed): return
-		action.emit(n, arg))
+		action.emit(n, arg)
+		# A Log saved as folded can fit under the open plan and then meet it once it opens. The plan gives way, so one click opens the Log.
+		if n == "log_collapse" and not log_collapsed:
+			ledger.ensure_layout()
+			if ledger.plan_folds_log: _close_plan())
 	ledger.hover_tip.connect(_ledger_tip)
 	# Issue 3999: hovering a weapon row is a look, never an action (action plays the click sound and acts), so it has its own
 	# signal.
@@ -1054,6 +1058,7 @@ func _sync_target_card_dock() -> void:
 		return
 	ledger.ensure_layout()
 	var shown: bool = ledger.is_visible_in_tree() and ledger.modulate.a > 0.5 and not ledger.playing
+	target_card.over_ruler = ledger.range_deck
 	target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised, ledger.dock_room())
 	# The deck makes room for the card: the fleet rail ends above one on the raised seat, the Log clears its top, the Ship
 	# Card beside it takes its height (issue 4407), and the wide form's own gun rows replace the deck's (issue 4302). The
@@ -1100,6 +1105,7 @@ func pin_target(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 	_sync_target_card_dock()
 	target_card.set_pinned_ship(info, anchor, ship_box)
 	update_target_card_anchors()
+	if dtip != null and dtip.visible: _place_dtip()   # a gun under a still pointer says its new odds again, so its hover makes way for the card
 
 
 func unpin_target() -> void:
@@ -1413,7 +1419,7 @@ func _layout_log() -> void:
 	ledger.ensure_layout()
 	var vs := root.get_viewport_rect().size
 	var right_top: float = ledger.right_deck_top()
-	var bottom: float = minf(ledger.sheet_r.position.y, right_top) - s(12)
+	var bottom: float = minf(ledger.sheet_r.position.y, right_top) - s(Ledger.LOG_GAP)
 	var h := minf(vs.y * 0.54, maxf(float(s(140)), bottom - s(154)))
 	var safe := _safe_band()
 	log_panel.offset_right = safe.y - s(Ledger.MARGIN) - vs.x
@@ -1655,6 +1661,7 @@ func _place_dtip() -> void:
 		avoid.append_array(plates_root.visible_rects())
 	var keep := wave_ghost_box()
 	if keep.has_area(): avoid.append(keep)
+	if ledger.range_deck: avoid.append(ledger.sheet_r)
 	var room := float(s(4))
 	var bounds := Rect2(Vector2.ONE * pad, vs - Vector2.ONE * pad * 2)
 	var placed := clear_tip_position(p, dtip.size, bounds, avoid, room)
@@ -1665,12 +1672,18 @@ func _place_dtip() -> void:
 		# Large ship sheets can fill the whole viewport. Keep their existing wheel
 		# route and fit a bounded reading window into the remaining clear space.
 		var padding := dtip.get_theme_stylebox("panel").get_minimum_size()
-		for width in [420, 320, 240]:
-			var extent := Vector2(minf(s(width), bounds.size.x - padding.x), s(120))
+		# Over the range deck's band the free board is wide and short, so a wide window comes first: it can show the whole card.
+		var tall: float = (ledger.sheet_r.position.y - 2.0 * pad - padding.y) / k
+		var windows := [Vector2(760, tall), Vector2(640, tall), Vector2(420, tall), Vector2(420, 240)] if ledger.range_deck else []
+		for window: Vector2 in windows + [Vector2(420, 120), Vector2(320, 120), Vector2(240, 120)]:
+			var extent := Vector2(minf(s(window.x), bounds.size.x - padding.x), s(window.y))
+			dtip_text.custom_minimum_size.x = extent.x
+			dtip_text.size.x = extent.x
+			extent.y = minf(extent.y, dtip_text.get_content_height())
 			placed = clear_tip_position(p, extent + padding, bounds, avoid, room)
 			if not placed.is_finite(): continue
-			dtip_text.fit_content = false
-			dtip_text.scroll_active = true
+			dtip_text.scroll_active = dtip_text.get_content_height() > extent.y
+			dtip_text.fit_content = not dtip_text.scroll_active
 			dtip_text.custom_minimum_size = extent
 			dtip_text.size = extent
 			dtip.reset_size()
@@ -1752,8 +1765,9 @@ func _input(e: InputEvent) -> void:
 		return
 	if ledger != null and not ledger.playing \
 		and int(ledger.fleet_fit.get("pages", 1)) > 1 \
-		and ledger.rail_r.has_point(mb.position):   # the H8 fleet rail pages with the wheel, so the tip does not scroll
-		return
+		and ledger.rail_r.has_point(mb.position) \
+		and not (ledger.range_deck and dtip.visible and dtip_text.visible and dtip_text.scroll_active):
+		return   # the wheel pages the fleet, but over a ship whose card is too long to show whole it scrolls the card
 	var dir := -1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1
 	if dtip != null and dtip.visible and dtip_text != null and dtip_text.visible and dtip_text.scroll_active:
 		if _scroll_tip(dtip_text, dir):
@@ -1785,6 +1799,8 @@ func _fit_hover(panel: PanelContainer, label: RichTextLabel, bb: String, preferr
 	ledger.ensure_layout()
 	var deck_top: float = ledger.sheet_r.position.y if ledger.sheet_r.has_area() else vs.y - s(Ledger.SHELF_H + Ledger.DECK_BOTTOM_PAD)
 	available.y = minf(available.y, deck_top - padding.y - s(20))
+	if panel == dtip and ledger.range_deck:   # a ship's card opens over its tile, so it stands between the turn plate and the deck
+		available.y = minf(available.y, deck_top - ledger.turn_r.end.y - padding.y - s(24))
 	label.fit_content = true
 	label.scroll_active = false
 	label.custom_minimum_size.y = 0
@@ -2710,7 +2726,7 @@ func _seat_brief() -> void:
 	var gap := float(s(10))
 	var corners: Array[Rect2] = []
 	for r: Rect2 in [ledger.turn_r, ledger.rail_r, ledger.menu_r, ledger.foe_r]:
-		if r.has_area():
+		if r.has_area() and not (ledger.range_deck and r == ledger.rail_r):   # the fleet strip is at the foot, far under the card
 			corners.append(r)
 	var room := vs.x
 	for r in corners:
@@ -3242,7 +3258,7 @@ func _clear_of_deck(at: Vector2, size: Vector2, also: Rect2) -> Vector2:
 func _seat_off(avoid: Array, at: Vector2, size: Vector2, also: Rect2) -> Vector2:
 	# deck is what a part may stand beside. The round and the fleet are at the far left, so in deck they would put the seat
 	# beside it off the screen.
-	var deck: Array = [ledger.weapons_r, ledger.orders_r, ledger.log_r, also].filter(func(r: Rect2) -> bool: return r.has_area())
+	var deck: Array = [ledger.weapons_r, ledger.orders_r, ledger.end_r, ledger.log_r, also].filter(func(r: Rect2) -> bool: return r.has_area())
 	var corner := minf(ledger.foe_r.position.x if ledger.foe_r.has_area() else at.x + size.x,
 		ledger.menu_r.position.x if ledger.menu_r.has_area() else at.x + size.x)
 	var side := corner
@@ -3270,12 +3286,17 @@ func _keep_off(also: Rect2) -> Array[Array]:
 	if comms.visible and watch_rect().has_area():   # issue 4799: the pill leaves less room, so look first for a seat off the captain's banner too
 		lists = [panels + [_comms_home()], off.call([ledger.log_r]) + [_comms_home()]]
 	if not also.has_area():
-		lists.append_array([panels, off.call([ledger.log_r]), off.call([ledger.log_r, ledger.weapons_r]), [ledger.orders_r, ledger.turn_r, ledger.rail_r, watch_rect(), _plan_rect()].filter(has_area)])
+		lists.append_array([panels, off.call([ledger.log_r]), off.call([ledger.log_r, ledger.weapons_r]), [ledger.orders_r, ledger.end_r, ledger.turn_r, ledger.rail_r, watch_rect(), _plan_rect()].filter(has_area)])
 		return lists
 	var left := [ledger.log_r, ledger.turn_r, ledger.rail_r]
-	var head := [Rect2(ledger.rail_r.position, Vector2(ledger.rail_r.size.x, minf(ledger.rail_r.size.y, s(44))))].filter(has_area)
-	var never := [ledger.orders_r, also, watch_rect(), _plan_rect()].filter(has_area)
-	lists.append_array([panels, off.call([ledger.log_r]), off.call(left) + head, off.call(left + [ledger.ship_r, ledger.foe_r]) + head, never + head, never])
+	var tall: float = ledger.rail_r.size.y if ledger.range_deck else minf(ledger.rail_r.size.y, s(44))   # every tile of the strip picks a ship
+	var head := [Rect2(ledger.rail_r.position, Vector2(ledger.rail_r.size.x, tall))].filter(has_area)
+	var never := [ledger.orders_r, ledger.end_r, also, watch_rect(), _plan_rect()].filter(has_area)
+	var most: Array = off.call(left + [ledger.ship_r, ledger.foe_r])
+	lists.append_array([panels, off.call([ledger.log_r]), off.call(left) + head, most + head])
+	if ledger.range_deck:   # the enemy card gives way first, then the strip, and the guns last
+		lists.append_array([most.filter(func(r: Rect2) -> bool: return r != target_card.pinned_rect()) + head, most])
+	lists.append_array([never + head, never])
 	return lists
 
 
@@ -3466,7 +3487,7 @@ func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 		var r: Rect2 = r_var
 		if r.has_area():
 			avoid.append(r)
-	for extra_r in [ledger.log_r, ledger.turn_r, ledger.rail_r, ledger.foe_r, ledger.menu_r, ledger.ship_r, ledger.weapons_r, ledger.orders_r]:
+	for extra_r in [ledger.log_r, ledger.turn_r, ledger.rail_r, ledger.foe_r, ledger.menu_r, ledger.ship_r, ledger.weapons_r, ledger.orders_r, ledger.end_r]:
 		var er: Rect2 = extra_r
 		if er.has_area() and not (er in avoid):
 			avoid.append(er)
@@ -3516,11 +3537,13 @@ func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 		if cw < base_w - 1.0 and cw <= bounds.size.x:
 			widths.append(cw)
 
-	for try_gap: float in [gap, float(s(2)), 0.0]:
-		for cw: float in widths:
+	# A full screen may have no clear spot. The range deck's groups are the last thing a toast may cover.
+	var deck: Array = ledger.blockers.filter(func(r: Rect2) -> bool: return r.end.y > ledger.sheet_r.position.y) if ledger.range_deck else []
+	for pass_: Array in [[avoid, gap], [avoid, float(s(2))], [avoid, 0.0], [deck, gap]]:
+		for cw: float in widths if not pass_[0].is_empty() else []:
 			_fit_toast_width(cw, natural)
 			var want := Vector2(clampf((col.x + col.y) * 0.5 - toast_lbl.size.x * 0.5, col.x, maxf(col.x, col.y - toast_lbl.size.x)), top_y)
-			var spot := clear_tip_position(want, toast_lbl.size, bounds, avoid, try_gap)
+			var spot := clear_tip_position(want, toast_lbl.size, bounds, pass_[0], pass_[1])
 			if spot.is_finite():
 				toast_lbl.position = spot.round()
 				return

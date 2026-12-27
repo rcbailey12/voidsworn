@@ -27,6 +27,7 @@ static func build(ledger, row_h: float, dial_r: float) -> void:
 	var sides: PackedStringArray = ledger.gun_sides(weapons)
 	var code := Icons.silhouette_id(str(ledger.ship.get("code", "")))
 	var mine: bool = ledger.ship.get("side") == "player" and ledger.mine_turn() and ledger.ask.is_empty()
+	var arming := weapons.any(func(w: Dictionary) -> bool: return w.get("armed", false))
 	for i in weapons.size():
 		var y := box.position.y + (22.0 + i * (row_h + 2.0)) * k
 		var row := Rect2(box.position.x, y, box.size.x, row_h * k)
@@ -35,8 +36,11 @@ static func build(ledger, row_h: float, dial_r: float) -> void:
 		var state := _state(w)
 		var toggle: bool = mine and not flak and (state.look == &"off" or w.get("in_volley", false))
 		var act := "toggle_weapon" if toggle else ("arm" if mine and not flak else "")
-		_hit(ledger, row, w, sides[i], act)
-		_labels(ledger, row, w, state, toggle)
+		# The guns in the volley wear the ember rim and odds. An armed gun takes them, because the next click aims that one.
+		var firing: bool = state.look == &"aim" and w.get("in_volley", false)
+		var lit: bool = w.get("armed", false) if arming else firing
+		_hit(ledger, row, w, sides[i], act, lit)
+		_labels(ledger, row, w, state, toggle, firing and lit)
 		var c := Vector2(row.position.x + 97 * k, row.get_center().y)
 		ledger.marks.append({"k": "part", "fn": DeckParts.dial, "args": [c, dial_r * k, code,
 			w.spec.arc, null if flak else w.get("bearing"), state.look, k]})
@@ -83,6 +87,7 @@ static func _hexes(ledger, at: Vector2, strip: Dictionary, spec: Dictionary, tar
 		ledger.marks.append({"k": "part", "fn": DeckParts._paint, "args": [shades]})
 
 
+# What the gun can do now. An inspected enemy's feed says "ready" whatever the distance, so its reach is asked here.
 static func _state(w: Dictionary) -> Dictionary:
 	var why := str(w.get("why", ""))
 	if why in ["offline", "fired"]:
@@ -100,24 +105,26 @@ static func _state(w: Dictionary) -> Dictionary:
 		"out of range": return {"look": &"range", "word": "OUT OF RANGE"}
 		"no enemy in arc", "out of arc": return {"look": &"arc", "word": "OUT OF ARC"}
 		"line blocked": return {"look": &"dim", "word": "BLOCKED"}
-		"ready", "": return {"look": &"ready", "word": "READY"}
+		"ready", "":
+			var far: bool = int(w.get("distance", -1)) > int(w.spec.range)
+			return {"look": &"range", "word": "OUT OF RANGE"} if far else {"look": &"ready", "word": "READY"}
 	return {"look": &"dim", "word": "NO SHOT"}
 
 
-static func _hit(ledger, row: Rect2, w: Dictionary, side: String, act: String) -> void:
+static func _hit(ledger, row: Rect2, w: Dictionary, side: String, act: String, hot: bool) -> void:
 	var wi := int(w.i)
 	var gun := HudModel.gun_hover(w, act)
 	if side != "":
 		gun.name += ", " + side
 	var tip := str(gun.name) + "\n" + str(gun.line)
 	var hi: int = ledger._hit(row, act, wi, tip)
-	ledger.hits[hi]["wrow"] = wi
+	if w.spec.kind != "flak":   # flak has no arc of its own, and its row must not light the other guns' arcs on the board
+		ledger.hits[hi]["wrow"] = wi
 	ledger.hits[hi]["gun"] = gun
-	var armed := bool(w.get("armed", false))
-	ledger._panel(row, "well" if act == "" else ("btn_active" if armed else "btn"), armed, hi)
+	ledger._panel(row, "well" if act == "" else ("btn_active" if hot else "btn"), hot, hi)
 
 
-static func _labels(ledger, row: Rect2, w: Dictionary, state: Dictionary, toggle: bool) -> void:
+static func _labels(ledger, row: Rect2, w: Dictionary, state: Dictionary, toggle: bool, firing: bool) -> void:
 	var k: float = ledger.k
 	var x := row.position.x
 	var cy := row.get_center().y
@@ -130,35 +137,52 @@ static func _labels(ledger, row: Rect2, w: Dictionary, state: Dictionary, toggle
 		_pill(ledger, x + 11 * k, cy, 26 * k, key, 26, "gun_key")
 	var icon := "torp_intercept" if spec.stop else Icons.weapon(spec.kind)
 	var armed := bool(w.get("armed", false))
+	var ember: Color = DeckParts.LOOKS[&"act"][0]
 	ledger._glyph(icon, Vector2(x + 45 * k, cy - ledger.px(24) * 0.5), 24,
-		ledger.T3.colour(&"warn") if spec.stop and not armed else ledger.TEXT)
+		ember if firing else (ledger.T3.colour(&"warn") if spec.stop and not armed else ledger.TEXT))
 	var odds: bool = state.look == &"aim"
 	var font: Font = ledger.f_num if odds else ledger.f_med
 	var fs := 20 if odds else 17
-	var start := x + 306 * k
+	var start := x + 302 * k
 	if state.look == &"arc":
-		ledger.marks.append({"k": "arc_rim", "r": row.grow(-2.5 * k)})
+		ledger.marks.append({"k": "arc_rim", "points": _rim(row.grow(-2.5 * k), k)})
 	if state.look == &"reload":
 		ledger._glyph("reload", Vector2(start, cy - ledger.px(20) * 0.5), 20, ledger.TEXT)
 		start += 23 * k
 	# A long status such as OUT OF RANGE can brush a four-digit plate after pixel rounding.
 	# Tighten the tracking of Barlow only where needed, keeping the full 17 px face.
-	var extra: float = ledger._width(state.word, font, fs) - (pill_x - start - 5 * k)
+	var extra: float = ledger._width(state.word, font, fs) - (pill_x - start - 9 * k)
 	if extra > 0:
 		var spacing := -ceili(extra / (state.word.length() - 1))
 		font = ledger.GS._variant("ruler%d" % spacing, font, spacing)
 	ledger._text(start, cy - ledger._text_h(font, fs) * 0.5, state.word, font, fs,
-		ledger.TEXT if odds or armed else ledger.TEXT2, "gun_state")
+		ember if firing else (ledger.TEXT if odds or armed else ledger.TEXT2), "gun_state")
 	if spec.kind == "flak" and state.look == &"ready":
 		ledger._text(x + 379 * k, cy - ledger._text_h(ledger.f_med, 17) * 0.5, "FLAK", ledger.f_med, 17, ledger.TEXT, "gun_tag")
 	if toggle:
 		var slot := Rect2(x + 371 * k, cy - 9 * k, 34 * k, 18 * k)
 		ledger.marks.append({"k": "part", "fn": DeckParts.switch_mark, "args": [slot, state.look != &"off", k]})
-	_pill(ledger, pill_x, cy, width, shots, 26, "gun_shots")
+	_pill(ledger, pill_x, cy, width, shots, 26, "gun_shots", spec.kind != "flak" and state.look in [&"aim", &"ready"])
 
 
-static func _pill(ledger, x: float, cy: float, width: float, text: String, height: float, role: String) -> void:
+# The outline of a row's plate, with its four cut corners.
+static func _rim(r: Rect2, k: float) -> PackedVector2Array:
+	var cut := Vector2(8.0, 4.6) * k
+	var a := r.position
+	var b := r.end
+	return PackedVector2Array([Vector2(a.x + cut.x, a.y), Vector2(b.x - cut.x, a.y), Vector2(b.x, a.y + cut.y), Vector2(b.x, b.y - cut.y),
+		Vector2(b.x - cut.x, b.y), Vector2(a.x + cut.x, b.y), Vector2(a.x, b.y - cut.y), Vector2(a.x, a.y + cut.y)])
+
+
+# gold: this gun can do its damage now.
+static func _pill(ledger, x: float, cy: float, width: float, text: String, height: float, role: String, gold := false) -> void:
 	var h: float = height * ledger.k
-	ledger._panel(Rect2(x, cy - h * 0.5, width, h), "pill")
+	var box := Rect2(x, cy - h * 0.5, width, h)
+	var coin: Array = DeckParts.COINS[&"on"]
+	ledger._panel(box, "pill")
+	if gold:
+		var face := []
+		DeckParts._fill(face, "gold", _rim(box.grow(-ledger.k), ledger.k * 0.7), coin[0], coin[1])
+		ledger.marks.append({"k": "part", "fn": DeckParts._paint, "args": [face]})
 	ledger._text(x + (width - ledger._width(text, ledger.f_num, 17)) * 0.5, cy - ledger._text_h(ledger.f_num, 17) * 0.5,
-		text, ledger.f_num, 17, ledger.TEXT, role)
+		text, ledger.f_num, 17, coin[3] if gold else ledger.TEXT, role)

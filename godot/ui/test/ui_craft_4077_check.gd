@@ -9,6 +9,7 @@ const Guard := preload("res://tools/ci/check_guard.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const HUD := preload("res://ui/battle/hud.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const BattleScene := preload("res://scenes/battle/battle.tscn")
@@ -173,6 +174,22 @@ func _check_card_verb(h) -> void:
 	var no_dup := true
 	var no_keys := true
 	h.set_top(1, "Your turn (2 ready)", "Objective: break their fleet", "End ship (Space)", true, false, false)
+	# Issue 4830: on the live deck the big hex wears one short verb and its hover the whole order.
+	var short := ""
+	for kk in [0.6, 0.9, 1.0, 1.17, 1.3, 1.6, 1.9]:   # past 1.92 its three groups no longer fit this window
+		L.k = kk
+		for label in ["Fire", "Fire 2 guns", "Move and fire", "Burn and fire", "Turn here", "Fire Heavy Plasma Siege Lance Mark Two"]:
+			h.set_card({"name": "Unyielding Oath", "planned": true, "say": "",
+				"buttons": [{"text": label + " (Enter)", "act": "confirm", "on": true, "primary": true},
+					{"text": "Clear plan (Esc)", "act": "cancel", "on": true}]})
+			L.layout()
+			var big := Deck.big_hex(L)
+			var word: Array = L.items.filter(func(it): return str(it.role) == "deck_word" and str(it.t) == ("Turn" if label == "Turn here" else "Fire"))
+			if big.is_empty() or word.size() != 1 or not str(big.hit.tip).begins_with(label + " (Enter or Space)") or big.hit.act != "confirm" \
+				or not Rect2(big.hit.r).grow(1.0).encloses(_rect(word[0])) or absf(_rect(word[0]).get_center().x - big.mark.c.x) > 1.5 or L.items.any(func(it): return str(it.role) == "key"):
+				short = "%s at k=%.2f: %s" % [label, kk, big]
+	check(short == "", "live deck: one short verb stands whole and centred under the big hex, with the whole order on its hover and no key (%s)" % short)
+	L.range_deck = false   # the old deck, until D6
 	for kk in [0.6, 0.9, 1.0, 1.17, 1.3, 1.6, 2.2]:
 		tc.set_scale_k(kk)
 		L.k = kk
@@ -198,6 +215,7 @@ func _check_card_verb(h) -> void:
 	tc.unpin()
 	tc.set_scale_k(1.0)
 	L.k = 1.0
+	L.range_deck = true
 	check(no_dup, "card: target_card never renders a duplicate floating Fire button across scales 0.6 to 2.2")
 	check(worst >= 1.0 and no_keys, "deck: the single Fire verb stays inside its button with no key beside it (closest %.1f px, %s)" % [worst, tag])
 
@@ -536,6 +554,7 @@ func _check_live() -> void:
 	await _wait_idle(b, 5000)
 	check(b._aimed(foe_id) and b._pinned_uid == foe_id and b.hud.target_card.has_fire_plan() and not b.hud.target_card.fire_rect.has_area(),
 		"live reopen: the first click aims and docks the card with consolidated Fire in Orders deck")
+	b.cam.snap()   # the aim glides the camera until both ships are clear of the card
 	await _frames(2)
 	# The HUD runs another layout after the battle seats the plates.
 	var seated: Rect2 = card.pinned_rect()
@@ -547,11 +566,16 @@ func _check_live() -> void:
 	var pin: Rect2 = card.pinned_rect()
 	var plates: Array = b.hud.plates_root.visible_rects()
 	var clear := not hulls.is_empty() and pin.has_area() and not plates.is_empty()
+	# Issue 4830: over the live deck the card has one seat, left of the middle, so a ship that is not in this fight can be under it.
+	# The two that are must always be in the clear.
+	var fighting := 0
 	for hull: Rect2 in hulls:
-		if hull.intersects(pin.grow(clearance)): clear = false
+		var fights: bool = [sid, foe_id].any(func(id): return hull.has_point(b._ship_screen_pos(id)))
+		fighting += int(fights)
+		if fights and hull.intersects(pin.grow(clearance)): clear = false
 		for plate: Rect2 in plates:
 			if hull.intersects(plate.grow(clearance)) or pin.intersects(plate.grow(clearance)): clear = false
-	check(clear, "live %s at %.2f: hulls clear of plates and pinned breakdown" % [root.size, b.hud.k])
+	check(clear and fighting == 2, "live %s at %.2f: hulls clear of plates, and both ships of the fight clear of the pinned breakdown (%d)" % [root.size, b.hud.k, fighting])
 	_click_hex(b, 99999, 99999)
 	await _wait_idle(b, 5000)
 	check(b._aimed(foe_id) and b._pinned_uid == "" and not b.hud.is_target_pinned(),

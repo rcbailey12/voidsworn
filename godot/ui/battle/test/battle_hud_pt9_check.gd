@@ -1,7 +1,8 @@
 extends SceneTree
 ## Issue 4457 (PT9 slice 4a-1b, Playtest 9 notes 007, 009 and 013): the battle HUD's fold and its visual target card.
-##   1. YOUR FLEET folds to one row of ship pips from its header button and opens again exactly as it was. Every pip picks
-##      its ship and names it on hover; a skill's ally picker always shows the whole rail.
+##   1. Every tile of the fleet strip picks its ship and names it on hover (issue 4830). The old deck stays in the code until D6: its
+##      YOUR FLEET folds to one row of ship pips from its header button and opens again exactly as it was, every pip picks its ship
+##      and names it on hover, and a skill's ally picker always shows the whole rail.
 ##   2. A gun's status words are Barlow and its figures Azeret Mono.
 ##   3. The target card draws the shield as an arc over the ship and the hull as a bar under it, both with the volley's part
 ##      marked, tints each section by its condition (issue 4630) and leads the volley and the return fire with an icon. No
@@ -15,6 +16,7 @@ const Board := preload("res://render/board.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 
 const WINDOWS := [[Vector2i(1920, 1080), 1.0], [Vector2i(1920, 1080), 1.15], [Vector2i(1920, 1080), 1.3], [Vector2i(2560, 1440), 1.0],
 	[Vector2i(2560, 1440), 1.3], [Vector2i(1280, 720), 1.0], [Vector2i(1280, 720), 1.3], [Vector2i(1280, 1024), 1.3],
@@ -56,6 +58,13 @@ func _run() -> void:
 		root.add_child(h)
 		await _frames()
 		var tag := "%dx%d at %.2f" % [window[0].x, window[0].y, window[1]]
+		_check_strip(h, tag)
+		_check_status_fonts(h, tag)
+		await _check_card(h, tag)
+		await _check_longest(h, tag)
+		await _check_short(h, tag)
+		h.ledger.range_deck = false   # the old deck, until D6
+		tag += ", old deck"
 		_check_fold(h, tag)
 		_check_status_fonts(h, tag)
 		for folded: bool in [false, true]:
@@ -89,7 +98,7 @@ func _guns() -> Array:
 	for why in ["offline", "reloading 2", "fired", "out of range", "line blocked"]:
 		out.append({"i": out.size(), "name": "Sear lance %d" % out.size(), "arc": "F", "hit": -1, "kind": "lance", "range": 5, "distance": 4, "why": why, "ready": false,
 			"dmg": 0, "cost": "CD 2", "desc": "x"})
-	return out
+	return Deck.with_specs(out)
 
 
 func _feed(h: HUD, ships: int, guns: Array) -> void:
@@ -142,6 +151,40 @@ func _overlaps(rects: Array) -> int:
 func _mono_words(items: Array) -> Array:
 	var word := RegEx.create_from_string("[A-Za-z]{2}")
 	return items.filter(func(it): return str(it.face) == "AzeretMono" and word.search(str(it.t)) != null).map(func(it): return str(it.t))
+
+
+# Every ship on every page of the strip: its tile picks it and its hover names it. A saved fold changes nothing here.
+func _check_strip(h: HUD, tag: String) -> void:
+	var L = h.ledger
+	var picked := []
+	var note := func(what: String, arg: Variant) -> void:
+		if what == "pick":
+			picked.append(arg)
+	L.act.connect(note)
+	for ships: int in [1, 3, 6, 20]:
+		var at := "%s, %d ships" % [tag, ships]
+		_feed(h, ships, [])
+		var strip: Rect2 = L.rail_r
+		L.fleet_collapsed = true
+		L.mark()
+		L.ensure_layout()
+		check(L.rail_r == strip and L.fleet_pips.is_empty() and _hits(L, "fleet_collapse").is_empty() and not L.items.any(func(it): return it.t == "YOUR FLEET"),
+			at + ": the strip has no title and no fold, whatever was saved")
+		L.fleet_collapsed = false
+		check(L.blockers.has(strip), at + ": the strip keeps its clicks")
+		var seen := {}
+		for page in int(L.fleet_fit.pages):
+			L.fleet_page = page
+			L.mark()
+			L.ensure_layout()
+			for hit: Dictionary in L.hits.filter(func(x): return str(x.arg).begins_with("p") and strip.grow(1.0).encloses(x.r)):
+				picked.clear()
+				var i := str(hit.arg).to_int()
+				_click(L, Rect2(hit.r).get_center())
+				seen[i] = picked == ([] if i == 2 else ["p%d" % i]) and ("Noon Kept %d" % i) in Array(str(hit.tip).split("\n")).slice(0, 2)
+		check(seen.size() == ships and not seen.values().has(false), "%s: every tile picks and names its ship (%s)" % [at, seen])
+	L.fleet_page = 0
+	L.act.disconnect(note)
 
 
 func _check_fold(h: HUD, tag: String) -> void:
@@ -209,10 +252,11 @@ func _check_status_fonts(h: HUD, tag: String) -> void:
 	var face := {}
 	for it in L.items.filter(func(it): return L.weapons_r.has_point(Vector2(it.x, it.y))):
 		face[str(it.t)] = str(it.face)
-	for word in ["OFFLINE", "CD", "FIRED", "OUT OF RANGE", "BLOCKED"]:
+	var live: bool = L.range_deck   # the new ruler says the wait as one phrase beside its icon, and prints each gun's own number
+	for word in ["OFFLINE", "2 rounds" if live else "CD", "FIRED", "OUT OF RANGE", "BLOCKED"]:
 		check(face.get(word) == "Barlow", "%s: %s is a word in the label face (%s)" % [tag, word, face.get(word)])
 	check(face.get("2") == "AzeretMono" and _mono_words(L.items).is_empty() and _overlaps(_rects(L.items)) == 0,
-		"%s: the rounds left are a figure, and no deck word is in mono (%s)" % [tag, _mono_words(L.items)])
+		"%s: a figure is in mono, and no deck word is (%s)" % [tag, _mono_words(L.items)])
 
 
 func _enemy() -> Dictionary:

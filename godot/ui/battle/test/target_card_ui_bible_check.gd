@@ -40,6 +40,7 @@ const Kit := preload("res://ui/theme/t3_kit.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const HullTable := preload("res://render/hull_table.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 const HULLS := "res://ui/battle/icons/ships/"
 const ROLLS := [0.88, 0.94, 1.0, 1.06, 1.12]   # five even steps of the rules' damage roll, 0.85 to 1.15
 
@@ -86,7 +87,13 @@ func _run() -> void:
 		for player: float in SCALES:
 			var h := await _hud(window, player)
 			var tag := "%dx%d at %.1f" % [window.x, window.y, player]
-			_check_band(h, tag, player)
+			_check_live_band(h, tag)
+			h.ledger.range_deck = false   # the old deck stays in the code until D6, so its corners keep their places
+			h.ledger.mark()
+			h.ledger.ensure_layout()
+			_check_band(h, tag + ", old deck", player)
+			h.ledger.range_deck = true
+			h.ledger.mark()
 			await _check_card(h, tag)
 			await _free(h)
 	var h := await _hud(Vector2i(1920, 1080), 1.0)
@@ -158,6 +165,7 @@ func _feed(h: HUD) -> void:
 	for g in [["Null cannon", "F", 29], ["Heavy sear flank battery", "F", 57], ["Corona arc", "P", 68]]:
 		guns.append({"i": guns.size(), "name": g[0], "arc": g[1], "hit": g[2], "kind": "battery", "range": 5, "distance": 4, "why": "", "ready": true,
 			"dmg": 5, "cost": "free", "desc": "x"})
+	guns = Deck.with_specs(guns)
 	h.set_panel({"name": "Noon Kept", "cls": "Eclipse cruiser", "side": "player", "flag": true, "hp": 56, "maxHp": 56, "sh": [12, 15, 20, 11], "shMax": 80, "shp": 73,
 		"code": "C14s_23", "sections": _secs(), "stats": "", "captain": "Captain Ilsa Marr", "move": [1, 4], "arm": 20, "turns": 1, "tag": "ACTING", "danger": 1,
 		"flags": "Braced.", "section_losses": PackedStringArray(["Mid lost: Sear battery, shield generator disabled."]),
@@ -1146,24 +1154,31 @@ func _check_slices(h: HUD) -> void:
 	tc.called_selected.disconnect(ear)
 	# The review's own two clicks (round 3), in a window so low that the card gives up its height: inside MID with nothing called, which
 	# aimed at PROW, and on the crit bonus of a called PROW, which aimed at ENG. Every word and every slice answers for its own.
-	var low := await _hud(Vector2i(800, 1000), 1.3)
-	low.target_card.called_selected.connect(ear)
-	var squeezed := 0
-	for code: String in ["V15_37", "V14_23", "D20_23", "S1_51"]:
-		for sec: String in ["", "prow", "mid", "eng"]:
-			var called: Dictionary = _foe().called.duplicate(true)
-			called.sec = sec
-			await _pin(low, _foe({"code": code, "called": called}))
-			squeezed += 1 if low.target_card.squeeze == 1 else 0
-			var fault := _label_fault(low.target_card, sec)
-			fault = fault if fault != "" else _click_fault(low.target_card, said, sec)
-			if fault != "":
-				bad.append("800x1000 at 1.3, %s with %s called: %s" % [code, sec, fault])
-	await _free(low)
+	# Issue 4830: over the live deck the card has the board's whole height under the round, so it keeps its picture in any window.
+	var squeezed := {}
+	for case: Array in [[Vector2i(1024, 768), 1.4, true], [Vector2i(800, 1000), 1.3, false]]:
+		var low := await _hud(case[0], case[1])
+		low.ledger.range_deck = case[2]
+		low.ledger.mark()
+		low.ledger.ensure_layout()
+		low.target_card.called_selected.connect(ear)
+		var at := "%s at %.1f, %s deck" % [case[0], case[1], "live" if case[2] else "old"]
+		squeezed[at] = 0
+		for code: String in ["V15_37", "V14_23", "D20_23", "S1_51"]:
+			for sec: String in ["", "prow", "mid", "eng"]:
+				var called: Dictionary = _foe().called.duplicate(true)
+				called.sec = sec
+				await _pin(low, _foe({"code": code, "called": called}))
+				squeezed[at] += 1 if low.target_card.squeeze == 1 else 0
+				var fault := _label_fault(low.target_card, sec)
+				fault = fault if fault != "" else _click_fault(low.target_card, said, sec)
+				if fault != "":
+					bad.append("%s, %s with %s called: %s" % [at, code, sec, fault])
+		await _free(low)
 	UiScale.set_player(1.0)
 	root.size = Vector2i(1920, 1080)
 	await _frames()
-	check(squeezed == 16, "the low window takes the lowest picture there is (%d of 16)" % squeezed)
+	check(squeezed.values() == [0, 16], "over the live deck a low window keeps the whole picture, and beside the old one it takes the lowest there is (%s of 16)" % squeezed)
 	check(bad.is_empty(), "the middle of each slice aims at its own section, whatever is called (%d wrong: %s)" % [bad.size(), bad.slice(0, 6)])
 	check(codes.size() >= 40 and codes.has("D20_23") and clicks == (codes.size() + 5) * 12 and narrow >= 30 and narrow < codes.size() * 4,
 		"%d hulls and %d clicks, %d of the cards with a slice narrower than its plate" % [codes.size(), clicks, narrow])
@@ -1376,9 +1391,13 @@ func _check_labels() -> void:
 func _check_fold_note() -> void:
 	# Issue 4742: with its guns in the picture the card says 0% in that gun's row and why on its hover. The narrow card has the note.
 	var forms := {"on a gun's hover": 0, "over the ship": 0}
-	for window: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160), Vector2i(1024, 768)]:
+	for case: Array in [[Vector2i(1280, 720), true], [Vector2i(1920, 1080), true], [Vector2i(2560, 1440), true], [Vector2i(3840, 2160), true], [Vector2i(1024, 768), true], [Vector2i(1024, 768), false]]:
 		for player: float in [1.0, 1.15, 1.3, 1.4]:
+			var window: Vector2i = case[0]
 			var h := await _hud(window, player)
+			h.ledger.range_deck = case[1]   # the old deck, until D6: only its seat is too narrow for the gun rows
+			h.ledger.mark()
+			h.ledger.ensure_layout()
 			var tc = h.target_card
 			var inside := func() -> Rect2: return Rect2(Vector2.ZERO, tc.pinned_card.size)
 			for gun_name: String in ["Null cannon", "Heavy sear flank battery"]:
@@ -1621,6 +1640,36 @@ func _check_nodes(h: HUD) -> void:
 
 # ---------------------------------------------------------------- 4. the band
 
+# Issue 4830: the locked deck's groups for six ships and three guns, in design px from the band's left edge and the window's foot.
+const LIVE := {"rail_r": [18, -110, 618, 96], "weapons_r": [-980, -184, 486, 170], "orders_r": [-476, -188, 234, 174], "end_r": [-224, -188, 206, 174]}
+
+
+# The groups stand on the band's own margins at every size and never on one another, and the enemy card stands over them.
+func _check_live_band(h: HUD, tag: String) -> void:
+	var L = h.ledger
+	L.ensure_layout()
+	var vs := Vector2(root.size)
+	var safe: Vector2 = Ledger.safe_band(vs, h.k)
+	var pad: float = L.px(Ledger.MARGIN)
+	var stacked: bool = L.rail_r.end.y <= L.weapons_r.position.y
+	for group: String in LIVE:
+		var want: Array = LIVE[group]
+		var at := Rect2(want[0], want[1], want[2], want[3])
+		at.position.x = (safe.x if want[0] >= 0 else safe.y) + at.position.x * h.k
+		at.position.y = vs.y + at.position.y * h.k
+		at.size *= h.k
+		var now: Rect2 = L.get(group)
+		if group == "rail_r" and (stacked or L.fleet_fit.pages > 1):
+			check(absf(now.position.x - at.position.x) <= 1.0 and now.end.x <= safe.y and (stacked or now.end.x <= L.weapons_r.position.x),
+				"%s: the strip starts on the margin and pages, or stands over the ruler, where all six ships have no room (%s)" % [tag, now])
+			continue
+		check(now.position.distance_to(at.position) <= 1.5 and now.size.distance_to(at.size) <= 1.5, "%s: %s is where it was locked (%s, want %s)" % [tag, group, now, at])
+	check([L.turn_r].all(func(r): return absf(r.position.x - safe.x - pad) <= 1.0) and [L.foe_r, L.menu_r, L.log_r, L.end_r].all(func(r): return absf(r.end.x - safe.y + pad) <= 1.0)
+		and L.hits.all(func(x): return Rect2(x.r).position.x >= safe.x and Rect2(x.r).end.x <= safe.y), "%s: every corner panel and button stands on the band's edges (%s)" % [tag, [L.turn_r, L.foe_r, L.menu_r, L.log_r, L.end_r]])
+	check(L.dock_raised and absf(L.dock_slot.position.x - safe.x - pad) <= 1.0 and L.dock_slot.end.y <= L.sheet_r.position.y and L.dock_slot.end.x <= safe.y - pad + 1.0,
+		"%s: the enemy card's seat is over the deck, from its left margin (%s)" % [tag, L.dock_slot])
+
+
 func _check_band(h: HUD, tag: String, player: float) -> void:
 	var L = h.ledger
 	var vs := Vector2(root.size)
@@ -1720,6 +1769,11 @@ func _check_key() -> void:
 func _check_compact() -> void:
 	for case: Array in [[Vector2i(1024, 768), true], [Vector2i(1280, 768), false], [Vector2i(1920, 1080), false]]:
 		var h := await _hud(case[0], 1.0)
+		var margin: float = h.ledger.px(Ledger.MARGIN)
+		check(absf(h.ledger.rail_r.position.x - margin) <= 1.0 and h.ledger.turn_r.position == Vector2(margin, margin), "P2-12: %s keeps one margin all round" % case[0])
+		h.ledger.range_deck = false   # the old deck, until D6
+		h.ledger.mark()
+		h.ledger.ensure_layout()
 		var want: float = h.ledger.px(Ledger.COMPACT_MARGIN if case[1] else Ledger.MARGIN)
 		check(h.ledger.ship_r.position.x == want and h.ledger.turn_r.position.y == h.ledger.px(14 if case[1] else 18),
 			"P2-12: %s takes the %s deck" % [case[0], "compact" if case[1] else "full"])

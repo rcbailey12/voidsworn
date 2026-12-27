@@ -23,6 +23,7 @@ const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Story := preload("res://story/story.gd")
 const MapIntel := preload("res://ui/campaign/map_intel.gd")
 const HUD := preload("res://ui/battle/hud.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 const Comms := preload("res://ui/battle/comms_banner.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
@@ -98,6 +99,7 @@ func _run() -> void:
 	await _check_campaign_route_salvage()
 	await _check_hud_comms_banner_toast()
 	await _check_menu_hides_hover()
+	await _check_fleet_strip_status()
 	await _check_fleet_rail_status()
 	await _check_setup_flagship_tag()
 	await _check_battle_mouse_confirm_clears_cmd()
@@ -479,8 +481,8 @@ func _feed_hud(h, ship_count: int) -> void:
 		"sections": [{"label": "PROW", "fraction": 1.0, "lost": false}, {"label": "MID", "fraction": 1.0, "lost": false},
 			{"label": "ENG", "fraction": 1.0, "lost": false}],
 		"stats": "", "captain": "", "move": [4, 4], "arm": 20, "turns": 1, "tag": "ACTING", "danger": 0, "flags": "",
-		"weapons": [{"i": 0, "name": "Heavy sear battery", "arc": "P", "kind": "battery", "range": 5, "distance": 4,
-			"hit": 82, "why": "", "ready": true, "dmg": 14, "cost": "free", "desc": ""}],
+		"weapons": Deck.with_specs([{"i": 0, "name": "Heavy sear battery", "arc": "P", "kind": "battery", "range": 5, "distance": 4,
+			"hit": 82, "why": "", "ready": true, "dmg": 14, "cost": "free", "desc": ""}]),
 		"orders": [{"text": "Brace", "act": "brace", "on": true, "tip": ""}, {"text": "Turn left", "act": "rotl", "on": true}]})
 	h.set_card({"name": "Unyielding Oath", "buttons": [{"text": "End ship", "act": "end", "on": true, "big": true, "primary": true}]})
 	h.set_phase("player", "", -1.0, {})
@@ -631,6 +633,54 @@ func _rail_row(h, ship_name: String) -> Dictionary:
 	return {}
 
 
+# Issue 4830: a tile on the live strip has no room for a name, so its hover opens with it.
+func _tile(h, ship_name: String) -> Dictionary:
+	for hit in h.ledger.hits:
+		var tip := str(hit.tip).trim_prefix("Flagship\n")
+		if tip.begins_with(ship_name + "\n"):
+			var r: Rect2 = hit.r
+			return {"r": r, "tip": tip, "words": h.ledger.items.filter(func(it): return r.has_point(Vector2(it.x, it.y))).map(func(it): return str(it.t)),
+				"ticks": h.ledger.marks.filter(func(m): return m.k == "glyph" and m.id == "check" and r.encloses(m.r)).size()}
+	return {}
+
+
+func _check_fleet_strip_status() -> void:
+	for size: Vector2i in SIZES:
+		for scale: float in [1.0, 1.3]:
+			root.size = size
+			UiScale.set_player(scale)
+			var h = HUD.new()
+			root.add_child(h)
+			await _frames(2)
+			_feed_hud(h, 3)
+			check(h.ledger.range_deck, "strip: the live deck is on")
+			var seats := {}
+			for trio: Array in [["Up", "Ready", "Done"], ["Acting", "Lost", "Escaped"]]:
+				var rows := _roster(3)
+				for i in 3:
+					rows[i].merge({"name": "Oath %d" % i, "status": trio[i], "done": trio[i] in ["Done", "Lost", "Escaped"]}, true)
+				h.set_roster(rows)
+				await _frames(2)
+				h.ledger.ensure_layout()
+				for i in 3:
+					var st: String = trio[i]
+					var tag := "strip %dx%d@%.2f %s" % [size.x, size.y, scale, st]
+					var tile := _tile(h, "Oath %d" % i)
+					check(not tile.is_empty(), "%s: the ship has a tile, and its hover opens with its name" % tag)
+					if tile.is_empty():
+						continue
+					seats[tile.r] = true
+					check(tile.words == (["Lost"] if st == "Lost" else ["135"]) and tile.ticks == int(st in ["Done", "Escaped"]),
+						"%s: a status shows only for an exception, a tick once a ship is done and a word once it is lost (%s, %d ticks)" % [tag, tile.words, tile.ticks])
+					check(tile.tip.contains("Cruiser. %s." % st), "%s: the hover still names the state (%s)" % [tag, tile.tip])
+					if st != "Lost":
+						check(tile.tip.contains("Hull 135 / 135.") and tile.tip.contains("Shield pool 40 / 55."), "%s: the hover keeps its hull and shield (%s)" % [tag, tile.tip])
+			check(seats.size() == 3, "strip %dx%d@%.2f: no tile moves when a ship is done (%s)" % [size.x, size.y, scale, seats.keys()])
+			h.queue_free()
+			await _frames(2)
+
+
+# The old deck's rail, until D6.
 func _check_fleet_rail_status() -> void:
 	for size: Vector2i in SIZES:
 		for scale: float in [1.0, 1.3]:
@@ -639,6 +689,7 @@ func _check_fleet_rail_status() -> void:
 			var h = HUD.new()
 			root.add_child(h)
 			await _frames(2)
+			h.ledger.range_deck = false
 			_feed_hud(h, 3)
 			var name_ys := {}
 			for trio: Array in [["Up", "Ready", "Done"], ["Acting", "Lost", "Escaped"]]:

@@ -7,9 +7,11 @@ extends SceneTree
 #   4. no captain card floats on the shelf when the captain has no perk; the captain stays on the name's hover;
 #   5 and 6 are the shipyard: covered in ui/campaign/test/shipyard_gantry_test.gd and in _yard() below;
 #   7. every weapon name on the battle shelf shows whole (no "...") at 1440 and 1080.
+# Issue 4830: 3, 4 and 7 have their rows on the live deck, whose hovers hold the names, and on the old deck, which stays until D6.
 # Run: godot --headless --path godot --script res://ui/test/ui_bugs_3225_check.gd
 
 const HUD := preload("res://ui/battle/hud.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 const DeployGrid := preload("res://ui/battle/deploy_grid.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
 const C := preload("res://campaign/campaign.gd")
@@ -40,8 +42,8 @@ func weapon_names() -> Array:
 
 
 func gun(i: int, name: String) -> Dictionary:
-	return {"i": i, "name": name, "arc": "P", "kind": "battery", "range": 5, "distance": 6, "hit": -1, "why": "out of range",
-		"ready": true, "cost": "free", "desc": "Port broadside, 3x6 damage, range 5"}
+	return Deck.with_specs([{"i": i, "name": name, "arc": "P", "kind": "battery", "range": 5, "distance": 6, "hit": -1, "why": "out of range",
+		"ready": true, "cost": "free", "desc": "Port broadside, 3x6 damage, range 5"}])[0]
 
 
 func ship(ws: Array, trait_line := "Concentrated fire improves weapon damage this turn.") -> Dictionary:
@@ -174,11 +176,17 @@ func _weapon_names(h, tag: String) -> void:
 	feed(h, ship(ws), {"name": "Unyielding Oath", "tag": "UP", "steps": [], "say": "", "buttons": [{"text": "End ship (Space)", "act": "end", "on": true, "big": true}]})
 	await process_frame
 	L.layout()
+	var rows: Array = ws.map(func(g): return L.hits.filter(func(x): return str(x.tip).begins_with(str(g.name) + "\n") and L.weapons_r.encloses(x.r)))
+	check(L.range_deck and rows.all(func(r): return r.size() == 1), "%s: on the live ruler each row's hover opens with its gun's whole name (%s)" % [tag, rows.map(func(r): return r.size())])
+	check(not L.items.any(func(it): return str(it.t).ends_with("...")), "%s: nothing on the live deck ends in an ellipsis" % tag)
+	L.range_deck = false
+	L.layout()
 	var texts: Array = L.items.map(func(it): return str(it["t"]))
 	var cut: Array = texts.filter(func(t: String): return t.ends_with("..."))
 	var whole: Array = ws.filter(func(g): return str(g["name"]) in texts)
 	check(whole.size() == 6, "%s: all six of the longest weapon names show whole (longest: %s)" % [tag, names[0]])
 	check(cut.is_empty(), "%s: nothing on the shelf ends in an ellipsis %s" % [tag, str(cut)])
+	L.range_deck = true
 
 
 # 3. one prompt with no ship up
@@ -186,16 +194,33 @@ func _prompts(h, tag: String) -> void:
 	feed(h, {}, {"name": "Pick a ship", "tag": "YOUR TURN", "steps": [], "say": "Pick a ship: click one of yours or press Tab.",
 		"hint": "Click one of your ships (green ring) or press Tab.", "buttons": [{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true}]})
 	await process_frame
-	h.ledger.layout()
+	var L = h.ledger
+	L.layout()
+	var lit: Array = L.marks.filter(func(m): return m.k == "order" and m.look == &"act")
+	var said: Array = L.hits.filter(func(x): return str(x.tip).contains("Click one of your ships"))
+	check(lit.size() == 1 and lit[0].shape == &"disc" and str(lit[0].words).to_lower() == "next ship" and L.hits[lit[0].hit].act == "next",
+		"%s: with no ship up the live deck's one ember button is Next ship (%s)" % [tag, str(lit.map(func(m): return m.words))])
+	check(said.size() == 1 and not L.items.any(func(it): return str(it.t).to_lower().contains("pick")), "%s: and one hover says how to pick a ship (%d)" % [tag, said.size()])
+	L.range_deck = false
+	L.layout()
 	var picks: Array = h.ledger.items.filter(func(it): return str(it["t"]).to_lower().contains("pick"))
 	check(picks.size() == 1, "%s: one pick-a-ship prompt on the shelf, not two: %s" % [tag, str(picks.map(func(it): return it["t"]))])
+	L.range_deck = true
 
 
 # 4. no floating captain card without a perk; the name's hover keeps the captain
 func _captain(h, tag: String) -> void:
+	var L = h.ledger
+	for perk: String in ["", "Concentrated fire improves weapon damage this turn."]:
+		feed(h, ship([gun(0, "Sear battery")], perk), {"name": "Unyielding Oath", "tag": "UP", "steps": [], "say": "", "buttons": []})
+		await process_frame
+		L.layout()
+		var line := "Captain Ilsa Marr / Cinder. " + (perk if perk != "" else "No captain perk yet.")
+		check(L.hits.filter(func(x): return x.act == "pick" and str(x.tip).contains(line)).size() == 1 and not L.marks.any(func(m): return m.k == "portrait"),
+			"%s: on the live deck the picked tile's hover names the captain and the perk, with no card (%s)" % [tag, line])
+	L.range_deck = false
 	feed(h, ship([gun(0, "Sear battery")], ""), {"name": "Unyielding Oath", "tag": "UP", "steps": [], "say": "", "buttons": []})
 	await process_frame
-	var L = h.ledger
 	L.layout()
 	var texts: Array = L.items.map(func(it): return str(it["t"]))
 	check(not L.marks.any(func(m): return m.k == "portrait") and not texts.has("No captain perk yet"),
@@ -206,6 +231,8 @@ func _captain(h, tag: String) -> void:
 	await process_frame
 	L.layout()
 	check(L.marks.any(func(m): return m.k == "portrait"), "%s: a captain with a perk keeps the card" % tag)
+	L.range_deck = true
+	L.mark()
 
 
 # 1. the hover tip moves off a plate that sits where it would open

@@ -35,6 +35,8 @@ const H5 := preload("res://ui/theme/h5_theme.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 const Teaching := preload("res://ui/campaign/campaign_tips.gd")
 const BL := preload("res://world/board_look.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
+const FORMS := ["BDB-2", "H8-1", "H8-5"]   # the deck the game uses, then both forms of the old one, which stays in the code until D6
 const FIRE_COST := "Firing ends this ship's movement and can't be undone."
 
 var fails := 0
@@ -271,6 +273,7 @@ func _check_card(h) -> void:
 	h.ledger.ensure_layout()
 	check(h.ledger.weapons_r.has_area() and h.ledger.log_r.size.y > 31.0 * h.k + 1.0,
 		"card: before a pin the deck shows its weapon strip and the full Log")
+	var ruler: Rect2 = h.ledger.weapons_r
 	h.pin_target(_card(), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(2)
 	h.ledger.ensure_layout()
@@ -305,9 +308,10 @@ func _check_card(h) -> void:
 		"card: no mark head row and no armour or evasion chips on the surface")
 	check(tc.items.filter(func(it): return str(it.role) == "weapon").size() == 2 and not tc.items.any(func(it): return str(it.role) == "weapon_idle")
 		and not joined.contains("Spark flak") and not joined.contains("+1"), "card: only the two guns that can fire get rows; no \"+N\" idle line (R3)")
-	# Issue 4302: the wide card lists every gun itself, so the deck's own list steps aside instead of saying it twice.
-	check(h.ledger.target_pinned and tc.wide and h.ledger.target_wide and not h.ledger.weapons_r.has_area() and h.ledger.log_r.size.y <= 31.0 * h.k + 1.0,
-		"card: while the wide card is pinned the deck's gun list steps aside and the Log folds to one line")
+	# Issue 4830: the wide card stands over the ruler, and the ruler never leaves. It is where the guns are switched and armed.
+	check(h.ledger.target_pinned and tc.wide and h.ledger.target_wide and h.ledger.weapons_r == ruler and h.ledger.log_r.size.y <= 31.0 * h.k + 1.0,
+		"card: while the wide card is pinned the ruler holds its place and the Log folds to one line")
+	check(tc.pinned_rect().end.y <= h.ledger.sheet_r.position.y, "card: the pinned card covers no part of the deck (%s over %s)" % [tc.pinned_rect(), h.ledger.sheet_r])
 	check(tc.hits.filter(func(x): return int(x.get("wrow", -1)) >= 0).size() >= 2, "card: every gun that can fire still has its row, on the card")
 	var log_hit: Array = h.ledger.hits.filter(func(x): return str(x.act) == "log_collapse")
 	if not log_hit.is_empty():
@@ -341,7 +345,7 @@ func _check_card(h) -> void:
 		and tips.contains("your shot meets the prow side. Its sides catch prow 9, ") and tips.contains("Most volleys break the shield. Misses or low damage can save it.")
 		and tips.contains("Oath lance pierces shields: 60% of its damage passes the shield.") and tips.contains("Spark flak is point defense."),
 		"card: every moved explanation is in a hover tip (%s)" % tips)
-	for kk in [0.9, 1.0, 1.3, 1.8]:   # issue 4742: the card keeps its guns in this 944 px slot while it holds 576 design px
+	for kk in [0.9, 1.0, 1.2, 1.3, 1.8]:   # issue 4742: the card keeps its guns in this 704 px slot while it holds 576 design px
 		tc.set_scale_k(kk)
 		tc.set_pinned_ship(_aimed_card(), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
@@ -363,7 +367,7 @@ func _check_card(h) -> void:
 		for hit in tc.hits.filter(func(x): return x.act == "called"):
 			sec_hits[hit.arg] = int(sec_hits.get(hit.arg, 0)) + 1
 		var toggles: int = tc.hits.filter(func(hit): return hit.act == "toggle_weapon").size()
-		check(tc.wide == (kk < 1.5) and not tc.fire_rect.has_area() and not tc.hits.any(func(hit): return hit.act == "fire") and tc.has_fire_plan()
+		check(tc.wide == (kk < 1.25) and not tc.fire_rect.has_area() and not tc.hits.any(func(hit): return hit.act == "fire") and tc.has_fire_plan()
 			and tc.call_cue_rect == tc._well_rect and tc.hits.any(func(hit): return hit.r == tc.call_cue_rect and "Called shots are optional" in hit.tip)
 			and sec_hits.keys() == ["prow", "mid", "eng"] and sec_hits.values().reduce(func(a, b): return a + b) == 3 + tc.impact.tags.filter(func(t): return t.k != "").size() and tc.impact.tags.size() == 1 and toggles == (2 if tc.wide else 0),
 			"card k=%.1f: no duplicate Fire button; optional called shots, 3 sections and %d weapon toggles fit cleanly (%s)" % [kk, 2 if tc.wide else 0, str(sec_hits)])
@@ -496,8 +500,8 @@ func _check_card(h) -> void:
 		", ".join(slim_bad) if not slim_bad.is_empty() else "18 of 18 clean"])
 	h.unpin_target()
 	h.ledger.ensure_layout()
-	check(not h.ledger.target_pinned and h.ledger.log_r.size.y > 31.0 * h.k + 1.0,
-		"card: unpinning restores the weapon strip and the full Log")
+	check(not h.ledger.target_pinned and h.ledger.weapons_r == ruler and h.ledger.log_r.size.y > 31.0 * h.k + 1.0,
+		"card: unpinning restores the full Log, and the ruler never moved")
 
 
 # The called section's brackets hold its slice and its crit line together and nothing wider, the line stands over or under that
@@ -513,10 +517,10 @@ func _bracketed(tc, sec: String) -> bool:
 # ---------------------------------------------------------------- 4. the H8 deck
 
 func _weapons() -> Array:
-	return [
+	return Deck.with_specs([
 		{"i": 0, "name": "Lance battery", "arc": "F", "kind": "lance", "range": 6, "distance": 4, "hit": 82, "why": "", "ready": true, "dmg": 14, "cost": "free", "desc": "Forward lance."},
 		{"i": 1, "name": "Sear battery", "arc": "P", "kind": "battery", "range": 5, "distance": 4, "hit": 68, "why": "", "ready": true, "dmg": 9, "cost": "free", "desc": "Port flank."},
-		{"i": 2, "name": "Spark flak", "arc": "T", "kind": "flak", "range": 2, "distance": -1, "hit": -1, "why": "", "ready": true, "cost": "free", "desc": "Point defense."}]
+		{"i": 2, "name": "Spark flak", "arc": "T", "kind": "flak", "range": 2, "distance": -1, "hit": -1, "why": "", "ready": true, "cost": "free", "desc": "Point defense."}])
 
 
 func _ship() -> Dictionary:
@@ -568,8 +572,11 @@ func _check_deck(h) -> void:
 		UiScale.set_player(sc)
 		h._rebuild()
 		await _frames(1)
-		for collapsed in [false, true]:
-			var tag := "%s %d%%" % ["H8-5" if collapsed else "H8-1", roundi(sc * 100)]
+		for form: String in FORMS:
+			var live := form == "BDB-2"
+			var collapsed := form == "H8-5"
+			var tag := "%s %d%%" % [form, roundi(sc * 100)]
+			h.ledger.range_deck = live
 			h.set_deck_collapsed(collapsed)
 			_feed(h, full)
 			await _frames(1)
@@ -580,9 +587,15 @@ func _check_deck(h) -> void:
 			# Issue 4128 (#007): redundant floating _status_strip plan summary is removed when Orders already shows the plan.
 			check(not words.any(func(t): return str(t).begins_with("Move 3 hexes")),
 				"%s: no redundant floating plan-summary strip above the ship card" % tag)
-			check(h.ledger.hits.any(func(x): return x.act == "confirm") and "Move and Fire" in words and not "Enter" in words,
+			var said: bool = "Move and Fire" in words
+			if live:
+				var big := Deck.big_hex(h.ledger)
+				said = big.words == ["Fire"] and big.mark.look == &"act" and str(big.hit.tip).begins_with("Move and fire (Enter or Space)")
+			check(h.ledger.hits.any(func(x): return x.act == "confirm") and said and not "Enter" in words,
 				"%s: Move and fire wears no key" % tag)
-			if not collapsed:
+			if live:
+				_check_groups(h, tag)
+			elif not collapsed:
 				_check_grid(h, tag)
 			else:
 				var h5_secs: Array = items.filter(func(it): return str(it.role) == "section")
@@ -590,7 +603,7 @@ func _check_deck(h) -> void:
 				check(h5_secs.map(func(it): return str(it.t)) == ["PROW", "MID", "ENG"]
 					and not h.ledger.marks.any(func(m): return str(m.get("k", "")) == "section_tile"),
 					"%s: compact deck merges PROW | MID | ENG onto the silhouette with zero duplicate tiles" % tag)
-			check(h.ledger.hits.any(func(x): return x.act == "undo") and not "Bksp" in words and (not collapsed or "Undo" in words),
+			check(h.ledger.hits.any(func(x): return x.act == "undo") and not "Bksp" in words and (form == "H8-1" or "Undo" in words),
 				"%s: Undo wears no key (H8-5: on its own row above Confirm)" % tag)
 			var min_fs := items.reduce(func(m, it): return minf(m, float(it.size)), 999.0)
 			check(float(min_fs) >= 17.0, "%s: deck text meets the 17 px floor (%.0f)" % [tag, float(min_fs)])
@@ -617,18 +630,25 @@ func _check_deck(h) -> void:
 				c.buttons[0].text = label + " (Enter)"
 				h.set_card(c.duplicate(true))
 				items = _deck_items(h)
-				check(items.any(func(it): return it.role == "action" and it.t == titled[label])
-					and not items.any(func(it): return it.role == "key") and _overlaps(_text_rects(items)) == 0,
+				var shown: bool = items.any(func(it): return it.role == "action" and it.t == titled[label])
+				if live:   # one short verb on the big hex, and the whole order on its hover
+					var big := Deck.big_hex(h.ledger)
+					shown = big.words == ["Fire" if label.containsn("fire") else label.get_slice(" ", 0)] and str(big.hit.tip).begins_with(label + " (Enter or Space)")
+				check(shown and not items.any(func(it): return it.role == "key") and _overlaps(_text_rects(items)) == 0,
 					"%s: %s stands alone without overlap" % [tag, label])
 			c.buttons[0].text = "Move here (Enter)"
 			c["armed"] = {"i": 5, "name": "Heavy sear flank battery"}
 			h.set_card(c)
 			items = _deck_items(h)
 			var prompt: Array = items.filter(func(it): return it.role in ["armed", "armed_hint"])
+			var seat: Rect2 = h.ledger.orders_r
+			if live:   # over the ruler, as wide as it is
+				var ruler: Rect2 = h.ledger.weapons_r
+				seat = Rect2(ruler.position.x, h.ledger.sheet_r.position.y, ruler.size.x, ruler.position.y - h.ledger.sheet_r.position.y)
 			check(prompt.map(func(it): return it.t) == ["Heavy sear flank battery armed", "Click a red-ringed enemy to aim it"]
 				and items.filter(func(it): return it.role == "key").map(func(it): return it.t) == ["6"] and _overlaps(_text_rects(items)) == 0
-				and _text_rects(prompt).all(func(r): return h.ledger.orders_r.encloses(r) and not h.ledger.weapons_r.intersects(r)),
-				"%s: the armed gun and aim prompt fit above the open plan and clear of every weapon" % tag)
+				and _text_rects(prompt).all(func(r): return seat.encloses(r) and not h.ledger.weapons_r.intersects(r)),
+				"%s: the armed gun and aim prompt fit in their own place and clear of every weapon" % tag)
 			c.buttons[0].text = "Move and fire (Enter)"
 			c.consequence = full
 			h.set_card(c)
@@ -676,7 +696,25 @@ func _check_deck(h) -> void:
 	h.hide_tipcard()
 
 
-# Issue 4030: Confirm is the deck's last row; above it a two-column grid whose fixed pairs share a row and whose every row
+# Issue 4830: the plan's chips share a row, the turn pair shares the next one, and the big hex stands under both on the same foot as
+# the small hexes. Next and End ship are on the right rail, so no order is between them and the corner.
+func _check_groups(h, tag: String) -> void:
+	var at := {}
+	for x in h.ledger.hits:
+		if str(x.act) in ["brace", "rotl", "rotr", "undo", "cancel", "end", "next", "confirm"]:
+			at[str(x.act)] = Rect2(x.r)
+	var orders: Rect2 = h.ledger.orders_r.grow(1.0)
+	var rail: Rect2 = h.ledger.end_r.grow(1.0)
+	check(at.size() == 8 and ["undo", "cancel", "rotl", "rotr", "confirm", "brace"].all(func(a): return orders.encloses(at[a])) and rail.encloses(at.end) and rail.encloses(at.next),
+		"%s: the plan and the orders stand in the orders group, Next and End ship on the right rail (%s)" % [tag, at])
+	check(is_equal_approx(at.undo.position.y, at.cancel.position.y) and is_equal_approx(at.rotl.position.y, at.rotr.position.y)
+		and at.undo.end.y <= at.rotl.position.y and at.rotl.end.y <= at.confirm.position.y and is_equal_approx(at.confirm.end.y, at.brace.end.y),
+		"%s: Undo | Clear plan and Turn Left | Turn Right each share a row over the big hex" % tag)
+	check(_overlaps(at.values()) == 0 and at.next.end.y <= at.end.position.y and is_equal_approx(at.end.end.x, h.ledger.end_r.end.x),
+		"%s: no two orders overlap, and End ship holds the corner" % tag)
+
+
+# Issue 4030: Confirm is the old deck's last row; above it a two-column grid whose fixed pairs share a row and whose every row
 # spans the full width (no orphan cell).
 func _check_grid(h, tag: String) -> void:
 	var by_act := {}
@@ -742,13 +780,15 @@ func _check_overlap_scales(h) -> void:
 		"best_hit": 61, "no_shot": "", "verb": "Pin"}
 	var text := Battle.exposure_text(2, 1)
 	var moved := 0
+	var bracketed := 0
 	for sc in [0.9, 1.0, 1.1, 1.2, 1.3]:
 		UiScale.set_player(sc)
 		h._rebuild()
 		await _frames(1)
-		for collapsed in [false, true]:
-			var tag := "%s %d%%" % ["H8-5" if collapsed else "H8-1", roundi(sc * 100)]
-			h.set_deck_collapsed(collapsed)
+		for form: String in FORMS:
+			var tag := "%s %d%%" % [form, roundi(sc * 100)]
+			h.ledger.range_deck = form == "BDB-2"
+			h.set_deck_collapsed(form == "H8-5")
 			_feed(h, FIRE_COST)
 			h.set_wave_marks({})
 			h.pin_target(_aimed_card(), ship_at, ship_box)
@@ -770,7 +810,11 @@ func _check_overlap_scales(h) -> void:
 			h.update_target_card_anchors(ship_at, hov_at, ship_box, hov_box)
 			# Issue 4269 (Ryan's pick 2A): the card has one seat, centred between the two corners on the deck's baseline.
 			var slot: Rect2 = h.ledger.dock_slot
-			check(is_equal_approx(natural.end.y, h.ledger.orders_r.end.y) and is_equal_approx(natural.end.y, h.ledger.ship_r.end.y)
+			if form == "BDB-2":   # issue 4830: it stands on the band, from the deck's left margin, and always wide enough for its guns
+				check(h.target_card.wide and absf(natural.position.x - h.ledger.rail_r.position.x) <= 1.0 and absf(natural.end.y - slot.end.y) <= 1.0
+					and natural.end.y <= h.ledger.sheet_r.position.y and h.ledger.weapons_r.has_area(),
+					"%s: the pinned card stands wide over the deck, from its left margin (%s in %s)" % [tag, str(natural), str(slot)])
+			else: check(is_equal_approx(natural.end.y, h.ledger.orders_r.end.y) and is_equal_approx(natural.end.y, h.ledger.ship_r.end.y)
 				and absf(natural.get_center().x - slot.get_center().x) <= 1.0 and slot.position.x <= natural.position.x and natural.end.x <= slot.end.x,
 				"%s: the pinned card sits between the Ship Card and the Orders deck on their baseline (%s in %s)" % [tag, str(natural), str(slot)])
 			check(h.battle_frame(false, false).covers.has(natural), "%s: camera framing counts the docked card as a cover" % tag)
@@ -801,6 +845,7 @@ func _check_overlap_scales(h) -> void:
 						or _hits_any(t, deck) or (with_bracket and t.intersects(bracket)):
 					tag_bad.append("%s tag %s" % [where, str(t)])
 				var first_choice: Rect2 = h.wave_tag_box(g, text, true, [], [], keep)
+				bracketed += int(with_bracket)
 				if with_bracket and t.has_area() and first_choice.intersects(bracket) and t != first_choice:
 					moved += 1
 			check(card_bad.is_empty(), "%s: the pinned card holds its seat clear of the deck and the target, and the hover readout keeps off the spot, the card and the deck (%s)" % [
@@ -810,7 +855,7 @@ func _check_overlap_scales(h) -> void:
 			h.clear_hover_ship()
 			h.unpin_target()
 			h.set_wave_marks({})
-	check(moved == 40, "tag: with the brackets over its first choice the tag takes another spot round the planned spot (%d of 40)" % moved)
+	check(moved == bracketed and moved == 60, "tag: with the brackets over its first choice the tag takes another spot round the planned spot (%d of %d)" % [moved, bracketed])
 	# Issue 4030 R3 (130% squeezed placement regression, the hover readout's placement since issue 4269): even when a
 	# 676x590 plate cannot clear every HUD panel, both hard keepouts (ship_box and keep_spot) stay strictly clear and _place_rect returns exact integer pixels (no post-test
 	# rounding drift back onto a blocker).

@@ -34,6 +34,7 @@ const HUD := preload("res://ui/battle/hud.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
@@ -731,6 +732,7 @@ func _feed(h: HUD, objective: String, verb: String) -> void:
 	for g in [["Null cannon", "F", 29], ["Heavy sear flank battery", "F", 57], ["Corona arc", "P", 68]]:
 		guns.append({"i": guns.size(), "name": g[0], "arc": g[1], "hit": g[2], "kind": "battery", "range": 5, "distance": 4, "why": "", "ready": true,
 			"dmg": 5, "cost": "free", "desc": "x"})
+	guns = Deck.with_specs(guns)
 	h.set_panel({"name": "Noon Kept", "cls": "Eclipse cruiser", "side": "player", "flag": true, "hp": 56, "maxHp": 56, "sh": [12, 15, 20, 11], "shMax": 80, "shp": 73,
 		"code": "C14s_23", "sections": _sections(), "stats": "", "captain": "Captain Ilsa Marr", "move": [1, 4], "arm": 20, "turns": 1, "tag": "ACTING", "danger": 1,
 		"flags": "", "weapons": guns, "orders": [{"text": "Brace (B)", "act": "brace", "on": true, "tip": "x"}, {"text": "Fade", "act": "ability", "ability": "surge", "on": true, "tip": "x"},
@@ -761,22 +763,33 @@ func _audit_items(items: Array, bounds: Rect2, tag: String) -> void:
 				check(false, "%s: \"%s\" and \"%s\" do not overlap" % [tag, text, items[j].t])
 
 
+# Issue 4830: BDB-2 is the live deck. The two old forms stay in the code until D6, so they keep their rows.
+const FORMS := ["BDB-2", "H8-1", "H8-5"]
+
+
+func _set_form(h: HUD, form: String) -> void:
+	h.ledger.range_deck = form == "BDB-2"
+	h.set_deck_collapsed(form == "H8-5")
+	h.ledger.mark()
+	h.ledger.ensure_layout()
+
+
 func _check_battle(size: Vector2i, scale: float, tag: String) -> void:
 	root.size = size
 	UiScale.set_player(scale)
 	var h := HUD.new()
 	root.add_child(h)
 	await _frames()
-	for collapsed: bool in [false, true]:
-		h.set_deck_collapsed(collapsed)
-		var at := "%s, %s" % [tag, "H8-5" if collapsed else "H8-1"]
+	for form: String in FORMS:
+		_set_form(h, form)
+		var at := "%s, %s" % [tag, form]
 		for pair in [["Fire Null cannon", "Fire Null Cannon"], ["Fire 2 guns", "Fire 2 Guns"], ["Move and fire", "Move and Fire"], ["Turn here", "Turn Here"], ["", "End Ship"]]:
 			await _check_commit(h, pair[0], pair[1], "%s, %s" % [at, pair[1]])
 		for called: String in ["", "mid"]:
 			await _check_dock(h, called, "%s, card%s" % [at, " calling MID" if called != "" else ""])
-		check(h.target_card.wide or scale > 1.0, at + ": the card is wide at Normal, its guns beside the ship")
-		check(not h.target_card.wide or scale < 1.3 or collapsed, at + ": and stacked at Larger")
-	h.set_deck_collapsed(false)
+		check(h.target_card.wide or (scale > 1.0 and form != "BDB-2"), at + ": the card is wide at Normal, its guns beside the ship, and over the live deck at every size")
+		check(not h.target_card.wide or scale < 1.3 or form != "H8-1", at + ": and stacked at Larger")
+	_set_form(h, "BDB-2")
 	await _check_objectives(h, tag)
 	h.queue_free()
 	await _frames()
@@ -790,6 +803,9 @@ func _check_commit(h: HUD, order: String, want: String, tag: String) -> void:
 	L.ensure_layout()
 	_audit_items(L.items, Rect2(Vector2.ZERO, Vector2(root.size)), tag)
 	var planned := order != ""
+	if L.range_deck:
+		_check_live_commit(L, order, want, tag)
+		return
 	var verb := L.items.filter(func(it): return it.role == "action")
 	check(verb.size() == 1 and verb[0].t == want, "%s: the commit reads in Title Case (%s)" % [tag, str(verb.map(func(it): return it.t))])
 	var keys := L.items.filter(func(it): return it.role == "key" or it.t in ["Enter", "Space", "Esc", "Bksp", "Tab"])
@@ -798,6 +814,28 @@ func _check_commit(h: HUD, order: String, want: String, tag: String) -> void:
 		var words: Rect2 = L.item_rect(verb[0])
 		var button := Rect2(L.hits.filter(func(x): return x.act == ("confirm" if planned else "end"))[0].r)
 		check(button.encloses(words) and absf(words.get_center().x - button.get_center().x) <= L.px(4), "%s: the verb is centred in its button (%s in %s)" % [tag, words, button])
+	var undos := L.hits.filter(func(x): return x.act == "undo")
+	check(undos.size() == int(planned) and L.items.filter(func(it): return it.t == "Undo").size() == int(planned) and undos.all(func(x): return str(x.tip).begins_with("Undo (")),
+		"%s: Undo shows once, its key on the hover (%d)" % [tag, undos.size()])
+
+
+# Issue 4830: on the live deck the big hex says one short verb and its hover the whole order. With nothing planned it is grey, and
+# the disc in the corner ends the ship. One of the two is ember at a time.
+func _check_live_commit(L: Ledger, order: String, want: String, tag: String) -> void:
+	var planned := order != ""
+	var big := Deck.big_hex(L)
+	var lit := L.marks.filter(func(m): return m.k == "order" and m.look == &"act")
+	var verb := "Fire" if not planned or want.contains("Fire") else want.get_slice(" ", 0)
+	check(not big.is_empty() and big.words == [verb] and big.hit.act == ("confirm" if planned else "") and L.orders_r.encloses(Rect2(big.hit.r)),
+		"%s: the big hex says %s in the orders (%s)" % [tag, verb, big])
+	check(lit.size() == 1 and (lit == [big.get("mark")]) == planned, "%s: one ember button, the big hex with a plan and the disc without one (%d)" % [tag, lit.size()])
+	if planned:
+		check(str(big.hit.tip).begins_with(order + " (Enter or Space)"), "%s: its hover opens with the whole order and its keys (%s)" % [tag, big.hit.tip])
+		var word: Rect2 = L.item_rect(L.items.filter(func(it): return it.role == "deck_word" and it.t == verb and Rect2(big.hit.r).grow(1.0).encloses(L.item_rect(it)))[0])
+		check(absf(word.get_center().x - big.mark.c.x) <= maxf(2.0, L.px(2)) and Rect2(big.hit.r).grow(1.0).encloses(word), "%s: the verb stands centred under its hex (%s)" % [tag, word])
+	else:
+		check(lit.size() == 1 and lit[0].shape == &"disc" and L.title_case(lit[0].words) == want and L.hits[lit[0].hit].act == "end", "%s: the disc reads %s" % [tag, want])
+	check(not L.items.any(func(it): return it.role == "key" or it.t in ["Enter", "Space", "Esc", "Bksp", "Tab"]), tag + ": no key on any button")
 	var undos := L.hits.filter(func(x): return x.act == "undo")
 	check(undos.size() == int(planned) and L.items.filter(func(it): return it.t == "Undo").size() == int(planned) and undos.all(func(x): return str(x.tip).begins_with("Undo (")),
 		"%s: Undo shows once, its key on the hover (%d)" % [tag, undos.size()])
@@ -815,9 +853,16 @@ func _check_dock(h: HUD, called: String, tag: String) -> void:
 		tc.queue_redraw()
 		await _frames(3)
 		var r := tc.pinned_rect()
-		check(absf(r.end.y - L.ship_r.end.y) <= 1.0 and absf(r.end.y - L.orders_r.end.y) <= 1.0, "%s: on the decks' baseline (%s)" % [tag, r])
-		check(r.position.x >= L.ship_r.end.x and r.end.x <= L.orders_r.position.x and absf(r.get_center().x - L.dock_slot.get_center().x) <= 1.0,
-			"%s: centred between the Ship Card and the Orders deck (%s in %s)" % [tag, r, L.dock_slot])
+		if L.range_deck:
+			var foot: float = L.sheet_r.position.y - r.end.y
+			check(foot >= L.px(5) and foot <= L.px(7) and absf(r.position.x - L.rail_r.position.x) <= 1.0 and r.end.x <= L.dock_slot.end.x + 1.0 and r.position.y > L.turn_r.end.y,
+				"%s: over the live deck, from the strip's left edge (%s in %s)" % [tag, r, L.dock_slot])
+			for part in [["fleet strip", L.rail_r], ["ruler", L.weapons_r], ["orders", L.orders_r], ["right rail", L.end_r]]:
+				check(part[1].has_area() and not r.intersects(part[1]), "%s: it covers no part of the %s (%s, %s)" % [tag, part[0], r, part[1]])
+		else:
+			check(absf(r.end.y - L.ship_r.end.y) <= 1.0 and absf(r.end.y - L.orders_r.end.y) <= 1.0, "%s: on the decks' baseline (%s)" % [tag, r])
+			check(r.position.x >= L.ship_r.end.x and r.end.x <= L.orders_r.position.x and absf(r.get_center().x - L.dock_slot.get_center().x) <= 1.0,
+				"%s: centred between the Ship Card and the Orders deck (%s in %s)" % [tag, r, L.dock_slot])
 		check(tc.leader.is_empty(), tag + ": no leader wire crosses the board")
 		check(h.battle_frame(false, false)["covers"].has(r), tag + ": the camera frames ships clear of it")
 	_audit_items(tc.items, Rect2(Vector2.ZERO, tc.pinned_card.size), tag)
@@ -849,20 +894,22 @@ func _check_narrow(size: Vector2i, scale: float, tag: String) -> void:
 	for odds: Dictionary in enemy["weapon_odds"]:
 		if odds["ready_fire"]:
 			odds["hit"] = 100
-	for collapsed: bool in [false, true]:
-		h.set_deck_collapsed(collapsed)
+	for form: String in FORMS:
+		_set_form(h, form)
+		var live: bool = L.range_deck
+		check(live == (form == "BDB-2" and size != SLIVER), "%s, %s: the live deck is on wherever its three groups fit, and the old one stands in where they do not" % [tag, form])
 		for full: bool in [false, true]:
-			var at := "%s, %s%s" % [tag, "H8-5" if collapsed else "H8-1", ", full screen" if full else ""]
+			var at := "%s, %s%s" % [tag, form, ", full screen" if full else ""]
 			_feed(h, OBJECTIVES.keys()[0], "Fire 2 guns")
 			if full:
 				_fill(h)
 			h.pin_target(enemy, Vector2(size) * 0.5, Rect2(Vector2(size) * 0.5, Vector2(100, 80) * h.k))
 			await _frames(3)
 			var r := tc.pinned_rect()
-			check(Rect2(Vector2.ZERO, Vector2(size)).encloses(r) and not tc.wide, "%s: the card is stacked and inside the window (%s)" % [at, r])
-			for part in [["Ship Card", L.ship_r], ["Orders deck", L.orders_r], ["weapons", L.weapons_r]]:
+			check(Rect2(Vector2.ZERO, Vector2(size)).encloses(r) and (live or not tc.wide), "%s: the card is inside the window, and stacked beside the old decks (%s)" % [at, r])
+			for part in [["Ship Card", L.ship_r], ["Orders deck", L.orders_r], ["weapons", L.weapons_r], ["right rail", L.end_r if live else L.orders_r]]:
 				check(part[1].has_area() and not r.grow(-0.5).intersects(part[1]), "%s: it covers no part of the %s (%s, %s)" % [at, part[0], r, part[1]])
-			check(L.dock_raised == (L.ship_r.end.x > r.position.x) and (not L.dock_raised or absf(r.position.x - L.ship_r.position.x) <= 1.0),
+			check(L.dock_raised == (live or L.ship_r.end.x > r.position.x) and (not L.dock_raised or absf(r.position.x - L.ship_r.position.x) <= 1.0),
 				at + ": it leaves the baseline only where the decks leave no room, and then lines up with the Ship Card")
 			if size != SLIVER:
 				for part in [["fleet rail", L.rail_r], ["Log", L.log_r], ["round and objective", L.turn_r], ["enemy fleet", L.foe_r]]:
@@ -870,12 +917,14 @@ func _check_narrow(size: Vector2i, scale: float, tag: String) -> void:
 				check(not L.blockers.any(func(b): return b.grow(-0.5).intersects(r.grow(-0.5))), "%s: nor of any other panel (%s)" % [at, str(L.blockers.filter(func(b): return b.intersects(r)))])
 				_audit_items(L.items, Rect2(Vector2.ZERO, Vector2(size)), at + ", decks")
 				var said := " ".join(L.items.map(func(it): return str(it.t)))
-				check(not full or not L.dock_raised or (said.contains("Mid lost") and said.contains("Braced.")), at + ": the lost section and the status flag stand over the raised card")
-				check(not full or said.contains("Cinder") or L.hits.any(func(x): return x.r == L.ship_r and str(x.tip).contains("Cinder") and str(x.tip).contains("Concentrated fire")),
+				var card: String = "" if not live else str(L.hits.filter(func(x): return x.act == "pick" and str(x.tip).contains("Cinder")).map(func(x): return x.tip))
+				check(not full or not L.dock_raised or (said + card).contains("Mid lost") and (said + card).contains("Braced."), at + ": the lost section and the status flag stand over the raised card, or on the picked tile's hover")
+				check(not full or said.contains("Cinder") or card.contains("Concentrated fire") or L.hits.any(func(x): return x.r == L.ship_r and str(x.tip).contains("Cinder") and str(x.tip).contains("Concentrated fire")),
 					at + ": the captain's trait shows, or waits on the Ship Card's hover")
 				check(L.rows.size() == 1 or L.fleet_fit["shown"] == 6 or L.hits.any(func(x): return x.act == "fleet_page"), at + ": every ship in the rail is a page away at most")
 			_audit_items(tc.items, Rect2(Vector2.ZERO, tc.pinned_card.size), at)
-			_check_outcomes(tc, at)
+			if not tc.wide:
+				_check_outcomes(tc, at)
 			h.unpin_target()
 	var long := enemy.duplicate(true)
 	long["burn_line"] = "12-hex burn past the shattered reliquary and its whole escort: 4 of 6 guns bear"
