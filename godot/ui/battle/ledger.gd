@@ -1796,12 +1796,15 @@ func _armed_row(r: Rect2, a: Dictionary) -> void:
 	var y1 := roundf(r.position.y + (r.size.y - lh * 2.0 - gap) * 0.5)
 	var y2 := y1 + lh + gap
 	var hint := "Click a red-ringed enemy to aim it"
-	_hit(r, "", null, "%s fires alone. All Guns resets." % a.name)
 	var word := "All Guns"
 	var word_w := _width(word, f_med, 17)
 	var key := _weapon_key(int(a.i))
 	var badge := key.is_valid_int()   # the gun's number shows (R593); a gun the player put on a letter says it on the hover
 	var group_w := word_w + (px(8) + px(KEYCAP_H) if badge else 0.0)
+	var help_r := r
+	if range_deck:
+		help_r.end.x = in_r - group_w - px(4)
+	_hit(help_r, "", null, "%s fires alone. All Guns resets." % a.name)
 	_hit(Rect2(in_r - group_w - px(4), r.position.y, group_w + px(8), r.size.y * 0.5 + px(2)), "arm", int(a.get("i", -1)),
 		"All Guns%s\nAim with every free gun that bears on the next target." % ((" (%s)" % key) if key != "" else ""))
 	_text(in_r - word_w, y1, word, f_med, 17, TEXT, "key_word")
@@ -2411,6 +2414,11 @@ func _draw() -> void:
 	for m in marks:
 		match m.k:
 			"part": m.fn.callv([self] + m.args)
+			"arc_rim":
+				var r: Rect2 = m.r
+				var corners := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+				for i in 4:
+					draw_dashed_line(corners[i - 1], corners[i], TEXT3, maxf(1.0, k), 6 * k)
 			"veil":
 				_paint_veil(m.r, m.a, m.f)
 			"panel":
@@ -2495,6 +2503,8 @@ func _paint_panel(m: Dictionary) -> void:
 				draw_style_box(T3.cmd_box("cmd", "hover", k), r)
 		"keycap":
 			draw_style_box(T3.keycap_box(k), r)
+		"pill":
+			draw_style_box(T3.shared_box("t3_pill", k), r)
 		"shield_track":
 			draw_style_box(H5.shield_bar_track_box(), r)
 		"shield_fill":

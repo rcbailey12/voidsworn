@@ -2,11 +2,12 @@ extends RefCounted
 ## BDB-2. Plan in design pixels, then place the groups inside the ledger's safe band.
 
 const DeckFleet := preload("res://ui/battle/deck_fleet.gd")
+const DeckGuns := preload("res://ui/battle/deck_guns.gd")
 const GAP := 18.0
 const ACTIONS := 486.0 + GAP + 234.0 + GAP + 206.0
 
 
-static func seats(room: Vector2, ships: int, guns: int) -> Dictionary:
+static func seats(room: Vector2, ships: int, guns: int, armed_h := 0.0) -> Dictionary:
 	var bottom := room.y - 14.0
 	var row := 48.0 if guns <= 3 else (44.0 if guns == 4 else 38.0)
 	var ruler_h := 22.0 + guns * row + maxi(0, guns - 1) * 2.0
@@ -15,6 +16,10 @@ static func seats(room: Vector2, ships: int, guns: int) -> Dictionary:
 	var orders := Rect2(ruler.end.x + GAP, bottom - 174, 234, 174)
 	var rail := Rect2(orders.end.x + GAP, bottom - 174, 206, 174)
 	var top := minf(ruler.position.y, orders.position.y)
+	var prompt := Rect2()
+	if armed_h > 0:
+		prompt = Rect2(x, ruler.position.y - armed_h - 4, ruler.size.x, armed_h)
+		top = minf(top, prompt.position.y)
 
 	var available := x - 2.0 * GAP
 	var stacked := available < DeckFleet.width(mini(ships, 4))
@@ -31,9 +36,11 @@ static func seats(room: Vector2, ships: int, guns: int) -> Dictionary:
 		groups.append(fleet)
 		top = minf(top, fleet.position.y)
 	groups.append_array([ruler, orders, rail])
+	if prompt.has_area():
+		groups.append(prompt)
 	return {"rail_r": fleet, "ship_r": fleet, "weapons_r": ruler, "orders_r": orders, "end_r": rail,
 		"sheet_r": Rect2(0, top, room.x, room.y - top), "per_page": count, "stacked": stacked,
-		"row_h": row, "dial_r": row * 0.5 - 2.5, "blockers": groups}
+		"row_h": row, "dial_r": row * 0.5 - 2.5, "blockers": groups, "prompt": prompt}
 
 
 static func lay(ledger, vs: Vector2, left: float, right: float) -> void:
@@ -41,7 +48,9 @@ static func lay(ledger, vs: Vector2, left: float, right: float) -> void:
 	# The corner plates use a smaller margin on narrow screens. The deck always uses 18.
 	var safe: Vector2 = ledger.safe_band(vs, k)
 	var room := Vector2(safe.y - safe.x, vs.y) / k
-	var plan := seats(room, ledger.rows.size(), ledger.ship.get("weapons", []).size())
+	var armed: Dictionary = ledger._armed()
+	var plan := seats(room, ledger.rows.size(), ledger.ship.get("weapons", []).size(),
+		0.0 if armed.is_empty() else ledger.ARMED_H)
 	var place := Transform2D(0.0, Vector2.ONE * k, 0.0, Vector2(safe.x, 0))
 	ledger.sheet_r = place * plan.sheet_r
 	# Seat the banner while the left column is clear, before the rail moves to the foot.
@@ -66,5 +75,12 @@ static func lay(ledger, vs: Vector2, left: float, right: float) -> void:
 	ledger.weapons_r = place * plan.weapons_r
 	ledger.orders_r = place * plan.orders_r
 	ledger.end_r = place * plan.end_r
+	# Keep the current card's seat clear of the ruler and the fleet above it until D5 replaces the dock.
+	var slot: Rect2 = ledger.dock_slot
+	slot.position.y = minf(slot.position.y, ledger.sheet_r.position.y - ledger.px(ledger.DOCK_RAISED_GAP) - slot.size.y)
+	ledger.dock_slot = slot
+	if plan.prompt.has_area():
+		ledger._armed_row(place * plan.prompt, armed)
+	DeckGuns.build(ledger, plan.row_h, plan.dial_r)
 	for group: Rect2 in plan.blockers:
 		ledger.blockers.append(place * group)
