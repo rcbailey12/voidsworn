@@ -689,6 +689,11 @@ def _emit_output(nt, colour):
     return em
 
 
+def bevel_normal(S):
+    """R209_STAGE1 selects pilots in faction stacks. Only R209_BEVEL_NORMAL forces this across stacks."""
+    return getattr(S, 'BEVEL_NORMAL', False) or os.getenv('R209_BEVEL_NORMAL') == '1'
+
+
 def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_image=None):
     nt = c.nt
     L = S.LAYERS
@@ -707,12 +712,19 @@ def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_im
     strength = S.bump_strength(c, zone, L['bump_strength']) if hasattr(S, 'bump_strength') else None
     if strength is not None:
         nt.links.new(strength, bp.inputs['Strength'])
+    base = bp.inputs['Normal']
+    if bevel := bevel_normal(S):
+        settings = bevel if isinstance(bevel, dict) else {}
+        edge = node(nt, 'ShaderNodeBevel', samples=settings.get('samples', 8))
+        edge.inputs['Radius'].default_value = settings.get('radius', L['edge_radius'])
+        nt.links.new(edge.outputs['Normal'], base)
+        base = edge.inputs['Normal']
     if normal_image is not None:
         original_normal = node(nt, 'ShaderNodeNormalMap')
         original_normal.inputs['Strength'].default_value = getattr(S, 'LEGACY_COAT', {}).get(
             'normal_strength', S.ZONES[zone].get('normal_strength', 1.0))
         nt.links.new(atlas_colour(nt, normal_image), original_normal.inputs['Color'])
-        nt.links.new(original_normal.outputs['Normal'], bp.inputs['Normal'])
+        nt.links.new(original_normal.outputs['Normal'], base)
     nt.links.new(height, bp.inputs['Height']); nt.links.new(bp.outputs['Normal'], bs.inputs['Normal'])
     # the bake's labelled outputs (paint3's names, so the same emit switch bakes them)
     orm = node(nt, 'ShaderNodeCombineColor'); orm.label = 'ORM'
@@ -903,8 +915,64 @@ def bake(obj, kind, margin, extend=False):
                 for source in sources: mat.node_tree.links.new(source, surface)
             for nt, temporary in reversed(temporary_nodes): nt.nodes.remove(temporary)
             for temporary in temporary_images: bpy.data.images.remove(temporary)
+    elif kind == 'COMBINED':
+        bpy.ops.object.bake(type=kind, pass_filter={'DIRECT', 'INDIRECT', 'DIFFUSE', 'EMIT'})
     else: bpy.ops.object.bake(type=kind)
     return round(time.time() - t0, 1)
+
+
+def triangulate_for_tangents(obj):
+    """Lock the same diagonals on the bake and export copies, before MikkTSpace or any rig."""
+    mod = obj.modifiers.new('Tangent triangles', 'TRIANGULATE')
+    mod.quad_method, mod.ngon_method, mod.keep_custom_normals = 'FIXED', 'CLIP', True
+    obj.modifiers.move(len(obj.modifiers) - 1, 0)
+    with bpy.context.temp_override(object=obj, active_object=obj):
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+
+
+def parts_emissive(S):
+    return getattr(S, 'PARTS_EMISSIVE_ATLAS', False) or (getattr(S, 'EMISSIVE_ATLAS', False) and
+            bool(getattr(S, 'SELF_LIGHTS', ()) or getattr(S, 'PARTS_GLOW', False)))
+
+
+def bake_self_light(obj, mats, albedo, sources, glow, margin):
+    """Add reflected ship light to each zone's EMIT. SELF_LIGHTS use ship lengths, linear RGB and watts."""
+    scene = bpy.context.scene
+    settings = scene.render.bake
+    old_margin = settings.margin, settings.margin_type
+    world, lamps = scene.world, []
+    hidden = {o: o.hide_render for o in scene.objects if o.type == 'LIGHT'}
+    if sources:  # explicit lamps replace the sheet's placeholder glow, whose brightness is for blockout
+        hidden.update({o: o.hide_render for o in glow})
+    try:
+        scene.world = None
+        for o in hidden: o.hide_render = True
+        for spec in sources:
+            light = bpy.data.lights.new('Self light', 'POINT')
+            lamp = bpy.data.objects.new('Self light', light)
+            lamps.append((lamp, light))
+            scene.collection.objects.link(lamp)
+            lamp.location, light.color, light.energy = spec['position'], spec['color'], spec['energy']
+            light.shadow_soft_size = spec.get('radius', .002)
+            light.use_custom_distance, light.cutoff_distance = True, spec.get('cutoff', .028)
+        for mat in mats:
+            nt = mat.node_tree
+            surface = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL').inputs['Surface']
+            diffuse = node(nt, 'ShaderNodeBsdfDiffuse')
+            nt.links.new(atlas_colour(nt, albedo), diffuse.inputs['Color'])
+            add = node(nt, 'ShaderNodeAddShader')
+            nt.links.new(surface.links[0].from_socket, add.inputs[0])
+            nt.links.new(diffuse.outputs[0], add.inputs[1])
+            nt.links.new(add.outputs[0], surface)
+            nt.nodes.active = next(n for n in nt.nodes if n.label == 'BAKE_TARGET')
+        return bake(obj, 'COMBINED', margin, True)
+    finally:
+        settings.margin, settings.margin_type = old_margin
+        for lamp, light in lamps:
+            bpy.data.objects.remove(lamp, do_unlink=True)
+            bpy.data.lights.remove(light)
+        for o, was_hidden in hidden.items(): o.hide_render = was_hidden
+        scene.world = world
 
 
 def textured(name, albedo, orm, normal=None):
@@ -1318,11 +1386,13 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         paths = json.loads(scene.get('r209_t_paths', 'null')) or [None] * len(cuts)
         joints = list(zip(cuts, paths))
     maps = {}
+    self_light = parts_emissive(S)
     for group, objs, R in (('H', H, res), ('P', P, parts_res)):
         tones = part_module_tones(S, objs) if group == 'P' and not hasattr(S, 'surface_layers') else None
         plate_mesh = getattr(S, 'authored_panel_mesh', None) if group == 'H' else None
         J = bake_copy(objs, f'{cell}_{group}_bake', getattr(S, 'ZONE_BY_KIND', None), tones, plate_mesh)
         if atlas2: atlas_v2.park_copies(J)
+        if self_light or bevel_normal(S): triangulate_for_tangents(J)
         hid = {o.name: o.hide_render for o in objs}
         for o in objs: o.hide_render = True
         for o in I: o.hide_render = True
@@ -1338,13 +1408,17 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
             J.material_slots[i].material = mats[zz]
         ml = list(mats.values()); imgs = {}
         kinds = [('albedo', True), ('orm', False)]
-        if group == 'H' and getattr(S, 'EMISSIVE_ATLAS', False):
+        if self_light or (group == 'H' and getattr(S, 'EMISSIVE_ATLAS', False)):
             kinds.append(('emission', True))      # issue 1183: the hull's own glow (the Glasswright mosaic), opt-in
         for kind, cs in kinds:
-            im = new_image(f'{cell}_{"hull" if group == "H" else "parts"}_{kind}', R, colour=cs)
+            bounce = self_light and kind == 'emission'
+            name = f'{cell}_{"hull" if group == "H" else "parts"}_{kind}'
+            if bounce: name = cell + ('_emissive' if group == 'H' else '_parts_emissive')
+            im = new_image(name, R, colour=cs)
             _target(ml, im)
             for m in ml: _emit_switch(m, {'albedo': 'ALBEDO', 'orm': 'ORM', 'emission': 'EMIT'}[kind])
-            INFO[f'bake_{group}_{kind}_s'] = bake(J, 'EMIT', margin, bool(pad))
+            INFO[f'bake_{group}_{kind}_s'] = (bake_self_light(J, ml, imgs['albedo'], getattr(S, 'SELF_LIGHTS', ()), G, margin)
+                                              if bounce else bake(J, 'EMIT', margin, bool(pad)))
             if pad and kind in ('albedo', 'orm'):
                 INFO[f'bake_{group}_{kind}_filled'] = fill_unbaked(im, (0, 0, 0, 1))
             save(im, out, im.name); imgs[kind] = im
@@ -1360,6 +1434,8 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
     PM = textured(f'{cell}_parts_mat', maps['P']['albedo'], maps['P']['orm'], maps['P']['normal'])
     if 'emission' in maps['H']:
         add_emission(HM, maps['H']['emission'], getattr(S, 'EMISSIVE_STRENGTH', 1.0))
+    if 'emission' in maps['P']:
+        add_emission(PM, maps['P']['emission'], getattr(S, 'EMISSIVE_STRENGTH', 1.0))
     if getattr(S, 'AUTHORED_LOOK', False):
         for material in (HM, PM):
             material['authored_look'] = 1

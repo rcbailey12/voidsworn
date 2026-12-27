@@ -192,17 +192,19 @@ def check_base_switch(root):
         return {p: p.read_bytes() for p in [*live.iterdir(), manifest, scene, cache]}
 
     for step, ext in enumerate(('jpg', 'png', 'jpg')):
-        bases = {CODE + prefix + '_base.' + ext for prefix in ('', '_parts', '_inside_steel_12345678')}
-        for name in bases:
+        maps = {CODE + prefix + '_base.' + ext for prefix in ('', '_parts', '_inside_steel_12345678')}
+        if ext == 'png':
+            maps.update({CODE + '_emissive.png', CODE + '_parts_emissive.png'})
+        for name in maps:
             (export / name).write_bytes(name.encode())
         # Previous format left beside the new one, as after a re-export.
-        write_glb(export / GLB, *sorted(bases), NORMAL, ORM)
-        entry = dict(files=sorted(bases))
+        write_glb(export / GLB, *sorted(maps), NORMAL, ORM)
+        entry = dict(files=sorted(maps))
         (export / stage.ENTRY).write_text(json.dumps(entry))
         snapshot = root / f'checked_{step}'
         snapshot.mkdir()
         expected = stage.export_snapshot(export, snapshot, CODE)
-        assert set(expected) == {GLB, NORMAL, ORM, stage.ENTRY, *bases}
+        assert set(expected) == {GLB, NORMAL, ORM, stage.ENTRY, *maps}
 
         def refresh(ships):
             stage.verify(ships / CODE, {k: v for k, v in expected.items() if k != stage.ENTRY})
@@ -210,10 +212,10 @@ def check_base_switch(root):
             cache.write_bytes(ext.encode())
 
         def readback():
-            assert {p.name for p in live.iterdir()} == {GLB, NORMAL, ORM, 'notes.txt', *bases}
+            assert {p.name for p in live.iterdir()} == {GLB, NORMAL, ORM, 'notes.txt', *maps}
             assert json.loads(manifest.read_bytes())['ships'][CODE] == entry
             assert scene.read_bytes() == cache.read_bytes() == ext.encode()
-            assert all((live / name).read_bytes() == name.encode() for name in bases)
+            assert all((live / name).read_bytes() == name.encode() for name in maps)
 
         def reject():
             readback()

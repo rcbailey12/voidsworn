@@ -125,6 +125,26 @@ def mat(name):
     return m
 
 
+def apply_weighted_normals(obj, weight=50, keep_sharp=True, face_influence=True):
+    """Opt in before painting. Bake copies drop modifiers, so store the result on the mesh."""
+    if obj.data.users > 1:
+        obj.data = obj.data.copy()
+    mesh = obj.data
+    for face in mesh.polygons:
+        face.use_smooth = True
+    if keep_sharp:
+        sharp = [e.index for e in mesh.edges if e.use_edge_sharp]
+        mesh.set_sharp_from_angle(angle=math.radians(60))
+        for i in sharp:
+            mesh.edges[i].use_edge_sharp = True
+    mod = obj.modifiers.new('Plate normals', 'WEIGHTED_NORMAL')
+    mod.weight, mod.keep_sharp, mod.use_face_influence = weight, keep_sharp, face_influence
+    obj.modifiers.move(len(obj.modifiers) - 1, 0)
+    with bpy.context.temp_override(object=obj, active_object=obj):
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    return obj
+
+
 def _octa(hwp, hws, zb, zt, ct, cb, yo=0.0):
     w = (hwp + hws) * 0.49
     ct = max(0.0, min(ct, (zt - zb) * 0.49, w))
