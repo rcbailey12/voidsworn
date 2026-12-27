@@ -88,6 +88,7 @@ const PATHS := {
 	"renown": '<path d="M14 7 L18 7 L19 13 L25 14 L25 18 L19 19 L18 25 L14 25 L13 19 L7 18 L7 14 L13 13 Z"/>',
 	"xp_award": '<path d="M8 6h16v4l-6 8v6h4v2H10v-2h4v-6L8 10z"/>',
 	"cp_slot": '<rect x="6" y="6" width="20" height="20" rx="1"/><path d="M11 11h10v10H11z" fill="white" stroke="none"/>',
+	"skull": '<path fill="white" stroke="none" fill-rule="evenodd" d="M11 4H21L27 10V18L23.5 21V28H20.4V24H17.6V28H14.4V24H11.6V28H8.5V21L5 18V10ZM9 12.5V16.5L11 18.5H14V14ZM23 12.5V16.5L21 18.5H18V14ZM16 18.5L18 22H14Z"/>',
 }
 # Names that draw another row, some of them mirrored
 const ALIASES := {"turn_left": "turn", "turn_right": "turn", "back": "next", "expand": "collapse"}

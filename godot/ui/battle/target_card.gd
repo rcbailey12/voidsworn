@@ -5,21 +5,21 @@ extends Control
 ## called shots and a visible Close button.
 ## Issue 4630 (Ryan's eye, Dec 25: blank silhouette left, the same figures in boxes beside it, then a wide void): the ship is
 ## the card. One frame holds the silhouette with everything about it drawn on it, as on the deck's own Ship Card: the shield
-## arc over the hull with "22/34 -> 15" at its crown, each section's name and HP on its own slice, and "87/206 -> 77" over the
-## hull's forecast bar on the frame's bottom lip. No figure prints twice. A called section wears ember corner brackets and
-## carries its own "+15% crit". Beside the frame stand the guns that bear and the volley's E3 pills, and the card is as wide as
-## those need, never the slot.
+## arc over the hull with "22/34" at its crown, each section's name and HP on its own slice, and "87/206" over the hull's bar
+## on the frame's bottom lip. No figure prints twice. A called section wears ember corner brackets and carries its own
+## "+15% crit". Beside the frame stand its E3 pills, and the card is as wide as those need, never the slot.
+## Issue 4742 (Ryan's UI-MOCKUPS-LOCK-1 pick TC-A): an enemy under a planned volley is one picture instead (_layout_volley): the guns
+## that bear, the shield they break, the hull striped where it is lost, and the hull left or a skull with the odds of a kill.
 ## Issue 4269 (Ryan's Playtest 7 pick U2A): the pinned card has one seat, the free slot on the bottom baseline between the
 ## Ship Card and the Orders deck (dock_slot, from ledger.gd). It never floats over the board and draws no wire; the
 ## brackets on the ship carry the link. In a slot too narrow for the guns the Orders deck's weapon rows beside it carry each
-## gun, and the column holds the pills alone (under the frame where even those have no room beside it).
-## Issue 4596 (UI-BIBLE-LOCK-1, Refs 4366, RULEBOOK 9.20): every decision figure is an E3 pill from the kit: the shield, the
-## hull, "34 damage", what that should do ("Likely destroys"), "18 return fire" and "2 in arc". A gun's row leads with its
-## weapon icon. The rest is on hover, one or two plain sentences a part.
-## Issue 3999 (Wave 2A, Option B): the shield arc and the hull bar carry the volley forecast (dashed or hatched loss, an
-## endpoint and the post-volley figure). The outcome pill says a thing is certain only when the rules make it certain, and
-## likely only when the odds are better than even (issue 4630). The return fire pill shows only when this ship's own guns reach
-## where your ship will stand.
+## gun. The pills go under the frame where they have no room beside it.
+## Issue 4596 (UI-BIBLE-LOCK-1, Refs 4366, RULEBOOK 9.20): the figures outside the picture are E3 pills from the kit: the shield,
+## the hull, "82% to hit" and "18 return fire". A gun leads with its weapon icon. The rest is on hover, one or two plain
+## sentences a part.
+## Issue 3999 (Wave 2A, Option B): the volley's forecast says a thing is certain only when the rules make it certain, and likely only
+## when the odds are better than even (issue 4630). The return fire pill shows only when this ship's own guns reach where
+## your ship will stand.
 ## Issue 4030 (Ryan Dec 15: "does the information give the user a meaningful ability to change their decision"; Dec 16: "stop
 ## over-explaining, let visuals carry the info"): only the guns that bear get a row (their idle mates' reasons are a tip), a
 ## trait is an icon by the gun's name, no line repeats the cutaway's tint and breach hatch, and armor, evasion and the
@@ -97,7 +97,7 @@ var call_bracket := Rect2()       # issue 4630: what the ember corner brackets c
 var trait_icons: Array[Dictionary] = []   # issue 4030 R3: {"r": Rect2, "kind": "shield_pierce" | "armor_pierce"}
 var gun_icons: Array[Dictionary] = []     # issue 4596: {"r": Rect2, "id": a KEEL weapon glyph, "col"}, one a gun row
 # Issue 4596: the kit pills on the card, in reading order: {"kind", "r": card local, "tone", "icon", "node"}. kind is sh, hull,
-# los, best, volley, outcome, returns or arc.
+# los, best or returns.
 var pills: Array[Dictionary] = []
 var _pill_pool := {}   # spec -> its node, so a refresh that changes nothing builds nothing
 var _pill_used := {}
@@ -108,10 +108,13 @@ var regen_badge := Rect2()        # issue 4129 (#020): terse hull-regen / Eclips
 var tag_row := false              # issue 4302: that badge has its own row under the name
 var wide := false                 # issue 4269: the guns have rows on this card, else the Orders deck beside it lists them
 # Issue 3999: what _draw_pinned_card paints beyond text, kept for tests: the meters ({"key", "meaning", "pill" the whole
-# meter's rect, "chip", "now", "after", "word"}, plus "arrow" with a volley, "curve" for the shield, and for the hull its "bar"
-# and "loss", the part of it the volley takes) and the forecast.
+# meter's rect, "chip", "now", "after", "word"}, plus "curve" for the shield and "bar" for the hull) and the forecast.
 var meters: Array[Dictionary] = []
 var forecast := {}
+# Issue 4742: the impact picture, empty on a card with no planned volley. "take" the hull it loses on average, "every" if every shot
+# hits, "left" the rest, "firm" when the best gun hits more often than not, "kill", "bound" and "plus" the skull and its percent,
+# "parts" the hull a section at a time (_hull_part), "tags" their loss plates, then what _draw_impact paints.
+var impact := {}
 
 const PAD := Vector2(12.0, 8.0)   # design px: the card's edge to what it holds
 const HEAD_H := 32.0          # design px: the name and the Close button's row
@@ -121,19 +124,13 @@ const FRAME_MIN := 236.0
 const CARD_H := Ledger.DOCK_SHIP_MAX_H   # design px: level with the Ship Card at its tallest; only a taller column goes past it
 const FRAME_LOW := 112.0      # design px: the frame on a raised slot with no height to spare
 const COL_GAP := 16.0         # design px: the frame to the guns and pills
-const WIDE_MIN := 600.0       # design px: a narrower slot leaves the guns to the Orders deck's rows
 const NOTE_W := 220.0         # design px: the planned burn, which has no longest form, may not widen its column past this
 const CLOSE_SZ := 32.0
 const TAG_ROW_H := 30.0       # design px: issue 4302, the regen tag's own row, when the name needs the whole head row
 const ROW_H := 26.0           # design px: a weapon row
-const PCT_GAP := 16.0         # design px: the longest gun row to its hit chance
 const RULE_GAP := 10.0        # design px: the guns to the pills, a thin rule in the middle
-const FIG := 20.0             # design px: a decision figure (post-volley, hit chance), the size of a pill's own
 const PILL_GAP := 8.0         # design px: one pill to the next, across and down
 const PILLS_A_ROW := 3        # the UI bible's most in one row, so a row reads at a glance
-const OUTCOMES := {           # forecast_for's word -> the outcome pill, for the hull and for the shield
-	"hull": {"DESTROYED": "Destroys", "EXPECTED": "Likely destroys", "POSSIBLE": "May destroy"},
-	"sh": {"BREAKS": "Breaks shields", "EXPECTED": "Likely breaks shields", "POSSIBLE": "May break shields"}}
 const ARC_TIPS := {"P": "to port", "S": "to starboard", "F": "forward", "A": "aft", "R": "aft"}
 # Hover text is plain ASCII: what a table or a rules word may still carry, by code point.
 const ASCII_FOR := {0xB7: ",", 0xD7: "x", 0x2212: "-", 0x2013: "-", 0x2014: "-", 0x2018: "'", 0x2019: "'", 0x201C: "\"", 0x201D: "\"", 0x2192: "->", 0x2026: "..."}
@@ -146,6 +143,14 @@ const LANES_PAST := 1.5       # a row of labels this many times as long as the h
 const CRIT_GAP := 2.0         # design px: the called section's HP line to its crit line
 const ARC_CLEAR := 7.0        # design px: the shield arc to the hull, above it and past both ends
 const ARC_MIN_W := 150.0      # design px: the arc over a stubby hull still has room for its fraction
+const VOLLEY_W := 552.0       # design px: the impact picture's well with the guns in it; a narrower one is the hull and the result
+const GUN_ROW_MIN := 26.0     # design px: the least height of one of several guns in that well
+const RESULT_W := 82.0        # design px: what is left of the ship, at the well's right end
+const LOSS_INK := Color("#ff5530")       # the stripes over hull this volley takes, and the kill ring
+const LOSS_DENSE := Color("#3d130c")     # under wide stripes: the average, when the best gun hits more often than not
+const LOSS_SPARSE := Color("#1d0f0d")    # under thin ones: goes only if every shot hits
+const HULL_GONE := Color("#1e242c")      # hull lost before this volley: hollow, with its outline
+const HULL_EDGE := Color("#6d7886")
 const STAT_BAR_H := 7.0       # design px: the hull bar
 const FIGURE_CHARS := "0123456789+-−%/."   # what a mixed label prints in the number face
 const SHIELD_STEPS := 40      # points along the shield curve
@@ -173,7 +178,7 @@ var keep_spot := Rect2()
 var dock_slot := Rect2()
 var dock_raised := false     # a narrow window: the slot is above the Ship Card, and the card lines up with it
 var dock_room := INF         # issue 4596: the height that raised slot has under the fleet list (ledger.gd dock_room)
-var squeeze := 0             # too tall for that room: 1 the best hit chance steps aside, 2 the ship's frame gives up height too
+var squeeze := 0             # 1: too tall for that room, so the frame gives up height
 var dock_orders_rect := Rect2()
 var leader := PackedVector2Array()   # what _draw() last ran from the hover readout to its ship; empty while only a card is pinned
 
@@ -248,6 +253,13 @@ func _trim(s: String, f: Font, fs: float, w: float) -> String:
 	while not text.is_empty() and _width(text + "...", f, fs) > w:
 		text = text.left(-1).strip_edges()
 	return text + "..." if not text.is_empty() else ""
+
+
+# As many whole words as fit, so a name is never cut in the middle.
+func _first_words(s: String, f: Font, fs: float, room: float) -> String:
+	while s != "" and _width(s, f, fs) > room:
+		s = s.left(maxi(0, s.rfind(" ")))
+	return s
 
 
 func set_scale_k(new_k: float) -> void:
@@ -327,6 +339,7 @@ func unpin() -> void:
 	meters.clear()
 	pills.clear()
 	section_plates.clear()
+	impact = {}
 	rules.clear()
 	trait_icons.clear()
 	gun_icons.clear()
@@ -837,11 +850,6 @@ func _add_item(x: float, y: float, s: String, f: Font, fs: float, col: Color, ro
 	return w
 
 
-func _add_right(x: float, y: float, s: String, f: Font, fs: float, col: Color, role := "",
-		bg := H5.DECK_BASE) -> float:
-	return _add_item(x - _width(s, f, fs), y, s, f, fs, col, role, bg)
-
-
 # The hull itself fills `band`: its image carries a clear margin, which would waste a third of the height on a long ship.
 func _compute_doll_layout(band: Rect2, code: String) -> Dictionary:
 	var doll := H5.paper_doll(code)
@@ -935,12 +943,14 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 	eh = maxf(0.0, eh - plating)
 	var h_word := ""
 	var h_must := false
+	var h_odds := 0.0
 	if hp > 0.0 and hl_all * (1.0 + DAMAGE_SWING) >= hp + plating:
 		var stays := 1.0 - float(pd.get("rebuilds", 0.0))
-		var odds := _kill_odds(firing, hp + plating, shp if es > 0.0 else 0.0) * stays if meets != NOT_KNOWN else 0.0
-		h_word = "DESTROYED" if sure and odds >= CERTAIN else ("EXPECTED" if odds > LIKELY else "POSSIBLE")
+		h_odds = _kill_odds(firing, hp + plating, shp if es > 0.0 else 0.0) * stays if meets != NOT_KNOWN else 0.0
+		h_word = "DESTROYED" if sure and h_odds >= CERTAIN else ("EXPECTED" if h_odds > LIKELY else "POSSIBLE")
 		h_must = meets != NOT_KNOWN and h_word == "POSSIBLE" and _kill_odds(every, hp + plating, shp if es > 0.0 else 0.0) * stays >= CERTAIN
-	out["hull"] = {"now": hp, "max": maxf(1.0, float(pd.get("maxHp", 1))), "after": maxf(0.0, roundf(hp - eh)), "take": eh, "word": h_word, "must": h_must, "by_mid": false}
+	out["hull"] = {"now": hp, "max": maxf(1.0, float(pd.get("maxHp", 1))), "after": maxf(0.0, roundf(hp - eh)), "take": eh, "word": h_word, "must": h_must, "by_mid": false,
+		"odds": h_odds, "all": maxf(0.0, hl_all - plating)}
 	return out
 
 
@@ -998,6 +1008,8 @@ static func volley_of(pd: Dictionary, R: Object, ship: Dictionary, foe: Dictiona
 	var meets := meets_left(R.B, str(foe["id"]))
 	if called != null and not R.calledOk(foe, called):
 		called = null
+	for row: Dictionary in rows.filter(func(wo: Dictionary) -> bool: return bool(wo.get("excluded", false))):   # issue 4742: hud_model.gd leaves the figures off a gun you took out
+		row.merge({"shots": int(ship["weapons"][int(row.i)]["shots"]), "dmg_mult": roundi(R.previewVolley(ship, [int(row.i)], foe, called, prior, fold_spent)[int(row.i)].dmgMult)})
 	_read_guns(R, ship, foe, firing, called, prior, fold_spent, "hits")
 	for row in firing:
 		row["stopped_by"] = _stopped_by(R, ship["weapons"][int(row.i)], foe)
@@ -1355,9 +1367,8 @@ static func _least_odds(shots: Array, left: int, empty: int, share: float, once 
 	return odds[left]
 
 
-# Issue 4596: one figure in the ship's frame, the kit's shield or hull chip, `align` of its width left of `at`. With a volley shown the forecast
-# arrow and the post-volley figure stand beside it. A group wider than `room` drops the maximum, which the tip keeps (issue
-# 4269). Returns the group's rect: its words go to items, its meter (the arc, the bar, the arrow, tests) to meters.
+# Issue 4596: one figure in the ship's frame, the kit's shield or hull chip, `align` of its width left of `at`. A chip wider than
+# `room` drops the maximum, which the tip keeps (issue 4269). Returns its rect: its words go to items, its meter to meters.
 func _layout_figure(key: String, at: Vector2, align: float, room: float) -> Rect2:
 	var is_sh := key == "sh"
 	var now := float(pinned_data.get("shp" if is_sh else "hp", 0))
@@ -1366,37 +1377,29 @@ func _layout_figure(key: String, at: Vector2, align: float, room: float) -> Rect
 	var top_t: String = "%d" % int(top) if is_sh else Campaign.hull_text(top)
 	var icon := "shield" if is_sh else "hull"
 	var tone := &"shield" if is_sh else &"neutral"
-	var fk: Dictionary = forecast.get(key, {})
-	var post := ("%d" % int(fk.after)) if float(fk.get("now", 0.0)) > 0.0 else ""   # a shield already down has nothing to lose
-	var gap := px(6)
-	var arrow_w := px(T3.MARK_SIZE)
-	var tail := gap + arrow_w + gap + ceilf(_width(post, f_num, FIG)) if post != "" else 0.0
 	var chip := _pill(key, icon, "%s/%s" % [now_t, top_t], "", tone)   # issue 4054 B1
-	if chip.size.x + tail > room:
+	if chip.size.x > room:
 		chip = _pill(key, icon, now_t, "", tone)
-	if chip.size.x + tail > room:   # four figures beside a shield in the lowest frame: the bar and the hover keep what is left
-		post = ""
-		tail = 0.0
-	var group := Rect2(roundf(at.x - (chip.size.x + tail) * align), roundf(at.y), chip.size.x + tail, chip.size.y)
-	var chip_r := _place_pill(chip, group.position, "figure", "label")
-	var m := {"key": key, "meaning": &"shield" if is_sh else &"danger", "pill": group, "chip": chip_r, "bar": Rect2(), "loss": Rect2(),
-		"now": clampf(now / top, 0.0, 1.0), "after": -1.0, "word": str(fk.get("word", ""))}
-	if fk.get("now", 0.0) > 0.0:
-		m.after = clampf(float(fk.after) / top, 0.0, 1.0)
-	if post != "":
-		m["arrow"] = Vector2(roundf(chip_r.end.x + gap + arrow_w * 0.5), roundf(chip_r.get_center().y))
-		var post_col := GLACIER if is_sh else (DMG if float(fk.after) <= 0.0 else TEXT)
-		_add_item(chip_r.end.x + gap + arrow_w + gap, chip_r.position.y + roundf((chip_r.size.y - _text_h(f_num, FIG)) * 0.5), post, f_num, FIG, post_col, "post", H5.WELL_BASE)
-	meters.append(m)
-	return group
+	var chip_r := _place_pill(chip, Vector2(at.x - chip.size.x * align, at.y), "figure", "label")
+	_add_meter(key, chip_r)
+	return chip_r
 
 
-# The hovers of one figure: the volley's words over its whole meter, and what the ship has now over its chip.
+# One meter's record: its figure's rect, how full it is now and after the shown volley (-1 with none), and the forecast's word.
+func _add_meter(key: String, r: Rect2) -> Dictionary:
+	var is_sh := key == "sh"
+	var top := maxf(1.0, float(pinned_data.get("shMax" if is_sh else "maxHp", 1)))
+	var fk: Dictionary = forecast.get(key, {})
+	meters.append({"key": key, "meaning": &"shield" if is_sh else &"danger", "pill": r, "chip": r, "bar": Rect2(),
+		"now": clampf(float(pinned_data.get("shp" if is_sh else "hp", 0)) / top, 0.0, 1.0),
+		"after": clampf(float(fk.after) / top, 0.0, 1.0) if fk.get("now", 0.0) > 0.0 else -1.0, "word": str(fk.get("word", ""))})
+	return meters[-1]
+
+
+# The hovers of one figure in the ship's frame: what the ship has now.
 func _meter_hits(m: Dictionary, whole: Array[Rect2]) -> void:
-	var state := _meter_tip(m.key, float(pinned_data.get("shp" if m.key == "sh" else "hp", 0)), float(pinned_data.get("shMax" if m.key == "sh" else "maxHp", 1)))
-	for r in whole:
-		hits.append({"r": r, "act": "", "arg": null, "tip": _forecast_tip(m.key, forecast[m.key]) if m.after >= 0.0 else state})
-	hits.append({"r": m.chip, "act": "", "arg": null, "tip": state})
+	for r: Rect2 in whole + [m.chip]:
+		hits.append({"r": r, "act": "", "arg": null, "tip": _meter_tip(m.key, float(pinned_data.get("shp" if m.key == "sh" else "hp", 0)), float(pinned_data.get("shMax" if m.key == "sh" else "maxHp", 1)))})
 
 
 # The room a whole forecast pin needs above and below its bar, ink halo and all.
@@ -1523,7 +1526,7 @@ func _pill(kind: String, icon: String, value: String, caption: String, tone: Str
 	var spec := "%s|%s|%s|%s|%s|%s" % [kind, icon, value, caption, tone, k]
 	var node: PanelContainer = _pill_pool.get(spec)
 	if node == null:
-		node = T3.icon_chip(icon, value, caption, tone, k) if kind in ["sh", "hull", "los", "arc"] else T3.stat_pill(value, caption, tone, icon, k)
+		node = T3.icon_chip(icon, value, caption, tone, k) if kind in ["sh", "hull", "los"] else T3.stat_pill(value, caption, tone, icon, k)
 		pinned_card.add_child(node)
 		_pill_pool[spec] = node
 		node.reset_size()
@@ -1564,8 +1567,7 @@ func _pill_h() -> float:
 	return ceilf(maxf(px(T3.PILL_HEIGHT), T3.art_box("t3_pill", k).get_minimum_size().y + maxf(_text_h(f_num, T3.PILL_FIGURE_SIZE), _text_h(f_body, T3.PILL_CAPTION_SIZE))))
 
 
-# Seats pills left to right, each in the first row with room for it, so a short pill fills the gap a long one left. A spare
-# pill never opens a row of its own.
+# Seats pills left to right, each in the first row with room for it, so a short pill fills the gap a long one left.
 func _pill_rows(all: Array[Dictionary], width: float, a_row := PILLS_A_ROW) -> Array[Array]:
 	var rows: Array[Array] = []
 	for pill in all:
@@ -1573,11 +1575,10 @@ func _pill_rows(all: Array[Dictionary], width: float, a_row := PILLS_A_ROW) -> A
 		for i in rows.size():
 			if seat < 0 and rows[i].size() < a_row and _pill_row_w(rows[i]) + px(PILL_GAP) + pill.size.x <= width:
 				seat = i
-		if seat < 0 and not pill.get("spare", false):
+		if seat < 0:
 			seat = rows.size()
 			rows.append([])
-		if seat >= 0:
-			rows[seat].append(pill)
+		rows[seat].append(pill)
 	return rows
 
 
@@ -1604,10 +1605,9 @@ func _seat_pill_rows(rows: Array[Array], at: Vector2, gap: float) -> void:
 		y += _pill_h() + gap
 
 
-# Issue 4596: on a raised slot a card taller than its room gives up one thing at a time. First the best hit chance (the
-# Orders deck lists every gun's beside it), then the height of the ship's frame.
+# Issue 4596: on a raised slot a card taller than its room gives up the height of the ship's frame.
 func _layout_pinned_card() -> void:
-	for step in 3:
+	for step in 2:
 		squeeze = step
 		_layout_card()
 		if not dock_raised or pinned_card.size.y <= dock_room:
@@ -1632,6 +1632,7 @@ func _layout_card() -> void:
 	fire_rect = Rect2()
 	call_cue_rect = Rect2()
 	regen_badge = Rect2()
+	impact = {}
 	paper_doll_hull_rect = Rect2()
 	wide = false
 	if pinned_data.is_empty():
@@ -1641,32 +1642,31 @@ func _layout_card() -> void:
 		_theme_k = k
 		pinned_card.theme = UiF2.build_theme(k)   # the pills' own type variations live in it
 	var is_enemy := str(pinned_data.get("side", "enemy")) == "enemy"
-	forecast = forecast_for(pinned_data) if is_enemy and int(pinned_data.get("bearing", 0)) > 0 else {}
+	forecast = forecast_for(pinned_data) if is_enemy and not _no_shot() else {}
+	var volley := not forecast.is_empty()   # issue 4742: the impact picture, in place of the frame and its column
 
-	# Issue 4630: what the frame and the column need sets the width, and the slot only caps it. The guns take rows here when
-	# every name fits whole in the room; otherwise the Orders deck beside the card lists them.
+	# Issue 4630: what the frame and the column need sets the width, and the slot only caps it. The guns stand in the picture where
+	# the room holds all of it; otherwise the Orders deck beside the card lists them.
 	var pad := Vector2(px(PAD.x), px(PAD.y))
 	var room := _slot().size.x - pad.x * 2.0
 	var beside := room - px(FRAME_MIN) - px(COL_GAP)
 	var top := pad.y + px(HEAD_H) + px(HEAD_GAP)
-	var tall := minf(px(CARD_H), dock_room if squeeze > 1 else INF) - top - pad.y   # the frame's height with nothing else on the card
-	var guns := _gun_rows()
+	var tall := minf(px(CARD_H), dock_room if squeeze > 0 else INF) - top - pad.y   # the frame's height with nothing else on the card
 	var col := {}
-	if is_enemy:
-		wide = not dock_raised and not guns.is_empty() and _slot().size.x >= px(WIDE_MIN)
-		if wide:
-			col = _plan_column(guns, beside, tall)
-			wide = col.w <= beside
-		if not wide:
-			col = _plan_column([], beside, tall)
-	var under: bool = is_enemy and col.w > beside
+	if volley:
+		impact = {"marks": [], "rings": [], "tracers": [], "parts": [], "tags": [] as Array[Dictionary]}
+		wide = not dock_raised and room >= px(VOLLEY_W)
+	elif is_enemy:
+		col = _plan_column(beside, tall)
+	var beside_it: bool = not col.is_empty() and col.w <= beside
+	var under: bool = not col.is_empty() and not beside_it
 	if under:
-		col = _plan_column([], room, 0.0, PILLS_A_ROW)
+		col = _plan_column(room, 0.0, PILLS_A_ROW)
 	var frame_w := maxf(px(FRAME_W), col.w) if under else px(FRAME_W)
-	if is_enemy and not under:
+	if beside_it:
 		frame_w = clampf(room - px(COL_GAP) - col.w, px(FRAME_MIN), px(FRAME_W))
-	frame_w = floorf(minf(frame_w, room))
-	var inner_w: float = frame_w + (px(COL_GAP) + col.w if is_enemy and not under else 0.0)
+	frame_w = floorf(minf(px(VOLLEY_W) if volley else frame_w, room))
+	var inner_w: float = frame_w + (px(COL_GAP) + col.w if beside_it else 0.0)
 	var w := ceilf(inner_w + pad.x * 2.0)
 
 	close_rect = Rect2(w - pad.x - px(CLOSE_SZ), pad.y, px(CLOSE_SZ), px(CLOSE_SZ))
@@ -1677,18 +1677,25 @@ func _layout_card() -> void:
 	tag_row = regen_needs_row(head_right - pad.x)
 	top = maxf(top + (px(TAG_ROW_H) if tag_row else 0.0), _layout_name(pad.x, pad.y, head_right))
 
-	var frame_h := tall
-	if squeeze > 1:
-		frame_h = clampf(floorf(dock_room - top - pad.y - (float(col.h) + px(RULE_GAP) if under else 0.0)), _frame_low(), maxf(_frame_low(), tall))
-	if is_enemy and not under:
+	var guns := _gun_rows() if volley and wide else []
+	if volley:
+		top = _layout_notes(Rect2(pad.x, top, frame_w, px(ROW_H)))
+	var frame_h := maxf(tall, px(GUN_ROW_MIN) * guns.size() + px(12)) if not guns.is_empty() else tall
+	if squeeze > 0:
+		var low := _volley_low(frame_w) if volley else _frame_low()
+		frame_h = clampf(floorf(dock_room - top - pad.y - (float(col.h) + px(RULE_GAP) if under else 0.0)), low, maxf(low, tall))
+	if beside_it:
 		frame_h = maxf(frame_h, ceilf(col.h))
-	_layout_frame(Rect2(pad.x, top, frame_w, frame_h), is_enemy)
+	if volley:
+		_layout_volley(Rect2(pad.x, top, frame_w, frame_h), guns)
+	else:
+		_layout_frame(Rect2(pad.x, top, frame_w, frame_h), is_enemy)
 	var bottom := top + frame_h
 	if under:
 		rules.append(Rect2(pad.x, roundf(bottom + px(RULE_GAP) * 0.5), inner_w, maxf(1.0, px(1))))
 		_layout_column(Rect2(pad.x, bottom + px(RULE_GAP), inner_w, col.h), col)
 		bottom += px(RULE_GAP) + col.h
-	elif is_enemy:
+	elif beside_it:
 		_layout_column(Rect2(pad.x + frame_w + px(COL_GAP), top, col.w, frame_h), col)
 	# Issue 4128 (#007): the one Fire button lives in the bottom-right Orders deck (ledger.gd), never here.
 	pinned_card.size = Vector2(w, ceilf(bottom + pad.y))
@@ -1752,36 +1759,20 @@ func _layout_name(x: float, y: float, right: float) -> float:
 
 # A name too long for one line at 17 px takes two, so a real ship's name is never cut.
 func _layout_long_name(x: float, y: float, nm: String, w: float, col: Color) -> void:
-	var words := nm.split(" ", false)
-	var first := ""
-	var at := 0
-	while at < words.size() - 1 and _width((first + " " + words[at]).strip_edges(), f_med, 17.0) <= w:
-		first = (first + " " + words[at]).strip_edges()
-		at += 1
+	var first := _first_words(nm.left(maxi(0, nm.rfind(" "))), f_med, 17.0, w)
 	if first == "":
 		_add_item(x, y + roundf((px(HEAD_H) - _text_h(f_med, 17.0)) * 0.5), _trim(nm, f_med, 17.0, w), f_med, 17.0, col, "name")
 		return
 	var top := y - px(3)
 	_add_item(x, top, first, f_med, 17.0, col, "name")
-	_add_item(x, top + floorf(_text_h(f_med, 17.0)), _trim(" ".join(words.slice(at)), f_med, 17.0, w), f_med, 17.0, col, "name")
+	_add_item(x, top + floorf(_text_h(f_med, 17.0)), _trim(nm.trim_prefix(first + " "), f_med, 17.0, w), f_med, 17.0, col, "name")
 
 
 # Issue 4630: the ship's frame, top to bottom: the shield figure, its arc, the hull with its sections on it, the hull figure
 # and its bar along the bottom lip. A ship with no shield keeps the whole top for its hull.
 func _layout_frame(well: Rect2, is_enemy: bool) -> void:
 	_well_rect = well
-	var called: Dictionary = pinned_data.get("called", {})
-	var secs: Array = pinned_data.get("sections", [])
-	var can_call := is_enemy and not called.is_empty() and not secs.is_empty() and bool(pinned_data.get("can_call", true))
-	var picked := str(called.get("sec", "")) if can_call else ""
-	if can_call and picked == "":
-		# Issue 4073 (Ryan's Playtest 4: "fire without calling a shot"): the whole hull is already the aim, so a section reads as
-		# an option, never a step before Fire.
-		call_cue_rect = well
-		hits.append({"r": well, "act": "", "arg": null,
-			"tip": "Called shots are optional, and without one a hull hit can land anywhere. Click PROW, MID or ENG to aim there at -%d%% aim and +%d%% crit." % [
-				int(called.get("aim", 0)), int(called.get("crit", 0))]})
-
+	var cells := _called_cells(is_enemy)
 	var mid := well.get_center().x
 	var side := px(10)
 	var pin := _pin_room()
@@ -1800,13 +1791,10 @@ func _layout_frame(well: Rect2, is_enemy: bool) -> void:
 	var hull: Dictionary = meters[-1]
 	hull.bar = bar
 	hull.pill = hull_r if low else Rect2(bar.position.x, hull_r.position.y, bar.size.x, bar.end.y + pin - hull_r.position.y)
-	if hull.after >= 0.0 and hull.now > hull.after:
-		hull.loss = Rect2(bar.position.x + bar.size.x * hull.after, bar.position.y, bar.size.x * (hull.now - hull.after), bar.size.y)
 	_meter_hits(hull, [hull.pill, Rect2(bar.position.x, bar.position.y - pin, bar.size.x, bar.size.y + pin * 2.0)] as Array[Rect2])
 
 	_doll_rect = Rect2(well.position.x + px(11), top, well.size.x - px(22), row_y - px(1) - top)
 	var band := Rect2(well.position.x + px(6), top, well.size.x - px(12), _doll_rect.size.y)   # where the section labels may stand
-	var cells := _section_cells(secs, called, can_call, picked)
 	var fit := _fit_hull(cells)
 	_seat_sections(cells, band, fit.hull_r)
 	var ship: Rect2 = fit.hull_r
@@ -1820,7 +1808,23 @@ func _layout_frame(well: Rect2, is_enemy: bool) -> void:
 		var drop := clampf(minf(zones.prow.position.y, zones.eng.position.y) - apex, px(10), maxf(px(10), ship.size.y * 0.5))
 		shield["curve"] = _shield_curve(over - half, over + half, apex, apex + drop)
 		_meter_hits(shield, [Rect2(over - half, apex - px(4), half * 2.0, px(ARC_CLEAR) + px(4)), shield.pill] as Array[Rect2])
-	_draw_sections(cells, called)
+	_draw_sections(cells)
+
+
+# The sections as cells (_section_cells) for the hull in _well_rect, over the hint that a called shot is optional.
+func _called_cells(is_enemy: bool, drawn := true) -> Array[Dictionary]:
+	var called: Dictionary = pinned_data.get("called", {})
+	var secs: Array = pinned_data.get("sections", [])
+	var can_call := is_enemy and not called.is_empty() and not secs.is_empty() and bool(pinned_data.get("can_call", true))
+	var picked := str(called.get("sec", "")) if can_call else ""
+	if can_call and picked == "" and drawn:
+		# Issue 4073 (Ryan's Playtest 4: "fire without calling a shot"): the whole hull is already the aim, so a section reads as
+		# an option, never a step before Fire.
+		call_cue_rect = _well_rect
+		hits.append({"r": _well_rect, "act": "", "arg": null,
+			"tip": "Called shots are optional, and without one a hull hit can land anywhere. Click PROW, MID or ENG to aim there at -%d%% aim and +%d%% crit." % [
+				int(called.get("aim", 0)), int(called.get("crit", 0))]})
+	return _section_cells(secs, called, can_call, picked)
 
 
 # Issue 4630: PROW, MID and ENG with their HP, each on its own slice of the hull, in dark ink where the plating is whole and
@@ -1892,7 +1896,7 @@ func _seat_sections(cells: Array[Dictionary], band: Rect2, ship: Rect2) -> void:
 
 # The seated labels and what they answer to. A label's words, its HP and its crit bonus come after every slice, so where a label
 # lies on another section's slice the click is the label's.
-func _draw_sections(cells: Array[Dictionary], called: Dictionary) -> void:
+func _draw_sections(cells: Array[Dictionary]) -> void:
 	var line := _line_h()
 	for c in cells:
 		section_rects[c.k] = c.zone
@@ -1925,9 +1929,15 @@ func _draw_sections(cells: Array[Dictionary], called: Dictionary) -> void:
 				crit_badge = Rect2(r.position.x, y + line, r.size.x, r.end.y - y - line)
 				_add_runs(r.get_center().x - _runs_w(c.crit) * 0.5, y + line + px(CRIT_GAP) + _crit_up() + _text_h(f_num, 17.0) * 0.5, c.crit, EMBER, "called_mod", bg)
 				call_bracket = Rect2(c.zone).merge(r).grow(px(3)).intersection(_well_rect)
-			var where := "%s%s" % [c.k.to_upper(), " (%d of %d hull)" % [int(c.info.get("hp", 0)), int(c.info["max"])] if int(c.info.get("max", 0)) > 0 else ""]
-			hits.append({"r": crit_badge, "act": c.act, "arg": c.k, "tip": "Hull hits aim at %s for +%d%% crit. The -%d%% aim is already in every hit chance." % [
-				where, int(called.get("crit", 0)), int(called.get("aim", 0))]})
+			_add_crit_hit(c)
+
+
+# The words of a called section's crit line.
+func _add_crit_hit(c: Dictionary) -> void:
+	var called: Dictionary = pinned_data.get("called", {})
+	var where := "%s%s" % [c.k.to_upper(), " (%d of %d hull)" % [int(c.info.get("hp", 0)), int(c.info["max"])] if int(c.info.get("max", 0)) > 0 else ""]
+	hits.append({"r": crit_badge, "act": c.act, "arg": c.k, "tip": "Hull hits aim at %s for +%d%% crit. The -%d%% aim is already in every hit chance." % [
+		where, int(called.get("crit", 0)), int(called.get("aim", 0))]})
 
 
 # Whether label `c` lies over the middle of another section's slice.
@@ -2057,30 +2067,381 @@ func _spread_cells(cells: Array[Dictionary], band: Rect2) -> void:
 		edge = cells[i].r.position.x - gap
 
 
+# ---------------------------------------------------------------- the impact picture (issue 4742)
+
+# Ryan's UI-MOCKUPS-LOCK-1 pick TC-A: an enemy under a planned volley is one picture, read left to right: the guns, the shield they
+# meet, the hull striped where it is lost, and what is left of it. Each part keeps to its own claim. The big figure and the plates are
+# the average. Wide stripes are that average when the best gun hits more often than not, and thin ones go only if every shot hits. The
+# percent by the skull is the least the odds can be. A narrow or raised slot leaves the guns to the Orders deck's rows beside it.
+func _layout_volley(well: Rect2, guns: Array) -> void:
+	_well_rect = well
+	var drawn := not H5.paper_doll(str(pinned_data.get("code", ""))).is_empty()   # a hull with no art has no slices to click
+	var cells := _called_cells(true, drawn)
+	var one := guns.size() == 1
+	var hull_x := well.position.x + (px(36) if guns.is_empty() else px(213 if one else 220))
+	var hull_end := well.end.x - px(RESULT_W + 12.0)
+
+	# The foot: what the volley costs you, and with no gun rows here the best hit chance. Under the hull, or else across the well.
+	var foot := _volley_foot(guns.is_empty())
+	var foot_x := hull_x if not guns.is_empty() else well.position.x + px(6)
+	var across := _pill_rows(foot, hull_end - foot_x).size() > 1
+	var rows := _pill_rows(foot, well.size.x - px(12) if across else hull_end - foot_x)
+	var foot_y := well.end.y - (px(5) + _pill_rows_h(rows) if not rows.is_empty() else 0.0)
+
+	# The shield, while it is up: what the volley takes from it, over a bow on the side the shots come from.
+	var top := well.position.y + px(20 if squeeze < 1 else 6)
+	var sh: Dictionary = forecast.get("sh", {})
+	var sh_r := Rect2()
+	if float(sh.get("now", 0.0)) > 0.0:
+		var takes := roundi(sh.take)   # as its hovers say it
+		var figure := "-%d" % takes if takes > 0 else "%d" % int(sh.now)
+		var sz := Vector2(px(30) + ceilf(_width(figure, f_num, 21.0)), px(27))
+		sh_r = Rect2(Vector2(minf(hull_x + px(60), hull_end + px(6) - sz.x), well.position.y + px(5)), sz)
+		impact.marks.append({"id": "shield_break" if takes > 0 else "shield", "r": Rect2(sh_r.position + Vector2(0.0, px(1)), Vector2(px(25), px(25))), "col": GLACIER})
+		_add_mid(sh_r.position.x + px(30), sh_r.get_center().y, figure, f_num, 21.0, GLACIER, "sh_loss")
+		top = sh_r.end.y + px(3)
+
+	var low := minf(foot_y - px(4), well.end.y - (px(8) if squeeze > 0 else top - well.position.y))
+	_doll_rect = Rect2(hull_x, top, hull_end - hull_x, low - top)
+	_doll_rect.size.x = _compute_doll_layout(_doll_rect, str(pinned_data.get("code", ""))).hull_r.size.x   # its bow stands by the guns
+	var fit := _fit_hull(cells)
+	var ship: Rect2 = fit.hull_r
+	var mid := ship.get_center().y
+	paper_doll_hull_rect = ship
+	impact.merge({"img": fit.img_r, "base": fit.doll.get("base")})
+	var apex := ship.position.x - px(20 if guns.size() > 1 else 26)
+	if sh_r.has_area():
+		# The bow is a parabola: its ends reach back as far as they can while it clears the corner of the hull's box.
+		var half := minf(mid - well.position.y, (foot_y if guns.is_empty() else well.end.y) - mid) - px(9)
+		var by := pow(ship.size.y * 0.5 / half, 2.0)
+		var ends := minf(minf(ship.position.x + px(47), sh_r.position.x - px(8)), apex + (ship.position.x - px(8) - apex) / maxf(by, 0.01))
+		var m := _add_meter("sh", sh_r)
+		m["curve"] = PackedVector2Array(Array(_shield_curve(mid - half, mid + half, apex, ends)).map(func(p: Vector2) -> Vector2: return Vector2(p.y, p.x)))
+		var up: PackedVector2Array = m.curve.slice(0, SHIELD_STEPS / 2 + 1)
+		up.reverse()
+		m["halves"] = [up, m.curve.slice(SHIELD_STEPS / 2)]   # each from the struck middle outward
+		m["shown"] = m.now if m.word == "POSSIBLE" else (m.after if m.word == "" else 0.0)
+		hits.append({"r": Rect2(apex - px(5), mid - half, ship.position.x - apex + px(4), half * 2.0), "act": "", "arg": null, "tip": _meter_tip("sh", sh.now, sh.max)})
+		hits.append({"r": sh_r, "act": "", "arg": null, "tip": _forecast_tip("sh", sh)})
+	for c in cells:
+		section_rects[c.k] = c.zone
+		section_chips[c.k] = c.zone
+		if drawn:
+			hits.append({"r": c.zone, "act": c.act, "arg": c.k, "tip": c.tip})
+	_layout_loss(cells, fit, Rect2(Vector2(apex, top), Vector2(hull_end + px(4) - apex, low - top)))
+	_layout_result(Rect2(well.end.x - px(RESULT_W + 4.0), well.position.y + px(3), px(RESULT_W), (foot_y if across else well.end.y) - well.position.y - px(6)))
+	_seat_pill_rows(rows, Vector2(foot_x if guns.is_empty() else hull_end + px(4) - _pill_rows_w(rows), foot_y), px(PILL_GAP))
+	if not guns.is_empty():
+		var end := apex - px(5)   # where the shield's own hover starts
+		hits.append({"r": Rect2(well.position, Vector2(end - well.position.x, well.size.y)), "act": "", "arg": null, "tip": _volley_tip() + " " + _idle_line()})
+		var h := well.size.y - px(6) if one else clampf(floorf((well.size.y - px(12)) / guns.size()), px(GUN_ROW_MIN), px(34))
+		for i in guns.size():
+			_layout_volley_gun(Rect2(well.position.x + px(6), roundf(well.get_center().y + h * (i - guns.size() * 0.5)), minf(px(188), end - well.position.x - px(6)), h), guns[i], one, Vector2(apex - px(6), mid))
+
+
+func _volley_foot(best: bool) -> Array[Dictionary]:
+	return _outcome_pills().filter(func(p: Dictionary) -> bool: return p.kind == "returns" or (p.kind == "best" and best))
+
+
+# The least height of the picture on a raised slot: the shield's figure, a plate and the crit line, or else the hull left, and the pills.
+func _volley_low(w: float) -> float:
+	return maxf(px(FRAME_LOW), px(101 if float(pinned_data.get("shp", 0)) > 0.0 else 87) + _pill_rows_h(_pill_rows(_volley_foot(true), w - px(12))))
+
+
+# The hull section by section: gone before this volley, lost to it, lost only if every shot hits, and what stays, in that order from
+# the guns' side. One plate a section says what the volley takes there, and all of them add up to the drop in the hull. A wing,
+# or a hull with no section figures, is one part. The called section's brackets and crit line stand with it.
+func _layout_loss(cells: Array[Dictionary], fit: Dictionary, band: Rect2) -> void:
+	var fk: Dictionary = forecast.hull
+	var now := int(Campaign.hull_text(fk.now))
+	var take := now - int(fk.after) if float(fk.take) > 0.0 else 0
+	var every := clampi(roundi(fk.all), take, now)
+	var best: int = pinned_data.weapon_odds.filter(_gun_ready).reduce(func(most: int, wo: Dictionary) -> int: return maxi(most, int(wo.get("hit", 0))), 0)
+	impact.merge({"take": take, "every": every, "firm": fk.word != "POSSIBLE" and best > 50, "left": now - take})
+	var secs: Array = pinned_data.get("sections", [])
+	if cells.size() == 3 and secs.all(func(part: Dictionary) -> bool: return part.has("hp") and part.has("max")) and secs.any(func(part: Dictionary) -> bool: return int(part.hp) > 0):
+		var loss := _section_loss(secs, take)
+		var most := _section_loss(secs, every)
+		for i in 3:
+			impact.parts.append(_hull_part(cells[i].k, cells[i].zone, fit.doll.get("zones", {}).get(cells[i].k), int(secs[i].hp), int(secs[i].max), loss[i], most[i]))
+	else:
+		impact.parts.append(_hull_part("", fit.hull_r, impact.base, now, ceili(fk.max), take, every))
+	var line := px(26)
+	var called := cells.filter(func(c: Dictionary) -> bool: return c.on)
+	var mids := cells.map(func(c: Dictionary) -> float: return c.zone.get_center().y)
+	var y := clampf(roundf(fit.hull_r.get_center().y - line * 0.5), band.position.y, maxf(band.position.y, band.end.y - line - (_crit_h() if not called.is_empty() else 0.0)))
+	var under := y + line
+	for apart: bool in [false, true]:
+		if apart:   # over another section's middle they would take its clicks, so the plates stand above the middles and the crit line below
+			y = maxf(band.position.y, floorf(mids.min() - px(2) - line))
+			under = ceilf(mids.max() + px(2))
+		impact.tags.clear()
+		for part: Dictionary in impact.parts:
+			if part.loss > 0:
+				var w := ceilf(_width("-%d" % part.loss, f_num, 19.0)) + px(10)
+				impact.tags.append({"k": part.k, "loss": part.loss, "r": Rect2(Rect2(part.dense).merge(part.sparse).get_center().x - w * 0.5, y, w, line)})
+		_spread_cells(impact.tags, _past_bow(band, y, y + line))
+		for c: Dictionary in called:
+			var clear := _past_bow(band, under, under + _crit_h())
+			var w: float = c.crit_w + px(8)
+			crit_badge = Rect2(ceilf(clampf(c.zone.get_center().x - w * 0.5, clear.position.x, clear.end.x - w)), under, w, _crit_h())
+		if not cells.any(func(c: Dictionary) -> bool: return not c.on and crit_badge.has_point(c.zone.get_center()) or impact.tags.any(func(t: Dictionary) -> bool: return t.k != c.k and t.r.has_point(c.zone.get_center()))):
+			break
+	for tag: Dictionary in impact.tags:
+		var c: Dictionary = cells[Sections.KEYS.find(tag.k)] if tag.k != "" else {}
+		section_plates.append(tag.r)
+		_add_mid(tag.r.position.x + px(5), tag.r.get_center().y, "-%d" % tag.loss, f_num, 19.0, T3.colour(&"danger"), "loss")
+		hits.append({"r": tag.r, "act": c.get("act", ""), "arg": tag.k, "tip": "This volley takes about %d of %s hull." % [tag.loss, Campaign.hull_text(fk.now)] if c.is_empty() else
+			"%s loses about %d of %d hull.%s" % [str(c.tip).get_slice(":", 0), tag.loss, int(c.info.hp), " Click to aim here." if c.act != "" and not c.on else ""]})
+	for c: Dictionary in called:
+		section_plates.append(crit_badge)
+		_add_runs(crit_badge.position.x + px(4), crit_badge.position.y + px(CRIT_GAP) + _crit_up() + _text_h(f_num, 17.0) * 0.5, c.crit, EMBER, "called_mod", H5.WELL_BASE)
+		call_bracket = Rect2(c.zone).merge(crit_badge).grow(px(3)).intersection(_well_rect)
+		_add_crit_hit(c)
+
+
+# The part of a band past the shield's bow between two heights, so a short hull's plates spread off its stern and never over the bow.
+func _past_bow(band: Rect2, y0: float, y1: float) -> Rect2:
+	var left := band.position.x
+	for at: Vector2 in meters[0].get("curve", PackedVector2Array()) if not meters.is_empty() else PackedVector2Array():
+		if at.y >= y0 - px(4) and at.y <= y1 + px(4):
+			left = maxf(left, at.x + px(5))
+	return Rect2(left, band.position.y, band.end.x - left, band.size.y)
+
+
+# One section's share of the picture: "loss" on average, and "every" what goes if all shots hit.
+func _hull_part(key: String, zone: Rect2, mask: Texture2D, hp: int, top: int, loss: int, every: int) -> Dictionary:
+	var out := {"k": key, "zone": zone, "mask": mask, "hp": hp, "max": top, "loss": loss}
+	var dense := loss if impact.firm else 0
+	var sparse := maxi(loss, every) - dense
+	var at := zone.position.x
+	for run: Array in [["gone", top - hp], ["dense", dense], ["sparse", sparse], ["stays", hp - dense - sparse]]:
+		out[run[0]] = Rect2(at, zone.position.y, zone.size.x * run[1] / maxf(1.0, top), zone.size.y)
+		at = out[run[0]].end.x
+	return out
+
+
+# The hull this volley takes, a section at a time: the called one first, else the one it faces, then the others by their size.
+func _section_loss(secs: Array, take: int) -> PackedInt32Array:
+	var sec := str(pinned_data.get("called_sec", pinned_data.get("called", {}).get("sec", "")))
+	if sec == "":
+		sec = str(pinned_data.face_sec if pinned_data.has("face_sec") else ["prow", "mid", "eng", "mid"][clampi(int(pinned_data.get("quad", 1)), 0, 3)])
+	var struck := Sections.KEYS.find(sec)
+	var rest := PackedFloat64Array(secs.map(func(part: Dictionary) -> float: return float(part.hp)))
+	var first := mini(int(rest[struck]), take)
+	rest[struck] = 0.0
+	var out := Sections.share(rest, take - first)
+	out[struck] += first
+	return out
+
+
+# What is left: the hull after an average volley, or the skull with the least odds of a kill round it. The words stand under their
+# mark. In a low well the mark gives up size first, down to 30 px for a skull in its ring, and then the words do, the lower first.
+func _layout_result(r: Rect2) -> void:
+	var fk: Dictionary = forecast.hull
+	var sure: bool = fk.word == "DESTROYED"
+	var bound := 100 if sure else mini(99, floori(float(fk.odds) * 100.0 + 0.000001))
+	# The shield, or a shot that may be stopped, hides better odds than these.
+	var plus := "+" if not sure and (float(pinned_data.get("shp", 0)) > 0.0 or pinned_data.weapon_odds.filter(_gun_ready).any(_can_be_stopped)) else ""
+	impact.merge({"kill": fk.word != "", "bound": bound, "plus": plus})
+	var said := [["%d" % impact.left, f_num, 34.0 if squeeze > 0 else 50.0, TEXT, "hull_left"], ["/%s" % Campaign.hull_text(fk.max), f_num, 21.0, TEXT2, "hull_max"]]
+	var tip := "This volley leaves about %d of %s hull%s." % [impact.left, Campaign.hull_text(fk.max), _before_stopped()]
+	if impact.kill:
+		said = [["%d%%%s" % [bound, plus] if bound > 0 else "", f_num, 25.0, TEXT, "kill_odds"], ["KILLS" if sure else "MAY KILL", f_name, 23.0, T3.colour(&"danger"), "kill_word"]]
+		tip = "This volley %s. %s" % ["destroys the ship at least %d%% of the time" % bound if bound > 0 else "can destroy the ship",
+			"It is certain if every shot hits." if fk.must else "Misses or low damage can save it."]
+	if sure or (impact.take < 1 and not impact.kill):
+		tip = _forecast_tip("hull", fk)
+	if not wide and _idle_line() != "":   # with no guns in the well, the one that stays out says why here
+		tip = "%s. %s" % [tip.get_slice(". ", 0).trim_suffix("."), _idle_line()]
+	var words := func() -> float: return said.reduce(func(sum: float, s: Array) -> float: return sum + (_text_h(s[1], s[2]) if s[0] != "" else 0.0), 0.0)
+	for s: Array in [said[1], said[0]]:
+		while s[2] > 17.0 and (_width(s[0], s[1], s[2]) > r.size.x or words.call() > r.size.y - px(30 if impact.kill else 20)):
+			s[2] -= 1.0
+	var mark := minf(px(78 if impact.kill else 34), r.size.y - words.call())
+	var y := roundf(r.position.y + (r.size.y - words.call() - mark) * 0.5)
+	var c := Vector2(roundf(r.get_center().x), y + mark * 0.5)
+	var sz := mark * (0.59 if impact.kill else 1.0)
+	if impact.kill:
+		impact.rings.append({"c": c, "r": mark * 0.46, "w": mark * 0.077, "part": bound / 100.0, "col": LOSS_INK})
+	impact.marks.append({"id": "skull" if impact.kill else "hull", "r": Rect2(c - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), "col": TEXT})
+	_add_meter("hull", r)
+	var now_tip := _meter_tip("hull", fk.now, fk.max) + (" " + _volley_tip() if not wide else "")
+	hits.append({"r": r, "act": "", "arg": null, "tip": now_tip})
+	y += mark
+	for s: Array in said:
+		if s[0] != "":
+			_add_item(roundf(c.x - _width(s[0], s[1], s[2]) * 0.5), y, s[0], s[1], s[2], s[3], s[4], H5.WELL_BASE)
+			y += _text_h(s[1], s[2])
+	var last := float(items[-1].y)
+	hits.append({"r": Rect2(r.position.x, c.y - mark * 0.5, r.size.x, last - c.y + mark * 0.5), "act": "", "arg": null, "tip": tip})
+	if impact.kill:
+		hits.append({"r": Rect2(r.position.x, last, r.size.x, items[-1].h), "act": "", "arg": null, "tip": _forecast_tip("hull", fk) if wide else now_tip})   # in a narrow well the skull and its words fill the column
+
+
+# One gun of the volley in the well: its icon, its shots by damage and its hit chance. Alone it stands large with its name, and one of
+# several has a row, a click on which toggles it. A tracer a shot, or a gun, runs from it toward the shield at `to`.
+func _layout_volley_gun(row: Rect2, wo: Dictionary, one: bool, to: Vector2) -> void:
+	var all_guns: Array = pinned_data.weapon_odds
+	var side: String = Ledger.gun_sides(all_guns)[all_guns.find(wo)]   # Port or Stbd for a twin gun (issue 4302)
+	var wi := int(wo.get("i", -1))
+	var live := not _gun_excluded(wo)
+	var folded := live and bool(wo.get("folded", false))
+	var role := "weapon" if live else "weapon_off"
+	var y := row.position.y + px(22) if one else row.get_center().y
+	var sz := px(32 if one else 22)
+	var icon := Rect2(row.position.x + px(6), roundf(y - sz * 0.5), sz, sz)
+	gun_icons.append({"r": icon, "id": Icons.weapon(str(wo.get("kind", ""))), "col": EMBER if live else TEXT3})
+	hits.append({"r": row, "act": "toggle_weapon" if _can_toggle() and wi >= 0 else "", "arg": wi, "wrow": wi, "tip": _gun_tip(wo)})
+	var x := icon.end.x + px(9)
+	var odds := "%d%%" % int(wo.get("hit", 0)) if live else "OFF"
+	var face := f_num if live else f_med
+	var figure := "%dx%d" % [int(wo.shots), int(wo.dmg_mult)] if wo.has("shots") and wo.has("dmg_mult") else ""
+	var fs := 25.0 if one else (21.0 if live else 17.0)
+	while not one and fs > 17.0 and _width(figure, f_num, fs) + _width(side, f_med, 17.0) + _width(odds, f_num, fs) + px(52) > row.size.x:   # a wide pair of figures beside Port or Stbd
+		fs -= 1.0
+	var odds_y := row.position.y + px(118) if one else y
+	var odds_x := row.position.x + px(54) if one else row.end.x - px(4) - ceilf(_width(odds, face, fs))
+	if figure != "":
+		x += _add_mid(x, y, figure, f_num, 27.0 if one else (fs if live else 21.0), TEXT if live else TEXT2, role) + px(8)
+	elif not one:   # no battle has written its figures, so its name tells it, with its side where there is room for both
+		var room := odds_x - px(8) - x
+		var both := room - px(8) - _width(side, f_med, 17.0)
+		side = side if _first_words(str(wo.get("name", "")), f_med, 17.0, both) != "" else ""
+		x += _add_mid(x, y, _first_words(str(wo.get("name", "")), f_med, 17.0, both if side != "" else room), f_med, 17.0, TEXT2, role) + px(8)
+	if one:
+		var nm := ("%s %s" % [wo.get("name", ""), side]).strip_edges().to_upper()
+		var nm_fs := 22.0 if _width(nm, f_name, 22.0) <= row.size.x - px(8) else 20.0   # and on two lines where one is too short, so a real gun's name is never cut
+		var first := _first_words(nm, f_name, nm_fs, row.size.x - px(8))
+		_add_mid(row.position.x + px(7), row.position.y + px(54), first, f_name, nm_fs, TEXT2, "gun_name")
+		if first != nm:
+			_add_mid(row.position.x + px(7), row.position.y + px(80), nm.trim_prefix(first + " "), f_name, nm_fs, TEXT2, "gun_name")
+	elif side != "":
+		x += _add_mid(x, y, side, f_med, 17.0, TEXT2, "gun_side") + px(8)
+	var aimed := not one and (bool(wo.get("best", false)) or bool(wo.get("armed", false)))
+	var odds_w := _add_mid(odds_x, odds_y, odds, face, fs, TEXT2 if folded or not live else (EMBER if aimed else TEXT), "weapon_pct" if live else role)
+	if not live:
+		return
+	# Issue 4596: the row's detail, a hover for each part of it ("part" names its gun; "wrow" stays the one row).
+	hits.append({"r": Rect2(row.position.x, icon.position.y, icon.end.x + px(4) - row.position.x, icon.size.y), "act": "", "arg": null, "part": wi, "tip": _mark_tip(wo)})
+	if _odds_tip(wo) != "":
+		var left := row.position.x if one else odds_x - px(7)
+		hits.append({"r": Rect2(left, odds_y - px(13), odds_x + odds_w + px(4) - left, px(26)), "act": "", "arg": null, "part": wi, "tip": _odds_tip(wo)})
+	if one:
+		impact.rings.append({"c": Vector2(row.position.x + px(26), odds_y), "r": px(17), "w": px(5), "part": int(wo.get("hit", 0)) / 100.0, "col": TEXT, "sight": true})
+	if folded:
+		return
+	# A trait is an icon where the row has room for it, and the gun's own icon always tells it.
+	var size := px(T3.MARK_SIZE)
+	var end := to.x if one else odds_x - px(4)
+	for tr: Array in [["shield_pierce", "sh", "pierces shields", float(pinned_data.get("shp", 0)) > 0.0], ["armor_pierce", "arm", "ignores armor", int(pinned_data.get("arm", 0)) >= 20]]:
+		if tr[3] and StringName(str(wo.get(tr[1] + "_mark", ""))) == T3.MARK_FULL and x + size + px(2) <= end:
+			var ir := Rect2(x, roundf(y - size * 0.5), size, size)
+			trait_icons.append({"r": ir, "kind": tr[0]})
+			var why := str(wo.get(tr[1] + "_tip", "")).trim_suffix(".")
+			hits.append({"r": ir.grow(px(2)), "act": "", "arg": null, "part": wi, "tip": "%s %s%s." % [wo.get("name", ""), tr[2], ": " + why if why != "" else ""]})
+			x += size + px(3)
+	var shots := maxi(1, int(wo.get("shots", 1))) if one else 1
+	var from := maxf(row.position.x + px(118), odds_x + odds_w + px(8)) if one else x
+	for it: Dictionary in items:
+		if it.role == "gun_name" and absf(it.y + it.h * 0.5 - to.y) < it.h * 0.5 + px(6):   # a tracer starts past the name at its height
+			from = maxf(from, it.x + it.w + px(8))
+	end -= 0.0 if one else px(5)
+	if end - from >= px(10):
+		for i in shots:
+			var line := to.y + (i - (shots - 1) * 0.5) * px(12) / maxf(1.0, shots - 1.0) if one else y
+			impact.tracers.append(PackedVector2Array([Vector2(from, line), Vector2(end, line)]))
+
+
+# The rows over the well: the planned burn, and with no guns in the well why one of them must miss. A burn's rehearsal with no
+# gun rows keeps its total beside it, since that hex is not one the Orders deck has counted. Returns where the well starts.
+func _layout_notes(row: Rect2) -> float:
+	for note: Dictionary in _column_notes():
+		var w := row.size.x
+		if note.act == "" and not note.whole and not wide:
+			var total := "%d damage" % _volley_total()
+			w -= ceilf(_runs_w(total)) + px(12)
+			_add_runs(row.position.x + w + px(12), row.get_center().y, total, TEXT, "volley")
+			hits.append({"r": Rect2(row.position.x + w, row.position.y, row.size.x - w, row.size.y), "act": "", "arg": null, "tip": _volley_tip()})
+		_layout_column(Rect2(row.position, Vector2(w, row.size.y)), {"h": row.size.y, "notes": [note], "rows": []})
+		row.position.y += row.size.y
+	return row.position.y
+
+
+func _add_mid(x: float, cy: float, s: String, f: Font, fs: float, col: Color, role: String) -> float:
+	return _add_item(x, roundf(cy - _text_h(f, fs) * 0.5), s, f, fs, col, role, H5.WELL_BASE)
+
+
+func _draw_impact() -> void:
+	if impact.base != null:
+		for step: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+			pinned_card.draw_texture_rect(impact.base, Rect2(impact.img.position + step * maxf(1.0, k), impact.img.size), false, HULL_EDGE)
+		pinned_card.draw_texture_rect(impact.base, impact.img, false, HULL_GONE)
+		for part: Dictionary in impact.parts:
+			_fill_masked(part.mask, _corners(part.stays), H5.SEC_INTACT)
+			_draw_stripes(part.mask, part.dense, 4.4 * k, LOSS_DENSE)
+			_draw_stripes(part.mask, part.sparse, 1.6 * k, LOSS_SPARSE)
+	for line: PackedVector2Array in impact.tracers:
+		pinned_card.draw_polyline_colors(line, PackedColorArray([Color(EMBER, 0.0), EMBER]), maxf(2.0, px(3)), true)
+	for ring: Dictionary in impact.rings:
+		for run: Array in [[1.0, Color(TEXT3, 0.35)], [ring.part, ring.col]]:
+			if run[0] > 0.0:
+				pinned_card.draw_polyline(PackedVector2Array(range(49).map(func(i: int) -> Vector2: return ring.c + Vector2.UP.rotated(TAU * run[0] * i / 48.0) * ring.r)), run[1], ring.w, true)
+		if ring.has("sight"):
+			for step: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				pinned_card.draw_line(ring.c + step * px(8), ring.c + step * px(12), ring.col, maxf(1.0, px(2)))
+	for mark: Dictionary in impact.marks:
+		pinned_card.draw_texture_rect(Icons.glyph(mark.id), mark.r, false, mark.col)
+
+
+func _corners(r: Rect2) -> PackedVector2Array:
+	return PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)])
+
+
+# A shape cut to the hull's own silhouette: the section's white mask is its texture. Godot cannot fill a sliver, and says so in the
+# log, so a part under half a pixel is left out.
+func _fill_masked(mask: Texture2D, shape: PackedVector2Array, col: Color) -> void:
+	var box := Rect2(shape[0], Vector2.ZERO)
+	var uv := PackedVector2Array()
+	for p in shape:
+		box = box.expand(p)
+		uv.append((p - impact.img.position) / impact.img.size)
+	if box.size.x > 0.5 and box.size.y > 0.5:
+		pinned_card.draw_polygon(shape, PackedColorArray([col]), uv, mask)
+
+
+# Slanted stripes over one part of the hull, in one phase from bow to stern.
+func _draw_stripes(mask: Texture2D, part: Rect2, w: float, ground: Color) -> void:
+	_fill_masked(mask, _corners(part), ground)
+	var lean := part.size.y * 0.5
+	var from: float = impact.img.position.x
+	var x := from + floorf((part.position.x - lean - from) / px(8)) * px(8)
+	while x < part.end.x and part.has_area():
+		for soft: float in [0.5, 0.0]:   # Godot does not smooth a polygon's edge, so a wider stripe at half strength lies under each one
+			var bar := PackedVector2Array([Vector2(x + lean - soft, part.position.y), Vector2(x + lean + w + soft, part.position.y), Vector2(x + w + soft, part.end.y), Vector2(x - soft, part.end.y)])
+			for piece in Geometry2D.intersect_polygons(bar, _corners(part)):
+				_fill_masked(mask, piece, Color(LOSS_INK, 1.0 - soft))
+		x += px(8)
+
+
 # ---------------------------------------------------------------- the guns and what comes of them
 
-# Issue 4630: what stands beside the frame, and the least room it takes: note lines, gun rows, then the pills. The fewest pills
-# in a row whose stack still fits the frame's height, so the column is as narrow as it can be and fills the height it has.
-func _plan_column(guns: Array, room: float, tall: float, most := 2) -> Dictionary:
+# Issue 4630: what stands beside the frame of a ship no gun can reach, and the least room it takes: note lines, then the pills. The fewest
+# pills in a row whose stack still fits the frame's height, so the column is as narrow as it can be and fills the height it has.
+func _plan_column(room: float, tall: float, most := 2) -> Dictionary:
 	var all := _outcome_pills()
 	var notes := _column_notes()
-	var gun_w: float = guns.reduce(func(widest: float, wo: Dictionary) -> float: return maxf(widest, _gun_parts(wo).w), 0.0)
-	var top_w: float = notes.reduce(func(widest: float, n: Dictionary) -> float: return maxf(widest, minf(ceilf(_width(n.t, f_med, 17.0)), INF if n.whole else px(NOTE_W))), gun_w)
-	var lines := px(ROW_H) * (guns.size() + notes.size())
+	var top_w: float = notes.reduce(func(widest: float, n: Dictionary) -> float: return maxf(widest, minf(ceilf(_width(n.t, f_med, 17.0)), INF if n.whole else px(NOTE_W))), 0.0)
+	var lines := px(ROW_H) * notes.size()
 	var plan := {}
 	for a_row in range(1 if tall > 0.0 else most, most + 1):
 		var rows := _pill_rows(all, room, a_row)
 		var h := lines + _pill_rows_h(rows) + (px(RULE_GAP) if lines > 0.0 and not rows.is_empty() else 0.0)
 		var w := maxf(top_w, _pill_rows_w(rows))
 		if plan.is_empty() or (h < plan.h and w <= room):
-			plan = {"w": w, "h": h, "rows": rows, "guns": guns, "gun_w": gun_w, "notes": notes}
+			plan = {"w": w, "h": h, "rows": rows, "notes": notes}
 		if plan.h <= tall:
 			break
-	# Astra Slice 3, P2 3: the count of guns in arc only fills a gap, so where it has no seat its reasons move to the volley.
-	if not plan.rows.any(func(row: Array) -> bool: return row.any(func(p: Dictionary) -> bool: return p.kind == "arc")):
-		for pill in all:
-			if pill.kind == "volley" and _idle_line() != "":
-				pill.tip += " " + _idle_line()
 	return plan
 
 
@@ -2101,7 +2462,7 @@ func _column_notes() -> Array[Dictionary]:
 
 # Height the column does not need opens the space between its parts a little, and the rest stays even above and below.
 func _layout_column(r: Rect2, col: Dictionary) -> void:
-	var parts: int = col.notes.size() + col.guns.size() + col.rows.size()
+	var parts: int = col.notes.size() + col.rows.size()
 	var air := clampf(floorf((r.size.y - float(col.h)) / (parts + 1)), 0.0, px(8))
 	var y := r.position.y + floorf((r.size.y - float(col.h) - air * maxi(0, parts - 1)) * 0.5)
 	for note: Dictionary in col.notes:
@@ -2111,11 +2472,6 @@ func _layout_column(r: Rect2, col: Dictionary) -> void:
 		var note_w := _add_item(r.position.x, ty, shown, f_med, 17.0, note.col, note.role)
 		if shown != note.t or note.act != "" or note.tip != note.t:
 			hits.append({"r": Rect2(r.position.x, ty, note_w, line_h), "act": note.act, "arg": note.arg, "tip": note.tip})
-		y += px(ROW_H) + air
-	# The hit chances stand close after the longest name: a column much wider than its guns (long pills) leaves them there.
-	var gun_w: float = r.size.x if r.size.x - col.gun_w <= px(40) else col.gun_w
-	for wo: Dictionary in col.guns:
-		_layout_gun_row(Rect2(r.position.x, y, gun_w, px(ROW_H)), wo)
 		y += px(ROW_H) + air
 	if col.rows.is_empty():
 		return
@@ -2140,64 +2496,6 @@ func _gun_excluded(wo: Dictionary) -> bool:
 
 func _can_toggle() -> bool:
 	return str(pinned_data.get("side", "")) == "enemy" and has_fire_plan() and str(pinned_data.get("burn_line", "")) == ""
-
-
-# What one gun's row prints, and the width all of it needs: icon, name, Port or Stbd for a twin gun (issue 4302), its trait
-# icons, then its hit chance or the word that stands for it.
-func _gun_parts(wo: Dictionary) -> Dictionary:
-	var all_guns: Array = pinned_data.get("weapon_odds", [])
-	var off := _gun_excluded(wo)
-	var folded := bool(wo.get("folded", false)) and not off
-	var traits: Array[Dictionary] = []
-	if not off and not folded:
-		if StringName(str(wo.get("sh_mark", ""))) == T3.MARK_FULL and float(pinned_data.get("shp", 0)) > 0.0:
-			traits.append({"kind": "shield_pierce", "word": "pierces shields", "why": str(wo.get("sh_tip", ""))})
-		if StringName(str(wo.get("arm_mark", ""))) == T3.MARK_FULL and int(pinned_data.get("arm", 0)) >= 20:
-			traits.append({"kind": "armor_pierce", "word": "ignores armor", "why": str(wo.get("arm_tip", ""))})
-	var side: String = Ledger.gun_sides(all_guns)[all_guns.find(wo)]
-	var end := "OFF" if off else (HudModel.FOLD_NOTE if folded else "%d%%" % int(wo.get("hit", 0)))
-	var end_w := ceilf(_width(end, f_med, 17.0) if off or folded else _width(end, f_num, FIG))
-	var icon := px(T3.MARK_SIZE)
-	var w := icon + px(8) + ceilf(_width(str(wo.get("name", "")), f_med, 17.0)) + px(PCT_GAP) + end_w
-	if side != "":
-		w += px(8) + ceilf(_width(side, f_med, 17.0))
-	if not traits.is_empty():
-		w += px(10) + traits.size() * icon + (traits.size() - 1) * px(4)
-	return {"off": off, "folded": folded, "traits": traits, "side": side, "end": end, "end_w": end_w, "w": w}
-
-
-func _layout_gun_row(row: Rect2, wo: Dictionary) -> void:
-	var parts := _gun_parts(wo)
-	var nm := str(wo.get("name", ""))
-	var wi := int(wo.get("i", -1))
-	var y := row.position.y
-	var word_y := y + roundf((row.size.y - _text_h(f_med, 17.0)) * 0.5)
-	var icon_sz := px(T3.MARK_SIZE)
-	var lead := Rect2(row.position.x, roundf(y + (row.size.y - icon_sz) * 0.5), icon_sz, icon_sz)
-	gun_icons.append({"r": lead, "id": Icons.weapon(str(wo.get("kind", ""))), "col": TEXT3 if parts.off else TEXT2})
-	var role := "weapon_off" if parts.off else "weapon"
-	var col := TEXT2 if parts.off else TEXT
-	var x := lead.end.x + px(8)
-	x += _add_item(x, word_y, nm, f_med, 17.0, col, role)
-	if parts.side != "":
-		x += px(8) + _add_item(x + px(8), word_y, parts.side, f_med, 17.0, TEXT2, "gun_side")
-	hits.append({"r": row, "act": "toggle_weapon" if _can_toggle() and wi >= 0 else "", "arg": wi, "wrow": wi, "tip": _gun_tip(wo)})
-	if parts.off or parts.folded:
-		_add_right(row.end.x, word_y, parts.end, f_med, 17.0, col, role if parts.off else "weapon_pct")
-		return
-	_add_right(row.end.x, y + roundf((row.size.y - _text_h(f_num, FIG)) * 0.5), parts.end, f_num, FIG,
-		EMBER if bool(wo.get("best", false)) or bool(wo.get("armed", false)) else TEXT, "weapon_pct")
-	# Issue 4596: the row's detail, a hover for each part of it ("part" names its gun; "wrow" stays the one row).
-	hits.append({"r": Rect2(row.position.x, y, lead.end.x + px(8) - row.position.x, row.size.y), "act": "", "arg": null, "part": wi, "tip": _mark_tip(wo)})
-	if _odds_tip(wo) != "":
-		hits.append({"r": Rect2(row.end.x - parts.end_w - px(7), y, parts.end_w + px(7), row.size.y), "act": "", "arg": null, "part": wi, "tip": _odds_tip(wo)})
-	x += px(10)
-	for tr: Dictionary in parts.traits:
-		var ir := Rect2(roundf(x), lead.position.y, icon_sz, icon_sz)
-		trait_icons.append({"r": ir, "kind": tr.kind})
-		hits.append({"r": ir.grow(px(3)), "act": "", "arg": null, "part": wi,
-			"tip": "%s %s%s." % [nm, tr.word, ": " + str(tr.why).trim_suffix(".") if str(tr.why) != "" else ""]})
-		x += icon_sz + px(4)
 
 
 # Every gun without a row and its reason, as one sentence: "Spark flak is point defense and Sear lance is reloading (2)."
@@ -2276,53 +2574,24 @@ func _returns_tip(ret: Dictionary) -> String:
 		" %d more gun%s in arc too." % [more, " is" if more == 1 else "s are"] if more > 0 else ""]
 
 
-# The strongest thing the volley may do, as [words, its meter's key], or [] when the figures say it all. The hull outranks the
-# shield: a ship that dies takes its shield with it.
-func _outcome() -> Array:
-	for key: String in ["hull", "sh"]:
-		var said := str((OUTCOMES[key] as Dictionary).get(str((forecast.get(key, {}) as Dictionary).get("word", "")), ""))
-		if said != "":
-			return [said, key]
-	return []
-
-
-# Issue 4596: what the volley does and what it costs you, as pills, the gain first. The stacked form adds the best hit chance,
-# since its guns are listed in the Orders deck beside it.
+# Issue 4596: the card's pills. Beside a ship no gun can reach, why. In the impact picture (issue 4742) the best hit chance, for a well with
+# no guns in it, and on any enemy what it costs you.
 func _outcome_pills() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if _no_shot():
 		out.append(_pill("los", "no_fire", "", "Line blocked" if bool(pinned_data.get("los_blocked", false)) else "No shot", &"warn", _no_shot_tip()))
-	var bearing := int(pinned_data.get("bearing", 0))
-	if bearing > 0:
-		var best := {}
-		var best_pill := {}
-		var firing := PackedStringArray()
-		for wo: Dictionary in _gun_rows():
-			if _gun_ready(wo) and not _gun_excluded(wo):
-				firing.append(str(wo.get("name", "")))
-				if not bool(wo.get("folded", false)) and int(wo.get("hit", 0)) > int(best.get("hit", -1)):
-					best = wo
-		if not wide and not best.is_empty():
-			best_pill = _pill("best", "focus", "%d%%" % int(best.get("hit", 0)), "to hit", &"neutral", "%s has the best aim%s. The Orders deck shows every gun." % [
-				str(best.get("name", "")), ": " + _why(best) if _why(best) != "" else " at %d%% to hit" % int(best.get("hit", 0))])
-			out.append(best_pill)
-		out.append(_pill("volley", "blast", "%d" % _volley_total(), "damage", &"neutral", _volley_tip()))
-		var call := _outcome()
-		if not call.is_empty():
-			if squeeze > 0:
-				out.erase(best_pill)
-			out.append(_pill("outcome", "breach" if call[1] == "hull" else "shield_break", "", call[0], &"good" if call[1] == "hull" else &"shield", _forecast_tip(call[1], forecast[call[1]])))
-		var arc := _pill("arc", "arc", "%d" % bearing, "in arc", &"neutral",
-			(_list(firing) + (" is in arc. " if firing.size() == 1 else " are in arc. ") if not firing.is_empty() else "") + _idle_line())
-		arc["spare"] = true
-		out.append(arc)
+	var best := {}
+	for wo: Dictionary in pinned_data.get("weapon_odds", []):
+		if _gun_ready(wo) and not bool(wo.get("folded", false)) and int(wo.get("hit", 0)) > int(best.get("hit", -1)):
+			best = wo
+	if not forecast.is_empty() and not wide and not best.is_empty():
+		out.append(_pill("best", "focus", "%d%%" % int(best.get("hit", 0)), "to hit", &"neutral", "%s has the best aim%s. The Orders deck shows every gun." % [
+			str(best.get("name", "")), ": " + _why(best) if _why(best) != "" else " at %d%% to hit" % int(best.get("hit", 0))]))
 	# Issue 3999: only when this ship's own guns (ready on its next turn) reach where your ship will stand (the ghost, else its
 	# hex). Its tip names the gun and its hit chance (4457).
 	var ret: Dictionary = pinned_data.get("returns", {})
 	if not ret.is_empty():
-		var hurts := int(ret.get("dmg", 0)) > 0
-		var cost := _pill("returns", "warn", "%d" % int(ret.dmg) if hurts else "%d%%" % int(ret.get("hit", 0)), "return fire", &"bad", _returns_tip(ret))
-		out.insert(out.size() - (1 if bearing > 0 else 0), cost)   # before the arc count, which fills whatever room is left
+		out.append(_pill("returns", "warn", "%d" % int(ret.dmg) if int(ret.get("dmg", 0)) > 0 else "%d%%" % int(ret.get("hit", 0)), "return fire", &"bad", _returns_tip(ret)))
 	return out
 
 
@@ -2346,14 +2615,16 @@ func _draw_pinned_card() -> void:
 	# Issue 4630: the one ship frame: silhouette and section damage, the shield arc over it, the section labels' plates, then the
 	# hull's bar on the bottom lip. The words and the pills come on top.
 	pinned_card.draw_style_box(H5.recess_box(k), _well_rect)
-	_draw_paper_doll()
+	if impact.is_empty():
+		_draw_paper_doll()
+	else:
+		_draw_impact()
 	for m: Dictionary in meters:
 		if m.has("curve"):
-			_paint_shield_curve(m.curve, float(m.now), float(m.after))
+			for part: PackedVector2Array in m.get("halves", [m.curve]):
+				_paint_shield_curve(part, float(m.now), float(m.get("shown", m.after)), 1.0 if impact.is_empty() else 2.6)
 		if Rect2(m.bar).has_area():
 			_draw_stat_bar(m)
-		if m.has("arrow"):
-			_draw_arrow(m.arrow, T3.colour(&"text_quiet"))
 	_draw_brackets()
 	for plate in section_plates:
 		pinned_card.draw_style_box(H5.section_plate_box(), plate)
@@ -2396,16 +2667,11 @@ func _draw_brackets() -> void:
 		T3.draw_brackets(pinned_card, (slice if section_lanes else slice.merge(section_chips[over])).grow(px(2)).intersection(_well_rect), Color(TEXT, 0.75), k)
 
 
-# Issue 4457: the hull's bar in the deck's own recessed track. The fill is what the ship has now; with a volley shown, the part it
-# is expected to take is hatched and a pin marks where it ends (the kit's Wave 2 forecast).
+# Issue 4457: the hull's bar in the deck's own recessed track, filled by what the ship has now.
 func _draw_stat_bar(m: Dictionary) -> void:
 	var bar: Rect2 = m.bar
-	var loses := Rect2(m.loss).has_area()
 	pinned_card.draw_style_box(H5.shield_bar_track_box(), bar)
-	var fill := H5.SEC_INTACT if float(m.now) >= 0.35 else DMG
-	T3.draw_fill(pinned_card, Rect2(bar.position, Vector2(roundf(bar.size.x * float(m.after if loses else m.now)), bar.size.y)), fill, 0.0)
-	if loses:
-		T3.draw_forecast(pinned_card, bar, float(m.now), float(m.after), m.meaning, k)
+	T3.draw_fill(pinned_card, Rect2(bar.position, Vector2(roundf(bar.size.x * float(m.now)), bar.size.y)), H5.SEC_INTACT if float(m.now) >= 0.35 else DMG, 0.0)
 
 
 # Issue 4030 R3: the regen badge's square dark plate with a one pixel edge in its meaning's colour (never a
@@ -2417,16 +2683,16 @@ func _draw_plate(r: Rect2, edge: Color) -> void:
 
 # Issue 4030 R3: the shield curve. A dim track for the empty pool, a solid Glacier line (and its soft edge) for what stays
 # after the shown volley, and a dashed line for what the volley is expected to take.
-func _paint_shield_curve(pts: PackedVector2Array, now: float, after: float) -> void:
+func _paint_shield_curve(pts: PackedVector2Array, now: float, after: float, bold := 1.0) -> void:
 	if pts.size() < 2:
 		return
-	pinned_card.draw_polyline(pts, Color(GLACIER, 0.22), maxf(1.0, px(2)), true)
+	pinned_card.draw_polyline(pts, Color(GLACIER, 0.22), maxf(1.0, px(2)) * bold, true)
 	var keep := _curve_part(pts, 0.0, after if after >= 0.0 else now)
 	if keep.size() >= 2:
-		pinned_card.draw_polyline(keep, Color(GLACIER, 0.2), maxf(3.0, px(7)), true)
-		pinned_card.draw_polyline(keep, GLACIER, maxf(1.5, px(2.5)), true)
+		pinned_card.draw_polyline(keep, Color(GLACIER, 0.2), maxf(3.0, px(7)) + px(4) * (bold - 1.0), true)
+		pinned_card.draw_polyline(keep, GLACIER, maxf(1.5, px(2.5)) * bold, true)
 	if after >= 0.0 and now > after:
-		_dash_line(_curve_part(pts, after, now), Color(GLACIER, 0.8), maxf(1.5, px(2.5)), px(6), px(5))
+		_dash_line(_curve_part(pts, after, now), Color(GLACIER, 0.8), maxf(1.5, px(2.5)) * bold, px(9), px(4))
 
 
 static func _curve_part(pts: PackedVector2Array, from_f: float, to_f: float) -> PackedVector2Array:
@@ -2444,23 +2710,24 @@ static func _curve_part(pts: PackedVector2Array, from_f: float, to_f: float) -> 
 
 
 func _dash_line(pts: PackedVector2Array, col: Color, width: float, on: float, off: float) -> void:
+	var dash := PackedVector2Array(pts.slice(0, 1))   # one line a dash: a thick one drawn piece by piece shows its joints
 	var drawing := true
 	var left := on
 	for i in range(1, pts.size()):
 		var a := pts[i - 1]
-		var b := pts[i]
-		var seg := a.distance_to(b)
-		while seg > 0.001:
-			var step := minf(seg, left)
-			var c := a.move_toward(b, step)
-			if drawing:
-				pinned_card.draw_line(a, c, col, width, true)
+		while a.distance_to(pts[i]) > 0.001:
+			var c := a.move_toward(pts[i], left)
+			left -= a.distance_to(c)
 			a = c
-			seg -= step
-			left -= step
+			dash.append(c)
 			if left <= 0.001:
+				if drawing:
+					pinned_card.draw_polyline(dash, col, width, true)
 				drawing = not drawing
 				left = on if drawing else off
+				dash = PackedVector2Array([c])
+	if drawing and dash.size() > 1:
+		pinned_card.draw_polyline(dash, col, width, true)
 
 
 static var _trait_cache := {}   # issue 4209: shipyard trait icon textures, cleared at quit via static_caches.gd
@@ -2483,15 +2750,6 @@ static func _trait_tex(kind: String) -> Texture2D:
 			tex = ImageTexture.create_from_image(img)
 	_trait_cache[kind] = tex
 	return tex
-
-
-# A forecast arrow drawn as geometry (the HUD's Barlow faces have no arrow glyph): a shaft and a two-stroke head.
-func _draw_arrow(c: Vector2, col: Color) -> void:
-	var h := px(T3.MARK_SIZE) * 0.5
-	var w := T3.wave_stroke(k)
-	pinned_card.draw_line(c - Vector2(h * 0.8, 0.0), c + Vector2(h * 0.7, 0.0), col, w, true)
-	pinned_card.draw_polyline(PackedVector2Array([c + Vector2(h * 0.2, -h * 0.5), c + Vector2(h * 0.75, 0.0),
-		c + Vector2(h * 0.2, h * 0.5)]), col, w, true)
 
 
 # The hull's three zones, clipped to the ship's real top-down silhouette: bone where whole, amber where damaged, the breach hatch

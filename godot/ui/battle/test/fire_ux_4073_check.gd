@@ -155,21 +155,22 @@ func _check_card(h) -> void:
 		tc.set_pinned_ship(folded, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
 		_card_layout_ok(tc, "Fold k=%.2f" % kk, true)
-		check(tc.items.any(func(it): return it.t == "0% · Folded: next attack misses")
-			and tc.hits.any(func(x): return x.act == "toggle_weapon" and x.arg == 0),
-			"Fold explains the first miss and keeps the gun selectable")
+		# Issue 4742: a gun's row in the picture reads 0% with the reason on hover. A card with no gun rows prints the whole note.
+		check((tc.items.any(func(it): return it.role == "weapon_pct" and it.t == "0%") and tc.hits.any(func(x): return x.act == "toggle_weapon" and x.arg == 0 and str(x.tip).contains("misses, because the target folds away from it")) if tc.wide
+			else tc.items.any(func(it): return it.t == "0% · Folded: next attack misses")),
+			"Fold explains the first miss and keeps the gun selectable (%s)" % [tc.hits.filter(func(x): return x.act == "toggle_weapon").map(func(x): return x.tip)])
 		# the called-shot cue: with no section called the frame's hover says the hull is already the aim (issue 4630: off the face)
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns")), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
-		var free: Vector2 = tc._well_rect.position + Vector2(tc.px(6), tc.px(50))   # beside the ship, over no figure and no section
+		var free := Vector2(tc.paper_doll_hull_rect.get_center().x, tc._well_rect.end.y - tc.px(3))   # under the ship, over no figure and no section
 		var cue := str(tc.hits[tc._hit_at(free)].tip) if tc._hit_at(free) >= 0 else ""
 		check(tc.call_cue_rect == tc._well_rect and cue.begins_with("Called shots are optional, and without one a hull hit can land anywhere."),
 			"card k=%.2f: no section called, the ship frame's hover (%s) says the whole hull is the aim and calling is optional" % [kk, cue])
 		var called_hits: Array = tc.hits.filter(func(x): return str(x.act) == "called")
 		var clickable := func(rects: Dictionary) -> bool: return ["prow", "mid", "eng"].all(func(sec): return rects.has(sec) \
 			and called_hits.any(func(x): return x.arg == sec and Rect2(x.r).intersects(Rect2(rects[sec]))))
-		check(called_hits.size() == 6 and clickable.call(tc.section_rects) and clickable.call(tc.section_chips),
-			"card k=%.2f: PROW, MID and ENG stay clickable on the silhouette and on their labels" % kk)
+		check(called_hits.size() == 3 + tc.impact.tags.size() and tc.impact.tags.size() > 0 and clickable.call(tc.section_rects) and tc.impact.tags.all(func(t): return called_hits.any(func(x): return x.arg == t.k and x.r == t.r)),
+			"card k=%.2f: PROW, MID and ENG stay clickable on the silhouette and on their loss plates" % kk)
 		for label in ["Prow (fore guns)", "Midship (flanks and shields)", "Engines (speed, turns, evasion)"]:
 			check(called_hits.any(func(x): return label in str(x.tip)), "Called section names its systems: " + label)
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns"), true, "mid"), Vector2(1100, 400), Rect2(1050, 360, 100, 80))

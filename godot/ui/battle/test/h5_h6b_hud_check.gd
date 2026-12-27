@@ -417,32 +417,35 @@ func _run() -> void:
 		and H5.shield_bar_track_box().texture != null and H5.shield_bar_fill_box().texture != null,
 		"Authored SVG textures load for angular corner brackets and Glacier shield bar")
 
-	# The shield and the hull say their figure once, behind their icon, and PROW/MID/ENG sit inside their labels on the ship (4630).
+	# What the volley takes from the shield and the hull it leaves print once, each by its icon (issue 4742).
 	var labels_seen := {}
-	var section_overhang := false
+	var plate_overhang := false
 	var doll_hull_r: Rect2 = h.target_card.paper_doll_hull_rect
 	var chips: Dictionary = h.target_card.section_chips
 	for it in h.target_card.items:
 		labels_seen[str(it.t)] = true
-		if str(it.role) == "section":
-			var sr_item := Rect2(float(it.x), float(it.y), float(it.w), float(it.h))
-			if not Rect2(chips.get(str(it.t).to_lower(), Rect2())).encloses(sr_item):
-				section_overhang = true
+		if str(it.role) == "loss":
+			var plate_item := Rect2(float(it.x), float(it.y), float(it.w), float(it.h))
+			if not h.target_card.impact.tags.any(func(tag): return Rect2(tag.r).encloses(plate_item)):
+				plate_overhang = true
 	# The live defense figures are on the hull meter.
 	var hull_tip := str(h.target_card._meter_tip("hull", 40, 80))
-	var figures: Array = h.target_card.pills.filter(func(p): return p.kind in ["sh", "hull"]).map(func(p): return p.icon)
-	check(figures == ["shield", "hull"] and not labels_seen.has("ARM") and not labels_seen.has("EVD")
+	var figures: Array = h.target_card.impact.marks.map(func(m): return m.id)
+	check(figures.size() == 2 and figures[0] in ["shield", "shield_break"] and figures[1] in ["hull", "skull"] and h.target_card.items.any(func(it): return str(it.role) == "sh_loss") and not labels_seen.has("ARM") and not labels_seen.has("EVD")
 		and hull_tip == "40 of 80 hull left, with armor 20% -> 11% and evasion 4.",
 		"Pinned card leads its shield and hull figures with their icons; armor and evasion live in the hull tip (%s)" % hull_tip)
 	check(not labels_seen.has("ENG BROKEN") and h.target_card.section_rects.prow.end.x <= h.target_card.section_rects.mid.position.x,
 		"Pinned cutaway shows damage once without ENG BROKEN repeat and keeps PROW on the left")
-	check(doll_hull_r.has_area() and h.target_card._well_rect.encloses(doll_hull_r) and chips.size() == 3 and not section_overhang,
-		"PROW/MID/ENG words sit strictly inside their labels and the hull outline inside its frame (no overhang)")
+	check(doll_hull_r.has_area() and h.target_card._well_rect.encloses(doll_hull_r) and chips.size() == 3 and not plate_overhang and h.target_card.impact.tags.size() > 0,
+		"Each loss figure sits strictly inside its plate and the hull outline inside its frame (no overhang)")
 
-	# Click PROW, MID, and broken ENG on the pinned target's silhouette (RULEBOOK 9.5), then on their labels.
-	for rects: Dictionary in [h.target_card.section_rects, chips]:
+	# Click PROW, MID, and broken ENG on the pinned target's silhouette (RULEBOOK 9.5), then on the top of each slice.
+	var tops := {}
+	for sec in h.target_card.section_rects:
+		tops[sec] = Rect2(Rect2(h.target_card.section_rects[sec]).position, Vector2(h.target_card.section_rects[sec].size.x, 8.0))
+	for rects: Dictionary in [h.target_card.section_rects, tops]:
 		actions_seen.clear()
-		var where := "label" if rects == chips else "paper-doll"
+		var where := "slice's edge" if rects == tops else "paper-doll"
 		for sec in ["prow", "mid", "eng"]:
 			var sr: Rect2 = rects.get(sec, Rect2())
 			check(sr.has_area(), "Target %s exposes clickable rect for %s" % [where, sec.to_upper()])
