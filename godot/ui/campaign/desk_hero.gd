@@ -12,7 +12,7 @@ const HullTable := preload("res://render/hull_table.gd")
 const Derive := preload("res://rules/derive.gd")
 const COMMAND_ICONS := {"barrage": "fire_effect", "hunt": "torpedo", "surge": "ram", "iron": "shield", "restore": "repair", "scramble": "wings"}
 const PAD := 12
-const RING := 1.35   # a shield ring is drawn round a hull this much larger, so it passes outside the corners of its box
+const RING := 1.42   # a shield ring is drawn round a hull this much larger. Past the square root of 2 it clears even the corners of its box
 const MASTERY_ROOM := 340   # design px. "Mastery 10/11" and "Next: Seasoned Command" on one line, with room for rounded font sizes
 
 static func build(ui, L: Dictionary) -> Control:

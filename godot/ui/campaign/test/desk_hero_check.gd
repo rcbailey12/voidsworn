@@ -92,7 +92,8 @@ func lineage_links() -> Array:
 # is round every pixel.
 func outline(art: Texture2D) -> PackedVector2Array:
 	if not outlines.has(art):
-		var image := art.get_image()
+		var image: Image = art.get_image().duplicate()   # headless hands out the texture's own image
+		if image.is_compressed(): check(image.decompress() == OK, "a silhouette's pixels can be read (%s)" % art.resource_path)
 		var corners := PackedVector2Array()
 		for y in image.get_height():
 			var solid := range(image.get_width()).filter(func(x): return image.get_pixel(x, y).a > 0.05)
