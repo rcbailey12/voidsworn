@@ -17,7 +17,7 @@ def functions(path):
     tree = ast.parse((HERE / path).read_text(encoding='utf-8'))
     env = dict(os=os, np=np, time=time, bpy=MagicMock(), math_=MagicMock())
     wanted = {'apply_weighted_normals', 'bevel_normal', '_zone_outputs', 'parts_emissive',
-              'bake_self_light', 'bake', 'atlas_emission_slot', 'pad_atlases'}
+              'bake_copy', 'bake_self_light', 'bake', 'atlas_emission_slot', 'pad_atlases'}
     defs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
     exec(compile(ast.Module(defs, []), path, 'exec'), env)
     return env, tree
@@ -25,7 +25,28 @@ def functions(path):
 
 class Plumbing(unittest.TestCase):
     def setUp(self):
-        self.ps, _ = functions('../blender/kits/shared/paint_stack.py')
+        self.ps, self.tree = functions('../blender/kits/shared/paint_stack.py')
+
+    def test_bake_tangents(self):
+        run = next(n for n in self.tree.body if isinstance(n, ast.FunctionDef) and n.name == '_run_impl')
+        groups = next(n for n in run.body if isinstance(n, ast.For) and ast.unparse(n.target) == '(group, objs, R)')
+        # A direct statement in the hull/parts loop runs even with self-light and bevel disabled.
+        statements = [ast.unparse(n) for n in groups.body]
+        copy = next(i for i, s in enumerate(statements) if s.startswith('J = bake_copy('))
+        bake = next(i for i, s in enumerate(statements) if 'bake(J,' in s)
+        self.assertIn('triangulate_for_tangents(J)', statements[copy + 1:bake])
+
+    def test_stripped_modifiers(self):
+        self.ps['INFO'] = {}
+        hull, clean = MagicMock(), MagicMock()
+        hull.name, clean.name = 'hull', 'clean'
+        types = ['WEIGHTED_NORMAL', 'SOLIDIFY', 'BEVEL']
+        copy = hull.copy.return_value
+        copy.modifiers = [NS(type=t) for t in types]
+        clean.copy.return_value.modifiers = []
+        self.ps['bake_copy']([hull, clean], 'bake')
+        self.assertEqual(copy.modifiers, [])
+        self.assertEqual(self.ps['INFO'].get('stripped_modifiers'), {'hull': types})
 
     def test_normals_opt_in(self):
         kit, tree = functions('../blender/build_sheets/kit.py')

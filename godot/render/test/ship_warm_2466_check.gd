@@ -91,6 +91,30 @@ func _box_mesh(surfaces: Array) -> ArrayMesh:
 	return mesh
 
 
+func _check_destruct_warm() -> void:
+	var arrays := BoxMesh.new().get_mesh_arrays()
+	var labels := PackedFloat32Array()
+	labels.resize(2 * arrays[Mesh.ARRAY_VERTEX].size())
+	arrays[Mesh.ARRAY_CUSTOM0] = labels
+	var rg := Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	for compression: int in [0, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES]:
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, rg | compression)
+		mesh.surface_set_material(0, StandardMaterial3D.new())
+		var fmt := mesh.surface_get_format(0)
+		_check((fmt & Mesh.ARRAY_FORMAT_CUSTOM0) != 0 and (fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) == compression
+			and STAGE_IN._triangle_supported(fmt), "destruct v2 label layout supported (fmt %x)" % fmt)
+		var warm := STAGE_IN.warm_keys_for([mesh])
+		_check(warm.unsupported == 0 and warm.keys.size() == 1, "destruct v2 warmed once (fmt %x)" % fmt)
+		var proxy := STAGE_IN._triangle(fmt)
+		_check(proxy != null and proxy.surface_get_format(0) == fmt, "destruct v2 proxy preserves fmt %x" % fmt)
+	var rgba := Mesh.ARRAY_FORMAT_CUSTOM0 | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	for extra: int in [rgba, Mesh.ARRAY_FORMAT_CUSTOM1, Mesh.ARRAY_FORMAT_CUSTOM2, Mesh.ARRAY_FORMAT_CUSTOM3]:
+		var unsupported := Mesh.ARRAY_FORMAT_VERTEX | extra
+		_check(not STAGE_IN._triangle_supported(unsupported) and STAGE_IN._triangle(unsupported) == null,
+			"skip unsupported custom layout %x" % unsupported)
+
+
 func _check_paint_prime_pacing() -> void:
 	# Cold run 6 had a new turret layout using the same gem shader as the exterior,
 	# followed by a new interior shader. Shader-only pacing put both in one frame.
@@ -398,6 +422,7 @@ func _run() -> void:
 	_check(fitted != null and fitted.disable_fog, "LOOK.fitted preserves disable_fog = true")
 
 	# 2. StageIn._triangle preserves shadow_mesh vertex format and CW front-face winding.
+	_check_destruct_warm()
 	var fmt := Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_INDEX | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
 	var shadow_fmt := Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_INDEX | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
 	var proxy := STAGE_IN._triangle(fmt, shadow_fmt)

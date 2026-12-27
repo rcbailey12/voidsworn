@@ -21,6 +21,7 @@
 # usage: python destruct_v2_selftest.py        (exit 0 when every case behaves; SKIP and exit 0 when numpy is not installed)
 import ast, gzip, os, sys, json, struct, shutil, tempfile, subprocess
 from pathlib import Path
+from time import perf_counter
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 try:
     import numpy as np
@@ -56,6 +57,66 @@ def grid_box(x0, x1, y0, y1, z0, z1, n=(20, 4, 8), inward=False):
     # each face's winding above is outward for a right-handed frame; the check needs no particular winding, the strip
     # orientation is set from the seam normal
     return V, F
+
+
+def brute_unenclosed(T, p):
+    """Original six rays, with no bounding box filter."""
+    A, B, C = T[:, 0], T[:, 1], T[:, 2]
+    out = []
+    for ax, name in enumerate('xyz'):
+        u, v = [k for k in range(3) if k != ax]
+        bu, bv = B[:, u] - A[:, u], B[:, v] - A[:, v]
+        cu, cv = C[:, u] - A[:, u], C[:, v] - A[:, v]
+        pu, pv = p[u] - A[:, u], p[v] - A[:, v]
+        d = bu * cv - cu * bv
+        ok = np.abs(d) > 1e-14
+        dd = np.where(ok, d, 1)
+        w1, w2 = (pu * cv - cu * pv) / dd, (bu * pv - pu * bv) / dd
+        hit = ok & (w1 >= 0) & (w2 >= 0) & (w1 + w2 <= 1)
+        at = A[hit, ax] + w1[hit] * (B[hit, ax] - A[hit, ax]) + w2[hit] * (C[hit, ax] - A[hit, ax])
+        if not (at > p[ax]).any(): out.append('+' + name)
+        if not (at < p[ax]).any(): out.append('-' + name)
+    return out
+
+
+def enclosure_checks(say):
+    vertices, faces = grid_box(-1, 1, -1, 1, -1, 1, (2, 2, 2))
+    box = np.array(vertices)[np.array(faces)]
+    opened = box[~(box[:, :, 1] == 1).all(axis=1)]
+    points = [(0, 0, 0), (.3, 0, -.1), (1, 0, 0), (1, 1, 0), (-1, 1, 1), (0, 2, 0)]
+    for name, triangles in [('closed', box), ('open', opened), ('degenerate', np.zeros((1, 3, 3))), ('empty', box[:0])]:
+        for p in points:
+            want = brute_unenclosed(triangles, p)
+            got = D2.unenclosed(triangles, p)
+            if want != got:
+                say(False, f'{name} at {p}: expected {want}, got {got}')
+                break
+        else:
+            say(True, f'{name} hull matches brute force at interior, face, edge, corner and outside points')
+
+    # Short local triangles, like a tessellated hull. Include both hits and misses.
+    rng = np.random.default_rng(4884)
+    dense = rng.uniform(-1, 1, (150_000, 1, 3)) + rng.uniform(-.004, .004, (150_000, 3, 3))
+    probes = rng.uniform(-.9, .9, (9, 3))
+    slow, fast = [], []
+    # Charge the same one-time setup cost as validating a room's centre and eight corners.
+    start = perf_counter()
+    bounds = D2._triangle_bounds(dense)
+    setup = perf_counter() - start
+    for p in probes:
+        start = perf_counter()
+        want = brute_unenclosed(dense, p)
+        slow.append(perf_counter() - start)
+        start = perf_counter()
+        got = D2.unenclosed(dense, p, bounds)
+        fast.append(perf_counter() - start)
+        if want != got or got != D2.unenclosed(dense, p):
+            say(False, f'dense rays at {p}: expected {want}, got {got} with shared bounds')
+            break
+    else:
+        say(True, 'dense rays match brute force with fresh and shared bounds')
+    speedup = np.median(slow) / (np.median(fast) + setup / len(probes))
+    say(speedup > 5, f'dense enclosure speedup {speedup:.1f}x over brute force')
 
 
 def build(d, code):
@@ -151,6 +212,7 @@ def main():
         bad += not ok; print(('ok  ' if ok else 'WRONG'), what)
         if not ok and txt: print(txt)
     try:
+        enclosure_checks(say)
         special = dict(gland='magazine', vat='core', brood='hangar', ganglion='crew', gallery='crew',
                        hcorr='crew', archive='crew', engroom='engine', magazine='magazine')
         say(all(D2.room_role(kind + '.001') == role for kind, role in special.items()),
