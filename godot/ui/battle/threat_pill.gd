@@ -1,0 +1,136 @@
+extends Control
+## Issue 4799 (Pack 2 v2, slice E2): the boss warning pill. Red says what is coming, black says when, green says what answers it.
+## It draws what threat_watch.gd read() found and asks the rules nothing. hud.gd seats it. Its one fade in is the only motion.
+
+const GS := preload("res://ui/theme/glass_shell.gd")
+const Kit := preload("res://ui/theme/t3_kit.gd")
+const Icons := preload("res://ui/battle/icons/keel_icons.gd")
+
+const RED := Color("#ff5530")
+const RED_INK := Color("#170805")
+const BLACK := Color("#07090c")
+const IVORY := Color("#f4f0ea")
+const GREEN := GS.VERD
+const GREEN_INK := Color("#07120e")
+# design px
+const TALL := 56.0
+const POINT := 14.0   # how far a segment points into the next one
+const PAD := 8.0
+const GLYPH := 32.0   # the KEEL grid, one to one at 1080. It holds its own 4 px margin
+const GAP := 5.0
+const CHAMFER := 7.0
+const LEAST := 17.0   # RULEBOOK 9.4
+const WHEN := {&"in": "FIRES IN", &"now": "FIRES", &"ready_in": "READY IN", &"ready": "READY"}
+const FADE := 0.3     # seconds
+
+var info := {}
+var spec := {}
+var _fitted := []     # what spec was laid out for
+
+
+## Every mark of the pill in real px, for read()'s answer at UI scale k. Words come down to 17 px, together, to fit the room. Past
+## that it stays too wide, and the caller finds it a wider line. {} for no threat, else size, outline and the three segments:
+## {id, fill, ink, shape, box, icons [{id, rect}], lines [{text, px, rect, base}]}. box holds a segment's words and icons.
+static func layout(p: Dictionary, k: float, room := INF) -> Dictionary:
+	if p.is_empty():
+		return {}
+	var rounds := int(p["rounds"])
+	var wait := "%d ROUND%s" % [rounds, "" if rounds == 1 else "S"] if rounds > 0 else ("NOW" if p["when"] == &"ready" else "THIS ROUND")
+	var answer := str(p["counter"]) + (" -%d%%" % int(p["cut"]) if int(p["cut"]) > 0 else "")
+	var parts := [
+		[&"threat", RED, RED_INK, ["crown", str(p["icon"])], [str(p["name"]).to_upper(), 22.0], [str(p["fact"]), 19.0]],
+		[&"when", BLACK, IVORY, [], [WHEN[p["when"]], 19.0], [wait, 22.0]],
+		[&"counter", GREEN, GREEN_INK, [str(p["counter_icon"])], ["COUNTER", 19.0], [answer, 22.0]]]
+	var out := {}
+	for most: float in [22.0, 21.0, 20.0, 19.0, 18.0, LEAST]:
+		out = _lay(parts, k, most)
+		if out["size"].x <= room:
+			break
+	return out
+
+
+static func _lay(parts: Array, k: float, most: float) -> Dictionary:
+	var font := GS.sheet_name()
+	var tall := roundf(TALL * k)
+	var point := roundf(POINT * k)
+	var pad := roundf(PAD * k)
+	var gap := roundf(GAP * k)
+	var glyph := roundf(GLYPH * k)
+	var cut := roundf(CHAMFER * k)
+	var segments := []
+	var x := 0.0
+	for part: Array in parts:
+		var left := x
+		var first := segments.is_empty()
+		x += pad if first else point + (gap if part[3].is_empty() else 0.0)
+		var start := x
+		var icons := []
+		for id: String in part[3]:
+			icons.append({"id": id, "rect": Rect2(x, roundf((tall - glyph) * 0.5), glyph, glyph)})
+			x += glyph
+		if not icons.is_empty():
+			x += gap
+		var sizes := [part[4], part[5]].map(func(line: Array) -> int: return Kit.px(minf(line[1], most), k))
+		var y := (tall - font.get_height(sizes[0]) - font.get_height(sizes[1])) * 0.5
+		var lines := []
+		var wide := 0.0
+		for i in 2:
+			var text: String = part[4 + i][0]
+			var box := Rect2(x, y, ceilf(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, sizes[i]).x), font.get_height(sizes[i]))
+			lines.append({"text": text, "px": sizes[i], "rect": box, "base": Vector2(x, roundf(y + font.get_ascent(sizes[i])))})
+			y = box.end.y
+			wide = maxf(wide, box.size.x)
+		x += wide
+		var inner := Rect2(start, 0.0, x - start, tall)
+		x += gap if not first else pad
+		var shape := PackedVector2Array([Vector2(x, 0), Vector2(x + point, tall * 0.5), Vector2(x, tall)])
+		shape.append_array([Vector2(cut, tall), Vector2(0, tall - cut), Vector2(0, cut), Vector2(cut, 0)] if first
+			else [Vector2(left, tall), Vector2(left + point, tall * 0.5), Vector2(left, 0)])
+		segments.append({"id": part[0], "fill": part[1], "ink": part[2], "shape": shape, "box": inner, "icons": icons, "lines": lines})
+	return {"size": Vector2(x + point, tall), "segments": segments, "outline": PackedVector2Array([Vector2(cut, 0), Vector2(x, 0),
+		Vector2(x + point, tall * 0.5), Vector2(x, tall), Vector2(cut, tall), Vector2(0, tall - cut), Vector2(0, cut), Vector2(cut, 0)])}
+
+
+## True when the words fit this room. hud.gd asks on every layout, so an unchanged pill is not measured again.
+func fit(k: float, room: float) -> bool:
+	if _fitted != [info, k, room]:
+		_fitted = [info, k, room]
+		spec = layout(info, k, room)
+		size = spec.get("size", Vector2.ZERO)
+		queue_redraw()
+	return size.x <= room
+
+
+## The hover: what it does, then when to Brace.
+func words() -> String:
+	return (str(info.get("say", "")) + "\n" + str(info.get("when_tip", ""))).strip_edges()
+
+
+## self_modulate and not modulate: a pill still fading in already takes the pointer (hud.gd over_ui).
+func arrive(still: bool) -> void:
+	self_modulate.a = 1.0 if still else 0.0
+	set_process(not still)
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	set_process(false)
+
+
+func _process(dt: float) -> void:
+	self_modulate.a = minf(1.0, self_modulate.a + minf(dt, 0.05) / FADE)   # a slow frame never skips the fade
+	set_process(self_modulate.a < 1.0)
+
+
+func _draw() -> void:
+	if spec.is_empty():
+		return
+	var line := size.y / TALL
+	draw_polyline(spec["outline"], Color(BLACK, 0.9), 5.0 * line, true)
+	for part: Dictionary in spec["segments"]:
+		draw_colored_polygon(part["shape"], part["fill"])
+		for icon: Dictionary in part["icons"]:
+			draw_texture_rect(Icons.glyph(icon["id"]), icon["rect"], false, part["ink"])
+		for row: Dictionary in part["lines"]:
+			draw_string(GS.sheet_name(), row["base"], row["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, row["px"], part["ink"])
+	draw_polyline(spec["outline"], Kit.colour(&"edge_lit"), 1.5 * line, true)

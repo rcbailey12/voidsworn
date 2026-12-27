@@ -14,7 +14,8 @@ extends SceneTree
 #   10 every changed card and the longest retreat prompt fit at four window sizes and three UI scales
 #   11 issue 4568: the objective hover says which losses only force a retreat, and that a flagship fight has no retreat
 #   12 issue 4568: an Eclipse hull's card says the highest-CP ship to fall is the one that comes back
-#   13 issue 4568: the boss warning says what the Command will do, under its banner, at every window size and UI scale
+#   13 issues 4568 and 4799: the boss warning pill names the Command and what it does, its hover says the whole effect, and no
+#      banner or toast repeats it, at every window size and UI scale
 # Items 2, 4, 5, 6 and 9 run on a bare battle with the real rules. Prints one PASS or FAIL line for each item.
 # Run: godot --headless --path godot --script res://scenes/battle/test/battle_feel_ux1_burn5_check.gd
 
@@ -1149,39 +1150,63 @@ func _archive_words() -> void:
 
 
 func _boss_warning(b: Bare) -> void:
-	_deal(b, "s1")
-	var boss: Dictionary = b.VU[str(b.api.R.caps("enemy")[0]["id"])]
 	var was := root.size
 	root.content_scale_size = Vector2i.ZERO
-	var effects := {"meridian": "Every enemy ship fires a free extra volley at the best target in range, with +25% damage.",
-		"hullbreakers": "Every enemy ship gains +3 movement and +1 turn, and your fire loses 20 accuracy against them.",
-		"chorus": "Every enemy ship repairs 35% of its hull.", "eclipse": "Every enemy ship repairs 35% of its hull.",
-		"glasswrights": "All enemy shields refill and enemy ships take 50% less hull damage.",
-		"sunward": "Torpedoes reload at once and every enemy ship deals +45% damage."}
-	var commands: Dictionary = b.TBL["BOSS_CMD"]
-	_check(commands.size() == effects.size(), "every boss Command is read")
-	for size: Vector2i in [Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]:
-		root.size = size
-		for sc: float in [1.0, 1.15, 1.3]:
-			UiScale.set_player(sc)
-			b.hud._rebuild()
-			for fac: String in effects:
-				boss["fac"] = fac
+	# each faction's boss, the pill's two lines about its Command, and the effect the hover says first
+	var rows := {"meridian": ["h_boss", "REGISTRY VOLLEY", "ALL SHIPS FIRE", "Every enemy ship fires a free extra volley at the best target in range, with +25% damage."],
+		"hullbreakers": ["c_boss", "BURN AND RAM", "RAM AND CLOSE IN", "Every enemy ship gains +3 movement and +1 turn, and your fire loses 20 accuracy against them."],
+		"chorus": ["b_boss", "BIO-FLEET REGROWTH", "EVERY SHIP REPAIRS", "Every enemy ship repairs 35% of its hull."],
+		"eclipse": ["d_boss", "RESTORE FROM THE ARCHIVE", "EVERY SHIP REPAIRS", "Every enemy ship repairs 35% of its hull."],
+		"glasswrights": ["i_boss", "PRISM WARD", "SHIELDS REFILL", "All enemy shields refill and enemy ships take 50% less hull damage."],
+		"sunward": ["ascendant", "SUNWARD WRATH", "TORPEDOES RELOAD", "Torpedoes reload at once and every enemy ship deals +45% damage."]}
+	_check(b.TBL["BOSS_CMD"].size() == rows.size(), "every boss Command is read")
+	var shown := 0
+	for fac: String in rows:
+		_deal(b, {"seed": 4568, "kind": "boss", "fac": fac, "enemies": [rows[fac][0]], "admiral": "vex", "fleet": ["penitent"], "obj": "rout",
+			"shape": "open", "map": "open", "dep": "line", "sector": 1})
+		var R = b.api.R
+		R.B["cmdENext"] = null
+		R.B["cmdEUsed"] = false
+		R.B["round"] = 3
+		R.events.clear()
+		R.bossCmdTick()   # the rules' own warning
+		var warning: Array = R.events.filter(func(e): return e["t"] == "command_warning")
+		_check(warning.size() == 1, "%s: the rules warn once" % fac)
+		if warning.is_empty():
+			continue
+		for size: Vector2i in [Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]:
+			root.size = size
+			for sc: float in [1.0, 1.15, 1.3]:
+				UiScale.set_player(sc)
+				b.hud._rebuild()
+				b.hud.set_watch({})
+				b.hud.banner("", Color.WHITE, 0.0)
+				b.hud.toast("")
+				b.sfx.asked.clear()
 				var at := "%s at %dx%d, %.2f" % [fac, size.x, size.y, sc]
-				b._play_event({"t": "command_warning", "side": "enemy", "id": commands[fac]["id"], "round": 2, "unit": boss["id"]})
+				b._play_event(warning[0])
 				await process_frame
 				await process_frame
-				var head: Label = b.hud.banner_lbl
-				var line: Label = b.hud.toast_lbl
-				_check(head.text == (str(commands[fac]["n"]) + " next round").to_upper() and line.text == effects[fac], "%s: '%s' says '%s'" % [at, head.text, line.text])
-				_check(is_equal_approx(b.hud._banner_dur, 2.6) and b.hud._toast_t > 2.0, "%s: both stay long enough to read" % at)
+				var pill = b.hud.threat_pill
+				var place: Rect2 = b.hud.watch_rect()
 				var screen := Rect2(Vector2.ZERO, Vector2(size))
-				_check(screen.encloses(head.get_global_rect()) and screen.encloses(line.get_global_rect()), "%s: both are on the screen (%s, %s)" % [at, head.get_global_rect(), line.get_global_rect()])
-				_check(line.get_global_rect().position.y >= head.get_global_rect().end.y, "%s: the effect is under the name (%s, %s)" % [at, head.get_global_rect(), line.get_global_rect()])
-				_check(line.get_visible_line_count() == line.get_line_count() and line.get_minimum_size().x <= line.size.x + 1.0, "%s: no word is cut off" % at)
+				_check(place.has_area() and screen.encloses(place), "%s: the pill is on the screen (%s)" % [at, place])
+				var lines: Array = pill.spec.get("segments", [{"lines": []}])[0]["lines"]
+				_check(lines.map(func(line): return line["text"]) == rows[fac].slice(1, 3), "%s: it names the Command and the fact (%s)" % [at, lines])
+				for line: Dictionary in lines:
+					var wide: float = pill.GS.sheet_name().get_string_size(line["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, line["px"]).x
+					_check(wide <= line["rect"].size.x and pill.spec["segments"][0]["box"].encloses(line["rect"]), "%s: '%s' is whole" % [at, line["text"]])
+				pill.mouse_entered.emit()
+				var hover: String = b.hud.dtip_text.get_parsed_text()
+				_check(b.hud.dtip.visible and hover.get_slice("\n", 0) == rows[fac][3] and screen.encloses(b.hud.dtip.get_global_rect()), "%s: the hover says '%s'" % [at, hover])
+				pill.mouse_exited.emit()
+				_check(not b.hud.dtip.visible, "%s: the hover goes with the pointer" % at)
+				_check(b.hud.banner_lbl.text == "" and b.hud.toast_lbl.text == "", "%s: nothing repeats it ('%s', '%s')" % [at, b.hud.banner_lbl.text, b.hud.toast_lbl.text])
+				_check(b.sfx.asked.map(func(cue): return cue[0]) == ["ui_alert"], "%s: one alert (%s)" % [at, b.sfx.asked])
+				shown += 1
+	_check(shown == 72, "72 warnings shown, not %d" % shown)
+	await create_timer(1.0, false).timeout   # the last warnings' own beats end before the battle goes
+	_check(b.hud.watch_rect().has_area(), "the pill stays after the warning's beat")
 	UiScale.set_player(1.0)
 	root.size = was
-	b.hud.banner("", Color.WHITE, 0.0)
-	b.hud.toast("")
-	await create_timer(1.0, false).timeout   # the last warnings' own beats end before the battle goes
 	_item("13", "the boss warning says what is coming")
