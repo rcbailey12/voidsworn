@@ -464,8 +464,8 @@ func _diamonds() -> void:
 		"N revived Eclipse boss %s draws filled (certain) diamond even when non-adjacent" % bid)
 	chart._fill_card(boss_node)
 	var boss_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
-	_check(boss_txt.contains("Flagship rematch against") and boss_txt.contains("Hunter flagship rematch (confirmed)") and not boss_txt.contains("Elite fight against") and not boss_txt.contains("guaranteed next") and not boss_txt.contains("1 per sector"),
-		"N non-adjacent revived Eclipse boss stop names flagship rematch (confirmed), never Elite fight or guaranteed next")
+	_check(boss_txt.contains(str(View.hunter(c)["full"])) and boss_txt.contains("Hunter flagship rematch (confirmed)") and not boss_txt.contains("Elite fight against") and not boss_txt.contains("guaranteed next") and not boss_txt.contains("1 per sector"),
+		"N non-adjacent revived Eclipse boss stop names him and the flagship rematch (confirmed), never Elite fight or guaranteed next")
 	var la_tip := (str(ui._look_ui["hunt"].tooltip_text) if ui._look_ui.has("hunt") else "").replace("\n", " ")
 	_check(la_tip.contains("filled diamond") and la_tip.contains("flagship rematch") and not la_tip.contains("hollow diamond") and not la_tip.contains("1 per sector") and not la_tip.contains("one meeting for this sector"),
 		"N LookAhead tooltip names filled diamond and flagship rematch without 1-per-sector claim (%s)" % la_tip)
@@ -500,8 +500,8 @@ func _diamonds() -> void:
 			"N adjacent revived Eclipse boss %s stays certain with filled diamond" % bid)
 		chart._fill_card(boss_node)
 		var adj_boss_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
-		_check(adj_boss_txt.contains("Flagship rematch against") and adj_boss_txt.contains("Hunter flagship rematch (guaranteed next)") and not adj_boss_txt.contains("Elite fight against") and not adj_boss_txt.contains("1 per sector"),
-			"N adjacent revived Eclipse boss card says Flagship rematch (guaranteed next), never Elite fight or 1 per sector")
+		_check(adj_boss_txt.contains(str(View.hunter(c)["full"])) and adj_boss_txt.contains("Hunter flagship rematch (guaranteed next)") and not adj_boss_txt.contains("Elite fight against") and not adj_boss_txt.contains("1 per sector"),
+			"N adjacent revived Eclipse boss card names him and the flagship rematch (guaranteed next), never Elite fight or 1 per sector")
 		var adj_btn := _row(bid)
 		var adj_row_tip := ""
 		if adj_btn != null:
@@ -608,7 +608,7 @@ func _r177() -> void:
 # ---------------------------------------------------------------- W: a hurt fleet and no repair before the flagship
 func _hurt() -> void:
 	var chart = ui.map3d
-	_hunter(0.0, false, float(c.RUN["sector"]))   # met this sector: no Hunter callout in the way of the tip card
+	_hunter(0.0, false, float(c.RUN["sector"]))   # met this sector: no Hunter lines on the stop card
 	for s in c.RUN["fleet"]: s["hp"] = floor(float(c.derive(s)["maxHp"]) * 0.3)
 	await _refresh()
 	_check(intel.fleet_condition()["hurt"], "W the fleet is hurt")

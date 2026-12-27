@@ -44,8 +44,9 @@ const TOKEN_OFF := Vector3(0.0, 1.8, 3.0)   # where the fleet holds over a stop 
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1448: the map's clicks use the same ui cues as the buttons   # Lime Tactical pieces for the map words (issue #344)
 const ModalFocus = preload("res://ui/theme/modal_focus.gd")
-const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: ivory markers and the Hunter callout
+const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: ivory markers and the Hunter's diamond
 const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Hunter, read only
+const StopCard = preload("res://ui/campaign/stop_card.gd")   # issue 4781: what the one hover card shows
 const COL_W := 540.0          # the briefing column over the left of the chart (campaign_ui.gd)
 const NO_REPAIR := "No repair before boss"   # issue 4012: the hurt-fleet warning's words, with the kit's warning shape
 const BACKDROP_K := 0.7       # the backdrop's strength (issue 4030: lifted from 0.5 so the nebula and stars read; the core stays black)
@@ -2177,7 +2178,7 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 	_update_wake()
 	overlay.visible = not backdrop
 	if backdrop:
-		card.visible = false; return
+		_hide_card(); return
 	overlay.queue_redraw()
 	_update_card()
 
@@ -2432,7 +2433,6 @@ func _draw_overlay() -> void:
 	hunter_possible_marks.clear()
 	hunter_ghost_marks.clear()
 	warn_marks.clear()
-	hunter_callout_rect = Rect2()
 	_exit_gate_marker_drawn = false
 	_exit_gate_marker_pos = Vector2.ZERO
 	var C = _C()
@@ -2499,7 +2499,7 @@ func _draw_overlay() -> void:
 					hunter_possible_marks[id] = hpos
 				_hunter_marks[id] = hpos
 				var h_half := 9.0 * s if certain else (GHOST_DIAMOND_R + 2.0) * s
-				if not _icon_hits.has(id) or not _icon_hits[id].has_point(hpos):   # the diamond itself opens the callout too
+				if not _icon_hits.has(id) or not _icon_hits[id].has_point(hpos):   # the diamond itself opens his card too
 					var dbox = Rect2(hpos - Vector2.ONE * h_half, Vector2.ONE * h_half * 2.0)
 					_icon_hits[id] = _icon_hits[id].merge(dbox) if _icon_hits.has(id) else dbox
 					taken.append(_icon_hits[id])   # his diamond too, or a name could stand on it and take its hover
@@ -2576,57 +2576,18 @@ func _draw_overlay() -> void:
 		var t2 = "Space or click to skip"; var fr = _free_rect()
 		var w3 = _text_width(f14, int(17 * s), t2)
 		GS.halo_text(overlay, f14, Vector2(fr.get_center().x - w3 * 0.5, fr.end.y + 40.0 * s), t2, int(17 * s), GS.TEXT2, s)
-	_draw_hunter_callout(s, left, sun_rect)
 	if not _flying and not _controls_covered() and _body_hits.has(_hot):
 		var body: Rect2 = _body_hits[_hot]
 		var color := GS.TEXT if _hot_by_key else GS.MAP_EMBER
 		if body.position.x >= left and (has_focus() if _hot_by_key else av.has(_hot)):
 			overlay.draw_rect(hover_frame(_hot, s).grow(3.0 * s), color, false, max(2.0, 2.0 * s))
 
-# Issue 3809 (D2 hunter): the Hunter's callout. It shows only while the pointer (or the arrow keys) rests on a stop he holds,
-# never changes the picked jump, and keeps off the column, the sun and the words already drawn. hunter_callout_rect is where
-# it was drawn last frame (empty when hidden), for the tip card and the headless check.
+# Issue 3809 (D2 hunter), issue 4781: his stops open the same card as every other stop. hunter_callout_rect is that card's box
+# while it shows one of them, and empty otherwise.
 var _hunter_marks := {}
 var hunter_certain_marks := {}
 var hunter_possible_marks := {}
 var hunter_callout_rect := Rect2()
-func _hunter_callout_on() -> bool:   # the one Hunter popover is up: the stop's tip card stays away (Neon r1, one popup)
-	if _flying or _hot == "" or not _hunter_marks.has(_hot) or _controls_covered(): return false
-	var N = View.hunter(_C())
-	return not N.is_empty() and not N["dead"]
-func _draw_hunter_callout(s: float, left: float, sun_rect: Rect2) -> void:
-	if not _hunter_callout_on(): return
-	var C = _C(); var N = View.hunter(C)
-	var S = View.stop(C, _nodes[_hot]["n"])
-	var certain := bool(_nodes[_hot].get("hunter_certain", false))
-	var is_next := _avail().has(_hot)
-	var head_txt := "HUNTER" if certain else "POSSIBLE HUNTER"
-	var boss_only := bool(C.hunterBossOnly(View.hunter_read(C)))
-	var what := "Possible Hunter intercept (1 meeting per sector)"
-	if certain:
-		if S["kind"] in ["shipyard", "drydock", "event"]:
-			what = "Hunter fight, then use the stop"
-		elif boss_only:
-			what = "Hunter flagship rematch (guaranteed next)" if is_next else "Hunter flagship rematch (confirmed)"
-		else:
-			what = "Hunter meeting (guaranteed next)" if is_next else "Hunter meeting (confirmed)"
-	var lines = [[head_txt, GS.sheet_medium(), 19, GS.HUNTER], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
-	if S.has("core_hint"): lines.append([S["core_hint"], GS.sheet_body(), 17, GS.TEXT2])
-	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: his elite stop's previewed salvage pair
-	if offer != "": lines.append([offer, GS.sheet_body(), 17, GS.TEXT])
-	var anchor: Vector2 = _hunter_marks[_hot]
-	var sz = Frames.callout_size(lines, s); var off = 28.0 * s
-	var cands = [anchor + Vector2(off, -off - sz.y), anchor + Vector2(-off - sz.x, -off - sz.y), anchor + Vector2(off, off), anchor + Vector2(-off - sz.x, off)]
-	var at: Vector2 = cands[0]; var best = INF
-	for ci in cands.size():
-		var r = Rect2(cands[ci], sz); var cost = float(ci)
-		if r.position.x < left + 8.0 * s or r.end.x > size.x - 8.0 * s or r.position.y < 8.0 * s or r.end.y > size.y - 8.0 * s: cost += 1e6
-		if r.intersects(sun_rect): cost += 1e4
-		for w in _words:
-			var ov = r.intersection(w); cost += ov.size.x * ov.size.y * 0.01
-		if cost < best: best = cost; at = cands[ci]
-	hunter_callout_rect = Frames.draw_callout(overlay, anchor, at.round(), lines, s)
-	_words.append(hunter_callout_rect)
 
 # Issue 4054 A5: the hover and focus frame takes in the stop's model, its type icon and any Hunter diamond above it, so
 # the orange box never slices the marker. hover_frame_rect keeps the last frame drawn for the headless check.
@@ -2701,18 +2662,15 @@ var _words: Array = []        # where the map's words were drawn last frame: the
 var _caption_hits := {}
 var _icon_hits := {}
 var _body_hits := {}
-# The tip card previews an unpicked stop on hover, or a distant stop when the arrow keys reach it:
-# the name, what it is and against whom, the danger as
-# four pips and a word (or the stop's one-line note), a modifier or an unusual board, the reward, the Hunter line in red
-# where true, and the safest and the richest way on from it to the flagship (the old hover card's route planner).
+# The one box on the map (stop_card.gd). It opens for an unpicked stop on hover, for a distant stop when the arrow keys reach it, and
+# for any stop where the Hunter waits. A route row that is pointed at has a card of its own, so then this one stays away.
 func _update_card() -> void:
 	var C = _C()
 	if _hot == "" or _flying or not _nodes.has(_hot) or _controls_covered() or C.RUN.get("pos") == _hot:
-		card.visible = false; return
-	if _avail().has(_hot) and (_hot_by_key or _hot_by_row or _hot == str(ui.picked)):
-		card.visible = false; return
-	if _hunter_callout_on():
-		card.visible = false; return
+		_hide_card(); return
+	var his := bool(_nodes[_hot].get("hunter", false))
+	if _avail().has(_hot) and (_hot_by_row or not his and (_hot_by_key or _hot == str(ui.picked))):
+		_hide_card(); return
 	var ck = _hot + "|" + str(_routes.size()) + "|" + str(_danger.get(_hot, {}).get("ratio", 0)) + "|" + str(ui.k)
 	if ck != _card_key:   # the words only change with the stop, its routes or its danger
 		_card_key = ck; _fill_card(_nodes[_hot]["n"])
@@ -2733,58 +2691,20 @@ func _update_card() -> void:
 	at.x = clamp(at.x, float(ui.px(COL_W + 8.0)), size.x - cs.x - float(ui.px(8)))
 	at.y = clamp(at.y, float(ui.px(8)), size.y - cs.y - float(ui.px(8)))
 	card.position = at.round()
+	hunter_callout_rect = Rect2(card.position, cs) if his else Rect2()
+func _hide_card() -> void:
+	card.visible = false; hunter_callout_rect = Rect2()
 func _fill_card(n: Dictionary) -> void:
-	var C = _C(); var S = View.stop(C, n)
-	for ch in card_box.get_children(): card_box.remove_child(ch); ch.queue_free()
+	var id := str(n["id"])
 	card.add_theme_stylebox_override("panel", GS.tip(ui.k))
-	var tw = 320.0   # the tip's text width at 1080: a small card, long lines wrap
-	card_box.custom_minimum_size.x = ui.px(tw)
-	var add = func(t: String, col: Color, f: Font = null, size: float = 17):
-		var pr = ui.para(t, size, 24, col, tw, 3, f); card_box.add_child(pr[0])
-	var done = C.jt(n.get("done")); var cut_off = not done and not _reachable.has(str(n["id"]))
-	add.call(S["name"], GS.TEXT, GS.sheet_medium(), 21)
-	add.call(str(S.get("what_tip", S["what"])) + (" (passed)" if done else ""), GS.TEXT2)
-	var dg: Dictionary = _danger.get(str(n["id"]), {})
-	if S["fight"] and not done and not dg.is_empty():
-		var h = HBoxContainer.new(); h.add_theme_constant_override("separation", ui.px(8)); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		h.add_child(GS.pips(ui.k, float(dg["level"]))); h.add_child(ui.tl("%s (estimate)" % dg["band"], 17, 24, GS.TEXT)); card_box.add_child(h)
-	var extra: Array = []
-	if S["mod"] != "": extra.append(S["mod"])
-	if S["shape"] != "": extra.append(S["shape"] + " board")
-	if S["place"] != "": extra.append(S["place"])
-	if not extra.is_empty() and not done: add.call(", ".join(PackedStringArray(extra)), GS.TEXT2)
-	if S["reward"] != "": add.call("Reward " + S["reward"], GS.TEXT2)
-	if S.has("core_hint"): add.call(S["core_hint"], GS.TEXT)
-	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: the elite's previewed salvage pair
-	if offer != "" and not done: add.call(offer, GS.TEXT)
-	if S["hunter"]:
-		var is_next := _avail().has(str(n["id"]))
-		var boss_only := bool(C.hunterBossOnly(View.hunter_read(C)))
-		var h_line := "Possible Hunter intercept (1 meeting per sector)"
-		if bool(S.get("hunter_certain", false)):
-			if boss_only:
-				h_line = "Hunter flagship rematch (guaranteed next)" if is_next else "Hunter flagship rematch (confirmed)"
-			else:
-				h_line = "Hunter meeting (guaranteed next)" if is_next else "Hunter meeting (confirmed)"
-		add.call(h_line, GS.HUNTER)
-	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
-	if not _routes.is_empty() and not done and not cut_off:
-		var fc = intel.fleet_condition()
-		for r in _routes:
-			var st = r["st"]
-			var t = "%s way on: %d fight%s%s, %d repair stop%s, %d shipyard%s" % [r["name"], st["fights"], "" if st["fights"] == 1 else "s", (" (%d elite)" % st["elites"]) if st["elites"] > 0 else "", st["repairs"], "" if st["repairs"] == 1 else "s", st["shops"], "" if st["shops"] == 1 else "s"]
-			if r["name"] == "Richest":   # what it pays, the counts that are not zero
-				var pay: Array = ["%d fight%s" % [st["fights"], "" if st["fights"] == 1 else "s"]]
-				if st["boons"] > 0: pay.append("%d %s" % [st["boons"], ui.term("boon") if st["boons"] == 1 else ui.term("boons")])
-				if st["refits"] > 0: pay.append("%d refit%s" % [st["refits"], "" if st["refits"] == 1 else "s"])
-				if st["relics"] > 0: pay.append("%d %s" % [st["relics"], ui.term("relic")])
-				if st["shops"] > 0: pay.append("%d shipyard%s" % [st["shops"], "" if st["shops"] == 1 else "s"])
-				t = "Richest way on: " + ", ".join(PackedStringArray(pay))
-			t += ", worst " + str(st["worst_name"])
-			add.call(t, GS.TEXT2)
-			if fc["hurt"] and not st["repair_before_boss"]:   # issue 4012 (R177): the warning shape and three words; the sentence is on the rail's hover
-				var wr = HBoxContainer.new(); wr.name = "NoRepair"; wr.add_theme_constant_override("separation", ui.px(8)); wr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				wr.add_child(Frames.mark(ui.k, &"warn")); wr.add_child(ui.tl(NO_REPAIR, 17, 24, GS.TEXT)); card_box.add_child(wr)
+	StopCard.fill(card_box, ui, n, {"danger": _danger.get(id, {}), "ships": _card_ships(n), "next": _avail().has(id),
+		"cut_off": not _reachable.has(id), "routes": _routes, "no_repair": NO_REPAIR if intel.fleet_condition()["hurt"] else ""})
+# The ships _enemy_fleet put at this stop: the same seeded group, classes and hull codes, so the card and the map always agree.
+func _card_ships(n: Dictionary) -> Array:
+	if not n["type"] in ["battle", "elite", "boss"]: return []
+	var C = _C(); var fac = C.or_(C.nodeFaction(n), C.RUN["map"]["fac"])
+	return System.fight_group(n, int(C.RUN["sector"]), int(_danger.get(n["id"], {}).get("level", 1))).map(func(member):
+		return {"code": _code_for(fac, _member_class(fac, member)), "length": member["length"]})
 
 # ---------------- input: hover previews a stop, click picks a route, double-click or Enter and Space fly it ----------------
 func _set_hot(h: String) -> void:
@@ -2920,7 +2840,7 @@ func fly_to(id: String) -> void:
 		return
 	if _flying or loading or backdrop or token == null or not _avail().has(id) or not _nodes.has(id) or _C().modal_d != null: return
 	_cancel_arrival_tween()
-	_flying = true; card.visible = false; _drag = false
+	_flying = true; _hide_card(); _drag = false
 	Kit.play("ui_map_fleet_jump")
 	_flight_id = id; _flight_time = 0.0; _flight_rotation = token.quaternion
 	var a = token.position; var b = _nodes[id]["pos"] + TOKEN_OFF + Vector3(0, _nodes[id]["top"], 0)
