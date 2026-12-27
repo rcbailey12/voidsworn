@@ -1,0 +1,342 @@
+extends SceneTree
+## Refs #4876. Progression as three pillars: the tabs and the six old routes, the orders each page still takes, and every
+## career fact on Triumphs. The career is written by career.gd itself, so a changed record shape fails here too.
+
+const Guard := preload("res://tools/ci/check_guard.gd")
+const Campaign := preload("res://campaign/campaign.gd")
+const UI := preload("res://ui/campaign/campaign_ui.gd")
+const Story := preload("res://story/story.gd")
+const Scale := preload("res://ui/ui_scale.gd")
+const Caches := preload("res://render/static_caches.gd")
+const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(1280, 1024)]
+const ROUTES := {"variants": "Armory", "legacy": "Armory", "mastery": "Doctrine", "favour": "Doctrine", "heat": "Doctrine", "fallen": "Triumphs"}
+const TABS := {"Armory": "variants", "Doctrine": "mastery", "Triumphs": "fallen"}
+const FACTIONS := ["Sunward Crusade", "Meridian Directorate", "Ashfall Hullbreakers", "The Chorus", "The Glasswrights", "Eclipse"]
+
+var C := Campaign.new()
+var ui := UI.new()
+var story := Story.new()
+var checks := 0
+var failures := 0
+
+
+func _init() -> void:
+	Guard.arm(self, "pt10_progression_m2a_check", 160.0)
+	_run.call_deferred()
+
+
+func check(ok: bool, why: String) -> void:
+	checks += 1
+	if ok: return
+	failures += 1
+	if failures <= 24: printerr("FAIL: " + why)
+
+
+func _run() -> void:
+	root.content_scale_size = Vector2i.ZERO
+	root.size = SIZES[1]
+	check(C.load_tables() == "", "campaign tables")
+	C.fixed_clock = true
+	C.teaching_tips = false
+	C.persist_on = false
+	story.name = "Story"
+	story.C = C
+	story.career.persist = false
+	root.add_child(story)
+	ui.use_3d_map = false
+	root.add_child(ui)
+	ui.bind(C)
+	ui.teaching.disabled = true
+	await _routes()
+	await _fresh()
+	await _veteran()
+	await _older_wins()
+	await _goals()
+	await _renown()
+	await _orders()
+	await _exits()
+	Scale.set_player(1.0)
+	ui.queue_free()
+	story.queue_free()
+	for i in 4: await process_frame
+	Caches.clear_all()
+	print("pt10_progression_m2a_check: %d checks, %d failed" % [checks, failures])
+	quit(1 if failures else 0)
+
+
+# ---------------------------------------------------------------- profiles
+func _reset(playtest := false) -> void:
+	C.RUN = null
+	C.SAVED_RUN = null
+	C.META = C.migrateMeta(C.defaultMeta())
+	C.META.opts.playtestAll = playtest
+	ui._end_return = false
+	story.career.P = story.career.default_profile()
+
+
+func _ship(uid: String, tpl: String, title: String, mk := 1) -> Dictionary:
+	return {"uid": uid, "tpl": tpl, "name": title, "mk": mk, "hp": 30, "mods": [], "cap": {"full_name": "Captain " + uid, "rank": 0, "perks": []}}
+
+
+# One finished run through the career's own recorders: a won battle, then the run's end.
+func _fly(t0: int, admiral: String, heat: Array, fleet: Array, level := "standard", won := true, kills := 0, boons := {}) -> void:
+	var run := {"t0": t0, "admiral": admiral, "fac": C.ADMIRALS[admiral].fac, "sector": 3, "heat": heat, "fleet": fleet, "flagUid": fleet[0].uid,
+		"boons": boons.keys().map(func(id): return {"id": id, "r": 0})}
+	story.career.note_level(run, level)
+	var units := [{"id": "p", "side": "player", "name": "P", "dead": false}]
+	for i in kills: units.append({"id": "e%d" % i, "side": "enemy", "name": "E", "dead": true})
+	story.career.record_battle(run, {"cfg": {"kind": "battle"}, "units": units, "usage": {}, "round": 9, "boonStats": boons, "over": "win", "finished": true}, "win")
+	story.career.record_run_end(run, won, C.ADMIRALS[admiral].n)
+	C.META.stats.runs += 1
+	C.META.stats["wins" if won else "losses"] = C.z0(C.META.stats.get("wins" if won else "losses")) + 1
+
+
+func _veteran_profile(playtest: bool) -> void:
+	_reset(playtest)
+	_fly(1, "kassar", C.HEAT.keys(), [_ship("a", "h_vanguard", "Bright Censure")])
+	_fly(2, "vex", [], [_ship("a", "penitent", "Remembered Noon")], "standard", true, 4)
+	_fly(3, "matriarch", ["h_flag"], [_ship("a", "b_razor", "Ninth Hunger")], "standard", false)
+	_fly(4, "nekhet", ["h_flag", "h_hunted"], [_ship("a", "d_harvester", "Cold Archive", 3), _ship("b", "d_scythe", "Lull"), _ship("c", "d_scythe", "Hush"), _ship("d", "d_jackal", "Nocturne", 2)],
+		"veteran", true, 9, {"s_arc": 14, "i_brace": 2})
+	story.career.award("feat_eclipse_fold")
+	C.META.opts.lastFac = "eclipse"
+	C.META.renown = 46.0
+	C.META.favour = {"rook": 19.0, "iron": 4.0}
+	C.META.mastery = {"vex": 17.0, "matriarch": 340.0}
+	C.META.fallen = C._migrate_fallen([
+		{"name": "Commander Alexandros Vance-Keller", "ship": "Sunward Martyr of the Ninth Pyre", "fac": "sunward", "rank": 3, "sector": 3,
+			"loss": {"battle": 9, "round": 6, "killer_ship_name": "Meridian Directorate Dreadnought", "weapon_name": "Heavy sear flank battery"}},
+		{"name": "Talia Orlova", "ship": "Vigil of Ash", "fac": "hullbreakers", "rank": 2, "sector": 2}], "sunward", "test")
+
+
+# ---------------------------------------------------------------- reading the page
+func _open(tab: String) -> void:
+	C.act("progTab", tab)
+	for i in 5: await process_frame
+
+
+func _shown(type: String, from: Node = null) -> Array:
+	return (from if from != null else ui.page_box).find_children("*", type, true, false).filter(func(n): return n.is_visible_in_tree() and not n.is_queued_for_deletion())
+
+
+func _words(from: Node = null) -> Array:
+	return _shown("Label", from).map(func(l): return l.text).filter(func(t): return t != "")
+
+
+func _tabs() -> Array:
+	var strip: Node = ui.page_box.find_child("ProgressionTabs", true, false)
+	return _shown("Button", strip) if strip != null else []
+
+
+func _asks(act: String) -> Array:
+	return _shown("Button").filter(func(b): return b.get_meta("press_act", "") == act)
+
+
+func _row(title: String) -> Control:
+	for frame in _shown("PanelContainer"):
+		if frame.has_meta("row") and frame.get_meta("row", null).get_meta("row_label", "") == title: return frame
+	return null
+
+
+# [the four seals, the three feat pips] of a faction row, as lit or not.
+func _marks(faction: String) -> Array:
+	var row := _row(faction)
+	if row == null: return []
+	var seals := _shown("TextureRect", row).filter(func(t): return t.has_meta("seal")).map(func(t): return t.get_meta("seal", []))
+	check(seals.map(func(s): return s[0]) == [0, 3, 6, 9], "%s has the seals 0, 3, 6 and 9 (%s)" % [faction, seals])
+	var pips := _shown("ColorRect", row).filter(func(p): return p.tooltip_text != "")
+	return [seals.map(func(s): return s[1]), pips.map(func(p): return p.color == UI.VERD)]
+
+
+func _track() -> Control:
+	return ui.page_box.find_child("UnlockTrack", true, false)
+
+
+# ---------------------------------------------------------------- 1: every route at every size
+func _routes() -> void:
+	for veteran in [false, true]:
+		for window in SIZES:
+			for scale_k in [1.0, 1.3]:
+				root.size = window
+				Scale.set_player(scale_k)
+				if veteran: _veteran_profile(true)
+				else: _reset()
+				for tab in ROUTES:
+					await _open(tab)
+					var tag := "%s %s at %s x%s" % ["veteran" if veteran else "fresh", tab, window, scale_k]
+					check(_tabs().map(func(b): return [b.text, b.get_meta("press_arg", "")]) == TABS.keys().map(func(n): return [n, TABS[n]]), "%s: three tabs (%s)" % [tag, _tabs().map(func(b): return b.text)])
+					check(C.prog_tab == tab and _lit() == ROUTES[tab], "%s: opens %s, shows %s" % [tag, ROUTES[tab], _lit()])
+					_fits(tag)
+	root.size = SIZES[1]
+	Scale.set_player(1.0)
+
+
+# The tab with the ember bar under it.
+func _lit() -> String:
+	for b in _tabs():
+		var bar: Node = b.get_parent().get_child(-1, true)
+		if bar.get("bar") is Rect2 and bar.bar.has_area() and Rect2(b.position, b.size).encloses(bar.bar): return b.text
+	return ""
+
+
+# Nothing runs out of the page, no word is cut, no two texts share a place and no box sits in a box in a box.
+func _fits(tag: String) -> void:
+	var scroll: ScrollContainer = ui._page_scroll
+	var room := scroll.get_global_rect().grow(1)
+	check(scroll.get_child(0).size.x <= scroll.size.x + 1, "%s: the page is no wider than its frame" % tag)
+	var boxes := []
+	for n in _shown("Label", scroll) + _shown("Button", scroll):
+		if n.text == "": continue
+		var r: Rect2 = n.get_global_rect()
+		check(r.position.x >= room.position.x and r.end.x <= room.end.x and n.get_combined_minimum_size().x <= r.size.x + 1, "%s: '%s' fits across" % [tag, n.text.left(40)])
+		check(n.get_combined_minimum_size().y <= r.size.y + 1, "%s: '%s' is not cut" % [tag, n.text.left(40)])
+		if n is Label:
+			var face: Font = n.get_theme_font("font")
+			for word in n.text.split(" "):
+				check(face.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, n.get_theme_font_size("font_size")).x <= r.size.x + 1, "%s: '%s' keeps '%s' whole" % [tag, n.text.left(40), word])
+		for other in boxes:
+			check(not r.grow(-1).intersects(other[0]), "%s: '%s' is clear of '%s'" % [tag, n.text.left(30), other[1].left(30)])
+		boxes.append([r, n.text])
+	for frame in _shown("PanelContainer", scroll):
+		if frame.has_meta("row"): check(not frame.get_parent().get_parent() is PanelContainer, "%s: a row sits on the page, not in a card" % tag)
+
+
+# ---------------------------------------------------------------- 2: Triumphs
+func _fresh() -> void:
+	_reset()
+	await _open("fallen")
+	var words := _words()
+	for text in ["NEXT TRIUMPH", "Win a run", "Bronze Seal", "LAST WINNING FLEET", "No winning fleet yet. Win a run and its fleet is kept here.", "No captain has died yet.", "0/6", "None"]:
+		check(words.has(text), "fresh: Triumphs says '%s'" % text)
+	for f in FACTIONS: check(_marks(f) == [[false, false, false, false], [false, false, false]], "fresh: %s holds nothing (%s)" % [f, _marks(f)])
+	check(not words.has("Fallen") and not words.any(func(t): return t.begins_with("Victor.")), "fresh: the hall is empty")
+
+
+func _veteran() -> void:
+	for playtest in [false, true]:
+		_veteran_profile(playtest)
+		await _open("fallen")
+		var words := _words()
+		var tag := "veteran%s: " % (" in playtest" if playtest else "")
+		# Eclipse won last, on Veteran at Threat 3. Meridian won with all seven modifiers. The Chorus run was lost.
+		var want := {"Eclipse": [[true, true, false, false], 2], "Meridian Directorate": [[true, true, true, true], 0], "Sunward Crusade": [[true, false, false, false], 0]}
+		for f in FACTIONS:
+			var marks := _marks(f)
+			check(marks.size() == 2 and marks[0] == want.get(f, [[false, false, false, false]])[0], tag + "%s seals %s" % [f, marks])
+			check(marks.size() == 2 and marks[1].size() == 3 and marks[1].count(true) == want.get(f, [0, 0])[1], tag + "%s feats %s" % [f, marks])
+		check(words.has("Veteran Threat 3") and words.has("Standard Threat 9") and words.has("Standard Threat 0"), tag + "each faction names its best Threat and setting")
+		for text in ["Beat Threat 6", "Gold Seal", "Threat 3 clear", "Cold Archive Mk III + 2x Eclipse Mote + Eclipse Flare", C.BOONS.s_arc.n, "Beat Threat 6 with the Eclipse", "Threat 3, 9 kills", "Threat 0, 4 kills", "T9", "19/25", "3/6"]:
+			check(words.has(text), tag + "Triumphs says '%s'" % text)
+		check(_words(_row("Beat Threat 6 with the Eclipse")).has("Next") if _row("Beat Threat 6 with the Eclipse") != null else false, tag + "the checklist marks the next triumph")
+		for title in ["Cold Archive", "Remembered Noon", "Bright Censure", "Commander Alexandros Vance-Keller", "Talia Orlova"]:
+			check(_row(title) != null, tag + "%s is in the hall" % title)
+		check(_row("Ninth Hunger") == null, tag + "a lost run is no victor")
+		check(words.any(func(t): return t.ends_with("Battle 9, round 6. Lost to Meridian Directorate Dreadnought with Heavy sear flank battery")), tag + "a loss reads as a sentence")
+		check(not words.any(func(t): return " | " in t or " \u00b7 " in t or "\u2014" in t or "\u2013" in t), tag + "plain sentences, with no pipes")
+
+
+# Runs won before builds and seals were kept, and rows from old saves that lack the later fields.
+func _older_wins() -> void:
+	_reset()
+	C.META.stats.wonFacs = ["hullbreakers", "chorus"]
+	C.META.heatBest = {"hullbreakers": 6.0}
+	story.career.P.history = [{"fac": "glasswrights"}, {"fac": "nobody", "victory": true}, {"fac": "chorus", "victory": true}, {"fac": "chorus", "victory": true, "abandoned": true, "flagship": "Quitter"}]
+	await _open("fallen")
+	var words := _words()
+	check(_marks("Ashfall Hullbreakers")[0] == [true, true, true, false] and _marks("The Chorus")[0] == [true, false, false, false], "older wins keep the campaign's own best Threat")
+	check(words.has("Threat 6 won") and words.has("Won before fleets were recorded.") and words.has("Beat Threat 3"), "older wins say what is known (%s)" % [words])
+	check(not words.any(func(t): return t.ends_with(" kills") or (t.begins_with("Threat ") and t.ends_with(" clear"))) and _row("Quitter") == null, "and guess nothing")
+
+
+func _goals() -> void:
+	for step in [["feat", "Restored From Archive"], ["faction", "Win a run"], ["done", "All Seals Claimed"]]:
+		_reset()
+		_fly(1, "nekhet", C.HEAT.keys(), [_ship("a", "d_harvester", "Cold Archive")])
+		if step[0] != "feat":
+			for id in ["return", "fold", "siphon"]: story.career.award("feat_eclipse_" + id)
+		if step[0] == "done":
+			for a in ["vex", "kassar", "grax", "matriarch", "aelith"]: _fly(2, a, C.HEAT.keys(), [_ship("a", "penitent", "Lead")])
+			for m in story.career.medals_data.medals: story.career.award(m.id)
+		await _open("fallen")
+		check(_words().has(step[1]), "next triumph after %s is '%s'" % [step[0], step[1]])
+	for f in FACTIONS: check(_marks(f) == [[true, true, true, true], [true, true, true]], "a full career lights every mark of %s" % f)
+
+
+# ---------------------------------------------------------------- 3: Renown is shown while it can buy something
+func _renown() -> void:
+	for case in [["fresh", false, false], ["playtest", true, false], ["all owned", false, true], ["playtest, all owned", true, true]]:
+		for tab in ROUTES:
+			_reset(case[1])
+			C.META.renown = 46.0
+			if case[2]:
+				for id in C.LEGACY: C.META.unlocked[id] = true
+				for id in C.HULL_VARIANTS: C.META.variants[id] = true
+				for id in C.ADMIRALS: C.META.admirals[id] = true
+			await _open(tab)
+			var tag := "%s, %s: " % [case[0], tab]
+			var armory: bool = ROUTES[tab] == "Armory"
+			check((_track() != null) == (armory and (not case[2] or (tab == "legacy" and not case[1]))), tag + "unlock track shown %s" % (_track() != null))
+			check(_words().has("Renown") == (not case[1] and not case[2] and tab != "fallen"), tag + "header Renown shown %s" % _words().has("Renown"))
+			check(_words().has("Best Threat") != _words().has("Renown"), tag + "the header shows Renown or Best Threat")
+			check(_words().has("46 Renown to spend") == (armory and case[1] and not case[2]), tag + "playtest keeps the balance beside what it still buys")
+
+
+# ---------------------------------------------------------------- 4: every order still works, from either old route
+func _orders() -> void:
+	for tab in ["variants", "legacy"]:
+		_reset()
+		C.META.renown = 500.0
+		await _open(tab)
+		check(_asks("buyLegacy").size() == 7 and _asks("buyVariant").size() == 12, "%s: 7 upgrades and 12 variants are for sale (%d, %d)" % [tab, _asks("buyLegacy").size(), _asks("buyVariant").size()])
+		for order in [["buyLegacy", "cmd1", "unlocked"], ["buyVariant", "d_harvester_t", "variants"]]:
+			var ask: Array = _asks(order[0]).filter(func(b): return b.get_meta("press_arg", "") == order[1])
+			if ask.is_empty(): check(false, "%s: %s is for sale" % [tab, order[1]]); continue
+			ui._page_scroll.ensure_control_visible(ask[0])
+			for i in 2: await process_frame
+			var at: int = ui._page_scroll.scroll_vertical
+			var paid := [C.META.renown]
+			ask[0].pressed.emit()
+			for i in 6: await process_frame
+			paid.append(C.META.renown)
+			check(C.META[order[2]].get(order[1], false) and paid[1] == paid[0] - float((C.LEGACY if order[0] == "buyLegacy" else C.HULL_VARIANTS)[order[1]].cost), "%s: %s is bought once for its price %s" % [tab, order[1], paid])
+			check(C.prog_tab == tab and absi(ui._page_scroll.scroll_vertical - at) <= 1, "%s: buying %s keeps the page where it was" % [tab, order[1]])
+		check(_asks("buyLegacy").any(func(b): return b.get_meta("press_arg", "") == "cmd2"), "%s: Command authority I opens II" % tab)
+	_reset()
+	C.META.renown = 15.0
+	await _open("variants")
+	var open := _asks("buyVariant").filter(func(b): return not b.disabled).map(func(b): return b.get_meta("press_arg", ""))
+	open.sort()
+	check(_asks("buyLegacy").all(func(b): return b.disabled) and open == ["b_spitter_s", "c_reaver_t", "d_scythe_s", "h_picket_i", "i_wisp_l"], "15 Renown opens only the five variants that cost 15 (%s)" % [open])
+	await _open("mastery")
+	check(_asks("lineage").size() == 24, "all 24 admirals offer their lineage tree (%d)" % _asks("lineage").size())
+	for part in ["CORE SYNC", "THREAT MODIFIERS"] + C.PATRONS.values().map(func(p): return p.n) + C.HEAT.values().map(func(h): return h.n) + C.HEAT.values().map(func(h): return h.d):
+		check(_words().has(part), "Doctrine shows '%s'" % part)
+
+
+func _exits() -> void:
+	_veteran_profile(true)
+	await _open("mastery")
+	for ask in _asks("lineage").filter(func(b): return b.get_meta("press_arg", "") == "vex"): ask.pressed.emit()
+	for i in 4: await process_frame
+	check(C.page.kind == "lineage" and C.page.data.id == "vex", "View lineage tree opens Vex's tree")
+	ui.esc_back()
+	for i in 4: await process_frame
+	check(C.page.kind == "legacy" and _lit() == "Doctrine", "and Back returns to Doctrine")
+	for ask in _tabs().filter(func(b): return b.text == "Triumphs"): ask.pressed.emit()
+	for i in 4: await process_frame
+	check(C.prog_tab == "fallen", "a tab press opens its pillar")
+	for ask in _shown("Button").filter(func(b): return b.text == "Full Career Archive"): ask.pressed.emit()
+	for i in 4: await process_frame
+	var archive: Node = story._career.get_ref() if story._career != null else null
+	check(archive != null, "Full Career Archive opens the Career screen")
+	if archive != null: archive.queue_free()
+	var next := func(): return _shown("Button").filter(func(b): return b.text == "Prepare Next Run")
+	ui._end_return = true
+	await _open("variants")
+	check(next.call().is_empty(), "no next run is offered on the way back to the debrief")
+	ui._end_return = false
+	await _open("fallen")
+	check(next.call().size() == 1, "Prepare Next Run is offered once")
+	for ask in next.call(): ask.pressed.emit()
+	for i in 4: await process_frame
+	check(C.page.kind == "admiral", "and it opens the new run desk (%s)" % C.page.kind)
