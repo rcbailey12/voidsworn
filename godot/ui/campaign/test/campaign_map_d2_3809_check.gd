@@ -5,7 +5,8 @@ extends SceneTree
 # D2 every route row carries only its name, its fight and risk line and its reward line, and the picked row's number is
 #    ivory (no ember outline);
 # D3 Hide fleet folds the fleet away, the choice is written to the map prefs and a fresh UI opens folded;
-# D4 the Hunter callout shows only while a stop he holds is hovered, and hovering never changes the picked jump;
+# D4 a stop the Hunter holds opens the one hover card, which names him (issue 4781: his own callout box is gone), and hovering
+#    never changes the picked jump;
 # D5 the Hunter strip is in the column only when a next jump meets him.
 #   godot --headless --path godot --script res://ui/campaign/test/campaign_map_d2_3809_check.gd
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -224,21 +225,24 @@ func _hunter() -> void:
 	chart._set_hot(plain_id)
 	chart.overlay.queue_redraw()
 	await _frames(4)
-	_check(not chart.hunter_callout_rect.has_area(), "D4 no Hunter callout over a stop he does not hold")
+	_check(not chart.hunter_callout_rect.has_area(), "D4 no Hunter card over a stop he does not hold")
 	chart._set_hot(hunter_id)
 	chart.overlay.queue_redraw()
 	await _frames(4)
-	var r: Rect2 = chart.hunter_callout_rect
-	_check(r.has_area(), "D4 the Hunter callout shows over his stop")
-	_check(str(ui.picked) == picked_before, "D4 hovering his stop leaves the picked jump alone")
 	chart._update_card()
-	_check(not chart.card.visible, "D4 one popup: the stop's tip card stays away while the Hunter callout is up")
+	var r: Rect2 = chart.hunter_callout_rect
+	_check(r.has_area(), "D4 the Hunter card shows over his stop")
+	_check(str(ui.picked) == picked_before, "D4 hovering his stop leaves the picked jump alone")
+	_check(chart.card.visible and r == Rect2(chart.card.position, chart.card.size), "D4 one popup: the stop's card is the only box over his stop, %s against %s" % [str(r), str(chart.card.get_rect())])
+	var said := []
+	_labels(chart.card, said)
+	_check(said.has(str(View.hunter(c)["full"])), "D4 the card names the Hunter %s" % str(said))
 	var col_edge := float(ui.px(UI.COL_W))
-	_check(r.position.x >= col_edge and r.end.x <= 1920.0 and r.position.y >= 0.0 and r.end.y <= 1080.0, "D4 the callout sits on the map, clear of the column %s" % str(r))
+	_check(r.position.x >= col_edge and r.end.x <= 1920.0 and r.position.y >= 0.0 and r.end.y <= 1080.0, "D4 his card sits on the map, clear of the column %s" % str(r))
 	chart._set_hot("")
 	chart.overlay.queue_redraw()
 	await _frames(4)
-	_check(not chart.hunter_callout_rect.has_area(), "D4 the callout goes when the pointer leaves")
+	_check(not chart.hunter_callout_rect.has_area() and not chart.card.visible, "D4 his card goes when the pointer leaves")
 	# D5: the strip follows whether a next jump meets him
 	var meets: bool = ui._routes.any(func(rr): return rr.get("hunter", false))
 	var strip = ui._rail_host.find_child("HunterStrip", true, false)
