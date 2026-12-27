@@ -153,9 +153,21 @@ func _pass(ships: int) -> void:
 		_tip(yard, tag)
 		_column(yard.inspector_scroll, "inspector", tag)
 		if res in WHOLE_SPECS_AT:
+			check(yard._fleet_scroll is Yard.YardFleetColumn and yard._fleet_scroll.get_global_rect().end.x <= yard._stage.global_position.x,
+				tag + ": the fleet stands beside the bay")
+			_column(yard._fleet_scroll, "fleet", tag)
 			_specs_whole(yard, tag)
+		else:
+			check(yard._fleet_scroll is Yard.FleetCardStrip and yard._stage.get_global_rect().encloses(yard._fleet_scroll.get_global_rect()),
+				tag + ": the fleet strip is in the bay")
 		yard._set_tab("broker")
 		await settle(4)
+		var fleet := yard._fleet_scroll.get_global_rect()
+		if res in WHOLE_SPECS_AT:
+			check(fleet.end.x <= yard._tab_drawer.global_position.x, tag + ": fleet left of Broker")
+		else:
+			check(fleet.position.y >= maxf(yard._tab_drawer.get_global_rect().end.y, yard._inspector_panel.get_global_rect().end.y),
+				tag + ": strip below Broker and inspector")
 		_column(yard.market_scroll, "broker", tag)
 		yard._set_tab("drydock")
 		await settle(4)

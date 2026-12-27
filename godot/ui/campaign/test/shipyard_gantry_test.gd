@@ -324,7 +324,7 @@ func _geometry() -> void:
 		s["name"] = "A Very Long Ship Name For A Crowded Gantry Test " + str(i)
 		C.RUN["fleet"].append(s)
 	C.shipyardScreen(stop)
-	for specimen in [[Vector2i(1920, 1080), 1.0], [Vector2i(1280, 720), 1.4], [Vector2i(1024, 768), 1.4], [Vector2i(800, 800), 1.4]]:
+	for specimen in [[Vector2i(1920, 1080), 1.0], [Vector2i(1600, 1080), 1.0], [Vector2i(1280, 720), 1.4], [Vector2i(1024, 768), 1.4], [Vector2i(800, 800), 1.4]]:
 		await _resize(specimen[0], specimen[1])
 		var yard := _yard()
 		var screen := Rect2(Vector2.ZERO, Vector2(root.size))
@@ -332,7 +332,15 @@ func _geometry() -> void:
 		# issue 3225 item 6 (RULEBOOK 9.8): the raw hull code is developer surface, shown only with --dev
 		check(not yard._bay_code.text.is_empty() and not yard._bay_code.visible, "ship code stays behind the dev flag (--dev)")
 		check(yard._roster.get_child_count() == C.RUN["fleet"].size(), "whole fleet reachable in roster at %s" % str(specimen))
-		check(yard._fleet_scroll.get_h_scroll_bar().max_value > yard._fleet_scroll.size.x, "long roster scrolls at %s" % str(specimen))
+		if specimen[0].x == 1920:
+			check(yard._fleet_scroll is Yard.YardFleetColumn and yard._fleet_scroll.get_v_scroll_bar().max_value > yard._fleet_scroll.size.y,
+				"long roster scrolls vertically beside the gantry")
+			yard._fleet_scroll.reveal(C.RUN.fleet.back().uid)
+			await _frames()
+			check(yard._fleet_scroll.get_global_rect().encloses(yard._fleet_scroll.card_for(C.RUN.fleet.back().uid).get_global_rect()),
+				"last ship in a long roster is reachable")
+		else:
+			check(yard._fleet_scroll.get_h_scroll_bar().max_value > yard._fleet_scroll.size.x, "long roster scrolls at %s" % str(specimen))
 		check(bay.size.x > ui.px(200) and bay.size.y > ui.px(220), "bay gets useful room at %s: %s" % [str(specimen), str(bay)])
 		if not yard._compact:
 			check(screen.encloses(bay) and not bay.intersects(yard._inspector_panel.get_global_rect()), "bay and inspector do not overlap at %s" % str(specimen))
@@ -342,7 +350,10 @@ func _geometry() -> void:
 			check(bay.size.x > insp_w and insp_share >= 0.36 and insp_share <= 0.40,
 				"gantry is the widest column at %s (bay %d, inspector %d, share %.1f%%)" % [str(specimen), bay.size.x, insp_w, insp_share * 100.0])
 			var repair_box: Control = yard.repair_all.get_parent()
-			check(repair_box.size.x <= ui.px(310) + 1.0, "the fleet repair button keeps its own width at %s (%d px)" % [str(specimen), repair_box.size.x])
+			if yard._fleet_column:
+				check(yard._fleet_column.get_global_rect().encloses(repair_box.get_global_rect()), "repair stays within the fleet column")
+			else:
+				check(repair_box.size.x <= ui.px(310) + 1.0, "the fleet repair button keeps its own width at %s (%d px)" % [str(specimen), repair_box.size.x])
 		else:
 			check(yard._narrow_scroll.get_v_scroll_bar().max_value > screen.size.y, "narrow stack remains scrollable")
 		for l: Label in _labels(yard):
@@ -2300,6 +2311,7 @@ func _yard() -> Yard:
 
 
 func _button(action: String, arg: String) -> Button:
+	if action == "repair": return _action_button(_yard()._action_well, action, arg)
 	return _action_button(_yard(), action, arg)
 
 

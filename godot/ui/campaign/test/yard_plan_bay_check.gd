@@ -301,15 +301,21 @@ func _card(gun: Dictionary, pierces: bool, form: String, k: float, what: String)
 func _mount() -> void:
 	# The first frame of a new page already stands where the page settles, with a short strip and with one that needs its pager.
 	var pager := {}
-	for more: Array in [["harrow", "penitent", "reliquary", "warden", "warden"], []]:
-		_start(["warden", "ascendant", "cathedral"] + more)
+	var extras := ["warden", "ascendant", "cathedral"]
+	# The three starters fit the strip at Larger text. Six ships now need its pager there.
+	for more: Array in [[], extras + ["harrow", "penitent", "reliquary", "warden", "warden"], extras]:
+		_start(more)
 		for view: Array in [FULL_HD, [Vector2i(1920, 1080), 1.3], [Vector2i(1280, 720), 1.0]]:
 			await _view(view)
 			ui.render()
 			await process_frame
 			var first := _stands()
 			await frames(8)
-			pager[_yard()._pager_plate.is_visible_in_tree()] = true
+			if _yard()._fleet_scroll is Yard.FleetCardStrip:
+				pager[_yard()._pager_plate.is_visible_in_tree()] = true
+			else:
+				check(_yard()._pager_plate == null and _yard()._fleet_scroll.get_global_rect().end.x <= _yard()._plan_bay.global_position.x,
+					"%s: the column clears the plan without a pager" % [view])
 			check(first == _stands(), "%s, %d ships: the plan opens at %s and settles at %s" % [view, C.RUN["fleet"].size(), first, _stands()])
 			for ship: Dictionary in [C.RUN["fleet"][1], C.RUN["fleet"][0]]:   # another ship, and back
 				_yard()._select(ship, false)
@@ -547,9 +553,9 @@ func _fault(yard: Yard) -> String:
 	var ship := _ship_box(yard)
 	var from := yard._plan_field.global_position
 	var bay := yard._plan_field.get_global_rect()
-	var things := {"the 3D view button": yard._bay3d.get_global_rect(), "the fleet strip": yard._fleet_scroll.get_global_rect()}
+	var things := {"the 3D view button": yard._bay3d.get_global_rect(), "the fleet": yard._fleet_scroll.get_global_rect()}
 	if is_instance_valid(yard._damage_pill): things["the damage pill"] = yard._damage_pill.get_global_rect()
-	if yard._pager_plate.is_visible_in_tree(): things["the pager"] = yard._pager_plate.get_global_rect()
+	if yard._pager_plate and yard._pager_plate.is_visible_in_tree(): things["the pager"] = yard._pager_plate.get_global_rect()
 	if not yard._stage.get_global_rect().grow(1.0).encloses(bay): return "the plan leaves the bay"
 	if not yard._plan_bay.get_global_rect().grow(-4.0 * yard.k).encloses(yard._bay3d.get_global_rect()): return "the 3D view button leaves the bay's frame"
 	var cards := {}

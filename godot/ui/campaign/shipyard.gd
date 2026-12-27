@@ -1,6 +1,6 @@
 extends MarginContainer
 ## Shipyard R6 (issue #3352): the shared gunmetal Tier 3 drydock console with top tabs,
-## live 3D gantry bay (issue #3296 untouched), bottom-left fleet cards,
+## live 3D gantry bay (issue #3296 untouched), fleet cards,
 ## rules-exact firing-arc & hex-range diagram, and fully labelled armament rows.
 ## Campaign owns every transaction; opening or inspecting never mutates the run or save.
 ## Issue 4000 (Wave 2B, Option B "Tactical Instruments"): hovering an order projects its consequence in the kit's Wave 2
@@ -8,8 +8,7 @@ extends MarginContainer
 ## move), forecast pins and hatches on their bars, the CP and refit-slot cells, the funds left and one warning line, the
 ## arc delta ghost on the bench, and C Compare for Hull Broker offers against an owned ship. Hovering a cone lights its
 ## armament row and the reverse. Every projection reads PreviewOp plans only (RULEBOOK 9.9).
-## The fleet strip stays on both tabs. Picking a ship rebuilds its Dry Dock offers.
-## An order made for another ship does nothing.
+## The fleet stays on both tabs. Picking a ship rebuilds its Dry Dock offers. Each card can repair its own ship.
 ## Issue 4805 (Pack 2 F1b, picks FR-A and FR-B): Dry Dock opens on the plan bay. The bench's own arc diagram fills it, and each gun
 ## is a card pinned to its mounts. The gantry waits behind the 3D view button, and a narrow window keeps the gantry and the bench.
 
@@ -27,6 +26,7 @@ const T3 := preload("res://ui/theme/t3_kit.gd")
 const WeaponCard := preload("res://ui/theme/t3/t3_weapon_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const FleetCardStrip := preload("res://ui/campaign/fleet_card_strip.gd")
+const YardFleetColumn := preload("res://ui/campaign/yard_fleet_column.gd")
 const ShipOfferCard := preload("res://ui/campaign/ship_offer_card.gd")
 const FactionCatalog := preload("res://ui/campaign/faction_catalog.gd")
 const Dialog := preload("res://ui/campaign/t3_dialog.gd")
@@ -88,7 +88,8 @@ var tip_dock: HBoxContainer
 var repair_all: Button
 var diagram: Diagram
 var _narrow_scroll: ScrollContainer
-var _fleet_scroll: FleetCardStrip
+var _fleet_scroll: ScrollContainer
+var _fleet_column: VBoxContainer
 var _fleet_dock: VBoxContainer     # the strip with its one-line read-out under it (issue 4269)
 var _fleet_read_row: HBoxContainer
 var _summary_plate: PanelContainer
@@ -265,6 +266,17 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 
 	var page := _column(10)
 	content_margin.add_child(page)
+	# Two layout gaps and a fixed gutter for the scrollbar. Dry Dock keeps its 61% of the rest.
+	var room := view_w - 2 * _side_pad - 2 * px(14) - px(YardFleetColumn.WIDTH)
+	if floorf(room * 0.61) >= px(860):
+		_available = (room + px(14)) / k
+		_fleet_column = _column(8)
+		_fleet_column.name = "FleetColumn"
+		_fleet_column.size_flags_horizontal = SIZE_FILL
+		_fleet_column.custom_minimum_size.x = px(YardFleetColumn.WIDTH)
+		_fleet_scroll = YardFleetColumn.new()
+		_fleet_scroll.setup(self)
+		_fleet_column.add_child(_fleet_scroll)
 	_build_head(page)
 
 	var workspace_col: VBoxContainer = null
@@ -284,6 +296,8 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		layout = _row(14)
 		layout.size_flags_vertical = SIZE_EXPAND_FILL
 		workspace_col.add_child(layout)
+		if _fleet_column:
+			layout.add_child(_fleet_column)
 
 	# Hull Broker closes the bay and moves the fleet strip below the drawer and inspector.
 	_mid_area = _column(12) if _compact else _row(12)
@@ -317,35 +331,10 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	bay_col.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_bay_host.add_child(bay_col)
 
-	# The fleet strip: bottom of the 3D bay on Dry Dock, full-width docked strip below the 2-column workspace on Broker.
-	_fleet_scroll = FleetCardStrip.new()
-	_fleet_scroll.name = "FleetCardScroll"
-	_fleet_scroll.over_scene = not _compact
-	_fleet_scroll.hover_only = not _compact
-	_fleet_scroll.setup(C, k, sy_theme, _get_card_portrait)
+	if not _fleet_column:
+		_build_fleet_strip(layout)
 	_fleet_scroll.ship_picked.connect(_select.bind(true))
-	_fleet_scroll.resized.connect(_sync_fleet_read_height)
 	_roster = _fleet_scroll.row
-	_fleet_scroll.size_flags_horizontal = SIZE_EXPAND_FILL
-	_fleet_dock = _column(2)
-	_fleet_dock.name = "FleetDock"
-	_fleet_dock.mouse_filter = MOUSE_FILTER_IGNORE
-	if _compact:
-		var pages := _row(0)
-		pages.alignment = BoxContainer.ALIGNMENT_END
-		pages.add_child(_fleet_scroll.pager)
-		_fleet_dock.add_child(pages)
-		_fleet_dock.add_child(_fleet_scroll)
-		_fleet_dock.add_child(_fleet_scroll.summary)
-		layout.add_child(_fleet_dock)
-	else:
-		_fleet_read_row = _fleet_read()
-		_fleet_dock.add_child(_fleet_read_row)
-		_fleet_dock.add_child(_fleet_scroll)
-		_fleet_dock.sort_children.connect(_settle_dock, CONNECT_DEFERRED)
-		_bay_host.add_child(_fleet_dock)
-		_fleet_scroll.resized.connect(_seat_plan)
-		_pager_plate.visibility_changed.connect(_seat_plan)
 
 	# Right Inspector Console (the kit's gunmetal UTILITY console)
 	_inspector_panel = _panel(sy_theme.console_box(k, 14.0, 12.0))
@@ -368,9 +357,9 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 
 	_leave_slot = _column(0)
 	_leave_slot.size_flags_horizontal = SIZE_EXPAND_FILL
-	outer_insp.add_child(_leave_slot)
+	(_fleet_column if _fleet_column else outer_insp).add_child(_leave_slot)
 
-	if not _compact and workspace_col != null:
+	if not _compact and not _fleet_column:
 		_bottom_dock_host = _column(1)
 		_bottom_dock_host.name = "BottomFleetDockHost"
 		_bottom_dock_host.mouse_filter = MOUSE_FILTER_IGNORE
@@ -393,6 +382,35 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		_select(first, false)
 	else:
 		_inspector.add_child(_word("No bio-ships in the bio-fleet." if C._is_chorus() else "No ships in the fleet.", GS.TEXT2))
+
+
+func _build_fleet_strip(layout: BoxContainer) -> void:
+	_fleet_scroll = FleetCardStrip.new()
+	_fleet_scroll.name = "FleetCardScroll"
+	_fleet_scroll.over_scene = not _compact
+	_fleet_scroll.hover_only = not _compact
+	_fleet_scroll.setup(C, k, sy_theme, _get_card_portrait)
+	_fleet_scroll.resized.connect(_sync_fleet_read_height)
+	_fleet_scroll.size_flags_horizontal = SIZE_EXPAND_FILL
+	_fleet_dock = _column(2)
+	_fleet_dock.name = "FleetDock"
+	_fleet_dock.mouse_filter = MOUSE_FILTER_IGNORE
+	if _compact:
+		var pages := _row(0)
+		pages.alignment = BoxContainer.ALIGNMENT_END
+		pages.add_child(_fleet_scroll.pager)
+		_fleet_dock.add_child(pages)
+		_fleet_dock.add_child(_fleet_scroll)
+		_fleet_dock.add_child(_fleet_scroll.summary)
+		layout.add_child(_fleet_dock)
+	else:
+		_fleet_read_row = _fleet_read()
+		_fleet_dock.add_child(_fleet_read_row)
+		_fleet_dock.add_child(_fleet_scroll)
+		_fleet_dock.sort_children.connect(_settle_dock, CONNECT_DEFERRED)
+		_bay_host.add_child(_fleet_dock)
+		_fleet_scroll.resized.connect(_seat_plan)
+		_pager_plate.visibility_changed.connect(_seat_plan)
 
 
 # The dock hangs from the bay's bottom edge at its least height on Dry Dock. The engine keeps the taller size when that
@@ -546,14 +564,17 @@ func _build_head(page: VBoxContainer) -> void:
 	repair_all = _campaign_button(rep_text, "repairAll")
 	repair_all.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	repair_all.autowrap_mode = TextServer.AUTOWRAP_OFF
-	var all_box := _with_reason(quick_row, repair_all, str(repairs[0]["disabled_reason"]), hurt)
+	var all_box := _with_reason(_fleet_column if _fleet_column else quick_row, repair_all, str(repairs[0]["disabled_reason"]), hurt)
 	all_box.size_flags_horizontal = SIZE_FILL
 	# Issue 4054 A2: size the button for its widest wording (a four-digit repair bill), repaired or not, so the column
 	# keeps one width. Issue 4311: 4 is the widest digit in this face, and the side room matches _with_reason.
 	var widest: String = "Regrow entire bio-fleet for 4444 biomass" if is_ch else "Repair entire fleet for 4444 cr"
 	var rep_w := Kit.medium_font().get_string_size(widest, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(44)
 	rep_w = maxf(rep_w, Kit.medium_font().get_string_size(repair_all.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(44))
-	all_box.custom_minimum_size.x = minf(px(360), maxf(all_box.custom_minimum_size.x, rep_w))
+	if _fleet_column:
+		repair_all.autowrap_mode = TextServer.AUTOWRAP_WORD
+	else:
+		all_box.custom_minimum_size.x = minf(px(360), maxf(all_box.custom_minimum_size.x, rep_w))
 	if hurt:
 		_wire_preview(repair_all, "repairAll", "", -1, "Regrow bio-fleet" if is_ch else "Repair fleet", all_box)
 	var hold_count: int = C.RUN["inventory"].size()
@@ -897,7 +918,7 @@ func _draw_pin(card: WeaponCard, info: Dictionary) -> void:
 
 # The plan bay ends above the fleet strip and its pager. The strip's read-out opens over the bay and moves nothing.
 func _seat_plan() -> void:
-	if _plan_on:
+	if _plan_on and not _fleet_column:
 		_plan_bay.offset_bottom = -_fleet_scroll.size.y - px(14) - (_pager_plate.get_combined_minimum_size().y + px(2) if _pager_plate.visible else 0.0)
 
 
@@ -1462,7 +1483,7 @@ func _sync_inspector_density() -> void:
 
 
 func dock_leave_button(b: Button) -> void:
-	# CampaignUI passes its finishing Leave shipyard button here so R6 docks it full-width at the inspector foot.
+	# CampaignUI passes its finishing button here after the first inspector is built.
 	_style_leave_button(b)
 	_clear(_leave_slot)
 	_leave_slot.add_child(b)
@@ -1474,6 +1495,8 @@ func _leave_words() -> String:
 
 
 func _style_leave_button(b: Button) -> void:
+	# Folding the offers grid can slide Leave under the second click on a held refit.
+	YardFleetColumn.guard_double_click(b)
 	# Leaving is always there and never the point of the visit: the kit's plain command face, so a Buy leads (issue 4299).
 	b.size_flags_horizontal = SIZE_EXPAND_FILL
 	b.set_meta("finish", true)

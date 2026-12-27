@@ -562,7 +562,7 @@ func _shipyard_and_manifest() -> void:
 	yard = ui.page_box.find_children("*", "MarginContainer", true, false).filter(func(n): return n is Yard)[0]
 	var tab_x_dmg: float = (yard._tab_buttons["drydock"] as Button).global_position.x
 	check(absf(tab_x_full - tab_x_dmg) < 1.0, "A2: the shipyard tabs keep their x when the ship is damaged (%.1f vs %.1f)" % [tab_x_full, tab_x_dmg])
-	var repairs: Array = yard.find_children("*", "Button", true, false).filter(func(x): return x.get_meta("press_act", "") == "repair")
+	var repairs: Array = yard._action_well.find_children("*", "Button", true, false).filter(func(x): return x.get_meta("press_act", "") == "repair")
 	check(not repairs.is_empty() and not (repairs[0] as Button).disabled and (repairs[0] as Button).text.contains(" Hull · ")
 		and (repairs[0] as Button).text.ends_with(" cr"), "B3: the damaged ship's repair is open and names the hull and the price unit (%s)" % ((repairs[0] as Button).text if not repairs.is_empty() else "none"))
 	check(yard.repair_all.text.begins_with("Repair entire fleet for "), "B3: the fleet repair keeps its truth_pass label (%s)" % yard.repair_all.text)
