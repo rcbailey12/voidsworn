@@ -387,14 +387,16 @@ if (route === 'repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/runs
   const rows = execFileSync('git', ['-C', process.env.SOURCE, 'ls-tree', sha], { encoding: 'utf8' }).trim().split('\\n');
   console.log(JSON.stringify({ tree: rows.map(row => ({ path: row.split('\\t')[1], sha: row.split(/\\s/)[2] })) }));
 } else throw new Error('unexpected route ' + args.join(' '));`);
-  const key = Object.keys(opts.env).find(name => name.toUpperCase() === 'PATH');
+  // The suite can run inside a PC job, and none of that job's settings may reach these runs.
+  const clean = Object.fromEntries(Object.entries(opts.env).filter(([name]) => !/^(?:G2|PC|TMO|OJ)_/i.test(name)));
+  const key = Object.keys(clean).find(name => name.toUpperCase() === 'PATH');
   const names = (dir, start) => fs.existsSync(dir) ? fs.readdirSync(dir).filter(name => name.startsWith(start)).sort() : [];
   const refresh = (code, says, { extra = [], env = {}, running = 'VoidswornFixture' } = {}) => {
     fs.rmSync(calls, { force: true });
     const before = state();
     const res = spawnSync(shell, [...ps, '-File', path.join(tools, 'jobs/refresh_latest_playable.ps1'), '-PcRoot', vt, '-Game', running, ...extra],
-      { ...opts, cwd: tmp, timeout: 180000, env: { ...opts.env, [key]: bin + ';' + opts.env[key], PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source,
-        PC_PREPARED_TOOLS_VERSION: '', OJ_OUT: '', PC_GPU_QUEUE_TOKEN: '', CALLS: calls, GREEN: green, SOURCE: source, GAME_EXE: game, FAILS: '',
+      { ...opts, cwd: tmp, timeout: 180000, env: { ...clean, [key]: bin + ';' + clean[key], PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source,
+        CALLS: calls, GREEN: green, SOURCE: source, GAME_EXE: game, FAILS: '',
         // What an earlier job in the same window could have left set.
         G2_NO_PROMOTE: '1', G2_PROMOTE_CHECK: 'x', G2_PROMOTE_ONLY_IDLE: '1', G2_KEEP_ISSUE: '1', G2_EXPORT_HEADLESS: '1', TMO_SHARED_IMPORT: 'x', ...env } });
     const last = names(jobs, 'out_wip_').at(-1), log = last && path.join(jobs, last, 'status.txt');
@@ -437,7 +439,7 @@ if (route === 'repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/runs
   const project = imported.args[4], attempt = path.join(jobs, names(jobs, 'out_wip_')[0]);
   assert.equal(path.resolve(project), path.join(attempt, 'new/godot'));
   assert.deepEqual([exported.step, exported.args, path.resolve(exported.cwd)], ['export', [project], build]);
-  assert.deepEqual(Object.keys(exported.env).filter(name => name !== 'PC_GPU_QUEUE_TOKEN').sort(), ['G2_EXPORT_TO', 'G2_LOG', 'G2_SEEDED_PROJECT', 'PC_GPU_ISSUE'], 'nothing an earlier job left set reaches the export');
+  assert.deepEqual(Object.keys(exported.env).sort(), ['G2_EXPORT_TO', 'G2_LOG', 'G2_SEEDED_PROJECT', 'PC_GPU_ISSUE'], 'nothing an earlier job left set reaches the export');
   assert.match(path.basename(exported.env.G2_EXPORT_TO), /^latest-playable-new-\d{8}_\d{6}$/);
   assert.equal(imported.env.PC_GPU_MODE, 'none', 'the import books no GPU');
 
