@@ -1714,6 +1714,16 @@ static func _first_number(words: String) -> float:
 func _populate_full_specs(specs: VBoxContainer, t: Dictionary) -> void:
 	specs.add_child(_divider())
 	Manifest.append_specs(specs, C, selected, k, _narrow_specs)
+	# A gun's drawn hover has no words for its chance to crit (issue 4801), so it ends the line of the gun's name here, with every bonus the ship has.
+	var names := specs.get_children().filter(func(label): return label.get_meta("text_role", "") == "weapon")
+	for i in names.size():
+		var crit: int = _row_by_weapon[i].get_meta("weapon_summary", {}).get("crit", 0)
+		if crit > 0:
+			var line := _row(8)
+			names[i].replace_by(line)
+			names[i].size_flags_horizontal = SIZE_EXPAND_FILL
+			line.add_child(names[i])
+			line.add_child(_line("crit %d%%" % crit, SYTheme.TEXT2))
 	var is_ch: bool = bool(C._is_chorus())
 	specs.add_child(_section("Fitted grafts" if is_ch else "Fitted refits"))
 	var mods: Array = selected["mods"]

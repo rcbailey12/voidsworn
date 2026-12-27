@@ -9,6 +9,8 @@ extends "res://ui/battle/test/weapon_card_check.gd"
 #   BEST     the bright hexes end where the rules' distance cost stops climbing, for a captain with Steady hand and a gun with no best range
 #   SCREEN   the real yard at five sizes: the first card has its true size on its first frame, and gun, gun, stat tile, gun swap on the
 #            pointer's own event and on Tab, with the words kept behind the drawing and no byte of the run or the profile changed
+#   SPECS    the one figure the card has no words for, a gun's chance to crit with every bonus of its ship: Full Specs opened with a real key
+#            at the same five sizes reads 14% for the Ion cannon of a Cordon under Vorn, whole and in sight beside the gun's name
 #   PAGE     the rules page has the point defense row, with the rules' own figures
 #   INK      every word and icon is 4.5 to 1 on its ground, and the panel is as dark as the card counts on
 #   LOG      no engine or script errors
@@ -23,6 +25,7 @@ const Page := preload("res://ui/theme/rules_reference.gd")
 const GLACIER := Color("#92b8e8")
 const BANNED := ["PD" + " RISK", "INTER" + "CEPT"]
 const OFF := Vector2(2, 2)
+const VIEWS := [[Vector2i(1280, 720), 1.0], [Vector2i(1920, 1080), 1.0], [Vector2i(1920, 1080), 1.3], [Vector2i(2560, 1440), 1.0], [Vector2i(3840, 2160), 1.0]]
 
 var C := Campaign.new()
 var ui: CampaignUI
@@ -40,13 +43,14 @@ func _run() -> void:
 	_bars_and_tags()
 	_best_ranges()
 	await _screen()
+	await _specs()
 	_page()
 	_faces()
 	_check(sink.errors.is_empty(), "%s" % [sink.errors.slice(0, 3)])
 	_item("LOG", "no engine or script errors")
-	if sections != 8:
+	if sections != 9:
 		fails += 1
-		print("FAIL: %d of 8 sections ran" % sections)
+		print("FAIL: %d of 9 sections ran" % sections)
 	print("shipyard gun card check: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(1 if fails else 0)
 
@@ -328,17 +332,30 @@ func _point_at(at: Vector2) -> void:
 	Input.flush_buffered_events()
 
 
+func _press(code: Key) -> void:
+	for down in [true, false]:
+		var key := InputEventKey.new()
+		key.keycode = code
+		key.pressed = down
+		Input.parse_input_event(key)
+	Input.flush_buffered_events()
+
+
+func _new_yard(view: Array) -> Yard:
+	UiScale.set_player(view[1])
+	root.size = view[0]
+	ui._rescale()
+	ui.render()
+	for i in 8: await process_frame
+	return _yard()
+
+
 # Onto a control with the pointer, or with a real Tab from the one before it.
 func _onto(yard: Yard, control: Control, tab: bool) -> void:
 	if tab:
 		_point_at(OFF)
 		control.find_prev_valid_focus().grab_focus()
-		for down in [true, false]:
-			var key := InputEventKey.new()
-			key.keycode = KEY_TAB
-			key.pressed = down
-			Input.parse_input_event(key)
-		Input.flush_buffered_events()
+		_press(KEY_TAB)
 	else:
 		_point_at(control.get_global_rect().get_center())
 
@@ -376,14 +393,9 @@ func _screen() -> void:
 	ui.add_child(ui.teaching)
 	var before := [JSON.stringify(C.RUN), JSON.stringify(C.META)]
 	var shown := {}
-	for view: Array in [[Vector2i(1280, 720), 1.0], [Vector2i(1920, 1080), 1.0], [Vector2i(1920, 1080), 1.3], [Vector2i(2560, 1440), 1.0], [Vector2i(3840, 2160), 1.0]]:
+	for view: Array in VIEWS:
 		for tab: bool in [false, true]:
-			UiScale.set_player(view[1])
-			root.size = view[0]
-			ui._rescale()
-			ui.render()   # a new yard, whose hover has never been laid out
-			for i in 8: await process_frame
-			var yard := _yard()
+			var yard := await _new_yard(view)   # its hover has never been laid out
 			yard._tips.manual = true
 			_point_at(OFF)
 			yard._tips.advance(1.0)
@@ -416,6 +428,66 @@ func _screen() -> void:
 	_check([JSON.stringify(C.RUN), JSON.stringify(C.META)] == before, "hovering changed the run or the profile")
 	UiScale.set_player(1.0)
 	_item("SCREEN", "five sizes, with the pointer and with Tab")
+
+
+# What a player can read of each gun's chance to crit in Full Specs: [the gun, the words beside its name], each scrolled into sight first.
+func _crits(yard: Yard, what: String) -> Array:
+	var specs := yard._full_specs_box
+	_check(not specs.is_visible_in_tree(), what + ": Full Specs is open before anyone opens it")
+	yard._full_specs_btn.grab_focus()
+	_press(KEY_ENTER)
+	var began := Time.get_ticks_msec()
+	while specs.get_parent().share < 1.0 and Time.get_ticks_msec() - began < 3000: await process_frame
+	for i in 3: await process_frame
+	var out := []
+	for label: Label in specs.find_children("*", "Label", true, false).filter(func(l): return l.get_meta("text_role", "") == "weapon"):
+		var line := label.get_parent()
+		if line == specs:
+			out.append([label.text, ""])
+			continue
+		var crit: Label = line.get_child(-1)
+		var views := []
+		var up: Node = line
+		while up != yard:
+			up = up.get_parent()
+			if up is ScrollContainer:
+				up.ensure_control_visible(crit)
+				await process_frame
+				views.append(up)
+		var at := crit.get_global_rect()
+		var seen: bool = crit.is_visible_in_tree() and Rect2(Vector2.ZERO, root.size).encloses(at) and views.size() >= 1 and views.all(func(scroll): return scroll.get_global_rect().grow(1.0).encloses(at))
+		var need := crit.get_theme_font("font").get_string_size(crit.text, HORIZONTAL_ALIGNMENT_LEFT, -1, crit.get_theme_font_size("font_size"))
+		_check(line.get_child_count() == 2 and seen and at.size.x >= need.x - 0.5 and crit.get_theme_font_size("font_size") >= int(17 * yard.k), "%s: '%s' is at %s, needs %s, and is %s" % [what, crit.text, at, need, "in sight" if seen else "out of sight"])
+		_check(not label.get_global_rect().intersects(at) and label.get_visible_line_count() == label.get_line_count() and absf(label.get_global_rect().position.y - at.position.y) < at.size.y, "%s: '%s' at %s runs into '%s' at %s" % [what, crit.text, at, label.text, label.get_global_rect()])
+		out.append([label.text, crit.text])
+	return out
+
+
+func _specs() -> void:
+	# Each ship's guns by the tables: 4, 5 and 15 for the Cordon's own, 10 more from Vorn, then 10 for the captain and 10 for the refit.
+	C.playtest_default = true   # every admiral is owned
+	for fleet: Array in [["vorn", "meridian", "h_interdictor", [], [], ["crit 14%", "crit 15%", "crit 25%"]], ["vorn", "meridian", "h_interdictor", ["killer"], ["cogitator"], ["crit 34%", "crit 35%", "crit 45%"]],
+			["vex", "sunward", "cathedral", [], [], ["crit 6%", "crit 6%", "crit 10%", ""]]]:
+		C.newRun(fleet[0], fleet[1])
+		var ship: Dictionary = C.newShip(fleet[2])
+		ship.cap.perks = fleet[3]
+		ship.mods = fleet[4]
+		C.RUN.fleet = [ship]
+		C.RUN.flagUid = ship.uid
+		C.shipyardScreen({"id": "SY-" + str(fleet), "type": "shipyard", "stock": {"hulls": ["h_picket"], "cap": [], "mods": [], "sold": []}})
+		var before := [JSON.stringify(C.RUN), JSON.stringify(C.META)]
+		for view: Array in VIEWS:
+			var yard := await _new_yard(view)
+			var what := "%s's %s with %s at %s and %.1f" % [fleet[0], fleet[2], fleet[3] + fleet[4], view[0], view[1]]
+			var got := await _crits(yard, what)
+			var guns: Array = yard._row_by_weapon.values().map(func(row): return row.get_meta("weapon_summary", {}))
+			_check(got.map(func(row): return row[0]) == guns.map(func(gun): return gun.name) and got.map(func(row): return row[1]) == fleet[5], "%s: Full Specs reads %s, not %s" % [what, got, fleet[5]])
+			_check(fleet[2] != "h_interdictor" or got[0][0] == "Ion cannon", "%s: its first gun is the %s" % [what, got[0][0]])
+			for i in guns.size():   # the same figure as the words behind the drawing, which nobody can see
+				_check(guns[i].tooltip.contains("Crit chance: %s" % fleet[5][i].trim_prefix("crit ")) if fleet[5][i] != "" else not guns[i].tooltip.contains("Crit chance"), "%s: the %s's hidden words have another chance" % [what, guns[i].name])
+		_check([JSON.stringify(C.RUN), JSON.stringify(C.META)] == before, "opening Full Specs changed the run or the profile")
+	UiScale.set_player(1.0)
+	_item("SPECS", "three ships at five sizes")
 
 
 # ---------------------------------------------------------------- PAGE and INK
