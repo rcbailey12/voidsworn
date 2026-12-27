@@ -178,8 +178,11 @@ ships catch, store and release light.
 - **A small elite fleet, never a swarm (Ryan, Nov 20, issue 1298).** "Glasswrights aren't supposed to be a swarm faction like
   chorus or even hullbreakers. A little more elite." Few ships, each worth more: balance them with more hull on the
   four fleet hulls (sliver, lancet, prism, aperture; player and enemy copies alike, "so it's consistent"), not with cheaper
-  or more numerous ships. The boss, The Unfinished, is not a fleet hull and keeps its own hull (470). They stay
-  glassy: no armour added, evasion and shields still carry them.
+  or more numerous ships. BURN7-LOCK-1 Q5 (issue 4811) then moved part of that toughness from hull into shields on all
+  seven fleet rows, variants included: 2 to 8 less hull and as many more shields, bigger ships more. Total toughness, value
+  and price stay the same, so a ship nobody hit is worth more, because its shields come back in full. The boss, The
+  Unfinished, is not a fleet hull and keeps its own hull (440). They stay glassy: no armour added, evasion and shields still
+  carry them.
 - **First rule, ahead of any shape rule (R192).** Ryan, Nov 11: "It doesn't match with how I envision the glasswrights being
   artistic, thoughtful in creation and looking to create beauty with function, even in these warships." Every structural
   part is shaped with care and is also the ornament; the weapons are the centrepieces and must make sense.

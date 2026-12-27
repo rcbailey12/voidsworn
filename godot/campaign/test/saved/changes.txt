@@ -1,3 +1,17 @@
+Issue 4811, Glasswright hull moved into shields, compared with f051ba8ad9
+
+29 of the 30 campaigns changed (4,295 -> 4,295 records in all). Run c11 and all
+223 Hunter records are byte-identical. In every changed run the first difference
+is a Glasswright ship's hull: its own fleet at startRun (c5, c6, c10, c16, c28,
+c30) or an enemy line at enterNode (the other 23).
+
+In 27 of the 29 runs the bot takes the same actions in the same order, with the
+same battle results. Two runs take another path:
+
+Run  Records     First different offer                          First different action
+c5   161 -> 170  step 40, other relics are offered              41 takeRelic
+c16  158 -> 149  step 72, the yard's first module is in reach   73 buys a sliver, was leaveYard
+
 Issue 4794, Sunward hull discount compared with bb2424de85
 
 Eight Sunward campaigns changed (4,302 -> 4,295 records across all 30 runs).
