@@ -4,7 +4,7 @@ extends SceneTree
 #     the last digit, a raised ship can still come all the way down, and a crossed enemy is passed over its top.
 #   storms: a bolt shows nothing between strikes, and each strike is a new branch in a new place inside its storm hex.
 #   kit scraps: drifting wreck pieces stay matte, dark and cold whatever paint they wear.
-#   blocked hexes: the ones with nothing standing on them carry a dark hatched plate and a rim. The others do not.
+#   blocked hexes: bare ground carries a dark hatched plate. Only the dead star has a permanent rim.
 #   arrivals: the reinforcement strip carries chevrons pointing into the board.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -309,11 +309,21 @@ func _verts(mi: MeshInstance3D) -> PackedVector3Array:
 
 func _hatch_checks(board: Node3D, label: String) -> void:
 	var n: int = board.hatch_keys.size()
-	_check(n > 0 and is_instance_valid(board.solid_hatch) and is_instance_valid(board.solid_hatch_rim), "%s: nothing is hatched" % label)
+	_check(n > 0 and is_instance_valid(board.solid_hatch), "%s: nothing is hatched" % label)
 	if n == 0:
 		return
 	_check(_verts(board.solid_hatch).size() == n * 18, "%s: the plate has %d vertices for %d hexes" % [label, _verts(board.solid_hatch).size(), n])
-	_check(not _verts(board.solid_hatch_rim).is_empty(), "%s: no rim round the hatched hexes" % label)
+	if board.VW.map.get("holes", []).any(func(h): return h.get("kind") == "deadstar"):
+		_check(not _verts(board.solid_hatch_rim).is_empty(), "%s: no rim round the dead star" % label)
+	else:
+		_check(board.solid_hatch_rim == null, "planet: a permanent rim duplicates the hover and Z footprint")
+		var tactical := {}
+		for v in _verts(board.solid_edges): tactical[v] = true
+		var patches := {}
+		for k in board.hatch_keys: patches[board._hover_patch.get(k)] = true
+		for patch in patches:
+			var rim := _verts(patch)
+			_check(not rim.is_empty() and Array(rim).all(func(v): return tactical.has(v)), "planet: hover rim missing from Z")
 	var mat := board.solid_hatch.material_override as ShaderMaterial
 	_check(not mat.shader.get_shader_uniform_list().is_empty(), "%s: the hatch shader does not compile" % label)
 	_check(mat.get_shader_parameter("hatch").a > 0.0 and board.HATCH_FILL.get_luminance() < 0.02, "%s: the plate is not a dark hatched one" % label)

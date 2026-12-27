@@ -3,7 +3,6 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
 const MAIN := preload("res://main/main.gd")
-const TITLE := preload("res://main/title.gd")
 const SV := preload("res://render/ship_view.gd")
 const HULL_TABLE := preload("res://render/hull_table.gd")
 const SKY_READ := preload("res://render/sky_read.gd")
@@ -72,7 +71,6 @@ func _run() -> void:
 	manifest.store_string(JSON.stringify({"sky": SKY, "ships": hulls}))
 	manifest.close()
 	SV.manifest_path = MANIFEST
-	TITLE._sky_manifest_path = MANIFEST
 	var loader := HeldSkyLoader.new()
 	ResourceLoader.add_resource_format_loader(loader)
 	BATTLE.prefetch_sky()
@@ -138,8 +136,9 @@ func _retry_from_title(main: MAIN, loader: HeldSkyLoader) -> String:
 		await process_frame
 	if not is_instance_valid(main.title) or main.battle != null:
 		return "sky timeout recovery did not return to title"
-	if main.title._bg.texture != null:
-		return "recovery title used the held sky instead of its fallback"
+	var cover: Control = main.title._bg
+	if not (cover is ColorRect and cover.color.a == 1.0 and cover.modulate.a == 1.0):
+		return "recovery title exposed the held sky"
 	print("SKY_RETRY first sky load timed out and returned to title")
 
 	var retry_start := Time.get_ticks_msec()

@@ -11,10 +11,9 @@ const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared 
 const PauseMenu := preload("res://ui/pause_menu.gd")   # issue 4302: the Settings drawer the title shares with the pause menu
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")   # issue 1454 KEY-1: InputMap keybindings
 const KeyBindingsDrawer := preload("res://ui/theme/key_bindings_drawer.gd")   # issue 1454 KEY-1: Controls rebinding drawer
-const SKY_READ := preload("res://render/sky_read.gd")
+const SKY_READ := preload("res://render/sky_read.gd")   # main.gd drains the battle's shared reader through Title at quit
 
 const T_GILT := Color("#d0a64b")  # The title wordmark keeps its original gold.
-static var _sky_manifest_path := "res://gen/manifest.json"
 
 var main: Node
 var returning := false
@@ -69,10 +68,11 @@ var _resize_t := -1.0
 # keeps the rest of the screen. One ember action (Continue run when a save exists, else New run), then quiet links in two
 # groups, the playtest note in the bottom corner. Settings and Credits open as drawers from the right edge over a light dim,
 # so the menu and the battle stay in view.
-const SHADE_SKY := 0.30      # the even dim over the sky picture while the battle loads
 const SHADE_SHOWN := 0.10    # once the battle is in: the veil carries the words, the battle stays bright
 var _veil: TextureRect
-var _sky_wait_path := ""
+var _bg: ColorRect
+var _revealed := false
+var _reveal_tw: Tween
 
 func _build() -> void:
 	_menu_rules.clear()
@@ -85,26 +85,18 @@ func _build() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.theme = Kit.theme(k)
 	add_child(root)
-	var bg := TextureRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	var man = JSON.parse_string(FileAccess.get_file_as_string(_sky_manifest_path)) if FileAccess.file_exists(_sky_manifest_path) else {}
-	var sky_path := str(man.get("sky", "")) if man is Dictionary else ""
-	# Issue 2336: returning to title must not join the battle's retired panorama read.
-	if not _revealed and DisplayServer.get_name() != "headless":
-		SKY_READ.prefetch(sky_path, get_tree())
-	bg.texture = SKY_READ.texture_now(sky_path)
-	_sky_wait_path = sky_path if SKY_READ.pending(sky_path) else ""
-	bg.modulate = Color(0.55, 0.55, 0.6)
-	root.add_child(bg)
+	# Cover the staged battle from first paint. Only the battle reads the panorama.
+	_bg = ColorRect.new()
+	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_bg.color = GS.HALO
+	_bg.modulate.a = 0.0 if _revealed else 1.0
+	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_bg)
 	var shade := ColorRect.new()
 	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
-	shade.color = Color(GS.HALO, SHADE_SKY)
+	shade.color = Color(GS.HALO, SHADE_SHOWN)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(shade)
-	_bg = bg
-	_shade = shade
 	# the veil: near black under the column, clear by about 60% of the window
 	var vw := vs.x
 	var veil_w := clampf(vw * 0.62, float(s(900)), vw)
@@ -425,10 +417,6 @@ func toast(t: String) -> void:
 
 
 func _process(dt: float) -> void:
-	if not _sky_wait_path.is_empty() and not SKY_READ.reading():
-		if SKY_READ.pending(_sky_wait_path) and is_instance_valid(_bg):
-			_bg.texture = SKY_READ.texture_now(_sky_wait_path)
-		_sky_wait_path = ""
 	var vs := get_viewport().get_visible_rect().size
 	if vs != _built_vs and root != null:
 		if _resize_t < 0.0:
@@ -695,33 +683,19 @@ func _on_key_bindings_closed() -> void:
 		_focus_first(menu)
 
 
-# main's decorative battle is ready behind the menu: the sky picture fades out over it, the shade stays for the menu
-var _bg: TextureRect
-var _shade: ColorRect
-var _revealed := false
-var _reveal_tw: Tween
-
-
 func _rebuild() -> void:
 	var had_settings := settings_panel != null and is_instance_valid(settings_panel)
 	var had_key_bindings := key_bindings_drawer != null and is_instance_valid(key_bindings_drawer)
 	var had_credits := credits_panel != null and is_instance_valid(credits_panel)
 	key_bindings_drawer = null
 	credits_panel = null
-	var shade_a := _shade.color.a if _shade != null else SHADE_SKY
-	var bg_a := _bg.modulate.a if _bg != null else 1.0
-	if _revealed:   # the showcase is (or is fading) in: finish the fade on the new parts
-		if _reveal_tw != null and _reveal_tw.is_valid():
-			_reveal_tw.kill()
-		shade_a = SHADE_SHOWN
-		bg_a = 0.0
+	# A resize during the fade finishes it on the new cover.
+	_stop_reveal()
 	remove_child(root)
 	root.queue_free()
 	settings_panel = null
 	settings_dim = null
 	_build()
-	_bg.modulate.a = bg_a
-	_shade.color.a = shade_a
 	if had_settings:
 		if _settings_focus == "":
 			_settings_focus = "sound"   # a rebuild is not a fresh opening: no entrance and no cue, as in the pause menu
@@ -768,25 +742,26 @@ func _report() -> void:
 	print(line + (" PASS" if ok else " FAIL"))
 
 
-# Issue 1437 (review on PR 1607): the showcase was rebuilt for a new Graphics or TAA setting, or removed for Low: the sky
-# picture comes back until the new battle is in
-func cover_showcase() -> void:
+func _stop_reveal() -> void:
 	if _reveal_tw != null and _reveal_tw.is_valid():
 		_reveal_tw.kill()
+
+
+# Graphics changed. Low keeps the dark background without starting a showcase.
+func cover_showcase() -> void:
+	_stop_reveal()
 	_revealed = false
-	if _bg != null and is_instance_valid(_bg):
+	if is_instance_valid(_bg):
 		_bg.modulate.a = 1.0
-	if _shade != null and is_instance_valid(_shade):
-		_shade.color.a = SHADE_SKY
 
 
 func reveal_showcase() -> void:
-	if _bg == null or not is_instance_valid(_bg):
+	if not is_instance_valid(_bg):
 		return
+	_stop_reveal()
 	_revealed = true
-	if _reveal_tw != null and _reveal_tw.is_valid():
-		_reveal_tw.kill()
 	var duration := 0.45 if returning else 2.5
-	_reveal_tw = create_tween().set_parallel(true).set_ignore_time_scale(true).set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	if main != null and "settings" in main and main.settings is Dictionary and main.settings.get("reduce_motion", false):
+		duration = 0.0
+	_reveal_tw = _bg.create_tween().set_ignore_time_scale(true).set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
 	_reveal_tw.tween_property(_bg, "modulate:a", 0.0, duration)
-	_reveal_tw.tween_property(_shade, "color:a", SHADE_SHOWN, duration)

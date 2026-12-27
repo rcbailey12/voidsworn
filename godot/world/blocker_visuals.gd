@@ -132,18 +132,14 @@ func build(view: Dictionary, hw: Callable) -> void:
 			elif kind == "deadstar":
 				# Do not cover the lens. The solid exclusion rim marks its rule footprint.
 				visuals[key] = outline(self, p, Color(0.58, 0.39, 0.16), 0.25)
-	# The station and planet models are protected in this batch. Show their exact
-	# exclusion footprint with solid warm rims, including their otherwise empty edge hexes.
+	# The board owns station and planet footprints on hover and Z. Uncovered station
+	# hexes still need solid docking hardware even with the overlay off.
 	for key in view.get("terrain", {}):
-		var kind: String = view.terrain[key]
-		if kind not in ["planet", "station"]: continue
+		if view.terrain[key] != "station": continue
 		var qr: PackedStringArray = str(key).split(",")
 		var p: Vector3 = hw.call(int(qr[0]), int(qr[1]))
-		# Keep the real station model. Missing assets or uncovered edge cells
-		# still need solid docking hardware, not just an exclusion outline.
-		if kind == "station" and not solid_at(get_parent(), p):
-			station_fallback(self, p)
-		visuals[key] = outline(self, p, Color(0.48, 0.30, 0.13), 0.25, kind != "station")
+		if not solid_at(get_parent(), p):
+			visuals[key] = station_fallback(self, p)
 	_hulk_cuts.clear()
 
 # issue 2459: the hole's core, the hexes every step from its deepest hex (the one furthest from open space, ties to
