@@ -354,7 +354,7 @@ func _i_view() -> Dictionary:
 		var ws := []
 		for i in range(u["weapons"].size()):
 			var w = u["weapons"][i]
-			ws.append({"i": i, "id": w["id"], "name": w.get("n"), "kind": w["k"], "arc": w["arc"], "range": w["r"], "ready": not R.unitDisarmed(u) and not R.jt(u.get("braced")) and R.weaponReady(w), "cd": w.get("cdLeft"), "off": w.get("off")})   # get(): B-20 refits lack them
+			ws.append({"i": i, "id": w["id"], "name": w.get("n"), "kind": w["k"], "arc": w["arc"], "range": w["r"], "ready": not R.unitDisarmed(u) and not R.braceBlocksFire(u) and R.weaponReady(w), "cd": w.get("cdLeft"), "off": w.get("off")})   # get(): B-20 refits lack them
 		us.append({"id": u["id"], "side": u["side"], "tpl": u["tpl"], "name": u["name"], "cls": u.get("cls"), "fac": u["fac"], "size": u["size"], "squadron": R.jt(u.get("isSq")),
 			"captain": u["ship"]["cap"].duplicate(true) if u.get("ship") is Dictionary else null,
 			"wing_parent": str(u["parent"]) if u.get("parent") != null else "",
@@ -364,7 +364,7 @@ func _i_view() -> Dictionary:
 			"cov": u["cov"].duplicate() if u.get("cov") is Array else null,   # issue 1446: shield coverage for the HUD and the bubble
 			"regenLock": R.jt(u.get("regenLock")), "st": {"acid": R.z0(u["st"].get("acid"))},
 			"sec": u.get("sec").duplicate(true) if u.get("sec") != null else null, "dead": R.jt(u.get("dead")), "fled": R.jt(u.get("fled")),
-			"activated": R.jt(u.get("activated")), "active": B.get("activeUnit") != null and is_same(B["activeUnit"], u), "braced": R.jt(u.get("braced")), "mp": u["mp"], "turnsLeft": u["turnsLeft"],
+			"activated": R.jt(u.get("activated")), "active": B.get("activeUnit") != null and is_same(B["activeUnit"], u), "braced": R.jt(u.get("braced")), "brace_blocks_fire": R.braceBlocksFire(u), "mp": u["mp"], "turnsLeft": u["turnsLeft"],
 			"ab": u.get("ab"), "abCd": u["abCd"], "abReady": R.canAbility(u) if not R.jt(u.get("dead")) else false, "burning": R.z0(u["st"].get("fire")) > 0,
 			"fire": R.z0(u["st"].get("fire")), "fireDmg": u["st"]["fireDmg"] if R.jt(u["st"].get("fireDmg")) else 6,
 			"engHit": R.z0(u["st"].get("engine")) > 0, "shieldOff": R.z0(u["st"].get("shieldOff")) > 0, "flagship": R.jt(u.get("flagship")) or R.jt(u.get("pflag")) or R.jt(u.get("boss")), "weapons": ws,
@@ -467,14 +467,14 @@ func _after_act() -> void: # ui3d.js act(): end the activation once the acting s
 	# scene hands it over from the shared verdict (rules.gd canStillAct through ui_info "can_act"), with its "nothing left"
 	# toast, so a last shot never throws away a useful Shield surge, or Brace. Bots and the saved-results driver
 	# keep _done_raw (human_handoff off), so every saved battle plays exactly as before (R405).
-	# Brace is the one order that ends the activation by itself.
-	if human_handoff and a.get("side") == "player" and not R.jt(a.get("braced")): return
+	# Brace is the one order that ends the activation by itself. Juggernaut's Brace after a ram leaves the guns to fire (issue 4837).
+	if human_handoff and a.get("side") == "player" and not R.braceBlocksFire(a): return
 	if _done_raw(a): end_activation()
 # ui3d.js isDoneRaw: the rules' end of an alternating activation, tied byte for byte to the saved results (R405). The
 # battle screen's "nothing left" is a different, wider question (rules.gd canStillAct, issue 2463), read through ui_info.
 func _done_raw(u) -> bool:
-	if R.jt(u.get("dead")) or R.jt(u.get("braced")): return true
-	if u["mp"] > 0: return false
+	if R.jt(u.get("dead")) or R.braceBlocksFire(u): return true
+	if u["mp"] > 0 and not R.ramBraced(u): return false
 	for w in u["weapons"]:
 		if R.weaponReady(w):
 			for t in R.alive("enemy"):

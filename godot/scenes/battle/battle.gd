@@ -10742,11 +10742,16 @@ func _clear_fire_feedback() -> void:
 		hud.toast("")
 
 
+# Issue 4837: the rules say whether Brace stops this ship's guns (battle_api.gd view). A Juggernaut that rammed is braced and still fires.
+static func _brace_blocks_fire(u: Dictionary) -> bool:
+	return bool(u.get("brace_blocks_fire", u.get("braced", false)))
+
+
 func _cant_fire_reason(t_id: String) -> String:
 	var u: Dictionary = VU.get(sel, {})
 	if u.is_empty():
 		return ""
-	if u["braced"]:
+	if _brace_blocks_fire(u):
 		return "This ship is braced and can't fire."
 	var shot = _shot_state(t_id)
 	var ru = api.unit(sel) if api != null and _api_join() else null
@@ -11005,7 +11010,7 @@ func _target_defenses(u: Dictionary) -> String:
 
 
 func _forecast_blocker(t_id: String, blockers: Array) -> String:
-	if VU[sel]["braced"]:
+	if _brace_blocks_fire(VU[sel]):
 		return "Braced. This ship cannot fire."
 	if not blockers.is_empty():
 		return _blocker_text(VU[t_id], blockers)
@@ -11055,7 +11060,7 @@ func _attack_tip(t_id: String) -> String:
 			right = "[color=#7c8674]fired[/color]"
 		elif vw["kind"] == "flak":
 			right = "[color=#7c8674]point defense[/color]"
-		elif su["braced"]:
+		elif _brace_blocks_fire(su):
 			right = "[color=#7c8674]braced[/color]"
 		elif _gun_aimed(i):
 			right = "[color=#7c8674]aimed at another target[/color]"
@@ -12116,12 +12121,13 @@ func _card_info() -> Dictionary:
 	var bear := _red_ring_guns()
 	var nothing := _nothing_left(id)
 	var spent := not bool(ui.get("can_act", true))   # issue 2463: End ship lights from the same answer as the auto end
-	var braced: bool = u["braced"]
+	var no_fire := _brace_blocks_fire(u)
+	var braced := no_fire or (bool(u["braced"]) and bear == 0 and target == "" and aims.is_empty())   # nothing left but to end it
 	var can_brace := bool(ui.get("orders", {}).get("brace", false))
 	var mv_st := "now"
 	var fi_st := "todo"
 	var en_st := "todo"
-	if braced:
+	if no_fire:
 		mv_st = "done" if moved else "off"
 		fi_st = "off"
 		en_st = "now"
@@ -12147,7 +12153,7 @@ func _card_info() -> Dictionary:
 	var k_tr := KeyBindings.key_label(&"vs_turn_right")
 	var steps := [
 		{"n": 1, "label": "Move", "detail": "%d of %d left" % [maxi(mleft, 0), maxi(speed_v, mleft)] if not fired or mleft > 0 else ("moved" if moved else "held"), "st": mv_st},
-		{"n": 2, "label": "Fire", "detail": ("braced" if braced else ("%d of %d guns ready" % [ready, guns] + (", %d can fire now" % bear if ready > 0 else ""))), "st": fi_st},
+		{"n": 2, "label": "Fire", "detail": ("braced" if no_fire else ("%d of %d guns ready" % [ready, guns] + (", %d can fire now" % bear if ready > 0 else ""))), "st": fi_st},
 		{"n": 3, "label": "End ship", "detail": k_end, "st": en_st}]
 	var hint := ""
 	var say := ""   # issue 271: the sheet's one short sentence for what to do now (the full hint is on the action's hover)
@@ -12226,10 +12232,10 @@ func _card_info() -> Dictionary:
 			"tip": "Take back the last move or turn. Allowed until the ship fires, rams or uses an ability."})
 	# Issues 3999 and 4407: what firing costs, on Confirm's hover, only when the plan fires (an aim, or Burn and fire).
 	var consequence := ""
-	if mode == "" and wing_sel == "" and not nothing and not ending and not braced and ((target != "" and atk != null) or not aims.is_empty()):
+	if mode == "" and wing_sel == "" and not nothing and not ending and not no_fire and ((target != "" and atk != null) or not aims.is_empty()):
 		consequence = _fire_consequence(ru, float(atk["st"].cost) if atk != null else (float(plan.get("cost", 0)) if plan != null else 0.0))
 	var armed_info := {}
-	if armed >= 0 and armed < u["weapons"].size() and id == sel and mode == "" and wing_sel == "" and not (braced or nothing or ending):
+	if armed >= 0 and armed < u["weapons"].size() and id == sel and mode == "" and wing_sel == "" and not (no_fire or nothing or ending):
 		armed_info = {"name": str(u["weapons"][armed]["name"]), "i": armed}
 	return {"name": str(u["name"]), "cls": _class_label(u["cls"]), "flag": u["flagship"], "tag": "ACTING" if u["active"] else "UP",
 		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "planned": planned, "buttons": btns, "aim": target != "" and plan == null,
@@ -12484,7 +12490,7 @@ func _panel_info(player_only := false) -> Dictionary:
 			right = "offline"
 		elif float(_z0(w["cd"])) > 0:
 			right = "reloading %d" % int(w["cd"])
-		elif pst != null and tgt != "" and u["braced"]:
+		elif pst != null and tgt != "" and _brace_blocks_fire(u):
 			right = "braced"
 		elif not w["ready"]:
 			right = "fired"
@@ -13842,7 +13848,7 @@ func _fire_preview_at(id: String, wi: int, tid: String, st: Dictionary) -> Dicti
 	var t = api.unit(tid)
 	if u == null or t == null or wi < 0 or wi >= u["weapons"].size(): return {}
 	var source = _R().stateView(u, st)
-	if _jt(source.get("braced")):
+	if _R().braceBlocksFire(source):
 		return {"reject": "braced"}
 	if id == sel:
 		for aim in aims:
