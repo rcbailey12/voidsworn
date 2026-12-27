@@ -14,6 +14,7 @@ const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const BattleAPI := preload("res://rules/battle_api.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const PreviewOp := preload("res://campaign/preview_op.gd")
+const HudModel := preload("res://ui/battle/hud_model.gd")
 
 const ART_DIR := "res://ui/theme/shipyard_art/"
 
@@ -355,6 +356,8 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	var per_shot: float = float(w.get("dmg", 0.0)) * dmg_mult
 	var volley: float = float(shots) * per_shot
 	var max_range: int = int(round(float(w.get("r", 1))))
+	if w.get("opt") == null:   # a gun with no best range of its own never fades
+		w = w.merged({"opt": max_range}, true)
 	var long_aim: float = float(C.z0(fx.get("longAim")))
 	var raw_opt: float = float(w.get("opt", max_range)) + long_aim
 	var opt_range: int = clampi(int(round(raw_opt)), 1, maxi(1, max_range))
@@ -475,7 +478,14 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	if not is_equal_approx(dmg_mult, base_mult) or absf(float(C.z0(fx.get("dmgPct")))) > 0.0001:
 		tip_lines.append("Includes admiral, refit and protocol bonuses; battle flank, rear and crit bonuses apply in combat.")
 
-	return {
+	# Issue 4801: also what the drawn hover reads (t3_weapon_card.gd). Its facts are the battle hover's own (gun_spec), so the two never tell
+	# a gun apart, then the yard's: one hit with every standing bonus, and a missing vsCap is 1 as in the rules.
+	return HudModel.gun_spec(R, derived, {"shots": shots, "dmg": 0.0, "r": max_range}.merged(w, true)).merged({
+		"dmg": per_shot_str,
+		"vs_cap": vs_cap if vs_cap > 0.0 else 1.0,
+		"trait": trait_key,
+		"rockets": C.jt(w.get("rockets")),
+		"ignite": C.jt(w.get("ignite")),
 		"name": str(w.get("n", "Weapon")),
 		"arc": arc,
 		"arc_label": arc_label,
@@ -500,4 +510,4 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		"badge_kind": badge_kind,
 		"summary_line": " · ".join(parts),
 		"tooltip": "\n".join(tip_lines),
-	}
+	}, true)

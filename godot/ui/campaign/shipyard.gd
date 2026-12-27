@@ -23,6 +23,7 @@ const PreviewOp := preload("res://campaign/preview_op.gd")
 const Manifest := preload("res://ui/campaign/fleet_manifest.gd")
 const HT := preload("res://render/hull_table.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
+const WeaponCard := preload("res://ui/theme/t3/t3_weapon_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const FleetCardStrip := preload("res://ui/campaign/fleet_card_strip.gd")
 const ShipOfferCard := preload("res://ui/campaign/ship_offer_card.gd")
@@ -159,6 +160,7 @@ var _active_tab := "drydock"
 var _hover_card: PanelContainer = null
 var _hover_label: Label = null
 var _hover_head: Label = null   # issue 4054 B3: the weapon's name and key stats, in the medium face, above the detail
+var _hover_gun: WeaponCard = null   # issue 4801: a gun's hover, drawn. Its words stay in the two labels, hidden behind it
 var _hover_row: Control = null
 var _hover_weapon_idx := -1
 var _tips: T3.TooltipGroup = null   # issue 4663: one hover clock for the gun rows and the stat tiles, which share the card
@@ -1712,6 +1714,16 @@ static func _first_number(words: String) -> float:
 func _populate_full_specs(specs: VBoxContainer, t: Dictionary) -> void:
 	specs.add_child(_divider())
 	Manifest.append_specs(specs, C, selected, k, _narrow_specs)
+	# A gun's drawn hover has no words for its chance to crit (issue 4801), so it ends the line of the gun's name here, with every bonus the ship has.
+	var names := specs.get_children().filter(func(label): return label.get_meta("text_role", "") == "weapon")
+	for i in names.size():
+		var crit: int = _row_by_weapon[i].get_meta("weapon_summary", {}).get("crit", 0)
+		if crit > 0:
+			var line := _row(8)
+			names[i].replace_by(line)
+			names[i].size_flags_horizontal = SIZE_EXPAND_FILL
+			line.add_child(names[i])
+			line.add_child(_line("crit %d%%" % crit, SYTheme.TEXT2))
 	var is_ch: bool = bool(C._is_chorus())
 	specs.add_child(_section("Fitted grafts" if is_ch else "Fitted refits"))
 	var mods: Array = selected["mods"]
@@ -2526,8 +2538,24 @@ func _build_hover_card() -> void:
 	_hover_label.add_theme_font_size_override("font_size", px(17))
 	_hover_label.add_theme_color_override("font_color", SYTheme.TEXT2)
 	stack.add_child(_hover_label)
+	_hover_gun = WeaponCard.new()
+	_hover_gun.hide()
+	stack.add_child(_hover_gun)
 	_hover_card.hide()
 	add_child(_hover_card)
+
+
+# Which of its two forms the hover shows: this gun, drawn in margins of its own, or with none the words. It is measured again either way.
+func _show_gun(gun: Dictionary) -> void:
+	_hover_gun.spec = gun
+	_hover_gun.visible = not gun.is_empty()
+	_hover_head.visible = gun.is_empty()
+	_hover_label.visible = gun.is_empty() and not _hover_label.text.is_empty()
+	var box := sy_theme.tooltip_box(k, 14.0, 10.0)
+	if _hover_gun.visible:
+		box.set_content_margin_all(0.0)
+	_hover_card.add_theme_stylebox_override("panel", box)
+	_hover_width_limit = -1.0
 
 
 func _hover_card_rect() -> Rect2:
@@ -2580,8 +2608,7 @@ func _show_weapon_hover(row: Control, info: Dictionary, weapon_idx: int) -> void
 	var head_n := mini(2, tip_lines.size())
 	_hover_head.text = "\n".join(tip_lines.slice(0, head_n))
 	_hover_label.text = "\n".join(tip_lines.slice(head_n))
-	_hover_label.visible = not _hover_label.text.is_empty()
-	_hover_width_limit = -1.0
+	_show_gun(info.merged({"arc_art": sy_theme.arc_icon(info["arc"])}))
 	_position_hover_card()
 	_hover_card.show()
 	set_process(true)
@@ -2608,8 +2635,7 @@ func _show_tile_hover(tile: Control, caption: String) -> void:
 		_hover_label.text = tip
 	else:
 		_hover_label.text = "%s: %s\n%s" % [caption, val_txt, tip]
-	_hover_label.visible = not _hover_label.text.is_empty()
-	_hover_width_limit = -1.0
+	_show_gun({})
 	_position_hover_card()
 	_hover_card.show()
 	set_process(true)
@@ -2640,6 +2666,10 @@ func _process(_delta: float) -> void:
 
 func _measure_hover_card(width_limit: float) -> void:
 	_hover_width_limit = width_limit
+	if _hover_gun.visible:   # a drawn gun knows its size before anything is laid out
+		_hover_gun.setup(_hover_gun.spec, k, width_limit, true)
+		_hover_measured_size = _hover_gun.art.size
+		return
 	var sb := _hover_card.get_theme_stylebox("panel")
 	var pad := sb.get_minimum_size() if sb != null else Vector2(28.0, 20.0)
 	var nat_w := 0.0

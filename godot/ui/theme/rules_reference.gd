@@ -217,6 +217,8 @@ static func sections(r: RefCounted = null) -> Array:
 		["Ship against ship", "%s Aim at 1 hex" % _signed(r.pointBlankHit({"hexMoved": 1}, {}, {}, 1)),
 			"%s Aim at 2 hexes. Neither bonus applies to Wings." % _signed(r.pointBlankHit({"hexMoved": 1}, {}, {}, 2))],
 		["Against Wings", "%s Aim" % _signed(_wing_penalty(r)), "All guns except flak and Wing guns."],
+		["Flak against rockets", "%s a shot" % _pct(Rules.PD_INTERCEPT_CHANCE),
+			"A ship with flak can shoot down up to %s a round within its flak range. Firing at a Wing uses one up." % _n(Rules.PD_INTERCEPTS)],
 	]
 	to_hit.append_array(near_range_rows(r))
 	to_hit.append_array([
