@@ -3,6 +3,7 @@ extends Control
 ## from its gun_hover. layout() is pure and places every mark and word, and _draw() paints that list and nothing else, so a check reads
 ## the card with no screen. strip() is the one range strip for every screen that draws one. Issue 4801 (pick TT-B): the wide form is the
 ## Shipyard's, for a spec with the yard's own facts in it (shipyard_theme.gd weapon_summary) and "arc_art", the picture of its arc.
+## Issue 4805 (picks FR-A and FR-B): a spec with "pin" in it is a gun's card on the Shipyard's plan bay, at one of the two PIN sizes.
 
 const Kit := preload("res://ui/theme/t3_kit.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
@@ -29,6 +30,8 @@ const BAR := 136.0         # one bar, and where 100% stands on it: 125% fills it
 const FULL := 0.8
 const HIT_FS := [62.0, 50.0, 40.0, 32.0]   # one hit's damage steps down where its cell is narrow
 const WELL := Color("#20242b")       # the recessed panel where it is lightest
+const PIN := {"full": Vector2(296.0, 112.0), "short": Vector2(296.0, 52.0)}   # shipyard_diagram.gd pin_layout seats these
+const PIERCE := 30.0       # its shield-pierce picture, after the last hex
 const STOPPED := "Enemy flak can shoot this down"   # what the crossed missile means (BURN7-Q7B-LOCK: no word on its pill)
 
 var spec := {}
@@ -74,6 +77,8 @@ static func tags(gun: Dictionary) -> Array:
 ## Every mark and word of the card in pixels, back to front: {"size", "items": [{"kind", "r", "col", ...}]}. A word also has "t", "font", "fs"
 ## and "on", the colour it stands on. The card is as wide as `room` up to WIDTH, and the wide form fills its room.
 static func layout(gun: Dictionary, k: float, wide: bool, room: float) -> Dictionary:
+	if gun.has("pin"):
+		return _pin(gun, k)
 	if wide and gun.has("arc_label"):
 		return _yard(gun, k, room)
 	var items: Array[Dictionary] = []
@@ -174,10 +179,49 @@ static func _yard(gun: Dictionary, k: float, room: float) -> Dictionary:
 	return {"size": Vector2(width, y + (12.0 if pills.is_empty() else 21.0) * k).ceil(), "items": items}
 
 
+# The plan bay's form: the name, the volley and the range, and no other word. "pierce_art" shows on a gun that pierces shields and on no
+# other. The short card has no range, so the picture stands beside the volley. "tone" is what a preview does to that volley.
+static func _pin(gun: Dictionary, k: float) -> Dictionary:
+	var items: Array[Dictionary] = []
+	var size := Vector2(Kit.px(PIN[gun.pin].x, k), Kit.px(PIN[gun.pin].y, k))
+	var short: bool = gun.pin == "short"
+	var gap := GAP * k
+	var right := size.x - PAD.x * k
+	var shots := "%dx%s" % [gun.shots, gun.dmg]
+	var plate_w := _width(shots, GS.num(), 23.0, k) + 18.0 * k
+	var art_w := (PIERCE + GAP) * k if gun.pierce > 0 else 0.0
+	var end := right - plate_w - gap - (art_w if short else 0.0)
+	var row := _name(items, gun, 26.0, 34.0, end, 0.0, k, [21.0, 19.0, 17.0] if short else NAME_FS)
+	var mid := row * 0.5
+	var tone := Kit.colour(gun.get("tone", &"warn"))
+	items.append({"kind": "plate", "r": Rect2(right - plate_w, mid - 15.0 * k, plate_w, 30.0 * k), "col": tone})
+	_word(items, shots, GS.num(), 23.0, k, right - plate_w + 9.0 * k, mid, LIT[1], tone, "shots")
+	if not short:
+		mid = row + gap + 15.0 * k
+		row = mid + 15.0 * k
+		items.append({"kind": "arc", "r": Rect2(right - 26.0 * k, mid - 13.0 * k, 26.0 * k, 26.0 * k)})
+		_hexes(items, gun, PAD.x * k, right - 26.0 * k - gap - art_w, mid, GROUND, k)
+		end = items.reduce(func(at: float, it: Dictionary) -> float: return it.r.end.x if it.kind == "hex" else at, end)
+	if art_w > 0.0:
+		items.append({"kind": "art", "r": Rect2(end + gap, mid - PIERCE * 0.5 * k, PIERCE * k, PIERCE * k), "role": "pierce"})
+	for it in items:   # one block in the middle of the card
+		it.r.position.y += roundf((size.y - row) * 0.5)
+	return {"size": size, "items": items}
+
+
+## A pin card's leader: one line from the card to a ring on each of its gun's mounts. `gun` is its row of shipyard_diagram.gd pin_layout.
+static func draw_leader(on: CanvasItem, gun: Dictionary, ink: Color, ground: Color, k: float) -> void:
+	on.draw_polyline(gun.leader, ink, Kit.wave_stroke(k))
+	for at: Vector2 in gun.pins:
+		on.draw_circle(at, 7.0 * k, ground)
+		on.draw_arc(at, 7.0 * k, 0.0, TAU, 24, ink, Kit.wave_stroke(k), true)
+		on.draw_circle(at, 2.5 * k, ink)
+
+
 # The gun's icon and its name, on as many lines as it needs up to `end`. Gives the height of its row.
-static func _name(items: Array[Dictionary], gun: Dictionary, icon: float, least: float, end: float, y: float, k: float) -> float:
+static func _name(items: Array[Dictionary], gun: Dictionary, icon: float, least: float, end: float, y: float, k: float, sizes := NAME_FS) -> float:
 	var x := PAD.x * k + icon * k + GAP * k
-	var name := _fit(str(gun.name).to_upper(), GS.sheet_name(), NAME_FS, end - x, k)
+	var name := _fit(str(gun.name).to_upper(), GS.sheet_name(), sizes, end - x, k)
 	var row := maxf(least * k, name.lines.size() * name.h)
 	items.append({"kind": "icon", "id": Icons.weapon(gun.kind), "r": Rect2(PAD.x * k, y + (row - icon * k) * 0.5, icon * k, icon * k), "col": Kit.colour(&"text"), "role": "gun"})
 	for i: int in name.lines.size():
@@ -261,6 +305,8 @@ func _draw() -> void:
 				draw_style_box(Kit.art_box("t3_pill", _k), r)
 			"arc":   # the yard's arc art is painted bow left, port down: half a turn, as on the gun's row
 				draw_texture_rect(spec.arc_art, Rect2(r.position, -r.size), false)
+			"art":
+				draw_texture_rect(spec.pierce_art, r, false)
 			"panel":
 				draw_style_box(Kit.art_box("t3_recess", _k), r)
 				draw_texture_rect(Kit.art_texture("t3_hex_floor", _k), r.grow(-3.0 * _k), true)

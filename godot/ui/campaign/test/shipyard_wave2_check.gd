@@ -18,6 +18,7 @@ const RulesScript := preload("res://rules/rules.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const Diagram := preload("res://ui/theme/shipyard_diagram.gd")
+const WeaponCard := preload("res://ui/theme/t3/t3_weapon_card.gd")
 
 # The bench's brightest stop and the yard's darkest ground (RULEBOOK 9.4: 4.5:1 over both).
 const BENCH_BRIGHT := Color("#2d3740")
@@ -64,6 +65,7 @@ func _run() -> void:
 	ui.add_child(ui.teaching)
 	await _resize(Vector2i(1920, 1080), 1.0)
 	var first := _snapshot()
+	await _view_3d(true)   # issue 4805: the gantry, the bench's schematic and the gun rows stand behind this button
 	_check_rest()
 	_check_r177()
 	await _check_hull_compare()
@@ -354,6 +356,9 @@ func _check_three_page_workspace() -> void:
 	check(str(yard._tab_buttons["broker"].text).contains("(3)"), "Hull Broker tab carries count badge (got %s)" % yard._tab_buttons["broker"].text)
 	check(yard._stage.visible and yard._action_well.visible and not yard._tab_drawer.visible and not yard._backdrop.visible,
 		"Dry Dock shows 3D bay and ActionWell, hides drawer and backdrop")
+	await _view_3d(false)
+	check(yard._row_by_weapon.size() == C.derive(yard.selected)["weapons"].size() and yard._row_by_weapon.values().all(func(r): return r is WeaponCard and r.is_visible_in_tree()),
+		"with the 3D view closed the guns are the plan bay's pin cards")
 	# Hover a drydock order then switch tabs: stale preview must clear, selected uid must stay.
 	var mk_btn := _button("upgradeMk", kept_uid)
 	check(mk_btn != null, "upgradeMk button exists on Dry Dock")
@@ -361,6 +366,8 @@ func _check_three_page_workspace() -> void:
 		_hover(mk_btn)
 		check(yard._row_by_weapon.values().any(func(r): return r.has_meta("row_line_preview")),
 			"hovering Mark upgrade projects live ArmamentWell weapon damage delta")
+		check(yard._row_by_weapon.values().all(func(r): return not r.has_meta("row_line_preview") or r.get_meta("row_line_preview", "") != r.get_meta("row_line", "")),
+			"and only the pin cards whose line moves carry it")
 	yard._set_tab("broker")
 	await _frames()
 	check(yard._preview_key.is_empty() and not yard._row_by_weapon.values().any(func(r): return r.has_meta("row_line_preview")),
@@ -462,10 +469,12 @@ func _check_warnings() -> void:
 
 # ---------------------------------------------------------------- 17 px, 4.5:1 and no overlaps at 90 to 130 percent
 func _check_scales() -> void:
-	for scale: float in SCALES:
+	for at: Array in SCALES.map(func(s): return [s, true]) + [[1.0, false], [1.3, false]]:   # the bench at every scale, then the plan bay
+		var scale: float = at[0]
 		await _resize(Vector2i(1920, 1080), scale)
+		await _view_3d(at[1])
 		var yard := _yard()
-		var tag := "%d%%" % int(round(scale * 100.0))
+		var tag := "%d%%%s" % [int(round(scale * 100.0)), "" if at[1] else " with the plan bay"]
 		var buy := _button("buyHull", "warden")
 		var body: Control = yard._strip.get_parent()
 		var rest_min := body.get_combined_minimum_size()
@@ -679,6 +688,12 @@ func _yard() -> Yard:
 	for child in ui.page_box.get_children():
 		if child is Yard and not child.is_queued_for_deletion(): return child
 	return null
+
+
+func _view_3d(on: bool) -> void:
+	if _yard()._plan_on == on: _yard()._bay3d.pressed.emit()
+	check(_yard()._plan_on != on, "the 3D view button turns the gantry %s" % ("on" if on else "off"))
+	await _frames()
 
 
 func _button(action: String, arg: String) -> Button:

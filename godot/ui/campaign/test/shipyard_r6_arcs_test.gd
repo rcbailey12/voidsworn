@@ -164,6 +164,7 @@ func _run() -> void:
 	#    (c) both Port and Starboard flank battery rows are visible inside inspector_scroll with their numbers
 	#    (d) Hull to Mk II button carries its credits unit and active fleet card has no white focus ring
 	_pick_ship(yard, C.RUN["fleet"][0]["uid"])
+	yard._bay3d.pressed.emit()   # issue 4805: the bench stands on Dry Dock behind the 3D view, and always on Hull Broker (below)
 	await _frames()
 	var bastion_geom: Dictionary = yard.diagram.get_diagram_geometry()
 	var ship_sz: Vector2 = bastion_geom.get("ship_draw_size", Vector2.ZERO)
@@ -215,6 +216,14 @@ func _run() -> void:
 	row0.mouse_exited.emit()
 	await _frames()
 	check(not card.is_visible_in_tree(), "RowHoverCard clears immediately on mouse-out")
+	yard._bay3d.pressed.emit()
+	_click_tab(yard, "broker")
+	await _frames()
+	var broker_geom: Dictionary = yard.diagram.get_diagram_geometry()
+	check(yard._bench_well.is_ancestor_of(yard.diagram) and is_equal_approx(broker_geom["ship_draw_size"].x, 48.0)
+		and bool(broker_geom.get("shield_ring_authored", false)), "from the plan bay the same diagram goes back to Hull Broker's shorter bench, its ship 48 px long as before the plan bay (%s)" % broker_geom["ship_draw_size"])
+	_click_tab(yard, "drydock")
+	await _frames()
 
 	# Verify authored meters and Hull to Mk II unit label
 	check(yard._meters.has("hull") and yard._meters["hull"].get_meta("authored_meter", false), "Hull meter uses the kit track and authored bar_fill art")
