@@ -2,6 +2,8 @@ extends Control
 ## Issue 4799 (Pack 2 v2, slice E2): the boss warning pill. Red says what is coming, black says when, green says what answers it.
 ## It draws what threat_watch.gd read() found and asks the rules nothing. hud.gd seats it. Its one fade in is the only motion.
 
+signal pressed
+
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
@@ -92,10 +94,12 @@ static func _lay(parts: Array, k: float, most: float) -> Dictionary:
 
 
 ## True when the words fit this room. hud.gd asks on every layout, so an unchanged pill is not measured again.
-func fit(k: float, room: float) -> bool:
-	if _fitted != [info, k, room]:
-		_fitted = [info, k, room]
+func fit(k: float, room: float, second_row := INF) -> bool:
+	if _fitted != [info, k, room, second_row]:
+		_fitted = [info, k, room, second_row]
 		spec = layout(info, k, room)
+		if not spec.is_empty() and spec.size.x > room and is_finite(second_row):
+			spec = layout(info, k, second_row)
 		size = spec.get("size", Vector2.ZERO)
 		queue_redraw()
 	return size.x <= room
@@ -113,8 +117,20 @@ func arrive(still: bool) -> void:
 
 
 func _ready() -> void:
+	focus_mode = FOCUS_ALL
+	mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	focus_entered.connect(queue_redraw)
+	focus_exited.connect(queue_redraw)
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	set_process(false)
+
+
+func _gui_input(event: InputEvent) -> void:
+	var click: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed
+	if click or event.is_action_pressed("ui_accept"):
+		accept_event()
+		if click: release_focus()
+		pressed.emit()
 
 
 func _process(dt: float) -> void:
@@ -133,4 +149,4 @@ func _draw() -> void:
 			draw_texture_rect(Icons.glyph(icon["id"]), icon["rect"], false, part["ink"])
 		for row: Dictionary in part["lines"]:
 			draw_string(GS.sheet_name(), row["base"], row["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, row["px"], part["ink"])
-	draw_polyline(spec["outline"], Kit.colour(&"edge_lit"), 1.5 * line, true)
+	draw_polyline(spec["outline"], IVORY if has_focus() else Kit.colour(&"edge_lit"), (3.0 if has_focus() else 1.5) * line, true)

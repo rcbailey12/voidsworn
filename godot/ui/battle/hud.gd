@@ -17,6 +17,7 @@ const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
 const WeaponCard := preload("res://ui/theme/t3/t3_weapon_card.gd")
 const ThreatPill := preload("res://ui/battle/threat_pill.gd")
+const BattlePlanCard := preload("res://ui/battle/battle_plan_card.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
@@ -93,6 +94,9 @@ var dtip_gun: WeaponCard             # issue 4788: a gun's hover, drawn, in plac
 var aichip: Label
 var threat_pill: ThreatPill         # issue 4799: the enemy flagship's Command or cannon, top centre
 var _watch_hot := false             # the pointer is on it
+var plan_card: BattlePlanCard
+var _plan_spec := {}
+var _plan_open := false
 const PlateLayer = preload("res://ui/battle/ship_plate_layer.gd")
 var plates_root: PlateLayer
 
@@ -448,7 +452,9 @@ func reset_encounter() -> void:
 		set_cinematic_mode(false)
 	if bool(_last.get("letterbox", false)):
 		letterbox(false)
+	_watch_hot = false
 	set_watch({})
+	set_plan({})
 	_last.clear()
 	_rows = []
 	_info = {}
@@ -527,6 +533,16 @@ func _build_all() -> void:
 	_build_target_card()
 	_build_banner()
 	_build_watch()
+	plan_card = BattlePlanCard.new()
+	plan_card.name = "BattlePlan"
+	plan_card.hide()
+	root.add_child(plan_card)
+	plan_card.close_requested.connect(_close_plan)
+	plan_card.mouse_entered.connect(func() -> void:
+		_hide_tips()
+		clear_hover_ship()
+		ui_hover_entered.emit())
+	threat_pill.pressed.connect(_toggle_plan)
 	_build_chip()
 	_build_legend()
 	_build_tip()
@@ -555,7 +571,14 @@ func _build_ledger() -> void:
 	ledger.log_collapsed = log_collapsed or _log_follow_folded
 	ledger.log_follow_folded = _log_follow_folded
 	ledger.deck_collapsed = deck_collapsed
-	ledger.act.connect(func(n: String, arg: Variant) -> void: action.emit(n, arg))
+	ledger.act.connect(func(n: String, arg: Variant) -> void:
+		if n == "plan":
+			_toggle_plan()
+			return
+		if ledger.plan_compact and n in ["deck_collapse", "log_collapse"]:
+			_close_plan()
+			if not (deck_collapsed if n == "deck_collapse" else log_collapsed): return
+		action.emit(n, arg))
 	ledger.hover_tip.connect(_ledger_tip)
 	# Issue 3999: hovering a weapon row is a look, never an action (action plays the click sound and acts), so it has its own
 	# signal.
@@ -637,6 +660,7 @@ func _rebuild() -> void:
 	load_cover = null
 	ask_panel = null
 	k = nk
+	_watch_hot = false
 	_lb_simple = false
 	_lb_ledger_rev = -1
 	_lb_ledger_ref = null
@@ -646,7 +670,7 @@ func _rebuild() -> void:
 	ledger.fleet_page = fleet_page
 	ledger._fleet_id = fleet_id
 	ledger.fleet_collapsed = fleet_folded
-	for key in ["set_crest", "set_info", "set_command", "set_top", "set_roster", "set_hunter", "set_watch", "set_panel", "set_target", "set_legend", "set_chip", "set_phase", "set_card", "set_retreat", "set_playing"]:
+	for key in ["set_crest", "set_info", "set_command", "set_top", "set_roster", "set_hunter", "set_plan", "set_watch", "set_panel", "set_target", "set_legend", "set_chip", "set_phase", "set_card", "set_retreat", "set_playing"]:
 		if _last.has(key):
 			callv(key, _last[key])
 	if not keep_pin.is_empty():
@@ -1107,7 +1131,57 @@ func click_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> bool:
 	return target_card.is_pinned()
 
 
+func set_plan(spec: Dictionary) -> void:
+	_last["set_plan"] = [spec]
+	_plan_spec = spec
+	var boss := str(spec.name) if spec.get("kind") == &"boss" else ""
+	if ledger.boss_name != boss:
+		ledger.boss_name = boss
+		ledger.mark()
+	if spec.is_empty():
+		_plan_open = false
+	_sync_plan()
+
+
+func _toggle_plan() -> void:
+	if _plan_spec.is_empty() or _menu_up() or is_key_bindings_open(): return
+	_plan_open = not plan_card.visible
+	if _full_log_visible(): toggle_log()
+	_hide_tips()
+	_layout()
+
+
+func _close_plan() -> void:
+	_plan_open = false
+	for entry in [threat_pill, ledger]:
+		if entry.has_focus(): entry.release_focus()
+	_sync_plan()
+
+
+func _show_threats() -> bool:
+	return not cinematic and not bool(_last.get("letterbox", false)) and not is_instance_valid(endcard) and ledger.ask.get("kind") != "skill_target"
+
+
+func _sync_plan() -> void:
+	var allowed := _show_threats()
+	ledger.focus_mode = Control.FOCUS_ALL if allowed and not _plan_spec.is_empty() else Control.FOCUS_NONE
+	var show_plan := _plan_open and allowed and not _full_log_visible()
+	if show_plan and plan_card.spec != _plan_spec:
+		plan_card.setup_spec(_plan_spec, k)
+	plan_card.visible = show_plan
+	if not plan_card.visible and ledger.plan_bottom > 0:
+		ledger.plan_bottom = 0
+		ledger.mark()
+
+
+func _plan_rect() -> Rect2:
+	return plan_card.get_global_rect() if plan_card.is_visible_in_tree() else Rect2()
+
+
 func handle_escape() -> bool:
+	if plan_card.visible:
+		_close_plan()
+		return true
 	if target_card != null and target_card.is_pinned():
 		unpin_target()
 		return true
@@ -1167,6 +1241,8 @@ func _append_target_card_blockers(out: Array) -> void:
 		out.append(comms.get_global_rect())
 	if watch_rect().has_area():
 		out.append(watch_rect())
+	if plan_card.visible:
+		out.append(_plan_rect())
 
 
 func _append_hud_blockers(out: Array) -> void:
@@ -1268,6 +1344,7 @@ func toggle_log() -> void:
 	if _log_follow_folded:
 		return
 	log_open = not log_open
+	_sync_plan()
 	log_panel.visible = _full_log_visible()
 	if log_open:
 		_sync_log_close_tip()
@@ -1418,7 +1495,8 @@ func _under_watch(y: float) -> float:
 # Centred on the top line, between the two corners. A window with no room for it there gives it the nearest clear place under both.
 # A cut-in, Cinematic view and a result put it away with the rest of the HUD.
 func _seat_watch() -> void:
-	threat_pill.visible = not threat_pill.info.is_empty() and not cinematic and not bool(_last.get("letterbox", false)) and not is_instance_valid(endcard)
+	_sync_plan()
+	threat_pill.visible = not threat_pill.info.is_empty() and _show_threats()
 	if not threat_pill.visible:
 		return
 	ledger.ensure_layout()
@@ -1434,10 +1512,9 @@ func _seat_watch() -> void:
 				left = maxf(left, r.end.x + gap)
 			else:
 				right = minf(right, r.position.x - gap)
-	if threat_pill.fit(k, right - left):
+	if threat_pill.fit(k, right - left, view.size.x):
 		threat_pill.position = Vector2(clampf(view.get_center().x - threat_pill.size.x * 0.5, left, right - threat_pill.size.x), row.position.y).round()
 		return
-	threat_pill.fit(k, view.size.x)
 	var corners := Rect2(0.0, 0.0, view.end.x, maxf(maxf(ledger.turn_r.end.y, ledger.menu_r.end.y), ledger.foe_r.end.y))
 	var home := Vector2(view.get_center().x - threat_pill.size.x * 0.5, corners.end.y + gap)
 	var at := clear_tip_position(home, threat_pill.size, view, panels + [corners], gap)
@@ -1743,7 +1820,7 @@ func _place_tip() -> void:
 	var si := avoid.find(ledger.sheet_r)
 	if si >= 0:
 		avoid.remove_at(si)   # issue 1708: no sheet blocker while an event plays
-	for c in [log_panel, tipcard, legend, aichip, threat_pill]:
+	for c in [log_panel, tipcard, legend, aichip, threat_pill, plan_card]:
 		if c != null and is_instance_valid(c) and c.visible and c.modulate.a >= 0.01:
 			avoid.append(c.get_global_rect())
 	# issue 3225 item 1: the ship plates on show are blockers too, so the tip never covers one
@@ -2018,7 +2095,8 @@ func label_blockers() -> Array:
 			bars_on = true
 			break
 	var watch_on := watch_rect().has_area()
-	var simple := not (log_on or tip_on or legend_on or comms_on or tc_pin_on or tc_hov_on or bars_on or watch_on)
+	var plan_on := _plan_rect().has_area()
+	var simple := not (log_on or tip_on or legend_on or comms_on or tc_pin_on or tc_hov_on or bars_on or watch_on or plan_on)
 	var lrev: int = ledger.blockers_rev if ledger_on else -1
 	if simple and _lb_simple and ledger_on == _lb_ledger_on and lrev == _lb_ledger_rev \
 			and is_same(ledger, _lb_ledger_ref) and k == _lb_k:
@@ -2042,6 +2120,8 @@ func label_blockers() -> Array:
 		_blockers_buf.append(cr)
 	if watch_on:
 		_blockers_buf.append(watch_rect())
+	if plan_on:
+		_blockers_buf.append(_plan_rect())
 	if tc_pin_on:
 		_blockers_buf.append(target_card.pinned_card.get_global_rect())
 	if tc_hov_on:
@@ -3019,6 +3099,7 @@ func show_ask(a: Dictionary) -> void:
 	ledger.ask = a
 	ledger.mark()
 	ask_panel = ledger
+	_seat_watch()
 
 
 func hide_ask() -> void:
@@ -3028,6 +3109,7 @@ func hide_ask() -> void:
 		ledger.ask = {}
 		ledger.mark()
 	ask_panel = null
+	_seat_watch()
 
 
 # the menu row the keyboard is on (row 0 is the first item), or -1 with no menu or no focus in it
@@ -3175,17 +3257,17 @@ func _seat_off(avoid: Array, at: Vector2, size: Vector2, also: Rect2) -> Vector2
 # the ship and the enemy, which take no clicks, then the rest, the head last. It never covers the open key or the Orders deck.
 func _keep_off(also: Rect2) -> Array[Array]:
 	var has_area := func(r: Rect2) -> bool: return r.has_area()
-	var panels: Array = (ledger.blockers + [also, target_card.pinned_rect(), watch_rect()]).filter(has_area)
+	var panels: Array = (ledger.blockers + [also, target_card.pinned_rect(), watch_rect(), _plan_rect()]).filter(has_area)
 	var off := func(gone: Array) -> Array: return panels.filter(func(r: Rect2) -> bool: return not r in gone)
 	var lists: Array[Array] = []
 	if comms.visible and watch_rect().has_area():   # issue 4799: the pill leaves less room, so look first for a seat off the captain's banner too
 		lists = [panels + [_comms_home()], off.call([ledger.log_r]) + [_comms_home()]]
 	if not also.has_area():
-		lists.append_array([panels, off.call([ledger.log_r]), off.call([ledger.log_r, ledger.weapons_r]), [ledger.orders_r, ledger.turn_r, ledger.rail_r, watch_rect()].filter(has_area)])
+		lists.append_array([panels, off.call([ledger.log_r]), off.call([ledger.log_r, ledger.weapons_r]), [ledger.orders_r, ledger.turn_r, ledger.rail_r, watch_rect(), _plan_rect()].filter(has_area)])
 		return lists
 	var left := [ledger.log_r, ledger.turn_r, ledger.rail_r]
 	var head := [Rect2(ledger.rail_r.position, Vector2(ledger.rail_r.size.x, minf(ledger.rail_r.size.y, s(44))))].filter(has_area)
-	var never := [ledger.orders_r, also, watch_rect()].filter(has_area)
+	var never := [ledger.orders_r, also, watch_rect(), _plan_rect()].filter(has_area)
 	lists.append_array([panels, off.call([ledger.log_r]), off.call(left) + head, off.call(left + [ledger.ship_r, ledger.foe_r]) + head, never + head, never])
 	return lists
 
@@ -3266,6 +3348,21 @@ func _layout() -> void:
 	var right := _safe_band().y - s(Ledger.MARGIN)
 	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
 	below = _under_watch(below)
+	if plan_card.visible:
+		var home := Vector2(right - plan_card.size.x, below).round()
+		var bottom := home.y + plan_card.full_height + s(6)
+		if ledger.plan_bottom != bottom:
+			ledger.plan_bottom = bottom
+			ledger.mark()
+			_sync_target_card_dock()
+			_layout_log()
+		var top: float = ledger.log_r.position.y if ledger.log_r.has_area() else ledger.right_deck_top_raw()
+		plan_card.fit_above_deck(bottom > top and threat_pill.visible and threat_pill.info == _plan_spec.threat)
+		var avoid: Array = ledger.blockers + [watch_rect(), target_card.pinned_rect()]
+		var bounds := Rect2(Vector2.ZERO, vs)
+		var at := clear_tip_position(home, plan_card.size, bounds, avoid, s(6))
+		plan_card.position = at if at.is_finite() else home.clamp(Vector2.ZERO, (vs - plan_card.size).max(Vector2.ZERO))
+		below = plan_card.get_global_rect().end.y + s(10)
 	if legend != null and legend.visible:
 		_seat_key(right, below)
 		if legend.position.y >= below - 1.0:
@@ -3348,6 +3445,8 @@ func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 	var pref := Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), top_y)
 
 	var avoid: Array[Rect2] = []
+	if plan_card.visible:
+		avoid.append(_plan_rect())
 	for r_var in ledger.blockers:
 		var r: Rect2 = r_var
 		if r.has_area():
@@ -3424,7 +3523,7 @@ func over_ui(p: Vector2) -> bool:
 		return true
 	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5 and ledger._has_point(p):
 		return true
-	for c in [log_panel, tipcard, legend, threat_pill]:
+	for c in [log_panel, tipcard, legend, threat_pill, plan_card]:
 		if c != null and is_instance_valid(c) and c.is_visible_in_tree() and c.modulate.a > 0.5 and c.get_global_rect().has_point(p):
 			return true
 	return false

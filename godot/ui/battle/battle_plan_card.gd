@@ -18,22 +18,34 @@ var layout := {}
 var ships := {}
 var k := 1.0
 var hot := false
+var full_height := 0.0
+var _tight := false
 
 func setup(R, picked_id: String, scale_k := 1.0) -> void:
-	spec = ThreatWatch.plan(R, picked_id)
+	setup_spec(spec_for(R, picked_id), scale_k)
+
+static func spec_for(R, picked_id: String) -> Dictionary:
+	var p := ThreatWatch.plan(R, picked_id)
+	if not p.is_empty():
+		p.player = _code(ThreatWatch._ship(R, picked_id))
+		p.enemy = _code(R._unitById(p.unit))
+	return p
+
+func setup_spec(p: Dictionary, scale_k := 1.0) -> void:
+	spec = p
 	var masks := {}
 	visible = not spec.is_empty()
 	if visible:
-		spec.player = _code(ThreatWatch._ship(R, picked_id))
-		spec.enemy = _code(R._unitById(spec.unit))
 		for code: String in [spec.player, spec.enemy]:
 			var path := Icons.DIR + "ships_top/" + code + ".png"
 			if code != "" and ResourceLoader.exists(path): masks[code] = load(path)
 	ships = masks
 	k = scale_k
+	_tight = false
 	layout = seats(spec)
 	custom_minimum_size = layout.bounds.size * k if visible else Vector2.ZERO
 	size = custom_minimum_size
+	full_height = size.y
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	if not mouse_exited.is_connected(_cool): mouse_exited.connect(_cool)
 	queue_redraw()
@@ -42,13 +54,13 @@ static func _code(u) -> String:
 	return "" if u == null else Hulls.template_code(u.fac, u.cls, str(u.get("tpl", "")), Hulls.reviewed_ships())
 
 # All seats in design pixels. Regions contain the disjoint boxes that take ink or input.
-static func seats(p: Dictionary) -> Dictionary:
+static func seats(p: Dictionary, tight := false) -> Dictionary:
 	if p.is_empty(): return {}
 	var hunter: bool = p.kind == &"hunter"
 	var wide: bool = p.form == &"broadside"
-	var well := Rect2(10, 62, 480, 156 if hunter else 176)
+	var well := Rect2(10, 62, 480, 156 if hunter or tight else 176)
 	var y := well.end.y
-	var mid := 131.0 if wide else (140.0 if hunter else 156.0)
+	var mid := 131.0 if wide else (140.0 if hunter or tight else 156.0)
 	var bow := Vector2.UP if wide else Vector2.LEFT
 	var foe := Vector2(271, 98) if wide else Vector2(268, mid)
 	var point := foe - bow * (50 if wide else 106)
@@ -87,7 +99,7 @@ static func seats(p: Dictionary) -> Dictionary:
 		boxes.erase("take")
 	var bar := Rect2(10, y + 7, 480, 52)
 	var t: Dictionary = p.threat
-	if not t.is_empty():
+	if not tight and not t.is_empty():
 		if not t.name.is_empty(): boxes.attack = Rect2(10, bar.position.y, 228, 52)
 		boxes.timing = Rect2(238, bar.position.y, 92, 52)
 		boxes.counter = Rect2(330, bar.position.y, 160, 52)
@@ -103,8 +115,17 @@ static func seats(p: Dictionary) -> Dictionary:
 		tips.attack = t.name if t.kind == &"gun" else t.say
 		tips.timing = t.say
 		tips.counter = t.when_tip
-	return {"bounds": Rect2(0, 0, 500, y + 67), "head": Rect2(4, 4, 492, 54), "well": well, "bar": bar, "callout": callout,
+	return {"bounds": Rect2(0, 0, 500, y + (5 if tight else 67)), "head": Rect2(4, 4, 492, 54), "well": well, "bar": bar, "callout": callout,
 		"boxes": boxes, "words": words, "tips": tips, "bow": bow, "point": point, "wide": wide, "spans": spans}
+
+# A tall stack of guns can leave room for the diagram but not a second copy of the warning above it.
+func fit_above_deck(tight: bool) -> void:
+	if _tight == tight: return
+	_tight = tight
+	layout = seats(spec, tight)
+	custom_minimum_size = layout.bounds.size * k
+	size = custom_minimum_size
+	queue_redraw()
 
 func _get_tooltip(at: Vector2) -> String:
 	for key in layout.get("boxes", {}):
@@ -115,15 +136,24 @@ func _cool() -> void:
 	hot = false
 	queue_redraw()
 
+func _ready() -> void:
+	focus_mode = FOCUS_ALL
+	focus_entered.connect(queue_redraw)
+	focus_exited.connect(queue_redraw)
+
 func _gui_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_accept"):
+		accept_event()
+		close_requested.emit()
 	if event is InputEventMouse and not layout.is_empty():
 		var over: bool = layout.boxes.close.has_point(event.position / k)
 		if over != hot:
 			hot = over
 			queue_redraw()
-		if hot and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 			accept_event()
-			close_requested.emit()
+			release_focus()
+			if hot: close_requested.emit()
 
 # Measure in actual font pixels, including fractional UI scales. Only the name can be cut.
 func _text(r: Rect2, value: String, col: Color, px := 17, font: Font = GS.sheet_medium(), align := HORIZONTAL_ALIGNMENT_CENTER, least := 17) -> void:
@@ -170,7 +200,7 @@ func _head(b: Dictionary, w: Dictionary) -> void:
 		else:
 			_text(Rect2(r.position + Vector2(24, 0), Vector2(64, 24)), id.to_upper(), col)
 			_text(Rect2(r.end - Vector2(40, 24), Vector2(40, 24)), w[id], col, 19, GS.num_bold(), HORIZONTAL_ALIGNMENT_RIGHT)
-	draw_style_box(Kit.cmd_box("", "hover" if hot else "normal", 1.0), b.close)
+	draw_style_box(Kit.cmd_box("", "hover" if hot or has_focus() else "normal", 1.0), b.close)
 	_icon("cancel", b.close.grow(-4), IVORY)
 
 func _ship(code: String, r: Rect2, dir: Vector2, col: Color) -> void:
@@ -276,4 +306,4 @@ func _draw() -> void:
 				_text(r, w.take, IVORY, 19)
 			"you": _text(r, "YOU", IVORY, 23, GS.sheet_name())
 			_: _text(r, w[key], IVORY, 27, GS.sheet_name())
-	_bar(b, w)
+	if not _tight: _bar(b, w)

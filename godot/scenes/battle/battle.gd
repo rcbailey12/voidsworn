@@ -1078,6 +1078,8 @@ func _begin(a) -> void:
 	regen_unlocks.clear()
 	batches.clear()
 	_watch_last = {}
+	_plan_last = {}
+	_watch_hold = false
 	fx.clear()
 	hud.hide_end()
 	sel = ""
@@ -9199,6 +9201,8 @@ func _on_key_event(e: InputEventKey) -> void:
 		_set_cinematic(false)
 		return
 	if k == KEY_ESCAPE:
+		if hud is HUD and hud.plan_card.visible and hud.handle_escape():
+			return
 		if hud.get("log_open") == true and hud.get("_log_follow_folded") != true:
 			sfx.play("ui_cancel")
 			hud.toggle_log()
@@ -11953,6 +11957,7 @@ func _refresh_ui() -> void:
 	hud.set_top(int(V["round"]), turn, _objective(), end_text, mine and not busy, user_speed < 1.0, threat_on, _objective_rule())
 	hud.set_hunter(_hunter_info())
 	hud.set_watch(_watch_info())
+	hud.set_plan(_plan_info())
 	hud.set_retreat(can_retreat and not ended, not (mine and not busy))
 	var rows: Array = []
 	for u in V["units"]:
@@ -13910,7 +13915,14 @@ func _hunter_info() -> Dictionary:
 # Issue 4799: the boss warning pill, for the ship that is up. The rules are already past a batch that waits or still plays, so until
 # it ends, or while a worker owns the rules, the pill keeps its last facts. Only the warning itself changes it on the way.
 var _watch_last := {}
+var _plan_last := {}
 var _watch_hold := false
+
+
+func _plan_info() -> Dictionary:
+	if batches.is_empty() and not _watch_hold and api != null and _api_join():
+		_plan_last = HUD.BattlePlanCard.spec_for(_R(), sel)
+	return _plan_last
 
 
 func _watch_info(warned := false) -> Dictionary:
