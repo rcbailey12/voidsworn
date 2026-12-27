@@ -23,6 +23,7 @@ const BAYS := [Vector2(1148, 972), Vector2(1021, 760), Vector2(705, 900)]
 const SCALES := [0.9, 1.0, 1.15, 1.3]   # the four text sizes in Settings
 ## Every installed model a hull wears and all of its gun points, as ShipView fits them on the picture, read on Dec 26 2026:
 ## {model: {"<slot>_<gun>_<arc>": [[x, y], ...]}}. The three strike craft are left out: each craft of a wing carries its own.
+## V1b_r_23 is as the game reads it: its file has both deck turrets under slot 2 (issue 4811, _check_gun_ids).
 const MODELS := {
 	"B16_23": {"0_bioplasma_F": [[0.919, 0.404]], "1_bioplasma_F": [[0.919, 0.602]], "2_tendril_T": [[0.577, 0.513], [0.573, 0.498], [0.582, 0.499]],
 		"3_spores_T": [[0.689, 0.507], [0.529, 0.507], [0.348, 0.507]]},
@@ -74,8 +75,8 @@ const MODELS := {
 		"3_flak_T": [[0.551, 0.384], [0.551, 0.367], [0.551, 0.633], [0.551, 0.616]]},
 	"V18_51": {"0_turret_T": [[0.741, 0.397], [0.741, 0.603]], "1_flak_T": [[0.513, 0.36], [0.513, 0.339], [0.513, 0.661], [0.513, 0.64]]},
 	"V1b_r_23": {"0_hbattery_P": [[0.628, 0.253], [0.579, 0.253], [0.531, 0.251], [0.482, 0.249], [0.433, 0.244]],
-		"1_hbattery_S": [[0.628, 0.747], [0.579, 0.747], [0.531, 0.749], [0.482, 0.751], [0.433, 0.756]], "2_turret_T": [[0.665, 0.398], [0.665, 0.602]],
-		"3_flak_T": [[0.546, 0.381], [0.541, 0.364], [0.541, 0.636], [0.546, 0.619]]},
+		"1_hbattery_S": [[0.628, 0.747], [0.579, 0.747], [0.531, 0.749], [0.482, 0.751], [0.433, 0.756]], "2_turret_T": [[0.665, 0.398]],
+		"3_flak_T": [[0.546, 0.381], [0.541, 0.364], [0.541, 0.636], [0.546, 0.619]], "4_turret_T": [[0.665, 0.602]]},
 	"d_harvester_t": {"0_gauss_T": [[0.456, 0.512], [0.456, 0.488]], "1_doom_T": [[0.733, 0.5]], "2_gsentry_T": [[0.185, 0.508], [0.185, 0.492]]},
 	"d_jackal_h": {"0_nlance_F": [[0.958, 0.5]], "1_torp_F": [[0.826, 0.531], [0.826, 0.469]], "2_gsentry_T": [[0.215, 0.509], [0.215, 0.491]]},
 	"d_scythe_s": {"0_gauss_T": [[0.254, 0.514], [0.254, 0.486]], "1_gsentry_T": [[0.231, 0.492], [0.231, 0.508]]},
@@ -190,6 +191,17 @@ func _check_gun_ids(ships: Dictionary) -> void:
 	check(pins[0][0].y < 0.5 and pins[1][0].y > 0.5 and pins.size() == 3, "the variant's port gun is above its starboard gun (%s)" % [pins])
 	hulk.free()
 	world.free()
+	# The Daybreak's file has both deck turrets under slot 2, with their sockets named T1 and T2. The second is gun 4.
+	var deck := Node3D.new()
+	for i in 2:
+		var turret := _point(deck, "turret_%d" % (i + 2), Vector3(3, 1, [-2, 2][i]))
+		_point(turret, "hp_w2_turret_T_%d" % i, Vector3(1, 0, 0)).set_meta("extras", {"slot": 2, "weapon": "turret", "socket": "T%d" % (i + 1)})
+	var five: Array = C.derive(ships["ascendant"])["weapons"]
+	var own := Yard.pins_of(deck, Vector3.ZERO, 20.0, 0.5, five, "V1b_r_23")
+	check(_same(own[2], [Vector2(0.7, 0.3)]) and _same(own[4], [Vector2(0.7, 0.7)]), "each Daybreak deck turret has its own pin (%s)" % [own])
+	var other := Yard.pins_of(deck, Vector3.ZERO, 20.0, 0.5, five, "V18_51")
+	check(other[2].size() == 2, "another hull keeps both turrets on the slot its file names (%s)" % [other])
+	deck.free()
 	done.append("ids")
 
 

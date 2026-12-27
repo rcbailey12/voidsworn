@@ -705,9 +705,10 @@ func _check_marked_shield(h: HUD) -> void:
 	check(R.useCommand("player") and R.B.tr.grandTarget == foe["id"] and TargetCard.meets_left(R.B, foe["id"]) == 0 and TargetCard.meets_left(R.B, me["id"]) == TargetCard.EVERY_HIT,
 		"The Vesper Roll leaves its mark on the prism alone, its first hit spent")
 	foe["fold"] = 0   # the prism's fold would eat the first gun
+	foe["shp"] = 22.7; R.syncShields(foe)   # the review's shield; issue 4811 gave the prism 29.7 here
 	var guns: Array = range(me["weapons"].size()).filter(func(i): return me["weapons"][i]["k"] != "flak" and R.canFire(me, me["weapons"][i], foe))
 	var shown := _shown(R, me, foe, guns, R.previewVolley(me, guns, foe, null, []))
-	check(guns.map(func(i): return me["weapons"][i]["id"]) == ["hbattery", "lance"] and snappedf(foe["shp"], 0.01) == 22.70 and foe["hp"] == 109.0, "the review's volley and target (%s, %.2f shield, %d hull)" % [guns, foe["shp"], foe["hp"]])
+	check(guns.map(func(i): return me["weapons"][i]["id"]) == ["hbattery", "lance"] and snappedf(foe["shp"], 0.01) == 22.70 and foe["hp"] == 103.0, "the review's volley and target (%s, %.2f shield, %d hull)" % [guns, foe["shp"], foe["hp"]])
 	for step: Array in [["every hit passes", 0, 1], ["only the first hit is stopped", 1, 0], ["no mark", TargetCard.EVERY_HIT, 0]]:
 		R.B.tr.merge({"grandTarget": null if step[1] == TargetCard.EVERY_HIT else foe["id"], "grandFirstDone": step[2]}, true)
 		await _pin(h, _foe(_card(R, me, foe, guns).merged({"name": foe["name"]}, true)))

@@ -7,8 +7,8 @@ const CheckGuard = preload("res://tools/ci/check_guard.gd")
 # implementing Ryan's model, not numbers Ryan personally set (data.js:67).
 const PICKS := [
 	["Issue 3748 Eclipse flare hull", "HULLS/d_jackal/hp", 82],
-	["Issue 3748 Glasswright sliver hull", "HULLS/i_wisp/hp", 48],
-	["Issue 3748 Glasswright sliver shields", "HULLS/i_wisp/sh", 18],
+	["BURN7-LOCK-1 Q5 Glasswright sliver hull", "HULLS/i_wisp/hp", 45],
+	["BURN7-LOCK-1 Q5 Glasswright sliver shields", "HULLS/i_wisp/sh", 21],
 	["R265 null lance damage", "W/nlance/dmg", 15],
 	["R265 null lance shots", "W/nlance/shots", 3],
 	["R265 null lance range", "W/nlance/r", 6],

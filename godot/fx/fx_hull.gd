@@ -3158,6 +3158,14 @@ const HP_RE := {
 }
 
 
+# Issue 4811: the weapon slot a gun node serves, from its extras. The Daybreak's model files both deck turrets under slot 2, but
+# the second (T2) is a gun of its own, slot 4, so losing one gun would jam both turrets or neither. A model that already says 4
+# is left as it is. The battle's turrets and muzzles and the Shipyard's pins (shipyard_portrait.gd) all ask here.
+static func gun_slot(hull_code: String, extras: Variant, slot: int) -> int:
+	var second := hull_code == "V1b_r_23" and slot == 2 and extras is Dictionary and str(extras.get("socket", "")) == "T2"
+	return 4 if second else slot
+
+
 func _read_points(root: Node3D) -> void:
 	points = {}
 	rcs_mouths_authored = false
@@ -3197,7 +3205,7 @@ func _read_points(root: Node3D) -> void:
 			var r_scaled: float = r_base * r_scale if (is_finite(r_base) and r_base >= 0.0 and r_base <= 1e30 and is_finite(r_scale)) else 0.0
 			row["r"] = r_scaled if (is_finite(r_scaled) and r_scaled >= 0.0 and r_scaled <= 1e30) else 0.0
 			if k == "gun":
-				row["slot"] = int(ex.get("slot", m.get_string(1)))
+				row["slot"] = gun_slot(code, ex, int(ex.get("slot", m.get_string(1))))
 				row["weapon"] = str(ex.get("weapon", m.get_string(2)))
 				row["arc"] = str(ex.get("arc", m.get_string(3)))
 				row["i"] = int(m.get_string(4))
@@ -3947,7 +3955,7 @@ func _read_turrets(root: Node3D) -> void:
 					flank_sacs.append(turrets.size())
 		_turret_of[n3.get_instance_id()] = turrets.size()
 		turrets.append({"node": n3, "name": String(n3.name), "id": str(ex.get("id", n3.name)), "rest": n3.transform,
-			"fitted_weapon": str(ex.get("skin_role", "")) == "weapon", "slot": int(ex.get("slot", -1)), "weapon": str(ex.get("weapon", "")),
+			"fitted_weapon": str(ex.get("skin_role", "")) == "weapon", "slot": gun_slot(code, ex, int(ex.get("slot", -1))), "weapon": str(ex.get("weapon", "")),
 			"xf": inv * n3.global_transform, "lo": float(ex.get("arc_lo", -180.0)), "hi": float(ex.get("arc_hi", 180.0)),
 			"muzzles": [], "ymin": -180.0, "ymax": 180.0, "full": true, "blocked": [], "segs": [], "yaw": 0.0, "aims": 0})
 		(turrets[-1] as Dictionary).merge(skin, true)

@@ -1896,7 +1896,7 @@
   "rounds": 8,
   "bot": "full",
   "note": "Tree fixture: Tamsa Cast Twice in Light (aelith:A:0:1) repeats an extra wing strike at half damage",
-  "seed": 37101,
+  "seed": 37102,
   "admiral": "aelith",
   "fleet": [
    "i_carrier",
@@ -2350,7 +2350,7 @@
   "rounds": 8,
   "bot": "full",
   "note": "Tree fixture: Brin Flaw in the Glass Corrected (mirelle:A:2:0) refills the first emptied facing Issue 3748: seed 15832 no longer empties a facing with the 48/18 sliver. Issue 4049: at seed 15847, a shield facing no longer empties with Mirelle's stronger shields and the new boss opening.",
-  "seed": 41064,
+  "seed": 41066,
   "admiral": "mirelle",
   "fleet": [
    "i_wisp",
@@ -7580,7 +7580,7 @@
    "enemy": "x05"
   },
   "note": "Tree fixture: Tamsa The Forge Casts Ahead (aelith:cap:1) strikes again next round",
-  "seed": 41006,
+  "seed": 41013,
   "lineage": {
    "id": "aelith",
    "picks": [],

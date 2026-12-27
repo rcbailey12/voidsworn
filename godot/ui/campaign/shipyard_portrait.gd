@@ -298,15 +298,16 @@ static func _pins_for(key: String) -> Dictionary:
 ## Reads the hull's hp_w<slot>_<gun>_<arc>_<n> points (docs/ship_pipeline/HARDPOINTS.md) along the camera's axes: +X (bow) is right
 ## and +Z (starboard) is down. guns is derive(ship)["weapons"]. A point counts only when its name holds that slot's gun, since a
 ## variant can wear its class hull, and a gun left without one gets an outline pin. With no guns: every point, as named.
+## hull_code is the model's code: the Daybreak's second deck turret is filed under the first one's slot (fx_hull.gd gun_slot).
 ## A muzzle past the edge of the picture has its pin just inside that edge.
-static func pins_of(root: Node3D, center: Vector3, span: float, aspect: float = 0.5, guns: Array = []) -> Dictionary:
+static func pins_of(root: Node3D, center: Vector3, span: float, aspect: float = 0.5, guns: Array = [], hull_code := "") -> Dictionary:
 	var out := {}
 	var pattern := RegEx.create_from_string("^hp_w(\\d+)_([A-Za-z0-9_]+)_[FTPS]_\\d+$")   # fx_hull.gd HP_RE "gun"
 	for node: Node3D in (root.find_children("hp_w*", "Node3D", true, false) if root != null else []):
 		var found := pattern.search(String(node.name))
 		if found == null:
 			continue
-		var slot := found.get_string(1).to_int()
+		var slot := Ship.ATTACH.gun_slot(hull_code, node.get_meta("extras", {}), found.get_string(1).to_int())
 		if not guns.is_empty() and (slot >= guns.size() or str(guns[slot]["id"]) != found.get_string(2)):
 			continue
 		# A turret's points turn with it, so place each through all its parents. This is global_transform, which Godot refuses
@@ -366,7 +367,7 @@ static func make_topdown(parent: Node, C, ship: Dictionary, pixels: Vector2i, ta
 	# Looking down -Y with up = -Z maps world +X (bow) to screen RIGHT, +Z (starboard) to DOWN.
 	camera.look_at_from_position(center + Vector3(0.0, maxf(10.0, view.L * 2.2), 0.0), center, Vector3.FORWARD)
 	camera.current = true
-	_pins[ckey] = pins_of(view.hull, center, camera.size, float(pixels.y) / float(pixels.x), guns)
+	_pins[ckey] = pins_of(view.hull, center, camera.size, float(pixels.y) / float(pixels.x), guns, str(info["code"]))
 	var art := {"code": info["code"], "installed": true, "texture": vp.get_texture(), "viewport": vp, "cached": false,
 		"pins": _pins_for(ckey)}
 	_schedule_snapshot(ckey, vp, art, target)
