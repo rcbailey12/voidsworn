@@ -199,7 +199,7 @@ func _fight(n: int, kind: String, kills: int, opt := {}) -> void:
 		check(patch.size() == int(not opt.has("unhurt")), label + ": zero patch has no line")
 		check(C.modal_d.data.summary.xp[0].xp < C.RUN.fleet[0].cap.xp - xp_before[C.RUN.fleet[0].uid], label + ": the XP bonus matters")
 		if fac == "chorus":
-			check(_find("VictoryTally").get_parsed_text().contains(" biomass") and patch[0].contains(" carapace "), "Chorus pay and patch")
+			check(_labels(_find("VictoryPay")).has("biomass") and patch[0].contains(" carapace "), "Chorus pay and patch")
 		if fac == "eclipse":
 			check(C.RUN.fleet[0].has("corePaid") and not C.RUN.fleet[0].has("regrown"), "regrown ship settled")
 		if opt.has("loss"):
@@ -222,9 +222,10 @@ func _renown(delta: float, label: String) -> void:
 	var pill := _find("VictoryRenown")
 	check(pill != null and pill.get_meta("t3_e3_pill", false) and pill.find_child("PillIcon", true, false).texture == Keel.glyph("renown", true), label + ": Renown star")
 	if pill == null: return
-	check(_labels(pill) == ["+" + C.numstr(delta), "this run"], label + ": exact Renown change %s" % delta)
+	check(_labels(pill) == ["+" + C.numstr(delta), "Renown"], label + ": exact Renown change %s" % delta)
 	check(pill.tooltip_text == "This run has earned %s Renown so far. It is paid when the run ends." % C.numstr(C.runRenown()), "Renown hover gives the payment time")
-	var words := _labels(ui.modal_box)
+	# Issue 4864: the pill names its own figure. Nothing else on the card may.
+	var words := ui.modal_box.find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree() and not pill.is_ancestor_of(l)).map(func(l): return l.text)
 	for l in ui.modal_box.find_children("*", "RichTextLabel", true, false):
 		if l.is_visible_in_tree(): words.append(l.get_parsed_text())
 	if C.modal_d.data.get("finale", false):
@@ -244,11 +245,15 @@ func _tiles(n: int, label: String, patched: bool) -> Array:
 	var rows := Report.fleet_rows(C.RUN.last_battle_report.ship_rollups)
 	check(rows.size() == n and flow.get_child_count() == n, label + ": every report ship has one tile")
 	var seen := []
+	var best: Dictionary = Report.mvp(Report.with_fleet_facts(rows, C))
 	for i in mini(rows.size(), flow.get_child_count()):
 		var row: Dictionary = rows[i]
 		var tile: Control = flow.get_child(i)
 		var tag := "%s tile %d" % [label, i + 1]
 		var words := _labels(tile)
+		# Issue 4864: the best ship wears the crown and MVP before its name.
+		check(words.has("MVP") == (row.ship_uid == best.ship_uid), tag + ": the MVP mark")
+		words.erase("MVP")
 		var outline: Fleet.Outline = tile.get_child(1).get_child(0)
 		check(tile.get_meta("ship_uid", "") == row.ship_uid and words[0] == row.ship_name.to_upper(), tag + ": report order and identity")
 		if C.RUN.fac == "sunward" and n == 3:
@@ -268,7 +273,10 @@ func _tiles(n: int, label: String, patched: bool) -> Array:
 		var pieces := bar.pieces()
 		var want := [str(hp)]
 		if hp < full: want.append("-%d" % (full - hp))
-		if row.captain_xp > 0: want.append("+%d XP" % row.captain_xp)
+		# Issue 4864: a captain with no room for XP shows the rank and what the ship did.
+		var capped: bool = ship.cap.xp >= C.RANK_XP.back()
+		if capped: want.append_array(["RANK IV", "MAX" if row.kills < 1 else "%d KILL%s" % [row.kills, "" if row.kills == 1 else "S"]])
+		elif row.captain_xp > 0: want.append("+%d XP" % row.captain_xp)
 		check(words.slice(1) == want, tag + ": current hull, missing hull and bonus XP")
 		check(bar.spec.hp == hp and bar.spec.full == full and bar.spec.patch == patch, tag + ": post-patch hull and patch")
 		check((bar.spec.tone == &"danger") == (hp <= full * 0.35), tag + ": danger threshold")
@@ -310,12 +318,13 @@ func _progress(pips: Array, chevrons: Array, ship: Dictionary, row: Dictionary, 
 	var start: int = xp_before[ship.uid]
 	var end: int = ship.cap.xp
 	var rank := int(ship.cap.rank)
-	check(row.captain_xp == end - start and chevrons.size() == rank + 1, tag + ": captain XP and rank")
+	check(row.captain_xp == end - start, tag + ": captain XP")
+	if rank == C.RANK_XP.size() - 1:
+		check(pips.is_empty() and chevrons.is_empty(), tag + ": the top rank draws no bar and no chevrons")
+		return
+	check(chevrons.size() == rank + 1, tag + ": captain rank")
 	check((chevrons.back() == GS.VERD) == (start < C.RANK_XP[rank]), tag + ": new chevron on promotion")
 	check(pips.size() == 10, tag + ": ten pips")
-	if rank == C.RANK_XP.size() - 1:
-		check(pips.count(GS.TEXT) == 10, tag + ": top rank has ten ivory pips")
-		return
 	for i in 10:
 		var threshold := lerpf(C.RANK_XP[rank], C.RANK_XP[rank + 1], (i + 1) / 10.0)
 		check((pips[i] == GS.TEXT) == (start >= threshold) and (pips[i] == GS.VERD) == (start < threshold and threshold <= end), tag + ": XP pip %d" % i)
@@ -363,7 +372,8 @@ func _sizes() -> void:
 				check(tile.is_visible_in_tree() and bounds.encloses(rect), "%s: whole tile %d inside the well and viewport" % [tag, i + 1])
 				check(tile.position.y == flow.get_child(0 if i < 5 else 5).position.y, tag + ": five per row")
 				var xp: Fleet.Experience = tile.get_child(4)
-				check(xp.track.get_child_count() == 10 and xp.track.get_children().all(func(p): return p.size.x >= ui.px(3)), tag + ": all pips have space")
+				var room: int = 0 if i % 3 == 2 else 10   # every third captain is at the top rank
+				check(xp.track.get_child_count() == room and xp.track.get_children().all(func(p): return p.size.x >= ui.px(3)), tag + ": all pips have space")
 				for l: Label in tile.find_children("*", "Label", true, false):
 					check(l.is_visible_in_tree() and rect.grow(1).encloses(l.get_global_rect()) and not l.clip_text and l.get_visible_line_count() == l.get_line_count()
 						and l.get_theme_font_size("font_size") >= ui.px(17) and l.size.y + 1 >= l.get_combined_minimum_size().y, tag + ": whole text " + l.text)

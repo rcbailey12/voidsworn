@@ -1,6 +1,7 @@
 extends SceneTree
 # Issue 1402, reward card layout A "Wreck ledger list" (Ryan's pick, Nov 29 2026). The real victory card from the campaign:
-# one ledger row per wreck, a number key picks a wreck without taking it, R / C / T pick the salvage, Enter confirms.
+# one number chip per wreck, a number key picks a wreck without taking it, R / C / T pick the salvage, Enter confirms.
+# Issue 4864 (M1A): the richest wreck's scrap is picked to start, on one line, and the prize cards open on Change.
 # Fails on the old card, where every choice was its own panel and the number keys took salvage at once.
 # With a picture folder: godot --path godot --resolution 1920x1080 --script res://ui/campaign/test/wreck_ledger_1402_test.gd
 #   -- --shots DIR   writes RC1402_A_2_wrecks.png and RC1402_A_4_wrecks.png at 1280x720 with provenance sidecars.
@@ -128,7 +129,11 @@ func run() -> void:
 	check(l != null, "the victory card shows the wreck ledger (layout A)")
 	if l == null: quit(1); return
 	var list: Node = l.find_child("WreckList", true, false)
-	check(list != null and list.get_child_count() == 4, "one ledger row per wreck")
+	check(list != null and list.get_child_count() == 4, "one number chip per wreck")
+	l.select(l.best)
+	l.choose("cred")
+	check(l.wrecks.all(func(w): return w["yield"]["cred"] <= l.wrecks[l.best]["yield"]["cred"]) and texts(l.line).begins_with("AUTO-SCRAP\n" + l.wrecks[l.best]["name"]),
+		"the default is the wreck that pays the most scrap (%s)" % texts(l.line).replace("\n", " / "))
 	var ear := Ear.new()
 	var old_sound = Kit.sound
 	Kit.sound = ear
@@ -139,7 +144,7 @@ func run() -> void:
 	ear.free()
 	var names := ["Cordon destroyer", "Meridian picket", "Vanguard cruiser", "Dominion battleship"]
 	for i in 4:
-		# The hex names its own refit and pay on hover. The selected wreck shows its hull below.
+		# The chip names its own refit and pay on hover. The selected wreck shows its hull below.
 		var yields: Dictionary = l.wrecks[i]["yield"]
 		var row_words: String = list.get_child(i).tooltip_text
 		check(row_words.contains(names[i]), "the ledger lists the " + names[i])
@@ -148,17 +153,17 @@ func run() -> void:
 		check(texts(list.get_child(i)).contains(str(i + 1)), "row %d shows its number key" % (i + 1))
 	var card := texts(ui.modal_box)
 	# Issue 4030 R3: battle pay and the node's spoils read as one credit total; the split is the line's hover.
-	var tally: Control = ui.modal_box.find_child("VictoryTally", true, false)
+	var tally: Control = ui.modal_box.find_child("VictoryPay", true, false)
 	check(tally != null and not card.contains("Battle pay +") and not card.contains("Spoils: +")
 		and tally.tooltip_text.contains("Battle pay +") and tally.tooltip_text.contains("Spoils +"),
 		"battle pay and the node's spoils read as one total, the split on hover (%s)" % (tally.tooltip_text if tally != null else "none"))
-	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked to start")
+	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked by the two presses")
 	var keep: Button = l.footer.find_child("ConfirmSalvage", true, false)
 	check(not texts(l.footer).contains("goes to the hold.") and keep != null and keep.get_meta("go_text", "") == "Keep in Hold" and keep.get_meta("go_key", "") == "Enter",
 		"the confirm says where the refit goes (Keep in Hold, issue 4077: the label is the verb); no extra hold line (R3)")
 	var faction = C.RUN["fac"]
 	C.RUN["fac"] = "chorus"
-	check(l.confirm_words("cred") == "Digest for Biomass", "the Chorus confirm names the actual resource")
+	check(l.pick_words("cred") == "Digest " + l.wrecks[0]["name"] and l.summary().ends_with(" biomass"), "the Chorus card and purse name the actual resource")
 	C.RUN["fac"] = faction
 	var credits: float = C.RUN["credits"]
 	key(KEY_4)
@@ -174,8 +179,8 @@ func run() -> void:
 	check(ledger().pick == "cred" and C.RUN["credits"] == credits, "C picks credits and still takes nothing")
 	var paid: float = C.W["wrecks"][0]["yield"]["cred"] if C.W.get("wrecks") is Array else 0.0
 	var conf: Button = ledger().footer.find_child("ConfirmSalvage", true, false)
-	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred" and conf.get_meta("go_text", "") == "Strip for Credits",
-		"the confirm names the pick (Strip for Credits) and takes exactly that pick")
+	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred" and conf.get_meta("go_text", "") == "Continue"
+		and texts(ledger().line).contains(names[0] + "\n+" + C.numstr(paid)), "the line names the pick and its pay, and the confirm takes exactly that pick")
 	key(KEY_ENTER)
 	await frames()
 	check(C.RUN["credits"] == credits + paid and C.RUN["inventory"].is_empty(), "Enter confirms: credits paid once, no refit")
@@ -244,10 +249,11 @@ func missing_row_check() -> void:
 	await frames()
 	var before := JSON.stringify(C.RUN)
 	var l := ledger()
-	check(l != null and l.pick == "mod" and l.options(0) == ["mod", "cred"]
+	check(l != null and l.pick == "cred" and l.options(0) == ["mod", "cred"]
 		and l.dest_cards.values().any(func(b): return b.get_meta("press_act", "") == "fitWreckRefit"),
 		"the single wreck has both choices and a compatible ship")
 	if l == null: return
+	l.choose("mod")
 	for code in [KEY_2, KEY_KP_2]:
 		var e := InputEventKey.new()
 		e.keycode = code
@@ -281,7 +287,7 @@ func real_input_check() -> void:
 	await click(list.get_child(0))
 	check(ledger().selected == 0, "click A, B, then A again picks A (rows stay pickable)")
 	await click(ledger().find_child("Pick_cred", true, false))
-	check(ledger().pick == "cred", "clicking Strip for credits picks it")
+	check(ledger().pick == "cred", "clicking the Scrap card picks it")
 	var credits: float = C.RUN["credits"]
 	var paid: float = C.W["wrecks"][0]["yield"]["cred"]
 	await push_key(KEY_ENTER)
