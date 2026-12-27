@@ -6,6 +6,7 @@ extends SceneTree
 const API := preload("res://rules/battle_api.gd")
 const KIT := preload("res://tools/ci/campaign_fuzz_kit.gd")
 const Guard := preload("res://tools/ci/check_guard.gd")
+const Ship := preload("res://fx/fx_ship.gd")
 
 const DAYBREAK := [["hbattery", "P"], ["hbattery", "S"], ["turret", "T"], ["flak", "T"], ["turret", "T"]]
 # hull, shields, hull before, shields before, price, value
@@ -19,7 +20,7 @@ const GLASS := {
 	"i_carrier_a": [176, 32, 184, 24, 325, 340],
 }
 const SECTIONS := ["_gun_hulk_row", "_gun_hulk_burn", "_gun_hulk_ram", "_daybreak_row", "_daybreak_bearings", "_daybreak_fires",
-	"_daybreak_old_save", "_glass_rows", "_glass_words", "_glass_snap", "_glass_random"]
+	"_daybreak_old_save", "_daybreak_knockouts", "_glass_rows", "_glass_words", "_glass_snap", "_glass_random"]
 
 var api := API.new()
 var R
@@ -39,6 +40,14 @@ func check(ok: bool, label: String) -> void:
 
 func _init() -> void:
 	Guard.arm(self, "burn7_q5b_identity_test")
+
+
+# One step after _init, so the Daybreak stand-ins are in a live tree and have real places.
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
 	var error := api.load_rules()
 	if error != "":
 		printerr("FAIL rules tables: ", error)
@@ -195,6 +204,111 @@ func _daybreak_old_save() -> void:
 	for slot in flag.weapons.size():
 		var gun: Dictionary = flag.weapons[slot]
 		check(not gun.fired and gun.cdLeft == 0 and gun.off == 0, "slot %d starts loaded" % slot)
+	done += 1
+
+
+# A ship node that knows its model's code, as render/ship_view.gd does.
+class Model extends Node3D:
+	var code := ""
+	var meshes: Array[MeshInstance3D] = []
+
+
+# All fx_ship.gd's knockout code asks of the effects system.
+class Clock extends RefCounted:
+	var now := 0.0
+	var rng := RandomNumberGenerator.new()
+	var starboard_z := 1.0
+
+
+# The installed model's four turrets by name, tag and place, on a plain box. Its file has T2 under slot 2. exported is the slot
+# written for T2 here, so 4 stands for a later export that says so itself.
+func _daybreak_model(code: String, exported: int) -> Model:
+	var model := Model.new()
+	model.code = code
+	root.add_child(model)
+	var hull := _block(model, "hull", Vector3(27, 2.6, 5.6), Vector3.ZERO)
+	model.meshes.append(hull)
+	_node(model, "hp_core", Vector3.ZERO, {})
+	for row in [["F1", 3, "flak", Vector3(0.6, 1.3, -1.42)], ["F2", 3, "flak", Vector3(0.6, 1.3, 1.42)],
+			["T1", 2, "turret", Vector3(3.4, 1.34, -1.42)], ["T2", exported, "turret", Vector3(3.4, 1.34, 1.42)]]:
+		var k := model.meshes.size() - 1
+		var turret := _node(model, "turret_%d" % k, row[3], {"kind": "turret", "id": row[0], "socket": row[0], "slot": row[1], "weapon": row[2]})
+		turret.rotation_degrees.y = -90.0
+		model.meshes.append(_block(turret, "turret_%d_turn" % k, Vector3(0.5, 0.3, 0.5), Vector3(0, 0.2, 0)))
+		_node(turret, "hp_w%d_%s_T_%d" % [row[1], row[2], k % 2], Vector3(0, 0.38, -1.19), {"kind": "gun", "slot": row[1], "weapon": row[2], "arc": "T", "socket": row[0]})
+	return model
+
+
+func _node(parent: Node3D, label: String, at: Vector3, extras: Dictionary) -> Node3D:
+	var node := Node3D.new()
+	node.name = label
+	node.position = at
+	node.set_meta("extras", extras)
+	parent.add_child(node)
+	return node
+
+
+func _block(parent: Node3D, label: String, size: Vector3, at: Vector3) -> MeshInstance3D:
+	var box := BoxMesh.new()
+	box.size = size
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	var part := MeshInstance3D.new()
+	part.name = label
+	part.mesh = mesh
+	part.position = at
+	parent.add_child(part)
+	return part
+
+
+# A hit that knocks out one deck turret must stop that turret and no other, and the live one must fire from its own barrel. The
+# rules' view goes through the battle's own damage code (fx_ship.gd) here, not a copy of it.
+func _daybreak_knockouts() -> void:
+	var clock := Clock.new()
+	var volleys := 0
+	for exported in [2, 4]:
+		var model := _daybreak_model("V1b_r_23", exported)
+		var ship = Ship.new()
+		ship.working_fleet = false   # no repair glow, which needs the whole effects system
+		ship.root = model
+		ship.hull = Ship._new_hull(clock, model, "daybreak", false)
+		ship.hull.analyse(model, model.meshes, 4811)
+		var hull = ship.hull
+		check([2, 3, 4].map(hull.turrets_for_slot) == [[2], [0, 1], [3]], "T2 filed under %d: slots 2, 3 and 4 own turrets %s" % [exported, [2, 3, 4].map(hull.turrets_for_slot)])
+		check(hull.turrets.map(func(x): return x.slot) == [3, 3, 2, 4], "T2 filed under %d: turret slots %s" % [exported, hull.turrets.map(func(x): return x.slot)])
+		for down in [[2], [4], [2, 4], [3], []]:
+			_board("ascendant", "h_dominion")
+			if u.weapons.size() != 5:
+				check(false, "the Daybreak has %d guns, so no knockout to try" % u.weapons.size())
+				model.free()
+				return
+			for slot in down:
+				u.weapons[slot].off = 2
+			var shown: Dictionary = api.view().units.filter(func(x): return x.id == u.id)[0]
+			ship._read_capability(shown, {})
+			ship._refresh_capability(clock)
+			var jammed: Array = range(4).filter(hull.turret_jammed).map(func(k): return hull.turrets[k].id)
+			var due: Array = {[2]: ["T1"], [4]: ["T2"], [2, 4]: ["T1", "T2"], [3]: ["F1", "F2"], []: []}[down]
+			check(jammed == due, "T2 filed under %d, slots %s out: turrets %s are down, expected %s" % [exported, down, jammed, due])
+			for slot in [2, 4]:
+				if slot in down:
+					continue
+				for degrees in range(0, 360, 15):
+					volleys += 1
+					var at := Vector3(90, 0, 0).rotated(Vector3.UP, deg_to_rad(degrees))
+					var from: Array = hull.guns(slot, "turret", at, 2).map(func(m): return hull.turrets[m.tur].id if m.has("tur") else "the plating")
+					var barrel := "T1" if slot == 2 else "T2"
+					if from != [barrel, barrel]:
+						check(false, "T2 filed under %d, slots %s out: slot %d fires from %s at %d degrees" % [exported, down, slot, from, degrees])
+						break
+			clock.now += 5.0
+		model.free()
+	check(volleys == 288, "%d volleys tried round the ship" % volleys)
+	var other := _daybreak_model("V18_51", 2)
+	var plain = Ship._new_hull(clock, other, "other", false)
+	plain.analyse(other, other.meshes, 4811)
+	check([2, 4].map(plain.turrets_for_slot) == [[2, 3], []], "another hull keeps the slots its file names: %s" % [[2, 4].map(plain.turrets_for_slot)])
+	other.free()
 	done += 1
 
 
