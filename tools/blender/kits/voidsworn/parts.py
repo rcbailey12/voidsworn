@@ -1929,6 +1929,23 @@ def slit(w, h, depth=0.08, fr=0.045, panes=None):
     return p
 
 
+def hearth_cluster(layout):
+    """Crew-scale slits. Local X runs up the facet, Y along it, Z out of the iron."""
+    p = Part('slit')
+    for i, (y, x, width) in enumerate(layout):
+        a, b = y - width / 2, y + width / 2
+        lo, hi = x - .015, x + .015
+        # The glow zone uses the same dark-edge to molten-core gradient as a command slit.
+        p.add(f'reveal{i}', 'mount', 'dark', _wbox(lo - .006, hi + .006, a - .006, b + .006, -.012, .006))
+        p.add(f'glass{i}', 'body', 'glow', _wbox(lo, hi, a, b, .005, .012))
+        p.add(f'brow{i}', 'body', 'siron2', _wslab(
+            [(hi, .004), (hi + .006, .004), (hi + .006, .015), (hi, .020)], a - .006, b + .006))
+        p.add(f'sill{i}', 'body', 'sworn', _wbox(lo - .006, lo, a - .006, b + .006, .004, .015))
+        for j, (u, v) in enumerate(((a - .006, a), (b, b + .006))):
+            p.add(f'frame{i}{j}', 'body', 'siron2', _wbox(lo, hi, u, v, .004, .017))
+    return p
+
+
 def thruster(r=0.3, nozzles=2):
     """an attitude thruster (local +Z out): a forged block with round nozzle throats that have depth (R244: a round opening is
     never a flat disc): a rolled lip, a dark bore"""
@@ -2913,7 +2930,7 @@ def _ring_section(rings):
 def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, keep=None, tri=False, offset=True,
                  step_every=5, rr=.026, closed=True, unit=SCALE_UNIT, *, clear=(), bands=None, audit=None, frames=None,
                  openings=(), seats=(), quarters='auto', max_courses=None, force_clinker=False, accent_mat='sun_gold',
-                 min_scale=.35, **_old):
+                 min_scale=.35, giant_scale=False, **_old):
     """Sunward forged scale over a loft's facets (see the note above). Same arguments and return as forged_plates:
     ({mat: (V, F)}, rivets (V, F), laid). clear: fittings (centre, radius[, half length]) the cladding is cut round (pass the
     sheet kit's keepouts); keep is the old strake test and is not used. bands: x stations for clean bands, None to place
@@ -2924,7 +2941,7 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
     pure clinker courses end to end. max_courses: optional cap on courses per facet. force_clinker: lay longitudinal courses
     even on narrow level facets (for gallery brows and narrow prongs). min_scale: the smallest lame scale (a share of the
     Vigil's); 0.35 keeps every hull's lames as they were, a strike craft passes less so its lames follow its own unit
-    (issue 3794: SB4 at 0.15)."""
+    (issue 3794: SB4 at 0.15). giant_scale shrinks and thins the rivets on courses, rails, collars and fitting seats."""
     rings = [list(r) for r in rings]
     if len(rings) < 2:
         return {m: ([], []) for m in tuple(mats)}, ([], []), 0
@@ -2934,6 +2951,11 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
     spec = {k: v * s for k, v in LAME.items()}
     lap = dict(spec, **{k: (v * s if isinstance(v, float) and k != 'scarf' else v) for k, v in SCALE_LAP.items()})
     deck_lap = dict(spec, **{k: (v * s if isinstance(v, float) and k != 'scarf' else v) for k, v in DECK_LAP.items()})
+    # Hammer keeps the forged seams, with much smaller heads at structural intervals.
+    head, spacing = (.35, 4.) if giant_scale else (1., 1.)
+    for course in (lap, deck_lap):
+        course['rivet_r'] *= head
+        course['rivet_pitch'] *= spacing
     n = len(rings[0])
     faces = [j for j in faces if closed or j != n - 1]
     names = tuple(mats)
@@ -3108,7 +3130,8 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
                 e += 1
             a, b = xx[q], xx[e - 1]
             if free[q] and a - b >= .12 * s:
-                rail, rv = edge_rail(rings, j, a - .005, b + .005, rivet_r=.02 * s, rivet_pitch=.34 * s, closed=closed, dome=True,
+                rail, rv = edge_rail(rings, j, a - .005, b + .005, rivet_r=.02 * s * head, rivet_pitch=.34 * s * spacing,
+                                     closed=closed, dome=True,
                                      share=.94 if wmax > .1 * s else .7)
                 save(accent_mat or 'sworn', rail)
                 if rv[1]:
@@ -3121,13 +3144,13 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
     # issue 3155 run 3: seats lay on clad faces ONLY (never trim_faces), so a turret barbette disc stays on the flat
     # deck and never spills over the chine rail as a detached crescent lip
     for k, st in enumerate(seats):
-        laid += fitting_seat(rings, sorted(clad), st, s, margin, save, studs, closed=closed,
+        laid += fitting_seat(rings, sorted(clad), st, s, margin, save, studs, closed=closed, head=head, spacing=spacing,
                              zones=[c for c in clear if callable(c)], others=seats[:k] + seats[k + 1:] + rounds)
     section = _ring_section(rings)
     for b in bands:
         for run in _face_runs(faces, n, closed):
-            tiers, rv = collar_band(section, b, bw, BAND_RISE * s, run, tiers=2, rivet_r=.022 * s, rivet_pitch=.15 * s,
-                                    dome=True)
+            tiers, rv = collar_band(section, b, bw, BAND_RISE * s, run, tiers=2, rivet_r=.022 * s * head,
+                                    rivet_pitch=.15 * s * spacing, dome=True)
             save('siron2', tiers[0])
             save('sun_gold', tiers[1])
             if rv[1]:
@@ -3178,7 +3201,7 @@ def _flat(ch, x, v, c):
     return abs(d.x), math.hypot(d.y, d.z)
 
 
-def fitting_seat(rings, faces, seat, s, margin, save, studs, closed=True, zones=(), others=()):
+def fitting_seat(rings, faces, seat, s, margin, save, studs, closed=True, zones=(), others=(), head=1., spacing=1.):
     """issue 3155 (Ryan Dec 8 2026 on the Hammer pilot: turrets "sitting on top of a grate or vent", plates that "cut off
     early ... rather than a cohesive armor plate system"): the cladding is cut round a fitting by its footprint plus a
     margin, which left a ring of bare hull round every fitting and square bare corners round a turret's round ring. This
@@ -3194,6 +3217,8 @@ def fitting_seat(rings, faces, seat, s, margin, save, studs, closed=True, zones=
     hhl, hhv = hole if hole else (hl, hv)
     lap = SEAT_LAP * s
     sp = {k: (v * s if isinstance(v, float) else v) for k, v in SEAT.items()}
+    sp['rivet_r'] *= head
+    sp['rivet_pitch'] *= spacing
     n = len(rings[0])
     if solid:
         # issue 3155 run 3: seat disc laps generously over the tightened turret clinker cut (+ .012 * s) while staying

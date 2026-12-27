@@ -31,6 +31,7 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin as _lin
 # (R426, the darker Hullbreaker red) while every installed hull not yet rebaked keeps its READ row. Lights and glows are colours of
 # light, not paint, and keep the plain conversion (_lin). Insides are not authored (they keep the game's lift and R420 roles).
 AUTHORED_LOOK = True
+BEVEL_NORMAL = False
 CONTRAST_PILOT = dict(
     # Keep salvaged grey (pale) and violet Eclipse trophy plates out of the value flow.
     armour=('soot', 'iron', 'rust', 'blood', 'brass_strap', 'iron_weld'),
@@ -265,6 +266,7 @@ CRAFT_SIZE = dict(max_length=1.6, patches=3.0, trophies=1.5, marks=2.0,
                   trophy_gain=1.0, wear=.18, grey_wear=.18, bump_distance=.004, bump_strength=.95,
                   colour_grain=.36, colour_grain_scale=150., pits=(70.0, .52, .66, .95))
 _SHIP_LAYERS = deepcopy(LAYERS)
+_SHIP_EDGES = {key: CONTRAST_PILOT[key] for key in ('wear_boost', 'edge_glint')}
 _SHIP_TROPHY = deepcopy(TROPHY)
 _SHIP_ZONES = deepcopy(ZONES)
 _SHIP_BARE = BARE
@@ -354,15 +356,26 @@ def configure_register():
 
 def configure_size(length=None):
     """Select craft pattern sizes from the sheet length; reset before every bake."""
-    global BARE, CRAFT_ACTIVE
+    global BARE, CRAFT_ACTIVE, BEVEL_NORMAL
     length = float(bpy.context.scene.get('r209_length_world', 0) if length is None else length)
     LAYERS.clear(); LAYERS.update(deepcopy(_SHIP_LAYERS))
+    CONTRAST_PILOT.update(_SHIP_EDGES)
     TROPHY.clear(); TROPHY.update(deepcopy(_SHIP_TROPHY))
     ZONES.clear(); ZONES.update(deepcopy(_SHIP_ZONES))
     ZONE_BY_KIND.clear(); ZONE_BY_KIND.update(deepcopy(_SHIP_ZONE_BY_KIND))
     BARE = _SHIP_BARE
     craft = 0 < length <= CRAFT_SIZE['max_length'] + 1e-6
     CRAFT_ACTIVE = craft
+    # C19_51 is the A16 sheet. Keep its donor colours, seam relief and oily metal bounds.
+    stage1 = not craft and os.environ.get('R209_STAGE1') == '1' and bpy.context.scene.get('r209_sheet') == 'corsair_A16'
+    BEVEL_NORMAL = stage1
+    if stage1:
+        CONTRAST_PILOT.update(wear_boost=.65, edge_glint=.18)
+        LAYERS.update(grain_scale=120., grain=.04, wear=.55)
+        # The ordinary bake reads a zone's wear before the layer default.
+        for zone in ZONES.values():
+            if 'wear' in zone:
+                zone['wear'] = min(zone['wear'], LAYERS['wear'])
     ENGINE_GLOW.clear(); ENGINE_GLOW.update(deepcopy(_ENGINE_GLOW_BASE))
     if not craft:      # issue 3954: a ship's running lamp lenses bake graded into the engine map (LENS); a craft keeps flat lights
         ENGINE_GLOW.update(SHIP_GLOW)
