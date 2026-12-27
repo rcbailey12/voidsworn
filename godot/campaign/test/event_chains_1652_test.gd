@@ -759,6 +759,9 @@ func _all_text(node: Node) -> String:
 	for ch in node.find_children("*", "Label", true, false):
 		if (ch as Control).is_visible_in_tree():
 			parts.append(str((ch as Label).text))
+	for pill in node.find_children("*", "PanelContainer", true, false):   # issue 4780: an event pill is a picture and keeps its words
+		if pill.has_meta("outcome_words") and (pill as Control).is_visible_in_tree():
+			parts.append(str(pill.get_meta("outcome_words", "")).to_upper())
 	return "\n".join(parts)
 
 

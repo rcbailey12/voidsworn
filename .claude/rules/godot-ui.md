@@ -150,7 +150,9 @@ face, 1 px steel rim, 60-degree hex chamfer), tagged `set_meta("t3_e3_pill", tru
 Six tones live in `Kit.MEANING`: `good`, `bad`, `warn`, `money`, `shield`, `neutral`. Each reads 5.0 : 1 WCAG or better
 on the pill face; `money` is the warm brass gold `UiF2.MONEY` (`#e8cf6a`) for credits, biomass, Renown and pay. Ember
 stays the next action (9.1) and is never a pill. A pill never holds a pill, a card never holds a card, and a pill never
-looks like a button (no bevel, no hover). KEEL icons sit on one 32 x 32 grid with a 4 px safe margin, a 2.0 px stroke,
+looks like a button (no bevel, no hover). What an event choice pays is a light ivory pill (`#efe9dc`) with dark ink, so a
+cost and a gain never look alike (Ryan's ME-A pick, issue 4780).
+KEEL icons sit on one 32 x 32 grid with a 4 px safe margin, a 2.0 px stroke,
 `stroke-linejoin="miter"` and `stroke-linecap="square"`, optically centred; a small icon (18 px or less) wears the heavy
 stroke. Every font inside a pill routes through `GS.num()` for the figure and `GS.sheet_body()` / `GS.sheet_medium()`
 for the caption; stray overrides fail `tools/ci/ui_font_lint.js`. Why: Ryan Dec 25 2026 circled bare figures and prose

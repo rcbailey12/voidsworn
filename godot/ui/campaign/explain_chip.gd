@@ -10,9 +10,10 @@ var _ring: StyleBox
 var _gap: float
 var _hover := false
 var _scroll: ScrollContainer
+var _whole: Control = self   # what the explanation keeps clear of: the whole event choice this stands in, if any
 
 
-func setup(label: Label, detail: String, k: float) -> void:
+func setup(label: Control, detail: String, k: float) -> void:
 	focus_mode = FOCUS_ALL
 	mouse_filter = MOUSE_FILTER_PASS
 	label.mouse_filter = MOUSE_FILTER_IGNORE
@@ -40,6 +41,7 @@ func setup(label: Label, detail: String, k: float) -> void:
 func _ready() -> void:
 	var ancestor := get_parent()
 	while ancestor != null and not ancestor is ScrollContainer:
+		if ancestor.get_meta("press_act", "") == "eventChoice": _whole = ancestor
 		ancestor = ancestor.get_parent()
 	_scroll = ancestor as ScrollContainer
 	_refresh()
@@ -72,11 +74,13 @@ func _process(_delta: float) -> void:
 		row = row.intersection(_scroll.get_global_rect())
 	_tip.visible = row.has_area()
 	if not _tip.visible: return
-	var pos := Vector2(row.position.x, row.end.y + _gap)
+	var clear := row if _whole == self else _whole.get_global_rect().intersection(_scroll.get_global_rect())
+	var pos := Vector2(row.position.x if _whole == self else clear.position.x - _gap, clear.end.y + _gap)   # clear of the figures of the next choice
 	if _scroll != null and _scroll.get_global_rect().end.x + _tip.size.x + 4 * _gap <= bounds.end.x:
 		pos = Vector2(_scroll.get_global_rect().end.x + 4 * _gap, row.position.y)
 	elif pos.y + _tip.size.y > bounds.end.y:
-		pos.y = row.position.y - _gap - _tip.size.y
+		pos.y = clear.position.y - _gap - _tip.size.y
+	elif _whole != self and pos.y + _tip.size.y > _scroll.get_global_rect().end.y: pos.x -= 2 * _gap   # clear of the widest confirm button
 	_tip.global_position = pos.clamp(bounds.position, bounds.end - _tip.size).round()
 
 

@@ -63,6 +63,9 @@ func _ui_text(node: Node) -> String:
 	for btn in node.find_children("*", "Button", true, false):
 		if btn.visible and btn.text != "":
 			out.append(btn.text)
+	for pill in node.find_children("*", "PanelContainer", true, false):   # issue 4780: an event pill is a picture and keeps its words
+		if pill.visible and pill.has_meta("outcome_words"):
+			out.append(str(pill.get_meta("outcome_words", "")).to_upper())
 	return "\n".join(out)
 
 
