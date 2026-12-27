@@ -53,7 +53,6 @@ function Clear-Leftovers {
   foreach ($old in [IO.Directory]::GetDirectories($build, 'latest-playable-new-*')) { Remove-Item -LiteralPath $old -Recurse -Force }
 }
 
-$lock = $null
 $null = [IO.Directory]::CreateDirectory($jobs)
 try { $lock = [IO.File]::Open("$live.lock", 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { Write-Output 'HELD: another refresh is running'; exit 3 }
 try {
@@ -74,7 +73,6 @@ try {
   $null = [IO.Directory]::CreateDirectory($attempt)
   Invoke-Step "checkout $pin" { Invoke-Tool opus_job_head.ps1 checkout $attempt new $pin }
   $date = & git -C $repo log -1 --format=%cI
-  $changes = & git -C $repo log -10 '--format=- %s'
   Invoke-Step 'copy the built ships' {
     & robocopy.exe "$build\godot\gen" "$project\gen" /E /NFL /NDL /NJH /NJS /R:1 /W:1
     if ($LASTEXITCODE -lt 8) {
@@ -90,14 +88,11 @@ try {
   # Not through Invoke-Step: this helper needs its errors to stop it. A miss only makes the import below a cold one.
   (Invoke-SharedExportImportSeed $PcRoot $project $godot '--headless --import').Lines | Out-File -FilePath $status -Append -Encoding utf8
   foreach ($name in 'G2_NO_PROMOTE', 'G2_PROMOTE_CHECK', 'G2_PROMOTE_ONLY_IDLE', 'G2_KEEP_ISSUE', 'G2_EXPORT_HEADLESS', 'TMO_SHARED_IMPORT') { [Environment]::SetEnvironmentVariable($name, $null) }
-  $env:PC_GPU_ISSUE = '4841'
-  $env:PC_GPU_MODE = 'none'
+  $env:PC_GPU_ISSUE, $env:PC_GPU_MODE = '4841', 'none'
   Invoke-Step 'import' { & "$pc\tmo.bat" 5400 $godot --headless --path $project --import }
   $env:PC_GPU_MODE = $null
   # A folder of its own: g2_export.bat promotes nothing when G2_EXPORT_TO is set.
-  $env:G2_EXPORT_TO = $candidate
-  $env:G2_SEEDED_PROJECT = $project
-  $env:G2_LOG = "$attempt\g2_export_log.txt"
+  $env:G2_EXPORT_TO, $env:G2_SEEDED_PROJECT, $env:G2_LOG = $candidate, $project, "$attempt\g2_export_log.txt"
   Invoke-Step 'export' { Push-Location $build; try { & "$PSScriptRoot\g2_export.bat" $project } finally { Pop-Location } }
 
   # The two official launchers use the real saves, and so would a double-click on Voidsworn.exe. Godot reads override.cfg beside the exe.
@@ -107,7 +102,7 @@ try {
   $day = [DateTimeOffset]::Parse($date).UtcDateTime.ToString('yyyy-MM-dd HH:mm')
   [IO.File]::WriteAllLines("$candidate\WHATS_NEW.txt", [string[]](@('Voidsworn, work in progress', "Commit $pin, $day UTC", '', 'Start it with Play_Latest_WIP.bat.',
     'It keeps its own saves in Downloads\voidsworn_test\wip_profile. Your real saves stay as they are.',
-    'The 8/8 Visual Gate has not run on this build, so some of it can look or play wrong.', '', 'The last 10 changes:') + $changes))
+    'The 8/8 Visual Gate has not run on this build, so some of it can look or play wrong.', '', 'The last 10 changes:') + (& git -C $repo log -10 '--format=- %s')))
   @{ commit = $pin; commit_date = $date; inputs = $inputs; built_utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json | Out-File -FilePath "$candidate\wip_receipt.json" -Encoding ascii
 
   $until = [DateTime]::UtcNow.AddHours(4)

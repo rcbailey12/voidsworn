@@ -561,7 +561,7 @@ if ($why) { throw $why }
 [IO.Directory]::Move($ready, (Join-Path $project '.godot/imported'))
 (Publish-SharedExportDonor $pc $project $exe).Lines`, lib, pc, donorProject, fake, ready), /published import-\S+ with 3 assets/);
   const pool = path.join(pc, 'slots/shared_godot');
-  const donor = path.join(pool, fs.readdirSync(pool).find(name => name.startsWith('import-')));
+  let donor = path.join(pool, fs.readdirSync(pool).find(name => name.startsWith('import-')));
   const output = asset => path.join(donor, 'imported', stem(asset) + '.ctex');
   opts.env.POOL_LOCK = path.join(pool, '.lock');
 
@@ -659,6 +659,22 @@ if ($why) { throw $why }
   check('failed hard link', { linked: false, says: [/Donor import-\S+ not used: /, copying] });
   fs.rmSync(names, { recursive: true, force: true });
   check('matching donor again', { linked: true });
+
+  // Issue 4841. A donor from a CRLF checkout has another key in its folder name for the same settings, as both donors on the PC had.
+  const key = text => {
+    put(path.join(tmp, 'key.godot'), text);
+    return power('$exe, $file', "Get-SharedImportCompat (Get-SharedGodotEngineHash $exe) (Get-SharedProjectHash $file) '--headless --import'",
+      lib, fake, path.join(tmp, 'key.godot')).trim();
+  };
+  const lfDonor = donor, crlfDonor = donor.replace(key(config), key(crlf(config)));
+  assert.notEqual(crlfDonor, lfDonor);
+  for (const [label, folder, text] of [['CRLF donor, CRLF worktree', crlfDonor, crlf(config)], ['CRLF donor, LF worktree', crlfDonor, config],
+    ['LF donor, LF worktree', lfDonor, config]]) {
+    if (folder !== donor) fs.renameSync(donor, folder);
+    donor = folder;
+    put(path.join(work, 'godot/project.godot'), text);
+    check(label, { linked: true, says: [/^Hard-linked 3 assets/m] });
+  }
   opts.env.VS_DONOR_CACHE = '';
 }
 

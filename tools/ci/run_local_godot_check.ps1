@@ -263,11 +263,13 @@ function Import-PoolDonor([string]$Imported) {
     # The helpers expect a missing JSON property to read as null.
     Set-StrictMode -Off
     if (Test-GlobalClass) { throw 'the project declares a class_name' }
-    # The key counts every byte of project.godot, and donors come from LF clones.
+    # The key counts every byte of project.godot, and a donor comes from an LF clone or from a CRLF checkout.
     $settings = Join-Path $scratch 'project.lf'
     [IO.File]::WriteAllBytes($settings, (Get-LfBytes (Join-Path $project 'project.godot')))
-    $compat = Get-SharedImportCompat (Get-SharedGodotEngineHash $GodotExe) (Get-SharedProjectHash $settings) '--headless --import'
-    $donors = @([IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$compat") | Where-Object {
+    $latin = [Text.Encoding]::GetEncoding(28591)
+    [IO.File]::WriteAllText("$settings.crlf", [IO.File]::ReadAllText($settings, $latin).Replace("`n", "`r`n"), $latin)
+    $compat = foreach ($file in $settings, "$settings.crlf") { Get-SharedImportCompat (Get-SharedGodotEngineHash $GodotExe) (Get-SharedProjectHash $file) '--headless --import' }
+    $donors = @($compat | ForEach-Object { [IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$_") } | Where-Object {
         $_.Name -cmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
     } | Sort-Object LastWriteTimeUtc -Descending)
     if (!$donors.Count) { throw "no donor for key $compat" }
