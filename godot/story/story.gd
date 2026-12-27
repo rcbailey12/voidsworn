@@ -52,6 +52,7 @@ func _init() -> void:
 			ADM[id] = {"n": str(a.get("n", id)), "fac": str(a.get("fac", "sunward")), "doc": str(a.get("doc", ""))}
 		for id in T.get("FACTIONS", {}):
 			FAC[id] = {"n": str(T["FACTIONS"][id].get("n", id)), "glow": str(T["FACTIONS"][id].get("glow", "#d0a64b"))}
+		career.threat_rows = T.get("HEAT", {})
 		FACS = T.get("RUN_FACTIONS", ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"])
 
 
@@ -83,8 +84,18 @@ func attach(campaign, persist := true) -> void:
 		C.battle_requested.connect(_on_battle)
 
 
+# The enemy AI level as a battle is set up or continued (campaign_host.gd): the one its rules were set up or restored with, and
+# the setting, which battle.gd puts in place for the turns still to come.
+func _battle_level() -> String:
+	var host := get_parent()
+	if host == null or not host.has_method("ai_level"): return ""
+	var api = host.get("api_now")
+	return Career.both_levels(str(api.R.AI_LEVEL) if api != null and api.R != null else "", str(host.ai_level()))
+
+
 func _on_battle() -> void:
 	_awaiting = true
+	if C.RUN is Dictionary and C.B is Dictionary: career.note_fight(C.RUN, C.B, _battle_level())
 	if C.B is Dictionary and not is_same(C.B, _last_B):
 		_held_B = C.B
 
@@ -106,6 +117,7 @@ func _on_changed() -> void:
 		if run == null and pd.get("run") is Dictionary:
 			run = pd["run"]
 		if run is Dictionary:
+			career.note_level(run, career.fight_level(run, B))
 			career.record_battle(run, B, B["campaignResult"])
 	if C.RUN is Dictionary:
 		career.note_sector(C.RUN)
@@ -118,7 +130,7 @@ func _on_changed() -> void:
 			var outcome: Dictionary = C.page.data
 			var active_mins: Variant = (outcome["mins"] if outcome["mins"] != null else -1) if outcome.has("mins") else null
 			var row: Dictionary = career.record_run_end(run, bool(outcome.get("victory", false)),
-				admiral_name(str(run.get("admiral", ""))), bool(outcome.get("abandoned", false)), active_mins)
+				admiral_name(str(run.get("admiral", ""))), bool(outcome.get("abandoned", false)), active_mins, C.playtestAll())
 			if not row.is_empty():
 				title_earned.emit(row)
 	for id in career.take_new_medals():

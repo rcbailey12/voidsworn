@@ -1,5 +1,5 @@
 {
-  "_about": "Career medals (R37). Earned once each; counts tracked in user://voidsworn_career.json. Cosmetic only; US English, gender-neutral pronouns, no em or en dashes.",
+  "_about": "Career medals (R37). Earned once each; counts tracked in user://voidsworn_career.json. Cosmetic only; US English, gender-neutral pronouns, no em or en dashes. A row with a fac is a faction feat (issue 4857): career.gd checks it when a battle or a run is won (on) and awards it when every need is reached and no cap is passed.",
   "medals": [
     {
       "id": "first_blood",
@@ -77,6 +77,24 @@
       "d": "Win a run with all six factions.",
       "glyph": "6",
       "col": "#62ccff"
-    }
+    },
+    {"id": "feat_sunward_flank", "n": "Both Flanks Burning", "d": "Fire flank guns 12 times in a won battle as the Sunward Crusade.", "glyph": "B", "col": "#ff7a2a", "fac": "sunward", "on": "battle", "need": {"flank": 12}},
+    {"id": "feat_sunward_names", "n": "No New Names", "d": "Destroy a sector flagship without losing a ship as the Sunward Crusade.", "glyph": "N", "col": "#ff7a2a", "fac": "sunward", "on": "battle", "need": {"boss": 1}, "cap": {"lost": 0}},
+    {"id": "feat_sunward_muster", "n": "Dawn Muster", "d": "Win a run with 5 ships still flying as the Sunward Crusade.", "glyph": "D", "col": "#ff7a2a", "fac": "sunward", "on": "run", "need": {"ships": 5}},
+    {"id": "feat_meridian_ion", "n": "Shields Revoked", "d": "Fire ion cannons 10 times in a won battle as the Meridian Directorate.", "glyph": "S", "col": "#5fa0ff", "fac": "meridian", "on": "battle", "need": {"ion": 10}},
+    {"id": "feat_meridian_formation", "n": "Formation Held", "d": "Destroy 6 ships in a won battle without losing one as the Meridian Directorate.", "glyph": "F", "col": "#5fa0ff", "fac": "meridian", "on": "battle", "need": {"kills": 6}, "cap": {"lost": 0}},
+    {"id": "feat_meridian_grade", "n": "Registry Grade", "d": "Win a run with 3 ships at Mk II or higher as the Meridian Directorate.", "glyph": "R", "col": "#5fa0ff", "fac": "meridian", "on": "run", "need": {"mk2": 3}},
+    {"id": "feat_hullbreakers_bow", "n": "Bow First", "d": "Ram 3 times in a won battle as the Ashfall Hullbreakers.", "glyph": "B", "col": "#e0402c", "fac": "hullbreakers", "on": "battle", "need": {"ram": 3}},
+    {"id": "feat_hullbreakers_toll", "n": "Two on the Prow", "d": "Destroy 2 ships by ramming in a won battle as the Ashfall Hullbreakers.", "glyph": "2", "col": "#e0402c", "fac": "hullbreakers", "on": "battle", "need": {"ram_kills": 2}},
+    {"id": "feat_hullbreakers_claim", "n": "Fast Claim", "d": "Destroy a sector flagship in 3 rounds or fewer as the Ashfall Hullbreakers.", "glyph": "F", "col": "#e0402c", "fac": "hullbreakers", "on": "battle", "need": {"boss": 1}, "cap": {"rounds": 3}},
+    {"id": "feat_chorus_swarm", "n": "The Swarm Eats First", "d": "Destroy 3 ships with wings in a won battle as the Chorus.", "glyph": "W", "col": "#d6d24a", "fac": "chorus", "on": "battle", "need": {"wing_kills": 3}},
+    {"id": "feat_chorus_harvest", "n": "Full Harvest", "d": "Destroy 8 ships in a won battle as the Chorus.", "glyph": "H", "col": "#d6d24a", "fac": "chorus", "on": "battle", "need": {"kills": 8}},
+    {"id": "feat_chorus_strain", "n": "Twin Strain", "d": "Win a run with 2 linked protocols as the Chorus.", "glyph": "T", "col": "#d6d24a", "fac": "chorus", "on": "run", "need": {"linked": 2}},
+    {"id": "feat_glasswrights_whole", "n": "Not a Crack", "d": "Win a battle without taking hull damage as the Glasswrights.", "glyph": "N", "col": "#9fffd2", "fac": "glasswrights", "on": "battle", "need": {"untouched": 1}},
+    {"id": "feat_glasswrights_jump", "n": "Elsewhere, Instantly", "d": "Use Phase jump 3 times in a won battle as the Glasswrights.", "glyph": "J", "col": "#9fffd2", "fac": "glasswrights", "on": "battle", "need": {"ab_blink": 3}},
+    {"id": "feat_glasswrights_polish", "n": "Final Polish", "d": "Win a run with a ship at Mk III as the Glasswrights.", "glyph": "P", "col": "#9fffd2", "fac": "glasswrights", "on": "run", "need": {"mk3": 1}},
+    {"id": "feat_eclipse_return", "n": "Restored From Archive", "d": "Win a battle with a reassembled ship still fighting as the Eclipse.", "glyph": "A", "col": "#b385ff", "fac": "eclipse", "on": "battle", "need": {"risen": 1}},
+    {"id": "feat_eclipse_fold", "n": "Nothing to Hit", "d": "Use Fold skip 3 times in a won battle as the Eclipse.", "glyph": "F", "col": "#b385ff", "fac": "eclipse", "on": "battle", "need": {"ab_phase": 3}},
+    {"id": "feat_eclipse_siphon", "n": "The Long Siphon", "d": "Win a run at Threat 3 or higher as the Eclipse.", "glyph": "L", "col": "#b385ff", "fac": "eclipse", "on": "run", "need": {"threat": 3}}
   ]
 }
