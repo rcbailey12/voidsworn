@@ -2311,6 +2311,7 @@ func _resize(res: Vector2i, scale: float) -> void:
 	UiScale.set_player(scale)
 	ui._rescale()
 	ui.render()
+	if _yard()._plan_on: _yard()._bay3d.pressed.emit()   # issue 4805: the gantry stands behind the 3D view button
 	await _frames()
 
 

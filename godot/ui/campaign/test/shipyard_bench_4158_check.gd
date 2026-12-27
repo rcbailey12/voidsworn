@@ -348,6 +348,8 @@ func _check_r2_visibility_and_stability() -> void:
 			await _frames()
 			yard._tab_buttons["drydock"].pressed.emit()
 			await _frames()
+			if yard._plan_on: yard._bay3d.pressed.emit()   # issue 4805: with the plan up Full specs opens whole, so scroll the bench form
+			await _frames()
 			if is_instance_valid(yard._full_specs_btn):
 				yard._full_specs_btn.pressed.emit()
 				await _frames()

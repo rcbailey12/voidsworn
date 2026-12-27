@@ -11,6 +11,8 @@ extends MarginContainer
 ## Issue 4158 (Phase 3A-A, Ryan's pick LD-07): the fleet strip stays along the bottom of the bay on all three tabs, and
 ## offers are wide rows with art and their change written in. The ship picked in the strip is the only target: every pick
 ## rebuilds the market for it, and an order made for another ship does nothing.
+## Issue 4805 (Pack 2 F1b, picks FR-A and FR-B): Dry Dock opens on the plan bay. The bench's own arc diagram fills it, and each gun
+## is a card pinned to its mounts. The gantry waits behind the 3D view button, and a narrow window keeps the gantry and the bench.
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
@@ -71,6 +73,7 @@ const SHOWN_ELSEWHERE := ["hull", "max_hull", "shield_pool", "volley", "speed", 
 const TILES := ["ARMOR", "TURNS", "COMMAND"]   # issue 4030 R2: SPEED reads once, on its compare track
 const GUN_CELLS := [74.0, 62.0, 60.0, 72.0]   # design px: damage, range, hit and a tag, one column each down the gun list
 const GUN_LINE_W := 304.0   # those four, the gaps between them and a little for rounding
+const PLAN_MIN_W := 700.0   # design px: a bay narrower than this has no room for the gun cards
 
 var ui
 var C
@@ -182,7 +185,16 @@ var _compare_pill: Button         # C, "Compare: On" or "Compare: Off": the kit'
 var _preview_args: Array = []
 var _preview_buttons := {}
 var _inspected: Button = null
-var _row_by_weapon := {}
+var _row_by_weapon := {}          # each gun's control on this screen: its pin card while the plan bay is up, else its bench row
+var _bench_rows := {}
+var _plan_rows := {}
+var _plan_on := false
+var _plan_bay: PanelContainer
+var _plan_field: ColorRect          # the diagram, then the leaders and pins, then the gun cards
+var _plan_ink: Control
+var _plan_lay: Array = []         # ShipyardDiagram.pin_layout for the ship on show, and where its picture stands
+var _plan_ship := Rect2()
+var _bay3d: Button
 var _row_stat_labels := {}
 var _row_layouts: Array[Dictionary] = []
 var _head_bar: HBoxContainer = null
@@ -361,6 +373,8 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		_fleet_dock.add_child(_fleet_scroll)
 		_fleet_dock.sort_children.connect(_settle_dock, CONNECT_DEFERRED)
 		_bay_host.add_child(_fleet_dock)
+		_fleet_scroll.resized.connect(_seat_plan)
+		_pager_plate.visibility_changed.connect(_seat_plan)
 
 	# Right Inspector Console (the kit's gunmetal UTILITY console)
 	_inspector_panel = _panel(sy_theme.console_box(k, 14.0, 12.0))
@@ -746,8 +760,10 @@ func _sync_bay_active() -> void:
 	if is_instance_valid(_backdrop):
 		_backdrop.visible = not show_bay
 	if is_instance_valid(_podium) and _podium._vp != null:
-		_podium._vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if show_bay else SubViewport.UPDATE_DISABLED
-		_podium.set_process(show_bay and (_podium.spin or _podium._fx != null))
+		var live := show_bay and not _plan_up()   # under the plan the gantry is put away, and costs nothing
+		_podium.visible = live
+		_podium._vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if live else SubViewport.UPDATE_DISABLED
+		_podium.set_process(live and (_podium.spin or _podium._fx != null))
 
 
 func _apply_tab(tab_id: String) -> void:
@@ -821,7 +837,139 @@ func _apply_tab(tab_id: String) -> void:
 				_fleet_scroll.set_dock_compact(true)
 				_sync_fleet_read_height()
 				_sync_fleet_read_height.call_deferred()
-	_sync_inspector_density()
+	_mount_plan(_plan_up())
+
+
+# Worked out from the window, so nothing that stands in the bay can turn the plan on or off.
+func _plan_fits() -> bool:
+	return not _compact and minf((_available - 14.0) * 0.61, _available - 14.0 - _insp_w) >= PLAN_MIN_W
+
+
+func _plan_up() -> bool:
+	return _active_tab == "drydock" and _plan_fits() and not bool(state.get("bay3d", false))
+
+
+# The one diagram stands in the plan bay or on the bench, and the damage pill, the arc ghost and the cone light go with it.
+func _mount_plan(on: bool) -> void:
+	_plan_on = on
+	_sync_inspector_density()   # first, so the bench's least height is off the diagram before the plan is laid out
+	_plan_bay.visible = on
+	_dress(_plan_bay, sy_theme.bench_box(k, 1.0, 1.0) if on else sy_theme.well_box(k))
+	_bay_status.visible = not on
+	_bay3d.visible = _plan_fits()
+	T3.wire_pick(_bay3d, not on, k)
+	if not is_instance_valid(diagram):
+		return
+	if on and _plan_rows.is_empty():
+		_build_pins()
+	_row_by_weapon = _plan_rows if on else _bench_rows
+	_reparent(diagram, _plan_field if on else _compare_tracks.get_parent(), 0)
+	diagram.bay = on
+	var art := _get_topdown_portrait(selected)
+	if art["texture"] != null:
+		diagram.replace_ship_texture(null, art["texture"])
+		YardPortrait.bind_target(art, diagram)
+	if is_instance_valid(_damage_pill):
+		_damage_pill.free()
+		_add_damage_pill(diagram)
+	# With the plan up the tracks stand beside the orders, and Full specs opens under both, so no order moves.
+	var lower: Control = _action_well.get_parent()
+	lower.size_flags_vertical = SIZE_FILL if on else SIZE_EXPAND_FILL
+	_reparent(_bench_well, lower if on else _insp_body_host, 0 if on else _strip.get_index() + 1)
+	_reparent(_arm_well, _insp_body_host if on else lower, -1 if on else 0)
+	_seat_plan()
+	_lay_plan()
+
+
+func _build_pins() -> void:
+	for i: int in _bench_rows:
+		var card := WeaponCard.new()
+		card.mouse_filter = MOUSE_FILTER_STOP
+		for key in ["yard_weapon_row", "weapon_summary", "row_line"]:
+			card.set_meta(key, _bench_rows[i].get_meta(key, {}))
+		var face := sy_theme.tooltip_box(k)
+		card.draw.connect(func():   # under the card's own marks
+			card.draw_style_box(face, Rect2(Vector2.ZERO, card.size))
+			if not card.has_focus() and card.get_meta("lit", false):
+				T3.draw_brackets(card, Rect2(Vector2.ZERO, card.size), T3.colour(&"edge_lit"), k, 10.0))
+		_wire_inspection(card, _show_weapon_hover.bind(card, card.get_meta("weapon_summary", {}), i), _point_at_weapon.bind(card, i))
+		_plan_field.add_child(card)
+		_plan_rows[i] = card
+
+
+# A pin card shows its gun as it is, or as a preview leaves it. Only a volley that moves changes its colour.
+func _draw_pin(card: WeaponCard, info: Dictionary) -> void:
+	var step: float = info["volley"] - card.get_meta("weapon_summary", info)["volley"]
+	card.set_meta("shown", info)
+	card.setup(info.merged({"pin": card.get_meta("pin", "full"), "tone": &"warn" if is_zero_approx(step) else (&"good" if step > 0.0 else &"bad"),
+		"arc_art": sy_theme.arc_icon(info["arc"]), "pierce_art": sy_theme.badge_icon("shield_pierce")}), k, 0.0)
+	card.size = card.art.size
+
+
+# The plan bay ends above the fleet strip and its pager. The strip's read-out opens over the bay and moves nothing.
+func _seat_plan() -> void:
+	if _plan_on:
+		_plan_bay.offset_bottom = -_fleet_scroll.size.y - px(14) - (_pager_plate.get_combined_minimum_size().y + px(2) if _pager_plate.visible else 0.0)
+
+
+# Seats the ship, its pins and the gun cards. Where a card would meet the ship or the 3D view button the ship is drawn a little smaller,
+# and then the bay starts under the button. A docked tip gets room of its own at the top where the cards still fit under it.
+func _lay_plan() -> void:
+	var field := _plan_field.size
+	if not _plan_on or not is_instance_valid(diagram) or field.y < px(200):
+		return
+	var guns := _plan_rows.values().map(func(card: WeaponCard) -> Dictionary: return card.get_meta("weapon_summary", {}))
+	var column := guns.any(func(gun: Dictionary) -> bool: return not gun["arc"] in ["P", "S"])
+	var pins: Dictionary = _get_topdown_portrait(selected)["pins"]
+	var from := _plan_field.global_position
+	var button := Rect2(_bay3d.global_position - from, _bay3d.size).grow(1.0)
+	# Where the bay starts (at the top, well under the button, or right under it) and how many steps smaller the ship is.
+	var tries := range(21).map(func(i: int) -> Array: return [[0.0, button.end.y - px(7), button.end.y - px(12)][i % 3], i / 3])
+	if tip_dock.visible:
+		tries = range(7).map(func(i: int) -> Array: return [tip_dock.global_position.y + tip_dock.size.y - from.y, i]) + tries
+	var under := func(what: Rect2, line: PackedVector2Array) -> bool: return range(line.size() - 1).any(func(i: int) -> bool:
+		return Rect2(line[i], line[i + 1] - line[i]).abs().grow(1.0).intersects(what))
+	for i in tries.size():
+		var box := Rect2(0.0, tries[i][0], field.x, field.y - tries[i][0])
+		var room := box.grow_individual(0.0, box.size.y * -0.04 * tries[i][1], 0.0, box.size.y * -0.04 * tries[i][1])
+		var ship := Diagram.bay_ship(room.size, column, k)
+		ship.position += room.position
+		var lay := Diagram.pin_layout(guns, pins, box, ship, k)
+		var clear := lay.all(func(gun: Dictionary) -> bool: return (box.encloses(gun["card"]) and not gun["card"].intersects(ship) and not gun["card"].intersects(button)
+			and not under.call(button, gun["leader"]) and lay.all(func(other: Dictionary) -> bool: return other == gun or not under.call(gun["card"], other["leader"]))))
+		if clear or i == tries.size() - 21:
+			_plan_lay = lay
+			_plan_ship = ship
+			diagram.position = room.position
+			diagram.size = room.size
+		if clear:
+			break
+	for gun: Dictionary in _plan_lay:
+		var card: WeaponCard = _plan_rows[gun["slot"]]
+		card.position = gun["card"].position.round()
+		card.set_meta("pin", "short" if gun["short"] else "full")
+		_draw_pin(card, card.get_meta("shown", card.get_meta("weapon_summary", {})))
+	_plan_ink.queue_redraw()
+
+
+func _draw_plan_ink() -> void:
+	for gun: Dictionary in _plan_lay:   # the lit gun's leader is the brighter one
+		var ink := SYTheme.ARC_OVERLAP_EDGE if _plan_rows[gun["slot"]].get_meta("lit", false) else SYTheme.ARC_EDGE
+		WeaponCard.draw_leader(_plan_ink, gun, Color(ink, 1.0), SYTheme.WELL_BG, k)
+
+
+# A pin's hover stands in the bay beside, under or over its pin, where it hides the least of the ship and the other pins.
+func _beside_pin(size: Vector2, gap: float) -> Vector2:
+	var from := _plan_field.global_position
+	var bay := Rect2(_stage.global_position - from, _stage.size - size)
+	var pin := _hover_row.get_rect()
+	var mid := pin.get_center() - size * 0.5
+	var taken: Array = _plan_lay.map(func(gun: Dictionary) -> Rect2: return gun["card"]) + [_plan_ship]
+	var hides := func(at: Vector2) -> float: return taken.reduce(func(sum: float, r: Rect2) -> float:
+		return sum + Rect2(at, size).intersection(r).get_area(), 1e9 if Rect2(at, size).intersects(pin) else 0.0)
+	var spots := [Vector2(pin.end.x + gap, mid.y), Vector2(mid.x, pin.end.y + gap), Vector2(mid.x, pin.position.y - gap - size.y),
+		Vector2(pin.position.x - gap - size.x, mid.y)].map(func(at: Vector2) -> Vector2: return at.clamp(bay.position, bay.end))
+	return from + spots.reduce(func(best: Vector2, at: Vector2) -> Vector2: return at if hides.call(at) < hides.call(best) else best)
 
 
 const PODIUM_HOLD := &"_shipyard_podium_hold"
@@ -873,6 +1021,28 @@ func _build_bay() -> Control:
 	backing.mouse_filter = MOUSE_FILTER_IGNORE
 	backing.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_stage.add_child(backing)
+	_plan_bay = _panel(sy_theme.well_box(k))
+	_plan_bay.name = "PlanBay"
+	_plan_bay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_stage.add_child(_plan_bay)
+	_plan_field = ColorRect.new()
+	_plan_field.color = SYTheme.WELL_BG
+	_plan_field.mouse_filter = MOUSE_FILTER_IGNORE
+	_plan_field.resized.connect(_lay_plan)
+	_plan_field.draw.connect(func(): _plan_field.draw_texture_rect(T3.art_texture("t3_hex_floor", k), Rect2(Vector2.ZERO, _plan_field.size), true))
+	_plan_bay.add_child(_plan_field)
+	_bay3d = T3.wire_pick(Button.new(), false, k)
+	_bay3d.name = "Bay3D"
+	_bay3d.text = "3D view"
+	_bay3d.pressed.connect(func():
+		_hide_weapon_hover()
+		_clear_preview(_preview_key)
+		state["bay3d"] = _plan_on   # the page's own state, never the run's or the save's
+		_apply_tab(_active_tab))
+	Kit.wire_sound(_bay3d, "quiet")
+	_bay3d.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, px(10))
+	_bay3d.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	var beside := px(108 if _plan_fits() else 10)   # what stands along the top of the bay ends before the button
 
 	var overlay := _row(10)
 	overlay.mouse_filter = MOUSE_FILTER_IGNORE
@@ -881,7 +1051,7 @@ func _build_bay() -> Control:
 	overlay.anchor_top = 0.0
 	overlay.anchor_bottom = 0.0
 	overlay.offset_left = px(10)
-	overlay.offset_right = -px(10)
+	overlay.offset_right = -beside
 	overlay.offset_top = px(6)
 	overlay.offset_bottom = px(30)
 	# Words over the live gantry stand on the kit's scrim (issue 4299).
@@ -902,13 +1072,17 @@ func _build_bay() -> Control:
 	tip_dock = HBoxContainer.new()
 	tip_dock.name = "TipDock"
 	tip_dock.alignment = BoxContainer.ALIGNMENT_END
+	tip_dock.mouse_filter = MOUSE_FILTER_IGNORE   # only the tip in it takes the pointer
 	tip_dock.anchor_left = 0.0
 	tip_dock.anchor_right = 1.0
 	tip_dock.offset_left = px(10)
-	tip_dock.offset_right = -px(10)
+	tip_dock.offset_right = -beside
 	tip_dock.offset_top = px(34)
 	tip_dock.hide()
+	tip_dock.resized.connect(_lay_plan)
+	tip_dock.visibility_changed.connect(_lay_plan)
 	_stage.add_child(tip_dock)
+	_stage.add_child(_bay3d)
 	# Claim the bay synchronously. The old page can be deleted before deferred model setup.
 	if ui.has_meta(PODIUM_HOLD):
 		var held: PodiumHold = ui.get_meta(PODIUM_HOLD)
@@ -972,18 +1146,28 @@ func _get_offer_portrait(ship: Dictionary) -> Dictionary:
 
 
 func _get_topdown_portrait(ship: Dictionary) -> Dictionary:
-	var tpl := str(ship["tpl"])
-	if not _topdown_portraits.has(tpl):
-		_topdown_portraits[tpl] = YardPortrait.make_topdown(self, C, ship, Vector2i(px(256), px(128)))
-	return _topdown_portraits[tpl]
+	var pixels := Vector2i(1024, 512) if _plan_up() else Vector2i(px(256), px(128))   # the plan bay's ship is up to 760 px long
+	var key := [str(ship["tpl"]), pixels]
+	if not _topdown_portraits.has(key):
+		_topdown_portraits[key] = YardPortrait.make_topdown(self, C, ship, pixels)
+	return _topdown_portraits[key]
 
 
 func _build_inspector() -> void:
 	_clear(_inspector)
+	_clear(_plan_field)   # with the old ship's diagram, pins and cards
+	_plan_lay = []
+	_plan_ink = Control.new()
+	_plan_ink.mouse_filter = MOUSE_FILTER_IGNORE
+	_plan_ink.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_plan_ink.draw.connect(_draw_plan_ink)
+	_plan_field.add_child(_plan_ink)
 	_meters.clear()
 	_tracks.clear()
 	_tiles.clear()
-	_row_by_weapon.clear()
+	_plan_rows.clear()
+	_bench_rows.clear()
+	_row_by_weapon = _bench_rows
 	_row_stat_labels.clear()
 	_row_layouts.clear()
 	_arm_auto_scrolled = false
@@ -1113,6 +1297,7 @@ func _build_inspector() -> void:
 	_full_specs_box = _column(4)
 	_full_specs_box.hide()
 	T3.fold(_live_stats, _full_specs_box).settled.connect(func(open: bool) -> void:
+		_arm_well.visible = open or not _plan_on
 		if open and is_instance_valid(inspector_scroll):
 			inspector_scroll.ensure_control_visible.call_deferred(_full_specs_box))
 	_populate_full_specs(_full_specs_box, t)
@@ -1150,15 +1335,16 @@ func _build_inspector() -> void:
 		_clear(_leave_slot)
 		_leave_slot.add_child(leave)
 		_docked_leave = leave
-	_sync_inspector_density()
+	_mount_plan(_plan_up())
 
 
-static func _reparent(child: Node, target: Node) -> void:
+static func _reparent(child: Node, target: Node, at := -1) -> void:
 	if child.get_parent() == target:
 		return
 	if child.get_parent() != null:
 		child.get_parent().remove_child(child)
 	target.add_child(child)
+	target.move_child(child, at)
 
 
 # Broker and Market close the 3D bay and hide ActionWell, giving InspectorConsole 45% width above the docked FleetDock.
@@ -1172,7 +1358,7 @@ func _sync_inspector_density() -> void:
 	if is_instance_valid(_insp_body_host):
 		_insp_body_host.add_theme_constant_override("separation", px(4 if wide_compare else 6))
 		# Issue 4439: the bench keeps its height and the guns take the rest of the console, so no gun is cut over empty room.
-		_insp_body_host.size_flags_vertical = SIZE_EXPAND_FILL if wide_compare else SIZE_FILL
+		_insp_body_host.size_flags_vertical = SIZE_EXPAND_FILL if wide_compare or _plan_on else SIZE_FILL
 	if is_instance_valid(_head_v) and is_instance_valid(_head_h) and is_instance_valid(_ship_name_lbl) and is_instance_valid(_ship_sub_lbl):
 		var name_w: float = Kit.head_font().get_string_size(_ship_name_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _ship_name_lbl.get_theme_font_size("font_size")).x
 		var one_row_head: bool = wide_tiles and name_w <= float(px(330))
@@ -1220,12 +1406,13 @@ func _sync_inspector_density() -> void:
 				tile.add_theme_constant_override("margin_top", px(1 if wide_tiles else 4))
 				tile.add_theme_constant_override("margin_bottom", px(1 if wide_tiles else 4))
 	if is_instance_valid(_bench_well):
-		_bench_well.add_theme_stylebox_override("panel", sy_theme.bench_box(k, 8.0, 5.0 if wide_compare else 8.0))
-		_bench_well.custom_minimum_size.y = px(188 if wide_compare else 260)
+		_dress(_bench_well, sy_theme.well_box(k, 10.0, 8.0) if _plan_on else sy_theme.bench_box(k, 8.0, 5.0 if wide_compare else 8.0))
+		_bench_well.custom_minimum_size.y = 0.0 if _plan_on else float(px(188 if wide_compare else 260))
 	if is_instance_valid(diagram):
 		var diag_w := 260.0 if wide_compare else (262.0 if _narrow_specs else 280.0)
-		diagram.custom_minimum_size = Vector2(px(diag_w), px(176 if wide_compare else 242))
+		diagram.custom_minimum_size = Vector2.ZERO if _plan_on else Vector2(px(diag_w), px(176 if wide_compare else 242))
 	if is_instance_valid(_compare_tracks):
+		_compare_tracks.size_flags_horizontal = SIZE_EXPAND_FILL if _plan_on else SIZE_FILL
 		_compare_tracks.add_theme_constant_override("separation", px(4 if wide_compare else 10))
 		for key in _tracks:
 			var col: VBoxContainer = _tracks[key].get("col")
@@ -1236,6 +1423,7 @@ func _sync_inspector_density() -> void:
 		_funds_slot.custom_minimum_size.y = maxf(_funds_row.get_combined_minimum_size().y, warn_h)
 	if is_instance_valid(_arm_well):
 		_arm_well.add_theme_stylebox_override("panel", sy_theme.well_box(k, 10.0, 5.0 if wide_compare else 8.0))
+		_arm_well.visible = not _plan_on or _full_specs_box.visible
 	if is_instance_valid(_arm_col):
 		_arm_col.add_theme_constant_override("separation", px(4 if wide_compare else 6))
 	var single_line_guns := wide_compare and _available >= 1340.0
@@ -1251,6 +1439,7 @@ func _sync_inspector_density() -> void:
 		var edge: Control = r["edge"]
 		if not is_instance_valid(wrap) or not is_instance_valid(hrow):
 			continue
+		wrap.visible = not _plan_on   # the gun's pin card stands in for it
 		if single_line_guns:
 			wrap.add_theme_constant_override("separation", px(1))
 			hrow.add_theme_constant_override("separation", px(8))
@@ -1275,9 +1464,9 @@ func _sync_inspector_density() -> void:
 		_seat_gun_stats(detail)
 		# A tight console leaves the arc's word to its icon and hover, and one-line guns the rules to their columns.
 		r["arc_word"].visible = not _tight()
-		if r["rule"] != null: r["rule"].visible = not (single_line_guns and _tight())
+		if r["rule"] != null: r["rule"].visible = not _plan_on and not (single_line_guns and _tight())
 	if is_instance_valid(inspector_scroll):
-		inspector_scroll.custom_minimum_size.y = px(92 if wide_compare else 272)
+		inspector_scroll.custom_minimum_size.y = px(92 if wide_compare else (200 if _plan_on else 272))
 
 
 func dock_leave_button(b: Button) -> void:
@@ -1461,6 +1650,7 @@ func _set_fleet_cp_tile(cp: float) -> void:
 func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) -> void:
 	var well := _panel(sy_theme.bench_box(k, 8.0, 8.0))   # the arc bench: the yard's one IDENTITY frame (R578 check 5)
 	well.size_flags_horizontal = SIZE_EXPAND_FILL
+	well.size_flags_stretch_ratio = 1.65
 	well.custom_minimum_size.y = px(260)   # the bench gives its spare height to the change line above it (issue 4269)
 	_bench_well = well
 	parent.add_child(well)
@@ -1553,7 +1743,8 @@ func _add_damage_pill(host: Control) -> void:
 	pill.tooltip_text = "Last battle damage on %s: %s lost. Any paid repair restores %s." % [owner, cut, "it" if _damage_cut.size() == 1 else "them"]
 	# Unwrapped label so the pill takes its natural single-line width (plus the warning triangle's left room). Issue 4054
 	# B3: the owned ship's name leads, so the loss never reads as the broker offer's while one is compared on the bench.
-	var hurt := _line(("%s: %s lost" % [owner, cut]) if owner != "" else cut + " lost", SYTheme.TEXT2)
+	# The plan bay holds that ship alone, so there the pill is short enough for the corner pin_layout keeps clear of cards and lines.
+	var hurt := _line(("%s: %s lost" % [owner, cut]) if owner != "" and not _plan_on else cut + " lost", SYTheme.TEXT2)
 	_warn_prefix(hurt)
 	hurt.name = "DamageWords"
 	hurt.mouse_filter = MOUSE_FILTER_IGNORE
@@ -1561,16 +1752,8 @@ func _add_damage_pill(host: Control) -> void:
 	host.add_child(pill)
 	_damage_pill = pill
 	var inset := float(px(6))
-	pill.anchor_left = 0.0
-	pill.anchor_right = 0.0
-	pill.anchor_top = 1.0
-	pill.anchor_bottom = 1.0
-	pill.offset_left = inset
-	pill.offset_right = inset
-	pill.offset_top = -inset
-	pill.offset_bottom = -inset
-	pill.grow_horizontal = Control.GROW_DIRECTION_END
-	pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	pill.set_anchors_and_offsets_preset(PRESET_TOP_LEFT if _plan_on else PRESET_BOTTOM_LEFT, PRESET_MODE_MINSIZE, int(inset))
+	pill.grow_vertical = Control.GROW_DIRECTION_END if _plan_on else Control.GROW_DIRECTION_BEGIN
 	var sync_note := func() -> void:
 		if is_instance_valid(host) and is_instance_valid(pill) and "corner_note_h" in host:
 			host.set("corner_note_h", maxf(pill.size.y, pill.get_combined_minimum_size().y) + inset * 2.0)
@@ -1590,7 +1773,7 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		row_wrap.mouse_filter = MOUSE_FILTER_PASS
 		row_wrap.set_meta("yard_weapon_row", i)
 		row_wrap.set_meta("weapon_summary", info)
-		_row_by_weapon[i] = row_wrap
+		_bench_rows[i] = row_wrap
 		# issue 4000: the row its cone names (or the pointer) lights wears the kit's steel brackets, never a ring (R570)
 		row_wrap.draw.connect(func():
 			if not row_wrap.has_focus() and row_wrap.get_meta("lit", false):
@@ -1717,7 +1900,7 @@ func _populate_full_specs(specs: VBoxContainer, t: Dictionary) -> void:
 	# A gun's drawn hover has no words for its chance to crit (issue 4801), so it ends the line of the gun's name here, with every bonus the ship has.
 	var names := specs.get_children().filter(func(label): return label.get_meta("text_role", "") == "weapon")
 	for i in names.size():
-		var crit: int = _row_by_weapon[i].get_meta("weapon_summary", {}).get("crit", 0)
+		var crit: int = _bench_rows[i].get_meta("weapon_summary", {}).get("crit", 0)
 		if crit > 0:
 			var line := _row(8)
 			names[i].replace_by(line)
@@ -1784,6 +1967,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 
 	var specs_btn := _order_button("Full specs", func():
 		if is_instance_valid(_full_specs_box):
+			_arm_well.show()
 			T3.set_fold(_full_specs_box, not _full_specs_box.visible))
 	specs_btn.toggle_mode = true
 	specs_btn.set_meta("disclosure", "Full specs")
@@ -2251,6 +2435,8 @@ func _reset_armament_preview() -> void:
 		if is_instance_valid(row_wrap) and row_wrap.has_meta("row_line_preview"):
 			row_wrap.remove_meta("row_line_preview")
 			_fill_gun_stats(entry["stats"], str(entry["rest"]))
+			if row_wrap is WeaponCard:
+				_draw_pin(row_wrap, row_wrap.get_meta("weapon_summary", {}))
 	if _arm_auto_scrolled and is_instance_valid(inspector_scroll):
 		inspector_scroll.scroll_vertical = _arm_scroll_before
 	_arm_auto_scrolled = false
@@ -2266,13 +2452,16 @@ func _project_armament_preview(after_d: Dictionary) -> void:
 		var entry: Dictionary = _row_stat_labels[idx]
 		if not is_instance_valid(entry["stats"]):
 			continue
-		var after_line := _row_line(SYTheme.weapon_summary(C, after_d, weapons[wi], sy_theme.rules()))
+		var info := SYTheme.weapon_summary(C, after_d, weapons[wi], sy_theme.rules())
+		var after_line := _row_line(info)
 		if after_line == str(entry["rest"]):
 			continue
 		_fill_gun_stats(entry["stats"], after_line, str(entry["rest"]))
 		var row_wrap: Control = _row_by_weapon.get(idx)
 		if is_instance_valid(row_wrap):
 			row_wrap.set_meta("row_line_preview", after_line)
+			if row_wrap is WeaponCard:
+				_draw_pin(row_wrap, info)
 			if first_changed == null:
 				first_changed = row_wrap
 	if first_changed != null and is_instance_valid(inspector_scroll) and _active_tab != "drydock":
@@ -2740,7 +2929,9 @@ func _position_hover_card() -> void:
 	var card_h := _hover_measured_size.y
 	var row_rect := _hover_row.get_global_rect()
 	var pos := Vector2.ZERO
-	if place_left:
+	if _hover_row is WeaponCard:
+		pos = _beside_pin(_hover_measured_size, gap)
+	elif place_left:
 		# Anchor cleanly beside the Inspector Console over the open right bay edge (never overlaps rows, buttons, or diagram).
 		pos.x = insp_rect.position.x - card_w - gap
 		var max_y := bounds.end.y - card_h
@@ -2814,10 +3005,14 @@ func _face(cap: Dictionary, side: float) -> Control:
 
 func _panel(sb: StyleBox) -> PanelContainer:
 	var p := PanelContainer.new()
+	_dress(p, sb)
+	return p
+
+
+func _dress(p: PanelContainer, sb: StyleBox) -> void:
 	p.add_theme_stylebox_override("panel", sb)
 	if sb.has_meta("t3_style"):   # the kit's role label (Utility or Identity) travels with its frame (R578 check 5)
 		p.set_meta("t3_style", sb.get_meta("t3_style"))
-	return p
 
 
 func _divider() -> Control:
@@ -3321,6 +3516,7 @@ func _light_row(idx: int) -> void:
 		if bool((r.has_meta("lit") and r.get_meta("lit"))) != on:
 			r.set_meta("lit", on)
 			r.queue_redraw()
+			_plan_ink.queue_redraw()
 
 
 # A cone under the pointer lights its armament row; a row hover keeps the light it owns. No auto-scroll: the bench sits
