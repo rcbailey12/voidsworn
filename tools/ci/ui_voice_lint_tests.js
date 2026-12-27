@@ -347,6 +347,49 @@ expectRuleFires('V15_vague_amount', 'Repair some hull.');
 expectRuleClean('V15_vague_amount', 'Some captains prefer a light hull.');
 expectRuleFires('V16_hunt_timer', 'Hunt timer');
 expectRuleClean('V16_hunt_timer', 'Strike craft');
+
+// The Shipyard builds its full-list line with two slots, including the hull noun.
+for (const text of ['All %d released %s %s are in stock', 'All 7 released Eclipse hulls are in stock',
+  'Every released hull of this faction', 'Released {faction} bio-ships', 'Released Ashfall Hullbreakers hulls',
+  'All 7 Eclipse hulls are in stock', 'All {count} released {faction} {type} are in stock',
+  'This hull has not been released.', '[b]Unreleased[/b]', 'An unreleased ship.', 'unreleased', 'UNRELEASED']) {
+  expectRuleFires('V17_release_status', text);
+}
+for (const text of ['This yard offers all 7 Eclipse hulls.', 'Release to fire.', 'The crew released the prisoners.',
+  'The ship released %s from duty.', 'Variants appear when the base hull is in stock.',
+  'unreleased_hulls', 'res://ships/unreleased/ship.tres']) expectRuleClean('V17_release_status', text);
+// A catalog line must get the same verdict through a GDScript label and a table, with or without formatting.
+for (const faction of ['Sunward Crusade', 'Ashfall Hullbreakers', 'Glasswrights', 'Eclipse', 'Chorus', 'Meridian Directorate', '%s', '{faction}']) {
+  for (const noun of ['hull', 'hulls', 'bio-ships']) {
+    const subject = faction + ' ' + noun;
+    for (const [label, expected] of [[subject, 0], ['[b]Released[/b] ' + subject, 1], ['Unreleased ' + subject, 1]]) {
+      const got = decisionCounts(label);
+      check('catalog status in both sources: ' + label, got.every(c => (c.V17_release_status ?? 0) === expected));
+    }
+  }
+}
+expectRuleFires('V18_filler', 'A promotion lets a captain with enough experience pick a perk.');
+expectRuleFires('V18_filler', 'It is worth noting that perks transfer.');
+expectRuleFires('V18_filler', 'Move in order to fire.');
+expectRuleFires('V18_filler', 'This gives you the ability to fire twice.');
+expectRuleClean('V18_filler', 'Captains keep their perks when they change ships.');
+expectRuleClean('V18_filler', 'This wreck is worth 30 credits.');
+expectRuleFires('V19_fragment', 'Shields you break');
+expectRuleFires('V19_fragment', 'Targets you hit.');
+expectRuleClean('V19_fragment', 'On enemy shield break');
+expectRuleClean('V19_fragment', 'Ships you destroy explode.');
+{
+  const { counts } = withFixture({
+    'godot/ui/yard.gd': '# "Unreleased hull"\nvar hull = {"unreleased": true}\nvar held = hull["unreleased"]\n' +
+      'if hull.get("unreleased", false): label.text = "Unavailable"',
+    'godot/campaign/data/campaign_tables.json': JSON.stringify({ tables: {
+      REWARD_FACE: { 'boon:s_chain': { short: 'Shields you break' } },
+      REWARD_DEF: { promotion: 'A promotion lets a captain pick a perk.' }
+    } })
+  });
+  check('catalog keys and comments are code, reward text is visible',
+    counts.V17_release_status === 0 && counts.V18_filler === 1 && counts.V19_fragment === 1);
+}
 {
   const { counts, samples, warnings } = withFixture({
     'godot/main/title.gd': 'var t = d.get("Accuracy", "Three wings")\nvar s = t.replace("Two guns", "Two perks")',

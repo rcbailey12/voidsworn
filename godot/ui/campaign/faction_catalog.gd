@@ -85,7 +85,7 @@ static func build(C, stocked: Array, k: float, memory := {}) -> VBoxContainer:
 	rows.add_theme_constant_override("separation", T3.px(8, k))
 	var toggle := box.get_child(0) as Button
 	toggle.name = "CatalogToggle"
-	toggle.tooltip_text = "Every released hull of this faction that is not on this shelf."
+	toggle.tooltip_text = "See which bio-ships to unlock or grow elsewhere." if C._is_chorus() else "See which hulls to unlock or buy elsewhere."
 	for e: Dictionary in absent:
 		rows.add_child(_row(C, e, k))
 	rows.visible = bool(memory.get("catalog_open", false))
@@ -95,13 +95,14 @@ static func build(C, stocked: Array, k: float, memory := {}) -> VBoxContainer:
 
 
 static func full_shelf_words(C, count: int) -> String:
-	return "All %d released %s %s are in stock" % [count, _short_name(C), "bio-ships" if C._is_chorus() else "hulls"]
+	var offer := "This cradle grows all %d %s bio-ships." if C._is_chorus() else "This yard offers all %d %s hulls."
+	return offer % [count, _short_name(C)]
 
 
 ## Why a hull is not on this shelf: [its state, what changes it].
 static func words(C, e: Dictionary) -> Array:
 	if e["state"] == ELSEWHERE:
-		return ["Not in stock", "Rotates at other growth cradles" if C._is_chorus() else "Rotates at other shipyards"]
+		return ["Other growth cradles" if C._is_chorus() else "Other shipyards", ""]
 	if e["story"]:
 		return ["Locked", "Finish the %s story" % _short_name(C)]   # as Progression says it
 	var what: String = "" if e["unlock"] == str(C.HULLS[e["id"]]["n"]) else e["unlock"] + " "   # a variant's unlock is its own name
@@ -138,7 +139,10 @@ static func _row(C, e: Dictionary, k: float) -> Control:
 	state.name = "CatalogState"
 	state.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	top.add_child(state)
-	var about := Kit.label("%s%s · %s CP · %s" % [C.clsName(hull["cls"]), " variant" if C.HULL_VARIANTS.has(e["id"]) else "", C.numstr(hull["cp"]), said[1]], 17, k, T3.colour(&"text_dim"), null, true, 90)
+	var details := "%s%s (%s CP)" % [C.clsName(hull["cls"]), " variant" if C.HULL_VARIANTS.has(e["id"]) else "", C.numstr(hull["cp"])]
+	if said[1] != "":
+		details += "  " + str(said[1])
+	var about := Kit.label(details, 17, k, T3.colour(&"text_dim"), null, true, 90)
 	about.name = "CatalogWhy"
 	column.add_child(about)
 	return slot

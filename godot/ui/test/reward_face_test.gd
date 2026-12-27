@@ -222,7 +222,7 @@ func _reader() -> void:
 	var saved: Dictionary = JSON.parse_string('{"id": "e_reload", "r": 1}')
 	var rare := RewardFace.of(C, "boon", saved["id"], saved["r"])
 	check(rare == {"icon": "reload", "on": "torpedo", "figure": "-1 turn", "pills": [{"text": "-1 turn", "tone": &"good"}, {"text": "+10% torpedo damage", "tone": &"good"}],
-		"short": "Torpedo reload", "hover": "Torpedo reload time -1 turn, to a minimum of 1. Torpedoes deal +10% damage."}, "Hot Tubes at Rare reads both its figures and its label (%s)" % rare)
+		"short": "Torpedo reload", "hover": "Torpedoes reload faster (-1 turn, minimum 1 turn) and deal +10% damage."}, "Hot Tubes at Rare reads both its figures and its label (%s)" % rare)
 	var said := func(id: String, r: int) -> Array: return RewardFace.of(C, "boon", id, r)["pills"].map(func(p): return p["text"])
 	check(RewardFace.of(C, "boon", "e_reload")["pills"].size() == 1 and said.call("L_hunger", 3) == ["+2 wings", "99 spares"]
 		and said.call("h_hatch", 0) == ["+1 wing", "+1 spare"] and said.call("h_hatch", 2) == ["+1 wing", "+3 spares"], "Common is the default, and one wing is not two wings")

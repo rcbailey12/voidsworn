@@ -780,6 +780,7 @@ func _check_catalog(yard: Yard, hulls: Array, at: String) -> void:
 	check(toggle != null and rows != null and not rows.is_visible_in_tree(), at + ": the Faction Catalog starts folded")
 	if toggle == null or rows == null:
 		return
+	check(toggle.tooltip_text.contains("elsewhere") and toggle.tooltip_text.contains("unlock"), at + ": the catalog explains both routes to missing hulls")
 	var listed := _with_meta(rows, "catalog")
 	var said := " ".join([toggle.text] + _shown(toggle).map(func(l): return l.text))
 	check(said.contains("Faction Catalog (%d)" % listed.size()) and listed.size() > 0, "%s: its one line counts the %d hulls (%s)" % [at, listed.size(), said])
