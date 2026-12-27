@@ -8209,8 +8209,9 @@ func _useAbility_raw(u, arg = null) -> bool:
 		for x in alive(u["side"]):
 			if not jt(x.get("isSq")) and not jt(x.get("burning")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"]: ts.append(x)
 		JSM.ssort(ts, func(p, q): return float(p["hp"]) / p["maxHp"] - float(q["hp"]) / q["maxHp"])
-		if ts.size() > 0:
-			var t = ts[0]; var h = min(t["maxHp"] - t["hp"], JSM.jsround(t["maxHp"] * 0.2))
+		var links := 2 if _hullCp(u) >= 6 else 1
+		for t in ts.slice(0, links):
+			var h = min(t["maxHp"] - t["hp"], JSM.jsround(t["maxHp"] * 0.2))
 			t["hp"] += h; treeMarkRepair(t)   # issue 4589: a repair for Seveth's skills, as Regrow is
 			_emit_heal(t, float(h), "reclaim")
 			flt(t, "+" + ns(h) + " hull", eclCol(t), -24)

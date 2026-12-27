@@ -1,278 +1,825 @@
-Saved manifest before: 18b9c6ab105f1d3024dab3c1ded99f777bedb262d8fe902c812958e5a7c607a5
-Saved manifest after: 3d867e3369274fe731a21a78545e66e31294fca883e083b4038b67d016fa357b
+Saved manifest before: 3d867e3369274fe731a21a78545e66e31294fca883e083b4038b67d016fa357b
+Saved manifest after: 6e209be26abc7d8517eb3449a5a6177faba2c16b0ea6671fafc432d715221c8d
+
+Refs #4832. Burn-7 Q5a replay notes against 44c62fea12
+
+Battles
+The Dominion starts with 240 hull instead of 280 before modifiers. Both shoulder lances now cover the bow.
+Both Zenith forms regrow 3 hull per round instead of 5. Totality repairs the two most damaged eligible hulls.
+On the original fixtures, 175 of 380 battles changed. The first difference was Dominion hull in 98,
+Zenith regrowth in 76, and the second Totality repair in s9. Only s9 and s39 changed when adding the
+second repair to the other two changes. The new firing arcs also change the s23 threat overlay.
+
+Tree coverage
+The original openings stopped 17 picks from firing and ended Second Wave before the next launch.
+The following fixtures keep the same picks and checks. These are the only changes to battle inputs.
+t_inheritedaim seed 31506 -> 31507
+t_everygun seed 41001 -> 41015
+t_breathbite seed 37305 -> 37404
+t_refuseholes seed 31714 -> 31715
+t_tornback seed 31715 -> 31717
+t_hb_patchguns seed 37100 -> 37101
+t_hb_weldedfight seed 33032 -> 33033
+t_hb_weldedwhole seed 41006 -> 41015
+t_hb_firstscar seed 37503 -> 37504
+t_heg_formation seed 37208 -> 37209
+t_heg_strikebook seed 33214 -> 33216
+t_heg_totalinterdiction seed 33226 -> 33228
+t_heg_bell seed 33239 -> 33240
+t_heg_columnendures seed 7935 -> 7938
+t_heg_filedarmor seed 31509 -> 31516
+t_wallanswers seed 37129 -> 37136, enemy h_dominion -> h_boss
+t_heg_secondvolley second friendly h_dominion -> h_boss
+Both use a hull with the former P/S lance pair. No seed in the next 264 restored those triggers.
+t_heg_secondwave Command round 2 -> 1 so the extra wings launch at the start of round 2.
+
+After the input updates, 175 battles moved and 205 stayed byte-identical.
+Outcome changes (20). Unfinished means the fixture stopped at its turn limit.
+s26 loss R5 -> win R4
+s41 win R5 -> loss R7
+t_wallanswers unfinished R6 -> loss R5
+t_secondthroat win R5 -> loss R5
+t_rundown unfinished R7 -> win R5
+t_razorprey unfinished R6 -> win R5
+t_frenzyfeeds unfinished R9 -> win R4
+t_hb_darkknives loss R7 -> win R5
+t_hb_patchguns win R5 -> unfinished R9
+t_hb_packbites loss R6 -> unfinished R10
+t_hb_weldedwhole loss R9 -> win R10
+t7a_splitthree unfinished R5 -> win R5
+t7b_ch_teeth unfinished R7 -> win R5
+t7b_ch_growth win R5 -> loss R6
+t529_roles_screen unfinished R5 -> win R4
+t529_roles_mend unfinished R6 -> loss R4
+t529_roles_change unfinished R5 -> win R4
+t529_may_grow_no win R5 -> unfinished R7
+t_tornback_m3 loss R5 -> win R5
+t_hb_weldedwhole_m3 win R6 -> loss R4
+
+Same outcome, different final round (36)
+s9 win R7 -> win R10
+s16 loss R9 -> loss R5
+s23 loss R9 -> loss R8
+s24 loss R6 -> loss R5
+s38 win R6 -> win R5
+t_inheritedaim loss R5 -> loss R4
+t_everygun win R6 -> win R4
+t_growhurts win R6 -> win R4
+t_refuseholes win R5 -> win R4
+t_tornback win R5 -> win R4
+t_throatspits loss R6 -> loss R3
+t_hb_cutfeeds win R4 -> win R5
+t_hb_screaming win R4 -> win R3
+t_hb_weldmatters win R6 -> win R5
+t_hb_nothingbroken loss R6 -> loss R4
+t_heg_irontempo loss R7 -> loss R6
+t_heg_totalinterdiction win R2 -> win R3
+t_heg_secondwave win R3 -> win R2
+t_heg_escorts win R2 -> win R3
+t_heg_columnstraight win R3 -> win R2
+t_heg_overflow win R2 -> win R3
+t_heg_bell win R4 -> win R3
+t_heg_rotation win R3 -> win R2
+t_heg_columnendures win R3 -> win R2
+t_heg_standardcovers win R2 -> win R3
+t_heg_flagshipstandard win R4 -> win R3
+t7a_fleetelsewhere win R6 -> win R5
+t7b_ch_tideearly loss R2 -> loss R3
+r1653_lastlight loss R5 -> loss R4
+t_preyeverymouth_m3 win R1 -> win R2
+t_heg_standinggroup_m3 win R3 -> win R2
+t_hb_darkknives_m3 win R4 -> win R3
+t_hb_cutfeeds_m3 win R3 -> win R4
+t_hb_nothingbroken_m3 loss R6 -> loss R4
+t_heg_permanentfile_m3 win R4 -> win R3
+r1651_maren win R6 -> win R5
+
+Campaigns
+18 of 30 campaigns moved. The first change in each was Dominion hull. The purchase in c7 includes scaling.
+c1 step 116 hull 280 -> 240
+c4 step 24 hull 280 -> 240
+c5 step 51 hull 280 -> 240
+c6 step 123 hull 280 -> 240
+c7 step 61 hull 476 -> 408
+c8 step 12 hull 280 -> 240
+c12 step 56 hull 280 -> 240
+c15 step 10 hull 280 -> 240
+c16 step 44 hull 280 -> 240
+c18 step 92 hull 280 -> 240
+c19 step 10 hull 280 -> 240
+c23 step 44 hull 280 -> 240
+c24 step 123 hull 280 -> 240
+c26 step 95 hull 280 -> 240
+c27 step 42 hull 280 -> 240
+c28 step 35 hull 280 -> 240
+c29 step 79 hull 280 -> 240
+c30 step 108 hull 280 -> 240
+The other 12 campaigns and all 223 Hunter records were identical.
+
+The generated comparison below marks each previous result that changed.
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle s8
-  turn 0, round 1, after tick player; unit x09 (enemy i_carrier)
-  state.units[4].hp: 227 -> 217
-  later changed records: 104; total records: 105 -> 105
+FAIL battle s7
+  turn 0, round 1, after tick player; unit x010 (enemy h_dominion)
+  state.units[5].hp: 182 -> 156
+  later changed records: 401; total records: 396 -> 402
 FAIL battle s9
-  turn 0, round 1, after tick player; unit x05 (player ascendant)
-  state.units[0].weapons[4]: <missing> -> {"acc":78,"arc":"T","cd":0,"cdLeft":0,"crit":5,"dmg":8,"fall":4,"fired":false,"id":"turret","k":"battery","n":"Sear turret","off":0,"opt":3,"r":5,"shots":2,"trait":"las"}
-  later changed records: 244; total records: 219 -> 245
-FAIL battle s14
-  turn 0, round 1, after tick player; unit x09 (enemy i_song)
-  state.units[4].hp: 134 -> 128
-  later changed records: 163; total records: 138 -> 164
-FAIL battle s27
-  turn 0, round 1, after tick player; unit x06 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 351; total records: 352 -> 318
-FAIL battle s33
-  turn 0, round 1, after tick player; unit x09 (enemy i_carrier)
-  state.units[4].hp: 120 -> 114
-  later changed records: 266; total records: 267 -> 143
-FAIL battle s36
-  turn 0, round 1, after tick player; unit x013 (enemy i_carrier)
-  state.units[6].hp: 138 -> 132
-  later changed records: 475; total records: 476 -> 362
-FAIL battle s43
-  turn 0, round 1, after tick player; unit x07 (enemy i_song)
-  state.units[3].hp: 61 -> 58
-  later changed records: 78; total records: 79 -> 79
-FAIL battle s45
-  turn 0, round 1, after tick player; unit x07 (enemy i_carrier_a)
-  state.units[3].hp: 206 -> 197
-  later changed records: 197; total records: 198 -> 149
-FAIL battle s55
-  turn 0, round 1, after tick player; unit x04 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 164; total records: 165 -> 165
-FAIL battle s56
-  turn 0, round 1, after tick player; unit x04 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 133; total records: 122 -> 134
-FAIL battle t_casttwice
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 89; total records: 87 -> 90
-FAIL battle t_flakskip
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 80; total records: 81 -> 81
+  turn 56, round 2, after ability x09; unit x012 (enemy d_totality)
+  state.units[7].hp: 156 -> 177
+  later changed records: 297; total records: 245 -> 354
+FAIL battle s15
+  turn 0, round 1, after tick player; unit x09 (enemy d_harvester)
+  state.units[4].hullRegen: 6 -> 3
+  later changed records: 147; total records: 148 -> 148
+FAIL battle s16
+  turn 0, round 1, after tick player; unit x09 (enemy h_dominion)
+  state.units[4].hp: 347 -> 298
+  later changed records: 251; total records: 252 -> 176
+FAIL battle s19
+  turn 0, round 1, after tick player; unit x09 (enemy d_harvester)
+  state.units[4].hullRegen: 6 -> 4
+  later changed records: 129; total records: 130 -> 130
+FAIL battle s23
+  turn 0, round 1, after tick player; unit x021 (enemy h_dominion)
+  state.units[10].hp: 347 -> 298
+  later changed records: 559; total records: 560 -> 548
+FAIL battle s24
+  turn 0, round 1, after tick player; unit x022 (enemy h_dominion)
+  state.units[15].hp: 178 -> 152
+  later changed records: 436; total records: 437 -> 391
+FAIL battle s26
+  turn 0, round 1, after tick player; unit x011 (enemy h_dominion)
+  state.units[5].hp: 314 -> 269
+  later changed records: 170; total records: 171 -> 154
+FAIL battle s28
+  turn 0, round 1, after tick player; unit x07 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 179; total records: 179 -> 180
+FAIL battle s38
+  turn 0, round 1, after tick player; unit x011 (enemy h_dominion)
+  state.units[5].hp: 200 -> 171
+  later changed records: 181; total records: 182 -> 164
+FAIL battle s39
+  turn 0, round 1, after tick player; unit x019 (enemy d_harvester)
+  state.units[12].hullRegen: 7 -> 6
+  later changed records: 392; total records: 393 -> 393
+FAIL battle s41
+  turn 0, round 1, after tick player; unit x012 (enemy h_dominion)
+  state.units[7].hp: 182 -> 156
+  later changed records: 243; total records: 176 -> 244
+FAIL battle s42
+  turn 0, round 1, after tick player; unit x08 (player h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 95; total records: 96 -> 95
+FAIL battle s44
+  turn 0, round 1, after tick player; unit x09 (enemy d_harvester)
+  state.units[5].hullRegen: 6 -> 3
+  later changed records: 89; total records: 90 -> 90
 FAIL battle t_lensaloft
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
   later changed records: 35; total records: 36 -> 36
 FAIL battle t_longfocus
-  turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x07 (enemy d_harvester)
+  state.units[3].hullRegen: 5 -> 3
   later changed records: 39; total records: 40 -> 40
 FAIL battle t_recordedangle
-  turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x07 (enemy d_harvester)
+  state.units[3].hullRegen: 5 -> 3
   later changed records: 57; total records: 58 -> 58
 FAIL battle t_burnflaw
-  turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x07 (enemy d_harvester)
+  state.units[3].hullRegen: 5 -> 3
   later changed records: 32; total records: 33 -> 33
 FAIL battle t_longlight
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
   later changed records: 50; total records: 51 -> 51
 FAIL battle t_flawforever
-  turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x07 (enemy d_harvester)
+  state.units[3].hullRegen: 5 -> 3
   later changed records: 59; total records: 60 -> 60
 FAIL battle t_twoimages
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 77; total records: 78 -> 78
-FAIL battle t_angles
-  turn 0, round 1, after tick player; unit x04 (player i_wisp)
-  state.units[0].hp: 48 -> 45
-  later changed records: 75; total records: 76 -> 76
-FAIL battle t_refraction
-  turn 0, round 1, after tick player; unit x03 (player i_wisp)
-  state.units[0].hp: 48 -> 45
-  later changed records: 25; total records: 26 -> 26
-FAIL battle t_mirrorturns
-  turn 0, round 1, after tick player; unit x03 (player i_wisp)
-  state.units[0].hp: 48 -> 45
-  later changed records: 37; total records: 38 -> 38
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
+  later changed records: 77; total records: 78 -> 77
 FAIL battle t_falsehulls
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
   later changed records: 90; total records: 91 -> 91
-FAIL battle t_rechargelit
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 18; total records: 19 -> 19
-FAIL battle t_glasscorrected
-  turn 0, round 1, after tick player; unit x03 (player i_wisp)
-  state.units[0].hp: 48 -> 45
-  later changed records: 109; total records: 110 -> 109
 FAIL battle t_hardlight
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
   later changed records: 93; total records: 94 -> 94
 FAIL battle t_wardglass
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 92; total records: 83 -> 93
-FAIL battle t_deployread
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 25; total records: 26 -> 26
-FAIL battle t_castcorrected
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 17; total records: 18 -> 18
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
+  later changed records: 92; total records: 93 -> 93
 FAIL battle t_flagshiplens
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
   later changed records: 26; total records: 27 -> 27
 FAIL battle t_firstlight
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
   later changed records: 32; total records: 33 -> 33
-FAIL battle t7a_flightpaths
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 85; total records: 86 -> 86
-FAIL battle t7a_replay
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 76; total records: 77 -> 77
-FAIL battle t7a_starlings
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 90; total records: 91 -> 91
-FAIL battle t7a_flightcast
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 80; total records: 81 -> 81
-FAIL battle t7a_forgeahead
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 98; total records: 99 -> 97
+FAIL battle t_inheritedaim
+  turn 0, round 1, after tick player; unit x02 (player penitent)
+  state.units[0].name: "Cold Watch" -> "Everwatch"
+  later changed records: 56; total records: 57 -> 52
+FAIL battle t_everygun
+  turn 0, round 1, after tick player; unit x03 (player penitent)
+  state.units[0].name: "Cold Reckoning" -> "Burning Spire"
+  later changed records: 88; total records: 89 -> 58
+FAIL battle t_wallanswers
+  turn 0, round 1, after tick player; unit x03 (player warden)
+  state.units[0].name: "Ashen Vigil" -> "Unyielding Oath"
+  later changed records: 77; total records: 78 -> 68
+FAIL battle t_ecl_restoreninth
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 66; total records: 67 -> 67
+FAIL battle t_ecl_restoredbeyond
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 121; total records: 122 -> 122
+FAIL battle t_ecl_copiescontribute
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 40; total records: 41 -> 41
+FAIL battle t_ecl_tenthframe
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 109; total records: 110 -> 110
+FAIL battle t_ecl_earliercopy
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 53; total records: 54 -> 54
+FAIL battle t_ecl_arcswarm
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 56; total records: 57 -> 57
+FAIL battle t_ecl_noonchoice
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 60; total records: 61 -> 61
+FAIL battle t_ecl_copyfires
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 49; total records: 50 -> 50
+FAIL battle t_ecl_coronashadow
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 54; total records: 55 -> 55
+FAIL battle t_ecl_everyframe
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 60; total records: 61 -> 61
+FAIL battle t_ecl_noonrepeat
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 41; total records: 42 -> 42
+FAIL battle t_ecl_onesuncopy
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 39; total records: 40 -> 40
+FAIL battle t_ecl_copiedbehind
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 82; total records: 83 -> 83
+FAIL battle t_ecl_unseenarchive
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 44; total records: 45 -> 45
+FAIL battle t_ecl_uncopiedtarget
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 37; total records: 38 -> 38
+FAIL battle t_ecl_iterationkill
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 34; total records: 35 -> 35
+FAIL battle t_ecl_silentarchive
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 36; total records: 37 -> 37
+FAIL battle t_ecl_outshadow
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 65; total records: 66 -> 66
+FAIL battle t_ecl_longcopy
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 42; total records: 43 -> 43
+FAIL battle t_ecl_platesshadow
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 92; total records: 93 -> 93
+FAIL battle t_ecl_twicerestored
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 114; total records: 115 -> 115
+FAIL battle t_ecl_layersshift
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 64; total records: 65 -> 65
+FAIL battle t_ecl_nolayer
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 100; total records: 101 -> 101
+FAIL battle t_ecl_stillness
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 92; total records: 93 -> 93
+FAIL battle t_ecl_tenthousand
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 156; total records: 157 -> 157
+FAIL battle t_ecl_restoredfleet
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 92; total records: 93 -> 93
+FAIL battle t_ecl_iterationswap
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 31; total records: 32 -> 32
+FAIL battle t_ecl_flagshipindex
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 74; total records: 75 -> 75
+FAIL battle t_secondthroat
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 103; total records: 102 -> 104
+FAIL battle t_rundown
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 91; total records: 92 -> 78
+FAIL battle t_razorprey
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 85; total records: 86 -> 67
+FAIL battle t_frenzyfeeds
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 145; total records: 146 -> 78
+FAIL battle t_breathbite
+  turn 0, round 1, after tick player; unit x08 (player b_razor)
+  state.units[0].name: "Mawling" -> "Open Maw"
+  later changed records: 138; total records: 139 -> 132
+FAIL battle t_preyeverymouth
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 64; total records: 65 -> 52
+FAIL battle t_growhurts
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 86; total records: 87 -> 61
+FAIL battle t_refuseholes
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].name: "Burning Maw" -> "Shrieker"
+  later changed records: 94; total records: 95 -> 75
+FAIL battle t_tornback
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].name: "Shrieker" -> "Crawling Maw"
+  later changed records: 86; total records: 87 -> 80
+FAIL battle t_throatspits
+  turn 0, round 1, after tick player; unit x03 (enemy h_dominion)
+  state.units[1].hp: 280 -> 240
+  later changed records: 93; total records: 94 -> 50
+FAIL battle t_burnstays
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 51; total records: 52 -> 44
+FAIL battle t_volleygrows
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 44; total records: 45 -> 43
+FAIL battle t_mouthdeep
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 36; total records: 31 -> 37
+FAIL battle t_hb_secondknife
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 67; total records: 68 -> 63
+FAIL battle t_hb_darkknives
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 93; total records: 94 -> 71
+FAIL battle t_hb_cutfeeds
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 70; total records: 60 -> 71
+FAIL battle t_hb_screaming
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 71; total records: 72 -> 54
+FAIL battle t_hb_weldmatters
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 96; total records: 97 -> 87
+FAIL battle t_hb_patchguns
+  turn 0, round 1, after tick player; unit x04 (player c_reaver)
+  state.units[0].name: "Salvage Right" -> "Second Death"
+  later changed records: 101; total records: 90 -> 102
+FAIL battle t_hb_scrapfront
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 95; total records: 96 -> 87
+FAIL battle t_hb_weldedfight
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].name: "Rust Maw" -> "No Quarter"
+  later changed records: 97; total records: 97 -> 98
+FAIL battle t_hb_doublebolted
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 107; total records: 108 -> 107
+FAIL battle t_hb_packbites
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 98; total records: 75 -> 99
+FAIL battle t_hb_weldedwhole
+  turn 0, round 1, after tick player; unit x03 (player c_reaver)
+  state.units[0].name: "Last Trail" -> "Rattletrap"
+  later changed records: 109; total records: 109 -> 110
+FAIL battle t_hb_nothingbroken
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 71; total records: 72 -> 51
+FAIL battle t_hb_firstscar
+  turn 0, round 1, after tick player; unit x04 (player c_raider)
+  state.units[0].name: "Cold Trail" -> "Ashen Grin"
+  later changed records: 102; total records: 103 -> 93
+FAIL battle t_heg_widenet
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 33; total records: 28 -> 34
+FAIL battle t_heg_secondvolley
+  turn 0, round 1, after tick player; unit x04 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 43; total records: 44 -> 44
+FAIL battle t_heg_sharedsolution
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 43; total records: 43 -> 44
+FAIL battle t_heg_colddrill
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 44; total records: 45 -> 43
+FAIL battle t_heg_rollingfire
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 44; total records: 44 -> 45
+FAIL battle t_heg_irontempo
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].hp: 280 -> 240
+  later changed records: 145; total records: 146 -> 132
+FAIL battle t_heg_livingrelay
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 43; total records: 42 -> 44
+FAIL battle t_heg_onevoice
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 46; total records: 44 -> 47
+FAIL battle t_heg_formation
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 43; total records: 44 -> 43
+FAIL battle t_heg_drill
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 45; total records: 46 -> 38
+FAIL battle t_heg_beacon
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 42; total records: 43 -> 43
+FAIL battle t_heg_stdforward
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 45; total records: 40 -> 46
+FAIL battle t_heg_filedtriplicate
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 43; total records: 44 -> 38
+FAIL battle t_heg_strikebook
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 46; total records: 43 -> 47
+FAIL battle t_heg_crossfire
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 46; total records: 47 -> 41
+FAIL battle t_heg_filedbefore
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 58; total records: 59 -> 56
+FAIL battle t_heg_totalinterdiction
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 61; total records: 56 -> 62
+FAIL battle t_heg_sevenbreach
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 46; total records: 47 -> 46
+FAIL battle t_heg_permanentfile
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 40; total records: 40 -> 41
+FAIL battle t_heg_oneorder
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 45; total records: 46 -> 46
+FAIL battle t_heg_cruisers
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].hp: 280 -> 240
+  later changed records: 43; total records: 44 -> 42
+FAIL battle t_heg_launchorder
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].hp: 280 -> 240
+  later changed records: 41; total records: 41 -> 42
+FAIL battle t_heg_secondwave
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].hp: 280 -> 240
+  later changed records: 66; total records: 67 -> 60
+FAIL battle t_heg_escorts
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].hp: 280 -> 240
+  later changed records: 70; total records: 61 -> 71
+FAIL battle t_heg_onetarget
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].hp: 280 -> 240
+  later changed records: 44; total records: 44 -> 45
+FAIL battle t_heg_standinggroup
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].hp: 280 -> 240
+  later changed records: 49; total records: 49 -> 50
+FAIL battle t_heg_columnstraight
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 77; total records: 78 -> 43
+FAIL battle t_heg_overflow
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 71; total records: 64 -> 72
+FAIL battle t_heg_bell
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 91; total records: 92 -> 89
+FAIL battle t_heg_rotation
+  turn 0, round 1, after tick player; unit x06 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 77; total records: 78 -> 55
+FAIL battle t_heg_columnendures
+  turn 0, round 1, after tick player; unit x05 (player h_picket)
+  state.units[0].name: "MDV Quorum" -> "MDV Comptroller"
+  later changed records: 96; total records: 97 -> 66
+FAIL battle t_heg_filedarmor
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 91; total records: 92 -> 69
+FAIL battle t_heg_standardcovers
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 69; total records: 60 -> 70
+FAIL battle t_heg_flagshipstandard
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 92; total records: 93 -> 73
 FAIL battle t7a_onelens
-  turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x07 (enemy d_harvester)
+  state.units[3].hullRegen: 5 -> 3
   later changed records: 38; total records: 39 -> 39
 FAIL battle t7a_lighttogether
-  turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x07 (enemy d_harvester)
+  state.units[3].hullRegen: 5 -> 3
   later changed records: 32; total records: 33 -> 33
 FAIL battle t7a_sunlens
-  turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x07 (enemy d_harvester)
+  state.units[3].hullRegen: 5 -> 3
   later changed records: 36; total records: 37 -> 37
 FAIL battle t7a_mirroraside
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
   later changed records: 75; total records: 76 -> 76
 FAIL battle t7a_splitthree
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 75; total records: 76 -> 76
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
+  later changed records: 81; total records: 76 -> 82
 FAIL battle t7a_fleetelsewhere
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 85; total records: 86 -> 86
-FAIL battle t7a_weakside
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 25; total records: 26 -> 26
-FAIL battle t7a_prismsface
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 25; total records: 26 -> 26
-FAIL battle t7a_lensrotates
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 26; total records: 27 -> 27
-FAIL battle t7a_facetlit
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 26; total records: 27 -> 27
-FAIL battle r1423_totality_escort
-  turn 0, round 1, after tick player; unit x06 (player ascendant)
-  state.units[0].weapons[4]: <missing> -> {"acc":78,"arc":"T","cd":0,"cdLeft":0,"crit":5,"dmg":8,"fall":4,"fired":false,"id":"turret","k":"battery","n":"Sear turret","off":0,"opt":3,"r":5,"shots":2,"trait":"las"}
-  later changed records: 179; total records: 175 -> 180
-FAIL battle t7a_flightcast_m3
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 80; total records: 81 -> 81
-FAIL battle t7a_forgeahead_m3
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 96; total records: 97 -> 94
-FAIL battle t529_nostop_m3
-  turn 0, round 1, after tick player; unit x07 (enemy i_wisp)
-  state.units[3].hp: 48 -> 45
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
+  later changed records: 85; total records: 86 -> 79
+FAIL battle t7b_ecl_formation_a
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 88; total records: 89 -> 89
+FAIL battle t7b_ecl_formation_b
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 62; total records: 63 -> 63
+FAIL battle t7b_ecl_formation_c
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 41; total records: 42 -> 42
+FAIL battle t7b_ecl_formation_d
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 60; total records: 61 -> 61
+FAIL battle t7b_ecl_shadow
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 54; total records: 55 -> 55
+FAIL battle t7b_ecl_wall
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 102; total records: 103 -> 103
+FAIL battle t7b_ecl_archive
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 58; total records: 59 -> 59
+FAIL battle t7b_ecl_iterfire
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
   later changed records: 56; total records: 57 -> 57
+FAIL battle r1423_totality_escort
+  turn 0, round 1, after tick player; unit x013 (enemy d_harvester)
+  state.units[7].hullRegen: 6 -> 4
+  later changed records: 179; total records: 180 -> 180
+FAIL battle t7b_ecl_triage
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 111; total records: 112 -> 112
+FAIL battle t7b_ch_teeth
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 89; total records: 90 -> 73
+FAIL battle t7b_ch_tideearly
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 59; total records: 46 -> 60
+FAIL battle t7b_ch_growth
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 90; total records: 91 -> 84
+FAIL battle t7b_ecl_targetarchived
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 45; total records: 46 -> 46
+FAIL battle t529_roles_screen
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 74; total records: 74 -> 75
+FAIL battle t529_roles_mend
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 69; total records: 70 -> 50
+FAIL battle t529_roles_change
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 82; total records: 83 -> 69
+FAIL battle t529_may_grow_no
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 100; total records: 80 -> 101
+FAIL battle s1480
+  turn 0, round 1, after tick player; unit x023 (enemy h_dominion)
+  state.units[17].hp: 178 -> 152
+  later changed records: 256; total records: 235 -> 257
+FAIL battle r1653_lastlight
+  turn 0, round 1, after tick player; unit x09 (enemy h_dominion)
+  state.units[4].hp: 280 -> 240
+  later changed records: 143; total records: 144 -> 116
+FAIL battle r1653_relay
+  turn 0, round 1, after tick player; unit x09 (enemy h_dominion)
+  state.units[4].hp: 280 -> 240
+  later changed records: 113; total records: 114 -> 103
+FAIL battle t_ecl_outshadow_m3
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 44; total records: 45 -> 45
+FAIL battle t_ecl_longcopy_m3
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 42; total records: 43 -> 43
+FAIL battle t_heg_livingrelay_m3
+  turn 0, round 1, after tick player; unit x09 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 58; total records: 56 -> 59
+FAIL battle t_heg_onevoice_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 46; total records: 43 -> 47
+FAIL battle t_ecl_tenthousand_m3
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 171; total records: 172 -> 172
+FAIL battle t_ecl_restoredfleet_m3
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 84; total records: 85 -> 85
+FAIL battle t_heg_standardcovers_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 53; total records: 54 -> 45
+FAIL battle t_heg_flagshipstandard_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 70; total records: 71 -> 70
+FAIL battle t_tornback_m3
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 87; total records: 84 -> 88
 FAIL battle t_wardglass_m3
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
   later changed records: 82; total records: 83 -> 83
-FAIL battle t7a_facetlit_m3
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 26; total records: 27 -> 27
+FAIL battle t_ecl_tenthframe_m3
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 15 -> 13
+  later changed records: 109; total records: 110 -> 110
+FAIL battle t_ecl_earliercopy_m3
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 15 -> 13
+  later changed records: 55; total records: 56 -> 56
+FAIL battle t_preyeverymouth_m3
+  turn 0, round 1, after tick player; unit x011 (enemy h_dominion)
+  state.units[5].hp: 280 -> 240
+  later changed records: 62; total records: 43 -> 63
+FAIL battle t_heg_onetarget_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].hp: 280 -> 240
+  later changed records: 42; total records: 42 -> 43
+FAIL battle t_heg_standinggroup_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].hp: 280 -> 240
+  later changed records: 82; total records: 83 -> 52
+FAIL battle t_hb_darkknives_m3
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 56; total records: 57 -> 42
+FAIL battle t_hb_cutfeeds_m3
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].hp: 280 -> 240
+  later changed records: 57; total records: 54 -> 58
+FAIL battle t_ecl_noonrepeat_m3
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 41; total records: 42 -> 42
+FAIL battle t_ecl_onesuncopy_m3
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 59; total records: 60 -> 60
 FAIL battle t7a_fleetelsewhere_m3
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x05 (enemy d_harvester)
+  state.units[2].hullRegen: 5 -> 3
   later changed records: 77; total records: 78 -> 78
-FAIL battle t_falsehulls_m3
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 70; total records: 71 -> 71
 FAIL battle t7a_sunlens_m3
-  turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x07 (enemy d_harvester)
+  state.units[3].hullRegen: 5 -> 3
   later changed records: 35; total records: 36 -> 36
 FAIL battle t_flawforever_m3
-  turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].hp: 120 -> 114
+  turn 0, round 1, after tick player; unit x07 (enemy d_harvester)
+  state.units[3].hullRegen: 5 -> 3
   later changed records: 48; total records: 49 -> 49
-FAIL battle r1651_aelith
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].hp: 184 -> 176
-  later changed records: 71; total records: 72 -> 72
-FAIL battle r1651_vaelen
-  turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 100; total records: 101 -> 75
-FAIL battle r1651_thorne
-  turn 0, round 1, after tick player; unit x05 (player i_blade)
-  state.units[0].hp: 80 -> 76
-  later changed records: 73; total records: 74 -> 71
-FAIL battle r1651_mirelle
-  turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].hp: 120 -> 114
-  later changed records: 66; total records: 67 -> 67
-FAIL: saved Godot results; 380 battles checked, 60 changed, 0 other files changed, 60 failures; 25.633 s
-
-Issue 4811 (Burn-7 Q5b, ship identity) compared with f051ba8ad9
-Of 380 battles, 320 match exactly. The other 60 are exactly the battles that
-field a changed hull: a Glasswright fleet ship in 58, the Daybreak in s9 and
-r1423_totality_escort. No battle with a changed hull stayed the same. No saved
-battle fields the Gun-hulk. All eight other files match (random streams, math,
-threat maps).
-The first change is always the new number itself: less hull on a Glasswright
-ship, or the Daybreak's second turret at gun slot 5. Later attacks and movement
-follow from it.
-
-Three of the 60 needed new seeds to keep testing the skills they name. The
-fleets, skills and assertions stay the same, and each new seed is the first
-after the old one that fires the skill. The skills still work: over 41 seeds on
-main and here they fire in 20 and 19 (Cast Twice in Light), 22 and 17 (Flaw in
-the Glass Corrected) and 14 and 10 (The Forge Casts Ahead).
-T is the changed record and R is the round.
-
-t_casttwice Seed 37101 -> 37102. The enemy boss died at T80, one record before the round 4 Command, so no extra strike could repeat. With the new seed the repeat lands at T84 in round 4. win R4 -> win R4.
-t_glasscorrected Seed 41064 -> 41066. The bigger shield outlasted the round 2 Command and emptied in round 3, when the skill is over. With the new seed x04 empties and refills at T34 in round 2. unfinished R9 -> unfinished R9.
-t7a_forgeahead Seed 41006 -> 41013. The enemy boss died at T79, one record before the round 4 Command. With the new seed the Command lands at T77 and the extra wing strikes again in round 5. win R5 -> win R5.
-
-The winner changes in four battles:
-s14 win R4 -> loss R5
-s36 unfinished R13 -> win R8
-s45 loss R7 -> win R5
-r1651_vaelen loss R5 -> win R4
-The winner holds and only the last round moves in four more:
-s9 win R6 -> win R7
-s27 win R12 -> win R11
-s33 win R9 -> win R4
-s56 win R4 -> win R5
+FAIL battle t_hb_weldedwhole_m3
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 81; total records: 82 -> 55
+FAIL battle t_hb_nothingbroken_m3
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 72; total records: 73 -> 51
+FAIL battle t_volleygrows_m3
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 28; total records: 27 -> 29
+FAIL battle t_mouthdeep_m3
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].hp: 280 -> 240
+  later changed records: 31; total records: 29 -> 32
+FAIL battle t_heg_permanentfile_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 104; total records: 105 -> 81
+FAIL battle t_heg_oneorder_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 69; total records: 62 -> 70
+FAIL battle r1651_maren
+  turn 0, round 1, after tick player; unit x03 (player h_dominion)
+  state.units[0].hp: 280 -> 240
+  later changed records: 110; total records: 111 -> 85
+FAIL battle r1651_nekhet
+  turn 0, round 1, after tick player; unit x03 (player d_harvester)
+  state.units[0].hullRegen: 13 -> 11
+  later changed records: 47; total records: 48 -> 48
+FAIL battle r1651_sekhmar
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].hullRegen: 5 -> 3
+  later changed records: 76; total records: 77 -> 77
+FAIL file threat_s23.json
+  map.1.-1,18: "406f9c28f5c28f5c" -> "40726a3d70a3d70a"
+FAIL: saved Godot results; 380 battles checked, 175 changed, 1 other files changed, 176 failures; 140.971 s

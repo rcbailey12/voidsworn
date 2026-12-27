@@ -3612,6 +3612,10 @@ func _bears(pt: Dictionary, target_local: Vector3, d: Vector3) -> bool:
 			# A rules-approved shot can use either flank on the centreline. The sac
 			# clamps its visual aim, even outside the idle tracking cone.
 			return side * d.z >= -0.001
+		# Rules measure the bow arc from ship centre. The Dominion's core sits farther
+		# forward, so keep the slot's own muzzle and let turret_aim enforce clearance.
+		if turrets[k].get("dominion_bow", false):
+			return true
 		return turret_reaches(k, target_local)
 	return maxf((pt["f"] as Vector3).dot(d), (pt["n"] as Vector3).dot(d)) > 0.2
 
@@ -3959,6 +3963,11 @@ func _read_turrets(root: Node3D) -> void:
 			"xf": inv * n3.global_transform, "lo": float(ex.get("arc_lo", -180.0)), "hi": float(ex.get("arc_hi", 180.0)),
 			"muzzles": [], "ymin": -180.0, "ymax": 180.0, "full": true, "blocked": [], "segs": [], "yaw": 0.0, "aims": 0})
 		(turrets[-1] as Dictionary).merge(skin, true)
+		# The installed Dominion still tags its two shoulder mounts with the old broadside limits.
+		if code == "H10_23" and ex.get("socket") in ["HP", "HS"] and ex.get("weapon") == "hturbo":
+			turrets[-1]["dominion_bow"] = true
+			turrets[-1]["lo"] = -60.0
+			turrets[-1]["hi"] = 60.0
 
 
 # The turret a node hangs under (its nearest turret ancestor below the root), or -1.
@@ -4228,7 +4237,7 @@ func gun_turrets(slot: int, weapon: String, target_local: Vector3, n: int) -> Ar
 func turret_need(k: int, target_local: Vector3, now: float) -> float:
 	var t: Dictionary = turrets[k]
 	var want := _want_yaw(k, target_local)
-	if t.has("rig") and not bool(t["full"]):
+	if (t.has("rig") or t.get("dominion_bow", false)) and not bool(t["full"]):
 		want = clampf(want, float(t["ymin"]), float(t["ymax"]))
 	var y0 := turret_yaw(k, now)
 	var goal := want + 360.0 * roundf((y0 - want) / 360.0) if bool(t["full"]) else want

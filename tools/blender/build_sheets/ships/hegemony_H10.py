@@ -1,7 +1,7 @@
 # hegemony_H10: the Dominion-class dreadnought, the Hegemony Navy's line flagship (data.js h_dominion, class Battleship, 21.0
 # world units). Issue 759. Shape of record: contrib/muse/design/concept_round7_2026_11/hegemony_H10_sheet.jpg and _beauty.jpg
 # (H10 picked and settled, R198; style not reached: "semi realistic but not quite", so this sheet dresses it in the realistic
-# detailed style, R197, R204 (3)). data.js h_dominion: hturbo P, hturbo S, ion F, flak T; ability launch, hangar 1.
+# detailed style, R197, R204 (3)). Godot h_dominion: hturbo F, hturbo F, ion F, flak T. Ability: ion pulse.
 # Designer of record: the Opus builder, the Board the final designer (R205, R207, R233, R236): H10 is a base, not a trace.
 # Measured off the H10 sheet's true views (top view above, side view below, BOW ON THE RIGHT in both; 1636 px = 21 units): the
 # wedge the forward half, 4.9 wide at the bow face, 7.0 at a quarter, 7.9 across the shoulder turret bays at 38 to 46 percent;
@@ -471,9 +471,9 @@ def build(K):
         sn = 'P' if side > 0 else 'S'
         zf = deck_z(tx, side * ty)
         K.keepouts.append((Vector((tx, side * ty, zf)), 1.45))   # no panel under the turret's sweep
-        K.gun('H%s' % sn, (tx, side * ty, zf), 55 * side, 0.0, barrels=2, cal=0.12, blen=1.25, size=1.1, slot=sn, weapon='hturbo', inv='lances',
-              note='%s shoulder lance turret: the heavy plasma lance (hturbo %s, 3 shots), a low wide mount sunk in the shoulder terrace, two short thick barrels' % (
-                  'port' if side > 0 else 'starboard', sn))
+        K.gun('H%s' % sn, (tx, side * ty, zf), 55 * side, 0.0, barrels=2, cal=0.12, blen=1.25, size=1.1, slot='F', weapon='hturbo', inv='lances',
+              note='%s shoulder lance turret: the heavy plasma lance (hturbo F, 3 shots), a low wide mount sunk in the shoulder terrace, two short thick barrels' % (
+                  'port' if side > 0 else 'starboard'))
     # the terrace's inner wall gets a trim lip (the pit's edge)
     for side in (1, -1):
         h0 = half_ring(2.2)
@@ -928,8 +928,8 @@ def build(K):
              'Ryan Dec 11 (issue 2916 R2): raises Meridian to Sunward #2910 sculptural 3D craftsmanship bar using 100% Meridian naval engineering (brushed titanium, dark gunmetal alloy, anodized steel-blue trim, cool blue-white lighting; zero gold, sun disc, or warm light)')
     K.change('H10\'s two tall box turrets with long thin twin barrels become low wide lance mounts sunk in shoulder terraces: a faceted housing with a sloped glacis, armoured cheeks, a capacitor bustle, two short thick containment barrels with coil rings and vented shrouds',
              'Ryan, R185 (4): "The hegemony guns look weird and almost cartoonish"; factions.md: low armoured mounts sunk into the shoulder armour, short thick barrels, never tall round turrets with long thin barrels. The turret top stands 0.1 over the deck; the barrels sit at deck level')
-    K.change('One shoulder turret a side, each one data.js slot: the port turret is hturbo P, the starboard hturbo S; each turns through its own broadside arc (30 to 150 degrees off the bow)',
-             'data.js h_dominion carries hturbo P and hturbo S (3 shots each); two barrels a turret fire on every volley (weapon_match SPLIT). H10\'s turret count and places are kept')
+    K.change('One turret on each shoulder. Both train up to 60 degrees either side of the bow',
+             'Godot h_dominion has two separate hturbo F slots (3 shots each). Both barrels of each turret fire every volley')
     K.change('H10\'s glowing bow panel becomes a recessed ion accelerator: a broad blue lens block at the back, stepped octagonal capacitor rings, an emitter glow skirt and a thick inner muzzle lip',
              'Ryan R287 run 2: open the face to 1.8 by 1.05 and cut an upper field window within the bow module so the blue lens reads at the whole-ship camera; R289: the same accelerator on IM5. The muzzle follows the lens; the wedge outline and insides stay unchanged')
     K.change('H10\'s small twin-tube fitting on the centreline is removed; the picket lasers (flak T) are two small twin turrets on the belly',

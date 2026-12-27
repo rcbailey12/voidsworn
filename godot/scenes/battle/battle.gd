@@ -12422,7 +12422,6 @@ const ABILITY_ORDER_HINTS := {
 	"regrow": "Use after taking hull damage to regrow 25% of this ship's hull and mend damaged sections.",
 	"blink": "Use to bypass obstacles: pick an open hex within 3 to jump there through rocks and ships.",
 	"phase": "Use before enemy fire: the next weapon attack before your next turn misses, and you gain 1 movement now.",
-	"reclaim": "Use near a damaged ally: restore 20% hull to the most damaged ship within 3 hexes, including this ship."
 }
 
 
