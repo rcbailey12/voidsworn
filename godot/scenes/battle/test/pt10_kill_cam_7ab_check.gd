@@ -104,4 +104,55 @@ func _run() -> void:
 	restored.free()
 	main.free()
 	await process_frame
+	await _lethal_shot_off()
 	quit(1 if failures else 0)
+
+
+# A small Chorus hull breaks faster than the flight back from a shot. Check the drawn pose at the split.
+func _lethal_shot_off() -> void:
+	var b := preload("res://scenes/battle/test/kill_cam_hold_pt9_check.gd").Stage.new()
+	root.add_child(b)
+	b.kill_cam = false
+	for id: String in ["gun", "mark"]:
+		var gun := id == "gun"
+		var sv := SHIP.new()
+		b.add_child(sv)
+		sv.set_process(false)
+		sv.position.x = -30.0 if gun else 30.0
+		sv.L = 12.0
+		sv._ring()
+		sv.hull = Node3D.new()
+		sv.add_child(sv.hull)
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = BoxMesh.new()
+		mesh.mesh.size = Vector3(12, 3, 4)
+		mesh.mesh.subdivide_width = 11
+		mesh.material_override = StandardMaterial3D.new()
+		sv.hull.add_child(mesh)
+		sv.meshes = [mesh]
+		sv._remember_live_hull()
+		b.views[id] = sv
+		var fac := "meridian" if gun else "chorus"
+		b.VU[id] = {"id": id, "name": id, "side": "player" if gun else "enemy", "fac": fac, "cls": "Frigate",
+			"size": 0.5, "squadron": false, "flagship": false, "hp": 10.0, "maxHp": 100.0, "dead": false}
+		b.gfx.add_ship(id, sv, {"faction": fac, "cls": "Frigate", "size": 0.5, "meshes": [mesh]})
+	var mark = b.gfx.ship("mark")
+	_check(b.gfx.kill_cut_ready("mark"), "the Chorus wreck is ready before the shot")
+	b.cam.snap()
+	var board: Dictionary = b.cam.applied_pose()
+	b.play({"view": b.V, "events": [
+		{"t": "fire", "unit": "gun", "target": "mark", "kind": "lance", "weapon_id": "lance", "weapon": null, "shots": [true], "quad": 0, "name": "Lance"},
+		{"t": "hit", "unit": "gun", "target": "mark", "shield": 0.0, "hull": 40.0, "section": "mid", "crit": false, "killed": true},
+		{"t": "death", "unit": "mark", "by": "gun", "weapon": "lance", "cause": "cut"}]})
+	var home_at_split := false
+	while b.game_t < 15.0 and (not b.played or not mark.has_meta("death_hidden")):
+		await process_frame
+		var whole: bool = not mark.has_meta("death_hidden")
+		b.step(b.get_process_delta_time())
+		if whole and mark.has_meta("death_hidden"):
+			home_at_split = b.cam.applied_pose() == board and b.cine_saved.is_empty()
+	_check(b.played and b.cues == ["cut_start lance", "cut_end"] and b.cam.returns == [board] and b.waits == [320.0, 80.0],
+		"Off releases the lethal lance after the hit without a shot tail (waits %s)" % str(b.waits))
+	_check(home_at_split and mark.dead and b.gfx.death_core_at("mark") >= 0.0, "Off shows the Chorus breakup on the board")
+	b._gen += 1
+	b.free()

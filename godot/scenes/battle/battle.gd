@@ -5631,7 +5631,14 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			_log("%s: %s destroyed. %s" % [_name(g["unit"]), SEC_NAME.get(sec, sec), "Forward weapons silenced." if sec == "prow" else "Flank guns and shield generator gone." if sec == "mid" else "Engines crippled."], "e" if _side(g["unit"]) == "player" else "p")
 	await wait(80.0)
 	if cined and not _stale(gen):
-		if chain_next and cam_director.is_chain_active_for(str(a_id)) and not cine_saved.is_empty():
+		if kills_target and not kill_cam:
+			# Skip the cold-wreck hold. Let the flight home finish before even a fast Chorus breakup.
+			_cine_release()
+			while cam.is_processing() and cam._cut_return_elapsed < CamRig.CUT_RETURN_S:
+				await get_tree().process_frame
+				if _stale(gen) or quitting:
+					return
+		elif chain_next and cam_director.is_chain_active_for(str(a_id)) and not cine_saved.is_empty():
 			await wait(140.0, _routine_shot_cut != "")
 			if _stale(gen):
 				return
