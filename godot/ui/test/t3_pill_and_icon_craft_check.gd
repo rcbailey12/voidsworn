@@ -14,8 +14,8 @@ extends SceneTree
 #   5. The pill never clips its children at 1.00 / 1.15 / 1.30 UI scale, and the chip keeps its height constant.
 #   6. Every KEEL glyph the Vault and Sector Briefing need (coins, repair, shield, hull, flame, bolt, storm_eye, mark,
 #      war_banner, no_fire, no_move, hunter_clock, shop_price, salvage_pay, gate_skull, transit_repair, credit_cost,
-#      bio_cost, fleet_pill, renown, xp_award, cp_slot) returns a non-null Texture2D whose alpha is non-empty inside the
-#      safe inner margin.
+#      bio_cost, fleet_pill, renown, xp_award, cp_slot), and every Pack 2 mark (issue 4773), returns a non-null
+#      Texture2D whose alpha is non-empty inside the safe inner margin.
 # Run: godot --headless --path godot --script res://ui/test/t3_pill_and_icon_craft_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -33,6 +33,8 @@ const WAVE1_ICONS := [
 	"coins", "repair", "shield", "hull", "flame", "bolt", "storm_eye", "mark", "war_banner",
 	"no_fire", "no_move", "hunter_clock", "shop_price", "salvage_pay", "gate_skull", "transit_repair",
 	"credit_cost", "bio_cost", "fleet_pill", "renown", "xp_award", "cp_slot",
+	"lock", "check", "exit", "crate", "refit", "lost", "nebula",   # issue 4773
+	"reticle", "crown", "volley", "rear", "evade", "torp_intercept",
 ]
 const MIN_WCAG := 5.0
 const PILL_FACE := Color("#141920")
