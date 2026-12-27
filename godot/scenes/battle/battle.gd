@@ -227,6 +227,7 @@ var wing_sel := ""          # one of your squadrons picked for a standing order
 var cmd_armed_t := -9.0
 var cine := "key"          # cut-ins: "key" moments, "all" attacks, "off" (settings)
 var brisk_camera := false
+var kill_cam := false
 var cam_director := CamDirector.new()
 var cine_saved := {}
 var _cut_overlay_alpha := 1.0
@@ -5091,6 +5092,8 @@ func _wfam(u: Dictionary, w: Dictionary) -> String:
 
 # Keep the existing cut-in eligibility and skip rules. The moment picks the camera pose separately.
 func _cine_wants(kind: String, a_id, t_id) -> bool:
+	if kind == "kill" and not kill_cam:
+		return false
 	if cine == "off" or bot or (shots_dir != "" and not args.has("torp-cine")):   # --torp-cine: captures keep the cut-in (issue 1379)
 		return false
 	if (brisk_camera or _skipped_camera_kinds.has(kind)) and _routine_shot_camera(kind, a_id, t_id):
@@ -5257,6 +5260,8 @@ func _skip_current_camera_kind() -> void:
 
 
 func _cine_frame(a_id, t_id, kind := "volley", calm_override := false) -> void:
+	if kind == "kill" and not kill_cam:
+		return
 	var attacker = views.get(a_id)
 	var victim = views.get(t_id)
 	var source_len: float = attacker.L if is_instance_valid(attacker) else 6.0
@@ -6429,6 +6434,8 @@ static func kill_tail(ship) -> float:
 
 # Keep the kill hold and slow beat. Avoid a quarter blocked by another ship.
 func _kill_frame(id, by = null, group: Array[Dictionary] = []) -> bool:
+	if not kill_cam:
+		return false
 	var sv = views.get(id)
 	if sv == null:
 		return false
@@ -6999,6 +7006,7 @@ static func end_tally(view: Dictionary) -> Array:
 	return [lost, killed]
 
 var _result_sound_gen := -1
+var _pending_banner_gen := -1   # Keep the turn label through the initial 500 ms too, before the skippable hold.
 const FINAL_EXPLOSION_WAIT_MS := 3000
 # Issue 4382 (Playtest 8 note 009, the victory banner landed over the flagship still in one piece): the banner waits for the
 # last hulls to break, and for a capital or flagship to part for a beat after its core. Real unpaused milliseconds at most.
@@ -7162,6 +7170,7 @@ func _continue_label(outcome: String) -> String:
 
 
 func _end_flow() -> void:
+	_pending_banner_gen = _gen
 	ended = true
 	_submit_outcome()
 	_set_cinematic(false, false)   # issue 4407: the result needs its card, and lights nothing on the board
@@ -7213,6 +7222,7 @@ func _end_flow() -> void:
 		if _stale(g):
 			return
 	_station_fell_at = -1.0   # the hold is over, also when a click or its cap ended it early
+	_pending_banner_gen = -1
 	if _turn_label != "Battle over":
 		_refresh_ui()   # PT9 note 015: the last beat has played, so the top bar says so with the banner
 	if not withdrawal:
@@ -11715,6 +11725,7 @@ func _open_menu(row := -1) -> void:
 	items.append(["Follow enemy activations: %s" % ("on" if follow else "off"), "opt", "follow"])
 	items.append(["Cut-ins: %s" % {"key": "key moments", "all": "every attack", "off": "off"}.get(cine, cine), "opt", "cine"])
 	items.append(["Brisk camera: %s" % ("on" if brisk_camera else "off"), "opt", "brisk_camera"])
+	items.append(["Death camera: %s" % ("on" if kill_cam else "off"), "opt", "kill_cam"])
 	items.append(["Teaching tips: %s" % ("off" if tips_off else "on"), "opt", "tips"])
 	items.append(["Reduce flashing: %s" % ("on" if reduce_flashing else "off"), "opt", "flash"])
 	items.append(["Reduce motion: %s" % ("on" if reduce_motion else "off"), "opt", "motion"])
@@ -11804,6 +11815,9 @@ func _apply_opt(k: String) -> void:
 		"brisk_camera":
 			brisk_camera = not brisk_camera
 			option_changed.emit("brisk_camera", brisk_camera)
+		"kill_cam":
+			kill_cam = not kill_cam
+			option_changed.emit("kill_cam", kill_cam)
 		"tips":
 			_set_teaching_off(not Teaching.is_off())
 		"flash":
@@ -11916,7 +11930,7 @@ var _turn_label := "Battle over"   # the top bar's turn words, kept while the la
 
 # PT9 note 015: the rules are over at the killing blow, but the top bar says so only once the last ship has broken up.
 func _last_beat_playing() -> bool:
-	return (busy and not ended) or _final_visual_hold or _kill_cut_holding() or _station_falling()
+	return (busy and not ended) or _pending_banner_gen == _gen or _final_visual_hold or _kill_cut_holding() or _station_falling()
 
 
 # State a press reads, before the deck is drawn. The headless input check runs this same step.

@@ -10,7 +10,7 @@ const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 
 # Use the same choices as the title and battle menus. JSON numbers parse as floats.
 const CHOICES := preload("res://main/title.gd").SETTINGS_CHOICES
-const SWITCHES := ["sound", "reduce_flashing", "tips", "fullscreen", "follow", "music", "brisk_camera",
+const SWITCHES := ["sound", "reduce_flashing", "tips", "fullscreen", "follow", "music", "brisk_camera", "kill_cam",
 	"taa", "reduce_motion", "nebula_wake_on", "vsync", "battle_log_enabled", "battle_log_collapsed", "colorblind", "cinema"]
 const VOLUMES := ["volume", "music_volume", "effects_volume", "tactical_volume"]
 

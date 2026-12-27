@@ -261,7 +261,7 @@ class SettingsDrawer extends RefCounted:
 	func _toggle(t: String, key: String, line: bool) -> Control:
 		if key == "tips": main.settings["tips"] = not load("res://ui/campaign/campaign_tips.gd").is_off()
 		if not main.settings.has(key):
-			main.settings[key] = key not in ["brisk_camera", "colorblind"]
+			main.settings[key] = key not in ["brisk_camera", "kill_cam", "colorblind"]
 		var b := T3.toggle_switch(bool(main.settings[key]), k, 18)
 		b.set_meta("setting_key", key)
 		b.pressed.connect(func() -> void:

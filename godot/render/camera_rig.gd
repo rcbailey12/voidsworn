@@ -66,7 +66,7 @@ var front_fill_distance := false
 const DOF_AMOUNT := 0.075   # this and the next are the flagship podium's close-up (ui/campaign/flagship_podium.gd)
 const DOF_ENTER_S := 0.55
 const DOF_RELEASE_S := 0.4
-const DOF_CLOSE_LIMIT := 105.0
+const DOF_CLOSE_LIMIT := 157.5   # keep the lens sharp through the wider two-hex kill cut, even from manual zoom
 const ZOOM_DOF_AMOUNT := 0.045
 const ZOOM_DOF_NEAR_R := 34.0
 const ZOOM_DOF_FAR_R := 60.0
@@ -250,11 +250,10 @@ func shot_cut(kind: String, source: Vector3, target: Vector3, source_len: float,
 
 
 const IMPACT_BETA := 1.12
-# Issue 4444 (Playtest 9 notes 014, 015): the share of the frame's height a hull's length spans in an impact or kill cut.
-# Just under half leaves the blast room and keeps its cards near their baked size; battleships used to fill it edge to edge.
-const IMPACT_FILL := 0.44
-const IMPACT_FILL_CAPITAL := 0.48
-const IMPACT_MIN_R := 34.0
+# Issue 4873: a hull spans about a third of the frame height, with room for the blast and nearby ships.
+const IMPACT_FILL := 0.29
+const IMPACT_FILL_CAPITAL := 0.32
+const IMPACT_MIN_R := 51.0
 # Issue 4558: how fast a held kill cut (or a glide) closes in, as a share of what is left each second. A big hull takes 1.4 s
 # or more to break, so the slow ease is close by then. A frigate breaks at 0.92 s and a small Chorus hull at 0.35 s, and the
 # slow ease was still nearly twice too far out. A plain cut runs at 7.

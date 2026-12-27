@@ -94,6 +94,7 @@ class Stage extends "res://scenes/battle/battle.gd":
 
 	func _ready() -> void:
 		cine = "key"
+		kill_cam = true
 		V = {"round": 1, "units": []}
 		cam = Rig.new()
 		add_child(cam)
@@ -603,6 +604,7 @@ func _skip() -> void:
 	b.batches.clear()
 	b._end_opening()
 	b.cine = "key"
+	b.kill_cam = true
 	b.follow = false
 	var r = b.api.R
 	r.B["terrain"].clear()

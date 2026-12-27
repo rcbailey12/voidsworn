@@ -1,7 +1,7 @@
 extends SceneTree
 # Issue 4444 (Refs 4366, Playtest 9 notes 014 and 015): the kill camera leaves room round the dying ship, and every hit and
 # death core it shows is a sharp sheet in the ship's own colours.
-#   framing    the drawn pose of impact_cut at 2560x1440: a hull's length spans 30 to 56 percent of the frame's height for
+#   framing    the drawn pose of impact_cut at 2560x1440: a hull's length spans 23 to 33 percent of the frame's height for
 #              every class and both capital flags, centred, never past radius 200; calm keeps the player's own orbit
 #   cores      the live hit and death cards of all six factions: maps on disk, tiles of 256 px or more, at least half the
 #              tile drawn, at least 128 px of real art, no legacy death/ sheet, and the hue side of the faction's own glow
@@ -16,10 +16,9 @@ const CORE := preload("res://fx/layers/core.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 
 const SCREEN := Vector2i(2560, 1440)
-const CLASSES := ["Frigate", "Destroyer", "Cruiser", "Carrier", "Battleship", "Dreadnought"]
 const FACTIONS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
-const FILL_MIN := 0.30
-const FILL_MAX := 0.56
+const FILL_MIN := 0.23
+const FILL_MAX := 0.33
 const TILE_MIN := 256
 const CROP_MIN := 0.50
 const ART_MIN := 128
@@ -66,7 +65,9 @@ func _framing() -> void:
 	cam.snap()
 	var board: Dictionary = cam.cut_pose()
 	var at := Vector3(24.0, 3.0, -12.0)
-	for cls: String in CLASSES:
+	for cls: String in HT.CLS_LEN:
+		if cls == "Squadron":
+			continue
 		var length := HT.drawn_length("", cls)
 		for capital in [false, true]:
 			for calm in [false, true]:

@@ -111,6 +111,7 @@ func _run() -> void:
 	main.free()
 	_restore_settings(previous_settings)
 	b.brisk_camera = false
+	b.kill_cam = true
 	b.VU.merge({
 		"escort": {"name": "Escort", "size": 0.5, "side": "player"}, "cruiser": {"name": "Cruiser", "size": 0.6, "side": "enemy"},
 		"capital": {"name": "Capital", "size": 0.8}, "low": {"size": 0.6, "hp": 34, "maxHp": 100},

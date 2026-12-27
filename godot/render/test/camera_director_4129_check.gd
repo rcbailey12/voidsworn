@@ -241,6 +241,7 @@ func _check_battle_integration() -> void:
 	b.VU[e_id]["flagship"] = true
 	b.VU[e_id]["size"] = 0.9
 	b.cine = "key"
+	b.kill_cam = true
 	b.brisk_camera = false
 	_check(b._routine_shot_camera("lance", e_id, p_id) and b._routine_shot_camera("torp", e_id, p_id)
 		and b._routine_shot_camera("volley", e_id, p_id),
