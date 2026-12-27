@@ -12,7 +12,7 @@ var _hover := false
 var _scroll: ScrollContainer
 
 
-func setup(label: Label, detail: String, k: float) -> void:
+func setup(label: Control, detail: String, k: float) -> void:
 	focus_mode = FOCUS_ALL
 	mouse_filter = MOUSE_FILTER_PASS
 	label.mouse_filter = MOUSE_FILTER_IGNORE

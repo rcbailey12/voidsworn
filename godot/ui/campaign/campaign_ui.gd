@@ -15,6 +15,7 @@ const Map3D = preload("res://ui/campaign/map3d.gd")
 const LoadClock = preload("res://main/load_clock.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const ExplainChip := preload("res://ui/campaign/explain_chip.gd")
+const Equation := preload("res://ui/campaign/event_equation.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 const KeyBindingsDrawer := preload("res://ui/theme/key_bindings_drawer.gd")
 const Crest = preload("res://ui/campaign/crest.gd")
@@ -406,7 +407,7 @@ func foot(buttons: Array) -> HBoxContainer:
 		if b != null: b.size_flags_vertical = Control.SIZE_SHRINK_END; r.add_child(b)
 	return r
 # A choice (the browser's .choice): a bold line and a small line under it on a well. The selected one is lit; an accent
-# (a core's colour, BLUE for a requirement you meet) is the well's left bar; in a dialog its number key shows on the right.
+# (a core's colour, BLUE for a requirement you meet) is the well's left bar; in a dialog its number key shows on the right, and on the left of an event.
 # Disabled (MN12): the words dim and a LOCKED tag says so; the backing keeps its alpha (ui_style.md 3), no 50% fade.
 func choice(title: String, small: String, act: String, arg = "", list = null, accent = null, tag_t: String = "", tagcol: Color = BONE2, sel: bool = false, chips: Array = []) -> Control:
 	var found = _find(list if list != null else _acts, act, arg)
@@ -415,7 +416,8 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	var b = ChoiceScript.new(); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var screen := "Modals"
 	var role := "tab_active" if sel and not off else ("primary" if accent != null and not off else "secondary")
-	var pad_x := -1.0 if role == "primary" else 18.0
+	var eq: bool = act == "eventChoice" and not chips.is_empty() and chips[0].size() > 4   # issue 4780: an event row ends in its equation
+	var pad_x := -1.0 if role == "primary" and not eq else 18.0
 	var pad_y := 12.0
 	var cb := UiF2.button_boxes(role, k, pad_x, pad_y)
 	b.setup(cb["disabled"] if off else cb["normal"], cb["hover"], cb["pressed"], off)
@@ -424,19 +426,18 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	b.ring = GS.focus_ring(k)
 	var row = hbox(12); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v = vbox(6); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if tag_t != "": v.add_child(_plain(tag_t.to_upper(), screen, "requirement", BONE3 if off else tagcol, GS.medium(), "hint"))
+	var top: Control = v
+	if eq and off: top = hbox(8); top.add_child(tagl("Locked", BONE3)); v.add_child(top)
+	if tag_t != "": add(top, _plain(tag_t.to_upper(), screen, "requirement", BONE3 if off else tagcol, GS.medium(), "hint")); top.get_child(-1).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var title_col := BONE3 if off else UiF2.TEXT_BRIGHT
-	v.add_child(_plain(title if act in ["repairStop", "eventChoice"] else T3.title_case(title), screen, "choice", title_col, font_semi))   # these are sentences: they print as the rules write them
-	if not chips.is_empty():
-		var chip_row := flow(14)
-		chip_row.add_theme_constant_override("v_separation", px(4))
-		chip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		chip_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		for ch in chips:
-			var c_col: Color = BONE3 if off else ch[1]
-			var t_col: Color = BONE3 if off else ch[2]
-			chip_row.add_child(_tactical_chip(str(ch[0]), c_col, t_col, ch[3]))
-		v.add_child(chip_row)
+	var words: Control = _plain(title if act in ["repairStop", "eventChoice"] else T3.title_case(title), screen, "choice", title_col, font_semi)   # these are sentences: they print as the rules write them
+	var kk := "" if off else _key_for(list, act, arg)
+	if eq:   # its number, or a lock, stands on the left. Nothing stands between the equation and the row's edge.
+		var lead: Control = RewardCard.digit(kk, k) if kk != "" else T3._pill_icon("lock", &"neutral", k)
+		lead.custom_minimum_size.x = px(Equation.LEAD)
+		row.add_child(lead)
+		words = Equation.head(self, words, chips, small, off, _modal_scroll.custom_minimum_size.x - _modal_scroll.get_v_scroll_bar().get_combined_minimum_size().x - px(18) * 2 - px(Equation.LEAD) - px(12))
+	v.add_child(words)
 	var detail_col := BONE3 if off else BONE2
 	if small != "":
 		var c_role := "consequence"
@@ -451,10 +452,8 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 		if l is Label:
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(v)
-	if off: row.add_child(tagl("Locked", BONE3))
-	else:
-		var kk = _key_for(list, act, arg)
-		if kk != "": row.add_child(RewardCard.digit(kk, k))
+	if off and not eq: row.add_child(tagl("Locked", BONE3))
+	elif kk != "" and not eq: row.add_child(RewardCard.digit(kk, k))
 	b.add_child(row)
 	var aa = found[1]
 	press_tag(b, act, aa)
@@ -4146,7 +4145,10 @@ func _modal(md: Dictionary) -> void:
 				var o = ev["o"][i]
 				var text := _event_choice_text(o)
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
-				add(choices, choice(text.label, text.detail, "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, _taught_chips(o)))
+				# The line under a label waits on its hover, unless the choice needs something, is locked or the code wrote a reason.
+				var kept: bool = blue or _find(acts, "eventChoice", i).slice(2) != [1] or text.detail != str(o.get("s", ""))
+				add(choices, choice(text.label, text.detail if kept else "", "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false,
+					[["", BONE, BONE, "" if kept else text.detail, {"side": "flat"}]] + _taught_chips(o)))
 			v.add_child(choices)
 			v.add_child(foot([]))
 		"relic_pick":   # issue 1449: the player picks which piece of salvage a trade takes
@@ -4409,21 +4411,11 @@ func _comms_accent(speaker: String, default_fac: String) -> Color:
 				return _fac_bar_col(str(N.get("fac", "")))
 	return _fac_bar_col(default_fac)
 
-func _condition_chip(words: Label, detail: String) -> ExplainChip:
+func _condition_chip(words: Control, detail: String) -> ExplainChip:
 	var chip := ExplainChip.new()
 	chip.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	chip.setup(words, detail, k)
 	return chip
-
-func _tactical_chip(text: String, accent_col: Color, text_col: Color, detail: String) -> PanelContainer:
-	var p := ExplainChip.new()
-	p.set_meta("keep", true)
-	p.set_meta("tactical_chip", true)
-	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UiF2.recess(p, k, 8, 2, accent_col)
-	var col := text_col if text_col == BONE3 else T3.text_safe(text_col)
-	p.setup(lbl(text.to_upper(), 17, col, GS.medium(), false), detail, k)
-	return p
 
 func _ship_fits_cap(tpl: String, use_default_cp: bool) -> bool:
 	if C == null or C.RUN == null or not C.HULLS.has(tpl): return true
@@ -4476,19 +4468,20 @@ func _taught_chips(o) -> Array:
 	for chip in chips:
 		if not str(chip[0]).begins_with("Hunter clock"): out.append(chip)
 		elif str(chip[0]).begins_with("Hunter clock +"):
-			out.append(["Draws the Hunter", BLOOD, BLOOD, "A hunter is tracking this fleet. This choice brings them closer. The map shows how close after your first battle."])
+			out.append(["Draws the Hunter", BLOOD, BLOOD, "A hunter is tracking this fleet. This choice brings them closer. The map shows how close after your first battle.", {"side": "cost", "icon": "hunter"}])
 	return out
 func _event_outcome_chips(o: Dictionary) -> Array:
 	var out: Array = []
 	var is_ch: bool = C != null and bool(C._is_chorus())
 	var cur := "biomass" if is_ch else "credits"
+	var cash := "bio_cost" if is_ch else "coins"
 	var r = o.get("r")
 	var required_fac = o.get("need", {}).get("fac")
 	if C.jt(required_fac) and not C.needMet({"fac": required_fac}): return out
 	if r is String and r == "derelictProbe":
-		out.append(["60%: Refit +40 " + cur, VERD, VERD, "A successful probe puts a random refit in the hold."])
-		out.append(["40%: 1 bio-ship loses up to 25% carapace" if is_ch else "40%: 1 ship loses up to 25% hull", BLOOD, BLOOD, "The ship covering the retreat is chosen at random."])
-		out.append(["40%: +20 " + cur, VERD, VERD, "You still recover this amount if a ship takes damage."])
+		out.append(["60%: Refit +40 " + cur, VERD, VERD, "A successful probe puts a random refit in the hold.", {"side": "gain", "odds": "60%", "icon": "refit", "fig": "+1", "also": [cash, "+40"]}])
+		out.append(["40%: 1 bio-ship loses up to 25% carapace" if is_ch else "40%: 1 ship loses up to 25% hull", BLOOD, BLOOD, "The ship covering the retreat is chosen at random.", Equation.one_of(C, 0.25).merged({"line": 1, "odds": "40%"})])
+		out.append(["40%: +20 " + cur, VERD, VERD, "You still recover this amount if a ship takes damage.", {"side": "gain", "line": 1, "icon": cash, "tone": &"money", "fig": "+20"}])
 		return out
 	if r is Dictionary:
 		var eff_cost: float = C.eventOptCost(o)
@@ -4498,102 +4491,103 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		var ship_refunds_cost: bool = has_ship and (not ship_fits) and eff_cost > 0.0
 		var funds := "You have %s %s before this choice." % [C.numstr(C.hullFunds()), cur]
 		if eff_cost > 0.0 and not ship_refunds_cost:
-			out.append(["-" + C.numstr(eff_cost) + " " + cur, EMBER, EMBER, funds])
-		if C.jt(r.get("payMod")): out.append(["-1 Hold refit", EMBER, EMBER, "The first refit in your hold is used up."])
-		if C.jt(r.get("payRelic")): out.append(["Give up salvage", EMBER, EMBER, "You lose the fleet bonus from the salvage you trade."])
+			out.append(["-" + C.numstr(eff_cost) + " " + cur, EMBER, EMBER, funds, {"side": "cost", "icon": cash, "fig": "-" + C.numstr(eff_cost)}])
+		if C.jt(r.get("payMod")): out.append(["-1 Hold refit", EMBER, EMBER, "The first refit in your hold is used up.", {"side": "cost", "icon": "refit", "fig": "-1"}])
+		if C.jt(r.get("payRelic")): out.append(["Give up salvage", EMBER, EMBER, "You lose the fleet bonus from the salvage you trade.", {"side": "cost", "icon": "crate", "fig": "-1"}])
 		if C.jt(r.get("loseMod")):
 			var trade: Dictionary = C.refitTradePreview(eff_cost, o)
 			if not trade["chip"].is_empty():
-				out.append([trade["chip"], EMBER, EMBER, trade["detail"]])
-		if C.jt(r.get("payXp")): out.append(["Flagship loses up to " + C.numstr(r["payXp"]) + " XP", BLOOD, BLOOD, "The flagship keeps its current rank."])
-		if C.jt(r.get("cred")): out.append(["+" + C.numstr(r["cred"]) + " " + cur, VERD, VERD, funds])
-		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + (" XP bio-fleet" if is_ch else " XP fleet"), VERD, VERD, "Every ship gains experience toward its next rank."])
-		if C.jt(r.get("xpLow")): out.append(["+" + C.numstr(r["xpLow"]) + " XP lowest", VERD, VERD, "The ship with the least experience gets the whole award."])
-		if C.jt(r.get("xpTop")): out.append(["+" + C.numstr(r["xpTop"]) + " XP senior", VERD, VERD, "The ship with the most experience gets the whole award."])
+				out.append([trade["chip"], EMBER, EMBER, trade["detail"], {"side": "cost", "icon": "refit", "fig": "-1"} if trade["chip"].begins_with("-") else {"side": "flat"}])
+		if C.jt(r.get("payXp")): out.append(["Flagship loses up to " + C.numstr(r["payXp"]) + " XP", BLOOD, BLOOD, "The flagship keeps its current rank.", {"side": "cost", "icon": "xp_award", "flag": 1, "fig": "-" + C.numstr(r["payXp"]), "hover": "The flagship loses up to %s XP and keeps its current rank." % C.numstr(r["payXp"])}])
+		if C.jt(r.get("cred")): out.append(["+" + C.numstr(r["cred"]) + " " + cur, VERD, VERD, funds, {"side": "gain", "icon": cash, "tone": &"money", "fig": "+" + C.numstr(r["cred"])}])
+		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + (" XP bio-fleet" if is_ch else " XP fleet"), VERD, VERD, "Every ship gains experience toward its next rank.", {"side": "gain", "icon": "xp_award", "fig": "+" + C.numstr(r["xp"])}])
+		if C.jt(r.get("xpLow")): out.append(["+" + C.numstr(r["xpLow"]) + " XP lowest", VERD, VERD, "The ship with the least experience gets the whole award.", {"side": "gain", "icon": "xp_award", "fig": "+" + C.numstr(r["xpLow"])}])
+		if C.jt(r.get("xpTop")): out.append(["+" + C.numstr(r["xpTop"]) + " XP senior", VERD, VERD, "The ship with the most experience gets the whole award.", {"side": "gain", "icon": "xp_award", "fig": "+" + C.numstr(r["xpTop"])}])
 		if C.jt(r.get("healAll")):
 			var h_lbl: String = ("Full regrowth" if is_ch else "Full repair") if float(r["healAll"]) >= 1.0 else ("+" + str(C.pct(r["healAll"])) + (" regrowth" if is_ch else " repair"))
-			out.append([h_lbl, VERD, VERD, "Each damaged ship recovers up to its own maximum."])
-		if C.jt(r.get("repairOne")): out.append(["Full regrowth (1)" if is_ch else "Full repair (1)", VERD, VERD, "The most damaged ship gets priority. A separate upgrade goes first."])
+			out.append([h_lbl, VERD, VERD, "Each damaged ship recovers up to its own maximum.", {"side": "gain", "icon": "repair", "fig": C.pct(minf(1.0, r["healAll"]))}])
+		if C.jt(r.get("repairOne")): out.append(["Full regrowth (1)" if is_ch else "Full repair (1)", VERD, VERD, "The most damaged ship gets priority. A separate upgrade goes first.", {"side": "gain", "icon": "repair", "count": "x1", "fig": "100%"}])
 		if C.jt(r.get("upgradeOne")):
 			if _upgrade_one_gains_mk():
-				out.append(["Mk upgrade + regrowth" if is_ch else "Mk upgrade + repair", VERD, VERD, "The ship with the lowest fraction of health gains a Mark and recovers fully."])
+				out.append(["Mk upgrade + regrowth" if is_ch else "Mk upgrade + repair", VERD, VERD, "The ship with the lowest fraction of health gains a Mark and recovers fully.", {"side": "gain", "icon": "repair", "count": "x1", "fig": "100%", "word": "+1 Mk"}])
 			else:
-				out.append(["Full regrowth (Mk III)" if is_ch else "Full repair (Mk III)", VERD, VERD, "The most damaged ship is already at the highest Mark."])
-		if C.jt(r.get("gamble")): out.append(["50% +30% " + ("regrowth" if is_ch else "repair"), EMBER, EMBER, "If the gamble fails, no ship recovers damage."])
-		if C.jt(r.get("mod")): out.append(["+1 Refit", VERD, VERD, "A random refit goes into the hold. Fit it later from Fleet and refits."])
-		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + T3.title_case(C.modName(r["modId"])), VERD, VERD, str(C.MODULES[r["modId"]]["d"])])
+				out.append(["Full regrowth (Mk III)" if is_ch else "Full repair (Mk III)", VERD, VERD, "The most damaged ship is already at the highest Mark.", {"side": "gain", "icon": "repair", "count": "x1", "fig": "100%"}])
+		if C.jt(r.get("gamble")): out.append(["50% +30% " + ("regrowth" if is_ch else "repair"), EMBER, EMBER, "If the gamble fails, no ship recovers damage.", {"side": "gain", "odds": "50%", "icon": "repair", "fig": "30%"}])
+		if C.jt(r.get("mod")): out.append(["+1 Refit", VERD, VERD, "A random refit goes into the hold. Fit it later from Fleet and refits.", {"side": "gain", "icon": "refit", "fig": "+1"}])
+		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + T3.title_case(C.modName(r["modId"])), VERD, VERD, str(C.MODULES[r["modId"]]["d"]), {"side": "gain", "icon": "refit", "fig": "+1", "hover": "You gain the refit %s. %s" % [T3.title_case(C.modName(r["modId"])), C.MODULES[r["modId"]]["d"]]}])
 		if C.jt(r.get("relic")):
 			if _has_available_relic():
-				out.append(["Vault salvage", VERD, VERD, "You gain a random piece of salvage for the rest of this run."])
+				out.append(["Vault salvage", VERD, VERD, "You gain a random piece of salvage for the rest of this run.", {"side": "gain", "icon": "crate", "fig": "+1"}])
 			else:
-				out.append(["+80 " + cur, VERD, VERD, "No eligible salvage remains. You receive payment instead."])
+				out.append(["+80 " + cur, VERD, VERD, "No eligible salvage remains. You receive payment instead.", {"side": "gain", "icon": cash, "tone": &"money", "fig": "+80"}])
 		if has_ship:
 			if ship_fits:
 				var ship_lbl: String = ("+1 Veteran bio-ship" if is_ch else "+1 Veteran ship") if C.jt(r.get("vet")) else ("+1 Bio-ship" if is_ch else "+1 Ship")
 				if eff_cost > 0.0 and C.HULLS.has(ship_tp): ship_lbl += ": " + str(C.HULLS[ship_tp]["n"])
-				out.append([ship_lbl, VERD, VERD, str(C.HULLS[ship_tp]["n"]) + " joins your fleet immediately."])
+				out.append([ship_lbl, VERD, VERD, str(C.HULLS[ship_tp]["n"]) + " joins your fleet immediately.", {"side": "gain", "hull": Equation.code(C, ship_tp), "fig": "+1", "word": "Veteran" if C.jt(r.get("vet")) else ""}])
 			else:
-				out.append(["No command points", EMBER, EMBER, "This ship would exceed your fleet's command limit."])
+				out.append(["No command points", EMBER, EMBER, "This ship would exceed your fleet's command limit.", {"side": "flat", "icon": "cp_slot", "tone": &"warn", "fig": "%s/%s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())]}])
 				if ship_refunds_cost:
-					out.append([C.numstr(eff_cost) + " " + cur + " returned", UiF2.STEEL_LIGHT, BONE, "You keep the payment because the ship cannot join your fleet."])
+					out.append([C.numstr(eff_cost) + " " + cur + " returned", UiF2.STEEL_LIGHT, BONE, "You keep the payment because the ship cannot join your fleet.", {"side": "gain", "icon": cash, "tone": &"money", "fig": C.numstr(eff_cost), "word": "Returned"}])
 		if C.jt(r.get("shipRaw")) and C.HULLS.has(r["shipRaw"]):
 			if _ship_fits_cap(str(r["shipRaw"]), true):
 				var raw_lbl: String = ("+1 Veteran bio-ship" if is_ch else "+1 Veteran ship") if C.jt(r.get("vet")) else ("+1 Bio-ship" if is_ch else "+1 Ship")
-				out.append([raw_lbl, VERD, VERD, str(C.HULLS[r["shipRaw"]]["n"]) + " joins your fleet immediately."])
+				out.append([raw_lbl, VERD, VERD, str(C.HULLS[r["shipRaw"]]["n"]) + " joins your fleet immediately.", {"side": "gain", "hull": Equation.code(C, r["shipRaw"]), "fig": "+1", "word": "Veteran" if C.jt(r.get("vet")) else ""}])
 			else:
-				out.append(["No command points", EMBER, EMBER, "This ship would exceed your fleet's command limit."])
-				out.append(["+40 " + cur, VERD, VERD, "You receive payment in place of the ship."])
-		if C.jt(r.get("wingPerk")) and C.wingPerkTarget() != null: out.append(["Wing veteran perk", VERD, VERD, str(C.wingPerkTarget()["name"]) + " gains a perk for its wings."])
-		if C.jt(r.get("hunterIntel")) and C.hunterUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD, "Reveal a weakness you can exploit when you fight the Hunter."])
+				out.append(["No command points", EMBER, EMBER, "This ship would exceed your fleet's command limit.", {"side": "flat", "icon": "cp_slot", "tone": &"warn", "fig": "%s/%s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())]}])
+				out.append(["+40 " + cur, VERD, VERD, "You receive payment in place of the ship.", {"side": "gain", "icon": cash, "tone": &"money", "fig": "+40"}])
+		if C.jt(r.get("wingPerk")) and C.wingPerkTarget() != null: out.append(["Wing veteran perk", VERD, VERD, str(C.wingPerkTarget()["name"]) + " gains a perk for its wings.", {"side": "gain", "icon": "wings", "fig": "+1"}])
+		if C.jt(r.get("hunterIntel")) and C.hunterUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD, "Reveal a weakness you can exploit when you fight the Hunter.", {"side": "gain", "icon": "focus", "tone": &"hunter", "fig": "+1"}])
 		if C.jt(r.get("hunterClock")):
 			var projected: Dictionary = C.hunterClockProjection(r["hunterClock"])
 			var clk := float(projected["delta"])
+			var pips := {"icon": "hunter", "fig": ("+" if clk > 0.0 else "") + C.numstr(clk), "pips": [float(projected["value"]) - clk, float(projected["value"]), float(C.HUNTER_CLOCK)]}
 			var clock := "After this choice the Hunter clock reads %s of %s." % [C.numstr(projected["value"]), C.numstr(C.HUNTER_CLOCK)]
-			if clk > 0.0: out.append(["Hunter clock +" + C.numstr(clk), BLOOD, BLOOD, clock])
-			elif clk < 0.0: out.append(["Hunter clock " + C.numstr(clk), VERD, VERD, clock])
-			else: out.append(["Hunter clock unchanged", UiF2.STEEL_LIGHT, BONE, clock])
-			if projected["strike"]: out.append(["Hunter strike", BLOOD, BLOOD, "The Hunter will intercept your fleet."])
-		if C.jt(r.get("dmgFlag")): out.append(["Flagship loses up to " + C.pct(r["dmgFlag"]), BLOOD, BLOOD, "Damage comes from maximum health and cannot destroy the flagship."])
-		if C.jt(r.get("dmgOne")): out.append([("1 bio-ship loses up to " if is_ch else "1 ship loses up to ") + C.pct(r["dmgOne"]), BLOOD, BLOOD, "A random ship takes damage but cannot be destroyed by this choice."])
-		if C.jt(r.get("dmgBig")): out.append([("Heaviest bio-ship loses up to " if is_ch else "Heaviest loses up to ") + C.pct(r["dmgBig"]), BLOOD, BLOOD, "The ship that uses the most command points takes the damage."])
-		if C.jt(r.get("dmgAll")): out.append([("Each bio-ship loses up to " if is_ch else "Each ship loses up to ") + C.pct(r["dmgAll"]) + (" carapace" if is_ch else " hull"), BLOOD, BLOOD, "Each ship takes damage based on its own maximum health. All survive."])
-		if C.jt(r.get("ambush")): out.append(["Next ordinary patrol: elite ambush", BLOOD, BLOOD, "The next ordinary patrol becomes an elite fight."])
+			if clk > 0.0: out.append(["Hunter clock +" + C.numstr(clk), BLOOD, BLOOD, clock, pips.merged({"side": "cost"})])
+			elif clk < 0.0: out.append(["Hunter clock " + C.numstr(clk), VERD, VERD, clock, pips.merged({"side": "gain"})])
+			else: out.append(["Hunter clock unchanged", UiF2.STEEL_LIGHT, BONE, clock, {"side": "flat"}])
+			if projected["strike"]: out.append(["Hunter strike", BLOOD, BLOOD, "The Hunter will intercept your fleet.", {"side": "cost", "icon": "hunter", "also": ["hunter_clock", ""]}])
+		if C.jt(r.get("dmgFlag")): out.append(["Flagship loses up to " + C.pct(r["dmgFlag"]), BLOOD, BLOOD, "Damage comes from maximum health and cannot destroy the flagship.", {"side": "cost", "hull": Equation.outline(C, "flag"), "lose": r["dmgFlag"], "flag": 1, "fig": "-" + C.pct(r["dmgFlag"])}])
+		if C.jt(r.get("dmgOne")): out.append([("1 bio-ship loses up to " if is_ch else "1 ship loses up to ") + C.pct(r["dmgOne"]), BLOOD, BLOOD, "A random ship takes damage but cannot be destroyed by this choice.", Equation.one_of(C, r["dmgOne"])])
+		if C.jt(r.get("dmgBig")): out.append([("Heaviest bio-ship loses up to " if is_ch else "Heaviest loses up to ") + C.pct(r["dmgBig"]), BLOOD, BLOOD, "The ship that uses the most command points takes the damage.", {"side": "cost", "hull": Equation.outline(C, "heavy"), "lose": r["dmgBig"], "fig": "-" + C.pct(r["dmgBig"])}])
+		if C.jt(r.get("dmgAll")): out.append([("Each bio-ship loses up to " if is_ch else "Each ship loses up to ") + C.pct(r["dmgAll"]) + (" carapace" if is_ch else " hull"), BLOOD, BLOOD, "Each ship takes damage based on its own maximum health. All survive.", {"side": "cost", "hull": Equation.outline(C), "lose": r["dmgAll"], "count": "x%d" % C.RUN["fleet"].size(), "fig": "-" + C.pct(r["dmgAll"])}])
+		if C.jt(r.get("ambush")): out.append(["Next ordinary patrol: elite ambush", BLOOD, BLOOD, "The next ordinary patrol becomes an elite fight.", {"side": "cost", "icon": "war_banner", "word": "Later"}])
 		if C.jt(r.get("fight")):
 			if str(r.get("fightGrade", "")) == "boss":
-				out.append(["Boss-grade battle", BLOOD, BLOOD, "This choice starts a fight against a fleet as strong as a sector boss."])
-				if C.eventFightWeakened(r): out.append(["Guard weakened", VERD, VERD, "Your earlier choice reduces the strength of the defending fleet."])
+				out.append(["Boss-grade battle", BLOOD, BLOOD, "This choice starts a fight against a fleet as strong as a sector boss.", {"side": "cost", "icon": "gate_skull", "word": "Boss"}])
+				if C.eventFightWeakened(r): out.append(["Guard weakened", VERD, VERD, "Your earlier choice reduces the strength of the defending fleet.", {"side": "gain", "icon": "gate_skull", "word": "Weaker"}])
 			else:
-				out.append(["Elite battle", BLOOD, BLOOD, "This choice starts a fight against a veteran fleet."])
-			if C.jt(r.get("winCred")): out.append(["Win: salvage +" + C.numstr(r["winCred"]) + " " + cur, VERD, VERD, "You receive this payment only if you win the fight."])
-			if C.jt(r.get("winMod")): out.append(["Win: salvage + refit", VERD, VERD, "You receive the refit only if you win the fight."])
+				out.append(["Elite battle", BLOOD, BLOOD, "This choice starts a fight against a veteran fleet.", {"side": "cost", "icon": "war_banner", "word": "Elite"}])
+			if C.jt(r.get("winCred")): out.append(["Win: salvage +" + C.numstr(r["winCred"]) + " " + cur, VERD, VERD, "You receive this payment only if you win the fight.", {"side": "then", "icon": cash, "tone": &"money", "fig": "+" + C.numstr(r["winCred"])}])
+			if C.jt(r.get("winMod")): out.append(["Win: salvage + refit", VERD, VERD, "You receive the refit only if you win the fight.", {"side": "then", "icon": "refit", "fig": "+1"}])
 			if r.get("winQueue") is Dictionary:
 				var wstops := maxi(1, int(r["winQueue"].get("afterStops", 1)))
-				out.append(["Win follow-up: %d %s" % [wstops, "stop" if wstops == 1 else "stops"], BLUE, BLUE, "Winning this fight unlocks another encounter along your route."])
+				out.append(["Win follow-up: %d %s" % [wstops, "stop" if wstops == 1 else "stops"], BLUE, BLUE, "Winning this fight unlocks another encounter along your route.", {"side": "then", "next": 1, "hover": "Winning this fight leads to a later encounter in %d %s." % [wstops, "stop" if wstops == 1 else "stops"]}])
 		if r.get("queue") is Dictionary:
 			var qstops := maxi(1, int(r["queue"].get("afterStops", 1)))
 			var qstate = r["queue"].get("state")
 			if r["queue"].get("evId") == "chain_factor_2":
-				var due: String = C.numstr(C.factorRepayment(qstate)) + " " + cur
-				out.append([("Shed " if is_ch else "Repay ") + due + " in %d stops" % qstops, EMBER, EMBER, "Keep enough funds in reserve for the return visit."])
+				var due: String = C.numstr(C.factorRepayment(qstate))
+				out.append([("Shed " if is_ch else "Repay ") + due + " " + cur + " in %d stops" % qstops, EMBER, EMBER, "Keep enough funds in reserve for the return visit.", {"side": "cost", "icon": cash, "fig": "-" + due, "word": "in %d" % qstops, "hover": "This is due in %d stops. Keep enough funds in reserve for the return visit." % qstops}])
 			else:
-				out.append(["Follow-up: %d %s" % [qstops, "stop" if qstops == 1 else "stops"], BLUE, BLUE, "This choice sets up a later encounter along your route."])
+				out.append(["Follow-up: %d %s" % [qstops, "stop" if qstops == 1 else "stops"], BLUE, BLUE, "This choice sets up a later encounter along your route.", {"side": "gain", "next": 1, "hover": "Later encounter in %d %s." % [qstops, "stop" if qstops == 1 else "stops"]}])
 			if qstate is Dictionary and qstate.has("silenced"):
-				out.append(["Vault guard weakened", VERD, VERD, "The vault will be easier to attack when you return."] if bool(qstate["silenced"]) else ["Vault guard alert", BLOOD, BLOOD, "The vault will be ready for your return."])
-		if C.jt(r.get("power")): out.append(["Flagship +25% dmg", VERD, VERD, "Only the flagship's weapons gain damage for the next battle."])
-		if C.jt(r.get("dmgPctUp")): out.append(["Fleet +10% dmg", VERD, VERD, "The bonus applies to the next battle only."])
-		if C.jt(r.get("dmgPctDown")): out.append(["Fleet -10% dmg", BLOOD, BLOOD, "The penalty lasts for the next battle only."])
-		if C.jt(r.get("syncDown")): out.append(["Sync off rd 1", BLOOD, BLOOD, "Synchronized fire returns in round two of the next battle."])
-		if C.jt(r.get("core")): out.append(["Free protocol offer", VERD, VERD, "Choose one protocol without paying for it."])
+				out.append(["Vault guard weakened", VERD, VERD, "The vault will be easier to attack when you return.", {"side": "gain", "icon": "gate_skull", "word": "Weaker"}] if bool(qstate["silenced"]) else ["Vault guard alert", BLOOD, BLOOD, "The vault will be ready for your return.", {"side": "cost", "icon": "gate_skull", "word": "Alert"}])
+		if C.jt(r.get("power")): out.append(["Flagship +25% dmg", VERD, VERD, "Only the flagship's weapons gain damage for the next battle.", {"side": "gain", "icon": "crit", "flag": 1, "fig": "+25%"}])
+		if C.jt(r.get("dmgPctUp")): out.append(["Fleet +10% dmg", VERD, VERD, "The bonus applies to the next battle only.", {"side": "gain", "icon": "crit", "fig": "+10%"}])
+		if C.jt(r.get("dmgPctDown")): out.append(["Fleet -10% dmg", BLOOD, BLOOD, "The penalty lasts for the next battle only.", {"side": "cost", "icon": "crit", "fig": "-10%"}])
+		if C.jt(r.get("syncDown")): out.append(["Sync off rd 1", BLOOD, BLOOD, "Synchronized fire returns in round two of the next battle.", {"side": "cost", "icon": "chain", "cut": 1}])
+		if C.jt(r.get("core")): out.append(["Free protocol offer", VERD, VERD, "Choose one protocol without paying for it.", {"side": "gain", "icon": "command", "fig": "+1"}])
 	var fl = o.get("fl")
 	if (fl is Dictionary and C.jt(fl.get("ch_hunger"))) or str(o.get("flag", "")) == "ch_hunger":
-		out.append(["Silences Memory", BLOOD, BLOOD, "This choice changes how the Chorus remembers this encounter."])
+		out.append(["Silences Memory", BLOOD, BLOOD, "This choice changes how the Chorus remembers this encounter.", {"side": "cost", "word": "Silences Memory"}])
 	if out.is_empty() and r is Dictionary:
 		if C.jt(r.get("hunterIntel")) and C.hunterUnrevealed() == null:
-			out.append(["No new intel", UiF2.STEEL_LIGHT, BONE2, C.INTEL_EXHAUSTED])
+			out.append(["No new intel", UiF2.STEEL_LIGHT, BONE2, C.INTEL_EXHAUSTED, {"side": "flat", "word": "No new intel"}])
 		elif C.jt(r.get("wingPerk")) and C.wingPerkTarget() == null:
-			out.append(["No eligible carrier", UiF2.STEEL_LIGHT, BONE2, "You need a carrier that can still gain a wing perk."])
+			out.append(["No eligible carrier", UiF2.STEEL_LIGHT, BONE2, "You need a carrier that can still gain a wing perk.", {"side": "flat", "word": "No eligible carrier"}])
 		elif r.is_empty():
-			out.append(["No immediate cost or gain", UiF2.STEEL_LIGHT, BONE2, "You move on without changing your fleet or funds now."])
+			out.append(["No immediate cost or gain", UiF2.STEEL_LIGHT, BONE2, "You move on without changing your fleet or funds now.", {"side": "flat", "word": "SAFE"}])
 	return out
 
 func _exhausted_intel_detail(o: Dictionary) -> String:

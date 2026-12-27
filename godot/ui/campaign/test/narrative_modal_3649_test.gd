@@ -46,6 +46,12 @@ func _all_text(node: Node) -> String:
 	for ch in node.find_children("*", "Button", true, false):
 		if (ch as Control).is_visible_in_tree():
 			parts.append(str((ch as Button).text))
+	for pill in _find_meta(node, "outcome_words"):   # an event pill draws its effect, and these are the words it stands for (issue 4780)
+		if pill.is_visible_in_tree():
+			parts.append(str(pill.get_meta("outcome_words", "")).to_upper())
+	for tip in node.find_children("Explanation", "PanelContainer", true, false):   # and a label's own hover holds its supporting line
+		if tip.get_parent().get_parent().has_node("Equation") and tip.get_parent().is_visible_in_tree():
+			parts.append(str(tip.get_parent().accessibility_description))
 	return "\n".join(parts)
 
 
@@ -204,10 +210,11 @@ func _run() -> void:
 		check(ev_chips.size() >= 3, sz[0] + ": Ember Shard choices render semantic outcome chips (got %d)" % ev_chips.size())
 		for chip: PanelContainer in ev_chips:
 			check(chip.get_theme_stylebox("panel") is StyleBoxTexture, "outcome chip uses authored recess")
-			var flow := chip.get_parent()
-			for label in flow.get_parent().get_children():
+			var head: Node = chip
+			while not head.has_node("Equation"): head = head.get_parent()   # the row's label and its equation
+			for label in head.get_parent().get_children():
 				if label.get_meta("text_role", "") == "consequence":
-					check(flow.get_index() < label.get_index(), "outcome precedes supporting prose")
+					check(head.get_index() < label.get_index(), "outcome precedes supporting prose")
 		var ev_txt := _all_text(dlg)
 		check(ev_txt.contains("VAULT SALVAGE") and ev_txt.contains("DRAWS THE HUNTER") and ev_txt.contains("+100 CREDITS"),
 			sz[0] + ": Ember Shard renders VAULT SALVAGE, DRAWS THE HUNTER, and +100 CREDITS chips")
