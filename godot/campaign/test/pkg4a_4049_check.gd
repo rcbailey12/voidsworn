@@ -298,14 +298,14 @@ func _salvage() -> void:
 	check(c.sumFx(stacked).spill == 0.45 and api.R.sumFx(stacked).spill == 0.45, "Lattice and Bleed-Off Capacitor share the spill cap")
 	var founder := _fresh()
 	founder.META.unlocked.founder = true
-	# Seed 21 picked ram from the empty fleet's 16 pieces. Vex has three shielded ships
-	# with active abilities and no carrier, so the same draw picks ledger2 from 20 pieces.
-	for roll in [[21, "ledger2"], [19, "ram"], [2, "lattice"], [22, "martyr"], [9, "lastlight"], [4, "coolant"]]:
+	# Vex starts with shields and active abilities but no carrier or ram part.
+	# Removing the Charter leaves 19 pieces. Seed 19 used to draw the Charter.
+	for roll in [[21, "spare"], [19, "ledger2"], [2, "lattice"], [22, "martyr"], [9, "lastlight"], [4, "coolant"]]:
 		founder.seed_rng(roll[0])
 		founder.newRun("vex", "sunward", {}, false)
 		check(founder.RUN.relics == [roll[1]], "Vex cache seed %d gives %s, got %s" % [roll[0], roll[1], founder.RUN.relics])
 	founder.META.admirals.ashgrove = true
-	founder.seed_rng(129)
+	founder.seed_rng(9)
 	founder.newRun("ashgrove", "sunward", {}, false)
 	check(founder.RUN.relics == ["spotter"], "Ashgrove's starting carrier can draw Spotter")
 	founder.RUN.fleet = []

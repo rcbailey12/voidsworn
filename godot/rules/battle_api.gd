@@ -789,6 +789,7 @@ func _i_in_reach(id: String, wi: int, target_id: String, state = null) -> bool:
 # ---------------- UI state for one ship (read-only, fresh copies) ----------------
 # ui_info(id): everything the ship's buttons, tooltips and target markers need, so the scene never reads rules.gd directly.
 #   orders {brace}: can give it; rotate, stance, command: can use; ram: the run-up {target, path, dmg, recoil, soak, section} or null;
+#   ram.splash {target, name, dmg} only when a Hullbreaker carries excess force into a neighbor.
 #   ability {id, ready, cooldown, hexes: [{q, r}] for nova and blink};
 #   weapons: [{i, ready, targets: [{id, can, range, inRange, inArc, los, hit, shield, hull, quad, rear, dmgMult}]}] against every living enemy.
 func ui_info(id: String) -> Dictionary:
@@ -807,6 +808,9 @@ func _ui_info_raw(id: String) -> Dictionary:
 	if ri != null:
 		var e = R.ramRunEstimate(u, ri)
 		o["ram"] = {"target": ri.t["id"], "path": ri.path.duplicate(true), "dmg": e.dmg, "recoil": e.recoil, "soak": e.soak, "section": e.sec}
+		var overflow: Dictionary = R.ramOverflow(u, ri.t, e.over)
+		if not overflow.is_empty():
+			o["ram"]["splash"] = {"target": overflow.unit["id"], "name": overflow.unit["name"], "dmg": overflow.loss.hull}
 	else: o["ram"] = null
 	var hx := []
 	if u.get("ab") == "nova": hx = R.novaTargets(u)

@@ -4641,7 +4641,7 @@ func ramEstimate(u, t, run = null) -> Dictionary:
 	var soak: float = min(raw * 0.5, float(z0(t["sh"][quad])) if t.get("sh") != null else 0.0)
 	var limit: float = t["maxHp"] * (0.4 + (0.1 if rch > 0 else 0.0) + min(0.3, z0(f.get("ramCap"))))
 	var loss := _hull_loss(t, JSM.jsround(minf(raw - soak, limit) * braceMul(t)), HullSource.RAM)
-	return {"dmg": loss.hull, "loss": loss, "soak": JSM.jsround(soak),
+	return {"dmg": loss.hull, "loss": loss, "soak": JSM.jsround(soak), "over": maxf(0.0, raw - soak - limit),
 		"recoil": 0 if rch > 0 else JSM.jsround(base * (0.35 if jt(RAM_FAC.get(u["fac"])) else 0.5) * clamp_(float(t["size"]) / u["size"], 0.5, 1.6) * (1.0 - u["armor"] * 0.5) * (1.0 - min(1, z0(f.get("ramGuard")))) * (riderN("grax") if (u["side"] == "player" and riderOn("grax")) else 1.0)), "sec": SEC_OF_QUAD[quad]}   # issue 1651 Grax rider: half recoil
 func ramContactEstimate(u, t, q, r, f, run = null) -> Dictionary:
 	var at: Dictionary = u.duplicate()
@@ -4650,6 +4650,29 @@ func ramContactEstimate(u, t, q, r, f, run = null) -> Dictionary:
 func ramRunEstimate(u, info) -> Dictionary:
 	var end: Dictionary = info.path[-1]
 	return ramContactEstimate(u, info.t, end.q, end.r, end.f, info.path.size())
+# Issue 4775: only the force clipped by the first hull's cap carries through. Break ties by ship id.
+func ramOverflow(u, t, over: float) -> Dictionary:
+	if over <= 0 or u["side"] != "player" or u["fac"] != "hullbreakers": return {}
+	var weakest: Dictionary = {}
+	for x in alive(t["side"]):
+		if is_same(x, t) or jt(x.get("isSq")) or x["hp"] <= 0 or hdist(x, t) != 1: continue
+		if weakest.is_empty() or x["hp"] < weakest["hp"] or (x["hp"] == weakest["hp"] and x["id"] < weakest["id"]):
+			weakest = x
+	if weakest.is_empty(): return {}
+	var impact := JSM.jsround(minf(over, weakest["maxHp"] * 0.4))
+	if impact <= 0: return {}
+	return {"unit": weakest, "loss": _hull_loss(weakest, impact)}
+
+func _ram_blast_hit(u, x, loss: Dictionary, shockwave: bool) -> Dictionary:
+	var source := {"id": "ram_splash", "n": "Ram shockwave"} if shockwave else {"id": "ram_overflow", "n": "Ram overflow"}
+	var hit := _take_hull(x, loss, _combat_source(u, source))
+	_quietHit(u, x, loss.hull, hit, "ram_splash")
+	var amount := "−" + ns(loss.hull)
+	if shockwave: boonFx(x, "r_shock", amount, -10)
+	else: flt(x, amount, "#f0b35a", -10)
+	if x["hp"] <= 0: killUnit(x, u, false, hit)
+	return {"unit": x["id"], "hull": loss.hull, "shield": 0, "absorbed": loss.hull <= 0}
+
 # Issue 4572: the recoil bruises the rammer's own prow but never breaks it, so a ram cannot switch off the ship's bow guns. The hull pays in full.
 func _prow_recoil(u, recoil) -> float:
 	var prow = u["sec"].get("prow") if jt(u.get("sec")) else null
@@ -4706,21 +4729,21 @@ func ramUnit(u) -> bool:
 		if jt(sy): logm(String(t["name"]) + ": " + String(sy) + ".", pp(u))
 	# Issues 3796 (R579) and 4552: a ram that also wrecks the rammer is one blow. The end check waits for the shock, both ships and their blasts.
 	var held := _end_hold
-	_end_hold = held or u["hp"] <= 0
+	var overflow := ramOverflow(u, t, e.over)
+	_end_hold = held or u["hp"] <= 0 or not overflow.is_empty()
+	var splash_targets := []
+	if not overflow.is_empty():
+		splash_targets.append(_ram_blast_hit(u, overflow.unit, overflow.loss, false))
+	# Shockwave is a separate hit on surviving neighbors, always based on the primary impact.
 	if jt(u.get("fx")) and jt(u["fx"].get("ramSplash")):
 		var sd = JSM.jsround(e.loss.impact * u["fx"]["ramSplash"])
 		var hitl = []
 		for x in B["units"]:
 			if not jt(x.get("dead")) and not is_same(x, t) and x["side"] == t["side"] and hdist(x, t) == 1: hitl.append(x)
-		var splash_targets := []
 		for x in hitl:
-			var splash := _hull_loss(x, sd)
-			var shock := _take_hull(x, splash, _combat_source(u, {"id": "ram_splash", "n": "Ram shockwave"}))
-			_quietHit(u, x, splash.hull, shock, "ram_splash"); boonFx(x, "r_shock", "−" + ns(splash.hull), -10)
-			splash_targets.append({"unit": x["id"], "hull": splash.hull, "shield": 0, "absorbed": splash.hull <= 0})
-			if x["hp"] <= 0: killUnit(x, u, false, shock)
-		if not splash_targets.is_empty():
-			emit_structured({"t": "aoe_blast", "kind": "ram_splash", "origin": {"q": int(t["q"]), "r": int(t["r"])}, "faction": str(u["fac"]), "targets": splash_targets})
+			splash_targets.append(_ram_blast_hit(u, x, _hull_loss(x, sd), true))
+	if not splash_targets.is_empty():
+		emit_structured({"t": "aoe_blast", "kind": "ram_splash", "origin": {"q": int(t["q"]), "r": int(t["r"])}, "faction": str(u["fac"]), "targets": splash_targets})
 	if t["hp"] <= 0:
 		t["killCause"] = "big"; killUnit(t, u, false, ram_hit)
 	if u["hp"] <= 0:
