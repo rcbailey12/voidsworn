@@ -910,6 +910,8 @@ const DESK_PAD := 56.0
 const DESK_GAP := 16.0
 const DESK_W := 1730.0              # the AD-4 mock's content width at 1080 (95 px margins)
 const DESK_TILES := 0.456           # the admiral tiles' share of the content width; the dossier takes the rest
+const DeskSplit = preload("res://ui/campaign/desk_split.gd")
+static var desk_split := false      # issue 4824: the NRA-2 desk. It stays off until its right half is built
 var desk_opts_open := false         # the Run options drawer stays open across re-renders until closed
 var _desk_cards: Array = []         # the admiral cards of the last render (front_end_test checks their bottoms)
 var _preview_fac := ""
@@ -958,8 +960,7 @@ func _desk_launch() -> Button:
 	b.pressed.connect(func(): _campaign_action("startRun", aa))
 	Kit.wire_sound(b, cue_role("startRun", "primary"))
 	return b
-func _desk() -> Control:
-	var vs = get_viewport().get_visible_rect().size
+func _desk_host() -> Control:   # both desks: the faction's music preview, and the veil the page stands on
 	var fac = str(C.picked_faction)
 	if _preview_fac != fac:
 		_preview_fac = fac
@@ -969,6 +970,12 @@ func _desk() -> Control:
 	host.theme = Kit.theme(k)
 	var veil = TextureRect.new(); veil.texture = GS.ledger_veil(); veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; veil.stretch_mode = TextureRect.STRETCH_SCALE; veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; host.add_child(veil)
+	return host
+func _desk() -> Control:
+	if desk_split: return DeskSplit.build(self)
+	var vs = get_viewport().get_visible_rect().size
+	var fac = str(C.picked_faction)
+	var host := _desk_host()
 	_desk_compact = vs.y / k < 1000.0
 	var cmp := _desk_compact
 	var cw = minf(vs.x - px(DESK_PAD) * 2, float(px(DESK_W)))
@@ -1077,7 +1084,8 @@ func _tab_crest_fits(f: String, w: float) -> bool:
 	if w / k < 170.0: return false
 	var nm_w := Kit.medium_font().get_string_size(str(C.FACTIONS[f]["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, px(19)).x
 	return nm_w + px(32 + 10 + 24) <= w
-func _crest_tab(f: String, w: float, tab_h: int, crest_on := true) -> Button:
+# split (issue 4824): {mark, size, pad, name_w}. The emblem and the name in capitals, from the left, the same in all six.
+func _crest_tab(f: String, w: float, tab_h: int, crest_on := true, split := {}) -> Button:
 	var found = _find(_acts, "pickFaction", f)
 	if found.is_empty(): return null
 	var picked = C.picked_faction == f
@@ -1093,13 +1101,16 @@ func _crest_tab(f: String, w: float, tab_h: int, crest_on := true) -> Button:
 		cr = TextureRect.new()
 		cr.texture = load("res://portraits/portraits.gd").faction_crest(f) if ResourceLoader.exists("res://portraits/portraits.gd") else null
 		cr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; cr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		cr.custom_minimum_size = Vector2(px(32), px(32)); cr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cr.custom_minimum_size = Vector2.ONE * px(split.get("mark", 32)); cr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cr.modulate = Color(1, 1, 1, 1.0 if picked else 0.85)
 		cr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # 512 px logo at 32 px: mipmaps keep the fine lines clean (issue 3939)
 		h.add_child(cr)
-	var name_w = w - (px(32) + px(10) if crest_on else 0) - px(24)
-	var nl = Kit.label(str(C.FACTIONS[f]["n"]), 19, k, GS.TEXT if picked else GS.TEXT2, Kit.medium_font(), true, name_w / k)
+	var name_w = split.get("name_w", w - (px(32) + px(10) if crest_on else 0) - px(24))
+	var nl = Kit.label(str(C.FACTIONS[f]["n"]), split.get("size", 19), k, GS.TEXT if picked else GS.TEXT2, Kit.medium_font() if split.is_empty() else Kit.head_font(), true, name_w / k)
 	Kit.fit_words(nl, name_w, k)
+	if not split.is_empty():
+		nl.uppercase = true; nl.custom_minimum_size.x = name_w   # capitals are wider than the text Kit.label measured
+		h.alignment = BoxContainer.ALIGNMENT_BEGIN; h.offset_left = px(split.pad); h.add_theme_constant_override("separation", px(split.pad - 2))
 	nl.size_flags_horizontal = Control.SIZE_SHRINK_CENTER; nl.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(nl)
 	b.add_child(h)
 	b.draw.connect(func():
@@ -1131,18 +1142,13 @@ func _portrait_bezel(id, side: float, pad: float) -> PanelContainer:
 	p.add_child(_admiral_portrait(id, side))
 	return p
 
-func _admiral_card(id, w: float) -> Control:
+func _admiral_select(id) -> Button:   # the button under an admiral's face on both desks: the pick, its cue and its hover
 	var a: Dictionary = C.ADMIRALS[id]
-	var owned: bool = C.admiralOwned(id)
-	var picked: bool = C.picked_admiral == id
-	var card := vbox(4 if _desk_compact else 6)
-	card.custom_minimum_size.x = w
 	var found = _find(_acts, "pickAdmiral", id)
 	var select := Button.new()
 	select.disabled = found.is_empty() or found[2] == 0
-	T3.wire_pick(select, picked, k)
+	T3.wire_pick(select, C.picked_admiral == id, k)
 	select.name = "AdmiralPortrait"
-	select.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	select.tooltip_text = str(a["d"])
 	if C.jt(a.get("cmd")): select.tooltip_text += "\n" + str(a.cmd.n) + ". " + _cmd_text(a.cmd, C.picked_faction)
 	# Wave 2E (issue 4019): an unpicked or locked tile's hover says how it differs from the pick (read-only, RULEBOOK 9.9)
@@ -1154,6 +1160,16 @@ func _admiral_card(id, w: float) -> Control:
 		press_tag(select, "pickAdmiral", aa)
 		select.pressed.connect(func(): _campaign_action("pickAdmiral", aa))
 		Kit.wire_sound(select, cue_role("pickAdmiral", "tab"))
+	return select
+
+func _admiral_card(id, w: float) -> Control:
+	var a: Dictionary = C.ADMIRALS[id]
+	var owned: bool = C.admiralOwned(id)
+	var picked: bool = C.picked_admiral == id
+	var card := vbox(4 if _desk_compact else 6)
+	card.custom_minimum_size.x = w
+	var select := _admiral_select(id)
+	select.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card.add_child(select)
 	var narrow_card := w / k < 235.0
 	var row := hbox(8 if narrow_card else 14)
