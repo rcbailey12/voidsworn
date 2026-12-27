@@ -1,6 +1,5 @@
 extends VBoxContainer
-## Issue 1402, reward card layout A "Wreck ledger list" (Ryan's pick, Nov 29 2026; mock-up PR 2259).
-## One row per wreck (ship picture, name, class, its refit and its credits, its number key), then the picked wreck's
+## Issue 4783, salvage hexes. One prize mark per wreck, then the picked wreck's picture, name, class,
 ## cause and its choices, then one button that names the pick. Picking is preview only: nothing is taken until that
 ## button (or Enter). Keys: 1 to 9 pick a wreck, R refit, C credits, T tow, F the ship it goes on, Enter confirms.
 ## Issue 4299: a refit's destination (the hold, or a ship with a slot for it) is a pick too, so the footer keeps one button.
@@ -14,12 +13,14 @@ const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Rules = preload("res://rules/rules.gd")
 const T3 = preload("res://ui/theme/t3_kit.gd")
+const Keel = preload("res://ui/battle/icons/keel_icons.gd")
 const Dialog = preload("res://ui/campaign/t3_dialog.gd")
 const FleetCardStrip = preload("res://ui/campaign/fleet_card_strip.gd")
 const SYTheme = preload("res://ui/theme/shipyard_theme.gd")
 const YardPortrait = preload("res://ui/campaign/shipyard_portrait.gd")
 const PICK_WORDS := {"mod": "Strip for Refit", "cred": "Strip for Credits", "tow": "Tow It Home"}
 const NAME_LIMIT := 30   # a longer ship name would push the footer past the dialog, so the button says "Fit on This Ship"
+const HEX_SIZE := 96
 
 var ui
 var C
@@ -52,8 +53,14 @@ func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	head.add_child(ui.spacer())
 	head.add_child(ui.lbl("%d wreck%s" % [wrecks.size(), "" if wrecks.size() == 1 else "s"], 17, ui.BONE2, null, false))
 	add_child(head)
-	var list := ui.vbox(6) as VBoxContainer
+	var list := HFlowContainer.new()
 	list.name = "WreckList"
+	var gap := Kit.px(12, ui.k)
+	list.add_theme_constant_override("h_separation", gap)
+	list.add_theme_constant_override("v_separation", gap)
+	list.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	list.custom_minimum_size.x = 3 * Kit.px(HEX_SIZE, ui.k) + 2 * gap
+	list.alignment = FlowContainer.ALIGNMENT_CENTER
 	add_child(list)
 	for i in range(wrecks.size()):
 		var row := _row(i)
@@ -78,14 +85,13 @@ func options(i: int) -> Array:
 	return out
 
 
-# What the wreck holds, as a row says it: [the refit's own name, the credits and the tow]. "" where it has none.
+# One slot per possible prize. Only enabled actions count, including the command cap on a tow.
 func offers(i: int) -> Array:
 	var kinds: Array = options(i)
 	var y: Dictionary = wrecks[i]["yield"]
-	var rest := PackedStringArray()
-	if "cred" in kinds: rest.append("+%s %s" % [C.numstr(y["cred"]), C.hullWord()])
-	if "tow" in kinds: rest.append("Tow")
-	return [T3.title_case(C.modName(y["mod"])) if "mod" in kinds else "", " \u00b7 ".join(rest)]
+	return [T3.title_case(C.modName(y["mod"])) if "mod" in kinds else "",
+		"+%s %s" % [C.numstr(y["cred"]), C.hullWord()] if "cred" in kinds else "",
+		"a tow" if "tow" in kinds else ""]
 
 
 func select(i: int) -> void:
@@ -173,43 +179,104 @@ func summary() -> String:
 	return "Nothing to salvage."
 
 
+# The focus ring follows the hex. Only the picked rim is ember, including during Tab travel.
+class WreckHex extends ChoiceScript:
+	var k: float
+	var face := Polygon2D.new()
+	var rim := Line2D.new()
+	var focus_ring := Line2D.new()
+
+	func _ready() -> void:
+		add_child(face)
+		move_child(face, 0)
+		for line in [rim, focus_ring]:
+			line.closed = true
+			line.antialiased = true
+			face.add_child(line)
+		focus_ring.default_color = T3.colour(&"text")
+		focus_ring.width = maxf(1, Kit.px(1, k))
+		resized.connect(_shape)
+		_shape()
+
+	func _shape() -> void:
+		face.polygon = _outline(Kit.px(2, k))
+		rim.points = face.polygon
+		focus_ring.points = _outline(Kit.px(6, k))
+
+	func _outline(inset: int) -> PackedVector2Array:
+		var c := size * 0.5
+		var r := c.x - inset
+		var h := r * (1.0 - T3.CHAMFER_SLOPE)
+		return PackedVector2Array([c + Vector2(0, -r), c + Vector2(r, -h), c + Vector2(r, h),
+			c + Vector2(0, r), c + Vector2(-r, h), c + Vector2(-r, -h)])
+
+	func _style() -> void:
+		super._style()
+		var steel := T3.colour(&"edge_lit" if _hover or has_focus() else &"edge")
+		rim.default_color = T3.colour(&"act") if selected else steel
+		rim.width = Kit.px(3 if selected else 2, k)
+		focus_ring.visible = has_focus()
+		var fill := T3.colour(&"track")
+		if selected: fill = fill.lerp(T3.colour(&"act"), 0.16)
+		if _hover: fill = fill.lightened(0.06)
+		if _mouse_down: fill = fill.darkened(0.28)
+		var lip := fill.lightened(0.09)
+		face.vertex_colors = PackedColorArray([lip, lip, fill, fill.darkened(0.32), fill, lip])
+
+
+func _wreck_class(w: Dictionary) -> String:
+	return str(w.get("cls", C.HULLS.get(w.get("tpl", ""), {}).get("cls", "")))
+
+
 func _row(i: int) -> Control:
 	var w: Dictionary = wrecks[i]
-	var b = ChoiceScript.new()
+	var b := WreckHex.new()
 	b.name = "Wreck%d" % (i + 1)
-	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.ring = GS.focus_ring(ui.k)
+	b.k = ui.k
+	b.custom_minimum_size = Vector2.ONE * Kit.px(HEX_SIZE, ui.k)
+	var blank := StyleBoxEmpty.new()
+	# Align the keys below the marks. Keep the wider money pill between the straight sides.
+	if i < 9: blank.content_margin_bottom = Kit.px(10, ui.k)
+	b.setup(blank, blank, blank, false)
 	b.set_meta("wreck", i)
-	var row := ui.hbox(10) as HBoxContainer
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(_radio(false))
-	var tpl: String = str(w.get("tpl", ""))
-	var cls: String = str(w.get("cls", C.HULLS.get(tpl, {}).get("cls", "")))
-	var fac: String = str(w.get("fac", C.factionOfTpl(tpl) if tpl != "" else ""))
-	if cls != "": row.add_child(_picture(fac, cls, tpl))
-	var who := ui.vbox(2) as VBoxContainer
-	who.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	who.add_child(ui.lbl(str(w["name"]), 18, ui.BONE, ui.font_semi, false))
-	who.add_child(ui.lbl(C.clsName(cls), 17, ui.BONE2, null, false))
-	row.add_child(who)
-	var gives := ui.vbox(2) as VBoxContainer
-	gives.name = "WreckGives"
-	gives.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	gives.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var holds: Array = offers(i)
-	if holds[0] == "" and holds[1] == "": holds[1] = "Nothing to salvage"
-	for n in holds.size():
-		if holds[n] == "": continue
-		var l := (ui.lbl(holds[n], 17, ui.BONE, ui.font_semi, false) if n == 0 else ui.lbl(holds[n], 17, ui.BONE2, null, false)) as Label
-		l.name = ["WreckRefit", "WreckPays"][n]
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		gives.add_child(l)
-	row.add_child(gives)
-	if i < 9: row.add_child(Dialog.cap(ui.keycap(str(i + 1)), ui.k))
-	b.add_child(row)
+	var holds := offers(i)
+	var prizes := holds.filter(func(word): return word != "")
+	var who := str(w["name"])
+	var cls := _wreck_class(w)
+	if cls != "": who += " (%s)" % C.clsName(cls)
+	b.tooltip_text = who + (" has nothing to salvage." if prizes.is_empty() else " offers " + " or ".join(prizes) + ".")
+	var stack := VBoxContainer.new()
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.alignment = BoxContainer.ALIGNMENT_END if i < 9 else BoxContainer.ALIGNMENT_CENTER
+	stack.add_theme_constant_override("separation", 0)
+	b.add_child(stack)
+	var prize := _prize(holds, w["yield"])
+	prize.name = "Prize"
+	prize.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	stack.add_child(prize)
+	if i < 9:
+		var number := Kit.label(str(i + 1), 17, ui.k, ui.BONE2, GS.num(), false)
+		number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		stack.add_child(number)
 	b.pressed.connect(select.bind(i))
 	return b
+
+
+func _prize(holds: Array, payout: Dictionary) -> Control:
+	var mark := "lock"
+	if holds[0] != "": mark = "refit"
+	elif holds[2] != "": mark = "crate"
+	elif holds[1] != "":
+		var purse := "bio_cost" if C._is_chorus() else "credit_cost"
+		return T3.stat_pill(C.numstr(payout["cred"]), "", &"money", purse, ui.k)
+	var icon := TextureRect.new()
+	icon.texture = Keel.glyph(mark)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2.ONE * Kit.px(48, ui.k)
+	icon.self_modulate = T3.colour(&"text_dim" if mark == "lock" else &"text")
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return icon
 
 
 # The wreck as she looks in the yard: her 3/4 render, or her side outline in the yard's tint while no model is installed.
@@ -224,24 +291,16 @@ func _picture(fac: String, cls: String, tpl: String) -> Control:
 	return well
 
 
-func _style_row(b, on: bool) -> void:
-	var boxes := Dialog.pick_boxes(on, ui.k, 12.0, 7.0)
-	var n: StyleBox = boxes["normal"]
-	var h: StyleBox = boxes["hover"]
-	var p: StyleBox = boxes["pressed"]
-	if b.sb_normal == null: b.setup(n, h, p, false)
-	else:
-		# A row is a preview control, never a one-shot action: undo the press lock so it can be picked again.
-		b.disabled = false; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		b.sb_normal = n; b.sb_hover = h; b.sb_pressed = p; b._style()
+func _style_row(b: WreckHex, on: bool) -> void:
+	# Choice buttons lock on press. A preview must accept the next click, even on the same wreck.
+	b.disabled = false
+	b.taken = false
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.set_meta("selected", on)
-	var mark: Control = b.find_child("Mark", true, false)
-	if mark != null:
-		mark.set_meta("on", on)
-		mark.queue_redraw()
+	b.set_selected(on)
 
 
-# Issue 4054 B6: one radio square for the wreck rows and the choices alike, drawn at one fixed size whether picked or
+# Issue 4054 B6: one radio square for the salvage choices, drawn at one fixed size whether picked or
 # not (so rows never shift), never depending on a font's square glyphs. Picked fills in the kit's "picked thing" colour.
 func _radio(on: bool) -> Control:
 	var m := Control.new()
@@ -271,9 +330,20 @@ func _draw_detail() -> void:
 		detail.remove_child(child)
 		child.queue_free()
 	var w: Dictionary = wrecks[selected]; var y: Dictionary = w["yield"]
+	var heading: HBoxContainer = ui.hbox(12)
+	detail.add_child(heading)
+	var cls := _wreck_class(w)
+	var tpl := str(w.get("tpl", ""))
+	if cls != "":
+		var fac := str(w.get("fac", C.factionOfTpl(tpl) if tpl != "" else ""))
+		heading.add_child(_picture(fac, cls, tpl))
+	var who: VBoxContainer = ui.vbox(2)
+	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(who)
 	var title := ui.lbl(str(w["name"]), 20, ui.BONE, ui.font_semi) as Label
 	title.name = "WreckTitle"
-	detail.add_child(title)
+	who.add_child(title)
+	if cls != "": who.add_child(ui.lbl(C.clsName(cls), 17, ui.BONE2))
 	var why := _cause(w)
 	if why != "":
 		var cause := ui.lbl(why, 17, ui.BONE2) as Label

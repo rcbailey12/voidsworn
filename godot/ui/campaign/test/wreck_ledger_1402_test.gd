@@ -137,17 +137,14 @@ func run() -> void:
 	Kit.sound = old_sound
 	check(ear.heard == ["ui_click", "ui_click"], "wreck and salvage presses each click once without hover")
 	ear.free()
-	var words := texts(list)
-	for name in ["Cordon destroyer", "Meridian picket", "Vanguard cruiser", "Dominion battleship"]:
-		check(words.contains(name), "the ledger lists the " + name)
+	var names := ["Cordon destroyer", "Meridian picket", "Vanguard cruiser", "Dominion battleship"]
 	for i in 4:
-		# Issue 4299: a row names its own refit and its own pay, so two wrecks can be compared without opening either.
+		# The hex names its own refit and pay on hover. The selected wreck shows its hull below.
 		var yields: Dictionary = l.wrecks[i]["yield"]
-		var row_words := texts(list.get_child(i))
+		var row_words: String = list.get_child(i).tooltip_text
+		check(row_words.contains(names[i]), "the ledger lists the " + names[i])
 		check(row_words.contains(l.T3.title_case(C.modName(yields["mod"]))) and row_words.contains("+%s credits" % C.numstr(yields["cred"])),
 			"row %d names its refit and its credits (%s)" % [i + 1, row_words.replace("\n", " / ")])
-		var art: TextureRect = list.get_child(i).find_child("Hull", true, false)
-		check(art != null and art.texture != null, "row %d shows its hull outline" % (i + 1))
 		check(texts(list.get_child(i)).contains(str(i + 1)), "row %d shows its number key" % (i + 1))
 	var card := texts(ui.modal_box)
 	# Issue 4030 R3: battle pay and the node's spoils read as one credit total; the split is the line's hover.
@@ -275,6 +272,10 @@ func real_input_check() -> void:
 	victory(4)
 	await frames()
 	var list: Node = ledger().find_child("WreckList", true, false)
+	for i in 4:
+		ledger().select(i)
+		var art: TextureRect = ledger().detail.find_child("Hull", true, false)
+		check(art != null and art.texture != null and texts(ledger().detail).contains(ledger().wrecks[i]["name"]), "row %d shows its hull outline" % (i + 1))
 	await click(list.get_child(0))
 	await click(list.get_child(1))
 	await click(list.get_child(0))
