@@ -23,7 +23,7 @@
         "Glasswrights move after the shot. Keep a battery on their escape lane."
       ],
       "eclipse": [
-        "That's the fleet draining Vesper. All batteries, fire as you bear.",
+        "That's the fleet draining Vesper. All batteries, fire on lock.",
         "If an Eclipse wreck lights up again, put the next salvo through it."
       ]
     },
@@ -123,10 +123,10 @@
       ],
       "chorus": [
         "The Chorus is hailing us in a voice we keep on glass.",
-        "Hold the swarm at long focus. Their acid pits bone-pearl."
+        "Hold the swarm at long focus. Their acid etches bone-pearl."
       ],
       "glasswrights": [
-        "That was my family's countersign. Please return it before we fire.",
+        "That was my family's countersign. Please answer with our family colors.",
         "Our kin know the same angles. Keep light on the first shield we touch."
       ],
       "eclipse": [
@@ -164,498 +164,498 @@
   "by_objective": {
     "sunward": {
       "ambush": [
-        "Contacts on both flanks, it's an ambush! Pick one wing, punch straight through it, and don't get boxed!",
-        "They jumped us from two sides! Pivot the escorts fast and roll one claw before the other closes!"
+        "Guns on both flanks. Swing the line around and give the nearer wing Vesper iron.",
+        "Follow my burners through the nearer wing before they catch us in the crossfire."
       ],
       "defend": [
-        "That station's packed with frontier techs! Form a screen around its hull and don't let them close!",
-        "Keep every hostile ship off that station perimeter! Hold six rounds and the defense grid stays standing!"
+        "Station crew, keep those batteries hot. We'll hold them off through round six.",
+        "Put Vesper iron between their guns and those station windows."
       ],
       "hunt": [
-        "Their flagship's spooling up a jump drive! Ignore the noise and slag her engines before round six!",
-        "Command hull's trying to run! Push every fast mount forward and pin her before she slips out!"
+        "Their flagship jumps at the end of round six. Gunners, you've got that long to break it.",
+        "Sight past the escorts and burn that flagship down before it jumps."
       ],
       "intercept": [
-        "Enemy supply haulers making a break for the far edge! Cut across their lane and drop them fast!",
-        "Don't let those transports reach their jump point! Burn past their escorts and crack their cargo bays!"
+        "Those transports are running for the edge. Cross their path and let the flank guns work.",
+        "Let those escorts go by until you've got the transports square in your sights."
       ],
       "break": [
-        "We don't need to kill every hull here, just punch through to the far edge! Push hard and jump clear!",
-        "Breakthrough lane's on the far rim! Keep engines hot, shove past their screen, and get our ships across!"
+        "Cut us a jump lane through their line wide enough for the slow ships.",
+        "They're coming up behind us. Get half the fleet to the far edge and we jump clear."
       ],
       "hold": [
-        "Put a solid hull right on that relay and kick anyone else off! Three clean rounds and the signal's ours!",
-        "Control that central relay hex! Plant an armored ship beside it and blast anybody who edges close!"
+        "One ship tight against the relay. The rest of us buy that crew three clear rounds.",
+        "Who's got iron enough to hold that relay for three clear rounds?"
       ],
       "flagship": [
-        "Cut the head off and the rest'll scatter! Put every heavy mount straight onto their flagship!",
-        "Ignore the small picket corvettes! Crack their flagship and watch the whole column break!"
+        "Bring down their flagship and watch the rest run for the jump lane.",
+        "Turn the line across their flagship's path. I want every flank gun on that hull."
       ]
     },
     "meridian": {
       "ambush": [
-        "Hostile pincer confirmed on dual bearings. Collapse one enemy group immediately to prevent crossfire.",
-        "Our column has entered an ambush pocket. Consolidate shields and eliminate the weaker flank first."
+        "Ambush on two flanks. Sync the column on the smaller group and fire in sequence.",
+        "Two sets of firing arcs. The Registry advises we leave the overlap immediately."
       ],
       "defend": [
-        "Allied station integrity is primary priority. Establish a closed defensive ring and repel close-range intruders.",
-        "Maintain guard positions around the station hull until round six concludes. Do not chase distant decoys."
+        "Station defense takes precedence through round six. Intercept anything nearing the ring.",
+        "Clear the station ring so its batteries can fire in sync with the column."
       ],
       "hunt": [
-        "Target command vessel is spooling escape drives. Allocate full forward thrust and disable it prior to round six.",
-        "The hostile flagship is attempting egress. Bypass non-essential escorts and terminate its jump cycle."
+        "Their flagship jumps after round six. Move it to the top of every firing list.",
+        "I want synchronized fire on that flagship from now until its jump window opens."
       ],
       "intercept": [
-        "Hostile logistics transports are transiting toward the far jump edge. Intercept and neutralize them before exit.",
-        "Priority targets are the cargo vessels. Do not allow their escort screen to delay interception."
+        "Plot an intercept that gives us two volleys before the transports reach the exit.",
+        "The transports are unarmed and have priority. Please acknowledge both parts of that order."
       ],
       "break": [
-        "Mission parameters specify transit, not attrition. Advance capital units to the far extraction edge immediately.",
-        "Force a corridor through their picket line and clear the designated exit hexes with minimal delay."
+        "Half the column must reach the exit. Send the fastest ships on the first pulse.",
+        "Pursuit arrives in round three. The Admiralty expects us through the gap by then."
       ],
       "hold": [
-        "Position an uncontested unit adjacent to the central relay for three consecutive cycles. Deny enemy proximity.",
-        "Secure the relay perimeter and hold it unchallenged. Clear all hostile signatures within one hex."
+        "The Registry needs three uncontested rounds with one ship beside the relay.",
+        "Every hostile within one hex of the relay costs us time. Clear that radius."
       ],
       "flagship": [
-        "Hostile command cohesion is centralized in one vessel. Concentrate all primary batteries on their flagship.",
-        "Neutralizing the enemy flagship will terminate local resistance. Assign full fleet focus to the lead hull."
+        "The Registry predicts a rout if their flagship falls. Test that projection.",
+        "Confirm the flagship on your link and fire on the next pulse."
       ]
     },
     "hullbreakers": {
       "ambush": [
-        "They tried to box us in! Smash the closer flank right in the teeth and take both hauls!",
-        "Contacts front and back! Pick the softer flank, rip straight through, and turn their trap inside out!"
+        "Ion wakes on both sides. Turn the whole pack on the closer trail.",
+        "Two packs closing. Break one jaw of the trap and hunt the other."
       ],
       "defend": [
-        "Keep their hands off our stash station! Park heavy claws on the perimeter and chew anyone who drifts close!",
-        "That rig's holding our repair bays! Hold them off for six rounds and strip whatever breaks on its guns!"
+        "Until the end of round six we hunt anything that comes near that station.",
+        "That station welds our plate. Any hull that comes near pays for the next layer."
       ],
       "hunt": [
-        "Their big prize is trying to bolt! Burn thrusters red and tear her engines off before she jumps!",
-        "That fat flagship thinks she can outrun us! Corner her before round six or we lose the best plate!"
+        "Their flagship jumps at the end of round six. I want its drive coils.",
+        "Stay in the flagship's plume until you're close enough to tear it apart."
       ],
       "intercept": [
-        "Fat cargo haulers running for the edge! Forget the guards, crack those freighters before they jump out!",
-        "Easy loot trying to slip past us! Cut off those transports and pop their holds wide open!"
+        "Those transports run heavy. Cut ahead of them and let the cargo come to us.",
+        "Spread the pack across the haulers' path and let them run into our claws."
       ],
       "break": [
-        "No need to chew through all of them! Shove past their front line and jump clear across the far edge!",
-        "Green exit's right past their guns! Ram a hole straight through and haul our hulls out!"
+        "Punch through to the exit. Any plate you stop to strip stays here with you.",
+        "More drives behind us. Get half the pack through the gap to the jump line."
       ],
       "hold": [
-        "Park our toughest cruiser on that relay and smack anyone else who tries to claim it!",
-        "Three rounds sitting next to that beacon and the sector codes are ours. Keep their escorts back!"
+        "Put the thickest bow beside that relay. We need three clear rounds there.",
+        "Stay beside the relay and knock every rival out of claw reach."
       ],
       "flagship": [
-        "Drop their boss ship and the little ones'll bolt! Dump every rocket straight onto the big hull!",
-        "One big kill ends the whole brawl! Go straight for their flagship's throat!"
+        "All that chatter leads to one flagship. Break it and the rest will scatter.",
+        "First through the flagship's hull gets the pick of its plate."
       ]
     },
     "chorus": {
       "ambush": [
-        "Heat closes from both sides. Crush the nearer column before their fire crosses.",
-        "Prey circles our bio-fleet. Rush one side together. Feed before the other arrives."
+        "Trapped between two fires, we bite through the weaker side.",
+        "Prey on either side. We turn every mouth toward the nearer scent."
       ],
       "defend": [
-        "Cling to the friendly station. Melt any shell that comes close.",
-        "Hold the station ring for six cycles. Feed on anything that comes close."
+        "We curl around the station's warmth. Nothing touches it through round six.",
+        "We cover the warm station with our thickest hide."
       ],
       "hunt": [
-        "Their lead jump drive burns. Tear it out before cycle six!",
-        "The richest core flees. Leave the small shells. Swallow the leader!"
+        "We taste the jump building in their flagship. It escapes after round six.",
+        "We crush the flagship's hot heart before it jumps."
       ],
       "intercept": [
-        "Slow supply hulls near the far edge. Cut across. Crack them before they slip away!",
-        "Thick cargo. Warm cores. Cut them off before the jump boundary!"
+        "The transports are heavy with food. We cut across their path.",
+        "We bite through the fleeing transports where their shells are soft."
       ],
       "break": [
-        "Skip the escorts. Burn through their line. Slip out the far lane!",
-        "Push our heaviest hulls through the gap. Burn clear past the green edge."
+        "We smell pursuit. Half the brood must reach the far edge.",
+        "We pass the prey with our mouths shut. The jump lies beyond."
       ],
       "hold": [
-        "Set a thick hull by the relay. Keep prey clear for three cycles.",
-        "Take the central spire. Keep strange heat away for three clean cycles."
+        "We press against the relay. Three pulses with only our scent.",
+        "We coil beside the relay to keep strange heat away."
       ],
       "flagship": [
-        "Pour every acid thorn onto their flagship. Eat the lead mind. The little hulls will scatter.",
-        "One hot core holds their line. Crack the flagship. Watch the rest flee."
+        "We feel one throat calling the others. We tear the flagship open.",
+        "Their flagship beats in every shell. We stop that pulse."
       ]
     },
     "glasswrights": {
       "ambush": [
-        "Dual contacts closing from opposing arcs. Collapse the nearer group quickly before they bracket our mirrors.",
-        "An ambush pocket. Pivot smoothly, blind one flanking wing, and refuse to fight on two fronts."
+        "They're closing from both sides. Bring the nearer wing into focus and slip past it.",
+        "Please turn every mirror to one side before they catch us in the crossfire."
       ],
       "defend": [
-        "Shield that station with clean overlapping arcs. Keep hostile hulls off its perimeter until round six clears.",
-        "Do not let their lead ships touch the station's outer ring. Trim them back with long-range fire."
+        "Keep them clear of the station through round six. There are families behind that glass.",
+        "Keep their ships beyond the station ring where we can work at long focus."
       ],
       "hunt": [
-        "Their flagship is charging an escape burn. Focus long lenses on her drives before round six expires.",
-        "Pin that fleeing command vessel quickly. Once she clears jump cooldown, this entire chase is wasted."
+        "Their flagship jumps at the end of round six. Keep its hull in focus until it breaks.",
+        "Follow the light of the flagship's drives and cut through its hull before it jumps."
       ],
       "intercept": [
-        "Unarmed transports crossing toward the far rim. Slice through their lane and stop them before they exit.",
-        "Ignore the escort posturing. Line up clean shots on those cargo hulls before they reach the edge."
+        "Forgive us. Those transports are unarmed and we have to stop them.",
+        "Keep the transports in focus, however brightly the escorts flare."
       ],
       "break": [
-        "Our goal is passage, not a prolonged duel. Slip past their screen and cross the far exit hexes.",
-        "Bend around their heavy bows and push enough hulls across the extraction rim to clear the trap."
+        "Slip through that seam in their formation and jump from the far edge.",
+        "Half our ships must reach the exit. Please give the slowest a clear line."
       ],
       "hold": [
-        "Hold one vessel cleanly beside the central relay and keep hostile hulls off it for three cycles.",
-        "Secure the relay hex with steady spacing. Deny their escorts any foothold near the spire."
+        "One ship beside the relay, please. Hold their fleet at long focus.",
+        "Keep our mirrors close to the relay for three clear rounds. Let no other light in."
       ],
       "flagship": [
-        "Break their flagship and the rest of that formation loses its nerve. Focus every prism on the lead vessel.",
-        "One precise strike on their command hull ends this cleanly. Direct all mirrors to their leader."
+        "If we turn every lens on the flagship, we can spare the others.",
+        "Forgive us. Breaking that one flagship will send the rest of them home."
       ]
     },
     "eclipse": {
       "ambush": [
-        "Hostile wings closing from two vectors. Concentrate fire on the closer group before their arcs intersect.",
-        "A double envelopment. Maintain calm spacing, dismantle one pincer immediately, and rotate."
+        "Both wings converge. Fold through one and fire back along its course.",
+        "I lost a frame to crossfire once. Turn all our guns on the nearer wing."
       ],
       "defend": [
-        "Form a steady perimeter around the allied station. Prevent enemy hulls from docking against its ring for six cycles.",
-        "Hold the station line intact until round six ends. Let their impatient ships wear themselves down."
+        "Keep the station clear through round six. The minds within are in our care.",
+        "Guard the station perimeter for the sake of those who have yet to wake."
       ],
       "hunt": [
-        "Their flagship is preparing an emergency jump. Cut her propulsion before round six closes.",
-        "Do not let the enemy leader escape into deep lanes. Focus every forward beam on her hull now."
+        "Their flagship jumps at the end of round six. Direct every null cannon at it.",
+        "Fold ahead of the fleeing flagship. I would prefer a short pursuit this century."
       ],
       "intercept": [
-        "Hostile supply hulls moving toward the far boundary. Destroy the transports before they exit the grid.",
-        "Their cargo ships are the actual prize here. Bypass the picket corvettes and break the convoy."
+        "Fold across the transports' path and destroy them short of the jump boundary.",
+        "I remember the last convoy out of Ardent. Target the transports."
       ],
       "break": [
-        "Attrition serves no purpose on this lane. Drive half our hulls cleanly across the far exit rim.",
-        "Clear a narrow corridor through their screen and transit to the green jump hexes."
+        "Get half our ships to the far edge. We did not wake for a war here.",
+        "Fold through their line to the exit and leave our pursuers firing at empty space."
       ],
       "hold": [
-        "Place an armored frame next to the central relay and hold it uncontested for three cycles.",
-        "Occupy the relay perimeter. Keep hostile ships beyond one hex until the link locks in."
+        "Place a ship beside the relay. Three uncontested rounds will suffice.",
+        "After forty centuries we can spare a little time to keep intruders off a relay."
       ],
       "flagship": [
-        "Sever their command vessel and the escorts will disengage. Focus all corona arrays on their flagship.",
-        "One flagship down ends this engagement cleanly. Ignore the peripheral hulls and concentrate fire."
+        "Destroy the flagship. The others may keep what time they have.",
+        "Let their flagship be the last hull our null guns have to open here."
       ]
     }
   },
   "outcome": {
     "sunward": {
       "win_clean": [
-        "Not a single ship lost, and every crew still breathing! That's how Vesper flies!",
-        "Clean sweep, zero empty bunks on the roster. Refuel and push down the lane!"
+        "Every ship answered the dawn horn. Send that much home to Vesper.",
+        "Read the roll again, would you? I like it when every ship answers."
       ],
       "win_bloody": [
-        "We held the lane, though we paid heavy in steel and names. Pull the survivors aboard before we jump.",
-        "Ugly win, half our bulkheads venting smoke. Patch the leaks and write down who didn't make it."
+        "Bring me the chalk. I promised I'd write the first name myself.",
+        "Keep listening for pods until you're sure that's just static."
       ],
       "win_fast": [
-        "Over before our radiators even hit red! Didn't even give them time to form up!",
-        "Three rounds and the lane's wide open! Keep that momentum rolling into the next jump!"
+        "Stand down, gunners. I can still see frost on the radiator slats.",
+        "Quick work. Signals, send the all clear right behind the warning."
       ],
       "win_last_stand": [
-        "One hull still floating and it's ours! Someone get damage control on every bulkhead right now!",
-        "Down to our last ship, still flying, still firing. Tell Vesper we refused to go down!"
+        "If we're the only ship left to sound the dawn horn, give it all the air we've got.",
+        "One hull left to carry the roll. Pass me another stick of chalk."
       ]
     },
     "meridian": {
       "win_clean": [
-        "Engagement concluded with zero friendly hull losses. Exemplary discipline across the column.",
-        "Flawless execution. Log zero casualties and resume transit on schedule."
+        "Registry, strike every hull number from the projected loss column.",
+        "Every ship answered on the first pulse. Cancel the search pattern."
       ],
       "win_bloody": [
-        "Objective secured at substantial material cost. Initiate emergency hull stabilization and update the loss roll.",
-        "Victory confirmed, though attrition exceeded projection. Consolidate surviving crews and proceed."
+        "The Registry finds the cost acceptable. Give me the list, Lieutenant.",
+        "Leave the lost ships on my display a little longer, please."
       ],
       "win_fast": [
-        "Hostile resistance collapsed well ahead of schedule. Minimal ordnance expended. Advance immediately.",
-        "Rapid neutralization confirmed. Record the intercept duration for Meridian review."
+        "The victory report reached Meridian ahead of our request for support.",
+        "Engagement complete. Registry, your opening projection is still coming through."
       ],
       "win_last_stand": [
-        "Single surviving vessel holding the field. Objective achieved. Request immediate reinforcement at the next berth.",
-        "All escorts lost, command vessel still operational. The lane remains under Directorate control."
+        "One ship reporting. Registry, please stop polling the others.",
+        "Registry, amend the formation order. There's only one of us left."
       ]
     },
     "hullbreakers": {
       "win_clean": [
-        "Not a scratch worth crying over, and look at all those drifting wrecks! Best haul all week!",
-        "Zero ships lost and a whole field of free plate! Somebody break out the welding torches!"
+        "Every drive in the pack still burns. That's how we hunt in the belt.",
+        "Count the plumes. We brought back every hull we took out of Rattlehold."
       ],
       "win_bloody": [
-        "Brutal brawl, lost good crews and half our paint, yet we're the ones stripping the wrecks!",
-        "Took a beating to win that scrap pile. Bolt their intact armor over our holes and keep moving!"
+        "Strip our dead first. Their plate stays with the pack.",
+        "We took the field. Cut the pack marks off our wrecks before the next hunters come."
       ],
       "win_fast": [
-        "Barely warmed up the guns and they're already drifting! Fastest haul yet!",
-        "Didn't even last three rounds! Either we're getting meaner or their plating's getting softer!"
+        "Their first distress call is still repeating. The hunt's over.",
+        "They broke before our first drive plume had time to fade."
       ],
       "win_last_stand": [
-        "Only one ship left kicking, and we still took the field! Try laughing at us back in Rattlehold now!",
-        "Everyone else is drifting, our hull's held together by grit and rivets, and we STILL won!"
+        "One drive trail out of here. Let the other packs guess what it cost.",
+        "When I called the pack after we won, I heard only my own growl."
       ]
     },
     "chorus": {
       "win_clean": [
-        "Not one spore lost. The field is thick with split alloy. Feed before we jump.",
-        "Our carapaces hold. Their hulls cool into food. The bio-fleet grows heavier."
+        "We count by touch. Every hide we sent out brushes ours.",
+        "We draw the brood close. Every familiar scent is here."
       ],
       "win_bloody": [
-        "Torn shells across the bio-fleet. Still enough warm tissue to feed and regrow.",
-        "A costly bite. Draw our torn shells and their broken metal into the vats."
+        "We gather our cold flesh to feed the next brood.",
+        "We carry the lost in our bellies. Their heat stays with us."
       ],
       "win_fast": [
-        "Their reactors hadn't cooled. A clean meal. Push on while Hunger runs hot.",
-        "They broke fast. Strip the warm metal. Follow the next heat trail."
+        "So brief a hunt. We still taste the jump.",
+        "We finish the hunt while our first spores are warm."
       ],
       "win_last_stand": [
-        "One bio-ship among cold wrecks. Enough warm flesh to grow a new bio-fleet.",
-        "Nearly burned away. One core still beats. Feed until the bio-fleet returns."
+        "One heart beats. We curl around it with all that remains.",
+        "We reach for the brood. We find only our own warm skin."
       ]
     },
     "glasswrights": {
       "win_clean": [
-        "Every hull intact, every mirror clear. That is how craft answers brute force.",
-        "Zero losses and clean optical discipline throughout. Recover our wings and continue."
+        "Every ship sent its own color back. Look at the whole mosaic.",
+        "Please let the kiln-flocks know that every ship has answered."
       ],
       "win_bloody": [
-        "We hold the lane, though centuries of hull craft lie shattered behind us. Gather the salvage with care.",
-        "A steep price in ancient glass. Stabilize the surviving hulls before we move deeper."
+        "Recover the glass that holds their voices first. The kilns can wait.",
+        "The lane is ours. Turn the mirrors to the caskets, one at a time."
       ],
       "win_fast": [
-        "Three cycles and the alignment was never even threatened. Clean work. Keep our edge sharp.",
-        "Resolved with minimal waste and crisp focus. Let the drives cool and advance."
+        "The fighting ended before the first range mark faded from my lens.",
+        "So soon? I had only just brought the second lens into focus."
       ],
       "win_last_stand": [
-        "One vessel left shining over the field. Even a single intact mirror can finish the crossing.",
-        "Our escorts are gone, yet the lane is clear. Hold steady until we reach a safe berth."
+        "Just one ship left to send the signal. I'll give it every color we carried.",
+        "One reflection where the fleet used to be. Please bring our last ship around."
       ]
     },
     "eclipse": {
       "win_clean": [
-        "Zero chassis lost and minimal repair draw. Efficient progress toward the Hollow Sun.",
-        "Not a single restoration required. The column remains whole and on timetable."
+        "Every ship answers. For once I need ask nothing of the Archive.",
+        "Preserve this image of the fleet intact. I would like to keep it."
       ],
       "win_bloody": [
-        "Heavy hull attrition, though the Archive retained every stamp. Dispatch the spare frames and recover.",
-        "Costly engagement. Several frames will need rebuilding, yet the corridor is finally ours."
+        "Find me the last moment in the Archive when we were all still here.",
+        "Check the last backups. I will tell the restored what they missed."
       ],
       "win_fast": [
-        "Brief resistance, cleanly extinguished. Little time lost on the road to noon.",
-        "Cleared inside three cycles. Their hurried maneuvers barely scratched our bows."
+        "It took longer to wake this frame than to win the battle.",
+        "The battle is over. Ardent's noon is still on the bridge glass."
       ],
       "win_last_stand": [
-        "One chassis still operational over silent space. As long as one mind-stamp stands, the Archive endures.",
-        "Every escort reduced to slag, yet our hull remains standing. Upload the stamps and press onward."
+        "A single ship answers. I will wait through the delay once more.",
+        "This vessel alone remains. Play the last transmission from each of the others."
       ]
     }
   },
   "events": {
     "sunward": {
       "ram_kill": [
-        "Right through their midships! Check our forward welds, that's one less gun shooting back!",
-        "Caved their whole flank in! That's what Vesper iron does at full burn!"
+        "Their hull gave way first. Get a damage report from the bow.",
+        "We drove Vesper iron clean through them. Look for pods in the wreckage."
       ],
       "enemy_risen": [
-        "Wait, that Eclipse wreck's powering back up! Hit it again before its swarms seal the hull!",
-        "Their dead hull just got back on its thrusters! Put fire on it right now!"
+        "That wreck's lit up again. Gunners, you know the range.",
+        "I saw that hull break. Now it's turning toward us. Hit it again."
       ],
       "enemy_cmd_warn": [
-        "Power spike on their flagship! They're lining up a heavy command play, brace your screens!",
-        "Watch their command hull, big energy surge building! Spread out and get ready to soak it!"
+        "Signals caught a command from their flagship. We've got one round to stop it.",
+        "Put every gun you've got on that flagship before it gives the word."
       ],
       "enemy_flee": [
-        "One of theirs just bolted out of the lane! Keep pushing, they're cracking!",
-        "Look at that coward spooling up to run! Let 'em jump and hammer whoever stayed!"
+        "One of theirs jumped clear. Save the charge in those guns.",
+        "One of theirs got away. I hope they've got somewhere warm to go."
       ],
       "reinf_enemy": [
-        "Fresh enemy jump signatures on the far rim! Don't panic, swing an escort to meet them!",
-        "They called in backup! Tighten up the line and finish what's in front of us fast!"
+        "Another jump flash on their side. Gunners, mark the new arrival.",
+        "Keep your sights where they are, gunners. I'll take the ship that just jumped in."
       ],
       "reinf_ally": [
-        "Friendly transponder jumping in on our side! Good timing, patrol, pick a target and open up!",
-        "Garrison ship just dropped out of jump to back us! Put them on our flank!"
+        "I know that call sign. Good to have you on my flank again.",
+        "Make room in the line for the patrol that just jumped in."
       ],
       "flare": [
-        "Solar flare just blew every shield on the board! Bare hull fighting this round, make every shot count!",
-        "Deflectors are fried across both fleets! Hammer their unshielded armor before the flare clears!"
+        "Flare took the screens. Get the thin hulls behind iron.",
+        "That flare's left us fighting on bare iron for a round, gunners."
       ],
       "deadstar": [
-        "Watch that dead star's gravity well! Ride the outer slingshot, and don't drift onto the rim!",
-        "The dead star's pulling hard on our thrusters. Use the gravity assist and keep clear of the tear zone!"
+        "The dead star will give us speed. Stay off the rim or it'll peel the iron off us.",
+        "My first pilot taught me this turn. Take the dead star wide or the rim takes you."
       ]
     },
     "meridian": {
       "ram_kill": [
-        "Kinetic impact destroyed the hostile hull. Irregular method, though the result is acceptable.",
-        "Hostile ship crushed on impact. Inspect forward bulkheads and return to firing spacing."
+        "Collision destroyed the target. Registry, credit the pilot with the kill.",
+        "We crushed their hull. Forward sections, report cabin pressure."
       ],
       "enemy_risen": [
-        "Disabled Eclipse hull has resumed power output. Redirect fire immediately to terminate its repair cycle.",
-        "Automated restoration confirmed on an enemy wreck. Suppress it before full shielding returns."
+        "Registry, reinstate that target. The wreck just answered a command signal.",
+        "Resend the firing solution for the ship we just declared destroyed."
       ],
       "enemy_cmd_warn": [
-        "Hostile flagship telemetry indicates an imminent command directive. Prepare defensive countermeasures.",
-        "Command surge detected on the enemy leader. Adjust shield facings prior to next cycle."
+        "Enemy command due next round. Give the flagship priority on every link.",
+        "Their flagship is sending orders. We have one round to remove the sender."
       ],
       "enemy_flee": [
-        "One hostile vessel has broken formation and exited the grid. Maintain pressure on remaining contacts.",
-        "Enemy withdrawal logged. Do not pursue. Consolidate fire on active threats."
+        "One hostile withdrew. Strike it from the firing list and hold formation.",
+        "Registry, log the jump vector of the ship that just withdrew."
       ],
       "reinf_enemy": [
-        "Additional enemy tonnage detected entering the perimeter. Recalculate target priority immediately.",
-        "Hostile reinforcements have cleared jump arrival. Hold column integrity and engage."
+        "New hostile on scan. Send its firing arcs to every visor.",
+        "Add the incoming hostile to the column's firing schedule."
       ],
       "reinf_ally": [
-        "Sector garrison detachment has arrived on our flank. Assign them immediate screening duty.",
-        "Allied patrol vessel integrated into tactical net. Proceed with coordinated fire."
+        "Patrol ship, welcome. Please sync your guns to the blue pulse.",
+        "Assign our new patrol ship the next open slot in the firing order."
       ],
       "flare": [
-        "Stellar flare has collapsed all shield emitters field-wide. Focus armor-piercing fire while defenses are offline.",
-        "Shield grids offline across both fleets for this cycle. Exploit exposed enemy hulls immediately."
+        "The solar flare has cost the entire column one round of deflector coverage.",
+        "The flare dropped every shield. Advance our firing schedule."
       ],
       "deadstar": [
-        "Gravitational shear detected along the dead star rim. Exploit the outer slingshot vector and avoid inner drift.",
-        "Local stellar mass is distorting maneuver plots. Keep all units clear of the tidal crush ring."
+        "The dead star offers a gravity assist. Keep a safe margin from the rim.",
+        "The Registry's shortest route clips the rim of the well. I'm overruling it."
       ]
     },
     "hullbreakers": {
       "ram_kill": [
-        "Split that tin can right down the spine! Who else wants a taste of our bow?",
-        "Smashed clean through their hull! Scrap teams'll be picking bolts out of our prow for weeks!"
+        "Whoever split that hull along the weld leads the next charge.",
+        "Their hull broke across our bow. Mark the kill in the plate."
       ],
       "enemy_risen": [
-        "Hey, that dead violet-black wreck just lit back up! Smash it harder so it stays junk!",
-        "Damn Eclipse ghosts won't stay broken! Dump another volley into that rising hull!"
+        "Strike that kill off the count. The wreck's moving.",
+        "Violet again in the seams. Break that hull into smaller pieces."
       ],
       "enemy_cmd_warn": [
-        "Their big boss ship's charging something nasty! Angle your heavy plate and brace!",
-        "Sensors screaming off their flagship! Big move coming next round, don't bunch up!"
+        "Their flagship just broke silence. Kill it before the next round.",
+        "Hear that burst across the band? Their leader's calling the next move."
       ],
       "enemy_flee": [
-        "One of 'em's bolting! Aw, there goes a perfectly good pile of salvage!",
-        "Look at that runner burning for home! Break the rest before they all chicken out!"
+        "Keep that runner's drive trace for the next hunt.",
+        "Let that one run. It carries the pack's warning."
       ],
       "reinf_enemy": [
-        "More targets just jumped in! Good, I was worried we'd run out of plate to strip!",
-        "Fresh enemy hull dropping in on the far side! More guns, more loot!"
+        "A fresh plume on their flank. Turn the listening dishes that way.",
+        "Watch the bow on that new one. It's already looking for a gap."
       ],
       "reinf_ally": [
-        "Look who finally showed up to help! Don't steal the best wrecks, newcomer, just shoot!",
-        "Friendly raider dropping in on our flank! Grab a target and join the brawl!"
+        "I hear the pack call in that jump static. Let them through.",
+        "One of ours just jumped in. Send it wide to catch the runners."
       ],
       "flare": [
-        "Solar flare stripped every shield on the field! Bare metal against bare metal, just how we like it!",
-        "No shields left for anybody this round! Open up with everything while their armor's naked!"
+        "Flare took the shields. Now we find out who welded their plate.",
+        "No shields this round. Pick a seam and put a rocket in it."
       ],
       "deadstar": [
-        "That dead star's tugging hard! Ride its rim for extra speed, just don't get sucked into the grinder!",
-        "Careful around the dead star's well, crews! Great slingshot if you don't let it peel your hull!"
+        "The dead star pulls harder than Ashfall. Keep off the rim.",
+        "Take the speed the well gives us. The rim strips plate faster than we do."
       ]
     },
     "chorus": {
       "ram_kill": [
-        "Our bone-plate split their hot reactor. The bio-fleet gets the splinters.",
-        "Their shell cracked on impact. Taste the heat. Push into the gap!"
+        "Their shell splits against our bone. We taste the heat inside.",
+        "We drove our teeth straight through. Already the wound tastes cold."
       ],
       "enemy_risen": [
-        "Dead violet-black metal knits again. Rush it. Choke its cold repair dust!",
-        "That Eclipse shell rises again. Bite deeper into the core. Keep it cold."
+        "We felt that shell go cold. Now we feel it stir again.",
+        "We taste fresh heat in a shell we already cracked."
       ],
       "enemy_cmd_warn": [
-        "Heat builds in their lead hull. Spread the bio-fleet before it bursts.",
-        "Their command core runs hot. Brace our chitin for the blast."
+        "A pulse gathers in their flagship. We have one round.",
+        "We feel their lead throat tighten around an order."
       ],
       "enemy_flee": [
-        "One wounded hull slips into the cold. Close on the heat that's left.",
-        "Fear split their line. Leave the cold runner. Finish the nearer hulls."
+        "One hot trail ends in a jump. We remember its taste.",
+        "We still taste fear where the fleeing shell was."
       ],
       "reinf_enemy": [
-        "More warm metal drops out of jump. Fresh cores in our feeding ground.",
-        "Another enemy hull. Shift a flank bio-ship toward the fresh heat."
+        "We taste a new heat behind the prey. Another mouthful for us.",
+        "A jump burns our pores. The new scent belongs to them."
       ],
       "reinf_ally": [
-        "A friendly hull breaks cover. Close the ring on that warm flank.",
-        "Our kin taste the kill. One more hull joins the lane. Feed together."
+        "We open the ring to a familiar scent.",
+        "Our scent comes through the jump. The brood grows another throat."
       ],
       "flare": [
-        "The flare strips every shield. We never needed them. Bite the bare hulls!",
-        "The star burns out their deflectors. Rush their bare steel!"
+        "The flare burns through every shield. We taste bare hull.",
+        "We drink the flare. Nothing screens the prey this round."
       ],
       "deadstar": [
-        "The dead star pulls at our steering vents. Ride its curve for speed. Keep clear of the tearing rim.",
-        "Ardent's corpse stirs the drift. Take the slingshot. Don't feed the well."
+        "The dead star draws us faster. We keep our soft flesh clear of the rim.",
+        "We know this pull from the first cold. The rim tears hide from bone."
       ]
     },
     "glasswrights": {
       "ram_kill": [
-        "Brute impact shattered their frame. Crude work, yet decisive. Inspect our bow prism for fractures.",
-        "Their hull split cleanly on contact. Re-establish optical distance before the debris settles."
+        "Their hull broke against our bow. Listen for a change in the glass.",
+        "Please check the bow lenses for cracks where we struck them."
       ],
       "enemy_risen": [
-        "An Eclipse frame is reassembling from its own slag. Focus beam fire before its swarms finish!",
-        "A spare frame locks into their dead hull's vector. Burn straight through its archive stamp this time."
+        "Our siblings have put a mind back in that wreck. Take aim again.",
+        "Set the lenses back to that wreck. Its violet rim has returned."
       ],
       "enemy_cmd_warn": [
-        "Command surge building on their flagship. Shift prism angles and prepare to absorb the stroke.",
-        "Their leader is preparing a major maneuver. Widen spacing before the next cycle turns."
+        "Their flagship is signaling a command. We have one round to silence it.",
+        "Bring the flagship into focus while its orders are still forming."
       ],
       "enemy_flee": [
-        "One hostile vessel has lost its nerve and jumped clear. Keep steady pressure on the rest.",
-        "Their outer screen is fracturing. Let the fleeing hull go and finish the core."
+        "Let that last glimmer fade. They've jumped clear.",
+        "They made the jump. I'm glad we could spare that one."
       ],
       "reinf_enemy": [
-        "New hostile jump flash on the far rim. Adjust our mirror line before they establish range.",
-        "Enemy reinforcements entering the field. Keep calm spacing and trim them as they close."
+        "Another hostile flash. Leave space between our mirrors to change course.",
+        "Catch their new arrival at long focus while we still have the angle."
       ],
       "reinf_ally": [
-        "An allied patrol has joined our alignment. Share targeting telemetry and tighten the net.",
-        "Friendly hull arriving on our flank. Welcome support. Let them cover the outer arc."
+        "I know that pattern of light. Welcome back to our formation.",
+        "Please share our range marks with the lens that just joined us."
       ],
       "flare": [
-        "A stellar flare has stripped every shield on the board. Rely on evasion and clean range until it passes.",
-        "Deflectors are down across both fleets. Strike first before their gunners exploit our bare glass!"
+        "The flare took our shields. Keep moving while the pearl is bare.",
+        "While our glass is bare, fire and slip aside before they answer."
       ],
       "deadstar": [
-        "Ardent's corpse still pulls hard at everything near it. Use the outer slingshot, and respect the rim.",
-        "Mind the gravity well ahead. Ride its momentum without letting the tidal shear crack our hulls."
+        "Our ancestors called that star Ardent. Keep the glass well clear of its rim.",
+        "Let the dead star bend our course. Too close and the mosaic will come apart."
       ]
     },
     "eclipse": {
       "ram_kill": [
-        "Target hull collapsed under impact. Forward sunshade plates held. Resume formation.",
-        "Direct ram extinguished their reactor. Spare frames will polish the bow after the lane clears."
+        "Impact destroyed their hull. I remember how that would have felt.",
+        "Preserve the instant their hull folded around our sunshades."
       ],
       "enemy_risen": [
-        "A rival frame just completed emergency restoration. Sever its carrier link before it stabilizes.",
-        "That frame restored cleanly. Focus sustained arcs on it before it rebuilds again."
+        "I recognize the mind in that replacement frame. Fire again.",
+        "The mind in that new frame may not remember our first shot."
       ],
       "enemy_cmd_warn": [
-        "Power spike confirmed on the hostile flagship. Angle sunshade plates ahead of their command burst.",
-        "Enemy commander preparing a concentrated strike. Adjust formation spacing before next round."
+        "Their flagship will issue a command next round. We can still silence it.",
+        "We have until next round to silence the source of that command."
       ],
       "enemy_flee": [
-        "One enemy crew chose survival over duty and jumped clear. Focus on the remaining hulls.",
-        "Hostile morale slipping as one ship exited the lane. Press steadily forward."
+        "One ship chose to leave. I recall how difficult that was.",
+        "Let the Archive keep the last position of the ship that fled."
       ],
       "reinf_enemy": [
-        "Fresh enemy signature clearing jump on the far side. Recalculate firing arcs without breaking stride.",
-        "Hostile reinforcements arriving. More delay, nothing more. Adjust target sequence."
+        "Another hostile arrival. The Archive recalls a quieter sky here.",
+        "They have sent another ship to delay noon. Fold behind it."
       ],
       "reinf_ally": [
-        "Allied patrol vessel exiting jump on our side. Synchronize targeting clocks and advance.",
-        "A garrison frame joins the column. Assign them to screen our outer flank."
+        "I know the mind aboard that patrol ship. We met in flesh.",
+        "Greet the patrol on the channel we used at Ardent."
       ],
       "flare": [
-        "Solar flare has collapsed every energy screen on the grid. Our armor endures without them. Press the attack.",
-        "Shield grids offline across both fleets. Punish their bare hulls before the radiation clears."
+        "The flare stripped every shield. Our sunshade plates were built for this.",
+        "Every shield is down. I remember when a flare felt warm."
       ],
       "deadstar": [
-        "Ardent's collapsed gravity well bends every burn here. Ride its outer slingshot and stay off the rim.",
-        "Tidal shear ahead. Even our sunshade plates fracture on that inner ring. Keep disciplined orbits."
+        "That was Ardent. Take what speed it still offers and stay clear of the rim.",
+        "We made this gravity well. Even our sunshades will break against its rim."
       ]
     }
   },
