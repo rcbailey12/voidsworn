@@ -1790,7 +1790,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.tooltip_text = ui.sale_words(selected, C.sellValue(selected), C.hullWord())
 	var how := "Hold to reabsorb." if is_ch else "Hold to decommission."
-	var apart := _with_reason(action_col, b, ("Keep at least one bio-ship." if is_ch else "Keep at least one ship.") if b.disabled else how)
+	var apart := _with_reason(action_col, b, ("Keep at least one bio-ship." if is_ch else "Keep at least one ship.") if b.disabled else how, b.disabled)
 	apart.name = "ApartRow"
 
 

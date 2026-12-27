@@ -222,9 +222,13 @@ func _abandon() -> void:
 	finished += 1
 
 
-func _yard(fac := "sunward") -> Button:
+func _yard(fac := "sunward", funds := -1, hull := 1.0) -> Button:
 	C.newRun({"sunward": "vex", "chorus": "matriarch", "eclipse": "sekhmar"}[fac], fac)
 	C.modal_d = null
+	if funds >= 0:
+		C.RUN[C.hullKey()] = funds
+		var ship: Dictionary = C.flagshipOf()
+		ship.hp = floorf(float(C.derive(ship).maxHp) * hull)
 	ui._yard_state = {"uid": C.flagshipOf().uid}
 	C.shipyardScreen({"id": "3-1", "type": "shipyard", "stock": STOCK.duplicate(true)})
 	await frames(6)
@@ -256,6 +260,8 @@ func _sale() -> void:
 		_mouse(sell.get_global_rect().get_center(), true)
 		var h := T3.hold_of(sell)
 		check(sell.disabled and not h._on and ear.cues.count("ui_cancel") == 1, tag + ": the last ship refuses a click")
+		var reason := sell.get_parent().get_child(0) as Label
+		check(reason != null and reason.text == "Keep at least one ship.", tag + ": the last ship still shows the reason")
 		_advance(h, 60)
 		_mouse(sell.get_global_rect().get_center(), false)
 		if code != KEY_NONE:
@@ -294,7 +300,27 @@ func _contrast(b: Button, tag: String) -> void:
 		check(is_finite(lowest) and lowest >= 4.5, "H3: %s %s reads %.2f:1 under the wash" % [tag, state, lowest])
 
 
+# At 60 credits or biomass, measure the bottom of the order before the player scrolls.
+# Main (01439c08d3) clips only the damaged Chorus case here, by 25 and 34 pixels.
+func _sale_fit() -> void:
+	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(2560, 1440)]:
+		root.size = size
+		await frames()
+		for fac: String in ["sunward", "chorus"]:
+			for hp: float in [1.0, 0.7]:
+				C.seed_rng(4766)
+				var b := await _yard(fac, 60, hp)
+				var sc := b.find_parent("InspectorOuterScroll") as ScrollContainer
+				var cut := maxf(0.0, b.get_global_rect().end.y - sc.get_global_rect().end.y)
+				var limit := (25 if size.y == 1080 else 34) if fac == "chorus" and hp < 1.0 else 0
+				check(sc.scroll_vertical == 0 and cut <= limit and (limit > 0 or not sc.get_v_scroll_bar().visible),
+					"H3: %dp %s at %.0f%% hull cuts %.0f of %.0f pixels, main cut %d" % [size.y, fac, hp * 100, cut, b.size.y, limit])
+	root.size = Vector2i(1920, 1080)
+	await frames()
+
+
 func _skins() -> void:
+	await _sale_fit()
 	_contrast(await _open_abandon(), "Abandon")
 	for fac in ["chorus", "eclipse"]:
 		var b := await _yard(fac)
@@ -303,7 +329,7 @@ func _skins() -> void:
 		var how := "Hold to " + verb.to_lower() + "."
 		var words := "Its refits return to the hold and you recover " if fac == "chorus" else "Its mind-core returns to the Archive and its refits return to the hold. You recover "
 		words += C.numstr(C.sellValue(ship)) + " " + C.hullWord() + "."
-		check(b.text.begins_with(verb) and b.tooltip_text == words + "\n" + how and b.get_parent().get_child(0).text == how, "H3: %s shows its hold and full sale terms" % fac)
+		check(b.text.begins_with(verb) and b.tooltip_text == words + "\n" + how and b.get_parent().get_child_count() == 1, "H3: %s keeps the hold hint and full sale terms on hover" % fac)
 		_contrast(b, fac)
 		C.act("sellShip", ship.uid)
 		await frames()
@@ -329,17 +355,20 @@ func _offer(kind: String) -> Array:
 	C.show_page("battle", {}, [])
 	match kind:
 		"boon":
-			C.RUN.reward = {"boonOffer": [{"id": "L_iron", "r": 3}, {"id": "a_aim", "r": 0}], "shortPaid": 1}
+			C.RUN.reward = {"kind": "elite", "stage": "pick", "boonOffer": [{"id": "L_iron", "r": 3}, {"id": "a_aim", "r": 0}], "shortPaid": 1}
 			C.boonStep("iron", 0)
 		"relic":
 			var ids: Array = C.RELICS.keys().slice(0, 2)
+			C.W.relicChoice = ids
 			C.show_modal(kind, {"opts": ids, "boss": true}, ids.map(func(r): return ["takeRelic", r, 1]))
 		"promotions":
 			var ship: Dictionary = C.RUN.fleet[0]
+			ship.cap.pending = 1
 			ship.cap.offer = ["steady", "laststand"]
 			C.show_modal(kind, {"ships": [ship]}, ship.cap.offer.map(func(p): return ["takePerk", ship.uid + ":" + p, 1]))
 		"mod":
 			var ids: Array = C.MODULES.keys().slice(0, 2)
+			C.W.modOffer = ids
 			C.show_modal(kind, {"opts": ids}, ids.map(func(m): return ["takeMod", m, 1]))
 	await frames()
 	return ui._dialog_keys.cards.values() if kind == "mod" else ui._pick.options
@@ -358,12 +387,37 @@ func _manual(node: Node) -> void:
 	if node is T3.Deal: node.manual = true
 
 
+func _armed_skip(kind: String, target: String, key: Key) -> void:
+	C.newRun("vex", "sunward")
+	C.RUN.credits = 500
+	var cards := await _offer(kind)
+	var md: Dictionary = C.modal_d
+	var before := _state()
+	var tag := "D1 %s %s on %s" % [kind, OS.get_keycode_string(key), target]
+	if target == "reroll":
+		_order(ui.modal_box, "boonReroll").grab_focus()
+	else:
+		cards[1].grab_focus()   # focus selects even when the card has not landed
+		if target == "footer":
+			var footer: Button = ui._dialog_keys.first_focus() if kind == "mod" else ui._pick.commit
+			footer.grab_focus()
+	var want := -1 if target == "reroll" else 1
+	check(_picked(kind) == want and cards[1].modulate.a == 0.0, tag + ": card two is still hidden")
+	_key(key, true)
+	_key(key, false)
+	check(is_same(md, C.modal_d) and before == _state() and _picked(kind) == want and cards[1].modulate.a == 1.0, tag + ": the skip cannot take or reroll")
+	if is_same(md, C.modal_d):
+		_key(key, true)
+		_key(key, false)
+		check(not is_same(md, C.modal_d) and before != _state(), tag + ": the next press really can commit or spend")
+
+
 func _deals() -> void:
 	C.newRun("vex", "sunward")
 	C.RUN.credits = 500
 	node_added.connect(_manual)
 	for kind in ["boon", "relic", "promotions", "mod"]:
-		for way in ["hidden", "shown", "footer", "backdrop", "right", "middle", "enter", "space", "reroll", "other", "digit", "keypad", "tab", "arrow", "esc", "resize"]:
+		for way in ["hidden", "shown", "footer", "backdrop", "right", "middle", "enter", "space", "kp_enter", "reroll", "other", "digit", "keypad", "tab", "arrow", "esc", "resize"]:
 			var cards := await _offer(kind)
 			var tag := "D1 %s %s" % [kind, way]
 			check(cards.size() == 2 and cards[0].modulate.a == 1.0 and cards[1].modulate.a == 0.0 and _picked(kind) == -1, tag + ": only card one has landed")
@@ -385,18 +439,22 @@ func _deals() -> void:
 				_mouse(at, true, mouse)
 				_mouse(at, false, mouse)
 			else:
-				var key: Key = {"enter": KEY_ENTER, "space": KEY_SPACE, "reroll": KEY_R, "other": KEY_H, "digit": KEY_2, "keypad": KEY_KP_2, "tab": KEY_TAB, "arrow": KEY_UP, "esc": KEY_ESCAPE}[way]
+				var key: Key = {"enter": KEY_ENTER, "space": KEY_SPACE, "kp_enter": KEY_KP_ENTER, "reroll": KEY_R, "other": KEY_H, "digit": KEY_2, "keypad": KEY_KP_2, "tab": KEY_TAB, "arrow": KEY_UP, "esc": KEY_ESCAPE}[way]
 				_key(key, true)
 				_key(key, false)
 			if way != "resize": check(cards.all(func(c): return c.modulate.a == 1.0 and c.offset_transform_position == Vector2.ZERO), tag + ": all cards land now")
 			check(is_same(md, C.modal_d) and credits == C.RUN.credits and _state() == before, tag + ": no reward taken or credits spent")
 			if way not in ["tab", "arrow"]:
-				var want := 0 if way == "shown" else (1 if way in ["digit", "keypad"] else -1)
+				var want := 0 if way in ["shown", "enter", "space", "kp_enter"] else (1 if way in ["digit", "keypad"] else -1)
 				check(_picked(kind) == want, tag + ": selection is %d" % want)
 			if way == "hidden":
 				_key(KEY_2, true)
 				_key(KEY_2, false)
 				check(_picked(kind) == 1, tag + ": the next input works normally")
+		for key: Key in [KEY_ENTER, KEY_SPACE, KEY_KP_ENTER]:
+			await _armed_skip(kind, "card", key)
+			await _armed_skip(kind, "footer", key)
+			if kind == "boon": await _armed_skip(kind, "reroll", key)
 	node_added.disconnect(_manual)
 	finished += 1
 

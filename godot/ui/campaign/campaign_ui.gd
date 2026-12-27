@@ -4311,11 +4311,19 @@ func _modal(md: Dictionary) -> void:
 	ModalFocus.attach(box, first)
 	if not is_same(_dealt, C.modal_d):
 		_dealt = C.modal_d
-		T3.deal(box, _offer_cards(str(md["kind"])), k)
+		var deal := T3.deal(box, _offer_cards(str(md["kind"])), k)
+		if deal != null: deal.can_select_first = _can_select_first.bind(box)
 
 var _dealt = null   # a rebuild of the same offer shows all its cards immediately
 const REWARD_DIALOGS := ["boon", "relic", "promote", "promotions", "eatCore"]   # wide enough for a mark, the words and the figure
 var _dialog_keys: Node = null   # a dialog with keys of its own (the refit picker): handle_key(e) gets them first
+
+# The first confirm may select, never take a pick or press a different button such as Reroll.
+func _can_select_first(box: Control) -> bool:
+	if not is_same(_shown_modal, C.modal_d) or ModalFocus.top_panel() != box: return false
+	var focus := get_viewport().gui_get_focus_owner()
+	if is_instance_valid(_pick): return _pick.at < 0 and (focus == null or focus == _pick.commit)
+	return is_instance_valid(_dialog_keys) and _dialog_keys.module == "" and (focus == null or focus == _dialog_keys.fit)
 
 func _offer_cards(kind: String) -> Array:
 	if is_instance_valid(_dialog_keys) and "cards" in _dialog_keys: return _dialog_keys.cards.values()

@@ -1,11 +1,13 @@
 extends Node
 # Issue 4766: reserve every card's space. The first press lands them all and must never buy or take anything.
 
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 const STEP_MAX := 0.05
 const THROUGH := [KEY_ESCAPE, KEY_TAB, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]
 const QUIET := [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_CAPSLOCK]
 
 var manual := false   # a check steps advance() itself
+var can_select_first: Callable   # only the picker can tell when confirm just highlights option one
 var _cards: Array = []
 var _k := 1.0
 var _rm = null
@@ -63,6 +65,8 @@ func _input(e: InputEvent) -> void:
 
 func _goes_on(e: InputEvent) -> bool:
 	if e is InputEventKey:
+		if KeyBindings.is_menu_confirm(e.keycode):
+			return can_select_first.is_valid() and can_select_first.call()
 		return e.keycode in THROUGH or (e.keycode >= KEY_0 and e.keycode <= KEY_9) or (e.keycode >= KEY_KP_0 and e.keycode <= KEY_KP_9)
 	return e.button_index == MOUSE_BUTTON_LEFT and _cards.slice(0, _shown).any(func(card) -> bool:
 		if not is_instance_valid(card) or not card.is_visible_in_tree(): return false
