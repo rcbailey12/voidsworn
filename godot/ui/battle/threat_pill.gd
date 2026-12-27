@@ -53,17 +53,19 @@ static func layout(p: Dictionary, k: float, room := INF) -> Dictionary:
 			return out
 	if p.has("cannon"):   # Keep both clocks whole before taking space from the banners below.
 		for part in parts: part[3] = []
-		return _lay(parts, k, LEAST)
+	if p.has("cannon") or p.kind == &"cannon":
+		return _lay(parts, k, LEAST, true)
 	return out
 
 
-static func _lay(parts: Array, k: float, most: float) -> Dictionary:
+static func _lay(parts: Array, k: float, most: float, compact := false) -> Dictionary:
 	var font := GS.sheet_name()
 	var tall := roundf(TALL * k)
-	var point := roundf(POINT * k)
-	var pad := roundf(PAD * k)
-	var gap := roundf(GAP * k)
-	var glyph := roundf(GLYPH * k)
+	# In the narrow lane shrink the chevrons and marks, keeping the text at its reading floor.
+	var point := roundf((8.0 if compact else POINT) * k)
+	var pad := roundf((4.0 if compact else PAD) * k)
+	var gap := roundf((3.0 if compact else GAP) * k)
+	var glyph := roundf((18.0 if compact else GLYPH) * k)
 	var cut := roundf(CHAMFER * k)
 	var segments := []
 	var x := 0.0

@@ -1626,7 +1626,7 @@ func _map_chrome(wrap: Control, bar: Control, col: Control) -> void:
 		strip.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 		strip.offset_right = -px(MAP_EDGE); strip.offset_left = strip.offset_right - tall.x
 		strip.offset_bottom = -px(32); strip.offset_top = strip.offset_bottom - tall.y
-	if map3d != null: map3d.chrome = [top, bar, strip].filter(func(c): return c != null)
+	if map3d != null: map3d.chrome = top.get_children() + [bar, strip].filter(func(c): return c != null)
 # Issue 4299 (B4): what the stop icons and the Hunter's red diamond mean.
 func _stop_legend() -> Control:
 	var row := GridContainer.new(); row.mouse_filter = Control.MOUSE_FILTER_IGNORE

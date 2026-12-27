@@ -1514,7 +1514,8 @@ func _seat_watch() -> void:
 	var gap := float(s(8))
 	var view := Rect2(Vector2.ZERO, root.get_viewport_rect().size).grow(-gap)
 	var row := Rect2(0.0, ledger.menu_r.position.y if ledger.menu_r.has_area() else float(s(18)), view.end.x, float(s(ThreatPill.TALL)))
-	var panels: Array = (ledger.blockers + [target_card.pinned_rect()]).filter(func(r: Rect2) -> bool: return r.has_area())
+	var pin := target_card.pinned_rect()
+	var panels: Array = (ledger.blockers + [pin]).filter(func(r: Rect2) -> bool: return r.has_area())
 	var left := view.position.x
 	var right := view.end.x
 	for r: Rect2 in panels:
@@ -1523,10 +1524,15 @@ func _seat_watch() -> void:
 				left = maxf(left, r.end.x + gap)
 			else:
 				right = minf(right, r.position.x - gap)
-	if threat_pill.fit(k, right - left, view.size.x):
+	var corners := Rect2(0.0, 0.0, view.end.x, maxf(maxf(ledger.turn_r.end.y, ledger.menu_r.end.y), ledger.foe_r.end.y))
+	var second_row := view.size.x
+	if pin.has_area() and threat_pill.info.has("cannon"):
+		# Swap axes to measure the widest clear seat below the corners at the pill's fixed height.
+		var swap := func(r: Rect2) -> Rect2: return Rect2(r.position.y, r.position.x, r.size.y, r.size.x)
+		second_row = clear_height(row.size.y, swap.call(view), (panels + [corners]).map(swap), gap)
+	if threat_pill.fit(k, right - left, second_row):
 		threat_pill.position = Vector2(clampf(view.get_center().x - threat_pill.size.x * 0.5, left, right - threat_pill.size.x), row.position.y).round()
 		return
-	var corners := Rect2(0.0, 0.0, view.end.x, maxf(maxf(ledger.turn_r.end.y, ledger.menu_r.end.y), ledger.foe_r.end.y))
 	var home := Vector2(view.get_center().x - threat_pill.size.x * 0.5, corners.end.y + gap)
 	var at := clear_tip_position(home, threat_pill.size, view, panels + [corners], gap)
 	if not at.is_finite():
