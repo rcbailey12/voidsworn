@@ -20,6 +20,7 @@ const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const CaptainFace := preload("res://ui/captain_face.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
+const DeckBar := preload("res://ui/battle/deck_bar.gd")
 
 const EMBER := GS.MAP_EMBER
 const HAIR := T3.MEANING[&"edge"]   # issue 4302: the kit's engraved steel, for every rule on the console
@@ -119,6 +120,7 @@ var log_enabled := true
 var log_collapsed := false
 var log_follow_folded := false
 var deck_collapsed := false   # false = H8-1 compact corners (default), true = H8-5 micro corners
+var range_deck := false   # D2 to D4 build the replacement behind this switch.
 var fleet_collapsed := false  # issue 4457: YOUR FLEET folded to one row of ship pips; the player's choice, kept between battles
 # Issue 4030: while an H6-B target card is pinned it carries the weapons, so the weapon strip steps aside and the Log
 # folds to one line (a click opens it for this pin only; the player's Log setting is untouched).
@@ -138,6 +140,7 @@ var _ship_base := Rect2()     # ... at its resting height, before it grows to me
 var captain_r := Rect2()      # the captain's words, standing on the ship card
 var weapons_r := Rect2()      # bottom-right upper weapons list panel
 var orders_r := Rect2()       # bottom-right lower orders panel
+var end_r := Rect2()
 var toggle_r := Rect2()       # deck collapse/expand button rect
 var rail_r := Rect2()
 var turn_r := Rect2()
@@ -473,6 +476,8 @@ func deck_rects() -> Array[Rect2]:
 			out.append(weapons_r)
 		if orders_r.has_area():
 			out.append(orders_r)
+		if end_r.has_area():
+			out.append(end_r)
 	return out
 
 
@@ -531,6 +536,7 @@ func _clear_layout() -> void:
 	captain_r = Rect2()
 	weapons_r = Rect2()
 	orders_r = Rect2()
+	end_r = Rect2()
 	toggle_r = Rect2()
 	rail_r = Rect2()
 	turn_r = Rect2()
@@ -555,7 +561,7 @@ func layout() -> void:
 # Issue 4302: a dark strip behind every joint of a corner's own stack (guns on orders, captain on ship), under all the
 # panels (first in the paint order). The enemy card stands clear of both corners (issue 4407), so it has no joint to back.
 func _back_seams() -> void:
-	if playing and not enemy_turn():
+	if range_deck or (playing and not enemy_turn()):
 		return
 	var s := px(SEAM)
 	var backs: Array[Rect2] = []
@@ -630,6 +636,12 @@ func _lay_out() -> void:
 	var foe_w := minf(px(430), usable * 0.45)
 	turn_r = _turn_block(Rect2(left, top_y, rail_w, 0))
 	foe_r = _top_right(Rect2(right - foe_w, top_y, foe_w, 0))
+
+	if range_deck:
+		DeckBar.lay(self, vs, left, right)
+		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
+		_dirty = false
+		return
 
 	if playing and not enemy_turn():
 		# issue 1708: while a player move or volley plays, the bottom deck steps aside so the scene has the screen.
@@ -1214,6 +1226,8 @@ func _fleet_tip(row: Dictionary) -> String:
 		if bool(row.get("new", false)):
 			tip += "\nArrived this round."
 	if bool(row.get("flag", false)):
+		if range_deck and ask.get("kind") != "skill_target":
+			return "Flagship\n" + tip
 		tip += "\nYour flagship."
 	return tip
 
@@ -2169,7 +2183,7 @@ func _captain_hover() -> String:
 	if not cap is Dictionary or cap.is_empty():
 		return ""
 	var trait_line := str(cap.get("trait_line", ""))
-	if trait_line != "" and not _raised_card().has_area():
+	if trait_line != "" and not range_deck and not _raised_card().has_area():
 		return ""   # the captain's card is on the deck
 	var call := str(cap.get("callsign", ""))
 	return "\nCaptain %s%s. %s" % [str(cap.get("full_name", "Captain")), (" / " + call) if call != "" else "", trait_line if trait_line != "" else "No captain perk yet."]
@@ -2396,6 +2410,7 @@ func _draw() -> void:
 
 	for m in marks:
 		match m.k:
+			"part": m.fn.callv([self] + m.args)
 			"veil":
 				_paint_veil(m.r, m.a, m.f)
 			"panel":
@@ -2593,7 +2608,9 @@ func dark_at(p: Vector2) -> float:
 
 func _has_point(p: Vector2) -> bool:
 	ensure_layout()
-	if (not playing and sheet_r.has_point(p)) or log_r.has_point(p) or hit_at(p) >= 0:
+	# The range deck reserves the band for the camera only. Each group blocks its own clicks.
+	var solid: bool = not range_deck or ask.get("kind") == "skill_target"
+	if (not playing and solid and sheet_r.has_point(p)) or log_r.has_point(p) or hit_at(p) >= 0:
 		return true
 	for b in blockers:
 		if b.has_point(p):
@@ -2632,7 +2649,7 @@ func _gui_input(e: InputEvent) -> void:
 			queue_redraw()
 		if not e.pressed:
 			return
-		if not playing and not fleet_collapsed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and rail_r.has_point(e.position):
+		if not playing and (range_deck or not fleet_collapsed) and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and rail_r.has_point(e.position):
 			fleet_page += -1 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1
 			mark()
 			return
