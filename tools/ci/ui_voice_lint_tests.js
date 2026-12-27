@@ -352,10 +352,12 @@ expectRuleClean('V16_hunt_timer', 'Strike craft');
 for (const text of ['All %d released %s %s are in stock', 'All 7 released Eclipse hulls are in stock',
   'Every released hull of this faction', 'Released {faction} bio-ships', 'Released Ashfall Hullbreakers hulls',
   'All 7 Eclipse hulls are in stock', 'All {count} released {faction} {type} are in stock',
-  'This hull has not been released.', '[b]Unreleased[/b]', 'An unreleased ship.', 'unreleased', 'UNRELEASED']) {
+  'This hull has not been released.', 'These bio-ships have not yet been released.',
+  '[b]Unreleased[/b]', 'An unreleased ship.', 'unreleased', 'UNRELEASED']) {
   expectRuleFires('V17_release_status', text);
 }
 for (const text of ['This yard offers all 7 Eclipse hulls.', 'Release to fire.', 'The crew released the prisoners.',
+  'The dock released the captured hull.', 'The tug released a damaged bio-ship.',
   'The ship released %s from duty.', 'Variants appear when the base hull is in stock.',
   'unreleased_hulls', 'res://ships/unreleased/ship.tres']) expectRuleClean('V17_release_status', text);
 // A catalog line must get the same verdict through a GDScript label and a table, with or without formatting.

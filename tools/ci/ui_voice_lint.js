@@ -140,10 +140,11 @@ const RE_RAW_DECIMAL = /(?:^|\s)[+\-]0\.\d+(?=\s|[.,\]"'\n]|$)/g;
 // Previously only the pronoun-before-noun case was caught (Neon R1).
 const RE_SHIP_NEAR = /\b(?:ship|hull|fleet|flagship|sister)\b[^\n"']{0,60}\b(?:she|her)\b|\b(?:she|her)\b[^\n"']{0,60}\b(?:ship|hull|fleet|flagship|sister)\b/gi;
 
-// The catalog can substitute both the faction and the hull noun. Leave input prompts like "Release to fire" alone.
+// Match the yard's faction names and format slots. In "released the captured hull", released is a verb.
+const YARD_FACTION = String.raw`(?:%s|Sunward(?:\s+Crusade)?|(?:Ashfall\s+)?Hullbreakers|Glasswrights|Eclipse|Chorus|Meridian(?:\s+Directorate)?)`;
 const RE_RELEASE_STATUS = new RegExp([
   String.raw`\bunreleased\b`,
-  String.raw`\breleased\s+(?:%s\s+%s|(?:(?:[\w-]+|%s)\s+){0,3}(?:hulls?|bio-ships?))\b`,
+  String.raw`\breleased\s+(?:%s\s+%s|(?:${YARD_FACTION}\s+)?(?:hulls?|bio-ships?))\b`,
   String.raw`\b(?:hulls?|bio-ships?)\s+(?:has|have) not (?:yet )?been released\b`,
   String.raw`\ball\s+(?:%[ds]|\d+)\s+(?:(?:[\w-]+|%s)\s+){0,3}(?:hulls|bio-ships|%s) are in stock\b`,
 ].join('|'), 'gi');
