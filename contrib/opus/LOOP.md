@@ -6,13 +6,13 @@ A new Board, Engine Room or Desk thread knows nothing. Read these in order befor
 
 1. [ ] **`HANDOFF.md` section 0**: who chairs, main's commit, what is open and what waits on Ryan.
 2. [ ] **The end of `C:\Users\rcbai\Downloads\voidsworn_test\desk\decisions.json`**: Ryan's newest picks are last in `locked`. Read at
-   least the last five. Copy a pick that its issue body does not have yet into that body (RULEBOOK 2.4).
+   least the last ten. Copy a pick that its issue body does not have yet into that body (RULEBOOK 2.4).
 3. [ ] **`C:\Users\rcbai\Downloads\voidsworn_test\desk\board_state.json`**: live tracks, lanes and `needs_ryan`. If
-   `last_updated_at` is over an hour old, ask GitHub instead. Until issue 4738 lands, its track names can be out of date.
+   `last_updated_at` is over an hour old, ask GitHub instead.
 
 Then check the open PRs and issues live with `gh api`. GitHub wins on what is open. `docs/RULEBOOK.md` wins on rules, so use
-its section 2.10 when an older page gives other review counts. When this rollout (issues 4735 to 4738) has landed, one agent
-with no context tests this checklist. Then the Engine Room moves to a fresh thread and the Desk thread stays.
+its section 2.10 when an older page gives other review counts. Issues 4735 to 4738 have landed, and one agent with no context
+has tested this checklist (Dec 26 2026, issue 4769). `HANDOFF.md` section 0 says where to find the live Desk and Engine Room threads.
 
 **The Board owns merge decisions (RULEBOOK 2.1).** See HANDOFF.md section 0 for the current occupant. Workers never merge their own PRs.
 
@@ -25,11 +25,15 @@ These hold in every thread until Ryan changes them.
 - **HUMAN-EYE-FIRST-1.** Every UI mockup and screen passes the Zero-Sentence Test at the top of the
   [UI craft skill](../../.agents/skills/voidsworn-ui-craft/SKILL.md) before Ryan sees it.
 - **VISUAL-STREAM-1.** Show Ryan's Desk the RTX 1:1 proof pictures of a visual or UI track as soon as that track lands on main.
-  Never save them up for one big batch.
+  Never save them up for one big batch. One exception: while an overnight quiet-Desk directive in `decisions.json` is active
+  (such as `PLAYTEST10-OPTION-B-OVERNIGHT`), the proofs wait for the morning check-in.
 - **NO-EARLY-EXPORT-8.** Make no in-between Export 8. Keep landing the backlog on main. Then make one clean, final staged export
-  and run the 8 of 8 Visual Gate on it.
+  and run the 8 of 8 Visual Gate on it. The same holds for Playtest 10: no in-between exports, one clean final staged export.
 - **Disk.** Keep more than 120 GB free on C:. Below that, clean up under RULEBOOK 3.3 before adding
-  worktrees or builds. The runners' own floor is lower and stays as it is.
+  worktrees or builds. The runners' own floor is lower and stays as it is. On an overnight burn, prune merged worktrees early
+  to keep more than 160 GB free.
+- **Lanes.** Run at most 8 to 10 builder lanes at once, on files that do not overlap. Only one lane at a time may write each of
+  `tables.json`, `rules.gd`, `battle.gd`, `campaign_ui.gd` and `shipyard.gd`.
 - **Local Godot.** A 4-slot semaphore: at most four headless Godot check runs at once on the PC, over all seats together.
 - **Imports.** Never copy `.godot/imported` and never run `godot --import`. Use `tools/ci/run_local_godot_check.ps1`, which
   brings its own imports.
