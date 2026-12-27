@@ -227,7 +227,7 @@ func _run() -> void:
 	_same_words()
 	_every_effect()
 	await _made_choices()
-	_real_targets()
+	await _real_targets()
 	await _one_of_n()
 	await _safe()
 	await _before_the_first_battle()
@@ -505,7 +505,16 @@ func _real_targets() -> void:
 		check(name_of.call(fleet[0]) != name_of.call(fleet[1]) and name_of.call(fleet[1]) != name_of.call(fleet[2]), fac + ": three outlines")
 		for turn in 3:   # each ship leads in turn, so the flagship is the biggest, the middle one and the smallest
 			c.RUN["flagUid"] = fleet[turn]["uid"]
-			check(Equation.outline(c) == name_of.call(fleet[1 if turn == 0 else 0]), "%s: a random hit shows the biggest ship that is not the flagship" % fac)
+			var other: String = name_of.call(fleet[1 if turn == 0 else 0])
+			check(Equation.outline(c) == other, "%s: a random hit shows the biggest ship that is not the flagship" % fac)
+			# And what each pill was given to draw: whose outline, how much of it is left and how much is striped. No two hits are the same size.
+			c.RUN["cpCap"] = 99.0
+			await _shown(_made_all([{"dmgOne": 0.15}, "derelictProbe", {"dmgAll": 0.1}, {"dmgFlag": 0.2}, {"dmgBig": 0.3}, {"shipRaw": fleet[2]["tpl"]}]))
+			var drawn := _rows().map(func(row: Node) -> Array:
+				var spec: Dictionary = row.find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Gauge)[0].spec
+				return [spec["code"], spec.get("maybe", 0.0), spec.get("will", 0.0), spec["left"]])
+			var due := [[other, 0.15, 0.0, 0.85], [other, 0.25, 0.0, 0.75], [other, 0.0, 0.1, 0.9], [name_of.call(fleet[turn]), 0.0, 0.2, 0.8], [name_of.call(fleet[0]), 0.0, 0.3, 0.7], [name_of.call(fleet[2]), 0.0, 0.0, 1.0]]
+			check(str(drawn) == str(due), "%s, ship %d leads: each pill draws %s, not %s" % [fac, turn, due, drawn])
 			for case: Array in [["heavy", "dmgBig"], ["flag", "dmgFlag"]]:
 				var saved: Dictionary = c.RUN.duplicate(true)
 				var hull := fleet.map(func(ship: Dictionary) -> float: return ship["hp"])

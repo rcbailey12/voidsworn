@@ -153,8 +153,10 @@ func _inspect_modal(ui: CanvasLayer, tag: String, expect_choices := true, strict
 			if sb is StyleBoxTexture and (sb as StyleBoxTexture).texture != null:
 				var path := (sb as StyleBoxTexture).texture.resource_path
 				if path.contains("btn_primary_"):
-					check(sb.get_margin(SIDE_LEFT) >= float(Kit.px(26.0, ui.k)),
-						"%s: accented choice clears left ember bar (L=%.1f)" % [tag, sb.get_margin(SIDE_LEFT)])
+					# Issue 4780: an event row starts with its number, so its words no longer start at the box's padding. Measure the words.
+					var words: Label = labels.filter(func(l: Label) -> bool: return node.is_ancestor_of(l) and l.get_meta("text_role", "") == "choice")[0]
+					var clear := words.get_global_rect().position.x - (node as Control).get_global_rect().position.x
+					check(clear >= float(Kit.px(26.0, ui.k)), "%s: accented choice clears left ember bar (L=%.1f)" % [tag, clear])
 	check(story_labels >= 1 or not expect_choices, "%s: renders story text" % tag)
 	# Issue 4388 (note_033): zero nested drawn PanelContainer inside event story well (no frame-inside-frame).
 	for well in dlg.find_children("*", "Control", true, false):
