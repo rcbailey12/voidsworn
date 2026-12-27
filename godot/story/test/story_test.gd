@@ -414,6 +414,7 @@ func t_builds() -> void:
 		"boons": [{"id": "s_arc", "r": 2}, {"id": "i_brace", "r": 0}], "fleet": [lead, lost]}
 	c.note_level(run, "veteran")
 	c.record_battle(run, _fight({"boonStats": {"s_arc": 3, "i_brace": 4, "gone": 90}}, [{"ship": lead}, {"ship": lost}, {"ship": _ship("early"), "dead": true}]), "win")
+	c.load_profile()   # a quit and a Continue between the two battles
 	run["fleet"] = [lead]   # the campaign strikes a lost ship before the story layer hears of the battle
 	c.note_level(run, "veteran")
 	c.record_battle(run, _fight({"boonStats": {"s_arc": 2.0}}, [{"ship": lead}, {"ship": lost, "dead": true}, {"dead": true, "reinf": true, "ship": _ship("ally")}]), "win")
@@ -421,6 +422,7 @@ func t_builds() -> void:
 	var want := {"v": 1, "aspect": "storm", "boons": [{"id": "s_arc", "tier": 2}, {"id": "i_brace", "tier": 0}], "relics": ["compass"],
 		"heat": {"score": 3, "mods": ["h_flag", "h_hunted"]}, "difficulty": "veteran", "playtest_all": true,
 		"fleet": [{"hull": "cathedral", "name": "Cold Watch", "mk": 3, "refits": ["prow", "hangar"], "captain": "Osric Rennick", "rank": 4, "perks": ["hunter"], "survived": true},
+			{"hull": "warden", "name": "Ship early", "mk": 1, "refits": [], "captain": "Captain early", "rank": 0, "perks": [], "survived": false},
 			{"hull": "warden", "name": "Ship b", "mk": 1, "refits": [], "captain": "Captain b", "rank": 0, "perks": [], "survived": false}],
 		"top_boon": {"id": "s_arc", "count": 5}}
 	var kept: Dictionary = c.P["history"][0]["build"]
@@ -431,7 +433,9 @@ func t_builds() -> void:
 	c2.save_path = c.save_path
 	c2.load_profile()
 	var back: Dictionary = Career.build_of(c2.P["history"][0])
-	ok(JSON.parse_string(JSON.stringify(back)) == JSON.parse_string(JSON.stringify(want)), "builds: the build survives a save and a load")
+	ok(back == want, "builds: the build survives a save and a load, whole numbers and all")
+	back["relics"].append("x"); back["fleet"][0]["name"] = "x"
+	ok(Career.build_of(c2.P["history"][0]) == want, "builds: a screen that changes its copy never changes the history")
 	var before := JSON.stringify([c2.P["history"], c2.P["seals"], c2.P["medals"]])
 	c2.record_run_end(run, true, "", false, 30.0, true)
 	ok(JSON.stringify([c2.P["history"], c2.P["seals"], c2.P["medals"]]) == before, "builds: the same run end after a reload records nothing twice")
@@ -443,6 +447,17 @@ func t_builds() -> void:
 	var fb: Dictionary = d.record_run_end(fall, false)["build"]
 	ok(fb["fleet"].map(func(x): return [x["name"], x["survived"]]) == [["Cold Watch", false], ["Ship b", false]] and fb["top_boon"] == {} and fb["aspect"] == "" and fb["difficulty"] == "",
 		"builds: a defeat shows the ships that fell and invents nothing else %s" % str(fb))
+	# a crash can put the run back before a fight the career has already seen: that ship is flying, not lost
+	var again := {"t0": 2, "admiral": "vex", "fac": "sunward", "sector": 1, "fleet": [lost]}
+	for how in ["loss", "loss"]: d.record_battle(again, _fight({}, [{"ship": lost, "dead": true}, {"ship": _ship("c"), "dead": true}]), how)
+	ok(d.record_run_end(again, false)["build"]["fleet"].map(func(x): return [x["name"], x["survived"]]) == [["Ship b", true], ["Ship c", false]], "builds: no ship is listed twice")
+	# a Chorus fleet eats the core of its busiest protocol after the fight
+	var feast := {"t0": 3, "admiral": "nyxa", "fac": "chorus", "sector": 2, "fleet": [_ship("z")], "boons": [{"id": "h_feast", "r": 1}, {"id": "s_arc", "r": 0}]}
+	d.record_battle(feast, _fight({"boonStats": {"h_feast": 6, "s_arc": 2, "gone": 9}}), "win")
+	feast["boons"] = [{"id": "s_arc", "r": 0}]
+	d.record_battle(feast, _fight({"boonStats": {"s_arc": 3}}), "win")
+	var eaten: Dictionary = d.record_run_end(feast, true)["build"]
+	ok(eaten["top_boon"] == {"id": "h_feast", "count": 6} and eaten["boons"] == [{"id": "s_arc", "tier": 0}], "builds: an eaten core keeps its place as the busiest protocol, and leaves the list of those held")
 	# the 40 run cap drops the row, never the seal or the feat
 	var e = _career()
 	var best := {"t0": 100, "admiral": "nekhet", "fac": "eclipse", "sector": 3, "heat": e_all_mods(), "fleet": [_ship("z")]}
@@ -466,7 +481,7 @@ func t_old_profile() -> void:
 		"medals": {"victor": {"count": 1, "first": 5, "note": ""}}, "won_facs": ["sunward"], "totals": {"runs": 2, "wins": 1, "battles": 9, "kills": 20, "lost": 1, "flag_kills": 1},
 		"history": [{"t": 5, "fac": "sunward", "admiral": "vex", "victory": true, "sector": 3, "battles": 9}, {"t": 6, "fac": "sunward", "admiral": "vex", "victory": false, "sector": 1, "build": "broken"}],
 		"live": {"key": "77:vex", "fac": "sunward", "admiral": "vex", "sector": 1, "sector_lost": 0, "sector_battles": 1, "battles": 1, "kills": 1, "lost": 0, "unscarred": 1,
-			"kind": {}, "fire": {}, "aim": 0, "ram": 0, "ord": {}, "ab": {}, "cmd": 0}, "chronicle": [], "arc_rewards": {}, "paint_on": {}}
+			"kind": {}, "fire": {}, "aim": 0, "ram": 0, "ord": {}, "ab": {}, "cmd": 0, "down": 7, "boons": []}, "chronicle": [], "arc_rewards": {}, "paint_on": {}}
 	var f := FileAccess.open(c.save_path, FileAccess.WRITE)
 	f.store_string(JSON.stringify(old))
 	f.close()
@@ -534,37 +549,118 @@ func t_seals() -> void:
 	ok(bad.is_empty() and t[0] == 96, "seals: every faction and admiral climbs 0, 3, 6, 9 on its own level, and only by winning %s" % str(bad.slice(0, 4)))
 
 
+# A host as campaign_host.gd is one: the setting, the live rules, and the campaign's two battle hooks.
 class LevelHost extends Node:
 	var level := "veteran"
+	var api_now = null
+	var C = null
+	var S = null
 	func ai_level() -> String: return level
+	func set_up(run: Dictionary, cfg: Dictionary) -> Dictionary:
+		api_now = API.new()
+		api_now.load_rules()
+		api_now.set_ai_level(level)
+		api_now.round_saves = true
+		api_now.new_battle(run, cfg)
+		return api_now.R.B
+	func restore(sb: Dictionary) -> Dictionary:
+		api_now = API.new()
+		api_now.load_rules()
+		api_now.round_saves = true
+		var why: String = api_now.restore_round(Marshalls.base64_to_raw(sb["data"]), int(sb["size"]), str(sb["fp"]))
+		return {"error": why} if why != "" else {"B": api_now.R.B, "run": api_now.R.RUN}
 
 
-# The level is the one the battle was set up at, and one Standard battle makes the whole run Standard.
-func t_level() -> void:
+# One launch of the game. No text: a new run, straight into its first fight. Else the save's text, and Continue.
+func _launch(level: String, text := "") -> LevelHost:
 	var host := LevelHost.new()
-	var S = StoryScript.new()
-	host.add_child(S)
-	var C = CampaignScript.new()
-	C.load_tables()
-	C.fixed_clock = true
-	S.attach(C, false)
-	C.newRun("vex", "sunward")
-	var fight := func(set_up: String, at_end: String) -> String:
-		host.level = set_up
-		C.battle_requested.emit()
-		host.level = at_end
-		C.B = _fight({"campaignResult": "win"})
-		C.changed.emit()
-		return S.career.P["live"]["difficulty"]
-	ok(fight.call("veteran", "standard") == "veteran", "level: a change on the result card does not count")
-	ok(fight.call("standard", "veteran") == "standard" and fight.call("veteran", "veteran") == "standard", "level: one Standard battle makes the run Standard for good")
-	ok(int(S.career.P["live"]["battles"]) == 3, "level: every battle was recorded once")
-	host.free()
+	host.level = level
+	host.C = CampaignScript.new()
+	host.C.load_tables()
+	host.C.fixed_clock = true
+	host.C.battle_mode = "external"
+	host.C.battle_setup = host.set_up
+	host.C.battle_restore = host.restore
+	host.S = StoryScript.new()
+	host.S.career.save_path = "user://story_test_level.json"
+	host.add_child(host.S)
+	host.S.attach(host.C, true)
+	if text != "":
+		host.C.load_save_text(text)
+		host.C.titleScreen()
+		host.C.act("continueRun")
+		return host
+	host.C.rng.rnd_seed(1091)
+	host.C.newRun("vex", "sunward")
+	host.C.mapScreen()
+	host.C.saveRun()
+	host.C.act("enterNode", host.C.availableNodes().filter(func(id): return host.C.findNode(id)["type"] == "battle")[0])
+	return host
+
+
+# Through the campaign's own save and Continue. A fight started on Standard stays Standard when the setting moves to Veteran on
+# the title: at the first Continue, at a second one (its round save already says Veteran), and when only the result was saved.
+func t_level() -> void:
+	var seen := {}
+	for start in ["standard", "veteran"]:
+		_wipe("user://story_test_level.json")
+		var log := []
+		var h := _launch(start)
+		var text := ""
+		for step in 3:
+			var api = h.api_now
+			log.append([api.R.AI_LEVEL, h.S.career.P["live"]["fight_ai"]])
+			api.set_ai_level(h.level)   # battle.gd: the rest of the fight is played at the setting
+			api.R.B["round"] = step + 1
+			api._round_capture()
+			if step == 2: api.R.B["over"] = "win"
+			log.append(h.C.save_battle_round(api.take_round_snapshot()) and h.C.saved_battle.has("outcome") == (step == 2))
+			text = h.C.save_text()
+			h.free()
+			h = _launch("veteran", text)
+		log.append([h.S.career.P["live"]["difficulty"], int(h.S.career.P["live"]["battles"])])
+		seen[start] = log
+		h.free()
+	ok(seen["standard"] == [["standard", "standard"], true, ["standard", "standard"], true, ["veteran", "standard"], true, ["standard", 1]], "level: a Standard fight stays Standard through two Continues and a saved result %s" % str(seen["standard"]))
+	ok(seen["veteran"] == [["veteran", "veteran"], true, ["veteran", "veteran"], true, ["veteran", "veteran"], true, ["veteran", 1]], "level: the same steps on Veteran throughout stay Veteran %s" % str(seen["veteran"]))
+	_wipe("user://story_test_level.json")
+	var first := _launch("standard")
+	first.C.save_battle_round(first.api_now.take_round_snapshot())
+	var saved: String = first.C.save_text()
+	first.free()
+	_wipe("user://story_test_level.json")   # the career file is gone, so only the restored rules can tell
+	first = _launch("veteran", saved)
+	ok(first.api_now != null and first.S.career.P["live"]["fight_ai"] == "standard", "level: a Continue with no career record reads the restored battle, not the setting")
+	first.free()
+	_wipe("user://story_test_level.json")
+	var card := _launch("veteran")
+	card.level = "standard"
+	card.C.finish_battle("win", card.api_now.R.B)
+	ok(card.S.career.P["live"]["difficulty"] == "veteran" and int(card.S.career.P["live"]["battles"]) == 1, "level: a change on the result card does not count")
+	card.free()
+	_wipe("user://story_test_level.json")
+	var c = _career()
+	var run := {"t0": 9, "admiral": "vex", "fac": "sunward"}
+	var bad := []
+	# [round, seed, level at this set-up or Continue, what the career holds after it]
+	for x in [[1, 5, "veteran", "veteran"], [3, 5, "standard", "standard"], [4, 5, "veteran", "standard"], [1, 6, "veteran", "veteran"], [1, 6, "", ""], [2, 7, "veteran", ""], [2, 8, "standard", "standard"]]:
+		var B := _fight({"cfg": {"kind": "battle", "seed": x[1]}, "round": x[0]})
+		c.note_fight(run, B, x[2])
+		if c.fight_level(run, B) != x[3] or c.fight_level(run, _fight()) != "": bad.append(x)
+	ok(bad.is_empty(), "level: Standard once is Standard for that fight, a new fight starts clean, and a fight met part way is unknown %s" % str(bad))
+	var runs := []
+	for level in ["veteran", "veteran", "", "veteran", "standard", "veteran"]:
+		c.note_level(run, level)
+		c.record_battle(run, _fight(), "win")
+		runs.append(c.P["live"]["difficulty"])
+	ok(runs == ["veteran", "veteran", "", "", "standard", "standard"], "level: one unknown battle ends a Veteran run, and one Standard battle settles it %s" % str(runs))
 
 
 # Each feat: the least that earns it, then runs or battles that fall one short.
 func t_feats() -> void:
 	var boss := {"cfg": {"kind": "boss"}}
+	var king := [{"boss": true}]
+	var vault := {"cfg": {"kind": "elite", "fightGrade": "boss"}, "round": 3}   # Vault 3: a flagship hull in an elite fight
 	var fire := func(p: int, s: int) -> Dictionary: return {"usage": {"fire": {"Port flank": p, "Starboard flank": s, "Prow": 40}}}
 	var ab := func(id: String, n: int) -> Dictionary: return {"usage": {"ab": {id: n}}}
 	var foes := func(n: int) -> Array: return range(n).map(func(_i): return {})
@@ -573,15 +669,19 @@ func t_feats() -> void:
 	var down := {"dead": true, "ship": _ship("x", {"mk": 3})}
 	var B := {
 		"feat_sunward_flank": [[_fight(fire.call(7, 5))], [_fight(fire.call(7, 4))]],
-		"feat_sunward_names": [[_fight(boss)], [_fight(boss, [{}, {"dead": true}]), _fight()]],
+		"feat_sunward_names": [[_fight(boss, [{}, {}], king)], [_fight(boss, [{}, {"dead": true}], king), _fight(), _fight(vault, [{}, {}], king)]],
 		"feat_meridian_ion": [[_fight({"usage": {"ion": 10}})], [_fight({"usage": {"ion": 9}})]],
 		"feat_meridian_formation": [[_fight({}, [{}, {}], foes.call(6))], [_fight({}, [{}, {}], foes.call(5)), _fight({}, [{}, {"dead": true}], foes.call(6))]],
 		"feat_hullbreakers_bow": [[_fight({"usage": {"ram": 3}})], [_fight({"usage": {"ram": 2}})]],
-		"feat_hullbreakers_toll": [[_fight({"combat_events": [_hit("p0", "e0", "ram"), _hit("p1", "e1", "ram")]}, [{}, {}], foes.call(2))],
+		"feat_hullbreakers_toll": [[_fight({"combat_events": [_hit("p0", "e0", "ram"), _hit("p1", "e1", "ram")]}, [{}, {}], foes.call(2)),
+			_fight({"combat_events": [_hit("p0", "e0", "ram"), _hit("p0", "e1", "ram_overflow")]}, [{}, {}], foes.call(2)),
+			_fight({"combat_events": [_hit("p0", "e0", "ram", false), _hit("p0", "e1", "ram_splash"), _hit("p0", "e2", "ram_splash")]}, [{}, {}], [{}, {"reinf": true}, {"reinf": true, "pursuit": true}])],
 			[_fight({"combat_events": [_hit("p0", "e0", "ram"), _hit("p1", "e1", "ram", false), _hit("p1", "e1"), _hit("e1", "p0", "ram")]}, [{}, {}], foes.call(2)),
-			_fight({"combat_events": [_hit("p0", "e0", "ram"), _hit("p1", "e1", "ram")]}, [{}, {"reinf": true}], foes.call(2))]],
-		"feat_hullbreakers_claim": [[_fight(boss.merged({"round": 3}))], [_fight(boss.merged({"round": 4})), _fight({"round": 3})]],
-		"feat_chorus_swarm": [[_fight({"combat_events": [_hit("w0", "e0"), _hit("w0", "e1"), _hit("w0", "e2")]}, [{}, {}], foes.call(3))],
+			_fight({"combat_events": [_hit("p0", "e0", "ram"), _hit("p1", "e1", "ram")]}, [{}, {"reinf": true}], foes.call(2)),
+			_fight({"combat_events": [_hit("p0", "e0", "ram"), _hit("p0", "e1", "ram_recoil"), _hit("p0", "p1", "ram_splash")]}, [{}, {}], foes.call(2))]],
+		"feat_hullbreakers_claim": [[_fight(boss.merged({"round": 3}), [{}, {}], king)], [_fight(boss.merged({"round": 4}), [{}, {}], king), _fight({"round": 3}), _fight(vault, [{}, {}], king)]],
+		"feat_chorus_swarm": [[_fight({"combat_events": [_hit("w0", "e0"), _hit("w0", "e1"), _hit("w0", "e2")]}, [{}, {}], foes.call(3)),
+			_fight({"combat_events": [_hit("w0", "e0"), _hit("w0", "e1"), _hit("w0", "e2")]}, [{}, {}], [{}, {}, {"reinf": true}])],
 			[_fight({"combat_events": [_hit("w0", "e0"), _hit("w0", "e1"), _hit("p0", "e2")]}, [{}, {}], foes.call(3)),
 			_fight({"combat_events": [_hit("w0", "e0"), _hit("w0", "e1"), _hit("w0", "e2")]}, [{}, {}], [{}, {}, {"isSq": true}])]],
 		"feat_chorus_harvest": [[_fight({}, [{}, {}], foes.call(8))], [_fight({}, [{}, {}], foes.call(7)), _fight({}, [{}, {}], foes.call(7) + [{"isSq": true}, {"fled": true}])]],
@@ -915,8 +1015,9 @@ func t_ui() -> void:
 
 # ---------------------------------------------------------------- 5. attached to a real campaign
 
+# The whole page and modal, not only their kinds: at the end of a run C.RUN is empty and the finished run is page data.
 func _canon(C) -> String:
-	return JSON.stringify([C.RUN, C.META, C.page.get("kind"), C.modal_d.get("kind") if C.modal_d != null else null])
+	return JSON.stringify([C.RUN, C.META, C.page, C.modal_d])
 
 
 func _play(C, rng: RandomNumberGenerator, max_steps: int) -> int:

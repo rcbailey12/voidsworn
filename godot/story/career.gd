@@ -22,6 +22,7 @@ const SAVE_PATH := "user://voidsworn_career.json"
 const VERSION := 3
 const HISTORY_MAX := 40
 const BUILD_VERSION := 1
+const RAM_HITS := ["ram", "ram_overflow", "ram_splash"]   # the hull rammed, then the two ways a ram reaches the next one
 # A build with nothing in it. v 0 marks a run from before builds were kept, so a screen can say so and never guess.
 const BUILD_BLANK := {"v": 0, "aspect": "", "boons": [], "relics": [], "heat": {"score": 0, "mods": []}, "difficulty": "",
 	"playtest_all": false, "fleet": [], "top_boon": {}}
@@ -350,19 +351,41 @@ func note_sector(run: Dictionary) -> void:
 		L["sector_battles"] = 0
 
 
-# The enemy AI level of the battle about to be recorded: "standard", "veteran", or "" when nobody knows. A run counts as
-# Veteran only when every battle was. One Standard battle settles it.
+# Two readings of the enemy AI level as one: "standard" when either is, "" (unknown) when they do not settle it.
+static func both_levels(a: String, b: String) -> String:
+	return a if a == b else ("standard" if "standard" in [a, b] else "")
+
+
+static func _fight_seed(B: Dictionary) -> String:
+	return str(B["cfg"].get("seed")) if B.get("cfg") is Dictionary else ""
+
+
+# The level of one fight, saved as it is set up and again on every Continue. The setting can change in between, each Continue
+# writes the new setting into the next round save, and a fight saved with its result comes back without being set up. So only
+# this record knows the level the enemy fleet was rolled at. A fight met part way with no record is unknown.
+func note_fight(run: Dictionary, B: Dictionary, level: String) -> void:
+	var L := _live(run)
+	var was := fight_level(run, B) if L.get("fight") == _fight_seed(B) or int(B.get("round", 1)) > 1 else level
+	L.merge({"fight": _fight_seed(B), "fight_ai": both_levels(was, level)}, true)
+	save_profile()
+
+
+func fight_level(run: Dictionary, B: Dictionary) -> String:
+	var L := _live(run)
+	return str(L.get("fight_ai", "")) if L.get("fight") == _fight_seed(B) else ""
+
+
+# The level of the battle about to be recorded. A run counts as Veteran only when every battle was.
 func note_level(run: Dictionary, level: String) -> void:
 	var L := _live(run)
-	var was := str(L.get("difficulty", "")) if float(L["battles"]) > 0 else level
-	L["difficulty"] = level if was == level else ("standard" if "standard" in [was, level] else "")
+	L["difficulty"] = both_levels(str(L.get("difficulty", "")) if float(L["battles"]) > 0 else level, level)
 
 
 # One finished campaign battle. result: "win", "loss" or "retreat".
 func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary:
 	var L := _live(run)
 	note_sector(run)
-	L["down"] = []   # the ships this battle cost: the campaign has already struck them from run.fleet
+	if not L.get("down") is Array: L["down"] = []   # [uid, row] of every ship the run has lost: the campaign strikes them from run.fleet
 	var lost := 0
 	var kills := 0
 	var alive := 0
@@ -376,7 +399,9 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 			if _t(u.get("reinf")): continue
 			if dead:
 				lost += 1
-				if u.get("ship") is Dictionary: L["down"].append(_ship_row(u["ship"], false))
+				if u.get("ship") is Dictionary:
+					var uid := str(u["ship"].get("uid", ""))
+					L["down"] = L["down"].filter(func(x): return x is Array and x.size() == 2 and x[0] != uid) + [[uid, _ship_row(u["ship"], false)]]
 				if str(L.get("first_lost", "")) == "" and str(u.get("name", "")) != "":
 					L["first_lost"] = str(u["name"])
 			elif not dead and not _t(u.get("fled")):
@@ -392,8 +417,9 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 	_addmap(L["fire"], us.get("fire"))
 	_addmap(L["ord"], us.get("ord"))
 	_addmap(L["ab"], us.get("ab"))
-	if not L.has("boons"): L["boons"] = {}   # a run already under way when builds arrived
-	_addmap(L["boons"], B.get("boonStats"))
+	if not L.get("boons") is Dictionary: L["boons"] = {}   # a run already under way when builds arrived
+	if B.get("boonStats") is Dictionary:   # counted while the run still holds it: a Chorus fleet can eat the core later
+		for b in _boons(run): _add(L["boons"], b["id"], B["boonStats"].get(b["id"], 0))
 	for k in ["aim", "ram", "cmd"]:
 		_add(L, k, us.get(k, 0) if us.get(k) != null else 0)
 	_add(L, "battles", 1)
@@ -427,7 +453,7 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 		if hunter_kill and int(run.get("sector", 1)) >= 3 and hunter_dead:
 			award("hunter_slain")
 		var facts := battle_facts(B)
-		facts.merge({"boss": int(kind == "boss" or flag_kill), "kills": kills, "lost": lost})
+		facts.merge({"boss": int(kind == "boss" and flag_kill), "kills": kills, "lost": lost})   # a Vault guard flies a flagship hull in an elite fight
 		_award_feats("battle", str(run.get("fac", "")), facts)
 	if float(T["kills"]) >= 100 and not P["medals"].has("centurion"):
 		award("centurion")
@@ -457,10 +483,11 @@ static func battle_facts(B: Dictionary) -> Dictionary:
 	var foes := {}
 	var out := {"rounds": int(B.get("round", 99)), "risen": 0, "ram_kills": 0, "wing_kills": 0}
 	for u in B.get("units", []):
-		if not (u is Dictionary) or _t(u.get("reinf")): continue
+		if not u is Dictionary: continue
 		var id := str(u.get("id", ""))
 		if str(u.get("side", "")) != "player":
 			if not _t(u.get("isSq")): foes[id] = true
+		elif _t(u.get("reinf")): continue   # a Garrison ally is not the player's ship. Enemy reinforcements count as kills.
 		elif _t(u.get("isSq")): wings[id] = true
 		else:
 			ours[id] = true
@@ -471,7 +498,7 @@ static func battle_facts(B: Dictionary) -> Dictionary:
 		if ours.has(e.get("target_ship_id")): hurt += float(e.get("hull_applied", 0))
 		elif foes.has(e.get("target_ship_id")) and _t(e.get("is_killing_blow")):
 			if wings.has(e.get("source_unit_id")): out["wing_kills"] += 1
-			elif e.get("weapon_id") == "ram" and ours.has(e.get("attacker_ship_id")): out["ram_kills"] += 1
+			elif e.get("weapon_id") in RAM_HITS and ours.has(e.get("attacker_ship_id")): out["ram_kills"] += 1
 	out["untouched"] = int(not hits.is_empty() and hurt <= 0.0)
 	var us: Dictionary = B["usage"] if B.get("usage") is Dictionary else {}
 	for k in ["ram", "ion"]: out[k] = float(us[k]) if _t(us.get(k)) else 0.0
@@ -510,39 +537,58 @@ static func _ship_row(s: Dictionary, survived: bool) -> Dictionary:
 		"captain": str(cap.get("full_name", "")), "rank": int(cap.get("rank", 0)), "perks": _ids(cap.get("perks")), "survived": survived}
 
 
-# The build for a run at its end screen. The fleet is every ship still flying, then the ships the last battle cost.
+static func _boons(run: Dictionary) -> Array:
+	return (run["boons"] if run.get("boons") is Array else []).filter(func(b): return b is Dictionary and b.get("id") is String).map(
+		func(b): return {"id": b["id"], "tier": int(b.get("r", 0))})
+
+
+# The build for a run at its end screen. The fleet is every ship still flying, then every ship lost on the way, in order. A
+# ship sold or handed over is in neither. top_boon can be a protocol the run no longer holds.
 func _build(run: Dictionary, L: Dictionary, playtest_all: bool) -> Dictionary:
-	var boons := []
 	var top := {}
-	for b in (run["boons"] if run.get("boons") is Array else []):
-		if not (b is Dictionary) or not b.get("id") is String: continue
-		boons.append({"id": b["id"], "tier": int(b.get("r", 0))})
-		var n := int(L.get("boons", {}).get(b["id"], 0))
-		if n > int(top.get("count", 0)): top = {"id": b["id"], "count": n}
+	var counts: Dictionary = L["boons"] if L.get("boons") is Dictionary else {}
+	var ids := counts.keys()
+	ids.sort()   # a tie goes the same way after a reload
+	for id in ids:
+		if int(counts[id]) > int(top.get("count", 0)): top = {"id": id, "count": int(counts[id])}
 	var fleet := []
+	var flying := []
 	for s in run.get("fleet", []):
-		if s is Dictionary: fleet.append(_ship_row(s, true))
+		if not s is Dictionary: continue
+		fleet.append(_ship_row(s, true))
+		flying.append(str(s.get("uid", "")))
+	for x in (L["down"] if L.get("down") is Array else []):
+		if x is Array and x.size() == 2 and not x[0] in flying: fleet.append(x[1])
 	var mods := _ids(run.get("heat"))
-	return {"v": BUILD_VERSION, "aspect": str(run["aspect"]) if run.get("aspect") is String else "", "boons": boons, "relics": _ids(run.get("relics")),
+	return _whole({"v": BUILD_VERSION, "aspect": str(run["aspect"]) if run.get("aspect") is String else "", "boons": _boons(run), "relics": _ids(run.get("relics")),
 		"heat": {"score": threat_score(mods), "mods": mods}, "difficulty": str(L.get("difficulty", "")), "playtest_all": playtest_all,
-		"fleet": fleet + L.get("down", []), "top_boon": top}
+		"fleet": fleet, "top_boon": top})
 
 
 # A history row's build, safe to draw. A row from before builds, or a damaged part of one, reads as BUILD_BLANK.
 static func build_of(row: Dictionary) -> Dictionary:
-	var out: Dictionary = _fit(row.get("build"), BUILD_BLANK)
+	var out: Dictionary = _fit(_whole(row.get("build")), BUILD_BLANK)
 	for k in ["boons", "fleet"]: out[k] = out[k].filter(func(x): return x is Dictionary)
 	return out
 
 
-# x where it has the shape of blank, and a copy of blank where it does not. A saved number comes back whole.
+# A deep copy with whole numbers: every number in a build is one, and a saved profile hands them back as 3.0.
+static func _whole(x):
+	if x is Array: return x.map(_whole)
+	if x is Dictionary:
+		var out := {}
+		for k in x: out[k] = _whole(x[k])
+		return out
+	return int(x) if x is float else x
+
+
+# x where it has the shape of blank, and a copy of blank where it does not.
 static func _fit(x, blank):
 	if blank is Dictionary and not blank.is_empty():
 		var out := {}
 		for k in blank: out[k] = _fit(x.get(k) if x is Dictionary else null, blank[k])
 		return out
-	if blank is int and x is float: return int(x)
-	return x if typeof(x) == typeof(blank) else (blank.duplicate() if blank is Array or blank is Dictionary else blank)
+	return x if typeof(x) == typeof(blank) else _whole(blank)
 
 
 # The campaign's heatLevel(): the points of each Threat modifier added up, 9 with all seven on.

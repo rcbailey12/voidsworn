@@ -23,7 +23,6 @@ var prompt_rename := false      # do not auto-stack Name your flagship over Sect
 var _last_B = null              # the last battle B already recorded
 var _held_B = null              # the battle B being played
 var _awaiting := false          # a campaign battle is being played
-var _level := ""                # the enemy AI level that battle was set up at ("" when nobody knows)
 var _run_ended_key := ""
 var _prompted_key := ""
 var _ui_layer: Node = null
@@ -85,16 +84,18 @@ func attach(campaign, persist := true) -> void:
 		C.battle_requested.connect(_on_battle)
 
 
-# The host reads the setting (campaign_host.gd). Taken when the battle is set up: that is the level its enemy fleet was rolled
-# at, and a change on the result card must not count.
-func _host_level() -> String:
+# The enemy AI level as a battle is set up or continued (campaign_host.gd): the one its rules were set up or restored with, and
+# the setting, which battle.gd puts in place for the turns still to come.
+func _battle_level() -> String:
 	var host := get_parent()
-	return str(host.ai_level()) if host != null and host.has_method("ai_level") else ""
+	if host == null or not host.has_method("ai_level"): return ""
+	var api = host.get("api_now")
+	return Career.both_levels(str(api.R.AI_LEVEL) if api != null and api.R != null else "", str(host.ai_level()))
 
 
 func _on_battle() -> void:
 	_awaiting = true
-	_level = _host_level()
+	if C.RUN is Dictionary and C.B is Dictionary: career.note_fight(C.RUN, C.B, _battle_level())
 	if C.B is Dictionary and not is_same(C.B, _last_B):
 		_held_B = C.B
 
@@ -116,9 +117,8 @@ func _on_changed() -> void:
 		if run == null and pd.get("run") is Dictionary:
 			run = pd["run"]
 		if run is Dictionary:
-			career.note_level(run, _level if _level != "" else _host_level())
+			career.note_level(run, career.fight_level(run, B))
 			career.record_battle(run, B, B["campaignResult"])
-		_level = ""
 	if C.RUN is Dictionary:
 		career.note_sector(C.RUN)
 	# the run's end screen
