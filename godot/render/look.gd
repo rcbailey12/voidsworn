@@ -43,7 +43,34 @@ static func sun_direction(landmark := Vector3.ZERO) -> Vector3:
 
 
 static func _rig_sun() -> Vector3:
-	return -(V2_KEY_DIR if ship_look_v2_enabled() else KEY_DIR).normalized()
+	var sun := -(V2_KEY_DIR if ship_look_v2_enabled() else KEY_DIR).normalized()
+	var side := sun_azimuth()
+	if is_nan(side) or not ship_look_v2_enabled():
+		return sun
+	return Vector3(sin(side), 0.0, -cos(side)) * Vector2(sun.x, sun.z).length() + Vector3.UP * sun.y
+
+
+# Issue 4843 (BLENDER-10X Stage 1B): a lighting and surface trial for one side by side on Ryan's PC, off in play. VS_STAGE1_LIGHT=1
+# lays STAGE1 over V2 (needs V2 on), keeps SSIL on at High, leaves STAGE1_FRONT of the camera's front fill and gives Chorus and
+# Glasswright hulls their living surfaces (render/look_hull_surface.gd STAGE). AgX and SDR stay as they are.
+# STAGE1_SSS: how far light spreads under Chorus skin, in game units, and how fast a step in depth stops it. Godot's own 0.05
+# is under a pixel on a ship. Tuning values, not yet judged on the PC.
+const STAGE1 := {"shadow_blur": 0.6, "ao_floor": 0.15}
+const STAGE1_FRONT := 0.4
+const STAGE1_AZIMUTH := 110.0
+const STAGE1_SSS := [0.35, 0.01]
+static func stage1() -> bool:
+	return HULL_SURFACE.stage1()
+
+
+# VS_SUN_AZIMUTH, 90 to 115 degrees clockwise from the way the battle camera looks at home (90 is screen right, the locked key
+# stands at 135), swings the key and the visible Hollow Sun (world_sky.gd place_landmarks) to the side. The key keeps its height,
+# R596's 14 degrees. It works alone too. In radians; NAN leaves the Sun where it is. A dead star's disc on the board stays the light.
+static func sun_azimuth() -> float:
+	var raw := OS.get_environment("VS_SUN_AZIMUTH").strip_edges()
+	if raw.is_valid_float() and is_finite(raw.to_float()):
+		return deg_to_rad(clampf(raw.to_float(), 90.0, 115.0))
+	return deg_to_rad(STAGE1_AZIMUTH) if stage1() else NAN
 
 
 # Issue 4404: VS_KEY_ELEV, in degrees above the board plane, tips V2's key for a comparison shot and keeps its bearing.
@@ -744,6 +771,8 @@ static func v2_of(key: String):
 		return t[key]
 	if key == "key_spec" and pilot_arm() in ["A", "B", "C"]:
 		return 0.70
+	if STAGE1.has(key) and stage1() and not _baking_hull:   # issue 4843: a bake always holds the shipped look
+		return STAGE1[key]
 	return V2[key]
 
 
@@ -1024,9 +1053,13 @@ const SSIL_CALM_RAMP_S := 0.35
 const SSAO_WITH_SSIL := 0.75
 
 
+static func ssil_quality() -> int:
+	return RenderingServer.ENV_SSIL_QUALITY_HIGH if stage1() else RenderingServer.ENV_SSIL_QUALITY_MEDIUM   # issue 4843
+
+
 static func configure_ssil_quality() -> void:
 	RenderingServer.environment_set_ssil_quality(
-		RenderingServer.ENV_SSIL_QUALITY_MEDIUM,
+		ssil_quality(),
 		true,
 		0.5,
 		SSIL_BLUR_PASSES,
@@ -1065,7 +1098,7 @@ static func step_battle_ssil(env: Environment, quality: String, cinema: bool, ho
 		if env != null and env.ssil_enabled:
 			env.ssil_enabled = false
 		return 0.0
-	var always := cinema or perf_old("ssil")
+	var always := cinema or perf_old("ssil") or stage1()
 	var allow: bool = always or (hot_fracture and str(rendering_method.call()) == "forward_plus")
 	var target := 1.0 if allow else 0.0
 	var ramp_s := SSIL_CALM_RAMP_S if reduce_flashing else SSIL_RAMP_S
@@ -1194,7 +1227,10 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 		env.set_glow_level(lv, [0.0, 0.6, 1.0, 0.6, 0.25, 0.0, 0.0][lv])
 	env.ssao_enabled = q == "max"
 	var cinema := bool(opts.get("cinema", false)) and q == "max"
-	var ssil_always := q == "max" and (cinema or perf_old("ssil"))
+	var ssil_always := q == "max" and (cinema or perf_old("ssil") or stage1())
+	if stage1():   # issue 4843
+		RenderingServer.sub_surface_scattering_set_quality(RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_HIGH)
+		RenderingServer.sub_surface_scattering_set_scale(STAGE1_SSS[0], STAGE1_SSS[1])
 	# Issue 4125: half-res SSIL is configured with fade 180/420 on Max; always on in Cinema (or VS_1262_OLD=ssil),
 	# and ramped on during hot fractures in standard Max (battle.gd). SSAO drops from 1.0 to 0.75 while SSIL is active.
 	env.ssil_enabled = ssil_always

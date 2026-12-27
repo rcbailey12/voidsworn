@@ -89,7 +89,7 @@ func _update_front_for_radius(radius: float) -> void:
 	var resp := front_response(radius)
 	var share := float(_cfg.get("share", resp.x)) if front_tune.has("share") else resp.x
 	var spec := float(_cfg.get("spec", resp.y)) if front_tune.has("spec") else resp.y
-	light_energy = share * key_e
+	light_energy = share * key_e * (LOOK.STAGE1_FRONT if LOOK.stage1() else 1.0)   # issue 4843: spec rides on energy, so both drop
 	light_specular = spec
 	visible = light_energy > 0.0
 	_last_front_radius = radius

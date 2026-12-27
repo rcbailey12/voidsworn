@@ -1195,6 +1195,8 @@ if (fx_back_face) {
 		inside = inside.replace(GLASS_COAT_LINE, "")
 	if fixed_wreck:
 		inside = inside.replace(" * fx_flick", "")
+	if source.contains("stage_stone"):   # issue 4843: the trial's dead glass keeps no lit craze either
+		inside = SHD.patch(inside, "mix(0.15, 1.0, clamp(fx_power, 0.0, 1.0))", "clamp(fx_power, 0.0, 1.0)")
 	if heated:
 		inside = SHD.patch(inside, INSIDE_BACK_FACE, SURFACE.HEAT_APPLY.strip_edges() + "\n" + INSIDE_BACK_FACE)   # issue 4355
 	var LYS = FX_LAYERS.mod("scorch")
@@ -1232,6 +1234,19 @@ static func intact_code(bent: bool) -> String:
 	return SHD.patch(code, "void fragment() {", "void fragment() {\n\tif (determinant(mat3(MODEL_MATRIX)) < 0.0) { NORMAL = -NORMAL; }")
 
 
+# Issue 4843 (VS_STAGE1_LIGHT=1, off by default): the living surfaces of render/look_hull_surface.gd STAGE, laid into EXTERIOR's text.
+# An intact skin also takes fx_power, as the damage shader does for hull and parts alike, so the copy a wreck piece wears goes dark
+# (fx_death.gd _wreck_power_off looks for that uniform). Any other surface, and every surface with the trial off, gets its text back.
+const STAGE_POWER := "uniform float fx_power = 1.0;\n"
+static func _stage_code(code: String, m: BaseMaterial3D, intact: bool) -> String:
+	if not (SURFACE.stage1() and SURFACE.enabled() and SURFACE.qualifies(m)):
+		return code
+	var own: Array = SURFACE.STAGE.get(m.get_meta("look_hull", ""), ["", "", ""])
+	code = SHD.patch(code, SURFACE.SURFACE_GLSL, SURFACE.SURFACE_GLSL + str(own[0]) + (STAGE_POWER if intact else ""))
+	code = SHD.patch(code, "\tBACKLIGHT = hull_back.rgb;\n", "\tBACKLIGHT = hull_back.rgb;\n" + str(own[1]))
+	return SHD.patch(code, "* hull_emission_energy;\n", "* hull_emission_energy;\n" + str(own[2]) + ("\tEMISSION *= clamp(fx_power, 0.0, 1.0);\n" if intact else ""))
+
+
 static func intact_material(src: BaseMaterial3D) -> ShaderMaterial:
 	return _exterior(src, true)
 
@@ -1265,6 +1280,10 @@ static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 	if intact:
 		ext_code = intact_code(has_bent_normal)
 		ext_label = "hull_surface_intact_bent" if has_bent_normal else "hull_surface_intact"
+	var staged := _stage_code(ext_code, m, intact)   # issue 4843
+	if staged != ext_code:
+		ext_code = staged
+		ext_label += "_stage1_" + str(m.get_meta("look_hull", ""))
 	mat.shader = shared_shader(ext_code, ext_label)
 	if m == null: return mat
 	for pair in [["albedo", m.albedo_color], ["uv_scale", m.uv1_scale], ["uv_offset", m.uv1_offset],
