@@ -127,6 +127,8 @@ func _name_label(words: String) -> Label:
 		fs -= 1
 	var title := Kit.label(words.to_upper(), fs, k, T3.colour(&"text"), font, true, 288)
 	title.name = "ShipName"
+	title.set_meta("text_screen", "Shipyard list")
+	title.set_meta("text_role", "name")
 	title.add_theme_constant_override("line_spacing", 0)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER

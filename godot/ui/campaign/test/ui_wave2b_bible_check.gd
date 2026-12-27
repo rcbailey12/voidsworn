@@ -24,8 +24,9 @@ const FULL_HD := Vector2i(1920, 1080)
 const SIZES := [Vector2i(1024, 768), Vector2i(1280, 1024), Vector2i(1920, 1080), Vector2i(1920, 1017), Vector2i(2560, 1440), Vector2i(3840, 2160),
 	Vector2i(3440, 1440), Vector2i(5120, 1440)]
 const SCALES := [0.9, 1.0, 1.15, 1.3]   # Small, Normal, Large and Larger, as Settings offers them
-# The inspector's width in window px before issue 4597, at 1080p and the Small scale.
-const SMALL_1080 := {"drydock": 733.0, "broker": 846.0}
+# Inspector widths in window pixels at 1080p. Small text leaves room for the column, Large keeps the strip.
+const SMALL_1080 := {"drydock": 613.0, "broker": 707.0}
+const LARGE_1080 := {"drydock": 729.0, "broker": 841.0}
 const COMFORT := ["lessons stay", "carries forward", "carries straight", "effort stays", "goes dark", "bio-ship falls silent", "run complete"]
 const CARRIED := ["next fleet", "you keep", "keeps"]
 
@@ -375,7 +376,11 @@ func _yard_layout(at: String) -> void:
 			check(panel.size.x <= most * ui.k + 2.0, "%s: the inspector is no wider than %d (%.0f)" % [said, most, panel.size.x / ui.k])
 		else:
 			if root.size == FULL_HD and is_equal_approx(UiScale.player, 0.9):
-				check(absf(panel.size.x - SMALL_1080[tab]) <= 1.5, "%s: the inspector keeps its old width (%.0f, was %.0f)" % [said, panel.size.x, SMALL_1080[tab]])
+				check(yard._fleet_scroll is Yard.YardFleetColumn and absf(panel.size.x - SMALL_1080[tab]) <= 1.5,
+					"%s: inspector beside the fleet column is %.0f px (expected %.0f)" % [said, panel.size.x, SMALL_1080[tab]])
+			if root.size == FULL_HD and is_equal_approx(UiScale.player, 1.15):
+				check(yard._fleet_scroll is Yard.FleetCardStrip and absf(panel.size.x - LARGE_1080[tab]) <= 1.5,
+					"%s: inspector above the fleet strip is %.0f px (expected %.0f)" % [said, panel.size.x, LARGE_1080[tab]])
 			check(is_equal_approx(r.position.x, float(yard._pad)), said + ": the page keeps its old edges")
 			check(is_equal_approx(panel.size_flags_stretch_ratio / yard._mid_area.size_flags_stretch_ratio, 39.0 / 61.0 if tab == "drydock" else 45.0 / 55.0), said + ": the inspector keeps its old share")
 		var broken := []
