@@ -205,7 +205,7 @@ func reasons(e, w: Dictionary, t) -> Dictionary:
 		if not part["txt"] in ["Rounding", "Capped at 95%", "Never below 5%", "Target's fleet on Surge"] and not part["txt"].begins_with("Other effects"): out[part["txt"]] = part["v"]
 	return out
 
-func stray_mark() -> String:   # S3. A wing that has flown home has no side, so a name left on it counts for nobody.
+func stray_mark(pulsed := {}) -> String:   # S3. A wing that has flown home has no side, so a name left on it counts for nobody.
 	var B: Dictionary = K.B; var side := {}
 	for u in B["units"]:
 		var who := "%s:%s" % [u["side"], u["id"]]; side[u["id"]] = u["side"]; var keys: Array = u.keys(); var known: Array = marks.get(who, [[], []])
@@ -215,6 +215,7 @@ func stray_mark() -> String:   # S3. A wing that has flown home has no side, so 
 				if not owners.has(k): owners[k] = owner_of(k)
 				if owners[k] != "" and owners[k] != u["side"]: known[1].append(k)
 		for k in known[1]:
+			if k == "riderAimDown" and pulsed.get(u["id"]) == u[k]: continue
 			if R.jt(u[k]): return "S3: %s ship %s carries %s = %s" % [u["side"], u["tpl"], k, u[k]]
 	var tr: Dictionary = B["tr"] if B.get("tr") is Dictionary else {}
 	var named := {"treeFlaw": B.get("treeFlaw"), "treeFlakSkip": B.get("treeFlakSkip"), "sunTarget": tr.get("sunTarget"), "grandTarget": tr.get("grandTarget"), "firstStopTarget": tr.get("firstStopTarget"), "firstLight": tr.get("firstLight"), "scent": tr.get("scent")}
@@ -282,6 +283,7 @@ func c_kit() -> String:
 		"N7 shields": func(_p, e): e["shp"] += 5.0; R.syncShields(e), "N7 hull": func(_p, e): e["hp"] += 5.0, "N7 section": func(_p, e): e["sec"]["prow"]["hp"] += 1.0,
 		"N10 volley": func(_p, _e): K.B["volleyMul"] = {"side": "enemy", "m": 1.0}, "N10 blow": func(_p, _e): R._end_hold = true, "N11": func(_p, _e): K.B["over"] = "loss",
 		"S3 gain": func(_p, e): e["treeRepaired"] = 1, "S3 debuff": func(p, _e): p["m3Strip"] = 0.1, "S3 flaw": func(p, _e): K.B["treeFlaw"] = p["id"], "S3 count": func(p, _e): K.B["tr"]["volleyHits"][p["id"]] = 3,
+		"S3 dazzle without Ion": func(p, _e): p["riderAimDown"] = K.B["round"] + 1,
 		"S5": func(_p, _e): K.B["cmdE"] = {"id": "iron", "side": "player", "round": 1, "tier": 1},
 		"N12": func(_p, e): e["t"] = e["t"].duplicate(true); e["t"]["boss"] = false; K.act(["boss", 0, 0])}
 	var crystal := {"seed": 7, "admiral": "vaelen", "fleet": ["i_song", "i_wisp"], "fac": "glasswrights", "enemies": ["i_boss", "i_song"], "kind": "boss", "lineage": {"id": "vaelen", "picks": ["A:2:0"], "capstone": 1, "mastery": 3}}
@@ -375,8 +377,8 @@ func c_kit() -> String:
 		if KIT.law_of(said) != "S5" or not "enemy" in said: return "an enemy %s spent your Command, and the suite says \"%s\"" % [kind, said]
 	return ""
 
-func state_fault(was: Dictionary) -> String:
-	for said in [K.broken_law(was), stray_mark(), command_sides()]:
+func state_fault(was: Dictionary, pulsed := {}) -> String:
+	for said in [K.broken_law(was), stray_mark(pulsed), command_sides()]:
 		if said != "": return said
 	return ""
 
@@ -628,11 +630,16 @@ func c_battles() -> String:
 
 func play_battle(_case: String, seed_n: int, ops: Array) -> String:
 	K.deal(K.battle(seed_n), seed_n >= 36); var was: Dictionary = K.photo()
+	var pulsed := {}   # Only an enemy Ion blast can put Dazzled on your ships. Its round stays on the ship after expiry.
 	for n in ops.size():
 		var op: Array = ops[n]; var before := yours(); var did: String = K.act(op)
 		if did == "" and K.actor == "": continue
 		var said := "" if op[0] == "own" else spent(before, did if did != "" else "a refused %s %s" % [K.actor, op[0]], K.actor == "player" or op[0] == "round")
-		if said == "": said = state_fault(was)
+		if did in ["enemy ability ionpulse", "enemy AI ability"]:
+			for ev in R.events:
+				if ev.t == "aoe_blast" and ev.kind == "ionpulse":
+					for t in ev.targets: pulsed[t.unit] = K.B["round"] + 1
+		if said == "": said = state_fault(was, pulsed)
 		var e = KIT.pick(K.living("enemy", true), op[1]); var t = KIT.pick(K.living("player"), op[2])
 		if said == "" and did != "" and n % 2 == 0 and e != null and t != null and not e["weapons"].is_empty(): said = never_helps(e, KIT.pick(e["weapons"], op[2]), t)
 		if said != "" or R.jt(K.B.get("over")): return said

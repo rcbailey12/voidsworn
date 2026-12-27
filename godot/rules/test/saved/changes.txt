@@ -1,16 +1,1066 @@
-Saved manifest before: 5cb92d85cff8f694ff3b876a0c9c769c14aaad4ce4324e647e6777d3b89cb0f2
-Saved manifest after: 09617f546e88c52557d0dee3a66f82d806e80542d57b5c0dcf139e977c19d73f
+Saved manifest before: 09617f546e88c52557d0dee3a66f82d806e80542d57b5c0dcf139e977c19d73f
+Saved manifest after: 18b9c6ab105f1d3024dab3c1ded99f777bedb262d8fe902c812958e5a7c607a5
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle s9
-  turn 48, round 2, after death x010; unit x05 (player ascendant)
-  state.units[0].dealt: 68 -> 75
-  later changed records: 176; total records: 225 -> 219
-FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 19.771 s
+FAIL battle s1
+  turn 26, round 2, after ability x07; unit x04 (player harrow)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 135; total records: 162 -> 121
+FAIL battle s2
+  turn 64, round 3, after ability x010; unit x06 (player harrow)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 29; total records: 93 -> 94
+FAIL battle s4
+  turn 37, round 1, after ability x024; unit x013 (player penitent)
+  state.units[2].regenLock: <missing> -> 1
+  later changed records: 293; total records: 312 -> 331
+FAIL battle s7
+  turn 204, round 5, after ability x013; unit x06 (player reliquary)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 191; total records: 396 -> 396
+FAIL battle s11
+  turn 9, round 1, after ability x010; unit x05 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 160; total records: 167 -> 170
+FAIL battle s16
+  turn 68, round 2, after ability x09; unit x05 (player cathedral)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 217; total records: 286 -> 252
+FAIL battle s18
+  turn 46, round 2, after ability x010; unit x05 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 153; total records: 200 -> 190
+FAIL battle s20
+  turn 35, round 2, after ability x08; unit x05 (player warden)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 72; total records: 94 -> 108
+FAIL battle s21
+  turn 42, round 2, after ability x010; unit x06 (player penitent)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 141; total records: 184 -> 157
+FAIL battle s23
+  turn 164, round 2, after ability x026; unit x012 (player reliquary)
+  state.units[1].riderAimDown: <missing> -> 3
+  later changed records: 454; total records: 619 -> 560
+FAIL battle s24
+  turn 260, round 3, after ability x014; unit x07 (player reliquary)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 176; total records: 437 -> 437
+FAIL battle s25
+  turn 228, round 4, after ability x019; unit x06 (player c_hulk)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 207; total records: 423 -> 436
+FAIL battle s26
+  turn 9, round 1, after ability x011; unit x06 (player h_vanguard)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 176; total records: 186 -> 171
+FAIL battle s29
+  turn 21, round 1, after ability x013; unit x06 (player cathedral)
+  state.units[0].riderAimDown: <missing> -> 2
+  later changed records: 89; total records: 111 -> 111
+FAIL battle s31
+  turn 53, round 2, after ability x012; unit x06 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 70; total records: 124 -> 105
+FAIL battle s38
+  turn 61, round 2, after ability x011; unit x06 (player cathedral)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 120; total records: 123 -> 182
+FAIL battle s47
+  turn 24, round 2, after ability x05; unit x03 (player harrow)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 119; total records: 144 -> 107
+FAIL battle s51
+  turn 27, round 2, after ability x07; unit x04 (player harrow)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 37; total records: 65 -> 65
+FAIL battle s52
+  turn 9, round 1, after ability x07; unit x04 (player h_vanguard)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 55; total records: 65 -> 64
+FAIL battle s53
+  turn 10, round 1, after activation x07; unit x04 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 36; total records: 47 -> 47
+FAIL battle s54
+  turn 10, round 1, after activation x07; unit x04 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 38; total records: 49 -> 49
+FAIL battle s55
+  turn 14, round 1, after ability x08; unit x04 (player i_carrier)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 150; total records: 165 -> 165
+FAIL battle s56
+  turn 24, round 1, after ability x08; unit x05 (player i_song)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 97; total records: 97 -> 122
+FAIL battle s57
+  turn 35, round 2, after ability x09; unit x06 (player harrow)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 126; total records: 118 -> 162
+FAIL battle t_namedledger
+  turn 8, round 1, after ability x05; unit x03 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 17; total records: 26 -> 26
+FAIL battle t_inheritedaim
+  turn 8, round 1, after ability x03; unit x02 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 48; total records: 57 -> 57
+FAIL battle t_everygun
+  turn 24, round 2, after ability x05; unit x03 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 64; total records: 68 -> 89
+FAIL battle t_debthunts
+  turn 9, round 1, after ability x03; unit x02 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 17; total records: 27 -> 27
+FAIL battle t_escortname
+  turn 9, round 1, after ability x05; unit x03 (player reliquary)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 22; total records: 32 -> 32
+FAIL battle t_generation
+  turn 9, round 1, after ability x05; unit x03 (player reliquary)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 22; total records: 32 -> 32
+FAIL battle t_holdcounted
+  turn 18, round 2, after ability x05; unit x03 (player cathedral)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 16; total records: 35 -> 35
+FAIL battle t_oathstillness
+  turn 8, round 1, after ability x05; unit x03 (player cathedral)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 30; total records: 39 -> 39
+FAIL battle t_wallanswers
+  turn 22, round 2, after ability x05; unit x03 (player warden)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 55; total records: 72 -> 78
+FAIL battle t_irontestament
+  turn 8, round 1, after ability x05; unit x03 (player cathedral)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 30; total records: 39 -> 39
+FAIL battle t_ecl_restoredbeyond
+  turn 11, round 1, after activation x08; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 110; total records: 94 -> 122
+FAIL battle t_ecl_tenthframe
+  turn 10, round 1, after activation x08; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 99; total records: 110 -> 110
+FAIL battle t_ecl_noonchoice
+  turn 9, round 1, after activation x07; unit x05 (player d_jackal)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 51; total records: 61 -> 61
+FAIL battle t_ecl_coronashadow
+  turn 26, round 2, after activation x07; unit x05 (player d_jackal)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 28; total records: 55 -> 55
+FAIL battle t_ecl_everyframe
+  turn 9, round 1, after activation x07; unit x05 (player d_jackal)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 51; total records: 60 -> 61
+FAIL battle t_ecl_noonrepeat
+  turn 7, round 1, after ability x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 50; total records: 58 -> 42
+FAIL battle t_ecl_onesuncopy
+  turn 7, round 1, after ability x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 32; total records: 39 -> 40
+FAIL battle t_ecl_copiedbehind
+  turn 37, round 2, after ability x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 45; total records: 57 -> 83
+FAIL battle t_ecl_unseenarchive
+  turn 10, round 1, after activation x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 34; total records: 45 -> 45
+FAIL battle t_ecl_uncopiedtarget
+  turn 10, round 1, after activation x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 27; total records: 38 -> 38
+FAIL battle t_ecl_iterationkill
+  turn 13, round 1, after activation x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 21; total records: 35 -> 35
+FAIL battle t_ecl_silentarchive
+  turn 9, round 1, after activation x07; unit x05 (player d_jackal)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 27; total records: 37 -> 37
+FAIL battle t_ecl_outshadow
+  turn 9, round 1, after activation x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 56; total records: 65 -> 66
+FAIL battle t_ecl_longcopy
+  turn 9, round 1, after activation x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 33; total records: 43 -> 43
+FAIL battle t_ecl_platesshadow
+  turn 9, round 1, after activation x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 83; total records: 93 -> 93
+FAIL battle t_ecl_twicerestored
+  turn 10, round 1, after activation x08; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 104; total records: 114 -> 115
+FAIL battle t_ecl_layersshift
+  turn 10, round 1, after activation x09; unit x05 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 54; total records: 65 -> 65
+FAIL battle t_ecl_nolayer
+  turn 13, round 1, after activation x08; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 102; total records: 116 -> 101
+FAIL battle t_ecl_stillness
+  turn 22, round 1, after activation x09; unit x05 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 70; total records: 93 -> 93
+FAIL battle t_ecl_tenthousand
+  turn 25, round 1, after activation x09; unit x05 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 137; total records: 163 -> 157
+FAIL battle t_ecl_restoredfleet
+  turn 11, round 1, after activation x08; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 81; total records: 93 -> 93
+FAIL battle t_ecl_iterationswap
+  turn 12, round 1, after activation x09; unit x05 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 19; total records: 32 -> 32
+FAIL battle t_ecl_flagshipindex
+  turn 9, round 1, after activation x07; unit x06 (player d_jackal)
+  state.units[2].regenLock: <missing> -> 1
+  later changed records: 65; total records: 75 -> 75
+FAIL battle t_ecl_framezero
+  turn 11, round 1, after activation x07; unit x04 (player d_scythe)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 43; total records: 55 -> 55
+FAIL battle t_choosebrood
+  turn 18, round 1, after activation x05; unit x03 (player b_brood)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 28; total records: 47 -> 47
+FAIL battle t_sporetide
+  turn 19, round 1, after activation x05; unit x03 (player b_brood)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 32; total records: 52 -> 52
+FAIL battle t_everythroat
+  turn 18, round 1, after activation x05; unit x03 (player b_brood)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 30; total records: 49 -> 49
+FAIL battle t_secondthroat
+  turn 59, round 3, after activation x05; unit x04 (player b_drone)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 42; total records: 102 -> 102
+FAIL battle t_rundown
+  turn 8, round 1, after activation x05; unit x03 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 83; total records: 91 -> 92
+FAIL battle t_razorprey
+  turn 11, round 1, after activation x05; unit x03 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 74; total records: 86 -> 86
+FAIL battle t_frenzyfeeds
+  turn 8, round 1, after activation x07; unit x04 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 137; total records: 140 -> 146
+FAIL battle t_breathbite
+  turn 11, round 1, after activation x015; unit x08 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 127; total records: 121 -> 139
+FAIL battle t_preyeverymouth
+  turn 30, round 2, after ability x07; unit x04 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 34; total records: 63 -> 65
+FAIL battle t_growhurts
+  turn 27, round 2, after activation x05; unit x04 (player b_spitter)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 50; total records: 87 -> 87
+FAIL battle t_skinthick
+  turn 12, round 1, after activation x05; unit x03 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 21; total records: 34 -> 34
+FAIL battle t_refuseholes
+  turn 27, round 2, after ability x07; unit x04 (player b_drone)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 67; total records: 64 -> 95
+FAIL battle t_tideend
+  turn 11, round 1, after activation x05; unit x03 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 14; total records: 26 -> 26
+FAIL battle t_tornback
+  turn 27, round 2, after ability x07; unit x04 (player b_drone)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 59; total records: 67 -> 87
+FAIL battle t_throatspits
+  turn 15, round 1, after activation x03; unit x02 (player b_brood)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 78; total records: 93 -> 94
+FAIL battle t_volleygrows
+  turn 26, round 2, after fire x05; unit x03 (player b_spitter)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 18; total records: 45 -> 45
+FAIL battle t_mouthdeep
+  turn 8, round 1, after activation x05; unit x03 (player b_spitter)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 22; total records: 31 -> 31
+FAIL battle t_broodreserve
+  turn 11, round 1, after activation x05; unit x04 (player b_drone)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 64; total records: 76 -> 76
+FAIL battle t_hb_runbigger
+  turn 9, round 1, after ability x07; unit x04 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 30; total records: 33 -> 40
+FAIL battle t_hb_packcloses
+  turn 9, round 1, after ability x07; unit x04 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 31; total records: 41 -> 41
+FAIL battle t_hb_closebarrage
+  turn 30, round 2, after ability x07; unit x04 (player c_raider)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 62; total records: 93 -> 75
+FAIL battle t_hb_allscars
+  turn 9, round 1, after ability x07; unit x04 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 30; total records: 33 -> 40
+FAIL battle t_hb_burncarry
+  turn 9, round 1, after ability x07; unit x04 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 23; total records: 33 -> 33
+FAIL battle t_hb_warlordrun
+  turn 8, round 1, after ability x07; unit x04 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 29; total records: 38 -> 38
+FAIL battle t_hb_knifeback
+  turn 7, round 1, after ability x07; unit x04 (player c_reaver)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 23; total records: 31 -> 31
+FAIL battle t_hb_cutturn
+  turn 8, round 1, after ability x07; unit x04 (player c_reaver)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 20; total records: 29 -> 29
+FAIL battle t_hb_secondknife
+  turn 43, round 3, after ability x07; unit x04 (player c_reaver)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 27; total records: 71 -> 68
+FAIL battle t_hb_smilecut
+  turn 8, round 1, after ability x07; unit x04 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 24; total records: 33 -> 33
+FAIL battle t_hb_everyknife
+  turn 31, round 2, after ability x09; unit x05 (player c_raider)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 7; total records: 39 -> 39
+FAIL battle t_hb_darkknives
+  turn 7, round 1, after ability x07; unit x04 (player c_reaver)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 86; total records: 94 -> 94
+FAIL battle t_hb_cutfeeds
+  turn 25, round 2, after ability x07; unit x04 (player c_reaver)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 34; total records: 53 -> 60
+FAIL battle t_hb_patchedwing
+  turn 9, round 1, after ability x05; unit x03 (player c_hulk)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 21; total records: 31 -> 31
+FAIL battle t_hb_hulkmore
+  turn 9, round 1, after ability x05; unit x03 (player c_hulk)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 22; total records: 32 -> 32
+FAIL battle t_hb_wreckline
+  turn 10, round 1, after ability x05; unit x03 (player c_hulk)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 21; total records: 32 -> 32
+FAIL battle t_hb_wholeyard
+  turn 9, round 1, after ability x05; unit x03 (player c_hulk)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 19; total records: 29 -> 29
+FAIL battle t_hb_screaming
+  turn 9, round 1, after ability x05; unit x03 (player c_hulk)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 62; total records: 72 -> 72
+FAIL battle t_hb_privatewing
+  turn 9, round 1, after ability x05; unit x03 (player c_hulk)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 19; total records: 29 -> 29
+FAIL battle t_hb_weldmatters
+  turn 15, round 2, after tick player; unit x03 (player c_hulk)
+  state.units[0].hp: 162 -> 153
+  later changed records: 81; total records: 97 -> 97
+FAIL battle t_hb_patchguns
+  turn 19, round 2, after tick player; unit x04 (player c_reaver)
+  state.units[0].hp: 48 -> 45
+  later changed records: 86; total records: 106 -> 90
+FAIL battle t_hb_scrapfront
+  turn 15, round 2, after tick player; unit x03 (player c_hulk)
+  state.units[0].hp: 162 -> 153
+  later changed records: 80; total records: 96 -> 96
+FAIL battle t_hb_weldedfight
+  turn 8, round 1, after ability x05; unit x03 (player c_hulk)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 88; total records: 86 -> 97
+FAIL battle t_hb_doublebolted
+  turn 28, round 2, after ability x05; unit x03 (player c_hulk)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 79; total records: 105 -> 108
+FAIL battle t_hb_packbites
+  turn 29, round 3, after tick player; unit x04 (player c_reaver)
+  state.units[1].hp: 45 -> 42
+  later changed records: 45; total records: 75 -> 75
+FAIL battle t_hb_weldedwhole
+  turn 22, round 2, after ability x05; unit x03 (player c_reaver)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 86; total records: 85 -> 109
+FAIL battle t_hb_nothingbroken
+  turn 15, round 2, after tick player; unit x03 (player c_raider)
+  state.units[0].hp: 25 -> 23
+  later changed records: 56; total records: 72 -> 72
+FAIL battle t_hb_preyscent
+  turn 8, round 1, after ability x07; unit x04 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 21; total records: 30 -> 30
+FAIL battle t_hb_firstscar
+  turn 26, round 2, after ability x07; unit x04 (player c_raider)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 76; total records: 85 -> 103
+FAIL battle t_heg_widenet
+  turn 22, round 1, after ability x07; unit x09 (enemy c_raider)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 5; total records: 28 -> 28
+FAIL battle t_heg_secondvolley
+  turn 39, round 2, after ability x04; unit x04 (player h_dominion)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 4; total records: 43 -> 44
+FAIL battle t_heg_sharedsolution
+  turn 20, round 1, after ability x07; unit x011 (enemy c_reaver)
+  state.units[6].regenLock: <missing> -> 1
+  later changed records: 22; total records: 43 -> 43
+FAIL battle t_heg_colddrill
+  turn 22, round 1, after ability x07; unit x010 (enemy c_raider)
+  state.units[5].regenLock: <missing> -> 1
+  later changed records: 22; total records: 45 -> 45
+FAIL battle t_heg_rollingfire
+  turn 19, round 1, after ability x07; unit x09 (enemy c_raider)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 24; total records: 44 -> 44
+FAIL battle t_heg_irontempo
+  turn 16, round 1, after ability x09; unit x04 (player h_picket)
+  state.units[0].riderAimDown: <missing> -> 2
+  later changed records: 129; total records: 133 -> 146
+FAIL battle t_heg_livingrelay
+  turn 20, round 1, after ability x07; unit x010 (enemy c_raider)
+  state.units[5].regenLock: <missing> -> 1
+  later changed records: 21; total records: 42 -> 42
+FAIL battle t_heg_onevoice
+  turn 19, round 1, after ability x07; unit x09 (enemy c_raider)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 24; total records: 44 -> 44
+FAIL battle t_heg_formation
+  turn 20, round 1, after ability x07; unit x010 (enemy c_raider)
+  state.units[5].regenLock: <missing> -> 1
+  later changed records: 23; total records: 44 -> 44
+FAIL battle t_heg_drill
+  turn 22, round 1, after ability x07; unit x010 (enemy c_raider)
+  state.units[5].regenLock: <missing> -> 1
+  later changed records: 23; total records: 46 -> 46
+FAIL battle t_heg_beacon
+  turn 19, round 1, after ability x07; unit x010 (enemy c_raider)
+  state.units[5].regenLock: <missing> -> 1
+  later changed records: 23; total records: 43 -> 43
+FAIL battle t_heg_stdforward
+  turn 20, round 1, after ability x07; unit x010 (enemy c_raider)
+  state.units[5].regenLock: <missing> -> 1
+  later changed records: 19; total records: 40 -> 40
+FAIL battle t_heg_filedtriplicate
+  turn 12, round 1, after ability x06; unit x011 (enemy c_reaver)
+  state.units[6].regenLock: <missing> -> 1
+  later changed records: 31; total records: 44 -> 44
+FAIL battle t_heg_strikebook
+  turn 20, round 1, after ability x07; unit x09 (enemy c_raider)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 22; total records: 43 -> 43
+FAIL battle t_heg_crossfire
+  turn 19, round 1, after ability x07; unit x09 (enemy c_raider)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 27; total records: 46 -> 47
+FAIL battle t_heg_totalinterdiction
+  turn 13, round 1, after ability x06; unit x09 (enemy h_boss)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 42; total records: 54 -> 56
+FAIL battle t_heg_sevenbreach
+  turn 13, round 1, after ability x06; unit x09 (enemy h_boss)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 33; total records: 46 -> 47
+FAIL battle t_heg_permanentfile
+  turn 18, round 1, after ability x07; unit x010 (enemy c_raider)
+  state.units[5].regenLock: <missing> -> 1
+  later changed records: 29; total records: 48 -> 40
+FAIL battle t_heg_oneorder
+  turn 11, round 1, after ability x06; unit x011 (enemy c_reaver)
+  state.units[6].regenLock: <missing> -> 1
+  later changed records: 34; total records: 46 -> 46
+FAIL battle t_heg_cruisers
+  turn 15, round 1, after ability x05; unit x09 (enemy c_reaver)
+  state.units[5].regenLock: <missing> -> 1
+  later changed records: 28; total records: 44 -> 44
+FAIL battle t_heg_launchorder
+  turn 15, round 1, after ability x05; unit x09 (enemy c_reaver)
+  state.units[5].riderAimDown: <missing> -> 1
+  later changed records: 25; total records: 41 -> 41
+FAIL battle t_heg_secondwave
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].q: 7 -> 5
+  later changed records: 66; total records: 67 -> 67
+FAIL battle t_heg_standinggroup
+  turn 19, round 1, after ability x05; unit x09 (enemy c_reaver)
+  state.units[5].regenLock: <missing> -> 1
+  later changed records: 29; total records: 49 -> 49
+FAIL battle t_heg_columnstraight
+  turn 9, round 1, after ability x09; unit x05 (player h_dominion)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 68; total records: 75 -> 78
+FAIL battle t_heg_overflow
+  turn 18, round 1, after ability x010; unit x05 (player h_dominion)
+  state.units[0].riderAimDown: <missing> -> 2
+  later changed records: 45; total records: 56 -> 64
+FAIL battle t_heg_bell
+  turn 18, round 1, after ability x010; unit x05 (player h_dominion)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 73; total records: 64 -> 92
+FAIL battle t_heg_rotation
+  turn 8, round 1, after ability x011; unit x06 (player h_dominion)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 69; total records: 70 -> 78
+FAIL battle t_heg_columnendures
+  turn 0, round 1, after tick player; unit x05 (player h_picket)
+  state.units[0].name: "MDV Arbiter" -> "MDV Quorum"
+  later changed records: 96; total records: 68 -> 97
+FAIL battle t_heg_filedarmor
+  turn 8, round 1, after ability x010; unit x05 (player h_dominion)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 83; total records: 76 -> 92
+FAIL battle t_heg_standardcovers
+  turn 8, round 1, after ability x09; unit x05 (player h_dominion)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 51; total records: 60 -> 60
+FAIL battle t_heg_flagshipstandard
+  turn 39, round 2, after ability x05; unit x09 (enemy h_interdictor)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 53; total records: 93 -> 93
+FAIL battle t7a_screensshift
+  turn 8, round 1, after ability x05; unit x03 (player cathedral)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 17; total records: 26 -> 26
+FAIL battle t7a_wallearly
+  turn 8, round 1, after ability x05; unit x03 (player cathedral)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 17; total records: 26 -> 26
+FAIL battle t7a_wallmoves
+  turn 8, round 1, after ability x05; unit x03 (player cathedral)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 18; total records: 27 -> 27
+FAIL battle t7b_ecl_formation_a
+  turn 9, round 1, after activation x09; unit x05 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 79; total records: 88 -> 89
+FAIL battle t7b_ecl_wall
+  turn 9, round 1, after fire x08; unit x05 (player d_jackal)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 93; total records: 103 -> 103
+FAIL battle t7b_ch_broodsplits
+  turn 20, round 1, after activation x05; unit x03 (player b_brood)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 29; total records: 50 -> 50
+FAIL battle t7b_ch_teeth
+  turn 27, round 2, after activation x05; unit x03 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 62; total records: 90 -> 90
+FAIL battle t7b_ch_tideearly
+  turn 12, round 1, after death x04; unit x04 (player b_drone)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 35; total records: 48 -> 46
+FAIL battle t7b_ch_growth
+  turn 11, round 1, after activation x06; unit x03 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 79; total records: 91 -> 91
+FAIL battle t7b_ch_spat
+  turn 20, round 1, after activation x06; unit x03 (player b_spitter)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 29; total records: 50 -> 50
+FAIL battle t7b_ecl_targetarchived
+  turn 14, round 1, after activation x09; unit x05 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 21; total records: 46 -> 46
+FAIL battle t529_roles_strike
+  turn 35, round 2, after activation x05; unit x03 (player b_brood)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 40; total records: 76 -> 76
+FAIL battle t529_roles_screen
+  turn 10, round 1, after activation x05; unit x03 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 63; total records: 74 -> 74
+FAIL battle t529_roles_mend
+  turn 8, round 1, after activation x05; unit x03 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 61; total records: 70 -> 70
+FAIL battle t529_roles_change
+  turn 10, round 1, after activation x07; unit x04 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 72; total records: 83 -> 83
+FAIL battle t529_spawned
+  turn 19, round 1, after activation x05; unit x03 (player b_brood)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 16; total records: 36 -> 36
+FAIL battle t529_may_grow_no
+  turn 10, round 1, after activation x05; unit x03 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 69; total records: 80 -> 80
+FAIL battle s983_station_defend
+  turn 11, round 1, after ability x010; unit x05 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 105; total records: 114 -> 117
+FAIL battle s983_teaching_station_defend
+  turn 33, round 2, after ability x07; unit x04 (player harrow)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 82; total records: 101 -> 116
+FAIL battle s1450_undo
+  turn 41, round 2, after ability x07; unit x04 (player harrow)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 208; total records: 240 -> 250
+FAIL battle s1450_undo_chorus
+  turn 14, round 1, after activation x07; unit x04 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 78; total records: 93 -> 93
+FAIL battle s1450_undo_classic
+  turn 172, round 4, after ability x010; unit x06 (player penitent)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 236; total records: 409 -> 409
+FAIL battle s1447_ion_pulse
+  turn 9, round 1, after ability x09; unit x05 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 148; total records: 154 -> 158
+FAIL battle r1653_afterburn
+  turn 63, round 2, after ability x09; unit x05 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 80; total records: 144 -> 139
+FAIL battle r1653_flankmark
+  turn 49, round 2, after ability x09; unit x05 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 72; total records: 122 -> 114
+FAIL battle r1653_spotter
+  turn 87, round 2, after ability x09; unit x07 (player penitent)
+  state.units[2].regenLock: <missing> -> 1
+  later changed records: 25; total records: 104 -> 113
+FAIL battle r1653_lastlight
+  turn 54, round 2, after ability x09; unit x05 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 93; total records: 148 -> 144
+FAIL battle r1653_coolant
+  turn 14, round 1, after activation x07; unit x04 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 135; total records: 118 -> 150
+FAIL battle r1653_ram
+  turn 14, round 1, after ability x07; unit x04 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 122; total records: 137 -> 137
+FAIL battle r1653_mirror
+  turn 54, round 2, after ability x010; unit x05 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 79; total records: 130 -> 134
+FAIL battle r1653_beacon
+  turn 12, round 1, after ability x09; unit x05 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 172; total records: 79 -> 185
+FAIL battle r1653_quiet
+  turn 10, round 1, after ability x09; unit x05 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 165; total records: 164 -> 176
+FAIL battle r1653_impact_bracing
+  turn 45, round 2, after ability x07; unit x04 (player c_hulk)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 103; total records: 114 -> 149
+FAIL battle r1653_spill
+  turn 11, round 1, after ability x05; unit x08 (enemy c_reaver)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 40; total records: 52 -> 52
+FAIL battle r1653_relay
+  turn 9, round 1, after ability x011; unit x05 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 118; total records: 128 -> 114
+FAIL battle t_ecl_outshadow_m3
+  turn 10, round 1, after activation x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 34; total records: 44 -> 45
+FAIL battle t_ecl_longcopy_m3
+  turn 9, round 1, after activation x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 33; total records: 43 -> 43
+FAIL battle t_hb_burncarry_m3
+  turn 9, round 1, after ability x07; unit x04 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 16; total records: 26 -> 26
+FAIL battle t_hb_warlordrun_m3
+  turn 8, round 1, after ability x07; unit x04 (player c_marauder)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 17; total records: 26 -> 18
+FAIL battle t_heg_livingrelay_m3
+  turn 23, round 1, after ability x011; unit x019 (enemy c_reaver)
+  state.units[10].regenLock: <missing> -> 1
+  later changed records: 32; total records: 56 -> 56
+FAIL battle t_heg_onevoice_m3
+  turn 19, round 1, after ability x07; unit x09 (enemy c_raider)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 24; total records: 44 -> 43
+FAIL battle t_ecl_tenthousand_m3
+  turn 27, round 1, after activation x09; unit x05 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 144; total records: 154 -> 172
+FAIL battle t_ecl_restoredfleet_m3
+  turn 11, round 1, after activation x08; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 73; total records: 85 -> 85
+FAIL battle t_heg_standardcovers_m3
+  turn 9, round 1, after ability x010; unit x05 (player h_dominion)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 48; total records: 58 -> 54
+FAIL battle t_heg_flagshipstandard_m3
+  turn 8, round 1, after ability x09; unit x05 (player h_dominion)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 64; total records: 73 -> 71
+FAIL battle t_tideend_m3
+  turn 12, round 1, after activation x05; unit x03 (player b_razor)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 5; total records: 27 -> 27
+FAIL battle t_tornback_m3
+  turn 10, round 1, after activation x07; unit x04 (player b_drone)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 73; total records: 83 -> 84
+FAIL battle t_ecl_tenthframe_m3
+  turn 10, round 1, after activation x08; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 99; total records: 110 -> 110
+FAIL battle t_preyeverymouth_m3
+  turn 13, round 1, after activation x011; unit x08 (player b_spitter)
+  state.units[2].regenLock: <missing> -> 1
+  later changed records: 29; total records: 43 -> 43
+FAIL battle t_heg_standinggroup_m3
+  turn 15, round 1, after ability x05; unit x05 (player h_dominion)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 69; total records: 85 -> 83
+FAIL battle t_hb_darkknives_m3
+  turn 7, round 1, after ability x07; unit x04 (player c_reaver)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 49; total records: 57 -> 57
+FAIL battle t_hb_cutfeeds_m3
+  turn 25, round 2, after ability x07; unit x04 (player c_reaver)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 28; total records: 50 -> 54
+FAIL battle t_ecl_noonrepeat_m3
+  turn 7, round 1, after ability x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 51; total records: 59 -> 42
+FAIL battle t_ecl_onesuncopy_m3
+  turn 8, round 1, after fire x07; unit x05 (player d_jackal)
+  state.units[1].regenLock: <missing> -> 1
+  later changed records: 51; total records: 60 -> 60
+FAIL battle t7a_wallmoves_m3
+  turn 8, round 1, after ability x05; unit x03 (player cathedral)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 18; total records: 27 -> 27
+FAIL battle t_hb_weldedwhole_m3
+  turn 43, round 4, after tick player; unit x04 (player c_reaver)
+  state.units[1].hp: 59 -> 55
+  later changed records: 43; total records: 87 -> 82
+FAIL battle t_hb_nothingbroken_m3
+  turn 15, round 2, after tick player; unit x03 (player c_raider)
+  state.units[0].hp: 27 -> 24
+  later changed records: 57; total records: 63 -> 73
+FAIL battle t_volleygrows_m3
+  turn 11, round 1, after activation x05; unit x03 (player b_spitter)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 15; total records: 27 -> 27
+FAIL battle t_mouthdeep_m3
+  turn 8, round 1, after activation x05; unit x03 (player b_spitter)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 20; total records: 29 -> 29
+FAIL battle t_heg_permanentfile_m3
+  turn 12, round 1, after ability x06; unit x011 (enemy c_reaver)
+  state.units[6].regenLock: <missing> -> 1
+  later changed records: 92; total records: 104 -> 105
+FAIL battle t_heg_oneorder_m3
+  turn 14, round 1, after ability x06; unit x011 (enemy c_reaver)
+  state.units[6].regenLock: <missing> -> 1
+  later changed records: 57; total records: 72 -> 62
+FAIL battle r1651_vex
+  turn 9, round 1, after ability x07; unit x04 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 61; total records: 71 -> 71
+FAIL battle r1651_malek
+  turn 38, round 2, after ability x09; unit x05 (player harrow)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 16; total records: 55 -> 55
+FAIL battle r1651_ashgrove
+  turn 10, round 1, after ability x09; unit x05 (player reliquary)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 66; total records: 77 -> 77
+FAIL battle r1651_thale
+  turn 8, round 1, after ability x07; unit x04 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 107; total records: 116 -> 81
+FAIL battle r1651_vorn
+  turn 4, round 1, after ability x05; unit x09 (enemy penitent)
+  state.units[4].regenLock: <missing> -> 1
+  later changed records: 37; total records: 42 -> 42
+FAIL battle r1651_maren
+  turn 26, round 2, after ability x03; unit x05 (enemy penitent)
+  state.units[2].regenLock: <missing> -> 1
+  later changed records: 93; total records: 120 -> 111
+FAIL battle r1651_vesh
+  turn 53, round 3, after tick player; unit x03 (player c_hulk)
+  state.units[0].hp: 140 -> 131
+  later changed records: 40; total records: 108 -> 108
+FAIL battle r1651_sekhmar
+  turn 9, round 1, after activation x07; unit x04 (player d_harvester)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 67; total records: 76 -> 77
+FAIL battle r1651_cmdoverride
+  turn 8, round 1, after ability x07; unit x04 (player penitent)
+  state.units[0].regenLock: <missing> -> 1
+  later changed records: 70; total records: 79 -> 65
+FAIL file threat_s4.json
+  map.3.-1,11: "4067333333333334" -> "406cb5c28f5c28f6"
+FAIL file threat_s23.json
+  map.3.-1,16: "40544ccccccccccd" -> "4058f0a3d70a3d71"
+FAIL: saved Godot results; 380 battles checked, 206 changed, 2 other files changed, 208 failures; 30.066 s
 
-Issue 4794 compared with bb2424de85. Only s9 changed. In round 2, x05 (Sunward
-Ascendant) holds position with Stationary Volley at +50%. Its port heavy battery
-now keeps the +45% flank bonus. At turn 48 its damage dealt rises from 68 to 75
-on the same roll, after x010 dies. The battle still ends in a round 6 win.
-The other 379 battles and all eight auxiliary files are identical.
+Issue 4802 compared with 474a74a3a4. First changed action in each battle
+Of 380 battles, 174 match exactly. On the original seeds, the other 206
+start to differ for five reasons.
+In 123, a pulse that already fired now dazzles ships and locks their next recharge
+or passive repair. In seven, the enemy fires a new pulse at three shieldless ships.
+In t_heg_secondvolley and t_heg_standinggroup_m3 the player bot now pulses one
+ship with an empty shield pool. In 66, a Meridian ion cannon locks a regrowing
+bare hull. In eight, a shielded Hullbreaker already had a lock and now misses
+its passive repair too. Active repairs still work.
+Later attacks and movement follow from these changes. The winner changes in 14.
+
+Two of those 206 fixtures needed new seeds to keep testing the skills they name.
+The fleets, skills and assertions stay the same. On the original seeds, the first
+changes were pulses in round 1 at T13 (Second Wave) and T18 (The Column Endures).
+On the final seeds the first difference is the initial state at T0.
+
+Only round 3 changes in the two threat maps. In s4, after the round 1 pulse by
+x024, the Cordon starts round 3 at (10,11) instead of (11,9) and several other
+ships also move differently. 306 hex values change. In s23, after the round 2
+pulse by x026, picket x028 starts round 3 at (6,19) instead of (5,21). 19 hex
+values change. Threat s19, all three random streams and both math files match.
+
+T is the first changed record and R is the round. A pulse locks ships that can
+recharge shields or regrow hull. The final result and round follow each change.
+
+s1 T26 R2. Pulse by x07 dazzles x04, x05, x06. loss R12 -> win R8.
+s2 T64 R3. Pulse by x010 dazzles x06, x08. loss R4 -> loss R4.
+s4 T37 R1. Pulse by x024 dazzles x013, x019. loss R7 -> loss R6.
+s7 T204 R5. Pulse by x013 dazzles x06. loss R9 -> loss R9.
+s11 T9 R1. Pulse by x010 dazzles x05. loss R5 -> loss R5.
+s16 T68 R2. Pulse by x09 dazzles x05, x07, x08. loss R12 -> loss R9.
+s18 T46 R2. Pulse by x010 dazzles x05, x07, x08. loss R9 -> loss R8.
+s20 T35 R2. Pulse by x08 dazzles x05, x06. win R5 -> win R5.
+s21 T42 R2. Pulse by x010 dazzles x06, x07, x08. loss R7 -> loss R6.
+s23 T164 R2. Pulse by x026 dazzles x012, x015, x016, x019. loss R11 -> loss R9.
+s24 T260 R3. Pulse by x014 dazzles x07, x09. loss R6 -> loss R6.
+s25 T228 R4. Pulse by x019 dazzles x06, x09. loss R10 -> loss R9.
+s26 T9 R1. Pulse by x011 dazzles x06. loss R6 -> loss R5.
+s29 T21 R1. Pulse by x013 dazzles x06, x07. win R3 -> win R3.
+s31 T53 R2. Pulse by x012 dazzles x06, x07, x08, x09, x010. win R5 -> win R4.
+s38 T61 R2. Pulse by x011 dazzles x06, x07, x08, x010. win R4 -> win R6.
+s47 T24 R2. Pulse by x05 dazzles x03, x04. loss R9 -> loss R6.
+s51 T27 R2. Pulse by x07 dazzles x04, x05, x06. win R4 -> win R4.
+s52 T9 R1. Pulse by x07 dazzles x04. win R3 -> win R3.
+s53 T10 R1. Ion cannon locks x04 (b_razor). win R2 -> win R2.
+s54 T10 R1. Ion cannon locks x04 (b_razor). win R2 -> win R2.
+s55 T14 R1. Pulse by x08 dazzles x04. win R5 -> win R5.
+s56 T24 R1. Pulse by x08 dazzles x05, x06. win R3 -> win R4.
+s57 T35 R2. Pulse by x09 dazzles x06, x07, x08. win R6 -> loss R8.
+t_namedledger T8 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t_inheritedaim T8 R1. Pulse by x03 dazzles x02. loss R5 -> loss R5.
+t_everygun T24 R2. Pulse by x05 dazzles x03, x04. win R4 -> win R6.
+t_debthunts T9 R1. Pulse by x03 dazzles x02. win R2 -> win R2.
+t_escortname T9 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t_generation T9 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t_holdcounted T18 R2. Pulse by x05 dazzles x03. win R3 -> win R3.
+t_oathstillness T8 R1. Pulse by x05 dazzles x03. win R3 -> win R3.
+t_wallanswers T22 R2. Pulse by x05 dazzles x03, x04. none R6 -> none R6.
+t_irontestament T8 R1. Pulse by x05 dazzles x03. win R3 -> win R3.
+t_ecl_restoredbeyond T11 R1. Ion cannon locks x04 (d_harvester). win R4 -> win R5.
+t_ecl_tenthframe T10 R1. Ion cannon locks x04 (d_harvester). none R5 -> win R4.
+t_ecl_noonchoice T9 R1. Ion cannon locks x05 (d_jackal). win R3 -> win R3.
+t_ecl_coronashadow T26 R2. Ion cannon locks x05 (d_jackal). win R3 -> win R3.
+t_ecl_everyframe T9 R1. Ion cannon locks x05 (d_jackal). win R3 -> win R3.
+t_ecl_noonrepeat T7 R1. New pulse by x07 dazzles x04, x05, x06. Replaces fire x07. win R2 -> win R2.
+t_ecl_onesuncopy T7 R1. New pulse by x07 dazzles x04, x05, x06. Replaces fire x07. win R2 -> win R2.
+t_ecl_copiedbehind T37 R2. New pulse by x07 dazzles x04, x05, x06. Replaces move x07. win R3 -> win R4.
+t_ecl_unseenarchive T10 R1. Ion cannon locks x04 (d_harvester). win R2 -> win R2.
+t_ecl_uncopiedtarget T10 R1. Ion cannon locks x04 (d_harvester). win R2 -> win R2.
+t_ecl_iterationkill T13 R1. Ion cannon locks x04 (d_harvester). win R2 -> win R2.
+t_ecl_silentarchive T9 R1. Ion cannon locks x05 (d_jackal). win R2 -> win R2.
+t_ecl_outshadow T9 R1. Ion cannon locks x04 (d_harvester). win R3 -> win R3.
+t_ecl_longcopy T9 R1. Ion cannon locks x04 (d_harvester). win R2 -> win R2.
+t_ecl_platesshadow T9 R1. Ion cannon locks x04 (d_harvester). none R5 -> win R4.
+t_ecl_twicerestored T10 R1. Ion cannon locks x04 (d_harvester). none R5 -> none R5.
+t_ecl_layersshift T10 R1. Ion cannon locks x05 (d_harvester). win R3 -> win R3.
+t_ecl_nolayer T13 R1. Ion cannon locks x04 (d_harvester). none R5 -> win R4.
+t_ecl_stillness T22 R1. Ion cannon locks x05 (d_harvester). win R4 -> win R4.
+t_ecl_tenthousand T25 R1. Ion cannon locks x05 (d_harvester). none R6 -> none R6.
+t_ecl_restoredfleet T11 R1. Ion cannon locks x04 (d_harvester). win R4 -> win R4.
+t_ecl_iterationswap T12 R1. Ion cannon locks x05 (d_harvester). win R1 -> win R1.
+t_ecl_flagshipindex T9 R1. Ion cannon locks x06 (d_jackal). win R4 -> win R4.
+t_ecl_framezero T11 R1. Ion cannon locks x04 (d_scythe). win R3 -> win R3.
+t_choosebrood T18 R1. Ion cannon locks x03 (b_brood). win R3 -> win R3.
+t_sporetide T19 R1. Ion cannon locks x03 (b_brood). win R3 -> win R3.
+t_everythroat T18 R1. Ion cannon locks x03 (b_brood). win R3 -> win R3.
+t_secondthroat T59 R3. Ion cannon locks x04 (b_drone). win R5 -> win R5.
+t_rundown T8 R1. Ion cannon locks x03 (b_razor). none R7 -> none R7.
+t_razorprey T11 R1. Ion cannon locks x03 (b_razor). none R6 -> none R6.
+t_frenzyfeeds T8 R1. Ion cannon locks x04 (b_razor). none R9 -> none R9.
+t_breathbite T11 R1. Ion cannon locks x08 (b_razor). win R4 -> win R4.
+t_preyeverymouth T30 R2. New pulse by x07 dazzles x04, x05, x06. Replaces move x07. win R3 -> win R3.
+t_growhurts T27 R2. Ion cannon locks x04 (b_spitter). win R6 -> win R6.
+t_skinthick T12 R1. Ion cannon locks x03 (b_razor). win R2 -> win R2.
+t_refuseholes T27 R2. New pulse by x07 dazzles x04, x05, x06. Replaces move x07. win R3 -> win R5.
+t_tideend T11 R1. Ion cannon locks x03 (b_razor). win R2 -> win R2.
+t_tornback T27 R2. New pulse by x07 dazzles x04, x05, x06. Replaces fire x07. win R4 -> win R5.
+t_throatspits T15 R1. Ion cannon locks x02 (b_brood). loss R6 -> loss R6.
+t_volleygrows T26 R2. Ion cannon locks x03 (b_spitter). win R3 -> win R3.
+t_mouthdeep T8 R1. Ion cannon locks x03 (b_spitter). win R2 -> win R2.
+t_broodreserve T11 R1. Ion cannon locks x04 (b_drone). win R5 -> win R5.
+t_hb_runbigger T9 R1. Pulse by x07 dazzles x04. win R2 -> win R2.
+t_hb_packcloses T9 R1. Pulse by x07 dazzles x04. win R2 -> win R2.
+t_hb_closebarrage T30 R2. Pulse by x07 dazzles x04, x05, x06. win R6 -> win R4.
+t_hb_allscars T9 R1. Pulse by x07 dazzles x04. win R2 -> win R2.
+t_hb_burncarry T9 R1. Pulse by x07 dazzles x04. win R2 -> win R2.
+t_hb_warlordrun T8 R1. Pulse by x07 dazzles x04. win R2 -> win R2.
+t_hb_knifeback T7 R1. Pulse by x07 dazzles x04, x06. win R2 -> win R2.
+t_hb_cutturn T8 R1. Pulse by x07 dazzles x04, x06. win R2 -> win R2.
+t_hb_secondknife T43 R3. Pulse by x07 dazzles x04, x05, x06. win R4 -> win R4.
+t_hb_smilecut T8 R1. Pulse by x07 dazzles x04. win R2 -> win R2.
+t_hb_everyknife T31 R2. Pulse by x09 dazzles x05, x06, x07, x08. win R2 -> win R2.
+t_hb_darkknives T7 R1. Pulse by x07 dazzles x04, x05. loss R7 -> loss R7.
+t_hb_cutfeeds T25 R2. Pulse by x07 dazzles x04, x05, x06. win R3 -> win R4.
+t_hb_patchedwing T9 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t_hb_hulkmore T9 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t_hb_wreckline T10 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t_hb_wholeyard T9 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t_hb_screaming T9 R1. Pulse by x05 dazzles x03. win R4 -> win R4.
+t_hb_privatewing T9 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t_hb_weldmatters T15 R2. Ion lock on x03 (c_hulk) skips 9 passive hull repair. win R6 -> win R6.
+t_hb_patchguns T19 R2. Ion lock on x04 (c_reaver) skips 3 passive hull repair. win R7 -> win R5.
+t_hb_scrapfront T15 R2. Ion lock on x03 (c_hulk) skips 9 passive hull repair. win R5 -> win R5.
+t_hb_weldedfight T8 R1. Pulse by x05 dazzles x03. win R5 -> win R5.
+t_hb_doublebolted T28 R2. Pulse by x05 dazzles x03, x04. win R6 -> win R6.
+t_hb_packbites T29 R3. Ion lock on x04 (c_reaver) skips 3 passive hull repair. loss R6 -> loss R6.
+t_hb_weldedwhole T22 R2. Pulse by x05 dazzles x03, x04. win R6 -> loss R9.
+t_hb_nothingbroken T15 R2. Ion lock on x03 (c_raider) skips 2 passive hull repair. loss R6 -> loss R6.
+t_hb_preyscent T8 R1. Pulse by x07 dazzles x04. win R2 -> win R2.
+t_hb_firstscar T26 R2. Pulse by x07 dazzles x04, x05, x06. win R5 -> none R7.
+t_heg_widenet T22 R1. Pulse by x07 dazzles x09, x011. win R1 -> win R1.
+t_heg_secondvolley T39 R2. New pulse by x04 dazzles x07. Replaces fire x04. win R2 -> win R2.
+t_heg_sharedsolution T20 R1. Pulse by x07 dazzles x011. win R2 -> win R2.
+t_heg_colddrill T22 R1. Pulse by x07 dazzles x010, x011. win R2 -> win R2.
+t_heg_rollingfire T19 R1. Pulse by x07 dazzles x09, x011. win R2 -> win R2.
+t_heg_irontempo T16 R1. Pulse by x09 dazzles x04, x05. loss R6 -> loss R7.
+t_heg_livingrelay T20 R1. Pulse by x07 dazzles x010, x011. win R2 -> win R2.
+t_heg_onevoice T19 R1. Pulse by x07 dazzles x09, x011. win R2 -> win R2.
+t_heg_formation T20 R1. Pulse by x07 dazzles x010, x011. win R2 -> win R2.
+t_heg_drill T22 R1. Pulse by x07 dazzles x010, x011. win R2 -> win R2.
+t_heg_beacon T19 R1. Pulse by x07 dazzles x010, x011. win R2 -> win R2.
+t_heg_stdforward T20 R1. Pulse by x07 dazzles x010, x011. win R2 -> win R2.
+t_heg_filedtriplicate T12 R1. Pulse by x06 dazzles x011. win R2 -> win R2.
+t_heg_strikebook T20 R1. Pulse by x07 dazzles x09. win R2 -> win R2.
+t_heg_crossfire T19 R1. Pulse by x07 dazzles x09. win R2 -> win R2.
+t_heg_totalinterdiction T13 R1. Pulse by x06 dazzles x09. win R2 -> win R2.
+t_heg_sevenbreach T13 R1. Pulse by x06 dazzles x09. win R2 -> win R2.
+t_heg_permanentfile T18 R1. Pulse by x07 dazzles x010, x011. win R2 -> win R2.
+t_heg_oneorder T11 R1. Pulse by x06 dazzles x011. win R2 -> win R2.
+t_heg_cruisers T15 R1. Pulse by x05 dazzles x09. win R2 -> win R2.
+t_heg_launchorder T15 R1. Pulse by x05 dazzles x09. win R2 -> win R2.
+t_heg_secondwave T0 R1. Seed 7933 -> 7941. Ion shortened the old fight to two rounds. With the new seed, the round 2 Command holds the launch and extra bomber x012 arrives at T58 in round 3. win R3 -> win R3.
+t_heg_standinggroup T19 R1. Pulse by x05 dazzles x09. win R2 -> win R2.
+t_heg_columnstraight T9 R1. Pulse by x09 dazzles x05. win R3 -> win R3.
+t_heg_overflow T18 R1. Pulse by x010 dazzles x05, x06. win R2 -> win R2.
+t_heg_bell T18 R1. Pulse by x010 dazzles x05, x06, x07. win R2 -> win R4.
+t_heg_rotation T8 R1. Pulse by x011 dazzles x06, x010. win R2 -> win R3.
+t_heg_columnendures T0 R1. Seed 7932 -> 7935. Ion prevented the old refill. At T51 in round 2, the Plasma battery empties x05 and The Column Endures restores 5 of 20 shields. win R2 -> win R3.
+t_heg_filedarmor T8 R1. Pulse by x010 dazzles x05. win R3 -> win R3.
+t_heg_standardcovers T8 R1. Pulse by x09 dazzles x05. win R2 -> win R2.
+t_heg_flagshipstandard T39 R2. Pulse by x05 dazzles x09, x010, x011. win R4 -> win R4.
+t7a_screensshift T8 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t7a_wallearly T8 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t7a_wallmoves T8 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t7b_ecl_formation_a T9 R1. Ion cannon locks x05 (d_harvester). win R4 -> win R4.
+t7b_ecl_wall T9 R1. Ion cannon locks x05 (d_jackal). none R5 -> none R5.
+t7b_ch_broodsplits T20 R1. Ion cannon locks x03 (b_brood). win R2 -> win R2.
+t7b_ch_teeth T27 R2. Ion cannon locks x03 (b_razor). none R7 -> none R7.
+t7b_ch_tideearly T12 R1. Ion cannon locks x04 (b_drone). loss R2 -> loss R2.
+t7b_ch_growth T11 R1. Ion cannon locks x03 (b_razor). win R5 -> win R5.
+t7b_ch_spat T20 R1. Ion cannon locks x03 (b_spitter). win R3 -> win R3.
+t7b_ecl_targetarchived T14 R1. Ion cannon locks x05 (d_harvester). win R2 -> win R2.
+t529_roles_strike T35 R2. Ion cannon locks x03 (b_brood). win R4 -> win R4.
+t529_roles_screen T10 R1. Ion cannon locks x03 (b_razor). none R5 -> none R5.
+t529_roles_mend T8 R1. Ion cannon locks x03 (b_razor). none R6 -> none R6.
+t529_roles_change T10 R1. Ion cannon locks x04 (b_razor). none R5 -> none R5.
+t529_spawned T19 R1. Ion cannon locks x03 (b_brood). win R2 -> win R2.
+t529_may_grow_no T10 R1. Ion cannon locks x03 (b_razor). win R5 -> win R5.
+s983_station_defend T11 R1. Pulse by x010 dazzles x05, x06, x07, x08. loss R4 -> loss R4.
+s983_teaching_station_defend T33 R2. Pulse by x07 dazzles x04, x05, x06. win R6 -> loss R6.
+s1450_undo T41 R2. Pulse by x07 dazzles x04, x05, x06. loss R11 -> loss R11.
+s1450_undo_chorus T14 R1. Ion cannon locks x04 (b_razor). win R3 -> win R3.
+s1450_undo_classic T172 R4. Pulse by x010 dazzles x06. none R11 -> none R11.
+s1447_ion_pulse T9 R1. Pulse by x09 dazzles x05, x06, x07, x08. none R9 -> loss R8.
+r1653_afterburn T63 R2. Pulse by x09 dazzles x05, x06, x07. win R5 -> win R4.
+r1653_flankmark T49 R2. Pulse by x09 dazzles x05, x06, x07, x08. win R5 -> win R4.
+r1653_spotter T87 R2. Pulse by x09 dazzles x07, x08. win R2 -> win R3.
+r1653_lastlight T54 R2. Pulse by x09 dazzles x05, x06, x07, x08. loss R5 -> loss R5.
+r1653_coolant T14 R1. Ion cannon locks x04 (b_razor). win R5 -> loss R7.
+r1653_ram T14 R1. Pulse by x07 dazzles x04. win R5 -> win R5.
+r1653_mirror T54 R2. Pulse by x010 dazzles x05, x06, x07, x08. loss R6 -> none R8.
+r1653_beacon T12 R1. Pulse by x09 dazzles x05. win R3 -> none R8.
+r1653_quiet T10 R1. Pulse by x09 dazzles x05. loss R6 -> loss R7.
+r1653_impact_bracing T45 R2. Pulse by x07 dazzles x04, x05, x06. win R4 -> win R6.
+r1653_spill T11 R1. Pulse by x05 dazzles x08. win R2 -> win R2.
+r1653_relay T9 R1. Pulse by x011 dazzles x05. loss R5 -> loss R4.
+t_ecl_outshadow_m3 T10 R1. Ion cannon locks x04 (d_harvester). win R2 -> win R2.
+t_ecl_longcopy_m3 T9 R1. Ion cannon locks x04 (d_harvester). win R2 -> win R2.
+t_hb_burncarry_m3 T9 R1. Pulse by x07 dazzles x04. win R1 -> win R1.
+t_hb_warlordrun_m3 T8 R1. Pulse by x07 dazzles x04. win R1 -> win R1.
+t_heg_livingrelay_m3 T23 R1. Pulse by x011 dazzles x019. win R1 -> win R1.
+t_heg_onevoice_m3 T19 R1. Pulse by x07 dazzles x09, x011. win R2 -> win R2.
+t_ecl_tenthousand_m3 T27 R1. Ion cannon locks x05 (d_harvester). win R5 -> none R6.
+t_ecl_restoredfleet_m3 T11 R1. Ion cannon locks x04 (d_harvester). win R4 -> win R4.
+t_heg_standardcovers_m3 T9 R1. Pulse by x010 dazzles x05. win R2 -> win R2.
+t_heg_flagshipstandard_m3 T8 R1. Pulse by x09 dazzles x05. win R3 -> win R3.
+t_tideend_m3 T12 R1. Ion cannon locks x03 (b_razor). win R2 -> win R2.
+t_tornback_m3 T10 R1. Ion cannon locks x04 (b_drone). loss R5 -> loss R5.
+t_ecl_tenthframe_m3 T10 R1. Ion cannon locks x04 (d_harvester). none R5 -> win R4.
+t_preyeverymouth_m3 T13 R1. Ion cannon locks x08 (b_spitter). win R1 -> win R1.
+t_heg_standinggroup_m3 T15 R1. New pulse by x05 dazzles x09. Replaces fire x05. win R3 -> win R3.
+t_hb_darkknives_m3 T7 R1. Pulse by x07 dazzles x04, x05. win R4 -> win R4.
+t_hb_cutfeeds_m3 T25 R2. Pulse by x07 dazzles x04, x05, x06. win R3 -> win R3.
+t_ecl_noonrepeat_m3 T7 R1. New pulse by x07 dazzles x04, x05, x06. Replaces fire x07. win R3 -> win R2.
+t_ecl_onesuncopy_m3 T8 R1. Ion cannon locks x05 (d_jackal). win R3 -> win R3.
+t7a_wallmoves_m3 T8 R1. Pulse by x05 dazzles x03. win R2 -> win R2.
+t_hb_weldedwhole_m3 T43 R4. Ion lock on x04 (c_reaver) skips 4 passive hull repair. win R7 -> win R6.
+t_hb_nothingbroken_m3 T15 R2. Ion lock on x03 (c_raider) skips 3 passive hull repair. loss R5 -> loss R6.
+t_volleygrows_m3 T11 R1. Ion cannon locks x03 (b_spitter). win R2 -> win R2.
+t_mouthdeep_m3 T8 R1. Ion cannon locks x03 (b_spitter). win R2 -> win R2.
+t_heg_permanentfile_m3 T12 R1. Pulse by x06 dazzles x011. win R4 -> win R4.
+t_heg_oneorder_m3 T14 R1. Pulse by x06 dazzles x011. win R2 -> win R2.
+r1651_vex T9 R1. Pulse by x07 dazzles x04. win R3 -> win R3.
+r1651_malek T38 R2. Pulse by x09 dazzles x05, x06, x07, x08. win R2 -> win R2.
+r1651_ashgrove T10 R1. Pulse by x09 dazzles x05. win R3 -> win R3.
+r1651_thale T8 R1. Pulse by x07 dazzles x04. win R5 -> win R4.
+r1651_vorn T4 R1. Pulse by x05 dazzles x09. win R2 -> win R2.
+r1651_maren T26 R2. Pulse by x03 dazzles x05, x06, x07. win R6 -> win R6.
+r1651_vesh T53 R3. Ion lock on x03 (c_hulk) skips 9 passive hull repair. win R5 -> win R5.
+r1651_sekhmar T9 R1. Ion cannon locks x04 (d_harvester). win R4 -> win R4.
+r1651_cmdoverride T8 R1. Pulse by x07 dazzles x04. win R4 -> win R3.

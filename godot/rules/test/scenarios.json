@@ -6958,7 +6958,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 7933,
+  "seed": 7941,
   "admiral": "reyes",
   "fleet": [
    "h_vanguard",
@@ -7295,7 +7295,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 7932,
+  "seed": 7935,
   "admiral": "maren",
   "fleet": [
    "h_picket",
