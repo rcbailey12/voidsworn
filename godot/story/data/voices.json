@@ -2,211 +2,211 @@
   "_about": "High-variety human-voiced admiral lines (720 admiral entries + boss pools). Every admiral line <= 22 words (story_test.gd). Sector arrays are ordered [Sector I, Sector II, Sector III]. Never put 'The ' before {flagship}. US English, space-first, no em or en dashes.",
   "admirals": {
     "vex": {
-      "pick": "Keep your intervals tight and your radiators clear. Hold formation and we'll outlast anything ahead.",
+      "pick": "We chalked this formation on the floor of the Vesper yards. I expect the same intervals under fire.",
       "sector": [
-        "Jump complete out of Vesper orbit. Warm the flank batteries and double-check your firing arcs.",
-        "Deeper into contested space, and the relays are dead. Keep escorts tucked close to the heavies.",
-        "There's the Hollow Sun on forward scopes. Check your bulkheads, everyone, we're finishing this here."
+        "As we clear Vesper, turn the names toward the yard windows. Give the families a look.",
+        "We're past the last relay. Pass my orders down the line by lamp. Acknowledge in sequence.",
+        "Let the gun crews see the Hollow Sun, Captain. That's our daylight burning around the rim."
       ],
       "start": [
-        "Lock bearings on my flagship and roll into firing lanes on my mark.",
-        "Hold fire till they close inside five! Then open every flank battery at once.",
-        "Keep moving, keep angled, and don't give them a clean shot at our sterns.",
-        "Form up tight on my port side. Make them fight through our whole line."
+        "Dress the line on my radiators. I want to see one row of lights.",
+        "Let them cross our bows. Hold fire until the last ship has a shot.",
+        "Keep thrust on through the turn. I want those flank guns bearing together.",
+        "Captains, mind your spacing. I should see a strip of stars between each pair of hulls."
       ],
       "boss": [
-        "Big armored brick dead ahead. Good, we've got enough iron on our flanks to crack it.",
-        "There's their command ship. Don't scatter. Walk every flank gun down its mid-hull together."
+        "That flagship's long enough to take the whole line's fire. Start at the drive end.",
+        "Put a chalk mark on the glass where their flagship will cross. Hold your sights there."
       ],
       "hunter": [
-        "There you are, {rival}. Chalked your hull code on my bulkhead back home. Today I scrub it off.",
-        "So that's {rival}. Every gunner in this fleet has your ship's profile pinned up by now."
+        "You wanted my ship, {rival}. Count the guns between us.",
+        "Pass the word down the line. {rival} answers for the forge today."
       ],
       "kill_flag": [
-        "Their flagship's breaking up! Log the kill time and sweep the escorts before they jump.",
-        "Command hull's down! Keep pressure on their remaining ships while they're blind.",
-        "Reactor's gone on their lead ship! Good shooting, everybody, finish the lane."
+        "Their flagship's gone. Hold your stations till the wreck clears our sights.",
+        "Their command ship just broke apart. Check your fire beyond the wreck.",
+        "Cease fire on that hull. Nobody breaks ranks for a better look."
       ],
       "lost": [
-        "We just lost a hull. Close the gap right now, we'll chalk their names after!",
-        "Hull down on the flank! Don't stare at the debris, tighten the line!",
-        "Lost a good crew there. Hold your bearings and make whoever fired pay for it."
+        "Close the gap. Signals, get me their crew list and a stick of chalk.",
+        "Keep the line clear of those pods. Give them room to get out.",
+        "We've lost a ship. I'll take that station myself. Dress on me."
       ],
       "flag_hurt": [
-        "{flagship}'s venting atmosphere on three decks, yet the main mounts still track. Hold steady!",
-        "Heavy hits on {flagship}! Roll the scorched flank away and keep firing!",
-        "{flagship}'s taking a beating! Escorts, draw some heat off our bow right now!"
+        "Seal the gun galleries on {flagship}. Put the crews on suit air.",
+        "If {flagship} falls out of line, keep your heading. I'll bring us back.",
+        "Port gallery on {flagship}, I hear you hammering. Knock twice if your guns still bear."
       ],
       "command": [
-        "All ships, free fire on my telemetry! Put every ready battery into them now!",
-        "Open every firing circuit across the line! Hit them before they can pivot!",
-        "Give them everything that's hot! Synchronize off my flagship and fire!"
+        "Fire for effect. One extra volley from every ship that has a shot.",
+        "Use your own sights. The whole line fires on the long tone.",
+        "Captains, I want another volley out of those flank guns before they finish that turn."
       ],
       "win": [
-        "Good shooting, everyone. Stand down to watch condition, get welders moving, and check casualties.",
-        "Lane's clear. Cycle down the radiators and pull any intact parts off those wrecks.",
-        "Solid work out there. Patch the hull leaks and fuel up before the next jump.",
-        "They broke first. Get damage control rolling and log who brought us through."
+        "Stand down by sections. Last gun crew off watch gets first turn at the heaters.",
+        "The lane is ours. Send Vesper the all-clear in plain speech.",
+        "Let the guns cool. The yard will want to know how those new liners wore.",
+        "Before we jump, bring me the names. I'll do the chalking."
       ],
       "loss": [
-        "Formation's gone. If anyone's drive still answers, jump home and tell Vesper we held.",
-        "Too many breaches at once. Abandon ship if you've got working pods left."
+        "The line is broken. Take the roll back to Vesper. That's my last order.",
+        "Cut that plate free, the one with the names. Get it into a pod."
       ]
     },
     "malek": {
-      "pick": "Deserters and raiders always leave a sloppy drive trail. Give me fast hulls and full tubes.",
+      "pick": "I'll coast a day for ten seconds behind their engines. Keep the torpedoes warm.",
       "sector": [
-        "Fresh lanes out of Vesper. Pull local beacon traffic. Whoever's flying clean is hiding something.",
-        "Every relay in this sector's been tampered with. Keep active pings low and watch our wake.",
-        "Hollow Sun's right ahead, and every liar in three sectors is running toward it."
+        "Vesper Control logged six departures. I count seven drive trails. Find me the one without papers.",
+        "Someone's scrubbed the relay logs. Pull the thermal readings off the buoys.",
+        "Plot the cold gaps against the Hollow Sun. That's where I'd sit with loaded tubes."
       ],
       "start": [
-        "Tube doors open, warheads armed. Find me an exposed stern and stay off forward scopes.",
-        "They think we're a slow frontier convoy. Correct them before round two.",
-        "Swing wide on both flanks and keep our drive plumes tight until launch range.",
-        "Ignore their front armor. Pin down their turn vectors and drop torpedoes up their tail."
+        "Leave them a way out. I want their sterns all pointing the same way.",
+        "Keep the rangefinder dark. I can get a bearing off their exhaust.",
+        "Watch the little jets along the bow. They'll give away the turn.",
+        "Hold your torpedoes. I'll tell you when that stern is worth the wait."
       ],
       "boss": [
-        "Heavy forward armor means bare rear radiators. Swing wide and put a salvo straight into the engines.",
-        "Big command hull, slow pivot. Herd it into a turn and punish the aft plating."
+        "Time that flagship's turn. I want to know how long we'll have the stern.",
+        "Make their command ship turn to face me. The rest of you know where the engines are."
       ],
       "hunter": [
-        "Pulled three jumps of telemetry on you, {rival}. You favor the same turn under pressure.",
-        "Finally pinned you down, {rival}. No blind jump gates left to hide behind today."
+        "Your port thruster kicks twice, {rival}. I'd know that limp anywhere.",
+        "I had your drive trace, {rival}. Thank you for the voice sample."
       ],
       "kill_flag": [
-        "Command ship's dead in space. Pin the survivors before they purge their flight recorders.",
-        "Torpedoes found the magazine. Sweep the escorts and grab any intact beacons.",
-        "That's their flagship cracked open. Nobody lets an escort slip off the plot."
+        "Their flagship's in pieces. If one of those pieces changes course, it's mine.",
+        "Mark the time their flagship went dark. Let's see how long their orders stand.",
+        "Play back the last signal from their command ship. Someone may still be answering."
       ],
       "lost": [
-        "We're down one hunter. Tag the hull that fired. I want it burning this round.",
-        "Lost a fast escort. Watch your flank arcs and don't fly predictable lines.",
-        "Good crew gone. Note who took that shot and put the next salvo in their engines."
+        "We lost a ship. Run the shot backward. I want a bearing.",
+        "Save the last second of their telemetry. Somewhere in it is the ship that fired.",
+        "One of ours just went dark. Pick up the track they were following."
       ],
       "flag_hurt": [
-        "{flagship} took a bad hit. Tuck the damaged flank away and cycle the torpedo racks!",
-        "Breach alerts on {flagship}! Keep moving so they don't get a second clean lock!",
-        "{flagship}'s bleeding coolant! Shift angle and burn straight into their blind spot!"
+        "Kill the distress signal on {flagship}. They've got the range well enough.",
+        "Shut the leaking coolant line on {flagship}. They can follow that trail blind.",
+        "Damage control, get me thrust on {flagship}. I'll do without lights."
       ],
       "command": [
-        "Flush every tube and push hard! Reload on the burn and hit them from behind!",
-        "Cycle all torpedo racks immediately! Catch them while their point defense is turned!",
-        "All hulls, max output! Put fresh warheads straight into their aft bulkheads!"
+        "Reload the tubes. Put the next spread between their drive bells.",
+        "I have the stern bearing. Pass it to every gun while the tubes reload.",
+        "Feed the tubes again. I want the second salvo on their scopes before the first one's gone."
       ],
       "win": [
-        "Last hostile's dark. Sweep the wrecks for flight logs and burn what we can't tow.",
-        "Sharp intercept. Pull their transponder records before the batteries die.",
-        "That's what happens when you leave your stern unguarded. Reload tubes and move on.",
-        "Field's quiet. Check every debris cloud for stragglers running cold."
+        "Cut thrust. Give me a minute on passive before we call this lane clear.",
+        "Recover their flight recorders. I want to know who saw us first.",
+        "Send those drive traces to Vesper. See which warrants we can retire.",
+        "Sweep for heat once more. A cold drive can hide a warm cabin."
       ],
       "loss": [
-        "Better ambush than my scouts called. Won't trust unverified jump charts again.",
-        "Outmaneuvered in our own lane. Dump the cipher cores before the bridge goes."
+        "They laid a false trail. I followed it. Send Vesper the whole plot.",
+        "Erase our return bearings. Let them wonder which way we came."
       ]
     },
     "ashgrove": {
-      "pick": "Give my squadrons a clean launch vector and keep flak off their tails. Pilots handle the rest.",
+      "pick": "Let me hear every call sign twice, once off the rails and once coming home.",
       "sector": [
-        "Clear of jump wake. Wing leaders, check launch rails and oxygen seals before we pick a lane.",
-        "Tight debris belts in this sector, just how my bombers like it. Keep the bays hot.",
-        "The Hollow Sun's dead ahead, kids. One last stretch. Fly sharp and watch each other's tails."
+        "There's Vesper in your mirrors, kids. Give the yard a flash of your running lights.",
+        "Think you can fit a wing through those wrecks? Leave room for the turn on the way out.",
+        "That's the Hollow Sun, flight. Dim your visors or you'll be seeing that ring all the way home."
       ],
       "start": [
-        "Hangar bays open, scramble all wings! Get eyes on their carrier before they form up.",
-        "Fighters on close screen, bombers on the flank. Don't fly straight through flak!",
-        "Launch rails clear! Push the wings wide and force their turrets to split fire.",
-        "All callsigns green! Swarm their heavy hulls before their escorts close ranks."
+        "Two, you're breathing into the mic. Slow it down. We've got time before the clamps let go.",
+        "Fighters, tease a little flak out of them. My bombers need to see where it's coming from.",
+        "Off the rails in pairs, please. I can hear you arguing about who goes first.",
+        "Flight leads, pick a way back through their guns before you take your wings in."
       ],
       "boss": [
-        "Look at that slow command hull. Wide blind spots, so my bombers are going to love this.",
-        "Heavy flagship ahead! Fighters, chew up its escort screen so bombers get a clean run."
+        "See how far apart those turrets are? I could fly a whole wing between them.",
+        "Keep their gunners looking up at you, flight. My bombers will come in underneath."
       ],
       "hunter": [
-        "Heads up on flight channel, {rival} just jumped in. Every pilot here's been waiting for this.",
-        "There's {rival}'s flagship! Stay nimble, kids, the briefing says they hunt wings first."
+        "That's {rival}, flight. Nobody takes that one alone.",
+        "One at a time, kids. I know you all want a shot at {rival}."
       ],
       "kill_flag": [
-        "Bombers confirm the flagship's cracked open! Good flying, kids, bring it back to the rails.",
-        "Direct hits on their command core! Pull the wings clear of the blast wave!",
-        "Flagship's slag! Best bombing run I've seen all campaign, now sweep the stragglers."
+        "Break away, flight. You've got pieces of that flagship coming up behind you.",
+        "I see the split from here, Lead. Get your wing clear before the core goes.",
+        "Their flagship's out. Eyes back on your wingmate, please."
       ],
       "lost": [
-        "Hull down! Search-and-rescue, mark every escape beacon the second firing slows!",
-        "We just lost a ship! Wings, tighten cover before they pick off another!",
-        "Bad break on the flank. Keep flying, kids. We'll pull survivors out after."
+        "We've lost a ship. Flight leads, dim your displays and look for suit lights.",
+        "I heard them too, Lead. Mark the spot and take your wing around.",
+        "Keep those pods covered, flight. That's somebody's ride home you're looking at."
       ],
       "flag_hurt": [
-        "{flagship}'s taking heavy fire! Pull second and third wings back on close screen now!",
-        "Hits along {flagship}'s hangar deck! Clear those bandits off our flank!",
-        "{flagship}'s screens are buckling! Fighters, intercept everything heading our way!"
+        "Easy, kids. That's {flagship} venting. You can still hear me, can't you?",
+        "Keep clear of {flagship}. I've got loose plating coming off faster than you can dodge it.",
+        "Flight, can you see the breach on {flagship}? Walk the repair crew in from outside."
       ],
       "command": [
-        "Launch everything on the racks! If it's got thrusters and a warhead, get it out!",
-        "Scramble all reserve wings! Flood every flight lane at once!",
-        "Bays wide open! Double sortie on my mark, hit them while they're reloading!"
+        "Scramble the spares. If you're already out there, roll back in for another pass.",
+        "Clear the rails for the reserves. Lead, you've got another run. Take it.",
+        "Here come your spares, kids. Take them straight in with you on the next pass."
       ],
       "win": [
-        "All wings, RTB and cycle down. Nice work. Hangar crews have hot rations waiting.",
-        "Clear flight lanes! Bring the birds home and check every wing for flak holes.",
-        "Couldn't ask for better flying. Re-arm the bays and let the pilots catch their breath.",
-        "Hostiles cleared. Good tally today, everyone. Get back in the cradles."
+        "Who's lowest on fuel? Come straight in. I've got a cradle open for you.",
+        "Flight, sound off as you dock. Let the folks in the hangar hear you.",
+        "Did you see that last turn, Chief? Save the recording. I'm teaching that one.",
+        "You can do that roll now, Two. The whole hangar's watching."
       ],
       "loss": [
-        "Bays are empty and half my callsigns aren't answering. I sent them out there... damn it.",
-        "Hangar decks are gone. Tell any surviving wings to jump clear without us."
+        "Stop calling them in. There's nowhere left to land.",
+        "Don't answer me, flight. I'll keep talking so they follow my signal."
       ]
     },
     "thale": {
-      "pick": "Three failed expeditions out of Vesper, and I'm still breathing because I reinforce the bulkheads first.",
+      "pick": "I've come home from three failed expeditions. Each time I asked the yards for one more bulkhead.",
       "sector": [
-        "Cold outer lanes ahead. Keep screens topped off and don't let the younger captains sprint ahead.",
-        "Sector two's where impatient fleets run dry on repair plate. Keep your pace steady.",
-        "Finally made it to the Hollow Sun's rim. Didn't think these old ribs would see it."
+        "I remember tomato vines in those windows at Vesper Control. How long have they been iced over?",
+        "We left a lot of good iron out here last time. Mind the wrecks.",
+        "Well, there's the Hollow Sun. I was rather hoping it would look smaller this time."
       ],
       "start": [
-        "Bring screens to full and let them waste their first salvo on our front plate.",
-        "Easy now, pilot. Soak the opening punch and answer once they're inside optimal range.",
-        "No rushing. Lock the bulkheads, hold steady, and let them burn their ammo first.",
-        "Steady advance, everyone. Heavy iron beats fancy flying when the guns stay hot."
+        "Come up alongside, Captain. There's room under my shields for both of us.",
+        "Bend your knees a little. I wish somebody had told me that before my first hit.",
+        "See who's next to you before you brace. That captain's counting on you.",
+        "Let them spend a little ammunition finding out what Vesper puts in a bow plate."
       ],
       "boss": [
-        "Well, that's a stubborn piece of iron. Good thing we've got all afternoon to chew it.",
-        "Big command ship dead ahead. Lean on its shields until something cracks."
+        "I'd hate to pay for all that armor. Let's see how well they joined it.",
+        "Ease over behind my armor. Let me find out what that flagship's carrying."
       ],
       "hunter": [
-        "So you're the one hunting us, {rival}? Dump your magazines into our screens and see what's left after.",
-        "First look at you, {rival}. Hope you brought heavier guns than the rumors say."
+        "You're welcome to try, {rival}. Mind the dents the others left.",
+        "Come a little nearer, {rival}. These old eyes like to see who's shooting at me."
       ],
       "kill_flag": [
-        "Their big ship finally gave out. Always takes longer than the young ones expect, doesn't it?",
-        "Command hull's done. See what happens when you don't panic?",
-        "There goes their flagship. Steady fire wins out every single time."
+        "Well, there goes their flagship. Even the thickest plate has to end somewhere.",
+        "See where the hull opened up? Remind me to have ours checked there.",
+        "Stay clear of that wreck awhile. I've seen a hot magazine go off an hour later."
       ],
       "lost": [
-        "Lost a good captain there. Close the formation so the rest of us get through.",
-        "One hull down. Keep the flight controls steady. Panicking only loses a second.",
-        "Tough hit on the flank. Pull the survivors tighter behind our screens."
+        "I'd have sworn that hull would hold. Get the others in under our shields.",
+        "We've lost one. Ease over, Captain. Someone's got an open side now.",
+        "Mark that wreck for the next expedition. They'll want to know whose it was."
       ],
       "flag_hurt": [
-        "Relax, bridge, {flagship}'s limped home with half her ribs showing before. Hold steady.",
-        "Bit warm on {flagship}'s bridge! Seal the vents and keep the guns rolling.",
-        "{flagship}'s armor is taking a pounding, and it's still holding. Don't flinch now."
+        "Hear that creak? That's {flagship} taking the strain. Tell me if it stops.",
+        "They've opened {flagship} to vacuum. Let's see what that extra bulkhead bought us.",
+        "The old patch on {flagship} held. It's the new steel I'm worried about."
       ],
       "command": [
-        "Dump reserve power into the screen emitters and lock bulkheads! Ride it out!",
-        "All ships, reinforce screens to maximum! Let them break their teeth on our armor!",
-        "Brace the whole line and top off capacitors! Nothing punches through this round!"
+        "Bring the shields all the way back up. Give the old iron a rest.",
+        "Iron wall, captains. Tuck in close and let us take the weight.",
+        "Draw on the reserves. I want a full shield over the thinnest plate we've got."
       ],
       "win": [
-        "Still standing, more or less in one piece. Get welders out and see what's salvageable.",
-        "They ran out of hull before we ran out of patience. Good work.",
-        "Nice and steady. Patch the scorch marks and pour the bridge crew some tea.",
-        "We're still breathing and they're drifting. That's a good day in my book."
+        "You can unseal your suits now. I'd forgotten how good the air tastes.",
+        "Have the fitters look behind the armor. A sound plate can hide a broken rib.",
+        "Put the kettle back on. This time I intend to drink my tea hot.",
+        "Send the yards my compliments. They can keep the extra weight in the next design."
       ],
       "loss": [
-        "Looks like the armor finally gave out before my luck did. Tell Vesper we held.",
-        "Well, three expeditions was a solid run. Get the young crews into escape pods."
+        "Four times I've had to send this signal. Vesper, we didn't get through.",
+        "Get the young ones into suits. I've had more than my share of rides home."
       ]
     },
     "kassar": {
@@ -1266,17 +1266,17 @@
   "factions": {
     "_about": "Enemy sector flagship lines, one flagship per faction (FACTIONS[fac].boss). boss_ship is the name every hail says; boss_hail_pool holds three or four hails naming that ship (issue 1990), boss_hail its first line and boss_down kept as strings for story_test.gd compatibility; boss_down_pool adds multi-run variety.",
     "voidsworn": {
-      "boss_hail": "This is the Daybreak, flagship of the Crusade. We didn't drag these hulls out of Vesper to let you block the lane!",
-      "boss_down": "Reactor's going... get our names back to Vesper...",
+      "boss_hail": "This is Daybreak. Forty systems sent us to break the siphon. How many sent you to stand in our way?",
+      "boss_down": "Vesper, are you still copying the roll? I've got another page.",
       "boss_hail_pool": [
-        "This is the Daybreak, flagship of the Crusade. We didn't drag these hulls out of Vesper to let you block the lane!",
-        "Daybreak to every gun deck: forty worlds are freezing behind us. Clear that lane or burn with it!",
-        "Every name chalked on the Daybreak's hull came sunward to stop you. Stand aside, or we add yours underneath!",
-        "The Daybreak answers Vesper's oath, not your blockade. Who carries the dawn? We do. Clear the lane!"
+        "This is Daybreak. Forty systems sent us to break the siphon. How many sent you to stand in our way?",
+        "Daybreak to the fleet ahead. We cut the heat at home to keep the foundries running. Clear the lane.",
+        "Look along the flank of Daybreak. Those white marks are names. Move aside and let them go sunward.",
+        "You're in range of Daybreak. When the dawn horn sounds, our gunners have orders to clear this lane."
       ],
       "boss_down_pool": [
-        "Reactor's going... get our names back to Vesper...",
-        "Bulkheads gone... tell the Reach we fought all the way to the rim..."
+        "Vesper, are you still copying the roll? I've got another page.",
+        "The horn's gone quiet. Someone take up the call. Who carries the dawn?"
       ],
       "boss_ship": "Daybreak"
     },
