@@ -3,7 +3,7 @@ rem Issue 4841 (R603): plays the newest work in progress build with its own save
 rem The first start copies the real saves there. This file only ever reads the real ones.
 setlocal EnableExtensions DisableDelayedExpansion
 set "WIP=%USERPROFILE%\Downloads\voidsworn_test\wip_profile"
-set "SAVES=%WIP%\Godot\app_userdata\Voidsworn_WIP"
+set "SAVES=%WIP%\Voidsworn_WIP"
 set "REAL=%APPDATA%\Godot\app_userdata\Voidsworn"
 set "GAME=%~dp0"
 if not exist "%GAME%Voidsworn.exe" set "GAME=%USERPROFILE%\Downloads\voidsworn_test\build\latest-playable\"

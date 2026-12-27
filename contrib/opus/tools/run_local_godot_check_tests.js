@@ -254,7 +254,7 @@ using System;
 using System.IO;
 public class Game {
   public static int Main(string[] args) {
-    string data = Environment.GetEnvironmentVariable("APPDATA"), saves = Path.Combine(data, "Godot\\app_userdata\\Voidsworn_WIP");
+    string data = Environment.GetEnvironmentVariable("APPDATA"), saves = Path.Combine(data, "Voidsworn_WIP");
     Console.WriteLine("APPDATA " + data + "\nLOCALAPPDATA " + Environment.GetEnvironmentVariable("LOCALAPPDATA") +
       "\nFOLDER " + Environment.CurrentDirectory + "\nARGS " + string.Join("|", args));
     Directory.CreateDirectory(saves);
@@ -270,7 +270,7 @@ public class Game {
 // Play_Latest_WIP.bat on a made-up user folder with a space in its name. The real saves there must keep every byte and time.
 function launcherCases(game) {
   const home = path.join(tmp, 'some user'), roaming = path.join(home, 'AppData/Roaming'), vt = path.join(home, 'Downloads/voidsworn_test');
-  const saves = 'Godot/app_userdata/Voidsworn', real = path.join(roaming, saves), wip = path.join(vt, 'wip_profile'), mine = path.join(wip, saves + '_WIP');
+  const saves = 'Godot/app_userdata/Voidsworn', real = path.join(roaming, saves), wip = path.join(vt, 'wip_profile'), mine = path.join(wip, 'Voidsworn_WIP');
   const live = path.join(vt, 'build/latest-playable'), bat = path.join(live, 'Play_Latest_WIP.bat'), tool = path.join(root, 'tools/pc/Play_Latest_WIP.bat');
   const play = (file, ...args) => spawnSync('cmd.exe', ['/d', '/s', '/c', '"' + [file, ...args].map(arg => '"' + arg + '"').join(' ') + '"'], { encoding: 'utf8',
     windowsHide: true, windowsVerbatimArguments: true, timeout: 60000, cwd: tmp, env: { ...process.env, USERPROFILE: home, APPDATA: roaming, LOCALAPPDATA: path.join(home, 'AppData/Local') } });
@@ -448,8 +448,8 @@ if (route === 'repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/runs
   const read = (file, dir = live) => fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n');
   assert.deepEqual(names(live, ''), ['Play_Latest_WIP.bat', 'Voidsworn.exe', 'WHATS_NEW.txt', 'override.cfg', 'project', 'wip_receipt.json'], 'no launcher of the real saves');
   // Started without the launcher, the exe must not find the real saves either. Both files name one folder, and project.godot names another.
-  const folder = /^\[application\]\nconfig\/custom_user_dir_name="Godot\/app_userdata\/(\w+)"\n$/.exec(read('override.cfg'))[1];
-  assert(read('Play_Latest_WIP.bat').includes(`set "SAVES=%WIP%\\Godot\\app_userdata\\${folder}"\n`), folder);
+  const folder = /^\[application\]\nconfig\/custom_user_dir_name="(\w+)"\n$/.exec(read('override.cfg'))[1];
+  assert(read('Play_Latest_WIP.bat').includes(`set "SAVES=%WIP%\\${folder}"\n`), folder);
   const real = /^config\/custom_user_dir_name="Godot\/app_userdata\/(\w+)"\r?$/m.exec(inputs.read(path.join(root, 'godot/project.godot')).toString())[1];
   assert.deepEqual([folder, real, read('Play_Latest_WIP.bat').includes(`set "REAL=%APPDATA%\\Godot\\app_userdata\\${real}"\n`)], ['Voidsworn_WIP', 'Voidsworn', true]);
   assert.equal(read('Play_Latest_WIP.bat'), inputs.read(path.join(root, 'tools/pc/Play_Latest_WIP.bat')).replace(/\r\n/g, '\n'));

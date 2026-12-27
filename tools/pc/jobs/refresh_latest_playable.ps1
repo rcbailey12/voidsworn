@@ -97,7 +97,7 @@ try {
 
   # The two official launchers use the real saves, and so would a double-click on Voidsworn.exe. Godot reads override.cfg beside the exe.
   Remove-Item -Path "$candidate\Play_Voidsworn*.bat" -Force
-  [IO.File]::WriteAllText("$candidate\override.cfg", "[application]`nconfig/custom_user_dir_name=`"Godot/app_userdata/Voidsworn_WIP`"`n")
+  [IO.File]::WriteAllText("$candidate\override.cfg", "[application]`nconfig/custom_user_dir_name=`"Voidsworn_WIP`"`n")
   Copy-Item -LiteralPath (Join-Path $pc 'Play_Latest_WIP.bat') -Destination $candidate
   $day = [DateTimeOffset]::Parse($date).UtcDateTime.ToString('yyyy-MM-dd HH:mm')
   [IO.File]::WriteAllLines("$candidate\WHATS_NEW.txt", [string[]](@('Voidsworn, work in progress', "Commit $pin, $day UTC", '', 'Start it with Play_Latest_WIP.bat.',
