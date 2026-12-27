@@ -2,8 +2,8 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "hullbreakers",
   "arc": "Rook's Trail",
-  "charge": "Lattice core R-5 Rook is pinging out of the Hollow Sun wrecks. Hunt it down and claim it.",
-  "prior_loss": "Dock talk says the last pack that chased Rook is still drifting frozen on the rim.",
+  "charge": "Cut R-5 Rook out of the Hollow Sun wrecks and weld it into your flagship.",
+  "prior_loss": "Your last pack hunted that signal. Their plates came home welded to other hulls.",
   "prior_win": "",
   "beats": {
     "1": {
@@ -13,16 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Dock radio across the Ashfall dens says core R-5 Rook is pinging from the Hollow Sun wrecks. Half the belt is already warming up drives.",
-          "Before your pack clears the rocks, {rival} hits your fuel depot. {rival_deed}",
-          "You can answer {rival} tonight, or you can feed your captains first."
+          "At Rook's first ping, half the Ashfall belt blows its docking clamps. Your welders finish the last seam under thrust.",
+          "A distress call follows you out. {rival} gutted your fuel depot. {rival_deed}",
+          "The welders pick a trophy plate for {rival}. Your howler wants a pit feast first."
         ],
         "options": [
           {
             "k": "rigged",
-            "l": "Send a rigged trophy back",
-            "s": "The docks take bets on the blast. Your Hunter hears about it too.",
-            "out": "The charge ships inside a stolen hull plate, and Rattlehold posts steep odds on your survival.",
+            "l": "Send a rigged trophy",
+            "s": "Every rivet bears your pack mark.",
+            "out": "The charge blows as the crate opens. Hot rivets punch through two bulkheads.",
             "r": {
               "cred": 40,
               "hunterClock": 1
@@ -34,9 +34,9 @@
           },
           {
             "k": "feast",
-            "l": "Throw a pre-hunt pit feast",
-            "s": "The crews fight it out before the jump, and every captain learns something.",
-            "out": "The pit runs for two days. Your howler brags over an eighth win and lets slip a Rattlehold broker's name.",
+            "l": "Hold a pit feast",
+            "s": "Your captains fight for first bite.",
+            "out": "Over cracked marrow bones, your howler tells how a Rattlehold broker took one of his fangs.",
             "r": {
               "xp": 15
             },
@@ -52,24 +52,24 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "A Rattlehold broker has Rook's wake-log up for bids. Armed clans crowd the docks while {rival} lurks outside waiting to jump the winner.",
+          "A broker at Rattlehold has Rook's wake-log clamped to the block. It charts the core's drift through the wrecks. Outside, {rival} runs cold, waiting for the winner.",
           "{rival_line}",
-          "Only one pack leaves with the log. Decide how you get it.",
+          "The first bid, a slab of drive alloy, dents the dock iron.",
           {
-            "t": "Your howler knows this broker from the pit circuits and goes tight-jawed at the name.",
+            "t": "Your howler bares his teeth. The missing fang hangs from the broker's neck.",
             "if": "flag:cs_party"
           },
           {
-            "t": "Word of your rigged crate already beat you to Rattlehold, keeping rival clans wary.",
+            "t": "The clans have seen what came out of your crate. They give your welders room.",
             "if": "flag:cs_rigged"
           }
         ],
         "options": [
           {
             "k": "smash",
-            "l": "Smash the docks and snatch the log",
-            "s": "Rival clans tip off the Directorate. The next ordinary patrol becomes an elite ambush.",
-            "out": "Rattlehold's outer bays burn for four days, and three rival clans post bounties on your hull.",
+            "l": "Blast the docks and take the log",
+            "s": "The clans will sell your flight path to the Directorate.",
+            "out": "Your pack tears the block out with the log still clamped to it. The outer bays burn for four days.",
             "r": {
               "relic": 1,
               "ambush": 1
@@ -82,9 +82,9 @@
           },
           {
             "k": "pay",
-            "l": "Pay the asking price (80 credits)",
-            "s": "A Hullbreaker raider sees you pay square and joins your pack.",
-            "out": "Your scrap-master counts the alloy out on the counter. The raider captain falls in behind you before the hall empties.",
+            "l": "Pay the broker",
+            "s": "A raider captain wants a pack that pays full weight.",
+            "out": "Your scrap-master tips the scales. Before the iron settles, a raider burns your mark into its flank.",
             "r": {
               "cost": 80,
               "ship": "c_raider"
@@ -93,9 +93,9 @@
           },
           {
             "k": "howler",
-            "l": "Send your howler at the broker (30 credits)",
-            "s": "Your howler settles an old pit debt and comes back with one of your Hunter's weaknesses.",
-            "out": "They are old belt rivals. The broker makes your flag captain fight a pit bout to clear the debt.",
+            "l": "Call in the blood debt",
+            "s": "The broker demands a bout with your flag captain.",
+            "out": "While your captain pins the broker to the dock iron, your howler takes back his fang and claims the log.",
             "r": {
               "cost": 30,
               "hunterIntel": 1,
@@ -110,9 +110,9 @@
           },
           {
             "k": "fear",
-            "l": "Remind the hall of the rigged crate",
-            "s": "Nobody bids against you. Your Hunter hears about that too.",
-            "out": "You drop one scorched rivet on the table, and every rival warlord remembers an urgent hull repair.",
+            "l": "Threaten a second crate",
+            "s": "Your welders will mark the hull of any pack that bids.",
+            "out": "Your welder taps a rivet into the block. One by one the packs drag their bids back across the iron.",
             "r": {
               "hunterClock": 1
             },

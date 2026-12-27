@@ -2,8 +2,8 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "sunward",
   "arc": "The Oath at the Hollow Sun",
-  "charge": "Cross three sectors and break the Eclipse siphon at the Hollow Sun before Vesper freezes.",
-  "prior_loss": "Two captains add {fallen_name} to the chalk list beside the dorsal hatch.",
+  "charge": "Break the Eclipse's siphon at the Hollow Sun before the Vesper Reach freezes.",
+  "prior_loss": "For {fallen_name}, two captains reach for the chalk.",
   "prior_win": "",
   "beats": {
     "1": {
@@ -13,16 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Before leaving Vesper Reach, crews chalk their dead onto the hull. {best_captain} steps up first.",
-          "A belt warden breaks through on the distress band. {rival} hit their forge an hour ago. {rival_deed}",
-          "One warm shard of core S-6 Seren survived the fire. Carry it sunward with vault salvage, or sell it before its signal draws {rival}."
+          "By the Oath, our dead go sunward. At the hatch, {best_captain} chalks the first name on bare iron.",
+          "An hour ago, {rival} hit the forge. {rival_deed}",
+          "One shard of S-6 Seren still burns hot enough to draw {rival} back."
         ],
         "options": [
           {
             "k": "carry",
             "l": "Carry Seren's shard sunward",
-            "s": "You take a crate of vault salvage. The shard's signal moves the Hunter clock.",
-            "out": "The wardens seal Seren's glowing fragment in a lead quench-box aboard your flagship and load a crate of vault salvage beside it.",
+            "s": "An intact shard can crack the siphon's outer rings.",
+            "out": "The wardens seal the shard in a lead quench-box. By first watch the frost has drawn back a handspan.",
             "r": {
               "relic": 1,
               "hunterClock": 1
@@ -31,9 +31,9 @@
           },
           {
             "k": "sell",
-            "l": "Sell the shard to the belt foundries",
+            "l": "Sell to the foundries",
             "s": "The wardens strike your name from Vesper's honor roll.",
-            "out": "Foundry credits clear in ten minutes. From the airlock, the wardens scrub your hull code off the launch wall as you jump.",
+            "out": "A warden rubs your name off the hull with a furnace glove, careful of the names on either side.",
             "r": {
               "cred": 100
             },
@@ -52,24 +52,24 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "A frozen Bastion wreck from an earlier crusade drifts dead across your lane. Its beacon still broadcasts jump routes toward the Hollow Sun, and {rival} is waiting behind it.",
+          "The chalked roll shows through the ice on a wrecked Bastion. Behind it waits {rival}.",
           "{rival_line}",
-          "The route codes mean safer lanes ahead. Pulling them gives {rival} time to close the trap. Your captains want to burn in now.",
+          "The beacon sends one jump bearing with each blast of the dawn horn. {rival}'s vanguard turns.",
           {
-            "t": "Seren's shard runs hot beside the beacon, pulling {rival} straight onto your bearing.",
+            "t": "Heat from Seren's shard gives {rival} your position.",
             "if": "flag:vs_hand"
           },
           {
-            "t": "Word of your foundry sale beat you here. Belt beacons go dark as {rival} moves onto your flank.",
+            "t": "After the sale, the wardens let {rival} through unchallenged.",
             "if": "flag:vs_sold"
           }
         ],
         "options": [
           {
             "k": "codes",
-            "l": "Hold position and pull the route codes",
-            "s": "The jump tables are worth credits. Holding still moves the Hunter clock.",
-            "out": "The jump tables finish downloading right as the frozen bastion's last battery dies.",
+            "l": "Hold for the route codes",
+            "s": "The vanguard can close on both flanks while you wait.",
+            "out": "Your signals officer pencils in the last bearing as the horn winds down to a rasp.",
             "r": {
               "cred": 50,
               "hunterClock": 1
@@ -81,9 +81,9 @@
           },
           {
             "k": "burn",
-            "l": "Skip the codes and burn in now",
-            "s": "Your captains hit the vanguard mid-turn and learn from it.",
-            "out": "Your fleet hits {rival}'s vanguard mid-turn. The frozen wreck goes dark behind you.",
+            "l": "Strike the vanguard",
+            "s": "You leave with only part of the route.",
+            "out": "Your first salvo catches {rival}'s lead ships halfway through the turn.",
             "r": {
               "xp": 15
             },
@@ -96,7 +96,7 @@
             "k": "ring",
             "l": "Overcharge the beacon with Seren's shard",
             "s": "The pulse blinds the Hunter's trackers and burns out the shard.",
-            "out": "The surge sends route data across the sector and blinds {rival}'s trackers. Then Seren's shard splits and goes cold.",
+            "out": "The dawn horn floods {rival}'s tracking channels. In its lead box, Seren's shard splits and goes cold.",
             "r": {
               "payRelic": 1,
               "hunterClock": -2,
@@ -112,9 +112,9 @@
           },
           {
             "k": "cutter",
-            "l": "Hire a salvage corvette for the codes (40 cr)",
-            "s": "They haul the route drive clear while your ships keep the enemy pinned.",
-            "out": "The corvette crew clamps onto the frozen hull under fire, pulling the route drive and every chalked name off its flank.",
+            "l": "Hire a salvage corvette",
+            "s": "Your guns cover the crew as they cut the route drive free.",
+            "out": "The corvette calls from under your guns. \"Drive aboard. Hold another minute, Admiral. We're copying the names.\"",
             "r": {
               "cost": 40,
               "xp": 15,
