@@ -1,4 +1,4 @@
-# Issue 42 (R78 Q15): a Chorus run eats one core in sector 3. Headless:
+# Issues 42 and 4776: a Chorus run may eat one core starting in sector 2. Headless:
 #   godot --headless --path godot --script res://campaign/test/core_eat_test.gd
 # Covers the offer, the growth, the lost protocols, refusing, the save round trip and other factions.
 extends SceneTree
@@ -9,10 +9,10 @@ var fails := 0
 func check(value, message: String) -> void:
 	if not value: fails += 1; printerr("FAIL: " + message)
 
-func start_run(admiral: String, fac: String) -> void:
+func start_run(admiral: String, fac: String, sector := 3) -> void:
 	C.META = C.migrateMeta(C.defaultMeta()); C.newRun(admiral, fac)
-	C.RUN["sector"] = 3; C.RUN["patrons"] = ["iron", "storm", "hunger", "rook"]; C.RUN["flags"] = {}; C.RUN["boons"] = []
-	C.RUN["map"] = C.genSector(3)
+	C.RUN["sector"] = sector; C.RUN["patrons"] = ["iron", "storm", "hunger", "rook"]; C.RUN["flags"] = {}; C.RUN["boons"] = []
+	C.RUN["map"] = C.genSector(sector)
 	C.META["favour"] = {"iron": 0.0, "storm": 6.0, "hunger": 3.0, "star": 15.0, "rook": 0.0, "ember": 0.0}
 
 func _initialize() -> void:
@@ -30,14 +30,28 @@ func _initialize() -> void:
 	check(cores.has("iron") and cores.has("hunger") and not cores.has("storm") and not cores.has("star"), "only unsynced cores (below Partial sync) qualify")
 	check(acts.any(func(a): return a[0] == "refuseCoreEat"), "a Refuse button")
 	for p in cores: check(acts.any(func(a): return a[0] == "eatCore" and a[1] == p), "a button for " + str(C.PATRONS[p]["n"]))
-	start_run("matriarch", "chorus"); C.RUN["sector"] = 2
-	check(not C.coreEatDue(), "sector 2 is not offered")
+	start_run("matriarch", "chorus", 1)
+	check(not C.coreEatDue() and not C.showCoreEatOffer(), "sector 1 is too early to eat a core")
 	start_run("matriarch", "chorus")
 	for p in C.PATRONS.keys(): C.META["favour"][p] = 12.0
 	check(not C.coreEatDue(), "no offer when every core is Synced")
 	start_run("vex", "sunward")
 	check(C.coreEatEligible().is_empty(), "another faction has no eligible cores")
 	check(not C.coreEatDue() and not C.showCoreEatOffer(), "another faction is never offered")
+
+	for answer in ["eatCore", "refuseCoreEat"]:
+		start_run("matriarch", "chorus", 2)
+		C.mapScreen()
+		C.act("enterNode", C.availableNodes()[0])
+		var offered: bool = C.modal_d != null and C.modal_d["kind"] == "eatCore"
+		check(offered, "sector 2 offers an unsynced core on the first jump")
+		if not offered: continue
+		C.act(answer, "iron" if answer == "eatCore" else "")
+		check(C.RUN["eatCoreSeen"] and C.RUN == C.SAVED_RUN, answer + " saves the sector 2 choice")
+		C._advance_sector()
+		C.act("beat3")
+		check(C.RUN["sector"] == 3 and C.modal_d != null and C.modal_d["kind"] == "event", answer + " leads straight to the sector 3 story")
+		check(not C.coreEatDue() and not C.showCoreEatOffer(), answer + " prevents a second offer in sector 3")
 
 	# eat: every Chorus ship grows, a non-Chorus ship does not, and new ships get the growth. Issue 4049 Package 4A: each core
 	# grows its own mutation (CORE_EAT_FX); Kovar's bone plating is the one that adds hull, so these checks eat Kovar

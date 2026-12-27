@@ -108,7 +108,8 @@ func build() -> void:
 	var rule_y := 184.0
 	var fa = View.faction_action(C)
 	if not fa.is_empty():
-		var cost = str(fa["cost_short"]).replace("credits", "CR").replace("a refit from the hold", "1 refit").replace("experience from your flagship captain", "XP")
+		var cost = str(fa["cost_short"]).replace("credits", "CR").replace("experience from your flagship captain", "XP")
+		if cost.ends_with(" from the hold"): cost = "1 graft"   # Full name on hover and in Fleet doctrine.
 		if cost.begins_with("Free"): cost = "Free"
 		var change_text := "Change"
 		var change_w := ceilf(GS.sheet_body().get_string_size(change_text, HORIZONTAL_ALIGNMENT_LEFT, -1, ui.px(18)).x / k) + 8.0
@@ -512,11 +513,12 @@ func doctrine() -> void:
 	else: b.pressed.connect(func(): state["mode"] = ""; C.act("factionVerb", ""))
 	v.add_child(b)
 
-# The graft the action would eat: the rules take the first one in the hold (campaign.gd useVerb). "" when it eats none.
+# Recheck the price when confirming in case the cheapest graft changed.
 func _graft_spent() -> String:
 	var V = C.verbFor()
 	if V == null or not C.verbCanUse() or C.verbFree(V) or not (V.get("cost") is Dictionary) or not C.jt(V["cost"].get("mod")): return ""
-	return str(C.RUN["inventory"][0])
+	var idx: int = C.gorgeGraftIndex(C.RUN["inventory"])
+	return "" if idx < 0 else str(C.RUN["inventory"][idx])
 
 # Issue 4546: a graft is gone for good, so the page names it and asks first, with the safe answer in front.
 func _confirm_graft(v: VBoxContainer, graft: String) -> void:

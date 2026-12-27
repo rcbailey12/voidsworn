@@ -9,7 +9,7 @@ extends SceneTree
 ##   5. Enter, the number pad's Enter and Space each press the highlighted answer or Spend Renown, by real key events, never
 ##      the page's own Done or go button (RULEBOOK 9.3a).
 ##   6. The graft question keeps the keyboard through a resize, a scale change and a redraw, and with nothing highlighted those
-##      keys go to Keep It, never out of the page. No engine ERROR line in the whole run (only "placeholder hull" is expected).
+##      keys go to Keep It, never out of the page. No engine ERROR line in the whole run.
 ##   7. All of it fits four windows at three UI scales, and the fit test catches a clipped and an off-screen control.
 ## Run: godot --headless --path godot --script res://ui/test/onboarding_ux2a_burn5_check.gd
 
@@ -17,6 +17,7 @@ const Guard := preload("res://tools/ci/check_guard.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Manifest := preload("res://ui/campaign/fleet_manifest.gd")
+const MapIntel := preload("res://ui/campaign/map_intel.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
@@ -28,13 +29,13 @@ const NARROW := Vector2i(1024, 768)   # under 1200 wide: the debrief's compact p
 
 const CONFIRMS := [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]
 
-# The engine's own errors do not change the exit code, so the check counts them. Same one exception as check_godot_log.sh.
+# The engine's own errors do not change the exit code, so the check counts them.
 class ErrorLog extends Logger:
 	var seen: Array[String] = []
 
 	func _log_error(function: String, _file: String, _line: int, code: String, rationale: String, _editor_notify: bool, error_type: int, _script_backtraces: Array) -> void:
 		var words := rationale if rationale != "" else code
-		if error_type != Logger.ERROR_TYPE_WARNING and not words.begins_with("placeholder hull: "): seen.append("%s: %s" % [function, words])
+		if error_type != Logger.ERROR_TYPE_WARNING: seen.append("%s: %s" % [function, words])
 
 
 var errors := ErrorLog.new()
@@ -99,6 +100,7 @@ func _run() -> void:
 	ui.use_3d_map = false
 	root.add_child(ui)
 	ui.bind(C)
+	ui.map3d.intel = MapIntel.new(C)   # Returning to the map needs its data, not the 3D hulls.
 	ui.teaching.disabled = true
 	await _frames()
 	await _play_again()
@@ -304,9 +306,11 @@ func _ask(page: Manifest) -> void:
 
 
 func _graft() -> void:
-	var grafts: Array = C.MODULES.keys().slice(0, 2)
-	var graft_name: String = T3.title_case(C.modName(grafts[0]))
+	var grafts := ["loaders", "gyro"]
 	var page := await _hold_page(grafts)
+	var graft_name: String = T3.title_case(C.modName(grafts[1]))
+	check(page.workspace.find_children("*", "Label", true, false).any(
+		func(l: Label) -> bool: return l.text == "Costs %s from the hold" % C.modName(grafts[1])), "Gorge names the cheaper graft before the first press")
 	var before := C.save_text()
 	await _ask(page)
 	check(C.RUN["inventory"] == grafts and C.save_text() == before and C.page["kind"] == "fleet", "the first press spends nothing")
@@ -334,17 +338,17 @@ func _graft() -> void:
 	# A question left open never spends another graft than the one it named.
 	await _ask(page)
 	spend = _with_meta(page, "spend_graft")
-	C.RUN["inventory"] = [grafts[1], grafts[0]]
+	C.RUN["inventory"] = [grafts[0], "flakplus"]
 	spend.pressed.emit()
 	await _frames()
-	check(C.RUN["inventory"].size() == 2 and C.page["kind"] == "fleet", "a changed hold is asked about again")
+	check(C.RUN["inventory"] == [grafts[0], "flakplus"] and C.page["kind"] == "fleet", "a new cheapest graft cancels confirmation even when the first slot stays the same")
 	C.RUN["inventory"] = grafts.duplicate()
 	page.mode("doctrine")
 	await _frames()
 	await _ask(page)
 	_with_meta(page, "spend_graft").pressed.emit()
 	await _frames()
-	check(C.RUN["inventory"] == [grafts[1]] and C.page["kind"] == "map" and C.RUN["fleet"].all(func(s: Dictionary) -> bool: return float(s["hp"]) > 1.0),
+	check(C.RUN["inventory"] == [grafts[0]] and C.page["kind"] == "map" and C.RUN["fleet"].all(func(s: Dictionary) -> bool: return float(s["hp"]) > 1.0),
 		"the yes eats the named graft and regrows the fleet")
 	page = await _hold_page([])
 	check(_with_meta(page, "faction_action").disabled, "an empty hold offers nothing to press")
@@ -354,7 +358,7 @@ func _graft() -> void:
 
 func _confirm_keys() -> void:
 	await _resize(SIZES[1], 1.0)
-	var grafts: Array = C.MODULES.keys().slice(0, 2)
+	var grafts := ["prow", "regen"]   # equal cost, first one wins
 	for code: Key in CONFIRMS:
 		var tag := OS.get_keycode_string(code)
 		var page := await _hold_page(grafts)
@@ -381,7 +385,7 @@ func _confirm_keys() -> void:
 		await _ask(page)
 		C.RUN["inventory"] = [grafts[1]]
 		page.refresh()
-		check(not page.state.has("spend_graft") and _with_meta(page, "faction_action") != null, "a redraw with another graft first drops the question")
+		check(not page.state.has("spend_graft") and _with_meta(page, "faction_action") != null, "a redraw drops the question when its graft is gone")
 		var debrief := await _end("sunward", "loss", 500.0)
 		debrief.spend.grab_focus()
 		await _tap(code)
@@ -400,7 +404,7 @@ func _holds(meta: String, tag: String) -> void:
 
 
 func _graft_redraws() -> void:
-	var grafts: Array = C.MODULES.keys().slice(0, 2)
+	var grafts := ["gyro", "loaders"]
 	var rebuilds := {
 		"resize": func() -> void: await _resize(SIZES[0], 1.0),
 		"scale": func() -> void: await _resize(SIZES[1], 1.3),

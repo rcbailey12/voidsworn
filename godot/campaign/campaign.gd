@@ -2408,7 +2408,7 @@ func favourTier(p) -> int:
 	for i in range(FAVOUR_TIERS.size()):
 		if f >= float(FAVOUR_TIERS[i]["at"]): t = i
 	return t
-# R78 Q15 (issue 42, PT3 fix #4049): the first time a Chorus run reaches sector 3 it may eat one unsynced core.
+# R78 Q15, Burn 7 Q4 (issue 4776): the Chorus may eat one unsynced core from sector 2 onward.
 # Any core that has reached Partial sync or higher (tier >= 1) is already synced and filtered out.
 func syncedTier() -> int:
 	for i in range(FAVOUR_TIERS.size()):
@@ -2431,7 +2431,7 @@ func coreEatText(p) -> String:
 	if row is Dictionary: return str(row["n"]) + ": " + str(row["d"])
 	return "Every bio-ship +" + numstr(jsround(float(TB.CORE_EAT_HULL) * 100.0)) + "% carapace."
 func coreEatDue() -> bool:
-	return RUN != null and RUN["fac"] == "chorus" and float(RUN["sector"]) == 3.0 and not jt(RUN.get("eatCoreSeen")) and not coreEatEligible().is_empty()
+	return RUN != null and RUN["fac"] == "chorus" and float(RUN["sector"]) >= 2.0 and not jt(RUN.get("eatCoreSeen")) and not coreEatEligible().is_empty()
 func eatsCoreBoon(b, p) -> bool:
 	if not (b is Dictionary) or not BOONS.has(b.get("id")): return false
 	var B = BOONS[b["id"]]
@@ -5052,13 +5052,23 @@ func verbFor() -> Variant:
 	if RUN == null: return null
 	return FAC_VERBS[RUN["fac"]] if FAC_VERBS.has(RUN["fac"]) else null
 func verbFree(V) -> bool: return jt(V) and jt(V.get("free")) and flagIs(V["free"], V.get("freeK"))   # R1 (EVT-1): only the choices freeK names
+# Keep the first graft on ties. Unknown ids cannot be named or spent.
+func gorgeGraftIndex(hold: Array) -> int:
+	var best := -1
+	var lowest := INF
+	for i in hold.size():
+		var cost := float(MODULES.get(hold[i], {}).get("cost", INF))
+		if cost < lowest:
+			best = i
+			lowest = cost
+	return best
 func verbCanUse() -> bool:
 	var V = verbFor()
 	if not jt(V) or float(z0(RUN.get("verbUsed"))) >= float(RUN["sector"]): return false
 	if verbFree(V): return true
 	var c = V["cost"] if V.get("cost") is Dictionary else {}
 	if jt(c.get("cred")) and float(RUN["credits"]) < float(c["cred"]): return false
-	if jt(c.get("mod")) and RUN["inventory"].size() == 0: return false
+	if jt(c.get("mod")) and gorgeGraftIndex(RUN["inventory"]) < 0: return false
 	if jt(c.get("xp")):
 		var f = flagshipOf()
 		if f == null and RUN["fleet"].size() > 0: f = RUN["fleet"][0]
@@ -5068,7 +5078,10 @@ func verbCostText(V) -> String:
 	if verbFree(V): return "Free (" + str(V["freeD"]) + ")"
 	var c = V["cost"] if V.get("cost") is Dictionary else {}; var p = []
 	if jt(c.get("cred")): p.append(numstr(c["cred"]) + " " + hullWord())
-	if jt(c.get("mod")): p.append("a refit from the hold")
+	if jt(c.get("mod")):
+		var hold: Array = RUN["inventory"] if RUN != null else []
+		var idx := gorgeGraftIndex(hold)
+		p.append((modName(hold[idx]) if idx >= 0 else "a graft") + " from the hold")
 	if jt(c.get("xp")): p.append(numstr(c["xp"]) + " experience from your flagship captain")
 	return ("Costs " + ", ".join(PackedStringArray(p))) if p.size() > 0 else "No cost"
 # apply the verb now; next-battle verbs wait in RUN.verbNext until battleScreen hands them to the fight
@@ -5078,7 +5091,9 @@ func useVerb() -> Variant:
 	var free = verbFree(V); var c = V["cost"] if V.get("cost") is Dictionary else {}; var out = []
 	if not free:
 		if jt(c.get("cred")): RUN["credits"] = float(RUN["credits"]) - float(c["cred"])
-		if jt(c.get("mod")): out.append("The " + modName(RUN["inventory"].pop_at(0)) + " is consumed.")
+		if jt(c.get("mod")):
+			var hold: Array = RUN["inventory"]
+			out.append("The " + modName(hold.pop_at(gorgeGraftIndex(hold))) + " is consumed.")
 		if jt(c.get("xp")):
 			var f = flagshipOf()
 			if f == null: f = RUN["fleet"][0]
@@ -5591,7 +5606,7 @@ func runEnding(run, won: bool, abandoned := false) -> String:
 	for p in row.get("paths", []):
 		if p is Dictionary and p.has(key) and beat3Cond(p.get("if"), run): return str(p[key])
 	return str(row.get(key, ""))
-# R78 Q15 (issue 42): the Chorus run's one core-eating choice, offered before the first node of sector 3.
+# Offer the choice before entering a node until the Chorus eats a core or refuses.
 func showCoreEatOffer() -> bool:
 	if not coreEatDue(): return false
 	var cores = coreEatEligible()
