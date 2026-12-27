@@ -10,10 +10,10 @@ extends Control
 ## "+15% crit". Beside the frame stand its E3 pills, and the card is as wide as those need, never the slot.
 ## Issue 4742 (Ryan's UI-MOCKUPS-LOCK-1 pick TC-A): an enemy under a planned volley is one picture instead (_layout_volley): the guns
 ## that bear, the shield they break, the hull striped where it is lost, and the hull left or a skull with the odds of a kill.
-## Issue 4269 (Ryan's Playtest 7 pick U2A): the pinned card has one seat, the free slot on the bottom baseline between the
-## Ship Card and the Orders deck (dock_slot, from ledger.gd). It never floats over the board and draws no wire; the
-## brackets on the ship carry the link. In a slot too narrow for the guns the Orders deck's weapon rows beside it carry each
-## gun. The pills go under the frame where they have no room beside it.
+## Issue 4269 (Ryan's Playtest 7 pick U2A): the pinned card has one seat (dock_slot, from ledger.gd). On the BDB-2 deck it stands
+## over the range ruler, from the left margin (issue 4830). On the old deck it is the free slot on the bottom baseline between the
+## Ship Card and the Orders deck. It never floats over the board and draws no wire; the brackets on the ship carry the link. In a
+## slot too narrow for the guns the deck's own gun rows carry each gun. The pills go under the frame where they have no room beside it.
 ## Issue 4596 (UI-BIBLE-LOCK-1, Refs 4366, RULEBOOK 9.20): the figures outside the picture are E3 pills from the kit: the shield,
 ## the hull, "82% to hit" and "18 return fire". A gun leads with its weapon icon. The rest is on hover, one or two plain
 ## sentences a part.
@@ -177,6 +177,7 @@ var keep_spot := Rect2()
 # Issue 4269: the pinned card's seat and the Orders deck (which the hover readout never covers), from hud.gd set_dock().
 var dock_slot := Rect2()
 var dock_raised := false     # a narrow window: the slot is above the Ship Card, and the card lines up with it
+var over_ruler := false      # the BDB-2 deck: every card has a raised seat, over the ruler, and it is wide enough for the whole picture
 var dock_room := INF         # issue 4596: the height that raised slot has under the fleet list (ledger.gd dock_room)
 var squeeze := 0             # 1: too tall for that room, so the frame gives up height
 var dock_orders_rect := Rect2()
@@ -1655,7 +1656,9 @@ func _layout_card() -> void:
 	var col := {}
 	if volley:
 		impact = {"marks": [], "rings": [], "tracers": [], "parts": [], "tags": [] as Array[Dictionary]}
-		wide = not dock_raised and room >= px(VOLLEY_W)
+		# A card cut to a short window keeps its gun rows only where they all fit.
+		var rows := px(GUN_ROW_MIN) * _gun_rows().size() + px(12.0 + ROW_H)
+		wide = room >= px(VOLLEY_W) and (not dock_raised or (over_ruler and (squeeze < 1 or tall >= rows)))
 	elif is_enemy:
 		col = _plan_column(beside, tall)
 	var beside_it: bool = not col.is_empty() and col.w <= beside

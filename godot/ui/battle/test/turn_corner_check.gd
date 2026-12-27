@@ -213,10 +213,18 @@ func _run() -> void:
 	battle.hud.set_panel(battle._panel_info())
 	battle.hud.ledger.ensure_layout()
 	var captain: Dictionary = player["ship"]["cap"]
+	var tiles: Array = battle.hud.ledger.hits.filter(func(hit): return str(hit.arg) == p)
+	_check(tiles.size() == 1 and str(tiles[0].tip).contains(captain["callsign"]) and str(tiles[0].tip).contains("Prow battery gets extra range."),
+		"the picked ship's tile says its captain's callsign and trait on hover")
+	battle.hud.ledger.range_deck = false   # the old deck, until D6
+	battle.hud.ledger.mark()
+	battle.hud.ledger.ensure_layout()
 	var words: Array = battle.hud.ledger.items.map(func(item): return item["t"])
 	_check(words.has(captain["callsign"]) and words.has("Prow battery gets extra range.")
 		and battle.hud.ledger.marks.any(func(m): return m.k == "portrait"),
-		"the existing KEEL panel draws the selected captain's face, callsign and trait")
+		"the old deck's panel draws the selected captain's face, callsign and trait")
+	battle.hud.ledger.range_deck = true
+	battle.hud.ledger.mark()
 	var losses := [{"t": "section_down", "unit": p, "section": "prow"},
 		{"t": "section_down", "unit": p, "section": "eng"}]
 	battle._comms_section_losses(losses)

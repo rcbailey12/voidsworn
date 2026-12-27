@@ -49,7 +49,9 @@ replacing R585's keycap pills on buttons. Check: `godot/ui/test/keycap_trim_4320
 the plates shown at any fleet size.** One floor, 17 (the old 12 px floor is retired). Why: Ryan asked for a readability pass (R176); text overlapped
 the flagship name (R177). Set: Ryan (R176); one floor Board. Ids: rail-06, uispec-02, R136b.
 
-9.5 **Battle screen with the H8-1 orders deck and H6-B target card.** The left fleet rail keeps the board clear.
+9.5 **Battle screen with the BDB-2 deck and the H6-B target card.** One row at the foot, in this order: the fleet strip, the range
+ruler, the orders and the right rail. The board stays clear and clickable between them. Set: Ryan, Dec 26 2026
+(`UI-MOCKUPS-PACK2-V2-LOCK`, pick BDB-2, issue 4830), replacing H8-1, H8-5 and the left fleet rail.
 **Glacier #92b8e8 is for shield readouts only, on every screen; the shields drawn in
 space keep faction colours.** Set: Ryan, Nov 11 (R210: "Glacier pale blue", "Yes, that's right"). Replaces R3's "interface
 shield bars stay cyan". Ids: R3b, plan-02. See docs/playbooks/screens.md for the layout.
@@ -59,10 +61,17 @@ click on empty space closes the card and keeps the plan (Ryan, Dec 8 09:05 UTC: 
 also be a way to click to close"). No circle or ring around the target (09:15 UTC).
 The pinned Target Card has no Fire button. A second click on the picked, aimed ship commits the whole plan (9.17a).
 Clicking an aimed ship with its card closed reopens it. A second click on an enemy with no shot planned closes its card.
-The bottom orders deck's Fire button shows no key (9.3a). Both deck sizes show an armed gun's name, how to aim it
-and an All guns control (Ryan, Dec 17 2026, Playtest 4, issue 4073). The bottom deck (your active
-ship only) defaults to H8-1 and can collapse to H8-5. Remember the player's choice (issue 3282 run 5, build 3370).
-The playtest hold on both is lifted (Ryan, Dec 13 13:57 UTC, R580); nothing merges without his OK on the pictures.
+The orders' big hex plays the plan and shows no key (9.3a). It keeps one place and is grey with its reason when nothing is
+planned. The End Ship button never leaves the right corner, and one of the two is ember at a time (9.1). An armed gun shows
+its name, how to aim it and an All guns control over the ruler (Ryan, Dec 17 2026, Playtest 4, issue 4073).
+Every ship's shield is one ring round its hull, never a facing (R246). Chorus and Eclipse hulls have none, so they get no ring.
+A gun row shows its reach in hexes under the target's notch, its arc on a dial, its odds and its damage. Ember marks the guns in
+the volley, gold the damage a gun can do now, and a dashed rim a gun out of arc. The enemy card stands over the ruler and
+never covers it. An open Battle Plan covers no part of the deck, the Log's line or the enemy card, and opening the Log puts it away.
+The round and `3 / 4 to act` stand on the right rail on your turn. The enemy's turn
+keeps its round and its own count at the top left.
+The old deck stays in the code until Ryan has played this one. It shows only in a window too narrow for the new one (under 998
+design px).
 
 9.6 **In battle, faction colour never touches names, plates, bars or panels; the enemy faction is its crest and plain name.**
 Why: one UI with faction colour only as a small accent (R141). Set: Board (R125). Ids: R125b, uistyle-06.

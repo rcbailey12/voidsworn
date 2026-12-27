@@ -2,20 +2,19 @@ extends SceneTree
 ## Issue 4302 (Post-Wave-3B UI Polish A): the battle HUD's invariants, driven through the real HUD and a live battle at
 ## 1920x1080 and 2560x1440, each at 1.0, 1.15 and 1.3 UI scale (the pause menu has ui/test/pause_menu_4302_check.gd).
 ##   1. One gunmetal material: the console panels are the kit's own frame, and a warm H5 ink turns to steel on load.
-##   2. Issue 4407: clear air of 12 design px or more on both sides of the target card, nothing painted in it, one baseline,
-##      and a Ship Card that takes the target card's height (148 or 174 up to 224) without the two ever chasing each other.
-##   3. The gun list steps aside for a target card with gun rows and stays beside one with pills alone (issue 4630: at 1080p
-##      only 130% leaves the rows no room); twin guns read Port and Stbd.
+##   2. Issue 4830: the target card stands 6 design px over the deck from its left margin, the groups of the deck share one
+##      foot with clear air between them, and pinning a card moves none of them.
+##   3. The ruler stays while a target card with gun rows is up; twin guns read Port and Stbd.
 ##   4. The enemy's regen tag shows whole at every scale, in the warning tint; the section figures add up to the hull.
-##   5. Menu has its own plate; no Threat figure; SH names the shield bar; hull and shield figures share one spacing.
-##   6. Orders come in Tactical and Turn / Plan groups, in Title Case, with the chevron in the panel's top right corner.
+##   5. Menu has its own plate; no Threat figure; a ship's tile shows its hull, and its hover the hull and shield in full.
+##   6. Every order has its own place in the orders group, in Title Case, and nothing there folds away.
 ##   7. The enemy strength bar replaces the CP sentence and marks where the fleet breaks.
 ##   8. Off-screen markers keep off every panel, above the dock and apart; enemies are red, the objective gold, and the
 ##      chevron clears both the ring and the diamond.
 ##   9. Callouts: five roles by colour, three sizes (17, 19 and 22), figures in the HUD's number face and words in its text
 ##      face, and what you take never looks like what you deal.
 ##   -  Issue 4328: the comms banner shows all 24 admirals' names and the longest hails whole, clear of every panel, with a
-##      short fleet, a full one, a raised or docked enemy card and the compact deck.
+##      short fleet, a full one and an enemy card up or not.
 ##  10. The terrain key and a tip card never cover the deck.
 ##      The open log drops its oldest lines before it touches a carrier's taller deck.
 ##  11. Live battle: guns that cannot bear on the pinned enemy fade; the objective never joins the enemy count; the relay
@@ -39,6 +38,7 @@ const BattleScene := preload("res://scenes/battle/battle.tscn")
 const UiScale := preload("res://ui/ui_scale.gd")
 const Comms := preload("res://ui/battle/comms_banner.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 
 const SIZES: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES: Array[float] = [1.0, 1.15, 1.3]
@@ -180,9 +180,9 @@ func _feed(h) -> void:
 	h.set_panel({"name": "Unyielding Oath", "cls": "Vigil-class cruiser", "side": "player", "flag": true, "hp": 135, "maxHp": 135, "sh": [12, 15, 20, 11],
 		"shMax": 40, "shp": 40, "code": "V15_37", "sections": [{"label": "PROW", "fraction": 1.0, "lost": false}, {"label": "MID", "fraction": 1.0, "lost": false},
 			{"label": "ENG", "fraction": 1.0, "lost": false}], "stats": "", "captain": "", "move": [1, 4], "arm": 20, "turns": 1, "tag": "ACTING", "danger": 0, "flags": "",
-		"weapons": [{"i": 0, "name": "Heavy sear battery", "arc": "P", "kind": "battery", "range": 5, "distance": 4, "hit": 82, "why": "", "ready": true, "dmg": 14, "cost": "free", "desc": ""},
+		"weapons": Deck.with_specs([{"i": 0, "name": "Heavy sear battery", "arc": "P", "kind": "battery", "range": 5, "distance": 4, "hit": 82, "why": "", "ready": true, "dmg": 14, "cost": "free", "desc": ""},
 			{"i": 1, "name": "Heavy sear battery", "arc": "S", "kind": "battery", "range": 5, "distance": 4, "hit": 68, "why": "", "ready": true, "dmg": 9, "cost": "free", "desc": ""},
-			{"i": 2, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 4, "hit": -1, "why": "out of arc", "ready": true, "dmg": 0, "cost": "CD 2", "desc": ""}],
+			{"i": 2, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 4, "hit": -1, "why": "out of arc", "ready": true, "dmg": 0, "cost": "CD 2", "desc": ""}]),
 		"orders": [{"text": "Brace (B)", "act": "brace", "on": true, "tip": ""}, {"text": "Ram (X)", "act": "ram", "on": true, "tip": ""},
 			{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}]})
 	h.set_target({})
@@ -224,25 +224,19 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	var L = h.ledger
 	var k: float = h.k
 
-	# before a pin: the deck's own gun list, twin guns told apart
-	check(L.weapons_r.has_area() and _words(_of(L.items, "gun_side")) == ["Port", "Stbd"], "%s: the deck lists the guns and names the twins Port and Stbd (%s)" % [tag, str(_words(_of(L.items, "gun_side")))])
-	check(absf(L.weapons_r.end.y - L.orders_r.position.y) <= 1.0, "%s: the gun list stands flush on the orders" % tag)
+	# before a pin: the ruler's own rows, twin guns told apart on their hover
+	var guns := func() -> Array: return L.hits.filter(func(x) -> bool: return x.has("wrow")).map(func(x) -> String: return x.gun.name)
+	var twins := ["Heavy sear battery, Port", "Heavy sear battery, Stbd", "Oath lance"]
+	check(L.weapons_r.has_area() and guns.call() == twins, "%s: the ruler lists the guns and names the twins Port and Stbd (%s)" % [tag, str(guns.call())])
 
-	# pinned: one dock with clear air between its panels
+	# pinned: the card over the deck
 	h.pin_target(_foe(), Vector2(size) * 0.5, Rect2(Vector2(size) * 0.5, Vector2(80, 60)))
 	await _frames(3)
 	var tc = h.target_card
-	h.set_deck_collapsed(true)
-	await _check_dock(h, tag + ", icon deck")
-	h.set_deck_collapsed(false)
 	await _check_dock(h, tag)
 	var card: Rect2 = tc.pinned_rect()
-	if tc.wide:
-		check(not L.weapons_r.has_area() and _words(_of(tc.items, "gun_side")) == ["Port", "Stbd"], "%s: the wide card has the guns, so the deck's list steps aside" % tag)
-	else:
-		check(L.weapons_r.has_area(), "%s: the narrow card has no gun rows, so the deck keeps its list" % tag)
-	if size.x == 1920:
-		check(tc.wide == (scale < 1.2), "%s: the card has its gun rows at 100%% and 115%% and drops them at 130%%" % tag)
+	check(tc.wide and _words(_of(tc.items, "gun_side")) == ["Port", "Stbd"], "%s: the card has its gun rows, twins told apart" % tag)
+	check(L.weapons_r.has_area() and guns.call() == twins, "%s: and the ruler keeps its own" % tag)
 
 	await _check_comms(h, tag)
 
@@ -270,17 +264,26 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	check(not words.any(func(t: String) -> bool: return t.begins_with("Threat")), "%s: no threat figure in the enemy's block" % tag)
 	check(_menu_tip(L) == "Menu", "%s: with a plan open Esc belongs to Clear Plan, so Menu's hover does not claim it" % tag)
 
-	# the ship card
-	var sh := _of(L.items, "shield_label")
-	check(sh.size() == 1 and str(sh[0].t) == "SH" and L.ship_r.has_point(Vector2(sh[0].x, sh[0].y)), "%s: SH names the shield bar" % tag)
-	var figs: Array = words.filter(func(t: String) -> bool: return t.replace(" ", "") in ["135/135", "40/40"])
-	check(figs.size() == 2 and figs[0].contains(" ") == figs[1].contains(" "), "%s: hull and shield figures share one spacing (%s)" % [tag, str(figs)])
+	# the ship's tile: its hull on the face, and both figures in full on the hover, written one way
+	var tile: Dictionary = L.hits.filter(func(x) -> bool: return str(x.arg) == "p0")[0]
+	check(_words(_of(L.items, "fleet_hull")) == ["135"] and str(tile.tip).contains("Hull 135 / 135.") and str(tile.tip).contains("Shield pool 40 / 55."), "%s: hull on the tile, hull and shield on its hover (%s)" % [tag, tile.tip])
 
-	# the orders
-	check(_words(_of(L.items, "orders_group")) == ["Tactical", "Turn / Plan"], "%s: orders come in two named groups (%s)" % [tag, str(_words(_of(L.items, "orders_group")))])
-	check(L.toggle_r.get_center().x > L.orders_r.end.x - 40.0 * k and L.toggle_r.get_center().y < L.orders_r.position.y + 44.0 * k, "%s: the chevron sits in the panel's top right corner" % tag)
-	for it in _of(L.items, "order") + _of(L.items, "action") + _of(L.items, "orders_group"):
-		check(_title_case(str(it.t)), "%s: \"%s\" is in Title Case" % [tag, it.t])
+	# the orders: each has its own place. Undo and Clear Plan over the turn pair, then the big Fire, Brace and Ram on one foot.
+	var at := {}
+	for x: Dictionary in L.hits:
+		if x.act != "" and L.orders_r.encloses(x.r):
+			at[x.act] = Rect2(x.r)
+	check(at.size() == 7 and at.has_all(["undo", "cancel", "rotl", "rotr", "confirm", "brace", "ram"]), "%s: the orders group has these seven orders (%s)" % [tag, str(at.keys())])
+	if at.size() == 7:
+		for row: Array in [["undo", "cancel"], ["rotl", "rotr"], ["confirm", "brace", "ram"]]:
+			for i in range(1, row.size()):
+				check(at[row[i - 1]].end.x < at[row[i]].position.x and absf(at[row[i - 1]].end.y - at[row[i]].end.y) <= 1.0, "%s: %s stands left of %s on one foot" % [tag, row[i - 1], row[i]])
+		check(at.undo.end.y <= at.rotl.position.y and at.rotl.end.y <= at.confirm.position.y, "%s: the plan's buttons, the turn pair and the big row stand in that order" % tag)
+	check(not L.toggle_r.has_area() and not L.hits.any(func(x) -> bool: return x.act in ["deck_collapse", "fleet_collapse"]), "%s: nothing on the deck folds away" % tag)
+	var labels: Array = _words(_of(L.items, "deck_word") + _of(L.items, "deck_chip"))
+	check(labels.size() == 7 and ["Undo", "Clear Plan", "Turn", "Fire", "Brace", "Ram", "Command"].all(labels.has), "%s: the orders' words (%s)" % [tag, str(labels)])
+	for text: String in labels:
+		check(_title_case(text), "%s: \"%s\" is in Title Case" % [tag, text])
 
 	# the strength bar
 	var bars: Array = L.marks.filter(func(m) -> bool: return str(m.k) == "strength")
@@ -296,13 +299,7 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	await _check_corner_cards(h, tag)
 	await _check_float_sizes(h, tag)
 
-	# the icon deck keeps the corner chevron and one hairline between the groups
 	h.unpin_target()
-	h.set_deck_collapsed(true)
-	await _frames(2)
-	L.ensure_layout()
-	check(L.toggle_r.get_center().x > L.orders_r.end.x - 40.0 * k and L.orders_r.encloses(L.toggle_r), "%s: the icon deck's chevron is in the same corner" % tag)
-	h.set_deck_collapsed(false)
 	h.set_card({"name": "Unyielding Oath", "buttons": [{"text": "End ship (Space)", "act": "end", "on": true, "big": true}]})
 	L.ensure_layout()
 	check(_menu_tip(L) == "Menu (Esc)" and not _words(L.items).has("Esc"), "%s: with nothing to step back from, Menu's hover names Esc and its face does not" % tag)
@@ -312,8 +309,8 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	await _frames(2)
 
 
-# Issue 4407. The card's seat is worked out from the Ship Card's resting height and the Ship Card's height from the card, so
-# neither can feed the other: every frame after the first settles on the same rectangles.
+# Issue 4830. The card's seat comes from the deck alone and the deck never moves for the card, so every frame settles on the same
+# rectangles, with a card up or not.
 func _check_dock(h, tag: String) -> void:
 	var L = h.ledger
 	var tc = h.target_card
@@ -321,35 +318,29 @@ func _check_dock(h, tag: String) -> void:
 	await _frames(3)
 	L.ensure_layout()
 	var card: Rect2 = tc.pinned_rect()
-	var left: float = card.position.x - L.ship_r.end.x
-	var right: float = L.orders_r.position.x - card.end.x
-	check(card.has_area() and not L.dock_raised and left >= Ledger.DOCK_GAP * k - 1.0 and right >= Ledger.DOCK_GAP * k - 1.0 and absf(left - right) <= 1.0,
-		"%s: 12 design px or more of clear air on both sides of the target card, the same on each (%.0f and %.0f px)" % [tag, left, right])
-	check(L.dock_slot.grow(0.5).encloses(Rect2(card.position.x, L.dock_slot.position.y, card.size.x, 1.0)) and absf(card.get_center().x - L.dock_slot.get_center().x) <= 1.0,
-		"%s: the card is centred in its seat" % tag)
-	check(absf(card.end.y - L.ship_r.end.y) <= 1.0 and absf(L.orders_r.end.y - L.ship_r.end.y) <= 1.0, "%s: the dock has one baseline" % tag)
-	for x: float in [L.ship_r.end.x + left * 0.5, card.end.x + right * 0.5]:
-		var at := Vector2(x, L.orders_r.end.y - 40.0 * k)
-		check(not L.marks.any(func(m) -> bool: return str(m.k) == "rect" and Rect2(m.r).has_point(at)) and not h.over_ui(at),
-			"%s: the board shows in the gap at x %.0f and takes the click there" % [tag, x])
-	var rest: float = L.px(Ledger.H8_5_SHIP_H if L.deck_collapsed else Ledger.H8_1_SHIP_H)
-	check(absf(L.ship_r.size.y - clampf(card.size.y, rest, L.px(224.0))) <= 1.0, "%s: the Ship Card takes the target card's height (%.0f beside %.0f, %.0f at rest)" % [tag, L.ship_r.size.y, card.size.y, rest])
-	if card.size.y >= rest and card.size.y <= L.px(224.0):
-		check(absf(L.ship_r.position.y - card.position.y) <= 1.0, "%s: the two cards share one top edge" % tag)
-	var seen := [L.ship_r, L.dock_slot, card, L.orders_r]
+	var groups: Array = [L.rail_r, L.weapons_r, L.orders_r, L.end_r]
+	check(card.has_area() and L.dock_raised and absf(L.sheet_r.position.y - card.end.y - 6.0 * k) <= 1.0 and absf(card.position.x - L.rail_r.position.x) <= 1.0,
+		"%s: the card stands 6 design px over the deck from its left margin (%s over %s)" % [tag, card, L.sheet_r])
+	check(L.dock_slot.grow(0.5).encloses(Rect2(card.position.x, L.dock_slot.end.y - 1.0, card.size.x, 1.0)), "%s: the card keeps to its seat" % tag)
+	check(groups.all(func(r: Rect2) -> bool: return r.has_area() and absf(r.end.y - L.rail_r.end.y) <= 1.0 and not r.intersects(card)), "%s: the deck has one foot and the card covers none of it" % tag)
+	for i in range(1, groups.size()):
+		var at := Vector2((groups[i - 1].end.x + groups[i].position.x) * 0.5, L.orders_r.end.y - 40.0 * k)
+		check(groups[i].position.x - groups[i - 1].end.x >= 18.0 * k - 1.0 and not L.marks.any(func(m) -> bool: return str(m.k) == "rect" and Rect2(m.r).has_point(at)) and not h.over_ui(at),
+			"%s: 18 design px or more of clear air at x %.0f, and the board takes the click there" % [tag, at.x])
+	var seen := groups + [L.dock_slot, card]
 	for i in 6:
 		h._layout()
 		L._dirty = true
 		await _frames(1)
 		L.ensure_layout()
-		var now := [L.ship_r, L.dock_slot, tc.pinned_rect(), L.orders_r]
+		var now := [L.rail_r, L.weapons_r, L.orders_r, L.end_r, L.dock_slot, tc.pinned_rect()]
 		if now != seen:
-			check(false, "%s: the dock still moves on frame %d (%s, was %s)" % [tag, i, str(now), str(seen)])
+			check(false, "%s: the deck still moves on frame %d (%s, was %s)" % [tag, i, str(now), str(seen)])
 			break
 	h.unpin_target()
 	await _frames(2)
 	L.ensure_layout()
-	check(is_equal_approx(L.ship_r.size.y, rest), "%s: with nothing pinned the Ship Card is back at rest (%.0f)" % [tag, L.ship_r.size.y])
+	check([L.rail_r, L.weapons_r, L.orders_r, L.end_r] == groups, "%s: with nothing pinned the deck stands where it did" % tag)
 	h.pin_target(_foe(), Vector2(root.size) * 0.5, Rect2(Vector2(root.size) * 0.5, Vector2(80, 60)))
 	await _frames(3)
 	L.ensure_layout()
@@ -402,7 +393,7 @@ func _check_victory(h, tag: String, exact := true) -> void:
 	h.set_wave_marks({})
 
 
-# Issue 4407: 1280x1024 at 1.3, where the card has no room between the decks and rises over the Ship Card.
+# Issue 4407: 1280x1024 at 1.3, the least room the settings allow. The fleet strip stands on its own row there.
 func _check_narrow() -> void:
 	root.size = NARROW
 	UiScale.set_player(1.3)
@@ -414,21 +405,19 @@ func _check_narrow() -> void:
 	var L = h.ledger
 	var tc = h.target_card
 	var screen := Rect2(Vector2.ZERO, Vector2(NARROW))
-	for collapsed: bool in [false, true]:
-		var tag := "1280x1024 at 1.30%s" % (", icon deck" if collapsed else "")
-		h.set_deck_collapsed(collapsed)
-		h.pin_target(_foe(), Vector2(NARROW) * 0.5, Rect2(Vector2(NARROW) * 0.5, Vector2(80, 60)))
-		await _frames(4)
-		L.ensure_layout()
-		var names := ["the Ship Card", "the target card", "the orders", "the guns", "the round", "the fleet", "the enemy", "Menu", "the log"]
-		var panels: Array = [L.ship_r, tc.pinned_rect(), L.orders_r, L.weapons_r, L.turn_r, L.rail_r, L.foe_r, L.menu_r, L.log_r]
-		check(L.dock_raised and panels[1].has_area(), "%s: the target card rises over the Ship Card" % tag)
-		for i in panels.size():
-			check(screen.encloses(panels[i]), "%s: %s is whole on screen (%s)" % [tag, names[i], str(panels[i])])
-			for j in range(i + 1, panels.size()):
-				check(not panels[i].grow(-0.5).intersects(panels[j].grow(-0.5)), "%s: %s and %s stand apart (%s, %s)" % [tag, names[i], names[j], str(panels[i]), str(panels[j])])
-		check(L.items.all(func(it) -> bool: return screen.encloses(Rect2(it.x, it.y, it.w, it.h)) and float(it.size) >= 17.0), "%s: every word on the decks is on screen at 17 px or more" % tag)
-		await _check_victory(h, tag, false)
+	var tag := "1280x1024 at 1.30"
+	h.pin_target(_foe(), Vector2(NARROW) * 0.5, Rect2(Vector2(NARROW) * 0.5, Vector2(80, 60)))
+	await _frames(4)
+	L.ensure_layout()
+	var names := ["the fleet", "the target card", "the orders", "the guns", "the right rail", "the round", "the enemy", "Menu", "the log"]
+	var panels: Array = [L.rail_r, tc.pinned_rect(), L.orders_r, L.weapons_r, L.end_r, L.turn_r, L.foe_r, L.menu_r, L.log_r]
+	check(L.dock_raised and panels[1].has_area() and L.rail_r.end.y <= L.weapons_r.position.y, "%s: the fleet and the target card stand over the ruler" % tag)
+	for i in panels.size():
+		check(screen.encloses(panels[i]), "%s: %s is whole on screen (%s)" % [tag, names[i], str(panels[i])])
+		for j in range(i + 1, panels.size()):
+			check(not panels[i].grow(-0.5).intersects(panels[j].grow(-0.5)), "%s: %s and %s stand apart (%s, %s)" % [tag, names[i], names[j], str(panels[i]), str(panels[j])])
+	check(L.items.all(func(it) -> bool: return screen.encloses(Rect2(it.x, it.y, it.w, it.h)) and float(it.size) >= 17.0), "%s: every word on the decks is on screen at 17 px or more" % tag)
+	await _check_victory(h, tag, false)
 	h.queue_free()
 	await _frames(2)
 
@@ -474,10 +463,9 @@ func _check_comms(h, tag: String) -> void:
 	var hails := _hails()
 	check(names.size() == 24 and hails.size() > 300 and str(hails[0]).length() > 100, "%s: comms: 24 admirals and their opening lines are read (%d, %d)" % [tag, names.size(), hails.size()])
 	banner.set_process(false)
-	for case: Array in [[1, false, false], [1, true, false], [5, true, true], [8, false, false], [12, true, false]]:
-		var at := "%s: comms, %d ships%s%s" % [tag, case[0], ", enemy card up" if case[1] else "", ", compact deck" if case[2] else ""]
+	for case: Array in [[1, false], [1, true], [5, true], [8, false], [12, true]]:
+		var at := "%s: comms, %d ships%s" % [tag, case[0], ", enemy card up" if case[1] else ""]
 		h.set_roster(_roster(case[0]))
-		h.set_deck_collapsed(case[2])
 		if not case[1]:
 			h.unpin_target()
 		elif not h.target_card.pinned_rect().has_area():
@@ -516,7 +504,7 @@ func _check_comms(h, tag: String) -> void:
 		var room: Rect2 = L.comms_slot
 		check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(room), "%s: the slot is on screen" % at)
 		var panels: Array = L.blockers.duplicate()
-		panels.append_array([L.turn_r, L.rail_r, L.ship_r, L.weapons_r, L.orders_r, L.foe_r, L.menu_r, L.log_r, h.target_card.pinned_rect(), h.legend.get_global_rect()])
+		panels.append_array([L.turn_r, L.rail_r, L.weapons_r, L.orders_r, L.end_r, L.foe_r, L.menu_r, L.log_r, h.target_card.pinned_rect(), h.legend.get_global_rect()])
 		var hit: Array = panels.filter(func(r: Rect2) -> bool: return r.has_area() and r.intersects(room.grow(-0.5)))
 		check(hit.is_empty(), "%s: clear of every panel (slot %s, under %s)" % [at, room, str(hit)])
 		# a two-line notice at the top of the screen
@@ -527,7 +515,6 @@ func _check_comms(h, tag: String) -> void:
 		h.toast("")
 	banner.clear()
 	banner.set_process(true)
-	h.set_deck_collapsed(false)
 	h.set_roster(_roster(1))
 	if not h.target_card.pinned_rect().has_area():
 		h.pin_target(_foe(), Vector2(root.size) * 0.5, Rect2(Vector2(root.size) * 0.5, Vector2(80, 60)))
@@ -547,6 +534,7 @@ func _check_tall_deck(h, tag: String) -> void:
 	var guns: Array = []
 	for i in 4:
 		guns.append({"i": i, "name": "Sear battery", "arc": ["P", "S", "F", "T"][i], "kind": "battery", "range": 5, "distance": 4, "hit": -1, "why": "", "ready": true, "dmg": 0, "cost": "free", "desc": ""})
+	Deck.with_specs(guns)
 	h.set_panel({"name": "Wrath of Vesper", "cls": "Carrier", "side": "player", "flag": true, "hp": 135, "maxHp": 135, "sh": [10, 10, 10, 10], "shMax": 40, "shp": 40,
 		"code": "V15_37", "sections": [], "stats": "", "captain": "", "move": [4, 4], "arm": 20, "turns": 1, "tag": "ACTING", "danger": 0, "flags": "", "weapons": guns, "orders": orders})
 	h.set_card({"name": "Wrath of Vesper", "cls": "Carrier", "flag": true, "tag": "ACTING", "more": "", "steps": [], "hint": "", "say": "", "planned": false,
@@ -557,8 +545,8 @@ func _check_tall_deck(h, tag: String) -> void:
 	L.ensure_layout()
 	var log_words := _of(L.items, "log")
 	check(L.log_r.has_area() and log_words.size() >= 2 and str(log_words[1].t) != "", "%s: the log still shows its latest line over a carrier's deck" % tag)
-	for r: Rect2 in [L.weapons_r, L.orders_r, L.foe_r, L.menu_r]:
-		check(not L.log_r.intersects(r), "%s: the open log keeps off the panel at %s (log %s)" % [tag, str(r), str(L.log_r)])
+	for r: Rect2 in [L.weapons_r, L.orders_r, L.end_r, L.rail_r, L.foe_r, L.menu_r]:
+		check(r.has_area() and not L.log_r.intersects(r), "%s: the open log keeps off the panel at %s (log %s)" % [tag, str(r), str(L.log_r)])
 	for it in log_words:
 		check(L.log_r.grow(1.0).encloses(Rect2(it.x, it.y, it.w, it.h)), "%s: \"%s\" is inside the log" % [tag, it.t])
 
@@ -567,13 +555,13 @@ func _check_markers(h, tag: String, card: Rect2) -> void:
 	var view := Rect2(Vector2.ZERO, Vector2(root.size))
 	var floor_y: float = h.edge_floor()
 	view.end.y = floor_y
-	check(floor_y <= minf(card.position.y, h.ledger.ship_r.position.y), "%s: markers stand above the Ship Card and the target card" % tag)
+	check(floor_y <= minf(card.position.y, h.ledger.sheet_r.position.y), "%s: markers stand above the deck and the target card" % tag)
 	var guides: Array[Dictionary] = [{"at": Vector2(card.get_center().x, root.size.y - 30.0), "dir": Vector2.DOWN, "count": 0, "objective": true}]
 	for x in [h.ledger.ship_r.get_center().x, card.position.x + 40.0, card.get_center().x + 6.0, h.ledger.orders_r.get_center().x]:
 		guides.append({"at": Vector2(x, root.size.y - 20.0), "dir": Vector2(0.2, 1.0).normalized(), "count": 1, "objective": false})
 	guides.append({"at": Vector2(root.size.x - 12.0, h.ledger.orders_r.get_center().y), "dir": Vector2.RIGHT, "count": 2, "objective": false})
 	var keep: Array[Rect2] = h.edge_keep_outs()
-	for r: Rect2 in [h.ledger.ship_r, h.ledger.orders_r, h.ledger.rail_r, card]:
+	for r: Rect2 in [h.ledger.rail_r, h.ledger.weapons_r, h.ledger.orders_r, h.ledger.end_r, card]:
 		check(keep.any(func(q: Rect2) -> bool: return q.encloses(r.grow(-1.0))), "%s: the markers know the panel at %s" % [tag, str(r.position)])
 	var spots: Array[Vector2] = h.edge_guide_layout(guides, keep, view)
 	var r_px: float = h.s(HUD.EDGE_R)
@@ -605,7 +593,7 @@ func _check_markers(h, tag: String, card: Rect2) -> void:
 		check(goal.icon.size() == 4 and tip_gap >= 2.0 * h.k, "%s: the objective's diamond and its chevron have air between them (%.1f px)" % [tag, tip_gap])
 
 
-# The terrain key, closed and open, and a tip card keep off the Log line, the gun list and the orders.
+# The terrain key, closed and open, and a tip card keep off the Log line and every group of the deck.
 func _check_corner_cards(h, tag: String) -> void:
 	h.show_tipcard("move", "Moving and facing", "Click a blue hex to plan your move, Q or E to turn, and Enter or Space to confirm. Moving 3 or more hexes makes you harder to hit.")
 	for open in [false, true]:
@@ -616,7 +604,7 @@ func _check_corner_cards(h, tag: String) -> void:
 		h._layout()
 		var key: Rect2 = h.legend.get_global_rect()
 		var tip: Rect2 = h.tipcard.get_global_rect()
-		var deck: Array = [h.ledger.log_r, h.ledger.weapons_r, h.ledger.orders_r].filter(func(r: Rect2) -> bool: return r.has_area())
+		var deck: Array = [h.ledger.log_r, h.ledger.rail_r, h.ledger.weapons_r, h.ledger.orders_r, h.ledger.end_r].filter(func(r: Rect2) -> bool: return r.has_area())
 		check(not deck.any(func(r: Rect2) -> bool: return r.intersects(key.grow(-1.0))), "%s: the %s terrain key keeps off the deck" % [tag, "open" if open else "closed"])
 		check(not deck.any(func(r: Rect2) -> bool: return r.intersects(tip.grow(-1.0))) and not tip.grow(-1.0).intersects(key), "%s: a tip card keeps off the deck and the %s key" % [tag, "open" if open else "closed"])
 		check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(key) and Rect2(Vector2.ZERO, Vector2(root.size)).encloses(tip), "%s: both are whole on screen" % tag)
@@ -823,7 +811,7 @@ func _check_pointer_on_panels(b) -> void:
 			break
 	check(hex.x != 99999, "pointer: a blue hex with several facings is in view")
 	var ledger: Control = b.hud.ledger
-	var spots := {"the Ship Card": ledger.get_global_transform_with_canvas() * ledger.ship_r.get_center(), "the full log": b.hud.log_panel.get_global_rect().get_center(),
+	var spots := {"the fleet strip": ledger.get_global_transform_with_canvas() * ledger.rail_r.get_center(), "the full log": b.hud.log_panel.get_global_rect().get_center(),
 		"the Terrain key": b.hud.legend.get_global_rect().get_center()}
 	for panel: String in spots:
 		_move_pointer(on_hex)
@@ -844,7 +832,7 @@ func _check_pointer_on_panels(b) -> void:
 	check(b.hover.x == 99999, "pointer: Cinematic view puts the hex out")
 	b._on_key(KEY_U)
 	check(b.hover == hex, "pointer: at rest on the hex, U and back lights it again")
-	_move_pointer(spots["the Ship Card"])
+	_move_pointer(spots["the fleet strip"])
 	b.hud.toggle_log()
 
 
@@ -886,7 +874,7 @@ func _check_live_view(b, tag: String, size: Vector2i, scale: float, foe: String)
 	check(goal_clear, "%s: the relay hex is in the clear while a target is planned" % tag)
 
 	# pan the relay under each panel in turn: its name never runs under one, and its marker takes over
-	var panels: Array = [b.hud.ledger.ship_r, b.hud.ledger.orders_r, b.hud.target_card.pinned_rect(), b.hud.ledger.rail_r]
+	var panels: Array = [b.hud.ledger.rail_r, b.hud.ledger.weapons_r, b.hud.ledger.orders_r, b.hud.ledger.end_r, b.hud.target_card.pinned_rect()]
 	for r: Rect2 in panels:
 		if not r.has_area():
 			continue

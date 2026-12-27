@@ -1,6 +1,7 @@
 extends SceneTree
 # KEEL's readability checks at 1080, 1440, and in a narrow window.
-#   - nothing the player reads is smaller than 17 px at 1080; Big Shoulders for names and headings, never under 28 px;
+#   - nothing the player reads is smaller than 17 px at 1080; Big Shoulders for names and headings, never under 28 px (the right
+#     rail's round is 26, as Ryan locked it, UI-MOCKUPS-PACK2-V2-LOCK);
 #   - three text strengths (TEXT, TEXT2, TEXT3), TEXT3 for joining words and paused orders; ember the accent, HUNTER the Hunter only,
 #     Glacier for shield readouts only (R210), nothing lime;
 #   - every word at 4.5 to 1 or better over the brightest and the darkest board: the brightest board is taken as pure
@@ -24,6 +25,8 @@ const Battle := preload("res://scenes/battle/battle.gd")
 const API := preload("res://rules/battle_api.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
+const DeckParts := preload("res://ui/battle/deck_parts.gd")
 
 var fails := 0
 var report: Array = []
@@ -55,10 +58,10 @@ func _init() -> void:
 # ---------------------------------------------------------------- the moments (the step 1 moment: seed 7, the Hunter demo)
 
 func weapons(odds := true) -> Array:
-	return [
+	return Deck.with_specs([
 		{"i": 0, "name": "Sear battery", "arc": "P", "kind": "battery", "range": 5, "distance": 6, "hit": -1, "why": "out of range", "ready": true, "cost": "free", "desc": "Port flank, 3x6 damage, range 5"},
 		{"i": 1, "name": "Sear battery", "arc": "S", "kind": "battery", "range": 5, "distance": 6, "hit": -1, "why": "out of range", "ready": true, "cost": "free", "desc": "Starboard flank, 3x6 damage, range 5"},
-		{"i": 2, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 6, "hit": 92 if odds else -1, "ready": true, "dmg": 16, "cost": "CD 2", "desc": "Forward, 1x18 damage, range 7, reload 2"}]
+		{"i": 2, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 6, "hit": 92 if odds else -1, "ready": true, "dmg": 16, "cost": "CD 2", "desc": "Forward, 1x18 damage, range 7, reload 2"}])
 
 
 func orders(all := false) -> Array:
@@ -144,22 +147,35 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 	var allowed := {GS.TEXT.to_html(false): "TEXT", GS.TEXT2.to_html(false): "TEXT2", GS.TEXT3.to_html(false): "TEXT3", GS.MAP_EMBER.to_html(false): "EMBER",
 		GS.ON_EMBER.to_html(false): "ON_EMBER", GS.HUNTER.to_html(false): "HUNTER", GS.GLACIER.to_html(false): "GLACIER", GS.HULL_LOW.to_html(false): "DMG"}
 	var screen := Rect2(Vector2.ZERO, vs)
+	# Issue 4830: the odds of a gun in the volley are ember on its lit row, and the damage it can do now is dark ink on gold.
+	var ember_odds: Color = DeckParts.LOOKS[&"act"][0]
+	var lit_row := Deck.lightest("t3_cmd_active")
+	var coin: Array = DeckParts.COINS[&"on"]
 	for i in items.size():
 		var it: Dictionary = items[i]
 		var col: Color = it["col"]
 		var hx := col.to_html(false)
 		var nm: String = allowed.get(hx, "")
-		var filled: bool = it.role in ["action", "key"] and L.marks.any(func(m): return m.k == "action" and m.planned and m.r.encloses(L.item_rect(it)))
-		if filled and col == GS.ON_EMBER:
-			nm = "ON_EMBER"
+		var face := Color.TRANSPARENT   # the lightest or darkest the deck draws under this word, where it has a face of its own
+		if it.role == "gun_state" and col == ember_odds:
+			nm = "EMBER"
+			face = lit_row
+		elif it.role == "gun_shots" and col == coin[3]:
+			nm = "ON_GOLD"
+			face = coin[1]
+		elif it.role == "fleet_flame":
+			nm = "WARN"
 		if nm == "":
 			check(false, "%s: '%s' is in the sheet's palette (got #%s)" % [label, it["t"], hx])
 		used[nm] = true
 		smallest = minf(smallest, float(it["size"]))
 		if str(it["face"]) == "BigShoulders":
-			bs_min = minf(bs_min, float(it["size"]))
-			if str(it["role"]) not in ["name", "action", "enemy_actor_heading"]:
-				check(false, "%s: Big Shoulders only for names, the action and the enemy card title ('%s')" % [label, it["t"]])
+			if it.role == "deck_round":
+				check(is_equal_approx(it.size, 26.0), "%s: the right rail's round is 26 px" % label)
+			else:
+				bs_min = minf(bs_min, float(it["size"]))
+			if str(it["role"]) not in ["name", "deck_round", "enemy_actor_heading"]:
+				check(false, "%s: Big Shoulders only for names, the round and the enemy card title ('%s')" % [label, it["t"]])
 		if nm == "TEXT3" and str(it["role"]) != "join":
 			check(false, "%s: TEXT3 only for joining words and paused orders ('%s', role %s)" % [label, it["t"], it["role"]])
 		if nm == "GLACIER" and str(it["role"]) != "shield":
@@ -180,8 +196,8 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 			d = minf(d, L.dark_at(p))
 		var bright := Brand.KEEL_TEXT_EDGE if bool(it.edge) else Color(1, 1, 1).lerp(Color(0, 0, 0), d)
 		var c := minf(contrast(col, bright), contrast(col, Color(0, 0, 0)))
-		if filled:
-			c = contrast(col, GS.MAP_EMBER)
+		if face.a > 0.0:
+			c = contrast(col, face)
 		if c < worst:
 			worst = c
 			worst_t = "%s (%s)" % [it["t"], nm]
@@ -287,24 +303,29 @@ func _run() -> void:
 		plate_contrast(tag)
 		for i in 3:
 			h.add_log(["Fleet Marshal Petra Valk: \"Every move you can make has been planned for.\"", "Fleet Marshal Petra Valk: \"All reserve squadrons, jump in now. Encircle them.\"", "Contact: Meridian Directorate, 2 ships on the scanners."][i], "e")
-		# 1. your turn with a target (H8-1 default expanded corners + H8-5 collapsed corners)
+		# 1. your turn with a target
 		feed(h, {})
 		await process_frame
-		var r1 := measure(h, tag + " your turn, target (H8-1)", sz.y == 1080)
+		measure(h, tag + " your turn, target", sz.y == 1080)
 		if sz.y == 1080:
-			check(is_equal_approx(h.ledger.sheet_r.size.y, 174.0), "1080p: the H8-1 ship card is 174 px tall")
+			check(is_equal_approx(h.ledger.sheet_r.size.y, 188.0), "1080p: the deck's band is 188 px tall with three guns (%s)" % h.ledger.sheet_r)
 		var a := acts(h)
-		for need in ["confirm", "arm", "brace", "ability", "rotl", "rotr", "next", "command", "end", "pick", "menu", "log_collapse", "deck_collapse"]:
-			check(a.has(need), "%s: '%s' is reachable on the H8-1 deck" % [tag, need])
-		# Also measure H8-5 collapsed micro corners at the same resolution
-		h.set_deck_collapsed(true)
-		await process_frame
-		measure(h, tag + " your turn, target (H8-5 collapsed)")
-		if sz.y == 1080:
-			check(is_equal_approx(h.ledger.sheet_r.size.y, 148.0), "1080p: the H8-5 collapsed ship card is 148 px tall")
-		var a5 := acts(h)
-		for need5 in ["confirm", "arm", "brace", "ability", "rotl", "rotr", "next", "command", "end", "pick", "menu", "log_collapse", "deck_collapse"]:
-			check(a5.has(need5), "%s: '%s' stays reachable on the H8-5 collapsed deck" % [tag, need5])
+		var needs := ["confirm", "arm", "brace", "ability", "rotl", "rotr", "next", "command", "end", "pick", "menu", "log_collapse"]
+		for need in needs:
+			check(a.has(need), "%s: '%s' is reachable on the deck" % [tag, need])
+		# The old deck stays in the code until Ryan has played the new one (D6), so both its forms keep every floor.
+		h.ledger.range_deck = false
+		for collapsed in [false, true]:
+			var form := "H8-5 collapsed" if collapsed else "H8-1"
+			h.set_deck_collapsed(collapsed)
+			await process_frame
+			measure(h, "%s old deck, your turn, target (%s)" % [tag, form])
+			if sz.y == 1080:
+				check(is_equal_approx(h.ledger.sheet_r.size.y, 148.0 if collapsed else 174.0), "1080p: the old deck's %s ship card keeps its height" % form)
+			var old := acts(h)
+			for need in needs + ["deck_collapse"]:
+				check(old.has(need), "%s: '%s' is reachable on the old deck (%s)" % [tag, need, form])
+		h.ledger.range_deck = true
 		h.set_deck_collapsed(false)
 		await process_frame
 		_fixed_orders(h, tag)
@@ -312,10 +333,12 @@ func _run() -> void:
 		var words := PackedStringArray()
 		for x in h.ledger.items:
 			words.append(str(x["t"]))
-		var joined := " | ".join(words)
 		# issue 4302: both figures keep their spaced "a / b" form, so on a narrow window the name takes its plain form instead
-		check("Fire the Oath Lance" in joined and "92%" in joined and "UNYIELDING OATH" in joined.to_upper() and (int(words.has("MERIDIAN DIRECTORATE")) + int(words.has("Meridian Directorate, 2 ships")) == 1) and (words.has("2 ships") or words.has("Meridian Directorate, 2 ships")),
-			"%s: the H8-1 deck shows the ship, odds, enemy faction (named in full once, issue 4054 B4) and fire button" % tag)
+		var big := Deck.big_hex(h.ledger)
+		var mine := _tile(h.ledger, "p0")
+		check(big.words == ["Fire"] and big.hit.act == "confirm" and "Oath lance" in str(big.hit.tip) and words.has("92%") and _names(mine.tip, "Unyielding Oath")
+			and (int(words.has("MERIDIAN DIRECTORATE")) + int(words.has("Meridian Directorate, 2 ships")) == 1) and (words.has("2 ships") or words.has("Meridian Directorate, 2 ships")),
+			"%s: the deck shows the odds, the enemy faction (named in full once, issue 4054 B4) and Fire; the big hex's hover names the gun and the tile's the ship (%s)" % [tag, big])
 		var pt := target()
 		pt["id"] = "e0"
 		pt["side"] = "enemy"
@@ -327,10 +350,10 @@ func _run() -> void:
 		var card_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
 		var card_list: Array = h.target_card.items.map(func(it): return str(it.t))
 		check("About 16 damage on average: 7 to shields, 9 to hull." in card_tips and "-7" in card_list and "-9" in card_list and "111" in card_list
-			and "73 / 80" in words, "%s: H6-B card shows what the volley takes and leaves, its total and split in the tip, and H8 deck shows actual shield pool (%s, %s)" % [tag, card_list, card_tips])
-		if sz.y == 1080:
-			check("Fire for Effect" in words, "1080p: Command keeps its full standing name, in Title Case as every order")
-		h.unpin_target()   # issue 4030: a pinned card hides the deck's weapon strip and folds the Log, checked below unpinned
+			and "Shield pool 43 / 55." in str(_tile(h.ledger, "p0").tip), "%s: H6-B card shows what the volley takes and leaves, its total and split in the tip, and the picked ship's tile says its actual shield pool on hover (%s, %s)" % [tag, card_list, card_tips])
+		var command: Array = h.ledger.hits.filter(func(hit): return hit.act == "command")
+		check(words.has("Command") and command.size() == 1 and "fire for effect" in str(command[0].tip).to_lower(), "%s: the Command coin's hover gives the standing command's full name (%s)" % [tag, command])
+		h.unpin_target()
 		_badges(h.ledger, tag)
 		_log_states(h, tag)
 		if sz.y == 1080:
@@ -356,11 +379,11 @@ func _run() -> void:
 			if str(x["act"]) == "" and str(x["tip"]) == "":
 				tips_ok = false
 		check(tips_ok, "%s: every hover area has something to show" % tag)
-		check(h.ledger.detail_bb.contains("Armor") and h.ledger.detail_bb.contains("Captain") and h.ledger.detail_bb.contains("Tab"), "%s: the ship name's hover carries the captain, armour and the keys" % tag)
+		check(h.ledger.detail_bb.contains("Armor") and h.ledger.detail_bb.contains("Captain") and h.ledger.detail_bb.contains("Tab"), "%s: the picked ship's hover carries the captain, armour and the keys" % tag)
 		no_lime(h, tag)
-		# hover over the ship name shows the detail layer
-		h.ledger._gui_input(_motion(h.ledger.sheet_r.position + Vector2(h.ledger.px(80), h.ledger.px(24))))
-		check(h.dtip.visible and h.dtip_text.text.contains("Captain"), "%s: hovering the ship's name shows what moved off the sheet" % tag)
+		# hover over the picked ship's tile shows the detail layer
+		h.ledger._gui_input(_motion(Rect2(_tile(h.ledger, "p0").r).get_center()))
+		check(h.dtip.visible and h.dtip_text.text.contains("Captain"), "%s: hovering the picked ship's tile shows what moved off the sheet" % tag)
 		h.ledger._gui_input(_motion(Vector2(sz.x * 0.5, sz.y * 0.45)))
 		# a click on the action box fires (emits confirm)
 		var got: Array = []
@@ -371,7 +394,10 @@ func _run() -> void:
 				h.ledger._gui_input(_click(Rect2(x["r"]).get_center()))
 		check(got.has("confirm"), "%s: a click on Fire sends the battle's confirm" % tag)
 		h.action.disconnect(cb)
-		check(h.over_ui(h.ledger.sheet_r.get_center()) and not h.over_ui(Vector2(sz.x * 0.5, sz.y - h.ledger.px(40))), "%s: H8 ship card catches clicks and the open bottom center takes clicks" % tag)
+		var led = h.ledger
+		var gap := Vector2((led.orders_r.end.x + led.end_r.position.x) * 0.5, led.end_r.get_center().y)
+		check([led.rail_r, led.weapons_r, led.orders_r, led.end_r].all(func(r): return h.over_ui(r.get_center())) and not h.over_ui(gap),
+			"%s: each group of the deck catches clicks, and the board between them takes clicks" % tag)
 		await _camera_clear(h, tag)
 		# 2. the enemy's turn
 		feed(h, {"turn": "Enemy turn", "card": {}, "target": {}, "cmd": false, "phase_kind": "enemy",
@@ -399,10 +425,11 @@ func _run() -> void:
 		var ws: Array = weapons()
 		for i in 3:
 			ws.append({"i": 3 + i, "name": "Hellfire torpedo rack", "arc": "T", "kind": "torp", "range": 9, "distance": 6, "hit": 41 + i, "ready": true, "armed": i == 1, "dmg": 30, "cost": "CD 3", "desc": "Turret, 1x30 damage."})
+		ws = Deck.with_specs(ws)
 		var long_ship := ship("Sunward Martyr of the Ninth Pyre", "The First Claim, elite captain", ws, orders(true),
 			"[color=#9fd4ff]Braced: hull damage -40% until its next turn.[/color] [color=#ff8a72]The enemy fleet is focusing its fire on this ship.[/color]")
-		var big := rows(20, true)
-		feed(h, {"rows": big})
+		var fleet := rows(20, true)
+		feed(h, {"rows": fleet})
 		await process_frame
 		var r4 := measure(h, tag + " 20 ships")
 		check(int(r4.fleet.shown) >= 2 and int(acts(h).get("pick", 0)) == int(r4.fleet.shown), "%s: each visible fleet slot can be picked" % tag)
@@ -418,10 +445,10 @@ func _run() -> void:
 		feed(h, {"ship": long_ship, "target": target("Grand Admiral Seraphine Voss-Haldane"), "rows": rows(3, true)})
 		await process_frame
 		measure(h, tag + " six guns, every order, the longest names")
-		feed(h, {"ship": long_ship, "target": target("Grand Admiral Seraphine Voss-Haldane"), "rows": big})
+		feed(h, {"ship": long_ship, "target": target("Grand Admiral Seraphine Voss-Haldane"), "rows": fleet})
 		await process_frame
 		measure(h, tag + " all of it at once (6 guns, every order, 20 ships)")
-		check(int(acts(h).get("arm", 0)) == 6, "%s: six guns stay individually clickable above the fleet" % tag)
+		check(int(acts(h).get("arm", 0)) == 6, "%s: six guns stay individually clickable beside the fleet" % tag)
 		# 5. no ship up yet: pick a ship
 		feed(h, {"ship": {}, "target": {}, "card": {"name": "Pick a ship", "tag": "YOUR TURN", "steps": [], "say": "Pick a ship: click one of yours or press Tab.",
 			"buttons": [{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true}]}})
@@ -437,9 +464,22 @@ func _run() -> void:
 	quit(1 if fails > 0 else 0)
 
 
+# The hover area of one ship's tile on the fleet strip.
+func _tile(ledger, id: String) -> Dictionary:
+	ledger.ensure_layout()
+	var found: Array = ledger.hits.filter(func(hit): return str(hit.arg) == id)
+	return found[0] if found.size() == 1 else {"tip": "", "r": Rect2()}
+
+
+# The name has a line of its own on that hover, under "Flagship" for the flagship, so it can never end in "...".
+func _names(tip: String, name: String) -> bool:
+	return name in Array(tip.split("\n")).slice(0, 2)
+
+
 func _badges(ledger, tag: String) -> void:
 	# Issue 4320 (R593): no order wears its key. Each names it on its own hover, first line, and shows once.
-	var want := {"end": "(Space or G)", "next": "(Tab)", "rotl": "(Q)", "rotr": "(E)", "brace": "(B)", "command": "(C)", "confirm": "(Enter or Space)",
+	# The count on the right rail is the way to the next ship, and its hover says the key in a sentence.
+	var want := {"end": "(Space or G)", "next": "Tab jumps to the next.", "rotl": "(Q)", "rotr": "(E)", "brace": "(B)", "command": "(C)", "confirm": "(Enter or Space)",
 		"cancel": "(Esc)", "undo": "(Backspace)", "ram": "(X)", "ability": "(H)"}   # issue 4054 B4: the ship ability's key is H
 	var keys: Array = ledger.items.filter(func(it): return it.role in ["key", "menu_key", "keys"])
 	var caps: Array = ledger.marks.filter(func(m): return m.k == "panel" and str(m.style).contains("cap"))
@@ -592,20 +632,22 @@ func _battle_scales() -> void:
 				tag + " complete strength objective, goal then counters (%s)" % goal_text)
 			check(h.ledger.hits.any(func(hit): return str(hit.get("tip", "")).contains("Spare wings · 0")), tag + " active wing count includes zero")
 			_badges(h.ledger, tag)
-			check(not acts(h).has("confirm") and h.ledger.marks.all(func(m): return m.k != "action"), tag + " no plan to confirm")
+			var resting := Deck.big_hex(h.ledger)
+			var rest_cells := _order_cells(h.ledger)
+			var rest_big := Rect2(resting.hit.r)
+			check(not acts(h).has("confirm") and resting.mark.look == &"off" and resting.hit.act == "", tag + " no plan to confirm")
 			card = card_fire()
 			card["planned"] = true
 			h.set_card(card)
 			measure(h, tag + " planned")
 			_badges(h.ledger, tag)
-			var planned_cells: Dictionary = _order_cells(h.ledger)
-			var conf: Array = h.ledger.hits.filter(func(hit): return hit.act == "confirm" and hit.primary)
-			check(not conf.is_empty() and planned_cells.values().all(func(r): return Rect2(r).end.y <= Rect2(conf[0].r).position.y)
-				and is_equal_approx(Rect2(planned_cells.end).position.y, Rect2(planned_cells.next).position.y)
-				and h.ledger.items.any(func(it): return it.t == "Fire the Oath Lance" and it.col == GS.ON_EMBER)
-				and not h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN")
-				and h.ledger.items.any(func(it): return it.t == "End Ship" and it.col == GS.TEXT2)
-				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned), tag + " filled Fire names the gun on the bottom row; End ship steps into the grid, quiet")
+			var big := Deck.big_hex(h.ledger)
+			var disc: Array = h.ledger.marks.filter(func(m): return m.k == "order" and m.shape == &"disc")
+			check(big.mark.look == &"act" and big.words == ["Fire"] and big.hit.act == "confirm" and big.hit.primary and "Oath lance" in str(big.hit.tip)
+				and disc.size() == 1 and disc[0].look == &"rest" and str(disc[0].words).to_lower() == "end ship"
+				and h.ledger.marks.filter(func(m): return m.k == "order" and m.look == &"act").size() == 1
+				and _order_cells(h.ledger) == rest_cells and Rect2(big.hit.r) == rest_big,
+				tag + " the big hex alone is ember and its hover names the gun; End ship stays quiet, and no order moves (%s)" % big)
 			var words: String = " ".join(h.ledger.items.map(func(it): return it.t))
 			# Issue 4320: a plan open or not, the console's words hold no key.
 			check(words.count("Enter") == 0 and words.count("Esc") == 0 and words.count("Space") == 0, tag + " the open plan prints no key")
@@ -618,7 +660,7 @@ func _battle_scales() -> void:
 			h.action.disconnect(record)
 			emitted.sort()
 			check(emitted == ["confirm", "end", "next", "rotl", "rotr"], tag + " command clicks send the original actions (%s)" % str(emitted))
-			await _forecast(b, tag)
+			await _forecast(b, tag, scale[0] > 1.15)
 			await _dialogs(b, tag)
 		h.queue_free()
 		await process_frame
@@ -652,10 +694,10 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	h.set_top(1, "Your turn (2 ready)", "", "End ship (Space)", true, false, false)
 	h.set_card(prod_planned)
 	h.ledger.ensure_layout()
+	var go := Deck.big_hex(h.ledger)
 	check(bool(prod_planned.get("planned", false))
-		and h.ledger.marks.any(func(m): return m.k == "action" and m.planned)
 		and b._plan_text(b.sel).go == "Move and fire (Enter or Space)"
-		and h.ledger.items.any(func(it): return it.role == "action" and it.t == "Move and Fire" and it.col == GS.ON_EMBER)
+		and go.mark.look == &"act" and go.words == ["Fire"] and str(go.hit.tip).begins_with("Move and fire")
 		and h.ledger.items.filter(func(it): return it.role == "key").map(func(it): return it.t) == ["6"],   # only the armed gun's number
 		"production planned _card_info highlights Move and fire")
 	b.plan = null
@@ -681,7 +723,7 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	h.set_top(1, "Your turn", "", "End turn", true, false, false)
 	h.set_card(b._card_info())
 	h.ledger.ensure_layout()
-	check(b._card_info().is_empty() and h.ledger.items.any(func(it): return it.t == "End Turn"),
+	check(b._card_info().is_empty() and h.ledger.marks.any(func(m): return m.k == "order" and m.shape == &"disc" and str(m.words).to_lower() == "end turn"),
 		"Classic production card routes to End turn")
 	b._open_controls()
 	await process_frame
@@ -712,7 +754,7 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	var vbar: VScrollBar = h.dtip_text.get_v_scroll_bar()
 	var start_scroll: float = vbar.value
 	var max_scroll: float = maxf(0.0, vbar.max_value - vbar.page)
-	var wheel_pos: Vector2 = h.ledger.sheet_r.position + Vector2(h.s(40), h.s(24))
+	var wheel_pos: Vector2 = h.ledger.rail_r.position + Vector2(h.s(40), h.s(24))   # on the picked ship's tile, which opens this card
 	var wheel_down := InputEventMouseButton.new()
 	wheel_down.button_index = MOUSE_BUTTON_WHEEL_DOWN
 	wheel_down.pressed = true
@@ -755,34 +797,37 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	h.set_roster(rows(20))
 	h.ledger.fleet_page = 0
 	h.ledger.ensure_layout()
+	var fleet_wheel := InputEventMouseButton.new()
+	fleet_wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	fleet_wheel.pressed = true
+	fleet_wheel.position = h.ledger.rail_r.get_center()
+	root.push_input(fleet_wheel)   # a board tip goes when the pointer comes onto the deck, so the pointer is on the strip first
+	await process_frame
 	h.show_tip(h._detail_bb(long_panel), Vector2(h.s(120), h.s(120)))
 	await process_frame
 	await process_frame
 	var tip_bar: VScrollBar = h.tip_text.get_v_scroll_bar()
-	var fleet_wheel := InputEventMouseButton.new()
-	fleet_wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
-	fleet_wheel.pressed = true
-	fleet_wheel.position = h.ledger.rail_r.get_center()   # the H8 fleet rail on the left is the paged fleet list
 	root.push_input(fleet_wheel)
 	await process_frame
 	check(int(h.ledger.fleet_fit.get("pages", 1)) > 1 and h.tip.visible and h.tip_text.scroll_active
-		and h.ledger.fleet_page == 1 and tip_bar.value <= 1.0,
-		"wheel over multi-page fleet strip pages the fleet instead of scrolling a visible board tip")
+		and h.ledger.fleet_page == 2 and tip_bar.value <= 1.0,
+		"wheel over multi-page fleet strip pages the fleet instead of scrolling a visible board tip (%s, tip %s, page %d, bar %.0f)" % [h.ledger.fleet_fit, h.tip.visible, h.ledger.fleet_page, tip_bar.value])
 	h.show_tip("", Vector2.ZERO)
 	h.set_roster(rows())
 	# Normal short detail restores non-scrolling fit_content.
-	h.set_panel(b._panel_info())
+	h.set_panel(ship())
 	h._show_dtip()
 	await process_frame
 	await process_frame
-	check(not h.dtip_text.scroll_active and h.dtip_text.fit_content,
-		"normal ship detail restores non-scrolling fit_content after bounded overflow")
+	check(h.dtip.visible and not h.dtip_text.scroll_active and h.dtip_text.fit_content and h.dtip_text.get_content_height() <= h.dtip_text.size.y,
+		"normal ship detail restores non-scrolling fit_content after bounded overflow (%.0f of %.0f px)" % [h.dtip_text.size.y, h.dtip_text.get_content_height()])
 	h._ledger_tip("", Vector2.ZERO)
 	h.queue_free()
 	await process_frame
 
 
-func _forecast(b: Battle, tag: String) -> void:
+# tight: at Larger the band of a six-gun ship leaves less room, so the ship's own card may scroll its last lines there.
+func _forecast(b: Battle, tag: String, tight: bool) -> void:
 	var h: HUD = b.hud
 	var blocked: String = h.ledger.plain(b._attack_tip(b.target))
 	check(blocked.begins_with("0 damage  No ready gun can reach it.") and not blocked.contains(" = "),
@@ -807,8 +852,10 @@ func _forecast(b: Battle, tag: String) -> void:
 	await process_frame
 	await process_frame
 	var detail: Rect2 = h.dtip.get_global_rect()
+	var whole: float = h.dtip_text.get_content_height()
 	check(root.get_visible_rect().encloses(detail) and not detail.intersects(h.ledger.sheet_r)
-		and h.dtip_text.get_content_height() <= h.dtip_text.size.y, tag + " ship details and shortcuts fit above the shelf " + str(detail))
+		and (whole <= h.dtip_text.size.y or (tight and h.dtip_text.scroll_active and h.dtip_text.size.y >= whole * 0.85)),
+		tag + " ship details and shortcuts fit above the shelf %s (%.0f of %.0f px)" % [detail, h.dtip_text.size.y, whole])
 	h._ledger_tip("", Vector2.ZERO)
 
 
@@ -918,6 +965,7 @@ func _fixed_orders(h, tag: String) -> void:
 		"tip": "Use after launching torpedoes."}
 	var ws := weapons()
 	ws[1].merge({"kind": "flak", "name": "Flak", "distance": 9, "range": 2, "hit": -1, "why": "out of range"}, true)
+	ws = Deck.with_specs(ws)
 	var burn := target()
 	burn["id"] = "e0"
 	burn["side"] = "enemy"
@@ -925,33 +973,36 @@ func _fixed_orders(h, tag: String) -> void:
 	feed(h, {"card": card, "target": burn, "ship": ship("Unyielding Oath", "Vigil", ws, orders(true).filter(func(o): return o.act != "ability") + [reload])})
 	h.pin_target(burn, Vector2(960, 420))
 	var dense := _order_cells(L)
+	var held: bool = dense.has("end") and L.end_r.encloses(dense.end)
 	# issue 4320 (R593): the plan's keys are on its hovers and never on the sheet
 	check(not L.items.any(func(it): return it.role in ["key", "keys"]) and L.hits.any(func(hit): return hit.act == "confirm" and str(hit.tip).contains("(Enter or Space)")),
 		"%s: the open plan prints no key and its confirm names both on hover" % tag)
 	var reload_hit: Array = L.hits.filter(func(hit): return hit.act == "ability")
-	check(dense.size() == 2 and is_equal_approx(Rect2(dense.end).position.y, Rect2(dense.next).position.y),
-		"%s: Council 13: End ship and Next ship share one row with more orders and an open plan" % tag)
+	check(dense.size() == 2 and held and L.end_r.encloses(dense.next),
+		"%s: Council 13: End ship and Next ship keep the right rail with more orders and an open plan" % tag)
 	check(L.items.any(func(it): return it.t == "Reload") and reload_hit.size() == 1 and str(reload_hit[0].tip).contains("Use after launching"),
 		"%s: Council 13: Reload fits and explains when to use it" % tag)
 	check(h.target_card.items.any(func(it): return str(it.t).contains("3-hex burn: 1 of 1 guns")),
 		"%s: Council 1: H6-B target card shows the burn and gun count without hover" % tag)
 	h.unpin_target()
 	L.ensure_layout()
-	check(L.items.any(func(it): return it.t == "Defense") and not L.hits.any(func(hit): return hit.act == "arm" and hit.arg == 1),
+	check(L.items.any(func(it): return it.role == "gun_tag" and it.t == "FLAK") and L.items.any(func(it): return it.t == "Defense")
+		and L.hits.any(func(hit): return hit.act == "" and hit.has("gun") and str(hit.gun.name).begins_with("Flak"))
+		and not L.hits.any(func(hit): return hit.act in ["arm", "toggle_weapon"] and hit.arg == 1),
 		"%s: Council 7: flak shows Defense, even out of range, without an arm action" % tag)
 	card["buttons"] = card["buttons"].filter(func(button): return button.act != "next")
 	h.set_card(card)
 	var sparse := _order_cells(L)
-	var grid_w: float = L.orders_r.size.x - L.px(L.PANEL_PAD) * 2.0
-	check(sparse.has("end") and not sparse.has("next") and absf(Rect2(sparse.end).size.x - grid_w) <= 1.0,
-		"%s: Council 13: with Next ship unavailable, End ship spans its row (no empty cell)" % tag)
+	check(sparse.get("end") == dense.end and not sparse.has("next") and L.items.any(func(it): return it.role == "deck_count"),
+		"%s: Council 13: with Next ship unavailable, End ship keeps its seat and the count still reads" % tag)
 	card["buttons"] = card["buttons"].filter(func(button): return button.act != "confirm")
 	h.set_card(card)
 	L.ensure_layout()
 	var resting := _order_cells(L)
-	check(resting.has("end") and Rect2(resting.end).end.y >= L.orders_r.end.y - L.px(L.PANEL_PAD) - 1.0 and not L.marks.any(func(m): return m.k == "action")
-		and L.items.any(func(it): return str(it.t) == "End Ship") and not L.items.any(func(it): return str(it.role) == "key"),
-		"%s: H8-1 resting deck: End Ship is the bottom commit row, with no key and no ember fill" % tag)
+	var disc: Array = L.marks.filter(func(m): return m.k == "order" and m.shape == &"disc")
+	check(resting.get("end") == dense.end and Deck.big_hex(L).mark.look == &"off" and disc.size() == 1 and disc[0].look == &"act" and str(disc[0].words).to_lower() == "end ship"
+		and not L.items.any(func(it): return str(it.role) == "key"),
+		"%s: resting deck: End Ship keeps its seat in the corner and is the next action, with no key" % tag)
 	feed(h, {})
 	L.ensure_layout()
 
@@ -987,7 +1038,7 @@ func _interaction_states(h) -> void:
 	h.set_roster(roster)
 	h.set_retreat(true, false)
 	h.ledger.ensure_layout()
-	for act in ["confirm", "arm", "brace", "pick", "menu", "retreat", "log_collapse", "deck_collapse"]:
+	for act in ["confirm", "arm", "brace", "pick", "menu", "retreat", "log_collapse", "command", "end"]:
 		_check_hit_feedback(h.ledger, act)
 	var lost: Array = h.ledger.hits.filter(func(hit): return str(hit.arg) == "p1")
 	var picks := []
@@ -1120,7 +1171,7 @@ func _click(p: Vector2) -> InputEventMouseButton:
 
 
 # Issue 4128 (#007 & #003): verify real ship & boss names ("Obsidian Brand", "The First Claim") never truncate
-# into "..." at Normal (1.0) or Larger (1.3) across ship card (H8-1 & H8-5), fleet rail, docked target card,
+# into "..." at Normal (1.0) or Larger (1.3) across the fleet strip's hovers, the old ship card (H8-1 & H8-5) and fleet rail, docked target card,
 # enemy actor card, and full floating ShipPlate, and zero duplicate section_tile blocks exist.
 func _check_no_name_truncation_4128() -> void:
 	root.size = Vector2i(1920, 1080)
@@ -1147,6 +1198,11 @@ func _check_no_name_truncation_4128() -> void:
 				{"id": "p1", "name": "The First Claim", "cls": "Battleship", "code": "V17_37", "hp": 180, "maxHp": 180, "shMax": 90, "shp": 90,
 					"status": "Ready", "sel": false, "done": false, "flag": false, "new": false, "danger": 1},
 			]
+			feed(h, {"ship": s, "rows": rlist})
+			for row: Dictionary in rlist:
+				var tip := str(_tile(h.ledger, row.id).tip)
+				check(_names(tip, row.name), "%s: the tile's hover gives %s whole (%s)" % [tag, row.name, tip.left(60)])
+			h.ledger.range_deck = false   # the old deck, until D6
 			for collapsed in [false, true]:
 				h.set_deck_collapsed(collapsed)
 				feed(h, {"ship": s, "rows": rlist})
@@ -1162,7 +1218,8 @@ func _check_no_name_truncation_4128() -> void:
 				if h.ledger.rail_r.grow(1.0).encloses(h.ledger.item_rect(it)):
 					rail_words.append(str(it.t))
 			check(rail_words.has("Obsidian Brand") and rail_words.has("The First Claim"),
-				"%s: fleet rail displays Obsidian Brand and The First Claim whole (%s)" % [tag, ", ".join(rail_words)])
+				"%s: the old fleet rail displays Obsidian Brand and The First Claim whole (%s)" % [tag, ", ".join(rail_words)])
+			h.ledger.range_deck = true
 			var pt := target(nm)
 			pt["id"] = "e0"
 			pt["side"] = "enemy"

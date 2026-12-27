@@ -1,7 +1,8 @@
 extends SceneTree
 ## Issues 3350 & 3370 (R570): headless check for the H8-1 / H8-5 collapsible split-corner battle HUD
 ## and the H6-B hover-then-pin target card.
-## Opens the real HUD with rules-derived 6 vs 6 fleet data and live battle.tscn, verifying:
+## Opens the real HUD with rules-derived 6 vs 6 fleet data and live battle.tscn. Items 1 to 3 cover the old deck, which stays in the
+## code, switched off, until Ryan has played the BDB-2 one (issue 4830). Items 4 and 5 run on the deck the game uses.
 ##   1. Default H8-1 compact corners (ship card bottom-left, weapons stacked over orders bottom-right,
 ##      open bottom center >= 50%, authored SVG art, zero circles/rings);
 ##   2. Collapse toggle switches to H8-5 micro corners (smaller ship card, tighter weapons list,
@@ -9,7 +10,7 @@ extends SceneTree
 ##   3. Settings save & reload persistence (battle_deck_collapsed defaults to false, survives save + reload);
 ##   4. H6-B Stage 1 hover readout & Stage 2 pinned target card (called-shot picking, inspection toggle,
 ##      X, Esc and empty-space close paths, Fire commits, zero rings on fire);
-##   5. Zero overlaps at 6 vs 6 in both H8-1 and H8-5 states, plus 17 px text floor and 4.5:1 contrast.
+##   5. Zero overlaps at 6 vs 6 on the range deck, plus 17 px text floor and 4.5:1 contrast.
 ## Run: godot --headless --path godot --script res://ui/battle/test/h5_h6b_hud_check.gd
 
 const HUD := preload("res://ui/battle/hud.gd")
@@ -23,6 +24,8 @@ const H5 := preload("res://ui/theme/h5_theme.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const ShipSections := preload("res://ui/battle/ship_section_state.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+const HudModel := preload("res://ui/battle/hud_model.gd")
+const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 
 var fails := 0
 
@@ -87,6 +90,14 @@ func _make_6v6_api() -> API:
 		{"campaign": true, "seed": 3350, "kind": "battle", "obj": "rout", "col": 1, "map": "open", "shape": "open", "arena": "strip",
 			"fac": "hullbreakers", "enemies": enemy_fleet})
 	return api
+
+
+# The pinned card's seat on the range deck: from the deck's left margin, 6 px over the band, on no group of the deck.
+func _over_deck(h) -> bool:
+	var card: Rect2 = h.target_card.pinned_rect()
+	var led = h.ledger
+	return card.has_area() and led.weapons_r.has_area() and absf(card.position.x - led.dock_slot.position.x) <= 1.0 and absf(led.sheet_r.position.y - card.end.y - 6.0 * led.k) <= 1.0 \
+		and not [led.rail_r, led.weapons_r, led.orders_r, led.end_r].any(func(r: Rect2) -> bool: return r.intersects(card))
 
 
 func _click_event(p: Vector2, pressed := true) -> InputEventMouseButton:
@@ -170,6 +181,7 @@ func _run() -> void:
 			"range": int(rw["r"]), "distance": 4, "hit": 44 if wi == 0 else (54 if wi == 2 else -1),
 			"why": "ready" if wi in [0, 2] else ("no enemy in arc" if wi == 1 else "out of range"),
 			"ready": true, "armed": false, "dmg": 12, "cost": "free", "desc": str(w["name"]),
+			"spec": HudModel.gun_spec(api.R, p0_ru, rw),
 		})
 	h.set_panel({
 		"id": p0_id, "name": str(p0_v["name"]), "cls": str(p0_v["cls"]), "side": "player", "flag": true,
@@ -197,7 +209,9 @@ func _run() -> void:
 		],
 	})
 	h.add_log("Contact: Ashfall Hullbreakers, 6 ships on scanners.", "e")
-	h.ledger.ensure_layout()
+	check(h.ledger.range_deck, "The game's own deck is the range deck")
+	h.ledger.range_deck = false   # D6 deletes the old deck with these rows
+	h.ledger.layout()
 	await process_frame
 
 	# 1. Verify default H8-1 split-corner deck, open bottom center, authored SVGs, zero circles, and H8-5 collapse toggle.
@@ -308,6 +322,8 @@ func _run() -> void:
 	check(toggle_seen.size() == 2 and not h.deck_collapsed and not h.ledger.deck_collapsed
 		and h.ledger.ship_r == h8_1_ship and h.ledger.orders_r == h8_1_orders,
 		"Clicking toggle again expands cleanly back to H8-1 default corners")
+	h.ledger.range_deck = true
+	h.ledger.layout()
 
 	# 2. Build rules-derived H6-B hover & pinned payloads for enemies 0 and 1.
 	var e0_v: Dictionary = by_id[e0_id]
@@ -382,9 +398,8 @@ func _run() -> void:
 	check(not h.target_card.hover_pill.visible and not h.tip.visible, "Hover readout and KEEL tip hide when ship is pinned")
 	check(not h.target_card.pinned_rect().intersects(right_edge_ship),
 		"Docked card stays clear of a target ship box at the right edge (%s vs %s)" % [str(h.target_card.pinned_rect()), str(right_edge_ship)])
-	# Issue 4269 (Ryan's pick 2A): one seat on the deck's shared baseline, and no wire across the board.
-	check(is_equal_approx(h.target_card.pinned_rect().end.y, h.ledger.orders_r.end.y) and is_equal_approx(h.target_card.pinned_rect().end.y, h.ledger.ship_r.end.y),
-		"Docked card shares the bottom baseline of the Ship Card and the Orders deck")
+	# Issue 4830 (Ryan's pick BDB-2): one seat over the ruler, 6 px above the deck from its left margin, and no wire across the board.
+	check(_over_deck(h), "Docked card stands 6 px over the deck from its left margin and covers no group (%s)" % h.target_card.pinned_rect())
 	h.target_card.queue_redraw()
 	await process_frame
 	await process_frame
@@ -555,26 +570,12 @@ func _run() -> void:
 			"sections": ShipSections.read(eu), "disabled": false, "crippled": false, "spent": false, "generator_lost": false,
 		}, false, 120.0, h.k, 0)
 	h.plates_root.place(h.hud_blockers(), vs, h.k)
-	check(h.plate_names_under_panels() == 0, "6v6 H8-1: zero ship plates sit under the H8-1 deck, rail, corners, or H6-B cards")
-	check(h.plates_root.overlap_count() == 0, "6v6 H8-1: zero ship plates overlap each other")
-
-	# Re-verify 6v6 no-overlap with deck collapsed to H8-5 as well.
-	h.set_deck_collapsed(true)
-	h.ledger.ensure_layout()
-	h._layout()
-	h.plates_root.place(h.hud_blockers(), vs, h.k)
-	var pin_r5 := h.target_card.pinned_rect()
-	var hov_r5 := h.target_card.hover_rect()
-	var card_hits_hud_5 := false
-	for b5: Rect2 in h._target_card_blockers():
-		if pin_r5.grow(-1.0).intersects(b5) or hov_r5.grow(-1.0).intersects(b5):
-			card_hits_hud_5 = true
-	check(not card_hits_hud_5 and h.plate_names_under_panels() == 0 and h.plates_root.overlap_count() == 0,
-		"6v6 H8-5: zero overlaps among collapsed deck, H6-B cards, and all 12 ship plates")
+	check(h.plate_names_under_panels() == 0, "6v6: zero ship plates sit under the deck, corners, or H6-B cards")
+	check(h.plates_root.overlap_count() == 0, "6v6: zero ship plates overlap each other")
 
 	# 6b. Multi-scale hover-tip vs pinned target-card clearance check (issue 3370 run 2):
 	# At every UI scale (Small 0.9, Normal 1.0, Large 1.15, Larger 1.3 at 1920x1080, plus 2560x1377 at k=1.275),
-	# and in both H8-1 and H8-5 deck states, neither KEEL hover tip nor deck detail tip may ever overlap a pinned card.
+	# neither KEEL hover tip nor deck detail tip may ever overlap a pinned card.
 	var scale_cases := [
 		[Vector2i(1920, 1080), 0.9],
 		[Vector2i(1920, 1080), 1.0],
@@ -589,36 +590,34 @@ func _run() -> void:
 		UiScale.set_player(pscale)
 		h._rebuild()
 		await process_frame
-		for collapsed in [false, true]:
-			h.set_deck_collapsed(collapsed)
-			h.ledger.ensure_layout()
-			h.pin_target(e0_card, Vector2(wsz.x * 0.85, wsz.y * 0.48), Rect2(wsz.x * 0.82, wsz.y * 0.44, 140.0 * h.k, 84.0 * h.k))
-			await process_frame
-			var pr_s := h.target_card.pinned_rect()
-			var pinned := h.is_target_pinned() and pr_s.has_area()
-			check(pinned, "Scale %s at %.2f collapsed=%s: target card is pinned and has area" % [wsz, pscale, collapsed])
-			if not pinned:
-				h.unpin_target()
-				continue
-			var tip_pts := [
-				pr_s.get_center(),
-				Vector2(pr_s.position.x - 120.0, pr_s.get_center().y),
-				Vector2(pr_s.end.x - 40.0, pr_s.get_center().y),
-			]
-			var tip_clear := true
-			for tp: Vector2 in tip_pts:
-				h.show_tip("[b]Move here[/b]\n4 movement.\nA longer hover tip line to test clearance at every UI scale.", tp)
-				if h.tip.visible and h.tip.get_global_rect().grow(-1.0).intersects(pr_s.grow(-1.0)):
-					tip_clear = false
-					print("  overlap at %dx%d k=%.3f collapsed=%s: tip %s vs card %s" % [wsz.x, wsz.y, h.k, str(collapsed), str(h.tip.get_global_rect()), str(pr_s)])
-			h.show_tip("", Vector2.ZERO)
-			h._ledger_tip("[b]Brace (B)[/b]\nHull damage -40% until next turn.", pr_s.position + Vector2(20, 20))
-			var dtip_clear := not h.dtip.visible or not h.dtip.get_global_rect().grow(-1.0).intersects(pr_s.grow(-1.0))
-			h._ledger_tip("", Vector2.ZERO)
-			check(tip_clear and dtip_clear,
-				"Scale %dx%d (player %.2f, k=%.3f, %s): hover tips never overlap pinned H6-B target card" % [
-					wsz.x, wsz.y, pscale, h.k, "H8-5" if collapsed else "H8-1"])
+		h.ledger.ensure_layout()
+		h.pin_target(e0_card, Vector2(wsz.x * 0.85, wsz.y * 0.48), Rect2(wsz.x * 0.82, wsz.y * 0.44, 140.0 * h.k, 84.0 * h.k))
+		await process_frame
+		var pr_s := h.target_card.pinned_rect()
+		var pinned := h.is_target_pinned() and pr_s.has_area()
+		check(pinned and _over_deck(h), "Scale %s at %.2f: target card is pinned over the deck and has area" % [wsz, pscale])
+		if not pinned:
 			h.unpin_target()
+			continue
+		var tip_pts := [
+			pr_s.get_center(),
+			Vector2(pr_s.position.x - 120.0, pr_s.get_center().y),
+			Vector2(pr_s.end.x - 40.0, pr_s.get_center().y),
+		]
+		var tip_clear := true
+		for tp: Vector2 in tip_pts:
+			h.show_tip("[b]Move here[/b]\n4 movement.\nA longer hover tip line to test clearance at every UI scale.", tp)
+			if h.tip.visible and h.tip.get_global_rect().grow(-1.0).intersects(pr_s.grow(-1.0)):
+				tip_clear = false
+				print("  overlap at %dx%d k=%.3f: tip %s vs card %s" % [wsz.x, wsz.y, h.k, str(h.tip.get_global_rect()), str(pr_s)])
+		h.show_tip("", Vector2.ZERO)
+		h._ledger_tip("[b]Brace (B)[/b]\nHull damage -40% until next turn.", pr_s.position + Vector2(20, 20))
+		var dtip_clear := not h.dtip.visible or not h.dtip.get_global_rect().grow(-1.0).intersects(pr_s.grow(-1.0))
+		h._ledger_tip("", Vector2.ZERO)
+		check(tip_clear and dtip_clear,
+			"Scale %dx%d (player %.2f, k=%.3f): hover tips never overlap pinned H6-B target card" % [
+				wsz.x, wsz.y, pscale, h.k])
+		h.unpin_target()
 	UiScale.set_player(1.0)
 	root.size = Vector2i(1920, 1080)
 	h._rebuild()
@@ -858,11 +857,11 @@ func _confirm_during_threat_update(b) -> void:
 	b._threat_pending_version = int(b.api.version)
 	b._threat_out = [{}]
 	b._threat_wait(b._threat_tid)
-	# Issue 4128 (#007): single primary Fire CTA lives in the bottom-right Orders deck.
+	# Issue 4128 (#007): the single Fire lives in the orders.
 	b.hud.ledger.ensure_layout()
 	var conf_hits: Array = b.hud.ledger.hits.filter(func(hit): return str(hit.act) == "confirm")
 	check(conf_hits.size() == 1 and not b.hud.target_card.fire_rect.has_area(),
-		"Single primary Fire CTA lives in bottom-right Orders deck (never duplicated on target_card)")
+		"The single Fire lives in the orders (never duplicated on target_card)")
 	if not conf_hits.is_empty():
 		var fire: Rect2 = Rect2(conf_hits[0].r)
 		b.hud.ledger._gui_input(_click_event(fire.get_center(), true))
@@ -942,8 +941,7 @@ func _verify_live_battle_close_and_fire() -> void:
 		"Live battle: clicking in-range enemy pins H6-B card without KEEL tip overlap")
 	check(not b.hud.target_card.pinned_rect().intersects(b.hud.target_card.pinned_ship_rect),
 		"Live battle: pinned card stays clear of its own target ship and corner brackets")
-	check(is_equal_approx(b.hud.target_card.pinned_rect().end.y, b.hud.ledger.orders_r.end.y),
-		"Live battle: pinned card sits on the Orders deck's baseline")
+	check(_over_deck(b.hud), "Live battle: pinned card stands over the deck and covers no group")
 	check(b.board.ring_over.has(foe_key), "Live battle: pinned/aimed enemy shows hex highlight")
 	check(b.hud.plates_root.target_bracket_rect().has_area(), "Live battle: pinned/aimed enemy shows authored angular corner brackets")
 	var x_pt: Vector2 = b.hud.target_card.close_rect.get_center()
@@ -986,8 +984,8 @@ func _verify_live_battle_close_and_fire() -> void:
 		"Live: reopening an aimed card shows the odds again without firing")
 	check(b.hud.target_card.has_fire_plan() and not b.hud.target_card.fire_rect.has_area()
 		and b._aim_sec(foe_id) == "" and b._click_verb(foe_id) == "Fire"
-		and b.hud.ledger.items.any(func(it): return it.role == "action" and str(it.t).begins_with("Fire")),
-		"Live: the aimed hull shot offers ONE Fire CTA in bottom-right Orders deck without choosing a section")
+		and Deck.big_hex(b.hud.ledger).get("words") == ["Fire"],
+		"Live: the aimed hull shot offers ONE Fire in the orders without choosing a section")
 	b._on_hover(b._ship_screen_pos(foe_id))
 	check(b.hud.target_card.hover_pill.visible and b.hud.target_card._hover_segments().any(func(s): return s.t == "Click again to fire"),
 		"Live: the hover readout explains the second click over the pinned ship")

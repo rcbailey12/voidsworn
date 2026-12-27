@@ -26,8 +26,7 @@ func _run() -> void:
 	root.add_child(led)
 	led.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_check(api.load_rules(API.TABLES_PATH, tables) == "", "load rules")
-	_check(not led.range_deck, "opt in only")
-	led.range_deck = true
+	_check(led.range_deck, "the game uses the range deck")
 	led.top = {"turn": "Your turn", "round": 3}
 	led.info = {"foe_name": "Meridian Directorate", "foe_ships": 5}
 	led.log_enabled = false
@@ -114,17 +113,15 @@ func _rows(deck := led) -> Array:
 	return deck.hits.filter(func(h): return deck.weapons_r.has_point(h.r.get_center()))
 
 
+# The frame a gun's row wears.
+func _style(row: Rect2, deck := led) -> String:
+	var found := deck.marks.filter(func(m): return m.k == "panel" and m.r == row)
+	return found[0].style if found.size() == 1 else ""
+
+
 func _matrix() -> void:
 	for name in ["t3_pill", "t3_key_normal", "t3_cmd_normal", "t3_cmd_active", "t3_cmd_hover", "t3_cmd_pressed"]:
-		var art := Kit.art_texture(name, 1.0).get_image()
-		var face := Color.BLACK
-		var margin := Vector2i(Kit.ART_SPECS[name].margins[0], Kit.ART_SPECS[name].margins[1]) * int(Kit.ART_SCALE)
-		for x in range(margin.x, art.get_width() - margin.x):
-			for y in range(margin.y, art.get_height() - margin.y):
-				var pixel := Color.WHITE.blend(art.get_pixel(x, y))
-				if pixel.srgb_to_linear().get_luminance() > face.srgb_to_linear().get_luminance():
-					face = pixel
-		grounds[name] = face
+		grounds[name] = Fleet.lightest(name)
 	for win: Array in Fleet.WINDOWS:
 		Scale.set_player(win[2])
 		root.size = Vector2i(win[0], win[1])
@@ -193,15 +190,23 @@ func _geometry() -> void:
 		var plate: bool = it.role in ["gun_key", "gun_shots", "gun_distance"]
 		if plate:
 			expect(pills.any(func(p): return p.grow(0.01).encloses(r)), "fits pill " + it.t)
-			expect(Kit.contrast(it.col, grounds.t3_pill) >= 4.5, "contrast " + it.t)
+			# The damage a gun can do now is dark ink on the gold face, and any other plate is ivory on the dark one.
+			var gold: bool = it.role == "gun_shots" and it.col == Parts.COINS[&"on"][3]
+			for under: Color in (Parts.COINS[&"on"].slice(0, 2) if gold else [grounds.t3_pill]):
+				expect(Kit.contrast(it.col, under) >= 4.5, "contrast %s on %s" % [it.t, under])
+			if it.role == "gun_shots":
+				var gun: Dictionary = led.ship.weapons[led.hits[led.hit_at(r.get_center())].arg]
+				var look: StringName = _parts(Parts.dial)[led.ship.weapons.find(gun)][5]
+				expect(gold == (gun.kind != "flak" and look in [&"aim", &"ready"]) and _pieces("gold").any(func(p): return Geometry2D.is_point_in_polygon(r.get_center(), p.points)) == gold, "gold exactly on a gun that can do its damage now")
 			if it.role == "gun_shots":
 				expect(pills.any(func(p): return p.has_point(r.get_center()) and is_equal_approx(p.end.x, box.position.x + 473 * k)), "shots right edge")
 			if it.role == "gun_key":
 				expect(pills.any(func(p): return p.has_point(r.get_center()) and is_equal_approx(p.position.x, box.position.x + 11 * k) and is_equal_approx(p.size.x, 26 * k)), "key pill seat")
 		else:
 			var hit: Dictionary = led.hits[led.hit_at(r.get_center())]
-			var armed: bool = led.ship.weapons[hit.arg].get("armed", false)
-			var faces := ["t3_cmd_active"] if armed else ["t3_cmd_normal", "t3_cmd_hover"]
+			var lit: bool = _style(hit.r) == "btn_active"
+			expect(lit or it.col != Parts.LOOKS[&"act"][0], "ember words only on a lit row: " + it.t)
+			var faces := ["t3_cmd_active"] if lit else ["t3_cmd_normal", "t3_cmd_hover"]
 			for face in (faces + ["t3_cmd_pressed"] if hit.act != "" else ["t3_key_normal"]):
 				expect(Kit.contrast(it.col, grounds[face]) >= 4.5, "contrast %s on %s %s" % [it.t, face, grounds[face]])
 			ink.append(r)
@@ -268,13 +273,23 @@ func _states(guns: Array) -> void:
 	expect(_words("gun_shots") == guns.map(func(w): return "%dx%d" % [w.spec.shots, w.spec.dmg]), "damage from spec")
 	var switches := _parts(Parts.switch_mark)
 	expect(switches.map(func(s): return s[1]) == [true, false].slice(0, n), "volley on, excluded off")
-	expect(led.marks.filter(func(m): return m.k == "arc_rim").size() == int(n >= 3), "dashed rim only for arc")
+	var rims := led.marks.filter(func(m): return m.k == "arc_rim")
+	expect(rims.size() == int(n >= 3), "dashed rim only for arc")
+	for m in rims:   # it follows the plate's cut corners, so no dash stands on the board
+		var row: Rect2 = rows[2].r
+		var cut := Vector2(8.0, 4.6) * led.k
+		expect(m.points.size() == 8 and Array(m.points).all(func(p): return row.has_point(p)), "eight points inside the row")
+		for corner: Vector2 in [row.position, Vector2(row.end.x, row.position.y), row.end, Vector2(row.position.x, row.end.y)]:
+			expect(Array(m.points).all(func(p): return absf(p.x - corner.x) / cut.x + absf(p.y - corner.y) / cut.y > 1.0), "the corner is cut")
+	expect(range(n).map(func(i): return _style(rows[i].r) == "btn_active") == range(n).map(func(i): return i == 0), "the ember rim on the armed gun, or on the volley's")
+	var odds: Array = led.items.filter(func(it): return it.role == "gun_state" and it.t == "81%")
+	expect(odds.size() == 1 and odds[0].col == Parts.LOOKS[&"act"][0], "the volley's odds are ember")
 	var sides := Ledger.gun_sides(guns)
 	for i in n:
 		var h: Dictionary = rows[i]
 		var act: String = ["toggle_weapon", "toggle_weapon", "arm", "arm", "arm", ""][i]
 		expect(h.act == act and h.arg == i, "row %d action '%s'" % [i, act])
-		expect(h.get("wrow", -1) == i, "board arc hover index")
+		expect(h.get("wrow", -1) == (-1 if i == 5 else i), "flak lights no arc on the board")
 		var hover := Model.gun_hover(guns[i], act)
 		if sides[i] != "":
 			hover.name += ", " + sides[i]
@@ -319,6 +334,17 @@ func _other_states() -> void:
 	expect(_parts(Parts.switch_mark)[0][1] and _parts(Parts.dial)[1][5] == &"arc", "fold stays in volley and second arc spelling")
 	_lay([_gun(0, "flak", "T", 2, "out of range")])
 	_ruler(0)
+	# One gun armed while another is in the volley: only the armed row is lit, so the other's odds go back to ivory.
+	_lay([_gun(0, "battery", "F", 5, "81%", 4, {"in_volley": true, "hit": 81}), _gun(1, "battery", "S", 5, "72%", 4, {"armed": true, "hit": 72}),
+		_gun(2, "battery", "S", 5, "ready", 4)])
+	_geometry()
+	expect(_rows().map(func(h): return _style(h.r)) == ["btn", "btn_active", "btn"], "an armed gun takes the rim from the volley")
+	expect(led.items.filter(func(it): return it.role == "gun_state").all(func(it): return it.col != Parts.LOOKS[&"act"][0]), "and no other row keeps ember words")
+	# An inspected enemy's guns all say ready. The ruler asks each one's reach.
+	_lay([_gun(0, "battery", "F", 5, "ready", 6), _gun(1, "battery", "F", 5, "ready", 5), _gun(2, "battery", "F", 5, "ready", -1)])
+	led.ship.side = "enemy"
+	led.layout()
+	expect(_words("gun_state") == ["OUT OF RANGE", "READY", "READY"] and _parts(Parts.ruler_row).map(func(a): return a[4]) == [&"range", &"ready", &"ready"], "an enemy gun past its reach says so: %s" % [_words("gun_state")])
 
 
 func _ranges() -> void:
@@ -364,7 +390,7 @@ func _interactions() -> void:
 		press.position = move.position
 		led._gui_input(press)
 	expect(acts == [["toggle_weapon", 0], ["toggle_weapon", 1], ["arm", 2], ["arm", 3], ["arm", 4]], "flak never arms")
-	expect(arcs == range(6) and tips == _rows().map(func(h): return h.gun), "both hover signals on all six")
+	expect(arcs == [0, 1, 2, 3, 4, -1] and tips == _rows().map(func(h): return h.gun), "both hover signals on every gun, and no arc for flak")
 	var original := Ledger.KeyBindings.current_map()
 	expect(Ledger.KeyBindings.set_binding(&"vs_weapon_1", KEY_J).ok, "remap first gun")
 	led.layout()
@@ -396,7 +422,6 @@ func _plan() -> void:
 	_show(b, ship.id)
 	b.api.version += 1   # Refresh the battle and API caches after placing the test ships by hand.
 	var live: Ledger = b.hud.ledger
-	live.range_deck = true
 	_hover_on(b, foe.id)
 	var before := _state(b.api)
 	_feed(b)
@@ -447,7 +472,7 @@ func _six_keys(b: Bare, ship: Dictionary) -> void:
 		var row: Dictionary = _rows(live)[i]
 		event.position = row.r.get_center()
 		live._gui_input(event)
-		expect(b._hover_gun == i and b.hud.dtip_gun.visible and b.hud.dtip_gun.spec == row.gun, "real arc and card %d" % i)
+		expect(b._hover_gun == (-1 if ship.weapons[i].k == "flak" else i) and b.hud.dtip_gun.visible and b.hud.dtip_gun.spec == row.gun, "real arc and card %d" % i)
 		var key := Ledger.KeyBindings.weapon_action(i)
 		expect(_words("gun_key", live)[i] == str(i + 1) and row.arg == i, "key and action match row")
 		b._on_battle_action(key)

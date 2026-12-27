@@ -125,7 +125,10 @@ var log_enabled := true
 var log_collapsed := false
 var log_follow_folded := false
 var deck_collapsed := false   # false = H8-1 compact corners (default), true = H8-5 micro corners
-var range_deck := false   # D2 to D4 build the replacement behind this switch.
+var range_deck := true:   # the locked BDB-2 deck (deck_bar.gd). Issue 4830 turned it on, and D6 takes the old one away.
+	get: return range_deck and not _narrow   # D6: a window under DeckBar.LEAST_W still needs a deck that fits it
+var _narrow := false
+var most_guns := 0        # ... and the most guns on any ship you picked in this battle, which sets how tall its band is
 var fleet_collapsed := false  # issue 4457: YOUR FLEET folded to one row of ship pips; the player's choice, kept between battles
 # Issue 4030: while an H6-B target card is pinned it carries the weapons, so the weapon strip steps aside and the Log
 # folds to one line (a click opens it for this pin only; the player's Log setting is untouched).
@@ -200,6 +203,7 @@ func reset_encounter() -> void:
 	fleet_fit = {}
 	fleet_page = 0
 	_fleet_id = ""
+	most_guns = 0
 	_hover = -1
 	_said_gun = {}
 	_said_at = Vector2.ZERO
@@ -562,8 +566,9 @@ func _clear_layout() -> void:
 
 
 func layout() -> void:
+	plan_compact = false   # the first pass reads the plan's effect afresh
 	_lay_out()
-	# Fold the log first. Only borrow the compact deck if one line still hits the diagram.
+	# Fold the log first. Only borrow the compact deck if one line still hits the diagram. The range deck lowers the line instead.
 	plan_folds_log = plan_bottom > 0 and plan_bottom > stack_top()
 	var folded_top := log_r.end.y - px(31) if log_r.has_area() else right_deck_top_raw()
 	plan_compact = plan_folds_log and plan_bottom > folded_top
@@ -611,7 +616,9 @@ func _lay_out() -> void:
 	var min_width := px(640)
 	if vs.x < min_width or vs.y < px(H8_1_SHIP_H + 80.0):
 		vs = Vector2(1920, 1080) * k
-	var compact := vs.x < px(COMPACT_W) + 1.0   # the 1 settles 1024x768 at 1.0x, where the two are equal, on the compact deck
+	_narrow = vs.x < px(DeckBar.LEAST_W)
+	# The 1 settles 1024x768 at 1.0x, where the two are equal, on the compact deck. The range deck has one margin at every width.
+	var compact := not range_deck and vs.x < px(COMPACT_W) + 1.0
 	var pad := px(COMPACT_MARGIN if compact else MARGIN)
 	var top_y := px(14 if compact else 18)
 	var bottom_pad := px(DECK_BOTTOM_PAD)
@@ -814,7 +821,7 @@ func _left_strip_reserve(ship_w: float) -> float:
 			lrows.append_array(_lines(loss_head(loss), f_body, 17, maxf(ship_w, px(340)) - px(16)))
 		var line_h := ceilf(_text_h(f_body, 17)) + px(2)
 		reserve += lrows.size() * line_h + px(22)
-	if _raised_card().has_area():
+	if range_deck or _raised_card().has_area():
 		return reserve + (_status_strip_h() + px(6) if plain(str(ship.get("flags", ""))) != "" else 0.0)
 	var cap = ship.get("captain_data")
 	if cap is Dictionary and not cap.is_empty() and not str(cap.get("trait_line", "")).is_empty():
@@ -824,7 +831,7 @@ func _left_strip_reserve(ship_w: float) -> float:
 
 func _place_comms_slot(safe: Vector2, pad: float, top_y: float, rail_w: float, left_bottom: float) -> void:
 	# Issue 4328: the full 400 px, tall enough for three lines, so every admiral's name and hail shows whole.
-	var below_y := (rail_r.end.y if rail_r.has_area() else turn_r.end.y) + px(10)
+	var below_y := _left_column_end() + px(8 if range_deck else 10)
 	var slot := Rect2(safe.x + pad, below_y, minf(px(COMMS_W), safe.y - safe.x - 2.0 * pad), px(COMMS_H))
 	if slot.end.y + px(8) <= _comms_floor(slot, left_bottom):
 		comms_slot = slot
@@ -837,9 +844,10 @@ func _place_comms_slot(safe: Vector2, pad: float, top_y: float, rail_w: float, l
 		comms_slot = slot
 
 
-# How low the comms banner may reach: the strips over the Ship Card, or a docked enemy card taller than it.
+# How low the comms banner may reach: the strips over the Ship Card, a docked enemy card taller than it, or the range deck's Log.
 func _comms_floor(slot: Rect2, left_bottom: float) -> float:
 	var card := docked_card()
+	if range_deck and log_r.end.x > slot.position.x and log_r.position.x < slot.end.x: left_bottom = minf(left_bottom, log_r.position.y)
 	if card.has_area() and card.position.x < slot.end.x and card.end.x > slot.position.x:
 		return minf(left_bottom, card.position.y)
 	return left_bottom
@@ -856,8 +864,10 @@ func _turn_block(r: Rect2) -> Rect2:
 	var first_word := items.size()
 	_panel(Rect2(), "card")
 
-	_text(x, y, "ROUND %d" % int(top.get("round", 1)), f_body, 17, TEXT2)
-	y += ceilf(_text_h(f_body, 17)) + px(1)
+	var on_rail := range_deck and not enemy_turn()   # the right rail shows the round and the count, so neither shows twice
+	if not on_rail:
+		_text(x, y, "ROUND %d" % int(top.get("round", 1)), f_body, 17, TEXT2)
+		y += ceilf(_text_h(f_body, 17)) + px(1)
 
 	var turn := str(top.get("turn", ""))
 	if enemy_turn():
@@ -874,7 +884,7 @@ func _turn_block(r: Rect2) -> Rect2:
 
 	var count := ""
 	var tip := ""
-	if mine_turn():
+	if mine_turn() and not on_rail:
 		var to_act := _to_act()
 		count = to_act[0]
 		tip = to_act[1]
@@ -887,13 +897,13 @@ func _turn_block(r: Rect2) -> Rect2:
 		var cw := _text(x, y, _trim(count, f_body, 17, w), f_body, 17, TEXT2)
 		_hit(Rect2(x, y, cw, ceilf(_text_h(f_body, 17)) + px(2)), "", null, tip)
 		y += ceilf(_text_h(f_body, 17)) + px(4)
-	elif not rows.is_empty():
+	elif not rows.is_empty() and not on_rail:
 		y += ceilf(_text_h(f_body, 17)) + px(4)   # issue 4054 A8: the count line keeps its room on every turn
 
 	if enemy_turn() and float(phase.get("p", -1)) >= 0.0:
 		_line(Vector2(x, y), Vector2(x + w, y), HAIR, 2.0)
 		_line(Vector2(x, y), Vector2(x + w * clampf(float(phase.p), 0.0, 1.0), y), TEXT2, 2.0)
-	if not rows.is_empty() or (enemy_turn() and float(phase.get("p", -1)) >= 0.0):
+	if (not rows.is_empty() and not on_rail) or (enemy_turn() and float(phase.get("p", -1)) >= 0.0):
 		# Issue 4054 A8: the panel keeps the divider's room on your turn too, so the fleet list below never jumps 6 px.
 		y += px(6)
 
@@ -2287,7 +2297,7 @@ static func loss_head(loss: String) -> String:
 
 
 func _left_column_end() -> float:
-	return rail_r.end.y if rail_r.has_area() else turn_r.end.y
+	return rail_r.end.y if rail_r.has_area() and not range_deck else turn_r.end.y
 
 
 func _status_strip_h() -> float:
@@ -2471,10 +2481,8 @@ func _draw() -> void:
 			"part": m.fn.callv([self] + m.args)
 			"order": DeckBar.DeckOrders.paint(self, m)
 			"arc_rim":
-				var r: Rect2 = m.r
-				var corners := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
-				for i in 4:
-					draw_dashed_line(corners[i - 1], corners[i], TEXT3, maxf(1.0, k), 6 * k)
+				for i in m.points.size():
+					draw_dashed_line(m.points[i - 1], m.points[i], TEXT2, maxf(1.0, 1.2 * k), 6 * k)
 			"veil":
 				_paint_veil(m.r, m.a, m.f)
 			"panel":
@@ -2743,11 +2751,9 @@ func _gui_input(e: InputEvent) -> void:
 			elif h.act == "log_collapse" and target_pinned and not log_collapsed and not plan_folds_log:
 				pin_log_open = not pin_log_open
 				mark()
-				# If the expanded log would immediately fold again, ask the HUD to close the plan.
-				if pin_log_open and plan_bottom > 0.0:
-					ensure_layout()
-					if plan_folds_log: act.emit(h.act, h.arg)
+				if pin_log_open and plan_bottom > 0.0: act.emit(h.act, h.arg)   # the HUD puts the plan away
 			else:
+				if h.act == "log_collapse" and (log_collapsed or plan_folds_log): pin_log_open = target_pinned   # the pin does not fold it again
 				act.emit(h.act, h.arg)
 
 

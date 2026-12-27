@@ -16,7 +16,7 @@ screen. The worked example is the campaign map's Briefing layout.
 Lime Tactical is retired (R191). Every screen moves to the orders sheet, the look Ryan passed on the campaign map's rail
 (R176, contrib/opus/briefs/campaign_rail_orders_sheet.md) and carried over to the battle screen. Build new screens from this
 section. The live battle HUD uses the Tier 3 kit (`godot/ui/theme/t3_kit.gd`). See RULEBOOK 9.5 and
-"The battle screen (H8-1 and H6-B)" below (R570).
+"The battle screen (BDB-2 and H6-B)" below (R570, UI-MOCKUPS-PACK2-V2-LOCK).
 
 - **One accent, the ember (#ff8a3a, glass_shell.gd MAP_EMBER).** It marks the next action and what it acts on: the action
   box, the odds, "Your turn", the ship that is up (its name on the board and its ring), the hovered hex. Nothing else is
@@ -24,7 +24,8 @@ section. The live battle HUD uses the Tier 3 kit (`godot/ui/theme/t3_kit.gd`). S
   around ships in space keep their faction colours. A damaged hull figure takes the game's damage colour (HULL_LOW).
 - **Three text strengths**: TEXT for what the player must read, TEXT2 for supporting sentences, TEXT3 for joining words only
   ("Hull", "Target", "Heat", "Dossier"), never a sentence.
-- **Three faces, one job each**: Big Shoulders Display for names in capitals (never under 28 px at 1080, never a sentence),
+- **Three faces, one job each**: Big Shoulders Display for names in capitals (never under 28 px at 1080, except the battle deck's
+  26 px round, never a sentence),
   Barlow for every sentence and joining word, Azeret Mono for figures and keys.
 - **No panels.** Words sit on a smooth darkening of the scene (about 94% black, full strength under the words, fading to
   nothing), never on a filled rectangle with an edge. Square corners. No pills, key badges, glows or shadows (superseded by R585: every screen now takes the Tier 3 kit's baked bevel art, with number keys only on buttons, R593, see "Tier 3 UI checks" below).
@@ -65,17 +66,37 @@ section. The live battle HUD uses the Tier 3 kit (`godot/ui/theme/t3_kit.gd`). S
 - Palette and faces come from godot/ui/theme/glass_shell.gd (MAP_EMBER, TEXT, TEXT2, TEXT3, HUNTER, GLACIER, sheet_name,
   sheet_body, sheet_medium, num). A screen adds what is missing to the theme, never loose numbers of its own.
 
-### The battle screen (H8-1 and H6-B, issues 3370 and 3350, R570)
+### The battle screen (BDB-2 and H6-B, issues 4830 and 3350, R570)
 
 Ryan chose the layout in UI rounds 3224, 3275 and 3282. Concept references: docs/shots/issue-3282-neon/battle_hud_H5.png,
 battle_hud_H6B.png and battle_hud_H6B_hover_pin.png; spec contrib/neon/reviews/ui_refine_1207.md. The battle screen is the
 one place panels are allowed: bevelled frames and recessed wells with real depth, authored icons, never flat (Ryan, Dec 7
-22:09 UTC). The bottom deck holds your active ship only: a top-down paper-doll from the ship's own silhouette with PROW,
-MID and ENG states inside the hull, the shared shield as a thin outline or bar (no circle, Ryan Dec 8 09:15 UTC), move pips,
-one row per weapon (arc glyph, big hit %, short bar and range on hover) and icon orders.
-The deck defaults to H8-1. A button collapses it to H8-5. Remember the choice (issue 3370). The fleet rail stays
-on the left and pages when full. Hover a ship for hull, shield, best hit chance and the next click's action.
-Click to pin one H6-B target card between the Ship Card and Orders deck (issue 4269). Brackets mark the ship.
+22:09 UTC).
+
+Ryan locked the deck as BDB-2 on Dec 26 2026 (`UI-MOCKUPS-PACK2-V2-LOCK`), and issue 4830 turned it on. It is one row at the foot of the
+screen, left to right. Sizes are design px at 1080p and 1.00x, and `godot/ui/battle/deck_bar.gd` seats every group.
+
+| Group | Size | What it holds |
+|---|---|---|
+| Fleet strip (`deck_fleet.gd`) | 100 a ship and 18, by 96 | A tile a ship: its hull with the shield ring round it, hull left, burn, moves left for the ship that is up, a tick when it has acted. Click a tile to pick the ship. Its name, class, sections and captain are on the hover. The strip pages with its arrows or the wheel. A hover too long to show whole takes the wheel first |
+| Range ruler (`deck_guns.gd`) | 486 wide | A row a gun: its number, arc dial, reach in hexes, state, switch and damage. The notch marks the target's distance for every row |
+| Orders (`deck_orders.gd`) | 234 by 174 | The big hex plays the plan. Brace, the ship's ability and Ram beside it, turns and wing stances over them, Undo and Clear Plan on top |
+| Right rail (`deck_orders.gd`) | 206 by 174 | The round, `3 / 4 to act` (click it for the next ship), the Command and End Ship |
+
+Nothing slides when an order comes or goes. The band is as tall as the ruler of the ship with the most guns you have picked in
+this battle, so a pick never drops the Log, the enemy card or the camera's edge. Four ships fit beside the ruler at every UI scale
+on a 16:9 window. A narrower window puts the strip over the ruler. On the enemy's turn the strip stays and the acting ship's card
+takes the right corner. While your own order plays, the whole deck steps aside. Its margin is 18 px at every window size.
+Nothing that opens over the board covers a group of the deck. In a full window the terrain key, the teaching card and a toast may
+rest on the Log's line. An open Battle Plan covers neither that line nor the enemy card. When it needs the room, the Log's line drops
+onto the orders, the armed gun's line under a raised strip steps aside, and the plan takes its short form beside the card. Opening the
+Log always puts the plan away.
+The old deck stays in the code behind the switch `range_deck` until Ryan has played this one, and its Full or Compact setting does
+nothing here. A window under 998 design px wide (1280x1024 at a UI scale of 1.4) has no room for the ruler, the orders and the right
+rail side by side, so it still shows the old deck. That window needs a layout of its own before the old deck goes.
+
+Hover a ship for hull, shield, best hit chance and the next click's action.
+Click to pin one H6-B target card over the ruler, from the left margin (issue 4830). Brackets mark the ship.
 Show current section damage, armor, evasion and each gun's hit chance. Let the player call a shot on the
 silhouette. Read the figures from godot/rules.
 
@@ -83,7 +104,7 @@ In planning the hover changes from "Click to aim" to "Click again to fire" (issu
 Orders deck names the whole plan, including a split volley. See "Planning a ship's turn" for B12B fire controls.
 X, Esc or a click on empty space closes the card and keeps the aim. Clicking the aimed ship reopens the card.
 A second click on an enemy with no shot planned only closes its card.
-Both deck sizes show the armed weapon and how to aim it, even over a move plan with Teaching tips off. Click All guns
+The deck shows the armed weapon and how to aim it over the ruler, even over a move plan with Teaching tips off. Click All guns
 or the same weapon row to reset. The first six rows also have number keys.
 
 Read the ship asset code from the same ShipView that draws the board. Rebuild icons from the reviewed GLBs with
@@ -93,13 +114,13 @@ What moved behind a hover or a key (all still reachable):
 
 | Was on the screen | Now |
 |---|---|
-| captain, armour, evasion, turns, sections, perks, the key list | hover the ship's name |
+| captain, armour, evasion, turns, sections, perks, the key list | hover the picked ship's tile |
 | a gun's damage, cost, reload, arc words | hover the gun; click it or press its number to arm it alone |
 | the target's hull and shield pool | hover the ship or pin its card |
 | the Hunter block (aboard, flees when, adaptations, weakness) | hover the Hunter line |
 | Heat gauge | "Heat 3"; hover for the rules behind it |
-| the unacted set, who the enemy can reach first | the count in the top line; hover it |
-| fleet status, exact health, NEW and danger | hover a fleet slot (click picks the ship) |
+| the unacted set, who the enemy can reach first | the count on the right rail; hover it |
+| fleet status, exact health, NEW and danger | hover a fleet tile (click picks the ship) |
 | orders that cannot be given now | muted, with cooldown shown where it applies; Ram and Board appear when available |
 | the step hints (Move, Fire, End) | one short sentence; the full hint on the action's hover |
 | Cancel button | Esc |
@@ -251,7 +272,7 @@ playtest, and it never holds it. Every Tier 3 screen passes these five checks al
    readout ticks, and a brief hull or shield scar lag. Leave: a sharp shutter retract, never a lingering fade-out.
 2. **Three shared world motifs across all six factions, never per-faction UI chaos:** 60-degree hex corner chamfers, tick
    dividers and arc wedges that echo the hex grid; the same GLB ship silhouettes with PROW, MID and ENG section cutaways on the
-   battle HUD (H8-1 and H6-B), the shipyard (R6) and the debrief; restrained Hollow Sun calibration ticks on targeting, map jumps
+   battle HUD (BDB-2 and H6-B), the shipyard (R6) and the debrief; restrained Hollow Sun calibration ticks on targeting, map jumps
    and loading.
 3. **Five-screen side-by-side sign-off, logos and titles removed:** battle HUD, campaign map, shipyard R6, admiral desk and
    Settings. They share one border, corner and bevel grammar, the same colour meanings and icon weights, and no one-off
@@ -259,7 +280,7 @@ playtest, and it never holds it. Every Tier 3 screen passes these five checks al
 4. **"Remove every card" mockup pass** on the campaign, shipyard and debrief screens: strip bordered card boxes first and bring a
    frame back only where a discrete control needs one; type, monospace tables and spacing carry the rest.
 5. **Utility versus identity, decided up front.** Utility (Settings, key hints, save and load, accessibility, raw hit % tables)
-   stays familiar and quick. Bespoke craft goes to the active ship deck (H8-1 and H8-5), the pinned target card (H6-B), the
+   stays familiar and quick. Bespoke craft goes to the battle deck (BDB-2), the pinned target card (H6-B), the
    shipyard arc bench (R6) and the sector jump map.
 
 #### The Tier 3 kit (issue 3808)
@@ -469,7 +490,7 @@ One screen is one or two build runs and one or two capture runs, plus one Ryan l
 
 ## 8. Current battle screen
 
-The H8-1 orders deck collapses to H8-5. The H6-B target card docks beside it (section 2, RULEBOOK 9.5).
+The BDB-2 deck runs along the foot of the screen. The H6-B target card stands over its range ruler (section 2, RULEBOOK 9.5).
 Keep the enemy's violet markers, the acting enemy's lavender ring and the mint ring under your other ships.
 
 ## 9. Seat

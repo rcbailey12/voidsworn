@@ -350,7 +350,12 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   const t3kit = read('godot/ui/theme/t3_kit.gd');
   check(/func _action_box\(/.test(led) && /"ember"/.test(led) && /T3\.cmd_box\("ember"/.test(led) && /"t3_cmd_ember_normal"/.test(t3kit)
     && fs.existsSync(path.join(ROOT, 'godot/ui/theme/t3/t3_cmd_ember_normal.png')), 'the one saturated ember action button uses authored machined bevel art (R570)');
-  check(/var deck_collapsed := false/.test(led) && /"deck_collapse"/.test(led) && /"deck_collapse":/.test(bg) && /"battle_deck_collapsed"/.test(read('godot/main/main.gd')), 'H8-1 collapses to H8-5 via deck_collapse and persists battle_deck_collapsed in settings (issue 3370)');
+  // Issue 4830: the locked BDB-2 deck is the battle's deck, in its locked sizes. Its four parts sit in files of their own.
+  const bar = read('godot/ui/battle/deck_bar.gd'), orders = read('godot/ui/battle/deck_orders.gd');
+  check(/var range_deck := true/.test(led) && /if range_deck:\r?\n\t\tDeckBar\.lay\(self/.test(led), 'the BDB-2 deck is on (issue 4830)');
+  check(/ACTIONS := 486\.0 \+ GAP \+ 234\.0 \+ GAP \+ 206\.0/.test(bar) && /const GAP := 18\.0/.test(bar) && /const WIDTH := 234\.0/.test(orders) && /const RAIL := 206\.0/.test(orders)
+    && ['DeckFleet', 'DeckGuns', 'DeckOrders'].every(part => new RegExp(`${part}\\.build\\(ledger`).test(bar)), 'the fleet strip, the 486 px range ruler, the 234 px orders and the 206 px right rail keep the BDB-2 sizes');
+  check(/var deck_collapsed := false/.test(led) && /"deck_collapse"/.test(led) && /"deck_collapse":/.test(bg) && /"battle_deck_collapsed"/.test(read('godot/main/main.gd')), 'the old deck and its saved size stay in the code until Ryan has played BDB-2 (issues 3370 and 4830)');
   check(/func _paint_veil\(/.test(led) && /func dark_at\(/.test(led) && /KEEL_VEIL := 0\.94/.test(brand), 'the deck and log report their darkening for readability contrast checks');
   check(fs.existsSync(path.join(ROOT, 'godot/ui/battle/target_card.gd')) && /headless\|ui\/battle\/test\/h5_h6b_hud_check\.gd\|/.test(read('godot/tools/ci/godot_checks.txt')), 'H6-B target card and its headless check exist and are registered (R570, issue 3350)');
   // issue 1374 (R362): board colours come from the one line style's role table (godot/render/line_style.gd)
