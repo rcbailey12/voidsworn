@@ -172,7 +172,7 @@ func style_go_button(b: Button, k: float, role := "primary", size_px := 20.0) ->
 	Kit.wire_sound(b, role)
 
 
-## DRY DOCK, HULL BROKER, REFIT MARKET: the kit's pick (T3.wire_pick), the raised command tab with the ember rim when
+## DRY DOCK, HULL BROKER: the kit's pick (T3.wire_pick), the raised command tab with the ember rim when
 ## picked, exactly as the Admiral Desk's faction tabs and the Career tabs. A little extra side room keeps the R6 tab width.
 func style_tab_button(b: Button, k: float, active: bool) -> void:
 	T3.wire_pick(b, active, k, 20.0)

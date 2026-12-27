@@ -361,7 +361,7 @@ func _check_yard(tag: String) -> void:
 	_new_chorus_run()
 	var grown: Array = C.HULLS.keys().filter(func(h): return C.factionOfTpl(h) == "chorus" and C.jt(C.HULLS[h].get("cost"))).slice(0, 3)
 	var cradle: Yard = await _yard({"id": "SY-CH", "type": "shipyard", "stock": {"hulls": grown, "cap": [], "mods": ["prow"], "sold": [], "late": C.lateStock({"col": 3})}})
-	await _check_orders(cradle, ["buyHull", "buyHull", "buyHull", "lateBuy", "lateBuy", "lateBuy", "buyFitMod", "buyMod"], tag + ", growth cradle")
+	await _check_orders(cradle, ["buyHull", "buyHull", "buyHull", "buyFitMod", "buyMod", "lateBuy", "lateBuy", "lateBuy"], tag + ", growth cradle")
 	await _check_paid_hovers(tag)
 	await _check_repair_price(tag)
 	await _check_enter_target(tag)
@@ -416,29 +416,35 @@ func _new_chorus_run() -> void:
 # A picked order wears no key: its words stay whole and centred, and nothing moves.
 func _check_orders(yard: Yard, wanted: Array, at: String) -> void:
 	var seen := []
-	for tab: String in ["broker", "market"]:
-		yard._set_tab(tab)
-		await _frames(6)
-		var orders := _orders(yard)
-		for b: Button in orders:
-			seen.append(b.get_meta("press_act", ""))
-			var said := "%s, \"%s\"" % [at, b.text]
-			root.gui_release_focus()
-			await _frames(3)
-			var spots := orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y)   # in the list, however it scrolls
-			var sizes := orders.map(func(o): return o.size)
-			var tips := orders.map(func(o): return o.tooltip_text)
-			b.grab_focus()
-			await _frames(3)
-			_check_hovers(orders, tips, b, said)
-			check(orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y) == spots and orders.map(func(o): return o.size) == sizes,
-				said + ": picking it moves no order")
-			_check_face(b, said)
-		var list: Control = yard._broker_box if tab == "broker" else yard._market
-		var bought := _shown(list, "Button").filter(func(b): return b.has_meta("press_act"))
-		check(not bought.is_empty() and bought.all(func(b): return b.get_meta("press_act", "") in SOLD), "%s, %s: no order on sale is missing from this check (%s)" % [at, tab, str(bought.map(func(b): return b.get_meta("press_act", "")))])
-		check(bought.all(func(b): return b.alignment == HORIZONTAL_ALIGNMENT_CENTER), "%s, %s: every purchase is centred on its button" % [at, tab])
+	yard._set_tab("broker")
+	await _check_list(yard, yard._broker_box, seen, at + ", broker")
+	yard._set_tab("drydock")
+	for hex: Button in yard._offers.hexes:
+		hex.pressed.emit()
+		await _check_list(yard, yard._offers.detail, seen, at + ", " + hex.name)
 	check(seen == wanted, "%s: every order on sale was read (%s)" % [at, str(seen)])
+
+func _check_list(yard: Yard, list: Control, seen: Array, at: String) -> void:
+	await _frames(6)
+	var orders := _orders(yard)
+	for b: Button in orders:
+		seen.append(b.get_meta("press_act", ""))
+		var said := "%s, '%s'" % [at, b.text]
+		root.gui_release_focus()
+		await _frames(3)
+		var spots := orders.map(func(o): return o.global_position.y - list.global_position.y)
+		var sizes := orders.map(func(o): return o.size)
+		var tips := orders.map(func(o): return o.tooltip_text)
+		b.grab_focus()
+		await _frames(3)
+		_check_hovers(orders, tips, b, said)
+		check(orders.map(func(o): return o.global_position.y - list.global_position.y) == spots and orders.map(func(o): return o.size) == sizes,
+			said + ": picking it moves no order")
+		_check_face(b, said)
+	var bought := _shown(list, "Button").filter(func(b): return b.has_meta("press_act"))
+	check(not bought.is_empty() and bought.all(func(b): return b.get_meta("press_act", "") in SOLD), at + ": every order on sale is checked")
+	check(bought.all(func(b): return b.alignment == HORIZONTAL_ALIGNMENT_CENTER), at + ": every purchase is centred")
+
 
 
 # The yard's orders in sight that Enter or Space can buy.
@@ -527,13 +533,17 @@ func _check_enter_target(tag: String) -> void:
 			stock["mods"] = []
 			stock["late"] = C.lateStock({"col": 3})
 		var yard: Yard = await _yard({"id": "SY-" + act, "type": "shipyard", "stock": stock})
-		yard._set_tab("broker" if act == "buyHull" else "market")
+		yard._set_tab("broker" if act == "buyHull" else "drydock")
+		if act != "buyHull": yard._offers.hexes[0].pressed.emit()
 		await _frames(6)
 		var orders := _orders(yard)
 		var held: Button = orders.filter(func(b): return b.get_meta("press_act", "") == act)[0]
 		var others := orders.filter(func(b): return b != held)
 		var said := "%s, \"%s\" held" % [tag, held.text]
-		check(others.size() == {"buyHull": 1, "buyFitMod": 3, "buyMod": 3, "lateBuy": 2}[act], "%s: its neighbours are all on sale (%d)" % [said, others.size()])
+		if act != "buyHull":
+			for hex in yard._offers.hexes:
+				if hex != yard._offers.picked: others.append(hex)
+		check(others.size() == (1 if act == "buyHull" else 2), said + ": the neighbouring actions and offers are present")
 		root.gui_release_focus()
 		await _point(held.get_global_rect().get_center())
 		var tips := orders.map(func(b): return b.tooltip_text)
@@ -549,14 +559,15 @@ func _check_enter_target(tag: String) -> void:
 				await _frames(2)
 			await _point(at.get_global_rect().get_center() if at != null else Vector2(2, 2))
 			check(at == null or at.is_hovered(), where + ": it is there")
-			var lit: Button = at if at != null and at.has_meta("yard_preview_args") else (held if at == null and act == "buyHull" else null)   # a picked hull goes back on the bench
+			var lit: Button = at if at != null and at.has_meta("yard_preview_args") else null
+			if act == "buyHull" and at == null: lit = held
+			if act in ["buyFitMod", "buyMod"] and lit == null: lit = yard._offers.picked
 			check(yard._inspected == lit, where + ": the bench reads the offer pointed at")
 			check(held.has_focus(), "%s: the held order keeps the keyboard" % where)
 			_check_hovers(orders, tips, held, where)
 			_check_face(held, where)
 		var what := str(held.get_meta("press_arg", ""))
-		var priced: Button = held if act != "buyFitMod" else orders.filter(func(b): return b.get_meta("press_act", "") == "buyMod")[0]
-		var price := int(priced.text)   # the figure in "Buy 90 cr"
+		var price := int(held.text) if act == "buyHull" else int(yard._offers.picked.get_parent().find_child("PillFigure", true, false).text)
 		var ships: int = C.RUN["fleet"].size()
 		said += ", " + OS.get_keycode_string(key)
 		await _tap(key)
@@ -581,7 +592,8 @@ func _check_ask_twice(tag: String) -> void:
 	C.RUN["credits"] = 999
 	C.RUN["cpCap"] = 40
 	var yard: Yard = await _yard({"id": "SY-TWICE", "type": "shipyard", "stock": {"hulls": [], "cap": [], "mods": [], "sold": [], "late": {"relics": [], "bought": [], "cp": false}}})
-	yard._set_tab("market")
+	yard._set_tab("drydock")
+	yard._offers.hexes[0].pressed.emit()
 	await _frames(6)
 	_orders(yard)[0].grab_focus()
 	await _frames(3)
@@ -609,17 +621,24 @@ func _check_no_money(tag: String) -> void:
 	C.RUN["cores"] = ["harrow"]
 	var yard: Yard = await _yard({"id": "SY-NONE", "type": "shipyard", "stock": {"hulls": ["harrow"], "cap": [], "mods": ["prow"], "sold": [], "late": C.lateStock({"col": 3})}})
 	var read := []
-	for tab: String in ["broker", "market"]:
-		yard._set_tab(tab)
-		await _frames(6)
-		for b: Button in _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in SOLD):
-			var act: String = b.get_meta("press_act", "")
-			if not act in read:
-				read.append(act)
-			b.grab_focus()
-			await _frames(3)
-			check(b.disabled and _shown(b).is_empty(), "%s, no money, \"%s\": it is off and wears no key" % [tag, b.text])
-	check(read == SOLD.slice(0, 2) + ["lateBuy", "buyFitMod", "buyMod"], "%s, no money: every kind of order was read (%s)" % [tag, str(read)])
+	yard._set_tab("broker")
+	await _check_disabled(yard, read, tag)
+	yard._set_tab("drydock")
+	for hex in yard._offers.hexes:
+		hex.pressed.emit()
+		await _check_disabled(yard, read, tag)
+	check(read == SOLD, "%s, no money: every kind of order was read (%s)" % [tag, str(read)])
+
+
+func _check_disabled(yard: Yard, read: Array, tag: String) -> void:
+	await _frames(6)
+	for b: Button in _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in SOLD):
+		var act: String = b.get_meta("press_act", "")
+		if not act in read:
+			read.append(act)
+		b.grab_focus()
+		await _frames(3)
+		check(b.disabled and _shown(b).is_empty(), "%s, no money, '%s': it is off and wears no key" % [tag, b.text])
 
 
 # Where a button draws its words: set in what its own margins leave.

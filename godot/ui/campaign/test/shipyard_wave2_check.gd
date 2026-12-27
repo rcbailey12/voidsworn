@@ -2,8 +2,8 @@ extends SceneTree
 ## Issue 4000 (Tier 3 UI Wave 2B): the Shipyard's spatial consequences and the R177 Say Less trim, headless.
 ## Proves the arc delta ghost against rules.gd cell by cell, the anchored hull-to-hull compare (selected ship, not zero,
 ## and the same commit either way), C Compare by key and key hint, the four tracks (only changed stats move), the CP and
-## refit-slot cells, the funds and limit warnings in the kit's shape (no BLOOD), the wedge and row link, the EQUIPPED
-## recess and the inspected rim, the moved R177 words on their hovers, 17 px and 4.5:1, no overlaps at 90 to 130 percent,
+## refit-slot cells, the funds and limit warnings in the kit's shape (no BLOOD), the wedge and row link, the fitted
+## slot strip and the inspected rim, the moved R177 words on their hovers, 17 px and 4.5:1, no overlaps at 90 to 130 percent,
 ## and that every hover leaves the run, the save, the RNG and the UID counter alone (RULEBOOK 9.9).
 
 const Campaign := preload("res://campaign/campaign.gd")
@@ -72,7 +72,7 @@ func _run() -> void:
 	await _check_compare_toggle()
 	_check_links()
 	await _check_refit_arc()
-	await _check_three_page_workspace()
+	await _check_two_page_workspace()
 	await _check_read_only_sweep()
 	check(_snapshot() == first, "every hover, toggle and wedge above left the run, the save, the RNG and the UID counter alone")
 	await _check_warnings()
@@ -319,9 +319,8 @@ func _check_refit_arc() -> void:
 	await _frames()
 	var yard := _yard()
 	check(yard.selected["uid"] == dread_uid, "the dreadnought is selected")
-	var fit := _button("equip", "0:" + dread_uid)
-	check(fit != null and not fit.disabled, "Swivel Arc Mounts can go on the dreadnought")
-	if fit == null: return
+	var fit := yard._offers.hexes[yard.stock.mods.size()]
+	check(fit.get_meta("offer_hex", {}).get("mod") == "chaser" and not fit.disabled, "Swivel Arc Mounts are in the hold")
 	var before := _snapshot()
 	_hover(fit)
 	var plan := PreviewOp.plan(C, "refit", dread_uid, 0)
@@ -346,8 +345,8 @@ func _check_refit_arc() -> void:
 	_unhover(fit)
 
 
-# ---------------------------------------------------------------- 3-page workspace transitions & live ArmamentWell deltas (issue 4383)
-func _check_three_page_workspace() -> void:
+# ---------------------------------------------------------------- two-tab workspace transitions & live ArmamentWell deltas (issue 4383)
+func _check_two_page_workspace() -> void:
 	await _resize(Vector2i(1920, 1080), 1.0)
 	var yard := _yard()
 	var before := _snapshot()
@@ -381,22 +380,19 @@ func _check_three_page_workspace() -> void:
 	check(broker_dock.position.y >= yard._tab_drawer.get_global_rect().end.y - 1.0
 		and broker_dock.position.y >= yard._inspector_panel.get_global_rect().end.y - 1.0,
 		"Broker bottom FleetDock sits cleanly below the 2-column workspace")
-	yard._set_tab("market")
-	await _frames()
-	check(not yard._stage.visible and not yard._action_well.visible and yard._market_target_head.is_visible_in_tree()
-		and yard._market_target_name.text.contains(str(yard.selected["name"])),
-		"Refit Market closes 3D bay and ActionWell and shows target header for selected ship")
-	_pick(dread_uid)
-	await _frames()
-	check(yard._market_target_name.text.contains(str(C._ship(dread_uid)["name"])),
-		"picking another ship in bottom FleetDock retargets MarketTargetHeader immediately")
 	yard._set_tab("drydock")
 	await _frames()
+	check(yard._offers.is_visible_in_tree() and yard._ship_name_lbl.text == yard.selected.name.to_upper()
+		and yard._plan_on and yard.selected.uid == kept_uid, "Dry Dock shows the picked ship and its offers")
+	_pick(dread_uid)
+	await _frames()
+	check(yard._ship_name_lbl.text == C._ship(dread_uid).name.to_upper() and yard._plan_on
+		and yard._offers.hexes[0].get_meta("yard_preview_args", ["", "", ""])[2] == dread_uid, "the picked ship fills the bay and owns the offers")
 	check(yard._stage.visible and yard._action_well.visible and not yard._tab_drawer.visible and not yard._bottom_dock_host.visible,
 		"returning to Dry Dock restores 3D bay, ActionWell and docked bay FleetDock")
 	_pick(flag_uid)
 	await _frames()
-	check(_snapshot() == before, "3-page workspace transitions leave run, save, RNG and UID alone")
+	check(_snapshot() == before, "two-tab workspace transitions leave run, save, RNG and UID alone")
 
 
 # ---------------------------------------------------------------- RULEBOOK 9.9: every hover on both ships
@@ -541,14 +537,15 @@ func _check_scales() -> void:
 	await _resize(Vector2i(1920, 1080), 1.0)
 
 
-# ---------------------------------------------------------------- the EQUIPPED recess (after a real fit)
+# ---------------------------------------------------------------- the fitted slot strip (after a real fit)
 func _check_equipped() -> void:
 	_pick(dread_uid)
 	await _frames()
+	_yard()._set_tab("drydock")
+	_yard()._offers.show_hold(0)
 	var fit := _button("equip", "0:" + dread_uid)
 	check(fit != null and not fit.disabled, "the fit is still there to commit")
 	if fit == null: return
-	_hover(fit)
 	var plan := PreviewOp.plan(C, "refit", dread_uid, 0)
 	fit.pressed.emit()
 	var dread: Dictionary = C._ship(dread_uid)
@@ -557,13 +554,11 @@ func _check_equipped() -> void:
 	_pick(dread_uid)
 	await _frames()
 	var yard := _yard()
-	var seat: PanelContainer = yard.find_child("EquippedRecess", true, false)
-	check(seat != null and seat.get_meta("t3_style", &"") == &"recess", "fitted refits sit seated in the kit's recess")
-	if seat == null: return
-	var tags := seat.find_children("*", "Label", true, false).filter(func(l): return l.text == "EQUIPPED")
-	check(tags.size() == 1 and tags[0].get_meta("yard_equipped") == "chaser", "the fitted refit wears its EQUIPPED tag")
-	var holds := yard.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "equip")
-	check(holds.all(func(b): return not seat.is_ancestor_of(b)), "the hold's candidates stay apart from the recess")
+	var seat := yard._slot_view.get_parent() as Control
+	check(seat.is_visible_in_tree() and seat.tooltip_text.to_lower().contains(C.modName("chaser").to_lower())
+		and seat.tooltip_text.contains(C.MODULES.chaser.d), "the fitted refit's name and rule stay on its slot")
+	var holds := yard._offers.hexes.filter(func(b): return b.get_meta("offer_hex", {}).get("held", false))
+	check(holds.size() == C.RUN.inventory.size() and not seat.is_ancestor_of(yard._offers), "held candidates stay apart from fitted slots")
 	check(yard._slot_view.get_meta("readout")["now"].text == "1 / %d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells count the fitted refit")
 
 

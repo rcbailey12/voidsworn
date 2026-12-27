@@ -478,6 +478,7 @@ func bought_checks() -> void:
 		C.shipyardScreen(yard)
 		var price: float = C.jsround(float(C.MODULES[REFIT]["cost"]) * C.priceMult())
 		await frames()
+		ui.page_box.find_child("YardOffers", true, false).hexes[0].pressed.emit()
 		click("buyMod", "0", ui.page_box)
 		await reload()
 		var ship = C.RUN["fleet"][0]

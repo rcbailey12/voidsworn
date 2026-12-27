@@ -1,5 +1,5 @@
-# Issue 1484: picture CHO-1, a Sector 3 Chorus shipyard with every price in biomass (refits, Mark upgrades and the late
-# market; issue 4049 Package 2A folded the class refit tracks into the Mark). Headless it only checks the page builds and names biomass on those buttons; with a display it saves the picture.
+# Issue 1484: a Sector 3 Growth Bay. Verify the biomass prices for the Mark, a late offer and a graft.
+# CHO-1 and CHO-2 show the selected offers and their orders.
 #   godot --path godot --rendering-method gl_compatibility --resolution 1280x720 --script res://campaign/test/chorus_biomass_1484_shots.gd -- <out folder>
 extends SceneTree
 
@@ -49,25 +49,30 @@ func _run() -> void:
 		if not campaign.screen_acts().any(func(a): return a[0] == k and a[2] == 1): _fail("no open " + k + " button with 640 biomass and 0 credits"); return
 	ui.render()
 	for i in range(4): await process_frame
-	var words := []
-	for b in ui.find_children("*", "Button", true, false):
-		if b.text.contains(" for ") or b.text.begins_with("Carapace to Mk"): words.append(b.text)
-	for want in ["Grow for", "Graft for", "Carapace to Mk"]:
-		if not words.any(func(t): return t.contains(want) and t.ends_with(" biomass")): _fail("no \"" + want + "\" button names biomass: " + str(words)); return
-	if headless:
-		print("PASS: built CHO-1, biomass prices on refits, Mark upgrades and the late market")
-		quit(0); return
-	if not await _shot("CHO-1_chorus_late_market"): return
-	# CHO-2: scroll down to the grafts for sale
-	var tl = ui.find_children("*", "Label", true, false).filter(func(l): return l.text.to_lower().begins_with("grafts for sale"))
-	if tl.is_empty(): _fail("no grafts for sale section"); return
-	var sp = tl[0].get_parent()
-	while sp != null and not (sp is ScrollContainer): sp = sp.get_parent()
-	if sp == null: _fail("the shipyard page does not scroll"); return
-	sp.scroll_vertical = int(max(0.0, tl[0].global_position.y + float(sp.scroll_vertical) - sp.global_position.y - sp.size.y + 330.0))
-	for i in range(4): await process_frame
-	if not await _shot("CHO-2_chorus_grafts"): return
-	print("Saved CHO-1 and CHO-2")
+	var offers = ui.find_child("YardOffers", true, false)
+	if offers == null or not offers.is_visible_in_tree(): _fail("no Growth Bay offers"); return
+	var mark := campaign.numstr(campaign.mkCost(offers.yard.selected)) + " biomass"
+	if not ui.find_children("*", "Button", true, false).any(func(b): return b.get_meta("press_act", "") == "upgradeMk" and b.is_visible_in_tree() and not b.disabled and b.text.begins_with("Carapace to Mk") and b.text.ends_with(mark)):
+		_fail("no Carapace order at " + mark); return
+	for late in [true, false]:
+		var act := "lateBuy" if late else "buyMod"
+		var found := false
+		for hex: Button in offers.hexes:
+			var data: Dictionary = hex.get_meta("offer_hex", {})
+			if hex.disabled or data.has("kind") != late or data.get("held", false): continue
+			hex.pressed.emit()
+			for i in 4: await process_frame
+			var price: float = data.cost if late else campaign.jsround(float(campaign.MODULES[data.mod].cost) * campaign.priceMult())
+			var cost := campaign.numstr(price)
+			var words: Array = offers.detail.get_node("OfferCost").find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree()).map(func(l): return l.text)
+			if "Biomass" not in words or "-" + cost not in words or campaign.numstr(640 - price) not in words:
+				_fail(act + " has the wrong biomass price or balance: " + str(words)); return
+			var order := "grow for " + cost + " biomass" if late else "store graft"
+			found = offers.detail.find_children("*", "Button", true, false).any(func(b): return b.get_meta("press_act", "") == act and b.is_visible_in_tree() and not b.disabled and b.text.to_lower() == order)
+			if found: break
+		if not found: _fail("no open " + act + " order with the biomass price"); return
+		if not headless and not await _shot("CHO-1_chorus_late_market" if late else "CHO-2_chorus_grafts"): return
+	print("PASS: built CHO-1 and CHO-2 with biomass prices for grafts, Mark upgrades and late offers")
 	quit(0)
 
 func _fail(reason: String) -> void:

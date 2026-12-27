@@ -1,7 +1,7 @@
 extends SceneTree
 ## Issue 4158 (Wave 3B Phase 3A-A): the persistent shipyard bench, headless.
 ##   1. PreviewOp "buyFitMod" is pure (run, save, RNG, UID, stock and the live ship alone) and equals the real purchase.
-##   2. The fleet strip stays on all three tabs; strip, drawer, bay and inspector never overlap or clip at 1920x1080 and
+##   2. The fleet strip stays on both tabs; strip, drawer, bay and inspector never overlap or clip at 1920x1080 and
 ##      2560x1440 at Normal (1.0) and Larger (1.3), nothing reads under 17 design px, no em dash, no boarding or crew words.
 ##   3. The ship picked in the strip is the only target of a market fit: every pick rebuilds the offers for it, a ship that
 ##      cannot take a refit says why, and an order left over from another ship does nothing.
@@ -27,7 +27,7 @@ const Picture := preload("res://tools/picture_provenance.gd")
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES := [1.0, 1.15, 1.3]
-const TABS := ["drydock", "broker", "market"]
+const TABS := ["drydock", "broker"]
 
 var C := Campaign.new()
 var ui: CampaignUI
@@ -186,12 +186,10 @@ func _check_crit(yard: Yard) -> void:
 	var ship: Dictionary = C.RUN["fleet"][1]
 	_pick(ship["uid"])
 	check(C.derive(ship)["crit"] == 0 and C.MODULES["cogitator"]["fx"]["crit"] == 10, "the fixture ship gains 10 points of critical chance")
-	var order: Button = _fits(yard)[0]
-	var card: Node = order
-	while not (card is RefitOfferCard): card = card.get_parent()
-	check(_figure(card, "offer_figure", "crit") == "10%" and _figure(card, "offer_delta", "crit") == "+10%",
-		"the Targeting reckoner row reads 10%% +10%% (%s %s)" % [_figure(card, "offer_figure", "crit"), _figure(card, "offer_delta", "crit")])
-	yard._preview(order.get_meta("yard_preview"), "buyFitMod", ship["uid"], 0, "")
+	yard._set_tab("drydock")
+	yard._offers.hexes[0].pressed.emit()
+	var labels := yard._offers.detail.find_children("*", "Label", true, false).map(func(l): return l.text)
+	check("10%" in labels and "+10%" in labels, "the Targeting reckoner row reads 10%% +10%% (%s)" % [labels])
 	check(yard._delta_stats.text.contains("+10%") and not yard._delta_stats.text.contains("1000%"), "the bench says +10% too: " + yard._delta_stats.text)
 	yard._clear_preview(yard._preview_key)
 	var row := {"stat_key": "crit", "old": 5.0, "new": 15.0, "delta": 10.0}
@@ -239,11 +237,10 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 			var ws_h: float = yard._workspace_col.get_global_rect().size.y
 			if ws_h > 1.0:
 				var col_share: float = insp.size.y / ws_h
-				check(col_share >= 0.78, "%s: Broker/Market columns hold >= 78%% of workspace height (%.1f%%, dock=%.0f of %.0f)" % [tag, col_share * 100.0, dock.size.y, ws_h])
-		if yard._active_tab == "market":
-			check(yard._market_target_head != null and yard._market_target_head.is_visible_in_tree()
-				and yard._market_target_name.text.contains(str(yard.selected["name"])),
-				tag + ": market target header names the picked ship")
+				check(col_share >= 0.78, "%s: Broker columns hold >= 78%% of workspace height (%.1f%%, dock=%.0f of %.0f)" % [tag, col_share * 100.0, dock.size.y, ws_h])
+	if yard._active_tab == "drydock":
+		check(yard._ship_name_lbl.is_visible_in_tree() and yard._ship_name_lbl.text == yard.selected.name.to_upper()
+			and yard._offers.is_visible_in_tree(), tag + ": Dry Dock offers name the picked ship")
 	# Issue 4299: the read-out names another ship on demand, over the cards, and the cards hold still under the pointer.
 	check(not yard._fleet_scroll.summary.is_visible_in_tree(), tag + ": at rest the read-out leaves the room clear")
 	for a in panels:
@@ -269,15 +266,15 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 
 # Issue 4383 R2+R3: explicit ScrollContainer viewport-clipping visibility of bench / 4 tracks / warning slot / guns,
 # automatic inner+outer scroll reset after scrolled Full Specs (without manual test zeroing), affected gun visibility on
-# damage-changing refits, and zero hover layout shift on BOTH Broker and Market (1.0x, 1.15x, 1.3x).
+# damage-changing refits, and zero hover layout shift on both tabs (1.0x, 1.15x, 1.3x).
 func _check_r2_visibility_and_stability() -> void:
-	# 1A. Sunward 5-ship fleet (3-gun flagship): leave scrolled Full Specs -> Broker & Market with NO manual scroll reset.
+	# 1A. Sunward 5-ship fleet (3-gun flagship): leave scrolled Full Specs -> Broker with NO manual scroll reset.
 	_start()
 	for size: Vector2i in SIZES:
 		for scale: float in SCALES:
 			await _resize(size, scale)
 			var yard := _yard()
-			for tab: String in ["broker", "market"]:
+			for tab: String in ["broker"]:
 				yard.state["tab"] = "drydock"
 				yard._tab_buttons["drydock"].pressed.emit()
 				await _frames()
@@ -291,7 +288,7 @@ func _check_r2_visibility_and_stability() -> void:
 				if is_instance_valid(yard.inspector_scroll):
 					yard.inspector_scroll.scroll_vertical = 9999
 				await _frames()
-				# Switch directly to Broker or Market WITHOUT zeroing scrollbars in the test
+				# Switch directly to Broker WITHOUT zeroing scrollbars in the test
 				yard._tab_buttons[tab].pressed.emit()
 				await _frames()
 				var tag := "R3 vis %s %dx%d @ %.2f" % [tab, size.x, size.y, scale]
@@ -329,7 +326,7 @@ func _check_r2_visibility_and_stability() -> void:
 				check(guns_in_view >= need_guns, "%s: %d of %d gun rows fully in viewport without scrolling (need >= %d, arm_view=%s)" % [tag, guns_in_view, gun_rows.size(), need_guns, arm_view])
 				yard._clear_preview(yard._preview_key)
 
-	# 1B. 4-gun Cathedral: scrolled Full Specs -> Market (no manual scroll reset) + damage-changing refit (crystal) hover
+	# 1B. 4-gun Cathedral: scrolled Full Specs -> Dry Dock plan (no manual scroll reset) + damage-changing refit (crystal) hover
 	#     must show the affected lance gun row strictly inside the visible viewport at 1.0x, 1.15x, and 1.3x.
 	_start()
 	stop["stock"]["mods"] = ["crystal", "prow", "magazine"]
@@ -357,23 +354,21 @@ func _check_r2_visibility_and_stability() -> void:
 			await _frames()
 			var tag := "R3 cath %dx%d @ %.2f" % [size.x, size.y, scale]
 			check(yard.inspector_scroll.scroll_vertical > 0, tag + ": Full specs scrolled inner gun list on Cathedral")
-			yard._tab_buttons["market"].pressed.emit()
+			yard._set_tab("broker")
+			yard._set_tab("drydock")
+			if not yard._plan_on: yard._bay3d.pressed.emit()
 			await _frames()
 			check(yard.inspector_scroll.scroll_vertical == 0 and yard._insp_outer_scroll.scroll_vertical == 0,
 				tag + ": leaving scrolled Cathedral Full specs auto-resets inner & outer scrollbars")
-			var fb: Button = null
-			for b: Button in _fits(yard):
-				if str(b.get_meta("press_arg", "")).begins_with("0:"):
-					fb = b
-					break
+			var fb := yard._offers.hexes[0]
+			check(fb.get_meta("offer_hex", {}).get("mod") == "crystal", tag + ": the first offer is the crystal")
 			check(fb != null, tag + ": crystal fit button present")
 			if fb != null:
 				var fargs: Array = fb.get_meta("yard_preview_args", [])
 				yard._preview(str(fargs[0]), str(fargs[1]), str(fargs[2]), int(fargs[3]), str(fargs[4]), false)
 				await _frames()
-				var outer_view: Rect2 = yard._insp_outer_scroll.get_global_rect().grow(1.0)
-				var arm_view: Rect2 = yard.inspector_scroll.get_global_rect().intersection(outer_view).grow(1.0)
-				var gun_rows: Array = yard._live_stats.find_children("*", "Control", true, false).filter(func(n): return n.has_meta("yard_weapon_row"))
+				var arm_view: Rect2 = yard._plan_bay.get_global_rect().grow(1.0)
+				var gun_rows: Array = yard._row_by_weapon.values()
 				var affected: Array = gun_rows.filter(func(n): return n.has_meta("row_line_preview"))
 				check(affected.size() == 1, "%s: hovering crystal projects live damage preview onto Cathedral lance row (got %d)" % [tag, affected.size()])
 				for r: Control in affected:
@@ -381,7 +376,7 @@ func _check_r2_visibility_and_stability() -> void:
 						"%s: affected gun row visible above the fold during damage-changing fit (%s in %s)" % [tag, r.get_global_rect(), arm_view])
 				yard._clear_preview(yard._preview_key)
 
-	# 2. Zero hover layout shift across Dry Dock hover -> exit -> Broker & Market switch -> first hover -> exit
+	# 2. Zero hover layout shift across Dry Dock hover -> exit -> Broker switch -> first hover -> exit
 	for fac_case: Dictionary in [
 		{"fac": "chorus", "adm": "matriarch", "hulls": ["b_razor_e", "b_brood", "b_razor_s"]},
 		{"fac": "sunward", "adm": "vex", "hulls": ["cathedral", "ascendant", "warden", "harrow", "penitent"]},
@@ -404,7 +399,7 @@ func _check_r2_visibility_and_stability() -> void:
 			for scale: float in SCALES:
 				await _resize(size, scale)
 				var yard := _yard()
-				for shop_tab: String in ["broker", "market"]:
+				for shop_tab: String in ["broker", "drydock"]:
 					yard.state["tab"] = "drydock"
 					yard._tab_buttons["drydock"].pressed.emit()
 					await _frames()
@@ -413,7 +408,7 @@ func _check_r2_visibility_and_stability() -> void:
 					await _frames()
 					yard._fleet_scroll.tell("")
 					await _frames()
-					# Switch to Broker / Market and record resting bounds before first hover
+					# Switch to tabs and record resting bounds before first hover
 					yard._tab_buttons[shop_tab].pressed.emit()
 					await _frames()
 					var rest_insp: Rect2 = yard._inspector_panel.get_global_rect()
@@ -438,7 +433,7 @@ func _check_r2_visibility_and_stability() -> void:
 	await _resize(Vector2i(1920, 1080), 1.0)
 
 
-# 6-faction longest-name stress check across 1080p/1440p (1.0x/1.15x/1.3x) and 1280x1024 (1.0x) on all 3 pages (issue 4383).
+# 6-faction longest-name stress check across 1080p/1440p (1.0x/1.15x/1.3x) and 1280x1024 (1.0x) on both pages (issue 4383).
 func _check_six_faction_stress() -> void:
 	var stress_specs := [
 		{"fac": "sunward", "adm": "vex", "hulls": ["ascendant", "cathedral", "vs_harrow_t"], "ship_name": "Sunward Martyr of the Ninth Pyre"},
@@ -538,26 +533,25 @@ func _check_apart(parts: Array, tag: String) -> void:
 func _check_retarget() -> void:
 	await _resize(Vector2i(1920, 1080), 1.0)
 	var yard := _yard()
-	yard._tab_buttons["market"].pressed.emit()
+	yard._set_tab("drydock")
 	await _frames()
 	var before := _snapshot()
 	var refused := 0
 	for ship: Dictionary in C.RUN["fleet"]:
 		_pick(ship["uid"])
-		var orders := _fits(yard)
-		check(orders.size() == 4, "each offer has one direct fit for %s (%d)" % [ship["name"], orders.size()])
-		for i in orders.size():
-			var b: Button = orders[i]
+		var slots: int = yard.stock.mods.size()
+		check(slots == 4 and yard._offers.hexes.size() >= slots, "four refit offers for %s" % ship.name)
+		for i in slots:
+			var b := _fit(yard, i)
 			var module: String = stop["stock"]["mods"][i]
-			check(b.text == "Buy & fit on " + ship["name"] and b.get_meta("press_arg") == "%d:%s" % [i, ship["uid"]], "the order names and targets the picked ship: " + b.text)
+			check(b.text == "Equip" and b.get_meta("press_arg", "") == "%d:%s" % [i, ship.uid] and yard._ship_name_lbl.text == ship.name.to_upper(), "Equip targets the named ship")
 			var can: bool = C.canFitModule(ship, module)
 			check(b.disabled != can, "%s on %s is offered exactly when it fits" % [module, ship["name"]])
 			if not can:
 				refused += 1
 				check(b.tooltip_text.contains(C.fitBlock(ship, module)), "%s: a refused fit says why" % b.text)
-			var card: Node = b
-			while not (card is RefitOfferCard): card = card.get_parent()
-			check(card.figures.visible == (can and module != "chaser"), "%s on %s: the row carries its change only when there is one" % [module, ship["name"]])
+			var gauges := yard._offers.detail.find_children("SmoothGauge*", "Panel", true, false)
+			check((not gauges.is_empty()) == (can and module != "chaser"), "%s on %s: the row carries its change only when there is one" % [module, ship.name])
 	check(refused >= 2, "the fixture has ships that cannot take an offer (%d)" % refused)
 	check(_snapshot() == before, "picking every ship leaves the run alone")
 
@@ -565,8 +559,8 @@ func _check_retarget() -> void:
 	var a: Dictionary = C.RUN["fleet"][0]
 	var b_ship: Dictionary = C.RUN["fleet"][3]
 	_pick(a["uid"])
-	var stale: Button = _fits(yard)[0]
-	var fresh_wrong := yard._campaign_button("Buy & fit on " + a["name"], "buyFitMod", "0:" + str(a["uid"]), "prow")
+	var stale: Button = _fit(yard, 0)
+	var fresh_wrong := yard._campaign_button("Equip", "buyFitMod", "0:" + str(a["uid"]), "prow")
 	yard.add_child(fresh_wrong)
 	_pick(b_ship["uid"])
 	before = _snapshot()
@@ -574,9 +568,9 @@ func _check_retarget() -> void:
 	fresh_wrong.pressed.emit()
 	check(_snapshot() == before, "an order bound to another ship than the picked one does nothing")
 	fresh_wrong.queue_free()
-	var order: Button = _fits(yard)[0]
-	yard._preview(order.get_meta("yard_preview"), "buyFitMod", b_ship["uid"], 0, "")
-	check(yard._tracks["hull"]["col"].get_meta("track_state") == "gain" and yard._funds["mark"].visible, "hovering the order projects the fit and its price on the bench")
+	var order: Button = _fit(yard, 0)
+	var cost := yard._offers.detail.get_node("OfferCost")
+	check(yard._tracks.hull.col.get_meta("track_state", "") == "gain" and cost.is_visible_in_tree() and not yard._funds["mark"].visible, "picking the offer projects hull and shows its price once")
 	check(_snapshot() == before, "and the hover changes nothing")
 	var want := PreviewOp.plan(C, "buyFitMod", b_ship["uid"], 0)
 	var funds := float(C.RUN["credits"])
@@ -585,8 +579,8 @@ func _check_retarget() -> void:
 	check(is_equal_approx(b_ship["hp"], want["ship"]["hp"]), "with the projected hull")
 	await _resize(Vector2i(1920, 1080), 1.0)
 	yard = _yard()
-	check(yard.selected["uid"] == b_ship["uid"] and yard._active_tab == "market", "the same ship and tab stay picked after the purchase")
-	check(_fits(yard).size() == 3, "a sold offer keeps its row and loses its orders")
+	check(yard.selected["uid"] == b_ship["uid"] and yard._active_tab == "drydock", "the same ship stays picked after the purchase")
+	check(yard._offers.hexes[0].disabled and yard._offers.hexes.filter(func(b): return not b.disabled).size() == 3, "a sold offer keeps its row and loses its orders")
 
 
 # ---------------------------------------------------------------- 4: hull offers against the picked ship, on the bench
@@ -768,7 +762,8 @@ func _capture(out: String) -> void:
 			var yard := _yard()
 			for tab in TABS:
 				yard._tab_buttons[tab].pressed.emit()
-				_pick(C.RUN["fleet"][3 if tab == "market" else 0]["uid"])
+				_pick(C.RUN["fleet"][3 if tab == "drydock" else 0]["uid"])
+				if tab == "drydock": yard._offers.hexes[0].pressed.emit()
 				await create_timer(1.0).timeout
 				await RenderingServer.frame_post_draw
 				var file := "SY4158_%s_%d_%d.png" % [tab, size.y, int(scale * 100.0)]
@@ -781,8 +776,11 @@ func _offer_cards(yard: Yard) -> Array:
 	return yard._tab_drawer.find_children("*", "VBoxContainer", true, false).filter(func(n): return n is ShipOfferCard and n.is_visible_in_tree())
 
 
-func _fits(yard: Yard) -> Array:
-	return yard._market.find_children("*", "Button", true, false).filter(func(b): return b.has_meta("press_act") and b.get_meta("press_act") == "buyFitMod")
+func _fit(yard: Yard, slot: int) -> Button:
+	yard._offers.hexes[slot].pressed.emit()
+	var orders := yard._offers.detail.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "buyFitMod")
+	check(orders.size() == 1, "each offered refit has one direct fit order")
+	return orders[0]
 
 
 func _order(yard: Yard, act: String) -> Button:

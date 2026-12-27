@@ -282,9 +282,13 @@ func _check_salvage(tag: String) -> void:
 		var lines := _shown(picks[i], "*", "Label").filter(func(l): return l.get_meta("text_role", "") == "consequence")
 		check(lines.size() == 1 and lines[0].text == _in_words(all[i]), "%s: the payment pick says %s in one line (%s)" % [tag, all[i], lines.map(func(l): return l.text)])
 		check(lines.all(_whole) and _one_line(picks[i].tooltip_text) == _rule(all[i]), "%s: %s is whole, its rule on the hover" % [tag, all[i]])
-	var yard := await _open_market(all, [])
+	var yard := await _open_offers(all, [])
 	for id: String in all:
-		var says: Array = _shown(yard, "*", "Label").filter(func(l): return l.text == _in_words(id))
+		var hexes: Array = yard._offers.hexes.filter(func(b): return b.get_meta("offer_hex", {}).get("r") == id)
+		check(hexes.size() == 1 and _one_line(hexes[0].tooltip_text).ends_with(_rule(id)), "%s: %s has its whole rule on the hex" % [tag, id])
+		if hexes.is_empty() or hexes[0].disabled: continue
+		hexes[0].pressed.emit()
+		var says: Array = _shown(yard._offers.detail, "*", "Label").filter(func(l): return l.text == _in_words(id))
 		check(says.size() == 1 and _one_line(says[0].tooltip_text) == _rule(id) and says[0].mouse_filter != Control.MOUSE_FILTER_IGNORE, "%s: the late market sells %s in one line, its rule on the hover" % [tag, id])
 	C.RUN["relics"] = all.duplicate()
 	var strip := BuildStrip.make(C, k, false, 99)
@@ -304,7 +308,7 @@ func _check_salvage(tag: String) -> void:
 	C.RUN["boons"] = []
 
 
-func _open_market(relics: Array, refits: Array, held := []) -> Control:
+func _open_offers(relics: Array, refits: Array, held := []) -> Control:
 	C.modal_d = null
 	C.RUN["sector"] = 3
 	C.RUN["credits"] = 9000
@@ -314,7 +318,7 @@ func _open_market(relics: Array, refits: Array, held := []) -> Control:
 	ui.render()
 	await _frames()
 	var yard: Control = ui.page_box.get_children().filter(func(p): return "inspector_scroll" in p and not p.is_queued_for_deletion())[0]
-	yard._set_tab("market")
+	yard._set_tab("drydock")
 	await _frames()
 	return yard
 
@@ -511,7 +515,7 @@ func _check_yard_keys(tag: String) -> void:
 	for at in ids.size():
 		var pair := [ids[at], ids[(at + 1) % ids.size()]]
 		var held: Array = C.RELICS.keys().filter(func(id): return not id in pair).slice(0, 9)
-		var yard := await _open_market(pair, C.MODULES.keys().slice(0, 17 if at == 0 else 1), held)
+		var yard := await _open_offers(pair, C.MODULES.keys().slice(0, 17 if at == 0 else 1), held)
 		check(_shown(yard, "BuildStrip").size() == 1, tag + ": the yard shows what the run holds")
 		await _read_buys(yard, pair, tag)
 		if at == 0: await _check_yard_mouse(yard, pair, tag)
@@ -520,34 +524,38 @@ func _check_yard_keys(tag: String) -> void:
 
 
 func _read_buys(yard: Control, pair: Array, tag: String) -> void:
-	var buys := _tagged(yard, "lateBuy").filter(func(b): return b.get_meta("press_arg", "") != "cp")
-	check(buys.size() == pair.size(), "%s: the late market sells %s (%d)" % [tag, pair, buys.size()])
-	if buys.size() != pair.size(): return
+	var pieces: Array = yard._offers.hexes.filter(func(b): return b.get_meta("offer_hex", {}).has("r"))
+	check(pieces.size() == pair.size(), "%s: the late market sells %s (%d)" % [tag, pair, pieces.size()])
+	if pieces.size() != pair.size(): return
 	await _point(Vector2(3, 3))
-	buys[0].grab_focus()
-	await _press(KEY_SHIFT)
-	check(_keys_problem(buys[0], _rule(pair[0])) == "", "%s: Buy %s on the keys: %s" % [tag, pair[0], _keys_problem(buys[0], _rule(pair[0]))])
-	for i in range(1, buys.size()):
-		await _press(KEY_TAB)
-		check(_keys_problem(buys[i], _rule(pair[i])) == "", "%s: Tab to Buy %s: %s" % [tag, pair[i], _keys_problem(buys[i], _rule(pair[i]))])
-	for _step in 3: await _press(KEY_TAB)
-	for i in range(buys.size() - 1, -1, -1):   # back up the list, so that each comes in at its top
-		for _step in 8:
-			if root.gui_get_focus_owner() == buys[i]: break
-			await _press(KEY_TAB, true)
-		check(_keys_problem(buys[i], _rule(pair[i])) == "", "%s: back to Buy %s: %s" % [tag, pair[i], _keys_problem(buys[i], _rule(pair[i]))])
-	check(buys.all(func(b): return b.find_children("*", "Label", true, false).is_empty()), tag + ": the Buy buttons hold no words but their own")
+	pieces[0].grab_focus()
+	for i in [0, 1, 0]:
+		if not pieces[i].has_focus():
+			for step in 5:
+				await _press(KEY_TAB, true)
+				if pieces[i].has_focus(): break
+		check(pieces[i].has_focus(), tag + ": Tab reaches " + pair[i])
+		await _press(KEY_ENTER, false, 5)
+		var buys := _tagged(yard._offers.detail, "lateBuy")
+		check(buys.size() == 1 and buys[0].get_meta("press_arg", "") == "relic:" + pair[i], tag + ": Buy targets " + pair[i])
+		if buys.size() != 1: return
+		for step in 4:
+			await _press(KEY_TAB)
+			if buys[0].has_focus(): break
+		var bad := _keys_problem(buys[0], _rule(pair[i]))
+		check(bad == "", "%s: Tab to Buy %s: %s" % [tag, pair[i], bad])
+		check(buys[0].find_children("*", "Label", true, false).is_empty(), tag + ": Buy holds no words but its own")
 
 
 # From the first Buy, with the keys on it.
 func _check_yard_mouse(yard: Control, pair: Array, tag: String) -> void:
 	var buys := _tagged(yard, "lateBuy")
 	var says: Label = _shown(yard, "*", "Label").filter(func(l): return l.text == _in_words(pair[0]))[0]
-	yard.market_scroll.scroll_vertical = 0   # its line had gone out of sight over Buy
+	yard._offers.scroll.scroll_vertical = 0
 	await _frames(2)
 	await _point(_in_sight(says).get_center())
 	check(root.gui_get_hovered_control() == says and buys[0].has_focus() and _open_rules().is_empty(), tag + ": the hover on the piece's own line takes the rule away")
-	var rows := _shown(yard, "*", "Control").filter(func(c): return c.has_meta("yard_weapon_row") and _in_sight(c).has_area())
+	var rows: Array = yard._row_by_weapon.values().filter(func(c): return _in_sight(c).has_area())
 	check(not rows.is_empty() or yard._narrow_scroll != null, tag + ": the ship's armament rows are in sight")
 	if not rows.is_empty():   # the ship's rail opens a hover card of its own
 		await _point(_in_sight(rows[0]).get_center())
@@ -555,18 +563,22 @@ func _check_yard_mouse(yard: Control, pair: Array, tag: String) -> void:
 	await _point(Vector2(3, 3))
 	check(_open_rules().size() == 1, tag + ": the pointer gone, the rule is back")
 	# Scrolled by the wheel, the keys stay on Buy. Its rule goes with it, and never lies over a button on the way.
-	var boxes: Array = [yard.market_scroll] + ([yard._narrow_scroll] if yard._narrow_scroll != null else [])
+	var boxes: Array = [yard._narrow_scroll if yard._compact else yard._insp_outer_scroll]
+	check(buys[0].has_focus() and _in_sight(buys[0]).has_area(), tag + ": scrolling through offers keeps Buy in view")
 	for box: ScrollContainer in boxes:
 		var from := box.scroll_vertical
 		var gone := false
 		for step in 40:
-			box.scroll_vertical = from + step * T3.px(24, k)
+			box.scroll_vertical = maxi(0, from - step * T3.px(24, k))
 			await _frames(2)
 			gone = not _in_sight(buys[0]).has_area()
 			if gone: break
 			var bad := _keys_problem(buys[0], _rule(pair[0]))
 			check(bad == "", "%s: %s scrolled %d, Buy still in sight: %s" % [tag, box.name, box.scroll_vertical, bad])
-		check(gone and buys[0].has_focus() and _open_rules().is_empty(), "%s: Buy scrolled out of sight takes its rule along (%d open)" % [tag, _open_rules().size()])
+		if from > buys[0].get_global_rect().size.y + 6:
+			check(gone and buys[0].has_focus() and _open_rules().is_empty(), "%s: scrolling Buy out of sight takes its rule along" % tag)
+		else:
+			check(buys[0].has_focus() and _open_rules().size() == 1, tag + ": Buy fits without scrolling and keeps its rule")
 		box.scroll_vertical = from
 		await _frames(2)
 		check(_keys_problem(buys[0], _rule(pair[0])) == "", "%s: scrolled back, the rule is back: %s" % [tag, _keys_problem(buys[0], _rule(pair[0]))])

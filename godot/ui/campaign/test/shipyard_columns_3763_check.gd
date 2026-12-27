@@ -130,7 +130,7 @@ func _tip(yard: Yard, tag: String) -> void:
 	if card == null:
 		return
 	var tr := card.get_global_rect()
-	for pair in [[yard.market_scroll, "market"], [yard.inspector_scroll, "inspector"]]:
+	for pair in [[yard.market_scroll, "broker"], [yard.inspector_scroll, "inspector"]]:
 		var sc := pair[0] as ScrollContainer
 		if sc == null or not is_instance_valid(sc):
 			check(false, "%s: the %s scroll exists for the tip check" % [tag, pair[1]])
@@ -154,10 +154,9 @@ func _pass(ships: int) -> void:
 		_column(yard.inspector_scroll, "inspector", tag)
 		if res in WHOLE_SPECS_AT:
 			_specs_whole(yard, tag)
-		for tab_id: String in ["broker", "market"]:
-			yard._set_tab(tab_id)
-			await settle(4)
-			_column(yard.market_scroll, "market(" + tab_id + ")", tag)
+		yard._set_tab("broker")
+		await settle(4)
+		_column(yard.market_scroll, "broker", tag)
 		yard._set_tab("drydock")
 		await settle(4)
 

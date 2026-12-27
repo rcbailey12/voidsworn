@@ -331,7 +331,7 @@ func _tabs() -> void:
 		var tabs: Dictionary = yard._tab_buttons
 		check(_bar_now(bar) == _bar_goal(tabs["drydock"], yard.k), "Y2: at %s the bar opens under the open tab (%s, want %s)" % [tag, _bar_now(bar), _bar_goal(tabs["drydock"], yard.k)])
 		for by in ["click", "key"]:
-			for id in ["market", "broker", "drydock"]:
+			for id in ["broker", "drydock"]:
 				var places: Array = tabs.values().map(func(b): return b.get_global_rect())
 				var seen := {"steps": {}, "still": true}
 				if by == "click": click(centre(tabs[id]))
@@ -343,16 +343,16 @@ func _tabs() -> void:
 					seen.still = seen.still and tabs.values().map(func(b): return b.get_global_rect()) == places)
 				check(yard._active_tab == id and there and (seen.steps.size() >= 3 or not slowly) and seen.still, "Y2: at %s the bar slides to %s by %s and no tab moves (%d places)" % [tag, id, by, seen.steps.size()])
 		main.settings["reduce_motion"] = true
-		click(centre(tabs["market"]))
+		click(centre(tabs["broker"]))
 		await frames(2)
-		check(_bar_now(bar) == _bar_goal(tabs["market"], yard.k), "Y2: at %s it is there at once under Reduce Motion" % tag)
+		check(_bar_now(bar) == _bar_goal(tabs["broker"], yard.k), "Y2: at %s it is there at once under Reduce Motion" % tag)
 		main.settings["reduce_motion"] = false
 		check(_state() == before, "S: at %s the tabs changed nothing in the run or the profile" % tag)
 	# a second pick while the first still slides
 	await slow()
 	var yard := _yard()
 	click(centre(yard._tab_buttons["drydock"]))
-	await until(func(): return yard._tab_bar.bar.position.x < yard._tab_buttons["market"].position.x - 10.0)
+	await until(func(): return yard._tab_bar.bar.position.x < yard._tab_buttons["broker"].position.x - 10.0)
 	click(centre(yard._tab_buttons["broker"]))
 	check(await until(func(): return _bar_now(yard._tab_bar) == _bar_goal(yard._tab_buttons["broker"], yard.k)), "Y2: a second pick half way ends exactly under the last one")
 	root.size = Vector2i(1920, 1080)

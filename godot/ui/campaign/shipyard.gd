@@ -8,9 +8,8 @@ extends MarginContainer
 ## move), forecast pins and hatches on their bars, the CP and refit-slot cells, the funds left and one warning line, the
 ## arc delta ghost on the bench, and C Compare for Hull Broker offers against an owned ship. Hovering a cone lights its
 ## armament row and the reverse. Every projection reads PreviewOp plans only (RULEBOOK 9.9).
-## Issue 4158 (Phase 3A-A, Ryan's pick LD-07): the fleet strip stays along the bottom of the bay on all three tabs, and
-## offers are wide rows with art and their change written in. The ship picked in the strip is the only target: every pick
-## rebuilds the market for it, and an order made for another ship does nothing.
+## The fleet strip stays on both tabs. Picking a ship rebuilds its Dry Dock offers.
+## An order made for another ship does nothing.
 ## Issue 4805 (Pack 2 F1b, picks FR-A and FR-B): Dry Dock opens on the plan bay. The bench's own arc diagram fills it, and each gun
 ## is a card pinned to its mounts. The gantry waits behind the 3D view button, and a narrow window keeps the gantry and the bench.
 
@@ -30,10 +29,8 @@ const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const FleetCardStrip := preload("res://ui/campaign/fleet_card_strip.gd")
 const ShipOfferCard := preload("res://ui/campaign/ship_offer_card.gd")
 const FactionCatalog := preload("res://ui/campaign/faction_catalog.gd")
-const RefitOfferCard := preload("res://ui/campaign/refit_offer_card.gd")
 const Dialog := preload("res://ui/campaign/t3_dialog.gd")
 const BuildStrip := preload("res://ui/campaign/build_strip.gd")
-const RewardCard := preload("res://ui/campaign/reward_card.gd")
 const YardOffers := preload("res://ui/campaign/yard_offers.gd")
 
 const TRACK_W := 176.0           # design px: the compare tracks' column beside the 280 px arc diagram on the bench
@@ -104,12 +101,6 @@ var _bay_host: Control
 var _bottom_dock_host: VBoxContainer
 var _tab_drawer: PanelContainer
 var _broker_box: VBoxContainer
-var _market_box: VBoxContainer
-var _market_target_head: VBoxContainer
-var _market_target_name: Label
-var _market_target_slots: Label
-var _refits: VBoxContainer
-var _market: VBoxContainer
 var _hull_offers: Control
 var _hull_cards: Array[ShipOfferCard] = []
 var _inspector_panel: PanelContainer
@@ -234,8 +225,10 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	stock = _page["data"]["node"]["stock"]
 	_active_tab = str(state.get("tab", "drydock"))
 	_compare = bool(state.get("compare", true))
-	if not (_active_tab in ["drydock", "broker", "market"]):
+	if not (_active_tab in ["drydock", "broker"]):
+		if _active_tab == "market": _reveal_offers.call_deferred()
 		_active_tab = "drydock"
+		state["tab"] = _active_tab
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	var view: Vector2 = ui.get_viewport().get_visible_rect().size
@@ -246,12 +239,12 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	_available = available
 	_compact = available < 1180.0
 	_narrow_specs = available < 1320.0
-	_insp_w = 468.0 if _narrow_specs else 512.0   # proportional stretch ratios govern Dry Dock (38%) and Broker/Market (45%)
+	_insp_w = 468.0 if _narrow_specs else 512.0   # proportional stretch ratios govern Dry Dock (38%) and Broker (45%)
 	for side in ["top", "left", "right", "bottom"]:
 		add_theme_constant_override("margin_" + side, 0)
 	draw.connect(func(): draw_rect(Rect2(Vector2.ZERO, size), SYTheme.SCREEN_BG))
 
-	# Dedicated Tier 3 gunmetal backdrop behind Broker & Market (visible while the 3D bay is closed).
+	# Dedicated Tier 3 gunmetal backdrop behind Broker (visible while the 3D bay is closed).
 	_backdrop = T3.console_backdrop(k)
 	_backdrop.visible = _active_tab != "drydock"
 	add_child(_backdrop)
@@ -292,8 +285,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		layout.size_flags_vertical = SIZE_EXPAND_FILL
 		workspace_col.add_child(layout)
 
-	# Dedicated 3-Page Workspace (issue 4383): Dry Dock owns the full 3D GantryBay + docked bottom FleetDock;
-	# Hull Broker and Refit Market close the 3D bay and expand _tab_drawer + _inspector_panel over a full-width FleetDock.
+	# Hull Broker closes the bay and moves the fleet strip below the drawer and inspector.
 	_mid_area = _column(12) if _compact else _row(12)
 	_mid_area.size_flags_horizontal = SIZE_EXPAND_FILL
 	_mid_area.size_flags_vertical = SIZE_EXPAND_FILL
@@ -310,33 +302,8 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	if _compact:
 		market_scroll.custom_minimum_size.y = px(260)
 	_tab_drawer.add_child(market_scroll)
-	var drawer_body := _column(10)
-	market_scroll.add_child(drawer_body)
-
 	_broker_box = _column(8)
-	drawer_body.add_child(_broker_box)
-	_market_box = _column(8)
-	drawer_body.add_child(_market_box)
-	_market_target_head = _column(6)
-	_market_target_head.name = "MarketTargetHeader"
-	var target_row := _row(12)
-	target_row.size_flags_horizontal = SIZE_EXPAND_FILL
-	_market_target_head.add_child(target_row)
-	_market_target_name = Kit.label("", 18, k, SYTheme.TEXT, Kit.medium_font(), true, 80)
-	_market_target_name.name = "MarketTargetName"
-	_market_target_name.size_flags_horizontal = SIZE_EXPAND_FILL
-	target_row.add_child(_market_target_name)
-	_market_target_slots = Kit.label("", 17, k, SYTheme.TEXT2, Kit.mono_font(), false)
-	_market_target_slots.name = "MarketTargetSlots"
-	_market_target_slots.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_market_target_slots.size_flags_vertical = SIZE_SHRINK_CENTER
-	target_row.add_child(_market_target_slots)
-	_market_target_head.add_child(_divider())
-	_market_box.add_child(_market_target_head)
-	_refits = _column(6)
-	_market_box.add_child(_refits)
-	_market = _column(8)
-	_market_box.add_child(_market)
+	market_scroll.add_child(_broker_box)
 	_build_broker()
 
 	_bay_host = Control.new()
@@ -350,7 +317,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	bay_col.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_bay_host.add_child(bay_col)
 
-	# The fleet strip: bottom of the 3D bay on Dry Dock, full-width docked strip below the 2-column workspace on Broker / Market.
+	# The fleet strip: bottom of the 3D bay on Dry Dock, full-width docked strip below the 2-column workspace on Broker.
 	_fleet_scroll = FleetCardStrip.new()
 	_fleet_scroll.name = "FleetCardScroll"
 	_fleet_scroll.over_scene = not _compact
@@ -425,8 +392,6 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	if first != null:
 		_select(first, false)
 	else:
-		_update_market_target_head()
-		_build_offers()
 		_inspector.add_child(_word("No bio-ships in the bio-fleet." if C._is_chorus() else "No ships in the fleet.", GS.TEXT2))
 
 
@@ -515,7 +480,7 @@ func _build_head(page: VBoxContainer) -> void:
 	var gains := "carapace and damage" if is_ch else "hull, shields and damage"   # issue 4597: no bio-ship has shields
 	Kit.append_text(_details_box, "%s %s %s per 2 %s, rounded up. A Mark upgrade adds 20%% %s. New %s come with a fresh %s." % [service, rate, unit, plating, gains, hull_word, rank], "Shipyard list", "detail", k)
 
-	# Top-center: DRY DOCK | HULL BROKER | REFIT MARKET tabs
+	# Top-center: DRY DOCK and HULL BROKER
 	var tab_col := _column(8)
 	tab_col.size_flags_horizontal = SIZE_SHRINK_CENTER
 	tab_col.size_flags_vertical = SIZE_SHRINK_BEGIN
@@ -523,15 +488,12 @@ func _build_head(page: VBoxContainer) -> void:
 	tab_strip.alignment = BoxContainer.ALIGNMENT_CENTER
 	tab_col.add_child(tab_strip)
 	var broker_n := _broker_offer_count()
-	var market_n := _market_offer_count()
+	var offer_n := _offer_count()
+	var dock := "GROWTH BAY" if is_ch else "DRY DOCK"
+	var broker := "BIO-SHIP BROKER" if is_ch else "HULL BROKER"
 	var tab_names: Array = [
-		["drydock", "GROWTH BAY", "GROWTH BAY"],
-		["broker", "BIO-SHIP BROKER (%d)" % broker_n if broker_n > 0 else "BIO-SHIP BROKER", "BIO-SHIP BROKER"],
-		["market", "GRAFT MARKET (%d)" % market_n if market_n > 0 else "GRAFT MARKET", "GRAFT MARKET"],
-	] if is_ch else [
-		["drydock", "DRY DOCK", "DRY DOCK"],
-		["broker", "HULL BROKER (%d)" % broker_n if broker_n > 0 else "HULL BROKER", "HULL BROKER"],
-		["market", "REFIT MARKET (%d)" % market_n if market_n > 0 else "REFIT MARKET", "REFIT MARKET"],
+		["drydock", "%s (%d)" % [dock, offer_n] if offer_n > 0 else dock, dock],
+		["broker", "%s (%d)" % [broker, broker_n] if broker_n > 0 else broker, broker],
 	]
 	for spec in tab_names:
 		var tid: String = spec[0]
@@ -706,7 +668,7 @@ func _broker_offer_count() -> int:
 	return (hulls.size() if hulls is Array else 0) + _captured().size() + (cores.size() if cores is Array else 0)
 
 
-func _market_offer_count() -> int:
+func _offer_count() -> int:
 	var count := 0
 	var mods: Array = stock.get("mods", [])
 	var sold: Array = stock.get("sold", [])
@@ -720,16 +682,30 @@ func _market_offer_count() -> int:
 	return count
 
 
+func _reveal_offers() -> void:
+	if not is_inside_tree(): return
+	await get_tree().process_frame
+	if is_instance_valid(_offers) and _offers.is_visible_in_tree():
+		var outer := _narrow_scroll if _compact else _insp_outer_scroll
+		if is_instance_valid(outer): outer.ensure_control_visible(_offers.scroll)
+
+
 func _set_tab(tab_id: String) -> void:
 	_hide_weapon_hover()
+	if tab_id == "market":
+		_reveal_offers.call_deferred()
+		tab_id = "drydock"
+	if not _tab_buttons.has(tab_id): return
 	if _active_tab == tab_id:
 		return
+	if _page.erase("confirmLateCp") and is_instance_valid(_offers) and _offers.picked:
+		_offers._pick(_offers.picked)
 	var was_drydock := _active_tab == "drydock"
 	_clear_preview(_preview_key, was_drydock)
 	_active_tab = tab_id
 	state["tab"] = tab_id
 	if tab_id != "drydock" and is_instance_valid(market_scroll):
-		market_scroll.scroll_vertical = 0   # both lists share the drawer: each opens at its top
+		market_scroll.scroll_vertical = 0
 	if is_instance_valid(_insp_outer_scroll):
 		_insp_outer_scroll.scroll_vertical = 0
 	if is_instance_valid(inspector_scroll):
@@ -780,8 +756,6 @@ func _apply_tab(tab_id: String) -> void:
 		_tab_drawer.visible = not is_drydock
 	if is_instance_valid(_broker_box):
 		_broker_box.visible = tab_id == "broker"
-	if is_instance_valid(_market_box):
-		_market_box.visible = tab_id == "market"
 	if is_instance_valid(_action_well):
 		_action_well.visible = is_drydock
 	if not is_drydock:
@@ -889,7 +863,9 @@ func _mount_plan(on: bool) -> void:
 	if is_instance_valid(_offers):
 		_reparent(_offers, _plan_stack if on and _available >= 1400 else _insp_body_host)
 		_offers.visible = _active_tab == "drydock" and not _offers.hexes.is_empty()
-		if _offers.visible: _offers.preview_pick()
+		if _offers.visible:
+			_offers.preview_pick()
+			_offers.fit_rows.call_deferred()
 	_seat_plan()
 	_lay_plan()
 
@@ -1110,6 +1086,8 @@ func _build_bay() -> Control:
 func _select(ship: Dictionary, keep_focus: bool) -> void:
 	_hide_weapon_hover()
 	_clear_preview(_preview_key, false)
+	if state.get("uid", ship.uid) != ship.uid:
+		_page.erase("confirmLateCp")
 	selected = ship
 	state["uid"] = ship["uid"]
 	var uid := str(ship["uid"])
@@ -1119,8 +1097,6 @@ func _select(ship: Dictionary, keep_focus: bool) -> void:
 		_fleet_scroll.card_for(uid).grab_focus()
 	_fleet_scroll.reveal(uid)
 	_build_inspector()
-	_build_refits()
-	_build_offers()
 	_sync_compare_words()
 	_show_model(ship, false)
 
@@ -1203,7 +1179,7 @@ func _build_inspector() -> void:
 	_funds_slot = null
 	_arm_well = null
 	_arm_col = null
-	# the broker's and market's orders outlive an inspector rebuild; only the buttons being freed leave the map
+	# the broker's orders outlive an inspector rebuild; only the buttons being freed leave the map
 	for id in _preview_buttons.keys():
 		var b = _preview_buttons[id]
 		if not is_instance_valid(b) or b.is_queued_for_deletion() or _inspector.is_ancestor_of(b):
@@ -1216,7 +1192,7 @@ func _build_inspector() -> void:
 	var cap: Dictionary = selected["cap"]
 	var fac: String = str(C.factionOfTpl(selected["tpl"]))
 
-	# 1. Ship Title & Class/Mark/Faction subtitle (stacked on Dry Dock; single baseline row on wide Broker/Market).
+	# 1. Ship Title & Class/Mark/Faction subtitle (stacked on Dry Dock; single baseline row on wide Broker).
 	_head_v = _column(2)
 	_inspector.add_child(_head_v)
 	_head_h = _row(10)
@@ -1363,7 +1339,7 @@ static func _reparent(child: Node, target: Node, at := -1) -> void:
 	target.move_child(child, at)
 
 
-# Broker and Market close the 3D bay and hide ActionWell, giving InspectorConsole 45% width above the docked FleetDock.
+# Hull Broker closes the 3D bay and hides ActionWell, giving InspectorConsole 45% width above the docked FleetDock.
 # Reflowing the header, captain/tiles band, compare bench, and ArmamentWell uses that extra width so 100% of the bench,
 # all four compare tracks, the warning slot, and the gun rows stay visible without scrolling at 1.0x, 1.15x and 1.3x.
 func _sync_inspector_density() -> void:
@@ -1983,7 +1959,8 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	var specs_btn := _order_button("Full specs", func():
 		if is_instance_valid(_full_specs_box):
 			_arm_well.show()
-			T3.set_fold(_full_specs_box, not _full_specs_box.visible))
+			T3.set_fold(_full_specs_box, not _full_specs_box.visible)
+			_show_picked_offer())
 	specs_btn.toggle_mode = true
 	specs_btn.set_meta("disclosure", "Full specs")
 	_full_specs_btn = specs_btn
@@ -2012,65 +1989,6 @@ func _flag_tip(is_flag: bool) -> String:
 	if is_flag:
 		return "%s is the flagship.%s" % [selected["name"], carries]
 	return "%s takes the flag%s.%s" % [selected["name"], "" if aspect.is_empty() else " and its aspect", carries]
-
-
-func _update_market_target_head() -> void:
-	if not is_instance_valid(_market_target_head):
-		return
-	if selected.is_empty():
-		_market_target_head.visible = false
-		return
-	_market_target_head.visible = true
-	var is_ch: bool = bool(C._is_chorus())
-	var hull: Dictionary = C.HULLS[selected["tpl"]]
-	var total := int(C.z0(hull.get("slots")))
-	var used: int = (selected["mods"] as Array).size() if selected.get("mods") is Array else 0
-	_market_target_name.text = "%s: %s" % ["Grafting for" if is_ch else "Fitting for", str(selected["name"])]
-	if total <= 0:
-		_market_target_slots.text = "No %s slots" % ("graft" if is_ch else "refit")
-	else:
-		_market_target_slots.text = "%d/%d %s %s" % [used, total, "graft" if is_ch else "refit", "slot" if total == 1 else "slots"]
-
-
-func _build_refits() -> void:
-	_clear(_refits)
-	_update_market_target_head()
-	var is_ch: bool = bool(C._is_chorus())
-	# issue 4000: what the ship already carries sits seated in a recess with its EQUIPPED tag, apart from the hold's
-	# candidates (whose inspected one wears the bright steel brackets). Refits are hull-wide, so they keep this strip and
-	# never pose as gun hardpoints.
-	var mods: Array = selected.get("mods", [])
-	if not mods.is_empty():
-		_refits.add_child(_section("Fitted grafts" if is_ch else "Fitted refits"))
-		var seat := T3.recess(PanelContainer.new(), k)
-		seat.name = "EquippedRecess"
-		var seated := _column(4)
-		seat.add_child(seated)
-		for mod in mods:
-			var row := _row(10)
-			row.mouse_filter = MOUSE_FILTER_PASS
-			row.tooltip_text = str(C.MODULES[mod]["d"])
-			var nm := _line(T3.title_case(C.modName(mod)), SYTheme.TEXT, Kit.medium_font())
-			nm.size_flags_horizontal = SIZE_EXPAND_FILL
-			row.add_child(nm)
-			var tag := _line("EQUIPPED", SYTheme.TEXT2, Kit.head_font())
-			tag.set_meta("yard_equipped", str(mod))
-			row.add_child(tag)
-			seated.add_child(row)
-		_refits.add_child(seat)
-	if C.RUN["inventory"].is_empty():
-		return
-	_refits.add_child(_section("Grafts in hold" if is_ch else "Refits in hold"))
-	var uid: String = selected["uid"]
-	for i in C.RUN["inventory"].size():
-		var mod: String = C.RUN["inventory"][i]
-		var name: String = ("Graft " if is_ch else "Fit ") + T3.title_case(C.modName(mod))
-		var rows: Array = C.preview_op("refit", uid, i)
-		var b := _campaign_button(name, "equip", "%d:%s" % [i, uid], mod)
-		b.disabled = not str(rows[0]["disabled_reason"]).is_empty()
-		b.tooltip_text = str(C.MODULES[mod]["d"])
-		var item := _with_reason(_refits, b, str(rows[0]["disabled_reason"]))
-		_wire_preview(b, "refit", uid, i, name, item)
 
 
 func _build_broker() -> void:
@@ -2114,66 +2032,6 @@ func _build_broker() -> void:
 			_with_reason(card.foot, b, _core_block(cores[i]))
 			_wire_offer(card, b, "restoreCore", cores[i], i)
 	_broker_box.add_child(FactionCatalog.build(C, stock["hulls"] + captured, k, state))
-
-
-# The Refit Market's offers, for the ship picked in the fleet strip and no other (issue 4158: they used to be built once,
-# for the first ship that could take each refit). Late market, then Refits for sale (class refits merged into Marks,
-# issue 4049 Package 2A).
-func _build_offers() -> void:
-	_clear(_market)
-	var is_ch: bool = bool(C._is_chorus())
-	if stock.get("late") is Dictionary:
-		_market.add_child(_section("Late market"))
-		for o: Dictionary in C.lateShopOffers():
-			var relic: bool = o["kind"] == "relic"
-			var title: String = C.relicName(o["r"]) if relic else "Command expansion"
-			_market.add_child(_word(title, SYTheme.TEXT, 18, Kit.medium_font()))
-			var face: Dictionary = RewardCard.relic(C, o["r"]) if relic else {}
-			var says := _word(RewardCard.line(face) if relic else "+1 command point for the rest of the run.", SYTheme.TEXT2)
-			_market.add_child(_tipped(says, RewardCard.tip_lines(face["hover"])) if relic else says)
-			if C.jt(o["done"]):
-				_market.add_child(_word("Grown" if is_ch else "Bought", SYTheme.TEXT2))
-			elif C.jt(o.get("full")):
-				_market.add_child(_word("Already at the limit", SYTheme.TEXT2))
-			else:
-				# Issue 4212: the first press on a late command point this fleet cannot use arms a confirm (campaign.gd
-				# ACT_lateBuy). The warning then stays on the offer, not only in a passing toast, and the button says so.
-				var confirming: bool = o["kind"] == "cp" and C.jt(C.page.get("confirmLateCp")) and not str(o.get("warning", "")).is_empty()
-				if confirming:
-					_market.add_child(_warn_word(str(o["warning"])))
-				var verb := ("Grow anyway for " if is_ch else "Buy anyway for ") if confirming else ("Grow for " if is_ch else "Buy for ")
-				var buy := _campaign_button(verb + _price({"cost": o["cost"], "currency": C.hullKey()}), "lateBuy", o["id"])
-				if relic: RewardCard.for_keys(buy, face["hover"], k, says)
-				_with_reason(_market, buy, "" if o["ok"] else "Not enough funds.")
-	var head := _section("Grafts for sale" if is_ch else "Refits for sale")
-	_market.add_child(head)
-	if selected.is_empty():
-		return   # no ship to fit
-	for i in stock["mods"].size():
-		_refit_for_sale(i, head)
-
-
-func _refit_for_sale(i: int, head: Control) -> void:
-	var is_ch: bool = bool(C._is_chorus())
-	var mod: String = stock["mods"][i]
-	var uid: String = selected["uid"]
-	var fit := PreviewOp.plan(C, "buyFitMod", uid, i)
-	var card := RefitOfferCard.new()
-	card.setup_refit(C, k, mod, selected, {} if fit["sold"] else fit, sy_theme, _get_offer_portrait(selected))
-	_add_offer(_market, card, head)
-	if fit["sold"]:
-		card.add_words("Grafted" if is_ch else "Bought")
-		return
-	var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
-	_cost_pills(card, 0.0, float(quote["cost"]), str(quote["currency"]), 1)   # under what it does, above its figures
-	var verb := "Grow & graft on " if is_ch else "Buy & fit on "
-	var b := _campaign_button(verb + str(selected["name"]), "buyFitMod", "%d:%s" % [i, uid], mod)
-	if str(fit["reason"]).is_empty():
-		b.tooltip_text = "%s%s for %s in one click." % [verb, str(selected["name"]), _price(quote)]
-	var item := _with_reason(card.foot, b, str(fit["reason"]))
-	_wire_preview(b, "buyFitMod", uid, i, T3.title_case(C.modName(mod)), item)
-	var stow := _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i, mod)
-	_with_reason(card.foot, stow, str(quote["disabled_reason"]))
 
 
 # Puts a wide offer row in a list, with the kit's divider between it and the row above. Its orders share the heading's
@@ -2315,7 +2173,9 @@ func _wire_preview(button: Button, action: String, key: String, slot: int, label
 	item.mouse_exited.connect(leave)
 	button.mouse_entered.connect(show)
 	button.mouse_exited.connect(leave)
-	button.focus_entered.connect(show)
+	button.focus_entered.connect(func():
+		if button.has_meta("offer_hex") and (not is_instance_valid(_offers) or _offers.restoring_focus): return
+		show.call())
 	button.focus_exited.connect(hide)
 	button.set_meta("yard_preview", id)
 	button.set_meta("yard_preview_args", [id, action, key, slot, label])
@@ -2658,6 +2518,7 @@ func _activate(button: Button, generation: int, action: String, arg, expected_it
 	# Consume the whole build before dispatch. Campaign changes immediately, UI redraws next frame.
 	if is_instance_valid(_offers) and _offers.is_ancestor_of(button):
 		state["offer_focus"] = _offer_pick
+		if action == "buyMod": state["offer_scroll"] = _offers.scroll.scroll_vertical
 	state["generation"] += 1
 	var count: int = C.RUN["fleet"].size()
 	ui._campaign_action(action, arg)

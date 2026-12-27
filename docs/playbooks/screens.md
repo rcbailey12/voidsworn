@@ -300,7 +300,8 @@ Timings live in the kit's motion table, never in a screen. Check:
 `ui/theme/t3/t3_kit_demo.gd`. One material only: every screen wears the kit's cool gunmetal, with no per-screen fork
 (Ryan, Dec 14 03:19 UTC, unified UI; the shipyard's warm iron fork of issue 3352 run 4 is gone). The shipyard follows the
 Admiral Desk: its arc bench is the one IDENTITY frame; consoles, headers, picture bezels and the hover card are UTILITY;
-the three tabs and the fleet cards are `Kit.wire_pick`; orders are `Kit.button` (Decommission keeps the grammar with pale
+the two tabs and the fleet cards use `Kit.wire_pick`. Dry Dock (Growth Bay for the Chorus) shows the offer count and
+holds refits, items from the hold and late offers beside the ship plan. Hull Broker lists hulls and cores. Orders use `Kit.button` (Decommission keeps the grammar with pale
 rust words, 4.5:1 on the face); Leave is `Kit.go`. Hull readouts on every campaign screen turn
 the warning colour only below `GS.HULL_WARN_FRACTION` (35%, the battle ship plate's line) through `GS.hull_tint`.
 

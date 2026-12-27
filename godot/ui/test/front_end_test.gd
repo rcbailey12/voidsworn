@@ -962,15 +962,16 @@ func shipyard_and_prize_checks(C, ui) -> void:
 	for i in 12: C.RUN["fleet"].append(C.newShip(C.RUN["fleet"][0]["tpl"]))
 	C.shipyardScreen({"id": "input_yard", "stock": {"hulls": [], "mods": ["prow", "spill", "cogitator", "prow", "spill", "cogitator", "prow"], "sold": [], "cap": []}})
 	await frames()
-	for tb in ui.page_box.find_children("*", "Button", true, false):
-		if tb.get_meta("yard_tab", "") == "market":
-			tb.pressed.emit(); await frames(); break
-	var yard := ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
-	var saved := set_scroll(yard)
+	var offers := ui.page_box.find_child("YardOffers", true, false) as Control
+	check(offers != null and offers.is_visible_in_tree(), "Dry Dock shows the offers")
+	offers.hexes[0].pressed.emit()
+	await frames()
+	var saved := set_scroll(offers.scroll)
 	var buy := action(ui.page_box, "buyMod", "0") as Button
-	buy.pressed.emit(); await frames(5)
-	yard = ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
-	check(C.yard_node["stock"]["sold"].has(0) and scrolled(yard, saved), "buying a refit keeps Shipyard scroll")
+	buy.pressed.emit()
+	await frames(5)
+	offers = ui.page_box.find_child("YardOffers", true, false)
+	check(C.yard_node.stock.sold.has(0) and scrolled(offers.scroll, saved), "the receipt keeps the offer list scrolled")
 
 
 func showcase_checks() -> void:
