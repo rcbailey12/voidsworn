@@ -1,12 +1,13 @@
 'use strict';
 // R594 (issue 4361): the machine gate to run before two blind reviewers are sent to a PR. It writes nothing on GitHub.
-//   node tools/ci/pr_preflight.js --pr 4362 [--issue 4361] [--sha <expected head>] [--json]
+//   node tools/ci/pr_preflight.js --pr 4362 [--issue 4361] [--sha <expected head>] [--json] [--friction-file PATH]
 // Exit 0 when every row passes. Exit 1 when any row fails or could not be read, so do not dispatch reviewers.
 // DISPATCH_SEATS names who looks next (R597): from round 2 only the seats that block, until they clear.
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { bodyProblems, redirects } = require('./pre_push_lint');
+const { MAX_SOURCE, classifyDiff, readDiff } = require('./review_tier');
 
 const ROOT = path.resolve(__dirname, '../..');
 const REPO = 'rcbailey12/voidsworn';
@@ -129,6 +130,16 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     need(code === 0, 'Conflicts with ' + info.base.ref + ' in ' + text.trim().split('\n').slice(1).join(', '));
     return `onto ${info.base.ref} at ${base}`;
   });
+  row('source size', () => {
+    need(head && base, 'No verified head and base');
+    const { added_source_lines: added, error } = classifyDiff(readDiff({ base, head, cwd }).files);
+    need(!error && Number.isInteger(added), `The added source lines could not be counted: ${error}`);
+    if (added <= MAX_SOURCE) return `${added} added source lines, and the cap is ${MAX_SOURCE}`;
+    const comments = api(`repos/${REPO}/issues/${pr}/comments?per_page=100`, ['--paginate', '--slurp']).flat();
+    need(require('../pc/review_verdict').chairAllowsSize(comments, head), `${added} added source lines, over the ${MAX_SOURCE} line cap (R603). Split the PR. ` +
+      `Or the Board Chair allows this one commit with a PR comment that ends in <!-- vs-chair action=allow_size at=${head} -->`);
+    return `${added} added source lines, over the ${MAX_SOURCE} line cap, and the Board Chair allows this commit`;
+  });
   const checkBody = body => {
     const problems = bodyProblems(body);
     need(!problems.length, problems.map(p => `line ${p.line}: ${p.message}`).join('; '));
@@ -197,15 +208,34 @@ function dispatchLines({ ok, dispatch: { seats, why } }) {
   return [`DISPATCH_SEATS: ${ok ? names : 'none'}`, (ok || names === 'none' ? '' : `After the failed rows are fixed: ${names}. `) + why];
 }
 
+// R603: a merge tool that refuses leaves one line in the friction log. Only the command lines call this, and it never fails them.
+// VS_NO_FRICTION_LOG=1 turns it off. Only fixed words get in, because an error can quote a stranger.
+function logFriction({ type, pr, cause, fix, file = process.env.VS_FRICTION_FILE }) {
+  try {
+    if (process.env.VS_NO_FRICTION_LOG === '1') return;
+    const { FRICTION_FILE, append, lineFor } = require('../pc/log_friction');
+    append(file || FRICTION_FILE, lineFor({ agent: 'tool', seat: 'tool', type, pr: pr && String(pr), min: '2', cause, fix, force: true }));
+  } catch { /* a log that cannot be written stops no merge */ }
+}
+// What kind of friction a failed gate is, or null. A usage error has no PR and is none.
+const KINDS = [['source size', /line cap/, 'oversized_pr_split', 'split the PR'], ['review rounds', /CHAIR/, 'chair_gate_regex', 'the Board Chair rules or splits'],
+  ['checks', /failed or was cancelled/, 'ci_flake_timeout', 'read the failed job, then repair or rerun it'], ['checks', /^All checks is/, 'ci_queue_wait', 'wait for the runner']];
+function frictionOf({ ok, pr, rows }) {
+  if (ok || !pr) return null;
+  const failed = rows.filter(row => !row.ok), found = KINDS.find(([name, said]) => failed.some(row => row.name === name && said.test(row.detail)));
+  return { type: found?.[2] ?? 'other', pr, cause: `pr_preflight failed: ${failed.map(row => row.name).join(', ')}`, fix: found?.[3] ?? 'fix the failed rows' };
+}
+
 // What the command line prints.
 const report = result => [...result.rows.map(({ name, ok, detail }) => `${ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`),
   result.ok ? `PASS pr_preflight: send reviewers to ${result.sha}` : 'FAIL pr_preflight: fix the rows above before any review', ...result.dispatch ? dispatchLines(result) : []];
 
 function main(argv) {
   const json = argv.includes('--json');
-  let result;
+  let result, file;
   try {
-    const { values } = parseArgs({ args: argv, options: { pr: { type: 'string' }, issue: { type: 'string' }, sha: { type: 'string' }, json: { type: 'boolean' } } });
+    const { values } = parseArgs({ args: argv, options: { pr: { type: 'string' }, issue: { type: 'string' }, sha: { type: 'string' }, json: { type: 'boolean' }, 'friction-file': { type: 'string' } } });
+    file = values['friction-file'];
     result = preflight({ ...values, sha: values.sha?.toLowerCase() });
   } catch (error) {
     result = { ok: false, rows: [{ name: 'usage', ok: false, detail: error.message }] };
@@ -214,9 +244,11 @@ function main(argv) {
   else {
     console.log(report(result).join('\n'));
   }
+  const friction = frictionOf(result);
+  if (friction) logFriction({ ...friction, file });
   if (!result.ok) process.exitCode = 1;
 }
 
 // Exports come first: the review rounds row loads review_verdict.js, which loads this file again.
-module.exports = { REPO, cleanEnv, deliverTo, dispatchLines, hostedChecks, inScope, preflight, report };
+module.exports = { REPO, cleanEnv, deliverTo, dispatchLines, frictionOf, hostedChecks, inScope, logFriction, preflight, report };
 if (require.main === module) main(process.argv.slice(2));

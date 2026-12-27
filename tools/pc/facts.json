@@ -2,7 +2,7 @@
   "ramFloorGb": 8,
   "disk": { "floorGb": 30, "watchCleanGb": 250, "targetGb": 400, "ephemeralRoot": "",
     "boardLowGb": 80, "boardAlertGb": 62, "boardBandGb": 5, "boardRecoveryGb": 2, "overnightExportGb": 75,
-    "exportScratchGb": 16, "fleetCheckoutGb": 24, "pairOverheadGb": 8 },
+    "laneLaunchGb": 120, "overnightLaneGb": 160, "exportScratchGb": 16, "fleetCheckoutGb": 24, "pairOverheadGb": 8 },
   "ephemeral": { "expiryMarginMinutes": 60, "failedHoldHours": 24 },
   "janitor": { "mirrorGcRamGb": 3 },
   "gpu": {
@@ -43,6 +43,8 @@
       "allowSelfReview": false
     },
     "visualFallback": "active Board seat",
+    "tierSource": "tools/ci/review_tier.js",
+    "tier1CodeSeat": "opus or astra (non-author)",
     "defaultCount": 2,
     "maxRounds": 2
   },

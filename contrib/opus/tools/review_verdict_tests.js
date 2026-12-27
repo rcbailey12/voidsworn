@@ -10,7 +10,7 @@ const { spawnSync } = require('child_process');
 const { VERSION } = require('../../../tools/ci/rebase_equiv.js');
 const { classifyDiff, reviewTier } = require('../../../tools/ci/review_tier.js');
 const { batchIn } = require('../../../tools/ci/plan.js');
-const { postVerdict, postBatch, verdictsAt, pinnedSha, splitTag, round4ChairGate, dispatchSeats, MAIN_IGNORES, CLAUSE_PARTS } = require('../../../tools/pc/review_verdict.js');
+const { frictionOf, chairAllowsSize, looseAt, postVerdict, postBatch, verdictsAt, pinnedSha, splitTag, round4ChairGate, dispatchSeats, MAIN_IGNORES, CLAUSE_PARTS } = require('../../../tools/pc/review_verdict.js');
 
 const SHA = 'a'.repeat(40);
 const REPO = 'rcbailey12/voidsworn';
@@ -818,7 +818,7 @@ for (const verdict of ['CARRY FORWARD', 'MERGE', 'APPROVE']) for (const bad of [
   fs.writeFileSync(file, 'null');
   // No gh on the PATH, so this can never reach GitHub.
   const r = spawnSync(process.execPath, [path.join(__dirname, '../../../tools/pc/review_verdict.js'), '1', SHA, 'board', 'MERGE', 'no-ryan-signoff', file, '--carry-forward', file],
-    { encoding: 'utf8', windowsHide: true, env: { PATH: '', Path: '', SystemRoot: process.env.SystemRoot || '' } });
+    { encoding: 'utf8', windowsHide: true, env: { PATH: '', Path: '', SystemRoot: process.env.SystemRoot || '', VS_NO_FRICTION_LOG: '1' } });
   fs.rmSync(path.dirname(file), { recursive: true });
   if (r.status !== 1 || !/not an EQUIVALENT rebase_equiv/.test(r.stderr)) { console.log('FAIL the command line took a null receipt: ' + r.stdout + r.stderr); failed++; }
   else console.log('PASS the command line refuses a null receipt');
@@ -1785,11 +1785,55 @@ for (const args of [carry, { ...merge, receipt }]) {
   check('waits for the new tip', batch('a tip that arrives late', w => { w.lag = 3; }, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) }).waits === 7);
   batch('a tip that never arrives', w => { w.lag = 99; }, [1, 2], /^threw Batch stopped after PR 1 merged: main is at d{40}, not at its squash 1{40}/, { writes: lands([1]) });
   batch('a merge with no squash commit', w => { const land = w.land; w.land = n => { land(n); w.prs[1].info.merge_commit_sha = null; }; }, [1, 2], /stopped after PR 1 merged: GitHub gave no squash commit for it/, { writes: lands([1]) });
-  const cli = (...args) => spawnSync(process.execPath, [path.join(__dirname, '../../../tools/pc/review_verdict.js'), ...args], { encoding: 'utf8', env: { ...process.env, PATH: '', Path: '' } });
+  // R603: HOME is a folder of this test, so no refusal here can reach the real friction log.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'review-verdict-home-')), log = path.join(home, 'Downloads', 'voidsworn_test', 'desk', 'telemetry', 'friction.jsonl');
+  process.on('exit', () => fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+  const cliWith = (more, ...args) => spawnSync(process.execPath, [path.join(__dirname, '../../../tools/pc/review_verdict.js'), ...args], { encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, PATH: '', Path: '', HOME: home, USERPROFILE: home, VS_FRICTION_FILE: '', ...more } }), cli = (...args) => cliWith({ VS_NO_FRICTION_LOG: '1' }, ...args);
   for (const [name, args, want] of [['--check-only outside a batch is refused', ['1', SHA, 'board', 'MERGE', 'no-ryan-signoff', __filename, '--check-only'], /only go with batch/],
     ...[['--tier1', '1'], ['--tier2', '1'], ['--max-tier', '1']].map(flag => [flag[0] + ' outside a batch is refused', ['1', SHA, 'board', 'MERGE', 'no-ryan-signoff', __filename, ...flag], /only go with batch/]),
     ['the command line reads the top tier', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--max-tier', '3'], /--max-tier is 0, 1 or 2/], ['the command line reads the tier 1 names', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--tier1', '3'], /PR 3 is named tier 1 but is not in the batch/], ['the command line reads the tier 2 names', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--tier2', '3'], /PR 3 is named tier 2 but is not in the batch/], ['--repair-main in a batch is refused', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--repair-main'], /never do/],
     ['the command line reads its pins', ['batch', '1@' + at(1), '1@' + at(1).toUpperCase(), 'no-ryan-signoff', __filename], /PR 1 is in the batch twice/]]) { const r = cli(...args); check(name, r.status === 1 && want.test(r.stderr)); }
+
+  {
+  const same = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); check(name + (ok ? '' : `: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`), ok); };
+  // R603: which refusals of the command line are friction, and of what kind. A usage error is none.
+  const kindOf = said => frictionOf(said)?.[0];
+  for (const [said, kind] of [['The approval request failed: gh: Unprocessable Entity (HTTP 422). Auto-merge was not requested. GitHub shows no approval from this run.', 'self_approve_422'], ['The receipt request failed: gh: x\ny (HTTP 422)', 'self_approve_422'],
+    ['The approval request failed: read timed out. Auto-merge was not requested.', undefined], ['A review still holds this PR: chair HOLD', 'chair_gate_regex'], ['A review still holds this PR: neon FIX FIRST', undefined],
+    ['Batch refused. Nothing was posted or merged.\n- PR 2: round 3 ended in FIX FIRST and the Board Chair has not ruled (R597)', 'chair_gate_regex'], ['Batch refused. Nothing was posted or merged.\n- PR 2: the Board Chair holds it with a vs-chair tag (R597)', 'chair_gate_regex'],
+    ['Batch refused. Nothing was posted or merged.\n- PR 2 preflight: source size: 301 added source lines, over the 300 line cap (R603).', 'oversized_pr_split'], ['Batch refused. Nothing was posted or merged.\n- PR 2: it conflicts with main', 'other'],
+    ['Batch stopped at PR 2: the head moved', 'other'], ['Usage: node tools/pc/review_verdict.js PR SHA', undefined], ['PR 1 is in the batch twice. Nothing was posted.', undefined], ['PR closed or head changed. Review the current commit before posting.', undefined]]) {
+    same('friction of ' + JSON.stringify(said.slice(0, 90)), kindOf(said), kind);
+  }
+  // The refusals that postVerdict and postBatch really make read the same way.
+  const refusal = run => { try { run(); } catch (error) { return kindOf(error.message); } };
+  const order = { pr: '1', sha: SHA, reviewer: 'board', verdict: 'MERGE', signoff: 'no-ryan-signoff', notes: 'ok' };
+  same('friction of a real 422', refusal(() => postVerdict(order, args => { throw new Error(args.includes('-X') ? 'gh: Unprocessable Entity (HTTP 422)' : 'HTTP 502'); })), undefined);
+  const shim = makeShim({ author: 'someone' }), refuses = (args, input) => { if (args.includes('-X') && args.some(arg => /\/pulls\/1\/reviews$/.test(arg))) throw new Error('gh: Unprocessable Entity (HTTP 422)'); return shim(args, input); };
+  same('friction of an approval GitHub refuses', refusal(() => postVerdict(order, refuses)), 'self_approve_422');
+  same('friction of a batch that cannot be read', refusal(() => postBatch({ prs: [{ pr: '1', sha: at(1) }, { pr: '2', sha: at(2) }], signoff: 'no-ryan-signoff', notes: 'ok' }, () => { throw new Error('HTTP 502'); })), 'other');
+  // The command line writes one line for a refusal, none for a usage error and none when it is told so. The answer stays the same.
+  const lines = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : [], mine = path.join(home, 'mine.jsonl');
+  const pins = ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename], single = ['1', SHA, 'board', 'MERGE', 'no-ryan-signoff', __filename];
+  for (const [name, more, args, want] of [['a batch', { VS_NO_FRICTION_LOG: '' }, pins, [1, 0]], ['a batch with a log of its own', { VS_NO_FRICTION_LOG: '', VS_FRICTION_FILE: mine }, pins, [1, 1]], ['a batch with no log', { VS_NO_FRICTION_LOG: '1' }, pins, [1, 1]],
+    ['a usage error', { VS_NO_FRICTION_LOG: '' }, ['batch', '1'], [1, 1]], ['a verdict with no GitHub', { VS_NO_FRICTION_LOG: '' }, single, [1, 1]], ['a batch whose log is a folder', { VS_NO_FRICTION_LOG: '', VS_FRICTION_FILE: home }, pins, [1, 1]]]) {
+    const { status, stdout, stderr } = cliWith(more, ...args), silent = cli(...args);
+    same(`${name}: the friction log`, [status, lines(log).length, lines(mine).length], [1, ...want]);
+    same(`${name}: the answer is the same`, [stdout, stderr], [silent.stdout, silent.stderr]);
+  }
+  const [{ ts, ...entry }] = lines(log);
+  same('the friction line of a batch', entry, { agent: 'tool', seat: 'tool', friction_type: 'other', minutes_lost: 2, root_cause: 'the batch was refused', one_line_fix: 'fix the named PRs' });
+
+  // R603: the tag that allows a size is no hold, no clear and no verdict to any reader, so it can stand beside all of them.
+  const tag = `<!-- vs-chair action=allow_size at=${SHA} -->`, says = body => ({ user: { login: 'rcbailey12' }, created_at: '2026-12-27T00:00:00Z', body });
+  for (const body of [tag, 'Size allowed: one generated table.\n\n' + tag]) {
+    same('the size tag: ' + JSON.stringify(body.slice(0, 30)), [chairAllowsSize([says(body)], SHA), chairAllowsSize([says(body)], at(2)), [...verdictsAt([says(body)], SHA)], [...looseAt([says(body)], [SHA])], round4ChairGate([says(body)]).blocked], [true, false, [], [], false]);
+    const three = [1, 2, 3].map(n => says(`Astra blind review R${n}: FIX FIRST at ${at(n)}`));
+    same('the size tag clears no round', round4ChairGate([...three, says(body)]).blocked, true);
+    same('the size tag leaves a pass alone', [...verdictsAt([says('Neon blind review R1: CODE PASS at ' + SHA), says(body)], SHA)], [['neon', 'CODE PASS']]);
+  }
+  }
 }
 
 if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }

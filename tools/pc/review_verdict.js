@@ -4,7 +4,7 @@ const { spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { parseArgs } = require('node:util');
-const { hostedChecks, preflight: runPreflight } = require('../ci/pr_preflight');
+const { hostedChecks, logFriction, preflight: runPreflight } = require('../ci/pr_preflight');
 const equiv = require('../ci/rebase_equiv');
 const { MAIN_IGNORES, BATCH_ON, BATCH_MAX, TIER_2_MAX } = require('../ci/plan');
 const { TIERS, reviewTier } = require('../ci/review_tier');
@@ -334,6 +334,12 @@ function signals(lines) {
     return [{ signer: stops[1] ? VOICES.get(name) ?? 'board' : 'chair', round: Number(/\bround=(\d+)/.exec(line)?.[1] ?? 0), verdict: 'HOLD', sha: /\bat=([a-f0-9]{40})\b/.exec(line)?.[1], all: true }];
   });
 }
+// R603: <!-- vs-chair action=allow_size at=SHA --> lets one commit over the 300 added source lines of pr_preflight.js. It counts in full, on the
+// last line of a comment and outside a code example or another hidden comment. It is no hold and no clear, so it says nothing about the code or the rounds.
+const chairAllowsSize = (comments, sha) => timeline(comments).some(({ body }) => {
+  const lines = String(body || '').replace(/\r\n?/g, '\n').trimEnd().split('\n'), above = lines.slice(0, -1).join('\n'), shown = uncommented(above, '');
+  return lines.at(-1) === `<!-- vs-chair action=allow_size at=${sha} -->` && ![above, shown].some(unclosed) && !shown.includes('<!--');
+});
 // The verdict that line 1 gives: its reviewer, the words after the header, whether it holds the PR, and the first commit on it. The header may
 // have a version ("Astra 6.3 blind review R3: ..."). A FIX FIRST counts in every form that the Chair gate reads. Null for any other line.
 function headline(raw = '') {
@@ -1427,8 +1433,14 @@ function cancelEarlier(squashes, run, wait) {
     ...failed.length ? [`NOT cancelled, so the last run may wait longer: ${failed.join(', ')}.`] : []].join(' ');
 }
 
+// What kind of friction a refusal of the command line is (R603), as [type, cause, fix], or undefined.
+const frictionOf = said => [[/request failed: [^]*HTTP 422/, 'self_approve_422', 'GitHub refused the review with HTTP 422', 'post it as a comment'],
+  [/\(R597\)|CHAIR|chair HOLD/, 'chair_gate_regex', 'the Chair gate stopped the merge', 'the Board Chair rules or splits'],
+  [/^Batch (?:refused|stopped)[^]*line cap/, 'oversized_pr_split', 'a PR of the batch is over the line cap', 'split the PR'],
+  [/^Batch (?:refused|stopped)/, 'other', 'the batch was refused', 'fix the named PRs']].find(([kind]) => kind.test(said))?.slice(1);
+
 // Exports come before the command line: the preflight loads this file again.
-module.exports = { postVerdict, postBatch, verdictsAt, looseAt, timeline, pinnedSha, splitTag, opening, advisoryNote, round4ChairGate, dispatchSeats, CHAIR_ROUND, MAIN_IGNORES, CLAUSE_PARTS: { OPENER, NEAR, FILLER, ASKS } };
+module.exports = { frictionOf, chairAllowsSize, postVerdict, postBatch, verdictsAt, looseAt, timeline, pinnedSha, splitTag, opening, advisoryNote, round4ChairGate, dispatchSeats, CHAIR_ROUND, MAIN_IGNORES, CLAUSE_PARTS: { OPENER, NEAR, FILLER, ASKS } };
 
 if (require.main === module) {
   try {
@@ -1458,6 +1470,8 @@ if (require.main === module) {
       authorFamily: values['author-family'] }));
   } catch (error) {
     console.error(error.message);
+    const [type, cause, fix] = frictionOf(error.message) ?? [];
+    if (type) logFriction({ type, cause, fix, pr: /^[1-9]\d*$/.exec(process.argv[2])?.[0] });
     process.exitCode = 1;
   }
 }

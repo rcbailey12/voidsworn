@@ -1,5 +1,6 @@
 'use strict';
 // Exercise the tracked launcher with a temporary engine and local origin on PS 5.1 and pwsh.
+// Issue 4841: also refresh_latest_playable.ps1 and Play_Latest_WIP.bat, on Windows. "playable" as the first argument runs only those, "runner" only the rest.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -29,7 +30,7 @@ const scratch = path.join(tmp, 'scratch');
 // Every run names this folder, so none of them can reach the real donors on Ryan's PC.
 const pc = path.join(tmp, 'pc');
 const opts = { cwd: repo, windowsHide: true, encoding: 'utf8', timeout: 30000,
-  env: { ...process.env, TEMP: scratch, TMP: scratch, NO_COLOR: '1', VS_DONOR_CACHE: '', RECEIPT: path.join(tmp, 'receipt') } };
+  env: { ...process.env, TEMP: scratch, TMP: scratch, NO_COLOR: '1', VS_DONOR_CACHE: '', VS_NO_FRICTION_LOG: '1', RECEIPT: path.join(tmp, 'receipt') } };
 const git = (...args) => execFileSync('git', args, opts).trim();
 const put = (file, text) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -199,12 +200,296 @@ if (check.endsWith('nonzero.gd')) process.exitCode = 7;
   for (const file of [copy, fake]) fs.chmodSync(file, 0o755);
 }
 
+// Issue 4841 (R603): a run that finds no donor to link leaves one line in the friction log. Nothing else does, and the log never fails a run.
+function frictionCases(worker) {
+  const file = path.join(tmp, 'friction.jsonl'), home = path.join(tmp, 'friction home'), saved = { ...opts.env };
+  const lines = () => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+  // HOME is a folder of this test, so a slip here cannot reach the real log either.
+  Object.assign(opts.env, { VS_NO_FRICTION_LOG: '', VS_FRICTION_FILE: file, HOME: home });
+  const good = (label, count, { extra = [], donor = null, expected = 'PASS' } = {}) => {
+    run(worker, 'good', expected, extra, donor);
+    assert.equal(lines().length, count, label);
+  };
+  try {
+    good('no PC folder', 0);
+    fs.mkdirSync(pc);
+    good('no log script in this checkout', 0);
+    put(path.join(repo, 'tools/pc/log_friction.js'), inputs.read(path.join(root, 'tools/pc/log_friction.js')));
+    good('a full copy', 1);
+    const { ts, ...entry } = JSON.parse(lines()[0]);
+    assert.deepEqual(entry, { agent: 'tool', seat: 'tool', friction_type: 'bare_worktree_imports', minutes_lost: 2,
+      root_cause: 'no shared Godot donor could be linked', one_line_fix: 'let a passing export publish a donor' });
+    good('a named cache', 1, { donor: cache });
+    good('-NoFrictionLog', 1, { extra: ['-NoFrictionLog'] });
+    opts.env.VS_NO_FRICTION_LOG = '1';
+    good('VS_NO_FRICTION_LOG', 1);
+    opts.env.VS_NO_FRICTION_LOG = '';
+    opts.env.VS_DONOR_CACHE = '';
+    put(path.join(repo, 'godot/unseen.png'), 'unseen');
+    good('no cache at all', 2, { expected: 'Missing or stale warm donor cache' });
+    fs.unlinkSync(path.join(repo, 'godot/unseen.png'));
+    opts.env.VS_DONOR_CACHE = saved.VS_DONOR_CACHE;
+    opts.env.VS_FRICTION_FILE = tmp;
+    good('a log that cannot be written', 2);
+    assert(!fs.existsSync(path.join(home, 'Downloads')));
+  } finally {
+    fs.rmSync(path.join(repo, 'tools/pc'), { recursive: true, force: true });
+    fs.rmSync(pc, { recursive: true, force: true });
+    opts.env = saved;
+  }
+}
+
 function treeState(dir) {
   // Name, size, write time, link count and bytes of every file.
   return fs.readdirSync(dir, { recursive: true }).map(String).sort().map(name => {
     const file = path.join(dir, name), stat = fs.statSync(file);
     return stat.isDirectory() ? name : [name, stat.size, stat.mtimeMs, stat.nlink, md5(fs.readFileSync(file))].join(' ');
   });
+}
+
+// A stand-in for the game: it says which profile it got and leaves a save there, as the game does.
+function compileGame(file) {
+  put(path.join(tmp, 'game.cs'), String.raw`
+using System;
+using System.IO;
+public class Game {
+  public static int Main(string[] args) {
+    string data = Environment.GetEnvironmentVariable("APPDATA"), saves = Path.Combine(data, "Godot\\app_userdata\\Voidsworn");
+    Console.WriteLine("APPDATA " + data + "\nLOCALAPPDATA " + Environment.GetEnvironmentVariable("LOCALAPPDATA") +
+      "\nFOLDER " + Environment.CurrentDirectory + "\nARGS " + string.Join("|", args));
+    Directory.CreateDirectory(saves);
+    File.WriteAllText(Path.Combine(saves, "settings.json"), "played");
+    return 7;
+  }
+}`);
+  const built = spawnSync(shell, [...ps, '-Command', 'Add-Type -Path $env:GAME_CS -OutputAssembly $env:GAME_EXE -OutputType ConsoleApplication'],
+    { encoding: 'utf8', windowsHide: true, env: { ...process.env, GAME_CS: path.join(tmp, 'game.cs'), GAME_EXE: file } });
+  assert.equal(built.status, 0, diagnostics(built));
+}
+
+// Play_Latest_WIP.bat on a made-up user folder with a space in its name. The real saves there must keep every byte and time.
+function launcherCases(game) {
+  const home = path.join(tmp, 'some user'), roaming = path.join(home, 'AppData/Roaming'), vt = path.join(home, 'Downloads/voidsworn_test');
+  const saves = 'Godot/app_userdata/Voidsworn', real = path.join(roaming, saves), wip = path.join(vt, 'wip_profile'), mine = path.join(wip, saves);
+  const live = path.join(vt, 'build/latest-playable'), bat = path.join(live, 'Play_Latest_WIP.bat'), tool = path.join(root, 'tools/pc/Play_Latest_WIP.bat');
+  const play = (file, ...args) => spawnSync('cmd.exe', ['/d', '/s', '/c', '"' + [file, ...args].map(arg => '"' + arg + '"').join(' ') + '"'], { encoding: 'utf8',
+    windowsHide: true, windowsVerbatimArguments: true, timeout: 60000, cwd: tmp, env: { ...process.env, USERPROFILE: home, APPDATA: roaming, LOCALAPPDATA: path.join(home, 'AppData/Local') } });
+  const text = file => fs.readFileSync(path.join(mine, file), 'utf8');
+  put(path.join(real, 'settings.json'), 'real');
+  put(path.join(real, 'voidsworn_campaign.json'), 'campaign');
+  put(path.join(real, 'deep/er/bake.res'), 'bake');
+  fs.chmodSync(path.join(real, 'voidsworn_campaign.json'), 0o444);
+  fs.utimesSync(path.join(real, 'settings.json'), 1700000000, 1700000000);
+  const before = treeState(real), untouched = label => assert.deepEqual(treeState(real), before, label + ' leaves the real saves as they were');
+
+  const none = play(tool);
+  assert.equal(none.status, 1, diagnostics(none));
+  assert.match(none.stdout, /There is no work in progress build yet/);
+  assert(!fs.existsSync(wip), 'nothing is copied before there is a build');
+  fs.mkdirSync(live, { recursive: true });
+  fs.copyFileSync(game, path.join(live, 'Voidsworn.exe'));
+  fs.copyFileSync(tool, bat);
+
+  // The saves cannot be copied: the game must not start on half of them, nor on the real ones.
+  put(wip, 'a file where the folder should be');
+  const stuck = play(bat);
+  assert.equal(stuck.status, 1, diagnostics(stuck));
+  assert.match(stuck.stdout, /could not be copied\. Your real saves are unchanged/);
+  assert.doesNotMatch(stuck.stdout, /^APPDATA/m);
+  untouched('a failed copy');
+  fs.rmSync(wip);
+
+  // The first start, with what a stopped copy left behind.
+  put(path.join(mine + '.copying', 'settings.json'), 'half');
+  const first = play(bat, '--window', 'two words');
+  assert.equal(first.status, 7, 'the exit code of the game\n' + diagnostics(first));
+  for (const name of ['APPDATA', 'LOCALAPPDATA']) assert.equal(new RegExp('^' + name + ' (.*?)\\r?$', 'm').exec(first.stdout)[1], wip);
+  assert.match(first.stdout, /This happens once/);
+  assert.match(first.stdout, /^ARGS --window\|two words\r?$/m);
+  const folder = out => path.resolve(/^FOLDER (.*?)\r?$/m.exec(out)[1]);
+  assert.equal(folder(first.stdout), live);
+  assert.deepEqual([text('settings.json'), text('voidsworn_campaign.json'), text('deep/er/bake.res'), fs.existsSync(mine + '.copying')],
+    ['played', 'campaign', 'bake', false]);
+  untouched('the first start');
+
+  // Later starts keep the preview's own saves, also from a copy of the launcher that sits outside the build.
+  put(path.join(mine, 'voidsworn_campaign_2.json'), 'preview');
+  for (const file of [bat, tool]) {
+    const again = play(file);
+    assert.equal(again.status, 7, diagnostics(again));
+    assert.doesNotMatch(again.stdout, /This happens once/);
+    assert.equal(folder(again.stdout), live);
+  }
+  assert.equal(text('voidsworn_campaign_2.json'), 'preview');
+  untouched('a later start');
+
+  // Nobody has played here yet, so there is nothing to copy.
+  fs.chmodSync(path.join(real, 'voidsworn_campaign.json'), 0o666);
+  fs.chmodSync(path.join(mine, 'voidsworn_campaign.json'), 0o666);
+  for (const dir of [real, wip]) fs.rmSync(dir, { recursive: true, force: true });
+  const fresh = play(bat);
+  assert.equal(fresh.status, 7, diagnostics(fresh));
+  assert.deepEqual([fs.readdirSync(mine), fs.existsSync(real)], [['settings.json'], false]);
+}
+
+// refresh_latest_playable.ps1 on a made-up PC folder. The checkout, the ship hashes, the build stamp and the import seed are the real helpers.
+// Only GitHub, the engine and the export are stand-ins.
+function refreshCases(game) {
+  const vt = path.join(tmp, 'pc root'), tools = path.join(tmp, 'tools live/pc'), bin = path.join(tmp, 'bin'), source = path.join(tmp, 'source');
+  const build = path.join(vt, 'build'), live = path.join(build, 'latest-playable'), prev = live + '-prev', jobs = path.join(vt, 'playtest_export'), calls = path.join(tmp, 'calls.jsonl');
+  fs.cpSync(path.join(root, 'tools/pc'), tools, { recursive: true });
+  const facts = JSON.parse(fs.readFileSync(path.join(tools, 'facts.json'), 'utf8'));
+  const floor = gb => put(path.join(tools, 'facts.json'), JSON.stringify({ ...facts, disk: { ...facts.disk, laneLaunchGb: gb } }));
+  assert.deepEqual([facts.disk.floorGb, facts.disk.overnightExportGb, facts.disk.laneLaunchGb, facts.disk.overnightLaneGb], [30, 75, 120, 160], 'the four disk floors');
+  const node = '"' + process.execPath + '"', bat = lines => lines.map(line => '@' + line + '\r\n').join('');
+  put(path.join(bin, 'note.js'), `require('node:fs').appendFileSync(process.env.CALLS, JSON.stringify({ step: process.argv[2], args: process.argv.slice(3), cwd: process.cwd(),
+  env: Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(?:G2|PC_GPU|TMO)_/.test(key))) }) + '\\n');`);
+  put(path.join(tools, 'tmo.bat'), bat([node + ' "' + path.join(bin, 'note.js') + '" import %*', 'if "%FAILS%"=="import" exit /b 5', 'exit /b 0']));
+  put(path.join(tools, 'jobs/g2_export.bat'), bat([node + ' "' + path.join(bin, 'note.js') + '" export %*', 'if "%FAILS%"=="export" exit /b 1',
+    'robocopy "%~1" "%G2_EXPORT_TO%\\project" /E >nul', 'if exist "%GAME_EXE%" copy /y "%GAME_EXE%" "%G2_EXPORT_TO%\\Voidsworn.exe" >nul',
+    'echo x> "%G2_EXPORT_TO%\\Play_Voidsworn.bat"', 'echo x> "%G2_EXPORT_TO%\\Play_Voidsworn_Safe.bat"', 'exit /b 0']));
+
+  const gitIn = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { ...opts, cwd: tmp }).trim();
+  const commit = title => {
+    gitIn(source, 'add', '-A');
+    gitIn(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', title);
+    return gitIn(source, 'rev-parse', 'HEAD');
+  };
+  for (const [file, text] of [['godot/project.godot', 'config_version=5\n'], ['godot/tools/keep.txt', 'x'], ['tools/picture_font.json', '{}'],
+    ['godot/assets/ships/detail/grain.png', 'new grain'], ['godot/assets/ships/README.md', 'tracked'], ['godot/assets/ships/shared.txt', 'tracked'],
+    ['godot/main/a.gd', 'one']]) put(path.join(source, file), text);
+  gitIn(tmp, 'init', '-q', '-b', 'main', source);
+  gitIn(source, 'config', 'core.autocrlf', 'false');
+  for (let n = 1; n < 12; n++) { put(path.join(source, 'docs/n.md'), String(n)); commit('Change ' + n); }
+  put(path.join(source, 'godot/main/a.gd'), 'two');
+  let green = commit('Change 12');
+  gitIn(tmp, 'clone', '-q', '--mirror', source, path.join(vt, 'repo-mirror.git'));
+
+  // One built hull, as a publish leaves it, and files that a copy must never put over the committed ones.
+  const glb = 'hull', manifest = sha => JSON.stringify({ version: 3, complete: true,
+    ships: { AA: { res: 'res://gen/AA.scn', src: JSON.stringify({ 'AA.glb': [1, glb.length, sha] }) } } });
+  const whole = manifest(createHash('sha256').update(glb).digest('hex').toUpperCase()), shipList = path.join(build, 'godot/gen/manifest.json');
+  for (const [file, text] of [['gen/AA.scn', 'scene'], ['gen/v3.txt', '3'], ['assets/ships/AA/AA.glb', glb], ['assets/ships/manifest.json', '{}'],
+    ['assets/ships/README.md', 'built'], ['assets/ships/shared.txt', 'built'], ['assets/ships/detail/grain.png', 'old grain'], ['assets/ships/detail/extra.png', 'old']]) put(path.join(build, 'godot', file), text);
+  put(shipList, whole);
+  put(path.join(build, 'export/Voidsworn.exe'), 'official');
+  put(path.join(build, 'export-4600-staged/Voidsworn.exe'), 'staged');
+  put(path.join(vt, 'godot_path.txt'), path.join(vt, 'godot.exe') + '\r\n');
+  const official = ['godot', 'export', 'export-4600-staged'].map(name => path.join(build, name));
+  const state = () => official.map(treeState);
+
+  put(path.join(bin, 'gh.cmd'), bat([node + ' "%~dp0gh.js" %*']));
+  put(path.join(bin, 'gh.js'), `const { execFileSync } = require('node:child_process'), args = process.argv.slice(2), route = args[5], sha = process.env.GREEN;
+if (args.slice(0, 5).join(' ') !== 'api --hostname github.com --method GET') throw new Error('it may only read');
+if (route === 'repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/runs' && args.slice(6).join(' ') === '-f branch=main -f status=success -F per_page=1') {
+  console.log(JSON.stringify({ workflow_runs: sha ? [{ head_sha: sha }] : [] }));
+} else if (route === 'repos/rcbailey12/voidsworn/git/trees/' + sha) {
+  const rows = execFileSync('git', ['-C', process.env.SOURCE, 'ls-tree', sha], { encoding: 'utf8' }).trim().split('\\n');
+  console.log(JSON.stringify({ tree: rows.map(row => ({ path: row.split('\\t')[1], sha: row.split(/\\s/)[2] })) }));
+} else throw new Error('unexpected route ' + args.join(' '));`);
+  const key = Object.keys(opts.env).find(name => name.toUpperCase() === 'PATH');
+  const names = (dir, start) => fs.existsSync(dir) ? fs.readdirSync(dir).filter(name => name.startsWith(start)).sort() : [];
+  const refresh = (code, says, { extra = [], env = {}, running = 'VoidswornFixture' } = {}) => {
+    fs.rmSync(calls, { force: true });
+    const before = state();
+    const res = spawnSync(shell, [...ps, '-File', path.join(tools, 'jobs/refresh_latest_playable.ps1'), '-PcRoot', vt, '-Game', running, ...extra],
+      { ...opts, cwd: tmp, timeout: 180000, env: { ...opts.env, [key]: bin + ';' + opts.env[key], PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source,
+        PC_PREPARED_TOOLS_VERSION: '', OJ_OUT: '', PC_GPU_QUEUE_TOKEN: '', CALLS: calls, GREEN: green, SOURCE: source, GAME_EXE: game, FAILS: '',
+        // What an earlier job in the same window could have left set.
+        G2_NO_PROMOTE: '1', G2_PROMOTE_CHECK: 'x', G2_PROMOTE_ONLY_IDLE: '1', G2_KEEP_ISSUE: '1', G2_EXPORT_HEADLESS: '1', TMO_SHARED_IMPORT: 'x', ...env } });
+    const last = names(jobs, 'out_wip_').at(-1), log = last && path.join(jobs, last, 'status.txt');
+    const detail = says + '\n' + diagnostics(res) + '\n' + (log && fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '');
+    assert.equal(res.status, code, detail);
+    assert.match(res.stdout, says, detail);
+    assert.deepEqual(state(), before, 'the official builds and the built ships stay as they are: ' + detail);
+    // Only the small logs of a run stay.
+    assert.deepEqual([names(jobs, 'out_wip_').filter(name => fs.existsSync(path.join(jobs, name, 'new'))), names(build, 'latest-playable-new'),
+      gitIn(path.join(vt, 'repo-mirror.git'), 'for-each-ref', 'refs/voidsworn/checkouts')], [[], [], ''], 'leftovers of: ' + detail);
+    return fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
+  };
+  const go = path.join(vt, 'gpu_go.txt'), clear = () => put(go, 'GPU cleared: fixture\r\n');
+
+  // Each of these alone keeps it from starting, also with -Force.
+  floor(1);
+  refresh(3, /HELD: gpu_go\.txt is not cleared/);
+  for (const line of ['GPU cleared later, wait', 'HOLD\r\nGPU cleared', '']) {
+    put(go, line + '\r\n');
+    refresh(3, /HELD: gpu_go\.txt is not cleared/, { extra: ['-Force'] });
+  }
+  clear();
+  refresh(3, /HELD: powershell is running/, { running: 'powershell' });
+  floor(999999);
+  refresh(3, /HELD: \d+ GB is free and the floor is 999999 GB/, { extra: ['-Force'] });
+  floor(undefined);
+  refresh(3, /HELD: \d+ GB is free and the floor is  GB/);
+  floor(1);
+  const lock = fs.openSync(live + '.lock', 'w');
+  refresh(3, /HELD: another refresh is running/);
+  fs.closeSync(lock);
+  assert.deepEqual([names(jobs, ''), names(build, '')], [[], ['export', 'export-4600-staged', 'godot', 'latest-playable.lock']], 'a held run makes nothing');
+
+  // A failure before there is any build, then the first one.
+  refresh(1, /FAILED: no green main run was found/, { env: { GREEN: '' } });
+  assert.deepEqual(names(jobs, ''), []);
+  const [imported, exported, ...more] = refresh(0, /OK: .*latest-playable is [0-9a-f]{40}/);
+  assert.equal(more.length, 0);
+  assert.deepEqual([imported.step, imported.args[0], imported.args.slice(2, 4), imported.args.at(-1)], ['import', '5400', ['--headless', '--path'], '--import']);
+  const project = imported.args[4], attempt = path.join(jobs, names(jobs, 'out_wip_')[0]);
+  assert.equal(path.resolve(project), path.join(attempt, 'new/godot'));
+  assert.deepEqual([exported.step, exported.args, path.resolve(exported.cwd)], ['export', [project], build]);
+  assert.deepEqual(Object.keys(exported.env).filter(name => name !== 'PC_GPU_QUEUE_TOKEN').sort(), ['G2_EXPORT_TO', 'G2_LOG', 'G2_SEEDED_PROJECT', 'PC_GPU_ISSUE'], 'nothing an earlier job left set reaches the export');
+  assert.match(path.basename(exported.env.G2_EXPORT_TO), /^latest-playable-new-\d{8}_\d{6}$/);
+  assert.equal(imported.env.PC_GPU_MODE, 'none', 'the import books no GPU');
+
+  const read = (file, dir = live) => fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n');
+  assert.deepEqual(names(live, ''), ['Play_Latest_WIP.bat', 'Voidsworn.exe', 'WHATS_NEW.txt', 'project', 'wip_receipt.json'], 'no launcher of the real saves');
+  assert.equal(read('Play_Latest_WIP.bat'), inputs.read(path.join(root, 'tools/pc/Play_Latest_WIP.bat')).replace(/\r\n/g, '\n'));
+  assert.deepEqual(['gen/AA.scn', 'assets/ships/AA/AA.glb', 'assets/ships/README.md', 'assets/ships/shared.txt', 'assets/ships/detail/grain.png', 'main/a.gd'].map(file => read('project/' + file)),
+    ['scene', 'hull', 'tracked', 'tracked', 'new grain', 'two'], 'the built ships go in and the committed files stay');
+  for (const file of ['assets/ships/manifest.json', 'assets/ships/detail/extra.png']) assert(!fs.existsSync(path.join(live, 'project', file)), file);
+  const godotTree = sha => gitIn(source, 'rev-parse', sha + ':godot');
+  assert.deepEqual([JSON.parse(read('project/build_info.json')).commit, JSON.parse(read('wip_receipt.json')).commit, JSON.parse(read('wip_receipt.json')).godot_tree], [green, green, godotTree(green)]);
+  const news = read('WHATS_NEW.txt').trim().split('\n');
+  assert.deepEqual(news.slice(-10), Array.from({ length: 10 }, (_, i) => '- Change ' + (12 - i)));
+  assert(news[1].startsWith('Commit ' + green + ', ') && news.join(' ').includes('8/8 Visual Gate has not run'));
+
+  // No game change: nothing is built. That also holds when only the docs moved on. What a stopped run left goes even then.
+  const stopped = () => {
+    put(path.join(jobs, 'out_wip_20200101_000000/new/godot/half.txt'), 'x');
+    put(path.join(build, 'latest-playable-new-20200101_000000/half.txt'), 'x');
+  };
+  const unchanged = (label, action) => { const old = treeState(live); action(); assert.deepEqual(treeState(live), old, label); };
+  unchanged('already current', () => assert.deepEqual(refresh(0, /Already current/), []));
+  const first = green;
+  put(path.join(source, 'docs/n.md'), 'docs only');
+  green = commit('Docs only');
+  stopped();
+  unchanged('only docs changed', () => assert.deepEqual(refresh(0, /Already current/), []));
+
+  // Every failure keeps the build that is there.
+  put(path.join(source, 'godot/main/a.gd'), 'three');
+  green = commit('Change 13');
+  unchanged('failed import', () => refresh(1, /FAILED: import ended with exit 5/, { env: { FAILS: 'import' } }));
+  unchanged('failed export', () => refresh(1, /FAILED: export ended with exit 1/, { env: { FAILS: 'export' } }));
+  put(shipList, manifest('0'.repeat(64)));
+  unchanged('a ship published during the copy', () => assert.deepEqual(refresh(1, /FAILED: hash the ships ended with exit/), []));
+  put(shipList, whole);
+
+  // The folders of others stay. The commit is new to the mirror, so the real helper fetches it.
+  stopped();
+  const others = [path.join(jobs, 'out_1200/new/godot/keep.txt'), path.join(build, 'export-candidate-1/keep.txt')];
+  for (const file of others) put(file, 'x');
+  refresh(0, /OK: /);
+  for (const file of others) assert(fs.existsSync(file), file);
+  assert.deepEqual([read('project/main/a.gd'), read('project/main/a.gd', prev), JSON.parse(read('wip_receipt.json', prev)).commit], ['three', 'two', first]);
+
+  // Windows moves no folder while one of its files is open, so the build that is in use stays.
+  const busy = fs.openSync(path.join(live, 'Voidsworn.exe'), 'r');
+  try { unchanged('a file of the build is open', () => refresh(1, /FAILED: /, { extra: ['-Force'] })); } finally { fs.closeSync(busy); }
+
+  // -Force builds the same commit again and keeps one older build, not two.
+  refresh(0, /OK: /, { extra: ['-Force'] });
+  assert.deepEqual([names(build, 'latest-playable'), read('project/main/a.gd', prev)], [['latest-playable', 'latest-playable-prev', 'latest-playable.lock'], 'three']);
 }
 
 function poolCases() {
@@ -359,6 +644,14 @@ if ($why) { throw $why }
 
 try {
   fs.mkdirSync(scratch);
+  if (windows && process.argv[2] !== 'runner') {
+    const game = path.join(tmp, 'Voidsworn.exe');
+    compileGame(game);
+    launcherCases(game);
+    refreshCases(game);
+    console.log('PASS the work in progress launcher and its refresher');
+  }
+  if (process.argv[2] === 'playable') return;
   put(path.join(repo, runner), inputs.read(path.join(root, runner)));
   execFileSync(shell, [...ps, '-Command',
     '$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile(' +
@@ -490,6 +783,7 @@ try {
   makeCache(opts.env.VS_DONOR_CACHE, 'environment');
   assert.match(run(worker, 'good', 'PASS', [], null), /DONOR environment/);
   assert.match(run(worker, 'good', 'PASS'), /DONOR explicit/);
+  frictionCases(worker);
   assert(!inputs.read(path.join(root, runner)).includes('t3-9c87dd52'), 'no fixed worktree name');
   // Without Windows links there is only the copy path, which every case above has covered.
   if (windows) poolCases();

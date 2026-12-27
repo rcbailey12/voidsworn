@@ -275,20 +275,23 @@ settles what it finds before the push.
 Why: a trap found locally costs no hosted run and no review round. This is a written rule: no tool enforces it. Set: Ryan
 (SPEEDUP-PREAUDIT-1, issue 4698).
 
-**Small pull requests (R597).** One feature or subsystem per PR, with about 300 added source lines as a soft cap. Never bundle
-several UI or input features. Tests, saved results and generated files do not count. A PR that must be larger says why in its
-body.
+**Small pull requests (R597, R603).** One feature or subsystem per PR, with at most 300 added source lines. Never bundle several
+UI or input features. Tests, saved results and generated files do not count. `pr_preflight.js` fails a larger PR in its
+`source size` row, so split it. If it cannot be split, the Board Chair allows that one commit with a PR comment. The reason
+comes first, and the last line is `<!-- vs-chair action=allow_size at=<full SHA> -->`. The next push needs a new one. It clears
+the size row only, never a review round or a hold.
 
 **Review tiers (R597, R602).** A tool reads the review tier from the diff. Run it from a checkout of main, so that a branch
 never grades itself: `node tools/ci/review_tier.js --base origin/main --head <SHA> --issue <N>`. The highest tier of any
 changed file wins, and whatever the tool cannot place or read is Tier 2. Reviewers are blind, are never from the author's
-model family, and pin the verified live head. Astra or Opus reviews code, math and tooling. Neon reviews visuals, UI and docs.
+model family, and pin the verified live head. The one Tier 1 seat on code, math or tooling is Opus or Astra, whichever did not
+build it (R603). Neon reviews visuals, UI look and docs.
 
 | Review tier | What is in it | What it needs | Largest batch |
 |---|---|---|---|
 | 0A | Up to 150 changed lines, all of it documents, or story text proved to change words only | No review seat. The machine gate, green `All checks` and no hold, then the Board merges | 6 |
 | 0B | Up to 150 changed lines of tests, one constant or a linter | One light blind pass that trusts the green hosted checks | 6 |
-| 1 | Isolated screens, effects, sound, render, world or tools, up to 300 added source lines | The R600 pre-audit, then one focused blind review | 6 |
+| 1 | Isolated screens, effects, sound, render, world or tools, up to 300 added source lines | The R600 pre-audit, then one focused blind review, by Opus or Astra for code | 6 |
 | 2 | Rules, saves, shared game state, CI and merge gates, any deleted file, more than 300 added source lines, or anything unplaced | The R600 pre-audit, a differential or property test in the PR before round 1, and two blind reviewers from two model families, with Opus or Astra always one of them | 3 |
 
 - **By hand the tier only goes up.** The builder or the Board raises it for battle input, a state machine or code that deletes
@@ -304,7 +307,7 @@ model family, and pin the verified live head. Astra or Opus reviews code, math a
 
 **Who reviews and who merges (R501, R532, R577, R586).** Nobody reviews their own work. Reviewers deliver `CODE PASS`
 (correctness and spec), `PASS` (visuals and sound) or `FIX FIRST`.
-Active Board seat for Codex and DeepSeek code, Neon for visuals, audio and effects, non-author family for Board-built code.
+Opus or Astra for code (R603), and Neon for visuals, audio and effects, always from a family that did not build it.
 Codex Astra builds are reviewed by Claude (Opus) or Neon, never by Astra alone (R577, which superseded R574). Only the Board
 posts `MERGE` or `APPROVE`, under 2.2. Artoo's notes are evidence. Muse never reviews PRs (R541). No extra review jobs: an
 outside audit becomes one fix job with its list, and each research topic has one owner. Use the independent-audit checks for
@@ -343,7 +346,8 @@ hidden in GitHub comments are never a `FIX FIRST`. The checklist is in docs/REVI
 **Verdict order: plain first, tag last (R597, R602, live).** Line 1 is the plain verdict, always. The last line is the tag:
 - A review: `<!-- vs-verdict reviewer=<name> round=<n> verdict=<CODE_PASS|PASS|FIX_FIRST> at=<full SHA> -->`
 - The Chair: line 1 is `Chair Gate: cleared` or `Chair Gate: hold` and nothing else, the reason goes below it, and the last line
-  is `<!-- vs-chair action=<clear|hold> round=<n> at=<full SHA> -->`.
+  is `<!-- vs-chair action=<clear|hold> round=<n> at=<full SHA> -->`. The `allow_size` tag (small pull requests, above) is
+  no ruling on a round.
 
 **The plain verdict on line 1 stays mandatory**, and the two must agree on reviewer, verdict and commit. A `FIX_FIRST` tag
 always holds. The tools read a valid tag and ignore the words around it (issue 4736). A passing tag or a Chair clear is valid only
@@ -359,8 +363,8 @@ Linux, so a change under `tools/pc/` runs them on Windows before the push. Local
 
 **Machine gate before reviewers (R594).** Before sending blind reviewers to a PR, or to a new head of one, the Board runs
 `node tools/ci/pr_preflight.js --pr N`. It checks the head, a clean merge, the PR body (marker on line 1, no em or en dashes,
-no closing words), the diff against "Deliver to", review rounds (the Chair gate) and green checks. While hosted checks run
-with no failure, a green `tools/ci/pre_push_lint.js` at the same head is enough. A failed row goes back to the builder and uses up no review round.
+no closing words), the 300 line cap, the diff against "Deliver to", review rounds (the Chair gate) and green checks. While
+hosted checks run with no failure, a green `tools/ci/pre_push_lint.js` at the same head is enough. A failed row goes back to the builder and uses up no review round.
 Passing the gate is not a review.
 
 **Red hosted checks go back without a round (R599).** Blind means not reading another reviewer's comments or verdicts. Hosted
@@ -417,7 +421,23 @@ reads that log and the live PRs. It wakes a Pipeline Accelerator only when a lim
 read-only: it never merges, posts, claims or edits, and it reports to the Chair. Why: the same waits came back because nobody
 wrote them down. Set: Ryan (issue 4366).
 
+Three tools write their own line (R603): `pr_preflight.js` when it fails, `run_local_godot_check.ps1` when it can link no shared
+import donor, and `review_verdict.js` when a Chair gate, a refused batch or a refused self-approval stops it. No agent repeats
+those. `VS_NO_FRICTION_LOG=1` turns them off, and every test sets that or a log file of its own.
+
+**Review-debt brake (R603).** The probe prints `review_debt`, the blind review seats that open PRs still wait for. Drafts, red or
+rework PRs, PRs held at the Chair gate and PRs labelled `ryan` or `blocked` do not count. The Board applies the brake:
+- **16 or more:** start no new Tier 2 job. The probe raises `REVIEW_DEBT`.
+- **20 or more:** start no new job of any tier.
+- **10 or fewer:** start jobs again.
+
+Why: builders made PRs faster than the reviewers could read them. Set: Ryan (SWARM-10OF10-LOCK-1, issue 4841).
+
 **Game work first (R535).** Lanes go to roadmap game work. Runner and tooling jobs run only when something is actually broken.
+
+**7-day process freeze, Dec 27 2026 to Jan 3 2027 (R603).** For 7 days after R603 lands nobody opens a PR for a new workflow,
+pipeline or governance rule. The one exception is an emergency fix of a broken gate. At least 90% of agent runs go to game work.
+Set: Ryan (SWARM-10OF10-LOCK-1, issue 4841).
 
 **One verdict, on the PR (R499)**, in the 2.11 form through `tools/pc/review_verdict.js`. No seat opens a
 review-record pull request. Why: review PRs doubled the board and were read once.
@@ -518,6 +538,16 @@ These numbers come from `tools/pc/facts.json`. Below the floor (R569) runners wa
 `board/ALERT_disk.txt`, which the Board reads at each lane check. The full nightly pass is the Windows task "Voidsworn
 Janitor" at 3:30 AM Central.
 
+**One table of disk floors (R603).** These four decide when work may start. The cleanup numbers above stay. The keys are in
+`tools/pc/facts.json` under `disk`.
+
+| Free on C: | Below it | Key | Who checks it |
+|---|---|---|---|
+| 160 GB | No overnight burn. Prune merged worktrees first | `overnightLaneGb` | The Board |
+| 120 GB | No new lane, worktree or `latest-playable` refresh | `laneLaunchGb` | The Board, `refresh_latest_playable.ps1` |
+| 75 GB | Emergency: stop new PC work and tell Ryan (1.8). No overnight export | `overnightExportGb` | The Board, `overnight_export.ps1` |
+| 30 GB | No PC job starts. It also needs room for its own growth | `floorGb` | `gpu_slots.js` |
+
 **Disposable scratch (issue 3399).** New PC job scripts create per-run scratch with `New-EphemeralDir`
 (`tools/pc/ephemeral.ps1`), which writes under `voidsworn_test\_ephemeral\<kind>\<run-id>\` or `disk.ephemeralRoot` in
 `facts.json`. Expiry is the job's own ceiling plus a margin. Only the kinds `Test-RebuildableOutputFile` names may be marked
@@ -598,9 +628,20 @@ restarts every paused job from its verified branch. Why: he wants nothing lost o
 
 3.12 **No heavy GPU capture on a pull request before its checks are green and its diff has passed review** at that head
 commit; a later push needs both again. Quick captures (a `look_bench` set that runs in minutes) need only green checks (R476).
-Playtest captures (`g2_pt_*`) wait for Ryan to ask (R319). `build\export` refreshes by itself overnight when the PC is idle
-and main's `godot/` changed, and never touches `build\godot`. Why: GPU time went to diffs that then changed. Set: Ryan (R407;
-also R408's export half, the rest of which is superseded).
+Playtest captures (`g2_pt_*`) wait for Ryan to ask (R319). Why: GPU time went to diffs that then changed. Set: Ryan (R407).
+
+**Three places for a build, one job each (R603, which superseded R408's export half).** None of them changes `build\godot`.
+
+| Folder on the PC | What it is | How it gets there |
+|---|---|---|
+| `build\export` | The official milestone | It passed the 8 of 8 Visual Gate and Ryan picked it |
+| `build\export-<N>-staged` | The candidate for milestone N | One clean export of green main, then the Visual Gate runs on it |
+| `build\latest-playable\` | A warm preview of work in progress, not a milestone | `tools/pc/jobs/refresh_latest_playable.ps1` swaps it in from green main and keeps one older build. It never writes to the other two |
+
+The preview starts with `Play_Latest_WIP.bat` and keeps its own saves in `voidsworn_test\wip_profile`. The first start copies
+Ryan's real saves there, and nothing writes to the real ones. **Known gap:** the older overnight job (issue 1663,
+`tools/pc/overnight_export.ps1`) can still put main into `build\export` on an idle night. Set: Ryan (SWARM-10OF10-LOCK-1, issue
+4841).
 
 3.13 **Every review of a Godot FX, rendering, ship import, audio or battle-feel pull request applies the independent-audit
 skill** (`.agents/skills/independent-audit/SKILL.md`) before merge and before heavy GPU capture. Recheck after each push.
