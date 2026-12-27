@@ -111,7 +111,7 @@ const AREA_SHARDS = GAME_GROUPS.map(g => g.shard);
 // Runners for each area, by its recorded times. Areas that run together share the largest count, because their check
 // lists overlap: a battle screen change (2 and 6) takes 4 runners at about 900 s of checks each, 3 at a time.
 // Area 1 has no count: it is most of the list and always runs the full matrix.
-const AREA_RUNNERS = { 2: 3, 3: 2, 4: 1, 5: 1, 6: 4 };
+const AREA_RUNNERS = { 2: 4, 3: 2, 4: 1, 5: 1, 6: 4 };
 const FULL_GAME_SHARDS = [1, 2, 3, 4, 5, 6, 7, 8];
 const GODOT_DIR = path.join(__dirname, '../../godot');
 const readGodotSource = (script, dir = GODOT_DIR) => fs.readFileSync(path.join(dir, script), 'utf8');
@@ -683,8 +683,8 @@ function selfTest() {
   // Changed paths, the runners and (for an area plan) the area groups those runners share.
   const areaCases = [
     [['godot/fx/fx_weapons.gd'], FULL_GAME_SHARDS],
-    [['godot/ui/test/front_end_test.gd'], [1, 2, 3], [2]],
-    [['godot/ui/theme/tokens.gd'], [1, 2, 3], [2]],
+    [['godot/ui/test/front_end_test.gd'], [1, 2, 3, 4], [2]],
+    [['godot/ui/theme/tokens.gd'], [1, 2, 3, 4], [2]],
     [['godot/campaign/data/campaign_tables.json'], [1, 2], [3]],
     [['godot/audio/a.wav', 'godot/music/b.ogg', 'docs/a.md'], [1], [4]],
     [['godot/portraits/a.webp'], [1], [5]],
@@ -694,7 +694,7 @@ function selfTest() {
     [['godot/ui/battle/hud.gd', 'contrib/opus/tools/run_all_checks.js'], FULL_GAME_SHARDS],
     [['godot/ui/battle/hud.gd', 'godot/scenes/battle/test/hud_test.gd'], FULL_GAME_SHARDS],
     [['godot/ui/battle/hud.gd', 'godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], [1, 2, 3, 4], [2, 3, 4, 6]],
-    [['godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], [1, 2, 3], [2, 3, 4]],
+    [['godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], [1, 2, 3, 4], [2, 3, 4]],
     [['godot/portraits/a.webp', 'godot/new_area/foo.gd'], FULL_GAME_SHARDS],
     [['godot/fx/a.gd', '.github/workflows/checks.yml'], FULL_GAME_SHARDS],
     [['godot/audio/a.wav', 'tools/ci/select_checks.js'], FULL_GAME_SHARDS],
