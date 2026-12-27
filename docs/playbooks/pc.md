@@ -719,7 +719,8 @@ never on PR reviews (R541).
 
 Post each verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "CODE PASS"
 no-ryan-signoff NOTES_FILE` (R537). The Board and Codex use the same command with `board` or `codex` in place of
-`neon`. `tools/ci/review_tier.js` says how many non-author reviewers the PR needs (RULEBOOK 2.10). Before the Board authorises
+`neon`. `tools/ci/review_tier.js` says how many non-author reviewers the PR needs (RULEBOOK 2.10). To carry reviews forward
+after a pure rebase, tiers 1 and 2 need two model families, whatever that tool says. Before the Board authorises
 `MERGE` or `APPROVE` it verifies for itself that they passed the current head, with a visual `PASS` from Neon when visual
 work is in scope. A review delivered through T3 or chat counts without a repost. Use the full SHA you reviewed and a UTF-8
 file in TEMP with the one-line summary and any findings. The helper adds the verdict line. The notes may end with the
