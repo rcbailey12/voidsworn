@@ -432,7 +432,7 @@ func _check_screen() -> void:
 	check(not (T3 as Script).get_script_constant_map().has("IRON"), "the Tier 3 kit carries no IRON material fork")
 	# tabs: the kit's pick, the picked tab on the ember-rimmed active command art
 	var tabs := yard.find_children("*", "Button", true, false).filter(func(n): return n.has_meta("yard_tab"))
-	check(tabs.size() == 3, "three yard tabs (got %d)" % tabs.size())
+	check(tabs.map(func(b): return b.get_meta("yard_tab", "")) == ["drydock", "broker"], "Dry Dock and Hull Broker are the only yard tabs")
 	var picked_tabs := 0
 	for b in tabs:
 		check(b.get_meta("t3_style", &"") == &"command" and b.has_meta("t3_picked"), "tab %s is T3.wire_pick" % b.text)

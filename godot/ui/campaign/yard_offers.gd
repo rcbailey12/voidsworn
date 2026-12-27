@@ -15,6 +15,8 @@ var grid := GridContainer.new()
 var detail := VBoxContainer.new()
 var stripes := TextureRect.new()
 var picked: Button
+var restoring_focus := false
+var _row_height: float
 
 func setup(host) -> void:
 	name = "YardOffers"
@@ -23,7 +25,7 @@ func setup(host) -> void:
 	k = yard.k
 	_hull_mask(yard.diagram)
 	add_theme_constant_override("separation", Kit.px(5, k))
-	add_child(yard._section(("Grafts" if C._is_chorus() else "Offers") + " (%d)" % (yard._market_offer_count() + C.RUN.inventory.size())))
+	add_child(yard._section("Grafts" if C._is_chorus() else "Offers"))
 	scroll = yard._scroll()
 	scroll.size_flags_vertical = SIZE_FILL
 	grid.columns = 3
@@ -44,8 +46,12 @@ func setup(host) -> void:
 	if hexes.is_empty():
 		if yard.state.erase("offer_focus"): yard._fleet_scroll.card_for(yard.selected.uid).grab_focus.call_deferred()
 		return
-	scroll.custom_minimum_size.y = Kit.px(88, k) + Kit.px(1, k) + Kit.px(T3.PILL_HEIGHT, k)
-	scroll.get_v_scroll_bar().custom_step = scroll.custom_minimum_size.y + Kit.px(6, k)
+	_row_height = Kit.px(88, k) + Kit.px(1, k) + Kit.px(T3.PILL_HEIGHT, k)
+	scroll.custom_minimum_size.y = _row_height
+	scroll.get_v_scroll_bar().custom_step = _row_height + grid.get_theme_constant("v_separation")
+	if yard.state.has("offer_scroll"):
+		scroll.set_deferred("scroll_vertical", yard.state.offer_scroll)
+		if C.modal_d == null: yard.state.erase("offer_scroll")
 	if yard.state.has("offer_focus") and C.modal_d == null:
 		var at := mini(yard.state.offer_focus, hexes.size() - 1)
 		yard.state.erase("offer_focus")
@@ -53,6 +59,20 @@ func setup(host) -> void:
 		_focus_after_redraw.call_deferred(at)
 	if yard._offer_pick >= 0 and yard._offer_pick < hexes.size():
 		_pick(hexes[yard._offer_pick])
+
+# Show complete extra rows in the idle plan. A pick needs the space for its figures and orders.
+func fit_rows() -> void:
+	if not is_inside_tree(): return
+	await get_tree().process_frame
+	if not is_visible_in_tree() or picked: return
+	var step := scroll.get_v_scroll_bar().custom_step
+	var height := _row_height
+	if get_parent() == yard._plan_stack:
+		var outer: ScrollContainer = yard._insp_outer_scroll
+		var room := outer.get_global_rect().end.y - scroll.global_position.y - outer.scroll_vertical - Kit.px(5, k)
+		while height + step <= room and height + step <= grid.get_combined_minimum_size().y:
+			height += step
+	scroll.custom_minimum_size.y = height
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo or event.get_modifiers_mask() != 0: return
@@ -67,10 +87,18 @@ func _focus_after_redraw(at: int) -> void:
 	if not is_inside_tree(): return
 	await get_tree().process_frame
 	if is_visible_in_tree() and C.modal_d == null and not get_viewport().gui_get_focus_owner():
+		if picked and C.jt(C.page.get("confirmLateCp")):
+			for order: Button in detail.find_children("*", "Button", true, false):
+				if order.get_meta("press_act", "") == "lateBuy":
+					order.grab_focus()
+					return
 		for i in hexes.size():
 			var b := hexes[(at + i) % hexes.size()]
 			if not b.disabled:
+				# A purchase moves the cursor, but only a new input should project another offer.
+				restoring_focus = true
 				b.grab_focus()
+				restoring_focus = false
 				yard._go_to(b.get_parent(), scroll)
 				return
 		yard._fleet_scroll.card_for(yard.selected.uid).grab_focus()
@@ -109,7 +137,8 @@ func _hex(face: Dictionary, title: String, cost: float, sold: bool, data: Dictio
 		caption.custom_minimum_size.y = Kit.px(T3.PILL_HEIGHT, k)
 		caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	else:
-		caption = T3.icon_chip("bio_cost" if C._is_chorus() else "credit_cost", C.numstr(cost), "", &"money", k)
+		var tip := "This costs %s %s. You have %s." % [C.numstr(cost), "biomass" if C._is_chorus() else "credits", C.numstr(C.RUN[C.hullKey()])]
+		caption = T3.icon_chip("bio_cost" if C._is_chorus() else "credit_cost", C.numstr(cost), "", &"money", k, tip)
 	caption.size_flags_horizontal = SIZE_SHRINK_CENTER
 	cell.add_child(caption)
 	return b
@@ -124,10 +153,13 @@ func preview_pick() -> void:
 		yard._preview.callv(picked.get_meta("yard_preview_args"))
 
 func _pick(b: Button) -> void:
+	var index := hexes.find(b)
+	if yard._offer_pick != index: C.page.erase("confirmLateCp")
 	if picked: picked.queue_redraw()
+	scroll.custom_minimum_size.y = _row_height
 	picked = b
 	b.queue_redraw()
-	yard._offer_pick = hexes.find(b)
+	yard._offer_pick = index
 	yard._clear(detail)
 	yard._clear_preview(yard._preview_key)
 	var data: Dictionary = b.get_meta("offer_hex", {})
@@ -154,8 +186,15 @@ func _fit(data: Dictionary) -> void:
 	var plan: Dictionary = yard._order_plan("refit" if data.held else "buyFitMod", uid, data.slot)
 	var rows: Array = plan.rows.filter(func(r): return not is_zero_approx(r.delta) and r.stat_key != "refit_count")
 	rows.sort_custom(func(a, b): return absf(a.delta) > absf(b.delta))
-	for row in rows.slice(0, 3):
+	var shown := {}
+	for row: Dictionary in rows:
+		# Full hull and capacity can move together. Identical gun mounts can also share one line.
+		var label: String = "hull" if row.stat_key in ["hull", "max_hull"] else yard._stat_name(row, plan)
+		var key := [label, row.old, row.new, row.is_better]
+		if shown.has(key): continue
+		shown[key] = true
 		_change(row, plan)
+		if shown.size() == 3: break
 	if rows.is_empty() and plan.reason.is_empty(): _effect(data.face)
 	if not data.held: _cost(plan.price, plan.purse)
 	var b: Button = yard._campaign_button("Equip", "equip" if data.held else "buyFitMod", "%d:%s" % [data.slot, uid], data.mod)
@@ -201,11 +240,14 @@ func _effect(face: Dictionary) -> void:
 func _late(o: Dictionary) -> void:
 	var cp: bool = o.kind == "cp"
 	var confirm: bool = cp and C.jt(C.page.get("confirmLateCp")) and not o.warning.is_empty()
-	if cp: detail.add_child(yard._warn_word(o.warning) if confirm else yard._word(o.face.hover, T3.colour(&"text")))
-	else: _effect(o.face)
+	var effect: Control
+	if cp: effect = yard._warn_word(o.warning) if confirm else yard._word(o.face.hover, T3.colour(&"text"))
+	else: effect = yard._tipped(yard._word(RewardCard.line(o.face), T3.colour(&"text_quiet")), RewardCard.tip_lines(o.face.hover))
+	detail.add_child(effect)
 	_cost(o.cost, C.hullKey())
 	var verb := ("Grow anyway for " if C._is_chorus() else "Buy anyway for ") if confirm else ("Grow for " if C._is_chorus() else "Buy for ")
 	var b: Button = yard._campaign_button(verb + yard._price({"cost": o.cost, "currency": C.hullKey()}), "lateBuy", o.id)
+	if not cp: RewardCard.for_keys(b, o.face.hover, k, effect)
 	yard._with_reason(detail, T3.go(b, k), "" if o.ok else "Not enough funds.")
 
 # Share the diagram's current texture, including its asynchronous replacement. Its alpha masks the entire hull.

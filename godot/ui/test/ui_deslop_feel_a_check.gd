@@ -779,7 +779,8 @@ func _yard_layout() -> void:
 		var guns: Array = yard._row_by_weapon.values().filter(func(gun: Control): return row[1] == 1.0 or gun == yard._row_by_weapon[0])   # at 1.3x the lower ones start under the fold
 		var home: Node = yard._cap_tiles_row.get_parent()
 		check(_answering(yard, tiles) == [3, 3] and _answering(yard, guns) == [guns.size(), guns.size()], "T: at %s every stat tile and gun row opens its card with the pointer and with Tab" % tag)
-		for tab in ["broker", "market", "broker"]:
+		check(yard._tab_buttons.keys() == ["drydock", "broker"], "T: two Shipyard tabs")
+		for tab in ["broker"]:
 			click(centre(yard._tab_buttons[tab]))
 			await frames(4)
 			check(yard._active_tab == tab and not yard._hover_card.visible and yard._tips.current() == null, "T: at %s a click opens the %s tab with no card up" % [tag, tab])

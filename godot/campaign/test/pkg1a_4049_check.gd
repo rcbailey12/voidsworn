@@ -715,7 +715,9 @@ func _test_group4_shipyard_and_tooltips() -> void:
 		var balance = c.RUN["credits"]
 		c.ACT_buyFitMod("0:missing")
 		check(c.RUN.credits == balance and stop.stock.sold.is_empty(), "No charge for an invalid recipient")
-		var fits = yard._market.find_children("*", "Button", true, false).filter(func(button): return button.text.begins_with("Buy & fit on "))
+		yard._set_tab("drydock")
+		yard._offers.hexes[0].pressed.emit()
+		var fits = yard._offers.detail.find_children("*", "Button", true, false).filter(func(button): return button.get_meta("press_act", "") == "buyFitMod")
 		check(fits.size() == 1 and not fits[0].disabled, "The compatible offer has one direct fit button")
 		if fits.size() == 1: fits[0].pressed.emit()
 		check(c.RUN.credits < balance, "One click charges for the fitted refit")

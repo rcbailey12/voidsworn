@@ -56,7 +56,7 @@ func _run() -> void:
 	campaign.RUN["credits"] = 620.0
 	_yard(3)
 	if not campaign.screen_acts().any(func(a): return a[0] == "lateBuy" and a[2] == 1): _fail("no late market offer is open: page " + str(campaign.page.get("kind")) + " modal " + str(campaign.modal_d) + " acts " + str(campaign.screen_acts().slice(0, 8))); return
-	if not await _page("shipyard", "L1178_late_market", "Late market"): return
+	if not await _page("shipyard", "L1178_late_market", "Command expansion"): return
 
 	# 2. Chorus shipyard paid in biomass
 	_start("matriarch", "chorus", 1179)
@@ -90,8 +90,23 @@ func _run() -> void:
 func _page(kind: String, code: String, must: String) -> bool:
 	ui.render()
 	for i in range(4): await process_frame
-	var found = ui.find_children("*", "Label", true, false).any(func(l): return l.text.to_lower().contains(must.to_lower())) \
-		or ui.find_children("*", "RichTextLabel", true, false).any(func(l): return l.text.to_lower().contains(must.to_lower()))
+	if code == "L1178_late_market":
+		var offers = ui.find_child("YardOffers", true, false)
+		if offers == null or not offers.is_visible_in_tree(): _fail("no Dry Dock offers"); return false
+		for hex: Button in offers.hexes:
+			if hex.get_meta("offer_hex", {}).get("kind", "") == "cp" and not hex.disabled:
+				hex.pressed.emit()
+				break
+		for i in 4: await process_frame
+		if not offers.detail.find_children("*", "Button", true, false).any(func(b): return b.get_meta("press_act", "") == "lateBuy" and b.get_meta("press_arg", "") == "cp" and b.is_visible_in_tree() and not b.disabled):
+			_fail(code + ": no command expansion order"); return false
+	if code == "E1178_eclipse_cores":
+		var broker := ui.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("yard_tab", "") == "broker")
+		if broker.is_empty(): _fail("no Hull Broker tab"); return false
+		broker[0].pressed.emit()
+		for i in 4: await process_frame
+	var found = ui.find_children("*", "Label", true, false).any(func(l): return l.is_visible_in_tree() and l.text.to_lower().contains(must.to_lower())) \
+		or ui.find_children("*", "RichTextLabel", true, false).any(func(l): return l.is_visible_in_tree() and l.text.to_lower().contains(must.to_lower()))
 	if not found:
 		_fail(code + ": the " + kind + " page does not show \"" + must + "\"")
 		return false

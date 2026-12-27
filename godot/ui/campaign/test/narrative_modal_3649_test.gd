@@ -287,26 +287,29 @@ func _run() -> void:
 	var cradle_txt := _all_text(ui.page_box)
 	check(cradle_txt.contains("GROWTH CRADLE") and cradle_txt.contains("Leave Growth Cradle"),
 		"Chorus shipyard screen shows GROWTH CRADLE and Leave Growth Cradle")
-	# Shipyard R6 (issue 3352): the fleet sits on Growth Bay cards and the offers on the Bio-ship Broker tab.
-	check(cradle_txt.contains("GROWTH BAY") and cradle_txt.contains("BIO-SHIP BROKER") and cradle_txt.contains("GRAFT MARKET") and cradle_txt.to_lower().contains("regrow") and cradle_txt.contains("Fit Graft"),
+	# Growth Bay holds the grafts and Bio-ship Broker holds the ships.
+	check(cradle_txt.contains("GROWTH BAY") and cradle_txt.contains("BIO-SHIP BROKER") and not cradle_txt.contains("GRAFT MARKET") and cradle_txt.to_lower().contains("regrow") and cradle_txt.contains("Fit Graft"),
 		"Chorus Growth Cradle tabs and orders use bio-ship, graft and regrowth terminology")
 	var cradle_yard: Node = null
 	for ch in ui.page_box.get_children():
 		if ch.has_method("_set_tab"): cradle_yard = ch
 	var broker_txt := ""
-	var market_txt := ""
+	var graft_txt := ""
 	if cradle_yard != null:
 		cradle_yard._set_tab("broker")
 		await settle()
 		broker_txt = _all_text(ui.page_box)
-		cradle_yard._set_tab("market")
-		await settle()
-		market_txt = _all_text(ui.page_box)
 		cradle_yard._set_tab("drydock")
 		await settle()
+		var offers: Control = cradle_yard._offers
+		check(offers.is_visible_in_tree() and not offers.hexes.is_empty(), "Growth Bay has graft offers")
+		offers.hexes[0].pressed.emit()
+		await settle()
+		graft_txt = _all_text(offers)
+		check(graft_txt.contains("GRAFTS") and graft_txt.contains("Store graft"), "Growth Bay offers graft storage")
 	check(broker_txt.contains("BIO-SHIPS TO GROW") and broker_txt.contains("Grow "),
 		"Chorus Bio-ship Broker lists BIO-SHIPS TO GROW with Grow orders")
-	for pair in [[cradle_txt, "Growth Bay"], [broker_txt, "Bio-ship Broker"], [market_txt, "Graft Market"]]:
+	for pair in [[cradle_txt, "Growth Bay"], [broker_txt, "Bio-ship Broker"], [graft_txt, "Graft offers"]]:
 		var low := str(pair[0]).to_lower()
 		check(not low.contains("shipyard") and not low.contains("spawning dock") and not low.contains("brood") and not low.contains("refit"),
 			"Chorus %s tab contains zero shipyard, refit, spawning dock, or brood" % pair[1])

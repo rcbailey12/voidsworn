@@ -325,7 +325,7 @@ func _mount() -> void:
 	var nodes := _live(ui, func(_n: Node) -> bool: return true).size()
 	var at := _stands()
 	for i in 10:
-		for tab in ["broker", "market", "drydock"]:
+		for tab in ["broker", "drydock"]:
 			yard._set_tab(tab)
 			_form(tab == "drydock", "round %d, %s" % [i, tab])
 			check(yard.diagram == diagram, "round %d, %s: another diagram took its place" % [i, tab])
@@ -352,10 +352,11 @@ func _toggle() -> void:
 	_form(true, "3D view off again, by key")
 	check(_snapshot() == kept and not kept.contains("bay3d"), "the run, the profile or the save heard of the 3D view")
 	yard._bay3d.pressed.emit()
+	yard._set_tab("broker")
 	yard._set_tab("market")
-	yard._set_tab("drydock")
-	await frames(2)
-	_form(false, "3D view stays on through Refit Market")
+	await frames(3)
+	check(yard._active_tab == "drydock" and yard._stage.visible, "legacy market target opens Dry Dock")
+	_form(false, "3D view stays on through legacy redirect")
 	_start(["warden", "ascendant", "cathedral"])   # the same seed, so the same run again
 	yard = await _view(FULL_HD)
 	_form(true, "a new run starts on the plan")
@@ -382,7 +383,7 @@ func _preview() -> void:
 	var uid: String = yard.selected["uid"]
 	var moved := {}
 	for order: Array in [["upgradeMk", uid], ["equip", "0:" + uid]]:
-		var button := _button(order[0], order[1])
+		var button := yard._offers.hexes[yard.stock.mods.size()] if order[0] == "equip" else _button(order[0], order[1])
 		var plan := PreviewOp.plan(C, "upgradeMk", uid, -1) if order[0] == "upgradeMk" else PreviewOp.plan(C, "refit", uid, 0)
 		var was: Dictionary = C.derive(yard.selected)
 		var now: Dictionary = C.derive(plan["ship"])

@@ -321,8 +321,12 @@ func _check_yard() -> void:
 	check(yard != null, "the shipyard opens")
 	if yard == null:
 		return
-	for tab: String in ["broker", "market"]:
+	for tab: String in ["broker", "drydock"]:
 		yard._set_tab(tab)
+		if tab == "drydock":
+			var fit := yard._offers.hexes.filter(func(b): return not b.disabled and C.canFitModule(yard.selected, b.get_meta("offer_hex", {}).get("mod")))
+			check(not fit.is_empty(), "a compatible refit is available")
+			fit[0].pressed.emit()
 		await _frames(6)
 		var orders := _buttons(yard).filter(func(n): return n.get_meta("press_act", "") in Yard.PURCHASES and not n.disabled)
 		check(orders.size() >= 2, "shipyard, %s: orders are on sale (%d)" % [tab, orders.size()])
@@ -331,7 +335,7 @@ func _check_yard() -> void:
 			await _frames(2)
 			_bare(yard, "shipyard, %s, an order picked" % tab)
 			var named := _buttons(yard).filter(func(n): return n.tooltip_text.contains("Enter or Space"))
-			check(named == [o] and o.tooltip_text.contains(" for "), "shipyard, %s: only the picked order's hover names Enter and Space (%s)" % [tab, str(named.map(func(n): return n.tooltip_text))])
+			check(named == [o] and (o.tooltip_text.contains(" for ") if tab == "broker" else o.tooltip_text.begins_with(o.text)), "shipyard, %s: only the picked order's hover names Enter and Space (%s)" % [tab, str(named.map(func(n): return n.tooltip_text))])
 	_bare(ui, "shipyard", 6)
 	await _check_open_hover(yard)
 	for key: Key in CONFIRMS:

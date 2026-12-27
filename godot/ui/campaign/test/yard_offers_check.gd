@@ -1,6 +1,6 @@
 extends SceneTree
-## Refs #4821. Exercise both sets of real controls. The Market is the oracle until F2b.
-## With installed hulls and a display, -- --proof DIR writes the sale, hold and late states at native size.
+## Refs #4825. Compare Dry Dock with campaign actions, stock and purchases on cloned runs.
+## With a display, -- --proof DIR writes the preview and the purchased ship at native size.
 const Guard := preload("res://tools/ci/check_guard.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
@@ -55,6 +55,7 @@ func _run() -> void:
 			await _parity(fac)
 			await _actions(fac)
 			print("%s: %d checks, %d failures" % [fac, checks, fails])
+		await _switches()
 		await _retarget()
 		await _hold_guards()
 		await _layouts()
@@ -63,7 +64,7 @@ func _run() -> void:
 	await _frames()
 	preload("res://render/static_caches.gd").clear_all()
 	check(sink.errors.is_empty(), str(sink.errors.slice(0, 2)))
-	print("Yard offers 4821: %s (%d assertions, %d failures)" % ["PASS" if fails == 0 else "FAIL", checks, fails])
+	print("Yard offers 4825: %s (%d assertions, %d failures)" % ["PASS" if fails == 0 else "FAIL", checks, fails])
 	quit(int(fails != 0))
 
 func _start(fac: String, kind := "stock") -> void:
@@ -145,6 +146,12 @@ func _parity(fac: String) -> void:
 				check(plan.reason.is_empty() or plan.reason in _words(offers.detail), tag + " visible reason " + plan.reason)
 				var changes: Array = plan.rows.filter(func(r): return r.stat_key != "refit_count" and not is_zero_approx(r.delta))
 				changes.sort_custom(func(a, b): return absf(a.delta) > absf(b.delta))
+				var distinct := []
+				for row: Dictionary in changes:
+					var label := yard._stat_name(row, plan).trim_suffix(" capacity")
+					if not distinct.any(func(prior): return yard._stat_name(prior, plan).trim_suffix(" capacity") == label and prior.old == row.old and prior.new == row.new):
+						distinct.append(row)
+				changes = distinct
 				var gauges := offers.detail.find_children("SmoothGauge*", "Panel", true, false)
 				check(gauges.size() == mini(3, changes.size()), tag + " gauge count")
 				for j in mini(gauges.size(), changes.size()):
@@ -162,10 +169,20 @@ func _parity(fac: String) -> void:
 					check(("Biomass" if fac == "chorus" else "Credits") in cost, tag + " purse")
 					check(buttons["buyMod/%d" % i].text == ("Store graft" if fac == "chorus" else "To hold"), tag + " stow")
 			check(_snapshot() == before, "%s open, hover and pick %d changed run or profile" % [tag, i])
-		yard._set_tab("market")
+		var wanted := {}
+		for act: Array in C.page.acts:
+			if act[0] not in ACTIONS or not act[2]: continue
+			if act[0] == "buyFitMod" and act[1].get_slice(":", 1) != yard.selected.uid: continue
+			wanted[act[0] + "/" + act[1]] = true
+		for i in C.RUN.inventory.size():
+			if C.canFitModule(yard.selected, C.RUN.inventory[i]):
+				wanted["equip/%d:%s" % [i, yard.selected.uid]] = true
+		check(actual.size() == wanted.size() and actual.has_all(wanted.keys()), "%s enabled %s vs campaign %s" % [tag, actual.keys(), wanted.keys()])
+		var count: int = sale_count - yard.stock.sold.size() + C.lateShopOffers().filter(func(o): return not o.done and not o.get("full", false)).size()
+		var title := "GROWTH BAY" if fac == "chorus" else "DRY DOCK"
+		check(yard._tab_buttons.drydock.text == "%s (%d)" % [title, count], tag + " tab counts unsold stock and late offers")
+		yard._set_tab("broker")
 		check(not offers.is_visible_in_tree(), tag + " hidden off Dry Dock")
-		var wanted := _buttons(yard._market_box, true)
-		check(actual.size() == wanted.size() and actual.has_all(wanted.keys()), "%s enabled %s vs Market %s" % [tag, actual.keys(), wanted.keys()])
 		check(_snapshot() == before, tag + " read only")
 		await _frames(1)
 
@@ -177,7 +194,6 @@ func _actions(fac: String) -> void:
 		var original: Array = [C.RUN, C.META, C.yard_node].duplicate(true)
 		var tag := "%s %s" % [fac, spec]
 		var expected := ""
-		var captions := []
 		for dock in [false, true]:
 			C.RUN = original[0].duplicate(true)
 			C.META = original[1].duplicate(true)
@@ -186,34 +202,39 @@ func _actions(fac: String) -> void:
 			await _render()
 			var key: String = spec[0] + "/" + str(spec[1])
 			if spec[0] in ["buyFitMod", "equip"]: key += ":" + str(yard.selected.uid)
+			var before := _snapshot()
+			var funds: float = C.RUN[C.hullKey()]
+			var arg := key.trim_prefix(spec[0] + "/")
 			if dock:
 				var i: int = yard._offers.hexes.size() - (1 if spec[1] == "cp" else 3) if spec[0] == "lateBuy" else spec[1] + (3 if spec[0] == "equip" else 0)
 				if i < 0 or i >= yard._offers.hexes.size(): check(false, tag + " missing offer"); continue
 				_pick(i)
+				var order: Button = _buttons(yard._offers, true).get(key)
+				check(order != null, tag + " enabled " + key)
+				if order == null: continue
+				var verb := "Grow" if fac == "chorus" else "Buy"
+				var price := ""
+				if spec[0] == "lateBuy":
+					var offer: Dictionary = C.lateShopOffers().filter(func(o): return o.id == arg)[0]
+					price = yard._price({"cost": offer.cost, "currency": C.hullKey()})
+					check(order.text == T3.title_case(verb + " for " + price), tag + " exact buy words")
+				order.grab_focus()
+				order.pressed.emit()
+				order.pressed.emit()
+				if spec[2] == "warning":
+					check(_snapshot() == before and C.page.get("confirmLateCp", false), tag + " first press only arms confirm")
+					await _render()
+					var confirm: Button = _buttons(yard._offers, true).get(key)
+					var warning: String = C.lateShopOffers().back().warning
+					check(confirm != null and not warning.is_empty() and warning in _words(yard._offers), tag + " warning stays with confirm")
+					if confirm == null: continue
+					check(confirm.text == T3.title_case(verb + " anyway for " + price), tag + " exact confirm words")
+					confirm.pressed.emit()
+			elif spec[0] == "buyMod":
+				C.ACT_buyMod(arg, true)
 			else:
-				yard._set_tab("market")
-			var before := _snapshot()
-			var funds: float = C.RUN[C.hullKey()]
-			var order: Button = _buttons(yard._offers if dock else yard._market_box, true).get(key)
-			check(order != null, tag + " enabled " + key)
-			if order == null: continue
-			if spec[0] == "lateBuy":
-				if dock: check(order.text == captions[0], tag + " exact buy words")
-				else: captions.append(order.text)
-			order.grab_focus()
-			order.pressed.emit()
-			order.pressed.emit()
-			if spec[2] == "warning":
-				check(_snapshot() == before and C.page.get("confirmLateCp", false), tag + " first press only arms confirm")
-				await _render()
-				var host: Control = yard._offers if dock else yard._market_box
-				var confirm: Button = _buttons(host, true).get(key)
-				var warning: String = C.lateShopOffers().back().warning
-				check(confirm != null and not warning.is_empty() and warning in _words(host), tag + " warning stays with confirm")
-				if confirm == null: continue
-				if dock: check(confirm.text == captions[1], tag + " exact confirm words")
-				else: captions.append(confirm.text)
-				confirm.pressed.emit()
+				C.act(spec[0], arg)
+				if spec[2] == "warning": C.act("lateBuy", "cp")
 			if spec[0] == "buyMod":
 				check(C.modal_d != null and C.modal_d.kind == "bought_refit", tag + " receipt")
 				C.act("keepBoughtRefit")
@@ -227,7 +248,73 @@ func _actions(fac: String) -> void:
 				await _render()
 				var focus := root.gui_get_focus_owner()
 				check(focus is Button and not focus.disabled and yard._offers.is_ancestor_of(focus) and focus.is_visible_in_tree(), tag + " focus restored")
+				if spec[0] in ["buyFitMod", "buyMod", "equip"]:
+					await create_timer(0.35).timeout
+					check(focus is Button and focus.has_meta("offer_hex") and _real_stats(), tag + " post-buy focus keeps real ship stats")
 			else: expected = result
+
+func _real_stats() -> bool:
+	return yard._offers.picked == null and yard._preview_key.is_empty() and yard._inspected == null \
+		and not yard.diagram.has_proposal() and not yard._offers.stripes.visible and not yard._funds_row.visible \
+		and yard._tracks.values().all(func(t): return t.col.get_meta("track_state", "") == "rest" and not t.mark.visible and t.now.text == t.rest)
+
+func _switches() -> void:
+	_start("sunward", "long")
+	await _render()
+	ui._yard_state.tab = "market"
+	ui._yard_state.bay3d = true
+	await _render()
+	check(yard._active_tab == "drydock" and yard._stage.visible and yard._tab_buttons.keys() == ["drydock", "broker"], "old page state opens Dry Dock with two tabs")
+	yard._set_tab("broker")
+	await _frames()
+	check(is_instance_valid(yard.market_scroll) and yard.market_scroll == ui._page_scroll and yard.market_scroll.is_visible_in_tree()
+		and yard.market_scroll.is_ancestor_of(yard._broker_box), "Hull Broker owns the campaign scroll")
+	yard._set_tab("market")
+	await _frames()
+	check(yard._active_tab == "drydock" and yard._offers.is_visible_in_tree() and yard._insp_outer_scroll.scroll_vertical > 0
+		and yard._insp_outer_scroll.get_global_rect().grow(1).encloses(yard._offers.scroll.get_global_rect()), "legacy market route reveals offers")
+	_start("sunward")
+	C.RUN.fleet[0] = C.newShip("penitent")
+	C.RUN.flagUid = C.RUN.fleet[0].uid
+	C.yard_node.stock.mods[1] = "loaders"
+	C.shipyardScreen(C.yard_node)
+	await _render()
+	for i in [0, 1]:
+		var b := yard._offers.hexes[i]
+		b.grab_focus()
+		_pick(i)
+		var gauges := yard._offers.detail.find_children("SmoothGauge*", "Panel", true, false)
+		check(gauges.size() == (2 if i == 0 else 1), "Fore Plating and Battery Loaders show each change once " + str(i))
+		for open in [true, false]:
+			yard._full_specs_btn.grab_focus()
+			yard._full_specs_btn.pressed.emit()
+			await create_timer(0.3).timeout
+			check(yard._full_specs_box.visible == open and yard._inspected == b and yard._offers.picked == b
+				and yard._offers.detail.is_visible_in_tree(), "Full Specs keeps the picked preview " + str(open))
+	for change in ["offer", "ship", "tab"]:
+		_start("sunward", "warning")
+		await _render()
+		var cp := yard._offers.hexes.size() - 1
+		_pick(cp)
+		var order: Button = _buttons(yard._offers).get("lateBuy/cp")
+		if order == null: check(false, "missing late offer"); continue
+		order.pressed.emit()
+		await _render()
+		check(C.page.get("confirmLateCp", false), change + " starts armed")
+		match change:
+			"offer":
+				_pick(0)
+				_pick(cp)
+			"ship": yard._fleet_scroll.card_for(C.RUN.fleet[1].uid).pressed.emit()
+			"tab":
+				yard._set_tab("broker")
+				yard._set_tab("drydock")
+		var fresh: Button = _buttons(yard._offers).get("lateBuy/cp")
+		check(not C.page.has("confirmLateCp") and fresh != null and not fresh.text.to_lower().contains("anyway"), change + " clears Buy Anyway")
+		var before := _snapshot()
+		if fresh: fresh.pressed.emit()
+		check(_snapshot() == before and C.page.get("confirmLateCp", false), change + " asks again before spending")
+
 
 func _retarget() -> void:
 	_start("sunward")
@@ -304,6 +391,8 @@ func _layouts() -> void:
 			await _render()
 			var tag := "%s x %s" % [size, scale]
 			var offers := yard._offers
+			if size == HD and scale == 1.0:
+				check(offers.scroll.get_global_rect().encloses(offers.hexes[5].get_parent().get_global_rect()), tag + " room for at least two complete rows before picking")
 			var fit: Button = yard._action_well.find_children("*", "Button", true, false).filter(func(b): return b.text.to_lower() == "fit graft")[0]
 			fit.pressed.emit()
 			await _frames()
@@ -341,7 +430,7 @@ func _layouts() -> void:
 							ground = Color("#dc7027") if c.get_meta("press_act", "") != "buyMod" else Color("#38424c")
 						check(Contrast._contrast(ink, ground) >= 4.5, tag + " contrast " + c.text)
 				if i == 0:
-					check(offers.detail.find_children("SmoothGauge*", "", true, false).size() == 3, tag + " three lit rows")
+					check(offers.detail.find_children("SmoothGauge*", "", true, false).size() == 2, tag + " hull and armor without duplicate capacity")
 	print("Layout: 4 windows x 3 scales")
 
 func _proof(dir: String) -> void:
@@ -359,13 +448,17 @@ func _proof(dir: String) -> void:
 	C.shipyardScreen(C.yard_node)
 	await _render()
 	await create_timer(2.0).timeout
-	for state in [["F2a_yard_offers", 0], ["F2a_hold", 3], ["F2a_late", 8]]:
-		_pick(state[1])
-		if state[0] == "F2a_late":
-			_buttons(yard._offers)["lateBuy/cp"].pressed.emit()
-			await _render()
-		await create_timer(0.5).timeout
-		await RenderingServer.frame_post_draw
-		var image := root.get_texture().get_image()
-		check(image.get_size() == HD, "1:1 proof")
-		check(Picture.save_png(image, dir.path_join(state[0] + ".png"), Picture.capture_stage()) == OK, "write proof")
+	_pick(0)
+	await _capture(dir, "F2b_preview")
+	_buttons(yard._offers)["buyFitMod/0:" + yard.selected.uid].pressed.emit()
+	await _render()
+	await create_timer(0.35).timeout
+	check(yard.selected.mods == ["prow"] and _real_stats(), "post-buy ship and stats")
+	await _capture(dir, "F2b_two_tabs")
+
+func _capture(dir: String, title: String) -> void:
+	await create_timer(0.5).timeout
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	check(image.get_size() == HD, "1:1 proof")
+	check(Picture.save_png(image, dir.path_join(title + ".png"), Picture.capture_stage()) == OK, "write proof")

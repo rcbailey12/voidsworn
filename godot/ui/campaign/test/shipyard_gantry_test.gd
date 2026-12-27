@@ -110,6 +110,7 @@ func _run() -> void:
 	_expect_preview(yard, "upgradeMk", uid)
 	_expect_preview(yard, "refit", uid, 0)
 	_expect_preview(yard, "buyHull", "warden")
+	yard._offers.show_hold(0)
 	var fit := _button("equip", "0:" + uid)
 	check(not fit.disabled, "a compatible hold refit can be fitted directly in the yard")
 	C.RUN["inventory"][0] = "auspex"
@@ -201,6 +202,8 @@ func _check_rapid_orders() -> void:
 	old.pressed.emit()
 	check(_snapshot() == unchanged, "redrawing the same offers invalidates the previous page's buttons")
 	var rebuild := _button("restoreCore", "0")
+	_yard()._set_tab("drydock")
+	_yard()._offers.hexes[0].pressed.emit()
 	var buy := _button("buyMod", "0")
 	check(rebuild != null and not rebuild.disabled and buy != null and not buy.disabled, "both indexed offers are available")
 	if rebuild == null or buy == null: return
@@ -210,7 +213,7 @@ func _check_rapid_orders() -> void:
 	var shifted := _snapshot()
 	_check_press(buy, "ui_cancel")
 	_check_press(rebuild, "ui_cancel")
-	check(_snapshot() == shifted and C.modal_d == null, "changed market and core slots reject their original buttons")
+	check(_snapshot() == shifted and C.modal_d == null, "changed refit and core slots reject their original buttons")
 	yard_stop["stock"]["mods"][0] = "prow"
 	C.RUN["cores"].reverse()
 
@@ -2259,7 +2262,7 @@ func _reason_above(button: Button, reason: String) -> bool:
 func _expect_preview(yard: Yard, action: String, key: String, slot := -1) -> void:
 	var cmd := "equip" if action == "refit" else action
 	var arg := "%d:%s" % [slot, key] if action == "refit" else key
-	var button := _button(cmd, arg)
+	var button := yard._offers.hexes[yard.stock.mods.size() + slot] if action == "refit" else _button(cmd, arg)
 	check(button != null, "candidate button for " + action)
 	if button == null: return
 	var before := _snapshot()

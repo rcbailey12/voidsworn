@@ -258,8 +258,8 @@ func _check_yard(tag: String) -> void:
 		for hull: String in C.FACTIONS[fac]["roster"]:
 			_check_guns(await _open_yard(hull, "broker"), "%s %s" % [hull, tag])
 	_new_run("eclipse", C.ADMIRALS.keys().filter(func(a): return str(C.ADMIRALS[a].get("fac", "")) == "eclipse")[0])
-	var yard := await _open_yard("d_harvester", "market")
-	_check_guns(yard, "d_harvester on the Refit Market " + tag)
+	var yard := await _open_yard("d_harvester", "broker")
+	_check_guns(yard, "d_harvester on the Hull Broker " + tag)
 	# A refit that lifts one gun's damage: that figure alone turns green, and leaving puts the row back.
 	var after: Dictionary = C.derive(yard.selected).duplicate(true)
 	after["weapons"][0]["dmg"] = float(after["weapons"][0]["dmg"]) * 2.0

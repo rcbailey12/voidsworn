@@ -126,7 +126,7 @@ func _run() -> void:
 		await _frames()
 
 	# 3. Verify tabs switch cleanly (3-page workspace, issue 4383) and leave run/save/RNG untouched (RULEBOOK 9.9)
-	for tab_id in ["broker", "market", "drydock"]:
+	for tab_id in ["broker", "drydock"]:
 		_click_tab(yard, tab_id)
 		await _frames()
 		var is_drydock: bool = tab_id == "drydock"
