@@ -1,3 +1,12 @@
+Issue 4776, Burn 7 Chorus choices compared with main 7a35026e22
+
+3 of 30 campaigns changed. The other 27 and all 223 Hunter records are identical.
+Each run matches through the step before the first difference below.
+
+c15  step 58  149 -> 179 records. The first jump in Sector 2 offers a core before the yard. The bot eats star at step 59.
+c21  step 75  109 -> 109 records. Gorge eats Stinger pores (55) and keeps Impact Bracing (65).
+c27  step 65  145 -> 131 records. Gorge eats the first of two Impact Bracing grafts (65) and keeps Spore bladders (85).
+
 Issue 4755, relief ship and stop dice compared with main 89f5fb933b
 
 8 of 30 campaigns changed. The other 22 and all 223 Hunter records are identical.
