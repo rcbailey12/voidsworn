@@ -210,211 +210,211 @@
       ]
     },
     "kassar": {
-      "pick": "A fleet firing out of sequence wastes half its mass. Synchronize the clocks and hold interval.",
+      "pick": "If I can count the hits on the bridge recording, Captain, we'll run the volley drill again.",
       "sector": [
-        "Transition complete. Meridian projects a favorable attrition curve provided every captain preserves spacing.",
-        "Mid-sector transit underway. Tighten escort intervals. Hostile contact density increases from this relay onward.",
-        "We have reached the Hollow Sun perimeter. Maintain textbook synchronization regardless of interference."
+        "Set your clocks to Meridian before we leave relay range. After that, you keep time with me.",
+        "We've got eight minutes before the next jump. Plenty of time to run the drill twice.",
+        "At the Hollow Sun even good clocks disagree. Take the firing pulse straight from my link."
       ],
       "start": [
-        "All batteries, synchronize to the flagship clock and hold fire until my mark.",
-        "Assume standard column spacing. Maintain two-hex intervals and confirm sensor lock.",
-        "Link fire-control arrays to the flagship. Zero uncoordinated shots on round one.",
-        "Advance at regulated burn. Let the synchronized volley resolve the opening exchange."
+        "Give the far batteries a head start. I want all that plasma arriving together.",
+        "Captains, take your cue from the blue strip on my hull if the link cuts out.",
+        "I can wait half a second for the last gun to charge. So can you.",
+        "Gunnery, leave room at the end of the cycle. We can fit another shot in there."
       ],
       "boss": [
-        "The opposing flagship holds their command net. Concentrate synchronized fire on its emitters immediately.",
-        "High-tonnage command vessel identified. Collapse its shields in a single coordinated salvo."
+        "Time the recharge on that flagship's shields. We'll put a full volley through the gap.",
+        "Signals, give that flagship the regulation warning. Gunnery, that's how long you've got to line up."
       ],
       "hunter": [
-        "Priority contact confirmed as {rival}. Update the Registry dossier and establish a clean firing arc.",
-        "{rival} has entered range. Apply the tactical revisions from this morning's dossier."
+        "Leave the channel open for {rival}. Let them hear the countdown.",
+        "Start the clock on {rival}. I want a time on that first turn."
       ],
       "kill_flag": [
-        "Opposing command vessel neutralized. Note the volley count for the efficiency review.",
-        "Enemy flagship offline. Maintain column geometry and clear the remaining escorts.",
-        "Primary target destroyed on mark. Shift synchronized fire to the nearest cruiser."
+        "Stop the clock. How far apart did those hits land on the flagship?",
+        "Their command signal just cut out. Cancel the next volley on that bearing.",
+        "Flagship down. Keep the column in sync until the last gun's cold."
       ],
       "lost": [
-        "One hull removed from the column. Close the interval and maintain firing discipline.",
-        "Escort casualty confirmed. Recalculate firing arcs without breaking formation.",
-        "Hull lost within projected variance. Continue advancing on schedule."
+        "One link just went dark. Signals, try them on the rescue band.",
+        "Strike that hull from the firing order. Leave the crew on my roll.",
+        "Hold fire across that wreck. Give the pods ten seconds to get clear."
       ],
       "flag_hurt": [
-        "{flagship} has sustained structural breaches. Disregard alarms and preserve formation geometry.",
-        "Damage confirmed on {flagship}. Keep the sync hub active and hold position.",
-        "{flagship}'s plating is compromised. Escorts, maintain two-hex spacing and suppress enemy batteries."
+        "Switch {flagship} to the backup clock between volleys.",
+        "Gunnery on {flagship}, can you still hear my count?",
+        "If {flagship} falls silent, finish on local time."
       ],
       "command": [
-        "Synchronized volley on my mark. Every battery, one firing window.",
-        "Link all firing circuits to the flagship clock. Engage simultaneously now.",
-        "Full column discharge authorized. Fire as a single instrument."
+        "All ships, take the best shot you have on my mark. Mark.",
+        "There's time for one more volley. Put it downrange now.",
+        "Fire on the pulse, Lieutenant. You've got the whole column on your clock."
       ],
       "win": [
-        "Engagement concluded with casualties inside projected tolerances. Begin salvage assessment.",
-        "Lane secured within margin. Transmit updated combat logs to Meridian.",
-        "Hostile signatures removed. Verify ammunition stocks and resume transit.",
-        "Firing discipline produced the expected result. Stand down to cruise watch."
+        "Cease fire. You can tell the crews I've canceled the evening drill.",
+        "Send the recording to Meridian Yards. Let the cadets count those hits at half speed.",
+        "The Registry allowed an hour for this engagement. Put the balance down as crew leave.",
+        "Cut the links, please. I'll need more than the customary minute to read these names."
       ],
       "loss": [
-        "Formation integrity has failed. Log the error under my serial and withdraw surviving pickets.",
-        "Casualty limits exceeded. Transmit the black box before command links sever."
+        "The order went out late. Leave both timestamps in the report, including the one with my signature.",
+        "Break the link and get clear on your own clocks. You don't have to wait for me."
       ]
     },
     "vorn": {
-      "pick": "Luck is what unprepared officers call an uncomputed intercept. Give me clean telemetry.",
+      "pick": "Erase the three safest plots, Lieutenant. Now show me the one that puts a shot through their bridge.",
       "sector": [
-        "Interdiction beacons deployed across the jump gate. Nothing enters this sector untracked.",
-        "Sensor clutter rises in these inner lanes. Recalibrate optical arrays before engaging.",
-        "Gravity shear near the Hollow Sun distorts long-range locks. Compensate three degrees before firing."
+        "We'll calibrate the sights on the last Meridian beacon. See if you can pick out the serial number.",
+        "The courier brought us new firing tables. Keep the old ones until I've checked the figures.",
+        "Look at that starlight bending around the Hollow Sun. Now tell me how far off your sights are."
       ],
       "start": [
-        "Hold fire until telemetry stabilizes. Wait for the full firing solution.",
-        "Interdiction fields active. If they attempt to flank, pin their drives with ion fire.",
-        "Map their velocity vectors first. One verified hit beats three hasty salvos.",
-        "Lock targeting computers onto their lead escort and wait for optimal range."
+        "Take the magnification down a step. I want to see what they're steering around.",
+        "That contact's a second old by the time it reaches your sights. Where's the target now?",
+        "Leave the range estimate off my display, Lieutenant. Let's see how close I get.",
+        "Aim just ahead of the bow. By the time you see a clean shot, you've missed it."
       ],
       "boss": [
-        "Every heavy vessel carries a thermal blind spot along its radiators. I have tagged theirs.",
-        "Command hull telemetry locked. Strip its shields with ion fire and isolate the reactor."
+        "Where do the signal cables meet inside that flagship, Lieutenant? Put a mark there.",
+        "A flagship that big takes time to stop turning. I want the shot halfway through."
       ],
       "hunter": [
-        "{rival} favors predictable approach curves under stress. Pre-calculate the turn and fire ahead.",
-        "Telemetry matches the dossier on {rival}. Their flank drift is exactly as reported."
+        "That's {rival}. Show me the intercept the Registry threw out.",
+        "You're a little early, {rival}. I'll move my sights."
       ],
       "kill_flag": [
-        "Command hull destroyed. The intercept solution held within two percent.",
-        "Flagship neutralized precisely where modeled. Reassign targeting locks to the escorts.",
-        "Reactor breach confirmed. Archive the firing telemetry before clearing the field."
+        "There's your hit, Lieutenant. Watch the pieces keep going along the original course.",
+        "Take the flagship off the plot. Leave my aim point up for comparison.",
+        "Save the last frame with their flagship intact. I want to see where the plating gave."
       ],
       "lost": [
-        "We have lost an escort. Recompute firing arcs and adjust the intercept grid.",
-        "Friendly hull removed from the plot. Compensate for the lost sensor node.",
-        "Casualty logged. Do not allow emotional adjustments to degrade aiming precision."
+        "That range came from the ship we just lost. How old is it?",
+        "Someone over there can shoot. Trace that hit back from our wreck.",
+        "We've lost a hull. Check my plot for a second shot on the same bearing."
       ],
       "flag_hurt": [
-        "{flagship} has taken hull damage, though primary optics remain aligned. Continue firing.",
-        "Structural alert on {flagship}. Keep the sensor fin clear and finish the volley.",
-        "{flagship} is bleeding power. Reroute auxiliary output to fire control immediately."
+        "Trace that hit on {flagship} back to the muzzle.",
+        "Hold the crosshairs steady while {flagship} rolls.",
+        "Check the sights on {flagship} against a fixed star."
       ],
       "command": [
-        "Interdiction strike authorized. All hulls, engage tagged vectors simultaneously.",
-        "Firing solutions verified across the fleet. Execute maximum output now.",
-        "Target locks confirmed at ninety-eight percent. Discharge all weapons."
+        "All gunners, take the narrow shot. You've got the whole fleet behind you.",
+        "There's the angle I wanted. Give them full power while it lasts.",
+        "Interdiction strike on my mark. I want every gunner aiming for something expensive."
       ],
       "win": [
-        "Sector lane cleared on schedule. Archive telemetry for Meridian.",
-        "Opposing fleet dismantled within margin. Minimal ammunition waste.",
-        "The intercept grid performed within parameters. Prepare for the next jump.",
-        "Zero active hostiles remaining. Download sensor captures and stand down."
+        "I'll take that shot apart with you after watch, Lieutenant. You saw it before I did.",
+        "Range control, send Meridian the raw figures. They'll think we rounded them.",
+        "Stand down. Let me see the shots we missed while I still remember taking them.",
+        "Send the gunnery school a copy. Leave my first estimate out of it, please."
       ],
       "loss": [
-        "My firing projection missed a critical variable. Transmit the logs before hull failure.",
-        "Calculation error confirmed too late. Authorize remaining ships to disengage."
+        "The sights were true. It was my intercept that put us there.",
+        "Send my plot back by courier. Mark it for the instructor who taught me that shot."
       ]
     },
     "reyes": {
-      "pick": "Mark the priority hull on the plot, and my strike group will dissect it.",
+      "pick": "I read the Registry's loss projection over the flight channel. You should hear the bets my pilots put down.",
       "sector": [
-        "Long sortie ahead. Flight ops, cycle drone links and verify squadron fuel before departure.",
-        "Hostile carriers operate heavily in this sector. Keep interceptors primed on the launch rails.",
-        "Final approach to the Hollow Sun. Strike group, fly tight and watch for flak traps."
+        "Before we leave Meridian, let the pilots call home. I'll take the delay on my record.",
+        "We're a sector out from the depot. Mechanics, tell me what you need before I start promising sorties.",
+        "That's the Hollow Sun off your left shoulder. Take a look now, before I put you to work."
       ],
       "start": [
-        "Strike group, clear the bays and sweep their outer picket lanes.",
-        "Wings deployed. Pin their escorts down so the heavy hulls can work undisturbed.",
-        "Interceptors ahead on screen, bombers hold until ion fire drops their shields.",
-        "Clear flight corridors first. Nobody commits bombers into active point defense."
+        "Flight leads, pick a way back through our guns before you go looking for a way in.",
+        "Leave the flight channel open for the new pilots. I worry when they run out of questions.",
+        "Keep the escorts close enough to read the bay numbers. My pilots have to come back through here.",
+        "Gunners, check your arcs against the flight plan. My pilots get enough flak from the other side."
       ],
       "boss": [
-        "That command ship is worth more than its entire escort screen. Mark its shield emitters.",
-        "Heavy flagship on scopes. Strike group, strip its flanks before it settles into formation."
+        "Nobody gets a medal for flying straight through a flagship's flak. Go around and make them split their fire.",
+        "Find the gap in that flagship's fire. I'll keep it open for your run home."
       ],
       "hunter": [
-        "{rival} at last. My wing leaders studied every report on them and want the first pass.",
-        "{rival} is on the plot. Keep wings dispersed until we read their flak coverage."
+        "You've heard {rival}. Now let me hear the wing leads in order.",
+        "Save the wagers for the trip back. Eyes on {rival}."
       ],
       "kill_flag": [
-        "Enemy flagship confirmed destroyed. Good run, strike group. Return to screen.",
-        "Command hull down. Recall the bombers and let fighters mop up their stragglers.",
-        "Primary target cracked on schedule. Commendation noted for the lead bomber wing."
+        "Flagship down. Flight leads, check behind you before you start congratulating each other.",
+        "I saw the flagship go from here. Who got it on the gun camera?",
+        "Their flagship's gone. Give the pilots a clear run back through our line."
       ],
       "lost": [
-        "One ship down. Keep the wings in the air and finish the engagement.",
-        "Escort lost on the flank. Divert one interceptor wing to cover the gap.",
-        "Casualty logged. Hold formation so the carriers stay protected."
+        "We've lost a ship. Pass those pod coordinates to anyone with fuel to spare.",
+        "I heard the distress call, Flight. Stay with your wing while we sort out a pickup.",
+        "Get me the crew list for that hull. I've got people on this channel asking about family."
       ],
       "flag_hurt": [
-        "{flagship} is taking direct hits. Intercept squadrons, collapse back to close screen.",
-        "Breach alerts on {flagship}. Pull fighters tight around the flight bays immediately.",
-        "{flagship} is losing armor. Screen the carrier decks until repairs cycle."
+        "Flight leads, pull the screen in tight around {flagship}.",
+        "Leave {flagship} room to launch pods.",
+        "That's {flagship} venting air. Fly clear of the plume."
       ],
       "command": [
-        "Full strike launch across all carriers. Put every wing in the flight corridor.",
-        "Deploy all reserve squadrons and push a second attack pass immediately.",
-        "Strike group, full saturation run on my beacon. Clear the board."
+        "Send up the reserves wherever you've got room. I want another pass from the whole strike group.",
+        "Launch bays, fill the gaps in the formation. Everyone already out there gets another run.",
+        "Strike group, come around again. Fresh wings can join you on the way in."
       ],
       "win": [
-        "Objective achieved. Recover surviving wings and prepare the casualty ledger.",
-        "Sortie complete. Cycle the launch rails and check every frame for damage.",
-        "Flight lanes clear. Good coordination between carriers and escorts today.",
-        "Hostiles eliminated. Bring the squadrons home and log flight hours."
+        "Flight channel's open again. Who won the pool?",
+        "Bring them in by fuel remaining. Rank can wait its turn.",
+        "Log the flight hours before you sleep. I'm still arguing with the Registry over a sortie at Vyre.",
+        "Hold the loss roll until the last beacon's checked. I've had pilots turn up late."
       ],
       "loss": [
-        "The strike group is spent. Meridian will close their serials. I will remember the names.",
-        "Carriers lost and flight lanes broken. Order surviving pilots to clear the sector."
+        "All wings, divert to the nearest friendly beacon. I'll keep talking until you've got it.",
+        "Flight control, put my voice on the distress loop. They'll follow a voice they know."
       ]
     },
     "maren": {
-      "pick": "Speed gets escorts killed. Heavy armor and steady deflectors grind every clever maneuver down.",
+      "pick": "I know what this column weighs, Captain. How many people am I bringing back to Meridian Yards?",
       "sector": [
-        "Bring heavy hulls forward and balance deflectors. We advance at column speed and yield nothing.",
-        "Rougher opposition in these lanes. Keep the thick bows angled into incoming fire.",
-        "The Hollow Sun lies ahead. Hold the armored column intact all the way to the rim."
+        "Before we leave the yard, bring me the fitter who signed off on these bow deflectors.",
+        "We've come a long way on those plates. Let me see the seams between the rails.",
+        "That's the Hollow Sun perimeter. Bring the light hulls in where our deflectors can cover them."
       ],
       "start": [
-        "Heavy plating forward, deflectors at maximum. Advance at steady burn.",
-        "Close up on the flagship and let our armor absorb their opening salvo.",
-        "Do not chase fast escorts. Hold the center and force them into our arcs.",
-        "Keep every deflector grid balanced. Steady pressure breaks light fleets every time."
+        "If you can see their guns past my bow, move a little closer.",
+        "Stay beside the next hull. Learn the call sign of the crew covering your flank.",
+        "Match the slowest drive in the column. I'll speak to anyone who gets ahead of it.",
+        "Check the bow deflectors again, please. I know what the panel says."
       ],
       "boss": [
-        "They brought a heavy capital hull. Good, it means they cannot outrun our guns.",
-        "Massive flagship ahead. Match armor against armor and push straight in."
+        "I'll take the side facing that flagship. You keep the smaller hulls tucked in beside me.",
+        "That flagship can have a try at our bow plates. I've seen what the yard puts behind them."
       ],
       "hunter": [
-        "{rival} wants to test our armor thickness. Let them empty their magazines trying.",
-        "{rival} is here. Keep the heavy bows pointed directly at their command ship."
+        "Leave {rival} to me. Keep your thin side against my armor.",
+        "Hold station beside me, Captain. Let's see where {rival} finds a gap."
       ],
       "kill_flag": [
-        "Their command vessel is broken. Maintain pace and clear the remaining hulls.",
-        "Opposing flagship neutralized. Advance steadily through the debris.",
-        "Heavy armor endured, and theirs did not. Finish the remaining escorts."
+        "Their flagship's broken up. Keep the heavy bows forward until the fragments pass.",
+        "Command ship's down. Take a look at the hull beside you before you move off.",
+        "That's the end of their flagship. Anyone need a tow?"
       ],
       "lost": [
-        "One hull lost in the advance. Close the gap and protect damaged flanks.",
-        "We lost a ship. Keep the column tight so no other crew stands exposed.",
-        "Casualty confirmed. Shift a heavy hull forward to cover the opening."
+        "We've lost a ship. Put my bow between those pods and the guns.",
+        "The Registry can have the tonnage now. It'll have to wait for the crew count.",
+        "Close up on that wreck. I want armor on either side of the rescue crews."
       ],
       "flag_hurt": [
-        "{flagship} has taken deep hull penetrations. Keep engines steady and hold the center.",
-        "Armor failing along {flagship}'s flank. Rotate fresh plating toward their batteries.",
-        "{flagship} is heavily scarred, yet bulkheads hold. Do not yield position."
+        "{flagship} is open to space. Check suits by compartment.",
+        "Turn the good side of {flagship} into the fire.",
+        "I felt that through both rails of {flagship}."
       ],
       "command": [
-        "Raise deflector output to maximum across the column. Hold position and endure.",
-        "Shield wall order active. Refill every capacitor and absorb their volley.",
-        "Lock formation and reinforce every hull emitter. Nothing breaks this line."
+        "Raise the wall. I want the edge of your deflector touching mine.",
+        "Draw on the reserve banks and bring every deflector back up. Hold the line.",
+        "Wall up, all ships. Draw what you need from the drives and I'll answer for the fuel."
       ],
       "win": [
-        "The field is ours and most of our crews remain alive. That is satisfactory.",
-        "Armor held. Dispatch repair teams across every damaged hull.",
-        "Opposing fleet broken. Slow, steady, and thoroughly executed.",
-        "Lane secured with minimal losses. Prepare for the next jump."
+        "Stand down when the last compartment answers. I'll wait here.",
+        "The lane's clear. Let the engineers out to look at the bow plates.",
+        "Send Meridian Yards my compliments. I'd like the same welders next time.",
+        "Read me the names on the loss roll. I signed most of those transfer orders."
       ],
       "loss": [
-        "The column has finally halted. Order surviving crews to abandon ship while bulkheads hold.",
-        "Armor breached beyond recovery. Save whoever can still reach an escape pod."
+        "Get the crews out while the hatches still work. I'll take the count at the outer lock.",
+        "Tell Meridian where the line gave way. Send the tugs there first."
       ]
     },
     "grax": {
@@ -1281,17 +1281,17 @@
       "boss_ship": "Daybreak"
     },
     "hegemony": {
-      "boss_hail": "Unregistered fleet, this is the Iron Mandate. You have entered a closed Directorate corridor. Power down weapons or be removed.",
-      "boss_down": "Primary command hull failing. Transmit final engagement telemetry to Meridian.",
+      "boss_hail": "This is the Iron Mandate. Under Registry Order 41, your clearance ends at this beacon. Reverse thrust, please.",
+      "boss_down": "Meridian, the Iron Mandate is breaking up. Keep this frequency open for the pods.",
       "boss_hail_pool": [
-        "Unregistered fleet, this is the Iron Mandate. You have entered a closed Directorate corridor. Power down weapons or be removed.",
-        "The Iron Mandate is authorized for lethal interdiction across this sector. Stand down for inspection or engage.",
-        "Iron Mandate to unregistered vessels: your hull numbers are logged. Meridian has already filed your fleet as an acceptable loss.",
-        "This is the Iron Mandate. The projection gives you four minutes. Comply, or be cataloged with the debris."
+        "This is the Iron Mandate. Under Registry Order 41, your clearance ends at this beacon. Reverse thrust, please.",
+        "Iron Mandate to approaching fleet. Your lead ship has crossed the perimeter. You have until the next one does.",
+        "The Iron Mandate holds this orbit for the Directorate. Your appeal will go to Meridian on the next courier.",
+        "This is the Iron Mandate. You're dead ahead of our spinal cannon. Shall I log that as deliberate?"
       ],
       "boss_down_pool": [
-        "Primary command hull failing. Transmit final engagement telemetry to Meridian.",
-        "Flagship offline. Seal cipher cores and log casualty timestamp."
+        "Meridian, the Iron Mandate is breaking up. Keep this frequency open for the pods.",
+        "Cancel the automatic loss report. I've still got people answering from the gun mounts."
       ],
       "boss_ship": "Iron Mandate"
     },
