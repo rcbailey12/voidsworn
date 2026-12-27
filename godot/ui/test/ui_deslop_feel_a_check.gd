@@ -800,17 +800,23 @@ func _yard_layout() -> void:
 			await frames(5)
 			var settled := yard._hover_card_rect()
 			check(first.has_area() and first == settled and first.size == yard._hover_measured_size and first.size.y < 0.6 * row[0].y, "T: at %s the first %s card is where and what it settles to (%s, then %s)" % [tag, what, first, settled])
-	# down from the middle gun to the one below, on the frame the first card opens and once it has settled
-	for settle in [0, 5]:
+	# from the middle gun to the next, on the frame the first card opens and once it has settled: from pin to pin, then straight down the bench
+	for at: Array in [[0, false], [5, false], [0, true], [5, true]]:
+		var settle: int = at[0]
 		var yard := await _new_yard(SIZES[1], 1.0)
+		if yard._plan_on == at[1]:   # issue 4805: the bench stands behind the 3D view, which stays on through a redraw
+			yard._bay3d.pressed.emit()
+			await frames(4)
 		var guns: Array = yard._row_by_weapon.values()
 		var from := centre(guns[1])
 		point(from)
 		yard._tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
 		await frames(settle)
 		check(yard._tips.current() == guns[1] and yard._tips.is_open(), "T: the middle gun's card is open")
-		point(centre(guns[2]))
-		check(yard._tips.current() == guns[2] and yard._hover_weapon_idx == 2, "T: straight on to the next gun shows that gun, %d frames after the first card opens" % settle)
+		point(Vector2(from.x - 2.0, centre(guns[2]).y) if at[1] else centre(guns[2]))
+		check(yard._tips.current() == guns[2] and yard._hover_weapon_idx == 2, "T: straight %s to the next gun shows that gun, %d frames after the first card opens" % ["down" if at[1] else "on", settle])
+	_yard()._bay3d.pressed.emit()
+	check(_yard()._plan_on, "T: the 3D view closes again, back to the plan bay")
 	# on the game's own clock, every size the card is drawn at
 	for gun in 2:
 		var yard := await _new_yard(SIZES[1], 1.0)

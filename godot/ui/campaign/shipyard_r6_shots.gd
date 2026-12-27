@@ -615,12 +615,14 @@ func _find_yard() -> Yard:
 	return null
 
 
-func _find_weapon_rows(yard: Yard) -> Array[Control]:
+## Each gun's control that is on the screen, by slot: the plan bay's pin cards, or the bench's rows (issue 4805).
+static func _find_weapon_rows(yard: Yard) -> Array[Control]:
 	var rows: Array[Control] = []
-	if yard._live_stats == null:
-		return rows
-	for node in yard._live_stats.find_children("*", "Control", true, false):
-		if node is Control and node.has_meta("yard_weapon_row"):
+	var guns: Array = yard._row_by_weapon.values()
+	if guns.is_empty() and yard._live_stats != null:
+		guns = yard._live_stats.find_children("*", "Control", true, false)
+	for node: Control in guns:
+		if node.has_meta("yard_weapon_row") and node.is_visible_in_tree():
 			rows.append(node)
 	rows.sort_custom(func(a: Control, b: Control) -> bool:
 		return int(a.get_meta("yard_weapon_row", 0)) < int(b.get_meta("yard_weapon_row", 0)))

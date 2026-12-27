@@ -7,6 +7,8 @@ extends SceneTree
 ##            not, and the run, the profile and the save never hear of it. A narrow window has no plan and no button.
 ##   PREVIEW  the Mark and a refit put the rules' new NxN on the cards of the guns they change, in the good tone, and leave no trace
 ##   HOVER    the pointer and Tab open the wide card of that gun, inside the window and off its own pin
+##   CAPTURE  the PC capture's own reader (shipyard_r6_shots.gd) finds every gun that is on the screen, on the plan, in 3D view and on
+##            Broker, and pointing at it opens that gun's hover, with Swivel Arc Mounts too
 ##   SHIPS    all 52 hulls: a picked ship has its own guns and mounts in the same frame, where they stay, also while a picture is drawn
 ##   LAYOUT   every hull a player can own, at ten windows with its model's mounts and at two with none: no card, leader, button, damage pill or fleet strip meets another
 ##   BENCH    the compare overlay on Broker, a docked tip, the damage pill and Full specs beside the plan
@@ -29,6 +31,7 @@ const Tips := preload("res://ui/campaign/campaign_tips.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const Derive := preload("res://rules/derive.gd")
 const Picture := preload("res://tools/picture_provenance.gd")
+const Shots := preload("res://ui/campaign/shipyard_r6_shots.gd")
 
 const FULL_HD := [Vector2i(1920, 1080), 1.0]
 const VIEWS := [FULL_HD, [Vector2i(1920, 1080), 1.15], [Vector2i(1920, 1080), 1.3], [Vector2i(1920, 1017), 1.3], [Vector2i(1920, 1200), 1.3],
@@ -96,10 +99,11 @@ func _run() -> void:
 	await _preview()
 	await _hover()
 	await _bench()
+	await _capture()
 	await _ships_and_layout()
 	check(sink.errors.is_empty(), "%s" % [sink.errors.slice(0, 3)])
 	item("LOG")
-	if done != ["CARDS", "MOUNT", "TOGGLE", "PREVIEW", "HOVER", "BENCH", "SHIPS", "LAYOUT", "LOG"]:
+	if done != ["CARDS", "MOUNT", "TOGGLE", "PREVIEW", "HOVER", "BENCH", "CAPTURE", "SHIPS", "LAYOUT", "LOG"]:
 		fails += 1
 		print("FAIL: not every section ran to its end: %s" % [done])
 	UiScale.set_player(1.0)
@@ -480,6 +484,48 @@ func _bench() -> void:
 	await frames(30)
 	check(not yard._arm_well.is_visible_in_tree() and orders.map(func(b: Control) -> Rect2: return b.get_global_rect()) == at, "Full specs did not close")
 	item("BENCH")
+
+
+## The packed capture hovers the first gun of a Bastion, then its Fore gun with Swivel Arc Mounts fitted.
+func _capture() -> void:
+	_start(["cathedral"])
+	var ship: Dictionary = C.RUN["fleet"][-1]
+	for refit: String in ["", "chaser"]:
+		ship["mods"] = [] if refit == "" else [refit]
+		kept = _snapshot()
+		var yard: Yard = await _view(FULL_HD)
+		yard._select(ship, false)
+		await frames(3)
+		yard._tips.manual = true
+		var guns: Array = C.derive(ship)["weapons"]
+		var swivels := 0
+		for form: String in ["the plan", "3D view", "Broker"]:
+			if form == "3D view": yard._bay3d.pressed.emit()
+			if form == "Broker": yard._set_tab("broker")
+			await frames(3)
+			check(yard._plan_on == (form == "the plan"), form + ": the wrong form is up")
+			var rows := Shots._find_weapon_rows(yard)
+			check(rows.size() == guns.size() and rows.size() == yard._row_by_weapon.size(), "%s: the capture finds %d of %d guns" % [form, rows.size(), guns.size()])
+			for i in rows.size():
+				var what := "%s%s, gun %d" % [form, "" if refit == "" else " with " + refit, i]
+				var info: Dictionary = rows[i].get_meta("weapon_summary", {})
+				check(rows[i] == yard._row_by_weapon[i] and rows[i].is_visible_in_tree() and rows[i].get_global_rect().has_area() and info["name"] == guns[i]["n"], what + ": it is not the gun on the screen")
+				if form == "Broker": continue   # no capture points at the bench there
+				_point(OFF)
+				yard._tips.advance(1.0)
+				_point(rows[i].get_global_rect().get_center())
+				yard._tips.advance(T3.TIP_INITIAL_DELAY + 0.01)
+				var words := " ".join(_live(yard._hover_card, func(n: Node) -> bool: return n is Label).map(func(n: Label) -> String: return n.text))
+				check(yard._hover_card.is_visible_in_tree() and yard._hover_weapon_idx == i and words.contains(str(guns[i]["n"])), "%s: pointing at it opens gun %d (%s)" % [what, yard._hover_weapon_idx, words.left(60)])
+				if guns[i]["arc"] == "F" and info["swivel"]:
+					swivels += 1
+					check(words.contains("damage outside the normal"), what + ": its hover has no swivel line")
+			_point(OFF)
+			yard._tips.advance(1.0)
+		check(swivels == (0 if refit == "" else 2), "%d swivelled Fore guns with '%s'" % [swivels, refit])
+		yard._set_tab("drydock")
+		yard._bay3d.pressed.emit()
+	item("CAPTURE")
 
 
 # ---------------------------------------------------------------- SHIPS and LAYOUT
