@@ -89,7 +89,8 @@ What that means for every sound:
     0.96, capital 0.86, at gain 0.8 for a scrape up to 1.0 when it costs half the hull. The class band is `hull_table.gd`
     `fx_band`, where a destroyer counts as small.
   - Strain, break and ram need the battle to pass the pool share, the class band and the hull cost. A caller that passes none
-    gets the plain 1.0, and one that plays `evt_ram_impact` itself gets no band. As of issue 4747 `battle.gd` passes none yet.
+    gets the plain 1.0, and one that plays `evt_ram_impact` itself gets no band. `battle.gd` passes them for volleys, breaks
+    and rams (issue 4765).
   - Every start also varies by its take and up to 7 percent at random, so a check compares the `rate` asked for, never the final
     pitch. Check: godot/audio/test/impact_voice_b7_check.gd.
 - Mix dips (issues 4153 and 4747): a cue with a row in `sfx.gd` `CUE_DUCKS` makes room for itself, as [music dB, guns dB, hold

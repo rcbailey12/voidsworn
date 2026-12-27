@@ -129,9 +129,14 @@ pigments and the seam's whole cooling curve on the actual wreck pieces.
   flashes still use the area test. If hero events fill all three slots, later events use their soft version. Reduce
   flashing books none.
 - **Camera and board.** The kill camera waits for the actual break and core, keeps the skippable slow beat, then holds
-  2.5 seconds on capitals and flagships. Cruisers keep the short tail and small kills stay brisk. A dying footprint or
-  selection ring fades over 0.4 seconds. All ship rings fade as the drawn camera radius moves from 75 to 55.
-  Neighbouring marks yield through the split until the death effect finishes and the core is no longer pending.
+  on the wreck by the ship (`kill_tail` in `battle.gd`, issue 4765, BURN7-LOCK-1 Q1): 3.2 s on any flagship, 2.5 s on
+  another capital, 0.60 s on a cruiser, 0.80 s on a Chorus frigate or destroyer (it bursts at 0.35 s, before the camera
+  has arrived) and 0.35 s on every other small hull. The flagship test comes first, so a flagship of cruiser size gets its
+  3.2 s. One key or click ends the hold and does nothing else. The waits around a kill are short, before the pace setting:
+  a shot's cut stays 520 ms on a target that lives and 900 ms on a killing shot whose wreck is not cut yet, a ram that
+  kills either ship hands over after 80 ms (500 ms when both live), and a nova's hits follow 60 ms after its shell bursts.
+  A dying footprint or selection ring fades over 0.4 seconds. All ship rings fade as the drawn camera radius moves from 75
+  to 55. Neighbouring marks yield through the split until the death effect finishes and the core is no longer pending.
 - **Look bench.** Moment rows can set `tgt_flagship`, `reduce_flashing` and `reduce_motion` independently. Omitted
   fields keep the existing defaults or the row's `fx` settings. The bench report records the settings the scene used.
 

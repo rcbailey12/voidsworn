@@ -4030,6 +4030,9 @@ const EVENT_CUES := {
 }
 
 
+const OWN_HULL_EVENTS := ["tick", "burning", "status_apply", "self_burn"]   # issue 4765: these name no faction, the ship they are on does
+
+
 # [cue, gain, rate] for an event, or [] when the table does not voice it.
 static func event_cue(e: Dictionary) -> Array:
 	var rows: Dictionary = EVENT_CUES.get(str(e.get("t", "")), {})
@@ -4050,10 +4053,16 @@ func _event_sfx(e: Dictionary, pos: Variant = null, gap_key := "") -> void:
 		o["gap_key"] = gap_key
 	# Issue 4554: a blast is heard in its own faction's explosion. hit_ion's variants name the hull that was struck, so an
 	# ion blast keeps the plain cue.
-	var fac = e.get("faction")
-	if fac != null and str(fac) != "" and str(c[0]).begins_with("boom_"):
-		o["variant"] = str(fac)
-	sfx.play(str(c[0]), o)
+	var cue := str(c[0])
+	var fac := str(e["faction"]) if e.get("faction") != null else ""
+	if str(e.get("t", "")) in OWN_HULL_EVENTS:
+		fac = str(VU.get(str(e.get("unit", "")), {}).get("fac", ""))
+	if fac != "" and cue.begins_with("boom_"):
+		o["variant"] = fac
+	elif cue == "patter_hull" and Sfx.HIT_BY_TARGET.has(FactionIds.canon(fac)):
+		cue = "hit_debris_settle"   # issue 4765: metal plates patter; glass, stone and flesh shed their own debris
+		o["variant"] = fac
+	sfx.play(cue, o)
 
 
 func _play_hazard_sfx(e: Dictionary, uid: String, norm_hazard: String) -> void:
@@ -4445,7 +4454,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"shield_down":
 			_display_shields_down(str(e["unit"]))
 			_float(e["unit"], "Shields down", Color("#9fe2ff"), -40)
-			sfx.shield(_pos(e["unit"]), true, str(VU.get(e["unit"], {}).get("fac", "")))
+			sfx.shield(_pos(e["unit"]), true, str(VU.get(e["unit"], {}).get("fac", "")), 0.0, -1.0, _unit_fx_band(VU.get(e["unit"], {})))
 			# issue 1239 (F2.5): a shield that drops with no volley to carry it (a storm, a special) still plays its failure
 			if gfx != null and gfx.has_method("shield_break"):
 				gfx.shield_break(str(e["unit"]), int(e["quad"]),
@@ -4528,7 +4537,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					gfx.ability(id, ab)
 				else:
 					_flash(_pos(id) + Vector3(0, 2, 0), 18.0, FLOOK.engine(str(VU.get(id, {}).get("fac", "meridian"))), 0.5)
-			await wait(300.0)
+			await wait(60.0 if ab == "nova" else 300.0)   # issue 4765: the shell has already flown, so its hits follow at once
 		"order":
 			var O = TBL.get("ORDERS", {}).get(str(e["order"]), {})
 			_log("%s: %s." % [_name(e["unit"]), str(O.get("n", e["order"]))], _who(e["unit"]))
@@ -4540,7 +4549,9 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			await _play_move(e["unit"], e["path"], true, str(e["target"]))
 			if _stale(gen):
 				return
-			sfx.play("evt_ram_impact", {"pos": _pos(e["target"]), "gain": 0.8})
+			var struck: Dictionary = VU.get(e["target"], {})
+			var struck_hull := float(_z0(struck.get("maxHp")))
+			sfx.ram(_pos(e["target"]), _unit_fx_band(struck), float(_z0(e.get("dmg"))) / struck_hull if struck_hull > 0.0 else 0.0)
 			# issue 1524 (fx/API.md 11): the approved ram look: the crumple on the target's struck section, a smaller one on
 			# the rammer's bow, the biggest shove and the zoom punch. The generic pop stays only when the fx layer drew nothing.
 			var rammed := false
@@ -4578,7 +4589,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			var d2: Dictionary = disp.get(e["unit"], {})
 			if d2.has("hp"):
 				d2["hp"] = float(d2["hp"]) - float(e["recoil"])
-			await wait(500.0)
+			# issue 4765: a ram that kills either ship goes straight to the death, which has its own hold
+			await wait(80.0 if dying.has(str(e["target"])) or dying.has(str(e["unit"])) else 500.0)
 			if not _stale(gen) and float(d.get("hp", 1)) > 0.0 and float(d2.get("hp", 1)) > 0.0:
 				var rammer: ShipView = views.get(e["unit"])
 				if is_instance_valid(rammer) and not rammer.dead:
@@ -5303,6 +5315,9 @@ func _step_cut_overlays(dt: float) -> void:
 			sv.set_cut_overlay_alpha(alpha)
 
 
+const SHOT_TAIL_MS := 520.0   # issue 4765: how long a shot's cut stays on a target that lives
+
+
 func _play_fire(e: Dictionary, grp: Array) -> void:
 	var chain_next := _chain_next_fire
 	_chain_next_fire = false
@@ -5510,7 +5525,8 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 					sfx.armor_glance(fam, tfac, _pos(t_id), _at_fx, fac, wid)
 				else:
 					var shield_only := float(h["shield"]) > 0 and float(h["hull"]) <= 0 and tier != WeaponWeight.Severity.KILL
-					sfx.impact(fam, tfac, _pos(t_id), tier, _at_fx, fac, wid, shield_only))
+					var left := float(h["shieldFraction"]) if h.get("shieldFraction") != null else -1.0   # the pool after this hit
+					sfx.impact(fam, tfac, _pos(t_id), tier, _at_fx, fac, wid, shield_only, left))
 		total = _fx_wait(float(r.get("done", 0.6)), imp, sp, dying.has(str(t_id)), btot)
 	elif fam in ["lance", "ion"]:
 		var fires: Array = []
@@ -5617,10 +5633,10 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 				return
 		else:
 			# PT9 note 001: a killing shot keeps its cut for the kill cut to take over (_kill_frame). A wreck whose own cut
-			# is not ready yet gets the usual tail to become so.
+			# is not ready yet gets the longer tail to become so.
 			var hand_off := kills_target and _kill_cut_follows(a_id, t_id)
 			if not hand_off:
-				await wait(900.0, _routine_shot_cut != "")
+				await wait(900.0 if kills_target else SHOT_TAIL_MS, _routine_shot_cut != "")
 				if _stale(gen):
 					return
 				hand_off = kills_target and _kill_cut_follows(a_id, t_id)
@@ -5869,7 +5885,8 @@ func _shield_downs(land: Dictionary) -> void:
 			land["sh_f"] = _float_tally(sf, g["unit"], _shield_text(land), Color("#9fe2ff"), FLOAT_LANE_SHIELD)
 		else:
 			_float(g["unit"], "Shields down", Color("#9fe2ff"), FLOAT_LANE_SHIELD)
-		sfx.shield(_pos(g["unit"]), true, str(VU.get(g["unit"], {}).get("fac", "")), float(land.get("break_weight", 0.0)))
+		sfx.shield(_pos(g["unit"]), true, str(VU.get(g["unit"], {}).get("fac", "")), float(land.get("break_weight", 0.0)), -1.0,
+			_unit_fx_band(VU.get(g["unit"], {})))
 		if gfx != null and gfx.has_method("shield_break"):
 			# issue 1239 (F2.1): the failure closes where the breaking shot struck (the quadrant's middle without one)
 			var pts: Array = land.get("pts", [])
@@ -6320,11 +6337,13 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 # Issue 521 (audit item 7; R193, Ryan's pick "Hold and slow", which replaces the Board's R123): the cut-in for a kill
 # holds until just after the actual core flash and the slow-motion beat plays
 # at the flash (fx.gd kill_slowmo, R73). A key or a click lets both go; under reduce motion the beat is off and the hold
-# keeps a short tail after a cruiser flash and a longer one for a capital or flagship. A small hull holds through its
-# break and the same short tail, with no beat (issue 4471, R73). Hurried (Enter or Space) or with no core flash, the old
-# 1.6 s at the battle's pace stays.
+# keeps only its tail (kill_tail), which grows with the ship. A small hull holds through its break and a short tail, with no
+# beat (issue 4471, R73). Hurried (Enter or Space) or with no core flash, the old 1.6 s at the battle's pace stays.
 const KILL_AFTER := 0.35      # seconds the cut-in stays on the wreck after the flash (and after the beat, when it plays)
-const KILL_CAPITAL_AFTER := 2.5   # R466: let the capital or flagship wreck part and settle in frame
+const KILL_WET_AFTER := 0.80       # a small Chorus hull gives at 0.35 s, before the camera has arrived
+const KILL_CRUISER_AFTER := 0.60   # past the first secondaries
+const KILL_CAPITAL_AFTER := 2.5   # R466: let the capital wreck part and settle in frame
+const KILL_FLAGSHIP_AFTER := 3.2
 # Issue 4256: how long the kill camera waits on a core that is late because its cut is not ready. Effect seconds past the
 # planned core, and a game-clock ceiling on the whole wait (the death's own cold-cut wall can run 5 s plus a 2 s grace).
 const KILL_CORE_LATE := 1.5
@@ -6398,6 +6417,17 @@ func _cut_blockers(target_id) -> Array:
 	return blockers
 
 
+# Issue 4765 (BURN7-LOCK-1, Q1): how long the cut-in stays on this wreck after its core. A flagship comes first: one of
+# cruiser size has the "cruiser" death tier.
+static func kill_tail(ship) -> float:
+	if ship.flagship:
+		return KILL_FLAGSHIP_AFTER
+	match str(ship.death_tier):
+		"capital": return KILL_CAPITAL_AFTER
+		"cruiser": return KILL_CRUISER_AFTER
+	return KILL_WET_AFTER if str(ship.faction) == "chorus" else KILL_AFTER
+
+
 # Keep the kill hold and slow beat. Avoid a quarter blocked by another ship.
 func _kill_frame(id, by = null, group: Array[Dictionary] = []) -> bool:
 	var sv = views.get(id)
@@ -6457,7 +6487,7 @@ func _kill_hold(core_id := "", group_ids: Array[String] = []) -> void:
 			var focus_fired_t := -INF
 			var peer_capped := false
 			# read now: the focus wreck's effects ship can be retired while a stalled peer still holds the camera
-			var tail := KILL_CAPITAL_AFTER if focus_has_core and (dying_ship.death_tier == "capital" or dying_ship.flagship) else KILL_AFTER
+			var tail := kill_tail(dying_ship) if focus_has_core else KILL_AFTER
 			if focus_has_core and dying_ship.death_big and not reduce_motion:
 				tail += float(gfx.DEATH_SLOW_S)   # only a big hull has the slow beat (R73)
 			while is_inside_tree() and n == _kill_hold_n and (

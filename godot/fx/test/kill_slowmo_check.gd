@@ -245,10 +245,15 @@ func _late_cut(stall_through_deadline: bool, release_past_deadline := false, fla
 	var beat := 0.0 if calm else FX.DEATH_SLOW_S
 	_check(born > nominal + 0.15 and fx._death_slow_left == beat, "the real core plays the slow beat only when motion is on")
 	_check(not battle.cine_saved.is_empty(), "camera holds on the real core birth")
+	if not flagship and not capital:
+		# issue 4765: read a cruiser's 0.60 s tail as soon as it is set. With the beat it ends 0.08 s after the wait below, too
+		# close for a busy runner to tell held from let go.
+		await process_frame
+		_check(is_equal_approx(battle.kill_hold_until - battle.game_t, 0.60 + beat), "camera holds for 0.60 s on a cruiser, plus the beat")
 	await create_timer(1.0).timeout
 	if flagship or capital:
-		_check(not battle.cine_saved.is_empty() and is_equal_approx(battle.kill_hold_until - battle.game_t, 2.5 + beat),
-			"capital or flagship camera holds for a 2.5 s tail, plus the beat only when motion is on")
+		_check(not battle.cine_saved.is_empty() and is_equal_approx(battle.kill_hold_until - battle.game_t, (3.2 if flagship else 2.5) + beat),
+			"camera holds for %.1f s on a %s, plus the beat only when motion is on" % [3.2 if flagship else 2.5, "flagship" if flagship else "capital"])
 		battle.api = RefCounted.new()
 		var key := InputEventKey.new()
 		key.keycode = KEY_K
@@ -256,7 +261,8 @@ func _late_cut(stall_through_deadline: bool, release_past_deadline := false, fla
 		battle._unhandled_input(key)
 		_check(battle.cine_saved.is_empty() and fx._death_slow_left == 0.0, "K still releases a flagship hold and its slow beat")
 	else:
-		_check(battle.cine_saved.is_empty(), "camera returns after the actual core and its short tail")
+		await create_timer(0.25).timeout
+		_check(battle.cine_saved.is_empty() and battle.kill_hold_until == -1.0, "camera returns after the actual core and its short tail")
 	battle.free()
 	DEATH.cold_cut_wall = 5.0
 	print("%s %s" % ["PASS" if before == failures else "FAIL", "late cut past the deadline keeps its pieces" if release_past_deadline else ("deadline fallback cue" if stall_through_deadline else "late core flash, slow motion and camera hold")])
