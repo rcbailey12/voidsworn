@@ -12530,7 +12530,7 @@ func _panel_info(player_only := false) -> Dictionary:
 		var target_aimed_now: bool = mine_up and atk == null and tgt != "" and _aimed(tgt)
 		var in_volley_now: bool = target_aimed_now and wi in _shown_set(tgt)
 		var excluded_now: bool = target_aimed_now and not in_volley_now and not _gun_aimed(wi) and (hit >= 0 or why == "excluded")
-		ws.append({"i": w["i"], "name": str(w["name"]), "kind": w["kind"], "range": int(rw["r"]), "distance": distance, "bearing": bearing, "desc": _weapon_desc(ru, rw, str(arc_name)), "right": right, "ready": w["ready"], "armed": wi == armed and id == sel,
+		ws.append({"i": w["i"], "name": str(w["name"]), "kind": w["kind"], "range": int(rw["r"]), "distance": distance, "bearing": bearing, "desc": _weapon_desc(ru, rw, str(arc_name)), "spec": HudModel.gun_spec(_R(), ru, rw), "right": right, "ready": w["ready"], "armed": wi == armed and id == sel,
 			"in_volley": in_volley_now, "excluded": excluded_now,
 			"arc": str(w["arc"]), "rng": "1-%d" % int(rw["r"]), "arc_tip": "%s, range 1 to %d hexes. Turn with %s / %s to bring it to bear." % [str(arc_name), int(rw["r"]), KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")],
 			"hit": hit, "dmg": dmg, "why": why, "cost": ("CD %d" % cdv) if cdv > 0 else "free"})

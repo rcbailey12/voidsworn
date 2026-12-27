@@ -15,6 +15,7 @@ const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
+const WeaponCard := preload("res://ui/theme/t3/t3_weapon_card.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
@@ -87,6 +88,7 @@ var tip: PanelContainer
 var tip_text: RichTextLabel
 var dtip: PanelContainer            # the "more on hover" layer of the ship that is up
 var dtip_text: RichTextLabel
+var dtip_gun: WeaponCard             # issue 4788: a gun's hover, drawn, in place of its words
 var aichip: Label
 const PlateLayer = preload("res://ui/battle/ship_plate_layer.gd")
 var plates_root: PlateLayer
@@ -1418,29 +1420,45 @@ func _build_tip() -> void:
 	dtip_text.add_theme_font_size_override("normal_font_size", s(18))
 	dtip_text.add_theme_font_size_override("bold_font_size", s(18))
 	dtip.add_child(dtip_text)
+	dtip_gun = WeaponCard.new()
+	dtip_gun.hide()
+	dtip.add_child(dtip_gun)
 	root.add_child(dtip)
 	_tip_vp = Vector2.ZERO
 	_dtip_vp = Vector2.ZERO
 
 
 # Keep detail tips off the controls and off any pinned H6-B target card. Shelf tips open upward; corner tips face the board.
-func _ledger_tip(t: String, at: Vector2) -> void:
+func _ledger_tip(t: String, at: Vector2, gun := {}) -> void:
 	if t == "" or bool(_last.get("letterbox", false)) or cinematic or _menu_up():
 		dtip.visible = false
 		return
 	var vs := root.get_viewport_rect().size
 	var bb: String = recol(t)
 	if dtip_text.text != bb or _dtip_vp != vs:
+		_show_gun({})   # the words are fitted in their own box, also where a gun's card then covers them
 		_fit_hover(dtip, dtip_text, bb, 420)
 		_dtip_vp = vs
 	elif not dtip.visible and dtip_text.scroll_active:
 		dtip_text.scroll_to_line(0)
 	_dtip_at = at
 	dtip.visible = true
-	dtip.reset_size()
+	_show_gun(gun)
 	_place_dtip()
 	if tipcard != null and is_instance_valid(tipcard) and tipcard.visible and tipcard.get_global_rect().intersects(dtip.get_global_rect()):
 		dtip.visible = false
+
+
+# Which of its two children the hover shows: a gun's card at this width, or the words with no gun.
+func _show_gun(gun: Dictionary, width := WeaponCard.WIDTH) -> void:
+	var on := not gun.is_empty()
+	if on:
+		dtip_gun.setup(gun, k, width * k)
+	if dtip_gun.visible != on:
+		dtip.add_theme_stylebox_override("panel", _tipbox(0, 0) if on else _tipbox(16, 12))
+	dtip_gun.visible = on
+	dtip_text.visible = not on
+	dtip.reset_size()
 
 
 func _place_dtip() -> void:
@@ -1475,7 +1493,10 @@ func _place_dtip() -> void:
 	var room := float(s(4))
 	var bounds := Rect2(Vector2.ONE * pad, vs - Vector2.ONE * pad * 2)
 	var placed := clear_tip_position(p, dtip.size, bounds, avoid, room)
-	if not placed.is_finite():
+	if not placed.is_finite() and dtip_gun.visible:   # a drawn card cannot scroll, so it narrows once and then stays away
+		_show_gun(dtip_gun.spec, WeaponCard.NARROW)
+		placed = clear_tip_position(p, dtip.size, bounds, avoid, room)
+	elif not placed.is_finite():
 		# Large ship sheets can fill the whole viewport. Keep their existing wheel
 		# route and fit a bounded reading window into the remaining clear space.
 		var padding := dtip.get_theme_stylebox("panel").get_minimum_size()
@@ -1548,10 +1569,7 @@ func _refit_hovers() -> void:
 		return
 	var vs := root.get_viewport_rect().size
 	if dtip != null and dtip.visible and dtip_text != null and dtip_text.text != "" and _dtip_vp != vs:
-		_fit_hover(dtip, dtip_text, dtip_text.text, 420)
-		_dtip_vp = vs
-		dtip.reset_size()
-		_place_dtip()
+		_ledger_tip(dtip_text.text, _dtip_at, dtip_gun.spec if dtip_gun.visible else {})
 	if tip != null and tip.visible and tip_text != null and tip_text.text != "" and _tip_vp != vs:
 		_fit_hover(tip, tip_text, tip_text.text, 340)
 		_tip_vp = vs
@@ -1572,7 +1590,7 @@ func _input(e: InputEvent) -> void:
 		and ledger.rail_r.has_point(mb.position):   # the H8 fleet rail pages with the wheel, so the tip does not scroll
 		return
 	var dir := -1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1
-	if dtip != null and dtip.visible and dtip_text != null and dtip_text.scroll_active:
+	if dtip != null and dtip.visible and dtip_text != null and dtip_text.visible and dtip_text.scroll_active:
 		if _scroll_tip(dtip_text, dir):
 			get_viewport().set_input_as_handled()
 			return
