@@ -307,7 +307,8 @@ build it (R603). Neon reviews visuals, UI look and docs.
 
 **Who reviews and who merges (R501, R532, R577, R586).** Nobody reviews their own work. Reviewers deliver `CODE PASS`
 (correctness and spec), `PASS` (visuals and sound) or `FIX FIRST`.
-Opus or Astra for code (R603), and Neon for visuals, audio and effects, always from a family that did not build it.
+Active Board seat for Codex and DeepSeek code, Neon for visuals, audio and effects, non-author family for Board-built code.
+On a Tier 1 code PR R603 comes first: its one seat is Opus or Astra, whichever did not build it.
 Codex Astra builds are reviewed by Claude (Opus) or Neon, never by Astra alone (R577, which superseded R574). Only the Board
 posts `MERGE` or `APPROVE`, under 2.2. Artoo's notes are evidence. Muse never reviews PRs (R541). No extra review jobs: an
 outside audit becomes one fix job with its list, and each research topic has one owner. Use the independent-audit checks for

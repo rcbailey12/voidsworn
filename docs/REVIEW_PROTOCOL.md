@@ -94,8 +94,9 @@ Here R1, R2 and R3 are review rounds, not rulings. RULEBOOK 2.10 has the full ru
   - Visual review (Neon on visuals, audio and effects, RULEBOOK 3.13): deliver `PASS` for a clean look or listen, or
     `FIX FIRST` to hold. `PASS` is comment-only: posted through `tools/pc/review_verdict.js` it never triggers a
     GitHub `APPROVE` and never requests auto-merge.
-  - Technical cross-review follows RULEBOOK 2.10. Assign Opus or Astra for code, always a family that did not
-    build it (R603). Only eligible non-author reviewers deliver `CODE PASS` for
+  - Technical cross-review follows RULEBOOK 2.10. Assign the active Board seat for Codex and DeepSeek code
+    and a non-author family for Board-built code. The one Tier 1 code seat is always Opus or Astra, never the author's
+    family (R603). Only eligible non-author reviewers deliver `CODE PASS` for
     correctness and spec, or `FIX FIRST` to hold. `CODE PASS` is comment-only on the same terms as `PASS`.
   - Merge authorization: only the Board posts `MERGE` or `APPROVE`, after it has verified for itself that the
     reviews RULEBOOK 2.10 asks for at the PR's review tier are in on the current head, or carried forward from the reviewed
