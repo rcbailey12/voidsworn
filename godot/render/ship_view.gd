@@ -1630,7 +1630,7 @@ static func _glow_tex() -> Texture2D:
 
 
 func _highlight_inner_radius() -> float:
-	return maxf(8.6, L * 0.56)
+	return 8.6 if foot_shift.x == 0.0 else maxf(8.6, L * 0.56)
 
 
 func _footprint_radius() -> float:
@@ -1680,6 +1680,11 @@ func set_marker(friend: bool) -> void:
 		marker.mesh = _two_hex_marker(friend)
 	else:
 		marker.mesh = LINE_STYLE.mark_ring(r0 - 0.25, 48) if friend else LINE_STYLE.mark_broken_hex(r0 + 0.35)
+		# One occupied cell, even for a battleship. Leave room for the neighbouring
+		# selection at peak pulse: 7.4 + (8.6 + 0.6) * 1.07 < HT.HEX_ACROSS.
+		# mark_radius reads this same transform for crossings during a move.
+		var fit := 7.4 / r0
+		marker.scale = Vector3(fit, 1.0, fit)
 	var m := LINE_STYLE.mark_material(Color.WHITE)
 	_color_marker(m)
 	marker.material_override = m
@@ -1888,7 +1893,7 @@ func flee() -> void:
 func set_selected(on: bool, col := EMBER) -> void:   # the ship that is up: ember (issue 271; lime retired, R191)
 	_drop_sel = on
 	drop_hot_target = 1.0 if (_drop_hover or _drop_sel) else 0.0
-	ring.visible = on and not dead and _board_mark_alpha > 0.0
+	ring.visible = has_highlight() and not dead and _board_mark_alpha > 0.0
 	_ring_col = col
 	_color_ring(ring.material_override)
 	ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y
@@ -2053,7 +2058,8 @@ func _clear_silhouette(exiting := false) -> void:
 
 
 func has_highlight() -> bool:
-	return _drop_sel
+	# Keep the activation request so the ring returns when the enemy comes to rest.
+	return _drop_sel and not (marker_friend == 0 and busy())
 
 
 # Battle owns arbitration between neighbours. Keep the requested highlight so

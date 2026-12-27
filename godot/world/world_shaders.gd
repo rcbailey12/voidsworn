@@ -290,11 +290,25 @@ float lens_tap_w(vec2 tuv, float tap_depth, vec3 H, vec3 cam_pos, vec3 Nd, float
 		float r_sh_w, mat4 inv_proj, mat4 inv_view) {
 	vec4 vsrc = inv_proj * vec4(tuv * 2.0 - 1.0, tap_depth, 1.0);
 	float tap_z = -vsrc.z / vsrc.w;
-	if (tap_z < z_cut) { return 1.0; }
+	// A ship across the board can also be beyond the far edge of the disc.
+	if (tap_z < z_cut || tap_depth > 0.0) { return 1.0; }
 	vec4 vray = inv_proj * vec4(tuv * 2.0 - 1.0, 0.5, 1.0);
 	vec3 ray_w = normalize(mat3(inv_view) * (vray.xyz / vray.w));
 	vec2 tap_rim = lens_ray_rim(ray_w, H, cam_pos, Nd, r_sh_w);
 	return max(tap_rim.x, tap_rim.y);
+}
+// A rejected hull tap used to reveal the *destination* sky, cutting a second,
+// ship-shaped hole in the bent nebula. Estimate the hidden source sky from
+// the closest clear texel on each side. Reverse Z clears the sky to zero.
+vec4 lens_sky_side(ivec2 src, ivec2 step_px, ivec2 size_px) {
+	for (int dist = 2; dist <= 162; dist *= 3) {
+		ivec2 p = src + step_px * dist;
+		if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, size_px))) { break; }
+		if (texelFetch(depth_tex, p, 0).r == 0.0) {
+			return vec4(texelFetch(screen_tex, p, 0).rgb, 1.0) / float(dist);
+		}
+	}
+	return vec4(0.0);
 }
 void vertex() {
 	vec3 c = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -342,7 +356,7 @@ void fragment() {
 	float dcur = texture(depth_tex, SCREEN_UV).r;
 	vec4 vcur = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dcur, 1.0);
 	float cur_z = -vcur.z / vcur.w;
-	bool near_px = cur_z < hole_z + disc_reach;
+	bool near_px = cur_z < hole_z + disc_reach || dcur > 0.0;
 	// issue 3217: the disc itself is found from its plane, not its depth, so the bend fades out smoothly toward the disc
 	// (a depth test flipped at the disc's ragged edge and drew a dotted line across the bent stars, with smeared stars on
 	// one side and still ones on the other). The depth test stays for other near things (ships, rocks), which sit outside
@@ -382,6 +396,16 @@ void fragment() {
 	vec3 bent = c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11;
 	// the two pictures are blended, not the sample points: sliding the sample point across the sky drew radial streaks
 	float plain_w = near_px ? 1.0 : max(max(on_disc, on_core), off_screen);
+	// Only repair fully rejected taps. Keep the analytic disc/core rim fade,
+	// edge blend and the other bilinear samples at their original weights.
+	float missing = dot(step(vec4(1.0), vec4(tw00, tw10, tw01, tw11)), vec4(w00, w10, w01, w11));
+	if (plain_w < 1.0 && missing > 0.0 && edge > 0.0) {
+		ivec2 src = ivec2(suv * tex_size);
+		ivec2 dims = ivec2(tex_size);
+		vec4 sky = lens_sky_side(src, ivec2(1, 0), dims) + lens_sky_side(src, ivec2(-1, 0), dims)
+				+ lens_sky_side(src, ivec2(0, 1), dims) + lens_sky_side(src, ivec2(0, -1), dims);
+		if (sky.a > 0.0) { bent += (sky.rgb / sky.a - plain) * missing; }
+	}
 	// whatever stands in front of the hole hides its shadow, ring and lensed arcs (a ship crossing the dead star)
 	float front = 1.0 - smoothstep(hole_z - r_sh_w * 1.6, hole_z - r_sh_w * 1.1, cur_z);
 	vec3 col = mix(bent, plain, plain_w);
