@@ -2,8 +2,8 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "meridian",
   "arc": "Registry Order 41",
-  "charge": "Secure the Hollow Sun perimeter and catalog every surviving Lattice core. Casualties within projection are acceptable.",
-  "prior_loss": "Order 41 belonged to another commander last cycle. Meridian already closed their file.",
+  "charge": "Secure the Hollow Sun's orbital perimeter. Catalog all six Lattice cores.",
+  "prior_loss": "Your predecessor's distress call is filed as confirmation of loss.",
   "prior_win": "",
   "beats": {
     "1": {
@@ -13,16 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Order 41 clears the column past core V-2 Vyre toward the Hollow Sun. Six hours out, Listening Post M-14 misses its check-in.",
-          "Long-range sweeps show {rival} reached the fourteen-crew station first. {rival_deed}",
-          "The Registry flags a detour as wasteful and orders you straight on. Your intel officer drops her link for ten seconds and asks if you want M-14's black box."
+          "Six hours past Vyre, M-14 misses its 0600 call. At 0601, the Registry strikes fourteen names from the payroll.",
+          "{rival} reached the post first. {rival_deed}",
+          "The Admiralty denies a diversion. Your intelligence officer cuts her cortical link. \"Ten minutes for the black box, Admiral.\""
         ],
         "options": [
           {
             "k": "offbook",
-            "l": "Recover the black box off-book",
-            "s": "Pull a refit from M-14's locker. The detour trips local relays and alerts the Hunter.",
-            "out": "The black box arrives in a supply crate, taped beside fourteen handwritten names.",
+            "l": "Recover the black box",
+            "s": "The detour trips the relays.",
+            "out": "The black box arrives in a crate marked GALLEY STORES, with fourteen names penciled inside the lid.",
             "r": {
               "mod": 1,
               "hunterClock": 1
@@ -31,9 +31,9 @@
           },
           {
             "k": "orders",
-            "l": "Execute Order 41 strictly",
-            "s": "Log the station as lost and collect Meridian's compliance payout.",
-            "out": "Meridian transfers the bonus within the hour and closes M-14's ledger cleanly.",
+            "l": "Obey Order 41",
+            "s": "Compliance earns priority tow rights.",
+            "out": "The Registry pays your bonus from the balance of M-14's payroll.",
             "r": {
               "cred": 50
             },
@@ -49,24 +49,24 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Eleven Directorate haulers and a battered picket sit pinned against a gravity shelf. {rival} holds the only clean exit.",
+          "{rival} pins eleven Directorate haulers against a gravity shelf.",
           "{rival_line}",
-          "Meridian writes off the convoy and orders you to keep schedule. Then an unlinked voice breaks through from the picket's junior lieutenant.",
+          "The Registry writes off the convoy and orders you on. The picket's lieutenant cuts her link. \"May I tell them you're coming?\"",
           {
-            "t": "M-14's black box logged relay blind spots along the shelf, opening a dark lane past {rival}.",
+            "t": "M-14's black box charts a blind spot under {rival}'s guns.",
             "if": "flag:hg_offbook"
           },
           {
-            "t": "Your compliance bonus sits ready on the ledger if you file a priority tow exception now.",
+            "t": "Your compliance bonus covers six priority tows.",
             "if": "flag:hg_orders"
           }
         ],
         "options": [
           {
             "k": "broke",
-            "l": "Overrule the Registry and break them out",
-            "s": "Punch open the exit so the convoy escapes. A veteran Directorate picket joins your line.",
-            "out": "All eleven freighters slip clear behind your guns while the Registry logs your breach in silence.",
+            "l": "Break the blockade",
+            "s": "The Registry will reprimand you.",
+            "out": "The lieutenant reports eleven haulers clear and requests station on your port bow.",
             "r": {
               "ship": "h_picket",
               "vet": 1,
@@ -80,9 +80,9 @@
           },
           {
             "k": "left",
-            "l": "Stay on schedule",
-            "s": "Hold your jump window and bank Meridian's efficiency bonus while the convoy goes dark.",
-            "out": "The picket's transponder cuts out at 0340. Your flag captain signs the log without looking up.",
+            "l": "Keep your jump window",
+            "s": "The convoy gets no relief.",
+            "out": "At 0340 the picket acknowledges receipt of its own loss report.",
             "r": {
               "cred": 80,
               "hunterClock": 1
@@ -94,9 +94,9 @@
           },
           {
             "k": "gap",
-            "l": "Slip through the relay blind spot",
-            "s": "No enemy tracker sees you. Hulls scrape the rocks on the way through.",
-            "out": "You thread the ridge past manual limits. The junior lieutenant calls it the cleanest flying she has seen.",
+            "l": "Guide all eleven through",
+            "s": "Rock will score every hull.",
+            "out": "All eleven clear the ridge before the first relay registers a change of course.",
             "r": {
               "ship": "h_picket",
               "vet": 1,
@@ -114,9 +114,9 @@
           },
           {
             "k": "split",
-            "l": "File a priority exception (50 credits)",
-            "s": "Buy emergency tow coverage for six haulers and a refit crate for your column. Five are left behind.",
-            "out": "Meridian covers salvage for six hull numbers and transmits closure notices to the remaining five.",
+            "l": "Tow six haulers",
+            "s": "Five crews stay behind.",
+            "out": "The five captains left behind acknowledge the order by seniority.",
             "r": {
               "cost": 50,
               "mod": 1
