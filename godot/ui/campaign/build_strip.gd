@@ -54,8 +54,9 @@ static func groups_of(C) -> Array:
 		for core in cores:
 			if C.PATRONS.has(core): col = Color(C.PATRONS[core]["col"])
 		var face := RewardFace.of(C, "boon", b["id"], rank)
-		protocols.append({"kind": face["icon"], "col": col, "tip": "%s · %s\n%s" % [kept["n"],
-			"Linked" if C.jt(pair) else str(C.RARITY[rank]["n"]), RewardCard.tip_lines(face["hover"], TIP)]})
+		var rarity := "Linked" if C.jt(pair) else str(C.RARITY[rank]["n"])
+		protocols.append({"kind": face["icon"], "col": col, "gilded": rarity in ["Linked", "Legendary"],
+			"tip": "%s · %s\n%s" % [kept["n"], rarity, RewardCard.tip_lines(face["hover"], TIP)]})
 	if not protocols.is_empty():
 		out.append({"name": "BuildProtocols", "words": "Protocols", "items": protocols})
 	var salvage := []
@@ -69,6 +70,7 @@ static func groups_of(C) -> Array:
 static func _badge(item: Dictionary, k: float) -> PanelContainer:
 	var b := RewardCard.badge(item["kind"], k, item["col"])
 	b.name = "BuildBadge"
+	if item.get("gilded", false): RewardCard.gild(b, k)
 	b.custom_minimum_size = Vector2.ONE * T3.px(BADGE, k)
 	var mark := b.get_child(0) as Control
 	mark.custom_minimum_size = Vector2.ONE * T3.px(RewardCard.CORNER, k)
