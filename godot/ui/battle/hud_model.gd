@@ -17,6 +17,7 @@ const API := preload("res://rules/battle_api.gd")
 const FOLD_NOTE := "0% · Folded: next attack misses"
 
 # the keys of target_info's aim dictionary, the one input that is a bundle (see target_info)
+const FLAK_GUARD := 2   # the shots one ship's flak can stop in a round (rules.gd); weapon_card_check.gd holds it to a real battle
 const TARGET_AIM_KEYS := ["id", "su", "u", "ru", "foe", "d", "code", "guns", "shot", "volley", "armed", "aimed",
 	"planned", "burn_line", "blocked", "parts", "fire", "burning", "called"]
 const CALLED_NAME := {"prow": "PROW", "mid": "MID", "eng": "ENG"}   # issue 4054 B2: the plate cells' names, so a called shot reads (MID)
@@ -424,7 +425,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 				"shots": int(rw["shots"]),
 				"dmg_mult": roundi(p["dmgMult"]),
 				"why": why_txt, "equation": damage_equation(p),
-				"reason": "",
+				"reason": "", "spec": gun_spec(R, gsrc, rw),
 				"armed": int(i) == armed,
 				"best": false,
 				# issue 3999: the card's forecast and marks (target_card.gd forecast_for, the SH and ARM columns)
@@ -475,7 +476,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 				"hit": -1,
 				"dmg": 0,
 				"why": "",
-				"reason": reason,
+				"reason": reason, "spec": gun_spec(R, gsrc, rw),
 				"armed": int(i) == armed,
 				"best": false,
 			})
@@ -553,6 +554,47 @@ static func gun_marks(R, src, w: Dictionary, foe, rear: bool) -> Dictionary:
 	out["arm"] = &"full" if a < 0.10 else (&"part" if a < 0.25 else &"stop")
 	out["arm_tip"] = "armor cuts %d%% of each hull hit%s" % [roundi(a * 100.0), " (halved from the rear)" if rear else ""]
 	return out
+
+
+# One gun as the hover draws it, with this ship's own changes in it. Reads the rules, changes nothing.
+static func gun_spec(R, src, w: Dictionary) -> Dictionary:
+	var mul := float(src["dmg"]) if _jt(src.get("dmg")) else 1.0
+	var best := float(w["r"] if w.get("opt") == null else w["opt"]) + float(_z0(R.g(src.get("fx"), "longAim")))   # as rules.gd nearRangeCost
+	return {"name": str(w.get("n", "")), "kind": str(w.get("k", "")), "arc": str(w.get("arc", "T")),
+		"shots": int(w["shots"]), "dmg": roundi(float(w["dmg"]) * mul),
+		"range": int(w["r"]), "best": clampi(roundi(best), 1, int(w["r"])),
+		"cd": int(_z0(w.get("cd"))), "pierce": roundi(float(R._expected_pierce(src, w)) * 100.0),
+		"plate": roundi(float(_z0(w.get("armorPierce"))) * 100.0), "ion": float(R.ionOf(src, w)),
+		"burn": _jt(w.get("ignite")), "acid": _jt(w.get("acid")), "stop": str(w.get("k", "")) == "torp" or _jt(w.get("rockets")),
+		"guard": maxi(0, FLAK_GUARD - int(_z0(src.get("treeFlakDown")))) if str(w.get("k", "")) == "flak" else 0}
+
+
+# A gun's row (the Orders deck's or the target card's) as its hover: the spec and one line, why the gun cannot fire ("blocked") or
+# else what a click on the row does. Empty for a row with no spec.
+static func gun_hover(gun: Dictionary, act: String) -> Dictionary:
+	if not gun.has("spec"):
+		return {}
+	var out_of_volley := bool(gun.get("excluded", false))
+	var flak: bool = gun.spec.kind == "flak"
+	var why := str(gun.get("reason", gun.get("why", "")))
+	var stop := why.get_slice(" (", 0).to_lower()
+	if str(gun.get("why", "")).begins_with(FOLD_NOTE):
+		stop = FOLD_NOTE.get_slice(" · ", 1)
+	elif stop.begins_with("reloading"):   # the rounds left, which are not the full reload the spec draws
+		stop = "reloading, %d round%s left" % [why.to_int(), "" if why.to_int() == 1 else "s"]
+	elif stop in ["fired", "not ready"]:   # the battle says this of a braced or disarmed ship too, whose guns never fired
+		stop = "not ready to fire"
+	elif stop != "offline" and (flak or out_of_volley or int(gun.get("hit", -1)) >= 0 or stop in ["", "ready"]):
+		stop = ""
+	var clicks := {"arm": "Click to aim all guns" if gun.get("armed", false) else "Click to aim this gun alone",
+		"toggle_weapon": "Click to add it back" if out_of_volley else "Click to remove"}
+	var line: String = "" if flak and stop == "" else (clicks.get(act, "") if stop == "" else stop.left(1).to_upper() + stop.substr(1))
+	return gun.spec.merged({"line": line, "blocked": stop != ""})
+
+
+# The gun under a part of the target card, as the last argument of its hover_tip: none where that part is not a gun's row.
+static func row_gun(rows: Array, hit: Dictionary) -> Array:
+	return rows.filter(func(wo: Dictionary) -> bool: return wo.has("spec") and wo.i == hit.get("wrow")).map(func(wo: Dictionary) -> Dictionary: return gun_hover(wo, hit.act))
 
 
 # Issue 3999: RETURNS FIRE on the H6-B card. The target's own guns that will be ready on its next turn (the threat map's

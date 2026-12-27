@@ -2789,7 +2789,7 @@ func _set_hover(idx: int) -> void:
 	pinned_card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if under >= 0 and str(hits[under].act) != "" else Control.CURSOR_ARROW
 	_set_weapon_hover(int(h.get("wrow", h.get("part", -1))))
 	var words := str(h.get("tip", ""))
-	hover_tip.emit(words, pinned_card.position + Rect2(h.get("r", Rect2())).position if words != "" else Vector2.ZERO)
+	hover_tip.emit.callv([words, pinned_card.position + Rect2(h.get("r", Rect2())).position if words != "" else Vector2.ZERO] + HudModel.row_gun(pinned_data.get("weapon_odds", []), h))
 	pinned_card.queue_redraw()
 
 

@@ -5,7 +5,7 @@ extends Control
 ## layout() builds the exact words, authored frames, silhouettes, icons and hit regions that _draw() paints.
 
 signal act(name: String, arg: Variant)
-signal hover_tip(bb: String, at: Vector2)
+signal hover_tip(bb: String, at: Vector2, gun: Dictionary)
 ## Issue 3999: the weapon row under the pointer (its rules index), -1 when none. Hovering never acts; the battle draws that
 ## gun's fan alone from the ghost.
 signal weapon_hover(wi: int)
@@ -15,6 +15,7 @@ const H5 := preload("res://ui/theme/h5_theme.gd")
 const Sections := preload("res://ui/battle/ship_section_state.gd")
 const Brand := preload("res://ui/battle/brand.gd")
 const Campaign := preload("res://campaign/campaign.gd")
+const HudModel := preload("res://ui/battle/hud_model.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const CaptainFace := preload("res://ui/captain_face.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
@@ -159,6 +160,8 @@ var _fleet_id := ""
 var _fleet_rows := 0
 var _dirty := true
 var _hover := -1
+var _said_gun := {}   # issue 4788: the gun whose card is up, and where the pointer is on it
+var _said_at := Vector2.ZERO
 var _pressed := {}
 
 var f_name: Font
@@ -186,6 +189,8 @@ func reset_encounter() -> void:
 	fleet_page = 0
 	_fleet_id = ""
 	_hover = -1
+	_said_gun = {}
+	_said_at = Vector2.ZERO
 	_pressed = {}
 	_clear_layout()
 	mark()
@@ -200,7 +205,7 @@ func _ready() -> void:
 		_hover = -1
 		_set_weapon_hover(-1)
 		queue_redraw()
-		hover_tip.emit("", Vector2.ZERO))
+		_say_hover({}))
 
 
 var _weapon_hover := -1
@@ -540,6 +545,11 @@ func _clear_layout() -> void:
 func layout() -> void:
 	_lay_out()
 	_back_seams()
+	if not _said_gun.is_empty():   # the row under a still pointer may be another ship's gun now, or none
+		var i := hit_at(_said_at)
+		var h := hits[i] if i >= 0 else {}
+		if h.get("gun", {}) != _said_gun:
+			_say_hover(h)
 
 
 # Issue 4302: a dark strip behind every joint of a corner's own stack (guns on orders, captain on ship), under all the
@@ -1524,6 +1534,7 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		if mine and not is_flak:
 			row_act = "toggle_weapon" if (in_volley or excluded) else "arm"
 		var hi := _hit(row_r, row_act, wi, tip)
+		hits[hi]["gun"] = HudModel.gun_hover(gun, row_act)
 		if not is_flak:
 			hits[hi]["wrow"] = wi
 		_panel(row_r, "row_active" if active else "row", active, hi)
@@ -2597,6 +2608,11 @@ func hit_at(p: Vector2) -> int:
 	return -1
 
 
+func _say_hover(h: Dictionary) -> void:
+	_said_gun = h.get("gun", {})
+	hover_tip.emit(str(h.get("tip", "")), Rect2(h.get("r", Rect2())).position, _said_gun)
+
+
 func _gui_input(e: InputEvent) -> void:
 	ensure_layout()
 	if e is InputEventMouseMotion:
@@ -2606,7 +2622,8 @@ func _gui_input(e: InputEvent) -> void:
 		var h := hits[_hover] if _hover >= 0 and _hover < hits.size() else {}
 		_set_weapon_hover(int(h.get("wrow", -1)))
 		mouse_default_cursor_shape = CURSOR_POINTING_HAND if h.get("act", "") != "" else CURSOR_ARROW
-		hover_tip.emit(str(h.get("tip", "")), Rect2(h.get("r", Rect2())).position)
+		_said_at = e.position
+		_say_hover(h)
 		queue_redraw()
 	elif e is InputEventMouseButton:
 		accept_event()
