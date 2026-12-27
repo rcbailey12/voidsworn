@@ -96,14 +96,26 @@ func _mounts() -> void:
 			var shots := hull.guns(slot, "hturbo", aim, 3)
 			check(shots.size() == 3 and shots.all(func(m): return m.get("tur") == slot and not m.clamped),
 				"H10 slot %d uses its own barrels at %d degrees" % [slot, angle])
+	# The installed core sits forward of ship centre. A legal bow edge looks wider from there.
+	hull.core = Vector3(1.61, 0, 0)
 	# The inner lip on the installed model limits each shoulder to about 40 degrees across the bow.
 	hull.turrets[0].ymin = -95.0
 	hull.turrets[1].ymax = 95.0
 	for slot in 2:
 		var edge := (Vector3.RIGHT * 90).rotated(Vector3.UP, deg_to_rad(-60 if slot == 0 else 60))
+		check(absf(hull.bearing_of(edge - hull.core)) > 60.5, "edge is outside the core-centred cone")
+		check(hull.gun_turrets(slot, "hturbo", edge, 3) == [slot], "pre-aim picks shoulder %d at the bow edge" % slot)
+		var lead := hull.turret_need(slot, edge, hull.turret_clock)
 		var shots := hull.guns(slot, "hturbo", edge, 3)
 		check(shots.size() == 3 and shots.all(func(m): return m.get("tur") == slot and m.clamped and absf(m.yaw) == 95),
 			"H10 shoulder %d stops at the lip without borrowing the other gun" % slot)
+		check(shots.all(func(m): return is_equal_approx(m.get("arrive", -1.0), hull.turret_clock + lead)),
+			"H10 shoulder %d lead ends at its clearance stop" % slot)
+	hull.jam_turret(0, 0.0, 0.0, 0.0)
+	var across := (Vector3.RIGHT * 90).rotated(Vector3.UP, deg_to_rad(-60))
+	check(hull.gun_turrets(0, "hturbo", across, 3).is_empty(), "jammed HP does not aim HS")
+	check(hull.guns(0, "hturbo", across, 3).all(func(m): return not m.has("tur")), "jammed HP does not fire HS")
+	check(hull.guns(1, "hturbo", across, 3).all(func(m): return m.get("tur") == 1), "HS still fires its own volley")
 	hull.code = "H9_23"
 	hull._read_turrets(model)
 	check(hull.turrets[0].lo == 30 and hull.turrets[1].hi == -30, "other hulls keep their limits")

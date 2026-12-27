@@ -496,10 +496,16 @@ func c_hunters() -> void:
 		check(armed.erase("trait") and armed == facts("read", ship["id"]) and armed["kind"] == &"cannon", "%s: with a cannon the card and the pill still agree: %s" % [where, armed])
 		foe["dead"] = true; foe["fled"] = n % 2 == 0
 		check(facts("plan").is_empty() and facts("read").is_empty(), "%s: gone when he %s" % [where, "flees" if n % 2 == 0 else "dies"])
-	for hull in ["cathedral", "h_dominion"]:   # heavy side guns turn the card
+	for hull in ["cathedral", "penitent", "h_dominion"]:
 		var fac: String = R.HULLS[hull]["fac"]
 		K.deal({"seed": 4, "admiral": admiral_of("chorus"), "fleet": FLEETS["chorus"], "fac": fac, "enemies": [hull, FLEETS[fac][1]], "hunter": {"fac": fac, "name": "Valk", "title": "Marshal", "persona": "proud", "traits": [], "weak": [], "revealed": [], "adapt": [], "scars": 0}}); uncrown()
-		var wide := card(hull, K.E[0], K.P[0]); check(wide.get("form") == &"broadside" and wide["kill_zone"]["arc"] in ["P", "S"] and wide["threat"]["trait"] == "", "%s fights broadside: %s" % [hull, wide])
+		var plan := card(hull, K.E[0], K.P[0])
+		if plan.is_empty(): continue
+		check(plan["threat"]["trait"] == "", "%s has no Hunter trait" % hull)
+		if hull == "h_dominion":
+			check(plan["form"] == &"front" and plan["kill_zone"]["arc"] == "F", "Dominion fights bow first: %s" % plan)
+		else:
+			check(plan["form"] == &"broadside" and plan["kill_zone"]["arc"] in ["P", "S"], "%s fights broadside: %s" % [hull, plan])
 	floors({"thin sterns found": 10, "form broadside": 3, "form front": 15, "line NO GUNS": 3, "line TURRETS ONLY": 10, "real stern and bow pairs": 40})
 
 

@@ -3612,9 +3612,9 @@ func _bears(pt: Dictionary, target_local: Vector3, d: Vector3) -> bool:
 			# A rules-approved shot can use either flank on the centreline. The sac
 			# clamps its visual aim, even outside the idle tracking cone.
 			return side * d.z >= -0.001
-		# Across the bow, the far shoulder can reach its clearance stop before the edge
-		# of the firing cone. Let turret_aim stop there and keep this gun's own muzzle.
-		if turrets[k].get("dominion_bow", false) and absf(bearing_of(d)) <= 60.5:
+		# Rules measure the bow arc from ship centre. The Dominion's core sits farther
+		# forward, so keep the slot's own muzzle and let turret_aim enforce clearance.
+		if turrets[k].get("dominion_bow", false):
 			return true
 		return turret_reaches(k, target_local)
 	return maxf((pt["f"] as Vector3).dot(d), (pt["n"] as Vector3).dot(d)) > 0.2
@@ -4237,7 +4237,7 @@ func gun_turrets(slot: int, weapon: String, target_local: Vector3, n: int) -> Ar
 func turret_need(k: int, target_local: Vector3, now: float) -> float:
 	var t: Dictionary = turrets[k]
 	var want := _want_yaw(k, target_local)
-	if t.has("rig") and not bool(t["full"]):
+	if (t.has("rig") or t.get("dominion_bow", false)) and not bool(t["full"]):
 		want = clampf(want, float(t["ymin"]), float(t["ymax"]))
 	var y0 := turret_yaw(k, now)
 	var goal := want + 360.0 * roundf((y0 - want) / 360.0) if bool(t["full"]) else want

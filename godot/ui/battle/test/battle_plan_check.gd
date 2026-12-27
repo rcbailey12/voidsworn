@@ -319,7 +319,8 @@ func _hunter(n: int) -> void:
 	var visit := floori(float(n) / Kit.FACTIONS.size())
 	var hunter := {"fac": fac, "name": "Valk", "title": "Marshal", "epithet": "the Late", "persona": "proud",
 		"traits": [traits[visit % traits.size()]], "weak": [], "revealed": [], "adapt": ["armor"] if n % 3 == 0 else [], "scars": n % 4}
-	var enemies := ["h_dominion"] if n == 5 else K.hulls(fac, 3, dice)
+	# The Penitent has no turret left to fire after the mid and prow sections break.
+	var enemies: Array = ["penitent"] if n == 0 else (["h_dominion"] if n == 5 else K.hulls(fac, 3, dice))
 	var deal := {"seed": 3100 + n, "admiral": "malek", "fleet": ["penitent", "harrow"], "fac": fac, "enemies": enemies, "hunter": hunter}
 	var plain := {}
 	for hidden in [false, true]:
@@ -332,18 +333,19 @@ func _hunter(n: int) -> void:
 		var ship: Dictionary = K.P[0]
 		if not hidden:
 			_figures(foe, ship, true)
-			if n == 5: check(card.layout.wide, "Dominion Hunter has two side wedges")
+			if n == 0: check(card.layout.wide, "Penitent Hunter has two side wedges")
+			if n == 5: check(not card.layout.wide, "Dominion Hunter has a forward wedge")
 			check(card.layout.words.clock == "1/4" and card.spec.hunt_clock == 1.5, "clock shows one full diamond and one half")
 			plain = {"spec": card.spec, "layout": card.layout}
 			await _paint()
-			if n == 5:
+			if n in [0, 5]:
 				for scale_k in [0.64, 0.9, 1.15, 1.3, 1.4]:
 					_read(ship, scale_k)
 					await _paint()
 			continue
 		var unseen := _read(ship)
 		check(plain == {"spec": card.spec, "layout": unseen}, "unfound weaknesses changed Hunter %d" % n)
-		if n == 5:
+		if n == 0:
 			R.damageSection(foe, "mid", foe.sec.mid.hp, ship)
 			R.damageSection(foe, "prow", foe.sec.prow.hp, ship)
 			var disarmed := _read(ship)
