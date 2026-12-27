@@ -54,6 +54,7 @@ func _run() -> void:
 	await _goals()
 	await _renown()
 	await _orders()
+	await _hovers()
 	await _exits()
 	Scale.set_player(1.0)
 	ui.queue_free()
@@ -311,6 +312,38 @@ func _orders() -> void:
 	check(_asks("lineage").size() == 24, "all 24 admirals offer their lineage tree (%d)" % _asks("lineage").size())
 	for part in ["CORE SYNC", "THREAT MODIFIERS"] + C.PATRONS.values().map(func(p): return p.n) + C.HEAT.values().map(func(h): return h.n) + C.HEAT.values().map(func(h): return h.d):
 		check(_words().has(part), "Doctrine shows '%s'" % part)
+
+
+# What the engine shows when the mouse rests on the middle of a row.
+func _hover(title: String) -> String:
+	var row := _row(title)
+	if row == null: return "no row"
+	ui._page_scroll.ensure_control_visible(row)
+	for i in 2: await process_frame
+	var move := InputEventMouseMotion.new()
+	move.position = row.get_global_rect().get_center()
+	move.global_position = move.position
+	root.push_input(move, true)
+	var at: Control = root.gui_get_hovered_control()
+	while at != null and at.tooltip_text == "" and at.mouse_filter != Control.MOUSE_FILTER_STOP: at = at.get_parent() as Control
+	return at.tooltip_text if at != null else ""
+
+
+# What the old cards showed and a row has no room for is one hover away (rule 9.3).
+func _hovers() -> void:
+	_veteran_profile(false)
+	C.META.unlocked["chest1"] = true
+	C.META.fallen[0].cap.merge({"callsign": "Cinder", "trait_line": "Guns fire twice."}, true)
+	C.META.fallen[1].cap.merge({"callsign": "", "trait_line": ""}, true)
+	await _open("variants")
+	check(await _hover(C.LEGACY.chest1.n) == "Supply: +150 starting credits.", "an owned upgrade still explains itself (%s)" % await _hover(C.LEGACY.chest1.n))
+	for id in C.HULL_VARIANTS:
+		var tip := await _hover(C.HULL_VARIANTS[id].n)
+		for hull in [C.HULLS[id], C.HULLS[C.HULL_VARIANTS[id].base]]:
+			check(tip.contains(hull.n + ": ") and hull.w.all(func(w): return tip.contains("%s (%s)" % [C.W_[w[0]].n, C.ARC_NAME[w[1]]])), "%s: the hover lists the guns and arcs of %s (%s)" % [id, hull.n, tip])
+	await _open("fallen")
+	check(await _hover("Commander Alexandros Vance-Keller") == "Callsign Cinder. Guns fire twice.", "a fallen captain keeps callsign and trait")
+	check(await _hover("Talia Orlova") == "", "and a captain without them says nothing")
 
 
 func _exits() -> void:

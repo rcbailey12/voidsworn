@@ -73,7 +73,7 @@ static func _legacy(ui, column: Control, _career) -> void:
 	for id in C.LEGACY:
 		var u: Dictionary = C.LEGACY[id]
 		var needs: String = " Needs %s first." % C.LEGACY[u.req].n if C.jt(u.get("req")) and not C.jt(C.META.unlocked.get(u.req)) else ""
-		_offer(ui, column, u, "buyLegacy", id, "Unlocked" if C.legacyHullOn(id) else "", needs, u.d)
+		_offer(ui, column, u, "buyLegacy", id, "Unlocked" if C.legacyHullOn(id) else "", needs, "%s: %s" % [u.group, u.d])
 	_fold(ui, column, "How renown works", ["Renown comes from every run: battles, elites, flagships and sectors reached, plus 10% per Threat level.",
 		"Earn 2 per win, 4 extra per elite, 15 extra per flagship, 1 per 4 kills, and 5 per sector reached after the first.",
 		"A variant sits beside the standard hull whenever that hull is in stock."])
@@ -82,7 +82,7 @@ static func _variants(ui, column: Control, _career) -> void:
 	var C = ui.C
 	var ids: Array = C.HULL_VARIANTS.keys()
 	_section(ui, column, "Hull variants", "%d/%d" % [ids.filter(C.variantOwned).size(), ids.size()])
-	var facts := func(h): return "\n%s: %s Guns: %s." % [h.n, ui._hull_facts(h, h.hp, h.sh, h.sp), ", ".join(h.w.map(func(w): return C.W_[w[0]].n))]
+	var facts := func(h): return "\n%s: %s Guns: %s." % [h.n, ui._hull_facts(h, h.hp, h.sh, h.sp), ", ".join(h.w.map(func(w): return "%s (%s)" % [C.W_[w[0]].n, C.ARC_NAME.get(w[1], w[1])]))]
 	for f in C.favFirst():
 		_faction(ui, column, f)
 		for id in ids.filter(func(x): return C.HULLS[C.HULL_VARIANTS[x].base].fac == f):
@@ -94,8 +94,7 @@ static func _variants(ui, column: Control, _career) -> void:
 static func _offer(ui, column: Control, u: Dictionary, act: String, id: String, owned: String, needs: String, tip: String) -> void:
 	var side: Control = _say(ui, owned, &"good", false) if owned != "" else _icon(ui, "lock", &"text_dim")
 	if owned + needs == "": side = ui.abtn("Unlock for %s Renown" % ui.C.numstr(u.cost), act, id, false, true, [[act, id, int(ui.C.META.renown >= u.cost)]])
-	var row := _row(ui, column, u.n, "" if owned != "" else u.d + needs, side)
-	row.mouse_filter = Control.MOUSE_FILTER_PASS; row.tooltip_text = tip
+	_row(ui, column, u.n, "" if owned != "" else u.d + needs, side).tooltip_text = tip
 
 # ---------------------------------------------------------------- Doctrine
 static func _admirals(ui, column: Control, _career) -> void:
@@ -206,7 +205,8 @@ static func _records(ui, column: Control, career) -> void:
 	for i in fallen.size():
 		if i == 5: hall = _fold(ui, column, "Earlier captains", [])
 		var cap: Dictionary = fallen[i].cap
-		_row(ui, hall, cap.full_name, "%s, %s. %s" % [C.rankName(cap), fallen[i].get("ship", ""), ui._fallen_loss_line(fallen[i])], _say(ui, "Fallen", &"danger", false), _picture(ui, CaptainFace.memorial(cap), 36, 36))
+		_row(ui, hall, cap.full_name, "%s, %s. %s" % [C.rankName(cap), fallen[i].get("ship", ""), ui._fallen_loss_line(fallen[i])], _say(ui, "Fallen", &"danger", false), _picture(ui, CaptainFace.memorial(cap), 36, 36)).tooltip_text = " ".join(
+			["Callsign %s." % cap.callsign if cap.get("callsign", "") != "" else "", cap.get("trait_line", "")]).strip_edges()
 	if ui._story() != null: _put(column, [_block(ui, Color.TRANSPARENT, 1, 12), Kit.button("Full Career Archive", ui.k, "quiet", func(): ui._story().open_career())])
 
 # ---------------------------------------------------------------- facts, then parts
@@ -232,6 +232,7 @@ static func _row(ui, column: Control, title: String, note: String, side: Control
 	_put(row, [lead, _put(words, [Kit.label(note, 17, ui.k, T3.colour(&"text_dim"), GS.sheet_body(), true, 120) if note != "" else null])]).move_child(side, -1)
 	var box: StyleBoxFlat = frame.get_theme_stylebox("panel")
 	box.set_content_margin_all(ui.px(6)); box.draw_center = glow.a > 0.0; box.bg_color = Color(glow, 0.1)
+	frame.mouse_filter = Control.MOUSE_FILTER_PASS   # so a row can answer a hover
 	column.add_child(frame); return frame
 static func _section(ui, column: Control, title: String, side := "", tone := &"text_quiet") -> void:
 	var words := _say(ui, title.to_upper(), &"text_quiet", false)
