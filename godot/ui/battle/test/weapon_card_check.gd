@@ -4,10 +4,11 @@ extends SceneTree
 #            leaves the card, no words under 17 px, and the hexes and the reload marks count what the gun has
 #   TAGS     every gun of every hull: a tag is up if and only if tables.json says so, in its own words
 #   FIGURES  the shots by damage are the ones battle.gd _weapon_desc prints for that ship and gun
+#   BEST     the bright hexes end where the rules' own distance cost stops climbing, with Steady hand and every other bonus to it
 #   INK      every word and icon is 4.5 to 1 on its ground, and the ground is as light as the real box is
 #   LINES    one line a gun: why it cannot fire, else what a click does, and the rounds left never pass for the full reload
 #   HOVER    the real battle at four windows: the deck's rows and a pinned card's rows each show their own gun, clear of every panel
-#   LIFE     the card goes on exit, a menu, a cut scene and a rebuild, swaps with words both ways, and never shows the last ship's gun
+#   LIFE     the card goes on exit, a menu, a cut scene, a rebuild and the next battle, swaps with words both ways, and never shows the last ship's gun
 #   ROOM     with less room the card narrows to 260, then stays away, and a wider window gives it its full width back
 #   LOG      no engine or script errors
 # Run: godot --headless --path godot --script res://ui/battle/test/weapon_card_check.gd
@@ -49,6 +50,7 @@ var checked := 0
 var sink := Feed.ErrorSink.new()
 var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json")).tables
 var tables := API.TableCache.new()
+var rules               # the rules of the battle on the screen
 var inks := {}          # every [ink, ground, what] any section put on a card
 var icons := {}         # and every [icon, small]
 var item_ms := Time.get_ticks_msec()
@@ -90,9 +92,9 @@ func _run() -> void:
 	_ink()
 	_check(sink.errors.is_empty(), "%s" % [sink.errors.slice(0, 3)])
 	_item("LOG", "no engine or script errors")
-	if sections != 9:
+	if sections != 10:
 		fails += 1
-		print("FAIL: %d of 9 sections ran" % sections)
+		print("FAIL: %d of 10 sections ran" % sections)
 	print("weapon card check: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(1 if fails else 0)
 
@@ -111,6 +113,17 @@ func _said(items: Array, role: String) -> String:
 func _tags(items: Array) -> Array:
 	return _of(items, "pill").map(func(pill): return [_of(items, "icon", "tag").filter(func(it): return pill.r.encloses(it.r)).map(func(it): return it.id),
 		_of(items, "word", "tag").filter(func(it): return pill.r.encloses(it.r)).map(func(it): return it.t)])
+
+
+# How far a gun shoots at its best by the rules: their cost for distance climbs with each hex up to there, and no further.
+func _best(R, u: Dictionary, w: Dictionary) -> int:
+	return 1 + range(2, int(w.r) + 1).filter(func(d): return R.nearRangeCost(u, w, d) > R.nearRangeCost(u, w, d - 1)).size()
+
+
+# The bright hexes at the near end of a card's strip.
+func _bright(items: Array) -> int:
+	var hexes := _of(items, "hex")
+	return hexes.filter(func(it): return it.col == hexes[0].col).size()
 
 
 # Everything that must hold for any card at any size.
@@ -150,7 +163,7 @@ func _sound(spec: Dictionary, art: Dictionary, k: float, room: float, what: Stri
 					bad = "is over %s" % other
 			solid.append(it)
 		_check(bad == "", what if bad == "" else "%s: %s %s %s" % [what, it.kind, it.get("t", it.get("id", "")), bad])
-	# The strip: a hex for each place it can reach and never fewer than seven, dimmer past its best range.
+	# The strip: a hex for each place it can reach and never fewer than seven, dimmer past the best range it was handed (BEST has the right one).
 	var hexes := _of(items, "hex")
 	_check(hexes.size() == maxi(7, spec.range), "%s: %d hexes for range %d" % [what, hexes.size(), spec.range])
 	var faces := {}
@@ -324,7 +337,38 @@ func _tags_and_figures() -> void:
 			_check(g[1].shots == 3 * int(raw.W[g[1].id].shots) and g[1].dmg < int(raw.W[g[1].id].dmg) / 2.0, "rockets are three times the shots, each much lighter")
 	_check(rockets >= 2, "only %d rocket guns came up" % rockets)
 	_item("FIGURES", "%d guns at six damage levels" % guns.size())
+	_best_range(guns)
 	b.free()
+
+
+# BEST: the bright hexes against the rules' cost for distance, for every gun and every size of the bonus, then a real captain's perk.
+func _best_range(guns: Array) -> void:
+	var longer := 0
+	var bright := func(R, u: Dictionary, w: Dictionary) -> int: return _bright(Card.layout(Model.gun_spec(R, u, w), 1.0, false, 312.0).items)
+	for g: Array in guns:
+		var plain := 0
+		for fx: Variant in [null, {}, {"longAim": 0}, {"longAim": 1}, {"longAim": 2.0}, {"longAim": 3}, {"longAim": int(raw.FX_CAPS.longAim)}]:
+			var u: Dictionary = g[0].duplicate()
+			u["fx"] = fx
+			var got: int = bright.call(g[2], u, g[1])
+			_check(got == _best(g[2], u, g[1]), "%s with %s is bright to hex %d, the rules say %d" % [g[1].n, fx, got, _best(g[2], u, g[1])])
+			plain = got if fx == null else plain
+			longer += int(got > plain)
+			for blank: Dictionary in [g[1].merged({"opt": null}, true), g[1].duplicate()]:   # a gun with no best range of its own never fades
+				if blank.opt != null:
+					blank.erase("opt")
+				_check(bright.call(g[2], u, blank) == int(g[1].r), "%s with no best range fades before %d" % [g[1].n, g[1].r])
+	_check(longer >= 100, "the bonus moved the best range only %d times" % longer)
+	# A Bastion's captain, before and after Steady hand: the gun batteries' best range goes from 3 to 5, the lance's from 6 to all 7.
+	var R = guns[0][2]
+	var ship: Dictionary = R.newShip("cathedral", null)
+	var reach := []
+	for perks: Array in [[], ["steady"]]:
+		ship.cap.perks = perks
+		var u: Dictionary = R.derive(ship)
+		reach.append(u.weapons.map(func(w): return [w.id, bright.call(R, u, w)]))
+	_check(reach == [[["hbattery", 3], ["hbattery", 3], ["lance", 6], ["flak", 2]], [["hbattery", 5], ["hbattery", 5], ["lance", 7], ["flak", 2]]], "a Bastion before and after Steady hand: %s" % [reach])
+	_item("BEST", "%d guns with 7 bonuses, and a captain with Steady hand" % guns.size())
 
 
 # ---------------------------------------------------------------- LINES
@@ -376,7 +420,8 @@ func _battle(fleet: Array) -> Feed.Bare:
 	b.api = API.new()
 	_check(b.api.load_rules(API.TABLES_PATH, tables) == "", "rules load")
 	_start(b.api, fleet, ["d_harvester", "h_vanguard"])
-	b.api.R.B["terrain"].clear()
+	rules = b.api.R
+	rules.B["terrain"].clear()
 	b.api.take_events()
 	b.TBL = b._api_tables()
 	b.PACE = b.TBL["PACE"]
@@ -463,6 +508,7 @@ func _card_is(h: HUD, ru: Dictionary, wi: int, what: String) -> void:
 	var room: float = h.dtip_gun.art.size.x / h.k
 	_sound(spec, h.dtip_gun.art, h.k, ceilf(room), what)
 	_check(spec.name == w.n and spec.range == int(w.r) and spec.cd == int(w.get("cd", 0)) and _tags(h.dtip_gun.art.items) == _facts(w.id, str(ru.get("fac", ""))), "%s: the card shows %s for %s" % [what, spec, w.n])
+	_check(_bright(h.dtip_gun.art.items) == _best(rules, ru, w), "%s: %s is bright to hex %d, the rules say %d" % [what, w.n, _bright(h.dtip_gun.art.items), _best(rules, ru, w)])
 	_check(h.dtip_text.text != "" and h.dtip_gun.accessibility_description.begins_with("%s, %dx%d, range %d" % [spec.name, spec.shots, spec.dmg, spec.range]), what + ": its words stay ready behind it")
 	_check(absf(room - 312.0) < 1.5 or absf(room - 260.0) < 1.5, "%s: the card is %.0f wide" % [what, room])
 	var r: Rect2 = h.dtip.get_global_rect()
@@ -491,6 +537,8 @@ func _hover() -> void:
 				var pair := _face(b, tpl)
 				await _frames()
 				var ship: Dictionary = pair[0]
+				ship.fx["longAim"] = raw.PERKS.steady.fx.longAim if scale > 1.0 else 0   # half of the screens have a captain with Steady hand
+				b._refresh_ui()
 				var says := "%s at %.1f, %s" % [win, scale, ship.id]
 				var rows := _rows(b)
 				_check(rows.size() == mini(ship.weapons.size(), 6), "%s: %d gun rows for %d guns" % [says, rows.size(), ship.weapons.size()])
@@ -583,20 +631,23 @@ func _life() -> void:
 		await _frames()
 		gone.call("after " + how[0])
 	# A still pointer. The row under it becomes another ship's gun, then an enemy's, then none.
-	pair = _face(b, 0)
-	over.call(0)
-	var at: Vector2 = h.ledger._said_at
-	_card_is(h, ship, _rows(b)[0].arg, "the first ship")
+	var at := Vector2.ZERO
+	var now := []
 	var other: Dictionary = b.api.R.caps("player")[1]
-	b.sel = other.id
-	b._refresh_ui()
-	await _frames()
-	var now: Array = _rows(b).filter(func(x): return Rect2(x.r).has_point(at))
-	if now.is_empty():
-		gone.call("the next ship has no gun there")
-	else:
-		_card_is(h, other, now[0].arg, "the turn went to the next ship")
-	_check(h.dtip_gun.spec.name != "" and (now.is_empty() or other.weapons[now[0].arg].n != ship.weapons[0].n), "fixture: the two ships have different guns there")
+	for i in 2:   # the next ship has one gun less, so its rows start where the first ship's second gun was
+		pair = _face(b, 0)
+		over.call(i)
+		at = h.ledger._said_at
+		_card_is(h, ship, _rows(b)[i].arg, "the first ship")
+		b.sel = other.id
+		b._refresh_ui()
+		await _frames()
+		now = _rows(b).filter(func(x): return Rect2(x.r).has_point(at))
+		_check(now.size() == i and (i == 0 or other.weapons[now[0].arg].n != ship.weapons[i].n), "fixture: the next ship has no gun there, then another gun")
+		if now.is_empty():
+			gone.call("the next ship has no gun there")
+		else:
+			_card_is(h, other, now[0].arg, "the turn went to the next ship")
 	pair = _face(b, 0)
 	b.sel = ""   # with none of yours up the deck shows the ship you clicked
 	b.inspect = pair[1].id
@@ -647,7 +698,24 @@ func _life() -> void:
 	b._toggle_aim_weapon(aimed[0].arg)
 	await _frames()
 	_check(line.call() == "Click to add it back", "a gun taken out under a still pointer says '%s'" % line.call())
-	_item("LIFE", "exit, menu, cut scene, rebuild, words both ways, and a still pointer")
+	# The next battle on the same HUD. A pointer that still rests where the last battle's gun was brings up no card until it moves.
+	pair = _face(b, 0)
+	await _frames()
+	_point(sea)
+	over.call(1)
+	at = h.ledger._said_at
+	_check(h.dtip_gun.is_visible_in_tree(), "the gun's card is up before the next battle")
+	h.reset_encounter()
+	gone.call("the next battle")
+	b.sel = other.id
+	b._refresh_ui()
+	await _frames()
+	gone.call("the next battle's guns under a still pointer")
+	now = _rows(b).filter(func(x): return Rect2(x.r).has_point(at))
+	_check(now.size() == 1, "fixture: the next battle has a gun under the pointer")
+	_point(at + Vector2(1, 0))
+	_card_is(h, other, now[0].arg if now else 0, "and the first move there")
+	_item("LIFE", "exit, menu, cut scene, rebuild, next battle, words both ways, and a still pointer")
 	b.sfx.free()
 	b.free()
 

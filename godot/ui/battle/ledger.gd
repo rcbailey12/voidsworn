@@ -189,6 +189,8 @@ func reset_encounter() -> void:
 	fleet_page = 0
 	_fleet_id = ""
 	_hover = -1
+	_said_gun = {}
+	_said_at = Vector2.ZERO
 	_pressed = {}
 	_clear_layout()
 	mark()

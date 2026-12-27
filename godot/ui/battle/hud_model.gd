@@ -559,9 +559,10 @@ static func gun_marks(R, src, w: Dictionary, foe, rear: bool) -> Dictionary:
 # One gun as the hover draws it, with this ship's own changes in it. Reads the rules, changes nothing.
 static func gun_spec(R, src, w: Dictionary) -> Dictionary:
 	var mul := float(src["dmg"]) if _jt(src.get("dmg")) else 1.0
+	var best := float(w["r"] if w.get("opt") == null else w["opt"]) + float(_z0(R.g(src.get("fx"), "longAim")))   # as rules.gd nearRangeCost
 	return {"name": str(w.get("n", "")), "kind": str(w.get("k", "")), "arc": str(w.get("arc", "T")),
 		"shots": int(w["shots"]), "dmg": roundi(float(w["dmg"]) * mul),
-		"range": int(w["r"]), "best": clampi(roundi(float(w["opt"] if w.has("opt") else w["r"])), 1, int(w["r"])),
+		"range": int(w["r"]), "best": clampi(roundi(best), 1, int(w["r"])),
 		"cd": int(_z0(w.get("cd"))), "pierce": roundi(float(R._expected_pierce(src, w)) * 100.0),
 		"plate": roundi(float(_z0(w.get("armorPierce"))) * 100.0), "ion": float(R.ionOf(src, w)),
 		"burn": _jt(w.get("ignite")), "acid": _jt(w.get("acid")), "stop": str(w.get("k", "")) == "torp" or _jt(w.get("rockets")),
