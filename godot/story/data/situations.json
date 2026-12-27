@@ -3,161 +3,161 @@
   "by_enemy": {
     "sunward": {
       "sunward": [
-        "Vesper transponders gone rogue on our own lane. Hail them once, then clear the path.",
-        "Another Crusade splinter cutting off our fuel run. Keep your shots clean and end it quick."
+        "Those are Vesper call signs. Give them one hail before you fire.",
+        "That's Cinder Line iron, same as ours. Gunners, wait for my word."
       ],
       "meridian": [
-        "Meridian warships on a frontier lane. Remember who froze Vesper's fuel quotas and open fire!",
-        "Directorate column ahead, flying neat and arrogant. Show those clerks what iron bulkheads can take!"
+        "Meridian wrote off forty worlds. Signals, sound the dawn horn.",
+        "Find the ship timing those Directorate volleys and put every gun on it."
       ],
       "hullbreakers": [
-        "Hullbreaker raiders prowling the lane! Watch your flanks and don't give them a clean ramming run!",
-        "Ashfall vultures eyeing our hulls. Burn their engines before they can get hooks near us!"
+        "Ashfall claws under that bow. Don't give it a straight run.",
+        "That raider's wearing Vesper iron. I can still read the chalk."
       ],
       "chorus": [
-        "Bio-hull contacts on thermal! Keep your distance and watch out for acid clouds drifting off their flanks!",
-        "The Chorus is crawling across this lane. Don't let those things chew through our escorts!"
+        "Keep the Chorus at lance range, well clear of the acid.",
+        "One bio-ship at a time, gunners. Don't give the hide time to knit."
       ],
       "glasswrights": [
-        "Glasswright mirrors glinting off the dust. Stay out of their long beam lanes and crack their hulls up close!",
-        "The Glasswrights would rather watch Vesper freeze than share one core. Push inside their range!"
+        "Stay on the same Glasswright hull or we'll have to strip those shields twice.",
+        "Glasswrights move after the shot. Keep a battery on their escape lane."
       ],
       "eclipse": [
-        "Eclipse frames ahead, the bastards draining our sky! Break their frames and leave nothing to rebuild!",
-        "Cold alloy and dead voices on the scopes. Keep hammering their wrecks so they don't get back up!"
+        "That's the fleet draining Vesper. All batteries, fire as you bear.",
+        "If an Eclipse wreck lights up again, put the next salvo through it."
       ]
     },
     "meridian": {
       "sunward": [
-        "Vesper militia operating outside their assigned corridor. Disarm their escort line and secure the lane.",
-        "Sunward Crusade hulls confirmed on scopes. Expect aggressive forward burns and poor flanking discipline."
+        "Registry, amend the Vesper loss report. They're answering our hail.",
+        "Sunward flank batteries hit harder under thrust. Deny them a crossing shot."
       ],
       "meridian": [
-        "Rogue Meridian transponders detected. Verify command codes, then neutralize the unauthorized detachment.",
-        "Unlisted Directorate hulls blocking a Registry lane. Suspend courtesy protocols and clear the grid."
+        "Both columns carry valid orders. The Admiralty confirms ours take precedence.",
+        "Our own hull numbers appear on the firing order. Verify each by command link."
       ],
       "hullbreakers": [
-        "Class-Four Ashfall raiders inbound. Maintain tight point-defense overlap and punish any closing prows.",
-        "Hullbreaker salvage packs ahead. Do not break formation. Their crews rely on isolated targets."
+        "Ashfall rocket racks on scan. Overlap point defense along the column.",
+        "Keep damaged ships in formation. Hullbreaker packs collect stragglers."
       ],
       "chorus": [
-        "Quarantined bio-constructs verified across the lane. Apply sustained thermal fire and seal exterior vents.",
-        "Chorus organisms entering weapons range. Engage at stand-off distance to avoid acid salvos."
+        "Chorus contact. Extend quarantine to anything recovered from the wrecks.",
+        "Close the interval between volleys. Chorus tissue regrows under fire."
       ],
       "glasswrights": [
-        "Unregistered Glasswright vessels blocking the vector. Disrupt their optical alignment before they concentrate beams.",
-        "Starwright remnant craft on scope. Expect high precision at long range and minimal hull redundancy."
+        "Schedule a second salvo before the Glasswright shields can recharge.",
+        "Glasswrights can change course after firing. Send intercept plots to all ships."
       ],
       "eclipse": [
-        "Priority-One Eclipse hulls confirmed. Track disabled wrecks closely and suppress all automated spare frames.",
-        "Hostile Eclipse column blocking the approach. Break their primary command node to disrupt backup relays."
+        "Keep Eclipse wrecks on the active list pending a second scan.",
+        "Guard the rear of the column. Eclipse drives can fold through our line."
       ]
     },
     "hullbreakers": {
       "sunward": [
-        "Crusade iron ahead! Cheap plating, sure, but their fuel cells burn clean and fetch top coin!",
-        "Look at those Sunward tubs marching straight at us! Strip their dorsal guns before they even turn!"
+        "Cut wide of the chalk on that Crusade plate. It goes on my bow.",
+        "Follow the heat off those iron spires until the clamps can reach."
       ],
       "meridian": [
-        "Shiny Meridian cruisers! Don't slag the bridge, pack, Directorate trim pays double at Rattlehold!",
-        "Directorate patrols think neat lines stop a claw! Crack that lead hull and grab the emitters!"
+        "Hear that hum across the band? Follow it to the Directorate command ship.",
+        "Rattlehold wants Meridian emitters. Cut the whole bow off if you have to."
       ],
       "hullbreakers": [
-        "Rival Ashfall pack poaching our hunting lane! Rip their bows open and take their haul too!",
-        "Another warlord thinks they own this debris belt. Teach them whose hull-mark runs this sector!"
+        "I know those welds. That pack stripped our dead.",
+        "Rival pack running cold. Look for heat where they welded on fresh plate."
       ],
       "chorus": [
-        "Ugh, Chorus meat-ships. Barely any good metal on them, just acid and teeth. Blast them from range!",
-        "Bio-ships ahead, and not a single clean bolt to salvage. Burn them quick so we can move on!"
+        "Chorus acid eats the teeth off our clamps. Use rockets.",
+        "Put the next rocket in the same cut before the meat seals over."
       ],
       "glasswrights": [
-        "Glasswright mirrors! Careful with the rockets, one intact optical lens buys three whole frigates!",
-        "Fancy optical hulls trying to snipe us from across the board. Rush inside their glare and crack them!"
+        "I want that Glasswright lens in one piece. Put the rockets aft.",
+        "When the mirrors flash, burn across their bow and bring the claws up."
       ],
       "eclipse": [
-        "Eclipse hulls! Self-healing alloy and null coils worth a fortune, just keep smashing the wrecks!",
-        "Violet-black ghosts drifting in our lane! Break them twice if they try to stand back up!"
+        "Keep clear of Eclipse wrecks. I lost a claw to one that woke.",
+        "Mark every black hull we break. If the rim burns violet again, ram it."
       ]
     },
     "chorus": {
       "sunward": [
-        "Frontier reactors burn hot and loud. Rush in, crack the alloy.",
-        "Loud iron hulls carry full fuel bays. Hunger wants their heat."
+        "We taste frost boiling off the iron spires.",
+        "Their iron opens in slats. We turn toward the heat."
       ],
       "meridian": [
-        "Polished plates fly tight. Break one link and swallow their escorts.",
-        "Cold steel will not save them once we melt their line."
+        "We feel a single pulse in many steel throats.",
+        "Their drives flare together. We follow the first to stir."
       ],
       "hullbreakers": [
-        "Patchwork shells rush our acid, and clumsy prey feeds us well.",
-        "Loud raiders break fast once we crack their bows for heat."
+        "We taste old kills between the layers of their hulls.",
+        "Hooks unfold beneath their jaws. Our acid sacs tighten."
       ],
       "chorus": [
-        "Rival bio-fleet feeds here. Eat its spores before it claims reactors.",
-        "Foreign carapace crosses our trail. Only one bio-fleet leaves alive."
+        "Our own scent comes back to us, one beat late.",
+        "Their spores know our scent. We thicken the outer hide."
       ],
       "hunger": {
-        "glasswrights": ["Thin glass around hot metal, and Hunger tastes prey.", "Glasswright mirrors ahead. Close before their beams burn."]
+        "glasswrights": ["We taste warm flesh behind the pearl.", "Light burns a path through our spores. We follow it back."]
       },
       "glasswrights": [
-        "Makers' kin shine behind glass. Memory knows them, Hunger tastes prey.",
-        "Glasswright mirrors wake an old reflex. Close before their beams burn."
+        "Memory greets the mirrors. Hunger opens all our mouths.",
+        "Our second throat calls them kin. The first fills with acid."
       ],
       "eclipse": [
-        "Grown to crack violet-black shells. Their cold signal wakes every spore.",
-        "Eclipse frames wake old war-code in us. Tear their spares apart!"
+        "We were grown for the cold taste of those frames.",
+        "Violet light leaks through black plates. Our oldest nerves wake."
       ]
     },
     "glasswrights": {
       "sunward": [
-        "Impatient frontier crews marching toward ruins they cannot govern. Trim their engines and turn them back.",
-        "Sunward iron blocking the lane. Their armor is thick, yet their optics are nearly blind at long range."
+        "Forgive us, Vesper. We'll aim for the drives.",
+        "The Crusade carries fragments of Seren in its guns. Keep our distance."
       ],
       "meridian": [
-        "Meridian clerks trying to claim Ardent's graveyard by statute. Show them how fragile neat columns are.",
-        "Directorate hulls crossing an old Lattice lane. Break their sensor sync and dismantle the lead column."
+        "The Directorate fires on a single pulse. Slip aside between volleys.",
+        "Trace the blue light back to the command ship and bring it into focus."
       ],
       "hullbreakers": [
-        "Ashfall looters who would shatter three-century glass for thruster scrap. Keep them outside ramming range.",
-        "Crude welded prows charging through the dust. Shear their drives cleanly before they close."
+        "That Ashfall bow carries a strip of our mosaic. I know the hand.",
+        "Wait until the raiders commit to the ram, then change the angle."
       ],
       "chorus": [
-        "Our dead cousins' living weapon, still hunting four millennia later. Burn their bio-ships cleanly before they spread.",
-        "Chorus bio-hulls drift across the lane. Keep them off our pearl plating and focus beams at range."
+        "The Chorus is hailing us in a voice we keep on glass.",
+        "Hold the swarm at long focus. Their acid pits bone-pearl."
       ],
       "glasswrights": [
-        "Rival Glasswrights reach for sealed cores and know our prism tricks, so watch their arcs closely.",
-        "Kindred mirrors turned against us. Keep your angles tighter than theirs and end this cleanly."
+        "That was my family's countersign. Please return it before we fire.",
+        "Our kin know the same angles. Keep light on the first shield we touch."
       ],
       "eclipse": [
-        "Our estranged kin, still trying to steal another star to replace the one they killed. Stop them here.",
-        "Eclipse frames ahead. They burned Ardent to fuel their archives. Shatter every hull before the swarms rebuild!"
+        "Our siblings spent Ardent for those frames. Turn the mirrors toward them.",
+        "When the violet rim rekindles, guide the beam through the first cut."
       ]
     },
     "eclipse": {
       "sunward": [
-        "Warm frontier crews fighting to save forty cold worlds while blocking a new sun. Clear them aside.",
-        "Sunward Crusade ships ahead burn through brief lives in reckless charges. Hold steady and let them break."
+        "Vesper requests an end to the Siphoning. Transmit our previous refusal.",
+        "Add the chalked names to the Archive before we open fire."
       ],
       "meridian": [
-        "Short-lived Directorate clerks patrolling Starwright ruins. Dismantle their column and continue the approach.",
-        "Directorate transponders claiming jurisdiction over our dead star. Erase their grid and advance."
+        "The Registry counts us by hull. Allow the error to stand.",
+        "Fold through the Directorate column and silence the ship that keeps time."
       ],
       "hullbreakers": [
-        "Metal scavengers gnawing on hulls older than their language. Sweep them out of our vector.",
-        "Ashfall raiders mistaking Archive craft for salvage. Show them what self-restoring hulls can endure."
+        "The plate on that Ashfall bow once housed me.",
+        "Let the boarding claws close on empty space. Fold through the pack."
       ],
       "chorus": [
-        "The Fleshwrights' old war-beasts still prowling the rim. Keep spare frames clear of their acid and burn them.",
-        "Chorus tissue detected. The Fleshwrights grew them to destroy us after Ardent fell. Purge the cluster."
+        "The Chorus speaks with the voices of the Fleshwrights. Mute that band.",
+        "Our last record of the swarm ends in acid. Increase the distance."
       ],
       "glasswrights": [
-        "Our Glasswright siblings, still guarding ashes instead of building dawn. Break their mirror line and press on.",
-        "Kindred optics lock onto our bows. They chose mourning over Homecoming. Shatter their lenses."
+        "The Glasswrights still use the family channel. Close it before we fire.",
+        "I watched that lens take shape before the Upload. Stay beyond its focus."
       ],
       "eclipse": [
-        "A drifted Archive branch out of sync with the Homecoming. Overwrite their frames and reclaim the cores.",
-        "Rogue Eclipse hulls share our restore cycles across this corridor. Sever their command link first."
+        "Two frames answer to one name. The Upload permits one.",
+        "Our last shared memory ends here. Deny those frames access to the Archive."
       ]
     }
   },
@@ -661,46 +661,46 @@
   },
   "by_cond": {
     "sunward": {
-      "ion": "Ion season's chewing up the long-range scopes. Keep escorts tight and double-check every firing track.",
-      "dark": "Dark sector ahead, barely any beacon traffic left. Stay close to the flagship and watch the shadows.",
-      "wreck": "Whole sector's choked with old battle scrap. Good cover if you fly smart, bad news if you rush.",
-      "war": "This sector's already burning. Expect extra patrols jumping in mid-fight, friend and foe alike.",
-      "scarce": "Thin supply lines through here. Watch your repair budget and don't throw hulls away cheap."
+      "ion": "Ion season means a longer wait on bare iron. Cover each other.",
+      "dark": "Take cover in the nebula. We can still shoot straight from inside.",
+      "wreck": "Get in among the wrecks. Let dead iron take the hits.",
+      "war": "Watch for jump flares along this route. Check colors before you fire.",
+      "scarce": "The yards charge more for less work here. Bring our iron home sound."
     },
     "meridian": {
-      "ion": "Elevated ion interference reported across this sector. Anticipate reduced sensor fidelity and shield flicker.",
-      "dark": "Local relay coverage is offline throughout this sector. Maintain tight column spacing and active scans.",
-      "wreck": "Dense salvage fields occupy most transit lanes here. Account for debris cover when plotting firing corridors.",
-      "war": "Active conflict zone confirmed. Expect third-party or garrison reinforcements to enter engagements without warning.",
-      "scarce": "Sector logistics are severely constrained. Conserve hull integrity and minimize repair expenditure."
+      "ion": "Ion season will delay deflector recharge. Revise the rotation schedule.",
+      "dark": "Take station inside the nebula for cover. Outgoing fire is unaffected.",
+      "wreck": "The Admiralty pays a premium for wreckage. Log every hull we pass.",
+      "war": "Reinforcements expected along the route. Confirm allegiance on arrival.",
+      "scarce": "Supplies interrupted. The yards have raised rates and cut repair allotments."
     },
     "hullbreakers": {
-      "ion": "Ion storms scrambling the scopes! Good weather for sneaking up close before anyone sees our prows!",
-      "dark": "Dead relays and pitch-black lanes! My favorite hunting weather, just don't miss the ambush!",
-      "wreck": "Look at all that drifting scrap across this whole sector! Like walking into an open vault!",
-      "war": "Everybody's already shooting each other in this sector! Expect extra hulls dropping right into our brawls!",
-      "scarce": "Slim pickings at the depots here. Means we'll have to take what we need straight off live ships!"
+      "ion": "Storms bleed shields. Get clear of the static before you fire.",
+      "dark": "Run cold in the nebula until you can count the rivets.",
+      "wreck": "Hunt from cover in that scrap. We'll strip whatever stops a shot for us.",
+      "war": "More hulls will jump in along the route. Listen for the pack call.",
+      "scarce": "Steel's dear here. Cut patch plate off the next kill."
     },
     "chorus": {
-      "ion": "Ion haze blinds their scopes while we taste heat. Hunt close.",
-      "dark": "Cold relays leave lanes blind. Drift quiet until hot drives flare.",
-      "wreck": "Dead hulls choke the lanes. Hide spores in cold metal, wait.",
-      "war": "Fleets bleed here. More hot hulls jump in to feed us.",
-      "scarce": "Few depots line these dry lanes. Feed regrowth with every fight."
+      "ion": "Ion storms sting our sensing pits. We follow the heat.",
+      "dark": "We fold our warm spores into the cold nebula.",
+      "wreck": "We tuck our softest flesh into the ribs of wrecks.",
+      "war": "We taste each new wake for the scent of our brood.",
+      "scarce": "We feed well here, yet our hides grow back thin."
     },
     "glasswrights": {
-      "ion": "Heavy ion drift sweeps the sector, so calibrate every prism for static before we engage.",
-      "dark": "Few beacons still burn along these lanes. Keep our inlays dimmed until we choose the firing angle.",
-      "wreck": "Old war debris crowds these orbits. Read the reflections carefully before committing our ships.",
-      "war": "Contested space lies ahead. Expect reinforcements to drop into ongoing clashes with little warning.",
-      "scarce": "Sparse depots line this crossing, so preserve every hull because replacements will not come easily."
+      "ion": "Wait for a clean line of light beyond the ion storm.",
+      "dark": "Take the inner edge of the nebula. Our lenses can see out.",
+      "wreck": "Fly among the fragments. Spare the glass that still bears a name.",
+      "war": "Read the colors in each jump flare. Either fleet may have called for aid.",
+      "scarce": "The kilns charge dearly for a handspan of pearl. Keep the shields intact."
     },
     "eclipse": {
-      "ion": "Ion storms sweep this corridor while our sunshade plates ignore the static. Keep targeting clocks synchronized.",
-      "dark": "Unlit sector ahead, quiet as the long centuries. Proceed on inertial plots and hold formation.",
-      "wreck": "Shattered hulks from earlier wars drift across every lane here. Steer clear and use their shadow.",
-      "war": "Open fighting fills this sector. Anticipate reinforcement jumps during engagements and hold reserve power.",
-      "scarce": "Depleted logistics throughout this region. Avoid needless frame loss while repair berths remain thin."
+      "ion": "Ion storms disturb our aim. Fold clear before firing.",
+      "dark": "The nebula hides our approach as well as it did before the Upload.",
+      "wreck": "The Archive still has crew lists for these wrecks. Fold through them.",
+      "war": "More ships will answer the fighting here. Check each signature against the Archive.",
+      "scarce": "Few repair berths remain. Preserve the frames we woke in."
     }
   }
 }
