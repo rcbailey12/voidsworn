@@ -450,7 +450,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 				reason = "Not ready (fired)"
 			elif vw["kind"] == "flak":
 				reason = "Point defense"
-			elif su["braced"]:
+			elif bool(su.get("brace_blocks_fire", su.get("braced", false))):
 				reason = "Braced"
 			elif int(i) in aimed:
 				reason = "Aimed elsewhere"

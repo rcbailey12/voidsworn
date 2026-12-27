@@ -1753,6 +1753,8 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false, extr
 	var dive = treeSkill("mirrorAside") != null and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge") and not jt(u.get("treeDiveUsed"))   # Vell T2a
 	var occ = _occ_ids(); var R = moveRules(u); var MP = baseMP + mb + (2.0 if scar else 0.0) + (1.0 if loose else 0.0) + (1.0 if fwd else 0.0); var noOver = jt(u.get("postFire"))
 	if noOver: MP = _limitPostMp(u, MP)   # Include conditional movement and ability previews in the same limit.
+	var held := ramBraced(u)   # issue 4837: no conditional bonus moves or turns a ship that braced on its ram
+	if held: MP = 0.0
 	var start = {"q": u["q"], "r": u["r"], "f": u["facing"], "t": 0, "cost": 0, "move_hexes": 0, "passed": ([] if scar else null)}
 	if fwd: start.toward_flag = true
 	# A state's key: hexId, facing, then turns made plus 64 once the free dive is spent. Only the scar's list of passed
@@ -1773,7 +1775,7 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false, extr
 	var pivotFree: bool = jt(R.get("pivot")) and not jt(u.get("pivotUsed"))
 	var sq := jt(u.get("isSq"))
 	var can_turn := not sq and not jt(u.get("noTurn"))
-	var turns = u.get("turnsLeft")
+	var turns = 0 if held else u.get("turnsLeft")
 	var side = u["side"]
 	var two := _fp2(u)   # R497: a two-hex ship's bow must find open space on every step and turn
 	var limited: bool = scar or loose or fwd
@@ -2138,7 +2140,9 @@ func addMp(u, n, fired := false) -> void:   # issue 4552: movement handed out mi
 	if pinned(u): return
 	if fired: _grantSlip(u, n)
 	else: u["mp"] = z0(u.get("mp")) + n
-func postFireMp(u): return min(u["mp"], _limitPostMp(u, z0(u.get("postMp")))) if jt(u.get("postFire")) else u["mp"]
+func postFireMp(u):
+	if ramBraced(u): return 0   # issue 4837: Surge or a skill can still hand it movement, but it holds its hex
+	return min(u["mp"], _limitPostMp(u, z0(u.get("postMp")))) if jt(u.get("postFire")) else u["mp"]
 func fstat(fac, k, n = null) -> void: # telemetry counters in B.fstat (never read by rules, but part of the battle state)
 	if B == null or not jt(fac): return
 	if B.get("fstat") == null: B["fstat"] = {}
@@ -2933,8 +2937,12 @@ func gt(a, b) -> bool: return a != null and a > b
 func ge(a, b) -> bool: return a != null and a >= b
 func le(a, b) -> bool: return a != null and a <= b
 func eqn(a, b) -> bool: return a != null and a == b
+# Issue 4837 (Juggernaut): a ship that braced on its own ram keeps its guns. It still holds its hex and every Brace defence.
+# A Brace order spends the guns, so it always blocks fire, on a ship with Juggernaut too.
+func ramBraced(u) -> bool: return jt(u.get("braced")) and jt(u.get("rammed")) and u.get("order") != "brace" and jt(g(u.get("fx"), "juggBrace"))
+func braceBlocksFire(u) -> bool: return jt(u.get("braced")) and not ramBraced(u)
 func readyList(u) -> Array:
-	if unitDisarmed(u) or jt(u.get("braced")): return []
+	if unitDisarmed(u) or braceBlocksFire(u): return []
 	var o = []
 	for w in u["weapons"]:
 		if weaponReady(w): o.append(w)
@@ -2947,7 +2955,7 @@ func inReach(u, w, t) -> bool:
 	if not inArc(u, t, w["arc"]) and not chaserArc(u, w, t): return false   # issue 1653 Swivel Arc Mounts
 	return los(u, t)
 func canFire(u, w, t, allowBraced := false) -> bool:
-	if jt(u.get("dead")) or jt(t.get("dead")) or u["side"] == t["side"] or (jt(u.get("braced")) and not allowBraced) or unitDisarmed(u) or w["k"] == "flak": return false
+	if jt(u.get("dead")) or jt(t.get("dead")) or u["side"] == t["side"] or (not allowBraced and braceBlocksFire(u)) or unitDisarmed(u) or w["k"] == "flak": return false
 	# Brace requires unspent guns, then marks them all fired. Only the answer ignores that mark.
 	if allowBraced and u.get("order") == "brace": w = w.merged({"fired": false}, true)
 	if not weaponReady(w): return false
@@ -5995,11 +6003,11 @@ func _tree_mount_bears(u, w, t) -> bool:
 	# R456: tree shots can reach farther forward on their own side, but only the mount's own arc permits aft fire.
 	return absf(a) <= 90.5 and _wide_fixed_arc(a, w["arc"])
 func treeArcLegal(u, w, t) -> bool:
-	if u == null or jt(u.get("dead")) or t == null or jt(t.get("dead")) or u["side"] == t["side"] or jt(u.get("braced")) or unitDisarmed(u) or w["k"] == "flak" or not weaponReady(w): return false
+	if u == null or jt(u.get("dead")) or t == null or jt(t.get("dead")) or u["side"] == t["side"] or braceBlocksFire(u) or unitDisarmed(u) or w["k"] == "flak" or not weaponReady(w): return false
 	var d = hdist(u, t)
 	return d >= 1 and d <= w["r"] and _tree_mount_bears(u, w, t) and not treeDeepBlocks(u, t) and los(u, t)
 func treeRangeLegal(u, w, t) -> bool:
-	if u == null or jt(u.get("dead")) or t == null or jt(t.get("dead")) or u["side"] == t["side"] or jt(u.get("braced")) or unitDisarmed(u) or w["k"] == "flak" or not weaponReady(w): return false
+	if u == null or jt(u.get("dead")) or t == null or jt(t.get("dead")) or u["side"] == t["side"] or braceBlocksFire(u) or unitDisarmed(u) or w["k"] == "flak" or not weaponReady(w): return false
 	return not treeDeepBlocks(u, t) and los(u, t)
 func treeSecondVolleyAuto(src, t) -> void:
 	if treeSkill("secondVolley") == null or B == null or B.get("tr") == null or jt(B["tr"].get("secondVolleyAutoDone")): return
@@ -6018,7 +6026,7 @@ func treeSecondVolleyAuto(src, t) -> void:
 			if canFire(x, w, t) or not treeArcLegal(x, w, t): continue
 			if treeExtraShot(x, i, t, {"forceArc": true}): treeFx(x, "secondVolley", "one more synced ship fires out of arc"); return
 func treeVolleyAt(u, t) -> void:
-	if u == null or t == null or jt(u.get("dead")) or jt(t.get("dead")) or jt(B.get("over")) or unitDisarmed(u) or jt(u.get("braced")): return
+	if u == null or t == null or jt(u.get("dead")) or jt(t.get("dead")) or jt(B.get("over")) or unitDisarmed(u) or braceBlocksFire(u): return
 	var b0 = B; var keep = []
 	for w in u["weapons"]: keep.append([w.get("fired"), w.get("cdLeft")])
 	var pf = _postFireState(u)
@@ -6650,7 +6658,7 @@ func treeIsRear(u, t, quad) -> bool:
 	var ship = _unitById(u.get("id"))   # a planned shot asks with a copy already moved to the planned hex
 	return ship != null and _hunts(ship, t)
 func _can_bonus_shot(u, w, t) -> bool:
-	return not jt(u.get("dead")) and not jt(t.get("dead")) and u["side"] != t["side"] and not jt(u.get("braced")) and not unitDisarmed(u) and w["k"] != "flak" and not jt(w.get("off")) and inReach(u, w, t)
+	return not jt(u.get("dead")) and not jt(t.get("dead")) and u["side"] != t["side"] and not braceBlocksFire(u) and not unitDisarmed(u) and w["k"] != "flak" and not jt(w.get("off")) and inReach(u, w, t)
 func treeExtraShot(u, wi, t, opts) -> bool:   # H4: one weapon fired again, then the gun is put back
 	if B == null or u == null or t == null or jt(u.get("dead")) or jt(t.get("dead")): return false
 	var w = u["weapons"][wi] if wi >= 0 and wi < u["weapons"].size() else null
@@ -6663,7 +6671,7 @@ func treeExtraShot(u, wi, t, opts) -> bool:   # H4: one weapon fired again, then
 	return ok
 func treeSpit(u) -> bool:   # Voice T1b: a ship that did not fire can spit once from a live mount that can reach the target
 	var s = treeSkill("throatSpits")
-	if s == null or B == null or u == null or jt(u.get("dead")) or jt(u.get("isSq")) or u["side"] != "player" or unitDisarmed(u) or jt(u.get("braced")): return false
+	if s == null or B == null or u == null or jt(u.get("dead")) or jt(u.get("isSq")) or u["side"] != "player" or unitDisarmed(u) or braceBlocksFire(u): return false
 	var foes = []
 	for t in alive("enemy"):
 		if not jt(t.get("dead")) and not jt(t.get("isSq")): foes.append(t)
@@ -6700,7 +6708,7 @@ func treeWallAnswer(t, att) -> bool:
 	if ok: treeFx(t, "wallAnswers", "the wall answers")
 	return ok
 func treeFreeVolleyShip(u, foe, half = false) -> void:   # H4: Vex's held volley, one ship's free barrage
-	if unitDisarmed(u) or jt(u.get("braced")): return
+	if unitDisarmed(u) or braceBlocksFire(u): return
 	var b0 = B
 	var keep = []
 	for w in u["weapons"]: keep.append([w.get("fired"), w.get("cdLeft")])
@@ -7040,7 +7048,7 @@ func runCommand(side, c, tier) -> bool:
 					taPick[uT["id"]] = ownT["id"]; taCount[ownT["id"]] = z0(taCount.get(ownT["id"])) + 1   # Umbra T2b: every ship picks its own target before the volley
 		for u in caps(side):
 			if jt(B.get("over")) or not live.call(): break
-			if unitDisarmed(u) or jt(u.get("braced")): continue
+			if unitDisarmed(u) or braceBlocksFire(u): continue
 			var firedAny = false
 			if spatSet.has(u["id"]): continue
 			if held != null and not heldOnce and u["id"] == held["id"] and z0(u.get("hexMoved")) == 0:
