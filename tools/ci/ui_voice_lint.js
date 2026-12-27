@@ -44,6 +44,9 @@
 //   V14 Number words before game units ............. ceiling    [any]
 //   V15 Vague amount ............................... ceiling    [any]
 //   V16 Hunt timer ................................. ceiling    [any]
+//   V17 Development status in the catalog .......... 0          [any]
+//   V18 Explanatory filler ......................... 0          [any]
+//   V19 Unfinished reward trigger .................. 0          [any]
 //
 // Usage: node tools/ci/ui_voice_lint.js [repo root]  (prints each finding and a summary)
 //        node tools/ci/ui_voice_lint.js --json       (JSON output for callers)
@@ -137,6 +140,18 @@ const RE_RAW_DECIMAL = /(?:^|\s)[+\-]0\.\d+(?=\s|[.,\]"'\n]|$)/g;
 // Previously only the pronoun-before-noun case was caught (Neon R1).
 const RE_SHIP_NEAR = /\b(?:ship|hull|fleet|flagship|sister)\b[^\n"']{0,60}\b(?:she|her)\b|\b(?:she|her)\b[^\n"']{0,60}\b(?:ship|hull|fleet|flagship|sister)\b/gi;
 
+// Match the yard's faction names and format slots. In "released the captured hull", released is a verb.
+const YARD_FACTION = String.raw`(?:%s|Sunward(?:\s+Crusade)?|(?:Ashfall\s+)?Hullbreakers|Glasswrights|Eclipse|Chorus|Meridian(?:\s+Directorate)?)`;
+const RE_RELEASE_STATUS = new RegExp([
+  String.raw`\bunreleased\b`,
+  String.raw`\breleased\s+(?:%s\s+%s|(?:${YARD_FACTION}\s+)?(?:hulls?|bio-ships?))\b`,
+  String.raw`\b(?:hulls?|bio-ships?)\s+(?:has|have) not (?:yet )?been released\b`,
+  String.raw`\ball\s+(?:%[ds]|\d+)\s+(?:(?:[\w-]+|%s)\s+){0,3}(?:hulls|bio-ships|%s) are in stock\b`,
+].join('|'), 'gi');
+const RE_FILLER = /\b(?:a promotion (?:lets|allows|enables) (?:a |the )?captains?|it(?: is|'s) (?:worth noting|important to note) that|in order to|gives? you the ability to)\b/gi;
+// Only reject the bare clause. "Ships you destroy explode." has an effect and is a complete sentence.
+const RE_FRAGMENT = /^\s*(?:shields?|targets?|ships?|wings?|enemies) you (?:break|hit|destroy|kill|launch)\.?\s*$/gi;
+
 // A rule's skipPath leaves out JSON fields by their path (V06 and Hunter speech, issue 4611).
 // A rule's stringTest filters out whole strings before the regex runs. Used by V01 to skip sanitizer literals
 // (`"\u2014"`, `" \u2014 "`) which contain zero alphanumerics (Neon R2 Blocker 4).
@@ -163,6 +178,9 @@ const RULES = {
     tier: 'any', label: 'give the amount' },
   // Strike craft awaits a separate ruling on class names.
   V16_hunt_timer: { re: /\bhunt\s+timers?\b/gi, tier: 'any', label: 'hunt timer' },
+  V17_release_status: { re: RE_RELEASE_STATUS, zero: true, tier: 'any', label: 'describe availability instead of release status' },
+  V18_filler: { re: RE_FILLER, zero: true, tier: 'any', label: 'state the action directly' },
+  V19_fragment: { re: RE_FRAGMENT, zero: true, tier: 'any', label: 'name the trigger or finish the sentence' },
 };
 
 // Refs #4685. Keep separate budgets so a UI cleanup cannot mask a new battle-log violation.
@@ -255,8 +273,11 @@ function stringsFromGd(text) {
         s += text[j]; j++;
       }
       // A lookup key or search needle is internal. Keep the fallback or replacement text.
-      const lookup = /\.(?:get|has|begins_with|contains|replace)\s*\(\s*$/.test(text.slice(Math.max(0, i - 80), i));
-      if (!lookup && !isEqualityOperand(text, i, j)) out.push({ text: decodeGdEscapes(s), line: startLine });
+      const before = text.slice(Math.max(0, i - 80), i);
+      const lookup = /\.(?:get|has|begins_with|contains|replace)\s*\(\s*$/.test(before);
+      // A release flag used as a dictionary key is distinct from a visible status label.
+      const flag = s === 'unreleased' && (/[\w)\]]\[\s*$/.test(before) || /^\s*:/.test(text.slice(j + 1, j + 8)));
+      if (!lookup && !flag && !isEqualityOperand(text, i, j)) out.push({ text: decodeGdEscapes(s), line: startLine });
       i = j + 1;
       continue;
     }
@@ -326,7 +347,7 @@ function isObviousCode(raw) {
   if (/==|!=|&&|\|\||>=|<=|::|\/\*|\*\//.test(s)) return true;
   if (/[{}]/.test(s)) return true;                          // braces left after the {key} slots: shaders, JSON pieces
   // snake_case or ALL_CAPS single identifier: not a player label. One wrapped in tags is drawn on screen, so it is a label.
-  if (s === raw) {
+  if (s === raw && !/^unreleased$/i.test(s)) {
     if (/^[a-z_][a-z0-9_]*$/.test(s)) return true;
     if (/^[A-Z][A-Z0-9_]+$/.test(s) && s.length > 1) return true;  // SHADER_CONST / ENUM_VAL
   }

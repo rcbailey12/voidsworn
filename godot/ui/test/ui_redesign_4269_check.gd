@@ -654,6 +654,8 @@ func _check_catalog() -> void:
 			C.RUN["cpCap"] = 20
 			check(C.TB.FACTIONS[fac]["roster"].has(UNRELEASED) and not C.FACTIONS[fac]["roster"].has(UNRELEASED), tag + ": the held-back hull is written in its roster and dropped from the live one")
 			var before := _state()
+			var held := PreviewOp.plan(C, "buyHull", UNRELEASED, -1)
+			check(held["reason"] == "This hull is unavailable." and held["entries"].is_empty(), tag + ": a held-back hull cannot be bought")
 			var all := FactionCatalog.entries(C, [])
 			var built := FactionCatalog.build(C, [], 1.0)
 			check(_state() == before, tag + ": reading it draws nothing from the random stream and saves nothing")
@@ -678,7 +680,10 @@ func _check_catalog() -> void:
 			check(said.all(func(w): return w[0] == "Locked" and (str(w[1]).ends_with(" renown") or str(w[1]).ends_with(" story"))), "%s: a locked hull says what opens it (%s)" % [tag, str(said)])
 			var full := FactionCatalog.build(C, ids, 1.0)
 			var line := full.find_child("CatalogFull", true, false) as Label
-			check(full.get_child_count() == 1 and line != null and line.text.begins_with("All %d released " % ids.size()), tag + ": a full shelf says so in one line")
+			var faction := str(C.FACTIONS[fac]["n"]).trim_prefix("The ")
+			var count := "all %d %s %s" % [ids.size(), faction, "bio-ships" if fac == "chorus" else "hulls"]
+			check(full.get_child_count() == 1 and line != null and line.text.containsn(count) and not line.text.contains("\n"),
+				tag + ": the full yard names the faction and counts only available hulls in one line")
 			full.free()
 
 

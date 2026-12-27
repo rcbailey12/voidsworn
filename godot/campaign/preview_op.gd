@@ -77,7 +77,7 @@ static func plan(c, action: String, key: String, slot: int, baseline_uid := "") 
 			var captured: Array = stock["cap"] if stock.get("cap") is Array else []
 			var t: Dictionary = c.HULLS[key]
 			if not HullAvailability.is_released(t):
-				p["reason"] = "This hull has not been released."
+				p["reason"] = "This hull is unavailable."
 				return _finish(p)
 			p["captured"] = captured.has(key)
 			p["purse"] = c.hullKey()
