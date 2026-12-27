@@ -107,6 +107,11 @@ var k := 1.0
 var top := {}
 var info := {}
 var hunter := {}
+var boss_name := ""
+var plan_row := Rect2()
+var plan_bottom := 0.0
+var plan_compact := false
+var plan_folds_log := false
 var rows: Array = []
 var ship := {}
 var ship_doll_hull_rect := Rect2()   # issue 3370 run 4: the H8-1 ship card's hull outline (section labels sit inside it)
@@ -177,6 +182,10 @@ func reset_encounter() -> void:
 	top = {}
 	info = {}
 	hunter = {}
+	boss_name = ""
+	plan_bottom = 0.0
+	plan_compact = false
+	plan_folds_log = false
 	rows = []
 	ship = {}
 	playing = false
@@ -204,6 +213,8 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	resized.connect(mark)
+	focus_entered.connect(queue_redraw)
+	focus_exited.connect(queue_redraw)
 	mouse_exited.connect(func() -> void:
 		_hover = -1
 		_set_weapon_hover(-1)
@@ -541,6 +552,7 @@ func _clear_layout() -> void:
 	rail_r = Rect2()
 	turn_r = Rect2()
 	foe_r = Rect2()
+	plan_row = Rect2()
 	menu_r = Rect2()
 	strength_r = Rect2()
 	log_r = Rect2()
@@ -550,6 +562,18 @@ func _clear_layout() -> void:
 
 func layout() -> void:
 	_lay_out()
+	# Fold the log first. Only borrow the compact deck if one line still hits the diagram.
+	plan_folds_log = plan_bottom > 0 and plan_bottom > stack_top()
+	var folded_top := log_r.end.y - px(31) if log_r.has_area() else right_deck_top_raw()
+	plan_compact = plan_folds_log and plan_bottom > folded_top
+	if plan_folds_log:
+		var deck := deck_collapsed
+		var folded := log_collapsed
+		deck_collapsed = deck or plan_compact
+		log_collapsed = true
+		_lay_out()
+		deck_collapsed = deck
+		log_collapsed = folded
 	_back_seams()
 	if not _said_gun.is_empty():   # the row under a still pointer may be another ship's gun now, or none
 		var i := hit_at(_said_at)
@@ -765,6 +789,10 @@ func docked_card() -> Rect2:
 func _strips_floor() -> float:
 	var raised := _raised_card()
 	return raised.position.y if raised.has_area() else ship_r.position.y
+
+
+func stack_top() -> float:
+	return log_r.position.y if log_r.has_area() else right_deck_top_raw()
 
 
 func right_deck_top_raw() -> float:
@@ -985,7 +1013,7 @@ func _top_right(r: Rect2) -> Rect2:
 	var xr := r.end.x - pad
 	var y := r.position.y + px(CORNER_TOP - 2.0)
 	var faction := str(info.get("foe_name", ""))
-	if faction == "" and hunter.is_empty():
+	if faction == "" and hunter.is_empty() and boss_name == "":
 		return menu_r
 	var box_mark := marks.size()
 	var first_word := items.size()
@@ -1011,6 +1039,18 @@ func _top_right(r: Rect2) -> Rect2:
 		_right(xr, y, _trim(ships_txt, f_med, 17, room), f_med, 17, TEXT2)
 		y += ceilf(_text_h(f_med, 17)) + px(4)
 
+	var line_h := ceilf(_text_h(f_med, 18)) + px(4)
+	if boss_name != "":
+		var label_w := _width("Sector boss", f_med, 18) + px(8)
+		var room := r.size.x - 2 * pad - label_w - px(24)
+		var used := _right(xr, y, _trim(boss_name, f_med, 18, room), f_med, 18, TEXT)
+		_right(xr - used - px(8), y, "Sector boss", f_med, 18, TEXT2)
+		var x := xr - used - label_w - px(24)
+		_glyph("crown", Vector2(x, y), 20)
+		plan_row = Rect2(x, y - px(2), xr - x, line_h)
+		_hit(plan_row, "plan", null, boss_name + "\nOpen Battle Plan.")
+		y += line_h
+
 	if not hunter.is_empty():
 		var nw := _width("Hunter", f_med, 18) + px(8)
 		var nm := str(hunter.get("name", ""))
@@ -1019,10 +1059,14 @@ func _top_right(r: Rect2) -> Rect2:
 		var avail := maxf(px(60), r.size.x - pad * 2.0 - nw)
 		var used := _right(xr, y, _trim(nm, f_med, 18, avail), f_med, 18, TEXT)
 		_right(xr - used - px(8), y, "Hunter", f_med, 18, HUNTER)
-		_hit(Rect2(xr - used - nw, y - px(2), used + nw + px(4), px(26)), "", null, _hunter_tip())
-		y += ceilf(_text_h(f_med, 18)) + px(4)
+		var row := Rect2(xr - used - nw, y - px(2), used + nw, line_h)
+		var live := str(hunter.get("state", "")) == ""
+		if live and boss_name == "": plan_row = row
+		_hit(row, "plan" if live else "", null, _hunter_tip())
+		y += line_h
 
 	var content_r := _fit_corner(Rect2(r.position, Vector2(r.size.x, y - r.position.y)), first_word)
+	if plan_row.has_area(): content_r = content_r.merge(plan_row)
 	var left_x := minf(content_r.position.x - pad, menu_r.position.x)
 	var bounds := Rect2(left_x, r.position.y, r.end.x - left_x, ceilf(y - r.position.y + px(CORNER_TOP - 4.0)))
 	marks[box_mark].r = bounds
@@ -2308,9 +2352,11 @@ func _log(right: float, bottom: float, w: float) -> void:
 	var latest := _lines(str(entries[-1]), f_body, 17, w - px(24)) if not folded and not entries.is_empty() else PackedStringArray()
 	var wrapped := latest.size() > 1 and px(67 + shown * 26) <= room_h
 	var h := px(31 if folded else 41 + (shown + int(wrapped)) * 26)
+	# The guns set the bottom edge. A folded log that cannot fit under the enemy goes beside it.
+	if room_h < h:
+		right = foe_r.position.x - px(LOG_GAP)
+		w = minf(px(240), right - maxf(rail_r.end.x, turn_r.end.x) - px(LOG_GAP))
 	log_r = Rect2(right - w, bottom - h, w, h)
-	if foe_r.has_area() and log_r.position.y < foe_r.end.y + px(8):
-		log_r.position.y = foe_r.end.y + px(8)
 	var x := log_r.position.x + px(12)
 	var y := log_r.position.y + px(5)
 	# Issue 4302: a darker veil under every word, feathered wide on the three free sides so no box edge shows; short below,
@@ -2442,6 +2488,8 @@ func _draw() -> void:
 
 	if not primary and fill.a > 0.0 and not _hovered_has_panel():
 		draw_rect(hr, fill)
+	if has_focus() and plan_row.has_area():
+		draw_rect(plan_row.grow(px(2)), TEXT, false, px(2))
 
 	for it in items:
 		var p := Vector2(it.x, it.y + it.asc)
@@ -2642,6 +2690,10 @@ func _say_hover(h: Dictionary) -> void:
 
 func _gui_input(e: InputEvent) -> void:
 	ensure_layout()
+	if e.is_action_pressed("ui_accept") and plan_row.has_area():
+		accept_event()
+		act.emit("plan", null)
+		return
 	if e is InputEventMouseMotion:
 		if (e.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
 			_pressed = {}
@@ -2654,6 +2706,7 @@ func _gui_input(e: InputEvent) -> void:
 		queue_redraw()
 	elif e is InputEventMouseButton:
 		accept_event()
+		if has_focus(): release_focus()   # a mouse order leaves Enter and Space to the battle
 		if e.button_index == MOUSE_BUTTON_LEFT:
 			_pressed = {}
 			queue_redraw()
@@ -2677,9 +2730,13 @@ func _gui_input(e: InputEvent) -> void:
 			elif h.act == "fleet_collapse":
 				fleet_collapsed = not fleet_collapsed
 				mark()
-			elif h.act == "log_collapse" and target_pinned and not log_collapsed:
+			elif h.act == "log_collapse" and target_pinned and not log_collapsed and not plan_folds_log:
 				pin_log_open = not pin_log_open
 				mark()
+				# If the expanded log would immediately fold again, ask the HUD to close the plan.
+				if pin_log_open and plan_bottom > 0.0:
+					ensure_layout()
+					if plan_folds_log: act.emit(h.act, h.arg)
 			else:
 				act.emit(h.act, h.arg)
 
