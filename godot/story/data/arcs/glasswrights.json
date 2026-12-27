@@ -2,8 +2,8 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "glasswrights",
   "arc": "The Last Lens",
-  "charge": "Recover the Lattice's last primary lens before the Eclipse mounts it on a stolen star.",
-  "prior_loss": "Nobody speaks of the earlier crossing that never came home.",
+  "charge": "Bring home the Lattice's last primary lens before the Eclipse mounts it on a stolen star.",
+  "prior_loss": "You leave a pause for your lost fleet's countersign.",
   "prior_win": "",
   "beats": {
     "1": {
@@ -13,16 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Your ancestors recovered A-4 Astra in the long drift after Ardent fell. Now the Lens-keepers send you for the last primary lens.",
-          "An old beacon ahead is flashing a warning. {rival} passed here first. {rival_deed}",
-          "The beacon still holds a little starlight. You can take it to find the Hunter's lane, or leave it burning and study the warning."
+          "A fine cut in the beacon's lens splits its warning into twin rays. Your family still signs its work that way.",
+          "The beacon warned {rival} first. {rival_deed}",
+          "Tracing the Hunter's course will take the last light this glass gathered from Ardent."
         ],
         "options": [
           {
             "k": "song",
-            "l": "Draw the beacon's stored light",
-            "s": "Following its light shows you the Hunter's lane. The beacon goes dark for good.",
-            "out": "Your flagship takes the last of the light. Your cataloger writes the beacon down as lost, in violet.",
+            "l": "Drain the beacon",
+            "s": "Its light can free the lens.",
+            "out": "The twin rays fold into your flagship's lens, leaving the old glass dark.",
             "r": {
               "hunterClock": -1
             },
@@ -30,9 +30,9 @@
           },
           {
             "k": "mercy",
-            "l": "Leave the beacon lit",
-            "s": "Your captains learn from its warning, and it keeps its light.",
-            "out": "The beacon stays lit. Your cataloger thanks you and adds two footnotes.",
+            "l": "Keep the beacon lit",
+            "s": "The warning marks a safe passage.",
+            "out": "One by one your captains answer, each with a different signature of light.",
             "r": {
               "xp": 15
             },
@@ -51,24 +51,24 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Your route crosses the Ringing Field, where many Glasswright ships broke apart. {rival} is shattering wrecks ahead to blind you with the glare.",
+          "A Glasswright wreck flares under fire from {rival}. You glimpse half a family name etched in bone-pearl.",
           "{rival_line}",
-          "Your eldest Mirror can quiet the shards with one pulse. Stopping to do it gives {rival} time to close in.",
+          "The pulse that stills the ringing glass will betray you to {rival}.",
           {
-            "t": "The beacon's light shows which wrecks {rival} will break next.",
+            "t": "The beacon's light can hide you from {rival}.",
             "if": "flag:it_song"
           },
           {
-            "t": "The beacon you spared showed you a way around the glare.",
+            "t": "The beacon's twin rays mark a narrow lane between the wrecks.",
             "if": "flag:it_mercy"
           }
         ],
         "options": [
           {
             "k": "lament",
-            "l": "Pulse the damping tone",
-            "s": "Your crews record every lost ship. The Hunter learns where you are.",
-            "out": "The wrecks dim one by one, and your cataloger writes down each name.",
+            "l": "Quiet the glass",
+            "s": "You can record the names.",
+            "out": "Your eldest Mirror supplies the missing letters before the other half drifts into view.",
             "r": {
               "xp": 20,
               "hunterClock": 1
@@ -77,9 +77,9 @@
           },
           {
             "k": "dark",
-            "l": "Cut emissions and burn blind",
-            "s": "You come out close enough to study the Hunter. Shards damage every ship.",
-            "out": "You drift blind through the glass and come out close enough to see where their hulls are weak.",
+            "l": "Fly blind",
+            "s": "Shards will score the hulls.",
+            "out": "Your shutters open on the Hunter's unguarded flank.",
             "r": {
               "dmgAll": 0.05,
               "hunterIntel": 1
@@ -91,9 +91,9 @@
           },
           {
             "k": "vent",
-            "l": "Vent the stored light across the field",
-            "s": "This spends the beacon's light. The glare goes out, and the Hunter loses you.",
-            "out": "The glare goes out. Your cataloger rules a line through the beacon's entry.",
+            "l": "Spend the beacon's light",
+            "s": "None remains for the lens.",
+            "out": "Half a wavelength out of step, the beacon's last pulse cancels the glare.",
             "r": {
               "hunterClock": -1
             },
@@ -106,9 +106,9 @@
           },
           {
             "k": "path",
-            "l": "Thread the warned corridor",
-            "s": "The lane the beacon marked takes you past the glare without damage.",
-            "out": "The lane is exactly where the beacon said. Your cataloger calls that good work, in writing.",
+            "l": "Follow the twin rays",
+            "s": "Your captains chart the passage.",
+            "out": "As your last ship clears the glass, the beacon turns back to watch the empty lane.",
             "r": {
               "xp": 10
             },
@@ -116,7 +116,7 @@
             "if": "flag:it_mercy",
             "need": {
               "flag": "it_mercy",
-              "say": "the beacon spared"
+              "say": "a lit beacon"
             }
           }
         ]
