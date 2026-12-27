@@ -373,13 +373,11 @@ func _check_two_page_workspace() -> void:
 		"switching tabs clears stale hover previews and restores ArmamentWell")
 	check(str(yard.selected["uid"]) == kept_uid and yard.market_scroll.scroll_vertical == 0,
 		"Broker preserves selected ship and opens at top of scroll")
-	check(not yard._stage.visible and not yard._action_well.visible and yard._tab_drawer.visible
-		and yard._backdrop.visible and yard._bottom_dock_host.visible,
-		"Broker closes 3D bay and ActionWell, opens expanded drawer and bottom FleetDock")
-	var broker_dock := yard._fleet_dock.get_global_rect()
-	check(broker_dock.position.y >= yard._tab_drawer.get_global_rect().end.y - 1.0
-		and broker_dock.position.y >= yard._inspector_panel.get_global_rect().end.y - 1.0,
-		"Broker bottom FleetDock sits cleanly below the 2-column workspace")
+	check(not yard._stage.visible and not yard._action_well.visible and yard._tab_drawer.visible and yard._backdrop.visible,
+		"Broker closes 3D bay and ActionWell and opens the expanded drawer")
+	var fleet := yard._fleet_scroll.get_global_rect()
+	check(yard._fleet_scroll is Yard.YardFleetColumn and fleet.end.x <= yard._tab_drawer.global_position.x,
+		"wide Broker keeps the fleet to the left of its drawer")
 	yard._set_tab("drydock")
 	await _frames()
 	check(yard._offers.is_visible_in_tree() and yard._ship_name_lbl.text == yard.selected.name.to_upper()
@@ -388,10 +386,24 @@ func _check_two_page_workspace() -> void:
 	await _frames()
 	check(yard._ship_name_lbl.text == C._ship(dread_uid).name.to_upper() and yard._plan_on
 		and yard._offers.hexes[0].get_meta("yard_preview_args", ["", "", ""])[2] == dread_uid, "the picked ship fills the bay and owns the offers")
-	check(yard._stage.visible and yard._action_well.visible and not yard._tab_drawer.visible and not yard._bottom_dock_host.visible,
-		"returning to Dry Dock restores 3D bay, ActionWell and docked bay FleetDock")
+	check(yard._stage.visible and yard._action_well.visible and not yard._tab_drawer.visible
+		and fleet.is_equal_approx(yard._fleet_scroll.get_global_rect()) and fleet.end.x <= yard._stage.global_position.x,
+		"returning to Dry Dock restores the bay and ActionWell beside the same column")
 	_pick(flag_uid)
 	await _frames()
+	await _resize(Vector2i(1600, 1080), 1.0)
+	yard = _yard()
+	yard._set_tab("broker")
+	await _frames()
+	var broker_dock := yard._fleet_dock.get_global_rect()
+	check(yard._bottom_dock_host.visible and broker_dock.position.y >= yard._tab_drawer.get_global_rect().end.y - 1.0
+		and broker_dock.position.y >= yard._inspector_panel.get_global_rect().end.y - 1.0,
+		"Broker bottom FleetDock sits cleanly below the 2-column workspace")
+	yard._set_tab("drydock")
+	await _frames()
+	check(not yard._bottom_dock_host.visible and yard._stage.get_global_rect().encloses(yard._fleet_dock.get_global_rect()),
+		"the strip returns to the bay")
+	await _resize(Vector2i(1920, 1080), 1.0)
 	check(_snapshot() == before, "two-tab workspace transitions leave run, save, RNG and UID alone")
 
 

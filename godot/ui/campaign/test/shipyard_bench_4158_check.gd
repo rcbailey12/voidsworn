@@ -200,7 +200,8 @@ func _check_crit(yard: Yard) -> void:
 func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 	var screen := Rect2(Vector2.ZERO, Vector2(root.size))
 	var strip: Rect2 = yard._fleet_scroll.get_global_rect()
-	var dock: Rect2 = yard._fleet_dock.get_global_rect()   # the strip and its one read-out line
+	var wide := yard._fleet_scroll is Yard.YardFleetColumn
+	var dock := (yard._fleet_column if wide else yard._fleet_dock).get_global_rect()
 	var insp: Rect2 = yard._inspector_panel.get_global_rect()
 	var is_drydock := yard._active_tab == "drydock"
 	check(yard._stage.visible == is_drydock, "%s: 3D bay visibility matches tab (%s)" % [tag, yard._active_tab])
@@ -208,13 +209,22 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 	check(yard._backdrop.visible == not is_drydock, "%s: solid Tier 3 backdrop visibility matches tab (%s)" % [tag, yard._active_tab])
 	check(yard._tab_drawer.visible == not is_drydock, "%s: tab drawer visibility matches tab (%s)" % [tag, yard._active_tab])
 	var panels := {"inspector": insp}
+	if wide:
+		panels["fleet"] = dock
+		check(yard._fleet_scroll.is_visible_in_tree() and dock.encloses(strip) and dock.end.x <= yard._mid_area.global_position.x,
+			tag + ": the fleet column sits left of the work area")
+		check(dock.encloses(yard._docked_leave.get_global_rect()) and dock.encloses(yard.repair_all.get_global_rect()),
+			tag + ": Leave and fleet repair stay in the column")
 	if is_drydock:
 		var bay: Rect2 = yard._stage.get_global_rect()
 		panels["bay"] = bay
 		check(yard._bottom_dock_host == null or not yard._bottom_dock_host.visible, tag + ": bottom dock host hides on drydock")
-		check(yard._fleet_scroll.is_visible_in_tree() and bay.encloses(dock) and dock.encloses(strip), "%s: the strip sits inside the bay (%s in %s)" % [tag, dock, bay])
-		check(absf(bay.end.y - dock.end.y) <= ui.px(12), tag + ": the strip runs along the bay's bottom edge")
-		check(dock.size.y < bay.size.y * 0.4, "%s: the strip leaves the model most of the bay (%.0f of %.0f)" % [tag, dock.size.y, bay.size.y])
+		if wide:
+			check(bay.size.x >= ui.px(860), tag + ": the bay keeps 860 design px")
+		else:
+			check(yard._fleet_scroll.is_visible_in_tree() and bay.encloses(dock) and dock.encloses(strip), "%s: the strip sits inside the bay (%s in %s)" % [tag, dock, bay])
+			check(absf(bay.end.y - dock.end.y) <= ui.px(12), tag + ": the strip runs along the bay's bottom edge")
+			check(dock.size.y < bay.size.y * 0.4, "%s: the strip leaves the model most of the bay (%.0f of %.0f)" % [tag, dock.size.y, bay.size.y])
 		if not yard._compact:
 			var row_w: float = bay.size.x + insp.size.x
 			if row_w > 1.0:
@@ -225,14 +235,15 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 	else:
 		var drawer: Rect2 = yard._tab_drawer.get_global_rect()
 		panels["drawer"] = drawer
-		panels["dock"] = dock
-		check(yard._bottom_dock_host != null and yard._bottom_dock_host.visible, tag + ": bottom dock host shows on " + yard._active_tab)
 		check(yard._podium == null or yard._podium._vp == null or yard._podium._vp.render_target_update_mode == SubViewport.UPDATE_DISABLED,
 			tag + ": 3D bay SubViewport pauses when closed")
-		check(yard._fleet_scroll.is_visible_in_tree() and dock.encloses(strip), "%s: full-width bottom dock holds the fleet strip (%s)" % [tag, dock])
-		check(dock.position.y >= drawer.end.y - 1.0 and dock.position.y >= insp.end.y - 1.0,
-			"%s: bottom dock sits cleanly below drawer and inspector (dock y=%.1f, drawer end=%.1f, insp end=%.1f)" % [tag, dock.position.y, drawer.end.y, insp.end.y])
-		check(dock.size.x >= screen.size.x * 0.85, "%s: bottom dock spans the workspace width (%.0f of %.0f)" % [tag, dock.size.x, screen.size.x])
+		if not wide:
+			panels["dock"] = dock
+			check(yard._bottom_dock_host != null and yard._bottom_dock_host.visible, tag + ": bottom dock host shows on " + yard._active_tab)
+			check(yard._fleet_scroll.is_visible_in_tree() and dock.encloses(strip), "%s: full-width bottom dock holds the fleet strip (%s)" % [tag, dock])
+			check(dock.position.y >= drawer.end.y - 1.0 and dock.position.y >= insp.end.y - 1.0,
+				"%s: bottom dock sits cleanly below drawer and inspector (dock y=%.1f, drawer end=%.1f, insp end=%.1f)" % [tag, dock.position.y, drawer.end.y, insp.end.y])
+			check(dock.size.x >= screen.size.x * 0.85, "%s: bottom dock spans the workspace width (%.0f of %.0f)" % [tag, dock.size.x, screen.size.x])
 		if yard._workspace_col != null:
 			var ws_h: float = yard._workspace_col.get_global_rect().size.y
 			if ws_h > 1.0:
@@ -242,7 +253,8 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 		check(yard._ship_name_lbl.is_visible_in_tree() and yard._ship_name_lbl.text == yard.selected.name.to_upper()
 			and yard._offers.is_visible_in_tree(), tag + ": Dry Dock offers name the picked ship")
 	# Issue 4299: the read-out names another ship on demand, over the cards, and the cards hold still under the pointer.
-	check(not yard._fleet_scroll.summary.is_visible_in_tree(), tag + ": at rest the read-out leaves the room clear")
+	if not wide:
+		check(not yard._fleet_scroll.summary.is_visible_in_tree(), tag + ": at rest the read-out leaves the room clear")
 	for a in panels:
 		check(screen.encloses(panels[a]), "%s: the %s fits the window (%s)" % [tag, a, panels[a]])
 		for b in panels:
@@ -404,28 +416,33 @@ func _check_r2_visibility_and_stability() -> void:
 					yard._tab_buttons["drydock"].pressed.emit()
 					await _frames()
 					# Hover second ship card on Dry Dock, then move off
-					yard._fleet_scroll.tell(second_uid)
+					var card: Button = yard._fleet_scroll.card_for(second_uid)
+					card.mouse_entered.emit()
 					await _frames()
-					yard._fleet_scroll.tell("")
+					card.mouse_exited.emit()
 					await _frames()
 					# Switch to tabs and record resting bounds before first hover
 					yard._tab_buttons[shop_tab].pressed.emit()
 					await _frames()
 					var rest_insp: Rect2 = yard._inspector_panel.get_global_rect()
 					var rest_draw: Rect2 = yard._tab_drawer.get_global_rect()
-					var rest_dock: Rect2 = yard._bottom_dock_host.get_global_rect()
+					var host := yard._fleet_column if yard._fleet_column else yard._bottom_dock_host
+					var rest_dock := host.get_global_rect()
 					var rest_leave: Rect2 = yard._docked_leave.get_global_rect()
 					var tag := "R3 shift %s %s %dx%d @ %.2f" % [fac_case["fac"], shop_tab, size.x, size.y, scale]
 					# First hover on shopping page -> 0 px shift
-					yard._fleet_scroll.tell(second_uid)
+					card.mouse_entered.emit()
 					await _frames()
-					check(yard._fleet_scroll.summary.is_visible_in_tree(), tag + ": summary shows on hover")
+					if yard._fleet_column:
+						check(card.tooltip_text.contains(C.RUN.fleet[1].name), tag + ": column hover names the ship")
+					else:
+						check(yard._fleet_scroll.summary.is_visible_in_tree(), tag + ": summary shows on hover")
 					check(rest_insp.is_equal_approx(yard._inspector_panel.get_global_rect()), "%s: inspector holds still on first hover (%s vs %s)" % [tag, rest_insp, yard._inspector_panel.get_global_rect()])
 					check(rest_draw.is_equal_approx(yard._tab_drawer.get_global_rect()), "%s: drawer holds still on first hover (%s vs %s)" % [tag, rest_draw, yard._tab_drawer.get_global_rect()])
-					check(rest_dock.is_equal_approx(yard._bottom_dock_host.get_global_rect()), "%s: dock host holds still on first hover (%s vs %s)" % [tag, rest_dock, yard._bottom_dock_host.get_global_rect()])
+					check(rest_dock.is_equal_approx(host.get_global_rect()), "%s: fleet holds still on first hover (%s vs %s)" % [tag, rest_dock, host.get_global_rect()])
 					check(rest_leave.is_equal_approx(yard._docked_leave.get_global_rect()), "%s: Leave button holds still on first hover (%s vs %s)" % [tag, rest_leave, yard._docked_leave.get_global_rect()])
 					# Exit hover -> still 0 px shift
-					yard._fleet_scroll.tell("")
+					card.mouse_exited.emit()
 					await _frames()
 					check(rest_leave.is_equal_approx(yard._docked_leave.get_global_rect()), "%s: Leave button holds still on hover exit (%s vs %s)" % [tag, rest_leave, yard._docked_leave.get_global_rect()])
 					check(rest_insp.is_equal_approx(yard._inspector_panel.get_global_rect()), "%s: inspector holds still on hover exit" % tag)
@@ -486,13 +503,16 @@ func _check_six_faction_stress() -> void:
 
 
 # Two cards and the gap between them fit the strip whole, and every word fits its card.
-func _check_strip(strip: FleetCardStrip, tag: String) -> void:
-	var first := strip.card_for(C.RUN["fleet"][0]["uid"]).get_global_rect()
-	var second := strip.card_for(C.RUN["fleet"][1]["uid"]).get_global_rect()
-	check(second.end.x - first.position.x <= strip.size.x + 1.0, "%s: the strip shows two whole ships (%.0f of %.0f)" % [tag, second.end.x - first.position.x, strip.size.x])
+func _check_strip(strip: ScrollContainer, tag: String) -> void:
+	var first: Rect2 = strip.card_for(C.RUN["fleet"][0]["uid"]).get_global_rect()
+	var second: Rect2 = strip.card_for(C.RUN["fleet"][1]["uid"]).get_global_rect()
+	if strip is FleetCardStrip:
+		check(second.end.x - first.position.x <= strip.size.x + 1.0, "%s: the strip shows two whole ships (%.0f of %.0f)" % [tag, second.end.x - first.position.x, strip.size.x])
+	else:
+		check(second.position.y >= first.end.y and second.end.y - first.position.y <= strip.size.y + 1, tag + ": column shows two whole ships")
 	for ship in C.RUN["fleet"]:
-		var card := strip.card_for(ship["uid"])
-		var slot: Control = card.get_parent()
+		var card: Button = strip.card_for(ship["uid"])
+		var slot: Control = card.get_parent() if strip is FleetCardStrip else card
 		for l: Label in slot.find_children("*", "Label", true, false):
 			var box := card if card.is_ancestor_of(l) else slot
 			check(box.get_global_rect().grow(1.0).encloses(l.get_global_rect()), "%s: \"%s\" fits its fleet card" % [tag, l.text])
@@ -637,7 +657,7 @@ func _check_hull_offers() -> void:
 
 # ---------------------------------------------------------------- 5: the flag
 func _check_flagship() -> void:
-	await _resize(Vector2i(1920, 1080), 1.0)
+	await _resize(Vector2i(1600, 1080), 1.0)
 	var yard := _yard()
 	var old: Dictionary = C.flagshipOf()
 	var heir: Dictionary = C.RUN["fleet"][1]
@@ -655,9 +675,15 @@ func _check_flagship() -> void:
 	check(ear.heard == ["ui_confirm"], "the order latches with the confirm cue: " + str(ear.heard))
 	ear.free()
 	check(C.RUN["flagUid"] == heir["uid"] and C.page["kind"] == "shipyard", "the flag moves and the yard stays open")
-	await _resize(Vector2i(1920, 1080), 1.0)
+	await _resize(Vector2i(1600, 1080), 1.0)
 	yard = _yard()
 	check(yard.selected["uid"] == heir["uid"] and _tag(yard, heir["uid"]) == "ACTIVE · FLAGSHIP", "the strip follows the flag")
+	await _resize(Vector2i(1920, 1080), 1.0)
+	yard = _yard()
+	for ship in [old, heir]:
+		var card: Button = yard._fleet_scroll.card_for(ship.uid)
+		check(card.get_meta("t3_picked", null) == (ship == heir) and card.get_node("HullGauge").spec.flag == (ship == heir),
+			"wide cards follow the new flagship")
 	C.RUN["flagFallback"] = true
 	C.shipyardScreen(stop)
 	await _resize(Vector2i(1920, 1080), 1.0)

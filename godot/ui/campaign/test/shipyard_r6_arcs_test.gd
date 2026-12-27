@@ -134,8 +134,19 @@ func _run() -> void:
 		check(yard._tab_drawer.visible == (not is_drydock), "tab drawer visibility matches " + tab_id)
 		check(yard._stage.visible == is_drydock, "3D bay visibility matches " + tab_id)
 		check(yard._action_well.visible == is_drydock, "Dry Dock ActionWell visibility matches " + tab_id)
+		var beside: Control = yard._stage if is_drydock else yard._tab_drawer
+		check(yard._fleet_scroll is Yard.YardFleetColumn and yard._fleet_scroll.is_visible_in_tree()
+			and yard._fleet_scroll.get_global_rect().end.x <= beside.global_position.x, "wide fleet column beside " + tab_id)
+	root.size = Vector2i(1600, 1080)
+	ui._rescale()
+	ui.render()
+	await _frames()
+	yard = _yard()
+	for tab_id in ["broker", "drydock"]:
+		_click_tab(yard, tab_id)
+		await _frames()
 		var strip: Rect2 = yard._fleet_scroll.get_global_rect()
-		if is_drydock:
+		if tab_id == "drydock":
 			check(yard._fleet_scroll.is_visible_in_tree() and yard._stage.get_global_rect().encloses(strip),
 				"the fleet strip stays along the bay on drydock")
 		else:
@@ -144,6 +155,11 @@ func _run() -> void:
 			check(yard._fleet_scroll.is_visible_in_tree() and not strip.grow(-0.5).intersects(drawer_r)
 				and not strip.grow(-0.5).intersects(insp_r) and strip.position.y >= drawer_r.end.y - 1.0,
 				"the full-width bottom FleetDock sits clear below the 2-column workspace on " + tab_id)
+	root.size = Vector2i(1920, 1080)
+	ui._rescale()
+	ui.render()
+	await _frames()
+	yard = _yard()
 
 	check(_snapshot() == snap_before, "inspecting all 6 factions and switching tabs leaves run, RNG and UID untouched")
 

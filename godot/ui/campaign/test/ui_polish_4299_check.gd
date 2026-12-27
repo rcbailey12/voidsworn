@@ -352,8 +352,11 @@ func _check_yard(tag: String) -> void:
 		if yard == null:
 			continue
 		if cap == 24:
-			_check_strip(yard, at)
-			_check_scrims(yard, at)
+			if yard._fleet_scroll is Yard.FleetCardStrip:
+				_check_strip(yard, at)
+				_check_scrims(yard, at)
+			else:
+				_check_column(yard, at)
 			_check_build_strip(yard, at)
 			await _check_catalog(yard, hulls, at)
 			await _check_orders(yard, ["buyHull", "buyHull", "restoreCore", "buyFitMod", "buyMod"], at)
@@ -396,7 +399,11 @@ func _check_repair_price(tag: String) -> void:
 			var words := [b.text, widest].map(func(t): return face.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x).max() as float
 			var box := b.get_theme_stylebox("normal")
 			var room := b.size.x - box.get_margin(SIDE_LEFT) - box.get_margin(SIDE_RIGHT)
-			check(words <= room + 0.5, "%s: the words are whole inside the button (%.1f in %.1f)" % [said, words, room])
+			if yard._fleet_column:
+				check(yard._fleet_column.is_ancestor_of(b) and b.get_global_rect().grow(1).encloses(_words_rect(b)),
+					said + ": fleet repair fits the foot, including a wrapped bill")
+			else:
+				check(words <= room + 0.5, "%s: the words are whole inside the button (%.1f in %.1f)" % [said, words, room])
 			check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(b.get_global_rect()), said + ": the button is in the window")
 			widths.append(b.size.x)
 		check(_same(widths, 0.5), "%s: the repair button keeps one width (%s)" % [tag, str(widths)])
@@ -478,6 +485,9 @@ func _check_paid_hovers(tag: String) -> void:
 		]:
 			var tab_id: String = tab_spec[0]
 			var expected_acts: Array = tab_spec[1]
+			if yard._fleet_column:
+				expected_acts.append("repair")
+				expected_acts.sort()
 			yard._set_tab(tab_id)
 			await _frames(6)
 			var paid := _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in Yard.PAID_ORDERS)
@@ -649,6 +659,23 @@ func _words_rect(b: Button) -> Rect2:
 	var said := b.get_theme_font("font").get_multiline_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, room.size.x, b.get_theme_font_size("font_size"))
 	var spare := (room.size - said) * 0.5
 	return Rect2(room.position + Vector2(spare.x if b.alignment == HORIZONTAL_ALIGNMENT_CENTER else 0.0, spare.y), said)
+
+
+func _check_column(yard: Yard, at: String) -> void:
+	var column := yard._fleet_scroll
+	check(column is Yard.YardFleetColumn and column.get_global_rect().end.x <= yard._stage.global_position.x, at + ": left fleet column")
+	var last_y := column.global_position.y
+	for ship: Dictionary in C.RUN.fleet:
+		var card: Button = column.card_for(ship.uid)
+		var title := card.get_node("ShipName") as Label
+		var slots := card.get_node("RefitSlots") as Control
+		check(card.global_position.y >= last_y and column.get_global_rect().encloses(card.get_global_rect()), at + ": five whole cards in order")
+		check(title.text == ship.name.to_upper() and title.get_visible_line_count() == title.get_line_count()
+			and title.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING, at + ": the name shows whole")
+		check(slots.get_meta("slots_used", -1) == ship.mods.size() and slots.get_meta("slots_total", -1) == C.HULLS[ship.tpl].slots,
+			at + ": hexes show fitted and open slots")
+		last_y = card.get_global_rect().end.y
+	check(yard._pager_plate == null and yard._summary_plate == null, at + ": no idle strip chrome")
 
 
 func _check_strip(yard: Yard, at: String) -> void:
