@@ -267,7 +267,7 @@ function Import-PoolDonor([string]$Imported) {
     $settings = Join-Path $scratch 'project.lf'
     [IO.File]::WriteAllBytes($settings, (Get-LfBytes (Join-Path $project 'project.godot')))
     $latin = [Text.Encoding]::GetEncoding(28591)
-    [IO.File]::WriteAllText("$settings.crlf", [IO.File]::ReadAllText($settings, $latin).Replace("`n", "`r`n"), $latin)
+    [IO.File]::WriteAllText("$settings.crlf", $latin.GetString([IO.File]::ReadAllBytes($settings)).Replace("`n", "`r`n"), $latin)
     $compat = foreach ($file in $settings, "$settings.crlf") { Get-SharedImportCompat (Get-SharedGodotEngineHash $GodotExe) (Get-SharedProjectHash $file) '--headless --import' }
     $donors = @($compat | ForEach-Object { [IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$_") } | Where-Object {
         $_.Name -cmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)

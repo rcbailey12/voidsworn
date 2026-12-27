@@ -26,7 +26,7 @@ const LIMITS = {
   readyMany: 2, readyManyMinutes: 20, readyOneMinutes: 30,
   queueSeconds: 120, queueJobs: 15, queueHours: 2,
   frictionTimes: 3, frictionMinutes: 15, frictionHours: 6,
-  loopRound: 3, loopMinutes: 15,
+  loopMinutes: 15,
   debtStopTier2: 16, debtStopAll: 20, debtResume: 10,
 };
 const OWNER = 'rcbailey12';
@@ -66,29 +66,27 @@ function tierOf(pr) {
   return classifyDiff(files, { issue: jobIssues(pr)[0] });
 }
 
+// The Chair gate at the head, as the merge tool asks it: a clear may name the commit that failed or the head (R597).
+const gate = (pr, posts) => round4ChairGate(posts, [], pr.head.sha);
+// What Neon may pass alone on a Tier 1 PR: documents, pictures, models and sounds. All else is code and needs Opus or Astra (R603).
+const NO_CODE = /\.(?:md|png|jpe?g|webp|gif|svg|mp4|webm|pdf|glb|ogg|wav|mp3|ttf|otf|import|uid)$/i;
+
 // How many passes this PR still lacks, or null while a finding, a hold or the Chair gate stands. The same questions review_verdict.js asks
 // before a merge, on these posts.
 function owed(pr, posts) {
   const own = ownNumbers(pr), here = verdictsAt(posts, pr.head.sha, own);
-  const said = [...here, ...looseAt(posts, [pr.head.sha], own), ...verdictsAt(posts, undefined, own)];
+  const said = [...here, ...looseAt(posts, [pr.head.sha], own), ...verdictsAt(posts, undefined, own, [pr.head.sha])];
   const asked = posts.findLast(({ state }) => ['APPROVED', 'CHANGES_REQUESTED'].includes(state));
-  if (said.some(([, word]) => word !== 'CODE PASS') || asked?.state === 'CHANGES_REQUESTED' || round4ChairGate(posts).blocked) return null;
+  if (said.some(([, word]) => word !== 'CODE PASS') || asked?.state === 'CHANGES_REQUESTED' || gate(pr, posts).blocked) return null;
   const authors = builders(pr), passes = [...here.keys()].filter(family => family !== 'board' && !authors.has(family));
-  // Tier 2 needs Opus or Astra as one of its two.
-  return Math.max(pr.review.seats - passes.length, pr.review.tier === '2' && !passes.some(family => ['claude', 'codex'].includes(family)) ? 1 : 0);
+  const { tier, seats, files } = pr.review, coder = tier === '2' || (tier === '1' && files.some(file => !NO_CODE.test(file.path)));
+  return Math.max(seats - passes.length, coder && !passes.some(family => ['claude', 'codex'].includes(family)) ? 1 : 0);
 }
 
-// The gate closes from its own round on, which is 4 today. An older FIX FIRST of a high round put in front makes it answer the same
-// question for round 3: has the Chair ruled since the newest FIX FIRST? Where the gate itself closes, its word stands.
+// A FIX FIRST of round 3, where the gate must close.
 const NONE = '0'.repeat(40);
 const GATED = { user: { login: OWNER }, created_at: '2000-01-01T00:00:00Z',
-  body: `Claude blind review R9: FIX FIRST at ${NONE}\n\n<!-- vs-verdict reviewer=claude round=9 verdict=FIX_FIRST at=${NONE} -->` };
-function looping(pr, posts) {
-  const { round, blocked } = round4ChairGate(posts), own = ownNumbers(pr);
-  if (round < LIMITS.loopRound || blocked) return blocked;
-  return round4ChairGate([GATED, ...posts]).blocked &&
-    [...verdictsAt(posts, pr.head.sha, own), ...looseAt(posts, [pr.head.sha], own)].some(([, word]) => /^FIX/.test(word));
-}
+  body: `Claude blind review R3: FIX FIRST at ${NONE}\n\n<!-- vs-verdict reviewer=claude round=3 verdict=FIX_FIRST at=${NONE} -->` };
 
 // The post that made this true, when it has been true ever since.
 function madeTrue(posts, test) {
@@ -177,7 +175,7 @@ function evaluate(data) {
   }
 
   const loops = pulls.flatMap(pr => {
-    const post = madeTrue(pr.posts, posts => looping(pr, posts));
+    const post = madeTrue(pr.posts, posts => gate(pr, posts).blocked);
     // A FIX FIRST counts from the last edit of its post, as in review_verdict.js.
     const age = post && now - Math.max(time(post.created_at ?? post.submitted_at), time(post.updated_at) || 0);
     return age > LIMITS.loopMinutes * MINUTE ? [{ pr, age }] : [];

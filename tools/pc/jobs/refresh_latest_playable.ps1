@@ -53,7 +53,7 @@ function Clear-Leftovers {
   foreach ($old in [IO.Directory]::GetDirectories($build, 'latest-playable-new-*')) { Remove-Item -LiteralPath $old -Recurse -Force }
 }
 
-$null = [IO.Directory]::CreateDirectory($jobs)
+foreach ($dir in $jobs, $build) { $null = [IO.Directory]::CreateDirectory($dir) }
 try { $lock = [IO.File]::Open("$live.lock", 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { Write-Output 'HELD: another refresh is running'; exit 3 }
 try {
   $why = Get-Hold
@@ -87,7 +87,7 @@ try {
   $godot = [IO.File]::ReadAllLines("$PcRoot\godot_path.txt")[0].Trim()
   # Not through Invoke-Step: this helper needs its errors to stop it. A miss only makes the import below a cold one.
   (Invoke-SharedExportImportSeed $PcRoot $project $godot '--headless --import').Lines | Out-File -FilePath $status -Append -Encoding utf8
-  foreach ($name in 'G2_NO_PROMOTE', 'G2_PROMOTE_CHECK', 'G2_PROMOTE_ONLY_IDLE', 'G2_KEEP_ISSUE', 'G2_EXPORT_HEADLESS', 'TMO_SHARED_IMPORT') { [Environment]::SetEnvironmentVariable($name, $null) }
+  foreach ($name in 'G2_NO_PROMOTE', 'G2_PROMOTE_CHECK', 'G2_PROMOTE_ONLY_IDLE', 'G2_KEEP_ISSUE', 'G2_EXPORT_HEADLESS', 'TMO_SHARED_IMPORT', 'PC_REAL_PROFILE', 'PC_KEEP_GODOT_PROFILE') { [Environment]::SetEnvironmentVariable($name, $null) }
   $env:PC_GPU_ISSUE, $env:PC_GPU_MODE = '4841', 'none'
   Invoke-Step 'import' { & "$pc\tmo.bat" 5400 $godot --headless --path $project --import }
   $env:PC_GPU_MODE = $null

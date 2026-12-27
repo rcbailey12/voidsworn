@@ -9,7 +9,7 @@ const Module = require('node:module');
 const { spawn, spawnSync } = require('node:child_process');
 
 const PC = path.resolve(__dirname, '../../../tools/pc');
-const { round4ChairGate } = require(path.join(PC, 'review_verdict.js'));
+const { round4ChairGate, dispatchSeats } = require(path.join(PC, 'review_verdict.js'));
 const { classifyDiff } = require('../../../tools/ci/review_tier.js');
 const LOG = path.join(PC, 'log_friction.js'), PROBE = path.join(PC, 'pipeline_accel_probe.js');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-accel-'));
@@ -203,6 +203,23 @@ function probeLaws(probe) {
   for (const [data, debt] of [[built('opus', 'Neon', 'DeepSeek'), 1], [built('opus', 'Neon', 'DeepSeek', 'Astra'), 0], [built('neon', 'Opus', 'Astra'), 0], [built('neon', 'Neon', 'Opus'), 1], [built('codex', 'Codex', 'Neon'), 1]]) {
     assert.deepEqual([probe.evaluate(world(data)).debt, fired(data)], [debt, debt ? '' : 'READY_STALL']);
   }
+  // R603: so does the code of a Tier 1 PR and of its audit sample. Neon alone is enough for documents, pictures and sounds, and any family for Tier 0B.
+  // The answer comes from trying every set of reviewers that could still be sent: the smallest one that is enough is what the PR owes.
+  const FAMILY = { Opus: 'opus', Astra: 'codex', Neon: 'neon', DeepSeek: 'deepseek' }, sets = Array.from({ length: 16 }, (_, bits) => Object.keys(FAMILY).filter((_, i) => bits >> i & 1));
+  const kinds = [   // [the change, its tier, does it hold code]
+    [seats[1]['a tool'], 1, true], [seats[1]['a small HUD change'], 1, true], [seats[1]['a document with code'], 1, true], [many(2, 150), 1, true], [diff(changed('godot/fx/burst.gdshader'), changed('godot/fx/a.png.import')), 1, true],
+    [diff(changed('contrib/opus/tools/a_tests.js', { additions: 200 })), 1, true], [seats[1]['a Node test'], 0, false], [seats[1]['151 lines'], 1, false], [diff(changed('contrib/opus/plans/a.md')), 1, false],
+    [diff(changed('godot/audio/a.ogg', { additions: 0, deletions: 0, patch: undefined }), changed('godot/audio/a.ogg.import')), 1, false], [seats[1]['a picture'], 1, false], [rules, 2, true],
+  ];
+  const missing = (need, code, by, who) => {
+    const enough = team => team.length >= need && (!code || team.some(name => ['Opus', 'Astra'].includes(name))), mine = who.filter(name => FAMILY[name] !== by);
+    return Math.min(...sets.filter(more => !more.some(name => FAMILY[name] === by || mine.includes(name)) && enough([...mine, ...more])).map(more => more.length));
+  };
+  for (const [change, tier, code] of kinds) for (const issue of [4840, 4841]) for (const by of ['opus', 'codex', 'neon']) for (const who of sets.filter(team => team.length < 3)) {
+    const found = probe.evaluate(world({ pulls: [{ ...late, ...change, head: { ref: `${by}/issue-${issue}`, sha: HEAD }, comments: who.map(pass) }] }));
+    const owes = missing(tier === 2 || (tier === 1 && issue === 4840) ? 2 : 1, code, by, who), why = `${change.files.map(row => row.filename).join()} from ${by}, issue ${issue}, passed by ${who.join(' and ') || 'nobody'}`;
+    assert.deepEqual([found.debt, found.alerts.map(({ id }) => id).join()], [owes, owes ? '' : 'READY_STALL'], why);
+  }
   // Tier 0A is ready when its checks end, whatever else was said on it, and a hold still counts.
   const paper = (minutes, ...comments) => ({ pulls: [{ ...late, ...inIssue(1, seats[0]['a document']), checks: [checks(minutes)], comments }] });
   only('READY_STALL', paper(31), 'a document, green for 31 minutes');
@@ -225,6 +242,12 @@ function probeLaws(probe) {
   assert.match(text({ pulls: [...waits(9), ...waits(1, one)] }), /REVIEW_DEBT: 19 reviews owed on 10 PRs\. Chair: stop new Tier 2 launches/);
   assert.match(text({ pulls: waits(10) }), /REVIEW_DEBT: 20 reviews owed on 10 PRs\. Chair: stop all new launches until it is 10 or less\./);
   assert.match(text({ pulls: waits(3) }), /^STATUS: GREEN [^\n]*, 3 open PRs, 0 ready, review_debt=6, runner wait/);
+  // The 16th seat is easy to lose: Tier 1 code that only Neon passed, and a PR the Chair let go on at a new commit.
+  const cleared = sha => said(60, 'Chair Gate: cleared\n\n<!-- vs-chair action=clear round=3 at=' + sha + ' -->'), failed = [1, 2, 3].map(round => verdict(100 - round, 'Neon', round, 'FIX FIRST', OLD)), again = verdict(50, 'Neon', 4, 'CODE PASS');
+  for (const [why, last] of Object.entries({ 'Tier 1 code and Neon': { ...seats[1]['a tool'], comments: [pass('Neon')] }, 'a clear of the commit that failed': { comments: [...failed, cleared(OLD), again] }, 'a clear of the head': { comments: [...failed, cleared(HEAD), again] } })) {
+    assert.equal(debtOf(waits(1, last)), 1, why);
+    only('REVIEW_DEBT', { pulls: [...waits(7), ...waits(1, one), ...waits(1, last)] }, why);
+  }
   // The digest keeps no memory, so from 11 to 15 it says that a brake already on still holds. At 10 it is off.
   for (const [pulls, debt, holds] of [[waits(5), 10, false], [[...waits(5), ...waits(1, one)], 11, true], [[...waits(7), ...waits(1, one)], 15, true]]) {
     assert.ok(text({ pulls }).includes(`, review_debt=${debt}${holds ? ' (a running brake holds until 10)' : ''}, runner wait`), text({ pulls }));
@@ -298,6 +321,27 @@ function probeLaws(probe) {
   only('R3_LOOP', loop(r1, r2, verdict(90, 'Neon', 4, 'FIX FIRST', OLD)), 'from round 4 a push does not open the gate');
   only(gated, loop(r1, r2, verdict(90, 'Neon', 3, 'FIX FIRST'), verdict(60, 'Neon', 4, 'CODE PASS')), 'the reviewer took it back');
   only('R3_LOOP', { pulls: [pull(0, { draft: true, comments: [r1, r2, verdict(16, 'Neon', 3, 'FIX FIRST')] })] }, 'any open PR, a draft too');
+  // A clear by tag names the commit that failed or the head. One that names another commit rules on nothing.
+  for (const [at, sha, id] of [[OLD, OLD, ''], [OLD, HEAD, ''], [HEAD, HEAD, ''], [OLD, '4'.repeat(40), 'R3_LOOP'], [HEAD, OLD, 'R3_LOOP']]) {
+    only(id, loop(...[1, 2, 3].map(round => verdict(100 - round, 'Neon', round, 'FIX FIRST', at)), cleared(sha)), `round 3 failed at ${at[0]}, a clear of ${sha[0]}`);
+  }
+  // Seeded histories of reviews, holds, clears and pushes against the merge tool's own reader: the probe is stuck where that one is, and owes the rest.
+  const voices = ['Neon', 'Astra', 'DeepSeek'], shas = [OLD, HEAD, HEAD, '4'.repeat(40)], seen = { stuck: 0, free: 0, opened: 0, lifted: 0 };
+  for (let n = 0; n < 250; n++) {
+    const comments = Array.from({ length: 2 + pick(6) }, (_, i) => {
+      const at = 200 - i * 20, round = 1 + pick(4), sha = shas[pick(4)], kind = pick(8);
+      if (kind < 5) return verdict(at, voices[pick(3)], round, kind < 2 ? 'FIX FIRST' : 'CODE PASS', sha);
+      return kind === 7 ? said(at, `<!-- vs-chair action=hold round=${round} at=${sha} -->`) : said(at, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=${2 + pick(3)} at=${sha} -->`);
+    });
+    const pr = pull(0, { comments }), { why } = dispatchSeats({ comments, sha: HEAD, ref: pr.head.ref, pr: pr.number }), stuck = /^(?:Nobody looks again|Held by|R\d+: only a seat that blocks)/.test(why);
+    const passed = voices.filter(name => comments.some(({ body }) => body.startsWith(name + ' ') && body.includes('CODE PASS at ' + HEAD))), closed = round4ChairGate(comments, [], HEAD).blocked;
+    const found = probe.evaluate(world({ pulls: [pr] })), told = comments.map(({ body }) => body.split('\n').at(-1)).join('\n') + '\n' + why;
+    assert.equal(found.debt, stuck ? 0 : missing(2, true, 'opus', passed), told);
+    assert.equal(found.alerts.some(({ id }) => id === 'R3_LOOP'), closed, told);
+    seen[stuck ? 'stuck' : 'free']++;
+    if (!closed && round4ChairGate(comments).blocked) seen[comments.some(({ body }) => body.includes('action=hold')) ? 'lifted' : 'opened']++;
+  }
+  assert.ok(seen.stuck > 80 && seen.free > 30 && seen.opened > 3 && seen.lifted > 3, JSON.stringify(seen));
   // The second seat's finding does not restart the clock, and an edited one counts from its edit.
   assert.match(text(loop(r1, r2, verdict(40, 'Neon', 3, 'FIX FIRST'), verdict(5, 'Codex', 3, 'FIX FIRST'))), /R3_LOOP: #\d+ R3 FIX FIRST 40m with no Chair ruling/);
   quiet(loop(r1, r2, { ...verdict(40, 'Neon', 3, 'FIX FIRST'), updated_at: ago(5) }), 'edited five minutes ago');
@@ -482,11 +526,11 @@ async function liveLaws(probe) {
     assert.match(red.text, new RegExp(`\nRED_MAIN: ${event} run 70 ended failure`));
   }
 
-  // The PR: every page, and all that the tier needs. A tool needs one pass, the rules need two and documents need none.
+  // The PR: every page, and all that the tier needs. A tool needs one pass by Opus or Astra, the rules need two and documents need none.
   assert.deepEqual(data.issues, [{ number: 5801, labels: ['opus'] }], 'a PR in the issue list is no issue');
   const papers = diff(changed('docs/a.md'), changed('docs/b.md')), tool = diff(changed('docs/a.md'), changed('tools/pc/pipeline_accel_probe.js', { additions: 60 })), both2 = diff(changed('docs/a.md'), changed('godot/rules/rules.gd'));
   const both = [[verdict(90, 'Codex', 1, 'CODE PASS')], [verdict(90, 'Neon', 1, 'CODE PASS')]];
-  for (const [info, comments, code] of [[papers, [[]], 2], [tool, [[]], 0], [tool, both.slice(1), 2], [both2, both.slice(1), 0], [both2, both, 2]]) {
+  for (const [info, comments, code] of [[papers, [[]], 2], [tool, [[]], 0], [tool, both.slice(1), 0], [tool, both.slice(0, 1), 2], [both2, both.slice(1), 0], [both2, both, 2]]) {
     const read = github({ info, comments }), { pulls } = await probe.live(read.get, Date.parse(NOW));
     assert.deepEqual([pulls[0].files, pulls[0].changed_files, pulls[0].comments.length, pulls[0].labels], [info.files, 2, comments.flat().length, ['neon']]);
     const alerts = probe.evaluate(world({ pulls })).alerts.map(({ id }) => id).join();
@@ -550,29 +594,32 @@ const LOG_FAULTS = [
 const PROBE_FAULTS = [
   ['readyMany: 2', 'readyMany: 3'], ['readyManyMinutes: 20', 'readyManyMinutes: 19'], ['readyOneMinutes: 30', 'readyOneMinutes: 45'], ['queueSeconds: 120', 'queueSeconds: 119'],
   ['queueJobs: 15', 'queueJobs: 16'], ['frictionTimes: 3', 'frictionTimes: 2'], ['frictionMinutes: 15', 'frictionMinutes: 14'], ['frictionHours: 6', 'frictionHours: 24'],
-  ['loopRound: 3', 'loopRound: 2'], ['loopMinutes: 15', 'loopMinutes: 14'], ['slow > LIMITS.queueSeconds', 'slow >= LIMITS.queueSeconds'], ['lost >= LIMITS', 'lost > LIMITS'], ['queueHours: 2', 'queueHours: 3'],
+  ['loopMinutes: 15', 'loopMinutes: 14'], ['slow > LIMITS.queueSeconds', 'slow >= LIMITS.queueSeconds'], ['lost >= LIMITS', 'lost > LIMITS'], ['queueHours: 2', 'queueHours: 3'],
   // A blocker of the first review, put back: minutes added as they are.
   ['sum + Math.round(row.minutes_lost * 100), 0)', 'sum + row.minutes_lost, 0) * 100'], ['sum + Math.round(row.minutes_lost * 100), 0)', 'sum + Math.round(row.minutes_lost), 0) * 100'],
   // R603: the tier, the seats that are owed and the review debt.
   ['debtStopTier2: 16', 'debtStopTier2: 17'], ['debtStopTier2: 16', 'debtStopTier2: 15'], ['debtStopAll: 20', 'debtStopAll: 21'], ['debtStopAll: 20', 'debtStopAll: 19'], ['debtResume: 10', 'debtResume: 12'],
   ['pr.files?.length === pr.changed_files && pr.files || []', 'pr.files ?? []'], ['=== pr.changed_files && pr.files || []', '=== pr.changed_files ? pr.files : []'], ["{ added: 'A', modified: 'M' }", "{ added: 'A', modified: 'M', renamed: 'M' }"], ["{ added: 'A', modified: 'M' }", "{ added: 'A', modified: 'M', removed: 'M' }"], ['status: STATUS[status]', "status: STATUS[status] ?? 'M'"],
   ['added: text ? additions : null, deleted: text ? deletions : null', 'added: additions, deleted: deletions'], ['additions + deletions > 0 || patch !== undefined', 'patch !== undefined'], ['{ issue: jobIssues(pr)[0] }', '{}'],
-  ['pr.review.seats - passes.length', '1 - passes.length'], ['pr.review.seats - passes.length', '2 - passes.length'], ["pr.review.tier === '2' && ", ''], [" && !passes.some(family => ['claude', 'codex'].includes(family)) ? 1 : 0)", ' && false ? 1 : 0)'],
-  ['|| round4ChairGate(posts).blocked) return null;', ') return null;'], ['CHANGES_REQUESTED\' || round4ChairGate(posts).blocked) return null;', 'CHANGES_REQUESTED\' || round4ChairGate(posts).blocked) return 0;'], ['family !== \'board\' && ', ''],
+  ['(seats - passes.length', '(1 - passes.length'], ['(seats - passes.length', '(2 - passes.length'], ['coder && !passes', '!passes'], [" && !passes.some(family => ['claude', 'codex'].includes(family)) ? 1 : 0)", ' && false ? 1 : 0)'],
+  // The two blockers of its first review, put back, and the ways round their repair.
+  [" || (tier === '1' && files.some(file => !NO_CODE.test(file.path)))", ''], ["coder = tier === '2' || ", 'coder = '], ["(tier === '1' && files.some", '(files.some'], ['files.some(file => !NO_CODE', 'files.every(file => !NO_CODE'], ["files.some(file => !NO_CODE.test(file.path))", 'true'], ['NO_CODE = /\\.(?:md|', 'NO_CODE = /\\.(?:gd|md|'],
+  ['|import|uid)$/i', ')$/i'], ['round4ChairGate(posts, [], pr.head.sha)', 'round4ChairGate(posts)'], ['round4ChairGate(posts, [], pr.head.sha)', 'round4ChairGate(posts, [], [pr.head.sha, ...posts.map(post => /at=(\\w+) -->$/.exec(post.body)?.[1])])'], ['verdictsAt(posts, undefined, own, [pr.head.sha])', 'verdictsAt(posts, undefined, own)'],
+  ['|| gate(pr, posts).blocked) return null;', ') return null;'], ['CHANGES_REQUESTED\' || gate(pr, posts).blocked) return null;', 'CHANGES_REQUESTED\' || gate(pr, posts).blocked) return 0;'], ['family !== \'board\' && ', ''],
   [' || parked || red);', ' || parked);'], [' || parked || red);', ' || red);'], ["checks?.status !== 'completed' || ", ''], ['pulls.filter(pr => actionable(pr, labels)).map(pr => owed', 'pulls.map(pr => owed'], ['waiting.filter(Boolean).length', 'waiting.length'],
   ['post ? time(post.created_at ?? post.submitted_at) : 0)', 'time((post ?? pr.posts.at(-1))?.created_at))'], ['ready, review_debt=${debt}${', 'ready, ${'], ['debt > LIMITS.debtResume ?', 'debt >= LIMITS.debtResume ?'], ['debt > LIMITS.debtResume ?', 'debt > 11 ?'], [' | review_debt=${debt} | read only', ' | read only'],
   ["&& run.conclusion !== 'cancelled');\n  const sweep", ');\n  const sweep'], ['[done[0], sweep]', '[done[0]]'], ['[done[0], sweep]', '[rows[0], sweep]'], ['if (!main.red && (', 'if ((!main.busy) && ('],
   ['if (!main.red && (', 'if (('], ["['ryan', 'blocked']", "['ryan']"], ['pr.mergeable === false', '!pr.mergeable'], ['pr.mergeable === false || ', ''], ['pr.draft || ', ''],
   ["pr.base.ref !== 'main' || ", ''],
   [' && !authors.has(family)', ''], ["|| asked?.state === 'CHANGES_REQUESTED' ", ''], ['verdictsAt(posts, pr.head.sha, own);\n', 'verdictsAt(posts, undefined, own);\n'],
-  ['...looseAt(posts, [pr.head.sha], own), ...verdictsAt(posts, undefined, own)];', '...looseAt(posts, [pr.head.sha], own)];'],
-  ['...looseAt(posts, [pr.head.sha], own), ...verdictsAt(posts, undefined, own)];', '];'], ['Math.max(time(checks.completed_at), post ? time(post.created_at ?? post.submitted_at) : 0)', 'time(checks.completed_at)'],
+  ['...looseAt(posts, [pr.head.sha], own), ...verdictsAt(posts, undefined, own, [pr.head.sha])];', '...looseAt(posts, [pr.head.sha], own)];'],
+  ['...looseAt(posts, [pr.head.sha], own), ...verdictsAt(posts, undefined, own, [pr.head.sha])];', '];'], ['Math.max(time(checks.completed_at), post ? time(post.created_at ?? post.submitted_at) : 0)', 'time(checks.completed_at)'],
   ['Math.max(time(checks.completed_at), post ? time(post.created_at ?? post.submitted_at) : 0)', 'post ? time(post.created_at ?? post.submitted_at) : time(checks.completed_at)'], ['start(b) - start(a)', 'start(a) - start(b)'],
   ['check.started_at ? time(check.started_at) : Infinity', 'time(check.started_at)'], ['start(b) - start(a) || b.id - a.id', 'start(b) - start(a)'],
   ['while (count > 0 && test(posts.slice(0, count - 1))) count--;', ''], ["job.conclusion !== 'skipped' && job.runner_name && started >= made", 'started >= made'],
   ["job.conclusion !== 'skipped' && job.runner_name && started >= made", 'job.runner_name'], ["if (job.status === 'queued') return now >= made ? [(now - made) / 1000] : [];", ''], ["if (job.status === 'queued') return now >= made ?", "if (job.status === 'queued') return now - made <= LIMITS.queueHours * HOUR ?"], ['sorted.length * 0.9', 'sorted.length * 0.95'],
   ['sorted.length * 0.9) - 1', 'sorted.length * 0.9)'], ["TYPES.filter(type => type !== 'none')", 'TYPES'], [' || row.minutes_lost < 0', ''], ['try { row = JSON.parse(line); } catch { /* counted below */ }', 'row = JSON.parse(line);'],
-  ['round4ChairGate([GATED, ...posts]).blocked &&', 'true &&'], ['if (round < LIMITS.loopRound || blocked) return blocked;', 'if (round < LIMITS.loopRound) return false;'], [' - Math.max(time(post.created_at ?? post.submitted_at), time(post.updated_at) || 0)', ' - time(post.created_at ?? post.submitted_at)'],
+  ['posts => gate(pr, posts).blocked);', 'posts => gate(pr, posts).failing);'], [' - Math.max(time(post.created_at ?? post.submitted_at), time(post.updated_at) || 0)', ' - time(post.created_at ?? post.submitted_at)'],
   ["alerts.map(({ id }) => id).join(', ')", 'alerts[0].id'], ["rest.join(' | ')]", '...rest]'], ['line.length > LINE ?', 'line.length > 9999 ?'], ['throw new Error(`the data has no ${list} list`)', 'data[list] = []'],
 ];
 // These sit in the live read. First the lists of runs: one that is cut, a window of another length, and runs that still go left out.

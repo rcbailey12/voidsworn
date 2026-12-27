@@ -345,7 +345,7 @@ function refreshCases(game) {
   assert.deepEqual([facts.disk.floorGb, facts.disk.overnightExportGb, facts.disk.laneLaunchGb, facts.disk.overnightLaneGb], [30, 75, 120, 160], 'the four disk floors');
   const node = '"' + process.execPath + '"', bat = lines => lines.map(line => '@' + line + '\r\n').join('');
   put(path.join(bin, 'note.js'), `require('node:fs').appendFileSync(process.env.CALLS, JSON.stringify({ step: process.argv[2], args: process.argv.slice(3), cwd: process.cwd(),
-  env: Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(?:G2|PC_GPU|TMO)_/.test(key))) }) + '\\n');`);
+  env: Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(?:G2|PC_GPU|PC_REAL|PC_KEEP|TMO)_/.test(key))) }) + '\\n');`);
   put(path.join(tools, 'tmo.bat'), bat([node + ' "' + path.join(bin, 'note.js') + '" import %*', 'if "%FAILS%"=="import" exit /b 5', 'exit /b 0']));
   put(path.join(tools, 'jobs/g2_export.bat'), bat([node + ' "' + path.join(bin, 'note.js') + '" export %*', 'if "%FAILS%"=="export" exit /b 1',
     'robocopy "%~1" "%G2_EXPORT_TO%\\project" /E >nul', 'if exist "%GAME_EXE%" copy /y "%GAME_EXE%" "%G2_EXPORT_TO%\\Voidsworn.exe" >nul',
@@ -393,19 +393,19 @@ if (route === 'repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/runs
   const clean = Object.fromEntries(Object.entries(opts.env).filter(([name]) => !/^(?:G2|PC|TMO|OJ)_/i.test(name)));
   const key = Object.keys(clean).find(name => name.toUpperCase() === 'PATH');
   const names = (dir, start) => fs.existsSync(dir) ? fs.readdirSync(dir).filter(name => name.startsWith(start)).sort() : [];
-  const refresh = (code, says, { extra = [], env = {}, running = 'VoidswornFixture' } = {}) => {
+  const refresh = (code, says, { extra = [], env = {}, running = 'VoidswornFixture', whole = true } = {}) => {
     fs.rmSync(calls, { force: true });
-    const before = state();
+    const before = whole && state();
     const res = spawnSync(shell, [...ps, '-File', path.join(tools, 'jobs/refresh_latest_playable.ps1'), '-PcRoot', vt, '-Game', running, ...extra],
       { ...opts, cwd: tmp, timeout: 180000, env: { ...clean, [key]: bin + ';' + clean[key], PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source,
         CALLS: calls, GREEN: green, SOURCE: source, GAME_EXE: game, FAILS: '',
         // What an earlier job in the same window could have left set.
-        G2_NO_PROMOTE: '1', G2_PROMOTE_CHECK: 'x', G2_PROMOTE_ONLY_IDLE: '1', G2_KEEP_ISSUE: '1', G2_EXPORT_HEADLESS: '1', TMO_SHARED_IMPORT: 'x', ...env } });
+        G2_NO_PROMOTE: '1', G2_PROMOTE_CHECK: 'x', G2_PROMOTE_ONLY_IDLE: '1', G2_KEEP_ISSUE: '1', G2_EXPORT_HEADLESS: '1', TMO_SHARED_IMPORT: 'x', PC_REAL_PROFILE: 'x', PC_KEEP_GODOT_PROFILE: 'x', ...env } });
     const last = names(jobs, 'out_wip_').at(-1), log = last && path.join(jobs, last, 'status.txt');
     const detail = says + '\n' + diagnostics(res) + '\n' + (log && fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '');
     assert.equal(res.status, code, detail);
     assert.match(res.stdout, says, detail);
-    assert.deepEqual(state(), before, 'the official builds and the built ships stay as they are: ' + detail);
+    assert.deepEqual(whole && state(), before, 'the official builds and the built ships stay as they are: ' + detail);
     // Only the small logs of a run stay.
     assert.deepEqual([names(jobs, 'out_wip_').filter(name => fs.existsSync(path.join(jobs, name, 'new'))), names(build, 'latest-playable-new'),
       gitIn(path.join(vt, 'repo-mirror.git'), 'for-each-ref', 'refs/voidsworn/checkouts')], [[], [], ''], 'leftovers of: ' + detail);
@@ -431,6 +431,11 @@ if (route === 'repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/runs
   refresh(3, /HELD: another refresh is running/);
   fs.closeSync(lock);
   assert.deepEqual([names(jobs, ''), names(build, '')], [[], ['export', 'export-4600-staged', 'godot', 'latest-playable.lock']], 'a held run makes nothing');
+
+  // A PC root with no build folder yet has no built ships, and nobody else holds the lock.
+  const away = path.join(vt, 'build away');
+  fs.renameSync(build, away);
+  try { refresh(1, /FAILED: .*manifest\.json/, { whole: false }); } finally { fs.rmSync(build, { recursive: true, force: true }); fs.renameSync(away, build); }
 
   // A failure before there is any build, then the first one.
   refresh(1, /FAILED: no green main run was found/, { env: { GREEN: '' } });
@@ -669,7 +674,7 @@ if ($why) { throw $why }
   const lfDonor = donor, crlfDonor = donor.replace(key(config), key(crlf(config)));
   assert.notEqual(crlfDonor, lfDonor);
   for (const [label, folder, text] of [['CRLF donor, CRLF worktree', crlfDonor, crlf(config)], ['CRLF donor, LF worktree', crlfDonor, config],
-    ['LF donor, LF worktree', lfDonor, config]]) {
+    ['CRLF donor with a byte order mark', donor.replace(key(config), key('\uFEFF' + crlf(config))), '\uFEFF' + crlf(config)], ['LF donor, LF worktree', lfDonor, config]]) {
     if (folder !== donor) fs.renameSync(donor, folder);
     donor = folder;
     put(path.join(work, 'godot/project.godot'), text);
