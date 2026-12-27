@@ -50,27 +50,30 @@ static func seats(p: Dictionary) -> Dictionary:
 	var y := well.end.y
 	var mid := 131.0 if wide else (140.0 if hunter else 156.0)
 	var bow := Vector2.UP if wide else Vector2.LEFT
-	var foe := Vector2(279, 106) if wide else Vector2(268, mid)
+	var foe := Vector2(271, 98) if wide else Vector2(268, mid)
 	var point := foe - bow * (50 if wide else 106)
-	var clock := p.has("hunt_clock")
+	var clock := hunter and p.has("hunt_clock")
 	var boxes := {
 		"badge": Rect2(4, 4, 54, 54), "role": Rect2(68, 4, 166, 22), "name": Rect2(68, 26, 238 if clock else 254, 32),
-		"close": Rect2(458, 13, 34, 36), "shield": Rect2(312, 30, 70, 25) if clock else Rect2(325, 5, 128, 24),
-		"hull": Rect2(383, 30, 70, 25) if clock else Rect2(325, 30, 128, 25),
-		"kill": Rect2(18, 68, 120, 31), "rear": Rect2(312, 131, 137, 31) if wide else Rect2(346, 68, 136, 31),
+		"close": Rect2(458, 13, 34, 36), "shield": Rect2(312, 30, 65, 25) if clock else Rect2(325, 5, 128, 24),
+		"hull": Rect2(386, 30, 67, 25) if clock else Rect2(325, 30, 128, 25),
+		"kill": Rect2(18, 68, 120, 31), "rear": Rect2(230, y - 43, 82, 31) if wide else Rect2(346, 68, 136, 31),
 		"you": Rect2(30, mid - 15, 47, 30), "cross": Rect2(78, mid - 31, 64, 62),
-		"foe": Rect2(foe - Vector2(23, 36), Vector2(46, 72)) if wide else Rect2(foe - Vector2(52, 23), Vector2(104, 46)),
-		"take": Rect2(16, y - 41, 181, 34), "gain": Rect2(201 if wide else 323, y - 50, 161, 45),
+		"foe": Rect2(foe - Vector2(23, 32), Vector2(46, 64)) if wide else Rect2(foe - Vector2(52, 23), Vector2(104, 46)),
+		"take": Rect2(16, y - 41, 181, 34), "gain": Rect2(323, y - 50, 161, 45),
 	}
+	# In the broadside form YOU TAKE already shows the side gun. Join the stern title to its figures.
+	var callout: Rect2 = boxes.gain.expand(Vector2(205, y - 50)) if wide else boxes.gain
 	if clock: boxes.clock = Rect2(235, 4, 218, 22)
 	if not wide: boxes.flank = Rect2(387, mid - 21, 76, 42)
-	if not p.side_guns.is_empty(): boxes.side = Rect2(367 if wide else 202, y - 50, 115, 45)
-	var tips := {"name": p.name, "close": "Close", "clock": "This battle sets it back to 0 unless you retreat.",
+	if not wide and not p.side_guns.is_empty(): boxes.side = Rect2(202, y - 50, 115, 45)
+	var tips := {"name": p.name, "close": "Close",
 		"take": "Before shields and armor.", "side": p.side_guns.get("name", ""), "gain": "Hull damage only."}
+	if clock: tips.clock = "This battle sets it back to 0 unless you retreat."
 	for gun: Dictionary in p.rear_turrets: tips.gain += "\n%s  %s" % [gun.name, gun.fig]
 	tips.rear = tips.gain
 	var words := {"role": "HUNTER" if hunter else "SECTOR BOSS", "name": str(p.name).to_upper(),
-		"hull": str(roundi(p.hp)), "shield": str(roundi(p.sh)), "kill": "KILL ZONE", "rear": p.rear_title,
+		"hull": str(roundi(p.hp)), "shield": str(roundi(p.sh)), "kill": "KILL ZONE", "rear": "WEAKSPOT" if wide else p.rear_title,
 		"line": p.rear_line, "gain": "YOU DEAL +%d%%" % p.you_deal_pct}
 	if clock: words.clock = "%d/%d" % [floori(p.hunt_clock), p.hunt_clock_full]
 	if boxes.has("side"):
@@ -85,8 +88,8 @@ static func seats(p: Dictionary) -> Dictionary:
 	var bar := Rect2(10, y + 7, 480, 52)
 	var t: Dictionary = p.threat
 	if not t.is_empty():
-		if not t.name.is_empty(): boxes.attack = Rect2(10, bar.position.y, 215, 52)
-		boxes.timing = Rect2(225, bar.position.y, 105, 52)
+		if not t.name.is_empty(): boxes.attack = Rect2(10, bar.position.y, 228, 52)
+		boxes.timing = Rect2(238, bar.position.y, 92, 52)
 		boxes.counter = Rect2(330, bar.position.y, 160, 52)
 		words.attack = t.name.to_upper()
 		words.fact = t.fact
@@ -97,10 +100,10 @@ static func seats(p: Dictionary) -> Dictionary:
 			var strength: String = t.trait.to_upper()
 			words.timing = strength.get_slice(" ", 0) if " " in strength else ""
 			words.when = strength.trim_prefix(words.timing).strip_edges()
-		tips.attack = t.say
+		tips.attack = t.name if t.kind == &"gun" else t.say
 		tips.timing = t.say
 		tips.counter = t.when_tip
-	return {"bounds": Rect2(0, 0, 500, y + 67), "head": Rect2(4, 4, 492, 54), "well": well, "bar": bar,
+	return {"bounds": Rect2(0, 0, 500, y + 67), "head": Rect2(4, 4, 492, 54), "well": well, "bar": bar, "callout": callout,
 		"boxes": boxes, "words": words, "tips": tips, "bow": bow, "point": point, "wide": wide, "spans": spans}
 
 func _get_tooltip(at: Vector2) -> String:
@@ -163,8 +166,10 @@ func _head(b: Dictionary, w: Dictionary) -> void:
 		var r: Rect2 = b[id]
 		var col := GS.GLACIER if id == "shield" else IVORY
 		_icon(id, Rect2(r.position, Vector2(24, 24)), col)
-		if not b.has("clock"): _text(Rect2(r.position + Vector2(24, 0), Vector2(58, 24)), id.to_upper(), col)
-		_text(Rect2(r.end - Vector2(46, 24), Vector2(46, 24)), w[id], col, 19, GS.num_bold(), HORIZONTAL_ALIGNMENT_RIGHT)
+		if b.has("clock"): _text(r.grow_side(SIDE_LEFT, -27), w[id], col, 19, GS.num_bold(), HORIZONTAL_ALIGNMENT_LEFT)
+		else:
+			_text(Rect2(r.position + Vector2(24, 0), Vector2(64, 24)), id.to_upper(), col)
+			_text(Rect2(r.end - Vector2(40, 24), Vector2(40, 24)), w[id], col, 19, GS.num_bold(), HORIZONTAL_ALIGNMENT_RIGHT)
 	draw_style_box(Kit.cmd_box("", "hover" if hot else "normal", 1.0), b.close)
 	_icon("cancel", b.close.grow(-4), IVORY)
 
@@ -181,6 +186,9 @@ func _ship(code: String, r: Rect2, dir: Vector2, col: Color) -> void:
 	draw_texture_rect(tex, Rect2(-dim / 2, dim), false, col)
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE * k)
 
+func _hex(points: PackedVector2Array, col: Color, weight: float) -> void:
+	draw_colored_polygon(points, INK.lerp(col, weight))
+
 func _map(b: Dictionary) -> void:
 	var c: Vector2 = b.foe.get_center()
 	var well: Rect2 = layout.well
@@ -194,7 +202,7 @@ func _map(b: Dictionary) -> void:
 			var danger := spans.any(func(a): return angle >= a[0] and angle <= a[1])
 			var col := GREEN if absf(angle) > DeckParts.ARCS.S[1] else (RED if danger else STEEL)
 			var weight := clampf(1.1 - at.distance_to(c) / 235, 0.22, 0.82) if col != STEEL else 0.09
-			draw_colored_polygon(DeckParts.hexagon(at, 14.1), INK.lerp(col, weight))
+			_hex(DeckParts.hexagon(at, 14.1), col, weight)
 	for span: Array in spans:
 		for edge: float in span:
 			var ray: Vector2 = layout.bow.rotated(deg_to_rad(edge))
@@ -241,7 +249,8 @@ func _bar(b: Dictionary, w: Dictionary) -> void:
 		draw_colored_polygon(PackedVector2Array(edge), RED if left else GREEN)
 		var off := 8 if left else 14
 		_icon(t.icon if left else t.counter_icon, Rect2(x+off, y+13, 26, 26), INK)
-		_two(Rect2(x+off+26, y+2, r.size.x-off-34, 48), w.attack if left else "COUNTER", w.fact if left else w.counter, INK, INK, true)
+		var text := r.grow_individual(-39 if left else -40, -2, -14 if left else -8, -2)
+		_two(text, w.attack if left else "COUNTER", w.fact if left else w.counter, INK, INK, true)
 	if w.timing == "": _text(b.timing, w.when, IVORY, 21, GS.sheet_name())
 	else: _two(b.timing.grow(-2), w.timing, w.when, IVORY, IVORY, true)
 
@@ -253,14 +262,14 @@ func _draw() -> void:
 	draw_style_box(Kit.shared_box("t3_frame_utility", 1.0), layout.bounds)
 	_head(b, w)
 	_map(b)
-	for key: String in ["kill", "rear", "you", "take", "gain", "side"]:
+	for key: String in ["kill", "you", "take", "gain", "rear", "side"]:
 		if not b.has(key): continue
 		var r: Rect2 = b[key]
-		draw_rect(r, INK)
+		draw_rect(layout.callout if key == "gain" else r, INK)
 		match key:
 			"side": _two(r, w.side, w.side_fig, STEEL, IVORY)
 			"gain":
-				draw_rect(r, GREEN, false, 1.5)
+				draw_rect(layout.callout, GREEN, false, 1.5)
 				_two(r, w.line, w.gain, IVORY, GREEN)
 			"take":
 				draw_rect(r, RED, false, 1.5)

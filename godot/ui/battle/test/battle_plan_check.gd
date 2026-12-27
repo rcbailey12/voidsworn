@@ -31,6 +31,11 @@ class MeasuredCard extends Card:
 		if width > floorf(r.size.x * k): faults.append("text too wide: %s at %s" % [value, k])
 		if fs < Scale.px(17, k): faults.append("small text: " + value)
 		if col == GS.HUNTER and not layout.head.encloses(r): faults.append("Hunter tint outside head")
+		if layout.boxes.has("clock") and layout.boxes.shield.encloses(r):
+			if align != HORIZONTAL_ALIGNMENT_LEFT or r.end.x + 8 > layout.boxes.hull.position.x: faults.append("shield reads as hull")
+		if layout.boxes.has("attack") and layout.boxes.attack.encloses(r):
+			if r.position.x < layout.boxes.attack.position.x + 39 or r.end.x > layout.boxes.attack.end.x - 14:
+				faults.append("weapon label crowds icon or chevron")
 		if r == layout.boxes.name and value != layout.words.name:
 			if fs != Scale.px(22, k) or not layout.words.name.begins_with(value): faults.append("premature name cut")
 		for old in ink:
@@ -38,6 +43,13 @@ class MeasuredCard extends Card:
 		ink.append(r)
 		lines.append(value)
 		super(r, value, col, font, align, fs)
+
+	func _hex(points: PackedVector2Array, col: Color, weight: float) -> void:
+		if col == RED:
+			var bounds := Rect2(points[0], Vector2.ZERO)
+			for point in points: bounds = bounds.expand(point)
+			if bounds.intersects(layout.boxes.rear): faults.append("red hex touches stern title")
+		super(points, col, weight)
 
 	func _ship(code: String, r: Rect2, dir: Vector2, col: Color) -> void:
 		hulls.append([code, dir, col])
@@ -121,6 +133,18 @@ func _geometry(s: Dictionary, hunter: bool, broad: bool) -> void:
 	var angle := absf(rad_to_deg(expected.angle_to(s.point - center)))
 	check(is_equal_approx(angle, 180.0) and R._quad_at(angle) == 2 and R._arc_bits(angle) == 1, "green point at %.2f degrees" % angle)
 	check(s.well.has_point(s.point) and not s.boxes.values().any(func(r): return r.has_point(s.point)), "green tip is visible")
+	var rear: Rect2 = s.boxes.rear
+	var bearing := absf(rad_to_deg(expected.angle_to(rear.get_center() - center)))
+	check(bearing > 150.5 and R._arc_bits(bearing) == 1, "stern title at %.2f degrees" % bearing)
+	check(s.well.encloses(s.callout) and s.callout.encloses(s.boxes.gain), "green frame contains the gain")
+	if broad:
+		check(s.callout.encloses(rear) and rear.position.y > s.point.y, "stern title below arrow in green frame")
+		for x in [rear.position.x, rear.end.x]:
+			for y in [rear.position.y, rear.end.y]:
+				var corner := rad_to_deg(expected.angle_to(Vector2(x, y) - center))
+				check(R._arc_bits(corner) == 1, "stern title corner in flank fire at %.2f degrees" % corner)
+	for key in s.boxes:
+		if key not in ["gain", "rear"]: check(not s.callout.intersects(s.boxes[key]), "green frame overlaps " + key)
 	check(s.boxes.foe.size.y > s.boxes.foe.size.x if broad else s.boxes.foe.size.x > s.boxes.foe.size.y, "hull follows form")
 
 func _guns(foe: Dictionary, bearing: float) -> Array:
@@ -167,10 +191,10 @@ func _figures(foe: Dictionary, ship: Dictionary, hunter: bool) -> void:
 	if not best.is_empty():
 		check(w.take in best.map(func(fig): return "YOU TAKE %s DMG" % fig), "kill zone damage " + w.take)
 		check(s.tips.take == "Before shields and armor.", "raw damage hover")
-	check(s.boxes.has("side") == (not side.is_empty()), "side box only with guns")
-	if not side.is_empty(): check(w.side_fig in _best(side, foe), "heaviest side gun")
+	check(s.boxes.has("side") == (not broad and not side.is_empty()), "side box only for a separate side gun")
+	if s.boxes.has("side"): check(w.side_fig in _best(side, foe), "heaviest side gun")
 	var line := "NO CANNON FIRE" if shell else ("NO GUNS" if stern.is_empty() else "TURRETS ONLY")
-	check(w.line == line and w.rear == ("SAFE FLANK" if line == "NO GUNS" else "WEAKSPOT"), "%s stern title and guns" % foe.fac)
+	check(w.line == line and w.rear == ("SAFE FLANK" if not broad and line == "NO GUNS" else "WEAKSPOT"), "%s stern title and guns" % foe.fac)
 	var turrets := "Hull damage only."
 	for gun in stern: turrets += "\n%s  %s" % [gun.n, _figure(gun, foe)]
 	check(s.tips.gain == turrets, "turrets on hover")
@@ -185,6 +209,7 @@ func _figures(foe: Dictionary, ship: Dictionary, hunter: bool) -> void:
 	check(w.has("attack") == (not t.is_empty()), "no invented warning")
 	if not t.is_empty():
 		check(w.attack == t.name.to_upper() and w.fact == t.fact, "threat name and figure")
+		if t.kind == &"gun": check(s.tips.attack == t.name and s.tips.timing == t.say, "gun name and trait hovers")
 		check(w.counter == t.counter + (" -%d%%" % t.cut if t.cut else ""), "counter figure")
 		if t.rounds: check(w.when == "%d ROUND%s" % [t.rounds, "" if t.rounds == 1 else "S"], "rounds")
 		if t.kind != &"gun" and not t.rounds: check(w.when == ("NOW" if t.kind == &"cannon" else "THIS ROUND"), "immediate threat")
@@ -249,8 +274,12 @@ func _paint() -> void:
 	var p := card.spec
 	check([p.player, Vector2.RIGHT, Card.IVORY] in card.hulls and Card.IVORY != Card.GS.GLACIER, "ivory picked ship")
 	check([p.enemy, card.layout.bow, Card.STEEL] in card.hulls, "enemy faces its kill zone")
-	check(p.rear_title in card.lines and card.layout.words.gain in card.lines, "projected facts reached the painter")
-	if p.has("hunt_clock"): check(card.diamonds == [1.0, 0.5, 0.0, 0.0], "half-filled clock: %s" % [card.diamonds])
+	check(card.layout.words.rear in card.lines and card.layout.words.gain in card.lines, "projected facts reached the painter")
+	if p.kind == &"hunter" and p.has("hunt_clock"):
+		check(card.diamonds == [1.0, 0.5, 0.0, 0.0], "half-filled clock: %s" % [card.diamonds])
+	else:
+		check("HUNT CLOCK" not in card.lines and card.diamonds.is_empty(), "no clock painted on boss")
+		check("SHIELD" in card.lines and "HULL" in card.lines, "both pool labels painted")
 	check(before == _state(), "draw is read only")
 
 func _boss(fac: String) -> void:
@@ -264,12 +293,16 @@ func _boss(fac: String) -> void:
 	check(card.spec.threat.is_empty() if foe.ab != "nova" else card.layout.words.timing == "READY IN", "cannon or no warning")
 	check(not card.layout.boxes.has("clock"), "no clock without a run clock")
 	await _paint()
+	R.RUN.hunterClock = 1.5
 	R.B.cmdENext = null
 	R.B.cmdEUsed = false
 	R.B.round = 3
 	R.bossCmdTick()
 	_figures(foe, ship, false)
 	check(card.spec.threat.kind == &"command", "announced Command wins")
+	check(card.spec.get("hunt_clock") == 1.5, "campaign boss plan carries a live run clock")
+	for data in [card.layout.boxes, card.layout.words, card.layout.tips]:
+		check(not data.has("clock"), "campaign boss has no clock box, count or reset hover")
 	await _paint()
 	R.B.round = R.B.cmdENext
 	check(_read(ship).words.when == "THIS ROUND", "Command fires this round")
@@ -283,8 +316,9 @@ func _hunter(n: int) -> void:
 	dice.seed = 4792 + n
 	var fac: String = Kit.FACTIONS[n % Kit.FACTIONS.size()]
 	var traits: Array = R.TB.HUNTER_FAC[fac].traits
+	var visit := floori(float(n) / Kit.FACTIONS.size())
 	var hunter := {"fac": fac, "name": "Valk", "title": "Marshal", "epithet": "the Late", "persona": "proud",
-		"traits": [traits[n % traits.size()]], "weak": [], "revealed": [], "adapt": ["armor"] if n % 3 == 0 else [], "scars": n % 4}
+		"traits": [traits[visit % traits.size()]], "weak": [], "revealed": [], "adapt": ["armor"] if n % 3 == 0 else [], "scars": n % 4}
 	var enemies := ["h_dominion"] if n == 5 else K.hulls(fac, 3, dice)
 	var deal := {"seed": 3100 + n, "admiral": "malek", "fleet": ["penitent", "harrow"], "fac": fac, "enemies": enemies, "hunter": hunter}
 	var plain := {}
@@ -302,6 +336,10 @@ func _hunter(n: int) -> void:
 			check(card.layout.words.clock == "1/4" and card.spec.hunt_clock == 1.5, "clock shows one full diamond and one half")
 			plain = {"spec": card.spec, "layout": card.layout}
 			await _paint()
+			if n == 5:
+				for scale_k in [0.64, 0.9, 1.15, 1.3, 1.4]:
+					_read(ship, scale_k)
+					await _paint()
 			continue
 		var unseen := _read(ship)
 		check(plain == {"spec": card.spec, "layout": unseen}, "unfound weaknesses changed Hunter %d" % n)
@@ -348,7 +386,7 @@ func _edges() -> void:
 	var saved := Scale.player
 	for vs in [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(1280, 1024), Vector2i(1440, 900), Vector2i(1024, 768)]:
 		root.size = vs
-		for factor in [1.0, 1.15, 1.3]:
+		for factor in [0.9, 1.0, 1.15, 1.3]:
 			Scale.set_player(factor)
 			var k := Scale.k_for(vs)
 			var s := _read(K.P[1], k)
