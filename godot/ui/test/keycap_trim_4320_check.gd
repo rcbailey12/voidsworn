@@ -226,6 +226,8 @@ func _check_map() -> void:
 			check(held.has_area() and not words.intersects(held) and not ui.map3d.mark_corners(ui.k).any(func(q): return q.intersects(words)), "%s: clear of its ivory brackets (%s, %s)" % [at, words, held])
 			check(not ui.map3d._icon_hits.values().any(func(r): return r.intersects(words)) and not ui.map3d._caption_hits.values().any(func(r): return r.intersects(words)),
 				"%s: and of every icon and every other name (%s)" % [at, words])
+			var bar: Control = ui.page_box.find_child("MapStatusBar", true, false)
+			check(bar != null and bar in ui.map3d.chrome, at + ": the status bar keeps the stop name clear")
 			check(Rect2(Vector2.ZERO, Vector2(size)).encloses(words) and not ui.map3d.chrome.any(func(c): return c.is_visible_in_tree() and c.get_global_rect().intersects(words)),
 				"%s: whole, and clear of the page's controls (%s)" % [at, words])
 	await _resize(SIZES[0], 1.0)

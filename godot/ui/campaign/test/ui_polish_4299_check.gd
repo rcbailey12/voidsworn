@@ -1245,7 +1245,9 @@ func _check_map_page(at: String) -> void:
 		"%s: the %d map links are framed buttons in the window" % [at, buttons.size()])
 	var jump := _named(page, "JumpAction")
 	check(jump != null and _shown(jump) == [ui._jump_lbl], at + ": the Jump button wears its words and no key")
-	var blocks: Array = [legend, links, _named(page, "BuildStrip")].filter(func(b): return b != null).map(func(b): return b.get_global_rect())
+	var bar := _named(page, "MapStatusBar")
+	check(bar != null and bar.is_visible_in_tree() and window.encloses(bar.get_global_rect()), at + ": the status bar fits")
+	var blocks: Array = [bar, legend, links, _named(page, "BuildStrip")].filter(func(b): return b != null).map(func(b): return b.get_global_rect())
 	for i in blocks.size():
 		for j in range(i + 1, blocks.size()):
-			check(not blocks[i].intersects(blocks[j]), "%s: the legend, the links and the build strip stand apart (%s, %s)" % [at, blocks[i], blocks[j]])
+			check(not blocks[i].intersects(blocks[j]), "%s: the status bar, legend, links and build strip stand apart (%s, %s)" % [at, blocks[i], blocks[j]])

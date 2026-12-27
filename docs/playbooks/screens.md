@@ -360,8 +360,11 @@ merge of main into a map branch, keeps the double-click fly.
 Ryan picked D2 on Dec 7 22:30 UTC ("agree on d2"), after his C1, C2 and C3 notes: C1's left layout with the sector header
 and a bottom-left route list, C2's fleet block with a hide control, C3's clean open right side, the Hunter only when he
 matters. Concepts: `docs/shots/issue-3275-codex/campaign_map_D2*.png`. The build (issue 3809):
-- Left column 540 design px. The sector header (sector strip with "JUMP N OF M", region, holder, "This sector: ..."
-  condition) sits on a soft scrim with no card (R578 check 4). YOUR FLEET is one raised block (silhouette, name, thin hull
+- ME-A (issue 4816). MapStatusBar shows the sector, jump, condition marks, Credits or Chorus Biomass, and CP used and
+  available. Hover for the jump count and the full condition rule. Compact hull outlines appear only while the fleet is
+  folded. The legend sits to the right or wraps below. The build strip has the bottom right to itself.
+- Left column 540 design px. Below the bar, the region name, emblem, holder and trial label sit on a soft scrim with
+  no card (R578 check 4). YOUR FLEET is one raised block (silhouette, name, thin hull
   bar, hull figures) with Refits and a framed Hide fleet control; hidden it keeps only "YOUR FLEET (N)" and Show fleet. The
   choice is remembered in `user://campaign_map.json` (`fleet_hidden`).
 - Open map between the fleet and the route block. The route block sits lower left: a NEXT JUMP line with Route details,
@@ -370,12 +373,13 @@ matters. Concepts: `docs/shots/issue-3275-codex/campaign_map_D2*.png`. The build
   outline; the map's numbered markers are ivory too. Ember stays on the Jump button.
 - The Hunter: a red diamond over his stop on the map and on his route row; pointing at his stop (or the diamond) shows a
   small callout (HUNTER, his name, what the stop is) that never changes the picked jump. The column's Hunter strip (name,
-  hunt clock, Dossier) shows only when a next jump meets him or his strike is coming; the Dossier is always in the Map key.
+  Dossier) shows only when a next jump meets him or his strike is coming. Only then and after the first battle does
+  the top bar show the Hunter clock, with the route forecast on hover. The Map key always offers the Dossier.
 - Frames and motion come from the Tier 3 kit (`t3_kit.gd`, IDENTITY for the jump map) through one adapter,
   `godot/ui/campaign/map_frames.gd`: kit frames on the fleet and route blocks, kit order wells with the held press on the
   route rows, a kit key for Hide fleet, `enter` once per arrival and the kit's shutter (`leave`) when the fleet folds.
   Reduce Motion makes both instant. Only the ivory pick bar, ivory markers, Hunter callout and header scrim are the map's.
-- Check: `godot --headless --path godot --script res://ui/campaign/test/campaign_map_d2_3809_check.gd`.
+- Check: `godot --headless --path godot --script res://ui/campaign/test/campaign_map_d2_3809_check.gd` and `map_status_bar_check.gd` in the same folder.
 
 ### Council picks: title, fonts, flagship pick, rival lines (R436, issues 1401 to 1407)
 

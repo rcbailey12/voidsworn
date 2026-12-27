@@ -311,9 +311,9 @@ func _tips() -> void:
 	await _map(false, 2)
 	check(_strip() == null and ui.teaching.current == "" and not _read("c_clock"), "wins alone never teach a clock that is not on screen (%s)" % ui.teaching.current)
 	await _map(true, 0)
-	check(_strip() != null and ui.teaching.current == "", "a strip before the first win waits for the win")
+	check(_strip() != null and not ui.hunter_strip_shown() and ui.teaching.current == "", "the name can precede the clock and its lesson")
 	await _map(true, 2)
-	check(_strip() != null and ui.teaching.current == "c_clock", "the strip brings the clock card (%s)" % ui.teaching.current)
+	check(_strip() != null and ui.hunter_strip_shown() and ui.teaching.current == "c_clock", "the bar brings the clock card (%s)" % ui.teaching.current)
 	ui.teaching._action("tip_ok", "c_clock")
 	check(_read("c_clock"), "Got it reads the clock card")
 	# The strip and both cards together: Got it on the first brings the second.
@@ -526,6 +526,9 @@ func _check_map(tag: String) -> void:
 				"%s: solid, Hunter, hollow, Maybe stand in one line (%d)" % [tag, i])
 	var links: Control = ui.page_box.find_child("MapLinks", true, false)
 	var column: Control = ui.page_box.find_child("OrdersSheet", true, false)
+	var bar: Control = ui.page_box.find_child("MapStatusBar", true, false)
+	_fits(bar, tag + ": the status bar")
+	check(not bar.get_global_rect().intersects(legend.get_global_rect()) and not bar.get_global_rect().intersects(links.get_global_rect()), tag + ": the bar clears the legend and links")
 	check(not legend.get_global_rect().intersects(links.get_global_rect()) and not legend.get_global_rect().intersects(column.get_global_rect()),
 		"%s: the legend keeps clear of the links and the column (%s, %s)" % [tag, legend.get_global_rect(), links.get_global_rect()])
 	var quits := links.find_children("SaveandQuit", "Button", true, false)
@@ -540,7 +543,10 @@ func _check_map(tag: String) -> void:
 		var card: Control = ui.teaching.hud.tipcard
 		_fits(card, tag + ": the clock card")
 		_fits(_strip(), tag + ": the Hunter strip")
-		check(_strip() != null and not card.get_global_rect().intersects(_strip().get_global_rect()), tag + ": the card does not cover the clock")
+		check(_strip() != null and not card.get_global_rect().intersects(_strip().get_global_rect()), tag + ": the card does not cover the Hunter strip")
+		var clock: Control = ui.page_box.find_child("MapStatusBar", true, false).find_child("HunterClock", true, false)
+		_fits(clock, tag + ": the clock")
+		check(clock != null and not card.get_global_rect().intersects(clock.get_global_rect()), tag + ": the card clears the clock")
 		ui.teaching._dismiss("test", false)
 	ui.teaching.disabled = true
 	await _draws_clean(tag + ", the map")

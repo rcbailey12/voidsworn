@@ -214,8 +214,10 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   check(sec.length > 4000, 'campaign_ui.gd has the Briefing layout section (the map screen)');
   const fn = name => { const at = sec.indexOf('func ' + name + '('); return at < 0 ? '' : sec.slice(at).split(/\n(?=func )/)[0]; };
   const orders = sec.slice(sec.indexOf('func _sheet_words'), sec.indexOf('func _open_overlay'));
+  const status = read('godot/ui/campaign/map_status_bar.gd');
   // Issue 3809 (Ryan's D2 pick, Dec 7): the header stays unboxed on a scrim; the fleet and route blocks take the Tier 3 kit frame.
   check(/const COL_W := 540\.0/.test(sec) && /const COL_PAD := 40\.0/.test(sec) && /MarginContainer.new/.test(fn('_briefing_column')) && /Frames\.SCRIM/.test(fn('_briefing_column')) &&
+    /"SectorHeader"/.test(fn('_briefing_column')) && /MapStatusBar\.build\(/.test(fn('_briefing_column')) &&
     /"FleetBlock"[\s\S]*Frames\.panel\(k/.test(fn('_briefing_column')) && /"RouteBlock"[\s\S]*Frames\.panel\(k/.test(fn('_briefing_column')) && !/GS\.column/.test(fn('_briefing_column')), 'D2 column: 40 px margins, unboxed sector header on a scrim, kit frames on the fleet and route blocks');
   check(/sheet_veil\.anchor_right = 0\.43/.test(m3) && /GS\.sheet_veil/.test(m3) && /0\.96/.test(gsh2), 'a smooth dark veil reaches 43 percent of the map, below its words');
   check(/#ff8a3a/.test(gsh2) && /#f0eade/.test(gsh2) && /#c4beb0/.test(gsh2) && /#969084/.test(gsh2) && /#ff559e/.test(gsh2), 'orders sheet palette matches the approved ember, text and Nemesis colors');
@@ -247,9 +249,9 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
     /rv\.add_child\(sc\)[^\n]*rv\.add_child\(_jump_button\(\)\)/.test(fn('_briefing_column')) &&
     !/_jump_button|\["then"\]/.test(fn('_route_row')), 'routes stay in number order, Route details heads the route block, and Jump stays below the list');
   check(/FleetManifest\.new/.test(cui) && /View\.faction_action\(C\)/.test(fleet) && /C\.act\("factionVerb"/.test(fleet) && !/_action_line|faction_action/.test(fn('_briefing_column')), 'the unchanged faction purchase action lives in FL5 Fleet and refits');
-  check(/GS\.sheet_pips/.test(fn('_route_row')) && /GS\.sheet_pips/.test(fn('_hunter_block')) && !/persona_d/.test(fn('_hunter_block')), 'danger and hunt use square pips; the trait sentence stays in the Dossier');
-  check(/View\.routes\(C\)/.test(sec) && /View\.hunter\(C\)/.test(sec) && /View\.hunter_dossier\(C\)/.test(sec) && /View\.sector_notes\(C\)/.test(sec) && /View\.fleet_rows\(C\)/.test(sec) && /View\.purse\(C\)/.test(sec), 'the map screen reads routes, the Nemesis, the sector, the fleet and the purse through the view');
-  check(!/\bR\[|C\.RUN\[|C\.RUN\.get\(|\bR\.get\(/.test(sec), 'the map screen reads no save field by name (everything comes through campaign_view.gd)');
+  check(/GS\.sheet_pips/.test(fn('_route_row')) && /GS\.pips\(k, f\.hunter\.clock, GS\.HUNTER/.test(status) && !/persona_d|\.clock|\["clock"\]|\.\w*pips\(/.test(fn('_hunter_block')), 'danger and hunt use square pips; the trait sentence stays in the Dossier');
+  check(/View\.routes\(C\)/.test(sec) && /View\.hunter\(C\)/.test(sec) && /View\.hunter_dossier\(C\)/.test(sec) && /View\.sector_notes\(C\)/.test(sec) && /View\.fleet_rows\(C\)/.test(sec) && /View\.purse\(C\)/.test(status), 'the map screen reads routes, the Nemesis, the sector, the fleet and the purse through the view');
+  check(!/\bR\[|C\.RUN\[|C\.RUN\.get\(|\bR\.get\(/.test(sec + status), 'the map screen reads no save field by name (everything comes through campaign_view.gd)');
   check(/func _dossier\(/.test(sec) && /func _map_key\(/.test(sec) && /func _slide_over\(/.test(sec), 'the Dossier and the Map key are the two slide-overs');
   check(/"Map detail: "/.test(sec) && /"Tips: "/.test(sec) && /Rival raiders/.test(sec) && /in range\[\/b\]/.test(sec), 'Map detail, Tips, rival raiders and cores in range live in the Map key');
   check(/func pick_route\(/.test(sec) && /KEY_KP_1/.test(cui) && /pick_route\(str\(_routes\[rn\]\["id"\]\)\)/.test(cui), 'a route is picked by its row, its number key or its stop on the map');
@@ -296,7 +298,7 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   // given no commander (hunterNodeIs(n), hunterBeh(), hunterPanelData(), hunterFull(), hunterMeetingLine()). R589 renamed them from nem.
   const resolvers = /C\.(hunterActive|ensureHunter|hunterNodeTag|hunterBattleCfg|hunterReveal|hunterClockAdd|hunterStrike)\(|C\.(hunterBeh|hunterPanelData|hunterFull|hunterMeetingLine)\(\)|C\.hunterNodeIs\([^,()]*\)/;
   check(!resolvers.test(code(view)) && /C\.hunterNodeIs\(n, N\)/.test(view) && /C\.hunterPanelData\(N\)/.test(view) && /C\.hunterWarnLine\(N\)/.test(view), 'spelling check: campaign_view.gd hands the commander it read (C.hunterRead) to the campaign rules and calls none that resolves or creates one');
-  check(!resolvers.test(code(m3)) && !resolvers.test(code(mi)) && !resolvers.test(code(sec)) && /View\.hunter_read\(C\)/.test(cui), 'spelling check: the map, its estimate and the map screen call none of them either');
+  check(!resolvers.test(code(m3)) && !resolvers.test(code(mi)) && !resolvers.test(code(sec + status)) && /View\.hunter_read\(C\)/.test(cui), 'spelling check: the map, its estimate and the map screen call none of them either');
   const cgd = read('godot/campaign/campaign.gd');
   check(/func hunterBeh\(N0 = null\)/.test(cgd) && /func hunterNodeIs\(n, N0 = null\)/.test(cgd) && /func hunterPanelData\(N0 = null\)/.test(cgd) && /var st = hunterBeh\(N\)\.get\("strike"\)/.test(cgd), 'campaign.gd lets a reader pass the commander it already read (hunterBeh, hunterNodeIs, hunterPanelData, hunterWarnLine)');
   check(/map_readonly_test\.gd/.test(read('godot/campaign/test/run_campaign_checks.sh')) && fs.existsSync(path.join(ROOT, 'godot/campaign/test/map_readonly_test.gd')), 'the behaviour check of the read-only rule (map_readonly_test.gd) runs with the Nemesis scenarios in CI');

@@ -166,7 +166,9 @@ func _desk_copy() -> void:
 	var t: Dictionary = api.R.TB
 	for figure in ["within %d hexes" % int(t["SYNC_R"]), "+%d aim" % int(t["SYNC_AIM"]), "+%d%% damage" % roundi(float(t["SYNC_DMG"]) * 100.0)]:
 		check(said.contains(figure), "its hover states the rule's own figure: " + figure)
-	var line: String = ui._condition_line({"cond_n": "Dark sector", "cond_d": ""})
+	_new_run("sunward")
+	C.RUN.map.cond = "dark"
+	var line: String = CampaignUI.MapStatusBar.facts(C, false, false).rule
 	check(line.contains("Ships inside a nebula are 15 harder to hit"), "the Dark sector line says who is harder to hit (%s)" % line)
 	sections += 1
 
@@ -439,12 +441,12 @@ func _map_layout(at: String) -> void:
 	ui._dirty = true
 	await frames(4)
 	var strip: Control = ui.page_box.find_child("BuildStrip", true, false)
-	var purse: Control = ui.page_box.find_child("MapPurse", true, false)
-	check(strip != null and purse != null, at + ": the map shows the build strip and the purse")
-	if strip == null or purse == null: return
-	check(not strip.get_global_rect().intersects(purse.get_global_rect()), "%s: the strip clears the purse (%s, %s)" % [at, strip.get_global_rect(), purse.get_global_rect()])
+	var bar: Control = ui.page_box.find_child("MapStatusBar", true, false)
+	check(strip != null and bar != null and bar.find_child("MapCurrency", true, false) != null, at + ": the map shows the build strip and purse in the bar")
+	if strip == null or bar == null: return
+	check(not strip.get_global_rect().intersects(bar.get_global_rect()), "%s: the strip clears the bar (%s, %s)" % [at, strip.get_global_rect(), bar.get_global_rect()])
 	check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(strip.get_global_rect()), at + ": the strip is inside the window")
-	if float(root.size.x) / root.size.y > 1.7: check(absf(strip.get_global_rect().get_center().y - purse.get_global_rect().get_center().y) <= 1.5, at + ": the strip keeps the purse's line")
+	check(absf(strip.get_global_rect().end.x - root.size.x + ui.px(CampaignUI.MAP_EDGE)) <= 1.5, at + ": the strip takes the free right edge")
 	sections += 1
 
 

@@ -909,7 +909,10 @@ func row_hover_checks(C, ui) -> void:
 	check(route_index >= 0, "M1 has an unselected route with hover details")
 	if route_index >= 0:
 		var picked: String = ui.picked
-		await check_row_hover(ui._rows[route_index]["btn"], ui.page_box.find_child("OrdersSheet", true, false), "M1 route")
+		var sheet: Control = ui.page_box.find_child("OrdersSheet", true, false)
+		var bar: Control = ui.page_box.find_child("MapStatusBar", true, false)
+		check(bar != null and sheet.get_global_rect().position.y > bar.get_global_rect().end.y, "M1 route column starts below the status bar")
+		await check_row_hover(ui._rows[route_index]["btn"], sheet, "M1 route")
 		check(ui.picked == picked, "M1 hovering a route keeps the selected stop")
 	C.act("fleetScreen"); await frames()
 	var manifest = ui.fleet_manifest

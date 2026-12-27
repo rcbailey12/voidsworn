@@ -65,6 +65,12 @@ func _covered(tag: String) -> void:
 	await _frames(4)
 	var boxes := _boxes()
 	_check(boxes.size() >= 3, "%s the column shows its header, fleet and route boxes (%d)" % [tag, boxes.size()])
+	var bar: Control = ui._rail_host.find_child("MapStatusBar", true, false)
+	_check(bar != null and bar in ui.map3d.chrome and bar.is_visible_in_tree(), tag + ": the map reserves the status bar")
+	if bar != null:
+		_check(not boxes.any(func(box): return box[1].intersects(bar.get_global_rect())), tag + ": the column clears the bar")
+		_check(bar.find_children("FleetOutlines", "", true, false).size() == int(ui.fleet_hidden), tag + ": only folded fleets have outlines")
+		boxes.append([bar.name, bar.get_global_rect()])
 	var hits: Array = []
 	var chart = ui.map3d
 	for id in chart._nodes:
