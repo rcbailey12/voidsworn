@@ -7,6 +7,7 @@
 # 4. battle voice: a real rules battle (scenario s1, both sides on the game's AI) played event by event through the voice.
 # 5. the story layer attached to a real campaign (stub battles) for whole runs: no errors, every battle and run recorded,
 #    and the campaign's own state never touched (the run and profile hash the same with and without the story attached).
+# 6. issue 4857: the build kept with every finished run, the Threat seals per faction and admiral, and the 18 faction feats.
 # Prints PASS or FAIL per check; exit code 0 only when all pass.
 extends SceneTree
 
@@ -38,6 +39,11 @@ func _initialize() -> void:
 	t_titles()
 	t_career()
 	t_allies()
+	t_builds()
+	t_old_profile()
+	t_seals()
+	t_level()
+	t_feats()
 	t_voice()
 	t_campaign(runs)
 	t_finale_new_run()
@@ -358,10 +364,270 @@ func t_career() -> void:
 	ok(str(c3.flagship_paint("glasswrights").get("id", "")) == "mourning_pearl" and c3.arc_unlocks() == ["i_carrier_a"], "arcs: paint switched on and unlock reported")
 	c3.set_paint("glasswrights", false)
 	ok(c3.flagship_paint("glasswrights").is_empty() and c3.P["chronicle"].size() == 2, "arcs: paint switched off; two Chronicle rows")
-	ok(c3.all_medals().size() == 17, "arcs: 11 medals plus 6 arc medals")
+	ok(c3.all_medals().size() == 35, "arcs: 11 medals, 18 faction feats and 6 arc medals")
 	for p in [c.save_path, c.save_path + ".bak"]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+# ---------------------------------------------------------------- 6. builds, Threat seals and faction feats (issue 4857)
+
+func _career() -> RefCounted:
+	var c = Career.new()
+	c.persist = false
+	return c
+
+
+func _ship(uid: String, over := {}) -> Dictionary:
+	var s := {"uid": uid, "tpl": "warden", "name": "Ship " + uid, "mk": 1, "hp": 30, "mods": [], "cap": {"full_name": "Captain " + uid, "rank": 0, "perks": []}}
+	s.merge(over, true)
+	return s
+
+
+# A won battle with the fields a real one has. mine and foes are merged over each unit in turn.
+func _fight(over := {}, mine := [{}, {}], foes := [{}]) -> Dictionary:
+	var units := []
+	for i in mine.size(): units.append({"id": "p%d" % i, "side": "player", "name": "P%d" % i, "dead": false}.merged(mine[i], true))
+	for i in foes.size(): units.append({"id": "e%d" % i, "side": "enemy", "name": "E%d" % i, "dead": true}.merged(foes[i], true))
+	units.append({"id": "w0", "side": "player", "isSq": true, "parent": "p0"})
+	return {"cfg": {"kind": "battle"}, "units": units, "usage": {}, "round": 5, "over": "win", "finished": true}.merged(over, true)
+
+
+func _hit(source: String, target: String, weapon := "battery", kill := true, hull := 10.0) -> Dictionary:
+	return {"attacker_ship_id": "p0" if source == "w0" else source, "source_unit_id": source, "target_ship_id": target, "weapon_id": weapon,
+		"hull_applied": hull, "is_killing_blow": kill}
+
+
+func _wipe(path: String) -> void:
+	for p in [path, path + ".bak"]:
+		if FileAccess.file_exists(p): DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+func t_builds() -> void:
+	var c = Career.new()
+	c.save_path = "user://story_test_builds.json"
+	c.persist = true
+	_wipe(c.save_path)
+	var lead := _ship("a", {"tpl": "cathedral", "name": "Cold Watch", "mk": 3, "mods": ["prow", "hangar"], "cap": {"full_name": "Osric Rennick", "rank": 4, "perks": ["hunter"]}})
+	var lost := _ship("b")
+	var run := {"t0": 4857, "admiral": "vex", "fac": "sunward", "sector": 3, "flagUid": "a", "aspect": "storm", "relics": ["compass"], "heat": ["h_flag", "h_hunted"],
+		"boons": [{"id": "s_arc", "r": 2}, {"id": "i_brace", "r": 0}], "fleet": [lead, lost]}
+	c.note_level(run, "veteran")
+	c.record_battle(run, _fight({"boonStats": {"s_arc": 3, "i_brace": 4, "gone": 90}}, [{"ship": lead}, {"ship": lost}]), "win")
+	run["fleet"] = [lead]   # the campaign strikes a lost ship before the story layer hears of the battle
+	c.note_level(run, "veteran")
+	c.record_battle(run, _fight({"boonStats": {"s_arc": 2.0}}, [{"ship": lead}, {"ship": lost, "dead": true}, {"dead": true, "reinf": true, "ship": _ship("ally")}]), "win")
+	c.record_run_end(run, true, "", false, 30.0, true)
+	var want := {"v": 1, "aspect": "storm", "boons": [{"id": "s_arc", "tier": 2}, {"id": "i_brace", "tier": 0}], "relics": ["compass"],
+		"heat": {"score": 3, "mods": ["h_flag", "h_hunted"]}, "difficulty": "veteran", "playtest_all": true,
+		"fleet": [{"hull": "cathedral", "name": "Cold Watch", "mk": 3, "refits": ["prow", "hangar"], "captain": "Osric Rennick", "rank": 4, "perks": ["hunter"], "survived": true},
+			{"hull": "warden", "name": "Ship b", "mk": 1, "refits": [], "captain": "Captain b", "rank": 0, "perks": [], "survived": false}],
+		"top_boon": {"id": "s_arc", "count": 5}}
+	var kept: Dictionary = c.P["history"][0]["build"]
+	ok(kept == want, "builds: a won run keeps its whole build %s" % str(kept))
+	lead["mods"].append("late"); run["relics"].append("late"); run["heat"].append("h_cmd")
+	ok(kept == want, "builds: later changes to the run never reach the kept build")
+	var c2 = Career.new()
+	c2.save_path = c.save_path
+	c2.load_profile()
+	var back: Dictionary = Career.build_of(c2.P["history"][0])
+	ok(JSON.parse_string(JSON.stringify(back)) == JSON.parse_string(JSON.stringify(want)), "builds: the build survives a save and a load")
+	var before := JSON.stringify([c2.P["history"], c2.P["seals"], c2.P["medals"]])
+	c2.record_run_end(run, true, "", false, 30.0, true)
+	ok(JSON.stringify([c2.P["history"], c2.P["seals"], c2.P["medals"]]) == before, "builds: the same run end after a reload records nothing twice")
+	_wipe(c.save_path)
+	# a defeat: the campaign has emptied the fleet, and the build still says who fought
+	var d = _career()
+	var fall := {"t0": 1, "admiral": "vex", "fac": "sunward", "sector": 2, "fleet": []}
+	d.record_battle(fall, _fight({}, [{"ship": lead, "dead": true}, {"ship": lost, "dead": true}, {"ship": _ship("c"), "dead": true, "fled": true}]), "loss")
+	var fb: Dictionary = d.record_run_end(fall, false)["build"]
+	ok(fb["fleet"].map(func(x): return [x["name"], x["survived"]]) == [["Cold Watch", false], ["Ship b", false]] and fb["top_boon"] == {} and fb["aspect"] == "" and fb["difficulty"] == "",
+		"builds: a defeat shows the ships that fell and invents nothing else %s" % str(fb))
+	# the 40 run cap drops the row, never the seal or the feat
+	var e = _career()
+	var best := {"t0": 100, "admiral": "nekhet", "fac": "eclipse", "sector": 3, "heat": e_all_mods(), "fleet": [_ship("z")]}
+	e.record_run_end(best, true)
+	for i in 45: e.record_run_end({"t0": 200 + i, "admiral": "nekhet", "fac": "eclipse", "sector": 1}, false)
+	ok(e.P["history"].size() == 40 and e.P["history"].all(func(r): return not r["victory"] and r["build"]["v"] == 1) and e.P["medals"].has("feat_eclipse_siphon")
+		and e.best_threat("facs", "eclipse", "standard") == 9 and e.best_threat("admirals", "nekhet", "standard") == 9,
+		"builds: the history cap drops an old win but keeps its Threat seal and its feat")
+
+
+func e_all_mods() -> Array:
+	return ["h_flag", "h_hunted", "h_elite", "h_undying", "h_coffers", "h_repair", "h_cmd"]
+
+
+# A profile from before builds and seals, with a run still under way.
+func t_old_profile() -> void:
+	var c = Career.new()
+	c.save_path = "user://story_test_old_profile.json"
+	_wipe(c.save_path)
+	var old := {"v": 3, "admirals": {"vex": {"runs": 2, "wins": 1, "best": 3, "battles": 9, "kills": 20, "lost": 1, "titles": {}, "last_title": "", "flagships": []}},
+		"medals": {"victor": {"count": 1, "first": 5, "note": ""}}, "won_facs": ["sunward"], "totals": {"runs": 2, "wins": 1, "battles": 9, "kills": 20, "lost": 1, "flag_kills": 1},
+		"history": [{"t": 5, "fac": "sunward", "admiral": "vex", "victory": true, "sector": 3, "battles": 9}, {"t": 6, "fac": "sunward", "admiral": "vex", "victory": false, "sector": 1, "build": "broken"}],
+		"live": {"key": "77:vex", "fac": "sunward", "admiral": "vex", "sector": 1, "sector_lost": 0, "sector_battles": 1, "battles": 1, "kills": 1, "lost": 0, "unscarred": 1,
+			"kind": {}, "fire": {}, "aim": 0, "ram": 0, "ord": {}, "ab": {}, "cmd": 0}, "chronicle": [], "arc_rewards": {}, "paint_on": {}}
+	var f := FileAccess.open(c.save_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(old))
+	f.close()
+	c.load_profile()
+	ok(c.P["history"].size() == 2 and int(c.P["totals"]["runs"]) == 2 and not c.P["history"][0].has("build"), "old profile: loads whole, and an old row gains no build")
+	var blank := {"v": 0, "aspect": "", "boons": [], "relics": [], "heat": {"score": 0, "mods": []}, "difficulty": "", "playtest_all": false, "fleet": [], "top_boon": {}}
+	ok(c.P["history"].all(func(r): return Career.build_of(r) == blank), "old profile: a missing or damaged build reads as blank")
+	ok(Career.build_of({"build": {"v": 1.0, "aspect": 7, "relics": ["compass"], "fleet": null}}) == blank.merged({"v": 1, "relics": ["compass"]}, true),
+		"old profile: a half damaged build keeps its good parts")
+	var bent: Dictionary = Career.build_of({"build": {"v": 1.0, "heat": {"score": 6.0}, "boons": [null, {"id": "s_arc", "tier": 0}], "fleet": ["x"]}})
+	ok(bent == blank.merged({"v": 1, "heat": {"score": 6, "mods": []}, "boons": [{"id": "s_arc", "tier": 0}]}, true) and bent["heat"]["score"] is int, "old profile: damage inside a part of the build is mended too")
+	bent["heat"]["mods"].append("x")
+	ok(Career.build_of({}) == blank, "old profile: a blank build is a fresh copy each time")
+	ok(c.best_threat("facs", "sunward", "standard") == -1 and c.P["medals"].size() == 1, "old profile: an old win gains no made-up seal or feat")
+	var run := {"t0": 77, "admiral": "vex", "fac": "sunward", "sector": 3, "fleet": [_ship("a")], "boons": [{"id": "s_arc", "r": 0}]}
+	c.note_level(run, "veteran")
+	c.record_battle(run, _fight({"boonStats": {"s_arc": 2}}), "win")
+	var row: Dictionary = c.record_run_end(run, true)
+	ok(int(row["battles"]) == 2 and row["build"]["top_boon"] == {"id": "s_arc", "count": 2} and row["build"]["difficulty"] == "", "old profile: a run already under way finishes with only what was seen")
+	ok(c.best_threat("facs", "sunward", "veteran") == -1 and c.best_threat("facs", "sunward", "standard") == 0, "old profile: that run cannot claim Veteran for battles nobody saw")
+	for bad in [{}, {"facs": [], "admirals": null}, {"facs": {"sunward": "x"}}, {"facs": {"sunward": {"standard": "9"}}}]:
+		var p: Dictionary = old.duplicate(true)
+		p["seals"] = bad
+		c.P = c._migrate(p)
+		var none: bool = c.best_threat("facs", "sunward", "standard") == -1
+		c.record_run_end({"t0": 78, "admiral": "vex", "fac": "sunward", "sector": 3}, true)
+		ok(none and c.best_threat("facs", "sunward", "standard") == 0 and c.best_threat("admirals", "vex", "standard") == 0, "old profile: damaged seals read as none and mend on the next win %s" % str(bad))
+	_wipe(c.save_path)
+
+
+func t_seals() -> void:
+	var steps := {-1: "none", 0: "bronze", 2: "bronze", 3: "silver", 5: "silver", 6: "gold", 8: "gold", 9: "crown", 12: "crown"}
+	ok(steps.keys().all(func(n): return Career.threat_seal(n) == steps[n]), "seals: none, then Bronze at 0, Silver at 3, Gold at 6 and Crown at 9")
+	var C = CampaignScript.new()
+	C.load_tables()
+	var c0 = _career()
+	ok(C.HEAT.keys().all(func(id): return c0.threat_score([id]) == int(C.heatLevel([id])) and c0.threat_score([id]) > 0) and C.HEAT.size() == e_all_mods().size()
+		and c0.threat_score(e_all_mods()) == 9 and C.heatLevel(e_all_mods()) == 9.0 and c0.threat_score(["gone"]) == 0, "seals: the Threat score is the campaign's own, 9 with every modifier on")
+	var heats := [[[], 0, "bronze"], [["h_hunted", "h_flag"], 3, "silver"], [["h_hunted", "h_undying", "h_flag", "h_cmd"], 6, "gold"], [e_all_mods(), 9, "crown"], [["h_flag"], 9, "crown"]]
+	var bad := []
+	var t := [0]   # in a list, because a lambda copies a plain number and every run needs a start time of its own
+	for fac in C.RUN_FACTIONS:
+		var ids: Array = C.ADMIRALS.keys().filter(func(id): return C.ADMIRALS[id].get("fac", "sunward") == fac)
+		for level in ["standard", "veteran"]:
+			var other := "veteran" if level == "standard" else "standard"
+			var c = _career()
+			var end := func(admiral: String, heat: Array, won: bool, quit := false) -> void:
+				t[0] += 1
+				var run := {"t0": t[0], "admiral": admiral, "fac": fac, "sector": 3, "heat": heat, "fleet": []}
+				c.note_level(run, level)
+				c.record_battle(run, _fight(), "win")
+				c.record_run_end(run, won, "", quit)
+			end.call(ids[0], e_all_mods(), false)
+			end.call(ids[0], e_all_mods(), false, true)
+			for kind in [["facs", fac], ["admirals", ids[0]]]:
+				if Career.threat_seal(c.best_threat(kind[0], kind[1], level)) != "none": bad.append([fac, level, "a defeat or a stand-down paid a seal"])
+			for h in heats:
+				end.call(ids[0], h[0], true)
+				for kind in [["facs", fac], ["admirals", ids[0]]]:
+					var n: int = c.best_threat(kind[0], kind[1], level)
+					if n != h[1] or Career.threat_seal(n) != h[2]: bad.append([kind, level, h, n])
+			end.call(ids[1], ["h_hunted", "h_flag"], true)
+			if c.best_threat("admirals", ids[1], level) != 3 or c.best_threat("facs", fac, level) != 9: bad.append([fac, level, "a second admiral has a seal of their own"])
+			if c.best_threat("facs", fac, other) != -1 or c.P["seals"]["facs"].keys() != [fac]: bad.append([fac, level, "another level or faction was paid"])
+	ok(bad.is_empty() and t[0] == 96, "seals: every faction and admiral climbs 0, 3, 6, 9 on its own level, and only by winning %s" % str(bad.slice(0, 4)))
+
+
+class LevelHost extends Node:
+	var level := "veteran"
+	func ai_level() -> String: return level
+
+
+# The level is the one the battle was set up at, and one Standard battle makes the whole run Standard.
+func t_level() -> void:
+	var host := LevelHost.new()
+	var S = StoryScript.new()
+	host.add_child(S)
+	var C = CampaignScript.new()
+	C.load_tables()
+	C.fixed_clock = true
+	S.attach(C, false)
+	C.newRun("vex", "sunward")
+	var fight := func(set_up: String, at_end: String) -> String:
+		host.level = set_up
+		C.battle_requested.emit()
+		host.level = at_end
+		C.B = _fight({"campaignResult": "win"})
+		C.changed.emit()
+		return S.career.P["live"]["difficulty"]
+	ok(fight.call("veteran", "standard") == "veteran", "level: a change on the result card does not count")
+	ok(fight.call("standard", "veteran") == "standard" and fight.call("veteran", "veteran") == "standard", "level: one Standard battle makes the run Standard for good")
+	ok(int(S.career.P["live"]["battles"]) == 3, "level: every battle was recorded once")
+	host.free()
+
+
+# Each feat: the least that earns it, then runs or battles that fall one short.
+func t_feats() -> void:
+	var boss := {"cfg": {"kind": "boss"}}
+	var fire := func(p: int, s: int) -> Dictionary: return {"usage": {"fire": {"Port flank": p, "Starboard flank": s, "Prow": 40}}}
+	var ab := func(id: String, n: int) -> Dictionary: return {"usage": {"ab": {id: n}}}
+	var foes := func(n: int) -> Array: return range(n).map(func(_i): return {})
+	var fleet := func(marks: Array) -> Dictionary: return {"fleet": marks.map(func(mk): return _ship("m", {"mk": mk}))}
+	var linked := func(ids: Array) -> Dictionary: return {"boons": ids.map(func(id): return {"id": id, "r": 0})}
+	var down := {"dead": true, "ship": _ship("x", {"mk": 3})}
+	var B := {
+		"feat_sunward_flank": [[_fight(fire.call(7, 5))], [_fight(fire.call(7, 4))]],
+		"feat_sunward_names": [[_fight(boss)], [_fight(boss, [{}, {"dead": true}]), _fight()]],
+		"feat_meridian_ion": [[_fight({"usage": {"ion": 10}})], [_fight({"usage": {"ion": 9}})]],
+		"feat_meridian_formation": [[_fight({}, [{}, {}], foes.call(6))], [_fight({}, [{}, {}], foes.call(5)), _fight({}, [{}, {"dead": true}], foes.call(6))]],
+		"feat_hullbreakers_bow": [[_fight({"usage": {"ram": 3}})], [_fight({"usage": {"ram": 2}})]],
+		"feat_hullbreakers_toll": [[_fight({"combat_events": [_hit("p0", "e0", "ram"), _hit("p1", "e1", "ram")]}, [{}, {}], foes.call(2))],
+			[_fight({"combat_events": [_hit("p0", "e0", "ram"), _hit("p1", "e1", "ram", false), _hit("p1", "e1"), _hit("e1", "p0", "ram")]}, [{}, {}], foes.call(2)),
+			_fight({"combat_events": [_hit("p0", "e0", "ram"), _hit("p1", "e1", "ram")]}, [{}, {"reinf": true}], foes.call(2))]],
+		"feat_hullbreakers_claim": [[_fight(boss.merged({"round": 3}))], [_fight(boss.merged({"round": 4})), _fight({"round": 3})]],
+		"feat_chorus_swarm": [[_fight({"combat_events": [_hit("w0", "e0"), _hit("w0", "e1"), _hit("w0", "e2")]}, [{}, {}], foes.call(3))],
+			[_fight({"combat_events": [_hit("w0", "e0"), _hit("w0", "e1"), _hit("p0", "e2")]}, [{}, {}], foes.call(3)),
+			_fight({"combat_events": [_hit("w0", "e0"), _hit("w0", "e1"), _hit("w0", "e2")]}, [{}, {}], [{}, {}, {"isSq": true}])]],
+		"feat_chorus_harvest": [[_fight({}, [{}, {}], foes.call(8))], [_fight({}, [{}, {}], foes.call(7)), _fight({}, [{}, {}], foes.call(7) + [{"isSq": true}, {"fled": true}])]],
+		"feat_glasswrights_whole": [[_fight({"combat_events": [_hit("p0", "e0"), _hit("e0", "p0", "battery", false, 0.0), _hit("e0", "w0")]})],
+			[_fight(), _fight({"combat_events": [_hit("p0", "e0"), _hit("e0", "p0", "battery", false, 1.0)]})]],
+		"feat_glasswrights_jump": [[_fight(ab.call("blink", 3))], [_fight(ab.call("blink", 2)), _fight(ab.call("phase", 3))]],
+		"feat_eclipse_return": [[_fight({}, [{}, {"risen": 2}])], [_fight({}, [{}, {"risen": 2, "dead": true}]), _fight({}, [{}, {}], [{"risen": 2, "dead": false}])]],
+		"feat_eclipse_fold": [[_fight(ab.call("phase", 3))], [_fight(ab.call("phase", 2))]]}
+	var R := {
+		"feat_sunward_muster": [[fleet.call([1, 1, 1, 1, 1])], [fleet.call([1, 1, 1, 1])]],
+		"feat_meridian_grade": [[fleet.call([2, 3, 2, 1])], [fleet.call([2, 2, 1, 1])]],
+		"feat_chorus_strain": [[linked.call(["d_jugg", "s_arc", "d_hunter"])], [linked.call(["d_jugg", "s_arc", "L_ember"])]],
+		"feat_glasswrights_polish": [[fleet.call([1, 3])], [fleet.call([2, 2])]],
+		"feat_eclipse_siphon": [[{"heat": ["h_hunted", "h_cmd"]}], [{"heat": ["h_hunted"]}, {}]]}
+	var rows: Array = Career.new().medals_data["medals"].filter(func(m): return m.has("fac"))
+	var tables: Dictionary = JSON.parse_string(_read("res://rules/data/tables.json"))["tables"]
+	var texts := {}
+	for m in rows:
+		texts[m["n"]] = true
+		texts[m["d"]] = true
+	ok(rows.size() == 18 and texts.size() == 36 and tables["RUN_FACTIONS"].all(func(f): return rows.filter(func(m): return m["fac"] == f).size() == 3)
+		and rows.all(func(m): return m["id"].begins_with("feat_" + m["fac"]) and m["glyph"].length() == 1 and m["d"].split(" ").size() <= 16 and (B if m["on"] == "battle" else R).has(m["id"])),
+		"feats: three for each of the six factions, each with its own name, short rule and test")
+	ok(B.size() + R.size() == 18, "feats: every test case is a feat in medals.json")
+	ok(tables["BOONS"].keys().all(func(id): return tables["BOONS"][id].has("duo") == id.begins_with("d_")), "feats: every linked protocol id starts with d_")
+	var bad := []
+	var t := 0
+	for m in rows:
+		var id: String = m["id"]
+		var cases: Array = (B if m["on"] == "battle" else R)[id]
+		for i in 2:
+			for case in cases[i]:
+				for how in ["plain", "lost", "other"]:   # "lost": the battle or the run is not won. "other": another faction flies it.
+					t += 1
+					var c = _career()
+					var run := {"t0": t, "admiral": "vex", "fac": m["fac"] if how != "other" else ("chorus" if m["fac"] != "chorus" else "eclipse"), "sector": 3, "fleet": []}
+					if m["on"] == "battle": c.record_battle(run, case.duplicate(true), "win" if how != "lost" else "retreat")
+					else:
+						run.merge(case.duplicate(true), true)
+						c.record_battle(run, _fight({}, [{}, down]), "win")   # a ship the last battle cost never counts as flying
+						c.record_run_end(run, how != "lost")
+						if how == "lost":
+							run["t0"] = -t
+							c.record_run_end(run, false, "", true)
+					if c.P["medals"].has(id) != (i == 0 and how == "plain"): bad.append([id, "earned" if i == 0 else "one short", how])
+	ok(bad.is_empty() and t > 100, "feats: %d battles and runs award each feat only when it is truly earned %s" % [t, str(bad.slice(0, 6))])
 
 
 # ---------------------------------------------------------------- 4. battle voice
@@ -468,6 +734,16 @@ func t_voice() -> void:
 	var close: String = rv.closing(win)
 	print("      s1: %d events, %d voice lines, result %s: %s" % [n_ev, got.size(), str(api.view().get("over")), str(got.map(func(l): return l["moment"]))])
 	ok(api.phase == "over" and got.size() >= 1 and close != "", "voice: a real battle plays through with admiral lines (%d)" % got.size())
+	# issue 4857: the feats read these fields, so a real battle must still write them
+	var RB: Dictionary = api.R.B
+	var hits: Array = RB["combat_events"]
+	var wings: Array = RB["units"].filter(func(u): return u["isSq"]).map(func(u): return u["id"])
+	var hurt: bool = hits.any(func(h): return h["target_side"] == "player" and h["hull_applied"] > 0 and not wings.has(h["target_ship_id"]))
+	var real: Dictionary = Career.battle_facts(RB)
+	ok(not hits.is_empty() and hits.all(func(h): return h.has_all(["target_ship_id", "attacker_ship_id", "source_unit_id", "weapon_id", "hull_applied", "is_killing_blow"])),
+		"feats: a real battle's %d hit records carry every field the feats read" % hits.size())
+	ok(hurt and real["untouched"] == 0 and real["ab_evasive"] == float(RB["usage"]["ab"]["evasive"]) and real["rounds"] == int(RB["round"])
+		and api.R.ARC_USAGE_KEY["P"] == "Port flank" and api.R.ARC_USAGE_KEY["S"] == "Starboard flank", "feats: a real battle gives real facts %s" % str(real))
 	t_voice_live()
 
 
@@ -667,6 +943,7 @@ func t_campaign(runs: int) -> void:
 	var recorded_runs := 0
 	var same := true
 	var battles_seen := 0
+	var builds := []
 	for i in runs:
 		var seed := 1000 + i
 		var hashes: Array = []
@@ -701,8 +978,16 @@ func t_campaign(runs: int) -> void:
 				battles_seen += int(S.career.P["totals"]["battles"])
 				if int(S.career.P["totals"]["runs"]) != 1 or S.career.P["history"].size() != 1:
 					bad += 1
+				var ended: Dictionary = C.page["data"]["run"]
+				var row: Dictionary = S.career.P["history"][0]
+				var b: Dictionary = row["build"]
+				var flying: Array = b["fleet"].filter(func(x): return x["survived"])
+				if b["fleet"].is_empty() or flying.map(func(x): return x["name"]) != ended["fleet"].map(func(x): return x["name"]) \
+						or b["aspect"] != str(ended["aspect"]) or b["boons"].size() != ended["boons"].size() or b["relics"] != ended["relics"] or b["playtest_all"] != C.playtestAll():
+					builds.append([i, b])
 				S.free()
 		same = same and hashes[0] == hashes[1]
 	ok(bad == 0, "campaign: %d whole runs with the story attached end cleanly and each records one run (%d battles recorded)" % [runs, battles_seen])
+	ok(builds.is_empty(), "campaign: every whole run keeps its real build and the ships that fought it %s" % str(builds.slice(0, 1)))
 	ok(same, "campaign: the campaign's run, profile and screens are identical with and without the story attached")
 	ok(battles_seen > 0 and recorded_runs == runs, "campaign: battles and run ends reach the career profile")

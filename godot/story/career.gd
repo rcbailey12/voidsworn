@@ -8,7 +8,10 @@ extends RefCounted
 # Battle input (record_battle): the rules' B after a campaign battle (fields the rules already keep: cfg, units with side,
 # dead, fled, isSq, flagship, hunterFlag, captured; usage with kind, fire, aim, ram, board, cap, ord, ab, cmd), plus the run.
 # Run input (record_run_end): the campaign's run dictionary at its end screen (fac, admiral, sector, stats, fleet, flagUid,
-# heat, t0) and whether it was a victory.
+# heat, t0, aspect, boons, relics) and whether it was a victory.
+#
+# Issue 4857: each history row keeps a "build" (BUILD_BLANK), read through build_of. P.seals keeps the highest Threat won per
+# faction and per admiral, apart from the capped history: {"facs" or "admirals": {id: {"standard" or "veteran": score}}}.
 
 const SaveRename = preload("res://campaign/save_rename.gd")   # R589, R590: the Wave 3 medal id and faction id renames for old profiles
 const SAVE_PATH := "user://voidsworn_career.json"
@@ -18,9 +21,14 @@ const SAVE_PATH := "user://voidsworn_career.json"
 #    stems (arc_voidsworn_1, sit:by_enemy:voidsworn:corsair), which stay valid unchanged.
 const VERSION := 3
 const HISTORY_MAX := 40
+const BUILD_VERSION := 1
+# A build with nothing in it. v 0 marks a run from before builds were kept, so a screen can say so and never guess.
+const BUILD_BLANK := {"v": 0, "aspect": "", "boons": [], "relics": [], "heat": {"score": 0, "mods": []}, "difficulty": "",
+	"playtest_all": false, "fleet": [], "top_boon": {}}
 
 var titles_data: Dictionary = {}
 var medals_data: Dictionary = {}
+var threat_rows: Dictionary = {}   # the rules' HEAT table (story.gd hands it over; read from the tables when it has not)
 var P: Dictionary = {}          # the profile
 var save_path := SAVE_PATH
 var persist := false            # write the file on every change (the game); tests and bot runs keep it in memory
@@ -50,7 +58,7 @@ static func _json(path: String) -> Dictionary:
 static func default_profile() -> Dictionary:
 	return {"v": VERSION, "admirals": {}, "medals": {}, "history": [], "live": {}, "won_facs": [],
 		"totals": {"runs": 0, "wins": 0, "battles": 0, "kills": 0, "lost": 0,  "flag_kills": 0}, "chronicle": [],
-		"arc_rewards": {}, "paint_on": {}}
+		"arc_rewards": {}, "paint_on": {}, "seals": {"facs": {}, "admirals": {}}}
 
 
 # ---------------------------------------------------------------- faction arcs (cosmetic rewards; data/arcs.json)
@@ -240,6 +248,8 @@ func _migrate(d: Dictionary, renamed: Array = []) -> Dictionary:
 	for k in base["totals"].keys():
 		if not (d["totals"].get(k) is float or d["totals"].get(k) is int):
 			d["totals"][k] = 0
+	for kind in base["seals"]:
+		if not d["seals"].get(kind) is Dictionary: d["seals"][kind] = {}
 	d["v"] = VERSION
 	return d
 
@@ -340,10 +350,19 @@ func note_sector(run: Dictionary) -> void:
 		L["sector_battles"] = 0
 
 
+# The enemy AI level of the battle about to be recorded: "standard", "veteran", or "" when nobody knows. A run counts as
+# Veteran only when every battle was. One Standard battle settles it.
+func note_level(run: Dictionary, level: String) -> void:
+	var L := _live(run)
+	var was := str(L.get("difficulty", "")) if float(L["battles"]) > 0 else level
+	L["difficulty"] = level if was == level else ("standard" if "standard" in [was, level] else "")
+
+
 # One finished campaign battle. result: "win", "loss" or "retreat".
 func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary:
 	var L := _live(run)
 	note_sector(run)
+	L["down"] = []   # the ships this battle cost: the campaign has already struck them from run.fleet
 	var lost := 0
 	var kills := 0
 	var alive := 0
@@ -357,6 +376,7 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 			if _t(u.get("reinf")): continue
 			if dead:
 				lost += 1
+				if u.get("ship") is Dictionary: L["down"].append(_ship_row(u["ship"], false))
 				if str(L.get("first_lost", "")) == "" and str(u.get("name", "")) != "":
 					L["first_lost"] = str(u["name"])
 			elif not dead and not _t(u.get("fled")):
@@ -372,6 +392,8 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 	_addmap(L["fire"], us.get("fire"))
 	_addmap(L["ord"], us.get("ord"))
 	_addmap(L["ab"], us.get("ab"))
+	if not L.has("boons"): L["boons"] = {}   # a run already under way when builds arrived
+	_addmap(L["boons"], B.get("boonStats"))
 	for k in ["aim", "ram", "cmd"]:
 		_add(L, k, us.get(k, 0) if us.get(k) != null else 0)
 	_add(L, "battles", 1)
@@ -404,6 +426,9 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 		var hunter_dead: bool = run.get("hunter") is Dictionary and _t(run["hunter"].get("dead"))
 		if hunter_kill and int(run.get("sector", 1)) >= 3 and hunter_dead:
 			award("hunter_slain")
+		var facts := battle_facts(B)
+		facts.merge({"boss": int(kind == "boss" or flag_kill), "kills": kills, "lost": lost})
+		_award_feats("battle", str(run.get("fac", "")), facts)
 	if float(T["kills"]) >= 100 and not P["medals"].has("centurion"):
 		award("centurion")
 	save_profile()
@@ -420,6 +445,137 @@ static func _t(x) -> bool:
 	if x is String:
 		return x != ""
 	return true
+
+
+# ---------------------------------------------------------------- faction feats (issue 4857; medals.json rows with a fac)
+
+# What the battle feats read, all from fields the rules already keep: units, usage and the hit records (combat_events). A
+# battle without hit records (a stand-in fight, an older save) shows no ram or wing kills and never counts as untouched.
+static func battle_facts(B: Dictionary) -> Dictionary:
+	var ours := {}
+	var wings := {}
+	var foes := {}
+	var out := {"rounds": int(B.get("round", 99)), "risen": 0, "ram_kills": 0, "wing_kills": 0}
+	for u in B.get("units", []):
+		if not (u is Dictionary) or _t(u.get("reinf")): continue
+		var id := str(u.get("id", ""))
+		if str(u.get("side", "")) != "player":
+			if not _t(u.get("isSq")): foes[id] = true
+		elif _t(u.get("isSq")): wings[id] = true
+		else:
+			ours[id] = true
+			if u.get("risen") != null and not _t(u.get("dead")): out["risen"] += 1
+	var hits: Array = B["combat_events"] if B.get("combat_events") is Array else []
+	var hurt := 0.0
+	for e in hits:
+		if ours.has(e.get("target_ship_id")): hurt += float(e.get("hull_applied", 0))
+		elif foes.has(e.get("target_ship_id")) and _t(e.get("is_killing_blow")):
+			if wings.has(e.get("source_unit_id")): out["wing_kills"] += 1
+			elif e.get("weapon_id") == "ram" and ours.has(e.get("attacker_ship_id")): out["ram_kills"] += 1
+	out["untouched"] = int(not hits.is_empty() and hurt <= 0.0)
+	var us: Dictionary = B["usage"] if B.get("usage") is Dictionary else {}
+	for k in ["ram", "ion"]: out[k] = float(us[k]) if _t(us.get(k)) else 0.0
+	var fire: Dictionary = us["fire"] if us.get("fire") is Dictionary else {}
+	out["flank"] = float(fire.get("Port flank", 0)) + float(fire.get("Starboard flank", 0))
+	for k in (us["ab"] if us.get("ab") is Dictionary else {}): out["ab_" + str(k)] = float(us["ab"][k])
+	return out
+
+
+# What the run feats read from a won run's build.
+static func run_facts(build: Dictionary) -> Dictionary:
+	var home: Array = build["fleet"].filter(func(s): return s["survived"])
+	return {"threat": build["heat"]["score"], "ships": home.size(), "mk2": home.filter(func(s): return s["mk"] >= 2).size(),
+		"mk3": home.filter(func(s): return s["mk"] >= 3).size(), "linked": build["boons"].filter(func(b): return b["id"].begins_with("d_")).size()}
+
+
+# Every feat of this faction whose facts reach each "need" and stay within each "cap".
+func _award_feats(on: String, fac: String, facts: Dictionary) -> void:
+	for m in medals_data.get("medals", []):
+		if fac == "" or m.get("fac") != fac or m.get("on") != on: continue
+		var need: Dictionary = m.get("need", {})
+		var cap: Dictionary = m.get("cap", {})
+		if need.keys().all(func(k): return float(facts.get(k, 0)) >= float(need[k])) and cap.keys().all(func(k): return float(facts.get(k, INF)) <= float(cap[k])):
+			award(str(m["id"]))
+
+
+# ---------------------------------------------------------------- the build of a finished run, and Threat seals (issue 4857)
+
+static func _ids(list) -> Array:
+	return list.filter(func(x): return x is String) if list is Array else []
+
+
+static func _ship_row(s: Dictionary, survived: bool) -> Dictionary:
+	var cap: Dictionary = s["cap"] if s.get("cap") is Dictionary else {}
+	return {"hull": str(s.get("tpl", "")), "name": str(s.get("name", "")), "mk": int(s.get("mk", 1)), "refits": _ids(s.get("mods")),
+		"captain": str(cap.get("full_name", "")), "rank": int(cap.get("rank", 0)), "perks": _ids(cap.get("perks")), "survived": survived}
+
+
+# The build for a run at its end screen. The fleet is every ship still flying, then the ships the last battle cost.
+func _build(run: Dictionary, L: Dictionary, playtest_all: bool) -> Dictionary:
+	var boons := []
+	var top := {}
+	for b in (run["boons"] if run.get("boons") is Array else []):
+		if not (b is Dictionary) or not b.get("id") is String: continue
+		boons.append({"id": b["id"], "tier": int(b.get("r", 0))})
+		var n := int(L.get("boons", {}).get(b["id"], 0))
+		if n > int(top.get("count", 0)): top = {"id": b["id"], "count": n}
+	var fleet := []
+	for s in run.get("fleet", []):
+		if s is Dictionary: fleet.append(_ship_row(s, true))
+	var mods := _ids(run.get("heat"))
+	return {"v": BUILD_VERSION, "aspect": str(run["aspect"]) if run.get("aspect") is String else "", "boons": boons, "relics": _ids(run.get("relics")),
+		"heat": {"score": threat_score(mods), "mods": mods}, "difficulty": str(L.get("difficulty", "")), "playtest_all": playtest_all,
+		"fleet": fleet + L.get("down", []), "top_boon": top}
+
+
+# A history row's build, safe to draw. A row from before builds, or a damaged part of one, reads as BUILD_BLANK.
+static func build_of(row: Dictionary) -> Dictionary:
+	var out: Dictionary = _fit(row.get("build"), BUILD_BLANK)
+	for k in ["boons", "fleet"]: out[k] = out[k].filter(func(x): return x is Dictionary)
+	return out
+
+
+# x where it has the shape of blank, and a copy of blank where it does not. A saved number comes back whole.
+static func _fit(x, blank):
+	if blank is Dictionary and not blank.is_empty():
+		var out := {}
+		for k in blank: out[k] = _fit(x.get(k) if x is Dictionary else null, blank[k])
+		return out
+	if blank is int and x is float: return int(x)
+	return x if typeof(x) == typeof(blank) else (blank.duplicate() if blank is Array or blank is Dictionary else blank)
+
+
+# The campaign's heatLevel(): the points of each Threat modifier added up, 9 with all seven on.
+func threat_score(mods: Array) -> int:
+	if threat_rows.is_empty() and not mods.is_empty():
+		threat_rows = _json("res://rules/data/tables.json").get("tables", {}).get("HEAT", {})
+	var total := 0
+	for id in mods: total += int(threat_rows.get(id, {}).get("w", 0))
+	return total
+
+
+# The seal for the highest Threat won. Below 0 means not won yet.
+static func threat_seal(score: int) -> String:
+	if score < 0: return "none"
+	return "crown" if score >= 9 else ("gold" if score >= 6 else ("silver" if score >= 3 else "bronze"))
+
+
+# The highest Threat won, or -1. kind: "facs" or "admirals". difficulty: "standard" or "veteran".
+func best_threat(kind: String, id: String, difficulty: String) -> int:
+	var row = P.get("seals", {}).get(kind, {}).get(id)
+	var n = row.get(difficulty) if row is Dictionary else null
+	return int(n) if n is int or n is float else -1
+
+
+# A win whose level nobody knows counts as Standard, so a Veteran seal is always a run fought on Veteran throughout.
+func _note_seals(fac: String, admiral: String, build: Dictionary) -> void:
+	var level := "veteran" if build["difficulty"] == "veteran" else "standard"
+	for pair in [["facs", fac], ["admirals", admiral]]:
+		var rows: Dictionary = P["seals"][pair[0]]
+		if pair[1] == "": continue
+		var best := maxi(best_threat(pair[0], pair[1], level), int(build["heat"]["score"]))
+		if not rows.get(pair[1]) is Dictionary: rows[pair[1]] = {}
+		rows[pair[1]][level] = best
 
 
 # ---------------------------------------------------------------- titles
@@ -493,7 +649,7 @@ const LEGACY_PLAYTIME_CAP_MS := 6.0 * 3600000.0
 
 
 # Called once per run, at its end screen. Returns the summary row it added to the history.
-func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", abandoned := false, active_mins = null) -> Dictionary:
+func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", abandoned := false, active_mins = null, playtest_all := false) -> Dictionary:
 	var L := _live(run)
 	if bool(L.get("ended", false)):
 		return P["history"][P["history"].size() - 1] if P["history"].size() > 0 else {}
@@ -516,6 +672,10 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", a
 		A["flagships"].append(fname)
 		if A["flagships"].size() > 12:
 			A["flagships"] = A["flagships"].slice(A["flagships"].size() - 12)
+	var build := _build(run, L, playtest_all)
+	if victory and not abandoned:
+		_note_seals(fac, adm_id, build)
+		_award_feats("run", fac, run_facts(build))
 	var T: Dictionary = P["totals"]
 	if not abandoned: _add(T, "runs", 1)
 	if victory:
@@ -540,7 +700,7 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", a
 			mins = maxi(1, int(round(wall_ms / 60000.0)))
 	var row := {"t": int(Time.get_unix_time_from_system()), "admiral": adm_id, "admiral_name": admiral_name, "fac": fac, "victory": victory,
 		"abandoned": abandoned, "sector": int(run.get("sector", 1)), "battles": int(L["battles"]), "kills": int(L["kills"]), "lost": int(L["lost"]),
-		"title": title["id"], "title_name": title["name"], "flagship": fname, "mins": mins}
+		"title": title["id"], "title_name": title["name"], "flagship": fname, "mins": mins, "build": build}
 	P["history"].append(row)
 	if P["history"].size() > HISTORY_MAX:
 		P["history"] = P["history"].slice(P["history"].size() - HISTORY_MAX)

@@ -23,6 +23,7 @@ var prompt_rename := false      # do not auto-stack Name your flagship over Sect
 var _last_B = null              # the last battle B already recorded
 var _held_B = null              # the battle B being played
 var _awaiting := false          # a campaign battle is being played
+var _level := ""                # the enemy AI level that battle was set up at ("" when nobody knows)
 var _run_ended_key := ""
 var _prompted_key := ""
 var _ui_layer: Node = null
@@ -52,6 +53,7 @@ func _init() -> void:
 			ADM[id] = {"n": str(a.get("n", id)), "fac": str(a.get("fac", "sunward")), "doc": str(a.get("doc", ""))}
 		for id in T.get("FACTIONS", {}):
 			FAC[id] = {"n": str(T["FACTIONS"][id].get("n", id)), "glow": str(T["FACTIONS"][id].get("glow", "#d0a64b"))}
+		career.threat_rows = T.get("HEAT", {})
 		FACS = T.get("RUN_FACTIONS", ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"])
 
 
@@ -83,8 +85,16 @@ func attach(campaign, persist := true) -> void:
 		C.battle_requested.connect(_on_battle)
 
 
+# The host reads the setting (campaign_host.gd). Taken when the battle is set up: that is the level its enemy fleet was rolled
+# at, and a change on the result card must not count.
+func _host_level() -> String:
+	var host := get_parent()
+	return str(host.ai_level()) if host != null and host.has_method("ai_level") else ""
+
+
 func _on_battle() -> void:
 	_awaiting = true
+	_level = _host_level()
 	if C.B is Dictionary and not is_same(C.B, _last_B):
 		_held_B = C.B
 
@@ -106,7 +116,9 @@ func _on_changed() -> void:
 		if run == null and pd.get("run") is Dictionary:
 			run = pd["run"]
 		if run is Dictionary:
+			career.note_level(run, _level if _level != "" else _host_level())
 			career.record_battle(run, B, B["campaignResult"])
+		_level = ""
 	if C.RUN is Dictionary:
 		career.note_sector(C.RUN)
 	# the run's end screen
@@ -118,7 +130,7 @@ func _on_changed() -> void:
 			var outcome: Dictionary = C.page.data
 			var active_mins: Variant = (outcome["mins"] if outcome["mins"] != null else -1) if outcome.has("mins") else null
 			var row: Dictionary = career.record_run_end(run, bool(outcome.get("victory", false)),
-				admiral_name(str(run.get("admiral", ""))), bool(outcome.get("abandoned", false)), active_mins)
+				admiral_name(str(run.get("admiral", ""))), bool(outcome.get("abandoned", false)), active_mins, C.playtestAll())
 			if not row.is_empty():
 				title_earned.emit(row)
 	for id in career.take_new_medals():
