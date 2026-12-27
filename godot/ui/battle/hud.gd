@@ -575,7 +575,7 @@ func _build_ledger() -> void:
 		if n == "plan":
 			_toggle_plan()
 			return
-		if ledger.plan_compact and n in ["deck_collapse", "log_collapse"]:
+		if (ledger.plan_compact and n == "deck_collapse") or (ledger.plan_folds_log and n == "log_collapse"):
 			_close_plan()
 			if not (deck_collapsed if n == "deck_collapse" else log_collapsed): return
 		action.emit(n, arg))
@@ -1145,7 +1145,10 @@ func set_plan(spec: Dictionary) -> void:
 
 func _toggle_plan() -> void:
 	if _plan_spec.is_empty() or _menu_up() or is_key_bindings_open(): return
-	_plan_open = not plan_card.visible
+	if plan_card.visible:
+		_close_plan()
+		return
+	_plan_open = true
 	if _full_log_visible(): toggle_log()
 	_hide_tips()
 	_layout()
@@ -1163,23 +1166,25 @@ func _show_threats() -> bool:
 
 
 func _sync_plan() -> void:
+	if not is_instance_valid(plan_card): return
 	var allowed := _show_threats()
 	ledger.focus_mode = Control.FOCUS_ALL if allowed and not _plan_spec.is_empty() else Control.FOCUS_NONE
 	var show_plan := _plan_open and allowed and not _full_log_visible()
 	if show_plan and plan_card.spec != _plan_spec:
 		plan_card.setup_spec(_plan_spec, k)
 	plan_card.visible = show_plan
+	if not show_plan: plan_card.hot = false
 	if not plan_card.visible and ledger.plan_bottom > 0:
 		ledger.plan_bottom = 0
 		ledger.mark()
 
 
 func _plan_rect() -> Rect2:
-	return plan_card.get_global_rect() if plan_card.is_visible_in_tree() else Rect2()
+	return plan_card.get_global_rect() if is_instance_valid(plan_card) and plan_card.is_visible_in_tree() else Rect2()
 
 
 func handle_escape() -> bool:
-	if plan_card.visible:
+	if is_instance_valid(plan_card) and plan_card.visible:
 		_close_plan()
 		return true
 	if target_card != null and target_card.is_pinned():
@@ -1241,7 +1246,7 @@ func _append_target_card_blockers(out: Array) -> void:
 		out.append(comms.get_global_rect())
 	if watch_rect().has_area():
 		out.append(watch_rect())
-	if plan_card.visible:
+	if is_instance_valid(plan_card) and plan_card.visible:
 		out.append(_plan_rect())
 
 
@@ -1518,6 +1523,8 @@ func _seat_watch() -> void:
 	var corners := Rect2(0.0, 0.0, view.end.x, maxf(maxf(ledger.turn_r.end.y, ledger.menu_r.end.y), ledger.foe_r.end.y))
 	var home := Vector2(view.get_center().x - threat_pill.size.x * 0.5, corners.end.y + gap)
 	var at := clear_tip_position(home, threat_pill.size, view, panels + [corners], gap)
+	if not at.is_finite():
+		at = clear_tip_position(home, threat_pill.size, view.grow(gap), panels, s(6))
 	threat_pill.position = (at if at.is_finite() else home).round()
 
 
@@ -3347,17 +3354,25 @@ func _layout() -> void:
 	ledger.ensure_layout()
 	var right := _safe_band().y - s(Ledger.MARGIN)
 	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
+	var under_foe := below
 	below = _under_watch(below)
-	if plan_card.visible:
-		var home := Vector2(right - plan_card.size.x, below).round()
-		var bottom := home.y + plan_card.full_height + s(6)
+	if is_instance_valid(plan_card) and plan_card.visible:
+		var bottom := below + plan_card.full_height + s(6)
 		if ledger.plan_bottom != bottom:
 			ledger.plan_bottom = bottom
 			ledger.mark()
 			_sync_target_card_dock()
 			_layout_log()
-		var top: float = ledger.log_r.position.y if ledger.log_r.has_area() else ledger.right_deck_top_raw()
-		plan_card.fit_above_deck(bottom > top and threat_pill.visible and threat_pill.info == _plan_spec.threat)
+		var top: float = ledger.stack_top() - s(6)
+		# A second row can cost the armed ship its diagram. Try the space above the enemy panel.
+		if below > under_foe and top - below < BattlePlanCard.TIGHT_HEIGHT * k:
+			var band := Rect2(0, 0, vs.x, under_foe)
+			var high := clear_tip_position(threat_pill.position, threat_pill.size, band, ledger.blockers, s(6))
+			if high.is_finite():
+				threat_pill.position = high
+				below = _under_watch(under_foe)
+		plan_card.fit_above_deck(top - below, k, _plan_spec.threat.is_empty() or (threat_pill.visible and threat_pill.info == _plan_spec.threat))
+		var home := Vector2(right - plan_card.size.x, below).round()
 		var avoid: Array = ledger.blockers + [watch_rect(), target_card.pinned_rect()]
 		var bounds := Rect2(Vector2.ZERO, vs)
 		var at := clear_tip_position(home, plan_card.size, bounds, avoid, s(6))
@@ -3445,7 +3460,7 @@ func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 	var pref := Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), top_y)
 
 	var avoid: Array[Rect2] = []
-	if plan_card.visible:
+	if is_instance_valid(plan_card) and plan_card.visible:
 		avoid.append(_plan_rect())
 	for r_var in ledger.blockers:
 		var r: Rect2 = r_var

@@ -4609,6 +4609,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			var C = _command(str(e["id"]), _event_unit(e))
 			_log("%s is preparing %s. It strikes next round." % [_name(e["unit"]), str(C.get("n", e["id"]))], "e")
 			hud.set_watch(_watch_info(true))   # issue 4799: the pill comes with the sound and stays until the Command strikes
+			hud.set_plan(_plan_info(true))
 			_event_sfx(e)
 			await wait(float(PACE["banner"]) + 140.0)
 		"command":
@@ -9201,7 +9202,7 @@ func _on_key_event(e: InputEventKey) -> void:
 		_set_cinematic(false)
 		return
 	if k == KEY_ESCAPE:
-		if hud is HUD and hud.plan_card.visible and hud.handle_escape():
+		if hud is HUD and is_instance_valid(hud.plan_card) and hud.plan_card.visible and hud.handle_escape():
 			return
 		if hud.get("log_open") == true and hud.get("_log_follow_folded") != true:
 			sfx.play("ui_cancel")
@@ -13919,8 +13920,8 @@ var _plan_last := {}
 var _watch_hold := false
 
 
-func _plan_info() -> Dictionary:
-	if batches.is_empty() and not _watch_hold and api != null and _api_join():
+func _plan_info(warned := false) -> Dictionary:
+	if (warned or (batches.is_empty() and not _watch_hold)) and api != null and _api_join():
 		_plan_last = HUD.BattlePlanCard.spec_for(_R(), sel)
 	return _plan_last
 

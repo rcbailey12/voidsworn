@@ -35,6 +35,10 @@ func _run() -> void:
 	_check(not h.plan_card.visible, "closed at first handover")
 	PillCheck._warn(R)
 	_show(b, b.sel)
+	b._watch_hold = true
+	await b._play_event(R.events.filter(func(e): return e.t == "command_warning").back())
+	_check(h._plan_spec.threat == h.threat_pill.info and h.threat_pill.info.get("kind") == &"command", "warning and plan update in the same batch")
+	b._watch_hold = false
 	_feed(b)
 	await _settled_hud()
 	_check(h.watch_rect().has_area() and not h.plan_card.visible, "a warning never opens the plan")
@@ -45,6 +49,7 @@ func _run() -> void:
 		await _entries(b, true)
 		await _layers(b)
 		await _matrix(b)
+		await _stack(b)
 		await _departure(b, false)
 		await _hunter(b)
 		_check(actions.is_empty() and behind.clicks == 0, "board clicks %d, battle actions %s" % [behind.clicks, actions])
@@ -101,7 +106,7 @@ func _entries(b: Bare, boss: bool) -> void:
 	if boss:
 		_check(l.marks.any(func(m): return m.get("id") == "crown" and row.encloses(m.r)), "KEEL crown inside the boss row")
 	else:
-		_check("Weakness" in l.hits[l.hit_at(row.get_center())].tip, "Hunter hover retained")
+		_check(l.hits[l.hit_at(row.get_center())].tip == l._hunter_tip(), "Hunter hover retained")
 		h.set_watch({})
 		h.label_blockers()   # cache a clean ledger before opening the card alone
 		_check(h._lb_simple, "no other overlay to invalidate the label cache")
@@ -120,10 +125,14 @@ func _entries(b: Bare, boss: bool) -> void:
 		_click(card.get_center())
 		_check(h.plan_card.visible, "the diagram is read only")
 		_click(card.position + h.plan_card.layout.boxes.close.get_center() * h.k)
-		_check(not h.plan_card.visible, "close X")
+		_check(not h.plan_card.visible and not h.plan_card.hot, "close X clears hover")
 		entry[0].grab_focus()
 		_key(KEY_ENTER)
 		_check(h.plan_card.visible, entry[2] + " opens with focus and Enter")
+		_key(KEY_ENTER)
+		_check(not h.plan_card.visible and not entry[0].has_focus(), "toggle clears focus")
+		entry[0].grab_focus()
+		_key(KEY_SPACE)
 		h.plan_card.grab_focus()
 		_key(KEY_SPACE)
 		_check(not h.plan_card.visible, "focused close X")
@@ -239,6 +248,70 @@ func _matrix(b: Bare) -> void:
 	h.hide_tipcard()
 	h.set_legend("", "", [])
 	_item("MATRIX", "12 window and scale pairs with and without target")
+
+
+func _stack(b: Bare) -> void:
+	var h: Hud = b.hud
+	var pin: Dictionary = b._ship_card_info(b._plan_last.unit)
+	var spec: Dictionary = b._plan_last.duplicate(true)
+	spec.threat = {}
+	var expanded := false
+	var log_only := false
+	for armed in [-1, 0]:
+		b.armed = armed
+		_feed(b)
+		for pair in WINDOWS:
+			root.size = Vector2i(pair[0], pair[1])
+			Scale.set_player(pair[2])
+			h._rebuild()
+			await _settled_hud()
+			var l: Hud.Ledger = h.ledger
+			_check(l.ship.weapons.size() == 5 and l._armed().is_empty() == (armed < 0), "five-gun fixture and prompt")
+			for hunter in [false, true]:
+				h.set_hunter({"name": "Marshal Valk"} if hunter else {})
+				for warned in [false, true]:
+					h.set_watch(b._watch_last if warned else {})
+					h.set_plan(b._plan_last if warned else spec)
+					for pinned in [false, true]:
+						if pinned: h.pin_target(pin, Vector2(root.size) * 0.5)
+						else: h.unpin_target()
+						var where := "%s armed %d hunter %s warning %s pin %s" % [pair, armed, hunter, warned, pinned]
+						_stack_case(h, false, where + " closed")
+						var guns := l.weapons_r
+						_stack_case(h, true, where + " open")
+						if l.plan_folds_log and not l.plan_compact:
+							_check(guns == l.weapons_r, where + " folding the log alone suffices")
+							log_only = true
+						if pinned and l.plan_compact and not expanded:
+							var button := l.log_r.position + Vector2(12, 12)
+							_check("Expand the battle log" in l.hits[l.hit_at(button)].tip, "pinned compact log button")
+							_click(button)
+							h._layout()
+							_check(not h.plan_card.visible and h.is_target_pinned() and not l.pin_log_open and not l.plan_compact, "log restores stack and keeps pin")
+							expanded = true
+	_check(expanded, "exercised the pinned log button")
+	_check(log_only, "exercised folding only the log")
+	h.unpin_target()
+	b.armed = -1
+	_feed(b)
+	if not h.plan_card.visible: h._toggle_plan()
+	_item("STACK", "five guns, armed prompt, both enemy rows, warning and pin combinations")
+
+
+func _stack_case(h: Hud, opened: bool, where: String) -> void:
+	if h.plan_card.visible != opened: h._toggle_plan()
+	h._layout()
+	var l: Hud.Ledger = h.ledger
+	var rect := h._plan_rect()
+	var pill := h.watch_rect()
+	_check(rect.has_area() == opened and l.log_r.has_area(), where + " plan and log visibility")
+	_check(l.log_r.end.y <= l.right_deck_top_raw() and not l.log_r.intersects(l.foe_r), where + " log between foe and guns")
+	for obstacle: Rect2 in l.blockers + [h.target_card.pinned_rect()]:
+		if not obstacle.has_area(): continue
+		_check(not pill.intersects(obstacle), where + " pill overlaps " + str(obstacle))
+		_check(not rect.intersects(obstacle), where + " plan overlaps " + str(obstacle))
+	if opened:
+		_check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(rect) and not rect.intersects(pill), where + " plan in bounds and clear of pill")
 
 
 func _departure(b: Bare, fled: bool) -> void:

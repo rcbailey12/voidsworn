@@ -111,6 +111,7 @@ var boss_name := ""
 var plan_row := Rect2()
 var plan_bottom := 0.0
 var plan_compact := false
+var plan_folds_log := false
 var rows: Array = []
 var ship := {}
 var ship_doll_hull_rect := Rect2()   # issue 3370 run 4: the H8-1 ship card's hull outline (section labels sit inside it)
@@ -558,13 +559,14 @@ func _clear_layout() -> void:
 
 func layout() -> void:
 	_lay_out()
-	# Keep the player's deck and log choices. Borrow the existing compact layout only while
-	# the diagram would cover the stack. The next layout always starts from their choices.
-	plan_compact = plan_bottom > 0 and plan_bottom > (log_r.position.y if log_r.has_area() else right_deck_top_raw())
-	if plan_compact:
+	# Fold the log first. Only borrow the compact deck if one line still hits the diagram.
+	plan_folds_log = plan_bottom > 0 and plan_bottom > stack_top()
+	var folded_top := log_r.end.y - px(31) if log_r.has_area() else right_deck_top_raw()
+	plan_compact = plan_folds_log and plan_bottom > folded_top
+	if plan_folds_log:
 		var deck := deck_collapsed
 		var folded := log_collapsed
-		deck_collapsed = true
+		deck_collapsed = deck or plan_compact
 		log_collapsed = true
 		_lay_out()
 		deck_collapsed = deck
@@ -784,6 +786,10 @@ func docked_card() -> Rect2:
 func _strips_floor() -> float:
 	var raised := _raised_card()
 	return raised.position.y if raised.has_area() else ship_r.position.y
+
+
+func stack_top() -> float:
+	return log_r.position.y if log_r.has_area() else right_deck_top_raw()
 
 
 func right_deck_top_raw() -> float:
@@ -1053,7 +1059,7 @@ func _top_right(r: Rect2) -> Rect2:
 		var row := Rect2(xr - used - nw, y - px(2), used + nw, line_h)
 		var live := str(hunter.get("state", "")) == ""
 		if live and boss_name == "": plan_row = row
-		_hit(row, "plan" if live else "", null, _hunter_tip() + ("\nOpen Battle Plan." if live else ""))
+		_hit(row, "plan" if live else "", null, _hunter_tip())
 		y += line_h
 
 	var content_r := _fit_corner(Rect2(r.position, Vector2(r.size.x, y - r.position.y)), first_word)
@@ -2343,9 +2349,11 @@ func _log(right: float, bottom: float, w: float) -> void:
 	var latest := _lines(str(entries[-1]), f_body, 17, w - px(24)) if not folded and not entries.is_empty() else PackedStringArray()
 	var wrapped := latest.size() > 1 and px(67 + shown * 26) <= room_h
 	var h := px(31 if folded else 41 + (shown + int(wrapped)) * 26)
+	# The guns set the bottom edge. A folded log that cannot fit under the enemy goes beside it.
+	if room_h < h:
+		right = foe_r.position.x - px(LOG_GAP)
+		w = minf(px(240), right - maxf(rail_r.end.x, turn_r.end.x) - px(LOG_GAP))
 	log_r = Rect2(right - w, bottom - h, w, h)
-	if foe_r.has_area() and log_r.position.y < foe_r.end.y + px(8):
-		log_r.position.y = foe_r.end.y + px(8)
 	var x := log_r.position.x + px(12)
 	var y := log_r.position.y + px(5)
 	# Issue 4302: a darker veil under every word, feathered wide on the three free sides so no box edge shows; short below,
@@ -2719,7 +2727,7 @@ func _gui_input(e: InputEvent) -> void:
 			elif h.act == "fleet_collapse":
 				fleet_collapsed = not fleet_collapsed
 				mark()
-			elif h.act == "log_collapse" and target_pinned and not log_collapsed:
+			elif h.act == "log_collapse" and target_pinned and not log_collapsed and not plan_compact:
 				pin_log_open = not pin_log_open
 				mark()
 			else:

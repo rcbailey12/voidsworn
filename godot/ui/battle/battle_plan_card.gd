@@ -13,6 +13,7 @@ const INK := Color("#090c10")
 const IVORY := Kit.UiF2.HULL_FILL
 const STEEL := Color("#b8c3ce")
 const GREEN := GS.VERD
+const TIGHT_HEIGHT := 62.0 + 156.0 + 5.0  # heading, diagram and bottom inset
 var spec := {}
 var layout := {}
 var ships := {}
@@ -32,6 +33,7 @@ static func spec_for(R, picked_id: String) -> Dictionary:
 	return p
 
 func setup_spec(p: Dictionary, scale_k := 1.0) -> void:
+	hot = false
 	spec = p
 	var masks := {}
 	visible = not spec.is_empty()
@@ -115,12 +117,15 @@ static func seats(p: Dictionary, tight := false) -> Dictionary:
 		tips.attack = t.name if t.kind == &"gun" else t.say
 		tips.timing = t.say
 		tips.counter = t.when_tip
-	return {"bounds": Rect2(0, 0, 500, y + (5 if tight else 67)), "head": Rect2(4, 4, 492, 54), "well": well, "bar": bar, "callout": callout,
+	return {"bounds": Rect2(0, 0, 500, TIGHT_HEIGHT if tight else y + 67), "head": Rect2(4, 4, 492, 54), "well": well, "bar": bar, "callout": callout,
 		"boxes": boxes, "words": words, "tips": tips, "bow": bow, "point": point, "wide": wide, "spans": spans}
 
-# A tall stack of guns can leave room for the diagram but not a second copy of the warning above it.
-func fit_above_deck(tight: bool) -> void:
-	if _tight == tight: return
+# Never trim a unique threat. A tall stack can borrow space from an empty or repeated strip.
+func fit_above_deck(room: float, scale_k: float, can_trim: bool) -> void:
+	var tight := can_trim and room < full_height
+	var fit := minf(scale_k, maxf(1.0, room / TIGHT_HEIGHT)) if tight else scale_k
+	if _tight == tight and is_equal_approx(k, fit): return
+	k = fit
 	_tight = tight
 	layout = seats(spec, tight)
 	custom_minimum_size = layout.bounds.size * k
