@@ -2566,8 +2566,8 @@ func _update_lookahead() -> void:
 		var boss_only := bool(C.hunterBossOnly(View.hunter_read(C)))
 		if not L.is_empty():
 			tip.append("Hunter clock %s of %s now, %s after %s." % [C.numstr(now), C.numstr(float(L["clock_max"])), C.numstr(after), here])
-			if L["arms"]: tip.append("This jump fills the clock and arms his strike: your next fight is his.")
 			var meeting_start := tip.size()
+			if L["arms"]: tip.append("This jump fills the clock and arms his strike: your next fight is his.")
 			if L["hunter_here"]:
 				if boss_only:
 					tip.append("The Hunter waits at %s for a flagship rematch (filled diamond: certain now)." % here)
@@ -2579,7 +2579,7 @@ func _update_lookahead() -> void:
 					tip.append("The Hunter waits at %s for a flagship rematch, jump %d on the safest way (%s)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"]), h_mark])
 				else:
 					tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (%s)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"]), h_mark])
-			# The way on can forecast a meeting even while the clock is absent.
+			# Keep the strike warning and meeting on Route details when the clock is absent.
 			_look_ui["meeting"] = _wrap_words(" ".join(PackedStringArray(tip.slice(meeting_start))))
 		var NN = View.hunter(C)
 		if not NN.is_empty() and NN["strike"]: tip.append("Strike incoming: his fleet is coming, and your next fight is his.")
@@ -2608,7 +2608,7 @@ func _update_lookahead() -> void:
 
 
 # Issue 4030 R3: the hidden look-ahead lines' sentences, gathered on the Route details button's hover: the ways on, the
-# repair warning for a hurt fleet and any later meeting when the bar has no clock.
+# repair warning for a hurt fleet and any strike warning or later meeting when the bar has no clock.
 func _details_tip() -> void:
 	var det = _look_ui.get("details")
 	if det == null or not is_instance_valid(det): return

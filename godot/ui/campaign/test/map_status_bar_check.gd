@@ -52,6 +52,7 @@ func _run() -> void:
 	else:
 		await _conditions()
 		await _teaching()
+		await _strike_warning()
 		for window in Windows:
 			for scale in [0.90, 1.00, 1.30]:
 				root.size = window
@@ -190,6 +191,20 @@ func _teaching() -> void:
 	C.RUN.mapTrial = false
 	await _draw_page()
 	check(_shown("MapTrialStatus").is_empty(), "trial label absent on ordinary maps")
+
+
+func _strike_warning() -> void:
+	_start()
+	C.ensureHunter().met = 0
+	for arms in [true, false]:
+		tag = "hidden clock, arms=%s" % arms
+		C.RUN.hunterClock = float(C.HUNTER_CLOCK) - 0.5 if arms else 0.0
+		await _draw_page()
+		check(ui._lookahead(ui.picked).arms == arms, "picked fight has the expected strike forecast")
+		check(_shown("HunterClock").is_empty(), "no clock before the strike is armed")
+		var tip := _one("RouteDetails").tooltip_text
+		check(tip.contains("This jump fills the clock and arms his strike") == arms, "Route details warns only on the arming jump")
+		check("Hunter clock" not in tip, "Route details omits the clock counts")
 
 
 func _clock(expected: bool) -> void:
