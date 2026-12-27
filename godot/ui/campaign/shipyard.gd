@@ -34,6 +34,7 @@ const RefitOfferCard := preload("res://ui/campaign/refit_offer_card.gd")
 const Dialog := preload("res://ui/campaign/t3_dialog.gd")
 const BuildStrip := preload("res://ui/campaign/build_strip.gd")
 const RewardCard := preload("res://ui/campaign/reward_card.gd")
+const YardOffers := preload("res://ui/campaign/yard_offers.gd")
 
 const TRACK_W := 176.0           # design px: the compare tracks' column beside the 280 px arc diagram on the bench
 const TRACKS := ["hull", "shield", "volley", "speed"]
@@ -125,6 +126,9 @@ var _cap_right_col: VBoxContainer
 var _cap_chips_col: VBoxContainer
 var _cap_tiles_row: HBoxContainer
 var _bench_well: PanelContainer
+var _plan_stack: VBoxContainer
+var _offers: YardOffers
+var _offer_pick := -1
 var _compare_tracks: VBoxContainer
 var _funds_slot: Control
 var _arm_well: PanelContainer
@@ -875,8 +879,17 @@ func _mount_plan(on: bool) -> void:
 	# With the plan up the tracks stand beside the orders, and Full specs opens under both, so no order moves.
 	var lower: Control = _action_well.get_parent()
 	lower.size_flags_vertical = SIZE_FILL if on else SIZE_EXPAND_FILL
-	_reparent(_bench_well, lower if on else _insp_body_host, 0 if on else _strip.get_index() + 1)
+	_plan_stack.visible = on
+	_action_well.size_flags_vertical = SIZE_SHRINK_BEGIN if on else SIZE_EXPAND_FILL
+	_reparent(_bench_well, _plan_stack if on else _insp_body_host, 0 if on else _strip.get_index() + 1)
 	_reparent(_arm_well, _insp_body_host if on else lower, -1 if on else 0)
+	if _active_tab == "drydock" and _offers == null:
+		_offers = YardOffers.new()
+		_offers.setup(self)
+	if is_instance_valid(_offers):
+		_reparent(_offers, _plan_stack if on and _available >= 1400 else _insp_body_host)
+		_offers.visible = _active_tab == "drydock" and not _offers.hexes.is_empty()
+		if _offers.visible: _offers.preview_pick()
 	_seat_plan()
 	_lay_plan()
 
@@ -1154,7 +1167,7 @@ func _get_topdown_portrait(ship: Dictionary) -> Dictionary:
 
 
 func _build_inspector() -> void:
-	_clear(_inspector)
+	_offers = null
 	_clear(_plan_field)   # with the old ship's diagram, pins and cards
 	_plan_lay = []
 	_plan_ink = Control.new()
@@ -1195,6 +1208,7 @@ func _build_inspector() -> void:
 		var b = _preview_buttons[id]
 		if not is_instance_valid(b) or b.is_queued_for_deletion() or _inspector.is_ancestor_of(b):
 			_preview_buttons.erase(id)
+	_clear(_inspector)
 	_inspected = null
 	diagram = null
 	var t: Dictionary = C.HULLS[selected["tpl"]]
@@ -1262,6 +1276,8 @@ func _build_inspector() -> void:
 	lower.size_flags_horizontal = SIZE_EXPAND_FILL
 	lower.size_flags_vertical = SIZE_EXPAND_FILL
 	insp_body_host.add_child(lower)
+	_plan_stack = _column(6)
+	lower.add_child(_plan_stack)
 
 	var arm_well := _panel(sy_theme.well_box(k, 10.0, 8.0))
 	arm_well.name = "ArmamentWell"
@@ -1951,8 +1967,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 			fit.append(i)
 	var refit_reason := "The hold is empty." if C.RUN["inventory"].is_empty() else (("No compatible graft." if is_ch else "No compatible refit.") if fit.is_empty() else "")
 	b = _order_button("Fit graft" if is_ch else "Fit refit", func():   # issue 4054 B3: sentence case orders
-		_set_tab("market")
-		_go_to(_refits))
+		if not fit.is_empty() and is_instance_valid(_offers): _offers.show_hold(fit[0]))
 	b.disabled = not refit_reason.is_empty()
 	item = _with_reason(action_col, b, refit_reason, not C.RUN["inventory"].is_empty())
 	if fit.size() == 1:
@@ -2308,12 +2323,15 @@ func _wire_preview(button: Button, action: String, key: String, slot: int, label
 	# issue 4000: the inspected candidate wears the bright steel rim (the kit's brackets, drawn over its face). A hull offer
 	# wears it round its whole row (ship_offer_card.gd).
 	button.draw.connect(func():
-		if button == _inspected and not button.has_meta("offer_card"):
+		if button == _inspected and not button.has_meta("offer_card") and not button.has_meta("offer_hex"):
 			T3.draw_brackets(button, Rect2(Vector2.ZERO, button.size).grow(-float(px(3))), T3.colour(&"edge_lit"), k, 10.0))
 
 
 # Back to the offer picked in the broker, if one holds the focus, once the pointer leaves another order.
 func _show_picked_offer() -> void:
+	if is_instance_valid(_offers) and _offers.is_visible_in_tree():
+		_offers.preview_pick()
+		return
 	var held := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 	if held != null and held.has_meta("offer_card") and held.has_meta("yard_preview_args"):
 		_preview.callv(held.get_meta("yard_preview_args"))
@@ -2412,6 +2430,7 @@ func _clear_preview(id: String, restore := true) -> void:
 
 
 func _reset_meters() -> void:
+	if is_instance_valid(_offers): _offers.stripes.hide()
 	for meter: Control in _meters.values():
 		for m in ["next", "denom", "override"]:
 			if meter.has_meta(m):
@@ -2609,6 +2628,7 @@ func _matches_slot(action: String, arg, expected_item: String) -> bool:
 		"buyMod", "buyFitMod": items = C.page["data"]["node"]["stock"].get("mods")
 		_: return true
 	var index := int(str(arg).get_slice(":", 0))
+	if action in ["buyMod", "buyFitMod"] and C._has_num(stock.sold, index): return false
 	return items is Array and index >= 0 and index < items.size() and items[index] == expected_item
 
 
@@ -2636,6 +2656,8 @@ func _activate(button: Button, generation: int, action: String, arg, expected_it
 	if not valid:
 		return
 	# Consume the whole build before dispatch. Campaign changes immediately, UI redraws next frame.
+	if is_instance_valid(_offers) and _offers.is_ancestor_of(button):
+		state["offer_focus"] = _offer_pick
 	state["generation"] += 1
 	var count: int = C.RUN["fleet"].size()
 	ui._campaign_action(action, arg)
@@ -2693,12 +2715,12 @@ func _said_under(group: Node) -> Dictionary:
 	return group.get_meta("yard_said")
 
 
-func _go_to(target: Control) -> void:
+func _go_to(target: Control, scroll: ScrollContainer = market_scroll) -> void:
 	if not is_instance_valid(target):
 		return
-	if _narrow_scroll != null:
-		_narrow_scroll.ensure_control_visible(market_scroll)
-	market_scroll.ensure_control_visible(target)
+	scroll.ensure_control_visible(target)
+	var outer := _narrow_scroll if _compact else _insp_outer_scroll
+	if is_instance_valid(outer) and outer.is_ancestor_of(scroll): outer.ensure_control_visible(scroll)
 
 
 func _build_hover_card() -> void:
@@ -3276,6 +3298,8 @@ func _project(plan: Dictionary, action: String) -> void:
 					tex = _trimmed(Kit.silhouette(HT.code_for(C.factionOfTpl(after["tpl"]), str(C.HULLS[after["tpl"]]["cls"]))))
 					flat = true
 			diagram.set_proposal(C, C.derive(after), tex, flat, not alone)
+			if is_instance_valid(_offers) and action in ["refit", "buyFitMod"]:
+				_offers.stripes.visible = now["max_hull"] > was["max_hull"]
 	_fade_damage_pill(incoming and not after.is_empty())
 	_project_strip(plan, action, after)
 
@@ -3311,10 +3335,10 @@ func _build_strip(parent: VBoxContainer, t: Dictionary) -> void:
 	_slot_view = null
 	if slots > 0:
 		var mods: Array = selected["mods"]
-		var names := PackedStringArray(mods.map(func(m): return T3.title_case(C.modName(m))))
+		var names := PackedStringArray(mods.map(func(m): return T3.title_case(C.modName(m)) + "\n" + C.MODULES[m]["d"]))
 		_slot_view = _gauge_group(line, "GRAFTS" if is_ch else "REFITS", float(mods.size()), float(slots),
-			"%s slots: %d of %d used. Refits work hull-wide, never on one gun.%s" % ["Graft" if is_ch else "Refit", mods.size(), slots,
-			("\n" + ", ".join(names)) if not names.is_empty() else ""])
+			"%s slots: %d of %d used. %s work hull-wide, never on one gun.%s" % ["Graft" if is_ch else "Refit", mods.size(), slots,
+			"Grafts" if is_ch else "Refits", ("\n" + "\n".join(names)) if not names.is_empty() else ""])
 	parent.add_child(_strip)
 
 
@@ -3464,6 +3488,8 @@ func _project_strip(plan: Dictionary, action: String, after: Dictionary) -> void
 			warn = "Over the CP limit by %s" % C.numstr(cp_after - C.commandCap())
 	if action in ["refit", "buyFitMod"] and str(plan["reason"]).is_empty() and not after.is_empty():
 		_set_gauge(_slot_view, float(after["mods"].size()))
+	if is_instance_valid(_offers) and _inspected != null and _inspected == _offers.picked:
+		return   # the picked offer already shows the balance and cost below its gauges
 	var purse := str(plan["purse"])
 	var price := float(plan["price"])
 	if purse in ["credits", "bio"] and price > 0.0:
@@ -3501,6 +3527,7 @@ func _set_inspected(b) -> void:
 # The offer on the bench lights its own Buy, the yard's one ember. The bench follows the pointer; the focus ring does not: it
 # stays on the order the keyboard holds, for that is the one Enter or Space buys.
 func _light_order(b: Button, on: bool) -> void:
+	if b.has_meta("offer_hex"): return
 	var args: Array = b.get_meta("yard_preview_args", [])
 	if args.size() < 2 or not (args[1] in LEAD_ORDERS) or b.disabled:
 		return
