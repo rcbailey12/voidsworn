@@ -1456,11 +1456,12 @@ func startSideTurn(side) -> int:
 			if srg > 0:
 				var gained := _refill_shield(u, srg)
 				if gained > 0: _emit_shield_regen(u, gained, "storm_regen")
-		if jt(u.get("regenLock")):
+		var had_regen_lock := jt(u.get("regenLock"))
+		if had_regen_lock:
 			emit({"t": "regen_unlock", "unit": u["id"]})
 		u["regenLock"] = null
 		if cut_used: u["chainCut"] = 0
-		if jt(u.get("hullRegen")) and u["hp"] < u["maxHp"] and not jt(u.get("pyre")):
+		if jt(u.get("hullRegen")) and u["hp"] < u["maxHp"] and not jt(u.get("pyre")) and not had_regen_lock:
 			var hReg = min(u["maxHp"] - u["hp"], treeMend(u, u["hullRegen"]))
 			if hReg > 0:
 				u["hp"] = u["hp"] + hReg; treeMarkRepair(u)
@@ -3709,8 +3710,8 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	var locks_regen := false
 	if not jt(t.get("isSq")):
 		_mark_shield_strike(t, quad)
-		if jt(w.get("ion")) and att != null and att.get("fac") == "meridian" and t["shMax"] > 0:
-			t["regenLock"] = 1   # v54 doctrine (decided): Hegemony ion stops the pool's regen for a turn
+		if jt(w.get("ion")) and att != null and att.get("fac") == "meridian" and (t["shMax"] > 0 or jt(t.get("hullRegen"))):
+			t["regenLock"] = 1   # Meridian ion stops the next shield recharge and passive hull repair.
 			locks_regen = true
 	var shieldable: float = dmg * (1.0 - pierce); var through: float = dmg - shieldable
 	var s = z0(t["sh"][quad]); var sh0 = s; var sp0: float = float(z0(t.get("shp"))); var absorbed: float = min(shieldable, float(s) / ion)
@@ -8058,7 +8059,7 @@ func canAbility(u) -> bool:
 	if ab == "blink": return blinkHexes(u).size() > 0
 	if ab == "ionpulse":
 		for t in alive("enemy" if u["side"] == "player" else "player"):
-			if not jt(t.get("isSq")) and hdist(t, u) <= 4 and z0(t.get("shMax")) > 0 and float(z0(t.get("shp"))) > 0: return true
+			if not jt(t.get("isSq")) and hdist(t, u) <= 4: return true
 		return false
 	return true
 # issue 1444: the nova shell's raw damage to one ship in the blast (before shields and armour); the hit and the battle
@@ -8219,21 +8220,28 @@ func _useAbility_raw(u, arg = null) -> bool:
 	if a == "ionpulse":
 		var nf = 0
 		var ion_targets := []
+		# Dazzled includes the last round. An enemy pulse must reach the next player round.
+		var through_round := int(B["round"]) + (0 if u["side"] == "player" else 1)
 		for t in alive("enemy" if u["side"] == "player" else "player"):
 			if not jt(t.get("isSq")) and hdist(t, u) <= 4:
-				if z0(t.get("shMax")) > 0:
+				t["riderAimDown"] = maxi(int(z0(t.get("riderAimDown"))), through_round)
+				var shielded: bool = z0(t.get("shMax")) > 0
+				if shielded or jt(t.get("hullRegen")): t["regenLock"] = 1
+				var drained := 0.0
+				if shielded:
 					var was = float(z0(t.get("shp")))
 					t["shp"] = floor(was * 0.5); syncShields(t); shieldDrained(t, was)   # issue 1481
-					if float(t["shp"]) < was:
+					drained = was - float(t["shp"])
+					if drained > 0:
 						nf += 1
-						var drained: float = float(was) - float(t["shp"])
-						ion_targets.append({"unit": t["id"], "hull": 0, "shield": drained, "absorbed": true})
 						var origin := _combat_source(u, {"id": a, "n": ABILITIES[a]["n"]})
 						CombatRecords.hit(B, origin, t, drained, 0.0)
+				ion_targets.append({"unit": t["id"], "hull": 0, "shield": drained, "absorbed": drained > 0})
 		if not ion_targets.is_empty():
 			emit_structured({"t": "aoe_blast", "kind": "ionpulse", "origin": {"q": int(u["q"]), "r": int(u["r"])}, "faction": str(u["fac"]), "targets": ion_targets})
 		flt(u, "Ion pulse", "#9fd4ff", -24)
-		logm(String(u["name"]) + " fires an ion pulse: " + ns(nf) + " enemy ship" + ("" if nf == 1 else "s") + " lose half their shields.", pp(u))
+		var pools := ("%d shield pool%s halved, " % [nf, "" if nf == 1 else "s"]) if nf else ""
+		logm("%s fires an ion pulse: %s%d enemy ship%s dazzled." % [u["name"], pools, ion_targets.size(), "" if ion_targets.size() == 1 else "s"], pp(u))
 	if a == "blink":
 		var h = blinkTo
 		var live = liveFrom(u); var from = {"q": int(u["q"]), "r": int(u["r"])}
@@ -9298,7 +9306,8 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 	if (pre or aim) and u.get("ab") == "ionpulse" and abilityUseful(u):
 		var tot = 0.0
 		for t in foes:
-			if not jt(t.get("isSq")) and hdist(t, u) <= 4: tot += float(z0(t.get("shp")))
+			if not jt(t.get("isSq")) and hdist(t, u) <= 4:
+				tot += float(z0(t.get("shp"))) if z0(t.get("shMax")) > 0 else 10.0
 		if tot >= 30: useAbility(u)
 	if pre and u.get("ab") == "overburn" and nearF != null and canAbility(u) and _ai_burns(u, caps("player")): useAbility(u)
 	if u.get("ab") == "blink" and abilityUseful(u) and nearF != null:

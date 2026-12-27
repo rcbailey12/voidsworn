@@ -1,5 +1,5 @@
 {
-  "sha256": "17d86b2067924db7bd057c563b9b99563d4b6566f943858e7463cd4afe31d704",
+  "sha256": "213d841ae3005b76dca40824f295da67094750509e96fa7a504fcba0e8a403e5",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS","MAP_ARCHETYPES"],
   "tables": {
     "CMD_RIDERS": {
@@ -216,7 +216,7 @@
       "launch": {"n":"Automatic wings","d":"Carriers start with wings in flight. Wings move and fight on their own each round. At round start, each ready carrier automatically replaces one lost wing if a free hex is nearby and spares remain. Replacements fight from next round, with one spare per hangar slot.","cd":1},
       "surge": {"n":"Shield surge","d":"The shield pool is restored to full strength.","cd":4},
       "nova": {"n":"Spinal cannon","d":"Spinal shell: base 40 damage in a fore hex 3 to 9 away, 20 adjacent. Hits friends too.","cd":3,"target":true},
-      "ionpulse": {"n":"Ion pulse","d":"Every enemy ship within 4 hexes loses half of its shield pool.","cd":3},
+      "ionpulse": {"n":"Ion pulse","d":"Halve the shields of enemy ships within 4 hexes. They lose 10 aim until your next turn and skip their next shield recharge and hull regrowth.","cd":3},
       "overburn": {"n":"Overburn","d":"+3 movement now, and a ram this turn hits 50% harder.","cd":3},
       "frenzy": {"n":"Thermal rush","d":"+20% damage this turn, and regrow hull equal to 30% of hull damage dealt inside the Chorus harvest cap (12% hull a round). Cooldown 3.","cd":3},
       "regrow": {"n":"Rapid regrowth","d":"Regrow 25% of this ship’s hull right now.","cd":3},
