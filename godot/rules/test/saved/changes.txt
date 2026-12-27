@@ -1,10 +1,104 @@
-Saved manifest before: fc5e0e52bff0ed8af46e51b8b2859b5a9914e7bc9e60af4dbbabde1c16887579
-Saved manifest after: b61258f42d73379ad5e14e8a5d0245332dfc873843c1545fb1ec44f9130f701b
+Saved manifest before: b61258f42d73379ad5e14e8a5d0245332dfc873843c1545fb1ec44f9130f701b
+Saved manifest after: 76dd2595857e0a9b2ed29fac144bf575cf035bc50decf56da869b24985f7bd31
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle t_debthunts
-  turn 0, round 1, after tick player; unit x02 (player penitent)
-  state.units[0].treePreyRear: "x04" -> <missing>
-  later changed records: 26; total records: 27 -> 27
-FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 17.095 s
+FAIL battle s7
+  turn 0, round 1, after tick player; unit x021 (enemy fighter)
+  state.units[16].ev: 25 -> 35
+  later changed records: 381; total records: 382 -> 367
+FAIL battle s21
+  turn 0, round 1, after tick player; unit x016 (enemy fighter)
+  state.units[11].ev: 25 -> 35
+  later changed records: 212; total records: 213 -> 134
+FAIL battle s23
+  turn 0, round 1, after tick player; unit x040 (enemy fighter)
+  state.units[29].ev: 25 -> 35
+  later changed records: 652; total records: 653 -> 564
+FAIL battle s25
+  turn 0, round 1, after tick player; unit x027 (enemy fighter)
+  state.units[21].ev: 25 -> 35
+  later changed records: 453; total records: 454 -> 423
+FAIL battle s44
+  turn 0, round 1, after tick player; unit x07 (enemy d_jackal_h)
+  state.units[3].hp: 95 -> 75
+  later changed records: 89; total records: 90 -> 90
+FAIL battle s55
+  turn 0, round 1, after tick player; unit x014 (enemy fighter)
+  state.units[10].ev: 25 -> 35
+  later changed records: 172; total records: 173 -> 165
+FAIL battle s56
+  turn 0, round 1, after tick player; unit x014 (enemy fighter)
+  state.units[10].ev: 25 -> 35
+  later changed records: 141; total records: 142 -> 97
+FAIL battle t_wingsdebt
+  turn 0, round 1, after tick player; unit x09 (enemy fighter)
+  state.units[6].ev: 25 -> 35
+  later changed records: 55; total records: 56 -> 55
+FAIL battle t_rollwings
+  turn 0, round 1, after tick player; unit x09 (enemy fighter)
+  state.units[6].ev: 25 -> 35
+  later changed records: 56; total records: 48 -> 57
+FAIL battle t_wallanswers
+  turn 0, round 1, after tick player; unit x04 (player warden)
+  state.units[1].name: "Debt Paid" -> "Judgment Bell"
+  later changed records: 73; total records: 74 -> 72
+FAIL battle t_ecl_copyfires
+  turn 46, round 2, after fire x05; unit x05 (player d_harvester)
+  state.units[0].weapons[0].fired: true -> false
+  later changed records: 4; total records: 51 -> 50
+FAIL battle t_hb_retasked
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].facing: 0 -> 3
+  later changed records: 139; total records: 138 -> 140
+FAIL battle s1450_undo_classic
+  turn 0, round 1, after tick player; unit x016 (enemy fighter)
+  state.units[11].ev: 25 -> 35
+  later changed records: 408; total records: 325 -> 409
+FAIL battle r1653_spotter
+  turn 0, round 1, after tick player; unit x019 (enemy fighter)
+  state.units[14].ev: 25 -> 35
+  later changed records: 103; total records: 100 -> 104
+FAIL battle r1653_ram
+  turn 0, round 1, after tick player; unit x013 (enemy fighter)
+  state.units[9].ev: 25 -> 35
+  later changed records: 136; total records: 129 -> 137
+FAIL battle r1653_impact_bracing
+  turn 0, round 1, after tick player; unit x013 (enemy fighter)
+  state.units[9].ev: 25 -> 35
+  later changed records: 164; total records: 165 -> 133
+FAIL battle t_rollwings_m3
+  turn 0, round 1, after tick player; unit x09 (enemy fighter)
+  state.units[6].ev: 25 -> 35
+  later changed records: 51; total records: 40 -> 52
+FAIL battle r1651_mott
+  turn 0, round 1, after tick player; unit x011 (enemy fighter)
+  state.units[8].ev: 25 -> 35
+  later changed records: 93; total records: 94 -> 85
+FAIL battle r1651_vesh
+  turn 0, round 1, after tick player; unit x010 (enemy fighter)
+  state.units[7].ev: 25 -> 35
+  later changed records: 130; total records: 131 -> 108
+FAIL file threat_s23.json
+  map.1.1,17: "4077beb851eb851e" -> "40775eb851eb851e"
+FAIL: saved Godot results; 380 battles checked, 19 changed, 1 other files changed, 20 failures; 19.136 s
+
+Issue 4767. Why the 19 battles and one threat map changed
+
+The Vector launches a fighter first against hostile air. At the original seeds,
+the first difference in each fight below was a Vector bomber becoming a fighter.
+  s7, s21, s23, s25, s55, s56, t_wingsdebt, t_rollwings, t_hb_retasked,
+  s1450_undo_classic, r1653_spotter, r1653_ram, r1653_impact_bracing,
+  t_rollwings_m3, r1651_mott, r1651_vesh
+Both Vectors in s23 change wings, which also changes threat_s23.json.
+In t_hb_retasked the new screen prevented Mott's retask on seed 33354.
+Seed 33355 keeps the fighter and exercises the retask once.
+
+s44 starts the Archive guard frame at 75 scaled hull instead of 95.
+Its base hull is now 67, fifteen below the Eclipse flare.
+
+t_ecl_copyfires uses the Zenith's Corona arc for the follow-up on turn 46.
+The arc kills picket x011 without the extra shot x07 had to take after the Null cannon.
+
+t_wallanswers could answer on seed 37122 only by reusing a spent gun.
+Seed 37129 gives the Warden a ready gun to fire back once in Iron wall.

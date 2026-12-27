@@ -160,6 +160,7 @@ func _pivot_swap() -> void:
 	ally.merge({"q": 13, "r": 8, "activated": false}, true)
 	for w in u["weapons"]: w["fired"] = true
 	for t in R.caps("enemy"): t.merge({"q": 19, "r": 8}, true)
+	R.caps("enemy").back()["q"] = 7   # Moving to 12 brings the Vector's two range-five turrets into reach.
 	api.human_handoff = true
 	R.B["activeUnit"] = u
 	_check(R.canStillAct(u), "2565: a free turn that swaps positions is itself a useful move")

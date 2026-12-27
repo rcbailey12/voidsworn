@@ -3249,7 +3249,7 @@
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 37122,
+  "seed": 37129,
   "admiral": "thale",
   "fleet": [
    "warden",
@@ -3267,7 +3267,7 @@
    ],
    "capstone": null
   },
-  "note": "Sunward: Thale The Wall Answers (thale:A:2:1) fires a ship smallest weapon at the attacker when its facing empties"
+  "note": "Sunward: The Wall Answers (thale:A:2:1). When a hit empties its shields, each ship can fire its strongest ready weapon in arc and range once per battle, even while braced."
  },
  "t_irontestament": {
   "sector": 1,
@@ -5639,7 +5639,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33354,
+  "seed": 33355,
   "admiral": "mott",
   "fleet": [
    "c_hulk",

@@ -295,13 +295,15 @@ func c_cost_rule() -> void:
 	want(seen >= 30, "fixture: %d hulls" % seen)
 
 func c_variant_rows() -> void:
-	for id in ["i_song_w", "i_carrier_a", "d_harvester_t", "c_reaver_t", "c_hulk_g", "c_marauder_g"]:
+	for id in ["i_song_w", "i_carrier_a", "d_harvester_t", "c_reaver_t", "c_hulk_g", "c_marauder_g", "d_jackal_h"]:
 		var row: Dictionary = R.TB.HULL_VARIANTS[id]; var h: Dictionary = R.HULLS[id]; var mod: Dictionary = row.get("mod", {})
 		for k in mod: want(R.z0(h.get(k)) == R.z0(mod[k]), "%s %s: hull %s, row %s" % [id, k, h.get(k), mod[k]])
 		for k in ["hp", "sh", "rg", "ar", "sp", "ev", "regen"]:
 			if not mod.has(k): want(h.get(k) == R.HULLS[row["base"]].get(k), "%s %s: hull %s, base %s" % [id, k, h.get(k), R.HULLS[row["base"]].get(k)])
 	var rig: Dictionary = R.TB.HULL_VARIANTS["i_carrier_a"]
 	want(rig["d"].contains("(%d)" % int(rig["mod"]["sh"])), "Ringing aperture says: " + rig["d"])
+	var guard: Dictionary = R.TB.HULL_VARIANTS["d_jackal_h"]
+	want(guard["mod"]["hp"] == R.HULLS["d_jackal"]["hp"] - 15 and guard["mod"]["hp"] == 67 and guard["d"].contains("(67)"), "Archive guard frame: " + guard["d"])
 
 # ---------------- any battle, any orders ----------------
 const PILOTS := [["thorne", "A:1:1"], ["vaelen", "A:0:0"], ["vex", "A:1:1"], ["maren", "A:2:1"], ["sable", "A:0:0"]]
