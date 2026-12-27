@@ -341,6 +341,25 @@ def _calm_zones():
     return {**ZONES, **{zone: dict(ZONES[zone], grime=grime) for zone, grime in CALM['grime'].items()}}
 
 
+def _hammer_lights():
+    """Bake-only point sources in the length-one recipe frame. No ambient fill."""
+    def pool(x, y, z, watts, reach):
+        return dict(position=(x / 21., y / 21., z / 21.), color=(1., .26, .046),
+                    energy=watts, radius=.0016, cutoff=reach / 21.)
+
+    # Just outboard of each gallery brow, grazing the adjacent gun collar.
+    lights = [pool(x, y, .69, .00065, .56) for x, y in
+              ((2.37, 2.91), (-.42, 3.04), (1.03, -2.97), (-1.97, -3.12))]
+    for side in (-1, 1):
+        lights.append(pool(3.78, side * .51, 1.18, .00018, .29))  # command blister
+        for x in (-4.83, -6.78):
+            lights.append(pool(x, side * .65, 1.26, .00045, .47))  # hearth to radiator roots
+    # Inside each bell, above the central plug and clear of the four diagonal vanes.
+    for y, r in ((0, .725), (-1.53, .62), (1.53, .62)):
+        lights.append(pool(-10.494 + .66 * r, y, -.10 + .40 * r, .00030, .39))
+    return tuple(lights)
+
+
 def for_ship(code):
     """Forged scale's finish (2851 r22, Ryan's R547 OK Dec 6 2026) for every Sunward hull: the modeled lames and courses
     carry the shading, so no painted rivets, the hammered grain and the interlocking light and dark plates (issue 3155: an
@@ -379,7 +398,10 @@ def for_ship(code):
         layers = dict(layers, colour_grain=0., coat_roughness=LAYERS['coat_roughness'])
         panels = partial(vigil_panel_nodes, span=.08, seat=.58, lip_gain=.12)
         zones = ZONES
-    return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'ZONES': zones, 'panel_nodes': panels,
+    pilot = {}
+    if code == 'V17_37' and os.environ.get('R209_STAGE1') == '1':
+        pilot.update(BEVEL_NORMAL=True, EMISSIVE_ATLAS=True, PARTS_EMISSIVE_ATLAS=True, SELF_LIGHTS=_hammer_lights())
+    return SimpleNamespace(**{**globals(), **pilot, 'LAYERS': layers, 'ZONES': zones, 'panel_nodes': panels,
                               'hull_bump_distance': lambda _: .0014,
                               'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
 

@@ -1,5 +1,9 @@
 """Bastion V17_37-B Hammer, the Sunward battleship with ten flank guns."""
 
+import os
+from functools import partial
+from types import SimpleNamespace
+
 from voidsworn_capital import Capital
 
 CODE = 'voidsworn_V17'
@@ -33,8 +37,30 @@ STATIONS = (
 )
 
 
+# (along, up, width) on a single forged face. Dark bays break the groups between lit rooms.
+ROOMS = (
+    ((-.147, .004, .036), (-.082, .004, .056), (.055, -.017, .044), (.121, .014, .034)),
+    ((-.110, -.012, .060), (.018, .015, .038), (.082, .015, .046), (.085, -.034, .031)),
+    ((-.125, .014, .041), (-.061, -.009, .051), (.097, -.009, .064)),
+)
+
+
+def _windows(ship, fid, rings, side, station, layout, inv):
+    # Top chamfer on each flank of Capital.body. Follow both the taper and the sweep.
+    j = 0 if side > 0 else 6
+    face = ship.HP._Chart(rings, j, j + 1)
+    x = ship.x(station)
+    ship.K._surface_part(fid, ship.HP.hearth_cluster(ROOMS[layout]), face.at(x, .5), face.normal(x, .5),
+                         (0, 0, 1), inv, 'Recessed ember windows', 'slit', 'designed', 'Stepped crew compartments.')
+
+
 def build(K):
     ship = Capital(K, STATIONS, 0.18)
+    giant_scale = os.environ.get('R209_STAGE1') == '1'
+    if giant_scale:
+        # Capital.plates calls self.HP for every skin and armour run. Bind only this ship's copy.
+        ship.HP = SimpleNamespace(**vars(ship.HP))
+        ship.HP.forged_scale = partial(ship.HP.forged_scale, giant_scale=True)
     ship.hull()
     armour = []
     for side, suffix in ((1, 'P'), (-1, 'S')):
@@ -54,14 +80,20 @@ def build(K):
         # one clean longitudinal forged course on their visible faces (no choppy cross-cut ribs)
         for lip, z0, z1 in (('crown', 0.54, 0.79), ('sill', -0.55, -0.36)):
             vis = ((0, 1, 7) if side > 0 else (5, 6, 7)) if lip == 'crown' else ((1, 2, 3) if side > 0 else (3, 4, 5))
-            armour.append((lip + suffix, ship.body(lip + suffix, [
+            lip_rings = ship.body(lip + suffix, [
                 (s, side * (ship.dims(s)[0] - inset), w, z0, z1)
                 for s, inset, w in (
                     (32.5, 0.75, 0.30), (34.0, 0.28, 0.72), (38, 0.28, 0.72),
                     (49, 0.28, 0.72), (56, 0.28, 0.72), (63, 0.28, 0.72),
                     (65.25, 0.28, 0.72), (66.2, 0.68, 0.30),
                 )
-            ]), vis, dict(bands=(), quarters=False, unit=0.58, max_courses=1, force_clinker=True)))
+            ])
+            armour.append((lip + suffix, lip_rings, vis,
+                           dict(bands=(), quarters=False, unit=0.58, max_courses=1, force_clinker=True)))
+            if giant_scale and lip == 'crown':
+                stations = (38.7, 52.) if side > 0 else (45.1, 59.4)
+                for i, s in enumerate(stations):
+                    _windows(ship, f'GAL{suffix}{i}', lip_rings, side, s, (i + side) % len(ROOMS), 'heavy_battery')
 
     trunk = ship.body('command_trunk', [(21, 0, 0.34, 0.65, 0.83), (27, 0, 0.88, 0.78, 1.03),
                                       (34, 0, 0.90, 0.85, 1.16), (43, 0, 0.52, 0.97, 1.20),
@@ -69,7 +101,11 @@ def build(K):
     # issue 3155 (Ryan Dec 8 2026, plate runs must end flush): the command trunk is clad like the other masses, so the deck
     # courses end against forged plating, not against a bare clay spine
     armour.append(('command_trunk', trunk, (0, 1, 5, 6, 7), {}))
-    ship.window_pair(32, 0.445, 1.10)
+    if giant_scale:
+        for side, suffix in ((1, 'P'), (-1, 'S')):
+            _windows(ship, 'CMD' + suffix, trunk, side, 32, int(side > 0), 'command')
+    else:
+        ship.window_pair(32, 0.445, 1.10)
     K.spinal('LA', (ship.x(6.4) - 0.94, 0, 0.39), 1.14, r=0.205, depth=0.30,
              point=(0.51, 0.32, 0.81), slot='F', weapon='lance',
              inv='lance', note='Recessed Oath lance between two forged bow blades.')
@@ -88,6 +124,9 @@ def build(K):
                                        (81, 1.00, 1), (85, 0.80, 0)), 1):
         ship.radiator(f'RAD{i}', s, 1.17, h, 0.56, prof, 0.38)
     for side, suffix in ((1, 'P'), (-1, 'S')):
+        if giant_scale:
+            for i, s in enumerate((73, 82.3)):
+                _windows(ship, f'HEARTH{suffix}{i}', cradle, side, s, (i - side) % len(ROOMS), 'radiator')
         for i, s in enumerate((74.5, 80.4, 84.4), 1):
             x = ship.x(s)
             ship.brace(f'CRADLE{suffix}{i}', (x, side * 0.47, 1.159),
@@ -142,6 +181,9 @@ def build(K):
                        (67, 94, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17))))
     for i, (name, rings, faces, opts) in enumerate(armour):
         ship.plates(name, rings, faces, pitch=(0.23, 0.68), seed=61 + i, **opts)
+    if giant_scale:
+        K.change('Smaller, sparse plate rivets and clustered command, gun gallery and hearth windows.',
+                 'Crew-sized openings behind forged brows give the battleship scale.')
     K.change('Dorsal heavy turrets replaced with ten fixed flank casemates.',
              'The weapon slots in the Godot tables govern the fittings.')
     K.change('Command trunk clad in forged scale like the other armour masses.',
