@@ -988,7 +988,7 @@ var _hazard_edge_gain := 0.0
 const HAZARD_EDGE := ["neb", "storm"]
 # Issue 1359 (Neon backdrop audit H4; Ryan picked B on Nov 20 11:30 CT, "only show up when you hover over it in
 # cinematic mode and then when you have the full grid ... it shows by default"): an amber rim round solid ground (rock,
-# hulk, station and the map's set-piece holes; the colour of the planet and station exclusion rims) and a softer tan
+# hulk, station, planet and the map's set-piece holes) and a softer tan
 # one round debris cover. Z draws every patch (solid_edge, cover_edge); the normal view draws only the patch under the
 # cursor (edge_hover, at hover_solid and hover_cover). Z's gas edges leave rock and debris to these two.
 const SOLID_EDGE_C: Color = LS.ROLE["edge_solid"]
@@ -1029,7 +1029,7 @@ func _terrain_edges() -> void:
 	var T: Dictionary = VW.get("terrain", {})
 	for k in T:
 		var t := str(T[k])
-		if t == "hulk" or t == "station":
+		if t in ["hulk", "station", "planet"]:
 			t = "rock"
 		if EDGE_C.has(t) and index.has(k):
 			if not groups.has(t):
@@ -1114,8 +1114,8 @@ func _terrain_edges() -> void:
 
 # ---------------------------------------------------------------- issue 4137: blocked hexes that look empty
 # Ryan's playtest (#005, #017): the hexes round a planet and over a dead star are solid in the rules, but nothing stands on
-# them, so they read as open space. Those hexes, and only those, carry a quiet dark plate with diagonal hatching and an
-# amber rim (the solid ground colour) in every board look. Issue 4273 (Playtest 7 #021): the bare part of a big hole had it
+# them, so they read as open space. Both keep the quiet dark plate with diagonal hatching. Only the dead star keeps a
+# permanent amber rim. The planet uses the solid patch on hover and Z. Issue 4273: the bare part of a big hole had it
 # too and read as empty orange hatching. A moon, comet, asteroid, wreck or station now covers every hex of its hole
 # (world/blocker_visuals.gd COVER_MIN), so none of those is ever hatched.
 const HATCH_FILL := Color(0.008, 0.011, 0.017, 0.5)
@@ -1161,6 +1161,7 @@ func _solid_hatch() -> void:
 	var rules = api.get("R") if api != null else null
 	var blocking = rules.get("BLOCKING") if rules != null else null
 	hatch_keys = {}
+	var star_keys := {}
 	solid_hatch = null
 	solid_hatch_rim = null
 	var st := SurfaceTool.new()
@@ -1171,7 +1172,11 @@ func _solid_hatch() -> void:
 		if _reads_solid(k, hole):
 			continue
 		hatch_keys[k] = true
-		st.set_color(Color(HATCH_FILL, HATCH_FILL_STAR) if hole.get("kind") == "deadstar" else HATCH_FILL)
+		if hole.get("kind") == "deadstar":
+			star_keys[k] = true
+			st.set_color(Color(HATCH_FILL, HATCH_FILL_STAR))
+		else:
+			st.set_color(HATCH_FILL)
 		var c := hex_world(cell.x, cell.y, -0.38)
 		for i in 6:
 			for v in [Vector3.ZERO, _corner(i), _corner(i + 1)]:
@@ -1193,8 +1198,9 @@ func _solid_hatch() -> void:
 	solid_hatch.material_override = m
 	solid_hatch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(solid_hatch)
-	solid_hatch_rim = _edge_mesh(self, "SolidHatchRim", LS.material(), hatch_keys, SOLID_EDGE_C)
-	(solid_hatch_rim.material_override as ShaderMaterial).set_shader_parameter("gain", HATCH_RIM)
+	if not star_keys.is_empty():
+		solid_hatch_rim = _edge_mesh(self, "SolidHatchRim", LS.material(), star_keys, SOLID_EDGE_C)
+		(solid_hatch_rim.material_override as ShaderMaterial).set_shader_parameter("gain", HATCH_RIM)
 
 
 static func _corner(i: int) -> Vector3:

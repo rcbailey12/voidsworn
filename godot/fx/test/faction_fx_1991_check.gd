@@ -200,10 +200,13 @@ func _check_death_overlays(fx: FX, s) -> void:
 func _check_wreck(world: Node3D) -> void:
 	var blockers := BLOCKERS.new()
 	world.add_child(blockers)
-	var view := {"map": {"holes": [{"kind": "deadstar", "cells": [[0, 0]]}]}, "terrain": {"1,0": "planet", "2,0": "station"}}
+	var view := {"map": {"holes": [{"kind": "deadstar", "cells": [[0, 0]]}]}}
 	blockers.build(view, func(q: int, r: int) -> Vector3: return Vector3(q * 17.0, 0, r * 17.0))
-	for key in ["0,0", "1,0", "2,0"]:
-		var outline: Node3D = blockers.visuals.get(key)
+	# Only the dead star keeps a permanent rim. A blocked shot adds translucent rims on demand.
+	var rims := {"dead star": blockers.visuals.get("0,0"),
+		"obstruction": BLOCKERS.outline(world, Vector3.RIGHT * 17.0, Color(1, 0.5, 0.1, 0.6), 0.56, true, 1)}
+	for key in rims:
+		var outline: Node3D = rims[key]
 		_check(outline != null and outline.get_child_count() == 6 and outline.position.y > 0.0,
 			key + " keeps six visible segments above the board")
 		if outline == null:
