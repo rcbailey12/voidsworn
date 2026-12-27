@@ -208,7 +208,7 @@ function evaluate(data) {
     alert('FRICTION_SPIKE', `${spikes.slice(0, 3).map(({ type, times, lost }) => `${type} ${times}x ${Math.round(lost / 100)}m`).join(', ')} in ${LIMITS.frictionHours}h. Propose one fix.`);
   }
 
-  const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}, ` +
+  const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}${debt > LIMITS.debtResume ? ` (a running brake holds until ${LIMITS.debtResume})` : ''}, ` +
     `runner wait p90 ${waits.length ? `${Math.round(slow)}s` : 'none'} over ${waits.length} jobs, ${friction.rows.length} friction entries in ${LIMITS.frictionHours}h` +
     (friction.broken ? `, ${friction.broken} broken lines` : '');
   return { alerts, summary, debt };

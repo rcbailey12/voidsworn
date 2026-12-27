@@ -225,6 +225,10 @@ function probeLaws(probe) {
   assert.match(text({ pulls: [...waits(9), ...waits(1, one)] }), /REVIEW_DEBT: 19 reviews owed on 10 PRs\. Chair: stop new Tier 2 launches/);
   assert.match(text({ pulls: waits(10) }), /REVIEW_DEBT: 20 reviews owed on 10 PRs\. Chair: stop all new launches until it is 10 or less\./);
   assert.match(text({ pulls: waits(3) }), /^STATUS: GREEN [^\n]*, 3 open PRs, 0 ready, review_debt=6, runner wait/);
+  // The digest keeps no memory, so from 11 to 15 it says that a brake already on still holds. At 10 it is off.
+  for (const [pulls, debt, holds] of [[waits(5), 10, false], [[...waits(5), ...waits(1, one)], 11, true], [[...waits(7), ...waits(1, one)], 15, true]]) {
+    assert.ok(text({ pulls }).includes(`, review_debt=${debt}${holds ? ' (a running brake holds until 10)' : ''}, runner wait`), text({ pulls }));
+  }
   // What waits for something else owes nobody a review. A PR whose checks still run, or have not begun, does.
   assert.deepEqual([debtOf(waits(1)), debtOf(waits(1, { checks: [] })), debtOf(waits(1, { checks: [checks(5)] })), debtOf(waits(1, { mergeable: null })), debtOf(waits(1, { comments: [said(5, 'Board (review): CODE PASS at ' + HEAD)] }))], [2, 2, 2, 2, 2]);
   for (const [why, change] of Object.entries({
@@ -556,7 +560,7 @@ const PROBE_FAULTS = [
   ['pr.review.seats - passes.length', '1 - passes.length'], ['pr.review.seats - passes.length', '2 - passes.length'], ["pr.review.tier === '2' && ", ''], [" && !passes.some(family => ['claude', 'codex'].includes(family)) ? 1 : 0)", ' && false ? 1 : 0)'],
   ['|| round4ChairGate(posts).blocked) return null;', ') return null;'], ['CHANGES_REQUESTED\' || round4ChairGate(posts).blocked) return null;', 'CHANGES_REQUESTED\' || round4ChairGate(posts).blocked) return 0;'], ['family !== \'board\' && ', ''],
   [' || parked || red);', ' || parked);'], [' || parked || red);', ' || red);'], ["checks?.status !== 'completed' || ", ''], ['pulls.filter(pr => actionable(pr, labels)).map(pr => owed', 'pulls.map(pr => owed'], ['waiting.filter(Boolean).length', 'waiting.length'],
-  ['post ? time(post.created_at ?? post.submitted_at) : 0)', 'time((post ?? pr.posts.at(-1))?.created_at))'], ['ready, review_debt=${debt}, ', 'ready, '], [' | review_debt=${debt} | read only', ' | read only'],
+  ['post ? time(post.created_at ?? post.submitted_at) : 0)', 'time((post ?? pr.posts.at(-1))?.created_at))'], ['ready, review_debt=${debt}${', 'ready, ${'], ['debt > LIMITS.debtResume ?', 'debt >= LIMITS.debtResume ?'], ['debt > LIMITS.debtResume ?', 'debt > 11 ?'], [' | review_debt=${debt} | read only', ' | read only'],
   ["&& run.conclusion !== 'cancelled');\n  const sweep", ');\n  const sweep'], ['[done[0], sweep]', '[done[0]]'], ['[done[0], sweep]', '[rows[0], sweep]'], ['if (!main.red && (', 'if ((!main.busy) && ('],
   ['if (!main.red && (', 'if (('], ["['ryan', 'blocked']", "['ryan']"], ['pr.mergeable === false', '!pr.mergeable'], ['pr.mergeable === false || ', ''], ['pr.draft || ', ''],
   ["pr.base.ref !== 'main' || ", ''],

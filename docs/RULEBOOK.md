@@ -430,7 +430,9 @@ those. `VS_NO_FRICTION_LOG=1` turns them off, and every test sets that or a log 
 rework PRs, PRs held at the Chair gate and PRs labelled `ryan` or `blocked` do not count. The Board applies the brake:
 - **16 or more:** start no new Tier 2 job. The probe raises `REVIEW_DEBT`.
 - **20 or more:** start no new job of any tier.
-- **10 or fewer:** start jobs again.
+- **10 or fewer:** start jobs again. Between 11 and 15 a running brake holds, and the digest says so.
+
+The brake stops new build jobs only. Reviews, fixes and merges go on, because they pay the debt down.
 
 Why: builders made PRs faster than the reviewers could read them. Set: Ryan (SWARM-10OF10-LOCK-1, issue 4841).
 
@@ -640,7 +642,8 @@ Playtest captures (`g2_pt_*`) wait for Ryan to ask (R319). Why: GPU time went to
 | `build\latest-playable\` | A warm preview of work in progress, not a milestone | `tools/pc/jobs/refresh_latest_playable.ps1` swaps it in from green main and keeps one older build. It never writes to the other two |
 
 The preview starts with `Play_Latest_WIP.bat` and keeps its own saves in `voidsworn_test\wip_profile`. The first start copies
-Ryan's real saves there, and nothing writes to the real ones. **Known gap:** the older overnight job (issue 1663,
+Ryan's real saves there. Its `override.cfg` gives the build a save folder of its own, so a double-click on `Voidsworn.exe` does not
+touch the real ones either. **Known gap:** the older overnight job (issue 1663,
 `tools/pc/overnight_export.ps1`) can still put main into `build\export` on an idle night. Set: Ryan (SWARM-10OF10-LOCK-1, issue
 4841).
 

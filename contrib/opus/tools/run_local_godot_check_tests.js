@@ -247,14 +247,14 @@ function treeState(dir) {
   });
 }
 
-// A stand-in for the game: it says which profile it got and leaves a save there, as the game does.
+// A stand-in for the game: it says which profile it got and leaves a save there, as the game does beside the override.cfg of the refresher.
 function compileGame(file) {
   put(path.join(tmp, 'game.cs'), String.raw`
 using System;
 using System.IO;
 public class Game {
   public static int Main(string[] args) {
-    string data = Environment.GetEnvironmentVariable("APPDATA"), saves = Path.Combine(data, "Godot\\app_userdata\\Voidsworn");
+    string data = Environment.GetEnvironmentVariable("APPDATA"), saves = Path.Combine(data, "Godot\\app_userdata\\Voidsworn_WIP");
     Console.WriteLine("APPDATA " + data + "\nLOCALAPPDATA " + Environment.GetEnvironmentVariable("LOCALAPPDATA") +
       "\nFOLDER " + Environment.CurrentDirectory + "\nARGS " + string.Join("|", args));
     Directory.CreateDirectory(saves);
@@ -270,7 +270,7 @@ public class Game {
 // Play_Latest_WIP.bat on a made-up user folder with a space in its name. The real saves there must keep every byte and time.
 function launcherCases(game) {
   const home = path.join(tmp, 'some user'), roaming = path.join(home, 'AppData/Roaming'), vt = path.join(home, 'Downloads/voidsworn_test');
-  const saves = 'Godot/app_userdata/Voidsworn', real = path.join(roaming, saves), wip = path.join(vt, 'wip_profile'), mine = path.join(wip, saves);
+  const saves = 'Godot/app_userdata/Voidsworn', real = path.join(roaming, saves), wip = path.join(vt, 'wip_profile'), mine = path.join(wip, saves + '_WIP');
   const live = path.join(vt, 'build/latest-playable'), bat = path.join(live, 'Play_Latest_WIP.bat'), tool = path.join(root, 'tools/pc/Play_Latest_WIP.bat');
   const play = (file, ...args) => spawnSync('cmd.exe', ['/d', '/s', '/c', '"' + [file, ...args].map(arg => '"' + arg + '"').join(' ') + '"'], { encoding: 'utf8',
     windowsHide: true, windowsVerbatimArguments: true, timeout: 60000, cwd: tmp, env: { ...process.env, USERPROFILE: home, APPDATA: roaming, LOCALAPPDATA: path.join(home, 'AppData/Local') } });
@@ -301,6 +301,7 @@ function launcherCases(game) {
 
   // The first start, with what a stopped copy left behind.
   put(path.join(mine + '.copying', 'settings.json'), 'half');
+  put(path.join(mine + '.copying', 'old/deleted_since.json'), 'stale');
   const first = play(bat, '--window', 'two words');
   assert.equal(first.status, 7, 'the exit code of the game\n' + diagnostics(first));
   for (const name of ['APPDATA', 'LOCALAPPDATA']) assert.equal(new RegExp('^' + name + ' (.*?)\\r?$', 'm').exec(first.stdout)[1], wip);
@@ -310,6 +311,7 @@ function launcherCases(game) {
   assert.equal(folder(first.stdout), live);
   assert.deepEqual([text('settings.json'), text('voidsworn_campaign.json'), text('deep/er/bake.res'), fs.existsSync(mine + '.copying')],
     ['played', 'campaign', 'bake', false]);
+  assert.deepEqual(fs.readdirSync(mine).sort(), ['deep', 'settings.json', 'voidsworn_campaign.json'], 'a file that is gone from the real saves does not come back');
   untouched('the first start');
 
   // Later starts keep the preview's own saves, also from a copy of the launcher that sits outside the build.
@@ -444,13 +446,18 @@ if (route === 'repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/runs
   assert.equal(imported.env.PC_GPU_MODE, 'none', 'the import books no GPU');
 
   const read = (file, dir = live) => fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n');
-  assert.deepEqual(names(live, ''), ['Play_Latest_WIP.bat', 'Voidsworn.exe', 'WHATS_NEW.txt', 'project', 'wip_receipt.json'], 'no launcher of the real saves');
+  assert.deepEqual(names(live, ''), ['Play_Latest_WIP.bat', 'Voidsworn.exe', 'WHATS_NEW.txt', 'override.cfg', 'project', 'wip_receipt.json'], 'no launcher of the real saves');
+  // Started without the launcher, the exe must not find the real saves either. Both files name one folder, and project.godot names another.
+  const folder = /^\[application\]\nconfig\/custom_user_dir_name="Godot\/app_userdata\/(\w+)"\n$/.exec(read('override.cfg'))[1];
+  assert(read('Play_Latest_WIP.bat').includes(`set "SAVES=%WIP%\\Godot\\app_userdata\\${folder}"\n`), folder);
+  const real = /^config\/custom_user_dir_name="Godot\/app_userdata\/(\w+)"\r?$/m.exec(inputs.read(path.join(root, 'godot/project.godot')).toString())[1];
+  assert.deepEqual([folder, real, read('Play_Latest_WIP.bat').includes(`set "REAL=%APPDATA%\\Godot\\app_userdata\\${real}"\n`)], ['Voidsworn_WIP', 'Voidsworn', true]);
   assert.equal(read('Play_Latest_WIP.bat'), inputs.read(path.join(root, 'tools/pc/Play_Latest_WIP.bat')).replace(/\r\n/g, '\n'));
   assert.deepEqual(['gen/AA.scn', 'assets/ships/AA/AA.glb', 'assets/ships/README.md', 'assets/ships/shared.txt', 'assets/ships/detail/grain.png', 'main/a.gd'].map(file => read('project/' + file)),
     ['scene', 'hull', 'tracked', 'tracked', 'new grain', 'two'], 'the built ships go in and the committed files stay');
   for (const file of ['assets/ships/manifest.json', 'assets/ships/detail/extra.png']) assert(!fs.existsSync(path.join(live, 'project', file)), file);
-  const godotTree = sha => gitIn(source, 'rev-parse', sha + ':godot');
-  assert.deepEqual([JSON.parse(read('project/build_info.json')).commit, JSON.parse(read('wip_receipt.json')).commit, JSON.parse(read('wip_receipt.json')).godot_tree], [green, green, godotTree(green)]);
+  const inputsNow = sha => gitIn(source, 'rev-parse', sha + ':godot') + ' ' + createHash('sha256').update(fs.readFileSync(shipList)).digest('hex').toUpperCase();
+  assert.deepEqual([JSON.parse(read('project/build_info.json')).commit, JSON.parse(read('wip_receipt.json')).commit, JSON.parse(read('wip_receipt.json')).inputs], [green, green, inputsNow(green)]);
   const news = read('WHATS_NEW.txt').trim().split('\n');
   assert.deepEqual(news.slice(-10), Array.from({ length: 10 }, (_, i) => '- Change ' + (12 - i)));
   assert(news[1].startsWith('Commit ' + green + ', ') && news.join(' ').includes('8/8 Visual Gate has not run'));
@@ -467,6 +474,10 @@ if (route === 'repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/runs
   green = commit('Docs only');
   stopped();
   unchanged('only docs changed', () => assert.deepEqual(refresh(0, /Already current/), []));
+
+  // The PC stopped between the two renames of a swap: the older build comes back before anything else.
+  unchanged('half a swap', () => { fs.renameSync(live, prev); refresh(0, /Already current/); });
+  assert(!fs.existsSync(prev));
 
   // Every failure keeps the build that is there.
   put(path.join(source, 'godot/main/a.gd'), 'three');
@@ -488,6 +499,13 @@ if (route === 'repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/runs
   // Windows moves no folder while one of its files is open, so the build that is in use stays.
   const busy = fs.openSync(path.join(live, 'Voidsworn.exe'), 'r');
   try { unchanged('a file of the build is open', () => refresh(1, /FAILED: /, { extra: ['-Force'] })); } finally { fs.closeSync(busy); }
+
+  // A published ship changes no commit, and the preview still takes it.
+  put(path.join(build, 'godot/assets/ships/AA/AA.glb'), 'HULL');
+  put(shipList, manifest(createHash('sha256').update('HULL').digest('hex').toUpperCase()));
+  refresh(0, /OK: /);
+  assert.deepEqual([read('project/assets/ships/AA/AA.glb'), read('project/assets/ships/AA/AA.glb', prev), JSON.parse(read('wip_receipt.json')).inputs], ['HULL', 'hull', inputsNow(green)]);
+  refresh(0, /Already current/);
 
   // -Force builds the same commit again and keeps one older build, not two.
   refresh(0, /OK: /, { extra: ['-Force'] });

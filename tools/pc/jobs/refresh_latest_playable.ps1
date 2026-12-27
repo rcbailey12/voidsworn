@@ -1,12 +1,13 @@
 # Issue 4841 (R603): keeps one warm work in progress build of green main in build\latest-playable for Ryan to try. Windows PowerShell 5.1.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File refresh_latest_playable.ps1 [-Force]
 # Exit 0: swapped in, or already current. Exit 3: held, nothing was changed. Exit 1: failed, and the old build is still there.
-# It never touches build\export, build\export-*-staged or build\godot (it reads the built ships there). -Force builds with no godot/ change.
+# It never touches build\export, build\export-*-staged or build\godot (it reads the built ships there). -Force builds with no change.
 param([string]$PcRoot = "$env:USERPROFILE\Downloads\voidsworn_test", [string]$Game = 'Voidsworn', [switch]$Force)
 $ErrorActionPreference = 'Stop'
 $pc = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $PcRoot 'build'
 $live = Join-Path $build 'latest-playable'
+$prev = "$live-prev"
 $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss')
 $jobs = Join-Path $PcRoot 'playtest_export'
 $attempt = Join-Path $jobs "out_wip_$stamp"
@@ -40,6 +41,7 @@ function Invoke-Step([string]$Name, [scriptblock]$Run) {
 function Invoke-Tool([string]$File) { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $File) @args }
 # Only this job's own rebuildable folders (RULEBOOK 3.3): checkouts and candidates of this run and of one that was stopped. The logs stay.
 function Clear-Leftovers {
+  if (![IO.Directory]::Exists($live) -and [IO.Directory]::Exists($prev)) { [IO.Directory]::Move($prev, $live) }   # a swap that stopped halfway
   foreach ($old in [IO.Directory]::GetDirectories($jobs, 'out_wip_*')) {
     $checkout = Join-Path $old 'new'
     if (![IO.Directory]::Exists($checkout)) { continue }
@@ -63,9 +65,9 @@ try {
   if ($pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'no green main run was found' }
   $tree = @((Get-GitHub "git/trees/$pin").tree | Where-Object { $_.path -ceq 'godot' })[0].sha
   if (!$tree) { throw "GitHub lists no godot/ folder at $pin" }
-  $receipt = Join-Path $live 'wip_receipt.json'
-  if (!$Force -and [IO.File]::Exists($receipt) -and ([IO.File]::ReadAllText($receipt) | ConvertFrom-Json).godot_tree -ceq $tree) {
-    Write-Output "Already current: godot/ has not changed up to $pin"
+  $inputs = "$tree $((Get-FileHash -LiteralPath "$build\godot\gen\manifest.json").Hash)"   # a published ship changes no file in git
+  if (!$Force -and [IO.File]::Exists("$live\wip_receipt.json") -and ([IO.File]::ReadAllText("$live\wip_receipt.json") | ConvertFrom-Json).inputs -ceq $inputs) {
+    Write-Output "Already current: godot/ and the built ships have not changed up to $pin"
     exit 0
   }
 
@@ -98,24 +100,24 @@ try {
   $env:G2_LOG = "$attempt\g2_export_log.txt"
   Invoke-Step 'export' { Push-Location $build; try { & "$PSScriptRoot\g2_export.bat" $project } finally { Pop-Location } }
 
-  # The two official launchers use the real saves.
+  # The two official launchers use the real saves, and so would a double-click on Voidsworn.exe. Godot reads override.cfg beside the exe.
   Remove-Item -Path "$candidate\Play_Voidsworn*.bat" -Force
+  [IO.File]::WriteAllText("$candidate\override.cfg", "[application]`nconfig/custom_user_dir_name=`"Godot/app_userdata/Voidsworn_WIP`"`n")
   Copy-Item -LiteralPath (Join-Path $pc 'Play_Latest_WIP.bat') -Destination $candidate
   $day = [DateTimeOffset]::Parse($date).UtcDateTime.ToString('yyyy-MM-dd HH:mm')
   [IO.File]::WriteAllLines("$candidate\WHATS_NEW.txt", [string[]](@('Voidsworn, work in progress', "Commit $pin, $day UTC", '', 'Start it with Play_Latest_WIP.bat.',
     'It keeps its own saves in Downloads\voidsworn_test\wip_profile. Your real saves stay as they are.',
     'The 8/8 Visual Gate has not run on this build, so some of it can look or play wrong.', '', 'The last 10 changes:') + $changes))
-  @{ commit = $pin; commit_date = $date; godot_tree = $tree; built_utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json | Out-File -FilePath "$candidate\wip_receipt.json" -Encoding ascii
+  @{ commit = $pin; commit_date = $date; inputs = $inputs; built_utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json | Out-File -FilePath "$candidate\wip_receipt.json" -Encoding ascii
 
   $until = [DateTime]::UtcNow.AddHours(4)
   while (Test-GameRunning) { if ([DateTime]::UtcNow -ge $until) { throw "$Game ran for 4 hours, so the old build stays" }; Start-Sleep -Seconds 30 }
-  # One older build stays for a way back. A move inside build\ is whole or not at all.
-  $prev = "$live-prev"
+  # One older build stays for a way back. A move inside build\ is whole or not at all, and Clear-Leftovers undoes half a swap.
   if ([IO.Directory]::Exists($live)) {
     if ([IO.Directory]::Exists($prev)) { Remove-Item -LiteralPath $prev -Recurse -Force }
     [IO.Directory]::Move($live, $prev)
   }
-  try { [IO.Directory]::Move($candidate, $live) } catch { if ([IO.Directory]::Exists($prev)) { [IO.Directory]::Move($prev, $live) }; throw }
+  [IO.Directory]::Move($candidate, $live)
   Write-Output "OK: $live is $pin"
 } catch {
   Write-Output "FAILED: $($_.Exception.Message)"

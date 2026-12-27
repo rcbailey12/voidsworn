@@ -36,7 +36,7 @@ These hold in every thread until Ryan changes them.
 - **Process freeze until Jan 3 2027 (R603).** No PR for a new workflow, pipeline or governance rule, except an emergency fix of
   a broken gate. At least 90% of agent runs go to game work.
 - **Review debt (R603).** Read `review_debt` in the probe's digest before you launch. At 16 start no new Tier 2 job, at 20 start
-  nothing new, and start again at 10 or fewer (RULEBOOK 2.10).
+  nothing new, and start again at 10 or fewer. Reviews, fixes and merges go on (RULEBOOK 2.10).
 - **Lanes.** Run at most 8 to 10 builder lanes at once, on files that do not overlap. Only one lane at a time may write each of
   `tables.json`, `rules.gd`, `battle.gd`, `campaign_ui.gd` and `shipyard.gd`.
 - **Local Godot.** A 4-slot semaphore: at most four headless Godot check runs at once on the PC, over all seats together.
@@ -173,7 +173,8 @@ RULEBOOK 3.12 has the table of the three build folders. In short:
 - **`build\export`** is the official milestone: 8 of 8 on the Visual Gate and Ryan's pick.
 - **`build\export-<N>-staged`** is the candidate for milestone N. Make one only when the backlog for it is on main (NO-EARLY-EXPORT-8).
 - **`build\latest-playable\`** is the warm preview of work in progress. `tools\pc\jobs\refresh_latest_playable.ps1` builds it from
-  green main and swaps it in. It changes nothing unless `gpu_go.txt` is cleared, the game is closed and 120 GB is free on C:.
+  green main and the newest built ships and swaps it in. It changes nothing unless `gpu_go.txt` is cleared, the game is closed and
+  120 GB is free on C:.
   Ryan starts it with `Play_Latest_WIP.bat`, and it keeps its own saves in `wip_profile`. Never judge a milestone by it.
 
 Tell Ryan to start a milestone with Play_Voidsworn.bat or Voidsworn.exe (full graphics). Play_Voidsworn_Safe.bat is the low graphics fallback (gl_compatibility: no sky, glow or planet bakes); on Nov 30 he played it by mistake because it was the only .bat in the folder, and judged the look from it.
