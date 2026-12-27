@@ -73,6 +73,15 @@ func _all_marked(fleet: Array[SV]) -> bool:
 func _formation(b: BattleFixture) -> void:
 	var fleet: Array[SV] = [_ship(b, "x01", "Cruiser", -1), _ship(b, "x02", "Battleship", 0),
 		_ship(b, "x03", "Battleship", 1)]
+	# The map stop for seed 104 includes a cruiser's hidden ring in its bounds.
+	var cruiser := SV.new()
+	cruiser.campaign_map = true
+	cruiser.L = fleet[0].L
+	cruiser._ring()
+	var map_width := cruiser.ring.mesh.get_aabb().size.x
+	_check(not cruiser.ring.visible and map_width > fleet[0].ring.mesh.get_aabb().size.x,
+		"031: fitting battle rings leaves the hidden campaign cruiser ring at hull scale")
+	cruiser.free()
 	for pick in ["x01", "x02", "x03", ""]:
 		b.sel = pick
 		for sv in fleet: sv.set_selected(sv.u.id == pick)

@@ -1630,7 +1630,9 @@ static func _glow_tex() -> Texture2D:
 
 
 func _highlight_inner_radius() -> float:
-	return 8.6 if foot_shift.x == 0.0 else maxf(8.6, L * 0.56)
+	# Map3D includes the hidden ring mesh in each stop's projected bounds.
+	# Fit single-cell battle selections without resizing campaign stops.
+	return 8.6 if not campaign_map and foot_shift.x == 0.0 else maxf(8.6, L * 0.56)
 
 
 func _footprint_radius() -> float:
@@ -1683,7 +1685,7 @@ func set_marker(friend: bool) -> void:
 		# One occupied cell, even for a battleship. Leave room for the neighbouring
 		# selection at peak pulse: 7.4 + (8.6 + 0.6) * 1.07 < HT.HEX_ACROSS.
 		# mark_radius reads this same transform for crossings during a move.
-		var fit := 7.4 / r0
+		var fit := 7.4 / maxf(r0, 0.1)
 		marker.scale = Vector3(fit, 1.0, fit)
 	var m := LINE_STYLE.mark_material(Color.WHITE)
 	_color_marker(m)

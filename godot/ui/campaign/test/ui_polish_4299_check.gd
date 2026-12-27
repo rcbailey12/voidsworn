@@ -1062,6 +1062,17 @@ func _stand_at(col: int, at: String) -> void:
 func _check_edges(tag: String) -> void:
 	var map = ui.map3d
 	map.reduce_motion = true   # the camera goes straight to each pose
+	# Issue 4849: the lower stroke still enters the window when its centre
+	# is 0.84 px above the top at these scales. Moving it up 1 px clears it.
+	var clipped := Rect2(_rail() + 20.0, -100.84, 120.0, 100.0)
+	var room := Rect2(_rail(), 0.0, root.size.x - _rail(), root.size.y)
+	var saved: Dictionary = map.place_marks
+	map.place_marks = {"here": clipped}
+	check(_arms_seen(clipped) and map._here_marks_seen(room, ui.k), tag + ": a partly visible ivory stroke counts")
+	clipped.position.y -= 1.0
+	map.place_marks["here"] = clipped
+	check(not _arms_seen(clipped) and not map._here_marks_seen(room, ui.k), tag + ": a fully clipped stroke does not count")
+	map.place_marks = saved
 	for pose: Array in EDGE_POSES:
 		_new_run(pose[0])
 		await _stand_at(pose[1], tag)
@@ -1121,12 +1132,13 @@ func _arms_seen(held: Rect2) -> bool:
 		return false
 	var room := Rect2(_rail(), 0.0, root.size.x - _rail(), root.size.y)
 	var arm := minf(T3.BRACKET_ARM * ui.k, minf(held.size.x, held.size.y) * 0.4)
+	var half_stroke := T3.wave_stroke(ui.k) * 0.5
 	for x: float in [held.position.x, held.end.x]:
 		for y: float in [held.position.y, held.end.y]:
 			var corner := Vector2(x, y)
 			var inward := Vector2(arm if x == held.position.x else -arm, arm if y == held.position.y else -arm)
 			for tip: Vector2 in [corner + Vector2(inward.x, 0.0), corner + Vector2(0.0, inward.y)]:
-				if Rect2(corner, Vector2.ZERO).expand(tip).grow(0.5).intersects(room):
+				if Rect2(corner, Vector2.ZERO).expand(tip).grow(half_stroke).intersects(room):
 					return true
 	return false
 
