@@ -88,9 +88,9 @@
           },
           {
             "k": "hunt",
-            "l": "Ambush {his} pickets",
+            "l": "Ambush {his} mine-laying pickets",
             "s": "The mines will cut us.",
-            "out": "Our acid finds a seam beneath {his} forward guns.",
+            "out": "Our acid finds the same seam on all {his} pickets.",
             "r": {
               "dmgAll": 0.08,
               "hunterIntel": 1
