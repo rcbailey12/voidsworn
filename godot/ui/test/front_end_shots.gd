@@ -225,7 +225,7 @@ func _run() -> void:
 			host.C.act("pickFaction", f)
 			await _wait(0.8)
 			await _shot("F3_desk_" + str(f), "%s, UI scale Normal, %s" % [res, str(host.C.FACTIONS[f]["n"])])
-			# issue 3891 (AD-4): a second picked admiral per faction, so the dossier is seen for two admirals
+			# issue 4829 (NRA-2): a second picked admiral per faction, so the right half is seen for two admirals
 			var mine: Array = host.C.page["data"]["mine"] if host.C.page.get("data") is Dictionary else []
 			if mine.size() > 1 and host.C.admiralOwned(mine[1]):
 				host.C.act("pickAdmiral", str(mine[1]))

@@ -1,10 +1,10 @@
 extends SceneTree
-# Issue 4824, Pack 2 N2: the left half of the NRA-2 New Run desk (ui/campaign/desk_split.gd), behind UI.desk_split.
+# Issues 4824 and 4829, Pack 2 N2 and N3: the NRA-2 New Run page and its left half (ui/campaign/desk_split.gd). desk_hero_check.gd has the right half.
 #   godot --headless --path godot --script res://ui/campaign/test/desk_split_check.gd
 # The sizes below are typed from the locked blueprint, never read from the code. Every window shows all six factions with
 # no scroll, one form of tab with no pips, a trait whose words and figure share one line, and admirals that never move.
 # Clicks, keys and hovers are real input events: a locked card never buys, its price does, and a rule that was cut to
-# four lines is whole on its hover. Nothing the pointer rests on changes the run or the profile.
+# four lines is whole on its hover. Nothing the pointer rests on changes the run or the profile. Tab walks both halves and comes back round.
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 const Guard = preload("res://tools/ci/check_guard.gd")
 const Campaign = preload("res://campaign/campaign.gd")
@@ -44,7 +44,7 @@ class Prefs extends Node:
 	var settings := {"reduce_motion": true}
 
 func _init() -> void:
-	Guard.arm(self, "desk_split_check", 280)   # the runner stops a check at 300 s
+	Guard.arm(self, get_script().resource_path.get_file().get_basename(), 280)   # the runner stops a check at 300 s
 	run.call_deferred()
 
 func check(ok: bool, message: String) -> void:
@@ -91,10 +91,15 @@ func point(at: Vector2) -> Control:
 	await frames(1)
 	return root.gui_get_hovered_control()
 
-# The words the player reads when the pointer rests there.
+# The words the player reads when the pointer rests there. As the engine does, a part with none asks the part behind it,
+# until one stops the mouse.
 func tip(at: Vector2) -> String:
 	var under: Control = await point(at)
-	return under.get_tooltip(under.get_global_transform().affine_inverse() * at) if under != null else ""
+	while under != null:
+		var said := under.get_tooltip(under.get_global_transform().affine_inverse() * at)
+		if said != "" or under.mouse_filter == Control.MOUSE_FILTER_STOP: return said
+		under = under.get_parent_control()
+	return ""
 
 func click(at: Vector2) -> void:
 	await point(at)
@@ -262,29 +267,29 @@ func check_windows() -> void:
 		check(cards()[1].global_position.y == cards()[0].global_position.y if grid else cards()[1].global_position.x == cards()[0].global_position.x, tag + (": two by two" if grid else ": four rows"))
 	check(cut_rules > 0, "at least one rule is cut to four lines, so its hover row ran (%d)" % cut_rules)
 
-# The old desk's words on each admiral, held against the new desk's hovers.
-func check_parity() -> void:
+# This page is the New Run page. Each card's hover holds the admiral's full name, passive and Command, and what changes against the pick.
+func check_hovers() -> void:
+	C.act("title"); C.act("newRunScreen")
+	await frames()
+	check(part("DeskSplit") != null and part("DeskRight").find_child("LaunchButton", true, false) != null, "New Run opens this page, with Launch on its right half")
 	await pick_faction("sunward")
 	var before := state()
+	var read := 0
 	for fac: String in C.RUN_FACTIONS:
-		UI.desk_split = false
 		await pick_faction(fac)
-		check(part("DeskSplit") == null, fac + ": with the switch off the old desk stands")
-		var old := {}
-		for button: Button in ui.page_box.find_children("AdmiralPortrait", "Button", true, false): old[old.size()] = button.tooltip_text
-		UI.desk_split = true
-		ui._dirty = true
-		await frames()
-		check(old.size() == 4, fac + ": the old desk has four admirals to compare")
 		for i in 4:
 			var id: String = C.page.data.mine[i]
-			var card: Button = cards()[i]
-			var said: String = await tip(card.find_child("AdmiralName", true, false).get_global_rect().get_center())
-			check(said.contains(old[i]) and old[i].contains(str(C.ADMIRALS[id].d)), id + ": the card's hover keeps every word of the old one")
-			check(said.begins_with(str(C.ADMIRALS[id].n)), id + ": the card's hover starts with the full name")
-			check(said.contains(str(C.ADMIRALS[id].cmd.n)), id + ": the card's hover names the Command")
+			var admiral: Dictionary = C.ADMIRALS[id]
+			var said: String = await tip(cards()[i].find_child("AdmiralName", true, false).get_global_rect().get_center())
+			check(said.begins_with(str(admiral.n) + "\n"), id + ": the card's hover starts with the full name")
+			check(said.contains(str(admiral.d)), id + ": the card's hover has the whole passive")
+			check(said.contains(str(admiral.cmd.n) + ". " + ui._cmd_text(admiral.cmd, fac)), id + ": the card's hover has the Command and what it does")
+			check(said.contains("Against ") == (id != C.picked_admiral), id + ": the card's hover compares every admiral but the pick")
+			check(said.contains("Unlock for %s renown" % C.numstr(admiral.cost)) != C.admiralOwned(id), id + ": the card's hover gives the price of a locked admiral")
+			read += 1
+	check(read == 24, "all 24 admirals' hovers were read (%d)" % read)
 	await pick_faction("sunward")
-	check(state() == before, "drawing either desk changes nothing but the picked faction")
+	check(state() == before, "drawing the page changes nothing but the picked faction")
 
 func check_facts() -> void:
 	await window(HD, 1.0)
@@ -342,18 +347,26 @@ func check_buying() -> void:
 
 func check_keys() -> void:
 	C.META = C.defaultMeta(); C.META.renown = 45.0
-	for row in [[HD, 1.0], [TALL, 1.3]]:
+	for row in [[HD, 1.0, 0], [HD, 1.0, 3], [TALL, 1.3, 3]]:
+		C.META.stats.runs = row[2]   # Lineage is there from the first finished run on
 		await window(row[0], row[1])
 		await pick_faction("sunward")
+		var want := ["pickFaction:sunward", "pickFaction:meridian", "pickFaction:hullbreakers", "pickFaction:chorus", "pickFaction:glasswrights", "pickFaction:eclipse",
+			"pickAdmiral:vex", "buyAdmiral:malek", "buyAdmiral:ashgrove", "buyAdmiral:thale", "title:", "RunOptionsButton:", "startRun:"]
+		if row[2] > 0: want.insert(12, "lineage:vex")
 		part("FactionTabs").get_child(0).grab_focus()
 		var walk := []
-		for i in 12:
+		for i in want.size():
 			var on := root.gui_get_focus_owner()
 			walk.append(str(on.get_meta("press_act", on.name)) + ":" + str(on.get_meta("press_arg", "")))
 			await key(KEY_TAB)
-		check(walk == ["pickFaction:sunward", "pickFaction:meridian", "pickFaction:hullbreakers", "pickFaction:chorus", "pickFaction:glasswrights", "pickFaction:eclipse",
-			"pickAdmiral:vex", "buyAdmiral:malek", "buyAdmiral:ashgrove", "buyAdmiral:thale", "title:", "RunOptionsButton:"], "Tab walks the tabs, the cards, the prices, Back and Run options (%s)" % [walk])
-		check(root.gui_get_focus_owner() == part("FactionTabs").get_child(0), "Tab comes round to the first tab")
+		check(walk == want, "Tab walks the tabs, the cards, the prices, Back, Run options, Lineage and Launch (%s)" % [walk])
+		check(root.gui_get_focus_owner() == part("FactionTabs").get_child(0), "Tab comes round from Launch to the first tab")
+	part("DeskRight").find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "lineage")[0].grab_focus()
+	await key(KEY_ENTER)
+	check(C.page.kind == "lineage", "Enter on Lineage opens the admiral's tree")
+	C.act("newRunScreen")
+	await frames()
 	part("FactionTabs").get_child(3).grab_focus()
 	await key(KEY_ENTER)
 	check(C.picked_faction == "chorus" and root.gui_get_focus_owner() == part("FactionTabs").get_child(3), "Enter on a tab picks that faction and keeps the ring there")
@@ -423,7 +436,8 @@ func check_title() -> void:
 				check(full.length() > str(C.ADMIRALS[id].n).length() and (await tip(name_at.get_center())).begins_with(full + "\n"), "%s: the earned title leads the hover (%s)" % [id, full])
 			check_fit("%s titled" % fac)
 			check_cards("%s titled" % fac)
-			check(places() == stood, fac + ": an earned title moves nothing")
+			# In the tightest window a title that wraps gives the page one more line, the same for every pick (desk_hero_check.gd).
+			check(places() == stood or row[0] == TALL, fac + ": an earned title moves nothing")
 	story.career.P.admirals = {}
 
 func check_profiles() -> void:
@@ -454,6 +468,16 @@ func check_motion() -> void:
 	prefs.settings.reduce_motion = false
 	await pick_faction("chorus")
 	check(part("DeskDiagram").is_processing() and part("DeskDiagram").fac == "chorus", "with motion on, the picked faction's move plays")
+	# The price is a kit button: the box it draws under the pointer lights up over a few frames.
+	C.META = C.defaultMeta(); C.META.renown = 45.0
+	await pick_faction("sunward")
+	var buy: Button = card_of("malek").find_child("UnlockAdmiral", true, false)
+	var tint: Color = buy.get_theme_stylebox("hover").modulate_color
+	await point(rect("FactionBlurb").position)
+	buy.mouse_entered.emit()
+	check(buy.has_meta("hover_tween") and buy.get_theme_stylebox("hover").modulate_color.v < tint.v - 0.1, "the price's own hover box plays the kit's hover")
+	await create_timer(0.3).timeout
+	check(not buy.has_meta("hover_tween") and buy.get_theme_stylebox("hover").modulate_color.is_equal_approx(tint), "and comes back to its full colour")
 	prefs.settings.reduce_motion = true
 	await click(rect("RunOptionsButton").position - Vector2(40, -20) * ui.k)
 	check(C.page.kind != "admiral" and part("DeskSplit") == null, "Back leaves the desk")
@@ -461,16 +485,13 @@ func check_motion() -> void:
 func run() -> void:
 	root.content_scale_size = Vector2i.ZERO
 	prefs = Prefs.new(); prefs.name = "Main"; root.add_child(prefs)
-	check(not UI.desk_split, "the switch is off until the right half is built")
-	UI.desk_split = true
 	await build(false)
-	for row in [["every window and faction", check_windows], ["the old desk's words are all here", check_parity], ["typed figures", check_facts], ["looking changes nothing", check_looking],
+	for row in [["every window and faction", check_windows], ["the page and its cards' hovers", check_hovers], ["typed figures", check_facts], ["looking changes nothing", check_looking],
 			["buying an admiral", check_buying], ["the keys", check_keys], ["the longest options", check_options], ["the drawer", check_drawer],
 			["an earned title", check_title], ["fresh and long profiles", check_profiles], ["motion and Back", check_motion]]:
 		await row[1].call()
 		section(row[0])
 	check(done == SECTIONS, "all %d sections finished (%d)" % [SECTIONS, done])
-	UI.desk_split = false
 	Scale.set_player(1.0)
 	ui.get_parent().queue_free()
 	prefs.queue_free()

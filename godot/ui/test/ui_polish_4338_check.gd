@@ -669,7 +669,7 @@ func _check_fleet_rail_status() -> void:
 			await _frames(2)
 
 
-# The live podium is forced on headless (as desk_wave2_check.gd does), so this measures the real page layout.
+# The New Run page's Flagship flag (issue 4829): over the first ship and clear of it, with the whole fleet in line beside it.
 func _check_setup_flagship_tag() -> void:
 	var C := Campaign.new()
 	var err: String = C.load_tables()
@@ -689,7 +689,6 @@ func _check_setup_flagship_tag() -> void:
 	story.attach(C, false)
 	var ui := CampaignUI.new()
 	ui.use_3d_map = false
-	ui.desk_podium_live = true
 	host.add_child(ui)
 	ui.bind(C)
 	C.act("newRunScreen")
@@ -706,31 +705,27 @@ func _check_setup_flagship_tag() -> void:
 				await _frames(3)
 				var tag := "setup %dx%d@%.2f %s" % [size.x, size.y, scale, fac]
 				var well: Control = ui.page_box.find_child("StartingFleet", true, false)
-				var cell: Control = well.find_child("FlagshipPreview", true, false) if well != null else null
-				var name_tag: Label = cell.find_child("FlagshipTag", true, false) if cell != null else null
-				var pod: Control = cell.find_child("DeskPodium", true, false) if cell != null else null
-				var rule: Control = well.find_child("FlagshipRule", true, false) if well != null else null
-				check(name_tag != null and pod != null and rule != null, "%s: the tag, live hull and hairline are there" % tag)
-				if name_tag == null or pod == null or rule == null:
+				var flag: Control = well.find_child("FlagshipFlag", true, false) if well != null else null
+				var ships: Array = well.find_children("Ship*", "TextureRect", true, false) if well != null else []
+				check(flag != null and ships.size() == well.get_meta("roster", []).size(), "%s: the flag and every hull are there" % tag)
+				if flag == null or ships.is_empty():
 					continue
-				var tr := name_tag.get_global_rect()
-				var pr := pod.get_global_rect()
-				var cr := cell.get_global_rect()
-				check(tr.has_area() and pr.has_area() and not tr.intersects(pr), "%s: FLAGSHIP stands clear of the live hull (%s vs %s)" % [tag, tr, pr])
-				check(cr.encloses(tr) and cr.encloses(pr) and well.get_global_rect().encloses(cr),
-					"%s: neither is clipped by the preview, nor the preview by the well (%s in %s)" % [tag, cr, well.get_global_rect()])
-				check(name_tag.size.x >= name_tag.get_minimum_size().x, "%s: the tag draws its whole word" % tag)
-				var edge := rule.get_global_rect().end.x
-				var fits := cr.end.x <= rule.get_global_rect().position.x
+				var word: Label = flag.find_children("*", "Label", true, false)[0]
+				var fr := flag.get_global_rect()
+				var first: Rect2 = ships[0].get_global_rect()
+				check(ships[0].name == "Ship%d" % well.get_meta("roster", []).find(well.get_meta("flag_hid", "")), "%s: the flagship is the first hull" % tag)
+				check(fr.has_area() and first.has_area() and fr.end.y <= first.position.y, "%s: the Flagship flag is clear of the first hull (%s vs %s)" % [tag, fr, first])
+				check(absf(fr.get_center().x - first.get_center().x) <= 2.0 and well.get_global_rect().encloses(fr), "%s: it stands over that hull, inside the well" % tag)
+				check(word.text == "Flagship" and word.size.x >= word.get_minimum_size().x, "%s: the flag draws its whole word" % tag)
+				var edge: float = well.global_position.x
+				var fits := true
 				var gap := INF
-				for s: TextureRect in well.find_children("Ship*", "TextureRect", true, false):
+				for s: TextureRect in ships:
 					var sr := s.get_global_rect()
 					fits = fits and well.get_global_rect().encloses(sr)
 					gap = minf(gap, sr.position.x - edge)
 					edge = sr.end.x
-				check(fits and gap >= 4.0 * ui.k, "%s: every silhouette stands in line after the hairline with air between (%.1f px)" % [tag, gap])
-				var title: Control = well.find_child("FleetTitle", true, false)
-				check(absf(title.get_global_rect().get_center().y - tr.get_center().y) <= 1.0, "%s: FLAGSHIP and the fleet's title share one row" % tag)
+				check(fits and gap >= 4.0 * ui.k, "%s: every silhouette stands in line with air between (%.1f px)" % [tag, gap])
 				var sc: ScrollContainer = ui.page_box.find_children("*", "ScrollContainer", true, false)[0]
 				check(sc.get_v_scroll_bar().max_value - sc.size.y <= 1.0, "%s: the desk still fits with no scroll" % tag)
 	host.queue_free()

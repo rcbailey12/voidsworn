@@ -553,7 +553,7 @@ func campaign_checks(snd: FakeSound) -> void:
 		var sc: ScrollContainer = null
 		for n in ui.page_box.find_children("*", "ScrollContainer", true, false): sc = n; break
 		var fits: bool = sc != null and sc.get_v_scroll_bar().max_value <= sc.size.y + 1.0
-		if ui._desk_cards.is_empty() or bots.size() > tops.size() or ws.size() != 1 or not fits:
+		if ui._desk_cards.size() != 4 or bots.size() > tops.size() or ws.size() != 1 or not fits:
 			bad.append("%s(cards %d, rows %d, bottoms %d, widths %s, fits %s)" % [fac, ui._desk_cards.size(), tops.size(), bots.size(), str(ws.keys()), str(fits)])
 	check(bad.is_empty(), "at Larger every faction's desk fits with no scroll and its admiral cards line up: one width, one bottom per row (%s)" % str(bad))
 	check(mus.previews.size() >= C.RUN_FACTIONS.size() - 1 and mus.previews.has(str(C.picked_faction)), "picking a faction plays its music preview (%s)" % str(mus.previews))
@@ -563,13 +563,13 @@ func campaign_checks(snd: FakeSound) -> void:
 	for button in ui.page_box.find_children("*", "Button", true, false):
 		var labels: Array[Node] = button.find_children("*", "Label", true, false)
 		var crests: Array[Node] = button.find_children("*", "TextureRect", true, false)
-		if labels.size() != 1 or crests.size() > 1: continue   # at Larger the six tabs drop their crests together (issue 3891)
+		if labels.size() != 1 or crests.size() != 1: continue
 		if labels[0].text != C.FACTIONS["sunward"]["n"]: continue
-		crest_tab = button; crest_label = labels[0]; crest = crests[0] if crests.size() == 1 else null
+		crest_tab = button; crest_label = labels[0]; crest = crests[0]
 		break
 	if crest_tab != null: crest_tab.grab_focus()
 	await frames()
-	check(crest_tab != null and crest_label.get_theme_color("font_color") == GS.TEXT and (crest == null or crest.modulate.a == 1.0),
+	check(crest_tab != null and crest_label.get_theme_color("font_color") == GS.TEXT and crest.modulate.a == 1.0,
 		"focusing a faction tab lights its crest and name")
 	root.size = Vector2i(1280, 1024); ui._dirty = true; await frames(4)   # a 5:4 window at Larger is the tightest 831-tall case
 	var sc5: ScrollContainer = null

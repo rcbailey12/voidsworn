@@ -652,10 +652,11 @@ func _map_and_desk() -> void:
 	var to_go: Label = ui.page_box.find_child("MasteryToGo", true, false)
 	var lineage: Array = ui.page_box.find_children("*", "Button", true, false).filter(func(x): return (x as Button).text == "Lineage")
 	check(to_go != null and to_go.text == "Evolution available" and not lineage.is_empty(),
-		"B7: a lineage admiral at Level 8 reads 'Evolution available', with the dossier's Lineage link (%s)" % (to_go.text if to_go != null else "none"))
+		"B7: a lineage admiral at Level 8 reads 'Evolution available', with the admiral's Lineage link (%s)" % (to_go.text if to_go != null else "none"))
 	var words := _labels(ui.page_box)
 	check(not words.contains("before rounding"), "B7: the desk never shows the shop-only 'before rounding'")
-	check(words.contains("Benched admirals earn 25% XP") or words.contains("Priority: 50% XP while benched"), "B7: the bench line says who earns what")
+	var mastery_tip: String = ui.page_box.find_child("Mastery", true, false).tooltip_text
+	check(mastery_tip.begins_with("Benched admirals earn 25% XP") or mastery_tip.begins_with("Priority: 50% XP while benched"), "B7: the Mastery hover says who earns what")
 	for code in ["I11_37", "I14_23", "I15_11", "I16_11"]:
 		var img := Image.load_from_file(ProjectSettings.globalize_path("res://ui/battle/icons/ships/%s.png" % code))
 		check(img != null and img.get_width() == 256 and float(img.get_width()) / maxf(1.0, float(img.get_height())) >= 1.5,

@@ -567,7 +567,6 @@ func render() -> void:
 	_acts = pg["acts"]
 	if pg["kind"] != "admiral": desk_opts_open = false; _drawer_shown = false; _focus_opener = false
 	if pg["kind"] != "aspect": aspect_pick = ""; podium = null
-	if pg["kind"] != "admiral": _desk_podium = null   # issue 4019: the desk's live flagship leaves with its page (freed with it)
 	var battle = pg["kind"] == "battle"
 	root.visible = not (battle and hide_on_battle and (C.modal_d == null or C.modal_d["kind"] == "retreat"))   # rewards after a fight show over the battle scene
 	bg.color = INK
@@ -895,28 +894,14 @@ func _title() -> Control:
 	cc.add_child(v); return cc
 
 # ---------------- admiral and run options ----------------
-# ---------------- the Admiral Desk (AD-4, issue 3891; Ryan's pick Dec 13 2026): faction and admiral on one screen ----------------
-# Built on the Tier 3 kit (godot/ui/theme/t3_kit.gd; R578, R585: one UI style on every screen). AD-4 joins three mocks:
-# the AD-1 top (FACTION, six chamfered order-well tabs straight over the backdrop with no tray, the picked one lit with
-# the kit's ember rim, and its music plays; the faction's name and blurb unboxed on the left, its battle rule on the
-# right; an engraved hex-tick divider), the AD-2 admirals (a 2x2 grid of portrait tiles, Lineage under each, the picked
-# tile lit; beside it the dossier, an identity frame with the big 1:1 portrait, doctrine, passive, Mastery and the bench share)
-# and the AD-3 wells (COMMAND in its own recess under an ember heading; STARTING FLEET in one recess of real ship
-# silhouettes over a hex floor between calibration ticks). The quote line, then the fixed bar: Back, Run options (a
-# drawer from the right) and the one ember action, Launch. Hover a tile to read its bonus and Command without changing
-# the pick. The dossier locks in with the kit's enter (instant under Reduce Motion) once per new pick.
+# The New Run desk (NRA-2, issues 4824 and 4829): desk_split.gd builds the page and its left half, desk_hero.gd the right half.
 const T3 = preload("res://ui/theme/t3_kit.gd")
 const DESK_PAD := 56.0
-const DESK_GAP := 16.0
-const DESK_W := 1730.0              # the AD-4 mock's content width at 1080 (95 px margins)
-const DESK_TILES := 0.456           # the admiral tiles' share of the content width; the dossier takes the rest
 const DeskSplit = preload("res://ui/campaign/desk_split.gd")
-static var desk_split := false      # issue 4824: the NRA-2 desk. It stays off until its right half is built
 var desk_opts_open := false         # the Run options drawer stays open across re-renders until closed
 var _desk_cards: Array = []         # the admiral cards of the last render (front_end_test checks their bottoms)
 var _preview_fac := ""
-var _desk_compact := false
-var _desk_entered := ""             # the faction:admiral the dossier last locked in for
+var _desk_entered := ""             # the faction:admiral the desk last locked in for
 func kbtn(text: String, act: String, arg = "", role: String = "quiet", size: float = 18) -> Button:   # a kit button for an allowed action
 	var found = _find(_acts, act, arg)
 	if found.is_empty(): return null
@@ -942,25 +927,26 @@ func _desk_button(text: String, cb: Callable, cue: String) -> Button:
 	b.pressed.connect(cb)
 	Kit.wire_sound(b, cue)
 	return b
-# The desk's one go action: the kit's filled ember button (the AD-4 mock's LAUNCH). It is the page's finishing action,
+# The desk's one go action: the kit's filled ember button. It is the page's finishing action,
 # so Enter presses it like any other screen's.
 func _desk_launch() -> Button:
 	var found = _find(_acts, "startRun", "")
 	if found.is_empty(): return null
 	var b := Button.new()
 	b.name = "LaunchButton"
-	b.text = ("Launch the " + C.runWord(C.picked_faction)).to_upper()
-	T3.go(b, k, 20)
+	b.text = "LAUNCH"
+	T3.go(b, k, 44)
+	b.remove_theme_font_override("font")   # the kit theme's action face
+	b.theme_type_variation = &"UiF2BtnCta"
 	b.disabled = found[2] == 0
 	b.set_meta("finish", true)
-	var tw := b.get_theme_font("font").get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x
-	b.custom_minimum_size = Vector2(maxf(px(278), ceilf(tw) + px(64)), px(52))
 	var aa = found[1]
 	press_tag(b, "startRun", aa)
 	b.pressed.connect(func(): _campaign_action("startRun", aa))
 	Kit.wire_sound(b, cue_role("startRun", "primary"))
 	return b
-func _desk_host() -> Control:   # both desks: the faction's music preview, and the veil the page stands on
+func _desk() -> Control: return DeskSplit.build(self)
+func _desk_host() -> Control:   # the faction's music preview, and the veil the page stands on
 	var fac = str(C.picked_faction)
 	if _preview_fac != fac:
 		_preview_fac = fac
@@ -971,119 +957,18 @@ func _desk_host() -> Control:   # both desks: the faction's music preview, and t
 	var veil = TextureRect.new(); veil.texture = GS.ledger_veil(); veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; veil.stretch_mode = TextureRect.STRETCH_SCALE; veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; host.add_child(veil)
 	return host
-func _desk() -> Control:
-	if desk_split: return DeskSplit.build(self)
-	var vs = get_viewport().get_visible_rect().size
-	var fac = str(C.picked_faction)
-	var host := _desk_host()
-	_desk_compact = vs.y / k < 1000.0
-	var cmp := _desk_compact
-	var cw = minf(vs.x - px(DESK_PAD) * 2, float(px(DESK_W)))
-	var left = (vs.x - cw) * 0.5
-	# the scrolling part (only scrolls when a window's shape leaves no room); the action bar below it never moves. Compact
-	# (130% at 1080) keeps a 30 design px top margin so FACTION clears the window edge (Neon, PR 3909) and tightens gaps
-	# inside the dossier instead, so the longest admiral (Reyes: 4-line rule and Command) still fits with no scroll.
-	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc.anchor_right = 1.0; sc.anchor_bottom = 1.0; sc.offset_top = px(30 if cmp else 50); sc.offset_bottom = -px(98)
-	host.add_child(sc)
-	var row = HBoxContainer.new(); row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(row)
-	var lm = Control.new(); lm.custom_minimum_size.x = left; row.add_child(lm)
-	var v = VBoxContainer.new(); v.custom_minimum_size.x = cw; v.add_theme_constant_override("separation", px(5 if cmp else 22)); row.add_child(v)
-	# FACTION: six chamfered order-well tabs straight over the backdrop (AD-1: no tray behind them)
-	v.add_child(Kit.label("FACTION", 17, k, BONE3, Kit.medium_font(), false))
-	var tab_gap := 10 if cmp else 16
-	var strip = HBoxContainer.new(); strip.name = "FactionTabs"; strip.add_theme_constant_override("separation", px(tab_gap)); v.add_child(strip)
-	var tab_w = (cw - px(tab_gap) * 5) / 6.0
-	var crests: bool = C.RUN_FACTIONS.all(func(f): return _tab_crest_fits(str(f), tab_w))   # all six keep a crest, or none do
-	# Compact tabs grow only where a name needs two lines (a small 4:3 or 5:4 window), and only by what two lines take.
-	var tab_h := 58 if not cmp else (44 if crests or C.RUN_FACTIONS.all(func(f): return _words_w(str(C.FACTIONS[f]["n"]), 19) + px(24) <= tab_w) else 52)
-	for f in C.RUN_FACTIONS:
-		var b = _crest_tab(str(f), tab_w, tab_h, crests)
-		if b != null: strip.add_child(b)
-	v.add_child(T3.tick_divider(k, T3.UTILITY))
-	# Issue 4030 R2 (Ryan: "things aren't aligned"): the faction row stands on the admiral row's two columns. Who they
-	# are sits over the admiral tiles; the battle rule (its glyph in a recess, then its name and words) spans the dossier
-	# exactly, left edge to right edge, so nothing floats or indents between the two rows.
-	var col_gap := 22 if cmp else 34
-	var tiles_w := floorf(cw * DESK_TILES)
-	var fr = HBoxContainer.new(); fr.name = "FactionRow"; fr.add_theme_constant_override("separation", px(col_gap)); v.add_child(fr)
-	var who = VBoxContainer.new(); who.name = "FactionWho"; who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.custom_minimum_size.x = tiles_w; fr.add_child(who)
-	var fname := Kit.heading(str(C.FACTIONS[fac]["n"]), 32 if cmp else 46, k); fname.name = "FactionName"; who.add_child(fname)
-	# R177 Say less: the line that says how the fleet fights stays; the history behind it is one hover away
-	var blurb := _blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
-	var bl = Kit.label(blurb[0], 18, k, GS.TEXT2); bl.name = "FactionBlurb"; bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.add_child(bl)
-	if blurb[1] != "": bl.tooltip_text = blurb[1]; bl.mouse_filter = Control.MOUSE_FILTER_PASS
-	var rule_row = HBoxContainer.new(); rule_row.name = "BattleRule"; rule_row.add_theme_constant_override("separation", px(18 if cmp else 24)); rule_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rule_row)
-	rule_row.add_child(_desk_diagram(fac))   # Wave 2E (issue 4019): the rule in one beat, its glyph
-	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 6)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rule_row.add_child(rules)
-	var FR = C.TB.FAC_RULES.get(fac, {})
-	rules.add_child(Kit.label(("Battle rule: " + str(FR.get("n", ""))).to_upper(), 18, k, BONE3, Kit.medium_font(), false))
-	var rl = Kit.label(desk_words(str(FR.get("d", ""))), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
-	v.add_child(T3.tick_divider(k, T3.IDENTITY))
-	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them, on the faction row's columns
-	var selection := hbox(col_gap)
-	selection.name = "AdmiralRow"
-	v.add_child(selection)
-	var col := vbox(8 if cmp else 18); col.custom_minimum_size.x = tiles_w; col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; selection.add_child(col)
-	col.add_child(Kit.section("Admiral", k))
-	var grid := GridContainer.new()
-	grid.name = "AdmiralTiles"
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", px(20))
-	grid.add_theme_constant_override("v_separation", px(10 if cmp else 24))
-	col.add_child(grid)
-	var card_w := floorf((tiles_w - px(20)) / 2.0)
-	_desk_cards = []
-	for id in C.page["data"]["mine"]:
-		var cd := _admiral_card(id, card_w)
-		grid.add_child(cd)
-		_desk_cards.append(cd)
-	if C.ADMIRALS.has(C.picked_admiral):
-		var dossier := _admiral_dossier(C.picked_admiral, cw - tiles_w - px(col_gap))
-		selection.add_child(dossier)
-		_desk_enter(dossier)
-	_story_line(v)
-	# the fixed bar under an engraved groove: Back, Run options, Launch
-	var groove = T3.tick_divider(k, T3.UTILITY)
-	groove.anchor_top = 1.0; groove.anchor_bottom = 1.0; groove.anchor_right = 1.0
-	groove.offset_left = left; groove.offset_right = -left; groove.offset_top = -px(94); groove.offset_bottom = -px(91)
-	host.add_child(groove)
-	var back: Button = null
-	var found_back = _find(_acts, "title", "")
-	if not found_back.is_empty():
-		var aa = found_back[1]
-		back = _desk_button("Back", func(): _campaign_action("title", aa), cue_role("title", "back"))
-		back.disabled = found_back[2] == 0
-		press_tag(back, "title", aa)
-	var ro = _desk_button("Run options" + _run_opts_summary(), func(): desk_opts_open = true; _dirty = true, "quiet")
-	ro.name = "RunOptionsButton"
-	ro.custom_minimum_size.x = maxf(ro.custom_minimum_size.x, ro.get_minimum_size().x)
-	var go = _desk_launch()
-	var bar = Kit.action_bar(k, [back, ro], go)
-	bar.anchor_top = 1.0; bar.anchor_bottom = 1.0; bar.anchor_right = 1.0
-	bar.offset_left = left; bar.offset_right = -left; bar.offset_top = -px(78); bar.offset_bottom = -px(24)
-	host.add_child(bar)
-	if desk_opts_open: _desk_drawer(host)
-	return host
-# The dossier locks in (the kit's detent drop and ember scan; instant under Reduce Motion) once per new faction or admiral,
+# The right half locks in (the kit's detent drop and ember scan; instant under Reduce Motion) once per new faction or admiral,
 # after its container has placed it. A redraw for anything else (the drawer, a hover) never replays it.
 func _desk_enter(node: Control) -> void:
 	var key := str(C.picked_faction) + ":" + str(C.picked_admiral)
 	if key == _desk_entered: return
 	_desk_entered = key
 	if not is_inside_tree(): return
-	# The dossier may be rebuilt before the animation starts.
+	# The page may be rebuilt before the animation starts.
 	var target := weakref(node)
 	get_tree().process_frame.connect(func():
 		var live := target.get_ref() as Control
 		if live != null and live.is_inside_tree(): T3.enter(live, k), CONNECT_ONE_SHOT)
-func _words_w(words: String, size: float) -> float:
-	return ceilf(Kit.medium_font().get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, px(size)).x)
-# A tab keeps its crest only where the name still fits beside it on one line, words whole.
-func _tab_crest_fits(f: String, w: float) -> bool:
-	if w / k < 170.0: return false
-	var nm_w := Kit.medium_font().get_string_size(str(C.FACTIONS[f]["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, px(19)).x
-	return nm_w + px(32 + 10 + 24) <= w
 # split (issue 4824): {mark, size, pad, name_w}. The emblem and the name in capitals, from the left, the same in all six.
 func _crest_tab(f: String, w: float, tab_h: int, crest_on := true, split := {}) -> Button:
 	var found = _find(_acts, "pickFaction", f)
@@ -1131,18 +1016,7 @@ func _admiral_portrait(id, side: float) -> TextureRect:
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return tr
 
-# A portrait in a quiet steel bezel on the kit's corner (the painted 1:1 file, uncropped, inset pad px).
-func _portrait_bezel(id, side: float, pad: float) -> PanelContainer:
-	var p := PanelContainer.new()
-	var box := T3.frame_box(T3.UTILITY, k).duplicate() as StyleBoxTexture
-	for s in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]: box.set_content_margin(s, px(pad))
-	p.add_theme_stylebox_override("panel", box)
-	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	p.add_child(_admiral_portrait(id, side))
-	return p
-
-func _admiral_select(id) -> Button:   # the button under an admiral's face on both desks: the pick, its cue and its hover
+func _admiral_select(id) -> Button:   # the button under an admiral's face: the pick, its cue and its hover
 	var a: Dictionary = C.ADMIRALS[id]
 	var found = _find(_acts, "pickAdmiral", id)
 	var select := Button.new()
@@ -1162,94 +1036,6 @@ func _admiral_select(id) -> Button:   # the button under an admiral's face on bo
 		Kit.wire_sound(select, cue_role("pickAdmiral", "tab"))
 	return select
 
-func _admiral_card(id, w: float) -> Control:
-	var a: Dictionary = C.ADMIRALS[id]
-	var owned: bool = C.admiralOwned(id)
-	var picked: bool = C.picked_admiral == id
-	var card := vbox(4 if _desk_compact else 6)
-	card.custom_minimum_size.x = w
-	var select := _admiral_select(id)
-	select.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	card.add_child(select)
-	var narrow_card := w / k < 235.0
-	var row := hbox(8 if narrow_card else 14)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	select.add_child(row)
-	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.offset_left = px(8 if narrow_card else 12)
-	row.offset_right = -px(8 if narrow_card else 12)
-	var side := 52 if narrow_card else (72 if _desk_compact else 92)
-	row.add_child(_portrait_bezel(id, side, 2 if narrow_card else 3))
-	var info := vbox(2)
-	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(info)
-	var name_line := Kit.label(_admiral_title(id), 17 if narrow_card else 20, k, GS.TEXT if picked else GS.TEXT, GS.medium(), false)
-	var doctrine := Kit.label(str(a.doc), 17 if narrow_card else 18, k, GS.TEXT2, GS.medium(), false)
-	for line: Label in [name_line, doctrine]:
-		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		info.add_child(line)
-	var fit := func():
-		var pad_y := px(16) if narrow_card else px(24)
-		select.custom_minimum_size.y = maxf(px(side + 6 + (16 if narrow_card else (22 if _desk_compact else 34))), info.get_combined_minimum_size().y + pad_y)
-	info.minimum_size_changed.connect(fit)
-	fit.call()
-	var links := hbox(6)
-	card.add_child(links)
-	# Issue 4054 B5: Lineage is a Kit link, so it underlines on hover and focus (no chevron: the tile's foot keeps its width)
-	if C.LINEAGE_TREES.has(id) and not _desk_fresh(): add(links, kbtn("Lineage", "lineage", id, "link", 17))
-	if not owned:
-		var unlock: String = "Unlock: " + C.numstr(a.cost) + " renown"
-		var buy := kbtn(unlock, "buyAdmiral", id, "link", 17)
-		links.add_child(buy if buy != null else lbl(unlock, 17, BONE3, null, false))
-	if links.get_child_count() == 0: links.custom_minimum_size.y = px(26)   # every tile keeps the same foot so rows line up
-	return card
-
-func _admiral_dossier(id, w: float) -> Control:
-	var a: Dictionary = C.ADMIRALS[id]
-	var cmp := _desk_compact
-	var panel := PanelContainer.new()
-	panel.name = "AdmiralDossier"
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	T3.frame(panel, T3.IDENTITY, k)
-	panel.add_child(_crest_watermark(str(a.get("fac", C.picked_faction)), 160 if cmp else 220))
-	var body := vbox(4 if cmp else 22)
-	panel.add_child(body)
-	var top := hbox(18 if cmp else 26)
-	body.add_child(top)
-	var side := 160 if cmp else 220
-	var bezel := _portrait_bezel(id, side, 4)
-	bezel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	bezel.get_child(0).name = "SelectedAdmiral"
-	top.add_child(bezel)
-	var info := vbox(3 if cmp else 8)
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(info)
-	info.add_child(Kit.label(_admiral_title(id).to_upper(), 26 if cmp else 32, k, GS.TEXT, Kit.head_font()))
-	info.add_child(Kit.label(str(a.doc).to_upper(), 18 if cmp else 20, k, T3.colour(&"act"), Kit.medium_font()))
-	info.add_child(Kit.label(desk_words(str(a.d)), 18, k, GS.TEXT))
-	if C.jt(a.get("cmd")):   # AD-3: Command in its own recess under an ember heading
-		var ct := _cmd_text(a.cmd, C.picked_faction)
-		var well := PanelContainer.new()
-		well.name = "CommandWell"
-		T3.recess(well, k)
-		well.mouse_filter = Control.MOUSE_FILTER_PASS
-		well.tooltip_text = "Gets stronger each round you hold it."
-		var wv := vbox(0 if cmp else 2)
-		well.add_child(wv)
-		wv.add_child(Kit.label(("Command: " + str(a.cmd.n)).to_upper(), 18, k, T3.colour(&"act"), Kit.medium_font(), false))
-		if ct != "": wv.add_child(Kit.label(ct, 18, k, GS.TEXT))
-		info.add_child(well)
-	if not _desk_fresh():   # issue 4030 R2: a first run with no progress yet shows no mastery, bench or lineage words
-		info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
-		var fb := T3.frame_box(T3.IDENTITY, k)
-		info.add_child(_desk_mastery(id, w - fb.get_margin(SIDE_LEFT) - fb.get_margin(SIDE_RIGHT) - px(side + 8) - px(18 if cmp else 26)))
-	body.add_child(_fleet_well(a, w - px(44)))
-	return panel
-
 # Issue 4030 R2: a fresh profile (no run played, no admiral with mastery XP) has nothing to read in Mastery 0/8, the
 # benched XP share or Lineage yet, so the desk leaves them out until the first run ends or any XP lands.
 func _desk_fresh() -> bool:
@@ -1258,27 +1044,27 @@ func _desk_fresh() -> bool:
 		if C.masteryXP(aid) > 0.0: return false
 	return true
 
-# Mastery as AD-4 draws it: MASTERY l/n with the next unlock on the right, one recessed steel-rimmed cell per level on
-# the kit's level gauge (the next one filling, in VERD), and the bench line under it.
-func _desk_mastery(id, info_w := INF) -> Control:
+# Mastery l/n and what comes next, over one recessed cell per level (the next one filling, in VERD). The next step stands beside
+# the level, or under the gauge without one_line. The hover: the benched share, the perk, its effect and the exact XP.
+func _desk_mastery(id, one_line := true) -> Control:
 	var m := _mastery_state(id)
-	var v := vbox(3 if _desk_compact else 6)
+	var nx := _mastery_next(id)
+	var v := vbox(6)
 	v.name = "Mastery"
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.mouse_filter = Control.MOUSE_FILTER_PASS
+	v.tooltip_text = _bench_line(id) + ".\n" + nx.tip
 	var head := hbox(16)
 	head.name = "MasteryHead"
-	head.add_child(Kit.label(str(m.label).to_upper(), 18, k, GS.TEXT, Kit.medium_font(), false))
+	head.add_child(Kit.label(str(m.label), 18, k, GS.TEXT, Kit.medium_font(), false))
 	v.add_child(head)
 	var cells: int = maxi(1, int(m.cells))
 	var done: int = int(m.done)
 	var fill := clampf((float(done) + (float(m.f) if done < cells else 0.0)) / float(cells), 0.0, 1.0)
-	var b := T3.level_gauge(k, cells, fill, 12.0 if _desk_compact else 14.0)   # progress, not an action: VERD
+	var b := T3.level_gauge(k, cells, fill)   # progress, not an action: VERD
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# Wave 2E (issue 4019): the next threshold up front. A forecast pin marks where the next level lands on the gauge,
-	# and a readout in the DB1 glyph grammar (the kit's chevron, then the XP still to go; the O mark once mastered) sits
-	# on the bench line's row, so the dossier keeps its height. In a window too narrow for both on one line (1280x1024 at
-	# Large and Larger) the readout takes the head's right side and the next-unlock line moves to the hover (R177), so
-	# these rows are never taller or wider than AD-4's. The perk itself, its effect and the exact figures are the hover.
-	var nx := _mastery_next(id)
+	v.add_child(b)
 	if nx.next != null and done < cells:
 		var notch := Control.new()
 		notch.name = "MasteryNotch"
@@ -1287,46 +1073,13 @@ func _desk_mastery(id, info_w := INF) -> Control:
 		# Issue 4054 B7: the next level is an outlined cell (an ivory rim on the cell it lands in), not an I-beam pin
 		notch.draw.connect(func(): T3.draw_cell_rim(notch, Rect2(Vector2.ZERO, notch.size), T3.colour(&"text"), k))
 		b.get_child(done).add_child(notch)
-	var bench_text := _bench_line(id)
-	# Issue 4054 B7: a lineage admiral at level 8 with no evolution picked has something to do, not "Mastered"; the
-	# dossier's Lineage link sits under the tile.
-	var long_words := ("%s XP to %s" % [C.numstr(nx.remaining), nx.step]) if nx.next != null else ("Evolution available" if _evolution_open(id) else "Mastered")
-	var fs := px(18)
-	var glyph_w := px(T3.MARK_SIZE) + px(4)
-	var ro_font: Font = GS.num() if nx.next != null else Kit.medium_font()   # issue 4054 B1: mono for figures, words in the body face
-	var inline := Kit.body_font().get_string_size(bench_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + px(14) + glyph_w \
-		+ ro_font.get_string_size(long_words, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= info_w
-	var words: String = long_words if inline or nx.next == null else C.numstr(nx.remaining) + " XP to go"
-	var ro := hbox(4)
-	ro.name = "MasteryReadout"
-	ro.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ro.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	ro.add_child(T3.glyph(k, &"chevron" if nx.next != null else &"full"))
-	var rl := Kit.label(words, 18, k, GS.TEXT2, ro_font, false)
-	rl.name = "MasteryToGo"
-	ro.add_child(rl)
-	ro.set_meta("xp", nx.xp); ro.set_meta("next", nx.next); ro.set_meta("remaining", nx.remaining)
-	if inline:
-		var r := Kit.label(str(m.right), 18, k, GS.TEXT2, Kit.medium_font())
-		r.name = "MasteryNext"
-		r.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		head.add_child(r)
-	else:
-		head.add_child(spacer())
-		head.add_child(ro)
-	v.add_child(b)
-	var bench := hbox(14)
-	bench.name = "BenchRow"
-	bench.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bl := Kit.label(bench_text, 18, k, BONE3)
-	bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bench.add_child(bl)
-	if inline: bench.add_child(ro)
-	v.add_child(bench)
-	v.mouse_filter = Control.MOUSE_FILTER_PASS
-	v.tooltip_text = nx.tip if inline else str(m.label) + ": " + str(m.right) + "\n" + nx.tip
-	v.set_meta("readout_inline", inline)
+	# Issue 4054 B7: a lineage admiral at level 8 with no evolution picked has something to do, not "Mastered"
+	var words: String = "Next: " + nx.perk if nx.next != null else ("Evolution available" if _evolution_open(id) else "Mastered")
+	var next := Kit.label(words, 18, k, GS.TEXT2 if nx.next != null else GS.TEXT, Kit.medium_font(), false)
+	next.name = "MasteryToGo"
+	next.set_meta("xp", nx.xp); next.set_meta("next", nx.next); next.set_meta("remaining", nx.remaining)
+	next.size_flags_horizontal = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END if one_line else Control.SIZE_SHRINK_BEGIN
+	(head if one_line else v).add_child(next)
 	return v
 
 # The next mastery threshold of an admiral, read-only: its XP now, the next threshold (null once mastered), what is
@@ -1381,25 +1134,6 @@ func _admiral_diff(id) -> String:
 		out.append("Locked. Unlock for " + C.numstr(a.cost) + " renown (you have " + C.numstr(C.META.get("renown", 0)) + ").")
 	return "\n".join(out)
 
-# The faction's own authored crest, faint behind the dossier's words (UI art, never a battle effect). It takes no room
-# and no mouse; its alpha keeps every word on the dossier over 4.5 to 1 (desk_wave2_check measures it).
-const DESK_CREST_ALPHA := 0.07
-func _crest_watermark(fac: String, side: float) -> Control:
-	var host := Control.new()
-	host.name = "CrestWatermarkHost"
-	host.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var wm := TextureRect.new()
-	wm.name = "CrestWatermark"
-	wm.texture = load("res://portraits/portraits.gd").faction_crest(fac) if ResourceLoader.exists("res://portraits/portraits.gd") else null
-	wm.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; wm.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	wm.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	wm.modulate = Color(1, 1, 1, DESK_CREST_ALPHA)
-	wm.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	wm.anchor_left = 1.0; wm.anchor_right = 1.0
-	wm.offset_left = -px(side); wm.offset_right = 0; wm.offset_top = 0; wm.offset_bottom = px(side)
-	host.add_child(wm)
-	return host
-
 # R177 Say less on the faction's blurb: [the last sentence (how the fleet fights), the sentences before it (its history)].
 func _blurb_split(text: String) -> Array:
 	var t := text.strip_edges()
@@ -1417,129 +1151,7 @@ func _desk_diagram(fac: String) -> Control:
 	well.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	var d := DeskDiagram.new()
 	well.add_child(d)
-	d.setup(fac, k, _desk_compact, Kit.faction_accent(fac), _reduce_motion())
-	return well
-
-# AD-3: the starting fleet in one recess, the real silhouettes (the KEEL strip's art) over a hex floor between
-# calibration ticks. The names are on the hover.
-func _fleet_well(a: Dictionary, w: float) -> Control:
-	var cmp := _desk_compact
-	var well := PanelContainer.new()
-	well.name = "StartingFleet"
-	T3.recess(well, k)
-	# Artoo on PR 4021: the well shows the fleet the run will start with (the Alternate plan when it is picked) and the
-	# flagship newRun will name from that same roster, so the live podium never shows a ship the run will not have.
-	var roster := _desk_roster(a)
-	var flag_hid := _desk_flag_hid(roster.fleet, roster.mod)
-	var names := []
-	var tex := []
-	for hid in roster.fleet:
-		var H = C.HULLS[hid]; names.append(str(H["n"]))
-		tex.append(Kit.silhouette(load("res://render/hull_table.gd").code_for(str(H.get("fac", C.picked_faction)), str(H.get("cls", "")))))
-	var chorus: bool = str(C.picked_faction) == "chorus"
-	var alt: bool = roster.alt
-	well.set_meta("flag_hid", flag_hid)
-	well.set_meta("roster", roster.fleet)
-	well.tooltip_text = ("Alternate starting " if alt else "Starting ") + ("bio-fleet: " if chorus else "fleet: ") + ", ".join(PackedStringArray(names)) + "."
-	if roster.mod != null and C.MODULES.has(roster.mod):
-		well.tooltip_text += "\nThe carrier starts with a " + str(C.MODULES[roster.mod]["n"]).to_lower() + "."
-	if flag_hid != "": well.tooltip_text += "\nFlagship: " + str(C.HULLS[flag_hid]["n"]) + "."
-	well.mouse_filter = Control.MOUSE_FILTER_PASS
-	var v := vbox(2 if cmp else 8)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var head := hbox(14)
-	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Alternate picked: the title says ALTERNATE in place of STARTING, one word for one, so the row never grows a line
-	var title := Kit.label(("ALTERNATE " if alt else "STARTING ") + ("BIO-FLEET" if chorus else "FLEET"), 18, k, GS.TEXT, Kit.medium_font(), false)
-	title.name = "FleetTitle"
-	head.add_child(title)
-	var count := Kit.label(str(names.size()) + (" BIO-SHIP" if chorus else " SHIP") + ("S" if names.size() != 1 else ""), 18, k, GS.TEXT2, Kit.medium_font(), false)
-	count.name = "FleetCount"
-	head.add_child(count)
-	v.add_child(head)
-	var bay := PanelContainer.new()   # the floor: the hex tile behind, the ticks and ships over it
-	bay.name = "FleetBay"
-	bay.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	bay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_child(bay)
-	bay.add_child(T3.hex_floor(k))
-	var sh := float(px(34 if cmp else 60))
-	var lane := hbox(0)
-	lane.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bay.add_child(lane)
-	lane.add_child(T3.calibration_edge(k, 34.0 if cmp else 64.0, 1))
-	# Wave 2E (issue 4019): the flagship turning live at the head of the line (flagship_podium.gd) when this window can
-	# draw it and its hull is built; otherwise (headless, an unbuilt hull) the line is the silhouettes alone, as AD-4.
-	# Every silhouette stays either way, so each hull still reads at a glance.
-	var pw := 0.0
-	if flag_hid != "" and _desk_podium_on(flag_hid):
-		# Issue 4357: two columns under one row of heads, FLAGSHIP over the live hull and the fleet's title over the
-		# silhouettes, so the tag never sits on the hull. The desk has under 5 px of height to spare at 1.0 and 1.3, and
-		# this adds none. The column's few extra px come out of the line's spacers: pw keeps every silhouette its size.
-		var cols := hbox(0)
-		cols.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		well.add_child(cols)
-		var cell := vbox(2 if cmp else 8)
-		cell.name = "FlagshipPreview"
-		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		cols.add_child(cell)
-		# Issue 4054 B7: the live hull is named for what it is, and a hairline parts it from the line of silhouettes
-		var tag := Kit.label("FLAGSHIP", 18, k, BONE3, Kit.medium_font(), false)
-		tag.name = "FlagshipTag"
-		cell.add_child(tag)
-		var stage := Control.new()
-		stage.name = "FlagshipStage"
-		stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		stage.clip_contents = true
-		stage.custom_minimum_size = Vector2(floorf(sh * 2.2), sh + px(6 if cmp else 20))
-		stage.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_CENTER
-		cell.add_child(stage)
-		_desk_flagship(stage, flag_hid)
-		var rule := ColorRect.new()
-		rule.name = "FlagshipRule"
-		rule.color = GS.SHEET_HAIR
-		rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		rule.custom_minimum_size.x = maxf(1.0, roundf(k))
-		var parted := MarginContainer.new()
-		parted.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		for side in ["margin_left", "margin_right"]: parted.add_theme_constant_override(side, px(6))
-		parted.add_child(rule)
-		cols.add_child(parted)
-		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cols.add_child(v)
-		pw = stage.custom_minimum_size.x + rule.custom_minimum_size.x
-	else:
-		well.add_child(v)
-	var n_ships := maxi(1, names.size())
-	var inner := w - px(32) - px(18) - pw
-	var slot := inner / float(n_ships)
-	var shown := 0
-	for i in names.size():
-		var t: Texture2D = tex[i]
-		if t == null: continue
-		lane.add_child(spacer())
-		var st := TextureRect.new()
-		st.name = "Ship%d" % i
-		st.texture = t
-		st.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		st.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		var asp := float(t.get_width()) / maxf(1.0, float(t.get_height()))
-		st.custom_minimum_size = Vector2(minf(sh * asp, slot * 0.8), sh)
-		st.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		st.modulate = T3.colour(&"text_quiet")
-		st.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		st.tooltip_text = names[i]
-		lane.add_child(st)
-		shown += 1
-	if shown == 0:
-		var nl := Kit.label(", ".join(PackedStringArray(names)), 18, k, GS.TEXT2)
-		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		lane.add_child(nl)
-	else:
-		lane.add_child(spacer())
-	lane.add_child(T3.calibration_edge(k, 34.0 if cmp else 64.0, -1))
-	bay.custom_minimum_size.y = sh + px(10 if cmp else 26)
+	d.setup(fac, k, false, Kit.faction_accent(fac), _reduce_motion())
 	return well
 
 # The roster the run will start with, built as ACT_startRun and newRun build it: the Alternate plan (the desk's
@@ -1580,53 +1192,6 @@ func _flag_rank(hid: String, mods := []) -> float:
 		if C.MODULES.has(m): fx.append(C.MODULES[m]["fx"])
 	var hp: float = C.jsround(float(H.get("hp", 0)) * (1.0 + float(C.z0(C.sumFx(fx).get("hpPct")))))
 	return float(C.or_(H.get("cp"), 1)) * 100000.0 + hp
-
-# The desk's live flagship. desk_podium_live: null decides by itself (on in a window when the hull's model is built);
-# true or false forces it (the checks drive the podium's setup and teardown headless with it).
-var desk_podium_live = null
-var _desk_podium: Control = null
-func _desk_podium_on(hid: String) -> bool:
-	if desk_podium_live != null: return bool(desk_podium_live)
-	if DisplayServer.get_name() == "headless": return false
-	var unit := {"id": "desk_preview", "fac": C.factionOfTpl(hid), "cls": str(C.HULLS[hid].get("cls", "Frigate")), "tpl": hid, "facing": 0}
-	var path := Podium.Ship.hull_path(unit)
-	return not path.is_empty() and ResourceLoader.exists(path)
-
-# One podium for the desk, kept while the same flagship shows (a redraw reparents it, so it never reloads or snaps back),
-# freed with the page when the flagship changes or the desk closes. Reduce Motion holds it still.
-func _desk_flagship(cell: Control, hid: String) -> void:
-	var fac := str(C.factionOfTpl(hid))
-	var accent := Kit.faction_accent(fac)
-	var key := hid + "|" + accent.to_html() + "|" + str(_reduce_motion())
-	if is_instance_valid(_desk_podium) and not _desk_podium.is_queued_for_deletion() and _desk_podium.has_meta("podium_key") and _desk_podium.get_meta("podium_key") == key:
-		if _desk_podium.get_parent() != null: _desk_podium.get_parent().remove_child(_desk_podium)
-		cell.add_child(_desk_podium)
-	else:
-		_desk_podium = Podium.new()
-		_desk_podium.name = "DeskPodium"
-		cell.add_child(_desk_podium)
-		_desk_podium.setup(C, {"tpl": hid, "uid": "desk_preview", "name": str(C.HULLS[hid]["n"])}, accent, _reduce_motion())
-		_desk_podium.set_meta("podium_key", key)
-		# the podium builds on ready (off-tree pages); this runs after its own build, which was connected first
-		if _desk_podium.is_node_ready(): _calm_desk_sun(_desk_podium)
-		else: _desk_podium.ready.connect(_calm_desk_sun.bind(_desk_podium), CONNECT_ONE_SHOT)
-	_desk_podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-
-# Issue 4030: in the desk's small thumbnail the podium's Hollow Sun sat right behind the hull and outshone it. Only this
-# thumbnail's own copy is calmed (its disc, lensed arcs and warm light); the core stays black and the big podium is unchanged.
-const DESK_SUN_K := 0.4
-func _calm_desk_sun(pod: Control) -> void:
-	if not is_instance_valid(pod): return
-	for star in pod.find_children("DeadStar", "", true, false):
-		for n in star.find_children("*", "", true, false):
-			if n is MeshInstance3D and n.material_override is ShaderMaterial:
-				var m: ShaderMaterial = n.material_override
-				for pn in ["gain", "arc_gain", "photon"]:
-					var v = m.get_shader_parameter(pn)
-					if v is float: m.set_shader_parameter(pn, v * DESK_SUN_K)
-			elif n is OmniLight3D:
-				(n as OmniLight3D).light_energy *= DESK_SUN_K
-		star.set_meta("desk_calmed", DESK_SUN_K)
 
 func _run_opts_summary() -> String:
 	var bits = []
@@ -1691,9 +1256,6 @@ func _story() -> Node:
 func _story_text() -> String:
 	var st = _story()
 	return str(st.campaign_line()) if st != null else ""
-func _story_line(v: Control) -> void:
-	var t = _story_text()
-	if t != "": v.add_child(lbl(t, 17, _story_col()))   # the admiral's voice, in the admiral's faction accent (issue 2029 item 5)
 func _story_fac() -> String:   # the faction of the admiral whose line is on screen
 	var id := ""
 	if C.modal_d is Dictionary and C.modal_d.get("kind", "") in ["intro", "sector"] and C.RUN is Dictionary: id = str(C.RUN.get("admiral", ""))
