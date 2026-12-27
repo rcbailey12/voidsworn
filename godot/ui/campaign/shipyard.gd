@@ -492,7 +492,7 @@ func _build_head(page: VBoxContainer) -> void:
 	var dock := "GROWTH BAY" if is_ch else "DRY DOCK"
 	var broker := "BIO-SHIP BROKER" if is_ch else "HULL BROKER"
 	var tab_names: Array = [
-		["drydock", "%s (%d)" % [dock, offer_n], dock],
+		["drydock", "%s (%d)" % [dock, offer_n] if offer_n > 0 else dock, dock],
 		["broker", "%s (%d)" % [broker, broker_n] if broker_n > 0 else broker, broker],
 	]
 	for spec in tab_names:
@@ -687,7 +687,7 @@ func _reveal_offers() -> void:
 	await get_tree().process_frame
 	if is_instance_valid(_offers) and _offers.is_visible_in_tree():
 		var outer := _narrow_scroll if _compact else _insp_outer_scroll
-		outer.ensure_control_visible(_offers.scroll)
+		if is_instance_valid(outer): outer.ensure_control_visible(_offers.scroll)
 
 
 func _set_tab(tab_id: String) -> void:
@@ -2174,8 +2174,8 @@ func _wire_preview(button: Button, action: String, key: String, slot: int, label
 	button.mouse_entered.connect(show)
 	button.mouse_exited.connect(leave)
 	button.focus_entered.connect(func():
-		if not button.has_meta("offer_hex") or not _offers.restoring_focus:
-			show.call())
+		if button.has_meta("offer_hex") and (not is_instance_valid(_offers) or _offers.restoring_focus): return
+		show.call())
 	button.focus_exited.connect(hide)
 	button.set_meta("yard_preview", id)
 	button.set_meta("yard_preview_args", [id, action, key, slot, label])

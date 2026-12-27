@@ -125,7 +125,7 @@ func _run() -> void:
 		_pick_ship(yard, bastion["uid"])
 		await _frames()
 
-	# 3. Verify tabs switch cleanly (3-page workspace, issue 4383) and leave run/save/RNG untouched (RULEBOOK 9.9)
+	# 3. Switching between Dry Dock and Hull Broker leaves the run, save and RNG untouched (RULEBOOK 9.9).
 	for tab_id in ["broker", "drydock"]:
 		_click_tab(yard, tab_id)
 		await _frames()

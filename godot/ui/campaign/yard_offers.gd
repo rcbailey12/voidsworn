@@ -67,8 +67,8 @@ func fit_rows() -> void:
 	if not is_visible_in_tree() or picked: return
 	var step := scroll.get_v_scroll_bar().custom_step
 	var height := _row_height
-	if get_parent() == yard._plan_stack:
-		var outer: ScrollContainer = yard._insp_outer_scroll
+	var outer: ScrollContainer = yard._insp_outer_scroll
+	if get_parent() == yard._plan_stack and is_instance_valid(outer):
 		var room := outer.get_global_rect().end.y - scroll.global_position.y - outer.scroll_vertical - Kit.px(5, k)
 		while height + step <= room and height + step <= grid.get_combined_minimum_size().y:
 			height += step
@@ -171,6 +171,9 @@ func _pick(b: Button) -> void:
 			preview_pick()
 		for order: Button in detail.find_children("*", "Button", true, false):
 			order.add_theme_color_override("font_disabled_color", T3.colour(&"text_dim"))
+			# Folding the grid can put an order under the second click on a hex.
+			order.gui_input.connect(func(event: InputEvent):
+				if event is InputEventMouseButton and event.double_click: order.accept_event())
 	_reveal.call_deferred(b)
 
 func _reveal(b: Button) -> void:
@@ -179,7 +182,7 @@ func _reveal(b: Button) -> void:
 	if b != picked or not is_visible_in_tree(): return
 	yard._go_to(b.get_parent(), scroll)
 	var outer: ScrollContainer = yard._narrow_scroll if yard._compact else yard._insp_outer_scroll
-	outer.ensure_control_visible(detail)
+	if is_instance_valid(outer): outer.ensure_control_visible(detail)
 
 func _fit(data: Dictionary) -> void:
 	var uid: String = yard.selected.uid

@@ -58,6 +58,7 @@ func _run() -> void:
 		await _switches()
 		await _retarget()
 		await _hold_guards()
+		await _double_click_hold()
 		await _layouts()
 	UiScale.set_player(1.0)
 	ui.queue_free()
@@ -259,6 +260,13 @@ func _real_stats() -> bool:
 		and yard._tracks.values().all(func(t): return t.col.get_meta("track_state", "") == "rest" and not t.mark.visible and t.now.text == t.rest)
 
 func _switches() -> void:
+	for fac in ["sunward", "chorus"]:
+		_start(fac)
+		C.yard_node.stock.sold = [0, 1, 2]
+		C.yard_node.stock.erase("late")
+		C.shipyardScreen(C.yard_node)
+		await _render()
+		check(yard._tab_buttons.drydock.text == ("GROWTH BAY" if fac == "chorus" else "DRY DOCK"), fac + " no count when only held refits remain")
 	_start("sunward", "long")
 	await _render()
 	ui._yard_state.tab = "market"
@@ -346,6 +354,38 @@ func _retarget() -> void:
 	check(yard.selected.uid == b.uid and C.modName("prow").to_lower() in yard._slot_view.get_parent().tooltip_text.to_lower()
 		and C.MODULES.prow.d in yard._slot_view.get_parent().tooltip_text, "fitted name and rule")
 
+func _move_pointer(point: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	root.push_input(motion, true)
+
+func _pointer_click(point: Vector2, second := false) -> void:
+	_move_pointer(point)
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.position = point
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = down
+		click.double_click = second and down
+		root.push_input(click, true)
+
+func _double_click_hold() -> void:
+	_start("sunward")
+	await _render()
+	var before := _snapshot()
+	var held := yard._offers.hexes[3]
+	# The lower part of the second row becomes the Equip button when the grid folds.
+	var point := held.get_global_rect().get_center() + Vector2.DOWN * held.size.y * 0.375
+	_pointer_click(point)
+	await _frames()
+	var equip: Button = _buttons(yard._offers, true).get("equip/0:" + yard.selected.uid)
+	check(yard._offers.picked == held and equip != null and equip.get_global_rect().has_point(point), "Equip moves under the second-row hold click")
+	_pointer_click(point, true)
+	check(_snapshot() == before and yard._offers.picked == held, "double-clicking a held refit only picks it")
+	_pointer_click(point)
+	check(yard.selected.mods == ["drive"] and C.RUN.inventory == ["gyro", "drive"], "an intentional click on Equip fits exactly once")
+	_move_pointer(Vector2(2, 2))
+
 func _hold_guards() -> void:
 	_start("chorus", "long")
 	C.RUN.fleet[0].mods = ["gyro"]
@@ -354,15 +394,7 @@ func _hold_guards() -> void:
 	var before := _snapshot()
 	root.notification(Node.NOTIFICATION_VP_MOUSE_ENTER)
 	var hex := yard._offers.hexes[0]
-	var motion := InputEventMouseMotion.new()
-	motion.position = hex.get_global_rect().get_center()
-	root.push_input(motion, true)
-	for down in [true, false]:
-		var click := InputEventMouseButton.new()
-		click.position = motion.position
-		click.button_index = MOUSE_BUTTON_LEFT
-		click.pressed = down
-		root.push_input(click, true)
+	_pointer_click(hex.get_global_rect().get_center())
 	check(yard._offers.picked == hex and before == _snapshot(), "a pointer click only picks")
 	_pick(16)
 	var first: Button = _buttons(yard._offers).get("equip/13:" + yard.selected.uid)
@@ -379,8 +411,7 @@ func _hold_guards() -> void:
 	C.RUN.inventory[13] = "drive"
 	equip.pressed.emit()
 	check(target.mods == ["drive"] and C.RUN.inventory[-1] == "gyro", "only hold slot 13 fits the picked ship")
-	motion.position = Vector2(2, 2)
-	root.push_input(motion, true)
+	_move_pointer(Vector2(2, 2))
 
 func _layouts() -> void:
 	for size in [Vector2i(1280, 720), Vector2i(1280, 1024), HD, Vector2i(2560, 1440)]:
@@ -391,6 +422,8 @@ func _layouts() -> void:
 			await _render()
 			var tag := "%s x %s" % [size, scale]
 			var offers := yard._offers
+			if size == Vector2i(1280, 1024) and scale == 1.3:
+				check(yard._compact and yard._insp_outer_scroll == null and yard._narrow_scroll.is_ancestor_of(offers), tag + " compact offers use the page scroll")
 			if size == HD and scale == 1.0:
 				check(offers.scroll.get_global_rect().encloses(offers.hexes[5].get_parent().get_global_rect()), tag + " room for at least two complete rows before picking")
 			var fit: Button = yard._action_well.find_children("*", "Button", true, false).filter(func(b): return b.text.to_lower() == "fit graft")[0]
