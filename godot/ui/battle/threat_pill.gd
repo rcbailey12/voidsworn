@@ -22,7 +22,7 @@ const GLYPH := 32.0   # the KEEL grid, one to one at 1080. It holds its own 4 px
 const GAP := 5.0
 const CHAMFER := 7.0
 const LEAST := 17.0   # RULEBOOK 9.4
-const WHEN := {&"in": "FIRES IN", &"now": "FIRES", &"ready_in": "READY IN", &"ready": "READY"}
+const Watch := preload("res://ui/battle/threat_watch.gd")
 const FADE := 0.3     # seconds
 
 var info := {}
@@ -31,23 +31,29 @@ var _fitted := []     # what spec was laid out for
 
 
 ## Every mark of the pill in real px, for read()'s answer at UI scale k. Words come down to 17 px, together, to fit the room. Past
-## that it stays too wide, and the caller finds it a wider line. {} for no threat, else size, outline and the three segments:
+## that it stays too wide, and the caller finds it a wider line. {} for no threat, else size, outline and the segments:
 ## {id, fill, ink, shape, box, icons [{id, rect}], lines [{text, px, rect, base}]}. box holds a segment's words and icons.
 static func layout(p: Dictionary, k: float, room := INF) -> Dictionary:
 	if p.is_empty():
 		return {}
-	var rounds := int(p["rounds"])
-	var wait := "%d ROUND%s" % [rounds, "" if rounds == 1 else "S"] if rounds > 0 else ("NOW" if p["when"] == &"ready" else "THIS ROUND")
+	var clock := Watch.timing(p)
+	var fact := str(p.fact) + ("   " + Watch.LANE if p.kind == &"cannon" else "")
 	var answer := str(p["counter"]) + (" -%d%%" % int(p["cut"]) if int(p["cut"]) > 0 else "")
 	var parts := [
-		[&"threat", RED, RED_INK, ["crown", str(p["icon"])], [str(p["name"]).to_upper(), 22.0], [str(p["fact"]), 19.0]],
-		[&"when", BLACK, IVORY, [], [WHEN[p["when"]], 19.0], [wait, 22.0]],
+		[&"threat", RED, RED_INK, ["crown", str(p["icon"])], [str(p["name"]).to_upper(), 22.0], [fact, 19.0]],
+		[&"when", BLACK, IVORY, [], [clock[0], 19.0], [clock[1], 22.0]],
 		[&"counter", GREEN, GREEN_INK, [str(p["counter_icon"])], ["COUNTER", 19.0], [answer, 22.0]]]
+	if p.has("cannon"):
+		var c: Dictionary = p.cannon
+		parts.append([&"cannon", BLACK, IVORY, [c.icon], [c.name.to_upper(), 22.0], [" ".join(Watch.timing(c)), 19.0]])
 	var out := {}
 	for most: float in [22.0, 21.0, 20.0, 19.0, 18.0, LEAST]:
 		out = _lay(parts, k, most)
 		if out["size"].x <= room:
-			break
+			return out
+	if p.has("cannon"):   # Keep both clocks whole before taking space from the banners below.
+		for part in parts: part[3] = []
+		return _lay(parts, k, LEAST)
 	return out
 
 
@@ -107,7 +113,9 @@ func fit(k: float, room: float, second_row := INF) -> bool:
 
 ## The hover: what it does, then when to Brace.
 func words() -> String:
-	return (str(info.get("say", "")) + "\n" + str(info.get("when_tip", ""))).strip_edges()
+	var tip := (str(info.get("say", "")) + "\n" + str(info.get("when_tip", ""))).strip_edges()
+	if info.has("cannon"): tip += "\n" + Watch.cannon_tip(info.cannon)
+	return tip
 
 
 ## self_modulate and not modulate: a pill still fading in already takes the pointer (hud.gd over_ui).

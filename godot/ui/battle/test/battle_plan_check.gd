@@ -212,7 +212,7 @@ func _figures(foe: Dictionary, ship: Dictionary, hunter: bool) -> void:
 		if t.kind == &"gun": check(s.tips.attack == t.name and s.tips.timing == t.say, "gun name and trait hovers")
 		check(w.counter == t.counter + (" -%d%%" % t.cut if t.cut else ""), "counter figure")
 		if t.rounds: check(w.when == "%d ROUND%s" % [t.rounds, "" if t.rounds == 1 else "S"], "rounds")
-		if t.kind != &"gun" and not t.rounds: check(w.when == ("NOW" if t.kind == &"cannon" else "THIS ROUND"), "immediate threat")
+		if t.kind != &"gun" and not t.rounds: check(w.when == ("ON ACTIVATION" if t.kind == &"cannon" else "THIS ROUND"), "immediate threat")
 	_real_gain(foe, ship, w.gain)
 
 # Match the distance to the nearest occupied hex on both shots. Amplify before the
@@ -299,7 +299,8 @@ func _boss(fac: String) -> void:
 	R.B.round = 3
 	R.bossCmdTick()
 	_figures(foe, ship, false)
-	check(card.spec.threat.kind == &"command", "announced Command wins")
+	check(card.spec.threat.kind == &"command", "announced Command stays visible")
+	if foe.ab == "nova": check("READY IN 2 ROUNDS" in card.layout.tips.kill, "cannon cooldown beside the Command")
 	check(card.spec.get("hunt_clock") == 1.5, "campaign boss plan carries a live run clock")
 	for data in [card.layout.boxes, card.layout.words, card.layout.tips]:
 		check(not data.has("clock"), "campaign boss has no clock box, count or reset hover")
@@ -309,7 +310,8 @@ func _boss(fac: String) -> void:
 	if foe.ab == "nova":
 		foe.abCd = 0
 		R.B.cmdEUsed = true
-		check(_read(ship).words.when == "NOW", "ready cannon")
+		check(_read(ship).words.when == "ON ACTIVATION" and "3-9 hexes forward" in card.layout.tips.timing, "conditional cannon")
+		await _paint()
 
 func _hunter(n: int) -> void:
 	var dice := RandomNumberGenerator.new()

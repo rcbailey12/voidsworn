@@ -101,6 +101,7 @@ static func seats(p: Dictionary, tight := false) -> Dictionary:
 		boxes.erase("take")
 	var bar := Rect2(10, y + 7, 480, 52)
 	var t: Dictionary = p.threat
+	if t.has("cannon"): tips.kill = ThreatWatch.cannon_tip(t.cannon)
 	if not tight and not t.is_empty():
 		if not t.name.is_empty(): boxes.attack = Rect2(10, bar.position.y, 228, 52)
 		boxes.timing = Rect2(238, bar.position.y, 92, 52)
@@ -108,14 +109,20 @@ static func seats(p: Dictionary, tight := false) -> Dictionary:
 		words.attack = t.name.to_upper()
 		words.fact = t.fact
 		words.counter = t.counter + (" -%d%%" % t.cut if t.cut else "")
-		words.timing = {&"in": "FIRES IN", &"now": "FIRES", &"ready_in": "READY IN", &"ready": "READY"}.get(t.when, "")
-		words.when = "%d ROUND%s" % [t.rounds, "" if t.rounds == 1 else "S"] if t.rounds else ("NOW" if t.when == &"ready" else "THIS ROUND")
 		if t.kind == &"gun":
 			var strength: String = t.trait.to_upper()
 			words.timing = strength.get_slice(" ", 0) if " " in strength else ""
 			words.when = strength.trim_prefix(words.timing).strip_edges()
+		else:
+			var clock_lines := ThreatWatch.timing(t)
+			words.timing = clock_lines[0]
+			words.when = clock_lines[1]
+		if t.kind == &"cannon":
+			boxes.attack.size.x -= 28
+			boxes.timing = boxes.timing.grow_side(SIDE_LEFT, 28)
+			tips.kill = ThreatWatch.cannon_tip(t)
 		tips.attack = t.name if t.kind == &"gun" else t.say
-		tips.timing = t.say
+		tips.timing = t.say + ("\n" + tips.kill if tips.has("kill") else "")
 		tips.counter = t.when_tip
 	return {"bounds": Rect2(0, 0, 500, TIGHT_HEIGHT if tight else y + 67), "head": Rect2(4, 4, 492, 54), "well": well, "bar": bar, "callout": callout,
 		"boxes": boxes, "words": words, "tips": tips, "bow": bow, "point": point, "wide": wide, "spans": spans}

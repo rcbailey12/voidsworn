@@ -2,7 +2,7 @@
 # or the Hunter is about to do, what answers it, and which side of that ship is safe. Every figure is asked of the rules when it is
 # read. Everything here is static and changes nothing: not the battle, the run or the random stream (RULEBOOK 9.9).
 #
-# read() gives {} or the one live threat. A Command that was announced comes before the cannon:
+# read() gives {} or the announced Command with its independent cannon, or the cannon alone:
 #   kind          &"command" or &"cannon"
 #   unit, name    the ship's id, and the Command's or the cannon's name
 #   icon, fact    a keel_icons id, and the few words beside it
@@ -33,6 +33,7 @@ const COMMANDS := {
 const SAY_TRIMS := [[" right now", ""], [" for the rest of this round", ""], [" this round", ""], ["All shields refill", "All enemy shields refill"],
 	["and every ship ", "and every enemy ship "], ["its ships", "enemy ships"], ["enemy fire loses", "your fire loses"]]
 const CANNON_SAY := "Before shields and armor. Ships next to the target take half."
+const LANE := "3-9 HEXES FORWARD"
 const BRACE_NEXT_ALTERNATING := "Brace the first ship you move next round. Later ships act after it fires."
 const BRACE_NEXT_CLASSIC := "Brace next round. Brace now ends when the round does."
 const BRACE_NOW := "Brace this ship now."
@@ -43,7 +44,21 @@ static func read(R, picked_id: String, alternating: bool) -> Dictionary:
 	if foe == null: return {}
 	var ship = _ship(R, picked_id)
 	var command := _command(R, foe, ship, alternating)
-	return command if not command.is_empty() else _cannon(R, foe, ship, alternating)
+	var cannon := _cannon(R, foe, ship, alternating)
+	if command.is_empty(): return cannon
+	if not cannon.is_empty(): command["cannon"] = cannon
+	return command
+
+
+# Both displays report availability, never the AI's choice of shot or victim.
+static func timing(t: Dictionary) -> Array:
+	if t.when == &"ready": return ["CAN FIRE", "ON ACTIVATION"]
+	if t.when == &"now": return ["FIRES", "THIS ROUND"]
+	return ["READY IN" if t.kind == &"cannon" else "FIRES IN", "%d ROUND%s" % [t.rounds, "" if t.rounds == 1 else "S"]]
+
+
+static func cannon_tip(cannon: Dictionary) -> String:
+	return "%s   %s\n%s" % [cannon.name, " ".join(timing(cannon)), LANE.to_lower()]
 
 
 static func plan(R, picked_id: String) -> Dictionary:

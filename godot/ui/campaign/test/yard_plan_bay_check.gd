@@ -6,7 +6,7 @@ extends SceneTree
 ##   TOGGLE   3D view by a real click and a real key: the gantry, the bench and the gun rows come back, a redraw keeps it, a new run does
 ##            not, and the run, the profile and the save never hear of it. A narrow window has no plan and no button.
 ##   PREVIEW  the Mark and a refit put the rules' new NxN on the cards of the guns they change, in the good tone, and leave no trace
-##   HOVER    the pointer and Tab open the wide card of that gun, inside the window and off its own pin
+##   HOVER    the pointer and Tab expand one pin in place without moving its hit area
 ##   CAPTURE  the PC capture's own reader (shipyard_r6_shots.gd) finds every gun that is on the screen, on the plan, in 3D view and on
 ##            Broker, and pointing at it opens that gun's hover, with Swivel Arc Mounts too
 ##   SHIPS    all 52 hulls: a picked ship has its own guns and mounts in the same frame, where they stay, also while a picture is drawn
@@ -441,7 +441,8 @@ func _hover() -> void:
 				var gun: Dictionary = card.get_meta("weapon_summary", {})
 				check(card.has_focus() == tab and yard._hover_card.visible and yard._hover_gun.visible and yard._hover_weapon_idx == i, what + ": no hover")
 				check(yard._hover_gun.art == Card.layout(gun, yard.k, true, yard._hover_width_limit) and yard._hover_gun.art.items.any(func(it: Dictionary) -> bool: return it.kind == "bar"), what + ": not the wide card of this gun")
-				check(Rect2(Vector2.ZERO, root.size).encloses(hover) and not hover.intersects(card.get_global_rect()), "%s: the hover %s leaves the window or covers its pin %s" % [what, hover, card.get_global_rect()])
+				check(Rect2(Vector2.ZERO, root.size).encloses(hover) and hover.encloses(card.get_global_rect()), "%s: the hover %s must replace its pin %s" % [what, hover, card.get_global_rect()])
+				check(card.self_modulate.a == 0 and _cards_of(yard).all(func(c): return c == card or c.self_modulate.a == 1), what + ": only this pin yields")
 				check(not hover.intersects(yard._inspector_panel.get_global_rect()), what + ": the hover covers the inspector")
 				await frames(2)
 				check(yard._hover_card.get_global_rect() == hover, what + ": the hover moved after it opened")
@@ -449,6 +450,7 @@ func _hover() -> void:
 		_point(OFF)
 		yard._tips.advance(1.0)
 		check(not yard._hover_card.visible, "%s: the hover stays when the pointer goes" % [view])
+		check(_cards_of(yard).all(func(c): return c.self_modulate.a == 1), "all pins return")
 	item("HOVER")
 
 

@@ -1289,8 +1289,10 @@ func _check_map_page(at: String) -> void:
 		check(l.get_theme_font_size("font_size") >= ui.px(17), "%s: \"%s\" is 17 design px or more" % [at, l.text])
 	_check_build_strip(page, at)
 	var legend := _named(page, "StopLegend")
-	check(legend != null and legend.is_visible_in_tree() and window.encloses(legend.get_global_rect()), at + ": the stop legend is in the window")
-	if legend != null:
+	var key := _named(page, "MapKey")
+	check(key is Button and key.is_visible_in_tree() and key.is_ancestor_of(legend), at + ": Map Key owns the stop marks")
+	if legend.is_visible_in_tree():
+		check(key.get_global_rect().encloses(legend.get_global_rect()), at + ": the marks fit inside the button")
 		var words := _shown(legend).map(func(l): return l.text)
 		check(words.size() == GS.STOP_WORDS.size() + 2 and GS.STOP_WORDS.values().all(func(w): return w in words) and "Hunter" in words and "Maybe" in words, "%s: it names every kind of stop and both Hunter marks (%s)" % [at, str(words)])
 	var links := _named(page, "MapLinks")
@@ -1301,7 +1303,7 @@ func _check_map_page(at: String) -> void:
 	check(jump != null and _shown(jump) == [ui._jump_lbl], at + ": the Jump button wears its words and no key")
 	var bar := _named(page, "MapStatusBar")
 	check(bar != null and bar.is_visible_in_tree() and window.encloses(bar.get_global_rect()), at + ": the status bar fits")
-	var blocks: Array = [bar, legend, links, _named(page, "BuildStrip")].filter(func(b): return b != null).map(func(b): return b.get_global_rect())
+	var blocks: Array = [bar, links, _named(page, "BuildStrip")].filter(func(b): return b != null).map(func(b): return b.get_global_rect())
 	for i in blocks.size():
 		for j in range(i + 1, blocks.size()):
 			check(not blocks[i].intersects(blocks[j]), "%s: the status bar, legend, links and build strip stand apart (%s, %s)" % [at, blocks[i], blocks[j]])

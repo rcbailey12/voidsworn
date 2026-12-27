@@ -267,7 +267,8 @@ func _page(hidden: bool) -> void:
 	var cond := _one("SectorCondition")
 	check(cond.accessibility_description.ends_with(View.sector_notes(C).cond_d), "full scarcity rule with faction terms")
 	var sheet := _one("OrdersSheet")
-	_separate([bar, _one("StopLegend"), _one("MapLinks"), sheet, _one("BuildStrip")], root.get_visible_rect())
+	_separate([bar, _one("MapLinks"), sheet, _one("BuildStrip")], root.get_visible_rect())
+	check(_one("MapKey").get_global_rect() == ui.stop_legend_rect(), "teaching clears the entire Map Key")
 	_separate([_one("SectorHeader"), _one("FleetBlock"), _one("HunterStrip"), _one("RouteBlock")], sheet.get_global_rect())
 	var groups := [_one("SectorJump"), cond, money, cp, _one("HunterClock")]
 	if hidden: groups.append(_one("FleetOutlines"))

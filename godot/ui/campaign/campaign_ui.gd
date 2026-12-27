@@ -1567,7 +1567,9 @@ func _map() -> Control:
 	if not _routes.any(func(r): return r["id"] == picked): picked = str(_routes[0]["id"]) if _routes.size() > 0 else ""
 	var top = row0(10); top.name = "MapLinks"; top.anchor_left = 1.0; top.anchor_right = 1.0; top.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	top.offset_right = -px(MAP_EDGE); top.offset_top = px(20)
-	top.add_child(_chrome_button("Map Key", func(): _open_overlay("key"), "What the marks mean, this sector, your run, the controls."))
+	_legend = _chrome_button("Map Key", func(): _open_overlay("key"), "What the marks mean, this sector, your run, the controls.")
+	_legend.add_child(_stop_legend())
+	top.add_child(_legend)
 	if not _find(_acts, "saveQuit", "").is_empty(): top.add_child(_chrome_button("Save and Quit", func(): C.act("saveQuit", ""), "Your run is saved. Continue it from the title."))
 	wrap.add_child(top)
 	_map_links = top
@@ -1590,25 +1592,27 @@ func _chrome_button(text: String, cb: Callable, tip_t := "") -> Button:
 	Kit.show_title_case(b); T3.button(b, k, "cmd", 17)
 	b.pressed.connect(cb); Kit.wire_sound(b, "quiet")
 	return b
-# The legend along the top of the chart and the build strip along its foot, each in the room its neighbour leaves. Built
-# once the page is in the tree, because words have no true size before that.
+# Measure the plain button first, including on a route change that rebuilds only the rail.
 func _map_chrome(wrap: Control, bar: Control, col: Control) -> void:
 	var left := float(px(COL_W + 24))
 	var right := get_viewport().get_visible_rect().size.x - px(MAP_EDGE)
 	var top := _map_links
+	var key := _legend as Button
+	key.custom_minimum_size = Vector2.ZERO
 	var limit := right - top.get_combined_minimum_size().x - px(16)
 	MapStatusBar.fit(self, bar, limit - bar.position.x)
 	col.offset_top = bar.get_rect().end.y + px(12)
-	var legend := _stop_legend(); wrap.add_child(legend); wrap.move_child(legend, 0)
-	_legend = legend
-	var grid: GridContainer = legend.get_child(0)
-	legend.position = Vector2(bar.get_rect().end.x + px(16), bar.position.y)
-	if legend.position.x + legend.get_combined_minimum_size().x > limit:
-		grid.columns = ceili(grid.get_child_count() * 0.5)
-		if legend.position.x + legend.get_combined_minimum_size().x > limit:
-			legend.position = Vector2(left, maxf(col.offset_top, top.offset_top + top.get_combined_minimum_size().y + px(8)))
-			while grid.columns > 1 and left + legend.get_combined_minimum_size().x > right: grid.columns -= 1
-	legend.reset_size()
+	# One hit area for the title and marks. On a tight chart the marks stay in the drawer.
+	var grid := key.get_node("StopLegend") as GridContainer
+	var room := limit - bar.get_rect().end.x - px(14)
+	grid.columns = grid.get_child_count()
+	if grid.get_combined_minimum_size().x > room: grid.columns = ceili(grid.get_child_count() * 0.5)
+	grid.visible = grid.get_combined_minimum_size().x <= room
+	key.alignment = HORIZONTAL_ALIGNMENT_LEFT if grid.visible else HORIZONTAL_ALIGNMENT_CENTER
+	if grid.visible:
+		grid.reset_size()
+		grid.position = Vector2(key.get_minimum_size().x, px(6))
+		key.custom_minimum_size = grid.get_rect().end + Vector2(px(14), px(6))
 	# Issue 4299 (B2): the protocols and salvage the run carries, always in sight; fewer badges show where the foot is short.
 	var strip: Control = null
 	for shown in [8, 6, 4, 3, 2]:
@@ -1622,15 +1626,12 @@ func _map_chrome(wrap: Control, bar: Control, col: Control) -> void:
 		strip.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 		strip.offset_right = -px(MAP_EDGE); strip.offset_left = strip.offset_right - tall.x
 		strip.offset_bottom = -px(32); strip.offset_top = strip.offset_bottom - tall.y
-	if map3d != null: map3d.chrome = [top, legend, bar, strip].filter(func(c): return c != null)
+	if map3d != null: map3d.chrome = [top, bar, strip].filter(func(c): return c != null)
 # Issue 4299 (B4): what the stop icons and the Hunter's red diamond mean.
 func _stop_legend() -> Control:
-	var plate := PanelContainer.new(); plate.name = "StopLegend"; plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	plate.add_theme_stylebox_override("panel", T3.scrim_box(k, 10.0, 4.0))
 	var row := GridContainer.new(); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.columns = GS.STOP_WORDS.size() + 1
+	row.name = "StopLegend"
 	row.add_theme_constant_override("h_separation", px(16)); row.add_theme_constant_override("v_separation", 0)
-	plate.add_child(row)
 	for kind in GS.STOP_WORDS:
 		var said := str(GS.STOP_WORDS[kind])
 		if C._is_chorus(): said = str(View.CHORUS_STOPS.get(kind, said))
@@ -1641,7 +1642,7 @@ func _stop_legend() -> Control:
 	hunter.add_child(_legend_cell(_legend_diamond(true), "Hunter"))
 	hunter.add_child(_legend_cell(_legend_diamond(false), "Maybe"))
 	row.add_child(hunter)
-	return plate
+	return row
 func _legend_diamond(filled: bool) -> Control:
 	var dm := Control.new(); dm.name = "HunterSure" if filled else "HunterMaybe"
 	dm.custom_minimum_size = Vector2(px(20), px(26)); dm.mouse_filter = Control.MOUSE_FILTER_IGNORE
