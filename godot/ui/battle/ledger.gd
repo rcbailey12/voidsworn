@@ -518,7 +518,8 @@ func _action() -> Dictionary:
 	if card.is_empty() and bool(top.get("end_on", false)) and top.get("end_text", "") == "End turn":
 		return {"label": "End turn", "act": "end", "glyph": "end", "tip": _titled("End turn", KeyBindings.end_ship_keys(), "The enemy moves.")}
 	var next_b := _button_data("next")
-	if ship.is_empty() and bool(next_b.get("on", false)):
+	# A spent ship can fill the panel while others are ready. The range deck then leads on, as it does with no ship picked.
+	if (ship.is_empty() or range_deck) and bool(next_b.get("on", false)):
 		return {"label": _without_key(str(next_b.get("text", "Next ship"))), "act": "next", "glyph": "next",
 			"tip": _titled(str(next_b.get("text", "Next ship")), KeyBindings.key_label(&"vs_next_ship"), str(next_b.get("tip", "")))}
 	return {}
@@ -874,24 +875,9 @@ func _turn_block(r: Rect2) -> Rect2:
 	var count := ""
 	var tip := ""
 	if mine_turn():
-		var live := 0
-		var waiting := PackedStringArray()
-		var threatened := PackedStringArray()
-		for row in rows:
-			if row.get("status") == "Lost":
-				continue
-			live += 1
-			if row.get("status") in ["Ready", "Up", "Acting"]:
-				waiting.append(str(row.get("name", "")))
-				if int(row.get("danger", 0)) > 0:
-					threatened.append(waiting[-1])
-		if live > 0:
-			# Issue 3999 (R177, from Arm B): the short count on the deck; its words lead the tip.
-			count = "%d / %d to act" % [waiting.size(), live]   # issue 4054 B1: a / b
-			tip = "%d of %d ships to act.\n" % [waiting.size(), live]
-			tip += "Still to act: %s. %s jumps to the next." % [", ".join(waiting), KeyBindings.key_label(&"vs_next_ship")] if not waiting.is_empty() else "Every ship has acted."
-			if not threatened.is_empty():
-				tip += "\nThe enemy can reach these first: %s." % ", ".join(threatened)
+		var to_act := _to_act()
+		count = to_act[0]
+		tip = to_act[1]
 	elif enemy_turn():
 		var seg := plain(str(phase.get("text", ""))).split("  %s  " % char(183))
 		if seg.size() > 1:
@@ -930,6 +916,29 @@ func _turn_block(r: Rect2) -> Rect2:
 	if not ask.is_empty():
 		_prompt(bounds.end.x + px(14), r.position.y, minf(px(380), maxf(r.size.x, px(320))))
 	return bounds
+
+
+# Your ships still to act: the short count and its tip. The turn block and the range deck's rail both show it.
+func _to_act() -> PackedStringArray:
+	var live := 0
+	var waiting := PackedStringArray()
+	var threatened := PackedStringArray()
+	for row in rows:
+		if row.get("status") == "Lost":
+			continue
+		live += 1
+		if row.get("status") in ["Ready", "Up", "Acting"]:
+			waiting.append(str(row.get("name", "")))
+			if int(row.get("danger", 0)) > 0:
+				threatened.append(waiting[-1])
+	if live == 0:
+		return ["", ""]
+	# Issue 3999 (R177, from Arm B): the short count on the deck; its words lead the tip.
+	var tip := "%d of %d ships to act.\n" % [waiting.size(), live]
+	tip += "Still to act: %s. %s jumps to the next." % [", ".join(waiting), KeyBindings.key_label(&"vs_next_ship")] if not waiting.is_empty() else "Every ship has acted."
+	if not threatened.is_empty():
+		tip += "\nThe enemy can reach these first: %s." % ", ".join(threatened)
+	return ["%d / %d to act" % [waiting.size(), live], tip]   # issue 4054 B1: a / b
 
 
 # Issue 4269: battle.gd's objective sentence as rows: the goal first, then its counters, then the other way to win.
@@ -1864,7 +1873,7 @@ func _armed_row(r: Rect2, a: Dictionary) -> void:
 # button here (issue 4269) and leaves the icon row; H8-1 keeps it in the grid. What firing costs ("Ends movement. Can't undo
 # fire.") left the deck for Confirm's hover (issue 4407, _action).
 func _undo_in_commit(primary: Dictionary) -> bool:
-	return deck_collapsed and str(primary.get("act", "")) == "confirm" and bool(_button_data("undo").get("on", false))
+	return deck_collapsed and not range_deck and str(primary.get("act", "")) == "confirm" and bool(_button_data("undo").get("on", false))
 
 
 func _undo_row(r: Rect2, undo: Dictionary) -> void:
@@ -2460,6 +2469,7 @@ func _draw() -> void:
 	for m in marks:
 		match m.k:
 			"part": m.fn.callv([self] + m.args)
+			"order": DeckBar.DeckOrders.paint(self, m)
 			"arc_rim":
 				var r: Rect2 = m.r
 				var corners := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
@@ -2505,7 +2515,7 @@ func _hovered_has_panel() -> bool:
 	if _hover < 0:
 		return false
 	for m in marks:
-		if m.k == "panel" and int(m.get("hit", -1)) == _hover:
+		if m.k in ["panel", "order"] and int(m.get("hit", -1)) == _hover:
 			return true
 	return false
 

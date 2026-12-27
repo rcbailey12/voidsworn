@@ -3,6 +3,7 @@ extends RefCounted
 
 const DeckFleet := preload("res://ui/battle/deck_fleet.gd")
 const DeckGuns := preload("res://ui/battle/deck_guns.gd")
+const DeckOrders := preload("res://ui/battle/deck_orders.gd")
 const GAP := 18.0
 const ACTIONS := 486.0 + GAP + 234.0 + GAP + 206.0
 
@@ -82,5 +83,6 @@ static func lay(ledger, vs: Vector2, left: float, right: float) -> void:
 	if plan.prompt.has_area():
 		ledger._armed_row(place * plan.prompt, armed)
 	DeckGuns.build(ledger, plan.row_h, plan.dial_r)
+	DeckOrders.build(ledger)
 	for group: Rect2 in plan.blockers:
 		ledger.blockers.append(place * group)
