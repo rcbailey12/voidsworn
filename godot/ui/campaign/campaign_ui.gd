@@ -26,6 +26,7 @@ const ModalFocus = preload("res://ui/theme/modal_focus.gd")   # issue 1559
 
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (wrap-safe labels, sound)
+const UnlockTrack = preload("res://ui/campaign/unlock_track.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: the map column's frames and motion, one place
 const View = preload("res://campaign/campaign_view.gd")   # read-only views of the run for the screens (audit pass 1, finding 12)
@@ -3294,6 +3295,7 @@ func _legacy() -> Control:
 	if stc != null:   # story layer: the Career screen (records, medals, titles, history)
 		tabs.add_child(Kit.tab_button("Career", k, false, GS.MAP_EMBER, func(): stc.open_career()))
 	v.add_child(tabs)
+	v.add_child(UnlockTrack.build(self, C, false))
 	match C.prog_tab:
 		"variants":
 			v.add_child(_plain("Spend renown to unlock hull variants in your faction's shipyards.", "Progression", "lead", BONE2))
@@ -3636,17 +3638,9 @@ func _end_row(parent: VBoxContainer, title: String) -> VBoxContainer:
 	return v
 
 func _end_afford(R: Dictionary) -> Array:
-	var all = []; var balance := float(C.META.get("renown", 0))
+	var all := UnlockTrack.offers(C)
+	var balance := float(C.META.get("renown", 0))
 	var before := float(R["carry"]["inheritance"]["balance"]) - float(R["carry"]["ren"])
-	for id in C.LEGACY:
-		var u = C.LEGACY[id]
-		if not C.legacyHullOn(id) and (not C.jt(u.get("req")) or C.jt(C.META["unlocked"].get(u["req"]))): all.append({"n": u["n"], "cost": u["cost"], "tab": "legacy"})
-	for id in C.HULL_VARIANTS:
-		var u = C.HULL_VARIANTS[id]
-		if not C.jt(u.get("arc")) and not C.variantOwned(id): all.append({"n": u["n"], "cost": u["cost"], "tab": "variants"})
-	for id in C.ADMIRALS:
-		var u = C.ADMIRALS[id]
-		if not C.admiralOwned(id): all.append({"n": u["n"], "cost": u["cost"], "tab": "admiral", "fac": u.get("fac", "sunward")})
 	if C.lineageCanRespec(R["admiral"]): all.append({"n": str(C.ADMIRALS[R["admiral"]]["n"]) + " line reset", "cost": C.lineageRespecCost(R["admiral"]), "tab": "mastery"})
 	all.sort_custom(func(x, y): return float(x["cost"]) < float(y["cost"]))
 	var affordable = all.filter(func(x): return float(x["cost"]) <= balance)

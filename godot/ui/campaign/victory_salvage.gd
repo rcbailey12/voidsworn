@@ -11,6 +11,7 @@ const T3 = preload("res://ui/theme/t3_kit.gd")
 const Dialog = preload("res://ui/campaign/t3_dialog.gd")
 const AfterAction = preload("res://ui/campaign/after_action_report.gd")
 const VictoryFleet = preload("res://ui/campaign/victory_fleet.gd")
+const UnlockTrack = preload("res://ui/campaign/unlock_track.gd")
 # Issue 1402, layout A (Ryan's pick): the wreck ledger list. Picks are preview only until Confirm salvage.
 const WreckLedger = preload("res://ui/campaign/wreck_ledger.gd")
 const BONE := UiF2.TEXT_PRIMARY     # the kit's text, text_quiet, text_dim, progress and danger (T3.MEANING)
@@ -127,6 +128,7 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 	if not lost.is_empty(): p.call("Lost: " + ", ".join(lost) + ".", BLOOD)
 	for line in fates: p.call(line, BONE2)
 	if victory and not d["wrecks"].is_empty(): salvage_choices(ui, v, d["wrecks"], acts)
+	if victory and not finale: v.add_child(UnlockTrack.build(ui, C, true))
 	var tstats: Dictionary = sm.get("treeStats", {}) if sm.get("treeStats") is Dictionary else {}
 	if not tstats.is_empty():
 		var tks = tstats.keys(); tks.sort(); var tls = []
