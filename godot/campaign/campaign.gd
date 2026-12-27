@@ -5828,8 +5828,15 @@ func rewardFlow(summary: Dictionary) -> void:
 		W["relicChoice"] = _vault_offer(pool, str(cfg.get("fac", ""))) if cfg["kind"] == "boss" else pool.slice(0, 2)
 	else: W["relicChoice"] = []
 	var wr = []
+	var seen := []
+	# Roll the wrecks together without shifting the next reward's dice.
+	var reward_dice := rng.rng_s
+	rng.rnd_seed(reward_dice ^ "salvage".hash())
 	for w in or_(summary.get("wrecks"), []):
-		w["yield"] = salvageYield(w); wr.append(w)
+		w["yield"] = salvageYield(w, seen)
+		if w["yield"]["mod"] != null: seen.append(w["yield"]["mod"])
+		wr.append(w)
+	rng.rng_s = reward_dice
 	W["wrecks"] = wr
 	RUN["reward"] = {"kind": cfg["kind"], "node": cfg.get("node"), "rw": rw, "relics": W["relicChoice"], "wrecks": W["wrecks"],
 		"stage": ("salvage" if W["wrecks"].size() > 0 and not salvageIsCashOnly(W["wrecks"]) else "victory"), "boonOffer": null, "modOffer": null}
@@ -5915,7 +5922,7 @@ func _heavy_wreck_cause(unit: Dictionary, log: Array) -> String:
 func _bracing_helps() -> bool:
 	if RUN == null: return true
 	return RUN["fleet"].any(func(s): return not s["mods"].has("impact_bracing") and _refit_adds(s, "impact_bracing"))
-func salvageYield(w: Dictionary) -> Dictionary:
+func salvageYield(w: Dictionary, seen: Array = []) -> Dictionary:
 	var pool = modulePool(); var wk = or_(w.get("wk"), [])
 	var cand = []
 	if wk.has("lance"): cand.append("crystal")
@@ -5927,8 +5934,19 @@ func salvageYield(w: Dictionary) -> Dictionary:
 	if jt(w.get("regen")): cand.append("damcon")
 	if float(z0(w.get("sh"))) >= 20: cand.append("capacitor")
 	if wk.has("turret") or wk.has("autocannon"): cand.append("auspex")
-	var pickM = cand.filter(func(m): return pool.has(m) and MODULES.has(m))
-	var m = pickM[0] if not pickM.is_empty() else ("impact_bracing" if _bracing_helps() else null)
+	var pickM: Array = cand.filter(func(m): return pool.has(m) and MODULES.has(m))
+	var m
+	if pickM.is_empty():
+		m = "impact_bracing" if _bracing_helps() else null
+	else:
+		var unseen := pickM.filter(func(id): return not seen.has(id))
+		if not unseen.is_empty(): pickM = unseen
+		if RUN != null and pickM.size() > 1:
+			var held: Array = RUN.get("inventory", []).duplicate()
+			for ship in RUN["fleet"]: held.append_array(ship["mods"])
+			var unowned := pickM.filter(func(id): return not held.has(id))
+			if not unowned.is_empty(): pickM = unowned
+		m = pick(pickM) if RUN != null else pickM.front()
 	var cred = jsround(10.0 + 9.0 * float(w["cp"]))
 	var tow = RUN != null and RUN["fac"] == "hullbreakers" and float(w["cp"]) <= 2 and HULLS.has(w.get("tpl")) and factionGate(RUN["fac"], w["tpl"]) == null and fleetCP() + float(or_(HULLS[w["tpl"]].get("cp"), 1)) <= commandCap()
 	return {"mod": m, "cred": cred, "tow": tow}
