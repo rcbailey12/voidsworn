@@ -14,6 +14,12 @@ var actions := []
 var behind := PillCheck.Behind.new()
 
 
+# Exercise the real encounter reset, then stop before loading any models.
+class RestartBoard extends Battle.Board:
+	func build(_rules, _slice := false, _saved_wrecks := {}) -> void:
+		get_parent().stop_build()
+
+
 func _run() -> void:
 	root.content_scale_size = Vector2i.ZERO
 	root.size = Vector2i(1920, 1080)
@@ -47,11 +53,13 @@ func _run() -> void:
 		await _proof(h, args[1])
 	else:
 		await _entries(b, true)
+		await _pinned_log(b)
 		await _layers(b)
 		await _matrix(b)
 		await _stack(b)
 		await _departure(b, false)
 		await _hunter(b)
+		await _restart(b)
 		_check(actions.is_empty() and behind.clicks == 0, "board clicks %d, battle actions %s" % [behind.clicks, actions])
 		_item("INPUT", "all clicks stayed on the HUD")
 	behind.free()
@@ -138,6 +146,30 @@ func _entries(b: Bare, boss: bool) -> void:
 		_check(not h.plan_card.visible, "focused close X")
 	_check(_bytes(b) == before, "battle, events and RNG byte-equal after clicks, hover and keys")
 	_item(name, "click, focus, Enter, close and purity")
+
+
+func _pinned_log(b: Bare) -> void:
+	var h: Hud = b.hud
+	var l: Hud.Ledger = h.ledger
+	_check(root.size == Vector2i(1920, 1080) and h.k == 1.0 and l.ship.weapons.size() == 3 and l._armed().is_empty(), "default three-gun layout")
+	for already_open in [false, true]:
+		h.pin_target(b._ship_card_info(b._plan_last.unit), Vector2(700, 400))
+		await _settled_hud()
+		var folded := l.log_r.size.y
+		if already_open:
+			_click(l.log_r.get_center())
+			await _settled_hud()
+		_check(l.pin_log_open == already_open and (l.log_r.size.y > folded) == already_open, "starting pinned log state")
+		_click(h.watch_rect().get_center())
+		await _settled_hud()
+		_check(h.plan_card.visible and not l.plan_compact and l.plan_folds_log == already_open and l.log_r.size.y == folded, "pin or plan folds the log without compacting the deck")
+		_click(l.log_r.get_center())
+		await _settled_hud()
+		_check(not h.plan_card.visible and h.is_target_pinned() and l.pin_log_open and l.log_r.size.y > folded, "one click expands the pinned log, previously open %s" % already_open)
+		_check(not l.log_collapsed and not h.log_collapsed, "saved log setting unchanged")
+		if h.plan_card.visible: h._close_plan()
+		h.unpin_target()
+	_item("PINNED LOG", "first click restores the full log from either pin state")
 
 
 func _layers(b: Bare) -> void:
@@ -352,6 +384,19 @@ func _hunter(b: Bare) -> void:
 	_click(h.ledger.plan_row.get_center())
 	_item("RESET", "no plan leaks across encounters")
 	await _departure(b, true)
+
+
+func _restart(b: Bare) -> void:
+	b.board.free()
+	b.board = RestartBoard.new()
+	b.fx = Battle.Fx.new()
+	b.add_child(b.board)
+	b.add_child(b.fx)
+	b._plan_last = {"unit": "old"}
+	b._watch_hold = true
+	await b._begin(b.api)
+	_check(b._plan_last.is_empty() and not b._watch_hold, "battle start drops the last plan and playback hold")
+	_item("RESTART", "no stale warning or plan at the next board build")
 
 
 func _proof(h: Hud, dir: String) -> void:

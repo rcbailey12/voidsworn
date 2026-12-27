@@ -183,6 +183,9 @@ func reset_encounter() -> void:
 	info = {}
 	hunter = {}
 	boss_name = ""
+	plan_bottom = 0.0
+	plan_compact = false
+	plan_folds_log = false
 	rows = []
 	ship = {}
 	playing = false
@@ -2727,9 +2730,13 @@ func _gui_input(e: InputEvent) -> void:
 			elif h.act == "fleet_collapse":
 				fleet_collapsed = not fleet_collapsed
 				mark()
-			elif h.act == "log_collapse" and target_pinned and not log_collapsed and not plan_compact:
+			elif h.act == "log_collapse" and target_pinned and not log_collapsed and not plan_folds_log:
 				pin_log_open = not pin_log_open
 				mark()
+				# If the expanded log would immediately fold again, ask the HUD to close the plan.
+				if pin_log_open and plan_bottom > 0.0:
+					ensure_layout()
+					if plan_folds_log: act.emit(h.act, h.arg)
 			else:
 				act.emit(h.act, h.arg)
 
