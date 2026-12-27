@@ -459,8 +459,8 @@ therefore no proof of those suites: run the ones a `tools/pc/` change touches on
 ancestor, every check runs. `tools/pc/review_verdict.js` also refuses while the newest finished nightly is red. After the
 repair lands with `--repair-main`, start a full sweep and wait for green:
 `gh api -X POST repos/rcbailey12/voidsworn/actions/workflows/main_checks.yml/dispatches -f ref=main`.
-A merge that lands while that sweep still waits evicts it, so start it again. Batches of up to 3 PRs follow "Up to 3 PRs per
-main run" in RULEBOOK 2.10. The helper cannot land one yet.
+A merge that lands while that sweep still waits evicts it, so start it again. Merge batches follow "Up to 3 PRs per main run,
+or 6 when all are Tier 0A, 0B or 1" in RULEBOOK 2.10. Land one with `node tools/pc/review_verdict.js batch`.
 
 | Lane | Tools folder | Board folder | Git mirror | Work |
 |---|---|---|---|---|
@@ -719,7 +719,7 @@ never on PR reviews (R541).
 
 Post each verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "CODE PASS"
 no-ryan-signoff NOTES_FILE` (R537). The Board and Codex use the same command with `board` or `codex` in place of
-`neon`. Tier 0 needs one non-author reviewer and tiers 1 and 2 need two (RULEBOOK 2.10). Before the Board authorises
+`neon`. `tools/ci/review_tier.js` says how many non-author reviewers the PR needs (RULEBOOK 2.10). Before the Board authorises
 `MERGE` or `APPROVE` it verifies for itself that they passed the current head, with a visual `PASS` from Neon when visual
 work is in scope. A review delivered through T3 or chat counts without a repost. Use the full SHA you reviewed and a UTF-8
 file in TEMP with the one-line summary and any findings. The helper adds the verdict line. The notes may end with the
@@ -727,16 +727,17 @@ optional `vs-verdict` tag in 2.10.
 
 Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts
 only a comment for those PRs and for `FIX FIRST`, `PASS` and `CODE PASS`. Only `MERGE` or `APPROVE` posts a real
-GitHub approval and requests squash auto-merge at the reviewed SHA (RULEBOOK 2.2). The helper itself enforces Ryan
-holds, Board vetoes and red main. The reviewer count is the Board's own check before typing `MERGE` or `APPROVE`. GitHub
+GitHub approval and requests squash auto-merge at the reviewed SHA (RULEBOOK 2.2). On a PR opened by the helper's own account
+the approval is a review comment instead. The helper itself enforces Ryan holds, Board vetoes and red main. Outside a batch,
+the reviewer count is the Board's own check before typing `MERGE` or `APPROVE`. GitHub
 waits for required checks. The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict
 to re-enable a hold.
 
-**Round 4 Chair gate (R597).** The `review rounds` row of `node tools/ci/pr_preflight.js --pr N` enforces it. After a
-`FIX FIRST` at round 4 or later the row fails until the Board Chair rules in a new PR comment. The comment starts
-`Chair Gate: cleared`, or `Board Chair:` with a deciding word such as cleared, ruling or override, or has a line starting
-`chair_override=true`. A later `FIX FIRST` or Chair hold closes the gate again. `review_verdict.js` exports the rule
-(`round4ChairGate`) but does not check it when posting `MERGE` or `APPROVE`, so run the preflight on the final head first.
+**R3 Split-First Chair Gate (R597, R602).** The `review rounds` row of `node tools/ci/pr_preflight.js --pr N` enforces it. After a
+`FIX FIRST` at round 3 or later the row fails until the Board Chair splits the PR, or names one invariant with a fuzzer, in a new
+PR comment. Line 1 is `Chair Gate: cleared` and nothing else, the reason goes below it, and the last line is the `vs-chair` tag
+that the failed row prints. A later `FIX FIRST` or Chair hold closes the gate again. A batch runs the preflight itself. A single
+`MERGE` or `APPROVE` does not check the gate, so run the preflight on the final head first.
 
 The janitor can preview and remove eligible finished Neon worktrees while T3 Code is open once idle 3 hours (live attachment cleanup still requires T3 Code closed).
 Managed Neon worktree cleanup matches T3's real folder names under `.t3\worktrees\t3_neon` (truncated stems, renamed branches and 8 to 32 hex suffixes) while refusing any path outside that root or unregistered by `git worktree list`.

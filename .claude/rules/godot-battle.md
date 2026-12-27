@@ -71,7 +71,8 @@ halved `fr_lobe`, asteroid specular compensation and screen-space roughness limi
 `SSR`, `SHOCKWAVE`), half-res SSIL (`180/420` fade, SSAO `1.0 -> 0.75`, hot-fracture ramp on `max`, always on under the
 separate `cinema: bool` flag with 512 sky radiance, far-only zoom DOF and close Meridian SSR), a metallic temper ring around
 wounds, and lit debris (`FRONT_LAYER` + source rim layer, skipping Glasswrights). `DOF` is that zoom blur alone: the lens stays
-sharp for a whole kill cut and while a death card from `fx_death_vfx.gd` plays (R601, updating R554 in part).
+sharp for a whole kill cut and while a death card from `fx_death_vfx.gd` or a death core from `layers/core.gd` plays (R601,
+updating R554 in part).
 
 6.13 **Plasma is light blue.** Why: his call on the damage marks reference (R46). Set: Ryan, Oct 26. Ids: R46a, lore-04.
 

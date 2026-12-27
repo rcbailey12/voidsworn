@@ -90,10 +90,10 @@ geometry such as board hexes and selection rings. Match the mastered cues to the
   `FRONT_LAYER` plus their source hull's rim layer (skipping Glasswrights; warm rim tail `3.0 s`).
 - **Kills are sharp (R601, issue 4717):** `DOF` drives the Cinema zoom blur only. A death card writes no depth, so far blur
   would smear it with the sky behind it. The lens is sharp for the whole kill cut and while any card from `fx_death_vfx.gd`
-  plays, then the zoom blur eases back over 0.4 s. `hold_lens` asks for the card's life plus `SHARP_MARGIN_S`, because slow
-  beats and hit pauses stretch a card in real time. Not built yet: the shared core card in `layers/core.gd` does not ask. A
-  Hullbreaker, Eclipse or Glasswright main blast seen zoomed in without a kill cut still blurs. Check:
-  `godot/render/test/kill_cam_sharp_a4_check.gd`.
+  or any death core from `layers/core.gd` plays, then the zoom blur eases back over 0.4 s. `hold_lens` asks for the card's
+  life plus `SHARP_MARGIN_S`, because slow beats and hit pauses stretch a card in real time. The shared core card in
+  `layers/core.gd` asks too (issue 4725), so every faction's main blast is sharp when you are zoomed in without a kill cut. Checks:
+  `godot/render/test/kill_cam_sharp_a4_check.gd` and `godot/fx/test/meridian_self_lit_check.gd`.
 - Directions researched for the remaining options sheets (contrib/muse/design/look_references_2026_11/synthesis.md): sky
   Regional Colour Calmed, True Dark One Band, Planet Limb. Trails and beams are being built (issues 367, 800, 815).
 

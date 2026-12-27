@@ -107,9 +107,9 @@ arrived. Set: Ryan (R119, R167, R194, R202). Duties: contrib/opus/LOOP.md "The B
   goes to Ryan in chat. If the list is over an hour old, dispatch `stale_work.yml`. Why: work with no owner was caught only
   when Ryan asked.
 - **Shifts (R480, R481, R583).** The Board hands over to a fresh thread at each milestone or after about 6 hours, without
-  asking. The new Board starts on the 1M-context model from HANDOFF section 0 (under 4 KB: main's sha, open PRs and lanes,
-  what waits on Ryan) plus only the rule sections it needs. It follows the three-file checklist at the top of
-  contrib/opus/LOOP.md (R602). Facts live in issue bodies, not in chat. Why: long shifts forgot audits and reviews.
+  asking. The new Board starts on the 1M-context model from HANDOFF section 0 (under 4 KB: main's sha, the live threads,
+  the current directive and what waits on Ryan) plus only the rule sections it needs. It follows the three-file checklist at the
+  top of contrib/opus/LOOP.md (R602). Facts live in issue bodies, not in chat. Why: long shifts forgot audits and reviews.
 - **Deliveries.** Each delivery PR is reviewed and merged or returned in its own round. Keep about six waiting at most.
 - **Playtest builds.** Only finished features go into the exe. Look changes need Ryan's pick before merge. A V2 paint stack
   passes its pilot before rollout (R484). HANDOFF section 0 names what gates the next build (R515 and R564 gated the December
@@ -126,8 +126,9 @@ PASS` present or carried forward under R594, plus a visual `PASS` when visual wo
 veto applies. Reviews given in T3 or chat count.
 
 - `tools/pc/review_verdict.js` posts it: a GitHub approval pinned to the PR head, after reading "All checks" there, plus
-  squash auto-merge. It enforces Ryan holds (`hold-for-ryan`) and Board vetoes (an active `CHANGES_REQUESTED` from
-  `rcbailey12`), and refuses while main is red. It counts earlier `CODE PASS` comments only on a carry-forward.
+  squash auto-merge. On a PR opened by its own account it posts a review comment as the receipt instead (2.10). It enforces Ryan
+  holds (`hold-for-ryan`) and Board vetoes (an active `CHANGES_REQUESTED` from `rcbailey12`), and refuses while main is red. It
+  counts earlier `CODE PASS` comments only on a carry-forward or in a batch.
 - `PASS`, `CODE PASS` and `FIX FIRST` are comments. They never approve and never request auto-merge.
 - Pictures and sounds that need Ryan's sign-off wait for him (R536). The Board can hold any PR by turning auto-merge off or
   requesting changes.
@@ -319,8 +320,8 @@ the work listed in 3.13.
   not on main. Everything else goes to a follow-up issue.
 - **R3 Split-First Chair Gate.** A PR that still fails at round 3 stops for the Board Chair. The Chair splits it by default: what
   passed lands, and the rest becomes its own issue. If it cannot be split, the Chair names the one root cause as an invariant,
-  with a differential or property fuzzer that proves it. Round 4 starts only after one of the two. Until issue 4736 lands,
-  `pr_preflight.js` stops a PR only from round 4, so the Chair keeps round 3 by hand.
+  with a differential or property fuzzer that proves it. Round 4 starts only after one of the two.
+  `pr_preflight.js` enforces the gate from round 3.
 
 Why: seven long PRs took half of all the time PRs were open (PIPELINE-ACCEL-LOCK-1, issue 4366). Set: Ryan.
 
@@ -345,9 +346,9 @@ hidden in GitHub comments are never a `FIX FIRST`. The checklist is in docs/REVI
   is `<!-- vs-chair action=<clear|hold> round=<n> at=<full SHA> -->`.
 
 **The plain verdict on line 1 stays mandatory**, and the two must agree on reviewer, verdict and commit. A `FIX_FIRST` tag
-always holds. Once issue 4736 lands, the tools read a valid tag and ignore the words around it. Until then a hold or withdrawal
-in the text beats a passing tag, a tag that disagrees with the text passes nothing, and only the Chair's line 1 is read. So
-keep hold words out of a passing comment. `PASS` is for visuals and sound, never for code. `tools/pc/review_verdict.js` and
+always holds. The tools read a valid tag and ignore the words around it (issue 4736). A passing tag or a Chair clear is valid only
+under a line 1 that says the same and nothing more. Otherwise the tag passes nothing and the comment is read as plain text,
+where a hold or withdrawal counts. `PASS` is for visuals and sound, never for code. `tools/pc/review_verdict.js` and
 `tools/pc/jobs/where_ryan_plays_sheets.py` both read the tag. Why: ordinary words in a comment kept holding PRs that had passed.
 
 **Run each check once (R597).** The builder runs the focused checks its change touches, GitHub runs the suite once, and
@@ -402,9 +403,9 @@ PRs per `main_checks.yml` run when main is green, last nightly included, and no 
 in the batch keeps it at 3. Each PR needs green `All checks`, the `CODE PASS` verdicts its tier asks for, none from its author,
 and a passing `pr_preflight.js`. The next main run tests the whole batch together (12.3).
 - Land it with `node tools/pc/review_verdict.js batch PR@SHA PR@SHA no-ryan-signoff NOTES_FILE`, first with `--check-only`.
-- The helper enforces the limits built into it. Until issue 4736 lands those are 3 PRs, two passes each, and one pass for a PR
-  named with `--tier0`. Land a PR it refuses on its own once that main run is green. Never work around a refusal.
-- From issue 4736 on, the helper stops the main runs of the batch's own earlier commits once its last PR is in, never the run of
+- The helper (`postBatch`) reads each PR's tier from its diff and enforces these limits and the passes that tier needs. Land a PR
+  it refuses on its own once that main run is green. Never work around a refusal.
+- The helper stops the `main_checks.yml` runs of the batch's own earlier commits once its last PR is in, never the run of
   another push. A PR opened by the Board's own account gets its receipt as a review comment, because GitHub refuses
   self-approval.
 
