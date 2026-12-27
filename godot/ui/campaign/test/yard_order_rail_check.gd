@@ -57,6 +57,7 @@ func _run() -> void:
 	else:
 		await _sales()
 		await _repair()
+		await _fit()
 		await _matrix()
 	UiScale.set_player(1.0)
 	ui.queue_free()
@@ -213,6 +214,44 @@ func _repair() -> void:
 		check(not _order("repair").text.contains("+"), "no gain promised when nothing is affordable")
 
 
+func _fit_button(chorus: bool) -> Button:
+	var label := "Fit Graft" if chorus else "Fit Refit"
+	var buttons := yard._action_well.find_children("*", "Button", true, false).filter(func(b): return b.text == label)
+	check(buttons.size() == 1 and buttons[0].is_visible_in_tree(), label + " stays on the rail")
+	return buttons[0]
+
+
+func _fit() -> void:
+	for chorus in [false, true]:
+		_start(chorus)
+		C.RUN.inventory = []
+		C.shipyardScreen(C.yard_node)
+		await _render()
+		var fit := _fit_button(chorus)
+		var lines := fit.get_parent().find_children("*", "Label", true, false)
+		check(fit.disabled and lines.any(func(l): return (l.text == "The hold is empty." and l.is_visible_in_tree() and l.get_line_count() == 1
+			and l.global_position.y >= fit.get_global_rect().end.y)), "empty hold gives its reason below Fit")
+		var gyro: Button = yard._offers.hexes[1]
+		_move(gyro.get_global_rect().get_center())
+		check(yard._inspected == gyro and yard._delta_stats.text == "Turns +1 · Evasion +5",
+			"hovering the Gyro offer shows its turn and evasion gains")
+		_move(OFF)
+		var positions := [fit.get_global_rect(), _order("setFlagship").get_global_rect(), _order("sellShip").get_global_rect()]
+		C.RUN.inventory = ["gyro"]
+		C.shipyardScreen(C.yard_node)
+		await _render()
+		fit = _fit_button(chorus)
+		check(not fit.disabled and positions == [fit.get_global_rect(), _order("setFlagship").get_global_rect(), _order("sellShip").get_global_rect()],
+			"stocking the hold enables Fit without moving Fit, Flag or Scrap")
+		_move(fit.get_global_rect().get_center())
+		check(yard._inspected == fit and yard._delta_stats.is_visible_in_tree() and yard._delta_stats.text == "Turns +1 · Evasion +5",
+			"Gyro shows both changes on the plan, got " + yard._delta_stats.text)
+		_tap(fit)
+		await _frames()
+		check(yard._offers.picked == yard._offers.hexes[3] and C.RUN.inventory == ["gyro"], "Fit picks Gyro without equipping it")
+		_move(OFF)
+
+
 func _matrix() -> void:
 	for view in [HD, Vector2i(2560, 1440), Vector2i(3840, 2160), Vector2i(3440, 1440), NARROW]:
 		for scale in [0.9, 1.0, 1.15, 1.3]:
@@ -247,10 +286,11 @@ func _layout(tag: String, chorus: bool) -> void:
 		and root.get_visible_rect().encloses(rail) and not rail.intersects(yard._fleet_scroll.get_global_rect()), tag + " rail under bay " + str(rail))
 	var repair := _order("repair")
 	var mark := _order("upgradeMk")
+	var fit := _fit_button(chorus)
 	var flag := _order("setFlagship")
 	var sell := _order("sellShip")
 	var edge := rail.position.x
-	for order in [repair, mark, flag, sell]:
+	for order in [repair, mark, fit, flag, sell]:
 		var box: Rect2 = order.get_global_rect()
 		check(order.is_visible_in_tree() and box.position.x >= edge and box.position.y == repair.global_position.y
 			and rail.encloses(box) and order.get_theme_font_size("font_size") >= ui.px(17), tag + " horizontal " + order.text)
@@ -261,8 +301,13 @@ func _layout(tag: String, chorus: bool) -> void:
 	var bar := repair.get_parent().get_node("SmoothGauge")
 	check(is_equal_approx(bar.get_meta("t3_fill", -1.0), ship.hp / full) and is_equal_approx(bar.get_meta("t3_preview", -1.0), quote.new / full)
 		and repair.text.contains(yard._price(quote)), tag + " current hull, reachable repair and bill")
-	check(mark.get_parent().get_node("MarkChevrons").get_child_count() == 3
+	var ranks := mark.get_parent().get_node("MarkChevrons").get_children()
+	check(ranks.size() == 3 and ranks.all(func(c): return c is TextureRect and c.texture == Yard.Icons.glyph("expand", true))
+		and ranks[ship.mk - 1].modulate == T3.colour(&"text")
+		and (ship.mk == 3 or ranks[ship.mk].modulate == T3.colour(&"act"))
 		and (mark.text.begins_with("Max") if ship.mk == 3 else mark.text.contains(C.numstr(C.mkCost(ship)))), tag + " chevrons and Mark price")
+	check(sell.global_position.x - flag.get_global_rect().end.x > flag.global_position.x - fit.get_global_rect().end.x,
+		tag + " wider gap before the sale")
 	check(flag.disabled and flag.icon != null and T3.hold_of(sell) != null and sell.text.contains("+" + C.numstr(C.sellValue(ship))), tag + " muted flag and sale payout")
 	check(repair.text.begins_with("Regrow" if chorus else "Repair") and mark.text.contains("Carapace" if chorus else "Hull")
 		and sell.text.begins_with("Hold to reabsorb" if chorus else "Hold to scrap"), tag + " faction words")

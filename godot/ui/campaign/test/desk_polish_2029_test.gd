@@ -201,9 +201,17 @@ func run() -> void:
 	check(dec != null and rep != null and mk != null, "the ship card has Decommission, Repair and Mk buttons")
 	if dec != null and rep != null and mk != null:
 		check(dec.has_meta("destructive"), "Shipyard sell button has destructive style")
-		check(dec.get_parent() != rep.get_parent() and dec.get_parent() != mk.get_parent(), "Decommission is not in the row with Repair and Mk")
-		check(dec.get_parent().name == "ApartRow", "it sits on its own row")
-		check(dec.get_global_rect().position.y > maxf(rep.get_global_rect().end.y, mk.get_global_rect().end.y) + 8.0, "and below them with a gap (%d px)" % int(dec.get_global_rect().position.y - rep.get_global_rect().end.y))
+		var apart := dec.get_parent()
+		check(apart.name == "ApartRow" and apart != rep.get_parent() and apart != mk.get_parent(), "the sale has its own group")
+		const Yard := preload("res://ui/campaign/shipyard.gd")
+		var yard: Yard = ui.page_box.get_children().filter(func(n): return n is Yard and not n.is_queued_for_deletion())[0]
+		if yard._plan_on:
+			var rail := apart.get_parent()
+			check(rail is HBoxContainer and rail.get_child(-1) == apart and rail == rep.get_parent().get_parent()
+				and rail == mk.get_parent().get_parent() and dec.global_position.x > maxf(rep.get_global_rect().end.x, mk.get_global_rect().end.x) + 8.0,
+				"the sale ends the rail, clear of Repair and Mk on the right")
+		else:
+			check(dec.get_global_rect().position.y > maxf(rep.get_global_rect().end.y, mk.get_global_rect().end.y) + 8.0, "and below them with a gap (%d px)" % int(dec.get_global_rect().position.y - rep.get_global_rect().end.y))
 	var fleet_before: int = C.RUN["fleet"].size(); var cr_before: float = float(C.RUN["credits"])
 	C.act("sellShip", uid); await frames(6)
 	check(C.modal_d != null and C.modal_d["kind"] == "sell", "pressing Decommission opens a confirm, it does not sell")

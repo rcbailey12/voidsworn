@@ -2025,7 +2025,15 @@ func _build_actions(action_col: BoxContainer) -> void:
 	var item := _with_reason(action_col, b, str(repairs[0]["disabled_reason"]), repair_label not in ["Fully repaired", "Fully regrown"])
 	if _plan_on:
 		var full: float = ui._preview_row(repairs, "max_hull").old
-		item.add_child(T3.smooth_gauge(k, hull.old / full, hull.new / full, 10))
+		var bar := T3.smooth_gauge(k, hull.old / full, hull.new / full, 10)
+		if hull.delta > 0:
+			bar.draw.connect(func():
+				var inset := Vector2.ONE * maxi(1, px(2))
+				var room := bar.size - 2.0 * inset
+				var start := inset + Vector2(room.x * hull.old / full, 0)
+				T3.draw_fill(bar, Rect2(start, Vector2(room.x * hull.delta / full, room.y)),
+					T3.colour(&"progress").lerp(T3.colour(&"text"), 0.45), k))
+		item.add_child(bar)
 	_wire_preview(b, "repair", uid, -1, "Regrow" if is_ch else "Repair", item)
 
 	b = _campaign_button(mark_label, "upgradeMk", uid)
@@ -2039,8 +2047,12 @@ func _build_actions(action_col: BoxContainer) -> void:
 		ranks.name = "MarkChevrons"
 		ranks.alignment = BoxContainer.ALIGNMENT_CENTER
 		for level in range(1, 4):
-			var chevron := T3.glyph(k, &"chevron")
-			chevron.modulate.a = 1.0 if level <= mark.old else (0.7 if level == mark.new else 0.3)
+			var chevron := TextureRect.new()
+			chevron.texture = Icons.glyph("expand", true)
+			chevron.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			chevron.custom_minimum_size = Vector2.ONE * px(18)
+			chevron.mouse_filter = MOUSE_FILTER_IGNORE
+			chevron.modulate = T3.colour(&"text" if level <= mark.old else (&"act" if level == mark.new else &"edge"))
 			ranks.add_child(chevron)
 		item.add_child(ranks)
 	_wire_preview(b, "upgradeMk", uid, -1, plating + " to Mk " + C.roman(mark["new"]), item)
@@ -2053,9 +2065,8 @@ func _build_actions(action_col: BoxContainer) -> void:
 	b = _order_button("Fit graft" if is_ch else "Fit refit", func():   # issue 4054 B3: sentence case orders
 		if not fit.is_empty() and is_instance_valid(_offers): _offers.show_hold(fit[0]))
 	b.disabled = not refit_reason.is_empty()
-	item = _with_reason(action_col, b, refit_reason, not C.RUN["inventory"].is_empty())
-	item.visible = not _plan_on or not C.RUN.inventory.is_empty()
-	if _plan_on: item.size_flags_stretch_ratio = 0.7
+	item = _with_reason(action_col, b, refit_reason, _plan_on or not C.RUN["inventory"].is_empty())
+	if _plan_on: item.size_flags_stretch_ratio = 0.9
 	if fit.size() == 1:
 		_wire_preview(b, "refit", uid, fit[0], ("Graft " if is_ch else "Fit ") + T3.title_case(C.modName(C.RUN["inventory"][fit[0]])), item)
 
@@ -2070,7 +2081,11 @@ func _build_actions(action_col: BoxContainer) -> void:
 		b.add_theme_constant_override("icon_max_width", px(26))
 	_with_reason(action_col, b, "")
 
-	if not _plan_on:
+	if _plan_on:
+		var divider := _stat_divider()
+		divider.size_flags_vertical = SIZE_FILL
+		action_col.add_child(divider)
+	else:
 		_reparent(_full_specs_btn, action_col)
 		var gap := Control.new()
 		gap.custom_minimum_size.y = px(12)
@@ -2322,8 +2337,8 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 	var full := PackedStringArray()
 	for row: Dictionary in changes:
 		full.append(_stat_name(row, plan) + " " + _change_text(row))
-		if not (str(row["stat_key"]) in SHOWN_ELSEWHERE):
-			var sk := str(row["stat_key"])
+		var sk := str(row["stat_key"])
+		if sk not in SHOWN_ELSEWHERE or (_plan_on and sk == "turns"):
 			var tag_lbl := str(TAG_NAMES.get(sk, _stat_name(row, plan)))
 			var delta_val := float(row["delta"])
 			var sign_s := "+" if delta_val > 0.0 else "\u2212"
