@@ -4,21 +4,19 @@ extends SceneTree
 # For all six factions and all four admirals, at 1920x1080 (UI scale 0.9, 1.0, 1.15, 1.3) and 1280x1024 (1.0, 1.15, 1.3):
 #   - the one-beat faction diagram (desk_diagram.gd) sits in its recess beside the faction's name at a constant size,
 #     draws this faction's scene, explains the move on its hover, and under Reduce Motion is the still pose at once;
-#   - the dossier's crest watermark is the faction's authored crest, faint (alpha at most 0.12), takes no mouse, and every
-#     word on the dossier keeps 4.5 to 1 over the watermark's brightest possible pixel;
-#   - the starting fleet keeps one silhouette per ship; headless the live flagship falls back to them alone;
+#   - the two halves of the New Run desk (issue 4829) share their edges: tabs over both, the left column's parts on one edge, and
+#     the fleet, the admiral and Launch on the other; every word on the right half keeps 4.5 to 1 on the kit's faces;
+#   - the starting fleet keeps one silhouette per ship, and there is no live flagship on this page;
 #   - Mastery's readout and notch match C.masteryXP and the one bar (LINEAGE_XP, capstone steps included since issue 4049
-#     Package 2A): XP to go, the notch on the next level's cell, the perk and its effect on the hover;
+#     Package 2A): the next perk by name, the notch on its cell, and on the hover the benched share, the effect and the XP to go;
 #   - R177: the faction blurb shows how the fleet fights and its history is on the hover (MOUSE_FILTER_PASS), nothing lost;
-#   - 17 px floor, no overlap in the new rows, zero scroll at 1080p; at 1280x1024 no more scroll than AD-4's worst at
-#     Normal and Large, and the new rows never wider than AD-4's (so the dossier never widens) at every scale.
+#   - 17 px floor, no overlap in the new rows, and zero scroll at every size.
 # Then, at 1080 Normal: RULEBOOK 9.9 (hovering every tile, tab, the diagram, Mastery and the fleet never moves the run,
 # the profile, the picks, the RNG or the UID, never changes a height, and plays no cue while resting); the six diagrams
-# differ; the beat plays once and stops; locked tiles name their unlock cost; and the live podium sets up, is reused by a
-# redraw, and is freed with the page, leaving no SubViewport or orphan behind. R2 (Artoo on PR 4021): on a desk whose
-# Alternate plan changes the flagship, Standard and Alternate each show the roster, count, hover and live flagship that
-# campaign.newRun really launches (a second campaign runs it), with no height jump, SubViewport leak or orphan on the
-# toggle; and a same-size admiral's hover reads "(same size)", never "N ships instead of N". Static: no GS.BLOOD, no em dash.
+# differ; the beat plays once and stops; and locked tiles name their unlock cost. R2 (Artoo on PR 4021): on a
+# desk whose Alternate plan changes the flagship, Standard and Alternate each show the roster, count, hover, flagship and the
+# shield and hull of every ship that campaign.newRun really launches (a second campaign runs it), with no height jump or
+# orphan on the toggle; and a same-size admiral's hover reads "(same size)", never "N ships instead of N". Static: no GS.BLOOD, no em dash.
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 const Campaign = preload("res://campaign/campaign.gd")
 const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
@@ -26,16 +24,6 @@ const T3 = preload("res://ui/theme/t3_kit.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Diagram = preload("res://ui/campaign/desk_diagram.gd")
-const Podium = preload("res://ui/campaign/flagship_podium.gd")
-const Portraits = preload("res://portraits/portraits.gd")
-
-# AD-4's worst vertical overflow at 1280x1024 Normal and Large (measured on opus/issue-4015 a4ceab00 over every desk):
-# this wave may only lower it. At Larger (1.3) AD-4 held most dossiers up to 51 px past the window's right edge, cutting
-# words off; this wave's rows are no wider than AD-4's, so most now fit the width and the page scrolls instead (the
-# words are all reachable). That size is held to width, not to AD-4's scroll.
-const AD4_OVER_1280 := {1.0: 115.0, 1.15: 0.0}
-# At 1280x1024 Larger, AD-4's own Mastery head and Command heading already hold the dossier a few px past the window's
-# edge; this wave's rows are checked to be no wider than AD-4's (so the dossier never widens), not the window.
 
 var C
 var ui
@@ -104,82 +92,70 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 	# the diagram
 	var well: PanelContainer = page.find_child("FactionDiagram", true, false)
 	var d = well.find_child("DeskDiagram", true, false) if well != null else null
-	var want: Vector2 = Diagram.SIZE_COMPACT if ui._desk_compact else Diagram.SIZE
 	check(well != null and well.get_meta("t3_style", &"") == &"recess" and d != null and d.fac == fac
 		and d.hull != null and d.hull.get_width() > 0
-		and d.custom_minimum_size == Vector2(T3.px(want.x, k), T3.px(want.y, k)) and absf(d.size.y - d.custom_minimum_size.y) <= 1.0
+		and well.size.distance_to(Vector2(T3.px(244, k), T3.px(152, k))) <= 1.5 and absf(d.size.y - d.custom_minimum_size.y) <= 1.0
 		and d.tooltip_text.contains(str(Diagram.MOVES[fac])) and d.mouse_filter == Control.MOUSE_FILTER_PASS
 		and not d._shapes.is_empty(), tag + " the faction diagram: its recess, cruiser silhouette, constant size, this faction, its hover")
 	check(d != null and is_equal_approx(float(d.get_meta("draw_k", 1.0)), 1.5), tag + " issue 4030: the diagram's marks draw 1.5x inside the same box")
 	check(d != null and d.beat == 1.0 and not d.is_processing(), tag + " Reduce Motion: the diagram is its still pose")
 	var name_l: Label = page.find_child("FactionName", true, false)
-	check(well != null and name_l != null and well.get_global_rect().position.x >= name_l.get_global_rect().end.x - 1.0
-		and no_overlap(page.find_child("FactionWho", true, false), tag + " name row"), tag + " the diagram sits beside the name, clear of it")
-	# Issue 4030 R2 (Ryan: "things aren't aligned"): the battle rule banner (glyph and words) spans the dossier edge to
-	# edge, and the faction's name column starts with the admiral tiles.
-	var rule_r: Rect2 = page.find_child("BattleRule", true, false).get_global_rect()
-	var dos_r: Rect2 = page.find_child("AdmiralDossier", true, false).get_global_rect()
-	var tiles_r: Rect2 = page.find_child("AdmiralTiles", true, false).get_global_rect()
-	var who_r: Rect2 = page.find_child("FactionWho", true, false).get_global_rect()
-	check(absf(rule_r.position.x - dos_r.position.x) <= 1.0 and absf(rule_r.end.x - dos_r.end.x) <= 1.0
-		and absf(who_r.position.x - tiles_r.position.x) <= 1.0 and well.get_parent().name == "BattleRule"
-		and absf(well.get_global_rect().position.x - dos_r.position.x) <= 1.0,
-		tag + " the battle rule and its glyph line up with the dossier's edges, the name with the tiles (%s / %s)" % [rule_r, dos_r])
+	var clear := name_l != null and (well.get_global_rect().position.x >= name_l.get_global_rect().end.x - 1.0 or well.get_global_rect().position.y >= name_l.get_global_rect().end.y - 1.0)
+	check(well != null and clear and no_overlap(page.find_child("FactionSummary", true, false), tag + " faction words"), tag + " the diagram is clear of the name")
+	# Issue 4030 R2 (Ryan: "things aren't aligned"), on the New Run desk's two halves: one left edge down the left column, one
+	# edge for the fleet, the admiral and Launch on the right, and both halves start and end together under the tabs.
+	var at := func(part: String) -> Rect2: return page.find_child(part, true, false).get_global_rect()
+	var left_r: Rect2 = at.call("DeskLeft"); var right_r: Rect2 = at.call("DeskRight"); var tabs_r: Rect2 = at.call("FactionTabs")
+	var hero_r: Rect2 = at.call("DeskHero"); var go_r: Rect2 = at.call("LaunchButton"); var opts_r: Rect2 = at.call("RunOptionsButton")
+	check(["FactionSummary", "AdmiralTiles"].all(func(part): return absf(at.call(part).position.x - left_r.position.x) <= 1.0)
+		and absf(tabs_r.position.x - left_r.position.x) <= 1.0 and absf(tabs_r.end.x - right_r.end.x) <= 1.0 + 6.0 * k and absf(opts_r.end.x - left_r.end.x) <= 1.0
+		and absf(hero_r.position.x - right_r.position.x) <= 1.0 and absf(hero_r.end.x - go_r.end.x) <= 1.0 and absf(go_r.end.x - right_r.end.x) <= 1.0
+		and absf(hero_r.position.y - left_r.position.y) <= 1.0 and absf(go_r.end.y - opts_r.end.y) <= 1.0 and left_r.end.x < right_r.position.x,
+		tag + " the two halves keep one edge each and start and end together (%s / %s)" % [left_r, right_r])
 	# R177: the blurb
 	var parts: Array = ui._blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
 	var bl: Label = page.find_child("FactionBlurb", true, false)
 	check(bl != null and bl.text == parts[0] and (parts[1] == "" or (bl.tooltip_text == parts[1] and bl.mouse_filter == Control.MOUSE_FILTER_PASS))
 		and (parts[1] + " " + parts[0]).strip_edges() == str(C.FACTIONS[fac]["blurb"]).strip_edges(), tag + " R177: the blurb's history is on its hover, nothing lost")
-	# the watermark
-	var dossier: PanelContainer = page.find_child("AdmiralDossier", true, false)
-	var wm: TextureRect = dossier.find_child("CrestWatermark", true, false) if dossier != null else null
-	var crest_fac := str(C.ADMIRALS[id].get("fac", fac))
-	check(wm != null and wm.texture != null and wm.texture == Portraits.faction_crest(crest_fac) and wm.modulate.a <= 0.12
-		and wm.mouse_filter == Control.MOUSE_FILTER_IGNORE and wm.get_parent().mouse_filter == Control.MOUSE_FILTER_IGNORE
-		and wm.size.x > 8.0 and dossier.get_global_rect().grow(1).encloses(wm.get_global_rect()), tag + " the crest watermark: authored, faint, no mouse, inside the dossier")
-	if wm != null:
-		var worst := 99.0; var worst_t := ""
-		for base in [T3.colour(&"face"), T3.colour(&"groove")]:
-			var lit: Color = base.lerp(Color.WHITE, wm.modulate.a)
-			for l in dossier.find_children("*", "Label", true, false):
-				if (l as Label).text.strip_edges() == "" or not (l as Label).is_visible_in_tree(): continue
-				var col: Color = (l as Label).get_theme_color("font_color")
-				var cr := contrast(col, lit)
-				if cr < worst: worst = cr; worst_t = (l as Label).text.left(24)
-		check(worst >= 4.5, tag + " every dossier word keeps 4.5 to 1 over the watermark (worst %.2f, %s)" % [worst, worst_t])
+	# every word on the right half, on each face of the kit it can stand on
+	var hero: PanelContainer = page.find_child("DeskHero", true, false)
+	var worst := 99.0; var worst_t := ""
+	for base: Color in [T3.colour(&"face"), T3.colour(&"groove")]:
+		for l in hero.find_children("*", "Label", true, false):
+			if (l as Label).text.strip_edges() == "" or not (l as Label).is_visible_in_tree(): continue
+			var cr := contrast((l as Label).get_theme_color("font_color"), base)
+			if cr < worst: worst = cr; worst_t = (l as Label).text.left(24)
+	check(worst >= 4.5, tag + " every word on the right half keeps 4.5 to 1 (worst %.2f, %s)" % [worst, worst_t])
+	check(page.find_child("CrestWatermark", true, false) == null and page.find_child("AdmiralDossier", true, false) == null, tag + " the old dossier is gone")
 	# the fleet
-	var fleet: PanelContainer = dossier.find_child("StartingFleet", true, false) if dossier != null else null
-	var ships: Array = fleet.find_children("Ship*", "TextureRect", true, false) if fleet != null else []
-	check(ships.size() == C.ADMIRALS[id]["start"].size() and fleet.find_child("FlagshipPreview", true, false) == null,
-		tag + " headless: every silhouette, no live podium (the fallback)")
+	var fleet: PanelContainer = hero.find_child("StartingFleet", true, false)
+	var ships: Array = fleet.find_children("Ship*", "TextureRect", true, false)
+	var std: Array = C.ADMIRALS[id]["start"]
+	check(ships.size() == std.size() and ships.all(func(t): return t.texture != null and t.size.x > 8.0) and root.find_children("DeskPodium", "", true, false).is_empty(),
+		tag + " every ship has its silhouette, and no live flagship turns on this page")
 	# mastery
-	var m: Control = dossier.find_child("Mastery", true, false) if dossier != null else null
-	var ro: Control = m.find_child("MasteryReadout", true, false) if m != null else null
+	var m: Control = page.find_child("Mastery", true, false)
+	var to_go: Label = m.find_child("MasteryToGo", true, false)
 	var xp: float = C.masteryXP(id)
 	var nxt = C.inheritanceLine(id)["next"]   # one bar: it waits at the capstone level until a capstone is chosen
-	var gauge: Control = m.find_child("T3LevelGauge", true, false) if m != null else null
-	var notches: Array = gauge.find_children("MasteryNotch", "", true, false) if gauge != null else []
-	var to_go: Label = ro.find_child("MasteryToGo", true, false) if ro != null else null
+	var gauge: Control = m.find_child("T3LevelGauge", true, false)
+	var notches: Array = gauge.find_children("MasteryNotch", "", true, false)
+	check(m.tooltip_text.begins_with("Benched admirals earn 25% XP.\n") and m.mouse_filter == Control.MOUSE_FILTER_PASS, tag + " the hover starts with what a benched admiral earns")
 	if nxt != null:
 		var rem := float(nxt) - xp
-		check(ro != null and float(ro.get_meta("xp")) == xp and float(ro.get_meta("next")) == float(nxt) and is_equal_approx(float(ro.get_meta("remaining")), rem)
-			and to_go.text.begins_with(C.numstr(rem) + " XP to") and m.tooltip_text.contains(C.numstr(rem) + " XP to go") and m.mouse_filter == Control.MOUSE_FILTER_PASS,
-			tag + " Mastery readout: %s XP to go matches the save and the thresholds" % C.numstr(rem))
 		var ui_next: Dictionary = ui._mastery_next(id)
-		check(notches.size() == 1 and notches[0].get_parent() == gauge.get_child(ui._mastery_state(id).done) and m.tooltip_text.contains(str(ui_next.perk)),
-			tag + " the notch marks the next level's cell, the hover names its perk (" + str(ui_next.perk) + ")")
+		check(float(to_go.get_meta("xp", -1)) == xp and float(to_go.get_meta("next", -1)) == float(nxt) and is_equal_approx(float(to_go.get_meta("remaining", -1)), rem)
+			and m.tooltip_text.contains(C.numstr(rem) + " XP to go"), tag + " Mastery: %s XP to go matches the save and the thresholds" % C.numstr(rem))
+		check(notches.size() == 1 and notches[0].get_parent() == gauge.get_child(C.masteryLevel(id)) and str(ui_next.perk) == str(C.masteryPerk(C.masteryLevel(id) + 1)["n"])
+			and to_go.text == "Next: " + str(ui_next.perk) and m.tooltip_text.contains(str(ui_next.perk)) and m.tooltip_text.contains(str(ui_next.effect)),
+			tag + " the notch marks the next level's cell, and its perk is named (" + str(ui_next.perk) + ")")
 	else:
 		var done_word := "Evolution available" if ui._evolution_open(id) else "Mastered"   # issue 4054 B7
-		check(ro != null and to_go.text == done_word and notches.is_empty(), tag + " mastered: the O mark, no notch, and " + done_word)
-	check(ro != null and ro.get_child(0).name == "Glyph" and no_overlap(m.find_child("BenchRow", true, false), tag + " bench row") and no_overlap(m, tag + " mastery") and no_overlap(m.find_child("MasteryHead", true, false), tag + " mastery head"),
-		tag + " the readout leads with a kit glyph, clear of the bench line")
-	# R177 at a narrow window: the next-unlock line moves from the head to the hover, never lost; at 1080 it stays put
-	var nl: Label = m.find_child("MasteryNext", true, false) if m != null else null
-	var mright := str(ui._mastery_state(id).right)
-	if m != null and bool(m.get_meta("readout_inline", true)):
-		check(nl != null and nl.text == mright and ro.get_parent().name == "BenchRow", tag + " the readout shares the bench line's row; the next-unlock line stays")
-	else:
-		check(res.y != 1080 and nl == null and m.tooltip_text.contains(mright) and ro.get_parent().name == "MasteryHead", tag + " narrow: the readout takes the head, the next-unlock line is on the hover")
+		check(to_go.text == done_word and notches.is_empty(), tag + " no next level: no notch, and " + done_word)
+	# the next step stands beside the level, or under the gauge where the row is too short: whole either way
+	var foot: Control = page.find_child("DeskFoot", true, false)
+	check(no_overlap(foot, tag + " footer") and no_overlap(m, tag + " mastery") and no_overlap(m.find_child("MasteryHead", true, false), tag + " mastery head")
+		and m.get_global_rect().grow(1).encloses(to_go.get_global_rect()) and to_go.size.x >= to_go.get_combined_minimum_size().x - 0.5, tag + " the Mastery words are whole and clear of each other")
 	# the floor and the fit
 	var low := []
 	for l in page.find_children("*", "Label", true, false):
@@ -187,22 +163,9 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 			low.append((l as Label).text.left(20))
 	check(low.is_empty(), tag + " 17 px floor (%s)" % str(low))
 	var over := scroll_over()
-	if res.y == 1080:
-		check(over <= 1.0, tag + " zero scroll at 1080p (over by %d)" % int(over))
-	elif AD4_OVER_1280.has(scale):
-		check(over <= float(AD4_OVER_1280[scale]) + 1.0, tag + " no more scroll than AD-4's worst at 1280x1024 (%d, AD-4 %d)" % [int(over), int(AD4_OVER_1280[scale])])
-	# 1080p shows the whole desk; at 1280x1024 the page already scrolled under AD-4, so only the width is held there
-	var vs: Vector2 = root.get_visible_rect().size
-	var screen := Rect2(Vector2.ZERO, vs).grow(1) if res.y == 1080 else Rect2(-1, -100000, vs.x + 2, 200000)
-	if res.y != 1080 and dossier != null:
-		# AD-4's head: the level label, its gap and the wrapped next-unlock label; the narrow head may be no wider
-		var head: Control = m.find_child("MasteryHead", true, false)
-		var was := Kit.label(mright, 18, k, GS.TEXT2, Kit.medium_font())
-		var ad4_head: float = head.get_child(0).get_combined_minimum_size().x + T3.px(16, k) + was.get_combined_minimum_size().x
-		was.free()
-		check(head.get_combined_minimum_size().x <= ad4_head + 1.0 and m.find_child("BenchRow", true, false).get_combined_minimum_size().x <= ad4_head + 1.0,
-			tag + " the Mastery rows are no wider than AD-4's (%d, AD-4 %d)" % [int(head.get_combined_minimum_size().x), int(ad4_head)])
-	check(screen.encloses(well.get_global_rect()) and (res.y != 1080 or screen.encloses(dossier.get_global_rect())), tag + " the diagram and the dossier are on screen (%s %s in %s)" % [well.get_global_rect(), dossier.get_global_rect(), vs])
+	check(over <= 1.0, tag + " zero scroll (over by %d)" % int(over))
+	var screen := Rect2(Vector2.ZERO, root.get_visible_rect().size).grow(1)
+	check(res.x > 0 and scale > 0.0 and screen.encloses(well.get_global_rect()) and screen.encloses(hero_r) and screen.encloses(go_r) and screen.encloses(left_r), tag + " both halves are on screen (%s in %s)" % [hero_r, screen])
 
 func hover(n: Control) -> void:
 	var e := InputEventMouseMotion.new()
@@ -216,15 +179,15 @@ func hovers(tag: String, ear: Ear) -> void:
 	var before := state()
 	var sel: Control = page.find_child("AdmiralTiles", true, false).get_parent().get_parent()
 	var h0: float = sel.size.y
-	var dossier: Control = page.find_child("AdmiralDossier", true, false)
-	var d0 := dossier.get_global_rect()
+	var hero: Control = page.find_child("DeskHero", true, false)
+	var d0 := hero.get_global_rect()
 	var targets: Array = []
 	targets.append_array(page.find_children("AdmiralPortrait", "Button", true, false))
 	targets.append_array(page.find_child("FactionTabs", true, false).get_children())
-	for nm in ["DeskDiagram", "Mastery", "StartingFleet", "FactionBlurb", "CommandWell"]:
+	for nm in ["DeskDiagram", "Mastery", "StartingFleet", "FactionBlurb", "CommandWell", "RangeLabel", "SelectedAdmiral", "LaunchButton"]:
 		var n = page.find_child(nm, true, false)
 		if n != null: targets.append(n)
-	targets.append_array(page.find_children("Ship*", "TextureRect", true, false))
+	for each in ["ShipColumn*", "RangeStrip"]: targets.append_array(page.find_children(each, "Control", true, false))
 	var heard0 := ear.heard.size()
 	var noisy := []
 	for t in targets:
@@ -239,35 +202,47 @@ func hovers(tag: String, ear: Ear) -> void:
 	check(noisy.is_empty(), tag + " resting on a hover plays nothing (%s)" % str(noisy))
 	check(ear.heard.size() - heard0 <= targets.size(), tag + " entering plays at most one cue per target")
 	check(state() == before, tag + " RULEBOOK 9.9: hovering %d targets moves no save, pick, run, RNG or UID" % targets.size())
-	check(absf(sel.size.y - h0) <= 0.5 and dossier.get_global_rect().is_equal_approx(d0), tag + " no height jump on hover")
+	check(absf(sel.size.y - h0) <= 0.5 and hero.get_global_rect().is_equal_approx(d0), tag + " no height jump on hover")
 	var e := InputEventMouseMotion.new(); e.position = Vector2(2, 2); e.global_position = e.position; root.push_input(e)
 	await frames(2)
 
 # What the run really launches with: a second campaign (the oracle) on the same profile runs campaign.newRun and
-# returns [the flagship's hull, every hull in fleet order]. The desk is checked against this, never against itself.
+# returns [the flagship's hull, every hull in fleet order, every ship's shield and hull]. The desk is checked against this, never
+# against itself. The Founders' cache relic is rolled at launch, so no page can show it: the oracle launches without it.
 func launched(oracle, id: String, fac: String, alt: bool) -> Array:
 	oracle.META = C.META.duplicate(true)
+	oracle.META["unlocked"].erase("founder")
 	oracle.newRun(id, fac, {"alt": alt}, false)
-	if oracle.RUN == null: return ["", []]
-	var tpls := []
-	for s in oracle.RUN["fleet"]: tpls.append(str(s["tpl"]))
+	if oracle.RUN == null: return ["", [], []]
+	var tpls := []; var built := []
+	for s in oracle.RUN["fleet"]:
+		tpls.append(str(s["tpl"]))
+		built.append([int(oracle.derive(s)["shMax"]), int(oracle.derive(s)["maxHp"])])
 	var f = oracle.flagshipOf()
-	return [str(f["tpl"]) if f != null else "", tpls]
+	return [str(f["tpl"]) if f != null else "", tpls, built]
 
 # One look at the desk's fleet well against what newRun launches.
 func well_matches(tag: String, want: Array, alt: bool) -> void:
 	var fleet: Control = ui.page_box.find_child("StartingFleet", true, false)
 	var ships: Array = fleet.find_children("Ship*", "TextureRect", true, false) if fleet != null else []
-	var cell: Control = fleet.find_child("FlagshipPreview", true, false) if fleet != null else null
-	var pod: Control = cell.find_child("DeskPodium", true, false) if cell != null else null
 	var names := []
 	for t in want[1]: names.append(str(C.HULLS[t]["n"]))
 	var tip_ok := fleet != null and fleet.tooltip_text.contains(", ".join(PackedStringArray(names))) and fleet.tooltip_text.contains("Flagship: " + str(C.HULLS[want[0]]["n"]) + ".")
 	check(fleet != null and str(fleet.get_meta("flag_hid", "")) == want[0] and fleet.get_meta("roster", []) == want[1], tag + ": the well's roster and flagship are the ones newRun launches (%s, %s)" % [want[0], str(want[1])])
-	check(ships.size() == want[1].size() and str(fleet.find_child("FleetCount", true, false).text).begins_with(str(want[1].size()) + " "), tag + ": one silhouette per ship and the count says %d" % want[1].size())
-	check(str(fleet.find_child("FleetTitle", true, false).text).begins_with("ALTERNATE " if alt else "STARTING ") and fleet.tooltip_text.begins_with("Alternate starting " if alt else "Starting "), tag + ": the title and hover say which fleet this is")
+	check(ships.size() == want[1].size() and fleet.tooltip_text.contains((", %d bio-ships: " if str(C.picked_faction) == "chorus" else ", %d ships: ") % want[1].size()), tag + ": one silhouette per ship and the hover says %d" % want[1].size())
+	check(fleet.tooltip_text.begins_with("Alternate starting " if alt else "Starting "), tag + ": the hover says which fleet this is")
 	check(tip_ok, tag + ": the hover names every ship and the flagship")
-	check(pod != null and str(pod.get_meta("podium_key", "")).begins_with(want[0] + "|"), tag + ": the live podium turns the flagship newRun names (%s)" % (str(pod.get_meta("podium_key", "")) if pod != null else "none"))
+	var columns: Array = fleet.find_children("ShipColumn*", "Control", true, false)
+	check(str(columns[0].name) == "ShipColumn%d" % want[1].find(want[0]), tag + ": the flagship newRun names stands first, under the flag")
+	var shown := []
+	for i in want[1].size():
+		var column: Control = fleet.find_child("ShipColumn%d" % i, true, false)
+		var pair := []
+		for each in ["ShieldFigure", "HullFigure"]:
+			var figure: Control = column.find_child(each, true, false)
+			pair.append(int(figure.find_children("*", "Label", true, false)[0].text) if figure != null else 0)
+		shown.append(pair)
+	check(shown == want[2], tag + ": every ship's shield and hull are the ones newRun builds (%s, newRun %s)" % [shown, want[2]])
 
 # Artoo on PR 4021: with Alternate picked the well previews the Alternate roster and its flagship. The fixture is an
 # owned desk admiral whose Alternate plan changes the flagship, found from the tables so it follows any rebalance.
@@ -296,24 +271,21 @@ func alternate_fleet() -> void:
 	C.act("pickAdmiral", fix[1]); await frames(2)
 	C.act("optAlt", "0"); await frames(4)
 	check(not C.run_opt["alt"] and C.page["data"]["opts"]["alt"] is Dictionary, "the desk has the Alternate plan on offer, Standard picked")
-	var vp0 := root.find_children("*", "SubViewport", true, false).size()
 	var orphans0 := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
-	var dossier: Control = ui.page_box.find_child("AdmiralDossier", true, false)
-	var h0 := dossier.size.y
+	var hero: Control = ui.page_box.find_child("DeskHero", true, false)
+	var h0 := hero.size.y
 	var fh0: float = ui.page_box.find_child("StartingFleet", true, false).size.y
 	well_matches("Standard", std, false)
-	var pod0 = ui._desk_podium
 	C.act("optAlt", "1"); await frames(6)
 	check(C.run_opt["alt"], "optAlt 1 picks the Alternate fleet")
 	well_matches("Alternate", alt, true)
-	dossier = ui.page_box.find_child("AdmiralDossier", true, false)
-	check(absf(dossier.size.y - h0) <= 0.5 and absf(ui.page_box.find_child("StartingFleet", true, false).size.y - fh0) <= 0.5 and scroll_over() <= 1.0,
-		"Standard to Alternate: no height jump (dossier %.1f to %.1f), still no scroll" % [h0, dossier.size.y])
-	check(not is_instance_valid(pod0) and root.find_children("*", "SubViewport", true, false).size() == vp0, "Standard to Alternate: the old flagship's podium is freed, one SubViewport stays")
+	hero = ui.page_box.find_child("DeskHero", true, false)
+	check(absf(hero.size.y - h0) <= 0.5 and absf(ui.page_box.find_child("StartingFleet", true, false).size.y - fh0) <= 0.5 and scroll_over() <= 1.0,
+		"Standard to Alternate: no height jump (%.1f to %.1f), still no scroll" % [h0, hero.size.y])
 	C.act("optAlt", "0"); await frames(6)
 	well_matches("Back to Standard", std, false)
-	dossier = ui.page_box.find_child("AdmiralDossier", true, false)
-	check(absf(dossier.size.y - h0) <= 0.5 and root.find_children("*", "SubViewport", true, false).size() == vp0, "back to Standard: same height, one SubViewport")
+	hero = ui.page_box.find_child("DeskHero", true, false)
+	check(absf(hero.size.y - h0) <= 0.5, "back to Standard: same height")
 	check(int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans0, "toggling the fleet leaves no orphan nodes (%d, was %d)" % [int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)), orphans0])
 	# a plan that keeps the roster and fits the carrier a module: the hover says so, and the flagship still matches
 	if not mod_fix.is_empty():
@@ -421,39 +393,7 @@ func run() -> void:
 	prefs.settings.reduce_motion = true
 	d.play_beat()
 	check(d.beat == 1.0 and not d.is_processing(), "under Reduce Motion a hover keeps the still pose")
-	# the live podium: setup, reuse on a redraw, freed with the page
-	var vp0 := root.find_children("*", "SubViewport", true, false).size()   # the UI's own (not the desk's) stay as they are
-	var orphans0 := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
-	ui.desk_podium_live = true
-	C.act("pickFaction", "meridian"); await frames(4)
-	var cell: Control = ui.page_box.find_child("FlagshipPreview", true, false)
-	var pod: Control = cell.find_child("DeskPodium", true, false) if cell != null else null
-	var fleet: Control = ui.page_box.find_child("StartingFleet", true, false)
-	check(pod != null and pod.get_script() == Podium and fleet.find_children("Ship*", "TextureRect", true, false).size() == C.ADMIRALS[C.picked_admiral]["start"].size()
-		and fleet.get_global_rect().grow(1).encloses(cell.get_global_rect()) and scroll_over() <= 1.0, "live: the podium at the head of the line, every silhouette kept, still no scroll")
-	check(pod != null and root.find_children("*", "SubViewport", true, false).size() == vp0 + 1, "one SubViewport for the desk's flagship")
-	# issue 4030: the thumbnail's Hollow Sun is calmed (disc and lensed arcs at DESK_SUN_K), its core still black
-	var stars: Array = pod.find_children("DeadStar", "", true, false) if pod != null else []
-	var loud_sun := []
-	for star in stars:
-		for n in star.find_children("*", "MeshInstance3D", true, false):
-			var m = (n as MeshInstance3D).material_override
-			if m is ShaderMaterial and m.get_shader_parameter("gain") is float and float(m.get_shader_parameter("gain")) > 0.62 * ui.DESK_SUN_K + 0.001: loud_sun.append(str(n.name))
-			if m is StandardMaterial3D and (m as StandardMaterial3D).albedo_color != Color.BLACK: loud_sun.append("core " + str(n.name))
-	check(not stars.is_empty() and stars.all(func(st): return is_equal_approx(float(st.get_meta("desk_calmed", 0.0)), ui.DESK_SUN_K)) and loud_sun.is_empty(),
-		"the thumbnail's Hollow Sun is calmed to %.1f, core black (%d stars, loud: %s)" % [ui.DESK_SUN_K, stars.size(), str(loud_sun)])
-	ui._dirty = true; await frames(4)
-	check(is_instance_valid(pod) and ui.page_box.find_child("DeskPodium", true, false) == pod, "a redraw with the same flagship keeps the same podium")
-	C.act("pickFaction", "hullbreakers"); await frames(6)
-	check(not is_instance_valid(pod) and root.find_children("*", "SubViewport", true, false).size() == vp0 + 1, "a new flagship frees the old podium")
-	pod = ui.page_box.find_child("DeskPodium", true, false)
-	var back: Array = C.page["acts"].filter(func(x): return x[0] == "title")
-	C.act("title", back[0][1] if not back.is_empty() else ""); await frames(6)
-	check(str(C.page["kind"]) != "admiral" and not is_instance_valid(pod) and ui._desk_podium == null
-		and root.find_children("*", "SubViewport", true, false).size() == vp0, "leaving the desk frees the podium and its SubViewport")
-	check(int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans0, "no orphan nodes left behind (%d, was %d)" % [int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)), orphans0])
 	await alternate_fleet()
-	ui.desk_podium_live = null
 	admiral_diff_sizes()
 	# locked tiles name their unlock cost (a profile that owns only the free admirals)
 	await build_campaign(false)
@@ -463,8 +403,8 @@ func run() -> void:
 	var fresh_words: Array = ui.page_box.find_children("*", "Label", true, false).map(func(l): return str(l.text)) \
 		+ ui.page_box.find_children("*", "Button", true, false).map(func(b): return str(b.text))
 	check(ui._desk_fresh() and ui.page_box.find_child("Mastery", true, false) == null
-		and not fresh_words.any(func(t): return t.contains("benched") or t == "Lineage" or t.begins_with("MASTERY")),
-		"a fresh first run hides Mastery 0/8, the benched XP line and Lineage")
+		and not fresh_words.any(func(t): return t.contains("benched") or t == "Lineage" or t.begins_with("Mastery")),
+		"a fresh first run hides Mastery, the benched XP line and Lineage")
 	var locked_ok := true
 	for f in C.RUN_FACTIONS:
 		C.act("pickFaction", str(f)); await frames(3)
@@ -479,7 +419,7 @@ func run() -> void:
 	# static: no GS.BLOOD, no em dash in the files this wave touched (the desk's own functions for campaign_ui.gd)
 	var diag := FileAccess.get_file_as_string("res://ui/campaign/desk_diagram.gd")
 	var cui := FileAccess.get_file_as_string("res://ui/campaign/campaign_ui.gd")
-	var desk_src := cui.substr(cui.find("func _desk() -> Control:"), cui.find("func _run_opts_summary()") - cui.find("func _desk() -> Control:"))
+	var desk_src := cui.substr(cui.find("func _desk_button("), cui.find("func _run_opts_summary()") - cui.find("func _desk_button("))
 	check(not diag.contains("BLOOD") and not desk_src.contains("BLOOD") and desk_src.length() > 1000, "no GS.BLOOD on the desk")
 	for path in ["res://ui/campaign/desk_diagram.gd", "res://ui/campaign/campaign_ui.gd", "res://ui/theme/t3_kit.gd", "res://ui/campaign/test/desk_wave2_check.gd"]:
 		check(not FileAccess.get_file_as_string(path).contains(String.chr(0x2014)), path.get_file() + ": no em dash")
@@ -489,6 +429,5 @@ func run() -> void:
 	prefs.queue_free()
 	await frames(2)
 	T3.clear_static()
-	Podium.clear_static()
 	print("desk_wave2_check: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(0 if fails == 0 else 1)

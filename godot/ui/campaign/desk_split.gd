@@ -1,7 +1,8 @@
 extends RefCounted
-## NRA-2 New Run (Refs #4824). Choose on the left, see it on the right. This is the left half. N3 fills DeskRight.
+## NRA-2 New Run (Refs #4824, #4829). Choose on the left, see it on the right. This is the page and its left half.
 ## One layout serves every window. When room runs out the portrait gives way, then the trait's icon, then the 2 by 2 grid.
 const Facts := preload("res://ui/campaign/desk_facts.gd")
+const Hero := preload("res://ui/campaign/desk_hero.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
@@ -29,7 +30,7 @@ static func layout(C, width: float, k: float) -> Dictionary:
 	out.beside = out.text >= Kit.px(250, k)
 	out.wide = out.text if out.beside else left
 	out.title = 46
-	while _widest(C, out.title, k, false) > out.wide - Kit.px(20, k): out.title -= 1
+	while out.title > 17 and _widest(C, out.title, k, false) > out.wide - Kit.px(20, k): out.title -= 1
 	return out
 
 # The widest faction name in capitals, or the widest word in any of them.
@@ -58,7 +59,6 @@ static func build(ui) -> Control:
 	var host: Control = ui._desk_host()
 	var scroll := ScrollContainer.new()   # the page fits every real window. This keeps a tiny one usable
 	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
-	host.add_child(scroll)
 	var middle := CenterContainer.new()
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	middle.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -69,7 +69,7 @@ static func build(ui) -> Control:
 	var tabs: HBoxContainer = ui.hbox(L.tabs.gap / ui.k)
 	tabs.name = "FactionTabs"
 	page.add_child(tabs)
-	for fac: String in ui.C.RUN_FACTIONS: tabs.add_child(ui._crest_tab(fac, L.tabs.w, L.tabs.h, true, L.tabs))
+	for fac: String in ui.C.RUN_FACTIONS: ui.add(tabs, ui._crest_tab(fac, L.tabs.w, L.tabs.h, true, L.tabs))
 	var halves: HBoxContainer = ui.hbox(L.gap / ui.k)
 	page.add_child(halves)
 	var left: VBoxContainer = ui.vbox(16)
@@ -77,10 +77,8 @@ static func build(ui) -> Control:
 	left.custom_minimum_size.x = L.left
 	halves.add_child(left)
 	for part: Control in [_summary(ui, L), _admirals(ui, L), _footer(ui, L)]: left.add_child(part)
-	var right := Control.new()   # N3: the starting fleet, the picked admiral, Mastery and Launch
-	right.name = "DeskRight"
-	right.custom_minimum_size.x = L.right
-	halves.add_child(right)
+	halves.add_child(Hero.build(ui, L))
+	host.add_child(scroll)   # last, so the theme goes down the finished page once
 	if ui.desk_opts_open: ui._desk_drawer(host)
 	return host
 
@@ -153,7 +151,7 @@ static func _admirals(ui, L: Dictionary) -> Control:
 	var grid := GridContainer.new()
 	grid.name = "AdmiralTiles"
 	grid.columns = 2 if L.grid else 1
-	grid.add_theme_constant_override("h_separation", int(L.left - L.card.x * 2))
+	grid.add_theme_constant_override("h_separation", maxi(0, int(L.left - L.card.x * 2)))
 	grid.add_theme_constant_override("v_separation", Kit.px(12 if L.grid else 8, ui.k))
 	ui._desk_cards = ui.C.page.data.mine.map(func(id): return _card(ui, id, L))
 	for card: Button in ui._desk_cards:
@@ -181,7 +179,7 @@ static func _card(ui, id: String, L: Dictionary) -> Button:
 	row.add_child(info)
 	var room: float = L.card.x - L.face - Kit.px(12 + 14 + 10, k)
 	var size := 30
-	while Kit.head_font().get_string_size(fact.short.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, Kit.px(size, k)).x > room: size -= 1
+	while size > 17 and Kit.head_font().get_string_size(fact.short.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, Kit.px(size, k)).x > room: size -= 1
 	var title := Kit.label(fact.short, size, k, GS.TEXT2 if card.disabled else GS.TEXT, Kit.head_font(), false)
 	title.name = "AdmiralName"
 	title.uppercase = true
@@ -218,10 +216,8 @@ static func _lock(ui, id: String, face: Control, side: float) -> void:
 		buy.add_theme_constant_override("icon_max_width", Kit.px(16, k))
 		buy.add_theme_constant_override("h_separation", Kit.px(3, k))
 		inset = int((side - Kit.px(19, k) - buy.get_theme_font("font").get_string_size(cost, HORIZONTAL_ALIGNMENT_LEFT, -1, Kit.px(17, k)).x) * 0.5)
-	for state: String in ["normal", "hover", "pressed", "disabled"]:
-		var box: StyleBox = buy.get_theme_stylebox(state).duplicate()
-		for edge in 4: box.set_content_margin(edge, inset if edge == SIDE_LEFT else Kit.px(2, k))
-		buy.add_theme_stylebox_override(state, box)
+	for state: String in ["normal", "hover", "pressed", "disabled"]:   # the button's own boxes, so its hover feedback still plays
+		for edge in 4: buy.get_theme_stylebox(state).set_content_margin(edge, inset if edge == SIDE_LEFT else Kit.px(2, k))
 	for part: String in ["font_color", "font_disabled_color", "icon_normal_color", "icon_disabled_color"]:
 		buy.add_theme_color_override(part, GS.TEXT2 if buy.disabled else T3.colour(&"money"))
 	buy.position.y = side - tall
@@ -241,7 +237,7 @@ static func _footer(ui, L: Dictionary) -> Control:
 	var font := options.get_theme_font("font")
 	var size := options.get_theme_font_size("font_size")
 	var wide := clampf(font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + pad, ceilf(room * 0.5), room - Kit.px(112, ui.k))
-	var tall := maxf(Kit.px(60, ui.k), font.get_multiline_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, wide - pad, size).y + Kit.px(16, ui.k))
+	var tall := maxf(Kit.px(60, ui.k), font.get_multiline_string_size("Run Options: Alternate Fleet, Alternate Command, Threat 99, Experimental", HORIZONTAL_ALIGNMENT_LEFT, room - Kit.px(112, ui.k) - pad, size).y + Kit.px(16, ui.k))   # the longest summary, so a pick that drops an option moves nothing
 	options.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	back.custom_minimum_size = Vector2(room - wide, tall)
 	options.custom_minimum_size = Vector2(wide, tall)

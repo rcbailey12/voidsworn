@@ -255,7 +255,7 @@ func _check_desk(tag: String) -> void:
 		var wide := tabs.map(func(b: Button) -> float: return b.size.x)
 		check(wide.max() - wide.min() <= 1.0, "%s: no tab is wider than another %s" % [at, wide])
 		var tall := tabs.map(func(b: Button) -> float: return b.size.y)
-		check(tall.min() == tall.max() and (tall.min() == ui.px(44) or not ui._desk_compact or root.size.x < 1200), at + ": every tab is the same height")
+		check(tall.min() == tall.max(), at + ": every tab is the same height")
 		for i in tabs.size():
 			_fits(tabs[i], "%s: tab %d" % [at, i + 1])
 			for l: Label in _labels(tabs[i]):
@@ -602,18 +602,18 @@ func _map_cards() -> void:
 	ui.teaching.disabled = true
 
 
-# The fit test must see a label cut short and one pushed off the window. It uses the desk's own FACTION heading.
+# The fit test must see a label cut short and one pushed off the window. It uses the desk's own RANGE label.
 func _planted() -> void:
 	await _resize(SIZES[1], 1.3)
 	_profile(0)
 	await _desk()
-	var found := _reading(ui.page_box, "FACTION")
-	check(found.size() == 1, "the plant has its heading")
+	var found := _reading(ui.page_box, "RANGE")
+	check(found.size() == 1, "the plant has its label")
 	if found.size() != 1: return
 	var label: Label = found[0]
 	check(_fault(label) == "", "the plant starts whole")
-	label.text = "FACTION ".repeat(60)
+	label.text = "RANGE ".repeat(60)
 	check(_fault(label) != "", "planted: a label longer than its room is caught")
-	label.text = "FACTION"
+	label.text = "RANGE"
 	label.global_position.x = root.size.x - 20.0
 	check(_fault(label) != "", "planted: a label off the window is caught")

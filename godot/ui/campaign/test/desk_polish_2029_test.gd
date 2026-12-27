@@ -4,7 +4,8 @@
 #   3. the one run option is labelled as an experimental mode in plain words, and still works as before;
 #   4. in the shipyard Decommission sits on its own row away from Repair and Mk, and asks first: the confirm names the ship
 #      and the credits returned; Keep it changes nothing; Decommission sells;
-#   5. the admiral's quote takes the faction accent (faction_looks.json through Kit.faction_accent), not the shared green.
+#   5. the admiral's quote is the big portrait's hover (issue 4829), and the factions' accents (faction_looks.json through
+#      Kit.faction_accent) differ from each other.
 extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 const Campaign = preload("res://campaign/campaign.gd")
@@ -66,7 +67,7 @@ func _desk_sizes() -> void:
 			await frames(8)
 			var tag := "%s at %s" % [size, scale]
 			var portrait: TextureRect = ui.page_box.find_child("SelectedAdmiral", true, false)
-			check(ui._desk_cards.size() == 4 and portrait != null and portrait.size.x > ui._desk_cards[0].find_children("*", "TextureRect", true, false)[0].size.x, tag + " four portraits and larger dossier")
+			check(ui._desk_cards.size() == 4 and portrait != null and portrait.size.x > ui._desk_cards[0].find_children("*", "TextureRect", true, false)[0].size.x, tag + " four portraits and a larger one for the pick")
 			var dr: Control = ui.page_box.find_child("RunOptionsDrawer", true, false)
 			var toggle: CheckBox = dr.find_child("MapTrialToggle", true, false)
 			var copy: Label = dr.find_child("TrialExplanation", true, false)
@@ -149,21 +150,15 @@ func run() -> void:
 	await frames(3)
 	check(C.map_trial_choice == before, "and back")
 	ui.desk_opts_open = false; ui.render(); await frames()
-	# 5: the admiral's quote colour, every faction
+	# 5: the admiral's quote, every faction
 	var bad := []
 	for fac in C.RUN_FACTIONS:
 		C.act("pickFaction", str(fac)); await frames(4)
 		var line: String = ui._story_text()
-		var found = null
-		for n in ui.page_box.find_children("*", "Label", true, false):
-			if n.text == line and line != "": found = n
-		var want: Color = Kit.faction_accent(str(fac))
-		if found == null: bad.append(str(fac) + ": no quote shown")
-		else:
-			var got: Color = found.get_theme_color("font_color")
-			if not got.is_equal_approx(want): bad.append(str(fac) + ": quote " + str(got) + " not " + str(want))
-			if got.is_equal_approx(GS.VERD): bad.append(str(fac) + ": still the shared green")
-	check(bad.is_empty(), "every faction's admiral quote is in its own accent (%s)" % str(bad))
+		var portrait: TextureRect = ui.page_box.find_child("SelectedAdmiral", true, false)
+		if line == "" or portrait.tooltip_text != line or portrait.mouse_filter == Control.MOUSE_FILTER_IGNORE: bad.append("%s: %s" % [fac, portrait.tooltip_text])
+		if ui.page_box.find_children("*", "Label", true, false).any(func(n): return n.text == line): bad.append(str(fac) + ": the quote is on the page too")
+	check(bad.is_empty(), "every faction's admiral quote is the portrait's hover (%s)" % str(bad))
 	var seen := {}
 	for fac in C.RUN_FACTIONS: seen[str(Kit.faction_accent(str(fac)))] = true
 	check(seen.size() >= 4, "the factions' accents differ from each other (%d distinct)" % seen.size())

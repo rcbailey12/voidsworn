@@ -1,17 +1,16 @@
-# Issue 3891, the Admiral Desk built to Ryan's AD-4 pick on the Tier 3 kit (headless):
+# Issue 3891, the Admiral Desk on the Tier 3 kit, on the New Run page NRA-2 replaced AD-4 with (issue 4829), headless:
 #   godot --headless --path godot --script res://ui/campaign/test/desk_ad4_3891_check.gd
 # For every faction and every one of its admirals, at 1920x1080 Normal and at 130% UI scale:
 #   - six faction tabs and four admiral tiles are kit command buttons; only the picked tab and the picked tile rest on
 #     the active (ember rim) art;
-#   - the dossier is the kit's identity frame with the picked admiral's painted portrait at 1:1 and uncropped, its
-#     doctrine, passive, Command in a recess (when the admiral has one), Mastery on the kit's level gauge (one recessed
-#     steel-rimmed cell per level, earned levels filled) and the bench line, and the starting fleet in a recess over the hex floor with one real silhouette per ship;
+#   - the right half is the kit's identity frame with the picked admiral's painted portrait at 1:1 and uncropped, its passive, its
+#     Command in a recess, Mastery on the kit's level gauge (one recessed steel-rimmed cell per level, earned levels filled) with
+#     the bench line on its hover, and the starting fleet in a recess over the hex floor with one real silhouette per ship;
 #   - keyboard focus rests on the picked tab (a ring on another tab would read as a second pick), its ring hidden until a
 #     key is pressed;
-#   - the desk fits the window with no scroll, the dossier and the fleet strip stay inside the content width, and the
-#     FACTION label clears the top margin at both scales (run 2);
+#   - the desk fits the window with no scroll, the right half and the fleet stay on screen, and the tabs clear the top margin;
 #   - Back and Run options are kit command buttons; Launch is the one filled go button.
-# Then the dossier's enter: instant under Reduce Motion, a lock-in once per new pick otherwise, never replayed by a redraw.
+# Then the right half's enter: instant under Reduce Motion, a lock-in once per new pick otherwise, never replayed by a redraw.
 extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 const Campaign = preload("res://campaign/campaign.gd")
@@ -55,28 +54,29 @@ func _desk_state(tag: String) -> void:
 	var lit := tiles.filter(func(t): return _picked_well(t))
 	check(tiles.size() == 4 and ui._desk_cards.size() == 4 and lit.size() == 1 and lit[0].get_meta("press_arg", "") == str(C.picked_admiral),
 		tag + " four admiral tiles, only the picked one lit (%d tiles, %d lit)" % [tiles.size(), lit.size()])
-	var dossier: PanelContainer = page.find_child("AdmiralDossier", true, false)
-	check(dossier != null and dossier.get_meta("t3_style", &"") == T3.IDENTITY, tag + " the dossier is the kit's identity frame")
-	if dossier == null: return
+	check(page.find_child("AdmiralDossier", true, false) == null, tag + " the old dossier is gone")
+	var right: PanelContainer = page.find_child("DeskHero", true, false)
+	check(right != null and right.get_meta("t3_style", &"") == T3.IDENTITY, tag + " the right half is the kit's identity frame")
+	if right == null: return
 	var a: Dictionary = C.ADMIRALS[C.picked_admiral]
-	var hero: TextureRect = dossier.find_child("SelectedAdmiral", true, false)
+	var hero: TextureRect = right.find_child("SelectedAdmiral", true, false)
 	var face: Texture2D = ui._face(C.picked_admiral)
 	check(hero != null and hero.texture == face and hero.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		and is_equal_approx(hero.size.x, hero.size.y) and (face == null or absf(face.get_width() - face.get_height()) <= 1),
 		tag + " the hero portrait is the painted file, 1:1 and uncropped")
-	var texts := PackedStringArray()
-	for l in dossier.find_children("*", "Label", true, false): texts.append(l.text)
-	var all := "\n".join(texts)
+	var texts := []
+	for l in right.find_children("*", "Label", true, false): texts.append(l.text)
 	# issue 4054 B7: the passive reads in the desk's words (desk_words: no shop aside, a closing "+25%." held to the word before)
-	check(all.contains(str(a.doc).to_upper()) and all.contains(ui.desk_words(str(a.d))), tag + " doctrine and passive are on the dossier")
-	var cmd_well: PanelContainer = dossier.find_child("CommandWell", true, false)
-	if C.jt(a.get("cmd")):
-		check(cmd_well != null and cmd_well.get_meta("t3_style", &"") == &"recess" and all.contains(("Command: " + str(a.cmd.n)).to_upper()),
-			tag + " Command sits in its own recess under its heading")
-	var mastery: Control = dossier.find_child("Mastery", true, false)
+	check(texts.has(ui._admiral_title(C.picked_admiral).to_upper()) and texts.has(ui.desk_words(str(a.d))), tag + " the name and the passive are on the right half")
+	var cmd_well: PanelContainer = right.find_child("CommandWell", true, false)
+	check(cmd_well != null and cmd_well.get_meta("t3_style", &"") == &"recess" and texts.has("Command") and texts.has(str(a.cmd.n).to_upper()) and texts.has(ui._cmd_text(a.cmd, C.picked_faction)),
+		tag + " Command sits in its own recess under its heading")
+	var mastery: Control = page.find_child("Mastery", true, false)
 	var m: Dictionary = ui._mastery_state(C.picked_admiral)
-	check(mastery != null and all.contains(str(m.label).to_upper()) and all.contains(str(m.right)) and all.contains(ui._bench_line(C.picked_admiral)),
-		tag + " Mastery shows its level, the next unlock and the bench line")
+	var to_go: Label = mastery.find_child("MasteryToGo", true, false) if mastery != null else null
+	check(mastery != null and mastery.find_children("*", "Label", true, false)[0].text == str(m.label) and to_go.text != ""
+		and mastery.tooltip_text.begins_with(ui._bench_line(C.picked_admiral)),
+		tag + " Mastery shows its level and the next unlock, with the bench line on its hover")
 	# run 2 (Neon FIX FIRST): Mastery is the kit's level gauge, one recessed steel-rimmed cell per level, not a flat bar
 	var gauge: Control = mastery.find_child("T3LevelGauge", true, false) if mastery != null else null
 	var gcells: Array = gauge.get_children() if gauge != null else []
@@ -89,12 +89,10 @@ func _desk_state(tag: String) -> void:
 	var want := int(m.done) if int(m.done) < int(m.cells) else int(m.cells)
 	var full := gcells.filter(func(cl): return float(cl.get_meta("t3_fill", 0.0)) >= 0.999).size()
 	check(full == want, tag + " the earned levels fill whole cells (%d of %d)" % [full, want])
-	# run 2: at 130% the top label clears the window edge (it sat at 18 px, under the capture caption)
-	var top_label: Label = null
-	for l in page.find_children("*", "Label", true, false):
-		if l.text == "FACTION": top_label = l; break
-	check(top_label != null and top_label.get_global_rect().position.y >= ui.px(30) - 1, tag + " FACTION sits below the top margin (y %d)" % (int(top_label.get_global_rect().position.y) if top_label != null else -1))
-	var fleet: PanelContainer = dossier.find_child("StartingFleet", true, false)
+	# run 2: at 130% the top row clears the window edge (it sat at 18 px, under the capture caption)
+	var top: float = page.find_child("FactionTabs", true, false).global_position.y
+	check(top >= ui.px(30) - 1, tag + " the tabs sit below the top margin (y %d)" % int(top))
+	var fleet: PanelContainer = right.find_child("StartingFleet", true, false)
 	var ships: Array = fleet.find_children("Ship*", "TextureRect", true, false) if fleet != null else []
 	var floor_: TextureRect = fleet.find_child("T3HexFloor", true, false) if fleet != null else null
 	check(fleet != null and fleet.get_meta("t3_style", &"") == &"recess" and floor_ != null and floor_.texture != null
@@ -102,7 +100,7 @@ func _desk_state(tag: String) -> void:
 	var fr := fleet.get_global_rect() if fleet != null else Rect2()
 	var inside := ships.all(func(s): return fr.grow(1).encloses(s.get_global_rect()))
 	var vs: Vector2 = root.get_visible_rect().size
-	check(inside and Rect2(Vector2.ZERO, vs).grow(1).encloses(dossier.get_global_rect()), tag + " silhouettes inside the well, the dossier on screen")
+	check(inside and Rect2(Vector2.ZERO, vs).grow(1).encloses(right.get_global_rect()), tag + " silhouettes inside the well, the right half on screen")
 	var sc: ScrollContainer = page.find_children("*", "ScrollContainer", true, false)[0]
 	var over: float = sc.get_v_scroll_bar().max_value - sc.size.y
 	check(over <= 1.0, tag + " the desk fits with no scroll (over by %d px)" % int(over))
@@ -151,15 +149,15 @@ func run() -> void:
 	# the enter: instant under Reduce Motion; once per new pick otherwise; a redraw never replays it
 	prefs.settings.reduce_motion = true
 	C.act("pickFaction", "sunward"); await frames(4)
-	var d: Control = ui.page_box.find_child("AdmiralDossier", true, false)
-	check(d != null and d.get_meta("t3_state", &"") == &"entered" and not d.has_meta("t3_motion"), "Reduce Motion: the dossier is simply there")
+	var d: Control = ui.page_box.find_child("DeskHero", true, false)
+	check(d != null and d.get_meta("t3_state", &"") == &"entered" and not d.has_meta("t3_motion"), "Reduce Motion: the right half is simply there")
 	prefs.settings.reduce_motion = false
 	C.act("pickFaction", "meridian"); await frames(2)
-	d = ui.page_box.find_child("AdmiralDossier", true, false)
-	check(d != null and d.get_meta("t3_state", &"") in [&"entering", &"entered"] and d.has_meta("t3_state"), "a new pick locks the dossier in (%s)" % str(d.get_meta("t3_state", &"") if d != null else "none"))
+	d = ui.page_box.find_child("DeskHero", true, false)
+	check(d != null and d.get_meta("t3_state", &"") in [&"entering", &"entered"] and d.has_meta("t3_state"), "a new pick locks the right half in (%s)" % str(d.get_meta("t3_state", &"") if d != null else "none"))
 	await frames(30)
 	ui._dirty = true; await frames(2)
-	d = ui.page_box.find_child("AdmiralDossier", true, false)
+	d = ui.page_box.find_child("DeskHero", true, false)
 	check(d != null and not d.has_meta("t3_state"), "a redraw with the same pick does not replay the lock-in")
 	print("desk_ad4_3891_check: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(0 if fails == 0 else 1)
