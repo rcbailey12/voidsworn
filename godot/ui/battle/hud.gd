@@ -2620,11 +2620,52 @@ func make_float(text: String, col: Color, ours := false) -> Label:
 # A running total grows as its volley lands, so its words, colour and size are set together each time.
 func style_float(l: Label, text: String, col: Color, ours: bool) -> void:
 	var role := float_role(text, col, ours)
+	var ink := float_colour(role, col)
+	var style := [role, ink, k]
+	if l.text == text and l.get_meta(&"float_style", []) == style:
+		return
+	l.set_meta(&"float_style", style)
+	var tier := float_tier(text, role)
 	l.text = text
 	l.add_theme_font_override("font", font_num if float_amount(text) > 0 else font_semi)
-	l.add_theme_font_size_override("font_size", s(FLOAT_SIZE[float_tier(text, role)]))
-	l.add_theme_color_override("font_color", float_colour(role, col))
+	l.add_theme_font_size_override("font_size", s(FLOAT_SIZE[tier]))
+	l.add_theme_color_override("font_color", ink)
+	var shield := role == &"shield"
+	var broken := shield and text.begins_with("Shields down")
+	var heavy := not shield and (tier == 2 or text.begins_with("Critical"))
+	var plate: StyleBoxFlat
+	if shield:
+		plate = GS.flat(Color(0.035, 0.055, 0.086, 0.86), 10, 4, k)
+	elif heavy:
+		plate = GS.flat(Color(0.055, 0.043, 0.031, 0.90), 11, 4, k)
+	else:
+		plate = GS.flat(Color(0.035, 0.047, 0.063, 0.80), 9, 4, k)
+	plate.set_corner_radius_all(s(3))
+	plate.set_border_width_all(maxi(2, s(2)) if heavy else maxi(1, s(1)))
+	plate.border_color = ink if heavy else Color(ink, 0.45)
+	if heavy and role == &"dealt":
+		plate.border_color = Color("#ffb860")
+	if broken:
+		plate.border_width_bottom = maxi(2, s(2))
+	plate.shadow_color = Color(Color.BLACK, 0.88 if heavy else 0.65)
+	plate.shadow_size = s(8 if heavy else 4)
+	plate.shadow_offset = Vector2(0, s(4 if heavy else 2))
+	l.add_theme_stylebox_override("normal", plate)
 	l.reset_size()
+
+	# StyleBoxFlat shares one tint across all edges. Only the break's lower edge is solid.
+	var bar := l.get_node_or_null(^"ShieldBreak") as ColorRect
+	if broken:
+		if bar == null:
+			bar = ColorRect.new()
+			bar.name = &"ShieldBreak"
+			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bar.color = GS.GLACIER
+			l.add_child(bar)
+		bar.position = Vector2(s(3), l.size.y - plate.border_width_bottom)
+		bar.size = Vector2(l.size.x - 2 * s(3), plate.border_width_bottom)
+	elif bar != null:
+		bar.free()
 
 
 func remove_plate(id: String) -> void:
