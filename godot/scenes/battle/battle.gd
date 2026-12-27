@@ -52,6 +52,7 @@ const WEAPON_FX := preload("res://fx/fx_weapons.gd")
 const STATUS_FX := preload("res://fx/fx_status_tick.gd")
 const HUD := preload("res://ui/battle/hud.gd")
 const HudModel := preload("res://ui/battle/hud_model.gd")   # issue 4093: the pure read model behind the HUD blocks
+const ThreatWatch := preload("res://ui/battle/threat_watch.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")   # issue 1454 KEY-1: InputMap keybindings
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
@@ -1076,6 +1077,7 @@ func _begin(a) -> void:
 	disp.clear()
 	regen_unlocks.clear()
 	batches.clear()
+	_watch_last = {}
 	fx.clear()
 	hud.hide_end()
 	sel = ""
@@ -2988,6 +2990,7 @@ func _runner() -> void:
 		# only a batch with events is progress: a bot looping on commands that change nothing must still trip the watchdog
 		if not (bt.get("events", []) as Array).is_empty():
 			last_progress = Time.get_ticks_msec() / 1000.0
+		_watch_hold = true
 		await _play_batch(bt)
 		if _stale(g):
 			return
@@ -2995,6 +2998,7 @@ func _runner() -> void:
 		if _clock_opening: LoadClock.mark("opening_sync")
 		var live_us := _live_cpu_start()
 		_sync(bt["view"])
+		_watch_hold = false
 		_live_cpu_end(live_us, "batch.sync")
 		live_us = _live_cpu_start()
 		_refresh_ui()
@@ -4602,8 +4606,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"command_warning":
 			var C = _command(str(e["id"]), _event_unit(e))
 			_log("%s is preparing %s. It strikes next round." % [_name(e["unit"]), str(C.get("n", e["id"]))], "e")
-			hud.banner("%s next round" % str(C.get("n", "")), Color("#ff8a6a"), WARNING_READ)
-			hud.toast(_boss_effect(_event_unit(e)))   # the toast sits under the banner and wraps to the window
+			hud.set_watch(_watch_info(true))   # issue 4799: the pill comes with the sound and stays until the Command strikes
 			_event_sfx(e)
 			await wait(float(PACE["banner"]) + 140.0)
 		"command":
@@ -4813,9 +4816,6 @@ func _event_unit(e: Dictionary) -> String:
 	return str(e["unit"]) if e.get("unit") != null else ""
 
 
-const WARNING_READ := 2.6   # the boss warning's banner stays as long as the effect line under it (hud.gd toast)
-
-
 # What each faction's boss Command will do, in one sentence. The rules word it for the round it strikes, so "now" and "this
 # round" come out, and every ship is named as the enemy's or yours. A warning can play while a worker owns the rules, so
 # setup reads the lines before any worker starts (issue 4093). They never change.
@@ -4833,10 +4833,6 @@ func _read_boss_effects() -> Dictionary:
 				line = line.replace(swap[0], swap[1])
 			_boss_effects[fac] = line + "."
 	return _boss_effects
-
-
-func _boss_effect(unit_id: String) -> String:
-	return str(_read_boss_effects().get(str(VU.get(unit_id, {}).get("fac", "")), ""))
 
 
 func _command(id: String, unit_id := "") -> Dictionary:
@@ -11956,6 +11952,7 @@ func _refresh_ui() -> void:
 	hud.set_info(_battle_info())
 	hud.set_top(int(V["round"]), turn, _objective(), end_text, mine and not busy, user_speed < 1.0, threat_on, _objective_rule())
 	hud.set_hunter(_hunter_info())
+	hud.set_watch(_watch_info())
 	hud.set_retreat(can_retreat and not ended, not (mine and not busy))
 	var rows: Array = []
 	for u in V["units"]:
@@ -13908,6 +13905,18 @@ func _hunter_info() -> Dictionary:
 	var crest: Texture2D = _fac_crest(str(N.get("fac", ""))) if N is Dictionary else null
 	_hunter_last = HudModel.hunter_info(r, TBL, crest)
 	return _hunter_last
+
+
+# Issue 4799: the boss warning pill, for the ship that is up. The rules are already past a batch that waits or still plays, so until
+# it ends, or while a worker owns the rules, the pill keeps its last facts. Only the warning itself changes it on the way.
+var _watch_last := {}
+var _watch_hold := false
+
+
+func _watch_info(warned := false) -> Dictionary:
+	if (warned or (batches.is_empty() and not _watch_hold)) and api != null and _api_join():
+		_watch_last = ThreatWatch.read(_R(), sel, not _classic())
+	return _watch_last
 
 
 func _hud_unpin_target() -> void:
