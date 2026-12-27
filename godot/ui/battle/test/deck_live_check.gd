@@ -5,10 +5,12 @@ extends "res://ui/battle/test/deck_orders_check.gd"
 ##            once at every step, and the enemy's turn moves no seat
 ##   CLASSIC  the same round in Classic, with shots aimed
 ##   SEATS    1, 4 and 10 ships and 1, 3 and 6 guns in the 13 windows of the blueprint's 3.5: every hit is on the screen, no two meet
-##            and no word is cut. The pinned card, the terrain key, a toast, the teaching card, the Log and the plan cover no group
+##            and no word is cut. The pinned card, the terrain key, a toast, the teaching card, the Log and the plan cover no group and
+##            not each other
+##   EDGES    no ship picked, lost sections with a gun armed, and a hover with no room at all
 ##   CAMERA   both ships of a fight end over the deck, wherever they start, also from the gaps between its groups
 ##   FLAGS    the old deck's saved choices change nothing here, and no button offers them
-##   LOG TAB  one click on a folded Log opens it, with the plan open as well
+##   LOG TAB  the open plan never hides the Log's line, and one click on it opens the Log and puts the plan away, in every window
 ##   WHEEL    the wheel turns the fleet's pages, and over a ship whose card is too long to show whole it scrolls the card
 ##   RESULT   the short result card keeps its seat, with a fleet at the foot of the screen
 ##   NARROW   a window too narrow for the deck shows the old one, and the deck comes back with the room
@@ -19,10 +21,11 @@ const SIZES := [[1920, 1080, 0.90], [1920, 1080, 1.0], [1920, 1080, 1.15], [1920
 	[2560, 1440, 1.0], [1280, 1024, 1.0], [1280, 1024, 1.15], [1280, 1024, 1.3], [1024, 768, 1.3], [3440, 1440, 1.0], [1440, 900, 1.3]]
 const CREW := ["ascendant", "h_interdictor", "i_song", "cathedral", "warden", "harrow", "penitent", "i_blade", "c_raider", "b_razor"]
 # What stands over the deck: one thing at a time, then the key, the teaching card and a toast together.
-const PARTS := {"none": [], "key": ["key"], "toast": ["toast"], "lesson": ["lesson"], "log": ["log"], "plan": ["plan"], "together": ["key", "lesson", "toast"], "armed": []}
+const PARTS := {"none": [], "key": ["key"], "toast": ["toast"], "lesson": ["lesson"], "log": ["log"], "plan": ["plan"], "together": ["key", "lesson", "toast"], "armed": [],
+	"armed plan": ["plan"]}
 const KEY_ROWS := [["Nebula", "#b07cff", "Ships inside are 15 points harder to hit."], ["Debris", "#d4bf86", "Ships inside are 10 points harder to hit."],
 	["Asteroids", "#f28f3d", "Ships can cross for 1 extra movement point. Blocks line of fire."]]
-const SECTIONS := 10
+const SECTIONS := 11
 
 var enemy_frames := 0
 
@@ -33,6 +36,7 @@ func _run() -> void:
 	await _round()
 	await _classic_round()
 	await _seats()
+	await _edges()
 	await _camera()
 	await _flags()
 	await _log_tab()
@@ -93,6 +97,7 @@ func _whole(deck: Ledger) -> void:
 		expect(screen.encloses(groups[i]), "group %d is on the screen: %s" % [i, groups[i]])
 		for j in i:
 			expect(not groups[i].grow(-0.5).intersects(groups[j]), "groups %d and %d stand apart: %s %s" % [i, j, groups[i], groups[j]])
+		expect(deck.items.any(func(it: Dictionary) -> bool: return groups[i].has_point(deck.item_rect(it).get_center())), "group %d says something: %s" % [i, groups[i]])
 	var hits := deck.hits.filter(func(h: Dictionary) -> bool: return h.r.end.y > deck.sheet_r.position.y)
 	for i in hits.size():
 		var r: Rect2 = hits[i].r
@@ -360,20 +365,9 @@ func _part(b: Bare, part: String) -> Rect2:
 	return Rect2()
 
 
-# Is there a place for the teaching card off every group and off the open key? Looked for here, not asked of the HUD.
-func _has_room(deck: Ledger, over: Dictionary) -> bool:
-	var keep: Array = _groups(deck) + [over.key]
-	for x in range(0, int(root.size.x - over.lesson.size.x) + 1, 3):
-		for y in range(0, int(root.size.y - over.lesson.size.y) + 1, 3):
-			var spot := Rect2(Vector2(x, y), over.lesson.size)
-			if not keep.any(func(r: Rect2) -> bool: return r.intersects(spot)):
-				return true
-	return false
-
-
 func _seats() -> void:
 	var states := 0
-	var no_room := 0
+	var trimmed := 0
 	for ships: int in [1, 4, 10]:
 		for guns: int in [1, 3, 6]:
 			where = "%d ships, %d guns" % [ships, guns]
@@ -390,8 +384,8 @@ func _seats() -> void:
 					_fresh(b)
 					for part: String in PARTS:
 						where = "%d ships, %d guns, %s, %s, %s" % [ships, guns, size, "card pinned" if pinned else "no card", part]
-						if (b.armed == 0) != (part == "armed"):
-							b.armed = 0 if part == "armed" else -1
+						if (b.armed == 0) != part.begins_with("armed"):
+							b.armed = 0 if part.begins_with("armed") else -1
 							b._refresh_ui()
 						for name: String in PARTS[part]:
 							_open(b, name, true)
@@ -403,32 +397,82 @@ func _seats() -> void:
 						_shows_once(deck)
 						if PARTS[part].is_empty():
 							_whole(deck)
-							expect(deck._armed().is_empty() == (part == "none"), "fixture: the armed gun's line")
+						expect(deck._armed().is_empty() != part.begins_with("armed"), "fixture: the armed gun's line")
 						var card: Rect2 = b.hud.target_card.pinned_rect()
 						expect(card.has_area() == pinned, "the enemy card is %s" % ("up" if pinned else "away"))
 						var over := {"the enemy card": card, "the Log's line": deck.log_r, "the turn plate": deck.turn_r}
 						for name: String in PARTS[part]:
 							over[name] = _part(b, name)
 							expect(over[name].has_area(), "%s is open" % name)
+						var plan: Control = b.hud.plan_card
+						if plan.is_visible_in_tree() and plan.size.y < plan.full_height:   # its warning strip is on the pill, and only there
+							trimmed += 1
+							expect(b.hud.threat_pill.visible and b.hud.threat_pill.info == plan.spec.threat and not plan.layout.boxes.has("timing"), "the short plan's warning stays on the pill")
+						var groups := _groups(deck)
 						for name: String in over:
 							if not over[name].has_area():
 								continue
-							for group: Rect2 in _groups(deck):
-								var off: bool = not over[name].grow(-0.5).intersects(group)
-								# With the key open as well, the tallest deck can leave the teaching card no room at all. It then stands on
-								# the fleet strip, and still on nothing else.
-								if not off and part == "together" and name == "lesson" and group == deck.rail_r and not _has_room(deck, over):
-									no_room += 1
+							for group: Rect2 in groups:
+								expect(not over[name].grow(-0.5).intersects(group), "%s covers a deck group: %s on %s" % [name, over[name], group])
+							for other: String in over:
+								# The key, the teaching card and a toast may rest on the Log's one line, which gives way first (issue 4741). The
+								# full Log stands over it.
+								if other == name or (other == "the Log's line" and name in ["key", "lesson", "toast", "log"]) or (name == "the Log's line" and other in ["key", "lesson", "toast", "log"]):
 									continue
-								expect(off, "%s covers a deck group: %s on %s" % [name, over[name], group])
+								expect(not over[name].grow(-0.5).intersects(over[other]), "%s and %s meet: %s %s" % [name, other, over[name], over[other]])
 						for name: String in PARTS[part]:
 							_open(b, name, false)
 						states += 1
 			_close(b)
-	expect(states == 3 * 3 * SIZES.size() * 2 * PARTS.size(), "every state ran, %d" % states)
-	expect(no_room <= 2, "the teaching card had no room in %d of %d states" % [no_room, states])
+	expect(states == 3 * 3 * SIZES.size() * 2 * PARTS.size() and trimmed >= 1, "every state ran, %d, with the plan's short form in %d" % [states, trimmed])
 	Scale.set_player(1.0)
 	_item("SEATS", "%d states: 13 windows, 1 to 10 ships, 1 to 6 guns, and what stands over the deck" % states)
+
+
+# ---------------------------------------------------------------- EDGES
+
+func _edges() -> void:
+	var b := await _fleet(10, 6)
+	var h := b.hud
+	var seated := 0
+	for size: Array in SIZES:
+		var deck: Ledger = await _window(b, size)
+		where = "edges %s, lost sections" % [size]
+		b.armed = 0
+		_fresh(b)
+		# A long objective makes the turn plate taller, so in a square window the captain's seat and the strips want the same place.
+		var top: Array = h._last["set_top"].duplicate()
+		top[2] = "Objective: destroy the enemy command ship and hold the relay for three rounds"
+		h.callv("set_top", top)
+		for lost: int in [1, 2, 3]:
+			var info: Dictionary = h._last["set_panel"][0].duplicate(true)
+			info.merge({"flags": "Braced.", "section_losses": PackedStringArray(["Mid lost: Sear battery, shield generator disabled.", "Bow lost: lance disabled.", "Engines lost: half speed."].slice(0, lost))}, true)
+			h.set_panel(info)
+			h._layout()
+			deck.ensure_layout()
+			_whole(deck)
+			expect(not deck._armed().is_empty() and not deck.blockers.any(func(r: Rect2) -> bool: return r.intersects(deck.comms_slot)), "%d lost, the captain's seat is off every panel: %s in %s" % [lost, deck.comms_slot, deck.blockers])
+			seated += int(deck.comms_slot.has_area())
+		where = "edges %s, no ship picked" % [size]
+		h.set_panel({})
+		h._layout()
+		deck.ensure_layout()
+		expect(not deck.weapons_r.has_area(), "no ruler: %s" % [deck.weapons_r])
+		_whole(deck)
+		b.armed = -1
+		_fresh(b)
+		# With no clear spot at all the hover stays away, and the next one still has the width its own words asked for.
+		where = "edges %s, a hover with no room" % [size]
+		h._ledger_tip("Two short words", root.size * 0.5)
+		var asked: Vector2 = h.dtip_text.custom_minimum_size
+		deck.blockers.append(Rect2(Vector2.ZERO, root.size))
+		h._place_dtip()
+		expect(not h.dtip.visible and h.dtip_text.custom_minimum_size == asked, "it leaves the width alone: %s, then %s" % [asked, h.dtip_text.custom_minimum_size])
+		deck.blockers.pop_back()
+	expect(seated == 3 * SIZES.size(), "the captain had a seat %d times" % seated)
+	_close(b)
+	Scale.set_player(1.0)
+	_item("EDGES", "no ship picked, lost sections with a gun armed, and a hover with no room, in 13 windows")
 
 
 # ---------------------------------------------------------------- CAMERA
@@ -507,37 +551,56 @@ func _flags() -> void:
 
 
 func _log_tab() -> void:
-	var b := await _fleet(4, 6)
-	var gave_way := 0
-	for size: Array in SIZES:
-		where = "log tab %s" % [size]
-		b.hud.set_log_preferences(true, true)
-		var deck: Ledger = await _window(b, size)
-		if not b.hud.plan_card.visible:
-			b.hud._toggle_plan()
-		expect(b.hud.plan_card.visible, "fixture: the plan is open")
-		await _frames()
-		b.hud._layout()
-		deck.ensure_layout()
-		var tab := deck.hits.filter(func(h: Dictionary) -> bool: return h.act == "log_collapse")
-		if tab.is_empty() or b.hud._plan_rect().intersects(tab[0].r):
-			continue   # a small window's open plan stands on the Log's one line
+	var opened := 0
+	var folds := 0
+	for guns: int in [5, 6]:
+		var b := await _fleet(4, guns)
+		var h := b.hud
+		var foe: String = b.api.R.caps("enemy")[0].id
+		b._fill_reach()
+		b._target(foe)
 		# The battle answers the click by saving the choice, as here.
-		var save := func(act: String, _arg: Variant) -> void:
-			if act == "log_collapse":
-				b.hud.set_log_preferences(true, not b.hud.log_collapsed)
-		b.hud.action.connect(save)
-		_click_at(tab[0].r.get_center())
-		b.hud.action.disconnect(save)
-		b.hud._layout()
-		deck.ensure_layout()
-		expect(not b.hud.log_collapsed and not deck.plan_folds_log and deck.log_r.size.y > deck.px(40), "one click opens the Log: %s" % [deck.log_r])
-		expect(not b.hud._plan_rect().intersects(deck.log_r), "and the plan is off it")
-		gave_way += int(not b.hud.plan_card.visible)
-	expect(gave_way >= 1, "the plan gave way %d times" % gave_way)
-	_close(b)
+		h.action.connect(func(act: String, _arg: Variant) -> void:
+			if act == "log_collapse": h.set_log_preferences(true, not h.log_collapsed))
+		for size: Array in SIZES:
+			var deck: Ledger = await _window(b, size)
+			for state in 8:
+				var pinned := state & 1 == 1
+				var saved := state & 2 == 0   # the Log was left folded
+				b._pinned_uid = foe if pinned else ""
+				b.armed = 0 if state & 4 else -1
+				where = "log tab, %d guns, %s, %s, %s, %s" % [guns, size, "card pinned" if pinned else "no card", "a gun armed" if b.armed == 0 else "none armed", "folded" if saved else "open"]
+				deck.pin_log_open = false
+				h.set_log_preferences(true, saved)
+				if not h.plan_card.visible:
+					h._toggle_plan()
+				b._refresh_ui()
+				await _frames(1)
+				h._layout()
+				deck.ensure_layout()
+				expect(h.plan_card.visible and h.target_card.pinned_rect().has_area() == pinned and deck._armed().is_empty() == (b.armed != 0), "fixture: the plan, the card and the armed gun")
+				var tab := deck.hits.filter(func(x: Dictionary) -> bool: return x.act == "log_collapse")
+				expect(tab.size() == 1, "the Log's line shows")
+				if tab.size() != 1:
+					continue
+				for cover: Rect2 in [h._plan_rect(), h.target_card.pinned_rect()] + _groups(deck):
+					expect(not cover.has_area() or not cover.grow(-0.5).intersects(tab[0].r), "nothing covers the Log's line: %s on %s" % [cover, tab[0].r])
+				var folded: bool = deck.log_r.size.y < deck.px(40)
+				expect(folded or not (saved or pinned), "fixture: a folded Log")
+				_click_at(tab[0].r.get_center())
+				h._layout()
+				deck.ensure_layout()
+				if folded:
+					opened += 1
+					expect(not h.log_collapsed and not deck.plan_folds_log and deck.log_r.size.y > deck.px(40), "one click opens the Log: %s" % [deck.log_r])
+					expect(not h.plan_card.visible, "and puts the plan away")
+				else:
+					folds += 1
+					expect(h.log_collapsed and deck.log_r.size.y < deck.px(40) and h.plan_card.visible, "one click on an open Log folds it and leaves the plan")
+		_close(b)
+	expect(opened + folds == 2 * 8 * SIZES.size() and opened >= 2 * 6 * SIZES.size() and folds >= 1, "every state ran: %d opened, %d folded" % [opened, folds])
 	Scale.set_player(1.0)
-	_item("LOG TAB", "the plan gave way %d times" % gave_way)
+	_item("LOG TAB", "one click opened the Log and put the plan away %d times in 13 windows" % opened)
 
 
 func _wheel_at(at: Vector2) -> void:

@@ -276,7 +276,11 @@ func _check_key() -> void:
 					h.show_tipcard("move", "Moving and facing", TIP)
 					await _frames()
 					var card: Rect2 = h.tipcard.get_global_rect()
-					_keeps_clear(h, card, key, ["log", "round", "fleet"], "%s, tip card %s" % [at, card])
+					if case[1]:   # the live deck's key may go round the card
+						key = h.legend.get_global_rect()
+						_keeps_clear(h, key, card, ["log"], "%s, then %s beside the tip card %s" % [at, key, card])
+						_key_reads(h, at + ", beside the tip card", card)
+					_keeps_clear(h, card, key, ["log"] if case[1] else ["log", "round", "fleet"], "%s, tip card %s" % [at, card])
 					_tip_gives_way(h, card, key, "%s, tip card %s" % [at, card])
 					if open and not case[1]:
 						L.fleet_collapsed = true
@@ -343,7 +347,7 @@ func _tip_gives_way(h: HUD, card: Rect2, key: Rect2, what: String) -> void:
 
 # The key is whole, or cut to scroll only where no clear spot could hold it whole. It rests on the Log only where no clear spot
 # is tall enough to read it in, and on the guns only where the Log's room is too short to scroll in as well.
-func _key_reads(h: HUD, what: String) -> void:
+func _key_reads(h: HUD, what: String, card := Rect2()) -> void:
 	var key: Rect2 = h.legend.get_global_rect()
 	var scroll: ScrollContainer = h.legend.get_child(0)
 	var frame: Vector2 = h.legend.get_theme_stylebox("panel").get_minimum_size()
@@ -354,12 +358,12 @@ func _key_reads(h: HUD, what: String) -> void:
 	var air := Vector2.ONE * 20.0 * h.k
 	check((scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO) == (rows.y > scroll.size.y + 0.5), what + ": the rows scroll when they are cut, and only then")
 	if key.size.y < whole.y - 1.0:
-		check(not _has_clear_spot(h, whole, Rect2()), "%s: cut to %.0f px with a clear spot for all %.0f" % [what, key.size.y, whole.y])
+		check(not _has_clear_spot(h, whole, card), "%s: cut to %.0f px with a clear spot for all %.0f" % [what, key.size.y, whole.y])
 		check(key.size.y >= least.y - 1.0, "%s: cut to %.0f px, under its least, %.0f" % [what, key.size.y, least.y])
 	if h.ledger.log_r.intersects(key):
-		check(not _has_clear_spot(h, read + air, Rect2()), what + ": on the Log with a clear spot tall enough to read it in")
+		check(not _has_clear_spot(h, read + air, card), what + ": on the Log with a clear spot tall enough to read it in")
 	if h.ledger.weapons_r.intersects(key):
-		check(not _has_clear_spot(h, least + air, Rect2(), ["log"]), what + ": on the guns with a spot off them tall enough to scroll in")
+		check(not _has_clear_spot(h, least + air, card, ["log"]), what + ": on the guns with a spot off them tall enough to scroll in")
 
 
 # ---------------------------------------------------------------- 4. the tight layouts from review

@@ -333,7 +333,7 @@ func _feed(h: Hud, tall: bool, guns: int) -> void:
 # Everything the pill must keep off, by name.
 func _others(h: Hud) -> Dictionary:
 	var out := {}
-	for part: String in ["turn_r", "menu_r", "foe_r", "rail_r", "ship_r", "weapons_r", "orders_r", "log_r"]:
+	for part: String in ["turn_r", "menu_r", "foe_r", "rail_r", "ship_r", "weapons_r", "orders_r", "end_r", "log_r"]:
 		if h.ledger.get(part).has_area():
 			out[part] = h.ledger.get(part)
 	for i in h.ledger.blockers.size():
@@ -362,6 +362,12 @@ func _clashes(others: Dictionary) -> Array:
 const DECKS := {"bare": [], "crowd": ["chip", "round banner", "toast", "tip card", "captain", "key"], "round": ["round banner", "toast", "key"],
 	"toast": ["toast"], "pinned": ["pinned card", "key"], "log": ["key"], "key": ["open key"],
 	"all": ["chip", "round banner", "toast", "tip card", "captain", "open key", "pinned card"]}
+
+# The pairs that may meet for a moment in the small square window, in any mode and then in the two that put up everything at once.
+# Nothing meets the fleet, the ship or the right rail there, and a crowd without a pinned card meets no group of the deck at all.
+const MEET := {"any": [["log_r", "tip card"], ["log_r", "chip"], ["log_r", "round banner"]],
+	"crowd": [["log_r", "toast"], ["captain", "round banner"], ["captain", "toast"], ["tip card", "toast"]],
+	"all": [["round banner", "pinned card"], ["tip card", "captain"], ["weapons_r", "round banner"], ["weapons_r", "toast"], ["orders_r", "round banner"], ["orders_r", "toast"]]}
 
 
 func _crowd(h: Hud, parts: Array, size: Vector2) -> void:
@@ -406,11 +412,10 @@ func _seats() -> void:
 						for what: String in others:
 							_check(not r.intersects(others[what]), "%s: off the %s (%s, %s)" % [at, what, r, others[what]])
 						# In the small square window a tip card or the key may then rest on the Log (issue 4741), and there is no room for
-						# every part at once. Issue 4830: the live deck stands higher there, so the chip and the round's name may cross the
-						# Log for their moment, and in a crowd they may meet one another but never the deck.
+						# every part at once. MEET names each pair that may.
 						var tight := size == Vector2i(1280, 1024) and sc > 1.15
 						for pair: Array in _clashes(others):
-							_check(pair in _clashes(before) or (tight and (mode == "all" or (mode == "crowd" and not pair.any(func(part: String) -> bool: return part in ["rail_r", "ship_r", "weapons_r", "orders_r", "panel 6"])) or pair in [["log_r", "tip card"], ["log_r", "key"], ["log_r", "chip"], ["log_r", "round banner"]])), "%s: it pushes the %s and the %s together" % [at, pair[0], pair[1]])
+							_check(pair in _clashes(before) or (tight and pair in MEET.any + MEET.get(mode, [])), "%s: it pushes the %s and the %s together" % [at, pair[0], pair[1]])
 						for what: String in DECKS[mode]:
 							what = what.trim_prefix("open ")
 							_check(others.has(what) and Rect2(Vector2.ZERO, Vector2(size)).encloses(others[what]), "%s: the %s still shows, whole" % [at, what])

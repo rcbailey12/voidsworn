@@ -67,7 +67,8 @@ its name, how to aim it and an All guns control over the ruler (Ryan, Dec 17 202
 Every ship's shield is one ring round its hull, never a facing (R246). Chorus and Eclipse hulls have none, so they get no ring.
 A gun row shows its reach in hexes under the target's notch, its arc on a dial, its odds and its damage. Ember marks the guns in
 the volley, gold the damage a gun can do now, and a dashed rim a gun out of arc. The enemy card stands over the ruler and
-never covers it. The round and `3 / 4 to act` stand on the right rail on your turn. The enemy's turn
+never covers it. An open Battle Plan covers no part of the deck, the Log's line or the enemy card, and opening the Log puts it away.
+The round and `3 / 4 to act` stand on the right rail on your turn. The enemy's turn
 keeps its round and its own count at the top left.
 The old deck stays in the code until Ryan has played this one. It shows only in a window too narrow for the new one (under 998
 design px).

@@ -575,14 +575,12 @@ func _build_ledger() -> void:
 		if n == "plan":
 			_toggle_plan()
 			return
-		if (ledger.plan_compact and n == "deck_collapse") or (ledger.plan_folds_log and n == "log_collapse"):
-			_close_plan()
+		# Opening the Log always puts the plan away (issue 4830), whether the player, the plan or the pinned card had folded it.
+		var opens: bool = n == "log_collapse" and (log_collapsed or ledger.plan_folds_log or ledger.pin_log_open)
+		if opens or (ledger.plan_compact and n == "deck_collapse"):
+			if plan_card.visible: _close_plan()
 			if not (deck_collapsed if n == "deck_collapse" else log_collapsed): return
-		action.emit(n, arg)
-		# A Log saved as folded can fit under the open plan and then meet it once it opens. The plan gives way, so one click opens the Log.
-		if n == "log_collapse" and not log_collapsed:
-			ledger.ensure_layout()
-			if ledger.plan_folds_log: _close_plan())
+		action.emit(n, arg))
 	ledger.hover_tip.connect(_ledger_tip)
 	# Issue 3999: hovering a weapon row is a look, never an action (action plays the click sound and acts), so it has its own
 	# signal.
@@ -1424,6 +1422,8 @@ func _layout_log() -> void:
 	var safe := _safe_band()
 	log_panel.offset_right = safe.y - s(Ledger.MARGIN) - vs.x
 	log_panel.offset_left = log_panel.offset_right - minf(s(LOG_W), (safe.y - safe.x) * 0.75)
+	if ledger.range_deck and target_card.is_pinned():   # the enemy card stands beside it over the deck
+		log_panel.offset_left = maxf(log_panel.offset_left, target_card.pinned_rect().end.x + s(10) - vs.x)
 	log_panel.offset_bottom = bottom - vs.y
 	log_panel.offset_top = bottom - h - vs.y
 
@@ -1510,7 +1510,7 @@ func _seat_watch() -> void:
 	threat_pill.visible = not threat_pill.info.is_empty() and _show_threats()
 	if not threat_pill.visible:
 		return
-	ledger.ensure_layout()
+	_sync_target_card_dock()   # the enemy card moves with the deck, and the pill keeps off where it stands now
 	var gap := float(s(8))
 	var view := Rect2(Vector2.ZERO, root.get_viewport_rect().size).grow(-gap)
 	var row := Rect2(0.0, ledger.menu_r.position.y if ledger.menu_r.has_area() else float(s(18)), view.end.x, float(s(ThreatPill.TALL)))
@@ -1675,6 +1675,7 @@ func _place_dtip() -> void:
 		# Over the range deck's band the free board is wide and short, so a wide window comes first: it can show the whole card.
 		var tall: float = (ledger.sheet_r.position.y - 2.0 * pad - padding.y) / k
 		var windows := [Vector2(760, tall), Vector2(640, tall), Vector2(420, tall), Vector2(420, 240)] if ledger.range_deck else []
+		var least := dtip_text.custom_minimum_size
 		for window: Vector2 in windows + [Vector2(420, 120), Vector2(320, 120), Vector2(240, 120)]:
 			var extent := Vector2(minf(s(window.x), bounds.size.x - padding.x), s(window.y))
 			dtip_text.custom_minimum_size.x = extent.x
@@ -1688,6 +1689,7 @@ func _place_dtip() -> void:
 			dtip_text.size = extent
 			dtip.reset_size()
 			break
+		if not placed.is_finite(): dtip_text.custom_minimum_size = least   # nothing fitted, so the next hover starts from its own width
 	if placed.is_finite(): dtip.position = placed
 	else: dtip.hide()
 
@@ -2188,8 +2190,19 @@ func battle_frame(reserve_shelf := false, padded := true) -> Dictionary:
 		if rect == ledger.sheet_r:
 			area.end.y = minf(area.end.y, rect.position.y - pad)
 		else:
-			covers.append(rect.grow(s(24)) if padded else rect)
+			var by := _fight_reach() if rect == docked and ledger.range_deck else Vector2.ONE * s(24)
+			covers.append(rect.grow_individual(by.x, by.y, by.x, by.y) if padded else rect)
 	return {"area": area, "covers": covers}
+
+
+# Framing moves a ship's centre. The enemy card stands over the board on the range deck, so it asks for half a hull more, read from
+# the two ships in this fight. The cap keeps some board to frame in when the camera is close.
+func _fight_reach() -> Vector2:
+	var reach := Vector2.ONE * s(24)
+	for id: String in [str(_panel_info.get("id", "")), target_card.pinned_id]:
+		if is_instance_valid(plates_root) and plates_root.plates.has(id):
+			reach = reach.max(plates_root.plates[id].avoid.size * 0.5 + Vector2.ONE * s(6))
+	return reach.min(Vector2(s(120), s(64)))
 
 
 func set_edge_guides(guides: Array[Dictionary]) -> void:
@@ -3243,10 +3256,10 @@ func _process(dt: float) -> void:
 # while open, covers that whole side by design.
 # Issue 4741: none of those three seats may cover any other panel. With all three taken it goes to the nearest clear spot on
 # the screen, and only when there is none may it cover something (see _keep_off).
-func _clear_of_deck(at: Vector2, size: Vector2, also: Rect2) -> Vector2:
+func _clear_of_deck(at: Vector2, size: Vector2, also: Rect2, card := Rect2()) -> Vector2:
 	if _full_log_visible():
 		return at.round()
-	for avoid: Array in _keep_off(also):
+	for avoid: Array in _keep_off(also, card):
 		var seat := _seat_off(avoid, at, size, also)
 		if seat.is_finite():
 			return seat
@@ -3275,18 +3288,19 @@ func _seat_off(avoid: Array, at: Vector2, size: Vector2, also: Rect2) -> Vector2
 
 
 # Issue 4741: what a part keeps off, best first. It starts with every panel and gives them up in turn, the Log first: its one
-# button is a setting too. The key (also is empty) then gives up the guns, then the rest, and never the round, the fleet or the
-# Orders deck. A tip card gives up the round and the fleet, but not the fleet's head, where Hide Fleet and Show Fleet stand. Then
-# the ship and the enemy, which take no clicks, then the rest, the head last. It never covers the open key or the Orders deck.
-func _keep_off(also: Rect2) -> Array[Array]:
+# button is a setting too. The key (also is empty) then gives up the guns, then the rest, and never the round, the fleet, the
+# Orders deck or a tip card seated before it (card). A tip card gives up the round and the fleet, but not the fleet's head, where
+# Hide Fleet and Show Fleet stand. Then the ship and the enemy, which take no clicks, then the rest, the head last. It never
+# covers the open key or the Orders deck, nor any of the range deck's strip.
+func _keep_off(also: Rect2, card := Rect2()) -> Array[Array]:
 	var has_area := func(r: Rect2) -> bool: return r.has_area()
-	var panels: Array = (ledger.blockers + [also, target_card.pinned_rect(), watch_rect(), _plan_rect()]).filter(has_area)
+	var panels: Array = (ledger.blockers + [also, card, target_card.pinned_rect(), watch_rect(), _plan_rect()]).filter(has_area)
 	var off := func(gone: Array) -> Array: return panels.filter(func(r: Rect2) -> bool: return not r in gone)
 	var lists: Array[Array] = []
 	if comms.visible and watch_rect().has_area():   # issue 4799: the pill leaves less room, so look first for a seat off the captain's banner too
 		lists = [panels + [_comms_home()], off.call([ledger.log_r]) + [_comms_home()]]
 	if not also.has_area():
-		lists.append_array([panels, off.call([ledger.log_r]), off.call([ledger.log_r, ledger.weapons_r]), [ledger.orders_r, ledger.end_r, ledger.turn_r, ledger.rail_r, watch_rect(), _plan_rect()].filter(has_area)])
+		lists.append_array([panels, off.call([ledger.log_r]), off.call([ledger.log_r, ledger.weapons_r]), [ledger.orders_r, ledger.end_r, ledger.turn_r, ledger.rail_r, card, watch_rect(), _plan_rect()].filter(has_area)])
 		return lists
 	var left := [ledger.log_r, ledger.turn_r, ledger.rail_r]
 	var tall: float = ledger.rail_r.size.y if ledger.range_deck else minf(ledger.rail_r.size.y, s(44))   # every tile of the strip picks a ship
@@ -3294,21 +3308,22 @@ func _keep_off(also: Rect2) -> Array[Array]:
 	var never := [ledger.orders_r, ledger.end_r, also, watch_rect(), _plan_rect()].filter(has_area)
 	var most: Array = off.call(left + [ledger.ship_r, ledger.foe_r])
 	lists.append_array([panels, off.call([ledger.log_r]), off.call(left) + head, most + head])
-	if ledger.range_deck:   # the enemy card gives way first, then the strip, and the guns last
-		lists.append_array([most.filter(func(r: Rect2) -> bool: return r != target_card.pinned_rect()) + head, most])
-	lists.append_array([never + head, never])
+	if ledger.range_deck:   # the enemy card gives way, then the guns. The strip never does: it is how the player picks a ship
+		lists.append_array([most.filter(func(r: Rect2) -> bool: return r != target_card.pinned_rect()) + head, never + head])
+	else:
+		lists.append_array([never + head, never])
 	return lists
 
 
-# Issue 4741: seats the terrain key. A long one at a large UI scale can be too tall for any clear spot, so it is cut to the
+# Issue 4741: the terrain key's seat. A long one at a large UI scale can be too tall for any clear spot, so it is cut to the
 # tallest clear column and its rows scroll. Its rows are measured afresh each time, so it is whole again as soon as it fits.
-func _seat_key(right: float, below: float) -> void:
+func _key_seat(right: float, below: float, card := Rect2()) -> Rect2:
 	var size := _legend_size()
 	if not _full_log_visible():
 		var least := _legend_size(float(s(LEGEND_READ)))
 		var gap := float(s(10))
 		var bounds := Rect2(Vector2.ZERO, root.get_viewport_rect().size).grow(-gap)
-		for avoid: Array in _keep_off(Rect2()):
+		for avoid: Array in _keep_off(Rect2(), card):
 			if _seat_off(avoid, Vector2(right - size.x, below), size, Rect2()).is_finite():
 				break
 			var tallest := minf(size.y, clear_height(least.x, bounds, avoid, gap))
@@ -3316,8 +3331,30 @@ func _seat_key(right: float, below: float) -> void:
 				size = Vector2(least.x, tallest)
 				break
 			least = _legend_size(float(s(LEGEND_MIN)))
-	_fit_legend(size.y)
-	legend.position = _clear_of_deck(Vector2(right - size.x, below), size, Rect2())
+	return Rect2(_clear_of_deck(Vector2(right - size.x, below), size, Rect2(), card), size)
+
+
+# The key and the tip card stand under the corner's words on the right. A key seated first can take the one place the card had. The
+# card then tries first and the key goes round it, scrolling if it must. On the range deck they stay so when that covers less.
+func _seat_key_and_card(right: float, below: float) -> void:
+	var key := _key_seat(right, below) if legend != null and legend.visible else Rect2()
+	if is_instance_valid(tipcard):
+		var size := tipcard.size
+		var under := key.end.y + s(10) if key.has_area() and key.position.y >= below - 1.0 else below
+		var card := Rect2(_clear_of_deck(Vector2(right - size.x, under + s(6)), size, key), size)
+		var panels: Array = ledger.blockers.filter(func(r: Rect2) -> bool: return r != ledger.log_r) + [target_card.pinned_rect()]
+		var covers := func(a: Rect2, b: Rect2) -> int:
+			return 99 * int(a.intersects(b)) + panels.reduce(func(n: int, r: Rect2) -> int: return n + int(r.intersects(a)) + int(r.intersects(b)), 0)
+		if ledger.range_deck and key.has_area() and not _full_log_visible() and covers.call(key, card) > 0:
+			var first := Rect2(_clear_of_deck(Vector2(right - size.x, below + s(6)), size, Rect2()), size)
+			var after := _key_seat(right, below, first)
+			if covers.call(after, first) < covers.call(key, card):
+				card = first
+				key = after
+		tipcard.position = card.position
+	if key.has_area():
+		_fit_legend(key.size.y)
+		legend.position = key.position
 
 
 # The height of the tallest clear column this wide. Its top touches the bounds or the foot of a panel, and its side a panel's side.
@@ -3392,26 +3429,25 @@ func _layout() -> void:
 			if high.is_finite():
 				threat_pill.position = high
 				below = _under_watch(under_foe)
-		plan_card.fit_above_deck(top - below, k, _plan_spec.threat.is_empty() or (threat_pill.visible and threat_pill.info == _plan_spec.threat))
-		var home := Vector2(right - plan_card.size.x, below).round()
-		var avoid: Array = ledger.blockers + [watch_rect(), target_card.pinned_rect()]
-		var bounds := Rect2(Vector2.ZERO, vs)
-		var at := clear_tip_position(home, plan_card.size, bounds, avoid, s(6))
+		var card := target_card.pinned_rect()
+		var avoid: Array = ledger.blockers + [watch_rect(), card]
+		var home := Vector2.ZERO
+		var at := Vector2.INF
+		# With no clear seat for the whole plan, its short form tries, no wider than the room beside an aimed enemy's card.
+		var short := minf(plan_card.full_height - 1.0, (right - card.end.x - s(6)) * BattlePlanCard.TIGHT_HEIGHT / 500.0)
+		for room: float in [top - below, minf(top - below, short)]:
+			plan_card.fit_above_deck(room, k, _plan_spec.threat.is_empty() or (threat_pill.visible and threat_pill.info == _plan_spec.threat))
+			home = Vector2(right - plan_card.size.x, below).round()
+			at = clear_tip_position(home, plan_card.size, Rect2(Vector2.ZERO, vs), avoid, s(6))
+			if at.is_finite(): break
 		plan_card.position = at if at.is_finite() else home.clamp(Vector2.ZERO, (vs - plan_card.size).max(Vector2.ZERO))
 		below = plan_card.get_global_rect().end.y + s(10)
-	if legend != null and legend.visible:
-		_seat_key(right, below)
-		if legend.position.y >= below - 1.0:
-			below = legend.position.y + legend.size.y + s(10)
+	_seat_key_and_card(right, below)
 	if aichip.visible:
 		_refit(aichip)
 		aichip.position = Vector2(clampf((col.x + col.y) * 0.5 - aichip.size.x * 0.5, col.x, maxf(col.x, col.y - aichip.size.x)), _under_watch(float(s(40)))).round()
-	# the onboarding tip card: right side of the clear part, under the corner's words
-	if tipcard != null and is_instance_valid(tipcard):
-		tipcard.position = _clear_of_deck(Vector2(right - tipcard.size.x, below + s(6)), tipcard.size,
-			Rect2(legend.position, legend.size) if legend != null and legend.visible else Rect2())
-		if _full_log_visible() and log_panel != null and tipcard.get_global_rect().intersects(log_panel.get_global_rect()):
-			tipcard.position.x = roundf(maxf(col.x, log_panel.get_global_rect().position.x - tipcard.size.x - s(16)))   # item 10
+	if is_instance_valid(tipcard) and _full_log_visible() and log_panel != null and tipcard.get_global_rect().intersects(log_panel.get_global_rect()):
+		tipcard.position.x = roundf(maxf(col.x, log_panel.get_global_rect().position.x - tipcard.size.x - s(16)))   # item 10
 	# toasts: centred in the clear part, near the top, below the tip card if they would meet
 	# the big banner: centred in the clear part
 	var banner_up := banner_lbl.visible and banner_lbl.modulate.a > 0.0 and banner_lbl.text != ""

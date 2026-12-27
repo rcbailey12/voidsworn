@@ -87,6 +87,10 @@ Nothing slides when an order comes or goes. The band is as tall as the ruler of 
 this battle, so a pick never drops the Log, the enemy card or the camera's edge. Four ships fit beside the ruler at every UI scale
 on a 16:9 window. A narrower window puts the strip over the ruler. On the enemy's turn the strip stays and the acting ship's card
 takes the right corner. While your own order plays, the whole deck steps aside. Its margin is 18 px at every window size.
+Nothing that opens over the board covers a group of the deck. In a full window the terrain key, the teaching card and a toast may
+rest on the Log's line. An open Battle Plan covers neither that line nor the enemy card. When it needs the room, the Log's line drops
+onto the orders, the armed gun's line under a raised strip steps aside, and the plan takes its short form beside the card. Opening the
+Log always puts the plan away.
 The old deck stays in the code behind the switch `range_deck` until Ryan has played this one, and its Full or Compact setting does
 nothing here. A window under 998 design px wide (1280x1024 at a UI scale of 1.4) has no room for the ruler, the orders and the right
 rail side by side, so it still shows the old deck. That window needs a layout of its own before the old deck goes.

@@ -566,8 +566,9 @@ func _clear_layout() -> void:
 
 
 func layout() -> void:
+	plan_compact = false   # the first pass reads the plan's effect afresh
 	_lay_out()
-	# Fold the log first. Only borrow the compact deck if one line still hits the diagram.
+	# Fold the log first. Only borrow the compact deck if one line still hits the diagram. The range deck lowers the line instead.
 	plan_folds_log = plan_bottom > 0 and plan_bottom > stack_top()
 	var folded_top := log_r.end.y - px(31) if log_r.has_area() else right_deck_top_raw()
 	plan_compact = plan_folds_log and plan_bottom > folded_top
@@ -843,9 +844,10 @@ func _place_comms_slot(safe: Vector2, pad: float, top_y: float, rail_w: float, l
 		comms_slot = slot
 
 
-# How low the comms banner may reach: the strips over the Ship Card, or a docked enemy card taller than it.
+# How low the comms banner may reach: the strips over the Ship Card, a docked enemy card taller than it, or the range deck's Log.
 func _comms_floor(slot: Rect2, left_bottom: float) -> float:
 	var card := docked_card()
+	if range_deck and log_r.end.x > slot.position.x and log_r.position.x < slot.end.x: left_bottom = minf(left_bottom, log_r.position.y)
 	if card.has_area() and card.position.x < slot.end.x and card.end.x > slot.position.x:
 		return minf(left_bottom, card.position.y)
 	return left_bottom
@@ -2749,11 +2751,9 @@ func _gui_input(e: InputEvent) -> void:
 			elif h.act == "log_collapse" and target_pinned and not log_collapsed and not plan_folds_log:
 				pin_log_open = not pin_log_open
 				mark()
-				# If the expanded log would immediately fold again, ask the HUD to close the plan.
-				if pin_log_open and plan_bottom > 0.0:
-					ensure_layout()
-					if plan_folds_log: act.emit(h.act, h.arg)
+				if pin_log_open and plan_bottom > 0.0: act.emit(h.act, h.arg)   # the HUD puts the plan away
 			else:
+				if h.act == "log_collapse" and (log_collapsed or plan_folds_log): pin_log_open = target_pinned   # the pin does not fold it again
 				act.emit(h.act, h.arg)
 
 

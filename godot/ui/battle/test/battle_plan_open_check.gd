@@ -162,12 +162,12 @@ func _pinned_log(b: Bare) -> void:
 		_check(l.pin_log_open == already_open and (l.log_r.size.y > folded) == already_open, "starting pinned log state")
 		_click(h.watch_rect().get_center())
 		await _settled_hud()
-		# Issue 4830: over the live deck the plan and the open log both fit, so neither one folds or closes the other.
+		# Issue 4830: over the live deck the plan opens beside a log that is already open. Opening the log always puts the plan away.
 		_check(h.plan_card.visible and not l.plan_compact and not l.plan_folds_log and (l.log_r.size.y > folded) == already_open, "the plan opens beside the log without compacting the deck")
 		if not already_open:
 			_click(l.log_r.get_center())
 			await _settled_hud()
-		_check(h.is_target_pinned() and l.pin_log_open and l.log_r.size.y > folded and not (h.plan_card.visible and h._plan_rect().intersects(l.log_r)), "one click expands the pinned log, previously open %s" % already_open)
+		_check(h.plan_card.visible == already_open and h.is_target_pinned() and l.pin_log_open and l.log_r.size.y > folded and not h._plan_rect().intersects(l.log_r), "one click expands the pinned log and puts the plan away, previously open %s" % already_open)
 		_check(not l.log_collapsed and not h.log_collapsed, "saved log setting unchanged")
 		if h.plan_card.visible: h._close_plan()
 		h.unpin_target()
@@ -236,7 +236,6 @@ func _layers(b: Bare) -> void:
 func _matrix(b: Bare) -> void:
 	var h: Hud = b.hud
 	var second_row := false
-	var compact := false
 	var pin: Dictionary = b._ship_card_info(b._plan_last.unit)
 	h.set_legend("Engagement", PillCheck.AIM, PillCheck.KEY)
 	h.show_tipcard("plan", "Tactical notice", "Click an enemy to aim.")
@@ -255,9 +254,8 @@ func _matrix(b: Bare) -> void:
 			var card := h.plan_card.get_global_rect()
 			var pill := h.watch_rect()
 			var where := "%s pin %s" % [pair, pinned]
-			if h.plan_card.size.y < h.plan_card.full_height:
-				compact = true
-				_check(h.threat_pill.visible and h.threat_pill.info == h.plan_card.spec.threat and not h.plan_card.layout.boxes.has("timing"), where + " warning stays on pill")
+			# Issue 4830: over the live deck the whole plan fits here. deck_live_check.gd has the short form, beside an aimed enemy's card.
+			_check(h.plan_card.size.y >= h.plan_card.full_height, where + " whole plan")
 			_check(not h.deck_collapsed and not h.log_collapsed, where + " saved preferences unchanged")
 			_check(h.is_target_pinned() == pinned and h.legend.visible and h.tipcard.visible, where + " neighbours visible")
 			_check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(card), where + " in bounds")
@@ -277,7 +275,7 @@ func _matrix(b: Bare) -> void:
 				_check(h.plan_card.visible, "second row reopens by click")
 			if pair == [1920, 1080, 1.0]:
 				_check(card.end.x == 1902 and card.position.y == l.foe_r.end.y + 10, "right aligned beneath foe")
-	_check(second_row and compact, "narrow window seats pill in row two and fits the diagram above five guns")
+	_check(second_row, "narrow window seats pill in row two")
 	h.unpin_target()
 	h.hide_tipcard()
 	h.set_legend("", "", [])
@@ -321,7 +319,7 @@ func _stack(b: Bare) -> void:
 							_check("Expand the battle log" in l.hits[l.hit_at(button)].tip, "pinned compact log button")
 							_click(button)
 							h._layout()
-							_check(not h.plan_card.visible and h.is_target_pinned() and not l.pin_log_open and not l.plan_compact, "log restores stack and keeps pin")
+							_check(not h.plan_card.visible and h.is_target_pinned() and l.pin_log_open and not l.plan_compact, "one click opens the log, restores the stack and keeps the pin")
 							expanded = true
 	_check(expanded, "exercised the pinned log button")
 	_check(log_only, "exercised folding only the log")
@@ -339,9 +337,14 @@ func _stack_case(h: Hud, opened: bool, where: String) -> void:
 	var rect := h._plan_rect()
 	var pill := h.watch_rect()
 	_check(rect.has_area() == opened and l.log_r.has_area(), where + " plan and log visibility")
-	_check(l.log_r.end.y <= l.right_deck_top_raw() and not l.log_r.intersects(l.foe_r), where + " log between foe and guns")
+	# Issue 4830: the live deck's groups differ in height, and with the plan open the log may stand on the ones right under it.
+	var floor_y := l.right_deck_top_raw()
+	if opened and l.plan_compact:
+		floor_y = [l.rail_r, l.weapons_r, l.orders_r, l.end_r].filter(func(r: Rect2) -> bool: return r.has_area() and r.end.x > l.log_r.position.x) \
+			.reduce(func(y: float, r: Rect2) -> float: return minf(y, r.position.y), INF)
+	_check(l.log_r.end.y <= floor_y and not l.log_r.intersects(l.foe_r), where + " log between foe and guns")
 	for obstacle: Rect2 in l.blockers + [h.target_card.pinned_rect()]:
-		if not obstacle.has_area() or (obstacle == l.log_r and l.plan_compact and rect.encloses(obstacle)): continue   # the open plan may hide the log's one line
+		if not obstacle.has_area(): continue
 		_check(not pill.intersects(obstacle), where + " pill overlaps " + str(obstacle))
 		_check(not rect.intersects(obstacle), where + " plan overlaps " + str(obstacle))
 	if opened:
