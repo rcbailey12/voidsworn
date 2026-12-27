@@ -138,12 +138,11 @@ static func _rail(ledger, seats: Dictionary, primary: Dictionary, by_slot: Dicti
 	ledger._text(rail.position.x, line.position.y, "ROUND %d" % int(ledger.top.get("round", 1)), ledger.f_name, 26, ledger.TEXT, "deck_round", true)
 	var count: Array = ledger._to_act() if ledger.mine_turn() else ["", ""]
 	if count[0] != "":
-		# With no ship up, the next ship is the next action, so the line itself turns ember.
 		var act: String = "next" if by_slot.has("next") or primary.get("act") == "next" else ""
 		ledger._hit(line, act, null, count[1])
 		var y: float = line.position.y + ledger.f_name.get_ascent(ledger._fpx(26)) - ledger.f_med.get_ascent(ledger._fpx(17))
 		ledger._right(rail.end.x, roundf(y), count[0], ledger.f_med, 17,
-			ledger.EMBER if primary.get("act") == "next" else (ledger.TEXT if act != "" else ledger.TEXT2), "deck_count")
+			ledger.TEXT if act != "" else ledger.TEXT2, "deck_count")
 		ledger.items[-1].edge = true
 	if by_slot.has("command"):
 		var o: Dictionary = by_slot.command
@@ -151,12 +150,13 @@ static func _rail(ledger, seats: Dictionary, primary: Dictionary, by_slot: Dicti
 		_button(ledger, &"coin", seat.position + Vector2(seat.size.x * 0.5, ORDER * k), COIN, o.glyph, _look(o),
 			ledger._hit(seat, "command" if o.on else "", null, o.tip))
 		_under(ledger, seat, "Command", o.on)
-	# The disc never leaves. It is ember only when ending the ship is all that is left to do.
-	var hot: bool = primary.get("act") == "end"
+	# The disc never leaves. It is ember when all that is left is to end this ship, or to go on to one that is ready.
+	var on: bool = primary.get("act") == "next"
+	var hot: bool = on or primary.get("act") == "end"
 	var end: Dictionary = primary if hot else by_slot.get("end", {})
 	var words := str(end.get("label", ledger._without_key(str(ledger.top.get("end_text", "End ship")))))
 	var seat := _seat(ledger, rail, seats.end)
-	_button(ledger, &"disc", seat.get_center(), DISC, "check", &"act" if hot else (&"off" if end.is_empty() else &"rest"),
+	_button(ledger, &"disc", seat.get_center(), DISC, "next" if on else "check", &"act" if hot else (&"off" if end.is_empty() else &"rest"),
 		ledger._hit(seat, end.get("act", ""), null, str(end.get("tip", "")), hot), words)
 
 

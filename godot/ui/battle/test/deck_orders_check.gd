@@ -4,6 +4,8 @@ extends "res://scenes/battle/test/deck_feed_check.gd"
 ##   MATRIX   every window and scale, 1, 4 and 10 ships, 1, 3 and 6 guns, every plan on five kinds of ship
 ##   STATES   the words, pictures and looks of each plan, the Command, the stances, a cooldown, Classic
 ##   INPUT    what each button sends, and that a grey one sends nothing
+##   SPENT    a real battle: end the first of three ships, click its spent tile, and the disc leads on to a ready ship
+##   WALK     real battles played by seeded clicks on the deck: exactly one ember button at every step of your turn
 ##   KEYS     two real battles from one seed, one played with clicks on the deck and one with the keys, stay the same battle
 ##   CLASSIC  the real Classic feed names the disc and ends the turn
 ##   OFF      with the switch off nothing here is drawn, and switching back leaves the old deck as it was
@@ -19,6 +21,8 @@ const Kit := preload("res://ui/theme/t3_kit.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const Brand := preload("res://ui/battle/brand.gd")
 const Keys := Ledger.KeyBindings
+const Derive := preload("res://rules/derive.gd")
+const Model := preload("res://ui/battle/hud_model.gd")
 const GROUP := Rect2(0, 0, 234, 174)
 const RAIL := Rect2(0, 0, 206, 174)
 const IN_RAIL := ["command", "end", "next"]
@@ -37,8 +41,10 @@ const PLANS := {
 	"ram": ["Ram", "confirm", "Ram", "ram", &"rest", ["Undo", "Cancel Ram"]],
 	"wing": ["Cancel wing", "cancel", "Cancel", "cancel", &"rest", []],
 	"shell": ["Cancel shell", "cancel", "Cancel", "cancel", &"rest", []],
-	"pick": ["", "", "Fire", "reticle", &"off", []],
+	"pick": ["", "", "Fire", "reticle", &"act", []],
+	"spent": ["", "", "Fire", "reticle", &"act", []],   # a ship that is done, clicked for a look while others are ready
 }
+const TO_NEXT := ["pick", "spent"]   # nothing to plan and nothing to end: the disc leads to the next ship
 # The slots each kind of ship brings, apart from the Command and the plan's own.
 const SHIPS := {
 	"line": ["brace", "ability", "rotl", "rotr"],
@@ -60,6 +66,8 @@ var count := 0
 var where := ""
 var told := {}
 var sent := []
+var rules := API.new()
+var six := []
 
 
 func _run() -> void:
@@ -70,6 +78,9 @@ func _run() -> void:
 	expect(not led.range_deck, "the old deck is still the default")
 	led.range_deck = true
 	led.log_enabled = false
+	expect(rules.load_rules(API.TABLES_PATH, tables) == "", "rules load")
+	six = [_gun(0, "torp", "F", 6, "81%", {"in_volley": true, "hit": 81}), _gun(1, "battery", "S", 5, "excluded", {"excluded": true, "hit": 72}),
+		_gun(2, "battery", "P", 5, "out of arc"), _gun(3, "ion", "F", 3, "out of range"), _gun(4, "lance", "F", 9, "reloading 2"), _gun(5, "flak", "T", 2, "wings only")]
 	led.info = {"foe_name": "Meridian Directorate", "foe_ships": 5}
 	_places()
 	await _matrix()
@@ -79,11 +90,13 @@ func _run() -> void:
 	led.free()
 	Scale.set_player(1.0)
 	root.size = Vector2i(1920, 1080)
+	await _spent()
+	await _walk()
 	await _keys()
 	await _classic_turn()
 	_check(sink.errors.is_empty(), "%s" % [sink.errors.slice(0, 3)])
 	_item("LOG", "no engine or script errors")
-	if sections != 8:
+	if sections != 10:
 		failures += 1
 		print("FAIL incomplete check, ran ", sections, " sections")
 	print("deck_orders_check: %s (%d checks, %d failures)" % ["PASS" if failures == 0 else "FAIL", count, failures])
@@ -107,8 +120,8 @@ func _button(act: String, text: String, tip := "", primary := false) -> Dictiona
 
 func _card(plan: String) -> Dictionary:
 	var next := _button("next", "Next ship (Tab)", "Switch to another ready ship.")
-	if plan == "pick":
-		return {"name": "Pick a ship", "hint": "Click one of your ships (green ring) or press Tab.", "buttons": [next]}
+	if plan in TO_NEXT:
+		return {"name": "Pick a ship", "hint": "Click one of your ships (green ring) or press Tab.", "buttons": [_button("next", "Next ship (Tab)")]}
 	var words: String = PLANS[plan][0]
 	var out := {"hint": HINT, "planned": words != "" and plan not in ["ram", "wing", "shell"], "consequence": "",
 		"buttons": [next, _button("end", "End ship (G)", "This ship is done for the round.", words == "")]}
@@ -124,6 +137,16 @@ func _card(plan: String) -> Dictionary:
 	return out
 
 
+# A gun row as the battle hands it over, so the ruler stands beside the orders in every layout.
+func _gun(i: int, id: String, arc: String, reach: int, why: String, extra := {}) -> Dictionary:
+	var w := Derive.mk_weapon(id, arc, {}, rules.R.WPN)
+	w.r = reach
+	w.opt = mini(3, reach)
+	var spec := Model.gun_spec(rules.R, {"fx": {}}, w)
+	return {"spec": spec, "i": i, "name": spec.name, "arc": arc, "range": reach, "kind": spec.kind, "hit": -1, "why": why, "distance": 4, "bearing": 45.0,
+		"ready": false, "in_volley": false, "excluded": false}.merged(extra, true)
+
+
 func _ship(kind: String, guns: int, ability := "evasive", ability_name := "Evasive burn") -> Dictionary:
 	var orders := []
 	for slot: String in SHIPS[kind]:
@@ -136,13 +159,17 @@ func _ship(kind: String, guns: int, ability := "evasive", ability_name := "Evasi
 			"role": orders.append({"act": "role", "text": "Role: Mend", "on": true, "tip": "Once per battle."})
 			"rotl": orders.append({"act": "rotl", "text": "Turn left (%s)" % Keys.key_label(&"vs_turn_left"), "on": true})
 			"rotr": orders.append({"act": "rotr", "text": "Turn right (%s)" % Keys.key_label(&"vs_turn_right"), "on": true})
-	return {"id": "p0", "side": "player", "code": "V16_37", "weapons": range(guns), "orders": orders}
+	return {"id": "p0", "side": "player", "code": "V16_37", "weapons": six.slice(0, guns), "orders": orders}
 
 
 func _lay(plan: String, kind := "line", command := "ready", guns := 3) -> void:
 	led.top = {"turn": "Your turn (%d ready)" % led.rows.size(), "round": 10 if led.rows.size() > 9 else 3, "end_text": "End ship (G)", "end_on": true}
 	led.card = _card(plan)
 	led.ship = {} if plan == "pick" else _ship(kind, guns)
+	if plan == "spent":
+		for o: Dictionary in led.ship.orders:
+			o.on = false
+	led.rows[0].status = {"pick": "Ready", "spent": "Done"}.get(plan, "Up")
 	led.cmd = COMMANDS[command]
 	led.layout()
 
@@ -284,12 +311,16 @@ func _matrix() -> void:
 			for guns in [1, 3, 6]:
 				var steady := {}
 				for plan: String in PLANS:
+					if plan == "spent" and ships == 1:
+						continue   # no other ship is ready, so the turn is over
 					# Every plan on every ship in the middle fleet, and on one drawn ship in the others.
 					for kind: String in (SHIPS.keys() if ships == 4 and guns == 3 else [SHIPS.keys()[rng.randi() % SHIPS.size()]]):
 						var command: String = COMMANDS.keys()[rng.randi() % COMMANDS.size()]
 						where = "%s %d ships %d guns, %s on a %s, command %s" % [win, ships, guns, plan, kind, command]
 						_lay(plan, kind, command, guns)
 						_geometry(plan, steady)
+						var drawn: int = 0 if plan == "pick" else guns
+						expect(_words("gun_shots").size() == drawn and led.hits.filter(func(h: Dictionary) -> bool: return h.has("wrow")).size() == drawn, "the ruler has its %d guns" % drawn)
 						for pair: String in ["%s, %s" % [plan, command], "%s, %s" % [plan, kind], "%s, %d ships, %d guns" % [kind, ships, guns]]:
 							seen[pair] = int(seen.get(pair, 0)) + 1
 		led.queue_redraw()
@@ -344,13 +375,13 @@ func _geometry(plan: String, steady: Dictionary) -> void:
 		expect(under == int(it.role == "deck_spare"), "%s off the buttons" % it.t)
 	var disc: Dictionary = _disc()
 	var drawn := Parts.button_marks(&"disc", disc.c, disc.at, disc.icon, disc.look, k, disc.words, led.f_name).filter(func(p: Dictionary) -> bool: return p.kind == "words")
-	expect(drawn.size() == 1 and drawn[0].words == "END SHIP" and drawn[0].size >= 17 * k and drawn[0].wide < 1.8 * disc.at, "the disc names itself")
-	# One ember button: the plan's, or the disc's when only ending is left. With no ship up the count line is the next step.
+	expect(drawn.size() == 1 and drawn[0].words == ("NEXT SHIP" if plan in TO_NEXT else "END SHIP") and drawn[0].size >= 17 * k and drawn[0].wide < 1.8 * disc.at, "the disc names itself")
+	# One ember button, always: the plan's on the big hex, or the disc's when only ending this ship or going to the next is left.
 	var hot := _ember()
-	expect(hot.size() == int(plan != "pick"), "one ember button, found %d" % hot.size())
-	if plan != "pick" and hot.size() == 1:
+	expect(hot.size() == 1, "one ember button, found %d" % hot.size())
+	if hot.size() == 1:
 		expect(hot[0].shape == (&"disc" if PLANS[plan][1] == "" else &"hex") and (hot[0].shape == &"disc" or is_equal_approx(hot[0].at, 38 * k)), "ember marks the next action")
-	expect(led.items.any(func(it: Dictionary) -> bool: return it.role == "deck_count" and it.col == Ledger.EMBER) == (plan == "pick"), "the count is ember only with no ship up")
+	expect(not led.items.any(func(it: Dictionary) -> bool: return it.role.begins_with("deck_") and it.col == Ledger.EMBER), "no word is ember beside the ember button")
 	expect(not led.marks.any(func(m: Dictionary) -> bool: return m.k == "panel" and m.style in ["ember", "primary"] and (led.orders_r.has_point(m.r.get_center()) or led.end_r.has_point(m.r.get_center()))), "no other ember panel")
 	var act: String = _hit_of(_big()).act
 	expect(act == PLANS[plan][1] and act not in ["end", "next"], "the big hex sends '%s'" % act)
@@ -380,11 +411,15 @@ func _states() -> void:
 			expect(tip.begins_with(want[0] + " (") and tip.contains("\n"), "the whole words head the hover: " + tip)
 			expect(tip.ends_with("can't be undone.") == (want[2] == "Fire"), "a shot says what it costs, last")
 		var disc: Dictionary = _disc()
-		expect(disc.look == want[4] and _hit_of(disc).act == ("" if plan == "pick" else "end"), "disc %s" % disc.look)
+		var on := plan in TO_NEXT
+		expect(disc.look == want[4] and _hit_of(disc).act == ("next" if on else "end") and disc.words == ("Next ship" if on else "End ship") and disc.icon == ("next" if on else "check"),
+			"disc %s %s, sends '%s'" % [disc.words, disc.look, _hit_of(disc).act])
+		expect(_hit_of(disc).tip.begins_with("Next ship (Tab)" if on else "End ship ("), "the disc names its key: " + _hit_of(disc).tip)
 		expect(_words("deck_chip") == want[5], "chips %s" % [_words("deck_chip")])
 		expect(_acts("undo").size() == int("Undo" in want[5]) and _acts("cancel").size() == int(want[5].size() == 2) + int(want[1] == "cancel"), "each chip sends its order")
-		expect(_acts("next").size() == 1 and _words("deck_count") == ["4 / 4 to act"] and _words("deck_round") == ["ROUND 3"], "round and count")
-		expect(_tip_of("next") == "4 of 4 ships to act.\nStill to act: Vigil 0, Vigil 1, Vigil 2, Vigil 3. Tab jumps to the next.\nThe enemy can reach these first: Vigil 1.", "today's tip: " + _tip_of("next"))
+		var left := 3 if plan == "spent" else 4
+		expect(_acts("next").size() == 1 + int(on) and _words("deck_count") == ["%d / 4 to act" % left] and _words("deck_round") == ["ROUND 3"], "round and count")
+		expect(_tip_of("next") == "%d of 4 ships to act.\nStill to act: %sVigil 1, Vigil 2, Vigil 3. Tab jumps to the next.\nThe enemy can reach these first: Vigil 1." % [left, "Vigil 0, " if left == 4 else ""], "today's tip: " + _tip_of("next"))
 		# The old deck's small form is a saved choice, and a tight Battle Plan borrows it. Neither may touch this deck.
 		var full := _group()
 		led.deck_collapsed = true
@@ -413,8 +448,6 @@ func _states() -> void:
 	expect(spare.size() == 1 and spare[0].t == "3" and _hit_of(small[1]).r.encloses(_ink(spare[0])), "spare wings on the lit stance")
 	expect(_acts("role").size() == 1 and _acts("ram").size() == 1 and "Turn" in _words("deck_word"), "role, Ram and the word between the turns")
 	where = "abilities"
-	var rules := API.new()
-	expect(rules.load_rules(API.TABLES_PATH, tables) == "", "rules load")
 	var table: Dictionary = rules.R.TB.ABILITIES
 	expect(table.size() >= 13, "the rules' own ability names")
 	for id: String in table:
@@ -456,6 +489,10 @@ func _states() -> void:
 	led.card.buttons[1].text = "Stand down (X)"
 	led.layout()
 	expect(_disc().words == "Stand down", "the disc prints the feed's words, not its own")
+	_lay("spent")
+	led.card.buttons[0].text = "Next wing (Tab)"
+	led.layout()
+	expect(_disc().words == "Next wing" and _disc().look == &"act", "the feed names the next ship too: " + _disc().words)
 	led.card = {}
 	led.top.merge({"end_text": "End turn", "turn": "Your turn"}, true)
 	led.layout()
@@ -464,9 +501,10 @@ func _states() -> void:
 	led.layout()
 	expect(_disc().words == "End turn" and _disc().look == &"off" and _acts("end").is_empty() and _ember().is_empty(), "Classic while the rules are busy")
 	where = "last ship"
+	_lay("none")
 	led.rows[0].status = "Lost"
 	led.rows[1].status = "Done"
-	_lay("none")
+	led.layout()
 	expect(_words("deck_count") == ["2 / 3 to act"], "a lost ship does not count")
 	led.card.buttons[0].on = false
 	led.layout()
@@ -499,6 +537,11 @@ func _input() -> void:
 				if m == _big():
 					expect(sent.is_empty() if PLANS[plan][1] == "" else sent == [[PLANS[plan][1], null]], "the big hex sends the plan or nothing: %s" % [sent])
 				expect(m.hit < 0 or led._hovered_has_panel(), "the button lights itself, with no box over it")
+	for plan: String in TO_NEXT:
+		_lay(plan)
+		sent.clear()
+		_press(led.item_rect(led.items.filter(func(it: Dictionary) -> bool: return it.role == "deck_count")[0]).get_center())
+		expect(sent == [["next", null]], "the count still leads to the next ship: %s" % [sent])
 	where = "playing"
 	_lay("guns", "ram ship")
 	var points := _buttons().map(func(m: Dictionary) -> Vector2: return m.c)
@@ -546,7 +589,7 @@ func _off() -> void:
 		_lay(plan, "brood", "ready", 0)
 		var old := [led.items, led.marks, led.hits, led.blockers].duplicate(true)
 		expect(_buttons().is_empty() and not led.end_r.has_area() and not led.items.any(func(it: Dictionary) -> bool: return it.role.begins_with("deck_")), "nothing of the new group")
-		expect(_words("name").has("YOUR TURN") and led.items.any(func(it: Dictionary) -> bool: return it.t == "4 / 4 to act"), "the turn block keeps its count")
+		expect(_words("name").has("YOUR TURN") and led.items.any(func(it: Dictionary) -> bool: return it.t == ("3 / 4 to act" if plan == "spent" else "4 / 4 to act")), "the turn block keeps its count")
 		led.range_deck = true
 		led.layout()
 		led.range_deck = false
@@ -558,8 +601,8 @@ func _off() -> void:
 
 # ---------------------------------------------------------------- KEYS and CLASSIC, in real battles
 
-func _twin(alt := true) -> Bare:
-	var b := await _battle(["h_interdictor", "i_song", "cathedral"], ["d_harvester", "h_vanguard"])
+func _twin(alt := true, fleet := ["h_interdictor", "i_song", "cathedral"], foes := ["d_harvester", "h_vanguard"]) -> Bare:
+	var b := await _battle(fleet, foes)
 	if not alt:
 		b.api.new_battle_scenario({"seed": SEED, "sector": 1, "admiral": "vex", "fleet": ["h_interdictor", "i_song"], "fac": "meridian",
 			"enemies": ["d_harvester"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "rounds": 12, "alt": false})
@@ -584,6 +627,115 @@ func _click(b: Bare, act: String) -> bool:
 	if got.size() == 1:
 		_press(got[0].r.get_center(), deck)
 	return got.size() == 1
+
+
+# A click on a ship's own tile in the fleet strip.
+func _tile(b: Bare, id: String) -> bool:
+	b._refresh_ui()
+	var deck: Ledger = b.hud.ledger
+	deck.layout()
+	var got := deck.hits.filter(func(h: Dictionary) -> bool: return h.act == "pick" and h.arg == id)
+	if got.size() == 1:
+		_press(got[0].r.get_center(), deck)
+	b._refresh_ui()
+	deck.layout()
+	return got.size() == 1
+
+
+# The disc says Next ship and is the one ember button. The big hex waits, and the count line still works.
+func _leads_on(b: Bare) -> void:
+	b._refresh_ui()
+	var deck: Ledger = b.hud.ledger
+	deck.layout()
+	var disc := _disc(deck)
+	expect(disc.look == &"act" and disc.words == "Next ship" and _hit_of(disc, deck).act == "next", "the disc leads on: %s %s '%s'" % [disc.words, disc.look, _hit_of(disc, deck).act])
+	expect(_big(deck).look == &"off" and _hit_of(_big(deck), deck).act == "", "Fire waits")
+	expect(_ember(deck).size() == 1, "one ember button, found %d" % _ember(deck).size())
+	expect(_acts("next", null, deck).size() == 2, "the disc and the count both send next")
+
+
+func _spent() -> void:
+	where = "live spent"
+	var a := await _twin()
+	var b := await _twin()
+	var first: String = a.sel
+	for one: Bare in [a, b]:
+		one.handed_t = -9.0
+		expect(_click(one, "end") and await _settle(one) and one._can_act(), "the first ship ends and the turn comes back")
+		expect(one.VU[first].activated and one.sel != first, "a ready ship is up")
+		expect(_tile(one, first) and one.sel == first and one.hud.ledger.ship.id == first, "the spent tile opens its ship")
+		expect(_words("deck_count", one.hud.ledger) == ["2 / 3 to act"], "2 of 3 are ready: %s" % [_words("deck_count", one.hud.ledger)])
+		_leads_on(one)
+	expect(_sign(a) == _sign(b), "fixture: both battles match")
+	var disc := _hit_of(_disc(a.hud.ledger), a.hud.ledger)
+	_press(disc.r.get_center(), a.hud.ledger)
+	b._on_battle_action(&"vs_next_ship")
+	expect(a.sel != first and a._usable(a.VU[a.sel]) and _sign(a) == _sign(b), "the disc goes to a ready ship, as Tab does")
+	# The same disc now ends that ship. A double press may not.
+	a._refresh_ui()
+	a.hud.ledger.layout()
+	var held := _sign(a)
+	expect(_disc(a.hud.ledger).words == "End ship" and _ember(a.hud.ledger).size() == 1, "the disc is End ship again")
+	_press(disc.r.get_center(), a.hud.ledger)
+	expect(_sign(a) == held, "a double press on the disc ends nobody")
+	expect(_tile(a, first), "back to the spent ship")
+	var count_hit: Dictionary = _acts("next", null, a.hud.ledger)[0] if _acts("next", null, a.hud.ledger).size() else {}
+	_press(count_hit.get("r", Rect2()).get_center(), a.hud.ledger)
+	expect(a.sel != first and a._usable(a.VU[a.sel]), "so does the count line")
+	where = "live, no ship picked"
+	a.sel = ""
+	_leads_on(a)
+	_press(_hit_of(_disc(a.hud.ledger), a.hud.ledger).get("r", Rect2()).get_center(), a.hud.ledger)
+	expect(a.sel != "" and a._usable(a.VU[a.sel]), "the disc picks a ready ship")
+	for one: Bare in [a, b]:
+		_close(one)
+	_item("SPENT", "end the first of 3 ships, look at it again, and go on")
+
+
+# Seeded clicks on whatever the deck offers, with an enemy targeted now and then. Your turn has one ember button at every step.
+func _walk() -> void:
+	var seen := {}
+	var steps := 0
+	# Between them these fleets bring Ram, wings, a blast and a jump, so every targeting mode opens.
+	var fleets := [["h_interdictor", "i_song", "cathedral"], ["ascendant", "i_blade", "i_carrier"], ["b_brood", "i_carrier", "h_interdictor", "i_blade"], ["ascendant", "b_brood", "i_song"]]
+	for run in 6:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 4826 + run
+		var b := await _twin(true, fleets[run % fleets.size()], ["d_harvester", "h_vanguard", "b_boss"])
+		var deck: Ledger = b.hud.ledger
+		for i in 60:
+			if b.ended or b.api.phase != "player" or not b._can_act():
+				break
+			b.handed_t = -9.0
+			b._refresh_ui()
+			deck.layout()
+			where = "walk %d step %d" % [run, i]
+			steps += 1
+			var hot := _ember(deck)
+			var asked: bool = not deck.ask.is_empty()
+			expect(hot.size() == int(not asked), "one ember button, found %d with %s" % [hot.size(), deck.card.get("buttons", []).map(func(o: Dictionary) -> String: return o.act)])
+			var act: String = _hit_of(hot[0], deck).act if hot.size() else "none"
+			seen[act] = int(seen.get(act, 0)) + 1
+			var foes: Array = b.api.R.caps("enemy")
+			var offers := deck.hits.filter(func(h: Dictionary) -> bool: return h.act == "ask" if asked else (h.act == "pick" or (h.act != "" and (deck.orders_r.has_point(h.r.get_center()) or deck.end_r.has_point(h.r.get_center())))))
+			if not asked and rng.randi() % 5 == 0 and not foes.is_empty():
+				b._fill_reach()
+				b._target(foes[rng.randi() % foes.size()].id)
+			elif not asked and rng.randi() % 5 == 0:   # look at a ship that is done, if one is
+				for u: Dictionary in b.V["units"]:
+					if u.side == "player" and u.activated and not u.dead and not u.squadron:
+						_tile(b, u.id)
+						break
+			elif not offers.is_empty():
+				var modes := offers.filter(func(h: Dictionary) -> bool: return h.act in ["ability", "stance", "ram"])
+				if not modes.is_empty() and rng.randi() % 3 == 0:
+					offers = modes
+				_press(offers[rng.randi() % offers.size()].r.get_center(), deck)
+			await _settle(b)
+		_close(b)
+	where = "walk"
+	expect(steps >= 120 and ["end", "next", "confirm", "cancel"].all(func(act: String) -> bool: return int(seen.get(act, 0)) >= 8), "the walk met every kind of ember: %d steps, %s" % [steps, seen])
+	_item("WALK", "%d steps, ember on %s" % [steps, seen])
 
 
 func _keys() -> void:
@@ -629,7 +781,7 @@ func _keys() -> void:
 		if a.api.phase == "player" and a._can_act():
 			a._refresh_ui()
 			a.hud.ledger.layout()
-			expect(_ember(a.hud.ledger).size() <= 1 and _shape(&"disc", a.hud.ledger).size() == 1, "one ember, and the disc is there")
+			expect(_ember(a.hud.ledger).size() == 1 and _shape(&"disc", a.hud.ledger).size() == 1, "one ember, and the disc is there")
 	expect(changed == 17, "17 of 18 steps changed the battle or the plan: %d" % changed)
 	# End Ship with guns aimed: a real target on the card.
 	where = "live aim"
@@ -667,6 +819,15 @@ func _classic_turn() -> void:
 	var disc: Dictionary = _disc(deck)
 	expect(disc.words == "End turn" and disc.look == &"act" and _ember(deck).size() == 1, "the disc says End turn: %s %s" % [disc.words, disc.look])
 	expect(_hit_of(_big(deck), deck).act == "" and _big(deck).look == &"off", "the big hex waits")
+	_duel(b, b.api.R.caps("player")[0], b.api.R.caps("enemy")[0], 3)
+	b.api.version += 1
+	_show(b, b.api.R.caps("player")[0].id)
+	b._fill_reach()
+	b._target(b.api.R.caps("enemy")[0].id)
+	b._refresh_ui()
+	deck.layout()
+	expect(b.target != "" and _ember(deck).size() == 1, "one ember button with a shot aimed, found %d" % _ember(deck).size())
+	b._cancel_step("key")
 	b.handed_t = -9.0
 	var before := _state(b.api)
 	expect(_click(b, "end") and _state(b.api) != before and (b.api.phase != "player" or int(b.api.view().round) > 1), "a press ends the turn")
