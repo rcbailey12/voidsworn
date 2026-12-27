@@ -18,7 +18,7 @@ const TRAITS := {
 	"sable": ["Sable", "rear", "Rear hits", "rearPct", "+##%"],
 	"mott": ["Old Mott", "flame", "Wings ignite", "sqIgnite", "##%"],
 	"vesh": ["Vesh", "repair", "Hull per round", "hullRegenPct", "+#%"],
-	"matriarch": ["Matriarch", "swarm", "Spore wings", "sqPct", "+##%"],
+	"matriarch": ["", "swarm", "Spore wings", "sqPct", "+##%"],
 	"razormaw": ["Red Wake", "rear", "Rear hits", "rearPct", "+##%"],
 	"mending": ["Mending Throng", "repair", "Regrowth", "hullRegen", "+#"],
 	"voice": ["The Voice", "bio", "All damage", "dmgPct", "+##%"],
@@ -55,7 +55,10 @@ static func trait_of(C, id: String) -> Dictionary:
 	var figure := str(roundi(value * 100.0)) + "%" if mask.ends_with("%") else str(roundi(value))
 	if mask.begins_with("+") and value >= 0.0:
 		figure = "+" + figure
-	return {"short": row[0], "icon": row[1], "words": row[2], "figure": figure}
+	var short_name: String = row[0]
+	if short_name.is_empty():
+		short_name = str(admiral.get("n", id)).trim_prefix("The ").get_slice(" of ", 0)
+	return {"short": short_name, "icon": row[1], "words": row[2], "figure": figure}
 
 
 # Measure the words and figure together across every faction. The name sits above them.

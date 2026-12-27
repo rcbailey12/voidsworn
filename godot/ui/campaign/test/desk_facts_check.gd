@@ -22,7 +22,7 @@ const PERKS := {
 	"sable": ["Sable", "rear", "Rear hits", "rearPct"],
 	"mott": ["Old Mott", "flame", "Wings ignite", "sqIgnite"],
 	"vesh": ["Vesh", "repair", "Hull per round", "hullRegenPct"],
-	"matriarch": ["Matriarch", "swarm", "Spore wings", "sqPct"],
+	"matriarch": ["", "swarm", "Spore wings", "sqPct"],
 	"razormaw": ["Red Wake", "rear", "Rear hits", "rearPct"],
 	"mending": ["Mending Throng", "repair", "Regrowth", "hullRegen"],
 	"voice": ["The Voice", "bio", "All damage", "dmgPct"],
@@ -91,7 +91,8 @@ func check_traits() -> void:
 		var key: String = perk[3]
 		check(a.fx.has(key), id + " has " + key)
 		var row := Facts.trait_of(C, id)
-		check([row.short, row.icon, row.words] == perk.slice(0, 3), id + " name, icon and words")
+		var expected_name: String = str(a.n).get_slice(" ", 1) if id == "matriarch" else perk[0]
+		check([row.short, row.icon, row.words] == [expected_name, perk[1], perk[2]], id + " name, icon and words")
 		check(a.n.contains("Voice" if id == "voice" else row.short), id + " short name belongs to " + a.n)
 		check(KeelIcons.has_glyph(row.icon), id + " has a real glyph")
 		var expected := expected_figure(key, a.fx[key])
@@ -103,6 +104,8 @@ func check_traits() -> void:
 			"%s follows a copied %s, got %s" % [id, key, updated.figure])
 	check(C.ADMIRALS.thale.fx.hpPct == C.ADMIRALS.thale.fx.shPct, "Thale grants the same hull and shield bonus")
 	check(Facts.trait_of(copy, "vex").figure == "+13%", "half a percentage point rounds up")
+	copy.ADMIRALS.matriarch.n = "The First Voice of Nine Throats"
+	check(Facts.trait_of(copy, "matriarch").short == "First Voice", "short title follows the full name in the table")
 	copy.ADMIRALS["future"] = {"n": "New Captain", "doc": "Hold the gate"}
 	var future := Facts.trait_of(copy, "future")
 	check(future.words == "Hold the gate" and future.figure == "" and KeelIcons.has_glyph(future.icon),
