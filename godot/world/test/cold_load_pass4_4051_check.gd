@@ -1045,26 +1045,33 @@ func _test_item4_shared_readback_and_warm_debris() -> void:
 		await process_frame
 	var sig1 := LIVING._debris_render_sig(liv1)
 	var sample_meshes: Array = []
+	var built_count := 0
 	for ch in warm_chunks:
-		sample_meshes.append(HD.build_mesh(ch))
+		var sm := HD.build_mesh(ch)
+		sample_meshes.append(sm)
+		if sm.get_surface_count() > 0:
+			built_count += 1
 	var key_info := LIVING.STAGE_IN.warm_keys_for(sample_meshes, true)
 	var warm_keys: Array = key_info["keys"]
 	_check(int(key_info["unsupported"]) == 0 and not warm_keys.is_empty(), "4B: StageIn.warm_keys_for computes supported debris keys (%d keys)" % warm_keys.size())
-	_check(liv1._last_debris_install_yields > 0, "4B: cold battle 1 paces unseen debris joins (yields=%d)" % liv1._last_debris_install_yields)
+	var expect_cold_paces := mini(3, built_count)
+	_check(expect_cold_paces > 0 and not liv1._last_debris_chunks_warmed and liv1._last_debris_pacing_yields == expect_cold_paces and liv1._last_debris_install_yields >= expect_cold_paces,
+		"4B: cold battle 1 paces each unseen debris join once (pacing=%d, total=%d, expected=%d)" % [liv1._last_debris_pacing_yields, liv1._last_debris_install_yields, expect_cold_paces])
 	# Record warmed keys into battle 1's persistent bucket (as StageIn.warm_meshes does on Forward+ GPU)
 	var bucket1 := LIVING._debris_warm_bucket(liv1)
 	for wk in warm_keys:
 		bucket1[wk] = true
 	_check(LIVING._debris_warmed.has(sig1) and not (LIVING._debris_warmed[sig1] as Dictionary).is_empty(), "4B: battle 1 records warmed debris keys under render-state signature")
 
-	# Battle 2 with same debris material/shader signature: already warmed, zero redundant yields!
+	# Battle 2 with same debris material/shader signature: already warmed, zero redundant pacing yields!
 	var liv2 := _make_living_with_slots(holder, fake_world, 3)
 	OS.set_environment("VS_COLD_LOAD4", "0")
 	var baseline := _make_living_with_slots(holder, fake_world, 3)
 	baseline._chunk_task = WorkerThreadPool.add_task(func(): pass, true, "noop baseline")
 	baseline._chunk_job = {"chunks": warm_chunks}
 	await baseline._install_chunks()
-	_check(baseline._last_debris_install_yields >= warm_chunks.size(), "4B: baseline keeps per-mesh yields despite persisted keys")
+	_check(not baseline._last_debris_chunks_warmed and baseline._last_debris_pacing_yields == built_count + 3 and baseline._last_debris_install_yields >= baseline._last_debris_pacing_yields,
+		"4B: baseline keeps per-mesh and per-slot yields despite persisted keys (pacing=%d, total=%d)" % [baseline._last_debris_pacing_yields, baseline._last_debris_install_yields])
 	OS.set_environment("VS_COLD_LOAD4", "1")
 	var bucket2 := LIVING._debris_warm_bucket(liv2)
 	_check(LIVING._all_debris_warmed(sample_meshes, bucket2), "4B: battle 2 recognizes already-warmed debris keys across battles")
@@ -1073,7 +1080,11 @@ func _test_item4_shared_readback_and_warm_debris() -> void:
 	liv2._install_chunks()
 	while liv2.debris_pending():
 		await process_frame
-	_check(liv2._last_debris_install_yields == 0, "4B: battle 2 skips redundant empty-frame yields when already warmed (got %d)" % liv2._last_debris_install_yields)
+	var sigs_warm1 := _installed_mesh_sigs(liv1)
+	var sigs_warm2 := _installed_mesh_sigs(liv2)
+	_check(liv2._last_debris_chunks_warmed and liv2._last_debris_pacing_yields == 0 and sigs_warm2.size() == 3 and sigs_warm2 == sigs_warm1,
+		"4B: battle 2 uses persisted warm keys with zero redundant pacing yields (warmed=%s, pacing=%d, total=%d, installed=%d)" % [
+			liv2._last_debris_chunks_warmed, liv2._last_debris_pacing_yields, liv2._last_debris_install_yields, sigs_warm2.size()])
 
 	# Changing render state changes signature so stale keys are not reused
 	env.glow_enabled = false

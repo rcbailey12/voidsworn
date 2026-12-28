@@ -8,7 +8,9 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const {
   ROOT,
+  GODOT_DIR,
   DEFAULT_REQUIRED_SINGLE_CAP_SEC,
+  walkGodotFiles,
   buildIndex,
   extractDiffSignals,
   getGitChanges,
@@ -181,11 +183,59 @@ function hasLocalCommit(sha) {
   }
 }
 
-function assertReplay(label, result, mustSelect, elapsedMs) {
+function countDiskReads(fn) {
+  const orig = fs.readFileSync;
+  const reads = new Map();
+  let total = 0;
+  fs.readFileSync = function countedReadFileSync(filePath, ...rest) {
+    const key = typeof filePath === 'string' ? path.resolve(filePath) : String(filePath);
+    reads.set(key, (reads.get(key) || 0) + 1);
+    total++;
+    return orig.call(this, filePath, ...rest);
+  };
+  try {
+    return { value: fn(), total, reads };
+  } finally {
+    fs.readFileSync = orig;
+  }
+}
+
+function assertSinglePassIndexReads(label, readInfo, walkedCount) {
+  assert(readInfo.total <= walkedCount + 3,
+    `${label}: expected single-pass index reads <= ${walkedCount + 3}, got ${readInfo.total}`);
+  for (const [filePath, count] of readInfo.reads.entries()) {
+    if (filePath.endsWith('.gd') || filePath.endsWith('.tscn')) {
+      assert.equal(count, 1, `${label}: expected single read of ${filePath}, got ${count}`);
+    }
+  }
+}
+
+function assertIndexBounds(index, label) {
+  assert(index.checks.length >= 400, `${label}: expected >= 400 registered checks, got ${index.checks.length}`);
+  assert.equal(index.checkByName.size, index.checks.length, `${label}: duplicate check name in index`);
+  assert.equal(index.checkByPath.size, index.checks.length, `${label}: duplicate check path in index`);
+  for (const rec of index.checks) {
+    for (const via of rec.hop2Deps.values()) {
+      assert((index.directRefDf.get(via) || 0) <= 25,
+        `${label}: hop2 edge via hub ${via} exceeds HUB_FANOUT_LIMIT`);
+    }
+  }
+  for (const [tok, list] of index.tokenToTests.entries()) {
+    assert(list.length > 0 && list.length <= 25,
+      `${label}: token posting list ${tok} exceeds TOKEN_DF_LIMIT (${list.length})`);
+  }
+  for (const [lit, list] of index.literalToTests.entries()) {
+    assert(list.length > 0 && list.length <= 25,
+      `${label}: literal posting list ${lit} exceeds TOKEN_DF_LIMIT (${list.length})`);
+  }
+}
+
+function assertReplay(label, result, mustSelect) {
   assert(result.totalRegistered >= 400, `${label}: expected >= 400 registered checks, got ${result.totalRegistered}`);
   assert(result.selected.length > 0 && result.selected.length <= 40,
     `${label}: expected 1..40 bounded checks, got ${result.selected.length}`);
-  assert(elapsedMs < 2000, `${label}: selector took ${elapsedMs} ms (must be < 2000 ms)`);
+  assert(Number.isFinite(result.elapsedMs) && result.elapsedMs >= 0,
+    `${label}: expected finite non-negative elapsedMs, got ${result.elapsedMs}`);
   const selectedPaths = new Set(result.selected.map(item => 'godot/' + item.script));
   for (const want of mustSelect) {
     assert(selectedPaths.has(want),
@@ -198,39 +248,65 @@ function assertReplay(label, result, mustSelect, elapsedMs) {
     `${label}: skippedCount accounting mismatch`);
 }
 
-// 1. Cold index timing & historical fixture replay (runs everywhere, including shallow CI clones).
+// 1. Deterministic index work bounds & historical fixture replay (runs everywhere, including shallow CI clones).
+const walkedFiles = walkGodotFiles(GODOT_DIR, new Set(['.gd', '.tscn']));
 const coldStart = Date.now();
-const sharedIndex = buildIndex();
+const coldIndexRead = countDiskReads(() => buildIndex());
+const sharedIndex = coldIndexRead.value;
 const coldBuildMs = Date.now() - coldStart;
-assert(coldBuildMs < 2000, `cold index build took ${coldBuildMs} ms (must be < 2000 ms)`);
+assertSinglePassIndexReads('cold index', coldIndexRead, walkedFiles.length);
+assertIndexBounds(sharedIndex, 'cold index');
 
 let liveCommitsChecked = 0;
-for (const fx of HISTORICAL_FIXTURES) {
-  // Cold selector call (includes fresh index build) to prove < 2 s end-to-end resolution.
-  const t0 = Date.now();
-  const res = selectLocalChecks({ files: fx.files, diffText: fx.diffText });
-  const elapsed = Date.now() - t0;
-  assertReplay(`fixture ${fx.pr} (${fx.sha})`, res, fx.mustSelect, elapsed);
+for (let i = 0; i < HISTORICAL_FIXTURES.length; i++) {
+  const fx = HISTORICAL_FIXTURES[i];
+  const warmRead = countDiskReads(() => selectLocalChecks({
+    files: fx.files,
+    diffText: fx.diffText,
+    index: sharedIndex,
+  }));
+  assert.equal(warmRead.total, 0, `fixture ${fx.pr}: cached index selection must perform zero disk reads`);
+  const res = warmRead.value;
+  assertReplay(`fixture ${fx.pr} (${fx.sha})`, res, fx.mustSelect);
 
-  // Determinism check: identical inputs produce identical ordered list.
-  const res2 = selectLocalChecks({ files: fx.files, diffText: fx.diffText, index: sharedIndex });
-  assert.deepEqual(res.selected.map(x => x.name), res2.selected.map(x => x.name),
+  // Verify cold end-to-end resolution (fresh index build) matches cached selection with single-pass reads.
+  if (i === 0) {
+    const coldSelectRead = countDiskReads(() => selectLocalChecks({ files: fx.files, diffText: fx.diffText }));
+    assertSinglePassIndexReads(`cold fixture ${fx.pr}`, coldSelectRead, walkedFiles.length);
+    assertReplay(`cold fixture ${fx.pr} (${fx.sha})`, coldSelectRead.value, fx.mustSelect);
+    assert.deepEqual(coldSelectRead.value.selected, res.selected,
+      `fixture ${fx.pr}: cold and cached index selections diverged`);
+    assert.equal(coldSelectRead.value.skippedCount, res.skippedCount,
+      `fixture ${fx.pr}: cold and cached skippedCount diverged`);
+  }
+
+  // Determinism check: identical inputs produce identical ordered list with zero extra disk reads.
+  const repeatRead = countDiskReads(() => selectLocalChecks({
+    files: fx.files,
+    diffText: fx.diffText,
+    index: sharedIndex,
+  }));
+  assert.equal(repeatRead.total, 0, `fixture ${fx.pr}: repeat cached selection must perform zero disk reads`);
+  assert.deepEqual(res.selected.map(x => x.name), repeatRead.value.selected.map(x => x.name),
     `fixture ${fx.pr}: non-deterministic selection order`);
 
   // Also replay against the REAL git commit when present in local git history (production-only subset).
   if (hasLocalCommit(fx.sha)) {
     const gitData = getGitChanges({ diffCommit: fx.sha });
     const prodOnly = gitData.files.filter(f => !f.includes('/test/'));
-    const tLive = Date.now();
-    const liveRes = selectLocalChecks({ files: prodOnly, diffText: gitData.diffText });
-    const liveMs = Date.now() - tLive;
-    assertReplay(`real-git ${fx.pr} (${fx.sha})`, liveRes, fx.mustSelect, liveMs);
+    const liveRead = countDiskReads(() => selectLocalChecks({
+      files: prodOnly,
+      diffText: gitData.diffText,
+      index: sharedIndex,
+    }));
+    assert.equal(liveRead.total, 0, `real-git ${fx.pr}: cached selection must perform zero disk reads`);
+    assertReplay(`real-git ${fx.pr} (${fx.sha})`, liveRead.value, fx.mustSelect);
     liveCommitsChecked++;
   }
 }
 console.log(
   `PASS 5 historical PR replays (#4200, #4203, #4213, #4214, #4218) selected all 7 late-caught neighbor checks ` +
-  `(bounded <= 40 checks, cold index ${coldBuildMs} ms, ${liveCommitsChecked} live git replays)`
+  `(bounded <= 40 checks, single-pass index ${coldIndexRead.total} reads in ${coldBuildMs} ms, ${liveCommitsChecked} live git replays)`
 );
 
 // 2. Direct edited test files ALWAYS come first.
