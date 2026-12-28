@@ -545,6 +545,20 @@
    "key": 4
   },
   {
+   "id": "w_sq_guns_void_hull", "group": "weapon on hull",
+   "label": "fighter wing guns (voidsworn) on a hull",
+   "att": ["voidsworn", "Squadron"], "tgt": ["deathless", "Cruiser"],
+   "do": "volley", "kind": "sq", "weapon": "guns", "on": "hull",
+   "focus": "midpoint", "windows": [["impact", -0.16, 8]], "key": 4
+  },
+  {
+   "id": "w_sq_bombs_void_hull", "group": "weapon on hull",
+   "label": "bomber wing bombs (voidsworn) on a hull",
+   "att": ["voidsworn", "Squadron"], "tgt": ["deathless", "Cruiser"],
+   "do": "volley", "kind": "sq", "weapon": "bombs", "on": "hull",
+   "focus": "midpoint", "windows": [["impact", -0.22, 8]], "key": 4
+  },
+  {
    "id": "w_hbattery_void_shield",
    "group": "weapon on shield",
    "label": "macro (voidsworn) on a shield",

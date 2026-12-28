@@ -1,0 +1,393 @@
+extends SceneTree
+# Issue 4969 (Phase 2 Weapon FX F3): real 3-craft / 6-Chorus pooled attack wings,
+# parked craft hide/restore, short-pass early-fire fix, and zero ObjectDB leaks.
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const API := preload("res://rules/battle_api.gd")
+const SV := preload("res://render/ship_view.gd")
+const CRAFT := preload("res://render/squadron_craft.gd")
+const WING := preload("res://render/squadron_wing.gd")
+const ALT := preload("res://render/altitude_band.gd")
+const HT := preload("res://render/hull_table.gd")
+const FX := preload("res://fx/fx.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const POOLS := preload("res://fx/fx_pool.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
+
+const WINGED := [
+	["sunward", "fighter", "guns", 3, 3],
+	["sunward", "bomber", "bombs", 2, 3],
+	["hullbreakers", "fighter", "guns", 3, 3],
+	["hullbreakers", "bomber", "bombs", 2, 3],
+	["meridian", "fighter", "guns", 3, 3],
+	["meridian", "bomber", "bombs", 2, 3],
+	["glasswrights", "fighter", "guns", 3, 3],
+	["glasswrights", "bomber", "bombs", 2, 3],
+	["chorus", "spore", "sporeb", 2, 6],
+]
+
+var failures := 0
+var checks := 0
+
+
+func check(ok: bool, label: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error("strike_wing_check FAIL: " + label)
+
+
+func _init() -> void:
+	GUARD.arm(self, "strike_wing_check")
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _make_target(world: Node3D, fx: FX, id: String, pos: Vector3, faction := "eclipse") -> SV:
+	var sv := SV.new()
+	world.add_child(sv)
+	sv.set_process(false)
+	sv.ring = MeshInstance3D.new()
+	sv.add_child(sv.ring)
+	sv.L = 20.0
+	var bm := BoxMesh.new()
+	bm.size = Vector3(20.0, 4.0, 6.0)
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, bm.get_mesh_arrays())
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	sv.add_child(mi)
+	sv.position = pos
+	fx.add_ship(id, sv, {"faction": faction, "cls": "Cruiser", "size": 0.8, "meshes": [mi], "shielded": false})
+	return sv
+
+
+func _make_wing(world: Node3D, fx: FX, id: String, fac: String, kind: String, pos: Vector3) -> SV:
+	var unit := {"id": id, "fac": fac, "tpl": kind, "cls": "Squadron", "squadron": true, "facing": 0}
+	var sv := SV.new()
+	world.add_child(sv)
+	sv.setup(unit, pos)
+	sv.set_band(ALT.WING)
+	sv.set_process(false)
+	sv.hull.set_process(false)
+	fx.add_ship(id, sv, {"faction": fac, "squadron": true, "meshes": sv.meshes})
+	return sv
+
+
+func _all_craft_visible(sv: SV, want: bool) -> bool:
+	if not is_instance_valid(sv) or not is_instance_valid(sv.hull):
+		return false
+	for c in sv.hull.craft:
+		if not is_instance_valid(c) or (c as Node3D).visible != want:
+			return false
+	for tr in sv.hull.trails:
+		var rn = tr.get("node", null)
+		if is_instance_valid(rn) and (rn as Node3D).visible != want:
+			return false
+	return true
+
+
+func _collect_emitted_births(fx: FX, lk: String) -> Array:
+	var pool_name := "smk" if lk == "bombs" else ("spr" if lk == "sporeb" else "stk")
+	var want_kind := WEAP.BOLT_BOMB if lk == "bombs" else (WEAP.BOLT_BIO if lk == "sporeb" else WEAP.BOLT_SHELL)
+	var kind_off := 19 if pool_name == "stk" else 18
+	var pool = fx.pools[pool_name]
+	var step := int(pool.vpp) * POOLS.STRIDE
+	var out: Array = []
+	for p_idx in int(pool.n_pending):
+		var off := p_idx * step
+		if roundi(float(pool.pending[off + kind_off])) == want_kind:
+			out.append([float(pool.pending[off + 7]), float(pool.pending[off + 11])])
+	for r: Dictionary in fx.dstate.get("craft_runs", []):
+		if r.has("shots"):
+			for sh: Dictionary in r["shots"]:
+				var at := float(sh["at"])
+				var stop := float(sh["stop"])
+				out.append([at, stop - at if stop > 0.0 else 0.1])
+	return out
+
+
+func _runs_window(fx: FX) -> Vector2:
+	var lo := INF
+	var hi := -INF
+	for r: Dictionary in fx.dstate.get("craft_runs", []):
+		lo = minf(lo, float(r["t0"]))
+		hi = maxf(hi, float(r["t0"]) + float(r["life"]))
+	return Vector2(lo, hi)
+
+
+func _flush_pools(fx: FX) -> void:
+	for k in ["stk", "smk", "spr"]:
+		fx.pools[k].flush()
+
+
+func _run() -> void:
+	var api := API.new()
+	check(api.load_rules() == "", "rules load")
+	api.new_battle_scenario("s1")
+	check(api.R.FACTIONS.eclipse.sq == null, "Eclipse stays wingless in rules")
+	check(CRAFT.DEFAULT_KIND.get("eclipse", "") == "", "Eclipse stays wingless in craft defaults")
+
+	var world := Node3D.new()
+	root.add_child(world)
+	var orphans_start := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "low", "shake": 0.0, "seed": 4969})
+
+	var tgt := _make_target(world, fx, "tgt", Vector3(HT.HEX_ACROSS, 0.0, 0.0), "eclipse")
+
+	# 1. All 5 winged factions + all 3 craft kinds: air craft == board wing count, parked hide/restore, warm pool reuse.
+	for row in WINGED:
+		var fac: String = row[0]
+		var kind: String = row[1]
+		var weapon: String = row[2]
+		var shot_n: int = row[3]
+		var want_air: int = row[4]
+		var wid := "w_%s_%s" % [fac, kind]
+		var wing := _make_wing(world, fx, wid, fac, kind, Vector3.ZERO)
+		check(wing.hull.craft.size() == want_air, "%s %s board wing has %d craft" % [fac, kind, want_air])
+		var shots := []
+		var hits := []
+		for j in shot_n:
+			shots.append(true)
+			hits.append({"shield": 0, "hull": 2, "section": "mid", "crit": false})
+
+		# Cold first attack: builds want_air craft, hides parked craft meshes only (view stays visible), restores on return.
+		_flush_pools(fx)
+		var res1: Dictionary = fx.volley(wid, "sq", "tgt", {"weapon_id": weapon, "shots": shots, "hits": hits})
+		var runs1: Array = fx.dstate.get("craft_runs", [])
+		check(runs1.size() == want_air, "%s %s air craft (%d) == board wing (%d)" % [fac, kind, runs1.size(), want_air])
+		check(wing.visible, "%s %s ShipView stays visible during attack" % [fac, kind])
+		var first_ids := {}
+		var min_t0 := INF
+		var max_t1 := -INF
+		for r: Dictionary in runs1:
+			first_ids[(r["node"] as Object).get_instance_id()] = true
+			min_t0 = minf(min_t0, float(r["t0"]))
+			max_t1 = maxf(max_t1, float(r["t0"]) + float(r["life"]))
+
+		# Verify zero pre-birth fire on this real 1-hex pass!
+		var emitted := _collect_emitted_births(fx, weapon)
+		check(not emitted.is_empty(), "%s %s emits live visual fire" % [fac, kind])
+		for pair: Array in emitted:
+			check(float(pair[0]) >= min_t0 - 1e-5, "%s %s never fires before craft birth (%.4f < %.4f)" % [fac, kind, float(pair[0]), min_t0])
+			check(float(pair[1]) > 0.0, "%s %s keeps positive flight interval (%.4f)" % [fac, kind, float(pair[1])])
+
+		# Step mid-pass: parked craft hidden while ShipView stays visible.
+		var mid_dt := maxf((min_t0 + max_t1) * 0.5 - fx.now, 0.02)
+		fx.step(mid_dt)
+		check(wing.visible, "%s %s ShipView remains visible mid-pass" % [fac, kind])
+		check(_all_craft_visible(wing, false), "%s %s parked craft meshes hide mid-pass" % [fac, kind])
+
+		# Step past last return + trail expiry: parked craft restored, runs recycled to craft_pool.
+		fx.step(maxf(max_t1 - fx.now + 0.85, 1.5))
+		check(fx.dstate.get("craft_runs", []).is_empty(), "%s %s runs cleared after pass" % [fac, kind])
+		check(_all_craft_visible(wing, true), "%s %s parked craft restore on completion" % [fac, kind])
+
+		# Warm second attack: zero new WING builds, zero frees, exact instance reuse.
+		var stats_before: Dictionary = (fx.dstate.get("craft_pool_stats", {}) as Dictionary).duplicate()
+		var res2: Dictionary = fx.volley(wid, "sq", "tgt", {"weapon_id": weapon, "shots": shots, "hits": hits})
+		var runs2: Array = fx.dstate.get("craft_runs", [])
+		var stats_after: Dictionary = fx.dstate.get("craft_pool_stats", {})
+		check(runs2.size() == want_air, "%s %s warm repeat flies %d craft" % [fac, kind, want_air])
+		check(int(stats_after.get("builds", -1)) == int(stats_before.get("builds", 0)), "%s %s warm repeat allocates 0 new craft" % [fac, kind])
+		check(int(stats_after.get("frees", -1)) == int(stats_before.get("frees", 0)), "%s %s warm repeat frees 0 craft" % [fac, kind])
+		check(int(stats_after.get("reuses", 0)) - int(stats_before.get("reuses", 0)) == want_air, "%s %s warm repeat reuses %d pooled craft" % [fac, kind, want_air])
+		for r: Dictionary in runs2:
+			check(first_ids.has((r["node"] as Object).get_instance_id()), "%s %s warm repeat reuses pooled SquadronWing instance" % [fac, kind])
+		check(res1["impacts"].size() == shot_n and res2["impacts"].size() == shot_n, "%s %s impact count preserved" % [fac, kind])
+		fx.step(2.5)
+		check(_all_craft_visible(wing, true), "%s %s parked craft restore after warm repeat" % [fac, kind])
+		fx.remove_ship(wid)
+		wing.queue_free()
+		await process_frame
+
+	# 2. Compatibility: single-shot and no-wing volleys still fly 3 craft per shot.
+	fx.volley_at(Vector3.ZERO, "sq", Vector3(40.0, 0.0, 0.0), {"faction": "sunward", "weapon_id": "guns", "shots": [false]})
+	check(fx.dstate.get("craft_runs", []).size() == 3, "point volley with no wing keeps 3 craft")
+	fx.step(3.0)
+
+	# 3. Mid-pass interruption: death, ordered away (play_path / snap_to), and encounter reset restore parked craft at once.
+	var w_die := _make_wing(world, fx, "w_die", "sunward", "fighter", Vector3.ZERO)
+	fx.volley("w_die", "sq", "tgt", {"weapon_id": "guns", "shots": [true, true, true], "hits": [{"hull": 1}, {"hull": 1}, {"hull": 1}]})
+	var win_die := _runs_window(fx)
+	fx.step(maxf((win_die.x + win_die.y) * 0.5 - fx.now, 0.02))
+	check(_all_craft_visible(w_die, false), "w_die parked craft hide during pass")
+	w_die.dead = true
+	check(_all_craft_visible(w_die, true), "mid-pass death restores parked craft immediately")
+	fx.step(0.1)
+	check(_all_craft_visible(w_die, true) and not w_die.hull.active, "dead wing stays restored and inactive through remaining runs")
+	fx.step(2.5)
+	fx.remove_ship("w_die")
+	w_die.queue_free()
+	await process_frame
+
+	var w_move := _make_wing(world, fx, "w_move", "meridian", "bomber", Vector3.ZERO)
+	fx.volley("w_move", "sq", "tgt", {"weapon_id": "bombs", "shots": [true, true], "hits": [{"hull": 1}, {"hull": 1}]})
+	var win_move := _runs_window(fx)
+	fx.step(maxf((win_move.x + win_move.y) * 0.5 - fx.now, 0.02))
+	check(_all_craft_visible(w_move, false), "w_move parked craft hide during pass")
+	w_move.play_path([{"s": 0.0, "pos": Vector3.ZERO}, {"s": 10.0, "pos": Vector3(10.0, 0.0, 0.0)}],
+		[{"s": 0.0, "yaw": 0.0}], [{"s": 0.0, "y": 0.0}], 10.0, 0.5)
+	check(_all_craft_visible(w_move, true), "ordering wing away restores parked craft immediately")
+	fx.step(0.1)
+	check(_all_craft_visible(w_move, true), "ordered-away wing stays restored while pass finishes")
+	fx.step(2.5)
+	fx.remove_ship("w_move")
+	w_move.queue_free()
+	await process_frame
+
+	# 4. SquadronWing.rearm() + Glasswright fitted gun mount reset (yaw, jam, segs, bone pose, trails).
+	var gw := WING.new()
+	world.add_child(gw)
+	gw.setup("glasswrights", "fighter", 2.0, 1, 0.25)
+	gw.set_process(false)
+	var body := gw.craft[0] as Node3D
+	var tur := Node3D.new()
+	tur.name = "turret_0"
+	tur.set_meta("extras", {"kind": "turret", "skin_bone": "gun_bone", "skin_yaw": 180.0, "skin_role": "weapon"})
+	body.add_child(tur)
+	var rig := Skeleton3D.new()
+	var b_idx := rig.add_bone("gun_bone")
+	rig.set_bone_rest(b_idx, Transform3D.IDENTITY)
+	tur.add_child(rig)
+	var muz := Node3D.new()
+	muz.name = "hp_w0_guns_T_0"
+	muz.position = Vector3(0.4, 0.0, 0.0)
+	tur.add_child(muz)
+	var mount := HULL.new()
+	mount._read_turrets(body)
+	mount._read_points(body)
+	gw.set_meta("craft_gun", mount)
+	check(mount.flex_mounts.size() == 1, "synthetic Glasswright fitted gun mount builds cleanly")
+	gw.visible = true
+	gw.position = Vector3(12.0, 4.0, -3.0)
+	for f in 5:
+		gw.step(0.05)
+	mount.turret_aim(0, Vector3(20.0, 0.0, 20.0), 0.0)
+	mount.turret_release(0, 0.4)
+	mount.turret_step(0.5)
+	check(absf(float(mount.turrets[0]["yaw"])) > 10.0, "fitted Glasswright gun traverses before rearm")
+	mount.jam_turret(0, 25.0, 5.0, 0.5)
+	check(mount.turrets[0].has("jam") and mount.turrets[0].has("busy") and not gw.trails[0]["hist"].is_empty(),
+		"jam, busy, and trail history present before rearm")
+	gw.rearm(HT.craft_length(), 1.75)
+	check(is_equal_approx(gw.clock, 0.0) and is_equal_approx(gw.phase, 1.75), "rearm resets clock and seed")
+	check(not gw.visible and gw.transform.is_equal_approx(Transform3D.IDENTITY), "rearm resets visibility and pose")
+	check(is_equal_approx(gw.length, HT.craft_length()), "rearm resets scale/length")
+	check((gw.trails[0]["hist"] as Array).is_empty(), "rearm clears trail history")
+	check(is_equal_approx(float(mount.turrets[0]["yaw"]), 0.0) and not mount.turrets[0].has("jam") and not mount.turrets[0].has("busy"),
+		"rearm resets gun yaw, busy, and jam flags")
+	check((mount.turrets[0]["segs"] as Array).is_empty(), "rearm clears queued turret segments")
+	check(rig.get_bone_pose_rotation(b_idx).is_equal_approx(mount.turrets[0]["bind"] as Quaternion), "rearm restores fitted gun bone to bind pose")
+	gw.remove_meta("craft_gun")
+	gw.queue_free()
+	await process_frame
+
+	# 5. Short-pass early-fire timing (1-hex hit/miss, normal/calm, break delay) + unchanged valid long pass.
+	var burst_rng := RandomNumberGenerator.new()
+	burst_rng.seed = 9001
+	var sample_burst := WEAP._volley_pattern(burst_rng, 3)
+	var short_t := WEAP._strafe_burst_times(sample_burst, 0.105, 0.04, 0.04, 0.404, 0.205)
+	var raw0 := 0.105 - 0.35 + float(sample_burst[0]["phase"]) * 0.08 + 0.04
+	var raw1 := 0.105 - 0.35 + float(sample_burst[1]["phase"]) * 0.08 + 0.04
+	var raw2 := 0.105 - 0.35 + float(sample_burst[2]["phase"]) * 0.08 + 0.04
+	check(raw0 < 0.04 and short_t[0] >= 0.04, "short 1-hex pass shifts pre-birth burst inside live run")
+	check(short_t[2] < minf(0.205, 0.404), "short 1-hex pass finishes burst before min(impact, run_end)")
+	var raw_ratio := (raw1 - raw0) / maxf(raw2 - raw0, 1e-6)
+	var new_ratio := (short_t[1] - short_t[0]) / maxf(short_t[2] - short_t[0], 1e-6)
+	check(absf(raw_ratio - new_ratio) < 1e-4, "short-pass burst spacing compresses proportionally (%.4f vs %.4f)" % [new_ratio, raw_ratio])
+	var long_t := WEAP._strafe_burst_times(sample_burst, 0.490, 0.04, 0.04, 0.786, 0.590)
+	check(is_equal_approx(long_t[0], 0.490 - 0.35 + float(sample_burst[0]["phase"]) * 0.08 + 0.04)
+		and is_equal_approx(long_t[2], 0.490 - 0.35 + float(sample_burst[2]["phase"]) * 0.08 + 0.04),
+		"valid long-pass burst stays identical to main")
+
+	for calm_mode in [false, true]:
+		fx.reduce_motion = calm_mode
+		for spec in [["guns", true, 0.0], ["guns", false, 0.0], ["guns", true, 0.08], ["bombs", true, 0.0], ["sporeb", true, 0.0]]:
+			_flush_pools(fx)
+			var r_rng := RandomNumberGenerator.new()
+			r_rng.seed = 777
+			var fac_name := "chorus" if spec[0] == "sporeb" else "sunward"
+			var imp := WEAP._strafe(fx, spec[0], Vector3(0.0, ALT.WING, 0.0), Vector3(HT.HEX_ACROSS, 0.0, 0.0),
+				fx.now, Color.WHITE, {"engine": Color.ORANGE}, 1.0, 1.0, 0, fac_name, r_rng, 1.0, null, spec[1], spec[2])
+			var runs_s: Array = fx.dstate.get("craft_runs", [])
+			var fired := _collect_emitted_births(fx, spec[0])
+			var per_craft := 3 if spec[0] == "guns" else 1
+			check(runs_s.size() == 3 and fired.size() == 3 * per_craft, "1-hex %s calm=%s emits expected bursts" % [spec[0], str(calm_mode)])
+			for ci in mini(runs_s.size(), fired.size() / per_craft):
+				var cr: Dictionary = runs_s[ci]
+				var born := float(cr["t0"])
+				var run_end := born + float(cr["life"])
+				for bi in per_craft:
+					var pair: Array = fired[ci * per_craft + bi]
+					check(float(pair[0]) >= born - 1e-5, "1-hex %s calm=%s craft %d no pre-birth fire" % [spec[0], str(calm_mode), ci])
+					check(float(pair[0]) < minf(imp, run_end) + 1e-5, "1-hex %s calm=%s craft %d fires before min(impact, run_end)" % [spec[0], str(calm_mode), ci])
+					check(float(pair[1]) > 0.0, "1-hex %s calm=%s craft %d positive flight interval" % [spec[0], str(calm_mode), ci])
+			fx.step(2.5)
+	fx.reduce_motion = false
+
+	# 6. Differential check: identical impact times (0 ms added turn time) and identical fx.rng state vs no-wing control.
+	for diff_case in [["sunward", "fighter", "guns", 3], ["meridian", "bomber", "bombs", 2], ["chorus", "spore", "sporeb", 2]]:
+		var dfac: String = diff_case[0]
+		var dkind: String = diff_case[1]
+		var dlk: String = diff_case[2]
+		var dn: int = diff_case[3]
+		var dw := _make_wing(world, fx, "diff_" + dlk, dfac, dkind, Vector3.ZERO)
+		var dship = fx.ship("diff_" + dlk)
+		var base_impacts: Array[float] = []
+		var shared_impacts: Array[float] = []
+		fx.rng.seed = 424242
+		var r_a := RandomNumberGenerator.new(); r_a.seed = 1337
+		var t_ref: float = fx.now
+		for si in dn:
+			base_impacts.append(WEAP._strafe(fx, dlk, Vector3(0.0, ALT.WING, 0.0), Vector3(HT.HEX_ACROSS, 0.0, 0.0),
+				t_ref + si * 0.15, Color.WHITE, {"engine": Color.ORANGE}, 1.0, 1.0, si, dfac, r_a, 1.0, null, true, 0.0, 1, null))
+		var rng_state_base: int = fx.rng.state
+		var rhythm_state_base: int = r_a.state
+		fx.step(3.0)
+
+		fx.rng.seed = 424242
+		var r_b := RandomNumberGenerator.new(); r_b.seed = 1337
+		for si in dn:
+			shared_impacts.append(WEAP._strafe(fx, dlk, Vector3(0.0, ALT.WING, 0.0), Vector3(HT.HEX_ACROSS, 0.0, 0.0),
+				t_ref + si * 0.15, Color.WHITE, {"engine": Color.ORANGE}, 1.0, 1.0, si, dfac, r_b, 1.0, null, true, 0.0, dn, dship))
+		var rng_state_shared: int = fx.rng.state
+		var rhythm_state_shared: int = r_b.state
+		check(base_impacts == shared_impacts, "%s impact times match main to the bit (0 ms delta)" % dlk)
+		check(rng_state_base == rng_state_shared, "%s fx.rng state matches main (%d vs %d)" % [dlk, rng_state_shared, rng_state_base])
+		check(rhythm_state_base == rhythm_state_shared, "%s volley rhythm state matches main" % dlk)
+		fx.step(3.0)
+		fx.remove_ship("diff_" + dlk)
+		dw.queue_free()
+		await process_frame
+
+	# 7. Mid-pass encounter teardown (park_encounter + reset_encounter): restores parked craft, clears stock, 0 orphan leaks.
+	var w_reset := _make_wing(world, fx, "w_reset", "chorus", "spore", Vector3.ZERO)
+	fx.volley("w_reset", "sq", "tgt", {"weapon_id": "sporeb", "shots": [true, true], "hits": [{"hull": 1}, {"hull": 1}]})
+	var win_rst := _runs_window(fx)
+	fx.step(maxf((win_rst.x + win_rst.y) * 0.5 - fx.now, 0.02))
+	check(_all_craft_visible(w_reset, false), "w_reset parked craft hidden before encounter reset")
+	fx.park_encounter()
+	check(_all_craft_visible(w_reset, true), "park_encounter restores parked wing craft immediately")
+	check(fx.dstate.get("craft_runs", []).is_empty(), "park_encounter clears live craft_runs")
+	check(fx.dstate.get("craft_pool", {}).is_empty(), "park_encounter releases retained craft_pool")
+	for left: Node in fx.encounter_nodes():
+		left.free()
+	fx.reset_encounter()
+	w_reset.queue_free()
+	tgt.queue_free()
+	fx.release()
+	fx.queue_free()
+	await process_frame
+	await process_frame
+	var orphans_end := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	check(orphans_end <= orphans_start, "zero leaked orphan nodes after encounter teardown and release (%d -> %d)" % [orphans_start, orphans_end])
+
+	print("STRIKE_WING_CHECK %d checks, %d failures" % [checks, failures])
+	world.queue_free()
+	await process_frame
+	SV.clear_static()
+	FX.clear_static()
+	quit(0 if failures == 0 else 1)
