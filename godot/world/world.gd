@@ -33,6 +33,7 @@ const BACKDROP_ROCK_ANGLE := 0.05
 # the fight's opening rounds; the last stage is full dawn.
 const FINALE_STAGES := 6
 const DAWN_COL := Color(1.0, 0.76, 0.46)
+const REMNANT_LIGHT := Color(0.55, 0.64, 1.0)
 
 var quality := "max"
 var cinema := false
@@ -144,6 +145,15 @@ static func sky_stage(value: Variant) -> int:
 	return 1
 
 
+# At 12 degrees pitch and 6 roll, the upper haze reaches 1.05 core radii
+# above the well. Keep that lip below ring three at either scale.
+static func playable_well_profile(stage: int) -> Dictionary:
+	var size := 1.4 if stage >= 3 else 0.9
+	var radius := 15.0 * HS_SKY.DEFAULT_SIZE_SCALE * size
+	return {"scale": size, "core_r": radius, "drop": 12.0 + 1.05 * radius,
+		"tilt_deg": -12.0, "roll_deg": 6.0, "remnant": stage < 3, "hull_floor": -10.0}
+
+
 # Issue 1272: the stop's mood and framing on the sector setting. Dead-star boards and the dawn finale are exempt and keep
 # the sector's own look, base planet included (RULEBOOK 10.10, issue 1271).
 static func stop_setting(s: Dictionary, opts: Dictionary, deadstar: bool, map_kind: String) -> Dictionary:
@@ -212,6 +222,18 @@ func well_position() -> Vector3:
 
 func well_radius() -> float:
 	return _well_radius
+
+
+func well_frame_points(camera: Camera3D) -> Array[Vector3]:
+	var points: Array[Vector3] = []
+	var tilt: Node3D = _dead_star_body.tilt
+	var radius: float = _dead_star_body.disc_reach
+	# Include the tilted gas and the camera-facing lensed arcs (1.62 core radii).
+	for i in 24:
+		var ray := Vector2.from_angle(i * TAU / 24.0)
+		points.append(tilt.to_global(Vector3(ray.x, 0, ray.y) * radius))
+		points.append(_well + camera.global_basis * Vector3(ray.x, ray.y, 0) * _well_radius * 1.65)
+	return points
 
 
 func battle_factions() -> Array[String]:
@@ -346,11 +368,13 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	setting = stop_setting(setting, opts, deadstar, mk)   # issue 1272
 	_yaw = float(setting["yaw"])
 	var use_legacy := bool(opts.get("title_backdrop", false)) or bool(opts.get("legacy_sky_control", false))
+	# Standalone well scenes show the Hollow Sun unless a sector is supplied.
+	var stage := sky_stage(opts.get("sky_stage", 3 if deadstar else 1))
 	_sky_player_cfg = {} if use_legacy else {
-		"stage": sky_stage(opts.get("sky_stage", 1)), "companion": "P1",
+		"stage": stage, "companion": "P1",
 		"galaxy_plate": String(opts.get("galaxy_plate", SKY.galaxy_plate_for_seed(bseed))),
 		"star_style": "STB", "reduce_motion": bool(opts.get("reduce_motion", false)),
-		"reduce_flashing": bool(opts.get("reduce_flashing", false)), "force_on_deadstar": true,
+		"reduce_flashing": bool(opts.get("reduce_flashing", false)), "force_on_deadstar": stage < 3,
 		"space_gain": 0.65, "lobe_gain": 0.5,
 	}
 	_baker = BAKER.service(get_tree())
@@ -370,7 +394,10 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_fx = opts.get("fx", null)
 	if deadstar:
 		var ds: Dictionary = map["deadstar"]
-		_dead_star_body = dead_star(hw.call(int(ds["q"]), int(ds["r"])) + Vector3(0, -10, 0), 1.0)
+		var profile := playable_well_profile(stage)
+		var center: Vector3 = hw.call(int(ds["q"]), int(ds["r"]))
+		center.y -= profile.drop
+		_dead_star_body = dead_star(center, profile.scale, profile)
 		if bool(opts.get("reduce_motion", false)) or bool(opts.get("reduce_flashing", false)):
 			set_hollow_sun_accessibility(_dead_star_body, bool(opts.get("reduce_motion", false)), bool(opts.get("reduce_flashing", false)), 0.0)
 		if _fx != null:
@@ -392,7 +419,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 			_configure_sky(preview_cfg)
 		elif not _sky_player_cfg.is_empty():
 			_configure_sky(_sky_player_cfg)
-	_landmark_light(map, hw, deadstar, bseed)   # issue 3062: after the sky aimed the key at its Hollow Sun
+	_landmark_light(map, hw, deadstar, bseed, stage < 3)
 	_sync_sun()
 	load_step = "system done"   # issue 1434: for the frame log before a close (main.gd)
 	if world_slice_due():
@@ -987,8 +1014,11 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 
 func has_player_sky() -> bool:
 	var wants_gal := SKY.is_galaxy_companion(String(_sky_player_cfg.get("companion", "")))
+	var stage := int(_sky_player_cfg.get("stage", 0))
+	var local_sun := stage >= 3 and not _dead_star_body.is_empty()
 	return not _sky_player_cfg.is_empty() and _sky_preview_cfg.is_empty() and _sky_mat != null \
-		and _sky_mat.shader.code == SKY.SKY_PREVIEW and float(_sky_mat.get_shader_parameter("hs_enabled")) > 0.5 \
+		and _sky_mat.shader.code == SKY.SKY_PREVIEW and int(_sky_mat.get_shader_parameter("hs_stage")) == stage \
+		and float(_sky_mat.get_shader_parameter("hs_enabled")) == (0.0 if local_sun else 1.0) \
 		and (not wants_gal or float(_sky_mat.get_shader_parameter("gal_enabled")) > 0.5)
 
 
@@ -1052,15 +1082,17 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	var reduce_flashing := bool(cfg.get("reduce_flashing", false))
 	var deadstar := bool(setting.get("deadstar", false))
 	var show_sun := stage >= 1 and (not deadstar or bool(cfg.get("force_on_deadstar", false)))
+	# A playable Sun hides the sky disc but keeps the stage, key and reflection bearing.
+	var bind_sun := show_sun or (stage >= 3 and deadstar and is_same(cfg, _sky_player_cfg))
 	var seed_val := int(cfg.get("seed", _sky_seed))
 	var lm: Dictionary = SKY.place_landmarks(seed_val, setting, _yaw, _planet_dir, _planet_ang, cfg)
-	var sun_world: Vector3 = lm["hs_world"] if show_sun else Vector3.ZERO
+	var sun_world: Vector3 = lm["hs_world"] if bind_sun else Vector3.ZERO
 	if is_instance_valid(_sky_key):
 		LOOK.aim_key(_sky_key, sun_world)
 	if LOOK.fleet_lighting_enabled():
 		_sky_mat.set_shader_parameter("reflection_sun_dir", LOOK.sun_direction(sun_world))
 
-	if show_sun:
+	if bind_sun:
 		var sp := HS_SKY.stage_spec(stage)
 		var size_scale: float = lm["hs_size_scale"]
 		var hs_ang := HS_SKY.sky_half_width(stage, size_scale)
@@ -1078,7 +1110,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 				var old_off := 0.0 if raw_old_off == null else float(raw_old_off)
 				var scene_time := _live_scene_time(cfg)
 				spin_offset = old_off + scene_time * (old_s - spin_s)
-		_sky_mat.set_shader_parameter("hs_enabled", 1.0)
+		_sky_mat.set_shader_parameter("hs_enabled", 1.0 if show_sun else 0.0)
 		_sky_mat.set_shader_parameter("hs_stage", stage)
 		_sky_mat.set_shader_parameter("hs_dir", lm["hs_dir"])
 		_sky_mat.set_shader_parameter("hs_right", lm["hs_right"])
@@ -1180,7 +1212,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	if not _sky_refl_logged:
 		_sky_refl_logged = true
 		print("[world] sky reflection capture: stage=%d companion=%s plate=%s star=%s galaxy_res=%d quality=%s reduce_motion=%s" % [
-			stage if show_sun else 0, companion if companion != "" else "none",
+			stage if bind_sun else 0, companion if companion != "" else "none",
 			gal_plate if gal_plate != "" else "none", "ST-B" if stb else "legacy", gal_res, q, str(reduce_motion)])
 	return lm
 
@@ -1190,7 +1222,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 # Points the battle's lights at this board's landmark (LOOK.landmark_rig says how) and gives the sky's reflection pass the
 # planet or the dead-star disc at its real bearing. Runs on every build, so a kept battle stage never carries the last
 # board's light.
-func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int) -> void:
+func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int, remnant := false) -> void:
 	var ctx := {"quality": quality, "board_c": _center}
 	var board_planet: bool = map.get("planet") is Dictionary and (map["planet"] as Dictionary).has("q")
 	var planet_dir := Vector3.ZERO
@@ -1227,6 +1259,25 @@ func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int) 
 	ctx["planet_dir"] = planet_dir
 	ctx["planet_col"] = planet_col
 	_landmark = LOOK.landmark_rig(_sky_key, ctx)
+	# Keep the calibrated energies and directions. Only a staged local remnant changes the rig's colour.
+	if deadstar and remnant:
+		if _disc_light != null:
+			_disc_light.light_color = REMNANT_LIGHT
+		_landmark["sun_col"] = REMNANT_LIGHT
+		if _sky_key != null and _sky_key.get_parent() != null:
+			var rig := _sky_key.get_parent()
+			var light := rig.get_node_or_null("LookDiscKey") as DirectionalLight3D
+			if light != null: light.light_color = REMNANT_LIGHT
+			var L := LOOK.landmark_of(kind)
+			for n in ["LookRim", "LookRimSoft"]:
+				var rim := rig.get_node_or_null(n)
+				if rim != null:
+					rim.call("set_landmark", REMNANT_LIGHT, L.rim_mix, L.rim_turn, _well)
+					if n == "LookRim": _landmark["rim_col"] = rim.light_color
+			var front := rig.get_node_or_null("LookFront")
+			if front != null:
+				front.call("set_landmark", REMNANT_LIGHT, LOOK.front_of().tint, 0.0)
+				_landmark["front_col"] = front.light_color
 	var gas_col: Color = _landmark.get("sun_col", LOOK.KEY_COL)
 	if kind == "open":
 		gas_col = Color(1.0, 0.88, 0.72)
@@ -1247,12 +1298,10 @@ func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int) 
 		sky["refl_planet_k"] = float(R["planet_k"])
 	elif kind == "deadstar":
 		var to_well: Vector3 = _landmark.get("disc_dir", _landmark.get("key_dir", Vector3.ZERO))   # the true disc, not its lit angle
-		var wc: Color = R["well_col"]
+		var wc: Color = REMNANT_LIGHT if remnant else R["well_col"]
 		sky["refl_well_dir"] = to_well
 		sky["refl_well_col"] = Vector3(wc.r, wc.g, wc.b)
 		sky["refl_well_k"] = float(R["well_k"])
-		# the #1679 sun lobe stays on the sky's Hollow Sun with the sky key (R512: visible Sun, key and reflection share one
-		# direction); the disc's own warm band above is the board's second light in the reflections
 	_landmark_sky = sky
 	_apply_landmark_sky()
 	notes.append("landmark light: %s" % kind)
@@ -1600,6 +1649,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	var use_local_t := bool(opts.get("use_local_t", false))
 	var local_t := float(opts.get("local_t", 0.0))
 	var disc_gain := float(opts.get("disc_gain", 0.62))
+	var remnant := bool(opts.get("remnant", false))
 	var haze_gain := float(opts.get("haze_gain", 0.35))
 	var base_arc_gain := float(opts.get("arc_gain", 1.15))
 	var base_photon := float(opts.get("photon", 1.0))
@@ -1616,6 +1666,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	dm.set_shader_parameter("spin_phase", 0.0)
 	dm.set_shader_parameter("gain", disc_gain)
 	dm.set_shader_parameter("inner", 1.0)
+	dm.set_shader_parameter("remnant", remnant)
 	if use_local_t:
 		dm.set_shader_parameter("use_local_t", 1.0)
 		dm.set_shader_parameter("local_t", local_t)
@@ -1629,7 +1680,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	var dm2 := ShaderMaterial.new()
 	var dsh2: Shader = SKEEP.of(HS_SKY.shared_disc_shader(WS.disc_soft()))   # issue 1434/2662: shared Hollow Sun library
 	dm2.shader = dsh2
-	for pn in ["r_in", "r_out", "spin", "spin_phase", "gain"]:
+	for pn in ["r_in", "r_out", "spin", "spin_phase", "gain", "remnant"]:
 		dm2.set_shader_parameter(pn, dm.get_shader_parameter(pn))
 	if use_local_t:
 		dm2.set_shader_parameter("use_local_t", 1.0)
@@ -1654,6 +1705,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 			hm.set_shader_parameter("spin", spin)
 			hm.set_shader_parameter("spin_phase", 0.0)
 			hm.set_shader_parameter("gain", haze_gain)
+			hm.set_shader_parameter("remnant", remnant)
 			hm.set_shader_parameter("seed", 3.7 * float(k + 1))
 			if use_local_t:
 				hm.set_shader_parameter("use_local_t", 1.0)
@@ -1675,6 +1727,9 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 		lm = ShaderMaterial.new()
 		var lsh: Shader = SKEEP.of(HS_SKY.shared_lens_shader(WS.LENS))   # issue 1434/2662: shared Hollow Sun library
 		lm.shader = lsh
+		lm.set_shader_parameter("remnant", remnant)
+		if opts.has("hull_floor"): lm.set_shader_parameter("hull_floor", opts.hull_floor)
+		if remnant: lm.set_shader_parameter("ring_col", Vector3(0.6, 0.8, 1.0))
 		var half := Rsh * 5.0
 		lm.set_shader_parameter("r_shadow", Rsh * 1.0 / half)
 		lm.set_shader_parameter("r_einstein", Rsh * 1.6 / half)
@@ -1725,6 +1780,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 		"disc_soft": disc2,
 		"lens": lens,
 		"core_r": Rsh,
+		"disc_reach": Rsh * reach_k,
 		"quality": q,
 		"materials": {
 			"disc": dm,

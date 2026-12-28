@@ -413,6 +413,16 @@ static func clear_regions(area: Rect2, covers: Array[Rect2]) -> Array[Rect2]:
 	return regions
 
 
+# Pan on the board plane so the well below it projects to the chosen opening third.
+func frame_well(well: Vector3, anchor: Vector2) -> void:
+	var ray := project_ray_normal(anchor)
+	if ray.y >= -0.02: return
+	var eye := project_ray_origin(anchor)
+	var hit := eye + ray * ((well.y - eye.y) / ray.y)
+	t = clamp_pan_target(t + Vector3(well.x - hit.x, 0, well.z - hit.z))
+	snap()
+
+
 func sees_clear(p: Vector3, regions: Array[Rect2]) -> bool:
 	if is_position_behind(p):
 		return false

@@ -57,7 +57,11 @@ static func choose(R, enc: String, cfg: Dictionary) -> Dictionary:
 		var a = R.TB.MAP_ARCHETYPES[id]
 		if not a.encounters.has(enc): continue
 		if id == "12" and (R.RUN.sector < 2 or R.jt(cfg.get("noStar"))): continue
-		for arena in a.arenas:
+		# The campaign pool keeps its round well. Authored well battles can request a rectangle.
+		var arenas = a.arenas
+		if id == "12" and place != "planet" and cfg.get("shape") == "deadstar" and cfg.get("arena") in ["strip", "square"]:
+			arenas = [cfg.arena]
+		for arena in arenas:
 			if place == "planet" and (arena == "round" or id == "11"): continue
 			if place == "station" and id in ["11", "12"]: continue
 			if cfg.get("kind") == "boss" and arena == "strip": continue
@@ -695,6 +699,11 @@ static func separated(R) -> bool:
 	return true
 
 
+# The first gravity tick runs before control passes to the player. Wings ignore it.
+static func _in_pull(R, u: Dictionary, well: Dictionary) -> bool:
+	return not R.jt(u.get("isSq")) and R.hdist(u, well) <= R.WELL_PULL
+
+
 static func validate(R) -> bool:
 	var m = R.B.map
 	if R.B.cfg.get("map") == "station" and not m.has("station"): return false
@@ -704,6 +713,7 @@ static func validate(R) -> bool:
 	var occ = R.occMap()
 	for u in R.alive():
 		if not R.footFits(u, u.q, u.r, u.facing, occ): return false
+		if m.id == "12" and _in_pull(R, u, m.deadstar): return false
 		for h in R.footOf(u):
 			for d in ring:
 				var p = _cell(h) + d
@@ -711,8 +721,14 @@ static func validate(R) -> bool:
 	var radius = int(R.TB.MAP_ARCHETYPES[m.id].center)
 	if m.id == "12": radius = 8
 	for d in _disk(radius):
-		if m.id == "12" and _cloud_distance(d) <= 2: continue
-		if not _clear(R, CENTER + d): return false
+		var p := CENTER + d
+		if m.id == "12":
+			if _cloud_distance(p - _cell(m.deadstar)) <= 2:
+				if not R.SOLID.has(_key(R, p)): return false
+				continue
+			# The strip's last row is seven steps below CENTER.
+			if p.y >= R.BH - R.ARENA.mB: continue
+		if not _clear(R, p): return false
 	match m.enc:
 		"hold":
 			for d in ring:
@@ -749,9 +765,20 @@ static func finish(R) -> bool:
 	R.B.spawnCleared = 0
 	if m.has("station"): _station(R, m)
 	if m.id == "12":
-		m.deadstar = _hex(CENTER)
+		# Keep the well independent of layout retries and fleet size. Channel zero
+		# belongs to the battle seed, before the three streams per layout.
+		var direction := floori(_stream(R.B.seed, 0).rnd() * 6)
+		var lateral: Vector2i = STEPS[direction] + STEPS[(direction + 1) % 6]
+		m.deadstar = _hex(CENTER + lateral)
+		# A narrow strip can fold a deployment wing toward the well. Try the
+		# opposite side before rejecting the layout in validate().
+		for u in R.alive():
+			if _in_pull(R, u, m.deadstar):
+				m.deadstar = _hex(CENTER - lateral)
+				break
 		R.B.well = m.deadstar
-		_hole(R, m, "deadstar", _disk(2).map(func(d): return CENTER + d))
+		var well := _cell(m.deadstar)
+		_hole(R, m, "deadstar", _disk(2).map(func(d): return well + d))
 	_dress(R, m, pads)
 	var valid := _clouds(R, m, pads) and validate(R)
 	R.rng = combat

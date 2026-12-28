@@ -1,21 +1,59 @@
-Saved manifest before: 6e209be26abc7d8517eb3449a5a6177faba2c16b0ea6671fafc432d715221c8d
-Saved manifest after: 31dd820199b535000581aafdb4a209586cf41bbc8f0613be086d6a6a65a2fd6d
+Saved manifest before: 31dd820199b535000581aafdb4a209586cf41bbc8f0613be086d6a6a65a2fd6d
+Saved manifest after: 7ecc85163528bfdef7ba92cb1d1192ccc3ae60538f4bef7d8f83c2ba9ad30a3c
 
-Refs #4837. Burn-7 R8 replay notes against d75de9485a
+Refs #4895. Playable gravity wells against main at 40f5dfca81
 
-Battles
-A ship with Juggernaut that rams now keeps its guns while braced. It still cannot move, turn or ram again.
-One of 380 battles changed. s10 is the only saved battle that carries Juggernaut (d_jugg).
-In round 2 the Penitent (x06) rams and braces. Before, its activation ended there with both batteries and
-the lance unfired. Now it fires all three from the same hex and facing with 0 movement left, and the second
-battery shot destroys x012. The activation then ends. Everything after that shot follows from it.
-s10 was a win in round 5 and is now a win in round 6. No battle input changed.
-The other 379 battles, the 8 other saved files, the 30 campaign runs and the Hunter scenarios are byte-identical.
+The same battle seed now chooses the initial well even if a layout has to be
+retried. The 19 blocked hexes move two steps away from (10,11) in all seven
+saved archetype 12 battles. Starting combat RNG is identical in all seven.
+
+Six battles keep their original deployment and terrain. In s41 two ships
+start with different gravity assist and movement. Only s19 needs another
+layout attempt to keep the capital routes clear. Its changed deployment
+and terrain also affect the s19 threat map.
+
+Battle   Well      Previous result    New result
+s19      (11,9)    win 4              win 8
+s34      (9,10)    win 5              win 5
+s36      (9,10)    win 8              no winner after 12 rounds
+s39      (9,10)    loss 11            no winner after 12 rounds
+s40      (9,10)    loss 6             loss 6
+s41      (8,12)    loss 7             loss 8
+s1480    (12,10)   loss 4             loss 4
+
+The s36 and s39 recordings stop at the original scenario limit. All 373
+other battle records and seven other rules files are byte-identical.
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle s10
-  turn 93, round 2, after fire x06; unit x06 (player penitent)
-  state.units[1].activated: true -> false
-  later changed records: 167; total records: 224 -> 261
-FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 15.305 s
+FAIL battle s19
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].facing: 4 -> 0
+  later changed records: 219; total records: 130 -> 220
+FAIL battle s34
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.deadstar.q: 10 -> 9
+  later changed records: 193; total records: 194 -> 180
+FAIL battle s36
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.deadstar.q: 10 -> 9
+  later changed records: 491; total records: 362 -> 492
+FAIL battle s39
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.deadstar.q: 10 -> 9
+  later changed records: 408; total records: 393 -> 409
+FAIL battle s40
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.deadstar.q: 10 -> 9
+  later changed records: 288; total records: 271 -> 289
+FAIL battle s41
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].gravAssist: false -> true
+  later changed records: 249; total records: 244 -> 250
+FAIL battle s1480
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.deadstar.q: 10 -> 12
+  later changed records: 279; total records: 257 -> 280
+FAIL file threat_s19.json
+  map.1.-1,11: <missing> -> "4034e147ae147ae1"
+FAIL: saved Godot results; 380 battles checked, 7 changed, 1 other files changed, 8 failures; 24.860 s

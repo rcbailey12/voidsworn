@@ -42,6 +42,11 @@ const NOISE := NOISE_HASH + NOISE_CELL + NOISE_INTERPOLATE
 # closes on itself: k is the old angle multiplier (features per radian), and the old log(r) spiral term goes into the
 # angle divided by k, so the swirl keeps its size and wind.
 const RING_NOISE := """
+// Colour the shared thermal ramp after Doppler so both sides of the remnant stay cool.
+uniform bool remnant = false;
+vec3 plasma_color(vec3 c) {
+	return remnant ? vec3(0.30 * c.r + 0.33 * c.b, 0.82 * c.g, 1.16 * c.r) : c;
+}
 // Issue 4368 (note_036): bounded dual-phase periodic flow for dead-star accretion disc and haze.
 const float DISC_FLOW_PERIOD = 3.14159265359;
 const float DISC_FLOW_PHASE_B_PHI = 2.39996323;
@@ -151,6 +156,7 @@ void fragment() {
 	vec3 Nw = normalize((MODEL_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	float graz = 1.0 - abs(dot(Nw, V));
 	c *= 1.0 + 0.6 * graz * graz;
+	c = plasma_color(c);
 	// F4: the disc in two parts. The inner, dense part is opaque (the lens copies it); the outer, thinning gas is
 	// see-through and fades by thinning, not by darkening (r1's opaque fade drew a near-black lip round the disc)
 	float u0 = clamp((rr - r_in) / (r_out - r_in), 0.0, 1.0);
@@ -211,7 +217,7 @@ void fragment() {
 	vec3 c = mix(hot, cool, smoothstep(0.1, 0.9, u)) * (2.0 - 1.5 * u);
 	vec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);
 	c *= 1.0 + 0.6 * dot(tang, V);
-	ALBEDO = c * dens * gain * (0.35 + 0.65 * graz);
+	ALBEDO = plasma_color(c) * dens * gain * (0.35 + 0.65 * graz);
 }
 """
 
@@ -230,6 +236,7 @@ uniform float r_shadow = 0.12;   // shadow radius as a fraction of the quad's ha
 uniform float r_einstein = 0.2;
 uniform float photon = 1.0;
 uniform vec3 ring_col = vec3(1.0, 0.88, 0.68);
+uniform float hull_floor = 1e6;
 // the disc (r6, to match G3's map): its world basis (y is its normal), its radii (world units), and the arcs' strength
 uniform mat3 disc_basis = mat3(1.0);
 uniform float disc_r_mid = 3.0;
@@ -356,6 +363,8 @@ void fragment() {
 	float dcur = texture(depth_tex, SCREEN_UV).r;
 	vec4 vcur = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dcur, 1.0);
 	float cur_z = -vcur.z / vcur.w;
+	// A shallow view can put the billboard in front of a ship on the far rim.
+	if (dcur > 0.0 && (INV_VIEW_MATRIX * vcur).y > hull_floor * vcur.w) { discard; }
 	bool near_px = cur_z < hole_z + disc_reach || dcur > 0.0;
 	// issue 3217: the disc itself is found from its plane, not its depth, so the bend fades out smoothly toward the disc
 	// (a depth test flipped at the disc's ragged edge and drew a dotted line across the bent stars, with smeared stars on
@@ -457,7 +466,7 @@ void fragment() {
 	float r1 = (ts - 1.02) / 0.011;   // signed: squared by hand, never pow()
 	float r2 = (ts - 1.06) / 0.05;
 	float ring = (exp(-r1 * r1) * 3.2 * (1.0 + 0.25 * beam) + exp(-r2 * r2) * 0.35) * photon;
-	vec3 lensed = mix(col, vec3(0.0), sh) + (c * arc * arc_gain + ring_col * ring) * (0.95 + 0.05 * sin(t * 0.7));
+	vec3 lensed = mix(col, vec3(0.0), sh) + (plasma_color(c) * arc * arc_gain + ring_col * ring) * (0.95 + 0.05 * sin(t * 0.7));
 	col = mix(lensed, col, front);
 	ALBEDO = col;
 	// issue 3217: fade out well inside the quad (r = 1 is its inscribed circle) so no edge of it can show
