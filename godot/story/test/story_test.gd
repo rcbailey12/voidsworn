@@ -80,8 +80,14 @@ func t_data() -> void:
 	var S = StoryScript.new()
 	var other := StoryScript.new()
 	ok(is_same(S.V, other.V) and S.V.admirals.is_read_only() and is_same(S.SIT, other.SIT)
-		and S.SIT.by_enemy.sunward.meridian.is_read_only() and S.ADM.vex.is_read_only() and S.FACS.is_read_only(),
+		and S.SIT.by_enemy.sunward.meridian.is_read_only() and S.FACS.is_read_only(),
 		"story: shared catalogs are read-only down to the nested voice pools")
+	var original_name: String = S.admiral_name("vex")
+	other.ADM.vex.n = "Test Admiral"
+	other.ADM.erase("kassar")
+	ok(other.admiral_name("vex") == "Test Admiral" and not other.ADM.has("kassar")
+		and S.admiral_name("vex") == original_name and S.ADM.has("kassar"),
+		"story: editing an admiral name and trimming the roster affect only that Story instance")
 	other.career.P.history.append({"fac": "chorus"})
 	other.career.threat_rows.clear()
 	ok(S.career.P.history.is_empty() and not S.career.threat_rows.is_empty(), "story: profile and threat state are private")

@@ -60,7 +60,7 @@ static func _load_catalog() -> Dictionary:
 func _init() -> void:
 	V = _catalog.voices
 	SIT = _catalog.situations
-	ADM = _catalog.admirals
+	ADM = _catalog.admirals.duplicate(true) # Career can customize the roster and individual names.
 	FAC = _catalog.factions
 	FACS = _catalog.order
 	career.threat_rows = _catalog.heat.duplicate(true)
