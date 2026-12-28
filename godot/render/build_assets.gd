@@ -30,7 +30,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const GEN_VERSION := 3
 const ALBEDO_MEAN_VER := 1
 const SHIP_LOD_VER := 1
-const SHIP_TEX_VER := 1   # Issue 4929: role caps after full-resolution mip generation
+const SHIP_TEX_VER := 2   # Issue 4978: 4K hull ORM and 2K exterior emission
 const SHADER_BANK_VER := 1
 # Issue 4372: how a ship map's smaller mip levels are made. Colour averages light, not sRGB bytes, and roughness takes up
 # the relief its normal map loses (Toksvig). It is in the pool key of both and in every ship row: a hull built before it
@@ -2461,14 +2461,17 @@ class ShipSourceImages extends GLTFDocumentExtension:
 # Room separation only stamps fx_authored_interior later in the look bake.
 static func ship_map_cap(bm: BaseMaterial3D, prop: String) -> int:
 	var tags := bm.resource_name.get_slice(".", 0).to_lower().split("_")
-	if prop == "emission_texture" or "glow" in tags:
+	if "glow" in tags:
 		return 1024
 	var extras: Variant = bm.get_meta("extras", {})
 	if "inside" in tags or "interior" in tags or HULL.interior_material(bm) or (extras is Dictionary and extras.get("ps_inside", 0) == 1):
 		return 1024
-	if "parts" in tags or prop not in ["albedo_texture", "normal_texture"]:
+	if "parts" in tags:
 		return 2048
-	return 4096
+	if prop == "emission_texture":
+		return 2048 if "hull" in tags else 1024
+	# The hull's packed ORM (also imported as separate slots) must start at the normal's base mip.
+	return 4096 if "hull" in tags or prop in ["albedo_texture", "normal_texture"] else 2048
 
 
 # used_tex: null compresses inline (the gen/hi scenes, VS_SHARED_SHIP_TEX=0); a Dictionary takes each map from the gen/tex

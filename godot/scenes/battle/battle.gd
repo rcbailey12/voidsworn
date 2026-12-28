@@ -547,11 +547,12 @@ func _build_world() -> void:
 		if LOOK.fleet_lighting_enabled():
 			pano.set_shader_parameter("sun_dir", LOOK.sun_direction())
 			pano.set_shader_parameter("fleet_reflections", true)
+			pano.set_shader_parameter("studio_enabled", not title_backdrop)
 			pano.set_shader_parameter("fleet_reflections_v2", LOOK.ship_look_v2_enabled())   # issue 1777
 			pano.set_shader_parameter("fleet_shade_floor", LOOK.shade_spec_floor())   # issue 3020 r2
 		var sky := Sky.new()
 		sky.sky_material = pano
-		sky.radiance_size = Sky.RADIANCE_SIZE_512 if _cinema_enabled() else Sky.RADIANCE_SIZE_256
+		sky.radiance_size = Sky.RADIANCE_SIZE_256 if title_backdrop else WORLD_SKY.battle_radiance_size(str(args.get("quality", "max")))
 		env.sky = sky
 		if ResourceLoader.exists("res://world/world.gd") and not args.has("noworld"):
 			# issue 1434 (LOAD17 and LOAD19: the title's first frame 720 to 800 ms in the draw, no pipelines): the world
@@ -662,6 +663,11 @@ func _cinema_enabled() -> bool:
 		and (_jt(args.get("cinema", false)) or OS.get_environment("VS_BATTLE_CINEMA") == "1")
 
 
+static func sun_shadow_size(q: String) -> int:
+	if q == "max": return 8192
+	return 2048 if q == "low" else 4096
+
+
 func _apply_quality(q: String) -> void:
 	_shadow_low = q == "low"
 	var vp := get_viewport()
@@ -673,7 +679,7 @@ func _apply_quality(q: String) -> void:
 	# pipelines: the render buffers and their passes made again), so the backdrop leaves the viewport's AA as the menu
 	# had it (no write at all; Artoo on b21535a6), and stop_build still puts the saved state back
 	if title_backdrop:
-		RenderingServer.directional_shadow_atlas_set_size(2048 if q == "low" else 4096, true)   # the rest of apply_quality_to
+		RenderingServer.directional_shadow_atlas_set_size(sun_shadow_size(q), true)   # the rest of apply_quality_to
 	else:
 		apply_quality_to(vp, q, _jt(args.get("taa", false)), -1, str(args.get("battle_aa", "default")))
 		LOOK.apply_roughness_limiter(q == "max")
@@ -693,7 +699,7 @@ static func apply_quality_to(vp: Viewport, q: String, taa: bool, msaa := -1, aa 
 	# issue 1437 (item 8): the whole AA state every time (the viewport is the game's own, shared by every later screen
 	# and battle), so Low then Max no longer leaves FXAA on
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q == "low" and not fsr2 else Viewport.SCREEN_SPACE_AA_DISABLED
-	RenderingServer.directional_shadow_atlas_set_size(2048 if q == "low" else 4096, true)
+	RenderingServer.directional_shadow_atlas_set_size(sun_shadow_size(q), true)
 	# Temporal AA (settings, off by default as in the browser): Max and High only
 	vp.use_taa = taa and q != "low" and not fsr2
 	if fsr2:

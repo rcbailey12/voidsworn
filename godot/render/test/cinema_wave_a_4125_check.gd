@@ -79,9 +79,9 @@ func _check_sky_and_radiance() -> void:
 	w_max.quality = "max"
 	w_max.cinema = false
 	w_max.setting = SKY.setting({"rock": "stone", "planet": 4}, "sunward", "open", false, 4125)
-	w_max._make_sky(env_max, false)
-	_check(env_max.sky != null and env_max.sky.radiance_size == Sky.RADIANCE_SIZE_256,
-		"standard Max keeps sky radiance at 256")
+	w_max._make_sky(env_max, false, true)
+	_check(env_max.sky != null and env_max.sky.radiance_size == Sky.RADIANCE_SIZE_512,
+		"standard Max battle uses 512 radiance")
 	# Unrecognized caller of _configure_sky defaults to 1.0 / 1.0
 	w_max._configure_sky({"stage": 1, "star_style": "STB", "quality": "max"})
 	_check(is_equal_approx(float(w_max._sky_mat.get_shader_parameter("space_gain")), 1.0)
@@ -98,7 +98,8 @@ func _check_sky_and_radiance() -> void:
 	parent.add_child(w_bay)
 	w_bay.build_bay_sky(env_bay, {"sector": 1, "map": {"fac": "sunward", "biome": {"rock": "stone", "planet": 4}, "cols": []}},
 		Vector3(0.2, 0.1, -0.9).normalized(), 1080.0)
-	_check(is_equal_approx(float(w_bay._sky_mat.get_shader_parameter("space_gain")), 1.0)
+	_check(env_bay.sky.radiance_size == Sky.RADIANCE_SIZE_256 and not w_bay._sky_mat.get_shader_parameter("studio_enabled")
+		and is_equal_approx(float(w_bay._sky_mat.get_shader_parameter("space_gain")), 1.0)
 		and is_equal_approx(float(w_bay._sky_mat.get_shader_parameter("lobe_gain")), 1.0),
 		"Shipyard Bay build_bay_sky keeps space_gain 1.0 and lobe_gain 1.0")
 	# Campaign Map sky (build_campaign_map_sky) keeps space_gain 1.0 and lobe_gain 1.0
@@ -107,7 +108,8 @@ func _check_sky_and_radiance() -> void:
 	parent.add_child(w_map)
 	w_map.build_campaign_map_sky(env_map, {"sector": 1, "map": {"fac": "sunward", "biome": {"rock": "stone", "planet": 4}, "cols": [], "edges": []}},
 		{"bake": false, "prime_planet": false, "quality": "max"})
-	_check(is_equal_approx(float(w_map._sky_mat.get_shader_parameter("space_gain")), 1.0)
+	_check(env_map.sky.radiance_size == Sky.RADIANCE_SIZE_256 and not w_map._sky_mat.get_shader_parameter("studio_enabled")
+		and is_equal_approx(float(w_map._sky_mat.get_shader_parameter("space_gain")), 1.0)
 		and is_equal_approx(float(w_map._sky_mat.get_shader_parameter("lobe_gain")), 1.0),
 		"Campaign Map build_campaign_map_sky keeps space_gain 1.0 and lobe_gain 1.0")
 
@@ -117,9 +119,9 @@ func _check_sky_and_radiance() -> void:
 	w_cin.quality = "max"
 	w_cin.cinema = true
 	w_cin.setting = w_max.setting
-	w_cin._make_sky(env_cin, false)
+	w_cin._make_sky(env_cin, false, true)
 	_check(env_cin.sky != null and env_cin.sky.radiance_size == Sky.RADIANCE_SIZE_512,
-		"Cinema Max raises sky radiance to 512")
+		"Cinema Max also uses 512 radiance")
 	# Battle build() wires battle space_gain 0.65 and lobe_gain 0.5 into _sky_player_cfg
 	var env_b := Environment.new()
 	var w_b := WORLD.new()
@@ -127,10 +129,12 @@ func _check_sky_and_radiance() -> void:
 	w_b.slice_yield = false
 	w_b.build({"map": {}, "terrain": {}, "units": [], "round": 1},
 		{"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "hex_world": func(q: int, r: int) -> Vector3: return Vector3(q * 17.32, 0.0, r * 15.0),
-		"environment": env_b, "quality": "max", "cinema": true, "seed": 4125})
-	_check(is_equal_approx(float(w_b._sky_mat.get_shader_parameter("space_gain")), 0.65)
+		"environment": env_b, "quality": "max", "cinema": false, "seed": 4125})
+	_check(env_b.sky.radiance_size == SKY.battle_radiance_size(w_b.quality)
+		and w_b._sky_mat.get_shader_parameter("studio_enabled") == true
+		and is_equal_approx(float(w_b._sky_mat.get_shader_parameter("space_gain")), 0.65)
 		and is_equal_approx(float(w_b._sky_mat.get_shader_parameter("lobe_gain")), 0.5),
-		"battle World.build() sets space_gain 0.65 and lobe_gain 0.5")
+		"standard World.build() binds studio reflections with space_gain 0.65 and lobe_gain 0.5")
 	parent.free()
 
 
