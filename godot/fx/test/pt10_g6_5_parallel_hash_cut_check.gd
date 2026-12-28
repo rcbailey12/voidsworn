@@ -11,11 +11,12 @@ const FX := preload("res://fx/fx.gd")
 const GATE := preload("res://fx/fx_upload_gate.gd")
 const CACHE := DEATH.CUT_CACHE
 const HOLDER := 4968   # whose live fight the CPU slots are
-# [name, the pool, the hold, whether an entry is on disk]
+# [name, the pool, the hold, whether an entry is on disk]. A hit reads the entry an arm above it left. A miss empties the
+# store first, and a battle left on a miss writes no entry, so that arm comes last.
 const ARMS := [["one thread, miss", "serial", "", false], ["beside, miss", "", "look", false], ["beside, hit", "", "cut", true],
 	["no lane, miss", "taken", "", false], ["no lane, hit", "taken", "", true], ["VS_DESTRUCT_LANES=0, hit", "off", "", true],
 	["full pool, miss", "full", "", false], ["full pool, hit", "full", "", true], ["no CPU slot, hit", "busy", "", true],
-	["battle left", "", "leave", false], ["battle left on a hit", "", "left hit", true]]
+	["battle left on a hit", "", "left hit", true], ["battle left", "", "leave", false]]
 const BESIDE := 24   # look-ups that must run on a helper: six factions, an opening miss and hit and a plain miss and hit
 var failures := 0
 var beside_runs := 0
@@ -43,11 +44,14 @@ class Probe extends DEATH.CutWork:
 		super(refine, classify, pack)
 		match hold:
 			"look": _until(func() -> bool: return key_ms > 0.0)
-			"cut": _until(own_abort.cancelled)
+			"cut", "left hit": _until(own_abort.cancelled)
 			"leave": battle.cancel()
-			"left hit":
-				_until(own_abort.cancelled)
-				battle.cancel()
+
+	# A hit's first step once its pieces are in hand, before they show. No surface can leave the battle there: a quick look-up
+	# stops the cut before one is timed.
+	func forget_cut_times() -> void:
+		super()
+		if hold == "left hit": battle.cancel()
 
 
 # A battle left after so many more looks at its abort.
@@ -204,6 +208,9 @@ func _arm(label: String, inputs: Dictionary, pool: String, hold: String, stored:
 	work.skip_lods()
 	work.hold = hold if beside else ""
 	if not stored: _forget()
+	if CACHE.entries().size() != int(stored):   # said here, not after a 20 s wait for a hit that cannot come
+		_check(false, label + ": the store starts with its entry on a hit, empty on a miss")
+		return want
 	CACHE.reset_counts()
 	DEATH.take_cut_helper_work()
 	DEATH.cut_serial = pool == "serial"
@@ -230,6 +237,7 @@ func _arm(label: String, inputs: Dictionary, pool: String, hold: String, stored:
 	FX.drain_retired()   # joins the helper's task and lands the entry
 	_check(work.held and lanes == 0 and FX.retired_count() == 0, label + ": no wait ran out, and every lane and helper is back")
 	if work.hold in ["leave", "left hit"]:
+		_check(work.battle.cancelled() and work.disk_hit == stored and CACHE.count("hits") == int(stored), label + ": left with%s stored pieces in hand" % ("" if stored else "out"))
 		_check(not work.base_ready() and not work.sealed and CACHE.entries().size() == int(stored), label + ": the cut stops, shows nothing and writes nothing")
 		_check(not work.own_abort.publish_base(work, [], [] as Array[ArrayMesh]), label + ": its own abort shows nothing either")
 		return want
