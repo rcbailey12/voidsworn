@@ -19,6 +19,7 @@ const TAG := Vector4i(MAGIC, -1, 0, 0)
 const K_REF := 1          # Vector4i(MAGIC, index, K_REF, 0): a reference to container <index>
 const K_MARK := 7         # the temporary last element of an Array being packed
 const K_TYPED := 9        # first element of a typed Array node: [Vector4i(MAGIC, builtin, K_TYPED, 0), values...]
+const MAX_SIZE := 16 * 1024 * 1024   # issue 4987: far above any real save (the largest saved battle state is about 230 KB of text)
 
 # -> {"bytes": PackedByteArray, "containers": int, "dropped": int} or {"error": String}
 static func pack(root) -> Dictionary:
@@ -82,23 +83,41 @@ static func _enc(v, ctx: Dictionary):
 			ctx["err"] = "a value of type %s cannot be saved" % type_string(typeof(v)); return null
 	return v   # numbers, strings, StringNames, vectors and packed arrays are values: var_to_bytes keeps them exactly
 
+# Issue 4987: true for a value pack() never writes, so a damaged save is refused before anything is linked: a container or an object
+# that is not a reference, a mark of another kind, or a reference to a container that is not there (a negative one would find another).
+static func _damaged(v, count: int) -> bool:
+	if _is_mark(v): return v.z != K_REF or v.y < 0 or v.y >= count
+	return typeof(v) in [TYPE_DICTIONARY, TYPE_ARRAY, TYPE_OBJECT, TYPE_CALLABLE, TYPE_SIGNAL, TYPE_RID]
+
 # -> {"root": Variant} or {"error": String}
 static func unpack(bytes: PackedByteArray, size: int) -> Dictionary:
 	if bytes.is_empty(): return {"error": "empty snapshot"}
+	if size <= 0 or size > MAX_SIZE: return {"error": "snapshot does not unpack"}   # decompress() allocates this much first
 	var raw := bytes.decompress(size, FileAccess.COMPRESSION_ZSTD)
 	if raw.size() != size: return {"error": "snapshot does not unpack"}
 	var top = bytes_to_var(raw)
 	if not (top is Array and top.size() == 2 and top[1] is Array): return {"error": "snapshot has the wrong shape"}
 	var nodes: Array = top[1]
+	var count := nodes.size()
+	if _damaged(top[0], count): return {"error": "snapshot has the wrong shape"}
 	var made := []
-	made.resize(nodes.size())
-	for i in range(nodes.size()):   # the containers first, so references (and cycles) can point at any of them
+	made.resize(count)
+	for i in range(count):   # the containers first, so references (and cycles) can point at any of them
 		var nd = nodes[i]
-		if nd is Dictionary: made[i] = {}
+		var damage := {"error": "snapshot container %d is damaged" % i}
+		if nd is Dictionary:
+			for k in nd:
+				if _is_mark(k) or _damaged(k, count) or _damaged(nd[k], count): return damage
+			made[i] = {}
 		elif nd is Array:
-			if not nd.is_empty() and _is_mark(nd[0]) and nd[0].z == K_TYPED: made[i] = Array([], nd[0].y, &"", null)
-			else: made[i] = []
-		else: return {"error": "snapshot container %d is damaged" % i}
+			var typed: bool = not nd.is_empty() and _is_mark(nd[0]) and nd[0].z == K_TYPED
+			var elem: int = nd[0].y if typed else TYPE_NIL
+			if typed and (elem <= TYPE_NIL or elem >= TYPE_MAX or elem == TYPE_OBJECT): return damage
+			for j in range(1 if typed else 0, nd.size()):
+				if _damaged(nd[j], count): return damage
+				if typed and typeof(nodes[nd[j].y] if _is_mark(nd[j]) else nd[j]) != elem: return damage
+			made[i] = Array([], elem, &"", null) if typed else []
+		else: return damage
 	for i in range(nodes.size()):
 		var nd = nodes[i]
 		if nd is Dictionary:
