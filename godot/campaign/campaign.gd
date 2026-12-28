@@ -4533,7 +4533,8 @@ func _assign_next_hunter(prev: Dictionary) -> void:
 	if not jt(prev.get("dead")):
 		slots[i] = prev["fac"]
 		return
-	for fac in slots.slice(i) + RUN.get("foes", []) + RUN_FACTIONS:
+	var foes: Array = RUN["foes"] if RUN.get("foes") is Array else []
+	for fac in slots.slice(i) + foes + RUN_FACTIONS:
 		if fac == RUN["fac"] or fac == prev["fac"] or not HUNTER_FAC.has(fac): continue
 		if jt(RUN["hunters"].get(fac, {}).get("dead")): continue
 		slots[i] = fac
@@ -4883,7 +4884,7 @@ func _settle_hunter_battle(result: String, flagDead: bool, o: Dictionary, out: A
 			N["revived"] = true
 			hunterScar(or_(o.get("cause"), "big"))
 			hunterSignature("revive", N)
-			back = RUN["sector"] == 3
+			back = float(RUN["sector"]) >= 3
 			if back: N["met"] = 2
 			var purpose := "for one last fight" if back else "to follow you into the next sector"
 			out.append(hunterSay(hunterFull() + "'s flagship is destroyed, and then the wreck begins to move. He is reassembling " + purpose + ".", N))

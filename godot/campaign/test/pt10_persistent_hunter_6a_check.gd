@@ -107,3 +107,14 @@ func _legacy() -> void:
 	c.ACT_continueRun()
 	c._advance_sector()
 	check(c.hunterRead().name == n.name and c.hunterRead().scars == 1 and c.RUN.hunterAssign[1] == n.fac, "legacy Continue preserves pursuit")
+	# A repaired run may have only the original assignment and no seeded foe list.
+	c.RUN.hunterAssign = [n.fac]
+	c.RUN.foes = null
+	c.saveRun()
+	c.load_save_text(c.save_text())
+	c.ACT_continueRun()
+	check(c.RUN.foes == null and c.RUN.hunterAssign == [n.fac], "Continue with a short draw and null foes")
+	c.hunterAfterBattle("win", true)
+	c._advance_sector()
+	var successor = c.hunterRead()
+	check(c.RUN.sector == 3 and successor.fac not in [n.fac, c.RUN.fac] and not successor.dead, "legacy kill brings a living successor")
