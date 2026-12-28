@@ -167,10 +167,14 @@ func _upgrades() -> void:
 		c.RUN.keystone = id
 		c.RUN.erase("keystoneII")
 		battle.RUN = c.RUN
-		var before: Dictionary = battle.derive(ship).fx
+		var before_s: Dictionary = battle.derive(ship)
+		var before: Dictionary = before_s.fx
 		c.RUN.keystoneII = true
-		var after: Dictionary = battle.makeUnit("player", ship.tpl, {"ship": ship, "preview": true}).fx
+		var u_after: Dictionary = battle.makeUnit("player", ship.tpl, {"ship": ship, "preview": true})
+		var after: Dictionary = u_after.fx
 		check(before != after and after == c.derive(ship).fx and after == battle.derive(ship).fx, id + " real combat effect, no stacking")
+		if id == "d_ironbrood":
+			check(u_after.hullRegen > before_s.hullRegen and u_after.hullRegen == c.derive(ship).hullRegen, id + " Mk II raises unit hullRegen")
 		check(battle.makeUnit("enemy", ship.tpl, {"preview": true}).fx.is_empty(), id + " no enemy bonus")
 
 func _cards() -> void:

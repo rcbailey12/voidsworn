@@ -179,6 +179,21 @@ func _test_d_ironbrood() -> void:
 	R.startSideTurn("player")
 	check(is_equal_approx(adj_mul, 0.85) and is_equal_approx(far_mul, 1.0) and is_equal_approx(healed, want_heal) and is_equal_approx(float(a["hp"]), hp_pyre),
 		"d_ironbrood: lineGuard 0.85 adjacent (1.0 apart), startSideTurn heals %.0f hull, blocked by pyre" % want_heal)
+	var mk2_ship: Dictionary = R.newShip("h_picket", false); mk2_ship["mk"] = 2
+	R.RUN["keystone"] = "d_ironbrood"; R.RUN.erase("keystoneII")
+	var u_mk1: Dictionary = R.makeUnit("player", "h_picket", {"ship": mk2_ship, "preview": true})
+	R.RUN["keystoneII"] = true
+	var u_mk2: Dictionary = R.makeUnit("player", "h_picket", {"ship": mk2_ship})
+	R.B["units"].append(u_mk2)
+	u_mk2["hp"] = 20.0; u_mk2["pyre"] = false
+	R.startSideTurn("player")
+	var mk2_healed: float = float(u_mk2["hp"]) - 20.0
+	mk2_ship["mods"] = ["damcon", "damcon", "damcon", "damcon", "damcon"]
+	var u_cap: Dictionary = R.makeUnit("player", "h_picket", {"ship": mk2_ship, "preview": true})
+	check(is_equal_approx(float(u_mk1["maxHp"]), 48.0) and is_equal_approx(float(u_mk1["hullRegen"]), 2.0)
+		and is_equal_approx(float(u_mk2["hullRegen"]), 4.0) and is_equal_approx(mk2_healed, 4.0)
+		and is_equal_approx(float(u_cap["hullRegen"]), 12.0),
+		"d_ironbrood Mk II: 48-hull picket hullRegen %.0f->%.0f, turn heal %.0f, capped at %.0f" % [float(u_mk1["hullRegen"]), float(u_mk2["hullRegen"]), mk2_healed, float(u_cap["hullRegen"])])
 
 
 func _test_d_deadlock() -> void:
@@ -286,6 +301,24 @@ func _test_d_arcflash() -> void:
 			break
 	check(broke and fire_t >= 2 and fire_d >= 12.0 and is_equal_approx(adj_dmg, 15.0) and is_equal_approx(far_dmg, 0.0) and aoe and stat >= 1,
 		"d_arcflash: ignites (%d turns, %.0f dmg), blasts 1-hex adj for %.0f (2-hex %.0f), aoe_blast=%s, stat=%d" % [fire_t, fire_d, adj_dmg, far_dmg, aoe, stat])
+	var chain_ok := false
+	for seed_val in range(1, 20):
+		var sc := _battle(["warden"], [{"id": "d_arcflash", "r": 0}, {"id": "e_chain", "r": 0}], ["h_picket", "h_picket"], seed_val)
+		var uc: Dictionary = sc[0][0]; var c0: Dictionary = sc[1][0]; var c1: Dictionary = sc[1][1]
+		_put(uc, 6, 8, 0); _put(c0, 8, 8, 3); _put(c1, 9, 8, 3)
+		uc["aim"] = 100.0; uc["weapons"][0]["shots"] = 1; uc["weapons"][0]["dmg"] = 3.0; uc["weapons"][0]["pierce"] = 0.0
+		c0["ev"] = 0.0; c0["shp"] = 2.0; R.syncShields(c0); c0["maxHp"] = 500.0; c0["hp"] = 10.0
+		c1["maxHp"] = 500.0; c1["hp"] = 10.0
+		R.fireWeapon(uc, 0, c0)
+		if float(c0["shp"]) <= 0.5:
+			var kb0: Array = R.B.get("combat_events", []).filter(func(ev): return ev.get("target_ship_id") == c0["id"] and R.jt(ev.get("is_killing_blow")))
+			var kb1: Array = R.B.get("combat_events", []).filter(func(ev): return ev.get("target_ship_id") == c1["id"] and R.jt(ev.get("is_killing_blow")))
+			var bad_chain: bool = R.B.get("combat_events", []).any(func(ev): return str(ev.get("weapon_id", "")) == "chain_boom" and (ev.get("target_ship_id") == c0["id"] or ev.get("target_ship_id") == c1["id"]))
+			chain_ok = R.jt(c0.get("dead")) and R.jt(c1.get("dead")) and kb0.size() == 1 and kb1.size() == 1 \
+				and str(kb0[0].get("weapon_id", "")) == "arc_flash" and float(kb0[0].get("hull_applied", 0.0)) > 0.0 \
+				and str(kb1[0].get("weapon_id", "")) == "arc_flash" and float(kb1[0].get("hull_applied", 0.0)) > 0.0 and not bad_chain
+			break
+	check(chain_ok, "d_arcflash + e_chain: both 10-hull ships credited to arc_flash (>0 hull), no zero-damage chain_boom credit")
 
 
 func _test_d_predator() -> void:
@@ -345,6 +378,23 @@ func _test_d_apexrush() -> void:
 		and heal_ev and stat >= 1 and ok2 and is_equal_approx(float(est2["ramHeal"]), 0.0)
 		and is_equal_approx(float(u2["hp"]), hp2_0 - float(est2["recoil"])),
 		"d_apexrush: +1 speed, ram heals %.0f hull (forecast %.0f, pyre %.0f), ram_heal=%s, stat=%d" % [want_heal, float(est["ramHeal"]), float(est2["ramHeal"]), heal_ev, stat])
+	var s3 := _battle(["warden"], [{"id": "d_apexrush", "r": 0}], ["h_picket"])
+	var u3: Dictionary = s3[0][0]; var foe3: Dictionary = s3[1][0]
+	_put(u3, 6, 8, 0); _put(foe3, 8, 8, 3); foe3["maxHp"] = 500.0; foe3["hp"] = 500.0
+	u3["maxHp"] = 46.0; u3["hp"] = 5.0; u3["fx"]["lastStand"] = 1.0; u3["usedLastStand"] = false; u3["pyre"] = false
+	var est3: Dictionary = R.ramRunEstimate(u3, R.ramInfo(u3))
+	var ok3: bool = R.ramUnit(u3)
+	var s4 := _battle(["warden"], [{"id": "d_apexrush", "r": 0}], ["h_picket"])
+	var u4: Dictionary = s4[0][0]; var foe4: Dictionary = s4[1][0]
+	_put(u4, 6, 8, 0); _put(foe4, 8, 8, 3); foe4["maxHp"] = 500.0; foe4["hp"] = 500.0
+	u4["maxHp"] = 46.0; u4["hp"] = 5.0; u4["fx"]["lastStand"] = 1.0; u4["usedLastStand"] = true; u4["pyre"] = false
+	var est4: Dictionary = R.ramRunEstimate(u4, R.ramInfo(u4))
+	var ok4: bool = R.ramUnit(u4)
+	check(ok3 and float(est3["recoil"]) >= 5.0 and is_equal_approx(float(est3["ramHeal"]), 6.0)
+		and not R.jt(u3.get("dead")) and R.jt(u3.get("usedLastStand")) and is_equal_approx(float(u3["hp"]), 7.0)
+		and ok4 and float(est4["recoil"]) >= 5.0 and is_equal_approx(float(est4["ramHeal"]), 0.0)
+		and R.jt(u4.get("dead")),
+		"d_apexrush Last Stand: unused forecasts %.0f (hp=%.0f), spent forecasts %.0f (dead=%s)" % [float(est3["ramHeal"]), float(u3["hp"]), float(est4["ramHeal"]), R.jt(u4.get("dead"))])
 
 
 func _test_d_solarlance() -> void:

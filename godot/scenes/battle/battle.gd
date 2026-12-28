@@ -5724,7 +5724,7 @@ static func volley_end(evs: Array, i: int) -> int:
 # hits walking back from itself, the last victim first; a hit a volley already plays, or one another blast claimed, is not
 # its own. A blast with no hit of its own (the ion pulse) is not listed and plays where the rules put it.
 const BLAST_WALK_STOPS := ["activation", "round", "side", "move", "undo"]
-const QUIET_BLASTS := ["chain_boom", "pyre_nova", "ram_splash"]   # their hits carry the blast's kind (rules.gd _quietHit)
+const QUIET_BLASTS := ["chain_boom", "pyre_nova", "ram_splash", "arc_flash"]   # their hits carry the blast's kind (rules.gd _quietHit)
 static func blast_leads(evs: Array) -> Dictionary:
 	var out := {}
 	if not evs.any(func(e): return e["t"] == "aoe_blast"):

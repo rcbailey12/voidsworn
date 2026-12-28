@@ -697,7 +697,12 @@ const KEYSTONE_II := {
 }
 static func withKeystone(stats: Dictionary, run, caps: Dictionary) -> Dictionary:
 	if run != null and run.get("keystoneII") == true and KEYSTONE_II.has(run.get("keystone")):
-		stats.fx = Derive.sum_fx([stats.fx, KEYSTONE_II[run.keystone][0]], caps)
+		var prev_pct: float = float(Derive.z0(stats["fx"].get("hullRegenPct")))
+		stats["fx"] = Derive.sum_fx([stats["fx"], KEYSTONE_II[run["keystone"]][0]], caps)
+		var next_pct: float = float(Derive.z0(stats["fx"].get("hullRegenPct")))
+		if next_pct != prev_pct:
+			var mh: float = float(stats["maxHp"])
+			stats["hullRegen"] = float(stats["hullRegen"]) - float(JSM.jsround(prev_pct * mh)) + float(JSM.jsround(next_pct * mh))
 	return stats
 
 func derive(ship: Dictionary) -> Dictionary:
@@ -4598,6 +4603,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 			if (jt(w.get("ion")) or w.get("k") == "lance") and res.shield > 0: hunterTrip("ion")
 			if jt(o.get("torp")): hunterTrip("torp")
 		if jt(u.get("hunter")) and t["side"] == "player" and not jt(u.get("isSq")) and hdist(u, t) <= 2: hunterTrip("brawl")
+	var bf_kill := []
 	if res.shield > 0:
 		flt(t, "−" + ns(res.shield) + " shield", "#62ccff", -18)
 		if t["shMax"] > 0 and float(z0(t.get("shp"))) <= 0.5 and shBefore > 0.5:
@@ -4626,9 +4632,9 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 					if not jt(t["st"].get("fire")) or bfd >= z0(t["st"].get("fireDmg")): _combat_status(t, "fire", af_o)
 					t["st"]["fire"] = max(z0(t["st"].get("fire")), bft); t["st"]["fireDmg"] = max(t["st"]["fireDmg"] if jt(t["st"].get("fireDmg")) else 6, bfd)
 					emit({"t": "burning", "unit": t["id"]}); _emit_status_apply(t, "fire", int(t["st"]["fire"]), float(t["st"]["fireDmg"]))
-				var bf_near := []; var bf_tgts := []; var bf_kill := []
+				var bf_near := []; var bf_tgts := []
 				for x in B["units"]:
-					if not jt(x.get("dead")) and not jt(x.get("treeOff")) and x["side"] == t["side"] and hdist(x, t) <= 1: bf_near.append(x)
+					if not jt(x.get("dead")) and not jt(x.get("treeOff")) and x["side"] == t["side"] and hdist(x, t) <= 1 and float(x["hp"]) > 0.0: bf_near.append(x)
 				for x in bf_near:
 					var bl := _hull_loss(x, bb); var bh := _take_hull(x, bl, af_o)
 					_quietHit(u, x, bl["hull"], bh, "arc_flash")
@@ -4638,11 +4644,6 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 					elif x["hp"] <= 0: bf_kill.append([x, bh])
 				if not bf_tgts.is_empty(): emit_structured({"t": "aoe_blast", "kind": "arc_flash", "origin": {"q": int(t["q"]), "r": int(t["r"])}, "faction": str(u["fac"]), "targets": bf_tgts})
 				boonFx(t, "d_arcflash", "-" + ns(bb), -68)
-				var bf_held := _end_hold; _end_hold = bf_held or t["hp"] <= 0
-				for pair in bf_kill:
-					if not jt(pair[0].get("dead")): killUnit(pair[0], o["by"] if o.get("by") != null else u, false, pair[1])
-				_end_hold = bf_held
-				if not bf_held and jt(t.get("dead")): checkEnd()
 	if res.hull > 0: flt(t, "−" + ns(res.hull) + " hull", "#ffd27a" if res.crits else "#ffae42", 0)
 	if res.hits == 0: flt(t, "Near miss" if jt(o.get("burst")) else "Miss", "#9a9384", 0)   # issue 3111: a torpedo burst still lands
 	if jt(res.crits): flt(t, "Critical", "#f0b35a", 18)
@@ -4676,10 +4677,18 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 			t["dealt"] = z0(t.get("dealt")) + rp; _quietHit(t, u, rp, reply, "riposte"); boonFx(u, "i_brace", "−" + ns(rp), -40)
 			emit_structured({"t": "reflect", "unit": u["id"], "from": t["id"], "kind": "riposte", "hull": rp, "hp": u["hp"]})
 			if u["hp"] <= 0:
-				_end_hold = held or t["hp"] <= 0   # issue 4552: the shot and the reply kill each other in one blow
+				_end_hold = held or t["hp"] <= 0 or not bf_kill.is_empty()   # issue 4552: the shot and the reply kill each other in one blow
 				killUnit(u, t, false, reply)
+	var killer = o["by"] if o.get("by") != null else u
+	var defer_bf := not bf_kill.is_empty()
+	var def0 := deferred.size()
+	if defer_bf: _end_hold = true
 	if t["hp"] <= 0:
-		t["killCause"] = killCauseOf(w, t); killUnit(t, o["by"] if o.get("by") != null else u, false, fatal, w["k"] == "flak" and jt(t.get("isSq")) and not jt(u.get("isSq")))
+		t["killCause"] = killCauseOf(w, t); killUnit(t, killer, defer_bf, fatal, w["k"] == "flak" and jt(t.get("isSq")) and not jt(u.get("isSq")))
+	for pair in bf_kill:
+		if not jt(pair[0].get("dead")): killUnit(pair[0], killer, true, pair[1])
+	while deferred.size() > def0:
+		var c_tail: Callable = deferred.pop_at(def0); c_tail.call()
 	if _end_hold != held:
 		_end_hold = held; checkEnd()
 	return true
@@ -4729,6 +4738,7 @@ func ramEstimate(u, t, run = null) -> Dictionary:
 	var recoil: float = 0.0 if rch > 0 else float(JSM.jsround(base * (0.35 if jt(RAM_FAC.get(u["fac"])) else 0.5) * clamp_(float(t["size"]) / u["size"], 0.5, 1.6) * (1.0 - u["armor"] * 0.5) * (1.0 - min(1, z0(f.get("ramGuard")))) * (riderN("grax") if (u["side"] == "player" and riderOn("grax")) else 1.0)))   # issue 1651 Grax rider: half recoil
 	var rh: float = float(z0(f.get("ramHeal")))
 	var ram_heal := 0.0; var hp_post: float = float(u["hp"]) - recoil
+	if hp_post <= 0.0: hp_post = _death_save_hp(u)
 	if rh > 0.0 and hp_post > 0.0 and not jt(u.get("pyre")):
 		if u["side"] == "player" and jt(u.get("pflag")) and capM3("warlordRun"):
 			hp_post += minf(float(u["maxHp"]) - hp_post, float(JSM.jsround(float(u["maxHp"]) * 0.1)))
@@ -4879,9 +4889,19 @@ func ramUnit(u) -> bool:
 		objAfterMove(u)
 	checkEnd(); return true
 # Issue 4296: the two saves killUnit always grants. The Legion rise is a real loss and the reassemble roll can fail.
+func _death_save_hp(t) -> float:
+	var tfx: Dictionary = t["fx"] if t.get("fx") is Dictionary else {}
+	if jt(tfx.get("lastStand")) and not jt(t.get("usedLastStand")):
+		var is_unb := jt(tfx.get("unbreakable"))
+		var has_perk: bool = t.get("ship") is Dictionary and t["ship"].get("cap") is Dictionary and (t["ship"]["cap"].get("perks") is Array) and t["ship"]["cap"]["perks"].has("laststand")
+		var hp: float = float(max(1, JSM.jsround(float(t["maxHp"]) * 0.2))) if (is_unb and has_perk) else 1.0
+		if is_unb and jt(tfx.get("standHull")): hp += float(JSM.jsround(float(t["maxHp"]) * float(tfx["standHull"])))
+		return hp
+	if t["side"] == "player" and not jt(t.get("isSq")) and jt(runFx().get("revive")) and B != null and not jt(B.get("reviveUsed")):
+		return float(JSM.jsround(float(t["maxHp"]) * 0.25))
+	return 0.0
 func _death_save_ready(t) -> bool:
-	if jt(g(t.get("fx"), "lastStand")) and not jt(t.get("usedLastStand")): return true
-	return t["side"] == "player" and not jt(t.get("isSq")) and jt(runFx().get("revive")) and not jt(B.get("reviveUsed"))
+	return _death_save_hp(t) > 0.0
 func _ai_ram_worthwhile(u, target, hit: Dictionary) -> bool:
 	# Issue 4189: price the same contact for setup, Overburn and the final decision.
 	if hit.recoil >= u.hp:
