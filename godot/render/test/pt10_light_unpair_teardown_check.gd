@@ -131,7 +131,7 @@ func _check_stage_in() -> void:
 	host.add_child(sibling_b)
 	var added_after_insert: int = added_events[0]
 
-	_check(mi.layers == STAGE_IN.BIT and mi.has_meta(STAGE_IN.META) and int(mi.get_meta(STAGE_IN.META)) == 1,
+	_check(mi.layers == STAGE_IN.BIT and mi.has_meta(STAGE_IN.META) and int(mi.get_meta(STAGE_IN.META, 0)) == 1,
 		"StageIn._added stages new GeometryInstance3D on BIT and records original layers")
 	_check(mi.enters == 1 and mi.exits == 0 and mi.readies == 1 and mi.owner == host and mi.get_index() == want_idx,
 		"StageIn._added preserves _enter_tree/_exit_tree/_ready, owner, and sibling index")
@@ -236,7 +236,7 @@ func _check_look_rim() -> void:
 		and wreck.enters == 1 and wreck.exits == 0 and wreck.readies == 1
 		and wreck.owner == host and wreck.get_index() == wreck_idx,
 		"LookRim._mark_dead moves wreck off rim layers onto FRONT_LAYER with zero tree churn")
-	_check(staged_wreck.layers == STAGE_IN.BIT and int(staged_wreck.get_meta(STAGE_IN.META)) == (1 | LOOK.FRONT_LAYER),
+	_check(staged_wreck.layers == STAGE_IN.BIT and int(staged_wreck.get_meta(STAGE_IN.META, 0)) == (1 | LOOK.FRONT_LAYER),
 		"LookRim._mark_dead preserves StageIn staging bit and updates saved meta")
 	_check(loose_piece.layers == (1 | RIM.WRECK_FRONT_LAYER),
 		"LookRim._mark_dead routes wreck_piece onto WRECK_FRONT_LAYER")
