@@ -49,6 +49,7 @@ func heat_keys(level: float) -> Array:
 func loss_case(kills: int, level: float, top_up: float, tag: String) -> void:
 	C.rng.rnd_seed(3786)
 	C.META = C.migrateMeta(C.defaultMeta()); C.META["opts"]["playtestAll"] = false; C.META["renown"] = 20
+	C.META["stats"]["losses"] = 1   # issue 4905: a fresh profile's first run has its own floor of 15
 	C.tel_log.clear(); C.RUN = null; C.SAVED_RUN = null
 	C.newRun("vex", "sunward")
 	var R = C.RUN
