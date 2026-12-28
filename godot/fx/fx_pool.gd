@@ -588,6 +588,9 @@ class Pictures:
 			if mat != null and mat.shader != null:
 				for u in _names(mat.shader):
 					mat.set_shader_parameter(u, null)
+				# One bank serves all death sheets. Only some of them bind a relief map on take.
+				if base_key == "death_vfx":
+					mat.set_shader_parameter("normal_map", null)
 		free.append(mi)
 		if not free_by_key.has(key):
 			free_by_key[key] = free

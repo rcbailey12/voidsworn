@@ -4515,9 +4515,10 @@ uniform vec3 grow = vec3(0.0, 0.0, -1.0);
 uniform float half_span = 1.0;
 uniform float tear_gain = 1.0;
 uniform float width = 0.1;
-uniform float straight = 0.0;
 uniform vec3 tip = vec3(1.0, 0.94, 0.82);
 uniform vec3 ember = vec3(1.0, 0.36, 0.07);
+uniform vec3 tip_col = vec3(1.0);
+uniform vec3 pigment = vec3(1.0);
 // Issue 3887 (RULEBOOK 6.9a): the line's body is the authored torn-seam mask (assets/fx/torn_seam: red the hot core and
 // shard edges, alpha the heat halo), bound by fx.mat. Code only places it along the cut and runs its heat.
 uniform sampler2D seam_art : hint_default_transparent, filter_linear_mipmap, repeat_enable;
@@ -4546,34 +4547,21 @@ vec3 molten_seam(vec2 uv, vec2 span) {
 	float heat = smoothstep(span.x, max(span.y, span.x + 0.001), scene_t);
 	float pulse = 1.0 + 0.035 * (1.0 - fx_calm) * sin(scene_t * 14.0);
 	float core = art.r * art.a;
-	vec3 metal = mix(ember * vec3(0.8, 0.35, 0.12), ember, heat);
-	return mix(metal, tip * 1.65, core * heat) * (0.35 + core) * art.a * pulse * heat * mix(1.0, 0.60, fx_calm);
+	vec3 rim = edge_strip ? pigment : ember;
+	vec3 peak = edge_strip ? tip_col : tip;
+	// Only Sunward warms from orange. Blue arcs and violet tears stay in their own hue even at low heat.
+	vec3 cool = rim * 0.35;
+	if (molten) { cool = rim * vec3(0.8, 0.35, 0.12); }
+	vec3 metal = mix(cool, rim, heat);
+	return mix(metal, peak * 1.65, core * heat) * (0.35 + core) * art.a * pulse * heat * mix(1.0, 0.60, fx_calm);
 }
 vec3 tear_line(vec3 at, vec3 axis, vec2 open, float pxw) {
-	float u = (scene_t - open.x) / max(open.y - open.x, 0.0001);
-	if (u <= 0.0) { return vec3(0.0); }
+	if (scene_t <= open.x) { return vec3(0.0); }
 	float w = max(width, pxw * 3.2);
-	if (molten) {
-		float across = dot(cut_p - at, axis) / (w * 8.0);
-		if (abs(across) >= 0.5) { return vec3(0.0); }
-		vec2 uv = vec2(seam_u(cut_p), 0.5 + across);
-		return molten_seam(uv, open);
-	}
-	float wig = (1.0 - straight) * (sin(dot(cut_p, vec3(1.7, 8.3, 5.1))) * 0.6 + sin(dot(cut_p, vec3(5.3, 2.9, 11.7))) * 0.4);
-	float sd = dot(cut_p - at, axis) + wig * w * 0.9;
-	float s = dot(cut_p - at, grow) / max(half_span, 0.001);
-	float front = mix(-1.15, 1.15, clamp(u, 0.0, 1.0));
-	float behind = front - s;
-	if (behind < 0.0) { return vec3(0.0); }
-	// the mask spans four widths either side of the line and tiles every 14 widths along it
-	vec4 art = texture(seam_art, vec2(dot(cut_p - at, grow) / (w * 14.0), clamp(0.5 + sd / (w * 8.0), 0.0, 1.0)));
-	float core = art.r * art.a;
-	float halo = art.a;
-	float hot = exp(-behind * behind / 0.04) * (1.0 - smoothstep(1.0, 1.25, u));
-	float age = clamp(behind / 2.3, 0.0, 1.0);
-	vec3 c = mix(ember * 1.4, ember * vec3(0.7, 0.45, 0.35), age);
-	c = mix(c, tip * 2.4, hot);
-	return c * (core * 3.6 + halo * 0.9) * smoothstep(0.0, 0.06, u);
+	float across = dot(cut_p - at, axis) / (w * 8.0);
+	if (abs(across) >= 0.5) { return vec3(0.0); }
+	vec2 uv = vec2(seam_u(cut_p), 0.5 + across);
+	return molten_seam(uv, open);
 }
 void fragment() {
 	float pxw = px_world(1.0, view_d, PROJECTION_MATRIX);
@@ -4637,9 +4625,6 @@ vec3 fx_strain_offset(vec3 p, vec3 n, float t) {
 # cracks along every break line, broken into dashes and flickering, that appear while the hull strains.
 static func tear_strain_code() -> String:
 	var c := patch(TEAR, "uniform mat4 frame;", "uniform mat4 frame;\n" + STRAIN_FN + "uniform vec3 fx_hair = vec3(0.02, 1.0, 0.0);\n" + JAG_FN)
-	# Ryan on pass 4B: "the two straight clean lines of the glow and break". The tear and the hairlines run on a ragged,
-	# stepped line across the plates (fx_jag: its reach and its plate size), not on the straight cut plane
-	c = patch(c, "\tfloat sd = dot(cut_p - at, axis) + wig * w * 0.9;", "\tfloat sd = dot(cut_p - at, axis) + wig * w * 0.9 + fx_jag_offset(cut_p, axis);")
 	# Issue 3887 (RULEBOOK 6.9a): the hairlines are the authored stress-crack mask (assets/fx/stress_hairline), its own
 	# broken runs and side cracks in place of a code-drawn line cut into dashes
 	c = patch(c, "uniform vec3 fx_hair = vec3(0.02, 1.0, 0.0);", "uniform vec3 fx_hair = vec3(0.02, 1.0, 0.0);\nuniform sampler2D hair_art : hint_default_transparent, filter_linear_mipmap, repeat_enable;")
@@ -4647,23 +4632,27 @@ static func tear_strain_code() -> String:
 		"\tcut_p = (frame * vec4(VERTEX, 1.0)).xyz;\n\tvec3 sn = normalize(mat3(frame) * NORMAL);\n\tvec3 so = fx_strain_offset(cut_p, sn, scene_t);\n\tVERTEX += inverse(mat3(frame)) * (so * 1.08 + sn * fx_strain_k.x * 0.04 * fx_strain_amount(scene_t));\n")
 	c = patch(c, "\tif (dot(col, col) < 1e-6) { discard; }",
 		"""\tfloat amt = fx_strain_amount(scene_t);
-	if (amt > 0.0 && !molten) {
+	if (amt > 0.0 && !molten && tear_gain > 0.0 && fx_strain_k.x > 0.0) {
 		float hw = max(fx_hair.x, pxw * 1.3);
 		for (int i = 0; i < 3; i++) {
 			if (fx_strain_at[i].w <= 0.0) { continue; }
+			vec3 axis = fx_strain_n[i].xyz;
+			float side = dot(cut_p - fx_strain_at[i].xyz, axis);
+			if (abs(side) >= 4.0 * max(width, pxw * 3.2)) { continue; }
 			float wig = sin(dot(cut_p, vec3(2.3, 9.1, 4.7))) * 0.6 + sin(dot(cut_p, vec3(6.1, 3.7, 12.9))) * 0.4;
-			vec3 hn = fx_strain_n[i].xyz;
-			float hd = dot(cut_p - fx_strain_at[i].xyz, hn) + wig * hw * 1.2 + fx_jag_offset(cut_p, hn);
-			vec3 run = normalize(cross(hn, abs(hn.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+			float jag = fx_jag_offset(cut_p, axis);
+			float hd = side + wig * hw * 1.2 + jag;
+			vec3 run = snorm(cross(axis, abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
 			// the crack runs tile about every nine old dashes along the break; the mask spans 14 hairline widths across
 			vec4 hair = texture(hair_art, vec2(dot(cut_p, run) * fx_hair.y / 5.7 + float(i) * 0.37, clamp(0.5 + hd / (hw * 28.0), 0.0, 1.0)));
 			float line = hair.r * hair.a;
-			float flick = 0.65 + 0.35 * sin(scene_t * 23.0 + float(i) * 2.1 + dot(cut_p, vec3(0.9, 1.3, 0.7)));
+			// Pulse a whole fracture together so a bright spot cannot travel across the plate.
+			float flick = 0.65 + 0.035 * (1.0 - fx_calm) * sin(scene_t * 14.0 + float(i) * 2.1);
 			col += ember * fx_hair.z * line * flick * amt;
 			// far away the band itself carries the tell (the hairlines are under a pixel at the battle camera): it brightens as a
 			// pixel grows towards a tenth of the band's half width
 			float far = clamp(pxw / max(fx_strain_n[i].w * 0.1, 1e-4), 0.0, 1.0);
-			col += ember * vec3(0.6, 0.45, 0.35) * (0.12 + 0.33 * far) * flick * fx_strain_band(i, cut_p + fx_strain_n[i].xyz * fx_jag_offset(cut_p, fx_strain_n[i].xyz)) * amt;
+			col += ember * (0.12 + 0.33 * far) * 0.45 * flick * fx_strain_band(i, cut_p + axis * jag) * amt;
 		}
 	}
 	if (dot(col, col) < 1e-6) { discard; }""")
