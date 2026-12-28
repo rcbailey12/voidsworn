@@ -422,6 +422,7 @@ var target_card_anchor_searches := 0
 var target_card_hull_searches := 0
 var target_card_anchor_recomputes := 0
 var _defer_tc_anchor := false
+var _in_layout := false
 var _tc_scales := Vector2(-1.0, -1.0)
 var _tc_key_cur: Array[int] = []
 var _tc_key_last: Array[int] = []
@@ -952,8 +953,6 @@ func set_playing(on: bool) -> void:
 	ledger.mark()
 	if on and target_card != null:
 		target_card.clear_hover()
-	elif not on and root != null and not _defer_tc_anchor:
-		_layout()
 
 
 func set_panel(info: Dictionary) -> void:
@@ -1086,6 +1085,11 @@ func _sync_target_card_dock() -> void:
 		ledger.mark()
 		ledger.ensure_layout()
 		target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised, ledger.dock_room())
+	if target_card.pinned_card != null and target_card.pinned_card.visible:
+		var seat := target_card._dock_position(target_card.pinned_card.size)
+		if target_card.pinned_card.position != seat:
+			target_card.pinned_card.position = seat
+			target_card._sync_hover()
 
 
 func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
@@ -1235,13 +1239,15 @@ func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.
 		return
 	# Issue 3999 (hybrid, from Arm B): the hover readout keeps off the planned spot too (target_card keep_spot), so its
 	# ghost and the exposure tag beside it stay in view at every UI scale and deck size.
-	_sync_target_card_dock()
 	target_card.keep_spot = wave_ghost_box()
 	target_card.sync_anchor_inputs(pinned_at, hovered_at, pinned_box, hovered_box)
 	if _defer_tc_anchor:
-		if target_card.pinned_card != null and target_card.pinned_card.visible:
-			target_card.pinned_card.position = target_card._dock_position(target_card.pinned_card.size)
+		_sync_target_card_dock()
 		return
+	if not _in_layout:
+		_in_layout = true
+		_layout_panels()
+		_in_layout = false
 	var panels := _tc_panels_buf
 	panels.clear()
 	_append_target_card_blockers(panels)
@@ -3105,7 +3111,6 @@ var bars: Array = []
 
 
 func letterbox(on: bool) -> void:
-	var was := bool(_last.get("letterbox", false))
 	_last["letterbox"] = on
 	if bars.is_empty():
 		for top_bar in [true, false]:
@@ -3123,8 +3128,6 @@ func letterbox(on: bool) -> void:
 		(b as ColorRect).visible = on
 	_sync_board_layers()
 	_sync_panels()
-	if not on and was and root != null and not _defer_tc_anchor:
-		_layout()
 
 
 # The marks the HUD draws over the board: ship plates, the planned spot's arcs and tag, off-screen markers, callouts. One
@@ -3512,7 +3515,7 @@ func _comms_home() -> Rect2:
 # Every frame: keep each part in its region (see the top of this file). Cheap: a handful of rects.
 
 
-func _layout() -> void:
+func _layout_panels() -> void:
 	var vs := root.get_viewport_rect().size
 	_refit_hovers()
 	_sync_plan()
@@ -3586,9 +3589,15 @@ func _layout() -> void:
 	for m in [menu, endcard]:
 		if m != null and is_instance_valid(m):
 			(m as Control).position.x = roundf(clampf((col.x + col.y) * 0.5 - (m as Control).size.x * 0.5, col.x, maxf(col.x, col.y - (m as Control).size.x)))
+
+
+func _layout() -> void:
+	_in_layout = true
+	_layout_panels()
 	# Reuse the last projected anchors. A panel-only re-dock here would undo
 	# hull clearance after battle has already seated the plates.
 	update_target_card_anchors()
+	_in_layout = false
 	if tip.visible:
 		_place_tip()
 

@@ -10,6 +10,7 @@ extends SceneTree
 const Guard := preload("res://tools/ci/check_guard.gd")
 const API := preload("res://rules/battle_api.gd")
 const HUD := preload("res://ui/battle/hud.gd")
+const CommsBanner := preload("res://ui/battle/comms_banner.gd")
 const HudModel := preload("res://ui/battle/hud_model.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const ThreatWatch := preload("res://ui/battle/threat_watch.gd")
@@ -248,8 +249,8 @@ func _check_rest(h: HUD, pin_at: Vector2, hov_at: Vector2, pin_box: Rect2, hov_b
 	var r_c0 := h.target_card.anchor_search_count
 	var r_u0 := h.target_card_hull_searches
 	for _rep in 3:
-		h._layout()
 		h.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
+		h._layout()
 	var ok := h.target_card_anchor_searches == r_s0 \
 		and h.target_card_anchor_recomputes == r_r0 \
 		and h.target_card.anchor_search_count == r_c0 \
@@ -285,9 +286,9 @@ func _sync_both(h_cached: HUD, h_ref: HUD, pin_at: Vector2, hov_at: Vector2, pin
 	var s0 := h_cached.target_card_anchor_searches
 	var c0 := tc0.anchor_search_count
 	var u0 := h_cached.target_card_hull_searches
-	h_cached._layout()
 	h_cached.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
 	h_cached._layout()
+	h_cached.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
 	_check_budget(h_cached, tc0, s0, c0, u0, expect_max_searches, tag)
 	_check_parity(h_cached, h_ref, pin_at, hov_at, pin_box, hov_box, tag)
 	_check_rest(h_cached, pin_at, hov_at, pin_box, hov_box, tag)
@@ -650,10 +651,10 @@ func _run() -> void:
 		var pin_box := st["pin_box"] as Rect2
 		var hov_box := st["hov_box"] as Rect2
 
-		# Frame 0: layout + anchor update + repeat layout must stay <= 1 across ALL counters.
-		h_cached._layout()
+		# Frame 0: live battle -> hud order (projection first, then _layout, then repeat projection) must stay <= 1 across ALL counters.
 		h_cached.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
 		h_cached._layout()
+		h_cached.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
 		_check_budget(h_cached, tc_before, f0_s, f0_c, f0_u, 1, "%s f0" % tag)
 
 		# Let Godot container layout settle on panel/rebuild steps, checking <= 1 on EACH frame.
@@ -752,9 +753,9 @@ func _run() -> void:
 	h_ref._rebuild()
 	h_cached._resize_t = -1.0
 	h_ref._resize_t = -1.0
-	h_cached._layout()
 	h_cached.update_target_card_anchors(Vector2.INF, r2_at_new, Rect2(), r2_box_new)
 	h_cached._layout()
+	h_cached.update_target_card_anchors(Vector2.INF, r2_at_new, Rect2(), r2_box_new)
 	_check(bool(seen_live["cached"]) and bool(seen_live["ref"]), "rescaled _refresh_ui sees live hover before unpin/restore")
 	_check(h_cached.target_card_anchor_searches - rh_s0 == 1
 		and h_cached.target_card.anchor_search_count == 1
@@ -816,9 +817,9 @@ func _run() -> void:
 	h_ref._rebuild()
 	h_cached._resize_t = -1.0
 	h_ref._resize_t = -1.0
-	h_cached._layout()
 	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
 	h_cached._layout()
+	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
 	_check(bool(pin_ready_in_rescaled["cached"]), "pinned_rect is seated inside rescaled for battle._frame_planning")
 	_check(h_cached.target_card_anchor_searches - sc_s0 == 1
 		and h_cached.target_card.anchor_search_count == 1
@@ -839,19 +840,19 @@ func _run() -> void:
 	h_cached.rescaled.disconnect(cb_p_c)
 	h_ref.rescaled.disconnect(cb_p_r)
 
-	# 2C: Same-height width-only viewport resize (k unchanged, no root rebuild): <= 1 search.
+	# 2C: Same-height width-only viewport resize (k unchanged, live battle -> hud order): <= 1 search.
 	var wr_tc := h_cached.target_card
 	var wr_s0 := h_cached.target_card_anchor_searches
 	var wr_c0 := wr_tc.anchor_search_count
 	var wr_u0 := h_cached.target_card_hull_searches
 	root.size = Vector2i(2560, 1080)
+	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
 	h_cached._rebuild()
 	h_ref._rebuild()
 	h_cached._resize_t = -1.0
 	h_ref._resize_t = -1.0
 	h_cached._layout()
 	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
-	h_cached._layout()
 	_check_budget(h_cached, wr_tc, wr_s0, wr_c0, wr_u0, 1, "width_only_resize")
 	_check(h_cached.target_card_anchor_searches - wr_s0 == 1,
 		"width-only resize runs exactly 1 search (got %d)" % (h_cached.target_card_anchor_searches - wr_s0))
@@ -916,9 +917,9 @@ func _run() -> void:
 	h_ref._rebuild()
 	h_cached._resize_t = -1.0
 	h_ref._resize_t = -1.0
-	h_cached._layout()
 	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
 	h_cached._layout()
+	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
 	_check_budget(h_cached, pw_tc, pw_s0, pw_c0, pw_u0, 1, "plan_watch_rebuild_1.3")
 	for sf in 2:
 		var sf_tc := h_cached.target_card
@@ -939,14 +940,14 @@ func _run() -> void:
 		h.ledger.range_deck = false
 		h.ledger.mark()
 		h.set_deck_collapsed(true)
-	h_cached._layout()
 	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
 	h_cached._layout()
+	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
 	_check_budget(h_cached, dk_tc, dk_s0, dk_c0, dk_u0, 1, "deck_range_toggle_plan")
 	_check_parity(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "deck_range_toggle_plan")
 	_check_rest(h_cached, p_base, h_base, pb_base, hb_base, "deck_range_toggle_plan")
 
-	# Exiting playing or letterbox then immediately restoring hover + _layout stays <= 1 search.
+	# Exiting playing or letterbox then immediately restoring hover + live order stays <= 1 search.
 	for mode_name: String in ["playing_exit_hover", "letterbox_exit_hover"]:
 		for h: HUD in [h_cached, h_ref]:
 			if mode_name == "playing_exit_hover":
@@ -965,14 +966,124 @@ func _run() -> void:
 			else:
 				h.letterbox(false)
 			h.set_hover_ship(h_info0, h_base, hb_base)
-		h_cached._layout()
 		h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
 		h_cached._layout()
+		h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
 		_check_budget(h_cached, ex_tc, ex_s0, ex_c0, ex_u0, 1, mode_name)
 		_check_parity(h_cached, h_ref, p_base, h_base, pb_base, hb_base, mode_name)
 		_check_rest(h_cached, p_base, h_base, pb_base, hb_base, mode_name)
 	for h: HUD in [h_cached, h_ref]:
 		h.set_deck_collapsed(false)
+
+	# 2F: Real live battle -> hud order regressions (Astra R2 cases: fresh projection FIRST, then _layout).
+	# 2F-a: Open and close Log while a comms message is fully visible (hovering a ship away from Log).
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	var h_away := Vector2(540.0, 420.0)
+	var hb_away := Rect2(490.0, 385.0, 100.0, 70.0)
+	for h: HUD in [h_cached, h_ref]:
+		h.reset_encounter()
+		_feed(h)
+		h.comms_still = true
+		h._rebuild()
+		h._resize_t = -1.0
+	await _frames(2)
+	for h: HUD in [h_cached, h_ref]:
+		h.comms.clear()
+		h.comms.enqueue(CommsBanner.Kind.HAIL, {"id": "adm", "name": "Admiral Roderic Vex"},
+			"Hold formation and stay close now.")
+		h._layout()
+		h.comms._process(0.0)
+		h.set_hover_ship(h_info0, h_away, hb_away)
+	_sync_both(h_cached, h_ref, Vector2.INF, h_away, Rect2(), hb_away, "live_comms_base", 0)
+	_check(h_cached.comms.is_visible_in_tree() and h_cached.comms.modulate.a > 0.5
+		and h_cached.comms.get_global_rect().has_area(),
+		"comms banner is fully visible before Log toggle")
+
+	var lc_tc := h_cached.target_card
+	var lc_s0 := h_cached.target_card_anchor_searches
+	var lc_c0 := lc_tc.anchor_search_count
+	var lc_u0 := h_cached.target_card_hull_searches
+	h_cached.toggle_log()
+	h_ref.toggle_log()
+	_check(h_cached.log_panel.visible and h_cached.comms.visible,
+		"before projection, toggle_log leaves both Log and comms visible")
+	h_cached.update_target_card_anchors(Vector2.INF, h_away, Rect2(), hb_away)
+	_check(not h_cached.comms.visible,
+		"projection settles HUD panels and hides comms before first anchor search")
+	h_cached._layout()
+	h_cached.update_target_card_anchors(Vector2.INF, h_away, Rect2(), hb_away)
+	_check_budget(h_cached, lc_tc, lc_s0, lc_c0, lc_u0, 1, "live_log_open_with_comms")
+	_check(h_cached.target_card_anchor_searches - lc_s0 == 1
+		and h_cached.target_card.anchor_search_count - lc_c0 == 1,
+		"live Log-open with visible comms runs exactly 1 search (hud=%d card=%d)" % [
+			h_cached.target_card_anchor_searches - lc_s0,
+			h_cached.target_card.anchor_search_count - lc_c0])
+	_check_parity(h_cached, h_ref, Vector2.INF, h_away, Rect2(), hb_away, "live_log_open_with_comms")
+	_check_rest(h_cached, Vector2.INF, h_away, Rect2(), hb_away, "live_log_open_with_comms")
+
+	var lo_tc := h_cached.target_card
+	var lo_s0 := h_cached.target_card_anchor_searches
+	var lo_c0 := lo_tc.anchor_search_count
+	var lo_u0 := h_cached.target_card_hull_searches
+	h_cached.toggle_log()
+	h_ref.toggle_log()
+	_check(not h_cached.log_panel.visible and not h_cached.comms.visible,
+		"before projection, closing Log has not yet restored comms")
+	h_cached.update_target_card_anchors(Vector2.INF, h_away, Rect2(), hb_away)
+	_check(h_cached.comms.visible,
+		"projection restores comms visibility before first anchor search")
+	h_cached._layout()
+	h_cached.update_target_card_anchors(Vector2.INF, h_away, Rect2(), hb_away)
+	_check_budget(h_cached, lo_tc, lo_s0, lo_c0, lo_u0, 1, "live_log_close_with_comms")
+	_check(h_cached.target_card_anchor_searches - lo_s0 == 1
+		and h_cached.target_card.anchor_search_count - lo_c0 == 1,
+		"live Log-close with comms runs exactly 1 search (hud=%d card=%d)" % [
+			h_cached.target_card_anchor_searches - lo_s0,
+			h_cached.target_card.anchor_search_count - lo_c0])
+	_check_parity(h_cached, h_ref, Vector2.INF, h_away, Rect2(), hb_away, "live_log_close_with_comms")
+	_check_rest(h_cached, Vector2.INF, h_away, Rect2(), hb_away, "live_log_close_with_comms")
+	for h: HUD in [h_cached, h_ref]:
+		h.comms.clear()
+
+	# 2F-b: Width-only viewport resize with centered threat pill (live projection FIRST, then _rebuild/_layout).
+	for h: HUD in [h_cached, h_ref]:
+		h.set_watch(watch_info)
+	_sync_both(h_cached, h_ref, Vector2.INF, h_away, Rect2(), hb_away, "live_watch_resize_base", 1)
+	var w_before := h_cached.watch_rect()
+	_check(w_before.has_area(), "centered threat pill is visible before width-only resize")
+	var wt_tc := h_cached.target_card
+	var wt_s0 := h_cached.target_card_anchor_searches
+	var wt_c0 := wt_tc.anchor_search_count
+	var wt_u0 := h_cached.target_card_hull_searches
+	root.size = Vector2i(2560, 1080)
+	_check(h_cached.watch_rect() == w_before,
+		"before projection, threat pill still sits at its old width-centered rect")
+	h_cached.update_target_card_anchors(Vector2.INF, h_away, Rect2(), hb_away)
+	var w_after := h_cached.watch_rect()
+	_check(w_after.has_area() and w_after.position.x > w_before.position.x,
+		"projection re-centers threat pill before first anchor search (%s -> %s)" % [str(w_before), str(w_after)])
+	h_cached._rebuild()
+	h_ref._rebuild()
+	h_cached._resize_t = -1.0
+	h_ref._resize_t = -1.0
+	h_cached._layout()
+	h_cached.update_target_card_anchors(Vector2.INF, h_away, Rect2(), hb_away)
+	_check(h_cached.watch_rect() == w_after,
+		"threat pill stays put during _layout after projection settled it")
+	_check_budget(h_cached, wt_tc, wt_s0, wt_c0, wt_u0, 1, "live_width_resize_threat_pill")
+	_check(h_cached.target_card_anchor_searches - wt_s0 == 1
+		and h_cached.target_card.anchor_search_count - wt_c0 == 1,
+		"live width-only resize with threat pill runs exactly 1 search (hud=%d card=%d)" % [
+			h_cached.target_card_anchor_searches - wt_s0,
+			h_cached.target_card.anchor_search_count - wt_c0])
+	_check_parity(h_cached, h_ref, Vector2.INF, h_away, Rect2(), hb_away, "live_width_resize_threat_pill")
+	_check_rest(h_cached, Vector2.INF, h_away, Rect2(), hb_away, "live_width_resize_threat_pill")
+	root.size = Vector2i(1920, 1080)
+	for h: HUD in [h_cached, h_ref]:
+		h.set_watch({})
+		h._rebuild()
+		h._resize_t = -1.0
 
 	# ---------------------------------------------------------------- 3. Subpixel ranking/rounding & hull edge safety
 	# 3A: Astra exact subpixel ranking-flip case (x=800, y=419.9 -> 420.1, centered 100x70.5 box, 320x38 pill, no blockers).
