@@ -2338,12 +2338,16 @@ static func _label_faces(s, layout: Dictionary) -> Variant:
 # material as its index among the inputs' materials and take the new battle's in its place. The same pieces, LOD-free as
 # every cover cut is, so a wreck looks exactly as a fresh cut would. Kept until the cap (oldest out first) or the quit.
 const SESSION_CUT_LIMIT := 24
+const SESSION_CUT_BYTES := 448 * 1024 * 1024   # 448 MiB (~469.8 MB), leaving ~42 MB under the 512 MB G7 gate
 const SUNWARD_TORN_IRON_SURFACE := "res://fx/atlases/death/sunward_torn_iron_surface.png"
 const SUNWARD_TORN_IRON_NORMAL := "res://fx/atlases/death/sunward_torn_iron_normal.png"
 static var _sunward_plate_albedo: Texture2D = null
 static var _sunward_plate_normal: Texture2D = null
 static var _session_cuts: Dictionary = {}   # bucket [faction, L, seeds] -> Array of entries (see _remember_session_cut)
 static var _session_cut_count := 0
+static var _session_cut_bytes := 0   # not GPU: running byte estimate of _session_cuts entries
+static var session_cut_byte_limit := SESSION_CUT_BYTES   # not GPU: test-only override; reset in clear_static()
+static var _session_cut_at_last := 0   # not GPU: monotonic tick for session store LRU order
 static var session_cut_hits := 0   # not GPU: a count for the load bench and checks
 static var session_cut_off := false   # not GPU: a switch for checks that need a fresh cut every time
 
@@ -2366,6 +2370,9 @@ static func clear_static() -> void:
 	_sunward_plate_normal = null
 	_session_cuts.clear()
 	_session_cut_count = 0
+	_session_cut_bytes = 0
+	session_cut_byte_limit = SESSION_CUT_BYTES
+	_session_cut_at_last = 0
 	_power_codes = [{}, {}]
 	live_fight = false
 	live_breaches = 0
@@ -2458,6 +2465,76 @@ static func _swap_piece_mats(pieces: Array, mats: Array, to_index: bool) -> Vari
 	return out
 
 
+static func _session_cut_stamp() -> int:
+	var now: int = Time.get_ticks_usec()
+	if now <= _session_cut_at_last:
+		now = _session_cut_at_last + 1
+	_session_cut_at_last = now
+	return now
+
+
+# Issue 4943 (PT10 G7-2): estimate serialized bytes of a session cut entry in O(arrays) without calling var_to_bytes().
+static func _stored_bytes(v: Variant, depth: int = 0) -> int:
+	if depth > 64:
+		return 0
+	match typeof(v):
+		TYPE_DICTIONARY:
+			var d: Dictionary = v
+			var total := 64
+			for k: Variant in d:
+				total += _stored_bytes(k, depth + 1) + _stored_bytes(d[k], depth + 1)
+			return total
+		TYPE_ARRAY:
+			var a: Array = v
+			var total := 64
+			for item: Variant in a:
+				total += _stored_bytes(item, depth + 1)
+			return total
+		TYPE_PACKED_VECTOR3_ARRAY:
+			return (v as PackedVector3Array).size() * 12 + 8
+		TYPE_PACKED_COLOR_ARRAY:
+			return (v as PackedColorArray).size() * 16 + 8
+		TYPE_PACKED_VECTOR4_ARRAY:
+			return (v as PackedVector4Array).size() * 16 + 8
+		TYPE_PACKED_VECTOR2_ARRAY:
+			return (v as PackedVector2Array).size() * 8 + 8
+		TYPE_PACKED_FLOAT32_ARRAY:
+			return (v as PackedFloat32Array).size() * 4 + 8
+		TYPE_PACKED_INT32_ARRAY:
+			return (v as PackedInt32Array).size() * 4 + 8
+		TYPE_PACKED_FLOAT64_ARRAY:
+			return (v as PackedFloat64Array).size() * 8 + 8
+		TYPE_PACKED_INT64_ARRAY:
+			return (v as PackedInt64Array).size() * 8 + 8
+		TYPE_PACKED_BYTE_ARRAY:
+			return (v as PackedByteArray).size() + 12
+		TYPE_PACKED_STRING_ARRAY:
+			var ps: PackedStringArray = v
+			var total := 8
+			for s: String in ps:
+				total += s.length() * 2 + 12
+			return total
+		TYPE_STRING:
+			return (v as String).length() * 2 + 12
+		TYPE_STRING_NAME:
+			return String(v as StringName).length() * 2 + 12
+		TYPE_TRANSFORM3D:
+			return 52
+		TYPE_BASIS:
+			return 40
+		TYPE_AABB, TYPE_TRANSFORM2D:
+			return 28
+		TYPE_PROJECTION:
+			return 68
+		TYPE_VECTOR4, TYPE_VECTOR4I, TYPE_COLOR, TYPE_PLANE, TYPE_QUATERNION, TYPE_RECT2, TYPE_RECT2I:
+			return 20
+		TYPE_VECTOR3, TYPE_VECTOR3I:
+			return 16
+		TYPE_VECTOR2, TYPE_VECTOR2I:
+			return 12
+	return 16
+
+
 # A finished cover cut joins the session's store (once per inputs).
 static func _remember_session_cut(cut: CutWork) -> void:
 	if session_cut_off or not cut.cover_cut or cut.pieces.is_empty() or cut.build_live_meshes:
@@ -2465,41 +2542,54 @@ static func _remember_session_cut(cut: CutWork) -> void:
 	var inputs := cut.inputs
 	var bucket_key := [inputs["faction"], inputs["L"], inputs["seeds"]]
 	var key := _cut_key(inputs)
-	var bucket: Array = _session_cuts.get_or_add(bucket_key, [])
-	for e: Dictionary in bucket:
-		if e["key"] == key:
-			return
-	var pieces = _swap_piece_mats(cut.pieces, _cut_mats(inputs), true)
-	if pieces == null:
+	var existing: Variant = _session_cuts.get(bucket_key)
+	if existing is Array:
+		var prev_bucket: Array = existing
+		for e: Dictionary in prev_bucket:
+			if e["key"] == key:
+				e["at"] = _session_cut_stamp()
+				return
+	var pieces: Variant = _swap_piece_mats(cut.pieces, _cut_mats(inputs), true)
+	if is_same(pieces, null):
 		return   # a piece drew a material its inputs never named: never keep what cannot be mapped back
-	if _session_cut_count >= SESSION_CUT_LIMIT:
-		_drop_oldest_session_cut()
-		bucket = _session_cuts.get_or_add(bucket_key, [])
-	bucket.append({"key": key, "pieces": pieces, "lods": cut.lods, "route": cut.split_route,
+	var entry := {"key": key, "pieces": pieces, "lods": cut.lods, "route": cut.split_route,
 		"proxy_surfaces_cut": cut.proxy_surfaces_cut,
 		"plan": inputs["plan"], "seeds": inputs["seeds"], "cut_usec": cut.cut_usec, "hulls_usec": cut.hulls_usec,
-		"at": Time.get_ticks_usec()})
+		"at": _session_cut_stamp(), "bytes": 0}
+	var need: int = _stored_bytes(entry)
+	entry["bytes"] = need
+	while _session_cut_count > 0 and (_session_cut_count >= SESSION_CUT_LIMIT or _session_cut_bytes + need > session_cut_byte_limit):
+		_drop_oldest_session_cut()
+	var bucket: Array = _session_cuts.get_or_add(bucket_key, [])
+	bucket.append(entry)
 	_session_cut_count += 1
+	_session_cut_bytes += need
 
 
 static func _drop_oldest_session_cut() -> void:
 	var at_bucket: Variant = null
 	var at_i := -1
 	var oldest := 0
-	for bk in _session_cuts:
+	for bk: Variant in _session_cuts:
 		var b: Array = _session_cuts[bk]
 		for i in b.size():
-			if at_i < 0 or int(b[i]["at"]) < oldest:
-				oldest = int(b[i]["at"])
+			var e: Dictionary = b[i]
+			var at_t: int = int(e["at"])
+			if at_i < 0 or at_t < oldest:
+				oldest = at_t
 				at_bucket = bk
 				at_i = i
 	if at_i < 0:
+		_session_cut_count = 0
+		_session_cut_bytes = 0
 		return
 	var b: Array = _session_cuts[at_bucket]
+	var dropped_bytes: int = int((b[at_i] as Dictionary).get("bytes", 0))
 	b.remove_at(at_i)
 	if b.is_empty():
 		_session_cuts.erase(at_bucket)
-	_session_cut_count -= 1
+	_session_cut_count = maxi(0, _session_cut_count - 1)
+	_session_cut_bytes = 0 if _session_cut_count == 0 else maxi(0, _session_cut_bytes - dropped_bytes)
 
 
 # A finished CutWork for these inputs from an earlier battle this session, with this battle's materials, or null.
@@ -2525,7 +2615,7 @@ static func _session_cut(inputs: Dictionary) -> CutWork:
 		cut.hulls_usec = e["hulls_usec"]
 		cut.skip_lods()
 		cut.publish_base(pieces, [] as Array[ArrayMesh])
-		e["at"] = Time.get_ticks_usec()
+		e["at"] = _session_cut_stamp()
 		session_cut_hits += 1
 		return cut
 	return null
