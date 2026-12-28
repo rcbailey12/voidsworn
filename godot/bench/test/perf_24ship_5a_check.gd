@@ -31,6 +31,13 @@ class Dispatch extends RefCounted:
 		return {"fires": opts.shots, "impacts": opts.hits}
 
 
+class Beat extends Node:
+	var at := 0
+	func _process(_delta: float) -> void:
+		at = Time.get_ticks_usec()
+		OS.delay_usec(50)   # the next node in the order starts later than this one
+
+
 func check(ok: bool, label: String) -> void:
 	if not ok:
 		printerr("FAIL ", label)
@@ -68,6 +75,7 @@ func _run() -> void:
 	_fleet(gfx)
 	_instruments(gfx, opts)
 	gfx.free()
+	await _telemetry()
 	print("PERF_24SHIP_5A failures=%d" % failures)
 	quit(1 if failures else 0)
 
@@ -140,6 +148,7 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	gfx.prof["test"] = 123
 	var row := BENCH.sample(root.get_viewport_rid(), gfx, BENCH.pipelines(), "combat", 5, 12.5, [], {"test": "a,b"}, 125)
 	check(row.fx_usec.test == 123 and gfx.prof.is_empty() and row.pipelines.size() == 5, "FX and pipelines")
+	check(is_finite(row.frame_setup_ms) and row.frame_setup_ms >= 0.0 and row.light_moves == 0, "frame setup time and light moves")
 	var dir := OS.get_temp_dir().path_join("perf24_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	check(DirAccess.make_dir_absolute(dir) == OK, "scratch directory")
 	check(RECEIPT.write_trace(dir, [row]), "write trace")
@@ -147,7 +156,7 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	var header := csv.get_csv_line()
 	var data := csv.get_csv_line()
 	var decoded = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("frames.json")))[0]
-	for field in ["phase", "frame", "wall_ms", "process_ms", "physics_ms", "render_cpu_ms", "gpu_ms",
+	for field in ["phase", "frame", "wall_ms", "process_ms", "physics_ms", "render_cpu_ms", "gpu_ms", "frame_setup_ms", "light_moves", "cpu_usec",
 			"draws", "shadow_draws", "primitives", "shadow_primitives", "vram_bytes", "active_lights", "shadow_lights",
 			"marks_and_plates_usec", "fx_usec", "pipelines", "pipeline_delta", "late_count", "damage_pending", "retired_fx", "events"]:
 		check(field in header and decoded.has(field), "both traces contain " + field)
@@ -157,6 +166,7 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	# Headless has no GPU clock. Give the gate synthetic timings only after checking the real trace.
 	row.gpu_ms = 3.0
 	row.render_cpu_ms = 2.0
+	row.merge({"frame_setup_ms": 1.5, "light_moves": 7, "fx_usec": {"L:small": 40, "director": 5, "live_mesh": 6}, "cpu_usec": {"hud.process": 70}}, true)
 	var rows := []
 	for phase in RECEIPT.FRAMES:
 		for i in RECEIPT.FRAMES[phase]:
@@ -175,6 +185,10 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	check(RECEIPT.write_json(dir.path_join("summary.json"), report), "summary written")
 	var summary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("summary.json")))
 	check(summary.exit_code == 0 and summary.phases.combat.wall_ms.n == 240, "summary schema")
+	check(summary.phases.combat.frame_setup_ms.p95 == 1.5 and summary.phases.combat.light_moves.mean == 7, "frame setup and light moves summed up")
+	var timers: Dictionary = summary.phases.combat.timers_usec
+	check(timers["L:small"].p95 == 40 and timers.director.p95 == 5 and timers.live_mesh.p95 == 6 and timers["hud.process"].p95 == 70
+		and not timers.has("world.living"), "each timer has its percentiles, one that never ran has none")
 	for change in [{"waves": {}}, {"deaths": []}, {"splits": []}, {"capital_deaths": 3}, {"rebuilt": []},
 			{"breach_settled": false}, {"late": late}, {"workers": {"remaining": 1}}]:
 		var broken := report.duplicate(true)
@@ -189,3 +203,52 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	for file in ["frames.json", "frames.csv", "summary.json"]:
 		DirAccess.remove_absolute(dir.path_join(file))
 	DirAccess.remove_absolute(dir)
+
+
+# Issue 4944: the marks time a node and all under it. The real effects step keeps its timers apart, and only a light given
+# a new place or range counts as moved.
+func _telemetry() -> void:
+	var beats: Array[Beat] = [Beat.new(), Beat.new(), Beat.new(), Beat.new()]   # the one before, the timed node, its child, the one after
+	for i: int in [0, 1, 3]:
+		root.add_child(beats[i])
+	beats[1].add_child(beats[2])
+	var span := [0, 0]
+	BENCH.mark_order(beats[1], "hud.process", func(_span: String, start: int, end: int) -> void: span.assign([start, end]))
+	await process_frame
+	await process_frame
+	check(beats[0].at < span[0] and span[0] <= beats[1].at and beats[2].at < span[1] and span[1] <= beats[3].at,
+		"the span holds the node and its child, not its neighbours %s" % [span])
+	check((load("res://world/world.gd") as Script).get_script_property_list().any(func(p): return p.name == "_living"), "the bench finds the living world")
+	var fx := FX.new()
+	root.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "low", "seed": 4944})
+	var quick := func l_quick() -> void: pass
+	var slow := func l_slow() -> void:
+		OS.delay_usec(400)
+		fx.later_soft(fx.now, quick)   # due at once, so it runs in here
+	for calls: Array in [[slow], [slow, quick, quick, quick, quick]]:
+		fx.prof_take()
+		for f: Callable in calls:
+			fx.later(fx.now + 0.001, f)
+		fx.step(0.01)
+		var spent := fx.prof_take()
+		check(spent.has("L:small") == (calls.size() > 1) and spent["L:l_slow"] > 300 and spent["live_mesh"] >= 0
+			and spent["L:l_slow"] + spent.get("L:small", 0) <= spent["later"]
+			and spent["director"] + spent["later"] + spent["live_mesh"] <= spent["frame_cpu"], "the timers stand apart, no call twice %s" % spent)
+	var event := fx.light(Vector3(9, 0, 0), fx.now, 5.0, 4.0, Color.ORANGE, 1, 20.0)
+	var moves := []
+	# lit; its place; its range; both; its power and colour; out; back on where it stood
+	for change: Dictionary in [{}, {0: Vector3(5, 0, 0)}, {6: 30.0}, {0: Vector3.ZERO, 6: 25.0}, {3: 3.0, 4: Color.CYAN}, {3: 0.0}, {3: 4.0}]:
+		for at: int in change:
+			event[at] = change[at]
+		for i in 6:
+			fx.step(0.02)
+		moves.append(fx.light_moves_take())
+	event[0] = Vector3.ONE
+	fx.step(0.02)
+	fx.reset_encounter()
+	check(moves == [1, 1, 1, 1, 0, 0, 0] and fx.light_moves_take() == 0, "one move for each new place or range, none left for the next battle %s" % [moves])
+	fx.release(true)
+	fx.free()
+	BENCH.teardown_static_caches()

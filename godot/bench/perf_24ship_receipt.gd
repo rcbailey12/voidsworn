@@ -5,6 +5,8 @@ const SIZES := ["1920x1080", "2560x1440"]
 const FRAMES := {"intact": 120, "breach": 30, "wounded": 120, "combat": 240}
 const SWITCHES := ["gate-5f", "probe-sync"]   # on alone, or with 1, true, 0 or false after it
 const GATES := ["max-frame-ms", "max-breach-ms", "max-combat-p99-ms"]
+# Issue 4944: timers that get their own percentiles per phase (timers_usec), beside the totals every timer has.
+const TIMERS := {"fx_usec": ["L:small", "director", "live_mesh"], "cpu_usec": ["hud.process", "world.living"]}
 const GATE_5F_GPU_P99_MS := 11.0
 const GATE_5F_WALL_P99_MS := 16.6
 const GATE_5F_MAX_FRAME_MS := 33.3
@@ -77,8 +79,8 @@ static func summarize(rows: Array) -> Dictionary:
 		var samples := rows.filter(func(row): return row.phase == phase)
 		if samples.is_empty():
 			continue
-		var result := {"frames": samples.size(), "elapsed_ms": 0.0, "fx_usec": {}, "cpu_usec": {}}
-		for key in ["wall_ms", "process_ms", "physics_ms", "render_cpu_ms", "gpu_ms", "marks_and_plates_usec"]:
+		var result := {"frames": samples.size(), "elapsed_ms": 0.0, "fx_usec": {}, "cpu_usec": {}, "timers_usec": {}}
+		for key in ["wall_ms", "process_ms", "physics_ms", "render_cpu_ms", "frame_setup_ms", "gpu_ms", "marks_and_plates_usec", "light_moves"]:
 			result[key] = stats(samples.map(func(row): return row[key]))
 		for row in samples:
 			result.elapsed_ms += row.wall_ms
@@ -88,6 +90,10 @@ static func summarize(rows: Array) -> Dictionary:
 			for key: String in row.get("cpu_usec", {}):
 				var kind := key.get_slice("[", 0)
 				result.cpu_usec[kind] = result.cpu_usec.get(kind, 0) + row.cpu_usec[key]
+		for source: String in TIMERS:
+			for key: String in TIMERS[source]:
+				if result[source].has(key):   # a timer that never ran is left out, so a zero is a measured one
+					result.timers_usec[key] = stats(samples.map(func(row): return row.get(source, {}).get(key, 0)))
 		phases[phase] = result
 	return phases
 
