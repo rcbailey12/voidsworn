@@ -1158,7 +1158,7 @@ func _begin(a) -> void:
 		if title_backdrop:
 			world_opts["sky_preview"] = _title_sky_options()
 		# The campaign passes a stage separately from its shared, stable bake setting.
-		world_opts["sky_stage"] = args.get("sky_stage", battle_cfg.get("sector", 1))
+		world_opts["sky_stage"] = args.get("sky_stage", battle_cfg.get("sector", _R().RUN.get("sector", 1)))
 		if args.has("sector_setting"): world_opts["sector_setting"] = args["sector_setting"]
 		if args.get("stop") is Dictionary: world_opts["stop"] = args["stop"]   # issue 1272: the stop's sky mood
 		if stage_mode and not args.has("stage-full-warm"):
@@ -1393,7 +1393,17 @@ func _start_opening() -> void:
 		vs * Vector2(OPEN_FRAME[2] - OPEN_FRAME[0], OPEN_FRAME[3] - OPEN_FRAME[1]))
 	var regions := CamRig.clear_regions(opening_area.intersection(frame.area), frame.covers)
 	var cap := maxf(cam.bounds.x, cam.bounds.y) * 3.0
+	var well: Vector3 = world.well_position() if world != null else Vector3.INF
+	var anchor := Vector2.ZERO
+	if well.is_finite():
+		pts.append_array(world.well_frame_points(cam))
+		var area := opening_area.intersection(frame.area)
+		var third := 1.0 / 3.0 if well.x < cam.t.x else 2.0 / 3.0
+		anchor = area.position + area.size * Vector2(third, 0.58)
+		cap = CamRig.MAX_ZOOM_RADIUS
 	for i in 30:
+		if well.is_finite():
+			cam.frame_well(well, anchor)
 		if _fits_open(pts, regions) or cam.r >= cap:
 			break
 		cam.r = minf(cam.r * 1.08, cap)
