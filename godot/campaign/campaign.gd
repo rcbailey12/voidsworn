@@ -4516,18 +4516,30 @@ func hunterAssignSlot() -> Variant:
 		if jt(a[j]): return a[j]
 		j -= 1
 	return null
-# The sector dialog may name an outgoing hunter who is no longer active. Read
-# the existing assignment and registry without resolving or creating anybody.
+# The current commander pursues until death or the last meeting. Old saves
+# may also name a living commander in a later succession slot.
 func hunterCanReturn(fac: String) -> bool:
 	if RUN == null or jt(RUN.get("over")) or not (RUN.get("hunterAssign") is Array): return false
 	var N = RUN.get("hunters", {}).get(fac)
-	if not (N is Dictionary) or jt(N.get("dead")): return false
-	var assigned = hunterAssignSlot()
+	if not (N is Dictionary) or jt(N.get("dead")) or z0(N.get("met")) >= 3: return false
+	return hunterAssignSlot() == fac or RUN["hunterAssign"].find(fac, int(RUN["sector"])) >= 0
+
+# Keep the draw as the succession order. A repeated or missing draw can occur
+# in Sector III or on legacy saves. Use the seeded foe order without a reroll.
+func _assign_next_hunter(prev: Dictionary) -> void:
 	var slots: Array = RUN["hunterAssign"]
-	for sector in range(int(RUN["sector"]), 4):
-		if sector <= slots.size() and jt(slots[sector - 1]): assigned = slots[sector - 1]
-		if assigned == fac and z0(N.get("met")) < sector: return true
-	return false
+	var i := int(RUN["sector"]) - 1
+	if slots.size() <= i: slots.resize(i + 1)
+	if not jt(prev.get("dead")):
+		slots[i] = prev["fac"]
+		return
+	var foes: Array = RUN["foes"] if RUN.get("foes") is Array else []
+	for fac in slots.slice(i) + foes + RUN_FACTIONS:
+		if fac == RUN["fac"] or fac == prev["fac"] or not HUNTER_FAC.has(fac): continue
+		if jt(RUN["hunters"].get(fac, {}).get("dead")): continue
+		slots[i] = fac
+		return
+
 func hunterActive() -> Variant:
 	if RUN == null: return null
 	if RUN.get("fleet") == null: return RUN.get("hunter")
@@ -4635,7 +4647,7 @@ func hunterBeh(N0 = null) -> Dictionary:
 # #121: the clock is the run's (RUN.hunterClock), one for the whole run; the active commander's faction sets its pace
 # #282 (Muse, #274 design call 4): it is the full clock that crosses a sector advance, not a pending strike. hunterClockAdd arms
 # the strike only when the active commander is unmet this sector, so a clock filled after this sector's meeting arms nothing
-# until the next sector's first add, when the incoming commander's met is 0.
+# until the next sector's first add, when the commander's met is below the new sector.
 func hunterClockGet() -> float: return float(RUN["hunterClock"]) if (RUN != null and (RUN.get("hunterClock") is float or RUN.get("hunterClock") is int)) else 0.0
 func hunterClockProjection(n, N = null) -> Dictionary:
 	if N == null: N = hunterRead()
@@ -4704,7 +4716,9 @@ func hunterMeetingLine(N0 = null) -> String:
 	if not jt(N): return ""
 	if jt(N.get("dead")): return hunterFull(N) + " is dead. No hunter will meet you this sector."
 	if hunterBossOnly(N) and float(N["met"]) < float(RUN["sector"]): return hunterSay(hunterFull(N) + " came back. He waits for you in the Sector 3 boss battle.", N)
-	if float(N["met"]) >= float(RUN["sector"]): return hunterSay("You have met " + hunterFull(N) + " this sector. That meeting is done, and the next sector brings the next hunter.", N)
+	if float(N["met"]) >= float(RUN["sector"]):
+		var chase := " He will follow you into the next sector." if RUN["sector"] < 3 else ""
+		return hunterSay("You have met " + hunterFull(N) + " this sector." + chase, N)
 	return hunterSay("You will meet " + hunterFull(N) + " this sector. One meeting every sector is certain, and it comes at the latest before the rest stop. The clock is only an accelerant: every fight you win moves it at his pace, and a full clock brings the meeting sooner, never later.", N)
 func hunterBattleCfg() -> Dictionary:
 	var N = ensureHunter(); var full = hunterFull(); var tp = str(N["title"]) + " "; var i = full.find(tp)
@@ -4866,18 +4880,20 @@ func _settle_hunter_battle(result: String, flagDead: bool, o: Dictionary, out: A
 			hunterScar("fled"); hunterSignature("flee", N); hunterEscape(N, "fled")
 			out.append(hunterSay(hunterFull() + " breaks off and runs before you can finish him." + (" He will come back richer." if beh.get("strike") == "raid" else (" He will be back with the same few ships, honed sharper." if beh.get("strike") == "duel" else " He will be back.")), N))
 			_speak(out, N, "flee")
-		elif flagDead and float(RUN["sector"]) >= 3 and jt(beh.get("revive")) and not jt(N.get("revived")):
-			N["revived"] = true; back = true; hunterScar(o.get("cause") if jt(o.get("cause")) else "big"); hunterSignature("revive", N); N["met"] = float(RUN["sector"]) - 1
-			out.append(hunterSay(hunterFull() + "'s flagship is destroyed, and then the wreck begins to move. He is reassembling for one last fight.", N))
-			_speak(out, N, "fall_final")   # A1: the kill that triggers the revive
-		elif flagDead and float(RUN["sector"]) >= 3:
+		elif flagDead and jt(beh.get("revive")) and not jt(N.get("revived")):
+			N["revived"] = true
+			hunterScar(or_(o.get("cause"), "big"))
+			hunterSignature("revive", N)
+			back = float(RUN["sector"]) >= 3
+			if back: N["met"] = 2
+			var purpose := "for one last fight" if back else "to follow you into the next sector"
+			out.append(hunterSay(hunterFull() + "'s flagship is destroyed, and then the wreck begins to move. He is reassembling " + purpose + ".", N))
+			_speak(out, N, "fall_final" if back else "fall")
+		elif flagDead:
 			N["dead"] = true; out.append(hunterSay(hunterFull() + " is dead. The feud is over.", N))
 			if not jt(beh.get("revive")): _speak(out, N, "fall")   # A1: the Eclipse commander's second, permanent death says nothing
-		elif flagDead:   # R49: before the last sector every rival, the Deathless one too, withdraws like this; issue 1505: a rival who never flees (noFlee, revive) withdraws, he does not escape
-			hunterScar(o.get("cause") if jt(o.get("cause")) else "big"); hunterEscape(N, "flagship"); out.append(hunterSay(hunterFull() + "'s flagship breaks apart, " + ("and he withdraws" if (jt(beh.get("noFlee")) or jt(beh.get("revive"))) else "but he escapes") + ", scarred and furious. He will be back.", N))
-			_speak(out, N, "fall")
 		else: out.append(hunterSay(hunterFull() + " withdraws to fight another day.", N))
-		# A raider can leave the schedule before Sector III. Settle the raid on his final defeat.
+		# Settle the raid on death or the last meeting of the run.
 		var recover_raid: bool = beh.get("strike") == "raid" and not hunterCanReturn(N["fac"])
 		if recover_raid and jt(N.get("loot")):
 			_add_currency(float(N["loot"])); out.append(hunterSay("You take back " + numstr(N["loot"]) + " " + hullWord() + " from his hold.", N)); N["loot"] = 0
@@ -4950,7 +4966,7 @@ func hunterFeedLosses(n) -> String:
 	hunterSignature("feed", N); hunterCompoundTel(N)
 	return hunterFull() + " feeds on your losses: " + hunterPr(N)["his"] + " fleet is now " + numstr(jsround(min(0.32, 0.04 * float(N["fed"])) * 100)) + "% tougher (fed " + numstr(N["fed"]) + " of 8)."
 # #122 telemetry (synthesis section 4, G3): two counters, never merged. The escape counter is the run's (RUN.hunterEscapes): a commander
-# who escapes a meeting before the last sector (he flees, or his flagship dies and he withdraws), so at most two a run (SP1 and SP2);
+# who flees a meeting before the last sector, so at most two a run (SP1 and SP2);
 # a sector 3 flight, revive or death never counts. The compounding counter is the commander's own where his behaviour compounds: the
 # Chorus fed counter (N.fed, capped at 8). Other factions carry none (riches and honed stay as they are and are not re-counted).
 func hunterEscape(N, how: String) -> void:
@@ -6217,6 +6233,7 @@ func _advance_sector() -> void:
 		endRun(true); return
 	var prev = hunterActive()
 	RUN["sector"] = float(RUN["sector"]) + 1; RUN["cpCap"] = float(RUN["cpCap"]) + 3; RUN["map"] = genSector(int(RUN["sector"])); RUN["pos"] = null
+	if jt(prev): _assign_next_hunter(prev)
 	var observed = prev.get("seen") if jt(prev) else null
 	var na = hunterAdapt(false, prev) if jt(prev) else null   # B4, #121 (A4): the outgoing commander adapts once, from his own seen
 	hunterActive()   # then the incoming one resolves

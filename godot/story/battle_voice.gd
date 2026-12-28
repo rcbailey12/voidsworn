@@ -405,13 +405,15 @@ func _try_sit_event(key: String) -> Array:
 
 func _hunter_down_key() -> String:
 	var hunter = info.get("hunter")
-	var nfac := str(hunter.get("fac", "")) if hunter is Dictionary else ""
-	var sec := int(info.get("sector", 1))
-	if nfac == "eclipse" and sec >= 3 and not bool(hunter.get("revived", false)):
-		return "beaten"
-	if nfac == "sunward":
+	if not (hunter is Dictionary) or hunter.get("fac") != "eclipse":
 		return "death"
-	return "death" if sec >= 3 else "beaten"
+	# The battle copy omits revived. Read the commander who entered this fight.
+	if _R != null and "RUN" in _R and _R.RUN is Dictionary:
+		var registry = _R.RUN.get("hunters")
+		var active = _R.RUN.get("hunter")
+		if registry is Dictionary: active = registry.get("eclipse", active)
+		if active is Dictionary and active.get("fac") == "eclipse": hunter = active
+	return "death" if bool(hunter.get("revived", false)) else "beaten"
 
 
 func on_event(e: Dictionary) -> Array:

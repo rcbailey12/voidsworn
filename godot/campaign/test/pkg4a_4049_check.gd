@@ -440,6 +440,8 @@ func _hunter() -> void:
 	var counter := View.hunter_counter(returning, returning.RUN.hunters.hullbreakers, "shields")
 	check("Learned from your fleet: your ion fire" in counter and not "lances" in counter, "Dossier retains only the observed tactic after Continue")
 	c.RUN.hunterAssign[2] = "meridian"
+	check(not View.hunter_lesson(c, c.modal_d.data).is_empty(), "a later draw cannot displace the living Hunter")
+	c.hunterAfterBattle("win", true)
 	check(View.hunter_lesson(c, c.modal_d.data).is_empty(), "an outgoing Hunter who cannot return promises no next encounter")
 	c.RUN.patrons = ["iron", "rook", "star"]
 	c.RUN.aspect = "ram"

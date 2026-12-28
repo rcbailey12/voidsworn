@@ -782,34 +782,25 @@ test('NEM-6 a no-retreat Nemesis flagship kill registers the kill', () => {
     : '';
 });
 
-// Issue 1505: the real defect NEM-6 found. A rival who never flees (noFlee: Sunward; revive: Eclipse) whose flagship is killed before
-// sector 3 still withdraws (R49, and R169 (7) keeps it), but his debrief must say so, not that "he escapes". A rival who can flee
-// keeps the escape line. Sector 3 is unchanged: the flagship kill ends him.
-// R405: the wording fix lives in godot/campaign/campaign.gd only (campaign_run.js is frozen and keeps the old line), so the wording
-// half reads the flagship branch of nemAfterBattle in campaign.gd and the rivals' noFlee and revive marks in the Godot campaign
-// tables. The withdrawal half (he is not dead, he is scarred, sector 3 ends him) does not depend on the wording, and the browser
-// twin still plays it the same way (R49 holds on both sides), so it stays a run of nemAfterBattle.
-test('NEM-6B a never-flee rival flagship kill before sector 3 is a withdrawal, not an escape line', () => {
+// Issues 1505 and 4893: in Godot a flagship kill ends the feud except for Eclipse's one rebuild.
+// The frozen browser still plays the old R49 withdrawal cases below.
+test('NEM-6B the flagship kill debrief reports death or a single Eclipse rebuild', () => {
   const bad = needGC(); if (bad) return bad;
   const T = godotTables();
   const parts = [];
   // R589 (issue 4069): the Godot table is HUNTER_FAC since Wave 3 (NEM_FAC before); the frozen JS twin keeps NEM_FAC.
   const beh = (fac) => (((T.HUNTER_FAC ?? T.NEM_FAC)[gameFac(fac)] || {}).beh) || {};
   const neverFlees = (fac) => !!(beh(fac).noFlee || beh(fac).revive);
-  // the wording, read from campaign.gd: the flagship-kill branch before the last sector
   const gd = require('fs').readFileSync(path.join(repoDir, 'godot/campaign/campaign.gd'), 'utf8');
-  const branch = /\n\t\telif flagDead:[^\n]*\n([^\n]*)\n/.exec(gd);
-  if (!branch) return 'hunterAfterBattle in campaign.gd has no flagship-kill branch before the last sector (elif flagDead:)';
-  const word = /"(and he withdraws)" if \((.*?)\) else "(but he escapes)"/.exec(branch[1]);
-  if (!word) return 'the flagship-kill line in campaign.gd no longer picks "and he withdraws" or "but he escapes" by the rival';
-  const keys = [...word[2].matchAll(/beh\.get\("(\w+)"\)/g)].map(m => m[1]);
+  const kill = /\n\t\telif flagDead and (.*):\n([\s\S]*?)\n\t\telif flagDead:\n([\s\S]*?)\n\t\telse:/.exec(gd);
+  if (!kill || kill[1] !== 'jt(beh.get("revive")) and not jt(N.get("revived"))') return 'only the first Eclipse kill may rebuild';
+  if (!kill[2].includes('N["revived"] = true') || !kill[2].includes('is reassembling')) parts.push('missing Eclipse rebuild or debrief');
+  if (!kill[3].includes('N["dead"] = true') || !kill[3].includes('is dead. The feud is over.')) parts.push('missing permanent death or debrief');
+  if (/escapes|withdraws/.test(kill[0])) parts.push('a destroyed flagship still gets an escape or withdrawal line');
   for (const fac of ['voidsworn', 'deathless', 'corsair', 'ithar', 'chorus', 'hegemony']) {
-    const saysWithdraws = keys.some(k => beh(fac)[k]);
     if (neverFlees(fac) !== ['voidsworn', 'deathless'].includes(fac)) parts.push(fac + ' has the wrong never-flee marks in HUNTER_FAC (noFlee or revive)');
-    if (neverFlees(fac) && !saysWithdraws) parts.push(fac + ' never flees yet campaign.gd still gives him the "he escapes" line');
-    if (!neverFlees(fac) && saysWithdraws) parts.push(fac + ' can flee, so a flagship kill keeps the escape line in campaign.gd');
+    if (!!beh(fac).revive !== (fac === 'deathless')) parts.push(fac + ' has the wrong rebuild mark in HUNTER_FAC');
   }
-  if (!keys.includes('noFlee') || !keys.includes('revive')) parts.push('the campaign.gd withdrawal wording does not test both noFlee (Sunward) and revive (Eclipse)');
   // the withdrawal itself (R49), in sectors 1 and 2 for the two rivals who never flee, and the end in sector 3
   for (const [fac, sector] of [['voidsworn', 1], ['voidsworn', 2], ['deathless', 1], ['deathless', 2]]) {
     const run = nemFixture(fac, sector, {});

@@ -890,6 +890,23 @@ func t_voice_live() -> void:
 	vr.setup_from_rules(R, view)
 	var rt: Array = vr.on_event({"t": "fled", "unit": "e2", "why": "escape"})
 	ok(rt.size() == 1 and vr.said.has("sit_enemy_flee"), "voice live: a real retreat from a fresh voice does speak the taunt (%d lines)" % rt.size())
+	# The battle copy omits the revival flag. The run records whether Eclipse already rebuilt.
+	var pools = JSON.parse_string(_read("res://story/data/rival_lines.json"))
+	B.units[2]["hunterFlag"] = true
+	for row in [[1, "meridian", false, "death"], [2, "hullbreakers", false, "death"],
+			[1, "eclipse", false, "beaten"], [2, "eclipse", true, "death"],
+			[3, "eclipse", false, "beaten"], [3, "eclipse", true, "death"]]:
+		R.RUN.sector = row[0]
+		B["hunter"] = {"fac": row[1], "name": "Test"}
+		R.RUN["hunter"] = {"fac": row[1], "revived": row[2]}
+		if row[0] == 3:
+			R.RUN["hunters"] = {"eclipse": R.RUN.hunter}
+			R.RUN.hunter = null
+		var voice = Voice.new()
+		voice.setup_from_rules(R, view)
+		var down: Array = voice.on_event({"t": "death", "unit": "e1"})
+		ok(not down.is_empty() and down[0].moment == "hunter_down" and pools[row[1]][row[3]].any(func(line): return down[0].text.contains(line)),
+			"voice live: sector %d %s revived=%s speaks %s on flagship loss" % row)
 
 
 # ---------------------------------------------------------------- 7. arc plumbing (tokens, conditions, variants)
