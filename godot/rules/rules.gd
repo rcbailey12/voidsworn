@@ -2991,7 +2991,7 @@ func inReach(u, w, t) -> bool:
 	if not inArc(u, t, w["arc"]) and not chaserArc(u, w, t): return false   # issue 1653 Swivel Arc Mounts
 	return los(u, t)
 func canFire(u, w, t, allowBraced := false) -> bool:
-	if jt(u.get("dead")) or jt(t.get("dead")) or (u.has("hp") and u["hp"] <= 0) or (t.has("hp") and t["hp"] <= 0) or u["side"] == t["side"] or (not allowBraced and braceBlocksFire(u)) or unitDisarmed(u) or w["k"] == "flak": return false
+	if jt(u.get("dead")) or jt(t.get("dead")) or u["side"] == t["side"] or (not allowBraced and braceBlocksFire(u)) or unitDisarmed(u) or w["k"] == "flak": return false
 	# Brace requires unspent guns, then marks them all fired. Only the answer ignores that mark.
 	if allowBraced and u.get("order") == "brace": w = w.merged({"fired": false}, true)
 	if not weaponReady(w): return false
@@ -6782,7 +6782,7 @@ func treeIsRear(u, t, quad) -> bool:
 	var ship = _unitById(u.get("id"))   # a planned shot asks with a copy already moved to the planned hex
 	return ship != null and _hunts(ship, t)
 func _can_bonus_shot(u, w, t) -> bool:
-	return not jt(u.get("dead")) and not jt(t.get("dead")) and u["side"] != t["side"] and not braceBlocksFire(u) and not unitDisarmed(u) and w["k"] != "flak" and not jt(w.get("off")) and inReach(u, w, t)
+	return not jt(u.get("dead")) and not jt(t.get("dead")) and u["hp"] > 0 and t["hp"] > 0 and u["side"] != t["side"] and not braceBlocksFire(u) and not unitDisarmed(u) and w["k"] != "flak" and not jt(w.get("off")) and inReach(u, w, t)
 func treeExtraShot(u, wi, t, opts) -> bool:   # H4: one weapon fired again, then the gun is put back
 	if B == null or u == null or t == null or jt(u.get("dead")) or jt(t.get("dead")) or u["hp"] <= 0 or t["hp"] <= 0: return false
 	var w = u["weapons"][wi] if wi >= 0 and wi < u["weapons"].size() else null
