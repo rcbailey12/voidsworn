@@ -95,13 +95,13 @@ func _collect_emitted_births(fx: FX, lk: String) -> Array:
 	for p_idx in int(pool.n_pending):
 		var off := p_idx * step
 		if roundi(float(pool.pending[off + kind_off])) == want_kind:
-			out.append([float(pool.pending[off + 7]), float(pool.pending[off + 11])])
+			out.append([float(pool.pending[off + 7]), float(pool.pending[off + 11]), -float(pool.pending[off + 0])])
 	for r: Dictionary in fx.dstate.get("craft_runs", []):
 		if r.has("shots"):
 			for sh: Dictionary in r["shots"]:
 				var at := float(sh["at"])
 				var stop := float(sh["stop"])
-				out.append([at, stop - at if stop > 0.0 else 0.1])
+				out.append([at, stop - at if stop > 0.0 else 0.1, stop])
 	return out
 
 
@@ -358,9 +358,83 @@ func _run() -> void:
 				var run_end := born + float(cr["life"])
 				for bi in per_craft:
 					var pair: Array = fired[ci * per_craft + bi]
-					check(float(pair[0]) >= born - 1e-5, "1-hex %s calm=%s craft %d no pre-birth fire" % [spec[0], str(calm_mode), ci])
-					check(float(pair[0]) < minf(imp, run_end) + 1e-5, "1-hex %s calm=%s craft %d fires before min(impact, run_end)" % [spec[0], str(calm_mode), ci])
-					check(float(pair[1]) > 0.0, "1-hex %s calm=%s craft %d positive flight interval" % [spec[0], str(calm_mode), ci])
+					var rel := float(pair[0])
+					var dur := float(pair[1])
+					var contact_t := float(pair[2])
+					check(rel >= born - 1e-5, "1-hex %s calm=%s craft %d no pre-birth fire" % [spec[0], str(calm_mode), ci])
+					check(rel < minf(imp, run_end) - 1e-4, "1-hex %s calm=%s craft %d fires strictly before min(impact, run_end)" % [spec[0], str(calm_mode), ci])
+					check(dur > 0.0, "1-hex %s calm=%s craft %d positive flight interval" % [spec[0], str(calm_mode), ci])
+					if bool(spec[1]):
+						check(absf(contact_t - imp) < 1e-4 and absf(rel + dur - imp) < 1e-4,
+							"1-hex %s calm=%s craft %d visual contact matches impact" % [spec[0], str(calm_mode), ci])
+			fx.step(2.5)
+	fx.reduce_motion = false
+
+	# 5b. Varied pass distances down to close-orbit Chorus range (Astra exact repro: from=(0,10,0) to=(2,3,0), i=1, kt=0.85).
+	var worst_seed := 0
+	var worst_raw_delay := 0.0
+	var worst_raw_delays: Array[float] = [0.0, 0.0, 0.0]
+	for seed_i in range(1, 512):
+		var peek := RandomNumberGenerator.new()
+		peek.seed = seed_i
+		var raw_form := WEAP._volley_pattern(peek, 3)
+		var c2_delay: float = float(raw_form[2]["phase"]) * 0.04
+		if c2_delay > worst_raw_delay:
+			worst_raw_delay = c2_delay
+			worst_seed = seed_i
+			for ci in 3:
+				worst_raw_delays[ci] = float(raw_form[ci]["phase"]) * 0.04
+	check(worst_seed > 0 and worst_raw_delay > 0.096,
+		"found worst-case formation seed with uncapped craft 3 delay > 96 ms (%.4f)" % worst_raw_delay)
+	var dist_cases := [
+		["close_orbit", Vector3(0.0, 10.0, 0.0), Vector3(2.0, 3.0, 0.0), 1, 0.85, false, false],
+		["close_orbit_calm", Vector3(0.0, 10.0, 0.0), Vector3(2.0, 3.0, 0.0), 1, 0.85, true, false],
+		["overhead", Vector3(0.0, ALT.WING, 0.0), Vector3(0.0, 0.0, 0.0), 1, 0.85, false, false],
+		["half_hex", Vector3(0.0, ALT.WING, 0.0), Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0), 1, 0.85, false, false],
+		["one_hex", Vector3(0.0, ALT.WING, 0.0), Vector3(HT.HEX_ACROSS, 0.0, 0.0), 1, 0.85, false, true],
+		["long_pass", Vector3(0.0, ALT.WING, 0.0), Vector3(HT.HEX_ACROSS * 4.0, 0.0, 0.0), 1, 0.85, false, true],
+	]
+	for dc: Array in dist_cases:
+		var tag: String = dc[0]
+		var from_p: Vector3 = dc[1]
+		var to_p: Vector3 = dc[2]
+		var shot_i: int = int(dc[3])
+		var kt_v: float = float(dc[4])
+		var calm_v: bool = bool(dc[5])
+		var keep_delay: bool = bool(dc[6])
+		fx.reduce_motion = calm_v
+		for lk_d: String in ["sporeb", "guns", "bombs"]:
+			_flush_pools(fx)
+			var r_d := RandomNumberGenerator.new()
+			r_d.seed = worst_seed
+			var fac_d := "chorus" if lk_d == "sporeb" else "sunward"
+			var t_call: float = fx.now
+			var imp_d := WEAP._strafe(fx, lk_d, from_p, to_p, t_call, Color.WHITE, {"engine": Color.ORANGE},
+				1.0, kt_v, shot_i, fac_d, r_d, 1.0, null, true, 0.0)
+			if tag == "close_orbit" and lk_d == "sporeb":
+				check(absf((imp_d - t_call) - 0.09434) < 0.001 and worst_raw_delay > imp_d - t_call,
+					"close-orbit Chorus keeps 94.34 ms impact while uncapped delay (%.4f) exceeds it" % worst_raw_delay)
+			var runs_d: Array = fx.dstate.get("craft_runs", [])
+			var fired_d := _collect_emitted_births(fx, lk_d)
+			var per_c := 3 if lk_d == "guns" else 1
+			check(runs_d.size() == 3 and fired_d.size() == 3 * per_c, "%s %s emits all craft bursts" % [tag, lk_d])
+			for ci in mini(runs_d.size(), fired_d.size() / per_c):
+				var cr: Dictionary = runs_d[ci]
+				var born := float(cr["t0"])
+				var run_end := born + float(cr["life"])
+				if keep_delay:
+					check(absf((born - t_call) - worst_raw_delays[ci]) < 1e-5,
+						"%s %s craft %d preserves normal formation delay" % [tag, lk_d, ci])
+				for bi in per_c:
+					var rec: Array = fired_d[ci * per_c + bi]
+					var rel := float(rec[0])
+					var dur := float(rec[1])
+					var contact_t := float(rec[2])
+					check(rel >= born - 1e-5, "%s %s craft %d burst %d follows birth" % [tag, lk_d, ci, bi])
+					check(rel < imp_d - 1e-4 and rel < run_end - 1e-4,
+						"%s %s craft %d burst %d precedes impact and run end" % [tag, lk_d, ci, bi])
+					check(dur > 0.0 and absf(contact_t - imp_d) < 1e-4 and absf(rel + dur - imp_d) < 1e-4,
+						"%s %s craft %d burst %d contacts at exact impact" % [tag, lk_d, ci, bi])
 			fx.step(2.5)
 	fx.reduce_motion = false
 

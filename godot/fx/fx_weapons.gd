@@ -4252,10 +4252,10 @@ static func _strafe_burst_times(burst: Array, timp: float, delay: float, born: f
 	var latest := minf(impact_at, run_end)
 	if times.is_empty() or (times[0] >= born and times[-1] < latest - 0.005): return times
 	var avail := latest - born
-	var start_t := born if avail <= 0.01 else born + minf(0.015, avail * 0.12)
-	var room := 0.0 if avail <= 0.01 else maxf(latest - minf(0.03, avail * 0.22) - start_t, 0.0)
+	var start_t := born if avail <= 0.0 else born + minf(0.015, avail * 0.12)
+	var room := 0.0 if avail <= 0.0 else maxf(latest - minf(0.03, avail * 0.35) - start_t, 0.0)
 	var raw0 := times[0]; var span := maxf(times[-1] - raw0, 0.0)
-	var sc := 0.0 if avail <= 0.01 else (minf(1.0, room / span) if span > 1e-6 else 1.0)
+	var sc := 0.0 if avail <= 0.0 else (minf(1.0, room / span) if span > 1e-6 else 1.0)
 	for k in times.size(): times[k] = start_t + (times[k] - raw0) * sc
 	return times
 
@@ -4297,13 +4297,15 @@ static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: 
 	var share := _strafe_share(owner_root, i, total_shots)
 	var first_t0 := INF; var last_t1 := -INF
 	var formation := _volley_pattern(rhythm, 3)
+	var peak_delay: float = float(formation[2]["phase"]) * 0.04
+	var delay_scale := minf(1.0, maxf(impact_at - t0 - 0.05, 0.0) / peak_delay) if peak_delay > 1e-6 else 1.0
 	for c in 3:
 		# craft fire: miniature tracers, bombs or spore sacs
 		var burst := _volley_pattern(rhythm, 3)
 		if share.x <= 0 or (share.x < 3 and posmod(c - share.y, 3) >= share.x):
 			if lk == "bombs" or lk == "sporeb": fx.rng.randf()
 			continue
-		var delay: float = float(formation[c]["phase"]) * 0.04
+		var delay: float = float(formation[c]["phase"]) * 0.04 * delay_scale
 		var off = side * (c - 1) * 1.2 * spread + Vector3(0, (c % 2) * 0.6, 0)
 		var kind := "spore" if faction == "chorus" or lk == "sporeb" else ("bomber" if lk == "bombs" else "fighter")
 		var run := _craft_run(fx, faction, kind, start + off, end + off, t0 + delay, life, HT.craft_length(), dive, aim)
@@ -4316,9 +4318,9 @@ static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: 
 			var tsh: float = times[s]
 			var ps = _dive_pos(start + off, end + off, dive, clampf((tsh - float(run["t0"])) / float(run["life"]), 0.0, 1.0))
 			var speed := 50.0 if lk == "bombs" else (45.0 if lk == "sporeb" else 260.0)
-			var ft: float = maxf(impact_at - tsh, 0.01) if contact else maxf(ps.distance_to(aim) / speed, 0.01)
+			var ft: float = maxf(impact_at - tsh, 1e-4) if contact else maxf(ps.distance_to(aim) / speed, 0.01)
 			var velocity: Vector3 = (aim - ps) / maxf(ft, 0.0001)
-			var stop: float = maxf(impact_at, tsh + 0.01) if contact else 0.0
+			var stop: float = impact_at if contact else 0.0
 			match lk:
 				"bombs":
 					if s == 0:
