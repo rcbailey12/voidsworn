@@ -2646,8 +2646,15 @@
     "layers": [
      {
       "s": "ship_engine_glasswright_waveh",
-      "g": 1.207,
+      "g": 1.181,
       "r": 1,
+      "d": 0,
+      "pj": null
+     },
+     {
+      "s": "craft_engine_glasswright_waveh",
+      "g": 0.25,
+      "r": 0.875,
       "d": 0,
       "pj": null
      }
