@@ -1302,6 +1302,8 @@ func setup(opts := {}) -> void:
 	pools["arc"] = POOLS.Pool.new(64, _mat(SH.ECLIPSE_ARC, 0), self, "fx_eclipse_arcs", POOLS.ribbon_shape(96))
 	pools["nlance"] = POOLS.Pool.new(96, _mat(SH.null_lance_code(), 1, "#define NULL_LANCE\n", "null lance"), self, "fx_null_lances", POOLS.ribbon_shape(32))
 	pools["null"] = RestPool.new(192, _mat(SH.NULL_SLUG, 1), self, "fx_null_slugs", POOLS.streak_shape()).idle_as(_mat(SH.RING))
+	if rich:
+		pools["laser_wake"] = POOLS.WakePool.new(24 if big else 12, _mat(SH.NULL_SLUG, 1), self, POOLS.streak_shape())
 	var srng = RandomNumberGenerator.new()
 	srng.seed = 991
 	pools["shd"] = RestPool.new(768 if big else 384, _mat(SH.SHARD, 0), self, "fx_chips", POOLS.shard_shape(srng), func() -> Array: return POOLS.shard_shape(srng))
@@ -2402,6 +2404,26 @@ func null_trace(from: Vector3, to: Vector3, t: float, flight: float, col: Color,
 		Vector4(axis.x, axis.y, axis.z, flight + 0.70), Vector4(col.r, col.g, col.b, 5.0),
 		Vector4(dv.length(), 0.4 * k * unit, flight, 5.0), Vector4(-contact_at, 0.0, 0.0, 0.0)))
 	if contact_at > 0.0: _log_round(pools["null"], "trace")
+
+
+# Positive a4.y selects a headless trace and carries the local cooling time.
+const LASER_FADE := 0.10
+func laser_wake(from: Vector3, to: Vector3, t: float, flight: float, col: Color, k: float) -> void:
+	var keep: int = rng.state
+	var phase: float = rng.randf()   # the retired ribbon's one draw, even if the ring is busy
+	if quality == "low":
+		rng.state = keep   # Low skipped the old ribbon entirely
+		return
+	var pool: POOLS.WakePool = pools.get("laser_wake")
+	var dv := to - from
+	var span := dv.length()
+	if pool == null or span < 0.01 or flight <= 0.0:
+		return
+	var axis := dv / span
+	var packet := POOLS.pack(Vector4(from.x, from.y, from.z, t), Vector4(axis.x, axis.y, axis.z, flight + LASER_FADE),
+		Vector4(col.r, col.g, col.b, 0.45), Vector4(span, 0.16 * k * unit, flight, phase), Vector4(0.0, LASER_FADE, 0.0, 0.0))
+	if pool.try_emit(packet, now):
+		_log_round(pool, "trace")
 
 
 # `px` (F3 round 2): the ring's own final size on screen in pixels (shock rings and ripples, kinds 1 to 3); the floor

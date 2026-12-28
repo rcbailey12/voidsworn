@@ -1388,9 +1388,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var ft: float = dist / spd + hull_delay
 			ti = tf + ft
 			fx.flight_streak(from, tf, ft, col, 11.0, 5.5 * ka, 0.34 * ka, BOLT_ENERGY, dv / ft, 0.0, 0.0, 4.6 * size, 30.0 * size, ti if contact else 0.0)
-			if fx.quality != "low" and LAYERS.on("body"):
-				fx.rib(from, dir, dist, tf + ft * 0.15, 0.12, col, 0.45, 0.16 * ka, 0.10 * ka, 1)
-				fx._log_round(fx.pools["rib"], "ribbon")   # the after-streak runs to the same contact
+			if LAYERS.on("body"):
+				fx.laser_wake(from, to, tf, ft, col, ka)
 			_round_light(fx, lk, from, dv / ft, tf, ft, ti if contact else 0.0, col)
 		"plasma_cannon":
 			tf = T0 + 0.06 + beat * 0.085
@@ -1668,6 +1667,8 @@ static func _track_part(track: Dictionary, part: Dictionary, from: Vector3, end:
 		return
 	else:
 		var d: PackedFloat32Array = part["data"]
+		if part["pool"] is POOLS.WakePool:
+			track["wake"] = part
 		var p0 := Vector3(d[4], d[5], d[6])
 		var v0 := Vector3(d[8], d[9], d[10])
 		var flight := maxf(until - d[7], 1e-4)
@@ -1712,9 +1713,15 @@ static func _update_round_tracks(fx) -> void:
 	var held := {}
 	for i in range(tracks.size() - 1, -1, -1):
 		var track: Dictionary = tracks[i]
-		if fx.now >= float(track["until"]):
+		var landed: bool = fx.now >= float(track["until"])
+		# Freeze the last good laser path on loss. At contact only the cooling trace needs the final pose.
+		if track.has("wake") and (not is_instance_valid(track["ship"]) or not _surface_hull_present(track["ship"])):
 			tracks.remove_at(i)
 			continue
+		if landed:
+			tracks.remove_at(i)
+			if not track.has("wake"):
+				continue
 		if fast:
 			var ship = track["ship"]
 			var id: int = track.get("ship_id", 0)
@@ -1727,7 +1734,7 @@ static func _update_round_tracks(fx) -> void:
 		var live: Vector3 = track["aim"]["p"]
 		if not live.is_finite():
 			continue
-		for part: Dictionary in track["parts"]:
+		for part: Dictionary in ([track["wake"]] if landed else track["parts"]):
 			if (part["sent"] as Vector3).distance_squared_to(live) < TRACK_STEP * TRACK_STEP:
 				continue
 			part["sent"] = live
