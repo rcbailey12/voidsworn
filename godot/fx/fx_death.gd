@@ -6389,8 +6389,7 @@ static func _hold_for_exact_tell(fx, s, cause: String, tint: Color, deadline: fl
 
 
 static func _show_exact_tell(fx, s, job: Dictionary) -> float:
-	var sunward: bool = s.faction == "sunward"
-	if sunward and not fx.dstate.has("tear_mat"): return -INF # Keep the planned overlay until the strip is ready.
+	if not fx.dstate.has("tear_mat"): return -INF # Keep the planned overlay until the strip is ready.
 	var pieces: Variant = job.get("out")
 	if not pieces is Array or pieces.is_empty(): return -INF
 	var pc0: Dictionary = pieces[0]
@@ -6410,13 +6409,10 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	var opening := maxf(fx.now, start + tl.tear_open)
 	var full := maxf(opening + 0.30, start + tl.tear_full)
 	var grow: Array = s.get_meta("death_grow")
-	var m: ShaderMaterial = fx.dstate["tear_mat"].duplicate() if sunward else PILOT.tell_material(fx)
-	if sunward:
-		# Inherit the plan's heat even on a late cut. The hold deadline still uses full.
-		m.set_shader_parameter("edge_strip", true)
-		m.set_shader_parameter("open_a", Vector2(start + tl.tear_open, start + tl.tear_full))
-	else:
-		m.set_shader_parameter("opening", Vector2(opening, full))
+	# Inherit the plan's heat even on a late cut. The hold deadline still uses full.
+	var m: ShaderMaterial = fx.dstate["tear_mat"].duplicate()
+	m.set_shader_parameter("edge_strip", true)
+	m.set_shader_parameter("open_a", Vector2(start + tl.tear_open, start + tl.tear_full))
 	m.set_shader_parameter("grow", grow[0])
 	m.set_shader_parameter("half_span", grow[1])
 	m.set_shader_parameter("centre", s.hull.c)
@@ -6424,10 +6420,7 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	# Issue 3139 r3 (Neon look 3139r2 item 5): a Meridian tell sits a little proud of stepped decks, in saturated blue.
 	m.set_shader_parameter("lift", minf(s.hull.L * 0.0015, MERIDIAN.TELL_LIFT) if merid else minf(s.hull.L * 0.0006, 0.025))
 	m.set_shader_parameter("lift_px", MERIDIAN.TELL_LIFT_PX if merid else 0.35)
-	var rim := MERIDIAN.TELL if merid else dcol(s, "rim", Color.WHITE)
-	m.set_shader_parameter("ember" if sunward else "pigment", Vector3(rim.r, rim.g, rim.b))
-	var tip := MERIDIAN.TIP if merid else FLOOK_W.core(s.faction).lerp(Color.WHITE, 0.58)
-	m.set_shader_parameter("tip" if sunward else "tip_col", Vector3(tip.r, tip.g, tip.b))
+	_tear_colours(m, s, true)
 	var node := MeshInstance3D.new()
 	node.name = "SunwardCutTell"
 	node.mesh = mesh
@@ -6446,8 +6439,17 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 
 # ---------------------------------------------------------------- issue 462: the tell, chain blasts, the aftermath
 
-# The direction the tear grows in (hull space, across the break plane): from the side that was hit to the far side.
-# With no killing hit on record (or an old one) it grows from starboard.
+# The planned mask and the cut mesh share the same colours and the same hull-space coordinates.
+static func _tear_colours(m: ShaderMaterial, s, strip: bool) -> void:
+	var merid := MERIDIAN.active(s)
+	var rim := MERIDIAN.TELL if merid else dcol(s, "rim", FLOOK_W.core(s.faction))
+	var tip := MERIDIAN.TIP if merid else FLOOK_W.core(s.faction).lerp(Color.WHITE, 0.58)
+	m.set_shader_parameter("molten", s.faction == "sunward")
+	m.set_shader_parameter("pigment" if strip else "ember", Vector3(rim.r, rim.g, rim.b))
+	m.set_shader_parameter("tip_col" if strip else "tip", Vector3(tip.r, tip.g, tip.b))
+
+
+# Orient the mask and the chain blast sites from the hit side, or from starboard without a recent hit.
 static func _grow_dir(fx, s, axis: Vector3) -> Vector3:
 	var h = s.hull
 	var side := Vector3(0.0, 0.0, float(h.stb_z))
@@ -6460,7 +6462,7 @@ static func _grow_dir(fx, s, axis: Vector3) -> Vector3:
 	return -side.normalized()
 
 
-# Beat 1. Sunward heats the entire break in place. Other tears grow from the hit side.
+# Beat 1. Each break heats in place.
 # Chain blasts keep their own sites and times, or a cook-off walks the length of the hull. A capital shudders.
 # With no authored break line, the game uses its own cut plane (the bisector of the pieces, issue 167's fallback).
 static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: PackedVector3Array, lines: Array = []) -> void:
@@ -6482,9 +6484,7 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 		m.set_shader_parameter("fx_hair", strain["hair"])
 		m.set_shader_parameter("fx_jag", strain["jag"])
 	m.set_shader_parameter("open_a", Vector2(T + tl.tear_open, T + tl.tear_full))
-	if s.faction == "sunward":
-		m.set_shader_parameter("molten", true)
-		m.set_shader_parameter("centre", h.c)
+	m.set_shader_parameter("centre", h.c)
 	m.set_shader_parameter("cut_at", at)
 	m.set_shader_parameter("cut_axis", axis)
 	s.remove_meta("death_line_b")
@@ -6504,14 +6504,8 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 	m.set_shader_parameter("grow", g)
 	m.set_shader_parameter("half_span", half)
 	m.set_shader_parameter("width", maxf(h.L * 0.010, 0.02))
-	if cause == "cut":
-		m.set_shader_parameter("straight", 1.0)
-	if not dstyle(s).is_empty():
-		# R367: the tear and its hairlines glow in the faction's death colour, white at the running tip
-		var rim := dcol(s, "rim", FLOOK_W.core(s.faction))
-		var tip := FLOOK_W.core(s.faction).lerp(Color.WHITE, 0.58)
-		m.set_shader_parameter("ember", Vector3(rim.r, rim.g, rim.b))
-		m.set_shader_parameter("tip", Vector3(tip.r, tip.g, tip.b))
+	if not dstyle(s).is_empty() or s.faction == "chorus":
+		_tear_colours(m, s, false)
 	elif cause == "cut":
 		m.set_shader_parameter("ember", Vector3(1.0, 0.72, 0.45))
 	# Issue 3139: the Meridian tell also traces the exact cut seams (ice blue, white-cyan tip), as Sunward's does.
@@ -6623,7 +6617,7 @@ static func _strain_begin(fx, s, T: float, tl: DeathTimeline, seeds: PackedVecto
 			nn.append(Vector4(1.0, 0.0, 0.0, 1.0))
 	var full: float = maxf(tl.cut - 0.3, 0.5)
 	# The exact-edge tell sits on the saved mesh, so its hull keeps the rigid lean but not the old plane's vertex bulge.
-	var amp := 0.0 if s.faction == "sunward" else L * STRAIN_AMP
+	var amp := 0.0 if s.faction == "sunward" or MERIDIAN.active(s) else L * STRAIN_AMP
 	var strain := {"at": at, "n": nn, "lines": use.slice(0, 3), "k": Vector3(amp, TAU / maxf(L * STRAIN_RIPPLE, 0.001), 0.0),
 		"t": Vector2(0.10, full), "hair": Vector3(maxf(L * 0.005, 0.005), TAU / maxf(L * 0.03, 0.001), 3.0),
 		"jag": Vector2(L * STRAIN_JAG, L * STRAIN_PLATE),
@@ -6786,8 +6780,7 @@ static func _chain_blast(fx, s, i: int, tl: DeathTimeline, cause: String, T: flo
 	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s: return
 	var n_chain := tl.chain.size()
 	var line_b: bool = s.has_meta("death_line_b") and i % 2 == 1
-	# Behind the tear's tip (it moves from -1.15 to 1.15 of the half span between tear_open and tear_full); a lance cut
-	# is drawn at once, so its blasts simply walk the line.
+	# Keep the chain's staggered sites across the beam independent of the strip's uniform heat.
 	var u: float = (float(tl.chain[i]) - tl.tear_open) / maxf(tl.tear_full - tl.tear_open, 0.01)
 	var frac: float = clampf(-1.15 + 2.3 * u - 0.2, -0.85, 0.85)
 	if cause == "cut" or line_b:

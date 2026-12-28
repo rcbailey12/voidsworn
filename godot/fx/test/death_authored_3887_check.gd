@@ -118,7 +118,7 @@ func _source() -> void:
 func _masks() -> void:
 	var tear: String = SH.TEAR
 	var strain: String = SH.tear_strain_code()
-	check(tear.contains("texture(seam_art") and not tear.contains("smoothstep(w * 0.3, w, d)"),
+	check(tear.contains("textureLod(seam_art, uv, 2.0)") and not tear.contains("smoothstep(w * 0.3, w, d)"),
 		"the tear line's body samples the torn-seam mask (no analytic core and halo)")
 	check(strain.contains("texture(hair_art") and not strain.contains("float dash"),
 		"the strain hairlines sample the stress-crack mask (no code-cut dashes)")

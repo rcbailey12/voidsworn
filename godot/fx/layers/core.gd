@@ -58,6 +58,7 @@ uniform sampler2D normal_map : hint_normal, filter_linear, repeat_disable;
 uniform bool use_normal_map = false;
 uniform bool baked_palette = false;
 uniform bool sunward_fire = false;
+uniform bool hit_card = false;
 uniform bool self_lit = false;           // the picture is its own light: no sun, ambient, combat light or relief on it
 uniform vec3 arc_corona = vec3(1.0);     // grade for the blue corona, chosen against the game's AgX curve
 uniform vec3 arc_core = vec3(1.0);       // grade for the white filament, over 1 so it glows
@@ -195,7 +196,9 @@ void fragment() {
 	}
 	vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);
 	vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);
-	if (sunward_fire) {
+	// Rupture cards also default to mode zero. Only flame uses the broader density field.
+	bool smooth_fire = !hit_card && organic_mode < 0.5 && (mode < 0.5 || metal_fire);
+	if (smooth_fire) {
 		vec3 body = mix(fire_body(ua, a), fire_body(ub, b), blend);
 		thick = mix(thick, body, 0.52);
 	}
@@ -204,9 +207,9 @@ void fragment() {
 	float dense_heat = clamp(thick.b * gas.a * atlas_grade.x, 0.0, 1.0);
 	float baked_heat = clamp((thick.r * 0.72 + thick.b * gas.a * 0.28) * atlas_grade.x, 0.0, 1.0);
 
-	// Spend the same four relief samples on both frames for Sunward. Derivatives are already in screen space.
+	// Flame spends its four relief samples on both frames. Derivatives are already in screen space.
 	vec3 normal;
-	if (sunward_fire) {
+	if (smooth_fire) {
 		normal = normalize(vec3(-dFdx(thick.r), dFdy(thick.r), 0.24));
 	} else {
 		vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
@@ -220,6 +223,9 @@ void fragment() {
 	// Full heat capped at heat_hold (<= 0.25 s), then fast cooling and snuff-out (<= 0.70 s).
 	float H = t < heat_hold ? 1.0 : exp(-(t - heat_hold) / max((lifetime - heat_hold) * 0.42, 0.01));
 	float fade = 1.0 - smoothstep(0.68, 1.0, age);
+	// One entry envelope for every death sheet and fallback. Weapon impacts keep their own timing.
+	float fade_in = hit_card ? (baked_palette ? smoothstep(0.0, 0.03, age) : 1.0)
+		: smoothstep(0.0, max(min(0.06, lifetime * 0.24), 0.001), t);
 	float soft_env = mix(1.0, sin(age * 3.14159265), calm);
 	float cov = pow(clamp(gas.a * atlas_grade.y, 0.0, 1.0), 1.35);
 	float depth_soft = 1.0;
@@ -245,10 +251,9 @@ void fragment() {
 		// Issue 4205: only the cool smoke and soot take the sun, the ambient and the live combat lights; the baked heat
 		// keeps its own faction colour and brightness.
 		vec3 smoke_rgb = mix(smoke_light(n_smoke, 1.0 - thick.r), vec3(1.0), smoothstep(0.30, 0.75, baked_heat));
-		float fade_in = smoothstep(0.0, 0.03, age);
 		if (organic_mode > 0.5) {
 			col = gas.rgb * n_lit * smoke_rgb * mix(1.0, 0.88, calm) * fx_gain;
-			alpha = clamp(gas.a * atlas_grade.y, 0.0, 1.0) * fade_in * fade * depth_soft * soft_env;
+			alpha = clamp(gas.a * atlas_grade.y, 0.0, 1.0) * fade * depth_soft * soft_env;
 		} else {
 			// Issue 4579: non-calm baked_palette renders the already-AgX-graded Cycles bake directly for vivid contrast;
 			// calm (reduce_flashing) still softly rolls high luma under knee so flash-budget checks stay compliant.
@@ -262,7 +267,6 @@ void fragment() {
 				vec3 flame = mix(mid_col * mid_col, mid_col, smoothstep(0.12, 0.76, heat));
 				flame = mix(flame, vec3(1.0, 1.0, 1.0), 0.88 * smoothstep(0.76, 1.0, heat));
 				raw = mix(raw, flame * gain * (0.42 + 0.75 * heat), smoothstep(0.03, 0.42, dense_heat * gas.r) * 0.76);
-				fade_in = smoothstep(0.0, max(min(0.06, lifetime * 0.24), 0.001), t);
 			}
 			// Issue 4725: lightning lights itself, on soft cards too (every follow-on seam blast is one). Reduce Flashing keeps
 			// the scene-lit colour above, to the pixel.
@@ -281,7 +285,7 @@ void fragment() {
 			} else {
 				col = raw;
 			}
-			alpha = clamp(gas.a * atlas_grade.y, 0.0, 1.0) * fade_in * fade * depth_soft * soft_env;
+			alpha = clamp(gas.a * atlas_grade.y, 0.0, 1.0) * fade * depth_soft * soft_env;
 		}
 	} else if (mode < 0.5) {
 		// FLAME: volumetric orange-amber fire under AgX, red-orange outer ember, tight hot gold heart only at peak depth.
@@ -331,7 +335,7 @@ void fragment() {
 		col = min(col, vec3(1.0));
 	}
 	ALBEDO = col * afterglow;
-	ALPHA = clamp(alpha, 0.0, 1.0);
+	ALPHA = clamp(alpha * fade_in, 0.0, 1.0);
 }
 """
 
@@ -783,6 +787,7 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	if floor_px > 0.0 and src != null and src.has_meta("death_secondary_cards"):
 		(src.get_meta("death_secondary_cards") as Array).append([at, body_px, world, hull_cap, cooling, floor_px])
 	m.set_shader_parameter("lifetime", duration if duration <= 0.70 else life)
+	m.set_shader_parameter("hit_card", not is_death)
 	m.set_shader_parameter("impact_star", hit_profile == "star")
 	m.set_shader_parameter("impact_tight", hit_profile == "tight")
 	if not energy and mode == FLAME and layered:
