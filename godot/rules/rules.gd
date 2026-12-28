@@ -670,8 +670,30 @@ func mkWeapon(id, arc, fx) -> Dictionary:
 # carapace (TB.CORE_EAT_HULL, kept for a core with no row). Canonical implementation in godot/rules/derive.gd (issue 4099).
 func coreEatFx(ship: Dictionary) -> Array:
 	return Derive.core_eat_fx(RUN, ship, HULLS, FACTIONS, TB)
+# The second flagship raises the chosen protocol once. These riders use the same
+# capped combat effects in the campaign preview and in battle.
+const KEYSTONE_II := {
+	"d_jugg": [{"ramPct": 0.2}, "+20% ram damage"],
+	"d_bastion": [{"bracePlus": 0.05}, "Brace blocks 5% more hull damage"],
+	"d_ionlance": [{"lancePct": 0.1}, "+10% lance damage"],
+	"d_burnswarm": [{"sqIgnite": 0.15}, "+15% wing ignition chance"],
+	"d_hunter": [{"momCrit": 10}, "+10% critical chance after moving 3+ hexes"],
+	"d_inferno": [{"broadIgnite": 0.15}, "+15% flank ignition chance"],
+	"L_iron": [{"standHull": 0.1}, "Survive the first lethal hit with 10% more hull"],
+	"L_storm": [{"ionPlus": 0.25}, "Weapons deal an extra 25% of base damage to shields"],
+	"L_hunger": [{"sqPct": 0.15}, "+15% wing damage"],
+	"L_star": [{"lancePct": 0.15}, "+15% lance damage"],
+	"L_rook": [{"ramPct": 0.25}, "+25% ram damage"],
+	"L_ember": [{"chainBoom": 15}, "+15 explosion damage"],
+}
+static func withKeystone(stats: Dictionary, run, caps: Dictionary) -> Dictionary:
+	if run != null and run.get("keystoneII") == true and KEYSTONE_II.has(run.get("keystone")):
+		stats.fx = Derive.sum_fx([stats.fx, KEYSTONE_II[run.keystone][0]], caps)
+	return stats
+
 func derive(ship: Dictionary) -> Dictionary:
-	return Derive.derive(ship, RUN, TB, HULLS, FACTIONS, MODULES, PERKS, ASPECTS, RELICS, ADMIRALS, WPN, FAC_WNAMES, FAC_WTRAIT, RARITY, np)
+	var stats := Derive.derive(ship, RUN, TB, HULLS, FACTIONS, MODULES, PERKS, ASPECTS, RELICS, ADMIRALS, WPN, FAC_WNAMES, FAC_WTRAIT, RARITY, np)
+	return withKeystone(stats, RUN, TB.FX_CAPS)
 func heatOn(k) -> bool: return RUN != null and RUN.get("heat") != null and RUN["heat"].has(k)
 func sectorCond() -> Variant:
 	var k = g(g(RUN, "map"), "cond")
@@ -4809,6 +4831,7 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 		var is_unb := jt(t["fx"].get("unbreakable"))
 		var has_perk: bool = t.get("ship") is Dictionary and t["ship"].get("cap") is Dictionary and (t["ship"]["cap"].get("perks") is Array) and t["ship"]["cap"]["perks"].has("laststand")
 		t["hp"] = max(1, JSM.jsround(t["maxHp"] * 0.2)) if (is_unb and has_perk) else 1
+		if is_unb and jt(t.fx.get("standHull")): t.hp += JSM.jsround(t.maxHp * t.fx.standHull)
 		if is_unb:
 			if not jt(TB.FAC_GATES.get(t["fac"], {}).get("noBrace")) and not jt(t.get("isSq")):
 				if not jt(t.get("braced")):

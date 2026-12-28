@@ -620,6 +620,8 @@ func repairRunIds(r) -> Variant:
 		if b is Dictionary: bs.append(b)
 	r["boons"] = _keep(bs, BOONS, "boon", rep, func(b): return b.get("id"))
 	_repair_rarities(r["boons"])
+	if not KEYSTONE_II.has(r.get("keystone")) or not r.boons.any(func(b): return b.id == r.keystone):
+		r.erase("keystone"); r.erase("keystoneII")
 	var reward = r.get("reward")
 	if reward is Dictionary and reward.get("boonOffer") is Array:
 		reward["boonOffer"] = reward["boonOffer"].filter(func(o): return o is Dictionary and BOONS.has(o.get("id")))
@@ -1298,6 +1300,7 @@ func _ship_kit(hull: Dictionary, d: Dictionary) -> Dictionary:
 # caps and possible future fits here never add, remove or reweight an offer.
 func boonFleetRelevance(id: String, rarity: int) -> Dictionary:
 	if RUN == null: return {}
+	if id in ["d_jugg", "L_rook"] and W.get("rw") is Dictionary and W.rw.get("k") == "keystone": return {}
 	# These three protocols only act when a hull braces.
 	var brace := id in ["d_bastion", "i_brace", "i_wall"]
 	var need: String = "brace" if brace else BOON_NEED.get(id, "")
@@ -1354,6 +1357,8 @@ func _boon_has_room(derived: Dictionary, fx: Dictionary) -> bool:
 	return false
 
 func boonUseful(id, kit: Dictionary, min_r: int = 0) -> bool:
+	if id == "d_ionlance" and RUN != null and RUN.get("keystone") == "L_star": return false
+	if id == "L_star" and RUN != null and RUN.get("keystone") == "d_ionlance": return false
 	if id in ["i_brace", "i_wall", "d_bastion"] and not kit.has("brace"): return false
 	var n = BOON_NEED.get(id)
 	if jt(n) and not jt(kit.get(n)): return false
@@ -1446,6 +1451,57 @@ func coreProtocolCount(p) -> int:
 	for b in or_(RUN.get("boons"), []):
 		if BOONS.has(b["id"]) and BOONS[b["id"]].get("p") == p and not jt(BOONS[b["id"]].get("leg")): n += 1
 	return n
+
+const KEYSTONE_II := BattleAPI.RulesScript.KEYSTONE_II
+
+func flagshipOffersKeystone() -> bool:
+	return RUN.sector <= 2 and not hasBoon(RUN.get("keystone"))
+
+func keystoneOffer() -> Array:
+	var kit := fleetKit()
+	var pool := []
+	var reserve := []
+	for id in KEYSTONE_II:
+		if hasBoon(id) or (jt(RUN.get("eatenCore")) and eatsCoreBoon({"id": id}, RUN.eatenCore)): continue
+		if (id == "L_star" and hasBoon("d_ionlance")) or (id == "d_ionlance" and hasBoon("L_star")): continue
+		if boonUseful(id, kit): pool.append(id)
+		# Even a fleet without a ram build can collide. Both powers give it a guarded ram.
+		elif id in ["d_jugg", "L_rook"] and not kit.has("ram") and RUN.fleet.any(func(sh):
+			return _boon_has_room(derive(sh), BOON_FX[id][0])): reserve.append(id)
+	if pool.size() < 3: pool.append_array(reserve)
+	var counts := {}
+	for core in PATRONS:
+		counts[core] = RUN.boons.filter(func(b): return eatsCoreBoon(b, core)).size()
+	var aspect = ASPECT_CORE.get(RUN.get("aspect"))
+	var top := counts.values().max()
+	var first := pool.filter(func(id): return PATRONS.keys().any(func(core):
+		return top > 0 and counts[core] == top and eatsCoreBoon({"id": id}, core)))
+	var second := pool.filter(func(id): return aspect != null and eatsCoreBoon({"id": id}, aspect))
+	# Leave a sole Aspect match for the second slot when the first can use another.
+	if second.size() == 1 and first.size() > 1: first.erase(second[0])
+	var offer := []
+	for slot in [first, second, pool]:
+		if pool.is_empty(): break
+		var options = slot.filter(func(id): return pool.has(id))
+		if options.is_empty():
+			options = pool.duplicate()
+			if offer.is_empty() and second.size() == 1 and options.size() > 1: options.erase(second[0])
+		var id = pick(options)
+		pool.erase(id)
+		offer.append({"id": id, "r": 3 if BOONS[id].has("leg") else 1})
+	return offer
+
+func keystoneTitle() -> String:
+	var id = RUN.get("keystone")
+	if not KEYSTONE_II.has(id): return ""
+	return "Keystone: " + str(BOONS[id].n) + (" Mk II" if RUN.get("keystoneII") == true else "")
+
+func keystoneNote() -> Dictionary:
+	var id = RUN.get("keystone")
+	if not KEYSTONE_II.has(id): return {}
+	return {"slot": _offer_ids(RUN.boons).find(id), "title": keystoneTitle(),
+		"bonus": " " + KEYSTONE_II[id][1] + "." if RUN.get("keystoneII") == true else ""}
+
 func rollNodeReward(type) -> Dictionary:
 	ensurePatrons()
 	var ps = RUN["patrons"].filter(func(q): return q != RUN.get("eatenCore"))
@@ -1507,7 +1563,8 @@ func runFx() -> Dictionary:
 func mkWeapon(id, arc, fx) -> Dictionary:
 	return Derive.mk_weapon(id, arc, fx, W_)
 func derive(ship: Dictionary) -> Dictionary:
-	return Derive.derive(ship, RUN, TB, HULLS, FACTIONS, MODULES, PERKS, ASPECTS, RELICS, ADMIRALS, W_, FAC_WNAMES, FAC_WTRAIT, RARITY)
+	var stats := Derive.derive(ship, RUN, TB, HULLS, FACTIONS, MODULES, PERKS, ASPECTS, RELICS, ADMIRALS, W_, FAC_WNAMES, FAC_WTRAIT, RARITY)
+	return BattleAPI.RulesScript.withKeystone(stats, RUN, TB.FX_CAPS)
 # Issues 1556, 4212 and 4564: hull debt. A change that would take the hull under 1 records what it could not take, and any
 # later gain in max hull pays that back first, so stripping a refit or the flag, repairing and putting it back never adds
 # hull. It stays through battles, paid repairs, repair stops, partial heals and damage. Only a free full restore ends it: that
@@ -2443,12 +2500,13 @@ func coreEatEligible() -> Array:
 	if RUN == null or RUN["fac"] != "chorus": return []
 	var synced := syncedTier()
 	var gift := {"id": RUN.get("giftBoon")}
-	var unsynced: Array = PATRONS.keys().filter(func(p): return favourTier(p) < synced)
+	var key := {"id": RUN.get("keystone")}
+	var unsynced: Array = PATRONS.keys().filter(func(p): return favourTier(p) < synced and not eatsCoreBoon(key, p))
 	if not unsynced.is_empty(): return unsynced.filter(func(p): return not eatsCoreBoon(gift, p))
 	# With every Core synced, the price is a held protocol (including linked protocols) for this run.
 	var held: Array = or_(RUN.get("boons"), [])
 	return or_(RUN.get("patrons"), []).filter(func(p):
-		return p != RUN.get("eatenCore") and not eatsCoreBoon(gift, p) and held.any(func(b): return eatsCoreBoon(b, p)))
+		return p != RUN.get("eatenCore") and not eatsCoreBoon(gift, p) and not eatsCoreBoon(key, p) and held.any(func(b): return eatsCoreBoon(b, p)))
 func coreEatPrompt(cores: Array) -> String:
 	var synced := syncedTier()
 	if cores.any(func(p): return favourTier(p) < synced):
@@ -5832,6 +5890,12 @@ func rewardFlow(summary: Dictionary) -> void:
 	var fl0 = RUN.get("flagUid"); changeFleet(func(): ensureFlagship(true))
 	var flagMoved = flagshipOf() if (jt(fl0) and RUN.get("flagUid") != fl0) else null
 	var extra = ""
+	if cfg["kind"] == "boss" and s <= 2:
+		if flagshipOffersKeystone():
+			rw = {"k": "keystone"}
+		elif s == 2:
+			RUN["keystoneII"] = true
+			extra = keystoneTitle() + ". " + KEYSTONE_II[RUN.keystone][1] + "."
 	if rw["k"] == "cred":
 		var v = 35.0 + 10.0 * s; _add_currency(v); extra = "Spoils: +" + numstr(v) + " " + hullWord() + "."
 	# Issue 4546: the free field patch's real figure, for the victory card only. It stays in W, never on RUN, so no save or saved
@@ -6067,6 +6131,8 @@ func ACT_rewardNext(choice: String = "") -> void:
 		RUN["reward"]["stage"] = "pick"
 		saveRun()
 	var rw = or_(W.get("rw"), {}); close_modal()
+	if rw.get("k") == "keystone":
+		_keystoneStep(); return
 	if rw.get("k") == "boon":
 		boonStep(rw.get("p"), z0(rw.get("min"))); return
 	if rw.get("k") == "mod":
@@ -6102,6 +6168,24 @@ func ACT_takeMod(m: String, uid := "") -> void:
 		_refit_fitted_notice(m, ship)
 	tel("reward_pick", {"k": "mod", "id": m})
 	close_modal(); relicStep()
+func _keystoneStep() -> void:
+	if RUN.get("reward") == null or RUN.reward.stage != "pick" or hasBoon(RUN.get("keystone")): return
+	var reward: Dictionary = RUN.reward
+	if reward.get("boonOffer") == null:
+		reward.boonOffer = keystoneOffer()
+		saveRun()
+	W.boonOffer = reward.boonOffer
+	var acts := []
+	for i in reward.boonOffer.size(): A(acts, "takeBoon", i)
+	if acts.is_empty():
+		# An exhausted legacy collection already owns every usable power.
+		for b in RUN.boons:
+			if KEYSTONE_II.has(b.id):
+				RUN["keystone"] = b.id
+				break
+		relicStep(); return
+	show_modal("boon", {"keystone": true, "offer": reward.boonOffer}, acts)
+
 func boonStep(p, minR) -> void:
 	if RUN != null and RUN.get("eatenCore") != null and RUN["eatenCore"] == p:   # issue 1384: campaign_run.js boonStep remaps an eaten core
 		for q in or_(RUN.get("patrons"), []):
@@ -6131,6 +6215,7 @@ func boonStep(p, minR) -> void:
 func boonRerollCost() -> float: return 25.0 + 15.0 * float(z0(RUN.get("boonRerolls") if RUN != null else null))
 # R1 (RWD-6): no reroll (and no charge) when the core has nothing beyond what is already on offer. Issue 4755: nor with no offer open
 func boonRerollOk(p = null, minR = null) -> bool:
+	if W.get("rw") is Dictionary and W.rw.get("k") == "keystone": return false
 	if not (RUN != null and RUN.get("reward") != null and RUN["reward"].get("boonOffer") != null and not jt(RUN["reward"].get("rerolled")) and shopCan(boonRerollCost())): return false
 	if p == null: return true
 	var cur = _offer_ids(or_(RUN["reward"].get("boonOffer"), []))
@@ -6164,6 +6249,9 @@ func ACT_takeBoon(a: String) -> void:
 	var offer = or_(W.get("boonOffer"), []); var i = int(a)
 	var o = offer[i] if i >= 0 and i < offer.size() else null
 	if o == null: return
+	if modal_d.data.get("keystone") == true:
+		if hasBoon(o.id): return
+		RUN["keystone"] = o.id
 	W["boonOffer"] = null
 	changeFleet(_add_boon.bind(o))
 	var ps = [BOONS[o["id"]]["p"]] if jt(BOONS[o["id"]].get("p")) else or_(BOONS[o["id"]].get("duo"), [])
@@ -6198,6 +6286,7 @@ func addRelic(r) -> void:
 	RUN["relics"].append(r)
 	if r == "ledger2": RUN["ledgerBaseCap"] = true
 func ACT_takeRelic(r: String) -> void:
+	if W.get("rw") is Dictionary and W.rw.get("k") == "keystone" and not hasBoon(RUN.get("keystone")): return
 	if not or_(W.get("relicChoice"), []).has(r): return
 	changeFleet(_add_relic.bind(r))
 	W["relicChoice"] = null
@@ -6218,21 +6307,27 @@ func resumeReward() -> bool:
 	if _is_finale(RUN):
 		_victory_reward()
 		return true
-	var rc = {"kind": R.get("kind")}
+	var rc = {"kind": R.get("kind", "")}
+	var stage = R.get("stage", "")
 	if R.get("node") != null: rc["node"] = R["node"]
 	if jt(R.get("queuedFollowup")): rc["queuedFollowup"] = true
+	# Continue an older victory that has not yet paid the flagship protocol.
+	if rc.kind == "boss" and flagshipOffersKeystone() and stage in ["victory", "salvage", "pick"] \
+			and R.get("rw") is Dictionary and R.rw.get("k") == "boon" and not jt(R.rw.get("hunter")):
+		R.rw = {"k": "keystone"}
+		R.boonOffer = null
 	W["rewardCfg"] = rc; W["rw"] = or_(R.get("rw"), {}); W["relicChoice"] = or_(R.get("relics"), []); W["wrecks"] = or_(R.get("wrecks"), [])
 	W["boonOffer"] = R.get("boonOffer"); W["modOffer"] = R.get("modOffer")
 	toast("Picking up your rewards where you left off.")
-	if R["stage"] in ["victory", "salvage"]:
+	if stage in ["victory", "salvage"]:
 		if _auto_salvage(R): saveRun()   # an older save parked on a cash-only salvage wall collects it too
 		R["stage"] = "victory" if W["wrecks"].is_empty() else "salvage"
 		victoryCard(); return true
-	if R["stage"] == "pick":
+	if stage == "pick":
 		# Hunter bonuses resume the same saved offer and reroll state as ordinary picks.
 		if R.get("kind") == "mod" and W["rw"].get("k") == null: W["rw"] = {"k": "mod"}
 		ACT_rewardNext(); return true
-	if R["stage"] == "relic":
+	if stage == "relic":
 		relicStep(); return true
 	promotionsStep(); return true
 func afterBattle() -> void:

@@ -2637,7 +2637,11 @@ func _map_key() -> Control:
 	if not FA.is_empty(): body.add_child(_over_text("[b]Faction action: " + esc(FA["n"]) + "[/b] " + esc(FA["d"]) + " " + esc("Used this sector." if FA["used"] else FA["cost"] + "."), 17))
 	if RN["eaten"] != "": body.add_child(_over_text("[b]Eaten core[/b] " + esc(RN["eaten"]), 17))
 	if RN["boons"].size() > 0:
-		for b in RN["boons"]: body.add_child(_over_text("[b]" + esc(b["n"]) + "[/b] " + esc(b["tier"]) + ". " + esc(b["d"]), 17))
+		var note: Dictionary = C.keystoneNote()
+		for i in RN.boons.size():
+			var b = RN.boons[i]
+			var key: bool = note.get("slot") == i
+			body.add_child(_over_text("[b]" + esc(note.title if key else b.n) + "[/b] " + esc(b.tier) + ". " + esc(b.d + (note.bonus if key else "")), 17))
 	else: body.add_child(_over_text("[b]" + term("boons", true) + "[/b] None yet. Win at a stop carrying a " + term("patron") + "'s " + term("sigil") + " to earn one.", 17))
 	if RN["relics"].size() > 0:
 		for r in RN["relics"]: body.add_child(_over_text("[b]" + esc(r["n"]) + "[/b] " + esc(r["d"]), 17))
@@ -3552,7 +3556,8 @@ func _modal(md: Dictionary) -> void:
 				if victory:
 					var rw = d["rw"]
 					next = "Continue"
-					if rw.get("k") == "boon" and C.PATRONS.has(rw.get("p")): next = str(C.PATRONS[rw["p"]]["short"]) + " offers a protocol"
+					if rw.get("k") == "keystone": next = "Choose a Keystone"
+					elif rw.get("k") == "boon" and C.PATRONS.has(rw.get("p")): next = str(C.PATRONS[rw["p"]]["short"]) + " offers a protocol"
 					elif rw.get("k") == "mod": next = "Choose a refit"
 				v.add_child(foot([fin(next, "rewardNext" if victory else "closeModal", "", acts)]))
 		"mod":
@@ -3562,28 +3567,34 @@ func _modal(md: Dictionary) -> void:
 			h2.call(C.modName(m) + " purchased")
 			RecoveredRefits.build_bought(self, v, md, m)
 		"boon":
-			var P = C.PATRONS[d["patron"]]; var pc = Color(P["col"])
-			var hd = hbox(12); hd.add_child(RewardCard.badge("core", k, pc, str(P["glyph"])))
-			var b_sync: float = C.favourOf(d["patron"]); var b_tier: int = C.favourTier(d["patron"])
-			var b_next = C.FAVOUR_TIERS[b_tier + 1] if b_tier + 1 < C.FAVOUR_TIERS.size() else null
-			var sync_line := "Core sync: %s (%s%s)" % [str(C.FAVOUR_TIERS[b_tier]["n"]), C.numstr(b_sync), (" / %s to %s" % [C.numstr(b_next["at"]), str(b_next["n"])]) if b_next != null else ""]
-			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			var core_name := lbl(P["n"], 26, T3.text_safe(pc), font_goth)
-			var core_theme := lbl(P["theme"], 17, BONE2)
-			var core_quote := str(P.get("quote", "")).strip_edges()
-			if core_quote != "":
-				var qtip := _wrap_words("\"%s\"" % core_quote)
-				core_name.mouse_filter = Control.MOUSE_FILTER_PASS; core_name.tooltip_text = qtip
-				core_theme.mouse_filter = Control.MOUSE_FILTER_PASS; core_theme.tooltip_text = qtip
-			hv.add_child(core_name); hv.add_child(core_theme)
-			if b_sync > 0 or int(C.META.stats.get("finishedRuns", 0)) > 0: hv.add_child(lbl(sync_line, 17, quiet))
-			hd.add_child(hv); v.add_child(hd)
-			var reroll := _find(acts, "boonReroll", _arg_of(acts, "boonReroll"))
-			if d.get("hunter") == true: p.call("Hunter weakness exploited: a bonus protocol.", VERD)
-			if not reroll.is_empty():
-				var odds: Dictionary = C.ordinaryRarity(d["patron"], int(str(reroll[1]).get_slice(":", 1)))
-				p.call("%s ordinary draws · Rare %d%% · Epic %d%%" % [P["short"], odds.rare, odds.epic], BONE2)
-			elif d.get("hunter") != true: p.call(str(C.REWARD_DEF["boon"]), quiet)
+			var keystone: bool = d.get("keystone", false)
+			var pc := BONE
+			if keystone:
+				h2.call("Choose a flagship Keystone")
+				if R.sector == 1: p.call("Defeat the next flagship to unlock Mk II.", quiet)
+			else:
+				var P = C.PATRONS[d["patron"]]; pc = Color(P["col"])
+				var hd = hbox(12); hd.add_child(RewardCard.badge("core", k, pc, str(P["glyph"])))
+				var b_sync: float = C.favourOf(d["patron"]); var b_tier: int = C.favourTier(d["patron"])
+				var b_next = C.FAVOUR_TIERS[b_tier + 1] if b_tier + 1 < C.FAVOUR_TIERS.size() else null
+				var sync_line := "Core sync: %s (%s%s)" % [str(C.FAVOUR_TIERS[b_tier]["n"]), C.numstr(b_sync), (" / %s to %s" % [C.numstr(b_next["at"]), str(b_next["n"])]) if b_next != null else ""]
+				var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var core_name := lbl(P["n"], 26, T3.text_safe(pc), font_goth)
+				var core_theme := lbl(P["theme"], 17, BONE2)
+				var core_quote := str(P.get("quote", "")).strip_edges()
+				if core_quote != "":
+					var qtip := _wrap_words("\"%s\"" % core_quote)
+					core_name.mouse_filter = Control.MOUSE_FILTER_PASS; core_name.tooltip_text = qtip
+					core_theme.mouse_filter = Control.MOUSE_FILTER_PASS; core_theme.tooltip_text = qtip
+				hv.add_child(core_name); hv.add_child(core_theme)
+				if b_sync > 0 or int(C.META.stats.get("finishedRuns", 0)) > 0: hv.add_child(lbl(sync_line, 17, quiet))
+				hd.add_child(hv); v.add_child(hd)
+				var reroll := _find(acts, "boonReroll", _arg_of(acts, "boonReroll"))
+				if d.get("hunter") == true: p.call("Hunter weakness exploited: a bonus protocol.", VERD)
+				if not reroll.is_empty():
+					var odds: Dictionary = C.ordinaryRarity(d["patron"], int(str(reroll[1]).get_slice(":", 1)))
+					p.call("%s ordinary draws · Rare %d%% · Epic %d%%" % [P["short"], odds.rare, odds.epic], BONE2)
+				elif d.get("hunter") != true: p.call(str(C.REWARD_DEF["boon"]), quiet)
 			var offer = d["offer"]
 			for i in range(offer.size()):
 				var o = offer[i]; var b = C.BOONS[o["id"]]; var r = int(C.z0(o.get("r"))); var R0 = C.RARITY[r]; var duo = b.get("duo")
@@ -3604,9 +3615,25 @@ func _modal(md: Dictionary) -> void:
 						fleet_line = "Affects %d of %d ships: %s" % [gaining.size(), total, names]
 				elif not fleet_line.begins_with("Affects "):
 					tag += "  ·  0 eligible ships"
-				add(v, reward_card("takeBoon", i, acts, RewardCard.dress(RewardFace.of(C, "boon", o["id"], r), k, pc).merged({"name": b["n"], "who": fleet_line,
+				var face := RewardFace.of(C, "boon", o["id"], r)
+				if keystone:
+					pc = Color(C.PATRONS[duo[0] if C.jt(duo) else b.p].col)
+					if R.sector == 1: face.hover += "\nMk II: " + Rules.KEYSTONE_II[o.id][1] + "."
+				add(v, reward_card("takeBoon", i, acts, RewardCard.dress(face, k, pc).merged({"name": b["n"], "who": fleet_line,
 					"tag": tag, "tag_col": BONE if C.jt(duo) else Color(R0["col"])})))   # the core's letter stands once, in the head
-			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts)]))   # issue 4049 Package 2A: no Decline
+			if keystone:
+				if not R.reward.relics.is_empty():
+					var vault = hbox(8)
+					vault.add_child(lbl("Next in the vault", 17, BONE2))
+					for relic in R.reward.relics:
+						var badge := RewardCard.badge(C.relicIcon(relic), k, HULL)
+						badge.mouse_filter = Control.MOUSE_FILTER_PASS
+						badge.tooltip_text = C.relicName(relic) + "\n" + RewardCard.tip_lines(C.relicDesc(relic))
+						vault.add_child(badge)
+					v.add_child(vault)
+				v.add_child(foot([]))
+			else:
+				v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts)]))   # issue 4049 Package 2A: no Decline
 		"eatCore":
 			h2.call("The bio-fleet hungers.")
 			p.call(C.coreEatPrompt(d["cores"]), BONE2)
@@ -3620,6 +3647,13 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(foot([abtn("Refuse", "refuseCoreEat", "", false, false, acts)]))
 		"relic":
 			h2.call("The flagship's vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), quiet)
+			if d.boss and R != null and R.has("keystone"):
+				var key = R.keystone
+				var mark := lbl(C.keystoneTitle(), 18, VERD)
+				mark.mouse_filter = Control.MOUSE_FILTER_PASS
+				var tier: String = "\nMk II: " + Rules.KEYSTONE_II[key][1] + "." if R.sector == 1 or R.get("keystoneII") == true else ""
+				mark.tooltip_text = RewardCard.tip_lines(C.BOON_D[key][0] + tier)
+				v.add_child(mark)
 			for r in d["opts"]:
 				add(v, reward_card("takeRelic", r, acts, RewardCard.dress(RewardCard.relic(C, r), k, HULL).merged({"name": C.relicName(r)})))
 			v.add_child(foot([]))
@@ -3711,6 +3745,7 @@ func _offer_commit(box: Control, v: VBoxContainer) -> void:
 	box.add_child(_pick)
 	_pick.setup(_pick_cards.map(func(p): return p[0]), _pick_cards.map(func(p): return p[1]), act, k,
 		_pick_kept[0] if is_same(_pick_kept[1], C.modal_d) else "")
+	if _pick.at < 0 and C.modal_d.data.get("keystone") == true: Dialog.quiet(_pick.commit, "Choose a Keystone", k)
 	_pick_kept = [_pick.picked_key(), C.modal_d]
 	_pick.picked.connect(func(key: String): _pick_kept[0] = key)
 	var row := v.get_child(-1) as Control

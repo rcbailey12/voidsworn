@@ -77,7 +77,9 @@ static func marks(C, n: Dictionary, stop: Dictionary) -> Array:
 	if stop["done"] or stop["kind"] == "boss" and C.RUN["sector"] >= 3:   # the last flagship wins the run, and no signal follows it
 		return out
 	var rw = n.get("rw")
-	if stop["hunter"] and not stop["kind"] in ["battle", "elite", "boss"]:
+	if stop.get("keystone", false):
+		out.append([REWARD_MARKS["boon"], "Keystone"])
+	elif stop["hunter"] and not stop["kind"] in ["battle", "elite", "boss"]:
 		out.append([REWARD_MARKS["boon"], ""])   # his fight at a yard or an event pays a core's signal, and which core is not known yet
 	elif rw is Dictionary and View.reward_label(C, rw) != "":   # an old save can have none
 		var biomass: bool = rw["k"] == "cred" and C.RUN.get("fac") == "chorus"

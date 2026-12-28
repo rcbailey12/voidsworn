@@ -517,7 +517,10 @@ static func stop(C, n) -> Dictionary:
 	# Issue 4565 (H2): the map's stop card shows this line from any stop, while a shipyard or a repair is still ahead.
 	if t == "boss" and not done: row["what_tip"] = str(row["what_tip"] if row.has("what_tip") else row["what"]) + ". " + NO_RETREAT
 	var rw = n.get("rw")
-	if rw is Dictionary and not done:
+	if t == "boss" and not done and C.flagshipOffersKeystone():
+		row["keystone"] = true
+		row["reward"] = "Flagship Keystone"
+	elif rw is Dictionary and not done:
 		row["reward"] = reward_label(C, rw) + (" (rare or better)" if _jt(rw.get("min")) else "")
 		row["reward_min"] = _jt(rw.get("min"))
 		if t != "boss" or C.RUN["sector"] < 3:
