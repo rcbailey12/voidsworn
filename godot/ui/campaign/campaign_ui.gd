@@ -2825,9 +2825,10 @@ func _fallen_loss_line(entry: Dictionary) -> String:
 
 
 const HELP := [
-	["", "Lead your fleet across 3 sectors toward the Hollow Sun and defeat the flagship at each gate. A lost hull is gone for the run. Its captain may escape and take your next ship."],
+	["", "Lead your fleet across 3 sectors toward the Hollow Sun and defeat the flagship at each gate."],
+	["", "A lost hull is gone for the run. Its captain may escape and take your next ship."],
 	["", "Between runs, open Progression on the title screen: Armory unlocks hull variants and legacy upgrades with Renown, Doctrine tracks admiral mastery and core sync, and Triumphs records Threat seals and past fleets."],
-	["Your turn", "Each ship moves, turns, and fires once per round. Only Glasswright ships can move after firing."],
+	["Your turn", "Each ship moves and turns before firing (only Glasswright ships can move after firing). Each ready gun can fire once per round."],
 	["", "Forward hexes cost 1 movement, and turning 60 degrees costs 1 movement and 1 turn charge. Press {turn_left} or {turn_right} to turn the ghost before you commit."],
 	["", "Sideslipping diagonally or reversing 1 hex without turning costs 2 movement, and crossing asteroids, wrecks, or enemy hulls costs +1 movement. These are base costs, and each faction bends a flight rule (check the flight readout)."],
 	["", "Click an enemy beyond range to plan a burn into range. Click the aimed enemy again with its card open, choose Burn and Fire, or press {confirm} to play the plan."],

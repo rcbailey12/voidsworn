@@ -202,6 +202,9 @@ func _check_help_copy() -> void:
 	var run_text := " ".join(PackedStringArray(topics["The run"]))
 	for pillar in ["Armory", "Doctrine", "Triumphs"]:
 		check(run_text.contains(pillar), "HELP Progression names %s" % pillar)
+	var turn_text := " ".join(PackedStringArray(topics["Your turn"]))
+	check(turn_text.contains("Each ready gun can fire once per round."),
+		"HELP Your turn states per-weapon firing rule")
 	var hunter_text := " ".join(PackedStringArray(topics["Losing and the Hunter"])).to_lower()
 	check(hunter_text.contains("pursues") and hunter_text.contains("until destroyed") and hunter_text.contains("eclipse") and hunter_text.contains("rebuilds once"),
 		"HELP Hunter topic explains 6A persistent pursuit and Eclipse single rebuild")
@@ -285,26 +288,34 @@ func _check_layout_matrix() -> void:
 # D: note_008 persistent Hunter pursuit states aligned with campaign_view.gd 6A state (read-only).
 func _check_hunter_pursuit_and_conditions() -> void:
 	await _resize(SIZES[0], 1.0)
+	var pursuit_cues: Array[String] = ["Pursues until destroyed", "Rebuilds once when destroyed", "Final hunt"]
 	var cases := [
-		["hullbreakers", false, false, "Pursues until destroyed"],
-		["eclipse", false, false, "Rebuilds once when destroyed"],
-		["eclipse", true, false, "Final hunt"],
-		["hullbreakers", false, true, ""],
+		["hullbreakers", 1, 0, false, false, true, "Pursues until destroyed"],
+		["glasswrights", 2, 2, false, false, false, "Pursues until destroyed"],
+		["glasswrights", 3, 3, false, false, false, ""],
+		["eclipse", 1, 0, false, false, true, "Rebuilds once when destroyed"],
+		["eclipse", 3, 2, true, false, true, "Final hunt"],
+		["eclipse", 3, 3, true, false, false, ""],
+		["hullbreakers", 1, 0, false, true, false, ""],
 	]
 	for row in cases:
 		var fac: String = row[0]
-		var revived: bool = row[1]
-		var dead: bool = row[2]
-		var want: String = row[3]
-		var tag := "%s(revived=%s,dead=%s)" % [fac, revived, dead]
+		var sector: int = row[1]
+		var met: int = row[2]
+		var revived: bool = row[3]
+		var dead: bool = row[4]
+		var strike: bool = row[5]
+		var want: String = row[6]
+		var tag := "%s(s%d,met=%d,revived=%s,dead=%s)" % [fac, sector, met, revived, dead]
 		_new_run("sunward", "vex", 4907)
-		C.RUN["hunterAssign"] = [fac, "meridian", "chorus"]
+		C.RUN["sector"] = sector
+		C.RUN["hunterAssign"] = [fac, fac, fac]
 		C.RUN["hunters"] = {fac: C.newHunter(fac)}
 		C.RUN["hunter"] = C.RUN["hunters"][fac]
 		C.RUN["hunter"]["revived"] = revived
 		C.RUN["hunter"]["dead"] = dead
-		C.RUN["hunter"]["met"] = 0
-		C.RUN["hunterStrike"] = not dead
+		C.RUN["hunter"]["met"] = met
+		C.RUN["hunterStrike"] = strike
 		C.RUN["hunterClock"] = 2.0
 		C.RUN["stats"]["battles"] = 1
 		C.RUN["map"]["cond"] = "scarce"
@@ -322,15 +333,36 @@ func _check_hunter_pursuit_and_conditions() -> void:
 		await _frames(4)
 		var bar: Control = ui.page_box.find_child("MapStatusBar", true, false)
 		var cue: Label = bar.find_child("HunterPursuit", true, false)
-		if want != "":
+		if want != "" and strike:
 			check(cue != null and cue.text == want, tag + ": MapStatusBar shows '%s' (got %s)" % [want, cue.text if cue != null else "null"])
 			var clock: Control = bar.find_child("HunterClock", true, false)
-			check(clock != null and clock.tooltip_text.contains(want), tag + ": HunterClock tooltip carries pursuit cue")
+			check(clock != null and clock.tooltip_text.replace("\n", " ").contains(want), tag + ": HunterClock tooltip carries pursuit cue")
 			var strip: Control = ui.page_box.find_child("HunterStrip", true, false)
-			check(strip != null and strip.tooltip_text.contains(want), tag + ": HunterStrip tooltip carries pursuit cue")
+			check(strip != null and strip.tooltip_text.replace("\n", " ").contains(want), tag + ": HunterStrip tooltip carries pursuit cue")
+		else:
+			check(cue == null, tag + ": MapStatusBar shows no pursuit cue")
+		# Dossier overlay carries the pursuit cue while the Hunter can return, and hides it after Sector 3 flight or death.
+		ui._open_overlay("dossier")
+		await _frames(3)
+		var dossier: Control = ui._map_overlay_panel
+		check(is_instance_valid(dossier), tag + ": Dossier overlay opens")
+		var found_cues: Array[String] = []
+		if is_instance_valid(dossier):
+			for dl in dossier.find_children("*", "Label", true, false):
+				var d_lbl: Label = dl as Label
+				if d_lbl != null and d_lbl.is_visible_in_tree() and pursuit_cues.has(d_lbl.text):
+					found_cues.append(d_lbl.text)
+		if want != "":
+			check(found_cues.size() == 1 and found_cues[0] == want,
+				tag + ": Dossier shows pursuit cue '%s' (got %s)" % [want, str(found_cues)])
+		else:
+			check(found_cues.is_empty(), tag + ": Dossier hides pursuit cue when chase is over (got %s)" % str(found_cues))
+		ui._close_overlay()
+		await _frames(3)
+		if want != "" and strike:
 			# Briefing route_hunter hover carries the pursuit cue
 			C.show_modal("sector", {"fac": "meridian", "cond": C.sectorCond(), "region": C.RUN["map"]["region"],
-				"adapt": null, "adaptFac": null, "adaptWho": "", "adaptLine": "", "adaptWhy": ""}, [["closeModal", "", 1]])
+				"adapt": null, "adaptFac": null, "adaptWho": "", "adaptLine": "", "adaptWhy": ""}, [["beat3" if sector == 3 else "closeModal", "", 1]])
 			await _frames(4)
 			var dlg: Control = ui.modal_box.find_child("CampaignDialog", true, false)
 			var hrows := dlg.find_children("*", "", true, false).filter(func(n): return n.has_meta("route_hunter") and n.is_visible_in_tree())
@@ -338,11 +370,9 @@ func _check_hunter_pursuit_and_conditions() -> void:
 			if hrows.size() == 1:
 				var hrow: Control = hrows[0]
 				var chips: Array = hrow.find_children("*", "PanelContainer", true, false).filter(func(p): return p is ExplainChip)
-				check(chips.size() == 1 and str(chips[0].accessibility_description).contains(want),
+				check(chips.size() == 1 and str(chips[0].accessibility_description).replace("\n", " ").contains(want),
 					tag + ": sector briefing Hunter hover includes '%s'" % want)
 			C.modal_d = null
-		else:
-			check(cue == null, tag + ": dead Hunter shows no pursuit cue")
 		check(_snapshot() == before, tag + ": rendering pursuit cues is read-only")
 
 	# Verify semantic colors on Scarcity marks in MapStatusBar.

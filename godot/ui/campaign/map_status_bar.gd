@@ -13,7 +13,7 @@ const COND_INK := {"shield": &"shield", "coins": &"money", "shop_price": &"dange
 # Issue 4907 (note_008): read-only 6A persistent-pursuit cue for the active living Hunter.
 static func hunter_pursuit(C) -> String:
 	var N = View.hunter_read(C)
-	if not (N is Dictionary) or C.jt(N.get("dead")): return ""
+	if not (N is Dictionary) or C.jt(N.get("dead")) or float(C.z0(N.get("met"))) >= 3.0: return ""
 	if C.jt(View.hunter_beh(C, N).get("revive")):
 		return "Final hunt" if C.jt(N.get("revived")) else "Rebuilds once when destroyed"
 	return "Pursues until destroyed"
