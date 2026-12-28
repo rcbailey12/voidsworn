@@ -1055,211 +1055,211 @@
       ]
     },
     "nekhet": {
-      "pick": "My ninth chassis in four millennia, and Ardent's replacement frame is nearly finished.",
+      "pick": "This is my ninth frame. The Archive has restored me enough times to know the work ends at noon.",
       "sector": [
-        "One jump closer to home. The local star is dim, yet it still feeds our frame.",
-        "Hostile fleets thicken along the middle siphon relays. Clear them without wasting chassis.",
-        "Ardent's black hole fills our scopes again. Four millennia of cold ends at this rim."
+        "The siphon pumps a modest star back toward Ardent. Keep nothing in this lane out of restoration range.",
+        "Middle siphon. Hold the pairs tight. Lineguard works only while frames stay beside each other.",
+        "Ardent's rim at last. Four thousand years of waking in cold ends in whatever we clear today."
       ],
       "start": [
-        "Advance in order. Any mind lost today returns from the Archive once rebuilt.",
-        "Open fire along primary vectors. We have outlasted longer wars than this.",
-        "Let their fire strike our sunshade bows while spare frames stand ready.",
-        "Steady advance. Every hull here carries centuries of combat memory."
+        "Advance as pairs. A frame beside its match sheds hull damage better than a frame alone does.",
+        "Open with null batteries along centerline. Keep the sunshade bows canted to shed grazing fire.",
+        "Pair your hulls close. The Archive rebuilds sections better than it teaches patience under fire.",
+        "No wasted burns. We have outwaited longer cold cycles than this engagement will prove to be."
       ],
       "boss": [
-        "Their flagship runs hot enough to warm a world. Strip its plates and clear the lane.",
-        "A heavy command vessel blocking the siphon lane. Dismantle it methodically."
+        "Their flagship outmasses our line. Rebuild damaged sections every round and keep the pairs intact.",
+        "Heavy command hull across the lane. Strip what we must and rebuild through everything else."
       ],
       "hunter": [
-        "You keep stepping between us and a living sun, {rival}. You don't know real cold.",
-        "Still trying to stop the Homecoming, {rival}? A single fleet won't halt four millennia of work."
+        "Still between us and the new sun, {rival}? Count the cold centuries we outwaited.",
+        "My ninth body against your one, {rival}. One of us learned patience the slower way."
       ],
       "kill_flag": [
-        "Their flagship is dark. Unlike us, its crew has nowhere to wake up.",
-        "Command hull dismantled. Clear the remaining escorts from the approach.",
-        "Primary obstruction removed. Resume steady fire across the surviving ships."
+        "Command hull dark. Catalog whatever telemetry we got before it went silent.",
+        "Their flagship is slag. Our pairs took hits, but the formation still holds its shape.",
+        "Enemy command lost. Keep pairs close and rebuild through whatever escorts they still have."
       ],
       "lost": [
-        "One chassis broken. Confirm the mind's last backup stamp and mark the wreck.",
-        "Frame lost. Ensure spare frames stand clear to recover its mind-stamp after.",
-        "A hull goes dark. Keep advancing. The Archive holds its crew."
+        "A frame goes dark. Hold position. The Archive still has its last clean mind-stamp.",
+        "One hull lost. Close whatever pair remains and keep it inside restoration range.",
+        "Chassis down. If one frame still stands, keep it beside restoration range and advance."
       ],
       "flag_hurt": [
-        "{flagship}'s armor bands are cracked. Divert repair drones to the breach and hold.",
-        "Deep hits along {flagship}'s ring plates. Keep the uplink steady and answer fire.",
-        "{flagship} sustains heavy structural wear. Maintain position while swarms mend."
+        "{flagship}'s ring plates cracked along the dorsal. Repair drones already picked their lane.",
+        "Deep wear on {flagship}. The Archive holds newer backups than this body currently wears.",
+        "{flagship}'s sunshade bows cracked under that volley. Close spacing. Restore inside range."
       ],
       "command": [
-        "Deploy spare frames across the entire formation! Restore every damaged hull!",
-        "Emergency restoration pass across all frames! Rebuild every broken section now!",
-        "Flood the line with repair drones! Keep every chassis fighting!"
+        "Deploy spare frames. Every hull rebuilds a quarter of its mass and mends sections we thought gone.",
+        "Spare frames across the formation. Rebuild destroyed sections. Nothing stays broken through this round.",
+        "Spare frames deploying. Repair drones restore a quarter of every hull, destroyed sections included."
       ],
       "win": [
-        "The lane is clear, and the new sun sits one step closer to ignition.",
-        "Opposing signatures extinguished. Recover damaged frames and resume transit.",
-        "Another contested orbit secured. Confirm every mind's backup stamp before jumping.",
-        "Engagement closed. One fewer obstacle between the Eclipse and noon."
+        "Lane is clear. Confirm pair integrity and resume toward the next relay.",
+        "Another contested orbit held. The siphon still answers from Ardent.",
+        "Field closed. The Archive will catalog this engagement and refine the next pass.",
+        "The stellar frame waits one less fleet. Recover the drones and plot the next jump."
       ],
       "loss": [
-        "This frame goes dark here. The Archive will wake us, though I tire of restarting.",
-        "Chassis failing. Upload final telemetry before the link cuts out."
+        "This body goes dark here. The Archive wakes a tenth frame. I confess some fatigue.",
+        "Chassis failing. Upload the final combat stamp before the link cuts to Archive storage."
       ]
     },
     "sekhmar": {
-      "pick": "I cut the original Ardent arrays four millennia ago. Now this third frame finishes the build.",
+      "pick": "I cut Ardent's first corona arcs with my original hands. This third body still remembers the angle.",
       "sector": [
-        "Another modest star along the siphon route. Bring corona capacitors up and check drift.",
-        "Heavier hulls patrol sector two. Good, thick armor gives our null cannons real work.",
-        "Ardent's dead rim sits straight ahead. Charge every corona arc to full threshold."
+        "Modest local star. Keep the corona capacitors warm. I built the arrays that measured their output.",
+        "Middle siphon, heavier hulls. Good. Thick targets let the corona arcs read the full discharge curve.",
+        "Ardent's rim ahead. Every arc I tune today runs the same math I signed four millennia back."
       ],
       "start": [
-        "Corona arcs charged. Wait for clean sight lines and punch through their armor.",
-        "No wasted shots. Put every null volley into their heaviest bulkheads.",
-        "Hold fire until armor angles flatten, then shear through with corona arcs.",
-        "Target their toughest cruisers first. Light hulls fold once their heavies break."
+        "Charge the corona arcs. Hold volleys until the target angle flattens the hit zone.",
+        "Null batteries onto the heaviest target. Half their armor falls away before the first round closes.",
+        "Keep the arcs timed to the second round. One accurate volley is cleaner than three sloppy ones.",
+        "No wasted discharges. Every corona arc I built was measured against worlds. Treat it that way."
       ],
       "boss": [
-        "Thick hull, well built. I have watched heavier ships shear apart two bodies ago.",
-        "Impressive command armor. Let's see how it holds against synchronized corona arcs."
+        "Heavy flagship. I have overseen corona cuts through bigger structures than this will prove to be.",
+        "Command hull across the bearing. Line up the synchronized arc discharge for the next round."
       ],
       "hunter": [
-        "Still trying to shut down the siphons, {rival}? Your worlds can't outlast our arcs.",
-        "{rival} enters range. My third frame has studied every report of how you fight."
+        "Still trying to shut the siphons, {rival}? I wrote the control schema. You cannot throttle it.",
+        "{rival} approaches. My third body has read every report of how you fight."
       ],
       "kill_flag": [
-        "Command hull severed. Let the capacitors cycle down.",
-        "Corona arc punched through their core. Clear the surviving escorts.",
-        "Primary target dismantled. Shift null batteries to the next heavy hull."
+        "Command hull sheared. Cycle the capacitors and switch the arcs onto the next heavy target.",
+        "Corona arc through their core. Our line took hits. Keep returning fire while sections rebuild.",
+        "Flagship cut apart. Recharge cycle starts now. Keep null batteries on the surviving heavies."
       ],
       "lost": [
-        "One frame silenced. Keep remaining arcs locked on target.",
-        "Chassis broken on the flank. Do not break firing rhythm.",
-        "Frame down. Archive recovery can wait until the guns cool."
+        "A frame fell outside restoration range. Close the formation before another volley lands.",
+        "One hull silenced. Keep the arcs on target. The recovery pass runs after the lane is ours.",
+        "Chassis down. Cycle the capacitors through the remaining emitters without breaking firing rhythm."
       ],
       "flag_hurt": [
-        "{flagship} has taken deep structural hits. Ignore hull alerts and keep firing.",
-        "Armor bands shearing on {flagship}. Keep the corona capacitors hot regardless.",
-        "Heavy fire on {flagship}. Answer double before they can cycle weapons."
+        "{flagship} took deep hits on its emitter banks. Switch the arcs to the secondary discharge array.",
+        "Heavy fire on {flagship}'s corona ring. Answer with a double discharge on the source.",
+        "Damage along {flagship}'s dorsal arc. Repair drones pick up the slack. Keep volleying."
       ],
       "command": [
-        "Discharge every corona arc simultaneously! Burn through their line!",
-        "Noon volley authorized! All frames, open maximum null fire right now!",
-        "Full capacitor discharge across every hull! Shear their formation apart!"
+        "Noon volley. Every ship fires a free salvo right now at its best target.",
+        "Simultaneous discharge across the formation. Every emitter cycles for one free shot right now.",
+        "All ships, fire a free volley at whatever target your guns already bear on."
       ],
       "win": [
-        "Opposing signatures extinguished. Resume the siphon schedule.",
-        "Even cuts across every hull. Cool the arcs and advance.",
-        "Heavy armor proved inadequate against null fire. Plot the next jump.",
-        "Field clear. Confirm zero drift on the corona emitters."
+        "Opposing line reduced. Cool the arcs down to idle and plot the next relay.",
+        "Corona emitters at nominal temperature. Arrays aligned. Advance to the next bearing.",
+        "Field closed with the arcs still inside rated discharge. Good math, good targeting.",
+        "Hostiles cleared. Confirm every emitter reads zero drift before we jump."
       ],
       "loss": [
-        "My third frame fails here. When a fourth wakes, perhaps I'll remember why we bothered.",
-        "Corona arrays offline. Stream the combat stamp back before cutoff."
+        "Third body burning out here. The fourth will reread every transcript I just finished collecting.",
+        "Capacitors failing. Stream the final emitter readings back to the Archive before cutoff."
       ]
     },
     "anuket": {
-      "pick": "After enough restorations, loud habits wear thin. Quiet positioning and rear shots remain.",
+      "pick": "Many copies of me have run louder plans. This one stays quiet and comes in from behind.",
       "sector": [
-        "Kill non-essential emissions and drift into dust shadow. Let them announce themselves first.",
-        "Sector two lanes favor patient ambushes. Keep fold drives primed and running cold.",
-        "Deep shadows gather along Ardent's gravity rim. Ideal ground for flanking strikes."
+        "Modest local star. Drift cold through its shadow. The dust gives us a working blind.",
+        "Middle siphon, patrolled lanes. Perfect for rear-arc approaches when their formation stretches.",
+        "Ardent's rim ahead. Dust and gravity bend most scopes. We fold in from whichever side runs quietest."
       ],
       "start": [
-        "Run dark and fold behind their escorts before opening fire.",
-        "Stay outside their forward arcs until we can cut straight into their engines.",
-        "Drift cold along the rocks and wait for their formation to stretch thin.",
-        "Fold past their screen and strip the rear plating off their heaviest ship."
+        "Fold cold. Stay off their forward arcs until the formation stretches enough for a rear approach.",
+        "Cut emissions. Drift along the rocks until an escort shows which flank they left thin.",
+        "Keep the fold drives warm and idle. Patience earns a rear arc their heaviest hull cannot cover.",
+        "Approach along the dust gradient. The Long Copy taught me nothing learns faster than a quiet observer."
       ],
       "boss": [
-        "Loud, brightly lit command vessel. Fold past its screen and strike the rear bulkheads.",
-        "Heavy flagship watching only its nose. Slide into its blind arc quietly."
+        "Command hull with every scope forward. Fold behind it. Rear plating runs lighter on most designs.",
+        "Bright flagship, loud approach. Easy to track. Easy to come in behind once their escorts drift wide."
       ],
       "hunter": [
-        "You're sweeping the wrong sector quadrant, {rival}. We're already behind your line.",
-        "Still broadcasting active pings into the dark, {rival}? Thank you."
+        "You sweep the wrong quadrant, {rival}. Our drives are already folding past your rear arc.",
+        "Keep your scopes forward, {rival}. The Long Copy outlasted a few more bodies than you have."
       ],
       "kill_flag": [
-        "Their flagship has gone quiet. Move to the next signature.",
-        "Rear bulkheads caved. Sweep the blind escorts before they turn.",
-        "Command hull dark. Stay off their remaining scopes."
+        "Their command hull is dark. Stay off the surviving scopes. Fold clear before they sweep this heading.",
+        "Rear-arc cut finished. Our line took grazing fire. Shift bearings and recover emissions discipline.",
+        "Flagship down. Cool the drives. Nobody signals until we read what their escorts choose to do."
       ],
       "lost": [
-        "One frame lost in the dark. Shift vectors and stay off their scopes.",
-        "Escort spotted and dropped. Break line of sight immediately.",
-        "A copy goes silent. Use the distraction to slip behind them."
+        "A frame burned bright enough to be spotted. Fold out of that lane before another lock resolves.",
+        "One hull lost. Whoever still rides cold breaks line of sight and returns to cold transit.",
+        "Chassis spotted and cut. If a frame still rides cold, shift two hexes and resume shadow timing."
       ],
       "flag_hurt": [
-        "They found {flagship}'s track. Fold clear immediately and break visual lock.",
-        "Incoming fire grazing {flagship}. Drop emissions and jump behind cover.",
-        "Lock confirmed on {flagship}. Shift out of their arc right now."
+        "They read {flagship}'s drive signature. Fold clear right now and drop every emitter to idle.",
+        "Lock resolving on {flagship}. Cut emissions. Any heading that breaks visual contact works.",
+        "Grazing fire on {flagship}. Shift two hexes. Nothing costs us so much as being watched."
       ],
       "command": [
-        "Fold out of cover across all hulls and strike their exposed flanks!",
-        "All frames, hit simultaneously from shadow! Leave zero reaction window!",
-        "Break stealth together and dump every null cannon into their sterns!"
+        "Out of the shadow. Every ship hits for a third more this round. Torpedo tubes cycle a reload now.",
+        "All ships, step out and fire. Thirty percent heavier this round. Torpedo-carriers get a loaded salvo.",
+        "Break cover together. Damage climbs thirty percent for one round. Any torpedo tube loaded loads again."
       ],
       "win": [
-        "Sensors are quiet again. Recover what matters and move on.",
-        "Clean ambush, minimal return fire. Slip back into cold transit.",
-        "No active transponders left. Drift clear before reinforcements check the lane.",
-        "Silent approach, silent finish. Ready for the next sector."
+        "Scopes quiet again. Return the line to cold transit and keep emissions low until the next lane.",
+        "Clean rear approach. Cool the drives slowly and resume the original transit heading.",
+        "Hostiles cleared with the line still cold. Good patience. Fold back along the original bearing.",
+        "Field closed from behind. Record the firing angles. The next quiet copy will use them."
       ],
       "loss": [
-        "Tracked and cornered. A careless copy deserves to be overwritten.",
-        "Stealth broken beyond recovery. Cut emissions and upload the last clean stamp."
+        "Traced and cornered. A copy that forgets patience earns a shorter run than its predecessors.",
+        "Stealth broken beyond recovery. Transmit the final shadow data before the fold drives fail."
       ]
     },
     "khepra": {
-      "pick": "Restored twice since Ardent died, and neither defeat taught me to hurry. Hold behind the plates.",
+      "pick": "Twice restored, twice I learned the same thing. Keep the plates forward. Let them exhaust themselves first.",
       "sector": [
-        "Another contested lane. Keep sunshade bows angled forward. We have centuries more patience.",
-        "Rough opposition ahead in sector two. Good, thick sunshade bows earn their mass here.",
-        "We stand at Ardent's rim at last. Nothing left to outwait except the fleet ahead."
+        "Modest local star. Keep bows canted toward the lane. Every grazing hit stays grazing when plates angle right.",
+        "Middle siphon. Heavier opposition. Good. Thick targets prove whether our sunshade bows wear their mass.",
+        "Ardent's rim. Two restorations taught me that fleets run out of fire before our plates run out of layers."
       ],
       "start": [
-        "Angle heavy plates into their fire and advance at steady speed.",
-        "Let them burn torpedoes on our bows. They run dry before we run out of hulls.",
-        "Hold tight formation behind the sunshades and grind their line down.",
-        "No hasty pivots. Keep our thick armor pointed directly at their main guns."
+        "Bows forward. Hold spacing. A braced frame answers back twenty-eight hull every time theirs lands clean.",
+        "Advance at steady burn. Keep the sunshade angles sharp. Let them waste three rounds on the plates.",
+        "Pair up and brace. A direct hit on braced plates earns us return fire measured in their hulls.",
+        "No eager pivots. Keep the thick arcs pointed where their main guns bear and let them exhaust ordnance."
       ],
       "boss": [
-        "Impressive fortress ship. Let's see whether its armor outlasts our spare frames.",
-        "Heavy command hull ahead. Trade blows calmly until their plates fail first."
+        "Heavy flagship ahead. Brace and answer. Counterfire does its work once their first serious volley lands.",
+        "Command hull in the lane. Keep bows forward. We were built to outlast whatever they brought today."
       ],
       "hunter": [
-        "I have endured two restorations across four millennia, {rival}. Your fleet cannot outlast us.",
-        "So you're {rival}? Our bow plates were thickened for ships like yours."
+        "Twice restored, {rival}. Two bodies watched fleets like yours run dry before our forward plates gave.",
+        "So you came, {rival}. Keep firing. Every clean hit adds twenty-eight hull back on your ledger."
       ],
       "kill_flag": [
-        "Their flagship is slag, and our bows still hold. Advance.",
-        "Command hull crumbled first. Sweep the remaining escorts calmly.",
-        "Heavy fire answered. Finish the rest of their line."
+        "Their command hull folded first. Our bows held. Advance through the surviving escorts calmly.",
+        "Enemy flagship cracked. The wall took hits. Spare frames already working on the deepest sections.",
+        "Command hull broken. Our line still stands. Shift to the next heavy target without breaking formation."
       ],
       "lost": [
-        "One hull down. The rest of the wall hasn't budged an inch.",
-        "Frame breached on the flank. Close spacing and keep the bows forward.",
-        "A chassis fails. The Archive will rebuild it while we hold the lane."
+        "One hull breached. Close spacing. The wall still holds for whatever frames remain.",
+        "Chassis fell. The rest of the line still has thick plates forward. Keep advancing.",
+        "Frame lost. Spare frames restart the pair. Do not break the wall for a recovery sweep."
       ],
       "flag_hurt": [
-        "{flagship}'s forward plates are cracking, same as four centuries ago. Hold steady.",
-        "Heavy wear across {flagship}'s sunshade. Spare frames will handle it.",
-        "{flagship} absorbs another hard volley and stays intact. Keep advancing."
+        "{flagship} took hits along the forward plates, same as two bodies ago. Hold the angle.",
+        "Heavy wear on {flagship}'s bow. Repair drones have the breach. Keep the bracing tight.",
+        "{flagship} absorbs another direct hit and answers back. Keep the formation inside restoration range."
       ],
       "command": [
-        "Lock every sunshade bow forward! Absorb everything they have!",
-        "Sunshade wall active! Halve incoming hull damage across the entire line!",
-        "Brace every frame behind forward plating and grind straight through!"
+        "Sunshade wall. Hull damage cut by forty percent this round. Hold still and it climbs to fifty, then sixty.",
+        "Brace every ship behind forward plates. Forty percent reduction, more for whoever holds position without acting.",
+        "Wall up. Forty percent damage cut right now. Stay still and the plates read fifty, then sixty."
       ],
       "win": [
-        "We're still here and they aren't. That's how every long war ends.",
-        "Sunshades held. Patch the scorch marks and resume steady burn.",
-        "Another impatient fleet broken against patient armor.",
-        "Field cleared with minimal chassis loss. Ready for the next jump."
+        "Walls held through the engagement. Patch the plates and resume the burn to the next bearing.",
+        "Another impatient line broken against patient plates. Cool the hulls and plot forward.",
+        "Opposing formation gone, bows still intact. The twice-restored have outwaited better fleets than this.",
+        "Field cleared. The sunshade angles held through every volley they brought. Plot the next jump."
       ],
       "loss": [
-        "Even heavy plating gives eventually. Restore me a third time, Archive, with thicker bows.",
-        "Sunshade wall breached. Stream final frame telemetry before shutdown."
+        "Plates breached across the line. Restore me a third time, Archive. Thicker sunshade on the next frame.",
+        "Even layered plating runs out of layers. Stream the final telemetry before the body goes dark."
       ]
     }
   },
@@ -1341,17 +1341,17 @@
       "boss_ship": "Unfinished"
     },
     "deathless": {
-      "boss_hail": "The Unsetting addresses you. You are delaying the ignition of Ardent's successor. Clear the vector or be dismantled.",
-      "boss_down": "Frame integrity lost. Upload final combat stamp before cutoff...",
+      "boss_hail": "This is the Unsetting. You stand between the sixth core and the stellar frame. Clear the lane.",
+      "boss_down": "Frame integrity lost. Upload the final combat stamp to the Archive before cutoff...",
       "boss_hail_pool": [
-        "The Unsetting addresses you. You are delaying the ignition of Ardent's successor. Clear the vector or be dismantled.",
-        "The Unsetting waited forty centuries for this rim. No single fleet will halt the Homecoming.",
-        "This is the Unsetting. Your crews are logged. The Archive will keep a record of how briefly you lasted.",
-        "The Unsetting has held this rim for four millennia. Stand aside, or your hulls join the stellar frame as raw alloy."
+        "This is the Unsetting. You stand between the sixth core and the stellar frame. Clear the lane.",
+        "The Unsetting has held this rim for forty centuries. No single fleet turns the Homecoming aside.",
+        "This is the Unsetting speaking. Your crews are already logged. The Archive keeps a short record.",
+        "The Unsetting addresses you. Stand aside or your hulls become raw alloy in the stellar frame."
       ],
       "boss_down_pool": [
-        "Frame integrity lost. Upload final combat stamp before cutoff...",
-        "Chassis dark... Archive, wake the next frame..."
+        "Frame integrity lost. Upload the final combat stamp to the Archive before cutoff...",
+        "Chassis going dark. Archive, wake the next frame. The rim stays held either way..."
       ],
       "boss_ship": "Unsetting"
     }
