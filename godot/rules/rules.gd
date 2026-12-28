@@ -4984,7 +4984,7 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 		B["tr"]["rollingUsed"] = 1
 		var cand = []
 		for xK in alive("player"):
-			if is_same(xK, by) or jt(xK.get("isSq")) or jt(xK.get("dead")) or not inSync(xK): continue
+			if is_same(xK, by) or jt(xK.get("isSq")) or jt(xK.get("dead")) or xK["hp"] <= 0 or not inSync(xK): continue
 			var anyF = false
 			for wK in xK["weapons"]:
 				if jt(wK.get("fired")): anyF = true; break
@@ -4995,7 +4995,7 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 				var wK = xK["weapons"][iK]
 				if wK["k"] == "flak" or jt(wK.get("off")) or z0(wK.get("cdLeft")) > 0: continue
 				for eK in alive("enemy"):
-					if jt(eK.get("isSq")) or is_same(eK, t) or jt(eK.get("dead")): continue
+					if jt(eK.get("isSq")) or is_same(eK, t) or jt(eK.get("dead")) or eK["hp"] <= 0: continue
 					if not canFire(xK, wK, eK): continue
 					var e = expectedVs(xK, wK, eK); var sc = e["hull"] + e["shield"] * 0.3
 					if sc > bs: bs = sc; bu = xK; bt = eK; bi = iK

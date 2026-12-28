@@ -319,6 +319,34 @@ func _test_d_arcflash() -> void:
 				and str(kb1[0].get("weapon_id", "")) == "arc_flash" and float(kb1[0].get("hull_applied", 0.0)) > 0.0 and not bad_chain
 			break
 	check(chain_ok, "d_arcflash + e_chain: both 10-hull ships credited to arc_flash (>0 hull), no zero-damage chain_boom credit")
+	var rf_ok := false
+	for seed_val in range(1, 20):
+		api.new_battle_scenario({"seed": seed_val, "admiral": "kassar", "fac_player": "meridian", "fleet": ["h_picket", "h_picket"],
+			"lineage": {"id": "kassar", "picks": ["A:2:0"], "capstone": null, "mastery": 1},
+			"fac": "sunward", "enemies": ["warden", "warden"], "obj": "rout", "shape": "open", "map": "open", "dep": "line",
+			"kind": "battle", "sector": 1, "boons": [{"id": "d_arcflash", "r": 0}], "relics": []})
+		R.B["terrain"] = {}
+		var ps: Array = R.B["units"].filter(func(x): return not R.jt(x.get("isSq")) and x["side"] == "player")
+		var es: Array = R.B["units"].filter(func(x): return not R.jt(x.get("isSq")) and x["side"] == "enemy")
+		var shooter: Dictionary = ps[0]; var picket: Dictionary = ps[1]; var r0: Dictionary = es[0]; var r1: Dictionary = es[1]
+		_put(picket, 4, 8, 0); _put(shooter, 7, 8, 0); _put(r1, 8, 8, 3); _put(r0, 9, 8, 3)
+		shooter["aim"] = 100.0; shooter["weapons"][0]["shots"] = 1; shooter["weapons"][0]["dmg"] = 3.0; shooter["weapons"][0]["pierce"] = 0.0
+		r0["ev"] = 0.0; r0["shp"] = 2.0; R.syncShields(r0); r0["maxHp"] = 500.0; r0["hp"] = 10.0
+		r1["ev"] = 0.0; r1["shp"] = 0.0; R.syncShields(r1); r1["maxHp"] = 500.0; r1["hp"] = 10.0
+		var pre_ok: bool = R.treeSkill("rollingFire") != null and R.inSync(shooter) and R.inSync(picket) \
+			and R.canFire(picket, picket["weapons"][0], r1) and not R.canFire(picket, picket["weapons"][0], r0)
+		R.fireWeapon(shooter, 0, r0)
+		if float(r0["shp"]) <= 0.5:
+			var rkb0: Array = R.B.get("combat_events", []).filter(func(ev): return ev.get("target_ship_id") == r0["id"] and R.jt(ev.get("is_killing_blow")))
+			var rkb1: Array = R.B.get("combat_events", []).filter(func(ev): return ev.get("target_ship_id") == r1["id"] and R.jt(ev.get("is_killing_blow")))
+			var picket_fired: bool = R.events.any(func(ev): return ev.get("t") == "fire" and ev.get("unit") == picket["id"]) \
+				or R.B.get("combat_events", []).any(func(ev): return ev.get("attacker_ship_id") == picket["id"])
+			rf_ok = pre_ok and R.jt(r0.get("dead")) and R.jt(r1.get("dead")) and not picket_fired \
+				and rkb0.size() == 1 and rkb1.size() == 1 \
+				and str(rkb0[0].get("weapon_id", "")) == "arc_flash" and float(rkb0[0].get("hull_applied", 0.0)) > 0.0 \
+				and str(rkb1[0].get("weapon_id", "")) == "arc_flash" and float(rkb1[0].get("hull_applied", 0.0)) > 0.0
+			break
+	check(rf_ok, "d_arcflash + Kassar rollingFire: synced picket skips 0-HP neighbor, both kills stay arc_flash")
 
 
 func _test_d_predator() -> void:
