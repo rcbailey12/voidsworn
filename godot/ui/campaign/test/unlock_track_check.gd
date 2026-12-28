@@ -119,7 +119,7 @@ func _payouts() -> void:
 	var loss := Track.facts(C)
 	check(loss.pending == 0 and loss.line.pending == 0, "no promised participation before Battle 1 loss settles")
 	C.endRun(false)
-	check(C.META.renown == 8 and C.masteryXP("vex") == 2, "actual participation settles on loss")
+	check(C.META.renown == 15 and C.masteryXP("vex") == 6, "actual participation settles on a first run's loss")
 	print("Payouts: real Threat 0 and 3, abandoned, over, Battle 1 loss")
 
 

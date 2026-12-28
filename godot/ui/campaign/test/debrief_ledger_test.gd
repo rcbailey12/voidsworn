@@ -345,21 +345,21 @@ func _progression_checks() -> void:
 	await frames()
 	await _check_timeline("first_battle")
 	var run_data: Dictionary = C.page.data.run
-	check(run_data.stats.battles == 0 and run_data.stats.kills < 4 and C.META.renown == 8 and C.masteryXP("vex") == 2,
-		"an actual Battle 1 loss pays 8 Renown and 2 XP")
+	check(run_data.stats.battles == 0 and run_data.stats.kills < 4 and C.META.renown == 15 and C.masteryXP("vex") == 6,
+		"an actual first Battle 1 loss pays 15 Renown and 6 XP")
 	var progress := all_text(ui.debrief)
 	var goal: Dictionary = ui._end_afford(run_data)[3]
-	check(progress.contains("Next perk: Alternate fleet in 4 XP") and progress.contains("%s Renown to go" % C.numstr(float(goal.cost) - 8)), "exact first loss targets")
-	for entry in [["NextMastery", 2, 6], ["NextUnlock", 8, goal.cost]]:
+	check(progress.contains("Next perk: Wider counsel in 8 XP") and progress.contains("%s Renown to go" % C.numstr(float(goal.cost) - 15)), "exact first loss targets")
+	for entry in [["NextMastery", 6, 14], ["NextUnlock", 15, goal.cost]]:
 		var bar = ui.debrief.find_child(entry[0], true, false)
 		check(bar != null and bar.get_meta("value") == entry[1] and bar.get_meta("total") == entry[2], "first loss progress " + str(entry[0]))
 	C.newRun("vex", "sunward")
 	C.RUN.last_battle_report = run_data.last_battle_report
 	C.endRun(false, true)
-	check(C.META.renown == 8 and C.masteryXP("vex") == 2, "abandon cannot claim participation even with a report")
+	check(C.META.renown == 15 and C.masteryXP("vex") == 6, "abandon cannot claim participation even with a report")
 	C.newRun("vex", "sunward")
 	C.endRun(false)
-	check(C.META.renown == 8 and C.masteryXP("vex") == 2, "unplayed loss earns no floor")
+	check(C.META.renown == 15 and C.masteryXP("vex") == 6, "unplayed loss earns no floor")
 
 	# Attach in production order. A run can earn a medal before the final reward is saved.
 	ui.queue_free()
