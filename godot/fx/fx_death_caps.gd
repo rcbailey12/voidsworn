@@ -32,7 +32,9 @@ static func _seal_edges(pc: Dictionary, abort: CutAbort = null) -> void:
 	pc.erase("_seal")
 	var all_edges := {}
 	var welds := {}
-	var skin_points := {}
+	var at := {}   # an exact position -> its weld, so a corner that several triangles share is snapped to the grid once
+	var skin_points := PackedByteArray()   # 1 for each weld a skin uses
+	var points: Array[PackedVector3Array] = []
 	var positions := PackedVector3Array()
 	var bounds := AABB()
 	var first := true
@@ -40,9 +42,9 @@ static func _seal_edges(pc: Dictionary, abort: CutAbort = null) -> void:
 	for sd: Dictionary in surfs:
 		var arr: Array = sd["arrays"]
 		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-		for i in verts.size():
-			if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
-			var p := verts[i]
+		points.append(verts)
+		if not is_same(abort, null) and abort.cancelled(): return
+		for p in verts:
 			if not p.is_finite(): continue
 			if first:
 				bounds = AABB(p, Vector3.ZERO)
@@ -56,38 +58,46 @@ static func _seal_edges(pc: Dictionary, abort: CutAbort = null) -> void:
 		# The actual hull skin supplies the tear outlines. Authored insides keep their own thickness and paint.
 		if bool(pc.get("authored", false)) and bool(sd.get("interior", false)): continue
 		var arr: Array = sd["arrays"]
-		var pts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var pts := points[si]
+		var skin := bool(sd.get("skin", false))
 		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 		var ids := PackedInt32Array()
 		ids.resize(pts.size())
 		ids.fill(-1)
 		for i in pts.size():
 			if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
-			if not pts[i].is_finite(): continue
-			var key := Vector3i((pts[i] / quantum).round())
-			if not welds.has(key):
-				welds[key] = positions.size()
-				positions.append(pts[i])
-			ids[i] = int(welds[key])
-			if bool(sd.get("skin", false)): skin_points[ids[i]] = true
+			var p := pts[i]
+			var id: int = at.get(p, -1)
+			if id < 0:
+				if not p.is_finite(): continue
+				var key := Vector3i((p / quantum).round())
+				if not welds.has(key):
+					welds[key] = positions.size()
+					positions.append(p)
+					skin_points.append(0)
+				id = welds[key]
+				at[p] = id
+			ids[i] = id
+			if skin: skin_points[id] = 1
 		for t in range(0, idx.size() - 2, 3):
 			if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
+			var ia := idx[t]
+			var ka := ids[ia]
 			for j in 3:
-				var ka := ids[idx[t + j]]
-				var kb := ids[idx[t + (j + 1) % 3]]
-				if ka < 0 or kb < 0 or ka == kb: continue
-				var key := Vector2i(mini(ka, kb), maxi(ka, kb))
-				if all_edges.has(key): all_edges.erase(key)
-				else: all_edges[key] = Vector3i(si, idx[t + j], idx[t + (j + 1) % 3])
+				var ib := idx[t + (j + 1) % 3]
+				var kb := ids[ib]
+				if ka >= 0 and kb >= 0 and ka != kb:
+					var key := Vector2i(ka, kb) if ka < kb else Vector2i(kb, ka)
+					if not all_edges.erase(key): all_edges[key] = Vector3i(si, ia, ib)
+				ia = ib
+				ka = kb
 	pc["boundary_edges"] = all_edges.size()
 	# the ends on one grid for every piece (a millionth of the ship's length), so both sides of a tear name an edge alike
 	var grid := maxf(float(pc.get("L", 1.0)) * 0.000001, 0.000001)
 	var ends := {}
 	for key: Vector2i in all_edges:
 		var e: Vector3i = all_edges[key]
-		var s_sd: Dictionary = surfs[e.x]
-		var s_arr: Array = s_sd["arrays"]
-		var spts: PackedVector3Array = s_arr[Mesh.ARRAY_VERTEX]
+		var spts := points[e.x]
 		var a := (spts[e.y] / grid).round()
 		var b := (spts[e.z] / grid).round()
 		ends[key] = AABB(a, b) if a < b else AABB(b, a)
@@ -104,49 +114,59 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 	var all_edges: Dictionary = seal["edges"]
 	var ends: Dictionary = seal["ends"]
 	var positions: PackedVector3Array = seal["positions"]
-	var skin_points: Dictionary = seal["skin_points"]
+	var skin_points: PackedByteArray = seal["skin_points"]
+	var has_skin := skin_points.has(1)
 	var bounds: AABB = seal["bounds"]
 	var quantum: float = seal["quantum"]
 	var shared: Dictionary = sides if sides is Dictionary else {}
-	var adj := {}
+	# Edge e has two ends, 2e and 2e + 1. Each point keeps a chain of its edges' ends, in the order the edges came: first,
+	# then link by link. tip is the point at the far side of that end's edge.
+	var tip := PackedInt32Array()
+	var link := PackedInt32Array()
+	var first := PackedInt32Array()
+	first.resize(positions.size()); first.fill(-1)
+	var last := first.duplicate()
+	var starts := PackedInt32Array()
+	var end_boxes: Array = ends.values()   # by edge
+	var used := PackedByteArray()
+	used.resize(end_boxes.size()); used.fill(0)
 	var edge_count := 0
 	for key: Vector2i in all_edges:
 		if (edge_count & 255) == 0 and not is_same(abort, null) and abort.cancelled(): return
 		edge_count += 1
 		for j in 2:
-			var node_k: int = key[j]
-			var other_k: int = key[1 - j]
-			var list: Array[int]
-			if adj.has(node_k):
-				list = adj[node_k]
+			var point: int = key[j]
+			if last[point] >= 0: link[last[point]] = tip.size()
 			else:
-				list = []
-				adj[node_k] = list
-			list.append(other_k)
-	var remaining := all_edges.duplicate()
+				first[point] = tip.size()
+				starts.append(point)
+			last[point] = tip.size()
+			tip.append(key[1 - j])
+			link.append(-1)
 	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray(), "envelope": envelope}
 	pc["cap_loops"] = 0
 	pc["cap_fallbacks"] = 0
 	pc["rim_loops"] = 0
 	var walked := 0
-	for start: int in adj:
+	for start in starts:
 		if not is_same(abort, null) and abort.cancelled(): return
-		var walk: Array[int] = [start]
+		while first[start] >= 0 and used[first[start] >> 1] != 0: first[start] = link[first[start]]
+		if first[start] < 0: continue
+		var walk := PackedInt32Array([start])
+		var via := PackedInt32Array()   # the edge that leaves each point of the walk
 		while not walk.is_empty():
 			if (walked & 255) == 0 and not is_same(abort, null) and abort.cancelled(): return
 			walked += 1
-			var at: int = walk.back()
-			var next := -1
-			var neighbors: Array[int] = adj[at]
-			for other: int in neighbors:
-				var edge := Vector2i(mini(at, other), maxi(at, other))
-				if remaining.has(edge):
-					remaining.erase(edge)
-					next = other
-					break
-			if next < 0:
-				walk.pop_back()
+			var end := first[walk[-1]]
+			while end >= 0 and used[end >> 1] != 0: end = link[end]
+			first[walk[-1]] = end   # an edge once walked never comes back
+			if end < 0:
+				walk.resize(walk.size() - 1)
+				via.resize(maxi(via.size() - 1, 0))
 				continue
+			var next := tip[end]
+			used[end >> 1] = 1
+			via.append(end >> 1)
 			var seen := walk.find(next)
 			if seen >= 0:
 				var outline := PackedVector3Array()
@@ -154,16 +174,15 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 				var torn := shared.is_empty()
 				for j in range(seen, walk.size()):
 					outline.append(positions[walk[j]])
-					if skin_points.has(walk[j]): skin_count += 1
-					if not torn:
-						var nb: int = walk[j + 1] if j + 1 < walk.size() else next
-						torn = int(shared.get(ends[Vector2i(mini(walk[j], nb), maxi(walk[j], nb))], 0)) >= 2
+					skin_count += skin_points[walk[j]]
+					if not torn: torn = int(shared.get(end_boxes[via[j]], 0)) >= 2
 				if outline.size() >= 3 and not torn:
 					pc["rim_loops"] = int(pc["rim_loops"]) + 1
 				elif outline.size() >= 3:
-					var hull_opening := skin_points.is_empty() or skin_count * 4 >= outline.size() * 3
+					var hull_opening := not has_skin or skin_count * 4 >= outline.size() * 3
 					_cap_outline(cap, outline, bounds, quantum, pc, hull_opening, abort)
 				walk.resize(seen + 1)
+				via.resize(seen)
 			else: walk.append(next)
 	if int(pc.get("cap_kind", CAP_METAL)) == CAP_FLESH and bool(pc.get("authored", false)) and not is_same(envelope, null):
 		SECTION._section_trim_flesh(cap, envelope, float(pc.get("L", 1.0)), abort)
@@ -342,34 +361,56 @@ static func _forged_lip(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 	# edge keeps the hull's torn line.
 	var n0 := outer.size()
 	var win := clampi(int(round(skin / seg)), 1, 8)
-	var smooth := PackedVector3Array()
-	for i in n0:
-		var acc := Vector3.ZERO
-		for k in range(-win, win + 1):
-			acc += outer[(i + k + n0) % n0]
-		smooth.append(acc / float(2 * win + 1))
+	var ring := outer.slice(n0 - win) + outer + outer.slice(0, win)
 	var mid := PackedVector3Array()
 	var inner := PackedVector3Array()
-	for i in outer.size():
-		var p := smooth[i]
+	# _wander's two values for each of the lip's five waves, hashed again only when the rim passes into its next unit
+	var unit := -INF
+	var w0 := PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 0.0])
+	var w1 := w0.duplicate()
+	for i in n0:
+		var p := Vector3.ZERO
+		for k in range(i, i + 2 * win + 1): p += ring[k]
+		p /= float(2 * win + 1)
 		var u := along[i] / wave
+		if floorf(u) != unit:
+			unit = floorf(u)
+			for k in 5:
+				var wk := seed + (k + 1.0)
+				w0[k] = _rand01(Vector3(unit, wk, 0.0), wk)
+				w1[k] = _rand01(Vector3(unit + 1.0, wk, 0.0), wk)
+		var f := u - unit
+		f = f * f * (3.0 - 2.0 * f)
 		var radial := (centre - p) - inward * (centre - p).dot(inward)
 		var rl := radial.length()
 		var rdir := radial / rl if rl > 1e-6 else Vector3.ZERO
 		var step := minf(skin, rl * 0.5)
-		var d := depth * lerpf(0.75, 1.3, _wander(u, seed + 1.0))
-		var q := p + (centre - p) * 0.018 + rdir * step * lerpf(0.7, 1.15, _wander(u, seed + 2.0)) + inward * d
+		var d := depth * lerpf(0.75, 1.3, lerpf(w0[0], w1[0], f))
+		var q := p + (centre - p) * 0.018 + rdir * step * lerpf(0.7, 1.15, lerpf(w0[1], w1[1], f)) + inward * d
 		inner.append(q)
 		# The crease: the plate bends part way across its cut, its middle standing a little out of the face.
-		var c := p.lerp(q, lerpf(0.35, 0.6, _wander(u, seed + 3.0)))
-		mid.append(c - inward * d * lerpf(0.06, 0.22, _wander(u, seed + 4.0)) - rdir * step * lerpf(0.0, 0.18, _wander(u, seed + 5.0)))
-	var n := outer.size()
-	for i in n:
-		var j := (i + 1) % n
-		SECTION._cap_tri(cap, outer[i], outer[j], mid[j], CAP_LIP, CAP_LIP, LIP_MID)
-		SECTION._cap_tri(cap, outer[i], mid[j], mid[i], CAP_LIP, LIP_MID, LIP_MID)
-		SECTION._cap_tri(cap, mid[i], mid[j], inner[j], LIP_MID, LIP_MID, CAP_LIP_INSET)
-		SECTION._cap_tri(cap, mid[i], inner[j], inner[i], LIP_MID, CAP_LIP_INSET, CAP_LIP_INSET)
+		var c := p.lerp(q, lerpf(0.35, 0.6, lerpf(w0[2], w1[2], f)))
+		mid.append(c - inward * d * lerpf(0.06, 0.22, lerpf(w0[3], w1[3], f)) - rdir * step * lerpf(0.0, 0.18, lerpf(w0[4], w1[4], f)))
+	var cap_v: PackedVector3Array = cap["v"]
+	var cap_n: PackedVector3Array = cap["n"]
+	var cap_c: PackedColorArray = cap["c"]
+	for i in n0:
+		var j := (i + 1) % n0
+		_lip_tri(cap_v, cap_n, cap_c, outer[i], outer[j], mid[j], CAP_LIP, CAP_LIP, LIP_MID)
+		_lip_tri(cap_v, cap_n, cap_c, outer[i], mid[j], mid[i], CAP_LIP, LIP_MID, LIP_MID)
+		_lip_tri(cap_v, cap_n, cap_c, mid[i], mid[j], inner[j], LIP_MID, LIP_MID, CAP_LIP_INSET)
+		_lip_tri(cap_v, cap_n, cap_c, mid[i], inner[j], inner[i], LIP_MID, CAP_LIP_INSET, CAP_LIP_INSET)
+
+
+# SECTION._cap_tri with the cap's lists already in hand: a packed array passed on is the same array, not a copy.
+static func _lip_tri(cap_v: PackedVector3Array, cap_n: PackedVector3Array, cap_c: PackedColorArray, a: Vector3, b: Vector3, c: Vector3,
+		ca: Color, cb: Color, cc: Color) -> void:
+	var n := (c - a).cross(b - a)
+	if not a.is_finite() or not b.is_finite() or not c.is_finite() or n.length_squared() < 1e-20: return
+	n = n.normalized()
+	cap_v.append(a); cap_v.append(b); cap_v.append(c)
+	cap_n.append(n); cap_n.append(n); cap_n.append(n)
+	cap_c.append(ca); cap_c.append(cb); cap_c.append(cc)
 
 
 # Smooth hashed value noise along a rim (0..1): a new value each unit of u, eased between, never periodic.
