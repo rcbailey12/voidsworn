@@ -1,0 +1,174 @@
+# Issue 4933: the real flagship rewards, including Continue and the full-run bot's choice.
+extends SceneTree
+const Campaign = preload("res://campaign/campaign.gd")
+const Rules = preload("res://rules/rules.gd")
+const Policy = preload("res://rules/sim/sim_run_policy.gd")
+const UI = preload("res://ui/campaign/campaign_ui.gd")
+const Scale = preload("res://ui/ui_scale.gd")
+class RewardUI extends UI:
+	func _map() -> Control: return Control.new()
+
+var c := Campaign.new()
+var battle := Rules.new()
+var failed := false
+
+func check(ok, message: String) -> void:
+	if not ok:
+		printerr("FAIL: " + message)
+		failed = true
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	var error := c.load_tables()
+	if error == "": error = battle.load_tables(Rules.TABLES_PATH)
+	if error != "": printerr(error); quit(1); return
+	c.persist_on = false
+	c.fixed_clock = true
+	var factions := {}
+	for adm in c.ADMIRALS:
+		factions[c.ADMIRALS[adm].fac] = true
+		for alt in [false, true]: _campaign(adm, alt)
+	check(c.ADMIRALS.size() == 24 and factions.size() == 6, "24 admirals and all six factions")
+	_old_save()
+	_pool()
+	_upgrades()
+	await _cards()
+	if not failed: print("PASS: 48 flagship runs, 24 admirals, 6 factions, saved picks, vault and 12 Mk II bonuses")
+	quit(int(failed))
+
+func _launch(adm: String, alt := false) -> void:
+	c.seed_rng(4933)
+	c.META = c.migrateMeta(c.defaultMeta())
+	c.META.admirals[adm] = true
+	c.META.mastery[adm] = c.LINEAGE_XP[1]
+	c.newRun(adm, c.ADMIRALS[adm].fac, {"alt": alt})
+	c._set_aspect("bulwark")
+	c.mapScreen()
+
+func _win() -> void:
+	var boss: Dictionary = c.RUN.map.cols.back()[0]
+	c.RUN.pos = boss.id
+	c.RUN.curNode = boss.id
+	c.rewardFlow({"cfg": {"kind": "boss", "node": boss.id}, "kills": 1, "rounds": 3, "lost": [], "xp": []})
+
+func _reload() -> void:
+	var text := c.save_text()
+	c.RUN = null
+	c.W.clear()
+	c.load_save_text(text)
+	c.act("continueRun")
+
+func _campaign(adm: String, alt: bool) -> void:
+	var label := "%s alt=%s" % [adm, alt]
+	_launch(adm, alt)
+	_win()
+	c.act("rewardNext")
+	if c.modal_d == null or not c.modal_d.data.get("keystone", false):
+		check(false, label + " missing Keystone"); return
+	var cards: Array = c.modal_d.data.offer.duplicate(true)
+	var seen := {}
+	for card in cards:
+		var row: Dictionary = c.BOONS[card.id]
+		check((row.has("leg") or row.has("duo")) and not c.hasBoon(card.id), label + " new special")
+		check(c.boonUseful(card.id, c.fleetKit()) and not seen.has(card.id), label + " usable and unique " + card.id)
+		seen[card.id] = true
+	check(seen.size() == 3 and c.screen_acts().size() == 3, label + " three choices")
+	check(c.boonReroll("iron", 1) == null, label + " cannot buy an ordinary reroll")
+	_reload()
+	var signature := func(o): return "%s:%d" % [o.id, int(o.r)]
+	check(c.modal_d.data.offer.map(signature) == cards.map(signature), label + " offer persisted")
+	var index := Policy.new(c).pick_boon(cards)
+	var key: String = cards[index].id
+	c.act("takeBoon", index)
+	c.act("takeBoon", index)
+	_reload()
+	check(c.modal_d.kind == "relic" and c.RUN.keystone == key and c.hasBoon(key), label + " saved at vault")
+	check(c.RUN.boons.filter(func(b): return b.id == key).size() == 1, label + " exactly one grant")
+	c.act("takeRelic", c.modal_d.data.opts[0])
+	check(c.RUN.sector == 2 and c.RUN.keystone == key and not c.RUN.has("keystoneII"), label + " sector two")
+	check(not c.coreEatEligible().any(func(core): return c.eatsCoreBoon({"id": key}, core)), label + " no Keystone sacrifice")
+	var count: int = c.RUN.boons.size()
+	_win()
+	check(c.RUN.keystoneII and c.modal_d.data.extra.contains("Mk II"), label + " upgraded on victory")
+	_reload()
+	check(c.RUN.keystoneII and c.RUN.keystone == key and c.RUN.boons.size() == count, label + " upgrade survives reload")
+	c.act("rewardNext")
+	check(c.modal_d.kind == "boon" and not c.modal_d.data.has("keystone") and key not in c._offer_ids(c.modal_d.data.offer), label + " ordinary second signal")
+
+func _old_save() -> void:
+	_launch("vex")
+	c.RUN.sector = 2
+	_win()
+	check(c.RUN.reward.rw.k == "keystone", "Sector 2 offers a missing Keystone")
+	c.RUN.reward.rw = {"k": "boon", "p": "iron", "min": 1}
+	c.saveRun()
+	_reload()
+	c.act("rewardNext")
+	check(c.modal_d.data.get("keystone") == true, "older victory upgraded on Continue")
+	c.act("takeBoon", 0)
+	check(c.hasBoon(c.RUN.keystone) and not c.RUN.has("keystoneII"), "fresh replacement is Mk I")
+
+func _pool() -> void:
+	_launch("vex")
+	c.RUN.boons = [{"id": "e_kindle", "r": 1}, {"id": "e_chain", "r": 0}]
+	for i in 40:
+		var cards := c.keystoneOffer()
+		check(c.eatsCoreBoon(cards[0], "ember") and c.eatsCoreBoon(cards[1], "iron"), "most held then Aspect")
+	c.RUN.boons = [{"id": "L_star", "r": 3}]
+	for i in 40:
+		var ids := c._offer_ids(c.keystoneOffer())
+		check(ids.size() == 3 and "L_star" not in ids and "d_ionlance" not in ids, "held and cancelled cards excluded")
+	for adm in c.ADMIRALS:
+		if c.ADMIRALS[adm].fac != "eclipse": continue
+		_launch(adm)
+		c.RUN.boons = [{"id": "L_iron", "r": 3}, {"id": "L_ember", "r": 3}]
+		var ids := c._offer_ids(c.keystoneOffer())
+		ids.sort()
+		var expected := ["L_star", "d_hunter", "d_ionlance"] if c.fleetKit().has("lance") else ["L_rook", "d_hunter", "d_jugg"]
+		check(ids == expected, "%s: %s, kit %s" % [adm, ids, c.fleetKit()])
+
+func _upgrades() -> void:
+	_launch("vex")
+	var ship: Dictionary = c.flagshipOf()
+	var specials: Array = c.BOONS.keys().filter(func(id): return c.BOONS[id].has("duo") or c.BOONS[id].has("leg"))
+	check(specials.size() == 12 and Rules.KEYSTONE_II.size() == 12, "all twelve upgrades")
+	for id in specials:
+		c.RUN.boons = [{"id": id, "r": 3 if c.BOONS[id].has("leg") else 1}]
+		c.RUN.keystone = id
+		c.RUN.erase("keystoneII")
+		battle.RUN = c.RUN
+		var before: Dictionary = battle.derive(ship).fx
+		c.RUN.keystoneII = true
+		var after: Dictionary = battle.makeUnit("player", ship.tpl, {"ship": ship, "preview": true}).fx
+		check(before != after and after == c.derive(ship).fx and after == battle.derive(ship).fx, id + " real combat effect, no stacking")
+		check(battle.makeUnit("enemy", ship.tpl, {"preview": true}).fx.is_empty(), id + " no enemy bonus")
+
+func _cards() -> void:
+	var ui := RewardUI.new()
+	ui.use_3d_map = false
+	root.add_child(ui)
+	ui.bind(c)
+	ui.teaching.disabled = true
+	root.content_scale_size = Vector2i.ZERO
+	for size in [Vector2i(1920, 1080), Vector2i(2560, 1440)]:
+		root.size = size
+		for scale in [1.0, 1.15, 1.3]:
+			Scale.set_player(scale)
+			_launch("anuket")
+			_win()
+			c.act("rewardNext")
+			for frame in 5: await process_frame
+			var cards: Array = ui._offer_cards("boon")
+			check(cards.size() == 3 and cards.all(func(card): return card.tooltip_text.contains("Mk II:")), "three upgrade previews")
+			check(ui._modal_scroll.get_h_scroll_bar().max_value <= ui._modal_scroll.size.x + 1, "cards fit %s at %s" % [size, scale])
+			check(ui._pick.at == -1 and ui._pick.select_by_key(1), "second card selected by key")
+			ui._pick.confirm()
+			for frame in 5: await process_frame
+			check(c.modal_d.kind == "relic" and ui.modal_box.find_children("*", "Label", true, false).any(
+				func(l): return l.text == c.keystoneTitle() and l.tooltip_text.contains("Mk II:")), "vault names the Keystone and its upgrade")
+	Scale.set_player(1.0)
+	ui.queue_free()
+	for frame in 3: await process_frame
+	preload("res://render/static_caches.gd").clear_all()

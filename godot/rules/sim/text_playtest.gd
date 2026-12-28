@@ -2092,7 +2092,8 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 			var pid := str(d.get("patron", ""))
 			var P: Dictionary = C.PATRONS.get(pid, {"n": pid, "theme": "", "quote": ""})
 			title = "Core Protocol Offer: %s (%s)" % [str(P["n"]), str(P.get("theme", ""))]
-			if d.get("hunter") == true: body.append("Hunter weakness exploited. Choose a bonus protocol.")
+			if d.get("keystone") == true: title = "Choose a flagship Keystone"
+			elif d.get("hunter") == true: body.append("Hunter weakness exploited. Choose a bonus protocol.")
 			elif str(P.get("quote", "")) != "":
 				body.append("\"%s\"" % str(P["quote"]))
 			var offer: Array = d.get("offer", [])
@@ -2108,6 +2109,7 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 						dnames.append(str(C.PATRONS[q]["short"]))
 					rarity_tag = "Linked: " + "+".join(PackedStringArray(dnames))
 				var detail := str(C.BOON_D[bid][r])
+				if d.get("keystone") == true and C.RUN.sector == 1: detail += " Mk II: " + C.KEYSTONE_II[bid][1] + "."
 				var rel := _boon_relevance_note(bid, r)
 				opts.append(_camp_opt("takeBoon", str(i), "%s [%s] | %s%s" % [str(b["n"]), rarity_tag, detail, rel]))
 			for a in acts:
@@ -2211,8 +2213,8 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 				opts.append(_camp_opt("repairStop", opt["order"], order.title + " | " + order.detail))
 
 		"eatCore":
-			title = "The Bio-Fleet Hungers (Chorus Sector 3 Choice)"
-			body.append("Eat an unsynced Core. Lose its protocols. Mutate every bio-ship.")
+			title = "The Bio-Fleet Hungers"
+			body.append(C.coreEatPrompt(d.get("cores", [])))
 			for core in d.get("cores", []):
 				var cid := str(core)
 				opts.append(_camp_opt("eatCore", cid, "Eat %s | %s" % [C.PATRONS[cid]["n"], C.coreEatText(cid)]))
@@ -2938,7 +2940,7 @@ func _boons_compact() -> String:
 	var out := []
 	for b in bs:
 		if C.BOONS.has(b["id"]):
-			out.append(str(C.BOONS[b["id"]]["n"]))
+			out.append(C.keystoneTitle() if b.id == C.RUN.get("keystone") else str(C.BOONS[b.id].n))
 	return ", ".join(PackedStringArray(out))
 
 
