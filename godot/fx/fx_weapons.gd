@@ -4436,9 +4436,9 @@ static func _craft_run(fx, faction: String, kind: String, from: Vector3, to: Vec
 	var run := {"node": node, "a": from, "b": to, "t0": t0, "life": maxf(life, 0.05), "dive": dive, "pool_key": key, "gen": gen}
 	if focus is Vector3 and faction == "glasswrights" and kind == "fighter" and not node.craft.is_empty():
 		var body := node.craft[0] as Node3D
-		var cached: Variant = node.get_meta("craft_gun", null)
+		var cached: Variant = node.get_meta("craft_gun") if node.has_meta("craft_gun") else null
 		var mount = cached if cached is Object else null
-		if cached == null:
+		if not node.has_meta("craft_gun"):
 			var built := HULL.new(); built._read_turrets(body)
 			if not built.flex_mounts.is_empty():
 				built._read_points(body); mount = built

@@ -238,7 +238,36 @@ func _run() -> void:
 	w_move.queue_free()
 	await process_frame
 
-	# 4. SquadronWing.rearm() + Glasswright fitted gun mount reset (yaw, jam, segs, bone pose, trails).
+	# 4. SquadronWing.rearm() without craft_gun meta, with cached false, and with Glasswright fitted gun mount reset.
+	var plain := WING.new()
+	world.add_child(plain)
+	plain.setup("sunward", "fighter", 2.0, 1, 0.1)
+	plain.set_process(false)
+	check(not plain.has_meta("craft_gun"), "plain craft starts without craft_gun meta")
+	plain.rearm(HT.craft_length(), 0.9)
+	check(not plain.has_meta("craft_gun") and is_equal_approx(plain.clock, 0.0), "rearm without craft_gun meta stays clean")
+	plain.set_meta("craft_gun", false)
+	plain.rearm(HT.craft_length(), 1.1)
+	check(plain.has_meta("craft_gun") and plain.get_meta("craft_gun") == false, "rearm preserves cached false craft_gun marker")
+	if plain.has_meta("craft_gun"):
+		plain.remove_meta("craft_gun")
+	plain.queue_free()
+	await process_frame
+
+	# Pooled Glasswright fighter reuse preserves cached craft_gun (false when unfitted, HULL Object when fitted).
+	var gw_r1 := WEAP._craft_run(fx, "glasswrights", "fighter", Vector3.ZERO, Vector3(30.0, 0.0, 0.0), fx.now, 0.4, HT.craft_length(), {}, Vector3(20.0, 0.0, 0.0))
+	var gw_n1: Node3D = gw_r1["node"]
+	check(gw_n1.has_meta("craft_gun"), "Glasswright attack run caches craft_gun metadata")
+	var gw_cached: Variant = gw_n1.get_meta("craft_gun") if gw_n1.has_meta("craft_gun") else null
+	check(gw_cached is Object or gw_cached == false, "Glasswright cached craft_gun is either HULL Object or false")
+	fx.step(1.2)
+	var gw_r2 := WEAP._craft_run(fx, "glasswrights", "fighter", Vector3.ZERO, Vector3(30.0, 0.0, 0.0), fx.now, 0.4, HT.craft_length(), {}, Vector3(20.0, 0.0, 0.0))
+	var gw_n2: Node3D = gw_r2["node"]
+	var gw_cached2: Variant = gw_n2.get_meta("craft_gun") if gw_n2.has_meta("craft_gun") else null
+	check(gw_n2 == gw_n1 and gw_n2.has_meta("craft_gun") and gw_cached2 == gw_cached, "warm Glasswright reuse keeps cached craft_gun without rescan")
+	check(gw_r2.has("gun") == (gw_cached2 is Object), "warm Glasswright run attaches gun iff cached craft_gun is Object")
+	fx.step(1.2)
+
 	var gw := WING.new()
 	world.add_child(gw)
 	gw.setup("glasswrights", "fighter", 2.0, 1, 0.25)

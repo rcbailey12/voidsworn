@@ -144,7 +144,7 @@ func clear_trails() -> void:
 const _GUN_CLEAR_KEYS := ["jam", "level_at", "level_from", "kicks", "busy"]
 
 func _reset_gun_mount() -> void:
-	var gun: Variant = get_meta("craft_gun", null)
+	var gun: Variant = get_meta("craft_gun") if has_meta("craft_gun") else null
 	if not (gun is Object): return
 	gun.turret_clock = 0.0
 	for tt: Dictionary in gun.turrets:
