@@ -93,7 +93,7 @@ func check_raid_recovery(warning: String) -> void:
 	for ledger in [false, true]:
 		var raider := start_raid(5, ledger)
 		var held = raider.held
-		var lines = C.hunterAfterBattle("win", false)
+		var lines = C.hunterAfterBattle("win", true)
 		check(raider.held == null and C.RUN.fleet.count(held) == 1 and lines.has("You take back " + held.name + "."),
 			"last raid returns the held ship once")
 		check(lines.count(warning) == (0 if ledger else 1), "warn only over the effective cap, Ledger=%s" % ledger)
@@ -105,13 +105,16 @@ func check_raid_recovery(warning: String) -> void:
 				check_raid_battle(warning, fate, cap, ledger)
 
 	var returning := start_raid(4, false)
-	C.RUN.hunterAssign[2] = returning.fac
-	var report := finish_raid(returning, "survived")
+	var report := finish_raid(returning, "survived", false)
 	check(returning.held != null and C.fleetCP() > C.commandCap() and not report.contains(warning),
 		"no recovery warning when the raider keeps the ship for a later meeting")
 
-func finish_raid(raider: Dictionary, fate: String) -> String:
+func finish_raid(raider: Dictionary, fate: String, kill_raider := true) -> String:
 	C.battleScreen({"kind": "elite", "fac": raider.fac, "hunter": C.hunterBattleCfg(), "node": null})
+	if kill_raider:
+		var flag = C.B.units.filter(func(u): return u.get("hunterFlag"))[0]
+		flag.dead = true
+		flag.hp = 0
 	var escort = C.B.units.filter(func(u): return u.side == "player" and u.tpl == "harrow")[0]
 	if fate == "lost":
 		escort.dead = true

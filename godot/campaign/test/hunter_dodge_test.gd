@@ -100,12 +100,12 @@ func _raid_recovery(c) -> int:
 		c.hunterAfterBattle("retreat", false)
 		if c.RUN.credits >= credits or c.RUN.fleet.has(ship):
 			printerr("FAIL: retreat returned raid spoils"); return 1
-		c.hunterAfterBattle("win", true)
 		if later == "hullbreakers":
+			c.hunterAfterBattle("win", false)
 			if c.RUN.credits >= credits or c.RUN.fleet.has(ship):
 				printerr("FAIL: raid settled before final encounter"); return 1
-			c.RUN.sector = 3
-			c.hunterAfterBattle("win", true)
+			c._advance_sector()
+		c.hunterAfterBattle("win", true)
 		if c.RUN.credits != credits or c.RUN.fleet.count(ship) != 1 or raider.loot != 0 or raider.held != null:
 			printerr("FAIL: final raider defeat did not return both spoils"); return 1
 	return 0

@@ -86,9 +86,10 @@ func _mastery(c: Campaign, ui: UI) -> void:
 
 
 func _hunter(c: Campaign, ui: UI) -> void:
-	for fixture in [[1, ["hullbreakers", "meridian", "hullbreakers"], true, "third-sector return"],
-			[1, ["hullbreakers", "meridian", "glasswrights"], false, "no return"],
-			[2, ["meridian", "hullbreakers", "glasswrights"], false, "last sector, different hunter"],
+	for fixture in [[1, ["hullbreakers", "meridian", "hullbreakers"], true, "pursuit before a repeated draw"],
+			[1, ["hullbreakers", "meridian", "glasswrights"], true, "pursuit into Sector II"],
+			[2, ["meridian", "hullbreakers", "glasswrights"], true, "pursuit into Sector III"],
+			[1, ["hullbreakers", "meridian", "hullbreakers"], false, "no lesson from a dead Hunter"],
 			[1, ["hullbreakers", null, null], true, "legacy assignment carries forward"]]:
 		_new_run(c, "sunward")
 		c.RUN.merge({"sector": fixture[0], "hunterAssign": fixture[1],
@@ -96,11 +97,12 @@ func _hunter(c: Campaign, ui: UI) -> void:
 		var outgoing: Dictionary = c.hunterActive()
 		outgoing["met"] = fixture[0]
 		outgoing["seen"] = {"ion": 10}
+		if not fixture[2]: c.hunterAfterBattle("win", true)
 		c._advance_sector()
 		ui._modal(c.modal_d)
 		var strips := ui.modal_box.find_children("*", "", true, false).filter(func(node): return node.has_meta("hunter_strip"))
-		_check(strips.size() == int(fixture[2]) and strips.all(func(row): return "HUNTER" in _text(row)) and outgoing["adapt"].has("shields"),
-			"Hunter " + fixture[3] + ": banner follows the remaining assignments; adaptation still happens")
+		_check(strips.size() == int(fixture[2]) and strips.all(func(row): return "HUNTER" in _text(row)) and outgoing["adapt"].has("shields") == fixture[2],
+			"Hunter " + fixture[3] + ": only the surviving commander adapts and gets a banner")
 		for child in ui.modal_box.get_children(): child.free()
 	_new_run(c, "sunward")
 	var n: Dictionary = c.hunterActive()

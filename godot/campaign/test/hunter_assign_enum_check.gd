@@ -21,8 +21,8 @@ func _run() -> void:
 	c.fixed_clock = true
 	var runs := 0
 	for fac in c.RUN_FACTIONS:
-		# Fewer seeds must still reach every outcome of the draw: each foe in each sector, and a third pick that does
-		# and does not bring the first Hunter back.
+		# Check the initial draw only. A survivor takes the next slot and a dead
+		# first pick cannot return even when the third draw repeats that faction.
 		var seen := {}
 		for seed in range(1, SEEDS + 1):
 			c.UID = 1
@@ -37,7 +37,7 @@ func _run() -> void:
 				return
 			runs += 1
 			for sector in 3: seen["%s in sector %d" % [a[sector], sector + 1]] = true
-			seen["first Hunter returns" if a[2] == a[0] else "three different Hunters"] = true
+			seen["first draw repeats" if a[2] == a[0] else "three different draws"] = true
 		if seen.size() != 3 * (c.RUN_FACTIONS.size() - 1) + 2:
 			printerr("FAIL: %s reached only %d outcomes of the draw: %s" % [fac, seen.size(), str(seen.keys())])
 			quit(1)

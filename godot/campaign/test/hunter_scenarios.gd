@@ -27,7 +27,7 @@ func _init() -> void:
 	if err != "": printerr(err); quit(1); return
 	C.fixed_clock = true
 	setup(101, "eclipse"); C.RUN["sector"] = 2; rec("a1", C.hunterAfterBattle("win", true, {"cause": "melt"})); state("a1")
-	C.RUN["sector"] = 3; rec("a2", C.hunterAfterBattle("win", true, {})); state("a2"); rec("a3", C.hunterAfterBattle("win", true, {})); state("a3")
+	adv(); rec("a2", C.hunterNodeIs(C.RUN.map.cols.back()[0])); state("a2"); rec("a3", C.hunterAfterBattle("win", true, {})); state("a3")
 	setup(102, "hullbreakers"); C.RUN["credits"] = 10
 	for s in C.RUN["fleet"]:
 		if s["uid"] != C.RUN["flagUid"]:
@@ -133,7 +133,7 @@ func run_121() -> void:
 	for r in ["win", "loss", "retreat"]:
 		forced(143, ["meridian", "hullbreakers", "glasswrights"]); C.hunterAfterBattle("win", false, {}); C.RUN["sector"] = 2; C.hunterActive(); C.RUN["hunterClock"] = 4; C.RUN["hunterStrike"] = true; rec("r " + r, C.hunterAfterBattle(r, false, {})); state("r " + r)
 	# 19 (121-6, A4)
-	forced(144, ["meridian", "hullbreakers", "meridian"]); C.RUN["hunters"]["meridian"]["seen"] = {"battery": 5}; adv(); state("s1"); C.RUN["hunters"]["hullbreakers"]["seen"] = {"lance": 9}; adv(); state("s2")
+	forced(144, ["meridian", "hullbreakers", "meridian"]); C.hunterActive()["seen"] = {"battery": 5}; adv(); state("s1"); C.hunterActive()["seen"] = {"lance": 9}; adv(); state("s2")
 	# 20 (121-8)
 	forced(145, ["meridian", "chorus", "glasswrights"]); C.RUN["sector"] = 2; var CH = C.hunterActive(); CH["beaten"] = 1; CH["scars"] = 1; CH["adapt"] = ["armor", "aim"]; CH["seen"] = {"lance": 9}; rec("t1", C.hunterAdapt()); CH["seen"] = {"torp": 9}; rec("t2", C.hunterAdapt())
 	CH["adapt"] = ["armor"]; CH["seen"] = {"ram": 2}; rec("t3", C.hunterAfterBattle("loss", false, {})); state("t3")
@@ -141,7 +141,9 @@ func run_121() -> void:
 	forced(146, ["meridian", "hullbreakers", "sunward"]); rec("u1", C.hunterAfterBattle("win", true, {"cause": "big"})); C.RUN["sector"] = 2; C.hunterActive(); rec("u2", C.hunterAfterBattle("loss", false, {})); rec("u3", C.hunterAfterBattle("loss", false, {})); rec("u4", C.hunterAfterBattle("loss", false, {}))
 	C.RUN["sector"] = 3; C.hunterActive(); rec("u5", C.hunterAfterBattle("loss", false, {})); state("u5")
 	# 22 (121-12)
-	forced(147, ["eclipse", "eclipse", "eclipse"]); C.RUN["sector"] = 2; rec("v1", C.hunterAfterBattle("win", true, {"cause": "big"})); C.RUN["sector"] = 3; rec("v2", C.hunterAfterBattle("win", true, {})); rec("v3", C.hunterAfterBattle("win", true, {})); state("v3")
+	forced(147, ["eclipse", "eclipse", "eclipse"]); C.RUN["sector"] = 2; rec("v1", C.hunterAfterBattle("win", true, {"cause": "big"}))
+	# A separate run still has its revive for the final battle.
+	forced(147, ["eclipse", "eclipse", "eclipse"]); C.RUN["sector"] = 3; rec("v2", C.hunterAfterBattle("win", true, {})); rec("v3", C.hunterAfterBattle("win", true, {})); state("v3")
 	forced(148, ["meridian", "glasswrights", "hullbreakers"]); var VN = C.hunterActive(); rec("v4", C.hunterBattleCfg()["line"]); VN["beaten"] = 1; VN["last_beat"] = "lance"; rec("v5", C.hunterOpenLine(VN)); VN["adapt"] = ["shields"]; rec("v6", C.hunterOpenLine(VN)); VN["gloat"] = "loss"; rec("v7", C.hunterOpenLine(VN))
 	VN["g"] = "f"; rec("v8", C.hunterAdaptLine(VN, "shields")); rec("v9", C.hunterAdaptLine(VN, "formation"))
 	forced(149, ["sunward", "meridian", "glasswrights"]); rec("v10", {"line": C.hunterBattleCfg()["line"], "adapt": C.hunterAdaptLine(C.hunterActive(), "shields")})

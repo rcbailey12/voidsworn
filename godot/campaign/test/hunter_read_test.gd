@@ -44,12 +44,15 @@ func _init() -> void:
 	check(C.hunterGender("meridian", "Maren Bauer") == "f", "a legacy Directorate rival keeps her pronoun")
 	check(C.hunterGender("meridian", "Annika Bauer") == "f", "the new Directorate name has the same pronoun")
 	C.fixed_clock = true
-	fresh(101)
+	fresh(102)   # A commander who can die on the first kill.
 	C.act("pickAspect", C.W["aspOffer"][0]); C.act("closeModal")
 	var N1 = C.hunterRead()
 	var f1 = str(C.RUN["hunterAssign"][0])
 	check(N1 is Dictionary and str(N1.get("fac", "")) == f1, "sector 1: the campaign read is the sector 1 commander (" + f1 + ")")
 
+	# Kill the first commander so the stale HUD fixture and the incoming Hunter really differ.
+	C.hunterAfterBattle("win", true)
+	check(N1.dead, "the first commander's death opens the next slot")
 	# Advance into sector 2 through the campaign's own boss path. W["rewardCfg"] is the transient the boss reward screen
 	# hands afterBattle; the sector counter, the registry and the commander are all made by campaign.gd itself.
 	C.W["rewardCfg"] = {"kind": "boss"}
@@ -57,7 +60,7 @@ func _init() -> void:
 	var f2 = str(C.RUN["hunterAssign"][1])
 	var reg = C.RUN["hunters"]
 	check(int(C.RUN["sector"]) == 2, "the real boss advance moved the run to sector 2")
-	check(reg.has(f2) and reg[f2] is Dictionary, "the campaign built the sector 2 commander (" + f2 + ")")
+	check(f1 != f2 and reg.has(f2) and reg[f2] is Dictionary, "the campaign built the sector 2 successor (" + f2 + ")")
 
 	# Ask the story layer, before any further campaign call, for the commander it will name.
 	var reg_n = reg.size()

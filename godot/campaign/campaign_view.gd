@@ -328,7 +328,7 @@ static func hunter_dossier(C) -> Array:
 		var hn := mini(3, int(float(N["honed"])))
 		out.append(["text", "Honed: " + str(hn) + " of 3" + str(C.hunterSay(" (his few ships aim " + str(3 * hn) + " better and carry " + str(10 * hn) + "% stronger shields)", N))])
 	if _jt(beh.get("revive")):
-		out.append(["text", "Comeback: " + ("spent, the next kill is final" if _jt(N.get("revived")) else str(C.hunterSay("in sector III his flagship rises once more after it falls. Before that he withdraws like any rival", N)))])
+		out.append(["text", "Comeback: " + ("spent, the next kill is final" if _jt(N.get("revived")) else str(C.hunterSay("his flagship rebuilds once. Destroy it again to end the chase.", N)))])
 	var ws: Array = []; var unknown := 0
 	for w in N["weak"]:
 		if N["revealed"].has(w):
