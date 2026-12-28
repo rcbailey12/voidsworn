@@ -360,7 +360,7 @@ async function main() {
   const skyArgs = skyStep.split('"%JW_GODOT%" ')[1].split(' > ')[0]
     .replace('%OJ_REPO%\\godot', () => game).replaceAll('%O%', () => root);
   const timingArgs = skyArgs.replace('stop_sky_shots.gd', 'stop_sky_timing.gd').replace('--part map_podium', '--part timing');
-  function classify(args, requested = '', why = '') {
+  function classifyCli(args, requested = '', why = '') {
     const result = spawnSync(process.execPath, [helper, 'classify'], {
       input: JSON.stringify({ exe: gd, args, cwd: root, requested }), encoding: 'utf8',
       env: { ...process.env, PC_GPU_MODE: requested, PC_GPU_SHARED_WHY: why }
@@ -368,6 +368,11 @@ async function main() {
     assert.equal(result.status, 0, result.error?.message || result.stderr);
     return JSON.parse(result.stdout);
   }
+  function classify(args, requested = '', why = '') {
+    const mode = modeFor(gd, args, root, requested, why);
+    return { mode, weight: weightFor(gd, '', mode), label: claimLabel('', '', gd, args) };
+  }
+  assert.deepEqual(classifyCli(skyArgs), classify(skyArgs));
   assert.equal(classify(skyArgs).mode, 'shared');
   assert.equal(classify(timingArgs).mode, 'solo');
   assert.equal(classify(timingArgs, 'shared').mode, 'solo');
@@ -376,7 +381,8 @@ async function main() {
   assert.equal(classify(timingArgs, 'solo', 'explicit solo still wins').mode, 'solo');
   assert.equal(classify('--headless ' + timingArgs, 'shared', 'headless has no GPU claim').mode, '');
   const reason = 'picture probe shares a script with timing';
-  const override = classify(timingArgs, 'shared', reason);
+  const override = classifyCli(timingArgs, 'shared', reason);
+  assert.deepEqual(override, classify(timingArgs, 'shared', reason));
   assert.equal(override.mode, 'shared');
   // Artoo on PR 3252: a reason never shares an explicit bench flag or known bench entry point.
   for (const bench of [timingArgs + ' --measure', timingArgs + ' --bench', '--script res://scene_gate.gd -- --measure', 'res://bench/scene_gate.tscn'])

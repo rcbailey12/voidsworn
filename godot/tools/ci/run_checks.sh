@@ -50,7 +50,7 @@ failure_excerpt() {
     tolower($0) ~ /placeholder hull:/ || /^[[:space:]]*$/ { next }
     {
       fail = $0 ~ /FAIL/
-      if (!first_script && /SCRIPT ERROR/) { first_script = NR; script_text = $0 }
+      if (!first_script && (/SCRIPT ERROR/ || /SHADER ERROR/)) { first_script = NR; script_text = $0 }
       miss = $0 ~ /^[[:space:]]*MISS([:[:space:]]|$)/
       # Some checks print "FAIL detail" and end with a separate "check: FAIL (count)" summary.
       assertion = tolower($0) ~ /assertion/ || $0 ~ /^[[:space:]]*FAIL([: ]|$)/
@@ -83,6 +83,26 @@ failure_excerpt() {
       for (i = 1; i <= errors; i++) keep(error_num[i], error_text[i])
       for (i = 1; i <= NR; i++) if (i in kept) print "    " kept[i]
     }' "$1"
+}
+
+engine_errors() {
+  # Issue 4991: catch unexpected SHADER ERROR, Parse Error and C++ ERROR lines; skip benign headless and planted notices.
+  tr -d '\r' < "$1" | awk '
+    /^[[:space:]]*the next SHADER ERROR is planted[[:space:]]*$/ { skip_next = 1; next }
+    /^[[:space:]]*The shader errors below are planted[[:space:]]*$/ { skip_tail = 1; next }
+    skip_next { if (/^[[:space:]]*(SHADER ERROR:|ERROR:[[:space:]]+Shader compilation failed|at:|Frame )/) next; skip_next = 0 }
+    /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(placeholder hull:[[:space:]]+[^[:space:]]+[[:space:]]*$|LOOK: no micro-materials for |\[assets\] (micro-materials for .* could not be baked|.* is not a micro library))/ { next }
+    /^[[:space:]]*ERROR:[[:space:]]+(Failed to read the root certificate store\.|The object does not have any '\''meta'\'' values with the key |(Unrecognized binary resource file:|Failed loading resource:|Error while loading file )[[:space:]]*'\''?(user:\/\/(broken_4614\.res|0_broken_backdrop_)|res:\/\/render\/held_))/ { next }
+    /^[[:space:]]*ERROR:.*(leaked at exit|were never freed|still in use at exit|ObjectDB instances (were )?leaked|RIDs? (allocations )?of type .* leaked)/ { next }
+    /^[[:space:]]*(ERROR:[[:space:]]*)?Parse Error([:[:space:]]|$)/ || /res:\/\/.*Parse Error([:[:space:]]|$)/ { n++; next }
+    /^[[:space:]]*SHADER ERROR:/ || /^[[:space:]]*ERROR:[[:space:]]+Shader compilation failed/ { if (!skip_tail) n++; next }
+    /^[[:space:]]*ERROR:/ { n++; next }
+    END { print n + 0 }'
+}
+apply_budget() {
+  plan_s=${1:-0}; need=$(( (plan_s * 115 + 99) / 100 )); [ "$need" -le 1080 ] || need=1080
+  if [ "$need" -gt "$BUDGET" ]; then echo "  shard: WARN, $plan_s s planned for a $BUDGET s budget; budget raised to $need s. Update the branch's shard count."; BUDGET=$need
+  elif [ $(( plan_s * 100 )) -gt $(( BUDGET * 80 )) ]; then echo "  shard: WARN, $plan_s s planned is over 80 percent of the $BUDGET s budget."; fi
 }
 
 run_check() {
@@ -153,8 +173,9 @@ run_check() {
   run_godot "$lim" "$G" --headless --path "$P" --script "res://$script" "$@" > "$log" 2>&1 < /dev/null
   code=$?
   se=$(grep -c 'SCRIPT ERROR' "$log")
+  ee=$(engine_errors "$log")
   s=$(( $(date +%s) - t0 ))
-  if [ "$code" -eq 0 ] && [ "$se" -eq 0 ]; then
+  if [ "$code" -eq 0 ] && [ "$se" -eq 0 ] && [ "$ee" -eq 0 ]; then
     skip_notice=$(tr -d '\r' < "$log" | sed -n '/^CI_CHECK_SKIPPED:/{p;q;}')
     if [ -n "$skip_notice" ]; then
       skip_reason=${skip_notice#CI_CHECK_SKIPPED:}
@@ -170,7 +191,7 @@ run_check() {
       tr -d '\r' < "$log" | sed -n "s/^CI_CHECK_REPORT: /  $name: REPORT /p"
     fi
   else
-    why="exit code $code"; [ "$code" -eq 124 ] && why="time limit ($lim s)"; [ "$code" -eq 137 ] && why="time limit ($lim s), had to be killed"; [ "$se" -gt 0 ] && why="$why, $se SCRIPT ERROR line(s)"
+    why="exit code $code"; [ "$code" -eq 124 ] && why="time limit ($lim s)"; [ "$code" -eq 137 ] && why="time limit ($lim s), had to be killed"; [ "$se" -gt 0 ] && why="$why, $se SCRIPT ERROR line(s)"; [ "$code" -eq 0 ] && [ "$ee" -gt 0 ] && why="$why, $ee ERROR/SHADER ERROR line(s)"
     echo "  $name: FAIL ($why)"
     if [ "$code" -gt 128 ]; then
       echo '    crash tail (last 80 log lines):'
@@ -246,18 +267,18 @@ if [ "$list_code" -gt 1 ] || ! grep -q '^headless|' "$LIST"; then
 fi
 
 # 0. the shard plan: same on every shard. Lines: shard|class|script|setup|args|reason, in list order.
-# Issue 4360: add +40 s virtual base weight to Shard 1 when n > 1 to budget Shard 1's list-proof, bot_battle.gd,
-# and campaign_checks.sh reads while keeping load[k] equal to shard k's assigned check seconds.
-# Use ENVIRON so awk does not interpret backslashes in a native Windows path as escapes.
+# Issue 4360 + 4991: simulate JOBS workers in longest-first order for wall-clock makespan; scale Shard 1's 40 s base by JOBS.
 grep '^headless|' "$LIST" | TIMES="$TIMES" awk -F'|' '
   BEGIN { tf = ENVIRON["TIMES"]; while ((getline l < tf) > 0) { if (l ~ /^#/ || l == "") continue; split(l, a, " "); t[a[1]] = a[2] + 0 } }
   { nm = $2; sub(/.*\//, "", nm); sub(/\.gd$/, "", nm); w = ($3 ~ /^step:/) ? 0 : ((nm in t) ? t[nm] : 10)
-    printf "%d|%07d|%s|%s\n", w, NR, nm, $0 }' | sort -t'|' -k1,1nr -k3,3 -k2,2n | tee "$T/ranked.txt" | awk -F'|' -v n="$sn" '
-  BEGIN { if (n > 1) pack[1] = 40 }
+    printf "%d|%07d|%s|%s\n", w, NR, nm, $0 }' | sort -t'|' -k1,1nr -k3,3 -k2,2n | tee "$T/ranked.txt" | awk -F'|' -v n="$sn" -v jobs="$JOBS" '
+  BEGIN { if (n > 1) pack[1] = 40 * jobs; for (k = 1; k <= n; k++) for (j = 1; j <= jobs; j++) wk[k, j] = 0 }
   { best = 1; for (k = 2; k <= n; k++) if (pack[k] < pack[best]) best = k
     if ($6 ~ /^step:/) best = 1
-    pack[best] += $1; load[best] += $1; line = $0; sub(/^[^|]*\|[^|]*\|[^|]*\|/, "", line); printf "%s|%d|%s\n", $2, best, line }
-  END { for (k = 1; k <= n; k++) printf "load|%d|%d\n", k, load[k] > "/dev/stderr" }' 2> "$T/loads.txt" | sort -t'|' -k1,1n | cut -d'|' -f2- > "$T/plan.txt"
+    pack[best] += $1
+    if ($6 !~ /^step:/) { w = 1; for (j = 2; j <= jobs; j++) if (wk[best, j] < wk[best, w]) w = j; wk[best, w] += $1 }
+    line = $0; sub(/^[^|]*\|[^|]*\|[^|]*\|/, "", line); printf "%s|%d|%s\n", $2, best, line }
+  END { for (k = 1; k <= n; k++) { wall = 0; for (j = 1; j <= jobs; j++) if (wk[k, j] > wall) wall = wk[k, j]; printf "load|%d|%d\n", k, wall > "/dev/stderr" } }' 2> "$T/loads.txt" | sort -t'|' -k1,1n | cut -d'|' -f2- > "$T/plan.txt"
 # The plan must hold every headless line of the list exactly once, each with a shard from 1 to n; otherwise stop (Artoo
 # on PR 1615: a planner error could leave a short or empty plan and an empty shard would still say PASS).
 # GODOT_CHECKS_PLAN_EDIT (tests only) is a sed script applied to the plan first, so godot_shard_tests.js can break it.
@@ -275,15 +296,8 @@ mine=$(awk -F'|' -v i="$si" '$1 == i' "$T/plan.txt" | grep -vc '|step:')
 est=$(awk -F'|' -v i="$si" '$2 == i {print $3}' "$T/loads.txt")
 echo "  shard: $si of $sn, $mine checks, about $est s by the recorded times"
 # A branch can still use an older shard count after CI merges in main's longer check list.
-# Allow 15 percent above the plan, capped at the normal single-job budget.
-need=$(( (${est:-0} * 115 + 99) / 100 ))
-[ "$need" -le 1080 ] || need=1080
-if [ "$need" -gt "$BUDGET" ]; then
-  echo "  shard: WARN, $est s planned for a $BUDGET s budget; budget raised to $need s. Update the branch's shard count."
-  BUDGET=$need
-elif [ $(( ${est:-0} * 100 )) -gt $(( BUDGET * 80 )) ]; then
-  echo "  shard: WARN, $est s planned is over 80 percent of the $BUDGET s budget."
-fi
+# Allow 15 percent wall-clock headroom above the JOBS-worker plan, capped at 1080 s.
+[ $# -gt 0 ] || apply_budget "$est"
 if [ "${GODOT_CHECKS_PLAN:-0}" = 1 ]; then cat "$T/plan.txt"; exit $?; fi
 
 # 1. the list is whole (shard 1 only: the list and the plan are the same on every shard). The times file is checked too
@@ -298,7 +312,7 @@ fi
 fi
 
 # 2. the headless checks. Workers share the same deadline, including time spent in setup.
-ran=0; skipped=0; t_all=$(date +%s); deadline=$(( t_all + BUDGET ))
+ran=0; skipped=0; t_all=$(date +%s)
 awk -F'|' -v i="$si" '$1 == i' "$T/plan.txt" | cut -d'|' -f2- > "$T/headless.txt" || exit 1
 while IFS='|' read -r cls script setup args reason; do
   name=${script##*/}; name=${name%.gd}
@@ -309,6 +323,8 @@ done < "$T/headless.txt" > "$T/selected.txt" || exit 1
 # longest-first order. The report below still reads selected.txt, so a check lost here is a FAIL there.
 awk -F'|' 'NR == FNR { rank[$3] = FNR; next } { print rank[$1] "|" $0 }' "$T/ranked.txt" "$T/selected.txt" |
   sort -t'|' -k1,1n | cut -d'|' -f2- > "$T/run_order.txt" || exit 1
+[ $# -eq 0 ] || apply_budget "$(awk -F'|' -v jobs="$JOBS" 'BEGIN { for (j = 1; j <= jobs; j++) wk[j] = 0 } NR == FNR { wt[$3] = $1 + 0; next } $3 !~ /^step:/ { w = 1; for (j = 2; j <= jobs; j++) if (wk[j] < wk[w]) w = j; wk[w] += wt[$1] } END { m = 0; for (j = 1; j <= jobs; j++) if (wk[j] > m) m = wk[j]; print m }' "$T/ranked.txt" "$T/run_order.txt")"
+deadline=$(( t_all + BUDGET ))
 # Issue 4490: a crash in engine shutdown calls abort(), which loses any text the C library still buffers for a file.
 # On Linux a pseudo terminal makes it write each line at once. Use it only where script proves it passes on exit codes.
 PTY=0
