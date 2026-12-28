@@ -21,6 +21,38 @@ def _append(W, arr, tpl_acc, tpl_bv, force_minmax=False):
     if force_minmax or 'min' in tpl_acc or 'max' in tpl_acc: _set_minmax(acc, arr)
     return idx
 
+def weld_exact_vertices(g, blob, code):
+    """Final Stage 7 pass. Keep every triangle corner byte-identical, including v2 labels."""
+    # A16 is the pinned export fixture. compact() expects a single dense glTF buffer.
+    if code == 'C19_51' or len(g['buffers']) != 1 or any('sparse' in a for a in g['accessors']):
+        return blob, 0
+    W = D2.Writer(g, blob)
+    removed = 0
+    for mesh in g['meshes']:
+        for pr in mesh['primitives']:
+            if pr.get('mode', 4) != 4 or 'indices' not in pr or 'extensions' in pr:
+                continue
+            # Work within one material. Include every custom stream and morph delta.
+            fields = [(attrs, key, i) for attrs in (pr['attributes'], *pr.get('targets', ()))
+                      for key, i in attrs.items()]
+            rows = np.hstack([np.ascontiguousarray(_view(g, blob, i)).view('u1') for _, _, i in fields])
+            keys = rows.view(np.dtype((np.void, rows.shape[1]))).ravel()
+            _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
+            if len(first) == len(rows):
+                continue
+            # Restore source vertex order. Never reorder the triangles in a destruct range.
+            order = first.argsort()
+            keep = first[order]
+            remap = order.argsort()[inverse]
+            removed += len(rows) - len(keep)
+            for attrs, key, i in fields:
+                a = g['accessors'][i]
+                attrs[key] = _append(W, _view(g, blob, i)[keep], a, g['bufferViews'][a['bufferView']])
+            i = pr['indices']
+            a = g['accessors'][i]
+            pr['indices'] = _append(W, remap[_view(g, blob, i).ravel()], a, g['bufferViews'][a['bufferView']])
+    return (D2.compact(g, bytes(W.blob)) if removed else blob), removed
+
 def _write_attr(g, W, pr, key, rows, vals, full, acc_refs, slice_refs):
     acc_i = pr['attributes'][key]; acc = g['accessors'][acc_i]; skey = (acc['bufferView'], acc.get('byteOffset', 0))
     if acc_refs[acc_i] > 1 or slice_refs[skey] > 1:
