@@ -535,6 +535,9 @@ static func _shadow_format(mesh: ArrayMesh, surface: int) -> int:
 static func _triangle_supported(fmt: int) -> bool:
 	var supported := (Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT
 		| Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_INDEX)
+	# Destruct v2 imports TEXCOORD_2 as a pair of floats in CUSTOM0.
+	if ((fmt >> Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) & Mesh.ARRAY_FORMAT_CUSTOM_MASK) == Mesh.ARRAY_CUSTOM_RG_FLOAT:
+		supported |= Mesh.ARRAY_FORMAT_CUSTOM0
 	return (fmt & ((1 << Mesh.ARRAY_MAX) - 1) & ~supported) == 0 and (fmt & Mesh.ARRAY_FLAG_USE_2D_VERTICES) == 0
 
 
@@ -579,7 +582,7 @@ static func warm_keys_for(nodes: Array, lit := false, root_node: Node3D = null) 
 
 
 # The PSO needs the vertex layout, not the authored data. Skip unusual formats instead of
-# guessing at skin, custom attribute or 2D layouts. Those meshes still go through stage-in.
+# guessing at skin, other custom attributes or 2D layouts. Those meshes still go through stage-in.
 static func _triangle(fmt: int, shadow_fmt := 0) -> ArrayMesh:
 	if not _triangle_supported(fmt):
 		return null
@@ -596,10 +599,14 @@ static func _triangle(fmt: int, shadow_fmt := 0) -> ArrayMesh:
 	for slot in [Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]:
 		if fmt & (1 << slot):
 			a[slot] = PackedVector2Array([Vector2.ZERO, Vector2.DOWN, Vector2.RIGHT])
+	var flags := fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+	if fmt & Mesh.ARRAY_FORMAT_CUSTOM0:
+		a[Mesh.ARRAY_CUSTOM0] = PackedFloat32Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+		flags |= fmt & (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 	if fmt & Mesh.ARRAY_FORMAT_INDEX:
 		a[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, flags)
 	if mesh.get_surface_count() != 1:
 		return null
 	if shadow_fmt != 0:

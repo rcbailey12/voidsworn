@@ -499,12 +499,29 @@ def _world(g):
     return out
 
 
-def unenclosed(T, p):
+def _triangle_bounds(T):
+    """Keep each axis contiguous for the repeated centre and corner probes on one hull."""
+    lo, hi = np.empty((2, 3, len(T)), dtype=T.dtype)
+    # Work on blocks so all six extrema can reuse the same triangle data in cache.
+    block = 8192
+    for start in range(0, len(T), block):
+        rows = slice(start, start + block)
+        for axis, (a, b, c) in enumerate(T[rows].transpose(2, 1, 0)):
+            lo[axis, rows] = np.minimum(np.minimum(a, b), c)
+            hi[axis, rows] = np.maximum(np.maximum(a, b), c)
+    return lo, hi
+
+
+def unenclosed(T, p, bounds=None):
     """the axis directions (of +x, -x, +y, -y, +z, -z) in which a ray from p meets no triangle of T (N x 3 x 3)"""
+    lo, hi = _triangle_bounds(T) if bounds is None else bounds
+    spans = [(lo[i] <= p[i]) & (p[i] <= hi[i]) for i in range(3)]
     out = []
     for ax in range(3):
         u, v = [k for k in range(3) if k != ax]
-        A, B, C = T[:, 0], T[:, 1], T[:, 2]
+        # Keep projected edges and vertices. Only the final distance test is strict.
+        candidates = np.flatnonzero(spans[u] & spans[v])
+        A, B, C = T[candidates].transpose(1, 0, 2)
         d = (B[:, u] - A[:, u]) * (C[:, v] - A[:, v]) - (C[:, u] - A[:, u]) * (B[:, v] - A[:, v])
         ok = np.abs(d) > 1e-14; dd = np.where(ok, d, 1)
         w1 = ((p[u] - A[:, u]) * (C[:, v] - A[:, v]) - (C[:, u] - A[:, u]) * (p[v] - A[:, v])) / dd
@@ -669,6 +686,7 @@ def validate(g, blob, code, switch):
     if hull is not None:
         HI = read(g, blob, hull['indices']).reshape(-1, 3).astype(np.int64) if 'indices' in hull else np.arange(len(HP)).reshape(-1, 3)
         HT = HP[HI]
+        bounds = _triangle_bounds(HT)
     rooms = v2.get('rooms') or []
     if not rooms: probs.append('destruct v2: no room boxes (a death needs to know what each piece holds)')
     if HP is not None:
@@ -697,7 +715,7 @@ def validate(g, blob, code, switch):
             # percent in, as a room touches the liner) must each see the hull's own skin along all six axis rays, so a room
             # under an opening or past a taper fails
             pts = [c] + [c + .95 * (np.array(q) - c) for q in ((x, y, z) for x in (a[0], b[0]) for y in (a[1], b[1]) for z in (a[2], b[2]))]
-            open_dirs = [d for q in pts for d in unenclosed(HT, q)]
+            open_dirs = [d for q in pts for d in unenclosed(HT, q, bounds)]
             if open_dirs: probs.append(f'destruct v2: room {r["name"]} sits outside the hull: {len(open_dirs)} of its 54 rays from centre and corners reach open space ({open_dirs[0]})')
     notes.append(f'destruct v2: {nseg} segments, {len(v2.get("joints") or [])} joints, {len(faces)} joint faces, {len(rooms)} rooms, '
                  f'{len(legal or [])} legal joint combinations, {tri_total} labelled triangles')

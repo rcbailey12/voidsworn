@@ -110,6 +110,8 @@ def bake_copy(objs, name, zone_by_kind=None, module_tones=None, plate_mesh=None)
     for o in objs:
         c = o.copy(); c.data = o.data.copy(); bpy.context.scene.collection.objects.link(c)
         mw = o.matrix_world.copy(); c.parent = None; c.matrix_world = mw
+        if c.modifiers:
+            INFO.setdefault('stripped_modifiers', {})[o.name] = [md.type for md in c.modifiers]
         for md in list(c.modifiers): c.modifiers.remove(md)
         if module_tones is not None:
             tone = c.data.attributes.new('ps_module_tone', 'FLOAT', 'POINT')
@@ -1331,6 +1333,7 @@ def run(S, out, cell, res, parts_res, samples, textures_dir=None):
     from contrast_pilot import prepare, report_variant, reset
     prepare(S, cell)
     INFO.pop('paint_variant', None)
+    INFO.pop('stripped_modifiers', None)
     pv = report_variant(cell)
     if pv:
         INFO['paint_variant'] = pv
@@ -1392,7 +1395,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         plate_mesh = getattr(S, 'authored_panel_mesh', None) if group == 'H' else None
         J = bake_copy(objs, f'{cell}_{group}_bake', getattr(S, 'ZONE_BY_KIND', None), tones, plate_mesh)
         if atlas2: atlas_v2.park_copies(J)
-        if self_light or bevel_normal(S): triangulate_for_tangents(J)
+        triangulate_for_tangents(J)
         hid = {o.name: o.hide_render for o in objs}
         for o in objs: o.hide_render = True
         for o in I: o.hide_render = True
