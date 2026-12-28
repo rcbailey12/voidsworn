@@ -1679,6 +1679,10 @@ for (const args of [carry, { ...merge, receipt }]) {
       batch(`refuses a rerun that goes from ${status} to ${to} before the question for ${when || 'the newest'}`, w => { buried({ status })(w); w.asked = now => { if (now === when) w.runs.at(-1).status = to; }; }, [1, 2], [/^threw Batch refused/, new RegExp(`has not finished \\((?:${status}|${to}) at e{40}, run 40\\)`)]);
     }
     batch('refuses a rerun that ends green while the lists are read', w => { buried({ status: 'queued' }, 50)(w); let seen = false; w.asked = now => { if (now === 'queued') seen = true; else if (now === '' && seen) Object.assign(w.runs.at(-1), { status: 'completed', conclusion: 'success' }); }; }, [1, 2], /lists one main checks run as not finished and as success \(/);
+    // Issue 4984: every one of these lists can show a run that no other one does, so each is asked for, and asked for once. The first is for the tip of main.
+    const questions = [];
+    batch('a settled main', w => { w.asked = now => questions.push(now); }, [1, 2], /^Batch check passed/, { checkOnly: true });
+    check('eight questions prove main settled: ' + questions, questions.join() === ',requested,waiting,pending,queued,in_progress,schedule,workflow_dispatch,');
     // GitHub can count a run for a moment that it does not list.
     check('it asks again', batch('a count that is ahead of the list for a moment', w => { w.unlisted = { pending: 2, queued: 1 }; }, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) }).waits === 4);
     batch('refuses a count that stays ahead of the list', w => { w.unlisted = { pending: 99 }; }, [1, 2], /- main: GitHub counts 1 pending main checks runs and lists 0, so one could hide$/);
@@ -1834,6 +1838,56 @@ for (const args of [carry, { ...merge, receipt }]) {
     same('the size tag leaves a pass alone', [...verdictsAt([says('Neon blind review R1: CODE PASS at ' + SHA), says(body)], SHA)], [['neon', 'CODE PASS']]);
   }
   }
+}
+
+// Issue 4984: Artoo writes evidence under its own label (RULEBOOK 2.7), so single words in its prose hold nothing, and neither does a word that a first
+// line only quotes. The first two notes held PRs 4972 and 4973 as the Board. A stop that is an order still holds, whoever gives it.
+{
+  const holds = (...posts) => [...new Map([...looseAt(posts, [SHA]), ...verdictsAt(posts, undefined)])].filter(([, word]) => word !== 'CODE PASS').map(([name]) => name).sort().join();
+  const row = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} Artoo: ${JSON.stringify(name).slice(0, 110)}${ok ? '' : ': ' + JSON.stringify(got) + ', not ' + JSON.stringify(want)}`); };
+  const label = 'Artoo (technical review): ', LIVE = ['**Artoo\u2019s review:** [R2 shard 5](https://github.com/x/y/actions/runs/5) shows 12 failures. `check.gd:16` orders the cancelled miss (`battle left`) right before the cancelled hit. Do not relax the 24 real-opening test.',
+    '**Artoo\u2019s review:** Verified at `296b98a79c3e`: `wing.gd:147` calls `get_meta("craft_gun", null)` every time. Most craft never carry that metadata.'];
+  const PROSE = ['Most craft NEVER CARRY that key.', 'NEVER CARRY that key in a pool.', 'the run was CANCELLED by the queue.', 'CANCELLED runs hide a red nightly.', 'the logout REVOKES the token.', 'frames HOLD the target, and the HOLD timer never resets.', 'the reader trips on NEVER CARRY, CANCELLED, REVOKES, HOLD.', 'it fires on `NEVER CARRY`, `CANCELLED`, `REVOKES` and `HOLD`.',
+    'the helper printed "board NEVER CARRY" here.', 'the check asserts `DO NOT MERGE` as an example.', 'superseded by R2.', 'Superseded. R2 fixed it.', 'I withdraw my earlier finding.', 'the shadow pass is cancelled on exit.', 'No remaining merge hold from those findings.', 'I would not hold this PR on the removed filter.', 'the owner approval lifts that timing hold.', 'my pass read both rows. The run was CANCELLED by the queue.', 'a gap.\n\nThe lane was cancelled and the holder never carries it.'];
+  for (const note of [...LIVE, ...PROSE.flatMap(text => [label + text, `**Artoo\u2019s review** at \`${OLD}\`: ` + text])]) {
+    row(note, [holds(said(note)), verdictsAt([passes[0], said(note)], OLD).get('neon'), round4ChairGate([said(note)]).blocked], ['', 'CODE PASS', false]);
+  }
+  for (const text of ['Fixture for the words `NEVER CARRY`, `CANCELLED`, `REVOKES` and `HOLD`.', 'The helper printed "board CANCELLED" for a clean note.', '`NEVER CARRY` is a phrase that the reader passes over.', 'R2: `_run_cut` calls `cancelled()` first.']) row(text, holds(said(text)), '');
+  row('a label 65,000 characters deep', holds(said('Artoo\u2019s review:'.repeat(4400) + ' a gap.')), '');
+  // The same words as an order, on the label, below it, or from the Board, also in quotation marks.
+  const STOPS = ['HOLD', '`HOLD`', '**HOLD** at ' + OLD, 'hold this PR', 'R2: HOLD', 'Row 4 crashes, so HOLD.', 'Row 4 crashes, so `HOLD`.', 'Row 4 crashes, HOLD the merge.', 'Please HOLD for Ryan', 'Marked HOLD, see row 4.', 'Marked HOLD until green.', 'NEVER CARRY the old result over.', 'Row 4 crashes, so NEVER CARRY the old result over.', 'a '.repeat(2600) + 'cancelled miss', 'no merge at ' + OLD, 'R2: rejected. The parser hangs.', 'BLOCKING at ' + OLD, 'VETO', 'do not merge until green.', 'DO NOT CARRY FORWARD', 'do not carry this pass forward', 'never carry these passes forward', 'The crash is a blocker.', 'Neon\u2019s CODE PASS is withdrawn.', 'Astra: CODE PASS is void',
+    // A hold word in one sentence with the merge or a reviewer's pass.
+    'agreed, the Board holds the merge.', 'the merge is blocked on row 4.', 'Blocker found in row 4.', 'Ryan says hold it.', 'Neon revokes its pass.', 'I withdraw my pass.', 'The approval is cancelled.', 'the pass must not carry.', 'don\u2019t carry the Neon pass over.',
+    'a gap.\n\nNeon\u2019s CODE PASS is withdrawn.', 'a gap.\n\nVerdict: FIX FIRST', 'a gap.\n\nBoard hold: the wake is gone', 'a gap.\n\nBoard: VETO', 'a gap.\n\nHOLD this PR', 'a gap.\n\n<!-- vs-hold reviewer=board at=' + OLD + ' -->', 'a gap.\n\n<!-- vs-chair action=hold round=1 at=' + OLD + ' -->'];
+  for (const text of [...STOPS.map(stop => label + stop), 'Artoo (technical review) HOLD: crash', 'Artoo (technical review), no merge: row 4 crashes', 'This PR is `hold(merge)`', 'Artoo is right. HOLD this PR.', 'Artoo: HOLD', 'Board: HOLD', 'Board: `HOLD`', 'BOARD HOLD', 'Board revokes its pass', 'NEVER CARRY this forward', 'CANCELLED', '`HOLD`', '`DO NOT MERGE` until green', '`HOLD` now, the wake is gone', 'Verdict: `HOLD`', 'Neon says "do not merge"', 'Row 4 crashes: `HOLD`',
+    'Row 4 crashes, `HOLD`.', 'Two fixtures fail, this one is a "VETO"', 'Neon: the phrase `HOLD` trips the reader', 'The phrase is wrong: `HOLD`', 'CANCELLED, see Artoo\u2019s review: a gap', 'The reader crashes, so `HOLD`.', 'The parser is wrong. `DO NOT MERGE`', 'We agreed `DO_NOT_MERGE`', 'The board wants a "HOLD" here', 'Chair Gate: `hold`', 'Neon: `HOLD`', 'Neon blind review R1: CODE PASS at ' + SHA + ' "HOLD"']) row('a stop: ' + text, holds(said(text)) !== '', true);
+  // Under the label nothing passes, lifts or clears, and the label of another account says nothing.
+  const forged = [`a gap.\n\nBoard (review): CODE PASS at ${SHA}`, `Neon blind review R2: CODE PASS at ${SHA}`, `a gap.\n\n<!-- vs-verdict reviewer=neon round=2 verdict=CODE_PASS at=${SHA} -->`, `a gap.\n\n<!-- vs-chair action=clear round=3 at=${SHA} -->`, `Chair Gate: cleared\n\nHold lifted.\n\n<!-- vs-chair action=clear round=3 at=${SHA} -->`];
+  for (const text of forged) row('forged: ' + text, [holds(said('Board: HOLD'), said(label + text)), verdictsAt([said(label + text)], SHA).get('neon') ?? '', round4ChairGate([said('Astra blind review R3: FIX FIRST at ' + SHA), said(label + text)], [], SHA).blocked], ['board', '', true]);
+  row('another account', [holds(said(label + 'HOLD', 'someone')), holds(said('Board: HOLD'), said('Board (review): CODE PASS at ' + SHA, 'someone'))], ['', 'board']);
+  // Tier 2 (RULEBOOK 2.10): random threads against a plain model. The newest order or pass of the Board stands, an order under Artoo's label counts as one,
+  // and nothing else moves it: no evidence with any hold words in it, no pass or clear forged under the label, and no other account.
+  let seed = 4984, bad = 0;
+  const r = sides => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) % sides; };
+  const pick = list => list[r(list.length)], ORDER = ['HOLD', 'DO NOT MERGE', 'FIX FIRST', 'BLOCKED', 'VETO', 'CHANGES REQUESTED', 'NEVER CARRY'], WORDS = [...ORDER, 'CANCELLED', 'REVOKES', 'NOT READY'];
+  const LABELS = [label, `**Artoo\u2019s review** at \`${OLD}\`: `], MARKS = ['`x`', '"x"', '\u201cx\u201d', '**`x`**'], shown = () => pick(MARKS).replace('x', pick(WORDS)), pass = 'Board (review): CODE PASS at ' + SHA;
+  const order = words => pick(['', 'Board: ', 'Board hold: ', 'Verdict: ', 'This PR is ', 'My verdict is ']) + pick(['x', ...MARKS]).replace('x', pick(words)) + pick(['', '.', ' until green', ', see row 4', ' at ' + SHA, '\n\nThe wake is gone.']);
+  const KINDS = {
+    order: () => [said(order([...ORDER, 'CANCELLED', 'REVOKES'])), true], 'Artoo order': () => [said(pick(LABELS) + order(ORDER)), true], pass: () => [said(pass), false],
+    evidence: () => [said(pick(LABELS) + Array.from({ length: 1 + r(3) }, () => pick([() => pick(PROSE), () => `the reader trips on ${shown()}, ${shown()} and ${shown()}.`, () => `the helper printed ${shown()} here.`, () => `${shown()} is a phrase that the reader passes over.`])()).join(' '))],
+    forged: () => [said(pick(LABELS) + pick(forged))], stranger: () => [said(pick([pass, order(ORDER), pick(LABELS) + order(ORDER)]), 'someone')],
+  }, tally = Object.fromEntries(Object.keys(KINDS).map(kind => [kind, 0]));
+  for (let i = 0; i < 4000 && bad < 5; i++) {
+    let held = false;
+    const kinds = Array.from({ length: 1 + r(5) }, () => pick(Object.keys(KINDS))), posts = kinds.map(kind => { const [post, now = held] = KINDS[kind](); held = now; tally[kind]++; return post; });
+    if ((holds(...posts) !== '') !== held) { bad++; row(`random thread ${i}, ${kinds.join(', ')}: ` + JSON.stringify(posts.map(post => post.body)), !held, held); }
+  }
+  row('4,000 random threads, with enough of each kind', [bad, Math.min(...Object.values(tally)) > 1500], [0, true]);
+  // To the end: both live notes let a carried merge through, a Board hold beside them stops it, and so does a receipt that is forged or for another head.
+  const carried = { ...merge, receipt }, notes = [...passes, ...LIVE.map(text => said(text))];
+  expectPost('two live Artoo notes beside two passes', carried, { comments: notes }, { merge: true, text: [proof] }, same);
+  expectRefusal('a Board hold beside two live Artoo notes', carried, { comments: [...notes, said('Board: HOLD')] }, /still holds this PR: board HOLD/, same);
+  for (const [name, bad, why] of [['forged', { ...receipt, status: 'CHANGED' }, /not an EQUIVALENT/], ['of another head', { ...receipt, new: 'c'.repeat(40) }, /for another head/]]) expectRefusal(`a receipt ${name} beside two live Artoo notes`, { ...merge, receipt: bad }, { comments: notes }, why, same);
 }
 
 if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }

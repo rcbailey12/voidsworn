@@ -30,6 +30,8 @@ const LIMITS = {
   debtStopTier2: 16, debtStopAll: 20, debtResume: 10,
 };
 const OWNER = 'rcbailey12';
+// How often a list that does not match its count is read, how many rows of a list that moves may be missing, and where GitHub cuts a list.
+const READS = 3, DRIFT = 5, CUT = 1000;
 const LINE = 320;
 
 const time = iso => Date.parse(iso ?? '');
@@ -208,7 +210,7 @@ function evaluate(data) {
 
   const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}${debt > LIMITS.debtResume ? ` (a running brake holds until ${LIMITS.debtResume})` : ''}, ` +
     `runner wait p90 ${waits.length ? `${Math.round(slow)}s` : 'none'} over ${waits.length} jobs, ${friction.rows.length} friction entries in ${LIMITS.frictionHours}h` +
-    (friction.broken ? `, ${friction.broken} broken lines` : '');
+    (friction.broken ? `, ${friction.broken} broken lines` : '') + (data.missed ? `, rows that a moving list may lack: ${data.missed}` : '');
   return { alerts, summary, debt };
 }
 
@@ -244,7 +246,8 @@ function reader(get) {
     try {
       const read = () => get(`repos/${REPO}/${route}`, pages);
       const answer = await read().catch(read).catch(error => { throw new Error(`GET ${route.split('?')[0]} failed: ${error.message}`); });
-      return pages ? answer.flat() : answer;
+      // A row that slips to the next page while the pages are read comes twice, and a PR that counts twice owes its reviews twice.
+      return pages ? [...new Map(answer.flat().map(row => [row.id ?? row, row])).values()] : answer;
     } finally {
       const next = waiting.shift();
       if (next) next(); else free++;
@@ -254,16 +257,25 @@ function reader(get) {
 
 async function live(get = ghGet, now = Date.now()) {
   const read = reader(get);
-  // Every row of a list that GitHub counts, over all its pages. The largest count of any page holds: a row that joins between two pages
-  // pushes another one onto both, so the list repeats one and misses one. The rows must match it exactly, because past 1,000 rows
-  // GitHub can count 0. A list that does not match is read once more. If it still does not, that is an error: a slow job in the gap
-  // would look like a quiet queue.
+  // Every row of a list that GitHub counts, over all its pages. A row that joins or leaves between two pages moves the count, so the list repeats
+  // one and misses one. A list that matches the largest count of its pages is whole. Any other is read again, and the rows of all reads are put
+  // together by id. After the last read they are good enough only when the count itself was seen to move, and that read lacks no more rows than it
+  // moved (issue 4984). Rows of an earlier read cannot fill that gap, because they may have left since. The digest names it. A steady count that the rows do not meet, no count, or a
+  // list at the cut, where GitHub can count 0, is an error: a slow job in the gap would look like a quiet queue.
+  let missed = 0;
   const every = async (route, key) => {
-    for (let last = false; ; last = true) {
+    const seen = new Map(), counts = [];
+    for (let tries = 1; ; tries++) {
       const pages = await read(route, true), rows = new Map(pages.flatMap(page => page[key]).map(row => [row.id, row]));
       const count = Math.max(...pages.map(page => page.total_count));
       if (rows.size === count) return [...rows.values()];
-      if (last) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
+      for (const [id, row] of rows) seen.set(id, row);
+      counts.push(...pages.map(page => page.total_count));
+      if (tries < READS) continue;
+      const gap = count - rows.size, low = Math.min(...counts), moved = Math.max(...counts) - low;
+      if (!(moved > 0 && low > 0 && gap <= Math.min(moved, DRIFT) && Math.max(count, seen.size) < CUT)) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
+      missed += Math.max(gap, 0);
+      return [...seen.values()];
     }
   };
   // R603: a job of the last two hours is in a run made since, or in one that still goes. Three short lists find both, where there were 31 for each
@@ -292,7 +304,7 @@ async function live(get = ghGet, now = Date.now()) {
       return { number, draft, base: { ref: base.ref }, head: { ref: head.ref, sha: head.sha }, labels: names(labels), changed_files, mergeable, files,
         checks: checks.check_runs, comments, reviews };
     }))]);
-  return { now: new Date(now).toISOString(), main_runs: [...newest, ...nightly, ...manual], jobs: jobs.flat(), pulls,
+  return { now: new Date(now).toISOString(), main_runs: [...newest, ...nightly, ...manual], jobs: jobs.flat(), pulls, missed,
     issues: issues.filter(issue => !issue.pull_request).map(({ number, labels }) => ({ number, labels: names(labels) })) };
 }
 

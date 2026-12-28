@@ -266,7 +266,7 @@ const BOARD_POSTS = new RegExp(`^Board \\(review\\): (?:${NOT_CODE.join('|')}) a
 function verdictsIn(raw, alone) {
   const line = plain(raw).trimEnd(), m = HEADER.exec(line), name = m?.[2].toLowerCase(), signed = SIGNERS.get(name), voice = VOICES.get(name);
   const holds = word => (voice ? [voice] : [...new Set([...line.matchAll(NAMES)].map(found => VOICES.get(found[1].toLowerCase())))]).map(signer => [signer, word]);
-  const word = HOLD.exec(line)?.[0].toUpperCase();
+  const word = HOLD.test(line) ? HOLD.exec(SIGNED.test(line) ? line : plain(ownWords(raw)))?.[0].toUpperCase() : undefined;
   // The account belongs to the Board, so a hold that no reviewer signed is the Board's too, whoever else it names.
   if (word) return SIGNED.test(line) ? holds(word) : [['board', word], ...holds(word).filter(([signer]) => signer !== 'board')];
   if (STRUCK.test(raw)) return holds('STRUCK OUT');
@@ -299,7 +299,21 @@ const tooLong = lines => lines.some(line => line.trim().length > 5000);
 // Issue 4736: a note that says it is "not a new merge gate" or "non-blocking" holds nothing with those words. Any other stop in it still holds.
 const ADVISORY = /\bnot[ \t*_]+an?[ \t*_]+(?:(?:new|separate|extra|further)[ \t*_]+)?merge[ \t-]+(?:gate|block|hold)\b|\bnot[ \t*_]+(?:an?[ \t*_]+(?:(?:new|separate|extra|further)[ \t*_]+)?(?:merge[ \t-]+)?|merge-)?block(?:er|ing)\b|\bnon-?blocking\b/gi;
 // Artoo's own note under that label is evidence. Its first line is a whole paragraph, so it is read sentence by sentence, never by single words.
-const advisoryNote = line => /^[^\w>]*Artoo\b/i.test(line) && /\badvisory\b/i.test(line = line.replace(ADVISORY, 'advisory')) && !/\b(?:is|are|remains?) (?:still |now )?(?:an? )?(?:\w+ )?blockers?\b/i.test(line);
+const BLOCKS = /\b(?:is|are|remains?) (?:still |now )?(?:an? )?(?:\w+ )?blockers?\b/i;
+const advisoryNote = line => /^[^\w>]*Artoo\b/i.test(line) && /\badvisory\b/i.test(line = line.replace(ADVISORY, 'advisory')) && !BLOCKS.test(line);
+// Issue 4984: so is every note under Artoo's own label, "Artoo (technical review): ..." or "Artoo's review at SHA: ...". "The miss is cancelled" and
+// "craft never carry that key" held PRs 4972 and 4973 as the Board. A stop on the label or right after it is still read by its word, and so is
+// "do not carry forward". Every other order has to be a sentence, which heldUnder hears.
+const ARTOO = /^[*_#\s]*Artoo(?:['\u2019]s review\b| \(technical review\))([^:]{0,160}):/i, NOT_FORWARD = /\b(?:not|never|cannot|\w+n['\u2019]?t)\W+(?:\w+\W+){0,2}carr(?:y|ied|ying)\b[^.;]{0,40}\bforward\b/i;
+// So does a hold word in one sentence with the merge or with a reviewer's pass: "the Board holds the merge", "Neon revokes its pass".
+const ON_MERGE = /(?<!(?:\b(?:no|not|without)|n['\u2019]t)\b[^.;,]{0,30})\b(?:hold|block|stop|cancel|veto)\w*(?: (?:off|on|up|the|this|that|any|its?))* (?:merg(?:e|ing)|landing|pr|pull request)\b|\b(?:merge|landing|this pr) (?:is|stays?|remains?) (?:\w+ )?(?:hold|held|block|stop|cancel|veto)|\bsays? (?:to )?hold\b|\b(?:my|our|its|old|earlier) (?:pass|verdict)\b|\b(?:the|my|its) approval (?:is|was)\b|\bpass(?:es)? (?:\w+ )?(?:not|never) carr/i;
+function artooNote(line) {
+  const label = line.length <= 5000 && ARTOO.exec(line);
+  if (!label) return advisoryNote(line);
+  const text = plain(line.slice(label[0].length)), stop = HOLD.exec(text);
+  const spot = stop && !plainRest(text.slice(0, stop.index).replace(/\b(?:still|is|it|this|on|an?|now)\b/gi, '')) && /^\W*$|^\s*[^\w\s]|^ (?:at|on|for|this|until|before|stands?|found|remains?)\b/i.test(text.slice(stop.index + stop[0].length));
+  return !HOLD.test(plain(label[1])) && !BLOCKS.test(line) && !NOT_FORWARD.test(text) && !plain(ownWords(line)).split(/(?<=[.!?;]) /).some(part => HOLD.test(part) && (ON_MERGE.test(part) || SEAT_PASS.test(part))) && !(spot && !new RegExp(`^(?:${TAKEN_BACK})$`, 'i').test(stop[0]));
+}
 // A comment's plain lines, its tag, the number of the first plain line that shows words, and what its machine tags say.
 function opening(body) {
   // Every kind of line end is one and a byte order mark is none, before anything is read. Keep the spaces before the first word: four of
@@ -540,6 +554,35 @@ function onlyShown(line) {
     return TALKED_OF.test(after) && !(/[.!?]\W*$/.test(line.slice(from, end)) && /^\s+[A-Z]/.test(after));   // a sentence of its own, and then the next one
   };
 }
+const asQuotes = line => line.replace(SPAN, (all, ticks, inside) => ' '.repeat(ticks.length - 1) + '\u201c' + inside.replace(/[\u201c\u201d]/g, "'") + '\u201d' + ' '.repeat(ticks.length - 1));
+// Issue 4984: a first line without the hold words that it only shows, in quotation marks or as code. The words right beside one have to say so: "the
+// phrase `HOLD`", "the reader trips on `NEVER CARRY`", "`HOLD` is a word". So does a call such as `cancelled()`. Any other quoted word may be an order.
+const LISTED_BEFORE = /(?:["\u201c][^"\u201c\u201d]*["\u201d][\s,/*_]*(?:(?:and|or)\s+[*_]*)?)+$/i, SHOWS = /\b(?:(?:the|these|for|of|a)\s+(?:words?|wording|phrases?|strings?)|words?\s+(?:such\s+as|like)|(?:trips?|tripped|fires?|fired)\s+on|match(?:es|ed)|print(?:s|ed)|quot(?:es|ed)|asserts?)[\s*_]*$/i;
+const SHOWN_AS = /^\W*(?:(?:is|was)\s+(?:only\s+|just\s+)?|as\s+)an?\s+(?:word|phrase|string|pattern|example|quotation)\b/i, CALL = /^\u201c[\w.]+\([^\s\u201d]*\u201d$/;
+function ownWords(line) {
+  if (line.length > 5000) return line;
+  const label = ARTOO.exec(line)?.[0];
+  if (label) return label + ownWords(line.slice(label.length));
+  const text = asQuotes(line), shown = onlyShown(text);
+  let out = '', end = 0;
+  for (const { 0: quote, index } of text.matchAll(IN_QUOTES)) {
+    const next = index + quote.length, before = text.slice(Math.max(0, index - 160), index).replace(LISTED_BEFORE, '');
+    if (!shown(index + 1, index + 1) || !(SHOWS.test(before) || SHOWN_AS.test(text.slice(next, next + 40)) || CALL.test(quote))) continue;
+    out += line.slice(end, index) + ' x ';
+    end = next;
+  }
+  return out + line.slice(end);
+}
+// Capitals alone are no order in an Artoo note: "craft NEVER CARRY that key", "the HOLD timer", "NEVER CARRY, CANCELLED, HOLD". Such a word has an
+// ordinary one after it, and one before it when that is what it acts on, or it is one of a list. In small letters a sentence that is an order still holds.
+const SHOUT = /\b(?:HOLD|HELD|(?:NOT|DON['\u2019]?T|CAN['\u2019]?T|CANNOT|NEVER) CARRY)\b/g, ORDERS = /\b(?:please|so|and|but|then|to|on|must|should|do|still|now|is|are|stays?|remains?|we|i|us|says?|votes?|wants?) $/i;
+const HOLDS_ON = /^ (?:until|till|for|because|please|at|on|off|this|stands?|now|here|as|if|forward|and|or)\b/, ACTS_ON = /^ (?:the|it|them|any|all|every|merg\w+|landing)\b/;
+const hushed = line => line.replace(SHOUT, (word, at) => {
+  const before = line.slice(Math.max(0, at - 40), at), after = line.slice(at + word.length, at + word.length + 40);
+  const ordinary = /^ [a-z]/.test(after) && !HOLDS_ON.test(after) && (!ACTS_ON.test(after) || (/[\w'\u2019)"] $/.test(before) && !ORDERS.test(before)));
+  return ordinary || /^(?: ?[,/]| and| or) ?[A-Z]{4}/.test(after) || /[A-Z]{4}(?: ?[,/]| and| or)+ ?$/.test(before) ? word.toLowerCase() : word;
+});
+const SEAT_PASS = new RegExp(raw`\bcode[\s_-]+pass|\b(?:${ANY_SEAT})(?:['\u2019]s)?:?\s+(?:[\w.]+\s+){0,3}(?:pass|verdict|approval)\b`, 'i');
 // The [start, end] of every sentence that is about another PR: it opens with "For PR #999," or "PR #999:" and says nothing of this one.
 const A_PR = raw`(?:(?:the\s+)?(?:(?:prs?|pull\s+requests?|issues?)\s*#?|#)\d+\b|(?:the\s+other|that)\s+(?:pr|pull\s+request)\b(?!\s*#?\d)(?:\s*\(#?\d+\))?)(?!['\u2019]s)`, PRS = raw`${A_PR}(?:(?:\s*(?:,|&|\band\b|\bor\b))+\s*(?:${A_PR}|\d+\b))*`;
 const ELSEWHERE = new RegExp(raw`^\W*(?:(?:and|but|so|also|then|now|still|note|update|please|same)\b\W*)*(?:(?:for|on|in|about|re|regarding|as\s+(?:for|to)|over\s+(?:on|in))\b[\s:]*(${PRS})(?:\s+only\b)?\s*(?:[,:(-]|please\b)|(${PRS})(?:\s+only\b)?\s*:)`, 'i'), HERE = /\b(?:this\s+(?:pr|pull\s+request|one|head|branch|commit|change|merge|batch|pass|verdict|approval|review)|here|both|too|as\s+well)\b/i;
@@ -667,7 +710,7 @@ function unwrapped(shownLines, own) {
   return out.map((line, i) => {
     if (i <= top || line.length > 5000 || !line.includes('`')) return line;
     // Each span as a quotation of the same length, to ask whether it is an example.
-    const shown = onlyShown(line.replace(SPAN, (all, ticks, inside) => ' '.repeat(ticks.length - 1) + '\u201c' + inside.replace(/[\u201c\u201d]/g, "'") + '\u201d' + ' '.repeat(ticks.length - 1)));
+    const shown = onlyShown(asQuotes(line));
     return line.replace(SPAN, (all, ticks, inside, at) => stopsAlone(inside, own) && shown(at + ticks.length, at + ticks.length) ? ' x ' : all);
   });
 }
@@ -701,9 +744,11 @@ const seatsOf = text => text.match(SEAT) ?? [];
 // everywhere here. Under a pass, a hold pinned to other commits is not about the commit that passed. It comes with them, as
 // [signer, word, commits], when nothing holds here. In "prose" every sentence is heard, whatever the comment calls itself.
 function heldUnder(shownLines, own, passed, ruled, tagged, asProse = false) {
-  const lines = shownLines.map(line => line.replace(/(?<=\w)[\u2014\u2015](?=[a-z])/gi, ' - ').replace(/[\u2010-\u2015]/g, '-').replace(/^[#\s]+|[*`]|(?<!\w)_+|(?<!_)_+(?!\w)/g, '').replace(/\s+/g, ' ').replace(/[\s:|(]{9,}/g, ' | ').trim()).map(fewMarks).join('\n')
+  let lines = shownLines.map(line => line.replace(/(?<=\w)[\u2014\u2015](?=[a-z])/gi, ' - ').replace(/[\u2010-\u2015]/g, '-').replace(/^[#\s]+|[*`]|(?<!\w)_+|(?<!_)_+(?!\w)/g, '').replace(/\s+/g, ' ').replace(/[\s:|(]{9,}/g, ' | ').trim()).map(fewMarks).join('\n')
     // "FIX" at the end of one line and "FIRST" on the next.
     .replace(/\b(fix|do|do\s+not|don['\u2019]?t|not|no|cannot|can['\u2019]?t|request(?:ing)?|changes|combine|code) ?\n(?=(?:first|not|merge|land|approve|changes|requested|ready|approved|fail(?:ed|s)?)\b)/gi, '$1 ').split('\n').filter(line => /[a-z0-9]/i.test(line) && line.length <= 5000);
+  const artoo = ARTOO.test(lines[0] ?? '');
+  if (artoo) lines = lines.map(hushed);
   const [first = ''] = lines, board = new RegExp('^' + BOARD, 'i'), titled = REVIEW_WORD.test(first), named = seatsOf(first).length > 0;
   const plainly = !plainRest(first.replace(LOOK, '').replace(new RegExp(ANY_HOLD, 'gi'), '')), review = titled && (named || plainly);
   const heard = Boolean(asProse || passed || tagged || review || (named && (plainly || PASS_NAMED.test(first))) || SEAT_OPENS.test(first) || /\b(?:board|chair)\b/i.test(first)), who = board.test(first) ? 'board' : seatIn(seatsOf(first)) || tagged, elsewhere = [];
@@ -720,7 +765,8 @@ function heldUnder(shownLines, own, passed, ruled, tagged, asProse = false) {
   }
   for (const line of lines) {
     const back = takesBack(line, Boolean(passed), own);
-    if (!back) continue;
+    // Artoo gives no pass, so only the pass of a seat is taken back in its note. "Superseded by R2" is about its own finding.
+    if (!back || (artoo && !SEAT_PASS.test(back))) continue;
     // One reviewer takes back their own pass. The Board, several or nobody take back everyone's.
     const names = new Set(seatsOf(`${first} ${back}`.replace(/\bcodex\s+(?=astra\b)|(?<=\()board\b/gi, '')).map(name => name.toLowerCase()));
     return [[passed?.[0] || (names.size === 1 && seatIn([...names])) || (!names.size && tagged) || 'board', 'WITHDRAWN']];
@@ -891,14 +937,14 @@ function newest(comments, passCounts, holdCounts, own, heads) {
     if (alone) continue;
     // A Chair ruling on the Chair gate is no Board hold. Anything else the Chair says there is one.
     const chair = CHAIR.test(top), ruled = chair && chairRules(lines, first);
-    let verdicts = ruled || advisoryNote(lines[first] ?? '') ? [] : lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first));
+    let verdicts = ruled || artooNote(lines[first] ?? '') ? [] : lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first));
     if (chair && !ruled && !verdicts.length) verdicts.push(['board', 'UNCLEAR VERDICT']);
     let elsewhere = [];
     // A pass counts on the commit its text pins, and a review only on the commit GitHub took it on. A hold counts on both.
     const pin = long ? null : pinnedSha(tag ? [...lines, tag.line] : lines), at = held => holdCounts({ ...held, ids: on ? [...held.ids, on] : held.ids });
     if (verdicts.every(([, said]) => said === 'CODE PASS') && !(verdicts.length && first) && !ORDER.test(lines[first] ?? '')) {
       // A hold in either reading counts. The language of a fence above the first words is not one of them.
-      const text = lines.map((line, i) => i < first && FENCE.test(line) ? line.replace(/[^`~]/g, '') : ruled && i === first ? settled(line) : line).join('\n');
+      const text = lines.map((line, i) => i < first && FENCE.test(line) ? line.replace(/[^`~]/g, '') : i !== first ? line : ruled ? settled(line) : verdicts.length ? line : ownWords(line)).join('\n');
       const under = [visible(text), ...(/[<&]/.test(text) ? [visible(text, ' ')] : [])].flatMap(shown => {
         const top = shown.findIndex(line => /[a-z0-9]/i.test(line)) + 1, ours = own.map(String);
         // The line of a pass stands by itself. Any other first line can run on.
