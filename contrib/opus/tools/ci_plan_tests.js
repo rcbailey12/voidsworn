@@ -59,10 +59,10 @@ function samples() {
       skippedExcept('PC Windows fixtures', 'CI fixtures', 'ship export tests', 'ship job tests', 'naming lint'), true],
     ['audio', 'godot/audio/cues.json', 'area:4', '[1]', 1, false, skippedExcept('naming lint')],
     ['portraits', 'godot/portraits/a.webp', 'area:5', '[1]', 1, true, skippedExcept('naming lint')],
-    ['campaign', 'godot/campaign/data/shop.json', 'area:3', '[1,2]', 1, true, skippedExcept('naming lint')],
+    ['campaign', 'godot/campaign/data/shop.json', 'area:3', '[1,2,3]', 1, true, skippedExcept('naming lint')],
     ['theme', 'godot/ui/theme/tokens.gd', 'area:2', '[1,2,3,4]', 1, false, skippedExcept('GPU slots', 'naming lint')],
     ['campaign screens', 'godot/ui/campaign/map_intel.gd', 'area:2,3', '[1,2,3,4]', 1, false, skippedExcept('GPU slots', 'naming lint')],
-    ['battle screens', 'godot/ui/battle/hud.gd', 'area:2,6', '[1,2,3,4]', 1, false, skippedExcept('GPU slots', 'naming lint')],
+    ['battle screens', 'godot/ui/battle/hud.gd', 'area:2,6', '[1,2,3,4,5]', 1, false, skippedExcept('GPU slots', 'naming lint')],
     ['recipe', 'tools/recipe/check_export.py', 'none', '[]', 0, false,
       skippedExcept('PC Windows fixtures', 'ship export tests', 'ship job tests')],
     // Issue 4408: the A16 job alone covers a build input outside godot/.
@@ -404,7 +404,7 @@ function mainPushes({ pin, pushes, batch, six, mainDocs, mainRules, mainA16, mai
       slim('PC tool tests', 'PC Windows fixtures', 'Where Ryan Plays', 'ephemeral cleanup', 'GPU slots', 'CI fixtures',
         'ship job tests', 'VFX bake tests')],
     ['godot/audio/cues.json', t, t, f, f, f, t, 'area:4', '[1]', slim('naming lint')],
-    ['godot/ui/battle/hud.gd', t, t, f, f, f, t, 'area:2,6', '[1,2,3,4]', slim('GPU slots', 'naming lint')],
+    ['godot/ui/battle/hud.gd', t, t, f, f, f, t, 'area:2,6', '[1,2,3,4,5]', slim('GPU slots', 'naming lint')],
     ['godot/rules/rules.gd', t, t, f, t, t, t, 'full', allShards, slim('GPU slots', 'ship export tests', 'ship job tests', 'naming lint')],
     ['tools/ci/plan.js', t, t, t, t, t, t, 'full', allShards, browserRows],
   ]) {
@@ -969,12 +969,12 @@ function areaUnions() {
     ['#4074', music, [2, 4], 4, 18],
     ['campaign map', map, [2, 3], 4, 88],
     ['theme', ['godot/ui/theme/tokens.gd'], [2], 4, 0],
-    ['campaign', ['godot/campaign/data/shop.json'], [3], 2, 0],
+    ['campaign', ['godot/campaign/data/shop.json'], [3], 3, 0],
     ['audio', ['godot/audio/cues.json'], [4], 1, 0],
     ['portraits', ['godot/portraits/portrait.gd'], [5], 1, 0],
-    ['battle screens', hud, [2, 6], 4, 50],
+    ['battle screens', hud, [2, 6], 5, 50],
     ['four areas', [...music, ...map, 'godot/portraits/portrait.gd'], [2, 3, 4, 5], 4, 0],
-    ['five areas', [...music, ...map, ...hud, 'godot/portraits/portrait.gd'], [2, 3, 4, 5, 6], 4, 0],
+    ['five areas', [...music, ...map, ...hud, 'godot/portraits/portrait.gd'], [2, 3, 4, 5, 6], 5, 0],
   ]) {
     const plan = makePlan({ paths, prHead: 'b'.repeat(40) }).outputs;
     const shards = Array.from({ length: runners }, (_, i) => i + 1);
