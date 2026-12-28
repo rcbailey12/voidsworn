@@ -115,12 +115,13 @@ func record_arc_end(fac: String, admiral: String, rival: String, choices: Dictio
 	if won and not A.is_empty():
 		award(str(A["medal"]["id"]))
 		var first: bool = not P["arc_rewards"].has(fac)
-		var who: Array = P["arc_rewards"].get(fac, {}).get("admirals", []).duplicate()
+		var prior := arc_reward(fac)
+		var who := _ids(prior.get("admirals"))
 		if admiral != "" and not who.has(admiral):
 			who.append(admiral)
 			if L.get("admiral") == admiral: L["arc_title"] = A.get("title", "")
 		P["arc_rewards"][fac] = {"title": str(A.get("title", "")), "paint": str(A.get("paint", {}).get("id", "")), "unlock": str(A.get("unlock_variant", "")),
-			"first": P["arc_rewards"].get(fac, {}).get("first", row["t"]), "count": int(P["arc_rewards"].get(fac, {}).get("count", 0)) + 1, "admirals": who}
+			"first": prior.get("first", row.get("t")), "count": int(_number(prior.get("count"))) + 1, "admirals": who}
 		if first:
 			P["paint_on"][fac] = true
 	save_profile()
@@ -144,25 +145,30 @@ func set_paint(fac: String, on: bool) -> void:
 func arc_unlocks() -> Array:
 	var out: Array = []
 	for fac in P["arc_rewards"]:
-		var u := str(P["arc_rewards"][fac].get("unlock", ""))
-		if u != "":
+		var u: Variant = arc_reward(fac).get("unlock")
+		if u is String and u != "":
 			out.append(u)
 	return out
 
 
 # The arc title for a faction; with an admiral id, only when that admiral is the one who finished the arc.
 func arc_title(fac: String, admiral: String = "") -> String:
-	var rw: Dictionary = P["arc_rewards"].get(fac, {})
-	if admiral != "" and not rw.get("admirals", []).has(admiral):
+	var rw := arc_reward(fac)
+	if admiral != "" and not _ids(rw.get("admirals")).has(admiral):
 		return ""
-	return str(rw.get("title", ""))
+	return rw["title"] if rw.get("title") is String else ""
+
+
+func arc_reward(fac: String) -> Dictionary:
+	var rewards: Variant = P.get("arc_rewards")
+	return rewards[fac] if rewards is Dictionary and rewards.get(fac) is Dictionary else {}
 
 
 # A beat card was shown (variants prefer the version seen less) and a choice made (kept for the Chronicle).
 func note_arc_choice(run: Dictionary, beat_id: String, beat_no: int, key: String, label: String = "") -> void:
-	if not P.has("arc_seen"):
+	if not P.get("arc_seen") is Dictionary:
 		P["arc_seen"] = {}
-	P["arc_seen"][beat_id] = int(P["arc_seen"].get(beat_id, 0)) + 1
+	P["arc_seen"][beat_id] = int(_number(P["arc_seen"].get(beat_id))) + 1
 	var L := _live(run)
 	if not L.has("arc_choices"):
 		L["arc_choices"] = {}
@@ -195,28 +201,47 @@ func load_profile() -> void:
 	# be gone, unreadable or damaged now); it leaves only once its backup is on disk.
 	var had_pending := SaveRename.has_pending(_pre_wave3_backups, save_path)
 	if had_pending: SaveRename.retry_pending(_pre_wave3_backups, save_path)
-	for p in [save_path, save_path + ".bak"]:
-		var text := FileAccess.get_file_as_string(p)
-		var d := _read_profile(text)
-		if not d.is_empty():
-			var renamed := []
-			P = _migrate(d, renamed)
-			# R589: the first load of a pre-Wave-3 profile keeps a copy of the file it came from, written once and never deleted.
-			# When it cannot be written now it stays pending, and save_profile retries it before writing anything.
-			var bak := SaveRename.backup_path(save_path)
-			if persist and not renamed.is_empty() and not had_pending and not SaveRename.backup_once(bak, text):
-				SaveRename.keep_pending(_pre_wave3_backups, save_path, {"save": save_path, "bak": bak, "text": text})
-			return
+	var rejected: Array[String] = []
+	var text := ""
+	var d := {}
+	for path in [save_path, save_path + ".bak"]:
+		if not FileAccess.file_exists(path): continue
+		text = FileAccess.get_file_as_string(path)
+		d = _read_profile(text)
+		if not d.is_empty(): break
+		if persist and not _keep_corrupt(path):
+			push_warning("Career: could not preserve " + path + ". Will retry before saving.")
+		rejected.append(text)
+	# Only after both strict reads fail. Keep one snapshot, including its totals even if no rows survive.
+	if d.is_empty():
+		for original in rejected:
+			var candidate := _read_profile(original, true)
+			if candidate.is_empty(): continue
+			if not d.is_empty() and candidate["history"].is_empty(): continue
+			d = candidate
+			text = original
+			if not d["history"].is_empty(): break
+	if d.is_empty(): return
+	var renamed := []
+	P = _migrate(d, renamed)
+	# R589: keep the unedited source of the selected profile, including any rejected rows.
+	var bak := SaveRename.backup_path(save_path)
+	if persist and not renamed.is_empty() and not had_pending and not SaveRename.backup_once(bak, text):
+		SaveRename.keep_pending(_pre_wave3_backups, save_path, {"save": save_path, "bak": bak, "text": text})
 
 
-static func _read_profile(text: String) -> Dictionary:
+static func _read_profile(text: String, salvage := false) -> Dictionary:
 	var j := JSON.new()
 	if j.parse(text) != OK or not (j.data is Dictionary): return {}
 	var d: Dictionary = j.data
-	if not (d.get("v") is int or d.get("v") is float): return {}
+	var v: Variant = d.get("v")
+	if not (v is int or v is float) or v < 1 or v > VERSION or v != floor(v): return {}
 	var base := default_profile()
 	for k in base:
 		if k != "v" and d.has(k) and typeof(d[k]) != typeof(base[k]): return {}
+	if salvage:
+		d["history"] = d.get("history", []).filter(valid_history_row)
+		return d
 	for row in d.get("history", []):
 		if not valid_history_row(row):
 			return {}
@@ -247,8 +272,25 @@ func _migrate(d: Dictionary, renamed: Array = []) -> Dictionary:
 		if d.get(k) == null or typeof(d[k]) != typeof(base[k]):
 			d[k] = base[k]
 	for k in base["totals"].keys():
-		if not (d["totals"].get(k) is float or d["totals"].get(k) is int):
-			d["totals"][k] = 0
+		d["totals"][k] = _number(d["totals"].get(k))
+	for group in ["admirals", "medals", "arc_rewards"]:
+		for id in d[group].keys():
+			if not d[group][id] is Dictionary: d[group].erase(id)
+	for a in d["admirals"].values():
+		if not a.get("titles") is Dictionary: a["titles"] = {}
+		a["flagships"] = _ids(a.get("flagships"))
+		for title in a["titles"]: a["titles"][title] = _number(a["titles"][title])
+		for key in ["runs", "wins", "best", "battles", "kills", "lost"]: a[key] = _number(a.get(key))
+	var live: Dictionary = d["live"]
+	if live.has("key"):
+		for key in ["arc_choices", "arc_labels"]:
+			if live.has(key) and not live[key] is Dictionary: live[key] = {}
+		for key in ["kind", "fire", "ord", "ab", "boons"]:
+			if not live.get(key) is Dictionary: live[key] = {}
+			for id in live[key]: live[key][id] = _number(live[key][id])
+		for key in ["sector", "sector_lost", "sector_battles", "battles", "kills", "lost", "unscarred", "aim", "ram", "cmd"]:
+			live[key] = _number(live.get(key))
+		if live.has("new_medals"): live["new_medals"] = _ids(live["new_medals"])
 	for kind in base["seals"]:
 		if not d["seals"].get(kind) is Dictionary: d["seals"][kind] = {}
 	d["v"] = VERSION
@@ -262,27 +304,66 @@ func save_profile() -> void:
 	if not SaveRename.pending_backup_ready(_pre_wave3_backups, save_path):
 		return
 	var path := ProjectSettings.globalize_path(save_path)
+	var backup := path + ".bak"
+	var previous := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+	var rotate := not _read_profile(previous).is_empty()
+	# Recheck on disk even if load ran without persistence. Never rotate a salvaged profile as a good original.
+	if not rotate and not _keep_corrupt(path):
+		push_warning("Career: save blocked to protect the damaged profile.")
+		return
+	if FileAccess.file_exists(backup) and _read_profile(FileAccess.get_file_as_string(backup)).is_empty() and not _keep_corrupt(backup):
+		push_warning("Career: save blocked to protect the damaged backup.")
+		return
 	var tmp := path + ".tmp"
-	if not _stage_profile(tmp, JSON.stringify(P, " ")):
+	if not _stage_profile(tmp, JSON.stringify(P, " ").to_utf8_buffer()):
 		push_warning("Career: could not write the new profile.")
 		return
-	var previous := FileAccess.get_file_as_string(path)
-	if not _read_profile(previous).is_empty():
-		var backup := path + ".bak"
-		if not _stage_profile(backup + ".tmp", previous) or DirAccess.rename_absolute(backup + ".tmp", backup) != OK:
+	if rotate:
+		if not _stage_profile(backup + ".tmp", previous.to_utf8_buffer()) or not _publish(backup):
+			DirAccess.remove_absolute(tmp)
 			push_warning("Career: could not refresh the backup; the current profile was kept.")
 			return
-	if DirAccess.rename_absolute(tmp, path) != OK:
+	if not _publish(path):
 		push_warning("Career: could not replace the profile.")
 
 
-static func _stage_profile(path: String, text: String) -> bool:
+# Compare bytes, not decoded JSON. Repeated loads reuse only an identical copy.
+static func _keep_corrupt(path: String) -> bool:
+	if not FileAccess.file_exists(path): return true
+	var src := FileAccess.open(path, FileAccess.READ)
+	if src == null: return false
+	var bytes := src.get_buffer(src.get_length())
+	if bytes.size() != src.get_length(): return false
+	var stem := ProjectSettings.globalize_path(path).trim_suffix(".json") + ".corrupt"
+	var dest := stem + ".json"
+	var n := 0
+	while not DirAccess.dir_exists_absolute(dest) and FileAccess.file_exists(dest):
+		if SaveRename.staged_matches(dest, bytes): return true
+		n += 1
+		dest = stem + ".%d.json" % n
+	if not _stage_profile(dest + ".tmp", bytes): return false
+	return _publish(dest, bytes)
+
+
+static func _publish(path: String, original: Variant = null) -> bool:
+	var tmp := path + ".tmp"
+	var ready := not DirAccess.dir_exists_absolute(path)
+	if original is PackedByteArray:
+		ready = SaveRename.staged_matches(tmp, original) and SaveRename.backup_state(path) == "missing"
+	if ready and DirAccess.rename_absolute(tmp, path) == OK:
+		return true
+	DirAccess.remove_absolute(tmp)
+	return false
+
+
+static func _stage_profile(path: String, bytes: PackedByteArray) -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null: return false
-	f.store_string(text)
+	var ok := f.store_buffer(bytes)
 	f.flush()
-	var ok := f.get_error() == OK and f.get_length() == text.to_utf8_buffer().size()
+	ok = ok and f.get_error() == OK and f.get_length() == bytes.size()
 	f.close()
+	if not ok: DirAccess.remove_absolute(path)
 	return ok
 
 
@@ -303,8 +384,12 @@ func _live(run: Dictionary) -> Dictionary:
 	return P["live"]
 
 
+static func _number(x: Variant) -> float:
+	return float(x) if (x is int or x is float) and is_finite(x) and x >= 0 else 0.0
+
+
 static func _add(d: Dictionary, k: String, n) -> void:
-	d[k] = float(d.get(k, 0)) + float(n)
+	d[k] = _number(d.get(k)) + _number(n)
 
 
 static func _addmap(dst: Dictionary, src) -> void:
@@ -329,7 +414,7 @@ func award(id: String, note: String = "") -> void:
 			if not live.has("new_medals"): live["new_medals"] = []
 			live["new_medals"].append(id)
 		m = {"count": 0, "first": int(Time.get_unix_time_from_system()), "note": note}
-	m["count"] = int(m.get("count", 0)) + 1
+	m["count"] = int(_number(m.get("count"))) + 1
 	P["medals"][id] = m
 
 
@@ -493,18 +578,24 @@ static func battle_facts(B: Dictionary) -> Dictionary:
 			ours[id] = true
 			if u.get("risen") != null and not _t(u.get("dead")): out["risen"] += 1
 	var hits: Array = B["combat_events"] if B.get("combat_events") is Array else []
-	var hurt := 0.0
+	var untouched := not hits.is_empty()
 	for e in hits:
-		if ours.has(e.get("target_ship_id")): hurt += float(e.get("hull_applied", 0))
+		if not e is Dictionary or not e.get("target_ship_id") is String:
+			untouched = false
+			continue
+		if ours.has(e["target_ship_id"]):
+			# Unknown damage cannot prove an untouched hull or cancel a real hit.
+			var hull: Variant = e.get("hull_applied")
+			if not (hull is float or hull is int) or hull != 0: untouched = false
 		elif foes.has(e.get("target_ship_id")) and _t(e.get("is_killing_blow")):
 			if wings.has(e.get("source_unit_id")): out["wing_kills"] += 1
 			elif e.get("weapon_id") in RAM_HITS and ours.has(e.get("attacker_ship_id")): out["ram_kills"] += 1
-	out["untouched"] = int(not hits.is_empty() and hurt <= 0.0)
+	out["untouched"] = int(untouched)
 	var us: Dictionary = B["usage"] if B.get("usage") is Dictionary else {}
-	for k in ["ram", "ion"]: out[k] = float(us[k]) if _t(us.get(k)) else 0.0
+	for k in ["ram", "ion"]: out[k] = _number(us.get(k))
 	var fire: Dictionary = us["fire"] if us.get("fire") is Dictionary else {}
-	out["flank"] = float(fire.get("Port flank", 0)) + float(fire.get("Starboard flank", 0))
-	for k in (us["ab"] if us.get("ab") is Dictionary else {}): out["ab_" + str(k)] = float(us["ab"][k])
+	out["flank"] = _number(fire.get("Port flank")) + _number(fire.get("Starboard flank"))
+	for k in (us["ab"] if us.get("ab") is Dictionary else {}): out["ab_" + str(k)] = _number(us["ab"][k])
 	return out
 
 

@@ -78,6 +78,14 @@ func t_data() -> void:
 		ok(not t.contains("\u2014") and not t.contains("\u2013"), "data: %s has no em or en dashes" % p)
 	var V = JSON.parse_string(_read("res://story/data/voices.json"))
 	var S = StoryScript.new()
+	var other := StoryScript.new()
+	ok(is_same(S.V, other.V) and S.V.admirals.is_read_only() and is_same(S.SIT, other.SIT)
+		and S.SIT.by_enemy.sunward.meridian.is_read_only() and S.ADM.vex.is_read_only() and S.FACS.is_read_only(),
+		"story: shared catalogs are read-only down to the nested voice pools")
+	other.career.P.history.append({"fac": "chorus"})
+	other.career.threat_rows.clear()
+	ok(S.career.P.history.is_empty() and not S.career.threat_rows.is_empty(), "story: profile and threat state are private")
+	other.free()
 	var missing: Array = []
 	for id in S.ADM:
 		var A: Dictionary = V["admirals"].get(id, {})
@@ -283,11 +291,13 @@ func t_allies() -> void:
 
 
 func t_career() -> void:
+	var dir := OS.get_temp_dir().path_join("story_test_career_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	if DirAccess.make_dir_absolute(dir) != OK:
+		ok(false, "career: create an isolated profile folder")
+		return
 	var c = Career.new()
-	c.save_path = "user://story_test_career.json"
+	c.save_path = dir.path_join("career.json")
 	c.persist = true
-	if FileAccess.file_exists(c.save_path):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(c.save_path))
 	var run := {"t0": 1000, "admiral": "grax", "fac": "hullbreakers", "sector": 1, "heat": ["x"], "flagUid": "u1", "fleet": [{"uid": "u1", "name": "Rust Bucket"}]}
 	var us := {"kind": {"battery": 10, "torp": 2}, "fire": {"Prow": 12}, "ram": 2, "ord": {"brace": 1}, "ab": {"surge": 1}, "aim": 0, "cmd": 1}
 	c.record_battle(run, _B("battle", true, 0, 5, us, 3), "win")
@@ -365,9 +375,110 @@ func t_career() -> void:
 	c3.set_paint("glasswrights", false)
 	ok(c3.flagship_paint("glasswrights").is_empty() and c3.P["chronicle"].size() == 2, "arcs: paint switched off; two Chronicle rows")
 	ok(c3.all_medals().size() == 35, "arcs: 11 medals, 18 faction feats and 6 arc medals")
-	for p in [c.save_path, c.save_path + ".bak"]:
-		if FileAccess.file_exists(p):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	t_recovery(dir)
+	for file in DirAccess.get_files_at(dir):
+		ok(not file.ends_with(".tmp"), "career: no temporary file left at " + file)
+		DirAccess.remove_absolute(dir.path_join(file))
+	ok(DirAccess.remove_absolute(dir) == OK, "career: removed isolated fixtures")
+
+
+func _put(path: String, text: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		ok(false, "career: write fixture " + path)
+		return
+	file.store_string(text)
+	file.close()
+
+
+func t_recovery(dir: String) -> void:
+	var c := Career.new()
+	c.persist = true
+	var rows := [{"fac": "sunward", "flagship": "First"}, {"fac": "chorus", "flagship": "Last"}]
+	var backup := JSON.stringify({"v": 3, "totals": {"runs": 8}, "history": [rows[0]]})
+	var damaged := JSON.stringify({"v": 3, "totals": {"runs": 8}, "history": [rows[0], null], "medals": {"lightning": {"count": 1}}})
+	# Moving the bad row through every position must leave all other rows in their original order.
+	for i in range(rows.size() + 1):
+		var mixed := rows.duplicate()
+		mixed.insert(i, {"fac": "chorus", "kills": null})
+		var primary := JSON.stringify({"v": 3, "history": mixed, "totals": {"runs": 9}, "medals": {"victor": {"count": 2}}})
+		var path := dir.path_join("rows%d.json" % i)
+		c.save_path = path
+		var aside := path.get_basename() + ".corrupt.json"
+		_put(aside, backup)
+		_put(path, primary)
+		_put(path + ".bak", backup)
+		c.load_profile()
+		ok(c.P.history == [rows[0]] and c.P.totals.runs == 8, "career: strict backup beats a salvageable primary")
+		ok(_read(aside) == backup and _read(path.get_basename() + ".corrupt.1.json") == primary,
+			"career: keep the original without clobbering an earlier recovery copy")
+		_put(path + ".bak", damaged)
+		c.load_profile()
+		ok(c.P.history == rows and c.P.totals.runs == 9 and c.P.medals.victor.count == 2 and not c.P.medals.has("lightning"),
+			"career: two bad snapshots keep primary progress and ordered rows at offset %d" % i)
+		ok(_read(path) == primary and _read(path + ".bak.corrupt.json") == damaged
+			and not FileAccess.file_exists(path.get_basename() + ".corrupt.2.json"), "career: preserve both sources once")
+		var recovered := JSON.stringify(c.P)
+		c.save_profile()
+		c.load_profile()
+		ok(JSON.stringify(c.P) == recovered and _read(path + ".bak") == damaged and not Career._read_profile(_read(path)).is_empty(),
+			"career: repaired primary reloads strictly without rotating the rejected file")
+		_put(path, '{"v":999,"history":[null,{"fac":"chorus"}]}')
+		c.load_profile()
+		ok(c.P.history == [rows[0]] and c.P.totals.runs == 8, "career: only supported snapshots supply salvage")
+	c.save_path = dir.path_join("future.json")
+	var future := '{"v":999,"unrecognized":{"progress":42},"history":[{"fac":"chorus"}]}'
+	_put(c.save_path, future)
+	_put(c.save_path + ".bak", backup)
+	c.load_profile()
+	c.save_profile()
+	ok(c.P.totals.runs == 8 and _read(dir.path_join("future.corrupt.json")) == future and _read(c.save_path + ".bak") == backup,
+		"career: a newer version stays intact beside the restored supported backup")
+	c.save_path = dir.path_join("legacy.json")
+	var legacy := JSON.stringify({"v": 2, "history": [null, {"fac": FactionIds.stem("hullbreakers")}], "totals": {"battles": 4},
+		"admirals": {"grax": {"titles": null, "flagships": null, "best": null, "runs": 2}},
+		"live": {"key": "9:grax", "kind": null, "kills": null, "new_medals": null}})
+	_put(c.save_path, legacy)
+	c.load_profile()
+	ok(c.P.history == [{"fac": "hullbreakers"}] and _read(dir.path_join("legacy.pre_wave3.json")) == legacy,
+		"career: a lone damaged save migrates after salvage and keeps its original bytes")
+	var run := {"fac": "hullbreakers", "admiral": "grax", "t0": 9, "sector": 1}
+	c.record_battle(run, _fight(), "win")
+	c.record_run_end(run, true)
+	c.load_profile()
+	ok(c.P.admirals.grax.runs == 3 and c.P.totals.battles == 5 and c.P.history.size() == 2,
+		"career: a recovered admiral and live run accept new results after nested nulls")
+	c.save_path = dir.path_join("no_rows.json")
+	_put(c.save_path, '{"v":3,"history":[null,{}],"totals":{"runs":11}}')
+	c.load_profile()
+	ok(c.P.totals.runs == 11 and c.P.history.is_empty(), "career: all rows lost still keeps lifetime figures")
+	var blocked := dir.path_join("blocked.corrupt.json")
+	c.save_path = dir.path_join("blocked.json")
+	_put(c.save_path, "{bad")
+	ok(DirAccess.make_dir_absolute(blocked) == OK, "career: block preservation")
+	c.load_profile()
+	c.save_profile()
+	ok(_read(c.save_path) == "{bad" and DirAccess.dir_exists_absolute(blocked), "career: failed preservation blocks a blank save")
+	DirAccess.remove_absolute(blocked)
+	c.save_profile()
+	ok(_read(blocked) == "{bad" and not Career._read_profile(_read(c.save_path)).is_empty(), "career: retry preservation before saving")
+	var bak := c.save_path + ".bak"
+	var before := _read(c.save_path)
+	ok(DirAccess.make_dir_absolute(bak) == OK, "career: block backup replacement")
+	c.P.totals.runs = 5
+	c.save_profile()
+	ok(_read(c.save_path) == before and not FileAccess.file_exists(bak + ".tmp") and not FileAccess.file_exists(c.save_path + ".tmp"),
+		"career: failed backup replacement cleans both staged files and leaves the primary alone")
+	DirAccess.remove_absolute(bak)
+	c.save_path = dir.path_join("directory.json")
+	ok(DirAccess.make_dir_absolute(c.save_path) == OK, "career: block primary replacement")
+	c.save_profile()
+	ok(DirAccess.dir_exists_absolute(c.save_path) and not FileAccess.file_exists(c.save_path + ".tmp"),
+		"career: failed primary replacement leaves no temp and keeps the blocking directory")
+	DirAccess.remove_absolute(c.save_path)
+	for bad in [null, [], "1", -1, INF, NAN]:
+		var facts := Career.battle_facts(_fight({"combat_events": [{"target_ship_id": "p0", "hull_applied": bad}]}))
+		ok(facts.untouched == 0, "career: unknown or invalid hull loss cannot earn an untouched medal")
 
 
 # ---------------------------------------------------------------- 6. builds, Threat seals and faction feats (issue 4857)
@@ -1022,6 +1133,22 @@ func t_ui() -> void:
 					and labels.any(func(label): return label.text.contains("Fell in sector II")), "Career distinguishes stand-downs from defeats")
 			n0 += scr.body.get_child_count()
 		ok(n0 > 10, "ui: every career tab builds (%d blocks)" % n0)
+		profile.admirals = {"vex": {"runs": 1, "best": null, "titles": null, "flagships": null},
+			"grax": {"battles": 2, "titles": {"brawler": null}, "flagships": [null, "Rust Bucket"]}, "kassar": null}
+		profile.history = [{"fac": "chorus"}, null]
+		profile.arc_rewards = {"sunward": null, "hullbreakers": {"admirals": null, "title": null, "unlock": null}}
+		profile.chronicle = [null, {"fac": "sunward", "said": null, "won": null, "rival_fac": null, "first_lost": null}]
+		var before := var_to_bytes(profile)
+		for t in ["records", "titles", "history", "chronicle"]:
+			scr.set_tab(t)
+			var words: Array = scr.body.find_children("*", "Label", true, false).map(func(l): return l.text)
+			ok(not words.is_empty() and not " ".join(PackedStringArray(words)).contains("<null>"), "ui: null fields on " + t)
+			if t == "records": ok("Rust Bucket" in words, "ui: valid flagship survives a null sibling")
+		ok(before == var_to_bytes(profile), "ui: browsing a damaged profile is read-only")
+		S.career.P = {"history": null, "admirals": null, "chronicle": null, "arc_rewards": null}
+		for t in ["records", "titles", "history", "chronicle"]:
+			scr.set_tab(t)
+			ok(scr.body.get_child_count() > 0, "ui: missing and null containers on " + t)
 	for f in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse", ""]:
 		var c = load("res://ui/career/crest.gd").new()
 		c.fac = f
