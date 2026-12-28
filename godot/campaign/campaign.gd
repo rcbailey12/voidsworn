@@ -1218,10 +1218,20 @@ func runCapMastery() -> int:
 	return Derive.cap_mastery(RUN)
 func admiralFx(id) -> Variant:
 	return Derive.admiral_fx(RUN, ADMIRALS, MASTERY_I_FX, id)
+func _draw_patrons(kit: Dictionary) -> Array:
+	var fit := {}
+	for p in PATRONS: fit[p] = 0
+	for id in BOONS:
+		var p = BOONS[id].get("p")
+		if fit.has(p) and p != RUN.get("eatenCore") and not jt(BOONS[id].get("leg")) and not hasBoon(id) and boonUseful(id, kit, 0):
+			fit[p] += 1
+	# Prefer a full three-card offer, then a partial one. Stable sorting keeps the seeded shuffle within each band.
+	for p in fit: fit[p] = 2 if fit[p] >= 3 else mini(1, fit[p])
+	return ssort(shuffle(PATRONS.keys()), func(a, b): return fit[b] - fit[a]).slice(0, 4)
 func ensurePatrons() -> void:
 	if RUN == null: return
-	if not jt(RUN.get("patrons")) or RUN["patrons"].size() == 0: RUN["patrons"] = shuffle(PATRONS.keys()).slice(0, 4)
 	if not jt(RUN.get("boons")): RUN["boons"] = []
+	if not jt(RUN.get("patrons")) or RUN["patrons"].size() == 0: RUN["patrons"] = _draw_patrons(fleetKit())
 func hasBoon(id) -> bool:
 	if RUN == null or RUN.get("boons") == null: return false
 	for b in RUN["boons"]:
@@ -2425,19 +2435,25 @@ func favourTier(p) -> int:
 	for i in range(FAVOUR_TIERS.size()):
 		if f >= float(FAVOUR_TIERS[i]["at"]): t = i
 	return t
-# R78 Q15, Burn 7 Q4 (issue 4776): the Chorus may eat one unsynced core from sector 2 onward.
-# Any core that has reached Partial sync or higher (tier >= 1) is already synced and filtered out.
 func syncedTier() -> int:
 	for i in range(FAVOUR_TIERS.size()):
 		if float(FAVOUR_TIERS[i]["at"]) > 0.0: return i
 	return 1
 func coreEatEligible() -> Array:
-	var out = []
-	if RUN == null or RUN["fac"] != "chorus": return out
-	var synced = syncedTier()
-	for p in PATRONS.keys():
-		if favourTier(p) < synced and not eatsCoreBoon({"id": RUN.get("giftBoon")}, p): out.append(p)
-	return out
+	if RUN == null or RUN["fac"] != "chorus": return []
+	var synced := syncedTier()
+	var gift := {"id": RUN.get("giftBoon")}
+	var unsynced: Array = PATRONS.keys().filter(func(p): return favourTier(p) < synced)
+	if not unsynced.is_empty(): return unsynced.filter(func(p): return not eatsCoreBoon(gift, p))
+	# With every Core synced, the price is a held protocol (including linked protocols) for this run.
+	var held: Array = or_(RUN.get("boons"), [])
+	return or_(RUN.get("patrons"), []).filter(func(p):
+		return p != RUN.get("eatenCore") and not eatsCoreBoon(gift, p) and held.any(func(b): return eatsCoreBoon(b, p)))
+func coreEatPrompt(cores: Array) -> String:
+	var synced := syncedTier()
+	if cores.any(func(p): return favourTier(p) < synced):
+		return "We can eat one unsynced Core. Every bio-ship changes, and we lose its protocols for this run."
+	return "We can eat one held Core for this run. Every bio-ship changes, its protocols are lost, and earned sync stays."
 # Issue 4049 Package 4A: each core eaten grows its own mutation (CORE_EAT_FX, the same table rules.gd derives from), in place of
 # the one +10% carapace every core gave. A core with no row keeps that old growth (CORE_EAT_HULL). Twin: rules.gd coreEatFx.
 func coreEatFx(ship: Dictionary) -> Array:
@@ -2552,7 +2568,7 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	RUN["encounterCurve"] = BattleAPI.RulesScript.ENCOUNTER_CURVE_V1
 	# Missing means off, so old saves and default runs keep their existing save format.
 	if opt.get("mapTrial") == true: RUN["mapTrial"] = true
-	RUN["patrons"] = shuffle(PATRONS.keys()).slice(0, 4); RUN["aspect"] = null; RUN["flagUid"] = null; RUN["hunter"] = null
+	RUN["aspect"] = null; RUN["flagUid"] = null; RUN["hunter"] = null
 	if teaching_tips and float(z0(META["stats"].get("finishedRuns", META["stats"].get("runs")))) < 2: RUN["teachingGate"] = true
 	if jt(META["unlocked"].get("chest1")): RUN["credits"] += WAR_CHEST   # issue 4049 Package 2A: one War chest (I to III folded in)
 	if fac == "chorus":   # issue 1178: the Chorus start with their purse as biomass
@@ -2564,6 +2580,7 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	else:
 		for t in adm["start"]: start.append(equivHull(t, fac))
 	RUN["altFleet"] = plan != null
+	RUN["patrons"] = _draw_patrons(fleetKit(start.map(_bare_hull)))
 	# Founders' cache sees the chosen roster but still draws before the first ship name.
 	if jt(META["unlocked"].get("founder")):
 		var r = randomRelic(start.map(_bare_hull))
@@ -2581,17 +2598,19 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	if jt(META["unlocked"].get("cmd1")): RUN["cpCap"] += 2
 	if jt(META["unlocked"].get("cmd2")): RUN["cpCap"] += 2
 	if RUN["mastery"] >= 4:
-		# Mastery IV Flag captain (issue 4049 Package 2A): the flagship starts at Mk II and its captain two ranks up, holding one
-		# behavior perk for each perk rank reached (Captain from a fresh start, Fleet captain on top of Veteran officers).
+		# Flag captain grants two ranks. Leave the last earned perk for the player.
 		var f = flagshipOf()
 		if f != null:
 			f["mk"] = max(float(or_(f.get("mk"), 1)), 2)
 			var target := mini(RANKS.size() - 1, int(f["cap"]["rank"]) + 2)
 			f["cap"]["rank"] = max(float(f["cap"]["rank"]), target); f["cap"]["xp"] = max(float(f["cap"]["xp"]), float(RANK_XP[target]))
-			while f["cap"]["perks"].size() < perksDueAt(f["cap"]["rank"]):
+			var due := perksDueAt(f["cap"]["rank"])
+			while f["cap"]["perks"].size() < due - 1:
 				var had: int = f["cap"]["perks"].size()
 				_roll_captain_perk(f)
 				if f["cap"]["perks"].size() == had: break
+			if f["cap"]["perks"].size() < due and not _captain_perk_pool(f).is_empty():
+				f["cap"]["pending"] = float(z0(f["cap"].get("pending"))) + 1.0
 			f["hp"] = derive(f)["maxHp"]
 			CaptainData.update_trait(f["cap"], PERKS)
 	var lb = lineageBuild(admiralId)   # issue #305: a run snapshots the flown admiral's tree, because picks can only change between runs

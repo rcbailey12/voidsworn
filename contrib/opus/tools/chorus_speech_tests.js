@@ -138,11 +138,13 @@ for (const [variable, ship] of [['r_line', 'sh'], ['p_line', 'sh2']]) {
     String.raw`\bvar ${variable}: String = str\(\{${chorus}${join}ship_bare\(str\(${ship}\["name"\]\)\)${join}${literal},`);
 }
 code('campaign.escape', campaign, String.raw`\bvar esc_tail: String = \{${chorus},`, '{name}');
+const eatCore = String.raw`^func coreEatPrompt\([^\n]*\n(?:\t[^\n]*\n)*?`;
+code('campaign.eatCore.unsynced', campaign, eatCore + String.raw`\t\treturn ${literal}\r?$`);
+code('campaign.eatCore.held', campaign, eatCore + String.raw`\treturn ${literal}\r?$`);
 code('campaign_ui.eatenCore', ui,
   String.raw`if C\.jt\(R\.get\("eatenCore"\)\).*?\blbl\(${literal}${join}str\(C\.PATRONS\[R\["eatenCore"\]\]\["n"\]\)${join}${literal},`);
 code('campaign_ui.lineage', ui, String.raw`\bvar _lin_lead: String = \{[^\r\n]*?${chorus},`);
 code('campaign_ui.escape', ui, String.raw`\bvar escape_line: String = \{\s*${chorus},`);
-code('campaign_ui.eatCore', ui, String.raw`^\s*"eatCore":\r?\n[^\r\n]*\r?\n\s*p\.call\(${literal},`);
 code('rename_dialog.subtitle', 'ui/career/rename_dialog.gd',
   String.raw`\bvar _rename_sub := \{[^}]*?${chorus},`);
 

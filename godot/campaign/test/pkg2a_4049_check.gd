@@ -207,7 +207,7 @@ func _test_captain_perks() -> void:
 	check(v.RUN["fleet"].all(func(sh): return int(sh["cap"]["rank"]) == 2 and float(sh["cap"]["xp"]) == float(v.RANK_XP[2]) and sh["cap"]["perks"].size() == 1),
 		"item 2: Veteran officers start every captain at rank 2 with one perk")
 	check(v.RUN["fleet"].all(func(sh): return sh["cap"]["perks"].all(func(p): return not v.PERKS[p].get("retired", false))), "item 2: a veteran's perk is a behavior perk")
-	# Mastery IV Flag captain: the flagship at Mk II, its captain two ranks up with every perk earned on the way
+	# Mastery IV Flag captain: Mk II, two ranks up and the last earned perk left for the player.
 	for vets in [false, true]:
 		var f := _fresh()
 		f.META["unlocked"]["vets"] = vets
@@ -215,8 +215,8 @@ func _test_captain_perks() -> void:
 		f.newRun("vex", "sunward")
 		var flag = f.flagshipOf()
 		var rank := 4 if vets else 2
-		check(flag != null and float(flag["mk"]) >= 2.0 and int(flag["cap"]["rank"]) == rank and flag["cap"]["perks"].size() == f.perksDueAt(rank),
-			"item 2: Flag captain (vets %s) starts at Mk II, rank %d with %d perks" % [str(vets), rank, f.perksDueAt(rank)])
+		check(flag != null and float(flag["mk"]) >= 2.0 and int(flag["cap"]["rank"]) == rank and flag["cap"]["perks"].size() == f.perksDueAt(rank) - 1 and flag["cap"]["pending"] == 1,
+			"item 2: Flag captain (vets %s) starts at Mk II, rank %d with one perk to choose" % [str(vets), rank])
 	# promotions resolve together: a crew drill that takes the whole fleet over rank 2 opens one card
 	var p := _fresh()
 	p.newRun("vex", "sunward")

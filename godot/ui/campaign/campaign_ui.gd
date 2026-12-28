@@ -3609,7 +3609,7 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts)]))   # issue 4049 Package 2A: no Decline
 		"eatCore":
 			h2.call("The bio-fleet hungers.")
-			p.call("We can eat one unsynced Core. Every bio-ship changes, and we lose its protocols for this run.", BONE2)
+			p.call(C.coreEatPrompt(d["cores"]), BONE2)
 			for core in d["cores"]:
 				var P = C.PATRONS[core]; var pc = Color(P["col"])
 				var e_sync: float = C.favourOf(core); var e_tier: int = C.favourTier(core)

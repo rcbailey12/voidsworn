@@ -1205,7 +1205,7 @@ func _test_start_fleet_hull() -> void:
 	for seed_val in range(1, 61):
 		var g := _fresh(seed_val)
 		g.META["favour"]["hunger"] = float(g.FAVOUR_TIERS[mini(3, g.FAVOUR_TIERS.size() - 1)]["at"])
-		g.newRun("vex", "sunward")
+		g.newRun("aelith", "glasswrights")
 		for f in g.RUN["fleet"]:
 			if not is_equal_approx(float(f["hp"]), float(g.derive(f)["maxHp"])):
 				all_gift_full = false
