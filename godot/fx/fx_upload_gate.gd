@@ -143,9 +143,11 @@ static func enter(bytes: int, stopped := Callable(), dying := Callable()) -> boo
 		return not (stopped.is_valid() and stopped.call())
 	var from := Time.get_ticks_usec()
 	var tid: int = OS.get_thread_caller_id()
+	var cap := held_limit()
 	var waiting := false
 	var ahead := false   # counted in _dying
 	var yielded_cpu := false
+	var cpu_queued := false
 	while true:
 		var halt: bool = stopped.is_valid() and stopped.call()
 		var first: bool = dying.is_valid() and dying.call()
@@ -154,20 +156,24 @@ static func enter(bytes: int, stopped := Callable(), dying := Callable()) -> boo
 		var room := _owner == 0 or (_left > 0 and (first or _dying == 0))
 		var late := t - _stamp > stale_us or t - from > max_wait_us
 		var crowded := not waiting and _waiting >= max_held
-		if halt or room or late or crowded:
-			var live_now := _owner != 0
+		var need_cpu := yielded_cpu and _owner != 0 and not _cpu_holders.has(tid)
+		var cpu_ok := not need_cpu or (_cpu_active < cap and (first or _cpu_urgent_wait == 0))
+		if halt or ((room or late or crowded) and cpu_ok):
 			if waiting:
 				_waiting -= 1
 				_dying -= int(ahead)
 				_waits += 1
 				_waited_us += t - from
+			if cpu_queued: _cpu_urgent_wait -= 1
 			if not halt:
+				if need_cpu:
+					_cpu_holders[tid] = true; _cpu_active += 1
+					if _cpu_active > _cpu_peak: _cpu_peak = _cpu_active
 				_left = maxi(_left - bytes, -MAX_DEBT * frame_bytes)
 				_surfaces += 1
 				_bytes += bytes
 				_forced += int(not room)
 			_lock.unlock()
-			if yielded_cpu and not halt and live_now: cpu_slot(first, stopped, dying, true)
 			return not halt
 		if not waiting:
 			waiting = true
@@ -176,6 +182,9 @@ static func enter(bytes: int, stopped := Callable(), dying := Callable()) -> boo
 		if first and not ahead:
 			ahead = true
 			_dying += 1
+		var want_u := yielded_cpu and first and (room or late)
+		if want_u != cpu_queued:
+			cpu_queued = want_u; _cpu_urgent_wait += 1 if want_u else -1
 		_lock.unlock()
 		OS.delay_usec(POLL_US)
 	return false

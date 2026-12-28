@@ -1035,7 +1035,7 @@ class ScrapWork extends RefCounted:
 	var done := false
 
 	func is_cancelled() -> bool:
-		return cancelled or (abort != null and abort.cancelled())
+		return cancelled or (not is_same(abort, null) and abort.cancelled())
 
 
 static func _worker_ray(w: ScrapWork, from: Vector3, dir: Vector3) -> Dictionary:

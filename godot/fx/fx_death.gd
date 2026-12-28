@@ -4194,8 +4194,8 @@ static func take_cut_lane() -> bool:
 	return room
 
 
-static func run_on_cut_lane(work: Callable, stop := Callable()) -> void:
-	UPLOAD_GATE.run_cpu(work, true, stop)
+static func run_on_cut_lane(work: Callable) -> void:
+	work.call()
 	free_cut_lane()
 
 

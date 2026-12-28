@@ -535,6 +535,7 @@ func release(wait := true) -> void:
 			tids.append(tid)
 	_death_cut_tasks.clear()
 	_cut_turns.clear()
+	_fast_turns.clear()
 	for job in _shield_jobs.values():
 		if worker_ready_before(job["task"], deadline):
 			WorkerThreadPool.wait_for_task_completion(job["task"])
@@ -988,6 +989,7 @@ func _drop_encounter(deadline: int) -> void:
 			tids.append(tid)
 	_death_cut_tasks.clear()
 	_cut_turns.clear()
+	_fast_turns.clear()
 	for job in _shield_jobs.values():
 		if worker_ready_before(job["task"], deadline):
 			WorkerThreadPool.wait_for_task_completion(job["task"])
@@ -5045,6 +5047,7 @@ func submit_death_cut(work: Callable) -> int:
 # Issue 4326: the ship the next cut is for, set by fx_death.gd's precompute for a cut no other ship shares.
 var next_cut_for: SHIP = null
 var _cut_turns := {}         # task id -> its CutTurn, until the task is joined or the cut moves
+var _fast_turns := {}        # executing/promoted task id -> CutTurn retained for cancellation until join
 var rushed_cuts := 0         # checks: how many moved to a helper lane
 
 
@@ -5089,6 +5092,9 @@ class CutTurn extends RefCounted:
 	static func run(turn: CutTurn) -> void:
 		if turn.claim(): UPLOAD_GATE.run_cpu(turn._run_body, false, turn.wake_wait, turn.is_urgent)
 
+	static func run_fast(turn: CutTurn) -> void:
+		if not turn.is_cancelled(): UPLOAD_GATE.run_cpu(turn._run_body, true, turn.wake_wait)
+
 
 const TURN_MS := 50   # a cut not begun by then waits for more than its thread to wake: other work of the pool has the lanes
 
@@ -5103,6 +5109,7 @@ func hurry_death_cut(tid: int) -> int:
 	turn.set_urgent()
 	if not turn.waits():
 		_cut_turns.erase(tid)
+		_fast_turns[tid] = turn
 		return tid
 	if _cuts_running() <= DEATH.low_lanes() and Time.get_ticks_msec() - turn.since < TURN_MS:
 		return tid
@@ -5110,11 +5117,13 @@ func hurry_death_cut(tid: int) -> int:
 		return tid
 	_cut_turns.erase(tid)
 	if not turn.claim():
+		_fast_turns[tid] = turn
 		DEATH.free_cut_lane()
 		return tid
 	_death_cut_tasks[tid] = false
-	var fast := WorkerThreadPool.add_task(DEATH.run_on_cut_lane.bind(turn._work, turn.wake_wait), true, "dying cut")
+	var fast := WorkerThreadPool.add_task(DEATH.run_on_cut_lane.bind(CutTurn.run_fast.bind(turn)), true, "dying cut")
 	_death_cut_tasks[fast] = false
+	_fast_turns[fast] = turn
 	rushed_cuts += 1
 	collect_death_cut(tid)   # the empty turn it leaves in the line
 	return fast
@@ -5136,6 +5145,7 @@ func join_death_cut(tid: int, deadline := -1) -> bool:
 	if worker_ready_before(tid, deadline) and WorkerThreadPool.wait_for_task_completion(tid) == OK:
 		_death_cut_tasks.erase(tid)
 		_cut_turns.erase(tid)
+		_fast_turns.erase(tid)
 		return true
 	return false
 
@@ -5154,10 +5164,11 @@ func collect_death_cut(tid: int) -> void:
 
 # Issue 4326: a cut its ship gave up. One that no thread has begun is not made at all: its turn comes, and it does nothing.
 func drop_death_cut(tid: int) -> void:
-	var turn: CutTurn = _cut_turns.get(tid)
+	var turn: CutTurn = _cut_turns.get(tid, _fast_turns.get(tid))
 	if turn != null:
 		turn.cancel()
 		_cut_turns.erase(tid)
+		_fast_turns.erase(tid)
 	collect_death_cut(tid)
 
 

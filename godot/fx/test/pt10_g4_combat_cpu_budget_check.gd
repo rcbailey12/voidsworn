@@ -412,6 +412,123 @@ func _check_worker_budgets(world: Node3D) -> void:
 			and stats_b_end.x == 0 and stats_b_end.y == 0 and DEATH._lanes_in_use == 0,
 		"4-thread Order B (2 breaches -> first cut): peak=%d<=2 before release, cut waited and ran on freed slot, clean drain" % peak_b_before)
 
+	# Order A promoted-cut cancellation: drop the promoted cut BEFORE releasing either held slot.
+	# Hold any extra real low-priority pool lanes beyond 1 (0 extra on 4-core CI) so hurry_death_cut deterministically
+	# promotes t_pc_fast onto a helper lane on 16-core PCs too; urgent count must clear to 0 before release and body never runs.
+	active_now[0] = 0
+	peak_now[0] = 0
+	order_seen.clear()
+	GATE.cpu_stats(true)
+	var ent_pc := Semaphore.new()
+	var rel_pc_b := Semaphore.new()
+	var rel_pc_c := Semaphore.new()
+	var pc_ran := [false]
+	var real_low := clampi(int(OS.get_processor_count() * float(ProjectSettings.get_setting("threading/worker_pool/low_priority_thread_ratio", 0.3))), 1, maxi(OS.get_processor_count() - 1, 1))
+	var hog_ent := Semaphore.new()
+	var hog_sem := Semaphore.new()
+	var hog_tids: Array[int] = []
+	for _h in maxi(real_low - 1, 0):
+		hog_tids.append(WorkerThreadPool.add_task(func() -> void: hog_ent.post(); hog_sem.wait(), false, "g4_pc_hog"))
+	for _h in hog_tids.size():
+		hog_ent.wait()
+	var t_pc_b := WorkerThreadPool.add_task(GATE.run_cpu.bind(make_body.call("pc_b", ent_pc, rel_pc_b), false), true, "g4_pc_b")
+	ships[0]._dmg_task = t_pc_b
+	DEATH.live_breaches = fx.breach_rebuilds()
+	fx.next_cut_for = ships[1]
+	var t_pc_c1: int = fx.submit_death_cut(make_body.call("pc_c1", ent_pc, rel_pc_c))
+	ent_pc.wait()
+	ent_pc.wait()
+	var rushed_before: int = fx.rushed_cuts
+	ships[2].dead = true
+	fx.next_cut_for = ships[2]
+	var t_pc_fast: int = fx.submit_death_cut(func() -> void: pc_ran[0] = true)
+	var promoted_ok: bool = fx.rushed_cuts == rushed_before + 1 and fx._fast_turns.has(t_pc_fast)
+	var wait_pc0 := Time.get_ticks_msec()
+	while GATE.cpu_stats().y < 1 and Time.get_ticks_msec() - wait_pc0 < 500:
+		OS.delay_msec(2)
+	var urgent_before_drop := GATE.cpu_stats().y
+	fx.drop_death_cut(t_pc_fast)
+	var wait_pc1 := Time.get_ticks_msec()
+	while (not WorkerThreadPool.is_task_completed(t_pc_fast) or GATE.cpu_stats().y > 0) and Time.get_ticks_msec() - wait_pc1 < 500:
+		OS.delay_msec(2)
+	var stats_pc_before_rel := GATE.cpu_stats()
+	var lanes_before_rel := DEATH.lanes_in_use()
+	var ran_before_rel: bool = pc_ran[0]
+	rel_pc_b.post()
+	rel_pc_c.post()
+	for _h in hog_tids.size():
+		hog_sem.post()
+	for tid in hog_tids:
+		WorkerThreadPool.wait_for_task_completion(tid)
+	WorkerThreadPool.wait_for_task_completion(t_pc_b)
+	fx.join_death_cut(t_pc_c1)
+	fx.join_death_cut(t_pc_fast)
+	OS.delay_msec(20)
+	ships[0]._dmg_task = -1
+	ships[2].dead = false
+	DEATH.live_breaches = 0
+	var stats_pc_end := GATE.cpu_stats()
+	_check(promoted_ok and urgent_before_drop >= 1 and stats_pc_before_rel.y == 0 and stats_pc_before_rel.x == 2
+			and stats_pc_before_rel.z == 2 and lanes_before_rel == 0 and not ran_before_rel and not pc_ran[0]
+			and stats_pc_end.x == 0 and stats_pc_end.y == 0 and DEATH._lanes_in_use == 0,
+		"promoted cut cancelled while both slots held clears urgent count before release and never runs body (promoted=%s, u=%d->%d, ran=%s)" % [
+			promoted_ok, urgent_before_drop, stats_pc_before_rel.y, pc_ran[0]])
+
+	# Atomic UPLOAD_GATE.enter(): cut yields CPU on empty upload budget -> fill both CPU slots -> refill uploads ->
+	# cancel the waiting cut while both slots stay held -> enter() MUST return false with 0 upload bytes and peak <= 2.
+	GATE.frame_bytes = 1
+	GATE.refill(4928)
+	GATE.try_take_main(1024, true)
+	GATE.take_counts()
+	GATE.cpu_stats(true)
+	var enter_stop := [false]
+	var enter_res := [-1]
+	var enter_uploaded := [0]
+	var ent_stop_cb := func() -> bool: return enter_stop[0]
+	var ent_die_cb := func() -> bool: return true
+	var ent_work := func() -> void:
+		var ok := GATE.enter(4096, ent_stop_cb, ent_die_cb)
+		enter_res[0] = 1 if ok else 0
+		if ok:
+			enter_uploaded[0] += 1
+	var t_ent_cut := WorkerThreadPool.add_task(GATE.run_cpu.bind(ent_work, true), true, "g4_enter_cancel")
+	var wait_e0 := Time.get_ticks_msec()
+	while (GATE._waiting < 1 or GATE.cpu_stats().x > 0) and Time.get_ticks_msec() - wait_e0 < 500:
+		OS.delay_msec(2)
+	var yielded_ok := GATE._waiting == 1 and GATE.cpu_stats().x == 0
+	var ent_hold := Semaphore.new()
+	var rel_h1 := Semaphore.new()
+	var rel_h2 := Semaphore.new()
+	var t_h1 := WorkerThreadPool.add_task(GATE.run_cpu.bind(make_body.call("h1", ent_hold, rel_h1), false), true, "g4_enter_h1")
+	var t_h2 := WorkerThreadPool.add_task(GATE.run_cpu.bind(make_body.call("h2", ent_hold, rel_h2), false), true, "g4_enter_h2")
+	ent_hold.wait()
+	ent_hold.wait()
+	GATE.frame_bytes = 65536
+	GATE.refill(4928)
+	GATE.take_counts()
+	var wait_e1 := Time.get_ticks_msec()
+	while GATE.cpu_stats().y < 1 and Time.get_ticks_msec() - wait_e1 < 500:
+		OS.delay_msec(2)
+	OS.delay_msec(25)
+	var waited_with_room: bool = enter_res[0] == -1 and GATE.cpu_stats().x == 2 and GATE.cpu_stats().y == 1 and GATE.has_room()
+	enter_stop[0] = true
+	WorkerThreadPool.wait_for_task_completion(t_ent_cut)
+	var counts_after_cancel := GATE.take_counts()
+	var stats_after_cancel := GATE.cpu_stats()
+	var room_intact := GATE.has_room()
+	rel_h1.post()
+	rel_h2.post()
+	WorkerThreadPool.wait_for_task_completion(t_h1)
+	WorkerThreadPool.wait_for_task_completion(t_h2)
+	GATE.frame_bytes = GATE.FRAME_BYTES
+	var stats_ent_end := GATE.cpu_stats()
+	_check(yielded_ok and waited_with_room and enter_res[0] == 0 and enter_uploaded[0] == 0
+			and counts_after_cancel["surfaces"] == 0 and counts_after_cancel["bytes"] == 0 and room_intact
+			and stats_after_cancel.x == 2 and stats_after_cancel.y == 0 and stats_after_cancel.z == 2
+			and stats_ent_end.x == 0 and stats_ent_end.y == 0,
+		"atomic enter() returns false with 0 upload bytes when cancelled waiting to reacquire CPU while both slots stay held (res=%d, bytes=%d)" % [
+			enter_res[0], counts_after_cancel["bytes"]])
+
 	# 16-thread live parity & off-fight non-blocking parity (3 simultaneous tasks run together off-fight without CPU gate slots).
 	ProjectSettings.set_setting("threading/worker_pool/max_threads", 16)
 	GATE.open(4928)
