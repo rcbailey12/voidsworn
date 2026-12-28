@@ -3453,6 +3453,7 @@ func _key_seat(right: float, below: float, card := Rect2()) -> Rect2:
 func _seat_key_and_card(right: float, below: float) -> void:
 	var key := _key_seat(right, below) if legend != null and legend.visible else Rect2()
 	if is_instance_valid(tipcard):
+		_refit(tipcard)
 		var size := tipcard.size
 		var under := key.end.y + s(10) if key.has_area() and key.position.y >= below - 1.0 else below
 		var card := Rect2(_clear_of_deck(Vector2(right - size.x, under + s(6)), size, key), size)
