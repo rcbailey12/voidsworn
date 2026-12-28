@@ -2450,7 +2450,8 @@ func coreEatEligible() -> Array:
 	return or_(RUN.get("patrons"), []).filter(func(p):
 		return p != RUN.get("eatenCore") and not eatsCoreBoon(gift, p) and held.any(func(b): return eatsCoreBoon(b, p)))
 func coreEatPrompt(cores: Array) -> String:
-	if cores.any(func(p): return favourTier(p) < syncedTier()):
+	var synced := syncedTier()
+	if cores.any(func(p): return favourTier(p) < synced):
 		return "We can eat one unsynced Core. Every bio-ship changes, and we lose its protocols for this run."
 	return "We can eat one held Core for this run. Every bio-ship changes, its protocols are lost, and earned sync stays."
 # Issue 4049 Package 4A: each core eaten grows its own mutation (CORE_EAT_FX, the same table rules.gd derives from), in place of
