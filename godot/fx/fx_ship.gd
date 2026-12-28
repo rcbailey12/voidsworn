@@ -608,12 +608,44 @@ func _hide_meshes() -> void:
 			(m as Node3D).visible = false
 
 
+static func _move_node_clean(node: Node3D, target: Node) -> void:
+	if not is_instance_valid(node) or not is_instance_valid(target):
+		return
+	var old_parent := node.get_parent()
+	if old_parent == target:
+		return
+	var had_global := node.is_inside_tree() and target.is_inside_tree()
+	var keep_xf := node.global_transform if had_global else node.transform
+	var keep_owner := node.owner
+	if old_parent != null:
+		old_parent.remove_child(node)
+	target.add_child(node)
+	if keep_owner != null and (keep_owner == target or keep_owner.is_ancestor_of(target)):
+		node.owner = keep_owner
+	if had_global:
+		node.global_transform = keep_xf
+	else:
+		node.transform = keep_xf
+
+
+static func _detach_and_free(node: Node) -> void:
+	if not is_instance_valid(node):
+		return
+	if node is Node3D:
+		(node as Node3D).visible = false
+	if not node.is_queued_for_deletion():
+		node.queue_free()
+	var parent := node.get_parent()
+	if parent != null:
+		parent.remove_child(node)
+
+
 func hide_live_hull() -> void:
 	# The shield collapse can outlast the hull's last visible frame (issue 1239).
 	if is_instance_valid(_shield_mi):
 		var parent := hull_pivot if is_instance_valid(hull_pivot) else root
-		if _shield_mi.get_parent() != parent:
-			_shield_mi.reparent(parent)
+		if is_instance_valid(parent) and _shield_mi.get_parent() != parent:
+			_move_node_clean(_shield_mi, parent)
 	_hide_meshes()
 	_hide_attachments()
 	_clear_recoil_jets()
@@ -629,8 +661,7 @@ func _clear_recoil_jets() -> void:
 		if is_instance_valid(raw_n):
 			var node := raw_n as Node3D
 			if node != null:
-				node.hide()
-				node.queue_free()
+				_detach_and_free(node)
 	_recoil_jets.clear()
 
 
@@ -646,14 +677,14 @@ func teardown(fx) -> void:
 	BREACH.clear_nodes(self)
 	for t in _trails:
 		if is_instance_valid(t["mi"]):
-			(t["mi"] as Node).queue_free()
+			_detach_and_free(t["mi"] as Node)
 	if is_instance_valid(_dmg_root):
 		fx.release_attached(_dmg_root)
-		_dmg_root.queue_free()
+		_detach_and_free(_dmg_root)
 	if is_instance_valid(_eng_node):
-		_eng_node.queue_free()
+		_detach_and_free(_eng_node)
 	if is_instance_valid(_shield_mi):
-		_shield_mi.queue_free()   # and its refraction twin, which is its child
+		_detach_and_free(_shield_mi)   # and its refraction twin, which is its child
 	_refract_until = -1.0
 	_release_refract(fx)
 	_shield_refract_mi = null

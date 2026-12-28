@@ -676,32 +676,72 @@ func start(r: Node) -> void:
 		RenderingServer.frame_post_draw.connect(_on_post)
 
 
+# Godot 4.7.2 (#121989): changing layers on an in-tree VisualInstance3D while it sits in a
+# RenderingServer scenario leaves positional lights' paired-geometry tables out of step
+# ("BUG, indexing did not unpair geometries from light." at light exit/free). Stepping the
+# instance RID out of its scenario, updating the mask, and stepping back in unpairs and
+# re-pairs cleanly without firing node_added, _exit_tree/_enter_tree, or owner churn.
+static func set_layers_safe(g: VisualInstance3D, mask: int) -> void:
+	if g == null or not is_instance_valid(g) or g.layers == mask:
+		return
+	if not g.is_inside_tree():
+		g.layers = mask
+		return
+	var world := g.get_world_3d()
+	var inst := g.get_instance()
+	if world == null or not world.scenario.is_valid() or not inst.is_valid():
+		g.layers = mask
+		return
+	RenderingServer.instance_set_scenario(inst, RID())
+	g.layers = mask
+	RenderingServer.instance_set_scenario(inst, world.scenario)
+
+
+static func set_light_masks_safe(light: Light3D, cull_mask: int, shadow_mask := -1) -> void:
+	if light == null or not is_instance_valid(light):
+		return
+	var next_shadow := light.shadow_caster_mask if shadow_mask < 0 else shadow_mask
+	if light.light_cull_mask == cull_mask and light.shadow_caster_mask == next_shadow:
+		return
+	var world := light.get_world_3d() if light.is_inside_tree() else null
+	var inst := light.get_instance() if world != null else RID()
+	if world != null and world.scenario.is_valid() and inst.is_valid():
+		RenderingServer.instance_set_scenario(inst, RID())
+		light.light_cull_mask = cull_mask
+		light.shadow_caster_mask = next_shadow
+		RenderingServer.instance_set_scenario(inst, world.scenario)
+	else:
+		light.light_cull_mask = cull_mask
+		light.shadow_caster_mask = next_shadow
+
+
 # the battle's camera and key light never draw the staging layer
 static func hide_layer_from(cam: Camera3D, lights: Array) -> void:
 	if cam != null:
 		cam.cull_mask &= ~BIT
 	for l in lights:
 		if l is Light3D:
-			(l as Light3D).light_cull_mask &= ~BIT
-			(l as Light3D).shadow_caster_mask &= ~BIT
+			var light := l as Light3D
+			set_light_masks_safe(light, light.light_cull_mask & ~BIT, light.shadow_caster_mask & ~BIT)
 
 
 static func visible_layers(g: GeometryInstance3D) -> int:
 	return int(g.get_meta(META)) if g.has_meta(META) and g.layers == BIT else g.layers
 
 
-static func add_visible_layer(g: GeometryInstance3D, mask: int) -> void:
+static func set_visible_layers(g: GeometryInstance3D, mask: int) -> void:
 	if g.has_meta(META) and g.layers == BIT:
-		g.set_meta(META, visible_layers(g) | mask)
+		g.set_meta(META, mask)
 	else:
-		g.layers |= mask
+		set_layers_safe(g, mask)
+
+
+static func add_visible_layer(g: GeometryInstance3D, mask: int) -> void:
+	set_visible_layers(g, visible_layers(g) | mask)
 
 
 static func clear_visible_layer(g: GeometryInstance3D, mask: int) -> void:
-	if g.has_meta(META) and g.layers == BIT:
-		g.set_meta(META, visible_layers(g) & ~mask)
-	else:
-		g.layers &= ~mask
+	set_visible_layers(g, visible_layers(g) & ~mask)
 
 
 # stop watching new meshes and give every waiting one back now (a load that ends or is stopped)
@@ -820,7 +860,7 @@ func _added(n: Node) -> void:
 	if g.has_meta(META) or g.layers == BIT:
 		return   # re-entered while still waiting
 	g.set_meta(META, g.layers)
-	g.layers = BIT
+	set_layers_safe(g, BIT)
 	_queue.append(g.get_instance_id())
 	waiting_peak = maxi(waiting_peak, _queue.size())
 
@@ -871,7 +911,7 @@ func _give(n) -> void:
 	var g := n as GeometryInstance3D
 	if g.has_meta(META):
 		if g.layers == BIT:
-			g.layers = int(g.get_meta(META))
+			set_layers_safe(g, int(g.get_meta(META)))
 		g.remove_meta(META)
 	given += 1
 

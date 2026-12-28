@@ -69,7 +69,7 @@ func configure() -> void:
 	# Fog ignores the hull mask. A rim tune may change surface energy, not the accepted fog budget.
 	light_volumetric_fog_energy = float(LOOK.RIM["energy"]) / light_energy if LOOK.ship_look_v2_enabled() and light_energy > 0.0 else 1.0
 	light_specular = float(_cfg.get("spec", 8.0)) * (float(_cfg.get("soft", 0.25)) if soft else 1.0)
-	light_cull_mask = LOOK.RIM_SOFT_LAYER if soft else LOOK.RIM_LAYER
+	STAGE_IN.set_light_masks_safe(self, LOOK.RIM_SOFT_LAYER if soft else LOOK.RIM_LAYER)
 	shadow_enabled = false
 	visible = light_energy > 0.0 and (not soft or _soft_seen)
 
@@ -127,7 +127,7 @@ func _configure_front() -> void:
 	_last_front_key_e = -1.0
 	_update_front_for_radius(FRONT_FALLBACK_R)
 	light_volumetric_fog_energy = 0.0   # a camera light has no place in the fog
-	light_cull_mask = LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER | LOOK.FRONT_LAYER
+	STAGE_IN.set_light_masks_safe(self, LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER | LOOK.FRONT_LAYER)
 	shadow_enabled = false
 	visible = light_energy > 0.0
 
@@ -240,10 +240,7 @@ func _mark_dead(g: GeometryInstance3D) -> void:
 	var want := (now & ~(LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER | LOOK.FRONT_LAYER | WRECK_FRONT_LAYER)) | layer
 	if want == now:
 		return
-	if g.has_meta(STAGE_IN.META) and g.layers == STAGE_IN.BIT:
-		g.set_meta(STAGE_IN.META, want)   # still waiting for its first draw: StageIn gives these layers back
-	else:
-		g.layers = want
+	STAGE_IN.set_visible_layers(g, want)   # still waiting for its first draw: StageIn gives these layers back
 
 
 # The metas that mark a solid board prop: station_T2, a hole's one station or hulk (blocker_visuals.gd one_piece), a hulk
