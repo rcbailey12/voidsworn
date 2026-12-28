@@ -1045,16 +1045,16 @@ func _test_item4_shared_readback_and_warm_debris() -> void:
 		await process_frame
 	var sig1 := LIVING._debris_render_sig(liv1)
 	var sample_meshes: Array = []
-	var built_count := 0
+	var built_count: int = 0
 	for ch in warm_chunks:
-		var sm := HD.build_mesh(ch)
+		var sm: ArrayMesh = HD.build_mesh(ch)
 		sample_meshes.append(sm)
 		if sm.get_surface_count() > 0:
 			built_count += 1
 	var key_info := LIVING.STAGE_IN.warm_keys_for(sample_meshes, true)
 	var warm_keys: Array = key_info["keys"]
 	_check(int(key_info["unsupported"]) == 0 and not warm_keys.is_empty(), "4B: StageIn.warm_keys_for computes supported debris keys (%d keys)" % warm_keys.size())
-	var expect_cold_paces := mini(3, built_count)
+	var expect_cold_paces: int = mini(3, built_count)
 	_check(expect_cold_paces > 0 and not liv1._last_debris_chunks_warmed and liv1._last_debris_pacing_yields == expect_cold_paces and liv1._last_debris_install_yields >= expect_cold_paces,
 		"4B: cold battle 1 paces each unseen debris join once (pacing=%d, total=%d, expected=%d)" % [liv1._last_debris_pacing_yields, liv1._last_debris_install_yields, expect_cold_paces])
 	# Record warmed keys into battle 1's persistent bucket (as StageIn.warm_meshes does on Forward+ GPU)
@@ -1080,8 +1080,8 @@ func _test_item4_shared_readback_and_warm_debris() -> void:
 	liv2._install_chunks()
 	while liv2.debris_pending():
 		await process_frame
-	var sigs_warm1 := _installed_mesh_sigs(liv1)
-	var sigs_warm2 := _installed_mesh_sigs(liv2)
+	var sigs_warm1: Array = _installed_mesh_sigs(liv1)
+	var sigs_warm2: Array = _installed_mesh_sigs(liv2)
 	_check(liv2._last_debris_chunks_warmed and liv2._last_debris_pacing_yields == 0 and sigs_warm2.size() == 3 and sigs_warm2 == sigs_warm1,
 		"4B: battle 2 uses persisted warm keys with zero redundant pacing yields (warmed=%s, pacing=%d, total=%d, installed=%d)" % [
 			liv2._last_debris_chunks_warmed, liv2._last_debris_pacing_yields, liv2._last_debris_install_yields, sigs_warm2.size()])

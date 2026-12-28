@@ -40,7 +40,7 @@ func _wave(world: Node3D, fx, tag: String) -> Dictionary:
 		await process_frame
 	var t0: float = fx.now
 	for id in ids: fx.death(id, "blast")
-	var kill_frame_power := int(fx.dstate.get("power_frame", -1)) == fx.step_count
+	var kill_frame_power: bool = int(fx.dstate.get("power_frame", -1)) == int(fx.step_count)
 	var rest_at := -1.0
 	var queues_done_at := -1.0
 	var peak_awake := 0
@@ -91,7 +91,7 @@ func _check_shared_power_budget() -> void:
 	check(DEATH._power_left(fx) == DEATH.POWER_BUDGET - half,
 		"shared power-down ledger deducts partial spend (%d left)" % DEATH._power_left(fx))
 	DEATH._power_spend(fx, DEATH.POWER_BUDGET - half)
-	var spent_step: int = fx.step_count
+	var spent_step: int = int(fx.step_count)
 	check(DEATH._power_left(fx) == 0 and int(fx.dstate.get("power_spent", -1)) == DEATH.POWER_BUDGET,
 		"shared power-down ledger reaches zero when frame budget is spent")
 	# Both capitals killed on the spent frame defer instead of taking extra per-ship budgets.
@@ -112,11 +112,11 @@ func _check_shared_power_budget() -> void:
 		"deferred deaths spend zero extra budget on the already-spent frame (%d us)" % int(fx.dstate.get("power_spent", -1)))
 	fx.step(1.0 / 60.0)
 	await process_frame
-	var next_spent := int(fx.dstate.get("power_spent", -1))
-	var next_frame := int(fx.dstate.get("power_frame", -1))
-	var max0 := int(s0.get_meta("death_power_max_usec", 0)) if s0 != null else 0
-	var max1 := int(s1.get_meta("death_power_max_usec", 0)) if s1 != null else 0
-	var step1_max := maxi(max0, max1)
+	var next_spent: int = int(fx.dstate.get("power_spent", -1))
+	var next_frame: int = int(fx.dstate.get("power_frame", -1))
+	var max0: int = int(s0.get_meta("death_power_max_usec", 0)) if s0 != null else 0
+	var max1: int = int(s1.get_meta("death_power_max_usec", 0)) if s1 != null else 0
+	var step1_max: int = maxi(max0, max1)
 	var step1_progressed: bool = (s0 != null and not s0.has_meta("death_power_queue")) or (s1 != null and not s1.has_meta("death_power_queue"))
 	check(next_frame == spent_step + 1 and step1_progressed and next_spent >= step1_max,
 		"next step resets shared ledger, advances deferred queue and books spent work (frame=%d/%d spent=%d max=%d)" % [
