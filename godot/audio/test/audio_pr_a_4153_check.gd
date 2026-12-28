@@ -8,9 +8,11 @@ extends SceneTree
 ##   5. Alt-tab mutes Master and gives it back without touching a volume setting or somebody else's mute.
 ##   6. The yard orders press different cues.
 ##   7. A risen Eclipse hull stops its own death hum; a hull that stays dead keeps it (issue 4489).
+##   8. Main/UiSound plays and reaps UI clicks on wall time during pause with zero resume burst, while combat SFX stays frozen (issue 4988).
 ## Run: godot --headless --path godot --script res://audio/test/audio_pr_a_4153_check.gd
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const Sfx := preload("res://audio/sfx.gd")
+const MainScript := preload("res://main/main.gd")
 const Rules := preload("res://rules/rules.gd")
 const BATTLE := preload("res://scenes/battle/battle.tscn")
 const BattleScript := preload("res://scenes/battle/battle.gd")
@@ -30,6 +32,12 @@ const KINDS := {
 	"command": ["player", "enemy"],
 }
 const DEATH_CUES := ["pop", "hulk_vent", "boom_s", "boom_m", "boom_l"]
+
+
+class TestMain extends MainScript:
+	func _ready() -> void:
+		pass
+
 
 var fails := 0
 var heard: Array = []
@@ -66,6 +74,7 @@ func _run() -> void:
 	_coverage()
 	await _pause()
 	await _pause_settings()
+	await _pause_ui_sound()
 	await _dips()
 	_hierarchy()
 	_focus()
@@ -73,6 +82,7 @@ func _run() -> void:
 	await _rise()
 	s.stop_all()
 	s.free()
+	await _pause_ui_only_clock()
 	await _live()
 	StaticCaches.clear_all()
 	await create_timer(0.1).timeout
@@ -184,6 +194,163 @@ func _pause_settings() -> void:
 	_check(is_equal_approx(_db("music_duck"), float(Sfx.CUE_DUCKS["ui_boss"][0])), "a battle taking over the mix keeps the chord's dip")
 	ui.stop_all()
 	ui.free()
+
+
+# Issue 4988: Main/UiSound plays and reaps UI clicks while paused with zero resume burst, while combat SFX stays frozen.
+func _first_ui_player(voices: Array) -> AudioStreamPlayer:
+	if voices.is_empty():
+		return null
+	var players: Array = (voices[0] as Dictionary)["players"] as Array
+	return players[0] as AudioStreamPlayer if not players.is_empty() else null
+
+
+func _apply_pair_mix(m: TestMain, sound_on: bool, vol: float, effects: float, tactical: float) -> void:
+	m.settings["sound"] = sound_on
+	m.settings["volume"] = vol
+	m.settings["effects_volume"] = effects
+	m.settings["tactical_volume"] = tactical
+	s.set_on(sound_on)
+	s.set_volume(vol)
+	s.set_effects_volume(effects)
+	s.set_tactical_volume(tactical)
+	m._settings_to_ui_sound()
+
+
+func _pause_ui_sound() -> void:
+	s.stop_all()
+	var prev_kit_sound: Node = Kit.sound
+	var m: TestMain = TestMain.new()
+	root.add_child(m)
+	m._mount_ui_sound()
+	_apply_pair_mix(m, true, 0.8, 1.0, 1.0)
+	var ui: Sfx = m.ui_sound as Sfx
+	_check(ui != null and m.get_node_or_null("UiSound") == ui and ui.only == "ui_" and Kit.sound == ui,
+		"Main mounts Main/UiSound for OrdersKit with only = ui_")
+	_check(ui != null and ui.process_mode == Node.PROCESS_MODE_ALWAYS and m.process_mode == Node.PROCESS_MODE_INHERIT and s.process_mode == Node.PROCESS_MODE_INHERIT,
+		"pause processing is isolated to Main/UiSound while Main and combat SFX stay pausable")
+	if ui == null:
+		Kit.sound = prev_kit_sound
+		m.free()
+		return
+	var ui_heard: Array[String] = []
+	var combat_heard: Array[String] = []
+	var on_ui: Callable = func(cue_name: String, _opts: Dictionary) -> void: ui_heard.append(cue_name)
+	var on_combat: Callable = func(cue_name: String, _opts: Dictionary) -> void: combat_heard.append(cue_name)
+	ui.cue_started.connect(on_ui)
+	s.cue_started.connect(on_combat)
+	s.play("death_bed", {"pos": Vector3.ZERO, "duration": 0.6, "death": true})
+	s.mix_duck(-9.0, 0.4)
+	s.quiet(-26.0, 0.4)
+	await _settle()
+	var combat_player: Node = ((s.active[0] as Dictionary)["players"] as Array)[0] as Node
+	s.play("gun_shell", {"delay": 0.08})
+	combat_heard.clear()
+	ui_heard.clear()
+	paused = true
+	var combat_at: float = Sfx._now()
+	var duck_before: float = _db("music_duck")
+	_check(ui.can_process() and not m.can_process() and not s.can_process() and not combat_player.can_process(),
+		"while paused, Main/UiSound processes while Main and combat SFX freeze")
+	Kit.play(Kit.OPEN_CUE)
+	var p_open: AudioStreamPlayer = _first_ui_player(ui.active)
+	_check(ui_heard == [Kit.OPEN_CUE] and p_open != null and p_open.playing and not p_open.stream_paused and p_open.can_process() and p_open.bus == &"ui",
+		"Pause Menu open cue plays immediately while paused")
+	Kit.play("ui_click")
+	var stolen_p: AudioStreamPlayer = _first_ui_player(ui.by_cue.get("ui_click", []) as Array)
+	_check(ui_heard == [Kit.OPEN_CUE, "ui_click"] and stolen_p != null and stolen_p.playing and not stolen_p.stream_paused and stolen_p.can_process(),
+		"UI click plays immediately once per click while paused")
+	ui.play("ui_confirm", {"delay": 0.05})
+	await _settle(0.05)
+	Kit.play("ui_click")
+	await _settle(0.05)
+	Kit.play("ui_click")
+	var steal_deadline: int = Time.get_ticks_msec() + 600
+	while (is_instance_valid(stolen_p) or ui_heard.count("ui_confirm") < 1) and Time.get_ticks_msec() < steal_deadline:
+		await process_frame
+	_check(ui_heard.count("ui_confirm") == 1 and ui_heard.count("ui_click") == 3,
+		"delayed UI confirm and rapid UI clicks each play once during pause (%s)" % str(ui_heard))
+	_check(not is_instance_valid(stolen_p),
+		"stolen UI voice fades and frees on wall time while still paused")
+	_check(combat_heard.is_empty() and is_equal_approx(Sfx._now(), combat_at) and is_equal_approx(_db("music_duck"), duck_before),
+		"UI clicks during pause do not advance combat clock, fire delayed combat shots or disturb combat ducking")
+	var reap_deadline: int = Time.get_ticks_msec() + 2500
+	while not ui.active.is_empty() and Time.get_ticks_msec() < reap_deadline:
+		await process_frame
+	await process_frame
+	_check(ui.active.is_empty() and not is_instance_valid(p_open) and ui.get_child_count() == 0,
+		"finished UI voices reap and free during pause before resume")
+	_check(s.active.size() == 1 and is_instance_valid(combat_player) and combat_heard.is_empty()
+		and is_equal_approx(Sfx._now(), combat_at) and is_equal_approx(_db("music_duck"), duck_before),
+		"combat death bed, delayed combat shot and combat ducking stay frozen across the full UI pause")
+	# Mute, Effects-off, Tactical-off and Master-zero compliance during pause.
+	ui_heard.clear()
+	_apply_pair_mix(m, false, 0.8, 1.0, 1.0)
+	Kit.play("ui_click")
+	_check(ui_heard.is_empty() and ui.active.is_empty() and AudioServer.is_bus_mute(AudioServer.get_bus_index("sfx")),
+		"muting Sound silences UI clicks during pause")
+	_apply_pair_mix(m, true, 0.8, 0.0, 1.0)
+	Kit.play("ui_click")
+	_check(AudioServer.is_bus_mute(AudioServer.get_bus_index("battle_sfx")) and AudioServer.is_bus_mute(AudioServer.get_bus_index("death"))
+		and not AudioServer.is_bus_mute(AudioServer.get_bus_index("ui")) and ui_heard == ["ui_click"] and ui.active.size() == 1,
+		"Effects volume at 0 mutes combat buses while paused UI clicks still play on ui bus")
+	_apply_pair_mix(m, true, 0.8, 1.0, 0.0)
+	_check(AudioServer.is_bus_mute(AudioServer.get_bus_index("ui")), "Tactical cues volume at 0 mutes ui bus during pause")
+	_apply_pair_mix(m, true, 0.0, 1.0, 1.0)
+	_check(AudioServer.is_bus_mute(AudioServer.get_bus_index("sfx")), "Master volume at 0 mutes sfx bus during pause")
+	_apply_pair_mix(m, true, 0.8, 1.0, 1.0)
+	reap_deadline = Time.get_ticks_msec() + 2500
+	while not ui.active.is_empty() and Time.get_ticks_msec() < reap_deadline:
+		await process_frame
+	await process_frame
+	var ui_count_before_resume: int = ui_heard.size()
+	paused = false
+	var resume_deadline: int = Time.get_ticks_msec() + 1000
+	while not combat_heard.has("gun_shell") and Time.get_ticks_msec() < resume_deadline:
+		await process_frame
+	await _settle()
+	_check(ui_heard.size() == ui_count_before_resume and ui.active.is_empty() and ui.get_child_count() == 0,
+		"unpausing produces zero delayed UI click burst")
+	_check(combat_heard.has("gun_shell") and Sfx._now() > combat_at + 0.05,
+		"combat delayed shot and voice clock resume cleanly after unpause")
+	var bed_deadline: int = Time.get_ticks_msec() + 1500
+	while not (s.by_cue.get("death_bed", []) as Array).is_empty() and Time.get_ticks_msec() < bed_deadline:
+		await process_frame
+	_check((s.by_cue.get("death_bed", []) as Array).is_empty(),
+		"combat death bed finishes after its remaining duration on resume")
+	s.cue_started.disconnect(on_combat)
+	ui.cue_started.disconnect(on_ui)
+	ui.stop_all(true)
+	s.stop_all()
+	Kit.sound = prev_kit_sound
+	m.free()
+	await process_frame
+
+
+func _pause_ui_only_clock() -> void:
+	var ui: Sfx = Sfx.new()
+	ui.only = "ui_"
+	root.add_child(ui)
+	var pausable_ui: Sfx = Sfx.new()
+	pausable_ui.only = "ui_"
+	pausable_ui.process_mode = Node.PROCESS_MODE_PAUSABLE
+	root.add_child(pausable_ui)
+	var temp_combat: Sfx = Sfx.new()
+	root.add_child(temp_combat)
+	_check(ui.process_mode == Node.PROCESS_MODE_ALWAYS and pausable_ui.process_mode == Node.PROCESS_MODE_PAUSABLE and temp_combat.process_mode == Node.PROCESS_MODE_INHERIT,
+		"standalone ui_ Sfx defaults to PROCESS_MODE_ALWAYS without overriding explicit pausable or combat nodes")
+	paused = true
+	_check(ui.can_process() and not pausable_ui.can_process() and not temp_combat.can_process(),
+		"explicitly pausable ui_ node and combat Sfx stay paused while default ui_ processes")
+	temp_combat.free()
+	pausable_ui.free()
+	paused = false
+	await process_frame
+	var at: float = Sfx._now()
+	await _settle()
+	_check(Sfx._now() > at + 0.05,
+		"shared clock resumes after combat Sfx is freed during pause with only UiSound alive")
+	ui.free()
+	await process_frame
 
 
 func _dips() -> void:

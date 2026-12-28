@@ -607,12 +607,7 @@ func _finish_launch(prefetch := false) -> void:
 		music.set_master(float(settings.get("volume", 0.8)))   # issue 3118: the master Volume scales the music too
 		music.set_on(bool(settings.get("music", true)))
 	if not args.has("bot-runs"):
-		ui_sound = Sfx.new()
-		ui_sound.only = "ui_"
-		ui_sound.name = "UiSound"
-		add_child(ui_sound)
-		OrdersKit.sound = ui_sound
-		_settings_to_ui_sound()
+		_mount_ui_sound()
 	var title_launch := prefetch and player_path == null and not bot_mode and not _starts_quick_battle()
 	if prefetch:
 		# Let the display change run through a frame before the workers compete for the loader.
@@ -1225,6 +1220,19 @@ static func apply_render_scale(vp: Viewport, rs: float) -> void:
 # flag, a player path recording) keeps the engine defaults, so measurements never pick up the player's display settings.
 func player_launch() -> bool:
 	return args.is_empty() and player_path == null and not bot_mode and _has_window()
+
+
+# Issue 4988: Pause Menu, Settings and F9 Notes pause the tree, so Main/UiSound keeps processing while combat SFX freezes (issue 4153).
+func _mount_ui_sound() -> void:
+	if is_instance_valid(ui_sound):
+		return
+	ui_sound = Sfx.new()
+	ui_sound.only = "ui_"
+	ui_sound.name = "UiSound"
+	ui_sound.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(ui_sound)
+	OrdersKit.sound = ui_sound
+	_settings_to_ui_sound()
 
 
 func _settings_to_ui_sound() -> void:
