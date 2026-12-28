@@ -776,7 +776,7 @@ const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_pro
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",
 	"death_links", "shield_surface_followers", "combat_attached_followers", "core_attached_pics",
-	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "round_tracks", "pilot_spare_scrap", "wing_list", "lethal_precuts"]   # plate materials hold the last battle's hull textures
+	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "round_tracks", "pilot_spare_scrap", "wing_list", "lethal_precuts", "stand_warm"]   # plate materials hold the last battle's hull textures
 
 
 func register_scrap_task(tid: int, work: RefCounted) -> void:
@@ -1256,6 +1256,7 @@ func free_poses() -> bool:
 
 func setup(opts := {}) -> void:
 	register_globals()
+	_watch_retired()   # issue 4952: a wound's stand-in may put helpers on lanes before any cut has armed the reaper
 	perf4 = WEAP.lossless_perf4()
 	perf5 = WEAP.lossless_perf5()
 	perf6 = WEAP.lossless_perf6()
@@ -4955,8 +4956,11 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 			await get_tree().process_frame
 			if _parked():
 				return false
-	elif not await _prepare_blocking_cuts(pending):
-		return false
+	else:
+		for ship in pending:   # off cover, cover_warm_done does this: no cut worker starts under that cover
+			_warm_stands(ship)
+		if not await _prepare_blocking_cuts(pending):
+			return false
 	defer_initial_cuts = false
 	prep_step = ""
 	_prep_to("")
@@ -5319,6 +5323,44 @@ func _prepare_destruction(ship: SHIP, covered: bool) -> void:
 		if not mi.mesh is ArrayMesh: continue
 		for si in mi.mesh.get_surface_count():
 			_surface_warm.append(_warm_damage_surface.bind(ship, mi, si))
+	_surface_warm.append(_warm_stands.bind(ship))
+
+
+# Issue 4952: a cut read from the disk or the session's store never builds the hull's stand-ins, so the first hit did. One
+# worker task a hull makes them here, for every surface a wound can touch and at every pose its ships read it in (a wound
+# takes only its own, to the bit). It paces itself as a speculative cut does.
+func _warm_stands(ship: SHIP) -> void:
+	if ships.get(ship.id) != ship or passive or closed or ship.gone or ship.dead or ship.squadron \
+			or ship.hull.tri_count < BREACH.PROXY.MIN_TRIS or not BREACH.PROXY.enabled():
+		return
+	if ship._orig.is_empty() and SHIP.lossless_perf_enabled():
+		ship._orig = BREACH.gather(ship)   # an arrival keeps its surfaces from here, as the load prep does, and so their pose
+		ship._orig_prepared = true
+	var hull := {}
+	for sd: Dictionary in ship._orig:
+		hull[sd["mesh"]] = true
+	var seen: Dictionary = dstate.get_or_add("stand_warm", {})
+	var fresh := {}
+	for mate: SHIP in ships.values():
+		for sd: Dictionary in (mate._orig if not mate.dead and mate.damage_revision == 0 else []):
+			var key := [(sd["mesh"] as ArrayMesh).get_instance_id(), sd["si"], sd["xf"]]
+			if hull.has(sd["mesh"]) and not bool(sd["interior"]) and not seen.has(key):
+				fresh[key] = sd
+	if fresh.is_empty(): return
+	if hold_speculative_cut():
+		later(now + SPEC_CUT_RETRY, _warm_stands.bind(ship))
+		return
+	for key: Array in fresh:
+		seen[key] = true
+	var tid := submit_death_cut(_build_stands.bind(fresh.values(), cut_abort))
+	note_speculative_cut(tid)
+	collect_death_cut(tid)
+
+
+static func _build_stands(surfs: Array, abort: DEATH.CutAbort) -> void:
+	for sd: Dictionary in surfs:
+		if abort.cancelled(): return
+		BREACH.warm_surface(sd)
 
 
 # One scrap mesh a slice. A ship that came without a load cover gets its first death's scrap ready while the fight is quiet.
@@ -5333,6 +5375,7 @@ func _warm_damage_surface(ship: SHIP, part, si: int) -> void:
 	var mi := part as MeshInstance3D
 	if not mi.mesh is ArrayMesh or si >= mi.mesh.get_surface_count(): return
 	ship.arrays_of(mi.mesh, si, true)
+	BREACH.PROXY.surface_lods(mi.mesh, si)   # issue 4952: a surface a slice, for _warm_stands gathers them all
 	var source := mi.get_active_material(si)
 	var original := mi.mesh.surface_get_material(si)
 	var inside := HULL.interior_material(original)
@@ -6837,6 +6880,9 @@ func cover_warm_done() -> void:
 	_cover_warm_done = true
 	_cover_over(true)
 	_opening_live = not _opening_queue.is_empty()
+	for ship: SHIP in ships.values():
+		if ship._orig_prepared:
+			_surface_warm.append(_warm_stands.bind(ship))
 
 
 # Only battle.gd releases these snapshots after hud.loading(false). At most

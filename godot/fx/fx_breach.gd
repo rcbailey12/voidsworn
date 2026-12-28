@@ -2957,19 +2957,34 @@ static func _mesh_of(arr, stopped := Callable()) -> ArrayMesh:
 	return am
 
 
-# Cache the ship-frame positions and triangle grid once per touched surface.
-static func _prepare_surface(sd: Dictionary, cell: float) -> void:
-	var arr: Array = sd["arrays"]
-	var xf: Transform3D = sd["xf"]
-	var P: PackedVector3Array = xf * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+# A surface's triangle corners: its index array, or its vertices in turn when it has none.
+static func _corners(arr: Array) -> PackedInt32Array:
 	var idx := PackedInt32Array()
 	var idx_raw: Variant = arr[Mesh.ARRAY_INDEX]
 	if idx_raw is PackedInt32Array:
 		idx = idx_raw
 	if idx.is_empty():
-		idx.resize(P.size())
+		idx.resize((arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
 		for i in idx.size():
 			idx[i] = i
+	return idx
+
+
+# Issue 4952: make what the first wound on this surface asks for (its tight box and its stand-in) before the first hit.
+# Runs on a worker, and never writes the ship's own row.
+static func warm_surface(sd: Dictionary) -> void:
+	PROXY.surface_box(sd)
+	var idx := _corners(sd["arrays"] as Array)
+	if PROXY.wants(idx.size() / 3):
+		PROXY.stocked(sd, idx, true)
+
+
+# Cache the ship-frame positions and triangle grid once per touched surface.
+static func _prepare_surface(sd: Dictionary, cell: float) -> void:
+	var arr: Array = sd["arrays"]
+	var xf: Transform3D = sd["xf"]
+	var P: PackedVector3Array = xf * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+	var idx := _corners(arr)
 	# Bet D (issue 3080): a dense surface asks its light stand-in where the work is, instead of a cell grid
 	if PROXY.wants(idx.size() / 3):
 		sd["P"] = P
