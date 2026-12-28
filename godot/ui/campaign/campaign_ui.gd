@@ -701,6 +701,9 @@ func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.I
 			while exit_scroll != null and not exit_scroll is ScrollContainer: exit_scroll = exit_scroll.get_parent()
 			if exit_scroll is ScrollContainer: exit_scroll.set_deferred("scroll_vertical", 0)
 			return
+	var tabs = _live_child("ProgressionTabs")   # Progression: the open tab takes the focus, so no second tab looks picked (issue 4876)
+	if tabs != null:
+		for t in tabs.find_children("*", "Button", true, false): if t.has_meta("t3_picked"): t.grab_focus(_focus_hidden); return
 	var b = _first_button(page_box)
 	if b != null: b.grab_focus()
 
@@ -1304,14 +1307,6 @@ func _mastery_state(id) -> Dictionary:
 func _bench_line(id) -> String:   # the XP an admiral earns while another flies
 	# Issue 4054 B7: says who earns what, in a sentence
 	return "Benched admirals earn %d%% XP" % int(round(C.BENCH_SHARE * 100.0))   # issue 4049 Package 2A: one flat share, no heir
-func _mastery_bar(id, short := false) -> Control:
-	var m := _mastery_state(id)
-	var v = vbox(3)
-	v.add_child(rich(c(m.label, BONE) + ("" if short else " " + c(m.right, BONE3)), 17))
-	if short: v.set_meta("next_line", m.right)   # a narrow card shows the next unlock on hover
-	var b = GS.seg_bar(k, m.f, VERD, GS.BAR_TRACK, 6, 10); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL; v.add_child(b)   # progress, not an action: VERD
-	v.add_child(lbl(_bench_line(id), 17, BONE3))
-	return v
 func _run_options() -> Control:
 	var v = vbox(10)
 	v.add_child(Kit.heading("Run options", 34, k))
@@ -3132,7 +3127,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		affordability.tooltip_text = "\n".join(PackedStringArray(available)); r1.add_child(affordability)
 		var spend = flow(8)
 		var tab = str(target.get("tab", "legacy"))
-		add(spend, _end_btn("Spend renown" if not C.playtestAll() and tab == "legacy" else "View doctrine", "progTab", "legacy"))
+		add(spend, _end_btn("Spend renown" if not C.playtestAll() and tab == "legacy" else "View legacy upgrades", "progTab", "legacy"))
 		add(spend, _end_btn("Spend renown" if not C.playtestAll() and tab == "variants" else "View hull rewards", "progTab", "variants"))
 		# Admiral rewards share the receipt view.
 		var admirals = Button.new(); admirals.text = "View Admirals" if C.playtestAll() else "Unlock Admirals"

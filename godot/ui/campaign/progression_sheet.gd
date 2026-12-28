@@ -39,8 +39,7 @@ static func next_run(ui) -> Button:
 	return null if ui._end_return or ui.C.RUN != null else Kit.button("Prepare Next Run", ui.k, "cta", func(): ui._campaign_action("newRunScreen"))
 
 static func _header(ui, career, pillar: String, spend: bool) -> Control:
-	var C = ui.C
-	var st: Dictionary = C.META.stats; var renown := float(C.z0(C.META.get("renown")))
+	var C = ui.C; var st: Dictionary = C.META.stats; var renown := float(C.z0(C.META.get("renown")))
 	var title: Label = ui._plain("PROGRESSION", "Progression", "title", GS.TEXT, Kit.head_font()); title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	var line: Control = _put(ui.flow(12), [title])
 	var bar := T3.tab_slide(line, ui.k)
@@ -49,7 +48,7 @@ static func _header(ui, career, pillar: String, spend: bool) -> Control:
 		ui.press_tag(tab, "progTab", t[0])
 		tab.custom_minimum_size = Vector2(ui.px(116), ui.px(40)); tab.size_flags_vertical = Control.SIZE_SHRINK_END
 		line.add_child(tab)
-		if t[0] == pillar: tab.add_theme_color_override("font_color", GS.TEXT); bar.to(tab)
+		if t[0] == pillar: tab.add_theme_color_override("font_color", GS.TEXT); bar.to(tab); tab.set_meta("t3_picked", true)   # it also takes the focus
 	var best: int = C.RUN_FACTIONS.map(func(f): return _best(C, career, f)).max()
 	var stats := [["Runs", C.numstr(st.runs), &"text"], ["Victories", C.numstr(st.wins), &"good"], ["Best Threat", "T%d" % best if best >= 0 else "None", &"money"]]
 	if spend: stats = [stats[0], ["Deepest sector", C.numstr(C.z0(st.get("best"))), &"text"], stats[1], ["Renown", C.numstr(renown), &"money"]]
@@ -104,10 +103,10 @@ static func _admirals(ui, column: Control, _career) -> void:
 	for f in C.favFirst():
 		_faction(ui, column, f)
 		for id in C.ADMIRALS.keys().filter(func(x): return C.or_(C.ADMIRALS[x].get("fac"), "sunward") == f):
-			var m: Dictionary = ui._mastery_state(id)
+			var m: Dictionary = ui._mastery_state(id)   # f is 1.0 with no next level to fill: at the capstone choice and at the top
 			var tree: Button = Kit.link("View lineage tree", ui.k, func(): ui._campaign_action("lineage", id), 17) if C.LINEAGE_TREES.has(id) else null
 			if tree != null: ui.press_tag(tree, "lineage", id)
-			_row(ui, column, C.ADMIRALS[id].n, "%s. %s" % [C.ADMIRALS[id].doc, m.right.left(1).to_upper() + m.right.substr(1)], _put(_gauge(ui, (m.done + m.f) / m.cells, "%d/%d" % [m.done, m.cells]), [tree]))
+			_row(ui, column, C.ADMIRALS[id].n, "%s. %s" % [C.ADMIRALS[id].doc, m.right.left(1).to_upper() + m.right.substr(1)], _put(_gauge(ui, (m.done + fmod(m.f, 1.0)) / m.cells, "%d/%d" % [m.done, m.cells]), [tree]))
 
 static func _cores(ui, column: Control, _career) -> void:
 	var C = ui.C
@@ -147,7 +146,7 @@ static func _last_fleet(ui, column: Control, career) -> void:
 	var run: Dictionary = (_wins(C, career) + [{}])[0]
 	var build: Dictionary = Career.build_of(run)
 	_section(ui, column, "Last winning fleet", "Threat %d clear" % build.heat.score if build.v > 0 else "", &"good")
-	if run.is_empty(): column.add_child(_say(ui, "No winning fleet yet. Win a run and its fleet is kept here.")); return
+	if run.is_empty(): column.add_child(_say(ui, "No winning fleet on record." if C.META.stats.wins > 0 else "No winning fleet yet. Win a run and its fleet is kept here.")); return
 	var lead: String = run.flagship if run.flagship != "" else run.title_name
 	var escorts := {}; var outlines: Control = ui.flow(10)
 	for ship in build.fleet.filter(func(x): return x.get("survived") and C.HULLS.has(x.get("hull"))):
@@ -158,12 +157,12 @@ static func _last_fleet(ui, column: Control, career) -> void:
 		outlines.add_child(_picture(ui, Kit.silhouette(HT.code_for(hull.fac, hull.cls)), 112 if flag else 72, 30, GS.TEXT if flag else GS.TEXT2))
 	for n in escorts: lead += " + " + ("%dx " % escorts[n] if escorts[n] > 1 else "") + T3.title_case(n)
 	var facts: Control = _put(ui.hbox(12), [Kit.label(C.FACTIONS[run.fac].n, 17, ui.k, Kit.faction_accent(run.fac), GS.sheet_medium())])
-	if C.BOONS.has(build.top_boon.get("id")): facts.add_child(T3.stat_pill("", C.BOONS[build.top_boon.id].n, &"neutral", "nova", ui.k, "Triggered %d times in the run." % build.top_boon.get("count", 0)))
+	if C.BOONS.has(build.top_boon.get("id")): facts.add_child(T3.stat_pill("", C.BOONS[build.top_boon.id].n, &"neutral", "nova", ui.k, "Triggered %d time%s in the run." % [build.top_boon.get("count", 0), "" if build.top_boon.get("count", 0) == 1 else "s"]))
 	if build.v == 0: facts.add_child(_say(ui, "Won before fleets were recorded."))
 	_put(column, [Kit.label(lead, 22, ui.k, GS.TEXT, GS.sheet_medium(), true, 260), outlines, facts])
 
 static func _factions(ui, column: Control, career) -> void:
-	var C = ui.C
+	var C = ui.C; var next: String = _next(C, career).fac
 	_section(ui, column, "6-faction mastery", "Threat seals and feats")
 	for f in C.RUN_FACTIONS:
 		var top := _best(C, career, f)
@@ -174,13 +173,12 @@ static func _factions(ui, column: Control, career) -> void:
 		var side: Control = _put(ui.hbox(6), SEALS.map(func(s): return _seal(ui, s, top >= s[0], 26)) + [_block(ui, Color.TRANSPARENT, 4, 4)]
 			+ feats.map(func(x): return _block(ui, T3.colour(&"good" if has.call(x) else &"edge"), 20, 8, "%s: %s" % [x.n, x.d]))
 			+ [_say(ui, "%d/3" % have, &"good" if have > 0 else &"text_dim", false, GS.num())])
-		_row(ui, column, C.FACTIONS[f].n, ", ".join(won), side, _block(ui, Kit.faction_accent(f), 4, 22), Kit.faction_accent(f) if f == _next(C, career).fac else Color.TRANSPARENT)
+		_row(ui, column, C.FACTIONS[f].n, ", ".join(won), side, _block(ui, Kit.faction_accent(f), 4, 22), Kit.faction_accent(f) if f == next else Color.TRANSPARENT)
 	var legend := SEALS.map(func(s): return _put(ui.hbox(6), [_seal(ui, s, true, 20), _say(ui, "%s T%d" % [s[1], s[0]], &"text_dim", false)]))
 	_put(column, [_block(ui, Color.TRANSPARENT, 1, 12), _put(ui.flow(12), legend)])
 
 static func _records(ui, column: Control, career) -> void:
-	var C = ui.C
-	var goal := _next(C, career); var medals: Dictionary = career.P.medals
+	var C = ui.C; var goal := _next(C, career); var medals: Dictionary = career.P.medals
 	var core: String = C.PATRONS.keys().reduce(func(a, b): return b if C.favourOf(b) > C.favourOf(a) else a)
 	var full: int = C.FAVOUR_TIERS.back().at; var won: int = C.RUN_FACTIONS.filter(func(f): return _best(C, career, f) >= 0).size()
 	var rows := [["First Hollow Sun clear", mini(1, won), 1], ["Clear a sector without losing a ship", int(medals.has("unbroken")), 1],

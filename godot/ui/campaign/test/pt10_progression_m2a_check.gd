@@ -52,11 +52,15 @@ func _run() -> void:
 	await _fresh()
 	await _veteran()
 	await _older_wins()
+	await _off_record()
 	await _goals()
 	await _renown()
 	await _orders()
 	await _hovers()
 	await _orphans()
+	await _focus()
+	await _mastery()
+	await _receipt()
 	await _exits()
 	Scale.set_player(1.0)
 	ui.queue_free()
@@ -169,6 +173,7 @@ func _routes() -> void:
 					var tag := "%s %s at %s x%s" % ["veteran" if veteran else "fresh", tab, window, scale_k]
 					check(_tabs().map(func(b): return [b.text, b.get_meta("press_arg", "")]) == TABS.keys().map(func(n): return [n, TABS[n]]), "%s: three tabs (%s)" % [tag, _tabs().map(func(b): return b.text)])
 					check(C.prog_tab == tab and _lit() == ROUTES[tab], "%s: opens %s, shows %s" % [tag, ROUTES[tab], _lit()])
+					check(_focused() == ROUTES[tab], "%s: the open tab has the focus (%s)" % [tag, _focused()])
 					var heads := _shown("Label").filter(func(l): return l.text in COLUMNS[ROUTES[tab]])
 					check(heads.size() == 2 and absf(heads[0].global_position.y - heads[1].global_position.y) <= 1 and heads[0].global_position.x + 200 < heads[1].global_position.x, "%s: two columns stand side by side" % tag)
 					_fits(tag)
@@ -261,6 +266,18 @@ func _older_wins() -> void:
 	words = _words()
 	check(words.has("Threat 3 clear") and words.has("Veteran Threat 3") and not words.has("Won before fleets were recorded."), "a recorded win after the older ones is the last fleet (%s)" % [words])
 	check(_row("Cold Archive") != null and _row("Winning fleet") != null and _marks("The Chorus")[0] == [true, false, false, false], "and the older winner keeps its own row and seal")
+
+
+# Forty later losses push a win out of the run history. Its seal stays, and the page does not claim there never was one.
+func _off_record() -> void:
+	_reset()
+	_fly(1, "nekhet", ["h_flag", "h_hunted"], [_ship("a", "d_harvester", "Cold Archive")])
+	for i in 40: _fly(2 + i, "vex", [], [_ship("a", "penitent", "Lead")], "standard", false)
+	check(not story.career.P.history.any(func(run): return run.victory), "the win has left the history")
+	await _open("fallen")
+	var words := _words()
+	check(words.has("No winning fleet on record.") and not words.any(func(t): return t.begins_with("No winning fleet yet")), "a win that left the history is off the record, not denied")
+	check(_marks("Eclipse")[0] == [true, true, false, false], "and it keeps its seals")
 
 
 func _goals() -> void:
@@ -394,6 +411,131 @@ func _orphans() -> void:
 func _loose() -> int: return int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 
 
+# ---------------------------------------------------------------- 5: the open tab is the one with the focus
+func _focused() -> String:
+	var at := root.gui_get_focus_owner()
+	return at.text if at is Button else ""
+
+
+func _tab(title: String) -> Button:
+	for b in _tabs(): if b.text == title: return b
+	return null
+
+
+# Real clicks and real Enter presses. A tab switch that sent the focus back to the first tab made two tabs look picked.
+func _focus() -> void:
+	_veteran_profile(false)
+	await _open("variants")
+	if _tabs().size() != 3: check(false, "there are three tabs to press"); return
+	for title in ["Doctrine", "Triumphs", "Armory", "Triumphs", "Doctrine", "Armory"]:
+		var at := _tab(title).get_global_rect().get_center()
+		for down in [true, false]:
+			var click := InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = down
+			click.position = at
+			click.global_position = at
+			root.push_input(click, true)
+			await process_frame
+		for i in 5: await process_frame
+		check(_lit() == title and _focused() == title, "a click on %s lights it and gives it the focus (%s, %s)" % [title, _lit(), _focused()])
+		check(not _tab(title).has_focus(true), "a click on %s shows no keyboard ring" % title)
+	for title in ["Doctrine", "Triumphs", "Armory"]:
+		_tab(title).grab_focus()
+		for press in 2:
+			for down in [true, false]:
+				var enter := InputEventKey.new()
+				enter.keycode = KEY_ENTER
+				enter.physical_keycode = KEY_ENTER
+				enter.pressed = down
+				root.push_input(enter, true)
+				await process_frame
+			for i in 5: await process_frame
+			check(_lit() == title and _focused() == title and _tab(title).has_focus(true), "Enter %d on %s keeps the ring on it (%s, %s)" % [press + 1, title, _lit(), _focused()])
+
+
+# ---------------------------------------------------------------- 6: a mastery gauge says what its label says
+# [the level the label names, how full the gauge is] of one admiral's row.
+func _climb(id: String) -> Array:
+	var row := _row(C.ADMIRALS[id].n)
+	var said := _words(row).filter(func(t): return t.ends_with("/11"))
+	var gauges := _shown("Panel", row).filter(func(p): return p.has_meta("t3_fill"))
+	if said.size() != 1 or gauges.size() != 1:
+		check(false, "%s has one label and one gauge (%s, %d)" % [id, said, gauges.size()])
+		return [-1, -1.0]
+	return [int(said[0].get_slice("/", 0)), float(gauges[0].get_meta("t3_fill", -1.0))]
+
+
+func _choose(id: String, evolution: bool) -> void:
+	for i in 3: C.lineagePick(C.lineageNodes(id).filter(func(n): return n.state == "available")[0]["key"])
+	if evolution: check(C.lineagePick(id + ":cap:0"), "%s takes a Command evolution" % id)
+
+
+func _mastery() -> void:
+	var ids: Array = C.ADMIRALS.keys()
+	var top: float = C.LINEAGE_XP[-1]
+	for evolution in [false, true]:
+		# Both sides of every level and the middle of each, in rising order, one admiral each. With an evolution, from level 8 up.
+		var values := []
+		for level in C.LINEAGE_XP.size():
+			var at: float = C.LINEAGE_XP[level]
+			var next: float = C.LINEAGE_XP[level + 1] if level + 1 < C.LINEAGE_XP.size() else at + 40.0
+			for xp in [at, at + 1, floorf((at + next) / 2), next - 1]:
+				if not values.has(xp) and (level >= 8 or not evolution): values.append(xp)
+		check(values.size() >= (14 if evolution else 40), "the sweep reaches every level (%s)" % [values])
+		var last := 0.0
+		for from in range(0, values.size(), ids.size()):
+			_reset()
+			var group := values.slice(from, from + ids.size())
+			for i in group.size():
+				C.META.mastery[ids[i]] = group[i]
+				if evolution: _choose(ids[i], true)
+			await _open("mastery")
+			for i in group.size():
+				var xp: float = group[i]
+				var now := _climb(ids[i])
+				var tag := "%s at %d XP%s: %s" % [ids[i], xp, " with an evolution" if evolution else "", now]
+				check(now[0] == C.masteryLevel(ids[i]) and now[1] >= now[0] / 11.0 - 0.0001 and now[1] < (now[0] + 1) / 11.0 - 0.0001, tag + ", the gauge stands in the level its label names")
+				check(now[1] >= last - 0.0001, tag + ", the gauge never falls as XP rises")
+				check((now[1] > 0.9999) == (evolution and xp >= top), tag + ", full only at the last level")
+				if not evolution and xp >= C.LINEAGE_XP[8]: check(now[0] == 8 and is_equal_approx(now[1], 8 / 11.0), tag + ", waits at 8 for the choice")
+				last = now[1]
+	for xp in [C.LINEAGE_XP[8], C.LINEAGE_XP[8] + 40]:
+		_reset()
+		C.META.mastery.vex = float(xp)
+		_choose("vex", false)
+		await _open("mastery")
+		var before := _climb("vex")
+		check(before[0] == 8 and is_equal_approx(before[1], 8 / 11.0), "level 8 before the evolution fills 8 of 11 (%s)" % [before])
+		check(C.lineagePick("vex:cap:0"), "the evolution can be taken")
+		await _open("mastery")
+		var after := _climb("vex")
+		check(after[1] >= before[1] and (xp != C.LINEAGE_XP[8] or after == before), "and taking it never drains the gauge (%s to %s)" % [before, after])
+
+
+# ---------------------------------------------------------------- 7: the debrief's own buttons say where they lead
+func _receipt() -> void:
+	for playtest in [false, true]:
+		for case in [["legacy", "View Legacy Upgrades", "LEGACY UPGRADES"], ["variants", "View Hull Rewards", "HULL VARIANTS"]]:
+			_reset(playtest)
+			C.newRun("vex", "sunward")
+			C.endRun(false)
+			for i in 6: await process_frame
+			var tag := "%s receipt, %s: " % ["playtest" if playtest else "shipped", case[0]]
+			check(C.page.kind == "end", tag + "the debrief is open (%s)" % C.page.kind)
+			ui.debrief.open_detail("renown")
+			for i in 4: await process_frame
+			var orders := _shown("Button", ui.debrief.overlay)
+			check(not orders.any(func(b): return b.text.to_lower().contains("doctrine")), tag + "no button promises Doctrine and opens Armory (%s)" % [orders.map(func(b): return b.text)])
+			var found := orders.filter(func(b): return b.get_meta("press_act", "") == "progTab" and b.get_meta("press_arg", "") == case[0])
+			if found.size() != 1: check(false, tag + "one button leads there (%d)" % found.size()); continue
+			check(found[0].text == case[1] or (not playtest and found[0].text == "Spend Renown"), tag + "it says '%s'" % found[0].text)
+			found[0].pressed.emit()
+			for i in 6: await process_frame
+			check(C.page.kind == "legacy" and C.prog_tab == case[0] and _lit() == "Armory" and _focused() == "Armory", tag + "it opens Armory (%s, %s, %s)" % [C.prog_tab, _lit(), _focused()])
+			check(_words().has(case[2]), tag + "%s is on the page" % case[2])
+
+
 func _exits() -> void:
 	_veteran_profile(true)
 	for tab in ["mastery", "favour", "heat"]:
@@ -403,7 +545,7 @@ func _exits() -> void:
 		check(C.page.kind == "lineage" and C.page.data.id == "vex", "%s: View lineage tree opens Vex's tree" % tab)
 		ui.esc_back()
 		for i in 4: await process_frame
-		check(C.page.kind == "legacy" and _lit() == "Doctrine", "%s: and Back returns to Doctrine" % tab)
+		check(C.page.kind == "legacy" and _lit() == "Doctrine" and _focused() == "Doctrine", "%s: and Back returns to Doctrine, focus and all (%s)" % [tab, _focused()])
 	for ask in _tabs().filter(func(b): return b.text == "Triumphs"): ask.pressed.emit()
 	for i in 4: await process_frame
 	check(C.prog_tab == "fallen", "a tab press opens its pillar")
