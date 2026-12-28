@@ -314,34 +314,49 @@ static func _near_flight_box(p: Vector3, lo: Vector3, hi: Vector3, margin: float
 	return p.x >= lo.x - margin and p.x <= hi.x + margin and p.z >= lo.z - margin and p.z <= hi.z + margin
 
 
-# Bow and strike point in the final root's frame. Sample the fitted triangles
-# during the approach so the target's yaw, breathing, band and idle drift count.
-static func _ram_gap(sv: ShipView, target_ref: WeakRef, finish: Transform3D) -> Vector3:
+# Project both rims at the live pitch and yaw. The full height bounds keep
+# a tilted horn inside its envelope. Height never steers the charge.
+static func _ram_rim(outline: PackedVector2Array, box: AABB, pose: Transform3D) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for y: float in [box.position.y, box.end.y]:
+		for p: Vector2 in outline:
+			var v := pose * Vector3(p.x, y, p.y)
+			points.append(Vector2(v.x, v.z))
+	return Geometry2D.convex_hull(points)
+
+
+# The first contact of two convex rims sliding along X is a vertex of
+# either rim meeting an edge of the other at the same Z.
+static func _ram_clearance(a: PackedVector2Array, b: PackedVector2Array) -> float:
+	var gap := INF
+	for side in 2:
+		var edges := a if side == 0 else b
+		var vertices := b if side == 0 else a
+		for i in edges.size() - 1:
+			var p := edges[i]
+			var q := edges[i + 1]
+			if absf(p.y - q.y) < 0.000001:
+				continue
+			for v: Vector2 in vertices:
+				if v.y < minf(p.y, q.y) or v.y > maxf(p.y, q.y):
+					continue
+				var d := v.x - lerpf(p.x, q.x, (v.y - p.y) / (q.y - p.y))
+				gap = minf(gap, d if side == 0 else -d)
+	return maxf(gap - 0.001, 0.0) if gap < ShipView.HT.HEX_ACROSS else 0.0  # Allow for triangle snapping.
+
+
+static func _ram_gap(prepare: bool, sv: ShipView, target_ref: WeakRef, finish: Transform3D) -> float:
 	var target := target_ref.get_ref() as ShipView
 	if target == null or target.dead or not is_instance_valid(target.hull) or target.attach == null:
-		return Vector3.ZERO
+		return 0.0
 	if not is_instance_valid(sv) or not is_instance_valid(sv.hull) or sv.attach == null:
-		return Vector3.ZERO
-	var bow := sv._jet_motion() * (sv.attach.bow as Vector3)
+		return 0.0
+	var a := sv.ram_outline(prepare)
+	var b := a if is_same(sv.attach.tm, target.attach.tm) else target.ram_outline(prepare)
+	if prepare or a.is_empty() or b.is_empty():
+		return 0.0
 	var plate := finish.affine_inverse() * target.transform * target._jet_motion()
-	var inv := plate.affine_inverse()
-	var out := inv.basis * Vector3.LEFT
-	var hit: Dictionary = target.attach.surface(inv * bow, out)
-	if hit.is_empty():
-		# A tall prow can pass above or below the victim. Keep the ray parallel
-		# to the charge so it hits the facing plate, never the deck behind it.
-		hit = target.attach.surface(target.attach.c, out)
-	if hit.is_empty():
-		var nearest := INF
-		for p: Vector3 in target.attach.sp:
-			var d := (plate * p).distance_squared_to(bow)
-			if d < nearest:
-				nearest = d
-				hit = {"p": p}
-	if hit.is_empty():
-		return Vector3.ZERO
-	var gap := plate * (hit["p"] as Vector3) - bow
-	return gap if gap.x > 0.0001 and gap.length() < ShipView.HT.HEX_ACROSS else Vector3.ZERO
+	return _ram_clearance(_ram_rim(a, sv.attach.box, sv._jet_motion()), _ram_rim(b, target.attach.box, plate))
 
 
 # One adapter from the rules route to the rendered preview and the played glide.

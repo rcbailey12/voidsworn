@@ -34,7 +34,7 @@ func _check(ok: bool, why: String) -> void:
 		failures += 1
 
 
-# Use the game's lengths and triangle ray service without the local art pack.
+# Use the game's lengths and triangle service without the local art pack.
 # The beam is deliberately narrower than the clearance envelope. A projected
 # clearance box or a half-length guess will both miss the broadside plate.
 func _ship(row: Dictionary) -> SV:
@@ -54,29 +54,44 @@ func _ship(row: Dictionary) -> SV:
 	sv.add_child(sv.hull_pivot)
 	sv.hull = Node3D.new()
 	sv.hull_pivot.add_child(sv.hull)
-	sv.hull.position = sv.foot_shift
+	sv.hull_lift = float(HT.HULL_LIFT.get(sv.code, 0.0))
+	sv.hull_base = Vector3.UP * sv.hull_lift
+	sv.hull.position = sv.foot_shift + sv.hull_base
 	sv.ring = MeshInstance3D.new()
 	sv.add_child(sv.ring)
-	var box := BoxMesh.new()
-	box.size = Vector3(1.0, 0.2, 0.22) * sv.L
-	var hull := HULL.new()
-	hull.c = sv.foot_shift
-	hull.box = AABB(hull.c - box.size * 0.5, box.size)
-	hull.tm = TriangleMesh.new()
-	var arrays := box.get_mesh_arrays()
-	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var faces := PackedVector3Array()
-	for index: int in arrays[Mesh.ARRAY_INDEX]:
-		faces.append(vertices[index] + hull.c)
-	_check(hull.tm.create_from_faces(faces), "fixture triangles")
-	hull._find_bow()
-	sv.attach = hull
+	var size := Vector3(1.0, 0.2, 0.22) * sv.L
+	_fit_boxes(sv, [AABB(sv.hull.position - size * 0.5, size)])
 	return sv
 
 
-func _death(sv: SV) -> void:
+func _fit_boxes(sv: SV, boxes: Array) -> void:
+	var hull := HULL.new()
+	hull.box = boxes[0]
+	hull.tm = TriangleMesh.new()
+	var faces := PackedVector3Array()
+	for bounds: AABB in boxes:
+		hull.box = hull.box.merge(bounds)
+		var box := BoxMesh.new()
+		box.size = bounds.size
+		if boxes.size() > 1:  # Exercise the large-mesh worker and multiple projection batches.
+			box.subdivide_width = 20
+			box.subdivide_depth = 20
+			box.subdivide_height = 20
+		var arrays := box.get_mesh_arrays()
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		for index: int in arrays[Mesh.ARRAY_INDEX]:
+			faces.append(vertices[index] + bounds.get_center())
+	hull.c = hull.box.get_center()
+	hull.tri_count = faces.size() / 3
+	_check(hull.tm.create_from_faces(faces), "fixture triangles")
+	hull._find_bow()
+	sv.attach = hull
+
+
+func _death(sv: SV, at := 25000.0, split := 0.22) -> void:
 	var clock := Clock.new()
-	clock.now = sv._bob_time
+	sv._ram_hit_at = at
+	clock.now = at + 0.08
 	sv.fx_clock = clock
 	sv.dead = true
 	var retired := Node.new()
@@ -89,17 +104,37 @@ func _death(sv: SV) -> void:
 	var frozen := sv._jet_motion()
 	ship.set_meta("death_hull_motion", frozen)
 	ship.set_meta("death_poses", [{"pose": frozen}])
-	ship.set_meta("death_split", clock.now + 0.35)
+	ship.set_meta("death_split", at + split)
 	sv.ram_death_rebound(ship)
-	for i in 21:
+	var prior := sv._ram_offset.length()
+	_check(prior > 0.0 and clock.tick.is_valid(), "no snap at high clock %.0f" % at)
+	for i in 24:
 		clock.now += 1.0 / 60.0
 		if clock.tick.is_valid():
 			var step := clock.tick
 			clock.tick = Callable()
 			step.call()
+			_check(sv._ram_offset.length() < prior, "fatal return progresses")
+			prior = sv._ram_offset.length()
 	var pose: Transform3D = ship.get_meta("death_poses", [])[0].pose
 	var motion: Transform3D = ship.get_meta("death_hull_motion", Transform3D.IDENTITY)
-	_check(sv._ram_offset == Vector3.ZERO and pose.origin.length() < 0.001 and motion.is_equal_approx(pose), "wreck settled before split")
+	_check(sv._ram_hit_at == INF and sv._ram_offset == Vector3.ZERO and pose.origin.length() < 0.001 and motion.is_equal_approx(pose), "wreck settled before split")
+	# The effect queue drains even if a new battle has already freed the view.
+	var gone := SV.new()
+	gone.fx_clock = clock
+	gone.hull = Node3D.new()
+	gone.add_child(gone.hull)
+	gone._ram_offset = reach
+	gone._ram_contact = reach
+	gone._ram_hit_at = clock.now
+	ship.set_meta("death_split", clock.now + 0.35)
+	gone.ram_death_rebound(ship)
+	gone.free()
+	var pending := clock.tick
+	clock.tick = Callable()
+	_check(pending.is_valid(), "callback survives attacker teardown")
+	pending.call()
+	_check(not clock.tick.is_valid(), "no further tick on a freed attacker")
 	sv.fx_clock = null
 	clock.free()
 
@@ -154,23 +189,51 @@ func _fly(a: SV, b: SV, across: bool, count := 3, calm := false, lethal := false
 	if calm:
 		_check(reach == Vector3.ZERO, tag + " calm contact")
 	else:
-		var bow := a.transform * a._jet_motion() * (a.attach.bow as Vector3)
-		var plate: AABB = b.transform * (b.attach.box as AABB)
-		var gap := plate.position.x - bow.x
-		if plate.position.x <= bow.x - reach.x + 0.0001:
+		var front := (a.transform * a._jet_motion() * (a.attach.box as AABB)).end.x
+		var plate: AABB = b.transform * b._jet_motion() * (b.attach.box as AABB)
+		var gap := plate.position.x - front
+		_check(reach.y == 0.0 and reach.z == 0.0 and reach.x >= 0.0, tag + " charge axis")
+		if gap + reach.x <= 0.0001:
 			_check(reach.length() <= 0.0002, tag + " already touching")
 		else:
-			_check(gap >= -0.0001 and gap <= 0.5 and plate.grow(0.501).has_point(bow), tag + " gap %.4f" % gap)
+			_check(gap >= -0.0001 and gap <= 0.5, tag + " gap %.4f" % gap)
 	a.ram_hit()
 	a._step_motion(0.08)
 	if reach.length() > 0.001:
 		_check(a._ram_offset.length() > 0.0 and a._ram_offset.length() < reach.length(), tag + " rebound at kill hold")
 	if lethal:
-		_death(a)
+		if a.hull_pivot == null:
+			_death(a, 45000.0, 0.6)
+		else:
+			_death(a)
 	else:
 		a._step_motion(0.341)
 		_check(a._ram_offset == Vector3.ZERO and a.position == finish and a.cur_yaw == 0.0, tag + " settled")
 	cases += 1
+
+
+# Independent separating-axis distances of the two box fixtures in the board plane.
+func _box_contact(a: SV, b: SV, tag: String) -> void:
+	var aa := a.transform * a._jet_motion()
+	var bb := b.transform * b._jet_motion()
+	var separation := -INF
+	for normal: Vector3 in [aa.basis.x, aa.basis.z, bb.basis.x, bb.basis.z]:
+		var axis := normal.normalized()
+		var front := -INF
+		var tail := INF
+		var near := INF
+		var far := -INF
+		for i in 8:
+			var ax := axis.dot(aa * (a.attach.box as AABB).get_endpoint(i))
+			var bx := axis.dot(bb * (b.attach.box as AABB).get_endpoint(i))
+			front = maxf(front, ax)
+			tail = minf(tail, ax)
+			near = minf(near, bx)
+			far = maxf(far, bx)
+		separation = maxf(separation, maxf(near - front, tail - far))
+	var reach := a.hull_pivot.basis * a._ram_offset
+	_check(reach.x > 0.0 and absf(reach.y) < 0.0001 and absf(reach.z) < 0.0001, tag + " axial contact")
+	_check(separation >= -0.0001 and separation <= 0.5, tag + " projected separation %.4f" % separation)
 
 
 func _angled(a: SV, b: SV) -> void:
@@ -192,15 +255,53 @@ func _angled(a: SV, b: SV) -> void:
 	b.hull.position.y += 4.0
 	a.hull_pivot.rotation.y = 0.08  # An earlier hit is still turning the drawn hull.
 	a._step_motion(a.path_dur)
-	var bow := a.transform * a._jet_motion() * (a.attach.bow as Vector3)
-	var local := (b.transform * b._jet_motion()).affine_inverse() * bow
-	var box: AABB = b.attach.box
-	_check(box.grow(0.001).has_point(local) and not box.grow(-0.001).has_point(local), "oblique contact on moved plating")
+	_box_contact(a, b, "oblique contact on moved plating")
 	_check(a.position == battle.board.hex_world(0, 1) and is_equal_approx(a.cur_yaw, yaw), "nonzero facing")
 	a.ram_hit()
 	a._step_motion(0.43)
 	_check(a._ram_offset == Vector3.ZERO and is_equal_approx(a.hull_pivot.rotation.y, 0.08), "pivot preserved after rebound")
 	a.hull_pivot.rotation.y = 0.0
+
+
+func _profiles(roster: Dictionary) -> void:
+	var a := _ship(roster["glasswrights|Cruiser"])
+	var b := _ship(roster["sunward|Cruiser"])
+	# Tips 6.2 units ahead of the notch. The facing plate lies below the
+	# centreline ray, and the tower behind it must never set the reach.
+	_fit_boxes(a, [AABB(Vector3(-8, -1, -2), Vector3(10, 2, 4)),
+		AABB(Vector3(2, -1, -2), Vector3(6.2, 2, 0.5)), AABB(Vector3(2, -1, 1.5), Vector3(6.2, 2, 0.5))])
+	_fit_boxes(b, [AABB(Vector3(-6, -1, -3), Vector3(11, 0.1, 6)), AABB(Vector3(4, -1, -3), Vector3(2, 4, 6))])
+	_check((a.attach.bow as Vector3).x <= 2.001, "centreline falls between the horns")
+	var path := [{"q": 1, "r": 0, "f": 0}]
+	battle.views = {"a": a, "b": b}
+	b.snap_to(battle.board.hex_world(2, 0), 0.0)
+	var plan: Dictionary = battle._glide_plan_data(a, a.u, path, true, "b")
+	plan.opts.duration = 0.2  # Brisk playback can overlap coil and reach.
+	a.play_glide(plan.steps, plan.unit_s, plan.opts)
+	_check(a._ram_task >= 0 and b._ram_task >= 0, "outlines scheduled at ignition")
+	a._step_motion(a.path_dur * a.gl_tm0 / a.gl_T)
+	_check(absf(a._ram_offset.x + 0.02 * a.L) < 0.001, "coil survives a short charge")
+	a._step_motion(a.path_dur)
+	_check(a._ram_task == -1 and b._ram_task == -1, "outline workers joined at contact")
+	var clearance := b.position.x - 6.0 - (a.position.x + 8.2 + a._ram_offset.x)
+	_check(clearance >= -0.001 and clearance < 0.5, "horn tips meet low plate %.4f" % clearance)
+	a.free()
+	b.free()
+	var ring := _ship(roster["eclipse|Destroyer"])
+	var long_ship := _ship(roster["sunward|Dreadnought"])
+	for on_bow: bool in [false, true]:
+		ring.snap_to(Vector3.ZERO, 0.0)
+		var yaw := SV.yaw_of(1)
+		var struck: Vector3 = battle.board.hex_world(2, 0)
+		long_ship.snap_to(struck - (Basis(Vector3.UP, yaw).x * HT.HEX_ACROSS if on_bow else Vector3.ZERO), yaw)
+		battle.views = {"a": ring, "b": long_ship}
+		plan = battle._glide_plan_data(ring, ring.u, path, true, "b")
+		ring.play_glide(plan.steps, plan.unit_s, plan.opts)
+		ring._step_motion(ring.path_dur)
+		_box_contact(ring, long_ship, "two-hex bow=%s" % on_bow)
+		_check(is_equal_approx(ring.hull.position.y, 5.15), "D20_23 retains its lift")
+	ring.free()
+	long_ship.free()
 
 
 func _run() -> void:
@@ -214,6 +315,7 @@ func _run() -> void:
 		if HT.AI_HULLS.has(key) and not roster.has(key):
 			roster[key] = row
 	_check(roster.size() >= 31, "six complete fleets")
+	_profiles(roster)
 	for row: Dictionary in roster.values():
 		var a := _ship(row)
 		for other: Dictionary in roster.values():
@@ -253,11 +355,11 @@ func _run() -> void:
 	battle.views = {"a": direct, "b": victim}
 	var plan: Dictionary = battle._glide_plan_data(direct, direct.u, [{"q": 1, "r": 0, "f": 0}], true, "b")
 	var sample_gap: Callable = plan.opts.ram_gap
-	_check((sample_gap.call() as Vector3).x > 0.0, "direct hull reaches the target")
+	_check(float(sample_gap.call(false)) > 0.0, "direct hull reaches the target")
 	victim.hull.free()
-	_check(sample_gap.call() == Vector3.ZERO, "retired target hull ignored")
+	_check(sample_gap.call(false) == 0.0, "retired target hull ignored")
 	victim.free()
-	_check(sample_gap.call() == Vector3.ZERO, "retired target ignored")
+	_check(sample_gap.call(false) == 0.0, "retired target ignored")
 	_fly(direct, cruiser, true, 1, false, true)
 	direct.free()
 	_check(rng == battle.api.R.rng.rng_s, "rules RNG changed")

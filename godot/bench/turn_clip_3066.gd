@@ -230,7 +230,7 @@ func _path(name: String) -> Array:
 
 
 func _ram_spec(cls: String) -> Dictionary:
-	var fac := str(args.get("faction", "sunward"))
+	var fac := HT.FactionIds.canon(args.get("faction", "sunward"))
 	if HT.code_for(fac, cls).is_empty():   # fleets without battleships receive a Sunward charge
 		fac = "sunward"
 	if _rules_cache == null:

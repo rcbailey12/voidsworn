@@ -595,6 +595,7 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	_join_ram_outline()
 	_clear_silhouette(true)
 	# The dummy renderer can query instance shader parameters during hull teardown,
 	# after a damaged mesh's surface materials have been freed. Detach the render
@@ -2796,6 +2797,9 @@ var _ram_gap := Callable()
 var _ram_offset := Vector3.ZERO
 var _ram_contact := Vector3.ZERO
 var _ram_hit_at := INF
+var _ram_task := -1
+var _ram_result := [PackedVector2Array()]
+var _ram_mesh: TriangleMesh
 const RAM_RETURN := 0.420
 var gl_final_yaw := 0.0
 var gl_motion_time := 0.0
@@ -2901,6 +2905,8 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	path_yaws = []
 	prepare_glide(steps, unit_s, opts, bool(opts.get("charge", false)))
 	_ram_gap = opts.get("ram_gap", Callable())
+	if _ram_run and not calm and _ram_gap.is_valid():
+		_ram_gap.call(true)
 	_ram_hit_at = INF
 	_ram_offset = Vector3.ZERO
 	gl_p = 0.0
@@ -4789,6 +4795,40 @@ func _trace_motion_cpu(start_us: int, flying: bool) -> void:
 	live_cpu_trace.call("ship.%s[%s/%s]" % ["flight" if flying else "idle", u.get("id", ""), code], start_us, end_us)
 
 
+# Start the projection with ignition. Only the CPU triangle tree and a private
+# result slot travel to the worker. A convex hull of batches keeps every extreme.
+static func _project_ram(mesh: TriangleMesh, result: Array) -> void:
+	var points := PackedVector2Array()
+	for p: Vector3 in mesh.get_faces():
+		points.append(Vector2(p.x, p.z))
+		if points.size() == 8192:
+			points = Geometry2D.convex_hull(points)
+	result[0] = Geometry2D.convex_hull(points)
+
+
+func _join_ram_outline() -> void:
+	if _ram_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_ram_task)
+		_ram_task = -1
+		_ram_mesh.set_meta("ram_outline", _ram_result[0])
+		_ram_mesh = null
+
+
+func ram_outline(prepare: bool) -> PackedVector2Array:
+	var mesh: TriangleMesh = attach.tm
+	if mesh == null or (prepare and mesh == _ram_mesh):
+		return PackedVector2Array()
+	_join_ram_outline()
+	if not mesh.has_meta("ram_outline"):
+		if prepare and int(attach.tri_count) > 1000:
+			_ram_mesh = mesh
+			_ram_task = WorkerThreadPool.add_task(_project_ram.bind(mesh, _ram_result))
+			return PackedVector2Array()
+		_project_ram(mesh, _ram_result)
+		mesh.set_meta("ram_outline", _ram_result[0])
+	return mesh.get_meta("ram_outline", PackedVector2Array())
+
+
 # Only the drawn hull reaches past the ruled hex. Hold contact until battle plays the hit.
 func _ram_pose() -> Vector3:
 	var age := _bob_time - _ram_hit_at
@@ -4797,16 +4837,16 @@ func _ram_pose() -> Vector3:
 		return Vector3.ZERO
 	if not _ram_run:
 		return _ram_contact * (1.0 - smoothstep(0.0, RAM_RETURN, age))
-	var left := path_dur * (1.0 - gl_p)
-	if left < 0.18 and _ram_gap.is_valid():
-		var gap: Vector3 = _ram_gap.call()
-		var pivot := hull_pivot.basis if is_instance_valid(hull_pivot) else Basis.IDENTITY  # Direct children use root space.
-		return pivot.inverse() * gap * smoothstep(0.0, 0.18, 0.18 - left)
 	var seconds := path_dur / maxf(gl_T + 2.0 * gl_clear_lead, 0.001)
 	var t := (_gl_base_time(gl_p) - gl_tm0) * seconds
 	var coil := minf(0.30, gl_ign_u * seconds)
 	var lean := smoothstep(-coil, 0.0, t) if coil > 0.0 else 0.0
-	return Vector3.LEFT * (0.02 * L * lean * (1.0 - smoothstep(0.0, 0.15, t)))
+	var left := path_dur * (1.0 - gl_p)
+	var close_s := clampf((gl_T - gl_tm0) * seconds, 0.001, 0.18)
+	var pull := 0.02 * L * lean * (1.0 - smoothstep(0.0, minf(0.15, close_s), t))
+	var gap: float = _ram_gap.call(false) if left < close_s and _ram_gap.is_valid() else 0.0
+	var pivot := hull_pivot.basis if is_instance_valid(hull_pivot) else Basis.IDENTITY
+	return pivot.inverse() * Vector3.RIGHT * (gap * smoothstep(0.0, 1.0, 1.0 - left / close_s) - pull)
 
 
 func ram_hit() -> void:
@@ -4827,7 +4867,9 @@ func ram_death_rebound(ship) -> void:
 		return
 	var now := float(fx_clock.now)
 	var until := minf(_ram_hit_at + RAM_RETURN, float(ship.get_meta("death_split", INF)) - 0.02)
-	var remaining := _ram_contact * (1.0 - smoothstep(_ram_hit_at, until, now)) if not calm and now < until else Vector3.ZERO
+	var span := until - _ram_hit_at
+	var share := clampf((now - _ram_hit_at) / span, 0.0, 1.0) if not calm and span > 0.0 else 1.0
+	var remaining := _ram_contact * (1.0 - smoothstep(0.0, 1.0, share))
 	var delta := remaining - _ram_offset
 	_ram_offset = remaining
 	hull.position += delta
@@ -4836,8 +4878,16 @@ func ram_death_rebound(ship) -> void:
 	ship.set_meta("death_hull_motion", motion.translated(shift))
 	for part: Dictionary in ship.get_meta("death_poses", []):
 		part["pose"] = (part["pose"] as Transform3D).translated(shift)
-	if remaining != Vector3.ZERO:
-		fx_clock.later(now + 0.00001, ram_death_rebound.bind(ship))
+	if remaining == Vector3.ZERO:
+		_ram_hit_at = INF
+	else:
+		fx_clock.later(now + 0.00001, _ram_tick.bind(weakref(self), ship))
+
+
+static func _ram_tick(ref: WeakRef, ship) -> void:
+	var sv = ref.get_ref()
+	if is_instance_valid(sv):
+		sv.ram_death_rebound(ship)
 
 
 func _step_motion(dt: float) -> void:
