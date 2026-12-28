@@ -1,9 +1,10 @@
 extends SceneTree
 ## Issue 4957 (PT10 G4-3): Target card anchor layout cache verification.
 ## Proves exact rectangle parity with uncached placement across a seeded walk of hover,
-## pin, pan/ship move, ghost keepout, hull boxes, UI scale, viewport resize, card text/size,
-## pointer-over-card, and panel open/close transitions, with 0 searches at rest (including
-## repeat _layout calls), <= 1 search when an input changes, and clean leak-free teardown.
+## pin, pan/ship move, ghost keepout, hull boxes, UI scale, viewport resize, connected
+## rescaled refresh, subpixel ranking/rounding boundaries, card text/size, pointer-over-card,
+## and panel open/close transitions, with 0 searches at rest (including repeat _layout calls),
+## <= 1 search per frame when an input changes, and clean leak-free teardown.
 ## Run: godot --headless --path godot --script res://ui/battle/test/pt10_g4_3_target_card_cache_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -233,19 +234,40 @@ func _independent_uncached_rects(h: HUD, pin_at: Vector2, hov_at: Vector2, pin_b
 	return [pin_r, hov_r]
 
 
-func _sync_both(h_cached: HUD, h_ref: HUD, pin_at: Vector2, hov_at: Vector2, pin_box: Rect2, hov_box: Rect2,
-		tag: String, expect_max_searches := 1) -> void:
-	var s0 := h_cached.target_card_anchor_searches
-	h_cached._layout()
-	h_cached.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
-	h_cached._layout()
-	var d_searches := h_cached.target_card_anchor_searches - s0
+func _check_budget(h: HUD, tc_before: TargetCard, s0: int, c0: int, u0: int, max_s: int, tag: String) -> void:
+	var ds := h.target_card_anchor_searches - s0
+	var dc := h.target_card.anchor_search_count if h.target_card != tc_before else h.target_card.anchor_search_count - c0
+	var du := h.target_card_hull_searches - u0
+	_check(ds <= max_s and dc <= max_s and du <= max_s,
+		"%s: search budget <= %d (hud=%d card=%d hull=%d)" % [tag, max_s, ds, dc, du])
 
+
+func _check_rest(h: HUD, pin_at: Vector2, hov_at: Vector2, pin_box: Rect2, hov_box: Rect2, tag: String) -> bool:
+	var r_s0 := h.target_card_anchor_searches
+	var r_r0 := h.target_card_anchor_recomputes
+	var r_c0 := h.target_card.anchor_search_count
+	var r_u0 := h.target_card_hull_searches
+	for _rep in 3:
+		h._layout()
+		h.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
+	var ok := h.target_card_anchor_searches == r_s0 \
+		and h.target_card_anchor_recomputes == r_r0 \
+		and h.target_card.anchor_search_count == r_c0 \
+		and h.target_card_hull_searches == r_u0
+	_check(ok, "%s: 0 searches/recomputes at rest (s=%d r=%d c=%d u=%d)" % [
+		tag,
+		h.target_card_anchor_searches - r_s0,
+		h.target_card_anchor_recomputes - r_r0,
+		h.target_card.anchor_search_count - r_c0,
+		h.target_card_hull_searches - r_u0])
+	return ok
+
+
+func _check_parity(h_cached: HUD, h_ref: HUD, pin_at: Vector2, hov_at: Vector2, pin_box: Rect2, hov_box: Rect2, tag: String) -> void:
 	h_ref.invalidate_target_card_anchor_cache()
 	h_ref._layout()
 	h_ref.invalidate_target_card_anchor_cache()
 	h_ref.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
-
 	var indep := _independent_uncached_rects(h_ref, pin_at, hov_at, pin_box, hov_box)
 	var c_pin := h_cached.target_card.pinned_rect()
 	var c_hov := h_cached.target_card.hover_rect()
@@ -255,24 +277,20 @@ func _sync_both(h_cached: HUD, h_ref: HUD, pin_at: Vector2, hov_at: Vector2, pin
 		"%s: pinned rect parity (cached=%s ref=%s indep=%s)" % [tag, str(c_pin), str(r_pin), str(indep[0])])
 	_check(c_hov == r_hov and c_hov == indep[1],
 		"%s: hover rect parity (cached=%s ref=%s indep=%s)" % [tag, str(c_hov), str(r_hov), str(indep[1])])
-	_check(d_searches <= expect_max_searches,
-		"%s: search budget <= %d (got %d)" % [tag, expect_max_searches, d_searches])
 
-	# Resting frame check: repeat _layout and repeat anchor updates must run 0 searches and 0 recomputes.
-	var rest_s0 := h_cached.target_card_anchor_searches
-	var rest_r0 := h_cached.target_card_anchor_recomputes
-	var rest_c0 := h_cached.target_card.anchor_search_count
-	for _rep in 3:
-		h_cached._layout()
-		h_cached.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
-	_check(h_cached.target_card_anchor_searches == rest_s0
-		and h_cached.target_card_anchor_recomputes == rest_r0
-		and h_cached.target_card.anchor_search_count == rest_c0,
-		"%s: 0 searches and 0 recomputes at rest (searches=%d recomputes=%d card=%d)" % [
-			tag,
-			h_cached.target_card_anchor_searches - rest_s0,
-			h_cached.target_card_anchor_recomputes - rest_r0,
-			h_cached.target_card.anchor_search_count - rest_c0])
+
+func _sync_both(h_cached: HUD, h_ref: HUD, pin_at: Vector2, hov_at: Vector2, pin_box: Rect2, hov_box: Rect2,
+		tag: String, expect_max_searches := 1) -> void:
+	var tc0 := h_cached.target_card
+	var s0 := h_cached.target_card_anchor_searches
+	var c0 := tc0.anchor_search_count
+	var u0 := h_cached.target_card_hull_searches
+	h_cached._layout()
+	h_cached.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
+	h_cached._layout()
+	_check_budget(h_cached, tc0, s0, c0, u0, expect_max_searches, tag)
+	_check_parity(h_cached, h_ref, pin_at, hov_at, pin_box, hov_box, tag)
+	_check_rest(h_cached, pin_at, hov_at, pin_box, hov_box, tag)
 
 
 func _set_plate_box(h: HUD, id: String, r: Rect2) -> void:
@@ -280,6 +298,13 @@ func _set_plate_box(h: HUD, id: String, r: Rect2) -> void:
 		h.plates_root.set_ship(id, r.get_center(), {"odds": -1, "spent": false, "disabled": false, "crippled": false}, false, 100.0, h.k, 0, r)
 	else:
 		h.plates_root.set_ship(id, Vector2.ZERO, {}, false, 100.0, h.k, 0)
+
+
+func _standalone_uncached(tc: TargetCard, a: Vector2, box: Rect2, blockers: Array, vs: Vector2) -> Vector2:
+	var margin := tc.px(10)
+	var gap := tc.px(14)
+	var area := Rect2(Vector2(margin, margin), vs - Vector2(margin * 2.0, margin * 2.0))
+	return tc._place_rect(tc.hover_pill.size, a, box, area, blockers.duplicate(), gap).position.round()
 
 
 func _run() -> void:
@@ -307,14 +332,41 @@ func _run() -> void:
 	# ---------------------------------------------------------------- 1. Seeded differential walk (80 steps)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4957
-	var pin_at := Vector2(1080.0, 390.0)
-	var pin_box := Rect2(1030.0, 350.0, 100.0, 80.0)
-	var hov_at := Vector2(1460.0, 290.0)
-	var hov_box := Rect2(1410.0, 255.0, 100.0, 70.0)
-	var pinned := false
-	var hovered := false
-	var pin_var := 0
-	var hov_var := 0
+	var st := {
+		"use_rescaled": true,
+		"pin_at": Vector2(1080.0, 390.0),
+		"pin_box": Rect2(1030.0, 350.0, 100.0, 80.0),
+		"hov_at": Vector2(1460.0, 290.0),
+		"hov_box": Rect2(1410.0, 255.0, 100.0, 70.0),
+		"pinned": false,
+		"hovered": false,
+		"pin_var": 0,
+		"hov_var": 0,
+		"pin_info": _pin_info(0, "e0"),
+		"hov_info": _hover_info(0, "e1"),
+		"playing_on": false,
+		"bars_on": false,
+	}
+	var walk_rescaled := func(h: HUD) -> void:
+		if not bool(st["use_rescaled"]):
+			return
+		var card: TargetCard = h.target_card
+		var had_hov: bool = card != null and not card.hover_data.is_empty()
+		if bool(st["pinned"]):
+			var pinfo := st["pin_info"] as Dictionary
+			h.set_target(pinfo)
+			h.pin_target(pinfo, st["pin_at"] as Vector2, st["pin_box"] as Rect2)
+		else:
+			h.set_target({})
+			h.unpin_target()
+		h.set_playing(bool(st["playing_on"]))
+		if had_hov and bool(st["hovered"]) and not bool(st["playing_on"]) and not bool(st["bars_on"]):
+			h.set_hover_ship(st["hov_info"] as Dictionary, st["hov_at"] as Vector2, st["hov_box"] as Rect2)
+	var cached_cb := walk_rescaled.bind(h_cached)
+	var ref_cb := walk_rescaled.bind(h_ref)
+	h_cached.rescaled.connect(cached_cb)
+	h_ref.rescaled.connect(ref_cb)
+
 	var log_on := false
 	var legend_on := false
 	var tip_on := false
@@ -324,63 +376,119 @@ func _run() -> void:
 	var range_mode := true
 	var ghost_on := false
 	var hull_on := false
-	var playing_on := false
-	var bars_on := false
-	var cur_scale := 1.0
-	var cur_win := Vector2i(1920, 1080)
+	var restore_hover_next := false
+	var hide_mode := 0
+	var scale_idx := 1
+	var win_idx := 0
+	var cur_scale := SCALES[scale_idx]
+	var cur_win := WINDOWS[win_idx]
 	var total_steps := 80
 
+	# Non-vacuous coverage counters across the 64 random steps (step >= 16) and full walk.
+	var rand_vis_steps := 0
+	var rand_hidden_steps := 0
+	var rand_vis_recomputes := 0
+	var rand_vis_rest_hits := 0
+	var rand_vis_pan := 0
+	var rand_vis_ghost := 0
+	var rand_vis_hull := 0
+	var rand_vis_panel := 0
+	var rand_vis_scale_resize := 0
+	var rand_vis_text_hover := 0
+	var walk_ghost_moved := 0
+	var walk_hull_moved := 0
+	var walk_vis_moved := 0
+
 	for step in total_steps:
-		var kind := step if step < 16 else rng.randi_range(0, 15)
+		var kind := -1
+		if step >= 16 and restore_hover_next:
+			kind = -1
+			restore_hover_next = false
+		else:
+			kind = step if step < 16 else rng.randi_range(0, 15)
 		var tag := "walk[%d kind=%d]" % [step, kind]
-		var step_s0 := h_cached.target_card_anchor_searches
-		var is_rebuild_with_panels := false
+		var tc_before := h_cached.target_card
+		var f0_s := h_cached.target_card_anchor_searches
+		var f0_c := tc_before.anchor_search_count
+		var f0_u := h_cached.target_card_hull_searches
+		var f0_rec := h_cached.target_card_anchor_recomputes
+		var prev_hov_r := tc_before.hover_rect()
+		var settle_frames := 0
+
 		match kind:
+			-1:
+				# Clear transient letterbox/playing and restore visible hover immediately.
+				if bool(st["playing_on"]):
+					st["playing_on"] = false
+					h_cached.set_playing(false)
+					h_ref.set_playing(false)
+				if bool(st["bars_on"]):
+					st["bars_on"] = false
+					h_cached.letterbox(false)
+					h_ref.letterbox(false)
+				st["hovered"] = true
+				st["hov_var"] = int(st["hov_var"]) + 1
+				var hid_r := "e0" if (bool(st["pinned"]) and (int(st["hov_var"]) % 5) == 3) else "e1"
+				var hinfo_r := _hover_info(int(st["hov_var"]), hid_r)
+				st["hov_info"] = hinfo_r
+				h_cached.set_hover_ship(hinfo_r, st["hov_at"] as Vector2, st["hov_box"] as Rect2)
+				h_ref.set_hover_ship(hinfo_r, st["hov_at"] as Vector2, st["hov_box"] as Rect2)
 			0:
 				# Hover on / switch hover text & size (including same-width HP text change)
-				hovered = true
-				hov_var += 1
-				var hid := "e0" if (pinned and (hov_var % 5) == 3) else "e1"
-				var hinfo := _hover_info(hov_var, hid)
-				h_cached.set_hover_ship(hinfo, hov_at, hov_box)
-				h_ref.set_hover_ship(hinfo, hov_at, hov_box)
+				st["hovered"] = true
+				st["hov_var"] = int(st["hov_var"]) + 1
+				var hid := "e0" if (bool(st["pinned"]) and (int(st["hov_var"]) % 5) == 3) else "e1"
+				var hinfo := _hover_info(int(st["hov_var"]), hid)
+				st["hov_info"] = hinfo
+				h_cached.set_hover_ship(hinfo, st["hov_at"] as Vector2, st["hov_box"] as Rect2)
+				h_ref.set_hover_ship(hinfo, st["hov_at"] as Vector2, st["hov_box"] as Rect2)
 			1:
 				# Pin on / switch pinned text, forecast, called shot, regen tag
-				pinned = true
-				hovered = false
-				pin_var += 1
-				var pinfo := _pin_info(pin_var, "e0")
-				h_cached.pin_target(pinfo, pin_at, pin_box)
-				h_ref.pin_target(pinfo, pin_at, pin_box)
+				st["pinned"] = true
+				st["hovered"] = false
+				if step >= 16:
+					restore_hover_next = true
+				st["pin_var"] = int(st["pin_var"]) + 1
+				var pinfo := _pin_info(int(st["pin_var"]), "e0")
+				st["pin_info"] = pinfo
+				h_cached.pin_target(pinfo, st["pin_at"] as Vector2, st["pin_box"] as Rect2)
+				h_ref.pin_target(pinfo, st["pin_at"] as Vector2, st["pin_box"] as Rect2)
 			2:
 				# Hover while pinned (different ship)
-				if not pinned:
-					pinned = true
-					var p0 := _pin_info(pin_var, "e0")
-					h_cached.pin_target(p0, pin_at, pin_box)
-					h_ref.pin_target(p0, pin_at, pin_box)
-					step_s0 = h_cached.target_card_anchor_searches
-				hovered = true
-				hov_var += 1
-				var hinfo2 := _hover_info(hov_var % 3, "e1")
-				h_cached.set_hover_ship(hinfo2, hov_at, hov_box)
-				h_ref.set_hover_ship(hinfo2, hov_at, hov_box)
+				if not bool(st["pinned"]):
+					st["pinned"] = true
+					var p0 := _pin_info(int(st["pin_var"]), "e0")
+					st["pin_info"] = p0
+					h_cached.pin_target(p0, st["pin_at"] as Vector2, st["pin_box"] as Rect2)
+					h_ref.pin_target(p0, st["pin_at"] as Vector2, st["pin_box"] as Rect2)
+				st["hovered"] = true
+				st["hov_var"] = int(st["hov_var"]) + 1
+				var hinfo2 := _hover_info(int(st["hov_var"]) % 3, "e1")
+				st["hov_info"] = hinfo2
+				h_cached.set_hover_ship(hinfo2, st["hov_at"] as Vector2, st["hov_box"] as Rect2)
+				h_ref.set_hover_ship(hinfo2, st["hov_at"] as Vector2, st["hov_box"] as Rect2)
 			3:
 				# Pan / move ships by whole pixels (>= 1 px)
 				var dx := float(rng.randi_range(-90, 90))
 				var dy := float(rng.randi_range(-60, 60))
 				if dx == 0.0 and dy == 0.0:
 					dx = 7.0
-				hov_at = Vector2(clampf(hov_at.x + dx, 120.0, float(cur_win.x) - 120.0), clampf(hov_at.y + dy, 90.0, float(cur_win.y) - 180.0))
-				hov_box = Rect2(hov_at - Vector2(50.0, 35.0), Vector2(100.0, 70.0))
-				pin_at = Vector2(clampf(pin_at.x - dx * 0.5, 140.0, float(cur_win.x) - 140.0), clampf(pin_at.y + dy * 0.5, 100.0, float(cur_win.y) - 200.0))
-				pin_box = Rect2(pin_at - Vector2(50.0, 40.0), Vector2(100.0, 80.0))
+				var ha := st["hov_at"] as Vector2
+				var pa := st["pin_at"] as Vector2
+				ha = Vector2(clampf(ha.x + dx, 140.0, float(cur_win.x) - 140.0), clampf(ha.y + dy, 90.0, float(cur_win.y) - 180.0))
+				pa = Vector2(clampf(pa.x - dx * 0.5, 140.0, float(cur_win.x) - 140.0), clampf(pa.y + dy * 0.5, 100.0, float(cur_win.y) - 200.0))
+				st["hov_at"] = ha
+				st["hov_box"] = Rect2(ha - Vector2(50.0, 35.0), Vector2(100.0, 70.0))
+				st["pin_at"] = pa
+				st["pin_box"] = Rect2(pa - Vector2(50.0, 40.0), Vector2(100.0, 80.0))
 			4:
-				# Ghost box (planned move) on/move/off
+				# Ghost box placed directly over current hover pill so it forces movement
 				ghost_on = not ghost_on
 				var gm := {}
 				if ghost_on:
-					var g := Vector2(clampf(hov_at.x - 40.0, 200.0, float(cur_win.x) - 200.0), clampf(hov_at.y + 30.0, 140.0, float(cur_win.y) - 220.0))
+					var pill := h_cached.target_card.hover_rect()
+					var ha4 := st["hov_at"] as Vector2
+					var g := pill.get_center() if pill.has_area() else Vector2(clampf(ha4.x - 40.0, 200.0, float(cur_win.x) - 200.0), clampf(ha4.y + 30.0, 140.0, float(cur_win.y) - 220.0))
 					var half := Vector2(46.0, 34.0) * cur_scale
 					gm = {"ghost": g, "ghost_box": Rect2(g - half, half * 2.0), "tag": "2 enemies bear", "lethal": false, "arcs": []}
 				h_cached.set_wave_marks(gm)
@@ -393,7 +501,8 @@ func _run() -> void:
 					var pill := h_cached.target_card.hover_rect()
 					obs = Rect2(pill.get_center() - Vector2(18.0, 14.0), Vector2(36.0, 28.0))
 				elif hull_on:
-					obs = Rect2(hov_at + Vector2(60.0, -40.0), Vector2(44.0, 32.0))
+					var ha5 := st["hov_at"] as Vector2
+					obs = Rect2(ha5 + Vector2(60.0, -40.0), Vector2(44.0, 32.0))
 				_set_plate_box(h_cached, "hull_obs", obs)
 				_set_plate_box(h_ref, "hull_obs", obs)
 			6:
@@ -401,7 +510,7 @@ func _run() -> void:
 				log_on = not log_on
 				h_cached.toggle_log()
 				h_ref.toggle_log()
-				await _frames(1)
+				settle_frames = 1
 			7:
 				# Toggle terrain legend
 				legend_on = not legend_on
@@ -413,11 +522,7 @@ func _run() -> void:
 				else:
 					h_cached.set_legend("", "", [])
 					h_ref.set_legend("", "", [])
-				var leg_f1 := h_cached.target_card_anchor_searches
-				await _frames(1)
-				_check(h_cached.target_card_anchor_searches - leg_f1 <= 1, "%s: legend frame 1 <= 1 search" % tag)
-				step_s0 = h_cached.target_card_anchor_searches
-				await _frames(1)
+				settle_frames = 2
 			8:
 				# Toggle teaching tipcard
 				tip_on = not tip_on
@@ -427,18 +532,14 @@ func _run() -> void:
 				else:
 					h_cached.hide_tipcard()
 					h_ref.hide_tipcard()
-				var tip_f1 := h_cached.target_card_anchor_searches
-				await _frames(1)
-				_check(h_cached.target_card_anchor_searches - tip_f1 <= 1, "%s: tipcard frame 1 <= 1 search" % tag)
-				step_s0 = h_cached.target_card_anchor_searches
-				await _frames(1)
+				settle_frames = 2
 			9:
 				# Toggle threat watch pill
 				watch_on = not watch_on
 				var w := watch_info if watch_on else {}
 				h_cached.set_watch(w)
 				h_ref.set_watch(w)
-				await _frames(1)
+				settle_frames = 1
 			10:
 				# Toggle battle plan card
 				plan_on = not plan_on
@@ -447,10 +548,11 @@ func _run() -> void:
 						h_cached._toggle_plan()
 					if not h_ref.plan_card.visible:
 						h_ref._toggle_plan()
+					log_on = h_cached.log_open
 				else:
 					h_cached._close_plan()
 					h_ref._close_plan()
-				await _frames(1)
+				settle_frames = 1
 			11:
 				# Toggle deck collapse & range_deck mode
 				deck_folded = not deck_folded
@@ -462,106 +564,195 @@ func _run() -> void:
 				h_cached.set_deck_collapsed(deck_folded)
 				h_ref.set_deck_collapsed(deck_folded)
 			12:
-				# UI scale change
-				cur_scale = SCALES[(step + rng.randi_range(1, SCALES.size() - 1)) % SCALES.size()]
+				# UI scale change (exercises _rebuild + connected rescaled refresh)
+				scale_idx = (scale_idx + rng.randi_range(1, SCALES.size() - 1)) % SCALES.size()
+				cur_scale = SCALES[scale_idx]
 				UiScale.set_player(cur_scale)
-				is_rebuild_with_panels = h_cached.log_open or is_instance_valid(h_cached.tipcard) or h_cached.legend_open or h_cached.plan_card.visible
 				h_cached._rebuild()
 				h_ref._rebuild()
 				h_cached._resize_t = -1.0
 				h_ref._resize_t = -1.0
-				await _frames(2)
-				step_s0 = h_cached.target_card_anchor_searches
+				settle_frames = 2
 			13:
-				# Viewport resize (including same-height width-only resize)
-				cur_win = WINDOWS[(step + rng.randi_range(1, WINDOWS.size() - 1)) % WINDOWS.size()]
+				# Viewport resize (both scale-changing rebuild + rescaled and width-only resize)
+				win_idx = (win_idx + rng.randi_range(1, WINDOWS.size() - 1)) % WINDOWS.size()
+				cur_win = WINDOWS[win_idx]
 				root.size = cur_win
-				is_rebuild_with_panels = h_cached.log_open or is_instance_valid(h_cached.tipcard) or h_cached.legend_open or h_cached.plan_card.visible
+				if absf(HUD.scale_for(Vector2(cur_win)) - h_cached.k) >= 0.004:
+					var ha13 := st["hov_at"] as Vector2
+					ha13 = Vector2(clampf(ha13.x, 140.0, float(cur_win.x) - 140.0), clampf(ha13.y, 90.0, float(cur_win.y) - 180.0))
+					st["hov_at"] = ha13
+					st["hov_box"] = Rect2(ha13 - Vector2(50.0, 35.0), Vector2(100.0, 70.0))
 				h_cached._rebuild()
 				h_ref._rebuild()
 				h_cached._resize_t = -1.0
 				h_ref._resize_t = -1.0
-				hov_at = Vector2(clampf(hov_at.x, 120.0, float(cur_win.x) - 120.0), clampf(hov_at.y, 90.0, float(cur_win.y) - 180.0))
-				hov_box = Rect2(hov_at - Vector2(50.0, 35.0), Vector2(100.0, 70.0))
-				await _frames(2)
-				step_s0 = h_cached.target_card_anchor_searches
+				settle_frames = 2
 			14:
-				# Toggle playing / letterbox or clear hover/unpin
-				if step % 3 == 0:
-					playing_on = not playing_on
-					h_cached.set_playing(playing_on)
-					h_ref.set_playing(playing_on)
-					if playing_on:
-						hovered = false
-				elif step % 3 == 1:
-					bars_on = not bars_on
-					h_cached.letterbox(bars_on)
-					h_ref.letterbox(bars_on)
-					if bars_on:
-						hovered = false
+				# Transient playing / letterbox or clear hover/unpin (restored next step)
+				var mode := hide_mode % 3
+				hide_mode += 1
+				if mode == 0:
+					st["playing_on"] = true
+					st["hovered"] = false
+					restore_hover_next = true
+					h_cached.set_playing(true)
+					h_ref.set_playing(true)
+				elif mode == 1:
+					st["bars_on"] = true
+					st["hovered"] = false
+					restore_hover_next = true
+					h_cached.letterbox(true)
+					h_ref.letterbox(true)
 				else:
 					h_cached.clear_hover_ship()
 					h_ref.clear_hover_ship()
-					hovered = false
-					if step % 2 == 0:
+					st["hovered"] = false
+					restore_hover_next = true
+					if step >= 16:
 						h_cached.unpin_target()
 						h_ref.unpin_target()
-						pinned = false
+						st["pinned"] = false
 			15:
 				# Update pinned ship via set_target (re-layout pinned card with updated text/sections)
-				if pinned:
-					pin_var += 1
-					var upd := _pin_info(pin_var, "e0")
+				if bool(st["pinned"]):
+					st["pin_var"] = int(st["pin_var"]) + 1
+					var upd := _pin_info(int(st["pin_var"]), "e0")
+					st["pin_info"] = upd
 					h_cached.set_target(upd)
 					h_ref.set_target(upd)
-					hovered = false
+					st["hovered"] = false
+					restore_hover_next = true
 				else:
-					# Pointer off-screen anchor Vector2.ZERO and back
-					hov_at = Vector2.ZERO if hov_at != Vector2.ZERO else Vector2(640.0, 360.0)
-					hov_box = Rect2() if hov_at == Vector2.ZERO else Rect2(hov_at - Vector2(50.0, 35.0), Vector2(100.0, 70.0))
+					var ha15 := st["hov_at"] as Vector2
+					ha15 = Vector2.ZERO if ha15 != Vector2.ZERO else Vector2(640.0, 360.0)
+					st["hov_at"] = ha15
+					st["hov_box"] = Rect2() if ha15 == Vector2.ZERO else Rect2(ha15 - Vector2(50.0, 35.0), Vector2(100.0, 70.0))
 
-		# Check per-frame transition + repeat _layout budget and exact parity.
-		var max_allowed := 2 if is_rebuild_with_panels else 1
-		var budget_s0 := step_s0
+		var pin_at := st["pin_at"] as Vector2
+		var hov_at := st["hov_at"] as Vector2
+		var pin_box := st["pin_box"] as Rect2
+		var hov_box := st["hov_box"] as Rect2
+
+		# Frame 0: layout + anchor update + repeat layout must stay <= 1 across ALL counters.
 		h_cached._layout()
 		h_cached.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
 		h_cached._layout()
-		var trans_searches := h_cached.target_card_anchor_searches - budget_s0
+		_check_budget(h_cached, tc_before, f0_s, f0_c, f0_u, 1, "%s f0" % tag)
 
-		h_ref.invalidate_target_card_anchor_cache()
-		h_ref._layout()
-		h_ref.invalidate_target_card_anchor_cache()
-		h_ref.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
+		# Let Godot container layout settle on panel/rebuild steps, checking <= 1 on EACH frame.
+		for sf in settle_frames:
+			var sf_tc := h_cached.target_card
+			var sf_s := h_cached.target_card_anchor_searches
+			var sf_c := sf_tc.anchor_search_count
+			var sf_u := h_cached.target_card_hull_searches
+			await _frames(1)
+			_check_budget(h_cached, sf_tc, sf_s, sf_c, sf_u, 1, "%s settle[%d]" % [tag, sf])
 
-		var indep := _independent_uncached_rects(h_ref, pin_at, hov_at, pin_box, hov_box)
-		_check(h_cached.target_card.pinned_rect() == h_ref.target_card.pinned_rect()
-			and h_cached.target_card.pinned_rect() == indep[0],
-			"%s: pinned parity (cached=%s ref=%s indep=%s)" % [
-				tag, str(h_cached.target_card.pinned_rect()), str(h_ref.target_card.pinned_rect()), str(indep[0])])
-		_check(h_cached.target_card.hover_rect() == h_ref.target_card.hover_rect()
-			and h_cached.target_card.hover_rect() == indep[1],
-			"%s: hover parity (cached=%s ref=%s indep=%s)" % [
-				tag, str(h_cached.target_card.hover_rect()), str(h_ref.target_card.hover_rect()), str(indep[1])])
-		_check(trans_searches <= max_allowed,
-			"%s: transition searches <= %d (got %d)" % [tag, max_allowed, trans_searches])
+		_check_parity(h_cached, h_ref, pin_at, hov_at, pin_box, hov_box, tag)
+		var rest_ok := _check_rest(h_cached, pin_at, hov_at, pin_box, hov_box, tag)
 
-		# Resting frame: 0 searches and 0 recomputes across repeat _layout and anchor updates.
-		var r_s0 := h_cached.target_card_anchor_searches
-		var r_r0 := h_cached.target_card_anchor_recomputes
-		var r_c0 := h_cached.target_card.anchor_search_count
-		for _rep in 3:
-			h_cached._layout()
-			h_cached.update_target_card_anchors(pin_at, hov_at, pin_box, hov_box)
-		_check(h_cached.target_card_anchor_searches == r_s0
-			and h_cached.target_card_anchor_recomputes == r_r0
-			and h_cached.target_card.anchor_search_count == r_c0,
-			"%s: 0 searches/recomputes at rest (s=%d r=%d c=%d)" % [
-				tag,
-				h_cached.target_card_anchor_searches - r_s0,
-				h_cached.target_card_anchor_recomputes - r_r0,
-				h_cached.target_card.anchor_search_count - r_c0])
+		var cur_hov_r := h_cached.target_card.hover_rect()
+		var hov_vis := cur_hov_r.has_area()
+		if hov_vis and prev_hov_r.has_area() and cur_hov_r != prev_hov_r:
+			walk_vis_moved += 1
+			if kind == 4:
+				walk_ghost_moved += 1
+			elif kind == 5:
+				walk_hull_moved += 1
+		if step >= 16:
+			if hov_vis:
+				rand_vis_steps += 1
+				if h_cached.target_card_anchor_recomputes > f0_rec:
+					rand_vis_recomputes += 1
+				if rest_ok:
+					rand_vis_rest_hits += 1
+				if kind == 3: rand_vis_pan += 1
+				elif kind == 4: rand_vis_ghost += 1
+				elif kind == 5: rand_vis_hull += 1
+				elif kind >= 6 and kind <= 11: rand_vis_panel += 1
+				elif kind == 12 or kind == 13: rand_vis_scale_resize += 1
+				elif kind == 0 or kind == 2 or kind == -1: rand_vis_text_hover += 1
+			else:
+				rand_hidden_steps += 1
 
-	# ---------------------------------------------------------------- 2. Clean single-search scale & width-resize checks
+	# Non-vacuous random-walk floors (guards against hidden-pill regressions).
+	_check(rand_vis_steps >= 40, "random walk exercised visible hover pill >= 40/64 steps (got %d)" % rand_vis_steps)
+	_check(rand_vis_recomputes >= 20, "random walk ran >= 20 visible-pill cache-miss recomputes (got %d)" % rand_vis_recomputes)
+	_check(rand_vis_rest_hits >= 40, "random walk proved >= 40 visible-pill 0-search rest hits (got %d)" % rand_vis_rest_hits)
+	_check(rand_vis_pan >= 2, "random walk exercised >= 2 visible-pill pan steps (got %d)" % rand_vis_pan)
+	_check(rand_vis_ghost >= 2 and walk_ghost_moved >= 1,
+		"walk exercised visible-pill ghost steps (%d) and forced ghost movement (%d)" % [rand_vis_ghost, walk_ghost_moved])
+	_check(rand_vis_hull >= 1 and walk_hull_moved >= 1,
+		"walk exercised visible-pill hull steps (%d) and forced hull movement (%d)" % [rand_vis_hull, walk_hull_moved])
+	_check(rand_vis_panel >= 10, "random walk exercised >= 10 visible-pill panel/deck steps (got %d)" % rand_vis_panel)
+	_check(rand_vis_scale_resize >= 4, "random walk exercised >= 4 visible-pill scale/resize steps (got %d)" % rand_vis_scale_resize)
+	_check(rand_vis_text_hover >= 4, "random walk exercised >= 4 visible-pill hover/restore steps (got %d)" % rand_vis_text_hover)
+	_check(rand_hidden_steps >= 2, "random walk also exercised >= 2 hidden-hover transitions (got %d)" % rand_hidden_steps)
+	_check(walk_vis_moved >= 12, "walk genuinely moved visible hover pill >= 12 times (got %d)" % walk_vis_moved)
+
+	h_cached.rescaled.disconnect(cached_cb)
+	h_ref.rescaled.disconnect(ref_cb)
+
+	# ---------------------------------------------------------------- 2. Connected rescaled -> _refresh_ui resize checks
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	for h: HUD in [h_cached, h_ref]:
+		h.reset_encounter()
+		_feed(h)
+		h._rebuild()
+		h._resize_t = -1.0
+	await _frames(2)
+
+	# 2A: Hover-only on player's turn resized 1920x1080 -> 2560x1440 with connected battle._refresh_ui mirror.
+	var r2_hov_info := _hover_info(0, "e1")
+	var r2_at_old := Vector2(1240.0, 360.0)
+	var r2_box_old := Rect2(1190.0, 325.0, 100.0, 70.0)
+	var r2_at_new := Vector2(1650.0, 480.0)
+	var r2_box_new := Rect2(1600.0, 445.0, 100.0, 70.0)
+	for h: HUD in [h_cached, h_ref]:
+		h.set_hover_ship(r2_hov_info, r2_at_old, r2_box_old)
+	_sync_both(h_cached, h_ref, Vector2.INF, r2_at_old, Rect2(), r2_box_old, "rescaled_hover_init", 0)
+
+	var seen_live := {"cached": false, "ref": false}
+	var refresh_hover_only := func(h: HUD, label: String) -> void:
+		var card: TargetCard = h.target_card
+		var live_hover: bool = card != null and str(card.hover_data.get("id", "")) == "e1"
+		seen_live[label] = live_hover
+		h.set_target({})
+		h.unpin_target()
+		h.set_playing(false)
+		if live_hover:
+			h.set_hover_ship(r2_hov_info, r2_at_new, r2_box_new)
+	var cb_h_c := refresh_hover_only.bind(h_cached, "cached")
+	var cb_h_r := refresh_hover_only.bind(h_ref, "ref")
+	h_cached.rescaled.connect(cb_h_c)
+	h_ref.rescaled.connect(cb_h_r)
+
+	var rh_s0 := h_cached.target_card_anchor_searches
+	var rh_u0 := h_cached.target_card_hull_searches
+	root.size = Vector2i(2560, 1440)
+	h_cached._rebuild()
+	h_ref._rebuild()
+	h_cached._resize_t = -1.0
+	h_ref._resize_t = -1.0
+	h_cached._layout()
+	h_cached.update_target_card_anchors(Vector2.INF, r2_at_new, Rect2(), r2_box_new)
+	h_cached._layout()
+	_check(bool(seen_live["cached"]) and bool(seen_live["ref"]), "rescaled _refresh_ui sees live hover before unpin/restore")
+	_check(h_cached.target_card_anchor_searches - rh_s0 == 1
+		and h_cached.target_card.anchor_search_count == 1
+		and h_cached.target_card_hull_searches - rh_u0 <= 1,
+		"rescaled hover-only rebuild + _refresh_ui + _layout runs exactly 1 search (hud=%d card=%d hull=%d)" % [
+			h_cached.target_card_anchor_searches - rh_s0,
+			h_cached.target_card.anchor_search_count,
+			h_cached.target_card_hull_searches - rh_u0])
+	_check_parity(h_cached, h_ref, Vector2.INF, r2_at_new, Rect2(), r2_box_new, "rescaled_hover_2560x1440")
+	_check_rest(h_cached, Vector2.INF, r2_at_new, Rect2(), r2_box_new, "rescaled_hover_2560x1440")
+	h_cached.rescaled.disconnect(cb_h_c)
+	h_ref.rescaled.disconnect(cb_h_r)
+
+	# 2B: Pinned + hovered + panels open, scale 1.0 -> 1.2 with connected rescaled refresh + _frame_planning pinned_rect check.
 	root.size = Vector2i(1920, 1080)
 	UiScale.set_player(1.0)
 	for h: HUD in [h_cached, h_ref]:
@@ -575,13 +766,35 @@ func _run() -> void:
 	var pb_base := Rect2(1050.0, 360.0, 100.0, 80.0)
 	var h_base := Vector2(1480.0, 280.0)
 	var hb_base := Rect2(1430.0, 245.0, 100.0, 70.0)
+	var p_info0 := _pin_info(0, "e0")
+	var h_info0 := _hover_info(0, "e1")
 	for h: HUD in [h_cached, h_ref]:
-		h.pin_target(_pin_info(0, "e0"), p_base, pb_base)
-		h.set_hover_ship(_hover_info(0, "e1"), h_base, hb_base)
-	_sync_both(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "clean_base", 0)
+		h.toggle_log()
+		h.legend_open = true
+		h.set_legend("Relay", "Hold the relay.", LEGEND_ROWS)
+		h.show_tipcard("t2", "Focus fire", "Concentrate guns on one target.")
+		h.pin_target(p_info0, p_base, pb_base)
+		h.set_hover_ship(h_info0, h_base, hb_base)
+	await _frames(2)
+	_sync_both(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "rescaled_panels_base", 0)
 
-	# Clean UI scale change: <= 1 search across _rebuild + _layout + update_target_card_anchors.
+	var pin_ready_in_rescaled := {"cached": false}
+	var refresh_pin_hov := func(h: HUD, is_cached: bool) -> void:
+		var card: TargetCard = h.target_card
+		var live_hover: bool = card != null and str(card.hover_data.get("id", "")) == "e1"
+		h.set_target(p_info0)
+		h.pin_target(p_info0, p_base, pb_base)
+		if live_hover:
+			h.set_hover_ship(h_info0, h_base, hb_base)
+		if is_cached:
+			pin_ready_in_rescaled["cached"] = h.target_card.pinned_rect().has_area()
+	var cb_p_c := refresh_pin_hov.bind(h_cached, true)
+	var cb_p_r := refresh_pin_hov.bind(h_ref, false)
+	h_cached.rescaled.connect(cb_p_c)
+	h_ref.rescaled.connect(cb_p_r)
+
 	var sc_s0 := h_cached.target_card_anchor_searches
+	var sc_u0 := h_cached.target_card_hull_searches
 	UiScale.set_player(1.2)
 	h_cached._rebuild()
 	h_ref._rebuild()
@@ -589,12 +802,32 @@ func _run() -> void:
 	h_ref._resize_t = -1.0
 	h_cached._layout()
 	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
-	var sc_delta := h_cached.target_card_anchor_searches - sc_s0
-	_check(sc_delta == 1, "clean scale rebuild runs exactly 1 search (got %d)" % sc_delta)
-	_sync_both(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "clean_scale_1.2", 0)
+	h_cached._layout()
+	_check(bool(pin_ready_in_rescaled["cached"]), "pinned_rect is seated inside rescaled for battle._frame_planning")
+	_check(h_cached.target_card_anchor_searches - sc_s0 == 1
+		and h_cached.target_card.anchor_search_count == 1
+		and h_cached.target_card_hull_searches - sc_u0 <= 1,
+		"scale rebuild with panels + rescaled refresh runs exactly 1 search (hud=%d card=%d hull=%d)" % [
+			h_cached.target_card_anchor_searches - sc_s0,
+			h_cached.target_card.anchor_search_count,
+			h_cached.target_card_hull_searches - sc_u0])
+	for sf in 2:
+		var sf_tc := h_cached.target_card
+		var sf_s := h_cached.target_card_anchor_searches
+		var sf_c := sf_tc.anchor_search_count
+		var sf_u := h_cached.target_card_hull_searches
+		await _frames(1)
+		_check_budget(h_cached, sf_tc, sf_s, sf_c, sf_u, 1, "rescaled_panels_settle[%d]" % sf)
+	_check_parity(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "rescaled_panels_1.2")
+	_check_rest(h_cached, p_base, h_base, pb_base, hb_base, "rescaled_panels_1.2")
+	h_cached.rescaled.disconnect(cb_p_c)
+	h_ref.rescaled.disconnect(cb_p_r)
 
-	# Same-height width-only viewport resize (k unchanged, no root rebuild): <= 1 search.
+	# 2C: Same-height width-only viewport resize (k unchanged, no root rebuild): <= 1 search.
+	var wr_tc := h_cached.target_card
 	var wr_s0 := h_cached.target_card_anchor_searches
+	var wr_c0 := wr_tc.anchor_search_count
+	var wr_u0 := h_cached.target_card_hull_searches
 	root.size = Vector2i(2560, 1080)
 	h_cached._rebuild()
 	h_ref._rebuild()
@@ -602,11 +835,25 @@ func _run() -> void:
 	h_ref._resize_t = -1.0
 	h_cached._layout()
 	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
-	var wr_delta := h_cached.target_card_anchor_searches - wr_s0
-	_check(wr_delta == 1, "width-only resize runs exactly 1 search (got %d)" % wr_delta)
-	_sync_both(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "width_only_resize", 0)
-	await _frames(2)
-	_sync_both(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "width_only_resize_settled", 0)
+	h_cached._layout()
+	_check_budget(h_cached, wr_tc, wr_s0, wr_c0, wr_u0, 1, "width_only_resize")
+	_check(h_cached.target_card_anchor_searches - wr_s0 == 1,
+		"width-only resize runs exactly 1 search (got %d)" % (h_cached.target_card_anchor_searches - wr_s0))
+	_check_parity(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "width_only_resize")
+	_check_rest(h_cached, p_base, h_base, pb_base, hb_base, "width_only_resize")
+
+	# 2D: Identical set_hover_ship restore runs 0 searches; same-width HP text edit invalidates once.
+	var id_s0 := h_cached.target_card_anchor_searches
+	var id_r0 := h_cached.target_card_anchor_recomputes
+	h_cached.set_hover_ship(_hover_info(0, "e1"), h_base, hb_base)
+	h_ref.set_hover_ship(_hover_info(0, "e1"), h_base, hb_base)
+	_check(h_cached.target_card_anchor_searches == id_s0 and h_cached.target_card_anchor_recomputes == id_r0,
+		"identical set_hover_ship restore runs 0 searches and 0 recomputes")
+	h_cached.set_hover_ship(_hover_info(1, "e1"), h_base, hb_base)
+	h_ref.set_hover_ship(_hover_info(1, "e1"), h_base, hb_base)
+	_check(h_cached.target_card_anchor_recomputes == id_r0 + 1,
+		"same-width HP text edit invalidates and recomputes once")
+	_sync_both(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "hp_text_edit", 0)
 
 	# Pointer entering and exiting pinned_card toggles hover_pill visibility and invalidates cleanly.
 	h_cached.target_card.pinned_card.mouse_entered.emit()
@@ -623,7 +870,92 @@ func _run() -> void:
 	h_ref.target_card.set_scale_k(1.0)
 	_sync_both(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "direct_card_scale", 1)
 
-	# ---------------------------------------------------------------- 3. Whole-pixel precision & hull edge safety
+	# ---------------------------------------------------------------- 3. Subpixel ranking/rounding & hull edge safety
+	# 3A: Astra exact subpixel ranking-flip case (x=800, y=419.9 -> 420.1, centered 100x70.5 box, 320x38 pill, no blockers).
+	var tc_sub := TargetCard.new()
+	var tc_ref := TargetCard.new()
+	root.add_child(tc_sub)
+	root.add_child(tc_ref)
+	await _frames(1)
+	tc_sub.k = 1.0
+	tc_ref.k = 1.0
+	tc_sub.set_hover_ship(_hover_info(0, "e1"), Vector2(800.0, 419.9), Rect2(750.0, 384.65, 100.0, 70.5), false)
+	tc_ref.set_hover_ship(_hover_info(0, "e1"), Vector2(800.0, 419.9), Rect2(750.0, 384.65, 100.0, 70.5), false)
+	tc_sub.hover_pill.size = Vector2(320.0, 38.0)
+	tc_ref.hover_pill.size = Vector2(320.0, 38.0)
+	var astra_vs := Vector2(1920.0, 1080.0)
+	var astra_a1 := Vector2(800.0, 419.9)
+	var astra_b1 := Rect2(750.0, 384.65, 100.0, 70.5)
+	var astra_a2 := Vector2(800.0, 420.1)
+	var astra_b2 := Rect2(750.0, 384.85, 100.0, 70.5)
+	tc_sub.update_anchors(Vector2.INF, astra_a1, [], astra_vs, Rect2(), astra_b1)
+	_check(tc_sub.hover_pill.position == Vector2(640.0, 323.0),
+		"Astra case y=419.9 seats at (640,323) (got %s)" % str(tc_sub.hover_pill.position))
+	var as_c0 := tc_sub.anchor_search_count
+	for _i in 3:
+		tc_sub.update_anchors(Vector2.INF, astra_a1, [], astra_vs, Rect2(), astra_b1)
+	_check(tc_sub.anchor_search_count == as_c0, "Astra case y=419.9 runs 0 searches when stationary")
+	tc_sub.update_anchors(Vector2.INF, astra_a2, [], astra_vs, Rect2(), astra_b2)
+	_check(tc_sub.anchor_search_count == as_c0 + 1, "Astra case y=419.9->420.1 revalidates once")
+	_check(tc_sub.hover_pill.position == Vector2(640.0, 479.0),
+		"Astra case y=420.1 flips to (640,479) matching uncached (got %s)" % str(tc_sub.hover_pill.position))
+	var as_c1 := tc_sub.anchor_search_count
+	for _i in 3:
+		tc_sub.update_anchors(Vector2.INF, astra_a2, [], astra_vs, Rect2(), astra_b2)
+	_check(tc_sub.anchor_search_count == as_c1, "Astra case y=420.1 runs 0 searches when stationary")
+
+	# 3B: Artoo tall-keepout subpixel flip (vs=800x800, sz=100x50, box=350,200,100,400, a=(399.8,400)->(400.2,400)).
+	tc_sub.hover_pill.size = Vector2(100.0, 50.0)
+	var art_vs := Vector2(800.0, 800.0)
+	var art_box := Rect2(350.0, 200.0, 100.0, 400.0)
+	var art_a1 := Vector2(399.8, 400.0)
+	var art_a2 := Vector2(400.2, 400.0)
+	tc_sub.update_anchors(Vector2.INF, art_a1, [], art_vs, Rect2(), art_box)
+	_check(tc_sub.hover_pill.position == Vector2(226.0, 375.0),
+		"Artoo case x=399.8 seats left at (226,375) (got %s)" % str(tc_sub.hover_pill.position))
+	var ar_c0 := tc_sub.anchor_search_count
+	tc_sub.update_anchors(Vector2.INF, art_a1, [], art_vs, Rect2(), art_box)
+	_check(tc_sub.anchor_search_count == ar_c0, "Artoo case x=399.8 runs 0 searches when stationary")
+	tc_sub.update_anchors(Vector2.INF, art_a2, [], art_vs, Rect2(), art_box)
+	_check(tc_sub.hover_pill.position == Vector2(474.0, 375.0),
+		"Artoo case x=400.2 flips right to (474,375) matching uncached (got %s)" % str(tc_sub.hover_pill.position))
+	var ar_c1 := tc_sub.anchor_search_count
+	tc_sub.update_anchors(Vector2.INF, art_a2, [], art_vs, Rect2(), art_box)
+	_check(tc_sub.anchor_search_count == ar_c1, "Artoo case x=400.2 runs 0 searches when stationary")
+
+	# 3C: Odd-width pill rounding (sz=201x38, a.x=959.9->960.2 crosses half-pixel in a.x - sz.x*0.5).
+	tc_sub.hover_pill.size = Vector2(201.0, 38.0)
+	tc_ref.hover_pill.size = Vector2(201.0, 38.0)
+	var odd_box := Rect2(910.0, 385.0, 100.0, 70.0)
+	tc_sub.update_anchors(Vector2.INF, Vector2(959.9, 420.0), [], astra_vs, Rect2(), odd_box)
+	var odd_p1 := tc_sub.hover_pill.position
+	_check(odd_p1 == _standalone_uncached(tc_ref, Vector2(959.9, 420.0), odd_box, [], astra_vs),
+		"odd-width pill x=959.9 matches uncached (%s)" % str(odd_p1))
+	tc_sub.update_anchors(Vector2.INF, Vector2(960.2, 420.0), [], astra_vs, Rect2(), odd_box)
+	var odd_p2 := tc_sub.hover_pill.position
+	var odd_ref2 := _standalone_uncached(tc_ref, Vector2(960.2, 420.0), odd_box, [], astra_vs)
+	_check(odd_p2 == odd_ref2 and odd_p2.x == odd_p1.x + 1.0,
+		"odd-width pill x=960.2 shifts +1 px matching uncached (p1=%s p2=%s ref=%s)" % [str(odd_p1), str(odd_p2), str(odd_ref2)])
+
+	# 3D: Crowded flush-grid fallback (0 searches stationary, exact uncached parity on subpixel shift).
+	tc_sub.hover_pill.size = Vector2(180.0, 40.0)
+	tc_ref.hover_pill.size = Vector2(180.0, 40.0)
+	var crowd_vs := Vector2(400.0, 260.0)
+	var crowd_blocks: Array = [Rect2(0.0, 0.0, 400.0, 82.0), Rect2(0.0, 178.0, 400.0, 82.0)]
+	var crowd_box := Rect2(150.0, 95.0, 100.0, 70.0)
+	tc_sub.update_anchors(Vector2.INF, Vector2(200.0, 130.0), crowd_blocks, crowd_vs, Rect2(), crowd_box)
+	var cr_c0 := tc_sub.anchor_search_count
+	for _i in 3:
+		tc_sub.update_anchors(Vector2.INF, Vector2(200.0, 130.0), crowd_blocks, crowd_vs, Rect2(), crowd_box)
+	_check(tc_sub.anchor_search_count == cr_c0, "crowded grid fallback runs 0 searches when stationary")
+	tc_sub.update_anchors(Vector2.INF, Vector2(200.2, 130.2), crowd_blocks, crowd_vs, Rect2(), crowd_box)
+	var crowd_got := tc_sub.hover_pill.position
+	var crowd_ref := _standalone_uncached(tc_ref, Vector2(200.2, 130.2), crowd_box, crowd_blocks, crowd_vs)
+	_check(crowd_got == crowd_ref, "crowded grid fallback subpixel shift matches uncached (%s vs %s)" % [str(crowd_got), str(crowd_ref)])
+	tc_sub.free()
+	tc_ref.free()
+
+	# 3E: Full-HUD Astra flip, safe subpixel sway (0 searches + exact parity), 1 px move, and hull edge safety.
 	root.size = Vector2i(1920, 1080)
 	UiScale.set_player(1.0)
 	for h: HUD in [h_cached, h_ref]:
@@ -633,30 +965,46 @@ func _run() -> void:
 		h._resize_t = -1.0
 	await _frames(2)
 
-	var frac_at := Vector2(960.2, 420.2)
-	var frac_box := Rect2(910.2, 385.2, 100.2, 70.2)
+	for h: HUD in [h_cached, h_ref]:
+		h.set_hover_ship(_hover_info(0, "e1"), astra_a1, astra_b1)
+	_sync_both(h_cached, h_ref, Vector2.INF, astra_a1, Rect2(), astra_b1, "hud_astra_419.9", 0)
+	_check(h_cached.target_card.hover_rect().position.y < astra_a1.y, "full HUD Astra y=419.9 seats above ship")
+	_sync_both(h_cached, h_ref, Vector2.INF, astra_a2, Rect2(), astra_b2, "hud_astra_420.1", 1)
+	_check(h_cached.target_card.hover_rect().position.y > astra_a2.y, "full HUD Astra y=420.1 flips below ship")
+
+	# Off-screen Vector2.ZERO anchor parity and 0-search rest.
+	for h: HUD in [h_cached, h_ref]:
+		h.set_hover_ship(_hover_info(0, "e1"), Vector2.ZERO, Rect2())
+	_sync_both(h_cached, h_ref, Vector2.INF, Vector2.ZERO, Rect2(), Rect2(), "offscreen_zero_anchor", 0)
+
+	# Safe subpixel sway away from a tie (asymmetric ship_box gives > 9 px rank margin): 0 searches + exact parity.
+	var frac_at := Vector2(960.1, 420.1)
+	var frac_box := Rect2(910.1, 395.1, 100.1, 70.1)
 	for h: HUD in [h_cached, h_ref]:
 		h.set_hover_ship(_hover_info(0, "e1"), frac_at, frac_box)
 	_sync_both(h_cached, h_ref, Vector2.INF, frac_at, Rect2(), frac_box, "frac_init", 0)
 
-	# Tiny sway inside the same whole-pixel cell: 0 searches, still clear of real unrounded ship_box.
-	var sway_at := Vector2(960.35, 420.35)
-	var sway_box := Rect2(910.35, 385.35, 100.2, 70.2)
+	var sway_at := Vector2(960.22, 420.22)
+	var sway_box := Rect2(910.22, 395.22, 100.1, 70.1)
 	var sw_s0 := h_cached.target_card_anchor_searches
+	var sw_c0 := h_cached.target_card.anchor_search_count
 	h_cached.update_target_card_anchors(Vector2.INF, sway_at, Rect2(), sway_box)
 	h_cached._layout()
-	_check(h_cached.target_card_anchor_searches == sw_s0, "sub-pixel sway within same whole pixel runs 0 searches")
-	_check(not h_cached.target_card.hover_rect().intersects(sway_box), "cached pill stays clear of real ship_box during sub-pixel sway")
+	_check(h_cached.target_card_anchor_searches == sw_s0 and h_cached.target_card.anchor_search_count == sw_c0,
+		"safe subpixel sway away from tie runs 0 searches")
+	_check_parity(h_cached, h_ref, Vector2.INF, sway_at, Rect2(), sway_box, "safe_subpixel_sway")
+	_check(not h_cached.target_card.hover_rect().intersects(sway_box),
+		"cached pill stays clear of real ship_box during subpixel sway")
 
 	# Exact 1-pixel move MUST invalidate and match uncached parity (never loosen pixel rounding).
-	var move1_at := Vector2(961.2, 420.2)
-	var move1_box := Rect2(911.2, 385.2, 100.2, 70.2)
+	var move1_at := Vector2(961.1, 420.1)
+	var move1_box := Rect2(911.1, 395.1, 100.1, 70.1)
 	var m1_s0 := h_cached.target_card_anchor_searches
 	h_cached.update_target_card_anchors(Vector2.INF, move1_at, Rect2(), move1_box)
 	_check(h_cached.target_card_anchor_searches == m1_s0 + 1, "1 px ship move triggers exactly 1 search")
 	_sync_both(h_cached, h_ref, Vector2.INF, move1_at, Rect2(), move1_box, "move_1px", 0)
 
-	# Hull box crossing an integer edge right next to the pill MUST invalidate and shift pill off hull.
+	# 3F: Hull box crossing an integer edge invalidates and runs clear_tip_position without re-running _place_rect.
 	var base_pill := h_cached.target_card.hover_rect()
 	var room := float(h_cached.s(4))
 	var near_clear := Rect2(base_pill.end.x + room + 0.2, base_pill.position.y, 40.0, base_pill.size.y)
@@ -667,21 +1015,26 @@ func _run() -> void:
 
 	var nudged_in := Rect2(base_pill.end.x + room - 0.2, base_pill.position.y, 40.0, base_pill.size.y)
 	var card_s0 := h_cached.target_card.anchor_search_count
+	var hull_u0 := h_cached.target_card_hull_searches
 	_set_plate_box(h_cached, "edge_hull", nudged_in)
 	_set_plate_box(h_ref, "edge_hull", nudged_in)
 	_sync_both(h_cached, h_ref, Vector2.INF, move1_at, Rect2(), move1_box, "hull_nudged_in", 1)
 	var shifted_pill := h_cached.target_card.hover_rect()
 	_check(shifted_pill.has_area() and not shifted_pill.grow(room).intersects(nudged_in),
 		"hull crossing integer edge invalidates cache and clears pill (%s vs %s)" % [str(shifted_pill), str(nudged_in)])
-	_check(h_cached.target_card.anchor_search_count == card_s0,
-		"hull-only move reuses TargetCard base placement with 0 _place_rect searches")
+	_check(h_cached.target_card.anchor_search_count == card_s0
+		and h_cached.target_card_hull_searches == hull_u0 + 1,
+		"hull-only move reuses base placement (0 _place_rect, 1 hull search)")
 
-	# Removing hull restores exact base seat with 0 searches.
+	# Removing hull restores exact base seat with 0 searches across all counters.
 	var clear_s0 := h_cached.target_card_anchor_searches
+	var clear_u0 := h_cached.target_card_hull_searches
 	_set_plate_box(h_cached, "edge_hull", Rect2())
 	_set_plate_box(h_ref, "edge_hull", Rect2())
 	_sync_both(h_cached, h_ref, Vector2.INF, move1_at, Rect2(), move1_box, "hull_removed", 0)
-	_check(h_cached.target_card.hover_rect() == base_pill and h_cached.target_card_anchor_searches == clear_s0,
+	_check(h_cached.target_card.hover_rect() == base_pill
+		and h_cached.target_card_anchor_searches == clear_s0
+		and h_cached.target_card_hull_searches == clear_u0,
 		"removing hull restores base seat with 0 searches")
 
 	# ---------------------------------------------------------------- 4. Reset encounter invalidation

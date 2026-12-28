@@ -419,7 +419,9 @@ var _lb_ledger_on := false
 var _lb_ledger_rev := -1
 var _lb_ledger_ref: Variant = null
 var target_card_anchor_searches := 0
+var target_card_hull_searches := 0
 var target_card_anchor_recomputes := 0
+var _defer_tc_anchor := false
 var _tc_scales := Vector2(-1.0, -1.0)
 var _tc_key_cur: Array[int] = []
 var _tc_key_last: Array[int] = []
@@ -676,6 +678,7 @@ func _rebuild() -> void:
 	_lb_ledger_rev = -1
 	_lb_ledger_ref = null
 	_tc_key_last.clear()
+	_defer_tc_anchor = true
 	_scaled_fonts()
 	_build_all()
 	move_child(root, root_index)
@@ -722,6 +725,8 @@ func _rebuild() -> void:
 	toast_lbl.modulate.a = keep["toast_a"]
 	print("[hud] rebuilt for %d x %d (scale %.3f)" % [int(vs.x), int(vs.y), k])
 	rescaled.emit()
+	_defer_tc_anchor = false
+	_layout()
 
 
 # true when the project has been imported (or exported) and the imported data for this file is really there; a project
@@ -1054,7 +1059,9 @@ func set_target(info: Dictionary) -> void:
 	if target_card != null and target_card.is_pinned():
 		var tid := str(info.get("id", ""))
 		if tid != "" and tid == target_card.pinned_id:
-			target_card.set_pinned_ship(info, target_card.pinned_anchor, target_card.pinned_ship_rect)
+			_sync_target_card_dock()
+			target_card.set_pinned_ship(info, target_card.pinned_anchor, target_card.pinned_ship_rect, false)
+			update_target_card_anchors()
 
 
 # ---------------------------------------------------------------- H6-B hover readout & pinned target card (R570)
@@ -1216,7 +1223,7 @@ func handle_empty_click(p: Vector2) -> bool:
 
 func invalidate_target_card_anchor_cache() -> void:
 	_tc_key_last.clear()
-	if target_card != null and is_instance_valid(target_card): target_card._place_key_last.clear()
+	if is_instance_valid(target_card): target_card._place_key_last.clear()
 
 
 func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.INF, pinned_box := Rect2(), hovered_box := Rect2()) -> void:
@@ -1229,11 +1236,16 @@ func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.
 	_sync_target_card_dock()
 	target_card.keep_spot = wave_ghost_box()
 	target_card.sync_anchor_inputs(pinned_at, hovered_at, pinned_box, hovered_box)
+	if _defer_tc_anchor:
+		if target_card.pinned_card != null and target_card.pinned_card.visible:
+			target_card.pinned_card.position = target_card._dock_position(target_card.pinned_card.size)
+		return
 	var panels := _tc_panels_buf
 	panels.clear()
 	_append_target_card_blockers(panels)
 	var vs := root.get_viewport_rect().size
-	target_card.fill_anchor_key(_tc_key_cur, panels, vs)
+	var place_ok := target_card.anchor_place_usable(panels, vs)
+	_tc_key_cur.assign(target_card._place_key_cur)
 	var pin_vis := target_card.pinned_card != null and target_card.pinned_card.visible
 	var hov_vis := target_card.hover_pill != null and target_card.hover_pill.visible
 	var has_plates := is_instance_valid(plates_root)
@@ -1248,7 +1260,7 @@ func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.
 				hull_count += 1
 		_tc_key_cur[count_idx] = hull_count
 	var scales := Vector2(k, target_card.k)
-	if not _tc_key_last.is_empty() and scales == _tc_scales and _tc_key_cur == _tc_key_last \
+	if place_ok and not _tc_key_last.is_empty() and scales == _tc_scales and _tc_key_cur == _tc_key_last \
 			and (not pin_vis or target_card.pinned_card.position == _tc_last_pin_pos) \
 			and (not hov_vis or target_card.hover_pill.position == _tc_last_hov_pos):
 		return
@@ -1274,6 +1286,7 @@ func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.
 	var pin := target_card.pinned_rect()
 	if pin.has_area(): avoid.append(pin)
 	if _tip_cover(pill.grow(room), avoid) > 0:
+		target_card_hull_searches += 1
 		if not searched: target_card_anchor_searches += 1
 		var at := clear_tip_position(pill.position, pill.size, bounds, avoid, room)
 		if at.is_finite():
