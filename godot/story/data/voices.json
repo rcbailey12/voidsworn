@@ -860,15 +860,15 @@
         "High burn on the first turn. Let the starlings read whatever their outer line throws. Then we study the recordings."
       ],
       "boss": [
-        "Big hull, slow pivot. My starlings work the flanks. Its forward side never covers an angle in time.",
+        "Big hull, slow pivot. My starlings work the angles its escorts can't close in time.",
         "Their flagship fills the middle of the formation. Three flight lanes open high around it. Take the quietest one first."
       ],
       "hunter": [
         "Waiting for you, {rival}. The wings have been circling an hour above your drive trace.",
-        "Look up, {rival}. Every lane I'm flying runs above where its fire control points today."
+        "Look up, {rival}. Every lane I'm flying runs above whatever you throw at us today."
       ],
       "kill_flag": [
-        "Their flagship is dark, and whoever answered its name with it. Recall every starling before the debris cools.",
+        "Their flagship is dark. Recall every starling before the debris field cools over its hull.",
         "Their flag is dark. Bring the wings home. Nobody runs a last brave pass through our cradle lanes.",
         "Flagship down. Sweep the stragglers. Stay high. We don't lose a hull after we already have the mark."
       ],
@@ -888,7 +888,7 @@
         "Release the reserve wings now. Two passes close together is how my grandmother's flight went into history."
       ],
       "win": [
-        "Bring every surviving wing back to its cradle. Inspect the glass seams. Another fight the kiln-flocks won't have to replace.",
+        "Bring every surviving wing back to its cradle. Inspect the glass seams. Record every flight line for the kiln-flocks.",
         "Clean lanes, true flight paths. Cool the apertures slowly. Any pearl we didn't lose today buys the next crew a year.",
         "Their fire never caught the wing angle. Recover the starlings. Log every shot for the forge.",
         "Scopes quiet again. Record the flight telemetry. Send it to the Lens-keepers before any flight memory fades."
@@ -959,21 +959,21 @@
       ],
       "start": [
         "Project the decoy signatures down the main lane. The real fleet slips around their flank. Let them chase the pretty ones.",
-        "Two-hex burns only. Let their fire-control think we're where they last saw us. We won't be.",
+        "Two-hex burns only. Let them think we're where they last saw us. We won't be.",
         "Give them four mirages. They'll lock onto the brightest one. The real shot comes from the fifth angle.",
         "Angle every outer vane into the glare. Nothing heavy ever gets a clean lock on a vane that's moving."
       ],
       "boss": [
         "Look at that proud flagship aiming at a decoy. We're sitting comfortably behind its drive plume.",
-        "That big front line points at empty light. Slip past the nose, cut the drive end, go home."
+        "That flagship tracks the wrong silhouette. We sit comfortably in its blind angle."
       ],
       "hunter": [
         "Still chasing mirror-flashes, {rival}? Check what's behind the three escorts on your port bow.",
         "{rival}, careful. Only one of these silhouettes hits back. It's not the brightest."
       ],
       "kill_flag": [
-        "Their flagship went down without ever landing a true read on us. The pearl stays untouched.",
-        "They were still shooting at ghosts when the drive end blew. Not a scorch on our hulls worth logging.",
+        "Their flagship went down without ever landing a true read on us. Pick the next silhouette carefully.",
+        "They were still shooting at ghosts when their flagship came apart. Not a scorch on our hulls worth logging.",
         "Flagship dark. Now rattle the escorts. Let them guess which silhouette carries the next beam."
       ],
       "lost": [
@@ -1011,9 +1011,9 @@
       ],
       "start": [
         "Prism wards raised. Absorb the opening salvo. Rotate every damaged flank away from the next angle they'll try.",
-        "Interlock the shield arcs. Nothing touches an escort hull while a ward can still redirect.",
+        "Interlock the shield arcs. Keep every escort hull inside somebody's ward through the opening salvo.",
         "Watch capacitor draw closely. No pearl hull stands outside prism cover for even a single pulse.",
-        "Hold defensive spacing tight. Their opening torpedoes spend themselves against the wards."
+        "Hold defensive spacing tight. Their opening volley spends itself against the wards before we commit."
       ],
       "boss": [
         "Their flagship throws terrifying raw fire. Cycle the wards early and keep every escort moving behind the pearl wall.",
@@ -1031,7 +1031,7 @@
       "lost": [
         "The ward didn't cycle in time. Tighten every emitter around the next hull in that lane right now.",
         "We lost a ship. Close the ranks. Nobody flies into the same firing angle twice in one battle.",
-        "A hull shattered under fire. Shift every ward over. Cover the two escorts still inside that arc."
+        "A hull shattered under fire. Shift every ward over. Cover whoever is still breathing inside that arc."
       ],
       "flag_hurt": [
         "{flagship}'s wards are breaking. Cover the damaged flank fast.",
@@ -1039,12 +1039,12 @@
         "{flagship} takes direct fire. Hold the prism wall together."
       ],
       "command": [
-        "Refill every prism capacitor across the line. Nothing passes this ward wall for the rest of the round.",
+        "Refill every prism capacitor across the line. The ward wall takes the bite out of every hit this round.",
         "Full prism ward active. Restore every shield pool. Hold the formation close to its anchor points.",
         "Shields to full across every hull. Keep every crew breathing. We get to count them later."
       ],
       "win": [
-        "Every captain who could still talk reported in. That's the only outcome I wanted off this hex today.",
+        "Every ward emitter went cold on cue. That's the only outcome I wanted off this hex today.",
         "The wards held true. Cycle the capacitors down slowly. Check every hull for hairline cracks before the jump.",
         "Another battle finished without breaking the fleet apart. Move on carefully. I'll log the wear on every emitter.",
         "Minimal damage across the line. Good discipline, every captain. The forge won't curse the day we handed hulls back."
@@ -1330,8 +1330,8 @@
       "boss_down": "Primary mirror shattering... let the escorts jump clear before the next salvo reaches them.",
       "boss_hail_pool": [
         "This is the Unfinished. Please turn your ships now. Every hull of yours still reads whole on our scope.",
-        "The Unfinished has held this field forty centuries. Stand down before the kilns anneal your hulls into our mosaic.",
-        "Our ancestors began the Unfinished ten generations ago. Don't make us scar it annealing one more fleet into its seams.",
+        "The Unfinished holds every family line the kilns ever blew. Please turn before we write your fall into light.",
+        "Our ancestors began the Unfinished ten generations ago. Please turn. We have returned enough crews to the light today.",
         "The Unfinished still carries every family line still flying. Turn around now, and your escorts jump out of here unburned."
       ],
       "boss_down_pool": [
