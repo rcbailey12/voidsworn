@@ -2,8 +2,8 @@ extends SceneTree
 # Issue 4908: a collapsed face leaves a tangent parallel to its normal, the auto LODs reuse that vertex on faces you can see, and the
 # anisotropic light in fx/fx_hull.gd EXTERIOR then writes NaN, which glow spreads into a white flash (H10_23 on the RTX 5080).
 #   1 sound frames    every vertex value is bit for bit what the text without the guard gives, down to a sine of 1.2e-4
-#   2 lost frames     parallel, near parallel, zero and NaN frames come out as a finite, unit, square, right-handed one, and the frame
-#                     the micro-materials read follows it, on a whole hull and on a turned or mirrored piece
+#   2 lost frames     parallel, near parallel, zero, NaN, endless and folded frames come out as a finite, unit, square, right-handed
+#                     one, and the frame the micro-materials read follows it, on a whole hull and on a turned or mirrored piece
 #   3 every shader    each shader of the bank that writes ANISOTROPY, and the live skins of all six factions, whole, wounded, broken
 #                     up and with the Stage 1 trial on
 #   4 it compiles     no engine or shader error, and a planted GLSL mistake is seen
@@ -162,6 +162,10 @@ func _lost_frames(full: bool) -> Array[Frame]:
 		var side := n.cross(Vector3(0.36, 0.48, 0.8)).normalized()
 		for t: Vector3 in [n, -n, Vector3.ZERO, side * 1e-4, side]:
 			out.append_array([Frame.new(n, t, HOLE), Frame.new(n, t, Vector3.ZERO)])
+		for b: Vector3 in [Vector3.ONE * INF, Vector3.ONE * -INF, Vector3.ONE * 1e30, n, -n, side, -side, (n + side) * 0.7]:
+			out.append(Frame.new(n, side, b))   # endless, or folded onto the normal, the tangent or between them
+		out.append(Frame.new(n, side * 1e30, n.cross(side)))
+	out.append(Frame.new(Vector3.ONE * INF, x, HOLE))
 	for sine: float in [1e-7, 1e-6, 3.052e-5, 8e-5]:   # 3.052e-5: the widest of the pilot's bad frames after Godot packed them
 		for i in 8: out.append(_leaning(sine))
 	return out
@@ -194,7 +198,7 @@ func _repairs_lost(mat: ShaderMaterial, frames: Array[Frame]) -> bool:
 	for f in frames:
 		var out := _vertex(mat, f)
 		if out.is_empty(): return false
-		var n := f.n if f.n != Vector3.ZERO else Vector3.UP
+		var n := f.n if f.n.is_finite() and f.n != Vector3.ZERO else Vector3.UP
 		var t: Vector3 = out["TANGENT"]
 		var b: Vector3 = out["BINORMAL"]
 		var piece: bool = mat.get_shader_parameter("wreck_part_space") == true
@@ -213,15 +217,19 @@ func _check_rows() -> void:
 	var lost := _lost_frames(true)
 	_row("1 sound frames: %d of them pass through bit for bit" % sound.size(), _keeps_sound.bind(sound), hull, {
 		"every frame is rebuilt": {HEAD: "\tif (true) {"},
-		"a slightly leaning one is rebuilt": {"dot(side, side) >= 1e-8": "dot(side, side) >= 1e-4"}})
+		"a slightly leaning one is rebuilt": {"sine >= 1e-8": "sine >= 1e-4"}})
 	_row("2 lost frames: %d of them come out whole" % lost.size(), _repairs_lost.bind(lost), hull, {
 		"the guard is gone": {HEAD: "\tif (false) {"},
 		"only the tangent is rebuilt": {REPAIR_B: ""},
-		"parallel frames are let by": {"dot(side, side) >= 1e-8 && ": ""},
-		"it asks if the binormal is bad": {"!(dot(side, side) >= 1e-8 && dot(t, t) >= 1e-6 && dot(b, b) >= 1e-6)":
-			"dot(side, side) < 1e-8 || dot(t, t) < 1e-6 || dot(b, b) < 1e-6"},
+		"parallel frames are let by": {"sine >= 1e-8 && ": ""},
+		"endless frames are let by": {" && size <= 1e4": ""},
+		"folded binormals are let by": {" && along * along >= 0.25 * sine * dot(b, b)": ""},
+		"it asks if the frame is bad": {
+			"!(sine >= 1e-8 && dot(t, t) >= 1e-6 && dot(b, b) >= 1e-6 && size <= 1e4 && along * along >= 0.25 * sine * dot(b, b))":
+			"(sine < 1e-8 || dot(t, t) < 1e-6 || dot(b, b) < 1e-6 || size > 1e4 || along * along < 0.25 * sine * dot(b, b))"},
 		"one axis serves every normal": {"abs(frame_n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)": "vec3(0.0, 1.0, 0.0)"},
-		"a missing normal is used": {"dot(NORMAL, NORMAL) >= 1e-8 ? normalize(NORMAL) : vec3(0.0, 1.0, 0.0)": "normalize(NORMAL)"},
+		"a missing normal is used": {"dot(NORMAL, NORMAL) >= 1e-8 && ": ""},
+		"an endless normal is used": {" && dot(NORMAL, NORMAL) <= 1e4": ""},
 		"the tiles keep the old frame": {"hull_tp_b = BINORMAL;": "hull_tp_b = vec3(0.0);"}})
 	for turn: Basis in [Basis(Vector3(1, 2, 3).normalized(), 0.7), Basis.from_scale(Vector3(1, 1, -1))]:
 		var piece := hull.duplicate() as ShaderMaterial

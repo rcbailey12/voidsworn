@@ -230,13 +230,14 @@ vec3 hull_unit(vec3 v) { return v / max(length(v), 1e-6); }   // a mesh without 
 // written out so that the checks can run this text on the CPU.
 vec3 hull_cross(vec3 a, vec3 b) { return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
 bool hull_frame_lost(vec3 n, vec3 t, vec3 b) {
-	vec3 side = hull_cross(n, t);
-	return !(dot(side, side) >= 1e-8 && dot(t, t) >= 1e-6 && dot(b, b) >= 1e-6);
+	vec3 side = hull_cross(n, t);   // where a sound binormal points, either way: one more than 60 degrees off is lost too
+	float sine = dot(side, side); float along = dot(side, b); float size = dot(n, n) + dot(t, t) + dot(b, b);
+	return !(sine >= 1e-8 && dot(t, t) >= 1e-6 && dot(b, b) >= 1e-6 && size <= 1e4 && along * along >= 0.25 * sine * dot(b, b));
 }
 void vertex() {
 	UV = UV * hull_uv_scale.xy + hull_uv_offset.xy; hull_color_v = COLOR;
 	if (hull_frame_lost(NORMAL, TANGENT, BINORMAL)) {   // the one place this shader writes them: a sound frame is never touched
-		vec3 frame_n = dot(NORMAL, NORMAL) >= 1e-8 ? normalize(NORMAL) : vec3(0.0, 1.0, 0.0);
+		vec3 frame_n = dot(NORMAL, NORMAL) >= 1e-8 && dot(NORMAL, NORMAL) <= 1e4 ? normalize(NORMAL) : vec3(0.0, 1.0, 0.0);
 		TANGENT = normalize(hull_cross(abs(frame_n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), frame_n));
 		BINORMAL = hull_cross(frame_n, TANGENT);
 	}

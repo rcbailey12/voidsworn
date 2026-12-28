@@ -53,7 +53,8 @@
 #     uses whose normal and tangent give no third axis: parallel, short, not a number, or no side (tangent w). Such a vertex is NaN
 #     in the game's light, and Godot's auto LODs reuse it on faces you can see (issue 4908, frame_faults). A surface without
 #     tangents (unbaked=1, or an export from before stage 7 wrote them) gets its frames from Godot at import, so there faces with
-#     no area are a WARNING line and exit 0. Rooms and the inside skin are not checked.
+#     no area are a WARNING line and exit 0. Every drawn mesh node counts, also one that no fit list below holds (the Glasswright
+#     Iris blades). Rooms, the inside skin and the hidden joint faces are not checked.
 # Every position and axis is read through the node tree (a turret's muzzle is in its turret's frame), as the game reads it.
 # usage: python check_export.py SHIP_JSON EXPORT_DIR [tol=0.012] [unbaked=1] [src=JOB_DIR]   (src: the stage 5 job folder)
 import os, sys, json, struct, re
@@ -119,13 +120,15 @@ def frame_faults(pos, idx, normal=None, tangent=None):
     for the good case, so a value that is not a number is a fault."""
     a, b, c = (pos[idx[:, k]].astype(np.float64) for k in range(3))
     with np.errstate(all='ignore'):
-        faces = np.flatnonzero(~(np.linalg.norm(np.cross(b - a, c - a), axis=1) > FACE_AREA_MIN))
-        if normal is None or tangent is None: return faces, np.zeros(0, int)
-        used = np.unique(idx); n = normal[used].astype(np.float64); t = tangent[used].astype(np.float64)
-        nl = np.linalg.norm(n, axis=1); tl = np.linalg.norm(t[:, :3], axis=1)
-        sine = np.linalg.norm(np.cross(n, t[:, :3]), axis=1) / (nl * tl)
-        good = (nl >= FRAME_LEN_MIN) & (tl >= FRAME_LEN_MIN) & (np.abs(t[:, 3]) >= FRAME_LEN_MIN) & (sine >= FRAME_SIN_MIN)
-        good &= np.isfinite(nl) & np.isfinite(tl) & np.isfinite(t[:, 3])
+        area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+        faces = np.flatnonzero(~((area > FACE_AREA_MIN) & np.isfinite(area)))
+        if tangent is None: return faces, np.zeros(0, int)
+        used = np.unique(idx); t = tangent[used].astype(np.float64); tl = np.linalg.norm(t[:, :3], axis=1)
+        good = (tl >= FRAME_LEN_MIN) & (np.abs(t[:, 3]) >= FRAME_LEN_MIN) & np.isfinite(tl) & np.isfinite(t[:, 3])
+        if normal is not None:
+            n = normal[used].astype(np.float64); nl = np.linalg.norm(n, axis=1)
+            sine = np.linalg.norm(np.cross(n, t[:, :3]), axis=1) / (nl * tl)
+            good &= (nl >= FRAME_LEN_MIN) & np.isfinite(nl) & (sine >= FRAME_SIN_MIN)
     return faces, used[~good]
 
 def frame_report(name, pos, idx, normal=None, tangent=None):
@@ -651,9 +654,6 @@ def main():
             if mat != code + '_inside_skin': rooms.append(pos[idx])
             continue
         T.append(pos[idx])
-        frame = [accessor(g, blob, pr['attributes'][k]) if k in pr['attributes'] else None for k in ('NORMAL', 'TANGENT')]
-        fp, fn = frame_report(mat, pos, idx, *frame)
-        probs.extend(fp); notes.extend(fn)
         trim = 'material' in pr and (g['materials'][pr['material']].get('extras') or {}).get('hull_surface')
         if mat == code + '_hull' and M is None: hull_seen = True
         # This is the same hull plating under its original UVs, not a new
@@ -661,6 +661,16 @@ def main():
         elif flex and code == 'B21_11': pass
         elif trim and M is None: pass                 # issue 642: the hull's own glowing trim (the Eclipse rim line), marked by the paint stack
         else: PT.append(pos[idx])                     # every surface but the hull is a part surface (parts, glow, turrets)
+    for i, n in enumerate(nodes):       # issue 4908: every drawn part, so also those that the fit lists above leave out
+        if 'mesh' not in n or (n.get('extras') or {}).get('kind') == 'joint_face': continue
+        for pr in g['meshes'][n['mesh']]['primitives']:
+            mat = g['materials'][pr['material']].get('name', '') if 'material' in pr else ''
+            if mat in interiors: continue
+            at = pr['attributes']; read = lambda j: None if j is None else accessor(g, blob, j)
+            pos = read(at['POSITION']).astype(np.float64) @ WM[i][:3, :3].T + WM[i][:3, 3]; idx = read(pr.get('indices'))
+            idx = (np.arange(len(pos)) if idx is None else idx).reshape(-1, 3).astype(np.int64)
+            fp, fn = frame_report(f'{n.get("name", i)} {mat}', pos, idx, read(at.get('NORMAL')), read(at.get('TANGENT')))
+            probs.extend(fp); notes.extend(fn)
     if not hull_seen: probs.append(f'no {code}_hull surface: the hull cannot be told from the parts, so breach clearance cannot be measured')
     T = np.concatenate(T); A, B, C = T[:, 0], T[:, 1], T[:, 2]; lo, hi = T.reshape(-1, 3).min(0), T.reshape(-1, 3).max(0)
     PT = np.concatenate(PT) if PT else np.zeros((0, 3, 3))
