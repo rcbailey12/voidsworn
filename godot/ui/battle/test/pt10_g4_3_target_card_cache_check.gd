@@ -383,6 +383,19 @@ func _run() -> void:
 	var cur_scale := SCALES[scale_idx]
 	var cur_win := WINDOWS[win_idx]
 	var total_steps := 80
+	# Seeded shuffled bags guarantee every transition kind runs >= 3 times in random order.
+	var rand_bag: Array[int] = []
+	for _b in 4:
+		var chunk: Array[int] = []
+		for k_i in 16:
+			chunk.append(k_i)
+		for i in range(chunk.size() - 1, 0, -1):
+			var j := rng.randi_range(0, i)
+			var tmp := chunk[i]
+			chunk[i] = chunk[j]
+			chunk[j] = tmp
+		rand_bag.append_array(chunk)
+	var bag_pos := 0
 
 	# Non-vacuous coverage counters across the 64 random steps (step >= 16) and full walk.
 	var rand_vis_steps := 0
@@ -404,8 +417,11 @@ func _run() -> void:
 		if step >= 16 and restore_hover_next:
 			kind = -1
 			restore_hover_next = false
+		elif step < 16:
+			kind = step
 		else:
-			kind = step if step < 16 else rng.randi_range(0, 15)
+			kind = rand_bag[bag_pos % rand_bag.size()]
+			bag_pos += 1
 		var tag := "walk[%d kind=%d]" % [step, kind]
 		var tc_before := h_cached.target_card
 		var f0_s := h_cached.target_card_anchor_searches
@@ -680,16 +696,16 @@ func _run() -> void:
 	_check(rand_vis_steps >= 40, "random walk exercised visible hover pill >= 40/64 steps (got %d)" % rand_vis_steps)
 	_check(rand_vis_recomputes >= 20, "random walk ran >= 20 visible-pill cache-miss recomputes (got %d)" % rand_vis_recomputes)
 	_check(rand_vis_rest_hits >= 40, "random walk proved >= 40 visible-pill 0-search rest hits (got %d)" % rand_vis_rest_hits)
-	_check(rand_vis_pan >= 2, "random walk exercised >= 2 visible-pill pan steps (got %d)" % rand_vis_pan)
-	_check(rand_vis_ghost >= 2 and walk_ghost_moved >= 1,
+	_check(rand_vis_pan >= 3, "random walk exercised >= 3 visible-pill pan steps (got %d)" % rand_vis_pan)
+	_check(rand_vis_ghost >= 3 and walk_ghost_moved >= 1,
 		"walk exercised visible-pill ghost steps (%d) and forced ghost movement (%d)" % [rand_vis_ghost, walk_ghost_moved])
-	_check(rand_vis_hull >= 1 and walk_hull_moved >= 1,
+	_check(rand_vis_hull >= 3 and walk_hull_moved >= 1,
 		"walk exercised visible-pill hull steps (%d) and forced hull movement (%d)" % [rand_vis_hull, walk_hull_moved])
-	_check(rand_vis_panel >= 10, "random walk exercised >= 10 visible-pill panel/deck steps (got %d)" % rand_vis_panel)
-	_check(rand_vis_scale_resize >= 4, "random walk exercised >= 4 visible-pill scale/resize steps (got %d)" % rand_vis_scale_resize)
-	_check(rand_vis_text_hover >= 4, "random walk exercised >= 4 visible-pill hover/restore steps (got %d)" % rand_vis_text_hover)
-	_check(rand_hidden_steps >= 2, "random walk also exercised >= 2 hidden-hover transitions (got %d)" % rand_hidden_steps)
-	_check(walk_vis_moved >= 12, "walk genuinely moved visible hover pill >= 12 times (got %d)" % walk_vis_moved)
+	_check(rand_vis_panel >= 14, "random walk exercised >= 14 visible-pill panel/deck steps (got %d)" % rand_vis_panel)
+	_check(rand_vis_scale_resize >= 5, "random walk exercised >= 5 visible-pill scale/resize steps (got %d)" % rand_vis_scale_resize)
+	_check(rand_vis_text_hover >= 8, "random walk exercised >= 8 visible-pill hover/restore steps (got %d)" % rand_vis_text_hover)
+	_check(rand_hidden_steps >= 4, "random walk also exercised >= 4 hidden-hover transitions (got %d)" % rand_hidden_steps)
+	_check(walk_vis_moved >= 14, "walk genuinely moved visible hover pill >= 14 times (got %d)" % walk_vis_moved)
 
 	h_cached.rescaled.disconnect(cached_cb)
 	h_ref.rescaled.disconnect(ref_cb)
@@ -869,6 +885,94 @@ func _run() -> void:
 	h_cached.target_card.set_scale_k(1.0)
 	h_ref.target_card.set_scale_k(1.0)
 	_sync_both(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "direct_card_scale", 1)
+
+	# 2E: Single-search idempotency with plan_card + watch + legend + tipcard across rebuild, deck toggle, and playing/letterbox exit.
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	for h: HUD in [h_cached, h_ref]:
+		h.reset_encounter()
+		_feed(h)
+		h.set_deck_collapsed(false)
+		h.set_plan(plan_spec)
+		h.set_watch(watch_info)
+		h.legend_open = true
+		h.set_legend("Relay", "Hold the relay.", LEGEND_ROWS)
+		h.show_tipcard("t3", "Focus fire", "Concentrate guns on one target.")
+		h._toggle_plan()
+		h.pin_target(p_info0, p_base, pb_base)
+		h.set_hover_ship(h_info0, h_base, hb_base)
+		h._rebuild()
+		h._resize_t = -1.0
+	await _frames(2)
+	_sync_both(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "plan_watch_base", 0)
+
+	# Scale rebuild (1.0 -> 1.3) with plan_card + watch + legend + tipcard + pinned + hovered stays <= 1 on frame 0.
+	var pw_tc := h_cached.target_card
+	var pw_s0 := h_cached.target_card_anchor_searches
+	var pw_c0 := pw_tc.anchor_search_count
+	var pw_u0 := h_cached.target_card_hull_searches
+	UiScale.set_player(1.3)
+	h_cached._rebuild()
+	h_ref._rebuild()
+	h_cached._resize_t = -1.0
+	h_ref._resize_t = -1.0
+	h_cached._layout()
+	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
+	h_cached._layout()
+	_check_budget(h_cached, pw_tc, pw_s0, pw_c0, pw_u0, 1, "plan_watch_rebuild_1.3")
+	for sf in 2:
+		var sf_tc := h_cached.target_card
+		var sf_s := h_cached.target_card_anchor_searches
+		var sf_c := sf_tc.anchor_search_count
+		var sf_u := h_cached.target_card_hull_searches
+		await _frames(1)
+		_check_budget(h_cached, sf_tc, sf_s, sf_c, sf_u, 1, "plan_watch_rebuild_settle[%d]" % sf)
+	_check_parity(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "plan_watch_rebuild_1.3")
+	_check_rest(h_cached, p_base, h_base, pb_base, hb_base, "plan_watch_rebuild_1.3")
+
+	# Deck collapse + range_deck toggle with plan_card + pinned + hovered stays <= 1 across set_deck_collapsed + _layout.
+	var dk_tc := h_cached.target_card
+	var dk_s0 := h_cached.target_card_anchor_searches
+	var dk_c0 := dk_tc.anchor_search_count
+	var dk_u0 := h_cached.target_card_hull_searches
+	for h: HUD in [h_cached, h_ref]:
+		h.ledger.range_deck = false
+		h.ledger.mark()
+		h.set_deck_collapsed(true)
+	h_cached._layout()
+	h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
+	h_cached._layout()
+	_check_budget(h_cached, dk_tc, dk_s0, dk_c0, dk_u0, 1, "deck_range_toggle_plan")
+	_check_parity(h_cached, h_ref, p_base, h_base, pb_base, hb_base, "deck_range_toggle_plan")
+	_check_rest(h_cached, p_base, h_base, pb_base, hb_base, "deck_range_toggle_plan")
+
+	# Exiting playing or letterbox then immediately restoring hover + _layout stays <= 1 search.
+	for mode_name: String in ["playing_exit_hover", "letterbox_exit_hover"]:
+		for h: HUD in [h_cached, h_ref]:
+			if mode_name == "playing_exit_hover":
+				h.set_playing(true)
+			else:
+				h.letterbox(true)
+		h_cached._layout()
+		h_ref._layout()
+		var ex_tc := h_cached.target_card
+		var ex_s0 := h_cached.target_card_anchor_searches
+		var ex_c0 := ex_tc.anchor_search_count
+		var ex_u0 := h_cached.target_card_hull_searches
+		for h: HUD in [h_cached, h_ref]:
+			if mode_name == "playing_exit_hover":
+				h.set_playing(false)
+			else:
+				h.letterbox(false)
+			h.set_hover_ship(h_info0, h_base, hb_base)
+		h_cached._layout()
+		h_cached.update_target_card_anchors(p_base, h_base, pb_base, hb_base)
+		h_cached._layout()
+		_check_budget(h_cached, ex_tc, ex_s0, ex_c0, ex_u0, 1, mode_name)
+		_check_parity(h_cached, h_ref, p_base, h_base, pb_base, hb_base, mode_name)
+		_check_rest(h_cached, p_base, h_base, pb_base, hb_base, mode_name)
+	for h: HUD in [h_cached, h_ref]:
+		h.set_deck_collapsed(false)
 
 	# ---------------------------------------------------------------- 3. Subpixel ranking/rounding & hull edge safety
 	# 3A: Astra exact subpixel ranking-flip case (x=800, y=419.9 -> 420.1, centered 100x70.5 box, 320x38 pill, no blockers).

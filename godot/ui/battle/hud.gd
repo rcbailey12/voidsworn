@@ -952,6 +952,8 @@ func set_playing(on: bool) -> void:
 	ledger.mark()
 	if on and target_card != null:
 		target_card.clear_hover()
+	elif not on and root != null and not _defer_tc_anchor:
+		_layout()
 
 
 func set_panel(info: Dictionary) -> void:
@@ -3103,6 +3105,7 @@ var bars: Array = []
 
 
 func letterbox(on: bool) -> void:
+	var was := bool(_last.get("letterbox", false))
 	_last["letterbox"] = on
 	if bars.is_empty():
 		for top_bar in [true, false]:
@@ -3120,6 +3123,8 @@ func letterbox(on: bool) -> void:
 		(b as ColorRect).visible = on
 	_sync_board_layers()
 	_sync_panels()
+	if not on and was and root != null and not _defer_tc_anchor:
+		_layout()
 
 
 # The marks the HUD draws over the board: ship plates, the planned spot's arcs and tag, off-screen markers, callouts. One
@@ -3509,6 +3514,8 @@ func _comms_home() -> Rect2:
 func _layout() -> void:
 	var vs := root.get_viewport_rect().size
 	_refit_hovers()
+	_sync_plan()
+	_sync_target_card_dock()
 	var col := _column()
 	_layout_log()
 	_seat_watch()
@@ -3524,12 +3531,17 @@ func _layout() -> void:
 	var under_foe := below
 	below = _under_watch(below)
 	if is_instance_valid(plan_card) and plan_card.visible:
-		var bottom := below + plan_card.full_height + s(6)
-		if ledger.plan_bottom != bottom:
+		for _p in 2:
+			var bottom := below + plan_card.full_height + s(6)
+			if ledger.plan_bottom == bottom:
+				break
 			ledger.plan_bottom = bottom
 			ledger.mark()
 			_sync_target_card_dock()
 			_layout_log()
+			_seat_watch()
+			under_foe = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
+			below = _under_watch(under_foe)
 		var top: float = ledger.stack_top() - s(6)
 		# A second row can cost the armed ship its diagram. Try the space above the enemy panel.
 		if below > under_foe and top - below < BattlePlanCard.TIGHT_HEIGHT * k:

@@ -194,6 +194,7 @@ var keep_spot := Rect2()
 var dock_slot := Rect2()
 var dock_raised := false     # a narrow window: the slot is above the Ship Card, and the card lines up with it
 var over_ruler := false      # the BDB-2 deck: every card has a raised seat, over the ruler, and it is wide enough for the whole picture
+var _dock_over_ruler := false
 var dock_room := INF         # issue 4596: the height that raised slot has under the fleet list (ledger.gd dock_room)
 var squeeze := 0             # 1: too tall for that room, so the frame gives up height
 var dock_orders_rect := Rect2()
@@ -442,8 +443,10 @@ func _sync_visibility() -> void:
 # changed) fits the card to it again.
 func set_dock(slot: Rect2, orders: Rect2, raised := false, room := INF) -> void:
 	dock_orders_rect = orders
+	var same := slot == dock_slot and room == dock_room and raised == dock_raised and over_ruler == _dock_over_ruler
 	dock_raised = raised
-	if slot == dock_slot and room == dock_room:
+	_dock_over_ruler = over_ruler
+	if same:
 		return
 	dock_slot = slot
 	dock_room = room
