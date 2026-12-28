@@ -13153,9 +13153,7 @@ func _edge_guide(memo: GuideMemo, at: Vector3) -> Dictionary:
 	return memo.guide
 
 
-# The camera's unshaken pose, lens and window as one number, so transient combat shake or micro-punch does not
-# invalidate PlateProjection and edge-guide caches every frame; once shake/punch settles back to rest, bump once
-# so any plate or edge guide refreshed mid-jolt snaps back to its exact unshaken projection (issue 4928 G4-1).
+# Unshaken camera pose/lens key so shake or <=1.5 deg punch avoids per-frame plate churn, bumping once on settle (issue 4928).
 func _mark_camera(vs: Vector2) -> void:
 	var cam_xf: Transform3D
 	var cam_shift := 0.0
@@ -13172,27 +13170,19 @@ func _mark_camera(vs: Vector2) -> void:
 	var base_fov: float = cam.fov
 	var punched := false
 	if gfx != null and "_fov_set" in gfx:
-		var fov_set: float = float(gfx._fov_set)
-		var fov_base: float = float(gfx._fov_base)
+		var fov_set := float(gfx._fov_set); var fov_base := float(gfx._fov_base)
 		if fov_set >= 0.0 and is_equal_approx(base_fov, fov_set) and absf(base_fov - fov_base) <= 1.5:
-			base_fov = fov_base
-			punched = true
-	var proj_changed := false
+			base_fov = fov_base; punched = true
+	var proj_changed := not is_equal_approx(base_fov, _plate_cam_fov)
 	if not punched:
 		var cam_proj := cam.get_camera_projection()
 		proj_changed = cam_proj != _plate_cam_proj
-		if proj_changed:
-			_plate_cam_proj = cam_proj
-	else:
-		proj_changed = not is_equal_approx(base_fov, _plate_cam_fov)
+		if proj_changed: _plate_cam_proj = cam_proj
 	var jolted := shaken or punched
 	var settled := _plate_cam_jolted and not jolted
 	_plate_cam_jolted = jolted
 	if cam_xf != _plate_cam_xf or cam_shift != _plate_cam_shift or proj_changed or vs != _plate_cam_vs or settled:
-		_plate_cam_xf = cam_xf
-		_plate_cam_shift = cam_shift
-		_plate_cam_fov = base_fov
-		_plate_cam_vs = vs
+		_plate_cam_xf = cam_xf; _plate_cam_shift = cam_shift; _plate_cam_fov = base_fov; _plate_cam_vs = vs
 		_plate_cam_gen += 1
 
 

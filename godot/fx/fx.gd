@@ -2096,27 +2096,21 @@ func breach_rebuilds() -> int:
 func live_non_breach_workers() -> int:
 	var low_cuts := 0
 	for tid: int in _death_cut_tasks:
-		if bool(_death_cut_tasks[tid]) and not WorkerThreadPool.is_task_completed(tid):
-			low_cuts += 1
+		if bool(_death_cut_tasks[tid]) and not WorkerThreadPool.is_task_completed(tid): low_cuts += 1
 	var scrap := 0
 	for tid: int in _scrap_tasks:
-		if not WorkerThreadPool.is_task_completed(tid):
-			scrap += 1
+		if not WorkerThreadPool.is_task_completed(tid): scrap += 1
 	return mini(low_cuts, DEATH.low_lanes()) + DEATH.lanes_in_use() + scrap
 
-
-func live_workers_busy() -> int:
-	return live_non_breach_workers() + breach_rebuilds()
-
+func live_workers_busy() -> int: return live_non_breach_workers() + breach_rebuilds()
 
 # True when `s` may start a hull rebuild now.
 func breach_room(s: SHIP = null) -> bool:
 	if not paced() or (s != null and (s.dead or s.damage_pending())):
 		return true
-	if not DEATH.live_fight:
-		return breach_rebuilds() < BREACH_REBUILD_CAP
-	var room := maxi(DEATH.live_worker_budget() - live_non_breach_workers(), 0)
-	return breach_rebuilds() < mini(LIVE_BREACH_REBUILD_CAP, room)
+	if not DEATH.live_fight: return breach_rebuilds() < BREACH_REBUILD_CAP
+	if UPLOAD_GATE.cpu_stats().y > 0: return false
+	return breach_rebuilds() < mini(LIVE_BREACH_REBUILD_CAP, maxi(DEATH.live_worker_budget() - live_non_breach_workers(), 0))
 
 
 # Called by fx_ship._dmg_request right before worker submission. Returns true if the ship was queued to wait.
@@ -2158,9 +2152,7 @@ func note_speculative_cut(tid: int) -> void:
 		_spec_cuts[tid] = true
 
 
-# Ships that die together open on separate steps, one each, so their wreck nodes are not all made in one frame.
-# A ship waits three steps at most; non-capital splits never wait past their deadline, while simultaneous big/capital
-# breakups (issue 4928 G4-1) still stagger by 1 step past deadline (bounded to 3 steps) so two capitals never spike one frame.
+# Ships that die together open on separate steps (3 waits max); capitals also stagger 1 step past deadline (issue 4928).
 func take_split_turn(ship: SHIP, deadline: float, stagger_past_deadline := false) -> bool:
 	if paced() and _split_step == step_count and (stagger_past_deadline or now < deadline) and int(_split_waits.get(ship.id, 0)) < 3:
 		_split_waits[ship.id] = int(_split_waits.get(ship.id, 0)) + 1
@@ -5038,14 +5030,16 @@ func submit_death_cut(work: Callable) -> int:
 	var ship := next_cut_for
 	next_cut_for = null
 	if ship == null:
-		var plain := WorkerThreadPool.add_task(work)
+		var stop := cut_abort.cancelled if not is_same(cut_abort, null) else Callable()
+		var plain := WorkerThreadPool.add_task(UPLOAD_GATE.run_cpu.bind(work, false, stop))
 		_death_cut_tasks[plain] = true
 		return plain
-	var turn := CutTurn.new(work)
+	var urgent: bool = ship.dead or ship.has_meta("lethal_precut")
+	var turn := CutTurn.new(work, urgent, cut_abort)
 	var tid := WorkerThreadPool.add_task(CutTurn.run.bind(turn))
 	_death_cut_tasks[tid] = true
 	_cut_turns[tid] = turn
-	return hurry_death_cut(tid) if ship.dead or ship.has_meta("lethal_precut") else tid
+	return hurry_death_cut(tid) if urgent else tid
 
 
 # Issue 4326: the ship the next cut is for, set by fx_death.gd's precompute for a cut no other ship shares.
@@ -5064,9 +5058,20 @@ class CutTurn extends RefCounted:
 	var _work: Callable
 	var _lock := Mutex.new()
 	var _taken := false
+	var _urgent := false
+	var _cancelled := false
+	var _abort: DEATH.CutAbort = null
 
-	func _init(work: Callable) -> void:
-		_work = work
+	func _init(work: Callable, urgent := false, abort: DEATH.CutAbort = null) -> void:
+		_work = work; _urgent = urgent; _abort = abort
+
+	func set_urgent() -> void: _lock.lock(); _urgent = true; _lock.unlock()
+	func is_urgent() -> bool: _lock.lock(); var u := _urgent; _lock.unlock(); return u
+	func cancel() -> void: _lock.lock(); _taken = true; _cancelled = true; _lock.unlock()
+	func is_cancelled() -> bool: _lock.lock(); var c := _cancelled; _lock.unlock(); return c
+	func wake_wait() -> bool: return is_cancelled() or (not is_same(_abort, null) and _abort.cancelled())
+	func _run_body() -> void:
+		if not is_cancelled(): _work.call()
 
 	func claim() -> bool:
 		_lock.lock()
@@ -5082,8 +5087,7 @@ class CutTurn extends RefCounted:
 		return free
 
 	static func run(turn: CutTurn) -> void:
-		if turn.claim():
-			turn._work.call()
+		if turn.claim(): UPLOAD_GATE.run_cpu(turn._run_body, false, turn.wake_wait, turn.is_urgent)
 
 
 const TURN_MS := 50   # a cut not begun by then waits for more than its thread to wake: other work of the pool has the lanes
@@ -5096,6 +5100,7 @@ func hurry_death_cut(tid: int) -> int:
 	var turn: CutTurn = _cut_turns.get(tid)
 	if turn == null:
 		return tid
+	turn.set_urgent()
 	if not turn.waits():
 		_cut_turns.erase(tid)
 		return tid
@@ -5108,7 +5113,7 @@ func hurry_death_cut(tid: int) -> int:
 		DEATH.free_cut_lane()
 		return tid
 	_death_cut_tasks[tid] = false
-	var fast := WorkerThreadPool.add_task(DEATH.run_on_cut_lane.bind(turn._work), true, "dying cut")
+	var fast := WorkerThreadPool.add_task(DEATH.run_on_cut_lane.bind(turn._work, turn.wake_wait), true, "dying cut")
 	_death_cut_tasks[fast] = false
 	rushed_cuts += 1
 	collect_death_cut(tid)   # the empty turn it leaves in the line
@@ -5151,7 +5156,7 @@ func collect_death_cut(tid: int) -> void:
 func drop_death_cut(tid: int) -> void:
 	var turn: CutTurn = _cut_turns.get(tid)
 	if turn != null:
-		turn.claim()
+		turn.cancel()
 		_cut_turns.erase(tid)
 	collect_death_cut(tid)
 

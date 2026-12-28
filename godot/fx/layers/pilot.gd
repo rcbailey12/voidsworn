@@ -625,10 +625,8 @@ static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, nor
 
 
 static func _gate_surface_upload(arrays: Array) -> bool:
-	var bytes := UPLOAD_GATE.bytes_of(arrays)
-	if Thread.is_main_thread():
-		return UPLOAD_GATE.try_take_main(bytes, true)
-	return UPLOAD_GATE.enter(bytes)
+	var b := UPLOAD_GATE.bytes_of(arrays)
+	return UPLOAD_GATE.try_take_main(b, true) if Thread.is_main_thread() else UPLOAD_GATE.enter(b)
 
 
 static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: float, pending: Dictionary, deadline: int,
@@ -691,8 +689,7 @@ static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: 
 				arrays[Mesh.ARRAY_TEX_UV] = uv
 			if not painted_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = painted_colors
 			pending.clear()
-		if not _gate_surface_upload(arrays):
-			return null
+		if not _gate_surface_upload(arrays): return null
 		mesh = ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		if precomputed.is_empty() and deadline >= 0 and Time.get_ticks_usec() >= deadline:
@@ -701,8 +698,7 @@ static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: 
 	else:
 		pending.clear()
 	var s1: Array = baked_entry["s1"] if not baked_entry.is_empty() else baked.surface_get_arrays(1)
-	if not _gate_surface_upload(s1):
-		return null
+	if not _gate_surface_upload(s1): return null
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s1)
 	return mesh
 
@@ -749,8 +745,7 @@ static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	var mesh: ArrayMesh = data["mesh"]
 	part.mesh = mesh
-	# Issue 4928 (G4-1): thrown small scrap plates skip 4-cascade shadow passes (matching _make_frags).
-	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # issue 4928: small scrap skips shadow cascades
 	part.set_surface_override_material(0, data["skin"])
 	for i in range(1, mesh.get_surface_count()):
 		part.set_surface_override_material(i, data["interior"])
@@ -1170,6 +1165,11 @@ static func _worker_tangents(tri: PackedVector3Array, uv: PackedVector2Array, no
 
 
 static func _run_scrap_worker(w: ScrapWork) -> void:
+	UPLOAD_GATE.run_cpu(_paint_scrap_worker.bind(w), false, w.is_cancelled, Callable(), true)
+	if w.is_cancelled(): w.results = []; w.done = true
+
+
+static func _paint_scrap_worker(w: ScrapWork) -> void:
 	var out: Array = []
 	var card_rot := Basis(Vector3.UP, -PI * 0.5)
 	for spec: Dictionary in w.specs:
@@ -1427,10 +1427,9 @@ static func prepare_scrap_async(fx, source, key: String, deadline: int, join_wor
 		prep["load_idx"] = load_idx
 		if not join_worker and Time.get_ticks_usec() >= deadline:
 			return false
-		# Issue 4928 (G4-1): during a live fight, stagger scrap workers and drop high_priority so 4 simultaneous
-		# capital deaths do not pile unbudgeted high-priority threads onto the main thread and Jolt.
+		# Issue 4928 (G4-1): stagger scrap workers and drop high_priority during live fights.
 		var live_fight := UPLOAD_GATE.live()
-		if live_fight and not join_worker and (fx._scrap_tasks.size() >= LIVE_SCRAP_WORKERS or fx.live_workers_busy() >= fx.DEATH.live_worker_budget()):
+		if live_fight and not join_worker and (fx._scrap_tasks.size() >= LIVE_SCRAP_WORKERS or fx.live_workers_busy() >= fx.DEATH.live_worker_budget() or UPLOAD_GATE.cpu_stats().y > 0):
 			return false
 		var work := _build_scrap_work(fx, source, key, specs, prep)
 		var tid := WorkerThreadPool.add_task(_run_scrap_worker.bind(work), join_worker or not live_fight)
@@ -1593,7 +1592,7 @@ static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
 
 
 # Painted pieces the worker finished but the frames before the split had no time to make. A played battle makes as many as
-# the frame's shared budget allows, at least one, and the rest use the first.
+# the frame's shared budget allows (at most one overdraft piece per step across all ships), and the rest use the first.
 static func _finish_late_scrap(fx, source, prep: Dictionary) -> void:
 	if fx == null or not fx.paced():
 		_finalize_scrap_results(fx, source, prep, -1)

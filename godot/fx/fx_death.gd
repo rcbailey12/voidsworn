@@ -860,9 +860,7 @@ static func plate_spin(sc: int) -> float:
 
 
 static func _debris_shadow_mode(sc: int) -> GeometryInstance3D.ShadowCastingSetting:
-	# Issue 4928 (G4-1): tiny hit shards (sc == 0, sub-0.3u) skip 4-cascade shadows; larger death plates keep shadows.
 	return GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if sc == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-
 
 static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size: float, damp: float, piece: Dictionary) -> void:
 	var st: Dictionary = fx.dstate
@@ -4171,39 +4169,19 @@ static func low_lanes() -> int:
 	return clampi(int(threads * ratio), 1, maxi(threads - 1, 1))
 
 
-# Issue 4928 (G4-1): total concurrent worker budget during a live fight (<= 50% of logical cores, floor 1).
-static func live_worker_budget() -> int:
-	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
-	if threads < 0:
-		threads = OS.get_processor_count()
-	return maxi(threads / 2, 1)
-
-
+static func live_worker_budget() -> int: return UPLOAD_GATE.held_limit()
 static func lanes_in_use() -> int:
-	_lane_budget_lock.lock()
-	var n := _lanes_in_use
-	_lane_budget_lock.unlock()
-	return n
-
-
-# Issue 4326: the bench's x014 (V18_51) died while living ships' speculative cuts held the low-priority lanes. Its cut
-# waited over a second of the five it has, ended a moment too late and the wreck stayed whole ("route none"). A dying
-# ship's cut that has to queue takes one of the helper lanes instead, out of the same shared budget, for as long as it runs
-# (fx.gd hurry_death_cut). With no lane to spare (a pool of two threads) it queues as before.
-# Issue 4928 (G4-1): in a live fight, cap active cut helper lanes so low-priority + helper workers stay <= 50% of
-# logical cores (keeping floor >= 1 when budget > 0 so 4-core hosts still hurry a fatal cut). Sub-helpers inside
-# _reserve_cut_lanes take at most half of that live cap (and yield to active live breaches on <= 6-core hosts).
+	_lane_budget_lock.lock(); var n := _lanes_in_use; _lane_budget_lock.unlock(); return n
+# Issue 4928 (G4-1): cap cut helper lanes during live fights so workers share the <= 50% budget; sub-helpers yield to live breaches.
 static func _live_lane_cap(budget: int, sub := false) -> int:
-	if not live_fight or budget <= 0:
-		return budget
-	var half := live_worker_budget()
-	var low := low_lanes()
+	if not live_fight or budget <= 0: return budget
+	var half := live_worker_budget(); var low := low_lanes()
 	var cap := maxi(half - low, 1)
 	if sub:
-		if low < 2 and live_breaches > 0:
-			cap = maxi(half - low - live_breaches, 0)
-		else:
-			cap = maxi(cap / 2, 1)
+		cap = maxi(half - low - live_breaches, 0) if live_breaches > 0 else maxi(cap / 2, 1)
+		if live_breaches > 0 and half - low > 1: cap = mini(cap, maxi((half - low) / 2, 1))
+	elif low < 2 and live_breaches >= half:
+		cap = 0
 	return mini(budget, cap)
 
 
@@ -4216,8 +4194,8 @@ static func take_cut_lane() -> bool:
 	return room
 
 
-static func run_on_cut_lane(work: Callable) -> void:
-	work.call()
+static func run_on_cut_lane(work: Callable, stop := Callable()) -> void:
+	UPLOAD_GATE.run_cpu(work, true, stop)
 	free_cut_lane()
 
 
@@ -4249,9 +4227,12 @@ class CutBatch extends RefCounted:
 	var helper_items := 0
 
 	func help(work: Callable, count: int) -> void:
+		var slot := UPLOAD_GATE.cpu_slot(false, Callable(), Callable(), false)
+		if slot < 0: return
 		lock.lock()
 		if closed:
 			lock.unlock()
+			if slot > 0: UPLOAD_GATE.release_cpu()
 			return
 		helpers += 1
 		lock.unlock()
@@ -4259,6 +4240,7 @@ class CutBatch extends RefCounted:
 		lock.lock()
 		helpers -= 1
 		lock.unlock()
+		if slot > 0: UPLOAD_GATE.release_cpu()
 
 	func run(work: Callable, count: int, is_helper := false) -> void:
 		while true:

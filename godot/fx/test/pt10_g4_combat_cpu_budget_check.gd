@@ -223,9 +223,6 @@ func _check_worker_budgets(world: Node3D) -> void:
 	DEATH.live_breaches = fx.breach_rebuilds()
 	var occ4_one_refuse2 := not fx.breach_room(ships[2]) and fx.live_workers_busy() == 2
 	var sub4_yield := DEATH._reserve_cut_lanes(4, false) == 0
-	var fatal4_ok := DEATH.take_cut_lane()
-	if fatal4_ok:
-		DEATH.free_cut_lane()
 	ships[0]._dmg_task = -1
 	DEATH.live_breaches = 0
 	fx._death_cut_tasks[held_tids[0]] = false
@@ -237,7 +234,7 @@ func _check_worker_budgets(world: Node3D) -> void:
 	DEATH._lanes_in_use = 0
 	DEATH._lane_budget_lock.unlock()
 	fx._death_cut_tasks.clear()
-	_check(occ4_full and scrap4_blocked and scrap4_no_tid and occ4_one_allow and occ4_one_refuse2 and sub4_yield and fatal4_ok and hurried_no_double,
+	_check(occ4_full and scrap4_blocked and scrap4_no_tid and occ4_one_allow and occ4_one_refuse2 and sub4_yield and hurried_no_double,
 		"4-thread live occupancy caps cuts+helpers+breaches+scrap <= 2, yields sub-helpers to live breaches, and avoids hurried double-count")
 
 	# 16-thread host (low_lanes=4, live_worker_budget=8):
@@ -277,17 +274,175 @@ func _check_worker_budgets(world: Node3D) -> void:
 	fx._scrap_tasks[held_tids[0]] = PILOT.ScrapWork.new()
 	var staggered := not PILOT.prepare_scrap_async(fx, scrap_ship, dummy_key, Time.get_ticks_usec() + 5_000_000, false)
 	var prep_state: Dictionary = scrap_ship.get_meta("pilot_scrap_paint", {})
+	# Release static probe tasks before running real multi-threaded unified CPU admission checks (fits 4-core CI pools cleanly).
 	fx._scrap_tasks.erase(held_tids[0])
 	for _k in held_tids.size():
 		sem.post()
 	for tid in held_tids:
 		WorkerThreadPool.wait_for_task_completion(tid)
+	_check(staggered and not prep_state.has("worker_tid") and PILOT.LIVE_SCRAP_WORKERS == 1,
+		"prepare_scrap_async staggers extra scrap workers during live fight when LIVE_SCRAP_WORKERS is full")
+
+	# Unified live CPU admission on 4-thread host (budget 2): test BOTH orders with real active workers and assert peak <= 2 BEFORE release.
+	ProjectSettings.set_setting("threading/worker_pool/max_threads", 4)
+	DEATH.live_fight = true
+	DEATH.live_breaches = 0
+	GATE.cpu_stats(true)
+	var lock := Mutex.new()
+	var active_now := [0]
+	var peak_now := [0]
+	var order_seen: Array[String] = []
+	var make_body := func(tag: String, ent: Semaphore, rel: Semaphore) -> Callable:
+		return func() -> void:
+			lock.lock()
+			active_now[0] += 1
+			peak_now[0] = maxi(peak_now[0], active_now[0])
+			order_seen.append(tag)
+			lock.unlock()
+			ent.post()
+			rel.wait()
+			lock.lock()
+			active_now[0] -= 1
+			lock.unlock()
+
+	# Order A: active low cut + active breach fill 2/2 -> hurried dying cut waits (peak <= 2 BEFORE release) and beats non-urgent waiter for freed slot.
+	var ent_a := Semaphore.new()
+	var rel_b1 := Semaphore.new()
+	var rel_c1 := Semaphore.new()
+	var rel_c2 := Semaphore.new()
+	var rel_nu := Semaphore.new()
+	var t_b1 := WorkerThreadPool.add_task(GATE.run_cpu.bind(make_body.call("b1", ent_a, rel_b1), false), true, "g4_order_a_b1")
+	ships[0]._dmg_task = t_b1
+	DEATH.live_breaches = fx.breach_rebuilds()
+	fx.next_cut_for = ships[1]
+	var t_c1: int = fx.submit_death_cut(make_body.call("c1", ent_a, rel_c1))
+	ent_a.wait()
+	ent_a.wait()
+	ships[2].dead = true
+	fx.next_cut_for = ships[2]
+	var t_c2: int = fx.submit_death_cut(make_body.call("urgent_c2", ent_a, rel_c2))
+	var wait_u0 := Time.get_ticks_msec()
+	while GATE.cpu_stats().y < 1 and Time.get_ticks_msec() - wait_u0 < 500:
+		OS.delay_msec(2)
+	var t_nu := -1
+	if OS.get_processor_count() >= 4:
+		t_nu = WorkerThreadPool.add_task(GATE.run_cpu.bind(make_body.call("non_urgent", ent_a, rel_nu), false), true, "g4_order_a_nu")
+	OS.delay_msec(30)
+	lock.lock()
+	var peak_a_before: int = peak_now[0]
+	var c2_early := order_seen.has("urgent_c2")
+	var nu_early := order_seen.has("non_urgent")
+	lock.unlock()
+	var stats_a_before := GATE.cpu_stats()
+	var breach_blocked_a := not fx.breach_room(ships[3])
+	rel_b1.post()
+	ent_a.wait()
+	OS.delay_msec(20)
+	lock.lock()
+	var third_tag: String = order_seen[2] if order_seen.size() >= 3 else ""
+	var peak_a_after1: int = peak_now[0]
+	var nu_still_blocked := not order_seen.has("non_urgent")
+	lock.unlock()
+	var stats_a_after1 := GATE.cpu_stats()
+	rel_c1.post()
+	rel_c2.post()
+	rel_nu.post()
+	WorkerThreadPool.wait_for_task_completion(t_b1)
+	if t_nu >= 0:
+		WorkerThreadPool.wait_for_task_completion(t_nu)
+	fx.join_death_cut(t_c1)
+	fx.join_death_cut(t_c2)
+	ships[0]._dmg_task = -1
+	ships[2].dead = false
+	DEATH.live_breaches = 0
+	var stats_a_end := GATE.cpu_stats()
+	_check(peak_a_before == 2 and stats_a_before.x == 2 and stats_a_before.y >= 1 and stats_a_before.z == 2
+			and not c2_early and not nu_early and breach_blocked_a
+			and third_tag == "urgent_c2" and peak_a_after1 == 2 and stats_a_after1.z == 2 and nu_still_blocked
+			and stats_a_end.x == 0 and stats_a_end.y == 0 and DEATH._lanes_in_use == 0,
+		"4-thread Order A (low cut + breach -> hurry dying cut): peak=%d<=2 before release, urgent cut took freed slot (%s), clean drain" % [peak_a_before, third_tag])
+
+	# Order B: 2 active breaches fill 2/2 -> first cut waits without over-subscribing (peak <= 2 BEFORE release), then starts on freed slot.
+	active_now[0] = 0
+	peak_now[0] = 0
+	order_seen.clear()
+	GATE.cpu_stats(true)
+	var ent_b := Semaphore.new()
+	var rel_ob1 := Semaphore.new()
+	var rel_ob2 := Semaphore.new()
+	var rel_oc1 := Semaphore.new()
+	var t_ob1 := WorkerThreadPool.add_task(GATE.run_cpu.bind(make_body.call("ob1", ent_b, rel_ob1), false), true, "g4_order_b_b1")
+	var t_ob2 := WorkerThreadPool.add_task(GATE.run_cpu.bind(make_body.call("ob2", ent_b, rel_ob2), false), true, "g4_order_b_b2")
+	ships[0]._dmg_task = t_ob1
+	ships[1]._dmg_task = t_ob2
+	DEATH.live_breaches = fx.breach_rebuilds()
+	ent_b.wait()
+	ent_b.wait()
+	var helper_blocked_b := not DEATH.take_cut_lane()
+	ships[2].dead = true
+	fx.next_cut_for = ships[2]
+	var t_oc1: int = fx.submit_death_cut(make_body.call("oc1", ent_b, rel_oc1))
+	OS.delay_msec(30)
+	lock.lock()
+	var peak_b_before: int = peak_now[0]
+	var oc1_early := order_seen.has("oc1")
+	lock.unlock()
+	var stats_b_before := GATE.cpu_stats()
+	var breach_blocked_b := not fx.breach_room(ships[3])
+	rel_ob1.post()
+	ent_b.wait()
+	OS.delay_msec(20)
+	lock.lock()
+	var peak_b_after1: int = peak_now[0]
+	var oc1_started := order_seen.has("oc1")
+	lock.unlock()
+	var stats_b_after1 := GATE.cpu_stats()
+	rel_ob2.post()
+	rel_oc1.post()
+	WorkerThreadPool.wait_for_task_completion(t_ob1)
+	WorkerThreadPool.wait_for_task_completion(t_ob2)
+	fx.join_death_cut(t_oc1)
+	ships[0]._dmg_task = -1
+	ships[1]._dmg_task = -1
+	ships[2].dead = false
+	DEATH.live_breaches = 0
+	var stats_b_end := GATE.cpu_stats()
+	_check(helper_blocked_b and peak_b_before == 2 and stats_b_before.x == 2 and stats_b_before.z == 2
+			and not oc1_early and breach_blocked_b and oc1_started and peak_b_after1 == 2 and stats_b_after1.z == 2
+			and stats_b_end.x == 0 and stats_b_end.y == 0 and DEATH._lanes_in_use == 0,
+		"4-thread Order B (2 breaches -> first cut): peak=%d<=2 before release, cut waited and ran on freed slot, clean drain" % peak_b_before)
+
+	# 16-thread live parity & off-fight non-blocking parity (3 simultaneous tasks run together off-fight without CPU gate slots).
+	ProjectSettings.set_setting("threading/worker_pool/max_threads", 16)
 	GATE.open(4928)
+	DEATH.live_fight = false
+	active_now[0] = 0
+	peak_now[0] = 0
+	order_seen.clear()
+	var ent_off := Semaphore.new()
+	var off_rel: Array[Semaphore] = []
+	var off_tids: Array[int] = []
+	var off_n := mini(OS.get_processor_count(), 3)
+	for k in off_n:
+		var r_s := Semaphore.new()
+		off_rel.append(r_s)
+		off_tids.append(WorkerThreadPool.add_task(GATE.run_cpu.bind(make_body.call("off%d" % k, ent_off, r_s), false), true, "g4_off"))
+	for _k in off_n:
+		ent_off.wait()
+	lock.lock()
+	var off_peak: int = peak_now[0]
+	lock.unlock()
+	var off_cpu_active := GATE.cpu_stats().x
+	for r_s in off_rel:
+		r_s.post()
+	for tid in off_tids:
+		WorkerThreadPool.wait_for_task_completion(tid)
+	_check(off_peak == off_n and off_cpu_active == 0,
+		"off-fight workers bypass live CPU gate concurrently (peak=%d/%d, gated_active=%d)" % [off_peak, off_n, off_cpu_active])
+
 	ProjectSettings.set_setting("threading/worker_pool/max_threads", saved_threads)
 	DEATH.live_fight = saved_live
 	DEATH.live_breaches = 0
-	_check(staggered and not prep_state.has("worker_tid") and PILOT.LIVE_SCRAP_WORKERS == 1,
-		"prepare_scrap_async staggers extra scrap workers during live fight when LIVE_SCRAP_WORKERS is full")
 	fx.release(false)
 	fx.free()
 
