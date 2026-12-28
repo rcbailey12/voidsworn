@@ -1082,7 +1082,7 @@
       ],
       "lost": [
         "A frame goes dark. Hold position. The Archive still has its last clean mind-stamp.",
-        "One hull lost. The Archive holds its mind-stamp. The remaining frame advances alone if it must.",
+        "One hull lost. The Archive holds its mind-stamp. Advance alone if you must.",
         "Chassis down. Mark the position. The Archive keeps the stamp whether we recover the wreck or not."
       ],
       "flag_hurt": [
@@ -1129,7 +1129,7 @@
       ],
       "kill_flag": [
         "Command hull sheared. Cycle the capacitors and switch the arcs onto the next heavy target.",
-        "Corona arc through their core. Our line took hits. Keep returning fire while the hull patches close.",
+        "Corona arc through their core. Keep returning fire while the hull patches close.",
         "Flagship cut apart. Recharge cycle starts now. Keep null batteries on the surviving heavies."
       ],
       "lost": [
@@ -1181,7 +1181,7 @@
       ],
       "kill_flag": [
         "Their command hull is dark. Stay off the surviving bearings. Fold clear before anyone sweeps this heading.",
-        "Rear-arc cut finished. Our line took grazing fire. Shift bearings and recover emissions discipline.",
+        "Enemy flagship broken. Shift bearings and recover emissions discipline before anyone can respond.",
         "Flagship down. Cool the drives. Nobody signals until we read what their escorts choose to do."
       ],
       "lost": [
@@ -1201,9 +1201,9 @@
       ],
       "win": [
         "Sensors are quiet again. Return the line to cold transit and keep emissions low into the next lane.",
-        "Clean rear approach. Cool the drives slowly and resume the original transit heading.",
+        "Objective met. Cool the drives slowly and resume the original transit heading.",
         "Field closed with the line still cold. Good patience. Fold back along the original bearing.",
-        "Objective met from behind. Record the firing angles. The next quiet copy will use them."
+        "Lane secured. Record the firing angles and the next quiet copy will use them."
       ],
       "loss": [
         "Traced and cornered. A copy that forgets patience earns a shorter run than its predecessors.",
@@ -1220,20 +1220,20 @@
       "start": [
         "Bows forward. Hold spacing. A braced frame that survives a direct volley sends twenty-eight hull back.",
         "Advance at steady burn. Keep the sunshade angles sharp. Let them waste three rounds on the plates.",
-        "Pair up and brace. A direct volley on braced plates still earns us return fire measured in hulls.",
+        "Pair up and brace. A braced frame that survives a direct volley answers with twenty-eight hull.",
         "No eager pivots. Keep the thick arcs pointed where their main guns aim and let them run dry."
       ],
       "boss": [
-        "Heavy flagship ahead. Brace and answer. Counterfire does its work once their first serious volley lands clean.",
+        "Heavy flagship ahead. Brace and answer. A braced frame that survives a direct volley returns twenty-eight hull.",
         "Command hull in the lane. Keep bows forward. We were built to outlast whatever they brought today."
       ],
       "hunter": [
         "Twice restored, {rival}. Two bodies watched fleets like yours run dry first.",
-        "{rival}, keep firing. A braced frame that survives a volley sends twenty-eight hull back."
+        "{rival}, keep firing. A braced frame survives a direct volley and returns twenty-eight hull."
       ],
       "kill_flag": [
         "Their command hull folded first. Our bows held. Advance through the surviving escorts calmly.",
-        "Enemy flagship cracked. The wall took hits. Patch the deepest wear and keep the line forward.",
+        "Enemy flagship cracked. Keep bows forward and advance through what remains in the lane.",
         "Command hull broken. Our line still stands. Shift to the next heavy target without breaking formation."
       ],
       "lost": [
@@ -1254,8 +1254,8 @@
       "win": [
         "Walls held through the engagement. Patch the plates and resume the burn to the next bearing.",
         "Another impatient line broken against patient plates. Cool the hulls and plot forward.",
-        "Opposing formation gone, bows still intact. The twice-restored have outwaited better fleets than this.",
-        "Field cleared. The sunshade angles held through every volley they brought. Plot the next jump."
+        "Line held. The twice-restored outwait better fleets than that formation.",
+        "Objective held. The sunshade angles took every volley they brought. Plot the next jump."
       ],
       "loss": [
         "Plates breached across the line. Restore me a third time, Archive. Thicker sunshade on the next frame.",
