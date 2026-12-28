@@ -353,7 +353,6 @@ void fragment() {
 		hull_coat_here *= hull_coat_mask(ROUGHNESS, AO, METALLIC, hull_dev);
 		ROUGHNESS = hull_micro_rough(ROUGHNESS, METALLIC, hull_dev);
 	}
-	if (hull_aniso > 0.0) { ANISOTROPY = hull_aniso; ANISOTROPY_FLOW = vec2(1.0, 0.0); }
 	if (hull_coat > 0.0) { CLEARCOAT = hull_coat_here; CLEARCOAT_ROUGHNESS = hull_coat_rough; }
 	BACKLIGHT = hull_back.rgb;
 	vec3 em = texture(hull_emission, UV).rgb;
@@ -638,7 +637,11 @@ static func damage_material(src: Material, frame: Transform3D, mouths: Dictionar
 	var mat := ShaderMaterial.new()
 	# The fog policy has already marked the painted source by the time this
 	# adapter is drawn. Compile with that mode on the first assignment.
-	var dmg := _damage_code(base.shader.code, src is BaseMaterial3D and src.disable_fog, fixed_wreck)
+	var base_code: String = base.shader.code
+	var base_aniso: Variant = base.get_shader_parameter("hull_aniso")
+	if (base_aniso is float or base_aniso is int) and float(base_aniso) > 0.0 and not base_code.contains("ANISOTROPY =") and base_code.contains(ANISO_TARGET):
+		base_code = SHD.patch(base_code, ANISO_TARGET, ANISO_LINE + ANISO_TARGET)
+	var dmg := _damage_code(base_code, src is BaseMaterial3D and src.disable_fog, fixed_wreck)
 	mat.shader = shared_shader(dmg, "damage " + str(dmg.hash()))
 	for param in _uniforms_of(base.shader):
 		var value = base.get_shader_parameter(param)
@@ -1262,6 +1265,16 @@ static func _stage_code(code: String, m: BaseMaterial3D, intact: bool) -> String
 	return SHD.patch(code, "* hull_emission_energy;\n", "* hull_emission_energy;\n" + str(own[2]) + ("\tEMISSION *= clamp(fx_power, 0.0, 1.0);\n" if intact else ""))
 
 
+# Issue 4971: Godot 4.7.2 enables LIGHT_ANISOTROPY_USED whenever ANISOTROPY is written in fragment(), even at hull_aniso 0.
+# Keep EXTERIOR free of ANISOTROPY by default and inject it only for opt-in anisotropic materials.
+const ANISO_TARGET := "\tif (hull_coat > 0.0)"
+const ANISO_LINE := "\tif (hull_aniso > 0.0) { ANISOTROPY = hull_aniso; ANISOTROPY_FLOW = vec2(1.0, 0.0); }\n"
+static func _aniso_code(code: String, m: BaseMaterial3D) -> String:
+	if not (m != null and m.anisotropy_enabled and m.anisotropy > 0.0):
+		return code
+	return SHD.patch(code, ANISO_TARGET, ANISO_LINE + ANISO_TARGET)
+
+
 static func intact_material(src: BaseMaterial3D) -> ShaderMaterial:
 	return _exterior(src, true)
 
@@ -1295,6 +1308,10 @@ static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 	if intact:
 		ext_code = intact_code(has_bent_normal)
 		ext_label = "hull_surface_intact_bent" if has_bent_normal else "hull_surface_intact"
+	var aniso := _aniso_code(ext_code, m)   # issue 4971
+	if aniso != ext_code:
+		ext_code = aniso
+		ext_label += "_aniso"
 	var staged := _stage_code(ext_code, m, intact)   # issue 4843
 	if staged != ext_code:
 		ext_code = staged

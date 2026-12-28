@@ -4,8 +4,8 @@ extends SceneTree
 #   1 sound frames    every vertex value is bit for bit what the text without the guard gives, down to a sine of 1.2e-4
 #   2 lost frames     parallel, near parallel, zero, NaN, endless and folded frames come out as a finite, unit, square, right-handed
 #                     one, and the frame the micro-materials read follows it, on a whole hull and on a turned or mirrored piece
-#   3 every shader    each shader of the bank that writes ANISOTROPY, and the live skins of all six factions, whole, wounded, broken
-#                     up and with the Stage 1 trial on
+#   3 every shader    zero default bank shaders or default faction skins write ANISOTROPY (issue 4971), all hull exterior bank
+#                     shaders and six faction skins keep the frame guard, and opt-in anisotropy keeps ANISOTROPY and the guard
 #   4 it compiles     no engine or shader error, and a planted GLSL mistake is seen
 # The live vertex() text runs on the CPU (tools/ci/vertex_probe.gd), and normalize() of nothing is NaN, as on a GPU. Rows 1 and 2
 # run again on copies with a mistake planted and must fail there. Needs no built hulls and no GPU.
@@ -266,7 +266,7 @@ func _skin(faction: String, bent := false) -> ShaderMaterial:
 
 
 func _writes_light(code: String) -> bool:
-	return RegEx.create_from_string("\\bANISOTROPY\\s*=").search(RegEx.create_from_string("//[^\\n]*").sub(code, "", true)) != null
+	return RegEx.create_from_string("\\bANISOTROPY(?:_FLOW)?\\s*=").search(RegEx.create_from_string("//[^\\n]*").sub(code, "", true)) != null
 
 
 func _check_every_shader() -> void:
@@ -275,17 +275,21 @@ func _check_every_shader() -> void:
 	var whole := func(mat: ShaderMaterial) -> bool: return _keeps_sound(mat, sound) and _repairs_lost(mat, lost)
 	var bank := BUILD_ASSETS.collect_production_shaders()
 	var seen := 0
+	var aniso_bank := PackedStringArray()
 	var bad := PackedStringArray()
 	for code: String in bank:
-		if not _writes_light(code): continue
+		if _writes_light(code): aniso_bank.append(str(bank[code]))
+		if not code.contains("uniform vec4 hull_albedo"): continue
 		seen += 1
 		var mat := ShaderMaterial.new()
 		mat.shader = Shader.new()
 		mat.shader.code = code
 		note = ""
 		if not whole.call(mat): bad.append("%s (%s)" % [bank[code], note])
+	_check(aniso_bank.is_empty(),
+		"3 every shader: zero default bank shaders write ANISOTROPY (%d) %s" % [aniso_bank.size(), aniso_bank.slice(0, 3)])
 	_check(seen >= 40 and bad.is_empty(),
-		"3 every shader: %d bank shaders write ANISOTROPY and %d of them lose a frame %s" % [seen, bad.size(), bad.slice(0, 3)])
+		"3 every shader: %d hull exterior bank shaders keep the guard and %d lose a frame %s" % [seen, bad.size(), bad.slice(0, 3)])
 	for trial in [false, true]:
 		OS.set_environment(SURF.ENV_STAGE1, "1" if trial else "0")
 		for faction: String in FACTIONS:
@@ -298,10 +302,47 @@ func _check_every_shader() -> void:
 				bad.clear()
 				for what: String in worn:
 					note = ""
-					if not (_writes_light(worn[what].shader.code) and whole.call(worn[what])): bad.append("%s (%s)" % [what, note])
+					if _writes_light(worn[what].shader.code): bad.append("%s (writes ANISOTROPY)" % what)
+					elif not whole.call(worn[what]): bad.append("%s (%s)" % [what, note])
 				var kind := ("bent" if bent else "plain") + " normal map" + (", Stage 1 trial" if trial else "")
 				_check(bad.is_empty(), "3 every shader: %s, %s %s" % [faction, kind, bad.slice(0, 1)])
 	OS.unset_environment(SURF.ENV_STAGE1)
+	var opt := _paint("meridian")
+	opt.anisotropy_enabled = true
+	opt.anisotropy = 0.5
+	var opt_skin := SURF.wrap(opt) as ShaderMaterial
+	var opt_wounded := HULL.damage_material(opt_skin, Transform3D(Basis(Vector3.UP, 0.4), Vector3(1, 2, 3)), {}, 9.5, false)
+	var opt_chunk := HULL.damage_material(opt_skin, Transform3D.IDENTITY, {}, 9.5, false, true)
+	var opt_worn := {"whole": opt_skin, "wounded": opt_wounded, "broken up": opt_chunk}
+	bad.clear()
+	for what: String in opt_worn:
+		var mat: ShaderMaterial = opt_worn[what]
+		var val: Variant = mat.get_shader_parameter("hull_aniso")
+		var aniso_ok := (val is float or val is int) and float(val) > 0.0
+		var writes_both := _writes_light(mat.shader.code) and mat.shader.code.contains("ANISOTROPY =") and mat.shader.code.contains("ANISOTROPY_FLOW =")
+		note = ""
+		if not (writes_both and aniso_ok and whole.call(mat)):
+			bad.append("%s (writes=%s aniso=%s %s)" % [what, writes_both, str(val), note])
+	var opt_wreck_copy := HULL.wreck_copy_shader(opt_wounded.shader)
+	if opt_wreck_copy == null or not _writes_light(opt_wreck_copy.code):
+		bad.append("wreck_copy (missing ANISOTROPY)")
+	else:
+		opt_wreck_copy.get_shader_uniform_list()
+	_check(bad.is_empty(), "3 every shader: opt-in anisotropy keeps ANISOTROPY, hull_aniso and the guard %s" % [bad.slice(0, 3)])
+	var zero_opt := _paint("meridian")
+	zero_opt.anisotropy_enabled = true
+	zero_opt.anisotropy = 0.0
+	var zero_skin := SURF.wrap(zero_opt) as ShaderMaterial
+	var zero_dmg := HULL.damage_material(zero_skin, Transform3D.IDENTITY, {}, 9.5, false)
+	_check(not _writes_light(zero_skin.shader.code) and not _writes_light(zero_dmg.shader.code),
+		"3 every shader: enabled anisotropy at 0.0 omits ANISOTROPY")
+	var bare_aniso := ShaderMaterial.new()
+	bare_aniso.shader = HULL.shared_shader(HULL.EXTERIOR, "exterior")
+	bare_aniso.set_shader_parameter("hull_aniso", 0.5)
+	var bare_dmg := HULL.damage_material(bare_aniso, Transform3D.IDENTITY, {}, 9.5, false)
+	var bare_val: Variant = bare_dmg.get_shader_parameter("hull_aniso")
+	_check(_writes_light(bare_dmg.shader.code) and (bare_val is float or bare_val is int) and float(bare_val) > 0.0 and whole.call(bare_dmg),
+		"3 every shader: standalone ShaderMaterial with hull_aniso > 0 keeps ANISOTROPY on damage")
 
 
 func _run() -> void:
