@@ -590,12 +590,15 @@ static func kept_shader_count() -> int:
 
 
 func _enter_tree() -> void:
+	_warm_ram_outline()
 	if _drop_sel or _targeted:
 		_update_silhouette()
 
 
 func _exit_tree() -> void:
-	_join_ram_outline()
+	for mesh in _ram_jobs:
+		ram_outline(mesh, true)
+	_ram_jobs.clear()
 	_clear_silhouette(true)
 	# The dummy renderer can query instance shader parameters during hull teardown,
 	# after a damaged mesh's surface materials have been freed. Detach the render
@@ -2216,6 +2219,7 @@ var attach = null:            # issue 370: the attach point service for this hul
 		if value != null:
 			_attach_pose_inverse = _jet_hull_pose().affine_inverse()
 			_attach_band_y = band_y
+			_warm_ram_outline()
 var _prev_pos := Vector3.ZERO
 var _vel := Vector3.ZERO
 var _acc := Vector3.ZERO
@@ -2797,9 +2801,7 @@ var _ram_gap := Callable()
 var _ram_offset := Vector3.ZERO
 var _ram_contact := Vector3.ZERO
 var _ram_hit_at := INF
-var _ram_task := -1
-var _ram_result := [PackedVector2Array()]
-var _ram_mesh: TriangleMesh
+var _ram_jobs: Array[TriangleMesh] = []
 const RAM_RETURN := 0.420
 var gl_final_yaw := 0.0
 var gl_motion_time := 0.0
@@ -2905,8 +2907,6 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	path_yaws = []
 	prepare_glide(steps, unit_s, opts, bool(opts.get("charge", false)))
 	_ram_gap = opts.get("ram_gap", Callable())
-	if _ram_run and not calm and _ram_gap.is_valid():
-		_ram_gap.call(true)
 	_ram_hit_at = INF
 	_ram_offset = Vector3.ZERO
 	gl_p = 0.0
@@ -4795,8 +4795,7 @@ func _trace_motion_cpu(start_us: int, flying: bool) -> void:
 	live_cpu_trace.call("ship.%s[%s/%s]" % ["flight" if flying else "idle", u.get("id", ""), code], start_us, end_us)
 
 
-# Start the projection with ignition. Only the CPU triangle tree and a private
-# result slot travel to the worker. A convex hull of batches keeps every extreme.
+# The worker only sees CPU triangles and a private result. Convex hulls of batches keep every extreme.
 static func _project_ram(mesh: TriangleMesh, result: Array) -> void:
 	var points := PackedVector2Array()
 	for p: Vector3 in mesh.get_faces():
@@ -4806,27 +4805,32 @@ static func _project_ram(mesh: TriangleMesh, result: Array) -> void:
 	result[0] = Geometry2D.convex_hull(points)
 
 
-func _join_ram_outline() -> void:
-	if _ram_task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_ram_task)
-		_ram_task = -1
-		_ram_mesh.set_meta("ram_outline", _ram_result[0])
-		_ram_mesh = null
-
-
-func ram_outline(prepare: bool) -> PackedVector2Array:
+func _warm_ram_outline() -> void:
+	if attach == null or not is_inside_tree() or campaign_map or not squad_kind.is_empty() \
+			or (is_instance_valid(fx_clock) and "passive" in fx_clock and fx_clock.passive):  # Title drops its collider.
+		return
 	var mesh: TriangleMesh = attach.tm
-	if mesh == null or (prepare and mesh == _ram_mesh):
-		return PackedVector2Array()
-	_join_ram_outline()
-	if not mesh.has_meta("ram_outline"):
-		if prepare and int(attach.tri_count) > 1000:
-			_ram_mesh = mesh
-			_ram_task = WorkerThreadPool.add_task(_project_ram.bind(mesh, _ram_result))
+	if mesh == null or mesh.has_meta("ram_outline") or mesh.has_meta("ram_job"):
+		return
+	var result := [PackedVector2Array()]
+	if int(attach.tri_count) > 1000:
+		var tid := WorkerThreadPool.add_task(_project_ram.bind(mesh, result))
+		mesh.set_meta("ram_job", [tid, result])
+		_ram_jobs.append(mesh)
+	else:
+		_project_ram(mesh, result)
+		mesh.set_meta("ram_outline", result[0])
+
+
+static func ram_outline(mesh: TriangleMesh, exiting := false) -> PackedVector2Array:
+	if mesh != null and mesh.has_meta("ram_job"):
+		var job: Array = mesh.get_meta("ram_job", [])
+		if not exiting and not WorkerThreadPool.is_task_completed(job[0]):
 			return PackedVector2Array()
-		_project_ram(mesh, _ram_result)
-		mesh.set_meta("ram_outline", _ram_result[0])
-	return mesh.get_meta("ram_outline", PackedVector2Array())
+		WorkerThreadPool.wait_for_task_completion(job[0])
+		mesh.set_meta("ram_outline", job[1][0])
+		mesh.remove_meta("ram_job")
+	return mesh.get_meta("ram_outline", PackedVector2Array()) if mesh != null else PackedVector2Array()
 
 
 # Only the drawn hull reaches past the ruled hex. Hold contact until battle plays the hit.
@@ -4844,7 +4848,7 @@ func _ram_pose() -> Vector3:
 	var left := path_dur * (1.0 - gl_p)
 	var close_s := clampf((gl_T - gl_tm0) * seconds, 0.001, 0.18)
 	var pull := 0.02 * L * lean * (1.0 - smoothstep(0.0, minf(0.15, close_s), t))
-	var gap: float = _ram_gap.call(false) if left < close_s and _ram_gap.is_valid() else 0.0
+	var gap: float = _ram_gap.call() if left < close_s and _ram_gap.is_valid() else 0.0
 	var pivot := hull_pivot.basis if is_instance_valid(hull_pivot) else Basis.IDENTITY
 	return pivot.inverse() * Vector3.RIGHT * (gap * smoothstep(0.0, 1.0, 1.0 - left / close_s) - pull)
 

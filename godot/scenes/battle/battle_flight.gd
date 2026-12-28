@@ -345,15 +345,16 @@ static func _ram_clearance(a: PackedVector2Array, b: PackedVector2Array) -> floa
 	return maxf(gap - 0.001, 0.0) if gap < ShipView.HT.HEX_ACROSS else 0.0  # Allow for triangle snapping.
 
 
-static func _ram_gap(prepare: bool, sv: ShipView, target_ref: WeakRef, finish: Transform3D) -> float:
+static func _ram_gap(sv: ShipView, target_ref: WeakRef, finish: Transform3D) -> float:
 	var target := target_ref.get_ref() as ShipView
 	if target == null or target.dead or not is_instance_valid(target.hull) or target.attach == null:
 		return 0.0
 	if not is_instance_valid(sv) or not is_instance_valid(sv.hull) or sv.attach == null:
 		return 0.0
-	var a := sv.ram_outline(prepare)
-	var b := a if is_same(sv.attach.tm, target.attach.tm) else target.ram_outline(prepare)
-	if prepare or a.is_empty() or b.is_empty():
+	var a := ShipView.ram_outline(sv.attach.tm)
+	var b := ShipView.ram_outline(target.attach.tm)
+	if a.is_empty() or b.is_empty():
+		sv._ram_gap = Callable()  # Skip reach for this charge, even if the outline arrives before impact.
 		return 0.0
 	var plate := finish.affine_inverse() * target.transform * target._jet_motion()
 	return _ram_clearance(_ram_rim(a, sv.attach.box, sv._jet_motion()), _ram_rim(b, target.attach.box, plate))

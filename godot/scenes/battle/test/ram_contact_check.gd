@@ -263,6 +263,50 @@ func _angled(a: SV, b: SV) -> void:
 	a.hull_pivot.rotation.y = 0.0
 
 
+# Bound the gate so a regression that waits on the main thread fails instead of hanging CI.
+static func _delayed_outline(gate: Semaphore, mesh: TriangleMesh, result: Array) -> void:
+	var deadline := Time.get_ticks_msec() + 2000
+	while not gate.try_wait() and Time.get_ticks_msec() < deadline:
+		OS.delay_msec(1)
+	SV._project_ram(mesh, result)
+
+
+func _pending_outline(roster: Dictionary) -> void:
+	var a := _ship(roster["eclipse|Frigate"])
+	var b := _ship(roster["sunward|Cruiser"])
+	battle.views = {"a": a, "b": b}
+	b.snap_to(battle.board.hex_world(2, 0), 0.0)
+	var plan: Dictionary = battle._glide_plan_data(a, a.u, [{"q": 1, "r": 0, "f": 0}], true, "b")
+	plan.opts.duration = 1.0
+	var mesh: TriangleMesh = b.attach.tm
+	mesh.remove_meta("ram_outline")
+	var gate := Semaphore.new()
+	var result := [PackedVector2Array()]
+	var tid := WorkerThreadPool.add_task(_delayed_outline.bind(gate, mesh, result))
+	mesh.set_meta("ram_job", [tid, result])
+	b._ram_jobs.append(mesh)
+	a.play_glide(plan.steps, plan.unit_s, plan.opts)
+	a._step_motion(a.path_dur - 0.08)
+	var pending := mesh.has_meta("ram_job") and not WorkerThreadPool.is_task_completed(tid)
+	_check(pending and a._ram_offset == Vector3.ZERO and not a._ram_gap.is_valid(), "approach skips a pending outline without waiting")
+	var sample_gap: Callable = plan.opts.ram_gap
+	_check(sample_gap.call() == 0.0, "pending plate has no extra reach")
+	gate.post()
+	while pending and not WorkerThreadPool.is_task_completed(tid):
+		await process_frame
+	_check(float(sample_gap.call()) > 0.0 and mesh.has_meta("ram_outline") and not mesh.has_meta("ram_job"), "completed outline collected and cached")
+	a._step_motion(0.09)
+	_check(not a.burning() and a._ram_offset == Vector3.ZERO, "late outline cannot snap the current charge forward")
+	a.ram_hit()
+	a.snap_to(Vector3.ZERO, 0.0)
+	a.play_glide(plan.steps, plan.unit_s, plan.opts)
+	a._step_motion(a.path_dur)
+	_check(a._ram_offset.x > 0.0, "next charge uses the cached outline")
+	a.ram_hit()
+	a.free()
+	b.free()
+
+
 func _profiles(roster: Dictionary) -> void:
 	var a := _ship(roster["glasswrights|Cruiser"])
 	var b := _ship(roster["sunward|Cruiser"])
@@ -272,17 +316,21 @@ func _profiles(roster: Dictionary) -> void:
 		AABB(Vector3(2, -1, -2), Vector3(6.2, 2, 0.5)), AABB(Vector3(2, -1, 1.5), Vector3(6.2, 2, 0.5))])
 	_fit_boxes(b, [AABB(Vector3(-6, -1, -3), Vector3(11, 0.1, 6)), AABB(Vector3(4, -1, -3), Vector3(2, 4, 6))])
 	_check((a.attach.bow as Vector3).x <= 2.001, "centreline falls between the horns")
+	for view: SV in [a, b]:
+		var job: Array = view.attach.tm.get_meta("ram_job", [])
+		_check(not job.is_empty(), "outline scheduled when the collider arrives")
+		while not job.is_empty() and not WorkerThreadPool.is_task_completed(job[0]):
+			await process_frame
 	var path := [{"q": 1, "r": 0, "f": 0}]
 	battle.views = {"a": a, "b": b}
 	b.snap_to(battle.board.hex_world(2, 0), 0.0)
 	var plan: Dictionary = battle._glide_plan_data(a, a.u, path, true, "b")
 	plan.opts.duration = 0.2  # Brisk playback can overlap coil and reach.
 	a.play_glide(plan.steps, plan.unit_s, plan.opts)
-	_check(a._ram_task >= 0 and b._ram_task >= 0, "outlines scheduled at ignition")
 	a._step_motion(a.path_dur * a.gl_tm0 / a.gl_T)
 	_check(absf(a._ram_offset.x + 0.02 * a.L) < 0.001, "coil survives a short charge")
 	a._step_motion(a.path_dur)
-	_check(a._ram_task == -1 and b._ram_task == -1, "outline workers joined at contact")
+	_check(a.attach.tm.has_meta("ram_outline") and b.attach.tm.has_meta("ram_outline"), "ready outlines cached at contact")
 	var clearance := b.position.x - 6.0 - (a.position.x + 8.2 + a._ram_offset.x)
 	_check(clearance >= -0.001 and clearance < 0.5, "horn tips meet low plate %.4f" % clearance)
 	a.free()
@@ -315,7 +363,8 @@ func _run() -> void:
 		if HT.AI_HULLS.has(key) and not roster.has(key):
 			roster[key] = row
 	_check(roster.size() >= 31, "six complete fleets")
-	_profiles(roster)
+	await _profiles(roster)
+	await _pending_outline(roster)
 	for row: Dictionary in roster.values():
 		var a := _ship(row)
 		for other: Dictionary in roster.values():
@@ -355,11 +404,11 @@ func _run() -> void:
 	battle.views = {"a": direct, "b": victim}
 	var plan: Dictionary = battle._glide_plan_data(direct, direct.u, [{"q": 1, "r": 0, "f": 0}], true, "b")
 	var sample_gap: Callable = plan.opts.ram_gap
-	_check(float(sample_gap.call(false)) > 0.0, "direct hull reaches the target")
+	_check(float(sample_gap.call()) > 0.0, "direct hull reaches the target")
 	victim.hull.free()
-	_check(sample_gap.call(false) == 0.0, "retired target hull ignored")
+	_check(sample_gap.call() == 0.0, "retired target hull ignored")
 	victim.free()
-	_check(sample_gap.call(false) == 0.0, "retired target ignored")
+	_check(sample_gap.call() == 0.0, "retired target ignored")
 	_fly(direct, cruiser, true, 1, false, true)
 	direct.free()
 	_check(rng == battle.api.R.rng.rng_s, "rules RNG changed")
