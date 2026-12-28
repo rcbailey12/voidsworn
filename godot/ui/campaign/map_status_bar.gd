@@ -7,6 +7,16 @@ const GS := preload("res://ui/theme/glass_shell.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const Gauge := preload("res://ui/theme/t3/t3_hull_gauge.gd")
+const COND_INK := {"shield": &"shield", "coins": &"money", "shop_price": &"danger", "repair": &"danger", "war_banner": &"warn"}
+
+
+# Issue 4907 (note_008): read-only 6A persistent-pursuit cue for the active living Hunter.
+static func hunter_pursuit(C) -> String:
+	var N = View.hunter_read(C)
+	if not (N is Dictionary) or C.jt(N.get("dead")): return ""
+	if C.jt(View.hunter_beh(C, N).get("revive")):
+		return "Final hunt" if C.jt(N.get("revived")) else "Rebuilds once when destroyed"
+	return "Pursues until destroyed"
 
 
 static func facts(C, fleet_hidden: bool, show_clock: bool) -> Dictionary:
@@ -45,12 +55,14 @@ static func facts(C, fleet_hidden: bool, show_clock: bool) -> Dictionary:
 			rule = "Growth Cradle costs rise %s. Regrowth restores %s less. Battles yield %s more biomass." % [prices, repairs, C.pct(row.cred)] if bio else \
 				"Supply lines are cut: shipyards charge %s more and repairs restore %s less, but battles pay %s more credits." % [prices, repairs, C.pct(row.cred)]
 		break
+	var hunter := View.hunter(C) if show_clock and header.fights > 0 else {}
 	return {"sector": "Sector " + header.sector_roman, "jump": "%d / %d" % [header.jump, header.jumps],
 		"tip": "Sector %s\n%s\nJump %d of %d" % [header.sector_roman, header.region, header.jump, header.jumps],
 		"effects": effects, "rule": notes.cond_n + "\n" + rule,
 		"currency": "Biomass" if bio else "Credits", "money": amount,
 		"cp": C.numstr(purse.cp) + " / " + C.numstr(purse.cp_cap),
-		"hunter": View.hunter(C) if show_clock and header.fights > 0 else {},
+		"hunter": hunter,
+		"hunter_pursuit": hunter_pursuit(C) if not hunter.is_empty() else "",
 		"fleet": View.fleet_rows(C) if fleet_hidden else []}
 
 
@@ -94,13 +106,15 @@ static func build(ui, C, fleet_hidden: bool, show_clock: bool) -> Control:
 	if not f.effects.is_empty():
 		var marks: HBoxContainer = ui.row0(10)
 		for effect: Array in f.effects:
-			var ink: Color = {"shield": Kit.colour(&"shield"), "coins": Kit.colour(&"money")}.get(effect[0], GS.TEXT)
+			var ink: Color = Kit.colour(COND_INK[effect[0]]) if COND_INK.has(effect[0]) else GS.TEXT
 			var pair: HBoxContainer = ui.row0(3)
 			pair.add_child(_icon(effect[0], ink, k))
 			if effect[1] != "": pair.add_child(ui.num(effect[1], 18, ink))
 			marks.add_child(pair)
 		var chip: Control = ui._condition_chip(marks, f.rule)
 		chip.name = "SectorCondition"
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		chip.add_theme_stylebox_override("panel", Kit.art_box("t3_pill", k))
 		row.add_child(chip)
 	var money := _group(ui, row, "MapCurrency", f.currency)
 	money.add_child(_icon("bio" if f.currency == "Biomass" else "credit_cost", Kit.colour(&"money"), k))
@@ -111,9 +125,16 @@ static func build(ui, C, fleet_hidden: bool, show_clock: bool) -> Control:
 	cp.add_child(ui._sheet_words("CP", 17, GS.TEXT2))
 	cp.add_child(ui.num(f.cp, 19, GS.TEXT))
 	if not f.hunter.is_empty():
-		var clock := _group(ui, row, "HunterClock", "Hunter clock %s of %s" % [C.numstr(f.hunter.clock), C.numstr(f.hunter.clock_max)])
+		var tip := "Hunter clock %s of %s" % [C.numstr(f.hunter.clock), C.numstr(f.hunter.clock_max)]
+		if f.hunter_pursuit != "": tip += "\n" + f.hunter_pursuit
+		var clock := _group(ui, row, "HunterClock", tip)
 		clock.add_child(_icon("hunter_clock", GS.HUNTER, k))
 		clock.add_child(GS.pips(k, f.hunter.clock, GS.HUNTER, 11, 11, 4, int(f.hunter.clock_max), GS.TEXT3))
+		if f.hunter_pursuit != "":
+			var cue: Label = ui._sheet_words(f.hunter_pursuit, 17, GS.TEXT2)
+			cue.name = "HunterPursuit"
+			cue.autowrap_mode = TextServer.AUTOWRAP_OFF
+			clock.add_child(cue)
 	if not f.fleet.is_empty():
 		var ships := GridContainer.new()
 		ships.name = "FleetOutlines"
@@ -133,13 +154,15 @@ static func build(ui, C, fleet_hidden: bool, show_clock: bool) -> Control:
 static func fit(ui, bar: Control, width: float) -> void:
 	var rows := bar.get_child(0)
 	var line: HBoxContainer = rows.get_child(0)
-	if bar.get_combined_minimum_size().x > width:
+	var inner_w: float = width - float(ui.px(32))
+	while line.get_combined_minimum_size().x > inner_w and line.get_child_count() > 1:
 		var next: HBoxContainer = ui.row0(22)
 		rows.add_child(next)
 		while line.get_child_count() > 1:
 			var group: Control = line.get_child(-1)
 			var trailing: float = next.get_combined_minimum_size().x + group.get_combined_minimum_size().x + ui.px(22)
-			if trailing >= line.get_combined_minimum_size().x and line.get_combined_minimum_size().x <= width - ui.px(32): break
+			if line.get_combined_minimum_size().x <= inner_w and trailing >= line.get_combined_minimum_size().x: break
 			group.reparent(next, false)
 			next.move_child(group, 0)
+		line = next
 	bar.reset_size()

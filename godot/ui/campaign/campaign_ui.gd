@@ -1585,6 +1585,7 @@ const MAP_EDGE := 48.0   # design px between the map page's controls and the win
 # A page control over the chart (issue 4299): the kit's quiet command button, so it reads over a bright star or black space.
 func _chrome_button(text: String, cb: Callable, tip_t := "") -> Button:
 	var b := Button.new(); b.name = text.replace(" ", ""); b.text = text; b.tooltip_text = tip_t; b.focus_mode = Control.FOCUS_ALL
+	b.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	Kit.show_title_case(b); T3.button(b, k, "cmd", 17)
 	b.pressed.connect(cb); Kit.wire_sound(b, "quiet")
 	return b
@@ -1607,8 +1608,9 @@ func _map_chrome(wrap: Control, bar: Control, col: Control) -> void:
 	key.alignment = HORIZONTAL_ALIGNMENT_LEFT if grid.visible else HORIZONTAL_ALIGNMENT_CENTER
 	if grid.visible:
 		grid.reset_size()
-		grid.position = Vector2(key.get_minimum_size().x, px(6))
-		key.custom_minimum_size = grid.get_rect().end + Vector2(px(14), px(6))
+		var key_h := maxf(key.get_minimum_size().y, grid.size.y + px(12))
+		grid.position = Vector2(key.get_minimum_size().x, roundf((key_h - grid.size.y) * 0.5))
+		key.custom_minimum_size = Vector2(grid.get_rect().end.x + px(14), key_h)
 	# Issue 4299 (B2): the protocols and salvage the run carries, always in sight; fewer badges show where the foot is short.
 	var strip: Control = null
 	for shown in [8, 6, 4, 3, 2]:
@@ -2162,6 +2164,8 @@ func _update_lookahead() -> void:
 			tip.append("This revived Hunter waits in the Sector 3 flagship fight. The clock does not bring this rematch forward.")
 		else:
 			tip.append(CampaignTips.CLOCK_MORE)
+		var pursuit := MapStatusBar.hunter_pursuit(C)
+		if pursuit != "": tip.append(pursuit + ".")
 		hunt.tooltip_text = _wrap_words(" ".join(PackedStringArray(tip)))
 		if is_instance_valid(_hunter_clock) and not L.is_empty(): _hunter_clock.tooltip_text = hunt.tooltip_text
 	# a hurt fleet and the repair before the flagship
@@ -2371,6 +2375,8 @@ func _jump() -> void:
 func _hunter_block(N: Dictionary) -> Control:
 	var p = PanelContainer.new(); p.name = "HunterStrip"; p.mouse_filter = Control.MOUSE_FILTER_STOP
 	p.add_theme_stylebox_override("panel", Frames.well(k, 14, 8)); Frames.bevel(p, k, true)
+	var pursuit := MapStatusBar.hunter_pursuit(C)
+	if pursuit != "": p.tooltip_text = pursuit
 	var h = row0(12); p.add_child(h)
 	var bar = ColorRect.new(); bar.color = GS.HUNTER; bar.custom_minimum_size = Vector2(px(3), 0); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(bar)
 	var hd = row0(8); hd.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(hd)
@@ -2546,6 +2552,8 @@ func _dossier() -> Control:
 		tv.add_child(gap(8)); var cl = row0(10)
 		cl.add_child(tl("Hunt clock", 17, 24, GS.TEXT2)); cl.add_child(GS.pips(k, float(N["clock"]), GS.HUNTER, 16.0, 6.0, 3.0, int(N["clock_max"])))
 		cl.add_child(_baseline_row([[C.numstr(N["clock"]), font_num, 17, GS.TEXT], [0], ["/" + C.numstr(N["clock_max"]), font_num, 17, GS.TEXT2]], 24)); tv.add_child(cl)
+		var pursuit := MapStatusBar.hunter_pursuit(C)
+		if pursuit != "": tv.add_child(tl(pursuit, 17, 24, GS.HUNTER, GS.sheet_medium()))
 	v.add_child(top); v.add_child(gap(24)); v.add_child(GS.rule(k)); v.add_child(gap(16))
 	var body = VBoxContainer.new(); body.add_theme_constant_override("separation", px(12))
 	for ln in View.hunter_dossier(C):
@@ -2816,27 +2824,34 @@ func _fallen_loss_line(entry: Dictionary) -> String:
 
 
 const HELP := [
-	["", "Embers of the Hollow Sun is a hex fleet-tactics roguelite. Lead your ships across three contested sectors toward the Hollow Sun, fighting a sector flagship at the end of each map. A lost hull is gone for the run. Its captain may escape and take your next ship."],
-	["", "Between runs, check Progression on the title screen: spend renown to unlock hull variants and permanent legacy upgrades, level up admirals to open branch skills and Command evolutions, and raise sync with Lattice cores so they offer rarer protocols (and eventually a starting gift). Finishing your first run unlocks Threat modifiers for extra difficulty and renown."],
-	["Your turn", "Each ship moves, turns, and then fires its ready weapons once per round. Only Glasswright ships can move after firing. Forward hexes cost 1 movement, while turning 60° costs 1 movement and uses a turn charge (capital ships only turn once per round, so plan headings early). Press {turn_left} or {turn_right} to turn the ghost in place. The turn happens when you commit."],
-	["", "Attitude thrusters keep your formation flexible: ships can sideslip diagonally or reverse one hex without rotating (2 movement each, or a slow hull's entire move). Ships can also pass above or below asteroids, wrecks, and enemy hulls for +1 movement, though they cannot end their move on an occupied hex. Each faction bends one thruster rule (check the flight readout)."],
-	["", "Click an enemy beyond weapon range to plan a burn into range. The ghost shows the stop. Click the aimed enemy again with its card open, choose Burn and fire or press {confirm} to play the plan."],
-	["", "Keep moving. Stationary ships take +10 enemy aim, while moving 3+ hexes grants -5 to be hit. Port and starboard flank batteries hit 10% harder after moving 2+ hexes (45% harder for Sunward Crusade)."],
-	["Firing arcs", "Weapons only fire inside their mounted arc: fore guns cover a 120° front cone, port and starboard flank mounts cover 120° to each side, and turrets track 360°. Colored hex overlays show weapon reach (amber fore, teal flanks). Click a target to aim every bearing weapon at it (from the ghost when a move is planned), or press {weapons} first to aim one gun alone. Nothing fires until you commit."],
-	["Priority sections", "Your guns aim at the whole hull by default. Pick PROW, MID, or ENG on the target card to direct hull damage and critical hits to that section. Click it again to clear. The card shows the hit and crit trade. Veteran enemies call Engines on runners and Weapons on your hardest-hitting ship."],
-	["Shields and flanking", "All four quadrants share one shield pool. Coverage is fixed by direction. The bow blocks the most damage and the stern the least. When the pool empties, shields drop on all sides. Shields recharge at the start of your turn. Aft hits halve armor and boost crit odds. Lances and bombers pierce shields, ion cannons strip pools fast, and null cannons cut through both shields and armor."],
-	["Different fights", "Every battle stop shows its objective on the star map. Engagement and Ambush end when one fleet breaks. Hold the station defends an ally through round 6. Hunt destroys a fleeing flagship before round 6 ends. Intercept stops escaping transports. Breakthrough gets half your fleet onto the far jump edge. Relay holds the central beacon unopposed for 3 rounds. Decapitation breaks the enemy fleet by killing its flagship."],
-	["", "Some battles shift mid-fight with jump-in reinforcements or a solar flare that knocks shields offline for a round. You always receive one full round of warning."],
+	["", "Lead your fleet across 3 sectors toward the Hollow Sun and defeat the flagship at each gate. A lost hull is gone for the run. Its captain may escape and take your next ship."],
+	["", "Between runs, open Progression on the title screen: Armory unlocks hull variants and legacy upgrades with Renown, Doctrine tracks admiral mastery and core sync, and Triumphs records Threat seals and past fleets."],
+	["Your turn", "Each ship moves, turns, and fires once per round. Only Glasswright ships can move after firing."],
+	["", "Forward hexes cost 1 movement, and turning 60 degrees costs 1 movement and 1 turn charge. Press {turn_left} or {turn_right} to turn the ghost before you commit."],
+	["", "Sideslipping diagonally or reversing 1 hex without turning costs 2 movement. Ships can cross asteroids, wrecks, and enemy hulls for +1 movement, but cannot end on an occupied hex."],
+	["", "Click an enemy beyond range to plan a burn into range. Click the aimed enemy again with its card open, choose Burn and Fire, or press {confirm} to play the plan."],
+	["", "Stationary ships give enemies +10 aim, while moving 3+ hexes gives -5 to be hit. Flank batteries deal 10% more damage after moving 2+ hexes (45% for Sunward Crusade)."],
+	["Firing arcs", "Fore guns cover a 120 degree front cone, flank mounts cover 120 degrees to each side, and turrets track 360 degrees. Amber overlays mark fore reach and teal overlays mark flanks."],
+	["", "Click a target to aim every gun in arc from your ghost, or press {weapons} first to aim 1 gun alone. Nothing fires until you commit."],
+	["Priority sections", "Guns target the whole hull by default. Pick PROW, MID, or ENG on the target card to focus hull damage and crits there, or click it again to clear."],
+	["", "The card shows the hit and crit trade. Veteran enemies call Engines on fast runners and Weapons on your heaviest hitter."],
+	["Shields and flanking", "All 4 quadrants share 1 shield pool with fixed directional coverage: strongest at the bow and weakest at the stern. Shields recharge at turn start, and drop on all sides when empty."],
+	["", "Stern hits halve armor and raise crit odds. Lances and bombers pierce shields, ion cannons strip pools fast, and null cannons bypass shields and armor."],
+	["Different fights", "Engagement and Ambush end when 1 fleet breaks. Hold the station defends through round 6, Hunt kills a fleeing flagship before round 6 ends, and Intercept stops escaping transports."],
+	["", "Breakthrough moves half your fleet to the far jump edge, Relay holds the center beacon for 3 rounds, and Decapitation breaks the foe by killing its flagship. Reinforcements and solar flares always give 1 full round of warning."],
 	["Losing and the Hunter", "Losing the station, the relay or a Breakthrough forces a retreat. Your fleet lives. The run ends only when your last ship falls."],
 	["", "A retreat costs each ship 10% hull, moves the Hunter clock and puts you back one stop. You cannot retreat from a sector flagship."],
-	["", "One Hunter can meet you once in each sector. Wins and retreats fill their clock, and a full clock can bring that meeting forward."],
-	["", "To abandon a run, choose Save and Quit, then New Run on the title screen. You keep the Renown and mastery the run earned."],
-	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Point defense stays active while braced. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command. Holding it until round 3 raises it to full power, and losing a ship adds one tier."],
-	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Linked protocols, and every run opens by choosing a flagship Loadout."],
-	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
-	["Keys", "Click a blue hex to plan a move, {turn_left}/{turn_right} to turn, or an enemy to aim. Click the planned hex again to move. With the card open, click the aimed enemy again or choose Fire. Esc cancels the plan and closes the card. Click empty space to hide the card while keeping your aim. Click the aimed enemy to reopen its card, then click again to fire. {confirm} plays the whole plan even with the card closed."],
-	["", "With nothing planned, {end_ship} ends the ship (the whole turn in Classic). {next_ship} picks the next ship, {weapons} arm one gun, {brace} braces and {firing_arcs} shows firing arcs. {command} opens Command, {ability} uses an ability, {ram} arms a ram. {undo} undoes the last step or, with no plan, the last move before firing."],
-	["", "On campaign screens, Tab and the arrow keys move between buttons, Enter or Space presses, Esc closes a dialog and 1 to 9 pick its choices."]]
+	["", "One Hunter can meet you once in each sector. Wins and retreats fill the Hunter clock, and a full clock can bring that meeting forward."],
+	["", "A surviving Hunter pursues you across sectors until destroyed. An Eclipse Hunter rebuilds once before its final hunt."],
+	["", "To abandon a run, choose Save and Quit, then New Run on the title screen. You keep the Renown and mastery earned."],
+	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn while point defense stays active. Ramming needs a clear straight line ahead and hits harder with longer run-ups."],
+	["", "Carriers start with wings launched, replace 1 lost wing per round from spares, and order wings to Strike or Guard. Your admiral's Command fires once per battle, reaching full power in round 3 or earlier if a ship falls."],
+	["Cores, protocols and your flagship", "4 of the 6 Lattice cores are in range each run, offering 1 of 3 run-long protocols (Common, Rare, or Epic) after signal battles. Combining protocols from 2 cores opens Linked protocols, and each run starts with a flagship loadout pick."],
+	["Between battles", "Hull damage persists between fights. Visit shipyards to repair, buy hulls, fit modules, or upgrade Marks."],
+	["", "Captains earn XP and pick perks on promotion. Salvage grants fleet-wide bonuses for the rest of the run."],
+	["Keys", "Click a blue hex to plan a move, {turn_left}/{turn_right} to turn, or an enemy to aim, then click the planned hex or aimed enemy again to commit. Esc cancels the plan and closes the card, empty space hides the card while keeping aim, clicking the aimed enemy will reopen its card, and {confirm} plays the plan even with the card closed."],
+	["", "With nothing planned, {end_ship} ends the ship (the turn in Classic), {next_ship} picks the next ship, and {weapons} arm 1 gun. {brace} braces, {firing_arcs} shows arcs, {command} opens Command, {ability} uses an ability, {ram} arms a ram, and {undo} undoes the last step or unspent move."],
+	["", "On campaign screens, Tab and arrow keys move focus, Enter or Space confirms, Esc closes dialogs, and 1 to 9 pick choices."]]
 # How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.
 var _help_topic := "The run"
 
