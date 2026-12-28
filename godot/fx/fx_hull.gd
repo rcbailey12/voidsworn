@@ -275,7 +275,7 @@ void fragment() {
 	}
 	SPECULAR = hull_specular;
 	AO_LIGHT_AFFECT = hull_ao_light;
-	RIM = hull_rim; RIM_TINT = hull_rim_tint;
+	// hull_hook_rim
 	if (hull_has_normal) { NORMAL_MAP = texture(hull_normal, UV).rgb; NORMAL_MAP_DEPTH = hull_normal_scale; }
 	float hull_dev = 0.0;
 	if (hull_hybrid && hull_slot < 7.0) {
@@ -353,8 +353,10 @@ void fragment() {
 		hull_coat_here *= hull_coat_mask(ROUGHNESS, AO, METALLIC, hull_dev);
 		ROUGHNESS = hull_micro_rough(ROUGHNESS, METALLIC, hull_dev);
 	}
-	if (hull_coat > 0.0) { CLEARCOAT = hull_coat_here; CLEARCOAT_ROUGHNESS = hull_coat_rough; }
-	BACKLIGHT = hull_back.rgb;
+	// hull_hook_aniso
+	// hull_hook_coat
+	// hull_hook_back
+	// hull_hook_living
 	vec3 em = texture(hull_emission, UV).rgb;
 	EMISSION = (hull_emission_multiply ? hull_emission_color.rgb * em : hull_emission_color.rgb + em) * hull_emission_energy;
 }
@@ -637,10 +639,7 @@ static func damage_material(src: Material, frame: Transform3D, mouths: Dictionar
 	var mat := ShaderMaterial.new()
 	# The fog policy has already marked the painted source by the time this
 	# adapter is drawn. Compile with that mode on the first assignment.
-	var base_code: String = base.shader.code
-	var base_aniso: Variant = base.get_shader_parameter("hull_aniso")
-	if (base_aniso is float or base_aniso is int) and float(base_aniso) > 0.0 and not base_code.contains("ANISOTROPY =") and base_code.contains(ANISO_TARGET):
-		base_code = SHD.patch(base_code, ANISO_TARGET, ANISO_LINE + ANISO_TARGET)
+	var base_code: String = _apply_features(base.shader.code, _param_mask(base))
 	var dmg := _damage_code(base_code, src is BaseMaterial3D and src.disable_fog, fixed_wreck)
 	mat.shader = shared_shader(dmg, "damage " + str(dmg.hash()))
 	for param in _uniforms_of(base.shader):
@@ -1206,11 +1205,20 @@ if (fx_back_face) {
 	# so non-bent-normal hulls never define BENT_NORMAL_MAP_USED in Forward+.
 	if not source.contains("BENT_NORMAL_MAP"):
 		inside = inside.replace(" BENT_NORMAL_MAP = vec3(0.5, 0.5, 1.0);", "")
-	# Issue 2966 r12c: likewise only damp a clearcoat the source draws (a write turns the coat pass on).
+	# Issue 2966 r12c / 4979: only emit clearcoat, backlight and rim damage modifiers/resets when the source writes them.
 	if not source.contains("CLEARCOAT"):
-		inside = inside.replace("CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away\n", "")
+		inside = inside.replace("\tCLEARCOAT *= 1.0 - max(fx_soot, fx_buckle * 0.75);\n", "")
 		inside = inside.replace("\tCLEARCOAT *= 1.0 - 0.65 * fx_mer_lip;\n", "")
 		inside = inside.replace(GLASS_COAT_LINE, "")
+		inside = inside.replace("\tCLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away\n", "")
+		inside = inside.replace("\tCLEARCOAT = 0.0;\n", "")
+		inside = inside.replace(" CLEARCOAT = 0.0;", "")
+	if not source.contains("BACKLIGHT"):
+		inside = inside.replace(" BACKLIGHT = vec3(0.0);", "")
+	if not (source.contains("RIM =") or source.contains("RIM +=") or source.contains("RIM *=")):
+		inside = inside.replace("\tRIM = 0.0;\n", "")
+		inside = inside.replace("RIM = 0.0; ", "")
+		inside = inside.replace("RIM = 0.0;", "")
 	if fixed_wreck:
 		inside = inside.replace(" * fx_flick", "")
 	if source.contains("stage_stone"):   # issue 4843: the trial's dead glass keeps no lit craze either
@@ -1245,10 +1253,72 @@ static func wreck_copy_shader(shader: Shader) -> Shader:
 	return shared_shader(_wreck_copy[code], "wreck paint copy " + str(code.hash()))
 
 
+# Issue 4979: opt-in hull lighting feature bitmask (0 omits RIM, CLEARCOAT, BACKLIGHT and ANISOTROPY writes).
+const FEAT_NONE := 0
+const FEAT_RIM := 1
+const FEAT_COAT := 2
+const FEAT_BACK := 4
+const FEAT_ANISO := 8
+const PROD_FEATURES := [FEAT_NONE, FEAT_RIM, FEAT_COAT, FEAT_RIM | FEAT_COAT, FEAT_RIM | FEAT_BACK, FEAT_RIM | FEAT_COAT | FEAT_BACK]
+const RIM_MARK := "\t// hull_hook_rim\n"
+const ANISO_MARK := "\t// hull_hook_aniso\n"
+const COAT_MARK := "\t// hull_hook_coat\n"
+const BACK_MARK := "\t// hull_hook_back\n"
+const STAGE_MARK := "\t// hull_hook_living\n"
+const FEAT_HOOKS := [
+	[FEAT_RIM, "RIM =", RIM_MARK, "\tRIM = hull_rim; RIM_TINT = hull_rim_tint;\n"],
+	[FEAT_ANISO, "ANISOTROPY =", ANISO_MARK, "\tif (hull_aniso > 0.0) { ANISOTROPY = hull_aniso; ANISOTROPY_FLOW = vec2(1.0, 0.0); }\n"],
+	[FEAT_COAT, "CLEARCOAT =", COAT_MARK, "\tif (hull_coat > 0.0) { CLEARCOAT = hull_coat_here; CLEARCOAT_ROUGHNESS = hull_coat_rough; }\n"],
+	[FEAT_BACK, "BACKLIGHT =", BACK_MARK, "\tBACKLIGHT = hull_back.rgb;\n"],
+]
+
+
+static func _has_color(c: Color) -> bool:
+	return c.r > 0.0 or c.g > 0.0 or c.b > 0.0
+
+
+static func feature_suffix(mask: int) -> String:
+	var s := ("r" if (mask & FEAT_RIM) != 0 else "") + ("c" if (mask & FEAT_COAT) != 0 else "") + ("b" if (mask & FEAT_BACK) != 0 else "") + ("a" if (mask & FEAT_ANISO) != 0 else "")
+	return "" if s.is_empty() else "_" + s
+
+
+static func feature_mask(m: BaseMaterial3D, living := {}) -> int:
+	if m == null: return FEAT_NONE
+	var coat: float = float(living["hull_coat"]) if living.has("hull_coat") else (m.clearcoat if m.clearcoat_enabled else 0.0)
+	return (FEAT_RIM if m.rim_enabled and m.rim > 0.0 else 0) | (FEAT_COAT if coat > 0.0 else 0) \
+		| (FEAT_BACK if m.backlight_enabled and _has_color(m.backlight) else 0) | (FEAT_ANISO if m.anisotropy_enabled and m.anisotropy > 0.0 else 0)
+
+
+static func _param_mask(mat: ShaderMaterial) -> int:
+	var rim: Variant = mat.get_shader_parameter("hull_rim")
+	var coat: Variant = mat.get_shader_parameter("hull_coat")
+	var back: Variant = mat.get_shader_parameter("hull_back")
+	var aniso: Variant = mat.get_shader_parameter("hull_aniso")
+	return (FEAT_RIM if (rim is float or rim is int) and float(rim) > 0.0 else 0) \
+		| (FEAT_COAT if (coat is float or coat is int) and float(coat) > 0.0 else 0) \
+		| (FEAT_BACK if back is Color and _has_color(back as Color) else 0) \
+		| (FEAT_ANISO if (aniso is float or aniso is int) and float(aniso) > 0.0 else 0)
+
+
+static func _apply_features(code: String, mask: int) -> String:
+	for row in FEAT_HOOKS:
+		if (mask & int(row[0])) != 0 and not code.contains(str(row[1])) and code.contains(str(row[2])):
+			code = SHD.patch(code, str(row[2]), str(row[3]) + str(row[2]))
+	return code
+
+
+static func exterior_code(see_through := false, bent := false, feat := FEAT_NONE) -> String:
+	var base := exterior_bent_normal_code(see_through) if bent else (exterior_alpha_code() if see_through else EXTERIOR)
+	if feat == FEAT_NONE: return base
+	var key := "ext_%d_%d_%d" % [int(see_through), int(bent), feat]
+	if not _ext_codes.has(key): _ext_codes[key] = _apply_features(base, feat)
+	return _ext_codes[key]
+
+
 # Issue 4355: the intact hull drawn by the damaged hull's own shader text (render/look_hull_surface.gd wrap): the fog mode of
 # the material it stands in for, and the damage shader's correction for a hull fitted with a mirrored scale.
-static func intact_code(bent: bool) -> String:
-	var code := SHD.patch(exterior_bent_normal_code(false) if bent else EXTERIOR, "render_mode cull_disabled;", "render_mode cull_disabled, fog_disabled;")
+static func intact_code(bent: bool, feat := FEAT_NONE) -> String:
+	var code := SHD.patch(exterior_code(false, bent, feat), "render_mode cull_disabled;", "render_mode cull_disabled, fog_disabled;")
 	return SHD.patch(code, "void fragment() {", "void fragment() {\n\tif (determinant(mat3(MODEL_MATRIX)) < 0.0) { NORMAL = -NORMAL; }")
 
 
@@ -1261,18 +1331,8 @@ static func _stage_code(code: String, m: BaseMaterial3D, intact: bool) -> String
 		return code
 	var own: Array = SURFACE.STAGE.get(m.get_meta("look_hull", ""), ["", "", ""])
 	code = SHD.patch(code, SURFACE.SURFACE_GLSL, SURFACE.SURFACE_GLSL + str(own[0]) + (STAGE_POWER if intact else ""))
-	code = SHD.patch(code, "\tBACKLIGHT = hull_back.rgb;\n", "\tBACKLIGHT = hull_back.rgb;\n" + str(own[1]))
+	code = SHD.patch(code, STAGE_MARK, STAGE_MARK + str(own[1]))
 	return SHD.patch(code, "* hull_emission_energy;\n", "* hull_emission_energy;\n" + str(own[2]) + ("\tEMISSION *= clamp(fx_power, 0.0, 1.0);\n" if intact else ""))
-
-
-# Issue 4971: Godot 4.7.2 enables LIGHT_ANISOTROPY_USED whenever ANISOTROPY is written in fragment(), even at hull_aniso 0.
-# Keep EXTERIOR free of ANISOTROPY by default and inject it only for opt-in anisotropic materials.
-const ANISO_TARGET := "\tif (hull_coat > 0.0)"
-const ANISO_LINE := "\tif (hull_aniso > 0.0) { ANISOTROPY = hull_aniso; ANISOTROPY_FLOW = vec2(1.0, 0.0); }\n"
-static func _aniso_code(code: String, m: BaseMaterial3D) -> String:
-	if not (m != null and m.anisotropy_enabled and m.anisotropy > 0.0):
-		return code
-	return SHD.patch(code, ANISO_TARGET, ANISO_LINE + ANISO_TARGET)
 
 
 static func intact_material(src: BaseMaterial3D) -> ShaderMaterial:
@@ -1303,15 +1363,15 @@ static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 	# so every transparency mode except DISABLED must carry its alpha into the damage shader.
 	var see_through := m != null and m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
 	var has_bent_normal := m != null and m.bent_normal_enabled and m.bent_normal_texture != null
-	var ext_code := exterior_bent_normal_code(see_through) if has_bent_normal else (exterior_alpha_code() if see_through else EXTERIOR)
-	var ext_label := ("exterior_alpha_bent_normal" if see_through else "exterior_bent_normal") if has_bent_normal else ("exterior_alpha" if see_through else "exterior")
-	if intact:
-		ext_code = intact_code(has_bent_normal)
-		ext_label = "hull_surface_intact_bent" if has_bent_normal else "hull_surface_intact"
-	var aniso := _aniso_code(ext_code, m)   # issue 4971
-	if aniso != ext_code:
-		ext_code = aniso
-		ext_label += "_aniso"
+	# Issue 4355 / 4979: compute living surface params first so effective hull_coat drives compile-time feature selection.
+	var detail_mean: float = float(GRAIN_MEANS.get(m.detail_albedo.resource_path, -1.0)) if m != null and m.detail_albedo != null else -1.0
+	var living: Dictionary = SURFACE.params(m, detail_mean) if m != null else {}
+	var feat := feature_mask(m, living)
+	var ext_code := intact_code(has_bent_normal, feat) if intact else exterior_code(see_through, has_bent_normal, feat)
+	var ext_label := ("hull_surface_intact_bent" if has_bent_normal else "hull_surface_intact") if intact else (
+		("exterior_alpha_bent_normal" if see_through else "exterior_bent_normal") if has_bent_normal else (
+		"exterior_alpha" if see_through else "exterior"))
+	ext_label += feature_suffix(feat)
 	var staged := _stage_code(ext_code, m, intact)   # issue 4843
 	if staged != ext_code:
 		ext_code = staged
@@ -1335,8 +1395,6 @@ static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 	if m.clearcoat_enabled:
 		mat.set_shader_parameter("hull_coat", m.clearcoat)
 		mat.set_shader_parameter("hull_coat_rough", m.clearcoat_roughness)
-	# Issue 4355: the faction's micro-roughness and selective coat, on hull plating only (empty when the pilot is off)
-	var living := SURFACE.params(m, float(GRAIN_MEANS.get(m.detail_albedo.resource_path, -1.0)) if m.detail_albedo != null else -1.0)
 	living.merge(SURFACE.hybrid_params(m))   # issue 4396: the faction's micro-materials, on a hull that opts in (empty otherwise)
 	for key in living:
 		mat.set_shader_parameter(key, living[key])
