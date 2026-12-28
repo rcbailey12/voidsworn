@@ -947,11 +947,11 @@ if not UNBAKED:
     need.update(name for name in MAP_SIZES if name.endswith('_emissive'))
     written = {name for name, _ in role.values()}
     if not need.issubset(written): die(f'the map set is not the format\'s: wrote {sorted(written)}, need {sorted(need)}')
-def _clean_frames(doc, data, tag=''):
+def _clean_frames(doc, data, tag='', **kw):
     import gltf_frame_clean
-    data, st = gltf_frame_clean.clean_gltf_frames(doc, data, drop_faces=True, repair_tangents=True)
-    if st['collapsed_dropped'] or st['tangents_repaired']:
-        print(f"[export7] frame clean{tag}: dropped {st['collapsed_dropped']} faces, repaired {st['tangents_repaired']} tangents across {st['primitives_touched']} primitives", flush=True)
+    try: data, st = gltf_frame_clean.clean_gltf_frames(doc, data, **kw)
+    except ValueError as e: die(f'frame clean{tag}: {e}')
+    if st['collapsed_dropped'] or st['tangents_repaired']: print(f"[export7] frame clean{tag}: dropped {st['collapsed_dropped']} faces, repaired {st['tangents_repaired']} tangents across {st['primitives_touched']} primitives", flush=True)
     return data
 
 if not UNBAKED: blob = _clean_frames(g, blob)
@@ -960,7 +960,7 @@ if DESTRUCT_V2:
     import destruct_v2
     try: blob, v2 = destruct_v2.apply(g, blob, CODE, ROOMS)
     except ValueError as e: die(f'destruct v2: {e}')
-    if not UNBAKED: blob = _clean_frames(g, blob, ' (post-v2)')
+    if not UNBAKED: blob = _clean_frames(g, blob, ' (post-v2)', repair_interior_tangents=True)
     destruction['v2'] = v2
     open(os.path.join(OUT, CODE + '_destruct_v2.json'), 'w').write(destruct_v2.sidecar(v2, CODE))
     V2_SUMMARY = dict(segments=len(v2['segments']), joints=len(v2['joints']), joint_faces=len(v2['joint_faces']), rooms=len(v2['rooms']),

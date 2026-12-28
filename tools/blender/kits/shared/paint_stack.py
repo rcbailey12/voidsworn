@@ -939,21 +939,16 @@ def triangulate_for_tangents(obj):
     tris = np.flatnonzero(totals == 3)
     if not tris.size: return
     ti = loop_v[starts[tris, None] + np.arange(3, dtype=np.int32)]
-    with np.errstate(all='ignore'):
-        area2 = np.linalg.norm(np.cross(pts[ti[:, 1]] - pts[ti[:, 0]], pts[ti[:, 2]] - pts[ti[:, 0]]), axis=1)
+    with np.errstate(all='ignore'): area2 = np.linalg.norm(np.cross(pts[ti[:, 1]] - pts[ti[:, 0]], pts[ti[:, 2]] - pts[ti[:, 0]]), axis=1)
     kill = tris[~((area2 > 1e-12) & np.isfinite(area2))]
     if not kill.size: return  # leave clean meshes bit-for-bit untouched
     keep_n = None
     if me.has_custom_normals or any(p.use_smooth for p in me.polygons):
-        cn = np.empty(len(me.loops) * 3, np.float32); me.corner_normals.foreach_get('vector', cn)
-        km = np.ones(n_poly, bool); km[kill] = False
-        kl = (starts[km, None] + np.arange(3, dtype=np.int32)).ravel() if (totals == 3).all() else (
-            np.concatenate([np.arange(starts[k], starts[k] + totals[k]) for k in np.flatnonzero(km)]) if km.any() else np.empty(0, np.int32))
+        cn = np.empty(len(me.loops) * 3, np.float32); me.corner_normals.foreach_get('vector', cn); km = np.ones(n_poly, bool); km[kill] = False
+        kl = (starts[km, None] + np.arange(3, dtype=np.int32)).ravel() if (totals == 3).all() else (np.concatenate([np.arange(starts[k], starts[k] + totals[k]) for k in np.flatnonzero(km)]) if km.any() else np.empty(0, np.int32))
         keep_n = cn.reshape(-1, 3)[kl]
-    bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table()
-    bmesh.ops.delete(bm, geom=[bm.faces[int(k)] for k in kill], context='FACES_ONLY'); bm.to_mesh(me); bm.free(); me.update()
-    if keep_n is not None and len(me.loops) and len(keep_n) == len(me.loops):
-        me.normals_split_custom_set(list(map(tuple, keep_n.tolist())))
+    bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[bm.faces[int(k)] for k in kill], context='FACES_ONLY'); bm.to_mesh(me); bm.free(); me.update()
+    if keep_n is not None and len(me.loops) and len(keep_n) == len(me.loops): me.normals_split_custom_set(list(map(tuple, keep_n.tolist())))
 
 
 def parts_emissive(S):
