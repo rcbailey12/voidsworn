@@ -5,11 +5,12 @@ extends SceneTree
 # compares the bytes, so a moved vertex, a changed order, a lost lip or the sign of a zero fails.
 #   1. Whole cuts of a dense hull in each faction, sound and wounded, over path, plane and slanted breaks: live on one thread
 #      and on the worker lanes against main. The open bays must stay torn (Playtest 8 note 037) and the end caps breached.
-#   2. _polish_open_bay_piece on 48 seeded rooms: near copies of a corner, broken triangles, lamps, slivers, lost attributes,
+#   2. _polish_open_bay_piece on 60 seeded rooms: near copies of a corner, broken triangles, lamps, slivers, lost attributes,
 #      breaks without their whole plan, no plating to test against.
 #   3. _open_bay_solve_bends with Sunward peels, and two corners of one weld where only the second one moves.
-#   4. _breach_internal_end_caps on 36 seeded joints.
-#   5. The seal on 96 seeded shells: holes, edges with three triangles, copies, points that are not finite, and rims the
+#   4. _breach_internal_end_caps on 60 seeded joints, and the slab of plating it tests against, with every mix of near, far
+#      and not finite corners. Rooms, bends, joints and shells each have rows with corners that are not finite.
+#   5. The seal on 120 seeded shells: holes, edges with three triangles, copies, points that are not finite, and rims the
 #      source already had, which stay open (issue 2425).
 #   6. The baked A16 fixture, a real authored hull, with the times. They are printed, not judged, because runners vary.
 #   7. Planted faults: a dropped lip, cap or breach, a room left straight, an edge that no longer meets, a triangle turned
@@ -54,6 +55,7 @@ func _run() -> void:
 	_rooms()
 	_bends()
 	_joints()
+	_slab()
 	_seals()
 	for faction: String in FLEETS:
 		await _fleet_cut(faction)
@@ -160,6 +162,17 @@ static func _sliver(at: Vector3) -> Array:
 	return arr
 
 
+# Puts corners that are not finite, or too big to add up, into some of the surfaces. Its own dice, so the other rows keep theirs.
+static func _spoil(surfs: Array, seed_k: int, share: float) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = 9100 + seed_k
+	for sd: Dictionary in surfs:
+		var v: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
+		for i in v.size():
+			if r.randf() < share: v[i][r.randi() % 3] = [NAN, INF, -INF, 3e38, -3e38][r.randi() % (3 if r.randf() < 0.7 else 5)]
+		sd["arrays"][Mesh.ARRAY_VERTEX] = v
+
+
 static func _surf(arr: Array, role := {}) -> Dictionary:
 	var sd := {"arrays": arr, "mat": null, "interior": false, "skin": false, "fmt": 0}
 	sd.merge(role, true)
@@ -178,9 +191,9 @@ func _rooms() -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = 4925
 	var seen := {"path": 0, "plane": 0, "slanted": 0, "bare": 0, "meridian": 0, "no plating": 0, "bite": 0, "broken": 0, "copies": 0, "lamp": 0,
-		"lost attributes": 0, "all outside": 0, "bent": 0, "clipped": 0}
+		"lost attributes": 0, "all outside": 0, "bent": 0, "clipped": 0, "spoiled": 0}
 	var bad := ""
-	for k in 48:
+	for k in 60:
 		var L := 12.0
 		var kind := k % 4
 		var plan := _plan(r, L, 1.5, 1.2, kind)
@@ -218,6 +231,8 @@ func _rooms() -> void:
 			seen["lost attributes"] += 1
 		var pc := {"surfs": surfs, "pts": PackedVector3Array(), "n": 0, "L": L, "faction": faction, "frag": false}
 		var tm: TriangleMesh = null if k % 5 == 0 else SECTION._section_trimesh(_faces([pc]))
+		if k >= 48: _spoil(surfs, k, 0.02)
+		seen["spoiled"] += int(k >= 48)
 		var old: Dictionary = pc.duplicate(true)
 		var new: Dictionary = pc.duplicate(true)
 		Main._polish_open_bay_piece(old, plan, tm, null)
@@ -232,7 +247,7 @@ func _rooms() -> void:
 		seen["all outside"] += int(k % 5 == 3 and (new["surfs"] as Array).size() < surfs.size())
 		seen["bent"] += int(_moved([pc], [new]) > 0)
 		seen["clipped"] += int(k % 5 == 1 and _widest(pc) > 1.6 and _widest(new) < 1.6)
-	_check(bad.is_empty(), "rooms: 48 seeded open bays are polished the same to the byte %s" % bad)
+	_check(bad.is_empty(), "rooms: 60 seeded open bays are polished the same to the byte %s" % bad)
 	_check(seen.values().min() >= 9, "rooms: every kind of input was drawn often enough %s" % seen)
 
 
@@ -268,7 +283,7 @@ func _bends() -> void:
 	var tm := SECTION._section_trimesh(_faces([shell]))
 	var bad := ""
 	var moved := 0
-	for k in 40:
+	for k in 60:
 		var plan := _plan(r, L, 1.5, 1.2, k % 4)
 		var peels: Array = []
 		for x: float in [-3.0, 2.0].slice(0, 1 + k % 2):
@@ -277,6 +292,7 @@ func _bends() -> void:
 		var tris: Array = []
 		for part in 2:
 			var arr := _box(Vector3(11, 0.1, 2.6), Vector3i(40, 0, 5), Vector3(r.randf_range(-0.2, 0.2), r.randf_range(-0.2, 1.3), 0), r, part == 0)
+			if k >= 40: _spoil([_surf(arr)], k * 2 + part, 0.02)
 			verts.append(arr[Mesh.ARRAY_VERTEX])
 			tris.append(arr[Mesh.ARRAY_INDEX])
 		var faction: String = OPEN_BAY[k / 2 % 2]
@@ -284,7 +300,7 @@ func _bends() -> void:
 		var new := TEARS._open_bay_solve_bends(verts, tris, plan, slices["box"], slices, tm, L, null, peels, faction)
 		if bad.is_empty() and var_to_bytes(old) != var_to_bytes(new): bad = "bend %d" % k
 		moved += int((new["orig"] as PackedVector3Array).size() > 0)
-	_check(bad.is_empty() and moved == 40, "bends: 40 seeded rooms under Sunward peels bend the same to the byte (%d bent) %s" % [moved, bad])
+	_check(bad.is_empty() and moved == 60, "bends: 60 seeded rooms under Sunward peels bend the same to the byte (%d bent) %s" % [moved, bad])
 	# The stretch a break is asked for must hold every point near it, also where its waves carry it past its own path.
 	var missed := 0
 	var carried := 0
@@ -319,7 +335,7 @@ func _joints() -> void:
 	r.seed = 4103
 	var bad := ""
 	var seen := {"path": 0, "plane": 0, "slanted": 0, "bare": 0, "opened": 0, "left shut": 0}
-	for k in 36:
+	for k in 60:
 		var kind := k % 4
 		var L := 10.0
 		var narrow := r.randf_range(0.5, 1.0)
@@ -346,6 +362,18 @@ func _joints() -> void:
 		pieces.append(frag)
 		var plan := {"L": L, "n_main": 2, "breaks": [_break_at(0.0, L, 1.8, kind, r)]}
 		var envelope: TriangleMesh = null if k % 6 == 5 else SECTION._section_envelope(pieces, null)
+		if k >= 36:
+			for pc: Dictionary in pieces:   # one bad corner in the plating leaves most joints shut, so only every sixth has one
+				var rooms: Array = (pc["surfs"] as Array).filter(func(sd: Dictionary) -> bool: return not bool(sd["skin"]))
+				_spoil(pc["surfs"] if k % 6 == 0 else rooms, k, 0.01)
+				for sd: Dictionary in rooms:   # finite corners whose sum is not
+					var v: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
+					for i in 3: v[(sd["arrays"][Mesh.ARRAY_INDEX] as PackedInt32Array)[i]].y = 3e38
+					sd["arrays"][Mesh.ARRAY_VERTEX] = v
+			if k % 2 == 1:   # plating without an index list
+				var bare := _sliver(Vector3(-1, 0, 0))
+				bare[Mesh.ARRAY_INDEX] = null
+				(pieces[0]["surfs"] as Array).append(_surf(bare, {"skin": true}))
 		var old: Array = pieces.duplicate(true)
 		var new: Array = pieces.duplicate(true)
 		Main._breach_internal_end_caps(old, plan, envelope, null)
@@ -354,8 +382,36 @@ func _joints() -> void:
 		if bad.is_empty() and not why.is_empty(): bad = "joint %d: %s" % [k, why]
 		seen[["path", "plane", "slanted", "bare"][kind]] += 1
 		seen["opened" if not _differ(pieces, new).is_empty() else "left shut"] += 1
-	_check(bad.is_empty(), "joints: 36 seeded joints have their end caps breached the same to the byte %s" % bad)
-	_check(seen["opened"] >= 18 and seen["left shut"] >= 3 and seen["path"] == 9, "joints: most joints were opened and some rightly left shut %s" % seen)
+	_check(bad.is_empty(), "joints: 60 seeded joints have their end caps breached the same to the byte %s" % bad)
+	_check(seen["opened"] >= 30 and seen["left shut"] >= 3 and seen["path"] == 15, "joints: most joints were opened and some rightly left shut %s" % seen)
+
+
+# The plating near a break. A NaN corner is neither near nor far: main's minf and maxf hand on their second value then, so
+# X at 2, NaN and 3 is far from a slab that ends at 0.8 and main keeps the fallback (review round 1 of PR 4932).
+func _slab() -> void:
+	var fallback := SECTION._section_trimesh(PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.BACK]))
+	var br := {"at": Vector3.ZERO, "path": PackedVector2Array([Vector2(0, -1), Vector2(0, 1)])}
+	var xs := [2.0, NAN, 3.0, -3.0, 0.0, INF, -INF]
+	var far := {true: 0, false: 0}
+	var bad := ""
+	for indexed: bool in [true, false]:
+		for k in 343:
+			var arr := []
+			arr.resize(Mesh.ARRAY_MAX)
+			arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(xs[k % 7], 0, 0), Vector3(xs[k / 7 % 7], 1, 0), Vector3(xs[k / 49], 0, 1)])
+			if indexed: arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+			var pieces: Array = [{"surfs": [_surf(arr, {"skin": true})]}]
+			var old := Main._end_cap_break_slab_tm(pieces, br, 0.0, 10.0, fallback, null)
+			var new := TEARS._end_cap_break_slab_tm(pieces, br, 0.0, 10.0, fallback, null)
+			var kept := is_same(old, fallback)
+			far[indexed] += int(kept)
+			if k == 7 + 2 * 49:   # X is 2, NaN and 3
+				_check(kept and is_same(new, fallback), "slab: a triangle at 2, NaN and 3 is far from the break, %s an index list" % ["with" if indexed else "without"])
+			if bad.is_empty() and (kept != is_same(new, fallback) or (not kept and old.get_faces().to_byte_array() != new.get_faces().to_byte_array())):
+				bad = "indexed %s, X %s" % [indexed, arr[Mesh.ARRAY_VERTEX]]
+	var torn := {"path": PackedVector2Array([Vector2(-0.4, -1), Vector2(NAN, 0), Vector2(0.1, 1)])}
+	_check(TEARS._end_cap_reach(torn, 0.0, 0.5).is_equal_approx(Vector2(-0.9, 0.6)), "slab: a NaN on a break's path does not hide the points before it")
+	_check(bad.is_empty() and far[true] == far[false] and far[true] > 40, "slab: 686 triangles with near, far and not finite corners are kept or passed over as on main (%s far) %s" % [far, bad])
 
 
 # ---------------------------------------------------------------- 5. seals
@@ -364,8 +420,8 @@ func _seals() -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = 2425
 	var bad := ""
-	var seen := {"caps": 0, "rims": 0, "lips": 0, "three to an edge": 0, "copies": 0, "not finite": 0, "no skin": 0, "counted": 0}
-	for k in 96:
+	var seen := {"caps": 0, "rims": 0, "lips": 0, "three to an edge": 0, "copies": 0, "not finite": 0, "spoiled": 0, "no skin": 0, "counted": 0}
+	for k in 120:
 		var L := 8.0
 		var faction: String = FLEETS[k % 6]
 		var job := {"L": L, "faction": faction, "authored": k % 4 != 1, "organic": faction == "chorus", "ragged": k % 3 != 2, "surfs": [],
@@ -397,7 +453,8 @@ func _seals() -> void:
 				var skin := arr.duplicate()
 				skin[Mesh.ARRAY_INDEX] = PackedInt32Array()
 				(pc["surfs"] as Array).append(_surf(skin, {"skin": true}))
-		var envelope: TriangleMesh = SECTION._section_envelope([pc], null) if k % 5 != 2 and k % 6 != 4 else null
+		if k >= 96: _spoil(pc["surfs"], k, 0.03)
+		var envelope: TriangleMesh = SECTION._section_envelope([pc], null) if k % 5 != 2 and k % 6 != 4 and k < 96 else null
 		var old: Dictionary = pc.duplicate(true)
 		var new: Dictionary = pc.duplicate(true)
 		Main._seal_edges(old)
@@ -423,10 +480,11 @@ func _seals() -> void:
 		seen["three to an edge"] += int(k % 4 == 3)
 		seen["copies"] += int(k % 3 == 1)
 		seen["not finite"] += int(k % 6 == 4)
+		seen["spoiled"] += int(k >= 96)
 		seen["no skin"] += int(k % 7 == 6)
 		seen["counted"] += int(sides != null)
 		if k % 4 == 1 and bad.is_empty() and (new.has("cap") or int(new["cap_loops"]) > 0): bad = "shell %d: a rim of the source was capped" % k
-	_check(bad.is_empty(), "seals: 96 seeded shells have the same edges, loops, caps and lips to the byte %s" % bad)
+	_check(bad.is_empty(), "seals: 120 seeded shells have the same edges, loops, caps and lips to the byte %s" % bad)
 	_check(seen.values().min() >= 12, "seals: every kind of input was drawn often enough %s" % seen)
 
 

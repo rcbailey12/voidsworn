@@ -1046,7 +1046,7 @@ static func _end_cap_break_x(br: Dictionary, z: float, bx: float) -> float:
 static func _end_cap_reach(br: Dictionary, bx: float, pad: float) -> Vector2:
 	var reach := Vector2(bx, bx)
 	for point: Vector2 in br.get("path", []):
-		reach = Vector2(minf(reach.x, point.x), maxf(reach.y, point.x))
+		reach = Vector2(minf(point.x, reach.x), maxf(point.x, reach.y))   # in this order a NaN keeps what is already found
 	return Vector2(reach.x - pad, reach.y + pad) if br.has("path") or not bool(br.get("skew_end_cap", false)) else Vector2(-INF, INF)
 
 
@@ -1157,7 +1157,7 @@ static func _end_cap_carve_surface(arr: Array, specs: Array, L: float, normal_mi
 		var pb0: Vector3 = vl[b0]
 		var pc0: Vector3 = vl[c0]
 		var cen0: Vector3 = (pa0 + pb0 + pc0) / 3.0
-		if not cen0.is_finite():
+		if not cen0.is_finite() and not PEEL._sunward_valid_tri(vl, a0, b0, c0):
 			continue
 		if cen0.x < near.x or cen0.x > near.y:
 			out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
@@ -1407,7 +1407,7 @@ static func _end_cap_break_slab_tm(pieces: Array, br: Dictionary, bx: float, L: 
 					var a: Vector3 = vs[ia]
 					var b: Vector3 = vs[ib]
 					var c: Vector3 = vs[ic]
-					if (a.x < x_lo and b.x < x_lo and c.x < x_lo) or (a.x > x_hi and b.x > x_hi and c.x > x_hi):
+					if maxf(a.x, maxf(b.x, c.x)) < x_lo or minf(a.x, minf(b.x, c.x)) > x_hi:
 						continue
 					faces.append(a); faces.append(b); faces.append(c)
 			else:
@@ -1415,7 +1415,7 @@ static func _end_cap_break_slab_tm(pieces: Array, br: Dictionary, bx: float, L: 
 					var a: Vector3 = vs[t]
 					var b: Vector3 = vs[t + 1]
 					var c: Vector3 = vs[t + 2]
-					if (a.x < x_lo and b.x < x_lo and c.x < x_lo) or (a.x > x_hi and b.x > x_hi and c.x > x_hi):
+					if maxf(a.x, maxf(b.x, c.x)) < x_lo or minf(a.x, minf(b.x, c.x)) > x_hi:
 						continue
 					faces.append(a); faces.append(b); faces.append(c)
 	return SECTION._section_trimesh(faces) if not faces.is_empty() else fallback
