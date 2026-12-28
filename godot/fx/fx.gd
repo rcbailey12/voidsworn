@@ -535,6 +535,7 @@ func release(wait := true) -> void:
 			tids.append(tid)
 	_death_cut_tasks.clear()
 	_cut_turns.clear()
+	_fast_turns.clear()
 	for job in _shield_jobs.values():
 		if worker_ready_before(job["task"], deadline):
 			WorkerThreadPool.wait_for_task_completion(job["task"])
@@ -988,6 +989,7 @@ func _drop_encounter(deadline: int) -> void:
 			tids.append(tid)
 	_death_cut_tasks.clear()
 	_cut_turns.clear()
+	_fast_turns.clear()
 	for job in _shield_jobs.values():
 		if worker_ready_before(job["task"], deadline):
 			WorkerThreadPool.wait_for_task_completion(job["task"])
@@ -1683,6 +1685,7 @@ func _pace_workers(on: bool) -> void:
 		return
 	_pacing_workers = on
 	DEATH.live_fight = UPLOAD_GATE.live()   # still on when another battle's fight holds the gate
+	DEATH.live_breaches = breach_rebuilds() if DEATH.live_fight else 0
 
 
 func _gate_physics() -> void:
@@ -2077,6 +2080,7 @@ func breach_busy() -> bool:
 # repairs, deferred stages, and sync_ship all honor the cap while normal sync_ship updates (shields/plates/wear) never stall.
 # Dead ships are exempt. Held ships wait in FIFO insertion order and drain oldest first as lanes free.
 const BREACH_REBUILD_CAP := 3
+const LIVE_BREACH_REBUILD_CAP := 2   # issue 4928 (G4-1): tighter live-fight wound cap to protect main/Jolt cores
 var _dmg_held := {}           # ship id -> SHIP waiting for a free rebuild lane (FIFO deduplicated)
 var breach_holds := 0         # checks: rebuild requests held for a free rebuild lane
 var spec_piece_holds := 0     # checks: steps speculative wreck pieces waited for a breach
@@ -2090,11 +2094,25 @@ func breach_rebuilds() -> int:
 	return n
 
 
+# Issue 4928 (G4-1): active non-breach combat workers (low-lane cuts + active helper lanes + active scrap tasks).
+func live_non_breach_workers() -> int:
+	var low_cuts := 0
+	for tid: int in _death_cut_tasks:
+		if bool(_death_cut_tasks[tid]) and not WorkerThreadPool.is_task_completed(tid): low_cuts += 1
+	var scrap := 0
+	for tid: int in _scrap_tasks:
+		if not WorkerThreadPool.is_task_completed(tid): scrap += 1
+	return mini(low_cuts, DEATH.low_lanes()) + DEATH.lanes_in_use() + scrap
+
+func live_workers_busy() -> int: return live_non_breach_workers() + breach_rebuilds()
+
 # True when `s` may start a hull rebuild now.
 func breach_room(s: SHIP = null) -> bool:
 	if not paced() or (s != null and (s.dead or s.damage_pending())):
 		return true
-	return breach_rebuilds() < BREACH_REBUILD_CAP
+	if not DEATH.live_fight: return breach_rebuilds() < BREACH_REBUILD_CAP
+	if UPLOAD_GATE.cpu_stats().y > 0: return false
+	return breach_rebuilds() < mini(LIVE_BREACH_REBUILD_CAP, maxi(DEATH.live_worker_budget() - live_non_breach_workers(), 0))
 
 
 # Called by fx_ship._dmg_request right before worker submission. Returns true if the ship was queued to wait.
@@ -2136,10 +2154,9 @@ func note_speculative_cut(tid: int) -> void:
 		_spec_cuts[tid] = true
 
 
-# Ships that die together open on separate steps, one each, so their wreck nodes are not all made in one frame. A ship waits
-# three steps at most, and never past its own deadline.
-func take_split_turn(ship: SHIP, deadline: float) -> bool:
-	if paced() and _split_step == step_count and now < deadline and int(_split_waits.get(ship.id, 0)) < 3:
+# Ships that die together open on separate steps (3 waits max); capitals also stagger 1 step past deadline (issue 4928).
+func take_split_turn(ship: SHIP, deadline: float, stagger_past_deadline := false) -> bool:
+	if paced() and _split_step == step_count and (stagger_past_deadline or now < deadline) and int(_split_waits.get(ship.id, 0)) < 3:
 		_split_waits[ship.id] = int(_split_waits.get(ship.id, 0)) + 1
 		return false
 	_split_waits.erase(ship.id)
@@ -5015,19 +5032,22 @@ func submit_death_cut(work: Callable) -> int:
 	var ship := next_cut_for
 	next_cut_for = null
 	if ship == null:
-		var plain := WorkerThreadPool.add_task(work)
+		var stop := cut_abort.cancelled if not is_same(cut_abort, null) else Callable()
+		var plain := WorkerThreadPool.add_task(UPLOAD_GATE.run_cpu.bind(work, false, stop))
 		_death_cut_tasks[plain] = true
 		return plain
-	var turn := CutTurn.new(work)
+	var urgent: bool = ship.dead or ship.has_meta("lethal_precut")
+	var turn := CutTurn.new(work, urgent, cut_abort)
 	var tid := WorkerThreadPool.add_task(CutTurn.run.bind(turn))
 	_death_cut_tasks[tid] = true
 	_cut_turns[tid] = turn
-	return hurry_death_cut(tid) if ship.dead or ship.has_meta("lethal_precut") else tid
+	return hurry_death_cut(tid) if urgent else tid
 
 
 # Issue 4326: the ship the next cut is for, set by fx_death.gd's precompute for a cut no other ship shares.
 var next_cut_for: SHIP = null
 var _cut_turns := {}         # task id -> its CutTurn, until the task is joined or the cut moves
+var _fast_turns := {}        # executing/promoted task id -> CutTurn retained for cancellation until join
 var rushed_cuts := 0         # checks: how many moved to a helper lane
 
 
@@ -5041,9 +5061,20 @@ class CutTurn extends RefCounted:
 	var _work: Callable
 	var _lock := Mutex.new()
 	var _taken := false
+	var _urgent := false
+	var _cancelled := false
+	var _abort: DEATH.CutAbort = null
 
-	func _init(work: Callable) -> void:
-		_work = work
+	func _init(work: Callable, urgent := false, abort: DEATH.CutAbort = null) -> void:
+		_work = work; _urgent = urgent; _abort = abort
+
+	func set_urgent() -> void: _lock.lock(); _urgent = true; _lock.unlock()
+	func is_urgent() -> bool: _lock.lock(); var u := _urgent; _lock.unlock(); return u
+	func cancel() -> void: _lock.lock(); _taken = true; _cancelled = true; _lock.unlock()
+	func is_cancelled() -> bool: _lock.lock(); var c := _cancelled; _lock.unlock(); return c
+	func wake_wait() -> bool: return is_cancelled() or (not is_same(_abort, null) and _abort.cancelled())
+	func _run_body() -> void:
+		if not is_cancelled(): _work.call()
 
 	func claim() -> bool:
 		_lock.lock()
@@ -5059,8 +5090,10 @@ class CutTurn extends RefCounted:
 		return free
 
 	static func run(turn: CutTurn) -> void:
-		if turn.claim():
-			turn._work.call()
+		if turn.claim(): UPLOAD_GATE.run_cpu(turn._run_body, false, turn.wake_wait, turn.is_urgent)
+
+	static func run_fast(turn: CutTurn) -> void:
+		if not turn.is_cancelled(): UPLOAD_GATE.run_cpu(turn._run_body, true, turn.wake_wait)
 
 
 const TURN_MS := 50   # a cut not begun by then waits for more than its thread to wake: other work of the pool has the lanes
@@ -5073,8 +5106,10 @@ func hurry_death_cut(tid: int) -> int:
 	var turn: CutTurn = _cut_turns.get(tid)
 	if turn == null:
 		return tid
+	turn.set_urgent()
 	if not turn.waits():
 		_cut_turns.erase(tid)
+		_fast_turns[tid] = turn
 		return tid
 	if _cuts_running() <= DEATH.low_lanes() and Time.get_ticks_msec() - turn.since < TURN_MS:
 		return tid
@@ -5082,10 +5117,13 @@ func hurry_death_cut(tid: int) -> int:
 		return tid
 	_cut_turns.erase(tid)
 	if not turn.claim():
+		_fast_turns[tid] = turn
 		DEATH.free_cut_lane()
 		return tid
-	var fast := WorkerThreadPool.add_task(DEATH.run_on_cut_lane.bind(turn._work), true, "dying cut")
-	_death_cut_tasks[fast] = true
+	_death_cut_tasks[tid] = false
+	var fast := WorkerThreadPool.add_task(DEATH.run_on_cut_lane.bind(CutTurn.run_fast.bind(turn)), true, "dying cut")
+	_death_cut_tasks[fast] = false
+	_fast_turns[fast] = turn
 	rushed_cuts += 1
 	collect_death_cut(tid)   # the empty turn it leaves in the line
 	return fast
@@ -5107,6 +5145,7 @@ func join_death_cut(tid: int, deadline := -1) -> bool:
 	if worker_ready_before(tid, deadline) and WorkerThreadPool.wait_for_task_completion(tid) == OK:
 		_death_cut_tasks.erase(tid)
 		_cut_turns.erase(tid)
+		_fast_turns.erase(tid)
 		return true
 	return false
 
@@ -5125,10 +5164,11 @@ func collect_death_cut(tid: int) -> void:
 
 # Issue 4326: a cut its ship gave up. One that no thread has begun is not made at all: its turn comes, and it does nothing.
 func drop_death_cut(tid: int) -> void:
-	var turn: CutTurn = _cut_turns.get(tid)
+	var turn: CutTurn = _cut_turns.get(tid, _fast_turns.get(tid))
 	if turn != null:
-		turn.claim()
+		turn.cancel()
 		_cut_turns.erase(tid)
+		_fast_turns.erase(tid)
 	collect_death_cut(tid)
 
 
@@ -7139,7 +7179,7 @@ func _warm_scrap_draws(tmp: Node3D, sh: SHIP) -> void:
 	if not perf5:
 		return
 	for pair: Array in PILOT.scrap_draws(self, sh):
-		_warm_piece_surface(tmp, int(pair[0]) & (((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES), pair[1])
+		_warm_piece_surface(tmp, int(pair[0]) & (((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES), pair[1], false, 0.0, false)
 
 
 # Issue 4313: the clear card dim_scene lays over the frame at a big core flash, drawn once so that flash builds nothing.

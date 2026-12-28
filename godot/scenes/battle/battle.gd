@@ -12952,6 +12952,9 @@ var _plate_state := {}
 var _plate_cam_xf := Transform3D()
 var _plate_cam_proj := Projection()
 var _plate_cam_vs := Vector2(-1.0, -1.0)
+var _plate_cam_shift := 0.0
+var _plate_cam_fov := -1.0
+var _plate_cam_jolted := false
 var _plate_cam_gen := 0
 var _plate_pass := 0
 var _plate_projections := 0
@@ -13150,14 +13153,36 @@ func _edge_guide(memo: GuideMemo, at: Vector3) -> Dictionary:
 	return memo.guide
 
 
-# The camera's pose, lens and window as one number, so a frame can tell that none of them moved.
+# Unshaken camera pose/lens key so shake or <=1.5 deg punch avoids per-frame plate churn, bumping once on settle (issue 4928).
 func _mark_camera(vs: Vector2) -> void:
-	var cam_xf := cam.get_camera_transform()
-	var cam_proj := cam.get_camera_projection()
-	if cam_xf != _plate_cam_xf or cam_proj != _plate_cam_proj or vs != _plate_cam_vs:
-		_plate_cam_xf = cam_xf
-		_plate_cam_proj = cam_proj
-		_plate_cam_vs = vs
+	var cam_xf: Transform3D
+	var cam_shift := 0.0
+	var shaken := false
+	if cam is CamRig:
+		var rig := cam as CamRig
+		cam_xf = rig.global_transform.orthonormalized()
+		cam_shift = rig.screen_shift
+		var vh: float = rig.get_viewport().get_visible_rect().size.y if rig.is_inside_tree() else 1080.0
+		var base_h: float = -cam_shift / maxf(vh * 0.5, 1.0) * rig._cr * tan(deg_to_rad(rig.fov) * 0.5)
+		shaken = rig.shake_offset != Vector2.ZERO or absf(rig.h_offset - base_h) > 1e-4 or absf(rig.v_offset) > 1e-4
+	else:
+		cam_xf = cam.get_camera_transform()
+	var base_fov: float = cam.fov
+	var punched := false
+	if gfx != null and "_fov_set" in gfx:
+		var fov_set := float(gfx._fov_set); var fov_base := float(gfx._fov_base)
+		if fov_set >= 0.0 and is_equal_approx(base_fov, fov_set) and absf(base_fov - fov_base) <= 1.5:
+			base_fov = fov_base; punched = true
+	var proj_changed := not is_equal_approx(base_fov, _plate_cam_fov)
+	if not punched:
+		var cam_proj := cam.get_camera_projection()
+		proj_changed = cam_proj != _plate_cam_proj
+		if proj_changed: _plate_cam_proj = cam_proj
+	var jolted := shaken or punched
+	var settled := _plate_cam_jolted and not jolted
+	_plate_cam_jolted = jolted
+	if cam_xf != _plate_cam_xf or cam_shift != _plate_cam_shift or proj_changed or vs != _plate_cam_vs or settled:
+		_plate_cam_xf = cam_xf; _plate_cam_shift = cam_shift; _plate_cam_fov = base_fov; _plate_cam_vs = vs
 		_plate_cam_gen += 1
 
 

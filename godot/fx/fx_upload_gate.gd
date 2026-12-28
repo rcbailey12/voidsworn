@@ -10,14 +10,14 @@ extends RefCounted
 ##   stopped   nobody wants the mesh now (quit, retire, a new cut, a dead ship's wound): false at once, and the caller must
 ##             drop the surface, because no frame's share was charged for it
 ##   stale     no step for stale_us (a paused tree, a stalled main thread): let through, and counted as forced
-##   max wait  one surface never waits longer than max_wait_us: likewise
+##   max wait  upload wait caps at max_wait_us (a worker that gave up its live CPU slot still waits to reacquire one)
 ##   crowded   max_held workers wait already, half the pool's threads: likewise. A wound's rebuild and a cut wait on
 ##             different lanes, so on a small pool they could hold every thread between them, and the main thread stops for
 ##             some of that pool's work (culling, a hole's cut) before the step that would let them go
 ## A dying hull's surfaces go before every other waiting one, also when it dies while they wait. Workers call this, so it
 ## keeps to typed operators (issue 3499).
 
-const FRAME_BYTES := 4 << 20
+const FRAME_BYTES := 1 << 20   # issue 4928 (G4-1): 1 MB live upload share (MAX_DEBT=3 -> 3 MB max overdraft)
 const POLL_US := 500
 const STALE_US := 400_000
 const MAX_WAIT_US := 400_000
@@ -38,6 +38,10 @@ static var _bytes := 0
 static var _waits := 0
 static var _waited_us := 0
 static var _forced := 0     # let through with no room, by one of the three limits
+static var _cpu_active := 0
+static var _cpu_urgent_wait := 0
+static var _cpu_peak := 0
+static var _cpu_holders := {}   # not GPU: integer thread ids holding a live CPU worker slot
 
 
 # 8 of 16 threads, one more than a fight can bring here (4 cut lanes and BREACH_REBUILD_CAP wounds). 2 of 4.
@@ -73,14 +77,78 @@ static func live() -> bool:
 	return on
 
 
+static func has_room() -> bool:
+	_lock.lock(); var ok := _owner == 0 or _left > 0; _lock.unlock(); return ok
+
+static func cpu_stats(reset_peak := false) -> Vector3i:
+	_lock.lock()
+	var out := Vector3i(_cpu_active, _cpu_urgent_wait, _cpu_peak)
+	if reset_peak: _cpu_peak = _cpu_active
+	_lock.unlock()
+	return out
+
+# Issue 4928 (G4-1): unified live-fight CPU slot shared by breaches, cuts, hurry lanes, sub-helpers and scrap (<= 50% cores).
+static func cpu_slot(urgent := false, stopped := Callable(), dying := Callable(), wait := true) -> int:
+	if Thread.is_main_thread(): return 0
+	var tid: int = OS.get_thread_caller_id()
+	var cap := held_limit()
+	var queued := false
+	while true:
+		var halt: bool = stopped.is_valid() and stopped.call()
+		var first: bool = urgent or (dying.is_valid() and dying.call())
+		_lock.lock()
+		if _owner == 0 or halt or _cpu_holders.has(tid):
+			if queued: _cpu_urgent_wait -= 1
+			_lock.unlock(); return 0
+		if _cpu_active < cap and (first or _cpu_urgent_wait == 0):
+			if queued: _cpu_urgent_wait -= 1
+			_cpu_holders[tid] = true; _cpu_active += 1
+			if _cpu_active > _cpu_peak: _cpu_peak = _cpu_active
+			_lock.unlock(); return 1
+		if not wait:
+			_lock.unlock(); return -1
+		if first and not queued:
+			queued = true; _cpu_urgent_wait += 1
+		_lock.unlock()
+		OS.delay_usec(POLL_US)
+	return 0
+
+static func release_cpu() -> void:
+	var tid: int = OS.get_thread_caller_id()
+	_lock.lock()
+	if _cpu_holders.erase(tid): _cpu_active = maxi(_cpu_active - 1, 0)
+	_lock.unlock()
+
+static func run_cpu(work: Callable, urgent := false, stopped := Callable(), dying := Callable(), skip_stopped := false) -> void:
+	var slot := cpu_slot(urgent, stopped, dying, true)
+	var skip: bool = skip_stopped and stopped.is_valid() and stopped.call()
+	if not skip: work.call()
+	if slot > 0: release_cpu()
+
+# Issue 4928 (G4-1): main-thread uploads share the live frame budget without blocking; preserves _left sentinels.
+static func try_take_main(bytes: int, allow_overdraft := false) -> bool:
+	_lock.lock()
+	var ok := _owner == 0 or _left > 0 or allow_overdraft
+	if _owner != 0 and ok:
+		var floor_b := -MAX_DEBT * frame_bytes
+		if _left >= floor_b: _left = maxi(_left - bytes, floor_b)
+		_surfaces += 1; _bytes += bytes
+	_lock.unlock()
+	return ok
+
+
 # Wait for this frame's room, then take it. True: queue the surface. False: the job was stopped, before or during the wait.
 # Both questions are asked again at every look, so a ship that dies in the queue moves its own surfaces up.
 static func enter(bytes: int, stopped := Callable(), dying := Callable()) -> bool:
 	if Thread.is_main_thread():
 		return not (stopped.is_valid() and stopped.call())
 	var from := Time.get_ticks_usec()
+	var tid: int = OS.get_thread_caller_id()
+	var cap := held_limit()
 	var waiting := false
 	var ahead := false   # counted in _dying
+	var yielded_cpu := false
+	var cpu_queued := false
 	while true:
 		var halt: bool = stopped.is_valid() and stopped.call()
 		var first: bool = dying.is_valid() and dying.call()
@@ -89,13 +157,19 @@ static func enter(bytes: int, stopped := Callable(), dying := Callable()) -> boo
 		var room := _owner == 0 or (_left > 0 and (first or _dying == 0))
 		var late := t - _stamp > stale_us or t - from > max_wait_us
 		var crowded := not waiting and _waiting >= max_held
-		if halt or room or late or crowded:
+		var need_cpu := yielded_cpu and _owner != 0 and not _cpu_holders.has(tid)
+		var cpu_ok := not need_cpu or (_cpu_active < cap and (first or _cpu_urgent_wait == 0))
+		if halt or ((room or late or crowded) and cpu_ok):
 			if waiting:
 				_waiting -= 1
 				_dying -= int(ahead)
 				_waits += 1
 				_waited_us += t - from
+			if cpu_queued: _cpu_urgent_wait -= 1
 			if not halt:
+				if need_cpu:
+					_cpu_holders[tid] = true; _cpu_active += 1
+					if _cpu_active > _cpu_peak: _cpu_peak = _cpu_active
 				_left = maxi(_left - bytes, -MAX_DEBT * frame_bytes)
 				_surfaces += 1
 				_bytes += bytes
@@ -105,9 +179,13 @@ static func enter(bytes: int, stopped := Callable(), dying := Callable()) -> boo
 		if not waiting:
 			waiting = true
 			_waiting += 1
+			if _cpu_holders.erase(tid): _cpu_active = maxi(_cpu_active - 1, 0); yielded_cpu = true
 		if first and not ahead:
 			ahead = true
 			_dying += 1
+		var want_u := yielded_cpu and first and (room or late)
+		if want_u != cpu_queued:
+			cpu_queued = want_u; _cpu_urgent_wait += 1 if want_u else -1
 		_lock.unlock()
 		OS.delay_usec(POLL_US)
 	return false

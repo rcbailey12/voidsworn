@@ -10,6 +10,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
+const UPLOAD_GATE := preload("res://fx/fx_upload_gate.gd")
 const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
 const CAGE := preload("res://fx/fx_shield_cage.gd")   # issue 3061 (R554): the shield cage
 const SHIELD_LAYER := preload("res://fx/layers/shield.gd")
@@ -234,6 +235,11 @@ var _app_pos := Vector3.ZERO
 var _app_yaw := 0.0
 var _reacting := false
 var _rcs_next := 0.0
+var _rcs_vent_key: Array = []
+var _rcs_vent_pts: Array = []
+var _rcs_vent_specs: Array = []
+var _rcs_sorted_rows: Array = []
+var _rcs_last_state: Array = []
 var _stutter_until := -1.0
 var _show_rcs := false
 var _power_dip := 0.0
@@ -2524,25 +2530,38 @@ func _react_apply(fx, wi: int) -> void:
 		_rcs(fx)
 
 
+static func _cmp_rcs_row(a: Array, b: Array) -> bool:
+	return float(a[0]) < float(b[0])
+
+
 # Issue 4391 (Playtest 8 note 020): the recoil candidates of a hull with modeled vents are those vents, each scored on the
 # thrust it really gives. Aiming from the box corners asked for vents most hulls do not have (D21_23 has none forward,
 # D9_23 none on its back), and those corrections were skipped. Rows are [score, vent, thrust], best first. Empty for an
 # older hull and for a malformed export, whose corner aims below still fail and are counted.
+# Issue 4928 (G4-1): cache parsed static vent levers and last sorted rows when recoil state is unchanged.
 func _rcs_vents() -> Array:
-	var rows: Array = []
-	if not bool(hull.rcs_mouths_authored):
-		return rows
-	var mid: Vector3 = hull.c
-	var L: float = hull.L
-	for pt: Dictionary in hull.points.get("rcs", []):
-		var mn: Vector3 = hull._valid_rcs_dir(pt)
-		if mn == Vector3.ZERO:
-			continue
-		var p: Vector3 = pt["p"]
-		var t := -mn
-		rows.append([((p - mid) / L).cross(t).dot(_rv) * 4.0 + t.dot(_pv) / L * 40.0, p, t])
-	rows.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
-	return rows
+	if not bool(hull.rcs_mouths_authored): return []
+	var pts: Array = hull.points.get("rcs", [])
+	var key := [hull.c, hull.L, pts.size()]
+	if not is_same(pts, _rcs_vent_pts) or key != _rcs_vent_key:
+		_rcs_vent_pts = pts; _rcs_vent_key = key; _rcs_vent_specs.clear(); _rcs_last_state.clear()
+		var mid: Vector3 = hull.c; var L: float = hull.L
+		for pt: Dictionary in pts:
+			var mn: Vector3 = hull._valid_rcs_dir(pt)
+			if mn != Vector3.ZERO:
+				var p: Vector3 = pt["p"]; var t := -mn
+				_rcs_vent_specs.append([((p - mid) / L).cross(t), p, t])
+	if _rcs_vent_specs.is_empty(): return []
+	var state := [_rv, _pv]
+	if state == _rcs_last_state: return _rcs_sorted_rows.duplicate()
+	_rcs_last_state = state
+	var L: float = hull.L; var rows: Array = []; rows.resize(_rcs_vent_specs.size())
+	for i in _rcs_vent_specs.size():
+		var spec: Array = _rcs_vent_specs[i]
+		rows[i] = [(spec[0] as Vector3).dot(_rv) * 4.0 + (spec[2] as Vector3).dot(_pv) / L * 40.0, spec[1], spec[2]]
+	rows.sort_custom(_cmp_rcs_row)
+	_rcs_sorted_rows = rows
+	return rows.duplicate()
 
 
 # Attitude corrections from the hull's own vents, or at the hull corners on an older hull, picked so their thrust opposes
@@ -3556,12 +3575,18 @@ func _dmg_request(fx, bypass_queue := false) -> void:
 	damage_revision += 1
 	_dmg_job = job
 	_dmg_task = _submit_breach(work, job)
+	if DEATH.live_fight:
+		DEATH.live_breaches = fx.breach_rebuilds()
 	fx.later(fx.now + 0.02, func l_dmg_poll() -> void: _dmg_poll(fx))
 
 
-# Live wounds must not queue behind speculative death cuts in the low-priority lanes.
+static func _breach_high_priority() -> bool: return not (DEATH.live_fight and DEATH.low_lanes() >= 2)
+
+static func rebuild(work: BREACH.RebuildWork, job: Dictionary) -> void:
+	UPLOAD_GATE.run_cpu(BREACH.rebuild.bind(work, job), false, work.cancel.stopped, Callable(), true)
+
 static func _submit_breach(work: BREACH.RebuildWork, job: Dictionary, pool = WorkerThreadPool) -> int:
-	return pool.add_task(BREACH.rebuild.bind(work, job), true, "breach rebuild")
+	return pool.add_task(rebuild.bind(work, job), _breach_high_priority(), "breach rebuild")
 
 
 func _dmg_poll(fx) -> void:
@@ -4084,6 +4109,8 @@ func wait_damage(fx, deadline: int) -> bool:
 	WorkerThreadPool.wait_for_task_completion(_dmg_task)
 	_dmg_task = -1
 	_dmg_job.erase("work")
+	if DEATH.live_fight:
+		DEATH.live_breaches = fx.breach_rebuilds()
 	return true
 
 

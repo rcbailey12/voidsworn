@@ -9,6 +9,10 @@ const HULL := preload("res://fx/fx_hull.gd")
 const WEIGHT := preload("res://fx/weapon_weight.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
+const UPLOAD_GATE := preload("res://fx/fx_upload_gate.gd")   # issue 4928 (G4-1): share frame upload cap with workers
+const LIVE_SCRAP_WORKERS := 1
+static var _scrap_upload_fx := 0
+static var _scrap_upload_step := -1
 const DIR := "res://fx/atlases/layer_pilots/"
 const SUNWARD := "sunward_death"
 const GLASS := "glasswright_death"
@@ -133,6 +137,8 @@ static var _scrap_meshes: Dictionary = {}   # path -> {mesh, aabb, surface_count
 static func clear_static() -> void:
 	_fire_ramps = {}
 	_scrap_meshes.clear()
+	_scrap_upload_fx = 0
+	_scrap_upload_step = -1
 
 
 # Linear light. The core keeps headroom for the separate white flash; even at
@@ -618,6 +624,11 @@ static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, nor
 	return tangents
 
 
+static func _gate_surface_upload(arrays: Array) -> bool:
+	var b := UPLOAD_GATE.bytes_of(arrays)
+	return UPLOAD_GATE.try_take_main(b, true) if Thread.is_main_thread() else UPLOAD_GATE.enter(b)
+
+
 static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: float, pending: Dictionary, deadline: int,
 		baked_entry: Dictionary = {}, precomputed: Dictionary = {}) -> ArrayMesh:
 	var surf_count := int(baked_entry.get("surface_count", -1)) if not baked_entry.is_empty() else (baked.get_surface_count() if baked != null else 0)
@@ -678,6 +689,7 @@ static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: 
 				arrays[Mesh.ARRAY_TEX_UV] = uv
 			if not painted_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = painted_colors
 			pending.clear()
+		if not _gate_surface_upload(arrays): return null
 		mesh = ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		if precomputed.is_empty() and deadline >= 0 and Time.get_ticks_usec() >= deadline:
@@ -686,6 +698,7 @@ static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: 
 	else:
 		pending.clear()
 	var s1: Array = baked_entry["s1"] if not baked_entry.is_empty() else baked.surface_get_arrays(1)
+	if not _gate_surface_upload(s1): return null
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s1)
 	return mesh
 
@@ -732,6 +745,7 @@ static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	var mesh: ArrayMesh = data["mesh"]
 	part.mesh = mesh
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # issue 4928: small scrap skips shadow cascades
 	part.set_surface_override_material(0, data["skin"])
 	for i in range(1, mesh.get_surface_count()):
 		part.set_surface_override_material(i, data["interior"])
@@ -1021,7 +1035,7 @@ class ScrapWork extends RefCounted:
 	var done := false
 
 	func is_cancelled() -> bool:
-		return cancelled or (abort != null and abort.cancelled())
+		return cancelled or (not is_same(abort, null) and abort.cancelled())
 
 
 static func _worker_ray(w: ScrapWork, from: Vector3, dir: Vector3) -> Dictionary:
@@ -1151,6 +1165,11 @@ static func _worker_tangents(tri: PackedVector3Array, uv: PackedVector2Array, no
 
 
 static func _run_scrap_worker(w: ScrapWork) -> void:
+	UPLOAD_GATE.run_cpu(_paint_scrap_worker.bind(w), false, w.is_cancelled, Callable(), true)
+	if w.is_cancelled(): w.results = []; w.done = true
+
+
+static func _paint_scrap_worker(w: ScrapWork) -> void:
 	var out: Array = []
 	var card_rot := Basis(Vector3.UP, -PI * 0.5)
 	for spec: Dictionary in w.specs:
@@ -1322,10 +1341,14 @@ static func _finalize_scrap_results(fx, source, prep: Dictionary, deadline: int)
 	var is_glass: bool = str(source.faction) == "glasswrights"
 	var l: float = source.hull.L
 	var start_idx := int(prep.get("worker_idx", 0))
+	var fx_id: int = fx.get_instance_id() if fx != null else 0
+	var fx_step: int = int(fx.step_count) if fx != null else -1
 	for i in range(start_idx, results.size()):
-		if deadline >= 0 and i > start_idx and Time.get_ticks_usec() >= deadline:
-			prep["worker_idx"] = i
-			return false
+		if deadline >= 0:
+			var used_step := fx != null and _scrap_upload_fx == fx_id and _scrap_upload_step == fx_step
+			if (i > start_idx and Time.get_ticks_usec() >= deadline) or (UPLOAD_GATE.live() and not UPLOAD_GATE.has_room() and (i > start_idx or used_step)):
+				prep["worker_idx"] = i
+				return false
 		var res: Dictionary = results[i]
 		var path := String(res["path"])
 		var data := {}
@@ -1339,6 +1362,9 @@ static func _finalize_scrap_results(fx, source, prep: Dictionary, deadline: int)
 						"uv": PackedVector2Array(), "interior": inside, "depth": res["depth"]}
 			else:
 				var mesh := _painted_mesh(entry.get("mesh"), {}, 0.0, {}, -1, entry, res)
+				if mesh != null and fx != null:
+					_scrap_upload_fx = fx_id
+					_scrap_upload_step = fx_step
 				var mat_idx := int(res.get("mat_idx", -1))
 				if mesh != null and mat_idx >= 0 and mat_idx < mats.size():
 					var src_mat: Material = mats[mat_idx]
@@ -1401,8 +1427,12 @@ static func prepare_scrap_async(fx, source, key: String, deadline: int, join_wor
 		prep["load_idx"] = load_idx
 		if not join_worker and Time.get_ticks_usec() >= deadline:
 			return false
+		# Issue 4928 (G4-1): stagger scrap workers and drop high_priority during live fights.
+		var live_fight := UPLOAD_GATE.live()
+		if live_fight and not join_worker and (fx._scrap_tasks.size() >= LIVE_SCRAP_WORKERS or fx.live_workers_busy() >= fx.DEATH.live_worker_budget() or UPLOAD_GATE.cpu_stats().y > 0):
+			return false
 		var work := _build_scrap_work(fx, source, key, specs, prep)
-		var tid := WorkerThreadPool.add_task(_run_scrap_worker.bind(work), true)
+		var tid := WorkerThreadPool.add_task(_run_scrap_worker.bind(work), join_worker or not live_fight)
 		fx.register_scrap_task(tid, work)
 		prep["worker"] = work
 		prep["worker_tid"] = tid
@@ -1562,7 +1592,7 @@ static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
 
 
 # Painted pieces the worker finished but the frames before the split had no time to make. A played battle makes as many as
-# the frame's shared budget allows, at least one, and the rest use the first.
+# the frame's shared budget allows (at most one overdraft piece per step across all ships), and the rest use the first.
 static func _finish_late_scrap(fx, source, prep: Dictionary) -> void:
 	if fx == null or not fx.paced():
 		_finalize_scrap_results(fx, source, prep, -1)
