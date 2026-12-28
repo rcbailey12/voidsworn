@@ -227,7 +227,7 @@ vec3 hull_unit(vec3 v) { return v / max(length(v), 1e-6); }   // a mesh without 
 // Issue 4908: a collapsed face can leave a tangent parallel to its normal, and the auto LODs reuse that vertex on faces you can
 // see. This shader has Godot's anisotropic light in it even at hull_aniso 0, which then writes NaN, and glow spreads it into a
 // white flash. Asked as "is it good", because the binormal is NaN by now and no "<" is ever true of NaN. The cross product is
-// written out for tools/ci/vertex_probe.gd.
+// written out so that the checks can run this text on the CPU.
 vec3 hull_cross(vec3 a, vec3 b) { return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
 bool hull_frame_lost(vec3 n, vec3 t, vec3 b) {
 	vec3 side = hull_cross(n, t);
