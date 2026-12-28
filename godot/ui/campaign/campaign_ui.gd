@@ -20,13 +20,13 @@ const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 const KeyBindingsDrawer := preload("res://ui/theme/key_bindings_drawer.gd")
 const Crest = preload("res://ui/campaign/crest.gd")
 const FactionIds = preload("res://rules/faction_ids.gd")   # R590: asset data (scars.json kinds) keeps the old faction ids
-const CaptainFace := preload("res://ui/captain_face.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
 const ModalFocus = preload("res://ui/theme/modal_focus.gd")   # issue 1559
 
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (wrap-safe labels, sound)
 const UnlockTrack = preload("res://ui/campaign/unlock_track.gd")
+const ProgressionSheet := preload("res://ui/campaign/progression_sheet.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: the map column's frames and motion, one place
 const View = preload("res://campaign/campaign_view.gd")   # read-only views of the run for the screens (audit pass 1, finding 12)
@@ -589,7 +589,7 @@ func render() -> void:
 		"shipyard": body = _shipyard()
 		"battle":   # the test battle's panel; a dialog over the battle (the rewards) shows over the scene alone, as in the game shell
 			body = _battle_stub(pg["data"]) if (C.modal_d == null or C.modal_d["kind"] == "retreat") else Control.new()
-		"legacy": body = _kit_page(_legacy(), 1440, [kbtn("Back", "title", "", "back")])
+		"legacy": body = _kit_page(ProgressionSheet.build(self), 1440, [kbtn("Back", "title", "", "back")], true, null, ProgressionSheet.next_run(self), true)
 		"lineage": body = _lineage_page(pg["data"]["id"])
 		"help": body = _kit_page(_help(), 1120, [kbtn("Back", "title", "", "back")], false)
 		"end": body = _end(pg["data"])
@@ -701,6 +701,9 @@ func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.I
 			while exit_scroll != null and not exit_scroll is ScrollContainer: exit_scroll = exit_scroll.get_parent()
 			if exit_scroll is ScrollContainer: exit_scroll.set_deferred("scroll_vertical", 0)
 			return
+	var tabs = _live_child("ProgressionTabs")   # Progression: the open tab takes the focus, so no second tab looks picked (issue 4876)
+	if tabs != null:
+		for t in tabs.find_children("*", "Button", true, false): if t.has_meta("t3_picked"): t.grab_focus(_focus_hidden); return
 	var b = _first_button(page_box)
 	if b != null: b.grab_focus()
 
@@ -756,11 +759,11 @@ func _first_button(n: Node) -> Control:
 # head (Lineage, issue 4299): the page stands on a Tier 3 console over the kit's backdrop, and head stays above the scroll
 # view, so a long page never cuts through its own title. finish is the page's one commit button, at the bar's right.
 # The scroll bar runs down the content's own edge on every page.
-func _kit_page(inner: Control, maxw: float, left_btns: Array, scroll := true, head: Control = null, finish: Control = null) -> Control:
+func _kit_page(inner: Control, maxw: float, left_btns: Array, scroll := true, head: Control = null, finish: Control = null, framed := head != null) -> Control:
 	var vs = get_viewport().get_visible_rect().size
 	var host = Control.new(); host.set_anchors_preset(Control.PRESET_FULL_RECT); host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	host.theme = Kit.theme(k)
-	if head != null: host.add_child(T3.console_backdrop(k))
+	if framed: host.add_child(T3.console_backdrop(k))
 	else:
 		var veil = TextureRect.new(); veil.texture = GS.ledger_veil(); veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 		veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; veil.stretch_mode = TextureRect.STRETCH_SCALE; veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; host.add_child(veil)
@@ -772,7 +775,7 @@ func _kit_page(inner: Control, maxw: float, left_btns: Array, scroll := true, he
 		_page_scroll = sc
 		var frame: Control = sc
 		var out := Vector2(0, lane)   # how far the frame stands past the content on the left and on the right
-		if head != null:
+		if framed:
 			var console := PanelContainer.new(); console.name = "PageConsole"
 			T3.frame(console, T3.IDENTITY, k)
 			var edge := console.get_theme_stylebox("panel")
@@ -780,8 +783,9 @@ func _kit_page(inner: Control, maxw: float, left_btns: Array, scroll := true, he
 			var spare: float = left - px(16) - maxf(out.x, out.y)
 			if spare < 0.0: cw += spare * 2.0; left -= spare   # a narrow window: the frame keeps 16 px of the room round it
 			var stack := vbox(12); console.add_child(stack)
-			head.custom_minimum_size.x = cw; head.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; stack.add_child(head)
-			stack.add_child(T3.tick_divider(k))
+			if head != null:
+				head.custom_minimum_size.x = cw; head.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; stack.add_child(head)
+				stack.add_child(T3.tick_divider(k))
 			sc.size_flags_vertical = Control.SIZE_EXPAND_FILL; stack.add_child(sc)
 			frame = console
 		frame.anchor_right = 1.0; frame.anchor_bottom = 1.0; frame.offset_top = px(28); frame.offset_bottom = -px(96)
@@ -1303,14 +1307,6 @@ func _mastery_state(id) -> Dictionary:
 func _bench_line(id) -> String:   # the XP an admiral earns while another flies
 	# Issue 4054 B7: says who earns what, in a sentence
 	return "Benched admirals earn %d%% XP" % int(round(C.BENCH_SHARE * 100.0))   # issue 4049 Package 2A: one flat share, no heir
-func _mastery_bar(id, short := false) -> Control:
-	var m := _mastery_state(id)
-	var v = vbox(3)
-	v.add_child(rich(c(m.label, BONE) + ("" if short else " " + c(m.right, BONE3)), 17))
-	if short: v.set_meta("next_line", m.right)   # a narrow card shows the next unlock on hover
-	var b = GS.seg_bar(k, m.f, VERD, GS.BAR_TRACK, 6, 10); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL; v.add_child(b)   # progress, not an action: VERD
-	v.add_child(lbl(_bench_line(id), 17, BONE3))
-	return v
 func _run_options() -> Control:
 	var v = vbox(10)
 	v.add_child(Kit.heading("Run options", 34, k))
@@ -2804,187 +2800,6 @@ func _battle_stub(d: Dictionary) -> Control:
 	cc.add_child(p); return cc
 
 # ---------------- progression and help ----------------
-func _legacy() -> Control:
-	var v = vbox(12); var M = C.META; var st = M["stats"]
-	# the heading beside the four numbers that carry between runs; wrap whole readouts when wide counters crowd narrow viewports
-	var head := HFlowContainer.new()
-	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_theme_constant_override("h_separation", px(32))
-	head.add_theme_constant_override("v_separation", px(10))
-	v.add_child(head)
-	var hcol = vbox(6); hcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL; head.add_child(hcol)
-	var title := _plain("PROGRESSION", "Progression", "title", BONE, Kit.head_font())
-	title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	hcol.add_child(title)
-	var rb = ColorRect.new(); rb.color = GS.MAP_EMBER; rb.custom_minimum_size = Vector2(px(72), maxi(2, px(3))); rb.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; rb.mouse_filter = Control.MOUSE_FILTER_IGNORE; hcol.add_child(rb)
-	for r in [["Runs launched", C.numstr(st["runs"]), BONE], ["Deepest sector", C.numstr(C.z0(st.get("best"))), BONE], ["Runs won", C.numstr(st["wins"]), BONE], ["Renown", C.numstr(C.z0(M.get("renown"))), GS.MAP_EMBER]]:
-		var cell := MarginContainer.new()
-		var readout := vbox(0)
-		var figure := _plain(r[1], "Progression", "value", r[2], font_num_b)
-		readout.add_child(figure)
-		if r[0] == "Renown":   # a fixed five-digit column, so the head never moves while it counts
-			figure.custom_minimum_size.x = ceilf(font_num_b.get_string_size("88888", HORIZONTAL_ALIGNMENT_LEFT, -1, figure.get_theme_font_size("font_size")).x)
-			T3.roll(figure, _figures, "renown", float(C.z0(M.get("renown"))), C.numstr)
-		var name_line := _plain(r[0], "Progression", "label", BONE2)
-		name_line.autowrap_mode = TextServer.AUTOWRAP_OFF
-		readout.add_child(name_line)
-		cell.add_child(readout)
-		head.add_child(cell)
-	var tabs = flow(6)
-	tabs.name = "ProgressionTabs"
-	for t in [["variants", "Hull variants"], ["legacy", "Legacy"], ["mastery", "Admiral mastery"], ["favour", "Core sync"], ["heat", "Threat"], ["fallen", "Hall of the fallen"]]:
-		if _find(_acts, "progTab", t[0]).is_empty(): continue
-		var tt = t[0]
-		var tb = Kit.tab_button(t[1], k, C.prog_tab == tt, GS.MAP_EMBER, func(): _campaign_action("progTab", tt))
-		Kit.set_text_role(tb, "Progression", "heading", k, "action")
-		press_tag(tb, "progTab", tt); tabs.add_child(tb)
-	var stc = _story()
-	if stc != null:   # story layer: the Career screen (records, medals, titles, history)
-		tabs.add_child(Kit.tab_button("Career", k, false, GS.MAP_EMBER, func(): stc.open_career()))
-	v.add_child(tabs)
-	v.add_child(UnlockTrack.build(self, C, false))
-	match C.prog_tab:
-		"variants":
-			v.add_child(_plain("Spend renown to unlock hull variants in your faction's shipyards.", "Progression", "lead", BONE2))
-			var renown := Dialog.fold(v, "How renown works", "Progression", k)
-			Kit.append_text(renown, "Renown comes from every run: battles, elites, flagships and sectors reached, plus 10% per Threat level.", "Progression", "detail", k)
-			Kit.append_text(renown, "Earn 2 per win, 4 extra per elite, 15 extra per flagship, 1 per 4 kills, and 5 per sector reached after the first.", "Progression", "detail", k)
-			Kit.append_text(renown, "A variant sits beside the standard hull whenever that hull is in stock.", "Progression", "detail", k)
-			for f in C.favFirst():
-				var vs = []
-				for vid in C.HULL_VARIANTS.keys():
-					if C.HULLS[C.HULL_VARIANTS[vid]["base"]].get("fac") == f: vs.append(vid)
-				if vs.is_empty(): continue
-				v.add_child(Kit.section(str(C.FACTIONS[f]["n"]), k))
-				var cards = flow()
-				for vid in vs:
-					var hv = C.HULL_VARIANTS[vid]; var own: bool = C.variantOwned(vid); var t = C.HULLS[vid]   # playtest mode owns them all (issue 4299, B9)
-					var cv = card(false, 320)   # its own words say it is owned; a ring of ember on each would point at nothing
-					cv[1].add_child(_plain(hv["n"], "Progression", "card name", BONE, font_semi))
-					cv[1].add_child(_plain("Variant of the " + str(C.HULLS[hv["base"]]["n"]), "Progression", "subtype", BONE3))
-					var effect := str(hv["d"])
-					var preview := Kit.role_preview(effect, "Progression", "effect", k)
-					cv[1].add_child(preview)
-					var specs := Kit.disclosure(cv[1], "Full specs", "Progression", k)
-					Kit.append_text(specs, effect, "Progression", "detail", k)
-					var base = C.HULLS[hv["base"]]
-					for entry in [[t, "Variant"], [base, "Standard"]]:
-						var hull: Dictionary = entry[0]
-						specs.add_child(_plain(entry[1], "Progression", "label", BONE, font_semi))
-						specs.add_child(_plain(_hull_facts(hull, hull["hp"], hull["sh"], hull["sp"]), "Progression", "stats", BONE2))
-						for e in hull["w"]:
-							specs.add_child(_plain("%s · %s" % [C.W_[e[0]]["n"], C.ARC_NAME.get(e[1], e[1])], "Full specs", "weapon", BONE2))
-					if own: cv[1].add_child(lbl("In your shipyards", 18, VERD))
-					elif C.jt(hv.get("arc")):
-						var arc_name := str(C.FACTIONS[hv["arc"]]["n"])
-						var arc_label := ("the " + arc_name.substr(4)) if arc_name.to_lower().begins_with("the ") else ("the " + arc_name)
-						cv[1].add_child(lbl("Finish " + arc_label + " story to unlock", 17, BONE3))
-					else: add(cv[1], abtn("Unlock for " + C.numstr(hv["cost"]) + " renown", "buyVariant", vid))
-					cards.add_child(cv[0])
-				v.add_child(cards)
-		"legacy":   # R1 (PROG-2): lasting unlocks bought with renown (campaign.gd legacyScreen lists the buyLegacy buttons)
-			v.add_child(rich(c("Spend renown on lasting advantages for every later run. ", BONE2) + c("You have " + C.numstr(C.z0(M.get("renown"))) + " renown.", BONE), 17))
-			var lc = flow()
-			for id in C.LEGACY.keys():
-				var u = C.LEGACY[id]; var own = C.jt(M["unlocked"].get(id)); var lock = C.jt(u.get("req")) and not C.jt(M["unlocked"].get(u["req"]))
-				var cv = card(false, 300)
-				cv[1].add_child(_plain(u["n"], "Progression", "card name", BONE, font_semi))
-				cv[1].add_child(_plain(u.get("group", ""), "Progression", "subtype", BONE3))
-				_progression_effect(cv[1], u["d"])
-				if own: cv[1].add_child(lbl("Unlocked", 18, VERD))
-				elif lock: cv[1].add_child(lbl("Needs " + str(C.LEGACY[u["req"]]["n"]) + " first", 17, BONE3))
-				else: add(cv[1], abtn("Unlock for " + C.numstr(u["cost"]) + " renown", "buyLegacy", id))
-				lc.add_child(cv[0])
-			v.add_child(lc)
-		"mastery":
-			v.add_child(lbl("Earn 1 XP per battle won, 2 per elite, 5 per flagship and 10 for victory. A combat defeat pays at least 2 XP.", 17, BONE2))
-			var mc = flow()
-			for i in range(1, C.MASTERY_PERKS.size()):
-				var cv = card(false, 300)
-				cv[1].add_child(_plain("Level " + str(i) + ": " + str(C.MASTERY_PERKS[i]["n"]), "Progression", "card name", BONE, font_semi))
-				_progression_effect(cv[1], C.MASTERY_PERKS[i]["d"])
-				cv[1].add_child(_plain(C.numstr(C.LINEAGE_XP[i]) + " mastery", "Progression", "label", BONE3))
-				mc.add_child(cv[0])
-			var cv_m = card(false, 300); cv_m[1].add_child(lbl("Capstone mastery", 19, BONE, font_semi)); cv_m[1].add_child(lbl(_capstone_steps_line(), 18, BONE2)); mc.add_child(cv_m[0])
-			v.add_child(mc)
-			for f in C.favFirst():
-				v.add_child(Kit.section(str(C.FACTIONS[f]["n"]), k)); var ac = flow()
-				for id in C.ADMIRALS.keys():
-					if C.or_(C.ADMIRALS[id].get("fac"), "sunward") != f: continue
-					var cv2 = card(false, 260); cv2[1].add_child(lbl(C.ADMIRALS[id]["n"], 19, BONE, font_semi)); cv2[1].add_child(lbl(C.ADMIRALS[id]["doc"], 17, BONE2)); cv2[1].add_child(_mastery_bar(id))
-					if C.LINEAGE_TREES.has(id): add(cv2[1], abtn("View lineage tree", "lineage", id))
-					ac.add_child(cv2[0])
-				v.add_child(ac)
-		"favour":
-			v.add_child(lbl("Every protocol you take raises your sync with that core (rare protocols count double, epic triple).", 17, BONE2))
-			var fc = flow()
-			for i in range(1, C.FAVOUR_TIERS.size()):
-				var cv = card(false, 300); cv[1].add_child(rich("[b]" + esc(C.FAVOUR_TIERS[i]["n"]) + "[/b] " + c(C.numstr(C.FAVOUR_TIERS[i]["at"]) + "+", BONE3), 19)); cv[1].add_child(lbl(C.FAVOUR_TIERS[i].get("d", ""), 18, BONE2)); fc.add_child(cv[0])
-			v.add_child(fc)
-			for p in C.PATRONS.keys():
-				var P = C.PATRONS[p]; var f = C.favourOf(p); var t = C.favourTier(p); var nx = C.FAVOUR_TIERS[t + 1] if t + 1 < C.FAVOUR_TIERS.size() else null
-				var r = hbox(); r.add_child(lbl(P["glyph"], 18, Color(P["col"]), font_semi, false)); r.add_child(rich("[b]" + esc(P["n"]) + "[/b]\n" + c(esc(P["theme"]), BONE3), 17))
-				r.add_child(rich("[right][b]" + c(esc(C.FAVOUR_TIERS[t]["n"]), Color(P["col"])) + "[/b]\n" + c(C.numstr(f) + ((" / " + C.numstr(nx["at"])) if nx != null else ""), BONE3) + "[/right]", 17)); v.add_child(r)
-		"heat":
-			var heat_open = C.heatUnlocked()
-			v.add_child(lbl("Threat is optional. Each level adds 10% renown. Leave it at zero for standard difficulty." if heat_open else "Finish a run in victory or defeat to unlock Threat.", 17, BONE2))
-			var hc = flow()
-			for kk in C.HEAT.keys():
-				var cv = card(false, 300)
-				cv[1].add_child(_plain(str(C.HEAT[kk]["n"]) + " · +" + C.numstr(C.HEAT[kk]["w"]), "Progression", "card name", BONE, font_semi))
-				_progression_effect(cv[1], C.HEAT[kk]["d"])
-				hc.add_child(cv[0])
-			v.add_child(hc); v.add_child(Kit.section("Best Threat won", k))
-			var bc = flow()
-			for f in C.RUN_FACTIONS:
-				var hb = float(C.z0(M["heatBest"].get(f))); var won = C.or_(st.get("wonFacs"), []).has(f)
-				var cv = card(false, 220); cv[1].add_child(lbl(C.FACTIONS[f]["n"], 18, BONE, font_semi)); cv[1].add_child(lbl(("Threat " + C.numstr(hb)) if hb > 0 else ("Won at Threat 0" if won else "Not yet won"), 18, BONE if hb > 0 else BONE3)); bc.add_child(cv[0])
-			v.add_child(bc)
-		"fallen":
-			var fallen = M["fallen"].slice(max(0, M["fallen"].size() - 40)); fallen.reverse()
-			if fallen.is_empty(): v.add_child(lbl("No captain has died yet.", 17, BONE2))
-			else:
-				var fc2 = flow()
-				for f in fallen:
-					fc2.add_child(_fallen_card(f))
-				v.add_child(fc2)
-	return v   # Back sits in the page's fixed bar (_kit_page)
-
-
-func _progression_effect(parent: Control, effect: String) -> void:
-	# Effects that define the choice (especially Threat) stay whole. Longer
-	# rules get small blocks rather than losing their last condition.
-	Kit.append_text(parent, effect, "Progression", "effect", k)
-
-
-func _fallen_card(entry: Dictionary) -> Control:
-	var cap: Dictionary = entry["cap"]
-	var cv := card(false, 320)
-	var row := hbox(12)
-	cv[1].add_child(row)
-	var portrait := TextureRect.new()
-	portrait.texture = CaptainFace.memorial(cap)
-	portrait.custom_minimum_size = Vector2.ONE * px(60)
-	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	portrait.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(portrait)
-	var identity := vbox(2)
-	identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(identity)
-	identity.add_child(lbl(str(cap["full_name"]), 19, BONE, font_semi))
-	var call := str(cap.get("callsign", ""))
-	if call != "":
-		identity.add_child(lbl(call, 17, BONE2))
-	var trait_line := str(cap.get("trait_line", ""))
-	if trait_line != "":
-		cv[1].add_child(lbl(trait_line, 17, BONE2))
-	cv[1].add_child(lbl(C.rankName(cap) + ", " + str(entry.get("ship", "")), 17, BONE))
-	cv[1].add_child(lbl(_fallen_loss_line(entry), 17, BONE2))
-	return cv[0]
-
-
 func _fallen_loss_line(entry: Dictionary) -> String:
 	var record = entry.get("loss")
 	if not record is Dictionary or not record.has("battle") or not record.has("round"):
@@ -3312,7 +3127,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		affordability.tooltip_text = "\n".join(PackedStringArray(available)); r1.add_child(affordability)
 		var spend = flow(8)
 		var tab = str(target.get("tab", "legacy"))
-		add(spend, _end_btn("Spend renown" if not C.playtestAll() and tab == "legacy" else "View doctrine", "progTab", "legacy"))
+		add(spend, _end_btn("Spend renown" if not C.playtestAll() and tab == "legacy" else "View legacy upgrades", "progTab", "legacy"))
 		add(spend, _end_btn("Spend renown" if not C.playtestAll() and tab == "variants" else "View hull rewards", "progTab", "variants"))
 		# Admiral rewards share the receipt view.
 		var admirals = Button.new(); admirals.text = "View Admirals" if C.playtestAll() else "Unlock Admirals"
