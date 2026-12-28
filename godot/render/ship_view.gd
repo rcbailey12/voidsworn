@@ -2791,6 +2791,12 @@ func _emit(kind: String, f: Callable) -> void:
 # the longest a move may take. path_dur is the move's length once set up. Every number below is a tuning value chosen by
 # eye from the issue 505 strips, not a limit.
 var glide := false
+var _ram_run := false
+var _ram_gap := Callable()
+var _ram_offset := Vector3.ZERO
+var _ram_contact := Vector3.ZERO
+var _ram_hit_at := INF
+const RAM_RETURN := 0.420
 var gl_final_yaw := 0.0
 var gl_motion_time := 0.0
 var gl_ds: PackedFloat32Array = PackedFloat32Array()   # distance along the curve on an even time grid (motion time)
@@ -2893,7 +2899,10 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	glide = true
 	segs = []
 	path_yaws = []
-	prepare_glide(steps, unit_s, opts)
+	prepare_glide(steps, unit_s, opts, bool(opts.get("charge", false)))
+	_ram_gap = opts.get("ram_gap", Callable())
+	_ram_hit_at = INF
+	_ram_offset = Vector3.ZERO
 	gl_p = 0.0
 	bank = 0.0
 	var seconds := gl_T * unit_s if gl_clear_clock.is_empty() else gl_clear_clock[-1]
@@ -2931,7 +2940,7 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 
 
 # Build the same timed geometry on a detached view for preview and on the live view for playback.
-func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
+func prepare_glide(steps: Array, unit_s: float, opts: Dictionary, drive_through := false) -> void:
 	mass = clampf(float(opts.get("mass", 0.5)), 0.0, MASS_MAX)
 	gl_thr_only = bool(opts.get("thrusters", false))
 	var nf := bool(opts.get("nose_first", false))
@@ -3097,6 +3106,8 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 					curve_end = true
 	_prep_run(run)
 	var cum: PackedFloat32Array = run["cum"]
+	# Only playback carries speed through contact. Keep the order preview's original clock.
+	_ram_run = drive_through and cum[-1] > 1e-4
 	for k in run["round"]:
 		run["bank_ranges"].append(Vector2(cum[int(k) * 16 - 7], cum[int(k) * 16 + 7]))
 	var ta_curve := clampf(lerpf(0.3, 0.45, mass), 0.3, 0.5)
@@ -3216,6 +3227,8 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	if n_pts > 1 and not opts.get("wing", false) and not gl_thr_only and t_motion > 0.0 and along > 0.9:
 		# issue 1582: each faction spools its drive its own way (Sunward lags, Hullbreakers kick, Eclipse is all but instant)
 		gl_ign_u = lerpf(GL_IGNITE[0], GL_IGNITE[1], clampf(mass / 1.25, 0.0, 1.0)) * float(tp.get("ign", 1.0)) * (0.5 if calm else 1.0) / maxf(unit_s, 1e-3)
+		if _ram_run and not calm:
+			gl_ign_u = maxf(gl_ign_u, 0.12 / maxf(unit_s, 1e-3))
 		gl_tm0 += gl_ign_u
 	var t_end := gl_tm0 + t_motion
 	# Start aiming during the last quarter of the final brake. _gl_pose limits how far
@@ -3321,7 +3334,8 @@ func _gl_leg(cum: PackedFloat32Array, vl: PackedFloat32Array, i0: int, i1: int, 
 	for i in n:
 		v[i] = vl[i0 + i]
 	v[0] = 0.0
-	v[n - 1] = 0.0
+	var impact := _ram_run and i1 == cum.size() - 1
+	v[n - 1] = gl_hexd if impact else 0.0
 	for i in range(1, n):
 		v[i] = minf(v[i], sqrt(v[i - 1] * v[i - 1] + 2.0 * amax * (float(cum[i0 + i]) - float(cum[i0 + i - 1]))))
 	for i in range(n - 2, -1, -1):
@@ -3352,6 +3366,11 @@ func _gl_leg(cum: PackedFloat32Array, vl: PackedFloat32Array, i0: int, i1: int, 
 		if gi > 0:
 			vel[pad + gi - 1] = (d - d_prev) / dtg
 		d_prev = d
+	# Continue through the fractional last sample and both filters. Cut at the
+	# filter delay (box - 1), before any zero padding can brake the ram.
+	if impact:
+		for i in range(pad + m - 2, vel.size()):
+			vel[i] = v[-1]
 	for _pass in 2:
 		var acc := 0.0
 		var out := PackedFloat32Array()
@@ -3370,6 +3389,8 @@ func _gl_leg(cum: PackedFloat32Array, vl: PackedFloat32Array, i0: int, i1: int, 
 			last = i
 	var res := PackedFloat32Array()
 	res.append(0.0)
+	if impact:
+		last = pad + m - 2 + box - 1
 	if last < first or leg_len <= 1e-5:
 		return res
 	var dsum := 0.0
@@ -3416,6 +3437,8 @@ func _gl_dist(t: float) -> float:
 	var b: float = gl_ds[i]
 	var c: float = gl_ds[mini(i + 1, n - 1)]
 	var e: float = gl_ds[mini(i + 2, n - 1)]
+	if _ram_run and i == n - 2:
+		e = 2.0 * c - b
 	var d := 0.5 * ((2.0 * b) + (-a + c) * f + (2.0 * a - 5.0 * b + 4.0 * c - e) * f * f + (-a + 3.0 * b - 3.0 * c + e) * f * f * f)
 	return clampf(d, b, c)
 
@@ -3890,6 +3913,9 @@ func _gl_force(p: float) -> Array:
 	var s0 := _gl_dist(tm - h)
 	var s1 := _gl_dist(tm)
 	var s2 := _gl_dist(tm + h)
+	if _ram_run and tm + h > gl_motion_time:
+		# A centred difference clamped to the last sample invents a brake at impact.
+		s2 += (tm + h - gl_motion_time) * (gl_ds[-1] - gl_ds[-2]) / gl_dtg
 	var sp := (s2 - s0) / (2.0 * h)
 	var spp := (s2 - 2.0 * s1 + s0) / (h * h)
 	if sp == 0.0 and spp == 0.0:
@@ -3983,6 +4009,11 @@ func _glide_step(dt: float) -> void:
 	var dts := dt / maxf(speed_k, 0.05)   # Enter or Space hurries a move already under way
 	gl_p = minf(gl_p + dts / path_dur, 1.0)
 	if gl_p >= 1.0:
+		if _ram_run:
+			thrust = 0.95
+			drive_cold = false
+			jet_retro = 0.0
+			jet_aft = 0.0
 		position = _gl_run["pts"][-1]
 		position.y = 0.0
 		set_band(gl_end_band)
@@ -4060,12 +4091,21 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 	var v_align := v.dot(bow) / maxf(v.length(), 1e-5)
 	var coast := 0.0 if (braking or gl_thr_only or backing) else GL_COAST * smoothstep(0.0, 0.3, maxf(v_fwd, 0.0)) * smoothstep(0.86, 0.96, v_align)
 	var want := maxf(burn, coast)
+	if _ram_run and tm >= gl_tm0:
+		want = maxf(want, 0.80)
 	thrust = lerpf(thrust, want, 1.0 - exp(-dts * (8.0 if want > thrust else (14.0 if braking else 5.0))))
 	drive_cold = want <= 0.0 and thrust < 0.08 and not igniting
 	# retro jets flash in fast at the start of braking (issue 1581), then follow the push
 	var rw := clampf(-fwd, 0.0, 1.0)
 	jet_retro = lerpf(jet_retro, rw, (1.0 - exp(-dts * 18.0)) if rw > jet_retro else e)
 	jet_aft = lerpf(jet_aft, clampf(fwd, 0.0, 1.0) * (1.0 - on_nose) if not igniting else 0.0, e)
+	if _ram_run:
+		var left := (1.0 - gl_p) * path_dur * speed_k
+		thrust = maxf(thrust, 0.95 * smoothstep(0.0, 0.18, 0.48 - left))
+		if left <= 0.30 + 1e-6:
+			drive_cold = false
+			jet_retro = 0.0
+			jet_aft = 0.0
 	# fewer, clearer jets: while the turning pair works, the side pair stays quiet
 	jet_side = lerpf(jet_side, clampf(lat, -1.0, 1.0) * (1.0 - clampf(absf(turn), 0.0, 1.0)), e)
 	jet_turn = lerpf(jet_turn, turn, 1.0 - exp(-dts * 16.0))
@@ -4118,6 +4158,10 @@ func _emit_jet(kind: String, f: Callable) -> void:
 
 
 func snap_to(p: Vector3, yaw: float) -> void:
+	_ram_run = false
+	_ram_gap = Callable()
+	_ram_hit_at = INF
+	_ram_offset = Vector3.ZERO
 	path_dur = 0.0
 	rest_yaw = 0.0   # issue 2471: a new hex or facing needs a new rest pose (the battle solves it next)
 	rest_shift = Vector3.ZERO
@@ -4745,6 +4789,59 @@ func _trace_motion_cpu(start_us: int, flying: bool) -> void:
 	live_cpu_trace.call("ship.%s[%s/%s]" % ["flight" if flying else "idle", u.get("id", ""), code], start_us, end_us)
 
 
+# The root finishes on the ruled hex. Only the drawn hull and its followers
+# wind up, reach the plate and recoil. Hold contact until battle plays the hit.
+func _ram_pose() -> Vector3:
+	if calm:
+		_ram_hit_at = INF
+		return Vector3.ZERO
+	if not _ram_run:
+		var age := _bob_time - _ram_hit_at
+		if age >= RAM_RETURN:
+			_ram_hit_at = INF
+			return Vector3.ZERO
+		return _ram_contact * (1.0 - smoothstep(0.0, RAM_RETURN, age))
+	var left := path_dur * (1.0 - gl_p)
+	if left < 0.18 and _ram_gap.is_valid():
+		var gap: Vector3 = _ram_gap.call()
+		return gap * smoothstep(0.0, 0.18, 0.18 - left)
+	var seconds := path_dur / maxf(gl_T + 2.0 * gl_clear_lead, 0.001)
+	var t := (_gl_base_time(gl_p) - gl_tm0) * seconds
+	var coil := minf(0.30, gl_ign_u * seconds)
+	var lean := smoothstep(-coil, 0.0, t) if coil > 0.0 else 0.0
+	return Vector3.LEFT * (0.02 * L * lean * (1.0 - smoothstep(0.0, 0.15, t)))
+
+
+func ram_hit() -> void:
+	if not _ram_run:
+		return
+	_ram_run = false
+	_ram_gap = Callable()
+	_ram_contact = _ram_offset
+	if _ram_contact != Vector3.ZERO:
+		_ram_hit_at = float(fx_clock.now) if is_instance_valid(fx_clock) else _bob_time
+
+
+# Death freezes each part after the short kill hold. Carry the remaining
+# rebound into both saved frames before FX poses the parts or splits the hull.
+func ram_death_rebound(ship) -> void:
+	if _ram_hit_at == INF or _ram_offset == Vector3.ZERO or not is_instance_valid(fx_clock) or not ship.has_meta("death_poses"):
+		return
+	var now := float(fx_clock.now)
+	var until := minf(_ram_hit_at + RAM_RETURN, float(ship.get_meta("death_split", INF)) - 0.02)
+	var remaining := _ram_contact * (1.0 - smoothstep(_ram_hit_at, until, now)) if not calm and now < until else Vector3.ZERO
+	var delta := remaining - _ram_offset
+	_ram_offset = remaining
+	hull.position += delta
+	var shift := hull_pivot.basis * delta
+	var motion: Transform3D = ship.get_meta("death_hull_motion", Transform3D.IDENTITY)
+	ship.set_meta("death_hull_motion", motion.translated(shift))
+	for part: Dictionary in ship.get_meta("death_poses", []):
+		part["pose"] = (part["pose"] as Transform3D).translated(shift)
+	if remaining != Vector3.ZERO:
+		fx_clock.later(now + 0.00001, ram_death_rebound.bind(ship))
+
+
 func _step_motion(dt: float) -> void:
 	var warship := squad_kind.is_empty()
 	if dead:
@@ -4862,6 +4959,9 @@ func _step_motion(dt: float) -> void:
 			else:
 				# issue 2471: the rest pose turns the drawn hull about its own centre (hull_base centres it) and slides it
 				hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base + bob + _guard_local_offset)
+			if _ram_run or _ram_hit_at != INF:
+				_ram_offset = _ram_pose()
+				hull.position += _ram_offset
 		if not _rest_followers.is_empty():
 			_sync_rest_followers()
 	if not puffs.is_empty():

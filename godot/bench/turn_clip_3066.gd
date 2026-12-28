@@ -1,6 +1,6 @@
 extends SceneTree
 # Issue 3066 (R554): the PC clip for gentle turns, control vs head (OPUS3066_TURNS.bat runs it on both commits).
-# Each route is one ship on the battle board (render/board.gd's own hex grid over a 7-ring disk) under the battle's world
+# Each route flies on the battle board (render/board.gd's own hex grid over a 7-ring disk) under the battle's world
 # (world/world.gd: the Hollow Sun sky, planet and lights, the battle grade), with the effects system on (fx.gd: drive
 # plume, jets). The move goes through battle.gd's real plan adapter (_glide_plan_data: steps, pace, bank, clearance) and
 # ShipView.play_glide, stepped at 60 Hz on a fixed clock, drawn at 30 fps, 1920x1080, with a stamped label (side, route,
@@ -15,6 +15,8 @@ extends SceneTree
 #   godot --path godot --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080
 #     --script res://bench/turn_clip_3066.gd -- --out <dir> --tag "HEAD 1234abcd" [--routes a,b] [--cams 170,26]
 #     [--seconds 9] [--numbers]
+# --routes ram_fc,ram_cc,ram_bf --faction sunward [--broadside] saves the four marked frames at 60 Hz.
+const HT := preload("res://render/hull_table.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
 const BOARD := preload("res://render/board.gd")
 const SV := preload("res://render/ship_view.gd")
@@ -25,6 +27,9 @@ const PICTURE := preload("res://tools/picture_provenance.gd")
 const DIRS := [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
 # "A" ahead, "S" slip to starboard, "T" turn to starboard, "U" turn to port
 const ROUTES := {
+	"ram_fc": {"steps": ["A", "A", "A"], "ship": "Frigate", "target": "Cruiser"},
+	"ram_cc": {"steps": ["A", "A", "A"], "ship": "Cruiser", "target": "Cruiser"},
+	"ram_bf": {"steps": ["A", "A", "A"], "ship": "Battleship", "target": "Frigate"},
 	"start60": {"steps": ["T", "A", "A", "A"], "ship": "cruiser"},
 	"end60": {"steps": ["A", "A", "A", "T"], "ship": "cruiser"},
 	"both60": {"steps": ["T", "A", "A", "T"], "ship": "cruiser"},
@@ -223,10 +228,24 @@ func _path(name: String) -> Array:
 	return out
 
 
+func _ram_spec(cls: String) -> Dictionary:
+	var fac := str(args.get("faction", "sunward"))
+	if HT.code_for(fac, cls).is_empty():   # fleets without battleships receive a Sunward charge
+		fac = "sunward"
+	var rules := HT.RULES.new()
+	rules.load_tables(HT.RULES.TABLES_PATH)
+	for tpl in rules.HULLS:
+		var row: Dictionary = rules.HULLS[tpl]
+		if row.get("fac") == fac and row.cls == cls:
+			return {"fac": fac, "cls": cls, "size": row.size, "code": HT.code_for(fac, cls), "tpl": tpl}
+	return {}
+
+
 func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionary:
 	var path := _path(route)
-	var ship: Dictionary = SHIPS[ROUTES[route]["ship"]]
-	var u := {"id": "v3066", "fac": "sunward", "cls": ship.cls, "tpl": ship.tpl, "code": ship.code, "facing": 0,
+	var ram: bool = ROUTES[route].has("target")
+	var ship: Dictionary = _ram_spec(ROUTES[route].ship) if ram else SHIPS[ROUTES[route]["ship"]]
+	var u := {"id": "v3066", "fac": ship.get("fac", "sunward"), "cls": ship.cls, "tpl": ship.tpl, "code": ship.code, "facing": 0,
 		"size": ship.size, "q": 0, "r": 0, "side": "player", "hp": 100, "maxHp": 100, "squadron": false}
 	seed(2070)
 	var sv = SV.new()
@@ -260,12 +279,35 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 			info["meshes"] = sv.meshes
 		fx.add_ship(u.id, sv, info)
 		fx.set_engine(u.id, BATTLE.ENGINE_IDLE)
-	var data: Dictionary = battle._glide_plan_data(sv, u, path, false)
+	var target: SV
+	if ram:
+		var victim := u.duplicate()
+		victim.merge(_ram_spec(ROUTES[route].target), true)
+		victim.merge({"id": "plate", "q": path.size() + 1, "side": "enemy", "facing": 1 if args.has("broadside") else 0}, true)
+		target = SV.new()
+		holder.add_child(target)
+		target.setup(victim, board.hex_world(victim.q, 0))
+		target.set_process(false)
+		target.bob_seed = BOB_SEED
+		battle.views.plate = target
+		battle.VU.plate = victim
+		battle._set_rest_band(victim, target)
+		if drawn:
+			target.fx_engines = true
+			target.set_fallback_drive(0.0)
+			fx.add_ship("plate", target, {"faction": victim.fac, "cls": victim.cls, "size": victim.size, "code": target.code,
+				"cut_on_arrival": false})
+		else:
+			sv._attach_hull()
+			target._attach_hull()
+	var data: Dictionary = battle._glide_plan_data(sv, u, path, ram, "plate" if ram else "")
 	var centre := Vector3.ZERO
 	for c: Vector3 in cells:
 		centre += c
 	centre /= float(cells.size())
 	var dir := "%s/%s_c%d" % [out, route, int(r_cam)]
+	if ram:
+		dir += "_%s_%s%s" % [sv.code, target.code, "_side" if args.has("broadside") else ""]
 	if drawn:
 		DirAccess.make_dir_recursive_absolute(dir)
 		cam.a = -PI / 2.0
@@ -290,10 +332,15 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 	var hw: float = board.HW
 	var tag := str(args.get("tag", "?"))
 	var n := 0
+	var order_frame := -1
+	var hit_frame := -1
 	while n < total or (finished_at < 0.0 and n < limit):
 		if not started and t >= PARK_S:
 			sv.play_glide(data.steps, data.unit_s, data.opts)
 			started = true
+			order_frame = n
+		if ram:
+			target._process(STEP)
 		sv._process(STEP)
 		t += STEP
 		if started:
@@ -309,6 +356,13 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 					still_start += STEP
 			if finished_at < 0.0 and not sv.burning():
 				finished_at = t - PARK_S
+				if ram:
+					hit_frame = n
+					total = hit_frame + 19
+					sv.ram_hit()
+					if drawn:
+						fx.volley(u.id, "torp", "plate", {"weapon_id": "ram", "shots": [true],
+							"hits": [{"shield": 0, "hull": 9, "section": "mid", "crit": false}]})
 		if drawn:
 			fx.set_engine(u.id, BATTLE.ENGINE_COLD if bool(sv.drive_cold) else _drive_level(float(sv.thrust)) * float(sv.drive_swell()))
 			fx.step(STEP)
@@ -317,11 +371,22 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 			board.set_focus(sv.position)
 			if r_cam <= 60.0:
 				cam.t = sv.visual_position()
+				if ram:
+					cam.t.x += hw * 0.5
 				cam.t.y = 0.0
 				cam.snap()
 			label.text = "%s   %s   %s   cam %d   t = %.2f s" % [tag, route, ship.code, int(r_cam), maxf(t - PARK_S, 0.0)]
+			var capture := n % 2 == 1
+			if ram:
+				var left: float = sv.path_dur * (1.0 - sv.gl_p)
+				var before := hit_frame < 0 and left > STEP and left <= 2.0 * STEP
+				var beat := "Execution" if before or n == hit_frame else ("Recovery" if hit_frame >= 0 else "Anticipation")
+				label.text += "   vs %s   %s" % [target.code, beat]
+				capture = (started and n == order_frame + 8) or before or n == hit_frame or (hit_frame >= 0 and n == hit_frame + 18)
+				if capture:
+					print("RAM3066 %s f_%04d %s step=%d" % [dir, frames, beat, n])
 			await RenderingServer.frame_post_draw
-			if n % 2 == 1:
+			if capture:
 				# Artoo on d374895d: a frame that cannot be grabbed or written fails the route (the report also checks the
 				# numbered sequence against the frame count printed below)
 				var img := vp.get_texture().get_image()
@@ -418,14 +483,20 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 		"mass": float(data.opts.mass), "unit_s": float(data.unit_s), "frames": frames, "frame_errors": frame_errors, "code": ship.code,
 		"swing_back": swing_back, "slip": slip, "turn_after_stop": turn_after_stop}
 	if drawn:
+		if ram and frames != 4:
+			res.frame_errors += 1
 		if fx.has_method("remove_ship"):
 			fx.remove_ship(u.id)
+			if ram:
+				fx.remove_ship("plate")
 		world.remove_child(fx)
 		fx.queue_free()
 		board.set_reach({})
 		await RenderingServer.frame_post_draw
 	battle.views.clear()
 	battle.VU.clear()
+	if ram:
+		target.queue_free()
 	sv.queue_free()
 	if not drawn:
 		holder.queue_free()

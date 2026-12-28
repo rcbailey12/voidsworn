@@ -314,6 +314,33 @@ static func _near_flight_box(p: Vector3, lo: Vector3, hi: Vector3, margin: float
 	return p.x >= lo.x - margin and p.x <= hi.x + margin and p.z >= lo.z - margin and p.z <= hi.z + margin
 
 
+# Bow and strike point in the final root's frame. Sample the fitted triangles
+# during the approach so the target's yaw, breathing, band and idle drift count.
+static func _ram_gap(sv: ShipView, target: ShipView, finish: Transform3D) -> Vector3:
+	if not is_instance_valid(target) or target.dead or sv.attach == null or target.attach == null:
+		return Vector3.ZERO
+	var bow := sv._jet_motion() * (sv.attach.bow as Vector3)
+	var plate := finish.affine_inverse() * target.transform * target._jet_motion()
+	var inv := plate.affine_inverse()
+	var out := inv.basis * Vector3.LEFT
+	var hit: Dictionary = target.attach.surface(inv * bow, out)
+	var on_axis := not hit.is_empty()
+	if not on_axis:
+		# A lifted or split hull can leave daylight directly ahead of the bow.
+		hit = target.attach.surface(target.attach.c, inv * bow - (target.attach.c as Vector3))
+	if hit.is_empty():
+		var nearest := INF
+		for p: Vector3 in target.attach.sp:
+			var d := (plate * p).distance_squared_to(bow)
+			if d < nearest:
+				nearest = d
+				hit = {"p": p}
+	if hit.is_empty():
+		return Vector3.ZERO
+	var gap := plate * (hit["p"] as Vector3) - bow
+	return gap if (not on_axis or gap.x > 0.0) and gap.length() < ShipView.HT.HEX_ACROSS else Vector3.ZERO
+
+
 # One adapter from the rules route to the rendered preview and the played glide.
 static func _glide_plan_data(b, sv: ShipView, u: Dictionary, path: Array, charge: bool, ram_target := "") -> Dictionary:
 	var sk := _move_mass(b, u)
@@ -337,18 +364,21 @@ static func _glide_plan_data(b, sv: ShipView, u: Dictionary, path: Array, charge
 	for step in steps:
 		if step["kind"] == "move":
 			end = step["p"]
-	var end_yaw := ShipView.yaw_of(path[-1]["f"])
+	var end_yaw := ShipView.yaw_of(path[-1]["f"]) if not path.is_empty() else sv.cur_yaw
 	# issue 2471: the drawn rest pose at the end hex, solved before the band so the band sees where the hull is drawn
 	var rest := {"yaw": 0.0, "shift": Vector3.ZERO, "scale": 1.0} if charge else _solve_rest(b, u, sv, end, end_yaw)
 	if not charge and not obstacles.is_empty():
 		var at := Vector3(end.x, end.y, end.z) + Basis(Vector3.UP, end_yaw) * ((rest["shift"] as Vector3) + sv.foot_shift)   # R497: the drawn centre
 		var end_half := _flight_half(b, sv, 0.0, float(rest.get("scale", 1.0)))   # at the drawn rest scale, like _set_rest_band
 		end_band = ALT_BAND.resting_band(at, end_yaw + float(rest["yaw"]), end_half, sv.hull_lift, ALT_BAND.height(u), obstacles, capital)
-	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": {
+	var opts := {
 		"rest_yaw": float(rest["yaw"]), "rest_shift": rest["shift"], "rest_scale": float(rest.get("scale", 1.0)),
 		"mass": sk, "cap": b.MOVE_CAP / 1000.0, "thrusters": jets_only, "nose_first": bool(last.get("nose_first", false)),
 		"corner_pace": corner, "bank_degrees": bank_degrees, "end_band": end_band, "clear_half": half,
-		"obstacles": obstacles, "charge": charge, "wing": wing}}
+		"obstacles": obstacles, "charge": charge, "wing": wing}
+	if charge and not end.is_equal_approx(sv.position) and b.views.has(ram_target):
+		opts["ram_gap"] = _ram_gap.bind(sv, b.views[ram_target], Transform3D(Basis(Vector3.UP, end_yaw), end))
+	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": opts}
 
 
 # One weighted glide step per ruled turn and hex. Runs longer than one hex
