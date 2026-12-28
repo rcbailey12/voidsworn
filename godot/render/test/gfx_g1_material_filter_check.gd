@@ -130,7 +130,7 @@ func _check_wrapper() -> void:
 		var was: Variant = src.get(row[0])
 		src.set(row[0], row[1])
 		var next := SURF.wrap(src) as ShaderMaterial
-		var ok := next != first and (row[2] == "" or _holds(next.get_shader_parameter(row[2]), row[3])) \
+		var ok: bool = next != first and (row[2] == "" or _holds(next.get_shader_parameter(row[2]), row[3])) \
 			and next.shader.code.contains("ANISOTROPY =") == src.anisotropy_enabled
 		src.set(row[0], was)
 		var back := SURF.wrap(src) as ShaderMaterial
@@ -149,6 +149,8 @@ func _check_coat() -> void:
 	var src := _dress("glasswrights", {}, "I8_37_hull")
 	var legacy := SURF.wrap(src)
 	_check(_coat(legacy, 0.20) == 1.0 and _coat(legacy, 0.35) == 0.0, "legacy Glasswright: the old cutoff, gone by 0.32")
+	src.set_meta("extras", {"authored_look": 0})
+	_check(SURF.wrap(src) == legacy, "authored_look 0 and no mark at all are one legacy hull, with one wrapper")
 	src.set_meta("extras", {"authored_look": 1})
 	var painted := SURF.wrap(src)
 	_check(painted != legacy, "a hull that becomes authored gets a new wrapper")

@@ -349,7 +349,7 @@ static func _stamp(m: BaseMaterial3D) -> int:
 	return hash([enabled(), stage1(), m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
 		m.albedo_color, m.emission_enabled, m.emission_energy_multiplier, m.emission,
 		m.rim_enabled, m.rim_tint, m.anisotropy_enabled, m.anisotropy, m.backlight_enabled, m.backlight,
-		m.clearcoat_enabled, m.clearcoat, m.clearcoat_roughness, _extras(m).get("authored_look"),
+		m.clearcoat_enabled, m.clearcoat, m.clearcoat_roughness, _extras(m).get("authored_look", 0) == 1,
 		m.bent_normal_texture.get_instance_id() if m.bent_normal_enabled and m.bent_normal_texture != null else 0,
 		m.get_meta("look_ao_floor", 0.0), _extras(m).get("coat"), _extras(m).get("coat_rough"),
 		_extras(m).get(MICRO_KEY), micro.map(func(t: Texture2DArray) -> int: return t.get_instance_id())])
