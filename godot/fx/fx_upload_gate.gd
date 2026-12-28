@@ -41,7 +41,7 @@ static var _forced := 0     # let through with no room, by one of the three limi
 static var _cpu_active := 0
 static var _cpu_urgent_wait := 0
 static var _cpu_peak := 0
-static var _cpu_holders := {}   # thread id -> true while holding a live CPU worker slot
+static var _cpu_holders := {}   # not GPU: integer thread ids holding a live CPU worker slot
 
 
 # 8 of 16 threads, one more than a fight can bring here (4 cut lanes and BREACH_REBUILD_CAP wounds). 2 of 4.
