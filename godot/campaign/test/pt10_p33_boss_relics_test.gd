@@ -104,7 +104,7 @@ func _opening() -> void:
 	var power := func(n: int, used: bool): R.B["round"] = n; R.B["cmdUsed"] = used; return R.cmdTier()
 	check([1, 2, 3].map(func(n): return _gain("b_daybreak", power.bind(n, false))) == [1.0, 1.0, 0.0] and _gain("b_daybreak", power.bind(1, true)) == 0.0, "Daybreak: the first Command gains 1 Power, up to Power 3")
 	check(_gain("b_mandate", func(): return u["aim"]) == 10.0 and _gain("b_claim", func(): return u["speed"]) == 1.0 and _gain("b_unfinished", func(): return u["crit"]) == 15.0, "aim +10, speed +1 and critical +15")
-	check(_gain("b_unsetting", func(): return R.abilityCd(u)) == -1.0 and absf(_gain("b_maw", func(): return u["hullRegen"]) - 0.05 * R.derive(R.newShip("warden"))["maxHp"]) <= 0.5, "ability cooldown -1 and 5% hull a turn")
+	check(_gain("b_unsetting", func(): return R.abilityCd(u)) == -1.0 and _gain("b_maw", func(): return u["hullRegen"]) == roundf(0.05 * R.derive(R.RUN["fleet"][0])["maxHp"]), "ability cooldown -1 and 5% hull a turn")
 	_board([])
 	check(R.alive("player").all(func(x): return not x.has("fold")), "no fold without the anchor")
 	_board(["b_unsetting"])
@@ -123,7 +123,7 @@ func _opening() -> void:
 func _pierce() -> void:
 	var armor := func(from: String, gun: Dictionary): return R.hitArmor(u if from == "ours" else e, gun, e)
 	var got := [["ours", {"k": "gun"}], ["ours", {"k": "gun", "armorPierce": 0.5}], ["ours", {"k": "gun", "armorPierce": 1.0}], ["ours", {}], ["theirs", {"k": "gun"}]].map(func(row): return _gain("b_unfinished", armor.bindv(row)))
-	check(got == [-0.14, -0.14, 0.0, 0.0, 0.0], "Unfinished: guns pass 35% more of 40% armor, up to 85%, and rams and enemies pass no more %s" % [got])
+	check(got == [-0.14, -0.14, 0.0, 0.0, 0.0], "Unfinished: guns pass 35%% more of 40%% armor, up to 85%%, and rams and enemies pass no more %s" % [got])
 
 func _readouts() -> void:   # the battle hover, the yard's card and a real hit give one figure
 	_launch(4942)
@@ -159,7 +159,7 @@ func _kills() -> void:
 		check([u["mp"] - before[0], u["hp"] - before[1]] == ([2.0, 0.0] if id == "b_claim" else [0.0, 100.0]), id + ": a wing's kill pays the ship that launched it")
 	var fed := func(change: Dictionary): _board(["b_maw"]); u.merge(change, true); R.killUnit(e, u); return u["hp"]
 	var hulls := [{}, {"hp": 950.0}, {"pyre": true}, {"hp": 0.0}].map(fed)
-	check(hulls == [600.0, 1000.0, 500.0, 0.0], "Ninefold Maw: a kill repairs 10%, never past full, on a burning ship or on a wreck %s" % [hulls])
+	check(hulls == [600.0, 1000.0, 500.0, 0.0], "Ninefold Maw: a kill repairs 10%%, never past full, on a burning ship or on a wreck %s" % [hulls])
 
 func _cards() -> void:
 	root.size = Vector2i(1920, 1080)
