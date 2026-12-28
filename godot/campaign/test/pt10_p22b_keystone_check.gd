@@ -36,7 +36,7 @@ func _run() -> void:
 	_depleted()
 	_upgrades()
 	await _cards()
-	if not failed: print("PASS: 48 flagship runs, 24 admirals, 6 factions, saved picks, vault and 12 Mk II bonuses")
+	if not failed: print("PASS: 48 flagship runs, 24 admirals, 6 factions, saved picks, vault and 21 Mk II bonuses")
 	quit(int(failed))
 
 func _launch(adm: String, alt := false) -> void:
@@ -127,16 +127,19 @@ func _pool() -> void:
 		c.RUN.boons = [{"id": "L_iron", "r": 3}, {"id": "L_ember", "r": 3}]
 		var ids := c._offer_ids(c.keystoneOffer())
 		ids.sort()
-		var expected := ["L_star", "d_hunter", "d_ionlance"] if c.fleetKit().has("lance") else ["L_rook", "d_hunter", "d_jugg"]
-		check(ids == expected, "%s: %s, kit %s" % [adm, ids, c.fleetKit()])
+		var expected := ["d_hunter", "d_ironbrood", "d_deadlock", "d_arcflash", "d_burnrun"]
+		if c.fleetKit().has("lance"): expected.append_array(["L_star", "d_ionlance", "d_solarlance"])
+		check(ids.size() == 3 and ids.all(func(id): return id in expected), "%s: %s, kit %s" % [adm, ids, c.fleetKit()])
 
 func _depleted() -> void:
-	# A surviving drone with three of its five usable powers cannot fill a third slot.
+	# A surviving drone with nine of its eleven usable powers cannot fill a third slot.
 	for pick in [0, 1, -1]:
 		_launch("matriarch")
 		c.RUN.fleet = [c.newShip("b_drone")]
 		c.ensureFlagship()
-		c.RUN.boons = [{"id": "d_jugg", "r": 1}, {"id": "d_hunter", "r": 1}, {"id": "L_rook", "r": 3}]
+		c.RUN.boons = [{"id": "d_jugg", "r": 1}, {"id": "d_hunter", "r": 1}, {"id": "L_rook", "r": 3},
+			{"id": "d_ironbrood", "r": 1}, {"id": "d_deadlock", "r": 1}, {"id": "d_arcram", "r": 1},
+			{"id": "d_arcflash", "r": 1}, {"id": "d_apexrush", "r": 1}, {"id": "d_burnrun", "r": 1}]
 		if pick == -1: c.RUN.boons.append_array([{"id": "L_iron", "r": 3}, {"id": "L_ember", "r": 3}])
 		_win()
 		c.act("rewardNext")
@@ -146,11 +149,11 @@ func _depleted() -> void:
 			check(ids.size() == 2 and "L_iron" in ids and "L_ember" in ids, "two usable cards remain")
 			check(c.screen_acts().size() == 2 and Policy.new(c).pick_boon(c.modal_d.data.offer) in [0, 1], "only two legal actions")
 			c.act("takeBoon", 2)
-			check(c.modal_d.kind == "boon" and c.RUN.boons.size() == 3, "out of range pick does nothing")
+			check(c.modal_d.kind == "boon" and c.RUN.boons.size() == 9, "out of range pick does nothing")
 			c.act("takeBoon", pick)
 			check(c.RUN.keystone == ids[pick], "both remaining picks work")
 		check(c.modal_d.kind == "relic" and c.hasBoon(c.RUN.keystone), "depleted collection reaches vault")
-		check(c.RUN.boons.size() == (5 if pick == -1 else 4), "no duplicate or empty grant")
+		check(c.RUN.boons.size() == (11 if pick == -1 else 10), "no duplicate or empty grant")
 		c.act("takeRelic", c.modal_d.data.opts[0])
 		check(c.RUN.sector == 2, "depleted collection can advance")
 
@@ -158,7 +161,7 @@ func _upgrades() -> void:
 	_launch("vex")
 	var ship: Dictionary = c.flagshipOf()
 	var specials: Array = c.BOONS.keys().filter(func(id): return c.BOONS[id].has("duo") or c.BOONS[id].has("leg"))
-	check(specials.size() == 12 and Rules.KEYSTONE_II.size() == 12, "all twelve upgrades")
+	check(specials.size() == 21 and Rules.KEYSTONE_II.size() == 21, "all 21 upgrades")
 	for id in specials:
 		c.RUN.boons = [{"id": id, "r": 3 if c.BOONS[id].has("leg") else 1}]
 		c.RUN.keystone = id

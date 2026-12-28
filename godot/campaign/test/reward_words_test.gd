@@ -39,7 +39,9 @@ const RULES := {
 	"chainSh": ["{n}% weaker", 100, 0], "broodRepair": ["repairs {n}% of its hull", 100, 0], "markLance": ["aims {n} better", 10, 0],
 	"spread": ["{n}% of one torpedo", 100, 0], "lastStand": ["{n} hull", 1, 0], "battShots": ["{n} shot", 1, 0], "cdMod": ["{n} round sooner", 1, 0],
 	"flakPlus": ["{n} shots", 2, 0], "hullRegenPct": ["{n}% hull", 100, 0], "chaser": ["-{n}% damage", 100, 0], "spill": ["{n}% damage", 100, 0],
-	"relayCover": ["{n}% less hull damage", 100, 0],
+	"relayCover": ["{n}% less hull damage", 100, 0], "stillCrit": ["{n}% critical", 1, 0], "sqIon": ["{n}% more damage to shields", 100, 0],
+	"ramArc": ["{n} arc hull damage", 1, 0], "breakBoom": ["{n} damage to every enemy", 1, 0], "sqCrit": ["{n}% critical", 1, 0],
+	"ramHeal": ["repairs {n}% of its hull", 100, 0], "lanceIgnite": ["{n}% chance", 100, 0], "momIgnite": ["{n}% chance", 100, 0],
 }
 # On or off effects have no number of their own: the text must name what they switch on.
 const SWITCHES := {
@@ -120,7 +122,7 @@ func _boon_fx(id: String, r: int) -> Dictionary:
 
 
 func _numbers() -> void:
-	check(c.BOON_D.size() == 47 and c.PERKS.size() == 14 and c.MODULES.size() == 17, "all 47 protocols, 14 perks and 17 refits are read")
+	check(c.BOON_D.size() == 56 and c.PERKS.size() == 14 and c.MODULES.size() == 17, "all 56 protocols, 14 perks and 17 refits are read")
 	var bad: Array[String] = []
 	for id: String in c.BOONS:
 		if not c.BOON_D.has(id) or c.BOON_D[id].size() != 4: bad.append(id + " has no four texts"); continue
@@ -150,7 +152,7 @@ func _shape() -> void:
 			if row[2].contains(String.chr(code)): dashes.append(row[1])
 		var words: int = row[2].split(" ", false).size()
 		if words > WORD_CAP[row[0]]: long.append("%s %s: %d words" % [row[0], row[1], words])
-	check(rows.size() == 219 and dashes.is_empty(), "no long dash or true minus sign in %d texts %s" % [rows.size(), str(dashes)])
+	check(rows.size() == 255 and dashes.is_empty(), "no long dash or true minus sign in %d texts %s" % [rows.size(), str(dashes)])
 	check(long.is_empty(), "every text keeps to 40 words for a protocol, 17 for a perk and 21 for a refit " + str(long))
 
 

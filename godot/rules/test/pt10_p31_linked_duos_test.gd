@@ -1,0 +1,370 @@
+extends SceneTree
+## Issue 4939 (PT10 P3.1): verify all 15/15 Core-pair Linked Duos.
+##   1. Combinatorial completeness across C(6, 2) Core pairs, table parity, and Derive.boon_fx == BOON_FX.
+##   2. Offer reachability in both Core directions, BOON_NEED gating, and eatenCore exclusion.
+##   3. Live headless BattleAPI combat hooks for all 9 new Linked Duos.
+## Run: godot --headless --path godot --script res://rules/test/pt10_p31_linked_duos_test.gd
+@warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const API := preload("res://rules/battle_api.gd")
+const Campaign := preload("res://campaign/campaign.gd")
+const Derive := preload("res://rules/derive.gd")
+const JSM := preload("res://rules/jsm.gd")
+
+const NEW_DUOS := ["d_ironbrood", "d_deadlock", "d_arcswarm", "d_arcram", "d_arcflash", "d_predator", "d_apexrush", "d_solarlance", "d_burnrun"]
+
+var fails := 0
+var passed := 0
+var api: API
+var R
+var C: Campaign
+
+
+func _initialize() -> void:
+	GUARD.arm(self, "pt10_p31_linked_duos_test", 120.0)
+	_run.call_deferred()
+
+
+func check(ok: bool, what: String) -> void:
+	print(("PASS: " if ok else "FAIL: ") + what)
+	if ok: passed += 1
+	else: fails += 1
+
+
+func _run() -> void:
+	api = API.new()
+	C = Campaign.new()
+	var err: String = api.load_rules() + C.load_tables()
+	check(err == "", "sealed rules and campaign tables load (%s)" % err)
+	if err == "":
+		C.persist_on = false
+		C.fixed_clock = true
+		R = api.R
+		var by_pair := _check_completeness()
+		_check_offers(by_pair)
+		_test_d_ironbrood()
+		_test_d_deadlock()
+		_test_d_arcswarm()
+		_test_d_arcram()
+		_test_d_arcflash()
+		_test_d_predator()
+		_test_d_apexrush()
+		_test_d_solarlance()
+		_test_d_burnrun()
+	print("%s: pt10_p31_linked_duos_test (%d passed, %d failed)" % ["PASS" if fails == 0 else "FAIL", passed, fails])
+	quit(0 if fails == 0 else 1)
+
+
+func _pair_key(a: String, b: String) -> String:
+	return a + "+" + b if a < b else b + "+" + a
+
+
+func _check_completeness() -> Dictionary:
+	var cores: Array = C.PATRONS.keys()
+	cores.sort()
+	check(cores.size() == 6, "6 Cores present (%s)" % [cores])
+	var want := {}
+	for i in cores.size():
+		for j in range(i + 1, cores.size()):
+			want[_pair_key(str(cores[i]), str(cores[j]))] = [str(cores[i]), str(cores[j])]
+	var by_pair := {}
+	var dupes: Array[String] = []
+	var bad_rows: Array[String] = []
+	for id: String in C.BOONS:
+		var b: Dictionary = C.BOONS[id]
+		if not C.jt(b.get("duo")): continue
+		var d: Array = b["duo"]
+		if d.size() != 2 or str(d[0]) == str(d[1]) or not C.PATRONS.has(d[0]) or not C.PATRONS.has(d[1]):
+			bad_rows.append("invalid pair " + id); continue
+		var pk := _pair_key(str(d[0]), str(d[1]))
+		if by_pair.has(pk): dupes.append(pk + " (" + id + ")")
+		by_pair[pk] = id
+		if not R.TB.BOONS.has(id) or R.TB.BOONS[id] != b: bad_rows.append("BOONS mismatch " + id)
+		if not C.BOON_FX.has(id) or C.BOON_FX[id].size() != 4: bad_rows.append("BOON_FX " + id)
+		if not C.BOON_D.has(id) or C.BOON_D[id].size() != 4: bad_rows.append("BOON_D " + id)
+		if not C.REWARD_FACE.has("boon:" + id): bad_rows.append("REWARD_FACE " + id)
+		if not R.KEYSTONE_II.has(id): bad_rows.append("KEYSTONE_II " + id)
+		for r in 4:
+			var live := Derive.boon_fx(id, float(C.RARITY[r]["m"]))
+			if JSM.canon(live, "", {}, true) != JSM.canon(C.BOON_FX[id][r], "", {}, true):
+				bad_rows.append("fx drift %s[%d]" % [id, r])
+	var missing: Array = want.keys().filter(func(k): return not by_pair.has(k))
+	check(by_pair.size() == 15 and dupes.is_empty() and missing.is_empty() and bad_rows.is_empty(),
+		"all 15/15 unique Core pairs complete and synced (have %d, dupes %s, missing %s, bad %s)" % [by_pair.size(), dupes, missing, bad_rows])
+	check(NEW_DUOS.all(func(id): return C.BOONS.has(id) and C.jt(C.BOONS[id].get("duo"))), "all 9 new Linked Duo ids registered")
+	return by_pair
+
+
+func _check_offers(by_pair: Dictionary) -> void:
+	C.META = C.defaultMeta()
+	C.META["admirals"]["vex"] = true
+	C.seed_rng(4939)
+	C.newRun("vex", "sunward")
+	C.RUN["fleet"] = ["penitent", "reliquary", "c_reaver"].map(func(tpl): return C.newShip(tpl))
+	C.ensureFlagship()
+	var cores: Array = C.PATRONS.keys()
+	C.RUN["patrons"] = cores.duplicate()
+	var kit: Dictionary = C.fleetKit()
+	var ord := {}
+	for p: String in cores:
+		for id: String in C.BOONS:
+			var b: Dictionary = C.BOONS[id]
+			if b.get("p") == p and not C.jt(b.get("leg")) and C.boonUseful(id, kit, 0):
+				ord[p] = id; break
+	check(ord.size() == 6, "every Core has a usable ordinary protocol (%s)" % [ord])
+	var reach_bad: Array[String] = []
+	for pk: String in by_pair:
+		var duo_id: String = by_pair[pk]
+		var pair: Array = C.BOONS[duo_id]["duo"]
+		var a := str(pair[0]); var b := str(pair[1])
+		C.RUN["eatenCore"] = null
+		C.RUN["boons"] = [{"id": ord[a], "r": 0}]
+		if not C.boonOfferDuos(b, kit).has(duo_id): reach_bad.append("%s via %s->%s" % [duo_id, a, b])
+		C.RUN["boons"] = [{"id": ord[b], "r": 0}]
+		if not C.boonOfferDuos(a, kit).has(duo_id): reach_bad.append("%s via %s->%s" % [duo_id, b, a])
+	check(reach_bad.is_empty(), "all 15 Duos are offer-reachable from both partner Cores (%s)" % [reach_bad])
+	var eat_bad: Array[String] = []
+	for eaten: String in cores:
+		C.RUN["eatenCore"] = eaten
+		C.RUN["boons"] = cores.filter(func(q): return q != eaten).map(func(q): return {"id": ord[q], "r": 0})
+		if not C.boonOfferDuos(eaten, kit).is_empty(): eat_bad.append("eaten %s offered" % eaten)
+		for p: String in cores:
+			if p == eaten: continue
+			var offered: Array = C.boonOfferDuos(p, kit)
+			if offered.size() != 4 or offered.any(func(id): return C.BOONS[id]["duo"].has(eaten)):
+				eat_bad.append("%s with eaten=%s got %s" % [p, eaten, offered])
+	check(eat_bad.is_empty(), "eatenCore excludes all 5 pairs touching that Core and keeps the other 10 (%s)" % [eat_bad])
+	C.RUN["eatenCore"] = null; C.RUN["boons"] = []
+	C.RUN["fleet"] = [C.newShip("warden")]; C.ensureFlagship()
+	var small_kit: Dictionary = C.fleetKit()
+	var gated := ["d_arcswarm", "d_predator", "d_arcram", "d_apexrush", "d_solarlance"]
+	var fleet_wide := ["d_ironbrood", "d_deadlock", "d_arcflash", "d_burnrun"]
+	check(gated.all(func(id): return not C.boonUseful(id, small_kit, 0)) and fleet_wide.all(func(id): return C.boonUseful(id, small_kit, 0)),
+		"BOON_NEED gates sq/ram/lance Duos on bare frigate and leaves fleet-wide Duos open")
+
+
+# ---------------------------------------------------------------- live BattleAPI combat verification
+func _battle(fleet: Array, boons: Array, enemies := ["h_picket"], seed_val := 7, keep_wings := false) -> Array:
+	api.new_battle_scenario({"seed": seed_val, "admiral": "vex", "fac_player": "sunward", "fleet": fleet,
+		"fac": "meridian", "enemies": enemies, "obj": "rout", "shape": "open", "map": "open", "dep": "line",
+		"kind": "battle", "sector": 1, "boons": boons, "relics": []})
+	R.B["terrain"] = {}
+	var sides := [[], []]
+	for u in R.B["units"]:
+		if R.jt(u.get("isSq")):
+			if not keep_wings: u["dead"] = true
+		else:
+			sides[0 if u["side"] == "player" else 1].append(u)
+	return sides
+
+
+func _put(u: Dictionary, q: int, r: int, facing: int) -> void:
+	u.merge({"q": q, "r": r, "facing": facing}, true)
+
+
+func _test_d_ironbrood() -> void:
+	var s := _battle(["penitent", "warden"], [{"id": "d_ironbrood", "r": 0}])
+	var a: Dictionary = s[0][0]; var b: Dictionary = s[0][1]
+	_put(a, 6, 8, 0); _put(b, 7, 8, 0)
+	var adj_mul: float = R.guardMul(a)
+	_put(b, 9, 8, 0)
+	var far_mul: float = R.guardMul(a)
+	a["hp"] = float(a["maxHp"]) - 20.0; a["pyre"] = false
+	var want_heal: float = JSM.jsround(float(a["maxHp"]) * 0.05)
+	var hp0: float = float(a["hp"])
+	R.startSideTurn("player")
+	var healed: float = float(a["hp"]) - hp0
+	a["pyre"] = true; var hp_pyre: float = float(a["hp"])
+	R.startSideTurn("player")
+	check(is_equal_approx(adj_mul, 0.85) and is_equal_approx(far_mul, 1.0) and is_equal_approx(healed, want_heal) and is_equal_approx(float(a["hp"]), hp_pyre),
+		"d_ironbrood: lineGuard 0.85 adjacent (1.0 apart), startSideTurn heals %.0f hull, blocked by pyre" % want_heal)
+
+
+func _test_d_deadlock() -> void:
+	var sb := _battle(["penitent"], [], ["h_picket"])
+	var ub: Dictionary = sb[0][0]; var eb: Dictionary = sb[1][0]
+	_put(ub, 4, 8, 0); _put(eb, 11, 8, 3)
+	var lb: Dictionary = ub["weapons"].filter(func(w): return w["k"] == "lance")[0]
+	var nrc_base: float = R.nearRangeCost(ub, lb, 8)
+	var hc_base: float = R._hitChance_raw(ub, lb, eb)
+	var sw := _battle(["penitent"], [{"id": "d_deadlock", "r": 0}], ["h_picket"])
+	var uw: Dictionary = sw[0][0]; var ew: Dictionary = sw[1][0]
+	_put(uw, 4, 8, 0); _put(ew, 11, 8, 3)
+	var lw: Dictionary = uw["weapons"].filter(func(w): return w["k"] == "lance")[0]
+	var nrc_with: float = R.nearRangeCost(uw, lw, 8)
+	var hc_with: float = R._hitChance_raw(uw, lw, ew)
+	ew["shp"] = 0.0; R.syncShields(ew); ew["maxHp"] = 50000.0; ew["hp"] = 50000.0
+	uw["crit"] = 0.0; uw["hexMoved"] = 0
+	var gun := {"id": "test_gun", "n": "Test gun", "k": "battery", "arc": "F", "dmg": 10.0, "crit": 0.0}
+	var crits_still := 0
+	for _i in 200:
+		if R.jt(R.applyHit(uw, gun, ew, 10.0, 0).get("crit")): crits_still += 1
+	var stat_still: int = int(R.z0(R.B.get("boonStats", {}).get("d_deadlock")))
+	uw["hexMoved"] = 1
+	var crits_moved := 0
+	for _i in 200:
+		if R.jt(R.applyHit(uw, gun, ew, 10.0, 0).get("crit")): crits_moved += 1
+	check(is_equal_approx(nrc_with - nrc_base, 2.0 * float(R.TB.RANGE_STEP)) and hc_with > hc_base
+		and crits_still >= 20 and stat_still == crits_still and crits_moved == 0,
+		"d_deadlock: longAim +2 hexes (hc %.1f->%.1f), stillCrit=%d/200 (boonStats %d), movedCrit=%d/200" % [hc_base, hc_with, crits_still, stat_still, crits_moved])
+
+
+func _test_d_arcswarm() -> void:
+	var s := _battle(["reliquary"], [{"id": "d_arcswarm", "r": 0}], ["h_picket"], 7, true)
+	var carrier: Dictionary = s[0][0]
+	var wings: Array = R.B["units"].filter(func(u): return R.jt(u.get("isSq")) and u["side"] == "player" and not R.jt(u.get("dead")))
+	var sq_ion: float = R.ionOf(wings[0], wings[0]["weapons"][0]) if not wings.is_empty() else 0.0
+	var ship_ion: float = R.ionOf(carrier, carrier["weapons"][0])
+	var broke := false; var short_ev := false; var stat := 0; var sarc_stat := -1
+	for seed_val in range(1, 20):
+		var s2 := _battle(["warden"], [{"id": "d_arcswarm", "r": 0}], ["h_picket"], seed_val)
+		var u: Dictionary = s2[0][0]; var foe: Dictionary = s2[1][0]
+		_put(u, 6, 8, 0); _put(foe, 8, 8, 3)
+		u["aim"] = 100.0; foe["ev"] = 0.0; foe["shp"] = 2.0; R.syncShields(foe); foe["maxHp"] = 500.0; foe["hp"] = 500.0
+		R.fireWeapon(u, 0, foe)
+		if float(foe["shp"]) <= 0.5:
+			broke = true
+			short_ev = R.events.any(func(ev): return ev.get("weapon") == "arc_short" and is_equal_approx(float(ev.get("hull", 0.0)), 12.0))
+			stat = int(R.z0(R.B.get("boonStats", {}).get("d_arcswarm")))
+			sarc_stat = int(R.z0(R.B.get("boonStats", {}).get("s_arc")))
+			break
+	check(is_equal_approx(sq_ion, 1.75) and is_equal_approx(ship_ion, 1.0) and broke and short_ev and stat >= 1 and sarc_stat == 0,
+		"d_arcswarm: wing ionOf=%.2f (ship %.2f), shield break 12 arcShort (stat=%d, s_arc=%d)" % [sq_ion, ship_ion, stat, sarc_stat])
+
+
+func _test_d_arcram() -> void:
+	var s := _battle(["penitent"], [{"id": "d_arcram", "r": 0}], ["h_picket"])
+	var u: Dictionary = s[0][0]; var foe: Dictionary = s[1][0]
+	_put(u, 6, 8, 0); _put(foe, 8, 8, 3)
+	foe["shMax"] = 200.0; foe["shp"] = 200.0; R.syncShields(foe); foe["maxHp"] = 500.0; foe["hp"] = 500.0
+	var info = R.ramInfo(u)
+	var est: Dictionary = R.ramRunEstimate(u, info)
+	var ok: bool = R.ramUnit(u)
+	var dmg_taken: float = 500.0 - float(foe["hp"])
+	var sh_down: bool = R.events.any(func(ev): return ev.get("t") == "shield_down" and ev.get("unit") == foe["id"])
+	var stat: int = int(R.z0(R.B.get("boonStats", {}).get("d_arcram")))
+	var sb := _battle(["penitent"], [], ["h_picket"])
+	_put(sb[0][0], 6, 8, 0); _put(sb[1][0], 9, 8, 3); sb[0][0]["hexMoved"] = 3
+	var hc_base: float = R._hitChance_raw(sb[1][0], sb[1][0]["weapons"][0], sb[0][0])
+	var sw := _battle(["penitent"], [{"id": "d_arcram", "r": 0}], ["h_picket"])
+	_put(sw[0][0], 6, 8, 0); _put(sw[1][0], 9, 8, 3); sw[0][0]["hexMoved"] = 3
+	var hc_with: float = R._hitChance_raw(sw[1][0], sw[1][0]["weapons"][0], sw[0][0])
+	check(ok and float(foe["shp"]) == 0.0 and sh_down and is_equal_approx(dmg_taken, float(est["dmg"]) + 20.0)
+		and stat >= 1 and is_equal_approx(hc_base - hc_with, 15.0),
+		"d_arcram: strips 200 shields, deals ram+20 (%.1f vs %.1f+20), burnEv cuts aim %.1f->%.1f" % [dmg_taken, float(est["dmg"]), hc_base, hc_with])
+
+
+func _test_d_arcflash() -> void:
+	var broke := false; var fire_t := 0; var fire_d := 0.0; var adj_dmg := 0.0; var far_dmg := -1.0; var aoe := false; var stat := 0
+	for seed_val in range(1, 20):
+		var s := _battle(["warden"], [{"id": "d_arcflash", "r": 0}], ["h_picket", "h_picket", "h_picket"], seed_val)
+		var u: Dictionary = s[0][0]; var t0: Dictionary = s[1][0]; var t1: Dictionary = s[1][1]; var t2: Dictionary = s[1][2]
+		_put(u, 6, 8, 0); _put(t0, 8, 8, 3); _put(t1, 9, 8, 3); _put(t2, 10, 8, 3)
+		u["aim"] = 100.0; t0["ev"] = 0.0; t0["shp"] = 2.0; R.syncShields(t0)
+		for e: Dictionary in [t0, t1, t2]: e["maxHp"] = 500.0; e["hp"] = 500.0
+		R.fireWeapon(u, 0, t0)
+		if float(t0["shp"]) <= 0.5:
+			broke = true
+			fire_t = int(R.z0(t0["st"].get("fire"))); fire_d = float(R.z0(t0["st"].get("fireDmg")))
+			adj_dmg = 500.0 - float(t1["hp"]); far_dmg = 500.0 - float(t2["hp"])
+			aoe = R.events.any(func(ev): return ev.get("t") == "aoe_blast" and ev.get("kind") == "arc_flash" and (ev.get("targets", []) as Array).size() == 2)
+			stat = int(R.z0(R.B.get("boonStats", {}).get("d_arcflash")))
+			break
+	check(broke and fire_t >= 2 and fire_d >= 12.0 and is_equal_approx(adj_dmg, 15.0) and is_equal_approx(far_dmg, 0.0) and aoe and stat >= 1,
+		"d_arcflash: ignites (%d turns, %.0f dmg), blasts 1-hex adj for %.0f (2-hex %.0f), aoe_blast=%s, stat=%d" % [fire_t, fire_d, adj_dmg, far_dmg, aoe, stat])
+
+
+func _test_d_predator() -> void:
+	var gun := {"id": "sq_gun", "n": "Wing gun", "k": "sq", "arc": "T", "dmg": 10.0, "crit": 0.0}
+	var sb := _battle(["reliquary"], [], ["h_picket"], 7, true)
+	var sq_b: Dictionary = R.B["units"].filter(func(u): return R.jt(u.get("isSq")) and u["side"] == "player" and not R.jt(u.get("dead")))[0]
+	var eb: Dictionary = sb[1][0]; eb["shp"] = 0.0; R.syncShields(eb); eb["maxHp"] = 50000.0; eb["hp"] = 50000.0; sq_b["crit"] = 0.0
+	var crits_base := 0
+	for _i in 200:
+		if R.jt(R.applyHit(sq_b, gun, eb, 10.0, 0).get("crit")): crits_base += 1
+	var sw := _battle(["reliquary"], [{"id": "d_predator", "r": 0}], ["h_picket"], 7, true)
+	var carrier: Dictionary = sw[0][0]; var ew: Dictionary = sw[1][0]
+	var sq_w: Dictionary = R.B["units"].filter(func(u): return R.jt(u.get("isSq")) and u["side"] == "player" and not R.jt(u.get("dead")))[0]
+	ew["shp"] = 0.0; R.syncShields(ew); ew["maxHp"] = 50000.0; ew["hp"] = 50000.0; sq_w["crit"] = 0.0
+	var crits_with := 0
+	for _i in 200:
+		if R.jt(R.applyHit(sq_w, gun, ew, 10.0, 0).get("crit")): crits_with += 1
+	carrier["hp"] = float(carrier["maxHp"]) - 30.0
+	var sp0: int = int(R.z0(carrier.get("spare"))); var hp0: float = float(carrier["hp"])
+	var want_heal: float = JSM.jsround(float(carrier["maxHp"]) * 0.06)
+	R.killUnit(ew, sq_w)
+	var sp1: int = int(R.z0(carrier.get("spare"))); var healed: float = float(carrier["hp"]) - hp0
+	var pstat: int = int(R.z0(R.B.get("boonStats", {}).get("d_predator")))
+	var fstat: int = int(R.z0(R.B.get("boonStats", {}).get("h_feast")))
+	check(crits_base == 0 and crits_with >= 20 and sp1 == sp0 + 1 and is_equal_approx(healed, want_heal) and pstat >= 1 and fstat == 0,
+		"d_predator: sqCrit %d->%d/200, wing kill gives +1 spare & %.0f hull (stat=%d, h_feast=%d)" % [crits_base, crits_with, healed, pstat, fstat])
+
+
+func _test_d_apexrush() -> void:
+	var sb := _battle(["penitent"], [], ["h_picket"])
+	var sp_base: float = float(sb[0][0]["speed"])
+	var s := _battle(["penitent"], [{"id": "d_apexrush", "r": 0}], ["h_picket"])
+	var u: Dictionary = s[0][0]; var foe: Dictionary = s[1][0]
+	var sp_with: float = float(u["speed"])
+	_put(u, 6, 8, 0); _put(foe, 8, 8, 3)
+	u["hp"] = float(u["maxHp"]) - 40.0; u["pyre"] = false
+	var est: Dictionary = R.ramRunEstimate(u, R.ramInfo(u))
+	var hp0: float = float(u["hp"]); var want_heal: float = JSM.jsround(float(u["maxHp"]) * 0.12)
+	var ok1: bool = R.ramUnit(u)
+	var hp_after: float = float(u["hp"])
+	var heal_ev: bool = R.events.any(func(ev): return ev.get("t") == "heal" and ev.get("source") == "ram_heal")
+	var stat: int = int(R.z0(R.B.get("boonStats", {}).get("d_apexrush")))
+	var s2 := _battle(["penitent"], [{"id": "d_apexrush", "r": 0}], ["h_picket"])
+	var u2: Dictionary = s2[0][0]; var foe2: Dictionary = s2[1][0]
+	_put(u2, 6, 8, 0); _put(foe2, 8, 8, 3)
+	u2["hp"] = float(u2["maxHp"]) - 40.0; u2["pyre"] = true
+	var est2: Dictionary = R.ramRunEstimate(u2, R.ramInfo(u2)); var hp2_0: float = float(u2["hp"])
+	var ok2: bool = R.ramUnit(u2)
+	check(is_equal_approx(sp_with - sp_base, 1.0) and ok1 and is_equal_approx(hp_after, hp0 - float(est["recoil"]) + want_heal)
+		and heal_ev and stat >= 1 and ok2 and is_equal_approx(float(u2["hp"]), hp2_0 - float(est2["recoil"])),
+		"d_apexrush: +1 speed, ram heals %.0f hull (pyre blocks heal), ram_heal=%s, stat=%d" % [want_heal, heal_ev, stat])
+
+
+func _test_d_solarlance() -> void:
+	var s := _battle(["penitent", "d_jackal"], [{"id": "d_solarlance", "r": 0}], ["h_picket", "h_picket"])
+	var pen: Dictionary = s[0][0]; var jack: Dictionary = s[0][1]
+	var e0: Dictionary = s[1][0]; var e1: Dictionary = s[1][1]
+	for e: Dictionary in [e0, e1]: e["shp"] = 0.0; R.syncShields(e); e["maxHp"] = 500.0; e["hp"] = 500.0
+	var lance_w: Dictionary = pen["weapons"].filter(func(w): return w["k"] == "lance")[0]
+	var nlance_w: Dictionary = jack["weapons"].filter(func(w): return w["id"] == "nlance")[0]
+	R.applyHit(pen, lance_w, e0, 20.0, 0)
+	R.applyHit(jack, nlance_w, e1, 20.0, 0)
+	var stat: int = int(R.z0(R.B.get("boonStats", {}).get("d_solarlance")))
+	e0["hp"] = 500.0; var d_full: float = R.dmgMult(pen, lance_w, e0, false)
+	e0["hp"] = 200.0; var d_low: float = R.dmgMult(pen, lance_w, e0, false)
+	check(int(R.z0(e0["st"].get("fire"))) >= 2 and int(R.z0(e1["st"].get("fire"))) == 0 and stat >= 1
+		and is_equal_approx(d_low / d_full, 1.25),
+		"d_solarlance: lance ignites (stat=%d), null spear does not, <50%% hull dmg ratio=%.2f" % [stat, d_low / d_full])
+
+
+func _test_d_burnrun() -> void:
+	var s := _battle(["warden"], [{"id": "d_burnrun", "r": 0}], ["h_picket"])
+	var u: Dictionary = s[0][0]; var foe: Dictionary = s[1][0]
+	foe["shp"] = 0.0; R.syncShields(foe); foe["maxHp"] = 50000.0; foe["hp"] = 50000.0
+	var gun: Dictionary = u["weapons"][0]
+	u["hexMoved"] = 2
+	var ig_2 := 0
+	for _i in 40:
+		foe["st"]["fire"] = 0
+		R.applyHit(u, gun, foe, 10.0, 0)
+		if int(R.z0(foe["st"].get("fire"))) > 0: ig_2 += 1
+	u["hexMoved"] = 3
+	var ig_3 := 0
+	for _i in 80:
+		foe["st"]["fire"] = 0
+		R.applyHit(u, gun, foe, 10.0, 0)
+		if int(R.z0(foe["st"].get("fire"))) > 0: ig_3 += 1
+	var stat: int = int(R.z0(R.B.get("boonStats", {}).get("d_burnrun")))
+	u["hexMoved"] = 0; var d0: float = R.dmgMult(u, gun, foe, false)
+	u["hexMoved"] = 3; var d3: float = R.dmgMult(u, gun, foe, false)
+	u["hexMoved"] = 4; var d4: float = R.dmgMult(u, gun, foe, false)
+	u["hexMoved"] = 5; var d5: float = R.dmgMult(u, gun, foe, false)
+	check(ig_2 == 0 and ig_3 >= 15 and stat == ig_3
+		and is_equal_approx(d3 / d0, 1.15) and is_equal_approx(d4 / d0, 1.20) and is_equal_approx(d5 / d0, 1.20),
+		"d_burnrun: ignite moved2=%d/40 moved3=%d/80 (stat=%d), momPct ratios %.2f/%.2f/%.2f" % [ig_2, ig_3, stat, d3 / d0, d4 / d0, d5 / d0])

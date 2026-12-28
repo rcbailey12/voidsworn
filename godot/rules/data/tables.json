@@ -1,5 +1,5 @@
 {
-  "sha256": "599ebf3c055d345683c0a2c0e3301d9291db793a67a1eb83123d8a2dd4181689",
+  "sha256": "e50cc97aeef06bfffc3be5fcd674a2267148e2f6f7b81f65f988143d37bde6bd",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS","MAP_ARCHETYPES"],
   "tables": {
     "CMD_RIDERS": {
@@ -1156,6 +1156,15 @@
       "d_burnswarm": {"duo":["hunger","ember"],"n":"Burning Wings"},
       "d_hunter": {"duo":["star","rook"],"n":"Hunter's Line"},
       "d_inferno": {"duo":["ember","iron"],"n":"Flank Inferno"},
+      "d_ironbrood": {"duo":["iron","hunger"],"n":"Living Line"},
+      "d_deadlock": {"duo":["iron","star"],"n":"Locked Sight"},
+      "d_arcswarm": {"duo":["storm","hunger"],"n":"Storm Brood"},
+      "d_arcram": {"duo":["storm","rook"],"n":"Volt Charge"},
+      "d_arcflash": {"duo":["storm","ember"],"n":"Arc Flash"},
+      "d_predator": {"duo":["hunger","star"],"n":"Predator Wings"},
+      "d_apexrush": {"duo":["hunger","rook"],"n":"Apex Charge"},
+      "d_solarlance": {"duo":["star","ember"],"n":"Solar Lance"},
+      "d_burnrun": {"duo":["rook","ember"],"n":"Scorched Wake"},
       "i_wall": {"p":"iron","n":"Shield Wall"},
       "s_chain": {"p":"storm","n":"Chain Lightning"},
       "h_brood": {"p":"hunger","n":"Cradle Harvest"},
@@ -1193,7 +1202,12 @@
       "r_prow": "ram",
       "r_shock": "ram",
       "d_jugg": "ram",
-      "L_rook": "ram"
+      "L_rook": "ram",
+      "d_arcswarm": "sq",
+      "d_predator": "sq",
+      "d_arcram": "ram",
+      "d_apexrush": "ram",
+      "d_solarlance": "lance"
     },
     "ASPECTS": {
       "lancer": {"n":"Spearhead Refit","d":"Your flagship’s forward guns deal +50% damage and reach 1 hex further, and it can turn once more each round to bring them to bear.","fx":{"prowPct":"#d:3fe0000000000000","prowRange":1,"turns":1}},
@@ -1343,7 +1357,15 @@
       "pyreNova": 1,
       "juggBrace": 1,
       "stormWard": 1,
-      "unbreakable": 1
+      "unbreakable": 1,
+      "stillCrit": 50,
+      "sqIon": 2,
+      "ramArc": 60,
+      "breakBoom": 60,
+      "sqCrit": 50,
+      "ramHeal": "#d:3fd3333333333333",
+      "lanceIgnite": 1,
+      "momIgnite": 1
     },
     "BIO_KILL": {
       "per": 8,

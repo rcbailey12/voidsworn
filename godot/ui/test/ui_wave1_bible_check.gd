@@ -35,7 +35,7 @@ const StaticCaches := preload("res://render/static_caches.gd")
 
 const WINDOWS := [Vector2i(1024, 768), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES := [1.0, 1.15, 1.3]
-const FACES := 47 * 4 + 14 + 17 + 24
+const FACES := 56 * 4 + 14 + 17 + 24
 const MAX_WORDS := 6
 const RETIRED := ["squadron", "accuracy", "armour", "of pool", "the rest repair", "hex reach", "transit repairs", "jump complete", "clear lanes"]
 const WRECKS := "Map wrecks block fire and movement. Only ships destroyed in battle leave wrecks you can cross."
@@ -225,7 +225,7 @@ func _word_faults(face: Dictionary) -> Array:
 
 func _check_words() -> void:
 	var faces := _faces()
-	check(faces.size() == FACES and C.RELICS.size() == 24 and C.BOONS.size() == 47 and C.PERKS.size() == 14 and C.MODULES.size() == 17, "102 rewards, %d faces" % faces.size())
+	check(faces.size() == FACES and C.RELICS.size() == 24 and C.BOONS.size() == 56 and C.PERKS.size() == 14 and C.MODULES.size() == 17, "111 rewards, %d faces" % faces.size())
 	for row: Array in faces: check(_word_faults(row[1]).is_empty(), "%s: %s" % [row[0], _word_faults(row[1])])
 	check(str(C.REWARD_DEF["relic"]) == "Lasts this run", "the Vault says how long salvage lasts (\"%s\")" % str(C.REWARD_DEF["relic"]))
 	var good: Dictionary = faces[0][1]
