@@ -1115,6 +1115,9 @@ static func _piece_hulls(pieces: Array, abort: CutAbort = null) -> void:
 		pc["reach_usec"] = Time.get_ticks_usec() - tr   # issue 1395: the worker's share, printed by fx/test/death_cost_check.gd
 
 
+const REACH_GATE := 1.0 - 1e-6   # four single-precision roundings are at most 2.4e-7 of the squared distance
+
+
 # Issue 1395 (Neon F9): the piece's reach for the leash (see _measure_reach), worked out here on the cut's worker from
 # the very vertex arrays its mesh is built from, so the wreck's draw-in reads no faces on the main thread. The middle is
 # the middle of the mesh's box (every surface and the cap), the reach the farthest vertex from it on the board plane.
@@ -1137,18 +1140,26 @@ static func _piece_reach(pc: Dictionary, abort: CutAbort = null) -> float:
 	var lo := Vector3.INF
 	var hi := -Vector3.INF
 	for verts: PackedVector3Array in lists:
-		for i in verts.size():
-			if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return -1.0
-			var v := verts[i]
+		if not is_same(abort, null) and abort.cancelled(): return -1.0
+		for v in verts:
 			lo = lo.min(v)
 			hi = hi.max(v)
 	var mid := (lo + hi) * 0.5
+	# Issue 4920: the middle is only known once every vertex has been read, so the farthest one needs a second look. The
+	# engine moves each list to the middle and flattens it onto the board in one call. That is single precision, a few
+	# parts in ten million off, so it only picks who is measured: REACH_GATE keeps every vertex that could be the farthest,
+	# and those are measured in full precision. The reach is the old one to the bit and never short of a vertex.
+	var flat := Transform3D(Basis.from_scale(Vector3(1, 0, 1)), Vector3(-mid.x, 0.0, -mid.z))
 	var far := 0.0
+	var gate := -1.0
 	for verts: PackedVector3Array in lists:
-		for i in verts.size():
-			if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return -1.0
-			var v := verts[i]
-			far = maxf(far, (v.x - mid.x) * (v.x - mid.x) + (v.z - mid.z) * (v.z - mid.z))
+		if not is_same(abort, null) and abort.cancelled(): return -1.0
+		var off := flat * verts
+		for i in off.size():
+			if off[i].length_squared() > gate:
+				var v := verts[i]
+				far = maxf(far, (v.x - mid.x) * (v.x - mid.x) + (v.z - mid.z) * (v.z - mid.z))
+				gate = far * REACH_GATE
 	return sqrt(far)
 
 
@@ -1173,16 +1184,24 @@ static func _extreme_points(src: PackedVector3Array) -> PackedVector3Array:
 			pts.append(p)
 	if pts.size() <= 4:
 		return pts
+	# Issue 4920: three directions at a time. Turned by a basis whose rows are the directions, a point's x, y and z are its
+	# three dot products, and one max keeps all three records. The first point to reach a record wins, as before.
 	var keep := {}
-	for d in _dirs:
-		var bi := 0
-		var bd := -INF
-		for i in pts.size():
-			var k := pts[i].dot(d)
-			if k > bd:
-				bd = k
-				bi = i
-		keep[bi] = true
+	for k in range(0, _dirs.size(), 3):
+		var rows := Basis(_dirs[k], _dirs[mini(k + 1, _dirs.size() - 1)], _dirs[mini(k + 2, _dirs.size() - 1)])
+		var dots := Transform3D(rows.transposed(), Vector3.ZERO) * pts
+		var best := -Vector3.INF
+		var at := Vector3i.ZERO
+		for i in dots.size():
+			var top := best.max(dots[i])
+			if top != best:
+				if top.x > best.x: at.x = i
+				if top.y > best.y: at.y = i
+				if top.z > best.z: at.z = i
+				best = top
+		keep[at.x] = true
+		keep[at.y] = true
+		keep[at.z] = true
 	var out := PackedVector3Array()
 	for i: int in keep:
 		out.append(pts[i])
@@ -4354,44 +4373,52 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	var has_open_bay_skin: bool = job.has("wreck_skin") or (not pieces.is_empty() and (pieces[0] as Dictionary).has("wreck_skin"))
 	var authored := bool(job.get("authored", false))
 	var overlap := authored and parallel and not has_open_bay_skin and pieces.size() > 1
+	var cut_faction: String = str(job.get("faction", ""))
+	var open_bay := has_open_bay_skin and (cut_faction == "sunward" or cut_faction == "meridian") and not plan.is_empty()
 	var envelope_start := Time.get_ticks_usec()
-	var envelope: TriangleMesh = SECTION._section_envelope(pieces, abort) if authored and not overlap else null
+	var envelope: TriangleMesh = SECTION._section_envelope(pieces, abort) if authored and not overlap and not open_bay else null
 	var seal_start := Time.get_ticks_usec()
 	if not is_same(progress, null):
 		progress.envelope_usec = seal_start - envelope_start
-	var cut_faction: String = str(job.get("faction", ""))
-	if has_open_bay_skin and (cut_faction == "sunward" or cut_faction == "meridian") and not plan.is_empty():
+	if open_bay:
 		# Issue 2966 / 4103 polish: trim protruding thin slivers, cull floating orphan shards, and fracture/bend exposed
 		# interior decks and bulkheads inward along the break planes and bite crater rim.
+		# Issue 4920: the fit reference and every piece's own bend test start from the same plating triangles, so each piece
+		# is read out once, before the polish. The reads are copies, so the reference can then be built beside the polish.
+		# The bend tests cannot share it: a piece bends its rooms inside its own plating and the thrown fragments, and the
+		# whole hull would call a point enclosed that lies outside its piece, which moves the torn lips (note 037).
+		var skins: Array[PackedVector3Array] = []
+		skins.resize(pieces.size())
+		lanes = _reserve_cut_lanes(pieces.size() - 1, share_lanes) if parallel and pieces.size() > 1 else 0
+		_run_cut_batch(func(i: int) -> void:
+			var own := PackedVector3Array()
+			var skin_pc: Dictionary = pieces[i]
+			TEARS._open_bay_append_skin(skin_pc, own, abort)
+			skins[i] = own, pieces.size(), lanes, "death cut open-bay skin")
+		var hull_skin := PackedVector3Array()
 		var frag_skin := PackedVector3Array()
-		for fi: int in pieces.size():
-			var fpc: Dictionary = pieces[fi]
-			if bool(fpc.get("frag", false)):
-				TEARS._open_bay_append_skin(fpc, frag_skin, abort)
 		var polish_pis := PackedInt32Array()
 		for pi: int in pieces.size():
 			var pc_item: Dictionary = pieces[pi]
-			if not bool(pc_item.get("frag", false)):
+			hull_skin.append_array(skins[pi])
+			if bool(pc_item.get("frag", false)):
+				frag_skin.append_array(skins[pi])
+			else:
 				polish_pis.append(pi)
 		var polish_lanes := _reserve_cut_lanes(polish_pis.size(), share_lanes) if parallel and polish_pis.size() > 1 else 0
-		if polish_lanes == 0:
-			for pi_idx: int in polish_pis.size():
-				if not is_same(abort, null) and abort.cancelled(): return []
-				var pc_item: Dictionary = pieces[polish_pis[pi_idx]]
-				var pfaces := PackedVector3Array()
-				TEARS._open_bay_append_skin(pc_item, pfaces, abort)
-				pfaces.append_array(frag_skin)
-				var piece_tm: TriangleMesh = SECTION._section_trimesh(pfaces)
-				TEARS._polish_open_bay_piece(pc_item, plan, piece_tm, abort)
-		else:
-			_run_cut_batch(func(i: int) -> void:
-				var pc_item: Dictionary = pieces[polish_pis[i]]
-				var pfaces := PackedVector3Array()
-				TEARS._open_bay_append_skin(pc_item, pfaces, abort)
-				pfaces.append_array(frag_skin)
-				var piece_tm: TriangleMesh = SECTION._section_trimesh(pfaces)
-				TEARS._polish_open_bay_piece(pc_item, plan, piece_tm, abort),
-				polish_pis.size(), polish_lanes, "death cut open-bay polish")
+		var hull_fit: Array[TriangleMesh] = [null]
+		_run_cut_batch(func(i: int) -> void:
+			if not is_same(abort, null) and abort.cancelled(): return
+			if i == 0:
+				var fit_start := Time.get_ticks_usec()
+				if authored: hull_fit[0] = SECTION._section_trimesh(hull_skin)
+				if not is_same(progress, null): progress.envelope_usec = Time.get_ticks_usec() - fit_start
+				return
+			var polish_pc: Dictionary = pieces[polish_pis[i - 1]]
+			var pfaces: PackedVector3Array = skins[polish_pis[i - 1]] + frag_skin
+			TEARS._polish_open_bay_piece(polish_pc, plan, SECTION._section_trimesh(pfaces), abort),
+			polish_pis.size() + 1, polish_lanes, "death cut open-bay polish")
+		envelope = hull_fit[0]
 		if not is_same(abort, null) and abort.cancelled(): return []
 		if cut_faction == "meridian":
 			_breach_internal_end_caps(pieces, plan, envelope, abort, parallel, share_lanes)
@@ -4719,6 +4746,26 @@ static func _classify_block(begin: int, end: int, idx: PackedInt32Array, vl: Pac
 	var pts: PLAN.Points = PLAN.Points.new(plan) if fast else null
 	var marks: BREACH.Marks = BREACH.Marks.new(open_wounds) if fast and not open_wounds.is_empty() and not is_sunward_liner else null
 	var linings: LinerWounds = LinerWounds.new(liners) if fast and is_sunward_liner else null
+	# Issue 4920: with every triangle's piece known and no wound, liner or mirror to test, a stretch of neighbours in one
+	# piece goes over in one call, in the same order as one by one.
+	if open_wounds.is_empty() and not is_sunward_liner and not flip and whole_piece >= 0:
+		buckets[whole_piece].append_array(idx.slice(begin * 3, end * 3))
+		return {"buckets": buckets, "hits": 0, "edges": edges}
+	if open_wounds.is_empty() and not is_sunward_liner and not flip and not tri_piece.is_empty():
+		var run := begin
+		var held := -1
+		for t in range(begin, end):
+			if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return {}
+			var to := tri_piece[t]
+			if to == DEFER_PIECE and not labelled:
+				var middle := (vl[idx[t * 3]] + vl[idx[t * 3 + 1]] + vl[idx[t * 3 + 2]]) / 3.0
+				to = pts.piece_at(middle) if fast else PLAN._piece_at(plan, middle)
+			if to == held: continue
+			if held >= 0: buckets[held].append_array(idx.slice(run * 3, t * 3))
+			run = t
+			held = to
+		if held >= 0: buckets[held].append_array(idx.slice(run * 3, end * 3))
+		return {"buckets": buckets, "hits": 0, "edges": edges}
 	for t in range(begin * 3, end * 3, 3):
 		if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return {}
 		var a := idx[t]
@@ -4908,20 +4955,46 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 				_append_edge_sites(pieces[c], row_edges[c])
 
 	var pack_start := Time.get_ticks_usec()
-	# 0 = untouched, -1 = transformed in a previous piece, positive = this piece's index + 1.
-	var remap := PackedInt32Array()
-	remap.resize(nv)
+	# Issue 4920: every piece of a surface shares its frame, so each source normal and tangent is turned once, here, and the
+	# pieces only copy. The engine turns the normals in one call (-ZERO leaves even a -0.0 as it was); a tangent is read as
+	# one Vector4 instead of four floats. The sums are the old ones, so the values are the same to the bit.
 	var normals := PackedVector3Array()
-	var tangents := PackedFloat32Array()
+	var tangents := PackedVector4Array()
+	var frame := xf.basis
 	if arr[Mesh.ARRAY_NORMAL] is PackedVector3Array and (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).size() == nv:
-		normals = (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).duplicate()
+		normals = Transform3D(normal_basis, -Vector3.ZERO) * (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array)
+		for i in nv:
+			normals[i] = normals[i].normalized()
+	if not is_same(abort, null) and abort.cancelled(): return
 	if arr[Mesh.ARRAY_TANGENT] is PackedFloat32Array and (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() == nv * 4:
-		tangents = (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).duplicate()
-	for c in ns:
-		if not is_same(abort, null) and abort.cancelled(): return
+		tangents = (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).to_byte_array().to_vector4_array()
+		# a mirror turns the binormal over as well as the winding, on plating and rooms alike (issue 4396)
+		var hand := -1.0 if flip else 1.0
+		for i in nv:
+			var t4 := tangents[i]
+			var tv := (frame * Vector3(t4.x, t4.y, t4.z)).normalized()
+			tangents[i] = Vector4(tv.x, tv.y, tv.z, t4.w * hand)
+	var uv := PackedVector2Array()
+	if arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array and (arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array).size() == nv: uv = arr[Mesh.ARRAY_TEX_UV]
+	var uv2 := PackedVector2Array()
+	if arr[Mesh.ARRAY_TEX_UV2] is PackedVector2Array and (arr[Mesh.ARRAY_TEX_UV2] as PackedVector2Array).size() == nv: uv2 = arr[Mesh.ARRAY_TEX_UV2]
+	var col := PackedColorArray()
+	if arr[Mesh.ARRAY_COLOR] is PackedColorArray and (arr[Mesh.ARRAY_COLOR] as PackedColorArray).size() == nv: col = arr[Mesh.ARRAY_COLOR]
+	var has_n := not normals.is_empty()
+	var has_t := not tangents.is_empty()
+	var has_uv := not uv.is_empty()
+	var has_uv2 := not uv2.is_empty()
+	var has_col := not col.is_empty()
+	# The pieces share nothing they write, so they can be packed side by side. Only the surfaces the cut waits for borrow
+	# lanes: the rooms, whose charts are slow, and the densest one. Two each, so the plating still finds lanes to sort.
+	var slow: bool = helpers and nt >= CUT_BLOCK_TRIS and (section or (job.get("surfs", [sd]) as Array).all(func(other: Dictionary) -> bool:
+		return (other["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).size() <= v.size()))
+	lanes = _reserve_cut_lanes(mini(ns - 1, 2), true) if slow else 0
+	_run_cut_batch(func(c: int) -> void:
 		var tri: PackedInt32Array = buckets[c]
-		if tri.is_empty():
-			continue
+		if tri.is_empty() or (not is_same(abort, null) and abort.cancelled()): return
+		var remap := PackedInt32Array()   # 0 = not met yet, positive = this piece's index + 1
+		remap.resize(nv)
 		var order := PackedInt32Array()
 		var nidx := PackedInt32Array()
 		nidx.resize(tri.size())
@@ -4929,62 +5002,40 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			if (i & 8191) == 0 and not is_same(abort, null) and abort.cancelled(): return
 			var o := tri[i]
 			var m := remap[o]
-			if m <= 0:
-				if m == 0:
-					if not normals.is_empty():
-						normals[o] = (normal_basis * normals[o]).normalized()
-					if not tangents.is_empty():
-						var base := o * 4
-						var tv := (xf.basis * Vector3(tangents[base], tangents[base + 1], tangents[base + 2])).normalized()
-						tangents[base] = tv.x
-						tangents[base + 1] = tv.y
-						tangents[base + 2] = tv.z
-						# a mirror turns the binormal over as well as the winding, on plating and rooms alike (issue 4396)
-						if flip: tangents[base + 3] = -tangents[base + 3]
+			if m == 0:
 				order.append(o)
 				m = order.size()
 				remap[o] = m
 			nidx[i] = m - 1
 		var na: Array = []
 		na.resize(Mesh.ARRAY_MAX)
+		var n := order.size()
 		var pv := PackedVector3Array()
-		pv.resize(order.size())
-		for i in order.size():
+		pv.resize(n)
+		var dn := PackedVector3Array()
+		dn.resize(n if has_n else 0)
+		var dt := PackedVector4Array()
+		dt.resize(n if has_t else 0)
+		var d1 := PackedVector2Array()
+		d1.resize(n if has_uv else 0)
+		var d2 := PackedVector2Array()
+		d2.resize(n if has_uv2 else 0)
+		var dc := PackedColorArray()
+		dc.resize(n if has_col else 0)
+		for i in n:
 			var o := order[i]
 			pv[i] = vl[o]
-			remap[o] = -1
+			if has_n: dn[i] = normals[o]
+			if has_t: dt[i] = tangents[o]
+			if has_uv: d1[i] = uv[o]
+			if has_uv2: d2[i] = uv2[o]
+			if has_col: dc[i] = col[o]
 		na[Mesh.ARRAY_VERTEX] = pv
-		if not normals.is_empty():
-			var dn := PackedVector3Array()
-			dn.resize(order.size())
-			for i in order.size():
-				dn[i] = normals[order[i]]
-			na[Mesh.ARRAY_NORMAL] = dn
-		if not tangents.is_empty():
-			var dt := PackedFloat32Array()
-			dt.resize(order.size() * 4)
-			for i in order.size():
-				var o4 := order[i] * 4
-				dt[i * 4] = tangents[o4]
-				dt[i * 4 + 1] = tangents[o4 + 1]
-				dt[i * 4 + 2] = tangents[o4 + 2]
-				dt[i * 4 + 3] = tangents[o4 + 3]
-			na[Mesh.ARRAY_TANGENT] = dt
-		for key: int in [Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]:
-			if arr[key] is PackedVector2Array and (arr[key] as PackedVector2Array).size() == nv:
-				var s2: PackedVector2Array = arr[key]
-				var d2 := PackedVector2Array()
-				d2.resize(order.size())
-				for i in order.size():
-					d2[i] = s2[order[i]]
-				na[key] = d2
-		if arr[Mesh.ARRAY_COLOR] is PackedColorArray and (arr[Mesh.ARRAY_COLOR] as PackedColorArray).size() == nv:
-			var sc: PackedColorArray = arr[Mesh.ARRAY_COLOR]
-			var dc := PackedColorArray()
-			dc.resize(order.size())
-			for i in order.size():
-				dc[i] = sc[order[i]]
-			na[Mesh.ARRAY_COLOR] = dc
+		if has_n: na[Mesh.ARRAY_NORMAL] = dn
+		if has_t: na[Mesh.ARRAY_TANGENT] = dt.to_byte_array().to_float32_array()
+		if has_uv: na[Mesh.ARRAY_TEX_UV] = d1
+		if has_uv2: na[Mesh.ARRAY_TEX_UV2] = d2
+		if has_col: na[Mesh.ARRAY_COLOR] = dc
 		na[Mesh.ARRAY_INDEX] = nidx
 		var pc: Dictionary = pieces[c]
 		var projected := bool(sd.get("room_finish", false)) or sd.has("joint_face")
@@ -5010,12 +5061,13 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			surf_row["joint"] = sd["joint"]
 			surf_row["other_piece"] = sd["other_piece"]
 		pc_surfs.append(surf_row)
-		pc["n"] = int(pc["n"]) + order.size()
-		var step := maxi(1, order.size() / 120)
+		pc["n"] = int(pc["n"]) + n
+		var step := maxi(1, n / 120)
 		var points: PackedVector3Array = pc["pts"]
-		for i in range(0, order.size(), step):
+		for i in range(0, n, step):
 			points.append(pv[i])
-		pc["pts"] = points
+		pc["pts"] = points, ns, lanes, "death cut pack")
+	if not is_same(abort, null) and abort.cancelled(): return
 	if not is_same(progress, null):
 		progress.note_surface_times(classify_start - start, pack_start - classify_start, Time.get_ticks_usec() - pack_start)
 		if proxy_assigned_tris > 0:
