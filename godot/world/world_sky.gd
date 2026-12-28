@@ -378,6 +378,11 @@ void fragment() {
 
 # ---------------------------------------------------------------- the per-frame sky shader
 
+static func battle_radiance_size(quality: String) -> Sky.RadianceSize:
+	if quality == "max": return Sky.RADIANCE_SIZE_512
+	return Sky.RADIANCE_SIZE_128 if quality == "low" else Sky.RADIANCE_SIZE_256
+
+
 # Issue 1679, SG option. Broad, subdued lobes in linear light. The sun side is warmer and brighter than the back-bounce.
 const FLEET_REFLECTIONS := """
 uniform bool fleet_reflections = false;
@@ -402,6 +407,18 @@ uniform float lobe_gain = 1.0;
 // Issue 4337 (Pilot A): subtle directional studio-strip energy contrast in the reflection cubemap pass only,
 // sharpening metallic/enamel/glass rim reflections on curved hulls while space stays dark at the camera.
 uniform float studio_strip_gain = 1.0;
+
+// Issue 4978: fixed in world space. At the home camera a level deck reflects toward (0, 0.56, -0.83).
+// Give that direction a wide, feathered panel. Leave the sides dark between it and the higher cool rim.
+uniform bool studio_enabled = false;
+uniform vec3 studio_tint = vec3(0.12, 0.22, 0.42);
+
+vec3 studio_reflection(vec3 d) {
+	float panel = smoothstep(0.22, 0.71, -d.z) * (1.0 - smoothstep(0.075, 0.36, abs(d.y - 0.62 + 0.15 * d.x)));
+	float rim = smoothstep(0.18, 0.64, d.z) * (1.0 - smoothstep(0.03, 0.21, abs(d.y - 0.70 - 0.09 * d.x)));
+	float haze = 1.0 - smoothstep(0.0, 0.52, abs(d.y + 0.24 - 0.23 * d.x));
+	return vec3(0.52, 0.49, 0.44) * panel + vec3(0.14, 0.23, 0.36) * rim + studio_tint * (0.12 * haze);
+}
 
 vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 	float sun_side = dot(direction, sun_direction);
@@ -480,6 +497,7 @@ void sky() {
 	COLOR = min(c * 0.8, vec3(0.6));
 	if (AT_CUBEMAP_PASS && fleet_reflections) {
 		COLOR += fleet_reflection_gradient(EYEDIR, sun_dir);
+		if (studio_enabled) COLOR += studio_reflection(EYEDIR);
 	}
 }
 """
@@ -932,6 +950,7 @@ void sky() {
 	if (AT_CUBEMAP_PASS && fleet_reflections) {
 		col = landmark_reflections(col, EYEDIR);   // issue 3062: the real sky, the planet and the disc, before the lobes
 		col += fleet_reflection_gradient(EYEDIR, normalize(reflection_sun_dir));
+		if (studio_enabled) col += studio_reflection(EYEDIR);
 	}
 	if (!AT_CUBEMAP_PASS && space_gain < 0.999) {
 		col *= hero_sky_dim;

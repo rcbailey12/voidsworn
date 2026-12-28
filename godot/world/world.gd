@@ -384,7 +384,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	elif env != null and env.sky != null and env.sky.sky_material is ShaderMaterial and (env.sky.sky_material as ShaderMaterial).get_shader_parameter("pano") is Texture2D:
 		_pano = (env.sky.sky_material as ShaderMaterial).get_shader_parameter("pano")
 	if env != null:
-		_make_sky(env)
+		_make_sky(env, true, not title_backdrop)
 	load_step = "sky done"   # issue 1434: for the frame log before a close (main.gd)
 	if world_slice_due():
 		await get_tree().process_frame
@@ -805,7 +805,7 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	return lm
 
 
-func _make_sky(env: Environment, bake := true) -> void:
+func _make_sky(env: Environment, bake := true, battle := false) -> void:
 	var m := ShaderMaterial.new()
 	var sh: Shader = SKEEP.of(SKY.SKY if _sky_preview_cfg.is_empty() and _sky_player_cfg.is_empty() else SKY.SKY_PREVIEW)
 	m.shader = sh
@@ -834,6 +834,9 @@ func _make_sky(env: Environment, bake := true) -> void:
 		m.set_shader_parameter("fleet_reflections", true)
 		m.set_shader_parameter("fleet_reflections_v2", LOOK.ship_look_v2_enabled())   # issue 1777: the extra lobes
 		m.set_shader_parameter("fleet_shade_floor", LOOK.shade_spec_floor())   # issue 3020 r2: shadowed metal's floor
+		if battle:
+			m.set_shader_parameter("studio_enabled", true)
+			m.set_shader_parameter("studio_tint", setting["c1"])   # faction gas in the region's light
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	m.set_shader_parameter("turn", Basis(Vector3.UP, -_yaw))
 	# the panorama always rides on the sky material (shown only on the dead-star board): the battle keeps one Environment
@@ -849,7 +852,7 @@ func _make_sky(env: Environment, bake := true) -> void:
 			m.set_shader_parameter("neb_gain", 0.55)
 	var s := Sky.new()
 	s.sky_material = m
-	s.radiance_size = Sky.RADIANCE_SIZE_512 if (cinema and quality == "max") else Sky.RADIANCE_SIZE_256
+	s.radiance_size = SKY.battle_radiance_size(quality) if battle else Sky.RADIANCE_SIZE_256
 	# issue 1434 (LOAD33c): the same importance-sampled radiance as QUALITY, spread over a few frames (the roughness
 	# layers) instead of all in the one frame the sky or its nebula map changes; the finished reflections are the same
 	s.process_mode = Sky.PROCESS_MODE_INCREMENTAL
@@ -1002,7 +1005,7 @@ const SKY_BASE_PARAMS := [
 	"neb_tex", "has_neb", "neb_gain", "space_gain", "visible_gain", "lobe_gain", "map_sun_dir", "map_saturation", "map_heat", "map_star_void",
 	"mood_tint", "mood_mix", "mood_gain", "mood_dim", "seed", "star_k", "star_floor", "band_n", "band",
 	"lamp", "lamp_col", "sun_dir", "sun_col", "px", "turn", "pano", "has_pano", "sun_k", "dawn", "dawn_dir",
-	"fleet_reflections", "fleet_reflections_v2", "fleet_shade_floor", "reflection_sun_dir",
+	"fleet_reflections", "fleet_reflections_v2", "fleet_shade_floor", "reflection_sun_dir", "studio_enabled", "studio_tint",
 ]
 
 
