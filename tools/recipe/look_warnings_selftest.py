@@ -235,12 +235,12 @@ ok(_out == ['/x/A16_sheet_full_side_view.jpg'] and _pics.saved.get('/x/A16_sheet
    and _pics.saved.get(_out[0]) == (1232, 632),
    f'full_crops: the sheet saved, one full-size crop beside it trimmed to the ship, a tiny view skipped: {_pics.saved}')
 
-# issue 4908: the export check's no-area and lost-frame cases, run here so that CI runs them
-_log = io.StringIO()
-_cases = unittest.defaultTestLoader.loadTestsFromName('test_check_export_tangent_nan')
-_ran = unittest.TextTestRunner(stream=_log, warnings='ignore').run(_cases)
-ok(_ran.wasSuccessful() and _ran.testsRun > 0, f'tangent_nan: {_ran.testsRun} cases on faces with no area and lost frames')
-if not _ran.wasSuccessful(): print(_log.getvalue())
+# issue 4908 & 4918: export check tangent/no-area gate and stage 7 frame hygiene
+for _mod, _tag in (('test_check_export_tangent_nan', 'tangent_nan'), ('test_gltf_frame_clean', 'gltf_frame_clean')):
+    _log = io.StringIO()
+    _ran = unittest.TextTestRunner(stream=_log, warnings='ignore').run(unittest.defaultTestLoader.loadTestsFromName(_mod))
+    ok(_ran.wasSuccessful() and _ran.testsRun > 0, f'{_tag}: {_ran.testsRun} cases')
+    if not _ran.wasSuccessful(): print(_log.getvalue())
 
 print(('FAIL' if bad else 'PASS') + f' look warnings selftest (issue 3069): {bad} wrong')
 sys.exit(1 if bad else 0)
