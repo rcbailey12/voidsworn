@@ -10,7 +10,7 @@ extends RefCounted
 ##   stopped   nobody wants the mesh now (quit, retire, a new cut, a dead ship's wound): false at once, and the caller must
 ##             drop the surface, because no frame's share was charged for it
 ##   stale     no step for stale_us (a paused tree, a stalled main thread): let through, and counted as forced
-##   max wait  one surface never waits longer than max_wait_us: likewise
+##   max wait  upload wait caps at max_wait_us (a worker that gave up its live CPU slot still waits to reacquire one)
 ##   crowded   max_held workers wait already, half the pool's threads: likewise. A wound's rebuild and a cut wait on
 ##             different lanes, so on a small pool they could hold every thread between them, and the main thread stops for
 ##             some of that pool's work (culling, a hole's cut) before the step that would let them go
@@ -121,7 +121,8 @@ static func release_cpu() -> void:
 
 static func run_cpu(work: Callable, urgent := false, stopped := Callable(), dying := Callable(), skip_stopped := false) -> void:
 	var slot := cpu_slot(urgent, stopped, dying, true)
-	if not (skip_stopped and stopped.is_valid() and stopped.call()): work.call()
+	var skip: bool = skip_stopped and stopped.is_valid() and stopped.call()
+	if not skip: work.call()
 	if slot > 0: release_cpu()
 
 # Issue 4928 (G4-1): main-thread uploads share the live frame budget without blocking; preserves _left sentinels.

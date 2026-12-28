@@ -71,6 +71,7 @@ func _run() -> void:
 	await _check_split_stagger(world)
 	_check_rcs_vent_cache(world)
 	_check_mark_camera_shake_immunity(world)
+	_check_run_cpu_concurrent_skip_stopped()
 	world.queue_free()
 	await process_frame
 	FX.drain_retired()
@@ -1114,3 +1115,94 @@ func _check_mark_camera_shake_immunity(world: Node3D) -> void:
 			[d_orbit, d_pan, d_zoom, d_shift, d_shift_steady, d_fov, d_vp]])
 	fx.release(false)
 	vp.free()
+
+
+# ---- 7. UPLOAD_GATE.run_cpu concurrent multi-thread skip_stopped & slot-cap barrier verification
+
+func _check_run_cpu_concurrent_skip_stopped() -> void:
+	var saved_threads = ProjectSettings.get_setting("threading/worker_pool/max_threads", -1)
+	var pool_cap := int(saved_threads)
+	var pool := OS.get_processor_count() if pool_cap <= 0 else pool_cap
+	var n := clampi(pool, 2, 4)
+	var lock := Mutex.new()
+	var ran_ok := [0]
+	var ran_skip := [0]
+	var ran_noskip := [0]
+	var stop_true := func() -> bool: return true
+	var stop_false := func() -> bool: return false
+	var count_ok := func() -> void:
+		lock.lock()
+		ran_ok[0] += 1
+		lock.unlock()
+	var count_skip := func() -> void:
+		lock.lock()
+		ran_skip[0] += 1
+		lock.unlock()
+	var count_noskip := func() -> void:
+		lock.lock()
+		ran_noskip[0] += 1
+		lock.unlock()
+
+	var expect_ok := 0
+	var expect_noskip := 0
+	var parked_all := true
+	var max_live_peak := 0
+
+	for mode in 2:
+		var live_mode := mode == 1
+		if live_mode:
+			ProjectSettings.set_setting("threading/worker_pool/max_threads", 4)
+			GATE.refill(49287)
+		else:
+			GATE.open(49287)
+		GATE.cpu_stats(true)
+		for _r in 8:
+			var ready_sem := Semaphore.new()
+			var go_sem := Semaphore.new()
+			var tids: Array[int] = []
+			for i in n:
+				var kind := i % 3
+				var work_cb: Callable = count_ok
+				var stop_cb: Callable = stop_false
+				var do_skip := true
+				if kind == 0:
+					work_cb = count_skip
+					stop_cb = stop_true
+					do_skip = true
+				elif kind == 1:
+					work_cb = count_ok
+					stop_cb = stop_false
+					do_skip = true
+					expect_ok += 1
+				else:
+					work_cb = count_noskip
+					stop_cb = stop_true
+					do_skip = false
+					expect_noskip += 1
+				tids.append(WorkerThreadPool.add_task(func() -> void:
+					ready_sem.post()
+					go_sem.wait()
+					GATE.run_cpu(work_cb, false, stop_cb, Callable(), do_skip)
+				, true, "g4_run_cpu_skip"))
+			var parked := 0
+			var deadline := Time.get_ticks_msec() + 5000
+			while parked < n and Time.get_ticks_msec() < deadline:
+				if ready_sem.try_wait():
+					parked += 1
+				else:
+					OS.delay_msec(1)
+			go_sem.post(n)
+			if parked != n:
+				parked_all = false
+			for tid in tids:
+				WorkerThreadPool.wait_for_task_completion(tid)
+		if live_mode:
+			max_live_peak = GATE.cpu_stats().z
+			GATE.open(49287)
+
+	ProjectSettings.set_setting("threading/worker_pool/max_threads", saved_threads)
+	var end_stats := GATE.cpu_stats()
+	_check(parked_all and ran_skip[0] == 0 and ran_ok[0] == expect_ok and ran_noskip[0] == expect_noskip
+			and max_live_peak <= 2 and end_stats.x == 0 and end_stats.y == 0,
+		"run_cpu concurrent barrier skip_stopped semantics & live cap (n=%d, skip_ran=%d, ok=%d/%d, noskip=%d/%d, live_peak=%d)" % [
+			n, ran_skip[0], ran_ok[0], expect_ok, ran_noskip[0], expect_noskip, max_live_peak])
