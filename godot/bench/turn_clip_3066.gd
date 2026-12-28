@@ -66,6 +66,7 @@ class Rules extends RefCounted:
 		return w
 
 var args := {}
+var _rules_cache
 var battle
 var board
 var vp: SubViewport
@@ -232,10 +233,11 @@ func _ram_spec(cls: String) -> Dictionary:
 	var fac := str(args.get("faction", "sunward"))
 	if HT.code_for(fac, cls).is_empty():   # fleets without battleships receive a Sunward charge
 		fac = "sunward"
-	var rules := HT.RULES.new()
-	rules.load_tables(HT.RULES.TABLES_PATH)
-	for tpl in rules.HULLS:
-		var row: Dictionary = rules.HULLS[tpl]
+	if _rules_cache == null:
+		_rules_cache = HT.RULES.new()
+		_rules_cache.load_tables(HT.RULES.TABLES_PATH)
+	for tpl in _rules_cache.HULLS:
+		var row: Dictionary = _rules_cache.HULLS[tpl]
 		if row.get("fac") == fac and row.cls == cls:
 			return {"fac": fac, "cls": cls, "size": row.size, "code": HT.code_for(fac, cls), "tpl": tpl}
 	return {}

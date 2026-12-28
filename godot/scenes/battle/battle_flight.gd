@@ -324,10 +324,10 @@ static func _ram_gap(sv: ShipView, target: ShipView, finish: Transform3D) -> Vec
 	var inv := plate.affine_inverse()
 	var out := inv.basis * Vector3.LEFT
 	var hit: Dictionary = target.attach.surface(inv * bow, out)
-	var on_axis := not hit.is_empty()
-	if not on_axis:
-		# A lifted or split hull can leave daylight directly ahead of the bow.
-		hit = target.attach.surface(target.attach.c, inv * bow - (target.attach.c as Vector3))
+	if hit.is_empty():
+		# A tall prow can pass above or below the victim. Keep the ray parallel
+		# to the charge so it hits the facing plate, never the deck behind it.
+		hit = target.attach.surface(target.attach.c, out)
 	if hit.is_empty():
 		var nearest := INF
 		for p: Vector3 in target.attach.sp:
@@ -338,7 +338,7 @@ static func _ram_gap(sv: ShipView, target: ShipView, finish: Transform3D) -> Vec
 	if hit.is_empty():
 		return Vector3.ZERO
 	var gap := plate * (hit["p"] as Vector3) - bow
-	return gap if (not on_axis or gap.x > 0.0) and gap.length() < ShipView.HT.HEX_ACROSS else Vector3.ZERO
+	return gap if gap.x > 0.0001 and gap.length() < ShipView.HT.HEX_ACROSS else Vector3.ZERO
 
 
 # One adapter from the rules route to the rendered preview and the played glide.

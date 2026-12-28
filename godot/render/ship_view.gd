@@ -4804,7 +4804,8 @@ func _ram_pose() -> Vector3:
 	var left := path_dur * (1.0 - gl_p)
 	if left < 0.18 and _ram_gap.is_valid():
 		var gap: Vector3 = _ram_gap.call()
-		return gap * smoothstep(0.0, 0.18, 0.18 - left)
+		# The measured gap is in root space, the hull offset in its reacting pivot.
+		return hull_pivot.basis.inverse() * gap * smoothstep(0.0, 0.18, 0.18 - left)
 	var seconds := path_dur / maxf(gl_T + 2.0 * gl_clear_lead, 0.001)
 	var t := (_gl_base_time(gl_p) - gl_tm0) * seconds
 	var coil := minf(0.30, gl_ign_u * seconds)
@@ -4825,7 +4826,9 @@ func ram_hit() -> void:
 # Death freezes each part after the short kill hold. Carry the remaining
 # rebound into both saved frames before FX poses the parts or splits the hull.
 func ram_death_rebound(ship) -> void:
-	if _ram_hit_at == INF or _ram_offset == Vector3.ZERO or not is_instance_valid(fx_clock) or not ship.has_meta("death_poses"):
+	if _ram_hit_at == INF or _ram_offset == Vector3.ZERO or not is_instance_valid(fx_clock):
+		return
+	if not is_instance_valid(ship) or not ship.has_meta("death_poses"):
 		return
 	var now := float(fx_clock.now)
 	var until := minf(_ram_hit_at + RAM_RETURN, float(ship.get_meta("death_split", INF)) - 0.02)

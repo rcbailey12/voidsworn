@@ -79,6 +79,12 @@ func _death(sv: SV) -> void:
 	clock.now = sv._bob_time
 	sv.fx_clock = clock
 	sv.dead = true
+	var retired := Node.new()
+	var late := sv.ram_death_rebound.bind(retired)
+	retired.free()
+	var reach := sv._ram_offset
+	late.call()
+	_check(sv._ram_offset == reach and not clock.tick.is_valid(), "retired ship ignored")
 	var ship := RefCounted.new()
 	var frozen := sv._jet_motion()
 	ship.set_meta("death_hull_motion", frozen)
@@ -108,7 +114,10 @@ func _fly(a: SV, b: SV, across: bool, count := 3, calm := false, lethal := false
 	battle.reduce_motion = calm
 	a.calm = calm
 	a.snap_to(battle.board.hex_world(0, 0), 0.0)
-	b.snap_to(battle.board.hex_world(count + 1 + int(HT.two_hex(a.u.cls)), 0), PI * 0.5 if across else 0.0)
+	# ramInfo stops when the hex directly ahead of the ruled bow is occupied.
+	var footprint := {"cls": a.u.cls, "q": count, "r": 0, "facing": 0}
+	var target_q := int(battle.api.R.bowOf(footprint).q) + 1
+	b.snap_to(battle.board.hex_world(target_q, 0), PI * 0.5 if across else 0.0)
 	var pose := b.transform
 	var aim: int = b.attach._rng.state
 	var contact: int = b.attach._contact_rng.state
@@ -181,6 +190,7 @@ func _angled(a: SV, b: SV) -> void:
 	a.play_glide(plan.steps, plan.unit_s, plan.opts)
 	b.set_rest(0.1, Vector3(0.2, 0, 0.25), 0.92)
 	b.hull.position.y += 4.0
+	a.hull_pivot.rotation.y = 0.08  # An earlier hit is still turning the drawn hull.
 	a._step_motion(a.path_dur)
 	var bow := a.transform * a._jet_motion() * (a.attach.bow as Vector3)
 	var local := (b.transform * b._jet_motion()).affine_inverse() * bow
@@ -189,6 +199,8 @@ func _angled(a: SV, b: SV) -> void:
 	_check(a.position == battle.board.hex_world(0, 1) and is_equal_approx(a.cur_yaw, yaw), "nonzero facing")
 	a.ram_hit()
 	a._step_motion(0.43)
+	_check(a._ram_offset == Vector3.ZERO and is_equal_approx(a.hull_pivot.rotation.y, 0.08), "pivot preserved after rebound")
+	a.hull_pivot.rotation.y = 0.0
 
 
 func _run() -> void:
@@ -208,6 +220,10 @@ func _run() -> void:
 			var b := _ship(other)
 			for across: bool in [false, true]:
 				_fly(a, b, across)
+			# Also cover the shortest legal run across all Sunward classes,
+			# including the low V17_37 bow against V14_23 and V15_37.
+			if a.fac == "sunward" and b.fac == "sunward":
+				_fly(a, b, false, 1)
 			b.free()
 		a.free()
 	var frigate := _ship(roster["eclipse|Frigate"])
