@@ -626,7 +626,9 @@ func _same(a: Array, b: Array) -> bool:
 
 
 func _wound_finish() -> void:
-	var mat: ShaderMaterial = HULL.damage_material(null, Transform3D.IDENTITY, {}, 10.0, false, false)
+	var coated := StandardMaterial3D.new()
+	coated.clearcoat_enabled = true
+	var mat: ShaderMaterial = HULL.damage_material(coated, Transform3D.IDENTITY, {}, 10.0, false, false)
 	_check(not mat.shader.get_shader_uniform_list().is_empty(), "the damage shader parses with the Directorate's own finish")
 	_finish = FinishProbe.new(mat, "float fx_surface_tone = 1.0 - fx_soot", "// Run 7: no sheen right at the broken edge")
 	var intact := 0

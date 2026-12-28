@@ -29,13 +29,18 @@ C26 = 66.9
 NOISE = dict(polished=.020, painted=.030, forged=.035, salvage=.040)
 MATERIAL = dict(ithar='polished', deathless='polished', hegemony='painted',
                 voidsworn='forged', corsair='salvage', chorus='painted')
+DARK_FACTIONS = frozenset({'deathless', 'corsair', 'hegemony'})
+LUMA = np.array([.2126, .7152, .0722], np.float32)
+_SRGB_U8 = np.arange(256, dtype=np.float32) / 255.0
+SRGB_TO_LIN = np.where(_SRGB_U8 <= .04045, _SRGB_U8 / 12.92, ((_SRGB_U8 + .055) / 1.055) ** 2.4).astype(np.float32)
 # Calibration limits, percentages except where named. Counts describe the
 # atlas, but area decides whether small islands starve a visible surface.
 COMPARISONS = {'>=': operator.ge, '<=': operator.le, '==': operator.eq}
 LIMITS = {
     'occupancy_pct': ('>=', 50), 'c26_median': ('>=', C26),
     'sliver_area_pct': ('<=', 5), 'collapsed_area_pct': ('<=', .1),
-    'unapproved_overlap_pct': ('<=', .25), 'near_black_pct': ('<=', 5),
+    'unapproved_overlap_pct': ('<=', .25), 'empty_texel_pct': ('<=', 0),
+    'near_black_pct': ('<=', 5),
     'deck_p95_deg': ('<=', 2), 'deck_rms_deg': ('<=', 2),
     'raw_split_pct': ('<=', 5), 'base_format': ('==', 'PNG'),
 }
@@ -207,12 +212,45 @@ def coverage(uv, up, owners, groups, shape, strip):
                                 unapproved_overlap_pct=100 * int(bad.sum()) / den)
 
 
-def paint(mask, deck, base, orm, normal, normal_scale):
+def _linear_to_srgb_255(c):
+    c = np.clip(c, 0.0, 1.0)
+    return np.where(c <= .0031308, c * 12.92, 1.055 * (c ** (1.0 / 2.4)) - .055) * 255.0
+
+
+def paint(mask, deck, base, orm, normal, normal_scale, pbr=None):
     data = {}
+    pbr = pbr or {}
+    bcf = pbr.get('baseColorFactor', (1.0, 1.0, 1.0))
+    factor = np.array([float(x) for x in bcf[:3]], np.float32) if len(bcf) >= 3 else np.ones(3, np.float32)
+    rough_factor = float(pbr.get('roughnessFactor', 1.0))
+    metal_factor = float(pbr.get('metallicFactor', 1.0))
     peak = base.max(axis=2)
-    lum = base.astype(np.float32) @ np.array([.2126, .7152, .0722], np.float32)
-    data['near_black_pct'] = 100 * int(((lum < 39) & mask).sum()) / max(1, int(mask.sum()))
-    del lum
+    occ_n = int(mask.sum())
+    data['base_color_factor'] = [float(x) for x in factor]
+    data['empty_texel_pct'] = 100 * int(((peak <= 1) & mask).sum()) / max(1, occ_n)
+    if occ_n:
+        occ = base[mask]
+        raw_lum = occ.astype(np.float32) @ LUMA
+        eff_lin = SRGB_TO_LIN[occ] * factor
+        eff_srgb = occ.astype(np.float32) if np.allclose(factor, 1.0) else _linear_to_srgb_255(eff_lin)
+        eff_lum = eff_srgb @ LUMA
+        r_occ = np.clip((orm[mask, 1].astype(np.float32) / 255.0) * rough_factor, 0.0, 1.0)
+        m_occ = np.clip((orm[mask, 2].astype(np.float32) / 255.0) * metal_factor, 0.0, 1.0)
+        r05, r50, r95 = np.percentile(r_occ, [5, 50, 95])
+        m05, m50, m95 = np.percentile(m_occ, [5, 50, 95])
+        data.update(near_black_pct=100 * int((raw_lum < 39).sum()) / occ_n,
+                    raw_luma_median=float(np.median(raw_lum)),
+                    effective_near_black_pct=100 * int((eff_lum < 39).sum()) / occ_n,
+                    effective_luma_median=float(np.median(eff_lum)),
+                    effective_linear_luma_median=float(np.median(eff_lin @ LUMA)),
+                    rough_p05=float(r05), rough_median=float(r50), rough_p95=float(r95),
+                    metal_p05=float(m05), metal_median=float(m50), metal_p95=float(m95),
+                    bright_metal_pct=100.0 * int(((r_occ < .50) & (m_occ > .60)).sum()) / occ_n)
+    else:
+        data.update(near_black_pct=0.0, raw_luma_median=None, effective_near_black_pct=0.0,
+                    effective_luma_median=None, effective_linear_luma_median=None,
+                    rough_p05=None, rough_median=None, rough_p95=None,
+                    metal_p05=None, metal_median=None, metal_p95=None, bright_metal_pct=0.0)
     rough = orm[:, :, 1]
     data['rough_rms'], data['rough_pairs'] = roughness_rms(rough, mask)
     if deck.any():
@@ -309,7 +347,7 @@ def geometry(g, blob, code):
     return parts, float(fit or hi - lo)
 
 
-def score(atlas, pieces, images, scale, groups, normal_scale):
+def score(atlas, pieces, images, scale, groups, normal_scale, pbr=None):
     base, orm, normal, fmt = images
     h, w = base.shape[:2]
     owner, pos, uv, normals, strip = zip(*pieces)
@@ -345,7 +383,7 @@ def score(atlas, pieces, images, scale, groups, normal_scale):
               for name in row['owners']} if groups else {}
     mask, deck, stats = coverage(tex, up, owners, groups, (h, w), strip)
     row.update(stats)
-    row.update(paint(mask, deck, base, orm, normal, normal_scale))
+    row.update(paint(mask, deck, base, orm, normal, normal_scale, pbr))
     return row
 
 
@@ -359,15 +397,20 @@ def audit(path, entry, material, allow, curve):
     scale = length / extent if length is not None else 1.
     if not np.isfinite(scale) or scale <= 0:
         raise ValueError('invalid drawn length or mesh extent')
-    kind = material or MATERIAL.get(gamedata.faction_stem(entry.get('faction')), 'painted')
+    raw_fac = entry.get('faction')
+    faction = gamedata.faction_stem(raw_fac.strip().lower() if isinstance(raw_fac, str) else raw_fac)
+    dark_faction = faction in DARK_FACTIONS
+    kind = material or MATERIAL.get(faction, 'painted')
     rows, failures = [], []
     if set(allow) - set(parts):
         raise ValueError(f'unknown overlap atlas for {code}')
     for atlas, (mat, pieces) in parts.items():
         row = score(atlas, pieces, maps(path, g, blob, mat), scale, allow.get(atlas, []),
-                    mat['normalTexture'].get('scale', 1.))
+                    mat['normalTexture'].get('scale', 1.), mat.get('pbrMetallicRoughness', {}))
         rows.append(row)
         limits = dict(LIMITS, rough_rms=('<=', NOISE[kind]))
+        if dark_faction:
+            limits.pop('near_black_pct', None)
         if atlas == 'hull':
             limits['deck_texels'] = ('>=', 1)
         for key, (op, limit) in limits.items():
@@ -378,7 +421,7 @@ def audit(path, entry, material, allow, curve):
             if val is None or not compare(val, limit):
                 failures.append(f'{atlas}.{key} {val} requires {op} {limit}')
     area = sum(r['drawn_area'] for r in rows)
-    return dict(code=code, material=kind, drawn_length=length, scale=float(scale),
+    return dict(code=code, material=kind, near_black_report_only=dark_faction, drawn_length=length, scale=float(scale),
                 collapsed_area_pct=sum(r['collapsed_area_pct'] * r['drawn_area'] for r in rows) / area,
                 atlases=rows, failures=failures)
 
@@ -456,6 +499,12 @@ def main(argv=None):
             print(f"{code:16} {r['atlas']:20} {r['occupancy_pct']:6.2f}  {r['c26_p10']:6.1f} "
                   f"{r['c26_median']:6.1f} {r['c26_p90']:6.1f}  {r['collapsed_area_pct']:6.2f} "
                   f"{noise:>8}  {r['base_format']}", file=sys.stderr)
+            if r.get('rough_median') is not None:
+                print(f"  pbr {r['atlas']:16} R={r['rough_p05']:.3f}/{r['rough_median']:.3f}/{r['rough_p95']:.3f}"
+                      f"  M={r['metal_p05']:.3f}/{r['metal_median']:.3f}/{r['metal_p95']:.3f}"
+                      f"  bright_metal={r['bright_metal_pct']:.1f}%"
+                      f"  luma={r['raw_luma_median']:.1f}->{r['effective_luma_median']:.1f}"
+                      f" (eff<39={r['effective_near_black_pct']:.1f}%)", file=sys.stderr)
         for reason in report['failures']:
             print(f'  {code} {reason}', file=sys.stderr)
             if args.strict:

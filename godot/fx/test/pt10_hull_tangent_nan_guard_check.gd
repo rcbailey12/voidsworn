@@ -4,8 +4,9 @@ extends SceneTree
 #   1 sound frames    every vertex value is bit for bit what the text without the guard gives, down to a sine of 1.2e-4
 #   2 lost frames     parallel, near parallel, zero, NaN, endless and folded frames come out as a finite, unit, square, right-handed
 #                     one, and the frame the micro-materials read follows it, on a whole hull and on a turned or mirrored piece
-#   3 every shader    zero default bank shaders or default faction skins write ANISOTROPY (issue 4971), all hull exterior bank
-#                     shaders and six faction skins keep the frame guard, and opt-in anisotropy keeps ANISOTROPY and the guard
+#   3 every shader    zero default bank shaders or default faction skins write ANISOTROPY (issue 4971), zero-feature hulls omit
+#                     BACKLIGHT/CLEARCOAT/RIM across intact, damage and wreck paths while enabled materials restore them (issue 4979),
+#                     all hull exterior bank shaders and six faction skins keep the frame guard, and bank labels stay unique
 #   4 it compiles     no engine or shader error, and a planted GLSL mistake is seen
 # The live vertex() text runs on the CPU (tools/ci/vertex_probe.gd), and normalize() of nothing is NaN, as on a GPU. Rows 1 and 2
 # run again on copies with a mistake planted and must fail there. Needs no built hulls and no GPU.
@@ -16,6 +17,7 @@ const BUILD_ASSETS := preload("res://render/build_assets.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const SURF := preload("res://render/look_hull_surface.gd")
 const LOOK := preload("res://render/look.gd")
+const DEAD := preload("res://render/dead_wreck.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const FX := preload("res://fx/fx.gd")
 
@@ -247,13 +249,15 @@ func _tex(col: Color) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-func _paint(faction: String, bent := false) -> BaseMaterial3D:
+func _paint(faction: String, bent := false, extras := {}) -> BaseMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.resource_name = FACTIONS[faction] + "_hull"
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.albedo_texture = _tex(Color(0.4, 0.42, 0.45))
 	m.normal_enabled = true
 	m.normal_texture = _tex(Color(0.5, 0.5, 1.0))
+	if not extras.is_empty():
+		m.set_meta("extras", extras)
 	var fitted := LOOK.fitted(LOOK.hull(m, faction, true), 14.5) as BaseMaterial3D
 	if bent:
 		fitted.bent_normal_enabled = true
@@ -261,12 +265,33 @@ func _paint(faction: String, bent := false) -> BaseMaterial3D:
 	return fitted
 
 
-func _skin(faction: String, bent := false) -> ShaderMaterial:
-	return SURF.wrap(_paint(faction, bent)) as ShaderMaterial
+func _skin(faction: String, bent := false, extras := {}) -> ShaderMaterial:
+	return SURF.wrap(_paint(faction, bent, extras)) as ShaderMaterial
+
+
+func _writes(code: String, pattern: String) -> bool:
+	var bare := RegEx.create_from_string("//[^\\n]*").sub(code, "", true)
+	return RegEx.create_from_string(pattern).search(bare) != null
 
 
 func _writes_light(code: String) -> bool:
-	return RegEx.create_from_string("\\bANISOTROPY(?:_FLOW)?\\s*=").search(RegEx.create_from_string("//[^\\n]*").sub(code, "", true)) != null
+	return _writes(code, "\\bANISOTROPY(?:_FLOW)?\\s*[-+*/]?=(?!=)")
+
+
+func _writes_coat(code: String) -> bool:
+	return _writes(code, "\\bCLEARCOAT(?:_ROUGHNESS)?\\s*[-+*/]?=(?!=)")
+
+
+func _writes_back(code: String) -> bool:
+	return _writes(code, "\\bBACKLIGHT\\s*[-+*/]?=(?!=)")
+
+
+func _writes_rim(code: String) -> bool:
+	return _writes(code, "\\bRIM(?:_TINT)?\\s*[-+*/]?=(?!=)")
+
+
+func _feat_flags(code: String) -> Array:
+	return [_writes_rim(code), _writes_coat(code), _writes_back(code), _writes_light(code)]
 
 
 func _check_every_shader() -> void:
@@ -276,20 +301,34 @@ func _check_every_shader() -> void:
 	var bank := BUILD_ASSETS.collect_production_shaders()
 	var seen := 0
 	var aniso_bank := PackedStringArray()
+	var dup_labels := PackedStringArray()
+	var seen_labels := {}
+	var checked_verts := {}
 	var bad := PackedStringArray()
 	for code: String in bank:
-		if _writes_light(code): aniso_bank.append(str(bank[code]))
+		var lbl := str(bank[code])
+		if seen_labels.has(lbl): dup_labels.append(lbl)
+		seen_labels[lbl] = true
+		if _writes_light(code): aniso_bank.append(lbl)
 		if not code.contains("uniform vec4 hull_albedo"): continue
 		seen += 1
 		var mat := ShaderMaterial.new()
 		mat.shader = Shader.new()
 		mat.shader.code = code
+		if mat.shader.get_shader_uniform_list().is_empty():
+			bad.append("%s (compile failed)" % lbl)
+			continue
+		var frag_at := code.find("void fragment()")
+		var vkey := code.substr(0, frag_at) if frag_at > 0 else code
+		if checked_verts.has(vkey): continue
+		checked_verts[vkey] = true
 		note = ""
-		if not whole.call(mat): bad.append("%s (%s)" % [bank[code], note])
+		if not whole.call(mat): bad.append("%s (%s)" % [lbl, note])
+	_check(dup_labels.is_empty(), "3 every shader: zero duplicate shader bank labels (%d) %s" % [dup_labels.size(), dup_labels.slice(0, 3)])
 	_check(aniso_bank.is_empty(),
 		"3 every shader: zero default bank shaders write ANISOTROPY (%d) %s" % [aniso_bank.size(), aniso_bank.slice(0, 3)])
 	_check(seen >= 40 and bad.is_empty(),
-		"3 every shader: %d hull exterior bank shaders keep the guard and %d lose a frame %s" % [seen, bad.size(), bad.slice(0, 3)])
+		"3 every shader: %d hull exterior bank shaders compile and keep the guard (%d bad) %s" % [seen, bad.size(), bad.slice(0, 3)])
 	for trial in [false, true]:
 		OS.set_environment(SURF.ENV_STAGE1, "1" if trial else "0")
 		for faction: String in FACTIONS:
@@ -343,6 +382,86 @@ func _check_every_shader() -> void:
 	var bare_val: Variant = bare_dmg.get_shader_parameter("hull_aniso")
 	_check(_writes_light(bare_dmg.shader.code) and (bare_val is float or bare_val is int) and float(bare_val) > 0.0 and whole.call(bare_dmg),
 		"3 every shader: standalone ShaderMaterial with hull_aniso > 0 keeps ANISOTROPY on damage")
+	_check_opt_in_features(whole)
+
+
+func _check_opt_in_features(whole: Callable) -> void:
+	# Issue 4979: all 16 bitmasks produce distinct suffixes and distinct shader texts.
+	var suffixes := {}
+	var codes := {}
+	for mask in 16:
+		suffixes[HULL.feature_suffix(mask)] = true
+		codes[HULL.exterior_code(false, false, mask)] = true
+	_check(suffixes.size() == 16 and codes.size() == 16,
+		"3 opt-in features: all 16 bitmasks yield unique suffixes (%d) and shader texts (%d)" % [suffixes.size(), codes.size()])
+	# Zero-feature base templates and wrapped zero-feature hull omit RIM, CLEARCOAT, BACKLIGHT and ANISOTROPY everywhere.
+	var zero_bad := PackedStringArray()
+	for pair in [["EXTERIOR", HULL.EXTERIOR], ["alpha", HULL.exterior_alpha_code()],
+		["bent", HULL.exterior_bent_normal_code(false)], ["intact", HULL.intact_code(false)]]:
+		if _feat_flags(pair[1]) != [false, false, false, false]:
+			zero_bad.append("%s=%s" % [pair[0], str(_feat_flags(pair[1]))])
+	var zero_hull := _skin("glasswrights", false, {"authored_look": 1, "coat": 0.0})
+	var zero_dmg := HULL.damage_material(zero_hull, Transform3D.IDENTITY, {}, 9.5, false)
+	var zero_wreck := HULL.damage_material(zero_hull, Transform3D.IDENTITY, {}, 9.5, false, true)
+	var zero_wcopy := HULL.wreck_copy_shader(zero_dmg.shader)
+	var zero_cold := DEAD.cold_code(zero_wreck.shader.code)
+	for pair in [["zero intact", zero_hull.shader.code], ["zero damage", zero_dmg.shader.code],
+		["zero wreck", zero_wreck.shader.code], ["zero wreck copy", zero_wcopy.code], ["zero cold wreck", zero_cold]]:
+		if _feat_flags(pair[1]) != [false, false, false, false]:
+			zero_bad.append("%s=%s" % [pair[0], str(_feat_flags(pair[1]))])
+	# Enabled flags at zero value must also omit all four compile-time writes.
+	var ez := StandardMaterial3D.new()
+	ez.rim_enabled = true; ez.rim = 0.0
+	ez.clearcoat_enabled = true; ez.clearcoat = 0.0
+	ez.backlight_enabled = true; ez.backlight = Color(0.0, 0.0, 0.0, 1.0)
+	ez.anisotropy_enabled = true; ez.anisotropy = 0.0
+	var ez_dmg := HULL.damage_material(ez, Transform3D.IDENTITY, {}, 9.5, false)
+	if _feat_flags(ez_dmg.shader.code) != [false, false, false, false]:
+		zero_bad.append("enabled_zero=%s" % [str(_feat_flags(ez_dmg.shader.code))])
+	_check(zero_bad.is_empty() and whole.call(zero_hull) and whole.call(zero_dmg) and whole.call(zero_wreck),
+		"3 opt-in features: zero-feature intact/damage/wreck/cold paths omit RIM/CLEARCOAT/BACKLIGHT/ANISOTROPY %s" % [zero_bad])
+	# Faction feature parity: [rim, coat, back, aniso] across intact, damage, fixed wreck and wreck copy.
+	var expect := [
+		["sunward", {}, [true, false, false, false]],
+		["glasswrights", {}, [false, true, false, false]],
+		["meridian", {}, [true, true, false, false]],
+		["chorus", {}, [true, true, true, false]],
+		["eclipse", {"authored_look": 1, "coat": 0.0}, [true, false, false, false]],
+	]
+	var fac_bad := PackedStringArray()
+	for row in expect:
+		var skin := _skin(row[0], false, row[1])
+		var organic: bool = row[0] == "chorus"
+		var dmg := HULL.damage_material(skin, Transform3D.IDENTITY, {}, 9.5, organic)
+		var wreck := HULL.damage_material(skin, Transform3D.IDENTITY, {}, 9.5, organic, true)
+		var wcopy := HULL.wreck_copy_shader(dmg.shader)
+		for pair in [["intact", skin.shader.code], ["dmg", dmg.shader.code], ["wreck", wreck.shader.code], ["wcopy", wcopy.code]]:
+			if _feat_flags(pair[1]) != row[2]:
+				fac_bad.append("%s/%s got=%s want=%s" % [row[0], pair[0], str(_feat_flags(pair[1])), str(row[2])])
+		if row[0] == "glasswrights" and not dmg.shader.code.contains(HULL.GLASS_COAT_LINE):
+			fac_bad.append("glasswrights missing GLASS_COAT_LINE")
+	_check(fac_bad.is_empty(), "3 opt-in features: faction feature parity across intact/damage/wreck %s" % [fac_bad.slice(0, 4)])
+	# All 4 enabled together + standalone ShaderMaterial promotion.
+	var full := _paint("meridian")
+	full.backlight_enabled = true; full.backlight = Color(0.3, 0.1, 0.08)
+	full.anisotropy_enabled = true; full.anisotropy = 0.5
+	var full_skin := SURF.wrap(full) as ShaderMaterial
+	var full_dmg := HULL.damage_material(full_skin, Transform3D.IDENTITY, {}, 9.5, false)
+	var full_wreck := HULL.damage_material(full_skin, Transform3D.IDENTITY, {}, 9.5, false, true)
+	var full_wcopy := HULL.wreck_copy_shader(full_dmg.shader)
+	var full_ok := true
+	for m in [full_skin, full_dmg, full_wreck]:
+		full_ok = full_ok and _feat_flags(m.shader.code) == [true, true, true, true] and not m.shader.get_shader_uniform_list().is_empty() and whole.call(m)
+	full_ok = full_ok and full_wcopy != null and _feat_flags(full_wcopy.code) == [true, true, true, true] and not full_wcopy.get_shader_uniform_list().is_empty()
+	var bare_all := ShaderMaterial.new()
+	bare_all.shader = HULL.shared_shader(HULL.EXTERIOR, "exterior")
+	bare_all.set_shader_parameter("hull_rim", 0.2)
+	bare_all.set_shader_parameter("hull_coat", 0.3)
+	bare_all.set_shader_parameter("hull_back", Color(0.2, 0.1, 0.1))
+	bare_all.set_shader_parameter("hull_aniso", 0.4)
+	var bare_all_dmg := HULL.damage_material(bare_all, Transform3D.IDENTITY, {}, 9.5, false)
+	full_ok = full_ok and _feat_flags(bare_all_dmg.shader.code) == [true, true, true, true] and not bare_all_dmg.shader.get_shader_uniform_list().is_empty()
+	_check(full_ok, "3 opt-in features: enabled RIM/CLEARCOAT/BACKLIGHT/ANISOTROPY restore cleanly on intact, damage, wreck and standalone paths")
 
 
 func _run() -> void:

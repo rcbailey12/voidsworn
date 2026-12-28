@@ -392,7 +392,7 @@ def fine_details(maps, out):
             else:
                 base_roughness = pixels[...,1]-(.14 if zone == 'dark' else 0)
                 pixels[...,0] *= 1-residue*.45
-                pixels[...,1] = np.clip(base_roughness+residue*.28+streak*.30-scuffs*.25,.52,.92)
+                pixels[...,1] = np.clip(base_roughness+residue*.28+streak*.30-scuffs*.25,.22,.92)
             final = PS.new_image('T2_detail_'+zone+'_'+channel, RES, channel == 'albedo')
             final.pixels.foreach_set(pixels.ravel())
             PS.save(final, str(out), final.name)

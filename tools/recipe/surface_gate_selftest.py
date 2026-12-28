@@ -78,6 +78,8 @@ def fixture(folder, defect):
         doc['nodes'][0]['rotation'] = [1, 0, 0, 0]
     if defect == 'scaled':
         doc['materials'][0]['normalTexture']['scale'] = .1
+    if defect == 'tinted':
+        doc['materials'][0]['pbrMetallicRoughness']['baseColorFactor'] = [0.25, 0.25, 0.25, 1.0]
     if defect in ('overlap', 'third'):
         mesh('flank', pos, uv, normals)
     if defect == 'third':
@@ -117,6 +119,15 @@ def fixture(folder, defect):
         orm[:, :, 1] += ((np.indices((SIZE, SIZE)).sum(0) % 2) * (32 if defect == 'noise' else 7)).astype('uint8')
     if defect == 'black':
         base[:] = 38
+    if defect == 'empty':
+        base[32:96, 32:96] = 1
+    if defect == 'tinted':
+        base[:] = 60
+    if defect == 'bright_metal':
+        orm[:, :SIZE // 2, 1], orm[:, :SIZE // 2, 2] = 76, 230
+        orm[:, SIZE // 2:, 1], orm[:, SIZE // 2:, 2] = 179, 26
+    if defect == 'clay_pbr':
+        orm[:, :, 1], orm[:, :, 2] = 191, 26
     if defect in ('bump', 'mirrored', 'scaled'):
         normal[:, :, 0] = 145
     Image.fromarray(base).save(folder / 'base.png', format='JPEG' if defect == 'lossy' else 'PNG')
@@ -351,7 +362,37 @@ def main():
         curve = tmp / 'curve.json'
         curve.write_text('[[0,0],[1,3]]')
         run(folder, 'clean', ['c26_median'], ['--size-curve', str(curve)])
+        check_effective_and_bright_metal(tmp)
         detail(tmp)
+
+
+def check_effective_and_bright_metal(tmp):
+    folder = tmp / 'PbrProbe'
+    # Effective albedo: raw PNG > 39 darkened by linear baseColorFactor=0.25 reports eff_luma < 39.
+    tinted = run(folder, 'tinted')
+    assert tinted['near_black_pct'] == 0 and tinted['effective_near_black_pct'] == 100
+    assert tinted['raw_luma_median'] == 60.0 and tinted['effective_luma_median'] < 39.0
+    assert np.allclose(tinted['base_color_factor'], [0.25, 0.25, 0.25])
+    # Dark factions make near_black_pct report-only while keeping empty_texel_pct (<= 1) a hard failure.
+    for fac in ('eclipse', 'deathless', 'hullbreakers', 'corsair', 'meridian', 'hegemony'):
+        (folder / 'manifest_entry.json').write_text(json.dumps(dict(faction=fac)))
+        dark = run(folder, 'black')
+        assert dark['near_black_pct'] == 100 and dark['empty_texel_pct'] == 0
+        run(folder, 'empty', ['empty_texel_pct'])
+    for fac in ('sunward', 'glasswrights', 'chorus'):
+        (folder / 'manifest_entry.json').write_text(json.dumps(dict(faction=fac)))
+        run(folder, 'black', ['near_black_pct'])
+        run(folder, 'empty', ['empty_texel_pct', 'near_black_pct'])
+    (folder / 'manifest_entry.json').write_text('{}')
+    # Bright-metal share (R < 0.50 and M > 0.60) and clay detection are report-only and printed on stderr.
+    bm = run(folder, 'bright_metal')
+    assert 45.0 <= bm['bright_metal_pct'] <= 55.0 and bm['rough_p05'] < 0.35 and bm['metal_p95'] > 0.85
+    clay = run(folder, 'clay_pbr')
+    assert clay['bright_metal_pct'] == 0.0 and clay['rough_median'] > 0.70 and clay['metal_median'] < 0.15
+    res = subprocess.run([sys.executable, str(HERE / 'surface_gate.py'), '--strict', str(fixture(folder, 'bright_metal'))],
+                         capture_output=True, text=True)
+    assert res.returncode == 0 and 'bright_metal=' in res.stderr and 'eff<39=' in res.stderr, res.stderr
+    print('PASS effective baseColorFactor, dark-faction report-only, empty-texel guard and bright-metal summary')
 
 
 if __name__ == '__main__':
