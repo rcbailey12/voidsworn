@@ -14,7 +14,7 @@ extends RefCounted
 const LEAF := 64            # triangles per patch
 const GROUP := 32           # patches per group
 const MIN_TRIS := 4096      # surfaces at least this dense use the stand-in (Phase 5E-C: lowered from 20000)
-const CACHE_MAX := 64       # wound stand-ins kept for the session (one per hull surface), least recently used goes first
+const CACHE_MAX := 128      # wound stand-ins kept for the session (one per hull surface), least recently used goes first
 const CUT_MAX := 8          # death-cut stand-ins kept apart from them (a wounded hull's cut rarely repeats; Duet, PR 3093)
 const LOD_CACHE_MAX := 256  # decoded surface LOD maps kept for the session (weak-ref keyed to source ArrayMesh)
 const SOUP_MAX := 1500000   # lifted overlay vertices kept across every stand-in (about 36 MB), least recently used out
@@ -252,9 +252,9 @@ static func lanes_on() -> bool:
 
 # Run work(0 .. count - 1), on the death cut's free lanes when called from a worker (fx_death's lane budget, so Jolt and
 # the cuts keep theirs), else one after another here. Each call writes only its own slot, so the order of the lanes
-# never changes the result.
-static func run_chunks(work: Callable, count: int, label: String) -> void:
-	if count <= 1 or serial or not lanes_on() or WorkerThreadPool.get_caller_task_id() < 0:
+# never changes the result. always: on free lanes whatever VS_DESTRUCT_LANES says (issue 4952: a stand-in's own build).
+static func run_chunks(work: Callable, count: int, label: String, always := false) -> void:
+	if count <= 1 or serial or not (always or lanes_on()) or WorkerThreadPool.get_caller_task_id() < 0:
 		for k in count:
 			work.call(k)
 		return
@@ -341,8 +341,8 @@ class Stand extends RefCounted:
 # by the source mesh and surface, so every ship of a hull shares one (Duet, PR 3093: the pose differs between ships by
 # float rounding). sd["stand_slack"] is how far this ship's positions can sit from the stand-in's: gather() widens every
 # bound by it, so the answer stays exact. A pose further off than a rounding error gets a stand-in of its own.
-# Null when the build failed: the caller takes the plain path.
-static func stand_for(sd: Dictionary, P: PackedVector3Array, idx: PackedInt32Array) -> Stand:
+# Null when the build failed: the caller takes the plain path. lanes: a missing stand-in is built on the cut's free lanes.
+static func stand_for(sd: Dictionary, P: PackedVector3Array, idx: PackedInt32Array, lanes := true) -> Stand:
 	var mesh: Variant = sd.get("mesh")
 	var xf: Transform3D = sd.get("xf", Transform3D())
 	var mesh_id: int = (mesh as Object).get_instance_id() if mesh is Object else 0
@@ -353,12 +353,12 @@ static func stand_for(sd: Dictionary, P: PackedVector3Array, idx: PackedInt32Arr
 	if n_raw is PackedVector3Array:
 		N = n_raw
 	var nb := xf.basis.inverse().transposed()
-	var st := _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf)
+	var st := _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf, Callable(), lanes)
 	var slack := slack_for(st, xf) if not is_same(st, null) else 0.0
 	if not is_same(st, null) and slack > st.span * 1e-3:
 		key = key.duplicate()   # the cache's order list may hold the first key itself: never change it in place
 		key.append(xf)   # a real second pose of the same mesh (a moving part): its own stand-in, exact
-		st = _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf)
+		st = _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf, Callable(), lanes)
 		slack = 0.0
 	sd["stand_slack"] = slack
 	return st
@@ -377,8 +377,10 @@ static func slack_for(st: Stand, xf: Transform3D) -> float:
 # Only builds of the same key wait for each other (two ships of one hull wounded together share the first build); a
 # different hull's build never waits on this one (Artoo, PR 3093). holder: the object whose life the entry follows (the
 # source mesh), or null to keep it for the session. Null when the build failed (no waiter hangs on it).
+# Issue 4952: waiting on another builder cannot deadlock. A builder holds its own key's mutex only, asks for no other key
+# and joins no pool task: its helpers lock nothing here, and with every pool thread waiting on it, it runs all the work.
 static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array, P: PackedVector3Array, idx: PackedInt32Array,
-		N: PackedVector3Array, nb: Basis, holder: Variant, xf := Transform3D(), on_reserved := Callable()) -> Stand:
+		N: PackedVector3Array, nb: Basis, holder: Variant, xf := Transform3D(), on_reserved := Callable(), lanes := false) -> Stand:
 	_mutex.lock()
 	var generation := _gen
 	while true:
@@ -401,7 +403,7 @@ static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array,
 			_mutex.unlock()
 			if on_reserved.is_valid():
 				on_reserved.call()
-			var st := build(P, idx, N, nb, xf)
+			var st := build(P, idx, N, nb, xf, lanes)
 			_mutex.lock()
 			if generation != _gen or not is_same(_building.get(key), mine):
 				_mutex.unlock()
@@ -469,56 +471,30 @@ static func _morton_table() -> PackedInt64Array:
 	return t
 
 
-static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis, xf := Transform3D()) -> Stand:
-	var t_ms := Time.get_ticks_msec()
-	var st := Stand.new()
-	var nt := idx.size() / 3
-	st.tris = nt
-	st.xf = xf
-	if nt == 0:
-		return st
-	var spread := _morton_table()
-	var nv := P.size()
-	var has_n := N.size() == nv
+# One slice of build()'s vertex pass: [least corner, greatest corner, farthest squared length in the mesh's own frame,
+# turned normals (none without N)].
+static func _vert_block(P: PackedVector3Array, N: PackedVector3Array, nb: Basis, xf: Transform3D, at: Vector2i) -> Array:
+	var part := P.slice(at.x, at.y)
+	var own: PackedVector3Array = part if xf == Transform3D.IDENTITY else xf.affine_inverse() * part
+	var lo := part[0]
+	var hi := part[0]
+	var far := 0.0
+	for i in part.size():
+		var p := part[i]
+		lo = lo.min(p)
+		hi = hi.max(p)
+		far = maxf(far, own[i].length_squared())
 	var NR := PackedVector3Array()
-	if has_n:
-		NR.resize(nv)
-	var lo := P[0]
-	var hi := P[0]
-	var rmax2 := 0.0
-	if xf == Transform3D.IDENTITY:
-		if has_n:
-			for i in nv:
-				var p := P[i]
-				lo = lo.min(p)
-				hi = hi.max(p)
-				rmax2 = maxf(rmax2, p.length_squared())
-				NR[i] = (nb * N[i]).normalized()
-		else:
-			for i in nv:
-				var p := P[i]
-				lo = lo.min(p)
-				hi = hi.max(p)
-				rmax2 = maxf(rmax2, p.length_squared())
-	else:
-		var inv := xf.affine_inverse()
-		if has_n:
-			for i in nv:
-				var p := P[i]
-				lo = lo.min(p)
-				hi = hi.max(p)
-				rmax2 = maxf(rmax2, (inv * p).length_squared())
-				NR[i] = (nb * N[i]).normalized()
-		else:
-			for i in nv:
-				var p := P[i]
-				lo = lo.min(p)
-				hi = hi.max(p)
-				rmax2 = maxf(rmax2, (inv * p).length_squared())
-	var span := (hi - lo).max(Vector3.ONE * 1e-6)
-	st.span = span.length()
-	st.rmax = sqrt(rmax2)
-	var sc := Vector3(1023.0, 1023.0, 1023.0) / span
+	if not N.is_empty():
+		NR.resize(part.size())
+		for i in part.size():
+			NR[i] = (nb * N[at.x + i]).normalized()
+	return [lo, hi, far, NR]
+
+
+# One slice of its triangles: each one's Morton code above its id.
+static func _code_block(P: PackedVector3Array, idx: PackedInt32Array, spread: PackedInt64Array, lo: Vector3, sc: Vector3,
+		at: Vector2i) -> PackedInt64Array:
 	var lox := lo.x
 	var loy := lo.y
 	var loz := lo.z
@@ -526,8 +502,8 @@ static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3
 	var scy := sc.y
 	var scz := sc.z
 	var codes := PackedInt64Array()
-	codes.resize(nt)
-	for t in nt:
+	codes.resize(at.y - at.x)
+	for t in range(at.x, at.y):
 		var t3 := t * 3
 		var a := P[idx[t3]]
 		var b := P[idx[t3 + 1]]
@@ -536,24 +512,25 @@ static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3
 		var qy := clampi(int(((a.y + b.y + c.y) * (1.0 / 3.0) - loy) * scy), 0, 1023)
 		var qz := clampi(int(((a.z + b.z + c.z) * (1.0 / 3.0) - loz) * scz), 0, 1023)
 		var mcode: int = spread[qx] | (spread[qy] << 1) | (spread[qz] << 2)
-		codes[t] = (mcode << 32) | t
-	codes.sort()
-	var order := PackedInt32Array()
-	order.resize(nt)
-	for i in nt:
-		order[i] = int(codes[i] & 0xFFFFFFFF)
-	st.order = order
-	var nleaf := (nt + LEAF - 1) / LEAF
-	st.nleaf = nleaf
-	st.leaf_cen.resize(nleaf)
-	st.leaf_rad.resize(nleaf)
-	st.leaf_e2.resize(nleaf)
-	st.leaf_axis.resize(nleaf)
-	st.leaf_cos.resize(nleaf)
+		codes[t - at.x] = (mcode << 32) | t
+	return codes
+
+
+# One slice of its patches, in a stand-in that holds only their bounds. NR: every vertex's turned normal, or none.
+static func _leaf_block(P: PackedVector3Array, idx: PackedInt32Array, order: PackedInt32Array, NR: PackedVector3Array,
+		at: Vector2i) -> Stand:
+	var st := Stand.new()
+	var nt := order.size()
+	var has_n := not NR.is_empty()
+	st.leaf_cen.resize(at.y - at.x)
+	st.leaf_rad.resize(at.y - at.x)
+	st.leaf_e2.resize(at.y - at.x)
+	st.leaf_axis.resize(at.y - at.x)
+	st.leaf_cos.resize(at.y - at.x)
 	var tn := PackedVector3Array()
 	tn.resize(LEAF)
-	for l in nleaf:
-		var s := l * LEAF
+	for l in at.y - at.x:
+		var s := (at.x + l) * LEAF
 		var e := mini(s + LEAF, nt)
 		var a0 := P[idx[order[s] * 3]]
 		var blo := a0
@@ -588,6 +565,67 @@ static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3
 			cmin = minf(cmin, tn[k].dot(ax))
 		st.leaf_axis[l] = ax
 		st.leaf_cos[l] = cmin
+	return st
+
+
+# Issue 4952: the vertices, triangles and patches go in slices, on the cut's free lanes when asked (lanes), and are joined
+# in slice order, so the stand-in is the one a single pass makes, to the bit. The sort and the groups stay in one piece.
+static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis, xf := Transform3D(), lanes := false) -> Stand:
+	var t_ms := Time.get_ticks_msec()
+	var st := Stand.new()
+	var nt := idx.size() / 3
+	st.tris = nt
+	st.xf = xf
+	if nt == 0:
+		return st
+	var spread := _morton_table()
+	var nv := P.size()
+	var normals := N if N.size() == nv else PackedVector3Array()
+	var nb_v := chunks(nv) if lanes else 1
+	var verts: Array[Array] = []
+	verts.resize(nb_v)
+	run_chunks(func(k: int) -> void: verts[k] = _vert_block(P, normals, nb, xf, slice_of(nv, nb_v, k)), nb_v, "stand vertices", true)
+	var lo := P[0]
+	var hi := P[0]
+	var rmax2 := 0.0
+	var NR := PackedVector3Array()
+	for row: Array in verts:
+		var row_lo: Vector3 = row[0]
+		var row_hi: Vector3 = row[1]
+		var row_far: float = row[2]
+		var row_n: PackedVector3Array = row[3]
+		lo = lo.min(row_lo)
+		hi = hi.max(row_hi)
+		rmax2 = maxf(rmax2, row_far)
+		NR.append_array(row_n)
+	var span := (hi - lo).max(Vector3.ONE * 1e-6)
+	st.span = span.length()
+	st.rmax = sqrt(rmax2)
+	var sc := Vector3(1023.0, 1023.0, 1023.0) / span
+	var nb_t := chunks(nt) if lanes else 1
+	var code_rows: Array[PackedInt64Array] = []
+	code_rows.resize(nb_t)
+	run_chunks(func(k: int) -> void: code_rows[k] = _code_block(P, idx, spread, lo, sc, slice_of(nt, nb_t, k)), nb_t, "stand codes", true)
+	var codes := PackedInt64Array()
+	for row: PackedInt64Array in code_rows:
+		codes.append_array(row)
+	codes.sort()
+	var order := PackedInt32Array()
+	order.resize(nt)
+	for i in nt:
+		order[i] = int(codes[i] & 0xFFFFFFFF)
+	st.order = order
+	var nleaf := (nt + LEAF - 1) / LEAF
+	st.nleaf = nleaf
+	var leaves: Array[Stand] = []
+	leaves.resize(nb_t)
+	run_chunks(func(k: int) -> void: leaves[k] = _leaf_block(P, idx, order, NR, slice_of(nleaf, nb_t, k)), nb_t, "stand leaves", true)
+	for row: Stand in leaves:
+		st.leaf_cen.append_array(row.leaf_cen)
+		st.leaf_rad.append_array(row.leaf_rad)
+		st.leaf_e2.append_array(row.leaf_e2)
+		st.leaf_axis.append_array(row.leaf_axis)
+		st.leaf_cos.append_array(row.leaf_cos)
 	var ngroup := (nleaf + GROUP - 1) / GROUP
 	st.ngroup = ngroup
 	st.group_cen.resize(ngroup)
@@ -874,26 +912,28 @@ static func _soup_evict(target: int) -> void:
 # shares one stand-in across every cut of the session (PR 3049 keeps the cuts themselves). A wounded hull's cut builds its
 # own (still cheaper than the per-triangle plan on a dense hull), kept in a small cache of its own so it never pushes the
 # wound stand-ins out (Duet, PR 3093). No normals: the cut needs none.
-static func stand_for_arrays(vl: PackedVector3Array, idx: PackedInt32Array) -> Stand:
+static func stand_for_arrays(vl: PackedVector3Array, idx: PackedInt32Array, lanes := false) -> Stand:
 	var key := ["cut", hash(vl), hash(idx), vl.size(), idx.size()]
-	return _get_or_build(_cut_cache, _cut_order, CUT_MAX, key, vl, idx, PackedVector3Array(), Basis(), null)
+	return _get_or_build(_cut_cache, _cut_order, CUT_MAX, key, vl, idx, PackedVector3Array(), Basis(), null,
+		Transform3D(), Callable(), lanes)
 
 
 # Each triangle's piece where the plan cannot change across its whole patch (the piece at the patch's centre), else -1:
 # those triangles still ask piece_at themselves. piece_at is fx_death._piece_at. Optional margin inflates leaf radii
 # when a caller welds vertices before testing (fx_death._whole_quads). pts: the plan laid out flat (issue 4326, the plan
-# math's Points; not named as a type, so this script needs no link to that leaf), or null.
+# math's Points; not named as a type, so this script needs no link to that leaf), or null. shared (issue 4952): a pristine
+# surface as stand_for takes it, so the cut and the first wound use one stand-in, or empty for a stand-in of the cut's own.
 static func plan_pieces(vl: PackedVector3Array, idx: PackedInt32Array, plan: Dictionary, piece_at: Callable, margin: float = 0.0,
-		pts: RefCounted = null) -> PackedInt32Array:
+		pts: RefCounted = null, shared := {}, lanes := false) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	if plan.is_empty() or not wants(idx.size() / 3):
 		return out
-	var st := stand_for_arrays(vl, idx)
+	var st := stand_for_arrays(vl, idx, lanes) if shared.is_empty() else stand_for(shared, vl, idx, lanes)
 	if is_same(st, null):
 		return out
 	out.resize(st.tris)
 	out.fill(-1)
-	var pad := maxf(margin, 0.0)
+	var pad := maxf(margin, 0.0) + float(shared.get("stand_slack", 0.0))
 	var fast := not is_same(pts, null)
 	for l in st.nleaf:
 		var c := st.leaf_cen[l]

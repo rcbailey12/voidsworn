@@ -2435,6 +2435,8 @@ const KEY_SNAP := 0.0001
 static func _key_surf(sd: Dictionary) -> Dictionary:
 	var d := sd.duplicate()
 	d.erase("mat")
+	d.erase("stand_mesh")   # issue 4952: where the surface's stand-in is kept, which never changes the cut
+	d.erase("si")
 	if d.get("xf") is Transform3D:
 		var t: Transform3D = d["xf"]
 		d["xf"] = [t.basis.x.snapped(Vector3.ONE * KEY_SNAP), t.basis.y.snapped(Vector3.ONE * KEY_SNAP),
@@ -2693,6 +2695,8 @@ static func park_clean_cut(fx, s) -> void:
 	stock.erase(key)
 	if stock.size() >= fx.STAGE_CUT_STOCK_LIMIT:
 		stock.erase(stock.keys()[0])
+	for sd: Dictionary in job.get("surfs", []):
+		sd.erase("stand_mesh")   # issue 4952: a kept cut holds no hull mesh between battles
 	stock[key] = job
 	s.remove_meta("cut_job")
 
@@ -2772,6 +2776,10 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 						sd["fixture_lens"] = true
 			if _keep_wreck_paint(s.faction) and not sd["interior"]:
 				sd["source_slot"] = Vector2i(mesh_i, si)
+			# Issue 4952: a pristine outer surface shares the wounds' stand-in (_cut_surface); a wounded hull's cut keeps its own.
+			if s.damage_revision == 0 and not sd["interior"] and mi.mesh is ArrayMesh and not BREACH.is_moving_damage_mesh(s, mi):
+				sd["stand_mesh"] = mi.mesh
+				sd["si"] = si
 			# issue 600: the hull plating surface (<code>_hull, RECIPE.md stage 7) tears with the insides under it; only the
 			# parts surfaces carry machines
 			if s.hull.authored and src_mat != null and String(src_mat.resource_name).ends_with("_hull"): sd["skin"] = true
@@ -4987,6 +4995,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		open_wounds = job["open_wounds"]
 	var labelled := not tri_piece.is_empty() or whole_piece >= 0
 	var route_plan := plan
+	# Issue 4952: this cut's own copy, for stand_for writes its slack there. Empty: the stand-in is the cut's own.
+	var shared: Dictionary = {"mesh": sd["stand_mesh"], "si": sd["si"], "xf": xf, "arrays": arr} if sd.has("stand_mesh") else {}
 	var nv: int = v.size()
 	if not plan.is_empty():
 		if sd.has("anchor"):
@@ -5012,7 +5022,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			# Issue 2966 r8 / 4103: whole-part and whole-quad open-bay tearing for Sunward and Meridian.
 			var whole_f: bool = open_bay_faction
 			var pre_margin: float = maxf(float(plan["L"]) * SMALL_PART_WELD, 1e-6) * 2.0 if inside and whole_f else 0.0
-			var pre_rf: PackedInt32Array = PROXY.plan_pieces(vl, idx, sp, _piece_at, pre_margin, PLAN.Points.new(sp) if PLAN.perf6 else null)
+			var pre_rf: PackedInt32Array = PROXY.plan_pieces(vl, idx, sp, _piece_at, pre_margin, PLAN.Points.new(sp) if PLAN.perf6 else null, shared, helpers)
 			var defer_skin := helpers and not inside and not labelled and idx.size() / 3 >= CUT_BLOCK_TRIS * 2
 			route_plan = sp
 			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort, whole_f, pre_rf, defer_skin)
@@ -5023,12 +5033,13 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			idx = rf["idx"]
 			tri_piece = rf["piece"]
 			nv = vl.size()
+			shared = {}   # split along the tears: no longer the source surface
 	var classify_start := Time.get_ticks_usec()
 	var liners: Array[LinerWound] = []
 	if is_sunward_liner:
 		for e: BREACH.Ent in open_wounds:
 			if e.has_cut(): liners.append(LinerWound.new(e))
-	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at, 0.0, PLAN.Points.new(plan) if PLAN.perf6 else null) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
+	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at, 0.0, PLAN.Points.new(plan) if PLAN.perf6 else null, shared, helpers) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
 	var nt := idx.size() / 3
 	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if helpers and not labelled and nt >= CUT_BLOCK_TRIS * 2 else 1
 	var lanes := _reserve_cut_lanes(blocks - 1, true) if blocks > 1 else 0
