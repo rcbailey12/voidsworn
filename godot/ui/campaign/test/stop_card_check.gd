@@ -181,7 +181,7 @@ func _group(id: String) -> Array:
 func _paid(stop: Dictionary) -> Array:
 	var words := str(stop["reward"]).to_lower()
 	var out := []
-	for pair in [["signal", "command"], ["refit", "refit"], ["credits", "coins"], ["biomass", "bio_cost"], ["repairs", "repair"]]:
+	for pair in [["signal", "command"], ["keystone", "command"], ["refit", "refit"], ["credits", "coins"], ["biomass", "bio_cost"], ["repairs", "repair"]]:
 		if words.contains(pair[0]): out.append(pair[1])
 	for i in maxi(stop.get("salvage_offer", []).size(), 1 if words.contains("salvage") else 0): out.append("crate")
 	return out
@@ -202,7 +202,8 @@ func _earned(id: String) -> Dictionary:
 	var won: Dictionary = probe.RUN["reward"]
 	if won.get("stage") == "finale": return out   # the run is won: no signal follows
 	var rw: Dictionary = won["rw"]
-	out["marks"].append({"boon": "command", "mod": "refit", "repair": "repair", "cred": "bio_cost" if c.RUN["fac"] == "chorus" else "coins"}[rw["k"]])
+	out["marks"].append({"boon": "command", "keystone": "command", "mod": "refit", "repair": "repair", "cred": "bio_cost" if c.RUN["fac"] == "chorus" else "coins"}[rw["k"]])
+	out["keystone"] = rw["k"] == "keystone"
 	if rw["k"] == "boon" and n["type"] in FIGHTS: out["core"] = c.PATRONS[rw["p"]]["short"]
 	out["grade"] = c.jt(rw.get("min"))
 	if cfg["kind"] == "elite":
@@ -244,6 +245,9 @@ func _card(id: String, tag: String) -> void:
 	_check(n["type"] in FIGHTS or _outlines().is_empty(), where + ": no ships where the map has none")
 	if n["type"] == "boss": flagships[tag] = _marks()
 	_check(_marks() == earned["marks"], where + ": the marks are what the victory pays (%s, %s)" % [_marks(), earned["marks"]])
+	_check(words.has("Keystone") == earned.get("keystone", false), where + ": only a Keystone pick bears its name")
+	if earned.get("keystone", false):
+		_check(stop["reward"] == "Flagship Keystone" and not stop.has("core_hint"), where + ": the route promises no unrelated Core")
 	_check(words.count("/") == maxi(0, _marks().count("crate") - 1), where + ": a slash between the two of a pair")
 	var diamonds: Array = _on_card(Control).map(func(x): return x.get_meta("mark", &"")).filter(func(m): return m in [&"hunter", &"hunter_hollow"])
 	var sure: StringName = &"hunter" if stop["hunter_certain"] else &"hunter_hollow"
@@ -342,8 +346,12 @@ func _states() -> void:
 	await _walk("the last flagship without him")
 	c.RUN["sector"] = 2
 	await _walk("the second flagship")
+	c.RUN["keystone"] = "L_iron"
+	c.RUN.boons.append({"id": "L_iron", "r": 3})
 	_hunter(0.0, false)
 	await _walk("his second flagship")
+	c.RUN.boons.pop_back()
+	c.RUN.erase("keystone")
 	for key in keep: c.RUN[key] = keep[key]
 	c.RUN["pos"] = start
 	# a hurt fleet and no repair on the way
@@ -399,7 +407,9 @@ func _odd_stops() -> void:
 			await _hover(n["id"])
 			chart._fill_card(n)
 			chart.card.reset_size()
-			_check(not _marks().has("command") and _outlines() == _group(n["id"]), "old save: a %s with reward %s shows its ships and no core (%s)" % [kind, old, _marks()])
+			var guaranteed: bool = kind == "boss"
+			_check(_marks().has("command") == guaranteed and _words().has("Keystone") == guaranteed and _outlines() == _group(n["id"]),
+				"old save: only the flagship guarantees a Keystone with reward %s (%s)" % [old, _marks()])
 			_check(_marks() == _paid(View.stop(c, n)), "old save: the marks are still View.stop's reward")
 		n["rw"] = rw
 	var stop: Dictionary = _ahead("battle")

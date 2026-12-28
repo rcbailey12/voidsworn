@@ -1454,6 +1454,9 @@ func coreProtocolCount(p) -> int:
 
 const KEYSTONE_II := BattleAPI.RulesScript.KEYSTONE_II
 
+func flagshipOffersKeystone() -> bool:
+	return RUN.sector <= 2 and not hasBoon(RUN.get("keystone"))
+
 func keystoneOffer() -> Array:
 	var kit := fleetKit()
 	var pool := []
@@ -5888,7 +5891,7 @@ func rewardFlow(summary: Dictionary) -> void:
 	var flagMoved = flagshipOf() if (jt(fl0) and RUN.get("flagUid") != fl0) else null
 	var extra = ""
 	if cfg["kind"] == "boss" and s <= 2:
-		if not hasBoon(RUN.get("keystone")):
+		if flagshipOffersKeystone():
 			rw = {"k": "keystone"}
 		elif s == 2:
 			RUN["keystoneII"] = true
@@ -6245,8 +6248,10 @@ func ACT_takeBoon(a: String) -> void:
 	if modal_d == null or modal_d["kind"] != "boon": return
 	var offer = or_(W.get("boonOffer"), []); var i = int(a)
 	var o = offer[i] if i >= 0 and i < offer.size() else null
-	if o == null or hasBoon(o.id): return
-	if modal_d.data.get("keystone") == true: RUN["keystone"] = o.id
+	if o == null: return
+	if modal_d.data.get("keystone") == true:
+		if hasBoon(o.id): return
+		RUN["keystone"] = o.id
 	W["boonOffer"] = null
 	changeFleet(_add_boon.bind(o))
 	var ps = [BOONS[o["id"]]["p"]] if jt(BOONS[o["id"]].get("p")) else or_(BOONS[o["id"]].get("duo"), [])
@@ -6302,26 +6307,27 @@ func resumeReward() -> bool:
 	if _is_finale(RUN):
 		_victory_reward()
 		return true
-	var rc = {"kind": R.get("kind")}
+	var rc = {"kind": R.get("kind", "")}
+	var stage = R.get("stage", "")
 	if R.get("node") != null: rc["node"] = R["node"]
 	if jt(R.get("queuedFollowup")): rc["queuedFollowup"] = true
 	# Continue an older victory that has not yet paid the flagship protocol.
-	if R.kind == "boss" and RUN.sector <= 2 and R.stage in ["victory", "salvage", "pick"] and not RUN.has("keystone") \
+	if rc.kind == "boss" and flagshipOffersKeystone() and stage in ["victory", "salvage", "pick"] \
 			and R.get("rw") is Dictionary and R.rw.get("k") == "boon" and not jt(R.rw.get("hunter")):
 		R.rw = {"k": "keystone"}
 		R.boonOffer = null
 	W["rewardCfg"] = rc; W["rw"] = or_(R.get("rw"), {}); W["relicChoice"] = or_(R.get("relics"), []); W["wrecks"] = or_(R.get("wrecks"), [])
 	W["boonOffer"] = R.get("boonOffer"); W["modOffer"] = R.get("modOffer")
 	toast("Picking up your rewards where you left off.")
-	if R["stage"] in ["victory", "salvage"]:
+	if stage in ["victory", "salvage"]:
 		if _auto_salvage(R): saveRun()   # an older save parked on a cash-only salvage wall collects it too
 		R["stage"] = "victory" if W["wrecks"].is_empty() else "salvage"
 		victoryCard(); return true
-	if R["stage"] == "pick":
+	if stage == "pick":
 		# Hunter bonuses resume the same saved offer and reroll state as ordinary picks.
 		if R.get("kind") == "mod" and W["rw"].get("k") == null: W["rw"] = {"k": "mod"}
 		ACT_rewardNext(); return true
-	if R["stage"] == "relic":
+	if stage == "relic":
 		relicStep(); return true
 	promotionsStep(); return true
 func afterBattle() -> void:
