@@ -84,14 +84,13 @@ def main():
     finally:
         P.review.D = saved_design
     window_counts = P.paint_station(objs, maps, textures)
-    after = P.signature(objs)
+    after = P.signature(objs, uniform_scale)
     P.write(out / 'outpost_manifest.json', dict(
         code=OUT_NAME, stage='paint proof', route='station_T2 production functions (production.py)',
         tiles=dict(source=str(a.t2_glb), sha256=hashlib.sha256(Path(a.t2_glb).read_bytes()).hexdigest()) if a.t2_glb
         else 'rebaked through the T2 paint route',
         bounds=P.review.bounds(objs), uniform_scale=uniform_scale, modules=rows, details=details,
-        triangles=sum(v['triangles'] - v['collapsed'] for v in after.values()),
-        inside_triangles=sum(v['triangles'] for v in after.values() if v['inside']),
+        **P.totals(after, True), before_clean=P.totals(after, False),
         lit_window_faces=sum(r['lit_faces'] for r in window_counts), paint_direction=paint_direction,
         maps=dict(resolution=P.RES, tile_world=P.TILE_WORLD),
         stencil_font=stencil,
@@ -125,7 +124,7 @@ def export(root, move, objs, out, rows):
                               export_materials='EXPORT', export_vertex_color='NAME',
                               export_vertex_color_name='T2_geometry_wear', export_all_vertex_colors=False,
                               export_attributes=True)
-    P.clean_export(out / (OUT_NAME + '.glb'), rows)
+    P.clean_export(out / (OUT_NAME + '.glb'), rows, 'outpost_structure')
 
 
 if __name__ == '__main__':

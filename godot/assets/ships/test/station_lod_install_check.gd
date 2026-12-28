@@ -5,7 +5,8 @@ extends SceneTree
 #   the saved cache has real levels: longer switch distances, always fewer triangles than full detail, the last under a quarter;
 #   the control has none, so the levels come from add_lods;
 #   full-detail faces, bounds, surfaces, materials and node transforms equal the control's;
-#   both installers load and call add_lods before generate_scene turns the meshes into runtime meshes.
+#   a station with no levels is refused, and the cache already on disk keeps its exact bytes with no spare copy made;
+#   both installers load, call add_lods before generate_scene turns the meshes into runtime meshes, and save through save_cache.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const INSTALLERS := ["../tools/blender/kits/hegemony_station/install.gd",
@@ -13,6 +14,7 @@ const INSTALLERS := ["../tools/blender/kits/hegemony_station/install.gd",
 
 var source := "user://station_lod_%d.glb" % OS.get_process_id()
 var cache := "user://station_lod_%d.scn" % OS.get_process_id()
+var kept := "user://station_lod_%d_kept.scn" % OS.get_process_id()
 var failures := 0
 
 
@@ -32,6 +34,8 @@ func _finish() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(source))
 	if FileAccess.file_exists(cache):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(cache))
+	if FileAccess.file_exists(kept):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(kept))
 	print("station_lod_install_check: %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(0 if failures == 0 else 1)
 
@@ -114,7 +118,9 @@ func _run() -> void:
 		var file := ProjectSettings.globalize_path("res://").path_join(relative).simplify_path()
 		var code := FileAccess.get_file_as_string(file)
 		var call_at := code.find("add_lods(state)")
-		_report(call_at >= 0 and call_at < code.find("generate_scene(state)"), "%s calls add_lods before generate_scene" % file.get_file())
+		var made_at := code.find("generate_scene(state)")
+		_report(call_at >= 0 and call_at < made_at, "%s calls add_lods before generate_scene" % file.get_file())
+		_report(made_at < code.find("save_cache(node, ") and not "ResourceSaver.save(" in code.substr(made_at), "%s saves only through save_cache" % file.get_file())
 		var script = load(file) if FileAccess.file_exists(file) else null
 		_report(script is GDScript and script.can_instantiate(), "%s loads" % file.get_file())
 		kits.append(script)
@@ -124,8 +130,11 @@ func _run() -> void:
 		return
 	var control := _scene(null)
 	var made := _scene(kits[0])
-	var packed := PackedScene.new()
-	_report(packed.pack(made) == OK and ResourceSaver.save(packed, cache, ResourceSaver.FLAG_COMPRESS) == OK, "the cache is saved")
+	_report(kits[0].save_cache(control, cache) != "" and not FileAccess.file_exists(cache), "a station with no levels makes no cache")
+	_report(kits[0].save_cache(made, cache, kept) == "" and FileAccess.file_exists(cache) and not FileAccess.file_exists(kept), "the first cache is saved, with nothing to keep")
+	var saved := FileAccess.get_sha256(cache)
+	_report(kits[0].save_cache(control, cache, kept) != "" and FileAccess.get_sha256(cache) == saved and not FileAccess.file_exists(kept), "a refused station leaves the cache on disk alone")
+	_report(kits[0].save_cache(made, cache, kept) == "" and FileAccess.get_sha256(kept) == saved, "a good station replaces it and keeps the old one")
 	made.free()
 	var cached := (load(cache) as PackedScene).instantiate() as Node3D
 	var before := control.find_children("*", "MeshInstance3D", true, false)
@@ -142,8 +151,8 @@ func _run() -> void:
 			var paint := b.get_active_material(s)
 			painted = painted and paint != null and paint.resource_name == a.get_active_material(s).resource_name
 		_report(painted, "%s keeps its %d painted surfaces" % [b.name, b.mesh.get_surface_count()])
-		_report(kits[0].lod_levels(a.mesh) == 0 and kits[0].lod_levels(b.mesh) > 0, "%s has levels only with add_lods" % b.name)
 		_report(_levels_shrink(b.mesh as ArrayMesh, 0), "%s has lighter levels at longer switch distances" % b.name)
+	_report(kits[0].lod_levels(control) == 0 and kits[0].lod_levels(cached) > 0, "the saved cache has levels only with add_lods")
 	control.free()
 	cached.free()
 	_finish()

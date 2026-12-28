@@ -17,7 +17,7 @@ from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "hs"))
 import hs_lib as kit
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "recipe"))
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "recipe"))
 from gltf_frame_clean import clean_glb
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

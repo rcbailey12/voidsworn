@@ -122,6 +122,7 @@ pc = root / "Downloads/voidsworn_test"
 repo = Path(os.environ["STATION_REPO"])
 run = root / "station run"
 scripts = Path("tools/blender/kits/hegemony_station")
+cleaner = ("tools/recipe/gltf_frame_clean.py", "tools/recipe/destruct_v2.py")
 mode = os.environ.get("CASE", "")
 def put(file, data):
     file.parent.mkdir(parents=True, exist_ok=True)
@@ -147,6 +148,8 @@ def setup():
     put(src / verifier, "raise AssertionError('wrong verifier')")
     for name in ("install.gd","outpost_install.gd","debris.py","debris_install.gd","debris_check.gd","inspect.gd"):
         put(src / scripts / name, "runtime")
+    for name in cleaner:
+        put(src / name, "runtime")
     for name in ("project.godot", "assets/ships/a4_props.gd", "gen/look.gd"):
         put(src / "godot" / name, "runtime")
     git("add", ".")
@@ -208,7 +211,9 @@ def watchdog():
         assert args[1:] == ["--background", "--factory-startup", "--python-exit-code", "1", "--python",
                             str(gen), "--", "--station", str(t2), "--out", str(out)]
         assert gen.read_text() == "runtime"
-        manifest = dict(palette="neutral", material_source_sha256=digest(t2), generator_sha256=digest(gen))
+        for name in cleaner:
+            assert (work / "pin" / name).read_text() == "runtime", name
+        manifest = dict(palette="neutral", frame_clean=True, material_source_sha256=digest(t2), generator_sha256=digest(gen))
         if mode in manifest: manifest[mode] = "broken"
         put(out / "debris_manifest.json", json.dumps(manifest))
         doc = json.dumps(dict(materials=[dict(name="T2_debris_neutral_paint",
@@ -384,6 +389,7 @@ try {
   for (const mode of ['missing', 'scope', 'author', 'wrongIssue', 'wrongPin']) publish(mode, /No Ryan R547 OK/);
   publish('dirty', /SCRIPT ERROR/);
   for (const mode of ['material_source_sha256', 'generator_sha256']) publish(mode, /Debris manifest hash mismatch/);
+  publish('frame_clean', /Debris was not frame cleaned/);
   publish('tag', /neutral debris material/);
   publish('kit', /exit status 7/);
   publish('modified', /changed during readback/);

@@ -1,6 +1,6 @@
 """Issue 4964: every station, bay, map prop and wreck exporter cleans its GLB (pure Python + NumPy, no Blender).
 Each exporter's own export function runs against a stub bpy whose glTF exporter writes a GLB with planted faults."""
-import ast, contextlib, io, json, struct, sys, tempfile, types, unittest
+import ast, contextlib, io, json, re, shutil, struct, sys, tempfile, types, unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 import numpy as np
@@ -10,15 +10,16 @@ import destruct_v2 as D2, gltf_frame_clean as GFC
 
 PNG = b'\x89PNG\r\n\x1a\n' + bytes(range(9))
 FULL, KEPT = 5, 3  # triangles per node before and after
+corners = lambda gap: [[-1, -1, 0], [0, -1, 0], [0, 0, 0], [-1, 0, 0], [0, gap, 0]]  # corners 2 and 4 share one place, or sit gap apart
 
 
-def dirty(path, names):
+def dirty(path, names, gap=0, scale=1):
     """Per node: a rigged, painted surface (two good faces, one collapsed) and one with no UVs, tangents or material (one and one)."""
     g = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[0])], materials=[dict(name='paint')], accessors=[], bufferViews=[],
-             meshes=[], buffers=[{}], nodes=[dict(name='root', extras=dict(kit='k', joints_json='{"core": [1]}'), children=[1])])
+             meshes=[], buffers=[{}], nodes=[dict(name='root', scale=[scale] * 3, extras=dict(kit='k', joints_json='{"core": [1]}'), children=[1])])
     W = D2.Writer(g, b''); f4 = lambda rows, kind: W.add(np.array(rows, 'f4'), 5126, kind, minmax=kind == 'VEC3')
     g['nodes'].append(dict(name='pivot', translation=[0, 2, 0], rotation=[0, 0, .6, .8], children=[]))
-    pos = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [1, 1, 0]]  # corners 2 and 4 share one place
+    pos = corners(gap)
     for i, name in enumerate(names):
         paint = W.add(np.arange(20).reshape(5, 4) * 3000 + i, 5123, 'VEC4'); g['accessors'][paint]['normalized'] = True
         skin = dict(POSITION=f4(pos, 'VEC3'), NORMAL=f4([[0, 0, 1]] * 5, 'VEC3'), COLOR_0=paint, TEXCOORD_0=f4(np.arange(10).reshape(5, 2) / 9, 'VEC2'),
@@ -38,13 +39,13 @@ def read(path):
     d = Path(path).read_bytes(); n = struct.unpack_from('<I', d, 12)[0]; assert struct.unpack_from('<I', d, 8)[0] == len(d); return json.loads(d[20:20 + n]), d[28 + n:]
 
 
-def exporter(rel, names, **stubs):
+def exporter(rel, names, base=BLENDER, **stubs):
     """Run the real file up to its last function, so nothing builds. Its imports and the clean_glb it binds are the real ones."""
     bpy = MagicMock(); bpy.ops.export_scene.gltf.side_effect = lambda filepath, **_: (dirty(filepath, names), {'FINISHED'})[1]
-    path = BLENDER / rel; tree = ast.parse(path.read_text(encoding='utf-8')); last = max(i for i, n in enumerate(tree.body) if isinstance(n, ast.FunctionDef))
+    path = base / rel; tree = ast.parse(path.read_text(encoding='utf-8')); last = max(i for i, n in enumerate(tree.body) if isinstance(n, ast.FunctionDef))
     mod = types.ModuleType(path.stem); mod.__file__ = str(path); blender = {m: MagicMock() for m in ('bmesh', 'mathutils', 'mathutils.bvhtree', 'mathutils.geometry')}
     with patch.dict(sys.modules, dict(blender, bpy=bpy)), patch.object(sys, 'path', [str(path.parent), *(p for p in sys.path if Path(p) != HERE)]), patch.object(sys, 'argv', ['x']):
-        sys.modules.pop('gltf_frame_clean')  # the exporter must find it by its own path line
+        for m in ('gltf_frame_clean', 'destruct_v2'): sys.modules.pop(m)  # the exporter must find them by its own path line
         exec(compile(ast.Module(tree.body[:last + 1], []), str(path), 'exec'), mod.__dict__)
     vars(mod).update(stubs); return mod, bpy
 
@@ -77,22 +78,40 @@ class NonShipExport(unittest.TestCase):
     def test_station_and_outpost_match_their_reports(self):
         move = MagicMock(); objs = [types.SimpleNamespace(parent=p, data=MagicMock(), select_set=MagicMock()) for p in (move, None)]
         for ob in objs: ob.copy = lambda ob=ob: ob
-        rows = {'core|trim|False': dict(triangles=6, collapsed=3), 'arm|edge|False': dict(triangles=4, collapsed=1)}; wrong = {'x': dict(collapsed=3)}
+        rows = {'core|trim|False': dict(collapsed=2), 'arm|edge|False': dict(collapsed=0), 'arm|edge|False|moving': dict(collapsed=2)}
+        wrong = dict(rows, **{'core|trim|False': dict(collapsed=4), 'arm|edge|False|moving': dict(collapsed=0)})  # the same total, in the wrong mesh
         mod, bpy = exporter('kits/hegemony_station/production.py', ['T2_structure', 'T2_moving_mesh']); bpy.context.scene.render.fps = 24
         mod.export_station(MagicMock(), move, objs, self.out, rows); self.cleaned('station_T2_review.glb', ['T2_structure', 'T2_moving_mesh'])
         self.assertEqual((self.out / 'station_T2.glb').read_bytes(), (self.out / 'station_T2_review.glb').read_bytes())
         self.assertRaises(RuntimeError, mod.export_station, MagicMock(), move, objs, self.out, wrong)
-        repaired = {k: dict(v) for k, v in rows.items()}; changed, allowed = ['arm|edge|False'], {'arm|edge|False'}; mod.count_clean(rows, repaired, changed, allowed)
-        self.assertEqual(([r['triangles'] for r in rows.values()], sorted(changed), allowed), ([3, 3], sorted(rows), set(rows)))
-        mod, _ = exporter('kits/hegemony_station/outpost_production.py', ['outpost_structure', 'b'])
-        mod.export(MagicMock(), move, objs, self.out, rows); self.cleaned('station_outpost.glb', ['outpost_structure', 'b'])
-        self.assertRaises(RuntimeError, mod.export, MagicMock(), move, objs, self.out, wrong)
+        mod, _ = exporter('kits/hegemony_station/outpost_production.py', ['outpost_structure']); mod.export(MagicMock(), move, objs, self.out, dict(a=rows['core|trim|False']))
+        self.cleaned('station_outpost.glb', ['outpost_structure']); self.assertRaises(RuntimeError, mod.export, MagicMock(), move, objs, self.out, dict(a=dict(collapsed=3)))
 
-    def test_debris_counts_follow_and_the_unpacked_kit_says_it_skipped(self):
-        mod, _ = exporter('kits/hegemony_station/debris.py', []); p = self.out / 'd.glb'; dirty(p, ['T2_a', 'T2_b']); rows = [dict(name=n, triangles=FULL) for n in ('T2_a', 'T2_b')]
-        mod.clean_export(p, rows); self.cleaned('d.glb', ['T2_a', 'T2_b']); self.assertEqual([r['triangles'] for r in rows], [KEPT, KEPT])
-        src = Path(mod.__file__).read_text(encoding='utf-8'); order = [src.index(s) for s in ('export_scene.gltf(', "clean_export(args.out/'station_T2_debris.glb'", 'report = dict(')]; self.assertEqual(order, sorted(order))
-        mod.clean_glb = None; mod.clean_export(p, rows); self.assertIn('DEBRIS FRAME CLEAN SKIPPED', sys.stdout.getvalue())
+    def test_station_report_keeps_source_and_cleaned_counts_apart(self):
+        mod, _ = exporter('kits/hegemony_station/production.py', []); row = lambda n, lost, inside: dict(triangles=n, collapsed=lost, inside=inside)
+        rows = lambda: {'core|rack|True': row(9, 2, True), 'arm|edge|False': row(6, 1, False), 'core|trim|False': row(4, 0, False)}
+        after = dict(rows(), extra=row(5, 1, False)); changed, allowed = ['arm|edge|False'], {'arm|edge|False'}
+        self.assertEqual(mod.count_clean(rows(), rows(), after, changed, allowed), dict(triangles=20, inside_triangles=7, baseline_inside_triangles=7, before_clean=dict(triangles=24, inside_triangles=9)))
+        self.assertEqual(([r['triangles'] for r in after.values()], sorted(changed), allowed), ([7, 5, 4, 4], ['arm|edge|False', 'core|rack|True'], {'arm|edge|False', 'core|rack|True'}))
+
+    def test_report_and_cleaner_agree_on_a_sliver_at_the_limit(self):
+        class Data(list): foreach_get = lambda self, _, out: out.__setitem__(slice(None), np.ravel(self))
+        mod, _ = exporter('kits/hegemony_station/production.py', []); p = self.out / 's.glb'; gap = 9.09e-13  # under 1e-12 as built, over it at the outpost's scale
+        mesh = MagicMock(vertices=Data(corners(gap)), loop_triangles=Data([[0, 1, 2], [2, 4, 3], [0, 2, 3], [0, 1, 2], [2, 3, 4]])); ob = MagicMock(parent=None); ob.evaluated_get.return_value.to_mesh.return_value = mesh
+        ob.__getitem__.side_effect = dict(module='core', zone='trim', inside=False).get
+        for scale, lost in ((1, 2), (1.34, 0)):
+            dirty(p, ['T2_structure'], gap, scale); rows = mod.signature([ob], scale); self.assertEqual([r['collapsed'] for r in rows.values()], [lost])
+            mod.clean_export(p, rows); self.assertEqual(GFC._tris(read(p)[0]), {'T2_structure': FULL - lost})
+
+    def test_debris_is_cleaned_from_every_layout_that_builds_it(self):
+        kit = 'kits/hegemony_station/debris.py'; layouts = [BLENDER]
+        for job in ('publish_station.ps1', 'colab_review_bench.ps1'):  # only the recipe files that job really unpacks
+            pin = self.out / job; bundled = re.findall(r'tools/recipe/\w+\.py', (HERE.parent / 'pc/jobs' / job).read_text(encoding='utf-8')); layouts.append(pin / 'tools/blender')
+            for f in ('tools/blender/' + kit, *bundled): (pin / f).parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(HERE.parents[1] / f, pin / f)
+        for base in layouts:
+            mod, _ = exporter(kit, [], base); p = self.out / 'd.glb'; dirty(p, ['T2_a', 'T2_b']); rows = [dict(name=n, triangles=FULL) for n in ('T2_a', 'T2_b')]
+            mod.clean_export(p, rows); self.cleaned('d.glb', ['T2_a', 'T2_b']); self.assertEqual([r['triangles'] for r in rows], [KEPT, KEPT])
+        src = Path(mod.__file__).read_text(encoding='utf-8'); order = [src.index(s) for s in ('export_scene.gltf(', "clean_export(args.out/'station_T2_debris.glb'", 'report = dict(', 'frame_clean=True,')]; self.assertEqual(order, sorted(order))
 
     def test_bays_props_and_wrecks(self):
         bay, _ = exporter('kits/shipyard_bay/build_bay_kit.py', ['rail', 'tower']); stats = dict(rail=dict(tris=FULL), tower=dict(tris=FULL))

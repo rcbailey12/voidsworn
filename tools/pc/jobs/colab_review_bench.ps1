@@ -187,6 +187,7 @@ def rebuild_debris(fleet, work, t2_hash, check, watchdog, blender):
             "Debris material_source_sha256 differs from verified station_T2.glb")
     require(manifest.get("generator_sha256") == generator_hash == digest(generator),
             "Debris generator_sha256 differs from archived debris.py")
+    require(manifest.get("frame_clean") is True, "Debris was not frame cleaned")
     scene = fleet / "gen/ships/station_T2_debris.scn"
     scene.unlink(missing_ok=True)
     check(str(kit / "debris_install.gd"), [str(glb)], "debris_install.txt", "T2 DEBRIS CACHE INSTALLED")
@@ -607,7 +608,8 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
       $paths += @("$kit/install.gd", "$kit/outpost_install.gd")
       if ($RebuildStationDebris) {
         # debris_check.gd preloads inspect.gd alongside it.
-        $paths += @("$kit/debris.py", "$kit/debris_install.gd", "$kit/debris_check.gd", "$kit/inspect.gd")
+        $paths += @("$kit/debris.py", "$kit/debris_install.gd", "$kit/debris_check.gd", "$kit/inspect.gd",
+                    'tools/recipe/gltf_frame_clean.py', 'tools/recipe/destruct_v2.py')  # debris.py's frame cleaner
       }
       $env:VS_1767_OLD = ''
     }

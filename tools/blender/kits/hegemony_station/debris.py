@@ -11,12 +11,9 @@ import bpy
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
-# publish_station.ps1 and colab_review_bench.ps1 unpack this kit without tools/recipe. The manifest then says uncleaned.
-RECIPE = Path(__file__).resolve().parents[3] / 'recipe'
-clean_glb = None
-if (RECIPE / 'gltf_frame_clean.py').is_file():
-    sys.path.append(str(RECIPE))
-    from gltf_frame_clean import clean_glb
+# publish_station.ps1 and colab_review_bench.ps1 unpack this kit with the two recipe files the cleaner needs.
+sys.path.append(str(Path(__file__).resolve().parents[3] / 'recipe'))
+from gltf_frame_clean import clean_glb
 
 RNG = random.Random(863)
 MATS = {}
@@ -303,9 +300,6 @@ def finish(group, name):
 
 def clean_export(path, rows):
     """Clean the field and keep each piece's count true to it (debris_check.gd compares them)."""
-    if clean_glb is None:
-        print('DEBRIS FRAME CLEAN SKIPPED: this checkout has no tools/recipe/gltf_frame_clean.py', flush=True)
-        return
     dropped = clean_glb(path)
     for row in rows:
         row['triangles'] -= dropped[row['name']]
@@ -392,7 +386,7 @@ def main():
         export_vertex_color='NONE')
     clean_export(args.out/'station_T2_debris.glb', rows)
     report = dict(code='station_T2_debris', pieces=rows, triangles=sum(r['triangles'] for r in rows),
-                  frame_clean=clean_glb is not None,
+                  frame_clean=True,
                   material_source_sha256=hashlib.sha256(args.station.read_bytes()).hexdigest(),
                   generator_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                   palette='neutral' if neutral else 'legacy',
