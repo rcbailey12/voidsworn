@@ -82,34 +82,42 @@ class FrameCleanUnit(unittest.TestCase):
 
     def test_destruct_v2_pipeline_fixes_seam_cuts_interiors_and_exact_w(self):
         ship = json.loads(Path(SHIP).read_text(encoding='utf-8'))
-        with tempfile.TemporaryDirectory(prefix='gfc-v2-') as d:
-            code = CS.build(ship, d); g, blob = D2T.build(d, code); W = D2.Writer(g, blob)
-            for pr in g['meshes'][g['nodes'][0]['mesh']]['primitives']:
-                pos = D2.read(g, blob, pr['attributes']['POSITION']); idx = D2.read(g, blob, pr['indices']).reshape(-1, 3)
-                if 'NORMAL' in pr['attributes']: nrm = D2.read(g, blob, pr['attributes']['NORMAL'])
-                else:
-                    nrm = np.zeros_like(pos); fn = np.cross(pos[idx[:, 1]] - pos[idx[:, 0]], pos[idx[:, 2]] - pos[idx[:, 0]])
-                    for k in range(3): np.add.at(nrm, idx[:, k], fn)
-                    nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12); pr['attributes']['NORMAL'] = W.add(nrm, 5126, 'VEC3', 34962)
-                t0 = np.cross(np.where((np.abs(nrm[:, 1]) < 0.9)[:, None], [0., 1., 0.], [1., 0., 0.]), nrm); t0 /= np.maximum(np.linalg.norm(t0, axis=1, keepdims=True), 1e-12)
-                sgn = np.where(pos[:, 0] > 0.15, 1., -1.)[:, None]; tan = np.column_stack((t0 * sgn, sgn[:, 0])).astype(np.float32)
-                if g['materials'][pr['material']]['name'] == code + '_hull':
-                    bv = len(pos); pos = np.vstack((pos, np.array([[0.1500011, 0.08, 0.0], [-0.25, 0.08, 0.0], [-0.25, 0.08, 0.1]], np.float32)))
-                    nrm = np.vstack((nrm, np.tile([0, 1, 0], (3, 1)).astype(np.float32))); tan = np.vstack((tan, np.array([[1,0,0,1],[-1,0,0,-1],[-1,0,0,-1]], np.float32)))
-                    idx = np.vstack((idx, [[bv, bv + 1, bv + 2], [0, 0, 1]]))
-                    pr['attributes']['POSITION'] = W.add(pos, 5126, 'VEC3', 34962, minmax=True); pr['attributes']['NORMAL'] = W.add(nrm, 5126, 'VEC3', 34962); pr['indices'] = W.add(idx.ravel().astype(np.uint32), 5125, 'SCALAR', 34963)
-                pr['attributes']['TANGENT'] = W.add(tan, 5126, 'VEC4', 34962)
-            blob, st1 = GFC.clean_gltf_frames(g, D2.compact(g, bytes(W.blob))); self.assertEqual(st1['collapsed_dropped'], 1)
-            blob, v2 = D2.apply(g, blob, code, D2T.ROOMS); self.assertGreater(v2['cut_triangles'], 0)
-            interiors = set(g['nodes'][0]['extras']['voidsworn_destruct']['interior_materials']); root_prims = g['meshes'][g['nodes'][0]['mesh']]['primitives']
-            in_prims = [pr for pr in root_prims if g['materials'][pr['material']]['name'] in interiors]; in_tris = [CE.accessor(g, blob, pr['indices']).size for pr in in_prims]
-            self.assertTrue(any(not np.isin(CE.accessor(g, blob, pr['attributes']['TANGENT'])[:, 3], (-1.0, 1.0)).all() for pr in in_prims))
-            sj = Path(d, 'on.json'); sj.write_text(json.dumps(dict(ship, destruct_v2=True)), encoding='utf-8'); D2T.put(d, code, g, blob)
-            rc_mid, probs_mid, _ = _check(str(sj), d); self.assertEqual(rc_mid, 1); self.assertTrue(any('issue 4908' in p for p in probs_mid))
-            blob, st2 = GFC.clean_gltf_frames(g, blob, repair_interior_tangents=True); self.assertTrue(st2['collapsed_dropped'] > 0 and st2['tangents_repaired'] > 0)
-            self.assertEqual([CE.accessor(g, blob, pr['indices']).size for pr in in_prims], in_tris)
-            for pr in root_prims: t = CE.accessor(g, blob, pr['attributes']['TANGENT']); self.assertTrue(np.isfinite(t).all() and np.isin(t[:, 3], (-1.0, 1.0)).all() and np.allclose(np.linalg.norm(t[:, :3], axis=1), 1.0, atol=1e-4))
-            D2T.put(d, code, g, blob); self.assertEqual(_check(str(sj), d)[:2], (0, []))
+        for same_sign_in in (False, True):
+            with self.subTest(same_sign_in=same_sign_in), tempfile.TemporaryDirectory(prefix='gfc-v2-') as d:
+                code = CS.build(ship, d); g, blob = D2T.build(d, code); W = D2.Writer(g, blob)
+                for pr in g['meshes'][g['nodes'][0]['mesh']]['primitives']:
+                    pos = D2.read(g, blob, pr['attributes']['POSITION']); idx = D2.read(g, blob, pr['indices']).reshape(-1, 3)
+                    if 'NORMAL' in pr['attributes']: nrm = D2.read(g, blob, pr['attributes']['NORMAL'])
+                    else:
+                        nrm = np.zeros_like(pos); fn = np.cross(pos[idx[:, 1]] - pos[idx[:, 0]], pos[idx[:, 2]] - pos[idx[:, 0]])
+                        for k in range(3): np.add.at(nrm, idx[:, k], fn)
+                        nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12); pr['attributes']['NORMAL'] = W.add(nrm, 5126, 'VEC3', 34962)
+                    t0 = np.cross(np.where((np.abs(nrm[:, 1]) < 0.9)[:, None], [0., 1., 0.], [1., 0., 0.]), nrm); t0 /= np.maximum(np.linalg.norm(t0, axis=1, keepdims=True), 1e-12)
+                    mat = g['materials'][pr['material']]['name']
+                    if same_sign_in and mat == code + '_inside_skin':  # same w=+1 with 8-deg rotation across x=0.15
+                        ang = np.radians(8.0); t_rot = t0 * np.cos(ang) + np.cross(nrm, t0) * np.sin(ang)
+                        tan = np.column_stack((np.where((pos[:, 0] > 0.15)[:, None], t_rot, t0), np.ones(len(pos)))).astype(np.float32)
+                    else:
+                        sgn = np.where(pos[:, 0] > 0.15, 1., -1.)[:, None]; tan = np.column_stack((t0 * sgn, sgn[:, 0])).astype(np.float32)
+                    if mat == code + '_hull':
+                        bv = len(pos); pos = np.vstack((pos, np.array([[0.1500011, 0.08, 0.0], [-0.25, 0.08, 0.0], [-0.25, 0.08, 0.1]], np.float32)))
+                        nrm = np.vstack((nrm, np.tile([0, 1, 0], (3, 1)).astype(np.float32))); tan = np.vstack((tan, np.array([[1,0,0,1],[-1,0,0,-1],[-1,0,0,-1]], np.float32)))
+                        idx = np.vstack((idx, [[bv, bv + 1, bv + 2], [0, 0, 1]]))
+                        pr['attributes']['POSITION'] = W.add(pos, 5126, 'VEC3', 34962, minmax=True); pr['attributes']['NORMAL'] = W.add(nrm, 5126, 'VEC3', 34962); pr['indices'] = W.add(idx.ravel().astype(np.uint32), 5125, 'SCALAR', 34963)
+                    pr['attributes']['TANGENT'] = W.add(tan, 5126, 'VEC4', 34962)
+                blob, st1 = GFC.clean_gltf_frames(g, D2.compact(g, bytes(W.blob))); self.assertEqual(st1['collapsed_dropped'], 1)
+                blob, v2 = D2.apply(g, blob, code, D2T.ROOMS); self.assertGreater(v2['cut_triangles'], 0)
+                interiors = set(g['nodes'][0]['extras']['voidsworn_destruct']['interior_materials']); root_prims = g['meshes'][g['nodes'][0]['mesh']]['primitives']
+                in_prims = [pr for pr in root_prims if g['materials'][pr['material']]['name'] in interiors]; in_tris = [CE.accessor(g, blob, pr['indices']).size for pr in in_prims]
+                skin_t = CE.accessor(g, blob, next(pr for pr in in_prims if g['materials'][pr['material']]['name'] == code + '_inside_skin')['attributes']['TANGENT'])
+                if same_sign_in: self.assertTrue(np.isin(skin_t[:, 3], (-1.0, 1.0)).all() and not np.allclose(np.linalg.norm(skin_t[:, :3], axis=1), 1.0, atol=1e-4))
+                else: self.assertFalse(np.isin(skin_t[:, 3], (-1.0, 1.0)).all())
+                sj = Path(d, 'on.json'); sj.write_text(json.dumps(dict(ship, destruct_v2=True)), encoding='utf-8'); D2T.put(d, code, g, blob)
+                rc_mid, probs_mid, _ = _check(str(sj), d); self.assertEqual(rc_mid, 1); self.assertTrue(any('issue 4908' in p for p in probs_mid))
+                blob, st2 = GFC.clean_gltf_frames(g, blob, repair_interior_tangents=True); self.assertTrue(st2['collapsed_dropped'] > 0 and st2['tangents_repaired'] > 0)
+                self.assertEqual([CE.accessor(g, blob, pr['indices']).size for pr in in_prims], in_tris)
+                for pr in root_prims: t = CE.accessor(g, blob, pr['attributes']['TANGENT']); self.assertTrue(np.isfinite(t).all() and np.isin(t[:, 3], (-1.0, 1.0)).all() and np.allclose(np.linalg.norm(t[:, :3], axis=1), 1.0, atol=1e-4))
+                D2T.put(d, code, g, blob); self.assertEqual(_check(str(sj), d)[:2], (0, []))
 
     def test_paint_stack_triangulate_skips_clean_and_preserves_normals(self):
         fn = next(n for n in ast.parse((SHARED / 'paint_stack.py').read_text(encoding='utf-8')).body if isinstance(n, ast.FunctionDef) and n.name == 'triangulate_for_tangents')

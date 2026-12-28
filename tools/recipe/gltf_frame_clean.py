@@ -3,7 +3,7 @@ from collections import Counter
 import numpy as np
 import destruct_v2 as D2
 
-FACE_AREA_MIN, FRAME_SIN_MIN, FRAME_LEN_MIN, UNIT_TOL = 1e-12, 1e-3, 0.5, 1e-3  # matches check_export.py
+FACE_AREA_MIN, FRAME_SIN_MIN, FRAME_LEN_MIN, UNIT_TOL = 1e-12, 1e-3, 0.5, 1e-5  # matches check_export.py
 
 def _view(g, buf, acc_i):
     a = g['accessors'][acc_i]; bv = g['bufferViews'][a['bufferView']]
