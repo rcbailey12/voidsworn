@@ -1142,6 +1142,8 @@ static func _critical(R: Object, ship: Dictionary, gun: Dictionary, rear: bool, 
 	var odds := float(R.z0(gun.get("crit"))) + float(R.z0(ship.get("crit"))) + float(R.riderCrit(ship))
 	odds += (15.0 if rear else 0.0) + (float(R.calledCrit()) if called else 0.0)
 	odds += float(R.z0(fx.get("momCrit"))) if float(R.z0(ship.get("hexMoved"))) >= 3.0 else 0.0
+	odds += float(R.z0(fx.get("stillCrit"))) if (not R.jt(ship.get("isSq")) and float(R.z0(ship.get("hexMoved"))) == 0.0) else 0.0
+	odds += float(R.z0(fx.get("sqCrit"))) if R.jt(ship.get("isSq")) else 0.0
 	odds += 10.0 if R.capM3("outShadow") and (R.cmdActive("player", "hunt") or R.jt(ship.get("treeHuntCarry"))) else 0.0
 	if R.capM3("darkKnives") and R.darkKnivesReady(ship, rear):
 		odds = 100.0
