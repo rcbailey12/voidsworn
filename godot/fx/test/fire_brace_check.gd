@@ -97,16 +97,27 @@ func _matrix(i: int) -> void:
 	_check(_sample(release).origin.is_equal_approx(kick), tag + "hold through beam end")
 	var duration := 0.4 if ship.weight <= 1 else (0.65 if ship.weight == 2 else 0.9)
 	var settle := clampf(duration * float(profile.settle), 0.4, 0.9)
+	var overshoot := float(profile.overshoot)
 	var swing := _sample(release + settle * 0.74).origin.z
-	_check(absf(swing + kick.z * float(profile.overshoot)) < 0.0001, tag + "swing past rest")
+	if overshoot == 0.0:
+		_check(kick.z < swing and swing < 0.0, tag + "still returning at 74%")
+	else:
+		_check(absf(swing + kick.z * overshoot) < 0.0001, tag + "swing past rest")
 	_check(_sample(release + settle + 0.001).is_equal_approx(Transform3D.IDENTITY), tag + "settled")
+	var release_delay := release - t
 	var reference: Array[Transform3D] = []
 	for fps: int in [15, 30, 60, 120]:
 		t = fx.now
 		_schedule(i)
 		var index := 0
+		var previous_z := kick.z
 		for frame in range(1, 3 * fps + 1):
-			var pose := _sample(t + float(frame) / fps)
+			var elapsed := float(frame) / fps
+			var pose := _sample(t + elapsed)
+			if overshoot == 0.0 and elapsed >= release_delay:
+				_check(pose.origin.z >= previous_z - 1e-6 and pose.origin.z <= 0.0,
+						tag + "monotonic recovery at %d fps, frame %d" % [fps, frame])
+				previous_z = pose.origin.z
 			if (frame * 15) % fps == 0:
 				if fps == 15:
 					reference.append(pose)

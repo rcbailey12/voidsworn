@@ -2464,8 +2464,11 @@ class FireBrace:
 		if t <= release:
 			return kick
 		var u := (t - release) / settle
-		var stroke := 1.0 - smoothstep(0.0, 1.0, u)
-		if overshoot > 0.0:
+		var stroke: float
+		if overshoot == 0.0:
+			# Ease the remaining fraction down to zero over the full settle time.
+			stroke = smoothstep(0.0, 1.0, 1.0 - u)
+		else:
 			stroke = lerpf(1.0, -overshoot, smoothstep(0.0, 0.74, u)) + overshoot * smoothstep(0.74, 1.0, u)
 		return Transform3D(Basis.IDENTITY, kick.origin * stroke)
 
