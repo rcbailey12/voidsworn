@@ -172,6 +172,7 @@ func _fight(n: int, kind: String, kills: int, opt := {}) -> void:
 				u.sec = {"eng": {"max": 21, "hp": 0, "broken": true}, "mid": {"max": 38, "hp": 38}, "prow": {"max": 26, "hp": 9}}
 			if C.B.has("combat_events"):
 				Records.hit(C.B, Records.source(units[n], {}), u, 17, u.maxHp - u.hp)
+	if opt.has("defeat"): C.B.treeStats = {"vex:A:0:0": 2}
 	var before := C.runRenown()
 	C.seed_rng(7)   # The first lost ship's captain escapes.
 	C.finishBattle("loss" if opt.has("defeat") else "win")
@@ -182,6 +183,7 @@ func _fight(n: int, kind: String, kills: int, opt := {}) -> void:
 		check(C.modal_d.kind == ("defeat_report" if opt.has("defeat") else "victory"), label + ": expected card opens")
 		check(_find("VictoryFleet") == null, label + ": no tiles")
 		check((_find("SpotlightReport") != null) == opt.has("defeat"), label + ": only defeat has a report")
+		if opt.has("defeat"): check(_find("BuildStrip") != null and _labels(_find("BuildStrip")) == ["YOUR BUILD", ui._tree_name("vex:A:0:0"), "x2"], label + ": the lineage count stays on Defeat")
 		return
 	check(C.modal_d.kind == "victory" and C.modal_d.data.summary.kills == kills, label + ": real win")
 	_renown(C.runRenown() - before, label)

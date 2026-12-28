@@ -41,7 +41,7 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 	var title := "Victory" if victory else "Defeat"
 	var heading := Kit.label(title.to_upper(), 40, ui.k, UiF2.TEXT_BRIGHT, GS.sheet_name(), false)
 	var pay_host := v
-	var pills: HBoxContainer = ui.hbox(8)
+	var pills: HBoxContainer = ui.hbox(8) if victory else null
 	if victory:
 		var head: HBoxContainer = ui.hbox(18)
 		head.add_child(heading)
@@ -100,7 +100,7 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 	var report_data := AfterAction.source(sm, R)
 	var rows := AfterAction.fleet_rows(report_data.get("ship_rollups", {}))
 	var report_host: VBoxContainer = v
-	var strip := build_strip(ui, sm) if victory else null
+	var strip := build_strip(ui, sm, not victory)
 	if victory and not rows.is_empty():
 		# One line: what the build did, and the whole report behind one link (issue 4269). An open report takes the next line.
 		var row: HFlowContainer = ui.flow(8)
@@ -147,7 +147,8 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 
 
 # YOUR BUILD: the 3 protocols or lineage skills that fired most, each with its count. The hover lists every one. Null when none fired.
-static func build_strip(ui, sm: Dictionary) -> Control:
+# Defeat asks for all_skills: every lineage skill that acted stays on the face.
+static func build_strip(ui, sm: Dictionary, all_skills := false) -> Control:
 	var C = ui.C
 	var fired := []   # [name, count, icon, colour, 1 for a protocol]
 	for id in sm["boonStats"] if sm.get("boonStats") is Dictionary else {}:
@@ -155,7 +156,8 @@ static func build_strip(ui, sm: Dictionary) -> Control:
 		if boon.is_empty() or int(sm["boonStats"][id]) < 1: continue
 		var patron: String = boon["p"] if C.jt(boon.get("p")) else boon["duo"][0]
 		fired.append([boon["n"], int(sm["boonStats"][id]), RewardCard.RewardFace.of(C, "boon", id)["icon"], Color(str(C.PATRONS[patron]["col"])), 1])
-	for key in sm["treeStats"] if sm.get("treeStats") is Dictionary else {}: fired.append([ui._tree_name(str(key)), int(sm["treeStats"][key]), "command", BONE2, 0])
+	for key in sm["treeStats"] if sm.get("treeStats") is Dictionary else {}:
+		if int(sm["treeStats"][key]) > 0: fired.append([ui._tree_name(str(key)), int(sm["treeStats"][key]), "command", BONE2, 0])
 	fired.sort_custom(func(a, b): return [b[4], b[1], a[0]] < [a[4], a[1], b[0]])
 	if fired.is_empty(): return null
 	var strip := T3.recess(PanelContainer.new(), ui.k)
@@ -165,7 +167,7 @@ static func build_strip(ui, sm: Dictionary) -> Control:
 	var line: HFlowContainer = ui.flow(18)
 	strip.add_child(line)
 	line.add_child(Kit.label("YOUR BUILD", 17, ui.k, BONE3, GS.sheet_medium(), false))
-	for f in fired.slice(0, 3):
+	for f in fired.slice(0, 3) + fired.slice(3).filter(func(more): return all_skills and more[4] == 0):
 		var one: HBoxContainer = ui.hbox(6)
 		one.add_child(RewardCard.mark(f[2], ui.k, f[3], true))
 		one.add_child(Kit.label(f[0], 18, ui.k, BONE, GS.medium(), false))

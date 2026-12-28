@@ -484,7 +484,8 @@ func _consequence(kind: String, w: Dictionary, y: Dictionary) -> VBoxContainer:
 		var cls := _wreck_class(w); var tpl := str(w.get("tpl", ""))
 		var yard := ui.flow(8) as HFlowContainer
 		if cls != "": yard.add_child(_picture(str(w.get("fac", C.factionOfTpl(tpl) if tpl != "" else "")), cls, tpl))
-		yard.add_child(ui.lbl("Wreck scrap: %s hull yield" % C.clsName(cls), 17, ui.BONE2))
+		var yields := "Wreck %s: %s hull yield" % ["biomass" if C._is_chorus() else "scrap", C.clsName(cls)]
+		yard.add_child(ui.lbl(yields.replace("  ", " "), 17, ui.BONE2))
 		box.add_child(yard)
 		box.add_child(_pay(y))
 		box.get_child(-1).size_flags_horizontal = Control.SIZE_SHRINK_BEGIN

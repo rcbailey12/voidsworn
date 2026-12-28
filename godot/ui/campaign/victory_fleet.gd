@@ -200,6 +200,9 @@ class Experience extends HBoxContainer:
 			add_child(Kit.label("RANK " + ["0", "I", "II", "III", "IV", "V", "VI"][rank], 17, k, GS.VERD if xp - gain < levels.back() else GS.TEXT, GS.sheet_medium(), false))
 			add_spacer(false)
 			add_child(Kit.label("MAX" if kills < 1 else "%d KILL%s" % [kills, "" if kills == 1 else "S"], 17, k, GS.TEXT2, GS.sheet_medium(), false))
+			for unused in [stack, track]:   # in the tree, so they are freed with the tile
+				unused.visible = false
+				add_child(unused)
 			return
 		stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		stack.custom_minimum_size = Vector2(Kit.px(18, k), Kit.px(24, k))

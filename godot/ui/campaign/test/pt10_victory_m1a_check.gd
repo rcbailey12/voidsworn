@@ -48,6 +48,7 @@ func _run() -> void:
 	C.persist_on = false
 	C.fixed_clock = true
 	C.teaching_tips = false
+	var loose := _orphans()
 	ui = UI.new()
 	ui.use_3d_map = false
 	root.add_child(ui)
@@ -58,20 +59,21 @@ func _run() -> void:
 	if args.size() == 2 and args[0] == "--shots":
 		await _shots(args[1])
 	else:
-		for part in [_header, _build_strip, _captains, _auto_scrap, _change, _wreck_picks, _tow, _chorus, _edges, _resume, _fits, _real_names]:
+		for part in [_header, _build_strip, _captains, _auto_scrap, _change, _wreck_picks, _tow, _chorus, _edges, _resume, _defeat, _no_orphans, _fits, _real_names]:
 			await part.call()
 			done += 1
-		check(done == 12, "every part finished (%d)" % done)
+		check(done == 14, "every part finished (%d)" % done)
 	Scale.set_player(1.0)
 	ui.queue_free()
 	await _frames()
+	check(_orphans() == loose, "no part leaves a node behind: %s" % str(_orphan_kinds()))
 	Caches.clear_all()
 	print("pt10_victory_m1a_check: %d checks in %d parts, %d failed" % [checks, done, failures])
 	quit(1 if failures else 0)
 
 
 # n ships fight and win. opt: fac, kind, kills, mine (kills per ship), boons, trees, xp (one figure per ship), lost (how many), mods (a refit
-# list for every ship), hold, wrecks ([mod, cred, tow] each)
+# list for every ship), hold, wrecks ([mod, cred, tow] each), defeat (the battle is lost)
 func _win(n: int, opt := {}) -> void:
 	var fac: String = opt.get("fac", "sunward")
 	C.RUN = null
@@ -118,7 +120,10 @@ func _win(n: int, opt := {}) -> void:
 				u.hp = 0
 				u.killer_uid = C.B.units[0].get("uid")
 	for i in opt.get("mine", []).size(): Records.ship_rollup(C.B, C.B.units[i].id)["kills"] = opt.mine[i]
-	C.finishBattle("win")
+	C.finishBattle("loss" if opt.has("defeat") else "win")
+	if opt.has("defeat"):
+		await _frames()
+		return
 	var wrecks := []
 	for row in opt.get("wrecks", []):
 		wrecks.append({"name": opt.get("wreck_names", ["The Unfinished", "Meridian Picket", "Cordon Warden"])[wrecks.size() % 3], "tpl": opt.get("tpl", "h_picket_i"),
@@ -140,6 +145,19 @@ func _words(host: Node) -> Array:
 		if l.is_visible_in_tree(): out.append(l.text)
 	for l in host.find_children("*", "RichTextLabel", true, false):
 		if l.is_visible_in_tree(): out.append(l.get_parsed_text())
+	return out
+
+
+func _orphans() -> int:
+	return int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+
+# What the loose nodes are, for a failure's own line.
+func _orphan_kinds() -> Dictionary:
+	var out := {}
+	for id in Node.get_orphan_node_ids():
+		var kind := "%s %s" % [instance_from_id(id).get_class(), instance_from_id(id).name]
+		out[kind] = out.get(kind, 0) + 1
 	return out
 
 
@@ -214,7 +232,7 @@ func _build_strip() -> void:
 	check(_words(_find("BuildStrip")).size() == 7 and _words(_find("BuildStrip"))[1] == C.BOONS.s_arc.n, "a protocol leads and skills fill the strip")
 	await _win(3, {"trees": {"vex:A:0:0": 2}})
 	check(_words(_find("BuildStrip")) == ["YOUR BUILD", ui._tree_name("vex:A:0:0"), "x2"], "skills alone still make a strip")
-	for quiet in [{}, {"boons": {"s_arc": 0, "gone_id": 5}}]:
+	for quiet in [{}, {"boons": {"s_arc": 0, "gone_id": 5}}, {"trees": {"vex:A:0:0": 0}}]:
 		await _win(3, quiet)
 		check(_find("BuildStrip") == null and not _words(ui.modal_box).has("YOUR BUILD"), "nothing fired, so no strip: %s" % str(quiet))
 		check(_find("SalvageSummary") != null, "the report link stays without a strip")
@@ -367,7 +385,8 @@ func _chorus() -> void:
 	check(_words(l.line) == ["AUTO-DIGEST", "The Unfinished", "+38", "biomass", "Biomass", C.numstr(bio), C.numstr(bio + 38)], "the Chorus digests for biomass: %s" % str(_words(l.line)))
 	check(l.said.text == "Fleet purse: %s biomass" % C.numstr(bio + 38) and _words(_find("VictoryPay")).back() == "biomass", "one purse on the whole card")
 	await _click(l.change)
-	check(_words(l.find_child("Pick_cred", true, false))[0] == "Digest The Unfinished", "the card says Digest")
+	var digest := _words(l.find_child("Pick_cred", true, false))
+	check(digest[0] == "Digest The Unfinished" and digest[1] == "Wreck biomass: Frigate hull yield", "the card says Digest and names the biomass: %s" % str(digest))
 	check(not _words(ui.modal_box).any(func(t): return t.to_lower().contains("credit") or t == "cr"), "no credits on a Chorus card")
 	await _click(l.confirm)
 	check(C.RUN.bio == bio + 38 and C.RUN.credits == credits, "biomass is paid, credits are not")
@@ -379,6 +398,10 @@ func _edges() -> void:
 	check(_find("WreckLedger") == null and ui._wreck_ledger == null, "no wreck, no salvage line")
 	var next: Array = ui.modal_box.find_children("*", "Button", true, false).filter(func(b): return b.is_visible_in_tree() and b.has_focus())
 	check(next.size() == 1, "the finish button has the focus")
+	# A wreck of no known class still reads as one clean label.
+	await _win(1, {"wrecks": [["chaser", 31.0, null]], "tpl": ""})
+	ui._wreck_ledger.change.pressed.emit()
+	check(_words(ui._wreck_ledger.find_child("Pick_cred", true, false))[1] == "Wreck scrap: hull yield", "no class, no gap in the label")
 	# Nobody can mount it: the refit still goes to a hold that has no limit in the rules.
 	await _win(3, {"wrecks": [["crystal", 60.0, null]], "mods": ["chaser", "relay"], "hold": ["chaser", "chaser", "relay", "relay", "crystal", "crystal", "crystal", "crystal"]})
 	var l = ui._wreck_ledger
@@ -410,6 +433,76 @@ func _resume() -> void:
 	var purse: float = C.RUN.credits
 	await _key(KEY_ENTER)
 	check(C.RUN.credits == purse + 52, "and still pays once")
+
+
+# ---------------------------------------------------------------- a lost battle, and what a closed card leaves
+# Defeat counts the build too. Every lineage skill that acted stays on its face, however many protocols fired.
+func _defeat() -> void:
+	var trees := {"vex:A:0:0": 4, "vex:B:0:0": 2, "vex:C:0:0": 1, "vex:A:1:0": 0}
+	var skills := []
+	for key in trees.keys().slice(0, 3): skills.append_array([ui._tree_name(key), "x%d" % trees[key]])
+	var top := [C.BOONS.s_arc.n, "x6", C.BOONS.e_chain.n, "x3", C.BOONS.d_hunter.n, "x2"]
+	for row in [[{}, skills], [BOONS, top + skills], [{"s_arc": 6}, top.slice(0, 2) + skills]]:
+		await _win(3, {"defeat": true, "boons": row[0], "trees": trees})
+		var strip := _find("BuildStrip")
+		check(C.modal_d.kind == "defeat_report" and strip != null and strip.is_visible_in_tree(), "Defeat shows the build strip: %s" % str(row[0]))
+		if strip == null: continue
+		check(_words(strip) == ["YOUR BUILD"] + row[1], "Defeat counts every lineage skill beside the protocols: %s" % str(_words(strip)))
+		for key in trees: check(strip.tooltip_text.contains("%s: " % ui._tree_name(key)) == (trees[key] > 0), "the hover lists a skill only when it acted: " + key)
+		check(_find("SpotlightReport") != null and strip.get_global_rect().end.y <= _find("SpotlightReport").global_position.y, "the report follows the strip")
+	await _win(3, {"defeat": true, "trees": {"vex:A:0:0": 0}})
+	check(C.modal_d.kind == "defeat_report" and _find("BuildStrip") == null, "a skill that never acted makes no strip")
+	# Every admiral's whole tree beside 3 protocols: each skill and its count is on the face, and the card still fits its screen.
+	var i := 0
+	for id in C.LINEAGE_TREES:
+		var tree: Dictionary = C.LINEAGE_TREES[id]
+		var all := {}
+		for branch in tree.branches:
+			for tier in tree.branches[branch].tiers.size(): all["%s:%s:%d:%d" % [id, branch, tier, i % 2]] = all.size() + 1
+		for cap in tree.capstones.size(): all["%s:cap:%d" % [id, cap]] = all.size() + 1
+		root.size = SIZES[i % 2]
+		Scale.set_player([1.0, 1.0, 1.3, 1.3, 1.15][i % 5])
+		ui._rescale()
+		await _win(3, {"defeat": true, "boons": BOONS, "trees": all})
+		var strip := _find("BuildStrip")
+		var face := _words(strip) if strip != null else []
+		for key in all:
+			var at := face.find(ui._tree_name(key))
+			check(at > 0 and face[at + 1] == "x%d" % all[key], "%s: Defeat shows %s x%d: %s" % [id, ui._tree_name(key), all[key], str(face)])
+		check(all.size() >= 6 and face.size() == 7 + 2 * all.size(), "%s: 3 protocols and every skill, once each" % id)
+		_whole("Defeat, %s at %.2f, %s" % [root.size, Scale.player, id])
+		i += 1
+	check(i >= 24, "every lineage tree came up (%d)" % i)
+	root.size = SIZES[0]
+	Scale.set_player(1.0)
+	ui._rescale()
+
+
+# Every node a card makes is in the tree or freed. Each card opens, redraws 3 times and closes, and the loose nodes stay level.
+func _no_orphans() -> void:
+	var skills := {"vex:A:0:0": 2}
+	var cards := {
+		"3 captains at the top rank": [3, {"xp": [290, 290, 290], "mine": [2, 0, 1]}],
+		"Defeat": [3, {"defeat": true, "xp": [290, 95, 170], "boons": BOONS, "trees": skills}],
+		"a quiet Defeat": [2, {"defeat": true}],
+		"salvage": [3, {"boons": BOONS, "lost": 1, "wrecks": [["crystal", 60.0, null], [null, 44.0, null]]}],
+		"a tow": [2, {"fac": "hullbreakers", "wreck_fac": "hullbreakers", "tpl": "c_reaver", "wrecks": [["prow", 31.0, true]]}],
+	}
+	for id in cards:
+		var was := _orphans()
+		await _win(cards[id][0], cards[id][1])
+		check(_orphans() == was, "%s opens with no loose node: %s" % [id, str(_orphan_kinds())])
+		for i in 3:
+			var old := _find("CampaignDialog").get_instance_id()
+			if ui._wreck_ledger != null and cards[id][1].has("wrecks"): ui._wreck_ledger.choose(ui._wreck_ledger.options(0).back())
+			ui._dirty = true
+			await _frames()
+			check(_find("CampaignDialog").get_instance_id() != old, id + " is drawn again")
+			check(_orphans() == was, "%s, redraw %d, leaves no loose node: %s" % [id, i + 1, str(_orphan_kinds())])
+		C.modal_d = null
+		ui._dirty = true
+		await _frames()
+		check(_find("CampaignDialog") == null and _orphans() == was, "%s closes and leaves no loose node" % id)
 
 
 # ---------------------------------------------------------------- the whole card on one screen
@@ -535,6 +628,8 @@ func _shots(dir: String) -> void:
 		await _shoot(dir, "tow_" + at)
 		await _win(10, {"fac": "chorus", "wrecks": [["regen", 38.0, null]], "lost": 1})
 		await _shoot(dir, "ten_" + at)
+		await _win(3, {"defeat": true, "boons": BOONS, "trees": {"vex:A:0:0": 4, "vex:B:0:0": 2, "vex:cap:0": 1}})
+		await _shoot(dir, "defeat_" + at)
 
 
 func _shoot(dir: String, id: String) -> void:
