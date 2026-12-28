@@ -2451,16 +2451,23 @@ class FireBrace:
 	var initial := Transform3D.IDENTITY
 	var lean := Transform3D.IDENTITY
 	var kick := Transform3D.IDENTITY
+	var returning := false
+
+	# Absolute session times can make smoothstep treat both endpoints as equal.
+	func _ramp(a: float, b: float, t: float) -> float:
+		return smoothstep(0.0, 1.0, clampf((t - a) / (b - a), 0.0, 1.0)) if b > a else 0.0
 
 	func at(t: float) -> Transform3D:
 		if t < lock_at:
+			if returning:
+				return lean.interpolate_with(initial, _ramp(start, lock_at, t))
 			var apex := lerpf(start, lock_at, 0.74)
-			var amount := smoothstep(start, apex, t) * (1.0 - smoothstep(apex, lock_at, t))
+			var amount := _ramp(start, apex, t) * (1.0 - _ramp(apex, lock_at, t))
 			return initial.interpolate_with(lean, amount)
 		if t <= last:
 			return initial
 		if t < peak:
-			return initial.interpolate_with(kick, smoothstep(last, peak, t))
+			return initial.interpolate_with(kick, _ramp(last, peak, t))
 		if t <= release:
 			return kick
 		var u := (t - release) / settle
@@ -2469,11 +2476,32 @@ class FireBrace:
 			# Ease the remaining fraction down to zero over the full settle time.
 			stroke = smoothstep(0.0, 1.0, 1.0 - u)
 		else:
-			stroke = lerpf(1.0, -overshoot, smoothstep(0.0, 0.74, u)) + overshoot * smoothstep(0.74, 1.0, u)
+			stroke = lerpf(1.0, -overshoot, _ramp(0.0, 0.74, u)) + overshoot * _ramp(0.74, 1.0, u)
 		return Transform3D(Basis.IDENTITY, kick.origin * stroke)
 
 
 var _brace: FireBrace
+
+
+# A follow-up can be booked even before the first gun finishes leaning.
+# Project fixed shots onto the shared firing pose without moving the pivot.
+func lock_muzzles(t: float, mounts: Array) -> void:
+	if _brace == null or t >= _brace.lock_at or not is_instance_valid(hull_pivot):
+		return
+	var pose := _brace.at(t)
+	if pose.is_equal_approx(_brace.initial):
+		return
+	var angles := hull_pivot.rotation - pose.basis.get_euler() + _brace.initial.basis.get_euler()
+	var locked := Transform3D(Basis.from_euler(angles) * Basis.from_scale(hull_pivot.scale),
+			hull_pivot.position - pose.origin + _brace.initial.origin)
+	var delta := root.global_transform * locked * hull_pivot.global_transform.affine_inverse()
+	for mount: Dictionary in mounts:
+		mount.p = delta * (mount.p as Vector3)
+		if (mount.get("aim_from", Vector3.INF) as Vector3).is_finite():
+			mount.aim_from = delta * (mount.aim_from as Vector3)
+		for key: String in ["n", "f", "mouth_forward"]:
+			if mount.has(key):
+				mount[key] = (delta.basis * (mount[key] as Vector3)).normalized()
 
 
 func brace_volley(fx, line: Vector3, first: float, last: float, beam_end: float, guided: bool, light: bool, kick_scale: float) -> void:
@@ -2500,8 +2528,9 @@ func brace_volley(fx, line: Vector3, first: float, last: float, beam_end: float,
 	b.lock_at = maxf(b.start, first - (0.0 if beam_end > 0.0 else 0.021))
 	b.last = last
 	var rise := 0.09 if guided else 1.0 / 15.0
-	# Batteries booked together share the widest firing window and the largest stroke.
-	if _brace != null and _brace.start == b.start:
+	# The kick starts strictly after the last shot. A paced follow-up through
+	# that instant shares the original muzzle lock and the largest stroke.
+	if _brace != null and b.start <= _brace.last:
 		b.lock_at = minf(b.lock_at, _brace.lock_at)
 		b.last = maxf(b.last, _brace.last)
 		beam_end = maxf(beam_end, _brace.release)
@@ -2509,6 +2538,11 @@ func brace_volley(fx, line: Vector3, first: float, last: float, beam_end: float,
 			b.lean = _brace.lean
 			b.kick = _brace.kick
 			rise = _brace.peak - _brace.last
+		if b.start < _brace.lock_at and (b.start > _brace.start or _brace.returning):
+			# Ease out of an interrupted lean without winding up a second time.
+			b.returning = true
+			b.lean = b.initial
+			b.initial = _brace.initial
 	b.peak = b.last + rise
 	b.release = maxf(b.peak, beam_end)
 	var duration := 0.4 if weight <= 1 else (0.65 if weight == 2 else 0.9)

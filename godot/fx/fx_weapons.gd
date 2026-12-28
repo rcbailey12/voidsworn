@@ -528,6 +528,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			# leave from the hull itself: the plating facing the target, or the hull's core when no plating is found or
 			# the hull fires from flank sacs (a missing mouth never becomes a gun on the skin there).
 			mounts.append(_mount_fallback(A, tl))
+		if lk not in _BEAM_LOOKS:   # beams already follow their live socket
+			A.lock_muzzles(T0, mounts)
 	else:
 		for i in maxi(shots.size(), 1):
 			mounts.append({"p": from_c, "n": (to_c - from_c).normalized()})

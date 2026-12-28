@@ -2698,7 +2698,7 @@
   },
   {
    "id": "brace_4951_meridian", "group": "Fire brace 4951",
-   "label": "Meridian heavy plasma lance", "att": ["meridian", "Battleship"], "tgt": ["eclipse", "Cruiser"],
+   "label": "Meridian heavy plasma battery", "att": ["meridian", "Battleship"], "tgt": ["eclipse", "Cruiser"],
    "do": "volley", "kind": "battery", "weapon": "hturbo", "shots": 1, "slot": 0,
    "focus": "attacker", "strict": true, "windows": [["event", 0.1, 1], ["event", 0.26667, 1], ["event", 0.63333, 1]], "key": 1
   },

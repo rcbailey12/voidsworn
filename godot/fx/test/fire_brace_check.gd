@@ -153,6 +153,36 @@ func _overlap() -> void:
 	_check(_sample(t + 0.7).is_equal_approx(Transform3D.IDENTITY), "cancelled kick stays off")
 
 
+func _paced_overlap() -> void:
+	var socket := _socket(0)
+	var booked := socket.global_position
+	var t: float = fx.now
+	ship.brace_volley(fx, ship.root.global_basis.z, t + 0.20, t + 0.47, 0.0, false, false, 1.6)
+	_sample(t + 0.20)
+	_sample(t + 0.31)
+	ship.brace_volley(fx, ship.root.global_basis.x, t + 0.51, t + 0.63, 0.0, false, false, 1.0)
+	for shot: float in [0.36, 0.44, 0.47, 0.51, 0.63]:
+		_sample(t + shot)
+		_check(socket.global_position.distance_to(booked) < 0.05, "paced muzzle at %.2f" % shot)
+	var peak := _sample(t + 0.63 + 1.0 / 15.0)
+	_check(peak.origin.is_equal_approx(-Vector3.BACK * ship.hull.L * 0.04), "paced largest kick after both guns")
+	_sample(t + 2.0)
+
+
+func _late_clock() -> void:
+	fx.now = 20000.0
+	var t: float = fx.now
+	_schedule(0)
+	var lock := t + 0.20 - 0.021
+	var apex := lerpf(t, lock, 0.74)
+	var half_lean := ship.hull.L * 0.01 * float(THRUST.POSE.sunward.lean) * 0.5
+	_check(is_equal_approx(_sample(lerpf(t, apex, 0.5)).origin.z, half_lean), "late clock lean up")
+	_check(is_equal_approx(_sample(lerpf(apex, lock, 0.5)).origin.z, half_lean), "late clock lean down")
+	var mid := _sample(t + 0.32 + 0.5 / 15.0)
+	_check(is_equal_approx(mid.origin.z, -ship.hull.L * 0.025 * 0.5), "late clock half kick")
+	_sample(t + 2.0)
+
+
 # Include queued callbacks and any hit pause in the integration pass.
 func _play_to(t: float) -> Transform3D:
 	for frame in 300:
@@ -188,6 +218,24 @@ func _live(i: int, scale_factor: float) -> void:
 	_play_to(last + 4.0)
 
 
+func _during_lean() -> void:
+	OS.set_environment(SCALE, "1")
+	var t: float = fx.now
+	var socket := _socket(0)
+	var booked := socket.global_position
+	_schedule(2)
+	var lean := _play_to(t + 0.45)
+	_check(socket.global_position.distance_to(booked) > 0.05, "follow-up starts during vent")
+	var start: float = fx.now
+	var result := fx.volley("A", "battery", "T", {"weapon_id": GUNS[0], "slot": 0, "shots": [true]})
+	_check(_sample(start).is_equal_approx(lean), "no jump when booking during vent")
+	_play_to(start + float(result.fires[0]))
+	_check(socket.global_position.distance_to(result.muzzles[0].p) < 0.05, "follow-up muzzle during vent")
+	_play_to(t + 0.75)
+	_check(socket.global_position.distance_to(booked) < 0.05, "original lock after interrupted vent")
+	_play_to(t + 4.0)
+
+
 func _run() -> void:
 	root.add_child(fx)
 	fx.manual = true
@@ -207,11 +255,14 @@ func _run() -> void:
 		_live(i, 1.0)
 	_live(0, 1.6)
 	_live(0, 0.0)
+	_during_lean()
 	if present:
 		OS.set_environment(SCALE, old)
 	else:
 		OS.unset_environment(SCALE)
 	_overlap()
+	_paced_overlap()
+	_late_clock()
 	for faction: String in FACTIONS:
 		ship.faction = faction
 		for weight in 5:
