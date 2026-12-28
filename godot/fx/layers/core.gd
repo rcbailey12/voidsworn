@@ -57,6 +57,7 @@ uniform sampler2D thickness : filter_linear, repeat_disable;
 uniform sampler2D normal_map : hint_normal, filter_linear, repeat_disable;
 uniform bool use_normal_map = false;
 uniform bool baked_palette = false;
+uniform bool sunward_fire = false;
 uniform bool self_lit = false;           // the picture is its own light: no sun, ambient, combat light or relief on it
 uniform vec3 arc_corona = vec3(1.0);     // grade for the blue corona, chosen against the game's AgX curve
 uniform vec3 arc_core = vec3(1.0);       // grade for the white filament, over 1 so it glows
@@ -100,6 +101,14 @@ varying vec2 card_up;
 
 vec2 cell_uv(vec2 uv, float frame) {
 	return (vec2(mod(frame, 4.0), floor(frame / 4.0)) + clamp(uv, vec2(0.001), vec2(0.999))) / 4.0;
+}
+
+// Average the broader rolls of the same bake around the advected point, inside its own cell.
+vec3 fire_body(vec2 uv, float frame) {
+	vec2 centre = (vec2(mod(frame, 4.0), floor(frame / 4.0)) + 0.5) * 0.25;
+	vec2 p = clamp(uv, centre - vec2(0.12), centre + vec2(0.12));
+	vec2 offset = vec2(0.002, 0.004);
+	return 0.5 * (texture(thickness, p - offset).rgb + texture(thickness, p + offset).rgb);
 }
 
 vec3 ramp(float h, float calm) {
@@ -186,16 +195,25 @@ void fragment() {
 	}
 	vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);
 	vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);
+	if (sunward_fire) {
+		vec3 body = mix(fire_body(ua, a), fire_body(ub, b), blend);
+		thick = mix(thick, body, 0.52);
+	}
 	// Issue 3303 run 2: drive heat from volumetric optical depth (thick.r) and density-weighted heat (thick.b * gas.a),
 	// never unpremultiplied RGB luminance (which stays ~1.0 out to the straight-alpha fringe and bleached cores flat).
 	float dense_heat = clamp(thick.b * gas.a * atlas_grade.x, 0.0, 1.0);
 	float baked_heat = clamp((thick.r * 0.72 + thick.b * gas.a * 0.28) * atlas_grade.x, 0.0, 1.0);
 
-	// Volumetric relief from baked optical thickness gradient.
-	vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
-	float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
-	float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
-	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 18.0, 0.55));
+	// Spend the same four relief samples on both frames for Sunward. Derivatives are already in screen space.
+	vec3 normal;
+	if (sunward_fire) {
+		normal = normalize(vec3(-dFdx(thick.r), dFdy(thick.r), 0.24));
+	} else {
+		vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
+		float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
+		float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
+		normal = normalize(vec3((card_up * dy - card_right * dx) * 18.0, 0.55));
+	}
 	vec3 sun = smoke_sun;   // issue 4205: the battle sun (SH.SMOKE_LIGHT)
 	float lit = 0.50 + 0.50 * max(dot(normal, sun), 0.0);
 
@@ -238,6 +256,14 @@ void fragment() {
 			float calm_k = mix(1.0, 0.54, calm);
 			float gain = mix(0.92, 1.34, smoothstep(0.14, 0.82, luma)) * clamp(power, 0.45, 1.45) * calm_k * fx_gain;
 			vec3 raw = gas.rgb * n_lit * smoke_rgb * gain;
+			if (sunward_fire) {
+				float heat = mix(baked_heat, dense_heat, 0.45) * H;
+				// The seam card carries the same mid_col as weapon damage. Only the densest fuel burns white.
+				vec3 flame = mix(mid_col * mid_col, mid_col, smoothstep(0.12, 0.76, heat));
+				flame = mix(flame, vec3(1.0, 1.0, 1.0), 0.88 * smoothstep(0.76, 1.0, heat));
+				raw = mix(raw, flame * gain * (0.42 + 0.75 * heat), smoothstep(0.03, 0.42, dense_heat * gas.r) * 0.76);
+				fade_in = smoothstep(0.0, max(min(0.06, lifetime * 0.24), 0.001), t);
+			}
 			// Issue 4725: lightning lights itself, on soft cards too (every follow-on seam blast is one). Reduce Flashing keeps
 			// the scene-lit colour above, to the pixel.
 			if (self_lit && fx_calm < 0.5) {
@@ -648,6 +674,7 @@ static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: Stri
 		anchor, role, seam_index, dur, floor_px, cooling)
 	if mi == null:
 		return false
+	mi.material_override.set_shader_parameter("sunward_fire", true)
 	if tell and fx.quality != "low":
 		PILOT.draw(fx, PILOT.HIT, "sparks", p, n, fx.now, width, 0.20, 0.85, 0.0, not bright, s,
 			null, Vector3.ZERO, frame, true, true)

@@ -6389,6 +6389,8 @@ static func _hold_for_exact_tell(fx, s, cause: String, tint: Color, deadline: fl
 
 
 static func _show_exact_tell(fx, s, job: Dictionary) -> float:
+	var sunward: bool = s.faction == "sunward"
+	if sunward and not fx.dstate.has("tear_mat"): return -INF # Keep the planned overlay until the strip is ready.
 	var pieces: Variant = job.get("out")
 	if not pieces is Array or pieces.is_empty(): return -INF
 	var pc0: Dictionary = pieces[0]
@@ -6408,8 +6410,13 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	var opening := maxf(fx.now, start + tl.tear_open)
 	var full := maxf(opening + 0.30, start + tl.tear_full)
 	var grow: Array = s.get_meta("death_grow")
-	var m := PILOT.tell_material(fx)
-	m.set_shader_parameter("opening", Vector2(opening, full))
+	var m: ShaderMaterial = fx.dstate["tear_mat"].duplicate() if sunward else PILOT.tell_material(fx)
+	if sunward:
+		# Inherit the plan's heat even on a late cut. The hold deadline still uses full.
+		m.set_shader_parameter("edge_strip", true)
+		m.set_shader_parameter("open_a", Vector2(start + tl.tear_open, start + tl.tear_full))
+	else:
+		m.set_shader_parameter("opening", Vector2(opening, full))
 	m.set_shader_parameter("grow", grow[0])
 	m.set_shader_parameter("half_span", grow[1])
 	m.set_shader_parameter("centre", s.hull.c)
@@ -6418,9 +6425,9 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	m.set_shader_parameter("lift", minf(s.hull.L * 0.0015, MERIDIAN.TELL_LIFT) if merid else minf(s.hull.L * 0.0006, 0.025))
 	m.set_shader_parameter("lift_px", MERIDIAN.TELL_LIFT_PX if merid else 0.35)
 	var rim := MERIDIAN.TELL if merid else dcol(s, "rim", Color.WHITE)
-	m.set_shader_parameter("pigment", Vector3(rim.r, rim.g, rim.b))
-	var tip := MERIDIAN.TIP if merid else Color(1.0, 0.46, 0.16)
-	m.set_shader_parameter("tip_col", Vector3(tip.r, tip.g, tip.b))
+	m.set_shader_parameter("ember" if sunward else "pigment", Vector3(rim.r, rim.g, rim.b))
+	var tip := MERIDIAN.TIP if merid else FLOOK_W.core(s.faction).lerp(Color.WHITE, 0.58)
+	m.set_shader_parameter("tip" if sunward else "tip_col", Vector3(tip.r, tip.g, tip.b))
 	var node := MeshInstance3D.new()
 	node.name = "SunwardCutTell"
 	node.mesh = mesh
@@ -6453,8 +6460,8 @@ static func _grow_dir(fx, s, axis: Vector3) -> Vector3:
 	return -side.normalized()
 
 
-# Beat 1. A glowing tear on the hull's break line(s), growing from the hit side, white-hot at its tip and ember behind;
-# chain blasts walk along it behind the tip, or a cook-off walks the length of the hull. A capital shudders.
+# Beat 1. Sunward heats the entire break in place. Other tears grow from the hit side.
+# Chain blasts keep their own sites and times, or a cook-off walks the length of the hull. A capital shudders.
 # With no authored break line, the game uses its own cut plane (the bisector of the pieces, issue 167's fallback).
 static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: PackedVector3Array, lines: Array = []) -> void:
 	var h = s.hull
@@ -6475,6 +6482,9 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 		m.set_shader_parameter("fx_hair", strain["hair"])
 		m.set_shader_parameter("fx_jag", strain["jag"])
 	m.set_shader_parameter("open_a", Vector2(T + tl.tear_open, T + tl.tear_full))
+	if s.faction == "sunward":
+		m.set_shader_parameter("molten", true)
+		m.set_shader_parameter("centre", h.c)
 	m.set_shader_parameter("cut_at", at)
 	m.set_shader_parameter("cut_axis", axis)
 	s.remove_meta("death_line_b")
@@ -7330,8 +7340,9 @@ static func _drum_pop_inner(fx, s, b: int, n: int, side: float) -> void:
 	if _pilot_surface_death(s): fx.record_surface_origin(s, "death flash", origin, pose)
 	# Magazine pops stay soft. Stage 2 uses canonical death_sunward_core without legacy heavy_hit overlays.
 	if _sunward_tear(s):
-		DEATH_VFX.emit_sunward_seam_blast(fx, s, origin, nw, fx.now, s.death_tier, 0.24, true, pose, null,
+		var card := DEATH_VFX.emit_sunward_seam_blast(fx, s, origin, nw, fx.now, s.death_tier, 0.24, true, pose, null,
 			"magazine_pop", -1, 0.30)
+		if card: card.material_override.set_shader_parameter("sunward_fire", true)
 	else:
 		load("res://fx/layers/core.gd").death_body(fx, s, origin, nw, fx.now, s.death_tier, true, pose, 0.12, 0.30)
 	fx.rng.randf()   # The old magazine sprite used one seed.
@@ -7754,8 +7765,10 @@ const SNAP_BLAST_BEAT := 0.82
 static func _seam_card(fx, s, p: Vector3, n: Vector3, tier: String, beat: float, frame: Transform3D, node: Node3D,
 		role: String, seam_index: int, life: float) -> MeshInstance3D:
 	var profile := BREAKUP.of(s.faction)
-	return DEATH_VFX.emit_seam_blast(fx, s, p, n, fx.now, tier, beat, true, frame, node, role, seam_index, life, 0.0, 1.0,
+	var card := DEATH_VFX.emit_seam_blast(fx, s, p, n, fx.now, tier, beat, true, frame, node, role, seam_index, life, 0.0, 1.0,
 		profile["asset"], profile["mode"], FLOOK_W.core(s.faction))
+	if card and s.faction == "sunward": card.material_override.set_shader_parameter("sunward_fire", true)
+	return card
 
 
 # Issue 4135 (Ryan's pick 3A): every seam that opened goes off, not only the lead one, for every faction. After the lead
@@ -8868,8 +8881,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var soft: bool = fx.reduce_flashing or not allowed
 		var life: float = float(row[2] if soft else row[1])
 		var seam_idx := int(src.get_meta("death_active_seam_idx", 0)) if src != null else 0
-		DEATH_VFX.emit_sunward_seam_blast(fx, src, p, away, fx.now, band, 1.0, soft, frame, wreck,
+		var card := DEATH_VFX.emit_sunward_seam_blast(fx, src, p, away, fx.now, band, 1.0, soft, frame, wreck,
 			"seam_break_blast", seam_idx, SUNWARD_SPLIT_LIFE)
+		if card: card.material_override.set_shader_parameter("sunward_fire", true)
 		var fire_px := impact.x * PILOT.IMPACT_FIRE_SHARE
 		if fx.quality != "low":
 			var L: float = src.hull.L
