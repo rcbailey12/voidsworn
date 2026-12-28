@@ -1129,7 +1129,7 @@
       ],
       "kill_flag": [
         "Command hull sheared. Cycle the capacitors and switch the arcs onto the next heavy target.",
-        "Corona arc through their core. Keep returning fire while the hull patches close.",
+        "Command hull down. Log the final bearing. I want the angle exact.",
         "Flagship cut apart. Recharge cycle starts now. Keep null batteries on the surviving heavies."
       ],
       "lost": [
@@ -1229,7 +1229,7 @@
       ],
       "hunter": [
         "Twice restored, {rival}. Two bodies watched fleets like yours run dry first.",
-        "{rival}, keep firing. A braced frame survives a direct volley and returns twenty-eight hull."
+        "{rival}, keep firing. A braced frame that survives a direct volley hit returns twenty-eight hull."
       ],
       "kill_flag": [
         "Their command hull folded first. Our bows held. Advance through the surviving escorts calmly.",
