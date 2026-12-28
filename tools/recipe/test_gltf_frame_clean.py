@@ -44,7 +44,7 @@ class FrameCleanUnit(unittest.TestCase):
         W = D2.Writer(g, b'')
         streams = dict(POSITION=[0, 0, 0], NORMAL=[0, 0, 1], TANGENT=[1, 0, 0, 1],
                        TEXCOORD_0=[0, 0], COLOR_0=[255, 255, 255, 0], CUSTOM0=[0, 0],
-                       MORPH=[0, 0, 0])
+                       _MASK=[1], MORPH=[0, 0, 0])
         streams[D2.LABEL_ATTR] = [1, 0]
         n = len(streams) + 4
         at = {}
@@ -58,7 +58,10 @@ class FrameCleanUnit(unittest.TestCase):
                 a[i + 4, 3] = -1
             else:
                 a[i + 4, 0] = 1e-8 if key == 'POSITION' else 2
-            at[key] = W.add(a, 5121 if key == 'COLOR_0' else 5126, 'VEC' + str(len(row)), 34962, key == 'POSITION')
+            if key == '_MASK':
+                at[key] = W.add(a.ravel(), 5126, 'SCALAR', 34962)
+            else:
+                at[key] = W.add(a, 5121 if key == 'COLOR_0' else 5126, 'VEC' + str(len(row)), 34962, key == 'POSITION')
         g['accessors'][at['COLOR_0']]['normalized'] = True
         idx = np.array([[k, 1, 2] for k in [0, *range(3, n)]], np.uint16).ravel()
         pr = dict(attributes=at, targets=[dict(POSITION=at.pop('MORPH'))],

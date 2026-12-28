@@ -32,10 +32,13 @@ def weld_exact_vertices(g, blob, code):
         for pr in mesh['primitives']:
             if pr.get('mode', 4) != 4 or 'indices' not in pr or 'extensions' in pr:
                 continue
+            if g['accessors'][pr['attributes']['POSITION']]['count'] < 2:
+                continue
             # Work within one material. Include every custom stream and morph delta.
             fields = [(attrs, key, i) for attrs in (pr['attributes'], *pr.get('targets', ()))
                       for key, i in attrs.items()]
-            rows = np.hstack([np.ascontiguousarray(_view(g, blob, i)).view('u1') for _, _, i in fields])
+            rows = np.hstack([np.ascontiguousarray(_view(g, blob, i)).view('u1').reshape(g['accessors'][i]['count'], -1)
+                              for _, _, i in fields])
             keys = rows.view(np.dtype((np.void, rows.shape[1]))).ravel()
             _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
             if len(first) == len(rows):

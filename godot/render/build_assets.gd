@@ -2331,9 +2331,10 @@ static func _bake_ship_lods(scene: Node3D, code: String, spec: Dictionary) -> vo
 		# beyond cam26 for offset turrets. Space successive halvings apart.
 		var first := 36.0 * 2.0 * tan(deg_to_rad(22.5)) / (1080.0 * maxf(scales[mesh], 0.001))
 		var surfaces: Array = mesh.get("_surfaces")
-		for surface: Dictionary in surfaces:
-			var lods: Array = surface.get("lods", [])
-			var stride := 2 if int(surface.vertex_count) <= 65536 else 4
+		for i in surfaces.size():
+			var lods: Array = surfaces[i].get("lods", [])
+			# Godot 4.7.2 packs indices 0..65535 into two bytes, inclusive.
+			var stride := 2 if mesh.surface_get_array_len(i) <= 65536 else 4
 			for j in range(0, lods.size(), 2):
 				# Retain native error weight for sparse levels. A large jump
 				# that would erase a fitting must still wait until far away.
