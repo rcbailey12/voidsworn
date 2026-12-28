@@ -11,33 +11,34 @@ const FLOOK := preload("res://fx/faction_look.gd")
 #         pulse   a soft bioluminescent swell at the vent that breathes out and fades, no jet of gas (Chorus)
 #         ripple  a cold violet ring that opens out from the drive ring and fades, no flame or gas (Eclipse)
 # ign:    the ignition beat against Stage 1's (spool-up lag before the hull breaks inertia)
+# cool_s: seconds the drive light takes to fade after thrust stops
 # size:   jet size against Stage 1's; life: how long it lasts against Stage 1's; spread: how far a puff spreads
 # speed:  how fast the gas leaves the nozzle against Stage 1's
 # sparks: legacy field kept at zero for all authored jets
 # jitter: how rough the puffs are (size and timing scatter)
 # drive_pulse: a slow glow swell on the main drive while it burns (Sunward radiators)
 
-const DEFAULT := {"style": "gas", "tint": Color(0.85, 0.88, 0.95), "ign": 1.0, "size": 1.0, "life": 1.0, "spread": 5.0,
+const DEFAULT := {"style": "gas", "tint": Color(0.85, 0.88, 0.95), "ign": 1.0, "cool_s": 0.40, "size": 1.0, "life": 1.0, "spread": 5.0,
 	"speed": 1.0, "sparks": 0, "jitter": 0.0, "drive_pulse": 0.0}
 
 const TABLE := {
 	# Sunward Crusade: heavy industrial inertia, clear spool-up lag, compact twin-bore compressed-gas puffs, radiator pulse
-	"sunward": {"style": "gas", "tint": Color(0.96, 0.92, 0.86), "ign": 1.6, "size": 0.72, "life": 0.72, "spread": 3.4,
+	"sunward": {"style": "gas", "tint": Color(0.96, 0.92, 0.86), "ign": 1.6, "cool_s": 0.50, "size": 0.72, "life": 0.72, "spread": 3.4,
 		"speed": 1.15, "drive_pulse": 0.18},
 	# Meridian Directorate: crisp blue-white, computer-timed, tidy and short; no wasted rattle
-	"meridian": {"style": "gas", "tint": Color(0.78, 0.9, 1.0), "ign": 0.75, "size": 0.85, "life": 0.95, "spread": 3.0,
+	"meridian": {"style": "gas", "tint": Color(0.78, 0.9, 1.0), "ign": 0.75, "cool_s": 0.37, "size": 0.85, "life": 0.95, "spread": 3.0,
 		"speed": 1.25},
 	# Ashfall Hullbreakers: a hot amber overburn kick off the line, rough punchy counter-blasts
-	"hullbreakers": {"style": "gas", "tint": Color(1.0, 0.62, 0.32), "ign": 0.6, "size": 1.25, "life": 0.9, "spread": 7.0,
+	"hullbreakers": {"style": "gas", "tint": Color(1.0, 0.62, 0.32), "ign": 0.6, "cool_s": 0.45, "size": 1.25, "life": 0.9, "spread": 7.0,
 		"speed": 1.35, "sparks": 0, "jitter": 0.35},
 	# The Glasswrights: hardly any gas; a prismatic light shimmer along the vanes as the hull trims
-	"glasswrights": {"style": "glint", "tint": Color(1.0, 0.86, 0.53), "ign": 0.9, "size": 0.9, "life": 1.4, "spread": 0.0,
+	"glasswrights": {"style": "glint", "tint": Color(1.0, 0.86, 0.53), "ign": 0.9, "cool_s": 0.40, "size": 0.9, "life": 1.4, "spread": 0.0,
 		"speed": 0.0},
 	# The Chorus: bioluminescent vent surges with an organic pulse cadence instead of mechanical jets
-	"chorus": {"style": "pulse", "tint": Color(0.72, 0.95, 0.3), "ign": 1.2, "size": 1.3, "life": 2.2, "spread": 1.6,
+	"chorus": {"style": "pulse", "tint": Color(0.72, 0.95, 0.3), "ign": 1.2, "cool_s": 0.48, "size": 1.3, "life": 2.2, "spread": 1.6,
 		"speed": 0.15},
 	# Eclipse: cold violet-black null ripples round the drive rings, no flame or gas; silent, dead-level precision
-	"eclipse": {"style": "ripple", "tint": Color(0.57, 0.38, 0.96), "ign": 0.5, "size": 1.3, "life": 2.0, "spread": 3.2,
+	"eclipse": {"style": "ripple", "tint": Color(0.57, 0.38, 0.96), "ign": 0.5, "cool_s": 0.35, "size": 1.3, "life": 2.0, "spread": 3.2,
 		"speed": 0.0},
 }
 
